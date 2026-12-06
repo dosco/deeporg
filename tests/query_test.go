@@ -553,6 +553,31 @@ func Example_queryWithSeveralConditionsOnRelatedTable() {
 	// Output: {"users":[{"id":2},{"id":3},{"id":4}]}
 }
 
+// A condition on a related table's own columns keeps the rows with at least
+// one matching related row; it is not a condition on this table's key.
+func Example_queryWithConditionOnRelatedRows() {
+	gql := `query {
+		users(where: { products: { price: { gt: 12 } } }, order_by: { id: asc }, limit: 3) {
+			id
+		}
+	}`
+
+	conf := newConfig(&core.Config{DBType: dbType, DisableAllowList: true})
+	gj, err := core.NewGraphJin(conf, db)
+	if err != nil {
+		panic(err)
+	}
+	defer gj.Close()
+
+	res, err := gj.GraphQL(context.Background(), gql, nil, nil)
+	if err != nil {
+		fmt.Println(err)
+	} else {
+		printJSON(res.Data)
+	}
+	// Output: {"users":[{"id":2},{"id":3},{"id":4}]}
+}
+
 func Example_queryWithAlternateFieldNames() {
 	gql := `query {
 		comments(limit: 2, order_by: { id: asc }) {

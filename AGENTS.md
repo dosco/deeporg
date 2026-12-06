@@ -403,6 +403,7 @@ For mutations:
 | Basic queries | ✅ Supported | Field selection, filtering, ordering, limits |
 | Relationships | ✅ Supported | Via `$lookup` with pipeline |
 | Array column joins | ✅ Supported | Uses `$in` for matching |
+| Related-table filters | ✅ Supported | A filter on the referenced key reads the FK column; a filter on the related rows' own columns runs a `$lookup` before `$match` (queries only, one hop) |
 | JSON virtual tables | ✅ Supported | Uses `$unwind`/`$lookup`/`$group` pattern |
 | Mutations (insert/update/delete) | ✅ Supported | With `raw_document` for allowlist mode |
 | Subscriptions | ✅ Supported | Uses polling (change streams possible future enhancement) |

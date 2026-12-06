@@ -17,6 +17,10 @@ type MongoDBDialect struct {
 	pipelineDepth   int
 	inPipeline      bool
 	paramIndex      int
+	// relatedFilters names the $lookup output each related-table filter of
+	// the pipeline being rendered reads; see renderFilterStages.
+	relatedFilters map[*qcode.Exp]string
+	relatedSeq     int
 }
 
 func (d *MongoDBDialect) Name() string {
@@ -2258,11 +2262,7 @@ func (d *MongoDBDialect) renderAggregateQuery(ctx Context, qc *qcode.QCode, sel 
 		filteredExp := filterOutVariableConditions(sel.Where.Exp)
 		filteredExp = filterOutGeoExpressions(filteredExp)
 		if filteredExp != nil {
-			if pipelineDepth > 0 {
-				ctx.WriteString(`,`)
-			}
-			d.renderMatchStage(ctx, filteredExp)
-			pipelineDepth++
+			pipelineDepth += d.renderFilterStages(ctx, filteredExp, sel.Table, pipelineDepth > 0)
 		}
 	}
 
@@ -3792,7 +3792,21 @@ func (d *MongoDBDialect) renderExpression(ctx Context, exp *qcode.Exp) {
 			ctx.WriteString(`}]`)
 		}
 	case qcode.OpSelectExists:
-		// Related table filtering: e.g., owner: { id: { eq: 3 } }
+		// A filter on the related rows' own columns was looked up ahead of
+		// this $match (renderFilterStages): keep rows with a match.
+		if name, ok := d.relatedFilters[exp]; ok {
+			ctx.WriteString(`"`)
+			ctx.WriteString(name)
+			ctx.WriteString(`":{"$ne":[]}`)
+			return
+		}
+		if len(exp.Joins) > 0 && len(exp.Children) > 0 && !relatedFilterOnKey(exp, "") {
+			// Mutation filters render into a plain filter document, which has
+			// no stage to look the related rows up in.
+			ctx.SetError(fmt.Errorf("mongodb: filtering on a related table's columns is supported in queries, not in mutations"))
+			return
+		}
+		// Related table filtering on the referenced key: e.g., owner: { id: { eq: 3 } }
 		// Transform to FK column filtering: owner_id: { eq: 3 }
 		if len(exp.Joins) > 0 && len(exp.Children) > 0 {
 			join := exp.Joins[0]
@@ -4073,6 +4087,177 @@ func (d *MongoDBDialect) renderLiteralValue(ctx Context, val string, valType qco
 		ctx.WriteString(escapeJSONString(val))
 		ctx.WriteString(`"`)
 	}
+}
+
+// renderFilterStages writes the stages that apply exp to the rows of table:
+// one $lookup for each related-table filter on the related rows' own columns,
+// the $match, and an $unset of the looked-up fields. It returns how many
+// stages it wrote, each preceded by a comma when comma is set or a stage came
+// before it.
+//
+// users(where: { products: { price: { gt: 12 }, id: { lt: 5 } } }) keeps the
+// users that own at least one product with both conditions true, as an EXISTS
+// over the related rows does in SQL. Filters on the referenced key, such as
+// products(where: { owner: { id: { eq: 3 } } }), still read the foreign-key
+// column directly and need no lookup.
+func (d *MongoDBDialect) renderFilterStages(ctx Context, exp *qcode.Exp, table string, comma bool) int {
+	lookups := collectRelatedLookups(exp, table, nil)
+	stages := 0
+	next := func() {
+		if comma || stages > 0 {
+			ctx.WriteString(`,`)
+		}
+		stages++
+	}
+	if len(lookups) != 0 && d.relatedFilters == nil {
+		d.relatedFilters = make(map[*qcode.Exp]string, len(lookups))
+		d.relatedSeq = 0
+	}
+	names := make([]string, len(lookups))
+	for i, related := range lookups {
+		d.relatedSeq++
+		names[i] = fmt.Sprintf("__gj_related_%d", d.relatedSeq)
+		d.relatedFilters[related] = names[i]
+		next()
+		d.renderRelatedLookup(ctx, related, table, names[i])
+	}
+	next()
+	d.renderMatchStage(ctx, exp)
+	if len(names) != 0 {
+		next()
+		ctx.WriteString(`{"$unset":[`)
+		for i, name := range names {
+			if i > 0 {
+				ctx.WriteString(`,`)
+			}
+			ctx.WriteString(`"`)
+			ctx.WriteString(name)
+			ctx.WriteString(`"`)
+		}
+		ctx.WriteString(`]}`)
+	}
+	for _, related := range lookups {
+		delete(d.relatedFilters, related)
+	}
+	if len(d.relatedFilters) == 0 {
+		d.relatedFilters = nil
+	}
+	return stages
+}
+
+// collectRelatedLookups returns the related-table filters in exp that must
+// look the related rows up, in the order the $match renders them.
+func collectRelatedLookups(exp *qcode.Exp, table string, out []*qcode.Exp) []*qcode.Exp {
+	if exp == nil {
+		return out
+	}
+	switch exp.Op {
+	case qcode.OpAnd, qcode.OpOr, qcode.OpNot:
+		for _, child := range exp.Children {
+			out = collectRelatedLookups(child, table, out)
+		}
+	case qcode.OpSelectExists:
+		if len(exp.Joins) > 0 && len(exp.Children) > 0 && !relatedFilterOnKey(exp, table) {
+			out = append(out, exp)
+		}
+	}
+	return out
+}
+
+// relatedFilterOnKey reports whether a related-table filter only tests the
+// related column the foreign key points at, so the same test on this table's
+// foreign-key column is equivalent. table, when known, must be the side that
+// holds that column.
+func relatedFilterOnKey(exp *qcode.Exp, table string) bool {
+	if len(exp.Joins) != 1 || len(exp.Children) == 0 {
+		return false
+	}
+	rel := exp.Joins[0].Rel
+	if len(rel.ExtraPairs) != 0 || rel.Left.Col.Array || rel.Right.Col.Array {
+		return false
+	}
+	if table != "" && rel.Right.Ti.Name != table {
+		return false
+	}
+	return onlyTestsColumn(exp.Children[0], rel.Left.Col.Name)
+}
+
+func onlyTestsColumn(exp *qcode.Exp, col string) bool {
+	if exp == nil {
+		return false
+	}
+	switch exp.Op {
+	case qcode.OpAnd, qcode.OpOr, qcode.OpNot:
+		if len(exp.Children) == 0 {
+			return false
+		}
+		for _, child := range exp.Children {
+			if !onlyTestsColumn(child, col) {
+				return false
+			}
+		}
+		return true
+	case qcode.OpSelectExists:
+		return false
+	}
+	name := exp.Left.Col.Name
+	if name == "" {
+		name = exp.Left.ColName
+	}
+	return name == col && exp.Right.ValType != qcode.ValRef && len(exp.Left.Path) == 0
+}
+
+// renderRelatedLookup writes a $lookup that puts at most one related row of
+// exp's relationship matching its filter into the field name.
+func (d *MongoDBDialect) renderRelatedLookup(ctx Context, exp *qcode.Exp, table, name string) {
+	if len(exp.Joins) != 1 {
+		ctx.SetError(fmt.Errorf("mongodb: filtering on a table reached through a join table is not supported"))
+		return
+	}
+	rel := exp.Joins[0].Rel
+	if len(rel.ExtraPairs) != 0 {
+		ctx.SetError(fmt.Errorf("mongodb: filtering on a related table joined by a composite key is not supported"))
+		return
+	}
+	// The side whose table is this one supplies the value; the other side is
+	// the related collection. A self-referencing table keeps rel.Right local.
+	localCol, localArray := rel.Right.Col.Name, rel.Right.Col.Array
+	foreignCol, foreignArray, from := rel.Left.Col.Name, rel.Left.Col.Array, rel.Left.Ti.Name
+	if rel.Right.Ti.Name != table && rel.Left.Ti.Name == table {
+		localCol, localArray = rel.Left.Col.Name, rel.Left.Col.Array
+		foreignCol, foreignArray, from = rel.Right.Col.Name, rel.Right.Col.Array, rel.Right.Ti.Name
+	}
+	if localCol == "id" {
+		localCol = "_id"
+	}
+	if foreignCol == "id" {
+		foreignCol = "_id"
+	}
+
+	ctx.WriteString(`{"$lookup":{"from":"`)
+	ctx.WriteString(from)
+	ctx.WriteString(`","let":{"relatedKey":"$`)
+	ctx.WriteString(localCol)
+	ctx.WriteString(`"},"pipeline":[{"$match":{"$expr":{`)
+	switch {
+	case localArray:
+		ctx.WriteString(`"$in":["$`)
+		ctx.WriteString(foreignCol)
+		ctx.WriteString(`",{"$ifNull":["$$relatedKey",[]]}]`)
+	case foreignArray:
+		ctx.WriteString(`"$in":["$$relatedKey",{"$ifNull":["$`)
+		ctx.WriteString(foreignCol)
+		ctx.WriteString(`",[]]}]`)
+	default:
+		ctx.WriteString(`"$eq":["$`)
+		ctx.WriteString(foreignCol)
+		ctx.WriteString(`","$$relatedKey"]`)
+	}
+	ctx.WriteString(`}}}`)
+	d.renderFilterStages(ctx, exp.Children[0], from, true)
+	ctx.WriteString(`,{"$limit":1},{"$project":{"_id":1}}],"as":"`)
+	ctx.WriteString(name)
+	ctx.WriteString(`"}}`)
 }
 
 // renderSelectExistsWithFK renders the child expression for OpSelectExists,
