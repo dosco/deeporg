@@ -755,7 +755,7 @@ func TestNeedTicketGradesOnlyWhatTheRequestStates(t *testing.T) {
 // leaves out NULLs, so counting the column answers "how many have a known X"
 // as directly as a not-null filter does; both are database-side.
 func TestKnownCountMethodAcceptsTheColumnCount(t *testing.T) {
-	pattern := regexp.MustCompile(knownCountMethodPattern("mrr_cents", "id"))
+	pattern := regexp.MustCompile(knownCountMethodPattern("accounts", "mrr_cents", "id", false))
 	for _, query := range []string{
 		`query { accounts { count_mrr_cents } }`,
 		`query { accounts { count_mrr_cents: count(column: mrr_cents) } }`,
@@ -777,6 +777,29 @@ func TestKnownCountMethodAcceptsTheColumnCount(t *testing.T) {
 	} {
 		if pattern.MatchString(query) {
 			t.Errorf("a query that does not count known mrr_cents passed: %s", query)
+		}
+	}
+}
+
+func TestKnownCountMethodAcceptsARowCountWhenTheColumnIsNotNull(t *testing.T) {
+	pattern := regexp.MustCompile(knownCountMethodPattern("accounts", "plan", "id", true))
+	for _, query := range []string{
+		`query { accounts { count_id } }`,
+		`{ accounts { total: count(column: id) } }`,
+		`query { accounts { count_plan } }`,
+		`query { accounts(where: { plan: { is_null: false } }) { count_id } }`,
+	} {
+		if !pattern.MatchString(query) {
+			t.Errorf("a count of a NOT NULL column's rows was refused: %s", query)
+		}
+	}
+	for _, query := range []string{
+		`query { accounts(where: { plan: { in: ["starter", "growth"] } }) { count_id } }`,
+		`query { accounts(where: { region: { eq: "north" } }) { count_id } }`,
+		`query { accounts { id plan } }`,
+	} {
+		if pattern.MatchString(query) {
+			t.Errorf("a filtered count or row list passed: %s", query)
 		}
 	}
 }

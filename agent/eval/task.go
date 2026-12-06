@@ -78,7 +78,10 @@ const (
 	// COUNT(<column>) and leaves out NULLs. Only the not-null filter passed
 	// before, so 53 of 58 failed discovery attempts in four gpt-6-luna runs
 	// were correct answers the method rule refused.
-	GeneratorVersion = "graphjin.eval.generator/v22"
+	// v23: when that column is NOT NULL, an unfiltered row count of the table
+	// passes too. Every row has a value, so it is the answer, and runs that
+	// said so ("plan is NOT NULL, so every account has one") were refused.
+	GeneratorVersion = "graphjin.eval.generator/v23"
 	// RewardVersion v6: a dimension that starts with a number is no longer
 	// satisfied by a larger number ending in the same digits. "24 hours"
 	// contains "4 hours", so an answer stating the wrong service level scored as
@@ -119,6 +122,7 @@ var SupportedGeneratorVersions = []string{
 	"graphjin.eval.generator/v19",
 	"graphjin.eval.generator/v20",
 	"graphjin.eval.generator/v21",
+	"graphjin.eval.generator/v22",
 	GeneratorVersion,
 }
 

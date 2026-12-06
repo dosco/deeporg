@@ -26,11 +26,13 @@ invalidation status even when it is not selected for the public board.
 
 ## Frozen suite, live verification
 
-The current `2028.8` test version uses generator contract
-`graphjin.eval.generator/v22` and a committed, deterministic 113-task suite
-built from the bundled SaaS Ops demo at seed `23`. 100 of its tasks are
-unchanged from `2028.7`, 95 from `2028.6`, 89 from `2028.5`, and 82 from the
-v12-built `2028.4`. `2028.8` changed how thirteen questions of the form "how
+The current `2028.9` test version uses generator contract
+`graphjin.eval.generator/v23` and a committed, deterministic 113-task suite
+built from the bundled SaaS Ops demo at seed `23`. 101 of its tasks are
+unchanged from `2028.8`, 100 from `2028.7`, 95 from `2028.6`, 89 from
+`2028.5`, and 82 from the v12-built `2028.4`. `2028.9` accepts counting every row for
+twelve of those questions, because their columns can never be empty, so every
+row has a value; a count with any filter still does not pass. `2028.8` changed how thirteen questions of the form "how
 many records have a known value" are checked. Counting the column itself
 gives the number of rows where it has a value, but only a filter for missing
 values was accepted, so correct answers counted the column were marked wrong.

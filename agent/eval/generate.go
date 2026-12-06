@@ -593,7 +593,7 @@ func generateCatalogCandidates(snapshot CatalogSnapshot, seed int64) []Task {
 				completenessQuery := fmt.Sprintf("query { %s(where: {not: {%s: {is_null: true}}}) { count_%s } }", table.Name, column.Name, pk)
 				tasks = append(tasks, generatedTask(seed, table.ID+":"+column.Name, column.ID, CategoryDiscovery, DifficultyT2,
 					fmt.Sprintf("How many records in %s have a known %s?", humanize(table.Name), humanize(column.Name)),
-					completenessQuery, table.Name+".0.count_"+pk, "number", []string{knownCountMethodPattern(column.Name, pk)}))
+					completenessQuery, table.Name+".0.count_"+pk, "number", []string{knownCountMethodPattern(table.Name, column.Name, pk, column.NotNull)}))
 			}
 			if isNumericType(column.Type) && !isIdentifierColumn(table, column) {
 				for _, fn := range []string{"sum", "avg", "min", "max"} {
@@ -1153,11 +1153,24 @@ func filteredCountMethodPattern(column, filter, primaryKey string) string {
 // known <column>" directly. Before v22 only the filtered form passed, and every
 // run that answered correctly with the column count scored method false. An
 // alias named count_<column> over some other aggregate does not count.
-func knownCountMethodPattern(column, primaryKey string) string {
+//
+// When the column is NOT NULL every row has a value, so a row count of the
+// whole table is the answer too (v23). It must have no arguments at all: a
+// filtered count, such as a list of the column's current values, still fails.
+func knownCountMethodPattern(table, column, primaryKey string, notNull bool) string {
 	filtered := strings.TrimPrefix(filteredCountMethodPattern(column, `(?:is_null|neq\s*:\s*null)`, primaryKey), "(?s)")
+	alternatives := []string{filtered, countOfPattern(column)}
+	if notNull {
+		alternatives = append(alternatives, fmt.Sprintf(`\b%s\s*\{[^{}()]*?(?:%s)`, regexp.QuoteMeta(table), countOfPattern(primaryKey)))
+	}
+	return `(?s)(?:` + strings.Join(alternatives, "|") + `)`
+}
+
+// countOfPattern matches a database count of one column: count_<column> as a
+// field, or count(column: <column>) under any alias.
+func countOfPattern(column string) string {
 	quoted := regexp.QuoteMeta(column)
-	columnCount := fmt.Sprintf(`\bcount_%s(?:\s*[},)]|\s+[A-Za-z_])|\bcount\s*\(\s*(?:expr|column)\s*:\s*"?%s"?\s*\)`, quoted, quoted)
-	return fmt.Sprintf(`(?s)(?:%s|%s)`, filtered, columnCount)
+	return fmt.Sprintf(`\bcount_%s(?:\s*[},)]|\s+[A-Za-z_])|\bcount\s*\(\s*(?:expr|column)\s*:\s*"?%s"?\s*\)`, quoted, quoted)
 }
 
 func latestDateMethodPattern(column string) string {

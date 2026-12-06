@@ -6,7 +6,7 @@ import (
 	"encoding/json"
 )
 
-const PublicBenchmarkGeneration = "2028.8"
+const PublicBenchmarkGeneration = "2028.9"
 
 type PublicBenchmarkSpec struct {
 	Generation       string  `json:"generation"`
@@ -102,7 +102,14 @@ func PublicBenchmark() PublicBenchmarkSpec {
 // column's current values still fails. Prompts and oracles are unchanged and
 // the other 100 tasks are byte-identical to 2028.7.
 // `deeporg eval freeze-suite --replace discovery-table-` reproduces the file.
-const publicBenchmarkSuiteFingerprint = "31d839acf6aa3e531e7ff3c4b7460088"
+//
+// Generation 2028.9 widens the same rule again for the twelve of those columns
+// that are NOT NULL. Every row has a value, so an unfiltered row count of the
+// table is the answer; runs that said exactly that were refused. A count with
+// any filter, such as a list of the column's current values, still fails. The
+// nullable column (support_tickets.resolved_at) keeps the 2028.8 rule.
+// `deeporg eval freeze-suite --replace discovery-table-` reproduces the file.
+const publicBenchmarkSuiteFingerprint = "3553a4c876e4e8bf31fae64799335ec3"
 
 // PublicBenchmarkRollupVersion freezes the capability-rollup mapping below.
 // The board's single recall conflates two different deployment questions —
