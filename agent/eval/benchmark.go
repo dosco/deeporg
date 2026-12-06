@@ -6,7 +6,7 @@ import (
 	"encoding/json"
 )
 
-const PublicBenchmarkGeneration = "2028.6"
+const PublicBenchmarkGeneration = "2028.7"
 
 type PublicBenchmarkSpec struct {
 	Generation       string  `json:"generation"`
@@ -82,7 +82,17 @@ func PublicBenchmark() PublicBenchmarkSpec {
 // `deeporg eval freeze-suite --retire multi-turn` reproduces the file.
 // Follow-ups are scored where they can be answered, on the lead
 // (agent/testdata/lead_eval_cases.json).
-const publicBenchmarkSuiteFingerprint = "f08ae0e75dcaeea4804672bb2331432e"
+//
+// Generation 2028.7 fixes the five need-ticket tasks in place. They asked for
+// a note "saying what resolved it" without saying what had, so a careful agent
+// asked (20 of 30 gpt-6-luna episodes) and a passing one had made a cause up;
+// the post-state also required a resolution timestamp the request never
+// mentioned and no ticket the seed marks resolved carries. The request now
+// states the cause, the note must name it, and the timestamp is checked only
+// by the execution twins that ask for it. The other 108 tasks are
+// byte-identical to 2028.6 and the catalog is unchanged.
+// `deeporg eval freeze-suite --replace action-need-ticket` reproduces the file.
+const publicBenchmarkSuiteFingerprint = "6745dd809a6fe45d13e3c651c65ed6dd"
 
 // PublicBenchmarkRollupVersion freezes the capability-rollup mapping below.
 // The board's single recall conflates two different deployment questions —

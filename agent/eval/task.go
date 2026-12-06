@@ -67,7 +67,13 @@ const (
 	// grades the data agent alone refuses history outright, so the reference
 	// family's five follow-ups and two "yes, go ahead" confirmations could not
 	// be answered by any model. Follow-ups are scored on the lead instead.
-	GeneratorVersion = "graphjin.eval.generator/v20"
+	// v21: the reference family's need-ticket requests say what fixed the
+	// ticket. They asked for a note "saying what resolved it" without saying,
+	// so a careful agent asked and an agent that passed had made a cause up;
+	// the post-state also required a resolution timestamp the request never
+	// mentioned. The note must now name the stated cause and the timestamp is
+	// left to the execution twin, which asks for it.
+	GeneratorVersion = "graphjin.eval.generator/v21"
 	// RewardVersion v6: a dimension that starts with a number is no longer
 	// satisfied by a larger number ending in the same digits. "24 hours"
 	// contains "4 hours", so an answer stating the wrong service level scored as
@@ -106,6 +112,7 @@ var SupportedGeneratorVersions = []string{
 	"graphjin.eval.generator/v17",
 	"graphjin.eval.generator/v18",
 	"graphjin.eval.generator/v19",
+	"graphjin.eval.generator/v20",
 	GeneratorVersion,
 }
 

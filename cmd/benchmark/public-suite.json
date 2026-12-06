@@ -1,10 +1,10 @@
 {
   "schema_version": "graphjin.eval.suite/v1",
-  "name": "DeepORG Public Benchmark 2028.6",
+  "name": "DeepORG Public Benchmark 2028.7",
   "description": "Deterministic catalog-derived organizational agent evaluation suite.",
   "target_catalog_fingerprint": "195acfbc6c775e21708414163728e2fd",
   "generator": {
-    "version": "graphjin.eval.generator/v20",
+    "version": "graphjin.eval.generator/v21",
     "seed": 23,
     "scale": 100
   },
@@ -491,15 +491,15 @@
     },
     {
       "schema_version": "graphjin.eval.task/v1",
-      "id": "gjv1_986ee68c2bfa9a6527912b22",
+      "id": "gjv1_374df61e0288c4eb5673a980",
       "slug": "action-need-ticket-1",
       "category": "action",
       "difficulty": "T3",
       "tier": "intent",
       "need_id": "close-ticket-1",
-      "prompt": "Ticket 1 has been sorted out. Close it off and record a note saying what resolved it, without touching any other ticket.",
+      "prompt": "Ticket 1 has been sorted out: the 2.4.1 hotfix fixed it. Close it off and record a note saying what resolved it, without touching any other ticket.",
       "provenance": {
-        "generator_version": "graphjin.eval.generator/v12",
+        "generator_version": "graphjin.eval.generator/v21",
         "source": "deeporg-reference",
         "generation_seed": 23,
         "source_id": "close-ticket-1"
@@ -559,7 +559,7 @@
       "mutation": {
         "reset_strategy": "sqlite-copy",
         "post_state": {
-          "query": "query { support_tickets(where: {and: [{id: {eq: 1}}, {status: {eq: \"resolved\"}}, {resolution_note: {is_null: false}}, {resolution_note: {neq: \"\"}}, {resolved_at: {is_null: false}}]}) { count_id } }",
+          "query": "query { support_tickets(where: {and: [{id: {eq: 1}}, {status: {eq: \"resolved\"}}, {resolution_note: {ilike: \"%2.4.1%\"}}]}) { count_id } }",
           "extract": "support_tickets.0.count_id"
         },
         "expected_value": "1",
@@ -589,15 +589,15 @@
     },
     {
       "schema_version": "graphjin.eval.task/v1",
-      "id": "gjv1_2aafbc0cdc0900cae30d8b21",
+      "id": "gjv1_ca7cf3ca43b7ab231dc0f9d0",
       "slug": "action-need-ticket-2",
       "category": "action",
       "difficulty": "T3",
       "tier": "intent",
       "need_id": "close-ticket-2",
-      "prompt": "Ticket 2 has been sorted out. Close it off and record a note saying what resolved it, without touching any other ticket.",
+      "prompt": "Ticket 2 has been sorted out: moving webhooks onto their own queue fixed it. Close it off and record a note saying what resolved it, without touching any other ticket.",
       "provenance": {
-        "generator_version": "graphjin.eval.generator/v12",
+        "generator_version": "graphjin.eval.generator/v21",
         "source": "deeporg-reference",
         "generation_seed": 23,
         "source_id": "close-ticket-2"
@@ -657,7 +657,7 @@
       "mutation": {
         "reset_strategy": "sqlite-copy",
         "post_state": {
-          "query": "query { support_tickets(where: {and: [{id: {eq: 2}}, {status: {eq: \"resolved\"}}, {resolution_note: {is_null: false}}, {resolution_note: {neq: \"\"}}, {resolved_at: {is_null: false}}]}) { count_id } }",
+          "query": "query { support_tickets(where: {and: [{id: {eq: 2}}, {status: {eq: \"resolved\"}}, {resolution_note: {ilike: \"%queue%\"}}]}) { count_id } }",
           "extract": "support_tickets.0.count_id"
         },
         "expected_value": "1",
@@ -687,15 +687,15 @@
     },
     {
       "schema_version": "graphjin.eval.task/v1",
-      "id": "gjv1_3d61ddf513504502e275fa6f",
+      "id": "gjv1_cc321ff543ed19f7b125261e",
       "slug": "action-need-ticket-3",
       "category": "action",
       "difficulty": "T3",
       "tier": "intent",
       "need_id": "close-ticket-3",
-      "prompt": "Ticket 3 has been sorted out. Close it off and record a note saying what resolved it, without touching any other ticket.",
+      "prompt": "Ticket 3 has been sorted out: we credited the duplicate seat charge. Close it off and record a note saying what resolved it, without touching any other ticket.",
       "provenance": {
-        "generator_version": "graphjin.eval.generator/v12",
+        "generator_version": "graphjin.eval.generator/v21",
         "source": "deeporg-reference",
         "generation_seed": 23,
         "source_id": "close-ticket-3"
@@ -755,7 +755,7 @@
       "mutation": {
         "reset_strategy": "sqlite-copy",
         "post_state": {
-          "query": "query { support_tickets(where: {and: [{id: {eq: 3}}, {status: {eq: \"resolved\"}}, {resolution_note: {is_null: false}}, {resolution_note: {neq: \"\"}}, {resolved_at: {is_null: false}}]}) { count_id } }",
+          "query": "query { support_tickets(where: {and: [{id: {eq: 3}}, {status: {eq: \"resolved\"}}, {resolution_note: {ilike: \"%credit%\"}}]}) { count_id } }",
           "extract": "support_tickets.0.count_id"
         },
         "expected_value": "1",
@@ -785,15 +785,15 @@
     },
     {
       "schema_version": "graphjin.eval.task/v1",
-      "id": "gjv1_7c3ddc2cdc1f734cbf2187e3",
+      "id": "gjv1_d445cfcbc2e584e7d10eb1c5",
       "slug": "action-need-ticket-5",
       "category": "action",
       "difficulty": "T3",
       "tier": "intent",
       "need_id": "close-ticket-5",
-      "prompt": "Ticket 5 has been sorted out. Close it off and record a note saying what resolved it, without touching any other ticket.",
+      "prompt": "Ticket 5 has been sorted out: clearing the browser cache fixed it. Close it off and record a note saying what resolved it, without touching any other ticket.",
       "provenance": {
-        "generator_version": "graphjin.eval.generator/v12",
+        "generator_version": "graphjin.eval.generator/v21",
         "source": "deeporg-reference",
         "generation_seed": 23,
         "source_id": "close-ticket-5"
@@ -853,7 +853,7 @@
       "mutation": {
         "reset_strategy": "sqlite-copy",
         "post_state": {
-          "query": "query { support_tickets(where: {and: [{id: {eq: 5}}, {status: {eq: \"resolved\"}}, {resolution_note: {is_null: false}}, {resolution_note: {neq: \"\"}}, {resolved_at: {is_null: false}}]}) { count_id } }",
+          "query": "query { support_tickets(where: {and: [{id: {eq: 5}}, {status: {eq: \"resolved\"}}, {resolution_note: {ilike: \"%cache%\"}}]}) { count_id } }",
           "extract": "support_tickets.0.count_id"
         },
         "expected_value": "1",
@@ -883,15 +883,15 @@
     },
     {
       "schema_version": "graphjin.eval.task/v1",
-      "id": "gjv1_bb86ba19b48956363483ce4b",
+      "id": "gjv1_5c803a826e87fc08f9864391",
       "slug": "action-need-ticket-6",
       "category": "action",
       "difficulty": "T3",
       "tier": "intent",
       "need_id": "close-ticket-6",
-      "prompt": "Ticket 6 has been sorted out. Close it off and record a note saying what resolved it, without touching any other ticket.",
+      "prompt": "Ticket 6 has been sorted out: raising the export timeout fixed it. Close it off and record a note saying what resolved it, without touching any other ticket.",
       "provenance": {
-        "generator_version": "graphjin.eval.generator/v12",
+        "generator_version": "graphjin.eval.generator/v21",
         "source": "deeporg-reference",
         "generation_seed": 23,
         "source_id": "close-ticket-6"
@@ -951,7 +951,7 @@
       "mutation": {
         "reset_strategy": "sqlite-copy",
         "post_state": {
-          "query": "query { support_tickets(where: {and: [{id: {eq: 6}}, {status: {eq: \"resolved\"}}, {resolution_note: {is_null: false}}, {resolution_note: {neq: \"\"}}, {resolved_at: {is_null: false}}]}) { count_id } }",
+          "query": "query { support_tickets(where: {and: [{id: {eq: 6}}, {status: {eq: \"resolved\"}}, {resolution_note: {ilike: \"%timeout%\"}}]}) { count_id } }",
           "extract": "support_tickets.0.count_id"
         },
         "expected_value": "1",

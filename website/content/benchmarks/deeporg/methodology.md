@@ -26,10 +26,16 @@ invalidation status even when it is not selected for the public board.
 
 ## Frozen suite, live verification
 
-The current `2028.6` test version uses generator contract
-`graphjin.eval.generator/v20` and a committed, deterministic 113-task suite
-built from the bundled SaaS Ops demo at seed `23`. 106 of its tasks are
-unchanged from `2028.5`, and 97 from the v12-built `2028.4`. Two families have
+The current `2028.7` test version uses generator contract
+`graphjin.eval.generator/v21` and a committed, deterministic 113-task suite
+built from the bundled SaaS Ops demo at seed `23`. 108 of its tasks are
+unchanged from `2028.6`, 101 from `2028.5`, and 92 from the v12-built
+`2028.4`. `2028.7` fixed five ticket-closing requests in place. They asked the
+agent to record what fixed a ticket without saying what had, so a careful
+agent asked and an agent that passed had made something up; they also checked
+a resolution time the request never mentioned. Each request now says what
+fixed the ticket, the note must say it too, and the resolution time is checked
+only where the request asks for it. Two families have
 left since then, each because the benchmark grades the data agent answering one
 question and could no longer ask it for them. `2028.5` dropped the nine
 saved-metric tasks: the data agent authors every query itself and its catalog

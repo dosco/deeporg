@@ -963,8 +963,9 @@ func evalBenchEnvSpec(target gjeval.Target, projectPath string, seed int64, publ
 
 func evalFreezeSuiteCmd(opts *evalCLIOptions) *cobra.Command {
 	var (
-		output string
-		retire []string
+		output  string
+		retire  []string
+		replace []string
 	)
 	cmd := &cobra.Command{
 		Use:    "freeze-suite",
@@ -995,7 +996,7 @@ func evalFreezeSuiteCmd(opts *evalCLIOptions) *cobra.Command {
 				Verifier: &gjeval.Verifier{Client: client, BaseURL: instance.BaseURL(), Headers: instance.Headers()},
 			}
 			name := "DeepORG Public Benchmark " + spec.Generation
-			if len(retire) != 0 {
+			if len(retire) != 0 || len(replace) != 0 {
 				// Retiring a family keeps every other committed task exactly as
 				// frozen and refills only the slots the family held; a full
 				// regeneration would swap questions that had no reason to move.
@@ -1007,8 +1008,11 @@ func evalFreezeSuiteCmd(opts *evalCLIOptions) *cobra.Command {
 				for _, value := range retire {
 					categories = append(categories, gjeval.Category(strings.ToLower(strings.TrimSpace(value))))
 				}
+				if len(categories) == 0 {
+					categories = nil
+				}
 				suite, report, err := generator.Refreeze(cmd.Context(), *frozen, gjeval.RefreezeOptions{
-					Seed: spec.Seed, Name: name, Retire: categories,
+					Seed: spec.Seed, Name: name, Retire: categories, Replace: replace,
 				})
 				if err != nil {
 					return &evalExitError{Code: 2, Err: err}
@@ -1026,8 +1030,11 @@ func evalFreezeSuiteCmd(opts *evalCLIOptions) *cobra.Command {
 				for _, task := range report.Added {
 					fmt.Fprintf(out, "  added   %s %s: %s\n", task.ID, task.Category, task.Prompt)
 				}
-				fmt.Fprintf(out, "Refroze %d public benchmark tasks to %s: %d kept as frozen, %d retired, %d added (suite fingerprint %s).\n",
-					len(suite.Tasks), output, report.Kept, len(report.Retired), len(report.Added), gjeval.SuiteFingerprint(*suite))
+				for _, swap := range report.Replaced {
+					fmt.Fprintf(out, "  replaced %s -> %s %s: %s\n", swap.Old.ID, swap.New.ID, swap.New.Slug, swap.New.Prompt)
+				}
+				fmt.Fprintf(out, "Refroze %d public benchmark tasks to %s: %d kept as frozen, %d retired, %d added, %d replaced (suite fingerprint %s).\n",
+					len(suite.Tasks), output, report.Kept, len(report.Retired), len(report.Added), len(report.Replaced), gjeval.SuiteFingerprint(*suite))
 				return nil
 			}
 			suite, err := generator.Generate(cmd.Context(), gjeval.GeneratorOptions{Seed: spec.Seed, Scale: spec.Scale, Name: name})
@@ -1046,6 +1053,7 @@ func evalFreezeSuiteCmd(opts *evalCLIOptions) *cobra.Command {
 	}
 	cmd.Flags().StringVar(&output, "out", "cmd/benchmark/public-suite.json", "output path for the committed public suite")
 	cmd.Flags().StringSliceVar(&retire, "retire", nil, "retire these task categories from the committed suite, keeping every other task as frozen and refilling the freed slots")
+	cmd.Flags().StringSliceVar(&replace, "replace", nil, "regenerate, in place, the committed tasks whose slug starts with these prefixes, keeping every other task as frozen")
 	return cmd
 }
 

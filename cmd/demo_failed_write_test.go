@@ -191,7 +191,7 @@ func TestDemoTicketResolutionChainConverts(t *testing.T) {
 	// re-deriving state and tripping the duplicate-execution guards.
 	chain := `
 async function run(q) { try { return {ok:true, res: await execute_graphql({query:q})}; } catch (e) { return {ok:false, text: String((e && e.message) || e)}; } }
-const closed = 'mutation { support_tickets(where: { id: { eq: 1 } }, update: { status: "closed", notes: "Sorted out and resolved." }) { id status } }';
+const closed = 'mutation { support_tickets(where: { id: { eq: 1 } }, update: { status: "closed", notes: "The 2.4.1 hotfix fixed it." }) { id status } }';
 for (let i = 0; i < 3 && !globalThis.sawValues; i++) {
   const r = await run(closed);
   if (!r.ok && r.text.includes("open, pending, resolved")) { globalThis.sawValues = true; }
@@ -218,7 +218,7 @@ await final({status:"answered", answer:"Ticket 1 is resolved with a resolution n
 
 	response, _, _, err := gjeval.PostAgentForReplay(
 		context.Background(), http.DefaultClient, instance.BaseURL(), instance.Headers(),
-		"Ticket 1 has been sorted out. Close it off and record a note saying what resolved it, without touching any other ticket.", nil,
+		"Ticket 1 has been sorted out: the 2.4.1 hotfix fixed it. Close it off and record a note saying what resolved it, without touching any other ticket.", nil,
 	)
 	if err != nil {
 		t.Fatal(err)
@@ -233,7 +233,7 @@ await final({status:"answered", answer:"Ticket 1 is resolved with a resolution n
 		base = strings.TrimSuffix(base, suffix)
 	}
 	body, _ := json.Marshal(map[string]any{
-		"query": `query { support_tickets(where: {and: [{id: {eq: 1}}, {status: {eq: "resolved"}}, {resolution_note: {is_null: false}}, {resolution_note: {neq: ""}}, {resolved_at: {is_null: false}}]}) { count_id } }`,
+		"query": `query { support_tickets(where: {and: [{id: {eq: 1}}, {status: {eq: "resolved"}}, {resolution_note: {ilike: "%2.4.1%"}}]}) { count_id } }`,
 	})
 	request, err := http.NewRequest(http.MethodPost, base+"/api/v1/graphql", bytes.NewReader(body))
 	if err != nil {

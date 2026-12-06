@@ -17,6 +17,10 @@ import (
 // the family held are refilled. They go where the sampler's own backfill would
 // send them, round-robin over the backfill categories, each taking the first
 // task of a fresh draw that the suite does not already ask.
+//
+// When a task itself was wrong rather than its family, it is replaced in
+// place: the frozen task gives way to the current generator's task with the
+// same slug, at the same position, and nothing else moves.
 
 // RefreezeOptions says what leaves a frozen suite and what the result is called.
 type RefreezeOptions struct {
@@ -24,38 +28,53 @@ type RefreezeOptions struct {
 	Name string
 	// Retire names the categories whose tasks leave the suite.
 	Retire []Category
+	// Replace names slug prefixes whose frozen tasks give way, in place, to the
+	// current generator's task with the same slug.
+	Replace []string
 	// VerifyConcurrency bounds how many oracles are resolved at once.
 	VerifyConcurrency int
 }
 
 // RefreezeReport lists what a refreeze took out and what it put in.
 type RefreezeReport struct {
-	Retired []Task
-	Added   []Task
-	Kept    int
+	Retired  []Task
+	Added    []Task
+	Replaced []TaskReplacement
+	Kept     int
+}
+
+// TaskReplacement is one frozen task and the regenerated task that took its place.
+type TaskReplacement struct {
+	Old Task
+	New Task
 }
 
 // Refreeze returns the frozen suite without the retired categories, at the
-// same intent-tier size, stamped with this binary's generator version and the
-// live catalog's fingerprint. Kept tasks are carried over untouched and must
-// still verify against the live instance: a refreeze that quietly dropped one
-// would shrink the suite it claims to preserve.
+// same intent-tier size, with the replaced tasks regenerated in place, stamped
+// with this binary's generator version and the live catalog's fingerprint.
+// Kept tasks are carried over untouched and must still verify against the live
+// instance: a refreeze that quietly dropped one would shrink the suite it
+// claims to preserve.
 func (g Generator) Refreeze(ctx context.Context, frozen Suite, opts RefreezeOptions) (*Suite, RefreezeReport, error) {
 	var report RefreezeReport
 	if g.Source == nil || g.Verifier == nil {
 		return nil, report, fmt.Errorf("refreeze needs a catalog source and an oracle verifier")
 	}
-	if len(opts.Retire) == 0 {
-		return nil, report, fmt.Errorf("refreeze needs at least one category to retire")
+	if len(opts.Retire) == 0 && len(opts.Replace) == 0 {
+		return nil, report, fmt.Errorf("refreeze needs a category to retire or a task to replace")
 	}
 	retire := make(map[Category]bool, len(opts.Retire))
 	for _, category := range opts.Retire {
 		retire[category] = true
 	}
 	var kept []Task
+	replaceAt := map[int]Task{}
 	freed := 0
 	for _, task := range frozen.Tasks {
 		if !retire[task.Category] {
+			if refreezeReplaces(opts.Replace, task.Slug) {
+				replaceAt[len(kept)] = task
+			}
 			kept = append(kept, task)
 			continue
 		}
@@ -64,26 +83,35 @@ func (g Generator) Refreeze(ctx context.Context, frozen Suite, opts RefreezeOpti
 			freed++
 		}
 	}
-	if len(report.Retired) == 0 {
+	if len(opts.Retire) != 0 && len(report.Retired) == 0 {
 		return nil, report, fmt.Errorf("the frozen suite has no task in the retired categories")
 	}
-	report.Kept = len(kept)
+	if len(opts.Replace) != 0 && len(replaceAt) == 0 {
+		return nil, report, fmt.Errorf("the frozen suite has no task whose slug starts with %s", strings.Join(opts.Replace, " or "))
+	}
+	report.Kept = len(kept) - len(replaceAt)
+	var unchanged []Task
+	for index, task := range kept {
+		if _, replaced := replaceAt[index]; !replaced {
+			unchanged = append(unchanged, task)
+		}
+	}
 
 	snapshot, err := g.Source.Snapshot(ctx)
 	if err != nil {
 		return nil, report, err
 	}
-	stillValid, err := g.VerifyTasks(ctx, append([]Task(nil), kept...), opts.Seed, opts.VerifyConcurrency)
+	stillValid, err := g.VerifyTasks(ctx, append([]Task(nil), unchanged...), opts.Seed, opts.VerifyConcurrency)
 	if err != nil {
 		return nil, report, err
 	}
-	if len(stillValid) != len(kept) {
+	if len(stillValid) != len(unchanged) {
 		valid := make(map[string]bool, len(stillValid))
 		for _, task := range stillValid {
 			valid[task.ID] = true
 		}
 		var lost []string
-		for _, task := range kept {
+		for _, task := range unchanged {
 			if !valid[task.ID] {
 				lost = append(lost, firstNonEmpty(task.Slug, task.ID))
 			}
@@ -98,6 +126,9 @@ func (g Generator) Refreeze(ctx context.Context, frozen Suite, opts RefreezeOpti
 	}
 	draw, err := g.VerifyTasks(ctx, candidates, opts.Seed, opts.VerifyConcurrency)
 	if err != nil {
+		return nil, report, err
+	}
+	if kept, report.Replaced, err = replaceInPlace(kept, replaceAt, draw); err != nil {
 		return nil, report, err
 	}
 	tasks, added, err := refillRetiredSlots(kept, draw, freed, retire, opts.Seed)
@@ -190,6 +221,49 @@ func refillRetiredSlots(kept, draw []Task, freed int, retire map[Category]bool, 
 		tasks = append(tasks[:at], append([]Task{task}, tasks[at:]...)...)
 	}
 	return tasks, added, nil
+}
+
+// replaceInPlace swaps each marked frozen task for the verified draw's task
+// with the same slug, keeping its position.
+func replaceInPlace(kept []Task, replaceAt map[int]Task, draw []Task) ([]Task, []TaskReplacement, error) {
+	if len(replaceAt) == 0 {
+		return kept, nil, nil
+	}
+	bySlug := make(map[string]Task, len(draw))
+	for _, task := range draw {
+		if _, seen := bySlug[task.Slug]; !seen {
+			bySlug[task.Slug] = task
+		}
+	}
+	out := append([]Task(nil), kept...)
+	var replaced []TaskReplacement
+	var missing []string
+	for index := range out {
+		old, ok := replaceAt[index]
+		if !ok {
+			continue
+		}
+		fresh, found := bySlug[old.Slug]
+		if !found {
+			missing = append(missing, old.Slug)
+			continue
+		}
+		out[index] = fresh
+		replaced = append(replaced, TaskReplacement{Old: old, New: fresh})
+	}
+	if len(missing) != 0 {
+		return nil, nil, fmt.Errorf("the live catalog no longer generates %s", strings.Join(missing, ", "))
+	}
+	return out, replaced, nil
+}
+
+func refreezeReplaces(prefixes []string, slug string) bool {
+	for _, prefix := range prefixes {
+		if prefix = strings.TrimSpace(prefix); prefix != "" && strings.HasPrefix(slug, prefix) {
+			return true
+		}
+	}
+	return false
 }
 
 // refreezePromptKey catches a question the suite already asks in the same

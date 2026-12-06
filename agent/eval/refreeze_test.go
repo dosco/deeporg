@@ -136,3 +136,42 @@ func TestRefreezeRefusesToRetireNothing(t *testing.T) {
 		t.Fatalf("retiring a family the suite does not hold must be refused, got %v", err)
 	}
 }
+
+// A task that was wrong is regenerated where it stood: the frozen task gives
+// way to the draw's task with the same slug, and nothing else moves.
+func TestReplaceInPlaceSwapsBySlugAndKeepsPositions(t *testing.T) {
+	kept := []Task{
+		refreezeTask(CategoryAction, "action-need-ticket-1"),
+		refreezeTask(CategoryAggregate, "aggregate-frozen"),
+		refreezeTask(CategoryAction, "action-need-ticket-2"),
+	}
+	fresh1 := refreezeTask(CategoryAction, "action-need-ticket-1")
+	fresh1.ID, fresh1.Prompt = "new-1", "the fixed question 1"
+	fresh2 := refreezeTask(CategoryAction, "action-need-ticket-2")
+	fresh2.ID, fresh2.Prompt = "new-2", "the fixed question 2"
+	draw := []Task{refreezeTask(CategoryAggregate, "aggregate-other"), fresh2, fresh1}
+
+	replaceAt := map[int]Task{}
+	for index, task := range kept {
+		if refreezeReplaces([]string{"action-need-ticket"}, task.Slug) {
+			replaceAt[index] = task
+		}
+	}
+	out, replaced, err := replaceInPlace(kept, replaceAt, draw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := []string{out[0].ID, out[1].ID, out[2].ID}; fmt.Sprint(got) != "[new-1 aggregate-frozen new-2]" {
+		t.Fatalf("tasks after replace = %v", got)
+	}
+	if len(replaced) != 2 || replaced[0].Old.ID != "action-need-ticket-1" || replaced[0].New.ID != "new-1" {
+		t.Fatalf("replacements = %+v", replaced)
+	}
+	if kept[0].ID != "action-need-ticket-1" {
+		t.Fatal("replace changed the caller's slice")
+	}
+
+	if _, _, err := replaceInPlace(kept, replaceAt, draw[:1]); err == nil || !strings.Contains(err.Error(), "action-need-ticket-1") {
+		t.Fatalf("a slug the draw no longer has must be named, got %v", err)
+	}
+}

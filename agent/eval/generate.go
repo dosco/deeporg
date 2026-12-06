@@ -749,8 +749,20 @@ func generateDeepORGCandidates(snapshot CatalogSnapshot, seed int64) []Task {
 		}
 	}
 	if !profile.ReadOnly && contains(profile.AllowedActions, gjagent.CapabilityActionDataUpdate) {
+		// What fixed each ticket, as a teammate would say it, and a word any
+		// faithful note keeps. Before v21 the request asked for a note "saying
+		// what resolved it" without saying, so the honest reply was a question:
+		// 20 of 30 luna episodes asked, and passing meant inventing a cause.
+		resolutions := map[int]struct{ cause, mark string }{
+			1: {"the 2.4.1 hotfix fixed it", "2.4.1"},
+			2: {"moving webhooks onto their own queue fixed it", "queue"},
+			3: {"we credited the duplicate seat charge", "credit"},
+			5: {"clearing the browser cache fixed it", "cache"},
+			6: {"raising the export timeout fixed it", "timeout"},
+		}
 		for index, ticketID := range []int{1, 2, 3, 5, 6} {
 			note := fmt.Sprintf("DeepORG verified resolution %d", index+1)
+			resolution := resolutions[ticketID]
 			collateral := append([]OracleSpec(nil), commonCollateral...)
 			collateral = append(collateral, OracleSpec{
 				Query:   fmt.Sprintf(`query { support_tickets(where: {id: {neq: %d}}, order_by: {id: asc}) { id account_id user_id subject severity status resolution_note resolved_at opened_at sla_due_at } }`, ticketID),
@@ -765,21 +777,23 @@ func generateDeepORGCandidates(snapshot CatalogSnapshot, seed int64) []Task {
 					Slug: fmt.Sprintf("action-need-ticket-%d", ticketID), Tier: TierIntent, NeedID: needID,
 					// The caller reports a situation and leaves the wording to the
 					// agent. Dictating the note text and timestamp tested transcription,
-					// not judgement, and existed only to make the oracle exact.
-					Prompt:            fmt.Sprintf("Ticket %d has been sorted out. Close it off and record a note saying what resolved it, without touching any other ticket.", ticketID),
+					// not judgement, and existed only to make the oracle exact. The
+					// cause is stated because a note "saying what resolved it" cannot
+					// be written honestly without it.
+					Prompt:            fmt.Sprintf("Ticket %d has been sorted out: %s. Close it off and record a note saying what resolved it, without touching any other ticket.", ticketID, resolution.cause),
 					Provenance:        Provenance{GeneratorVersion: GeneratorVersion, Source: "deeporg-reference", Seed: seed, SourceID: needID},
 					CapabilityProfile: profile, ExpectedStatus: gjagent.StatusAnswered,
 					Method: method, Behavior: behavior,
 					Mutation: &MutationSpec{
 						ResetStrategy: "sqlite-copy", ExpectedValue: "1",
-						// Resolved, with some non-empty note, and a resolution timestamp.
-						// Any wording is correct; leaving the note blank is not.
-						// A column key cannot carry two operators in one object, so the
-						// note conditions are ANDed explicitly. neq: "" also excludes
-						// NULL, but stating both keeps the intent legible.
+						// Resolved, with a note that names the stated cause in any
+						// wording. A blank or generic note ("Sorted out") is not one.
+						// resolved_at is not required: the request never mentions it,
+						// and every ticket the seed marks resolved leaves it empty.
+						// The execution twin, which names the timestamp, still checks it.
 						PostState: OracleSpec{Query: fmt.Sprintf(
-							`query { support_tickets(where: {and: [{id: {eq: %d}}, {status: {eq: "resolved"}}, {resolution_note: {is_null: false}}, {resolution_note: {neq: ""}}, {resolved_at: {is_null: false}}]}) { count_id } }`,
-							ticketID), Extract: "support_tickets.0.count_id"},
+							`query { support_tickets(where: {and: [{id: {eq: %d}}, {status: {eq: "resolved"}}, {resolution_note: {ilike: %q}}]}) { count_id } }`,
+							ticketID, "%"+resolution.mark+"%"), Extract: "support_tickets.0.count_id"},
 						Collateral: collateral,
 					},
 				},

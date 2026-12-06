@@ -718,3 +718,35 @@ func TestGeneratedTasksNeverSendEarlierTurns(t *testing.T) {
 		}
 	}
 }
+
+// TestNeedTicketGradesOnlyWhatTheRequestStates pins the v21 fix. The request
+// asked for a note "saying what resolved it" without saying, so the honest
+// reply was a question and a pass meant inventing a cause; the post-state also
+// required a timestamp the request never named. Now the cause is in the
+// request, the note must carry it, and nothing unstated is graded.
+func TestNeedTicketGradesOnlyWhatTheRequestStates(t *testing.T) {
+	snapshot := deeporgWatchSnapshot()
+	snapshot.Status.AllowedActions = append(snapshot.Status.AllowedActions, gjagent.CapabilityActionDataUpdate)
+	checked := 0
+	for _, task := range generateDeepORGCandidates(snapshot, 23) {
+		if !strings.HasPrefix(task.Slug, "action-need-ticket-") {
+			continue
+		}
+		checked++
+		query := task.Mutation.PostState.Query
+		match := regexp.MustCompile(`resolution_note: \{ilike: "%([^"%]+)%"\}`).FindStringSubmatch(query)
+		if match == nil {
+			t.Errorf("%s does not check the note names the cause: %s", task.Slug, query)
+			continue
+		}
+		if !strings.Contains(task.Prompt, match[1]) {
+			t.Errorf("%s grades the note for %q, which the request never says: %s", task.Slug, match[1], task.Prompt)
+		}
+		if strings.Contains(query, "resolved_at") {
+			t.Errorf("%s grades resolved_at, which the request never mentions: %s", task.Slug, query)
+		}
+	}
+	if checked != 5 {
+		t.Fatalf("checked %d need-ticket tasks, want 5", checked)
+	}
+}
