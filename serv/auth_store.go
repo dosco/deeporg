@@ -417,6 +417,46 @@ func (st *sqlAuthStore) upsert(ctx context.Context, kind, id string, v any, expi
 	return err
 }
 
+// insertIfAbsent inserts (kind, id) at version 0 only when no row exists yet.
+// It returns false without error if another caller already created the row.
+func (st *sqlAuthStore) insertIfAbsent(ctx context.Context, kind, id string, v any, expiresAt time.Time) (bool, error) {
+	data, err := json.Marshal(v)
+	if err != nil {
+		return false, err
+	}
+	now := time.Now().UnixMilli()
+	query := `INSERT INTO {t} (kind, id, lookup_key, state_key, data, version, expires_at, created_at, updated_at) VALUES (?, ?, '', '', ?, 0, ?, ?, ?) `
+	switch st.dbType {
+	case "mysql", "mariadb":
+		query = `INSERT IGNORE INTO {t} (kind, id, lookup_key, state_key, data, version, expires_at, created_at, updated_at) VALUES (?, ?, '', '', ?, 0, ?, ?, ?)`
+	default:
+		query += `ON CONFLICT (kind, id) DO NOTHING`
+	}
+	res, err := st.db.ExecContext(ctx, st.q(query), kind, id, string(data), unixMilli(expiresAt), now, now)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n == 1, err
+}
+
+// updateIfVersion replaces a row's data and expiration only when its stored
+// version matches expectedVersion, incrementing version by 1.
+func (st *sqlAuthStore) updateIfVersion(ctx context.Context, kind, id string, v any, expectedVersion int64, expiresAt time.Time) (bool, error) {
+	data, err := json.Marshal(v)
+	if err != nil {
+		return false, err
+	}
+	res, err := st.db.ExecContext(ctx,
+		st.q(`UPDATE {t} SET data = ?, expires_at = ?, updated_at = ?, version = version + 1 WHERE kind = ? AND id = ? AND version = ?`),
+		string(data), unixMilli(expiresAt), time.Now().UnixMilli(), kind, id, expectedVersion)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n == 1, err
+}
+
 // cas replaces a row's data (and state_key) only if nobody else has written
 // it since it was read at version.
 func (st *sqlAuthStore) cas(ctx context.Context, kind string, row *authStoreRow, v any, stateKey string) (bool, error) {

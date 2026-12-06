@@ -3,6 +3,7 @@ package serv
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"regexp"
@@ -88,7 +89,7 @@ func (s *graphjinService) setupChooseModel(w http.ResponseWriter, r *http.Reques
 	lock := s.configLocker()
 	lock.Lock()
 	defer lock.Unlock()
-	doc, err := readStoredConfig(ctx, s.accounts.store, s.conf.storeSealKey)
+	doc, version, err := readStoredConfigWithVersion(ctx, s.accounts.store, s.conf.storeSealKey)
 	if err != nil {
 		writeJSONStatus(w, http.StatusInternalServerError, map[string]any{"error": "could not read the stored configuration"})
 		return
@@ -104,9 +105,17 @@ func (s *graphjinService) setupChooseModel(w http.ResponseWriter, r *http.Reques
 		writeJSONStatus(w, http.StatusInternalServerError, map[string]any{"error": "could not save the key"})
 		return
 	}
-	if err := writeStoredConfig(ctx, s.accounts.store, s.conf.storeSealKey, updated); err != nil {
-		writeJSONStatus(w, http.StatusInternalServerError, map[string]any{"error": "could not save the model choice"})
-		return
+	if _, err := writeStoredConfigIfVersion(ctx, s.accounts.store, s.conf.storeSealKey, updated, version); err != nil {
+		if !errors.Is(err, ErrStoredConfigChanged) {
+			writeJSONStatus(w, http.StatusInternalServerError, map[string]any{"error": "could not save the model choice"})
+			return
+		}
+		if _, err := updateStoredConfig(ctx, s.accounts.store, s.conf.storeSealKey, func(latest string) (string, error) {
+			return storedConfigWithModel(latest, provider, model)
+		}); err != nil {
+			writeStoredConfigUpdateError(w, err, "could not save the model choice")
+			return
+		}
 	}
 	if s.log != nil {
 		s.log.Infof("setup: model provider set to %s", provider)

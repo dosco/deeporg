@@ -654,29 +654,39 @@ Examples:
 			if err != nil {
 				log.Fatalf("%s", err)
 			}
+			version, err := serv.StoredConfigVersion(context.Background(), sc.Store)
+			if err != nil {
+				log.Fatalf("%s", err)
+			}
 			raw, err := os.ReadFile(args[0])
 			if err != nil {
 				log.Fatalf("%s", err)
 			}
-			doc := string(raw)
-			if err := serv.ValidateStoredConfig(doc); err != nil {
+			if _, err := importStoredConfig(context.Background(), sc, string(raw), version); err != nil {
+				if errors.Is(err, serv.ErrStoredConfigChanged) {
+					log.Fatalf("the stored configuration changed while importing; run the command again")
+				}
 				log.Fatalf("%s: %s", args[0], err)
-			}
-			// Load it the way the server will, so a document that cannot
-			// start the server is refused here and not at the next restart.
-			merged, _, err := serv.MergeStoredConfig(startBaseConfig(sc), doc)
-			if err != nil {
-				log.Fatalf("%s: %s", args[0], err)
-			}
-			if _, err := serv.NewConfig(merged, "yaml"); err != nil {
-				log.Fatalf("%s: %s", args[0], err)
-			}
-			if err := serv.WriteStoredConfig(context.Background(), sc.Store, sc.sealKey(), doc); err != nil {
-				log.Fatalf("%s", err)
 			}
 			fmt.Printf("Stored the configuration from %s. A running DeepORG loads it within a few seconds.\n", args[0])
 		},
 	}
+}
+
+func importStoredConfig(ctx context.Context, sc *startConfig, doc, expectedVersion string) (string, error) {
+	if err := serv.ValidateStoredConfig(doc); err != nil {
+		return "", err
+	}
+	// Load it the way the server will, so a document that cannot
+	// start the server is refused here and not at the next restart.
+	merged, _, err := serv.MergeStoredConfig(startBaseConfig(sc), doc)
+	if err != nil {
+		return "", err
+	}
+	if _, err := serv.NewConfig(merged, "yaml"); err != nil {
+		return "", err
+	}
+	return serv.WriteStoredConfigIfVersion(ctx, sc.Store, sc.sealKey(), doc, expectedVersion)
 }
 
 func configExportCmd() *cobra.Command {

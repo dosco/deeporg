@@ -304,18 +304,10 @@ func (s *graphjinService) setupConnectDatabase(w http.ResponseWriter, r *http.Re
 	lock := s.configLocker()
 	lock.Lock()
 	defer lock.Unlock()
-	doc, err := readStoredConfig(ctx, s.accounts.store, s.conf.storeSealKey)
-	if err != nil {
-		writeJSONStatus(w, http.StatusInternalServerError, map[string]any{"error": "could not read the stored configuration"})
-		return
-	}
-	updated, err := storedConfigWithSource(doc, source)
-	if err != nil {
-		writeJSONStatus(w, http.StatusInternalServerError, map[string]any{"error": err.Error()})
-		return
-	}
-	if err := writeStoredConfig(ctx, s.accounts.store, s.conf.storeSealKey, updated); err != nil {
-		writeJSONStatus(w, http.StatusInternalServerError, map[string]any{"error": "could not save the connection"})
+	if _, err := updateStoredConfig(ctx, s.accounts.store, s.conf.storeSealKey, func(doc string) (string, error) {
+		return storedConfigWithSource(doc, source)
+	}); err != nil {
+		writeStoredConfigUpdateError(w, err, "could not save the connection")
 		return
 	}
 	if s.log != nil {
