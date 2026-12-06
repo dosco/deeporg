@@ -384,10 +384,18 @@ func openStoreSettings(ctx context.Context, store string) (*sqlAuthStore, func()
 	}
 	done := func() { db.Close() } //nolint:errcheck
 	where := storeAddressForError(store)
-	unlock, err := lockStoreTables(ctx, db, dbType)
+	st, err := initSQLAuthStore(ctx, db, dbType, schema, where)
 	if err != nil {
 		done()
-		return nil, nil, fmt.Errorf("store %s: %s", where, redactRuntimeError(err))
+		return nil, nil, err
+	}
+	return st, done, nil
+}
+
+func initSQLAuthStore(ctx context.Context, db *sql.DB, dbType, schema, where string) (*sqlAuthStore, error) {
+	unlock, err := lockStoreTables(ctx, db, dbType)
+	if err != nil {
+		return nil, fmt.Errorf("store %s: %s", where, redactRuntimeError(err))
 	}
 	defer unlock()
 	if err := ensureStoreSchema(ctx, db, dbType, schema); err != nil {
@@ -396,15 +404,34 @@ func openStoreSettings(ctx context.Context, store string) (*sqlAuthStore, func()
 	}
 	for _, stmt := range authStoreDDL(dbType, schema) {
 		if _, err := db.ExecContext(ctx, stmt); err != nil {
-			done()
-			return nil, nil, fmt.Errorf("store %s: %s", where, redactRuntimeError(err))
+			return nil, fmt.Errorf("store %s: %s", where, redactRuntimeError(err))
 		}
 	}
 	if err := migrateAuthStoreSchema(ctx, db, dbType, schema); err != nil {
-		done()
-		return nil, nil, fmt.Errorf("store %s: %s", where, redactRuntimeError(err))
+		return nil, fmt.Errorf("store %s: %s", where, redactRuntimeError(err))
 	}
-	return newSQLAuthStore(db, dbType, schema), done, nil
+	return newSQLAuthStore(db, dbType, schema), nil
+}
+
+func (s *graphjinService) hasConfigStore() bool {
+	return s != nil && s.conf != nil && strings.TrimSpace(s.conf.storePath) != ""
+}
+
+func (s *graphjinService) openConfigStore(ctx context.Context) (*sqlAuthStore, func(), error) {
+	if !s.hasConfigStore() {
+		return nil, nil, errors.New("no store path")
+	}
+	if s.accounts != nil && s.accounts.store != nil {
+		return s.accounts.store, func() {}, nil
+	}
+	if db, dbType, _, ok := s.artifactDB(); ok && s.conf.managedArtifactStore {
+		st, err := initSQLAuthStore(ctx, db, dbType, defaultStoreSchema, storeAddressForError(s.conf.storePath))
+		if err != nil {
+			return nil, nil, err
+		}
+		return st, func() {}, nil
+	}
+	return openStoreSettings(ctx, s.conf.storePath)
 }
 
 // DeriveStoreSecret turns the start config's one secret key into a key for
@@ -414,6 +441,157 @@ func DeriveStoreSecret(secretKey, purpose string) string {
 	mac := hmac.New(sha256.New, []byte(secretKey))
 	mac.Write([]byte("deeporg/" + purpose + "/v1"))
 	return hex.EncodeToString(mac.Sum(nil))
+}
+
+func (ms *mcpServer) saveConfigToStore(ctx context.Context, patchArgs, mcpPatch, servPatch map[string]any) error {
+	if ms == nil || ms.service == nil || !ms.service.hasConfigStore() {
+		return fmt.Errorf("config store not available")
+	}
+	// handleUpdateCurrentConfig already holds ms.service.configLocker().
+
+	st, done, err := ms.service.openConfigStore(ctx)
+	if err != nil {
+		return err
+	}
+	defer done()
+
+	doc, err := readStoredConfig(ctx, st, ms.service.conf.storeSealKey)
+	if err != nil {
+		return err
+	}
+	updated, err := storedConfigWithAppliedChanges(doc, &ms.service.conf.Core, patchArgs, mcpPatch, servPatch)
+	if err != nil {
+		return err
+	}
+	return writeStoredConfig(ctx, st, ms.service.conf.storeSealKey, updated)
+}
+
+func storedConfigWithAppliedChanges(doc string, conf *core.Config, patchArgs, mcpPatch, servPatch map[string]any) (string, error) {
+	settings, err := parseStoredConfig(doc)
+	if err != nil {
+		return "", err
+	}
+	if conf != nil {
+		if conf.IsSourcesUsed() {
+			for _, k := range []string{"database", "databases", "metadata", "catalog", "filesystems", "openapi", "openapi_specs_dir"} {
+				delete(settings, k)
+			}
+			_, touchedSources := patchArgs["sources"]
+			_, touchedUpdate := patchArgs["update_sources"]
+			_, touchedRemove := patchArgs["remove_sources"]
+			_, touchedPatches := patchArgs["source_patches"]
+			if touchedSources || touchedUpdate || touchedRemove || touchedPatches || len(conf.Sources) > 0 {
+				settings["sources"] = conf.Sources
+			}
+			if len(conf.Relationships) > 0 {
+				settings["relationships"] = conf.Relationships
+			} else {
+				delete(settings, "relationships")
+			}
+			if _, patched := patchArgs["system"]; patched || settings["system"] != nil {
+				if len(conf.System.Capabilities) == 0 && len(conf.System.RootAccess) == 0 {
+					delete(settings, "system")
+				} else {
+					settings["system"] = conf.System
+				}
+			}
+			if _, patched := patchArgs["workflows"]; patched || settings["workflows"] != nil {
+				if strings.TrimSpace(conf.Workflows.Path) == "" && len(conf.Workflows.Capabilities) == 0 {
+					delete(settings, "workflows")
+				} else {
+					settings["workflows"] = conf.Workflows
+				}
+			}
+			tables := durableSourceTables(conf.Tables)
+			if len(tables) > 0 {
+				settings["tables"] = tables
+			} else {
+				delete(settings, "tables")
+			}
+		} else {
+			if len(conf.Databases) > 0 {
+				settings["databases"] = conf.Databases
+			} else {
+				delete(settings, "databases")
+			}
+			if len(conf.Tables) > 0 {
+				settings["tables"] = conf.Tables
+			} else {
+				delete(settings, "tables")
+			}
+		}
+		roles := durableSourceRoles(conf.Roles)
+		if len(roles) > 0 {
+			settings["roles"] = roles
+		} else {
+			delete(settings, "roles")
+		}
+		if len(conf.Blocklist) > 0 {
+			settings["blocklist"] = conf.Blocklist
+		} else {
+			delete(settings, "blocklist")
+		}
+		if len(conf.Functions) > 0 {
+			settings["functions"] = conf.Functions
+		} else {
+			delete(settings, "functions")
+		}
+		if len(conf.Resolvers) > 0 {
+			settings["resolvers"] = conf.Resolvers
+		} else {
+			delete(settings, "resolvers")
+		}
+	}
+	if len(mcpPatch) > 0 {
+		mergeSettingsSection(settings, "mcp", mcpPatch)
+	}
+	for k, v := range servPatch {
+		if m, ok := v.(map[string]any); ok {
+			mergeSettingsSection(settings, k, m)
+			continue
+		}
+		settings[k] = v
+	}
+	for _, k := range storedConfigRefusedKeys {
+		delete(settings, k)
+	}
+	out, err := yaml.Marshal(settings)
+	if err != nil {
+		return "", err
+	}
+	return string(out), nil
+}
+
+// durableSourceRoles strips generated RoleTable rules added at runtime so
+// serialized roles remain valid when reloaded in sources mode.
+func durableSourceRoles(roles []core.Role) []core.Role {
+	out := make([]core.Role, 0, len(roles))
+	for _, role := range roles {
+		filtered := role
+		filtered.Tables = nil
+		for _, rt := range role.Tables {
+			if !rt.Generated {
+				filtered.Tables = append(filtered.Tables, rt)
+			}
+		}
+		out = append(out, filtered)
+	}
+	return out
+}
+
+func mergeSettingsSection(settings map[string]any, key string, patch map[string]any) {
+	existing, ok := settings[key].(map[string]any)
+	if !ok {
+		existing = map[string]any{}
+	}
+	for k, v := range patch {
+		if subPatch, ok := v.(map[string]any); ok {
+			mergeSettingsSection(existing, k, subPatch)
+			continue
+		}
+		existing[k] = v
+	}
+	settings[key] = existing
 }
 
 // SetupLink returns the address that creates the first admin, or "" once an

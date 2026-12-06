@@ -355,6 +355,10 @@ func hydrateConfigSecrets(target any, ks *localKeystore) error {
 }
 
 func sealCoreConfigSecrets(conf *core.Config, ks *localKeystore) (map[string]struct{}, error) {
+	return sealCoreConfigSecretsWithOptions(conf, ks, false)
+}
+
+func sealCoreConfigSecretsWithOptions(conf *core.Config, ks *localKeystore, managedArtifactStore bool) (map[string]struct{}, error) {
 	usedRefs := make(map[string]struct{})
 	err := transformConfigSecretStrings(conf, func(path []string, value string) (string, error) {
 		if !configSecretPathSensitive(path) {
@@ -390,7 +394,7 @@ func sealCoreConfigSecrets(conf *core.Config, ks *localKeystore) (map[string]str
 	// and the next patch does not see every source as changed.
 	if conf.IsSourcesUsed() {
 		derived := cloneCoreConfig(*conf)
-		if err := derived.RenormalizeSources(); err != nil {
+		if err := renormalizeCoreSourcesWithManagedArtifacts(managedArtifactStore, &derived); err != nil {
 			return nil, err
 		}
 		sources := sourceConfigByCatalogName(conf.Sources)

@@ -5,6 +5,7 @@ import (
 	"os"
 	"strings"
 
+	"github.com/dosco/graphjin/core/v3"
 	"github.com/dosco/graphjin/core/v3/featurecap"
 	"github.com/dosco/graphjin/core/v3/sourcecap"
 )
@@ -156,18 +157,39 @@ func validateServiceTasksConfig(conf *Config) error {
 	return nil
 }
 
-func validateCoreSourcesWithManagedArtifacts(conf *Config) error {
-	if conf == nil || !conf.managedArtifactStore {
-		return conf.Core.ValidateIsSourcesUsed()
+func withManagedArtifactValidationBypass(managed bool, c *core.Config, fn func() error) error {
+	if !managed || c == nil {
+		return fn()
 	}
-	artifacts, watches, tasks := conf.Core.Artifacts, conf.Core.Watches, conf.Core.Tasks
-	conf.Core.Artifacts.Enabled = false
-	conf.Core.Artifacts.Source = ""
-	conf.Core.Watches.Enabled = false
-	conf.Core.Tasks.Enabled = false
-	err := conf.Core.ValidateIsSourcesUsed()
-	conf.Core.Artifacts, conf.Core.Watches, conf.Core.Tasks = artifacts, watches, tasks
+	artifacts, watches, tasks := c.Artifacts, c.Watches, c.Tasks
+	c.Artifacts.Enabled = false
+	c.Artifacts.Source = ""
+	c.Watches.Enabled = false
+	c.Tasks.Enabled = false
+	err := fn()
+	c.Artifacts, c.Watches, c.Tasks = artifacts, watches, tasks
 	return err
+}
+
+func validateCoreIsSourcesUsedWithManagedArtifacts(managed bool, c *core.Config) error {
+	if c == nil {
+		return nil
+	}
+	return withManagedArtifactValidationBypass(managed, c, c.ValidateIsSourcesUsed)
+}
+
+func renormalizeCoreSourcesWithManagedArtifacts(managed bool, c *core.Config) error {
+	if c == nil {
+		return nil
+	}
+	return withManagedArtifactValidationBypass(managed, c, c.RenormalizeSources)
+}
+
+func validateCoreSourcesWithManagedArtifacts(conf *Config) error {
+	if conf == nil {
+		return nil
+	}
+	return validateCoreIsSourcesUsedWithManagedArtifacts(conf.managedArtifactStore, &conf.Core)
 }
 
 // hasUserSuppliedLegacyDatabase reports whether the user has explicitly
@@ -208,15 +230,5 @@ func normalizeServiceSources(conf *Config) error {
 			source.ReadOnly = true
 		}
 	}
-	if !conf.managedArtifactStore {
-		return conf.Core.NormalizeSources()
-	}
-	artifacts, watches, tasks := conf.Core.Artifacts, conf.Core.Watches, conf.Core.Tasks
-	conf.Core.Artifacts.Enabled = false
-	conf.Core.Artifacts.Source = ""
-	conf.Core.Watches.Enabled = false
-	conf.Core.Tasks.Enabled = false
-	err := conf.Core.NormalizeSources()
-	conf.Core.Artifacts, conf.Core.Watches, conf.Core.Tasks = artifacts, watches, tasks
-	return err
+	return withManagedArtifactValidationBypass(conf.managedArtifactStore, &conf.Core, conf.Core.NormalizeSources)
 }
