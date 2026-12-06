@@ -750,3 +750,33 @@ func TestNeedTicketGradesOnlyWhatTheRequestStates(t *testing.T) {
 		t.Fatalf("checked %d need-ticket tasks, want 5", checked)
 	}
 }
+
+// TestKnownCountMethodAcceptsTheColumnCount pins the v22 rule. COUNT(column)
+// leaves out NULLs, so counting the column answers "how many have a known X"
+// as directly as a not-null filter does; both are database-side.
+func TestKnownCountMethodAcceptsTheColumnCount(t *testing.T) {
+	pattern := regexp.MustCompile(knownCountMethodPattern("mrr_cents", "id"))
+	for _, query := range []string{
+		`query { accounts { count_mrr_cents } }`,
+		`query { accounts { count_mrr_cents: count(column: mrr_cents) } }`,
+		`query { accounts { known: count(column: "mrr_cents") } }`,
+		`query { accounts { count_mrr_cents sum_mrr_cents } }`,
+		`query { accounts(where: { mrr_cents: { is_null: false } }) { count_id } }`,
+		`query { accounts(where: { not: { mrr_cents: { is_null: true } } }) { count_id } }`,
+	} {
+		if !pattern.MatchString(query) {
+			t.Errorf("a database-side count of known mrr_cents was refused: %s", query)
+		}
+	}
+	for _, query := range []string{
+		`query { accounts { count_id } }`,
+		`query { accounts { count_mrr_cents: count_id } }`,
+		`query { accounts { count_mrr_cents_total } }`,
+		`query { accounts { id mrr_cents } }`,
+		`query { accounts { count_plan } }`,
+	} {
+		if pattern.MatchString(query) {
+			t.Errorf("a query that does not count known mrr_cents passed: %s", query)
+		}
+	}
+}

@@ -6,7 +6,7 @@ import (
 	"encoding/json"
 )
 
-const PublicBenchmarkGeneration = "2028.7"
+const PublicBenchmarkGeneration = "2028.8"
 
 type PublicBenchmarkSpec struct {
 	Generation       string  `json:"generation"`
@@ -92,7 +92,17 @@ func PublicBenchmark() PublicBenchmarkSpec {
 // by the execution twins that ask for it. The other 108 tasks are
 // byte-identical to 2028.6 and the catalog is unchanged.
 // `deeporg eval freeze-suite --replace action-need-ticket` reproduces the file.
-const publicBenchmarkSuiteFingerprint = "6745dd809a6fe45d13e3c651c65ed6dd"
+//
+// Generation 2028.8 widens the method rule of the thirteen "known <column>"
+// discovery tasks in place. A count of the column itself (count_<column>,
+// count(column: <column>)) is COUNT(<column>), which leaves out NULLs, so it
+// answers the question as directly as a not-null filter; only the filter
+// passed, and 53 of 58 failed discovery attempts over four gpt-6-luna runs were
+// right answers refused that way. An unfiltered row count or a list of the
+// column's current values still fails. Prompts and oracles are unchanged and
+// the other 100 tasks are byte-identical to 2028.7.
+// `deeporg eval freeze-suite --replace discovery-table-` reproduces the file.
+const publicBenchmarkSuiteFingerprint = "31d839acf6aa3e531e7ff3c4b7460088"
 
 // PublicBenchmarkRollupVersion freezes the capability-rollup mapping below.
 // The board's single recall conflates two different deployment questions —

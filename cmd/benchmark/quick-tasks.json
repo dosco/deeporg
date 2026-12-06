@@ -1,5 +1,5 @@
 {
-  "suite": "DeepORG Public Benchmark 2028.7",
+  "suite": "DeepORG Public Benchmark 2028.8",
   "repeats": 1,
   "selection": "scripts/select-quick-tasks.py: per family, the tasks whose past pass rate best tracks a run's full-suite score",
   "tasks": [
@@ -18,14 +18,14 @@
     "gjv1_9a518c54381c569f52c8c9c9",
     "gjv1_347bbd1a0db909a5df305d69",
     "gjv1_90aaf6f51e82ed9cd3c5bc56",
-    "gjv1_028d0b7fed24d46783dcf47c",
+    "gjv1_1311503b3eba803244a7ec6c",
     "gjv1_b6e5d635bf90733263bdf7aa",
     "gjv1_fb4ec2a6cc1d4d46a3d014ab",
     "gjv1_79e0e851b6a97767cb8223e2",
     "gjv1_8a35057583225981e4083f74",
-    "gjv1_991ff7d69f25033949908ae4",
+    "gjv1_068af4a9eb051370b0fff0f0",
     "gjv1_1f8ff9366706a11ebbf063e2",
-    "gjv1_bc642f6bf1af5aa97dcc1a5b",
+    "gjv1_b320240466e11d4c51aeb14c",
     "gjv1_71673cd67b681bed192190c4",
     "gjv1_0182e34daa8207d10033859e"
   ]

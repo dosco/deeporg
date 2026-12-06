@@ -73,7 +73,12 @@ const (
 	// the post-state also required a resolution timestamp the request never
 	// mentioned. The note must now name the stated cause and the timestamp is
 	// left to the execution twin, which asks for it.
-	GeneratorVersion = "graphjin.eval.generator/v21"
+	// v22: a "known <column>" discovery task also accepts the count of the
+	// column itself (count_<column>, count(column: <column>)), which is
+	// COUNT(<column>) and leaves out NULLs. Only the not-null filter passed
+	// before, so 53 of 58 failed discovery attempts in four gpt-6-luna runs
+	// were correct answers the method rule refused.
+	GeneratorVersion = "graphjin.eval.generator/v22"
 	// RewardVersion v6: a dimension that starts with a number is no longer
 	// satisfied by a larger number ending in the same digits. "24 hours"
 	// contains "4 hours", so an answer stating the wrong service level scored as
@@ -113,6 +118,7 @@ var SupportedGeneratorVersions = []string{
 	"graphjin.eval.generator/v18",
 	"graphjin.eval.generator/v19",
 	"graphjin.eval.generator/v20",
+	"graphjin.eval.generator/v21",
 	GeneratorVersion,
 }
 

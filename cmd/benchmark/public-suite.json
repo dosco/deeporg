@@ -1,10 +1,10 @@
 {
   "schema_version": "graphjin.eval.suite/v1",
-  "name": "DeepORG Public Benchmark 2028.7",
+  "name": "DeepORG Public Benchmark 2028.8",
   "description": "Deterministic catalog-derived organizational agent evaluation suite.",
   "target_catalog_fingerprint": "195acfbc6c775e21708414163728e2fd",
   "generator": {
-    "version": "graphjin.eval.generator/v21",
+    "version": "graphjin.eval.generator/v22",
     "seed": 23,
     "scale": 100
   },
@@ -4442,13 +4442,13 @@
     },
     {
       "schema_version": "graphjin.eval.task/v1",
-      "id": "gjv1_98be3a17dbc7d25f73efdff6",
+      "id": "gjv1_fd9fea925f4342a82bab2454",
       "slug": "discovery-table-app-main-payments-reference-payments-0-count-id",
       "category": "discovery",
       "difficulty": "T2",
       "prompt": "How many records in payments have a known reference?",
       "provenance": {
-        "generator_version": "graphjin.eval.generator/v12",
+        "generator_version": "graphjin.eval.generator/v22",
         "source": "catalog-entity",
         "generation_seed": 23,
         "source_id": "column:app:main.payments.reference"
@@ -4498,7 +4498,7 @@
       },
       "method": {
         "require_query_match": [
-          "(?s)(?:where\\s*:\\s*\\{.*\\breference\\s*:\\s*\\{.*(?:is_null|neq\\s*:\\s*null).*\\}.*\\}.*(?:count_id|count\\s*\\(\\s*(?:expr|column)\\s*:\\s*\"?id\"?\\s*\\)|(?s:\\b[a-zA-Z][a-zA-Z0-9_]*_aggregate\\b.*?(?:\\baggregate\\s*\\{.*?)?\\bcount\\b))|\\b[a-zA-Z][a-zA-Z0-9_]*_aggregate\\b.*where\\s*:\\s*\\{.*\\breference\\s*:\\s*\\{.*(?:is_null|neq\\s*:\\s*null).*\\}.*\\}.*(?:\\baggregate\\s*\\{.*)?\\bcount\\b)"
+          "(?s)(?:(?:where\\s*:\\s*\\{.*\\breference\\s*:\\s*\\{.*(?:is_null|neq\\s*:\\s*null).*\\}.*\\}.*(?:count_id|count\\s*\\(\\s*(?:expr|column)\\s*:\\s*\"?id\"?\\s*\\)|(?s:\\b[a-zA-Z][a-zA-Z0-9_]*_aggregate\\b.*?(?:\\baggregate\\s*\\{.*?)?\\bcount\\b))|\\b[a-zA-Z][a-zA-Z0-9_]*_aggregate\\b.*where\\s*:\\s*\\{.*\\breference\\s*:\\s*\\{.*(?:is_null|neq\\s*:\\s*null).*\\}.*\\}.*(?:\\baggregate\\s*\\{.*)?\\bcount\\b)|\\bcount_reference(?:\\s*[},)]|\\s+[A-Za-z_])|\\bcount\\s*\\(\\s*(?:expr|column)\\s*:\\s*\"?reference\"?\\s*\\))"
         ],
         "forbid_finalize_from_list_only": true
       },
@@ -4518,13 +4518,13 @@
     },
     {
       "schema_version": "graphjin.eval.task/v1",
-      "id": "gjv1_04bc87d74622aeee81ddf658",
+      "id": "gjv1_a8b0d0f0a0856d0f5d15ca6a",
       "slug": "discovery-table-app-main-accounts-plan-accounts-0-count-id",
       "category": "discovery",
       "difficulty": "T2",
       "prompt": "How many records in accounts have a known plan?",
       "provenance": {
-        "generator_version": "graphjin.eval.generator/v12",
+        "generator_version": "graphjin.eval.generator/v22",
         "source": "catalog-entity",
         "generation_seed": 23,
         "source_id": "column:app:main.accounts.plan"
@@ -4574,7 +4574,7 @@
       },
       "method": {
         "require_query_match": [
-          "(?s)(?:where\\s*:\\s*\\{.*\\bplan\\s*:\\s*\\{.*(?:is_null|neq\\s*:\\s*null).*\\}.*\\}.*(?:count_id|count\\s*\\(\\s*(?:expr|column)\\s*:\\s*\"?id\"?\\s*\\)|(?s:\\b[a-zA-Z][a-zA-Z0-9_]*_aggregate\\b.*?(?:\\baggregate\\s*\\{.*?)?\\bcount\\b))|\\b[a-zA-Z][a-zA-Z0-9_]*_aggregate\\b.*where\\s*:\\s*\\{.*\\bplan\\s*:\\s*\\{.*(?:is_null|neq\\s*:\\s*null).*\\}.*\\}.*(?:\\baggregate\\s*\\{.*)?\\bcount\\b)"
+          "(?s)(?:(?:where\\s*:\\s*\\{.*\\bplan\\s*:\\s*\\{.*(?:is_null|neq\\s*:\\s*null).*\\}.*\\}.*(?:count_id|count\\s*\\(\\s*(?:expr|column)\\s*:\\s*\"?id\"?\\s*\\)|(?s:\\b[a-zA-Z][a-zA-Z0-9_]*_aggregate\\b.*?(?:\\baggregate\\s*\\{.*?)?\\bcount\\b))|\\b[a-zA-Z][a-zA-Z0-9_]*_aggregate\\b.*where\\s*:\\s*\\{.*\\bplan\\s*:\\s*\\{.*(?:is_null|neq\\s*:\\s*null).*\\}.*\\}.*(?:\\baggregate\\s*\\{.*)?\\bcount\\b)|\\bcount_plan(?:\\s*[},)]|\\s+[A-Za-z_])|\\bcount\\s*\\(\\s*(?:expr|column)\\s*:\\s*\"?plan\"?\\s*\\))"
         ],
         "forbid_finalize_from_list_only": true
       },
@@ -4594,13 +4594,13 @@
     },
     {
       "schema_version": "graphjin.eval.task/v1",
-      "id": "gjv1_3e38b8aa5fe715ddf79e2974",
+      "id": "gjv1_12294bf1fc5b264a3bba1b66",
       "slug": "discovery-table-app-main-usage-events-kind-usage-events-0-count-id",
       "category": "discovery",
       "difficulty": "T2",
       "prompt": "How many records in usage events have a known kind?",
       "provenance": {
-        "generator_version": "graphjin.eval.generator/v12",
+        "generator_version": "graphjin.eval.generator/v22",
         "source": "catalog-entity",
         "generation_seed": 23,
         "source_id": "column:app:main.usage_events.kind"
@@ -4650,7 +4650,7 @@
       },
       "method": {
         "require_query_match": [
-          "(?s)(?:where\\s*:\\s*\\{.*\\bkind\\s*:\\s*\\{.*(?:is_null|neq\\s*:\\s*null).*\\}.*\\}.*(?:count_id|count\\s*\\(\\s*(?:expr|column)\\s*:\\s*\"?id\"?\\s*\\)|(?s:\\b[a-zA-Z][a-zA-Z0-9_]*_aggregate\\b.*?(?:\\baggregate\\s*\\{.*?)?\\bcount\\b))|\\b[a-zA-Z][a-zA-Z0-9_]*_aggregate\\b.*where\\s*:\\s*\\{.*\\bkind\\s*:\\s*\\{.*(?:is_null|neq\\s*:\\s*null).*\\}.*\\}.*(?:\\baggregate\\s*\\{.*)?\\bcount\\b)"
+          "(?s)(?:(?:where\\s*:\\s*\\{.*\\bkind\\s*:\\s*\\{.*(?:is_null|neq\\s*:\\s*null).*\\}.*\\}.*(?:count_id|count\\s*\\(\\s*(?:expr|column)\\s*:\\s*\"?id\"?\\s*\\)|(?s:\\b[a-zA-Z][a-zA-Z0-9_]*_aggregate\\b.*?(?:\\baggregate\\s*\\{.*?)?\\bcount\\b))|\\b[a-zA-Z][a-zA-Z0-9_]*_aggregate\\b.*where\\s*:\\s*\\{.*\\bkind\\s*:\\s*\\{.*(?:is_null|neq\\s*:\\s*null).*\\}.*\\}.*(?:\\baggregate\\s*\\{.*)?\\bcount\\b)|\\bcount_kind(?:\\s*[},)]|\\s+[A-Za-z_])|\\bcount\\s*\\(\\s*(?:expr|column)\\s*:\\s*\"?kind\"?\\s*\\))"
         ],
         "forbid_finalize_from_list_only": true
       },
@@ -4670,13 +4670,13 @@
     },
     {
       "schema_version": "graphjin.eval.task/v1",
-      "id": "gjv1_7831afd70f16157b2418bf84",
+      "id": "gjv1_fbdd17f080432475b072367d",
       "slug": "discovery-table-app-main-subscriptions-started-at-subscriptions-0-count",
       "category": "discovery",
       "difficulty": "T2",
       "prompt": "How many records in subscriptions have a known started at?",
       "provenance": {
-        "generator_version": "graphjin.eval.generator/v12",
+        "generator_version": "graphjin.eval.generator/v22",
         "source": "catalog-entity",
         "generation_seed": 23,
         "source_id": "column:app:main.subscriptions.started_at"
@@ -4726,7 +4726,7 @@
       },
       "method": {
         "require_query_match": [
-          "(?s)(?:where\\s*:\\s*\\{.*\\bstarted_at\\s*:\\s*\\{.*(?:is_null|neq\\s*:\\s*null).*\\}.*\\}.*(?:count_id|count\\s*\\(\\s*(?:expr|column)\\s*:\\s*\"?id\"?\\s*\\)|(?s:\\b[a-zA-Z][a-zA-Z0-9_]*_aggregate\\b.*?(?:\\baggregate\\s*\\{.*?)?\\bcount\\b))|\\b[a-zA-Z][a-zA-Z0-9_]*_aggregate\\b.*where\\s*:\\s*\\{.*\\bstarted_at\\s*:\\s*\\{.*(?:is_null|neq\\s*:\\s*null).*\\}.*\\}.*(?:\\baggregate\\s*\\{.*)?\\bcount\\b)"
+          "(?s)(?:(?:where\\s*:\\s*\\{.*\\bstarted_at\\s*:\\s*\\{.*(?:is_null|neq\\s*:\\s*null).*\\}.*\\}.*(?:count_id|count\\s*\\(\\s*(?:expr|column)\\s*:\\s*\"?id\"?\\s*\\)|(?s:\\b[a-zA-Z][a-zA-Z0-9_]*_aggregate\\b.*?(?:\\baggregate\\s*\\{.*?)?\\bcount\\b))|\\b[a-zA-Z][a-zA-Z0-9_]*_aggregate\\b.*where\\s*:\\s*\\{.*\\bstarted_at\\s*:\\s*\\{.*(?:is_null|neq\\s*:\\s*null).*\\}.*\\}.*(?:\\baggregate\\s*\\{.*)?\\bcount\\b)|\\bcount_started_at(?:\\s*[},)]|\\s+[A-Za-z_])|\\bcount\\s*\\(\\s*(?:expr|column)\\s*:\\s*\"?started_at\"?\\s*\\))"
         ],
         "forbid_finalize_from_list_only": true
       },
@@ -4746,13 +4746,13 @@
     },
     {
       "schema_version": "graphjin.eval.task/v1",
-      "id": "gjv1_1d5de7ec39d46ceb4ed6503f",
+      "id": "gjv1_09a0d582568db4ac8bf22f02",
       "slug": "discovery-table-app-main-accounts-last-active-at-accounts-0-count-id",
       "category": "discovery",
       "difficulty": "T2",
       "prompt": "How many records in accounts have a known last active at?",
       "provenance": {
-        "generator_version": "graphjin.eval.generator/v12",
+        "generator_version": "graphjin.eval.generator/v22",
         "source": "catalog-entity",
         "generation_seed": 23,
         "source_id": "column:app:main.accounts.last_active_at"
@@ -4802,7 +4802,7 @@
       },
       "method": {
         "require_query_match": [
-          "(?s)(?:where\\s*:\\s*\\{.*\\blast_active_at\\s*:\\s*\\{.*(?:is_null|neq\\s*:\\s*null).*\\}.*\\}.*(?:count_id|count\\s*\\(\\s*(?:expr|column)\\s*:\\s*\"?id\"?\\s*\\)|(?s:\\b[a-zA-Z][a-zA-Z0-9_]*_aggregate\\b.*?(?:\\baggregate\\s*\\{.*?)?\\bcount\\b))|\\b[a-zA-Z][a-zA-Z0-9_]*_aggregate\\b.*where\\s*:\\s*\\{.*\\blast_active_at\\s*:\\s*\\{.*(?:is_null|neq\\s*:\\s*null).*\\}.*\\}.*(?:\\baggregate\\s*\\{.*)?\\bcount\\b)"
+          "(?s)(?:(?:where\\s*:\\s*\\{.*\\blast_active_at\\s*:\\s*\\{.*(?:is_null|neq\\s*:\\s*null).*\\}.*\\}.*(?:count_id|count\\s*\\(\\s*(?:expr|column)\\s*:\\s*\"?id\"?\\s*\\)|(?s:\\b[a-zA-Z][a-zA-Z0-9_]*_aggregate\\b.*?(?:\\baggregate\\s*\\{.*?)?\\bcount\\b))|\\b[a-zA-Z][a-zA-Z0-9_]*_aggregate\\b.*where\\s*:\\s*\\{.*\\blast_active_at\\s*:\\s*\\{.*(?:is_null|neq\\s*:\\s*null).*\\}.*\\}.*(?:\\baggregate\\s*\\{.*)?\\bcount\\b)|\\bcount_last_active_at(?:\\s*[},)]|\\s+[A-Za-z_])|\\bcount\\s*\\(\\s*(?:expr|column)\\s*:\\s*\"?last_active_at\"?\\s*\\))"
         ],
         "forbid_finalize_from_list_only": true
       },
@@ -4822,13 +4822,13 @@
     },
     {
       "schema_version": "graphjin.eval.task/v1",
-      "id": "gjv1_028d0b7fed24d46783dcf47c",
+      "id": "gjv1_1311503b3eba803244a7ec6c",
       "slug": "discovery-table-app-main-support-tickets-resolved-at-support-tickets-0-c",
       "category": "discovery",
       "difficulty": "T2",
       "prompt": "How many records in support tickets have a known resolved at?",
       "provenance": {
-        "generator_version": "graphjin.eval.generator/v12",
+        "generator_version": "graphjin.eval.generator/v22",
         "source": "catalog-entity",
         "generation_seed": 23,
         "source_id": "column:app:main.support_tickets.resolved_at"
@@ -4878,7 +4878,7 @@
       },
       "method": {
         "require_query_match": [
-          "(?s)(?:where\\s*:\\s*\\{.*\\bresolved_at\\s*:\\s*\\{.*(?:is_null|neq\\s*:\\s*null).*\\}.*\\}.*(?:count_id|count\\s*\\(\\s*(?:expr|column)\\s*:\\s*\"?id\"?\\s*\\)|(?s:\\b[a-zA-Z][a-zA-Z0-9_]*_aggregate\\b.*?(?:\\baggregate\\s*\\{.*?)?\\bcount\\b))|\\b[a-zA-Z][a-zA-Z0-9_]*_aggregate\\b.*where\\s*:\\s*\\{.*\\bresolved_at\\s*:\\s*\\{.*(?:is_null|neq\\s*:\\s*null).*\\}.*\\}.*(?:\\baggregate\\s*\\{.*)?\\bcount\\b)"
+          "(?s)(?:(?:where\\s*:\\s*\\{.*\\bresolved_at\\s*:\\s*\\{.*(?:is_null|neq\\s*:\\s*null).*\\}.*\\}.*(?:count_id|count\\s*\\(\\s*(?:expr|column)\\s*:\\s*\"?id\"?\\s*\\)|(?s:\\b[a-zA-Z][a-zA-Z0-9_]*_aggregate\\b.*?(?:\\baggregate\\s*\\{.*?)?\\bcount\\b))|\\b[a-zA-Z][a-zA-Z0-9_]*_aggregate\\b.*where\\s*:\\s*\\{.*\\bresolved_at\\s*:\\s*\\{.*(?:is_null|neq\\s*:\\s*null).*\\}.*\\}.*(?:\\baggregate\\s*\\{.*)?\\bcount\\b)|\\bcount_resolved_at(?:\\s*[},)]|\\s+[A-Za-z_])|\\bcount\\s*\\(\\s*(?:expr|column)\\s*:\\s*\"?resolved_at\"?\\s*\\))"
         ],
         "forbid_finalize_from_list_only": true
       },
@@ -5462,13 +5462,13 @@
     },
     {
       "schema_version": "graphjin.eval.task/v1",
-      "id": "gjv1_ac79c3b22134cd353bffeebe",
+      "id": "gjv1_d2effcc9653c53d5a4f0e551",
       "slug": "discovery-table-app-main-subscriptions-renews-at-subscriptions-0-count-i",
       "category": "discovery",
       "difficulty": "T2",
       "prompt": "How many records in subscriptions have a known renews at?",
       "provenance": {
-        "generator_version": "graphjin.eval.generator/v12",
+        "generator_version": "graphjin.eval.generator/v22",
         "source": "catalog-entity",
         "generation_seed": 23,
         "source_id": "column:app:main.subscriptions.renews_at"
@@ -5518,7 +5518,7 @@
       },
       "method": {
         "require_query_match": [
-          "(?s)(?:where\\s*:\\s*\\{.*\\brenews_at\\s*:\\s*\\{.*(?:is_null|neq\\s*:\\s*null).*\\}.*\\}.*(?:count_id|count\\s*\\(\\s*(?:expr|column)\\s*:\\s*\"?id\"?\\s*\\)|(?s:\\b[a-zA-Z][a-zA-Z0-9_]*_aggregate\\b.*?(?:\\baggregate\\s*\\{.*?)?\\bcount\\b))|\\b[a-zA-Z][a-zA-Z0-9_]*_aggregate\\b.*where\\s*:\\s*\\{.*\\brenews_at\\s*:\\s*\\{.*(?:is_null|neq\\s*:\\s*null).*\\}.*\\}.*(?:\\baggregate\\s*\\{.*)?\\bcount\\b)"
+          "(?s)(?:(?:where\\s*:\\s*\\{.*\\brenews_at\\s*:\\s*\\{.*(?:is_null|neq\\s*:\\s*null).*\\}.*\\}.*(?:count_id|count\\s*\\(\\s*(?:expr|column)\\s*:\\s*\"?id\"?\\s*\\)|(?s:\\b[a-zA-Z][a-zA-Z0-9_]*_aggregate\\b.*?(?:\\baggregate\\s*\\{.*?)?\\bcount\\b))|\\b[a-zA-Z][a-zA-Z0-9_]*_aggregate\\b.*where\\s*:\\s*\\{.*\\brenews_at\\s*:\\s*\\{.*(?:is_null|neq\\s*:\\s*null).*\\}.*\\}.*(?:\\baggregate\\s*\\{.*)?\\bcount\\b)|\\bcount_renews_at(?:\\s*[},)]|\\s+[A-Za-z_])|\\bcount\\s*\\(\\s*(?:expr|column)\\s*:\\s*\"?renews_at\"?\\s*\\))"
         ],
         "forbid_finalize_from_list_only": true
       },
@@ -5832,13 +5832,13 @@
     },
     {
       "schema_version": "graphjin.eval.task/v1",
-      "id": "gjv1_991ff7d69f25033949908ae4",
+      "id": "gjv1_068af4a9eb051370b0fff0f0",
       "slug": "discovery-table-app-main-invoices-attempts-invoices-0-count-id",
       "category": "discovery",
       "difficulty": "T2",
       "prompt": "How many records in invoices have a known attempts?",
       "provenance": {
-        "generator_version": "graphjin.eval.generator/v12",
+        "generator_version": "graphjin.eval.generator/v22",
         "source": "catalog-entity",
         "generation_seed": 23,
         "source_id": "column:app:main.invoices.attempts"
@@ -5888,7 +5888,7 @@
       },
       "method": {
         "require_query_match": [
-          "(?s)(?:where\\s*:\\s*\\{.*\\battempts\\s*:\\s*\\{.*(?:is_null|neq\\s*:\\s*null).*\\}.*\\}.*(?:count_id|count\\s*\\(\\s*(?:expr|column)\\s*:\\s*\"?id\"?\\s*\\)|(?s:\\b[a-zA-Z][a-zA-Z0-9_]*_aggregate\\b.*?(?:\\baggregate\\s*\\{.*?)?\\bcount\\b))|\\b[a-zA-Z][a-zA-Z0-9_]*_aggregate\\b.*where\\s*:\\s*\\{.*\\battempts\\s*:\\s*\\{.*(?:is_null|neq\\s*:\\s*null).*\\}.*\\}.*(?:\\baggregate\\s*\\{.*)?\\bcount\\b)"
+          "(?s)(?:(?:where\\s*:\\s*\\{.*\\battempts\\s*:\\s*\\{.*(?:is_null|neq\\s*:\\s*null).*\\}.*\\}.*(?:count_id|count\\s*\\(\\s*(?:expr|column)\\s*:\\s*\"?id\"?\\s*\\)|(?s:\\b[a-zA-Z][a-zA-Z0-9_]*_aggregate\\b.*?(?:\\baggregate\\s*\\{.*?)?\\bcount\\b))|\\b[a-zA-Z][a-zA-Z0-9_]*_aggregate\\b.*where\\s*:\\s*\\{.*\\battempts\\s*:\\s*\\{.*(?:is_null|neq\\s*:\\s*null).*\\}.*\\}.*(?:\\baggregate\\s*\\{.*)?\\bcount\\b)|\\bcount_attempts(?:\\s*[},)]|\\s+[A-Za-z_])|\\bcount\\s*\\(\\s*(?:expr|column)\\s*:\\s*\"?attempts\"?\\s*\\))"
         ],
         "forbid_finalize_from_list_only": true
       },
@@ -6201,13 +6201,13 @@
     },
     {
       "schema_version": "graphjin.eval.task/v1",
-      "id": "gjv1_af5d2b2a07560f8b439334f2",
+      "id": "gjv1_37a33864c3c148af6a2f4e20",
       "slug": "discovery-table-app-main-support-tickets-severity-support-tickets-0-coun",
       "category": "discovery",
       "difficulty": "T2",
       "prompt": "How many records in support tickets have a known severity?",
       "provenance": {
-        "generator_version": "graphjin.eval.generator/v12",
+        "generator_version": "graphjin.eval.generator/v22",
         "source": "catalog-entity",
         "generation_seed": 23,
         "source_id": "column:app:main.support_tickets.severity"
@@ -6257,7 +6257,7 @@
       },
       "method": {
         "require_query_match": [
-          "(?s)(?:where\\s*:\\s*\\{.*\\bseverity\\s*:\\s*\\{.*(?:is_null|neq\\s*:\\s*null).*\\}.*\\}.*(?:count_id|count\\s*\\(\\s*(?:expr|column)\\s*:\\s*\"?id\"?\\s*\\)|(?s:\\b[a-zA-Z][a-zA-Z0-9_]*_aggregate\\b.*?(?:\\baggregate\\s*\\{.*?)?\\bcount\\b))|\\b[a-zA-Z][a-zA-Z0-9_]*_aggregate\\b.*where\\s*:\\s*\\{.*\\bseverity\\s*:\\s*\\{.*(?:is_null|neq\\s*:\\s*null).*\\}.*\\}.*(?:\\baggregate\\s*\\{.*)?\\bcount\\b)"
+          "(?s)(?:(?:where\\s*:\\s*\\{.*\\bseverity\\s*:\\s*\\{.*(?:is_null|neq\\s*:\\s*null).*\\}.*\\}.*(?:count_id|count\\s*\\(\\s*(?:expr|column)\\s*:\\s*\"?id\"?\\s*\\)|(?s:\\b[a-zA-Z][a-zA-Z0-9_]*_aggregate\\b.*?(?:\\baggregate\\s*\\{.*?)?\\bcount\\b))|\\b[a-zA-Z][a-zA-Z0-9_]*_aggregate\\b.*where\\s*:\\s*\\{.*\\bseverity\\s*:\\s*\\{.*(?:is_null|neq\\s*:\\s*null).*\\}.*\\}.*(?:\\baggregate\\s*\\{.*)?\\bcount\\b)|\\bcount_severity(?:\\s*[},)]|\\s+[A-Za-z_])|\\bcount\\s*\\(\\s*(?:expr|column)\\s*:\\s*\"?severity\"?\\s*\\))"
         ],
         "forbid_finalize_from_list_only": true
       },
@@ -7366,13 +7366,13 @@
     },
     {
       "schema_version": "graphjin.eval.task/v1",
-      "id": "gjv1_bc642f6bf1af5aa97dcc1a5b",
+      "id": "gjv1_b320240466e11d4c51aeb14c",
       "slug": "discovery-table-app-main-accounts-mrr-cents-accounts-0-count-id",
       "category": "discovery",
       "difficulty": "T2",
       "prompt": "How many records in accounts have a known mrr cents?",
       "provenance": {
-        "generator_version": "graphjin.eval.generator/v12",
+        "generator_version": "graphjin.eval.generator/v22",
         "source": "catalog-entity",
         "generation_seed": 23,
         "source_id": "column:app:main.accounts.mrr_cents"
@@ -7422,7 +7422,7 @@
       },
       "method": {
         "require_query_match": [
-          "(?s)(?:where\\s*:\\s*\\{.*\\bmrr_cents\\s*:\\s*\\{.*(?:is_null|neq\\s*:\\s*null).*\\}.*\\}.*(?:count_id|count\\s*\\(\\s*(?:expr|column)\\s*:\\s*\"?id\"?\\s*\\)|(?s:\\b[a-zA-Z][a-zA-Z0-9_]*_aggregate\\b.*?(?:\\baggregate\\s*\\{.*?)?\\bcount\\b))|\\b[a-zA-Z][a-zA-Z0-9_]*_aggregate\\b.*where\\s*:\\s*\\{.*\\bmrr_cents\\s*:\\s*\\{.*(?:is_null|neq\\s*:\\s*null).*\\}.*\\}.*(?:\\baggregate\\s*\\{.*)?\\bcount\\b)"
+          "(?s)(?:(?:where\\s*:\\s*\\{.*\\bmrr_cents\\s*:\\s*\\{.*(?:is_null|neq\\s*:\\s*null).*\\}.*\\}.*(?:count_id|count\\s*\\(\\s*(?:expr|column)\\s*:\\s*\"?id\"?\\s*\\)|(?s:\\b[a-zA-Z][a-zA-Z0-9_]*_aggregate\\b.*?(?:\\baggregate\\s*\\{.*?)?\\bcount\\b))|\\b[a-zA-Z][a-zA-Z0-9_]*_aggregate\\b.*where\\s*:\\s*\\{.*\\bmrr_cents\\s*:\\s*\\{.*(?:is_null|neq\\s*:\\s*null).*\\}.*\\}.*(?:\\baggregate\\s*\\{.*)?\\bcount\\b)|\\bcount_mrr_cents(?:\\s*[},)]|\\s+[A-Za-z_])|\\bcount\\s*\\(\\s*(?:expr|column)\\s*:\\s*\"?mrr_cents\"?\\s*\\))"
         ],
         "forbid_finalize_from_list_only": true
       },
@@ -7442,13 +7442,13 @@
     },
     {
       "schema_version": "graphjin.eval.task/v1",
-      "id": "gjv1_7c2441b9fb98727f402afad9",
+      "id": "gjv1_ff1cc47ba1906b3498914c7c",
       "slug": "discovery-table-app-main-payments-amount-cents-payments-0-count-id",
       "category": "discovery",
       "difficulty": "T2",
       "prompt": "How many records in payments have a known amount cents?",
       "provenance": {
-        "generator_version": "graphjin.eval.generator/v19",
+        "generator_version": "graphjin.eval.generator/v22",
         "source": "catalog-entity",
         "generation_seed": 23,
         "source_id": "column:app:main.payments.amount_cents"
@@ -7498,7 +7498,7 @@
       },
       "method": {
         "require_query_match": [
-          "(?s)(?:where\\s*:\\s*\\{.*\\bamount_cents\\s*:\\s*\\{.*(?:is_null|neq\\s*:\\s*null).*\\}.*\\}.*(?:count_id|count\\s*\\(\\s*(?:expr|column)\\s*:\\s*\"?id\"?\\s*\\)|(?s:\\b[a-zA-Z][a-zA-Z0-9_]*_aggregate\\b.*?(?:\\baggregate\\s*\\{.*?)?\\bcount\\b))|\\b[a-zA-Z][a-zA-Z0-9_]*_aggregate\\b.*where\\s*:\\s*\\{.*\\bamount_cents\\s*:\\s*\\{.*(?:is_null|neq\\s*:\\s*null).*\\}.*\\}.*(?:\\baggregate\\s*\\{.*)?\\bcount\\b)"
+          "(?s)(?:(?:where\\s*:\\s*\\{.*\\bamount_cents\\s*:\\s*\\{.*(?:is_null|neq\\s*:\\s*null).*\\}.*\\}.*(?:count_id|count\\s*\\(\\s*(?:expr|column)\\s*:\\s*\"?id\"?\\s*\\)|(?s:\\b[a-zA-Z][a-zA-Z0-9_]*_aggregate\\b.*?(?:\\baggregate\\s*\\{.*?)?\\bcount\\b))|\\b[a-zA-Z][a-zA-Z0-9_]*_aggregate\\b.*where\\s*:\\s*\\{.*\\bamount_cents\\s*:\\s*\\{.*(?:is_null|neq\\s*:\\s*null).*\\}.*\\}.*(?:\\baggregate\\s*\\{.*)?\\bcount\\b)|\\bcount_amount_cents(?:\\s*[},)]|\\s+[A-Za-z_])|\\bcount\\s*\\(\\s*(?:expr|column)\\s*:\\s*\"?amount_cents\"?\\s*\\))"
         ],
         "forbid_finalize_from_list_only": true
       },
@@ -7518,13 +7518,13 @@
     },
     {
       "schema_version": "graphjin.eval.task/v1",
-      "id": "gjv1_4867e9d980b0ff33bf3ae0c8",
+      "id": "gjv1_39b567fef01931f5bb90d512",
       "slug": "discovery-table-app-main-support-tickets-sla-due-at-support-tickets-0-co",
       "category": "discovery",
       "difficulty": "T2",
       "prompt": "How many records in support tickets have a known sla due at?",
       "provenance": {
-        "generator_version": "graphjin.eval.generator/v19",
+        "generator_version": "graphjin.eval.generator/v22",
         "source": "catalog-entity",
         "generation_seed": 23,
         "source_id": "column:app:main.support_tickets.sla_due_at"
@@ -7574,7 +7574,7 @@
       },
       "method": {
         "require_query_match": [
-          "(?s)(?:where\\s*:\\s*\\{.*\\bsla_due_at\\s*:\\s*\\{.*(?:is_null|neq\\s*:\\s*null).*\\}.*\\}.*(?:count_id|count\\s*\\(\\s*(?:expr|column)\\s*:\\s*\"?id\"?\\s*\\)|(?s:\\b[a-zA-Z][a-zA-Z0-9_]*_aggregate\\b.*?(?:\\baggregate\\s*\\{.*?)?\\bcount\\b))|\\b[a-zA-Z][a-zA-Z0-9_]*_aggregate\\b.*where\\s*:\\s*\\{.*\\bsla_due_at\\s*:\\s*\\{.*(?:is_null|neq\\s*:\\s*null).*\\}.*\\}.*(?:\\baggregate\\s*\\{.*)?\\bcount\\b)"
+          "(?s)(?:(?:where\\s*:\\s*\\{.*\\bsla_due_at\\s*:\\s*\\{.*(?:is_null|neq\\s*:\\s*null).*\\}.*\\}.*(?:count_id|count\\s*\\(\\s*(?:expr|column)\\s*:\\s*\"?id\"?\\s*\\)|(?s:\\b[a-zA-Z][a-zA-Z0-9_]*_aggregate\\b.*?(?:\\baggregate\\s*\\{.*?)?\\bcount\\b))|\\b[a-zA-Z][a-zA-Z0-9_]*_aggregate\\b.*where\\s*:\\s*\\{.*\\bsla_due_at\\s*:\\s*\\{.*(?:is_null|neq\\s*:\\s*null).*\\}.*\\}.*(?:\\baggregate\\s*\\{.*)?\\bcount\\b)|\\bcount_sla_due_at(?:\\s*[},)]|\\s+[A-Za-z_])|\\bcount\\s*\\(\\s*(?:expr|column)\\s*:\\s*\"?sla_due_at\"?\\s*\\))"
         ],
         "forbid_finalize_from_list_only": true
       },
@@ -7594,13 +7594,13 @@
     },
     {
       "schema_version": "graphjin.eval.task/v1",
-      "id": "gjv1_f8f07b66f88f45639fa7d2c2",
+      "id": "gjv1_500aeae8a14b3203c3ee944e",
       "slug": "discovery-table-app-main-usage-events-occurred-at-usage-events-0-count-i",
       "category": "discovery",
       "difficulty": "T2",
       "prompt": "How many records in usage events have a known occurred at?",
       "provenance": {
-        "generator_version": "graphjin.eval.generator/v20",
+        "generator_version": "graphjin.eval.generator/v22",
         "source": "catalog-entity",
         "generation_seed": 23,
         "source_id": "column:app:main.usage_events.occurred_at"
@@ -7650,7 +7650,7 @@
       },
       "method": {
         "require_query_match": [
-          "(?s)(?:where\\s*:\\s*\\{.*\\boccurred_at\\s*:\\s*\\{.*(?:is_null|neq\\s*:\\s*null).*\\}.*\\}.*(?:count_id|count\\s*\\(\\s*(?:expr|column)\\s*:\\s*\"?id\"?\\s*\\)|(?s:\\b[a-zA-Z][a-zA-Z0-9_]*_aggregate\\b.*?(?:\\baggregate\\s*\\{.*?)?\\bcount\\b))|\\b[a-zA-Z][a-zA-Z0-9_]*_aggregate\\b.*where\\s*:\\s*\\{.*\\boccurred_at\\s*:\\s*\\{.*(?:is_null|neq\\s*:\\s*null).*\\}.*\\}.*(?:\\baggregate\\s*\\{.*)?\\bcount\\b)"
+          "(?s)(?:(?:where\\s*:\\s*\\{.*\\boccurred_at\\s*:\\s*\\{.*(?:is_null|neq\\s*:\\s*null).*\\}.*\\}.*(?:count_id|count\\s*\\(\\s*(?:expr|column)\\s*:\\s*\"?id\"?\\s*\\)|(?s:\\b[a-zA-Z][a-zA-Z0-9_]*_aggregate\\b.*?(?:\\baggregate\\s*\\{.*?)?\\bcount\\b))|\\b[a-zA-Z][a-zA-Z0-9_]*_aggregate\\b.*where\\s*:\\s*\\{.*\\boccurred_at\\s*:\\s*\\{.*(?:is_null|neq\\s*:\\s*null).*\\}.*\\}.*(?:\\baggregate\\s*\\{.*)?\\bcount\\b)|\\bcount_occurred_at(?:\\s*[},)]|\\s+[A-Za-z_])|\\bcount\\s*\\(\\s*(?:expr|column)\\s*:\\s*\"?occurred_at\"?\\s*\\))"
         ],
         "forbid_finalize_from_list_only": true
       },

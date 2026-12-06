@@ -593,7 +593,7 @@ func generateCatalogCandidates(snapshot CatalogSnapshot, seed int64) []Task {
 				completenessQuery := fmt.Sprintf("query { %s(where: {not: {%s: {is_null: true}}}) { count_%s } }", table.Name, column.Name, pk)
 				tasks = append(tasks, generatedTask(seed, table.ID+":"+column.Name, column.ID, CategoryDiscovery, DifficultyT2,
 					fmt.Sprintf("How many records in %s have a known %s?", humanize(table.Name), humanize(column.Name)),
-					completenessQuery, table.Name+".0.count_"+pk, "number", []string{filteredCountMethodPattern(column.Name, `(?:is_null|neq\s*:\s*null)`, pk)}))
+					completenessQuery, table.Name+".0.count_"+pk, "number", []string{knownCountMethodPattern(column.Name, pk)}))
 			}
 			if isNumericType(column.Type) && !isIdentifierColumn(table, column) {
 				for _, fn := range []string{"sum", "avg", "min", "max"} {
@@ -1144,6 +1144,20 @@ func filteredCountMethodPattern(column, filter, primaryKey string) string {
 	native := fmt.Sprintf(`where\s*:\s*\{.*\b%s\s*:\s*\{.*%s.*\}.*\}.*%s`, column, filter, count)
 	compat := fmt.Sprintf(`\b[a-zA-Z][a-zA-Z0-9_]*_aggregate\b.*where\s*:\s*\{.*\b%s\s*:\s*\{.*%s.*\}.*\}.*(?:\baggregate\s*\{.*)?\bcount\b`, column, filter)
 	return fmt.Sprintf(`(?s)(?:%s|%s)`, native, compat)
+}
+
+// knownCountMethodPattern accepts either database-side way to count the rows
+// where a column has a value: a not-null filter with a row count, or a count
+// of the column itself. count_<column> and count(column: <column>) compile to
+// COUNT(<column>), which leaves out NULLs, so they answer "how many have a
+// known <column>" directly. Before v22 only the filtered form passed, and every
+// run that answered correctly with the column count scored method false. An
+// alias named count_<column> over some other aggregate does not count.
+func knownCountMethodPattern(column, primaryKey string) string {
+	filtered := strings.TrimPrefix(filteredCountMethodPattern(column, `(?:is_null|neq\s*:\s*null)`, primaryKey), "(?s)")
+	quoted := regexp.QuoteMeta(column)
+	columnCount := fmt.Sprintf(`\bcount_%s(?:\s*[},)]|\s+[A-Za-z_])|\bcount\s*\(\s*(?:expr|column)\s*:\s*"?%s"?\s*\)`, quoted, quoted)
+	return fmt.Sprintf(`(?s)(?:%s|%s)`, filtered, columnCount)
 }
 
 func latestDateMethodPattern(column string) string {
