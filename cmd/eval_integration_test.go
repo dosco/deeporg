@@ -459,7 +459,9 @@ await final({status:"answered", answer:"Created the hourly failed-invoice watch.
 	definitionResponse, _ := json.Marshal(definitionEpisodes[0].Response)
 	for _, fragment := range [][]byte{
 		[]byte("Skill: data_write"),
-		[]byte("Skill: watch_write"),
+		// System guides load on demand (discover({skills})), so a writable,
+		// reactive run is offered watch_write by name rather than handed it.
+		[]byte("`watch_write` — Watch lifecycle, flows, and delivery"),
 		[]byte("help:watches"),
 		[]byte("named source and application relationship"),
 		[]byte("exact catalog IDs"),
