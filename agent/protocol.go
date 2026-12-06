@@ -1707,6 +1707,34 @@ func (s *discoveryState) recordValidation(args map[string]any, out any) {
 	s.validations = append(s.validations, item)
 }
 
+// queriesRun is the GraphQL this run executed that returned data, oldest
+// first, at most five and each cut to a readable length. The reply step sees
+// a result only through final()'s context; without the query beside it a
+// filtered count reads as the table's total.
+func (s *discoveryState) queriesRun() []any {
+	const maxQueries, maxQueryBytes = 5, 800
+	seen := map[string]bool{}
+	var out []any
+	for _, item := range s.executions {
+		if stringFromMap(item, "tool") != toolExecuteGraphQL || item["has_data"] != true {
+			continue
+		}
+		query := stringFromMap(item, "query")
+		if query == "" || seen[query] {
+			continue
+		}
+		seen[query] = true
+		if len(query) > maxQueryBytes {
+			query = strings.ToValidUTF8(query[:maxQueryBytes], "") + " …"
+		}
+		out = append(out, query)
+	}
+	if len(out) > maxQueries {
+		out = out[len(out)-maxQueries:]
+	}
+	return out
+}
+
 func (s *discoveryState) recordExecution(tool string, args map[string]any, out any) {
 	item := resultSummary(tool, args, out)
 	item["tool"] = tool

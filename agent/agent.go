@@ -755,6 +755,7 @@ func (a *Agent) Run(ctx context.Context, req Request) (resp Response, err error)
 	runtime.WithCodeBlockBudget(cfg.TimeoutSeconds)
 	runtime.WithHandoffFallback(protocol.state.runtimeHandoffEvidence)
 	runtime.WithClarificationNudge(protocol.state.clarificationNudge)
+	runtime.WithQueriesRun(protocol.state.queriesRun)
 	feedback := a.feedback
 	// With result feedback on, Ax registers the functions itself, through the
 	// wrapper that reads a result back to the model (RegisterHostCallable).

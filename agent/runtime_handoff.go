@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"maps"
 	"regexp"
 	"strings"
 
@@ -37,6 +38,7 @@ type graphJinCodeRuntime struct {
 	pendingContinuation    func() string
 	completionContinuation func() string
 	clarificationNudge     func() string
+	queriesRun             func() []any
 	// feedback is set when the run reads its functions' results on a fresh
 	// turn; usage is then GraphJin's instruction text for the code stages,
 	// which Ax asks the runtime for when the runtime is what it is built with.
@@ -68,6 +70,13 @@ func (r *graphJinCodeRuntime) SupportsObservationBoundaries() bool {
 // turn is longer than minCodeBlockSeconds. Call it before sessions exist.
 func (r *graphJinCodeRuntime) WithCodeBlockBudget(turnSeconds int) *graphJinCodeRuntime {
 	codeBlockPolicy(turnSeconds)(r.base)
+	return r
+}
+
+// WithQueriesRun supplies the queries this run executed, which are added to
+// the context the executor hands the reply step in final().
+func (r *graphJinCodeRuntime) WithQueriesRun(queries func() []any) *graphJinCodeRuntime {
+	r.queriesRun = queries
 	return r
 }
 
@@ -217,6 +226,7 @@ func (r *graphJinCodeRuntime) CreateSession(globals map[string]ax.Value, options
 		pendingContinuation:    r.pendingContinuation,
 		completionContinuation: r.completionContinuation,
 		clarificationNudge:     r.clarificationNudge,
+		queriesRun:             r.queriesRun,
 		originalInstruction:    stringFromMap(inputs, "instruction"),
 		seedContext:            normalizeValue(context[protocolContextKey]),
 	}, nil
@@ -231,6 +241,7 @@ type graphJinCodeSession struct {
 	pendingContinuation    func() string
 	completionContinuation func() string
 	clarificationNudge     func() string
+	queriesRun             func() []any
 	originalInstruction    string
 	seedContext            any
 	executorRequest        any
@@ -331,10 +342,60 @@ func (s *graphJinCodeSession) Execute(code string, options map[string]ax.Value) 
 		if continuation := strings.TrimSpace(s.completionContinuation()); continuation != "" {
 			s.handoffRead = true
 			s.refreshLastExecutionBinding(options)
-			return s.base.Execute(continuation, options)
+			return s.withQueriesRun(s.base.Execute(continuation, options))
 		}
 	}
-	return result
+	return s.withQueriesRun(result)
+}
+
+// runtimeQueriesRunKey names the executed queries in the context final()
+// hands the reply step.
+const runtimeQueriesRunKey = "queries_run"
+
+// withQueriesRun adds the queries this run executed to an executor final()'s
+// context. The reply step judges the answer from that context alone, so a
+// result such as {"count_id": 8} needs the query that filtered it beside it.
+func (s *graphJinCodeSession) withQueriesRun(result ax.Value) ax.Value {
+	if !s.executorStage || s.queriesRun == nil || runtimeCompletionType(result) != "final" {
+		return result
+	}
+	queries := s.queriesRun()
+	if len(queries) == 0 {
+		return result
+	}
+	step := mapValue(result)
+	payload, nested := mapValue(step["completion_payload"]), true
+	if payload == nil {
+		payload, nested = step, false
+	}
+	args := append([]any(nil), anySlice(payload["args"])...)
+	if len(args) == 0 {
+		return result
+	}
+	if len(args) == 1 {
+		args = append(args, nil)
+	}
+	context := map[string]any{}
+	switch evidence := mapValue(args[1]); {
+	case evidence != nil:
+		for key, value := range evidence {
+			context[key] = value
+		}
+	case args[1] != nil:
+		context["evidence"] = args[1]
+	}
+	if _, taken := context[runtimeQueriesRunKey]; !taken {
+		context[runtimeQueriesRunKey] = queries
+	}
+	args[1] = context
+	completion := maps.Clone(payload)
+	completion["args"] = args
+	if !nested {
+		return completion
+	}
+	out := maps.Clone(step)
+	out["completion_payload"] = completion
+	return out
 }
 
 func (s *graphJinCodeSession) refreshLastExecutionBinding(options map[string]ax.Value) {

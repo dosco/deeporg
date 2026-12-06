@@ -367,3 +367,69 @@ func TestRealAxLoadsAnOnDemandGuide(t *testing.T) {
 		t.Fatal("the guide loaded with discover({skills}) did not reach the next executor prompt")
 	}
 }
+
+type filteredCountRuntime struct{ fakeRuntime }
+
+func (r *filteredCountRuntime) ExecuteGraphQL(_ context.Context, args map[string]any) (any, error) {
+	r.calls = append(r.calls, toolExecuteGraphQL)
+	return map[string]any{"data": map[string]any{"accounts": []any{map[string]any{"count_id": 8}}}}, nil
+}
+
+// TestRealAxReplyStepSeesTheQueryBehindAResult drives a filtered count through
+// real Ax. The reply step judges the answer from final()'s context alone; with
+// only {"count_id": 8} it read the count as every account. The query that
+// produced it must reach the reply prompt.
+func TestRealAxReplyStepSeesTheQueryBehindAResult(t *testing.T) {
+	const query = `query { accounts(where: {region: {eq: \"north\"}}) { count_id } }`
+	rec := &recordingClient{responses: []string{
+		`{"javascriptCode":"await query_catalog({ids:['help:discovery']}); const r = await execute_graphql({query:'` + query + `'}); await final('Say how many accounts are in the north region.', {result: r.data});"}`,
+		`{"answer":"8 accounts are in the north region."}`,
+	}}
+	runner := newAgent(
+		Config{Provider: "openai", APIKeyEnv: "GRAPHJIN_UNUSED", TimeoutSeconds: 50, MaxSteps: 4},
+		&filteredCountRuntime{},
+		WithClientFactory(func(Config) (ax.AIClient, error) { return rec, nil }),
+	)
+	_, _ = runner.Run(context.Background(), Request{
+		Instruction:  "how many accounts are in the north region?",
+		Capabilities: profileWithRoleAndRoots("user"),
+	})
+	want := `accounts(where: {region: {eq: \\\"north\\\"}}) { count_id }`
+	for index, call := range rec.calls {
+		dump := dumpAXValue(call.values)
+		if strings.Contains(dump, runtimeQueriesRunKey) && strings.Contains(dump, want) {
+			if index == 0 {
+				t.Fatal("the executed query appeared before anything ran")
+			}
+			return
+		}
+	}
+	for index, call := range rec.calls {
+		t.Logf("call %d:\n%s", index, dumpAXValue(call.values))
+	}
+	t.Fatalf("no prompt after the query carried %s with the query", runtimeQueriesRunKey)
+}
+
+func TestQueriesRunKeepsQueriesThatReturnedData(t *testing.T) {
+	state := &discoveryState{}
+	add := func(tool, query string, hasData bool) {
+		state.executions = append(state.executions, map[string]any{"tool": tool, "query": query, "has_data": hasData})
+	}
+	add(toolExecuteGraphQL, "query { a { id } }", false)
+	add("execute_saved_query", "", true)
+	for i := 0; i < 7; i++ {
+		add(toolExecuteGraphQL, fmt.Sprintf("query { q%d { id } }", i), true)
+	}
+	add(toolExecuteGraphQL, "query { q6 { id } }", true)
+	add(toolExecuteGraphQL, "query { big { "+strings.Repeat("x ", 600)+"} }", true)
+	got := state.queriesRun()
+	if len(got) != 5 {
+		t.Fatalf("got %d queries, want the last 5: %v", len(got), got)
+	}
+	if got[0] != "query { q3 { id } }" || got[3] != "query { q6 { id } }" {
+		t.Fatalf("wrong queries kept, oldest first and no repeats: %v", got)
+	}
+	if last := got[4].(string); len(last) > 810 || !strings.HasSuffix(last, " …") {
+		t.Fatalf("a long query was not cut: %d bytes", len(last))
+	}
+}
