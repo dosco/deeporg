@@ -1543,8 +1543,9 @@ if (await exists(benchmarkDataPath)) {
       } else if (headline[2] && headline[2] !== rowCost) {
         failures.push(`Homepage benchmark headline cost ${headline[2]} does not match the top row (${rowCost})`);
       }
-      // Whole words only: "gemini" contains "mini".
-      const smallName = /(^|[^a-z])(flash|lite|mini|nano|haiku|small)([^a-z]|$)/i;
+      // Whole words only: "gemini" contains "mini". "luna" is OpenAI's
+      // small tier in the gpt-6 family.
+      const smallName = /(^|[^a-z])(flash|lite|mini|nano|haiku|small|luna)([^a-z]|$)/i;
       if (/small, fast model/.test(text) && !smallName.test(`${topBest.model} ${topBest.label}`)) {
         failures.push(`Homepage calls the top model small and fast, but the top result is ${topBest.label}`);
       }

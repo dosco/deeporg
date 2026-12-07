@@ -30,13 +30,14 @@ The current `2028.9` test version uses generator contract
 `graphjin.eval.generator/v23` and a committed, deterministic 113-task suite
 built from the bundled SaaS Ops demo at seed `23`. 101 of its tasks are
 unchanged from `2028.8`, 100 from `2028.7`, 95 from `2028.6`, 89 from
-`2028.5`, and 82 from the v12-built `2028.4`. `2028.9` accepts counting every row for
-twelve of those questions, because their columns can never be empty, so every
-row has a value; a count with any filter still does not pass. `2028.8` changed how thirteen questions of the form "how
-many records have a known value" are checked. Counting the column itself
-gives the number of rows where it has a value, but only a filter for missing
-values was accepted, so correct answers counted the column were marked wrong.
-Both ways now pass; counting every row still does not. `2028.7` fixed five ticket-closing requests in place. They asked the
+`2028.5`, and 82 from the v12-built `2028.4`. `2028.8` and `2028.9` changed
+how thirteen questions of the form "how many records have a known value" are
+checked. Counting the column itself gives the number of rows where it has a
+value, but only a filter for missing values was accepted, so correct answers
+that counted the column were marked wrong; since `2028.8` both pass. Twelve of
+those columns can never be empty, so every row has a value, and since `2028.9`
+counting every row passes for them too. A count with any other filter still
+does not pass. `2028.7` fixed five ticket-closing requests in place. They asked the
 agent to record what fixed a ticket without saying what had, so a careful
 agent asked and an agent that passed had made something up; they also checked
 a resolution time the request never mentioned. Each request now says what

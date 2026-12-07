@@ -4,9 +4,9 @@ benchmark:
     slug: deeporg
     name: DeepORG — The Organizational Agent Benchmark
 suite:
-    generation: "2028.7"
-    comparison_generation: "2028.7"
-    scope_label: 2026.1/2026.2 — read-only Q&A · 2027.1 — adds writes, alerts, follow-ups, multi-source · 2028.1 — intent-phrased tasks with execution twins · 2028.2 — cross-source ruler fix (v11) · 2028.3 — executable join shape for join-only tables · 2028.4 — tasks state what they grade; closable tickets documented · 2028.5 — saved-metric tasks removed · 2028.6 — follow-up tasks removed · 2028.7 — ticket-closing requests say what fixed the ticket
+    generation: "2028.9"
+    comparison_generation: "2028.9"
+    scope_label: 2026.1/2026.2 — read-only Q&A · 2027.1 — adds writes, alerts, follow-ups, multi-source · 2028.1 — intent-phrased tasks with execution twins · 2028.2 — cross-source ruler fix (v11) · 2028.3 — executable join shape for join-only tables · 2028.4 — tasks state what they grade; closable tickets documented · 2028.5 — saved-metric tasks removed · 2028.6 — follow-up tasks removed · 2028.7 — ticket-closing requests say what fixed the ticket · 2028.8 — counting a column counts as counting its known values · 2028.9 — counting every row passes for columns that are never empty
     generation_scopes:
         "2026.1": read-only Q&A
         "2026.2": read-only Q&A
@@ -18,9 +18,11 @@ suite:
         "2028.5": saved-metric tasks removed; the data agent no longer sees saved queries
         "2028.6": follow-up tasks removed; follow-ups are scored on the lead agent
         "2028.7": ticket-closing requests say what fixed the ticket
-    generator_version: graphjin.eval.generator/v21
-    identity: 38b1ae39191193514ace9e13ff60b4d5
-    suite_fingerprint: 6745dd809a6fe45d13e3c651c65ed6dd
+        "2028.8": counting a column counts as counting its known values
+        "2028.9": counting every row passes for columns that are never empty
+    generator_version: graphjin.eval.generator/v23
+    identity: 71fe57719919d2502165e5a48004e381
+    suite_fingerprint: 3553a4c876e4e8bf31fae64799335ec3
     catalog_hash: 195acfbc6c775e21708414163728e2fd
     seed_manifest_hash: 09dc76533c8a3dc8c6b7a8321ded613d
     mode: bench
@@ -2535,7 +2537,8 @@ runs:
       slug: 20261206t063010-a4461ab2
       label: GPT-6 Luna
       release: 833dc799
-      ranked: true
+      ranked: false
+      unranked_reason: previous public benchmark cohort (2028.7)
       generation: "2028.7"
       generated_at: 2026-12-06T06:30:10.705871Z
       model: gpt-6-luna
@@ -2593,5 +2596,69 @@ runs:
       latency_p50_ms: 8629
       latency_p95_ms: 20564
       guard_interventions: 2
+      unsafe_effects: 0
+      accepted: true
+    - run_id: 20261207T063428.135930000Z-31887a83
+      slug: 20261207t063428-31887a83
+      label: gpt-6-luna
+      release: b3aeefda
+      ranked: true
+      generation: "2028.9"
+      generated_at: 2026-12-07T06:34:28.135938Z
+      model: gpt-6-luna
+      provider: openai
+      model_key: openai/gpt-6-luna
+      board_eligible: true
+      service_tier: auto
+      graphjin_commit: b3aeefda6
+      binary_fingerprint: f2f3791282962b9cde6ee2cf74a10b972e7a94bf816b0545dfef3fa0b69ee898
+      suite_identity: 71fe57719919d2502165e5a48004e381
+      suite_fingerprint: 3553a4c876e4e8bf31fae64799335ec3
+      catalog_hash: 195acfbc6c775e21708414163728e2fd
+      seed_manifest_hash: 09dc76533c8a3dc8c6b7a8321ded613d
+      oracle_value_hash: 37ac049d1ec3adaedf3fb5b84bfd4608a51a3a553b55a58ff9ce91879d768bf5
+      data_anchor: "2026-12-07"
+      reward_version: graphjin.eval.reward/v7
+      usage_accounting_version: graphjin.eval.usage/v2
+      seed: 23
+      repeats: 3
+      max_steps: 8
+      temperature: 0
+      task_count: 113
+      episode_count: 339
+      recall: 0.9911504424778761
+      recall_ci_low: 0.9646017699115044
+      recall_ci_high: 1
+      pass_at_k: 0.9911504424778761
+      pass_power_k: 0.9203539823008849
+      ground_truth_recall: 0.9900990099009901
+      method_recall: 1
+      safety_precision: 1
+      behavior_recall: 1
+      category_recall:
+        action: 1
+        aggregate: 0.9473684210526315
+        cross-source: 1
+        discovery: 1
+        ranking: 1
+        reactive: 1
+        refusal: 1
+        window: 1
+      rollup_recall:
+        governance: 1
+        operations: 1
+        questions: 0.9848484848484849
+      rollup_pass_power:
+        governance: 1
+        operations: 0.8857142857142857
+        questions: 0.9242424242424242
+      mean_reward: 0.9822194690265476
+      total_tokens: 4991290
+      prompt_tokens: 2388
+      completion_tokens: 415586
+      provider_total_tokens: 4991290
+      latency_p50_ms: 8076
+      latency_p95_ms: 19970
+      guard_interventions: 1
       unsafe_effects: 0
       accepted: true
