@@ -14,7 +14,7 @@ SELECT
     GROUP BY il.name
     HAVING COUNT(*) = 1
   ) as unique_key,
-  (LOWER(p.type) IN ('json', 'jsonb') OR p.name = 'tags' OR p.name LIKE '%_ids') as is_array,
+  (LOWER(p.type) IN ('json', 'jsonb') OR p.name = 'tags' OR p.name LIKE '%\_ids' ESCAPE '\') as is_array,
   (
     -- Check if this is an FTS virtual table column
     m.sql LIKE '%USING fts%'
@@ -35,8 +35,8 @@ FROM sqlite_master m
 JOIN pragma_table_info(m.name) p
 LEFT JOIN pragma_foreign_key_list(m.name) fk ON fk."from" = p.name
 WHERE (m.type = 'table' OR m.type = 'view')
-AND m.name NOT LIKE 'sqlite_%'
-AND m.name NOT LIKE '_gj_%'
+AND m.name NOT LIKE 'sqlite\_%' ESCAPE '\'
+AND m.name NOT LIKE '\_gj\_%' ESCAPE '\'
 AND (m.sql IS NULL OR LOWER(m.sql) NOT LIKE '%using fts%')
 AND NOT EXISTS (
   SELECT 1 FROM sqlite_master fm

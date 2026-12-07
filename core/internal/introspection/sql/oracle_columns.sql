@@ -41,7 +41,7 @@ SELECT
     CASE WHEN uk.column_name  IS NOT NULL THEN 1 ELSE 0 END AS unique_key,
     CASE
         WHEN tc.data_type = 'CLOB' AND (
-            LOWER(tc.column_name) LIKE '%_ids' OR
+            LOWER(tc.column_name) LIKE '%\_ids' ESCAPE '\' OR
             LOWER(tc.column_name) = 'tags'
         ) THEN 1
         ELSE 0
