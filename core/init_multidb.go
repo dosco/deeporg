@@ -341,6 +341,7 @@ func (gj *graphjinEngine) finalizeDatabaseSchema(ctx *dbContext) error {
 		return fmt.Errorf("database %s: add functions failed: %w", ctx.name, err)
 	}
 
+	gj.hideStoreTables(ctx.dbinfo)
 	if err := gj.applySourceAccessRules(ctx.dbinfo, ctx.name); err != nil {
 		return fmt.Errorf("database %s: source access failed: %w", ctx.name, err)
 	}

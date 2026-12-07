@@ -2,6 +2,7 @@ package serv
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"strings"
 	"testing"
@@ -94,4 +95,54 @@ func graphQLError(res *core.Result) error {
 		return nil
 	}
 	return fmt.Errorf("%s", res.Errors[0].Message)
+}
+
+// DeepORG's own tables are read only through its gj_* roots. A table the
+// store left behind when its feature was switched off, or one that holds
+// sign-in state, is never readable as a plain table: not by a signed-in user,
+// not by an admin, not anonymously.
+func TestStoreTablesAreUnreadableAsPlainTables(t *testing.T) {
+	svc := newArtifactOverlayTestServiceWithOptions(t, nil, core.ArtifactsConfig{
+		Enabled: true, Source: "main", GlobalsPath: ".",
+	}, func(conf *Config) {
+		db, err := sql.Open("sqlite", conf.Core.Sources[0].Path)
+		if err != nil {
+			t.Fatalf("open sqlite: %v", err)
+		}
+		defer db.Close() //nolint:errcheck
+		for _, stmt := range []string{
+			`CREATE TABLE _graphjin_notifications (id TEXT PRIMARY KEY, body TEXT)`,
+			`INSERT INTO _graphjin_notifications (id, body) VALUES ('n1', 'left over')`,
+			`CREATE TABLE _graphjin_auth_sessions (kind TEXT NOT NULL, id TEXT NOT NULL, data TEXT NOT NULL, PRIMARY KEY (kind, id))`,
+			`INSERT INTO _graphjin_auth_sessions (kind, id, data) VALUES ('account', 'a1', '{"password_hash":"$2a$10$secret"}')`,
+		} {
+			if _, err := db.Exec(stmt); err != nil {
+				t.Fatalf("%s: %v", stmt, err)
+			}
+		}
+	})
+
+	identities := map[string]context.Context{
+		"user":  artifactUserCtx("user_1"),
+		"admin": context.WithValue(artifactUserCtx("admin_1"), core.UserRoleKey, "admin"),
+		"anon":  context.Background(),
+	}
+	queries := []string{
+		`query { _graphjin_artifacts { id } }`,
+		`query { _graphjin_notifications { id body } }`,
+		`query { _graphjin_auth_sessions { id data } }`,
+	}
+	for who, ctx := range identities {
+		for _, query := range queries {
+			res, err := svc.gj.GraphQL(ctx, query, nil, nil)
+			if err == nil && len(res.Errors) == 0 {
+				t.Errorf("%s read a store table with %s: %s", who, query, res.Data)
+			}
+		}
+	}
+
+	res, err := svc.gj.GraphQL(svc.internalStoreContext(context.Background()), `query { _graphjin_artifacts { id } }`, nil, nil)
+	if err != nil || len(res.Errors) != 0 {
+		t.Fatalf("internal role lost the store: err=%v errors=%+v", err, res.Errors)
+	}
 }

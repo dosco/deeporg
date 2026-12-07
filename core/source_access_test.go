@@ -233,3 +233,36 @@ INSERT INTO users (id, account_id) VALUES (1, 'acct_1'), (2, 'acct_2')`); err !=
 		t.Fatalf("expected trusted account filter to override client variable, got %s", string(res.Data))
 	}
 }
+
+func TestStoreTablesAreBlockedInAnyDatabase(t *testing.T) {
+	// The store is a different source here and artifacts are off: tables it
+	// left in this database are still DeepORG's, so they are blocked.
+	conf := &Config{
+		Sources:   []SourceConfig{{Name: "app", Kind: "database", Access: SourceAccessConfig{Read: "authenticated"}}},
+		Artifacts: ArtifactsConfig{Source: "store"},
+		Identity:  IdentityConfig{AdminRoles: []string{"admin"}},
+	}
+	if err := conf.NormalizeSources(); err != nil {
+		t.Fatalf("NormalizeSources: %v", err)
+	}
+	di := sdata.NewDBInfo("postgres", 0, "public", "app", []sdata.DBColumn{
+		{Schema: "public", Table: "orders", Name: "id", Type: "bigint", PrimaryKey: true},
+		{Schema: "_graphjin", Table: "auth_sessions", Name: "id", Type: "text", PrimaryKey: true},
+		{Schema: "_graphjin", Table: "threads", Name: "id", Type: "text", PrimaryKey: true},
+		{Schema: "public", Table: "_graphjin_messages", Name: "id", Type: "text", PrimaryKey: true},
+	}, nil, nil)
+	for i := range di.Tables {
+		di.Tables[i].Database = "app"
+	}
+	gj := &graphjinEngine{conf: conf}
+	gj.hideStoreTables(di)
+	if err := gj.applySourceAccessRules(di, "app"); err != nil {
+		t.Fatalf("applySourceAccessRules: %v", err)
+	}
+	for _, table := range di.Tables {
+		store := table.Schema == "_graphjin" || strings.HasPrefix(table.Name, "_graphjin_")
+		if table.Blocked != store {
+			t.Errorf("%s.%s blocked=%v, want %v", table.Schema, table.Name, table.Blocked, store)
+		}
+	}
+}

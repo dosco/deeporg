@@ -30,8 +30,8 @@ What step 2 changed from this design, and what it found:
 What step 1 changed from this design: the secret key is required from the
 environment when the store is Postgres and there is no start config file, and
 is never made up, because a key kept only on a machine with no disk would be
-lost with it. The store's schema is closed on every data source by
-`isStoreSchemaTable` in `core/source_access.go`; without it the store's tables
+lost with it. The store's tables are closed on every database by
+`hideStoreTables` in `core/source_access.go`; without it the store's tables
 were listed as data when its database was connected. Checked by
 `TestStoreInPostgresNeedsNoDisk` in `cmd/postgres_store_test.go`, against a real
 Postgres.

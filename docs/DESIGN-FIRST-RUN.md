@@ -245,10 +245,12 @@ written for the same three databases as the create statements.
 
 **The store must be hidden from the data.** When the store shares a database
 with a data source, its tables must be excluded from that source at discovery.
-Today `isArtifactPhysicalTable` (`core/source_access.go`) only recognises six
-tables, and only when the artifact source has the same name as the data source.
-With every signed-in user able to read every table, anything less than
-excluding the whole store schema would expose password hashes.
+Done on 2026-12-07: `hideStoreTables` (`core/source_access.go`) blocks every
+table in the store schema, or carrying the store prefix, in whichever database
+discovers it, whether or not its feature is on now. Only the internal role that
+serves the `gj_*` roots reads a blocked table; admins do not. Before this, only
+the tables of features switched on were blocked, so a table left by a feature
+switched off, sign-in state included, was readable as data.
 
 ### 3.3 Nothing loose on disk
 
@@ -558,7 +560,7 @@ What this does not do:
 - A config that still says `auto_init: true` loads as before. One that says `auto_init: false` is refused with what to do: let the database user create tables in the store schema, and delete the setting.
 - `deeporg serve db setup` no longer creates the store; starting the server does.
 
-*Remaining slices:* hiding the store's tables from data sources.
+*Remaining slices:* none. The store's tables are hidden from data sources (done on 2026-12-07).
 
 **Phase 3: Nothing on disk, and setup on a server.**
 The discovery cache in the store. The one-time setup link. `deeporg setup`

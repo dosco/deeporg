@@ -31,18 +31,8 @@ func (gj *graphjinEngine) applySourceAccessRules(dbinfo *sdata.DBInfo, database 
 		if table.Type == "remote" || table.Type == "managed" {
 			continue
 		}
-		if gj.isArtifactPhysicalTable(database, table) {
-			if err := grants.rejectClosedTable(table, "artifact tables are internal"); err != nil {
-				return err
-			}
-			table.Blocked = true
-			continue
-		}
-		// The store may be kept in the same database server as the data,
-		// under a schema of its own. Seen through a data source, that schema
-		// holds accounts and password hashes, so it is closed to everyone.
-		if gj.isStoreSchemaTable(database, table) {
-			if err := grants.rejectClosedTable(table, "the table belongs to the store"); err != nil {
+		if gj.isStoreTable(table) {
+			if err := grants.rejectClosedTable(table, "DeepORG's own tables are internal"); err != nil {
 				return err
 			}
 			table.Blocked = true
@@ -105,40 +95,48 @@ func modeForMissingNamespaceColumn(mode string, table *sdata.DBTable, access Sou
 	return AccessModeAuthenticated
 }
 
-func (gj *graphjinEngine) isArtifactPhysicalTable(database string, table *sdata.DBTable) bool {
-	if gj == nil || gj.conf == nil || table == nil || !gj.conf.Artifacts.Enabled {
-		return false
+// defaultArtifactsSchema is the store schema (or table prefix) when the config
+// names none.
+const defaultArtifactsSchema = "_graphjin"
+
+// hideStoreTables blocks every table DeepORG keeps in its own store, in
+// whichever database discovered it. A blocked table can be read only by the
+// internal store role, which serves the gj_* roots, so no person and no agent
+// reads these rows directly, admins included. Tables are matched by where they
+// live, not by name, so a table left behind by a feature that is now off, or
+// one added later, is covered too.
+func (gj *graphjinEngine) hideStoreTables(dbinfo *sdata.DBInfo) {
+	if gj == nil || dbinfo == nil {
+		return
 	}
-	cfg := gj.conf.EffectiveArtifactsConfig()
-	if cfg.Source != database {
-		return false
-	}
-	schema := strings.ToLower(strings.TrimSpace(cfg.Schema))
-	name := strings.ToLower(table.Name)
-	if strings.ToLower(table.Schema) == schema {
-		switch name {
-		case "artifacts", "revisions", "watches", "watch_events", "tasks", "task_entries":
-			return true
+	for i := range dbinfo.Tables {
+		if gj.isStoreTable(&dbinfo.Tables[i]) {
+			dbinfo.Tables[i].Blocked = true
 		}
-	}
-	switch name {
-	case schema + "_artifacts", schema + "_revisions", schema + "_watches", schema + "_watch_events", schema + "_tasks", schema + "_task_entries":
-		return true
-	default:
-		return false
 	}
 }
 
-// isStoreSchemaTable reports whether a table of a data source sits in the
-// schema the store keeps its tables in. The store's own database is left to
-// isArtifactPhysicalTable, which knows the tables the server reads there.
-func (gj *graphjinEngine) isStoreSchemaTable(database string, table *sdata.DBTable) bool {
-	if gj == nil || gj.conf == nil || table == nil || !gj.conf.Artifacts.Enabled {
+// isStoreTable reports whether a table belongs to DeepORG's store: it sits in
+// the store schema (Postgres), or its name carries the store prefix (SQLite,
+// MySQL and others). The default schema is checked as well as the configured
+// one, so tables written before the schema was renamed stay hidden.
+func (gj *graphjinEngine) isStoreTable(table *sdata.DBTable) bool {
+	if gj == nil || table == nil || table.Type == "remote" || table.Type == "managed" {
 		return false
 	}
-	cfg := gj.conf.EffectiveArtifactsConfig()
-	schema := strings.TrimSpace(cfg.Schema)
-	return schema != "" && cfg.Source != database && strings.EqualFold(table.Schema, schema)
+	schemas := []string{defaultArtifactsSchema}
+	if gj.conf != nil {
+		if schema := strings.TrimSpace(gj.conf.EffectiveArtifactsConfig().Schema); schema != "" {
+			schemas = append(schemas, schema)
+		}
+	}
+	for _, schema := range schemas {
+		if strings.EqualFold(table.Schema, schema) ||
+			strings.HasPrefix(strings.ToLower(table.Name), strings.ToLower(schema)+"_") {
+			return true
+		}
+	}
+	return false
 }
 
 type tableAccessClass struct {
