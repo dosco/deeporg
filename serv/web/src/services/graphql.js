@@ -108,10 +108,6 @@ function classifyGraphQLError(message) {
   return "graphql";
 }
 
-export function graphQLErrors(payload) {
-  return payload?.errors?.map((error) => error.message).filter(Boolean) || [];
-}
-
 export function parseJSON(value, fallback = null) {
   if (value == null || value === "") {
     return fallback;

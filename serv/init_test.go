@@ -10,7 +10,6 @@ import (
 	"github.com/dosco/graphjin/core/v3"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"go.uber.org/zap"
 	"go.uber.org/zap/zaptest"
 )
 
@@ -197,12 +196,6 @@ func TestNewDBFromDatabaseConfigHonorsPostgresTLSValidation(t *testing.T) {
 		_, err := s.newDBFromDatabaseConfig("analytics", conf)
 		require.ErrorContains(t, err, "tls: server_cert is required")
 	})
-}
-
-// newTestLogger creates a no-op logger for testing
-func newTestLogger() *zap.SugaredLogger {
-	logger, _ := zap.NewDevelopment()
-	return logger.Sugar()
 }
 
 func TestSyncDBFromDatabases_MSSQL(t *testing.T) {

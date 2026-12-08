@@ -109,25 +109,6 @@ func systemDatabaseError(dbType, dbName string) string {
 		dbName, dbType, strings.Join(names, ", "))
 }
 
-// createDatabaseIfNotExists creates a database on the server if it doesn't already exist.
-// It delegates to createDatabaseOnServer which uses buildProbeConnString to explicitly
-// connect to the correct admin database (e.g. "postgres" for PostgreSQL).
-func createDatabaseIfNotExists(conf *Config, log *zap.SugaredLogger) error {
-	dbName := conf.DB.DBName
-	if dbName == "" {
-		return fmt.Errorf("no database name configured")
-	}
-	return createDatabaseOnServer(
-		conf.DBType,
-		conf.DB.Host,
-		int(conf.DB.Port),
-		conf.DB.User,
-		conf.DB.Password,
-		dbName,
-		log,
-	)
-}
-
 func createPostgresDB(ctx context.Context, db *sql.DB, dbName string) error {
 	var exists bool
 	if err := db.QueryRowContext(ctx,

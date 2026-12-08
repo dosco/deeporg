@@ -1077,7 +1077,7 @@ func TestAskGraphJinAgentMCPHistoryArg(t *testing.T) {
 		"instruction": "and how many were sold?",
 		"history": []any{
 			map[string]any{"role": "user", "content": "show products"},
-			map[string]any{"role": "assistant", "content": "3 products", "status": "answered", "catalog_ids": []any{"table:db:public.products"}},
+			map[string]any{"role": "assistant", "content": "3 products", "status": "answered"},
 		},
 	}
 	req := agentRequestFromArgs(args)

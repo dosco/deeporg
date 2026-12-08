@@ -87,7 +87,6 @@ type fakeRuntime struct {
 type successfulExecutionRuntime struct {
 	fakeRuntime
 	graphqlCalls int
-	savedCalls   int
 }
 
 func (r *successfulExecutionRuntime) ExecuteGraphQL(_ context.Context, args map[string]any) (any, error) {

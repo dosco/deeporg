@@ -15,7 +15,7 @@ func TestDataAgentSlowCallReturnsItsResult(t *testing.T) {
 	if testing.Short() {
 		t.Skip("waits out goja's default code budget")
 	}
-	runtime := newGraphJinCodeRuntime(func() any { return nil }, nil, nil, nil)
+	runtime := newGraphJinCodeRuntime(func() any { return nil }, nil, nil)
 	runtime.RegisterCallable("execute_graphql", func(ax.Value) (ax.Value, error) {
 		time.Sleep(6 * time.Second)
 		return map[string]ax.Value{"data": map[string]ax.Value{"accounts": []ax.Value{map[string]ax.Value{"name": "Meridian Robotics"}}}}, nil
@@ -36,7 +36,7 @@ func TestDataAgentSlowCallReturnsItsResult(t *testing.T) {
 
 func TestCodeBlockBudgetFloorsAtAMinute(t *testing.T) {
 	for _, tc := range []struct{ turn, wantMs int }{{0, 60000}, {50, 60000}, {120, 120000}} {
-		r := newGraphJinCodeRuntime(nil, nil, nil, nil).WithCodeBlockBudget(tc.turn)
+		r := newGraphJinCodeRuntime(nil, nil, nil).WithCodeBlockBudget(tc.turn)
 		if got := fmt.Sprint(r.base.RuntimePolicy()["timeoutMs"]); got != fmt.Sprint(tc.wantMs) {
 			t.Fatalf("turn %ds: timeoutMs = %s, want %d", tc.turn, got, tc.wantMs)
 		}

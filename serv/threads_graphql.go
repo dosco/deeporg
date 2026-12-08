@@ -47,7 +47,7 @@ func (h threadControlPlane) ManagedQueryTables() []core.ManagedTable {
 		managedTable(threadMessagesRootTable, []core.ManagedColumn{
 			cpCol("id", "text", true), cpCol("thread_id", "text", false), cpCol("seq", "integer", false),
 			cpCol("role", "text", false), cpCol("content", "text", false), cpCol("status", "text", false),
-			cpCol("run_id", "text", false), cpCol("catalog_ids", "json", false), cpCol("response", "json", false),
+			cpCol("run_id", "text", false), cpCol("response", "json", false),
 			cpCol("created_at", "text", false),
 		}),
 		managedTable(threadRunsRootTable, []core.ManagedColumn{

@@ -564,24 +564,6 @@ func hasuraBaseRoot(root string) string {
 	return name
 }
 
-func ticketWriteRuntime(t *testing.T) (*protocolRuntime, *strictWriteRuntime) {
-	t.Helper()
-	base := &strictWriteRuntime{columns: map[string][]string{
-		"support_tickets": {"id", "status", "resolution_note", "resolved_at", "opened_at"},
-	}}
-	profile := &CapabilityProfile{RoleClass: "user", AllowedActions: []string{CapabilityActionDataUpdate}}
-	runtime := newProtocolRuntime(base, "close ticket 1 with a note", "", 8, profile, nil, CatalogSearchFeatures{})
-	runtime.state.seedOK = true
-	runtime.state.modelDiscoveryAction = true
-	runtime.state.tableColumnNames = map[string][]string{"support_tickets": {"id", "status", "resolution_note", "resolved_at", "opened_at"}}
-	runtime.state.tablesDetailed = map[string]bool{"support_tickets": true}
-	runtime.state.catalogDetails = []string{"table:app:main.support_tickets"}
-	runtime.state.observedValues = map[string]map[string][]string{
-		"support_tickets": {"status": {"open", "pending", "resolved"}},
-	}
-	return runtime, base
-}
-
 // graphQLTopLevelKeys (test helper for the strict engine fake) returns the depth-0 `name:` keys of an object body whose
 // strings have already been blanked, with byte spans relative to the body.
 func graphQLTopLevelKeys(body string) []struct {

@@ -417,11 +417,6 @@ func (s *graphjinService) initLegacyDB() error {
 	return nil
 }
 
-// newDBFromDatabaseConfig creates a *sql.DB from a core.DatabaseConfig.
-func (s *graphjinService) newDBFromDatabaseConfig(name string, dbConf core.DatabaseConfig) (*sql.DB, error) {
-	return s.newDBFromDatabaseConfigInto(name, dbConf, &s.conf.Core, s.managedDBs)
-}
-
 func (s *graphjinService) newDBFromDatabaseConfigInto(name string, dbConf core.DatabaseConfig, runtimeCore *core.Config, managed map[string]managedDB) (*sql.DB, error) {
 	dbType := strings.ToLower(dbConf.Type)
 	if dbType == "" {

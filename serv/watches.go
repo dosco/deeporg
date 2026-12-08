@@ -1118,28 +1118,6 @@ func watchGraphCycle(graph map[string][]string) (string, bool) {
 	return "", false
 }
 
-func watchGraphReaches(
-	graph map[string][]string,
-	current, target string,
-	visiting map[string]bool,
-	skipInitial bool,
-) bool {
-	if !skipInitial && current == target {
-		return true
-	}
-	if visiting[current] {
-		return false
-	}
-	visiting[current] = true
-	defer delete(visiting, current)
-	for _, next := range graph[current] {
-		if watchGraphReaches(graph, next, target, visiting, false) {
-			return true
-		}
-	}
-	return false
-}
-
 func memberCursorVariableNames(member *core.Member) []string {
 	if member == nil {
 		return nil

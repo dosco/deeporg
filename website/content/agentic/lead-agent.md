@@ -183,7 +183,7 @@ caller's own; an admin can read every owner's.
 | Root | Fields | Writes |
 |------|--------|--------|
 | `gj_thread` | `id title profile status channel active_run_id unread owner_ref last_message_at last_seen_at created_at updated_at` | `insert` of `title` and `profile`; `update` of `title`, `profile`, `status` (`open` or `archived`), or `last_seen_at`; `delete: true` |
-| `gj_thread_message` | `id thread_id seq role content status run_id catalog_ids response created_at` | Read-only. Turns write messages. |
+| `gj_thread_message` | `id thread_id seq role content status run_id response created_at` | Read-only. Turns write messages. |
 | `gj_thread_run` | `id thread_id status tokens_in tokens_out llm_calls used_skills used_memories error created_at updated_at finished_at` | Read-only. Turns write runs. |
 
 These roots have no nested relationships, so filter messages and runs by

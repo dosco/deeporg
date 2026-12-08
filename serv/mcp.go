@@ -179,9 +179,6 @@ func (s *graphjinService) newMCPServerWithContext(ctx context.Context) *mcpServe
 	// Register all MCP tools
 	ms.registerTools()
 
-	// Register MCP prompts
-	ms.registerPrompts()
-
 	// Register MCP resources
 	ms.registerResources()
 
@@ -272,13 +269,6 @@ func (ms *mcpServer) registerTools() {
 	// the agent front door (the agent's own tool surface is unchanged).
 	ms.registerConfigTools()
 	ms.registerAgentTools()
-}
-
-// isDBReadOnly checks the startup snapshot to determine if a database is read-only.
-// This checks the immutable snapshot, not the current config, so runtime config
-// changes by MCP tools cannot bypass the read-only flag.
-func (ms *mcpServer) isDBReadOnly(database string) bool {
-	return ms.readOnlyDBs[database]
 }
 
 // RunMCPStdio runs the MCP server using stdio transport (for CLI/Claude Desktop)

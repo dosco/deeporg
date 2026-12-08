@@ -19,11 +19,10 @@ import (
 // working is gone. This is how every lead turn works, and there is no setting
 // for it: nobody running GraphJin could judge one.
 //
-// It is the data agent's result feedback (resultFeedback) for the lead, wired
-// the same way: the runtime Ax is built with says it supports ending a block,
-// Ax's own registration of each function is the one that runs, and the
-// functions are handed to Ax as plain records so that an error one returns
-// reaches the model instead of ending the turn.
+// It is wired this way: the runtime Ax is built with says it supports ending
+// a block, Ax's own registration of each function is the one that runs, and
+// the functions are handed to Ax as plain records so that an error one
+// returns reaches the model instead of ending the turn.
 //
 // What was measured against the old way before it was removed (2026-11-18,
 // each pair run at the same time). What it does depends on the model.
@@ -76,7 +75,7 @@ func leadResultPolicy(function string) string {
 }
 
 // leadFunctionRecords hands Ax the lead's functions as plain records
-// (resultFeedback.functions says why). An answer is shown by Ax on the next
+// (functionRecord says why). An answer is shown by Ax on the next
 // call; what a function that does not end the block returned is still noted
 // for a step that printed nothing (unprintedCalls).
 func leadFunctionRecords(tools []ax.Tool, returned *unprintedCalls) ax.Value {

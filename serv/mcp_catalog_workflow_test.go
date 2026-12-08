@@ -203,59 +203,6 @@ func TestQueryCatalogByIDReturnsHelpDetails(t *testing.T) {
 	}
 }
 
-func TestCatalogCacheReusesRevisionAndUpdatesAfterSaveWorkflow(t *testing.T) {
-	ms := workflowCatalogTestServer(t, MCPConfig{AllowWorkflowUpdates: true}, nil)
-	s := ms.service
-
-	first, err := s.catalogSnapshot()
-	if err != nil {
-		t.Fatalf("first catalog snapshot: %v", err)
-	}
-	second, err := s.catalogSnapshot()
-	if err != nil {
-		t.Fatalf("second catalog snapshot: %v", err)
-	}
-	if first != second {
-		t.Fatalf("expected repeated catalog reads to reuse cached snapshot")
-	}
-	if first.Revision != second.Revision {
-		t.Fatalf("expected cached revision to be stable: %q != %q", first.Revision, second.Revision)
-	}
-
-	res, err := ms.handleSaveWorkflow(context.Background(), newToolRequest(map[string]any{
-		"name":        "customer_margin",
-		"description": "Compute margin by customer",
-		"code":        "function main(input) { return {ok: true}; }\n",
-		"tags":        []any{"finance", "customers"},
-		"variables": []any{
-			map[string]any{"name": "customer_id", "type": "number", "required": true},
-		},
-	}))
-	if err != nil {
-		t.Fatalf("save workflow: %v", err)
-	}
-	assertToolSuccess(t, res)
-
-	updated, err := s.catalogSnapshot()
-	if err != nil {
-		t.Fatalf("updated catalog snapshot: %v", err)
-	}
-	if updated == second {
-		t.Fatalf("expected save_workflow to invalidate cached snapshot")
-	}
-	if updated.Revision == second.Revision {
-		t.Fatalf("expected save_workflow to change catalog revision")
-	}
-
-	result, err := updated.QueryResult(coreCatalogWorkflowQuery())
-	if err != nil {
-		t.Fatalf("query updated workflow catalog: %v", err)
-	}
-	if len(result.Cards) != 1 || result.Cards[0].ID != "workflow:customer_margin" {
-		t.Fatalf("expected saved workflow to be discoverable, got %+v", result.Cards)
-	}
-}
-
 func TestCatalogCacheRevisionStableWhenRemovedSourceWorkflowFlagChanges(t *testing.T) {
 	ms := workflowCatalogTestServer(t, MCPConfig{}, nil)
 	s := ms.service

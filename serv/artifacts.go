@@ -1262,17 +1262,6 @@ func stringWhere(where map[string]interface{}, key string) string {
 	return fmt.Sprint(v)
 }
 
-func jsonValue(s string, _ string) any {
-	if strings.TrimSpace(s) == "" {
-		return nil
-	}
-	var out any
-	if err := json.Unmarshal([]byte(s), &out); err != nil {
-		return s
-	}
-	return out
-}
-
 func artifactProjectionRow(row map[string]any, rawIDs bool) map[string]any {
 	accountID := stringMapValue(row, "account_id")
 	ownerID := stringMapValue(row, "owner_id")

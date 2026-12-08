@@ -227,17 +227,6 @@ func lawfulAlternativeForViolation(v protocolViolation) string {
 	}
 }
 
-func stringFromDetails(details map[string]any, key string) string {
-	if details == nil {
-		return ""
-	}
-	value, ok := details[key]
-	if !ok || value == nil {
-		return ""
-	}
-	return strings.TrimSpace(fmt.Sprint(value))
-}
-
 func stringListFromDetails(details map[string]any, key string) []string {
 	if details == nil {
 		return nil

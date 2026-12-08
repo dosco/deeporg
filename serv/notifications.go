@@ -153,7 +153,7 @@ func notificationAPIRow(row map[string]any) map[string]any {
 		"title": stringMapValue(row, "title"), "body": stringMapValue(row, "body"),
 		"ref_kind": stringMapValue(row, "ref_kind"), "ref_id": stringMapValue(row, "ref_id"), "link": stringMapValue(row, "link"),
 		"delegated_by": stringMapValue(row, "delegated_by"),
-		"seen": boolMapValue(row, "seen"), "seen_at": stringMapValue(row, "seen_at"), "created_at": stringMapValue(row, "created_at"),
+		"seen":         boolMapValue(row, "seen"), "seen_at": stringMapValue(row, "seen_at"), "created_at": stringMapValue(row, "created_at"),
 	}
 }
 

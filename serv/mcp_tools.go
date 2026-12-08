@@ -229,54 +229,6 @@ func (ms *mcpServer) handleExecuteSavedQuery(ctx context.Context, req mcp.CallTo
 	return ms.toolResultJSON("execute_saved_query", args, result)
 }
 
-// handleExecuteWorkflow executes a named JS workflow from ./workflows.
-func (ms *mcpServer) handleExecuteWorkflow(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-	ctx = ms.effectiveContext(ctx)
-	if !ms.service.conf.MCP.AllowWorkflowExecution {
-		return mcp.NewToolResultError("workflow execution is not allowed. Enable allow_workflow_execution in MCP config."), nil
-	}
-
-	args := req.GetArguments()
-	name, _ := args["name"].(string)
-	namespace, _ := args["namespace"].(string)
-
-	if name == "" {
-		return mcp.NewToolResultError("workflow name is required"), nil
-	}
-
-	input := map[string]any{}
-	if vars, ok := args["variables"].(map[string]any); ok {
-		input = vars
-	}
-
-	ns := namespace
-	if ns == "" {
-		ns = ms.getNamespace()
-	}
-
-	row, err := newControlPlaneGraphQL(ms.service).runWorkflow(ctx, core.ManagedMutationRoot{
-		Input: map[string]interface{}{
-			"workflow_name": name,
-			"variables":     input,
-			"namespace":     ns,
-		},
-	})
-	if err != nil {
-		return mcp.NewToolResultError(err.Error()), nil
-	}
-	if status, _ := row["status"].(string); status == "error" {
-		return mcp.NewToolResultError(fmt.Sprint(row["error"])), nil
-	}
-	var out any
-	if raw, _ := row["result_json"].(string); raw != "" {
-		if err := json.Unmarshal([]byte(raw), &out); err != nil {
-			return mcp.NewToolResultError(err.Error()), nil
-		}
-	}
-
-	return ms.toolResultJSON("execute_workflow", args, map[string]any{"data": out})
-}
-
 // isMutation checks if a GraphQL document contains a mutation operation.
 func isMutation(query string) bool {
 	return gjagent.ContainsMutationOperation(query)

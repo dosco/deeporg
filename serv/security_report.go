@@ -434,20 +434,6 @@ func effectiveMode(conf *Config) string {
 	return modeDev
 }
 
-func securityPolicyEvaluations(conf *Config, mode string) []securityPolicyEval {
-	return securityPolicyEvaluationsForContext(securityReportContext{
-		Conf:         conf,
-		Scope:        securityScopeRuntime,
-		ConfigID:     "active",
-		ConfigName:   securityConfigDisplayName(conf, "active"),
-		ConfigFile:   securityActiveConfigFile(conf),
-		ConfigPath:   securityConfigPath(conf),
-		ConfigActive: true,
-		Mode:         mode,
-		Runtime:      true,
-	})
-}
-
 func securityPolicyEvaluationsForContext(ctx securityReportContext) []securityPolicyEval {
 	conf := ctx.Conf
 	mode := ctx.Mode
@@ -1354,34 +1340,6 @@ func systemRootRisk(root string) string {
 	}
 }
 
-func securityActionForSourceCapability(capability string) string {
-	for _, kind := range sourcecap.Kinds() {
-		if def, ok := sourcecap.Lookup(kind, capability); ok {
-			return def.Action
-		}
-	}
-	switch {
-	case strings.HasSuffix(capability, ".read"):
-		return "read"
-	case strings.HasSuffix(capability, ".write"):
-		return "write"
-	case strings.HasSuffix(capability, ".delete"):
-		return "delete"
-	case strings.HasSuffix(capability, ".watch"):
-		return "watch"
-	case strings.HasSuffix(capability, ".execute"):
-		return "execute"
-	case strings.HasSuffix(capability, ".reload"):
-		return "reload"
-	case strings.HasSuffix(capability, ".query"):
-		return "query"
-	case strings.HasSuffix(capability, ".mutate"):
-		return "mutate"
-	default:
-		return "use"
-	}
-}
-
 func sourceCapabilityReadOnlyBlocked(source core.SourceConfig, capability string) bool {
 	if !source.ReadOnly {
 		return false
@@ -1400,13 +1358,6 @@ func securitySourceCapabilitySeverity(kind, capability string) string {
 		return "high"
 	}
 	return "medium"
-}
-
-func securitySourceCapabilityReason(kind, capability string) string {
-	if def, ok := sourcecap.Lookup(kind, capability); ok {
-		return def.Reason
-	}
-	return "Source capabilities control authenticated user access to this source surface."
 }
 
 func securitySourceCapabilityRecommendation(sourceName string, def sourcecap.Definition) string {
@@ -1697,26 +1648,6 @@ func securitySourceOrFallbackExplicit(conf *Config, kind, capability string, fal
 
 func securitySystemReadAllowed(conf *Config, table, mode, role string, sourceEnabled bool) bool {
 	return sourceEnabled && systemRootAllowed(conf, table, systemActionRead, role)
-}
-
-func defaultSystemReadAllowed(mode, role, table string) bool {
-	if role != "user" {
-		return false
-	}
-	switch strings.ToLower(strings.TrimSpace(table)) {
-	case "gj_catalog":
-		return featureCapabilityDefault(mode, featurecap.KindSystem, featurecap.KeyCatalogRead)
-	case "gj_security":
-		return featureCapabilityDefault(mode, featurecap.KindSystem, featurecap.KeySecurityRead)
-	case "gj_config":
-		return featureCapabilityDefault(mode, featurecap.KindSystem, featurecap.KeyConfigRead)
-	case "gj_runtime":
-		return featureCapabilityDefault(mode, featurecap.KindSystem, featurecap.KeyRuntimeRead)
-	case "gj_workflow":
-		return featureCapabilityDefault(mode, featurecap.KindWorkflows, featurecap.KeyWorkflowRead)
-	default:
-		return false
-	}
 }
 
 func securityWorkflowExecutionInsertAllowed(conf *Config, mode, role string, workflowsEnabled, tableReadOnly bool) bool {

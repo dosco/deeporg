@@ -50,64 +50,6 @@ func TestServConfigMap_ReportsKeystoreWithoutTheKey(t *testing.T) {
 	}
 }
 
-func TestValidateServConfigPatch_ClassifiesReloadAndRejectsUnknown(t *testing.T) {
-	// agent-only patch is hot
-	if _, reload, err := validateServConfigPatch(map[string]any{
-		"agent": map[string]any{"model": "gpt-x", "response_format": "json_object", "service_tier": "priority", "max_steps": float64(12), "rate_limit": map[string]any{"requests_per_minute": float64(30)}},
-	}); err != nil || reload != servReloadHot {
-		t.Fatalf("agent patch: reload=%q err=%v, want hot/nil", reload, err)
-	}
-
-	// rate_limiter makes the whole patch restart-class
-	if _, reload, err := validateServConfigPatch(map[string]any{
-		"agent":        map[string]any{"model": "gpt-x"},
-		"rate_limiter": map[string]any{"rate": float64(50)},
-	}); err != nil || reload != servReloadRestart {
-		t.Fatalf("mixed patch: reload=%q err=%v, want restart/nil", reload, err)
-	}
-
-	// unknown top-level serv key is rejected
-	if _, _, err := validateServConfigPatch(map[string]any{"host_port": "0.0.0.0:9999"}); err == nil {
-		t.Fatal("expected host_port to be rejected (not in v1 writable allowlist)")
-	}
-	// non-writable agent field is rejected
-	if _, _, err := validateServConfigPatch(map[string]any{"agent": map[string]any{"enabled": true}}); err == nil {
-		t.Fatal("expected agent.enabled to be rejected")
-	}
-	// The key variable is writable, but only as a provider key variable.
-	if _, _, err := validateServConfigPatch(map[string]any{"agent": map[string]any{"api_key_env": "X"}}); err == nil {
-		t.Fatal("expected a non-key agent.api_key_env to be rejected")
-	}
-	// bad enum value is rejected
-	if _, _, err := validateServConfigPatch(map[string]any{"log_level": "loud"}); err == nil {
-		t.Fatal("expected invalid log_level to be rejected")
-	}
-	if _, _, err := validateServConfigPatch(map[string]any{"agent": map[string]any{"response_format": "xml"}}); err == nil {
-		t.Fatal("expected invalid agent.response_format to be rejected")
-	}
-	// The canonical key is writable and validated the same way.
-	if _, reload, err := validateServConfigPatch(map[string]any{
-		"agent": map[string]any{"structured_output_mode": "json_object"},
-	}); err != nil || reload != servReloadHot {
-		t.Fatalf("structured_output_mode patch: reload=%q err=%v, want hot/nil", reload, err)
-	}
-	if _, _, err := validateServConfigPatch(map[string]any{"agent": map[string]any{"structured_output_mode": "strict"}}); err == nil {
-		t.Fatal("expected an invalid agent.structured_output_mode to be rejected")
-	}
-	if _, _, err := validateServConfigPatch(map[string]any{"agent": map[string]any{"service_tier": "express"}}); err == nil {
-		t.Fatal("expected an invalid agent.service_tier to be rejected")
-	}
-	if _, _, err := validateServConfigPatch(map[string]any{"agent": map[string]any{"rate_limit": map[string]any{"requests_per_minute": float64(-1)}}}); err == nil {
-		t.Fatal("expected a negative agent request limit to be rejected")
-	}
-	if _, _, err := validateServConfigPatch(map[string]any{"agent": map[string]any{"rate_limit": map[string]any{"requests_per_minute": 1.5}}}); err == nil {
-		t.Fatal("expected a fractional agent request limit to be rejected")
-	}
-	if _, _, err := validateServConfigPatch(map[string]any{"agent": map[string]any{"rate_limit": map[string]any{"daily": float64(1)}}}); err == nil {
-		t.Fatal("expected an unknown agent rate-limit field to be rejected")
-	}
-}
-
 func TestClassifyConfigUpdateImpact(t *testing.T) {
 	tests := []struct {
 		name           string

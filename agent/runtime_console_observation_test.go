@@ -16,7 +16,7 @@ import (
 // This pins the loop through GraphJin's own runtime wrapper, not just ax's, so
 // an ax downgrade or a wrapper change that swallows logs fails here.
 func TestGraphJinRuntimeReturnsConsoleOutputToTheModel(t *testing.T) {
-	runtime := newGraphJinCodeRuntime(func() any { return nil }, nil, nil, nil)
+	runtime := newGraphJinCodeRuntime(func() any { return nil }, nil, nil)
 	session, err := runtime.CreateSession(map[string]ax.Value{
 		"inputs": map[string]any{"instruction": "inspect the catalog"},
 	}, map[string]ax.Value{"reservedNames": []any{"inputs"}})
@@ -40,7 +40,7 @@ console.log("rows:", rows.length);`, nil))
 // Logs belong to the turn that produced them; replaying a prior turn's output
 // would have the model act on stale observations.
 func TestGraphJinRuntimeScopesConsoleOutputToItsTurn(t *testing.T) {
-	runtime := newGraphJinCodeRuntime(func() any { return nil }, nil, nil, nil)
+	runtime := newGraphJinCodeRuntime(func() any { return nil }, nil, nil)
 	session, err := runtime.CreateSession(map[string]ax.Value{
 		"inputs": map[string]any{"instruction": "inspect the catalog"},
 	}, map[string]ax.Value{"reservedNames": []any{"inputs"}})
@@ -73,7 +73,7 @@ func TestGraphJinRuntimeScopesConsoleOutputToItsTurn(t *testing.T) {
 // value must come back trimmed, and say so, or the model cannot learn to
 // narrow.
 func TestGraphJinRuntimeTrimsAnOversizedLogRatherThanDroppingIt(t *testing.T) {
-	runtime := newGraphJinCodeRuntime(func() any { return nil }, nil, nil, nil)
+	runtime := newGraphJinCodeRuntime(func() any { return nil }, nil, nil)
 	session, err := runtime.CreateSession(map[string]ax.Value{
 		"inputs": map[string]any{"instruction": "inspect the catalog"},
 	}, map[string]ax.Value{"reservedNames": []any{"inputs"}})

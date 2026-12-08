@@ -216,8 +216,8 @@ func (r *threadRun) execute(ctx context.Context, runner graphjinAgentRunner, req
 	}
 	if _, merr := s.appendMessage(base, messageSpec{
 		ThreadID: r.threadID, Role: "assistant", Content: content, Status: messageStatus, RunID: r.runID,
-		CatalogIDs: responseCatalogIDs(resp), ResponseJSON: s.storedResponseJSON(resp),
-		AccountID: stringMapValue(r.thread, "account_id"), OwnerID: stringMapValue(r.thread, "owner_id"),
+		ResponseJSON: s.storedResponseJSON(resp),
+		AccountID:    stringMapValue(r.thread, "account_id"), OwnerID: stringMapValue(r.thread, "owner_id"),
 	}); merr != nil && s.log != nil {
 		s.log.Warnf("run %s: persist answer: %v", r.runID, merr)
 	}
@@ -266,35 +266,6 @@ func (r *threadRun) monitor(ctx context.Context, stop <-chan struct{}, onStop fu
 			return
 		}
 	}
-}
-
-// responseCatalogIDs extracts the catalog ids a run inspected, the warm-start
-// hints carried into the next turn's history.
-func responseCatalogIDs(resp gjagent.Response) []string {
-	if resp.Evidence == nil {
-		return nil
-	}
-	raw, err := json.Marshal(resp.Evidence)
-	if err != nil {
-		return nil
-	}
-	var evidence struct {
-		CatalogDetailIDs []string `json:"catalog_detail_ids"`
-		Protocol         struct {
-			CatalogDetailIDs []string `json:"catalog_detail_ids"`
-		} `json:"protocol"`
-	}
-	if json.Unmarshal(raw, &evidence) != nil {
-		return nil
-	}
-	ids := evidence.Protocol.CatalogDetailIDs
-	if len(ids) == 0 {
-		ids = evidence.CatalogDetailIDs
-	}
-	if len(ids) > 16 {
-		ids = ids[:16]
-	}
-	return ids
 }
 
 // storedResponseJSON keeps the full response with the message so the console

@@ -13,7 +13,7 @@ import {
   notificationCountKey,
   notificationsKey,
 } from "../services/notifications";
-import { ApprovalCard } from "./AgentChat";
+import { ApprovalCard } from "@/components/ApprovalCard";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 

@@ -243,55 +243,6 @@ func (s *graphjinService) ensureSystemHostDBBeforeCore() error {
 	return nil
 }
 
-func (s *graphjinService) initMetadataGraphForRuntime(conf *core.Config, runtimeCore *core.Config, dbs map[string]*sql.DB, managedDBs map[string]managedDB) (string, error) {
-	if conf == nil || !s.metadataGraphEnabledForCore(conf) {
-		return "", nil
-	}
-	if runtimeCore == nil {
-		return "", fmt.Errorf("metadata runtime config is nil")
-	}
-	name := allocateRuntimeDatabaseName(internalSystemDatabaseBase, conf, runtimeCore, dbs)
-
-	dsn := fmt.Sprintf("file:graphjin_metadata_%d?mode=memory&cache=shared", time.Now().UnixNano())
-	db, err := sql.Open("sqlite", dsn)
-	if err != nil {
-		return "", err
-	}
-	db.SetMaxOpenConns(1)
-	db.SetMaxIdleConns(1)
-	if _, err := db.Exec(metadataSchemaSQL); err != nil {
-		db.Close() //nolint:errcheck
-		return "", fmt.Errorf("metadata schema: %w", err)
-	}
-	if err := ensureMetadataCatalogCardColumns(context.Background(), db); err != nil {
-		db.Close() //nolint:errcheck
-		return "", fmt.Errorf("metadata schema migration: %w", err)
-	}
-
-	dbs[name] = db
-	if runtimeCore.Databases == nil {
-		runtimeCore.Databases = make(map[string]core.DatabaseConfig)
-	}
-	analyticsMode := true
-	runtimeCore.Databases[name] = core.DatabaseConfig{
-		Type:          "sqlite",
-		ConnString:    dsn,
-		Path:          dsn,
-		ReadOnly:      true,
-		AnalyticsMode: &analyticsMode,
-	}
-
-	if conf.MetadataAutoCodeRelationsEnabled() {
-		codeDBs := s.selectedCodeSQLDatabasesFor(conf, managedDBs)
-		if len(codeDBs) == 1 {
-			injectMetadataCodeRelationships(runtimeCore, name, codeDBs[0])
-		} else if len(codeDBs) > 1 {
-			s.log.Warnf("metadata auto_code_relations skipped: multiple CodeSQL databases selected: %s", strings.Join(codeDBs, ", "))
-		}
-	}
-	return name, nil
-}
-
 func isMetadataStartupError(err error) bool {
 	if err == nil {
 		return false
@@ -641,10 +592,6 @@ func mustMarshalString(v any) string {
 	return string(data)
 }
 
-func (s *graphjinService) injectMetadataCodeRelationships(metadataDB, codeDB string) {
-	injectMetadataCodeRelationships(s.runtimeCore, metadataDB, codeDB)
-}
-
 func injectMetadataCodeRelationships(runtimeCore *core.Config, metadataDB, codeDB string) {
 	if runtimeCore == nil {
 		return
@@ -702,10 +649,6 @@ func (s *graphjinService) metadataSnapshotExcludesFor(metadataDB string, conf *c
 	return out
 }
 
-func (s *graphjinService) selectedCodeSQLDatabases() []string {
-	return s.selectedCodeSQLDatabasesFor(&s.conf.Core, s.managedDBs)
-}
-
 func (s *graphjinService) selectedCodeSQLDatabasesFor(conf *core.Config, managedDBs map[string]managedDB) []string {
 	if conf == nil {
 		return nil
@@ -724,10 +667,6 @@ func (s *graphjinService) selectedCodeSQLDatabasesFor(conf *core.Config, managed
 		return out
 	}
 	return s.allCodeSQLDatabasesFor(conf, managedDBs)
-}
-
-func (s *graphjinService) allCodeSQLDatabases() []string {
-	return s.allCodeSQLDatabasesFor(&s.conf.Core, s.managedDBs)
 }
 
 func (s *graphjinService) allCodeSQLDatabasesFor(conf *core.Config, managedDBs map[string]managedDB) []string {
@@ -754,10 +693,6 @@ func (s *graphjinService) allCodeSQLDatabasesFor(conf *core.Config, managedDBs m
 	}
 	sort.Strings(out)
 	return out
-}
-
-func (s *graphjinService) isConfiguredCodeSQLDatabase(name string) bool {
-	return s.isConfiguredCodeSQLDatabaseFor(name, &s.conf.Core, s.managedDBs)
 }
 
 func (s *graphjinService) isConfiguredCodeSQLDatabaseFor(name string, conf *core.Config, managedDBs map[string]managedDB) bool {

@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"github.com/dosco/graphjin/core/v3"
 	"regexp"
 	"sort"
 	"strconv"
@@ -12,6 +11,8 @@ import (
 	"time"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/dosco/graphjin/core/v3"
 )
 
 const protocolContextKey = "_graphjin_discovery"
@@ -86,9 +87,8 @@ type discoveryState struct {
 	// retries are rejected without spending another database execution. Failed
 	// identities remain rejected for the rest of the run; the pending key only
 	// tracks whether the current failure still needs one distinct repair.
-	pendingFailedQueryKey   string
-	pendingFailedCatalogIDs []string
-	failedQueryKeys         map[string]bool
+	pendingFailedQueryKey string
+	failedQueryKeys       map[string]bool
 	// A caller-visible invented system root has one deterministic, read-only
 	// correction. The Go runtime schedules that exact query after the failed
 	// actor step so a weak model cannot discard the structured did-you-mean
@@ -368,7 +368,7 @@ func (r *protocolRuntime) QueryCatalog(ctx context.Context, args map[string]any)
 		// call must not look like an empty success to straight-line code. The
 		// known ids ride the text — every sibling guard inlines its exact next
 		// step, and this one used to carry them only in a payload.
-		message := firstExecutionErrorMessage(r.state.emptySearchExhaustedResult(), "repeated empty catalog searches are rejected; work from evidence already returned")
+		message := emptySearchExhaustedMessage
 		if known := r.state.knownCatalogIDs(emptySearchKnownIDLimit); len(known) != 0 {
 			message += fmt.Sprintf(". Known ids: query_catalog({ids:[\"%s\"]})", strings.Join(known, `","`))
 		}
@@ -379,7 +379,7 @@ func (r *protocolRuntime) QueryCatalog(ctx context.Context, args map[string]any)
 	}
 	if len(detailIDs) != 0 && r.state.emptyDetailStreak > 0 && !r.state.hasKnownCatalogID(detailIDs) {
 		r.state.emptyDetailStreak++
-		message := firstExecutionErrorMessage(r.state.emptyDetailExhaustedResult(detailIDs), "repeated lookups of unknown catalog ids are rejected; use ids this run has actually seen")
+		message := emptyDetailExhaustedMessage
 		message += fmt.Sprintf(" (missed: %s)", strings.Join(detailIDs, ", "))
 		if known := r.state.knownCatalogIDs(emptySearchKnownIDLimit); len(known) != 0 {
 			message += fmt.Sprintf(". Known ids: query_catalog({ids:[\"%s\"]})", strings.Join(known, `","`))
@@ -497,7 +497,7 @@ func (r *protocolRuntime) QueryCatalog(ctx context.Context, args map[string]any)
 					}
 				}
 				r.state.emptyDetailStreak = 1
-				out = attachEmptyDetailRecovery(out, detailIDs, r.state.emptyDetailNext(
+				out = attachEmptyDetailRecovery(out, detailIDs, r.state.emptySearchNext(
 					"The requested catalog id was not returned. Inspect a known id or enumerate tables by kind before trying another detail lookup.",
 				), catalogIDSuggestions(detailIDs, known))
 			}
@@ -649,63 +649,12 @@ func attachEmptyDetailRecovery(out any, missedIDs []string, next map[string]any,
 	return result
 }
 
-func (s *discoveryState) emptySearchExhaustedResult() executeResult {
-	next := s.emptySearchNext("A prior catalog search already returned no cards. Enumerate tables by kind or inspect a known id before searching again.")
-	return executeResult{
-		Errors: []ErrorInfo{{
-			Message: "consecutive empty catalog search rejected; stop varying blind search text and use the supplied catalog ids or enumerate tables by kind",
-			Extensions: map[string]any{
-				"code":      "empty_search_exhausted",
-				"retryable": true,
-				"graphjin_repair": map[string]any{
-					"kind":      "empty_search_exhausted",
-					"known_ids": next["known_ids"],
-					"next":      next,
-				},
-			},
-		}},
-		Recovery: map[string]any{
-			"kind":        "empty_search_exhausted",
-			"instruction": "Do not issue another lexical search. Enumerate the catalog by kind or inspect a known id.",
-			"known_ids":   next["known_ids"],
-			"next":        next,
-		},
-	}
-}
-
-func (s *discoveryState) emptyDetailExhaustedResult(missedIDs []string) executeResult {
-	next := s.emptyDetailNext("A prior catalog detail lookup returned no matching card. Inspect a known id or enumerate tables by kind before trying another detail lookup.")
-	repair := map[string]any{
-		"kind":       "empty_detail_exhausted",
-		"missed_ids": append([]string(nil), missedIDs...),
-		"known_ids":  next["known_ids"],
-		"next":       next,
-	}
-	if len(missedIDs) == 1 {
-		repair["missed_id"] = missedIDs[0]
-	}
-	recovery := map[string]any{
-		"kind":        "empty_detail_exhausted",
-		"instruction": "Do not guess another catalog id. Inspect one of the known ids or enumerate tables by kind.",
-		"missed_ids":  repair["missed_ids"],
-		"known_ids":   next["known_ids"],
-		"next":        next,
-	}
-	if len(missedIDs) == 1 {
-		recovery["missed_id"] = missedIDs[0]
-	}
-	return executeResult{
-		Errors: []ErrorInfo{{
-			Message: "consecutive empty catalog detail lookup rejected; stop guessing ids and use a known catalog id or enumerate tables by kind",
-			Extensions: map[string]any{
-				"code":            "empty_detail_exhausted",
-				"retryable":       true,
-				"graphjin_repair": repair,
-			},
-		}},
-		Recovery: recovery,
-	}
-}
+// The refusals for a second empty catalog search and a second lookup of an
+// unknown id.
+const (
+	emptySearchExhaustedMessage = "consecutive empty catalog search rejected; stop varying blind search text and use the supplied catalog ids or enumerate tables by kind"
+	emptyDetailExhaustedMessage = "consecutive empty catalog detail lookup rejected; stop guessing ids and use a known catalog id or enumerate tables by kind"
+)
 
 func (s *discoveryState) emptySearchNext(reason string) map[string]any {
 	knownIDs := s.knownCatalogIDs(emptySearchKnownIDLimit)
@@ -715,10 +664,6 @@ func (s *discoveryState) emptySearchNext(reason string) map[string]any {
 		"reason":           reason,
 		"known_ids":        knownIDs,
 	}
-}
-
-func (s *discoveryState) emptyDetailNext(reason string) map[string]any {
-	return s.emptySearchNext(reason)
 }
 
 func (s *discoveryState) hasKnownCatalogID(ids []string) bool {
@@ -1174,7 +1119,6 @@ func (r *protocolRuntime) ExecuteGraphQL(ctx context.Context, args map[string]an
 			}
 			if isWatchDefinitionMutation(query) && watchDefinitionExecutionFailed(out) {
 				ids := r.state.watchRepairCatalogIDs(query, args)
-				r.state.pendingFailedCatalogIDs = append([]string(nil), ids...)
 				out = attachWatchQueryRepair(out, ids, watchSubscriptionRoots(query, args), watchSubscriptionText(query, args))
 			} else {
 				out = attachExecutionRecovery(out, r.state, query)
@@ -1355,48 +1299,6 @@ func (s *discoveryState) addExecutionPolicyViolation(code, message string, detai
 		s.addViolation("identity_variable_missing", message, toolExecuteGraphQL, true, details)
 	default:
 		s.addViolation("capability_disabled", message, toolExecuteGraphQL, true, details)
-	}
-}
-
-func recoverableProtocolFailure(code, message, kind string, next, details map[string]any) executeResult {
-	repair := map[string]any{
-		"code": code,
-		"kind": kind,
-		"next": next,
-	}
-	if len(details) != 0 {
-		repair["details"] = details
-	}
-	// Every caller passes a kind-specific next.reason; surface THAT as the
-	// directive and the instruction. The generic sentences used here before
-	// contradicted the specific fix for every kind whose recommended tool is
-	// execute_graphql — measured across a benchmark run, models followed the
-	// louder "discovery-only actor step" text into catalog reads and resubmitted
-	// the same wrong write while the computed repaired_query sat unexecuted.
-	// recoveryDirectivePrefix must lead the directive: it is the dedupe marker
-	// joinRecoveryMessage keys on.
-	reason := stringFromMap(next, "reason")
-	directive := recoveryDirectivePrefix + " follow recovery.next in a discovery-only actor step, then re-author and retry the operation in this run."
-	instruction := "Gather the named evidence in a separate actor step so its returned schema and policy details are visible before GraphQL is authored."
-	if reason != "" {
-		directive = recoveryDirectivePrefix + " " + reason
-		instruction = reason
-	}
-	return executeResult{
-		Errors: []ErrorInfo{{
-			Message: joinRecoveryMessage(message, directive),
-			Extensions: map[string]any{
-				"code":            code,
-				"retryable":       true,
-				"graphjin_repair": repair,
-			},
-		}},
-		Recovery: map[string]any{
-			"code":        code,
-			"kind":        kind,
-			"instruction": instruction,
-			"next":        next,
-		},
 	}
 }
 
@@ -2074,18 +1976,6 @@ func (s *discoveryState) gateFinalization() string {
 	}
 	s.databaseComputationRefused++
 	return message
-}
-
-func (s *discoveryState) pendingRequiredFinalizationContinuation() string {
-	if s.pendingFailedQueryKey != "" {
-		if len(s.pendingFailedCatalogIDs) == 0 {
-			return ""
-		}
-		ids := append([]string(nil), s.pendingFailedCatalogIDs...)
-		s.pendingFailedCatalogIDs = nil
-		return `const evidence = await query_catalog(` + stringify(map[string]any{"ids": ids}) + `); console.log(evidence);`
-	}
-	return ""
 }
 
 func (s *discoveryState) hasCatalogEvidence() bool {
@@ -3904,13 +3794,4 @@ func (r *protocolRuntime) supplySystemRootDiscovery(ctx context.Context, query s
 	action := r.state.startAction("model", "execute_graphql", queryArgs)
 	r.state.finishAction(action, "execute_graphql", queryArgs, result, nil)
 	return result, true
-}
-
-// firstExecutionErrorMessage lifts the first errors[].message from a built
-// refusal payload so its guidance survives into a thrown exception.
-func firstExecutionErrorMessage(out any, fallback string) string {
-	if messages := executionErrorMessages(out); len(messages) != 0 {
-		return messages[0]
-	}
-	return fallback
 }

@@ -225,18 +225,6 @@ func (s *graphjinService) initRuntimeObservabilityLocked() error {
 	return nil
 }
 
-func (s *graphjinService) reinitRuntimeObservability() {
-	if s == nil {
-		return
-	}
-	s.runtimeEventsMu.Lock()
-	defer s.runtimeEventsMu.Unlock()
-	s.closeRuntimeEventsLocked()
-	if err := s.initRuntimeObservabilityLocked(); err != nil && s.log != nil {
-		s.log.Warnf("runtime observability init error: %s", err)
-	}
-}
-
 func (s *graphjinService) closeRuntimeEvents() {
 	if s == nil {
 		return
@@ -291,15 +279,6 @@ func (s *graphjinService) recordRuntimeEventLocked(ctx context.Context, event ru
 		event.SchemaReady = s.gj.SchemaReady()
 	}
 	s.runtimeEvents.Record(ctx, event)
-}
-
-func (s *graphjinService) runtimeCurrentStatus() runtimeStatus {
-	if s == nil {
-		return (*graphjinService)(nil).runtimeCurrentStatusLocked()
-	}
-	s.runtimeEventsMu.RLock()
-	defer s.runtimeEventsMu.RUnlock()
-	return s.runtimeCurrentStatusLocked()
 }
 
 func (s *graphjinService) runtimeCurrentStatusLocked() runtimeStatus {
@@ -439,15 +418,6 @@ func (s *graphjinService) runtimeRows(ctx context.Context) []map[string]any {
 	rows := s.runtimeEvents.Rows(ctx, current)
 	rows = append(rows, s.runtimeSourceRowsLocked(ctx, current)...)
 	return rows
-}
-
-func (s *graphjinService) runtimeSourceRows(ctx context.Context, current runtimeStatus) []map[string]any {
-	if s == nil {
-		return nil
-	}
-	s.runtimeEventsMu.RLock()
-	defer s.runtimeEventsMu.RUnlock()
-	return s.runtimeSourceRowsLocked(ctx, current)
 }
 
 func (s *graphjinService) runtimeSourceRowsLocked(ctx context.Context, current runtimeStatus) []map[string]any {

@@ -1,0 +1,134 @@
+import React from "react";
+import { Button } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
+import { decideApproval, fetchApproval } from "@/services/agent";
+
+// ApprovalCard is a write the agent held for the user. The exact query runs
+// only on Approve, once; the card reads the approval's current state, so a
+// reloaded thread never offers a decision that was already made.
+export function ApprovalCard({ approval, onDecided }) {
+  const [state, setState] = React.useState({ status: "pending", error: "", result: null, outcome: null });
+  const [deciding, setDeciding] = React.useState("");
+
+  React.useEffect(() => {
+    let cancelled = false;
+    fetchApproval(approval.id)
+      .then((row) => {
+        if (!cancelled && row?.status) {
+          setState({ status: row.status, error: row.error || "", result: row.result || null, outcome: row.outcome || null });
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [approval.id]);
+
+  async function decide(decision) {
+    setDeciding(decision);
+    try {
+      const row = await decideApproval(approval.id, decision, approval.hash);
+      setState({ status: row?.status || decision, error: row?.error || "", result: row?.result || null });
+      await onDecided?.();
+    } catch (error) {
+      setState((current) => ({ ...current, error: error.message || "The decision failed." }));
+    } finally {
+      setDeciding("");
+    }
+  }
+
+  const pending = state.status === "pending";
+  const preview = approval.preview || {};
+  const sample = Array.isArray(preview.sample) ? preview.sample.slice(0, 3) : [];
+  const configChanges = preview.kind === "config" && Array.isArray(preview.change_summary)
+    ? preview.change_summary.filter((change) => typeof change === "string")
+    : [];
+  return (
+    <section aria-label="Change awaiting approval" className="grid w-full gap-3 rounded-lg bg-card p-3 text-sm">
+      <div className="min-w-0">
+        <p className="font-semibold first-letter:uppercase">{approval.summary || "Change awaiting approval"}</p>
+        <p className="mt-1 text-xs leading-5 text-muted-foreground">
+          {preview.kind === "config"
+            ? "A configuration change, checked but not applied. Only an admin can approve it."
+            : preview.available
+              ? `A trial run found ${preview.rows ?? 0} ${preview.rows === 1 ? "row" : "rows"} this would change.`
+              : `Not previewed: ${preview.reason || "this source cannot be tried safely"}.`}
+        </p>
+        {configChanges.length > 0 && (
+          <ul className="mt-1 list-disc pl-4 text-xs leading-5 text-muted-foreground">
+            {configChanges.map((change, index) => <li key={index}>{change}</li>)}
+          </ul>
+        )}
+      </div>
+      {approval.expect && (
+        <p className="text-xs leading-5 text-muted-foreground">Expected: {approval.expect}{state.outcome ? ` — ${outcomeText(state.outcome)}` : ""}</p>
+      )}
+      {sample.length > 0 && (
+        <div className="grid gap-1 font-mono text-[0.6875rem] text-muted-foreground">
+          {sample.map((row, index) => (
+            <p key={index} className="truncate" title={JSON.stringify(row)}>{JSON.stringify(row)}</p>
+          ))}
+        </div>
+      )}
+      <pre className="max-h-40 overflow-auto whitespace-pre-wrap break-words font-mono text-[0.6875rem] leading-5 text-muted-foreground">{approval.query}</pre>
+      {pending ? (
+        <div className="flex flex-wrap items-center gap-2">
+          <Button type="button" size="sm" disabled={Boolean(deciding)} onClick={() => decide("approve")}>
+            {deciding === "approve" ? "Applying…" : "Approve"}
+          </Button>
+          <Button type="button" size="sm" variant="ghost" disabled={Boolean(deciding)} onClick={() => decide("reject")}>
+            Reject
+          </Button>
+          {approval.expires_at && <span className="text-xs text-muted-foreground">Expires {formatApprovalTime(approval.expires_at)}</span>}
+        </div>
+      ) : (
+        <p className={cn("text-xs", state.status === "executed" ? "text-success" : state.status === "failed" ? "text-destructive" : "text-muted-foreground")}>
+          {approvalOutcome(state)}
+        </p>
+      )}
+      {pending && state.error && <p className="text-xs text-destructive">{state.error}</p>}
+    </section>
+  );
+}
+
+// outcomeText says how a change's outcome check came out.
+function outcomeText(outcome) {
+  switch (outcome?.status) {
+    case "hit":
+      return `it did (measured ${outcome.value})`;
+    case "miss":
+      return `it missed (measured ${outcome.value})`;
+    case "error":
+      return "the check could not run";
+    case "pending":
+    case "checking":
+      return "checked once its window passes";
+    default:
+      return "";
+  }
+}
+
+function approvalOutcome({ status, error }) {
+  switch (status) {
+    case "executed":
+      return "Approved and applied.";
+    case "failed":
+      return `Approved, but the change failed and nothing was applied${error ? `: ${error}` : "."}`;
+    case "rejected":
+      return "Rejected. Nothing was changed.";
+    case "expired":
+      return "Expired. Nothing was changed.";
+    case "approved":
+      return "Approved. Applying…";
+    default:
+      return status;
+  }
+}
+
+function formatApprovalTime(value) {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) {
+    return value;
+  }
+  return date.toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+}

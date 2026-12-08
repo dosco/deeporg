@@ -20,7 +20,7 @@ func TestGraphJinRuntimeCarriesExecutionAcrossAxStagePatch(t *testing.T) {
 			},
 		},
 	}
-	runtime := newGraphJinCodeRuntime(func() any { return execution }, nil, nil, nil)
+	runtime := newGraphJinCodeRuntime(func() any { return execution }, nil, nil)
 	session, err := runtime.CreateSession(map[string]ax.Value{
 		"inputs": map[string]any{"instruction": "plan production"},
 	}, map[string]ax.Value{
@@ -68,7 +68,7 @@ func TestGraphJinRuntimeAutoFinalizesAfterDuplicateGraceTurn(t *testing.T) {
 	}
 	ready := false
 	runtime := newGraphJinCodeRuntime(
-		func() any { return execution }, nil, nil, nil,
+		func() any { return execution }, nil, nil,
 		func() string {
 			if !ready {
 				return ""
@@ -101,7 +101,7 @@ func TestGraphJinRuntimeExecutesDeterministicSystemRootRepair(t *testing.T) {
 	ready := false
 	executionCalls := 0
 	runtime := newGraphJinCodeRuntime(
-		nil, nil, nil, nil,
+		nil, nil, nil,
 		func() string {
 			if !ready {
 				return ""
@@ -139,7 +139,7 @@ func TestGraphJinRuntimeExecutesDeterministicSystemRootRepair(t *testing.T) {
 
 func TestGraphJinRuntimeCarriesDistillerPayloadAcrossAxStagePatch(t *testing.T) {
 	var distilled any
-	runtime := newGraphJinCodeRuntime(nil, func(value any) { distilled = value }, nil, nil)
+	runtime := newGraphJinCodeRuntime(nil, func(value any) { distilled = value }, nil)
 	session, err := runtime.CreateSession(map[string]ax.Value{
 		"inputs": map[string]any{
 			"instruction": "inventory saved queries",
@@ -192,7 +192,7 @@ func TestGraphJinRuntimeCarriesDistillerPayloadAcrossAxStagePatch(t *testing.T) 
 }
 
 func TestGraphJinRuntimeRepairsMalformedDistillerDraftWithOriginalRequestAndSeed(t *testing.T) {
-	runtime := newGraphJinCodeRuntime(nil, nil, nil, nil)
+	runtime := newGraphJinCodeRuntime(nil, nil, nil)
 	session, err := runtime.CreateSession(map[string]ax.Value{
 		"inputs": map[string]any{
 			"instruction": "Inventory the approved saved queries. Do discovery only.",
@@ -242,7 +242,7 @@ func TestGraphJinRuntimeRepairsMalformedDistillerDraftWithOriginalRequestAndSeed
 
 func TestGraphJinRuntimeRequiresExplicitHandoffReadBeforeToolCall(t *testing.T) {
 	calls := 0
-	runtime := newGraphJinCodeRuntime(nil, nil, nil, nil)
+	runtime := newGraphJinCodeRuntime(nil, nil, nil)
 	runtime.RegisterCallable(toolQueryCatalog, func(params ax.Value) (ax.Value, error) {
 		calls++
 		return map[string]any{"cards": []any{map[string]any{"id": stringFromMap(mapValue(params), "id")}}}, nil
@@ -270,7 +270,7 @@ func TestGraphJinRuntimeRequiresExplicitHandoffReadBeforeToolCall(t *testing.T) 
 }
 
 func TestGraphJinRuntimeUsesGovernedDistillerDetailFallback(t *testing.T) {
-	runtime := newGraphJinCodeRuntime(nil, nil, nil, nil).WithHandoffFallback(func() any {
+	runtime := newGraphJinCodeRuntime(nil, nil, nil).WithHandoffFallback(func() any {
 		return map[string]any{
 			"catalog_detail_ids": []any{"source:account_health_api", "table:app:main.account_health"},
 			"catalog_detail": map[string]any{
@@ -304,7 +304,7 @@ func TestGraphJinRuntimeUsesGovernedDistillerDetailFallback(t *testing.T) {
 
 func TestGraphJinRuntimeRejectsFinalUntilExecutionRepair(t *testing.T) {
 	pending := "execution_repair_required: retry with a distinct repaired query"
-	runtime := newGraphJinCodeRuntime(nil, nil, func() string { return pending }, nil)
+	runtime := newGraphJinCodeRuntime(nil, nil, func() string { return pending })
 	session, err := runtime.CreateSession(map[string]ax.Value{
 		"inputs": map[string]any{"instruction": "How many accounts are active?"},
 	}, nil)
@@ -340,7 +340,7 @@ func TestGraphJinRuntimeRejectsFinalUntilExecutionRepair(t *testing.T) {
 // clarification is delayed one turn at most.
 func TestGraphJinRuntimeNudgesPrematureClarificationOnce(t *testing.T) {
 	state := newDiscoveryState("mark the invoices watch event seen")
-	runtime := newGraphJinCodeRuntime(nil, nil, nil, nil).WithClarificationNudge(state.clarificationNudge)
+	runtime := newGraphJinCodeRuntime(nil, nil, nil).WithClarificationNudge(state.clarificationNudge)
 	session, err := runtime.CreateSession(map[string]ax.Value{
 		"inputs": map[string]any{"instruction": "mark the invoices watch event seen"},
 	}, nil)
@@ -375,7 +375,7 @@ func TestGraphJinRuntimeLetsInformedClarificationThrough(t *testing.T) {
 		idx := state.startAction("model", "query_catalog", map[string]any{"search": "invoices"})
 		state.finishAction(idx, "query_catalog", map[string]any{"search": "invoices"}, map[string]any{"cards": []any{}}, nil)
 	}
-	runtime := newGraphJinCodeRuntime(nil, nil, nil, nil).WithClarificationNudge(state.clarificationNudge)
+	runtime := newGraphJinCodeRuntime(nil, nil, nil).WithClarificationNudge(state.clarificationNudge)
 	session, err := runtime.CreateSession(map[string]ax.Value{
 		"inputs": map[string]any{"instruction": "mark the invoices watch event seen"},
 	}, nil)
@@ -411,7 +411,7 @@ func TestDataAgentFunctionErrorReachesTheModelUnderEitherName(t *testing.T) {
 		})
 		tool.Description = "Run a GraphQL query."
 		tool.Args = map[string]ax.Field{"query": {Name: "query", Type: ax.FieldType{Name: "string"}}}
-		runtime := newGraphJinCodeRuntime(func() any { return nil }, func(any) {}, func() string { return "" }, func() string { return "" })
+		runtime := newGraphJinCodeRuntime(func() any { return nil }, func(any) {}, func() string { return "" })
 		registerAdvertisedCallable(runtime.RegisterCallable, tool.Name, func(params ax.Value) (ax.Value, error) {
 			return tool.Handler(asMap(params))
 		})
@@ -427,7 +427,7 @@ func TestDataAgentFunctionErrorReachesTheModelUnderEitherName(t *testing.T) {
 		}
 	}
 	// llmQuery is Ax's own primitive and still arrives through the hook.
-	runtime := newGraphJinCodeRuntime(func() any { return nil }, func(any) {}, func() string { return "" }, func() string { return "" })
+	runtime := newGraphJinCodeRuntime(func() any { return nil }, func(any) {}, func() string { return "" })
 	runtime.RegisterHostCallable("llmQuery", func(ax.Value) (ax.Value, error) { return "ok", nil })
 	runtime.RegisterHostCallable("utils.execute_graphql", func(ax.Value) (ax.Value, error) { return nil, errors.New("must not be registered") })
 	session, err := runtime.CreateSession(map[string]ax.Value{"inputs": map[string]any{}}, nil)

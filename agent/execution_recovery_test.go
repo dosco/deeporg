@@ -213,8 +213,5 @@ func TestFailedWatchNamesItsSubscriptionTablesColumns(t *testing.T) {
 				t.Fatalf("%q: missing %q: %v", errorMessage, want, text)
 			}
 		}
-		if ids := runtime.state.pendingFailedCatalogIDs; !containsString(ids, "help:watches") {
-			t.Fatalf("%q: the watch repair ids must survive: %v", errorMessage, ids)
-		}
 	}
 }

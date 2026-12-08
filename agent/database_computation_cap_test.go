@@ -71,7 +71,7 @@ func TestARefusedFinalThatIsAnsweredIsNotWaived(t *testing.T) {
 // call read "(no output)" and called final() again.
 func TestARefusedFinalTellsTheModelWhy(t *testing.T) {
 	const finish = `{"javascriptCode":"await final('Answer from the rows.', {rows: globalThis.graphjinLastExecution.result.data});"}`
-	rt := &feedbackRuntime{}
+	rt := &programRuntime{}
 	rec := &recordingClient{responses: []string{oneProgram, finish, reply, reply}}
 	rt.client = rec
 	runner := newAgent(

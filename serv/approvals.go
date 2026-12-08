@@ -975,7 +975,7 @@ func approvalAPIRow(row map[string]any, now time.Time) map[string]any {
 		"result": parseJSONValue(stringMapValue(row, "result_json")), "error": row["error"],
 		"created_at": row["created_at"], "expires_at": row["expires_at"], "decided_at": row["decided_at"],
 		"owner_id": row["owner_id"],
-		"origin": row["origin"], "watch_id": row["watch_id"], "event_id": row["event_id"], "profile": row["profile"],
+		"origin":   row["origin"], "watch_id": row["watch_id"], "event_id": row["event_id"], "profile": row["profile"],
 		"decided_by": row["decided_by"], "delegated_by": row["delegated_by"],
 		"expect": approvalExpectAPI(row), "outcome": approvalOutcomeAPI(row),
 	})

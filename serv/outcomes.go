@@ -350,8 +350,8 @@ func (s *graphjinService) reportOutcome(ctx context.Context, row map[string]any,
 		instruction: fmt.Sprintf("A change made earlier (%s) was expected to leave %s; when checked it %s, so it missed. "+
 			"Find out why from the data, say what you found, and propose a correction or an undo if one is needed. "+
 			"If nothing should be done, say so.", summary, expected, measured),
-		fallback: "Outcome check: " + summary + " missed: expected " + expected + "; " + measured + ".",
-		context:  map[string]any{"_outcome": map[string]any{"expected": exp, "observed": observed, "status": status}},
+		fallback:    "Outcome check: " + summary + " missed: expected " + expected + "; " + measured + ".",
+		context:     map[string]any{"_outcome": map[string]any{"expected": exp, "observed": observed, "status": status}},
 		notifyTitle: "The agent looked into a change that missed", notifyKey: "outcome-turn:" + id, notifyAlways: true,
 	})
 }
@@ -425,7 +425,9 @@ func (s *graphjinService) reliabilityLedger(ctx context.Context) (map[string]any
 		for _, t := range tallies {
 			list = append(list, t)
 		}
-		sort.Slice(list, func(i, j int) bool { return list[i].Checked > list[j].Checked || (list[i].Checked == list[j].Checked && list[i].Key < list[j].Key) })
+		sort.Slice(list, func(i, j int) bool {
+			return list[i].Checked > list[j].Checked || (list[i].Checked == list[j].Checked && list[i].Key < list[j].Key)
+		})
 		out["by_"+group] = list
 	}
 	return out, nil

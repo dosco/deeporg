@@ -1,10 +1,7 @@
 package serv
 
 import (
-	"context"
-
 	"github.com/dosco/graphjin/core/v3/whereop"
-	"github.com/dosco/graphjin/serv/v3/internal/mcpcompat/mcp"
 )
 
 // QuerySyntaxReference contains the complete GraphJin query DSL reference
@@ -449,30 +446,4 @@ func (ms *mcpServer) registerResources() {
 		return
 	}
 	ms.registerWatchResources()
-}
-
-// registerSyntaxTools is retained as an inert compatibility hook. Syntax
-// guidance now lives in catalog/help rows instead of standalone MCP tools.
-func (ms *mcpServer) registerSyntaxTools() {}
-
-// handleGetQuerySyntax returns the query syntax reference
-func (ms *mcpServer) handleGetQuerySyntax(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-	ref := querySyntaxReference
-	if ms.analyticsModeOn() {
-		ref.AnalyticsModeRules = analyticsModeRules()
-	}
-	// Three universal query shapes (metric-by-dimension, time-series,
-	// top-N). Surfaced unconditionally — patterns are general DSL-shape
-	// guidance, not analytics-mode-specific.
-	ref.Patterns = canonicalQueryPatterns()
-	return ms.toolResultJSON("get_query_syntax", req.GetArguments(), ref)
-}
-
-// handleGetMutationSyntax returns the mutation syntax reference
-func (ms *mcpServer) handleGetMutationSyntax(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-	ref := mutationSyntaxReference
-	if ms.analyticsModeOn() {
-		ref.AnalyticsModeRules = analyticsModeRules()
-	}
-	return ms.toolResultJSON("get_mutation_syntax", req.GetArguments(), ref)
 }

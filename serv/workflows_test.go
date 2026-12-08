@@ -194,99 +194,6 @@ function main() {
 	}
 }
 
-func TestHandleExecuteWorkflow_PassesVariables(t *testing.T) {
-	mem := afero.NewMemMapFs()
-	if err := mem.MkdirAll("/workflows", 0o755); err != nil {
-		t.Fatalf("mkdir workflows: %v", err)
-	}
-	if err := afero.WriteFile(mem, "/workflows/echo.js", []byte(`function main(input) { return { seen: input.value }; }`), 0o644); err != nil {
-		t.Fatalf("write workflow: %v", err)
-	}
-
-	s := &graphjinService{
-		fs:   newAferoFS(mem, "/"),
-		conf: &Config{Serv: Serv{MCP: MCPConfig{AllowWorkflowExecution: true}}},
-	}
-	ms := &mcpServer{service: s}
-
-	res, err := ms.handleExecuteWorkflow(context.Background(), newToolRequest(map[string]any{
-		"name": "echo",
-		"variables": map[string]any{
-			"value": 42,
-		},
-	}))
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-
-	text := assertToolSuccess(t, res)
-
-	var out struct {
-		Data map[string]any `json:"data"`
-	}
-	if err := json.Unmarshal([]byte(text), &out); err != nil {
-		t.Fatalf("decode response: %v", err)
-	}
-
-	if got, _ := out.Data["seen"].(float64); got != 42 {
-		t.Fatalf("expected seen=42, got %v", out.Data["seen"])
-	}
-}
-
-func TestHandleExecuteWorkflow_RequiresDeclaredVariables(t *testing.T) {
-	mem := afero.NewMemMapFs()
-	if err := mem.MkdirAll("/workflows", 0o755); err != nil {
-		t.Fatalf("mkdir workflows: %v", err)
-	}
-	src := `// @graphjin-workflow {"description":"Echo named input","variables":[{"name":"value","type":"number","required":true}]}
-function main(input) { return { seen: input.value }; }
-`
-	if err := afero.WriteFile(mem, "/workflows/echo.js", []byte(src), 0o644); err != nil {
-		t.Fatalf("write workflow: %v", err)
-	}
-
-	s := &graphjinService{
-		fs:   newAferoFS(mem, "/"),
-		conf: &Config{Serv: Serv{MCP: MCPConfig{AllowWorkflowExecution: true}}},
-	}
-	ms := &mcpServer{service: s}
-
-	res, err := ms.handleExecuteWorkflow(context.Background(), newToolRequest(map[string]any{
-		"name":      "echo",
-		"variables": map[string]any{},
-	}))
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-
-	if !res.IsError {
-		t.Fatal("expected missing required workflow variable to fail")
-	}
-	assertToolError(t, res, "workflow requires variables")
-	assertToolError(t, res, "value")
-
-	res, err = ms.handleExecuteWorkflow(context.Background(), newToolRequest(map[string]any{
-		"name": "echo",
-		"variables": map[string]any{
-			"value": 7,
-		},
-	}))
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-
-	text := assertToolSuccess(t, res)
-	var out struct {
-		Data map[string]any `json:"data"`
-	}
-	if err := json.Unmarshal([]byte(text), &out); err != nil {
-		t.Fatalf("decode response: %v", err)
-	}
-	if got, _ := out.Data["seen"].(float64); got != 7 {
-		t.Fatalf("expected seen=7 after providing required workflow variable, got %v", out.Data["seen"])
-	}
-}
-
 func TestRunNamedWorkflow_UsesConfiguredTimeout(t *testing.T) {
 	mem := afero.NewMemMapFs()
 	if err := mem.MkdirAll("/workflows", 0o755); err != nil {
@@ -397,6 +304,35 @@ function main() {
 
 	if !strings.Contains(err.Error(), "cannot be called from workflow runtime") {
 		t.Fatalf("unexpected error: %v", err)
+	}
+}
+
+// A workflow that declares a required variable refuses to run without it.
+func TestRunNamedWorkflow_RequiresDeclaredVariables(t *testing.T) {
+	mem := afero.NewMemMapFs()
+	if err := mem.MkdirAll("/workflows", 0o755); err != nil {
+		t.Fatalf("mkdir workflows: %v", err)
+	}
+	src := `// @graphjin-workflow {"description":"Echo named input","variables":[{"name":"value","type":"number","required":true}]}
+function main(input) { return { seen: input.value }; }
+`
+	if err := afero.WriteFile(mem, "/workflows/echo.js", []byte(src), 0o644); err != nil {
+		t.Fatalf("write workflow: %v", err)
+	}
+	s := &graphjinService{fs: newAferoFS(mem, "/"), conf: &Config{}}
+
+	_, err := s.runNamedWorkflow(context.Background(), "echo", map[string]any{}, nil)
+	if err == nil || !strings.Contains(err.Error(), "workflow requires variables") || !strings.Contains(err.Error(), "value") {
+		t.Fatalf("expected the missing required variable to be named, got %v", err)
+	}
+
+	out, err := s.runNamedWorkflow(context.Background(), "echo", map[string]any{"value": 7}, nil)
+	if err != nil {
+		t.Fatalf("run with the variable: %v", err)
+	}
+	raw, _ := json.Marshal(out)
+	if !strings.Contains(string(raw), `"seen":7`) {
+		t.Fatalf("expected seen=7 after providing the variable, got %s", raw)
 	}
 }
 

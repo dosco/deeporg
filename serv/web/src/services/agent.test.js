@@ -56,18 +56,6 @@ describe("graph-backed agent services", () => {
     expect(skill.mine).toBe(true);
   });
 
-  it("maps profile instructions to the content column both ways", async () => {
-    const calls = respond([
-      ["/api/v1/console/bootstrap", () => ({ identity: { user_ref: "sha256:me" } })],
-      [isGraphQL("update: $input"), (body) => ({ data: { gj_artifacts: { id: body.variables.id, name: "Ops", content: body.variables.input.content, tier: "observed", owner_ref: "sha256:me" } } })],
-    ]);
-    const { updateProfile } = await import("./agent");
-    const profile = await updateProfile("agent_profile:1", { instructions: "Focus on late shipments." });
-    const update = calls.find((call) => call.body?.query?.includes("update: $input"));
-    expect(update.body.variables.input).toEqual({ content: "Focus on late shipments." });
-    expect(profile.instructions).toBe("Focus on late shipments.");
-  });
-
   it("reads a thread with its messages and marks it read through gj_thread", async () => {
     const calls = respond([
       [isGraphQL("gj_thread_message"), () => ({

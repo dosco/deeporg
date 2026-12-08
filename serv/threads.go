@@ -24,7 +24,7 @@ import (
 
 const (
 	threadStoreFields   = `id title profile status channel channel_ref active_run_id account_id owner_id owner_role last_message_at last_seen_at created_at updated_at`
-	messageStoreFields  = `id thread_id seq role content status run_id catalog_ids response_json account_id owner_id created_at`
+	messageStoreFields  = `id thread_id seq role content status run_id response_json account_id owner_id created_at`
 	runStoreFields      = `id thread_id status lease_until_ms replica tokens_in tokens_out llm_calls used_skills used_memories unverified_figures error account_id owner_id delegated_by run_as_id created_at updated_at finished_at`
 	runEventStoreFields = `id run_id seq kind payload created_at`
 
@@ -321,9 +321,6 @@ func messageAPIRow(row map[string]any) map[string]any {
 	}
 	// JSON held in text columns can come back already decoded, so these
 	// read through jsonMapString rather than stringMapValue.
-	if ids := parseJSONValue(jsonMapString(row, "catalog_ids")); ids != nil {
-		out["catalog_ids"] = ids
-	}
 	if resp := parseJSONValue(jsonMapString(row, "response_json")); resp != nil {
 		out["response"] = resp
 	}
@@ -337,7 +334,7 @@ func (s *graphjinService) threadHistory(ctx context.Context, threadID string, tu
 	}
 	rows, err := s.internalStoreRows(ctx, "messages",
 		fmt.Sprintf(`where: { thread_id: { eq: $thread_id } }, order_by: { seq: desc }, limit: %d`, turns),
-		`role content status catalog_ids`, map[string]any{"thread_id": threadID})
+		`role content status`, map[string]any{"thread_id": threadID})
 	if err != nil {
 		return nil, err
 	}
@@ -364,7 +361,6 @@ type messageSpec struct {
 	Content      string
 	Status       string
 	RunID        string
-	CatalogIDs   []string
 	ResponseJSON string
 	AccountID    string
 	OwnerID      string
@@ -384,21 +380,18 @@ func (s *graphjinService) appendMessage(ctx context.Context, spec messageSpec) (
 	if len(last) == 1 {
 		seq = int64MapValue(last[0], "seq") + 1
 	}
-	catalogIDs := ""
-	if len(spec.CatalogIDs) > 0 {
-		raw, _ := json.Marshal(spec.CatalogIDs)
-		catalogIDs = string(raw)
-	}
 	now := storeNow()
 	input := map[string]any{
-		"id":            fmt.Sprintf("%s-%08d", spec.ThreadID, seq),
-		"thread_id":     spec.ThreadID,
-		"seq":           seq,
-		"role":          spec.Role,
-		"content":       truncateUTF8(spec.Content, maxMessageBytes),
-		"status":        spec.Status,
-		"run_id":        spec.RunID,
-		"catalog_ids":   catalogIDs,
+		"id":        fmt.Sprintf("%s-%08d", spec.ThreadID, seq),
+		"thread_id": spec.ThreadID,
+		"seq":       seq,
+		"role":      spec.Role,
+		"content":   truncateUTF8(spec.Content, maxMessageBytes),
+		"status":    spec.Status,
+		"run_id":    spec.RunID,
+		// Unused since the lead took over threads; still written because
+		// existing MySQL stores have it NOT NULL with no default.
+		"catalog_ids":   "",
 		"response_json": spec.ResponseJSON,
 		"account_id":    spec.AccountID,
 		"owner_id":      spec.OwnerID,

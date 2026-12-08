@@ -5,23 +5,7 @@ export function agentStatus() {
   return fetchJSON("/api/v1/agent/status");
 }
 
-export function askAgent({ instruction, max_steps, return_trace, history, task_id }) {
-  return fetchJSON("/api/v1/agent", {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify({
-      instruction,
-      max_steps,
-      return_trace,
-      history,
-      task_id,
-    }),
-  });
-}
-
-// askAgentStream posts the same request with `Accept: text/event-stream` and
+// askAgentStream posts an agent request with `Accept: text/event-stream` and
 // parses the SSE frames the agent endpoint emits: one `action` event per
 // executed tool call, then a final `result` event with the agent response.
 // Falls back to the blocking JSON contract when the server answers with JSON.
@@ -175,7 +159,7 @@ export async function fetchThread(threadID) {
   const data = await gql(
     `query ($id: String!) {
       gj_thread(where: { id: { eq: $id } }) { ${threadFields} }
-      gj_thread_message(where: { thread_id: { eq: $id } }, order_by: { seq: asc }) { id thread_id seq role content status run_id catalog_ids response created_at }
+      gj_thread_message(where: { thread_id: { eq: $id } }, order_by: { seq: asc }) { id thread_id seq role content status run_id response created_at }
     }`,
     { id: threadID },
   );
@@ -191,10 +175,6 @@ export async function updateThread(threadID, patch) {
   delete input.seen;
   const data = await gql(`mutation ($id: String!, $input: json!) { gj_thread(where: { id: { eq: $id } }, update: $input) { ${threadFields} } }`, { id: threadID, input });
   return data.gj_thread;
-}
-
-export async function deleteThread(threadID) {
-  return gql(`mutation ($id: String!) { gj_thread(where: { id: { eq: $id } }, delete: true) { id } }`, { id: threadID });
 }
 
 // markThreadSeen clears a thread's unread state (threads report unread when an
@@ -340,29 +320,12 @@ function profileRow(row) {
   return row && { ...row, instructions: row.content };
 }
 
-function profileInput(patch) {
-  const input = { ...patch };
-  if ("instructions" in input) {
-    input.content = input.instructions;
-    delete input.instructions;
-  }
-  return input;
-}
-
 export async function listProfiles() {
   return (await listArtifacts("agent_profile")).map(profileRow);
 }
 
 export async function createProfile({ name, instructions = "", icon = "" }) {
   return profileRow(await insertArtifact({ kind: "agent_profile", name, content: instructions, icon }));
-}
-
-export async function updateProfile(id, patch) {
-  return profileRow(await updateArtifact(id, profileInput(patch)));
-}
-
-export function deleteProfile(id) {
-  return deleteArtifact(id);
 }
 
 export function profileHomeThread(id) {

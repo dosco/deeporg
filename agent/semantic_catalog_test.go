@@ -500,12 +500,6 @@ func TestInvalidWatchSubscriptionSchedulesExactCreationRepair(t *testing.T) {
 			t.Fatalf("the exception must carry %q: %v", want, err)
 		}
 	}
-	continuation := runtime.state.pendingRequiredFinalizationContinuation()
-	for _, id := range []string{"help:watches", "table:app:main.payments"} {
-		if !strings.Contains(continuation, id) {
-			t.Fatalf("invalid watch continuation %q missing %s", continuation, id)
-		}
-	}
 }
 
 func TestProtocolEscalatesConsecutiveEmptyCatalogSearches(t *testing.T) {

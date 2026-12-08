@@ -101,52 +101,6 @@ func TestCompress_SavingsForLargeData(t *testing.T) {
 	}
 }
 
-func TestRedisCache_KeyBuilding(t *testing.T) {
-	// Create a minimal cache config for testing key generation
-	rc := &RedisCache{
-		conf: CachingConfig{
-			TTL: 3600,
-		},
-		excludeTable: make(map[string]bool),
-	}
-
-	tests := []struct {
-		name     string
-		keyFunc  func() string
-		expected string
-	}{
-		{
-			name:     "respKey",
-			keyFunc:  func() string { return rc.respKey("abc123") },
-			expected: "gj:cache:resp:abc123",
-		},
-		{
-			name:     "rowKey",
-			keyFunc:  func() string { return rc.rowKey("users", "42") },
-			expected: "gj:cache:row:users:42",
-		},
-		{
-			name:     "tableKey",
-			keyFunc:  func() string { return rc.tableKey("products") },
-			expected: "gj:cache:table:products",
-		},
-		{
-			name:     "modKey",
-			keyFunc:  func() string { return rc.modKey("orders", "99") },
-			expected: "gj:cache:mod:orders:99",
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			got := tt.keyFunc()
-			if got != tt.expected {
-				t.Errorf("expected %q, got %q", tt.expected, got)
-			}
-		})
-	}
-}
-
 func TestRedisCache_FilterExcludedTables(t *testing.T) {
 	rc := &RedisCache{
 		excludeTable: map[string]bool{

@@ -34,7 +34,7 @@ func (s *graphjinService) followUpsEnabled() bool {
 }
 
 func followUpWatchName(threadID string, at time.Time, note string) string {
-	return followUpWatchPrefix + threadID + "_" + hashString(at.Format(time.RFC3339)+"\x00"+note)[:10]
+	return followUpWatchPrefix + threadID + "_" + hashString(at.Format(time.RFC3339) + "\x00" + note)[:10]
 }
 
 // followUpCron fires once a year at the minute of at, in UTC; the watch is

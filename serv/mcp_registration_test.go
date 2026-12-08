@@ -210,7 +210,6 @@ func TestRegisterTools_MCPDisabledRegistersNoTools(t *testing.T) {
 func TestMCPDisabledRegistersNoPromptsOrResources(t *testing.T) {
 	ms := mockMcpServerWithConfig(MCPConfig{Disable: true})
 	ms.srv = server.NewMCPServer("test", "0.0.0", server.WithPromptCapabilities(true), server.WithResourceCapabilities(true, false))
-	ms.registerPrompts()
 	ms.registerResources()
 
 	if prompts := promptNamesFromServer(t, ms.srv); len(prompts) != 0 {
@@ -250,7 +249,6 @@ func TestLegacyAgenticMCPEnabledByDefault(t *testing.T) {
 func TestSourcesUsedRegistersNoDefaultPromptsAndOnlyWatchResource(t *testing.T) {
 	ms := mockMcpServerWithConfig(MCPConfig{})
 	ms.srv = server.NewMCPServer("test", "0.0.0", server.WithPromptCapabilities(true), server.WithResourceCapabilities(true, false))
-	ms.registerPrompts()
 	ms.registerResources()
 
 	if prompts := promptNamesFromServer(t, ms.srv); len(prompts) != 0 {
@@ -259,58 +257,6 @@ func TestSourcesUsedRegistersNoDefaultPromptsAndOnlyWatchResource(t *testing.T) 
 	resources := resourceURIsFromServer(t, ms.srv)
 	if len(resources) != 1 || !resources[WatchEventsUnseenResourceURI] {
 		t.Fatalf("expected only the watch-events resource in sources-used mode, got %v", resources)
-	}
-}
-
-func TestLegacyRegistrationHooksAreInert(t *testing.T) {
-	ms := mockLegacyMcpServerWithConfig(MCPConfig{
-		LegacyDiscovery:        true,
-		AllowRawQueries:        true,
-		AllowWorkflowExecution: true,
-		AllowWorkflowUpdates:   true,
-		AllowConfigUpdates:     true,
-		AllowSchemaReload:      true,
-		AllowSchemaUpdates:     true,
-		AllowDevTools:          true,
-	})
-	ms.service.conf.Serv.Production = false
-	ms.srv = server.NewMCPServer("test", "0.0.0", server.WithPromptCapabilities(true), server.WithResourceCapabilities(true, false))
-
-	legacyHooks := []func(){
-		ms.registerAuditTools,
-		ms.registerCatalogResources,
-		ms.registerConfigDocsTool,
-		// registerConfigTools is no longer inert — it registers the dev-mode
-		// config read/validate/update tools (see TestRegisterConfigTools_DevOnly).
-		ms.registerDDLTools,
-		ms.registerDiscoverTools,
-		ms.registerExploreTools,
-		ms.registerExplainTools,
-		ms.registerFragmentTools,
-		ms.registerGuidanceTools,
-		ms.registerHealthTools,
-		ms.registerInsightsTools,
-		ms.registerJSRuntimeResources,
-		ms.registerJSRuntimeTools,
-		ms.registerOnboardingTools,
-		ms.registerPrompts,
-		ms.registerQueryDiscoveryTools,
-		ms.registerResources,
-		ms.registerSyntaxTools,
-		ms.registerWorkflowMgmtTools,
-	}
-	for _, hook := range legacyHooks {
-		hook()
-	}
-
-	if tools := ms.srv.ListTools(); len(tools) != 0 {
-		t.Fatalf("legacy registration hooks should not register tools, got %v", toolNamesFromServer(tools))
-	}
-	if prompts := promptNamesFromServer(t, ms.srv); len(prompts) != 0 {
-		t.Fatalf("legacy registration hooks should not register prompts, got %v", prompts)
-	}
-	if resources := resourceURIsFromServer(t, ms.srv); len(resources) != 0 {
-		t.Fatalf("legacy registration hooks should not register resources, got %v", resources)
 	}
 }
 
@@ -998,37 +944,6 @@ func TestHandleQueryCatalog_TruncationAndOffset(t *testing.T) {
 	}
 	if len(page1.Cards) == 1 && len(page2.Cards) == 1 && page1.Cards[0].ID == page2.Cards[0].ID {
 		t.Fatalf("offset did not advance: both pages returned %s", page1.Cards[0].ID)
-	}
-}
-
-func TestHandleCatalogEntrypointsAndCapabilitiesUseGraphQL(t *testing.T) {
-	ms := workflowCatalogTestServer(t, MCPConfig{}, nil)
-
-	ctx := sourceModeUserTestContext()
-	entryRes, err := ms.handleGetCatalogEntrypoints(ctx, newToolRequest(nil))
-	if err != nil {
-		t.Fatalf("handle get_catalog_entrypoints: %v", err)
-	}
-	entryText := assertToolSuccess(t, entryRes)
-	var entryOut CatalogEntrypointsResult
-	if err := json.Unmarshal([]byte(entryText), &entryOut); err != nil {
-		t.Fatalf("decode get_catalog_entrypoints response: %v", err)
-	}
-	if len(entryOut.Entrypoints) == 0 || entryOut.Entrypoints[0].Kind != "entrypoint" {
-		t.Fatalf("expected GraphQL-backed catalog entrypoints, got %+v", entryOut.Entrypoints)
-	}
-
-	capRes, err := ms.handleGetCatalogCapabilities(ctx, newToolRequest(nil))
-	if err != nil {
-		t.Fatalf("handle get_catalog_capabilities: %v", err)
-	}
-	capText := assertToolSuccess(t, capRes)
-	var capOut CatalogCapabilitiesResult
-	if err := json.Unmarshal([]byte(capText), &capOut); err != nil {
-		t.Fatalf("decode get_catalog_capabilities response: %v", err)
-	}
-	if len(capOut.Capabilities) == 0 || capOut.Capabilities[0].Kind != "capability" {
-		t.Fatalf("expected GraphQL-backed catalog capabilities, got %+v", capOut.Capabilities)
 	}
 }
 

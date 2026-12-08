@@ -925,25 +925,6 @@ func (ms *mcpServer) nextForExistingToolCall(tool string, args map[string]any, p
 			nextOption("query_catalog", 3, "Inspect tables from the currently active database connection.", "Continue with catalog exploration if readiness is already good.", nil, []string{"search", "where"}),
 		})
 
-	case "check_health":
-		result, _ := payload.(HealthResult)
-		switch {
-		case result.Status == "healthy" && result.SchemaReady:
-			return ms.newNextGuidance("health_ok_schema_ready", []NextOption{
-				nextOption("query_catalog", 1, "Health is good and schema is ready, so continue with catalog exploration.", "Start querying against the healthy database surface.", nil, []string{"search", "where"}),
-				nextOption("query_catalog", 2, "Inspect a catalog item in detail now that the connection is healthy.", "Review columns and relationships before querying.", []string{"id"}, nil),
-			})
-		case result.Status == "healthy":
-			return ms.newNextGuidance("health_ok_schema_not_ready", []NextOption{
-				nextOption("reload_schema", 1, "The connection is healthy but schema is not ready yet.", "Force an immediate schema refresh.", nil, nil),
-				nextOption("get_onboarding_status", 2, "Inspect onboarding readiness before changing config.", "Check what part of initialization is still missing.", nil, nil),
-			})
-		default:
-			return ms.newNextGuidance("health_check_failed", []NextOption{
-				nextOption("get_onboarding_status", 1, "Inspect readiness and configuration after a health failure.", "Check schema readiness and configured databases.", nil, nil),
-				nextOption("discover_databases", 2, "Find or re-probe local databases if the current connection is broken.", "Use guided discovery to recover connectivity.", nil, []string{"targets", "user", "password"}),
-			})
-		}
 	}
 
 	return ms.newNextGuidance("continue", []NextOption{

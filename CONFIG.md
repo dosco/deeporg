@@ -1523,7 +1523,7 @@ GUI lists and manages conversations through `/api/v1/graphql`:
 | Root | Rows | Writes |
 |------|------|--------|
 | `gj_thread` | The caller's threads: `id title profile status channel active_run_id unread last_message_at last_seen_at created_at updated_at` | `insert: { title, profile }`; `update` of `title`, `profile`, `status` (`open` or `archived`) or `last_seen_at` (any value marks the thread read now); `delete: true` removes it with its messages and runs |
-| `gj_thread_message` | A thread's messages: `id thread_id seq role content status run_id catalog_ids response created_at` | Read-only: messages are written by turns |
+| `gj_thread_message` | A thread's messages: `id thread_id seq role content status run_id response created_at` | Read-only: messages are written by turns |
 | `gj_thread_run` | A thread's runs: `id thread_id status tokens_in tokens_out llm_calls used_skills used_memories error created_at finished_at` | Read-only |
 
 These roots have no nested relationships; filter messages and runs with

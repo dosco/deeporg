@@ -2682,31 +2682,6 @@ func TestWatchedWatchIDsForRootsRequiresSafeConjunctiveFilter(t *testing.T) {
 	}
 }
 
-func TestWatchGraphCycleDetection(t *testing.T) {
-	acyclic := map[string][]string{
-		"watch:a": {"watch:b"},
-		"watch:b": {"watch:c"},
-	}
-	if watchGraphReaches(acyclic, "watch:a", "watch:a", make(map[string]bool), true) {
-		t.Fatal("acyclic graph reported a cycle")
-	}
-	cyclic := map[string][]string{
-		"watch:a": {"watch:b"},
-		"watch:b": {"watch:a"},
-	}
-	if !watchGraphReaches(cyclic, "watch:a", "watch:a", make(map[string]bool), true) {
-		t.Fatal("mutual dependency was not reported as a cycle")
-	}
-	disconnected := map[string][]string{
-		"watch:a": {"watch:b"},
-		"watch:b": {"watch:a"},
-		"watch:c": nil,
-	}
-	if cycleID, ok := watchGraphCycle(disconnected); !ok || cycleID == "" {
-		t.Fatalf("global cycle = (%q, %v), want detected", cycleID, ok)
-	}
-}
-
 func watchEventWatchQuery(where string) string {
 	return `subscription watch_watch($watch_id: String!, $watch_ids: [String!], $gj_watch_event_cursor: Cursor) {
 		gj_watch_event(

@@ -585,34 +585,6 @@ func systemRootAccessAllowed(accessMode, role string, adminRoles []string, mode 
 	}
 }
 
-func systemReadSourceEnabled(conf *Config, table string) bool {
-	if conf == nil {
-		return false
-	}
-	switch strings.ToLower(strings.TrimSpace(table)) {
-	case "gj_catalog", "gj_security", "gj_config":
-		return conf.catalogToolsEnabled() || conf.systemControlPlaneEnabled()
-	case "gj_runtime":
-		return conf != nil && conf.runtimeRootRegistered()
-	case "gj_artifacts":
-		return conf != nil && conf.Core.Artifacts.Enabled
-	case "gj_watch", "gj_watch_event":
-		return configWatchesEnabled(conf)
-	case "gj_task", "gj_task_entry":
-		return configTasksEnabled(conf)
-	case threadsRootTable, threadMessagesRootTable, threadRunsRootTable:
-		return configThreadsEnabled(conf)
-	case approvalsRootTable:
-		return configApprovalsEnabled(conf)
-	case notificationsRootTable:
-		return configNotificationsEnabled(conf)
-	case "gj_workflow", "gj_workflow_execution":
-		return conf.workflowsEnabled()
-	default:
-		return false
-	}
-}
-
 func systemRoleTableConfigured(conf *core.Config, role, table, database string) bool {
 	if conf == nil {
 		return false

@@ -65,5 +65,5 @@ Use workflows for bounded operations that need a name, review trail, inputs, and
 
 Workflows should declare variables and timeouts. The runtime respects context cancellation and blocks workflow-management tools unless the caller/config explicitly allows them.
 
-{{< verified by="TestHandleExecuteWorkflow_RequiresDeclaredVariables" file="serv/workflows_test.go" line="216" >}}
-{{< verified by="TestRunNamedWorkflow_BlocksWorkflowMutationTools" file="serv/workflows_test.go" line="383" >}}
+{{< verified by="TestRunNamedWorkflow_RequiresDeclaredVariables" file="serv/workflows_test.go" line="311" >}}
+{{< verified by="TestRunNamedWorkflow_BlocksWorkflowMutationTools" file="serv/workflows_test.go" line="339" >}}

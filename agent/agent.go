@@ -407,7 +407,6 @@ type Agent struct {
 	rateLimiter   *ProviderRateLimiter
 	customClient  bool
 	newSelector   ProgramFactory
-	feedback      resultFeedback
 }
 
 func New(gj *core.GraphJin, config Config, options ...Option) (*Agent, error) {
@@ -749,20 +748,13 @@ func (a *Agent) Run(ctx context.Context, req Request) (resp Response, err error)
 			protocol.state.addGrounding(narrowed)
 		},
 		protocol.state.gateFinalization,
-		protocol.state.pendingRequiredFinalizationContinuation,
 		protocol.state.completionContinuation,
 	)
 	runtime.WithCodeBlockBudget(cfg.TimeoutSeconds)
 	runtime.WithHandoffFallback(protocol.state.runtimeHandoffEvidence)
 	runtime.WithClarificationNudge(protocol.state.clarificationNudge)
 	runtime.WithQueriesRun(protocol.state.queriesRun)
-	feedback := a.feedback
-	// With result feedback on, Ax registers the functions itself, through the
-	// wrapper that reads a result back to the model (RegisterHostCallable).
 	for _, tool := range tools {
-		if feedback != feedbackOff {
-			break
-		}
 		t := tool
 		registerAdvertisedCallable(runtime.RegisterCallable, t.Name, func(params ax.Value) (ax.Value, error) {
 			return t.Handler(asMap(params))
@@ -779,9 +771,6 @@ func (a *Agent) Run(ctx context.Context, req Request) (resp Response, err error)
 	}
 
 	functions := toolArray(tools)
-	if feedback != feedbackOff {
-		functions = feedback.functions(tools)
-	}
 	usage := runtimeInstructionText(a.catalogSearch) + "\n\n" + runtimeResultRecoveryInstructions
 	options := map[string]ax.Value{
 		"functions":         functions,
@@ -848,7 +837,7 @@ func (a *Agent) Run(ctx context.Context, req Request) (resp Response, err error)
 			}
 			return values
 		})
-		options["instructionAddenda"] = []ax.Value{executorHandoffInstructions, capabilityInstructions, feedback.rewrite(preparedDiscoveryInstructions)}
+		options["instructionAddenda"] = []ax.Value{executorHandoffInstructions, capabilityInstructions, preparedDiscoveryInstructions}
 		var selectedGuides strings.Builder
 		for _, guide := range skills {
 			if prepared.unselected {
@@ -866,18 +855,8 @@ func (a *Agent) Run(ctx context.Context, req Request) (resp Response, err error)
 		// the same computation, syntax, and governance contracts.
 		usage += "\n\n" + preparedDiscoveryInstructions + selectedGuides.String()
 	}
-	signature := agentSignature
-	if feedback == feedbackOff {
-		options["runtime"].(map[string]ax.Value)["usageInstructions"] = usage
-	} else {
-		// Ax decides whether a block can end after a function's result when
-		// the agent is built, from the runtime it is built with: a
-		// {language, usageInstructions} record there, with the runtime passed
-		// per call, leaves it off.
-		options["runtime"] = runtime.WithResultFeedback(feedback.rewrite(usage))
-		signature = feedback.rewrite(agentSignature)
-	}
-	program = a.newProgram(signature, options)
+	options["runtime"].(map[string]ax.Value)["usageInstructions"] = usage
+	program = a.newProgram(agentSignature, options)
 	if prepared != nil {
 		installPreparedHandoff(ctx, program, prepared, a.runtime, req)
 	}
@@ -1997,10 +1976,12 @@ type executeResult struct {
 	// Recovery carries deterministic in-run repair guidance attached by the
 	// protocol runtime when Errors is non-empty.
 	Recovery any `json:"recovery,omitempty"`
-	// Guidance rides ax's trusted guidance channel: the runtime lifts it into
-	// the agent's guidance log, which is rendered into every subsequent turn's
-	// prompt. This is the one path teaching survives on when the model's
-	// already-written straight-line code never inspects the return value.
+	// Guidance is a note on the returned result. The model reads it only if
+	// its code prints the result: Ax lifts guidance into its guidance log only
+	// on its own function-call path, and the data agent's JavaScript functions
+	// return straight to the model's code (0 of 204 saved data-agent prompts
+	// carried a guidance log, 2026-11-13). To make the model act on something,
+	// throw, or put it in the first prompt.
 	Guidance string `json:"guidance,omitempty"`
 	// Truncation marks result lists that reached their compiled row limit:
 	// pages, not populations. Aggregates over such lists are unsafe.

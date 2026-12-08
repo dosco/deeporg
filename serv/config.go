@@ -519,13 +519,6 @@ type MemoryConfig struct {
 	MaxPerOwner int  `mapstructure:"max_per_owner" jsonschema:"title=Max Memories Per Owner,default=200"`
 }
 
-func (c MemoryConfig) effectiveRecallLimit() int {
-	if c.RecallLimit <= 0 {
-		return 5
-	}
-	return c.RecallLimit
-}
-
 func (c MemoryConfig) effectiveMaxPerOwner() int {
 	if c.MaxPerOwner <= 0 {
 		return 200

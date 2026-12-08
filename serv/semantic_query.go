@@ -76,11 +76,6 @@ func (s *graphjinService) queryCatalogDetailed(ctx context.Context, snapshot *co
 	return result, metadata, err
 }
 
-func (i *semanticCatalogIndex) hints(ctx context.Context, snapshot *core.CatalogSnapshot, query core.CatalogQuery) ([]core.CatalogCandidateHint, error) {
-	result, err := i.hintsDetailed(ctx, snapshot, query)
-	return result.hints, err
-}
-
 func (i *semanticCatalogIndex) hintsDetailed(ctx context.Context, snapshot *core.CatalogSnapshot, query core.CatalogQuery) (semanticHintSet, error) {
 	index := i.current()
 	if index == nil || index.manifest.ActualDimension <= 0 {

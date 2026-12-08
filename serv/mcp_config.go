@@ -2528,14 +2528,6 @@ func strInSet(s string, allowed ...string) bool {
 	return false
 }
 
-// validateServConfigPatch checks a serv patch against the v1 allowlist without
-// mutating anything. It returns the change descriptions and the overall reload
-// class ("restart" if any change needs a restart, otherwise "hot"). With no
-// live config there is no key directory, so it refuses agent.api_key_file.
-func validateServConfigPatch(patch map[string]any) (changes []string, reload string, err error) {
-	return validateServConfigPatchFor(nil, patch)
-}
-
 // validateServConfigPatchFor validates a serv patch against the live config:
 // agent changes are checked as the config they produce, so a patch that would
 // leave the agent unable to build a client is refused before it applies.
@@ -2935,27 +2927,6 @@ func parseDBConfig(m map[string]any) (core.DatabaseConfig, error) {
 	}
 
 	return conf, nil
-}
-
-func parseMetadataConfig(m map[string]any, current core.MetadataConfig) core.MetadataConfig {
-	if enabled, ok := m["enabled"].(bool); ok {
-		current.Enabled = &enabled
-	}
-	if database, ok := m["database"].(string); ok {
-		current.Database = database
-	}
-	if auto, ok := m["auto_code_relations"].(bool); ok {
-		current.AutoCodeRelations = &auto
-	}
-	if raw, ok := m["code_databases"].([]any); ok {
-		current.CodeDatabases = current.CodeDatabases[:0]
-		for _, v := range raw {
-			if s, ok := v.(string); ok && s != "" {
-				current.CodeDatabases = append(current.CodeDatabases, s)
-			}
-		}
-	}
-	return current
 }
 
 // parseTableConfig parses a table config from a map
@@ -4380,159 +4351,6 @@ func syncRuntimeDBFromDatabases(conf *Config, runtimeCore *core.Config) bool {
 	conf.DB = tmp.DB
 	conf.DBType = tmp.DBType
 	return true
-}
-
-// ensureDBConnections creates connections for all configured databases that
-// don't already have a live connection, and removes connections for databases
-// that are no longer in the config.
-func (ms *mcpServer) ensureDBConnections() {
-	s := ms.service
-	conf := &s.conf.Core
-	if s.dbs == nil {
-		s.dbs = make(map[string]*sql.DB)
-	}
-	if s.runtimeCore == nil {
-		runtimeCore := cloneCoreConfig(*conf)
-		if err := s.hydrateCoreConfigSecrets(&runtimeCore); err != nil {
-			s.log.Warnf("Failed to hydrate encrypted config secrets: %s", redactRuntimeError(err))
-			return
-		}
-		s.runtimeCore = &runtimeCore
-	}
-
-	// Remove connections for databases no longer in config
-	for name, db := range s.dbs {
-		if _, exists := conf.Databases[name]; !exists {
-			if managed, ok := s.managedDBs[name]; ok && managed.handle != nil {
-				managed.handle.Close() //nolint:errcheck
-				delete(s.managedDBs, name)
-			} else {
-				db.Close() //nolint:errcheck
-			}
-			delete(s.dbs, name)
-			s.log.Infof("Closed removed database connection: %s", name)
-		}
-	}
-
-	// Create connections for databases that don't have one yet (sorted for deterministic order)
-	dbConfNames := make([]string, 0, len(conf.Databases))
-	for name := range conf.Databases {
-		dbConfNames = append(dbConfNames, name)
-	}
-	sort.Strings(dbConfNames)
-	for _, name := range dbConfNames {
-		dbConf := conf.Databases[name]
-		runtimeDBConf := dbConf
-		if s.runtimeCore != nil && s.runtimeCore.Databases != nil {
-			if hydrated, ok := s.runtimeCore.Databases[name]; ok {
-				runtimeDBConf = hydrated
-			}
-		}
-		if _, exists := s.dbs[name]; exists {
-			continue // already connected
-		}
-		// Skip entries without connection info
-		if runtimeDBConf.ConnString == "" && runtimeDBConf.Host == "" && runtimeDBConf.Path == "" {
-			continue
-		}
-		db, err := s.newDBFromDatabaseConfigInto(name, runtimeDBConf, s.runtimeCore, s.managedDBs)
-		if err != nil {
-			s.log.Warnf("Database '%s' connection failed: %s", name, redactRuntimeError(err))
-			continue
-		}
-		s.dbs[name] = db
-		s.log.Infof("Connected to database: %s", name)
-	}
-
-	// Sync legacy conf.DB from first database
-	if len(s.dbs) > 0 {
-		syncRuntimeDBFromDatabases(s.conf, s.runtimeCore)
-	}
-}
-
-// tryInitializeGraphJin attempts to connect to the database and initialize GraphJin core.
-// This is called from the MCP handler when gj == nil (no DB was available at startup).
-// Returns a list of databases found on the server (even on failure) alongside the error.
-func (ms *mcpServer) tryInitializeGraphJin(createIfNotExists bool) ([]string, error) {
-	s := ms.service
-
-	if len(s.conf.Core.Databases) == 0 {
-		return nil, fmt.Errorf("no database configuration found in databases map")
-	}
-	if s.runtimeCore == nil {
-		runtimeCore := cloneCoreConfig(s.conf.Core)
-		if err := s.hydrateCoreConfigSecrets(&runtimeCore); err != nil {
-			return nil, err
-		}
-		s.runtimeCore = &runtimeCore
-	}
-
-	// Create the database on the server if requested
-	if createIfNotExists && !isCodeSQLType(primaryDBTypeFromCore(&s.conf.Core)) {
-		syncDBFromDatabases(s.conf)
-		if err := createDatabaseIfNotExists(s.conf, s.log); err != nil {
-			s.log.Warnf("create_if_not_exists: %s", redactRuntimeError(err))
-			// Don't fail hard — the DB may already exist
-		}
-	}
-
-	// Create connections for all configured databases
-	ms.ensureDBConnections()
-	if len(s.dbs) == 0 {
-		return nil, fmt.Errorf("database connection failed: no connections established")
-	}
-
-	// Initialize GraphJin core
-	if err := s.normalStart(); err != nil {
-		// Clean up on failure
-		closedManaged := s.closeManagedDBs(nil)
-		for name, db := range s.dbs {
-			if _, ok := closedManaged[name]; ok {
-				delete(s.dbs, name)
-				continue
-			}
-			db.Close() //nolint:errcheck
-			delete(s.dbs, name)
-		}
-		s.gj = nil
-		return nil, fmt.Errorf("GraphJin initialization failed: %w", err)
-	}
-
-	// Verify schema is ready before returning success
-	if s.gj == nil || !s.gj.SchemaReady() {
-		// Query available databases before cleanup
-		var dbNames []string
-		if db := s.anyDB(); db != nil {
-			dbNames, _ = listDatabaseNames(db, s.conf.DBType)
-			if !ms.service.conf.MCP.DefaultDBAllowed {
-				dbNames = filterSystemDatabases(s.conf.DBType, dbNames)
-			}
-		}
-		// Clean up so next call retries from scratch
-		s.gj = nil
-		closedManaged := s.closeManagedDBs(nil)
-		for name, db := range s.dbs {
-			if _, ok := closedManaged[name]; ok {
-				delete(s.dbs, name)
-				continue
-			}
-			db.Close() //nolint:errcheck
-			delete(s.dbs, name)
-		}
-		return dbNames, fmt.Errorf("database connected but schema discovery found no tables — try a different database from the returned databases list, or create tables first")
-	}
-
-	// On success, also list databases for the response
-	var dbNames []string
-	if db := s.anyDB(); db != nil {
-		dbNames, _ = listDatabaseNames(db, s.conf.DBType)
-		if !ms.service.conf.MCP.DefaultDBAllowed {
-			dbNames = filterSystemDatabases(s.conf.DBType, dbNames)
-		}
-	}
-
-	s.log.Info("GraphJin initialized via MCP configuration")
-	return dbNames, nil
 }
 
 // saveConfigToDisk persists the current configuration to the config file

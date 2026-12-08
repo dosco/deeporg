@@ -2012,52 +2012,6 @@ func TestGraphQLConfigHasNoInternalSourceRows(t *testing.T) {
 	}
 }
 
-func TestMCPReloadSchemaDatabaseUsesSourceScopedReload(t *testing.T) {
-	svc := newControlPlaneGraphQLTestService(t, MCPConfig{AllowSchemaReload: true}, createSQLiteDBFile(t, "reload-source.sqlite3", true))
-	ms := &mcpServer{service: svc}
-
-	res, err := ms.handleReloadSchema(context.Background(), newToolRequest(map[string]any{"database": "main"}))
-	if err != nil {
-		t.Fatalf("reload schema tool error: %v", err)
-	}
-	var scoped struct {
-		Success    bool   `json:"success"`
-		ReloadMode string `json:"reload_mode"`
-		Database   string `json:"database"`
-		TableCount int    `json:"table_count"`
-	}
-	if err := json.Unmarshal([]byte(assertToolSuccess(t, res)), &scoped); err != nil {
-		t.Fatalf("decode source-scoped reload: %v", err)
-	}
-	if !scoped.Success || scoped.ReloadMode != "source_scoped" || scoped.Database != "main" || scoped.TableCount == 0 {
-		t.Fatalf("unexpected source-scoped reload response: %+v", scoped)
-	}
-
-	res, err = ms.handleReloadSchema(context.Background(), newToolRequest(map[string]any{}))
-	if err != nil {
-		t.Fatalf("full reload schema tool error: %v", err)
-	}
-	var full struct {
-		Success    bool   `json:"success"`
-		ReloadMode string `json:"reload_mode"`
-		Database   string `json:"database"`
-	}
-	if err := json.Unmarshal([]byte(assertToolSuccess(t, res)), &full); err != nil {
-		t.Fatalf("decode full reload: %v", err)
-	}
-	if !full.Success || full.ReloadMode != "full" || full.Database != "" {
-		t.Fatalf("unexpected full reload response: %+v", full)
-	}
-
-	res, err = ms.handleReloadSchema(context.Background(), newToolRequest(map[string]any{"database": "graphjin"}))
-	if err != nil {
-		t.Fatalf("unsupported reload schema tool returned Go error: %v", err)
-	}
-	if res == nil || !res.IsError || !strings.Contains(fmt.Sprint(res.Content), "not a configured source") || strings.Contains(fmt.Sprint(res.Content), internalSystemDatabaseBase) {
-		t.Fatalf("expected unsupported source-scoped reload error, got %+v", res)
-	}
-}
-
 func TestGraphQLControlPlaneConfigRejectsPlaintextSecretWithoutKeystoreKey(t *testing.T) {
 	svc := newControlPlaneGraphQLTestService(t, MCPConfig{AllowConfigUpdates: true}, createSQLiteDBFile(t, "app.sqlite3", true))
 	revision := controlPlaneConfigRevision(t, svc)

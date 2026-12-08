@@ -91,12 +91,6 @@ type authLoginService struct {
 	oauthRefreshTokens map[string]*mcpOAuthRefreshToken
 }
 
-// newAuthLoginService builds a login service that keeps its state in process
-// memory.
-func newAuthLoginService(ctx context.Context, conf *Config) (*authLoginService, error) {
-	return newAuthLoginServiceWithStore(ctx, conf, nil)
-}
-
 // newAuthLoginServiceWithStore validates config, builds the OIDC provider and
 // JWT issuer, and starts the background GC. A nil store selects the
 // in-memory fallback.

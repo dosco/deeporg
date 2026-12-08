@@ -4,11 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	gjopenapi "github.com/dosco/graphjin/core/v3/openapi"
 	"reflect"
 	"sort"
 	"strings"
 	"time"
+
+	gjopenapi "github.com/dosco/graphjin/core/v3/openapi"
 
 	"github.com/dosco/graphjin/core/v3"
 	"github.com/dosco/graphjin/core/v3/sourcecap"
@@ -228,13 +229,6 @@ func (s *graphjinService) systemNanoSnapshotFromCatalog(catalogSnapshot *core.Ca
 		conf = &s.conf.Core
 	}
 	return systemNanoSnapshotForRoots(codeDB, systemNanoRows(s, catalogSnapshot, conf), registeredSystemRoots(s.conf))
-}
-
-func systemNanoSnapshot(_ string, codeDB string, rows map[string][]core.NanoRow) core.NanoSnapshot {
-	return systemNanoSnapshotForRoots(codeDB, rows, []string{
-		"gj_catalog", "gj_security", "gj_artifacts", "gj_watch", "gj_watch_event", "gj_task", "gj_task_entry",
-		"gj_workflow", "gj_workflow_execution", "gj_config",
-	})
 }
 
 func systemNanoSnapshotForRoots(codeDB string, rows map[string][]core.NanoRow, roots []string) core.NanoSnapshot {

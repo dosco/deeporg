@@ -129,22 +129,6 @@ func (c *RedisCache) respKey(hash string) string {
 	return cachePrefix + ":" + respKeyPrefix + hash
 }
 
-func (c *RedisCache) rowKey(table, id string) string {
-	return cachePrefix + ":" + rowKeyPrefix + table + ":" + id
-}
-
-func (c *RedisCache) tableKey(table string) string {
-	return cachePrefix + ":" + tableKeyPrefix + table
-}
-
-func (c *RedisCache) modKey(table, id string) string {
-	return cachePrefix + ":" + modKeyPrefix + table + ":" + id
-}
-
-func (c *RedisCache) tableModKey(table string) string {
-	return cachePrefix + ":" + tableModPrefix + table
-}
-
 func (c *RedisCache) depKey(ref core.RowRef) string {
 	return cachePrefix + ":" + rowKeyPrefix + ref.DependencyKey()
 }

@@ -37,20 +37,8 @@ func (s *graphjinService) startProjectionPoller(parent context.Context) {
 	}
 }
 
-func (s *graphjinService) projectionPollLoop(ctx context.Context, interval time.Duration) {
-	s.projectionPollLoopWithRecovery(ctx, interval, internalRecoveryInterval)
-}
-
 func (s *graphjinService) projectionPollLoopForDomain(ctx context.Context, interval time.Duration, domain string, refresh func() error) {
 	s.projectionPollLoopWithRecoveryForDomain(ctx, interval, internalRecoveryInterval, domain, refresh)
-}
-
-func (s *graphjinService) projectionPollLoopWithRecovery(
-	ctx context.Context,
-	interval time.Duration,
-	recoveryInterval time.Duration,
-) {
-	s.projectionPollLoopWithRecoveryForDomain(ctx, interval, recoveryInterval, "artifacts", s.refreshArtifactProjection)
 }
 
 func (s *graphjinService) projectionPollLoopWithRecoveryForDomain(
