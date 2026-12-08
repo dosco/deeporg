@@ -357,8 +357,10 @@ func graphQLAccessFailureTarget(err error) (string, string, bool) {
 	if value, ok := betweenAccessFailureText(msg, "identity variable '", "' is required"); ok {
 		return "identity_variable", value, true
 	}
-	if value, ok := betweenAccessFailureText(msg, "table: 'true' (", ") blocked"); ok {
-		return "table_name", value, true
+	if strings.Contains(msg, " is blocked") {
+		if value, ok := accessFailureNameAfter(msg, "table "); ok {
+			return "table_name", value, true
+		}
 	}
 	if value, ok := accessFailureNameAfter(msg, "query blocked: "); ok {
 		return accessFailureRootOrTable(value)

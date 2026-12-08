@@ -172,8 +172,9 @@ func TestSourceModeBlockedTableReturnsUnauthorized(t *testing.T) {
 	ctx := context.WithValue(context.Background(), UserIDKey, "user_1")
 	ctx = context.WithValue(ctx, IdentityVarsKey, map[string]interface{}{"account_id": "acct_1"})
 	_, err = gj.GraphQL(ctx, `query { internal_events { id } }`, nil, nil)
-	if err == nil || !strings.Contains(strings.ToLower(err.Error()), "unauthorized") {
-		t.Fatalf("expected unauthorized blocked-table error, got %v", err)
+	const want = "unauthorized: table internal_events is blocked"
+	if err == nil || err.Error() != want {
+		t.Fatalf("blocked-table error = %v, want %q", err, want)
 	}
 }
 

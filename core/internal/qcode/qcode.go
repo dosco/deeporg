@@ -1048,7 +1048,7 @@ func (co *Compiler) addRelInfo(
 	if sel.Ti.Blocked {
 		tr := co.getRole(role, sel.Ti.Schema, sel.Ti.Name, name)
 		if !tr.allowsBlockedTable(qc.SType) {
-			return fmt.Errorf("table: '%t' (%s) blocked", sel.Ti.Blocked, name)
+			return fmt.Errorf("table %s is blocked", sel.Ti.Name)
 		}
 	}
 

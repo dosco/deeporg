@@ -1,6 +1,9 @@
 package serv
 
-import "testing"
+import (
+	"errors"
+	"testing"
+)
 
 func TestAnnotateAgentPolicyErrorsMakesGovernedDenialsTerminal(t *testing.T) {
 	for _, test := range []struct {
@@ -39,5 +42,18 @@ func TestAnnotateAgentPolicyErrorsDoesNotClassifyDomainDenial(t *testing.T) {
 	entry, _ := errors[0].(map[string]any)
 	if _, exists := entry["extensions"]; exists {
 		t.Fatalf("non-policy result was annotated: %+v", out)
+	}
+}
+
+func TestGraphQLAccessFailureTargetNamesBlockedTable(t *testing.T) {
+	for _, message := range []string{
+		"table orders is blocked",
+		"unauthorized: table orders is blocked",
+		"unauthorized: table orders is blocked for role user",
+	} {
+		key, value, ok := graphQLAccessFailureTarget(errors.New(message))
+		if !ok || key != "table_name" || value != "orders" {
+			t.Fatalf("%q: target = %q %q %v, want table_name orders", message, key, value, ok)
+		}
 	}
 }
