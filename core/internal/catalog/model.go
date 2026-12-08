@@ -37,6 +37,10 @@ type BuildOptions struct {
 	// ticket that was "sorted out", the agent wrote status "closed" against a schema
 	// whose statuses are open, pending, and resolved.
 	ObservedColumnValues map[string][]string `json:"observed_column_values,omitempty"`
+	// HiddenTables names tables left out of this build because the caller's
+	// role may not read them, as database:schema:table in lower case. A role
+	// an admin closed a table to must not find it in the catalog either.
+	HiddenTables []string `json:"hidden_tables,omitempty"`
 }
 
 type Source struct {

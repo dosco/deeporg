@@ -82,6 +82,11 @@ func (gj *graphjinEngine) applySourceAccessRules(dbinfo *sdata.DBInfo, database 
 			appendRuntimeRoleTableCore(gj.conf, role, rt)
 		}
 	}
+	for _, skipped := range grants.skippedMissing() {
+		if gj.log != nil {
+			gj.log.Printf("sources[%q].access.grants: role %q has a rule for table %q, which is not in the database; the rule is skipped", source.Name, skipped.role, skipped.table.Name)
+		}
+	}
 	return grants.unmatched()
 }
 

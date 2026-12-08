@@ -42,6 +42,12 @@ function renderPage(bootstrap) {
 
 const admin = { identity: { role: "admin" }, manage: { store_backed: true } };
 
+// rule matches the list item that sums up one rule of a role, whose text is
+// split across spans.
+function rule(text) {
+  return (_, element) => element?.tagName === "LI" && element.textContent === text;
+}
+
 describe("admin setup", () => {
   it("shows what is connected and who can sign in", async () => {
     stubFetch(() => ({ status: 200, body: details }));
@@ -175,6 +181,93 @@ describe("admin setup", () => {
     // Backing out puts the choice back.
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
     expect(screen.getByText("Everyone who signs in can read every table.")).toBeInTheDocument();
+  });
+
+  it("makes a role that sees some rows of one table and none of another", async () => {
+    const table_list = [
+      { name: "deals", access: "everyone", columns: ["amount", "id", "owner_email", "region"] },
+      { name: "invoices", access: "admins", columns: ["id"] },
+      { name: "salaries", access: "everyone", columns: ["id", "pay"] },
+    ];
+    let roles = [];
+    const fetchMock = stubFetch((method, url, options) => {
+      if (method === "POST" && url === "/api/v1/setup/roles") {
+        const body = JSON.parse(options.body);
+        roles = [{ name: body.name, people: 0, rules: body.rules }];
+        return { status: 200, body: { name: body.name, restarting: false, boot: "b1" } };
+      }
+      return { status: 200, body: { ...details, databases: [{ name: "sample", type: "sqlite", tables: 3, table_list }], roles } };
+    });
+    renderPage(admin);
+
+    fireEvent.click(await screen.findByRole("button", { name: "Make a role" }));
+    // Admin-only tables stay that way for every role, so they are not offered.
+    expect(screen.queryByLabelText("What the role sees of invoices")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Make the role" })).toBeDisabled();
+
+    fireEvent.change(screen.getByLabelText(/^Name/), { target: { value: "EMEA_sales" } });
+    fireEvent.change(screen.getByLabelText("What the role sees of deals"), { target: { value: "some" } });
+    fireEvent.change(screen.getByLabelText("Column of deals the rows match on"), { target: { value: "region" } });
+    fireEvent.change(screen.getByLabelText("Value of deals.region"), { target: { value: "EMEA" } });
+    fireEvent.change(screen.getByLabelText("What the role sees of salaries"), { target: { value: "none" } });
+    fireEvent.click(screen.getByRole("button", { name: "Make the role" }));
+
+    expect(await screen.findByText("emea_sales")).toBeInTheDocument();
+    expect(screen.getByText(rule("deals: rows where region is EMEA"))).toBeInTheDocument();
+    expect(screen.getByText(rule("salaries: none of it"))).toBeInTheDocument();
+    const post = fetchMock.mock.calls.find(([url, options]) => url === "/api/v1/setup/roles" && options?.method === "POST");
+    expect(JSON.parse(post[1].body)).toEqual({
+      name: "emea_sales",
+      rules: [
+        { database: "sample", table: "deals", access: "matching", column: "region", equals: "value", value: "EMEA" },
+        { database: "sample", table: "salaries", access: "hidden" },
+      ],
+    });
+  });
+
+  it("gives people a role, and removes only a role nobody has", async () => {
+    let roles = [
+      { name: "reps", people: 1, rules: [{ database: "sample", table: "deals", access: "matching", column: "owner_email", equals: "email" }] },
+      { name: "temps", people: 0, rules: [], custom: [{ database: "sample", table: "notes" }] },
+    ];
+    let team = [
+      { email: "ada@example.com", role: "admin", you: true },
+      { email: "kim@example.com", role: "reps", you: false },
+    ];
+    const fetchMock = stubFetch((method, url, options) => {
+      if (method === "DELETE" && url.startsWith("/api/v1/setup/roles")) {
+        roles = roles.filter((role) => role.name !== "temps");
+        return { status: 200, body: { name: "temps", restarting: false, boot: "b1" } };
+      }
+      if (method === "POST" && url === "/api/v1/setup/people") {
+        const body = JSON.parse(options.body);
+        team = team.map((person) => (person.email === body.email ? { ...person, role: body.role } : person));
+        return { status: 200, body };
+      }
+      return {
+        status: 200,
+        body: { ...details, databases: [{ name: "sample", type: "sqlite", tables: 1, table_list: [{ name: "deals", access: "everyone", columns: ["owner_email"] }] }], people: team, roles },
+      };
+    });
+    renderPage(admin);
+
+    expect(await screen.findByText(rule("deals: rows where owner_email is the person's email"))).toBeInTheDocument();
+    expect(screen.getByText(rule("notes: a rule written in the configuration, which this page leaves as it is"))).toBeInTheDocument();
+    // A role someone has cannot be removed.
+    expect(screen.queryByRole("button", { name: "Remove the role reps" })).not.toBeInTheDocument();
+
+    const kim = screen.getByLabelText("What kim@example.com can do");
+    expect(kim).toHaveValue("reps");
+    expect([...kim.options].map((option) => option.value)).toEqual(["user", "reps", "temps", "admin"]);
+    fireEvent.change(kim, { target: { value: "temps" } });
+    await waitFor(() => expect(screen.getByLabelText("What kim@example.com can do")).toHaveValue("temps"));
+    expect([...screen.getByLabelText("They").options].map((option) => option.value)).toEqual(["user", "reps", "temps", "admin"]);
+
+    fireEvent.click(screen.getByRole("button", { name: "Remove the role temps" }));
+    fireEvent.click(screen.getByRole("button", { name: "Remove the role temps" }));
+    await waitFor(() => expect(screen.queryByText("temps", { selector: "span" })).not.toBeInTheDocument());
+    const removed = fetchMock.mock.calls.find(([, options]) => options?.method === "DELETE");
+    expect(removed[0]).toBe("/api/v1/setup/roles?name=temps");
   });
 
   it("changes a role, makes a password link and removes a person, but not the admin's own account", async () => {

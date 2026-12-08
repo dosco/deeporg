@@ -2810,21 +2810,29 @@ sources:
           tables:
             - name: orders
               columns: [id, region]
+            - name: deals
+              filter: '{ owner_email: { eq: $user_email } }'
+            - name: salaries
+              block: true
 ```
 
 With `identity.role_mode: union`, a caller with `finance` and `sales` reads every order without `amount`.
 
-- A grant replaces the source read mode for its role and table. It sets the columns and adds the filter.
+- A grant replaces the source read mode for its role and table. It sets the columns and adds the filter. A grant with no `columns` reads every column.
+- `block: true` closes the table to the role, for reads and writes, and the role sees it as missing. A blocking grant takes no columns or filter.
 - If the source read mode is `account` or `owner`, GraphJin joins that filter with the grant filter by `and`. A grant never removes the account or owner filter.
 - A role without a grant for a table keeps the source read mode.
 - Grants cover reads only. Writes and deletes keep `access.write` and `access.delete`.
-- The filter can use `$user_id`, `$account_id` and `$user_groups`.
+- The filter can use `$user_id`, `$account_id`, `$user_groups` and `$user_email`. `$user_email` is the email of a local account, or the `email` claim of a sign-in token, and a request cannot set it.
 - Admin roles do not use grants, so a grant for an admin role is a config error.
 
 Config load fails when:
 
 - the role is not in `roles:`, and is not `user` or `anon`
-- a grant has no columns, or names a table or column that the database does not have
+- a grant names a column that the database does not have, or a table that it does not have with a column list
+- a blocking grant has columns or a filter
+
+A grant with no column list for a table the database no longer has is skipped with a warning, so dropping a table does not stop the server from starting.
 - a role has two grants for one table
 - the table is in `blocked_tables`, or its read mode is `blocked`
 - the source is not a database source

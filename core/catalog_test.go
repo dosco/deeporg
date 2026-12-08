@@ -121,6 +121,39 @@ func TestCatalogSnapshotHidesSourceModeAdminAndBlockedTables(t *testing.T) {
 	}
 }
 
+// A table hidden from one caller leaves that caller's catalog, but not the
+// revision: callers compare revisions across requests, and the catalog has
+// not changed.
+func TestCatalogSnapshotHidesTablesForOneCallerWithTheSameRevision(t *testing.T) {
+	md := &MetadataSnapshot{
+		Databases: []MetadataDatabase{{ID: "app", Name: "app", Type: "postgres", IsDefault: true}},
+		Tables: []MetadataTable{
+			{ID: "app.public.deals", DatabaseName: "app", SchemaName: "public", TableName: "deals"},
+			{ID: "app.public.salaries", DatabaseName: "app", SchemaName: "public", TableName: "salaries"},
+		},
+		Columns: []MetadataColumn{
+			{ID: "app.public.deals.id", TableID: "app.public.deals", DatabaseName: "app", SchemaName: "public", TableName: "deals", ColumnName: "id"},
+			{ID: "app.public.salaries.id", TableID: "app.public.salaries", DatabaseName: "app", SchemaName: "public", TableName: "salaries", ColumnName: "id"},
+		},
+	}
+	conf := &Config{Sources: []SourceConfig{{Name: "app", Kind: "database"}}}
+
+	everyone := BuildCatalogSnapshot(md, conf)
+	caller := BuildCatalogSnapshotWithOptions(md, conf, CatalogBuildOptions{HiddenTables: []string{catalogMetadataTableKey("app", "public", "salaries")}})
+	if len(everyone.Query(CatalogQuery{Kind: "table", Table: "salaries"})) != 1 {
+		t.Fatal("expected salaries in the catalog of a caller who can read it")
+	}
+	if len(caller.Query(CatalogQuery{Kind: "table", Table: "salaries"})) != 0 || len(caller.Query(CatalogQuery{Kind: "column", Table: "salaries"})) != 0 {
+		t.Fatal("expected salaries and its columns left out for a caller who cannot read it")
+	}
+	if len(caller.Query(CatalogQuery{Kind: "table", Table: "deals"})) != 1 {
+		t.Fatal("expected deals in both catalogs")
+	}
+	if caller.Revision != everyone.Revision {
+		t.Fatalf("revision changed with the caller: %q vs %q", caller.Revision, everyone.Revision)
+	}
+}
+
 func TestCatalogConfigRedactsSensitiveValues(t *testing.T) {
 	conf := &Config{
 		SecretKey: "super-secret",

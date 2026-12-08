@@ -214,6 +214,7 @@ func (gj *graphjinEngine) sourceModeTrustedIdentityParam(name string) bool {
 		"user_id",
 		"user_ref",
 		UserGroupsVar,
+		UserEmailVar,
 		strings.ToLower(strings.TrimSpace(id.NamespaceClaim)),
 		strings.ToLower(strings.TrimSpace(id.UserIDClaim)),
 	}

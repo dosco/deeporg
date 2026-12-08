@@ -3778,6 +3778,7 @@ func (ms *mcpServer) prepareStagedRuntime(stagedCore *core.Config, createIfNotEx
 	if err := ms.service.hydrateCoreConfigSecrets(&runtimeCore); err != nil {
 		return nil, err
 	}
+	ms.service.injectInternalStoreRoleInto(&runtimeCore)
 	stage := &stagedRuntimeState{
 		dbs:            make(map[string]*sql.DB),
 		managedDBs:     make(map[string]managedDB),
@@ -3912,6 +3913,7 @@ func (ms *mcpServer) prepareSourceScopedRuntime(stagedCore *core.Config, changed
 	if err := ms.service.hydrateCoreConfigSecrets(&runtimeCore); err != nil {
 		return nil, err
 	}
+	ms.service.injectInternalStoreRoleInto(&runtimeCore)
 	stage := &stagedRuntimeState{
 		dbs:            make(map[string]*sql.DB),
 		managedDBs:     make(map[string]managedDB),

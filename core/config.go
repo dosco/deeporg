@@ -1808,11 +1808,14 @@ type SourceAccessGrant struct {
 }
 
 // SourceAccessGrantTable sets the columns and the row filter of a grant.
-// The account or owner filter of the source mode still applies.
+// The account or owner filter of the source mode still applies. A grant with
+// no columns reads every column. A grant with Block set closes the table to
+// the role instead, and carries no columns or filter.
 type SourceAccessGrantTable struct {
 	Name    string   `mapstructure:"name" json:"name" yaml:"name" jsonschema:"title=Table Name"`
-	Columns []string `mapstructure:"columns" json:"columns" yaml:"columns" jsonschema:"title=Columns"`
+	Columns []string `mapstructure:"columns" json:"columns,omitempty" yaml:"columns,omitempty" jsonschema:"title=Columns"`
 	Filter  string   `mapstructure:"filter" json:"filter,omitempty" yaml:"filter,omitempty" jsonschema:"title=Row Filter"`
+	Block   bool     `mapstructure:"block" json:"block,omitempty" yaml:"block,omitempty" jsonschema:"title=Block,description=Close the table to this role"`
 }
 
 // SystemConfig controls GraphJin-owned capabilities and caller access to

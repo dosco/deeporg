@@ -142,10 +142,10 @@ func (a *accountService) guardAdmin(ctx context.Context, email, by string) error
 	return nil
 }
 
-// setRole makes the account an admin or an ordinary user. by is the account
-// making the change.
+// setRole gives the account a role: admin, user, or one the admin made,
+// which the caller has checked exists. by is the account making the change.
 func (a *accountService) setRole(ctx context.Context, email, role, by string) (*localAccount, error) {
-	if role != accountRoleAdmin {
+	if role == "" {
 		role = accountRoleUser
 	}
 	a.forget(accountID(email))
@@ -316,8 +316,8 @@ func (s *graphjinService) setupPeople(w http.ResponseWriter, r *http.Request, ah
 		return
 	}
 	role := strings.ToLower(strings.TrimSpace(req.Role))
-	if role != accountRoleAdmin && role != accountRoleUser {
-		writeJSONStatus(w, http.StatusBadRequest, map[string]any{"error": "the role is admin or user"})
+	if role != accountRoleAdmin && role != accountRoleUser && !s.customRoleDefined(role) {
+		writeJSONStatus(w, http.StatusBadRequest, map[string]any{"error": "the role is admin, user or one of the roles made on this page"})
 		return
 	}
 	account, err := s.accounts.setRole(ctx, req.Email, role, by)

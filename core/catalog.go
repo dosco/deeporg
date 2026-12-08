@@ -1,6 +1,8 @@
 package core
 
 import (
+	"context"
+	"sort"
 	"strings"
 
 	"github.com/dosco/graphjin/core/v3/internal/catalog"
@@ -31,6 +33,38 @@ type CatalogSource = catalog.Source
 // the AI catalog, MCP guidance, and drift tests.
 func LanguageFeatures() []CatalogFeature {
 	return catalog.LanguageFeatures()
+}
+
+// CatalogHiddenTablesFor lists the tables the caller in ctx may not read, in
+// the form CatalogBuildOptions.HiddenTables takes. Passing them to a catalog
+// build leaves those tables out of the caller's catalog, as a query on one
+// already reads as a missing table.
+func (g *GraphJin) CatalogHiddenTablesFor(ctx context.Context) []string {
+	gj, err := g.getEngine()
+	if err != nil {
+		return nil
+	}
+	role, _ := gj.initialRequestRole(ctx)
+	var out []string
+	for _, dbName := range gj.sortedDatabaseNames() {
+		dbctx := gj.databases[dbName]
+		if dbctx == nil || dbctx.schema == nil || dbctx.qcodeCompiler == nil {
+			continue
+		}
+		for _, t := range dbctx.schema.GetTables() {
+			if t.Type == "virtual" || t.Blocked {
+				continue
+			}
+			// Admin-only and blocked tables are left out of every catalog
+			// already, so they are not repeated here: a role with nothing of
+			// its own hidden builds the same catalog as before.
+			if dbctx.qcodeCompiler.TableHidden(role, t) && !catalogHiddenForEveryone(gj.conf, dbName, t.Schema, t.Name) {
+				out = append(out, catalogMetadataTableKey(dbName, t.Schema, t.Name))
+			}
+		}
+	}
+	sort.Strings(out)
+	return out
 }
 
 // CatalogSnapshot returns the AI-first self-catalog for this GraphJin engine.
@@ -121,14 +155,26 @@ func BuildCatalogSnapshot(md *MetadataSnapshot, conf *Config) *CatalogSnapshot {
 
 func BuildCatalogSnapshotWithOptions(md *MetadataSnapshot, conf *Config, opts CatalogBuildOptions) *CatalogSnapshot {
 	opts = catalogBuildOptionsFromConfig(conf, opts)
-	snap := catalog.BuildWithOptions(catalogMetadataSnapshot(catalogVisibleMetadataSnapshot(md, conf)), conf, opts)
+	snap := catalog.BuildWithOptions(catalogMetadataSnapshot(catalogVisibleMetadataSnapshot(md, conf, opts.HiddenTables)), conf, opts)
+	if len(opts.HiddenTables) != 0 {
+		// The revision says whether the catalog changed, and callers compare
+		// it across requests (stale-catalog guards, workflow revisions). It
+		// is the same for every caller, so tables hidden from this one caller
+		// leave it alone; only the cards they see are fewer.
+		snap.SourceRevisions = CatalogSourceRevisions(md, conf, opts)
+		snap.Revision = catalog.RevisionFromSourceRevisions(snap.SourceRevisions)
+	}
 	out := CatalogSnapshot(*snap)
 	return &out
 }
 
+// CatalogSourceRevisions hashes the catalog's inputs per source. Tables hidden
+// from one caller (opts.HiddenTables) are not part of it: every caller gets
+// the same revisions for the same catalog.
 func CatalogSourceRevisions(md *MetadataSnapshot, conf *Config, opts CatalogBuildOptions) map[string]string {
 	opts = catalogBuildOptionsFromConfig(conf, opts)
-	return catalog.SourceRevisions(catalogMetadataSnapshot(catalogVisibleMetadataSnapshot(md, conf)), conf, opts)
+	opts.HiddenTables = nil
+	return catalog.SourceRevisions(catalogMetadataSnapshot(catalogVisibleMetadataSnapshot(md, conf, nil)), conf, opts)
 }
 
 func catalogBuildOptionsFromConfig(conf *Config, opts CatalogBuildOptions) CatalogBuildOptions {
@@ -171,11 +217,14 @@ func catalogSourcesFromConfig(conf *Config) []CatalogSource {
 	return out
 }
 
-func catalogVisibleMetadataSnapshot(md *MetadataSnapshot, conf *Config) *MetadataSnapshot {
+func catalogVisibleMetadataSnapshot(md *MetadataSnapshot, conf *Config, hiddenForCaller []string) *MetadataSnapshot {
 	if md == nil || conf == nil || !conf.IsSourcesUsed() {
 		return md
 	}
 	hiddenTables := make(map[string]struct{})
+	for _, key := range hiddenForCaller {
+		hiddenTables[strings.ToLower(strings.TrimSpace(key))] = struct{}{}
+	}
 	for _, source := range conf.Sources {
 		if source.CanonicalKind() != sourcecap.KindDatabase {
 			continue
@@ -225,6 +274,25 @@ func catalogVisibleMetadataSnapshot(md *MetadataSnapshot, conf *Config) *Metadat
 		}
 	}
 	return out
+}
+
+// catalogHiddenForEveryone reports whether a source's admin_tables or
+// blocked_tables leave the table out of every caller's catalog.
+func catalogHiddenForEveryone(conf *Config, database, schema, table string) bool {
+	if conf == nil {
+		return false
+	}
+	md := MetadataTable{DatabaseName: database, SchemaName: schema, TableName: table}
+	for _, source := range conf.Sources {
+		if source.CanonicalKind() != sourcecap.KindDatabase || !strings.EqualFold(source.Name, database) {
+			continue
+		}
+		access := conf.EffectiveSourceAccess(source)
+		if catalogSourceAccessTableListed(access.AdminTables, md) || catalogSourceAccessTableListed(access.BlockedTables, md) {
+			return true
+		}
+	}
+	return false
 }
 
 func catalogMetadataTableHidden(hidden map[string]struct{}, database, schema, table string) bool {

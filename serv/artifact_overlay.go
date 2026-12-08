@@ -452,6 +452,12 @@ func (s *graphjinService) getFragmentForContext(ctx context.Context, qualifiedNa
 func (s *graphjinService) catalogBuildOptionsForContext(ctx context.Context) core.CatalogBuildOptions {
 	opts := s.catalogBuildOptions()
 	ctx = s.applyIdentityContext(ctx)
+	// Tables the caller's role may not read are left out of its catalog. The
+	// list is part of the build options, so each role gets a cache entry of
+	// its own.
+	if s.gj != nil {
+		opts.HiddenTables = s.gj.CatalogHiddenTablesFor(ctx)
+	}
 	if !s.artifactStoreForUser(ctx) {
 		return opts
 	}

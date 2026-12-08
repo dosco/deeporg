@@ -66,12 +66,24 @@ func strconvQuote(s string) string {
 }
 
 func (s *graphjinService) injectInternalStoreRole() {
-	if s == nil || s.conf == nil || !s.conf.Core.Artifacts.Enabled {
+	if s == nil || s.conf == nil {
 		return
 	}
 	coreConf := &s.conf.Core
 	if s.runtimeCore != nil {
 		coreConf = s.runtimeCore
+	}
+	s.injectInternalStoreRoleInto(coreConf)
+}
+
+// injectInternalStoreRoleInto adds the internal store role's rules, and the
+// blocks every other role gets on the store's tables, to coreConf. A config
+// update that reloads the engine builds a fresh copy of the config, so it
+// calls this on that copy too: without it the reloaded engine has no
+// internal role, and tasks, threads and watches stop working.
+func (s *graphjinService) injectInternalStoreRoleInto(coreConf *core.Config) {
+	if s == nil || s.conf == nil || coreConf == nil || !s.conf.Core.Artifacts.Enabled {
+		return
 	}
 	dbType := ""
 	if _, resolvedType, _, ok := s.artifactDB(); ok {

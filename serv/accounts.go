@@ -384,16 +384,27 @@ func (s *graphjinService) resolveLocalAccounts(ah auth.HandlerFunc, mcpEndpoint 
 			return nil, auth.Err401
 		}
 		roles := []string{accountRoleUser}
-		if account.Role == accountRoleAdmin {
+		switch {
+		case account.Role == accountRoleAdmin:
 			roles = []string{s.accountAdminRole()}
+		case account.Role != accountRoleUser && s.customRoleDefined(account.Role):
+			// A role the admin made. If it has since been removed, the
+			// person falls back to an ordinary user.
+			roles = []string{account.Role}
 		}
 		ctx = context.WithValue(ctx, core.IdentityRolesKey, roles)
+		// The address comes from the account, not from the token, so a row
+		// filter on $user_email holds for a connected agent's token too.
+		ctx = context.WithValue(ctx, localAccountEmailKey{}, account.Email)
 		return context.WithValue(ctx, localAccountKey{}, account.ID), nil
 	}
 }
 
 // localAccountKey marks a request whose role was read from the account store.
 type localAccountKey struct{}
+
+// localAccountEmailKey carries the signed-in account's email.
+type localAccountEmailKey struct{}
 
 func isLocalAccountContext(ctx context.Context) bool {
 	_, ok := ctx.Value(localAccountKey{}).(string)
@@ -461,6 +472,8 @@ func (s1 *HttpService) Setup(ah auth.HandlerFunc) http.Handler {
 			s.setupPeople(w, r, ah)
 		case r.URL.Path == routeSetupPeopleReset:
 			s.setupPeopleReset(w, r, ah)
+		case r.URL.Path == routeSetupRoles:
+			s.setupRoles(w, r, ah)
 		case r.URL.Path == routeSetupAccess:
 			s.setupAccess(w, r, ah)
 		default:

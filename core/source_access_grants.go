@@ -38,8 +38,8 @@ func (c *Config) validateSourceAccessGrants(source, kind string, access SourceAc
 			if name == "" {
 				return fmt.Errorf("%s: name is required", tpath)
 			}
-			if len(table.Columns) == 0 {
-				return fmt.Errorf("%s: columns is required", tpath)
+			if table.Block && (len(table.Columns) != 0 || strings.TrimSpace(table.Filter) != "") {
+				return fmt.Errorf("%s: a grant that blocks the table takes no columns or filter", tpath)
 			}
 			for _, col := range table.Columns {
 				if strings.TrimSpace(col) == "" {
@@ -131,20 +131,49 @@ func (idx *sourceGrantIndex) rejectClosedTable(table *sdata.DBTable, reason stri
 	return nil
 }
 
+// unmatched fails when a grant names a table the database does not have, so
+// a misspelled table in a hand-written grant is caught at start. A grant with
+// no column list, the kind the console writes for a whole table, is let
+// through instead (see skippedMissing): its table was checked when the rule
+// was saved, so a miss means the table has since gone from the database, and
+// a missing table has no rows to protect. Stopping the server over it would
+// lock everyone out.
 func (idx *sourceGrantIndex) unmatched() error {
 	for _, e := range idx.entries {
-		if !e.matched {
+		if !e.matched && len(e.table.Columns) != 0 {
 			return fmt.Errorf("sources[%q].access.grants: role %q: table %q not found", idx.source, e.role, e.table.Name)
 		}
 	}
 	return nil
 }
 
+// skippedMissing lists the grants without a column list whose table is not
+// in the database.
+func (idx *sourceGrantIndex) skippedMissing() []*sourceGrantEntry {
+	var out []*sourceGrantEntry
+	for _, e := range idx.entries {
+		if !e.matched && len(e.table.Columns) == 0 {
+			out = append(out, e)
+		}
+	}
+	return out
+}
+
 func applySourceGrant(rt *RoleTable, grant *sourceGrantEntry, table *sdata.DBTable, access SourceAccessConfig, readMode, source string) error {
+	if grant.table.Block {
+		// Closed to this role for reading and writing, whatever the source
+		// mode lets other roles do.
+		rt.Query = &Query{Block: true}
+		rt.Insert = &Insert{Block: true}
+		rt.Update = &Update{Block: true}
+		rt.Upsert = &Upsert{Block: true}
+		rt.Delete = &Delete{Block: true}
+		return nil
+	}
 	if readMode == AccessModeBlocked {
 		return fmt.Errorf("sources[%q].access.grants: role %q cannot read table %q: read access is blocked for this table", source, grant.role, table.Name)
 	}
-	cols := make([]string, 0, len(grant.table.Columns))
+	var cols []string
 	for _, col := range grant.table.Columns {
 		col = strings.TrimSpace(col)
 		if !tableHasColumn(table, col) {

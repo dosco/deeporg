@@ -81,7 +81,18 @@ func (s *graphjinService) databaseTables(source core.SourceConfig) []map[string]
 		case tableListed(access.AdminTables, table):
 			who = tableForAdmins
 		}
-		out = append(out, map[string]any{"name": tableAccessName(table, clash), "access": who})
+		name := tableAccessName(table, clash)
+		// The columns, for choosing which one a role's rule matches on.
+		var columns []string
+		for _, col := range s.tableColumns(source.Name, name) {
+			columns = append(columns, col.Name)
+		}
+		sort.Strings(columns)
+		row := map[string]any{"name": name, "access": who}
+		if len(columns) != 0 {
+			row["columns"] = columns
+		}
+		out = append(out, row)
 	}
 	// A table that is for nobody is left out of the schema the engine works
 	// with, so it is not among the tables found. It is still listed here from
@@ -163,117 +174,142 @@ func (s *graphjinService) setupAccess(w http.ResponseWriter, r *http.Request, ah
 	sort.Strings(admins)
 	sort.Strings(nobody)
 
+	// A role's rules apply to tables everyone can read. A table closed here
+	// loses them, or a role's rule could open an admin-only table to it, and
+	// a rule on a table that is for nobody would stop the engine starting.
+	closed := append(append([]string(nil), admins...), nobody...)
+	restarting, err := s.saveConfigChange(ctx,
+		func(doc string) (string, error) {
+			doc, err := storedConfigWithTableAccess(doc, source.Name, admins, nobody)
+			if err != nil {
+				return "", err
+			}
+			return storedConfigEditGrants(doc, source.Name, func(grants []core.SourceAccessGrant) []core.SourceAccessGrant {
+				return dropGrantTables(grants, closed)
+			})
+		},
+		func(conf *core.Config) error {
+			src := databaseSource(conf, source.Name)
+			if src == nil {
+				return fmt.Errorf("no database named %s is running", source.Name)
+			}
+			src.Access.AdminTables = append([]string(nil), admins...)
+			src.Access.BlockedTables = append([]string(nil), nobody...)
+			src.Access.Grants = dropGrantTables(src.Access.Grants, closed)
+			return nil
+		})
+	if err != nil {
+		writeJSONStatus(w, http.StatusInternalServerError, map[string]any{"error": err.Error()})
+		return
+	}
+	if s.log != nil {
+		s.log.Infof("setup: database %q now has %d tables for admins only and %d for nobody", source.Name, len(admins), len(nobody))
+	}
+	s.replyConfigChange(w, map[string]any{"database": source.Name}, restarting)
+}
+
+// databaseSource finds a database source by name in a config.
+func databaseSource(conf *core.Config, name string) *core.SourceConfig {
+	for i := range conf.Sources {
+		source := &conf.Sources[i]
+		if strings.EqualFold(source.Name, strings.TrimSpace(name)) && (source.Kind == "" || strings.EqualFold(source.Kind, "database")) {
+			return source
+		}
+	}
+	return nil
+}
+
+// saveConfigChange writes a change an admin made to the stored configuration
+// and gives it to the running engine. editDoc changes the stored document;
+// editLive makes the same change to a copy of the running config. The
+// change holds after a restart because it is in the store, and takes effect
+// now because the engine reloads with the copy, the way a config update
+// does. If the reload fails the change is still saved, and restarting comes
+// back true: the caller replies, then the server restarts to load it.
+func (s *graphjinService) saveConfigChange(ctx context.Context, editDoc func(doc string) (string, error), editLive func(conf *core.Config) error) (restarting bool, err error) {
 	lock := s.configLocker()
 	lock.Lock()
 	defer lock.Unlock()
 	// Held until this server has taken the change, so its own check for a
 	// newer stored configuration cannot see the write first and restart it.
 	s.storeApplyMu.Lock()
-	storeApplyHeld := true
-	defer func() {
-		if storeApplyHeld {
-			s.storeApplyMu.Unlock()
-		}
-	}()
+	defer s.storeApplyMu.Unlock()
 	doc, err := readStoredConfig(ctx, s.accounts.store, s.conf.storeSealKey)
 	if err != nil {
-		writeJSONStatus(w, http.StatusInternalServerError, map[string]any{"error": "could not read the stored configuration"})
-		return
+		return false, errors.New("could not read the stored configuration")
 	}
-	updated, err := storedConfigWithTableAccess(doc, source.Name, admins, nobody)
+	updated, err := editDoc(doc)
 	if err != nil {
-		writeJSONStatus(w, http.StatusInternalServerError, map[string]any{"error": err.Error()})
-		return
+		return false, err
 	}
 	if err := writeStoredConfig(ctx, s.accounts.store, s.conf.storeSealKey, updated); err != nil {
-		writeJSONStatus(w, http.StatusInternalServerError, map[string]any{"error": "could not save the change"})
-		return
+		return false, errors.New("could not save the change")
 	}
-	if s.log != nil {
-		s.log.Infof("setup: database %q now has %d tables for admins only and %d for nobody", source.Name, len(admins), len(nobody))
-	}
-	liveErr := s.applyTableAccessLive(ctx, source.Name, admins, nobody)
-	if liveErr == nil {
-		// This server runs the version just written. Without a version the
-		// next check restarts it, which loads the same thing.
-		if version, err := storedConfigVersion(ctx, s.accounts.store); err == nil {
-			s.storeSeenVersion = version
+	if liveErr := s.applyCoreChangeLive(ctx, editLive); liveErr != nil {
+		if s.log != nil {
+			s.log.Warnf("setup: the change could not be applied while running, so the server restarts to load it: %s", redactRuntimeError(liveErr))
 		}
-		storeApplyHeld = false
-		s.storeApplyMu.Unlock()
-		writeJSONStatus(w, http.StatusOK, map[string]any{"database": source.Name, "restarting": false, "boot": setupBootID})
+		return s.configApplier != nil, nil
+	}
+	// This server runs the version just written. Without a version the next
+	// check restarts it, which loads the same thing.
+	if version, err := storedConfigVersion(ctx, s.accounts.store); err == nil {
+		s.storeSeenVersion = version
+	}
+	return false, nil
+}
+
+// replyConfigChange answers a saved change. When the server is to restart
+// to load it, the reply goes out first and carries the marker the console
+// waits on.
+func (s *graphjinService) replyConfigChange(w http.ResponseWriter, reply map[string]any, restarting bool) {
+	reply["restarting"] = restarting
+	reply["boot"] = setupBootID
+	writeJSONStatus(w, http.StatusOK, reply)
+	if !restarting {
 		return
 	}
-	storeApplyHeld = false
-	s.storeApplyMu.Unlock()
-	if s.log != nil {
-		s.log.Warnf("setup: the change could not be applied while running, so the server restarts to load it: %s", redactRuntimeError(liveErr))
-	}
-	// The change is saved. The server takes it when it comes back up, which
-	// the console waits for.
-	writeJSONStatus(w, http.StatusOK, map[string]any{"database": source.Name, "restarting": s.configApplier != nil, "boot": setupBootID})
 	if f, ok := w.(http.Flusher); ok {
 		f.Flush()
 	}
 	s.applyStoredConfigSoon()
 }
 
-// applyTableAccessLive gives the running engine one database's new table
-// lists, through the staged reload a config update uses. The caller holds the
+// applyCoreChangeLive gives the running engine a changed copy of its config,
+// through the staged reload a config update uses. The caller holds the
 // config lock. On an error nothing has changed in the running server.
-func (s *graphjinService) applyTableAccessLive(ctx context.Context, database string, admins, nobody []string) error {
+func (s *graphjinService) applyCoreChangeLive(ctx context.Context, edit func(conf *core.Config) error) error {
 	if s.gj == nil {
 		return errors.New("the engine is not running")
 	}
 	oldCore := cloneCoreConfig(s.conf.Core)
 	staged := cloneCoreConfig(s.conf.Core)
-	found := false
-	for i := range staged.Sources {
-		source := &staged.Sources[i]
-		if !strings.EqualFold(source.Name, database) || (source.Kind != "" && !strings.EqualFold(source.Kind, "database")) {
-			continue
-		}
-		source.Access.AdminTables = append([]string(nil), admins...)
-		source.Access.BlockedTables = append([]string(nil), nobody...)
-		found = true
-	}
-	if !found {
-		return fmt.Errorf("no database named %s is running", database)
+	if err := edit(&staged); err != nil {
+		return err
 	}
 	if reflect.DeepEqual(staged, oldCore) {
 		return nil
 	}
 
+	// Always the full reload. The source-scoped one rebuilds only the
+	// changed database and leaves the engine unable to reach DeepORG's own
+	// store tables, so tasks, chats and watches failed until a restart.
+	// These changes are rare and made by an admin, so the cost of a full
+	// reload does not matter.
 	ms := &mcpServer{service: s, ctx: ctx}
-	plan := classifyConfigRuntimeReload(oldCore, staged)
-	if plan.mode == "source_scoped" && s.systemNanoDB == nil && s.metadataGraphEnabledForCore(&staged) {
-		plan.mode = "full"
-	}
-	var stage *stagedRuntimeState
-	var err error
-	if plan.mode == "source_scoped" {
-		stage, err = ms.prepareSourceScopedRuntime(&staged, plan.changedSources, false)
-	} else {
-		stage, err = ms.prepareStagedRuntime(&staged, false)
-	}
+	stage, err := ms.prepareStagedRuntime(&staged, false)
 	if err != nil {
 		if stage != nil {
 			stage.close()
 		}
 		return err
 	}
-	if plan.mode == "source_scoped" {
-		if err := ms.commitSourceScopedRuntime(staged, stage, plan); err != nil {
-			stage.close()
-			return err
-		}
-		s.recordCatalogRefreshRuntimeEvent(context.Background(), "source_scoped", plan.changedSources, "table access", nil)
-	} else {
-		ms.commitStagedRuntime(staged, stage)
-		if err := s.refreshCatalogAfterCoreConfigChange(oldCore, staged, "table access"); err != nil && s.log != nil {
-			s.log.Warnf("setup: catalog refresh after a table access change: %s", redactRuntimeError(err))
-		}
+	ms.commitStagedRuntime(staged, stage)
+	if err := s.refreshCatalogAfterCoreConfigChange(oldCore, staged, "access change"); err != nil && s.log != nil {
+		s.log.Warnf("setup: catalog refresh after an access change: %s", redactRuntimeError(err))
 	}
+	// The catalog is built per role from the running engine.
+	s.invalidateCatalogCache()
 	// The discovery cache serves restarts and other servers; the running
 	// engine already has the change.
 	s.reconfigureDiscoveryInBackground(ctx)

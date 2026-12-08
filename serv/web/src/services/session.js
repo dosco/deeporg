@@ -116,7 +116,25 @@ export function withdrawInvite(email) {
   return fetchJSON(`/api/v1/setup/invites?email=${encodeURIComponent(email)}`, { method: "DELETE" });
 }
 
-// changeRole makes a person an admin or an ordinary user.
+// saveRole makes a role, or changes the rules of one. Each rule names a table
+// everyone may read and says what the role sees of it: { database, table,
+// access: "matching" | "hidden", column, equals: "value" | "email", value }.
+// A table with no rule is read in full. Like saveTableAccess, the running
+// server takes it at once unless the reply says it is restarting.
+export function saveRole(name, rules) {
+  return fetchJSON("/api/v1/setup/roles", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ name, rules }),
+  });
+}
+
+// removeRole removes a role nobody has.
+export function removeRole(name) {
+  return fetchJSON(`/api/v1/setup/roles?name=${encodeURIComponent(name)}`, { method: "DELETE" });
+}
+
+// changeRole gives a person a role: admin, user, or one made on the page.
 export function changeRole(email, role) {
   return fetchJSON("/api/v1/setup/people", {
     method: "POST",

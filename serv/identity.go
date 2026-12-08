@@ -87,6 +87,15 @@ func (s *graphjinService) applyIdentityContext(ctx context.Context) context.Cont
 	if groups := extractClaimRoles(claims, id.GroupClaims); len(groups) != 0 {
 		vars[core.UserGroupsVar] = groups
 	}
+	// $user_email: a local account's own address, or the verified token's
+	// email claim.
+	if email, ok := ctx.Value(localAccountEmailKey{}).(string); ok && email != "" {
+		vars[core.UserEmailVar] = email
+	} else if email, ok := claimValue(claims, "email"); ok {
+		if text, ok := email.(string); ok && strings.TrimSpace(text) != "" {
+			vars[core.UserEmailVar] = strings.TrimSpace(text)
+		}
+	}
 
 	roles := extractClaimRoles(claims, id.RoleClaims)
 	if isLocalAccountContext(ctx) {

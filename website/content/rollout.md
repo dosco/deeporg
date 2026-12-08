@@ -50,7 +50,7 @@ Setup has three steps. You create your admin account, paste your database's conn
 
 Invite people from **Admin → Setup**. Each person is either someone who can use DeepORG or an admin. Everyone who signs in can read every table in the databases you connected, and every query the agent writes is checked against your rules before it runs.
 
-Before you invite people, decide which tables are not for everyone. In **Admin → Setup**, choose **Change** next to a database, and set each table to everyone, admins only, or nobody. The change takes effect as soon as you save it. The agent only uses tables that are open to everyone, and it is not told that the others exist.
+Before you invite people, decide which tables are not for everyone. In **Admin → Setup**, choose **Change** next to a database, and set each table to everyone, admins only, or nobody. The change takes effect as soon as you save it. The agent only uses tables that are open to everyone, and it is not told that the others exist. If some people should see only part of a table, such as the deals in their own region, make a role for them on the same page.
 
 This works a table at a time. Limiting rows to the person who asks, such as each sales rep seeing only their own accounts, needs your company's own sign-in. A server set up in the browser cannot use one yet, so that kind of rollout runs from [config files](/configure/auth-rbac/).
 

@@ -20,6 +20,12 @@ const (
 	// groups. Filters use it as $user_groups; embedding code sets it in the
 	// IdentityVarsKey map.
 	UserGroupsVar = "user_groups"
+
+	// UserEmailVar is the trusted identity variable that holds the signed-in
+	// person's email. A row filter uses it as $user_email, so a role can
+	// limit each person to the rows that carry their own address. Like the
+	// other identity variables it never comes from request variables.
+	UserEmailVar = "user_email"
 )
 
 func normalizeRoleMode(mode string) string {

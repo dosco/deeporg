@@ -107,6 +107,7 @@ func (s *graphjinService) setupDetails(w http.ResponseWriter, r *http.Request, a
 		return
 	}
 	out["invites"] = invites
+	out["roles"] = s.roleDetails(people, invites)
 	writeJSONStatus(w, http.StatusOK, out)
 }
 
@@ -152,7 +153,7 @@ func (a *accountService) invite(ctx context.Context, email, role, invitedBy stri
 	if !validAccountEmail(email) {
 		return "", time.Time{}, errors.New("enter a valid email address")
 	}
-	if role != accountRoleAdmin {
+	if role == "" {
 		role = accountRoleUser
 	}
 	if existing, err := a.store.get(ctx, accountKind, accountID(email)); err != nil {
@@ -216,7 +217,12 @@ func (s *graphjinService) setupInvites(w http.ResponseWriter, r *http.Request, a
 			return
 		}
 		by, _ := ctx.Value(localAccountKey{}).(string)
-		token, expires, err := s.accounts.invite(ctx, req.Email, strings.ToLower(strings.TrimSpace(req.Role)), by)
+		role := strings.ToLower(strings.TrimSpace(req.Role))
+		if role != "" && role != accountRoleAdmin && role != accountRoleUser && !s.customRoleDefined(role) {
+			writeJSONStatus(w, http.StatusBadRequest, map[string]any{"error": "the role is admin, user or one of the roles made on this page"})
+			return
+		}
+		token, expires, err := s.accounts.invite(ctx, req.Email, role, by)
 		if err != nil {
 			status := http.StatusBadRequest
 			if errors.Is(err, errAccountExists) {

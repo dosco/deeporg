@@ -278,6 +278,17 @@ list is left out of the catalog for every caller, so the agent does not use it.
 The running server takes the change at once; other servers on the same store
 take it within a few seconds.
 
+An admin can also make roles there and give one to each person or invite. A
+role has a rule for each table everyone may read: all rows, rows where a column
+equals a fixed value, rows where a column equals the person's own email, or
+none. The rules are stored as the source's `access.grants` for that role, so
+the engine adds them as row filters to every query the person makes, the
+agent's included, and to totals. The email comes from the account store as the
+trusted `$user_email` variable, which a request cannot set. A table a role
+cannot read is left out of the catalog for that role only. Admins are not
+limited by roles. A role someone still has cannot be removed, and making a table
+admins-only or closed removes every role's rule for it.
+
 DeepORG's own data is kept in a local file or, on a server with no disk, in a
 Postgres database named by `DEEPORG_STORE`. Database passwords and the model key
 in it are encrypted with a key derived from `DEEPORG_SECRET_KEY`, so reading the

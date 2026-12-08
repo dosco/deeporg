@@ -168,7 +168,17 @@ On the same page, under **Your data**, choose **Change** next to a database. Eac
 - **Nobody** closes the table to admins too.
 - The agent only uses tables that are open to everyone. It is not told that the others exist, whoever asks.
 
-This works a table at a time. There is no screen yet for hiding some rows of a table and not others.
+#### Show some people only some rows
+
+A role decides which rows of each table a person can read. Under **Roles** on the same page, choose **Make a role** and give it a name, such as `emea_sales`. Then choose what people with the role see of each table that is open to everyone:
+
+- **All of it**, which is what everyone sees without a role.
+- **Some rows**, where a column has a value you type, such as `region` is `EMEA`, or where a column holds the person's own email, such as `owner_email`. Each person with the role then sees only their own rows.
+- **None of it**, which hides the table from them as if it were not there.
+
+Then give the role to people in the list below it, or to a teammate when you invite them. The limits apply to everything a person does, including what the agent looks up for them and the totals it counts. Admins still read every row.
+
+A rule takes one value. People who each need a different set of rows that no column describes, such as a list of 40 customers, need a role each for now.
 
 Each person can connect their own Claude Code from the **Connect** page. On a server, the command there holds the server's address.
 
@@ -176,7 +186,7 @@ Each person can connect their own Claude Code from the **Connect** page. On a se
 
 The same page lists everyone who has an account. Next to each person you can do three things.
 
-- **Change what they can do.** Choose between "can use DeepORG" and "is an admin". It takes effect at once.
+- **Change what they can do.** Choose "can use DeepORG", one of the roles you made, or "is an admin". It takes effect at once.
 - **Give them a new password link.** DeepORG makes a link for you to send, as it does for an invite. It works once, for 24 hours. When they choose the new password, the old one stops working and they are signed out everywhere else, including in any Claude Code they connected.
 - **Remove them.** They are signed out at once and can no longer sign in. You can invite them again later.
 

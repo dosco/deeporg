@@ -250,6 +250,8 @@ const requiredRenderedContent = [
   ['start/deploy/index.html', 'Look after the accounts'],
   ['start/deploy/index.html', 'for everyone, for admins only, or for nobody'],
   ['start/deploy/index.html', 'The change takes effect as soon as you save it'],
+  ['start/deploy/index.html', 'Show some people only some rows'],
+  ['start/deploy/index.html', 'A role decides which rows of each table a person can read.'],
   ['releases/index.html', 'Who can read each table'],
   ['start/deploy/index.html', 'deeporg reset-password you@example.com'],
   ['start/install/index.html', 'deeporg reset-password you@example.com'],

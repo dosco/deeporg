@@ -25,7 +25,7 @@ A server can now keep DeepORG's own data in Postgres, so it no longer needs a di
 ### What DeepORG does not do yet
 
 - A database can be added or replaced from the console, but not disconnected.
-- The console hides whole tables. It has no screen for hiding some rows of a table, or for giving one person more than another.
+- A role's rule limits a table to rows where one column has one value, or holds the person's email. There is no rule for several values, or for a list of rows kept somewhere else.
 - With more than one server on one store, the limit on wrong sign-in guesses is counted by each server on its own, and a removed person can keep working for up to 15 seconds on another.
 - There is no command to move an existing file store into Postgres. Set the new server up again in the browser.
 - An agent that hands its sign-in back through an address of its own kind, as some editors do, is refused. Agents that listen on your own computer or on an `https` address work.

@@ -51,8 +51,11 @@ func TestValidateSourceAccessGrants(t *testing.T) {
 			wantErr: "tables is required"},
 		{name: "no table name", access: SourceAccessConfig{Grants: []SourceAccessGrant{financeGrant(SourceAccessGrantTable{Columns: []string{"id"}})}},
 			wantErr: "name is required"},
-		{name: "no columns", access: SourceAccessConfig{Grants: []SourceAccessGrant{financeGrant(SourceAccessGrantTable{Name: "orders"})}},
-			wantErr: "columns is required"},
+		{name: "no columns reads every column", access: SourceAccessConfig{Grants: []SourceAccessGrant{financeGrant(SourceAccessGrantTable{Name: "orders", Filter: `{ region: { eq: "emea" } }`})}}},
+		{name: "block with columns", access: SourceAccessConfig{Grants: []SourceAccessGrant{financeGrant(SourceAccessGrantTable{Name: "orders", Block: true, Columns: []string{"id"}})}},
+			wantErr: "takes no columns or filter"},
+		{name: "block with a filter", access: SourceAccessConfig{Grants: []SourceAccessGrant{financeGrant(SourceAccessGrantTable{Name: "orders", Block: true, Filter: `{ id: { eq: 1 } }`})}},
+			wantErr: "takes no columns or filter"},
 		{name: "blank column", access: SourceAccessConfig{Grants: []SourceAccessGrant{financeGrant(SourceAccessGrantTable{Name: "orders", Columns: []string{"id", " "}})}},
 			wantErr: "column names must not be empty"},
 		{name: "blocked table", access: SourceAccessConfig{BlockedTables: []string{"Orders"}, Grants: []SourceAccessGrant{financeGrant(orders)}},
@@ -228,6 +231,41 @@ func TestApplySourceGrantsErrors(t *testing.T) {
 				t.Fatalf("error = %v, want %q", err, tt.wantErr)
 			}
 		})
+	}
+}
+
+// The console's rules name a whole table: no column list, a row filter or a
+// block. A role can be closed to a table that everyone else reads, or limited
+// to some of its rows with every column.
+func TestApplyWholeTableGrants(t *testing.T) {
+	conf, err := applyGrants(t, SourceAccessConfig{Read: AccessModeAuthenticated, Write: AccessModeAuthenticated, Grants: []SourceAccessGrant{
+		financeGrant(
+			SourceAccessGrantTable{Name: "orders", Filter: `{ region: { eq: $user_email } }`},
+			SourceAccessGrantTable{Name: "notes", Block: true},
+		),
+		// The table is gone from the database. The rule has nothing to
+		// protect, so it is skipped rather than stopping the server.
+		{Role: "sales", Tables: []SourceAccessGrantTable{{Name: "dropped_table", Block: true}}},
+	}})
+	if err != nil {
+		t.Fatalf("applySourceAccessRules: %v", err)
+	}
+	orders := roleTable(t, conf, "finance", "orders")
+	if orders.Query.Block || len(orders.Query.Columns) != 0 || !reflect.DeepEqual(orders.Query.Filters, []string{`{ region: { eq: $user_email } }`}) {
+		t.Fatalf("a row rule should read every column through the filter: %+v", orders.Query)
+	}
+	notes := roleTable(t, conf, "finance", "notes")
+	if !notes.Query.Block || !notes.Insert.Block || !notes.Update.Block || !notes.Upsert.Block || !notes.Delete.Block {
+		t.Fatalf("a blocked table must be closed to the role for reads and writes: %+v", notes)
+	}
+	if user := roleTable(t, conf, "user", "notes"); user.Query.Block {
+		t.Fatalf("blocking a table for one role closed it for another: %+v", user.Query)
+	}
+	// A hand-written grant with columns still has its table checked.
+	if _, err := applyGrants(t, SourceAccessConfig{Read: AccessModeAuthenticated, Grants: []SourceAccessGrant{
+		financeGrant(SourceAccessGrantTable{Name: "ordres", Columns: []string{"id"}}),
+	}}); err == nil || !strings.Contains(err.Error(), `table "ordres" not found`) {
+		t.Fatalf("a misspelled table in a grant with columns was let through: %v", err)
 	}
 }
 
