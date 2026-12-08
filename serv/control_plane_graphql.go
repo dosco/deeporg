@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -158,7 +159,22 @@ func (h controlPlaneGraphQL) queryCatalog(ctx context.Context, root core.Managed
 	return h.queryCatalogRowsFromSnapshotContext(ctx, snap, root), nil
 }
 
+// systemCapabilityRowID names a GraphJin system capability row in gj_catalog.
+func systemCapabilityRowID(name string) string {
+	return "system_capability." + name
+}
+
 func (h controlPlaneGraphQL) queryCatalogRowsFromSnapshotContext(ctx context.Context, snap *core.CatalogSnapshot, root core.ManagedQueryRoot) []map[string]any {
+	rows := h.catalogRowsForSnapshot(ctx, snap, root)
+	if h.service != nil && !h.service.callerSeesConfig(ctx) {
+		// The snapshot is already config-free; the system capability rows
+		// are not, so they are filtered here.
+		rows = slices.DeleteFunc(rows, configCatalogRow)
+	}
+	return rows
+}
+
+func (h controlPlaneGraphQL) catalogRowsForSnapshot(ctx context.Context, snap *core.CatalogSnapshot, root core.ManagedQueryRoot) []map[string]any {
 	search, where := splitSearchWhere(root.Where)
 	if search == "" {
 		return applyManagedQuery(h.allCatalogRows(snap, core.CatalogQueryOutput{Cards: snap.Cards}), root)
@@ -255,6 +271,7 @@ func (h controlPlaneGraphQL) catalogCapabilityRows(snap *core.CatalogSnapshot) [
 func (h controlPlaneGraphQL) catalogSystemCapabilityRows() []map[string]any {
 	rows := h.systemCapabilityRows()
 	for _, row := range rows {
+		row["id"] = systemCapabilityRowID(fmt.Sprint(row["name"]))
 		row["capability_kind"] = row["kind"]
 		row["kind"] = "system_capability"
 		row["title"] = row["name"]
@@ -680,7 +697,7 @@ func (h controlPlaneGraphQL) systemCapabilityRows() []map[string]any {
 			"safety_json": mustMarshalString(map[string]any{
 				"read_only": true,
 				"guidance":  "Check gj_catalog first to discover the gj_security API, then query gj_security before config, workflow, schema, file-source, or code-source changes. Use findings as evidence; apply changes through normal guarded config/control-plane APIs.",
-				"agentic":   "Normal agentic users should discover through gj_catalog and execute approved workflows. Detailed gj_security, gj_config, and gj_workflow.code require an explicit authenticated grant.",
+				"agentic":   "Normal agentic users should discover through gj_catalog and execute approved workflows. Detailed gj_security and gj_workflow.code require an explicit authenticated grant.",
 			}),
 		},
 		{
@@ -699,7 +716,7 @@ func (h controlPlaneGraphQL) systemCapabilityRows() []map[string]any {
 				"redis_preferred":    "When redis.url is configured and reachable, Redis stores shared events and per-node statuses for horizontally scaled GraphJin.",
 				"filter_by":          []string{"kind", "created_at", "node_id", "mode", "store", "phase", "status", "severity", "source", "source_kind", "database_name", "active_database", "schema_ready", "catalog_revision", "error_code"},
 				"json_fields":        []string{"details_json", "suggested_next_json"},
-				"when_to_use":        []string{"before workflow/config/schema actions", "after GraphJin errors", "when stale schema is suspected", "when source health matters", "when a database appears disconnected", "when Redis is degraded", "when reload/discovery/catalog refresh problems are suspected"},
+				"when_to_use":        []string{"before workflow or schema actions", "after GraphJin errors", "when stale schema is suspected", "when source health matters", "when a database appears disconnected", "when Redis is degraded", "when reload/discovery/catalog refresh problems are suspected"},
 				"degraded_guidance":  "When a status row is degraded, follow next_action before continuing.",
 				"example_query":      `query { gj_runtime(where: { kind: { in: ["status", "source", "event"] } }, order_by: { created_at: desc }, limit: 20) { kind source source_kind status severity summary next_action details_json } }`,
 				"excluded_from_rows": []string{"raw_sql", "variables", "headers", "result_bodies", "connection_strings", "secrets", "stack_traces", "full_request_payloads"},

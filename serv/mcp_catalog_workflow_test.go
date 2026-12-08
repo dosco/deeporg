@@ -107,6 +107,14 @@ func TestGraphQLHelpTopicsUseCatalogGraphQL(t *testing.T) {
 				t.Fatalf("graphql_help: %v", err)
 			}
 			text := assertToolSuccess(t, res)
+			if topic != "config" {
+				for _, word := range configMentions {
+					if strings.Contains(text, word) {
+						i := strings.Index(text, word)
+						t.Fatalf("a non-admin's %s help mentions %q: ...%s...", topic, word, text[max(0, i-300):min(len(text), i+300)])
+					}
+				}
+			}
 			var out GraphQLHelpResult
 			if err := json.Unmarshal([]byte(text), &out); err != nil {
 				t.Fatalf("decode graphql_help: %v\n%s", err, text)

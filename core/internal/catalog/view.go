@@ -45,7 +45,9 @@ func (s *Snapshot) Without(drop func(Card) bool) *Snapshot {
 		}
 	}
 	for _, capability := range s.Capabilities {
-		if !dropped[capability.ID] {
+		// A capability without a card of its own is judged as the card it
+		// would be.
+		if !dropped[capability.ID] && !drop(Card{ID: capability.ID, Kind: "capability", Title: capability.Name, Summary: capability.Summary}) {
 			out.Capabilities = append(out.Capabilities, capability)
 		}
 	}

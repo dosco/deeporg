@@ -3,6 +3,7 @@ package serv
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -252,7 +253,6 @@ func TestOnlyAdminsSeeConfigurationInTheCatalog(t *testing.T) {
 	}
 }
 
-// Reading the redacted config stays open to an admin's agent.
 // TestAgentProfileFollowsTheServersAdminRoles: the agent learns who is an
 // admin from identity.admin_roles, not from the role's name. With
 // admin_roles: [owner], an owner's agent is the admin's agent and a caller
@@ -282,6 +282,85 @@ func TestAgentProfileFollowsTheServersAdminRoles(t *testing.T) {
 	}
 }
 
+// configMentions are the words that tell a reader the configuration, or
+// its recipes, exist.
+var configMentions = []string{"config_recipe", "help:config", "config_security", "gj_config"}
+
+// TestNonAdminCatalogNeverMentionsConfiguration: beyond the config cards
+// themselves, no card a non-admin can read (help, entry points,
+// capabilities, details) points at the configuration or its recipes,
+// whether read from the service's catalog or from gj_catalog. The config
+// guidance lives in help:config, which only an admin sees.
+func TestNonAdminCatalogNeverMentionsConfiguration(t *testing.T) {
+	// With the artifact store on, gj_catalog is served from the service's
+	// own catalog; with it off, from the engine's in-memory table.
+	for _, artifacts := range []bool{true, false} {
+		t.Run(fmt.Sprintf("artifacts=%t", artifacts), func(t *testing.T) {
+			svc, rt := configApprovalService(t, func(c *Config) { c.Core.Artifacts.Enabled = artifacts })
+			nonAdminCatalogNeverMentionsConfiguration(t, svc, rt)
+		})
+	}
+}
+
+func nonAdminCatalogNeverMentionsConfiguration(t *testing.T, svc *graphjinService, rt *serviceAgentRuntime) {
+	user := withAgentCaller(approvalUserCtx("user_1"))
+	mentions := func(raw string) []string {
+		var found []string
+		for _, word := range configMentions {
+			if strings.Contains(raw, word) {
+				found = append(found, word)
+			}
+		}
+		return found
+	}
+
+	snap, err := svc.catalogSnapshotForContext(user)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, card := range snap.Cards {
+		raw, _ := json.Marshal(card)
+		details, _ := json.Marshal(snap.CardDetails(card.ID))
+		if found := mentions(string(raw) + string(details)); len(found) != 0 {
+			t.Errorf("a non-admin's card %s mentions %v", card.ID, found)
+		}
+	}
+
+	out, err := rt.ExecuteGraphQL(user, map[string]any{"query": `query { gj_catalog(where: { kind: { in: ["help", "entrypoint", "capability", "system_capability"] } }, limit: 500) { id kind summary details_json examples_json evidence_json query_json graphql_query } }`})
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := json.Marshal(out)
+	if strings.Contains(string(raw), `"errors"`) || !strings.Contains(string(raw), "help:discovery") {
+		t.Fatalf("gj_catalog help read failed: %s", raw)
+	}
+	if found := mentions(string(raw)); len(found) != 0 {
+		t.Fatalf("a non-admin's gj_catalog help mentions %v", found)
+	}
+
+	// The guidance moved, not vanished: an admin's config help carries it.
+	admin, err := svc.catalogSnapshotForContext(withAgentCaller(configAdminCtx()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	help, ok := admin.Card("help:config")
+	details, _ := json.Marshal(admin.CardDetails("help:config"))
+	if !ok || !strings.Contains(string(details), "config_recipe") || !strings.Contains(help.ExamplesJSON, "block internal_events") {
+		t.Fatalf("an admin's config help lost the recipe guidance: %+v %s", help, details)
+	}
+	out, err = rt.ExecuteGraphQL(withAgentCaller(configAdminCtx()), map[string]any{"query": `query { gj_catalog(where: { kind: { in: ["help", "system_capability"] } }, limit: 500) { id kind } }`})
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, _ = json.Marshal(out)
+	for _, want := range []string{"help:config", "gj_config.update"} {
+		if !strings.Contains(string(raw), want) {
+			t.Fatalf("an admin's gj_catalog lacks %s: %s", want, raw)
+		}
+	}
+}
+
+// Reading the redacted config stays open to an admin's agent.
 func TestAgentTurnAsAdminStillReadsConfig(t *testing.T) {
 	_, rt := configApprovalService(t)
 	out, err := rt.ExecuteGraphQL(withAgentCaller(configAdminCtx()), map[string]any{"query": `query { gj_config(id: "current") { id mcp } }`})

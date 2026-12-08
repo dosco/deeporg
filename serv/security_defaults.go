@@ -2,6 +2,7 @@ package serv
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 
 	"github.com/dosco/graphjin/core/v3"
@@ -185,7 +186,11 @@ func applyCatalogRoleProjectionDefaults(conf *Config, role string, rt *core.Role
 	if rt.Query == nil {
 		rt.Query = &core.Query{}
 	}
-	rt.Query.Filters = append(rt.Query.Filters, `{ and: [{ kind: { nin: ["config", "config_recipe"] } }, { id: { nin: ["help:config", "entrypoint.catalog.config_security"] } }] }`)
+	ids := make([]string, 0, len(configCatalogCards))
+	for _, id := range configCatalogCards {
+		ids = append(ids, strconv.Quote(id))
+	}
+	rt.Query.Filters = append(rt.Query.Filters, `{ and: [{ kind: { nin: ["config", "config_recipe"] } }, { id: { nin: [`+strings.Join(ids, ", ")+`] } }] }`)
 }
 
 func applyArtifactRoleProjectionDefaults(conf *Config, role string, rt *core.RoleTable, block bool) {

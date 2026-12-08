@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"sort"
+	"slices"
 	"strings"
 	"time"
 
@@ -480,24 +481,33 @@ func (s *graphjinService) callerSeesConfig(ctx context.Context) bool {
 	return systemRootAllowed(s.conf, "gj_config", systemActionRead, runtimeRoleClass(ctx)) || s.callerIsAdmin(ctx)
 }
 
-// configCatalogCards are the cards, beyond the config and config_recipe
-// kinds, that are about the server's configuration.
-var configCatalogCards = []string{"help:config", "entrypoint.catalog.config_security"}
+// configCatalogCards are the cards and capability rows, beyond the config
+// and config_recipe kinds, that are about the server's configuration.
+var configCatalogCards = []string{
+	"help:config", "entrypoint.catalog.config_security",
+	"capability.gj_config.update", systemCapabilityRowID("gj_config.update"),
+	systemCapabilityRowID("graphjin_config_docs"),
+}
 
 // configCatalogCard reports whether a catalog card is about the server's
-// configuration: the config help, its recipes, its documentation and the
-// entry point that leads to them.
+// configuration: the config help, its recipes, its documentation, the
+// entry point that leads to them and the capability to change it.
 func configCatalogCard(card core.CatalogCard) bool {
 	switch card.Kind {
 	case "config", "config_recipe":
 		return true
-	}
-	for _, id := range configCatalogCards {
-		if card.ID == id {
+	case "capability", "system_capability":
+		if strings.HasPrefix(card.Title, "gj_config.") {
 			return true
 		}
 	}
-	return false
+	return slices.Contains(configCatalogCards, card.ID)
+}
+
+// configCatalogRow is configCatalogCard for a gj_catalog row.
+func configCatalogRow(row map[string]any) bool {
+	text := func(key string) string { s, _ := row[key].(string); return s }
+	return configCatalogCard(core.CatalogCard{ID: text("id"), Kind: text("kind"), Title: text("title")})
 }
 
 // configFreeCatalog returns snap without its configuration cards, built once
