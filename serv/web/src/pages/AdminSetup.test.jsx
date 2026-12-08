@@ -270,6 +270,20 @@ describe("admin setup", () => {
     expect(removed[0]).toBe("/api/v1/setup/roles?name=temps");
   });
 
+  it("counts an invite nobody has accepted apart from the people, and keeps its role", async () => {
+    const roles = [
+      { name: "reps", people: 1, invites: 2, rules: [] },
+      { name: "trial", people: 0, invites: 1, rules: [] },
+    ];
+    stubFetch(() => ({ status: 200, body: { ...details, people: [{ email: "ada@example.com", role: "admin", you: true }], roles } }));
+    renderPage(admin);
+
+    expect(await screen.findByText("1 person, 2 invites not accepted yet")).toBeInTheDocument();
+    expect(screen.getByText("nobody yet, 1 invite not accepted yet")).toBeInTheDocument();
+    // An invite still gives the role, so the role cannot be removed yet.
+    expect(screen.queryByRole("button", { name: "Remove the role trial" })).not.toBeInTheDocument();
+  });
+
   it("changes a role, makes a password link and removes a person, but not the admin's own account", async () => {
     let team = [
       { email: "ada@example.com", role: "admin", you: true },

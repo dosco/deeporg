@@ -206,13 +206,18 @@ func TestAdminMakesRolesThatLimitRows(t *testing.T) {
 		t.Fatalf("saving roles asked for %d restarts", n)
 	}
 
-	// The admin's page lists the roles, who has them and their rules.
+	// The admin's page lists the roles, who has them and their rules. An
+	// invite nobody has accepted yet is counted apart from the people.
+	if status, body, _ := accountsPost(t, base+"/api/v1/setup/invites", ada, map[string]any{"email": "pat@example.com", "role": "reps"}); status != http.StatusOK {
+		t.Fatalf("inviting pat as reps answered %d: %s", status, body)
+	}
 	details := accountsGet(t, base+"/api/v1/setup/details", ada)
 	var page struct {
 		Roles []struct {
-			Name   string           `json:"name"`
-			People int              `json:"people"`
-			Rules  []map[string]any `json:"rules"`
+			Name    string           `json:"name"`
+			People  int              `json:"people"`
+			Invites int              `json:"invites"`
+			Rules   []map[string]any `json:"rules"`
 		} `json:"roles"`
 		Databases []struct {
 			TableList []struct {
@@ -225,6 +230,9 @@ func TestAdminMakesRolesThatLimitRows(t *testing.T) {
 	if len(page.Roles) != 2 || page.Roles[0].Name != "emea_sales" || page.Roles[0].People != 1 || len(page.Roles[0].Rules) != 2 ||
 		page.Roles[1].Name != "reps" || page.Roles[1].Rules[0]["equals"] != "email" || page.Roles[1].Rules[0]["column"] != "owner_email" {
 		t.Fatalf("the admin's page does not show the roles: %s", clip(details))
+	}
+	if page.Roles[1].People != 1 || page.Roles[1].Invites != 1 || page.Roles[0].Invites != 0 {
+		t.Fatalf("a pending invite is counted as a person: %s", clip(details))
 	}
 	if rule := page.Roles[0].Rules[0]; rule["table"] != "deals" || rule["value"] != "EMEA" || rule["column"] != "region" {
 		t.Fatalf("the EMEA rule does not read back as it was saved: %v", rule)

@@ -306,7 +306,7 @@ function Roles({ roles, databases, onSaved, onRestarted }) {
             <li key={role.name} className="grid gap-1">
               <div className="flex flex-wrap items-baseline gap-x-3">
                 <span className="font-mono">{role.name}</span>
-                <span className="text-muted-foreground">{role.people === 1 ? "1 person" : `${role.people} people`}</span>
+                <span className="text-muted-foreground">{roleHolders(role)}</span>
                 <button type="button" className={quiet} aria-label={`Change the role ${role.name}`} onClick={() => setEditing(role.name)}>
                   Change
                 </button>
@@ -320,7 +320,7 @@ function Roles({ roles, databases, onSaved, onRestarted }) {
                       Keep
                     </button>
                   </span>
-                ) : role.people === 0 ? (
+                ) : role.people === 0 && !role.invites ? (
                   <button type="button" className={quiet} aria-label={`Remove the role ${role.name}`} onClick={() => setRemoving(role.name)}>
                     Remove
                   </button>
@@ -491,6 +491,16 @@ function RoleEditor({ role, databases, onCancel, onSaved, onRestarted }) {
 // what a person may do, give them a link for a new password, or remove them.
 // An invite and a password link are both links the admin sends; the person
 // chooses their own password.
+// roleHolders says who has a role: the people who can sign in with it, then
+// any invites that give it and are not accepted yet.
+function roleHolders(role) {
+  const people = role.people === 1 ? "1 person" : `${role.people} people`;
+  const invites = role.invites || 0;
+  if (invites === 0) return people;
+  const waiting = invites === 1 ? "1 invite not accepted yet" : `${invites} invites not accepted yet`;
+  return role.people === 0 ? `nobody yet, ${waiting}` : `${people}, ${waiting}`;
+}
+
 function People({ people, invites, roles = [], onChange }) {
   const [email, setEmail] = React.useState("");
   const [role, setRole] = React.useState("user");
@@ -600,7 +610,10 @@ function People({ people, invites, roles = [], onChange }) {
                 </button>
               </span>
             ) : (
-              <>
+              // The controls wrap as one group, so on a narrow page they
+              // move under the email together and Remove is never left
+              // alone on a line.
+              <span className="flex flex-wrap items-center gap-x-4 gap-y-1.5">
                 <Select aria-label={`What ${person.email} can do`} className="w-auto" value={roleValue(person.role, roles)} onChange={(event) => setPersonRole(person.email, event.target.value)}>
                   <option value="user">can use DeepORG</option>
                   {roles.map((name) => (
@@ -614,7 +627,7 @@ function People({ people, invites, roles = [], onChange }) {
                 <button type="button" className={quiet} aria-label={`Remove ${person.email}`} onClick={() => setRemoving(person.email)}>
                   Remove
                 </button>
-              </>
+              </span>
             )}
           </li>
         ))}

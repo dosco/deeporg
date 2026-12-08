@@ -113,17 +113,21 @@ func (s *graphjinService) roleNameProblem(name string) string {
 	return ""
 }
 
-// roleDetails lists the roles an admin made, with how many people have each
-// and each role's rules, for the setup page.
+// roleDetails lists the roles an admin made, with how many people have each,
+// how many invites not yet accepted give it, and each role's rules, for the
+// setup page. People and invites are counted apart: "1 person" must mean
+// someone who can sign in with the role today.
 func (s *graphjinService) roleDetails(people, invites []map[string]any) []map[string]any {
-	holders := map[string]int{}
-	for _, list := range [][]map[string]any{people, invites} {
+	count := func(list []map[string]any) map[string]int {
+		n := map[string]int{}
 		for _, item := range list {
 			if role, _ := item["role"].(string); role != "" {
-				holders[strings.ToLower(role)]++
+				n[strings.ToLower(role)]++
 			}
 		}
+		return n
 	}
+	holders, invited := count(people), count(invites)
 	out := []map[string]any{}
 	for _, role := range s.customRoles() {
 		rules := []roleRule{}
@@ -151,7 +155,7 @@ func (s *graphjinService) roleDetails(people, invites []map[string]any) []map[st
 			}
 			return rules[i].Table < rules[j].Table
 		})
-		out = append(out, map[string]any{"name": role, "people": holders[strings.ToLower(role)], "rules": rules, "custom": custom})
+		out = append(out, map[string]any{"name": role, "people": holders[strings.ToLower(role)], "invites": invited[strings.ToLower(role)], "rules": rules, "custom": custom})
 	}
 	return out
 }
