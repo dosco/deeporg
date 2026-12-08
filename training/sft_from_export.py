@@ -1,8 +1,26 @@
 """Turn exported GraphJin trajectories into supervised fine-tuning records.
 
 Input is what `deeporg eval export` writes: one trajectory per line. Output is
-one training record per line, each a prompt and the program the policy emitted
-in response.
+one training record per line in the common chat format, ``{"messages": [...]}``,
+whose last message is the reply the policy has to learn to send.
+
+That reply is not the program. The executor answers with a JSON object carrying
+the program under ``javascriptCode``; a stage driven through `env serve --step`
+refuses the bare program and asks again. So the target is the reply the trace
+recorded when it carries this step's program, and otherwise the program wrapped
+in exactly that object (``graphjin_env.executor_reply``). Every record's target
+is checked with the same rule the step server applies before it is written.
+
+Train on the last assistant message only. The executor's prompt carries
+few-shot examples as assistant-role messages, and an engine left on its default
+of "every assistant message" learns the examples instead of the answer.
+
+Each record also says which structured-output contract its prompt was rendered
+under (``reply_contract``: ``json_schema`` or ``function``). The reply is the
+same under both, but the prompt text is not, and GRPO through the step server
+samples under whichever contract that server renders — JSON-schema without a
+support model, the support model's own with one. ``--contract`` keeps only the
+records rendered under the contract you will train against.
 
 Two things this refuses to do, because both produce a corpus that trains
 something other than what you meant:
@@ -19,9 +37,45 @@ something other than what you meant:
 from __future__ import annotations
 
 import argparse
+import collections
 import json
+import os
 import sys
 from typing import Any, Iterator
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+from graphjin_env.reply import executor_reply, program_from_reply, reply_contract  # noqa: E402
+
+
+def _normalized(program: str) -> str:
+    return " ".join(program.split())
+
+
+def reply_target(step: dict[str, Any]) -> tuple[str, str] | None:
+    """The reply a step's prompt should be answered with, and where it came from.
+
+    ``recorded`` is the reply the trace kept for this program; ``rebuilt`` is the
+    program wrapped in the executor's reply object because the trace kept none
+    that carried it. None means no reply the stage would accept can be built.
+    """
+    program = step.get("program", "") or ""
+    recorded = (step.get("completion") or "").strip()
+    stage = step.get("stage", "")
+    if stage not in ("executor", "finalize"):
+        # Other stages answer with their own fields, which only the recorded
+        # reply carries.
+        return (recorded, "recorded") if recorded else None
+    if recorded:
+        carried = program_from_reply(recorded)
+        if carried is not None and _normalized(carried) == _normalized(program):
+            return recorded, "recorded"
+    if not program.strip():
+        return None
+    target = executor_reply(program)
+    if program_from_reply(target) is None:  # pragma: no cover - executor_reply always parses
+        return None
+    return target, "rebuilt"
 
 
 def records(trajectory: dict[str, Any], min_reward: float) -> Iterator[dict[str, Any]]:
@@ -36,11 +90,17 @@ def records(trajectory: dict[str, Any], min_reward: float) -> Iterator[dict[str,
         prompt = step.get("prompt") or []
         if not prompt:
             continue
+        target = reply_target(step)
+        if target is None:
+            continue
+        reply, source = target
         yield {
-            "messages": list(prompt) + [{"role": "assistant", "content": step.get("program", "")}],
+            "messages": list(prompt) + [{"role": "assistant", "content": reply}],
             "reward": trajectory.get("reward", 0.0),
             "task_id": trajectory.get("task_id", ""),
             "stage": step.get("stage", ""),
+            "reply_contract": reply_contract(list(prompt)),
+            "reply_source": source,
         }
 
 
@@ -54,11 +114,20 @@ def main() -> int:
         default=1.0,
         help="keep only trajectories worth at least this much (default: only fully successful ones)",
     )
+    parser.add_argument(
+        "--contract",
+        choices=["any", "json_schema", "function"],
+        default="any",
+        help="keep only records whose prompt was rendered under this structured-output contract",
+    )
     args = parser.parse_args()
 
     skipped_no_prompt = 0
     skipped_unresolved = 0
+    skipped_contract = 0
     kept = 0
+    contracts: collections.Counter[str] = collections.Counter()
+    sources: collections.Counter[str] = collections.Counter()
     handle = sys.stdout if args.out == "-" else open(args.out, "w")
     try:
         for line in open(args.export):
@@ -73,13 +142,28 @@ def main() -> int:
                 skipped_unresolved += 1
                 continue
             for record in records(trajectory, args.min_reward):
+                if args.contract != "any" and record["reply_contract"] != args.contract:
+                    skipped_contract += 1
+                    continue
                 handle.write(json.dumps(record) + "\n")
                 kept += 1
+                contracts[record["reply_contract"]] += 1
+                sources[record["reply_source"]] += 1
     finally:
         if handle is not sys.stdout:
             handle.close()
 
     print(f"wrote {kept} records", file=sys.stderr)
+    if kept:
+        print("  prompts rendered under: " + ", ".join(f"{name} {count}" for name, count in sorted(contracts.items())),
+              file=sys.stderr)
+        print("  reply targets: " + ", ".join(f"{name} {count}" for name, count in sorted(sources.items())),
+              file=sys.stderr)
+    if len(contracts) > 1:
+        print("the corpus mixes structured-output contracts; pass --contract to keep the one the step "
+              "server you will train against renders", file=sys.stderr)
+    if skipped_contract:
+        print(f"skipped {skipped_contract} records rendered under another contract", file=sys.stderr)
     if skipped_no_prompt:
         print(
             f"skipped {skipped_no_prompt} trajectories whose trace recorded no prompt — "

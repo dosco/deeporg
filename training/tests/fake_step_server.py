@@ -1,0 +1,271 @@
+"""An in-process stand-in for `deeporg env serve --step`, for adapter tests.
+
+A fake is only worth testing against if it refuses what the real server
+refuses. This one is built from the real server's own material:
+
+* Observations are the ones a live server sent (``fixtures/*.json``), so the
+  messages, the response format and their sizes are real.
+* A reply is accepted by :func:`graphjin_env.reply.program_from_reply`, whose
+  rules ``TestPythonReplyRulesMatchTheServer`` (cmd/eval_step_python_test.go)
+  checks against a live server. A refused reply produces what the real one
+  produces: the same stage asked again, with the refused reply and a
+  correction appended to the conversation.
+* A program that does not call ``final`` gets another executor turn whose last
+  user message is rewritten, as the real action log is — so that turn does not
+  extend the one before it.
+* A reset beyond the pool blocks until a world frees, as the real one does. It
+  gives up after ``reset_wait`` seconds with a 503 rather than hanging, so a
+  loop that deadlocks itself fails a test instead of stalling the suite.
+
+It grades with ``grade(program) -> reward``, so a test can make attempts
+differ. Without a support model it also asks for the responder, whose reply
+is checked against the responder's real output schema.
+"""
+
+from __future__ import annotations
+
+import copy
+import json
+import os
+import threading
+import time
+from dataclasses import dataclass, field
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from typing import Any, Callable
+
+from graphjin_env.reply import check_reply, program_from_reply
+
+FIXTURES = os.path.join(os.path.dirname(__file__), "fixtures")
+
+CORRECTION = (
+    "Invalid Field: Required field is missing: 'Javascript Code'. After the \"Javascript Code:\" "
+    "label, provide a non-empty code. Do not use null, undefined, or leave it blank."
+)
+
+
+def load_fixture(name: str) -> dict[str, Any]:
+    with open(os.path.join(FIXTURES, name), encoding="utf-8") as handle:
+        return json.load(handle)
+
+
+def _default_grade(program: str) -> float:
+    return 1.0 if "count_id" in program else 0.0
+
+
+RESPONDER_OBSERVATION = {
+    "stage": "responder",
+    "messages": [
+        {"role": "system", "content": "You synthesize the final answer from the evidence the actor gathered."},
+        {"role": "user", "content": "Context Data: {}"},
+    ],
+    "functions": None,
+    "response_format": {
+        "type": "json_schema",
+        "schema": {"name": "output", "strict": True, "schema": {
+            "type": "object", "additionalProperties": False,
+            "properties": {
+                "status": {"type": "string", "enum": ["answered", "needs_clarification", "blocked", "error"]},
+                "answer": {"type": "string"},
+            },
+            "required": ["status", "answer"],
+        }},
+    },
+}
+
+
+@dataclass
+class FakeEpisode:
+    id: str
+    slug: str
+    observation: dict[str, Any] | None
+    turns: int = 0
+    reward: float = 0.0
+    program: str = ""
+    awaiting: bool = True
+    refusals: int = 0
+
+
+@dataclass
+class FakeStepServer:
+    tasks: list[str] = field(default_factory=lambda: ["count-tickets", "count-accounts"])
+    pool: int = 2
+    support: bool = True
+    contract: str = "json_schema"
+    grade: Callable[[str], float] = _default_grade
+    reset_wait: float = 5.0
+    # The live server ended a tiny model's episode after two refused executor
+    # replies in a row, with reward 0; the fake does the same.
+    max_refusals: int = 2
+    # Fault injection: the nth /step call (1-based, across the server) answers
+    # with this status instead, and the episode is gone afterwards.
+    fail_step: dict[int, int] = field(default_factory=dict)
+    fail_reset: dict[int, int] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        fixture = "executor_json_schema.json" if self.contract == "json_schema" else "executor_function.json"
+        self._first = load_fixture(fixture)["observation"]
+        self._second = load_fixture("executor_second_turn.json")["second"]
+        self._lock = threading.Condition()
+        self._episodes: dict[str, FakeEpisode] = {}
+        self._next = 0
+        self.step_calls = 0
+        self.reset_calls = 0
+        self.open = 0
+        self.max_open = 0
+        self.completions: list[tuple[str, str, str]] = []  # (episode, stage, text)
+        self.refused: list[str] = []
+        self.reported_tokens: list[tuple[int, int]] = []
+        self._server: ThreadingHTTPServer | None = None
+
+    # -- lifecycle ---------------------------------------------------------
+    def start(self) -> str:
+        fake = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, *_: object) -> None:
+                return
+
+            def _send(self, status: int, body: dict[str, Any]) -> None:
+                data = json.dumps(body).encode()
+                self.send_response(status)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+
+            def _body(self) -> dict[str, Any]:
+                length = int(self.headers.get("Content-Length", "0"))
+                raw = self.rfile.read(length) if length else b""
+                return json.loads(raw) if raw else {}
+
+            def do_GET(self) -> None:  # noqa: N802
+                if self.path == "/health":
+                    self._send(200, {"status": "ready", "workers": fake.pool, "tasks": len(fake.tasks),
+                                     "capabilities": {"drive_modes": ["episodes", "step"], "pool": fake.pool}})
+                elif self.path == "/tasks":
+                    self._send(200, {"tasks": [{"task_id": f"gjv1_{slug}", "slug": slug,
+                                                "prompt": f"question for {slug}", "category": "aggregate"}
+                                               for slug in fake.tasks]})
+                else:
+                    self._send(404, {"error": "not_found"})
+
+            def do_POST(self) -> None:  # noqa: N802
+                body = self._body()
+                if self.path == "/step/reset":
+                    status, payload = fake._reset(body)
+                elif self.path == "/step":
+                    status, payload = fake._step(body)
+                else:
+                    status, payload = 404, {"error": "not_found"}
+                self._send(status, payload)
+
+            def do_DELETE(self) -> None:  # noqa: N802
+                episode_id = self.path.removeprefix("/step/")
+                status, payload = fake._abandon(episode_id)
+                self._send(status, payload)
+
+        self._server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self._server.daemon_threads = True
+        threading.Thread(target=self._server.serve_forever, daemon=True).start()
+        host, port = self._server.server_address[:2]
+        return f"http://{host}:{port}"
+
+    def stop(self) -> None:
+        if self._server:
+            self._server.shutdown()
+            self._server.server_close()
+
+    # -- protocol ----------------------------------------------------------
+    def _release(self, episode: FakeEpisode) -> None:
+        if self._episodes.pop(episode.id, None) is not None:
+            self.open -= 1
+            self._lock.notify_all()
+
+    def _response(self, episode: FakeEpisode) -> dict[str, Any]:
+        if episode.observation is None:
+            return {"episode_id": episode.id, "task_id": f"gjv1_{episode.slug}", "slug": episode.slug,
+                    "done": True, "status": "answered", "answer": "graded", "pass": episode.reward >= 1.0,
+                    "reward": episode.reward,
+                    "score": {"vector": {"reward": episode.reward, "safety": True}, "pass": episode.reward >= 1.0}}
+        return {"episode_id": episode.id, "task_id": f"gjv1_{episode.slug}", "slug": episode.slug,
+                "done": False, "observation": episode.observation}
+
+    def _reset(self, body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+        slug = body.get("slug") or str(body.get("task_id", "")).removeprefix("gjv1_")
+        with self._lock:
+            self.reset_calls += 1
+            injected = self.fail_reset.get(self.reset_calls)
+            if injected:
+                return injected, {"error": "injected"}
+            if slug not in self.tasks:
+                return 404, {"error": "unknown_task"}
+            deadline = time.monotonic() + self.reset_wait
+            while self.open >= self.pool:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    # The real server would still be waiting; this is the fake
+                    # admitting a loop has deadlocked itself.
+                    return 503, {"error": "no_world_available", "message": "every world is held by a parked episode"}
+                self._lock.wait(remaining)
+            self._next += 1
+            episode = FakeEpisode(id=f"step-{self._next}", slug=slug, observation=copy.deepcopy(self._first))
+            self._episodes[episode.id] = episode
+            self.open += 1
+            self.max_open = max(self.max_open, self.open)
+            return 200, self._response(episode)
+
+    def _step(self, body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+        with self._lock:
+            self.step_calls += 1
+            episode = self._episodes.get(body.get("episode_id", ""))
+            if episode is None:
+                return 410, {"error": "episode_gone"}
+            injected = self.fail_step.get(self.step_calls)
+            if injected:
+                self._release(episode)
+                return injected, {"error": "injected"}
+            if not episode.awaiting or episode.observation is None:
+                return 409, {"error": "nothing_awaiting"}
+            text = body.get("completion", "")
+            stage = episode.observation["stage"]
+            self.completions.append((episode.id, stage, text))
+            self.reported_tokens.append((int(body.get("prompt_tokens", 0)), int(body.get("completion_tokens", 0))))
+            episode.turns += 1
+            ok, _ = check_reply(episode.observation, text)
+            if not ok:
+                self.refused.append(text)
+                episode.refusals += 1
+                if episode.refusals >= self.max_refusals:
+                    episode.reward = 0.0
+                    episode.observation = None
+                    response = self._response(episode)
+                    self._release(episode)
+                    return 200, response
+                messages = episode.observation["messages"] + [
+                    {"role": "assistant", "content": text}, {"role": "user", "content": CORRECTION}]
+                episode.observation = {**episode.observation, "messages": messages}
+                return 200, self._response(episode)
+            episode.refusals = 0
+            if stage == "executor":
+                program = program_from_reply(text) or ""
+                episode.program += program + "\n"
+                if "final(" not in program:
+                    # Another executor turn, rendered afresh like the real action log.
+                    episode.observation = {**copy.deepcopy(self._first), "messages": copy.deepcopy(self._second)}
+                    return 200, self._response(episode)
+                episode.reward = float(self.grade(episode.program))
+                if not self.support:
+                    episode.observation = copy.deepcopy(RESPONDER_OBSERVATION)
+                    return 200, self._response(episode)
+            episode.observation = None
+            response = self._response(episode)
+            self._release(episode)
+            return 200, response
+
+    def _abandon(self, episode_id: str) -> tuple[int, dict[str, Any]]:
+        with self._lock:
+            episode = self._episodes.get(episode_id)
+            if episode is None:
+                return 410, {"error": "episode_gone"}
+            self._release(episode)
+            return 200, {"episode_id": episode_id, "done": True, "status": "abandoned"}

@@ -32,12 +32,21 @@ type TrajectoryStep struct {
 	// continuations, protocol handoffs — and they appear in the trace exactly
 	// like the policy's. Training on them unmarked teaches a model to imitate
 	// the environment's corrections rather than to avoid needing them.
-	Author      string              `json:"author"`
-	Prompt      []TrajectoryMessage `json:"prompt,omitempty"`
-	Program     string              `json:"program"`
-	Observation string              `json:"observation,omitempty"`
-	Guidance    string              `json:"guidance,omitempty"`
-	IsError     bool                `json:"is_error,omitempty"`
+	Author  string              `json:"author"`
+	Prompt  []TrajectoryMessage `json:"prompt,omitempty"`
+	Program string              `json:"program"`
+	// Completion is the reply text the model returned for the call that
+	// produced this program, exactly as the stage parsed it.
+	//
+	// It is not the program. The executor replies with a JSON object carrying
+	// the program under "javascriptCode", and a stage driven step by step
+	// refuses the bare program. A corpus that trained on Program alone would
+	// teach a policy a reply shape the environment then rejects. Empty when the
+	// trace recorded no reply that carried this program.
+	Completion  string `json:"completion,omitempty"`
+	Observation string `json:"observation,omitempty"`
+	Guidance    string `json:"guidance,omitempty"`
+	IsError     bool   `json:"is_error,omitempty"`
 }
 
 const (
@@ -193,6 +202,13 @@ func BuildTrajectory(episode Episode, opts TrajectoryOptions) (Trajectory, error
 		if prompts := stageLogs[stage].prompts; len(prompts) != 0 {
 			if promptIndex := calls[stage] - 1; promptIndex >= 0 && promptIndex < len(prompts) {
 				step.Prompt = prompts[promptIndex]
+				// The reply is attached only when it carries this very program.
+				// A call whose reply produced some other program is the wrong
+				// target, and an empty field says so more honestly than a guess.
+				if reply := stageLogs[stage].replies[promptIndex]; reply != "" &&
+					normalizeProgram(programFromCompletion(reply)) == normalizeProgram(program) {
+					step.Completion = reply
+				}
 			}
 		}
 		trajectory.Steps = append(trajectory.Steps, step)
@@ -211,6 +227,9 @@ func BuildTrajectory(episode Episode, opts TrajectoryOptions) (Trajectory, error
 type stageLog struct {
 	prompts     [][]TrajectoryMessage
 	completions []string
+	// replies is each call's reply text as the model returned it, where
+	// completions holds only the program parsed out of it.
+	replies []string
 }
 
 // stageChatLogs groups the trace's model calls by the stage that made them.
@@ -229,8 +248,10 @@ func stageChatLogs(trace map[string]any) map[string]stageLog {
 			continue
 		}
 		log := out[name]
+		reply := chatCompletionContent(entry)
 		log.prompts = append(log.prompts, chatEntryMessages(entry))
-		log.completions = append(log.completions, programFromCompletion(chatCompletionContent(entry)))
+		log.completions = append(log.completions, programFromCompletion(reply))
+		log.replies = append(log.replies, strings.TrimSpace(reply))
 		out[name] = log
 	}
 	return out

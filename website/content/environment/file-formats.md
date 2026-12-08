@@ -102,7 +102,10 @@ Written by `eval export`. One JSON object per line.
 
 Each record carries the task, the reward vector under the requested profile, and
 the steps: the rendered prompt the model actually saw, the program it produced,
-the observation that came back, and which stage authored it.
+the observation that came back, and which stage authored it. `completion` is the
+reply text the model returned for that program. It is not the program itself:
+the executor replies with a JSON object that carries the program, and a model
+trained on the bare program learns a reply the environment refuses.
 
 Two fields decide whether a record is usable for training. `prompts_recorded`
 says the rendered prompts were captured; `authorship_resolved` says each step

@@ -1,0 +1,10 @@
+# Point actor_rollout_ref.rollout.agent.agent_loop_config_path at this file.
+# Rows written by `python3 -m graphjin_env_integrations.verl.dataset` carry
+# agent_name: deeporg, so every sample runs through this loop.
+- name: deeporg
+  _target_: graphjin_env_integrations.verl.agent_loop.DeepORGAgentLoop
+  env_url: http://127.0.0.1:8090
+  max_turns: 16
+  retries: 1
+  # reward_profile: null
+  # concurrency: null   # episodes per worker process; defaults to the server's pool

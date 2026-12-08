@@ -226,8 +226,8 @@ func (s *stepServer) respondWithNext(w http.ResponseWriter, episode *stepEpisode
 			Observation: &stepObservation{
 				Stage:          parked.Stage,
 				Messages:       stepMessagesFromRequest(parked.Values),
-				Functions:      parked.Values["functions"],
-				ResponseFormat: parked.Values["response_format"],
+				Functions:      plainStepValue(parked.Values["functions"]),
+				ResponseFormat: plainStepValue(parked.Values["response_format"]),
 			},
 		})
 	case <-episode.done:

@@ -290,6 +290,8 @@ const requiredRenderedContent = [
   ['environment/worlds/index.html', 'stays relative to the'],
   ['environment/training/index.html', 'GRPO has no gradient to follow.'],
   ['environment/training/index.html', 'you get n identical answers'],
+  ['environment/training/index.html', 'The program travels inside a JSON object'],
+  ['environment/training/index.html', 'so it trains every call'],
   ['environment/cli-reference/index.html', 'do not'],
   ['environment/http-api/index.html', 'Readiness by construction'],
   ['environment/file-formats/index.html', 'None of them are'],

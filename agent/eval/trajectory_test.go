@@ -93,6 +93,16 @@ func TestTrajectoryCarriesProgramsAndObservations(t *testing.T) {
 	if len(step.Prompt) == 0 {
 		t.Fatal("the rendered prompt must be carried when the trace has one")
 	}
+	// The training target is the reply the stage parsed, not the program run
+	// out of it: a policy taught the bare program replies in a shape the
+	// executor refuses.
+	var reply map[string]string
+	if err := json.Unmarshal([]byte(step.Completion), &reply); err != nil {
+		t.Fatalf("the step does not carry the model's reply: %q (%v)", step.Completion, err)
+	}
+	if reply["javascriptCode"] != step.Program {
+		t.Fatalf("the reply carries %q, the step ran %q", reply["javascriptCode"], step.Program)
+	}
 	if !trajectory.PromptsRecorded || !trajectory.AuthorshipResolved {
 		t.Fatalf("a complete trace must report itself complete: %+v", trajectory)
 	}
@@ -359,5 +369,27 @@ func TestTrajectoryDoesNotCountALocalHandoffAsAModelCall(t *testing.T) {
 	asked := build(map[string]any{"javascriptCode": "await final(inputs.instruction, {});"})
 	if len(asked.TraceNotes) == 0 || !strings.Contains(asked.TraceNotes[0], "distiller") {
 		t.Fatalf("a distiller call with no recorded prompt must still be reported: %v", asked.TraceNotes)
+	}
+}
+
+// A reply is attached to a step only when it carries that step's program. A
+// call whose reply produced a different program would hand the step a target
+// it never answered with.
+func TestTrajectoryAttachesOnlyTheReplyThatCarriedTheProgram(t *testing.T) {
+	const program = `await execute_graphql({query: "query { accounts { count_id } }"});`
+	episode := traceEpisode(true, program)
+	trace := episode.Response.(map[string]any)["trace"].(map[string]any)
+	// The runtime ran a program, but the recorded reply carried another one.
+	trace["chat_log"] = []any{chatEntry("executor", true, `await final({status: "answered", answer: "8"});`)}
+
+	trajectory, err := BuildTrajectory(episode, TrajectoryOptions{IncludeEnvironmentSteps: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(trajectory.Steps) != 1 {
+		t.Fatalf("expected one step, got %d", len(trajectory.Steps))
+	}
+	if trajectory.Steps[0].Completion != "" {
+		t.Fatalf("a reply that carried another program was attached: %q", trajectory.Steps[0].Completion)
 	}
 }

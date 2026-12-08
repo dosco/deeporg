@@ -55,12 +55,21 @@ does not take a world with it. The agent's own deadline is raised to clear that
 allowance, so a trainer that thinks for two minutes does not lose the episode it
 is inside.
 
+The executor's reply is a JSON object with the program in its `javascriptCode`
+field. A bare program, or a reply inside a markdown code block, is refused: the
+same stage is asked again, with the refused reply and a correction added to the
+conversation.
+
 The Python client wraps this:
 
 ```python
-from graphjin_env import StepEnvironment, group_rollout
-rewards = group_rollout("http://127.0.0.1:8090", task, n=8, complete_fn=my_model)
+from graphjin_env import group_rollouts
+attempts = group_rollouts("http://127.0.0.1:8090", task, 8, my_model)
 ```
+
+`my_model` gets each observation and returns the reply text. Each attempt comes
+back with every turn it took (the messages, the reply, token counts) and the
+graded reward.
 
 ## You bring the whole agent
 

@@ -28,10 +28,27 @@ classifiers = [
 # No dependencies, and that is a feature. See the note at the top of the file.
 dependencies = []
 
+# Engine adapters live in graphjin_env_integrations and pull in their engine
+# only through these extras. Versions are the ones the adapters were written
+# and tested against; the engines move fast, so a newer one may need a change.
+[project.optional-dependencies]
+trl = ["trl>=1.19", "transformers>=5", "datasets", "torch", "accelerate", "peft"]
+verl = ["verl>=0.10"]
+tinker = ["tinker>=0.42", "tinker-cookbook>=0.8"]
+
 [project.urls]
 Homepage = "https://deeporg.io"
 Documentation = "https://deeporg.io/environment/"
 Source = "https://github.com/dosco/deeporg"
 
 [tool.setuptools]
-packages = ["graphjin_env"]
+packages = [
+    "graphjin_env",
+    "graphjin_env_integrations",
+    "graphjin_env_integrations.trl",
+    "graphjin_env_integrations.verl",
+    "graphjin_env_integrations.tinker",
+]
+
+[tool.setuptools.package-dir]
+graphjin_env_integrations = "integrations"

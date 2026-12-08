@@ -82,18 +82,18 @@ deeporg env serve --suite public --split auto:0.8 --side train --pool 8 \
 ```
 
 ```python
-from graphjin_env import group_rollout, group_advantages
+from graphjin_env import group_rollouts, group_advantages
 
-rewards = group_rollout(env_url, task, n=8, complete_fn=policy, concurrency=8)
-advantages = group_advantages(rewards)
+attempts = group_rollouts(env_url, task, 8, policy)
+advantages = group_advantages(attempts)
 ```
 
 A group is n attempts at one task. With no baseline model, the other attempts
 are the baseline — which is why a group whose rewards are all equal contributes
 nothing, and why step 1 exists.
 
-Keep `concurrency` at or below `--pool`: a world serves one episode at a time,
-and the server blocks rather than interleaving.
+A world serves one episode at a time, so the client never opens more episodes
+than `--pool` at once; the server would only make the rest wait.
 
 ### Train one stage, not three
 
@@ -106,6 +106,40 @@ imitate a summarizer.
 The support model deliberately does **not** inherit `GJ_AGENT_*`. Falling back
 would serve the support stages with the very model under evaluation, which is
 the thing the flag exists to prevent.
+
+## Using a training library
+
+The `training/` folder of the repository has adapters for three training
+libraries. Each one plays every attempt as a whole episode, gives the trainer
+the reward the environment graded, and keeps open episodes within `--pool`.
+
+```bash
+pip install -e 'training[trl]'     # or training[verl], training[tinker]
+```
+
+| Library | What the adapter does | How far it has been tested |
+|---|---|---|
+| Hugging Face TRL | SFT on the records from step 1, and GRPO through `GRPOTrainer`'s `rollout_func`, sampling from the model being trained | Both ran on a laptop with a tiny test model against a live environment |
+| verl | An agent loop named `deeporg` that generates through verl's rollout server | Tested with verl's own classes and a stand-in rollout server. A full run needs Linux GPUs with vLLM or SGLang, and none has been done yet |
+| Tinker | An RL environment for the Tinker cookbook, and SFT on the records from step 1 | Tested with the cookbook's own rollout and training-data code and a stand-in sampler. It has not yet run on Tinker itself, which is a paid service |
+
+Other libraries that train on chat records, such as OpenRLHF, Unsloth and
+Axolotl, can read the file from step 1 as it is. Train only the last message of
+each record. The prompt contains example replies written as assistant
+messages, and training on those teaches the examples instead of the reply.
+
+`training/README.md` has the commands for each library.
+
+### How many calls get trained
+
+An episode is usually several calls to the model. The environment rebuilds the
+executor's prompt for every call, with the results so far written into it, so a
+later call's prompt does not start with the earlier one's. TRL and verl train
+one token sequence per attempt. They train the first call, and any retry after a
+refused reply, because a retry's prompt does extend the first. Later calls still
+count towards the reward, and each adapter reports the share it trained as
+`deeporg_coverage`. Tinker splits an attempt into a new sequence wherever a
+prompt stops extending the last one, so it trains every call.
 
 ## Measuring between epochs
 
@@ -135,6 +169,18 @@ that calls DeepORG functions, so one step can query, branch, and
 aggregate rather than making a round trip per thought. Steps the runtime
 authored on the model's behalf are marked and dropped from exports by default —
 training on them would teach the model to imitate the harness.
+
+The program travels inside a JSON object, in its `javascriptCode` field. The
+environment refuses a bare program, or a reply inside a markdown code block,
+and asks again. `sft_from_export.py` writes the exact reply the model sent as
+the training target, so a model tuned on it answers in the form the
+environment accepts.
+
+How the prompt describes that format depends on how the server is set up: as a
+function the model fills in, or as a JSON schema. The reply is the same either
+way, but the prompt text differs. Each SFT record says which one it used in
+`reply_contract`, and `--contract` keeps only one kind, so collect teacher data
+with the same setup you will train against.
 
 ## Next
 

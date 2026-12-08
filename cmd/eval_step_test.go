@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -107,6 +108,7 @@ func TestStepBridgeDrivesAnEpisodeToAGradedResult(t *testing.T) {
 	}
 
 	// Keep answering whatever is asked until the episode finishes.
+	answered := 0
 	for turn := 0; turn < 8 && !response.Done; turn++ {
 		code, response = postStepJSON(t, steps.handleStep, "/step", stepRequest{
 			EpisodeID: episodeID, Completion: string(completion),
@@ -115,6 +117,7 @@ func TestStepBridgeDrivesAnEpisodeToAGradedResult(t *testing.T) {
 		if code != http.StatusOK {
 			t.Fatalf("step status = %d: %+v", code, response)
 		}
+		answered++
 	}
 	if !response.Done {
 		t.Fatal("the episode never finished")
@@ -124,6 +127,15 @@ func TestStepBridgeDrivesAnEpisodeToAGradedResult(t *testing.T) {
 	}
 	if !response.Pass {
 		t.Fatalf("the compliant program did not pass: answer=%q score=%+v", response.Answer, response.Score)
+	}
+	// What the trainer reported is what the efficiency term scored. Every
+	// completion here was the trainer's, so every token it reported must arrive.
+	if got, want := response.Score.Tokens.Prompt, int64(100*answered); got != want {
+		t.Fatalf("graded prompt tokens = %d, want %d reported over %d completion(s): %+v",
+			got, want, answered, response.Score.Tokens)
+	}
+	if got, want := response.Score.Tokens.Completion, int64(40*answered); got != want {
+		t.Fatalf("graded completion tokens = %d, want %d: %+v", got, want, response.Score.Tokens)
 	}
 
 	// The world has to come back, or a pool drains one episode at a time.
@@ -246,9 +258,12 @@ func TestStepMailboxRoundTripsACompletion(t *testing.T) {
 	}
 	// Token counts have to survive: efficiency is a term in the reward, and a
 	// trainer whose usage vanished would score as though its policy were free.
+	// The keys are the ones ax's providers write; the graded path is checked
+	// end to end in TestStepBridgeDrivesAnEpisodeToAGradedResult, because a
+	// test of the keys alone once pinned names nothing downstream read.
 	usage, _ := shaped["model_usage"].(map[string]ax.Value)
 	tokens, _ := usage["tokens"].(map[string]ax.Value)
-	if fmt.Sprint(tokens["prompt"]) != "12" || fmt.Sprint(tokens["completion"]) != "7" {
+	if fmt.Sprint(tokens["promptTokens"]) != "12" || fmt.Sprint(tokens["completionTokens"]) != "7" {
 		t.Fatalf("usage = %+v", tokens)
 	}
 }
@@ -294,5 +309,85 @@ func TestStepMailboxForwardsSupportCapabilities(t *testing.T) {
 	// capabilities for the trainer would be a guess about someone else's model.
 	if newStepMailbox(nil).GetFeatures("anything") != nil {
 		t.Fatal("a trainer-driven mailbox must report no capabilities")
+	}
+}
+
+// A reply the executor cannot parse is refused and asked for again, and the
+// trainer has to be told why: the correction is the only thing that separates
+// that second observation from the first. It once arrived as an empty message.
+//
+// The observation's response_format is also what a trainer hands a constrained
+// decoder, so it has to be a JSON schema and nothing else — no ax bookkeeping
+// posing as a property.
+func TestStepBridgeShowsTheTrainerWhyAReplyWasRefused(t *testing.T) {
+	if testing.Short() {
+		t.Skip("embedded service integration")
+	}
+	_, steps, stop := startStepTestServer(t)
+	defer stop()
+
+	code, response := postStepJSON(t, steps.handleReset, "/step/reset",
+		stepResetRequest{Slug: "count-accounts"})
+	if code != http.StatusOK || response.Observation == nil {
+		t.Fatalf("reset status = %d: %+v", code, response)
+	}
+	for turn := 0; turn < 4 && response.Observation.Stage != gjagent.StageExecutor; turn++ {
+		t.Fatalf("expected the executor first, got %q", response.Observation.Stage)
+	}
+	format, err := json.Marshal(response.Observation.ResponseFormat)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(format, []byte("__order")) {
+		t.Fatalf("response_format carries ax bookkeeping: %s", format)
+	}
+	var schema struct {
+		Type       string `json:"type"`
+		JSONSchema struct {
+			Schema struct {
+				Properties map[string]any `json:"properties"`
+				Required   []string       `json:"required"`
+			} `json:"schema"`
+		} `json:"schema"`
+	}
+	if err := json.Unmarshal(format, &schema); err != nil {
+		t.Fatalf("response_format is not JSON: %v", err)
+	}
+	if schema.Type != "json_schema" || len(schema.JSONSchema.Schema.Properties) != 1 ||
+		schema.JSONSchema.Schema.Properties["javascriptCode"] == nil {
+		t.Fatalf("the executor's reply contract changed: %s", format)
+	}
+	firstLength := len(response.Observation.Messages)
+
+	// Bare JavaScript is the program, not the reply: the stage asks for a JSON
+	// object carrying it.
+	program := `const res = await execute_graphql({query: "query { accounts { count_id } }"});
+		await final({status: "answered", answer: String(res.data.accounts[0].count_id)});`
+	code, response = postStepJSON(t, steps.handleStep, "/step", stepRequest{
+		EpisodeID: response.EpisodeID, Completion: program})
+	if code != http.StatusOK || response.Done || response.Observation == nil {
+		t.Fatalf("a refused reply should be asked for again: %d %+v", code, response)
+	}
+	if response.Observation.Stage != gjagent.StageExecutor {
+		t.Fatalf("the retry came from %q", response.Observation.Stage)
+	}
+	messages := response.Observation.Messages
+	if len(messages) != firstLength+2 {
+		t.Fatalf("expected the refused reply and a correction appended: %d -> %d messages",
+			firstLength, len(messages))
+	}
+	if messages[len(messages)-2].Role != "assistant" || messages[len(messages)-2].Content != program {
+		t.Fatalf("the refused reply is not in the history: %+v", messages[len(messages)-2])
+	}
+	correction := messages[len(messages)-1]
+	if correction.Role != "user" || strings.TrimSpace(correction.Content) == "" {
+		t.Fatalf("the correction reached the trainer empty: %+v", correction)
+	}
+	t.Logf("correction: %.300s", correction.Content)
+
+	rec := httptest.NewRecorder()
+	steps.handleAbandon(rec, httptest.NewRequest(http.MethodDelete, "/step/"+response.EpisodeID, nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("abandon status = %d", rec.Code)
 	}
 }
