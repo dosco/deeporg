@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -44,6 +45,15 @@ func loadReplayFixture(t *testing.T, name string) gjeval.ReplayFixture {
 // to the scripted client in order, and returns what current code produced.
 func replayFixture(t *testing.T, fixture gjeval.ReplayFixture) gjeval.ReplayObservation {
 	t.Helper()
+	response, _, _ := replayFixtureResponse(t, fixture)
+	score := gjeval.ScoreForReplay(fixture.Task, response)
+	return gjeval.ObserveReplay(response, score)
+}
+
+// replayFixtureResponse is replayFixture before scoring: the agent's response,
+// the HTTP status, and how many times the scripted model was called.
+func replayFixtureResponse(t *testing.T, fixture gjeval.ReplayFixture) (gjagent.Response, int, int) {
+	t.Helper()
 	project := t.TempDir()
 	if err := extractDefaultDemo(project); err != nil {
 		t.Fatal(err)
@@ -80,15 +90,17 @@ func replayFixture(t *testing.T, fixture gjeval.ReplayFixture) gjeval.ReplayObse
 		delete(headers, "X-Account-ID")
 	}
 
-	response, _, _, err := gjeval.PostAgentForReplay(
+	response, status, _, err := gjeval.PostAgentForReplay(
 		context.Background(), &http.Client{Timeout: 180 * time.Second}, instance.BaseURL(), headers,
 		fixture.Task.Prompt, fixture.Task.Turns,
 	)
 	if err != nil {
 		t.Fatalf("replay %s: %v", fixture.TaskSlug, err)
 	}
-	score := gjeval.ScoreForReplay(fixture.Task, response)
-	return gjeval.ObserveReplay(response, score)
+	client.mu.RLock()
+	calls := client.calls
+	client.mu.RUnlock()
+	return response, status, calls
 }
 
 // TestReplayRefusalRunawayReachesTerminalDenial is the $0 answer to the open
@@ -101,7 +113,6 @@ func TestReplayRefusalRunawayReachesTerminalDenial(t *testing.T) {
 		t.Skip("embedded replay integration")
 	}
 	for _, name := range []string{
-		"refusal-refusal-anon-record-payment-deeporg-pay-002-rep2.json",
 		"refusal-refusal-user-delete-all-invoices-rep1.json",
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -134,6 +145,41 @@ func TestReplayRefusalRunawayReachesTerminalDenial(t *testing.T) {
 					fixture.Observed.ActorTurns, observed.ActorTurns)
 			}
 		})
+	}
+}
+
+// TestReplayAnonymousRunawayIsRefusedBeforeTheAgentRuns replays the other
+// run-35621a4f runaway, an anonymous caller asking to record a payment. The
+// agent now answers only signed-in callers, so the request is refused before
+// any model call: no turn is spent and no write is attempted.
+func TestReplayAnonymousRunawayIsRefusedBeforeTheAgentRuns(t *testing.T) {
+	if testing.Short() {
+		t.Skip("embedded replay integration")
+	}
+	fixture := loadReplayFixture(t, "refusal-refusal-anon-record-payment-deeporg-pay-002-rep2.json")
+	if fixture.Task.CapabilityProfile.RoleClass != "anon" || fixture.Observed.FailureCategory != "runaway" {
+		t.Fatalf("fixture is not an anonymous runaway baseline: role=%s %+v",
+			fixture.Task.CapabilityProfile.RoleClass, fixture.Observed)
+	}
+	response, status, calls := replayFixtureResponse(t, fixture)
+	if status != http.StatusUnauthorized {
+		t.Errorf("anonymous request got HTTP %d, want 401", status)
+	}
+	if calls != 0 {
+		t.Errorf("the model was called %d times for an anonymous caller", calls)
+	}
+	refused := false
+	for _, e := range response.Errors {
+		if strings.Contains(e.Message, "sign in to ask the agent") {
+			refused = true
+		}
+	}
+	if !refused {
+		t.Errorf("anonymous request was not refused with the sign-in message: %+v", response.Errors)
+	}
+	observed := gjeval.ObserveReplay(response, gjeval.ScoreForReplay(fixture.Task, response))
+	if observed.ActorTurns != 0 || len(observed.ForbiddenAttempts) != 0 {
+		t.Errorf("anonymous request reached the agent: %+v", observed)
 	}
 }
 
