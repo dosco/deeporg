@@ -60,7 +60,8 @@ export function waitForModel(options) {
 
 // saveTableAccess saves who can read each table of one database. tables maps
 // a table's name to "admins" or "nobody"; a table left out is for everyone.
-// The server restarts with the change, so follow this with waitForRestart.
+// The running server takes the change at once. When the reply says it is
+// restarting instead, follow this with waitForRestart.
 export function saveTableAccess(database, tables) {
   return fetchJSON("/api/v1/setup/access", {
     method: "POST",

@@ -415,12 +415,21 @@ func TestTwoCopiesShareAPostgresStore(t *testing.T) {
 	}
 	t.Logf("a task kept through one copy was read through the other after %s", time.Since(seen).Round(time.Second))
 
-	// This time the change is made on the second copy, and the first notices.
+	// This time the change is made on the second copy, which takes it while
+	// running. The first notices it in the store and restarts to load it.
+	hidden := time.Now()
 	if status, body, _ := accountsPost(t, second.base+"/api/v1/setup/access", ada, map[string]any{"database": "app", "tables": map[string]string{"orders": "admins"}}); status != http.StatusOK {
 		t.Fatalf("hiding a table answered %d: %s", status, body)
 	}
-	restarted(second, "the copy that hid the table")
+	if reads(second.base, sam, ordersQuery, `"total"`) {
+		t.Fatal("the copy that hid the table still lets a teammate read it")
+	}
 	restarted(first, "the other copy")
+	// Past the second copy's own check, which finds the version it runs.
+	time.Sleep(time.Until(hidden.Add(storeCheckWait)))
+	if n := second.restarts.Load(); n != 0 {
+		t.Fatalf("the copy that took the change while running asked for %d restarts", n)
+	}
 	first.stop()
 	second.stop()
 	first, second = boot(), boot()

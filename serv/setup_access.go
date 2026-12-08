@@ -1,8 +1,11 @@
 package serv
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"net/http"
+	"reflect"
 	"sort"
 	"strings"
 
@@ -20,6 +23,12 @@ import (
 // blocked_tables, which the engine already enforces for every query and
 // leaves out of the catalog the agent reads. Nothing here decides access; it
 // only writes the two lists.
+//
+// The running engine takes the change at once, through the same staged
+// reload a config update uses, so nobody's request or chat is cut off. Only
+// if that fails does the server restart itself to load it, as it does when a
+// database is connected. Other servers on the same store load it when their
+// own check sees the new version.
 
 const (
 	routeSetupAccess = "/api/v1/setup/access"
@@ -157,6 +166,15 @@ func (s *graphjinService) setupAccess(w http.ResponseWriter, r *http.Request, ah
 	lock := s.configLocker()
 	lock.Lock()
 	defer lock.Unlock()
+	// Held until this server has taken the change, so its own check for a
+	// newer stored configuration cannot see the write first and restart it.
+	s.storeApplyMu.Lock()
+	storeApplyHeld := true
+	defer func() {
+		if storeApplyHeld {
+			s.storeApplyMu.Unlock()
+		}
+	}()
 	doc, err := readStoredConfig(ctx, s.accounts.store, s.conf.storeSealKey)
 	if err != nil {
 		writeJSONStatus(w, http.StatusInternalServerError, map[string]any{"error": "could not read the stored configuration"})
@@ -174,13 +192,92 @@ func (s *graphjinService) setupAccess(w http.ResponseWriter, r *http.Request, ah
 	if s.log != nil {
 		s.log.Infof("setup: database %q now has %d tables for admins only and %d for nobody", source.Name, len(admins), len(nobody))
 	}
-	// The rules are compiled when the server starts, so the change takes
-	// effect when it comes back up, which the console waits for.
+	liveErr := s.applyTableAccessLive(ctx, source.Name, admins, nobody)
+	if liveErr == nil {
+		// This server runs the version just written. Without a version the
+		// next check restarts it, which loads the same thing.
+		if version, err := storedConfigVersion(ctx, s.accounts.store); err == nil {
+			s.storeSeenVersion = version
+		}
+		storeApplyHeld = false
+		s.storeApplyMu.Unlock()
+		writeJSONStatus(w, http.StatusOK, map[string]any{"database": source.Name, "restarting": false, "boot": setupBootID})
+		return
+	}
+	storeApplyHeld = false
+	s.storeApplyMu.Unlock()
+	if s.log != nil {
+		s.log.Warnf("setup: the change could not be applied while running, so the server restarts to load it: %s", redactRuntimeError(liveErr))
+	}
+	// The change is saved. The server takes it when it comes back up, which
+	// the console waits for.
 	writeJSONStatus(w, http.StatusOK, map[string]any{"database": source.Name, "restarting": s.configApplier != nil, "boot": setupBootID})
 	if f, ok := w.(http.Flusher); ok {
 		f.Flush()
 	}
 	s.applyStoredConfigSoon()
+}
+
+// applyTableAccessLive gives the running engine one database's new table
+// lists, through the staged reload a config update uses. The caller holds the
+// config lock. On an error nothing has changed in the running server.
+func (s *graphjinService) applyTableAccessLive(ctx context.Context, database string, admins, nobody []string) error {
+	if s.gj == nil {
+		return errors.New("the engine is not running")
+	}
+	oldCore := cloneCoreConfig(s.conf.Core)
+	staged := cloneCoreConfig(s.conf.Core)
+	found := false
+	for i := range staged.Sources {
+		source := &staged.Sources[i]
+		if !strings.EqualFold(source.Name, database) || (source.Kind != "" && !strings.EqualFold(source.Kind, "database")) {
+			continue
+		}
+		source.Access.AdminTables = append([]string(nil), admins...)
+		source.Access.BlockedTables = append([]string(nil), nobody...)
+		found = true
+	}
+	if !found {
+		return fmt.Errorf("no database named %s is running", database)
+	}
+	if reflect.DeepEqual(staged, oldCore) {
+		return nil
+	}
+
+	ms := &mcpServer{service: s, ctx: ctx}
+	plan := classifyConfigRuntimeReload(oldCore, staged)
+	if plan.mode == "source_scoped" && s.systemNanoDB == nil && s.metadataGraphEnabledForCore(&staged) {
+		plan.mode = "full"
+	}
+	var stage *stagedRuntimeState
+	var err error
+	if plan.mode == "source_scoped" {
+		stage, err = ms.prepareSourceScopedRuntime(&staged, plan.changedSources, false)
+	} else {
+		stage, err = ms.prepareStagedRuntime(&staged, false)
+	}
+	if err != nil {
+		if stage != nil {
+			stage.close()
+		}
+		return err
+	}
+	if plan.mode == "source_scoped" {
+		if err := ms.commitSourceScopedRuntime(staged, stage, plan); err != nil {
+			stage.close()
+			return err
+		}
+		s.recordCatalogRefreshRuntimeEvent(context.Background(), "source_scoped", plan.changedSources, "table access", nil)
+	} else {
+		ms.commitStagedRuntime(staged, stage)
+		if err := s.refreshCatalogAfterCoreConfigChange(oldCore, staged, "table access"); err != nil && s.log != nil {
+			s.log.Warnf("setup: catalog refresh after a table access change: %s", redactRuntimeError(err))
+		}
+	}
+	// The discovery cache serves restarts and other servers; the running
+	// engine already has the change.
+	s.reconfigureDiscoveryInBackground(ctx)
+	return nil
 }
 
 // storedConfigWithTableAccess sets the two table lists of one source in the

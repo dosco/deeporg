@@ -7,7 +7,9 @@ import (
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/dosco/graphjin/serv/v3"
 	"go.uber.org/zap/zapcore"
@@ -15,7 +17,8 @@ import (
 
 // On a server set up in the browser everyone who signs in reads every table.
 // An admin narrows that one table at a time: for everyone, for admins only,
-// or for nobody. The choice is kept in the store and holds after a restart.
+// or for nobody. The running server takes the choice at once, without
+// restarting, and it is kept in the store, so it holds after a restart.
 func TestAdminChoosesWhoCanReadEachTable(t *testing.T) {
 	if testing.Short() {
 		t.Skip("embedded service integration")
@@ -39,13 +42,18 @@ func TestAdminChoosesWhoCanReadEachTable(t *testing.T) {
 		t.Fatalf("store the configuration: %v", err)
 	}
 
+	// A restart the server asks for is counted here. Taking a change while
+	// running means it never asks.
+	var restarts atomic.Int32
 	boot := func() (base string, stop func()) {
 		t.Helper()
 		conf, err := loadStartFlowConfig(sc)
 		if err != nil {
 			t.Fatalf("load from the store: %v", err)
 		}
-		hs, err := serv.NewGraphJinService(conf, serv.OptionSetLogOutput(zapcore.AddSync(&lockedBuffer{})))
+		hs, err := serv.NewGraphJinService(conf,
+			serv.OptionSetLogOutput(zapcore.AddSync(&lockedBuffer{})),
+			serv.OptionSetConfigApplier(func() error { restarts.Add(1); return nil }))
 		if err != nil {
 			t.Fatalf("start: %v", err)
 		}
@@ -82,6 +90,9 @@ func TestAdminChoosesWhoCanReadEachTable(t *testing.T) {
 	if !reads(base, sam, ordersQuery, `"total"`) || !reads(base, sam, customersQuery, `"name"`) {
 		t.Fatal("a teammate could not read the tables before any were hidden")
 	}
+	if got := accountsGraphQL(t, base, ada, `query { gj_catalog(where: {kind: {eq: "table"}}, limit: 50) { id } }`); !strings.Contains(got, "orders") {
+		t.Fatalf("the catalog does not offer a table open to everyone: %s", clip(got))
+	}
 	details := accountsGet(t, base+"/api/v1/setup/details", ada)
 	if !strings.Contains(details, `"table_list":[{"access":"everyone","name":"customers"},{"access":"everyone","name":"orders"}]`) {
 		t.Fatalf("the tables are not listed as open to everyone: %s", clip(details))
@@ -107,10 +118,39 @@ func TestAdminChoosesWhoCanReadEachTable(t *testing.T) {
 		}
 	}
 
-	// Orders become admins only. The change is saved and holds after a restart.
-	if status, body, _ := accountsPost(t, access, ada, map[string]any{"database": "Shop", "tables": map[string]string{"orders": "admins"}}); status != http.StatusOK {
+	// Orders become admins only. The running server enforces it at once.
+	saved := time.Now()
+	status, body, _ = accountsPost(t, access, ada, map[string]any{"database": "Shop", "tables": map[string]string{"orders": "admins"}})
+	if status != http.StatusOK || !strings.Contains(body, `"restarting":false`) {
 		t.Fatalf("hiding a table answered %d: %s", status, body)
 	}
+	if reads(base, sam, ordersQuery, `"total"`) {
+		t.Fatal("a teammate still reads a table that is for admins only, before any restart")
+	}
+	if !reads(base, ada, ordersQuery, `"total"`) {
+		t.Fatal("the admin cannot read a table that is for admins only, before any restart")
+	}
+	if !reads(base, sam, customersQuery, `"name"`) {
+		t.Fatal("hiding one table hid another, before any restart")
+	}
+	if details := accountsGet(t, base+"/api/v1/setup/details", ada); !strings.Contains(details, `{"access":"everyone","name":"customers"},{"access":"admins","name":"orders"}`) {
+		t.Fatalf("the admin's page does not show the change before any restart: %s", clip(details))
+	}
+	// The catalog the agent reads leaves the table out, for whoever asks.
+	catalog := func(cookie string) string {
+		return accountsGraphQL(t, base, cookie, `query { gj_catalog(where: {kind: {eq: "table"}}, limit: 50) { id } }`)
+	}
+	if got := catalog(ada); !strings.Contains(got, "customers") || strings.Contains(got, "orders") {
+		t.Fatalf("the catalog still offers a table that is for admins only: %s", clip(got))
+	}
+	// The server's own check for a newer stored configuration runs every few
+	// seconds. It finds the version it already runs and leaves it alone.
+	time.Sleep(time.Until(saved.Add(6 * time.Second)))
+	if n := restarts.Load(); n != 0 {
+		t.Fatalf("the server asked for %d restarts for a change it had already taken", n)
+	}
+
+	// The change is kept in the store and holds after a restart.
 	stop()
 	base, stop = boot()
 	if reads(base, sam, ordersQuery, `"total"`) {
@@ -136,6 +176,12 @@ func TestAdminChoosesWhoCanReadEachTable(t *testing.T) {
 	if status, body, _ := accountsPost(t, base+accessPath, ada, map[string]any{"database": "shop", "tables": map[string]string{"orders": "nobody"}}); status != http.StatusOK {
 		t.Fatalf("closing a table answered %d: %s", status, body)
 	}
+	if reads(base, ada, ordersQuery, `"total"`) || reads(base, sam, ordersQuery, `"total"`) {
+		t.Fatal("a table that is for nobody can still be read, before any restart")
+	}
+	if details := accountsGet(t, base+"/api/v1/setup/details", ada); !strings.Contains(details, `{"access":"nobody","name":"orders"}`) {
+		t.Fatalf("the admin's page does not show a closed table before any restart: %s", clip(details))
+	}
 	stop()
 	base, stop = boot()
 	if reads(base, ada, ordersQuery, `"total"`) || reads(base, sam, ordersQuery, `"total"`) {
@@ -149,6 +195,9 @@ func TestAdminChoosesWhoCanReadEachTable(t *testing.T) {
 	// is left in the stored configuration.
 	if status, body, _ := accountsPost(t, base+accessPath, ada, map[string]any{"database": "shop", "tables": map[string]string{}}); status != http.StatusOK {
 		t.Fatalf("opening the tables again answered %d: %s", status, body)
+	}
+	if !reads(base, sam, ordersQuery, `"total"`) {
+		t.Fatal("a teammate cannot read a table that was opened again, before any restart")
 	}
 	stop()
 	base, stop = boot()

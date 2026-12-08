@@ -275,6 +275,8 @@ connected database: everyone who signs in, admins only, or nobody. The choice is
 stored as the source's `admin_tables` and `blocked_tables`, the same settings a
 config file uses, so the engine enforces it for every query. A table in either
 list is left out of the catalog for every caller, so the agent does not use it.
+The running server takes the change at once; other servers on the same store
+take it within a few seconds.
 
 DeepORG's own data is kept in a local file or, on a server with no disk, in a
 Postgres database named by `DEEPORG_STORE`. Database passwords and the model key

@@ -102,14 +102,17 @@ describe("admin setup", () => {
       { name: "invoices", access: "admins" },
       { name: "salaries", access: "everyone" },
     ];
-    const fetchMock = stubFetch((method, url) => {
+    let saved = tables;
+    const fetchMock = stubFetch((method, url, options) => {
       if (method === "POST" && url === "/api/v1/setup/access") {
+        const body = JSON.parse(options.body);
+        saved = tables.map((table) => ({ ...table, access: body.tables[table.name] || "everyone" }));
         return { status: 200, body: { database: "sample", restarting: false, boot: "b1" } };
       }
       if (url === "/api/v1/setup") {
         return { status: 200, body: { boot: "b1" } };
       }
-      return { status: 200, body: { ...details, databases: [{ name: "sample", type: "sqlite", tables: 3, table_list: tables }] } };
+      return { status: 200, body: { ...details, databases: [{ name: "sample", type: "sqlite", tables: 3, table_list: saved }] } };
     });
     const reload = vi.fn();
     vi.stubGlobal("location", { ...window.location, reload });
@@ -125,9 +128,34 @@ describe("admin setup", () => {
     fireEvent.change(screen.getByLabelText("Who can read invoices"), { target: { value: "everyone" } });
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
 
-    await waitFor(() => expect(reload).toHaveBeenCalled(), { timeout: 3000 });
+    // The server took it without a restart, so the page shows the new
+    // choice without reloading.
+    expect(await screen.findByText("1 for nobody. Everyone can read the rest.")).toBeInTheDocument();
+    expect(reload).not.toHaveBeenCalled();
     const post = fetchMock.mock.calls.find(([url, options]) => url === "/api/v1/setup/access" && options?.method === "POST");
     expect(JSON.parse(post[1].body)).toEqual({ database: "sample", tables: { salaries: "nobody" } });
+  });
+
+  it("waits for the server to come back when it had to restart to take a change", async () => {
+    let boot = "b1";
+    stubFetch((method, url) => {
+      if (method === "POST" && url === "/api/v1/setup/access") {
+        boot = "b2";
+        return { status: 200, body: { database: "sample", restarting: true, boot: "b1" } };
+      }
+      if (url === "/api/v1/setup") {
+        return { status: 200, body: { boot } };
+      }
+      return { status: 200, body: { ...details, databases: [{ name: "sample", type: "sqlite", tables: 1, table_list: [{ name: "salaries", access: "everyone" }] }] } };
+    });
+    const reload = vi.fn();
+    vi.stubGlobal("location", { ...window.location, reload });
+    renderPage(admin);
+
+    fireEvent.click(await screen.findByRole("button", { name: "Choose who can read each table of sample" }));
+    fireEvent.change(screen.getByLabelText("Who can read salaries"), { target: { value: "admins" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(reload).toHaveBeenCalled(), { timeout: 3000 });
   });
 
   it("says every table is open when none is hidden, and why when a change is refused", async () => {

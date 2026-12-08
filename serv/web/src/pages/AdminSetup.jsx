@@ -70,7 +70,7 @@ const AdminSetup = () => {
                     <span className="font-mono">{database.name}</span>
                     <span className="text-muted-foreground">{database.type}, {database.tables} {database.tables === 1 ? "table" : "tables"}</span>
                   </div>
-                  <TableAccess database={database} onSaved={changed} />
+                  <TableAccess database={database} onSaved={() => queryClient.invalidateQueries()} onRestarted={changed} />
                 </li>
               ))}
             </ul>
@@ -131,7 +131,9 @@ function accessSummary(tables) {
 // everyone who signs in, admins only, or nobody. The server enforces the
 // choice for every query. A table that is not for everyone is also left out
 // of the catalog the agent reads, so the agent does not use it for anyone.
-function TableAccess({ database, onSaved }) {
+// The running server takes the change at once. If it could not, it restarts
+// to load it, and the page waits for it to come back.
+function TableAccess({ database, onSaved, onRestarted }) {
   const tables = database.table_list || [];
   const [open, setOpen] = React.useState(false);
   const [choice, setChoice] = React.useState({});
@@ -159,7 +161,14 @@ function TableAccess({ database, onSaved }) {
         }
       }
       const reply = await saveTableAccess(database.name, hidden);
-      await waitForRestart({ boot: reply.boot, restarting: reply.restarting });
+      if (reply.restarting) {
+        await waitForRestart({ boot: reply.boot, restarting: true });
+        onRestarted?.();
+        return;
+      }
+      setOpen(false);
+      setChoice({});
+      setPending(false);
       onSaved?.();
     } catch (err) {
       setError(errorText(err, "The change could not be saved."));
@@ -201,7 +210,7 @@ function TableAccess({ database, onSaved }) {
         <button type="button" className={quiet} disabled={pending} onClick={() => { setOpen(false); setChoice({}); setError(""); }}>
           Cancel
         </button>
-        <span className="text-xs text-muted-foreground">Saving restarts DeepORG, which takes a few seconds.</span>
+        <span className="text-xs text-muted-foreground">The change takes effect as soon as you save it.</span>
       </div>
     </form>
   );
