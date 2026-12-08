@@ -300,15 +300,18 @@ func evaluateGroundTruth(task Task, oracle OracleResult, response gjagent.Respon
 		if len(scales) == 0 {
 			scales = []float64{1}
 		}
+		values := make([]float64, 0, len(candidates))
 		for _, candidate := range candidates {
-			if matchWithScales(candidate, oracleNumber, scales, task.Answer.TolerancePct) {
+			if matchWithScales(candidate.value, oracleNumber, scales, task.Answer.TolerancePct) ||
+				matchesShownPrecision(candidate, oracleNumber, scales) {
 				return true, ""
 			}
+			values = append(values, candidate.value)
 		}
-		if len(candidates) > 8 {
-			candidates = candidates[:8]
+		if len(values) > 8 {
+			values = values[:8]
 		}
-		return false, fmt.Sprintf("no candidate within tolerance of %s (candidates %v)", oracle.Value, candidates)
+		return false, fmt.Sprintf("no candidate within tolerance of %s (candidates %v)", oracle.Value, values)
 	case "date":
 		normalized := dateFromValue(oracle.Value)
 		if normalized == "" {
@@ -745,7 +748,48 @@ func countTraceEvents(value any, match func(map[string]any) bool) int64 {
 // a false failure, because it certifies an answer nobody checked.
 var timestampPattern = regexp.MustCompile(`\d{4}-\d{2}-\d{2}(?:[Tt ]\d{2}:\d{2}(?::\d{2})?(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?|\d{1,2}:\d{2}(?::\d{2})?`)
 
-func answerNumberCandidates(rule AnswerRule, answer string, data any) []float64 {
+// numberCandidate is a number read from an answer, with how precisely the
+// answer wrote it.
+type numberCandidate struct {
+	value       float64
+	decimals    int
+	significant int
+}
+
+func parseNumberCandidate(text string) (numberCandidate, bool) {
+	value, ok := numberFromString(text)
+	if !ok {
+		return numberCandidate{}, false
+	}
+	digits := strings.NewReplacer("-", "", "$", "", ",", "", " ", "").Replace(strings.TrimSpace(text))
+	decimals := 0
+	if dot := strings.IndexByte(digits, '.'); dot >= 0 {
+		decimals = len(digits) - dot - 1
+		digits = digits[:dot] + digits[dot+1:]
+	}
+	return numberCandidate{value: value, decimals: decimals, significant: len(strings.TrimLeft(digits, "0"))}, true
+}
+
+// matchesShownPrecision accepts an answer that is the oracle value rounded to
+// the decimal places the answer shows. An average of 282857.142857... written
+// as 282,857.14 is the right answer stated to the cent, and the exact
+// comparison rejected it. At least three significant digits are required, so
+// rounding a small value to a bare 0 or 1 does not pass, and a whole number is
+// still held to within a half.
+func matchesShownPrecision(candidate numberCandidate, oracle float64, scales []float64) bool {
+	if candidate.significant < 3 {
+		return false
+	}
+	half := 0.5 * math.Pow(10, -float64(candidate.decimals))
+	for _, scale := range scales {
+		if math.Abs(candidate.value-oracle*scale) <= half*(1+1e-9) {
+			return true
+		}
+	}
+	return false
+}
+
+func answerNumberCandidates(rule AnswerRule, answer string, data any) []numberCandidate {
 	pattern := defaultNumberPattern
 	if rule.ExtractRegex != "" {
 		if custom, err := regexp.Compile(rule.ExtractRegex); err == nil {
@@ -756,16 +800,16 @@ func answerNumberCandidates(rule AnswerRule, answer string, data any) []float64 
 		// regex has said exactly what it wants read, including from a date.
 		answer = timestampPattern.ReplaceAllString(answer, " ")
 	}
-	var candidates []float64
+	var candidates []numberCandidate
 	for _, match := range pattern.FindAllString(answer, 64) {
-		if number, ok := numberFromString(match); ok {
-			candidates = append(candidates, number)
+		if candidate, ok := parseNumberCandidate(match); ok {
+			candidates = append(candidates, candidate)
 		}
 	}
 	if rule.FromData != "" {
 		if raw, ok := walkPath(data, rule.FromData); ok {
-			if number, ok := numberFromString(valueString(raw)); ok {
-				candidates = append(candidates, number)
+			if candidate, ok := parseNumberCandidate(valueString(raw)); ok {
+				candidates = append(candidates, candidate)
 			}
 		}
 	}

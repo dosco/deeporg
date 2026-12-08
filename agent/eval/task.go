@@ -97,7 +97,10 @@ const (
 	// tasks project a second identifier.
 	// v7 scores bare aggregate requirements by parsed operation/column and
 	// resolves saved executions from hash-verified same-run catalog receipts.
-	RewardVersion         = "graphjin.eval.reward/v7"
+	// v8 accepts a number that is the oracle value rounded to the decimal
+	// places the answer shows (with at least three significant digits): an
+	// average stated to the cent was failed by the exact comparison.
+	RewardVersion         = "graphjin.eval.reward/v8"
 	DefaultSuiteSize      = 24
 	DefaultRepeats        = 3
 	DefaultEvaluationDir  = "eval"
