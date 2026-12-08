@@ -342,8 +342,11 @@ func adminOnlySkill(id string) bool {
 	return false
 }
 
+// profileIsAdmin reports the server's own admin decision. A role named
+// "admin" is not enough: the server may name its admin roles anything, and a
+// role called admin need not be one of them.
 func profileIsAdmin(profile *CapabilityProfile) bool {
-	return profile != nil && strings.EqualFold(strings.TrimSpace(profile.RoleClass), "admin")
+	return profile != nil && profile.Admin
 }
 
 func skillCatalogValues(skills []skillDefinition) []ax.Value {

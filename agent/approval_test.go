@@ -346,6 +346,7 @@ func TestConfigChangeIsAlwaysProposed(t *testing.T) {
 			rt := writeReadyRuntime(base, tc.approvals)
 			rt.heldWritesOnly = tc.heldWritesOnly
 			rt.state.capabilities.RoleClass = "admin"
+			rt.state.capabilities.Admin = true
 			rt.state.capabilities.AllowedActions = append(rt.state.capabilities.AllowedActions, systemRootConfig+".update")
 			if _, err := rt.ExecuteGraphQL(context.Background(), map[string]any{"query": proposeBlocklist}); err != nil {
 				t.Fatal(err)

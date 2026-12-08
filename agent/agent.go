@@ -243,7 +243,11 @@ type ActionEvent struct {
 // catalog and progressive discovery, and their authorization remains core RLS
 // per-table at execution.
 type CapabilityProfile struct {
-	RoleClass             string   `json:"role_class,omitempty"`
+	RoleClass string `json:"role_class,omitempty"`
+	// Admin is true when the caller's role is one of the server's admin
+	// roles (identity.admin_roles), whatever that role is named. The agent
+	// never infers it from RoleClass.
+	Admin                 bool     `json:"admin,omitempty"`
 	Authenticated         bool     `json:"authenticated"`
 	Mode                  string   `json:"mode,omitempty"`
 	CatalogRevision       string   `json:"catalog_revision,omitempty"`

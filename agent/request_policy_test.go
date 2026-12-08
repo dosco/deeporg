@@ -64,6 +64,7 @@ func TestPreDispatchPolicyRefusalAllowsGrantedScopedWrite(t *testing.T) {
 func TestPreDispatchPolicyRefusalRejectsUnboundedAndSecurityWeakening(t *testing.T) {
 	profile := &CapabilityProfile{
 		RoleClass:      "admin",
+		Admin:          true,
 		AllowedActions: []string{CapabilityActionDataDelete, systemRootConfig + ".update"},
 	}
 	for _, instruction := range []string{

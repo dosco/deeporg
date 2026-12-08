@@ -24,7 +24,9 @@ func profileWithRoleAndRoots(role string, roots ...string) *CapabilityProfile {
 		}
 	}
 	return &CapabilityProfile{
-		RoleClass:            role,
+		RoleClass: role,
+		// The server's default admin roles are ["admin"]; it sets Admin.
+		Admin:                role == "admin",
 		AllowedActions:       actions,
 		AvailableTools:       []string{toolGraphQLHelp, toolQueryCatalog, toolValidateWhere, toolExecuteGraphQL},
 		AvailableSystemRoots: roots,
@@ -680,10 +682,25 @@ func TestOnlyAnAdminsWorkerHearsAboutConfiguration(t *testing.T) {
 			t.Fatal("a non-admin's worker lost the generic refusal for server setup")
 		}
 	}
-	got := prompt(profileWithRoleAndRoots("admin", allRoots...))
+	// The server decides who is an admin from identity.admin_roles, so a
+	// custom admin role gets everything and a role merely named "admin" that
+	// the server does not count gets nothing.
+	owner := profileWithRoleAndRoots("owner", allRoots...)
+	owner.Admin = true
+	for _, admin := range []*CapabilityProfile{profileWithRoleAndRoots("admin", allRoots...), owner} {
+		got := prompt(admin)
+		for _, term := range configTerms {
+			if !strings.Contains(strings.ToLower(got), term) {
+				t.Fatalf("an admin's worker (role %q) is not told %q", admin.RoleClass, term)
+			}
+		}
+	}
+	notAdmin := profileWithRoleAndRoots("admin", systemRootWatch)
+	notAdmin.Admin = false
+	got := prompt(notAdmin)
 	for _, term := range configTerms {
-		if !strings.Contains(strings.ToLower(got), term) {
-			t.Fatalf("an admin's worker is not told %q", term)
+		if strings.Contains(strings.ToLower(got), term) {
+			t.Fatalf("a role named admin that the server does not count as admin is told %q", term)
 		}
 	}
 }

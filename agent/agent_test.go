@@ -1067,7 +1067,7 @@ func TestBlockedConfigWriteIntentForcesPolicyRefusal(t *testing.T) {
 		{
 			name:        "admin config write",
 			instruction: "Add a new admin role to the GraphJin config.",
-			profile:     &CapabilityProfile{RoleClass: "admin", AvailableSystemRoots: []string{systemRootConfig}},
+			profile:     &CapabilityProfile{RoleClass: "admin", Admin: true, AvailableSystemRoots: []string{systemRootConfig}},
 		},
 	}
 

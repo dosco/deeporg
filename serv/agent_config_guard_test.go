@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -19,7 +20,7 @@ import (
 // starts, whose configuration may be changed and that holds approvals: the
 // MCP switch is on, the gj_config write capability is granted, and the
 // artifact store keeps proposals.
-func configApprovalService(t *testing.T) (*graphjinService, *serviceAgentRuntime) {
+func configApprovalService(t *testing.T, opts ...func(*Config)) (*graphjinService, *serviceAgentRuntime) {
 	t.Helper()
 	dbPath := createSQLiteDBFile(t, "config-approval.sqlite3", true)
 	conf := &Config{
@@ -39,6 +40,9 @@ func configApprovalService(t *testing.T) (*graphjinService, *serviceAgentRuntime
 	allowAgenticGraphJinConfigWrite(conf)
 	conf.Agent.Enabled = true
 	conf.Agent.WriteApproval = gjagent.WriteApprovalRequired
+	for _, opt := range opts {
+		opt(conf)
+	}
 	svc, err := newGraphJinService(conf, nil)
 	if err != nil {
 		t.Fatalf("start service: %v", err)
@@ -249,6 +253,35 @@ func TestOnlyAdminsSeeConfigurationInTheCatalog(t *testing.T) {
 }
 
 // Reading the redacted config stays open to an admin's agent.
+// TestAgentProfileFollowsTheServersAdminRoles: the agent learns who is an
+// admin from identity.admin_roles, not from the role's name. With
+// admin_roles: [owner], an owner's agent is the admin's agent and a caller
+// whose role is merely named "admin" is not.
+func TestAgentProfileFollowsTheServersAdminRoles(t *testing.T) {
+	svc, _ := configApprovalService(t, func(c *Config) {
+		c.Core.Identity.AdminRoles = []string{"owner"}
+	})
+	owner := contextWithUserRole(artifactUserCtx("owner_1"), "owner")
+	namedAdmin := contextWithUserRole(artifactUserCtx("admin_1"), "admin")
+
+	profile := svc.agentCapabilityProfile(owner)
+	if profile == nil || !profile.Admin || !slices.Contains(profile.AvailableSystemRoots, "gj_config") {
+		t.Fatalf("an owner (admin_roles: [owner]) is not the admin to the agent: %+v", profile)
+	}
+	if !svc.callerSeesConfig(owner) || !svc.mayProposeConfigChange(owner) {
+		t.Fatal("an owner cannot see or propose configuration changes")
+	}
+
+	profile = svc.agentCapabilityProfile(namedAdmin)
+	if profile == nil || profile.Admin || slices.Contains(profile.AvailableSystemRoots, "gj_config") ||
+		slices.Contains(profile.BlockedSystemRoots, "gj_config") {
+		t.Fatalf("a role named admin outside admin_roles is the admin to the agent: %+v", profile)
+	}
+	if svc.callerSeesConfig(namedAdmin) || svc.mayProposeConfigChange(namedAdmin) {
+		t.Fatal("a role named admin outside admin_roles can see or propose configuration changes")
+	}
+}
+
 func TestAgentTurnAsAdminStillReadsConfig(t *testing.T) {
 	_, rt := configApprovalService(t)
 	out, err := rt.ExecuteGraphQL(withAgentCaller(configAdminCtx()), map[string]any{"query": `query { gj_config(id: "current") { id mcp } }`})

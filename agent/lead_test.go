@@ -597,7 +597,7 @@ func TestLeadClarificationIsAReplyNotAnError(t *testing.T) {
 // the worker's guides, so a non-admin asking for a config change is refused
 // up front instead of being asked which role to add.
 func TestLeadPermissionsFollowTheCallersAccess(t *testing.T) {
-	admin := &CapabilityProfile{RoleClass: "admin", Authenticated: true,
+	admin := &CapabilityProfile{RoleClass: "admin", Admin: true, Authenticated: true,
 		AvailableSystemRoots: []string{systemRootConfig, systemRootWatch},
 		AllowedActions:       []string{systemRootConfig + ".update", systemRootWatch + ".insert", CapabilityActionDataInsert}}
 	user := &CapabilityProfile{RoleClass: "user", Authenticated: true,
