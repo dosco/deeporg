@@ -936,6 +936,7 @@ func (ms *mcpServer) handleUpdateCurrentConfig(ctx context.Context, req mcp.Call
 
 	stagedCore := cloneCoreConfig(ms.service.conf.Core)
 	conf := &stagedCore
+	managedArtifactStore := ms.service.conf.managedArtifactStore
 
 	// Parse create_if_not_exists early
 	createIfNotExists := false
@@ -981,7 +982,7 @@ func (ms *mcpServer) handleUpdateCurrentConfig(ctx context.Context, req mcp.Call
 		} else {
 			preserved := preserveProtectedReadOnlySources(parsed, ms.readOnlySources)
 			conf.Sources = parsed
-			if err := conf.RenormalizeSources(); err != nil {
+			if err := renormalizeCoreSourcesWithManagedArtifacts(managedArtifactStore, conf); err != nil {
 				errors = append(errors, fmt.Sprintf("sources: %v", err))
 			} else {
 				changes = append(changes, "updated sources")
@@ -997,7 +998,7 @@ func (ms *mcpServer) handleUpdateCurrentConfig(ctx context.Context, req mcp.Call
 		} else {
 			preserved := preserveProtectedReadOnlySources(updated, ms.readOnlySources)
 			conf.Sources = updated
-			if err := conf.RenormalizeSources(); err != nil {
+			if err := renormalizeCoreSourcesWithManagedArtifacts(managedArtifactStore, conf); err != nil {
 				errors = append(errors, fmt.Sprintf("update_sources: %v", err))
 			} else {
 				changes = append(changes, patchChanges...)
@@ -1012,7 +1013,7 @@ func (ms *mcpServer) handleUpdateCurrentConfig(ctx context.Context, req mcp.Call
 			errors = append(errors, fmt.Sprintf("remove_sources: %v", err))
 		} else if len(removeChanges) != 0 {
 			conf.Sources = updated
-			if err := conf.RenormalizeSources(); err != nil {
+			if err := renormalizeCoreSourcesWithManagedArtifacts(managedArtifactStore, conf); err != nil {
 				errors = append(errors, fmt.Sprintf("remove_sources: %v", err))
 			} else {
 				changes = append(changes, removeChanges...)
@@ -1021,7 +1022,7 @@ func (ms *mcpServer) handleUpdateCurrentConfig(ctx context.Context, req mcp.Call
 	}
 
 	if sourcePatches, ok := args["source_patches"].([]any); ok {
-		patchChanges, err := applySourceAccessConfigPatches(conf, sourcePatches)
+		patchChanges, err := applySourceAccessConfigPatches(conf, sourcePatches, managedArtifactStore)
 		if err != nil {
 			errors = append(errors, fmt.Sprintf("source_patches: %v", err))
 		} else {
@@ -1592,7 +1593,7 @@ func (ms *mcpServer) handleUpdateCurrentConfig(ctx context.Context, req mcp.Call
 				return ms.finishConfigUpdate(ctx, result)
 			}
 			if ks.hasKey() {
-				usedRefs, err := sealCoreConfigSecrets(&persistedCore, ks)
+				usedRefs, err := sealCoreConfigSecretsWithOptions(&persistedCore, ks, managedArtifactStore)
 				if err != nil {
 					stage.close()
 					result := ConfigUpdateResult{
@@ -1777,15 +1778,25 @@ func (ms *mcpServer) handleUpdateCurrentConfig(ctx context.Context, req mcp.Call
 		}
 	}
 
-	// Save to disk only after successful reload (dev mode only)
-	if len(changes) > 0 && !ms.service.conf.Serv.Production {
-		if err := ms.saveConfigToDisk(); err != nil {
-			msg := redactRuntimeError(err)
-			ms.service.log.Warnf("Failed to save config to disk: %s", msg)
+	// Persist after successful reload: store-backed installs write back to
+	// the config store and schedule an applier check; file-backed configs write
+	// to disk in dev mode only.
+	if len(changes) > 0 && (ms.service.hasConfigStore() || !ms.service.conf.Serv.Production) {
+		var saveErr error
+		saveTarget := "disk"
+		if ms.service.hasConfigStore() {
+			saveTarget = "store"
+			saveErr = ms.saveConfigToStore(ctx, args, mcpPatch, servPatch)
+		} else {
+			saveErr = ms.saveConfigToDisk()
+		}
+		if saveErr != nil {
+			msg := redactRuntimeError(saveErr)
+			ms.service.log.Warnf("Failed to save config to %s: %s", saveTarget, msg)
 			changes = append(changes, fmt.Sprintf("config save warning: %s (changes applied in-memory only)", msg))
 		} else {
-			ms.service.log.Info("Configuration saved to disk")
-			changes = append(changes, "configuration saved to disk")
+			ms.service.log.Infof("Configuration saved to %s", saveTarget)
+			changes = append(changes, "configuration saved to "+saveTarget)
 			if sealedKeystore != nil && sealedSecretRefs != nil {
 				if err := sealedKeystore.Save(sealedSecretRefs); err != nil {
 					msg := redactRuntimeError(err)
@@ -2127,7 +2138,7 @@ type sourceAccessConfigPatch struct {
 	RootsRemove            []string          `json:"roots_remove,omitempty"`
 }
 
-func applySourceAccessConfigPatches(conf *core.Config, items []any) ([]string, error) {
+func applySourceAccessConfigPatches(conf *core.Config, items []any, managedArtifactStore bool) ([]string, error) {
 	if conf == nil {
 		return nil, fmt.Errorf("config is nil")
 	}
@@ -2196,7 +2207,7 @@ func applySourceAccessConfigPatches(conf *core.Config, items []any) ([]string, e
 		}
 		changes = append(changes, patchChanges...)
 	}
-	if err := conf.ValidateIsSourcesUsed(); err != nil {
+	if err := validateCoreIsSourcesUsedWithManagedArtifacts(managedArtifactStore, conf); err != nil {
 		return changes, err
 	}
 	sort.Strings(changes)

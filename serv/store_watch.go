@@ -60,12 +60,13 @@ func storedConfigVersion(ctx context.Context, st *sqlAuthStore) (string, error) 
 // of them notice the same change.
 func (s *graphjinService) applyStoredConfig(ctx context.Context) {
 	apply := s.configApplier
-	if apply == nil || s.accounts == nil {
+	st := s.configStore()
+	if apply == nil || st == nil {
 		return
 	}
 	s.storeApplyMu.Lock()
 	defer s.storeApplyMu.Unlock()
-	version, err := storedConfigVersion(ctx, s.accounts.store)
+	version, err := storedConfigVersion(ctx, st)
 	if err != nil || version == s.storeSeenVersion {
 		return
 	}
@@ -77,16 +78,21 @@ func (s *graphjinService) applyStoredConfig(ctx context.Context) {
 	}
 }
 
-// startStoreWatch starts this copy's check for a newer stored configuration.
+// startStoreWatch records the stored configuration version this server runs
+// and starts this copy's check for a newer one.
 func (s *graphjinService) startStoreWatch() {
-	if !s.storeBacked() || s.configApplier == nil {
+	st := s.configStore()
+	if st == nil {
 		return
 	}
 	s.storeSeenVersion = s.conf.storeVersion
 	if s.storeSeenVersion == "" {
-		if version, err := storedConfigVersion(context.Background(), s.accounts.store); err == nil {
+		if version, err := storedConfigVersion(context.Background(), st); err == nil {
 			s.storeSeenVersion = version
 		}
+	}
+	if s.configApplier == nil {
+		return
 	}
 	stop := make(chan struct{})
 	s.storeWatchStop = stop

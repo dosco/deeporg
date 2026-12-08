@@ -164,6 +164,8 @@ type graphjinService struct {
 	storeApplyMu         sync.Mutex        // one apply at a time, see applyStoredConfig
 	storeSeenVersion     string            // the stored configuration version this server runs or last applied
 	storeWatchStop       chan struct{}     // closes this copy's check for a newer stored configuration
+	configSettings       *sqlAuthStore     // the configuration store when there are no accounts, see initConfigStore
+	configSettingsClose  func()            // closes configSettings when initConfigStore opened it itself
 	storeWatchWG         sync.WaitGroup
 	sampleData           func(context.Context) (string, error) // builds the sample database, returns its file
 }
@@ -495,6 +497,7 @@ func (s *HttpService) Shutdown(ctx context.Context) error {
 // is idempotent already.
 func (s *graphjinService) closeServResources() {
 	s.stopStoreWatch()
+	s.closeConfigStore()
 	s.closeMCPHTTPTransport()
 	if s.semantic != nil {
 		s.semantic.Close()
@@ -868,6 +871,9 @@ func newGraphJinService(conf *Config, dbs map[string]*sql.DB, options ...Option)
 		return nil, fmt.Errorf("accounts: %w", err)
 	}
 	s.accounts = accounts
+	if err := s.initConfigStore(context.Background()); err != nil {
+		return nil, fmt.Errorf("configuration store: %w", err)
+	}
 
 	// With local accounts and no other MCP sign-in configured, MCP clients
 	// sign in with an account too.

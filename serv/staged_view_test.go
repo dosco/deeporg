@@ -87,6 +87,8 @@ var stagedViewFields = map[string]string{
 	"storeApplyMu":                "fresh",
 	"storeSeenVersion":            "fresh",
 	"storeWatchStop":              "fresh",
+	"configSettings":              "fresh",
+	"configSettingsClose":         "fresh",
 	"storeWatchWG":                "fresh",
 	"sampleData":                  "copy",
 }
