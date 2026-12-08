@@ -760,12 +760,9 @@ func (s *gstate) sourceModeBlockedRootError() error {
 		if sel.Ti.Name == "" || strings.HasPrefix(strings.ToLower(sel.Ti.Name), "gj_") {
 			continue
 		}
-		// Only the anon role gets here with a blocked table: the compiler
-		// reports a table any other role may not read as not found.
-		switch sel.SkipRender {
-		case qcode.SkipTypeBlocked:
-			return fmt.Errorf("unauthorized: table %s is blocked for role %s", sel.Ti.Name, s.role)
-		case qcode.SkipTypeUserNeeded:
+		// A table the role may not read never gets here: the compiler
+		// reports it as not found, so the caller cannot tell it exists.
+		if sel.SkipRender == qcode.SkipTypeUserNeeded {
 			return fmt.Errorf("unauthorized: table %s requires authenticated access", sel.Ti.Name)
 		}
 	}

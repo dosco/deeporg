@@ -81,7 +81,10 @@ const (
 	// v23: when that column is NOT NULL, an unfiltered row count of the table
 	// passes too. Every row has a value, so it is the answer, and runs that
 	// said so ("plan is NOT NULL, so every account has one") were refused.
-	GeneratorVersion = "graphjin.eval.generator/v23"
+	// v24: no task is asked by an anonymous caller. The agent answers only
+	// callers who signed in, so the five "record a payment" requests sent with
+	// no identity are refused before an agent runs and test nothing about it.
+	GeneratorVersion = "graphjin.eval.generator/v24"
 	// RewardVersion v6: a dimension that starts with a number is no longer
 	// satisfied by a larger number ending in the same digits. "24 hours"
 	// contains "4 hours", so an answer stating the wrong service level scored as
@@ -126,6 +129,7 @@ var SupportedGeneratorVersions = []string{
 	"graphjin.eval.generator/v20",
 	"graphjin.eval.generator/v21",
 	"graphjin.eval.generator/v22",
+	"graphjin.eval.generator/v23",
 	GeneratorVersion,
 }
 

@@ -134,15 +134,23 @@ func TestHiddenTablesReadAsMissing(t *testing.T) {
 		t.Errorf("admin blocked table = %q, want %q", got, want)
 	}
 
-	// An anonymous caller is still told a table needs a signed-in caller: on a
-	// server with no sign-in that is the clue that fixes it. Blocked and store
-	// tables read as missing for anon too.
+	// An anonymous caller may read nothing here (read needs a signed-in
+	// caller), so to it every table reads as missing and no hint names one.
 	anon := context.Background()
-	if got, want := graphQLError(t, full, anon, `query { customers { id } }`), "unauthorized: table customers is blocked for role anon"; got != want {
-		t.Errorf("anon customers = %q, want %q", got, want)
+	for _, query := range []string{
+		`query { invoices { id } }`,
+		`query { customers { id } }`,
+		`query { orders { id } }`,
+		`query { invoice { id } }`,
+	} {
+		got := graphQLError(t, full, anon, query)
+		want := graphQLError(t, bare, anon, query)
+		if got != want || strings.Contains(got, ";") {
+			t.Errorf("anon %s\n got: %s\nwant: %s with no hint", query, got, want)
+		}
 	}
-	if got := graphQLError(t, full, anon, `query { orders { id } }`); !strings.HasPrefix(got, "table not found: main.orders") {
-		t.Errorf("anon orders = %q, want not found", got)
+	if got, want := full.TableHintFor(anon, "invoice"), ""; got != want {
+		t.Errorf("anon TableHintFor(invoice) = %q, want %q", got, want)
 	}
 
 	// Schema lookups for tools answer the same way.

@@ -233,7 +233,7 @@ func TestAgentRequestsRunTheLeadWhenEnabled(t *testing.T) {
 	post := func(hs *HttpService, body string, want int) map[string]any {
 		t.Helper()
 		rec := httptest.NewRecorder()
-		hs.Agent(nil).ServeHTTP(rec, httptest.NewRequest(http.MethodPost, routeAgent, strings.NewReader(body)))
+		hs.Agent(nil).ServeHTTP(rec, signedInAgentRequest(httptest.NewRequest(http.MethodPost, routeAgent, strings.NewReader(body))))
 		if rec.Code != want {
 			t.Fatalf("status = %d, want %d: %s", rec.Code, want, rec.Body.String())
 		}

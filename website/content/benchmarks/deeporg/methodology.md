@@ -26,11 +26,11 @@ invalidation status even when it is not selected for the public board.
 
 ## Frozen suite, live verification
 
-The current `2028.9` test version uses generator contract
-`graphjin.eval.generator/v23` and a committed, deterministic 113-task suite
-built from the bundled SaaS Ops demo at seed `23`. 101 of its tasks are
-unchanged from `2028.8`, 100 from `2028.7`, 95 from `2028.6`, 89 from
-`2028.5`, and 82 from the v12-built `2028.4`. `2028.8` and `2028.9` changed
+The current `2028.10` test version uses generator contract
+`graphjin.eval.generator/v24` and a committed, deterministic 113-task suite
+built from the bundled SaaS Ops demo at seed `23`. 108 of its tasks are
+unchanged from `2028.9`, 96 from `2028.8`, 95 from `2028.7`, 90 from
+`2028.6`, 84 from `2028.5`, and 77 from the v12-built `2028.4`. `2028.8` and `2028.9` changed
 how thirteen questions of the form "how many records have a known value" are
 checked. Counting the column itself gives the number of rows where it has a
 value, but only a filter for missing values was accepted, so correct answers
@@ -42,16 +42,20 @@ agent to record what fixed a ticket without saying what had, so a careful
 agent asked and an agent that passed had made something up; they also checked
 a resolution time the request never mentioned. Each request now says what
 fixed the ticket, the note must say it too, and the resolution time is checked
-only where the request asks for it. Two families have
-left since then, each because the benchmark grades the data agent answering one
-question and could no longer ask it for them. `2028.5` dropped the nine
+only where the request asks for it. Three groups of tasks have
+left since then, each because the benchmark could no longer ask them in a way
+any agent could answer. `2028.10` dropped five requests to record a payment
+sent by someone who had not signed in. The agent now answers only people who
+signed in, so those requests were turned away before any agent ran. The
+other two left because the benchmark grades the data agent answering one
+question. `2028.5` dropped the nine
 saved-metric tasks: the data agent authors every query itself and its catalog
 no longer lists saved queries. `2028.6` dropped the seven multi-turn tasks,
 follow-up questions and confirmations that only make sense after an earlier
 turn: the conversation is now held by the lead agent in front of the data
 agent, so the benchmark's environment refused those requests before any agent
-ran. In both versions, new aggregate, window, ranking, discovery and refusal
-questions took the freed slots. Follow-ups are measured on the lead agent, in
+ran. In each of these versions, new aggregate, window, ranking, discovery and
+refusal questions took the freed slots. Follow-ups are measured on the lead agent, in
 its own evaluation corpus, and are not part of this board. Alongside
 organizational questions and refusals, the suite measures writes with
 post-state and collateral-safety checks, standing-watch definition and

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	gjagent "github.com/dosco/graphjin/agent/v3"
+	"github.com/dosco/graphjin/auth/v3"
 	"github.com/dosco/graphjin/serv/v3/internal/mcpcompat/mcp"
 	"go.opentelemetry.io/otel/trace"
 )
@@ -78,6 +79,9 @@ func (ms *mcpServer) handleAskGraphJinAgent(ctx context.Context, req mcp.CallToo
 	agentConf := agentConfigFromService(ms.service.conf)
 	ctx = ms.effectiveContext(ctx)
 	ctx = withWatchCreatedRecorder(ms.service.applyIdentityContext(ctx))
+	if !auth.IsAuth(ctx) {
+		return mcp.NewToolResultError(agentSignInMessage(ms.service.conf)), nil
+	}
 	args := req.GetArguments()
 	agentReq := agentRequestFromArgs(args)
 	if strings.TrimSpace(agentReq.Instruction) == "" {

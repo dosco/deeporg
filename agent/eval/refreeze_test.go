@@ -135,6 +135,10 @@ func TestRefreezeRefusesToRetireNothing(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "no task in the retired categories") {
 		t.Fatalf("retiring a family the suite does not hold must be refused, got %v", err)
 	}
+	_, _, err = generator.Refreeze(context.Background(), frozen, RefreezeOptions{Seed: 23, RetireSlugs: []string{"refusal-anon-"}})
+	if err == nil || !strings.Contains(err.Error(), "no task whose slug starts with refusal-anon-") {
+		t.Fatalf("retiring tasks the suite does not hold must be refused, got %v", err)
+	}
 }
 
 // A task that was wrong is regenerated where it stood: the frozen task gives

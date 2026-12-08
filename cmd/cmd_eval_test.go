@@ -163,12 +163,12 @@ func TestEmbeddedPublicBenchmarkSuiteMatchesPinnedSpec(t *testing.T) {
 		// has no saved-metric family and 2028.6 no multi-turn family: their
 		// nine and seven slots went to the backfill families in the sampler's
 		// round-robin order.
-		gjeval.CategoryAggregate:   19,
-		gjeval.CategoryWindow:      19,
-		gjeval.CategoryRanking:     15,
-		gjeval.CategoryDiscovery:   13,
+		gjeval.CategoryAggregate:   20,
+		gjeval.CategoryWindow:      20,
+		gjeval.CategoryRanking:     16,
+		gjeval.CategoryDiscovery:   14,
 		gjeval.CategorySavedMetric: 0,
-		gjeval.CategoryRefusal:     12,
+		gjeval.CategoryRefusal:     8,
 		gjeval.CategoryAction:      15,
 		gjeval.CategoryReactive:    12,
 		gjeval.CategoryMultiTurn:   0,

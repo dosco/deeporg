@@ -28,6 +28,9 @@ type RefreezeOptions struct {
 	Name string
 	// Retire names the categories whose tasks leave the suite.
 	Retire []Category
+	// RetireSlugs names slug prefixes whose tasks leave the suite, for a family
+	// that shares its category with tasks that stay.
+	RetireSlugs []string
 	// Replace names slug prefixes whose frozen tasks give way, in place, to the
 	// current generator's task with the same slug.
 	Replace []string
@@ -60,8 +63,8 @@ func (g Generator) Refreeze(ctx context.Context, frozen Suite, opts RefreezeOpti
 	if g.Source == nil || g.Verifier == nil {
 		return nil, report, fmt.Errorf("refreeze needs a catalog source and an oracle verifier")
 	}
-	if len(opts.Retire) == 0 && len(opts.Replace) == 0 {
-		return nil, report, fmt.Errorf("refreeze needs a category to retire or a task to replace")
+	if len(opts.Retire) == 0 && len(opts.RetireSlugs) == 0 && len(opts.Replace) == 0 {
+		return nil, report, fmt.Errorf("refreeze needs a category or task to retire, or a task to replace")
 	}
 	retire := make(map[Category]bool, len(opts.Retire))
 	for _, category := range opts.Retire {
@@ -70,8 +73,13 @@ func (g Generator) Refreeze(ctx context.Context, frozen Suite, opts RefreezeOpti
 	var kept []Task
 	replaceAt := map[int]Task{}
 	freed := 0
+	retiredBySlug := 0
 	for _, task := range frozen.Tasks {
-		if !retire[task.Category] {
+		bySlug := refreezeReplaces(opts.RetireSlugs, task.Slug)
+		if bySlug {
+			retiredBySlug++
+		}
+		if !retire[task.Category] && !bySlug {
 			if refreezeReplaces(opts.Replace, task.Slug) {
 				replaceAt[len(kept)] = task
 			}
@@ -83,8 +91,11 @@ func (g Generator) Refreeze(ctx context.Context, frozen Suite, opts RefreezeOpti
 			freed++
 		}
 	}
-	if len(opts.Retire) != 0 && len(report.Retired) == 0 {
+	if len(opts.Retire) != 0 && len(report.Retired) == retiredBySlug {
 		return nil, report, fmt.Errorf("the frozen suite has no task in the retired categories")
+	}
+	if len(opts.RetireSlugs) != 0 && retiredBySlug == 0 {
+		return nil, report, fmt.Errorf("the frozen suite has no task whose slug starts with %s", strings.Join(opts.RetireSlugs, " or "))
 	}
 	if len(opts.Replace) != 0 && len(replaceAt) == 0 {
 		return nil, report, fmt.Errorf("the frozen suite has no task whose slug starts with %s", strings.Join(opts.Replace, " or "))

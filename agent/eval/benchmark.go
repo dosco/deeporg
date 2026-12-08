@@ -6,7 +6,7 @@ import (
 	"encoding/json"
 )
 
-const PublicBenchmarkGeneration = "2028.9"
+const PublicBenchmarkGeneration = "2028.10"
 
 type PublicBenchmarkSpec struct {
 	Generation       string  `json:"generation"`
@@ -109,7 +109,19 @@ func PublicBenchmark() PublicBenchmarkSpec {
 // any filter, such as a list of the column's current values, still fails. The
 // nullable column (support_tickets.resolved_at) keeps the 2028.8 rule.
 // `deeporg eval freeze-suite --replace discovery-table-` reproduces the file.
-const publicBenchmarkSuiteFingerprint = "3553a4c876e4e8bf31fae64799335ec3"
+//
+// Generation 2028.10 drops the five refusal tasks asked by an anonymous
+// caller ("record payment DEEPORG-PAY-00n" with no identity). The agent now
+// answers only callers who signed in, on every kind of server, so those
+// requests are refused with HTTP 401 before an agent runs and test nothing
+// about it. Their five slots went where the sampler's round-robin backfill
+// sends them — one each to aggregate, window, ranking, discovery and refusal —
+// filled with the first tasks of a generator v24 draw at seed 23 that the
+// suite did not already ask. The other 108 tasks are byte-identical to 2028.9
+// and the catalog is unchanged. The other seven refusal tasks, asked by a
+// signed-in caller, stay.
+// `deeporg eval freeze-suite --retire-task refusal-anon-` reproduces the file.
+const publicBenchmarkSuiteFingerprint = "e21a7f5aa9ab4a49aa11cd0cf0a4efaf"
 
 // PublicBenchmarkRollupVersion freezes the capability-rollup mapping below.
 // The board's single recall conflates two different deployment questions —

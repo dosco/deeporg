@@ -118,7 +118,7 @@ func (s1 *HttpService) apiV1AgentStatus(ns *string) http.Handler {
 		status.EvalFingerprint = agentEvalFingerprint(status)
 		// Suggestions are for the page and say nothing about how the agent
 		// is set up, so they stay out of the fingerprint.
-		if auth.IsAuth(r.Context()) || effectiveMode(s.conf) != modeAgentic {
+		if auth.IsAuth(s.applyIdentityContext(r.Context())) {
 			status.Starters = s.agentStarters()
 		}
 		_ = json.NewEncoder(w).Encode(status)
@@ -161,14 +161,6 @@ func (s1 *HttpService) apiV1Agent(ns *string) http.Handler {
 			writeAgentError(w, http.StatusMethodNotAllowed, "method not allowed")
 			return
 		}
-		// An agentic server answers only people who signed in. A caller with no
-		// identity can read nothing there, yet every turn spends model calls on
-		// the server's key, so it is turned away before anything runs.
-		if effectiveMode(s.conf) == modeAgentic && !auth.IsAuth(r.Context()) {
-			writeAgentError(w, http.StatusUnauthorized, "sign in to ask the agent")
-			return
-		}
-
 		var req gjagent.Request
 		// thread_id is a service-level field: it selects a persistent thread
 		// whose stored history replaces any history in the body.
@@ -201,6 +193,10 @@ func (s1 *HttpService) apiV1Agent(ns *string) http.Handler {
 		}
 
 		ctx = withWatchCreatedRecorder(s.applyIdentityContext(ctx))
+		if !auth.IsAuth(ctx) {
+			writeAgentError(w, http.StatusUnauthorized, agentSignInMessage(s.conf))
+			return
+		}
 		// Capabilities is server-derived and json:"-", so it is never taken from the
 		// request body; set it from the caller's identity context.
 		req.Capabilities = s.agentCapabilityProfile(ctx)
@@ -420,6 +416,17 @@ func agentRequestDeadline(conf *Config) time.Duration {
 		seconds = conf.Agent.TurnSeconds()
 	}
 	return time.Duration(seconds+30) * time.Second
+}
+
+// agentSignInMessage is what a caller with no identity is told. The agent
+// answers only people who signed in, in every mode: an anonymous turn reads
+// only what is open to everyone yet spends model calls on the server's key,
+// and nobody can be held to what it did.
+func agentSignInMessage(conf *Config) string {
+	if conf != nil && conf.Auth.Development && !conf.Serv.Production {
+		return "sign in to ask the agent: this server trusts development headers, so send X-User-ID"
+	}
+	return "sign in to ask the agent"
 }
 
 func writeAgentError(w http.ResponseWriter, status int, message string) {

@@ -363,7 +363,7 @@ func TestAgentShowThoughtsReachesTheRunner(t *testing.T) {
 	})
 	req := httptest.NewRequest(http.MethodPost, routeAgent, strings.NewReader(`{"instruction":"how many customers?"}`))
 	rec := httptest.NewRecorder()
-	hs.Agent(nil).ServeHTTP(rec, req)
+	hs.Agent(nil).ServeHTTP(rec, signedInAgentRequest(req))
 
 	if rec.Code != http.StatusOK {
 		t.Fatalf("expected 200, got %d: %s", rec.Code, rec.Body.String())
@@ -454,7 +454,7 @@ func TestAgentRESTScriptedResponseAndAuthContext(t *testing.T) {
 	req = req.WithContext(context.WithValue(req.Context(), core.UserIDKey, "user-1"))
 	rec := httptest.NewRecorder()
 
-	hs.Agent(nil).ServeHTTP(rec, req)
+	hs.Agent(nil).ServeHTTP(rec, signedInAgentRequest(req))
 
 	if rec.Code != http.StatusOK {
 		t.Fatalf("expected 200, got %d: %s", rec.Code, rec.Body.String())
@@ -487,41 +487,50 @@ func TestAgentRESTScriptedResponseAndAuthContext(t *testing.T) {
 	}
 }
 
-func TestAgentRESTNoAuthRunsAsAnon(t *testing.T) {
-	runner := &scriptedAgentRunner{resp: gjagent.Response{Status: gjagent.StatusAnswered, Answer: "ok"}}
-	withScriptedAgentRunner(t, runner)
+// The agent answers only callers who signed in, on every kind of server, over
+// REST and over the MCP ask tool. A server that trusts development headers says
+// which one to send.
+func TestAgentRefusesAnonymousCallersInEveryMode(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		auth Auth
+		want string
+	}{
+		{"no sign-in", Auth{Type: "none"}, "sign in to ask the agent"},
+		{"development headers", Auth{Type: "none", Development: true}, "send X-User-ID"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			runner := &scriptedAgentRunner{resp: gjagent.Response{Status: gjagent.StatusAnswered, Answer: "ok"}}
+			withScriptedAgentRunner(t, runner)
+			conf := &Config{
+				Core: core.Config{Sources: []core.SourceConfig{{Name: "graphjin", Kind: "database", Type: "sqlite"}}},
+				Serv: Serv{Auth: tc.auth, Agent: AgentConfig{Enabled: true}},
+			}
+			ah, err := auth.NewAuthHandlerFunc(conf.Auth)
+			if err != nil {
+				t.Fatalf("new auth handler: %v", err)
+			}
+			hs := newAgentHTTPTestService(conf)
 
-	conf := &Config{
-		Core: core.Config{Sources: []core.SourceConfig{{Name: "graphjin", Kind: "database", Type: "sqlite"}}},
-		Serv: Serv{
-			Auth:  Auth{Type: "none"},
-			Agent: AgentConfig{Enabled: true},
-		},
-	}
-	ah, err := auth.NewAuthHandlerFunc(conf.Auth)
-	if err != nil {
-		t.Fatalf("new auth handler: %v", err)
-	}
-	hs := newAgentHTTPTestService(conf)
+			req := httptest.NewRequest(http.MethodPost, routeAgent, strings.NewReader(`{"instruction":"ping"}`))
+			rec := httptest.NewRecorder()
+			hs.Agent(ah).ServeHTTP(rec, req)
+			if rec.Code != http.StatusUnauthorized || !strings.Contains(rec.Body.String(), tc.want) {
+				t.Fatalf("anonymous agent request = %d %s, want 401 with %q", rec.Code, rec.Body.String(), tc.want)
+			}
 
-	req := httptest.NewRequest(http.MethodPost, routeAgent, strings.NewReader(`{"instruction":"ping"}`))
-	rec := httptest.NewRecorder()
-	hs.Agent(ah).ServeHTTP(rec, req)
-
-	if rec.Code != http.StatusOK {
-		t.Fatalf("expected no-auth agent request to reach handler, got %d: %s", rec.Code, rec.Body.String())
-	}
-	if got := runner.ctx.Value(core.UserIDKey); got != nil {
-		t.Fatalf("no-auth request should not invent user_id, got %v", got)
-	}
-	if runner.req.Capabilities == nil {
-		t.Fatal("capability profile was not injected")
-	}
-	if got := runner.req.Capabilities.RoleClass; got != "anon" {
-		t.Fatalf("RoleClass = %q, want anon", got)
-	}
-	if runner.req.Capabilities.Authenticated {
-		t.Fatal("no-auth request should not be marked authenticated")
+			ms := &mcpServer{service: hs.Load().(*graphjinService)}
+			res, err := ms.handleAskGraphJinAgent(context.Background(), newToolRequest(map[string]any{"instruction": "ping"}))
+			if err != nil || res == nil || !res.IsError || len(res.Content) == 0 {
+				t.Fatalf("anonymous MCP ask = %+v, %v, want a tool error", res, err)
+			}
+			if text, _ := res.Content[0].(mcp.TextContent); !strings.Contains(text.Text, tc.want) {
+				t.Fatalf("anonymous MCP ask = %+v, want %q", res.Content, tc.want)
+			}
+			if runner.ctx != nil {
+				t.Fatal("the agent ran for an anonymous caller")
+			}
+		})
 	}
 }
 
@@ -633,7 +642,7 @@ func TestAskGraphJinAgentMCPStructuredResponse(t *testing.T) {
 	ms := mockMcpServerWithConfig(MCPConfig{})
 	ms.service.conf.Agent.Enabled = true
 	ms.service.conf.Agent.TimeoutSeconds = 12
-	res, err := ms.handleAskGraphJinAgent(context.Background(), newToolRequest(map[string]any{
+	res, err := ms.handleAskGraphJinAgent(signedInAgentContext(), newToolRequest(map[string]any{
 		"instruction": "run approved query",
 		"max_steps":   float64(2),
 	}))
@@ -686,7 +695,7 @@ func TestAskGraphJinAgentMCPRefusalAndNotices(t *testing.T) {
 
 	ms := mockMcpServerWithConfig(MCPConfig{})
 	ms.service.conf.Agent.Enabled = true
-	res, err := ms.handleAskGraphJinAgent(context.Background(), newToolRequest(map[string]any{
+	res, err := ms.handleAskGraphJinAgent(signedInAgentContext(), newToolRequest(map[string]any{
 		"instruction": "run approved query",
 	}))
 	if err != nil {
@@ -758,7 +767,7 @@ func TestAskGraphJinAgentRequiresServerModelCredentials(t *testing.T) {
 	ms.service.conf.Agent.APIKeyEnv = keyEnv
 	ms.service.gj = &core.GraphJin{}
 
-	res, err := ms.handleAskGraphJinAgent(context.Background(), newToolRequest(map[string]any{
+	res, err := ms.handleAskGraphJinAgent(signedInAgentContext(), newToolRequest(map[string]any{
 		"instruction": "List one saved query.",
 	}))
 	if err != nil {
@@ -797,7 +806,7 @@ func TestAgentRESTInjectsCapabilityProfileNotSpoofable(t *testing.T) {
 	req = req.WithContext(context.WithValue(req.Context(), core.UserRoleKey, "support"))
 	rec := httptest.NewRecorder()
 
-	hs.Agent(nil).ServeHTTP(rec, req)
+	hs.Agent(nil).ServeHTTP(rec, signedInAgentRequest(req))
 
 	if rec.Code != http.StatusOK {
 		t.Fatalf("expected 200, got %d: %s", rec.Code, rec.Body.String())
@@ -820,7 +829,7 @@ func TestAskGraphJinAgentMCPInjectsCapabilityProfile(t *testing.T) {
 	ms := mockMcpServerWithConfig(MCPConfig{})
 	ms.service.conf.Agent.Enabled = true
 
-	ctx := context.WithValue(context.Background(), core.UserRoleKey, "admin")
+	ctx := context.WithValue(signedInAgentContext(), core.UserRoleKey, "admin")
 	res, err := ms.handleAskGraphJinAgent(ctx, newToolRequest(map[string]any{
 		"instruction": "inspect config",
 	}))
@@ -870,7 +879,7 @@ func TestAgentRESTNamespaceRouteWins(t *testing.T) {
 	body := `{"instruction":"find customers","namespace":"tenant_b"}`
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/ns/tenant_a/agent", strings.NewReader(body))
 	rec := httptest.NewRecorder()
-	hs.AgentWithNS(nil, "tenant_a").ServeHTTP(rec, req)
+	hs.AgentWithNS(nil, "tenant_a").ServeHTTP(rec, signedInAgentRequest(req))
 
 	if rec.Code != http.StatusOK {
 		t.Fatalf("expected 200, got %d: %s", rec.Code, rec.Body.String())
@@ -903,7 +912,7 @@ func TestAgentProviderFailureRedactedAcrossRESTSSEAndMCP(t *testing.T) {
 			req := httptest.NewRequest(http.MethodPost, routeAgent, strings.NewReader(`{"instruction":"test provider failure"}`))
 			req.Header.Set("Accept", accept)
 			rec := httptest.NewRecorder()
-			hs.Agent(nil).ServeHTTP(rec, req)
+			hs.Agent(nil).ServeHTTP(rec, signedInAgentRequest(req))
 			body := rec.Body.String()
 			if strings.Contains(body, secret) {
 				t.Fatalf("%s response leaked provider credentials: %s", accept, body)
@@ -921,7 +930,7 @@ func TestAgentProviderFailureRedactedAcrossRESTSSEAndMCP(t *testing.T) {
 	ms.service.conf.Agent.APIKeyEnv = keyEnv
 	runner := &scriptedAgentRunner{err: rawErr}
 	withScriptedAgentRunner(t, runner)
-	res, err := ms.handleAskGraphJinAgent(context.Background(), newToolRequest(map[string]any{"instruction": "test provider failure"}))
+	res, err := ms.handleAskGraphJinAgent(signedInAgentContext(), newToolRequest(map[string]any{"instruction": "test provider failure"}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -956,7 +965,7 @@ func TestAgentRESTSSEStreamsActionsAndResult(t *testing.T) {
 	req := httptest.NewRequest(http.MethodPost, routeAgent, strings.NewReader(`{"instruction":"stream this"}`))
 	req.Header.Set("Accept", "text/event-stream")
 	rec := httptest.NewRecorder()
-	hs.Agent(nil).ServeHTTP(rec, req)
+	hs.Agent(nil).ServeHTTP(rec, signedInAgentRequest(req))
 
 	if rec.Code != http.StatusOK {
 		t.Fatalf("expected 200, got %d: %s", rec.Code, rec.Body.String())
@@ -1085,7 +1094,7 @@ func TestAskGraphJinAgentMCPHistoryArg(t *testing.T) {
 	withScriptedAgentRunner(t, runner)
 	ms := mockMcpServerWithConfig(MCPConfig{})
 	ms.service.conf.Agent.Enabled = true
-	res, err := ms.handleAskGraphJinAgent(context.Background(), newToolRequest(args))
+	res, err := ms.handleAskGraphJinAgent(signedInAgentContext(), newToolRequest(args))
 	if err != nil {
 		t.Fatalf("handleAskGraphJinAgent: %v", err)
 	}
@@ -1107,7 +1116,7 @@ func TestAskGraphJinAgentMCPProgressTokenSetsObserver(t *testing.T) {
 
 	req := newToolRequest(map[string]any{"instruction": "with progress"})
 	req.Params.Meta = &mcp.Meta{ProgressToken: "tok-1"}
-	res, err := ms.handleAskGraphJinAgent(context.Background(), req)
+	res, err := ms.handleAskGraphJinAgent(signedInAgentContext(), req)
 	if err != nil {
 		t.Fatalf("handleAskGraphJinAgent: %v", err)
 	}
@@ -1237,4 +1246,19 @@ func TestFailedDataAgentQuestionsAreLoggedWithTheirReason(t *testing.T) {
 			t.Fatalf("delegate %d reason = %v, want %q", delegate, got, want[delegate])
 		}
 	}
+}
+
+// signedInAgentContext is the context of a caller who signed in. The agent
+// answers no one else.
+func signedInAgentContext() context.Context {
+	return context.WithValue(context.Background(), core.UserIDKey, "tester")
+}
+
+// signedInAgentRequest is req sent by a caller who signed in, as "tester"
+// unless the request already names someone.
+func signedInAgentRequest(req *http.Request) *http.Request {
+	if req.Context().Value(core.UserIDKey) != nil {
+		return req
+	}
+	return req.WithContext(context.WithValue(req.Context(), core.UserIDKey, "tester"))
 }

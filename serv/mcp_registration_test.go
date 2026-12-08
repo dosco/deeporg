@@ -409,7 +409,7 @@ func TestHandleAskGraphJinAgentRequiresInstruction(t *testing.T) {
 	ms := mockMcpServerWithConfig(MCPConfig{})
 	ms.service.conf.Agent.Enabled = true
 	ms.service.gj = &core.GraphJin{}
-	res, err := ms.handleAskGraphJinAgent(context.Background(), newToolRequest(map[string]any{}))
+	res, err := ms.handleAskGraphJinAgent(signedInAgentContext(), newToolRequest(map[string]any{}))
 	if err != nil {
 		t.Fatalf("handleAskGraphJinAgent: %v", err)
 	}

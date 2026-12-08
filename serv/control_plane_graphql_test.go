@@ -596,9 +596,15 @@ func TestGraphQLControlPlaneWorkflowLifecycleSorting(t *testing.T) {
 }
 
 func TestGraphQLControlPlaneAllowsMixedSystemAndAppRoots(t *testing.T) {
-	svc := newControlPlaneGraphQLTestService(t, MCPConfig{}, createSQLiteDBFile(t, "app.sqlite3", true))
+	// users has no account column, which by default closes it to everyone,
+	// and a table nobody may read does not exist to them. Open it to anyone
+	// signed in so the query reaches both roots.
+	svc := newControlPlaneGraphQLTestServiceWithConfig(t, MCPConfig{}, createSQLiteDBFile(t, "app.sqlite3", true), func(conf *Config) {
+		conf.Core.Sources[0].Access.Read = core.AccessModeAuthenticated
+	})
 
-	res, err := svc.gj.GraphQL(context.Background(), `query {
+	signedIn := context.WithValue(context.Background(), core.UserIDKey, "tester")
+	res, err := svc.gj.GraphQL(signedIn, `query {
 		users { id }
 		gj_catalog(limit: 1) { id }
 	}`, nil, &core.RequestConfig{})

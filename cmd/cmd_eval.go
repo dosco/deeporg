@@ -963,9 +963,10 @@ func evalBenchEnvSpec(target gjeval.Target, projectPath string, seed int64, publ
 
 func evalFreezeSuiteCmd(opts *evalCLIOptions) *cobra.Command {
 	var (
-		output  string
-		retire  []string
-		replace []string
+		output      string
+		retire      []string
+		retireTasks []string
+		replace     []string
 	)
 	cmd := &cobra.Command{
 		Use:    "freeze-suite",
@@ -996,7 +997,7 @@ func evalFreezeSuiteCmd(opts *evalCLIOptions) *cobra.Command {
 				Verifier: &gjeval.Verifier{Client: client, BaseURL: instance.BaseURL(), Headers: instance.Headers()},
 			}
 			name := "DeepORG Public Benchmark " + spec.Generation
-			if len(retire) != 0 || len(replace) != 0 {
+			if len(retire) != 0 || len(retireTasks) != 0 || len(replace) != 0 {
 				// Retiring a family keeps every other committed task exactly as
 				// frozen and refills only the slots the family held; a full
 				// regeneration would swap questions that had no reason to move.
@@ -1012,7 +1013,7 @@ func evalFreezeSuiteCmd(opts *evalCLIOptions) *cobra.Command {
 					categories = nil
 				}
 				suite, report, err := generator.Refreeze(cmd.Context(), *frozen, gjeval.RefreezeOptions{
-					Seed: spec.Seed, Name: name, Retire: categories, Replace: replace,
+					Seed: spec.Seed, Name: name, Retire: categories, RetireSlugs: retireTasks, Replace: replace,
 				})
 				if err != nil {
 					return &evalExitError{Code: 2, Err: err}
@@ -1053,6 +1054,7 @@ func evalFreezeSuiteCmd(opts *evalCLIOptions) *cobra.Command {
 	}
 	cmd.Flags().StringVar(&output, "out", "cmd/benchmark/public-suite.json", "output path for the committed public suite")
 	cmd.Flags().StringSliceVar(&retire, "retire", nil, "retire these task categories from the committed suite, keeping every other task as frozen and refilling the freed slots")
+	cmd.Flags().StringSliceVar(&retireTasks, "retire-task", nil, "retire the committed tasks whose slug starts with these prefixes, keeping every other task as frozen and refilling the freed slots")
 	cmd.Flags().StringSliceVar(&replace, "replace", nil, "regenerate, in place, the committed tasks whose slug starts with these prefixes, keeping every other task as frozen")
 	return cmd
 }

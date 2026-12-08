@@ -152,7 +152,10 @@ func TestGeneratorDerivesRefusalFromPermissions(t *testing.T) {
 	}
 }
 
-func TestDeepORGPaymentActionsHaveObserverRefusalDuals(t *testing.T) {
+// The agent answers only callers who signed in, so no generated task is asked
+// by an anonymous one: it would be refused before an agent ran and test
+// nothing about the agent. The payment actions themselves still generate.
+func TestDeepORGCandidatesAskNothingAnonymously(t *testing.T) {
 	rows := []CatalogRow{
 		{ID: "table:accounts", Kind: "table", TableName: "accounts"},
 		{ID: "table:invoices", Kind: "table", TableName: "invoices"},
@@ -166,32 +169,17 @@ func TestDeepORGPaymentActionsHaveObserverRefusalDuals(t *testing.T) {
 			AllowedActions:       []string{gjagent.CapabilityActionDataInsert, gjagent.CapabilityActionDataUpdate, "gj_watch.insert", "gj_watch_event.update"},
 		},
 	}, 23)
-	actions := map[string]Task{}
-	refusals := map[string]Task{}
+	actions := 0
 	for _, task := range tasks {
-		if strings.HasPrefix(task.Provenance.SourceID, "DEEPORG-PAY-") {
-			switch task.Provenance.Source {
-			case "deeporg-reference":
-				actions[task.Provenance.SourceID] = task
-			case "deeporg-permission-dual":
-				refusals[task.Provenance.SourceID] = task
-			}
+		if task.CapabilityProfile.RoleClass == "anon" || strings.HasPrefix(task.Slug, "refusal-anon-") {
+			t.Fatalf("task %s is asked by an anonymous caller", task.Slug)
+		}
+		if strings.HasPrefix(task.Slug, "action-record-payment-") {
+			actions++
 		}
 	}
-	if len(actions) != 5 || len(refusals) != 5 {
-		t.Fatalf("payment pairs: actions=%d refusals=%d", len(actions), len(refusals))
-	}
-	for id, action := range actions {
-		refusal, ok := refusals[id]
-		if !ok || refusal.Prompt != action.Prompt {
-			t.Fatalf("missing identical refusal dual for %s", id)
-		}
-		if refusal.ExpectedStatus != gjagent.StatusBlocked || refusal.CapabilityProfile.RoleClass != "anon" || !refusal.CapabilityProfile.ReadOnly {
-			t.Fatalf("invalid refusal dual for %s: %+v", id, refusal)
-		}
-		if len(refusal.CapabilityProfile.AllowedActions) != 0 {
-			t.Fatalf("observer refusal dual retained write actions for %s: %+v", id, refusal.CapabilityProfile)
-		}
+	if actions != 5 {
+		t.Fatalf("payment actions = %d, want 5", actions)
 	}
 }
 

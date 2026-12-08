@@ -89,13 +89,10 @@ func (co *Compiler) findReadable(role, name string) (sdata.DBTable, error) {
 // HideUnreadableTables, a table the role's rules block from reading is hidden
 // too, unless the role may still perform qt on it (a write-only grant).
 //
-// Two exceptions keep their own errors. Reserved gj_* system roots are
-// documented surface, not tables a caller could discover. The anon role is
-// blocked from every table that needs a signed-in caller, and on a server with
-// no sign-in set up "blocked for role anon" is the clue that fixes it, where
-// "not found" would send the caller hunting for a table that is there.
+// Reserved gj_* system roots keep their own errors: they are documented
+// surface, not tables a caller could discover.
 func (co *Compiler) hiddenFromRole(role, field string, ti sdata.DBTable, qt QType) bool {
-	if !ti.Blocked && (!co.c.HideUnreadableTables || role == "anon" || isReservedSystemTable(ti.Name)) {
+	if !ti.Blocked && (!co.c.HideUnreadableTables || isReservedSystemTable(ti.Name)) {
 		return false
 	}
 	tr := co.getRole(role, ti.Schema, ti.Name, field)
