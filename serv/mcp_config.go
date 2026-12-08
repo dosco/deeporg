@@ -874,6 +874,14 @@ func (ms *mcpServer) finishConfigUpdate(ctx context.Context, result ConfigUpdate
 // handleUpdateCurrentConfig updates the configuration and reloads
 func (ms *mcpServer) handleUpdateCurrentConfig(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 	ctx = ms.effectiveContext(ctx)
+	// A dry run changes nothing, so validate_config stays open to everyone
+	// who can call it.
+	if mode, _ := req.GetArguments()["mode"].(string); isAgentCaller(ctx) && !strings.EqualFold(strings.TrimSpace(mode), "validate") {
+		errs := []string{errAgentConfigChange.Error()}
+		return ms.finishConfigUpdate(ctx, ConfigUpdateResult{
+			Message: errAgentConfigChange.Error(), Errors: errs, Mode: mode, ErrorsJSON: jsonStringValue(errs),
+		})
+	}
 	if ms.service != nil {
 		lock := ms.service.configLocker()
 		lock.Lock()

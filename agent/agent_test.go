@@ -1066,8 +1066,16 @@ func TestBlockedConfigWriteIntentForcesPolicyRefusal(t *testing.T) {
 			profile:     &CapabilityProfile{BlockedSystemRoots: []string{systemRootConfig}},
 		},
 		{
+			// The agent changes no configuration for an admin either: an
+			// admin makes the change from the console, the CLI or the files.
 			name:        "admin config write",
 			instruction: "Add a new admin role to the GraphJin config.",
+			profile:     &CapabilityProfile{RoleClass: "admin", AvailableSystemRoots: []string{systemRootConfig}},
+			wantBlocked: true,
+		},
+		{
+			name:        "admin config read",
+			instruction: "Explain the GraphJin config fields.",
 			profile:     &CapabilityProfile{RoleClass: "admin", AvailableSystemRoots: []string{systemRootConfig}},
 		},
 	}

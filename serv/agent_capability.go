@@ -26,13 +26,21 @@ func (s *graphjinService) agentCapabilityProfile(ctx context.Context) *gjagent.C
 		return nil
 	}
 	roots := systemRootNames(mp.AvailableRoots)
-	actions := mp.AllowedActions
+	// The agent changes no configuration, whatever the caller's role, so its
+	// profile offers no configuration write (agent_config_guard.go).
+	actions := withoutConfigWrites(mp.AllowedActions)
+	tools := make([]string, 0, len(mp.AvailableTools))
+	for _, tool := range mp.AvailableTools {
+		if tool != "update_current_config" {
+			tools = append(tools, tool)
+		}
+	}
 	return &gjagent.CapabilityProfile{
 		RoleClass:             mp.RoleClass,
 		Authenticated:         mp.Authenticated,
 		Mode:                  mp.Mode,
 		CatalogRevision:       mp.CatalogRevision,
-		AvailableTools:        mp.AvailableTools,
+		AvailableTools:        tools,
 		AllowedActions:        actions,
 		AvailableSystemRoots:  roots,
 		BlockedSystemRoots:    systemRootNames(mp.BlockedRoots),

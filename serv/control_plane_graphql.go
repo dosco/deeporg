@@ -1013,6 +1013,10 @@ func (h controlPlaneGraphQL) runWorkflow(ctx context.Context, root core.ManagedM
 }
 
 func (h controlPlaneGraphQL) mutateConfig(ctx context.Context, root core.ManagedMutationRoot) (map[string]any, error) {
+	// Before the switch below, whose refusal names how to turn updates on.
+	if isAgentCaller(ctx) {
+		return nil, errAgentConfigChange
+	}
 	if !h.service.conf.MCP.AllowConfigUpdates {
 		return nil, fmt.Errorf("config updates are not allowed; enable mcp.allow_config_updates; next_action: query_catalog(search: \"enable config updates gj_config.update\")")
 	}

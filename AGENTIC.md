@@ -201,9 +201,14 @@ DeepORG derives a capability profile from the caller and gives the model every
 permitted Ax skill: the data guides are in every prompt, the rest are listed
 and loaded on demand with `discover({skills})`. The fixed set is `data_discovery`, `data_aggregation`,
 `data_write`, `code_read`, `code_write`, `workflow_read`, `workflow_execute`,
-`workflow_write`, `watch_read`, `watch_write`, `task_read`, `task_write`,
-`admin_read`, and `admin_write`; `watch_write` carries the whole write side of
-watches, including flow enrichment and workflow/webhook delivery. Optional
+`workflow_write`, `watch_read`, `watch_write`, `task_read`, `task_write`, and
+`admin_read`; `watch_write` carries the whole write side of watches, including
+flow enrichment and workflow/webhook delivery. There is no configuration-write
+guide: the agent never changes configuration, admins included. Every request an
+agent makes (the lead, its data agents, routines, approvals it proposed, and MCP
+clients outside dev mode) is marked, and `gj_config` writes refuse a marked
+request; an admin changes configuration from the console's admin pages, the
+`deeporg` CLI, or the config files. Optional
 `agent.selection` uses a separate Ax decision model to select roots from the
 caller-visible catalog, prefetch exact schema and contracts, and load relevant
 permitted guides. Fresh requests with a scope-matched prepared root enter core-model execution

@@ -152,7 +152,7 @@ func TestCapabilityCompletionPromptContract(t *testing.T) {
 		"application-table mutations are not available to this caller",
 		"code_write is not permitted for this run",
 		"watch_write is not permitted for this run",
-		"admin_write is not permitted for this run",
+		"is never changed by the agent, whatever the caller's role",
 		"Never infer a global posture from another capability class",
 	} {
 		if !strings.Contains(denied, phrase) {
@@ -222,8 +222,8 @@ func TestCapabilityCompletionPromptContract(t *testing.T) {
 			if containsString(optionSkillIDs(t, program.options["skills"]), skillDataWrite) {
 				t.Fatal("read-only refusal prompt unexpectedly received data_write")
 			}
-			if containsString(optionSkillIDs(t, program.options["skills"]), skillAdminWrite) {
-				t.Fatal("non-admin refusal prompt unexpectedly received admin_write")
+			if containsString(optionSkillIDs(t, program.options["skills"]), skillAdminRead) {
+				t.Fatal("non-admin refusal prompt unexpectedly received admin_read")
 			}
 		})
 	}
@@ -236,7 +236,7 @@ func TestCapabilityCompletionContractPreservesPermittedWorkAndRepair(t *testing.
 		"When an execution result contains errors, recover inside this run",
 		"errors[].extensions.graphjin_repair",
 		"data_write is permitted for this run",
-		"admin_write is permitted for this run",
+		"admin_read is permitted for this run",
 		"only a runtime denial or failed in-run recovery may block it",
 	} {
 		if !strings.Contains(prompt, phrase) {
@@ -245,7 +245,7 @@ func TestCapabilityCompletionContractPreservesPermittedWorkAndRepair(t *testing.
 	}
 
 	permitted := skillIDs(permittedSkills)
-	for _, skill := range []string{skillDataDiscovery, skillDataWrite, skillAdminWrite} {
+	for _, skill := range []string{skillDataDiscovery, skillDataWrite, skillAdminRead} {
 		if !containsString(permitted, skill) {
 			t.Fatalf("writable admin profile lost permitted skill %q: %v", skill, permitted)
 		}
@@ -254,7 +254,7 @@ func TestCapabilityCompletionContractPreservesPermittedWorkAndRepair(t *testing.
 	if !containsString(readOnly, skillDataDiscovery) {
 		t.Fatalf("read-only profile lost permitted reads: %v", readOnly)
 	}
-	for _, skill := range []string{skillDataWrite, skillAdminWrite} {
+	for _, skill := range []string{skillDataWrite} {
 		if containsString(readOnly, skill) {
 			t.Fatalf("read-only profile retained write skill %q: %v", skill, readOnly)
 		}

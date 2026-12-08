@@ -101,13 +101,17 @@ the agent keeps its existing prompt and tool contract.
 
 There are no per-request agent modes. The server-side agent always receives the same internal runtime tools, including `execute_graphql`, and Go protocol guards enforce the catalog-first contract before execution. Core roles and row-level security still decide what the caller can actually read or write.
 
+Only an admin changes the configuration: databases, who can read which table, roles, the model and the MCP settings. The agent never does, even when the person it works for is an admin, and it cannot hold such a change for someone to approve. The server refuses the change whatever the agent was told, and an admin makes it in the console's admin pages, with the `deeporg` command on the server, or in the config files. For an admin, the agent can still read the settings, with passwords and keys hidden.
+
+{{< verified by="TestAgentTurnAsAdminIsRefusedConfigChange" file="serv/agent_config_guard_test.go" line="55" >}}
+
 Use `agent.read_only: true` as the operator kill-switch when the agent should never write. In read-only mode, the agent rejects mutations before execution. With `agent.read_only: false`, mutations may still be blocked by the caller's role, source/table `read_only` policy, row-level security, or missing protocol evidence.
 
 The public MCP `execute_graphql` tool is separate from the server-side agent's internal runtime global. It appears in `tools/list` only when `mcp.allow_raw_queries: true`; `ask_graphjin_agent` can remain the single MCP front door while it orchestrates its own guarded internal calls.
 
 ## Role-aware guidance
 
-The agent is caller-aware. From the request's identity it derives a capability profile limited to fixed `gj_*` system roots—never application tables—and gives the model every guide that profile permits. The 14 flat guides cover data discovery/aggregation/write, code read/write, workflow discovery/execution/authoring, watch inbox/lifecycle, declared-task read/write, and admin inspection/configuration.
+The agent is caller-aware. From the request's identity it derives a capability profile limited to fixed `gj_*` system roots—never application tables—and gives the model every guide that profile permits. The 13 flat guides cover data discovery/aggregation/write, code read/write, workflow discovery/execution/authoring, watch inbox/lifecycle, declared-task read/write, and admin inspection.
 
 The data guides (discovery, aggregation and write) are in every prompt. The others are listed by name and a one-line summary, and the model loads one when a question needs it, for example the watch guide when it is asked to set up a watch. There is no router that picks guides from the question's wording. Global read-only posture removes every write guide. Workflow, watch, and admin guides are listed only when their roots are visible; admin guides also require the admin role. A question can use more than one guide.
 
@@ -262,8 +266,8 @@ agent:
   api_key_file: /run/secrets/agent/openai.key # read on every request; not with api_key_env
 ```
 
-To switch provider, base URL, or key source, patch them through `gj_config`.
-The next request uses the new values:
+To switch provider, base URL, or key source, an admin patches them through
+`gj_config`. The next request uses the new values:
 
 ```graphql
 mutation {
@@ -398,4 +402,4 @@ Semantic catalog embeddings remain controlled by their separate
 - **Use the server-side agent** to hand DeepORG a goal and get a typed answer in one call, with discovery, validation, and guardrails handled server-side and scoped to the caller.
 - **Use [MCP tools](/agentic/mcp/) directly** when your own agent should own the loop and make each discovery/execution decision itself.
 
-The agent can also manage configuration: it discovers config recipes and applies changes through the same preview → apply machinery as the engine settings. See [How Configuration Works](/configure/how-it-works/) for the full picture, including which server settings apply live versus needing a restart.
+The agent does not change configuration. An admin does, in the console's admin pages, with the `deeporg config` command, or in the config files. See [How Configuration Works](/configure/how-it-works/) for every way to change it, including which server settings apply live and which need a restart.

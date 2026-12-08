@@ -74,6 +74,10 @@ func (ms *mcpServer) callerAllowedActions(ctx context.Context) []string {
 
 	out := make([]string, 0, len(actions))
 	for action := range actions {
+		// An agent changes no configuration, whatever its role.
+		if isAgentCaller(ctx) && configWriteAction(action) {
+			continue
+		}
 		out = append(out, action)
 	}
 	sort.Strings(out)

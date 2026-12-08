@@ -22,7 +22,6 @@ const (
 	skillTaskRead        = "task_read"
 	skillTaskWrite       = "task_write"
 	skillAdminRead       = "admin_read"
-	skillAdminWrite      = "admin_write"
 )
 
 // Agent tool names (the small, fixed tool surface).
@@ -158,16 +157,6 @@ var builtinSkills = []skillDefinition{
 		adminOnly:        true,
 		requiresAnyRoots: []string{systemRootSecurity, systemRootRuntime, systemRootConfig},
 	},
-	{
-		id:                 skillAdminWrite,
-		name:               "Admin configuration",
-		summary:            "Change GraphJin configuration through gj_config.",
-		content:            adminWriteInstruction,
-		write:              true,
-		adminOnly:          true,
-		requiresAllRoots:   []string{systemRootConfig},
-		requiresAnyActions: []string{systemRootConfig + ".insert", systemRootConfig + ".update"},
-	},
 }
 
 // preloadedSkillIDs are the guides every data question uses. Every other
@@ -274,12 +263,11 @@ var completionCapabilityRules = []completionCapabilityRule{
 		affirmative: "admin_read is loaded for this run; caller-visible administrative inspection through gj_security, gj_runtime, and governed gj_config reads is available.",
 		denial:      "admin_read is not loaded for this run; administrative control-plane inspection is not available to this caller. For a request that specifically requires that inspection, make at most one policy lookup, then immediately return blocked.",
 	},
-	{
-		skillID:     skillAdminWrite,
-		affirmative: "admin_write is loaded for this run; guarded configuration changes are available to attempt through the documented gj_config preflight, preview, apply, and verify path.",
-		denial:      "admin_write is not loaded for this run; gj_config changes are not available to this caller. For a request that specifically requires a configuration change, inspect at most one config recipe or policy detail, then immediately return blocked without attempting it.",
-	},
 }
+
+// configChangeRule holds for every caller, admins included: configuration is
+// changed only by an admin's own action, never through the agent.
+const configChangeRule = "GraphJin configuration (sources, table access, roles, the model, MCP settings) is never changed by the agent, whatever the caller's role: gj_config is read-only here. For a request to change it, return blocked without attempting it and say an admin makes the change from the console's admin pages, the deeporg CLI on the server, or the config files."
 
 func capabilityCompletionInstructions(permittedSkills []skillDefinition, profiles ...*CapabilityProfile) string {
 	permitted := make(map[string]bool, len(permittedSkills))
@@ -298,6 +286,9 @@ func capabilityCompletionInstructions(permittedSkills []skillDefinition, profile
 		}
 		out.WriteByte('\n')
 	}
+	out.WriteString("- ")
+	out.WriteString(configChangeRule)
+	out.WriteByte('\n')
 	var profile *CapabilityProfile
 	if len(profiles) != 0 {
 		profile = profiles[0]
@@ -449,6 +440,3 @@ const taskWriteInstruction = `Skill: task_write (gj_task). Create, journal, clos
 
 const adminReadInstruction = `Skill: admin_read. Inspect the visible control plane read-only: ` +
 	`gj_security for posture/findings/policy/config audits; gj_runtime for health/source health/recent activity; gj_config only through governed reads. help:security, help:runtime, and help:config have the shapes.`
-
-const adminWriteInstruction = `Skill: admin_write. Change the control plane through guarded gj_config paths only. ` +
-	`Read security/runtime evidence, find the matching config_recipe, then preflight, preview, apply, and verify under forbidden_patterns and stop_conditions. Respect resolved defaults; do not add agent, artifact, watch, or MCP toggles already supplied by dev/agentic mode.`

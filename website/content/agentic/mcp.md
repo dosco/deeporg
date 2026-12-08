@@ -134,7 +134,7 @@ Three **dev-mode** tools do this. They are registered even when the built-in age
 | `validate_config` | A real dry run, not a lint. Runs the entire update pipeline — databases actually connected, schema actually discovered, reload impact classified — then discards the staged runtime. Returns `valid`, errors, a change summary, `scope`, `reload_mode`, and `reload_strategy`. Nothing is written, not even a preview. |
 | `update_current_config` | Applies the change and reloads. Additionally requires `mcp.allow_config_updates`. |
 
-### What an agent can change
+### What these tools can change
 
 Databases, roles and RBAC in full (per-role, per-table `query`/`insert`/`update`/`upsert`/`delete` with `limit`, `filters`, `columns`, `presets`, and `block`), source access policy, tables, blocklist, functions, resolvers, relationships, workflows, and an allowlisted slice of `serv` — the agent's `model`, `max_steps`, `timeout_seconds`, `read_only`, `return_trace`, plus `log_level`, `log_format`, `web_ui`, `http_compress`, `server_timing`, and `rate_limiter`.
 
@@ -150,13 +150,15 @@ Database changes are all-or-nothing: every new or changed connection is tested l
 | System database names | `postgres`, `mysql`, `information_schema`, `master` and friends are rejected unless explicitly allowed. |
 | Plaintext secrets | Rejected unless a local keystore key is configured. `gj_config` reports `serv.secrets_keystore_configured` so a client can check first. |
 
-Beyond dev, the doors close. In **agentic** mode these tools are not registered at all; config writes move to the `gj_config` GraphQL root, which is admin-only and still needs `mcp.allow_config_updates` — the shipped `agentic.yml` sets it to `false`. In **production** the surface is off and fails closed.
+Beyond dev, an MCP client cannot change the configuration at all. In **agentic** and **production** mode these tools are not registered, and a `gj_config` change sent through `execute_graphql` is refused, even when the client signs in as an admin: a client connected to a running server acts for someone, and only an admin changes that server's configuration, in the console's admin pages, with the `deeporg` command on the server, or in the config files. The built-in agent is refused the same way in every mode.
+
+{{< verified by="TestMCPClientAsAdminIsRefusedConfigChange" file="serv/agent_config_guard_test.go" line="166" >}}
 
 Note that the source-mode `preview` → `apply` handshake is a consistency guard, not a human approval step: `apply` must carry the `preview_id` and the exact same payload, matched by catalog revision and payload hash.
 
-### Recipes an agent can follow
+### Recipes your IDE can follow
 
-The catalog ships 15 `config_recipe` rows, each with preflight checks, the apply mutation, verification, and stop conditions. An agent finds them through `query_catalog` — adding a role, setting source access defaults, classifying tables, enabling artifacts, tasks or watches, rate limiting, agent tuning, JWT auth, Redis caching, uploads, and production hardening.
+The catalog ships 15 `config_recipe` rows, each with preflight checks, the apply mutation, verification, and stop conditions. Your IDE finds them through `query_catalog`; the built-in agent does not see them, because it changes no configuration. They cover adding a role, setting source access defaults, classifying tables, enabling artifacts, tasks or watches, rate limiting, agent tuning, JWT auth, Redis caching, uploads, and production hardening.
 
 See [How Configuration Works](/configure/how-it-works/) for every config interface, including the `deeporg config` CLI and `GJ_*` environment variables.
 

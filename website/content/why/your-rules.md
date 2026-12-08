@@ -66,6 +66,7 @@ The agent has no sign-in mode of its own. Every query it writes passes through t
 
 {{< grid >}}
 
+- **Only an admin changes the configuration.** Databases, who can read which table, roles, the model and the MCP settings change only when an admin changes them, in the console's admin pages, with the `deeporg` command on the server, or in the config files. The agent cannot change them, even in a conversation an admin started, and it cannot ask for such a change to be approved.
 - **Read-only stays read-only.** `read_only: true` on a source is final. A config change made through an assistant cannot turn it writable.
 - **One switch makes the agent read-only.** `agent.read_only` limits it to reading and discovery, whatever a role allows.
 - **Secrets stay out of reach.** Config values are redacted wherever they can be read, and a runtime change accepts a reference to a secret, not the secret.

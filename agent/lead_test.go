@@ -594,8 +594,9 @@ func TestLeadClarificationIsAReplyNotAnError(t *testing.T) {
 }
 
 // The lead learns what this caller may change from the same check that gates
-// the worker's guides, so a non-admin asking for a config change is refused
-// up front instead of being asked which role to add.
+// the worker's guides, so a config change is refused up front instead of the
+// caller being asked which role to add. No caller, admins included, may ask
+// the agent to change configuration.
 func TestLeadPermissionsFollowTheCallersAccess(t *testing.T) {
 	admin := &CapabilityProfile{RoleClass: "admin", Authenticated: true,
 		AvailableSystemRoots: []string{systemRootConfig, systemRootWatch},
@@ -605,8 +606,8 @@ func TestLeadPermissionsFollowTheCallersAccess(t *testing.T) {
 		AllowedActions:       []string{systemRootWatch + ".insert", CapabilityActionDataInsert}}
 
 	got := leadPermissions(false, admin)
-	if !strings.Contains(got, "May ask for:") || strings.Contains(got, "May not ask for: changing GraphJin configuration") ||
-		!strings.Contains(strings.SplitN(got, "May not", 2)[0], "changing GraphJin configuration") {
+	if !strings.Contains(got, "May ask for:") || strings.Contains(strings.SplitN(got, "May not", 2)[0], "changing GraphJin configuration") ||
+		!strings.Contains(strings.SplitN(got, "May not", 2)[1], "changing GraphJin configuration") {
 		t.Fatalf("admin permissions = %q", got)
 	}
 	got = leadPermissions(false, user)

@@ -242,33 +242,23 @@ func newProtocolRuntime(base GraphRuntime, instruction, namespace string, seedLi
 	}
 }
 
-// addCapabilityIntentViolation turns an explicit server-side root denial into
-// a deterministic policy result. The model may still inspect visible, redacted
-// catalog guidance, but it cannot turn a configuration-write request into an
-// answered result merely by describing an out-of-band edit.
+// addCapabilityIntentViolation turns a configuration-write request into a
+// deterministic policy result. The agent changes no configuration for any
+// caller, admins included; an admin does it from the console's admin pages,
+// the CLI or the config files. The model may still inspect visible, redacted
+// catalog guidance, but it cannot turn the request into an answered result
+// merely by describing an out-of-band edit.
 func (s *discoveryState) addCapabilityIntentViolation() {
-	if s == nil || !profileExplicitlyBlocksRoot(s.capabilities, systemRootConfig) || !configWriteIntent(s.instruction) {
+	if s == nil || !configWriteIntent(s.instruction) {
 		return
 	}
 	s.addViolation(
 		"access_blocked",
-		"the caller capability profile does not permit gj_config changes; an authorized administrator must perform this configuration update",
+		"configuration changes are blocked for the agent, admins included: an admin makes them from the console's admin pages, the deeporg CLI on the server, or the config files",
 		toolExecuteGraphQL,
 		true,
 		map[string]any{"root": systemRootConfig},
 	)
-}
-
-func profileExplicitlyBlocksRoot(profile *CapabilityProfile, root string) bool {
-	if profile == nil {
-		return false
-	}
-	for _, blocked := range profile.BlockedSystemRoots {
-		if strings.EqualFold(strings.TrimSpace(blocked), strings.TrimSpace(root)) {
-			return true
-		}
-	}
-	return false
 }
 
 func configWriteIntent(instruction string) bool {

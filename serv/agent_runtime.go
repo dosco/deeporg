@@ -76,7 +76,22 @@ var newGraphJinAgentRunner = func(s *graphjinService, conf gjagent.Config, opts 
 		}))
 	}
 	agentOpts = append(agentOpts, opts...)
-	return gjagent.New(s.gj, conf, agentOpts...)
+	agent, err := gjagent.New(s.gj, conf, agentOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return agentCallerRunner{inner: agent}, nil
+}
+
+// agentCallerRunner marks every request a data agent makes as an agent's, so
+// the server refuses it a configuration change whoever it runs as
+// (agent_config_guard.go).
+type agentCallerRunner struct {
+	inner graphjinAgentRunner
+}
+
+func (r agentCallerRunner) Run(ctx context.Context, req gjagent.Request) (gjagent.Response, error) {
+	return r.inner.Run(withAgentCaller(ctx), req)
 }
 
 // agentModelOptions are the model-client options the worker and the lead
@@ -169,6 +184,9 @@ func (r leadRunner) workerFor(d gjagent.DelegateRequest) (graphjinAgentRunner, e
 }
 
 func (r leadRunner) Run(ctx context.Context, req gjagent.Request) (gjagent.Response, error) {
+	// The lead is an agent too: what it reads and writes through the store,
+	// and every question it delegates, runs as an agent's request.
+	ctx = withAgentCaller(ctx)
 	// Each question runs as the caller, with the caller's capabilities and
 	// namespace and nothing from the conversation. What the server itself
 	// handed the turn is not conversation: the catalog detail of the tables a
@@ -571,6 +589,7 @@ func (r *serviceAgentRuntime) ValidateWhereClause(ctx context.Context, args map[
 // but an agent must not bypass mcp.allow_mutations by calling its internal
 // runtime instead of the public MCP tool handler.
 func (r *serviceAgentRuntime) ExecuteGraphQL(ctx context.Context, args map[string]any) (any, error) {
+	ctx = withAgentCaller(ctx)
 	if r != nil && r.service != nil && r.service.conf != nil && !r.service.conf.MCP.AllowMutations {
 		if query := stringArg(args, "query"); isMutation(query) {
 			return nil, fmt.Errorf("mutations are not allowed. Enable allow_mutations in config")

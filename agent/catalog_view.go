@@ -26,8 +26,11 @@ var agentHiddenCardIDs = map[string]bool{
 	"capability.execute_saved_query": true,
 }
 
+// Config recipes walk a caller through a gj_config change. The agent changes
+// no configuration (an admin does, from the console, the CLI or the files),
+// so a recipe would only lead it to a write the server refuses.
 func agentHidesCard(card core.CatalogCard) bool {
-	return card.Kind == "saved_query" || agentHiddenCardIDs[card.ID]
+	return card.Kind == "saved_query" || card.Kind == "config_recipe" || agentHiddenCardIDs[card.ID]
 }
 
 // CatalogView returns the catalog the data agent reads: snap without saved

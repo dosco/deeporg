@@ -68,7 +68,6 @@ func TestBuiltinSkillsAreTheOrderedFifteenFocusedGuides(t *testing.T) {
 		skillTaskRead,
 		skillTaskWrite,
 		skillAdminRead,
-		skillAdminWrite,
 	}
 	if got := skillIDs(builtinSkills); !reflect.DeepEqual(got, want) {
 		t.Fatalf("skill order = %v, want %v", got, want)
@@ -150,7 +149,7 @@ func TestAllowedSkillsCapabilityMatrix(t *testing.T) {
 		{
 			name:    "admin config",
 			profile: profileWithRoleAndRoots("admin", systemRootConfig),
-			want:    append(append([]string{}, baseWrite...), skillAdminRead, skillAdminWrite),
+			want:    append(append([]string{}, baseWrite...), skillAdminRead),
 		},
 		{
 			name:     "full admin read only",

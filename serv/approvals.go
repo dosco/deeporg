@@ -177,6 +177,14 @@ func (r *serviceAgentRuntime) ProposeWrite(ctx context.Context, args map[string]
 	}
 	namespace := stringArg(args, "namespace")
 	actions := gjagent.MutationActionsWith(query, s.apiRootActions())
+	// A configuration change is never held for an admin to approve: an
+	// approved write is still the agent's, and the agent changes no
+	// configuration (agent_config_guard.go).
+	for _, action := range actions {
+		if configWriteAction(action) {
+			return nil, nil, fmt.Errorf("this write did NOT execute: %w", errAgentConfigChange)
+		}
+	}
 
 	database, table, reason, compileErrors := s.approvalDryRunTarget(ctx, query, varsJSON)
 	if len(compileErrors) != 0 {
@@ -603,11 +611,13 @@ func (s *graphjinService) decideApproval(ctx context.Context, id, decision, expe
 		return settled, err
 	}
 	// A write a service-identity run proposed runs as that identity; the
-	// owner only decides it.
+	// owner only decides it. Either way it is the agent's write, so it gets no
+	// more than the agent could do itself: no configuration change.
 	execCtx := ctx
 	if runAs := stringMapValue(row, "run_as_id"); runAs != "" {
 		execCtx = s.ownerContext(ctx, runAs, stringMapValue(row, "run_as_role"), stringMapValue(row, "account_id"))
 	}
+	execCtx = withAgentCaller(execCtx)
 	if err := s.approvalStillPermitted(execCtx, row); err != nil {
 		return nil, err
 	}

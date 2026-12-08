@@ -315,8 +315,21 @@ func (s *HttpService) RunMCPStdio(ctx context.Context) error {
 		authCtx = context.WithValue(authCtx, core.UserRoleKey, userRole)
 	}
 
+	if mcpCallerIsAgent(s1.conf) {
+		ctx = withAgentCaller(ctx)
+		authCtx = withAgentCaller(authCtx)
+	}
 	mcpSrv := s1.newMCPServerWithContext(authCtx)
 	return server.ServeStdio(ctx, mcpSrv.srv)
+}
+
+// mcpAgentRequest marks an MCP request as an agent's on a deployed server
+// (agent_config_guard.go).
+func mcpAgentRequest(conf *Config, r *http.Request) *http.Request {
+	if r == nil || !mcpCallerIsAgent(conf) {
+		return r
+	}
+	return r.WithContext(withAgentCaller(r.Context()))
 }
 
 // MCPHandler returns an HTTP handler for MCP HTTP transport
@@ -333,6 +346,7 @@ func (s *HttpService) MCPHandler() http.Handler {
 		extendDeadlineForMCPRequest(w, r, s1.conf)
 
 		w, r = s1.withOpenAPIRequestHeaders(w, r)
+		r = mcpAgentRequest(s1.conf, r)
 		s1.mcpHTTPTransport(r.Context()).ServeHTTP(w, r)
 	})
 }
@@ -358,6 +372,7 @@ func (s *HttpService) MCPMessageHandler() http.Handler {
 		extendDeadlineForMCPRequest(w, r, s1.conf)
 
 		w, r = s1.withOpenAPIRequestHeaders(w, r)
+		r = mcpAgentRequest(s1.conf, r)
 		s1.mcpHTTPTransport(r.Context()).ServeHTTP(w, r)
 	})
 }
