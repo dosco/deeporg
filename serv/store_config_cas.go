@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"strconv"
 	"time"
@@ -49,11 +50,15 @@ func readStoredConfigWithVersion(ctx context.Context, st *sqlAuthStore, sealKey 
 	if err := json.Unmarshal(row.data, &record); err != nil {
 		return "", "", err
 	}
+	version := strconv.FormatInt(row.version, 10)
+	if record.Sealed == "" {
+		return "", version, nil
+	}
 	doc, err := openStoredConfig(sealKey, record.Sealed)
 	if err != nil {
 		return "", "", err
 	}
-	return doc, strconv.FormatInt(row.version, 10), nil
+	return doc, version, nil
 }
 
 func writeStoredConfigIfVersion(ctx context.Context, st *sqlAuthStore, sealKey, doc, expected string) (string, error) {
@@ -77,7 +82,7 @@ func writeStoredConfigIfVersion(ctx context.Context, st *sqlAuthStore, sealKey, 
 	}
 	ver, err := strconv.ParseInt(expected, 10, 64)
 	if err != nil || ver < 0 {
-		return "", ErrStoredConfigChanged
+		return "", fmt.Errorf("%q is not a stored configuration version; use the one StoredConfigVersion returns", expected)
 	}
 	won, err := st.updateIfVersion(ctx, storedConfigKind, storedConfigID, rec, ver, time.Time{})
 	if err != nil {

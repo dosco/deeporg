@@ -32,10 +32,14 @@ func TestWriteStoredConfigIfVersionChecksAndReturnsVersions(t *testing.T) {
 	}
 
 	// Empty or "none" fails once a document exists; the stored document stays intact.
-	for _, stale := range []string{"", storedConfigNoVersion, "1", "invalid"} {
+	for _, stale := range []string{"", storedConfigNoVersion, "1"} {
 		if _, err := WriteStoredConfigIfVersion(ctx, path, testSealKey, "sources: []\n", stale); !errors.Is(err, ErrStoredConfigChanged) {
 			t.Fatalf("write with expected=%q got err=%v, want ErrStoredConfigChanged", stale, err)
 		}
+	}
+	// A value that is not a version is a caller mistake, not a lost race.
+	if _, err := WriteStoredConfigIfVersion(ctx, path, testSealKey, "sources: []\n", "invalid"); err == nil || errors.Is(err, ErrStoredConfigChanged) {
+		t.Fatalf("write with expected=%q got err=%v, want a non-conflict error", "invalid", err)
 	}
 
 	const secondDoc = "sources:\n  - name: warehouse\n    kind: database\n    type: sqlite\n"

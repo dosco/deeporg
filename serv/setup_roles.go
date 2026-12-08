@@ -602,7 +602,7 @@ func (s *graphjinService) saveRole(ctx context.Context, w http.ResponseWriter, r
 			return nil
 		})
 	if err != nil {
-		writeJSONStatus(w, http.StatusInternalServerError, map[string]any{"error": err.Error()})
+		writeStoredConfigUpdateError(w, err, "could not save the change")
 		return
 	}
 	if s.log != nil {
@@ -647,7 +647,7 @@ func (s *graphjinService) removeRole(ctx context.Context, w http.ResponseWriter,
 			return nil
 		})
 	if err != nil {
-		writeJSONStatus(w, http.StatusInternalServerError, map[string]any{"error": err.Error()})
+		writeStoredConfigUpdateError(w, err, "could not save the change")
 		return
 	}
 	if s.log != nil {
