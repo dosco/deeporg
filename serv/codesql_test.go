@@ -771,8 +771,8 @@ func Blocked() {}
 	_, err = s.gj.GraphQL(context.Background(), `mutation {
 		code_files(insert: { path: "x.go", abs_path: "x.go", language: "go", hash: "x", size: 1, mtime_unix: 1, indexed_at: "now" }) { id }
 	}`, nil, nil)
-	if err == nil || !strings.Contains(err.Error(), "blocked") {
-		t.Fatalf("direct derived mutation err = %v, want blocked raw CodeSQL root", err)
+	if err == nil || !strings.HasPrefix(err.Error(), "table not found: main.code_files") {
+		t.Fatalf("direct derived mutation err = %v, want raw CodeSQL root to read as missing", err)
 	}
 }
 

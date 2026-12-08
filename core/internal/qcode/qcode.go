@@ -581,12 +581,12 @@ func (co *Compiler) Compile(
 	}
 
 	var hasuraAggregates []HasuraAggregateRoot
-	if hasuraAggregates, err = co.rewriteHasuraAggregates(&op); err != nil {
+	if hasuraAggregates, err = co.rewriteHasuraAggregates(&op, role); err != nil {
 		return nil, err
 	}
 
 	var hasuraMutations []HasuraMutationRoot
-	if hasuraMutations, err = co.rewriteHasuraMutations(&op); err != nil {
+	if hasuraMutations, err = co.rewriteHasuraMutations(&op, role); err != nil {
 		return nil, err
 	}
 
@@ -1026,15 +1026,16 @@ func (co *Compiler) addRelInfo(
 		}
 	}
 
-	if sel.ParentID == -1 ||
+	lookedUp := sel.ParentID == -1 ||
 		sel.Rel.Type == sdata.RelPolymorphic ||
-		sel.Rel.Type == sdata.RelNone {
-		schema := co.c.DBSchema
-		if sel.Schema != "" {
-			schema = sel.Schema
-		}
+		sel.Rel.Type == sdata.RelNone
+	schema := co.c.DBSchema
+	if sel.Schema != "" {
+		schema = sel.Schema
+	}
+	if lookedUp {
 		if sel.Ti, err = co.Find(schema, name); err != nil {
-			return co.tableNotFoundError(name, err)
+			return co.tableNotFoundError(role, name, err)
 		}
 	} else {
 		sel.Ti = sel.Rel.Left.Ti
@@ -1045,11 +1046,13 @@ func (co *Compiler) addRelInfo(
 		sel.SkipRender = SkipTypeRemote
 	}
 
-	if sel.Ti.Blocked {
-		tr := co.getRole(role, sel.Ti.Schema, sel.Ti.Name, name)
-		if !tr.allowsBlockedTable(qc.SType) {
-			return fmt.Errorf("table %s is blocked", sel.Ti.Name)
+	// A table the role may not see gets exactly the error a missing table
+	// would, so no message, hint or repair tells the caller it is there.
+	if co.hiddenFromRole(role, name, sel.Ti, qc.SType) {
+		if lookedUp {
+			return co.tableNotFoundError(role, name, co.s.TableNotFound(schema, co.trimSingularSuffix(name)))
 		}
+		return graphError(sdata.ErrFromEdgeNotFound, co.ParseName(childF.Name), "", "")
 	}
 
 	sel.Table = sel.Ti.Name
@@ -1191,12 +1194,14 @@ func (co *Compiler) setRelFilters(qc *QCode, sel *Select) {
 }
 
 func (co *Compiler) Find(schema, name string) (sdata.DBTable, error) {
+	return co.s.Find(schema, co.trimSingularSuffix(name))
+}
+
+func (co *Compiler) trimSingularSuffix(name string) string {
 	if co.c.EnableCamelcase {
-		name = strings.TrimSuffix(name, singularSuffixSnake)
-	} else {
-		name = strings.TrimSuffix(name, singularSuffixCamel)
+		return strings.TrimSuffix(name, singularSuffixSnake)
 	}
-	return co.s.Find(schema, name)
+	return strings.TrimSuffix(name, singularSuffixCamel)
 }
 
 func (co *Compiler) FindPath(from, to, through string) ([]sdata.TPath, error) {

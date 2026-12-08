@@ -71,7 +71,7 @@ func TestFirstAdminSetupAndPasswordSignIn(t *testing.T) {
 	// store's tables through GraphQL: not the admin, not anyone else.
 	assertAccountsNotReadable(t, base, map[string]string{"the admin": cookie})
 	member := signFirstBootToken(t, secret, "sam", "")
-	if body := firstBootGraphQL(t, base, member, storeAccountsQuery); strings.Contains(body, "password_hash") || strings.Contains(body, `"kind"`) {
+	if body := firstBootGraphQL(t, base, member, storeAccountsQuery); strings.Contains(body, "password_hash") || strings.Contains(graphQLDataOf(body), `"kind"`) {
 		t.Fatalf("a signed-in user read the account table: %s", clip(body))
 	}
 
@@ -169,10 +169,23 @@ func assertAccountsNotReadable(t *testing.T, base string, sessions map[string]st
 		// A blocked table answers with an error or with null, depending on
 		// whether another database is connected. Either way no row comes back.
 		body := accountsGraphQL(t, base, cookie, storeAccountsQuery)
-		if strings.Contains(body, "password_hash") || strings.Contains(body, `"kind"`) || strings.Contains(body, "account") {
+		if data := graphQLDataOf(body); strings.Contains(data, "password_hash") || strings.Contains(data, `"kind"`) || strings.Contains(data, "account") {
 			t.Fatalf("%s read the account table through GraphQL: %s", who, clip(body))
 		}
 	}
+}
+
+// graphQLDataOf returns the data member of a GraphQL response, or the whole
+// body when it is not one. The errors are left out: a refusal's repair hint
+// carries a "kind" of its own and names the table that was asked for.
+func graphQLDataOf(body string) string {
+	var res struct {
+		Data json.RawMessage `json:"data"`
+	}
+	if err := json.Unmarshal([]byte(body), &res); err != nil {
+		return body
+	}
+	return string(res.Data)
 }
 
 // After setup the admin brings teammates in by invite. There is no way to

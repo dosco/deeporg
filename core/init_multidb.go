@@ -370,6 +370,8 @@ func (gj *graphjinEngine) finalizeDatabaseSchema(ctx *dbContext) error {
 		DBSchema:            ctx.schema.DBSchema(),
 		EnableCacheTracking: gj.conf.CacheTrackingEnabled,
 		UnionRoles:          gj.conf.roleUnionEnabled(),
+		// Sources mode answers a table the caller may not read as missing.
+		HideUnreadableTables: gj.conf.IsSourcesUsed(),
 	}
 
 	ctx.qcodeCompiler, err = qcode.NewCompiler(ctx.schema, qcc)

@@ -2331,13 +2331,9 @@ func (r *coreRuntime) ValidateWhereClause(ctx context.Context, args map[string]a
 		return nil, fmt.Errorf("where clause is required")
 	}
 
-	var schema *core.TableSchema
-	var err error
-	if database != "" {
-		schema, err = r.gj.GetTableSchemaForDatabase(database, table)
-	} else {
-		schema, err = r.gj.GetTableSchema(table)
-	}
+	// A table the caller may not read is reported, and hinted, exactly as a
+	// missing one: the role's own view of the schema is the only one it sees.
+	schema, err := r.gj.GetTableSchemaFor(ctx, database, table)
 	if err != nil {
 		// Name the table it probably meant, or the ones that exist. Handed only
 		// "not found", a model re-sends the same guess until its step budget
@@ -2346,7 +2342,7 @@ func (r *coreRuntime) ValidateWhereClause(ctx context.Context, args map[string]a
 		// and every episode that hit this failed. A suggestion covers that; it
 		// cannot cover a synonym like `companies` for `accounts`, which is what
 		// semantic catalog search produces, so the fallback names the schema.
-		return nil, fmt.Errorf("failed to get schema for table %q: %w%s", table, err, r.gj.TableHint(table))
+		return nil, fmt.Errorf("failed to get schema for table %q: %w%s", table, err, r.gj.TableHintFor(ctx, table))
 	}
 
 	table, database = resolvedValidationTarget(table, database, schema)
@@ -2389,10 +2385,11 @@ func (r *coreRuntime) ValidateWhereClause(ctx context.Context, args map[string]a
 	}
 
 	var exp *core.QueryExplanation
+	role := r.gj.RequestRole(ctx)
 	if database != "" {
-		exp, err = r.gj.ExplainQueryForDatabase(database, query, nil, "")
+		exp, err = r.gj.ExplainQueryForDatabase(database, query, nil, role)
 	} else {
-		exp, err = r.gj.ExplainQuery(query, nil, "")
+		exp, err = r.gj.ExplainQuery(query, nil, role)
 	}
 	if err != nil {
 		result.CompilerErrors = append(result.CompilerErrors, err.Error())

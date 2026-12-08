@@ -288,6 +288,16 @@ func (s *DBSchema) addEdgeInfo(k string, ei edgeInfo) {
 	s.edgesIndex[k] = append(s.edgesIndex[k], ei)
 }
 
+// TableNotFound is the error Find returns for a name that matches no table.
+// It is exported so a table hidden from a role can be reported with exactly
+// these bytes: a different message would tell the caller the table exists.
+func (s *DBSchema) TableNotFound(schema, name string) error {
+	if schema == "" {
+		schema = s.DBSchema()
+	}
+	return fmt.Errorf("%w: %s.%s", ErrTableNotFound, schema, name)
+}
+
 // Find returns a table by schema and name. If an exact schema:name match
 // is not found, it falls back to searching across all discovered schemas.
 // When multiple schemas contain the same table name, the default schema
@@ -308,7 +318,7 @@ func (s *DBSchema) Find(schema, name string) (DBTable, error) {
 	// Fallback: search across all schemas by name
 	nodeIDs, ok := s.nameIndex[name]
 	if !ok || len(nodeIDs) == 0 {
-		return t, fmt.Errorf("%w: %s.%s", ErrTableNotFound, schema, name)
+		return t, s.TableNotFound(schema, name)
 	}
 
 	// Single match: unambiguous, return it

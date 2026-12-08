@@ -851,14 +851,8 @@ func (ms *mcpServer) handleValidateWhereClause(ctx context.Context, req mcp.Call
 		return mcp.NewToolResultError("where clause is required"), nil
 	}
 
-	// Get table schema
-	var schema *core.TableSchema
-	var err error
-	if database != "" {
-		schema, err = ms.service.gj.GetTableSchemaForDatabase(database, table)
-	} else {
-		schema, err = ms.service.gj.GetTableSchema(table)
-	}
+	// Get table schema. A table the caller may not read reads as missing.
+	schema, err := ms.service.gj.GetTableSchemaFor(ctx, database, table)
 	if err != nil {
 		return mcp.NewToolResultError(fmt.Sprintf("failed to get schema for table '%s': %v", table, err)), nil
 	}
@@ -869,7 +863,7 @@ func (ms *mcpServer) handleValidateWhereClause(ctx context.Context, req mcp.Call
 		columnTypes[col.Name] = col
 	}
 
-	compileResult := ms.validateWhereClauseByCompilation(table, database, rawWhere, schema)
+	compileResult := ms.validateWhereClauseByCompilation(table, database, rawWhere, schema, ms.service.gj.RequestRole(ctx))
 	whereData := compileResult.WhereData
 	err = compileResult.ParseErr
 	if err != nil {
@@ -932,7 +926,7 @@ type whereCompileValidationResult struct {
 	Warnings       []string
 }
 
-func (ms *mcpServer) validateWhereClauseByCompilation(table, database string, rawWhere any, schema *core.TableSchema) whereCompileValidationResult {
+func (ms *mcpServer) validateWhereClauseByCompilation(table, database string, rawWhere any, schema *core.TableSchema, role string) whereCompileValidationResult {
 	var result whereCompileValidationResult
 
 	whereData, whereLiteral, err := parseWhereClauseInput(rawWhere)
@@ -958,9 +952,9 @@ func (ms *mcpServer) validateWhereClauseByCompilation(table, database string, ra
 
 	var exp *core.QueryExplanation
 	if database != "" {
-		exp, err = ms.service.gj.ExplainQueryForDatabase(database, query, nil, "")
+		exp, err = ms.service.gj.ExplainQueryForDatabase(database, query, nil, role)
 	} else {
-		exp, err = ms.service.gj.ExplainQuery(query, nil, "")
+		exp, err = ms.service.gj.ExplainQuery(query, nil, role)
 	}
 	if err != nil {
 		result.CompilerErrors = append(result.CompilerErrors, err.Error())

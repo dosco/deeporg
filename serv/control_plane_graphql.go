@@ -1179,7 +1179,7 @@ func (h controlPlaneGraphQL) validateQueryWhere(root core.ManagedMutationRoot) (
 		return nil, err
 	}
 	ms := &mcpServer{service: h.service}
-	compileResult := ms.validateWhereClauseByCompilation(table, database, rawWhere, schema)
+	compileResult := ms.validateWhereClauseByCompilation(table, database, rawWhere, schema, "")
 	if compileResult.ParseErr != nil {
 		return map[string]any{"valid": false, "errors_json": mustMarshalString([]string{compileResult.ParseErr.Error()})}, nil
 	}

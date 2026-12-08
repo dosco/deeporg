@@ -21,8 +21,8 @@ func TestInternalStoreRoleCanQueryBlockedArtifactTable(t *testing.T) {
 	if err == nil {
 		err = graphQLError(res)
 	}
-	if !strings.Contains(err.Error(), "blocked") {
-		t.Fatalf("physical artifact table should be blocked for user role, got %v", err)
+	if !strings.HasPrefix(err.Error(), "table not found: main._graphjin_artifacts") {
+		t.Fatalf("physical artifact table should read as missing for user role, got %v", err)
 	}
 
 	res, err = svc.gj.GraphQL(svc.internalStoreContext(ctx), `query { _graphjin_artifacts { id name } }`, nil, nil)
@@ -44,8 +44,8 @@ func TestExternalReservedInternalStoreRoleCannotQueryBlockedArtifactTable(t *tes
 	if err == nil {
 		err = graphQLError(res)
 	}
-	if !strings.Contains(err.Error(), "blocked") {
-		t.Fatalf("external internal-role claim should hit the blocked-table guard, got %v", err)
+	if !strings.HasPrefix(err.Error(), "table not found: main._graphjin_artifacts") {
+		t.Fatalf("external internal-role claim should see the store table as missing, got %v", err)
 	}
 }
 

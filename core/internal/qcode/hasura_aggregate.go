@@ -32,7 +32,7 @@ var hasuraAggregateFunctions = map[string]bool{
 // into GraphJin's native aggregate fields before ordinary qcode compilation.
 // It intentionally does not implement Hasura nodes, distinct count, or
 // per-field aliases: those shapes fail loudly instead of being miscompiled.
-func (co *Compiler) rewriteHasuraAggregates(op *graph.Operation) ([]HasuraAggregateRoot, error) {
+func (co *Compiler) rewriteHasuraAggregates(op *graph.Operation, role string) ([]HasuraAggregateRoot, error) {
 	if op == nil {
 		return nil, nil
 	}
@@ -46,14 +46,14 @@ func (co *Compiler) rewriteHasuraAggregates(op *graph.Operation) ([]HasuraAggreg
 
 		// An exact schema object always wins. This prevents the compatibility
 		// syntax from shadowing a real table named, for example, audit_aggregate.
-		if _, err := co.Find("", co.ParseName(root.Name)); err == nil {
+		if _, err := co.findReadable(role, co.ParseName(root.Name)); err == nil {
 			continue
 		}
 
 		baseName := strings.TrimSuffix(root.Name, hasuraAggregateSuffix)
-		table, err := co.Find("", co.ParseName(baseName))
+		table, err := co.findReadable(role, co.ParseName(baseName))
 		if err != nil {
-			return nil, co.unknownHasuraAggregateRootError(root.Name, baseName)
+			return nil, co.unknownHasuraAggregateRootError(role, root.Name, baseName)
 		}
 		if op.Type == graph.OpSub {
 			return nil, hasuraAggregateSupportError(root.Name, baseName, table,
@@ -218,9 +218,9 @@ func aggregateResponsePath(prefix []string, parts ...string) []string {
 	return append(path, parts...)
 }
 
-func (co *Compiler) unknownHasuraAggregateRootError(requestedRoot, baseName string) error {
+func (co *Compiler) unknownHasuraAggregateRootError(role, requestedRoot, baseName string) error {
 	decorate := func(name string) string { return name + hasuraAggregateSuffix }
-	suggestions := decorateTableSuggestions(co.suggestTableNames(baseName), decorate)
+	suggestions := decorateTableSuggestions(co.suggestTableNames(role, baseName), decorate)
 	if hint := didYouMeanClause(suggestions); hint != "" {
 		return fmt.Errorf("unknown Hasura-compatible aggregate root %q: table %q was not found%s",
 			requestedRoot, baseName, hint)
@@ -231,7 +231,7 @@ func (co *Compiler) unknownHasuraAggregateRootError(requestedRoot, baseName stri
 	// here, so the fallback names them the way they would have to be written.
 	return fmt.Errorf("unknown Hasura-compatible aggregate root %q: table %q was not found%s",
 		requestedRoot, baseName,
-		sdata.TableHint(co.ParseName(baseName), decorateTableSuggestions(co.tableNames(), decorate)))
+		sdata.TableHint(co.ParseName(baseName), decorateTableSuggestions(co.tableNames(role), decorate)))
 }
 
 func hasAggregateFunctionChildren(op *graph.Operation, field graph.Field) bool {

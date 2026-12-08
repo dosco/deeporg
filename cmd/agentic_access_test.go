@@ -136,6 +136,8 @@ func TestAdminChoosesWhoCanReadEachTable(t *testing.T) {
 	if details := accountsGet(t, base+"/api/v1/setup/details", ada); !strings.Contains(details, `{"access":"everyone","name":"customers"},{"access":"admins","name":"orders"}`) {
 		t.Fatalf("the admin's page does not show the change before any restart: %s", clip(details))
 	}
+	// To the teammate the hidden table is not there at all.
+	assertReadsAsMissing(t, base, sam, "orders")
 	// The catalog the agent reads leaves the table out, for whoever asks.
 	catalog := func(cookie string) string {
 		return accountsGraphQL(t, base, cookie, `query { gj_catalog(where: {kind: {eq: "table"}}, limit: 50) { id } }`)
@@ -182,6 +184,8 @@ func TestAdminChoosesWhoCanReadEachTable(t *testing.T) {
 	if details := accountsGet(t, base+"/api/v1/setup/details", ada); !strings.Contains(details, `{"access":"nobody","name":"orders"}`) {
 		t.Fatalf("the admin's page does not show a closed table before any restart: %s", clip(details))
 	}
+	assertReadsAsMissing(t, base, ada, "orders")
+	assertReadsAsMissing(t, base, sam, "orders")
 	stop()
 	base, stop = boot()
 	if reads(base, ada, ordersQuery, `"total"`) || reads(base, sam, ordersQuery, `"total"`) {
@@ -211,5 +215,27 @@ func TestAdminChoosesWhoCanReadEachTable(t *testing.T) {
 	}
 	if strings.Contains(stored, "access") || strings.Contains(stored, "admin_tables") || strings.Contains(stored, "blocked_tables") {
 		t.Fatalf("an access setting was left behind:\n%s", stored)
+	}
+}
+
+// assertReadsAsMissing checks that a table the caller may not read is answered
+// byte for byte as a table that does not exist, and that no hint names it: not
+// the list of tables, and not the "did you mean" for a near miss.
+func assertReadsAsMissing(t *testing.T, base, cookie, table string) {
+	t.Helper()
+	hidden := accountsGraphQL(t, base, cookie, `query { `+table+` { id } }`)
+	missing := accountsGraphQL(t, base, cookie, `query { nosuch { id } }`)
+	if !strings.Contains(hidden, `"kind":"table_not_found"`) {
+		t.Fatalf("a hidden table did not read as missing: %s", clip(hidden))
+	}
+	if strings.ReplaceAll(hidden, table, "nosuch") != missing {
+		t.Fatalf("a hidden table answers unlike a missing one:\n hidden: %s\nmissing: %s", clip(hidden), clip(missing))
+	}
+	if strings.Contains(missing, table) {
+		t.Fatalf("a missing table's hint names the hidden table: %s", clip(missing))
+	}
+	nearMiss := strings.TrimSuffix(table, "s")
+	if body := accountsGraphQL(t, base, cookie, `query { `+nearMiss+` { id } }`); strings.Contains(body, `\"`+table+`\"`) || strings.Contains(body, " "+table) {
+		t.Fatalf("a near miss suggests the hidden table: %s", clip(body))
 	}
 }

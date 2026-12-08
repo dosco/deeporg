@@ -7,16 +7,11 @@ import (
 	"github.com/dosco/graphjin/core/v3/internal/sdata"
 )
 
-// suggestTableNames returns the tables whose names are related to want. The
-// matching rule lives in sdata so the compiler and the public API cannot drift
-// apart on what counts as a near miss.
-func (co *Compiler) suggestTableNames(want string) []string {
-	tables := co.s.GetTables()
-	names := make([]string, 0, len(tables))
-	for _, t := range tables {
-		names = append(names, t.Name)
-	}
-	return sdata.MatchTableNames(co.ParseName(want), names)
+// suggestTableNames returns the tables role may read whose names are related
+// to want. The matching rule lives in sdata so the compiler and the public API
+// cannot drift apart on what counts as a near miss.
+func (co *Compiler) suggestTableNames(role, want string) []string {
+	return sdata.MatchTableNames(co.ParseName(want), co.tableNames(role))
 }
 
 // didYouMeanClause renders suggestions as an error suffix.
@@ -41,23 +36,71 @@ func decorateTableSuggestions(names []string, decorate func(string) string) []st
 // `policies` and `files` while the table sat there as `sla_policies`, and the
 // file half of every cross-source task scored zero because of it. Errors that
 // already name real tables — the ambiguous-schema one — are left alone.
-func (co *Compiler) tableNotFoundError(name string, err error) error {
+//
+// Only tables role may read are named, so a hint never gives away a table the
+// caller cannot see.
+func (co *Compiler) tableNotFoundError(role, name string, err error) error {
 	if !errors.Is(err, sdata.ErrTableNotFound) {
 		return err
 	}
-	if hint := sdata.TableHint(co.ParseName(name), co.tableNames()); hint != "" {
+	if hint := sdata.TableHint(co.ParseName(name), co.tableNames(role)); hint != "" {
 		return fmt.Errorf("%w%s", err, hint)
 	}
 	return err
 }
 
-// tableNames lists the schema's tables for a not-found hint.
-func (co *Compiler) tableNames() []string {
+// tableNames lists the tables role may read, for a not-found hint.
+func (co *Compiler) tableNames(role string) []string {
 	tables := co.s.GetTables()
 	names := make([]string, 0, len(tables))
 	for _, t := range tables {
+		if co.hiddenFromRole(role, t.Name, t, QTQuery) {
+			continue
+		}
 		names = append(names, t.Name)
 	}
 	return names
+}
 
+// TableHidden reports whether role must be told t does not exist: the role
+// may not read it.
+func (co *Compiler) TableHidden(role string, t sdata.DBTable) bool {
+	return co.hiddenFromRole(role, t.Name, t, QTQuery)
+}
+
+// findReadable looks a table up the way a root does, and reports a table role
+// may not read as not found, with the same error a missing name gets.
+func (co *Compiler) findReadable(role, name string) (sdata.DBTable, error) {
+	t, err := co.Find("", name)
+	if err != nil {
+		return t, err
+	}
+	if co.hiddenFromRole(role, name, t, QTQuery) {
+		return sdata.DBTable{}, co.s.TableNotFound("", co.trimSingularSuffix(name))
+	}
+	return t, nil
+}
+
+// hiddenFromRole reports whether a table must look to role as if it did not
+// exist for an operation of type qt.
+//
+// A table marked Blocked (blocked_tables, DeepORG's own store tables) is
+// hidden from everyone but the internal store role, in every mode. Under
+// HideUnreadableTables, a table the role's rules block from reading is hidden
+// too, unless the role may still perform qt on it (a write-only grant).
+//
+// Two exceptions keep their own errors. Reserved gj_* system roots are
+// documented surface, not tables a caller could discover. The anon role is
+// blocked from every table that needs a signed-in caller, and on a server with
+// no sign-in set up "blocked for role anon" is the clue that fixes it, where
+// "not found" would send the caller hunting for a table that is there.
+func (co *Compiler) hiddenFromRole(role, field string, ti sdata.DBTable, qt QType) bool {
+	if !ti.Blocked && (!co.c.HideUnreadableTables || role == "anon" || isReservedSystemTable(ti.Name)) {
+		return false
+	}
+	tr := co.getRole(role, ti.Schema, ti.Name, field)
+	if ti.Blocked {
+		return !tr.allowsBlockedTable(qt)
+	}
+	return tr.isBlocked(QTQuery) && tr.isBlocked(qt)
 }

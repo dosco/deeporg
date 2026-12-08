@@ -1820,6 +1820,86 @@ func (g *GraphJin) TableHint(want string) string {
 	return sdata.TableHint(want, names)
 }
 
+// TableHintFor is TableHint for the caller in ctx. The suggestion and the list
+// name only tables that caller's role may read, so a hint never gives away a
+// table the caller cannot see.
+func (g *GraphJin) TableHintFor(ctx context.Context, want string) string {
+	gj, err := g.getEngine()
+	if err != nil {
+		return ""
+	}
+	return sdata.TableHint(want, gj.readableTableNames(ctx))
+}
+
+// GetTableSchemaFor returns a table's schema for the caller in ctx, looking it
+// up as GetTableSchemaForDatabase does (an empty database searches them all).
+// A table the caller's role may not read is reported with exactly the error a
+// missing table gets.
+func (g *GraphJin) GetTableSchemaFor(ctx context.Context, database, tableName string) (*TableSchema, error) {
+	gj, err := g.getEngine()
+	if err != nil {
+		return nil, err
+	}
+	schema, err := gj.getTableSchema(database, tableName)
+	if err != nil {
+		return nil, err
+	}
+	if gj.tableHiddenFrom(ctx, schema.Database, schema.Schema, schema.Name) {
+		return nil, gj.missingTableSchemaError(database, tableName)
+	}
+	return schema, nil
+}
+
+// readableTableNames lists the tables GetTables lists, less those the caller in
+// ctx may not read.
+func (gj *graphjinEngine) readableTableNames(ctx context.Context) []string {
+	role, _ := gj.initialRequestRole(ctx)
+	var names []string
+	for _, dbName := range gj.sortedDatabaseNames() {
+		dbctx := gj.databases[dbName]
+		if dbctx == nil || dbctx.schema == nil {
+			continue
+		}
+		for _, t := range dbctx.schema.GetTables() {
+			if t.Type == "virtual" || t.Blocked {
+				continue
+			}
+			if dbctx.qcodeCompiler != nil && dbctx.qcodeCompiler.TableHidden(role, t) {
+				continue
+			}
+			names = append(names, t.Name)
+		}
+	}
+	return names
+}
+
+// tableHiddenFrom reports whether the caller in ctx must be told the table
+// does not exist.
+func (gj *graphjinEngine) tableHiddenFrom(ctx context.Context, database, schema, table string) bool {
+	dbctx, ok := gj.databases[database]
+	if !ok || dbctx == nil || dbctx.schema == nil || dbctx.qcodeCompiler == nil {
+		return false
+	}
+	t, err := dbctx.schema.Find(schema, table)
+	if err != nil {
+		return false
+	}
+	role, _ := gj.initialRequestRole(ctx)
+	return dbctx.qcodeCompiler.TableHidden(role, t)
+}
+
+// missingTableSchemaError is the error getTableSchema returns for a name that
+// matches no table, byte for byte.
+func (gj *graphjinEngine) missingTableSchemaError(database, tableName string) error {
+	if database != "" {
+		if _, ok := gj.GetDatabase(database); !ok {
+			return fmt.Errorf("database not found: %s", database)
+		}
+		return fmt.Errorf("table not found: %s", tableName)
+	}
+	return fmt.Errorf("table not found: %s (searched all databases)", tableName)
+}
+
 // SchemaReady returns true if the engine has a usable schema.
 // Use this to check before calling methods that access the schema
 // to avoid nil pointer dereferences during partial initialization.

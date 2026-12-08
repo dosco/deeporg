@@ -360,6 +360,15 @@ Classifications mean:
 | `admin_tables` | Read-only admin tables. |
 | `blocked_tables` | Fully blocked tables. Hidden from normal discovery and direct access. |
 
+A signed-in caller who may not read a table is answered exactly as if the table
+did not exist: a query on it gets the same `table not found` error, and the
+"did you mean" suggestion and the list of available tables name only tables
+that caller may read. This covers `blocked_tables`, `admin_tables` for anyone
+who is not an admin, and DeepORG's own store tables. An anonymous caller still
+gets `unauthorized: table … is blocked for role anon` for a table that needs a
+signed-in caller, because on a server without sign-in set up that message is
+what points to the fix.
+
 `write` covers insert, update, and upsert. `delete` is intentionally separate
 and defaults to blocked. In production and agentic environments, enable delete
 only when the data model and operational controls require it.

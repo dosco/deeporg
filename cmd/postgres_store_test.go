@@ -229,7 +229,8 @@ func TestStoreInPostgresNeedsNoDisk(t *testing.T) {
 			`query { tasks @schema(name: "_graphjin") { id goal } }`,
 		} {
 			body := accountsGraphQL(t, base, cookie, query)
-			if !strings.Contains(body, "errors") || strings.Contains(body, "password_hash") || strings.Contains(body, `"kind"`) || strings.Contains(body, "check the store") {
+			data := graphQLDataOf(body)
+			if !strings.Contains(body, "errors") || strings.Contains(data, "password_hash") || strings.Contains(data, `"kind"`) || strings.Contains(body, "check the store") {
 				t.Fatalf("%s read the store through a data source with %s: %s", who, query, clip(body))
 			}
 		}

@@ -66,7 +66,7 @@ type HasuraMutationRoot struct {
 
 // rewriteHasuraMutations lowers Hasura's mutation dialect into GraphJin's
 // native form before ordinary qcode compilation.
-func (co *Compiler) rewriteHasuraMutations(op *graph.Operation) ([]HasuraMutationRoot, error) {
+func (co *Compiler) rewriteHasuraMutations(op *graph.Operation, role string) ([]HasuraMutationRoot, error) {
 	if op == nil || op.Type != graph.OpMutate {
 		return nil, nil
 	}
@@ -85,13 +85,13 @@ func (co *Compiler) rewriteHasuraMutations(op *graph.Operation) ([]HasuraMutatio
 		// An exact schema object always wins. This keeps the compatibility
 		// syntax from shadowing a real table named, for example,
 		// update_requests.
-		if _, err := co.Find("", co.ParseName(root.Name)); err == nil {
+		if _, err := co.findReadable(role, co.ParseName(root.Name)); err == nil {
 			continue
 		}
 
-		table, err := co.Find("", co.ParseName(baseName))
+		table, err := co.findReadable(role, co.ParseName(baseName))
 		if err != nil {
-			return nil, co.unknownHasuraMutationRootError(root.Name, baseName, verb)
+			return nil, co.unknownHasuraMutationRootError(role, root.Name, baseName, verb)
 		}
 
 		plan, err := co.rewriteHasuraMutationRoot(op, root, table, verb, baseName)
@@ -301,8 +301,8 @@ func hasuraPKColumnsToWhere(pk *graph.Node, table sdata.DBTable) (*graph.Node, e
 	return where, nil
 }
 
-func (co *Compiler) unknownHasuraMutationRootError(requestedRoot, baseName, verb string) error {
-	suggestions := decorateTableSuggestions(co.suggestTableNames(baseName), func(name string) string {
+func (co *Compiler) unknownHasuraMutationRootError(role, requestedRoot, baseName, verb string) error {
+	suggestions := decorateTableSuggestions(co.suggestTableNames(role, baseName), func(name string) string {
 		return verb + "_" + name
 	})
 	return fmt.Errorf("unknown Hasura-compatible mutation root %q: table %q was not found%s",

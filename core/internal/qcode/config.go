@@ -21,6 +21,11 @@ type Config struct {
 	// component roles and merges their table rules.
 	UnionRoles bool
 
+	// HideUnreadableTables answers a table the role's rules block from
+	// reading exactly as if it did not exist, instead of rendering it as null.
+	// Tables marked Blocked in the schema are hidden this way in every mode.
+	HideUnreadableTables bool
+
 	defTrv trval
 }
 

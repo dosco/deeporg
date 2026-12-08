@@ -138,7 +138,7 @@ func roleTable(t *testing.T, conf *Config, role, table string) RoleTable {
 	return RoleTable{}
 }
 
-func TestSourceModeBlockedTableReturnsUnauthorized(t *testing.T) {
+func TestSourceModeBlockedTableReadsAsMissing(t *testing.T) {
 	db, err := sql.Open("sqlite3", ":memory:")
 	if err != nil {
 		t.Fatal(err)
@@ -172,7 +172,7 @@ func TestSourceModeBlockedTableReturnsUnauthorized(t *testing.T) {
 	ctx := context.WithValue(context.Background(), UserIDKey, "user_1")
 	ctx = context.WithValue(ctx, IdentityVarsKey, map[string]interface{}{"account_id": "acct_1"})
 	_, err = gj.GraphQL(ctx, `query { internal_events { id } }`, nil, nil)
-	const want = "unauthorized: table internal_events is blocked"
+	const want = "table not found: main.internal_events"
 	if err == nil || err.Error() != want {
 		t.Fatalf("blocked-table error = %v, want %q", err, want)
 	}
