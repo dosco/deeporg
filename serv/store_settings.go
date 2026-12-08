@@ -399,8 +399,7 @@ func initSQLAuthStore(ctx context.Context, db *sql.DB, dbType, schema, where str
 	}
 	defer unlock()
 	if err := ensureStoreSchema(ctx, db, dbType, schema); err != nil {
-		done()
-		return nil, nil, fmt.Errorf("store %s: %s", where, redactRuntimeError(err))
+		return nil, fmt.Errorf("store %s: %s", where, redactRuntimeError(err))
 	}
 	for _, stmt := range authStoreDDL(dbType, schema) {
 		if _, err := db.ExecContext(ctx, stmt); err != nil {
@@ -413,25 +412,57 @@ func initSQLAuthStore(ctx context.Context, db *sql.DB, dbType, schema, where str
 	return newSQLAuthStore(db, dbType, schema), nil
 }
 
+// hasConfigStore reports whether this server keeps its configuration in a
+// store, with or without local accounts.
 func (s *graphjinService) hasConfigStore() bool {
 	return s != nil && s.conf != nil && strings.TrimSpace(s.conf.storePath) != ""
 }
 
-func (s *graphjinService) openConfigStore(ctx context.Context) (*sqlAuthStore, func(), error) {
+// configStore is the store this server's configuration is kept in: the
+// accounts' store when the server holds accounts, otherwise the one
+// initConfigStore opened. It is nil when the server is not store-backed.
+func (s *graphjinService) configStore() *sqlAuthStore {
 	if !s.hasConfigStore() {
-		return nil, nil, errors.New("no store path")
+		return nil
 	}
 	if s.accounts != nil && s.accounts.store != nil {
-		return s.accounts.store, func() {}, nil
+		return s.accounts.store
+	}
+	return s.configSettings
+}
+
+// initConfigStore opens the configuration store of a store-backed server
+// that holds no accounts. It is opened once, at start, so the check for a
+// newer configuration does not reconnect and rerun the store's DDL every few
+// seconds.
+func (s *graphjinService) initConfigStore(ctx context.Context) error {
+	if !s.hasConfigStore() || s.configStore() != nil {
+		return nil
 	}
 	if db, dbType, _, ok := s.artifactDB(); ok && s.conf.managedArtifactStore {
-		st, err := initSQLAuthStore(ctx, db, dbType, defaultStoreSchema, storeAddressForError(s.conf.storePath))
+		// The store is the managed artifact database the server already holds.
+		st, err := initSQLAuthStore(ctx, db, dbType, s.conf.Core.EffectiveArtifactsConfig().Schema, storeAddressForError(s.conf.storePath))
 		if err != nil {
-			return nil, nil, err
+			return err
 		}
-		return st, func() {}, nil
+		s.configSettings = st
+		return nil
 	}
-	return openStoreSettings(ctx, s.conf.storePath)
+	st, done, err := openStoreSettings(ctx, s.conf.storePath)
+	if err != nil {
+		return err
+	}
+	s.configSettings, s.configSettingsClose = st, done
+	return nil
+}
+
+// closeConfigStore releases a store initConfigStore opened itself.
+func (s *graphjinService) closeConfigStore() {
+	if s.configSettingsClose != nil {
+		s.configSettingsClose()
+		s.configSettingsClose = nil
+	}
+	s.configSettings = nil
 }
 
 // DeriveStoreSecret turns the start config's one secret key into a key for
@@ -443,103 +474,97 @@ func DeriveStoreSecret(secretKey, purpose string) string {
 	return hex.EncodeToString(mac.Sum(nil))
 }
 
+// saveConfigToStore writes an applied gj_config change to the stored
+// configuration. The caller holds the config lock, and the change is already
+// running here. The write names the stored version this server runs: if
+// another copy or `deeporg config import` saved a change since, this one is
+// refused instead of overwriting it, and this server's own check soon loads
+// the newer document.
 func (ms *mcpServer) saveConfigToStore(ctx context.Context, patchArgs, mcpPatch, servPatch map[string]any) error {
-	if ms == nil || ms.service == nil || !ms.service.hasConfigStore() {
-		return fmt.Errorf("config store not available")
+	s := ms.service
+	st := s.configStore()
+	if st == nil {
+		return errors.New("the configuration store is not open")
 	}
-	// handleUpdateCurrentConfig already holds ms.service.configLocker().
-
-	st, done, err := ms.service.openConfigStore(ctx)
+	// Held until this server has recorded the version it wrote, so its own
+	// check for a newer stored configuration does not restart it to load a
+	// change it is already running.
+	s.storeApplyMu.Lock()
+	defer s.storeApplyMu.Unlock()
+	doc, version, err := readStoredConfigWithVersion(ctx, st, s.conf.storeSealKey)
 	if err != nil {
 		return err
 	}
-	defer done()
-
-	doc, err := readStoredConfig(ctx, st, ms.service.conf.storeSealKey)
+	if s.storeSeenVersion != "" && version != s.storeSeenVersion {
+		return fmt.Errorf("another change was saved to the stored configuration since this server loaded it; apply this one again once the server has reloaded: %w", ErrStoredConfigChanged)
+	}
+	updated, err := storedConfigWithAppliedChanges(doc, &s.conf.Core, patchArgs, mcpPatch, servPatch)
 	if err != nil {
 		return err
 	}
-	updated, err := storedConfigWithAppliedChanges(doc, &ms.service.conf.Core, patchArgs, mcpPatch, servPatch)
+	newVersion, err := writeStoredConfigIfVersion(ctx, st, s.conf.storeSealKey, updated, version)
 	if err != nil {
+		if errors.Is(err, ErrStoredConfigChanged) {
+			return fmt.Errorf("another change was saved to the stored configuration at the same time; apply this one again once the server has reloaded: %w", err)
+		}
 		return err
 	}
-	return writeStoredConfig(ctx, st, ms.service.conf.storeSealKey, updated)
+	s.storeSeenVersion = newVersion
+	return nil
 }
 
+// storedConfigSections names, for each section of the stored document, the
+// gj_config arguments that change it. A save writes only the sections the
+// change touched: the document stays sparse (only what was set, see
+// docs/DESIGN-FIRST-RUN.md 3.4), and a section this change did not touch is
+// left as it is in the store.
+var storedConfigSections = map[string][]string{
+	"sources":       {"sources", "update_sources", "remove_sources", "source_patches"},
+	"databases":     {"databases", "remove_databases"},
+	"metadata":      {"metadata"},
+	"relationships": {"relationships"},
+	"system":        {"system"},
+	"workflows":     {"workflows"},
+	"tables":        {"tables", "remove_tables"},
+	"roles":         {"roles", "remove_roles"},
+	"blocklist":     {"blocklist", "remove_blocklist_items"},
+	"functions":     {"functions", "remove_functions"},
+	"resolvers":     {"resolvers", "remove_resolvers"},
+}
+
+// storedConfigWithAppliedChanges lays an applied gj_config change over the
+// stored document: each section the change touched is replaced with its
+// running value, and the mcp and serv patches are merged in.
 func storedConfigWithAppliedChanges(doc string, conf *core.Config, patchArgs, mcpPatch, servPatch map[string]any) (string, error) {
 	settings, err := parseStoredConfig(doc)
 	if err != nil {
 		return "", err
 	}
 	if conf != nil {
-		if conf.IsSourcesUsed() {
-			for _, k := range []string{"database", "databases", "metadata", "catalog", "filesystems", "openapi", "openapi_specs_dir"} {
-				delete(settings, k)
-			}
-			_, touchedSources := patchArgs["sources"]
-			_, touchedUpdate := patchArgs["update_sources"]
-			_, touchedRemove := patchArgs["remove_sources"]
-			_, touchedPatches := patchArgs["source_patches"]
-			if touchedSources || touchedUpdate || touchedRemove || touchedPatches || len(conf.Sources) > 0 {
-				settings["sources"] = conf.Sources
-			}
-			if len(conf.Relationships) > 0 {
-				settings["relationships"] = conf.Relationships
-			} else {
-				delete(settings, "relationships")
-			}
-			if _, patched := patchArgs["system"]; patched || settings["system"] != nil {
-				if len(conf.System.Capabilities) == 0 && len(conf.System.RootAccess) == 0 {
-					delete(settings, "system")
-				} else {
-					settings["system"] = conf.System
+		for section, args := range storedConfigSections {
+			touched := false
+			for _, arg := range args {
+				if _, ok := patchArgs[arg]; ok {
+					touched = true
+					break
 				}
 			}
-			if _, patched := patchArgs["workflows"]; patched || settings["workflows"] != nil {
-				if strings.TrimSpace(conf.Workflows.Path) == "" && len(conf.Workflows.Capabilities) == 0 {
-					delete(settings, "workflows")
-				} else {
-					settings["workflows"] = conf.Workflows
-				}
+			if !touched {
+				continue
 			}
-			tables := durableSourceTables(conf.Tables)
-			if len(tables) > 0 {
-				settings["tables"] = tables
+			value, ok := storedConfigSectionValue(conf, section)
+			if !ok {
+				continue
+			}
+			sparse, err := sparseStoredValue(value)
+			if err != nil {
+				return "", fmt.Errorf("%s: %w", section, err)
+			}
+			if sparse == nil {
+				delete(settings, section)
 			} else {
-				delete(settings, "tables")
+				settings[section] = sparse
 			}
-		} else {
-			if len(conf.Databases) > 0 {
-				settings["databases"] = conf.Databases
-			} else {
-				delete(settings, "databases")
-			}
-			if len(conf.Tables) > 0 {
-				settings["tables"] = conf.Tables
-			} else {
-				delete(settings, "tables")
-			}
-		}
-		roles := durableSourceRoles(conf.Roles)
-		if len(roles) > 0 {
-			settings["roles"] = roles
-		} else {
-			delete(settings, "roles")
-		}
-		if len(conf.Blocklist) > 0 {
-			settings["blocklist"] = conf.Blocklist
-		} else {
-			delete(settings, "blocklist")
-		}
-		if len(conf.Functions) > 0 {
-			settings["functions"] = conf.Functions
-		} else {
-			delete(settings, "functions")
-		}
-		if len(conf.Resolvers) > 0 {
-			settings["resolvers"] = conf.Resolvers
-		} else {
-			delete(settings, "resolvers")
 		}
 	}
 	if len(mcpPatch) > 0 {
@@ -562,8 +587,122 @@ func storedConfigWithAppliedChanges(doc string, conf *core.Config, patchArgs, mc
 	return string(out), nil
 }
 
+// storedConfigSectionValue is the running value of one section, as it is
+// kept: without what normalization derives. ok is false for a section this
+// kind of config does not keep (databases and metadata in sources mode,
+// sources without it), which is left alone.
+func storedConfigSectionValue(conf *core.Config, section string) (value any, ok bool) {
+	sourcesMode := conf.IsSourcesUsed()
+	switch section {
+	case "sources":
+		return conf.Sources, sourcesMode
+	case "databases":
+		return conf.Databases, !sourcesMode
+	case "metadata":
+		return conf.Metadata, !sourcesMode
+	case "relationships":
+		return conf.Relationships, true
+	case "system":
+		if len(conf.System.Capabilities) == 0 && len(conf.System.RootAccess) == 0 {
+			return nil, true
+		}
+		return conf.System, true
+	case "workflows":
+		if strings.TrimSpace(conf.Workflows.Path) == "" && len(conf.Workflows.Capabilities) == 0 {
+			return nil, true
+		}
+		return conf.Workflows, true
+	case "tables":
+		if sourcesMode {
+			return durableSourceTables(conf.Tables), true
+		}
+		return conf.Tables, true
+	case "roles":
+		return durableSourceRoles(conf.Roles), true
+	case "blocklist":
+		return conf.Blocklist, true
+	case "functions":
+		return conf.Functions, true
+	case "resolvers":
+		return conf.Resolvers, true
+	}
+	return nil, false
+}
+
+// sparseStoredValue turns a config value into plain YAML data without the
+// fields that are left at their zero value, so a saved section holds what
+// was set and not every default spelled out. Booleans are kept: false can
+// be a choice. It returns nil when nothing is left.
+func sparseStoredValue(v any) (any, error) {
+	if v == nil {
+		return nil, nil
+	}
+	raw, err := yaml.Marshal(v)
+	if err != nil {
+		return nil, err
+	}
+	var plain any
+	if err := yaml.Unmarshal(raw, &plain); err != nil {
+		return nil, err
+	}
+	return pruneZeroValues(plain), nil
+}
+
+func pruneZeroValues(v any) any {
+	switch t := v.(type) {
+	case map[string]any:
+		for k, item := range t {
+			if pruned := pruneZeroValues(item); pruned == nil {
+				delete(t, k)
+			} else {
+				t[k] = pruned
+			}
+		}
+		if len(t) == 0 {
+			return nil
+		}
+		return t
+	case []any:
+		if len(t) == 0 {
+			return nil
+		}
+		for i, item := range t {
+			if pruned := pruneZeroValues(item); pruned != nil {
+				t[i] = pruned
+			} else if _, isMap := item.(map[string]any); isMap {
+				t[i] = map[string]any{}
+			}
+		}
+		return t
+	case string:
+		if t == "" || t == "0s" {
+			return nil
+		}
+	case int:
+		if t == 0 {
+			return nil
+		}
+	case int64:
+		if t == 0 {
+			return nil
+		}
+	case uint64:
+		if t == 0 {
+			return nil
+		}
+	case float64:
+		if t == 0 {
+			return nil
+		}
+	case nil:
+		return nil
+	}
+	return v
+}
+
 // durableSourceRoles strips generated RoleTable rules added at runtime so
-// serialized roles remain valid when reloaded in sources mode.
+// serialized roles remain valid when reloaded in sources mode. A role that
+// held nothing but generated rules was made at runtime and is dropped.
 func durableSourceRoles(roles []core.Role) []core.Role {
 	out := make([]core.Role, 0, len(roles))
 	for _, role := range roles {
@@ -573,6 +712,9 @@ func durableSourceRoles(roles []core.Role) []core.Role {
 			if !rt.Generated {
 				filtered.Tables = append(filtered.Tables, rt)
 			}
+		}
+		if len(role.Tables) > 0 && len(filtered.Tables) == 0 && role.Comment == "" && role.Match == "" {
+			continue
 		}
 		out = append(out, filtered)
 	}

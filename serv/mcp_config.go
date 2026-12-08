@@ -1804,9 +1804,6 @@ func (ms *mcpServer) handleUpdateCurrentConfig(ctx context.Context, req mcp.Call
 					changes = append(changes, fmt.Sprintf("secret keystore prune warning: %s (stale encrypted entries retained)", msg))
 				}
 			}
-			if ms.service.hasConfigStore() {
-				ms.service.applyStoredConfigSoon()
-			}
 		}
 	}
 

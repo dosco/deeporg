@@ -9,7 +9,6 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	"github.com/dosco/graphjin/core/v3"
 	"github.com/dosco/graphjin/core/v3/sourcecap"
@@ -21,10 +20,14 @@ func TestStoreBackedGJConfig_ApplyWithReadOnlyDefaultSource(t *testing.T) {
 		name        string
 		keystoreKey string
 		jwtSecret   string
+		// staleStore saves another change to the store after the server
+		// started, so the apply must not overwrite it.
+		staleStore bool
 	}{
 		{name: "without_keystore"},
 		{name: "with_keystore", keystoreKey: testKeystoreKey(3)},
 		{name: "with_local_accounts", jwtSecret: "test-local-accounts-jwt-secret-0123456789"},
+		{name: "store_changed_since_start", staleStore: true},
 	}
 
 	for _, tc := range cases {
@@ -108,6 +111,13 @@ sources: []%s
 			svc := hs.Load().(*graphjinService)
 			adminCtx := sourceModeAdminTestContext()
 
+			if tc.staleStore {
+				// Another copy saves a change after this one started.
+				if err := WriteStoredConfig(ctx, storePath, testSealKey, initialDoc+"blocklist: [other_copy]\n"); err != nil {
+					t.Fatalf("WriteStoredConfig from another copy: %v", err)
+				}
+			}
+
 			// Read current catalog revision via gj_config query.
 			rev := controlPlaneConfigRevision(t, svc)
 
@@ -159,6 +169,20 @@ sources: []%s
 				t.Fatalf("expected applied=true, got err=%v data=%s", err, string(applyRes.Data))
 			}
 
+			if tc.staleStore {
+				if !strings.Contains(string(applyRes.Data), "config save warning") {
+					t.Fatalf("apply over a newer stored version did not warn: %s", string(applyRes.Data))
+				}
+				savedDoc, err := ReadStoredConfig(ctx, storePath, testSealKey)
+				if err != nil {
+					t.Fatalf("ReadStoredConfig after apply: %v", err)
+				}
+				if strings.Contains(savedDoc, "new_item") || !strings.Contains(savedDoc, "other_copy") {
+					t.Fatalf("apply overwrote the other copy's change:\n%s", savedDoc)
+				}
+				return
+			}
+
 			// Stored document must be updated, valid for store reload, and version bumped.
 			newVer, err := StoredConfigVersion(ctx, storePath)
 			if err != nil {
@@ -171,6 +195,13 @@ sources: []%s
 			if err != nil {
 				t.Fatalf("ReadStoredConfig after apply: %v", err)
 			}
+			// Only the section the change touched is written: the source the
+			// document already held is not rewritten with every default.
+			for _, notSet := range []string{"namespace_column", "port:", "host:", "max_open_conns"} {
+				if strings.Contains(savedDoc, notSet) {
+					t.Fatalf("stored config gained %q, a default nobody set:\n%s", notSet, savedDoc)
+				}
+			}
 			if !strings.Contains(savedDoc, "new_item") {
 				t.Fatalf("stored config missing applied blocklist change:\n%s", savedDoc)
 			}
@@ -178,13 +209,18 @@ sources: []%s
 				t.Fatalf("stored config rejected by ValidateStoredConfig: %v\n%s", err, savedDoc)
 			}
 
-			// OptionSetConfigApplier must be invoked asynchronously after apply.
-			deadline := time.Now().Add(3 * time.Second)
-			for applierCalls.Load() == 0 && time.Now().Before(deadline) {
-				time.Sleep(25 * time.Millisecond)
+			// This server already runs the change, so it records the version
+			// it wrote and its own check does not restart it; other copies on
+			// the store see the new version and load it.
+			svc.storeApplyMu.Lock()
+			seen := svc.storeSeenVersion
+			svc.storeApplyMu.Unlock()
+			if seen != newVer {
+				t.Fatalf("storeSeenVersion = %q, want the written version %q", seen, newVer)
 			}
-			if applierCalls.Load() == 0 {
-				t.Fatal("OptionSetConfigApplier was not called after store-backed gj_config apply")
+			svc.applyStoredConfig(ctx)
+			if n := applierCalls.Load(); n != 0 {
+				t.Fatalf("OptionSetConfigApplier called %d times for a change this server already runs", n)
 			}
 
 			// Reloading from store preserves both sources and applied blocklist.
@@ -284,5 +320,58 @@ sources:
 	}
 	if _, ok := ms.service.conf.Core.SourceByName("reporting"); !ok {
 		t.Fatalf("reporting source missing after apply: %+v", core.Config{Sources: ms.service.conf.Core.Sources})
+	}
+}
+
+func TestStoredConfigWithAppliedChangesWritesOnlyTouchedSections(t *testing.T) {
+	const doc = `sources:
+  - name: app
+    kind: database
+    type: sqlite
+    path: /data/app.db
+    default: true
+roles:
+  - name: from_the_store
+`
+	conf := &core.Config{
+		Sources: []core.SourceConfig{{Name: "app", Kind: "database", Type: "sqlite", Path: "/data/app.db", Default: true, ReadOnly: true}},
+		Roles: []core.Role{
+			{Name: "from_the_store"},
+			{Name: "made_at_runtime", Tables: []core.RoleTable{{Name: "items", Generated: true}}},
+		},
+		Blocklist: []string{"secret"},
+	}
+
+	// A blocklist change leaves sources and roles as the store has them.
+	out, err := storedConfigWithAppliedChanges(doc, conf, map[string]any{"blocklist": []any{"secret"}}, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(out, "read_only") || strings.Contains(out, "made_at_runtime") || !strings.Contains(out, "- secret") {
+		t.Fatalf("blocklist change rewrote other sections:\n%s", out)
+	}
+
+	// A source change writes the running sources, without zero fields.
+	out, err = storedConfigWithAppliedChanges(doc, conf, map[string]any{"source_patches": []any{}}, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out, "read_only: true") || strings.Contains(out, "port:") || strings.Contains(out, `host: ""`) {
+		t.Fatalf("source change not written sparsely:\n%s", out)
+	}
+	if strings.Contains(out, "blocklist") {
+		t.Fatalf("source change wrote the blocklist:\n%s", out)
+	}
+
+	// A roles change keeps configured roles and drops ones made at runtime.
+	out, err = storedConfigWithAppliedChanges(doc, conf, map[string]any{"roles": []any{}}, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out, "from_the_store") || strings.Contains(out, "made_at_runtime") {
+		t.Fatalf("roles not written as configured:\n%s", out)
+	}
+	if err := ValidateStoredConfig(out); err != nil {
+		t.Fatal(err)
 	}
 }
