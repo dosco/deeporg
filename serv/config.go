@@ -1487,7 +1487,6 @@ func newViperWithDefaults() *viper.Viper {
 	vi.BindEnv("agent.lead.api_key_env", "GJ_AGENT_LEAD_API_KEY_ENV", "SG_AGENT_LEAD_API_KEY_ENV", "SJ_AGENT_LEAD_API_KEY_ENV")                                                         //nolint:errcheck
 	vi.BindEnv("agent.lead.base_url", "GJ_AGENT_LEAD_BASE_URL", "SG_AGENT_LEAD_BASE_URL", "SJ_AGENT_LEAD_BASE_URL")                                                                     //nolint:errcheck
 	vi.BindEnv("agent.lead.reasoning", "GJ_AGENT_LEAD_REASONING", "SG_AGENT_LEAD_REASONING", "SJ_AGENT_LEAD_REASONING")                                                                 //nolint:errcheck
-	vi.BindEnv("agent.lead.max_parallel", "GJ_AGENT_LEAD_MAX_PARALLEL", "SG_AGENT_LEAD_MAX_PARALLEL", "SJ_AGENT_LEAD_MAX_PARALLEL")                                                     //nolint:errcheck
 	vi.BindEnv("mcp.include_tools_with_agent", "GJ_MCP_INCLUDE_TOOLS_WITH_AGENT", "SG_MCP_INCLUDE_TOOLS_WITH_AGENT", "SJ_MCP_INCLUDE_TOOLS_WITH_AGENT")                                 //nolint:errcheck
 
 	// Local encrypted keystore defaults.

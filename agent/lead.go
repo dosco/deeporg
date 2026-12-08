@@ -23,13 +23,18 @@ import (
 // an agent profile — reaches the lead only.
 
 const (
-	defaultLeadMaxSteps     = 6
-	defaultLeadMaxParallel  = 4
-	defaultLeadMaxQuestions = 8
+	// The lead's limits are GraphJin's choice, not settings: a turn makes at
+	// most leadMaxSteps model calls and asks at most leadMaxQuestions
+	// questions, leadMaxParallel at a time.
+	leadMaxSteps     = 6
+	leadMaxParallel  = 4
+	leadMaxQuestions = 8
 	// A turn is several model calls one after another. Two minutes cut off an
 	// open-ended question and 10 of 48 routine firings on gpt-6-luna; none of
-	// 96 firings ran into five (see lead_answers.go).
-	defaultLeadTimeoutSeconds = 300
+	// 96 firings ran into five (see lead_answers.go). A longer agent.timeout
+	// lengthens the turn too, so a question is never given more time than the
+	// turn that asks it.
+	leadTimeoutSeconds = 300
 	// leadResultDataBytes bounds each delegated result the lead model reads;
 	// the full result still lands in the response and the grounding corpus.
 	leadResultDataBytes = 8 << 10
@@ -81,9 +86,9 @@ type LeadStore interface {
 	Remember(ctx context.Context, content string) (MemoryDoc, error)
 }
 
-// LeadConfig selects the lead's model and bounds its fan-out. Unset model
-// fields fall back to the worker's, so a deployment with no lead section runs
-// the lead on the worker's model.
+// LeadConfig selects the lead's model. Unset model fields fall back to the
+// worker's, so a deployment with no lead section runs the lead on the
+// worker's model.
 type LeadConfig struct {
 	// Enabled makes the lead the agent: every agent request runs it, and the
 	// worker is reachable only through its questions. Conversations, memories,
@@ -94,51 +99,38 @@ type LeadConfig struct {
 	APIKeyEnv string `mapstructure:"api_key_env" json:"api_key_env,omitempty" jsonschema:"title=Lead API Key Environment Variable,description=Required when the lead provider differs from agent.provider"`
 	BaseURL   string `mapstructure:"base_url" json:"base_url,omitempty" jsonschema:"title=Lead Provider Base URL"`
 	Reasoning string `mapstructure:"reasoning" json:"reasoning,omitempty" jsonschema:"title=Lead Reasoning Effort,description=none low medium high xhigh; empty inherits agent.reasoning"`
-	// MaxSteps bounds the lead's model calls in one turn.
-	MaxSteps int `mapstructure:"max_steps" json:"max_steps,omitempty" jsonschema:"title=Lead Max Steps,default=6"`
-	// MaxParallel bounds how many delegated questions run at once.
-	MaxParallel int `mapstructure:"max_parallel" json:"max_parallel,omitempty" jsonschema:"title=Lead Max Parallel Questions,default=4"`
-	// MaxQuestions bounds delegated questions in one turn.
-	MaxQuestions   int `mapstructure:"max_questions" json:"max_questions,omitempty" jsonschema:"title=Lead Max Questions Per Turn,default=8"`
-	TimeoutSeconds int `mapstructure:"timeout_seconds" json:"timeout_seconds,omitempty" jsonschema:"title=Lead Timeout Seconds,default=300"`
+
+	// Deprecated: ignored. GraphJin sets the lead's limits; these fields
+	// stay so existing configs and callers still load and compile.
+	MaxSteps int `mapstructure:"max_steps" json:"max_steps,omitempty" jsonschema:"title=Lead Max Steps (deprecated, ignored)"`
+	// Deprecated: ignored, as MaxSteps.
+	MaxParallel int `mapstructure:"max_parallel" json:"max_parallel,omitempty" jsonschema:"title=Lead Max Parallel Questions (deprecated, ignored)"`
+	// Deprecated: ignored, as MaxSteps.
+	MaxQuestions int `mapstructure:"max_questions" json:"max_questions,omitempty" jsonschema:"title=Lead Max Questions Per Turn (deprecated, ignored)"`
+	// Deprecated: ignored. The lead's turn runs five minutes, or
+	// agent.timeout_seconds when that is longer.
+	TimeoutSeconds int `mapstructure:"timeout_seconds" json:"timeout_seconds,omitempty" jsonschema:"title=Lead Timeout Seconds (deprecated, ignored)"`
 }
 
-func (c LeadConfig) withDefaults() LeadConfig {
-	if c.MaxSteps <= 0 {
-		c.MaxSteps = defaultLeadMaxSteps
-	}
-	if c.MaxParallel <= 0 {
-		c.MaxParallel = defaultLeadMaxParallel
-	}
-	if c.MaxQuestions <= 0 {
-		c.MaxQuestions = defaultLeadMaxQuestions
-	}
-	if c.TimeoutSeconds <= 0 {
-		c.TimeoutSeconds = defaultLeadTimeoutSeconds
-	}
-	return c
+// leadTurnSeconds is how long one lead turn may run: five minutes, or the
+// data agent's own limit when that is longer.
+func (c Config) leadTurnSeconds() int {
+	return max(EffectiveTimeoutSeconds(c.TimeoutSeconds), leadTimeoutSeconds)
 }
 
 // TurnSeconds is the longest one request may run: the lead's whole-turn limit
 // when the lead answers, the data agent's own limit otherwise. Whatever holds
 // a connection or a thread for a turn sizes its wait from this.
 func (c Config) TurnSeconds() int {
-	seconds := EffectiveTimeoutSeconds(c.TimeoutSeconds)
 	if c.Lead.Enabled {
-		seconds = max(seconds, c.Lead.withDefaults().TimeoutSeconds)
+		return c.leadTurnSeconds()
 	}
-	return seconds
+	return EffectiveTimeoutSeconds(c.TimeoutSeconds)
 }
 
 // ValidateLead checks the lead section against the worker it falls back to.
 func (c Config) ValidateLead() error {
 	l := c.Lead
-	if l.MaxSteps < 0 || l.MaxParallel < 0 || l.MaxQuestions < 0 || l.TimeoutSeconds < 0 {
-		return errors.New("agent.lead limits must not be negative")
-	}
-	if l.MaxParallel > 16 {
-		return errors.New("agent.lead.max_parallel must be at most 16")
-	}
 	// A different provider must name its own key: inheriting the worker's
 	// would send one provider's key to another.
 	if l.Provider != "" && !strings.EqualFold(l.Provider, c.withDefaults().Provider) && l.APIKeyEnv == "" {
@@ -388,9 +380,9 @@ func (l *Lead) Run(ctx context.Context, req Request) (Response, error) {
 	if strings.TrimSpace(req.Instruction) == "" {
 		return Response{}, ErrMissingInstruction
 	}
-	lc := l.config.Lead.withDefaults()
+	turnSeconds := l.config.leadTurnSeconds()
 	modelCfg := l.config.LeadModelConfig()
-	ctx, cancel := context.WithTimeout(ctx, time.Duration(lc.TimeoutSeconds)*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, time.Duration(turnSeconds)*time.Second)
 	defer cancel()
 
 	client, err := l.newClient(modelCfg)
@@ -407,7 +399,7 @@ func (l *Lead) Run(ctx context.Context, req Request) (Response, error) {
 		}
 	}
 
-	run := &leadRun{lead: l, cfg: lc, observer: req.Observer, readOnly: l.config.ReadOnly, answered: map[string]leadDelegation{}, remembered: map[string]MemoryDoc{}, followUps: map[string]FollowUp{}}
+	run := &leadRun{lead: l, observer: req.Observer, readOnly: l.config.ReadOnly, answered: map[string]leadDelegation{}, remembered: map[string]MemoryDoc{}, followUps: map[string]FollowUp{}}
 	run.grounding.Add(req.Instruction, req.History, req.Memories, req.Context)
 	if req.Profile != nil {
 		run.grounding.Add(req.Profile.Instructions)
@@ -434,7 +426,7 @@ func (l *Lead) Run(ctx context.Context, req Request) (Response, error) {
 	if l.FollowUps != nil && !l.config.ReadOnly {
 		tools = append(tools, run.followUpTool(ctx))
 	}
-	gojaRuntime := axgoja.NewRuntime(codeBlockPolicy(lc.TimeoutSeconds))
+	gojaRuntime := axgoja.NewRuntime(codeBlockPolicy(turnSeconds))
 	returned := &unprintedCalls{}
 	runtime := leadNamesRuntime{CodeRuntime: figureRecordingRuntime{CodeRuntime: gojaRuntime, record: run.figures.recordCodeResult}, base: gojaRuntime, returned: returned}
 	// A turn nobody is watching that may propose a change decides it in its
@@ -457,7 +449,7 @@ func (l *Lead) Run(ctx context.Context, req Request) (Response, error) {
 		"functionDiscovery": false,
 		"onUsedSkills":      ax.AxAgentObserverFn(usedSkills.observe),
 		"onUsedMemories":    ax.AxAgentObserverFn(usedMemories.observe),
-		"max_actor_steps":   lc.MaxSteps,
+		"max_actor_steps":   leadMaxSteps,
 	}
 	input := map[string]ax.Value{
 		"instruction":  strings.TrimSpace(req.Instruction),
@@ -486,7 +478,7 @@ func (l *Lead) Run(ctx context.Context, req Request) (Response, error) {
 	program := newLeadProgram(signature, options, req)
 	forwardOptions := modelForwardOptions(modelCfg, rateLimiter)
 	forwardOptions["runtime"] = runtime
-	forwardOptions["max_actor_steps"] = lc.MaxSteps
+	forwardOptions["max_actor_steps"] = leadMaxSteps
 	if len(req.Context) != 0 {
 		input["attached"] = normalizeValue(req.Context)
 	}
@@ -1201,7 +1193,6 @@ func (c *memoryUsageCollector) snapshot() []MemoryUsage {
 // its questions run on their own goroutines, so everything shared is locked.
 type leadRun struct {
 	lead     *Lead
-	cfg      LeadConfig
 	observer func(ActionEvent)
 	readOnly bool
 
@@ -1326,10 +1317,10 @@ func (r *leadRun) ask(ctx context.Context, args map[string]ax.Value) (ax.Value, 
 			}
 		}
 	}
-	remaining := r.cfg.MaxQuestions - r.asked
+	remaining := leadMaxQuestions - r.asked
 	if len(fresh) != 0 && remaining <= 0 {
 		r.mu.Unlock()
-		return nil, fmt.Errorf("this turn's %d questions are used up; reply from the results you have", r.cfg.MaxQuestions)
+		return nil, fmt.Errorf("this turn's %d questions are used up; reply from the results you have", leadMaxQuestions)
 	}
 	dropped := 0
 	if len(fresh) > remaining {
@@ -1341,7 +1332,7 @@ func (r *leadRun) ask(ctx context.Context, args map[string]ax.Value) (ax.Value, 
 	r.mu.Unlock()
 
 	results := make([]leadDelegation, len(fresh))
-	sem := make(chan struct{}, r.cfg.MaxParallel)
+	sem := make(chan struct{}, leadMaxParallel)
 	var wg sync.WaitGroup
 	for i, question := range fresh {
 		wg.Add(1)
@@ -1376,7 +1367,7 @@ func (r *leadRun) ask(ctx context.Context, args map[string]ax.Value) (ax.Value, 
 		}
 	}
 	if dropped != 0 {
-		kept = append(kept, map[string]any{"note": fmt.Sprintf("%d questions were not asked: this turn allows %d", dropped, r.cfg.MaxQuestions)})
+		kept = append(kept, map[string]any{"note": fmt.Sprintf("%d questions were not asked: this turn allows %d", dropped, leadMaxQuestions)})
 	}
 	return kept, nil
 }

@@ -65,13 +65,12 @@ agent:
   lead:
     enabled: true
     model: gemini-3.5-pro
-    max_parallel: 4     # questions running at once (max 16)
-    max_questions: 8    # questions per turn
-    timeout_seconds: 300  # the whole turn, including its questions
 ```
 
-`agent.lead.provider`, `api_key_env`, `base_url`, `reasoning`, and `max_steps`
-are also available. `api_key_env` is required when the lead's provider differs
+`agent.lead.provider`, `api_key_env`, `base_url` and `reasoning` are also
+available. You don't set the lead's limits: in one turn it asks up to eight
+questions, four at a time, and the turn may run for five minutes, or for
+`agent.timeout_seconds` when you set that longer. `api_key_env` is required when the lead's provider differs
 from the worker's. The [Config Reference](/reference/config-reference/) lists
 every option and its environment variable.
 

@@ -1,7 +1,7 @@
 import React from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useSearchParams } from "react-router-dom";
-import { ArrowUp, Bot, ChevronDown, CornerDownLeft, Info, Loader2, MessageSquareText, MessagesSquare, Plus, Repeat, SlidersHorizontal, Sparkles, Square, ThumbsDown, ThumbsUp, Users } from "lucide-react";
+import { ArrowUp, Bot, ChevronDown, CornerDownLeft, Info, Loader2, MessageSquareText, MessagesSquare, Plus, Repeat, Sparkles, Square, ThumbsDown, ThumbsUp, Users } from "lucide-react";
 import { BrandBackdrop, BrandMark } from "@/components/brand-mark";
 
 import { DataErrorState, LoadingState, StatusPill } from "../components/ui";
@@ -26,7 +26,6 @@ import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Bubble, BubbleContent } from "@/components/ui/bubble";
 import { Button } from "@/components/ui/button";
-import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { CopyButton, MarkdownContent } from "@/components/ui/markdown-content";
 import { Marker } from "@/components/ui/marker";
@@ -129,30 +128,16 @@ const AgentChat = () => {
   const [activeRunID, setActiveRunID] = React.useState("");
   const [resuming, setResuming] = React.useState(false);
   const [instruction, setInstruction] = React.useState("");
-  const [returnTrace, setReturnTrace] = React.useState(false);
-  const [maxSteps, setMaxSteps] = React.useState(8);
-  const [advancedOpen, setAdvancedOpen] = React.useState(false);
   const [pendingActions, setPendingActions] = React.useState([]);
   // The reply as it streams in; replaced by the final answer when it lands.
   const [streamingText, setStreamingText] = React.useState("");
   const [inspection, setInspection] = React.useState(null);
   const [pinnedTaskID, setPinnedTaskID] = React.useState(linkedTaskID);
-  const statusDefaultsApplied = React.useRef(false);
   const pinnedTaskQuery = useQuery({
     queryKey: ["mission", "task", identityKey, pinnedTaskID],
     queryFn: () => fetchMissionTask(pinnedTaskID),
     enabled: Boolean(pinnedTaskID),
   });
-
-  React.useEffect(() => {
-    if (status && !statusDefaultsApplied.current) {
-      statusDefaultsApplied.current = true;
-      if (status.max_steps) {
-        setMaxSteps(status.max_steps);
-      }
-      setReturnTrace(status.return_trace === true);
-    }
-  }, [status]);
 
   React.useEffect(() => {
     setPinnedTaskID(linkedTaskID);
@@ -320,8 +305,6 @@ const AgentChat = () => {
     try {
       const response = await mutation.mutateAsync({
         instruction: text,
-        max_steps: Number(maxSteps) || undefined,
-        return_trace: returnTrace,
         history: history.length ? history : undefined,
         task_id: pinnedTaskID || undefined,
         thread_id: currentThreadID || undefined,
@@ -466,14 +449,7 @@ const AgentChat = () => {
               rows={2}
               className="min-h-20 resize-none border-0 bg-transparent px-5 py-4 text-[0.9375rem] shadow-none focus-visible:bg-transparent focus-visible:ring-0"
             />
-            <div className="flex flex-wrap items-center justify-between gap-3 px-3 pb-3">
-              <div className="flex min-w-0 items-center gap-1">
-                <Button type="button" variant="ghost" size="sm" className="text-muted-foreground" aria-expanded={advancedOpen} onClick={() => setAdvancedOpen((open) => !open)} disabled={inputDisabled}>
-                  <SlidersHorizontal aria-hidden="true" />
-                  Run settings
-                </Button>
-                {returnTrace && <Badge variant="muted">Trace</Badge>}
-              </div>
+            <div className="flex flex-wrap items-center justify-end gap-3 px-3 pb-3">
               <div className="flex items-center gap-3">
               {!pending && <span aria-hidden="true" className="hidden items-center gap-1 font-mono text-[0.6875rem] text-muted-foreground sm:flex"><CornerDownLeft className="size-3" />send<span className="opacity-60">· ⇧↵ new line</span></span>}
               {pending && activeRunID ? (
@@ -488,12 +464,6 @@ const AgentChat = () => {
               </div>
             </div>
           </div>
-          {advancedOpen && (
-            <div className="flex flex-wrap items-end justify-between gap-3 rounded-2xl bg-accent px-4 py-3">
-              <label className="flex items-center gap-2 text-sm"><span className="font-medium">Steps</span><Input type="number" min="1" max="24" value={maxSteps} onChange={(event) => setMaxSteps(event.target.value)} className="h-8 w-20 bg-background" disabled={inputDisabled} /></label>
-              <label className="flex h-8 items-center gap-2 text-sm font-medium"><Checkbox checked={returnTrace} onCheckedChange={(checked) => setReturnTrace(checked === true)} disabled={inputDisabled} />Return trace</label>
-            </div>
-          )}
         </div>
       </form>
     </div>

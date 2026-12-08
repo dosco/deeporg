@@ -9,7 +9,7 @@ export function agentStatus() {
 // parses the SSE frames the agent endpoint emits: one `action` event per
 // executed tool call, then a final `result` event with the agent response.
 // Falls back to the blocking JSON contract when the server answers with JSON.
-export async function askAgentStream({ instruction, max_steps, return_trace, history, task_id, thread_id }, { onAction, onRun, onDelta } = {}) {
+export async function askAgentStream({ instruction, history, task_id, thread_id }, { onAction, onRun, onDelta } = {}) {
   let response;
   try {
     response = await fetch("/api/v1/agent", {
@@ -20,7 +20,7 @@ export async function askAgentStream({ instruction, max_steps, return_trace, his
         Accept: "text/event-stream",
         ...operatorIdentityHeaders(),
       },
-      body: JSON.stringify({ instruction, max_steps, return_trace, history, task_id, thread_id }),
+      body: JSON.stringify({ instruction, history, task_id, thread_id }),
     });
   } catch (error) {
     throw new RequestError(`Service unavailable: ${error.message}`, { kind: "unavailable" });

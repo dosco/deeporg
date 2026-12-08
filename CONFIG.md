@@ -1288,10 +1288,8 @@ they inherit that deployment's capabilities rather than OpenAI's.
 | `agent.lead.api_key_env` | string | `agent.api_key_env` | Env var holding the lead provider's key; required when `agent.lead.provider` differs from `agent.provider`. Env `GJ_AGENT_LEAD_API_KEY_ENV` |
 | `agent.lead.base_url` | string | - | Lead provider base URL. Env `GJ_AGENT_LEAD_BASE_URL` |
 | `agent.lead.reasoning` | string | `agent.reasoning` | Lead thinking effort. Env `GJ_AGENT_LEAD_REASONING` |
-| `agent.lead.max_steps` | integer | `6` | Lead model calls per turn |
-| `agent.lead.max_parallel` | integer | `4` | Delegated questions running at once (max 16). Env `GJ_AGENT_LEAD_MAX_PARALLEL` |
-| `agent.lead.max_questions` | integer | `8` | Delegated questions per turn |
-| `agent.lead.timeout_seconds` | integer | `300` | Whole-turn timeout for the lead, including its questions |
+
+DeepORG sets the lead's own limits: a turn makes up to 6 model calls and asks up to 8 questions, 4 at a time, within five minutes, or within `agent.timeout_seconds` when that is longer. The old `agent.lead.max_steps`, `max_parallel`, `max_questions` and `timeout_seconds` keys are ignored.
 
 What a provider actually does with a temperature varies more than the key
 suggests: some adaptive models never receive it, some manage sampling

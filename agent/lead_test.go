@@ -93,8 +93,8 @@ var leadTestAnswers = map[string]Response{
 	"Which customer ordered most this month?": {Status: StatusAnswered, Answer: "Northstar Grocers", Data: map[string]any{"orders": []any{map[string]any{"customer_name": "Northstar Grocers", "sum_total": 912}}}},
 }
 
-// Independent questions run at once, bounded by max_parallel, and come back
-// in the order they were asked.
+// Independent questions run at once and come back in the order they were
+// asked.
 func TestLeadFansOutQuestionsInParallel(t *testing.T) {
 	questions := []string{"How many open tickets are there?", "How many roast batches ran this week?", "Which customer ordered most this month?"}
 	client := &scriptedLeadClient{responses: []ax.Value{
@@ -124,8 +124,7 @@ func TestLeadFansOutQuestionsInParallel(t *testing.T) {
 	}
 	var events []ActionEvent
 	var evMu sync.Mutex
-	cfg := Config{Lead: LeadConfig{MaxParallel: 2}}
-	lead := newTestLead(t, cfg, client, delegate)
+	lead := newTestLead(t, Config{}, client, delegate)
 
 	resp, err := lead.Run(context.Background(), Request{
 		Instruction: "Give me tickets, batches and the top customer",
@@ -137,8 +136,8 @@ func TestLeadFansOutQuestionsInParallel(t *testing.T) {
 	if resp.Status != StatusAnswered || !strings.Contains(resp.Answer, "Northstar Grocers") {
 		t.Fatalf("response = %+v", resp)
 	}
-	if peak != 2 {
-		t.Fatalf("peak concurrent questions = %d, want max_parallel 2", peak)
+	if peak != int32(len(questions)) {
+		t.Fatalf("peak concurrent questions = %d, want all %d at once", peak, len(questions))
 	}
 	delegations := mapValue(resp.Data)["delegations"].([]any)
 	for i, q := range questions {
@@ -297,22 +296,37 @@ func TestLeadModelFallsBackToTheWorker(t *testing.T) {
 	}
 }
 
-// Questions past the turn's budget are not asked, and the model is told.
+// Questions past the turn's budget are not asked, and the model is told; the
+// ones asked run at most leadMaxParallel at a time. A limit set in the old
+// agent.lead config fields changes neither.
 func TestLeadCapsQuestionsPerTurn(t *testing.T) {
+	questions := make([]string, leadMaxQuestions+2)
+	for i := range questions {
+		questions[i] = fmt.Sprintf("q%d", i+1)
+	}
 	client := &scriptedLeadClient{responses: []ax.Value{
-		leadToolCall("c1", "q1", "q2", "q3"),
+		leadToolCall("c1", questions...),
 		leadReply(StatusAnswered, "Done."),
 	}}
-	var asked int32
-	lead := newTestLead(t, Config{Lead: LeadConfig{MaxQuestions: 2}}, client, func(context.Context, DelegateRequest) (Response, error) {
+	var asked, inFlight, peak int32
+	old := LeadConfig{MaxQuestions: 2, MaxParallel: 1}
+	lead := newTestLead(t, Config{Lead: old}, client, func(context.Context, DelegateRequest) (Response, error) {
 		atomic.AddInt32(&asked, 1)
+		n := atomic.AddInt32(&inFlight, 1)
+		for p := atomic.LoadInt32(&peak); n > p && !atomic.CompareAndSwapInt32(&peak, p, n); p = atomic.LoadInt32(&peak) {
+		}
+		time.Sleep(20 * time.Millisecond)
+		atomic.AddInt32(&inFlight, -1)
 		return Response{Status: StatusAnswered, Answer: "ok"}, nil
 	})
 	if _, err := lead.Run(context.Background(), Request{Instruction: "go"}); err != nil {
 		t.Fatal(err)
 	}
-	if asked != 2 || !strings.Contains(strings.Join(client.requests, "\n"), "were not asked") {
-		t.Fatalf("asked %d questions; the model never read the cap note", asked)
+	if asked != leadMaxQuestions || !strings.Contains(strings.Join(client.requests, "\n"), "were not asked") {
+		t.Fatalf("asked %d questions, want %d; or the model never read the cap note", asked, leadMaxQuestions)
+	}
+	if peak != leadMaxParallel {
+		t.Fatalf("peak concurrent questions = %d, want %d", peak, leadMaxParallel)
 	}
 }
 
@@ -1443,8 +1457,8 @@ func TestTurnSecondsIsTheLongestARequestMayRun(t *testing.T) {
 	}{
 		{"the data agent alone", Config{}, defaultTimeoutSeconds},
 		{"the data agent with its own limit", Config{TimeoutSeconds: 90}, 90},
-		{"the lead", Config{Lead: LeadConfig{Enabled: true}}, defaultLeadTimeoutSeconds},
-		{"the lead with its own limit", Config{Lead: LeadConfig{Enabled: true, TimeoutSeconds: 45}}, defaultTimeoutSeconds},
+		{"the lead", Config{Lead: LeadConfig{Enabled: true}}, leadTimeoutSeconds},
+		{"the lead with the old lead limit set, which is ignored", Config{Lead: LeadConfig{Enabled: true, TimeoutSeconds: 45}}, leadTimeoutSeconds},
 		{"a data agent given longer than the lead", Config{TimeoutSeconds: 600, Lead: LeadConfig{Enabled: true}}, 600},
 		{"a lead limit that is set and the lead off", Config{Lead: LeadConfig{TimeoutSeconds: 900}}, defaultTimeoutSeconds},
 	} {
@@ -1453,8 +1467,8 @@ func TestTurnSecondsIsTheLongestARequestMayRun(t *testing.T) {
 		}
 	}
 	// Five minutes: two cut off an open-ended question on a current model.
-	if defaultLeadTimeoutSeconds != 300 {
-		t.Fatalf("the lead's turn limit is %d seconds, want 300", defaultLeadTimeoutSeconds)
+	if leadTimeoutSeconds != 300 {
+		t.Fatalf("the lead's turn limit is %d seconds, want 300", leadTimeoutSeconds)
 	}
 }
 

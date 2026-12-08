@@ -311,8 +311,8 @@ The lead holds the conversation — thread history, the agent profile's
 instructions, the caller's memories and skills — and none of that reaches a
 worker. It answers by sending self-contained questions to workers through its
 `ask_graphjin` function: it resolves "that customer" or "last month" from the
-conversation first, and questions sent together run in parallel
-(`agent.lead.max_parallel`, default 4). It never computes aggregates itself; it
+conversation first, and questions sent together run in parallel, up to four
+at a time. It never computes aggregates itself; it
 asks a worker, which computes them in the database.
 
 A turn with nothing attached, such as console chat or a single question, skips

@@ -29,8 +29,7 @@ func (ms *mcpServer) registerAgentTools() {
 		about = "Ask GraphJin's lead agent. It plans the request, sends self-contained questions to data agents that discover, query and change data through the governed graph, applies the caller's saved memories and skills, and returns a typed answer/result. Send a _meta.progressToken to receive notifications/progress events per agent action; pass thread_id or prior turns in history to continue a conversation."
 		historyAbout = "Prior conversation turns, most recent last: {role:'user'|'assistant', content, status?}. The lead resolves follow-ups against them."
 	}
-	ms.srv.AddTool(mcp.NewTool(
-		mcpToolAskGraphJinAgent,
+	opts := []mcp.ToolOption{
 		mcp.WithDescription(about+" Blocked responses include a structured refusal (code, because, unblock steps, policy_final/retryable): run the unblock steps and retry only when retryable. Responses may also carry notices: watch_events_unseen lists watch_ids to review, task_open_unlinked lists open task_ids that were not attached to the run, task_context_loaded confirms retained task context, and annotations_unshared lists owner-only annotation drafts awaiting review. The agent always uses GraphJin-owned provider credentials. Caller identity and permissions are unchanged."),
 		mcp.WithString("instruction",
 			mcp.Required(),
@@ -44,13 +43,6 @@ func (ms *mcpServer) registerAgentTools() {
 		),
 		mcp.WithString("task_id",
 			mcp.Description("Optional retained gj_task id. It loads owner-scoped declared context and journals this run; it never grants access or satisfies discovery guards."),
-		),
-		mcp.WithNumber("max_steps",
-			mcp.Description("Optional agent step cap for this request. Capped by agent.max_steps."),
-			mcp.Min(1),
-		),
-		mcp.WithBoolean("return_trace",
-			mcp.Description("Include Ax action/trace data in the response for debugging."),
 		),
 		mcp.WithArray("history",
 			mcp.Description(historyAbout),
@@ -68,7 +60,21 @@ func (ms *mcpServer) registerAgentTools() {
 			mcp.Description("Persistent thread to continue. The thread's stored messages replace history, and this turn is recorded in it so any GraphJin replica or the console can show it."),
 		),
 		mcp.WithOutputSchema[gjagent.Response](),
-	), ms.handleAskGraphJinAgent)
+	}
+	// The lead sets its own step limit and returns no trace, so these are
+	// offered only when the data agent answers directly.
+	if !ms.service.conf().Agent.Lead.Enabled {
+		opts = append(opts,
+			mcp.WithNumber("max_steps",
+				mcp.Description("Optional agent step cap for this request. Capped by agent.max_steps."),
+				mcp.Min(1),
+			),
+			mcp.WithBoolean("return_trace",
+				mcp.Description("Include Ax action/trace data in the response for debugging."),
+			),
+		)
+	}
+	ms.srv.AddTool(mcp.NewTool(mcpToolAskGraphJinAgent, opts...), ms.handleAskGraphJinAgent)
 }
 
 func (ms *mcpServer) handleAskGraphJinAgent(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {

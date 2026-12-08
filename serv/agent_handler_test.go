@@ -756,6 +756,22 @@ func TestAskGraphJinAgentMCPSchema(t *testing.T) {
 	if err != nil || !strings.Contains(string(outputJSON), `"task_ids"`) {
 		t.Fatalf("output schema missing notice task_ids: err=%v schema=%s", err, outputJSON)
 	}
+
+	// The lead sets its own steps and returns no trace, so it offers neither.
+	lead := mockMcpServerWithConfig(MCPConfig{})
+	lead.service.conf().Agent.Enabled = true
+	lead.service.conf().Agent.Lead.Enabled = true
+	lead.srv = server.NewMCPServer("test", "0.0.0")
+	lead.registerTools()
+	leadProps := lead.srv.ListTools()[mcpToolAskGraphJinAgent].Tool.InputSchema.Properties
+	for _, name := range []string{"max_steps", "return_trace"} {
+		if _, ok := leadProps[name]; ok {
+			t.Fatalf("the lead's tool offers %s, which it ignores", name)
+		}
+	}
+	if _, ok := leadProps["thread_id"]; !ok {
+		t.Fatalf("the lead's tool lost thread_id: %+v", leadProps)
+	}
 }
 
 func TestAskGraphJinAgentRequiresServerModelCredentials(t *testing.T) {
@@ -1205,9 +1221,9 @@ func TestANonStreamedAgentRequestWaitsForTheLead(t *testing.T) {
 	if got := agentRequestDeadline(conf); got < lead+30*time.Second {
 		t.Fatalf("the connection is kept %s and the lead may work %s", got, lead)
 	}
-	conf.Agent.Lead.TimeoutSeconds = 600
+	conf.Agent.TimeoutSeconds = 600
 	if got, want := agentRequestDeadline(conf), 630*time.Second; got != want {
-		t.Fatalf("with a ten-minute lead the connection is kept %s, want %s", got, want)
+		t.Fatalf("with a ten-minute data agent the lead's connection is kept %s, want %s", got, want)
 	}
 	if got, want := agentRequestDeadline(nil), 80*time.Second; got != want {
 		t.Fatalf("with no configuration the connection is kept %s, want %s", got, want)
