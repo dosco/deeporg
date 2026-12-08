@@ -199,7 +199,7 @@ func (s *graphjinService) setupAccess(w http.ResponseWriter, r *http.Request, ah
 			return nil
 		})
 	if err != nil {
-		writeJSONStatus(w, http.StatusInternalServerError, map[string]any{"error": err.Error()})
+		writeStoredConfigUpdateError(w, err, "could not save the change")
 		return
 	}
 	if s.log != nil {
@@ -234,16 +234,12 @@ func (s *graphjinService) saveConfigChange(ctx context.Context, editDoc func(doc
 	// newer stored configuration cannot see the write first and restart it.
 	s.storeApplyMu.Lock()
 	defer s.storeApplyMu.Unlock()
-	doc, err := readStoredConfig(ctx, s.accounts.store, s.conf.storeSealKey)
-	if err != nil {
-		return false, errors.New("could not read the stored configuration")
-	}
-	updated, err := editDoc(doc)
+	// Another copy on the same store, or `deeporg config import`, may write
+	// between the read and the write; the version check makes that a retry
+	// on the newer document instead of a lost change.
+	version, err := updateStoredConfig(ctx, s.accounts.store, s.conf.storeSealKey, editDoc)
 	if err != nil {
 		return false, err
-	}
-	if err := writeStoredConfig(ctx, s.accounts.store, s.conf.storeSealKey, updated); err != nil {
-		return false, errors.New("could not save the change")
 	}
 	if liveErr := s.applyCoreChangeLive(ctx, editLive); liveErr != nil {
 		if s.log != nil {
@@ -251,11 +247,8 @@ func (s *graphjinService) saveConfigChange(ctx context.Context, editDoc func(doc
 		}
 		return s.configApplier != nil, nil
 	}
-	// This server runs the version just written. Without a version the next
-	// check restarts it, which loads the same thing.
-	if version, err := storedConfigVersion(ctx, s.accounts.store); err == nil {
-		s.storeSeenVersion = version
-	}
+	// This server runs the version just written.
+	s.storeSeenVersion = version
 	return false, nil
 }
 

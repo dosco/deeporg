@@ -88,24 +88,16 @@ func (s *graphjinService) setupChooseModel(w http.ResponseWriter, r *http.Reques
 	lock := s.configLocker()
 	lock.Lock()
 	defer lock.Unlock()
-	doc, err := readStoredConfig(ctx, s.accounts.store, s.conf.storeSealKey)
-	if err != nil {
-		writeJSONStatus(w, http.StatusInternalServerError, map[string]any{"error": "could not read the stored configuration"})
-		return
-	}
-	updated, err := storedConfigWithModel(doc, provider, model)
-	if err != nil {
-		writeJSONStatus(w, http.StatusInternalServerError, map[string]any{"error": err.Error()})
-		return
-	}
 	// The key first: a configuration that names a provider with no key would
 	// leave the agent off, while a key with no configuration changes nothing.
 	if err := writeStoredSecret(ctx, s.accounts.store, s.conf.storeSealKey, StoredModelKey, key); err != nil {
 		writeJSONStatus(w, http.StatusInternalServerError, map[string]any{"error": "could not save the key"})
 		return
 	}
-	if err := writeStoredConfig(ctx, s.accounts.store, s.conf.storeSealKey, updated); err != nil {
-		writeJSONStatus(w, http.StatusInternalServerError, map[string]any{"error": "could not save the model choice"})
+	if _, err := updateStoredConfig(ctx, s.accounts.store, s.conf.storeSealKey, func(doc string) (string, error) {
+		return storedConfigWithModel(doc, provider, model)
+	}); err != nil {
+		writeStoredConfigUpdateError(w, err, "could not save the model choice")
 		return
 	}
 	if s.log != nil {
