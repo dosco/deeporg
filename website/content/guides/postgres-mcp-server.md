@@ -28,54 +28,40 @@ DeepORG connects to PostgreSQL, discovers the tables, columns, foreign keys and 
 
 {{< endband >}}
 
-{{< band id="connect" label="Connect" title="A few lines of config." >}}
+{{< band id="connect" label="Connect" title="Connect it in your browser." >}}
 
-Install the CLI, then name the database in `config/dev.yml`:
+Install DeepORG and run it. A setup page opens in your browser:
 
 ```bash
 curl -fsSL https://deeporg.io/install.sh | bash
+deeporg
 ```
 
-```yaml
-sources:
-  - name: app
-    kind: database
-    type: postgres
-    default: true
-    # postgres://user:pass@host:5432/app?sslmode=require
-    connection_string: ${DATABASE_URL}
-    schema: public
-    read_only: true   # start read-only
+Create your admin account, then paste your Postgres connection URL:
+
+```text
+postgres://user:password@host:5432/app?sslmode=require
 ```
 
-`read_only: true` blocks every write to the source, whatever a role or the agent asks for. For a first run, also connect as a Postgres user that only has `SELECT`, so the database itself enforces the same limit.
+DeepORG tests the connection before it saves it and tells you how many tables it found. If the connection fails, the page says why and what to change. Last, choose a model for the built-in agent and paste its API key.
 
-Start it and check that it found your tables:
+Nobody can change your data through DeepORG unless an admin allows it later. For a first run, also connect as a Postgres user that only has `SELECT`, so the database itself enforces the same limit.
 
-```bash
-deeporg serve
-```
-
-Open `localhost:8080/admin/runtime` to see the discovered source and table count.
+[Quick start](/start/quick-start/) · [Each screen, with pictures](/start/deploy/)
 
 {{< endband >}}
 
-{{< band label="Your AI client" title="Add it to Claude Code, Codex or any MCP client." >}}
+{{< band label="Your AI client" title="Add it to Claude Code." >}}
 
-Run it over stdio, pointed at your config folder. Nothing else needs to be running:
-
-```bash
-claude mcp add deeporg -- deeporg mcp --path /absolute/path/to/config
-codex mcp add deeporg -- deeporg mcp --path /absolute/path/to/config
-```
-
-Or, with `deeporg serve` already running, register its HTTP endpoint:
+Open **Connect** in the console and copy the command it shows:
 
 ```bash
-deeporg mcp add claude http://localhost:8080
+claude mcp add --transport http --scope user deeporg http://127.0.0.1:8080/api/v1/mcp
 ```
 
-Your client's own model does the reasoning, so DeepORG needs no model key in this setup. To use DeepORG's own agent instead, with a chat console and standing questions, see [the built-in agent](/agentic/server-agent/).
+Then start Claude Code, type `/mcp`, choose `deeporg` and then **Authenticate**. Your browser opens on DeepORG, where you choose **Allow**. Claude Code signs in as you, under your access rules, so there is no token to copy. Other MCP clients that can sign in this way connect to the same address.
+
+Claude Code gets its answers by asking DeepORG's built-in agent, so choose a model during setup first. You can also ask in the console's chat, and see the queries behind each answer there.
 
 {{< endband >}}
 
@@ -122,12 +108,12 @@ DeepORG's answers: GraphQL compiled with parameters, rules from the caller's tok
 
 {{< band label="Postgres-compatible" title="RDS, Aurora, Cloud SQL, CockroachDB, YugabyteDB." >}}
 
-These connect with `type: postgres` and their usual connection string.
+Paste their usual Postgres connection URL in setup.
 
 {{< grid >}}
 
 - **Amazon RDS and Aurora.** Use the cluster endpoint, or a reader endpoint for an agent that only reads.
-- **Google Cloud SQL.** Connect through the Cloud SQL Auth Proxy, or set `enable_tls` with `server_name` as `project:instance`.
+- **Google Cloud SQL.** Run the Cloud SQL Auth Proxy and connect to the address it listens on.
 - **CockroachDB.** Queries, writes, subscriptions, arrays and full-text search. No PostGIS geo filters and no schema management.
 - **YugabyteDB.** Uses the Postgres-compatible YSQL API, through the same driver.
 
@@ -148,6 +134,31 @@ These connect with `type: postgres` and their usual connection string.
 **Order is not guaranteed without `order_by`.** Postgres often returns rows in insert order, but that is not a promise, and the engine does not add an ordering you did not ask for.
 
 {{< endnote >}}
+
+{{< endband >}}
+
+{{< band label="Without the setup page" title="Running it from a config file." >}}
+
+If you would rather keep everything in a file, or want your AI client's own model to do the reasoning with no model key in DeepORG, name the database in `config/dev.yml`:
+
+```yaml
+sources:
+  - name: app
+    kind: database
+    type: postgres
+    default: true
+    connection_string: ${DATABASE_URL}
+    read_only: true
+```
+
+Then run it over stdio from your AI client, pointed at that folder:
+
+```bash
+claude mcp add deeporg -- deeporg mcp --path /absolute/path/to/config
+codex mcp add deeporg -- deeporg mcp --path /absolute/path/to/config
+```
+
+`read_only: true` blocks every write to the source, whatever a role or the agent asks for. [Database config](/configure/database/) lists every option.
 
 {{< endband >}}
 

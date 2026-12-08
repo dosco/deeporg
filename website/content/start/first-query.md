@@ -80,3 +80,13 @@ query {
 ```
 
 This rule matters across dialects. A result that appears stable on PostgreSQL without `order_by` is still relying on undefined SQL ordering.
+
+## Call the endpoint
+
+Every DeepORG server answers GraphQL over HTTP at `/api/v1/graphql`. Send the query as JSON, and pass values as variables:
+
+```bash
+curl http://localhost:8080/api/v1/graphql \
+  -H 'content-type: application/json' \
+  -d '{"query":"query { products(limit: 3, order_by: { id: asc }) { id name } }"}'
+```

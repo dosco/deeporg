@@ -3,7 +3,7 @@ title: "Quick Start"
 description: "Install DeepORG, run one command, and ask your first question about your own data."
 nav_group: "start"
 doc_kind: "guide"
-weight: 20
+weight: 5
 ---
 
 This page takes you from nothing to a first answer from your own data. It takes about five minutes, and you do not write a config file. To see a picture of each screen, read [Set Up And Deploy](/start/deploy/).
@@ -73,79 +73,13 @@ DeepORG keeps its own data in a local file, so the server needs a disk that surv
 
 [Set Up And Deploy](/start/deploy/#part-2-put-it-on-a-server) goes through a server step by step: Docker, a server with no disk, HTTPS, inviting your team and what to back up.
 
-## Using config files instead
-
-Before this setup flow, DeepORG was configured with YAML files, and that still works. If the directory you start it in has a `config/` folder, DeepORG uses those files and shows no setup page. This is the path to use when you run DeepORG as an API service for an application, with [saved queries](/start/saved-queries/) and no agent. Every config file needs a `sources:` block; `deeporg serve new my-api` writes a project with one.
-
-```yaml
-# config/dev.yml
-mode: api
-sources:
-  - name: app
-    kind: database
-    type: postgres
-    default: true
-    connection_string: postgres://user:password@localhost:5432/app
-    schema: public
-```
-
-```bash
-deeporg serve
-```
-
-The rest of this page uses that API: the GraphQL endpoint every DeepORG server has.
-
-## First query
-
-DeepORG discovers tables and relationships, then compiles GraphQL into database work.
-
-```graphql
-query {
-  products(limit: 3, order_by: { id: asc }) {
-    id
-    name
-    owner {
-      id
-      fullName: full_name
-    }
-  }
-}
-```
-
-The response shape follows the GraphQL selection. There are no user-written resolvers for database fields.
-
-{{< verified by="Example_query" file="tests/query_test.go" line="18" >}}
-
-## Call the endpoint
-
-Keep a raw endpoint call in your smoke test even if you used the Workbench. This verifies the HTTP API path your application or integration will call.
-
-```bash
-curl http://localhost:8080/api/v1/graphql \
-  -H 'content-type: application/json' \
-  -d '{"query":"query { products(limit: 3, order_by: { id: asc }) { id name } }"}'
-```
-
-Pass variables as JSON. Keep filters inside the GraphQL query shape and pass leaf values through variables:
-
-```graphql
-query Products($maxPrice: Float!) {
-  products(where: { price: { lteq: $maxPrice } }, order_by: { price: asc }) {
-    id
-    name
-    price
-  }
-}
-```
-
-```json
-{ "maxPrice": 25 }
-```
-
 ## Next steps
 
-- Let DeepORG run the loop for you: the [built-in agent](/agentic/server-agent/) turns one instruction into a typed, evidence-backed answer.
-- Learn the [query language](/core/query-language/).
-- Add [filters](/core/filters/) and [cursor pagination](/core/ordering-cursors/).
-- Understand the config file and every way to change it in [How Configuration Works](/configure/how-it-works/).
-- Lock down production with [saved queries](/start/saved-queries/) and [RBAC](/configure/auth-rbac/).
+- Read [Set Up And Deploy](/start/deploy/) for a picture of each screen and the full server setup.
+- Plan a company-wide rollout with [Roll it out](/rollout/): who sees what, your company's terms, and recurring work for the agent.
+- Learn what the [built-in agent](/agentic/server-agent/) does with a question.
+- Choose who can read each table when you [invite your team](/start/deploy/#4-invite-your-team).
+
+## Running from config files instead
+
+You only need this if you run DeepORG as an API service for your own application, with [saved queries](/start/saved-queries/) and no agent. Before the setup page existed, DeepORG was configured with YAML files, and that still works. If the directory you start it in has a `config/` folder, DeepORG uses those files and shows no setup page. `deeporg serve new my-api` writes a project with one database in it, and [First Query](/start/first-query/) shows how to query it.

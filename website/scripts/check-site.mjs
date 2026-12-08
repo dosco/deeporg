@@ -374,6 +374,8 @@ const requiredRenderedContent = [
   ['index.html', 'Company data has no test suite.'],
   ['index.html', 'What a rollout takes, step by step'],
   ['rollout/index.html', 'What a rollout takes, step by step.'],
+  ['rollout/index.html', 'Install it and connect your databases.'],
+  ['rollout/index.html', 'set each table to everyone, admins only, or nobody'],
   ['rollout/index.html', 'Write down what your terms mean.'],
   ['rollout/index.html', 'Give it a recurring job.'],
   ['rollout/index.html', 'Know whether it is working.'],
@@ -419,6 +421,7 @@ const requiredRenderedContent = [
   ['guides/index.html', 'Put an AI agent on the database you already run.'],
   ['compare/index.html', 'The other ways to connect an agent to your data.'],
   ['guides/postgres-mcp-server/index.html', 'Five questions to ask any Postgres MCP server.'],
+  ['guides/postgres-mcp-server/index.html', 'Connect it in your browser.'],
   ['guides/postgres-mcp-server/index.html', 'deeporg mcp --path /absolute/path/to/config'],
   ['guides/mysql-mcp-server/index.html', 'Tell it the joins your schema never declared.'],
   ['guides/sql-server-mcp-server/index.html', 'FOR JSON PATH'],
@@ -756,7 +759,7 @@ if (await exists(path.join(publicRoot, 'index.html'))) {
     if (!/data-ascii=["']?how\b/.test(engine)) failures.push('Homepage #engine section lost its step-by-step figure');
   }
 
-  const navTargets = ['/why/', '/benchmark/', '/guides/', '/environment/overview/', '/start/install/', '/releases/'];
+  const navTargets = ['/why/', '/benchmark/', '/guides/', '/environment/overview/', '/start/quick-start/', '/releases/'];
   for (const page of [['index.html'], ['start', 'install', 'index.html'], ['why', 'complete-agent', 'index.html'], ['404.html']]) {
     const html = await read(...page);
     const name = page.join('/');
@@ -2026,6 +2029,17 @@ for (const file of htmlFiles) {
     }
   };
   await walkContent(contentRoot);
+}
+
+// The quick start is the setup page, start to finish. Running from config
+// files is for the API service, so it is the page's last section and short,
+// not a second walkthrough ahead of the next steps.
+{
+  const quick = await readFile(path.join(contentRoot, 'start', 'quick-start.md'), 'utf8');
+  const headings = [...quick.matchAll(/^## (.+)$/gm)].map((m) => m[1]);
+  if (headings.at(-1) !== 'Running from config files instead') {
+    failures.push(`start/quick-start.md should end with "Running from config files instead"; it ends with "${headings.at(-1)}"`);
+  }
 }
 
 if (failures.length > 0) {

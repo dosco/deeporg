@@ -5217,6 +5217,22 @@ h3 {
   margin: 0 0 1rem;
 }
 
+/* Something a reader types to the agent, such as an example request. */
+.why-band-body > blockquote {
+  max-width: 44rem;
+  margin: 0 0 1rem;
+  padding: 0.8rem 1.1rem;
+  border-left: 3px solid var(--accent);
+  border-radius: 0 0.6rem 0.6rem 0;
+  background: var(--panel-soft);
+  color: var(--heading);
+  font-size: 1.06rem;
+}
+
+.why-band-body > blockquote p {
+  margin: 0;
+}
+
 .why-band-body > h3 {
   margin: 1.8rem 0 0.5rem;
   color: var(--heading);

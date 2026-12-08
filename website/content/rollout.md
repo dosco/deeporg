@@ -22,58 +22,44 @@ A known answer makes the first check cheap. When DeepORG gets one of these right
 
 {{< endband >}}
 
-{{< band label="Step 1 · Connect" title="Point it at what the company already runs." >}}
+{{< band label="Step 1 · Set it up" title="Install it and connect your databases." >}}
 
-Name each system in the config, read-only to begin with:
+Install DeepORG and run it. A setup page opens in your browser, and you finish there:
 
-```yaml
-sources:
-  - name: app
-    kind: database
-    type: postgres
-    connection_string: ${DATABASE_URL}
-    read_only: true
-  - name: warehouse
-    kind: database
-    type: snowflake
-    connection_string: ${SNOWFLAKE_DSN}
-    read_only: true
+```bash
+curl -fsSL https://deeporg.io/install.sh | bash
+deeporg
 ```
+
+Setup has three steps. You create your admin account, paste your database's connection URL, and choose a model for the agent. DeepORG tests the connection and tells you how many tables it found. To connect another database later, open **Admin → Setup**.
 
 {{< grid >}}
 
 - **It finds your tables for you.** DeepORG builds a searchable map of every table, column and relationship it finds. The agent looks things up in the map and writes its own queries.
-- **It reads relationships from your foreign keys.** Ones the schema never declared can be added in config.
-- **One answer can use several systems.** It can use the app database, the warehouse and an HTTP API together.
-- **A read-only source cannot be changed.** `read_only: true` blocks every write to that source, whatever a role or the agent asks for.
+- **It reads relationships from your foreign keys.** The agent does not have to guess how two tables join.
+- **One answer can use several databases.** It can use the app database and the warehouse together in one answer.
+- **Nobody can write at first.** Nobody can change your data through DeepORG unless an admin allows it later. Connect with a database user that can only read, and your database makes sure of it too.
 
 {{< endgrid >}}
 
-[Setup for each database](/guides/) · [Every kind of system it connects to](/why/every-system/)
+[Quick start](/start/quick-start/) · [Each screen, then a server](/start/deploy/) · [Setup for each database](/guides/)
 
 {{< endband >}}
 
 {{< band label="Step 2 · Access" title="Decide who may see what, once." >}}
 
-Write the rules once. Every query the agent writes is checked against them before it runs, just like a query from any other client:
+Invite people from **Admin → Setup**. Each person is either someone who can use DeepORG or an admin. Everyone who signs in can read every table in the databases you connected, and every query the agent writes is checked against your rules before it runs.
 
-```yaml
-roles:
-  - name: user
-    tables:
-      - name: invoices
-        query:
-          filters:
-            - "{ account_id: { eq: $account_id } }"
-          columns: ["id", "amount", "due_date", "status"]
-```
+Before you invite people, decide which tables are not for everyone. In **Admin → Setup**, choose **Change** next to a database, and set each table to everyone, admins only, or nobody. The change takes effect as soon as you save it. The agent only uses tables that are open to everyone, and it is not told that the others exist.
+
+This works a table at a time. Limiting rows to the person who asks, such as each sales rep seeing only their own accounts, needs your company's own sign-in. A server set up in the browser cannot use one yet, so that kind of rollout runs from [config files](/configure/auth-rbac/).
 
 {{< grid >}}
 
-- **Identity comes from the sign-in token.** It never comes from anything the person or the model types.
-- **Hidden columns stay hidden in totals too.** A role that cannot read a column cannot sum it either.
-- **Changes wait for a person.** A change the agent proposes is first tried out in a transaction that is rolled back, then held until someone approves that exact version.
-- **One switch makes the agent read-only.** `agent.read_only` limits it to reading, whatever a role allows.
+- **Identity comes from the sign-in.** It never comes from anything the person or the model types. Claude Code signs in as the person too.
+- **The same rules apply everywhere.** A question from the console, from Claude Code or from a routine is checked as the person it is for.
+- **Changes wait for a person.** A change the agent proposes is first tried out in a transaction that is rolled back, then held in the Inbox until someone approves that exact version.
+- **Admins look after the accounts.** From the same page an admin can make someone an admin, send a new password link, or remove a person. Removing someone signs them out at once.
 
 {{< endgrid >}}
 
@@ -83,25 +69,18 @@ roles:
 
 {{< band id="terms" label="Step 3 · Your words" title="Write down what your terms mean." >}}
 
-Every company has words that mean something specific: *active customer*, *at risk*, *shipped late*. Write each one down once, as a note on the table or column it belongs to:
+Every company has words that mean something specific: *active customer*, *at risk*, *shipped late*. Tell the agent once, in the console. You can say it in the chat:
 
-```graphql
-mutation {
-  gj_artifacts(insert: {
-    kind: "annotation"
-    target_ref: "table:app.public.accounts"
-    content: "Active = a paid invoice in the last 90 days."
-  }) { id tier }
-}
-```
+> Remember that an active customer means one with a paid invoice in the last 90 days.
 
-A new note starts as a draft that only its author can see. After someone approves it, the agent reads it whenever it opens that table.
+Or open **Memory**, type the same sentence and choose **Remember**. A memory starts as yours alone. Choose **Share with team** and the agent uses it for everyone's questions.
 
 {{< grid >}}
 
-- **The agent can suggest notes.** It can draft one from a conversation, but it cannot approve its own draft. A person has to approve it.
-- **A note only adds context.** It cannot grant access or make a read-only source writable.
-- **A note is kept when its table goes away.** If the table a note points at disappears, the note is kept and marked stale.
+- **The agent uses it on every question.** You do not have to repeat the definition each time you ask.
+- **Longer instructions go in Skills.** A skill is a set of steps the agent follows when a request matches, such as how your team calculates churn.
+- **The agent can suggest notes on tables.** It can draft one from a conversation, and the draft waits in **Artifacts** until a person approves it.
+- **A note only adds context.** It cannot grant access or let anyone write where they could not before.
 
 {{< endgrid >}}
 
@@ -115,52 +94,32 @@ People trust answers they have checked, so DeepORG makes each answer quick to ch
 
 {{< grid >}}
 
-- **Every answer shows its queries.** People can see what was asked of which system, and the agent's claims are backed by what those queries returned.
+- **Every answer shows its queries.** **Data** opens the figures an answer came from, and **Evidence** opens what the agent looked at to get them.
 - **The database does the maths.** Sums, counts and rankings run in your database, so the model does not add up rows itself.
-- **People can say when it is wrong.** In the console, each answer has a Helpful and a Wrong button. Wrong asks what it should have said, and the report is kept with the queries the agent ran.
+- **People can say when it is wrong.** Each answer has a Helpful and a Wrong button. Wrong asks what it should have said, and the report is kept with the queries the agent ran.
 - **Answers become tests.** A question answered with one figure the database computed can become a test. The test asks the agent again and checks its answer against what the same query returns today. Run the tests before you switch to a new model.
 
 {{< endgrid >}}
 
-Read the corrections, then turn real questions into tests:
+Turning real questions into tests is done from the command line today. [Measure your agent on your own questions](/environment/your-own-work/) shows how.
 
-```bash
-# Answers marked wrong, with the corrections (admin)
-curl -H "Authorization: Bearer $TOKEN" \
-  "$DEEPORG_URL/api/v1/agent/feedback?format=corpus"
-
-# Turn real questions into tests checked against the database
-deeporg eval mine --url $DEEPORG_URL --token $TOKEN
-deeporg eval run --suite eval/mined.yml
-```
-
-[Answers with the data behind them](/why/answers-with-evidence/) · [Learning from real work](/experience/)
+[Answers with the data behind them](/why/answers-with-evidence/)
 
 {{< endband >}}
 
 {{< band label="Step 5 · Hand it over" title="Hand it to the people who ask." >}}
 
-Run DeepORG in agentic mode. It starts from your production config and adds the agent:
-
-```yaml
-# config/agentic.yml
-inherits: prod
-mode: agentic
-```
-
-```bash
-GO_ENV=agentic deeporg serve --path ./config
-```
+Once you have checked the first answers, invite the people who ask. Each invite is a link you send them, and they choose their own password.
 
 {{< grid >}}
 
-- **People can ask in the console.** They ask in plain words at `/agent` and see the queries behind each answer.
-- **They can use their own AI client.** `deeporg mcp add claude <url>` or `deeporg mcp add codex <url>` connects Claude or Codex to the same server, under the same rules.
-- **What needs a person goes to an inbox.** A change waiting for approval, a routine's answer, a run that stopped: each lands in the console's Inbox and at `/api/v1/notifications`, with a live stream beside it.
+- **They ask in the console.** They type a question in plain words on the Agent page and see the queries behind each answer.
+- **They can use Claude Code.** The **Connect** page shows one command. Claude Code then signs in as that person, under the same rules, with no token to copy.
+- **What needs a person goes to the Inbox.** A change waiting for approval, a routine's answer and a run that stopped each land in the Inbox.
 
 {{< endgrid >}}
 
-Most people outside engineering work in Slack, Teams or email, and DeepORG has no app for those yet. What it has today is a webhook: a watch can post each event as JSON to an address you allow in `watches.webhook_allow`, and a workflow tool such as Power Automate or Zapier can turn that into a message in the channel where the team already talks.
+Most people outside engineering work in Slack, Teams or email, and DeepORG has no app for those yet. What it has today is a webhook: a watch can post each event as JSON to an address you allow in the config, and a workflow tool such as Power Automate or Zapier can turn that into a message in the channel where the team already talks.
 
 [Agent docs](/agentic/server-agent/) · [Watches and their delivery](/agentic/watches/)
 
@@ -168,31 +127,20 @@ Most people outside engineering work in Slack, Teams or email, and DeepORG has n
 
 {{< band id="recurring" label="Step 6 · Recurring work" title="Give it a recurring job." >}}
 
-People come to trust the agent by asking it questions. The work that makes a rollout worth paying for is the job someone does every week: chase tickets nobody answered, flag accounts that stopped using the product, check that last night's load arrived. A routine is that job, written down once. It is a watch that, each time it runs, gives the agent its prompt to work on:
+People come to trust the agent by asking it questions. The work that makes a rollout worth paying for is the job someone does every week: chase tickets nobody answered, flag accounts that stopped using the product, check that last night's load arrived. A routine is that job, written down once. Ask for one in the chat, in plain words:
 
-```graphql
-mutation {
-  gj_watch(insert: {
-    name: "stale_tickets_weekday"
-    schedule: { cron: "0 9 * * 1-5", timezone: "America/New_York" }
-    delivery_json: {
-      kind: "agent"
-      prompt: "Which open support tickets have had no reply for three days? Raise each one's priority to high."
-    }
-  }) { id next_fire_at status }
-}
-```
+> Every weekday at 9am, find open support tickets with no reply for three days and raise each one's priority to high.
+
+The agent sets the routine up, and it appears under **Watches**.
 
 {{< grid >}}
 
 - **It looks before it proposes.** When the routine runs, on its schedule or when the data it watches changes, the agent looks up what the decision depends on, then says in plain words whether a change is called for.
-- **A change waits for its owner.** Like any change the agent proposes, it is tried out in a transaction that is rolled back, then held. The owner gets an "action needed" notification and approves or rejects that exact version.
-- **It checks its own work.** A change can say what it should achieve: a query and the number it should reach. DeepORG measures it before the change and again after, and records `hit` or `miss`. On a miss, the agent is asked to look into why.
-- **It has a budget.** `agent.budgets` caps model tokens per person and per routine over a rolling day, on by default in agentic mode. A run over its cap stops, and the owner is told.
+- **A change waits for its owner.** Like any change the agent proposes, it is tried out in a transaction that is rolled back, then held. The owner gets an "action needed" notification in the Inbox and approves or rejects that exact version.
+- **It checks its own work.** A change can say what it should achieve: a query and the number it should reach. DeepORG measures it before the change and again after, and records whether it got there. If it did not, the agent is asked to look into why.
+- **It has a budget.** Each person and each routine has a cap on model tokens over a rolling day. A run over its cap stops, and the owner is told.
 
 {{< endgrid >}}
-
-A routine proposes changes only with write approvals on, the default in agentic mode. Without them it answers and changes nothing.
 
 [What a question left running can do](/watch/) · [How routines work](/agentic/watches/#routines-that-act)
 
@@ -204,18 +152,13 @@ Three questions tell you whether a rollout is landing, and DeepORG keeps a recor
 
 {{< grid >}}
 
-- **Do people trust the answers?** Every Helpful and Wrong rating is kept, with the queries behind the answer and, for a wrong one, what it should have said. `GET /api/v1/agent/feedback` lists them; an admin sees everyone's.
+- **Do people trust the answers?** Every Helpful and Wrong rating is kept, with the queries behind the answer and, for a wrong one, what it should have said. An admin sees everyone's.
 - **Are the answers still right?** The tests made from real questions in Step 4 pass or fail against today's data. Run them every week, and before you change models.
-- **Do the changes work?** `GET /api/v1/agent/reliability` tallies how each routine's and each saved agent's changes turned out, hit or miss.
+- **Do the changes work?** DeepORG tallies how each routine's changes turned out: whether each one reached the number it was meant to.
 
 {{< endgrid >}}
 
-There is no single adoption report yet that puts these together with who asked and how often. For now, these three are the record.
-
-```bash
-# How the agent's changes turned out, per routine and kind of change
-curl -H "Authorization: Bearer $TOKEN" "$DEEPORG_URL/api/v1/agent/reliability"
-```
+There is no single adoption report yet that puts these together with who asked and how often. For now, these three are the record. The [agent docs](/agentic/server-agent/) list the address that returns each one.
 
 [Learning from real work](/experience/)
 

@@ -23,8 +23,6 @@ With Homebrew:
 brew install dosco/deeporg/deeporg
 ```
 
-The website serves the script at `/install.sh`; the build syncs it from the repository root before publishing.
-
 ## Start it
 
 ```bash
@@ -41,40 +39,30 @@ deeporg reset-password you@example.com
 
 {{< verified by="TestAdminChangesRolesResetsPasswordsAndRemovesPeople" file="cmd/agentic_people_test.go" line="25" >}}
 
-## Try a demo
+## Connect Claude Code
 
-```bash
-deeporg serve --demo
-```
-
-With no `--path`, this extracts the built-in SaaS ops demo (SQLite, no Docker) to `./graphjin-demo` and boots it: schema, seeded data, saved queries, workflows, and (with a model key in `./.env`) the built-in agent. The other [demos](/start/demos/) run from a copy of the repository with `--path examples/<name>`.
-
-## Connect an AI client
-
-**To a DeepORG you are running.** Sign in to the console, open **Connect**, and copy the command it shows. For Claude Code it looks like this, with your server's address:
+Sign in to the console, open **Connect**, and copy the command it shows. For Claude Code it looks like this, with your server's address:
 
 ```bash
 claude mcp add --transport http --scope user deeporg http://127.0.0.1:8080/api/v1/mcp
 ```
 
-Claude Code then signs in as you in your browser, so there is no token to copy. `deeporg mcp add claude <url>` does the same from the terminal, and `deeporg mcp add codex <url>` sets up Codex. Either way the server is added under the name `deeporg`. If an earlier version added it as `GraphJin` or `graphjin`, adding it again replaces that entry.
+Claude Code then signs in as you in your browser, so there is no token to copy. `deeporg mcp add claude <url>` does the same from the terminal, and `deeporg mcp add codex <url>` sets up Codex. If an earlier version added the server as `GraphJin` or `graphjin`, adding it again replaces that entry. See [MCP](/agentic/mcp/) and [OAuth](/agentic/oauth/) for other ways to sign clients in.
 
-Start the server first. `deeporg mcp add` sends a real MCP `initialize` request and stops if nothing answers. With no address it uses `http://localhost:8080`.
+## Other ways to run it
 
-**With nothing running.** This needs no server, no Docker, no config file and no model key:
+Most people never need these.
+
+**Try a demo company.** `deeporg serve --demo` extracts the built-in SaaS ops demo (SQLite, no Docker) to `./graphjin-demo` and starts it with data already filled in. With a model key in `./.env`, the built-in agent is on too. The other [demos](/start/demos/) run from a copy of the repository with `--path examples/<name>`.
+
+**Try it in your AI client with nothing running.** This needs no server, no config file and no model key, because your AI client's own model does the reasoning:
 
 ```bash
 claude mcp add deeporg -- deeporg mcp --demo
 codex mcp add deeporg -- deeporg mcp --demo
 ```
 
-`deeporg mcp --demo` extracts the built-in SaaS ops demo to `./graphjin-demo` and serves MCP over stdio. Your own AI client's model does the reasoning.
-
-See [MCP](/agentic/mcp/) and [OAuth](/agentic/oauth/) for other ways to sign clients in.
-
-## Scaffold an API service project
-
-DeepORG can also run as an API over your database, with no agent. That path uses config files.
+**Run it as an API service.** DeepORG can also run as an API over your database, with no agent. That path uses config files.
 
 ```bash
 deeporg serve new my-api
