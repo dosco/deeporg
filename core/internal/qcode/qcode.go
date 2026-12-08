@@ -647,6 +647,35 @@ func qualifiedGraphQLRootError(query []byte, parseErr error) error {
 	return fmt.Errorf("invalid GraphQL root %q: %s", qualified, message)
 }
 
+// checkDuplicateSelections refuses two sibling selections of a table or
+// relationship that share a response name. A result is a JSON object, so both
+// cannot be returned under one key: the key was written twice and a reader
+// kept only one, so a query for a table's aggregate and one of its rows lost
+// the row without a word. Columns selected twice are harmless and allowed.
+func checkDuplicateSelections(op *graph.Operation) error {
+	type key struct {
+		parent int32
+		name   string
+	}
+	seen := make(map[key]struct{}, len(op.Fields))
+	for i := range op.Fields {
+		field := &op.Fields[i]
+		if len(field.Children) == 0 || field.Type == graph.FieldMember || field.Type == graph.FieldKeyword {
+			continue
+		}
+		name := field.Alias
+		if name == "" {
+			name = field.Name
+		}
+		k := key{parent: field.ParentID, name: name}
+		if _, dup := seen[k]; dup {
+			return fmt.Errorf("%q is selected twice at the same level, and a result can hold only one of them; give each its own alias, for example `first: %s(...) { ... } second: %s(...) { ... }`", name, field.Name, field.Name)
+		}
+		seen[k] = struct{}{}
+	}
+	return nil
+}
+
 func (co *Compiler) compileQuery(qc *QCode, op *graph.Operation, role string) error {
 	var id int32
 
@@ -660,6 +689,10 @@ func (co *Compiler) compileQuery(qc *QCode, op *graph.Operation, role string) er
 		}
 	}
 	if err := co.compileOpDirectives(qc, op.Directives); err != nil {
+		return err
+	}
+
+	if err := checkDuplicateSelections(op); err != nil {
 		return err
 	}
 
