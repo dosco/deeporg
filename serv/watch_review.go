@@ -341,7 +341,7 @@ func (h watchControlPlane) reviewWatch(ctx context.Context, root core.ManagedMut
 	}
 	admin := h.service.identityRoleIsAdmin(ctx)
 	if watchRow == nil || (!admin && stringMapValue(watchRow, "owner_id") != ownerID) {
-		return nil, fmt.Errorf("gj_watch review denied")
+		return nil, fmt.Errorf("gj_watch %s not found", watchID)
 	}
 
 	evidence := mapFromAny(parseJSONValue(jsonMapString(watchRow, "evidence_json")))

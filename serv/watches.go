@@ -758,8 +758,11 @@ func (h watchControlPlane) updateWatchEvent(ctx context.Context, root core.Manag
 	if err != nil {
 		return nil, err
 	}
+	// A missing id and another owner's event read the same, so nothing about
+	// other owners leaks; neither is an access refusal, so the caller re-reads
+	// the id instead of giving up.
 	if existing == nil || (!admin && stringMapValue(existing, "owner_id") != ownerID) {
-		return nil, fmt.Errorf("gj_watch_event update denied")
+		return nil, fmt.Errorf("gj_watch_event %s not found: no watch event you can update has this id; read the id from a gj_watch_event query and pass it exactly", id)
 	}
 	update := map[string]any{"updated_at": now}
 	if seenSpecified || !snoozeSpecified {

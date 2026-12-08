@@ -183,8 +183,8 @@ func TestWatchControlPlaneInitializesScopesAndUpdatesEvents(t *testing.T) {
 		Operation: "update",
 		Where:     map[string]interface{}{"id": "evt_1"},
 		Input:     map[string]interface{}{"seen": true},
-	}); err == nil || !strings.Contains(err.Error(), "denied") {
-		t.Fatalf("cross-user event update should be denied, got %v", err)
+	}); err == nil || !strings.Contains(err.Error(), "not found") {
+		t.Fatalf("cross-user event update should be refused as not found, got %v", err)
 	}
 	updated, err := cp.mutateRow(ctx, core.ManagedMutationRoot{
 		Table:     watchEventsRootTable,
@@ -2993,5 +2993,44 @@ func TestWatchRunnerPausesSavedQueryDependencyDrift(t *testing.T) {
 	}
 	if status != "paused" || enabled || !strings.Contains(lastError, "dependencies drifted") {
 		t.Fatalf("saved-query drift status=%q enabled=%v last_error=%q", status, enabled, lastError)
+	}
+}
+
+// A mistyped event id was reported as "gj_watch_event update denied", an
+// access refusal, so the agent stopped instead of re-reading the id. An id the
+// caller cannot update now reads as not found, the same whether it does not
+// exist or belongs to someone else, so nothing about other owners leaks.
+func TestWatchEventUpdateNamesAWrongIDAsNotFound(t *testing.T) {
+	db, svc := newSQLiteWatchService(t, 20)
+	if err := svc.initArtifactsBeforeCore(); err != nil {
+		t.Fatalf("initArtifactsBeforeCore: %v", err)
+	}
+	startSQLiteWatchCore(t, svc, db)
+	owner := contextWithUserRole(artifactUserCtx("user_1"), "analyst")
+	insertWatchEventFixture(t, svc, owner, "event-1", "watch:target", "2026-01-01T00:00:00Z")
+
+	markSeen := func(ctx context.Context, id string) error {
+		res, err := svc.gj.GraphQL(ctx, `mutation { gj_watch_event(where: { id: { eq: "`+id+`" } }, update: { seen: true }) { id seen } }`, nil, &core.RequestConfig{})
+		if err == nil && res != nil && len(res.Errors) != 0 {
+			err = graphQLError(res)
+		}
+		return err
+	}
+	stranger := contextWithUserRole(artifactUserCtx("user_2"), "analyst")
+	for name, attempt := range map[string]func() error{
+		"mistyped id":           func() error { return markSeen(owner, "event-x") },
+		"another owner's event": func() error { return markSeen(stranger, "event-1") },
+	} {
+		err := attempt()
+		if err == nil || !strings.Contains(err.Error(), "not found") {
+			t.Errorf("%s: err = %v, want not found", name, err)
+			continue
+		}
+		if reason := graphQLAccessFailureReason(err); reason != "" {
+			t.Errorf("%s: classified as %q; a wrong id is not an access refusal", name, reason)
+		}
+	}
+	if err := markSeen(owner, "event-1"); err != nil {
+		t.Fatalf("owner could not mark the event seen: %v", err)
 	}
 }

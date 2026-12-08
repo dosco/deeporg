@@ -361,7 +361,7 @@ func TestWatchReviewRequiresExactOwnerScopedID(t *testing.T) {
 		{
 			name: "foreign owner", ctx: artifactUserCtx("review_scope_other"),
 			where: map[string]interface{}{"id": map[string]interface{}{"eq": watch["id"]}},
-			want:  "denied",
+			want:  "not found",
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
