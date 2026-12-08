@@ -146,6 +146,9 @@ type graphjinService struct {
 	// agentCatalogViews caches the data agent's saved-query-free view of each
 	// caller snapshot.
 	agentCatalogViews    gjagent.CatalogViews
+	// configFreeCatalogs caches each snapshot without its configuration
+	// cards, the catalog a caller who may not read gj_config is given.
+	configFreeCatalogs   map[*core.CatalogSnapshot]*core.CatalogSnapshot
 	catalogCache         *catalogCacheEntry
 	contextCatalogCache  map[string]contextCatalogEntry
 	onboardingMu         sync.RWMutex

@@ -646,7 +646,7 @@ func TestHandleQueryCatalog_NonSourcesUsesSnapshotFallback(t *testing.T) {
 func TestHandleQueryCatalog_ConfigRecipeNextGuidance(t *testing.T) {
 	ms := workflowCatalogTestServer(t, MCPConfig{}, nil)
 
-	res, err := ms.handleQueryCatalog(sourceModeUserTestContext(), newToolRequest(map[string]any{
+	res, err := ms.handleQueryCatalog(sourceModeAdminTestContext(), newToolRequest(map[string]any{
 		"search":  "add role from jwt",
 		"limit":   5,
 		"explain": true,
@@ -667,9 +667,6 @@ func TestHandleQueryCatalog_ConfigRecipeNextGuidance(t *testing.T) {
 	if !stringSliceContains(out.CapabilityProfile.AvailableTools, "query_catalog") {
 		t.Fatalf("expected query_catalog in available tools: %+v", out.CapabilityProfile.AvailableTools)
 	}
-	if !rootProfilesContain(out.CapabilityProfile.BlockedRoots, "gj_config") {
-		t.Fatalf("expected non-admin config recipe search to mark gj_config unavailable: %+v", out.CapabilityProfile.BlockedRoots)
-	}
 	if out.Next == nil || out.Next.RecommendedTool != "query_catalog" || len(out.Next.Options) == 0 {
 		t.Fatalf("expected query_catalog next guidance, got %+v", out.Next)
 	}
@@ -682,7 +679,7 @@ func TestHandleQueryCatalog_ConfigRecipeNextGuidance(t *testing.T) {
 		}
 	}
 
-	detailRes, err := ms.handleQueryCatalog(sourceModeUserTestContext(), newToolRequest(map[string]any{
+	detailRes, err := ms.handleQueryCatalog(sourceModeAdminTestContext(), newToolRequest(map[string]any{
 		"id": "recipe.config.add_role",
 	}))
 	if err != nil {
@@ -698,6 +695,34 @@ func TestHandleQueryCatalog_ConfigRecipeNextGuidance(t *testing.T) {
 	for _, opt := range detailOut.Next.Options {
 		if opt.Tool == "validate_where_clause" {
 			t.Fatalf("config recipe detail should not recommend validate_where_clause: %+v", detailOut.Next.Options)
+		}
+	}
+	// A non-admin is not told the configuration exists: no recipe, no
+	// config help, and gj_config is not even listed as a blocked root.
+	for _, explain := range []bool{false, true} {
+		for _, args := range []map[string]any{
+			{"search": "add role from jwt", "limit": 20, "explain": explain},
+			{"search": "change the config blocklist", "limit": 20, "explain": explain},
+			{"id": "recipe.config.add_role", "explain": explain},
+			{"id": "help:config", "explain": explain},
+		} {
+			res, err := ms.handleQueryCatalog(sourceModeUserTestContext(), newToolRequest(args))
+			if err != nil {
+				t.Fatalf("non-admin query_catalog %v: %v", args, err)
+			}
+			var got CatalogQueryResult
+			if err := json.Unmarshal([]byte(assertToolSuccess(t, res)), &got); err != nil {
+				t.Fatal(err)
+			}
+			for _, card := range got.Cards {
+				if configCatalogCard(core.CatalogCard{ID: card.ID, Kind: card.Kind}) {
+					t.Fatalf("a non-admin's query_catalog %v returns config card %s (%s)", args, card.ID, card.Kind)
+				}
+			}
+			if profile := got.CapabilityProfile; profile != nil &&
+				(rootProfilesContain(profile.BlockedRoots, "gj_config") || rootProfilesContain(profile.AvailableRoots, "gj_config")) {
+				t.Fatalf("a non-admin's capability profile names gj_config: %+v", profile)
+			}
 		}
 	}
 }
@@ -774,7 +799,7 @@ func TestMCPCallerCapabilityProfileReflectsSourceRootAccess(t *testing.T) {
 	if rootProfilesContain(anonProfile.AvailableRoots, "gj_catalog") {
 		t.Fatalf("an anonymous caller must not get the catalog, got %+v", anonProfile.AvailableRoots)
 	}
-	for _, root := range []string{"gj_catalog", "gj_security", "gj_runtime", "gj_config", "gj_workflow"} {
+	for _, root := range []string{"gj_catalog", "gj_security", "gj_runtime", "gj_workflow"} {
 		if !rootProfilesContain(anonProfile.BlockedRoots, root) {
 			t.Fatalf("expected %s blocked for anonymous caller, got %+v", root, anonProfile.BlockedRoots)
 		}
@@ -794,9 +819,15 @@ func TestMCPCallerCapabilityProfileReflectsSourceRootAccess(t *testing.T) {
 		}
 	}
 	// Detailed workflow/config/security features are disabled; runtime is admin-only.
-	for _, root := range []string{"gj_workflow", "gj_security", "gj_runtime", "gj_config"} {
+	for _, root := range []string{"gj_workflow", "gj_security", "gj_runtime"} {
 		if !rootProfilesContain(userProfile.BlockedRoots, root) {
 			t.Fatalf("expected %s blocked for user, got %+v", root, userProfile.BlockedRoots)
+		}
+	}
+	// The configuration is not even named to a caller who may not read it.
+	for _, profile := range []*MCPCapabilityProfile{anonProfile, userProfile} {
+		if rootProfilesContain(profile.BlockedRoots, "gj_config") || rootProfilesContain(profile.AvailableRoots, "gj_config") {
+			t.Fatalf("a non-admin's profile names gj_config: %+v", profile)
 		}
 	}
 	data, err := json.Marshal(userProfile)

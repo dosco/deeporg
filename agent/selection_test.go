@@ -345,12 +345,12 @@ func TestRunConsumesPreparedCatalogAndExecutesWithoutDiscoveryTurn(t *testing.T)
 
 func TestSkillSelectionCannotAuthorizeOrHidePermittedRecovery(t *testing.T) {
 	permitted := allowedSkills(false, profileWithRoleAndRoots("user", systemRootWatch))
-	got := authorizedSkillValues(permitted, []ax.Value{skillWatchWrite, skillAdminRead, "invented"})
+	got := authorizedSkillValues(permitted, []ax.Value{skillWatchWrite, skillAdminWrite, "invented"})
 	if ids := optionSkillIDs(t, got); !reflect.DeepEqual(ids, []string{skillWatchWrite}) {
 		t.Fatalf("authorized load %v", ids)
 	}
 	text := capabilityCompletionInstructions(permitted, profileWithRoleAndRoots("user", systemRootWatch))
-	if !strings.Contains(text, "watch_write is permitted") || strings.Contains(text, "admin_read is permitted") {
+	if !strings.Contains(text, "watch_write is permitted") || strings.Contains(text, "admin_write is permitted") {
 		t.Fatalf("permissions: %s", text)
 	}
 }

@@ -125,6 +125,7 @@ func applySystemRoleQueryDefaults(conf *Config, runtimeCore *core.Config, databa
 				applyArtifactRoleProjectionDefaults(conf, role, &rt, queryBlock)
 				applyWatchRoleProjectionDefaults(conf, role, &rt, queryBlock)
 				applyTaskRoleProjectionDefaults(conf, role, &rt, queryBlock)
+				applyCatalogRoleProjectionDefaults(conf, role, &rt, queryBlock)
 				appendRuntimeRoleTable(runtimeCore, role, rt)
 				continue
 			}
@@ -169,6 +170,22 @@ func applySystemRoleQueryDefaults(conf *Config, runtimeCore *core.Config, databa
 			appendRuntimeRoleTable(runtimeCore, role, rt)
 		}
 	}
+}
+
+// applyCatalogRoleProjectionDefaults leaves the configuration cards out of
+// gj_catalog for a role that may not read gj_config, so the catalog does not
+// tell it the configuration exists. The service filters its own catalog the
+// same way (configFreeCatalog, configCatalogCards); this covers the
+// in-memory gj_catalog table.
+func applyCatalogRoleProjectionDefaults(conf *Config, role string, rt *core.RoleTable, block bool) {
+	if rt == nil || !strings.EqualFold(rt.Name, "gj_catalog") || block ||
+		systemRootAllowed(conf, "gj_config", systemActionRead, role) || artifactRoleIsAdmin(conf, role) {
+		return
+	}
+	if rt.Query == nil {
+		rt.Query = &core.Query{}
+	}
+	rt.Query.Filters = append(rt.Query.Filters, `{ and: [{ kind: { nin: ["config", "config_recipe"] } }, { id: { nin: ["help:config", "entrypoint.catalog.config_security"] } }] }`)
 }
 
 func applyArtifactRoleProjectionDefaults(conf *Config, role string, rt *core.RoleTable, block bool) {

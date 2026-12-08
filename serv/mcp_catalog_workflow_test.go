@@ -3,6 +3,7 @@ package serv
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 
@@ -85,7 +86,23 @@ func TestGraphQLHelpTopicsUseCatalogGraphQL(t *testing.T) {
 
 	for _, topic := range graphQLHelpTopics() {
 		t.Run(topic, func(t *testing.T) {
-			res, err := ms.handleGraphQLHelp(sourceModeUserTestContext(), newToolRequest(map[string]any{"for": topic}))
+			ctx := sourceModeUserTestContext()
+			if topic == "config" {
+				// A non-admin is not told there is config help: the topic
+				// reads as unknown and is not among the valid values.
+				res, err := ms.handleGraphQLHelp(ctx, newToolRequest(map[string]any{"for": topic}))
+				if err != nil {
+					t.Fatalf("graphql_help: %v", err)
+				}
+				raw, _ := json.Marshal(res)
+				_, valid, _ := strings.Cut(string(raw), "valid values: ")
+				valid, _, _ = strings.Cut(valid, `"`)
+				if !res.IsError || valid == "" || slices.Contains(strings.Split(valid, ", "), "config") {
+					t.Fatalf("a non-admin got config help: %s", raw)
+				}
+				ctx = sourceModeAdminTestContext()
+			}
+			res, err := ms.handleGraphQLHelp(ctx, newToolRequest(map[string]any{"for": topic}))
 			if err != nil {
 				t.Fatalf("graphql_help: %v", err)
 			}

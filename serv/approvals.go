@@ -154,6 +154,19 @@ func approvalHash(query, variablesJSON, namespace, ownerID, ownerRole string) st
 // same failure the real write would have, and nothing is stored.
 func (r *serviceAgentRuntime) ProposeWrite(ctx context.Context, args map[string]any) (any, *gjagent.Approval, error) {
 	s := r.service
+	// A configuration change is validated and held for an admin to approve,
+	// never dry-run as a data write (agent_config_guard.go).
+	if query := strings.TrimSpace(stringArg(args, "query")); gjagent.ContainsMutationOperation(query) {
+		if touches, _ := configChangeActions(gjagent.MutationActionsWith(query, s.apiRootActions())); touches {
+			if !s.mayProposeConfigChange(ctx) {
+				// Run as the caller: to anyone but an admin, gj_config
+				// answers like a root that does not exist.
+				out, err := r.ExecuteGraphQL(ctx, args)
+				return out, nil, err
+			}
+			return s.proposeConfigChange(ctx, query, args["variables"], stringArg(args, "namespace"))
+		}
+	}
 	if !s.approvalsEnabled() {
 		return nil, nil, fmt.Errorf("this write did NOT execute: write approvals need the artifact store")
 	}
@@ -177,14 +190,6 @@ func (r *serviceAgentRuntime) ProposeWrite(ctx context.Context, args map[string]
 	}
 	namespace := stringArg(args, "namespace")
 	actions := gjagent.MutationActionsWith(query, s.apiRootActions())
-	// A configuration change is never held for an admin to approve: an
-	// approved write is still the agent's, and the agent changes no
-	// configuration (agent_config_guard.go).
-	for _, action := range actions {
-		if configWriteAction(action) {
-			return nil, nil, fmt.Errorf("this write did NOT execute: %w", errAgentConfigChange)
-		}
-	}
 
 	database, table, reason, compileErrors := s.approvalDryRunTarget(ctx, query, varsJSON)
 	if len(compileErrors) != 0 {
@@ -610,16 +615,26 @@ func (s *graphjinService) decideApproval(ctx context.Context, id, decision, expe
 		}
 		return settled, err
 	}
+	configChange := isConfigApproval(row)
+	if configChange {
+		// Only an admin, deciding for themselves, applies a configuration
+		// change, and only the one they were shown.
+		if err := s.checkConfigApproval(ctx, row); err != nil {
+			return nil, err
+		}
+	}
 	// A write a service-identity run proposed runs as that identity; the
 	// owner only decides it. Either way it is the agent's write, so it gets no
-	// more than the agent could do itself: no configuration change.
+	// more than the agent could do itself.
 	execCtx := ctx
 	if runAs := stringMapValue(row, "run_as_id"); runAs != "" {
 		execCtx = s.ownerContext(ctx, runAs, stringMapValue(row, "run_as_role"), stringMapValue(row, "account_id"))
 	}
 	execCtx = withAgentCaller(execCtx)
-	if err := s.approvalStillPermitted(execCtx, row); err != nil {
-		return nil, err
+	if !configChange {
+		if err := s.approvalStillPermitted(execCtx, row); err != nil {
+			return nil, err
+		}
 	}
 	// Claim it before running, so two approvals of one proposal run it once:
 	// the update only applies while the row is pending, and the claim's own
@@ -635,20 +650,25 @@ func (s *graphjinService) decideApproval(ctx context.Context, id, decision, expe
 	} else if claimed == nil || stringMapValue(claimed, "status") != "approved" || stringMapValue(claimed, "decided_at") != token {
 		return nil, fmt.Errorf("approval %s was already decided", id)
 	}
-	var rc core.RequestConfig
-	if ns := stringMapValue(row, "namespace"); ns != "" {
-		rc.SetNamespace(ns)
-	}
-	res, runErr := s.gj.GraphQL(execCtx, stringMapValue(row, "query"), json.RawMessage(stringMapValue(row, "variables_json")), &rc)
 	status, resultJSON, errText := approvalStatusExecuted, "", ""
-	if res != nil {
-		raw, _ := json.Marshal(res)
-		resultJSON = string(raw)
-	}
-	if runErr != nil {
-		status, errText = approvalStatusFailed, runErr.Error()
-	} else if res != nil && len(res.Errors) != 0 {
-		status, errText = approvalStatusFailed, res.Errors[0].Message
+	if configChange {
+		// Applied as the approving admin, not as the agent.
+		status, resultJSON, errText = s.applyConfigApproval(ctx, row)
+	} else {
+		var rc core.RequestConfig
+		if ns := stringMapValue(row, "namespace"); ns != "" {
+			rc.SetNamespace(ns)
+		}
+		res, runErr := s.gj.GraphQL(execCtx, stringMapValue(row, "query"), json.RawMessage(stringMapValue(row, "variables_json")), &rc)
+		if res != nil {
+			raw, _ := json.Marshal(res)
+			resultJSON = string(raw)
+		}
+		if runErr != nil {
+			status, errText = approvalStatusFailed, runErr.Error()
+		} else if res != nil && len(res.Errors) != 0 {
+			status, errText = approvalStatusFailed, res.Errors[0].Message
+		}
 	}
 	settled, err := s.settleApproval(ctx, id, status, resultJSON, errText)
 	if err == nil {
@@ -947,7 +967,7 @@ func approvalStatus(row map[string]any, now time.Time) string {
 }
 
 func approvalAPIRow(row map[string]any, now time.Time) map[string]any {
-	return map[string]any{
+	return configApprovalAPIView(row, map[string]any{
 		"id": row["id"], "thread_id": row["thread_id"], "run_id": row["run_id"],
 		"query": row["query"], "variables": parseJSONValue(stringMapValue(row, "variables_json")), "namespace": row["namespace"],
 		"summary": parseJSONValue(stringMapValue(row, "summary_json")), "preview": parseJSONValue(stringMapValue(row, "preview_json")),
@@ -958,7 +978,7 @@ func approvalAPIRow(row map[string]any, now time.Time) map[string]any {
 		"origin": row["origin"], "watch_id": row["watch_id"], "event_id": row["event_id"], "profile": row["profile"],
 		"decided_by": row["decided_by"], "delegated_by": row["delegated_by"],
 		"expect": approvalExpectAPI(row), "outcome": approvalOutcomeAPI(row),
-	}
+	})
 }
 
 // approvalExpectAPI is a row's expectation for readers, or nil.

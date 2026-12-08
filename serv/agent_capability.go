@@ -26,9 +26,9 @@ func (s *graphjinService) agentCapabilityProfile(ctx context.Context) *gjagent.C
 		return nil
 	}
 	roots := systemRootNames(mp.AvailableRoots)
-	// The agent changes no configuration, whatever the caller's role, so its
-	// profile offers no configuration write (agent_config_guard.go).
-	actions := withoutConfigWrites(mp.AllowedActions)
+	actions := mp.AllowedActions
+	// The agent proposes a configuration change through gj_config, held for
+	// approval (agent_config_guard.go); it never calls the MCP config tool.
 	tools := make([]string, 0, len(mp.AvailableTools))
 	for _, tool := range mp.AvailableTools {
 		if tool != "update_current_config" {

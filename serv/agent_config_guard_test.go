@@ -3,102 +3,276 @@ package serv
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	gjagent "github.com/dosco/graphjin/agent/v3"
 	"github.com/dosco/graphjin/core/v3"
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-// configGuardService is an agentic server whose config may be changed: the
-// MCP switch is on and the gj_config write capability is granted, so only
-// the rule that agents change no configuration stands between an admin's
-// agent and a change.
-func configGuardService(t *testing.T) *graphjinService {
+// configApprovalService is an agentic server, started the way the server
+// starts, whose configuration may be changed and that holds approvals: the
+// MCP switch is on, the gj_config write capability is granted, and the
+// artifact store keeps proposals.
+func configApprovalService(t *testing.T) (*graphjinService, *serviceAgentRuntime) {
 	t.Helper()
-	return newControlPlaneGraphQLTestServiceWithConfig(t,
-		MCPConfig{AllowConfigUpdates: true, AllowRawQueries: true, AllowMutations: true},
-		createSQLiteDBFile(t, "config-guard.sqlite3", true),
-		func(conf *Config) {
-			allowAgenticGraphJinConfigWrite(conf)
-			conf.Agent.Enabled = true
-			conf.MCP.IncludeToolsWithAgent = true
-		})
-}
-
-func configPreviewMutation(t *testing.T, svc *graphjinService) string {
-	t.Helper()
-	return fmt.Sprintf(`mutation {
-		gj_config(id: "current", update: {
-			mode: "preview"
-			expected_catalog_revision: %q
-			blocklist: ["users.name"]
-		}) { valid preview_id }
-	}`, controlPlaneConfigRevision(t, svc))
-}
-
-func assertBlocklistUnchanged(t *testing.T, svc *graphjinService) {
-	t.Helper()
-	for _, item := range svc.conf.Core.Blocklist {
-		if item == "users.name" {
-			t.Fatalf("the agent changed the config: blocklist = %v", svc.conf.Core.Blocklist)
-		}
+	dbPath := createSQLiteDBFile(t, "config-approval.sqlite3", true)
+	conf := &Config{
+		Core: core.Config{
+			DBType:           "sqlite",
+			DisableAllowList: true,
+			Sources: []core.SourceConfig{
+				{Name: "main", Kind: "database", Type: "sqlite", Path: dbPath, Default: true},
+			},
+			Artifacts: core.ArtifactsConfig{Enabled: true, Source: "main", GlobalsPath: "."},
+		},
+		Serv: Serv{
+			ConfigPath: filepath.Join(t.TempDir(), "config"),
+			MCP:        MCPConfig{AllowConfigUpdates: true, AllowRawQueries: true, AllowMutations: true, IncludeToolsWithAgent: true},
+		},
 	}
-}
-
-// An agent turn run as an admin is refused a configuration change at the
-// server, while the admin's own GraphQL call still makes it.
-func TestAgentTurnAsAdminIsRefusedConfigChange(t *testing.T) {
-	svc := configGuardService(t)
+	allowAgenticGraphJinConfigWrite(conf)
+	conf.Agent.Enabled = true
+	conf.Agent.WriteApproval = gjagent.WriteApprovalRequired
+	svc, err := newGraphJinService(conf, nil)
+	if err != nil {
+		t.Fatalf("start service: %v", err)
+	}
+	t.Cleanup(func() { closeTestService(svc) })
 	rt, err := newServiceAgentRuntime(svc, agentConfigFromService(svc.conf))
 	if err != nil {
 		t.Fatal(err)
 	}
+	return svc, rt.(*serviceAgentRuntime)
+}
 
-	out, err := rt.ExecuteGraphQL(sourceModeAdminTestContext(), map[string]any{"query": configPreviewMutation(t, svc)})
+// configAdminCtx is an admin, signed in, deciding for themselves.
+func configAdminCtx() context.Context {
+	return contextWithUserRole(artifactUserCtx("admin_1"), "admin")
+}
+
+const proposeBlocklistChange = `mutation { gj_config(id: "current", update: { blocklist: ["users.name"] }) { valid } }`
+
+func blocklisted(svc *graphjinService, item string) bool {
+	for _, have := range svc.conf.Core.Blocklist {
+		if have == item {
+			return true
+		}
+	}
+	return false
+}
+
+func configApprovalRows(t *testing.T, svc *graphjinService, ctx context.Context) []map[string]any {
+	t.Helper()
+	rows, err := svc.listApprovals(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return rows
+}
+
+// An admin's agent turn proposes a configuration change: it is checked,
+// held as an approval that shows what would change, and not applied. A
+// gj_config write the agent sends any other way is refused. Approving the
+// held change applies it.
+func TestAgentConfigChangeIsHeldUntilTheAdminApproves(t *testing.T) {
+	svc, rt := configApprovalService(t)
+	admin := configAdminCtx()
+	agent := withAgentCaller(admin)
+
+	out, approval, err := rt.ProposeWrite(agent, map[string]any{"query": proposeBlocklistChange})
+	if err != nil || approval == nil {
+		t.Fatalf("an admin's config change was not held: approval=%+v out=%v err=%v", approval, out, err)
+	}
+	if blocklisted(svc, "users.name") {
+		t.Fatal("the held config change was applied before approval")
+	}
+	if approval.Preview["kind"] != "config" || approval.Preview["change_summary"] == nil || !strings.Contains(approval.Summary, "blocklist") {
+		t.Fatalf("the held change does not show what would change: summary=%q preview=%v", approval.Summary, approval.Preview)
+	}
+
+	// The agent's direct write, not a proposal, is refused at the server.
+	direct, err := rt.ExecuteGraphQL(agent, map[string]any{"query": proposeBlocklistChange})
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := json.Marshal(direct)
+	if !strings.Contains(string(raw), errAgentConfigChange.Error()) || blocklisted(svc, "users.name") {
+		t.Fatalf("the agent's direct config write was not refused: %s", raw)
+	}
+
+	// The agent cannot approve its own proposal, even for an admin.
+	if _, err := svc.decideApproval(agent, approval.ID, "approve", approval.Hash); err == nil || blocklisted(svc, "users.name") {
+		t.Fatalf("an agent approved a config change: err=%v", err)
+	}
+
+	settled, err := svc.decideApproval(admin, approval.ID, "approve", approval.Hash)
+	if err != nil {
+		t.Fatalf("approve: %v", err)
+	}
+	if stringMapValue(settled, "status") != approvalStatusExecuted || !blocklisted(svc, "users.name") {
+		t.Fatalf("the approved config change did not apply: %v blocklist=%v", settled, svc.conf.Core.Blocklist)
+	}
+}
+
+// A proposal checked against a configuration that has since changed is
+// refused when approved and settled as failed; the agent proposes afresh.
+func TestStaleConfigApprovalIsRefused(t *testing.T) {
+	svc, rt := configApprovalService(t)
+	admin := configAdminCtx()
+	_, approval, err := rt.ProposeWrite(withAgentCaller(admin), map[string]any{"query": proposeBlocklistChange})
+	if err != nil || approval == nil {
+		t.Fatalf("propose: approval=%+v err=%v", approval, err)
+	}
+
+	// The admin changes something else directly in the meantime.
+	_ = applyControlPlaneConfigUpdate(t, svc, `blocklist: ["users.email"]`, "id")
+	if !blocklisted(svc, "users.email") {
+		t.Fatalf("the admin's direct change did not land: %v", svc.conf.Core.Blocklist)
+	}
+
+	if _, err := svc.decideApproval(admin, approval.ID, "approve", approval.Hash); err == nil || !strings.Contains(err.Error(), errStaleConfigApproval.Error()) {
+		t.Fatalf("a stale config change was not refused: %v", err)
+	}
+	if blocklisted(svc, "users.name") {
+		t.Fatal("a stale config change was applied")
+	}
+	row, err := svc.approvalRow(admin, approval.ID)
+	if err != nil || stringMapValue(row, "status") != approvalStatusFailed {
+		t.Fatalf("the stale approval was not settled as failed: %v %v", row, err)
+	}
+}
+
+// A non-admin's agent is not told the configuration exists: a change it
+// sends, through the agent or an MCP client, and a read, are answered as for
+// a table that is not there. Nothing is held and nothing changes.
+func TestNonAdminAgentConfigChangeIsRefusedAndNothingHeld(t *testing.T) {
+	svc, rt := configApprovalService(t)
+	user := withAgentCaller(approvalUserCtx("user_1"))
+	out, approval, err := rt.ProposeWrite(user, map[string]any{"query": proposeBlocklistChange})
+	if err != nil || approval != nil {
+		t.Fatalf("approval=%+v err=%v", approval, err)
+	}
+	readOut, err := rt.ExecuteGraphQL(user, map[string]any{"query": `query { gj_config(id: "current") { id mcp } }`})
 	if err != nil {
 		t.Fatalf("ExecuteGraphQL: %v", err)
 	}
-	raw, _ := json.Marshal(out)
-	body := string(raw)
-	if !strings.Contains(body, errAgentConfigChange.Error()) {
-		t.Fatalf("the agent's config change was not refused: %s", body)
+	session := mcpSessionAs(t, svc, approvalUserCtx("user_1"))
+	mcpOut, err := session.CallTool(context.Background(), &sdk.CallToolParams{
+		Name:      "execute_graphql",
+		Arguments: map[string]any{"query": proposeBlocklistChange},
+	})
+	if err != nil {
+		t.Fatalf("call execute_graphql: %v", err)
 	}
-	// The refusal reads as policy, so the agent reports it instead of retrying.
-	if !strings.Contains(body, `"policy_final":true`) || !strings.Contains(body, `"code":"access_blocked"`) {
-		t.Fatalf("refusal is not marked policy-final: %s", body)
+	for name, answer := range map[string]any{"agent change": out, "agent read": readOut, "MCP change": mcpOut} {
+		raw, _ := json.Marshal(answer)
+		body := strings.ToLower(string(raw))
+		if !strings.Contains(body, "table not found: main.gj_config") {
+			t.Fatalf("%s: gj_config did not read as missing: %s", name, raw)
+		}
+		for _, leak := range []string{"blocked", "admin", "needs_approval", "configuration", "help:config", "recipe"} {
+			if strings.Contains(body, leak) {
+				t.Fatalf("%s: the answer says %q: %s", name, leak, raw)
+			}
+		}
 	}
-	assertBlocklistUnchanged(t, svc)
+	if rows := configApprovalRows(t, svc, user); len(rows) != 0 {
+		t.Fatalf("a non-admin's config change was held: %v", rows)
+	}
+	if blocklisted(svc, "users.name") {
+		t.Fatal("a non-admin's agent changed the config")
+	}
+}
 
-	// The admin's own call, not through the agent, still changes it.
-	_ = applyControlPlaneConfigUpdate(t, svc, `blocklist: ["users.name"]`, "id")
-	found := false
-	for _, item := range svc.conf.Core.Blocklist {
-		found = found || item == "users.name"
+// A non-admin's catalog, search and capability profile carry no trace of the
+// configuration; an admin's carry all of it.
+func TestOnlyAdminsSeeConfigurationInTheCatalog(t *testing.T) {
+	svc, rt := configApprovalService(t)
+	configCards := func(ctx context.Context) []string {
+		t.Helper()
+		snap, err := svc.catalogSnapshotForContext(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var ids []string
+		for _, card := range snap.Cards {
+			if configCatalogCard(card) {
+				ids = append(ids, card.ID)
+			}
+		}
+		res, err := snap.QueryResult(core.CatalogQuery{Search: "add a role, block a column, change the config", Limit: 50})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, card := range res.Cards {
+			if configCatalogCard(card) {
+				ids = append(ids, "search:"+card.ID)
+			}
+		}
+		out, err := rt.ExecuteGraphQL(ctx, map[string]any{"query": `query { gj_catalog(search: "add role from jwt config blocklist", limit: 50) { id kind } }`})
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw, _ := json.Marshal(out)
+		if strings.Contains(string(raw), `"errors"`) {
+			t.Fatalf("gj_catalog search failed: %s", raw)
+		}
+		if strings.Contains(string(raw), "config_recipe") || strings.Contains(string(raw), "help:config") {
+			ids = append(ids, "gj_catalog")
+		}
+		profile := svc.agentCapabilityProfile(ctx)
+		for _, root := range append(append([]string{}, profile.AvailableSystemRoots...), profile.BlockedSystemRoots...) {
+			if root == "gj_config" {
+				ids = append(ids, "profile:gj_config")
+			}
+		}
+		return ids
 	}
-	if !found {
-		t.Fatalf("the admin's own config change did not land: blocklist = %v", svc.conf.Core.Blocklist)
+
+	user := withAgentCaller(approvalUserCtx("user_1"))
+	if leaked := configCards(user); len(leaked) != 0 {
+		t.Fatalf("a non-admin sees configuration entries: %v", leaked)
+	}
+	admin := withAgentCaller(configAdminCtx())
+	seen := strings.Join(configCards(admin), " ")
+	for _, want := range []string{"help:config", "recipe.config.add_role", "search:", "gj_catalog", "profile:gj_config"} {
+		if !strings.Contains(seen, want) {
+			t.Fatalf("an admin does not see %q among %s", want, seen)
+		}
 	}
 }
 
 // Reading the redacted config stays open to an admin's agent.
 func TestAgentTurnAsAdminStillReadsConfig(t *testing.T) {
-	svc := configGuardService(t)
-	rt, err := newServiceAgentRuntime(svc, agentConfigFromService(svc.conf))
-	if err != nil {
-		t.Fatal(err)
-	}
-	out, err := rt.ExecuteGraphQL(sourceModeAdminTestContext(), map[string]any{"query": `query { gj_config(id: "current") { id mcp } }`})
+	_, rt := configApprovalService(t)
+	out, err := rt.ExecuteGraphQL(withAgentCaller(configAdminCtx()), map[string]any{"query": `query { gj_config(id: "current") { id mcp } }`})
 	if err != nil {
 		t.Fatalf("ExecuteGraphQL: %v", err)
 	}
 	raw, _ := json.Marshal(out)
 	if strings.Contains(string(raw), `"errors"`) || !strings.Contains(string(raw), `"current"`) {
 		t.Fatalf("admin agent could not read config: %s", raw)
+	}
+}
+
+// A held configuration change never shows a secret: whoever reads the
+// approval sees the patch, and the mutation text, redacted.
+func TestConfigApprovalHidesSecrets(t *testing.T) {
+	row := map[string]any{
+		"actions":        `["gj_config.update"]`,
+		"query":          `mutation { gj_config(id: "current", update: { sources: [{ name: "app", password: "hunter2" }] }) { valid } }`,
+		"variables_json": `{"config_patch":{"sources":[{"name":"app","password":"hunter2"}]}}`,
+		"result_json":    `{"config":{"password":"hunter2"}}`,
+	}
+	raw, _ := json.Marshal(approvalAPIRow(row, time.Now()))
+	if strings.Contains(string(raw), "hunter2") || !strings.Contains(string(raw), "[REDACTED]") {
+		t.Fatalf("a held config change shows a secret: %s", raw)
 	}
 }
 
@@ -127,75 +301,29 @@ func (f runnerFunc) Run(ctx context.Context, req gjagent.Request) (gjagent.Respo
 	return f(ctx, req)
 }
 
-// The agent's capability profile offers an admin no configuration write, so
-// no guide or rule invites one; the same admin's own profile keeps it.
-func TestAgentProfileOffersNoConfigWrite(t *testing.T) {
-	svc := configGuardService(t)
-	ctx := sourceModeAdminTestContext()
-	direct := (&mcpServer{service: svc, ctx: ctx}).callerAllowedActions(ctx)
-	if !containsAction(direct, "gj_config.update") {
-		t.Fatalf("the admin's own actions lack gj_config.update: %v", direct)
-	}
-	profile := svc.agentCapabilityProfile(ctx)
-	if profile == nil {
-		t.Fatal("no agent profile")
-	}
-	for _, action := range profile.AllowedActions {
-		if configWriteAction(action) {
-			t.Fatalf("the agent profile offers %s: %v", action, profile.AllowedActions)
-		}
-	}
-	marked := withAgentCaller(ctx)
-	if actions := (&mcpServer{service: svc, ctx: marked}).callerAllowedActions(marked); containsAction(actions, "gj_config.update") {
-		t.Fatalf("an agent's MCP actions offer gj_config.update: %v", actions)
-	}
-}
-
-func containsAction(actions []string, want string) bool {
-	for _, action := range actions {
-		if action == want {
-			return true
-		}
-	}
-	return false
-}
-
 // An MCP client on a deployed server acts for someone, so it is an agent: an
-// admin's client is refused a config change over the real HTTP handler. In
-// dev mode the client is the developer's own tool and is not marked.
-func TestMCPClientAsAdminIsRefusedConfigChange(t *testing.T) {
-	svc := configGuardService(t)
-	hs := &HttpService{}
-	hs.Store(svc)
-	handler := hs.MCPHandler()
-	admin := sourceModeAdminTestContext()
-	httpServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		ctx := r.Context()
-		for _, key := range []any{core.UserIDKey, core.IdentityVarsKey, core.IdentityRolesKey} {
-			ctx = context.WithValue(ctx, key, admin.Value(key))
-		}
-		handler.ServeHTTP(w, r.WithContext(ctx))
-	}))
-	t.Cleanup(httpServer.Close)
-
-	client := sdk.NewClient(&sdk.Implementation{Name: "config-guard", Version: "0.0.0"}, nil)
-	session, err := client.Connect(context.Background(), &sdk.StreamableClientTransport{Endpoint: httpServer.URL}, nil)
-	if err != nil {
-		t.Fatalf("connect: %v", err)
-	}
-	t.Cleanup(func() { _ = session.Close() })
+// admin's client that sends a config change over the real HTTP handler gets
+// it held for the admin's approval, not applied. In dev mode the client is
+// the developer's own tool and is not marked.
+func TestMCPClientAsAdminConfigChangeIsHeld(t *testing.T) {
+	svc, _ := configApprovalService(t)
+	admin := configAdminCtx()
+	session := mcpSessionAs(t, svc, admin)
 	res, err := session.CallTool(context.Background(), &sdk.CallToolParams{
 		Name:      "execute_graphql",
-		Arguments: map[string]any{"query": configPreviewMutation(t, svc)},
+		Arguments: map[string]any{"query": proposeBlocklistChange},
 	})
 	if err != nil {
 		t.Fatalf("call execute_graphql: %v", err)
 	}
 	raw, _ := json.Marshal(res)
-	if !strings.Contains(string(raw), "configuration changes are blocked for agents") {
-		t.Fatalf("an admin's MCP client changed the config: %s", raw)
+	if !strings.Contains(string(raw), "needs_approval") || blocklisted(svc, "users.name") {
+		t.Fatalf("an admin's MCP client config change was not held: %s", raw)
 	}
-	assertBlocklistUnchanged(t, svc)
+	rows := configApprovalRows(t, svc, admin)
+	if len(rows) != 1 || !isConfigApproval(map[string]any{"actions": `["gj_config.update"]`}) {
+		t.Fatalf("held approvals = %v", rows)
+	}
 
 	if mcpCallerIsAgent(&Config{Core: core.Config{Mode: "dev"}}) {
 		t.Fatal("a dev-mode MCP client is treated as an agent")
@@ -205,38 +333,56 @@ func TestMCPClientAsAdminIsRefusedConfigChange(t *testing.T) {
 	}
 }
 
-// The agent cannot hold a configuration change for an admin to approve, and
-// an approval that names one is refused when decided.
-func TestApprovalsNeverCarryAConfigChange(t *testing.T) {
-	_, svc, rt := newApprovalService(t)
-	ctx := approvalUserCtx("user_1")
-	configWrite := `mutation { gj_config(id: "current", update: { mode: "preview", blocklist: ["users.name"] }) { valid } }`
-	if _, approval, err := rt.ProposeWrite(ctx, map[string]any{"query": configWrite}); err == nil || approval != nil ||
-		!strings.Contains(err.Error(), "configuration changes are blocked for agents") {
-		t.Fatalf("a config change was held for approval: approval=%+v err=%v", approval, err)
+// An admin's own config change reloads the engine; GraphJin's store stays
+// reachable afterwards, so an approval can be settled and watches and
+// artifacts keep working without a restart.
+func TestConfigApplyKeepsTheStoreReachable(t *testing.T) {
+	svc, _ := configApprovalService(t)
+	admin := configAdminCtx()
+	_ = applyControlPlaneConfigUpdate(t, svc, `blocklist: ["users.email"]`, "id")
+	if !blocklisted(svc, "users.email") {
+		t.Fatalf("the admin's config change did not land: %v", svc.conf.Core.Blocklist)
 	}
-	if rows, _ := svc.listApprovals(ctx); len(rows) != 0 {
-		t.Fatalf("a config change was stored: %v", rows)
+	if _, err := svc.listApprovals(admin); err != nil {
+		t.Fatalf("the store is unreachable after a config reload: %v", err)
 	}
+}
 
-	// A row that names one anyway (stored before this rule) runs as the
-	// agent's write when approved, and is refused.
-	_, approval, err := rt.ProposeWrite(ctx, map[string]any{"query": approvalTestWrite})
+// With agent.read_only on, the agent proposes nothing, an admin's included.
+func TestReadOnlyAgentProposesNoConfigChange(t *testing.T) {
+	svc, rt := configApprovalService(t)
+	svc.conf.Agent.ReadOnly = true
+	admin := withAgentCaller(configAdminCtx())
+	out, approval, err := rt.ProposeWrite(admin, map[string]any{"query": proposeBlocklistChange})
+	raw, _ := json.Marshal(out)
+	if err != nil || approval != nil || !strings.Contains(string(raw), "read-only") {
+		t.Fatalf("a read-only agent proposed a config change: approval=%+v out=%s err=%v", approval, raw, err)
+	}
+	if rows := configApprovalRows(t, svc, admin); len(rows) != 0 {
+		t.Fatalf("a read-only agent held a config change: %v", rows)
+	}
+}
+
+// mcpSessionAs connects an MCP client to the server's real HTTP handler,
+// signed in as the caller in ctx.
+func mcpSessionAs(t *testing.T, svc *graphjinService, caller context.Context) *sdk.ClientSession {
+	t.Helper()
+	hs := &HttpService{}
+	hs.Store(svc)
+	handler := hs.MCPHandler()
+	httpServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ctx := r.Context()
+		for _, key := range []any{core.UserIDKey, core.UserRoleKey, core.IdentityVarsKey, core.IdentityRolesKey} {
+			ctx = context.WithValue(ctx, key, caller.Value(key))
+		}
+		handler.ServeHTTP(w, r.WithContext(ctx))
+	}))
+	t.Cleanup(httpServer.Close)
+	client := sdk.NewClient(&sdk.Implementation{Name: "config-guard", Version: "0.0.0"}, nil)
+	session, err := client.Connect(context.Background(), &sdk.StreamableClientTransport{Endpoint: httpServer.URL}, nil)
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("connect: %v", err)
 	}
-	row, err := svc.approvalRow(ctx, approval.ID)
-	if err != nil || row == nil {
-		t.Fatalf("approval row: %v %v", row, err)
-	}
-	hash := approvalHash(configWrite, stringMapValue(row, "variables_json"), stringMapValue(row, "namespace"),
-		stringMapValue(row, "owner_id"), stringMapValue(row, "owner_role"))
-	if _, err := svc.internalStoreMutationRows(ctx, "approvals", `where: { id: { eq: $id } }, update: $input`, "id",
-		map[string]any{"id": approval.ID, "input": map[string]any{"query": configWrite, "hash": hash}}); err != nil {
-		t.Fatal(err)
-	}
-	settled, err := svc.decideApproval(ctx, approval.ID, "approve", hash)
-	if err == nil && stringMapValue(settled, "status") == approvalStatusExecuted {
-		t.Fatalf("an approved config change ran: %v", settled)
-	}
+	t.Cleanup(func() { _ = session.Close() })
+	return session
 }

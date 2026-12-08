@@ -1423,15 +1423,25 @@ export function ApprovalCard({ approval, onDecided }) {
   const pending = state.status === "pending";
   const preview = approval.preview || {};
   const sample = Array.isArray(preview.sample) ? preview.sample.slice(0, 3) : [];
+  const configChanges = preview.kind === "config" && Array.isArray(preview.change_summary)
+    ? preview.change_summary.filter((change) => typeof change === "string")
+    : [];
   return (
     <section aria-label="Change awaiting approval" className="grid w-full gap-3 rounded-lg bg-card p-3 text-sm">
       <div className="min-w-0">
         <p className="font-semibold first-letter:uppercase">{approval.summary || "Change awaiting approval"}</p>
         <p className="mt-1 text-xs leading-5 text-muted-foreground">
-          {preview.available
-            ? `A trial run found ${preview.rows ?? 0} ${preview.rows === 1 ? "row" : "rows"} this would change.`
-            : `Not previewed: ${preview.reason || "this source cannot be tried safely"}.`}
+          {preview.kind === "config"
+            ? "A configuration change, checked but not applied. Only an admin can approve it."
+            : preview.available
+              ? `A trial run found ${preview.rows ?? 0} ${preview.rows === 1 ? "row" : "rows"} this would change.`
+              : `Not previewed: ${preview.reason || "this source cannot be tried safely"}.`}
         </p>
+        {configChanges.length > 0 && (
+          <ul className="mt-1 list-disc pl-4 text-xs leading-5 text-muted-foreground">
+            {configChanges.map((change, index) => <li key={index}>{change}</li>)}
+          </ul>
+        )}
       </div>
       {approval.expect && (
         <p className="text-xs leading-5 text-muted-foreground">Expected: {approval.expect}{state.outcome ? ` — ${outcomeText(state.outcome)}` : ""}</p>

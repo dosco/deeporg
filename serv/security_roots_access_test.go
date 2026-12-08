@@ -42,8 +42,10 @@ func TestSourceRootsAccessEnforcedOnDirectGraphQL(t *testing.T) {
 			if err == nil {
 				t.Fatalf("expected role user to be denied gj_config via access.roots admin, got %s", string(res.Data))
 			}
-			if !strings.Contains(err.Error(), "blocked") {
-				t.Fatalf("expected a blocked error for role user, got: %v", err)
+			// gj_config reads as a missing table to a role that may not read
+			// it, so the caller is not told the configuration exists.
+			if !strings.Contains(err.Error(), "table not found: main.gj_config") || strings.Contains(err.Error(), "blocked") {
+				t.Fatalf("expected gj_config to read as missing for role user, got: %v", err)
 			}
 
 			res, err = svc.gj.GraphQL(sourceModeAdminTestContext(), query, nil, &core.RequestConfig{})

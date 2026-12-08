@@ -848,11 +848,12 @@ var leadPermissionClasses = []struct{ skill, label string }{
 	{skillWorkflowWrite, "creating or changing workflows"},
 	{skillCodeWrite, "changing code"},
 	{skillAdminRead, "inspecting GraphJin security, runtime and configuration"},
+	{skillAdminWrite, "proposing GraphJin configuration changes, which wait for an admin's approval"},
 }
 
-// leadConfigChange is what no caller may ask the agent for, admins included:
-// an admin changes configuration from the console, the CLI or the files.
-const leadConfigChange = "changing GraphJin configuration (an admin does that from the console's admin pages, the deeporg CLI or the config files)"
+// leadServerSetupClass is how a caller who is not an admin hears about the
+// admin-only changes: in general words, naming nothing internal.
+const leadServerSetupClass = "changing how this server is set up (its settings, access rules, roles, or the agent itself)"
 
 // leadPermissions tells the lead what this caller may ask to change, from the
 // same allowedSkills check that gates the worker's guides. Without it the lead
@@ -867,14 +868,22 @@ func leadPermissions(readOnly bool, profile *CapabilityProfile) string {
 		granted[skill.id] = true
 	}
 	var may, mayNot []string
+	admin := profileIsAdmin(profile)
 	for _, class := range leadPermissionClasses {
+		if !admin && adminOnlySkill(class.skill) {
+			// Not named to a caller who is not an admin; the generic class
+			// below keeps the refusal.
+			continue
+		}
 		if granted[class.skill] {
 			may = append(may, class.label)
 		} else {
 			mayNot = append(mayNot, class.label)
 		}
 	}
-	mayNot = append(mayNot, leadConfigChange)
+	if !admin {
+		mayNot = append(mayNot, leadServerSetupClass)
+	}
 	var out []string
 	if len(may) != 0 {
 		out = append(out, "May ask for: "+strings.Join(may, "; ")+".")

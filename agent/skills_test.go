@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"reflect"
 	"strings"
 	"testing"
@@ -68,6 +69,7 @@ func TestBuiltinSkillsAreTheOrderedFifteenFocusedGuides(t *testing.T) {
 		skillTaskRead,
 		skillTaskWrite,
 		skillAdminRead,
+		skillAdminWrite,
 	}
 	if got := skillIDs(builtinSkills); !reflect.DeepEqual(got, want) {
 		t.Fatalf("skill order = %v, want %v", got, want)
@@ -149,7 +151,7 @@ func TestAllowedSkillsCapabilityMatrix(t *testing.T) {
 		{
 			name:    "admin config",
 			profile: profileWithRoleAndRoots("admin", systemRootConfig),
-			want:    append(append([]string{}, baseWrite...), skillAdminRead),
+			want:    append(append([]string{}, baseWrite...), skillAdminRead, skillAdminWrite),
 		},
 		{
 			name:     "full admin read only",
@@ -204,8 +206,11 @@ func TestSkillPayloadBudgets(t *testing.T) {
 		// things the data agent cannot reach (a gj_watch capability card, MCP
 		// resources, ask_graphjin_agent) are gone. The full set used to make
 		// the model hand unfinished work on ("Inspect ... then ...").
+		// Full admin raised 8,448 -> 8,704 on 2026-12-08: admin_write now
+		// says how a config change is proposed and held for the admin's
+		// approval instead of applied (8,501 bytes).
 		{name: "normal user", profile: profileWithRoleAndRoots("user"), max: 3*1024 + 512},
-		{name: "full admin", profile: profileWithRoleAndRoots("admin", allRoots...), max: 8*1024 + 256},
+		{name: "full admin", profile: profileWithRoleAndRoots("admin", allRoots...), max: 8*1024 + 512},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			definitions := allowedSkills(false, tc.profile)
@@ -619,5 +624,66 @@ func BenchmarkSkillPromptConstruction(b *testing.B) {
 			"contextFields": []ax.Value{"history", "context"},
 			"skills":        skillValues(definitions),
 		})
+	}
+}
+
+// A caller who is not an admin is given a worker that knows nothing about
+// the server's configuration: no guide, rule, skill listing or instruction
+// names it. An admin's worker is given all of it.
+func TestOnlyAnAdminsWorkerHearsAboutConfiguration(t *testing.T) {
+	allRoots := []string{
+		systemRootSecurity, systemRootRuntime, systemRootConfig, systemRootWorkflow,
+		systemRootWorkflowExec, systemRootWatch, systemRootWatchEvent, systemRootTask, systemRootTaskEntry,
+	}
+	prompt := func(profile *CapabilityProfile) string {
+		t.Helper()
+		program := &fakeProgram{output: map[string]ax.Value{"status": StatusAnswered, "answer": "ok"}}
+		var captured map[string]ax.Value
+		runner := newAgent(Config{TimeoutSeconds: 5}, &fakeRuntime{},
+			WithClientFactory(func(Config) (ax.AIClient, error) { return fakeClient{}, nil }),
+			WithProgramFactory(func(_ string, options map[string]ax.Value) Program {
+				captured = options
+				program.options = options
+				return program
+			}),
+		)
+		if _, err := runner.Run(context.Background(), Request{Instruction: "show recent orders", Capabilities: profile}); err != nil {
+			t.Fatalf("Run: %v", err)
+		}
+		var out strings.Builder
+		for key, value := range captured {
+			if raw, err := json.Marshal(value); err == nil {
+				fmt.Fprintf(&out, "%s=%s\n", key, raw)
+			}
+		}
+		// Every guide the caller may load on demand, in full.
+		for _, skill := range allowedSkills(false, profile) {
+			out.WriteString(skill.name + " " + skill.summary + " " + skill.content + "\n")
+		}
+		out.WriteString(capabilityCompletionInstructions(allowedSkills(false, profile), profile))
+		out.WriteString(leadPermissions(false, profile))
+		return out.String()
+	}
+	configTerms := []string{"gj_config", "config_recipe", "help:config", "admin_write", "configuration"}
+
+	for _, user := range []*CapabilityProfile{
+		profileWithRoleAndRoots("user"),
+		profileWithRoleAndRoots("user", systemRootWatch, systemRootWatchEvent, systemRootTask, systemRootTaskEntry, systemRootWorkflowExec),
+	} {
+		got := prompt(user)
+		for _, term := range configTerms {
+			if strings.Contains(strings.ToLower(got), term) {
+				t.Fatalf("a non-admin's worker is told %q:\n%s", term, got)
+			}
+		}
+		if !strings.Contains(got, serverSetupRefusalRule) {
+			t.Fatal("a non-admin's worker lost the generic refusal for server setup")
+		}
+	}
+	got := prompt(profileWithRoleAndRoots("admin", allRoots...))
+	for _, term := range configTerms {
+		if !strings.Contains(strings.ToLower(got), term) {
+			t.Fatalf("an admin's worker is not told %q", term)
+		}
 	}
 }

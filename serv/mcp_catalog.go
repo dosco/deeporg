@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"sort"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -445,9 +446,15 @@ func (ms *mcpServer) handleGraphQLHelp(ctx context.Context, req mcp.CallToolRequ
 	ctx = ms.effectiveContext(ctx)
 	args := req.GetArguments()
 	helpFor := strings.ToLower(strings.TrimSpace(stringArg(args, "for")))
+	topics := graphQLHelpTopics()
+	if ms.service != nil && !ms.service.callerSeesConfig(ms.service.applyIdentityContext(ctx)) {
+		// A caller who may not see the configuration is not told there is
+		// help for it.
+		topics = slices.DeleteFunc(slices.Clone(topics), func(topic string) bool { return topic == "config" })
+	}
 	spec, ok := graphQLHelpSpecFor(helpFor)
-	if !ok {
-		return mcp.NewToolResultError(fmt.Sprintf("unsupported graphql_help topic %q; valid values: %s", helpFor, strings.Join(graphQLHelpTopics(), ", "))), nil
+	if !ok || !slices.Contains(topics, helpFor) {
+		return mcp.NewToolResultError(fmt.Sprintf("unsupported graphql_help topic %q; valid values: %s", helpFor, strings.Join(topics, ", "))), nil
 	}
 	q := spec.catalogQuery()
 	query := ""
@@ -902,7 +909,11 @@ func (ms *mcpServer) mcpCatalogSnapshot(ctx context.Context) (*core.CatalogSnaps
 	if s.conf != nil {
 		conf = &s.conf.Core
 	}
-	return s.buildCatalogSnapshotCached(base, md, conf, s.catalogBuildOptionsForContext(ctx)), nil
+	snap := s.buildCatalogSnapshotCached(base, md, conf, s.catalogBuildOptionsForContext(ctx))
+	if !s.callerSeesConfig(ctx) {
+		snap = s.configFreeCatalog(snap)
+	}
+	return snap, nil
 }
 
 func (s *graphjinService) filterCatalogAPIOperationsForContext(ctx context.Context, md *core.MetadataSnapshot) *core.MetadataSnapshot {

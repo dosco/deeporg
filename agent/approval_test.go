@@ -322,3 +322,38 @@ func TestWorkflowRunCarriesTheApprovalRequirement(t *testing.T) {
 		}
 	}
 }
+
+const proposeBlocklist = `mutation { gj_config(id: "current", update: { blocklist: ["users.name"] }) { valid } }`
+
+// A configuration change is never run by the agent: it goes to the proposer
+// to be held for an admin's approval, even where data writes run directly
+// and in a run that may only propose changes.
+func TestConfigChangeIsAlwaysProposed(t *testing.T) {
+	for _, tc := range []struct {
+		name                      string
+		approvals, heldWritesOnly bool
+	}{
+		{name: "data approvals off", approvals: false},
+		{name: "data approvals on", approvals: true},
+		{name: "routine", approvals: true, heldWritesOnly: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if !configChangeWrite(proposeBlocklist) || configChangeWrite(closeTicket) ||
+				configChangeWrite(`query { gj_config(id: "current") { id } }`) {
+				t.Fatal("configChangeWrite misclassifies")
+			}
+			base := &proposingRuntime{}
+			rt := writeReadyRuntime(base, tc.approvals)
+			rt.heldWritesOnly = tc.heldWritesOnly
+			rt.state.capabilities.RoleClass = "admin"
+			rt.state.capabilities.AllowedActions = append(rt.state.capabilities.AllowedActions, systemRootConfig+".update")
+			if _, err := rt.ExecuteGraphQL(context.Background(), map[string]any{"query": proposeBlocklist}); err != nil {
+				t.Fatal(err)
+			}
+			if len(base.executed) != 0 || len(base.proposed) != 1 || rt.state.pendingApproval == nil {
+				t.Fatalf("executed=%v proposed=%v pending=%v: a config change must only be proposed",
+					base.executed, base.proposed, rt.state.pendingApproval)
+			}
+		})
+	}
+}

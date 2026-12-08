@@ -3,6 +3,7 @@ package qcode
 import (
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/dosco/graphjin/core/v3/internal/sdata"
 )
@@ -90,9 +91,11 @@ func (co *Compiler) findReadable(role, name string) (sdata.DBTable, error) {
 // too, unless the role may still perform qt on it (a write-only grant).
 //
 // Reserved gj_* system roots keep their own errors: they are documented
-// surface, not tables a caller could discover.
+// surface, not tables a caller could discover. The exception is gj_config,
+// the server's own configuration: a role that may not read it is not told it
+// exists.
 func (co *Compiler) hiddenFromRole(role, field string, ti sdata.DBTable, qt QType) bool {
-	if !ti.Blocked && (!co.c.HideUnreadableTables || isReservedSystemTable(ti.Name)) {
+	if !ti.Blocked && (!co.c.HideUnreadableTables || (isReservedSystemTable(ti.Name) && !hiddenSystemRoot(ti.Name))) {
 		return false
 	}
 	tr := co.getRole(role, ti.Schema, ti.Name, field)
@@ -100,4 +103,10 @@ func (co *Compiler) hiddenFromRole(role, field string, ti sdata.DBTable, qt QTyp
 		return !tr.allowsBlockedTable(qt)
 	}
 	return tr.isBlocked(QTQuery) && tr.isBlocked(qt)
+}
+
+// hiddenSystemRoot reports whether a reserved system root reads as missing,
+// like an ordinary table, to a role that may not read it.
+func hiddenSystemRoot(name string) bool {
+	return strings.EqualFold(name, "gj_config")
 }

@@ -594,9 +594,8 @@ func TestLeadClarificationIsAReplyNotAnError(t *testing.T) {
 }
 
 // The lead learns what this caller may change from the same check that gates
-// the worker's guides, so a config change is refused up front instead of the
-// caller being asked which role to add. No caller, admins included, may ask
-// the agent to change configuration.
+// the worker's guides, so a non-admin asking for a config change is refused
+// up front instead of being asked which role to add.
 func TestLeadPermissionsFollowTheCallersAccess(t *testing.T) {
 	admin := &CapabilityProfile{RoleClass: "admin", Authenticated: true,
 		AvailableSystemRoots: []string{systemRootConfig, systemRootWatch},
@@ -606,13 +605,16 @@ func TestLeadPermissionsFollowTheCallersAccess(t *testing.T) {
 		AllowedActions:       []string{systemRootWatch + ".insert", CapabilityActionDataInsert}}
 
 	got := leadPermissions(false, admin)
-	if !strings.Contains(got, "May ask for:") || strings.Contains(strings.SplitN(got, "May not", 2)[0], "changing GraphJin configuration") ||
-		!strings.Contains(strings.SplitN(got, "May not", 2)[1], "changing GraphJin configuration") {
+	if !strings.Contains(got, "May ask for:") || strings.Contains(got, "May not ask for: proposing GraphJin configuration") ||
+		!strings.Contains(strings.SplitN(got, "May not", 2)[0], "proposing GraphJin configuration changes, which wait for an admin's approval") {
 		t.Fatalf("admin permissions = %q", got)
 	}
+	// A caller who is not an admin hears about server setup only in general
+	// words: nothing names configuration or GraphJin's own roots.
 	got = leadPermissions(false, user)
-	if !strings.Contains(got, "May not ask for:") || !strings.Contains(strings.SplitN(got, "May not", 2)[1], "changing GraphJin configuration") ||
-		!strings.Contains(strings.SplitN(got, "May not", 2)[0], "creating or changing watches") {
+	if !strings.Contains(got, "May not ask for:") || !strings.Contains(strings.SplitN(got, "May not", 2)[1], leadServerSetupClass) ||
+		!strings.Contains(strings.SplitN(got, "May not", 2)[0], "creating or changing watches") ||
+		strings.Contains(strings.ToLower(got), "config") || strings.Contains(got, "GraphJin") {
 		t.Fatalf("user permissions = %q", got)
 	}
 	if got := leadPermissions(true, user); strings.Contains(got, "May ask for: changing application data") || strings.Contains(strings.SplitN(got, "May not", 2)[0], "creating or changing watches") {

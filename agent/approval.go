@@ -119,6 +119,26 @@ func heldWrite(query string) bool {
 	return true
 }
 
+// configChangeWrite reports whether a mutation changes GraphJin's own
+// configuration: every root is gj_config. An agent never applies one; it is
+// always proposed and held for an admin's approval, whatever write_approval
+// says for data writes, and the server refuses it otherwise.
+func configChangeWrite(query string) bool {
+	if !ContainsMutationOperation(query) {
+		return false
+	}
+	roots := MutationRootFields(query)
+	if len(roots) == 0 {
+		return false
+	}
+	for _, root := range roots {
+		if !strings.EqualFold(strings.TrimSpace(root), systemRootConfig) {
+			return false
+		}
+	}
+	return true
+}
+
 // writesApprovalRoot reports whether a mutation touches gj_approval.
 func writesApprovalRoot(query string) bool {
 	if !ContainsMutationOperation(query) {

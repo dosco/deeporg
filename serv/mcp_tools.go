@@ -137,6 +137,16 @@ func (ms *mcpServer) handleExecuteGraphQL(ctx context.Context, req mcp.CallToolR
 		return mcp.NewToolResultError(err.Error()), nil
 	}
 
+	if isAgentCaller(ctx) && isMutation(query) && ms.service.mayProposeConfigChange(ctx) {
+		// An admin's client proposes a configuration change; it is held for
+		// the admin's approval, never applied here. Anyone else's runs as
+		// them below, where gj_config reads as a root that does not exist.
+		if touches, _ := configChangeActions(gjagent.MutationActionsWith(query, ms.service.apiRootActions())); touches {
+			ns, _ := rc.GetNamespace()
+			return ms.proposeConfigChange(ctx, args, query, varsJSON, ns)
+		}
+	}
+
 	res, err := ms.service.gj.GraphQL(ctx, query, varsJSON, &rc)
 	ms.service.recordGraphQLAccessFailures(ctx, query, res, err)
 

@@ -150,15 +150,15 @@ Database changes are all-or-nothing: every new or changed connection is tested l
 | System database names | `postgres`, `mysql`, `information_schema`, `master` and friends are rejected unless explicitly allowed. |
 | Plaintext secrets | Rejected unless a local keystore key is configured. `gj_config` reports `serv.secrets_keystore_configured` so a client can check first. |
 
-Beyond dev, an MCP client cannot change the configuration at all. In **agentic** and **production** mode these tools are not registered, and a `gj_config` change sent through `execute_graphql` is refused, even when the client signs in as an admin: a client connected to a running server acts for someone, and only an admin changes that server's configuration, in the console's admin pages, with the `deeporg` command on the server, or in the config files. The built-in agent is refused the same way in every mode.
+Beyond dev, an MCP client cannot change the configuration by itself. In **agentic** and **production** mode these tools are not registered. A client connected to a running server acts for someone, so a `gj_config` change it sends through `execute_graphql` is treated like the built-in agent's. When the client is signed in as an admin, the change waits for that admin's approval: the tool replies `needs_approval` with the approval's id and what would change, and nothing changes until an admin approves it in the console. When the client is signed in as anyone else, the change is refused and nothing waits.
 
-{{< verified by="TestMCPClientAsAdminIsRefusedConfigChange" file="serv/agent_config_guard_test.go" line="166" >}}
+{{< verified by="TestMCPClientAsAdminConfigChangeIsHeld" file="serv/agent_config_guard_test.go" line="308" >}}
 
 Note that the source-mode `preview` → `apply` handshake is a consistency guard, not a human approval step: `apply` must carry the `preview_id` and the exact same payload, matched by catalog revision and payload hash.
 
-### Recipes your IDE can follow
+### Recipes an agent can follow
 
-The catalog ships 15 `config_recipe` rows, each with preflight checks, the apply mutation, verification, and stop conditions. Your IDE finds them through `query_catalog`; the built-in agent does not see them, because it changes no configuration. They cover adding a role, setting source access defaults, classifying tables, enabling artifacts, tasks or watches, rate limiting, agent tuning, JWT auth, Redis caching, uploads, and production hardening.
+The catalog ships 15 `config_recipe` rows, each with preflight checks, the apply mutation, verification, and stop conditions. Your IDE and the built-in agent find them through `query_catalog`. On a running server, a change made from a recipe waits for an admin's approval. The recipes cover adding a role, setting source access defaults, classifying tables, enabling artifacts, tasks or watches, rate limiting, agent tuning, JWT auth, Redis caching, uploads, and production hardening.
 
 See [How Configuration Works](/configure/how-it-works/) for every config interface, including the `deeporg config` CLI and `GJ_*` environment variables.
 

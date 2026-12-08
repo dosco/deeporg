@@ -1122,13 +1122,14 @@ func TestGraphQLControlPlaneAgenticSystemPermissions(t *testing.T) {
 				t.Fatalf("expected %s absence error, got: %v", root, err)
 			}
 		}
-		// Configuration is there for the admin and refused to everyone else.
+		// Configuration is there for the admin; everyone else is not told
+		// it exists.
 		res, err = svc.gj.GraphQL(userCtx, `query { config: gj_config(id: "current") { id } }`, nil, &core.RequestConfig{})
 		if err == nil {
 			t.Fatalf("a normal user read gj_config: %s", string(res.Data))
 		}
-		if !strings.Contains(err.Error(), "blocked") {
-			t.Fatalf("expected gj_config to be refused for a normal user, got: %v", err)
+		if !strings.Contains(err.Error(), "table not found: main.gj_config") || strings.Contains(err.Error(), "blocked") {
+			t.Fatalf("expected gj_config to read as missing for a normal user, got: %v", err)
 		}
 	})
 
@@ -1163,8 +1164,8 @@ func TestGraphQLControlPlaneAgenticSystemPermissions(t *testing.T) {
 		if err == nil {
 			t.Fatalf("expected gj_config to remain denied, got %s", string(res.Data))
 		}
-		if !strings.Contains(err.Error(), "blocked") {
-			t.Fatalf("expected gj_config to stay refused for a normal user, got: %v", err)
+		if !strings.Contains(err.Error(), "table not found: main.gj_config") || strings.Contains(err.Error(), "blocked") {
+			t.Fatalf("expected gj_config to stay missing for a normal user, got: %v", err)
 		}
 	})
 

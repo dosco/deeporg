@@ -50,7 +50,7 @@ var groundingVocabulary = strings.ToLower(strings.Join([]string{
 	skillDataDiscovery, skillDataAggregation, skillDataWrite, skillCodeRead, skillCodeWrite,
 	skillWorkflowRead, skillWorkflowExec, skillWorkflowWrite,
 	skillWatchRead, skillWatchWrite,
-	skillTaskRead, skillTaskWrite, skillAdminRead,
+	skillTaskRead, skillTaskWrite, skillAdminRead, skillAdminWrite,
 	StatusAnswered, StatusNeedsClarification, StatusBlocked, StatusError,
 	"saved_query", "saved_queries", "saved_mutation", "mutation_pattern", "system_capability",
 	"catalog_first", "read_only", "row_level_security", "graphjin_repair", "graphjin_discovery",

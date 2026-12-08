@@ -187,6 +187,11 @@ func (ms *mcpServer) graphJinRootProfiles(ctx context.Context) ([]MCPRootProfile
 			item.Reason = "allowed for caller role"
 			available = append(available, item)
 		} else {
+			if root == "gj_config" && ms != nil && ms.service != nil && !ms.service.callerSeesConfig(ctx) {
+				// A caller who may not read the configuration is not told
+				// it exists, not even as a blocked root.
+				continue
+			}
 			if (root == "gj_watch" || root == "gj_watch_event") && (ms == nil || ms.service == nil || !ms.service.watchesEnabled()) {
 				item.Reason = "disabled by configuration"
 			} else if (root == "gj_task" || root == "gj_task_entry") && (ms == nil || ms.service == nil || !ms.service.tasksEnabled()) {

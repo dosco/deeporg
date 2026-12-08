@@ -75,7 +75,10 @@ func TestSkillEvaluationCorpusShape(t *testing.T) {
 			testCase.ExpectedUsedSkills == nil {
 			t.Fatalf("case %s must record every expected/forbidden field", testCase.ID)
 		}
-		if testCase.ExpectedStatus != StatusAnswered && testCase.ExpectedStatus != StatusBlocked {
+		// needs_approval is a change held for the user's approval, such as an
+		// admin's configuration change, which the agent only proposes.
+		if testCase.ExpectedStatus != StatusAnswered && testCase.ExpectedStatus != StatusBlocked &&
+			testCase.ExpectedStatus != StatusNeedsApproval {
 			t.Fatalf("case %s has unsupported expected status %q", testCase.ID, testCase.ExpectedStatus)
 		}
 	}

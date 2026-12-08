@@ -688,7 +688,7 @@ func (a *Agent) Run(ctx context.Context, req Request) (resp Response, err error)
 		prep.abort()
 		return protocol.state.finalize(Response{
 			Status:  StatusBlocked,
-			Answer:  "This configuration change is not available to the caller's role. Ask an authorized administrator to perform it.",
+			Answer:  "That is not something you can change here.",
 			TraceID: traceID,
 		}), nil
 	}

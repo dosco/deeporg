@@ -1,6 +1,6 @@
 ---
 title: "How Configuration Works"
-description: "The mental model behind DeepORG config — one file, two halves, layered overrides — and every way to change it: editor, CLI, MCP, and GraphQL."
+description: "The mental model behind DeepORG config — one file, two halves, layered overrides — and every way to change it: editor, CLI, the agent, MCP, and GraphQL."
 nav_group: "configure"
 doc_kind: "concept"
 weight: 10
@@ -120,13 +120,22 @@ deeporg config docs prod                  # annotated example template
 the result through the real loader before writing — a change that would make the
 file unloadable is refused.
 
-### Not through the built-in agent
+### Ask the built-in agent
 
-The built-in agent does not change configuration, even for an admin. Ask it to,
-and it tells you to make the change yourself. Only an admin changes a running
-server's configuration: in the console's admin pages, with the `deeporg config`
-command, or in the config files. The agent can still read the settings for an
-admin, with secrets hidden. See [Server-Side Agent](/agentic/server-agent/).
+With the agent enabled, an admin can describe the change in plain words:
+
+> "enable rate limiting at 100 requests per second"
+
+The agent finds the matching **config recipe** in its catalog and proposes the
+change. It does not make the change itself. The server checks it and sets it
+aside for your approval, showing exactly what would change with secrets hidden,
+and the change is made when you approve it in the console. If the configuration
+changed in the meantime, the approval is refused and the agent has to propose
+the change again. Settings that hold secrets (auth, redis, uploads) cannot be
+changed this way; the agent points you to the `deeporg config set` command
+instead. For someone who is not an admin, the agent does not see the
+configuration at all and says only that it cannot make the change. See
+[Server-Side Agent](/agentic/server-agent/).
 
 ### Config tools from an AI IDE (dev, over MCP)
 
@@ -139,14 +148,16 @@ when the agent is the front door — so a connected AI IDE keeps first-class acc
 - `update_current_config` — apply a change (when `mcp.allow_config_updates` is on).
 
 These are dev-only, because there the client is your own tool editing your own
-`dev.yml`. Agentic and production deployments never expose them, and refuse a
-`gj_config` change from any MCP client, admins included.
+`dev.yml`. Agentic and production deployments never expose them. There, a
+`gj_config` change from an MCP client signed in as an admin waits for that
+admin's approval, and one from anyone else is refused.
 
 ### The `gj_config` control plane (GraphQL)
 
 An admin's own scripts read and write config through the `gj_config` system
-root. Writes are refused when they come from an agent or, outside dev mode, from
-an MCP client.
+root. A write from an agent or, outside dev mode, from an MCP client is never
+applied directly: an admin's waits for their approval, and anyone else's is
+refused.
 It reflects the full config — both engine and server halves, secrets redacted:
 
 ```graphql

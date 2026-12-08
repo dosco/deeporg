@@ -3397,6 +3397,28 @@ func (ms *mcpServer) initStagedSystemNano(stagedCore *core.Config, stage *staged
 	return nil
 }
 
+// injectStagedInternalStoreRole gives the staged runtime the internal role
+// GraphJin reads and writes its own store with, as startup does. Without it
+// every store read and write (approvals, watches, artifacts, threads) failed
+// after a reload until the server restarted.
+func (ms *mcpServer) injectStagedInternalStoreRole(stagedCore *core.Config, stage *stagedRuntimeState) {
+	if ms == nil || ms.service == nil || stagedCore == nil || stage == nil || stage.runtimeCore == nil {
+		return
+	}
+	scopedConf := *ms.service.conf
+	scopedConf.Core = *stagedCore
+	scoped := &graphjinService{
+		conf:              &scopedConf,
+		runtimeCore:       stage.runtimeCore,
+		dbs:               stage.dbs,
+		managedDBs:        stage.managedDBs,
+		metadataDB:        stage.metadataDB,
+		managedArtifactDB: stage.managedArtifactDB,
+		log:               ms.service.log,
+	}
+	scoped.injectInternalStoreRole()
+}
+
 func (ms *mcpServer) attachStagedManagedArtifactStore(stagedCore *core.Config, stage *stagedRuntimeState) {
 	if ms == nil || ms.service == nil || stagedCore == nil || stage == nil || stage.runtimeCore == nil ||
 		!ms.service.conf.managedArtifactStore || !stagedCore.Artifacts.Enabled {
@@ -3860,6 +3882,7 @@ func (ms *mcpServer) prepareStagedRuntime(stagedCore *core.Config, createIfNotEx
 	if err := ms.initStagedSystemNano(stagedCore, stage); err != nil {
 		return stage, err
 	}
+	ms.injectStagedInternalStoreRole(stagedCore, stage)
 
 	gj, err := core.NewGraphJin(stage.runtimeCore, anyDBFromMap(stage.runtimeCore, stage.dbs), ms.stagedCoreOptions(stagedCore, stage)...)
 	if err != nil {
@@ -4000,6 +4023,7 @@ func (ms *mcpServer) prepareSourceScopedRuntime(stagedCore *core.Config, changed
 	if err := ms.initStagedSystemNano(stagedCore, stage); err != nil {
 		return stage, err
 	}
+	ms.injectStagedInternalStoreRole(stagedCore, stage)
 
 	if db := anyDBFromMap(stage.runtimeCore, stage.dbs); db != nil {
 		stage.availableDBs, _ = listDatabaseNames(db, primaryDBTypeFromCore(stage.runtimeCore))

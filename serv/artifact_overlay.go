@@ -475,6 +475,14 @@ func (s *graphjinService) catalogBuildOptionsForContext(ctx context.Context) cor
 
 func (s *graphjinService) catalogSnapshotForContext(ctx context.Context) (*core.CatalogSnapshot, error) {
 	ctx = s.applyIdentityContext(ctx)
+	snap, err := s.callerCatalogSnapshot(ctx)
+	if err != nil || s.callerSeesConfig(ctx) {
+		return snap, err
+	}
+	return s.configFreeCatalog(snap), nil
+}
+
+func (s *graphjinService) callerCatalogSnapshot(ctx context.Context) (*core.CatalogSnapshot, error) {
 	legacyOpenAPI := s != nil && s.conf != nil && !s.conf.Core.IsSourcesUsed() &&
 		(len(s.conf.Core.OpenAPI) != 0 || strings.TrimSpace(s.conf.Core.OpenAPISpecsDir) != "")
 	if !s.artifactStoreForUser(ctx) && !legacyOpenAPI && (s.gj == nil || s.conf == nil || !s.conf.Core.IsSourcesUsed()) {

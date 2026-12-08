@@ -229,6 +229,22 @@ describe("approval card", () => {
     expect(onDecided).toHaveBeenCalled();
   });
 
+  it("shows a held configuration change as what would change, not a trial run", () => {
+    approvalFetch("pending", "pending");
+    const configChange = {
+      id: "apr_2",
+      hash: "h2",
+      summary: "change the configuration: blocklist",
+      query: 'mutation { gj_config(id: "current", update: {"blocklist":["users.name"]}) { id } }',
+      preview: { available: true, kind: "config", change_summary: ["added to blocklist: users.name"] },
+    };
+    render(<ApprovalCard approval={configChange} />);
+    const card = screen.getByRole("region", { name: "Change awaiting approval" });
+    expect(within(card).getByText("A configuration change, checked but not applied. Only an admin can approve it.")).toBeInTheDocument();
+    expect(within(card).getByText("added to blocklist: users.name")).toBeInTheDocument();
+    expect(within(card).queryByText(/trial run/)).toBeNull();
+  });
+
   it("offers no decision for an approval that was already decided", async () => {
     approvalFetch("rejected", "rejected");
     render(<ApprovalCard approval={heldWrite} />);

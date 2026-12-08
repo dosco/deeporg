@@ -1013,7 +1013,12 @@ func (h controlPlaneGraphQL) runWorkflow(ctx context.Context, root core.ManagedM
 }
 
 func (h controlPlaneGraphQL) mutateConfig(ctx context.Context, root core.ManagedMutationRoot) (map[string]any, error) {
-	// Before the switch below, whose refusal names how to turn updates on.
+	// An agent's change is only validated here and held for an admin's
+	// approval (agent_config_guard.go); anything else it sends is refused,
+	// before the switch below, whose refusal names how to turn updates on.
+	if proposal := configProposalFrom(ctx); proposal != nil {
+		return h.validateProposal(ctx, proposal, root)
+	}
 	if isAgentCaller(ctx) {
 		return nil, errAgentConfigChange
 	}

@@ -242,22 +242,29 @@ func newProtocolRuntime(base GraphRuntime, instruction, namespace string, seedLi
 	}
 }
 
-// addCapabilityIntentViolation turns a configuration-write request into a
-// deterministic policy result. The agent changes no configuration for any
-// caller, admins included; an admin does it from the console's admin pages,
-// the CLI or the config files. The model may still inspect visible, redacted
-// catalog guidance, but it cannot turn the request into an answered result
-// merely by describing an out-of-band edit.
+// holdsWrite reports whether a mutation is proposed for approval instead of
+// run: a data write when approvals are required, and a configuration change
+// always.
+func (r *protocolRuntime) holdsWrite(query string) bool {
+	return (r.writeApproval && heldWrite(query)) || configChangeWrite(query)
+}
+
+// addCapabilityIntentViolation turns a configuration-write request from a
+// caller who is not an admin into a deterministic policy result, so the model
+// cannot turn it into an answered result by describing an out-of-band edit.
 func (s *discoveryState) addCapabilityIntentViolation() {
-	if s == nil || !configWriteIntent(s.instruction) {
+	if s == nil || s.capabilities == nil || profileIsAdmin(s.capabilities) ||
+		profileHasSystemRoot(s.capabilities, systemRootConfig) || !configWriteIntent(s.instruction) {
 		return
 	}
+	// Generic on purpose: a caller who is not an admin is not told what
+	// exists or how an admin would make the change.
 	s.addViolation(
 		"access_blocked",
-		"configuration changes are blocked for the agent, admins included: an admin makes them from the console's admin pages, the deeporg CLI on the server, or the config files",
+		"this change is not available to this caller",
 		toolExecuteGraphQL,
 		true,
-		map[string]any{"root": systemRootConfig},
+		nil,
 	)
 }
 
@@ -834,10 +841,10 @@ func (r *protocolRuntime) ExecuteGraphQL(ctx context.Context, args map[string]an
 		r.state.finishAction(action, "execute_graphql", args, out, nil)
 		return out, nil
 	}
-	if r.heldWritesOnly && !(r.writeApproval && heldWrite(query)) && ContainsMutationOperation(query) {
+	if r.heldWritesOnly && !r.holdsWrite(query) && ContainsMutationOperation(query) {
 		// Nobody is watching this run: it may propose a data change for its
 		// owner to approve, never change GraphJin's own roots itself.
-		message := "this run can only propose data changes for the owner's approval; writes to GraphJin's own roots (watches, tasks, memories, config) are not available here"
+		message := "this run can only propose changes for the owner's approval; writes to GraphJin's own roots (watches, tasks, memories) are not available here"
 		details := map[string]any{"roots": MutationRootFields(query)}
 		r.state.addViolation("capability_disabled", message, "execute_graphql", true, details)
 		out := policyFinalFailure("capability_disabled", message, details)
@@ -1104,7 +1111,7 @@ func (r *protocolRuntime) ExecuteGraphQL(ctx context.Context, args map[string]an
 	}
 	r.state.clearCompletionLatch()
 	wasRepairPending := r.state.pendingFailedQueryKey != ""
-	held := r.writeApproval && heldWrite(query)
+	held := r.holdsWrite(query)
 	if held && r.state.pendingApproval != nil {
 		err := fmt.Errorf("this write did NOT execute: %s is already awaiting the user's approval in this run, and a reply carries one change; finish now and let the user decide", r.state.pendingApproval.ID)
 		action := r.state.startAction("model", "execute_graphql", args)
