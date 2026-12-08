@@ -82,7 +82,11 @@ func (s *graphjinService) projectionPollLoopWithRecoveryForDomain(
 		if !force && pendingRevision == lastRevision {
 			return
 		}
-		if err := refreshProjection(); err != nil {
+		// A config apply may be swapping the runtime this refresh reads.
+		s.runtimeSwapMu.RLock()
+		err := refreshProjection()
+		s.runtimeSwapMu.RUnlock()
+		if err != nil {
 			s.recordArtifactProjectionPollError("refresh "+domain+" projection", err)
 			if retryTimer == nil {
 				retryTimer = time.NewTimer(interval)

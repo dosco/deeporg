@@ -120,12 +120,16 @@ type graphjinService struct {
 	prod    bool
 	// deployActive bool
 	// adminCount   int32
-	namespace            *string
-	tracer               trace.Tracer
-	cache                ResponseCache // Response cache (Redis or in-memory)
-	cursorCache          CursorCache   // MCP cursor cache for short numeric IDs
-	runtimeEvents        runtimeEventStore
-	runtimeEventsMu      sync.RWMutex
+	namespace       *string
+	tracer          trace.Tracer
+	cache           ResponseCache // Response cache (Redis or in-memory)
+	cursorCache     CursorCache   // MCP cursor cache for short numeric IDs
+	runtimeEvents   runtimeEventStore
+	runtimeEventsMu sync.RWMutex
+	// runtimeSwapMu is held while a config apply swaps in a new runtime (conf,
+	// engine, connections, system databases). Background loops that read
+	// those fields hold it for reading, so they never see half a swap.
+	runtimeSwapMu        runtimeSwapLock
 	configPreviews       *configPreviewStore
 	configMu             sync.Mutex
 	configLock           *sync.Mutex      // set on scoped copies; see configLocker
@@ -145,7 +149,7 @@ type graphjinService struct {
 	catalogMu            sync.Mutex
 	// agentCatalogViews caches the data agent's saved-query-free view of each
 	// caller snapshot.
-	agentCatalogViews    gjagent.CatalogViews
+	agentCatalogViews gjagent.CatalogViews
 	// configFreeCatalogs caches each snapshot without its configuration
 	// cards, the catalog a caller who may not read gj_config is given.
 	configFreeCatalogs   map[*core.CatalogSnapshot]*core.CatalogSnapshot
@@ -153,13 +157,13 @@ type graphjinService struct {
 	contextCatalogCache  map[string]contextCatalogEntry
 	onboardingMu         sync.RWMutex
 	onboardingCandidates map[string]cachedDiscoveredCandidate
-	authLogin            *authLoginService                     // built-in OIDC login (optional)
-	accounts             *accountService                       // local accounts (agentic, optional)
-	accountOAuth         *authLoginService                     // signs MCP clients in with a local account
-	configApplier        func() error                          // makes a changed stored configuration take effect
-	storeApplyMu         sync.Mutex                            // one apply at a time, see applyStoredConfig
-	storeSeenVersion     string                                // the stored configuration version this server runs or last applied
-	storeWatchStop       chan struct{}                         // closes this copy's check for a newer stored configuration
+	authLogin            *authLoginService // built-in OIDC login (optional)
+	accounts             *accountService   // local accounts (agentic, optional)
+	accountOAuth         *authLoginService // signs MCP clients in with a local account
+	configApplier        func() error      // makes a changed stored configuration take effect
+	storeApplyMu         sync.Mutex        // one apply at a time, see applyStoredConfig
+	storeSeenVersion     string            // the stored configuration version this server runs or last applied
+	storeWatchStop       chan struct{}     // closes this copy's check for a newer stored configuration
 	storeWatchWG         sync.WaitGroup
 	sampleData           func(context.Context) (string, error) // builds the sample database, returns its file
 }
@@ -222,7 +226,7 @@ func (s *graphjinService) buildCoreOptionsFor(dbs map[string]*sql.DB, managedDBs
 		}
 		if s.conf.Core.Artifacts.Enabled {
 			for _, dbName := range s.managedSystemRootDatabases(targetDB) {
-				opts = append(opts, core.OptionSetManagedQueryHandler(dbName, controlPlane))
+				opts = append(opts, core.OptionSetManagedQueryHandler(dbName, s.guardQuery(controlPlane)))
 			}
 		}
 	}
@@ -231,17 +235,17 @@ func (s *graphjinService) buildCoreOptionsFor(dbs map[string]*sql.DB, managedDBs
 		if targetDB == "" {
 			targetDB = core.DefaultDBName
 		}
-		opts = append(opts, core.OptionSetManagedQueryHandler(targetDB, runtimeQueryHandler{service: live}))
+		opts = append(opts, core.OptionSetManagedQueryHandler(targetDB, s.guardQuery(runtimeQueryHandler{service: live})))
 	}
 	if s.conf != nil && s.conf.Core.Artifacts.Enabled {
 		targetDB := s.metadataDB
 		if targetDB == "" {
 			targetDB = core.DefaultDBName
 		}
-		opts = append(opts, core.OptionSetManagedQueryHandler(targetDB, revisions))
+		opts = append(opts, core.OptionSetManagedQueryHandler(targetDB, s.guardQuery(revisions)))
 		for _, dbName := range s.managedSystemRootDatabases(targetDB) {
 			if s.systemNanoDB == nil {
-				opts = append(opts, core.OptionSetManagedQueryHandler(dbName, artifacts))
+				opts = append(opts, core.OptionSetManagedQueryHandler(dbName, s.guardQuery(artifacts)))
 			}
 			opts = append(opts, core.OptionSetManagedMutationHandler(dbName, artifacts))
 		}
@@ -253,7 +257,7 @@ func (s *graphjinService) buildCoreOptionsFor(dbs map[string]*sql.DB, managedDBs
 		}
 		for _, dbName := range s.managedSystemRootDatabases(targetDB) {
 			if s.systemNanoDB == nil {
-				opts = append(opts, core.OptionSetManagedQueryHandler(dbName, watches))
+				opts = append(opts, core.OptionSetManagedQueryHandler(dbName, s.guardQuery(watches)))
 			}
 			opts = append(opts, core.OptionSetManagedMutationHandler(dbName, watches))
 		}
@@ -265,7 +269,7 @@ func (s *graphjinService) buildCoreOptionsFor(dbs map[string]*sql.DB, managedDBs
 		}
 		for _, dbName := range s.managedSystemRootDatabases(targetDB) {
 			if s.systemNanoDB == nil {
-				opts = append(opts, core.OptionSetManagedQueryHandler(dbName, tasks))
+				opts = append(opts, core.OptionSetManagedQueryHandler(dbName, s.guardQuery(tasks)))
 			}
 			opts = append(opts, core.OptionSetManagedMutationHandler(dbName, tasks))
 		}
@@ -277,7 +281,7 @@ func (s *graphjinService) buildCoreOptionsFor(dbs map[string]*sql.DB, managedDBs
 		}
 		// Thread roots are always served live, never from the NanoDB mirror.
 		for _, dbName := range s.managedSystemRootDatabases(targetDB) {
-			opts = append(opts, core.OptionSetManagedQueryHandler(dbName, threads))
+			opts = append(opts, core.OptionSetManagedQueryHandler(dbName, s.guardQuery(threads)))
 			opts = append(opts, core.OptionSetManagedMutationHandler(dbName, threads))
 		}
 	}
@@ -288,7 +292,7 @@ func (s *graphjinService) buildCoreOptionsFor(dbs map[string]*sql.DB, managedDBs
 		}
 		// Approvals are served live: a decision must see the current row.
 		for _, dbName := range s.managedSystemRootDatabases(targetDB) {
-			opts = append(opts, core.OptionSetManagedQueryHandler(dbName, approvals))
+			opts = append(opts, core.OptionSetManagedQueryHandler(dbName, s.guardQuery(approvals)))
 			opts = append(opts, core.OptionSetManagedMutationHandler(dbName, approvals))
 		}
 	}
@@ -299,7 +303,7 @@ func (s *graphjinService) buildCoreOptionsFor(dbs map[string]*sql.DB, managedDBs
 		}
 		// Notifications are served live, so a badge never reads a stale count.
 		for _, dbName := range s.managedSystemRootDatabases(targetDB) {
-			opts = append(opts, core.OptionSetManagedQueryHandler(dbName, notifications))
+			opts = append(opts, core.OptionSetManagedQueryHandler(dbName, s.guardQuery(notifications)))
 			opts = append(opts, core.OptionSetManagedMutationHandler(dbName, notifications))
 		}
 	}
@@ -344,19 +348,16 @@ func (s *graphjinService) buildCoreOptionsForState(
 	return s.scopedCopy(conf, metadataDB, managedArtifactDB, systemNanoDB).buildCoreOptionsFor(dbs, managedDBs)
 }
 
-// scopedCopy returns a copy of the service for a staged runtime. The copy
-// shares the parent's config lock: a config apply builds it while holding
-// that lock, so a copied mutex would stay locked and every later gj_config
-// mutation through the copy's handlers would wait forever.
+// scopedCopy returns a view of the service for a staged runtime, with the
+// given config and system databases. See stagedView: the view shares the
+// live config lock and acts on the live service.
 func (s *graphjinService) scopedCopy(conf *Config, metadataDB, managedArtifactDB string, systemNanoDB *core.NanoDB) *graphjinService {
-	scoped := *s //nolint:govet // configLock below replaces the copied mutex
-	scoped.configLock = s.configLocker()
-	scoped.root = s.liveService()
+	scoped := s.stagedView()
 	scoped.conf = conf
 	scoped.metadataDB = metadataDB
 	scoped.managedArtifactDB = managedArtifactDB
 	scoped.systemNanoDB = systemNanoDB
-	return &scoped
+	return scoped
 }
 
 // liveService returns the service that serves requests: the parent of a

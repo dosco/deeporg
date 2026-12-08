@@ -3912,17 +3912,9 @@ func (ms *mcpServer) prepareStagedRuntime(stagedCore *core.Config, createIfNotEx
 		}
 	}
 	if stage.systemNanoDB != nil {
-		scoped := *ms.service
 		scopedConf := *ms.service.conf
 		scopedConf.Core = *stagedCore
-		scoped.conf = &scopedConf
-		scoped.gj = stage.gj
-		scoped.runtimeCore = stage.runtimeCore
-		scoped.metadataDB = stage.metadataDB
-		scoped.systemNanoDB = stage.systemNanoDB
-		scoped.dbs = stage.dbs
-		scoped.managedDBs = stage.managedDBs
-		scoped.managedArtifactDB = stage.managedArtifactDB
+		scoped := ms.service.stagedViewOf(&scopedConf, stage)
 		if err := scoped.refreshSystemNanoDB(); err != nil {
 			return stage, err
 		}
@@ -4125,16 +4117,11 @@ func (ms *mcpServer) commitSourceScopedRuntime(stagedCore core.Config, stage *st
 	if err := ms.service.gj.ReloadConfigDatabases(stage.runtimeCore, plan.changedSources, opts...); err != nil {
 		return err
 	}
-	scoped := *ms.service
 	scopedConf := *ms.service.conf
 	scopedConf.Core = stagedCore
-	scoped.conf = &scopedConf
-	scoped.runtimeCore = stage.runtimeCore
-	scoped.metadataDB = stage.metadataDB
-	scoped.systemNanoDB = stage.systemNanoDB
-	scoped.dbs = stage.dbs
-	scoped.managedDBs = stage.managedDBs
-	scoped.managedArtifactDB = stage.managedArtifactDB
+	// The source-scoped reload keeps the live engine and reloads it in
+	// place, so stage.gj is unset and the view keeps the live engine.
+	scoped := ms.service.stagedViewOf(&scopedConf, stage)
 	if err := scoped.refreshSystemNanoDBForSources(plan.changedSources); err != nil {
 		return err
 	}
@@ -4142,6 +4129,7 @@ func (ms *mcpServer) commitSourceScopedRuntime(stagedCore core.Config, stage *st
 	ms.service.catalogCache = scoped.catalogCache
 	ms.service.catalogMu.Unlock()
 
+	ms.service.runtimeSwapMu.Lock()
 	ms.service.runtimeEventsMu.Lock()
 	ms.service.conf.Core = stagedCore
 	switch {
@@ -4180,6 +4168,7 @@ func (ms *mcpServer) commitSourceScopedRuntime(stagedCore core.Config, stage *st
 		},
 	})
 	ms.service.runtimeEventsMu.Unlock()
+	ms.service.runtimeSwapMu.Unlock()
 	ms.service.registerRuntimeSchemaCallbacks()
 	ms.closeSupersededConnections(oldDBs, oldManagedDBs, stage.dbs)
 	return nil
@@ -4224,6 +4213,7 @@ func (ms *mcpServer) commitStagedRuntime(stagedCore core.Config, stage *stagedRu
 	prevLegacyDB := ms.service.conf.DB
 	prevDBType := ms.service.conf.DBType
 
+	ms.service.runtimeSwapMu.Lock()
 	ms.service.runtimeEventsMu.Lock()
 	ms.service.conf.Core = stagedCore
 	switch {
@@ -4261,6 +4251,7 @@ func (ms *mcpServer) commitStagedRuntime(stagedCore core.Config, stage *stagedRu
 		},
 	})
 	ms.service.runtimeEventsMu.Unlock()
+	ms.service.runtimeSwapMu.Unlock()
 	ms.service.registerRuntimeSchemaCallbacks()
 	if oldGJ != nil && oldGJ != stage.gj {
 		oldGJ.Close()
