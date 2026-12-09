@@ -1,30 +1,34 @@
 ---
 title: "The DeepORG Agent Environment"
-description: "Train and measure AI agents against your own systems, with rewards that come from the database rather than from plausibility."
+description: "Practice questions about a company's data, a separate copy of the data for every try, and a score from the database. Use it to train an AI model or to measure one."
 nav_group: "environment"
 weight: 5
 ---
 
-Most ways of scoring an agent ask a model whether an answer looks right. This
-one asks the database. Every task in a DeepORG environment carries a hidden
-oracle — a read-only query resolved against the same world the agent works in —
-so a fluent, confident, wrong answer earns nothing.
+The environment is a place for an AI model to practice working with a
+company's data. It holds a set of practice questions, gives every try its own
+copy of the data, and scores each answer by checking it against the database.
+Nobody grades the answers by hand, and no other AI model is asked for its
+opinion, so a confident wrong answer scores zero.
 
-The environment ships as a container that boots ready with no files mounted, and
-as a CLI you can point at your own schema. Same engine, same reward contract,
-two starting points.
+You can use it two ways: to train a model, or to measure how well a model does.
+It runs as a container that starts with a demo company already inside, or as the
+`deeporg` command pointed at your own schema.
 
 <div class="agentic-path-grid">
   <article>
     <span>Train</span>
-    <h2>You want an environment to train against.</h2>
-    <p>Pull the image, read <code>/health</code>, and drive graded episodes — hosted, one completion at a time, or with your own agent over MCP. Held-out splits, trajectory export, and a reward that a policy cannot talk its way past.</p>
-    <a href="/environment/quickstart/">Run the environment</a>
+    <h2>You want to train a model on company data.</h2>
+    <p>Start the demo container, then follow three steps: learn from a strong model, keep your own best tries, and practice with scores. It works with Hugging Face TRL, verl and Tinker.</p>
+    <a href="/train/">How training works</a> · <a href="/environment/training/">The training guide</a>
   </article>
   <article>
     <span>Measure</span>
-    <h2>You want to know how an agent does on your data.</h2>
-    <p>Clone the shape of a running DeepORG server into a local synthetic world — catalog structure and published value sets, never your rows — generate a verified suite from it, and grade against that.</p>
-    <a href="/environment/your-own-graph/">Use your own graph</a>
+    <h2>You want to know how a model does on your data.</h2>
+    <p>Copy the shape of your own schema into a local practice world filled with made-up rows, or turn the questions your people already asked into tests. Then run any model against them.</p>
+    <a href="/environment/your-own-graph/">Use your own schema</a> · <a href="/environment/your-own-work/">Use your own questions</a>
   </article>
 </div>
+
+New to this? [What the environment is](/environment/overview/) explains each
+part and the words these pages use.

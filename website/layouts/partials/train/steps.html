@@ -1,0 +1,7 @@
+<figure class="train-fig train-steps" aria-label="The three training steps in order: learn from a strong model, keep your own best tries, then practice with scores">
+  <ol>
+    <li style="--step:1"><span>Step 1</span><strong>Learn from a strong model</strong><p>A large model answers the practice questions. Its answers that the database marked right become examples, and your small model learns to copy them.</p><em>Also called supervised fine-tuning, or SFT</em></li>
+    <li style="--step:2"><span>Step 2</span><strong>Keep your own best tries</strong><p>Your model now answers each question several times. The tries the database marked right become new examples, in your model's own words.</p><em>Also called rejection sampling</em></li>
+    <li style="--step:3"><span>Step 3</span><strong>Practice with scores</strong><p>Your model tries each question in groups. Tries that scored better than the rest of their group are encouraged, and worse ones discouraged.</p><em>Reinforcement learning, with a method called GRPO</em></li>
+  </ol>
+</figure>

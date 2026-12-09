@@ -7,7 +7,9 @@ evaluation loop drives it with. There is deliberately no trainer here — the
 loop, the optimizer and the GPUs stay on your side.
 
 **Documentation is at <https://deeporg.io/environment/>.** This file covers
-only what is in this directory.
+only what is in this directory. New to training a model? Start with
+<https://deeporg.io/train/>, which explains the idea in plain words, then
+follow the step-by-step guide at <https://deeporg.io/environment/training/>.
 
 ```bash
 pip install -e training

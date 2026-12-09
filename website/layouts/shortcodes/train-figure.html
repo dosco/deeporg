@@ -1,0 +1,4 @@
+{{- /* One figure of the /train/ page, by name: {{< train-figure "loop" >}}.
+     The markup lives in layouts/partials/train/<name>.html, so a figure can
+     span blank lines without ending a markdown HTML block. */ -}}
+{{ partial (printf "train/%s.html" (.Get 0)) . }}

@@ -31,6 +31,7 @@ const requiredRoutes = [
   'why/answers-with-evidence/index.html',
   'why/your-rules/index.html',
   'why/training-environment/index.html',
+  'train/index.html',
   'why/every-system/index.html',
   'why/open-engine/index.html',
   'guides/index.html',
@@ -236,7 +237,16 @@ const failures = [];
 // signal it is load-bearing and should be a link to the page that owns the
 // topic instead.
 const requiredRenderedContent = [
-  ['index.html', 'Test an agent on your own systems, or train one.'],
+  ['index.html', "Train an AI model on your own company's data."],
+  ['index.html', 'Works with Hugging Face TRL, verl and Tinker.'],
+  // /train/ explains training for newcomers; pin the claims it exists to make.
+  ['train/index.html', 'Training needs a score for every answer. Here, your database gives it.'],
+  ['train/index.html', 'Training happens in three steps, in this order.'],
+  ['train/index.html', 'No real rows are read.'],
+  ['train/index.html', 'Tinker is a hosted service'],
+  ['train/index.html', 'What has been tested, and what has not yet.'],
+  ['environment/training/index.html', 'Words used on this page'],
+  ['environment/overview/index.html', 'Words these pages use'],
   ['releases/index.html', 'What to change when you upgrade'],
   ['releases/index.html', 'Version 3.25'],
   ['releases/index.html', 'Version 3.27'],
@@ -275,8 +285,8 @@ const requiredRenderedContent = [
   ['core/filters/index.html', 'geo filters'],
   ['core/aggregations-functions/index.html', 'Expression aggregates'],
   ['story/index.html', 'as one graph'],
-  ['index.html', 'an answer that sounds right but is wrong still fails'],
-  ['index.html', 'never the rows'],
+  // The homepage's training section moved its detail to /train/.
+  ['train/index.html', 'an answer that sounds right but is wrong still fails'],
   ['environment/overview/index.html', 'It is entirely distinguishable to a database.'],
   ['environment/overview/index.html', 'isolated, resettable, and identical'],
   ['environment/quickstart/index.html', 'Nothing is mounted and nothing is generated.'],
@@ -287,7 +297,7 @@ const requiredRenderedContent = [
   ['experience/index.html', 'The answer key is a query, not a number'],
   ['experience/index.html', 'No result rows are copied'],
   ['environment/your-own-work/index.html', 'The answer they were given must pass it.'],
-  ['index.html', 'Or use your own questions.'],
+  ['index.html', 'How training works'],
   ['environment/worlds/index.html', 'stays relative to the'],
   ['environment/training/index.html', 'GRPO has no gradient to follow.'],
   ['environment/training/index.html', 'you get n identical answers'],

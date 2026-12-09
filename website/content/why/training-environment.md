@@ -7,6 +7,8 @@ scene: "env"
 scene_label: "Animated diagram of one episode: reset, task, the agent works, it answers, a hidden oracle query is resolved in the same world, and the reward comes back. A fluent wrong answer and a right number with no work behind it both score zero."
 scene_caption: "reset / act / the database marks it"
 actions:
+  - label: "Train a model"
+    href: "/train/"
   - label: "Run the environment"
     href: "/environment/quickstart/"
   - label: "Use your own questions"
@@ -88,9 +90,9 @@ Each worker in the pool provisions its own copy of the project, with its own dat
 
 {{< endband >}}
 
-{{< band label="Training" title="We ship the environment, not the trainer." >}}
+{{< band label="Training" title="Train with TRL, verl or Tinker." >}}
 
-The loop, the optimizer and the GPUs stay on your side. The environment gives you tasks, isolated worlds, a reward, and trajectories you can train on:
+[Train a model](/train/) explains training with pictures, for anyone new to it. In short: the environment gives you tasks, isolated worlds, a reward, and trajectories you can train on, and the repository has ready-made connections for Hugging Face TRL, verl and Tinker. The loop, the optimizer and the GPUs stay on your side:
 
 ```bash
 deeporg eval export <run-id> --split eval/suite.split.json --side train \
@@ -126,6 +128,6 @@ The best published result is {{< benchmark-stat "score" >}} of 100 with {{< benc
 - [The reward](/environment/reward/): profiles, components and rescoring.
 - [Your own graph](/environment/your-own-graph/) and [your own work](/environment/your-own-work/).
 - [Worlds](/environment/worlds/): generating new organizations to train on.
-- [Training](/environment/training/): the recipe, in order.
+- [Train a model](/train/) and the [training guide](/environment/training/): the recipe, in order.
 
 {{< endband >}}

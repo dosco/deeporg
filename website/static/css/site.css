@@ -6130,3 +6130,518 @@ html[data-theme="dark"] .database-strip img.database-logo--lighten {
   background: none;
   padding: 0.85rem 0 0;
 }
+
+/* ---------------------------------------------------------------------------
+   /train/ — the figures that explain training a model on your own data.
+   Built from HTML rather than SVG so they reflow to one column on a phone and
+   take the theme's colours in both modes.
+   --------------------------------------------------------------------------- */
+.train-fig {
+  margin: 1.6rem 0;
+  min-width: 0;
+}
+
+.why-band-body > .train-fig {
+  max-width: none;
+}
+
+.train-fig strong,
+.train-fig b {
+  color: var(--heading);
+}
+
+/* A large hosted model compared with a smaller trained one. */
+.train-compare {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  gap: 1rem;
+  align-items: stretch;
+}
+
+.train-compare-col {
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--panel);
+  padding: 1.2rem 1.3rem;
+}
+
+.train-compare-col--ours {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.train-compare-head {
+  margin: 0 0 0.9rem;
+  color: var(--heading);
+  font-size: 1.15rem;
+  font-weight: 600;
+}
+
+.train-compare dl {
+  display: grid;
+  gap: 0.85rem;
+  margin: 0;
+}
+
+.train-compare dl div {
+  border-top: 1px solid var(--line);
+  padding-top: 0.7rem;
+}
+
+.train-compare dt {
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.train-compare dd {
+  margin: 0.25rem 0 0;
+  color: var(--ink);
+}
+
+.train-compare-arrow {
+  align-self: center;
+  color: var(--accent-readable);
+  font-size: 2rem;
+}
+
+.train-fig figcaption {
+  grid-column: 1 / -1;
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+
+/* Three answers, two graders. */
+.train-judge-q {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem 0.9rem;
+  align-items: baseline;
+  margin: 0 0 0.9rem;
+  color: var(--heading);
+  font-size: 1.2rem;
+  font-weight: 600;
+}
+
+.train-judge-q span,
+.train-judge-q em {
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 0.78rem;
+  font-style: normal;
+  font-weight: 400;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.train-judge-q em {
+  color: var(--accent-readable);
+}
+
+.train-judge-table {
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--panel);
+}
+
+.train-judge-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr) minmax(0, 1fr);
+  gap: 1rem;
+  align-items: center;
+  border-top: 1px solid var(--line);
+  padding: 1rem 1.2rem;
+}
+
+.train-judge-row--head {
+  border-top: 0;
+  background: var(--panel-soft);
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 0.74rem;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.train-judge-row--head span:last-child {
+  color: var(--accent-readable);
+}
+
+.train-judge-row small {
+  display: block;
+  margin-top: 0.25rem;
+  color: var(--muted);
+  font-size: 0.88rem;
+}
+
+.train-verdict {
+  color: var(--ink);
+  font-size: 0.95rem;
+}
+
+.train-verdict strong {
+  display: inline-grid;
+  place-items: center;
+  width: 2rem;
+  height: 2rem;
+  margin-right: 0.5rem;
+  border-radius: 999px;
+  font-family: var(--font-mono);
+}
+
+.train-verdict--maybe {
+  color: var(--amber);
+}
+
+.train-verdict--zero strong {
+  background: color-mix(in srgb, var(--red) 16%, transparent);
+  color: var(--red);
+}
+
+.train-verdict--one strong {
+  background: var(--accent);
+  color: var(--accent-ink);
+}
+
+/* One practice round. */
+.train-loop {
+  position: relative;
+}
+
+.train-loop-steps {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 1.4rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  counter-reset: none;
+}
+
+.train-loop-steps li {
+  position: relative;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--panel);
+  padding: 1rem 1.05rem 1.1rem;
+}
+
+.train-loop-steps li + li::before {
+  content: "→";
+  position: absolute;
+  top: 1.05rem;
+  left: -1.2rem;
+  color: var(--accent-readable);
+  font-size: 1.1rem;
+}
+
+.train-loop-steps li.train-loop-accent {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.train-loop-steps span,
+.train-steps span {
+  display: inline-grid;
+  place-items: center;
+  min-width: 1.8rem;
+  height: 1.8rem;
+  border-radius: 999px;
+  background: var(--accent);
+  color: var(--accent-ink);
+  font-family: var(--font-mono);
+  font-size: 0.85rem;
+  font-weight: 700;
+}
+
+.train-loop-steps strong {
+  display: block;
+  margin: 0.7rem 0 0.35rem;
+  font-size: 1.02rem;
+  line-height: 1.25;
+}
+
+.train-loop-steps p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.92rem;
+  line-height: 1.45;
+}
+
+.train-loop-back {
+  margin: 0.9rem 0 0;
+  border-top: 2px dashed var(--line-strong);
+  padding-top: 0.55rem;
+  color: var(--accent-readable);
+  font-family: var(--font-mono);
+  font-size: 0.8rem;
+  text-align: center;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+
+/* The three steps, rising. */
+.train-steps ol {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 1rem;
+  align-items: start;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.train-steps li {
+  margin-top: calc((3 - var(--step)) * 1.4rem);
+  position: relative;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--panel);
+  padding: 1.1rem 1.2rem 1.2rem;
+  box-shadow: inset 0 0.3rem 0 var(--accent);
+}
+
+.train-steps span {
+  min-width: auto;
+  padding: 0 0.7rem;
+}
+
+.train-steps strong {
+  display: block;
+  margin: 0.8rem 0 0.4rem;
+  font-size: 1.15rem;
+}
+
+.train-steps p {
+  margin: 0;
+  color: var(--ink);
+  font-size: 0.95rem;
+}
+
+.train-steps em {
+  display: block;
+  margin-top: 0.8rem;
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 0.74rem;
+  font-style: normal;
+}
+
+/* Two groups of eight tries. */
+.train-groups {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1rem;
+}
+
+.train-group {
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--panel);
+  padding: 1.1rem 1.2rem;
+}
+
+.train-group-label {
+  margin: 0 0 0.8rem;
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 0.76rem;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.train-dots {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+}
+
+.train-dots i {
+  width: 1.6rem;
+  height: 1.6rem;
+  border: 2px solid var(--line-strong);
+  border-radius: 999px;
+}
+
+.train-dots i.on {
+  border-color: var(--accent-readable);
+  background: var(--accent);
+}
+
+.train-group-note {
+  margin: 0.85rem 0 0;
+  color: var(--muted);
+  font-size: 0.95rem;
+}
+
+.train-group-note--good {
+  color: var(--ink);
+}
+
+/* Cards: where questions come from, and the training tools. */
+.train-cards {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 1rem;
+}
+
+.train-cards article {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--panel);
+  padding: 1.15rem 1.25rem;
+}
+
+.train-cards article > span {
+  color: var(--accent-readable);
+  font-family: var(--font-mono);
+  font-size: 0.74rem;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.train-cards article > strong {
+  margin: 0.5rem 0 0.4rem;
+  font-size: 1.2rem;
+}
+
+.train-cards article > p {
+  margin: 0 0 0.7rem;
+  color: var(--ink);
+  font-size: 0.95rem;
+}
+
+.train-cards article > a {
+  margin-top: auto;
+  font-weight: 600;
+}
+
+.train-status {
+  margin-top: auto !important;
+  border-top: 1px solid var(--line);
+  padding-top: 0.7rem;
+  color: var(--muted) !important;
+  font-size: 0.9rem !important;
+}
+
+.train-status--ran::before {
+  content: "✓ ";
+  color: var(--accent-readable);
+  font-weight: 700;
+}
+
+@media (max-width: 1000px) {
+  .train-loop-steps {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 1.6rem;
+  }
+
+  .train-loop-steps li + li::before {
+    content: "↓";
+    top: -1.45rem;
+    left: 1.3rem;
+  }
+}
+
+@media (max-width: 760px) {
+  .train-compare,
+  .train-steps ol,
+  .train-groups,
+  .train-cards {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .train-steps li {
+    margin-top: 0;
+  }
+
+  .train-compare-arrow {
+    justify-self: center;
+    transform: rotate(90deg);
+  }
+
+  .train-judge-row {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+
+  .train-judge-row > :first-child {
+    grid-column: 1 / -1;
+  }
+
+  .train-judge-row--head > :first-child {
+    display: none;
+  }
+}
+
+/* Homepage: training your own model, set apart as a feature band. */
+.dx-value--feature {
+  position: relative;
+  width: min(84rem, calc(100% - 2.5rem));
+  max-width: none;
+  margin: clamp(1rem, 3vw, 2.5rem) auto;
+  border: 1px solid color-mix(in srgb, var(--accent) 55%, var(--line));
+  border-radius: 28px;
+  background:
+    radial-gradient(120% 90% at 0% 0%, color-mix(in srgb, var(--accent) 22%, transparent) 0%, transparent 60%),
+    color-mix(in srgb, var(--panel) 88%, transparent);
+  padding: clamp(2.2rem, 6vw, 4.6rem) clamp(1.25rem, 4vw, 3.6rem);
+}
+
+.dx-train-strip {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.6rem;
+  max-width: 38rem;
+  margin: 1.4rem 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.dx-train-strip li {
+  position: relative;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--panel);
+  padding: 0.75rem 0.85rem;
+  color: var(--heading);
+  font-size: 0.93rem;
+  font-weight: 600;
+  line-height: 1.3;
+}
+
+.dx-train-strip span {
+  display: grid;
+  place-items: center;
+  width: 1.55rem;
+  height: 1.55rem;
+  margin-bottom: 0.45rem;
+  border-radius: 999px;
+  background: var(--accent);
+  color: var(--accent-ink);
+  font-family: var(--font-mono);
+  font-size: 0.78rem;
+}
+
+.dx-value-copy > p.dx-train-tools {
+  font-size: 0.98rem;
+}
+
+.dx-value--feature .home-actions {
+  margin-top: 1.4rem;
+}
+
+@media (max-width: 760px) {
+  .dx-value--feature {
+    width: calc(100% - 1.5rem);
+    border-radius: 20px;
+  }
+
+  .dx-train-strip {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

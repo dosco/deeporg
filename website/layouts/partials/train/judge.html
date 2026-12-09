@@ -1,0 +1,9 @@
+<figure class="train-fig train-judge" aria-label="Three answers to the same question, scored by a grader that reads only the answer and by DeepORG, which checks with the database">
+  <p class="train-judge-q"><span>The question</span>How many accounts are past due?<em>The database's answer: 12</em></p>
+  <div class="train-judge-table" role="table">
+    <div class="train-judge-row train-judge-row--head" role="row"><span role="columnheader">The model's answer</span><span role="columnheader">A grader that reads only the answer</span><span role="columnheader">DeepORG checks with the database</span></div>
+    <div class="train-judge-row" role="row"><span role="cell"><b>“About 40 accounts are past due.”</b><small>Sounds sure. No query was run. Wrong.</small></span><span role="cell" class="train-verdict train-verdict--maybe">Might pass: it sounds right</span><span role="cell" class="train-verdict train-verdict--zero"><strong>0</strong> wrong number</span></div>
+    <div class="train-judge-row" role="row"><span role="cell"><b>“12 accounts are past due.”</b><small>Right number, but the model never looked. A lucky guess.</small></span><span role="cell" class="train-verdict train-verdict--maybe">Passes</span><span role="cell" class="train-verdict train-verdict--zero"><strong>0</strong> no work behind it</span></div>
+    <div class="train-judge-row" role="row"><span role="cell"><b>“12 accounts are past due.”</b><small>It ran a query, and the database did the counting.</small></span><span role="cell" class="train-verdict train-verdict--maybe">Passes</span><span role="cell" class="train-verdict train-verdict--one"><strong>1</strong> right, and done properly</span></div>
+  </div>
+</figure>

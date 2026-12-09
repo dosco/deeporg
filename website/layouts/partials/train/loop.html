@@ -1,0 +1,10 @@
+<figure class="train-fig train-loop" aria-label="One practice round: a question, the model works on its own copy of the data, the database checks the answer, a score goes to your training tool, and the round repeats">
+  <ol class="train-loop-steps">
+    <li><span>1</span><strong>A practice question</strong><p>“How many accounts are past due?” The model is not shown the answer.</p></li>
+    <li><span>2</span><strong>The model works on it</strong><p>It writes a short program that looks up the right table and runs queries, the same way the agent does for your people.</p></li>
+    <li><span>3</span><strong>On its own copy of the data</strong><p>Every try gets a fresh copy, which is reset afterwards. A change the model makes harms nothing.</p></li>
+    <li class="train-loop-accent"><span>4</span><strong>The database checks it</strong><p>A hidden query, written with the question, runs on the same copy. The answer has to match it.</p></li>
+    <li><span>5</span><strong>A score goes to your training tool</strong><p>The tool nudges the model towards what scored well. Then the next question, thousands of times.</p></li>
+  </ol>
+  <p class="train-loop-back" aria-hidden="true"><span>↺</span> repeat</p>
+</figure>

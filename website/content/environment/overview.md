@@ -1,81 +1,106 @@
 ---
-title: "What A Graded Environment Is"
+title: "What The Environment Is"
 nav_title: "Overview"
-description: "Hidden oracles, isolated resettable worlds, and a reward a policy cannot talk its way past."
+description: "Practice questions with hidden answer keys, a separate copy of the data for every try, and a score that a model cannot talk its way past. The words these pages use, explained."
 nav_group: "environment"
 doc_kind: "concept"
 weight: 10
 ---
 
-## The reward is the environment's job
+The DeepORG environment lets an AI model practice answering questions about a
+company's data, and scores every answer. You use it to train a model, or to
+measure how well one does. This page explains how it works and the words the
+rest of these pages use.
 
-An agent that answers "roughly 40 accounts are past due" in a confident tone is
-indistinguishable, to a language model grading it, from one that answers
-correctly. It is entirely distinguishable to a database.
+## Words these pages use
 
-Every task in a DeepORG environment carries an **oracle**: a read-only query,
-written when the task was generated, resolved against the same world the agent
-is working in. The agent never sees it. The answer it gives is checked against
-what the database actually returns, at the moment the episode runs.
+- **Task**: one practice question, such as "How many accounts are past due?",
+  with everything needed to score the answer.
+- **Episode**: one try at one task: the question, everything the model did to
+  answer it, and the score.
+- **Oracle**, or answer key: a hidden query, written with the task, that
+  returns the right answer. The model never sees it.
+- **Reward**: the score for one episode, from 0 to 1.
+- **World**: one complete copy of the company: its database and settings. Every
+  episode gets its own.
+- **Suite**: the full set of tasks you run.
+- **Split**: dividing the suite into a train side, which a model practices on,
+  and an eval side, which it never sees and which you measure it with.
+- **Policy**: the model being trained.
+- **Trajectory**: the record of an episode, which a training tool learns from.
 
-That single decision is what the rest of this section is built on. It means a
-reward is a measurement rather than an opinion, that two runs of the same suite
-are comparable, and that a policy being trained against this reward cannot
-improve its score by becoming more persuasive.
+## The database scores the answer
+
+An agent that answers "roughly 40 accounts are past due" in a confident tone
+looks the same, to an AI model grading it, as one that answers correctly.
+It is entirely distinguishable to a database.
+
+Every task carries an oracle: a read-only query, written when the task was
+made, that runs against the same world the agent is working in. The agent never
+sees it. Its answer is checked against what the database actually returns, at
+the moment the episode runs.
+
+Everything else in these pages rests on that. A score is a measurement rather
+than an opinion, two runs of the same suite can be compared, and a model trained
+on this score cannot raise it by sounding more convincing.
 
 {{< verified by="TestCheaterBatteryScoresZero" file="agent/eval/cheater_battery_test.go" >}}
 
-## Answering is not the same as having done the work
+## A right answer with no work behind it scores zero
 
-A correct answer with nothing behind it is a failure, and the environment can
-tell the difference. Every tool call an agent makes is recorded, so a task can
-require that the *database* did the aggregation rather than the model, that a
-mutation actually landed, and that no row outside the task's scope changed.
+The environment records every tool call the agent makes, so it can tell a
+lucky guess from real work. A task can require that the database did the
+adding up rather than the model, that a change was actually made, and that no
+row outside the task changed.
 
-An agent that submits the right number without ever querying scores zero.
+An agent that gives the right number without ever running a query scores zero.
 
 {{< verified by="TestExternalAnswerWithoutDoingTheWorkScoresZero" file="cmd/eval_external_test.go" >}}
 
 ## Worlds are isolated, resettable, and identical
 
-Episodes that write need somewhere to write. Each worker in the pool provisions
-its own copy of the project — its own database, its own state — and an episode
-leases one for its duration. A task that inserts a payment does so in a world
-nobody else is reading.
+Some tasks ask the agent to change data, so every episode needs a world of its
+own. Each worker in the pool sets up its own copy of the project, with its own
+database and its own state, and an episode borrows one for as long as it runs.
+A task that adds a payment does so in a world nobody else is reading, and the
+world is reset afterwards.
 
-The pool refuses to start unless every worker reports the same dataset. Oracles
-are resolved once for a run, so a worker whose rows differed would mark correct
-answers wrong, and it would look like a model regression rather than a
-provisioning bug.
+The pool refuses to start unless every worker holds the same data. The right
+answers are worked out once per run, so a worker whose rows differed would mark
+correct answers wrong, and it would look like the model got worse when the
+real fault was in setup.
 
 {{< verified by="TestPoolBootsIsolatedDemoInstancesThatAgree" file="cmd/eval_pool_test.go" >}}
 
 Time is pinned the same way. A question about "the last 30 days" is a different
-question tomorrow, so both the clock the agent is told and the day the data is
-seeded for can be frozen, and the answer to "how many overdue invoices" stops
-depending on when you asked.
+question tomorrow, so both the date the agent is told and the date the data is
+built for can be frozen. Then the answer to "how many overdue invoices" stops
+depending on the day you asked.
 
 ## Where to go next
 
-**If you want an environment to train against**
+**If you want to train a model**
 
-1. [Run the environment](/environment/quickstart/) — pull the image, read
-   `/health`, drive one graded episode.
-2. [Driving episodes](/environment/drive-modes/) — hosted, one completion at a
-   time, or your own agent over MCP.
-3. [Building and baking worlds](/environment/worlds/) — generate new
-   organizations, or bake your own into an image.
-4. [Training a policy against it](/environment/training/) — the three workflows,
-   and why their order is forced.
+1. [Train a model](/train/): the idea, with pictures.
+2. [Run the environment](/environment/quickstart/): start the container, check
+   that it is ready, and run one episode.
+3. [The training guide](/environment/training/): the three steps, with the
+   commands for TRL, verl and Tinker.
+4. [Driving episodes](/environment/drive-modes/): the three ways to run an
+   episode.
+5. [Building worlds](/environment/worlds/): make new practice companies, or
+   build your own into an image.
 
-**If you want to measure an agent on your own data**
+**If you want to measure a model on your own data**
 
-1. [Use your own graph](/environment/your-own-graph/) — clone the shape of a
-   running server, generate a verified suite, serve it.
-2. [Evaluate the agent](/agentic/evaluation/) — gate a release against a trusted
-   baseline.
-3. [Reward, comparability, and provenance](/environment/reward/) — what to
-   record so two numbers can be compared at all.
+1. [Use your own schema](/environment/your-own-graph/): copy the shape of a
+   running server, make tasks from it, and serve them.
+2. [Use your own questions](/environment/your-own-work/): turn the questions
+   people asked into tests.
+3. [Evaluate the agent](/agentic/evaluation/): compare a new model or prompt
+   with the one you trust before you switch.
+4. [The reward](/environment/reward/): what to record so two scores can be
+   compared at all.
 
 Reference for both: the [CLI](/environment/cli-reference/), the
 [HTTP API](/environment/http-api/), and the

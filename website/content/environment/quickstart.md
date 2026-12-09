@@ -7,9 +7,11 @@ doc_kind: "guide"
 weight: 20
 ---
 
-For anyone who wants an environment to train or evaluate against. If you want to
-measure an agent on your own schema instead, start at
-[Use your own graph](/environment/your-own-graph/).
+This page starts the environment on your machine and runs one practice round,
+called an episode, against it. It takes a couple of minutes and needs only
+Docker. If the words are new, [what the environment is](/environment/overview/)
+explains them. If you want to measure an agent on your own schema instead,
+start at [Use your own schema](/environment/your-own-graph/).
 
 ## Start it
 
@@ -39,7 +41,7 @@ curl -s localhost:8090/health | python3 -m json.tool
   "workers": 2,
   "tasks": 113,
   "dataset": { "catalog_hash": "c4ee2c0d…", "data_anchor": "2026-08-01" },
-  "reward_version": "graphjin.eval.reward/v6",
+  "reward_version": "graphjin.eval.reward/v8",
   "reward_profile": "rl",
   "build": { "version": "…", "commit": "…", "image_role": "env" },
   "capabilities": {
@@ -124,6 +126,6 @@ not yet serving is exactly what a health check exists to catch.
 
 ## Next
 
-- [Driving episodes](/environment/drive-modes/) — three ways, one reward contract.
-- [Training a policy](/environment/training/) — and why the workflows have an order.
+- [The training guide](/environment/training/): train a model in three steps.
+- [Driving episodes](/environment/drive-modes/): three ways to run an episode, all scored the same way.
 - [Reward and comparability](/environment/reward/) — what to record with a number.
