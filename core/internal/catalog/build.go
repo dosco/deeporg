@@ -417,7 +417,7 @@ func addConfigRecipes(out *Snapshot, opts BuildOptions) {
 			"no_dry_run":          "There is no dry-run root separate from gj_config; use gj_config.update mode: \"preview\" for source-mode validation. Dev-mode MCP clients may also use the validate_config tool for a stateless dry run of any patch, including serv patches.",
 			"preview_required":    "Source-mode gj_config.update writes require mode: \"preview\" first, then mode: \"apply\" with preview_id and the exact same payload.",
 			"no_separate_dry_run": "There is no separate gj_config_validate GraphQL root; use gj_config.update mode: \"preview\". Dev-mode MCP clients additionally have the validate_config tool for a no-side-effects dry run.",
-			"required_roots":      []string{"gj_config", "gj_security", "gj_runtime"},
+			"required_roots":      []string{"gj_config"},
 			"required_capability": "gj_config.update when an apply mutation is present",
 		}
 		if strings.TrimSpace(recipe.Apply) != "" {
@@ -449,7 +449,7 @@ func addConfigRecipes(out *Snapshot, opts BuildOptions) {
 			ID:       recipe.ID + ":state_machine",
 			CardID:   recipe.ID,
 			Section:  "state_machine",
-			Content:  "Follow this recipe as preflight, apply when supported, then verify. Stop when any stop condition applies.",
+			Content:  "Follow this recipe as preflight, apply when supported, then verify. The preflight reads the current config and its catalog_revision; the preview validates the change and lists the high or critical findings it adds, so no security or runtime check comes first. Stop when any stop condition applies.",
 			DataJSON: mustJSON(state),
 		})
 		out.Nodes = append(out.Nodes, Node{ID: "node:" + recipe.ID, Kind: "config_recipe", Name: recipe.ID, Summary: recipe.Summary, CardID: recipe.ID})
@@ -457,11 +457,12 @@ func addConfigRecipes(out *Snapshot, opts BuildOptions) {
 }
 
 func configRecipes() []configRecipe {
-	commonPreflight := []string{
-		`query { gj_security(where: { kind: { eq: "finding" }, severity: { in: ["high", "critical"] } }) { kind severity source surface table_name reason recommendation } }`,
-		`query { gj_runtime(where: { kind: { in: ["status", "event"] } }, order_by: { created_at: desc }, limit: 20) { phase status severity source summary next_action details_json } }`,
-		`query { gj_config(id: "current") { catalog_revision sources roles mcp redacted_paths config_json } }`,
-	}
+	// The preflight is one read: the current value and the catalog_revision
+	// the change is checked against. The gj_config preview validates the
+	// change and lists the high and critical findings it adds, so a separate
+	// gj_security or gj_runtime read first only repeats that check, and an
+	// agent spent its steps on it before it could send the change.
+	commonPreflight := []string{configRecipePreflightQuery()}
 	commonVerify := []string{
 		`query { gj_config(id: "current") { catalog_revision sources roles mcp redacted_paths } }`,
 		`query { gj_security { kind severity source surface table_name reason recommendation } }`,
@@ -469,8 +470,8 @@ func configRecipes() []configRecipe {
 	}
 	commonStops := []string{
 		"gj_config is read-only on this server or the caller is not an admin",
-		"caller cannot read gj_security, gj_runtime, or gj_config",
-		"the change itself would weaken what a high or critical finding is about; findings the server already has are not a stop: propose the change and mention them, and the held change's preview lists only the findings this change adds, for the admin to weigh",
+		"caller cannot read gj_config",
+		"the change itself would weaken what a high or critical finding is about; a finding the server already has is not a stop, and the preview lists only the findings this change adds, for the admin to weigh",
 		"target built-in GraphJin root is read-only",
 		"the recipe only has unsupported_apply for the requested change",
 	}
@@ -870,7 +871,7 @@ func configRecipes() []configRecipe {
 }
 
 func configRecipePreflightQuery() string {
-	return `query { gj_security(where: { kind: { eq: "finding" }, severity: { in: ["high", "critical"] } }) { kind severity source surface table_name reason recommendation } }`
+	return `query { gj_config(id: "current") { catalog_revision sources roles mcp redacted_paths config_json } }`
 }
 
 func addCapabilities(out *Snapshot, sampleMode string, opts BuildOptions) {
