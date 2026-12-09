@@ -3,8 +3,8 @@ module github.com/dosco/graphjin/wasm/v3
 go 1.25.0
 
 require (
-	github.com/dosco/graphjin/conf/v3 v3.28.16
-	github.com/dosco/graphjin/core/v3 v3.28.16
+	github.com/dosco/graphjin/conf/v3 v3.28.17
+	github.com/dosco/graphjin/core/v3 v3.28.17
 )
 
 replace (
