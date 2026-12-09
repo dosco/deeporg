@@ -1,4 +1,7 @@
 @import "tailwindcss";
+/* The built console is committed, so keep Tailwind from reading class names
+   out of the last build: they would carry into every build after it. */
+@source not "../build";
 @import "shadcn/tailwind.css";
 
 @custom-variant dark (&:is(.dark *));
