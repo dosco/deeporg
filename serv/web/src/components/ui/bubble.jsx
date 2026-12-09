@@ -22,7 +22,7 @@ function Bubble({ variant = "default", align = "start", className, ...props }) {
 }
 
 function BubbleContent({ className, ...props }) {
-  return <div data-slot="bubble-content" className={cn("w-fit max-w-full min-w-0 overflow-hidden rounded-lg border border-transparent px-3.5 py-2 text-[0.9375rem] leading-relaxed break-words", className)} {...props} />;
+  return <div data-slot="bubble-content" className={cn("w-fit max-w-full min-w-0 overflow-hidden rounded-[1.25rem] border border-transparent px-4 py-2.5 text-[0.9375rem] leading-relaxed break-words", className)} {...props} />;
 }
 
 export { Bubble, BubbleContent, bubbleVariants };

@@ -1,6 +1,7 @@
 import React from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
+import { Activity, Blocks, Database, ShieldCheck } from "lucide-react";
 
 import { workspaceServes } from "../app/workspaces";
 import { useConsole } from "../components/Layout/console-context";
@@ -95,7 +96,7 @@ const Dashboard = () => {
           </section>
 
           <div className="grid gap-x-12 gap-y-8 xl:grid-cols-2">
-            <Panel title="Sources">
+            <Panel title="Sources" icon={Database} tone="teal" kicker={sources.length ? `${readySources} of ${sources.length} ready` : undefined}>
               {sources.length ? (
                 <ul className="grid gap-3">
                   {sources.map((source) => (
@@ -118,6 +119,9 @@ const Dashboard = () => {
 
             {securityServed && <Panel
               title="Security"
+              icon={ShieldCheck}
+              tone="warm"
+              kicker={findings.length ? severitySummary(findings) : undefined}
               action={<Link to="/admin/security" className="text-xs font-medium text-muted-foreground hover:text-foreground">All findings</Link>}
             >
               {security.isLoading ? (
@@ -142,7 +146,7 @@ const Dashboard = () => {
               )}
             </Panel>}
 
-            <Panel title={capabilities.length ? `Capabilities · ${capabilities.length}` : "Capabilities"}>
+            <Panel title="Capabilities" icon={Blocks} tone="violet" kicker={capabilities.length ? `${capabilities.length} tools` : undefined}>
               {catalog.isLoading ? (
                 <LoadingState />
               ) : catalog.error ? (
@@ -162,7 +166,7 @@ const Dashboard = () => {
               )}
             </Panel>
 
-            <Panel title="Recent events">
+            <Panel title="Recent events" icon={Activity} tone="blue" kicker={events[0]?.created_at ? `latest ${relativeTime(events[0].created_at)}` : undefined}>
               {events.length ? (
                 <ul className="grid gap-3">
                   {events.map((event) => (
@@ -185,6 +189,20 @@ const Dashboard = () => {
     </div>
   );
 };
+
+// severitySummary counts the shown findings by severity, worst first.
+function severitySummary(findings) {
+  const order = ["critical", "high", "medium", "low", "info"];
+  const counts = new Map();
+  for (const finding of findings) {
+    const key = String(finding.severity || "info").toLowerCase();
+    counts.set(key, (counts.get(key) || 0) + 1);
+  }
+  return [...counts.entries()]
+    .sort(([a], [b]) => order.indexOf(a) - order.indexOf(b))
+    .map(([severity, count]) => `${count} ${severity}`)
+    .join(" · ");
+}
 
 function capitalize(value) {
   return value.charAt(0).toUpperCase() + value.slice(1);

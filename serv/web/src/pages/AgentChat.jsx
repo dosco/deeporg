@@ -2,7 +2,7 @@ import React from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useSearchParams } from "react-router-dom";
 import { ArrowUp, Bot, ChevronDown, CornerDownLeft, Info, Loader2, MessageSquareText, MessagesSquare, Plus, Repeat, SlidersHorizontal, Sparkles, Square, ThumbsDown, ThumbsUp, Users } from "lucide-react";
-import { BrandMark } from "@/components/brand-mark";
+import { BrandBackdrop, BrandMark } from "@/components/brand-mark";
 
 import { DataErrorState, LoadingState, StatusPill } from "../components/ui";
 import {
@@ -421,9 +421,10 @@ const AgentChat = () => {
   const desktop = useDesktopLayout();
 
   const chatSurface = (
-    <div className="grid h-full min-h-0 min-w-0 grid-cols-[minmax(0,1fr)] grid-rows-[minmax(0,1fr)_auto]">
+    <div className="relative grid h-full min-h-0 min-w-0 grid-cols-[minmax(0,1fr)] grid-rows-[minmax(0,1fr)_auto] overflow-hidden">
+      {messages.length === 0 && !pending && <BrandBackdrop />}
       <MessageScrollerProvider>
-        <MessageScroller className="min-h-0">
+        <MessageScroller className="relative min-h-0">
           <MessageScrollerViewport>
             <MessageScrollerContent className="mx-auto w-full max-w-3xl px-4 py-8 sm:px-6">
               {messages.length === 0 ? (
@@ -449,13 +450,13 @@ const AgentChat = () => {
         </MessageScroller>
       </MessageScrollerProvider>
 
-      <form className="min-w-0 px-3 pb-4 pt-2 sm:px-6 sm:pb-6" onSubmit={handleSubmit}>
+      <form className="relative min-w-0 px-3 pb-4 pt-2 sm:px-6 sm:pb-6" onSubmit={handleSubmit}>
         <div className="mx-auto grid w-full min-w-0 max-w-3xl gap-2.5">
           {!ready && <AgentDisabledAlert status={status} />}
           {pinnedTaskID && (
             <PinnedTask taskID={pinnedTaskID} task={pinnedTaskQuery.data} isLoading={pinnedTaskQuery.isLoading} onClear={clearPinnedTask} />
           )}
-          <div className="min-w-0 overflow-hidden rounded-lg bg-card/85 shadow-[0_0_0_1px_var(--border)] backdrop-blur-xl transition-shadow focus-within:shadow-[0_0_0_1px_var(--glow-edge)]">
+          <div className="min-w-0 overflow-hidden rounded-[1.75rem] bg-raised/90 shadow-[0_0_0_1px_var(--border),var(--soft-shadow)] backdrop-blur-xl transition-shadow focus-within:shadow-[0_0_0_1px_var(--glow-edge),0_10px_34px_-14px_var(--glow)]">
             <Textarea
               value={instruction}
               onChange={(event) => setInstruction(event.target.value)}
@@ -463,9 +464,9 @@ const AgentChat = () => {
               placeholder={ready ? "Ask a question" : "The agent is off"}
               disabled={inputDisabled}
               rows={2}
-              className="min-h-20 resize-none border-0 bg-transparent px-4 py-3 shadow-none focus-visible:bg-transparent focus-visible:ring-0"
+              className="min-h-20 resize-none border-0 bg-transparent px-5 py-4 text-[0.9375rem] shadow-none focus-visible:bg-transparent focus-visible:ring-0"
             />
-            <div className="flex flex-wrap items-center justify-between gap-3 px-2.5 pb-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-3 px-3 pb-3">
               <div className="flex min-w-0 items-center gap-1">
                 <Button type="button" variant="ghost" size="sm" className="text-muted-foreground" aria-expanded={advancedOpen} onClick={() => setAdvancedOpen((open) => !open)} disabled={inputDisabled}>
                   <SlidersHorizontal aria-hidden="true" />
@@ -488,7 +489,7 @@ const AgentChat = () => {
             </div>
           </div>
           {advancedOpen && (
-            <div className="flex flex-wrap items-end justify-between gap-3 rounded-md bg-accent px-3 py-2.5">
+            <div className="flex flex-wrap items-end justify-between gap-3 rounded-2xl bg-accent px-4 py-3">
               <label className="flex items-center gap-2 text-sm"><span className="font-medium">Steps</span><Input type="number" min="1" max="24" value={maxSteps} onChange={(event) => setMaxSteps(event.target.value)} className="h-8 w-20 bg-background" disabled={inputDisabled} /></label>
               <label className="flex h-8 items-center gap-2 text-sm font-medium"><Checkbox checked={returnTrace} onCheckedChange={(checked) => setReturnTrace(checked === true)} disabled={inputDisabled} />Return trace</label>
             </div>
@@ -927,22 +928,24 @@ export function ThinkingMessage({ actions = [], text = "" }) {
         {entries.length > 0 && (
         <Bubble variant="muted" className="w-fit max-w-full">
           <BubbleContent>
-            <ol className="grid gap-1 font-mono text-xs text-muted-foreground">
-              {entries.map((entry) => entry.kind === "question" ? (
-                <li key={`question-${entry.delegate}`} className="grid gap-1">
+            <ol className="timeline font-mono text-xs text-muted-foreground">
+              {entries.map((entry, index) => entry.kind === "question" ? (
+                <li key={`question-${entry.delegate}`} data-state={questionRunning(entry.status) ? "current" : questionFailed(entry.status) ? "error" : "done"} className="grid gap-1">
                   <div className="flex items-start gap-2 font-sans text-foreground">
                     <QuestionStatusIcon status={entry.status} />
                     <span className="min-w-0 break-words">{entry.question || `Question ${entry.delegate}`}</span>
                   </div>
-                  {entry.status === "error" && entry.error && <p className="ml-5 font-sans text-destructive">{entry.error}</p>}
+                  {entry.status === "error" && entry.error && <p className="font-sans text-destructive">{entry.error}</p>}
                   {entry.actions.length > 0 && (
-                    <ol className="ml-4 grid gap-1">
-                      {entry.actions.map((action) => <TrailAction key={`${entry.delegate}-${action.index}-${action.tool}`} action={action} />)}
+                    <ol className="timeline timeline-nested">
+                      {entry.actions.map((action, actionIndex) => (
+                        <TrailAction key={`${entry.delegate}-${action.index}-${action.tool}`} action={action} current={questionRunning(entry.status) && actionIndex === entry.actions.length - 1} />
+                      ))}
                     </ol>
                   )}
                 </li>
               ) : (
-                <TrailAction key={`${entry.action.index}-${entry.action.tool}`} action={entry.action} />
+                <TrailAction key={`${entry.action.index}-${entry.action.tool}`} action={entry.action} current={index === entries.length - 1} />
               ))}
             </ol>
           </BubbleContent>
@@ -960,20 +963,19 @@ export function ThinkingMessage({ actions = [], text = "" }) {
   );
 }
 
-function TrailAction({ action }) {
+// TrailAction is one step on the timeline: done steps are hollow dots, the
+// step in progress is a solid one, a failed step is red.
+function TrailAction({ action, current = false }) {
+  const state = action.status === "error" ? "error" : current ? "current" : "done";
   return (
-    <li className={cn("truncate", action.status === "error" && "text-destructive")}>{actionLabel(action)}</li>
+    <li data-state={state} className={cn(state === "current" && "text-foreground", state === "error" && "text-destructive")}><span className="block truncate">{actionLabel(action)}</span></li>
   );
 }
 
+// The timeline dot shows a question's state; this names it for screen readers.
 function QuestionStatusIcon({ status }) {
-  if (questionRunning(status)) {
-    return <Loader2 className="mt-0.5 size-3.5 shrink-0 animate-spin text-muted-foreground" aria-label="Running" role="img" />;
-  }
-  if (questionFailed(status)) {
-    return <span className="mt-[0.45rem] size-1.5 shrink-0 bg-destructive" aria-label="Failed" role="img" />;
-  }
-  return <span className="mt-[0.45rem] size-1.5 shrink-0 bg-success" aria-label="Done" role="img" />;
+  const label = questionRunning(status) ? "Running" : questionFailed(status) ? "Failed" : "Done";
+  return <span className="sr-only" aria-label={label} role="img" />;
 }
 
 function questionRunning(status) {
@@ -1387,7 +1389,7 @@ export function AnswerFeedback({ messageID, rating, onRate }) {
 
 function NoticeFrame({ title, message, children, variant = "default" }) {
   return (
-    <div className="grid gap-2 rounded-lg bg-card p-3 text-sm">
+    <div className="grid gap-2 rounded-2xl bg-card p-4 text-sm shadow-soft">
       <div className="min-w-0">
         <p className={cn(
           "font-semibold first-letter:uppercase",

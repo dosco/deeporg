@@ -1,5 +1,5 @@
 import React from "react";
-import { Button } from "@/components/ui/button";
+import { Check, X } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { decideApproval, fetchApproval } from "@/services/agent";
 
@@ -44,7 +44,7 @@ export function ApprovalCard({ approval, onDecided }) {
     ? preview.change_summary.filter((change) => typeof change === "string")
     : [];
   return (
-    <section aria-label="Change awaiting approval" className="grid w-full gap-3 rounded-lg bg-card p-3 text-sm">
+    <section aria-label="Change awaiting approval" className="grid w-full gap-3 rounded-2xl bg-card p-4 text-sm shadow-soft">
       <div className="min-w-0">
         <p className="font-semibold first-letter:uppercase">{approval.summary || "Change awaiting approval"}</p>
         <p className="mt-1 text-xs leading-5 text-muted-foreground">
@@ -72,13 +72,17 @@ export function ApprovalCard({ approval, onDecided }) {
       )}
       <pre className="max-h-40 overflow-auto whitespace-pre-wrap break-words font-mono text-[0.6875rem] leading-5 text-muted-foreground">{approval.query}</pre>
       {pending ? (
-        <div className="flex flex-wrap items-center gap-2">
-          <Button type="button" size="sm" disabled={Boolean(deciding)} onClick={() => decide("approve")}>
-            {deciding === "approve" ? "Applying…" : "Approve"}
-          </Button>
-          <Button type="button" size="sm" variant="ghost" disabled={Boolean(deciding)} onClick={() => decide("reject")}>
-            Reject
-          </Button>
+        <div className="flex flex-wrap items-center gap-3">
+          <div className="split-pill">
+            <button type="button" className="font-semibold text-brand" disabled={Boolean(deciding)} onClick={() => decide("approve")}>
+              <Check aria-hidden="true" className="size-4" />
+              {deciding === "approve" ? "Applying…" : "Approve"}
+            </button>
+            <button type="button" disabled={Boolean(deciding)} onClick={() => decide("reject")}>
+              <X aria-hidden="true" className="size-4" />
+              Reject
+            </button>
+          </div>
           {approval.expires_at && <span className="text-xs text-muted-foreground">Expires {formatApprovalTime(approval.expires_at)}</span>}
         </div>
       ) : (

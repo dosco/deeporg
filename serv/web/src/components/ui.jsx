@@ -1,11 +1,12 @@
 import React from "react";
 import { useInRouterContext, useLocation } from "react-router-dom";
-import { CircleAlert, CircleCheck, CircleDashed, CircleX, Loader2, Sparkle, TriangleAlert } from "lucide-react";
+import { CircleAlert, CircleCheck, CircleDashed, CircleX, Sparkle, TriangleAlert } from "lucide-react";
 
 import { routeDefinition } from "@/app/workspaces";
 import { cn } from "@/lib/utils";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
+import { Spinner } from "@/components/ui/spinner";
 
 export const cx = cn;
 
@@ -27,15 +28,15 @@ function RoutedPageHeader(props) {
 function PageHeaderView({ eyebrow, title, description, actions, icon: Icon, tone }) {
   return (
     <div data-tone={tone} className="flex flex-col gap-4 md:flex-row md:items-end md:justify-between">
-      <div className="flex min-w-0 items-center gap-4">
+      <div className="flex min-w-0 items-center gap-4 md:gap-5">
         {Icon && (
-          <span aria-hidden="true" className="tone-tile">
-            <Icon className="size-6 md:size-7" strokeWidth={1.75} />
+          <span aria-hidden="true" className="ring-icon size-12 md:size-14">
+            <Icon className="size-5 md:size-6" strokeWidth={1.6} />
           </span>
         )}
         <div className="grid min-w-0 gap-1">
-          {eyebrow && <p className="hud-label">{eyebrow}</p>}
-          <h1 className="font-display text-[2rem] leading-[1.08] md:text-[2.5rem]">{title}</h1>
+          {eyebrow && <p className="hud-label text-[var(--tone,var(--brand))]">{eyebrow}</p>}
+          <h1 className="font-display text-[2.125rem] leading-[1.05] md:text-[2.75rem]">{title}</h1>
           {description && <p className="max-w-3xl text-[0.9375rem] leading-6 text-muted-foreground">{description}</p>}
         </div>
       </div>
@@ -44,19 +45,30 @@ function PageHeaderView({ eyebrow, title, description, actions, icon: Icon, tone
   );
 }
 
-export function Panel({ title, description, children, action, className, contentClassName, icon: Icon, tone }) {
+// A titled panel is one unit, so it sits on a soft card. An untitled panel is
+// the page's own list or table and stays on the open canvas. Cards never nest.
+// A card with an icon shows it in a ring above the title, and a kicker under
+// the title (mono, in the card's colour) carries one fact about what is inside.
+export function Panel({ title, description, kicker, children, action, className, contentClassName, icon: Icon, tone }) {
+  const card = Boolean(title);
   return (
-    <section data-tone={tone} className={cx("min-w-0", className)}>
+    <section data-tone={tone} className={cx("min-w-0", card && "soft-card px-5 pb-3 pt-5 sm:px-6 sm:pt-6", className)}>
       {(title || action) && (
-        <header className="flex flex-col gap-3 pt-2 pb-1 sm:flex-row sm:items-center sm:justify-between">
-          <div className="flex min-w-0 items-center gap-2.5">
-            {Icon && <span aria-hidden="true" className="tone-tile"><Icon className="size-4" /></span>}
-            <div className="min-w-0">
-              {title && <h2 className="font-display text-[1.25rem] leading-tight tracking-[-0.03em]">{title}</h2>}
-              {description && <p className="mt-1 font-mono text-xs leading-5 text-muted-foreground">{description}</p>}
+        <header className="grid gap-4 pb-1">
+          {Icon && (
+            <div className="flex items-start justify-between gap-3">
+              <span aria-hidden="true" className="ring-icon size-11"><Icon className="size-[1.125rem]" strokeWidth={1.75} /></span>
+              {action}
             </div>
+          )}
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+            <div className="min-w-0">
+              {title && <h2 className="font-display text-[1.5rem] leading-tight">{title}</h2>}
+              {kicker && <p className="mt-1.5 hud-label text-[var(--tone,var(--brand))]">{kicker}</p>}
+              {description && <p className="mt-1 font-mono text-xs leading-5 tracking-[0.02em] text-[var(--tone,var(--brand))]">{description}</p>}
+            </div>
+            {!Icon && action}
           </div>
-          {action}
         </header>
       )}
       <div className={cx("py-3", !(title || action) && "py-4", contentClassName)}>{children}</div>
@@ -71,16 +83,20 @@ const metricTones = {
   neutral: { text: "text-muted-foreground", tone: "blue", icon: null },
 };
 
+// Metric is a figure with its name set small beside it, as "4 known
+// vulnerabilities" reads: the number first, then what it counts.
 export function Metric({ label, value, detail, tone = "neutral", icon, className }) {
   const look = metricTones[tone] || metricTones.neutral;
   const Icon = icon || look.icon;
   return (
     <div data-tone={look.tone} className={cx("flex min-w-0 flex-col gap-2 py-3", className)}>
-      <div className="flex items-center gap-1.5">
-        {Icon && <Icon aria-hidden="true" className="size-3.5 shrink-0 text-[var(--tone)]" />}
-        <span className={cx("hud-label", look.text)}>{label}</span>
+      <div className="flex min-w-0 items-center gap-3">
+        <strong className="shrink-0 break-words font-display text-[2.25rem] font-light leading-none tabular-nums sm:text-[2.75rem]">{value ?? 0}</strong>
+        <span className={cx("hud-label grid max-w-[9rem] gap-1 leading-[1.35]", look.text)}>
+          {Icon && <Icon aria-hidden="true" className="size-3.5 shrink-0 text-[var(--tone)]" />}
+          {label}
+        </span>
       </div>
-      <strong className="break-words font-display text-[1.5rem] leading-tight text-foreground tabular-nums sm:text-[1.75rem]">{value ?? 0}</strong>
       {detail && <small className="truncate text-xs leading-5 text-muted-foreground">{detail}</small>}
     </div>
   );
@@ -113,7 +129,7 @@ export function StatusPill({ status, severity }) {
 export function LoadingState({ label = "Loading" }) {
   return (
     <div className="flex min-h-32 items-center justify-center gap-2.5 p-6 text-sm text-muted-foreground">
-      <Loader2 aria-hidden="true" className="size-4 animate-spin text-brand" />
+      <Spinner aria-hidden="true" className="size-5 text-amber" />
       <span className="font-mono text-xs uppercase tracking-[0.1em]">{label}</span>
     </div>
   );
@@ -133,9 +149,9 @@ function RoutedEmptyState(props) {
 
 function EmptyStateView({ title = "Nothing here", message, children, icon, tone }) {
   return (
-    <div data-tone={tone} className="flex items-start gap-3 py-5 text-sm">
-      <span aria-hidden="true" className="tone-tile pt-0.5">
-        {React.createElement(icon || Sparkle, { className: "size-[1.125rem]", strokeWidth: 1.75 })}
+    <div data-tone={tone} className="flex items-start gap-3.5 py-5 text-sm">
+      <span aria-hidden="true" className="ring-icon size-9">
+        {React.createElement(icon || Sparkle, { className: "size-4", strokeWidth: 1.75 })}
       </span>
       <div className="min-w-0 max-w-xl">
         <strong className="font-bold text-foreground">{title}</strong>

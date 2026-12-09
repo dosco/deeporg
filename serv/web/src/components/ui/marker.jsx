@@ -1,7 +1,8 @@
 import * as React from "react";
-import { CircleCheck, CircleHelp, CircleX, Hand, Loader2 } from "lucide-react";
+import { CircleCheck, CircleHelp, CircleX, Hand } from "lucide-react";
 
 import { cn } from "@/lib/utils";
+import { Spinner } from "@/components/ui/spinner";
 
 
 function Marker({ className, variant = "default", status, label, children, ...props }) {
@@ -23,7 +24,7 @@ function Marker({ className, variant = "default", status, label, children, ...pr
       )}
       {...props}
     >
-      {normalized === "loading" && <Loader2 data-slot="marker-icon" aria-hidden="true" className="size-3.5 shrink-0 animate-spin text-brand" />}
+      {normalized === "loading" && <Spinner data-slot="marker-icon" aria-hidden="true" className="size-3.5 text-amber" />}
       {(normalized === "ready" || normalized === "answered") && <CircleCheck data-slot="marker-icon" aria-hidden="true" className="size-3.5 shrink-0" />}
       {(normalized === "error" || normalized === "blocked") && <CircleX data-slot="marker-icon" aria-hidden="true" className="size-3.5 shrink-0" />}
       {normalized === "needs_clarification" && <CircleHelp data-slot="marker-icon" aria-hidden="true" className="size-3.5 shrink-0" />}

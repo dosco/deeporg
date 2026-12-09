@@ -4,15 +4,19 @@
 @custom-variant dark (&:is(.dark *));
 
 @theme inline {
-  /* The deeporg.io stacks: system text, Helvetica Neue headings, system mono. */
-  --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
-  --font-display: "Helvetica Neue", Helvetica, "Segoe UI", Inter, Roboto, Arial, sans-serif;
+  /*
+   * System text, a light geometric display face for titles and figures, and
+   * system mono for small labels. Nothing is fetched: the console runs offline.
+   */
+  --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI Variable Text", "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --font-display: ui-sans-serif, -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI Variable Display", "Segoe UI", Inter, Roboto, "Helvetica Neue", Arial, sans-serif;
   --font-mono: ui-monospace, "SFMono-Regular", "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
 
   --color-background: var(--background);
   --color-foreground: var(--foreground);
   --color-card: var(--card);
   --color-card-foreground: var(--card-foreground);
+  --color-raised: var(--raised);
   --color-popover: var(--popover);
   --color-popover-foreground: var(--popover-foreground);
   --color-primary: var(--primary);
@@ -47,28 +51,29 @@
   --color-violet: var(--violet);
   --color-sea: var(--sea);
 
-  --radius-sm: 4px;
-  --radius-md: 6px;
+  --radius-sm: 6px;
+  --radius-md: 10px;
   --radius-lg: var(--radius);
-  --radius-xl: calc(var(--radius) + 2px);
-  --radius-2xl: calc(var(--radius) + 4px);
-  --radius-3xl: calc(var(--radius) + 6px);
+  --radius-xl: calc(var(--radius) + 4px);
+  --radius-2xl: calc(var(--radius) + 8px);
+  --radius-3xl: calc(var(--radius) + 14px);
 
   --shadow-glow: 0 8px 24px -10px var(--glow);
   --shadow-glow-lg: 0 12px 32px -8px var(--glow);
   --shadow-float: var(--float-shadow);
   --shadow-raised: var(--raised-shadow);
+  --shadow-soft: var(--soft-shadow);
 }
 
 /*
- * The deeporg.io "soft club" palette: cool mist and deep teal ink, sea glass
- * (#6fe3d1) as the one accent, and blue, teal, violet, amber and one warm
- * point as section colours. Values are copied from website/static/css/site.css
- * so the console and the site read as one product; change them there first.
+ * A soft, quiet canvas: pale cool grey with lighter rounded surfaces on it,
+ * deep teal ink, and DeepORG's sea glass (#6fe3d1) as the one accent. Blue,
+ * teal, violet, amber and one warm point stay as section colours. Surfaces
+ * are told apart by fill, not by outlines.
  */
 :root {
   color-scheme: light;
-  --radius: 7px;
+  --radius: 12px;
 
   --sea: #6fe3d1;
   --warm: #c2501f;
@@ -77,33 +82,36 @@
   --teal: #0b8f7f;
   --violet: #5158cf;
 
-  --background: #eef3f2;
-  --foreground: #17282e;
-  --heading: #0a1a20;
-  --card: #f8fbfa;
-  --card-foreground: #17282e;
-  --popover: #f8fbfa;
-  --popover-foreground: #17282e;
+  --background: #e4e9e9;
+  --foreground: #1a2a2f;
+  --heading: #0b171b;
+  --card: #f2f5f5;
+  --card-foreground: #1a2a2f;
+  --raised: #fbfcfc;
+  --popover: #f8fafa;
+  --popover-foreground: #1a2a2f;
   --primary: #6fe3d1;
   --primary-foreground: #062a27;
   --brand: #0b6b64;
-  --secondary: #e4edec;
-  --secondary-foreground: #17282e;
-  --muted: #e4edec;
-  --muted-foreground: #4b6067;
-  --accent: rgba(10, 40, 46, 0.05);
-  --accent-foreground: #0a1a20;
+  --secondary: #dae1e1;
+  --secondary-foreground: #1a2a2f;
+  --muted: #dbe2e2;
+  --muted-foreground: #56676c;
+  --accent: rgba(11, 40, 46, 0.055);
+  --accent-foreground: #0b171b;
   --destructive: #b4472f;
   --success: #0b8f7f;
   --warning: #9c6410;
   --info: #1f6a9c;
-  --border: #d1dddc;
-  --input: #b3c5c5;
+  --border: #d0d9d9;
+  --input: #c0cccc;
   --ring: rgba(11, 107, 100, 0.55);
-  --glow: rgba(11, 107, 100, 0.45);
-  --glow-edge: rgba(11, 107, 100, 0.35);
-  --float-shadow: 0 18px 50px rgba(10, 40, 46, 0.14);
-  --raised-shadow: 0 18px 50px rgba(10, 40, 46, 0.1);
+  --glow: rgba(11, 107, 100, 0.4);
+  --glow-edge: rgba(11, 107, 100, 0.3);
+  --highlight: rgba(255, 255, 255, 0.75);
+  --soft-shadow: inset 0 1px 0 var(--highlight), 0 1px 2px rgba(11, 40, 46, 0.04), 0 8px 28px -14px rgba(11, 40, 46, 0.12);
+  --float-shadow: 0 0 0 1px rgba(11, 40, 46, 0.05), 0 22px 60px -12px rgba(11, 40, 46, 0.22);
+  --raised-shadow: 0 18px 50px rgba(11, 40, 46, 0.1);
   --chart-1: #0b8f7f;
   --chart-2: #1f6a9c;
   --chart-3: #5158cf;
@@ -115,8 +123,8 @@
   --viz-3: #5158cf;
   --ribbon: #eef3f2;
   --ribbon-foreground: #17282e;
-  --chrome-top: 3.5rem;
-  --chrome-bottom: calc(4rem + env(safe-area-inset-bottom));
+  --chrome-top: 4rem;
+  --chrome-bottom: calc(5.25rem + env(safe-area-inset-bottom));
 }
 
 .dark {
@@ -128,32 +136,35 @@
   --teal: #6ddbc9;
   --violet: #b3b8ff;
 
-  --background: #071317;
-  --foreground: #dbe9e7;
-  --heading: #f2faf9;
-  --card: #0e2228;
-  --card-foreground: #dbe9e7;
-  --popover: #0e2228;
-  --popover-foreground: #dbe9e7;
+  --background: #091316;
+  --foreground: #d8e5e4;
+  --heading: #f1f8f7;
+  --card: #111d21;
+  --card-foreground: #d8e5e4;
+  --raised: #17262b;
+  --popover: #142227;
+  --popover-foreground: #d8e5e4;
   --primary: #6fe3d1;
   --primary-foreground: #062a27;
   --brand: #8cecdc;
-  --secondary: #132c33;
-  --secondary-foreground: #dbe9e7;
-  --muted: #0e2228;
-  --muted-foreground: #9db3b5;
-  --accent: rgba(176, 226, 222, 0.07);
-  --accent-foreground: #f2faf9;
+  --secondary: #1a2a2f;
+  --secondary-foreground: #d8e5e4;
+  --muted: #142226;
+  --muted-foreground: #98aaad;
+  --accent: rgba(176, 226, 222, 0.065);
+  --accent-foreground: #f1f8f7;
   --destructive: #ff9a83;
   --success: #6ddbc9;
   --warning: #f0c46f;
   --info: #7cc4f0;
-  --border: rgba(176, 226, 222, 0.13);
-  --input: rgba(176, 226, 222, 0.24);
+  --border: rgba(176, 226, 222, 0.11);
+  --input: rgba(176, 226, 222, 0.2);
   --ring: rgba(140, 236, 220, 0.55);
-  --glow: rgba(111, 227, 209, 0.35);
-  --glow-edge: rgba(140, 236, 220, 0.35);
-  --float-shadow: 0 0 0 1px rgba(176, 226, 222, 0.13), 0 18px 52px rgba(0, 0, 0, 0.4);
+  --glow: rgba(111, 227, 209, 0.3);
+  --glow-edge: rgba(140, 236, 220, 0.3);
+  --highlight: rgba(255, 255, 255, 0.035);
+  --soft-shadow: inset 0 1px 0 var(--highlight), 0 10px 30px -16px rgba(0, 0, 0, 0.5);
+  --float-shadow: 0 0 0 1px rgba(176, 226, 222, 0.1), 0 22px 60px -10px rgba(0, 0, 0, 0.55);
   --raised-shadow: 0 18px 52px rgba(0, 0, 0, 0.4);
   --chart-1: #6ddbc9;
   --chart-2: #7cc4f0;
@@ -254,12 +265,174 @@ html {
   display: none;
 }
 
-/* Titles as on deeporg.io: Helvetica Neue, medium weight, tightly set. */
+/* Titles and figures: a light display face, large and tightly set. */
 @utility font-display {
   font-family: var(--font-display);
-  font-weight: 500;
-  letter-spacing: -0.045em;
+  font-weight: 400;
+  letter-spacing: -0.035em;
   color: var(--heading);
+}
+
+/*
+ * A soft surface: lighter than the canvas, large corners, no outline, a hairline
+ * of light along the top edge. Used for things that are one unit (a section of
+ * a dashboard, an answer, the question box), never inside another one.
+ */
+@utility soft-card {
+  background: var(--card);
+  border-radius: 1.5rem;
+  box-shadow: var(--soft-shadow);
+}
+
+/*
+ * A view's icon in a ring, the ring drawn in the view's colour for its first
+ * quarter and faintly for the rest. Size it with size-*.
+ */
+@utility ring-icon {
+  position: relative;
+  display: inline-grid;
+  place-items: center;
+  flex-shrink: 0;
+  border-radius: 9999px;
+  color: var(--tone, var(--brand));
+  background: color-mix(in srgb, var(--tone, var(--brand)) 7%, transparent);
+
+  &::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    padding: 1.5px;
+    border-radius: inherit;
+    background: conic-gradient(
+      from -20deg,
+      var(--tone, var(--brand)) 0 26%,
+      color-mix(in srgb, var(--tone, var(--brand)) 22%, transparent) 26% 100%
+    );
+    -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+    -webkit-mask-composite: xor;
+    mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
+    pointer-events: none;
+  }
+}
+
+/* A dashed ring: something that does not exist yet, or is still coming. */
+@utility dashed-ring {
+  display: inline-grid;
+  place-items: center;
+  flex-shrink: 0;
+  border-radius: 9999px;
+  border: 2px dashed currentColor;
+}
+
+/*
+ * A list of steps on a thin line: done steps are hollow dots, the step in
+ * progress is a solid dot with a halo, a failed step is red. Items set
+ * data-state; nested timelines sit a little tighter.
+ */
+.timeline {
+  position: relative;
+  display: grid;
+  gap: 0.45rem;
+  padding-left: 1.125rem;
+  list-style: none;
+}
+
+.timeline::before {
+  content: "";
+  position: absolute;
+  left: 0.25rem;
+  top: 0.55rem;
+  bottom: 0.55rem;
+  width: 1px;
+  background: color-mix(in srgb, var(--muted-foreground) 30%, transparent);
+}
+
+.timeline > li {
+  position: relative;
+  min-width: 0;
+}
+
+.timeline > li::before {
+  content: "";
+  position: absolute;
+  left: -1.125rem;
+  top: 0.32em;
+  width: 0.5625rem;
+  height: 0.5625rem;
+  box-sizing: border-box;
+  border-radius: 9999px;
+  border: 1.5px solid color-mix(in srgb, var(--muted-foreground) 60%, transparent);
+  background: var(--card);
+}
+
+.timeline > li[data-state="current"]::before {
+  border-color: var(--heading);
+  background: var(--heading);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--sea) 35%, transparent);
+  animation: timeline-pulse 1.6s ease-in-out infinite;
+}
+
+.timeline > li[data-state="error"]::before {
+  border-color: var(--destructive);
+  background: var(--destructive);
+}
+
+.timeline-nested {
+  margin-top: 0.15rem;
+  gap: 0.3rem;
+}
+
+@keyframes timeline-pulse {
+  50% { box-shadow: 0 0 0 5px color-mix(in srgb, var(--sea) 15%, transparent); }
+}
+
+/* Two or more choices in one pill, split by a hairline. */
+.split-pill {
+  display: inline-flex;
+  align-items: stretch;
+  overflow: hidden;
+  border-radius: 9999px;
+  background: var(--raised);
+  box-shadow: 0 0 0 1px var(--border), var(--soft-shadow);
+}
+
+.split-pill > button {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  padding: 0.5rem 1.15rem;
+  font-size: 0.875rem;
+  transition: background-color 150ms;
+}
+
+.split-pill > button + button {
+  border-left: 1px solid var(--border);
+}
+
+.split-pill > button:hover:not(:disabled) {
+  background: var(--accent);
+}
+
+.split-pill > button:disabled {
+  opacity: 0.5;
+}
+
+/* A small tinted pill: a status, a kind, a count. */
+@utility chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  border-radius: 9999px;
+  padding: 0.0625rem 0.5rem;
+  background: color-mix(in srgb, currentColor 11%, transparent);
+}
+
+/* Frosted glass for chrome that floats over content. */
+@utility glass {
+  background: color-mix(in srgb, var(--card) 78%, transparent);
+  -webkit-backdrop-filter: blur(20px) saturate(1.4);
+  backdrop-filter: blur(20px) saturate(1.4);
+  box-shadow: var(--float-shadow);
 }
 
 /*
@@ -285,7 +458,7 @@ html {
   font-family: var(--font-mono);
   font-size: 0.6875rem;
   font-weight: 500;
-  letter-spacing: 0.16em;
+  letter-spacing: 0.14em;
   text-transform: uppercase;
   color: var(--muted-foreground);
 }
@@ -300,6 +473,197 @@ html {
   &::-webkit-scrollbar {
     display: none;
   }
+}
+
+/*
+ * The wordmark set huge behind a start screen, as Stitch Loop sets its name:
+ * pale letters cut off by the bottom edge, with a sea-glass glow that rises
+ * and settles slowly behind them.
+ */
+.brand-backdrop {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  user-select: none;
+  container-type: size;
+  --word-top: #fbfdfd;
+  --word-bottom: color-mix(in srgb, #fbfdfd 55%, transparent);
+  --word-glow: rgba(111, 227, 209, 0.55);
+}
+
+.dark .brand-backdrop {
+  --word-top: color-mix(in srgb, var(--sea) 34%, var(--raised));
+  --word-bottom: color-mix(in srgb, var(--sea) 8%, transparent);
+  --word-glow: rgba(111, 227, 209, 0.45);
+}
+
+.brand-backdrop-word {
+  position: absolute;
+  left: 50%;
+  bottom: calc(11.5rem - 0.2em);
+  display: flex;
+  align-items: baseline;
+  transform: translateX(-50%);
+  font-family: var(--font-display);
+  font-size: min(23cqw, 38cqh);
+  font-weight: 400;
+  letter-spacing: -0.06em;
+  line-height: 1;
+  white-space: nowrap;
+  animation: brand-word-in 1.2s cubic-bezier(0.2, 0.7, 0.2, 1) both;
+}
+
+.brand-backdrop-letters {
+  color: transparent;
+  background: linear-gradient(180deg, var(--word-top) 0%, var(--word-bottom) 78%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  filter: drop-shadow(0 0 1.5rem var(--word-glow));
+}
+
+/* The O, drawn so the arc can follow its stroke exactly. */
+.brand-loop {
+  position: relative;
+  display: inline-block;
+  width: 0.74em;
+  height: 0.74em;
+  margin: 0 0.02em -0.012em 0.03em;
+}
+
+.brand-loop-ring {
+  position: absolute;
+  inset: 0;
+  overflow: visible;
+  filter: drop-shadow(0 0 1.5rem var(--word-glow));
+}
+
+.brand-loop-stop-top { stop-color: var(--word-top); }
+.brand-loop-stop-bottom { stop-color: var(--word-bottom); }
+.brand-loop-core-in { stop-color: color-mix(in srgb, var(--sea) 30%, transparent); }
+.brand-loop-core-out { stop-color: transparent; }
+
+.brand-loop-core {
+  animation: brand-core 8s ease-in-out infinite;
+}
+
+.brand-loop-node {
+  fill: color-mix(in srgb, var(--muted-foreground) 70%, transparent);
+  animation: brand-node 8s linear infinite;
+}
+
+/* The arc ends at three o'clock; turning the group moves its head. */
+.brand-loop-arc {
+  transform-box: view-box;
+  transform-origin: 50px 50px;
+  animation: brand-loop 8s cubic-bezier(0.65, 0, 0.35, 1) infinite;
+}
+
+.brand-loop-trail,
+.brand-loop-trail-glow {
+  fill: none;
+  stroke: var(--brand);
+  stroke-linecap: round;
+  stroke-dasharray: 24 76;
+  stroke-dashoffset: 24;
+}
+
+.brand-loop-trail { stroke-width: 1.1; }
+
+.brand-loop-trail-glow {
+  stroke: var(--sea);
+  stroke-width: 5;
+  opacity: 0.55;
+  filter: blur(2.5px);
+}
+
+.brand-loop-head { fill: var(--heading); }
+
+.brand-loop-head-halo {
+  fill: none;
+  stroke: var(--sea);
+  stroke-width: 1;
+  opacity: 0.9;
+}
+
+/* The step the arc has reached is named in the middle of the O. */
+.brand-loop-label {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 62%;
+  transform: translate(-50%, -50%);
+  font-family: var(--font-mono);
+  font-size: clamp(0.5625rem, 1cqw, 0.75rem);
+  font-weight: 500;
+  letter-spacing: 0.12em;
+  line-height: 1.4;
+  text-align: center;
+  text-transform: uppercase;
+  white-space: normal;
+  color: var(--heading);
+  opacity: 0;
+  animation: brand-step 8s linear infinite;
+}
+
+/* Too small to read: keep the moving arc, drop the step names. */
+@container (max-width: 44rem) {
+  .brand-loop-label { display: none; }
+}
+
+.brand-backdrop-glow {
+  position: absolute;
+  left: 50%;
+  bottom: -18%;
+  width: min(70rem, 110%);
+  aspect-ratio: 2.4;
+  transform: translateX(-50%);
+  border-radius: 9999px;
+  background: radial-gradient(closest-side, color-mix(in srgb, var(--sea) 42%, transparent), color-mix(in srgb, var(--sea) 12%, transparent) 55%, transparent);
+  filter: blur(40px);
+  opacity: 0.75;
+  animation: brand-glow 7s ease-in-out infinite alternate;
+}
+
+@media (max-width: 767px) {
+  .brand-backdrop-word {
+    bottom: calc(11rem - 0.2em);
+  }
+}
+
+@keyframes brand-word-in {
+  from { opacity: 0; transform: translate(-50%, 0.12em); }
+  to { opacity: 1; transform: translate(-50%, 0); }
+}
+
+@keyframes brand-loop {
+  0%, 15% { transform: rotate(180deg); }
+  25%, 40% { transform: rotate(270deg); }
+  50%, 65% { transform: rotate(360deg); }
+  75%, 90% { transform: rotate(450deg); }
+  100% { transform: rotate(540deg); }
+}
+
+@keyframes brand-step {
+  0%, 18% { opacity: 1; }
+  23%, 97% { opacity: 0; }
+  100% { opacity: 1; }
+}
+
+@keyframes brand-node {
+  0%, 17% { fill: var(--brand); }
+  23%, 96% { fill: color-mix(in srgb, var(--muted-foreground) 70%, transparent); }
+  100% { fill: var(--brand); }
+}
+
+@keyframes brand-core {
+  0%, 100% { opacity: 0.7; }
+  50% { opacity: 1; }
+}
+
+@keyframes brand-glow {
+  from { opacity: 0.55; transform: translateX(-50%) scale(0.94); }
+  to { opacity: 0.9; transform: translateX(-50%) scale(1.04); }
 }
 
 .graphiql-shell {
@@ -326,13 +690,13 @@ html body .graphiql-tooltip,
 html body [data-radix-popper-content-wrapper] {
   --color-primary: 176, 81%, 23%;
   --color-neutral: 195, 33%, 14%;
-  --color-base: 170, 15%, 94%;
+  --color-base: 180, 10%, 90%;
   --font-family: var(--font-sans);
   --font-family-mono: var(--font-mono);
   --border-radius-2: 3px;
   --border-radius-4: 4px;
-  --border-radius-8: 6px;
-  --border-radius-12: 8px;
+  --border-radius-8: 10px;
+  --border-radius-12: 14px;
   --popover-box-shadow: var(--float-shadow);
 }
 
@@ -343,7 +707,7 @@ html body.graphiql-dark .graphiql-tooltip,
 html body.graphiql-dark [data-radix-popper-content-wrapper] {
   --color-primary: 171, 67%, 66%;
   --color-neutral: 173, 18%, 88%;
-  --color-base: 194, 53%, 6%;
+  --color-base: 193, 42%, 6%;
   --popover-border: 1px solid var(--border);
 }
 

@@ -1,7 +1,7 @@
 import React from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
-import { Plus } from "lucide-react";
+import { Plus, Radar, TrendingDown, TrendingUp } from "lucide-react";
 
 import { listProfiles } from "../../services/agent";
 import { deleteWatch, previewQuery, saveMetricWatch, setWatchEnabled } from "../../services/mission";
@@ -100,30 +100,54 @@ export function metricEventSummary(data, watch) {
   return `${formatNumber(data.value)}${previous} · ${conditionLabel(metric)}`;
 }
 
-function Sparkline({ points, threshold, className }) {
-  const values = (points || []).map((p) => p.value).filter((v) => typeof v === "number");
-  if (values.length < 2) {
-    return <div className={cn("h-10 text-xs text-muted-foreground", className)}>History starts with the next checks.</div>;
+// HistoryBars draws the recent readings as bars, oldest on the left. The
+// older half is pale and the newer half solid, and a dashed line marks the
+// threshold when there is one.
+function HistoryBars({ points, threshold, className }) {
+  const readings = (points || []).filter((p) => typeof p?.value === "number").slice(-24);
+  if (readings.length < 2) {
+    return <div className={cn("flex h-24 items-end text-xs text-muted-foreground", className)}>History starts with the next checks.</div>;
   }
+  const values = readings.map((p) => p.value);
   const hasThreshold = typeof threshold === "number";
-  const all = hasThreshold ? [...values, threshold] : values;
-  const min = Math.min(...all);
-  const max = Math.max(...all);
-  const span = max - min || 1;
-  const w = 160;
-  const h = 40;
-  const x = (i) => (i / (values.length - 1)) * w;
-  const y = (v) => h - 2 - ((v - min) / span) * (h - 4);
-  const line = values.map((v, i) => `${i ? "L" : "M"}${x(i).toFixed(1)},${y(v).toFixed(1)}`).join(" ");
+  const top = Math.max(...values, hasThreshold ? threshold : -Infinity) || 1;
+  const bottom = Math.min(0, ...values);
+  const span = top - bottom || 1;
+  const height = (v) => `${Math.max(4, ((v - bottom) / span) * 100)}%`;
+  const firstAt = readings[0].at ? relativeTime(readings[0].at) : "";
   return (
-    <svg viewBox={`0 0 ${w} ${h}`} className={cn("h-10 w-full", className)} preserveAspectRatio="none" role="img" aria-label="Recent readings">
-      {hasThreshold && (
-        <line x1="0" x2={w} y1={y(threshold)} y2={y(threshold)} className="stroke-warning/70" strokeDasharray="3 3" strokeWidth="1" />
-      )}
-      <path d={line} fill="none" className="stroke-primary" strokeWidth="1.5" vectorEffect="non-scaling-stroke" />
-      <circle cx={x(values.length - 1)} cy={y(values[values.length - 1])} r="2.5" className="fill-primary" />
-    </svg>
+    <div className={cn("grid gap-2", className)}>
+      <div className="relative flex h-24 items-end gap-[3px]" role="img" aria-label="Recent readings">
+        {hasThreshold && (
+          <span aria-hidden="true" className="absolute inset-x-0 border-t border-dashed border-warning/70" style={{ bottom: height(threshold) }} />
+        )}
+        {readings.map((point, index) => (
+          <span
+            key={`${point.at || index}-${index}`}
+            title={`${formatNumber(point.value)}${point.at ? ` · ${relativeTime(point.at)}` : ""}`}
+            className={cn(
+              "min-w-0 flex-1 rounded-[3px]",
+              hasThreshold && point.value > threshold
+                ? (index < readings.length / 2 ? "bg-warning/40" : "bg-warning")
+                : (index < readings.length / 2 ? "bg-[color-mix(in_srgb,var(--tone)_32%,transparent)]" : "bg-[var(--tone)]")
+            )}
+            style={{ height: height(point.value) }}
+          />
+        ))}
+      </div>
+      <div className="flex justify-between text-xs text-muted-foreground">
+        <span>{firstAt}</span>
+        <span>Current</span>
+      </div>
+    </div>
   );
+}
+
+// trendOf is the change from the first reading in the history to the last.
+function trendOf(points) {
+  const values = (points || []).map((p) => p?.value).filter((v) => typeof v === "number");
+  if (values.length < 2 || values[0] === 0) return null;
+  return (values[values.length - 1] - values[0]) / Math.abs(values[0]);
 }
 
 function MetricWatchCard({ watch, profiles, onEdit, onChanged }) {
@@ -135,18 +159,13 @@ function MetricWatchCard({ watch, profiles, onEdit, onChanged }) {
   const remove = useMutation({ mutationFn: () => deleteWatch(watch.id), onSuccess: onChanged });
   const breached = Boolean(state.breached);
   const groups = state.groups ? Object.entries(state.groups) : [];
+  const trend = groups.length ? null : trendOf(state.history);
+  const TrendIcon = trend != null && trend < 0 ? TrendingDown : TrendingUp;
 
   return (
-    <article className="flex min-w-0 flex-col gap-3 rounded-lg bg-card p-4">
+    <article data-tone={breached ? "amber" : "blue"} className="soft-card flex min-w-0 flex-col gap-4 p-5 sm:p-6">
       <header className="flex items-start justify-between gap-3">
-        <div className="min-w-0">
-          <button type="button" className="block max-w-full truncate text-left text-sm font-semibold hover:underline" onClick={() => onEdit(watch)}>
-            {watch.name}
-          </button>
-          <p className="mt-0.5 text-xs text-muted-foreground">
-            {conditionLabel(metric)} · {cadenceLabel(schedule.cron)}
-          </p>
-        </div>
+        <span aria-hidden="true" className="ring-icon size-11"><Radar className="size-[1.125rem]" strokeWidth={1.75} /></span>
         {!watch.enabled ? (
           <Badge variant="muted">Paused</Badge>
         ) : breached ? (
@@ -155,6 +174,15 @@ function MetricWatchCard({ watch, profiles, onEdit, onChanged }) {
           <Badge variant="success">OK</Badge>
         )}
       </header>
+
+      <div className="min-w-0">
+        <button type="button" className="block max-w-full truncate text-left font-display text-[1.375rem] leading-tight hover:underline" onClick={() => onEdit(watch)}>
+          {watch.name}
+        </button>
+        <p className="mt-1.5 hud-label text-[var(--tone)]">
+          {conditionLabel(metric)} · {cadenceLabel(schedule.cron)}
+        </p>
+      </div>
 
       {groups.length ? (
         <div className="grid gap-1 text-sm">
@@ -167,19 +195,27 @@ function MetricWatchCard({ watch, profiles, onEdit, onChanged }) {
           {groups.length > 6 && <span className="text-xs text-muted-foreground">+{groups.length - 6} more groups</span>}
         </div>
       ) : (
-        <div className="flex items-baseline gap-2">
-          <span className={cn("font-mono text-3xl font-semibold tabular-nums", breached && "text-warning")}>{formatNumber(state.last_value)}</span>
-          {metric?.op !== "changed" && <span className="text-xs text-muted-foreground">threshold {formatNumber(metric?.threshold)}</span>}
+        <div className="flex items-center justify-between gap-3">
+          <div className="flex items-center gap-3">
+            <span className={cn("font-display text-[2.75rem] font-light leading-none tabular-nums", breached && "text-warning")}>{formatNumber(state.last_value)}</span>
+            {metric?.op !== "changed" && <span className="hud-label max-w-[7rem] leading-[1.35]">threshold {formatNumber(metric?.threshold)}</span>}
+          </div>
+          {trend != null && Number.isFinite(trend) && (
+            <span className="flex items-center gap-1 font-mono text-xs text-[var(--tone)]">
+              <TrendIcon aria-hidden="true" className="size-3.5" />
+              {trend > 0 ? "+" : ""}{Math.round(trend * 100)}%
+            </span>
+          )}
         </div>
       )}
 
-      <Sparkline points={state.history} threshold={groups.length ? undefined : typeof metric?.threshold === "number" ? metric.threshold : undefined} />
+      <HistoryBars points={state.history} threshold={groups.length ? undefined : typeof metric?.threshold === "number" ? metric.threshold : undefined} />
 
       {(state.last_error || watch.last_error) && (
         <p className="truncate text-xs text-destructive" title={state.last_error || watch.last_error}>{state.last_error || watch.last_error}</p>
       )}
 
-      <footer className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
+      <footer className="mt-auto flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
         <span>{state.last_checked_at ? `Checked ${relativeTime(state.last_checked_at)}` : "Not checked yet"}</span>
         <div className="flex items-center gap-1">
           {delivery.kind === "agent" && watch.last_fired_at && (
@@ -208,6 +244,29 @@ function MetricWatchCard({ watch, profiles, onEdit, onChanged }) {
   );
 }
 
+// NewWatchCard invites a new metric watch: a dashed ring where a watch's
+// icon would be, and what a watch does.
+function NewWatchCard({ onNew }) {
+  return (
+    <article data-tone="blue" className="soft-card flex min-w-0 flex-col gap-4 p-5 sm:p-6">
+      <span aria-hidden="true" className="dashed-ring size-11 text-[var(--tone)]"><Plus className="size-[1.125rem]" strokeWidth={1.75} /></span>
+      <div>
+        <h3 className="font-display text-[1.375rem] leading-tight">Watch a number</h3>
+        <p className="mt-1.5 hud-label text-[var(--tone)]">Count, sum or average</p>
+      </div>
+      <p className="text-sm leading-6 text-muted-foreground">
+        Get told when a count, sum or average crosses a line. Or ask the agent: "tell me when open tickets go above 20".
+      </p>
+      <div className="mt-auto">
+        <Button type="button" size="sm" onClick={onNew}>
+          <Plus aria-hidden="true" />
+          New metric watch
+        </Button>
+      </div>
+    </article>
+  );
+}
+
 export function MetricWatchGrid({ watches, identityKey }) {
   const queryClient = useQueryClient();
   const [editing, setEditing] = React.useState(null);
@@ -219,26 +278,13 @@ export function MetricWatchGrid({ watches, identityKey }) {
 
   return (
     <div className="grid gap-3">
-      <div className="flex items-center justify-between gap-3">
-        <div>
-          <h2 className="font-display text-[1.25rem] leading-tight tracking-[-0.03em]">Metric watches</h2>
-        </div>
-        <Button type="button" size="sm" onClick={() => setEditing({})}>
-          <Plus aria-hidden="true" />
-          New metric watch
-        </Button>
+      <h2 className="font-display text-[1.5rem] leading-tight">Metric watches</h2>
+      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+        {metricWatches.map((watch) => (
+          <MetricWatchCard key={watch.id} watch={watch} profiles={profiles} onEdit={setEditing} onChanged={refresh} />
+        ))}
+        <NewWatchCard onNew={() => setEditing({})} />
       </div>
-      {metricWatches.length === 0 ? (
-        <p className="text-sm text-muted-foreground">
-          Get told when a count, sum or average crosses a line. Or ask the agent: "tell me when open tickets go above 20".
-        </p>
-      ) : (
-        <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
-          {metricWatches.map((watch) => (
-            <MetricWatchCard key={watch.id} watch={watch} profiles={profiles} onEdit={setEditing} onChanged={refresh} />
-          ))}
-        </div>
-      )}
       <MetricWatchEditor watch={editing} profiles={profiles} onClose={() => setEditing(null)} onSaved={() => { setEditing(null); refresh(); }} />
     </div>
   );
@@ -345,7 +391,7 @@ function MetricWatchEditor({ watch, profiles, onClose, onSaved }) {
 
   return (
     <Sheet open={Boolean(watch)} onOpenChange={(open) => !open && onClose()}>
-      <SheetContent className="w-full overflow-y-auto sm:max-w-xl">
+      <SheetContent className="w-[calc(100vw-1.5rem)] overflow-y-auto sm:max-w-xl">
         <SheetHeader>
           <SheetTitle>{form.id ? "Edit metric watch" : "New metric watch"}</SheetTitle>
           <SheetDescription>

@@ -219,12 +219,12 @@ const Header = () => {
     <header
       data-collapsed={collapsed ? "true" : undefined}
       className={cn(
-        "sticky top-0 z-40 flex h-14 shrink-0 items-center gap-3 px-4 transition-[width] duration-200 md:h-dvh md:flex-col md:items-stretch md:gap-0 md:self-start md:py-5",
-        collapsed ? "md:w-16 md:px-3" : "md:w-60 md:px-4 xl:w-64 xl:px-5"
+        "sticky top-0 z-40 flex h-16 shrink-0 items-center gap-3 px-5 transition-[width] duration-200",
+        "md:top-3 md:m-3 md:mr-0 md:h-[calc(100dvh-1.5rem)] md:flex-col md:items-stretch md:gap-0 md:self-start md:rounded-[1.75rem] md:py-5 md:soft-card",
+        collapsed ? "md:w-[4.25rem] md:px-3" : "md:w-60 md:px-3.5 xl:w-64 xl:px-4"
       )}
     >
-      <div aria-hidden="true" className="absolute inset-0 -z-10 bg-background/85 backdrop-blur-xl md:hidden" />
-      <div aria-hidden="true" className="absolute inset-y-0 right-0 -z-10 hidden w-px bg-gradient-to-b from-transparent via-border to-transparent md:block" />
+      <div aria-hidden="true" className="glass absolute inset-x-2 inset-y-1.5 -z-10 rounded-full md:hidden" />
 
       <Link
         to={workspace?.defaultPath || "/user/agent"}
@@ -263,7 +263,7 @@ const Header = () => {
 
       <nav
         ref={viewNavRef}
-        className="scrollbar-none fixed inset-x-0 bottom-0 z-40 flex h-[var(--chrome-bottom)] items-stretch overflow-x-auto border-t bg-background/90 px-1 pb-[env(safe-area-inset-bottom)] backdrop-blur-xl md:static md:mt-6 md:h-auto md:flex-col md:gap-0.5 md:overflow-visible md:border-0 md:bg-transparent md:p-0 md:backdrop-blur-none"
+        className="scrollbar-none fixed inset-x-3 bottom-[calc(0.75rem+env(safe-area-inset-bottom))] z-40 flex h-16 items-stretch overflow-x-auto rounded-full p-1.5 max-md:glass md:static md:mt-6 md:h-auto md:flex-col md:gap-1 md:overflow-visible md:rounded-none md:p-0"
         aria-label={`${workspace?.label || "Console"} workspace`}
       >
         {navItems.map((item) => {
@@ -277,19 +277,17 @@ const Header = () => {
               data-tone={item.tone}
               aria-current={active ? "page" : undefined}
               className={cn(
-                "group relative flex min-w-16 flex-1 shrink-0 flex-col items-center justify-center gap-1 px-2 text-[0.6875rem] font-semibold text-muted-foreground transition-colors hover:text-foreground",
-                "md:min-w-0 md:flex-none md:flex-row md:justify-start md:gap-3 md:px-1.5 md:py-1.5 md:text-[0.9375rem]",
-                "before:absolute before:inset-x-5 before:top-0 before:h-0.5 before:rounded-full before:bg-transparent before:transition-colors",
-                "md:before:inset-x-auto md:before:inset-y-2 md:before:h-auto md:before:w-[3px]",
-                collapsed ? "md:justify-center md:px-0 md:before:-left-3" : "md:before:-left-4 xl:before:-left-5",
-                active && "text-foreground before:bg-[var(--tone)] md:font-bold"
+                "group relative flex min-w-16 flex-1 shrink-0 flex-col items-center justify-center gap-0.5 rounded-full px-2 text-[0.6875rem] font-medium text-muted-foreground transition-colors hover:text-foreground",
+                "md:min-w-0 md:flex-none md:flex-row md:justify-start md:gap-3 md:px-2.5 md:py-2 md:text-[0.9375rem] md:hover:bg-accent",
+                collapsed && "md:mx-auto md:size-10 md:justify-center md:px-0",
+                active && "text-heading md:bg-[color-mix(in_srgb,var(--tone)_14%,transparent)] md:hover:bg-[color-mix(in_srgb,var(--tone)_14%,transparent)]"
               )}
             >
               <span
                 aria-hidden="true"
                 className={cn(
-                  "relative grid size-6 shrink-0 place-items-center text-[var(--tone)] transition-opacity",
-                  active ? "opacity-100" : "opacity-70 group-hover:opacity-100"
+                  "relative grid h-6 w-10 shrink-0 place-items-center rounded-full text-[var(--tone)] transition-[opacity,background-color] md:w-6",
+                  active ? "opacity-100 max-md:bg-[color-mix(in_srgb,var(--tone)_16%,transparent)]" : "opacity-70 group-hover:opacity-100"
                 )}
               >
                 {Icon && <Icon className="size-[1.0625rem]" strokeWidth={1.9} />}

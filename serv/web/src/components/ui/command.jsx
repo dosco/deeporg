@@ -13,8 +13,8 @@ function CommandDialog({ open, onOpenChange, children, title = "Command menu" })
   return (
     <DialogPrimitive.Root open={open} onOpenChange={onOpenChange}>
       <DialogPrimitive.Portal>
-        <DialogPrimitive.Overlay className="fixed inset-0 z-50 bg-black/55 backdrop-blur-sm data-[state=open]:animate-in data-[state=closed]:animate-out" />
-        <DialogPrimitive.Content className="fixed left-1/2 top-[15vh] z-50 w-[min(92vw,38rem)] -translate-x-1/2 overflow-hidden rounded-xl border bg-popover shadow-float outline-none">
+        <DialogPrimitive.Overlay className="fixed inset-0 z-50 bg-black/35 backdrop-blur-[3px] data-[state=open]:animate-in data-[state=closed]:animate-out" />
+        <DialogPrimitive.Content className="fixed left-1/2 top-[15vh] z-50 w-[min(92vw,38rem)] -translate-x-1/2 overflow-hidden rounded-[1.75rem] bg-popover shadow-float outline-none">
           <DialogPrimitive.Title className="sr-only">{title}</DialogPrimitive.Title>
           <DialogPrimitive.Description className="sr-only">Search DeepORG console views and actions</DialogPrimitive.Description>
           <Command>{children}</Command>
@@ -46,7 +46,7 @@ function CommandGroup({ className, ...props }) {
 }
 
 function CommandItem({ className, ...props }) {
-  return <CommandPrimitive.Item className={cn("relative flex cursor-default select-none items-center gap-3 rounded-md px-3 py-2 text-[0.9375rem] font-medium outline-none data-[disabled=true]:pointer-events-none data-[selected=true]:bg-accent data-[selected=true]:text-accent-foreground data-[disabled=true]:opacity-50 [&_svg]:size-4", className)} {...props} />;
+  return <CommandPrimitive.Item className={cn("relative flex cursor-default select-none items-center gap-3 rounded-full px-3 py-2 text-[0.9375rem] font-medium outline-none data-[disabled=true]:pointer-events-none data-[selected=true]:bg-accent data-[selected=true]:text-accent-foreground data-[disabled=true]:opacity-50 [&_svg]:size-4", className)} {...props} />;
 }
 
 function CommandShortcut({ className, ...props }) {
