@@ -105,19 +105,26 @@ func (s *graphjinService) codeSQLSourcePolicy(name string, dbConf core.DatabaseC
 
 func (s *graphjinService) closeManagedDBs(keep map[string]*sql.DB) map[string]struct{} {
 	closed := make(map[string]struct{})
-	for name, managed := range s.managedDBs() {
+	current := s.managedDBs()
+	if current == nil {
+		return closed
+	}
+	// Requests may still be reading the live map, so the handles kept go
+	// into a new one.
+	remaining := make(map[string]managedDB, len(current))
+	for name, managed := range current {
 		if managed.handle == nil {
-			delete(s.managedDBs(), name)
 			continue
 		}
 		if keep != nil && keep[name] == managed.handle.DB {
+			remaining[name] = managed
 			continue
 		}
 		managed.handle.Close() //nolint:errcheck
 		closed[name] = struct{}{}
-		delete(s.managedDBs(), name)
 		s.log.Infof("closed managed codesql database: %s", name)
 	}
+	s.setManagedDBs(remaining)
 	return closed
 }
 

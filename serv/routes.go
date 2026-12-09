@@ -231,5 +231,5 @@ func routesHandler(s1 *HttpService, mux Mux, ns *string) (http.Handler, error) {
 		s.accountOAuth.routes(mux)
 	}
 
-	return setServerHeader(mux), nil
+	return withRuntimeUse(s1, setServerHeader(mux)), nil
 }

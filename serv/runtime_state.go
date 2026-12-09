@@ -17,9 +17,9 @@ import (
 // this, a commit wrote these fields in place (conf.Core among them) while
 // requests read them.
 //
-// A published snapshot is not changed by a commit. Code that sets up the
-// service before it serves still changes it in place (conf fields, the dbs
-// map), as it always has.
+// A published snapshot is never changed: every change publishes a copy (see
+// updateRuntime and patchConf). TestRuntimeSnapshotIsNotWrittenInPlace keeps
+// it that way.
 type runtimeSnapshot struct {
 	conf              *Config
 	gj                *core.GraphJin
@@ -29,6 +29,11 @@ type runtimeSnapshot struct {
 	metadataDB        string
 	managedArtifactDB string
 	systemNanoDB      *core.NanoDB
+
+	// users counts the requests and agent runs that started while this was
+	// the live runtime. Snapshots that only change a setting share it; a
+	// config apply starts a new count. See useRuntime.
+	users *runtimeUsers
 }
 
 var emptyRuntime = &runtimeSnapshot{}
@@ -59,11 +64,17 @@ func (s *graphjinService) updateRuntime(change func(*runtimeSnapshot)) {
 	defer s.rtWriteMu.Unlock()
 	next := *s.runtime()
 	change(&next)
+	if next.users == nil {
+		next.users = &runtimeUsers{}
+	}
 	s.rt.Store(&next)
 }
 
 // publishRuntime makes next the service's runtime.
 func (s *graphjinService) publishRuntime(next *runtimeSnapshot) {
+	if next.users == nil {
+		next.users = &runtimeUsers{}
+	}
 	s.rtWriteMu.Lock()
 	defer s.rtWriteMu.Unlock()
 	s.rt.Store(next)
@@ -116,6 +127,9 @@ func (s *graphjinService) patchConf(patch func(*Config) ([]string, error)) ([]st
 
 // seedRuntime gives a service built as a struct literal its first runtime.
 func seedRuntime(s *graphjinService, r runtimeSnapshot) *graphjinService {
+	if r.users == nil {
+		r.users = &runtimeUsers{}
+	}
 	s.rt.Store(&r)
 	return s
 }

@@ -4089,6 +4089,7 @@ func (ms *mcpServer) recordConfigUpdateRuntimeEvent(ctx context.Context, result 
 }
 
 func (ms *mcpServer) commitSourceScopedRuntime(stagedCore core.Config, stage *stagedRuntimeState, plan configRuntimeReloadPlan) error {
+	oldRuntime := ms.service.runtime()
 	oldDBs := ms.service.dbs()
 	oldManagedDBs := ms.service.managedDBs()
 	hadDatabaseMap := len(ms.service.conf().Core.Databases) > 0
@@ -4148,7 +4149,9 @@ func (ms *mcpServer) commitSourceScopedRuntime(stagedCore core.Config, stage *st
 	ms.service.runtimeEventsMu.Unlock()
 	ms.service.runtimeSwapMu.Unlock()
 	ms.service.registerRuntimeSchemaCallbacks()
-	ms.closeSupersededConnections(oldDBs, oldManagedDBs, stage.dbs)
+	ms.service.closeWhenIdle(oldRuntime, func() {
+		ms.closeSupersededConnections(oldDBs, oldManagedDBs, stage.dbs)
+	})
 	return nil
 }
 
@@ -4185,6 +4188,7 @@ func (ms *mcpServer) stagedConfigSecurityFindingsJSON(stagedCore *core.Config) s
 
 func (ms *mcpServer) commitStagedRuntime(stagedCore core.Config, stage *stagedRuntimeState) {
 	oldGJ := ms.service.gj()
+	oldRuntime := ms.service.runtime()
 	oldDBs := ms.service.dbs()
 	oldManagedDBs := ms.service.managedDBs()
 	hadDatabaseMap := len(ms.service.conf().Core.Databases) > 0
@@ -4229,7 +4233,9 @@ func (ms *mcpServer) commitStagedRuntime(stagedCore core.Config, stage *stagedRu
 	if oldGJ != nil && oldGJ != stage.gj {
 		oldGJ.Close()
 	}
-	ms.closeSupersededConnections(oldDBs, oldManagedDBs, stage.dbs)
+	ms.service.closeWhenIdle(oldRuntime, func() {
+		ms.closeSupersededConnections(oldDBs, oldManagedDBs, stage.dbs)
+	})
 }
 
 func (ms *mcpServer) closeSupersededConnections(oldDBs map[string]*sql.DB, oldManagedDBs map[string]managedDB, newDBs map[string]*sql.DB) {

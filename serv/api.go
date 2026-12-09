@@ -86,8 +86,14 @@ type graphjinService struct {
 	// rt holds what a config apply swaps: the config, the engine, the
 	// connections and the system databases. Read it through the accessors in
 	// runtime_state.go; a commit publishes a new snapshot in one store.
-	rt                     atomic.Pointer[runtimeSnapshot]
-	rtWriteMu              sync.Mutex // serializes the setters' copy-on-write
+	rt        atomic.Pointer[runtimeSnapshot]
+	rtWriteMu sync.Mutex // serializes the setters' copy-on-write
+
+	// Connections a config apply replaced wait here until the requests that
+	// started before it finish (see closeWhenIdle).
+	retiredMu              sync.Mutex
+	retiredStopCh          chan struct{}
+	retiredWG              sync.WaitGroup
 	columnValuesMu         sync.Mutex // guards the enum-value sampling attempt
 	columnValuesSampled    bool       // true once an attempt actually ran
 	columnValues           map[string][]string
@@ -508,6 +514,7 @@ func (s *graphjinService) closeServResources() {
 	}
 	s.revisionConsumerWG.Wait()
 	s.revisionSignalWG.Wait()
+	s.flushRetiredRuntimes()
 	if s.gj() != nil {
 		s.gj().Close()
 	}
@@ -882,8 +889,6 @@ func newGraphJinService(conf *Config, dbs map[string]*sql.DB, options ...Option)
 	}
 	s.accountOAuth = accountOAuth
 	s.conf().accountOAuth = accountOAuth != nil
-	// A copy of a server looks for setup changes other copies made.
-	s.startStoreWatch()
 
 	// if s.deployActive {
 	// 	err = s.hotStart()
@@ -942,6 +947,11 @@ func newGraphJinService(conf *Config, dbs map[string]*sql.DB, options ...Option)
 		s.startOutcomeChecker(context.Background())
 		s.startThreadSweeper(context.Background())
 	}
+	// A copy of a server looks for setup changes other copies made. It starts
+	// once the service is built: applying one commits a new runtime, and the
+	// steps above still change the runtime in place (see
+	// runtimeConstructionWriters).
+	s.startStoreWatch()
 
 	s.state = servStarted
 	return s, nil

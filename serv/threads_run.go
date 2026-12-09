@@ -130,6 +130,9 @@ func (r *threadRun) execute(ctx context.Context, runner graphjinAgentRunner, req
 	settle func(context.Context, gjagent.Response, error) (gjagent.Response, error), emit threadRunEmit,
 ) (gjagent.Response, error) {
 	s := r.s
+	// An agent run outlives the request that started it; it keeps the
+	// connections it may be using open across a config apply.
+	defer s.useRuntime()()
 	base := withRunThreadProfile(context.WithoutCancel(ctx), stringMapValue(r.thread, "profile"))
 	base = withRunThread(base, r.threadID, r.runID)
 	runCtx, cancel := context.WithCancel(base)
