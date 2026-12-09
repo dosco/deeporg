@@ -119,6 +119,7 @@ func (s *gstate) executeManagedQueryRaw(c context.Context, forSubscription bool)
 
 	qc := s.cs.st.qc
 	var managedRoots, normalRoots int
+	var managedNames, normalNames []string
 	for _, rootID := range qc.Roots {
 		sel := qc.Selects[rootID]
 		if _, ok := managedTables[strings.ToLower(sel.Ti.Name)]; ok {
@@ -129,8 +130,10 @@ func (s *gstate) executeManagedQueryRaw(c context.Context, forSubscription bool)
 				return true, nil, fmt.Errorf("query blocked: %s (role: %s)", sel.FieldName, s.role)
 			}
 			managedRoots++
+			managedNames = append(managedNames, sel.FieldName)
 		} else {
 			normalRoots++
+			normalNames = append(normalNames, sel.FieldName)
 		}
 	}
 
@@ -138,7 +141,11 @@ func (s *gstate) executeManagedQueryRaw(c context.Context, forSubscription bool)
 		return false, nil, nil
 	}
 	if normalRoots != 0 {
-		return true, nil, fmt.Errorf("GraphJin system roots cannot be mixed with normal database roots; run discovery/control-plane calls separately")
+		// Name the roots: from the caller's side gj_config and gj_security
+		// are both system roots, so "system vs normal" alone gives nothing to
+		// act on.
+		return true, nil, fmt.Errorf("%s cannot be queried in the same request as %s; send one query for %s and a separate query for %s",
+			strings.Join(managedNames, ", "), strings.Join(normalNames, ", "), strings.Join(managedNames, ", "), strings.Join(normalNames, ", "))
 	}
 
 	req := ManagedQueryRequest{

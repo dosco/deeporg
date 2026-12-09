@@ -770,3 +770,18 @@ func systemQueriesIn(text string) []string {
 		}
 	}
 }
+
+// gj_config is answered apart from gj_security and gj_runtime. A query that
+// asks for both is refused, and the refusal names the roots to split, since
+// from the caller's side they are all system roots.
+func TestMixedSystemRootQueryNamesTheRootsToSplit(t *testing.T) {
+	svc, _ := configApprovalService(t, func(c *Config) {
+		c.Core.System.Capabilities[featurecap.KeySecurityRead] = true
+		c.Core.System.Capabilities[featurecap.KeyConfigRead] = true
+	})
+	_, err := svc.gj().GraphQL(configAdminCtx(),
+		`query { gj_config(id: "current") { catalog_revision } gj_security(limit: 1) { kind } }`, nil, &core.RequestConfig{})
+	if err == nil || !strings.Contains(err.Error(), "gj_config") || !strings.Contains(err.Error(), "gj_security") {
+		t.Fatalf("the refusal does not name the roots to split: %v", err)
+	}
+}
