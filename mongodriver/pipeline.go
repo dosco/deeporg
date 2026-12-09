@@ -249,6 +249,7 @@ func (c *Conn) executeAggregate(ctx context.Context, q *QueryDSL) (driver.Rows, 
 		return nil, fmt.Errorf("mongodriver: aggregate results: %w", err)
 	}
 	cursor.Close(ctx)
+	results = emptyIfNil(results)
 
 	// Extract cursor value before transforming results
 	var cursorValue string
@@ -293,6 +294,17 @@ func (c *Conn) executeAggregate(ctx context.Context, q *QueryDSL) (driver.Rows, 
 	}
 
 	return NewSingleValueRows(jsonBytes, []string{"__root"}), nil
+}
+
+// emptyIfNil keeps a query that matched no documents a list. cursor.All leaves
+// a nil slice untouched when there is nothing to read, and a nil slice marshals
+// to JSON null, so an empty list read (such as the page after a cursor's last
+// row) would come back as null instead of [].
+func emptyIfNil(results []bson.M) []bson.M {
+	if results == nil {
+		return []bson.M{}
+	}
+	return results
 }
 
 // buildCursorValue builds a cursor string from the last document's order-by values.
@@ -411,6 +423,7 @@ func (c *Conn) executeMultiAggregate(ctx context.Context, q *QueryDSL) (driver.R
 			return nil, fmt.Errorf("mongodriver: aggregate results on %s: %w", subQ.Collection, err)
 		}
 		cursor.Close(ctx)
+		results = emptyIfNil(results)
 
 		// Extract cursor value before transforming results
 		var cursorValue string
@@ -609,6 +622,7 @@ func (c *Conn) executeFind(ctx context.Context, q *QueryDSL) (driver.Rows, error
 		return nil, fmt.Errorf("mongodriver: find results: %w", err)
 	}
 	cursor.Close(ctx)
+	results = emptyIfNil(results)
 
 	jsonBytes, err := json.Marshal(results)
 	if err != nil {
