@@ -1,9 +1,9 @@
 ---
-title: "Train a model on your own company's data"
-kicker: "Train a model"
-headline: "Train an AI model on your own company's data."
-description: "DeepORG turns your databases into practice questions for an AI model and checks every answer against your database, so a model can learn from its own attempts. Train a smaller model you can run yourself, with Hugging Face TRL, verl or Tinker."
-lede: "DeepORG turns your databases into practice questions for an AI model, and your database checks every answer the model gives. That lets a model learn from its own attempts, with nobody grading them by hand. Use it to train a smaller model that you can run yourself, with training tools your team may already use."
+title: "Train an AI model on your own company's operations"
+kicker: "Your organization as an RL environment"
+headline: "Train an AI model on your own company's operations."
+description: "DeepORG turns your organization into a practice world for AI, called a reinforcement-learning environment: the work your people do becomes the practice, and your own database scores every try. Train a smaller model you can run yourself, with Hugging Face TRL, verl or Tinker."
+lede: "AI models learn their hardest skills by practice: they try a task, something checks the result, and they get a score. DeepORG turns your organization into the place where that practice happens. The work your people do becomes the practice, and your own database scores every try. Use it to train a smaller model, one that you can run yourself, on how your company actually runs."
 scene: "env"
 scene_label: "Animated diagram of one practice round: the data is reset, the model gets a question and works on it, it answers, a hidden query checks the answer in the same database, and a score comes back."
 scene_caption: "reset / try / the database checks it"
@@ -16,7 +16,19 @@ landing: true
 toc: false
 ---
 
-{{< band label="Why train a model" title="What you get from a model trained on your own work." wide="true" >}}
+{{< band id="idea" label="The big idea" title="Your whole organization becomes a practice world for AI." wide="true" >}}
+
+Many of today's best AI models learned their hardest skills, such as writing code, by practice. A model is given a task, it tries, something checks the result, and it gets a score. After millions of tries it gets better at the task. The place where this practice happens is called a **reinforcement-learning environment**, or RL environment for short. Think of a flight simulator, for an AI model.
+
+Building one is the hard part. It needs a world for the model to act in, tasks worth practicing, and an automatic check for every try. For writing code that is easy, because a program's tests either pass or fail. For the work a company does, such as finding the accounts about to cancel or updating an order, there has been no automatic check, so practice worlds like these are usually built by hand, as made-up companies.
+
+DeepORG already connects to your systems, and it already checks answers against your database. That is everything an RL environment needs, so it can turn the operations of your real company into one:
+
+{{< train-figure "mapping" >}}
+
+{{< endband >}}
+
+{{< band label="Why train a model" title="What you get from a model trained on your own operations." wide="true" >}}
 
 Most company agents run on a large model from OpenAI, Anthropic or Google. That works well, but you pay for every question, your data goes to the provider, and the model has never seen your tables before. A smaller open model that has practiced on questions about your own systems can answer many of them for far less, on servers you choose.
 
@@ -83,6 +95,7 @@ Other tools that learn from chat examples, such as Unsloth, Axolotl and OpenRLHF
 - **Tested:** the practice questions, the separate copy of the data for every try, the database check, and turning good tries into training examples.
 - **Tested end to end:** TRL on a laptop with a tiny test model, and Tinker on its free tier. Both runs were short, to check that every part connects. They were not meant to make the model better.
 - **Not yet:** a full run of verl on real GPUs, and a published score for a model trained this way. We will publish one when we have it, alongside the [public benchmark](/benchmark/).
+- **Not part of practice yet:** APIs and files. Today the practice covers questions and changes against your databases.
 - **What you need:** a machine with a GPU or a Tinker account, Python, and a key for a large model to learn from in step 1.
 
 Agent runs vary from one run to the next, so compare models with several runs each, never with one.

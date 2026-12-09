@@ -237,7 +237,10 @@ const failures = [];
 // signal it is load-bearing and should be a link to the page that owns the
 // topic instead.
 const requiredRenderedContent = [
-  ['index.html', "Train an AI model on your own company's data."],
+  ['index.html', "Train an AI model on your own company's operations."],
+  ['index.html', 'Your organization as an RL environment'],
+  ['train/index.html', 'Your whole organization becomes a practice world for AI.'],
+  ['train/index.html', 'reinforcement-learning environment'],
   ['index.html', 'Works with Hugging Face TRL, verl and Tinker.'],
   // /train/ explains training for newcomers; pin the claims it exists to make.
   ['train/index.html', 'Training needs a score for every answer. Here, your database gives it.'],

@@ -7,13 +7,17 @@ doc_kind: "concept"
 weight: 10
 ---
 
-The DeepORG environment lets an AI model practice answering questions about a
-company's data, and scores every answer. You use it to train a model, or to
+The DeepORG environment turns a company's operations into a practice world for
+an AI model. The model answers questions and makes changes, and every try is
+scored. You use it to train a model, or to
 measure how well one does. This page explains how it works and the words the
 rest of these pages use.
 
 ## Words these pages use
 
+- **Environment**, or RL environment: a practice world where an AI model tries
+  tasks and gets a score for each try, so it can learn by practice. RL stands
+  for reinforcement learning, which is learning from those scores.
 - **Task**: one practice question, such as "How many accounts are past due?",
   with everything needed to score the answer.
 - **Episode**: one try at one task: the question, everything the model did to

@@ -6645,3 +6645,82 @@ html[data-theme="dark"] .database-strip img.database-logo--lighten {
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+/* /train/: what an RL environment needs, mapped to what DeepORG uses. */
+.train-map {
+  display: grid;
+  gap: 0.7rem;
+}
+
+.train-map-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 2.5rem minmax(0, 1.25fr);
+  align-items: stretch;
+}
+
+.train-map-row > i {
+  align-self: center;
+  color: var(--accent-readable);
+  font-size: 1.5rem;
+  font-style: normal;
+  text-align: center;
+}
+
+.train-map-row--head span {
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 0.76rem;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.train-map-row--head span:last-child {
+  color: var(--accent-readable);
+}
+
+.train-map-need,
+.train-map-ours {
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--panel);
+  padding: 0.9rem 1.1rem;
+}
+
+.train-map-ours {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.train-map strong {
+  display: block;
+  font-size: 1.05rem;
+}
+
+.train-map p {
+  margin: 0.25rem 0 0;
+  color: var(--muted);
+  font-size: 0.93rem;
+}
+
+.train-map-ours p {
+  color: var(--ink);
+}
+
+@media (max-width: 760px) {
+  .train-map {
+    gap: 1.6rem;
+  }
+
+  .train-map-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .train-map-row > i {
+    transform: rotate(90deg);
+    line-height: 1.6;
+  }
+
+  .train-map-row--head {
+    display: none;
+  }
+}
