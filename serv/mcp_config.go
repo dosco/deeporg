@@ -4153,12 +4153,37 @@ func (ms *mcpServer) commitSourceScopedRuntime(stagedCore core.Config, stage *st
 	return nil
 }
 
+// stagedConfigSecurityFindingsJSON lists the high and critical findings a
+// configuration change adds: findings of the staged configuration that the
+// running one does not have. Findings already present are the server's
+// standing posture, not something the change does, so they are left out; a
+// reviewer and the agent read this list as "what this change makes worse".
 func (ms *mcpServer) stagedConfigSecurityFindingsJSON(stagedCore *core.Config) string {
 	if ms == nil || ms.service == nil || stagedCore == nil {
 		return "[]"
 	}
+	current := map[string]bool{}
+	for _, finding := range ms.highSecurityFindings(ms.service.conf().Core) {
+		current[securityFindingKey(finding)] = true
+	}
+	out := make([]map[string]any, 0)
+	for _, finding := range ms.highSecurityFindings(*stagedCore) {
+		if current[securityFindingKey(finding)] {
+			continue
+		}
+		out = append(out, finding)
+		if len(out) >= 20 {
+			break
+		}
+	}
+	return jsonStringValue(out)
+}
+
+// highSecurityFindings is the high and critical findings of the server with
+// coreConf as its core configuration.
+func (ms *mcpServer) highSecurityFindings(coreConf core.Config) []map[string]any {
 	conf := *ms.service.conf()
-	conf.Core = cloneCoreConfig(*stagedCore)
+	conf.Core = cloneCoreConfig(coreConf)
 	temp := seedRuntime(&graphjinService{fs: ms.service.fs}, runtimeSnapshot{conf: &conf})
 	now := nowNanoTimestamp()
 	reportCtx := securityRuntimeContext(temp, now)
@@ -4171,17 +4196,24 @@ func (ms *mcpServer) stagedConfigSecurityFindingsJSON(stagedCore *core.Config) s
 			continue
 		}
 		finding := map[string]any{}
-		for _, key := range []string{"kind", "severity", "source", "source_kind", "table_name", "root", "surface", "capability", "action", "reason", "recommendation"} {
-			if value, ok := row[key]; ok && strings.TrimSpace(fmt.Sprint(value)) != "" {
+		for _, key := range []string{"kind", "severity", "source", "source_kind", "table_name", "surface", "capability", "action", "reason", "recommendation"} {
+			if value, ok := row[key]; ok && value != nil && strings.TrimSpace(fmt.Sprint(value)) != "" {
 				finding[key] = value
 			}
 		}
 		out = append(out, finding)
-		if len(out) >= 20 {
-			break
-		}
 	}
-	return jsonStringValue(out)
+	return out
+}
+
+// securityFindingKey names what a finding is about, so the same finding on
+// two configurations matches.
+func securityFindingKey(finding map[string]any) string {
+	parts := make([]string, 0, 6)
+	for _, key := range []string{"severity", "source", "table_name", "surface", "capability", "action"} {
+		parts = append(parts, fmt.Sprint(finding[key]))
+	}
+	return strings.Join(parts, "|")
 }
 
 func (ms *mcpServer) commitStagedRuntime(stagedCore core.Config, stage *stagedRuntimeState) {

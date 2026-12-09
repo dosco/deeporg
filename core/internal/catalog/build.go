@@ -470,7 +470,7 @@ func configRecipes() []configRecipe {
 	commonStops := []string{
 		"gj_config is read-only on this server or the caller is not an admin",
 		"caller cannot read gj_security, gj_runtime, or gj_config",
-		"gj_security reports high or critical findings that affect this change",
+		"the change itself would weaken what a high or critical finding is about; findings the server already has are not a stop: propose the change and mention them, and the held change's preview lists only the findings this change adds, for the admin to weigh",
 		"target built-in GraphJin root is read-only",
 		"the recipe only has unsupported_apply for the requested change",
 	}
@@ -542,7 +542,7 @@ func configRecipes() []configRecipe {
 			Apply:     `mutation { gj_config(id: "current", update: { mode: "preview", expected_catalog_revision: "<catalog_revision>", source_patches: [{ name: "app", access: { read: "account", write: "blocked", delete: "blocked", namespace_column: "account_id", missing_namespace_column: "block" } }] }) { valid scope reload_mode reload_strategy preview_id expires_at change_summary_json findings_json errors_json } }`,
 			Verify:    commonVerify,
 			StopConditions: append([]string{
-				"preview returns valid: false or high/critical findings that apply to this change",
+				"preview returns valid: false",
 				"apply cannot resend the exact same payload or catalog_revision changed",
 			}, commonStops...),
 			ForbiddenPatterns: commonForbidden,

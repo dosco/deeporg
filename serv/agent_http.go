@@ -109,7 +109,9 @@ func (s1 *HttpService) apiV1AgentStatus(ns *string) http.Handler {
 		status := agentStatusFromConfig(agentConfigFromService(s.conf()), ns, s.agentClientFactory != nil)
 		status.ThreadsEnabled = s.threadsEnabled()
 		status.MemoryEnabled = s.memoryEnabled()
-		if profile := s.agentCapabilityProfile(r.Context()); profile != nil {
+		// The same identity a run gets (see apiV1Agent): without it a signed-in
+		// admin's token reads here as role "user" with no admin roots.
+		if profile := s.agentCapabilityProfile(s.applyIdentityContext(r.Context())); profile != nil {
 			status.RoleClass = profile.RoleClass
 			status.AllowedActions = append([]string(nil), profile.AllowedActions...)
 			status.AvailableSystemRoots = append([]string(nil), profile.AvailableSystemRoots...)

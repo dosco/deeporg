@@ -14,8 +14,10 @@ import (
 	"time"
 
 	gjagent "github.com/dosco/graphjin/agent/v3"
+	"github.com/dosco/graphjin/auth/v3"
 	"github.com/dosco/graphjin/core/v3"
 	"github.com/dosco/graphjin/core/v3/featurecap"
+	jwt "github.com/golang-jwt/jwt/v5"
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -783,5 +785,65 @@ func TestMixedSystemRootQueryNamesTheRootsToSplit(t *testing.T) {
 		`query { gj_config(id: "current") { catalog_revision } gj_security(limit: 1) { kind } }`, nil, &core.RequestConfig{})
 	if err == nil || !strings.Contains(err.Error(), "gj_config") || !strings.Contains(err.Error(), "gj_security") {
 		t.Fatalf("the refusal does not name the roots to split: %v", err)
+	}
+}
+
+// A held change shows the high and critical findings the change adds, not
+// the server's standing posture: a blocklist change adds none, and opening
+// gj_security to everyone shows that finding. The agent stops only on what
+// the change makes worse; the admin reviews exactly that.
+func TestConfigProposalShowsOnlyTheFindingsTheChangeAdds(t *testing.T) {
+	svc, rt := configApprovalService(t, func(c *Config) {
+		c.Core.System.Capabilities[featurecap.KeySecurityRead] = true
+	})
+	if len((&mcpServer{service: svc}).highSecurityFindings(svc.conf().Core)) == 0 {
+		t.Fatal("the test server has no standing findings, so it cannot tell new findings from old")
+	}
+	agent := withAgentCaller(configAdminCtx())
+	findings := func(query string) []any {
+		t.Helper()
+		_, approval, err := rt.ProposeWrite(agent, map[string]any{"query": query})
+		if err != nil || approval == nil {
+			t.Fatalf("not held: %v", err)
+		}
+		list, _ := approval.Preview["findings"].([]any)
+		return list
+	}
+	if got := findings(proposeBlocklistChange); len(got) != 0 {
+		t.Fatalf("a blocklist change shows standing findings as its own: %v", got)
+	}
+	raw, _ := json.Marshal(findings(`mutation { gj_config(id: "current", update: { system: { root_access: { gj_security: "public" } } }) { valid } }`))
+	if !strings.Contains(string(raw), "gj_security") {
+		t.Fatalf("opening gj_security to everyone shows no new finding: %s", raw)
+	}
+}
+
+// The agent status reports the profile a run gets. A signed-in admin's JWT
+// carries the role in a claim, which only the identity step reads; status
+// skipped it and showed an admin as role "user" with no gj_config, so the
+// profile an operator checks disagreed with what the agent was given.
+func TestAgentStatusShowsTheAdminProfileARunGets(t *testing.T) {
+	svc, _ := configApprovalService(t, func(c *Config) {
+		c.Serv.Auth = Auth{Type: "jwt", JWT: JWTConfig{Secret: sourceModeHTTPJWTSecret}}
+		c.Core.Identity.RoleClaims = []string{"roles"}
+		c.Core.Identity.AdminRoles = []string{"admin"}
+	})
+	ah, err := auth.NewAuthHandlerFunc(svc.conf().Auth)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hs := &HttpService{}
+	hs.Store(svc)
+	token := signSourceModeJWT(t, jwt.MapClaims{"sub": "admin_1", "roles": []string{"admin"}})
+	req := httptest.NewRequest(http.MethodGet, routeAgentStatus, nil)
+	req.Header.Set("Authorization", "Bearer "+token)
+	rec := httptest.NewRecorder()
+	hs.AgentStatus(ah).ServeHTTP(rec, req)
+	var status agentStatusResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &status); err != nil {
+		t.Fatalf("decode status: %v: %s", err, rec.Body.String())
+	}
+	if status.RoleClass != "admin" || !slices.Contains(status.AvailableSystemRoots, "gj_config") {
+		t.Fatalf("an admin's status shows role %q, roots %v", status.RoleClass, status.AvailableSystemRoots)
 	}
 }

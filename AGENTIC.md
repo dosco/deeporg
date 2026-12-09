@@ -1231,12 +1231,13 @@ query {
 A model should interpret that result as:
 
 ```text
-no high/critical findings for the intended capability
-  -> continue with validation or preview
-
-high/critical finding exists
+the action itself would weaken what a high/critical finding is about
   -> prefer a read-only path, ask for review, or explain which config/source
      permission must change before acting
+
+high/critical findings the server already has, which the action does not touch
+  -> continue, and mention them; a held config change's preview lists only
+     the findings that change adds, for the admin to weigh
 
 policy.effective is read_only or block
   -> do not attempt a write; choose a read-only query or report that the action
