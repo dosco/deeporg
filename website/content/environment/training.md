@@ -57,7 +57,7 @@ pip install -e 'training[trl]'     # or training[verl], or training[tinker]
 |---|---|---|
 | Hugging Face TRL | One machine with a GPU. The easiest place to start. | Steps 1 and 3 both ran on a laptop with a tiny test model, against a live environment |
 | verl | Many GPUs, bigger models and longer runs | Tested with verl's own classes and a stand-in rollout server. A full run needs Linux GPUs with vLLM or SGLang, and none has been done yet |
-| Tinker | No GPUs of your own: Thinking Machines runs them | Steps 1 and 3 both ran on Tinker itself, using the free tier's Inkling-2-Mini with LoRA. The runs were short, two SFT steps and two RL steps, to check that the parts connect, not to improve the model |
+| Tinker | No GPUs of your own: Thinking Machines runs them | Steps 1 and 3 both ran on Tinker itself with the free tier's Inkling-2-Mini and LoRA, which also answered the parts of each episode that were not being trained. Step 1, learning from gpt-6-luna's passing answers, took it from 1–3 to 16 of 21 eval-side questions. Step 3 after that left it at 16 of 21 |
 
 Tinker is a hosted service, so the practice questions and the model's answers
 are sent to Thinking Machines. With TRL or verl, training runs on your own
@@ -170,6 +170,12 @@ python3 -m graphjin_env_integrations.tinker.train_rl \
   env_url=http://127.0.0.1:8090 model_name=Qwen/Qwen3-8B log_path=./runs/deeporg-rl
 ```
 
+With Tinker, the support model can be a Tinker model too: run
+`python3 -m graphjin_env_integrations.tinker.support_server --model <model>`
+and point `--support-provider openai-compatible --support-base-url
+http://127.0.0.1:8299/v1` at it. `tinker.evaluate` scores a Tinker model on
+the eval side, before and after training.
+
 For verl, and for every setting of each tool, see `training/README.md` in the
 repository. If you write your own loop, the Python client does the same work:
 
@@ -231,6 +237,11 @@ differences as noise. The tool says so every time, so that you do not forget.
 how many such episodes it found. `--allow-eval-side` overrides it if you really
 mean to. The refusal exists because the alternative is a number that looks like
 the model learned something general when it only saw the test.
+
+The eval side holds different questions of the same kinds as the train side,
+such as recording a different payment or counting a different table. A score
+there shows the model handles new questions of kinds it practiced on, not new
+kinds of question.
 
 ## Use the trained model
 
