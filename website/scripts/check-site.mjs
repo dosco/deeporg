@@ -239,6 +239,7 @@ const failures = [];
 const requiredRenderedContent = [
   ['index.html', "Train an AI model on your own company's operations."],
   ['index.html', 'Your organization as an RL environment'],
+  ['index.html', 'DeepORG is the only way to turn your whole organization into the place where that practice happens'],
   ['train/index.html', 'Your whole organization becomes a practice world for AI.'],
   ['train/index.html', 'reinforcement-learning environment'],
   ['index.html', 'Works with Hugging Face TRL, verl and Tinker.'],
