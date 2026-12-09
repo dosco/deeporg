@@ -1281,7 +1281,8 @@ func TestGraphQLRuntimeRootAvailabilityAndPermissions(t *testing.T) {
 		svc := newControlPlaneGraphQLTestServiceWithConfig(t, MCPConfig{}, createSQLiteDBFile(t, "runtime-agentic-blocks.sqlite3", true), func(conf *Config) {
 			conf.Core.Mode = "agentic"
 		})
-		// Role-blocked system roots deny with an error instead of a null root.
+		// gj_runtime is about the server itself: a role that may not read
+		// it is told it does not exist, not that it is blocked.
 		for name, ctx := range map[string]context.Context{
 			"anon":               context.Background(),
 			"explicit user role": context.WithValue(context.Background(), core.UserRoleKey, "user"),
@@ -1291,8 +1292,8 @@ func TestGraphQLRuntimeRootAvailabilityAndPermissions(t *testing.T) {
 			if err == nil {
 				t.Fatalf("expected %s gj_runtime query to be denied, got %s", name, string(res.Data))
 			}
-			if !strings.Contains(err.Error(), "blocked") {
-				t.Fatalf("expected %s gj_runtime deny to surface a blocked error, got: %v", name, err)
+			if !strings.Contains(err.Error(), "table not found: main.gj_runtime") || strings.Contains(err.Error(), "blocked") {
+				t.Fatalf("expected %s gj_runtime deny to read as not found, got: %v", name, err)
 			}
 		}
 
@@ -1389,7 +1390,15 @@ func TestGraphQLControlPlaneCatalogRuntimeGuidance(t *testing.T) {
 		conf.Core.Mode = "agentic"
 	})
 
-	res, err := svc.gj().GraphQL(context.WithValue(context.Background(), core.UserIDKey, "company-user"), `query {
+	// A non-admin may not read gj_runtime here, so its catalog does not
+	// name it; an admin's does.
+	hidden, err := svc.gj().GraphQL(context.WithValue(context.Background(), core.UserIDKey, "company-user"), `query {
+		gj_catalog(where: { kind: { eq: "system_capability" }, name: { eq: "gj_runtime.query" } }, limit: 1) { name }
+	}`, nil, &core.RequestConfig{})
+	if err != nil || strings.Contains(string(hidden.Data), "gj_runtime") {
+		t.Fatalf("a non-admin was shown gj_runtime guidance: %v %s", err, hidden.Data)
+	}
+	res, err := svc.gj().GraphQL(sourceModeAdminTestContext(), `query {
 		gj_catalog(where: { kind: { eq: "system_capability" }, name: { eq: "gj_runtime.query" } }, limit: 1) {
 			name
 			summary

@@ -476,10 +476,10 @@ func (s *graphjinService) catalogBuildOptionsForContext(ctx context.Context) cor
 func (s *graphjinService) catalogSnapshotForContext(ctx context.Context) (*core.CatalogSnapshot, error) {
 	ctx = s.applyIdentityContext(ctx)
 	snap, err := s.callerCatalogSnapshot(ctx)
-	if err != nil || s.callerSeesConfig(ctx) {
+	if err != nil {
 		return snap, err
 	}
-	return s.configFreeCatalog(snap), nil
+	return s.catalogWithoutRoots(snap, s.hiddenServerRoots(ctx)), nil
 }
 
 func (s *graphjinService) callerCatalogSnapshot(ctx context.Context) (*core.CatalogSnapshot, error) {

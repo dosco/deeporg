@@ -166,10 +166,13 @@ func systemCapabilityRowID(name string) string {
 
 func (h controlPlaneGraphQL) queryCatalogRowsFromSnapshotContext(ctx context.Context, snap *core.CatalogSnapshot, root core.ManagedQueryRoot) []map[string]any {
 	rows := h.catalogRowsForSnapshot(ctx, snap, root)
-	if h.service != nil && !h.service.callerSeesConfig(ctx) {
-		// The snapshot is already config-free; the system capability rows
-		// are not, so they are filtered here.
-		rows = slices.DeleteFunc(rows, configCatalogRow)
+	if h.service != nil {
+		// The snapshot already lacks the cards of the server roots the
+		// caller may not read; the system capability rows do not, so they
+		// are filtered here.
+		if hidden := h.service.hiddenServerRoots(ctx); len(hidden) != 0 {
+			rows = slices.DeleteFunc(rows, hiddenRootsCatalogRow(hidden))
+		}
 	}
 	return rows
 }

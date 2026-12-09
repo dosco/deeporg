@@ -1123,6 +1123,52 @@ func effectiveMaxSteps(configMax, requestMax int) int {
 	return requestMax
 }
 
+// catalogToolText is what the catalog tools' descriptions say they cover.
+type catalogToolText struct {
+	summary, topics, catalog string
+}
+
+// catalogToolTopics names, in the catalog tools' descriptions, only the
+// server roots the caller may read: a non-admin's agent is not told the
+// configuration, security policy or runtime exist. A run with no profile
+// (a library caller) keeps the full list.
+func catalogToolTopics(profile *CapabilityProfile) catalogToolText {
+	sees := func(root string) bool {
+		return profile == nil || profileIsAdmin(profile) || profileHasSystemRoot(profile, root)
+	}
+	summary := []string{"discovery", "query"}
+	topics := []string{"discovery", "query", "mutation"}
+	catalog := []string{"tables", "relationships", "workflows", "syntax"}
+	if sees("gj_config") {
+		summary = append(summary, "config")
+		topics = append(topics, "config")
+	}
+	summary = append(summary, "safety")
+	if sees("gj_security") {
+		topics = append(topics, "security")
+		catalog = append(catalog, "security")
+	}
+	topics = append(topics, "workflows")
+	if sees("gj_runtime") {
+		topics = append(topics, "runtime")
+		catalog = append(catalog, "runtime evidence")
+	}
+	return catalogToolText{summary: englishList(summary, "and"), topics: englishList(topics, "or"), catalog: englishList(catalog, "and")}
+}
+
+// englishList joins items as "a, b, and c" (or "a, b, or c").
+func englishList(items []string, conj string) string {
+	switch len(items) {
+	case 0:
+		return ""
+	case 1:
+		return items[0]
+	case 2:
+		return items[0] + " " + conj + " " + items[1]
+	}
+	return strings.Join(items[:len(items)-1], ", ") + ", " + conj + " " + items[len(items)-1]
+}
+
 func (a *Agent) tools(ctx context.Context, req Request, rt GraphRuntime) []ax.Tool {
 	catalogArgs := []ax.Field{
 		field("id", "string", "Optional catalog item id for a detailed row.", true),
@@ -1141,13 +1187,14 @@ func (a *Agent) tools(ctx context.Context, req Request, rt GraphRuntime) []ax.To
 	if a.catalogSearch.enabled() {
 		catalogArgs = append(catalogArgs, field("searches", "json", "Agent-only adaptive coverage batch: two or three unique short business-intent phrases. Use at most once, only when seed coverage or a verified relationship path is incomplete. The result supplies a visibility-filtered next.args.ids containing endpoint/path cards: in the same JavaScript step call query_catalog({ids: coverage.next.args.ids}) exactly, then final immediately; never issue searches or another catalog call again. Mutually exclusive with search, id, ids, and order_by; explanations are automatic.", true))
 	}
+	helpTopics := catalogToolTopics(req.Capabilities)
 	tools := []ax.Tool{
-		a.tool("graphql_help", "Get GraphJin discovery, query, config, and safety guidance from the catalog-backed help surface.",
-			[]ax.Field{field("for", "string", "Help topic such as discovery, query, mutation, config, security, workflows, or runtime.", false)},
+		a.tool("graphql_help", "Get GraphJin "+helpTopics.summary+" guidance from the catalog-backed help surface.",
+			[]ax.Field{field("for", "string", "Help topic such as "+helpTopics.topics+".", false)},
 			func(args map[string]ax.Value) (ax.Value, error) {
 				return a.call(ctx, req.Namespace, args, rt.GraphQLHelp)
 			}),
-		a.tool("query_catalog", "Search or fetch GraphJin catalog rows for tables, relationships, workflows, syntax, security, and runtime evidence.", catalogArgs,
+		a.tool("query_catalog", "Search or fetch GraphJin catalog rows for "+helpTopics.catalog+".", catalogArgs,
 			func(args map[string]ax.Value) (ax.Value, error) {
 				return a.call(ctx, req.Namespace, args, rt.QueryCatalog)
 			}),

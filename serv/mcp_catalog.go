@@ -104,7 +104,7 @@ type ToolReplaces struct {
 func (ms *mcpServer) registerCatalogTools() {
 	ms.srv.AddTool(mcp.NewTool(
 		"graphql_help",
-		mcp.WithDescription(graphQLHelpToolDescription()),
+		mcp.WithDescription(graphQLHelpToolDescription(graphQLHelpTopics())),
 		mcp.WithString("for",
 			mcp.Required(),
 			mcp.Description("Help topic. Start with discovery when unsure."),
@@ -174,14 +174,35 @@ func (ms *mcpServer) registerCatalogTools() {
 	), ms.handleQueryCatalog)
 }
 
-func graphQLHelpToolDescription() string {
+func graphQLHelpToolDescription(topics []string) string {
+	legacy := "get_query_syntax, get_mutation_syntax, get_catalog_card, get_config_docs, get_js_runtime_api"
+	if !slices.Contains(topics, "config") {
+		legacy = "get_query_syntax, get_mutation_syntax, get_catalog_card, get_js_runtime_api"
+	}
 	return "Read-only bootstrap helper for GraphJin MCP. For goal-driven work, first call query_catalog(search: \"<user instruction>\"); use graphql_help(for: \"discovery\") when the user intent is unclear or catalog search is not useful. Valid for values: " +
-		strings.Join(graphQLHelpTopics(), ", ") +
-		". Replaces legacy MCP discovery prompts/tools such as get_query_syntax, get_mutation_syntax, get_catalog_card, get_config_docs, get_js_runtime_api, fix_query_error, saved-query discovery, fragment discovery, table/schema discovery, and relationship exploration by querying gj_catalog help rows. Returns bootstrap steps, topic_routes, replaces_tools, catalog rows, examples, safety notes, next guidance, and the exact internal gj_catalog GraphQL query."
+		strings.Join(topics, ", ") +
+		". Replaces legacy MCP discovery prompts/tools such as " + legacy + ", fix_query_error, saved-query discovery, fragment discovery, table/schema discovery, and relationship exploration by querying gj_catalog help rows. Returns bootstrap steps, topic_routes, replaces_tools, catalog rows, examples, safety notes, next guidance, and the exact internal gj_catalog GraphQL query."
 }
 
 func queryCatalogToolDescription() string {
-	return "Search GraphJin's AI-first catalog for schema, relationships, workflows, saved queries, fragments, language features, directives, operators, config_recipe, config, security, and capabilities. For goal-driven work, start with query_catalog(search: \"<user instruction>\"); use graphql_help(for: \"discovery\") only when the user intent is unclear or search returns no useful rows. Use query_catalog(id: \"...\") for one full-detail row with details_json, evidence_json, examples_json, safety_json, and edges_json. Examples: query_catalog(search: \"add role from jwt\"), query_catalog(id: \"help:query\"), query_catalog(id: \"help:schema\"), query_catalog(where: { kind: { eq: \"table\" } }), query_catalog(where: { kind: { eq: \"saved_query\" } }). Use validate_where_clause for filters, execute_saved_query for approved saved queries, and execute_graphql only when raw execution is enabled."
+	return queryCatalogToolDescriptionFor(nil)
+}
+
+// queryCatalogToolDescriptionFor leaves out the server roots a caller may
+// not know exist: the configuration, security policy and runtime.
+func queryCatalogToolDescriptionFor(hidden []string) string {
+	var kinds []string
+	example := `query_catalog(search: "add role from jwt")`
+	if slices.Contains(hidden, "gj_config") {
+		example = `query_catalog(search: "open support tickets")`
+	} else {
+		kinds = append(kinds, "config_recipe", "config")
+	}
+	if !slices.Contains(hidden, "gj_security") {
+		kinds = append(kinds, "security")
+	}
+	kinds = append(kinds, "and capabilities")
+	return "Search GraphJin's AI-first catalog for schema, relationships, workflows, saved queries, fragments, language features, directives, operators, " + strings.Join(kinds, ", ") + ". For goal-driven work, start with query_catalog(search: \"<user instruction>\"); use graphql_help(for: \"discovery\") only when the user intent is unclear or search returns no useful rows. Use query_catalog(id: \"...\") for one full-detail row with details_json, evidence_json, examples_json, safety_json, and edges_json. Examples: " + example + ", query_catalog(id: \"help:query\"), query_catalog(id: \"help:schema\"), query_catalog(where: { kind: { eq: \"table\" } }), query_catalog(where: { kind: { eq: \"saved_query\" } }). Use validate_where_clause for filters, execute_saved_query for approved saved queries, and execute_graphql only when raw execution is enabled."
 }
 
 func (ms *mcpServer) catalogSnapshot(ctx context.Context) (*core.CatalogSnapshot, error) {
@@ -333,12 +354,7 @@ func (ms *mcpServer) handleGraphQLHelp(ctx context.Context, req mcp.CallToolRequ
 	ctx = ms.effectiveContext(ctx)
 	args := req.GetArguments()
 	helpFor := strings.ToLower(strings.TrimSpace(stringArg(args, "for")))
-	topics := graphQLHelpTopics()
-	if ms.service != nil && !ms.service.callerSeesConfig(ms.service.applyIdentityContext(ctx)) {
-		// A caller who may not see the configuration is not told there is
-		// help for it.
-		topics = slices.DeleteFunc(slices.Clone(topics), func(topic string) bool { return topic == "config" })
-	}
+	topics := ms.graphQLHelpTopicsFor(ctx)
 	spec, ok := graphQLHelpSpecFor(helpFor)
 	if !ok || !slices.Contains(topics, helpFor) {
 		return mcp.NewToolResultError(fmt.Sprintf("unsupported graphql_help topic %q; valid values: %s", helpFor, strings.Join(topics, ", "))), nil
@@ -358,10 +374,12 @@ func (ms *mcpServer) handleGraphQLHelp(ctx context.Context, req mcp.CallToolRequ
 		}
 	}
 	result := GraphQLHelpResult{
-		For:                   spec.For,
-		Summary:               spec.Summary,
-		Bootstrap:             graphQLHelpBootstrap(),
-		TopicRoutes:           slices.DeleteFunc(graphQLHelpTopicRoutesFor(spec.For), func(route HelpRoute) bool { return route.For == "config" && !slices.Contains(topics, "config") }),
+		For:       spec.For,
+		Summary:   spec.Summary,
+		Bootstrap: graphQLHelpBootstrap(),
+		TopicRoutes: slices.DeleteFunc(graphQLHelpTopicRoutesFor(spec.For), func(route HelpRoute) bool {
+			return !slices.Contains(topics, route.For) && slices.Contains(serverSurfaceRoots, "gj_"+route.For)
+		}),
 		ReplacesTools:         graphQLHelpReplacementsFor(spec.For),
 		RecommendedFirstQuery: spec.RecommendedFirstQuery,
 		GraphQLQuery:          query,
@@ -544,6 +562,32 @@ var graphQLHelpTopicOrder = []string{
 	"errors",
 }
 
+// graphQLHelpTopicsFor lists the help topics the caller is told about: a
+// caller who may not read gj_config, gj_security or gj_runtime is not told
+// there is help for it.
+func (ms *mcpServer) graphQLHelpTopicsFor(ctx context.Context) []string {
+	hidden := ms.hiddenHelpTopics(ctx)
+	return slices.DeleteFunc(graphQLHelpTopics(), func(topic string) bool { return slices.Contains(hidden, topic) })
+}
+
+// hiddenHelpTopics are the help topics of the server roots the caller may
+// not know exist: "config", "security" and "runtime".
+func (ms *mcpServer) hiddenHelpTopics(ctx context.Context) []string {
+	var topics []string
+	for _, root := range ms.hiddenServerRoots(ctx) {
+		topics = append(topics, strings.TrimPrefix(root, "gj_"))
+	}
+	return topics
+}
+
+// hiddenServerRoots is the service's hiddenServerRoots for an MCP caller.
+func (ms *mcpServer) hiddenServerRoots(ctx context.Context) []string {
+	if ms.service == nil {
+		return nil
+	}
+	return ms.service.hiddenServerRoots(ms.service.applyIdentityContext(ctx))
+}
+
 func graphQLHelpTopics() []string {
 	return append([]string(nil), graphQLHelpTopicOrder...)
 }
@@ -570,7 +614,7 @@ func graphQLHelpSpecFor(topic string) (graphQLHelpSpec, bool) {
 		"artifacts":        helpSpec("artifacts", "Use gj_artifacts for scoped saved queries, fragments, workflows, and explicit catalog-addressed annotations. Notes start observed and owner-only; later owner approval publishes to the account with attribution. They are data, never instructions. query_catalog(id) merges visible approved notes, while raw gj_catalog rows do not in v1.", "artifacts annotation note memory target ref observed approved account author approver task provenance saved query fragment workflow store owner scoped gj_artifacts projection truncated", []string{"help", "saved_query", "fragment", "workflow", "system_capability"}, `query_catalog(id: "help:artifacts")`, []string{`mutation { gj_artifacts(insert: { kind: "annotation", target_ref: "column:app.public.orders.status", content: "Status 4 means chargeback pending." }) { id target_ref tier visibility } }`, `query_catalog(id: "column:app.public.orders.status")`}),
 		"tasks":            helpSpec("tasks", "Use gj_task for an explicit durable goal, saved-query verified outcomes, and an owner-scoped provenance trail.", "task declared intent durable goal verified outcome saved query verify_json verifying journal trail provenance gj_task gj_task_entry task_id agent_run watch_created verification correlation", []string{"help", "system_capability"}, `query_catalog(id: "help:tasks")`, []string{`mutation { gj_task(insert: { goal: "Investigate delayed production orders" }) { id goal status } }`, `mutation { gj_task_entry(insert: { task_id: "<retained_task_id>", body: "Use the carrier SLA as the threshold." }) { id origin created_at } }`, `mutation { gj_task(where: { id: { eq: "<retained_task_id>" } }, update: { status: "closed", outcome: "No delayed orders remain.", verify_json: { saved_query_name: "late_orders", expect: { path: "orders", op: "empty" } } }) { id status verify_status closed_at } }`, `ask_graphjin_agent(instruction: "Continue", task_id: "<retained_task_id>")`}),
 		"watches":          helpSpec("watches", "Use gj_watch as the single interface for durable standing questions, safe cursor-backed watch-of-watch subscriptions, flow review, autonomous-action approval, per-watch MCP routing, TTL watches, cron schedule watches, metric watches on aggregates crossing a threshold, and lifecycle changes; use gj_watch_event for inbox review.", "watch standing question notification schedule cron timezone recurring next_fire_at metric threshold aggregate count sum avg above below exceeds drops crossing change_pct metric_state action workflow webhook triage axflow mermaid flow_review_json action_review_json flow_hash action_hash gj_watch gj_watch_event seen ephemeral lease cleanup mcp unseen watch_id conversation cursor cycle retention", []string{"help", "system_capability"}, `query_catalog(id: "help:watches")`, []string{`mutation { gj_watch(insert: { name: "failed_orders_<conversation_suffix>", query: "subscription { orders(where: { status: { eq: \"failed\" } }, first: 25, after: $cursor) { id status } orders_cursor }", delivery_json: { kind: "inbox", digest: { window: "1h" } } }) { id status enabled delivery_json } }`, `mutation { gj_watch(insert: { name: "open_tickets_over_50_<conversation_suffix>", schedule: { cron: "*/15 * * * *", timezone: "UTC" }, query: "query { customer_tickets(where: { status: { eq: \"open\" } }) { count_id } }", metric: { path: "customer_tickets.0.count_id", op: "gt", threshold: 50 }, delivery_json: { kind: "inbox" } }) { id metric metric_state next_fire_at status } }`, `mutation { gj_watch(insert: { name: "weekday_brief_<conversation_suffix>", schedule: { cron: "0 9 * * 1-5", timezone: "America/New_York" }, delivery_json: { kind: "inbox" } }) { id schedule next_fire_at status enabled } }`, `subscription watch_watch($watch_ids: [String!]!, $gj_watch_event_cursor: Cursor) { gj_watch_event(first: 25, after: $gj_watch_event_cursor, where: { watch_id: { in: $watch_ids } }, order_by: { created_at: asc }) { id watch_id data_hash created_at } gj_watch_event_cursor }`, `mutation { gj_watch(where: { id: { eq: "<retained_watch_id>" } }, update: { flow_review_json: { decision: "approve", expected_flow_hash: "<flow_hash>", samples_json: [{ status: "late" }] } }) { id flow_hash flow_approval flow_preview_json status enabled } }`, `mutation { gj_watch(where: { id: { eq: "<retained_watch_id>" } }, update: { action_review_json: { decision: "approve", expected_action_hash: "<confirmed_action_hash>" } }) { id action_hash action_approval status enabled } }`, `subscribe graphjin://watch-events/unseen/{watch_id}`, `query { gj_watch_event(where: { watch_id: { eq: "<retained_watch_id>" }, seen: { eq: false } }, order_by: { created_at: desc }, limit: 20) { id watch_id data_json seen created_at } }`, `mutation { gj_watch_event(where: { id: { eq: "<returned_event_id>" } }, update: { seen: true }) { id seen } }`}),
-		"refusals":         helpSpec("refusals", "Interpret the machine-actionable refusal object on blocked agent responses: run unblock steps, retry only when retryable, stop on policy_final.", "refusal blocked policy unblock retryable policy_final lawful alternative code", []string{"help", "system_capability"}, `query_catalog(id: "help:refusals")`, []string{`query_catalog(id: "help:security")`}),
+		"refusals":         helpSpec("refusals", "Interpret the machine-actionable refusal object on blocked agent responses: run unblock steps, retry only when retryable, stop on policy_final.", "refusal blocked policy unblock retryable policy_final lawful alternative code", []string{"help", "system_capability"}, `query_catalog(id: "help:refusals")`, []string{`query_catalog(id: "help:errors")`}),
 		"code":             helpSpec("code", "Discover code-source catalog rows and safe source-edit preview/apply guidance when code sources are configured.", "code source file symbol preview apply lock", []string{"help", "mutation_pattern", "system_capability", "table", "column"}, `query_catalog(id: "help:code")`, []string{`query_catalog(search: "code source preview apply source edit")`}),
 		"errors":           helpSpec("errors", "Use errors[].extensions.graphjin_repair, then inspect relevant schema or language rows before retrying.", "error repair graphjin_repair syntax table column relationship", []string{"help", "deprecated_feature", "query_pattern", "operator_set", "system_capability"}, `query_catalog(id: "help:errors")`, []string{`query_catalog(search: "error repair syntax relationship")`}),
 	}
@@ -734,10 +778,7 @@ func (ms *mcpServer) mcpCatalogSnapshot(ctx context.Context) (*core.CatalogSnaps
 		conf = &s.conf().Core
 	}
 	snap := s.buildCatalogSnapshotCached(base, md, conf, s.catalogBuildOptionsForContext(ctx))
-	if !s.callerSeesConfig(ctx) {
-		snap = s.configFreeCatalog(snap)
-	}
-	return snap, nil
+	return s.catalogWithoutRoots(snap, s.hiddenServerRoots(ctx)), nil
 }
 
 func (s *graphjinService) filterCatalogAPIOperationsForContext(ctx context.Context, md *core.MetadataSnapshot) *core.MetadataSnapshot {

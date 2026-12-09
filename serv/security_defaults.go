@@ -173,24 +173,39 @@ func applySystemRoleQueryDefaults(conf *Config, runtimeCore *core.Config, databa
 	}
 }
 
-// applyCatalogRoleProjectionDefaults leaves the configuration cards out of
-// gj_catalog for a role that may not read gj_config, so the catalog does not
-// tell it the configuration exists. The service filters its own catalog the
-// same way (configFreeCatalog, configCatalogCards); this covers the
-// in-memory gj_catalog table.
+// applyCatalogRoleProjectionDefaults leaves out of gj_catalog the cards of
+// every server root (gj_config, gj_security, gj_runtime) a role may not read,
+// so the catalog does not tell it they exist. The service filters its own
+// catalog the same way (catalogWithoutRoots, serverRootCatalogCard); this
+// covers the in-memory gj_catalog table.
 func applyCatalogRoleProjectionDefaults(conf *Config, role string, rt *core.RoleTable, block bool) {
-	if rt == nil || !strings.EqualFold(rt.Name, "gj_catalog") || block ||
-		systemRootAllowed(conf, "gj_config", systemActionRead, role) || artifactRoleIsAdmin(conf, role) {
+	if rt == nil || !strings.EqualFold(rt.Name, "gj_catalog") || block || artifactRoleIsAdmin(conf, role) {
+		return
+	}
+	var ids, filters []string
+	for _, root := range serverSurfaceRoots {
+		if systemRootAllowed(conf, root, systemActionRead, role) {
+			continue
+		}
+		for _, id := range serverRootCatalogIDs(root) {
+			ids = append(ids, strconv.Quote(id))
+		}
+		if root == "gj_config" {
+			filters = append(filters, `{ kind: { nin: ["config", "config_recipe"] } }`)
+		}
+	}
+	if len(ids) == 0 {
 		return
 	}
 	if rt.Query == nil {
 		rt.Query = &core.Query{}
 	}
-	ids := make([]string, 0, len(configCatalogCards))
-	for _, id := range configCatalogCards {
-		ids = append(ids, strconv.Quote(id))
+	filters = append(filters, `{ id: { nin: [`+strings.Join(ids, ", ")+`] } }`)
+	if len(filters) == 1 {
+		rt.Query.Filters = append(rt.Query.Filters, filters[0])
+		return
 	}
-	rt.Query.Filters = append(rt.Query.Filters, `{ and: [{ kind: { nin: ["config", "config_recipe"] } }, { id: { nin: [`+strings.Join(ids, ", ")+`] } }] }`)
+	rt.Query.Filters = append(rt.Query.Filters, `{ and: [`+strings.Join(filters, ", ")+`] }`)
 }
 
 func applyArtifactRoleProjectionDefaults(conf *Config, role string, rt *core.RoleTable, block bool) {

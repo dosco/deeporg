@@ -661,7 +661,7 @@ func TestHandleQueryCatalog_ConfigRecipeNextGuidance(t *testing.T) {
 				t.Fatal(err)
 			}
 			for _, card := range got.Cards {
-				if configCatalogCard(core.CatalogCard{ID: card.ID, Kind: card.Kind}) {
+				if hiddenRootsCatalogCard([]string{"gj_config"})(core.CatalogCard{ID: card.ID, Kind: card.Kind}) {
 					t.Fatalf("a non-admin's query_catalog %v returns config card %s (%s)", args, card.ID, card.Kind)
 				}
 			}
@@ -745,7 +745,7 @@ func TestMCPCallerCapabilityProfileReflectsSourceRootAccess(t *testing.T) {
 	if rootProfilesContain(anonProfile.AvailableRoots, "gj_catalog") {
 		t.Fatalf("an anonymous caller must not get the catalog, got %+v", anonProfile.AvailableRoots)
 	}
-	for _, root := range []string{"gj_catalog", "gj_security", "gj_runtime", "gj_workflow"} {
+	for _, root := range []string{"gj_catalog", "gj_workflow"} {
 		if !rootProfilesContain(anonProfile.BlockedRoots, root) {
 			t.Fatalf("expected %s blocked for anonymous caller, got %+v", root, anonProfile.BlockedRoots)
 		}
@@ -764,16 +764,17 @@ func TestMCPCallerCapabilityProfileReflectsSourceRootAccess(t *testing.T) {
 			t.Fatalf("expected %s available to user, got %+v", root, userProfile.AvailableRoots)
 		}
 	}
-	// Detailed workflow/config/security features are disabled; runtime is admin-only.
-	for _, root := range []string{"gj_workflow", "gj_security", "gj_runtime"} {
-		if !rootProfilesContain(userProfile.BlockedRoots, root) {
-			t.Fatalf("expected %s blocked for user, got %+v", root, userProfile.BlockedRoots)
-		}
+	// Workflow definitions are blocked for a user.
+	if !rootProfilesContain(userProfile.BlockedRoots, "gj_workflow") {
+		t.Fatalf("expected gj_workflow blocked for user, got %+v", userProfile.BlockedRoots)
 	}
-	// The configuration is not even named to a caller who may not read it.
+	// The server's configuration, security policy and runtime are admin-only
+	// and not even named to a caller who may not read them.
 	for _, profile := range []*MCPCapabilityProfile{anonProfile, userProfile} {
-		if rootProfilesContain(profile.BlockedRoots, "gj_config") || rootProfilesContain(profile.AvailableRoots, "gj_config") {
-			t.Fatalf("a non-admin's profile names gj_config: %+v", profile)
+		for _, root := range []string{"gj_config", "gj_security", "gj_runtime"} {
+			if rootProfilesContain(profile.BlockedRoots, root) || rootProfilesContain(profile.AvailableRoots, root) {
+				t.Fatalf("a non-admin's profile names %s: %+v", root, profile)
+			}
 		}
 	}
 	data, err := json.Marshal(userProfile)

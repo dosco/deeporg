@@ -7,8 +7,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"sort"
 	"slices"
+	"sort"
 	"strings"
 	"time"
 
@@ -471,14 +471,32 @@ func (ms *mcpServer) proposeConfigChange(ctx context.Context, args map[string]an
 	})
 }
 
-// callerSeesConfig reports whether the caller may know the server's
-// configuration exists: it may read gj_config, or it is an admin. A caller
-// who may not is given a catalog, and an agent, with no trace of it.
-func (s *graphjinService) callerSeesConfig(ctx context.Context) bool {
-	if s == nil || s.conf() == nil {
-		return true
+// serverSurfaceRoots are the GraphJin roots about the server itself rather
+// than anyone's data: its configuration, its security policy and its runtime
+// health. A caller who may not read one, and is not an admin, is not told it
+// exists: no catalog card, capability row, help topic or error names it.
+var serverSurfaceRoots = []string{"gj_config", "gj_security", "gj_runtime"}
+
+// hiddenServerRoots lists the server surface roots the caller may not know
+// exist, in serverSurfaceRoots order.
+func (s *graphjinService) hiddenServerRoots(ctx context.Context) []string {
+	if s == nil || s.conf() == nil || s.callerIsAdmin(ctx) {
+		return nil
 	}
-	return systemRootAllowed(s.conf(), "gj_config", systemActionRead, runtimeRoleClass(ctx)) || s.callerIsAdmin(ctx)
+	role := runtimeRoleClass(ctx)
+	var hidden []string
+	for _, root := range serverSurfaceRoots {
+		if !systemRootAllowed(s.conf(), root, systemActionRead, role) {
+			hidden = append(hidden, root)
+		}
+	}
+	return hidden
+}
+
+// callerSeesConfig reports whether the caller may know the server's
+// configuration exists: it may read gj_config, or it is an admin.
+func (s *graphjinService) callerSeesConfig(ctx context.Context) bool {
+	return !slices.Contains(s.hiddenServerRoots(ctx), "gj_config")
 }
 
 // configCatalogCards are the cards and capability rows, beyond the config
@@ -489,47 +507,88 @@ var configCatalogCards = []string{
 	systemCapabilityRowID("graphjin_config_docs"),
 }
 
-// configCatalogCard reports whether a catalog card is about the server's
-// configuration: the config help, its recipes, its documentation, the
-// entry point that leads to them and the capability to change it.
-func configCatalogCard(card core.CatalogCard) bool {
+// serverRootCatalogIDs are the ids of the cards and capability rows about
+// root, for a filter that cannot match by kind or title.
+func serverRootCatalogIDs(root string) []string {
+	ids := []string{"help:" + strings.TrimPrefix(root, "gj_")}
+	switch root {
+	case "gj_config":
+		ids = append(ids, configCatalogCards...)
+	default:
+		ids = append(ids, systemCapabilityRowID(root+".query"))
+	}
+	return ids
+}
+
+// serverRootCatalogCard reports whether a catalog card is about root: its
+// help card, its capability rows and, for gj_config, the config and recipe
+// kinds, the documentation and the entry point that leads to them.
+func serverRootCatalogCard(root string, card core.CatalogCard) bool {
 	switch card.Kind {
 	case "config", "config_recipe":
-		return true
+		if root == "gj_config" {
+			return true
+		}
 	case "capability", "system_capability":
-		if strings.HasPrefix(card.Title, "gj_config.") {
+		if strings.HasPrefix(card.Title, root+".") || strings.HasPrefix(card.ID, systemCapabilityRowID(root+".")) || strings.HasPrefix(card.ID, "capability."+root+".") {
 			return true
 		}
 	}
-	return slices.Contains(configCatalogCards, card.ID)
-}
-
-// configCatalogRow is configCatalogCard for a gj_catalog row.
-func configCatalogRow(row map[string]any) bool {
-	text := func(key string) string { s, _ := row[key].(string); return s }
-	return configCatalogCard(core.CatalogCard{ID: text("id"), Kind: text("kind"), Title: text("title")})
-}
-
-// configFreeCatalog returns snap without its configuration cards, built once
-// per snapshot.
-func (s *graphjinService) configFreeCatalog(snap *core.CatalogSnapshot) *core.CatalogSnapshot {
-	if snap == nil {
-		return nil
+	if root == "gj_config" && slices.Contains(configCatalogCards, card.ID) {
+		return true
 	}
+	return card.ID == "help:"+strings.TrimPrefix(root, "gj_")
+}
+
+// hiddenRootsCatalogCard is serverRootCatalogCard for any of roots.
+func hiddenRootsCatalogCard(roots []string) func(core.CatalogCard) bool {
+	return func(card core.CatalogCard) bool {
+		for _, root := range roots {
+			if serverRootCatalogCard(root, card) {
+				return true
+			}
+		}
+		return false
+	}
+}
+
+// hiddenRootsCatalogRow is hiddenRootsCatalogCard for a gj_catalog row.
+func hiddenRootsCatalogRow(roots []string) func(map[string]any) bool {
+	drop := hiddenRootsCatalogCard(roots)
+	return func(row map[string]any) bool {
+		text := func(key string) string { s, _ := row[key].(string); return s }
+		return drop(core.CatalogCard{ID: text("id"), Kind: text("kind"), Title: text("title")})
+	}
+}
+
+// catalogWithoutRoots returns snap without the cards about roots, built once
+// per snapshot and set of roots.
+func (s *graphjinService) catalogWithoutRoots(snap *core.CatalogSnapshot, roots []string) *core.CatalogSnapshot {
+	if snap == nil || len(roots) == 0 {
+		return snap
+	}
+	key := hiddenCatalogKey{snap: snap, roots: strings.Join(roots, ",")}
 	s.catalogMu.Lock()
-	if view, ok := s.configFreeCatalogs[snap]; ok {
+	if view, ok := s.hiddenRootCatalogs[key]; ok {
 		s.catalogMu.Unlock()
 		return view
 	}
 	s.catalogMu.Unlock()
 
-	view := snap.Without(configCatalogCard)
+	view := snap.Without(hiddenRootsCatalogCard(roots))
 
 	s.catalogMu.Lock()
-	if s.configFreeCatalogs == nil || len(s.configFreeCatalogs) >= 2*maxContextCatalogSnapshots {
-		s.configFreeCatalogs = make(map[*core.CatalogSnapshot]*core.CatalogSnapshot)
+	if s.hiddenRootCatalogs == nil || len(s.hiddenRootCatalogs) >= 2*maxContextCatalogSnapshots*len(serverSurfaceRoots) {
+		s.hiddenRootCatalogs = make(map[hiddenCatalogKey]*core.CatalogSnapshot)
 	}
-	s.configFreeCatalogs[snap] = view
+	s.hiddenRootCatalogs[key] = view
 	s.catalogMu.Unlock()
 	return view
+}
+
+// hiddenCatalogKey names one catalog view: a snapshot without the cards of
+// some server roots.
+type hiddenCatalogKey struct {
+	snap  *core.CatalogSnapshot
+	roots string
 }

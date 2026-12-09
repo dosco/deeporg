@@ -2,6 +2,8 @@ package serv
 
 import (
 	"context"
+	"maps"
+	"slices"
 	"sort"
 	"strings"
 
@@ -187,9 +189,10 @@ func (ms *mcpServer) graphJinRootProfiles(ctx context.Context) ([]MCPRootProfile
 			item.Reason = "allowed for caller role"
 			available = append(available, item)
 		} else {
-			if root == "gj_config" && ms != nil && ms.service != nil && !ms.service.callerSeesConfig(ctx) {
-				// A caller who may not read the configuration is not told
-				// it exists, not even as a blocked root.
+			if slices.Contains(serverSurfaceRoots, root) && ms != nil && ms.service != nil && slices.Contains(ms.service.hiddenServerRoots(ctx), root) {
+				// A caller who may not read the server's configuration,
+				// security policy or runtime is not told they exist, not
+				// even as blocked roots.
 				continue
 			}
 			if (root == "gj_watch" || root == "gj_watch_event") && (ms == nil || ms.service == nil || !ms.service.watchesEnabled()) {
@@ -335,12 +338,16 @@ func (ms *mcpServer) catalogResultNeedsCapabilityProfile(q catalogGraphQLQuery, 
 func (ms *mcpServer) applyCallerToolMetadata(ctx context.Context, tools []mcp.Tool) []mcp.Tool {
 	ctx = ms.effectiveContext(ctx)
 	out := make([]mcp.Tool, 0, len(tools))
+	hidden := ms.hiddenServerRoots(ctx)
 	for _, tool := range tools {
 		if !ms.toolVisibleForContext(ctx, tool.Name) {
 			continue
 		}
 		mergeGraphJinToolMeta(&tool, ms.toolGraphJinMeta(tool.Name))
 		tool.Annotations = ms.toolAnnotations(tool.Name)
+		if len(hidden) != 0 {
+			tool = withoutServerRootMentions(tool, ms.graphQLHelpTopicsFor(ctx), hidden)
+		}
 		out = append(out, tool)
 	}
 	return out
@@ -448,4 +455,25 @@ func (ms *mcpServer) toolAnnotations(tool string) mcp.ToolAnnotation {
 
 func mcpBoolPtr(v bool) *bool {
 	return &v
+}
+
+// withoutServerRootMentions rewrites the catalog tools for a caller who may
+// not know some server roots exist: their descriptions, and graphql_help's
+// topic list, leave those out. The registered tool is shared, so its schema
+// is copied.
+func withoutServerRootMentions(tool mcp.Tool, topics, hidden []string) mcp.Tool {
+	switch tool.Name {
+	case "graphql_help":
+		tool.Description = graphQLHelpToolDescription(topics)
+		props := maps.Clone(tool.InputSchema.Properties)
+		if forProp, ok := props["for"].(map[string]any); ok {
+			forProp = maps.Clone(forProp)
+			forProp["enum"] = topics
+			props["for"] = forProp
+		}
+		tool.InputSchema.Properties = props
+	case "query_catalog":
+		tool.Description = queryCatalogToolDescriptionFor(hidden)
+	}
+	return tool
 }

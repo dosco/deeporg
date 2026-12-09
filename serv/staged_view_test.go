@@ -69,7 +69,7 @@ var stagedViewFields = map[string]string{
 	"revisionConsumerWG":          "fresh",
 	"catalogMu":                   "fresh",
 	"agentCatalogViews":           "fresh",
-	"configFreeCatalogs":          "fresh",
+	"hiddenRootCatalogs":          "fresh",
 	"catalogCache":                "fresh",
 	"contextCatalogCache":         "fresh",
 	"onboardingMu":                "fresh",

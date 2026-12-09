@@ -87,9 +87,11 @@ func TestGraphQLHelpTopicsUseCatalogGraphQL(t *testing.T) {
 	for _, topic := range graphQLHelpTopics() {
 		t.Run(topic, func(t *testing.T) {
 			ctx := sourceModeUserTestContext()
-			if topic == "config" {
-				// A non-admin is not told there is config help: the topic
-				// reads as unknown and is not among the valid values.
+			serverTopic := topic == "config" || topic == "security" || topic == "runtime"
+			if serverTopic {
+				// A non-admin is not told there is help for the server's
+				// configuration, security policy or runtime: the topic reads
+				// as unknown and is not among the valid values.
 				res, err := ms.handleGraphQLHelp(ctx, newToolRequest(map[string]any{"for": topic}))
 				if err != nil {
 					t.Fatalf("graphql_help: %v", err)
@@ -97,8 +99,8 @@ func TestGraphQLHelpTopicsUseCatalogGraphQL(t *testing.T) {
 				raw, _ := json.Marshal(res)
 				_, valid, _ := strings.Cut(string(raw), "valid values: ")
 				valid, _, _ = strings.Cut(valid, `"`)
-				if !res.IsError || valid == "" || slices.Contains(strings.Split(valid, ", "), "config") {
-					t.Fatalf("a non-admin got config help: %s", raw)
+				if !res.IsError || valid == "" || slices.ContainsFunc(strings.Split(valid, ", "), func(v string) bool { return v == "config" || v == "security" || v == "runtime" }) {
+					t.Fatalf("a non-admin got %s help: %s", topic, raw)
 				}
 				ctx = sourceModeAdminTestContext()
 			}
@@ -107,8 +109,8 @@ func TestGraphQLHelpTopicsUseCatalogGraphQL(t *testing.T) {
 				t.Fatalf("graphql_help: %v", err)
 			}
 			text := assertToolSuccess(t, res)
-			if topic != "config" {
-				for _, word := range configMentions {
+			if !serverTopic {
+				for _, word := range append(slices.Clone(configMentions), "gj_security", "gj_runtime", "help:security", "help:runtime") {
 					if strings.Contains(text, word) {
 						i := strings.Index(text, word)
 						t.Fatalf("a non-admin's %s help mentions %q: ...%s...", topic, word, text[max(0, i-300):min(len(text), i+300)])

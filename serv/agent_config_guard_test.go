@@ -207,7 +207,7 @@ func TestOnlyAdminsSeeConfigurationInTheCatalog(t *testing.T) {
 		}
 		var ids []string
 		for _, card := range snap.Cards {
-			if configCatalogCard(card) {
+			if hiddenRootsCatalogCard([]string{"gj_config"})(card) {
 				ids = append(ids, card.ID)
 			}
 		}
@@ -216,7 +216,7 @@ func TestOnlyAdminsSeeConfigurationInTheCatalog(t *testing.T) {
 			t.Fatal(err)
 		}
 		for _, card := range res.Cards {
-			if configCatalogCard(card) {
+			if hiddenRootsCatalogCard([]string{"gj_config"})(card) {
 				ids = append(ids, "search:"+card.ID)
 			}
 		}
@@ -497,4 +497,144 @@ func mcpSessionAs(t *testing.T, svc *graphjinService, caller context.Context) *s
 	}
 	t.Cleanup(func() { _ = session.Close() })
 	return session
+}
+
+// A not-found hint names only roots the caller may read. Reserved gj_*
+// roots were exempt from hiding, so a normal user asking for gj_config was
+// pointed at gj_runtime and gj_internal_revision, which it cannot read.
+func TestNotFoundHintNamesOnlyReadableSystemRoots(t *testing.T) {
+	svc, rt := configApprovalService(t)
+	user := withAgentCaller(approvalUserCtx("user_1"))
+	out, err := rt.ExecuteGraphQL(user, map[string]any{"query": `query { gj_config(id: "current") { id } }`})
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := json.Marshal(out)
+	if !strings.Contains(string(raw), "table not found: main.gj_config") || !strings.Contains(string(raw), "gj_catalog") {
+		t.Fatalf("want a not-found hint naming the caller's readable roots: %s", raw)
+	}
+	for _, root := range []string{"gj_runtime", "gj_security", "gj_internal_revision"} {
+		if systemRootAllowed(svc.conf(), root, systemActionRead, "user") {
+			t.Fatalf("%s is readable by a user here; the test needs it unreadable", root)
+		}
+		if strings.Contains(string(raw), root) {
+			t.Fatalf("the hint names %s, which a user cannot read: %s", root, raw)
+		}
+	}
+}
+
+// The catalog tools' own descriptions leave the configuration out for a
+// caller who may not see it: graphql_help does not offer a "config" topic and
+// query_catalog does not advertise config rows. An admin's are unchanged.
+func TestCatalogToolDescriptionsFollowTheCaller(t *testing.T) {
+	svc, _ := configApprovalService(t)
+	describe := func(caller context.Context) string {
+		t.Helper()
+		res, err := mcpSessionAs(t, svc, caller).ListTools(context.Background(), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out strings.Builder
+		for _, tool := range res.Tools {
+			if tool.Name == "graphql_help" || tool.Name == "query_catalog" {
+				raw, _ := json.Marshal(tool)
+				out.Write(raw)
+			}
+		}
+		if !strings.Contains(out.String(), "query_catalog") || !strings.Contains(out.String(), "graphql_help") {
+			t.Fatalf("catalog tools missing: %s", out.String())
+		}
+		return out.String()
+	}
+	user := describe(approvalUserCtx("user_1"))
+	for _, word := range append(configMentions, `"config"`, "get_config_docs", "add role from jwt") {
+		if strings.Contains(user, word) {
+			t.Fatalf("a non-admin's catalog tools mention %s: %s", word, user)
+		}
+	}
+	admin := describe(configAdminCtx())
+	for _, word := range []string{"config_recipe", `"config"`, "get_config_docs", "add role from jwt"} {
+		if !strings.Contains(admin, word) {
+			t.Fatalf("an admin's catalog tools lack %s", word)
+		}
+	}
+}
+
+// The server's security policy and runtime read to a non-admin as if they
+// did not exist, like its configuration: asking for one by name is "table
+// not found", and no catalog card, capability row or help names either.
+// An admin still reads both and is told about both.
+func TestNonAdminIsNotToldSecurityOrRuntimeExist(t *testing.T) {
+	for _, artifacts := range []bool{true, false} {
+		t.Run(fmt.Sprintf("artifacts=%t", artifacts), func(t *testing.T) {
+			svc, rt := configApprovalService(t, func(c *Config) { c.Core.Artifacts.Enabled = artifacts })
+			user := withAgentCaller(approvalUserCtx("user_1"))
+			hidden := []string{"gj_security", "gj_runtime", "help:security", "help:runtime"}
+			mentions := func(raw string) []string {
+				var found []string
+				for _, word := range hidden {
+					if strings.Contains(raw, word) {
+						found = append(found, word)
+					}
+				}
+				return found
+			}
+
+			for _, root := range []string{"gj_security", "gj_runtime"} {
+				out, err := rt.ExecuteGraphQL(user, map[string]any{"query": `query { ` + root + ` { kind } }`})
+				if err != nil {
+					t.Fatal(err)
+				}
+				raw, _ := json.Marshal(out)
+				if !strings.Contains(string(raw), "table not found: main."+root) || strings.Contains(string(raw), "blocked") {
+					t.Fatalf("asking for %s should read as not found: %s", root, raw)
+				}
+				if found := mentions(strings.ReplaceAll(string(raw), "main."+root, "")); len(found) != 0 {
+					t.Fatalf("the not-found error for %s names %v: %s", root, found, raw)
+				}
+			}
+
+			snap, err := svc.catalogSnapshotForContext(user)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, card := range snap.Cards {
+				raw, _ := json.Marshal(card)
+				details, _ := json.Marshal(snap.CardDetails(card.ID))
+				if found := mentions(string(raw) + string(details)); len(found) != 0 {
+					t.Errorf("a non-admin's card %s mentions %v", card.ID, found)
+				}
+			}
+			out, err := rt.ExecuteGraphQL(user, map[string]any{"query": `query { gj_catalog(where: { kind: { in: ["help", "entrypoint", "capability", "system_capability"] } }, limit: 500) { id kind title summary details_json examples_json evidence_json query_json graphql_query } }`})
+			if err != nil {
+				t.Fatal(err)
+			}
+			raw, _ := json.Marshal(out)
+			if strings.Contains(string(raw), `"errors"`) || !strings.Contains(string(raw), "help:discovery") {
+				t.Fatalf("gj_catalog help read failed: %s", raw)
+			}
+			if found := mentions(string(raw)); len(found) != 0 {
+				t.Fatalf("a non-admin's gj_catalog mentions %v", found)
+			}
+
+			admin := withAgentCaller(configAdminCtx())
+			out, err = rt.ExecuteGraphQL(admin, map[string]any{"query": `query { gj_catalog(where: { kind: { in: ["help", "system_capability"] } }, limit: 500) { id } }`})
+			if err != nil {
+				t.Fatal(err)
+			}
+			raw, _ = json.Marshal(out)
+			for _, want := range []string{"help:security", "help:runtime", "gj_security.query", "gj_runtime.query"} {
+				if !strings.Contains(string(raw), want) {
+					t.Fatalf("an admin's gj_catalog lacks %s: %s", want, raw)
+				}
+			}
+			out, err = rt.ExecuteGraphQL(admin, map[string]any{"query": `query { gj_runtime { kind } }`})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if raw, _ := json.Marshal(out); strings.Contains(string(raw), `"errors"`) {
+				t.Fatalf("an admin could not read gj_runtime: %s", raw)
+			}
+		})
+	}
 }

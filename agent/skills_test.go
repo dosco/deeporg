@@ -704,3 +704,53 @@ func TestOnlyAnAdminsWorkerHearsAboutConfiguration(t *testing.T) {
 		}
 	}
 }
+
+// The catalog tools' own descriptions name only the server roots the caller
+// may read: a non-admin's worker is not told the configuration, security
+// policy or runtime exist by graphql_help or query_catalog. An admin's
+// worker, and a run with no profile, keep the full list.
+func TestCatalogToolDescriptionsNameOnlyReadableRoots(t *testing.T) {
+	describe := func(profile *CapabilityProfile) string {
+		t.Helper()
+		runner := newAgent(Config{TimeoutSeconds: 5}, &fakeRuntime{})
+		var out strings.Builder
+		for _, tool := range runner.tools(context.Background(), Request{Capabilities: profile}, &fakeRuntime{}) {
+			if tool.Name != "graphql_help" && tool.Name != "query_catalog" {
+				continue
+			}
+			out.WriteString(tool.Name + " " + tool.Description + "\n")
+			for _, arg := range tool.Args {
+				out.WriteString(arg.Description + "\n")
+			}
+		}
+		if !strings.Contains(out.String(), "graphql_help") || !strings.Contains(out.String(), "query_catalog") {
+			t.Fatalf("catalog tools missing:\n%s", out.String())
+		}
+		return out.String()
+	}
+	hidden := []string{"config", "security", "runtime"}
+
+	user := describe(profileWithRoleAndRoots("user", systemRootWatch, systemRootTask))
+	for _, word := range hidden {
+		if strings.Contains(strings.ToLower(user), word) {
+			t.Fatalf("a non-admin's catalog tools mention %q:\n%s", word, user)
+		}
+	}
+	// A role granted gj_runtime is told about it, and only about it.
+	runtime := describe(profileWithRoleAndRoots("user", systemRootRuntime))
+	if !strings.Contains(runtime, "runtime") || strings.Contains(runtime, "security") || strings.Contains(runtime, "config") {
+		t.Fatalf("a role that may read only gj_runtime is described:\n%s", runtime)
+	}
+	for _, profile := range []*CapabilityProfile{nil, func() *CapabilityProfile {
+		p := profileWithRoleAndRoots("owner")
+		p.Admin = true
+		return p
+	}()} {
+		got := describe(profile)
+		for _, word := range hidden {
+			if !strings.Contains(got, word) {
+				t.Fatalf("an admin's (or profile-less) catalog tools lost %q:\n%s", word, got)
+			}
+		}
+	}
+}

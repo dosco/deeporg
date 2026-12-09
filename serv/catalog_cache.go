@@ -132,7 +132,7 @@ func (s *graphjinService) invalidateCatalogCache() {
 	s.catalogMu.Lock()
 	s.catalogCache = nil
 	s.contextCatalogCache = nil
-	s.configFreeCatalogs = nil
+	s.hiddenRootCatalogs = nil
 	s.catalogMu.Unlock()
 }
 

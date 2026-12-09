@@ -51,12 +51,21 @@ func (co *Compiler) tableNotFoundError(role, name string, err error) error {
 }
 
 // tableNames lists the tables role may read, for a not-found hint.
+//
+// A reserved gj_* root role may not read keeps its own "blocked" error when
+// asked for by name, but is not suggested: naming it sent a caller to a root
+// it cannot read.
 func (co *Compiler) tableNames(role string) []string {
 	tables := co.s.GetTables()
 	names := make([]string, 0, len(tables))
 	for _, t := range tables {
 		if co.hiddenFromRole(role, t.Name, t, QTQuery) {
 			continue
+		}
+		if isReservedSystemTable(t.Name) {
+			if tr := co.getRole(role, t.Schema, t.Name, t.Name); tr.isBlocked(QTQuery) {
+				continue
+			}
 		}
 		names = append(names, t.Name)
 	}
@@ -91,9 +100,9 @@ func (co *Compiler) findReadable(role, name string) (sdata.DBTable, error) {
 // too, unless the role may still perform qt on it (a write-only grant).
 //
 // Reserved gj_* system roots keep their own errors: they are documented
-// surface, not tables a caller could discover. The exception is gj_config,
-// the server's own configuration: a role that may not read it is not told it
-// exists.
+// surface, not tables a caller could discover. The exception is the roots
+// about the server itself (gj_config, gj_security, gj_runtime): a role that
+// may not read one is not told it exists.
 func (co *Compiler) hiddenFromRole(role, field string, ti sdata.DBTable, qt QType) bool {
 	if !ti.Blocked && (!co.c.HideUnreadableTables || (isReservedSystemTable(ti.Name) && !hiddenSystemRoot(ti.Name))) {
 		return false
@@ -106,7 +115,8 @@ func (co *Compiler) hiddenFromRole(role, field string, ti sdata.DBTable, qt QTyp
 }
 
 // hiddenSystemRoot reports whether a reserved system root reads as missing,
-// like an ordinary table, to a role that may not read it.
+// like an ordinary table, to a role that may not read it: the server's
+// configuration, security policy and runtime.
 func hiddenSystemRoot(name string) bool {
-	return strings.EqualFold(name, "gj_config")
+	return strings.EqualFold(name, "gj_config") || strings.EqualFold(name, "gj_security") || strings.EqualFold(name, "gj_runtime")
 }
