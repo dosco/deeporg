@@ -358,3 +358,85 @@ func TestConfigChangeIsAlwaysProposed(t *testing.T) {
 		})
 	}
 }
+
+const pauseWatch = `mutation { gj_watch(where: { id: { eq: "watch_1" } }, update: { enabled: false }) { id enabled } }`
+
+// Approvals hold a change to existing watches like a data write. A new watch
+// and a watch's own flow or action review are not changes to hold.
+func TestWatchChangeWriteIsUpdatesAndDeletes(t *testing.T) {
+	for query, want := range map[string]bool{
+		pauseWatch: true,
+		`mutation { gj_watch(delete: true, where: { id: { eq: "watch_1" } }) { id } }`:                                                                 true,
+		`mutation { gj_watch(where: { status: { eq: "active" } }, update: { status: "paused" }) { id } }`:                                              true,
+		`mutation P($input: GjWatchInput!) { gj_watch(where: { id: { eq: "watch_1" } }, update: $input) { id } }`:                                      true,
+		`mutation { gj_watch(upsert: { name: "w", query: "subscription { a { id } }" }) { id } }`:                                                      true,
+		`mutation { gj_watch(where: { id: { eq: "w" } }, update: { flow_review_json: { decision: "preview" }, enabled: false }) { id } }`:              true,
+		`mutation { gj_watch(insert: { name: "w", query: "subscription { a { id } }" }) { id } }`:                                                      false,
+		`mutation { gj_watch(where: { id: { eq: "w" } }, update: { flow_review_json: { decision: "preview" } }) { id } }`:                              false,
+		`mutation { gj_watch(where: { id: { eq: "w" } }, update: { action_review_json: { decision: "approve", expected_action_hash: "h" } }) { id } }`: false,
+		closeTicket:                         false,
+		`query { gj_watch { id enabled } }`: false,
+	} {
+		if got := WatchChangeWrite(query); got != want {
+			t.Errorf("WatchChangeWrite(%q) = %v, want %v", query, got, want)
+		}
+	}
+	listing, ok := WatchChangeTargetQuery(pauseWatch)
+	if !ok || listing != `query { gj_watch(where: { id: { eq: "watch_1" } }) { id name status enabled } }` {
+		t.Fatalf("WatchChangeTargetQuery = %q, %v", listing, ok)
+	}
+	if _, ok := WatchChangeTargetQuery(`mutation { gj_watch(insert: { name: "w" }) { id } }`); ok {
+		t.Fatal("a new watch has no watches to list")
+	}
+}
+
+func watchReadyRuntime(base GraphRuntime, approvals bool) *protocolRuntime {
+	rt := writeReadyRuntime(base, approvals)
+	rt.state.capabilities.AvailableSystemRoots = []string{systemRootWatch}
+	rt.state.capabilities.AllowedActions = append(rt.state.capabilities.AllowedActions,
+		systemRootWatch+".insert", systemRootWatch+".update", systemRootWatch+".delete")
+	rt.state.systemRootDiscoverySupplied = true
+	return rt
+}
+
+func TestApprovalHoldsAWatchChangeButNotANewWatch(t *testing.T) {
+	base := &proposingRuntime{}
+	rt := watchReadyRuntime(base, true)
+	if _, err := rt.ExecuteGraphQL(context.Background(), map[string]any{"query": pauseWatch}); err != nil {
+		t.Fatal(err)
+	}
+	if len(base.proposed) != 1 || len(base.executed) != 0 || rt.state.pendingApproval == nil {
+		t.Fatalf("watch change: proposed=%v executed=%v pending=%v", base.proposed, base.executed, rt.state.pendingApproval)
+	}
+
+	create := `mutation { gj_watch(insert: { name: "w", query: "subscription { support_tickets(first: 25, after: $cursor) { id } support_tickets_cursor }" }) { id } }`
+	fresh := &proposingRuntime{}
+	if _, err := watchReadyRuntime(fresh, true).ExecuteGraphQL(context.Background(), map[string]any{"query": create}); err != nil {
+		t.Fatal(err)
+	}
+	if len(fresh.proposed) != 0 || len(fresh.executed) != 1 {
+		t.Fatalf("new watch: proposed=%v executed=%v", fresh.proposed, fresh.executed)
+	}
+
+	off := &proposingRuntime{}
+	if _, err := watchReadyRuntime(off, false).ExecuteGraphQL(context.Background(), map[string]any{"query": pauseWatch}); err != nil {
+		t.Fatal(err)
+	}
+	if len(off.proposed) != 0 || len(off.executed) != 1 {
+		t.Fatalf("approvals off: proposed=%v executed=%v", off.proposed, off.executed)
+	}
+}
+
+// A run nobody watches never changes watches, not even as a proposal.
+func TestHeldWritesOnlyRefusesAWatchChange(t *testing.T) {
+	base := &proposingRuntime{}
+	rt := watchReadyRuntime(base, true)
+	rt.heldWritesOnly = true
+	out, err := rt.ExecuteGraphQL(context.Background(), map[string]any{"query": pauseWatch})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !executionFailed(out) || len(base.proposed) != 0 || len(base.executed) != 0 || !rt.state.hasPolicyFinalBlockingViolation() {
+		t.Fatalf("out=%v proposed=%v executed=%v", out, base.proposed, base.executed)
+	}
+}

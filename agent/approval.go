@@ -139,6 +139,65 @@ func configChangeWrite(query string) bool {
 	return true
 }
 
+// watchReviewFields are the gj_watch update fields that review a watch's
+// flow or action against its hash. They are the watch's own review protocol,
+// not a change to what it does: previewing a new watch's flow is one, and an
+// action approval already needs the person's confirmation in a later run.
+var watchReviewFields = map[string]bool{"flow_review_json": true, "action_review_json": true}
+
+// WatchChangeWrite reports whether a mutation pauses, edits or deletes
+// existing watches: every root is gj_watch and at least one write is an
+// update or a delete. Approvals hold it like a data write. Creating a watch is
+// not held: the person asked for it, and it only reads.
+func WatchChangeWrite(query string) bool {
+	if !ContainsMutationOperation(query) {
+		return false
+	}
+	items := mutationRootActions(query)
+	if len(items) == 0 {
+		return false
+	}
+	changes := false
+	for _, item := range items {
+		if !strings.EqualFold(strings.TrimSpace(item.root), systemRootWatch) {
+			return false
+		}
+		switch item.action {
+		case "insert":
+		case "update":
+			if !watchReviewOnly(query) {
+				changes = true
+			}
+		default:
+			changes = true
+		}
+	}
+	return changes
+}
+
+// watchReviewOnly reports whether every gj_watch update in a mutation sets
+// only review fields. An update given as a variable cannot be read here, so it
+// counts as a change.
+func watchReviewOnly(query string) bool {
+	clean := graphQLStructure(query)
+	blocks := mutationInputBlocks(clean, systemRootWatch, "update")
+	if len(blocks) == 0 {
+		return false
+	}
+	for _, block := range blocks {
+		fields := topLevelGraphQLArgumentNames(clean[block[0]:block[1]])
+		if len(fields) == 0 {
+			return false
+		}
+		for _, field := range fields {
+			if !watchReviewFields[field] {
+				return false
+			}
+		}
+	}
+	return true
+}
+
 // writesApprovalRoot reports whether a mutation touches gj_approval.
 func writesApprovalRoot(query string) bool {
 	if !ContainsMutationOperation(query) {
@@ -208,6 +267,21 @@ func capabilityActionForRoot(apiRoots map[string]string, root, action string) st
 // matching afterwards. ok is false for anything else (inserts, several roots,
 // no where clause).
 func MutationTargetCountQuery(query string) (string, bool) {
+	return mutationTargetQuery(query, "count_id")
+}
+
+// WatchChangeTargetQuery is a query listing the watches a held watch change
+// targets, by the change's own where clause, so the person approving it sees
+// which watches it pauses, edits or deletes. ok is false for anything that is
+// not a watch change, or when the watches cannot be listed that way.
+func WatchChangeTargetQuery(query string) (string, bool) {
+	if !WatchChangeWrite(query) {
+		return "", false
+	}
+	return mutationTargetQuery(query, "id name status enabled")
+}
+
+func mutationTargetQuery(query, selection string) (string, bool) {
 	if !ContainsMutationOperation(query) {
 		return "", false
 	}
@@ -236,7 +310,7 @@ func MutationTargetCountQuery(query string) (string, bool) {
 	if !ok {
 		return "", false
 	}
-	return "query" + mutationVariableDefinitions(query) + " { " + root + "(where: { " + where + " }) { count_id } }", true
+	return "query" + mutationVariableDefinitions(query) + " { " + root + "(where: { " + where + " }) { " + selection + " } }", true
 }
 
 // mutationVariableDefinitions is the "($id: Int!)" part of a mutation's

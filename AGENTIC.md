@@ -451,7 +451,11 @@ draft lead-corpus cases, ready for an oracle.
 With `agent.write_approval: required` (the default in agentic mode), the agent
 never changes application data or calls a write API itself. At the point a
 write would run, DeepORG dry-runs it inside a transaction it rolls back, stores
-it as a pending approval, and the reply comes back `status: "needs_approval"`:
+it as a pending approval, and the reply comes back `status: "needs_approval"`.
+Pausing, editing or deleting existing watches is held the same way, with a
+preview that lists the watches the change targets (`change 2 watches:
+nightly_orders, failed_payments`). A new watch the person asked for is created
+at once, and a watch's own flow or action review is not held:
 
 | Field | Meaning |
 | :--- | :--- |

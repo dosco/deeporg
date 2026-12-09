@@ -243,10 +243,10 @@ func newProtocolRuntime(base GraphRuntime, instruction, namespace string, seedLi
 }
 
 // holdsWrite reports whether a mutation is proposed for approval instead of
-// run: a data write when approvals are required, and a configuration change
-// always.
+// run: a data write or a change to existing watches when approvals are
+// required, and a configuration change always.
 func (r *protocolRuntime) holdsWrite(query string) bool {
-	return (r.writeApproval && heldWrite(query)) || configChangeWrite(query)
+	return (r.writeApproval && (heldWrite(query) || WatchChangeWrite(query))) || configChangeWrite(query)
 }
 
 // addCapabilityIntentViolation turns a configuration-write request from a
@@ -748,9 +748,10 @@ func (r *protocolRuntime) ExecuteGraphQL(ctx context.Context, args map[string]an
 		r.state.finishAction(action, "execute_graphql", args, out, nil)
 		return out, nil
 	}
-	if r.heldWritesOnly && !r.holdsWrite(query) && ContainsMutationOperation(query) {
+	if r.heldWritesOnly && ContainsMutationOperation(query) && (!r.holdsWrite(query) || WatchChangeWrite(query)) {
 		// Nobody is watching this run: it may propose a data change for its
-		// owner to approve, never change GraphJin's own roots itself.
+		// owner to approve, never change GraphJin's own roots itself, not even
+		// as a proposal.
 		message := "this run can only propose changes for the owner's approval; writes to GraphJin's own roots (watches, tasks, memories) are not available here"
 		details := map[string]any{"roots": MutationRootFields(query)}
 		r.state.addViolation("capability_disabled", message, "execute_graphql", true, details)

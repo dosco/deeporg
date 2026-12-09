@@ -191,7 +191,17 @@ func (r *serviceAgentRuntime) ProposeWrite(ctx context.Context, args map[string]
 	namespace := stringArg(args, "namespace")
 	actions := gjagent.MutationActionsWith(query, s.apiRootActions())
 
-	database, table, reason, compileErrors := s.approvalDryRunTarget(ctx, query, varsJSON)
+	// A change to existing watches is never dry-run: gj_watch lives in
+	// GraphJin's own store, whose writes do not join the preview transaction.
+	// Its preview lists the watches it targets instead (previewWatchChange).
+	watchChange := gjagent.WatchChangeWrite(query)
+	var database, table, reason string
+	var compileErrors []string
+	if watchChange {
+		table = "gj_watch"
+	} else {
+		database, table, reason, compileErrors = s.approvalDryRunTarget(ctx, query, varsJSON)
+	}
 	if len(compileErrors) != 0 {
 		// The write cannot compile, so it would fail: report it as the failed
 		// execution it is. Never run it to find out.
@@ -219,7 +229,13 @@ func (r *serviceAgentRuntime) ProposeWrite(ctx context.Context, args map[string]
 	}
 	out := any(map[string]any{"data": map[string]any{}})
 	preview := map[string]any{"available": false, "reason": reason}
-	if reason == "" {
+	if watchChange {
+		listed, failed := r.previewWatchChange(ctx, args)
+		if failed != nil {
+			return failed, nil, nil
+		}
+		preview = listed
+	} else if reason == "" {
 		dryRun, rows, changed, err := r.dryRunWrite(ctx, database, args)
 		if err != nil {
 			return nil, nil, err
@@ -289,6 +305,27 @@ func (r *serviceAgentRuntime) ProposeWrite(ctx context.Context, args map[string]
 	}
 	s.notify(ctx, approvalPendingNotification(input, summary))
 	return out, approval, nil
+}
+
+// previewWatchChange lists the watches a held watch change targets, as the
+// caller, by the change's own where clause. Listing them only reads. A where
+// clause the listing refuses would fail the change too, so that failure is
+// returned instead of a preview, and nothing is held.
+func (r *serviceAgentRuntime) previewWatchChange(ctx context.Context, args map[string]any) (map[string]any, any) {
+	listQuery, ok := gjagent.WatchChangeTargetQuery(stringArg(args, "query"))
+	if !ok {
+		return map[string]any{"available": false, "reason": "the watches it changes could not be listed"}, nil
+	}
+	listed, err := r.ExecuteGraphQL(ctx, map[string]any{"query": listQuery, "variables": args["variables"], "namespace": args["namespace"]})
+	if err != nil {
+		return map[string]any{"available": false, "reason": "the watches it changes could not be listed"}, nil
+	}
+	if dryRunFailed(listed) {
+		return nil, listed
+	}
+	rows := resultRows(listed)
+	// A listing can stop at a page limit, so it is no count autonomy may use.
+	return map[string]any{"available": true, "rows": len(rows), "counted": false, "sample": capRows(rows, approvalPreviewRowsMax)}, nil
 }
 
 // runAutonomousWrite runs a write an autonomy rule allows, as the run's own
@@ -554,6 +591,9 @@ func approvalSummary(actions []string, table string, preview map[string]any) str
 			verb = "call"
 		}
 	}
+	if strings.EqualFold(table, "gj_watch") {
+		return watchChangeSummary(actions, preview)
+	}
 	if table == "" {
 		table = "the data"
 	}
@@ -573,6 +613,40 @@ func approvalSummary(actions []string, table string, preview map[string]any) str
 	default:
 		return fmt.Sprintf("%s %d %s in %s", verb, n, noun, table)
 	}
+}
+
+// watchChangeSummary says what a held watch change does, naming the watches
+// when the preview listed them.
+func watchChangeSummary(actions []string, preview map[string]any) string {
+	verb := "change"
+	for _, action := range actions {
+		if strings.HasSuffix(action, ".delete") {
+			verb = "delete"
+		}
+	}
+	if available, _ := preview["available"].(bool); !available {
+		return fmt.Sprintf("%s watches (not previewed: %s)", verb, stringFromAny(preview["reason"]))
+	}
+	n := intFromAny(preview["rows"])
+	noun := "watches"
+	if n == 1 {
+		noun = "watch"
+	}
+	var names []string
+	sample, _ := preview["sample"].([]any)
+	for _, row := range sample {
+		if name := stringFromAny(mapFromAny(row)["name"]); name != "" && len(names) < 3 {
+			names = append(names, name)
+		}
+	}
+	summary := fmt.Sprintf("%s %d %s", verb, n, noun)
+	if len(names) != 0 {
+		summary += ": " + strings.Join(names, ", ")
+		if n > len(names) {
+			summary += fmt.Sprintf(" and %d more", n-len(names))
+		}
+	}
+	return summary
 }
 
 // --- deciding -----------------------------------------------------------------

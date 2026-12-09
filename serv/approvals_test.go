@@ -3,6 +3,7 @@ package serv
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -569,5 +570,61 @@ function main(input) {
 	}
 	if got := orderStatus(t, db, 2); got != "closed" {
 		t.Fatalf("workflow outside an agent run did not write: status = %q", got)
+	}
+}
+
+// An agent's change to existing watches is held, not run: the preview lists
+// the watches it targets, nothing changes until the owner approves, and the
+// approval then runs it.
+func TestAgentWatchChangeIsHeldAndRunsWhenApproved(t *testing.T) {
+	_, svc, rt := newApprovalService(t)
+	ctx := approvalUserCtx("user_1")
+	res, err := svc.gj().GraphQL(ctx, `mutation {
+		gj_watch(insert: { name: "nightly_orders", schedule: { cron: "0 9 * * *" }, delivery_json: { kind: "inbox" } }) { id enabled }
+	}`, nil, &core.RequestConfig{})
+	if err != nil || len(res.Errors) != 0 {
+		t.Fatalf("create watch: err=%v res=%+v", err, res)
+	}
+	var created struct {
+		Watch struct {
+			ID      string `json:"id"`
+			Enabled bool   `json:"enabled"`
+		} `json:"gj_watch"`
+	}
+	if err := json.Unmarshal(res.Data, &created); err != nil || created.Watch.ID == "" || !created.Watch.Enabled {
+		t.Fatalf("created = %s err = %v", res.Data, err)
+	}
+	enabled := func() bool {
+		t.Helper()
+		out, err := svc.gj().GraphQL(ctx, `query { gj_watch(where: { id: { eq: "`+created.Watch.ID+`" } }) { enabled } }`, nil, &core.RequestConfig{})
+		if err != nil || len(out.Errors) != 0 {
+			t.Fatalf("read watch: err=%v res=%+v", err, out)
+		}
+		return !strings.Contains(string(out.Data), `"enabled":false`)
+	}
+
+	pause := `mutation { gj_watch(where: { id: { eq: "` + created.Watch.ID + `" } }, update: { enabled: false }) { id enabled } }`
+	_, approval, err := rt.ProposeWrite(ctx, map[string]any{"query": pause})
+	if err != nil || approval == nil {
+		t.Fatalf("propose: approval=%+v err=%v", approval, err)
+	}
+	if approval.Summary != "change 1 watch: nightly_orders" || approval.Preview["available"] != true {
+		t.Fatalf("summary = %q preview = %+v", approval.Summary, approval.Preview)
+	}
+	if !enabled() {
+		t.Fatal("holding the change paused the watch")
+	}
+	row, err := svc.decideApproval(ctx, approval.ID, "approve", approval.Hash)
+	if err != nil || row["status"] != approvalStatusExecuted {
+		t.Fatalf("approve: row=%v err=%v", row, err)
+	}
+	if enabled() {
+		t.Fatal("the approved change did not pause the watch")
+	}
+
+	// A where clause the listing refuses fails the change: nothing is held.
+	out, held, err := rt.ProposeWrite(ctx, map[string]any{"query": `mutation { gj_watch(where: { no_such_field: { eq: "x" } }, update: { enabled: false }) { id } }`})
+	if held != nil || (err == nil && !dryRunFailed(out)) {
+		t.Fatalf("a failing watch change was held: out=%v held=%+v err=%v", out, held, err)
 	}
 }
