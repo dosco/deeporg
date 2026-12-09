@@ -40,7 +40,7 @@ So an answer that sounds right but is wrong still fails, and so does a lucky gue
 
 {{< train-figure "loop" >}}
 
-The model works exactly as the DeepORG agent does for your people: it searches a map of your tables, writes queries, and answers. What it learns in practice is the same skill it uses at work.
+The model does the same job DeepORG's agent does when it looks up data for your people: it searches a map of your tables, writes queries, and answers. What it learns in practice is the skill it uses at work.
 
 {{< endband >}}
 

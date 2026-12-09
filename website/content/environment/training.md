@@ -23,7 +23,8 @@ repository has a ready-made connection for three of them.
 - **Somewhere to train.** A machine with an NVIDIA GPU for Hugging Face TRL,
   several GPU machines for verl, or a Tinker account from Thinking Machines Lab
   if you have no GPUs of your own.
-- **Python 3.9 or newer**, and either Docker or the `deeporg` command.
+- **Python 3.11 or newer**, and either Docker or the `deeporg` command. The
+  training tools need a recent Python, even though the client itself does not.
 - **A key for a large model**, from OpenAI, Anthropic, Google or another
   provider. Step 1 learns from its answers.
 - **A copy of the repository**, for the training connections in `training/`:
