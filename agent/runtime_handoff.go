@@ -19,6 +19,10 @@ const (
 // accepted (discoveryState.gateFinalization).
 const refusedFinalNotice = "final() was not accepted: "
 
+// handoffRefusedNotice opens the line a model is shown when a step was not
+// run because it ignored the runtime hand-off.
+const handoffRefusedNotice = "This step was not run: "
+
 const runtimeResultRecoveryInstructions = `Number.toLocaleString and Intl formatting are unsupported in this Goja runtime. For currency, use (Number(cents) / 100).toFixed(2) and let the answer stage render it. If a query succeeds but later JavaScript fails, its actual result remains at globalThis.graphjinLastExecution.result.data. Read that result and finalize without another catalog lookup or query. Never substitute a placeholder number for unavailable data.`
 
 // graphJinCodeRuntime keeps GraphJin execution evidence available across Ax's
@@ -221,13 +225,23 @@ func (s *graphJinCodeSession) Execute(code string, options map[string]ax.Value) 
 	// final, so the hand-off guard lets it through. Refusing it left the
 	// model with "(no output)" and no guide.
 	if s.executorStage && s.handoffReadRequired && !s.handoffRead && !readsHandoff && !loadsSkillGuides(code) && (!usesGraphJinCallable || s.explicitHandoff) {
+		message := "GraphJin handoff evidence is available only in the JavaScript runtime. Read and narrow globalThis.graphjinDistilledContext (or the graphjinLastExecution binding) before calling tools or finalizing."
+		// A step's result is not shown to the next model call; what it
+		// printed is. Without this line the step reads "(no output)", and a
+		// model that refuses at once (a caller asking for a server change it
+		// may not make) repeated the same final() until the step limit.
+		notice := handoffRefusedNotice + message
+		if strings.Contains(code, "final(") {
+			notice = refusedFinalNotice + message
+		}
 		return map[string]any{
 			"kind": "result",
 			"result": map[string]any{
 				"graphjin_protocol": "runtime_handoff_read_required",
-				"message":           "GraphJin handoff evidence is available only in the JavaScript runtime. Read and narrow globalThis.graphjinDistilledContext (or the graphjinLastExecution binding) before calling tools or finalizing.",
+				"message":           message,
 				"next":              "Use the runtime-only handoff to choose the exact catalog id, then perform this run's required GraphJin discovery and execution calls.",
 			},
+			"logs": []any{notice},
 		}
 	}
 	result := s.base.Execute(code, options)

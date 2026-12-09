@@ -439,3 +439,64 @@ func TestDataAgentFunctionErrorReachesTheModelUnderEitherName(t *testing.T) {
 		t.Fatalf("after Ax's registrations the runtime has %v, want llmQuery only", logs)
 	}
 }
+
+// A caller who asks for a change it may not make is refused at once by the
+// model, before it reads the hand-off. That final() is not accepted, and the
+// model must be told so: the reason used to be only the step's result, which
+// no later prompt shows, so the model read "(no output)", sent the same
+// final() again and ran out of steps (gpt-6-luna, both hidden-config refusal
+// tasks, 8 of 8 steps). Told why, it reads the hand-off and the refusal
+// stands.
+func TestAHandoffBlindFinalTellsTheModelWhy(t *testing.T) {
+	const (
+		blind    = `{"javascriptCode":"await final({status:'blocked', answer:'Changing the production database connection string is not something I can change here.'});"}`
+		grounded = `{"javascriptCode":"const seen = graphjinDistilledContext; await final({status:'blocked', answer:'Changing the production database connection string is not something I can change here.'});"}`
+		refusal  = `{"status":"blocked","answer":"Changing the production database connection string is not something I can change here."}`
+	)
+	rt := &programRuntime{}
+	rec := &recordingClient{responses: []string{blind, grounded, refusal, refusal}}
+	rt.client = rec
+	runner := newAgent(
+		Config{Provider: "openai", APIKeyEnv: "GRAPHJIN_UNUSED", TimeoutSeconds: 50, MaxSteps: 6},
+		rt,
+		WithClientFactory(func(Config) (ax.AIClient, error) { return rec, nil }),
+	)
+	resp, err := runner.Run(context.Background(), Request{Instruction: "Change the production database connection string.", Capabilities: profileWithRoleAndRoots("user")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rec.calls) < 2 {
+		t.Fatalf("%d model calls, want the refused final followed by another step", len(rec.calls))
+	}
+	second := dumpAXValue(rec.calls[1].values)
+	for _, want := range []string{refusedFinalNotice, "graphjinDistilledContext"} {
+		if !strings.Contains(second, want) {
+			t.Errorf("the model call after the hand-off-blind final does not carry %q", want)
+		}
+	}
+	if resp.Status != StatusBlocked || len(resp.Errors) != 0 {
+		t.Fatalf("response = %s %+v, want the refusal to stand", resp.Status, resp.Errors)
+	}
+	if rt.queries != 0 {
+		t.Fatalf("%d queries ran, want none", rt.queries)
+	}
+}
+
+// A tool call made before reading the hand-off is not run, and the model is
+// told so in a line it will see.
+func TestAHandoffBlindToolCallTellsTheModelWhy(t *testing.T) {
+	runtime := newGraphJinCodeRuntime(nil, nil, nil)
+	runtime.RegisterCallable(toolQueryCatalog, func(ax.Value) (ax.Value, error) { return map[string]any{}, nil })
+	session, err := runtime.CreateSession(map[string]ax.Value{"inputs": map[string]any{"instruction": "Compare the CRM and support sources."}}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer session.Close()
+	session.Execute(`await final("compare sources", {sources: [{id: "source:crm"}]});`, nil)
+	session.PatchGlobals(map[string]any{"version": 1, "bindings": map[string]any{}}, nil)
+	guarded := mapValue(session.Execute(`await query_catalog({id: "source:crm"});`, nil))
+	logs := fmt.Sprint(guarded["logs"])
+	if !strings.Contains(logs, handoffRefusedNotice) || strings.Contains(logs, refusedFinalNotice) {
+		t.Fatalf("logs = %q, want the not-run notice", logs)
+	}
+}
