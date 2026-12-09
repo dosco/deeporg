@@ -335,3 +335,153 @@ func seedRolesDatabase(t *testing.T, path string) {
 		}
 	}
 }
+
+// A role that reads only some accounts reads only the invoices and
+// subscriptions of those accounts, totals included, on a server set up in
+// the browser. A table the admin sets to every row shows all its rows again,
+// a table set to none of it stays missing, and both survive a restart.
+func TestAdminRoleRulesCarryToLinkedTables(t *testing.T) {
+	if testing.Short() {
+		t.Skip("embedded service integration")
+	}
+	_, home := inEmptyDir(t)
+	const setupToken = "linked-roles-setup-token"
+	t.Setenv("DEEPORG_SETUP_TOKEN", setupToken)
+
+	file, ok := usesStartConfig(nil)
+	if !ok {
+		t.Fatal("an empty directory did not take the new flow")
+	}
+	sc, err := loadStartConfig(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	appPath := filepath.Join(home, "saas.sqlite3")
+	seedLinkedRolesDatabase(t, appPath)
+	doc := fmt.Sprintf("sources:\n  - name: saas\n    kind: database\n    default: true\n    type: sqlite\n    path: %q\n", appPath)
+	if err := serv.WriteStoredConfig(context.Background(), sc.Store, sc.sealKey(), doc); err != nil {
+		t.Fatalf("store the configuration: %v", err)
+	}
+	boot := func() (base string, stop func()) {
+		t.Helper()
+		conf, err := loadStartFlowConfig(sc)
+		if err != nil {
+			t.Fatalf("load from the store: %v", err)
+		}
+		hs, err := serv.NewGraphJinService(conf,
+			serv.OptionSetLogOutput(zapcore.AddSync(&lockedBuffer{})),
+			serv.OptionSetConfigApplier(func() error { return nil }))
+		if err != nil {
+			t.Fatalf("start: %v", err)
+		}
+		mux := http.NewServeMux()
+		if err := hs.Attach(mux); err != nil {
+			t.Fatal(err)
+		}
+		server := httptest.NewServer(mux)
+		return server.URL, func() { server.Close(); hs.Close() } //nolint:errcheck
+	}
+	base, stop := boot()
+	status, body, ada := accountsPost(t, base+"/api/v1/setup/admin", "", map[string]any{"token": setupToken, "email": "ada@example.com", "password": "a long enough password"})
+	if status != http.StatusOK || ada == "" {
+		t.Fatalf("creating the admin answered %d: %s", status, body)
+	}
+	saveRole := func(rules ...map[string]any) {
+		t.Helper()
+		status, body, _ := accountsPost(t, base+"/api/v1/setup/roles", ada, map[string]any{"name": "enterprise_team", "rules": rules})
+		if status != http.StatusOK || !strings.Contains(body, `"restarting":false`) {
+			t.Fatalf("saving the role answered %d: %s", status, body)
+		}
+	}
+	enterprise := map[string]any{"database": "saas", "table": "accounts", "access": "matching", "column": "plan", "equals": "value", "value": "enterprise"}
+	saveRole(enterprise)
+
+	status, body, _ = accountsPost(t, base+"/api/v1/setup/invites", ada, map[string]any{"email": "dana@example.com", "role": "enterprise_team"})
+	if status != http.StatusOK {
+		t.Fatalf("inviting dana answered %d: %s", status, body)
+	}
+	var invite struct {
+		Link string `json:"link"`
+	}
+	connectJSON(t, body, &invite)
+	status, body, dana := accountsPost(t, base+"/api/v1/setup/invite", "", map[string]any{"token": invite.Link[strings.Index(invite.Link, "token=")+len("token="):], "password": "dana's long password"})
+	if status != http.StatusOK || dana == "" {
+		t.Fatalf("dana accepting the invite answered %d: %s", status, body)
+	}
+
+	expect := func(when, base, query string, want ...string) {
+		t.Helper()
+		got := accountsGraphQL(t, base, dana, query)
+		for _, w := range want {
+			if !strings.Contains(got, w) {
+				t.Fatalf("%s: %s answered %s, want %s", when, query, clip(got), w)
+			}
+		}
+	}
+	limited := func(when, base string) {
+		t.Helper()
+		expect(when, base, `query { invoices(order_by: { id: asc }) { id account { plan } } }`,
+			`"invoices":[{"id":1,"account":{"plan":"enterprise"}},{"id":3,"account":{"plan":"enterprise"}}]`)
+		expect(when, base, `query { invoices { count_id sum_amount } }`, `"count_id":2`, `"sum_amount":400`)
+		expect(when, base, `query { subscriptions { count_id } }`, `"count_id":1`)
+	}
+	limited("on the running server", base)
+
+	// The admin's page lists each table's foreign keys for the role form.
+	details := accountsGet(t, base+"/api/v1/setup/details", ada)
+	if !strings.Contains(details, `"links":[{"column":"account_id","table":"accounts"}]`) {
+		t.Fatalf("the page does not list a table's foreign keys: %s", clip(details))
+	}
+
+	// Every row of invoices again; subscriptions stay limited. Then
+	// subscriptions are hidden, and read as missing.
+	saveRole(enterprise,
+		map[string]any{"database": "saas", "table": "invoices", "access": "every"},
+		map[string]any{"database": "saas", "table": "subscriptions", "access": "hidden"})
+	opted := func(when, base string) {
+		t.Helper()
+		expect(when, base, `query { invoices { count_id sum_amount } }`, `"count_id":3`, `"sum_amount":700`)
+		if got := accountsGraphQL(t, base, dana, `query { subscriptions { count_id } }`); !strings.Contains(got, "not found") {
+			t.Fatalf("%s: a hidden table did not read as missing: %s", when, clip(got))
+		}
+		details := accountsGet(t, base+"/api/v1/setup/details", ada)
+		if !strings.Contains(details, `{"database":"saas","table":"invoices","access":"every"}`) {
+			t.Fatalf("%s: the every-row rule does not read back: %s", when, clip(details))
+		}
+	}
+	opted("after the change", base)
+	stop()
+	base, stop = boot()
+	defer stop()
+	opted("after a restart", base)
+	stored, err := serv.ReadStoredConfig(context.Background(), sc.Store, sc.sealKey())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(stored, "ignore_related_limits: true") {
+		t.Fatalf("the every-row rule is not stored as a grant:\n%s", stored)
+	}
+}
+
+// seedLinkedRolesDatabase makes accounts on two plans with their
+// subscriptions and invoices.
+func seedLinkedRolesDatabase(t *testing.T, path string) {
+	t.Helper()
+	app, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer app.Close() //nolint:errcheck
+	for _, stmt := range []string{
+		`CREATE TABLE accounts (id INTEGER PRIMARY KEY, name TEXT, plan TEXT)`,
+		`CREATE TABLE subscriptions (id INTEGER PRIMARY KEY, account_id INTEGER REFERENCES accounts(id), seats INTEGER)`,
+		`CREATE TABLE invoices (id INTEGER PRIMARY KEY, account_id INTEGER REFERENCES accounts(id), amount INTEGER)`,
+		`INSERT INTO accounts (id, name, plan) VALUES (1, 'Acme', 'enterprise'), (2, 'Bolt', 'starter')`,
+		`INSERT INTO subscriptions (id, account_id, seats) VALUES (1, 1, 10), (2, 2, 3)`,
+		`INSERT INTO invoices (id, account_id, amount) VALUES (1, 1, 100), (2, 2, 300), (3, 1, 300)`,
+	} {
+		if _, err := app.Exec(stmt); err != nil {
+			t.Fatalf("seed %q: %v", stmt, err)
+		}
+	}
+}

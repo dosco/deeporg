@@ -176,6 +176,8 @@ A role decides which rows of each table a person can read. Under **Roles** on th
 - **Some rows**, where a column has a value you type, such as `region` is `EMEA`, or where a column holds the person's own email, such as `owner_email`. Each person with the role then sees only their own rows.
 - **None of it**, which hides the table from them as if it were not there.
 
+A rule that shows only some rows of a table also limits the tables linked to it. If a role sees only the enterprise accounts, it sees only the invoices, subscriptions and support tickets of those accounts, because each of those rows names its account. The form says under each table which links limit it. If a role should see every row of such a table anyway, choose **Every row** for it.
+
 Then give the role to people in the list below it, or to a teammate when you invite them. The limits apply to everything a person does, including what the agent looks up for them and the totals it counts. Admins still read every row.
 
 A rule takes one value. People who each need a different set of rows that no column describes, such as a list of 40 customers, need a role each for now.

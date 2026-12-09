@@ -82,15 +82,25 @@ func (s *graphjinService) databaseTables(source core.SourceConfig) []map[string]
 			who = tableForAdmins
 		}
 		name := tableAccessName(table, clash)
-		// The columns, for choosing which one a role's rule matches on.
+		// The columns, for choosing which one a role's rule matches on, and
+		// the foreign keys, for showing which tables a role's row rule
+		// carries to.
 		var columns []string
+		var links []map[string]string
 		for _, col := range s.tableColumns(source.Name, name) {
 			columns = append(columns, col.Name)
+			if target, _, ok := strings.Cut(col.ForeignKey, "."); ok && col.ForeignKeyDatabase == "" && !col.ForeignKeyRecursive && !strings.EqualFold(target, table.Name) {
+				links = append(links, map[string]string{"column": col.Name, "table": target})
+			}
 		}
 		sort.Strings(columns)
+		sort.SliceStable(links, func(i, j int) bool { return links[i]["column"] < links[j]["column"] })
 		row := map[string]any{"name": name, "access": who}
 		if len(columns) != 0 {
 			row["columns"] = columns
+		}
+		if len(links) != 0 {
+			row["links"] = links
 		}
 		out = append(out, row)
 	}

@@ -94,7 +94,7 @@ func TestAdminChoosesWhoCanReadEachTable(t *testing.T) {
 		t.Fatalf("the catalog does not offer a table open to everyone: %s", clip(got))
 	}
 	details := accountsGet(t, base+"/api/v1/setup/details", ada)
-	if !strings.Contains(details, `"table_list":[{"access":"everyone","columns":["account_id","id","name"],"name":"customers"},{"access":"everyone","columns":["customer_id","id","total"],"name":"orders"}]`) {
+	if !strings.Contains(details, `"table_list":[{"access":"everyone","columns":["account_id","id","name"],"name":"customers"},{"access":"everyone","columns":["customer_id","id","total"],"links":[{"column":"customer_id","table":"customers"}],"name":"orders"}]`) {
 		t.Fatalf("the tables are not listed as open to everyone: %s", clip(details))
 	}
 
@@ -133,7 +133,7 @@ func TestAdminChoosesWhoCanReadEachTable(t *testing.T) {
 	if !reads(base, sam, customersQuery, `"name"`) {
 		t.Fatal("hiding one table hid another, before any restart")
 	}
-	if details := accountsGet(t, base+"/api/v1/setup/details", ada); !strings.Contains(details, `{"access":"everyone","columns":["account_id","id","name"],"name":"customers"},{"access":"admins","columns":["customer_id","id","total"],"name":"orders"}`) {
+	if details := accountsGet(t, base+"/api/v1/setup/details", ada); !strings.Contains(details, `{"access":"everyone","columns":["account_id","id","name"],"name":"customers"},{"access":"admins","columns":["customer_id","id","total"],"links":[{"column":"customer_id","table":"customers"}],"name":"orders"}`) {
 		t.Fatalf("the admin's page does not show the change before any restart: %s", clip(details))
 	}
 	// To the teammate the hidden table is not there at all.
@@ -169,7 +169,7 @@ func TestAdminChoosesWhoCanReadEachTable(t *testing.T) {
 		t.Fatal("hiding one table hid another")
 	}
 	details = accountsGet(t, base+"/api/v1/setup/details", ada)
-	if !strings.Contains(details, `{"access":"everyone","columns":["account_id","id","name"],"name":"customers"},{"access":"admins","columns":["customer_id","id","total"],"name":"orders"}`) {
+	if !strings.Contains(details, `{"access":"everyone","columns":["account_id","id","name"],"name":"customers"},{"access":"admins","columns":["customer_id","id","total"],"links":[{"column":"customer_id","table":"customers"}],"name":"orders"}`) {
 		t.Fatalf("the admin's page does not show the change: %s", clip(details))
 	}
 	// A hidden table is still counted and listed for the admin, so it can be

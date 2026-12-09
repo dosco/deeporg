@@ -284,7 +284,13 @@ equals a fixed value, rows where a column equals the person's own email, or
 none. The rules are stored as the source's `access.grants` for that role, so
 the engine adds them as row filters to every query the person makes, the
 agent's included, and to totals. The email comes from the account store as the
-trusted `$user_email` variable, which a request cannot set. A table a role
+trusted `$user_email` variable, which a request cannot set. A rule that shows
+only some rows of a table carries to the tables that point at it through a
+foreign key: a role that reads only some accounts reads only the invoices of
+those accounts. The engine adds a related-table filter for this, so it holds in
+totals and nested selections too, and a row whose foreign key is empty is
+hidden. An admin can give a table "every row" to turn this off for that table,
+which is stored as `ignore_related_limits`. A table a role
 cannot read is left out of the catalog for that role only. Admins are not
 limited by roles. A role someone still has cannot be removed, and making a table
 admins-only or closed removes every role's rule for it.

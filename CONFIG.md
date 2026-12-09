@@ -2814,12 +2814,25 @@ sources:
               filter: '{ owner_email: { eq: $user_email } }'
             - name: salaries
               block: true
+        - role: enterprise_team
+          tables:
+            - name: accounts
+              filter: '{ plan: { eq: "enterprise" } }'
+            - name: payouts
+              ignore_related_limits: true
 ```
 
 With `identity.role_mode: union`, a caller with `finance` and `sales` reads every order without `amount`.
 
 - A grant replaces the source read mode for its role and table. It sets the columns and adds the filter. A grant with no `columns` reads every column.
-- `block: true` closes the table to the role, for reads and writes, and the role sees it as missing. A blocking grant takes no columns or filter.
+- `block: true` closes the table to the role, for reads and writes, and the role sees it as missing. A blocking grant takes no columns, filter or `ignore_related_limits`.
+- A grant's filter carries to the tables that point at its table through a foreign key. In the example, `enterprise_team` reads only the enterprise accounts, so it also reads only the invoices and subscriptions of those accounts, and only the payments of those invoices. GraphJin adds a related-table filter to those tables, such as `{ account: { plan: { eq: "enterprise" } } }` on `invoices`, so lists, totals and nested selections all follow it. The rules:
+  - Only a filter carries. A table the role cannot read, or reads in full, limits nothing that points at it.
+  - A table that points at several limited tables is limited by each of them.
+  - A table that points at one limited table through several columns shows a row when any of them reaches a row the role reads.
+  - A row whose foreign key is empty is hidden.
+  - The filter is followed through up to three foreign keys, and never back through a table already on the way. Self-references and foreign keys to another database are not followed.
+  - `ignore_related_limits: true` on a grant gives the role every row of that table again, and the table passes no limit on to the tables that point at it. Its own `filter`, if it has one, still applies.
 - If the source read mode is `account` or `owner`, GraphJin joins that filter with the grant filter by `and`. A grant never removes the account or owner filter.
 - A role without a grant for a table keeps the source read mode.
 - Grants cover reads only. Writes and deletes keep `access.write` and `access.delete`.
@@ -2830,12 +2843,12 @@ Config load fails when:
 
 - the role is not in `roles:`, and is not `user` or `anon`
 - a grant names a column that the database does not have, or a table that it does not have with a column list
-- a blocking grant has columns or a filter
-
-A grant with no column list for a table the database no longer has is skipped with a warning, so dropping a table does not stop the server from starting.
+- a blocking grant has columns, a filter or `ignore_related_limits`
 - a role has two grants for one table
 - the table is in `blocked_tables`, or its read mode is `blocked`
 - the source is not a database source
+
+A grant with no column list for a table the database no longer has is skipped with a warning, so dropping a table does not stop the server from starting.
 
 ### Groups
 

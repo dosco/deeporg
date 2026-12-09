@@ -1811,11 +1811,17 @@ type SourceAccessGrant struct {
 // The account or owner filter of the source mode still applies. A grant with
 // no columns reads every column. A grant with Block set closes the table to
 // the role instead, and carries no columns or filter.
+//
+// A row filter carries over to the tables that point at this one through a
+// foreign key: when a role reads only some accounts, it reads only the
+// invoices of those accounts. IgnoreRelatedLimits turns that off for this
+// table, so the role reads its rows whatever the tables it points at allow.
 type SourceAccessGrantTable struct {
-	Name    string   `mapstructure:"name" json:"name" yaml:"name" jsonschema:"title=Table Name"`
-	Columns []string `mapstructure:"columns" json:"columns,omitempty" yaml:"columns,omitempty" jsonschema:"title=Columns"`
-	Filter  string   `mapstructure:"filter" json:"filter,omitempty" yaml:"filter,omitempty" jsonschema:"title=Row Filter"`
-	Block   bool     `mapstructure:"block" json:"block,omitempty" yaml:"block,omitempty" jsonschema:"title=Block,description=Close the table to this role"`
+	Name                string   `mapstructure:"name" json:"name" yaml:"name" jsonschema:"title=Table Name"`
+	Columns             []string `mapstructure:"columns" json:"columns,omitempty" yaml:"columns,omitempty" jsonschema:"title=Columns"`
+	Filter              string   `mapstructure:"filter" json:"filter,omitempty" yaml:"filter,omitempty" jsonschema:"title=Row Filter"`
+	Block               bool     `mapstructure:"block" json:"block,omitempty" yaml:"block,omitempty" jsonschema:"title=Block,description=Close the table to this role"`
+	IgnoreRelatedLimits bool     `mapstructure:"ignore_related_limits" json:"ignore_related_limits,omitempty" yaml:"ignore_related_limits,omitempty" jsonschema:"title=Ignore Related Limits,description=Do not limit this table's rows by the row filters of the tables it points at through foreign keys"`
 }
 
 // SystemConfig controls GraphJin-owned capabilities and caller access to

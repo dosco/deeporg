@@ -243,10 +243,73 @@ function roleValue(role, roles) {
   return "user";
 }
 
+// relatedLimitHops is how many foreign keys a row rule is followed through,
+// as in the engine (core/source_access_related.go).
+const relatedLimitHops = 3;
+
+// relatedLimits works out, the way the engine does, which tables of one
+// database a role's row rules carry to. A rule that shows only some rows of
+// a table also limits the tables that point at it through a foreign key: a
+// role that sees only some accounts sees only the invoices of those
+// accounts, and only the payments of those invoices. A hidden table limits
+// nothing, and a table set to every row takes no limit and passes none on.
+// It returns, for each table that takes a limit, the tables it points at
+// that limit it.
+export function relatedLimits(tables, ruleFor) {
+  const byName = new Map();
+  for (const table of tables) {
+    byName.set(table.name.toLowerCase(), table);
+    byName.set(table.name.toLowerCase().split(".").pop(), table);
+  }
+  const readable = (table) => ruleFor(table.name)?.access !== "hidden";
+  function carried(table, depth, chain) {
+    if (ruleFor(table.name)?.access === "every" || depth >= relatedLimitHops) {
+      return [];
+    }
+    const out = [];
+    for (const link of table.links || []) {
+      const target = byName.get(String(link.table).toLowerCase());
+      if (!target || chain.includes(target) || out.includes(target.name) || !readable(target)) {
+        continue;
+      }
+      const next = [...chain, target];
+      if (ruleFor(target.name)?.access === "matching" || carried(target, depth + 1, next).length > 0) {
+        out.push(target.name);
+      }
+    }
+    return out;
+  }
+  const result = {};
+  for (const table of tables) {
+    if (readable(table)) {
+      const from = carried(table, 0, [table]);
+      if (from.length > 0) {
+        result[table.name] = from;
+      }
+    }
+  }
+  return result;
+}
+
+// listWords joins names into "a", "a and b" or "a, b and c".
+function listWords(names) {
+  const items = names.map((name) => <span key={name} className="font-mono">{name}</span>);
+  return items.flatMap((item, i) => (i === 0 ? [item] : [i === items.length - 1 ? " and " : ", ", item]));
+}
+
+// carriedSentence says which rows of a table a role sees because of the
+// tables it points at.
+function carriedSentence(table, from) {
+  return <>Only the <span className="font-mono">{table}</span> of {listWords(from)} this role can see.</>;
+}
+
 // ruleSummary says in a few words what one rule of a role does.
 function ruleSummary(rule) {
   if (rule.access === "hidden") {
     return <><span className="font-mono">{rule.table}</span>: none of it</>;
+  }
+  if (rule.access === "every") {
+    return <><span className="font-mono">{rule.table}</span>: every row, including those linked to rows this role cannot see</>;
   }
   const what = rule.equals === "email" ? "the person's email" : <span className="font-mono">{rule.value}</span>;
   return <><span className="font-mono">{rule.table}</span>: rows where <span className="font-mono">{rule.column}</span> is {what}</>;
@@ -331,6 +394,15 @@ function Roles({ roles, databases, onSaved, onRestarted }) {
                 {role.rules.map((rule) => (
                   <li key={`${rule.database}:${rule.table}`}>{ruleSummary(rule)}</li>
                 ))}
+                {databases.flatMap((database) => {
+                  const ruleFor = (table) => role.rules.find((rule) => rule.database === database.name && rule.table === table);
+                  const open = (database.table_list || []).filter((table) => table.access === "everyone");
+                  return Object.entries(relatedLimits(open, ruleFor))
+                    .filter(([table]) => !ruleFor(table))
+                    .map(([table, from]) => (
+                      <li key={`linked:${database.name}:${table}`}><span className="font-mono">{table}</span>: only those of {listWords(from)} this role can see</li>
+                    ));
+                })}
                 {(role.custom || []).map((rule) => (
                   <li key={`custom:${rule.database}:${rule.table}`}><span className="font-mono">{rule.table}</span>: a rule written in the configuration, which this page leaves as it is</li>
                 ))}
@@ -394,8 +466,8 @@ function RoleEditor({ role, databases, onCancel, onSaved, onRestarted }) {
     setError("");
     try {
       const list = Object.values(rules).map((rule) => (
-        rule.access === "hidden"
-          ? { database: rule.database, table: rule.table, access: "hidden" }
+        rule.access === "hidden" || rule.access === "every"
+          ? { database: rule.database, table: rule.table, access: rule.access }
           : { database: rule.database, table: rule.table, access: "matching", column: rule.column, equals: rule.equals, value: rule.equals === "value" ? rule.value : "" }
       ));
       const reply = await saveRole(name.trim(), list);
@@ -423,13 +495,21 @@ function RoleEditor({ role, databases, onCancel, onSaved, onRestarted }) {
         </label>
       )}
       <p className="text-muted-foreground">Choose what people with this role see of each table. Admin-only and hidden tables are not listed, because they stay that way for every role.</p>
-      {open.map((database) => (
+      <p className="text-muted-foreground">When the role sees only some rows of a table, it also sees only the rows of other tables that are linked to those rows. For example, if it sees only some accounts, it sees only the invoices of those accounts. Choose every row for a table to show all of its rows anyway.</p>
+      {open.map((database) => {
+        const linked = relatedLimits(database.tables, (name) => rules[`${database.name}:${name}`]);
+        return (
         <div key={database.name} className="grid gap-2">
           {open.length > 1 && <p className="font-mono text-muted-foreground">{database.name}</p>}
           <ul className="grid gap-3">
             {database.tables.map((table) => {
               const rule = ruleFor(database.name, table);
-              const choice = rule ? (rule.access === "hidden" ? "none" : "some") : "all";
+              const choice = rule ? ({ hidden: "none", every: "every" }[rule.access] || "some") : "all";
+              const from = linked[table.name] || [];
+              // The links a table would take if it were not set to every row.
+              const reachable = choice === "every"
+                ? relatedLimits(database.tables, (name) => (name === table.name ? undefined : rules[`${database.name}:${name}`]))[table.name] || []
+                : from;
               return (
                 <li key={table.name} className="grid gap-2">
                   <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-4">
@@ -441,14 +521,21 @@ function RoleEditor({ role, databases, onCancel, onSaved, onRestarted }) {
                       disabled={pending}
                       onChange={(event) => {
                         const value = event.target.value;
-                        setRule(database.name, table, value === "all" ? null : { access: value === "none" ? "hidden" : "matching" });
+                        setRule(database.name, table, value === "all" ? null : { access: { none: "hidden", every: "every" }[value] || "matching" });
                       }}
                     >
-                      <option value="all">all of it</option>
+                      <option value="all">{reachable.length > 0 ? "linked rows" : "all of it"}</option>
+                      {(reachable.length > 0 || choice === "every") && <option value="every">every row</option>}
                       <option value="some">some rows</option>
                       <option value="none">none of it</option>
                     </Select>
                   </div>
+                  {choice !== "none" && choice !== "every" && from.length > 0 && (
+                    <p className="pl-4 text-muted-foreground">{carriedSentence(table.name, from)}</p>
+                  )}
+                  {choice === "every" && reachable.length > 0 && (
+                    <p className="pl-4 text-muted-foreground">Every row, including <span className="font-mono">{table.name}</span> of {listWords(reachable)} this role cannot see.</p>
+                  )}
                   {choice === "some" && (
                     <div className="flex flex-wrap items-center gap-2 pl-4 text-muted-foreground">
                       <span>rows where</span>
@@ -472,7 +559,8 @@ function RoleEditor({ role, databases, onCancel, onSaved, onRestarted }) {
             })}
           </ul>
         </div>
-      ))}
+        );
+      })}
       {error && <p role="alert" className="text-destructive">{error}</p>}
       <div className="flex flex-wrap items-center gap-4">
         <Button type="submit" variant="secondary" disabled={pending || !name.trim()}>

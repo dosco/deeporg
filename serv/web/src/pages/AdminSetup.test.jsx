@@ -225,6 +225,56 @@ describe("admin setup", () => {
     });
   });
 
+  it("shows which tables a row rule carries to, and lets a table show every row", async () => {
+    const table_list = [
+      { name: "accounts", access: "everyone", columns: ["id", "plan"] },
+      { name: "invoices", access: "everyone", columns: ["account_id", "id", "subscription_id"], links: [{ column: "account_id", table: "accounts" }, { column: "subscription_id", table: "subscriptions" }] },
+      { name: "payments", access: "everyone", columns: ["id", "invoice_id"], links: [{ column: "invoice_id", table: "invoices" }] },
+      { name: "subscriptions", access: "everyone", columns: ["account_id", "id"], links: [{ column: "account_id", table: "accounts" }] },
+      { name: "audit", access: "admins", columns: ["account_id", "id"], links: [{ column: "account_id", table: "accounts" }] },
+    ];
+    let roles = [];
+    const fetchMock = stubFetch((method, url, options) => {
+      if (method === "POST" && url === "/api/v1/setup/roles") {
+        const body = JSON.parse(options.body);
+        roles = [{ name: body.name, people: 0, rules: body.rules }];
+        return { status: 200, body: { name: body.name, restarting: false, boot: "b1" } };
+      }
+      return { status: 200, body: { ...details, databases: [{ name: "sample", type: "sqlite", tables: 5, table_list }], roles } };
+    });
+    renderPage(admin);
+
+    fireEvent.click(await screen.findByRole("button", { name: "Make a role" }));
+    fireEvent.change(screen.getByLabelText(/^Name/), { target: { value: "enterprise_team" } });
+    // Nothing is limited yet, so no table offers every row.
+    expect(screen.queryByRole("option", { name: "every row" })).not.toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText("What the role sees of accounts"), { target: { value: "some" } });
+    fireEvent.change(screen.getByLabelText("Column of accounts the rows match on"), { target: { value: "plan" } });
+    fireEvent.change(screen.getByLabelText("Value of accounts.plan"), { target: { value: "enterprise" } });
+    expect(screen.getByText((_, el) => el?.tagName === "P" && el.textContent === "Only the invoices of accounts and subscriptions this role can see.")).toBeInTheDocument();
+    expect(screen.getByText((_, el) => el?.tagName === "P" && el.textContent === "Only the payments of invoices this role can see.")).toBeInTheDocument();
+    expect(screen.getByLabelText("What the role sees of invoices")).toHaveDisplayValue("linked rows");
+
+    // Invoices show every row, so payments are no longer limited through them.
+    fireEvent.change(screen.getByLabelText("What the role sees of invoices"), { target: { value: "every" } });
+    expect(screen.getByText((_, el) => el?.tagName === "P" && el.textContent === "Every row, including invoices of accounts and subscriptions this role cannot see.")).toBeInTheDocument();
+    expect(screen.queryByText((_, el) => el?.tagName === "P" && el.textContent.startsWith("Only the payments"))).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Make the role" }));
+
+    expect(await screen.findByText("enterprise_team")).toBeInTheDocument();
+    expect(screen.getByText(rule("subscriptions: only those of accounts this role can see"))).toBeInTheDocument();
+    expect(screen.getByText(rule("invoices: every row, including those linked to rows this role cannot see"))).toBeInTheDocument();
+    const post = fetchMock.mock.calls.find(([url, options]) => url === "/api/v1/setup/roles" && options?.method === "POST");
+    expect(JSON.parse(post[1].body)).toEqual({
+      name: "enterprise_team",
+      rules: [
+        { database: "sample", table: "accounts", access: "matching", column: "plan", equals: "value", value: "enterprise" },
+        { database: "sample", table: "invoices", access: "every" },
+      ],
+    });
+  });
+
   it("gives people a role, and removes only a role nobody has", async () => {
     let roles = [
       { name: "reps", people: 1, rules: [{ database: "sample", table: "deals", access: "matching", column: "owner_email", equals: "email" }] },

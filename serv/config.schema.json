@@ -2127,6 +2127,16 @@
 				"filter": {
 					"type": "string",
 					"title": "Row Filter"
+				},
+				"block": {
+					"type": "boolean",
+					"title": "Block",
+					"description": "Close the table to this role"
+				},
+				"ignore_related_limits": {
+					"type": "boolean",
+					"title": "Ignore Related Limits",
+					"description": "Do not limit this table's rows by the row filters of the tables it points at through foreign keys"
 				}
 			},
 			"additionalProperties": false,

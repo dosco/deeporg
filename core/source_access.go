@@ -26,6 +26,17 @@ func (gj *graphjinEngine) applySourceAccessRules(dbinfo *sdata.DBInfo, database 
 	adminRoles := stringSet(gj.conf.EffectiveIdentityConfig().AdminRoles)
 	grants := newSourceGrantIndex(source.Name, access)
 
+	// Each role's rule for each table is worked out first, so the row
+	// filters can then be carried to the tables that point at them.
+	n := len(dbinfo.Tables)
+	ruled := make([]bool, n)
+	tableRules := make(map[string][]RoleTable, len(roles))
+	tableGrants := make(map[string][]*sourceGrantEntry, len(roles))
+	for _, role := range roles {
+		tableRules[role] = make([]RoleTable, n)
+		tableGrants[role] = make([]*sourceGrantEntry, n)
+	}
+
 	for i := range dbinfo.Tables {
 		table := &dbinfo.Tables[i]
 		if table.Type == "remote" || table.Type == "managed" {
@@ -63,6 +74,7 @@ func (gj *graphjinEngine) applySourceAccessRules(dbinfo *sdata.DBInfo, database 
 			tableDelete = AccessModeBlocked
 		}
 
+		ruled[i] = true
 		for _, role := range roles {
 			rt, err := sourceAccessRoleTable(role, adminRoles, table, access, tableRead, tableWrite, tableDelete)
 			if err != nil {
@@ -78,8 +90,22 @@ func (gj *graphjinEngine) applySourceAccessRules(dbinfo *sdata.DBInfo, database 
 						return err
 					}
 				}
+				tableGrants[role][i] = grant
 			}
-			appendRuntimeRoleTableCore(gj.conf, role, rt)
+			tableRules[role][i] = rt
+		}
+	}
+
+	links := relatedLinks(dbinfo)
+	for _, role := range roles {
+		rules := tableRules[role]
+		if !roleInSet(role, adminRoles) {
+			gj.carryRowFilters(source.Name, role, dbinfo, links, ruled, rules, tableGrants[role])
+		}
+		for i := range rules {
+			if ruled[i] {
+				appendRuntimeRoleTableCore(gj.conf, role, rules[i])
+			}
 		}
 	}
 	for _, skipped := range grants.skippedMissing() {

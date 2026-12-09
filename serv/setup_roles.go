@@ -25,6 +25,11 @@ import (
 // default, so no rule is kept), only the rows where a column equals a value
 // or the person's own email, or none at all.
 //
+// A rule that shows only some rows of a table carries to the tables that
+// point at it: the engine shows only the invoices of the accounts a role
+// sees. A table can be given every row instead, which is kept as a grant
+// with ignore_related_limits.
+//
 // The rules are kept in the stored configuration as the role's name under
 // roles and as grants under each database's access, which the engine already
 // enforces for every query, including totals and the agent's own queries. A
@@ -37,6 +42,9 @@ const (
 
 	ruleMatching = "matching"
 	ruleHidden   = "hidden"
+	// ruleEvery shows every row of a table, even those that point at rows
+	// another rule of the role hides.
+	ruleEvery = "every"
 
 	equalsValue = "value"
 	equalsEmail = "email"
@@ -173,6 +181,13 @@ func consoleRule(database string, table core.SourceAccessGrantTable) (roleRule, 
 		return rule, true
 	}
 	filter := strings.TrimSpace(table.Filter)
+	if table.IgnoreRelatedLimits {
+		if filter != "" {
+			return rule, false
+		}
+		rule.Access = ruleEvery
+		return rule, true
+	}
 	if m := emailRuleFilter.FindStringSubmatch(filter); m != nil {
 		rule.Access, rule.Column, rule.Equals = ruleMatching, m[1], equalsEmail
 		return rule, true
@@ -226,9 +241,12 @@ func (s *graphjinService) grantForRule(rule roleRule) (core.SourceAccessGrantTab
 	case ruleHidden:
 		grant.Block = true
 		return grant, nil
+	case ruleEvery:
+		grant.IgnoreRelatedLimits = true
+		return grant, nil
 	case ruleMatching:
 	default:
-		return grant, fmt.Errorf("a rule for %s is matching rows or hidden", rule.Table)
+		return grant, fmt.Errorf("a rule for %s is matching rows, every row or hidden", rule.Table)
 	}
 	var column *core.ColumnInfo
 	for _, col := range s.tableColumns(rule.Database, rule.Table) {

@@ -38,8 +38,8 @@ func (c *Config) validateSourceAccessGrants(source, kind string, access SourceAc
 			if name == "" {
 				return fmt.Errorf("%s: name is required", tpath)
 			}
-			if table.Block && (len(table.Columns) != 0 || strings.TrimSpace(table.Filter) != "") {
-				return fmt.Errorf("%s: a grant that blocks the table takes no columns or filter", tpath)
+			if table.Block && (len(table.Columns) != 0 || strings.TrimSpace(table.Filter) != "" || table.IgnoreRelatedLimits) {
+				return fmt.Errorf("%s: a grant that blocks the table takes no columns, filter or ignore_related_limits", tpath)
 			}
 			for _, col := range table.Columns {
 				if strings.TrimSpace(col) == "" {
