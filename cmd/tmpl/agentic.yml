@@ -36,7 +36,6 @@ mcp:
     scopes: ["mcp"]
     dynamic_client_registration: true
     client_id_metadata_documents: true
-  allow_config_updates: false
   allow_mutations: true
   allow_raw_queries: false
   allow_workflow_execution: false

@@ -9,7 +9,6 @@ watches:
 
 mcp:
   disable: false
-  allow_config_updates: false
   allow_mutations: false
   allow_raw_queries: false
   allow_workflow_execution: true

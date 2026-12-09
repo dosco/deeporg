@@ -93,8 +93,6 @@ func applySourceCapabilityMCPDefaults(conf *Config) {
 
 func (c *Config) setMCPFlag(flag string, value bool) {
 	switch flag {
-	case featurecap.MCPAllowConfigUpdates:
-		c.MCP.AllowConfigUpdates = value
 	case featurecap.MCPAllowSchemaReload:
 		c.MCP.AllowSchemaReload = value
 	case featurecap.MCPAllowSchemaUpdates:

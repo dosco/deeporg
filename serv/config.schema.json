@@ -1465,12 +1465,6 @@
 					"description": "CursorCacheSize max entries for in-memory cursor cache fallback (default: 10000)",
 					"default": 10000
 				},
-				"allow_config_updates": {
-					"type": "boolean",
-					"title": "Allow Config Updates",
-					"description": "AllowConfigUpdates enables MCP tools that can modify GraphJin configuration\nWARNING: Allows LLMs to change database connections, table configs, and roles\nOnly enable in trusted environments. Default: false",
-					"default": false
-				},
 				"allow_schema_reload": {
 					"type": "boolean",
 					"title": "Allow Schema Reload",

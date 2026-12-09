@@ -17,7 +17,8 @@ func TestNextForConfigUpdate_ConnectionFailed(t *testing.T) {
 	if next.StateCode != "config_connection_failed" {
 		t.Fatalf("expected state_code=config_connection_failed, got %s", next.StateCode)
 	}
-	if next.RecommendedTool != "" {
-		t.Fatalf("expected no recommended_tool for removed discovery tool, got %s", next.RecommendedTool)
+	// Dev mode always has update_current_config, so the retry points at it.
+	if next.RecommendedTool != "update_current_config" {
+		t.Fatalf("expected recommended_tool update_current_config, got %s", next.RecommendedTool)
 	}
 }

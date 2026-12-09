@@ -51,9 +51,10 @@ func (c *Config) mcpDisabled() bool {
 }
 
 func (c *Config) systemControlPlaneEnabled() bool {
-	return c != nil && c.agenticSurfaceEnabled() && (c.effectiveFeatureCapability(featurecap.KindSystem, featurecap.KeySecurityRead) ||
-		c.effectiveFeatureCapability(featurecap.KindSystem, featurecap.KeyConfigRead) ||
-		c.effectiveFeatureCapability(featurecap.KindSystem, featurecap.KeyConfigWrite))
+	// gj_config is always writable by an admin (an agent's change is held
+	// for approval), so the control plane is mounted wherever the agentic
+	// surface is.
+	return c != nil && c.agenticSurfaceEnabled()
 }
 
 func (c *Config) workflowsEnabled() bool {

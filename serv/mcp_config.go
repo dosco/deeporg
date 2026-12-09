@@ -44,8 +44,7 @@ func (ms *mcpServer) registerConfigTools() {
 		),
 	), ms.handleGetCurrentConfig)
 
-	// The update tool definition is always built: validate_config shares its
-	// payload schema even when config updates are disabled.
+	// validate_config shares the update tool's payload schema.
 	updateTool := mcp.NewTool(
 		"update_current_config",
 		mcp.WithDescription("Compatibility tool for the GraphQL control-plane mutation gj_config(id: \"current\", update: ...). Update GraphJin configuration and automatically reload. "+
@@ -347,10 +346,11 @@ func (ms *mcpServer) registerConfigTools() {
 	validateTool.InputSchema.Properties = validateProps
 	ms.srv.AddTool(validateTool, ms.handleValidateConfig)
 
-	// update_current_config - only when allow_config_updates is enabled
-	if ms.service.conf().MCP.AllowConfigUpdates {
-		ms.srv.AddTool(updateTool, ms.handleUpdateCurrentConfig)
-	}
+	// update_current_config: these tools exist only in dev mode, the
+	// API-only service, where the MCP client is the developer's own tool
+	// editing their dev.yml. On a deployed server an MCP client's change is
+	// held for an admin's approval (agent_config_guard.go).
+	ms.srv.AddTool(updateTool, ms.handleUpdateCurrentConfig)
 }
 
 // handleValidateConfig runs the update pipeline in validate mode: full
@@ -2438,7 +2438,7 @@ func validateMCPConfigPatch(patch map[string]interface{}) ([]string, error) {
 			return changes, fmt.Errorf("mcp.%s must be boolean", key)
 		}
 		switch key {
-		case "allow_workflow_updates", "allow_workflow_execution", "allow_config_updates", "allow_schema_reload", "allow_schema_updates", "allow_dev_tools", "allow_raw_queries", "legacy_discovery":
+		case "allow_workflow_updates", "allow_workflow_execution", "allow_schema_reload", "allow_schema_updates", "allow_dev_tools", "allow_raw_queries", "legacy_discovery":
 			changes = append(changes, "updated mcp."+key)
 		default:
 			return changes, fmt.Errorf("unsupported mcp config key: %s", key)
@@ -2460,8 +2460,6 @@ func applyMCPConfigPatch(conf *Config, patch map[string]interface{}) ([]string, 
 			conf.MCP.AllowWorkflowUpdates = v
 		case "allow_workflow_execution":
 			conf.MCP.AllowWorkflowExecution = v
-		case "allow_config_updates":
-			conf.MCP.AllowConfigUpdates = v
 		case "allow_schema_reload":
 			conf.MCP.AllowSchemaReload = v
 		case "allow_schema_updates":

@@ -11,7 +11,7 @@ This file is the exhaustive field reference. If you want the mental model first 
 - **Many ways to change it**, not just editing YAML:
   - Editor autocomplete via a `# yaml-language-server: $schema=./config.schema.json` modeline (scaffolded automatically).
   - The `deeporg config` CLI — `get`, `set`, `unset`, `explain`, `validate`, `schema`, `docs` — offline and comment-preserving.
-  - The built-in agent (natural-language config recipes) and, in dev, the `get_current_config` / `validate_config` / `update_current_config` MCP tools.
+  - The built-in agent, for an admin (natural-language config recipes): it proposes a change, held for the admin's approval. In dev, the API-only service, the `get_current_config` / `validate_config` / `update_current_config` MCP tools.
   - The `gj_config` GraphQL control plane (reflects both halves, secrets redacted).
 
 Run `deeporg config docs` (or `deeporg serve new`) for the annotated example templates that document every option inline.
@@ -320,7 +320,6 @@ sources:
     kind: graphjin
     capabilities:
       catalog.read: true
-      config.write: false
     access:
       roots:
         gj_catalog: public
@@ -336,7 +335,6 @@ sources:
 system:
   capabilities:
     catalog.read: true
-    config.write: false
   root_access:
     gj_catalog: public
     gj_config: admin
@@ -418,7 +416,7 @@ Deployment modes:
 | `code` | `code.search`, `code.read`, `code.write`, `code.watch`, `code.infer_db_refs` |
 | `file` | `files.list`, `files.read`, `files.write`, `files.delete`, `files.watch` |
 | `api` | `api.read`, `api.write`, `api.delete` |
-System capabilities live under `system.capabilities`: `catalog.read`, `security.read`, `config.read`, `config.write`, `runtime.read`, `raw_graphql.query`, `raw_graphql.mutate`, `schema.reload`, `schema.write`, `dev_tools.read`, and `legacy_discovery.read`.
+System capabilities live under `system.capabilities`: `catalog.read`, `security.read`, `config.read`, `runtime.read`, `raw_graphql.query`, `raw_graphql.mutate`, `schema.reload`, `schema.write`, `dev_tools.read`, and `legacy_discovery.read`.
 
 Workflow capabilities live under `workflows.capabilities`: `execute`, `read`, and `write`.
 
@@ -1168,7 +1166,6 @@ Model Context Protocol (MCP) enables AI assistants to interact with GraphJin.
 | `mcp.only` | boolean | `false` | MCP-only mode; legacy HTTP helpers remain only when `mcp.legacy_discovery` is true |
 | `mcp.cursor_cache_ttl` | integer | `1800` | Cursor cache TTL in seconds (30 min) |
 | `mcp.cursor_cache_size` | integer | `10000` | Max in-memory cursor cache entries |
-| `mcp.allow_config_updates` | boolean | `false` | Allow LLMs to modify config (dangerous) |
 | `mcp.config_update_timeout` | integer | `3600` | Seconds a `gj_config` mutation or `update_current_config` call may run. An update that changes an API source rediscovers every database source |
 | `mcp.allow_schema_reload` | boolean | `false` | Allow schema reload via MCP (auto-enabled in dev mode) |
 | `mcp.allow_workflow_execution` | boolean | `false` | Allow legacy `execute_workflow` MCP tool; GraphQL `gj_workflow_execution` is controlled by `read_only` table/source config |
@@ -1192,7 +1189,6 @@ mcp:
   stdio_user_role: "admin"
   cursor_cache_ttl: 3600
   cursor_cache_size: 5000
-  allow_config_updates: false  # Keep disabled for security
   allow_schema_reload: true  # Enabled by default in dev mode
   allow_workflow_execution: false
   oauth:

@@ -64,15 +64,6 @@ var (
 		"an admin approves the held change, or makes it from the console's admin pages, the deeporg CLI on the server, or the config files")
 )
 
-// mcpCallerIsAgent reports whether an MCP client on this server is treated
-// as an agent. On a deployed server (agentic or prod) it always is: it acts
-// for whoever connected it. In dev mode the client is the developer's own
-// tool editing their own project's dev.yml, as an editor would, so the dev
-// config tools keep working there.
-func mcpCallerIsAgent(conf *Config) bool {
-	return effectiveMode(conf) != modeDev
-}
-
 // configWriteAction reports whether a capability action changes configuration.
 func configWriteAction(action string) bool {
 	return strings.HasPrefix(strings.ToLower(strings.TrimSpace(action)), "gj_config.")
@@ -90,6 +81,15 @@ func configChangeActions(actions []string) (touches, only bool) {
 		}
 	}
 	return touches, touches && only
+}
+
+// mcpCallerIsAgent reports whether an MCP client on this server is treated
+// as an agent. On a deployed server (agentic or prod) it always is: it acts
+// for whoever connected it. In dev mode, the API-only service, the client is
+// the developer's own tool editing their own project's dev.yml, as an editor
+// would, so the dev config tools keep working there.
+func mcpCallerIsAgent(conf *Config) bool {
+	return effectiveMode(conf) != modeDev
 }
 
 // --- proposing ----------------------------------------------------------------
@@ -179,8 +179,8 @@ func (s *graphjinService) proposeConfigChange(ctx context.Context, query string,
 	if s.conf().Agent.ReadOnly {
 		return configRefusal(errors.New("configuration changes are blocked: the agent is read-only on this server")), nil, nil
 	}
-	if !s.conf().MCP.AllowConfigUpdates || controlPlaneTableReadOnly(s.conf(), s.metadataDB(), "gj_config") {
-		return configRefusal(errors.New("configuration changes are blocked on this server, so the agent cannot propose one; an admin changes the config files instead")), nil, nil
+	if controlPlaneTableReadOnly(s.conf(), s.metadataDB(), "gj_config") {
+		return configRefusal(errors.New("configuration changes are blocked on this server: gj_config is read-only, so the agent cannot propose one; an admin changes the config files instead")), nil, nil
 	}
 	if !s.approvalsEnabled() {
 		return configRefusal(errors.New("configuration changes from an agent are blocked on this server: it cannot hold a change for an admin's approval; " +
@@ -368,7 +368,7 @@ func (s *graphjinService) checkConfigApproval(ctx context.Context, row map[strin
 	if !s.callerIsAdmin(ctx) {
 		return fmt.Errorf("only an admin can approve a configuration change")
 	}
-	if s.conf().Agent.ReadOnly || !s.conf().MCP.AllowConfigUpdates || controlPlaneTableReadOnly(s.conf(), s.metadataDB(), "gj_config") {
+	if s.conf().Agent.ReadOnly || controlPlaneTableReadOnly(s.conf(), s.metadataDB(), "gj_config") {
 		return fmt.Errorf("configuration changes are switched off on this server, so the approval cannot run")
 	}
 	preview := mapFromAny(parseJSONValue(stringMapValue(row, "preview_json")))

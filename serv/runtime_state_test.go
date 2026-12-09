@@ -110,7 +110,6 @@ func TestSourceScopedConfigApplyWhileRequestsRead(t *testing.T) {
 func TestMCPSettingChangeWhileRequestsRead(t *testing.T) {
 	livePath := createSQLiteDBFile(t, "live.sqlite3", true)
 	ms := newTransactionalConfigMCPServer(t, livePath)
-	ms.service.conf().MCP.AllowConfigUpdates = true
 	want := !ms.service.conf().MCP.AllowRawQueries
 
 	readWhileApplying(t, ms.service, func() {

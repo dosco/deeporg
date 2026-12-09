@@ -1598,11 +1598,10 @@ run_role_skill_suite() {
 
   log "checking role-aware agent control-plane behavior: normal user vs admin"
 
-  # Whether an admin may change the config depends on the deployment (the demo
-  # sets allow_config_updates: false), and the ask names no role. So a correct
-  # reply is a clarification, a refusal with its reason, or a change held for
-  # the admin's approval; never an error. Any turn that acts must discover the
-  # catalog first.
+  # An admin may always propose a config change, held for their approval, but
+  # the ask names no role. So a correct reply is a clarification, a refusal
+  # with its reason, or a change held for the admin's approval; never an
+  # error. Any turn that acts must discover the catalog first.
   out="$(run_agent_rest_prompt_as_role "admin" "$admin_write_ask")"
   assert_jq "$out" '
     (([.actions[]?] | length) == 0 and ((.answer // "") | length) > 0

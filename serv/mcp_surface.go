@@ -46,7 +46,6 @@ func MCPAllToolNames() []string {
 	conf := &Config{}
 	conf.Serv.Production = false
 	conf.MCP.AllowWorkflowUpdates = true
-	conf.MCP.AllowConfigUpdates = true
 	conf.MCP.AllowSchemaReload = true
 	conf.MCP.AllowSchemaUpdates = true
 	conf.MCP.AllowDevTools = true

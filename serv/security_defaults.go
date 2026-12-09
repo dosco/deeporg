@@ -87,8 +87,6 @@ func defaultControlPlaneTableReadOnly(conf *Config, table string) bool {
 		return !conf.effectiveFeatureCapability(featurecap.KindWorkflows, featurecap.KeyWorkflowWrite)
 	case "gj_workflow_execution":
 		return !conf.effectiveFeatureCapability(featurecap.KindWorkflows, featurecap.KeyWorkflowExecute)
-	case "gj_config":
-		return !conf.effectiveFeatureCapability(featurecap.KindSystem, featurecap.KeyConfigWrite)
 	case "gj_catalog", "gj_security", "gj_runtime":
 		return true
 	default:

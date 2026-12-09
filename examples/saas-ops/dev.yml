@@ -28,7 +28,6 @@ auth:
   development: true
 
 mcp:
-  allow_config_updates: false
   allow_workflow_updates: false
   allow_schema_reload: false
   allow_schema_updates: false
@@ -88,7 +87,6 @@ system:
     catalog.read: true
     security.read: true
     config.read: true
-    config.write: false
     runtime.read: true
     raw_graphql.query: true
     raw_graphql.mutate: true

@@ -65,7 +65,6 @@ func TestGJConfigSwitchesAgentModelSourceWithoutReload(t *testing.T) {
 
 	dbPath := createSQLiteDBFile(t, "agent-key.sqlite3", true)
 	ms := newTransactionalConfigMCPServerWithOptions(t, dbPath, false, viper.New())
-	ms.service.conf().MCP.AllowConfigUpdates = true
 	ms.service.conf().Agent = AgentConfig{Enabled: true, Provider: "anthropic", Model: "gpt-4.1-mini", BaseURL: oldSrv.URL, APIKeyFile: oldKey}
 	ms.service.conf().agentKeyFileDir = keyDir
 
@@ -141,7 +140,6 @@ func TestGJConfigBadModelSourceFailsRequestClosed(t *testing.T) {
 	writeAgentKey(t, keyFile, "sk-live")
 	dbPath := createSQLiteDBFile(t, "agent-bad.sqlite3", true)
 	ms := newTransactionalConfigMCPServerWithOptions(t, dbPath, false, viper.New())
-	ms.service.conf().MCP.AllowConfigUpdates = true
 	ms.service.conf().Agent = AgentConfig{Enabled: true, Provider: "openai", APIKeyFile: keyFile}
 	ms.service.conf().agentKeyFileDir = keyDir
 

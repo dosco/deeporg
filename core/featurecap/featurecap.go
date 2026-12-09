@@ -32,7 +32,6 @@ const (
 const EnforcementRuntime = "runtime"
 
 const (
-	MCPAllowConfigUpdates   = "allow_config_updates"
 	MCPAllowSchemaReload    = "allow_schema_reload"
 	MCPAllowSchemaUpdates   = "allow_schema_updates"
 	MCPAllowRawQueries      = "allow_raw_queries"
@@ -43,10 +42,14 @@ const (
 )
 
 const (
-	KeyCatalogRead         = "catalog.read"
-	KeySecurityRead        = "security.read"
-	KeyConfigRead          = "config.read"
-	KeyConfigWrite         = "config.write"
+	KeyCatalogRead  = "catalog.read"
+	KeySecurityRead = "security.read"
+	KeyConfigRead   = "config.read"
+	// RetiredConfigWrite was the switch for configuration writes. An admin
+	// always may change configuration, and an agent or MCP client acting for
+	// one only proposes a change held for approval, so there is nothing to
+	// switch. Older files that still set it load; the key does nothing.
+	RetiredConfigWrite     = "config.write"
 	KeyRuntimeRead         = "runtime.read"
 	KeyRawGraphQLQuery     = "raw_graphql.query"
 	KeyRawGraphQLMutate    = "raw_graphql.mutate"
@@ -101,7 +104,6 @@ var definitions = []Definition{
 	def(KindSystem, KeyCatalogRead, ActionRead, true, true, true, "medium", false, "Read the GraphJin catalog."),
 	def(KindSystem, KeySecurityRead, ActionRead, true, false, false, "high", false, "Read detailed GraphJin security audit rows."),
 	def(KindSystem, KeyConfigRead, ActionRead, true, false, true, "high", false, "Read GraphJin configuration rows."),
-	def(KindSystem, KeyConfigWrite, ActionWrite, true, false, false, "critical", true, "Write GraphJin configuration.", mcp(MCPAllowConfigUpdates)),
 	def(KindSystem, KeyRuntimeRead, ActionRead, true, false, true, "medium", false, "Read compact GraphJin runtime status and recent redacted events."),
 	def(KindSystem, KeyRawGraphQLQuery, ActionQuery, true, false, false, "high", false, "Execute raw GraphQL queries through MCP.", mcp(MCPAllowRawQueries)),
 	def(KindSystem, KeyRawGraphQLMutate, ActionMutate, true, false, false, "critical", true, "Execute raw GraphQL mutations through MCP.", mcp(MCPAllowMutations)),

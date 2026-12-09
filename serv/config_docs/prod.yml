@@ -125,10 +125,6 @@ mcp:
     dynamic_client_registration: true
     client_id_metadata_documents: true
 
-  # SECURITY: Config updates disabled in production
-  # Databases, tables, roles must be configured in this file or via hot deploy
-  allow_config_updates: false
-
   # Allow mutations (insert/update/delete) through MCP
   allow_mutations: true
 

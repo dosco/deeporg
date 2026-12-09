@@ -216,6 +216,9 @@ func (c *Config) ValidateIsSourcesUsed() error {
 
 func (c *Config) validateFeatureConfig() error {
 	for key := range c.System.Capabilities {
+		if key == featurecap.RetiredConfigWrite {
+			continue
+		}
 		if _, ok := featurecap.Lookup(featurecap.KindSystem, key); !ok {
 			return fmt.Errorf("system.capabilities.%s: unsupported capability (supported: %s)", key, featurecap.ValidKeyList(featurecap.KindSystem))
 		}

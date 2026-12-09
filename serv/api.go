@@ -51,6 +51,7 @@ import (
 	gjagent "github.com/dosco/graphjin/agent/v3"
 	"github.com/dosco/graphjin/auth/v3"
 	"github.com/dosco/graphjin/core/v3"
+	"github.com/dosco/graphjin/core/v3/featurecap"
 	otelPlugin "github.com/dosco/graphjin/plugin/otel/v3"
 	"github.com/dosco/graphjin/serv/v3/internal/util"
 
@@ -765,13 +766,15 @@ func newGraphJinService(conf *Config, dbs map[string]*sql.DB, options ...Option)
 		}
 	}
 
-	// Default AllowConfigUpdates to true in dev mode when MCP is enabled
-	if !s.conf().Serv.Production && !s.conf().mcpDisabled() {
-		// Only set default if not explicitly configured by user
-		if s.conf().viper != nil && !s.conf().viper.IsSet("mcp.allow_config_updates") {
-			s.conf().MCP.AllowConfigUpdates = true
-			s.log.Info("MCP config updates enabled by default (dev mode)")
-		}
+	// Configuration writes are no longer switched: an admin may always change
+	// configuration, and an agent's change is held for approval. An older
+	// file that still sets the switch loads; the setting does nothing.
+	if s.conf().viper != nil && s.conf().viper.InConfig("mcp.allow_config_updates") {
+		s.log.Warn("mcp.allow_config_updates was removed and does nothing: an admin may always change configuration, and an agent's change is held for an admin's approval. Delete this setting")
+	}
+	if _, ok := s.conf().Core.System.Capabilities[featurecap.RetiredConfigWrite]; ok {
+		delete(s.conf().Core.System.Capabilities, featurecap.RetiredConfigWrite)
+		s.log.Warn("system.capabilities.config.write was removed and does nothing: an admin may always change configuration, and an agent's change is held for an admin's approval. Delete this setting")
 	}
 
 	// Default AllowSchemaReload to true in dev mode when MCP is enabled

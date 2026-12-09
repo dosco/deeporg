@@ -68,6 +68,7 @@ discovery_cache:
   enabled: false
 system:
   capabilities:
+    # Removed settings: a stored config from an older server still loads.
     config.write: true
 mcp:
   allow_config_updates: true
@@ -260,8 +261,6 @@ func TestManagedArtifactStore_SourcePatchesAndUpdatesWithReadOnlyDefaultSource(t
 host_port: 127.0.0.1:0
 discovery_cache:
   enabled: false
-mcp:
-  allow_config_updates: true
 sources:
   - name: adventureworks
     kind: database

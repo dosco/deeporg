@@ -90,7 +90,6 @@ func TestHandleUpdateCurrentConfig_ServAgentPatchHotAppliesAndPersists(t *testin
 	dbPath := createSQLiteDBFile(t, "serv.sqlite3", true)
 	v := viper.New()
 	ms := newTransactionalConfigMCPServerWithOptions(t, dbPath, false, v)
-	ms.service.conf().MCP.AllowConfigUpdates = true
 	limiter, err := ms.service.providerAgentRateLimiter(gjagent.RateLimitConfig{RequestsPerMinute: 5})
 	if err != nil {
 		t.Fatalf("seed provider limiter: %v", err)
@@ -151,7 +150,6 @@ func TestHandleUpdateCurrentConfig_ServRateLimiterPatchReportsRestart(t *testing
 	dbPath := createSQLiteDBFile(t, "serv2.sqlite3", true)
 	v := viper.New()
 	ms := newTransactionalConfigMCPServerWithOptions(t, dbPath, false, v)
-	ms.service.conf().MCP.AllowConfigUpdates = true
 
 	res, err := ms.handleUpdateCurrentConfig(context.Background(), newToolRequest(map[string]any{
 		"serv": map[string]any{

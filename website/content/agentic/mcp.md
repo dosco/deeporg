@@ -19,7 +19,7 @@ codex mcp add deeporg -- deeporg mcp --demo
 
 The catalog-first path is measured across models in [DeepORG](/benchmarks/deeporg/).
 
-The demo deliberately keeps its own configuration out of reach. It sets `mcp.allow_config_updates: false` and puts the `gj_config` root behind `admin`, so a stdio caller gets `validate_config` — enough to dry-run a change — but neither `get_current_config` nor `update_current_config`. To configure DeepORG from your IDE, scaffold your own project with `deeporg serve new my-api`; the generated `dev.yml` enables all three.
+The demo deliberately keeps its own configuration out of reach. It puts the `gj_config` root behind `admin`, so a stdio caller gets `validate_config` — enough to dry-run a change — but neither `get_current_config` nor `update_current_config`. To configure DeepORG from your IDE, scaffold your own project with `deeporg serve new my-api`; the generated `dev.yml` enables all three.
 
 ## Connect to a running server
 
@@ -132,7 +132,7 @@ Three **dev-mode** tools do this. They are registered even when the built-in age
 | --- | --- |
 | `get_current_config` | Reads the running config with secrets redacted. Optional `section`: `sources`, `system`, `workflows`, `databases`, `relationships`, `tables`, `roles`, `blocklist`, `functions`, `resolvers`, `mcp`, or `all`. |
 | `validate_config` | A real dry run, not a lint. Runs the entire update pipeline — databases actually connected, schema actually discovered, reload impact classified — then discards the staged runtime. Returns `valid`, errors, a change summary, `scope`, `reload_mode`, and `reload_strategy`. Nothing is written, not even a preview. |
-| `update_current_config` | Applies the change and reloads. Additionally requires `mcp.allow_config_updates`. |
+| `update_current_config` | Applies the change and reloads. |
 
 ### What these tools can change
 
@@ -168,7 +168,7 @@ DeepORG deliberately exposes a small MCP surface. A scaffolded dev project has n
 
 `graphql_help`, `query_catalog`, `validate_where_clause`, `execute_saved_query`, `execute_graphql`, `get_current_config`, `validate_config`, `update_current_config`, and `ask_graphjin_agent`.
 
-The shipped demos have seven: they set `mcp.allow_config_updates: false`, which drops `update_current_config`, and they put the `gj_config` root behind `admin`, which hides `get_current_config` from a non-admin caller. Agentic and production deployments drop the config tools entirely, and `execute_graphql` stays gated behind `mcp.allow_raw_queries`.
+The shipped demos have seven: they put the `gj_config` root behind `admin`, which hides `get_current_config` and `update_current_config` from a caller who is not an admin. Agentic and production deployments drop the config tools entirely, and `execute_graphql` stays gated behind `mcp.allow_raw_queries`.
 
 The tool list is filtered per caller, so what you see depends on your role as well as the mode. Tools that need a DeepORG system root — `query_catalog` and `ask_graphjin_agent` need `gj_catalog`, the config tools need `gj_config` — disappear for callers who cannot reach that root.
 

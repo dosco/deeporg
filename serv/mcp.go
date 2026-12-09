@@ -104,10 +104,7 @@ func mcpToolList(conf *Config) []string {
 	}
 	// Mirror of registerConfigTools: dev-only, independent of agentOnlyMCP.
 	if effectiveMode(conf) == modeDev {
-		tools = append(tools, "get_current_config", "validate_config")
-		if conf.MCP.AllowConfigUpdates {
-			tools = append(tools, "update_current_config")
-		}
+		tools = append(tools, "get_current_config", "validate_config", "update_current_config")
 	}
 	if conf.agentEnabled() {
 		tools = append(tools, "ask_graphjin_agent")

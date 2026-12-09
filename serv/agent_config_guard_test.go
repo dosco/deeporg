@@ -3,6 +3,7 @@ package serv
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -14,13 +15,13 @@ import (
 
 	gjagent "github.com/dosco/graphjin/agent/v3"
 	"github.com/dosco/graphjin/core/v3"
+	"github.com/dosco/graphjin/core/v3/featurecap"
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 // configApprovalService is an agentic server, started the way the server
-// starts, whose configuration may be changed and that holds approvals: the
-// MCP switch is on, the gj_config write capability is granted, and the
-// artifact store keeps proposals.
+// starts, that holds approvals: the artifact store keeps proposals. Nothing
+// switches configuration changes on; an admin may always propose one.
 func configApprovalService(t *testing.T, opts ...func(*Config)) (*graphjinService, *serviceAgentRuntime) {
 	t.Helper()
 	dbPath := createSQLiteDBFile(t, "config-approval.sqlite3", true)
@@ -35,7 +36,7 @@ func configApprovalService(t *testing.T, opts ...func(*Config)) (*graphjinServic
 		},
 		Serv: Serv{
 			ConfigPath: filepath.Join(t.TempDir(), "config"),
-			MCP:        MCPConfig{AllowConfigUpdates: true, AllowRawQueries: true, AllowMutations: true, IncludeToolsWithAgent: true},
+			MCP:        MCPConfig{AllowRawQueries: true, AllowMutations: true, IncludeToolsWithAgent: true},
 		},
 	}
 	allowAgenticGraphJinConfigWrite(conf)
@@ -415,8 +416,9 @@ func (f runnerFunc) Run(ctx context.Context, req gjagent.Request) (gjagent.Respo
 
 // An MCP client on a deployed server acts for someone, so it is an agent: an
 // admin's client that sends a config change over the real HTTP handler gets
-// it held for the admin's approval, not applied. In dev mode the client is
-// the developer's own tool and is not marked.
+// it held for the admin's approval, not applied, and no tool applies one
+// directly. In dev mode, the API-only service, the client is the developer's
+// own tool and is not marked.
 func TestMCPClientAsAdminConfigChangeIsHeld(t *testing.T) {
 	svc, _ := configApprovalService(t)
 	admin := configAdminCtx()
@@ -433,8 +435,17 @@ func TestMCPClientAsAdminConfigChangeIsHeld(t *testing.T) {
 		t.Fatalf("an admin's MCP client config change was not held: %s", raw)
 	}
 	rows := configApprovalRows(t, svc, admin)
-	if len(rows) != 1 || !isConfigApproval(map[string]any{"actions": `["gj_config.update"]`}) {
+	if len(rows) != 1 || stringFromAny(mapFromAny(rows[0]["summary"])["kind"]) != "config" || stringMapValue(rows[0], "status") != approvalStatusPending {
 		t.Fatalf("held approvals = %v", rows)
+	}
+	tools, err := session.ListTools(context.Background(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tool := range tools.Tools {
+		if tool.Name == "update_current_config" {
+			t.Fatal("a deployed server offers update_current_config, which applies a change without approval")
+		}
 	}
 
 	if mcpCallerIsAgent(&Config{Core: core.Config{Mode: "dev"}}) {
@@ -442,6 +453,23 @@ func TestMCPClientAsAdminConfigChangeIsHeld(t *testing.T) {
 	}
 	if !mcpCallerIsAgent(&Config{Core: core.Config{Mode: "agentic"}}) || !mcpCallerIsAgent(&Config{Core: core.Config{Mode: "prod"}}) {
 		t.Fatal("a deployed server's MCP client is not treated as an agent")
+	}
+}
+
+// With no setting at all, an admin may propose a configuration change: the
+// agent is told gj_config.update is an action it may ask for, and a
+// non-admin is not.
+func TestAdminMayProposeConfigWithoutASwitch(t *testing.T) {
+	svc, _ := configApprovalService(t)
+	admin := configAdminCtx()
+	profile := svc.agentCapabilityProfile(admin)
+	if profile == nil || !profile.Admin || !slices.Contains(profile.AllowedActions, "gj_config.update") {
+		t.Fatalf("an admin's agent may not propose a configuration change: %+v", profile)
+	}
+	user := contextWithUserRole(artifactUserCtx("user_1"), "user")
+	profile = svc.agentCapabilityProfile(user)
+	if profile != nil && (profile.Admin || slices.ContainsFunc(profile.AllowedActions, configWriteAction)) {
+		t.Fatalf("a non-admin's agent may propose a configuration change: %+v", profile)
 	}
 }
 
@@ -636,5 +664,109 @@ func TestNonAdminIsNotToldSecurityOrRuntimeExist(t *testing.T) {
 				t.Fatalf("an admin could not read gj_runtime: %s", raw)
 			}
 		})
+	}
+}
+
+// Every gj_security, gj_runtime and gj_config query the catalog teaches (help
+// cards, config recipes, preflight and verify steps) runs as written for an
+// admin. The agent copies these verbatim; a column that does not exist costs
+// it every step it has.
+func TestCatalogSystemRootQueriesRun(t *testing.T) {
+	svc, _ := configApprovalService(t, func(c *Config) {
+		c.Core.System.Capabilities[featurecap.KeySecurityRead] = true
+		c.Core.System.Capabilities[featurecap.KeyConfigRead] = true
+	})
+	snap, err := svc.catalogSnapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := json.Marshal(snap)
+	if err != nil {
+		t.Fatal(err)
+	}
+	queries := catalogTaughtSystemQueries(string(raw))
+	if len(queries) < 3 {
+		t.Fatalf("found only %d taught system-root queries: %v", len(queries), queries)
+	}
+	admin := configAdminCtx()
+	for _, query := range queries {
+		res, err := svc.gj().GraphQL(admin, query, nil, &core.RequestConfig{})
+		if err == nil && res != nil && len(res.Errors) != 0 {
+			err = errors.New(res.Errors[0].Message)
+		}
+		if err != nil {
+			t.Errorf("taught query does not run: %v\n%s", err, query)
+		}
+	}
+}
+
+// catalogTaughtSystemQueries pulls every read of a gj_security, gj_runtime or
+// gj_config root out of the catalog: it walks every string, decodes the ones
+// holding JSON, and follows braces to the end of each query.
+func catalogTaughtSystemQueries(raw string) []string {
+	seen := map[string]bool{}
+	var out []string
+	var walk func(v any)
+	walk = func(v any) {
+		switch v := v.(type) {
+		case map[string]any:
+			for _, item := range v {
+				walk(item)
+			}
+		case []any:
+			for _, item := range v {
+				walk(item)
+			}
+		case string:
+			if t := strings.TrimSpace(v); strings.HasPrefix(t, "{") || strings.HasPrefix(t, "[") {
+				var inner any
+				if json.Unmarshal([]byte(t), &inner) == nil {
+					walk(inner)
+					return
+				}
+			}
+			for _, query := range systemQueriesIn(v) {
+				if !seen[query] {
+					seen[query] = true
+					out = append(out, query)
+				}
+			}
+		}
+	}
+	var root any
+	_ = json.Unmarshal([]byte(raw), &root)
+	walk(root)
+	return out
+}
+
+func systemQueriesIn(text string) []string {
+	var out []string
+	for offset := 0; ; {
+		start := strings.Index(text[offset:], "query {")
+		if start < 0 {
+			return out
+		}
+		start += offset
+		offset = start + 1
+		depth, end := 0, -1
+		for i := start + len("query "); i < len(text) && end < 0; i++ {
+			switch text[i] {
+			case '{':
+				depth++
+			case '}':
+				if depth--; depth == 0 {
+					end = i + 1
+				}
+			}
+		}
+		if end < 0 {
+			return out
+		}
+		query := text[start:end]
+		body := strings.TrimSpace(strings.TrimPrefix(query, "query {"))
+		if (strings.HasPrefix(body, "gj_security") || strings.HasPrefix(body, "gj_runtime") || strings.HasPrefix(body, "gj_config")) &&
+			!strings.Contains(query, "<") {
+			out = append(out, query)
+		}
 	}
 }

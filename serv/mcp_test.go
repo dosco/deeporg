@@ -21,7 +21,6 @@ func mockMcpServerWithConfig(cfg MCPConfig) *mcpServer {
 		Core: core.Config{Mode: "agentic", Sources: []core.SourceConfig{{Name: "graphjin", Kind: "database", Type: "sqlite"}},
 			System: core.SystemConfig{Capabilities: map[string]bool{
 				"raw_graphql.query": cfg.AllowRawQueries,
-				"config.write":      cfg.AllowConfigUpdates,
 				"schema.reload":     cfg.AllowSchemaReload,
 				"schema.write":      cfg.AllowSchemaUpdates,
 				"dev_tools.read":    cfg.AllowDevTools,
@@ -961,73 +960,6 @@ func TestSaveConfigToDisk_NoViper(t *testing.T) {
 		t.Errorf("Expected 'viper instance not available' error, got: %v", err)
 	}
 }
-
-func TestAllowConfigUpdates_DefaultsToTrueInDevMode(t *testing.T) {
-	tests := []struct {
-		name          string
-		production    bool
-		mcpDisable    bool
-		explicitlySet bool
-		expectedValue bool
-	}{
-		{
-			name:          "dev mode with MCP enabled - defaults to true",
-			production:    false,
-			mcpDisable:    false,
-			explicitlySet: false,
-			expectedValue: true,
-		},
-		{
-			name:          "dev mode with MCP disabled - stays false",
-			production:    false,
-			mcpDisable:    true,
-			explicitlySet: false,
-			expectedValue: false,
-		},
-		{
-			name:          "production mode - stays false",
-			production:    true,
-			mcpDisable:    false,
-			explicitlySet: false,
-			expectedValue: false,
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			v := viper.New()
-			if tt.explicitlySet {
-				v.Set("mcp.allow_config_updates", false)
-			}
-
-			conf := &Config{
-				Serv: Serv{
-					Production: tt.production,
-					MCP: MCPConfig{
-						Disable:            tt.mcpDisable,
-						AllowConfigUpdates: false, // Start with false
-					},
-				},
-				viper: v,
-			}
-
-			// Apply the logic from newGraphJinService
-			if !conf.Serv.Production && !conf.mcpDisabled() {
-				if conf.viper != nil && !conf.viper.IsSet("mcp.allow_config_updates") {
-					conf.MCP.AllowConfigUpdates = true
-				}
-			}
-
-			if conf.MCP.AllowConfigUpdates != tt.expectedValue {
-				t.Errorf("AllowConfigUpdates = %v, expected %v", conf.MCP.AllowConfigUpdates, tt.expectedValue)
-			}
-		})
-	}
-}
-
-// =============================================================================
-// Resolver Config Tests
-// =============================================================================
 
 func TestParseResolverConfig_FullConfig(t *testing.T) {
 	input := map[string]any{

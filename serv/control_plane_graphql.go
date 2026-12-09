@@ -447,7 +447,6 @@ func mcpConfigMap(conf *Config) map[string]any {
 		"allow_raw_queries":        mcpConf.AllowRawQueries,
 		"allow_workflow_updates":   mcpConf.AllowWorkflowUpdates,
 		"allow_workflow_execution": mcpConf.AllowWorkflowExecution,
-		"allow_config_updates":     mcpConf.AllowConfigUpdates,
 		"allow_schema_reload":      mcpConf.AllowSchemaReload,
 		"allow_schema_updates":     mcpConf.AllowSchemaUpdates,
 		"allow_dev_tools":          mcpConf.AllowDevTools,
@@ -523,7 +522,7 @@ func (h controlPlaneGraphQL) systemCapabilityRows() []map[string]any {
 	conf := h.service.conf().MCP
 	workflowWriteEnabled := conf.AllowWorkflowUpdates && !h.controlPlaneRootReadOnly("gj_workflow")
 	workflowExecutionEnabled := !h.controlPlaneRootReadOnly("gj_workflow_execution")
-	configWriteEnabled := conf.AllowConfigUpdates && !h.controlPlaneRootReadOnly("gj_config")
+	configWriteEnabled := !h.controlPlaneRootReadOnly("gj_config")
 	watchEnabled := h.service != nil && h.service.watchesEnabled() && !h.controlPlaneRootReadOnly("gj_watch")
 	watchEventEnabled := h.service != nil && h.service.watchesEnabled() && !h.controlPlaneRootReadOnly("gj_watch_event")
 	taskEnabled := h.service != nil && h.service.tasksEnabled() && !h.controlPlaneRootReadOnly("gj_task")
@@ -1036,9 +1035,6 @@ func (h controlPlaneGraphQL) mutateConfig(ctx context.Context, root core.Managed
 	}
 	if isAgentCaller(ctx) {
 		return nil, errAgentConfigChange
-	}
-	if !h.service.conf().MCP.AllowConfigUpdates {
-		return nil, fmt.Errorf("config updates are not allowed; enable mcp.allow_config_updates; next_action: query_catalog(search: \"enable config updates gj_config.update\")")
 	}
 	switch root.Operation {
 	case "update", "upsert":

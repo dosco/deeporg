@@ -160,7 +160,7 @@ func connectOfficialTestClient(t *testing.T, ctx context.Context, srv *server.MC
 }
 
 func TestRegisterConfigTools_DoesNotExposeLegacyConfigTools(t *testing.T) {
-	ms := mockMcpServerWithConfig(MCPConfig{AllowConfigUpdates: true})
+	ms := mockMcpServerWithConfig(MCPConfig{})
 	ms.service.conf().Serv.Production = false
 	ms.srv = server.NewMCPServer("test", "0.0.0")
 	ms.registerConfigTools()
@@ -175,7 +175,6 @@ func TestRegisterConfigTools_DoesNotExposeLegacyConfigTools(t *testing.T) {
 func TestRegisterTools_QuickSetupNotRegistered(t *testing.T) {
 	ms := mockLegacyMcpServerWithConfig(MCPConfig{
 		AllowRawQueries:    true,
-		AllowConfigUpdates: true,
 		AllowSchemaReload:  true,
 		AllowSchemaUpdates: true,
 		AllowDevTools:      true,
@@ -371,9 +370,9 @@ func TestRegisterTools_LegacyDiscoveryDoesNotExpandMCPTools(t *testing.T) {
 	}{
 		// Sources mock runs in agentic mode, so the dev-only config tools stay
 		// hidden; the legacy (non-sources) mock defaults to dev mode, where
-		// get_current_config/validate_config are exposed.
+		// get_current_config/validate_config/update_current_config are exposed.
 		{name: "sources", ms: mockMcpServerWithConfig(MCPConfig{LegacyDiscovery: true, AllowRawQueries: true, AllowWorkflowExecution: true}), wantList: "graphql_help,query_catalog,execute_saved_query,validate_where_clause,execute_graphql", wantLen: 5},
-		{name: "non_sources", ms: mockLegacyMcpServerWithConfig(MCPConfig{LegacyDiscovery: true, AllowRawQueries: true, AllowWorkflowExecution: true}), wantList: "graphql_help,query_catalog,execute_saved_query,validate_where_clause,execute_graphql,get_current_config,validate_config", wantLen: 7},
+		{name: "non_sources", ms: mockLegacyMcpServerWithConfig(MCPConfig{LegacyDiscovery: true, AllowRawQueries: true, AllowWorkflowExecution: true}), wantList: "graphql_help,query_catalog,execute_saved_query,validate_where_clause,execute_graphql,get_current_config,validate_config,update_current_config", wantLen: 8},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ms := tc.ms
@@ -498,7 +497,7 @@ func TestRegisterTools_NonSourcesUsesCatalogFirstSurface(t *testing.T) {
 	ms.registerTools()
 
 	tools := ms.srv.ListTools()
-	if listed := strings.Join(mcpToolList(ms.service.conf()), ","); listed != "graphql_help,query_catalog,execute_saved_query,validate_where_clause,get_current_config,validate_config" {
+	if listed := strings.Join(mcpToolList(ms.service.conf()), ","); listed != "graphql_help,query_catalog,execute_saved_query,validate_where_clause,get_current_config,validate_config,update_current_config" {
 		t.Fatalf("unexpected non-sources tool list: %s", listed)
 	}
 	for _, name := range []string{"graphql_help", "query_catalog", "execute_saved_query", "validate_where_clause", "get_current_config", "validate_config"} {
@@ -822,7 +821,7 @@ func TestMCPCallerCapabilityProfileReflectsSourceRootAccess(t *testing.T) {
 }
 
 func TestMCPToolFilterAndMetadataAreCallerAware(t *testing.T) {
-	ms := mockMcpServerWithConfig(MCPConfig{AllowRawQueries: true, AllowConfigUpdates: true})
+	ms := mockMcpServerWithConfig(MCPConfig{AllowRawQueries: true})
 	queryCatalogTool := mcp.NewTool("query_catalog")
 	queryCatalogTool.Meta = mcp.NewMetaFromMap(map[string]any{"cached": true, "progressToken": "cached-token"})
 	tools := []mcp.Tool{
@@ -1133,7 +1132,6 @@ func TestMCPToolListMatchesRegisteredTools(t *testing.T) {
 			production: false,
 			cfg: MCPConfig{
 				AllowRawQueries:    true,
-				AllowConfigUpdates: true,
 				AllowSchemaReload:  true,
 				AllowSchemaUpdates: true,
 				AllowDevTools:      true,
@@ -1144,7 +1142,6 @@ func TestMCPToolListMatchesRegisteredTools(t *testing.T) {
 			production: true,
 			cfg: MCPConfig{
 				AllowRawQueries:    true,
-				AllowConfigUpdates: true,
 				AllowSchemaReload:  true,
 				AllowSchemaUpdates: true,
 				AllowDevTools:      true,

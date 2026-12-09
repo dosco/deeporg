@@ -34,7 +34,6 @@ auth:
   development: true
 
 mcp:
-  allow_config_updates: false
   allow_schema_updates: false
 
 sources:

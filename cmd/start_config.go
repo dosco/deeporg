@@ -452,7 +452,6 @@ func startBaseConfig(sc *startConfig) string {
 			"jwt":  map[string]any{"secret": serv.DeriveStoreSecret(sc.SecretKey, "session")},
 		},
 		"mcp": map[string]any{
-			"allow_config_updates":     false,
 			"allow_mutations":          true,
 			"allow_raw_queries":        false,
 			"allow_workflow_execution": false,

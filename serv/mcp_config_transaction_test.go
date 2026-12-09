@@ -959,7 +959,7 @@ func newSourceModeConfigMCPServer(t *testing.T, dbPaths map[string]string) *mcpS
 		},
 		Serv: Serv{
 			Production: false,
-			MCP:        MCPConfig{AllowConfigUpdates: true},
+			MCP:        MCPConfig{},
 		},
 	}
 	svc, err := newGraphJinService(conf, nil)

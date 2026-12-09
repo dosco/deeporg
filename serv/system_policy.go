@@ -44,7 +44,9 @@ func systemRootActionEnabled(conf *Config, root, action string) bool {
 		if action == systemActionRead {
 			return system(featurecap.KeyConfigRead)
 		}
-		return action != systemActionDelete && system(featurecap.KeyConfigWrite)
+		// An admin may always change configuration; an agent's or a deployed
+		// MCP client's change is held for approval (agent_config_guard.go).
+		return action != systemActionDelete
 	case "gj_workflow":
 		if action == systemActionRead {
 			return workflows(featurecap.KeyWorkflowRead)

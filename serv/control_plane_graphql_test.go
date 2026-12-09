@@ -216,7 +216,7 @@ func TestSystemNanoDBRefreshForSourcesPatchesOnlyOwnedCatalogRows(t *testing.T) 
 func TestGraphQLConfigUpdatePatchesCatalogRowsForChangedSource(t *testing.T) {
 	livePath := createSQLiteDBFile(t, "live.sqlite3", true)
 	replacementPath := createSQLiteDBFile(t, "replacement.sqlite3", true)
-	svc := newControlPlaneGraphQLTestService(t, MCPConfig{AllowConfigUpdates: true}, livePath)
+	svc := newControlPlaneGraphQLTestService(t, MCPConfig{}, livePath)
 
 	if err := core.UpdateNanoDB(svc.systemNanoDB(), func(tx *core.NanoUpdate) error {
 		if err := tx.ReplaceRows("main", "gj_catalog", nil, []core.NanoRow{
@@ -655,7 +655,6 @@ func TestSystemNanoSnapshotIncludesSecurity(t *testing.T) {
 
 func TestGraphQLControlPlaneSecurityQuery(t *testing.T) {
 	svc := newControlPlaneGraphQLTestServiceWithConfig(t, MCPConfig{
-		AllowConfigUpdates:   true,
 		AllowSchemaUpdates:   true,
 		AllowWorkflowUpdates: true,
 		AllowRawQueries:      true,
@@ -1777,7 +1776,7 @@ func TestGraphQLControlPlaneRemovesLegacyCatalogRoots(t *testing.T) {
 }
 
 func TestGraphQLControlPlaneRemovesLegacyConfigRoots(t *testing.T) {
-	svc := newControlPlaneGraphQLTestService(t, MCPConfig{AllowConfigUpdates: true}, createSQLiteDBFile(t, "app.sqlite3", true))
+	svc := newControlPlaneGraphQLTestService(t, MCPConfig{}, createSQLiteDBFile(t, "app.sqlite3", true))
 
 	_, err := svc.gj().GraphQL(context.Background(), `query {
 		gj_config_settings { id }
@@ -1795,7 +1794,7 @@ func TestGraphQLControlPlaneRemovesLegacyConfigRoots(t *testing.T) {
 }
 
 func TestGraphQLControlPlaneConfigValidationAndRepair(t *testing.T) {
-	svc := newControlPlaneGraphQLTestService(t, MCPConfig{AllowConfigUpdates: true}, createSQLiteDBFile(t, "app.sqlite3", true))
+	svc := newControlPlaneGraphQLTestService(t, MCPConfig{}, createSQLiteDBFile(t, "app.sqlite3", true))
 	adminCtx := sourceModeAdminTestContext()
 
 	res, err := svc.gj().GraphQL(adminCtx, `query {
@@ -1954,7 +1953,7 @@ func TestGraphQLControlPlaneConfigValidationAndRepair(t *testing.T) {
 
 func TestGraphQLConfigUpdateSourcesPatchPreservesSourcesAndRecordsCatalogEvent(t *testing.T) {
 	replacementPath := createSQLiteDBFile(t, "replacement-source.sqlite3", true)
-	svc := newControlPlaneGraphQLTestServiceWithConfig(t, MCPConfig{AllowConfigUpdates: true}, createSQLiteDBFile(t, "app.sqlite3", true), func(conf *Config) {
+	svc := newControlPlaneGraphQLTestServiceWithConfig(t, MCPConfig{}, createSQLiteDBFile(t, "app.sqlite3", true), func(conf *Config) {
 		allowAgenticGraphJinConfigWrite(conf)
 	})
 	oldGJ := svc.gj()
@@ -1996,7 +1995,7 @@ func TestGraphQLConfigUpdateSourcesPatchPreservesSourcesAndRecordsCatalogEvent(t
 }
 
 func TestGraphQLConfigUpdateGlobalRecordsFullCatalogEvent(t *testing.T) {
-	svc := newControlPlaneGraphQLTestServiceWithConfig(t, MCPConfig{AllowConfigUpdates: true}, createSQLiteDBFile(t, "full-catalog.sqlite3", true), func(conf *Config) {
+	svc := newControlPlaneGraphQLTestServiceWithConfig(t, MCPConfig{}, createSQLiteDBFile(t, "full-catalog.sqlite3", true), func(conf *Config) {
 		allowAgenticGraphJinConfigWrite(conf)
 	})
 
@@ -2009,7 +2008,7 @@ func TestGraphQLConfigUpdateGlobalRecordsFullCatalogEvent(t *testing.T) {
 }
 
 func TestGraphQLConfigHasNoInternalSourceRows(t *testing.T) {
-	svc := newControlPlaneGraphQLTestService(t, MCPConfig{AllowConfigUpdates: true}, createSQLiteDBFile(t, "remove-source.sqlite3", true))
+	svc := newControlPlaneGraphQLTestService(t, MCPConfig{}, createSQLiteDBFile(t, "remove-source.sqlite3", true))
 
 	for _, internal := range []string{"graphjin", "workflows"} {
 		if _, ok := svc.conf().Core.SourceByName(internal); ok {
@@ -2022,7 +2021,7 @@ func TestGraphQLConfigHasNoInternalSourceRows(t *testing.T) {
 }
 
 func TestGraphQLControlPlaneConfigRejectsPlaintextSecretWithoutKeystoreKey(t *testing.T) {
-	svc := newControlPlaneGraphQLTestService(t, MCPConfig{AllowConfigUpdates: true}, createSQLiteDBFile(t, "app.sqlite3", true))
+	svc := newControlPlaneGraphQLTestService(t, MCPConfig{}, createSQLiteDBFile(t, "app.sqlite3", true))
 	revision := controlPlaneConfigRevision(t, svc)
 
 	_, err := svc.gj().GraphQL(sourceModeAdminTestContext(), fmt.Sprintf(`mutation {
@@ -2045,7 +2044,7 @@ func TestGraphQLControlPlaneConfigRejectsPlaintextSecretWithoutKeystoreKey(t *te
 }
 
 func TestGraphQLControlPlaneConfigSourcePatchPreviewApply(t *testing.T) {
-	svc := newControlPlaneGraphQLTestService(t, MCPConfig{AllowConfigUpdates: true}, createSQLiteDBFile(t, "source-patch.sqlite3", true))
+	svc := newControlPlaneGraphQLTestService(t, MCPConfig{}, createSQLiteDBFile(t, "source-patch.sqlite3", true))
 
 	before, ok := findTestSource(svc, "main")
 	if !ok {
@@ -2234,7 +2233,7 @@ func TestGraphQLControlPlaneConfigSourcePatchRejectsUnsafeInputs(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			svc := newControlPlaneGraphQLTestService(t, MCPConfig{AllowConfigUpdates: true}, createSQLiteDBFile(t, tt.name+".sqlite3", true))
+			svc := newControlPlaneGraphQLTestService(t, MCPConfig{}, createSQLiteDBFile(t, tt.name+".sqlite3", true))
 			revision := controlPlaneConfigRevision(t, svc)
 			_, err := svc.gj().GraphQL(sourceModeAdminTestContext(), fmt.Sprintf(`mutation {
 				gj_config(id: "current", update: {
@@ -2251,7 +2250,7 @@ func TestGraphQLControlPlaneConfigSourcePatchRejectsUnsafeInputs(t *testing.T) {
 }
 
 func TestGraphQLControlPlaneConfigPreviewApplyGuards(t *testing.T) {
-	svc := newControlPlaneGraphQLTestService(t, MCPConfig{AllowConfigUpdates: true}, createSQLiteDBFile(t, "preview-guards.sqlite3", true))
+	svc := newControlPlaneGraphQLTestService(t, MCPConfig{}, createSQLiteDBFile(t, "preview-guards.sqlite3", true))
 	revision := controlPlaneConfigRevision(t, svc)
 
 	_, err := svc.gj().GraphQL(sourceModeAdminTestContext(), fmt.Sprintf(`mutation {
@@ -2324,9 +2323,9 @@ func TestGraphQLControlPlaneConfigPreviewApplyGuards(t *testing.T) {
 }
 
 func TestGraphQLControlPlaneConfigRuntimeEventsAreRedacted(t *testing.T) {
-	svc := newControlPlaneGraphQLTestServiceWithConfig(t, MCPConfig{AllowConfigUpdates: true}, createSQLiteDBFile(t, "config-runtime-redacted.sqlite3", true), func(conf *Config) {
+	svc := newControlPlaneGraphQLTestServiceWithConfig(t, MCPConfig{}, createSQLiteDBFile(t, "config-runtime-redacted.sqlite3", true), func(conf *Config) {
 		conf.Core.Mode = "agentic"
-		conf.Core.System.Capabilities = map[string]bool{featurecap.KeyConfigWrite: true, featurecap.KeyRuntimeRead: true}
+		conf.Core.System.Capabilities = map[string]bool{featurecap.KeyRuntimeRead: true}
 	})
 	revision := controlPlaneConfigRevision(t, svc)
 
@@ -2365,21 +2364,6 @@ func TestGraphQLControlPlaneConfigRuntimeEventsAreRedacted(t *testing.T) {
 	}
 	if !sawConfigPreviewFailure {
 		t.Fatalf("expected config.preview runtime failure event after err=%v, got %+v", err, rows)
-	}
-}
-
-func TestGraphQLControlPlaneConfigUpdateDisabledRecoveryHint(t *testing.T) {
-	svc := newControlPlaneGraphQLTestService(t, MCPConfig{AllowConfigUpdates: false}, createSQLiteDBFile(t, "config-disabled.sqlite3", true))
-
-	_, err := svc.gj().GraphQL(sourceModeAdminTestContext(), `mutation {
-			gj_config(id: "current", update: {
-				mcp: { allow_raw_queries: true }
-			}) {
-				id
-			}
-		}`, nil, &core.RequestConfig{})
-	if err == nil || !strings.Contains(err.Error(), `query_catalog(search: "enable config updates gj_config.update")`) {
-		t.Fatalf("expected config update recovery hint, got %v", err)
 	}
 }
 
@@ -2546,7 +2530,6 @@ func allowAgenticGraphJinConfigWrite(conf *Config) {
 	if conf.Core.System.Capabilities == nil {
 		conf.Core.System.Capabilities = make(map[string]bool)
 	}
-	conf.Core.System.Capabilities[featurecap.KeyConfigWrite] = true
 	conf.Core.System.Capabilities[featurecap.KeyRuntimeRead] = true
 }
 

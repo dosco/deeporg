@@ -243,7 +243,7 @@ func TestCatalogGraphQLWorkflowMutationIntegration(t *testing.T) {
 }
 
 func TestCatalogGraphQLControlMutationHelpersIntegration(t *testing.T) {
-	gjs := newCatalogControlPlaneService(t, serv.MCPConfig{AllowConfigUpdates: true})
+	gjs := newCatalogControlPlaneService(t, serv.MCPConfig{})
 	gj := gjs.GetGraphJin()
 
 	revision := controlPlaneIntegrationConfigRevision(t, gj)

@@ -388,11 +388,6 @@ type MCPConfig struct {
 	// CursorCacheSize max entries for in-memory cursor cache fallback (default: 10000)
 	CursorCacheSize int `mapstructure:"cursor_cache_size" jsonschema:"title=Cursor Cache Size,default=10000"`
 
-	// AllowConfigUpdates enables MCP tools that can modify GraphJin configuration
-	// WARNING: Allows LLMs to change database connections, table configs, and roles
-	// Only enable in trusted environments. Default: false
-	AllowConfigUpdates bool `mapstructure:"allow_config_updates" jsonschema:"title=Allow Config Updates,default=false"`
-
 	// AllowSchemaReload enables the MCP reload_schema tool for manual schema refresh
 	// Useful when user adds tables and wants immediate discovery without waiting for poll
 	// Default: false (auto-enabled in dev mode if not explicitly set)

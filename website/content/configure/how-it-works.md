@@ -145,7 +145,7 @@ when the agent is the front door — so a connected AI IDE keeps first-class acc
 - `get_current_config` — read the running config (redacted).
 - `validate_config` — dry-run any change: full validation and reload-impact
   classification, with no side effects.
-- `update_current_config` — apply a change (when `mcp.allow_config_updates` is on).
+- `update_current_config` — apply a change.
 
 These are dev-only, because there the client is your own tool editing your own
 `dev.yml`. Agentic and production deployments never expose them. There, a

@@ -205,10 +205,6 @@ mcp:
     dynamic_client_registration: true
     client_id_metadata_documents: true
 
-  # Allow configuration updates via MCP (databases, tables, roles, blocklist, functions)
-  # This enables dynamic database configuration without editing config files
-  allow_config_updates: true
-
   # Allow mutations (insert/update/delete) through MCP
   allow_mutations: true
 

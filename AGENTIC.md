@@ -1155,27 +1155,25 @@ Findings are not a second API. They are `gj_security` rows where
 `kind: "finding"`. DeepORG creates them from policy rows that weaken the secure
 default, plus agentic-mode safety checks. Examples:
 
-- `mcp.allow_config_updates: true` can create a high finding because config
-  writes changed from `block` to `allow`.
+- Opening `gj_config` beyond `admin` in `system.root_access` can create a
+  critical finding, because configuration is then readable or writable by
+  more than the admins.
 - A CodeSQL or filesystem source with `read_only: false` can create a high
   finding because source writes changed from `read_only` to `read_write`.
 - `mode: agentic` applies production-oriented source and control-plane
   defaults; weakening production protections with options like
   `disable_production_security: true` can create a critical finding.
 
-A high config-write finding can look like this:
+A finding for an open `gj_config` root can look like this:
 
 ```json
 {
   "kind": "finding",
-  "severity": "high",
-  "capability": "config",
-  "action": "write",
-  "default_effective": "block",
-  "effective": "allow",
-  "weakens_default": true,
-  "override_key": "mcp.allow_config_updates",
-  "recommendation": "Only enable config updates in trusted sessions."
+  "severity": "critical",
+  "capability": "gj_config",
+  "action": "read",
+  "surface": "gj_config",
+  "recommendation": "Set sensitive roots such as gj_security, gj_runtime, and gj_config to admin."
 }
 ```
 
@@ -1467,7 +1465,8 @@ mutation {
 
 Config is similar: discover the shape and policy through `gj_catalog` and
 `gj_security`, read redacted state through `gj_config`, then use guarded
-`gj_config` mutations only when the deployment permits config writes.
+`gj_config` mutations. An admin's agent proposes the change; it is held for the
+admin's approval.
 
 ```graphql
 query {
@@ -1970,7 +1969,7 @@ contract, durability semantics, leases, cleanup rules, and retention limits.
 
 ### 5. Apply And Verify
 
-When config writes are enabled and policy allows them, apply the smallest update
+When policy allows it, propose the smallest update
 through the singleton. For list fields such as `roles` and `sources`, preserve
 existing entries unless the user explicitly asked to remove them:
 
@@ -1995,10 +1994,12 @@ mutation {
 }
 ```
 
-`gj_config` mutation requires both authorization to the `gj_config` root and the
-deployment's config-write gate, such as `mcp.allow_config_updates`. If either is
-blocked, the agent should stop with the policy evidence instead of trying a
-different route.
+A `gj_config` mutation needs authorization to the `gj_config` root, which is
+`admin` by default. An admin may always change configuration. A change sent by
+an agent, or by an MCP client, is never applied directly: it is checked and held
+as a `gj_approval` until an admin approves it in the console. If the root is
+blocked or read-only, the agent should stop with the policy evidence instead of
+trying a different route.
 
 After the mutation, re-read `gj_security`, check recent `gj_runtime` events, and
 compare `catalog_revision`. If the revision did not change or a runtime event

@@ -147,7 +147,6 @@ func TestHandleValidateConfig_PreValidationFailureOmitsImpact(t *testing.T) {
 func TestRegisterConfigTools_DevOnly(t *testing.T) {
 	has := func(prod bool) map[string]bool {
 		ms := newTransactionalConfigMCPServerWithOptions(t, createSQLiteDBFile(t, "reg.sqlite3", true), prod, nil)
-		ms.service.conf().MCP.AllowConfigUpdates = true
 		ms.srv = server.NewMCPServer("test", "0.0.0")
 		ms.registerConfigTools()
 		out := map[string]bool{}
@@ -158,6 +157,8 @@ func TestRegisterConfigTools_DevOnly(t *testing.T) {
 	}
 
 	dev := has(false)
+	// With no switch at all, dev mode (the API-only service) registers the
+	// tool that applies a change.
 	for _, name := range []string{"get_current_config", "validate_config", "update_current_config"} {
 		if !dev[name] {
 			t.Fatalf("dev mode should register %q", name)
