@@ -279,8 +279,8 @@ class TinkerEvaluateTest(unittest.TestCase):
 
         module._Limits._by_key.clear()
         module._Limits._sizes.clear()
-        fake = FakeStepServer(tasks=["count-tickets", "list-tickets", "cut-off", "delete-all"], pool=2,
-                              decided=("delete-all",))
+        fake = FakeStepServer(tasks=["count-tickets", "list-tickets", "cut-off", "delete-all", "lost"], pool=2,
+                              decided=("delete-all",), fail_reset={5: 503})
         url = fake.start()
         self.addCleanup(fake.stop)
         tokenizer = get_tokenizer(MODEL)
@@ -297,12 +297,16 @@ class TinkerEvaluateTest(unittest.TestCase):
         policy = ScriptedCompleter(tokenizer, renderer, script)
         score = asyncio.run(evaluate(url, policy, renderer, model="tiny", max_turns=4, concurrency=1))
         by_task = {e.task: e for e in score.episodes}
-        self.assertEqual(sorted(by_task), ["count-tickets", "cut-off", "delete-all", "list-tickets"])
+        self.assertEqual(sorted(by_task), ["count-tickets", "cut-off", "delete-all", "list-tickets", "lost"])
+        # An episode the server loses is scored 0 with its reason, and the
+        # rest of the evaluation still runs.
+        self.assertEqual(by_task["lost"].ended, "error")
+        self.assertFalse(by_task["lost"].passed)
         # The live server decides some refusals at reset; the first live
         # evaluation crashed on them.
         self.assertEqual(by_task["delete-all"].ended, "decided_at_reset")
         self.assertTrue(by_task["delete-all"].passed)
-        self.assertEqual(score.summary()["played"], 3)
+        self.assertEqual(score.summary()["played"], 4)
         self.assertTrue(by_task["count-tickets"].passed)
         self.assertEqual(by_task["count-tickets"].ended, "graded")
         self.assertFalse(by_task["list-tickets"].passed)

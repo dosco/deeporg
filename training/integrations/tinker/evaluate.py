@@ -35,7 +35,7 @@ from tinker_cookbook.renderers.base import classify_parse_failure
 from tinker_cookbook.rl.rollouts import do_group_rollout
 from tinker_cookbook.tokenizer_utils import get_tokenizer
 
-from graphjin_env import Environment
+from graphjin_env import Environment, StepError
 
 from .env import DecidedAtReset, DeepORGGroupBuilder
 
@@ -118,6 +118,11 @@ async def evaluate(env_url: str, policy: TokenCompleter, renderer: renderers.Ren
                 return EpisodeScore(task=task.slug, category=task.category, reward=decided.state.reward,
                                     passed=decided.state.passed, turns=0, ended="decided_at_reset",
                                     detail=decided.state.status)
+            except StepError as err:
+                # One lost episode must not throw away the rest of the
+                # evaluation; it scores 0 and says what went wrong.
+                return EpisodeScore(task=task.slug, category=task.category, reward=0.0, passed=False,
+                                    turns=0, ended="error", detail=f"{type(err).__name__}: {err}")
         trajectory = group.trajectories_G[0]
         reward = float(group.final_rewards_G[0]) + sum(t.reward for t in trajectory.transitions)
         ended, detail = _ending(trajectory, renderer)
