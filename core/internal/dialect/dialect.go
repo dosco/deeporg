@@ -232,6 +232,16 @@ type ScopedColumnQuoter interface {
 	QuoteColumn(schema, table, column string) (string, error)
 }
 
+// RenderScoped is implemented by dialects that keep state while they render
+// one statement. A compiler is shared by every request, so the compiler
+// renders each statement with the copy ForRender returns and concurrent
+// compiles never share that state. A type that embeds a RenderScoped dialect
+// must implement ForRender itself, or the promoted method returns the
+// embedded dialect instead of the outer one.
+type RenderScoped interface {
+	ForRender() Dialect
+}
+
 // FullQueryCompiler is an optional interface that dialects can implement
 // to handle entire query compilation themselves (bypassing SQL generation).
 // This is used by MongoDB which generates JSON query DSL, not SQL.

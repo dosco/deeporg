@@ -19,6 +19,14 @@ type ClickHouseDialect struct {
 	MongoDBDialect
 }
 
+// ForRender returns a copy of the dialect with no render state, for
+// rendering one statement (see RenderScoped).
+func (d *ClickHouseDialect) ForRender() Dialect {
+	c := *d
+	c.mongoRenderState = mongoRenderState{}
+	return &c
+}
+
 func (d *ClickHouseDialect) Name() string { return "clickhouse" }
 
 func (d *ClickHouseDialect) SupportsSubscriptionBatching() bool { return false }

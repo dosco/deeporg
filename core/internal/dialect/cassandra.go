@@ -19,6 +19,14 @@ type CassandraDialect struct {
 	MongoDBDialect
 }
 
+// ForRender returns a copy of the dialect with no render state, for
+// rendering one statement (see RenderScoped).
+func (d *CassandraDialect) ForRender() Dialect {
+	c := *d
+	c.mongoRenderState = mongoRenderState{}
+	return &c
+}
+
 func (d *CassandraDialect) Name() string { return "cassandra" }
 
 // SupportsSubscriptionBatching is false: each subscription member is polled

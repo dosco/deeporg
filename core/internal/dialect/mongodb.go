@@ -14,13 +14,28 @@ import (
 // The JSON is parsed and executed by the mongodriver package.
 type MongoDBDialect struct {
 	EnableCamelcase bool
-	pipelineDepth   int
-	inPipeline      bool
-	paramIndex      int
+	mongoRenderState
+}
+
+// mongoRenderState is what the dialect tracks while it renders one statement.
+// The compiler renders each statement with its own copy (ForRender), so
+// concurrent compiles never share it.
+type mongoRenderState struct {
+	pipelineDepth int
+	inPipeline    bool
+	paramIndex    int
 	// relatedFilters names the $lookup output each related-table filter of
 	// the pipeline being rendered reads; see renderFilterStages.
 	relatedFilters map[*qcode.Exp]string
 	relatedSeq     int
+}
+
+// ForRender returns a copy of the dialect with no render state, for
+// rendering one statement.
+func (d *MongoDBDialect) ForRender() Dialect {
+	c := *d
+	c.mongoRenderState = mongoRenderState{}
+	return &c
 }
 
 func (d *MongoDBDialect) Name() string {

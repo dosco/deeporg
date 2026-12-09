@@ -175,6 +175,14 @@ func (co *Compiler) Compile(w *bytes.Buffer, qc *qcode.QCode) (Metadata, error) 
 		return md, fmt.Errorf("qcode is nil")
 	}
 
+	// A dialect that keeps render state gets a copy of its own for this
+	// statement: the compiler is shared by concurrent requests.
+	if rs, ok := co.dialect.(dialect.RenderScoped); ok {
+		scoped := *co
+		scoped.dialect = rs.ForRender()
+		co = &scoped
+	}
+
 	// Skip SQL comment for MongoDB (it generates JSON, not SQL) and hosted
 	// warehouse emulators that classify statements from the SQL prefix.
 	if co.dialect.Name() != "mongodb" && co.dialect.Name() != "snowflake" && co.dialect.Name() != "bigquery" && co.dialect.Name() != "redshift" {
