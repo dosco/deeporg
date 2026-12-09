@@ -248,6 +248,12 @@ func TestReplayValueGuardKeepsRefusingWhileRepairExists(t *testing.T) {
 	if testing.Short() {
 		t.Skip("embedded replay integration")
 	}
+	// The recorded first program looked the table up by its short id
+	// (table:support_tickets), which the agent used to serve silently under
+	// the full id. Since that lookup now misses with the full id as its
+	// candidate, the fixture carries the full id the model would use next;
+	// otherwise the discovery guard refuses every write before the value
+	// guard is reached.
 	fixture := loadReplayFixture(t, "action-need-ticket-3-rep1.json")
 	baselineFires := 0
 	for _, code := range fixture.Observed.ViolationCodes {
