@@ -11,7 +11,7 @@ import (
 
 func TestCallerAllowedActionsFollowSourceAccessAndIdentity(t *testing.T) {
 	ms := mockMcpServerWithConfig(MCPConfig{AllowRawQueries: true, AllowMutations: true})
-	source := &ms.service.conf.Core.Sources[0]
+	source := &ms.service.conf().Core.Sources[0]
 	source.Capabilities = map[string]bool{sourcecap.KeyDataWrite: true}
 	source.Access = core.SourceAccessConfig{
 		Read:   core.AccessModeAccount,
@@ -35,11 +35,11 @@ func TestCallerAllowedActionsFollowSourceAccessAndIdentity(t *testing.T) {
 	if stringSliceContains(user, gjagent.CapabilityActionDataDelete) {
 		t.Fatalf("user actions = %+v, delete must remain blocked", user)
 	}
-	ms.service.conf.MCP.AllowMutations = false
+	ms.service.conf().MCP.AllowMutations = false
 	if actions := ms.callerAllowedActions(sourceModeUserTestContext()); len(actions) != 0 {
 		t.Fatalf("MCP mutation gate actions = %+v, want none", actions)
 	}
-	ms.service.conf.MCP.AllowMutations = true
+	ms.service.conf().MCP.AllowMutations = true
 
 	source.ReadOnly = true
 	readOnlySource := ms.callerAllowedActions(sourceModeUserTestContext())
@@ -49,13 +49,13 @@ func TestCallerAllowedActionsFollowSourceAccessAndIdentity(t *testing.T) {
 		}
 	}
 	source.ReadOnly = false
-	ms.service.conf.Agent.ReadOnly = true
+	ms.service.conf().Agent.ReadOnly = true
 	if actions := ms.callerAllowedActions(sourceModeUserTestContext()); len(actions) != 0 {
 		t.Fatalf("read-only agent actions = %+v, want none", actions)
 	}
 
 	noRaw := mockMcpServerWithConfig(MCPConfig{})
-	noRaw.service.conf.Core.Sources[0].Access = core.SourceAccessConfig{Write: core.AccessModeAuthenticated}
+	noRaw.service.conf().Core.Sources[0].Access = core.SourceAccessConfig{Write: core.AccessModeAuthenticated}
 	if actions := noRaw.callerAllowedActions(sourceModeUserTestContext()); len(actions) != 0 {
 		t.Fatalf("profile without execute_graphql actions = %+v, want none", actions)
 	}
@@ -63,7 +63,7 @@ func TestCallerAllowedActionsFollowSourceAccessAndIdentity(t *testing.T) {
 
 func TestCallerCapabilityProfilePublishesOwnerScopedRootActionsOnlyToAuthenticatedCaller(t *testing.T) {
 	ms := mockMcpServerWithConfig(MCPConfig{AllowRawQueries: true, AllowMutations: true})
-	ms.service.conf.Core.Tasks.Enabled = true
+	ms.service.conf().Core.Tasks.Enabled = true
 
 	anon := ms.callerCapabilityProfile(context.Background(), false)
 	user := ms.callerCapabilityProfile(sourceModeUserTestContext(), false)

@@ -22,16 +22,16 @@ func TestPreserveProtectedReadOnlyAPISource(t *testing.T) {
 
 func TestStartupReadOnlySourcePolicySurvivesLaterConfigChanges(t *testing.T) {
 	conf := &Config{Core: core.Config{Sources: []core.SourceConfig{{Name: "Protected_API", Kind: sourcecap.KindAPI, ReadOnly: true}}}}
-	svc := &graphjinService{conf: conf}
+	svc := seedRuntime(&graphjinService{}, runtimeSnapshot{conf: conf})
 	svc.captureStartupReadOnlyPolicy()
-	svc.conf.Core.Sources[0].ReadOnly = false
+	svc.conf().Core.Sources[0].ReadOnly = false
 	svc.captureStartupReadOnlyPolicy()
 
 	policy := cloneReadOnlyPolicy(svc.startupReadOnlySources)
 	if !policy["protected_api"] {
 		t.Fatalf("startup policy was lost: %+v", policy)
 	}
-	sources := append([]core.SourceConfig(nil), svc.conf.Core.Sources...)
+	sources := append([]core.SourceConfig(nil), svc.conf().Core.Sources...)
 	sources[0].Name = "protected_api"
 	preserveProtectedReadOnlySources(sources, policy)
 	if !sources[0].ReadOnly {
@@ -95,7 +95,7 @@ func TestCatalogOpenAPIMutationsAreCallerScoped(t *testing.T) {
 		},
 		Serv: Serv{MCP: MCPConfig{AllowMutations: true}},
 	}
-	s := &graphjinService{conf: conf}
+	s := seedRuntime(&graphjinService{}, runtimeSnapshot{conf: conf})
 	md := &core.MetadataSnapshot{APIOperations: []core.MetadataAPIOperation{
 		{ID: "api:spec:get", SourceName: "api", OperationID: "get", RootName: "get_item", Method: "GET", Active: true},
 		{ID: "api:spec:create", SourceName: "api", OperationID: "create", RootName: "create_item", Method: "POST", Active: true, AllowedRoles: []string{"operator"}},
@@ -143,10 +143,10 @@ func TestCatalogOpenAPIMutationsAreCallerScoped(t *testing.T) {
 }
 
 func TestLegacyOpenAPICatalogPreservesGETButHidesWrites(t *testing.T) {
-	s := &graphjinService{conf: &Config{
+	s := seedRuntime(&graphjinService{}, runtimeSnapshot{conf: &Config{
 		Core: core.Config{OpenAPI: map[string]openapi.SpecConfig{"legacy": {}}},
 		Serv: Serv{MCP: MCPConfig{AllowMutations: true}},
-	}}
+	}})
 	md := &core.MetadataSnapshot{APIOperations: []core.MetadataAPIOperation{
 		{ID: "legacy:get", SourceName: core.LegacyOpenAPISourceName, OperationID: "get", Method: "GET", Active: true},
 		{ID: "legacy:post", SourceName: core.LegacyOpenAPISourceName, OperationID: "post", Method: "POST", Active: true, AllowedRoles: []string{"admin"}},

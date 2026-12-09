@@ -279,7 +279,7 @@ func normalizeWatchEventTTL(ttl time.Duration) time.Duration {
 }
 
 func (s *graphjinService) ensureWatchCoordinator(ctx context.Context) watchCoordinator {
-	if s == nil || s.conf == nil || strings.TrimSpace(s.conf.Redis.URL) == "" {
+	if s == nil || s.conf() == nil || strings.TrimSpace(s.conf().Redis.URL) == "" {
 		return nil
 	}
 	s.watchCoordMu.Lock()
@@ -288,7 +288,7 @@ func (s *graphjinService) ensureWatchCoordinator(ctx context.Context) watchCoord
 		s.watchCoordMu.Unlock()
 		return coord
 	}
-	coord, err := newRedisWatchCoordinator(s.conf.Redis.URL, s.conf, s.metadataDB, s.namespace)
+	coord, err := newRedisWatchCoordinator(s.conf().Redis.URL, s.conf(), s.metadataDB(), s.namespace)
 	if err != nil {
 		s.watchCoordMu.Unlock()
 		s.recordRuntimeEvent(context.Background(), runtimeEvent{
@@ -320,7 +320,7 @@ func (s *graphjinService) ensureWatchCoordinator(ctx context.Context) watchCoord
 }
 
 func (s *graphjinService) startWatchCoordinator(parent context.Context) {
-	if s == nil || s.conf == nil || !s.watchesEnabled() {
+	if s == nil || s.conf() == nil || !s.watchesEnabled() {
 		return
 	}
 	ctx := parent
@@ -346,8 +346,8 @@ func (s *graphjinService) currentWatchCoordinator() watchCoordinator {
 
 func (s *graphjinService) watchLeaseTTL() time.Duration {
 	seconds := 0
-	if s != nil && s.conf != nil {
-		seconds = s.conf.Core.EffectiveArtifactsConfig().PollSeconds
+	if s != nil && s.conf() != nil {
+		seconds = s.conf().Core.EffectiveArtifactsConfig().PollSeconds
 	}
 	ttl := time.Duration(seconds*3) * time.Second
 	return normalizeWatchLeaseTTL(ttl)
@@ -355,8 +355,8 @@ func (s *graphjinService) watchLeaseTTL() time.Duration {
 
 func (s *graphjinService) watchEventDedupeTTL() time.Duration {
 	hours := 0
-	if s != nil && s.conf != nil {
-		hours = s.conf.Core.EffectiveWatchesConfig().EventRetentionHours
+	if s != nil && s.conf() != nil {
+		hours = s.conf().Core.EffectiveWatchesConfig().EventRetentionHours
 	}
 	ttl := time.Duration(hours+1) * time.Hour
 	return normalizeWatchEventTTL(ttl)

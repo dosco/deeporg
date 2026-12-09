@@ -74,14 +74,14 @@ func configApprovalsEnabled(conf *Config) bool {
 }
 
 func (s *graphjinService) approvalsEnabled() bool {
-	return s != nil && configApprovalsEnabled(s.conf)
+	return s != nil && configApprovalsEnabled(s.conf())
 }
 
 func (s *graphjinService) approvalTTL() time.Duration {
-	if s == nil || s.conf == nil {
+	if s == nil || s.conf() == nil {
 		return approvalDefaultTTL
 	}
-	if d, err := time.ParseDuration(strings.TrimSpace(s.conf.Agent.WriteApprovalTTL)); err == nil && d > 0 {
+	if d, err := time.ParseDuration(strings.TrimSpace(s.conf().Agent.WriteApprovalTTL)); err == nil && d > 0 {
 		return d
 	}
 	return approvalDefaultTTL
@@ -276,7 +276,7 @@ func (r *serviceAgentRuntime) ProposeWrite(ctx context.Context, args map[string]
 	// Autonomy needs the engine's own count of changed rows: max_rows must not
 	// rest on a count that can be low.
 	if preview["available"] == true && preview["counted"] == true && len(gjagent.MutationRootFields(query)) == 1 {
-		decision = gjagent.ResolveAutonomy(s.conf.Agent.Autonomy, actions, table, intFromAny(preview["rows"]))
+		decision = gjagent.ResolveAutonomy(s.conf().Agent.Autonomy, actions, table, intFromAny(preview["rows"]))
 	}
 	if decision.Level != gjagent.AutonomyAsk {
 		if err := s.approvalStillPermitted(ctx, input); err == nil {
@@ -301,7 +301,7 @@ func (r *serviceAgentRuntime) runAutonomousWrite(ctx context.Context, input map[
 	if ns := stringFromAny(input["namespace"]); ns != "" {
 		rc.SetNamespace(ns)
 	}
-	res, runErr := s.gj.GraphQL(ctx, stringFromAny(input["query"]), json.RawMessage(stringFromAny(input["variables_json"])), &rc)
+	res, runErr := s.gj().GraphQL(ctx, stringFromAny(input["query"]), json.RawMessage(stringFromAny(input["variables_json"])), &rc)
 	status, resultJSON, errText := approvalStatusExecuted, "", ""
 	out := map[string]any{"data": map[string]any{}}
 	if res != nil {
@@ -372,12 +372,12 @@ func approvalLink(threadID string) string {
 // table, or why it cannot be dry-run, or the errors that stop it compiling.
 // It compiles the query without running it.
 func (s *graphjinService) approvalDryRunTarget(ctx context.Context, query, varsJSON string) (database, table, reason string, compileErrors []string) {
-	if s.gj == nil {
+	if s.gj() == nil {
 		return "", "", "the engine is not ready", nil
 	}
 	// Compile as the caller: a JWT identity carries its roles in the identity
 	// roles, not the user role, and an empty role compiles as anon.
-	exp, err := s.gj.ExplainQuery(query, json.RawMessage(varsJSON), s.gj.RequestRole(ctx))
+	exp, err := s.gj().ExplainQuery(query, json.RawMessage(varsJSON), s.gj().RequestRole(ctx))
 	if err != nil {
 		return "", "", "", []string{err.Error()}
 	}
@@ -397,13 +397,13 @@ func (s *graphjinService) approvalDryRunTarget(ctx context.Context, query, varsJ
 	// which is not the metadata store when the artifacts live elsewhere.
 	database = exp.Database
 	if database == "" {
-		database = s.gj.DefaultDatabase()
+		database = s.gj().DefaultDatabase()
 	}
 	if database == "" {
 		database = core.DefaultDBName
 	}
 	kind, ok := s.dryRunDatabaseKind(database)
-	if !ok || !dryRunDatabaseTypes[kind] || s.dbs[database] == nil {
+	if !ok || !dryRunDatabaseTypes[kind] || s.dbs()[database] == nil {
 		return database, table, "this source cannot be dry-run without side effects", nil
 	}
 	return database, table, "", nil
@@ -412,9 +412,9 @@ func (s *graphjinService) approvalDryRunTarget(ctx context.Context, query, varsJ
 // dryRunDatabaseKind is a configured database's engine, or false for a
 // managed or unknown one.
 func (s *graphjinService) dryRunDatabaseKind(database string) (string, bool) {
-	dbConf, ok := s.conf.Core.Databases[database]
-	if !ok && len(s.conf.Core.Databases) == 0 {
-		dbConf = core.DatabaseConfig{Type: s.conf.Core.DBType}
+	dbConf, ok := s.conf().Core.Databases[database]
+	if !ok && len(s.conf().Core.Databases) == 0 {
+		dbConf = core.DatabaseConfig{Type: s.conf().Core.DBType}
 		ok = true
 	}
 	if !ok || dbConf.ManagedType != "" {
@@ -426,7 +426,7 @@ func (s *graphjinService) dryRunDatabaseKind(database string) (string, bool) {
 // dryRunWrite runs the write inside a transaction it always rolls back, and
 // returns the result with the rows the write returned.
 func (r *serviceAgentRuntime) dryRunWrite(ctx context.Context, database string, args map[string]any) (any, []any, int64, error) {
-	db := r.service.dbs[database]
+	db := r.service.dbs()[database]
 	if db == nil {
 		return nil, nil, -1, fmt.Errorf("this write did NOT execute: its database %q is not connected", database)
 	}
@@ -659,7 +659,7 @@ func (s *graphjinService) decideApproval(ctx context.Context, id, decision, expe
 		if ns := stringMapValue(row, "namespace"); ns != "" {
 			rc.SetNamespace(ns)
 		}
-		res, runErr := s.gj.GraphQL(execCtx, stringMapValue(row, "query"), json.RawMessage(stringMapValue(row, "variables_json")), &rc)
+		res, runErr := s.gj().GraphQL(execCtx, stringMapValue(row, "query"), json.RawMessage(stringMapValue(row, "variables_json")), &rc)
 		if res != nil {
 			raw, _ := json.Marshal(res)
 			resultJSON = string(raw)
@@ -684,7 +684,7 @@ func (s *graphjinService) decideApproval(ctx context.Context, id, decision, expe
 // write be proposed: writes are still enabled and the owner still holds each
 // capability the write needs.
 func (s *graphjinService) approvalStillPermitted(ctx context.Context, row map[string]any) error {
-	if s.conf.Agent.ReadOnly || !s.conf.MCP.AllowMutations {
+	if s.conf().Agent.ReadOnly || !s.conf().MCP.AllowMutations {
 		return fmt.Errorf("writes are disabled on this server, so the approval cannot run")
 	}
 	var actions []string
@@ -838,10 +838,10 @@ func (s *graphjinService) runApprovalTurn(ctx context.Context, row map[string]an
 		}
 		return
 	}
-	conf := agentConfigFromService(s.conf)
+	conf := agentConfigFromService(s.conf())
 	if origin.WatchID != "" {
 		// A routine's follow-up is as unattended as the routine was.
-		conf = watchRoutineAgentConfig(s.conf)
+		conf = watchRoutineAgentConfig(s.conf())
 		// Its data agents start with the evidence of the table its change
 		// touched.
 		summary := mapFromAny(parseJSONValue(stringMapValue(row, "summary_json")))

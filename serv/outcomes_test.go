@@ -142,7 +142,7 @@ func TestMissedExpectationStartsAFollowUpTurn(t *testing.T) {
 		t.Fatal(err)
 	}
 	startSQLiteWatchCore(t, svc, db)
-	base, err := newServiceAgentRuntime(svc, agentConfigFromService(svc.conf))
+	base, err := newServiceAgentRuntime(svc, agentConfigFromService(svc.conf()))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -201,8 +201,8 @@ func TestUnmeasurableExpectationIsRefused(t *testing.T) {
 // A change an autonomy rule ran starts its outcome clock at once.
 func TestAutonomousChangeSchedulesItsCheck(t *testing.T) {
 	_, svc, _ := newApprovalService(t)
-	svc.conf.Agent.Autonomy = []gjagent.AutonomyRule{{Action: "data.update", Table: "orders", Level: gjagent.AutonomyAuto}}
-	rt, err := newServiceAgentRuntime(svc, agentConfigFromService(svc.conf))
+	svc.conf().Agent.Autonomy = []gjagent.AutonomyRule{{Action: "data.update", Table: "orders", Level: gjagent.AutonomyAuto}}
+	rt, err := newServiceAgentRuntime(svc, agentConfigFromService(svc.conf()))
 	if err != nil {
 		t.Fatal(err)
 	}

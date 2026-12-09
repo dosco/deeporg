@@ -38,7 +38,7 @@ func newApprovalService(t *testing.T) (*sql.DB, *graphjinService, *serviceAgentR
 		t.Fatalf("initArtifactsBeforeCore: %v", err)
 	}
 	startSQLiteWatchCore(t, svc, db)
-	rt, err := newServiceAgentRuntime(svc, agentConfigFromService(svc.conf))
+	rt, err := newServiceAgentRuntime(svc, agentConfigFromService(svc.conf()))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -60,7 +60,7 @@ func approvalUserCtx(user string) context.Context {
 
 func TestProposeWriteDryRunsAndHoldsTheWrite(t *testing.T) {
 	db, svc, rt := newApprovalService(t)
-	if svc.conf.Agent.WriteApproval != gjagent.WriteApprovalRequired || agentConfigFromService(svc.conf).WriteApproval != gjagent.WriteApprovalRequired {
+	if svc.conf().Agent.WriteApproval != gjagent.WriteApprovalRequired || agentConfigFromService(svc.conf()).WriteApproval != gjagent.WriteApprovalRequired {
 		t.Fatal("approvals must be required for this service")
 	}
 	ctx := approvalUserCtx("user_1")
@@ -167,7 +167,7 @@ func TestApprovalRechecksPermissionWhenDecided(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	svc.conf.MCP.AllowMutations = false
+	svc.conf().MCP.AllowMutations = false
 	if _, err := svc.decideApproval(ctx, approval.ID, "approve", approval.Hash); err == nil || !strings.Contains(err.Error(), "disabled") {
 		t.Fatalf("revoked writes err = %v", err)
 	}
@@ -184,15 +184,15 @@ func TestApprovalRootDecidesThroughGraphQL(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	res, err := svc.gj.GraphQL(ctx, `query { gj_approval { id status hash summary preview } }`, nil, nil)
+	res, err := svc.gj().GraphQL(ctx, `query { gj_approval { id status hash summary preview } }`, nil, nil)
 	if err != nil || !strings.Contains(string(res.Data), approval.ID) {
 		t.Fatalf("list: %s err = %v", res.Data, err)
 	}
-	if _, err := svc.gj.GraphQL(ctx, `mutation { gj_approval(insert: { query: "x" }) { id } }`, nil, nil); err == nil {
+	if _, err := svc.gj().GraphQL(ctx, `mutation { gj_approval(insert: { query: "x" }) { id } }`, nil, nil); err == nil {
 		t.Fatal("approvals must not be insertable")
 	}
 	vars := []byte(`{"id":"` + approval.ID + `","hash":"` + approval.Hash + `"}`)
-	res, err = svc.gj.GraphQL(ctx, `mutation decide($id: String!, $hash: String!) { gj_approval(where: { id: { eq: $id } }, update: { decision: "approve", expected_hash: $hash }) { id status } }`, vars, nil)
+	res, err = svc.gj().GraphQL(ctx, `mutation decide($id: String!, $hash: String!) { gj_approval(where: { id: { eq: $id } }, update: { decision: "approve", expected_hash: $hash }) { id status } }`, vars, nil)
 	if err != nil || !strings.Contains(string(res.Data), approvalStatusExecuted) {
 		t.Fatalf("decide: data=%s errors=%v err = %v", res.Data, res.Errors, err)
 	}
@@ -207,9 +207,9 @@ func TestApprovalDryRunTargetRefusesSourcesWithSideEffects(t *testing.T) {
 	if _, table, reason, _ := svc.approvalDryRunTarget(ctx, approvalTestWrite, "{}"); reason != "" || table != "orders" {
 		t.Fatalf("sqlite target: table = %q reason = %q", table, reason)
 	}
-	dbConf := svc.conf.Core.Databases["app"]
+	dbConf := svc.conf().Core.Databases["app"]
 	dbConf.Type = "snowflake"
-	svc.conf.Core.Databases["app"] = dbConf
+	svc.conf().Core.Databases["app"] = dbConf
 	if _, _, reason, _ := svc.approvalDryRunTarget(ctx, approvalTestWrite, "{}"); reason == "" {
 		t.Fatal("a warehouse source must not be dry-run")
 	}
@@ -241,7 +241,7 @@ func TestApprovalOutcomeLandsInItsThread(t *testing.T) {
 		t.Fatal(err)
 	}
 	startSQLiteWatchCore(t, svc, db)
-	rt, err := newServiceAgentRuntime(svc, agentConfigFromService(svc.conf))
+	rt, err := newServiceAgentRuntime(svc, agentConfigFromService(svc.conf()))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -306,7 +306,7 @@ func TestApprovalDryRunCompilesAsTheCaller(t *testing.T) {
 	ctx := context.WithValue(context.Background(), core.UserIDKey, "user_1")
 	ctx = context.WithValue(ctx, core.IdentityRolesKey, []string{"user"})
 	ctx = context.WithValue(ctx, core.IdentityVarsKey, map[string]interface{}{"user_id": "user_1", "user_ref": safeArtifactIdentity("user_1", false), "account_id": "acct_1"})
-	if role := svc.gj.RequestRole(ctx); role != "user" {
+	if role := svc.gj().RequestRole(ctx); role != "user" {
 		t.Fatalf("RequestRole = %q, want user", role)
 	}
 	if _, _, reason, errs := svc.approvalDryRunTarget(ctx, approvalTestWrite, "{}"); reason != "" || len(errs) != 0 {
@@ -321,7 +321,7 @@ func TestApprovalDryRunCompilesAsTheCaller(t *testing.T) {
 // same runtime refuses to run a mutation directly.
 func TestRoutineHeldWriteIsFiledUnderItsWatch(t *testing.T) {
 	db, svc, _ := newApprovalService(t)
-	conf := agentConfigFromService(svc.conf)
+	conf := agentConfigFromService(svc.conf())
 	conf.HeldWritesOnly = true
 	base, err := newServiceAgentRuntime(svc, conf)
 	if err != nil {
@@ -379,7 +379,7 @@ func TestApprovedRoutineWriteContinuesWithTheModel(t *testing.T) {
 	startSQLiteWatchCore(t, svc, db)
 	runner := &scriptedAgentRunner{resp: gjagent.Response{Status: gjagent.StatusAnswered, Answer: "Order 1 is closed now."}}
 	withScriptedAgentRunner(t, runner)
-	rt, err := newServiceAgentRuntime(svc, agentConfigFromService(svc.conf))
+	rt, err := newServiceAgentRuntime(svc, agentConfigFromService(svc.conf()))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -428,8 +428,8 @@ func TestApprovedRoutineWriteContinuesWithTheModel(t *testing.T) {
 // the rule, and with notify tells the owner. Over the row cap it waits.
 func TestAutonomyRunsAllowedWritesAndRecordsThem(t *testing.T) {
 	db, svc, _ := newApprovalService(t)
-	svc.conf.Agent.Autonomy = []gjagent.AutonomyRule{{Action: "data.update", Table: "orders", Level: gjagent.AutonomyNotify, MaxRows: 1}}
-	rt, err := newServiceAgentRuntime(svc, agentConfigFromService(svc.conf))
+	svc.conf().Agent.Autonomy = []gjagent.AutonomyRule{{Action: "data.update", Table: "orders", Level: gjagent.AutonomyNotify, MaxRows: 1}}
+	rt, err := newServiceAgentRuntime(svc, agentConfigFromService(svc.conf()))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -475,7 +475,7 @@ func TestAutonomyRunsAllowedWritesAndRecordsThem(t *testing.T) {
 // it: they decide it, and it runs as the service identity.
 func TestServiceRunApprovalBelongsToTheDelegator(t *testing.T) {
 	db, svc, rt := newApprovalService(t)
-	svc.conf.Agent.ServiceIdentity = gjagent.ServiceIdentityConfig{UserID: "svc_ops", Role: "user"}
+	svc.conf().Agent.ServiceIdentity = gjagent.ServiceIdentityConfig{UserID: "svc_ops", Role: "user"}
 	origin := runOrigin{Origin: approvalOriginRoutine, WatchID: "w_1", DelegatedBy: "user_1", RunAsID: "svc_ops", RunAsRole: "user"}
 	serviceCtx := withRunOrigin(svc.ownerContext(context.Background(), "svc_ops", "user", ""), origin)
 	_, approval, err := rt.ProposeWrite(serviceCtx, map[string]any{"query": approvalTestWrite, "expect": closedOrdersExpect})
@@ -500,7 +500,7 @@ func TestServiceRunApprovalBelongsToTheDelegator(t *testing.T) {
 // A question the lead marks read-only runs on a read-only worker.
 func TestLeadReadOnlyQuestionsRunOnAReadOnlyWorker(t *testing.T) {
 	_, svc, _ := newApprovalService(t)
-	conf := agentConfigFromService(svc.conf)
+	conf := agentConfigFromService(svc.conf())
 	conf.Lead.Enabled = true
 	realLead := newGraphJinLeadRunner
 	runner := &scriptedAgentRunner{}
@@ -522,8 +522,8 @@ func TestLeadReadOnlyQuestionsRunOnAReadOnlyWorker(t *testing.T) {
 // so itself rather than leaving it to the model's wording.
 func TestUnattendedOutcomeNamesAutonomousChanges(t *testing.T) {
 	_, svc, _ := newApprovalService(t)
-	svc.conf.Agent.Autonomy = []gjagent.AutonomyRule{{Action: "data.update", Table: "orders", Level: gjagent.AutonomyAuto}}
-	rt, err := newServiceAgentRuntime(svc, agentConfigFromService(svc.conf))
+	svc.conf().Agent.Autonomy = []gjagent.AutonomyRule{{Action: "data.update", Table: "orders", Level: gjagent.AutonomyAuto}}
+	rt, err := newServiceAgentRuntime(svc, agentConfigFromService(svc.conf()))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -543,7 +543,7 @@ func TestUnattendedOutcomeNamesAutonomousChanges(t *testing.T) {
 // still writes.
 func TestAgentStartedWorkflowCannotWriteWithoutApproval(t *testing.T) {
 	db, svc, _ := newApprovalService(t)
-	svc.conf.MCP.AllowRawQueries = true
+	svc.conf().MCP.AllowRawQueries = true
 	if err := svc.fs.Put("/workflows/close_order.js", []byte(`
 function main(input) {
   return gj.tools.executeGraphql({

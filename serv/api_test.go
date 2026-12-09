@@ -10,18 +10,17 @@ import (
 
 func TestNormalStart_NilDBInDevMode(t *testing.T) {
 	logger := zaptest.NewLogger(t)
-	s := &graphjinService{
-		dbs: make(map[string]*sql.DB),
-		conf: &Config{
-			Serv: Serv{Production: false}, // dev mode
-		},
+	s := seedRuntime(&graphjinService{
+
 		log:  logger.Sugar(),
 		zlog: logger,
-	}
+	}, runtimeSnapshot{dbs: make(map[string]*sql.DB), conf: &Config{
+		Serv: Serv{Production: false}, // dev mode
+	}})
 
 	err := s.normalStart()
 	assert.NoError(t, err)
-	assert.Nil(t, s.gj) // gj should remain nil
+	assert.Nil(t, s.gj()) // gj should remain nil
 }
 
 // Note: Testing production mode with nil DB would require mocking the database

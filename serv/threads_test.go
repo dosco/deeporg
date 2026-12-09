@@ -24,7 +24,7 @@ func newSQLiteThreadService(t *testing.T) *graphjinService {
 	if err := svc.initArtifactsBeforeCore(); err != nil {
 		t.Fatalf("initArtifactsBeforeCore: %v", err)
 	}
-	startSQLiteWatchCore(t, svc, svc.dbs["app"])
+	startSQLiteWatchCore(t, svc, svc.dbs()["app"])
 	return svc
 }
 

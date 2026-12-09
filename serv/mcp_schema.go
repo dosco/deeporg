@@ -20,7 +20,7 @@ const errNoDB = "No databases have been configured yet. " +
 // requireDB checks that GraphJin is initialized with a usable schema.
 // Returns an error result if not ready, or nil if ready to proceed.
 func (ms *mcpServer) requireDB() *mcp.CallToolResult {
-	if ms.service.gj == nil || !ms.service.gj.SchemaReady() {
+	if ms.service.gj() == nil || !ms.service.gj().SchemaReady() {
 		return mcp.NewToolResultError(errNoDB)
 	}
 	return nil
@@ -334,7 +334,7 @@ func (ms *mcpServer) handleValidateWhereClause(ctx context.Context, req mcp.Call
 	}
 
 	// Get table schema. A table the caller may not read reads as missing.
-	schema, err := ms.service.gj.GetTableSchemaFor(ctx, database, table)
+	schema, err := ms.service.gj().GetTableSchemaFor(ctx, database, table)
 	if err != nil {
 		return mcp.NewToolResultError(fmt.Sprintf("failed to get schema for table '%s': %v", table, err)), nil
 	}
@@ -345,7 +345,7 @@ func (ms *mcpServer) handleValidateWhereClause(ctx context.Context, req mcp.Call
 		columnTypes[col.Name] = col
 	}
 
-	compileResult := ms.validateWhereClauseByCompilation(table, database, rawWhere, schema, ms.service.gj.RequestRole(ctx))
+	compileResult := ms.validateWhereClauseByCompilation(table, database, rawWhere, schema, ms.service.gj().RequestRole(ctx))
 	whereData := compileResult.WhereData
 	err = compileResult.ParseErr
 	if err != nil {
@@ -427,16 +427,16 @@ func (ms *mcpServer) validateWhereClauseByCompilation(table, database string, ra
 	}
 	result.ExampleQuery = query
 
-	if ms == nil || ms.service == nil || ms.service.gj == nil {
+	if ms == nil || ms.service == nil || ms.service.gj() == nil {
 		result.CompilerErrors = append(result.CompilerErrors, "GraphJin compiler is not initialized")
 		return result
 	}
 
 	var exp *core.QueryExplanation
 	if database != "" {
-		exp, err = ms.service.gj.ExplainQueryForDatabase(database, query, nil, role)
+		exp, err = ms.service.gj().ExplainQueryForDatabase(database, query, nil, role)
 	} else {
-		exp, err = ms.service.gj.ExplainQuery(query, nil, role)
+		exp, err = ms.service.gj().ExplainQuery(query, nil, role)
 	}
 	if err != nil {
 		result.CompilerErrors = append(result.CompilerErrors, err.Error())

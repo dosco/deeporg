@@ -31,10 +31,10 @@ func newControlPlaneGraphQL(s *graphjinService) controlPlaneGraphQL {
 
 func (h controlPlaneGraphQL) ManagedQueryTables() []core.ManagedTable {
 	var out []core.ManagedTable
-	if h.service != nil && h.service.conf != nil && (h.service.conf.catalogToolsEnabled() || h.service.conf.systemControlPlaneEnabled()) {
+	if h.service != nil && h.service.conf() != nil && (h.service.conf().catalogToolsEnabled() || h.service.conf().systemControlPlaneEnabled()) {
 		out = append(out, graphjinControlPlaneTables()...)
 	}
-	if h.service != nil && h.service.conf != nil && h.service.conf.workflowsEnabled() {
+	if h.service != nil && h.service.conf() != nil && h.service.conf().workflowsEnabled() {
 		out = append(out, workflowControlPlaneTables()...)
 	}
 	return registeredManagedTables(h.service, out)
@@ -47,12 +47,12 @@ func (h controlPlaneGraphQL) ManagedQueryTables() []core.ManagedTable {
 // its root had no rules and every signed-in caller could read it. A root that
 // is off is simply not there.
 func registeredManagedTables(s *graphjinService, tables []core.ManagedTable) []core.ManagedTable {
-	if s == nil || s.conf == nil || !s.conf.Core.IsSourcesUsed() {
+	if s == nil || s.conf() == nil || !s.conf().Core.IsSourcesUsed() {
 		return tables
 	}
 	out := tables[:0:0]
 	for _, table := range tables {
-		if systemRootRegistered(s.conf, table.Name) {
+		if systemRootRegistered(s.conf(), table.Name) {
 			out = append(out, table)
 		}
 	}
@@ -61,10 +61,10 @@ func registeredManagedTables(s *graphjinService, tables []core.ManagedTable) []c
 
 func (h controlPlaneGraphQL) ManagedMutationTables() []string {
 	var tables []string
-	if h.service != nil && h.service.conf != nil && h.service.conf.workflowsEnabled() {
+	if h.service != nil && h.service.conf() != nil && h.service.conf().workflowsEnabled() {
 		tables = append(tables, "gj_workflow", "gj_workflow_execution")
 	}
-	if h.service != nil && h.service.conf != nil && h.service.conf.systemControlPlaneEnabled() {
+	if h.service != nil && h.service.conf() != nil && h.service.conf().systemControlPlaneEnabled() {
 		tables = append(tables, "gj_config")
 	}
 	return tables
@@ -347,7 +347,7 @@ func workflowCodeWithoutMeta(src string) string {
 }
 
 func (h controlPlaneGraphQL) configRow() map[string]any {
-	conf := h.service.conf
+	conf := h.service.conf()
 	coreConf := &conf.Core
 	sources := redactedConfigValue(coreConf.Sources)
 	databases := redactedConfigValue(coreConf.Databases)
@@ -517,7 +517,7 @@ func isSensitiveConfigKey(key string) bool {
 }
 
 func (h controlPlaneGraphQL) systemCapabilityRows() []map[string]any {
-	conf := h.service.conf.MCP
+	conf := h.service.conf().MCP
 	workflowWriteEnabled := conf.AllowWorkflowUpdates && !h.controlPlaneRootReadOnly("gj_workflow")
 	workflowExecutionEnabled := !h.controlPlaneRootReadOnly("gj_workflow_execution")
 	configWriteEnabled := conf.AllowConfigUpdates && !h.controlPlaneRootReadOnly("gj_config")
@@ -663,7 +663,7 @@ func (h controlPlaneGraphQL) systemCapabilityRows() []map[string]any {
 		{
 			// The row stays as guidance where the report is not served, marked
 			// as off, so nobody is told to query a root that is not there.
-			"name": "gj_security.query", "kind": "security", "enabled": h.service != nil && h.service.conf != nil && h.service.conf.effectiveFeatureCapability(featurecap.KindSystem, featurecap.KeySecurityRead),
+			"name": "gj_security.query", "kind": "security", "enabled": h.service != nil && h.service.conf() != nil && h.service.conf().effectiveFeatureCapability(featurecap.KindSystem, featurecap.KeySecurityRead),
 			"summary":       "Read GraphJin security posture, effective policy rows, config audits, runtime evidence, and findings from the read-only gj_security NanoDB table.",
 			"graphql_query": `gj_security(where: { kind: { eq: "finding" }, severity: { in: ["high", "critical"] } }) { id scope config_id mode severity title recommendation evidence_json }`,
 			"details_json": mustMarshalString(map[string]any{
@@ -701,7 +701,7 @@ func (h controlPlaneGraphQL) systemCapabilityRows() []map[string]any {
 			}),
 		},
 		{
-			"name": "gj_runtime.query", "kind": "runtime", "enabled": h.service != nil && h.service.conf != nil && h.service.conf.runtimeRootEnabled(),
+			"name": "gj_runtime.query", "kind": "runtime", "enabled": h.service != nil && h.service.conf() != nil && h.service.conf().runtimeRootEnabled(),
 			"summary":       "Read compact agentic GraphJin runtime health, source health, recent structured events, and suggested next actions from gj_runtime.",
 			"graphql_query": `gj_runtime(where: { kind: { in: ["status", "source", "event"] } }, order_by: { created_at: desc }, limit: 20) { kind source source_kind status severity summary next_action details_json }`,
 			"details_json": mustMarshalString(map[string]any{
@@ -777,14 +777,14 @@ func (h controlPlaneGraphQL) mutateRow(ctx context.Context, root core.ManagedMut
 }
 
 func (h controlPlaneGraphQL) controlPlaneRootReadOnly(table string) bool {
-	if h.service == nil || h.service.conf == nil {
+	if h.service == nil || h.service.conf() == nil {
 		return true
 	}
-	return controlPlaneTableReadOnly(h.service.conf, h.service.metadataDB, table)
+	return controlPlaneTableReadOnly(h.service.conf(), h.service.metadataDB(), table)
 }
 
 func (h controlPlaneGraphQL) mutateWorkflow(ctx context.Context, root core.ManagedMutationRoot) (map[string]any, error) {
-	if !h.service.conf.MCP.AllowWorkflowUpdates {
+	if !h.service.conf().MCP.AllowWorkflowUpdates {
 		return nil, fmt.Errorf("workflow updates are not allowed; enable mcp.allow_workflow_updates")
 	}
 	switch root.Operation {
@@ -1034,7 +1034,7 @@ func (h controlPlaneGraphQL) mutateConfig(ctx context.Context, root core.Managed
 	if isAgentCaller(ctx) {
 		return nil, errAgentConfigChange
 	}
-	if !h.service.conf.MCP.AllowConfigUpdates {
+	if !h.service.conf().MCP.AllowConfigUpdates {
 		return nil, fmt.Errorf("config updates are not allowed; enable mcp.allow_config_updates; next_action: query_catalog(search: \"enable config updates gj_config.update\")")
 	}
 	switch root.Operation {

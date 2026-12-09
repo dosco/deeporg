@@ -94,17 +94,17 @@ func (s *graphjinService) sampleColumnValuesOnce() (map[string][]string, bool) {
 }
 
 func (s *graphjinService) metadataForColumnValues() (*core.MetadataSnapshot, error) {
-	if s.gj == nil {
+	if s.gj() == nil {
 		return nil, nil
 	}
-	return s.gj.MetadataSnapshot(s.metadataSnapshotExcludes()...)
+	return s.gj().MetadataSnapshot(s.metadataSnapshotExcludes()...)
 }
 
 // sampleObservedColumnValues returns closed value sets for enum-like columns,
 // keyed by catalog column card id. A failure to sample is never fatal: the card
 // falls back to its placeholder example.
 func (s *graphjinService) sampleObservedColumnValues(ctx context.Context, md *core.MetadataSnapshot) map[string][]string {
-	if s == nil || md == nil || len(s.dbs) == 0 || s.columnValueSamplingDisabled() {
+	if s == nil || md == nil || len(s.dbs()) == 0 || s.columnValueSamplingDisabled() {
 		return nil
 	}
 	ctx, cancel := context.WithTimeout(ctx, columnValueTimeout)
@@ -115,7 +115,7 @@ func (s *graphjinService) sampleObservedColumnValues(ctx context.Context, md *co
 		if !enumLikeColumn(column.ColumnName, column.Type, column.Array) {
 			continue
 		}
-		db := s.dbs[column.DatabaseName]
+		db := s.dbs()[column.DatabaseName]
 		if db == nil {
 			continue
 		}
@@ -132,7 +132,7 @@ func (s *graphjinService) sampleObservedColumnValues(ctx context.Context, md *co
 }
 
 func (s *graphjinService) columnValueSamplingDisabled() bool {
-	return s != nil && s.conf != nil && s.conf.DisableColumnValueSampling
+	return s != nil && s.conf() != nil && s.conf().DisableColumnValueSampling
 }
 
 // enumLikeColumn keeps sampling to columns whose name and type suggest a small

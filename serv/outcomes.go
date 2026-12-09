@@ -211,7 +211,7 @@ func (s *graphjinService) scheduleOutcomeCheck(ctx context.Context, approvalID s
 // --- the check -----------------------------------------------------------------
 
 func (s *graphjinService) startOutcomeChecker(parent context.Context) {
-	if s == nil || s.gj == nil || !s.approvalsEnabled() {
+	if s == nil || s.gj() == nil || !s.approvalsEnabled() {
 		return
 	}
 	ctx, cancel := context.WithCancel(parent)

@@ -119,7 +119,7 @@ func TestAnnotationLifecycleScopeCatalogMergeAndDemotion(t *testing.T) {
 	if rows := queryArtifactProjection(t, svc, foreign, query); len(rows) != 0 {
 		t.Fatalf("foreign account saw approved annotation: %+v", rows)
 	}
-	raw, err := svc.gj.GraphQL(owner, fmt.Sprintf(`query { gj_catalog(where: { id: { eq: %q } }) { id details_json } }`, target), nil, &core.RequestConfig{})
+	raw, err := svc.gj().GraphQL(owner, fmt.Sprintf(`query { gj_catalog(where: { id: { eq: %q } }) { id details_json } }`, target), nil, &core.RequestConfig{})
 	if err != nil || len(raw.Errors) != 0 {
 		t.Fatalf("raw gj_catalog detail: err=%v errors=%+v", err, raw.Errors)
 	}
@@ -286,8 +286,8 @@ func TestApprovedAnnotationsAreSeparateAccountFilteredSemanticDocuments(t *testi
 
 func TestAnnotationApprovalEmbedsOnlyTheNewDocument(t *testing.T) {
 	svc := newArtifactOverlayTestService(t, nil)
-	svc.conf.Serv.DiscoveryCache.Path = ".graphjin/annotation-semantic-test"
-	svc.conf.Serv.CatalogSearch.Semantic = SemanticCatalogSearchConfig{
+	svc.conf().Serv.DiscoveryCache.Path = ".graphjin/annotation-semantic-test"
+	svc.conf().Serv.CatalogSearch.Semantic = SemanticCatalogSearchConfig{
 		Enabled: true, Provider: "openai", EmbeddingModel: "fake", Dimensions: "tiny",
 	}
 	client := &deterministicEmbeddingClient{dimension: 128}

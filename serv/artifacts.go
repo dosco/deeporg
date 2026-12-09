@@ -31,14 +31,14 @@ func newArtifactControlPlane(s *graphjinService) artifactControlPlane {
 }
 
 func (h artifactControlPlane) ManagedQueryTables() []core.ManagedTable {
-	if h.service == nil || h.service.conf == nil || !h.service.conf.Core.Artifacts.Enabled {
+	if h.service == nil || h.service.conf() == nil || !h.service.conf().Core.Artifacts.Enabled {
 		return nil
 	}
 	return []core.ManagedTable{managedTable(artifactsRootTable, artifactColumns())}
 }
 
 func (h artifactControlPlane) ManagedMutationTables() []string {
-	if h.service == nil || h.service.conf == nil || !h.service.conf.Core.Artifacts.Enabled {
+	if h.service == nil || h.service.conf() == nil || !h.service.conf().Core.Artifacts.Enabled {
 		return nil
 	}
 	return []string{artifactsRootTable}
@@ -237,10 +237,10 @@ func (h artifactControlPlane) dbArtifactRowsForProjection(ctx context.Context) (
 
 func (h artifactControlPlane) globalArtifactRows() ([]map[string]any, error) {
 	s := h.service
-	if s == nil || s.conf == nil {
+	if s == nil || s.conf() == nil {
 		return nil, nil
 	}
-	cfg := s.conf.Core.EffectiveArtifactsConfig()
+	cfg := s.conf().Core.EffectiveArtifactsConfig()
 	root := cfg.GlobalsPath
 	if root == "" {
 		return nil, nil
@@ -582,12 +582,12 @@ func EnsureArtifactStore(conf *Config, dbs map[string]*sql.DB) error {
 	if conf.managedArtifactStore {
 		return nil
 	}
-	s := &graphjinService{conf: conf, dbs: dbs}
+	s := seedRuntime(&graphjinService{}, runtimeSnapshot{conf: conf, dbs: dbs})
 	return s.initArtifactsBeforeCore()
 }
 
 func (s *graphjinService) initArtifactsBeforeCore() error {
-	if s == nil || s.conf == nil || !s.conf.Core.Artifacts.Enabled {
+	if s == nil || s.conf() == nil || !s.conf().Core.Artifacts.Enabled {
 		return nil
 	}
 	return s.ensureStoreTables()
@@ -596,7 +596,7 @@ func (s *graphjinService) initArtifactsBeforeCore() error {
 // ensureStoreTables creates and migrates every control-plane store table.
 // The server runs it each time it starts.
 func (s *graphjinService) ensureStoreTables() error {
-	if s == nil || s.conf == nil || !s.conf.Core.Artifacts.Enabled {
+	if s == nil || s.conf() == nil || !s.conf().Core.Artifacts.Enabled {
 		return nil
 	}
 	db, dbType, _, ok := s.artifactDB()
@@ -609,7 +609,7 @@ func (s *graphjinService) ensureStoreTables() error {
 		return err
 	}
 	defer unlock()
-	schema := s.conf.Core.EffectiveArtifactsConfig().Schema
+	schema := s.conf().Core.EffectiveArtifactsConfig().Schema
 	if err := ensureStoreSchema(context.Background(), db, dbType, schema); err != nil {
 		return fmt.Errorf("create artifact store schema: %w", err)
 	}
@@ -619,88 +619,88 @@ func (s *graphjinService) ensureStoreTables() error {
 		}
 	}
 	if s.watchesEnabled() {
-		for _, stmt := range watchDDL(dbType, s.conf.Core.EffectiveArtifactsConfig().Schema) {
+		for _, stmt := range watchDDL(dbType, s.conf().Core.EffectiveArtifactsConfig().Schema) {
 			if _, err := db.ExecContext(context.Background(), stmt); err != nil {
 				return err
 			}
 		}
-		if err := s.migrateWatchSchema(context.Background(), db, dbType, s.conf.Core.EffectiveArtifactsConfig().Schema); err != nil {
+		if err := s.migrateWatchSchema(context.Background(), db, dbType, s.conf().Core.EffectiveArtifactsConfig().Schema); err != nil {
 			return err
 		}
 	}
 	if s.tasksEnabled() {
-		for _, stmt := range taskDDL(dbType, s.conf.Core.EffectiveArtifactsConfig().Schema) {
+		for _, stmt := range taskDDL(dbType, s.conf().Core.EffectiveArtifactsConfig().Schema) {
 			if _, err := db.ExecContext(context.Background(), stmt); err != nil {
 				return err
 			}
 		}
-		if err := s.migrateTaskSchema(context.Background(), db, dbType, s.conf.Core.EffectiveArtifactsConfig().Schema); err != nil {
+		if err := s.migrateTaskSchema(context.Background(), db, dbType, s.conf().Core.EffectiveArtifactsConfig().Schema); err != nil {
 			return err
 		}
 	}
 	if s.threadsEnabled() {
-		for _, stmt := range threadDDL(dbType, s.conf.Core.EffectiveArtifactsConfig().Schema) {
+		for _, stmt := range threadDDL(dbType, s.conf().Core.EffectiveArtifactsConfig().Schema) {
 			if _, err := db.ExecContext(context.Background(), stmt); err != nil {
 				return err
 			}
 		}
-		if err := migrateThreadSchema(context.Background(), db, dbType, s.conf.Core.EffectiveArtifactsConfig().Schema); err != nil {
+		if err := migrateThreadSchema(context.Background(), db, dbType, s.conf().Core.EffectiveArtifactsConfig().Schema); err != nil {
 			return err
 		}
 	}
 	if s.approvalsEnabled() {
-		for _, stmt := range approvalDDL(dbType, s.conf.Core.EffectiveArtifactsConfig().Schema) {
+		for _, stmt := range approvalDDL(dbType, s.conf().Core.EffectiveArtifactsConfig().Schema) {
 			if _, err := db.ExecContext(context.Background(), stmt); err != nil {
 				return err
 			}
 		}
-		if err := migrateApprovalSchema(context.Background(), db, dbType, s.conf.Core.EffectiveArtifactsConfig().Schema); err != nil {
+		if err := migrateApprovalSchema(context.Background(), db, dbType, s.conf().Core.EffectiveArtifactsConfig().Schema); err != nil {
 			return err
 		}
 	}
 	if s.notificationsEnabled() {
-		for _, stmt := range notificationDDL(dbType, s.conf.Core.EffectiveArtifactsConfig().Schema) {
+		for _, stmt := range notificationDDL(dbType, s.conf().Core.EffectiveArtifactsConfig().Schema) {
 			if _, err := db.ExecContext(context.Background(), stmt); err != nil {
 				return err
 			}
 		}
 	}
 	if s.budgetsEnabled() {
-		for _, stmt := range usageDDL(dbType, s.conf.Core.EffectiveArtifactsConfig().Schema) {
+		for _, stmt := range usageDDL(dbType, s.conf().Core.EffectiveArtifactsConfig().Schema) {
 			if _, err := db.ExecContext(context.Background(), stmt); err != nil {
 				return err
 			}
 		}
 	}
 	if s.keyedStoreInUse() {
-		for _, stmt := range authStoreDDL(dbType, s.conf.Core.EffectiveArtifactsConfig().Schema) {
+		for _, stmt := range authStoreDDL(dbType, s.conf().Core.EffectiveArtifactsConfig().Schema) {
 			if _, err := db.ExecContext(context.Background(), stmt); err != nil {
 				return err
 			}
 		}
-		if err := migrateAuthStoreSchema(context.Background(), db, dbType, s.conf.Core.EffectiveArtifactsConfig().Schema); err != nil {
+		if err := migrateAuthStoreSchema(context.Background(), db, dbType, s.conf().Core.EffectiveArtifactsConfig().Schema); err != nil {
 			return err
 		}
 	}
-	return s.migrateArtifactSchema(context.Background(), db, dbType, s.conf.Core.EffectiveArtifactsConfig().Schema)
+	return s.migrateArtifactSchema(context.Background(), db, dbType, s.conf().Core.EffectiveArtifactsConfig().Schema)
 }
 
 func (s *graphjinService) artifactDB() (*sql.DB, string, string, bool) {
-	if s == nil || s.conf == nil || !s.conf.Core.Artifacts.Enabled {
+	if s == nil || s.conf() == nil || !s.conf().Core.Artifacts.Enabled {
 		return nil, "", "", false
 	}
-	cfg := s.conf.Core.EffectiveArtifactsConfig()
+	cfg := s.conf().Core.EffectiveArtifactsConfig()
 	source := cfg.Source
-	if s.conf.managedArtifactStore && s.managedArtifactDB != "" {
-		source = s.managedArtifactDB
+	if s.conf().managedArtifactStore && s.managedArtifactDB() != "" {
+		source = s.managedArtifactDB()
 	}
-	db := s.dbs[source]
+	db := s.dbs()[source]
 	if db == nil {
 		return nil, "", "", false
 	}
-	coreConf := &s.conf.Core
-	if s.runtimeCore != nil {
-		coreConf = s.runtimeCore
+	coreConf := &s.conf().Core
+	if s.runtimeCore() != nil {
+		coreConf = s.runtimeCore()
 	}
 	dbConf := coreConf.Databases[source]
 	dbType := strings.ToLower(dbConf.Type)
@@ -982,10 +982,10 @@ func (s *graphjinService) checkArtifactKindWritable(kind string) error {
 		return nil
 	}
 	kind = normalizeArtifactKind(kind)
-	if s == nil || s.conf == nil {
+	if s == nil || s.conf() == nil {
 		return nil
 	}
-	cfg := s.conf.Core.EffectiveArtifactsConfig()
+	cfg := s.conf().Core.EffectiveArtifactsConfig()
 	for _, locked := range cfg.Locked {
 		if normalizeArtifactKind(locked) == kind {
 			return artifactPolicyError{
@@ -999,7 +999,7 @@ func (s *graphjinService) checkArtifactKindWritable(kind string) error {
 }
 
 func (h artifactControlPlane) enforceArtifactOwnerLimit(ctx context.Context, ownerID, kind string) error {
-	if h.service == nil || h.service.conf == nil {
+	if h.service == nil || h.service.conf() == nil {
 		return nil
 	}
 	kind = normalizeArtifactKind(kind)
@@ -1008,7 +1008,7 @@ func (h artifactControlPlane) enforceArtifactOwnerLimit(ctx context.Context, own
 	default:
 		return nil
 	}
-	max := h.service.conf.Core.EffectiveArtifactsConfig().MaxPerOwner
+	max := h.service.conf().Core.EffectiveArtifactsConfig().MaxPerOwner
 	if max <= 0 {
 		return nil
 	}
@@ -1093,7 +1093,7 @@ func (s *graphjinService) bumpArtifactRevision(ctx context.Context, domain strin
 	if domain == "" {
 		domain = "artifacts"
 	}
-	revisions := artifactTableName(dbType, s.conf.Core.EffectiveArtifactsConfig().Schema, "revisions")
+	revisions := artifactTableName(dbType, s.conf().Core.EffectiveArtifactsConfig().Schema, "revisions")
 	domainCol := quoteStoreIdent(dbType, "domain")
 	revisionCol := quoteStoreIdent(dbType, "revision")
 	updatedAtCol := quoteStoreIdent(dbType, "updated_at")
@@ -1148,7 +1148,7 @@ func identityVarString(ctx context.Context, name string) (string, bool) {
 }
 
 func (s *graphjinService) identityRoleIsAdmin(ctx context.Context) bool {
-	if s == nil || s.conf == nil {
+	if s == nil || s.conf() == nil {
 		return false
 	}
 	var roles []string
@@ -1161,7 +1161,7 @@ func (s *graphjinService) identityRoleIsAdmin(ctx context.Context) bool {
 	case string:
 		roles = append(roles, rs)
 	}
-	admins := s.conf.Core.EffectiveIdentityConfig().AdminRoles
+	admins := s.conf().Core.EffectiveIdentityConfig().AdminRoles
 	for _, role := range roles {
 		for _, admin := range admins {
 			if strings.EqualFold(strings.TrimSpace(role), strings.TrimSpace(admin)) {

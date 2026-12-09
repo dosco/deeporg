@@ -100,7 +100,7 @@ func TestSavedQueryAutoSaveUsesUserArtifactWhenConfigured(t *testing.T) {
 		conf.Core.Mode = "dev"
 	})
 	ctx := artifactUserCtx("user_1")
-	res, err := svc.gj.GraphQL(ctx, `query auto_users { users(order_by: { id: asc }) { id name } }`, nil, &core.RequestConfig{})
+	res, err := svc.gj().GraphQL(ctx, `query auto_users { users(order_by: { id: asc }) { id name } }`, nil, &core.RequestConfig{})
 	if err != nil || len(res.Errors) != 0 {
 		t.Fatalf("GraphQL auto save: err=%v errors=%+v", err, res.Errors)
 	}
@@ -111,7 +111,7 @@ func TestSavedQueryAutoSaveUsesUserArtifactWhenConfigured(t *testing.T) {
 		t.Fatal("user-scoped auto-save should not write global query file")
 	}
 
-	_, err = svc.gj.GraphQL(context.Background(), `query global_users { users(order_by: { id: asc }) { id name } }`, nil, &core.RequestConfig{})
+	_, err = svc.gj().GraphQL(context.Background(), `query global_users { users(order_by: { id: asc }) { id name } }`, nil, &core.RequestConfig{})
 	if err != nil {
 		t.Fatalf("GraphQL global fallback save: %v", err)
 	}
@@ -196,7 +196,7 @@ func TestUserArtifactSavedQueryOverridesGlobalOnlyForOwner(t *testing.T) {
 
 func TestMCPSavedQueryMutationCannotBypassMutationGate(t *testing.T) {
 	svc := newArtifactOverlayTestService(t, nil)
-	svc.conf.MCP.AllowMutations = false
+	svc.conf().MCP.AllowMutations = false
 	ctx := artifactUserCtx("user_1")
 	if _, err := svc.saveUserArtifact(ctx, artifactKindSavedQuery, "blocked_write", `mutation blocked_write { users(delete: true) { id } }`, map[string]any{"operation": "mutation"}); err != nil {
 		t.Fatalf("save mutation artifact: %v", err)
@@ -216,7 +216,7 @@ func TestMCPSavedQueryMutationCannotBypassMutationGate(t *testing.T) {
 
 func TestWorkflowSavedQueryMutationCannotBypassMutationGate(t *testing.T) {
 	svc := newArtifactOverlayTestService(t, nil)
-	svc.conf.MCP.AllowMutations = false
+	svc.conf().MCP.AllowMutations = false
 	ctx := artifactUserCtx("user_1")
 	if _, err := svc.saveUserArtifact(ctx, artifactKindSavedQuery, "blocked_workflow_write", `mutation blocked_workflow_write { users(delete: true) { id } }`, map[string]any{"operation": "mutation"}); err != nil {
 		t.Fatalf("save mutation artifact: %v", err)
@@ -239,7 +239,7 @@ function main() {
 // required, is refused like an inline one: the agent cannot hold it.
 func TestAgentWorkflowSavedQueryMutationNeedsApproval(t *testing.T) {
 	svc := newArtifactOverlayTestService(t, nil)
-	svc.conf.MCP.AllowMutations = true
+	svc.conf().MCP.AllowMutations = true
 	ctx := artifactUserCtx("user_1")
 	if _, err := svc.saveUserArtifact(ctx, artifactKindSavedQuery, "held_workflow_write", `mutation held_workflow_write { users(delete: true) { id } }`, map[string]any{"operation": "mutation"}); err != nil {
 		t.Fatalf("save mutation artifact: %v", err)
@@ -260,7 +260,7 @@ function main() {
 
 func TestAgentMutationCannotBypassMCPGate(t *testing.T) {
 	svc := newArtifactOverlayTestService(t, nil)
-	svc.conf.MCP.AllowMutations = false
+	svc.conf().MCP.AllowMutations = false
 	ctx := artifactUserCtx("user_1")
 
 	runtime := &serviceAgentRuntime{service: svc}
@@ -347,7 +347,7 @@ func TestCatalogSnapshotMergesCallerScopedArtifacts(t *testing.T) {
 			t.Fatalf("expected caller catalog card %s", id)
 		}
 	}
-	res, err := svc.gj.GraphQL(ctx, `query {
+	res, err := svc.gj().GraphQL(ctx, `query {
 		gj_catalog(where: { kind: { in: ["saved_query", "fragment", "workflow"] } }) {
 			id
 			kind
@@ -414,7 +414,7 @@ func TestArtifactNanoProjectionScopesRowsAndHidesRawOwnerIDs(t *testing.T) {
 		t.Fatalf("other user should see only global artifact rows, got %+v", otherRows)
 	}
 
-	res, err := svc.gj.GraphQL(ctx, `query { gj_artifacts { owner_id account_id owner_ref account_ref } }`, nil, &core.RequestConfig{})
+	res, err := svc.gj().GraphQL(ctx, `query { gj_artifacts { owner_id account_id owner_ref account_ref } }`, nil, &core.RequestConfig{})
 	if err == nil && len(res.Errors) == 0 {
 		t.Fatalf("owner/account ids and refs should be hidden from non-admin projection queries, got %s", res.Data)
 	}
@@ -694,7 +694,7 @@ func execArtifactTestWrite(db *sql.DB, query string, args ...any) error {
 
 func queryArtifactProjection(t *testing.T, svc *graphjinService, ctx context.Context, gql string) []map[string]any {
 	t.Helper()
-	res, err := svc.gj.GraphQL(ctx, gql, nil, &core.RequestConfig{})
+	res, err := svc.gj().GraphQL(ctx, gql, nil, &core.RequestConfig{})
 	if err != nil || len(res.Errors) != 0 {
 		t.Fatalf("query artifact projection: err=%v errors=%+v data=%s", err, res.Errors, res.Data)
 	}

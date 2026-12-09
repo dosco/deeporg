@@ -61,7 +61,7 @@ func apiV1Handler(s1 *HttpService, ns *string, h http.Handler, ah auth.HandlerFu
 	var zlog *zap.Logger
 	s := s1.Load().(*graphjinService)
 
-	if s.conf.Debug {
+	if s.conf().Debug {
 		zlog = s.zlog
 	}
 
@@ -74,39 +74,39 @@ func apiV1Handler(s1 *HttpService, ns *string, h http.Handler, ah auth.HandlerFu
 
 	if ah != nil {
 		ah = s.observeAuthHandler(ah)
-		authOpt := auth.Options{AuthFailBlock: s.conf.AuthFailBlock}
-		useAuth, err := auth.NewAuth(s.conf.Auth, zlog, authOpt, ah)
+		authOpt := auth.Options{AuthFailBlock: s.conf().AuthFailBlock}
+		useAuth, err := auth.NewAuth(s.conf().Auth, zlog, authOpt, ah)
 		if err != nil {
 			s.log.Fatalf("api: error with auth: %s", err)
 		}
 		h = useAuth(h)
 	}
 
-	if len(s.conf.AllowedOrigins) != 0 {
+	if len(s.conf().AllowedOrigins) != 0 {
 		allowedHeaders := []string{
 			"Origin", "Accept", "Content-Type", "X-Requested-With", "Authorization",
 		}
 
-		if len(s.conf.AllowedHeaders) != 0 {
-			allowedHeaders = s.conf.AllowedHeaders
+		if len(s.conf().AllowedHeaders) != 0 {
+			allowedHeaders = s.conf().AllowedHeaders
 		}
 
 		c := cors.New(cors.Options{
-			AllowedOrigins:   s.conf.AllowedOrigins,
+			AllowedOrigins:   s.conf().AllowedOrigins,
 			AllowedHeaders:   allowedHeaders,
 			AllowCredentials: true,
-			Debug:            s.conf.DebugCORS,
+			Debug:            s.conf().DebugCORS,
 		})
 		h = c.Handler(h)
 	}
 
 	h = etags.Handler(h, false)
 
-	if s.conf.rateLimiterEnable() {
+	if s.conf().rateLimiterEnable() {
 		h = rateLimiter(s1, h)
 	}
 
-	if s.conf.HTTPGZip {
+	if s.conf().HTTPGZip {
 		gz, err := gzhttp.NewWrapper(
 			gzhttp.CompressionLevel(6),
 			gzhttp.ExceptContentTypes([]string{"text/event-stream"}),
@@ -146,20 +146,20 @@ func (s1 *HttpService) apiV1GraphQL(ns *string, ah auth.HandlerFunc) http.Handle
 		switch r.Method {
 		case "POST":
 			if isMultipartRequest(r) {
-				if !s.conf.Uploads.Enabled {
+				if !s.conf().Uploads.Enabled {
 					err = errMultipartDisabled
 					break
 				}
 				var backend fstable.Backend
-				if name := s.conf.Uploads.Storage; name != "" {
-					b, ok := s.gj.FilesystemBackend(name)
+				if name := s.conf().Uploads.Storage; name != "" {
+					b, ok := s.gj().FilesystemBackend(name)
 					if !ok {
 						err = fmt.Errorf("uploads: storage filesystem %q not configured", name)
 						break
 					}
 					backend = b
 				}
-				req, err = parseMultipartGraphQL(r, s.conf.Uploads, backend)
+				req, err = parseMultipartGraphQL(r, s.conf().Uploads, backend)
 				break
 			}
 			var b []byte
@@ -192,7 +192,7 @@ func (s1 *HttpService) apiV1GraphQL(ns *string, ah auth.HandlerFunc) http.Handle
 			rc.APQKey = (req.OpName + req.Ext.Persisted.Sha256Hash)
 		}
 
-		if rc.Vars == nil && len(s.conf.HeaderVars) != 0 {
+		if rc.Vars == nil && len(s.conf().HeaderVars) != 0 {
 			rc.Vars = s.setHeaderVars(r)
 		}
 
@@ -218,9 +218,9 @@ func (s1 *HttpService) apiV1GraphQL(ns *string, ah auth.HandlerFunc) http.Handle
 			return
 		}
 
-		extendDeadlineForConfigMutation(w, s.conf, req.Query)
+		extendDeadlineForConfigMutation(w, s.conf(), req.Query)
 
-		res, err := s.gj.GraphQL(ctx, req.Query, req.Vars, &rc)
+		res, err := s.gj().GraphQL(ctx, req.Query, req.Vars, &rc)
 		s.recordGraphQLAccessFailures(ctx, req.Query, res, err)
 		if res == nil && err != nil {
 			renderErr(w, err)
@@ -334,7 +334,7 @@ func (s1 *HttpService) apiV1Rest(ns *string, ah auth.HandlerFunc) http.Handler {
 
 		var rc core.RequestConfig
 
-		if rc.Vars == nil && len(s.conf.HeaderVars) != 0 {
+		if rc.Vars == nil && len(s.conf().HeaderVars) != 0 {
 			rc.Vars = s.setHeaderVars(r)
 		}
 
@@ -389,8 +389,8 @@ func (s *graphjinService) responseHandler(ct context.Context,
 		case res.CacheControl() != "":
 			w.Header().Set("Cache-Control", res.CacheControl())
 
-		case s.conf.CacheControl != "":
-			w.Header().Set("Cache-Control", s.conf.CacheControl)
+		case s.conf().CacheControl != "":
+			w.Header().Set("Cache-Control", s.conf().CacheControl)
 		}
 
 		w.Header().Set("ETag", hex.EncodeToString(res.Hash[:]))
@@ -407,7 +407,7 @@ func (s *graphjinService) responseHandler(ct context.Context,
 		s.reqLog(res, rc, rt, err)
 	}
 
-	if s.conf.ServerTiming {
+	if s.conf().ServerTiming {
 		b := []byte("DB;dur=")
 		b = strconv.AppendInt(b, rt, 10)
 		w.Header().Set("Server-Timing", string(b))
@@ -434,7 +434,7 @@ func (s *graphjinService) reqLog(res *core.Result, rc core.RequestConfig, resTim
 		fields = append(fields, zap.String("namespace", ns))
 	}
 
-	if res != nil && res.Vars != nil && s.conf.LogVars {
+	if res != nil && res.Vars != nil && s.conf().LogVars {
 		var vars map[string]interface{}
 		err := json.Unmarshal(res.Vars, &vars)
 		if err != nil {
@@ -458,7 +458,7 @@ func (s *graphjinService) reqLog(res *core.Result, rc core.RequestConfig, resTim
 // setHeaderVars sets the header variables
 func (s *graphjinService) setHeaderVars(r *http.Request) map[string]interface{} {
 	vars := make(map[string]interface{})
-	for k, v := range s.conf.HeaderVars {
+	for k, v := range s.conf().HeaderVars {
 		vars[k] = func() string {
 			if v1, ok := r.Header[v]; ok {
 				return v1[0]
@@ -549,7 +549,7 @@ func (s1 *HttpService) openAPIHandler(ns *string) http.Handler {
 		}
 
 		// Generate OpenAPI specification
-		spec, err := s.gj.GetOpenAPISpec()
+		spec, err := s.gj().GetOpenAPISpec()
 		if err == nil {
 			spec, err = withAgentOpenAPI(spec, s.agentOpenAPIFeatures())
 		}

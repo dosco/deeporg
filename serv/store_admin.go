@@ -10,7 +10,7 @@ func (s *graphjinService) storeTableNames() []string {
 	if s == nil {
 		return nil
 	}
-	return configStoreTableNames(s.conf)
+	return configStoreTableNames(s.conf())
 }
 
 // configStoreTableNames lists the store tables a config creates. Schema

@@ -34,7 +34,7 @@ const (
 var errMemoryNotFound = errors.New("memory_not_found")
 
 func (s *graphjinService) memoryEnabled() bool {
-	return s != nil && s.conf != nil && s.conf.Core.Artifacts.Enabled && s.conf.Memory.Enabled && s.conf.Agent.Lead.Enabled
+	return s != nil && s.conf() != nil && s.conf().Core.Artifacts.Enabled && s.conf().Memory.Enabled && s.conf().Agent.Lead.Enabled
 }
 
 func (h artifactControlPlane) upsertMemory(ctx context.Context, root core.ManagedMutationRoot, existing map[string]any) (map[string]any, error) {
@@ -153,7 +153,7 @@ func (h artifactControlPlane) upsertMemory(ctx context.Context, root core.Manage
 }
 
 func (s *graphjinService) enforceMemoryLimit(ctx context.Context, ownerID string) error {
-	limit := s.conf.Memory.effectiveMaxPerOwner()
+	limit := s.conf().Memory.effectiveMaxPerOwner()
 	rows, err := s.internalStoreRows(ctx, "artifacts",
 		fmt.Sprintf(`where: { kind: { eq: "memory" }, owner_id: { eq: $owner_id } }, limit: %d`, limit),
 		"id", map[string]any{"owner_id": ownerID})
@@ -228,7 +228,7 @@ func (s *graphjinService) memoryEmbedder() SemanticEmbeddingClient {
 	if s.semanticEmbedder != nil {
 		return s.semanticEmbedder
 	}
-	conf := s.conf.CatalogSearch.Semantic
+	conf := s.conf().CatalogSearch.Semantic
 	if !conf.Enabled || strings.TrimSpace(conf.EmbeddingModel) == "" {
 		return nil
 	}

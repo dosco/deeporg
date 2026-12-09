@@ -86,7 +86,7 @@ func TestRemovingAPersonOrChangingAPasswordEndsTheirSessions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	plain, err := auth.NewAuthHandlerFunc(s.conf.Auth)
+	plain, err := auth.NewAuthHandlerFunc(s.conf().Auth)
 	if err != nil {
 		t.Fatal(err)
 	}

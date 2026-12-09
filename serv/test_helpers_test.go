@@ -112,7 +112,7 @@ func securityPolicyEvaluations(conf *Config, mode string) []securityPolicyEval {
 }
 
 func (s *graphjinService) newDBFromDatabaseConfig(name string, dbConf core.DatabaseConfig) (*sql.DB, error) {
-	return s.newDBFromDatabaseConfigInto(name, dbConf, &s.conf.Core, s.managedDBs)
+	return s.newDBFromDatabaseConfigInto(name, dbConf, &s.conf().Core, s.managedDBs())
 }
 
 func (s *graphjinService) projectionPollLoopWithRecovery(

@@ -34,7 +34,7 @@ type JSRuntimeFunction struct {
 }
 
 func (ms *mcpServer) buildJSRuntimeAPI() JSRuntimeAPI {
-	timeoutSecs := ms.service.conf.MCP.WorkflowTimeout
+	timeoutSecs := ms.service.conf().MCP.WorkflowTimeout
 	if timeoutSecs <= 0 {
 		timeoutSecs = defaultWorkflowScriptTimeout
 	}

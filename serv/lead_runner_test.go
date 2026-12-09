@@ -295,7 +295,7 @@ func TestLeadWorkersStartWithWhatTheServerHandedTheTurn(t *testing.T) {
 		leadAnswers("Ticket 1 is open."),
 	}}
 	svc.agentClientFactory = func(gjagent.Config) (ax.AIClient, error) { return model, nil }
-	conf := agentConfigFromService(svc.conf)
+	conf := agentConfigFromService(svc.conf())
 	conf.Lead.Enabled = true
 	lead, err := newGraphJinLeadRunner(svc, conf, worker)
 	if err != nil {

@@ -176,10 +176,10 @@ func (s *graphjinService) proposeConfigChange(ctx context.Context, query string,
 	ownerID, _ := artifactUserID(ctx)
 	// Refusals to an admin are policy: the agent reports them instead of
 	// retrying, and nothing is held.
-	if s.conf.Agent.ReadOnly {
+	if s.conf().Agent.ReadOnly {
 		return configRefusal(errors.New("configuration changes are blocked: the agent is read-only on this server")), nil, nil
 	}
-	if !s.conf.MCP.AllowConfigUpdates || controlPlaneTableReadOnly(s.conf, s.metadataDB, "gj_config") {
+	if !s.conf().MCP.AllowConfigUpdates || controlPlaneTableReadOnly(s.conf(), s.metadataDB(), "gj_config") {
 		return configRefusal(errors.New("configuration changes are blocked on this server, so the agent cannot propose one; an admin changes the config files instead")), nil, nil
 	}
 	if !s.approvalsEnabled() {
@@ -204,7 +204,7 @@ func (s *graphjinService) proposeConfigChange(ctx context.Context, query string,
 	if namespace != "" {
 		rc.SetNamespace(namespace)
 	}
-	res, err := s.gj.GraphQL(withConfigProposal(ctx, proposal), query, vars, &rc)
+	res, err := s.gj().GraphQL(withConfigProposal(ctx, proposal), query, vars, &rc)
 	if err == nil && res != nil && len(res.Errors) != 0 {
 		err = errors.New(res.Errors[0].Message)
 	}
@@ -302,7 +302,7 @@ func (s *graphjinService) configChangeAsCaller(ctx context.Context, query string
 	if namespace != "" {
 		rc.SetNamespace(namespace)
 	}
-	res, err := s.gj.GraphQL(withAgentCaller(ctx), query, vars, &rc)
+	res, err := s.gj().GraphQL(withAgentCaller(ctx), query, vars, &rc)
 	switch {
 	case err != nil:
 		return annotateAgentPolicyErrors(configFailure(err.Error()))
@@ -368,7 +368,7 @@ func (s *graphjinService) checkConfigApproval(ctx context.Context, row map[strin
 	if !s.callerIsAdmin(ctx) {
 		return fmt.Errorf("only an admin can approve a configuration change")
 	}
-	if s.conf.Agent.ReadOnly || !s.conf.MCP.AllowConfigUpdates || controlPlaneTableReadOnly(s.conf, s.metadataDB, "gj_config") {
+	if s.conf().Agent.ReadOnly || !s.conf().MCP.AllowConfigUpdates || controlPlaneTableReadOnly(s.conf(), s.metadataDB(), "gj_config") {
 		return fmt.Errorf("configuration changes are switched off on this server, so the approval cannot run")
 	}
 	preview := mapFromAny(parseJSONValue(stringMapValue(row, "preview_json")))
@@ -410,7 +410,7 @@ func (s *graphjinService) applyConfigApproval(ctx context.Context, row map[strin
 		return mcpResultPayload(res, err)
 	}
 	var payload map[string]any
-	if s.conf.Core.IsSourcesUsed() {
+	if s.conf().Core.IsSourcesUsed() {
 		revision := stringFromAny(mapFromAny(parseJSONValue(stringMapValue(row, "preview_json")))["catalog_revision"])
 		previewed := run("preview", "", revision)
 		if previewed["success"] == false || stringFromAny(previewed["preview_id"]) == "" {
@@ -475,10 +475,10 @@ func (ms *mcpServer) proposeConfigChange(ctx context.Context, args map[string]an
 // configuration exists: it may read gj_config, or it is an admin. A caller
 // who may not is given a catalog, and an agent, with no trace of it.
 func (s *graphjinService) callerSeesConfig(ctx context.Context) bool {
-	if s == nil || s.conf == nil {
+	if s == nil || s.conf() == nil {
 		return true
 	}
-	return systemRootAllowed(s.conf, "gj_config", systemActionRead, runtimeRoleClass(ctx)) || s.callerIsAdmin(ctx)
+	return systemRootAllowed(s.conf(), "gj_config", systemActionRead, runtimeRoleClass(ctx)) || s.callerIsAdmin(ctx)
 }
 
 // configCatalogCards are the cards and capability rows, beyond the config

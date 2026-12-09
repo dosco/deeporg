@@ -17,7 +17,7 @@ import (
 const mcpToolAskGraphJinAgent = "ask_graphjin_agent"
 
 func (ms *mcpServer) registerAgentTools() {
-	if ms == nil || ms.service == nil || ms.service.conf == nil || !ms.service.conf.agentEnabled() {
+	if ms == nil || ms.service == nil || ms.service.conf() == nil || !ms.service.conf().agentEnabled() {
 		return
 	}
 	// With the lead on, this tool is the lead: it plans, delegates questions to
@@ -25,7 +25,7 @@ func (ms *mcpServer) registerAgentTools() {
 	// With it off, the data worker answers one self-contained question.
 	about := "Ask GraphJin's server-side Ax agent to do catalog-first discovery, author and run governed GraphQL, and return a typed answer/result. Use this when the caller wants GraphJin to orchestrate discovery instead of manually chaining MCP tools. Send a _meta.progressToken to receive notifications/progress events per agent action. Each call answers one self-contained question; conversations need agent.lead.enabled."
 	historyAbout := "Not supported: conversations need agent.lead.enabled."
-	if ms.service.conf.Agent.Lead.Enabled {
+	if ms.service.conf().Agent.Lead.Enabled {
 		about = "Ask GraphJin's lead agent. It plans the request, sends self-contained questions to data agents that discover, query and change data through the governed graph, applies the caller's saved memories and skills, and returns a typed answer/result. Send a _meta.progressToken to receive notifications/progress events per agent action; pass thread_id or prior turns in history to continue a conversation."
 		historyAbout = "Prior conversation turns, most recent last: {role:'user'|'assistant', content, status?}. The lead resolves follow-ups against them."
 	}
@@ -72,15 +72,15 @@ func (ms *mcpServer) registerAgentTools() {
 }
 
 func (ms *mcpServer) handleAskGraphJinAgent(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-	if ms == nil || ms.service == nil || ms.service.conf == nil || !ms.service.conf.agentEnabled() {
+	if ms == nil || ms.service == nil || ms.service.conf() == nil || !ms.service.conf().agentEnabled() {
 		return mcp.NewToolResultError("GraphJin agent is disabled"), nil
 	}
 	start := time.Now()
-	agentConf := agentConfigFromService(ms.service.conf)
+	agentConf := agentConfigFromService(ms.service.conf())
 	ctx = ms.effectiveContext(ctx)
 	ctx = withWatchCreatedRecorder(ms.service.applyIdentityContext(ctx))
 	if !auth.IsAuth(ctx) {
-		return mcp.NewToolResultError(agentSignInMessage(ms.service.conf)), nil
+		return mcp.NewToolResultError(agentSignInMessage(ms.service.conf())), nil
 	}
 	args := req.GetArguments()
 	agentReq := agentRequestFromArgs(args)
@@ -173,7 +173,7 @@ func (ms *mcpServer) askAgentInThread(ctx context.Context, args map[string]any, 
 		return s.settleAgentResponse(ctx, agentReq, taskWarm, resp, err)
 	}
 	resp, err := run.execute(ctx, runner, agentReq, settle, nil)
-	agentConf := agentConfigFromService(s.conf)
+	agentConf := agentConfigFromService(s.conf())
 	recordAgentUsageObservability(s, trace.SpanFromContext(ctx), "mcp", agentConf, resp, time.Since(start))
 	recordAgentRuntimeEvent(s, ctx, agentReq, resp, taskWarm, time.Since(start), err)
 	s.appendTaskTrailEntry(ctx, agentReq, resp, time.Since(start), err)

@@ -474,7 +474,7 @@ func TestAuthStoreServiceInitCreatesBlockedTable(t *testing.T) {
 	if err := conf.Core.NormalizeSources(); err != nil {
 		t.Fatal(err)
 	}
-	svc := &graphjinService{conf: conf, dbs: map[string]*sql.DB{"app": db}, fs: newAferoFS(afero.NewMemMapFs(), "/")}
+	svc := seedRuntime(&graphjinService{fs: newAferoFS(afero.NewMemMapFs(), "/")}, runtimeSnapshot{conf: conf, dbs: map[string]*sql.DB{"app": db}})
 
 	store, err := svc.openAuthStateStore(context.Background())
 	if err != nil {
@@ -498,9 +498,9 @@ func TestAuthStoreServiceInitCreatesBlockedTable(t *testing.T) {
 		t.Fatal(err)
 	}
 	startSQLiteArtifactCore(t, svc, db)
-	coreConf := &svc.conf.Core
-	if svc.runtimeCore != nil {
-		coreConf = svc.runtimeCore
+	coreConf := &svc.conf().Core
+	if svc.runtimeCore() != nil {
+		coreConf = svc.runtimeCore()
 	}
 	blocked := map[string]bool{}
 	for _, role := range coreConf.Roles {
@@ -527,7 +527,7 @@ func TestAuthStoreServiceInitCreatesBlockedTable(t *testing.T) {
 		if role != "anon" {
 			ctx = context.WithValue(ctx, core.UserIDKey, "u1")
 		}
-		res, err := svc.gj.GraphQL(ctx, `query { _graphjin_auth_sessions { id data } }`, nil, &core.RequestConfig{})
+		res, err := svc.gj().GraphQL(ctx, `query { _graphjin_auth_sessions { id data } }`, nil, &core.RequestConfig{})
 		if err == nil && res != nil && strings.Contains(string(res.Data), authKindRefreshToken) {
 			t.Fatalf("role %s read auth store rows through GraphQL: %s", role, res.Data)
 		}

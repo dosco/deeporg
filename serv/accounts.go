@@ -113,14 +113,14 @@ func localAccountsEnabled(conf *Config) bool {
 // initAccounts opens the account store. It returns nil when this server does
 // not hold accounts.
 func (s *graphjinService) initAccounts(ctx context.Context) (*accountService, error) {
-	if !localAccountsEnabled(s.conf) {
+	if !localAccountsEnabled(s.conf()) {
 		return nil, nil
 	}
 	db, dbType, _, ok := s.artifactDB()
 	if !ok {
 		return nil, nil
 	}
-	schema := s.conf.Core.EffectiveArtifactsConfig().Schema
+	schema := s.conf().Core.EffectiveArtifactsConfig().Schema
 	unlock, err := lockStoreTables(ctx, db, dbType)
 	if err != nil {
 		return nil, fmt.Errorf("create account store: %w", err)
@@ -312,15 +312,15 @@ func (a *accountService) verify(ctx context.Context, email, password string) (*l
 // nothing else. The role is looked up from the store when the session is used.
 func (s *graphjinService) mintAccountSession(account *localAccount) (string, time.Time, error) {
 	iss, err := issuer.New(issuer.Config{
-		Secret:   s.conf.Auth.JWT.Secret,
-		Issuer:   s.conf.Auth.JWT.Issuer,
-		Audience: s.conf.Auth.JWT.Audience,
+		Secret:   s.conf().Auth.JWT.Secret,
+		Issuer:   s.conf().Auth.JWT.Issuer,
+		Audience: s.conf().Auth.JWT.Audience,
 	})
 	if err != nil {
 		return "", time.Time{}, err
 	}
 	exp := time.Now().Add(consoleSessionTTL)
-	claims := localAccountClaims(account, s.conf.Core.EffectiveIdentityConfig().UserIDClaim)
+	claims := localAccountClaims(account, s.conf().Core.EffectiveIdentityConfig().UserIDClaim)
 	claims["exp"] = exp.Unix()
 	tok, err := iss.Mint(claims)
 	if err != nil {
@@ -416,7 +416,7 @@ func isLocalAccountContext(ctx context.Context) bool {
 
 // accountAdminRole is the role name this server treats as admin.
 func (s *graphjinService) accountAdminRole() string {
-	for _, role := range s.conf.Core.EffectiveIdentityConfig().AdminRoles {
+	for _, role := range s.conf().Core.EffectiveIdentityConfig().AdminRoles {
 		if role = strings.TrimSpace(role); role != "" {
 			return role
 		}

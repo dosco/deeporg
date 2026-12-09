@@ -67,27 +67,26 @@ func newLiveSSEHandler(t *testing.T) (http.Handler, *sql.DB) {
 		t.Fatalf("create test GraphJin: %v", err)
 	}
 
-	svc := &graphjinService{
-		gj:     gj,
+	svc := seedRuntime(&graphjinService{
+
 		log:    logger.Sugar(),
 		zlog:   logger,
 		tracer: otel.Tracer("graphjin.com/serv/test"),
-		conf: &Config{
-			Serv: Serv{
-				Auth: auth.Auth{
-					Type: "header",
-					Header: struct {
-						Name   string
-						Value  string
-						Exists bool
-					}{
-						Name:  "X-Test-Auth",
-						Value: "secret",
-					},
+	}, runtimeSnapshot{gj: gj, conf: &Config{
+		Serv: Serv{
+			Auth: auth.Auth{
+				Type: "header",
+				Header: struct {
+					Name   string
+					Value  string
+					Exists bool
+				}{
+					Name:  "X-Test-Auth",
+					Value: "secret",
 				},
 			},
 		},
-	}
+	}})
 
 	hs := &HttpService{}
 	hs.Store(svc)

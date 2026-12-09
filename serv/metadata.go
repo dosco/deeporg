@@ -180,8 +180,8 @@ CREATE TABLE IF NOT EXISTS gj_capabilities (
 `
 
 func (s *graphjinService) initMetadataGraphBeforeCore() error {
-	if !s.metadataGraphEnabledForCore(&s.conf.Core) {
-		s.metadataDB = ""
+	if !s.metadataGraphEnabledForCore(&s.conf().Core) {
+		s.setMetadataDB("")
 		return nil
 	}
 	return s.initSystemNanoDBBeforeCore()
@@ -191,10 +191,10 @@ func (s *graphjinService) metadataGraphEnabledForCore(conf *core.Config) bool {
 	if conf == nil {
 		return false
 	}
-	if s == nil || s.conf == nil {
+	if s == nil || s.conf() == nil {
 		return conf.MetadataEnabled() || conf.CatalogEnabled() || conf.Artifacts.Enabled
 	}
-	scoped := *s.conf
+	scoped := *s.conf()
 	scoped.Core = *conf
 	if conf.IsSourcesUsed() {
 		return len(registeredSystemRoots(&scoped)) != 0
@@ -203,15 +203,15 @@ func (s *graphjinService) metadataGraphEnabledForCore(conf *core.Config) bool {
 }
 
 func (s *graphjinService) ensureSystemHostDBBeforeCore() error {
-	if s == nil || s.conf == nil || len(s.dbs) != 0 {
+	if s == nil || s.conf() == nil || len(s.dbs()) != 0 {
 		return nil
 	}
-	if !s.conf.needsSystemHostDB() {
+	if !s.conf().needsSystemHostDB() {
 		return nil
 	}
-	if s.runtimeCore == nil {
-		runtimeCore := cloneCoreConfig(s.conf.Core)
-		s.runtimeCore = &runtimeCore
+	if s.runtimeCore() == nil {
+		runtimeCore := cloneCoreConfig(s.conf().Core)
+		s.setRuntimeCore(&runtimeCore)
 	}
 
 	dsn := fmt.Sprintf("file:graphjin_system_%d?mode=memory&cache=shared", time.Now().UnixNano())
@@ -225,15 +225,15 @@ func (s *graphjinService) ensureSystemHostDBBeforeCore() error {
 		db.Close() //nolint:errcheck
 		return err
 	}
-	if s.dbs == nil {
-		s.dbs = make(map[string]*sql.DB)
+	if s.dbs() == nil {
+		s.setDBs(make(map[string]*sql.DB))
 	}
-	s.dbs[core.DefaultDBName] = db
-	if s.runtimeCore.Databases == nil {
-		s.runtimeCore.Databases = make(map[string]core.DatabaseConfig)
+	s.dbs()[core.DefaultDBName] = db
+	if s.runtimeCore().Databases == nil {
+		s.runtimeCore().Databases = make(map[string]core.DatabaseConfig)
 	}
 	analyticsMode := true
-	s.runtimeCore.Databases[core.DefaultDBName] = core.DatabaseConfig{
+	s.runtimeCore().Databases[core.DefaultDBName] = core.DatabaseConfig{
 		Type:          "sqlite",
 		ConnString:    dsn,
 		Path:          dsn,
@@ -293,51 +293,51 @@ func ensureMetadataCatalogCardColumns(ctx context.Context, db *sql.DB) error {
 }
 
 func (s *graphjinService) ensureRuntimeDatabaseEntries() {
-	if s.runtimeCore.Databases == nil {
-		s.runtimeCore.Databases = make(map[string]core.DatabaseConfig)
+	if s.runtimeCore().Databases == nil {
+		s.runtimeCore().Databases = make(map[string]core.DatabaseConfig)
 	}
-	for name := range s.dbs {
-		if _, ok := s.runtimeCore.Databases[name]; ok {
+	for name := range s.dbs() {
+		if _, ok := s.runtimeCore().Databases[name]; ok {
 			continue
 		}
-		if conf, ok := s.conf.Core.Databases[name]; ok {
-			s.runtimeCore.Databases[name] = conf
+		if conf, ok := s.conf().Core.Databases[name]; ok {
+			s.runtimeCore().Databases[name] = conf
 			continue
 		}
 		if name == core.DefaultDBName {
-			dbType := s.conf.DBType
+			dbType := s.conf().DBType
 			if dbType == "" {
-				dbType = s.conf.DB.Type
+				dbType = s.conf().DB.Type
 			}
 			if dbType == "" {
 				dbType = "postgres"
 			}
-			s.runtimeCore.Databases[name] = core.DatabaseConfig{
+			s.runtimeCore().Databases[name] = core.DatabaseConfig{
 				Type:            dbType,
-				ConnString:      s.conf.DB.ConnString,
-				Host:            s.conf.DB.Host,
-				Port:            int(s.conf.DB.Port),
-				DBName:          s.conf.DB.DBName,
-				User:            s.conf.DB.User,
-				Password:        s.conf.DB.Password,
-				Schema:          s.conf.DB.Schema,
-				Path:            s.conf.DB.Path,
-				PingTimeout:     s.conf.DB.PingTimeout,
-				PoolSize:        s.conf.DB.PoolSize,
-				MaxConnections:  s.conf.DB.MaxConnections,
-				MaxConnIdleTime: s.conf.DB.MaxConnIdleTime,
-				MaxConnLifeTime: s.conf.DB.MaxConnLifeTime,
+				ConnString:      s.conf().DB.ConnString,
+				Host:            s.conf().DB.Host,
+				Port:            int(s.conf().DB.Port),
+				DBName:          s.conf().DB.DBName,
+				User:            s.conf().DB.User,
+				Password:        s.conf().DB.Password,
+				Schema:          s.conf().DB.Schema,
+				Path:            s.conf().DB.Path,
+				PingTimeout:     s.conf().DB.PingTimeout,
+				PoolSize:        s.conf().DB.PoolSize,
+				MaxConnections:  s.conf().DB.MaxConnections,
+				MaxConnIdleTime: s.conf().DB.MaxConnIdleTime,
+				MaxConnLifeTime: s.conf().DB.MaxConnLifeTime,
 			}
 		}
 	}
 }
 
 func (s *graphjinService) refreshMetadataGraph() error {
-	return s.refreshMetadataGraphForRuntime(s.gj, &s.conf.Core, s.metadataDB, s.dbs, s.managedDBs)
+	return s.refreshMetadataGraphForRuntime(s.gj(), &s.conf().Core, s.metadataDB(), s.dbs(), s.managedDBs())
 }
 
 func (s *graphjinService) refreshMetadataGraphForRuntime(gj *core.GraphJin, conf *core.Config, metadataDB string, dbs map[string]*sql.DB, managedDBs map[string]managedDB) error {
-	if s.systemNanoDB != nil {
+	if s.systemNanoDB() != nil {
 		return s.refreshMetadataGraphForRuntimeNano(context.Background(), gj, conf, metadataDB)
 	}
 	if gj == nil || conf == nil || !conf.MetadataEnabled() || metadataDB == "" {
@@ -385,18 +385,18 @@ var metadataCatalogTables = []string{
 }
 
 func (s *graphjinService) refreshMetadataCatalogMirror() error {
-	if s == nil || s.gj == nil || s.conf == nil || !s.conf.Core.MetadataEnabled() || s.metadataDB == "" {
+	if s == nil || s.gj() == nil || s.conf() == nil || !s.conf().Core.MetadataEnabled() || s.metadataDB() == "" {
 		return nil
 	}
-	db := s.dbs[s.metadataDB]
+	db := s.dbs()[s.metadataDB()]
 	if db == nil {
 		return nil
 	}
-	snapshot, err := s.gj.MetadataSnapshot(s.metadataSnapshotExcludesFor(s.metadataDB, &s.conf.Core, s.managedDBs)...)
+	snapshot, err := s.gj().MetadataSnapshot(s.metadataSnapshotExcludesFor(s.metadataDB(), &s.conf().Core, s.managedDBs())...)
 	if err != nil {
 		return err
 	}
-	catalogSnapshot := core.BuildCatalogSnapshotWithOptions(snapshot, &s.conf.Core, s.catalogBuildOptions())
+	catalogSnapshot := core.BuildCatalogSnapshotWithOptions(snapshot, &s.conf().Core, s.catalogBuildOptions())
 	return populateMetadataCatalogDB(context.Background(), db, catalogSnapshot)
 }
 
@@ -627,7 +627,7 @@ func injectMetadataCodeRelationships(runtimeCore *core.Config, metadataDB, codeD
 }
 
 func (s *graphjinService) metadataSnapshotExcludes() []string {
-	return s.metadataSnapshotExcludesFor(s.metadataDB, &s.conf.Core, s.managedDBs)
+	return s.metadataSnapshotExcludesFor(s.metadataDB(), &s.conf().Core, s.managedDBs())
 }
 
 func (s *graphjinService) metadataSnapshotExcludesFor(metadataDB string, conf *core.Config, managedDBs map[string]managedDB) []string {
@@ -638,8 +638,8 @@ func (s *graphjinService) metadataSnapshotExcludesFor(metadataDB string, conf *c
 	for _, name := range s.allCodeSQLDatabasesFor(conf, managedDBs) {
 		seen[name] = struct{}{}
 	}
-	if s != nil && s.managedArtifactDB != "" {
-		seen[s.managedArtifactDB] = struct{}{}
+	if s != nil && s.managedArtifactDB() != "" {
+		seen[s.managedArtifactDB()] = struct{}{}
 	}
 	out := make([]string, 0, len(seen))
 	for name := range seen {

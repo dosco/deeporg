@@ -14,12 +14,12 @@ import (
 const managedArtifactRelativePath = ".graphjin/artifacts.sqlite3"
 
 func (s *graphjinService) initManagedArtifactStore() error {
-	if s == nil || s.conf == nil || !s.conf.managedArtifactStore || !s.conf.Core.Artifacts.Enabled {
+	if s == nil || s.conf() == nil || !s.conf().managedArtifactStore || !s.conf().Core.Artifacts.Enabled {
 		return nil
 	}
-	name := allocateRuntimeDatabaseName(internalArtifactDatabaseBase, &s.conf.Core, s.runtimeCore, s.dbs)
+	name := allocateRuntimeDatabaseName(internalArtifactDatabaseBase, &s.conf().Core, s.runtimeCore(), s.dbs())
 
-	if StoreIsPostgres(s.conf.storePath) {
+	if StoreIsPostgres(s.conf().storePath) {
 		return s.initManagedPostgresStore(name)
 	}
 
@@ -28,8 +28,8 @@ func (s *graphjinService) initManagedArtifactStore() error {
 		return fmt.Errorf("managed artifact store: resolve config path: %w", err)
 	}
 	path := filepath.Join(base, filepath.FromSlash(managedArtifactRelativePath))
-	if s.conf.storePath != "" {
-		path = s.conf.storePath
+	if s.conf().storePath != "" {
+		path = s.conf().storePath
 	}
 	if err := prepareManagedArtifactPath(path); err != nil {
 		return fmt.Errorf("managed artifact store %s: %w", path, err)
@@ -45,24 +45,24 @@ func (s *graphjinService) initManagedArtifactStore() error {
 		return fmt.Errorf("managed artifact store %s: set permissions: %w", path, err)
 	}
 
-	if s.runtimeCore == nil {
-		runtime := cloneCoreConfig(s.conf.Core)
-		s.runtimeCore = &runtime
+	if s.runtimeCore() == nil {
+		runtime := cloneCoreConfig(s.conf().Core)
+		s.setRuntimeCore(&runtime)
 	}
-	if s.runtimeCore.Databases == nil {
-		s.runtimeCore.Databases = make(map[string]core.DatabaseConfig)
+	if s.runtimeCore().Databases == nil {
+		s.runtimeCore().Databases = make(map[string]core.DatabaseConfig)
 	}
-	s.runtimeCore.Databases[name] = core.DatabaseConfig{
+	s.runtimeCore().Databases[name] = core.DatabaseConfig{
 		Type:         "sqlite",
 		Path:         path,
 		MaxOpenConns: 1,
 		MaxIdleConns: 1,
 	}
-	s.runtimeCore.Artifacts.Source = name
-	s.dbs[name] = db
-	s.managedArtifactDB = name
+	s.runtimeCore().Artifacts.Source = name
+	s.dbs()[name] = db
+	s.setManagedArtifactDB(name)
 	s.log.Infof("Managed artifact store ready: %s", path)
-	if s.conf.Core.Mode == "agentic" && s.threadsEnabled() && s.conf.storePath == "" {
+	if s.conf().Core.Mode == "agentic" && s.threadsEnabled() && s.conf().storePath == "" {
 		// Threads, runs and watches are shared state; a private sqlite file
 		// gives every replica its own copy of them.
 		s.log.Warn("The managed artifact store is a local sqlite file, so agent threads are not shared between replicas. Point artifacts.source at a shared Postgres or MySQL source before running more than one replica.")
@@ -75,22 +75,22 @@ func (s *graphjinService) initManagedArtifactStore() error {
 // name: DeepORG keeps its own tables there and it is never offered to anyone
 // as data.
 func (s *graphjinService) initManagedPostgresStore(name string) error {
-	store := s.conf.storePath
+	store := s.conf().storePath
 	db, err := openStorePostgres(store)
 	if err != nil {
 		return fmt.Errorf("could not connect to %s: %s", storeAddressForError(store), redactRuntimeError(err))
 	}
-	if s.runtimeCore == nil {
-		runtime := cloneCoreConfig(s.conf.Core)
-		s.runtimeCore = &runtime
+	if s.runtimeCore() == nil {
+		runtime := cloneCoreConfig(s.conf().Core)
+		s.setRuntimeCore(&runtime)
 	}
-	if s.runtimeCore.Databases == nil {
-		s.runtimeCore.Databases = make(map[string]core.DatabaseConfig)
+	if s.runtimeCore().Databases == nil {
+		s.runtimeCore().Databases = make(map[string]core.DatabaseConfig)
 	}
-	s.runtimeCore.Databases[name] = core.DatabaseConfig{Type: "postgres", ConnString: store}
-	s.runtimeCore.Artifacts.Source = name
-	s.dbs[name] = db
-	s.managedArtifactDB = name
+	s.runtimeCore().Databases[name] = core.DatabaseConfig{Type: "postgres", ConnString: store}
+	s.runtimeCore().Artifacts.Source = name
+	s.dbs()[name] = db
+	s.setManagedArtifactDB(name)
 	s.log.Infof("Managed artifact store ready: %s", storeAddressForError(store))
 	return nil
 }

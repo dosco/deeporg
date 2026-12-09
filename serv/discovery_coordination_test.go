@@ -70,24 +70,23 @@ func newCoordinationTestService(t *testing.T, fs core.FS, db *sql.DB) *graphjinS
 	conf := &Config{Core: core.Config{DBType: "sqlite", DisableAllowList: true}, Serv: Serv{
 		DiscoveryCache: DiscoveryCacheConfig{Path: ".graphjin/discovery", StartupWait: 3 * time.Second, RetainGenerations: 2},
 	}}
-	return &graphjinService{
-		conf:   conf,
-		dbs:    map[string]*sql.DB{core.DefaultDBName: db},
+	return seedRuntime(&graphjinService{
+
 		fs:     fs,
 		log:    zaptest.NewLogger(t).Sugar(),
 		tracer: otel.Tracer("discovery-coordination-test"),
-	}
+	}, runtimeSnapshot{conf: conf, dbs: map[string]*sql.DB{core.DefaultDBName: db}})
 }
 
 func newCoordinationTestManager(t *testing.T, service *graphjinService, client *redis.Client, node, prefix string) *discoveryGenerationManager {
 	t.Helper()
-	fingerprint, err := discoveryConfigFingerprint(service.conf)
+	fingerprint, err := discoveryConfigFingerprint(service.conf())
 	if err != nil {
 		t.Fatal(err)
 	}
 	return &discoveryGenerationManager{
-		service: service, conf: service.conf.DiscoveryCache,
-		base: service.conf.DiscoveryCache.Path, fingerprint: fingerprint,
+		service: service, conf: service.conf().DiscoveryCache,
+		base: service.conf().DiscoveryCache.Path, fingerprint: fingerprint,
 		prefix: prefix, nodeID: node, redis: client,
 	}
 }
@@ -126,7 +125,7 @@ func TestDiscoveryRedisCoordinatesColdBuilderWarmFollowersAndFencing(t *testing.
 			service *graphjinService
 		}) {
 			start.Wait()
-			dir, err := item.manager.InitialGeneration(context.Background(), &item.service.conf.Core, options)
+			dir, err := item.manager.InitialGeneration(context.Background(), &item.service.conf().Core, options)
 			results <- result{dir: dir, err: err}
 		}(item)
 	}
@@ -138,7 +137,7 @@ func TestDiscoveryRedisCoordinatesColdBuilderWarmFollowersAndFencing(t *testing.
 	if first.dir != second.dir {
 		t.Fatalf("followers selected different generations: %q != %q", first.dir, second.dir)
 	}
-	receipts, err := fs.List(filepath.Join(serviceA.conf.DiscoveryCache.Path, "activations"))
+	receipts, err := fs.List(filepath.Join(serviceA.conf().DiscoveryCache.Path, "activations"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -148,7 +147,7 @@ func TestDiscoveryRedisCoordinatesColdBuilderWarmFollowersAndFencing(t *testing.
 
 	warmStart := time.Now()
 	managerC := newCoordinationTestManager(t, newCoordinationTestService(t, fs, db), client, "node-c", prefix)
-	warmDir, err := managerC.InitialGeneration(context.Background(), &managerC.service.conf.Core, options)
+	warmDir, err := managerC.InitialGeneration(context.Background(), &managerC.service.conf().Core, options)
 	if err != nil || warmDir != first.dir {
 		t.Fatalf("warm follower: dir=%q err=%v", warmDir, err)
 	}
@@ -195,27 +194,27 @@ func TestDiscoveryRedisOutageUsesValidFilesystemGenerationAndRejectsColdStampede
 	service := newCoordinationTestService(t, fs, db)
 	local := newCoordinationTestManager(t, service, nil, "local", "gj:test:local")
 	options := []core.Option{core.OptionSetFS(fs), core.OptionSetDBSchemaWatcherDisabled(true)}
-	dir, err := local.InitialGeneration(context.Background(), &service.conf.Core, options)
+	dir, err := local.InitialGeneration(context.Background(), &service.conf().Core, options)
 	if err != nil {
 		t.Fatal(err)
 	}
 	outage := newCoordinationTestManager(t, service, nil, "outage", "gj:test:outage")
 	outage.redisErr = errors.New("redis unavailable")
-	staleDir, err := outage.InitialGeneration(context.Background(), &service.conf.Core, options)
+	staleDir, err := outage.InitialGeneration(context.Background(), &service.conf().Core, options)
 	if err != nil || staleDir != dir || !outage.degraded {
 		t.Fatalf("stale startup: dir=%q degraded=%v err=%v", staleDir, outage.degraded, err)
 	}
-	service.gj = &core.GraphJin{}
+	service.setGJ(&core.GraphJin{})
 	if err := outage.RefreshNow(context.Background()); err == nil || !strings.Contains(err.Error(), "suspended") {
 		t.Fatalf("Redis outage refresh error = %v, want suspended coordinated rebuild", err)
 	}
 
 	emptyFS := newAferoFS(afero.NewMemMapFs(), "/")
 	coldService := newCoordinationTestService(t, emptyFS, db)
-	coldService.conf.DiscoveryCache.StartupWait = time.Millisecond
+	coldService.conf().DiscoveryCache.StartupWait = time.Millisecond
 	cold := newCoordinationTestManager(t, coldService, nil, "cold", "gj:test:cold")
 	cold.redisErr = errors.New("redis unavailable")
-	if _, err := cold.InitialGeneration(context.Background(), &coldService.conf.Core, []core.Option{core.OptionSetFS(emptyFS)}); err == nil {
+	if _, err := cold.InitialGeneration(context.Background(), &coldService.conf().Core, []core.Option{core.OptionSetFS(emptyFS)}); err == nil {
 		t.Fatal("cold startup without Redis or a filesystem generation unexpectedly succeeded")
 	}
 }
@@ -231,7 +230,7 @@ func TestSingleNodeDiscoveryAndSemanticWorkWithoutRedis(t *testing.T) {
 	}
 	fs := newAferoFS(afero.NewMemMapFs(), "/")
 	service := newCoordinationTestService(t, fs, db)
-	service.conf.CatalogSearch.Semantic = SemanticCatalogSearchConfig{
+	service.conf().CatalogSearch.Semantic = SemanticCatalogSearchConfig{
 		Enabled: true, Provider: "openai", EmbeddingModel: "fake", Dimensions: "tiny",
 	}
 	client := &deterministicEmbeddingClient{dimension: 128}
@@ -245,11 +244,11 @@ func TestSingleNodeDiscoveryAndSemanticWorkWithoutRedis(t *testing.T) {
 		t.Fatalf("single-node coordinator unexpectedly requires Redis: client=%v err=%v", manager.redis != nil, manager.redisErr)
 	}
 	options := []core.Option{core.OptionSetFS(fs), core.OptionSetDBSchemaWatcherDisabled(true)}
-	dir, err := manager.InitialGeneration(context.Background(), &service.conf.Core, options)
+	dir, err := manager.InitialGeneration(context.Background(), &service.conf().Core, options)
 	if err != nil {
 		t.Fatal(err)
 	}
-	service.gj, err = core.NewGraphJin(&service.conf.Core, db,
+	gj, err := core.NewGraphJin(&service.conf().Core, db,
 		core.OptionSetFS(fs),
 		core.OptionSetDBSchemaWatcherDisabled(true),
 		core.OptionSetRuntimeSchemaDDLDir(dir),
@@ -259,7 +258,8 @@ func TestSingleNodeDiscoveryAndSemanticWorkWithoutRedis(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer service.gj.Close()
+	service.setGJ(gj)
+	defer service.gj().Close()
 	service.discovery = manager
 	initialID := manager.currentDiscoveryID()
 
@@ -269,7 +269,7 @@ func TestSingleNodeDiscoveryAndSemanticWorkWithoutRedis(t *testing.T) {
 	if err := manager.RefreshNow(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if manager.currentDiscoveryID() == initialID || !tableNamedForService(service.gj.GetTables(), "orders") {
+	if manager.currentDiscoveryID() == initialID || !tableNamedForService(service.gj().GetTables(), "orders") {
 		t.Fatalf("single-node refresh did not activate the new schema: initial=%q active=%q", initialID, manager.currentDiscoveryID())
 	}
 
@@ -317,18 +317,18 @@ func TestDiscoveryUnchangedRefreshProducesNoNewGeneration(t *testing.T) {
 	service := newCoordinationTestService(t, fs, db)
 	manager := newCoordinationTestManager(t, service, nil, "local", "gj:test:unchanged")
 	options := []core.Option{core.OptionSetFS(fs), core.OptionSetDBSchemaWatcherDisabled(true)}
-	dir, err := manager.InitialGeneration(context.Background(), &service.conf.Core, options)
+	dir, err := manager.InitialGeneration(context.Background(), &service.conf().Core, options)
 	if err != nil {
 		t.Fatal(err)
 	}
-	candidate, err := manager.buildGeneration(context.Background(), &service.conf.Core, options)
+	candidate, err := manager.buildGeneration(context.Background(), &service.conf().Core, options)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !candidate.unchanged || manager.generationDir(candidate.GenerationID) != dir {
 		t.Fatalf("unchanged candidate created a new generation: %+v", candidate)
 	}
-	receipts, err := fs.List(filepath.Join(service.conf.DiscoveryCache.Path, "activations"))
+	receipts, err := fs.List(filepath.Join(service.conf().DiscoveryCache.Path, "activations"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -350,11 +350,11 @@ func TestDiscoveryConfigChangeRotatesCoordinatorAndActivatesGeneration(t *testin
 	service := newCoordinationTestService(t, fs, db)
 	manager := newCoordinationTestManager(t, service, nil, "local", "gj:test:config-change")
 	options := []core.Option{core.OptionSetFS(fs), core.OptionSetDBSchemaWatcherDisabled(true)}
-	dir, err := manager.InitialGeneration(context.Background(), &service.conf.Core, options)
+	dir, err := manager.InitialGeneration(context.Background(), &service.conf().Core, options)
 	if err != nil {
 		t.Fatal(err)
 	}
-	service.gj, err = core.NewGraphJin(&service.conf.Core, db,
+	gj, err := core.NewGraphJin(&service.conf().Core, db,
 		core.OptionSetFS(fs),
 		core.OptionSetDBSchemaWatcherDisabled(true),
 		core.OptionSetRuntimeSchemaDDLDir(dir),
@@ -364,11 +364,12 @@ func TestDiscoveryConfigChangeRotatesCoordinatorAndActivatesGeneration(t *testin
 	if err != nil {
 		t.Fatal(err)
 	}
+	service.setGJ(gj)
 	service.discovery = manager
 	oldFingerprint := manager.fingerprint
-	service.conf.Core.Blocklist = []string{"audit_.*"}
-	service.gj.Close()
-	service.gj, err = core.NewGraphJin(&service.conf.Core, db,
+	service.conf().Core.Blocklist = []string{"audit_.*"}
+	service.gj().Close()
+	gj, err = core.NewGraphJin(&service.conf().Core, db,
 		core.OptionSetFS(fs),
 		core.OptionSetDBSchemaWatcherDisabled(true),
 		core.OptionSetRuntimeSchemaDDLDir("staged-config-validation"),
@@ -376,21 +377,22 @@ func TestDiscoveryConfigChangeRotatesCoordinatorAndActivatesGeneration(t *testin
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer service.gj.Close()
-	stable := service.gj
+	service.setGJ(gj)
+	defer service.gj().Close()
+	stable := service.gj()
 
 	if err := service.reconfigureDiscoveryAfterConfigChange(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	defer service.discovery.Close()
-	if service.gj != stable {
+	if service.gj() != stable {
 		t.Fatal("config-coordinated activation replaced the stable GraphJin pointer")
 	}
 	if service.discovery.fingerprint == oldFingerprint || service.discovery.currentDiscoveryID() == "" {
 		t.Fatalf("coordinator did not rotate and activate: old=%s new=%s active=%q",
 			oldFingerprint, service.discovery.fingerprint, service.discovery.currentDiscoveryID())
 	}
-	if !tableNamedForService(service.gj.GetTables(), "customers") {
+	if !tableNamedForService(service.gj().GetTables(), "customers") {
 		t.Fatal("config-coordinated cache activation lost the discovered schema")
 	}
 }
@@ -416,17 +418,17 @@ func TestDiscoveryActiveGenerationMissingFromSharedFilesystemDoesNotRebuildLocal
 	}
 	fs := newAferoFS(afero.NewMemMapFs(), "/")
 	service := newCoordinationTestService(t, fs, db)
-	service.conf.DiscoveryCache.StartupWait = 20 * time.Millisecond
+	service.conf().DiscoveryCache.StartupWait = 20 * time.Millisecond
 	prefix := "gj:test:missing-shared:" + strings.ReplaceAll(t.Name(), "/", ":")
 	manager := newCoordinationTestManager(t, service, client, "isolated-node", prefix)
 	if err := client.Set(context.Background(), prefix+":active", "remote-generation", 0).Err(); err != nil {
 		t.Fatal(err)
 	}
-	_, err = manager.InitialGeneration(context.Background(), &service.conf.Core, []core.Option{core.OptionSetFS(fs)})
+	_, err = manager.InitialGeneration(context.Background(), &service.conf().Core, []core.Option{core.OptionSetFS(fs)})
 	if err == nil || !strings.Contains(err.Error(), "not readable") {
 		t.Fatalf("missing shared generation error = %v", err)
 	}
-	if entries, listErr := fs.List(filepath.Join(service.conf.DiscoveryCache.Path, "activations")); listErr == nil && len(entries) != 0 {
+	if entries, listErr := fs.List(filepath.Join(service.conf().DiscoveryCache.Path, "activations")); listErr == nil && len(entries) != 0 {
 		t.Fatalf("isolated replica activated local generations: %v", entries)
 	}
 }
@@ -455,8 +457,8 @@ func TestSemanticRedisGenerationHandoffBuildsDocumentsOnce(t *testing.T) {
 		}},
 	}}
 	embedder := &deterministicEmbeddingClient{dimension: 128}
-	serviceA := &graphjinService{conf: conf, gj: gj, fs: fs, dbs: map[string]*sql.DB{core.DefaultDBName: db}, log: zaptest.NewLogger(t).Sugar(), semanticEmbedder: embedder}
-	serviceB := &graphjinService{conf: conf, gj: gj, fs: fs, dbs: map[string]*sql.DB{core.DefaultDBName: db}, log: zaptest.NewLogger(t).Sugar(), semanticEmbedder: embedder}
+	serviceA := seedRuntime(&graphjinService{fs: fs, log: zaptest.NewLogger(t).Sugar(), semanticEmbedder: embedder}, runtimeSnapshot{conf: conf, gj: gj, dbs: map[string]*sql.DB{core.DefaultDBName: db}})
+	serviceB := seedRuntime(&graphjinService{fs: fs, log: zaptest.NewLogger(t).Sugar(), semanticEmbedder: embedder}, runtimeSnapshot{conf: conf, gj: gj, dbs: map[string]*sql.DB{core.DefaultDBName: db}})
 	indexA, err := newSemanticCatalogIndex(serviceA)
 	if err != nil {
 		t.Fatal(err)
@@ -503,15 +505,16 @@ func TestDiscoveryRefreshRecompilesChangedColumns(t *testing.T) {
 	service := newCoordinationTestService(t, fs, db)
 	manager := newCoordinationTestManager(t, service, nil, "local", "gj:test:columns")
 	options := []core.Option{core.OptionSetFS(fs), core.OptionSetDBSchemaWatcherDisabled(true)}
-	dir, err := manager.InitialGeneration(context.Background(), &service.conf.Core, options)
+	dir, err := manager.InitialGeneration(context.Background(), &service.conf().Core, options)
 	if err != nil {
 		t.Fatal(err)
 	}
-	service.gj, err = core.NewGraphJin(&service.conf.Core, db, append(options, core.OptionSetRuntimeSchemaDDLDir(dir), core.OptionSetRuntimeSchemaCacheFirst(true), core.OptionSetRuntimeSchemaCacheRequired(true))...)
+	gj, err := core.NewGraphJin(&service.conf().Core, db, append(options, core.OptionSetRuntimeSchemaDDLDir(dir), core.OptionSetRuntimeSchemaCacheFirst(true), core.OptionSetRuntimeSchemaCacheRequired(true))...)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer service.gj.Close()
+	service.setGJ(gj)
+	defer service.gj().Close()
 	for _, step := range []struct{ ddl, query, want string }{
 		{`ALTER TABLE customers ADD COLUMN email TEXT DEFAULT 'ada@example.test'`, `query { customers { email } }`, `ada@example.test`},
 		{`ALTER TABLE customers RENAME COLUMN name TO full_name`, `query { customers { full_name } }`, `Ada`},
@@ -524,7 +527,7 @@ func TestDiscoveryRefreshRecompilesChangedColumns(t *testing.T) {
 		if manager.currentDiscoveryID() == previous {
 			t.Fatal("changed schema did not activate a new generation")
 		}
-		result, err := service.gj.GraphQL(context.Background(), step.query, nil, nil)
+		result, err := service.gj().GraphQL(context.Background(), step.query, nil, nil)
 		if err != nil {
 			t.Fatal(err)
 		}

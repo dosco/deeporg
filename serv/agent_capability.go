@@ -56,10 +56,10 @@ func (s *graphjinService) agentCapabilityProfile(ctx context.Context) *gjagent.C
 // agent classifies a write by its roots, and only the service knows which
 // roots are API calls.
 func (s *graphjinService) apiRootActions() map[string]string {
-	if s == nil || s.gj == nil {
+	if s == nil || s.gj() == nil {
 		return nil
 	}
-	md, err := s.gj.MetadataSnapshot(s.metadataSnapshotExcludes()...)
+	md, err := s.gj().MetadataSnapshot(s.metadataSnapshotExcludes()...)
 	if err != nil || md == nil || len(md.APIOperations) == 0 {
 		return nil
 	}

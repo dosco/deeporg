@@ -11,7 +11,7 @@ import (
 
 func threadGraphQL(t *testing.T, svc *graphjinService, ctx context.Context, query string) (map[string]json.RawMessage, string) {
 	t.Helper()
-	res, err := svc.gj.GraphQL(svc.applyIdentityContext(ctx), query, nil, &core.RequestConfig{})
+	res, err := svc.gj().GraphQL(svc.applyIdentityContext(ctx), query, nil, &core.RequestConfig{})
 	if err != nil {
 		return nil, err.Error()
 	}

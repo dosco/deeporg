@@ -415,7 +415,7 @@ func initSQLAuthStore(ctx context.Context, db *sql.DB, dbType, schema, where str
 // hasConfigStore reports whether this server keeps its configuration in a
 // store, with or without local accounts.
 func (s *graphjinService) hasConfigStore() bool {
-	return s != nil && s.conf != nil && strings.TrimSpace(s.conf.storePath) != ""
+	return s != nil && s.conf() != nil && strings.TrimSpace(s.conf().storePath) != ""
 }
 
 // configStore is the store this server's configuration is kept in: the
@@ -439,16 +439,16 @@ func (s *graphjinService) initConfigStore(ctx context.Context) error {
 	if !s.hasConfigStore() || s.configStore() != nil {
 		return nil
 	}
-	if db, dbType, _, ok := s.artifactDB(); ok && s.conf.managedArtifactStore {
+	if db, dbType, _, ok := s.artifactDB(); ok && s.conf().managedArtifactStore {
 		// The store is the managed artifact database the server already holds.
-		st, err := initSQLAuthStore(ctx, db, dbType, s.conf.Core.EffectiveArtifactsConfig().Schema, storeAddressForError(s.conf.storePath))
+		st, err := initSQLAuthStore(ctx, db, dbType, s.conf().Core.EffectiveArtifactsConfig().Schema, storeAddressForError(s.conf().storePath))
 		if err != nil {
 			return err
 		}
 		s.configSettings = st
 		return nil
 	}
-	st, done, err := openStoreSettings(ctx, s.conf.storePath)
+	st, done, err := openStoreSettings(ctx, s.conf().storePath)
 	if err != nil {
 		return err
 	}
@@ -491,18 +491,18 @@ func (ms *mcpServer) saveConfigToStore(ctx context.Context, patchArgs, mcpPatch,
 	// change it is already running.
 	s.storeApplyMu.Lock()
 	defer s.storeApplyMu.Unlock()
-	doc, version, err := readStoredConfigWithVersion(ctx, st, s.conf.storeSealKey)
+	doc, version, err := readStoredConfigWithVersion(ctx, st, s.conf().storeSealKey)
 	if err != nil {
 		return err
 	}
 	if s.storeSeenVersion != "" && version != s.storeSeenVersion {
 		return fmt.Errorf("another change was saved to the stored configuration since this server loaded it; apply this one again once the server has reloaded: %w", ErrStoredConfigChanged)
 	}
-	updated, err := storedConfigWithAppliedChanges(doc, &s.conf.Core, patchArgs, mcpPatch, servPatch)
+	updated, err := storedConfigWithAppliedChanges(doc, &s.conf().Core, patchArgs, mcpPatch, servPatch)
 	if err != nil {
 		return err
 	}
-	newVersion, err := writeStoredConfigIfVersion(ctx, st, s.conf.storeSealKey, updated, version)
+	newVersion, err := writeStoredConfigIfVersion(ctx, st, s.conf().storeSealKey, updated, version)
 	if err != nil {
 		if errors.Is(err, ErrStoredConfigChanged) {
 			return fmt.Errorf("another change was saved to the stored configuration at the same time; apply this one again once the server has reloaded: %w", err)

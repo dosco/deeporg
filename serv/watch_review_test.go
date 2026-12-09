@@ -20,7 +20,7 @@ func TestWatchFlowReviewPreviewThenStoredApproval(t *testing.T) {
 	}
 	startSQLiteWatchCore(t, svc, db)
 	client := &watchFlowTestClient{content: `{"verdict":"digest","severity":"warn","summary":"Roast drift is worth batching."}`}
-	svc.conf.Agent = AgentConfig{Enabled: true, Provider: "openai", APIKeyEnv: "IGNORED", TimeoutSeconds: 5}
+	svc.conf().Agent = AgentConfig{Enabled: true, Provider: "openai", APIKeyEnv: "IGNORED", TimeoutSeconds: 5}
 	svc.agentClientFactory = func(gjagent.Config) (ax.AIClient, error) { return client, nil }
 
 	cp := newWatchControlPlane(svc)
@@ -78,11 +78,11 @@ func TestWatchUnifiedReviewGraphQLSurface(t *testing.T) {
 	}
 	startSQLiteWatchCore(t, svc, db)
 	client := &watchFlowTestClient{content: `{"verdict":"notify","severity":"warn","summary":"Roast temperature needs attention."}`}
-	svc.conf.Agent = AgentConfig{Enabled: true, Provider: "openai", APIKeyEnv: "IGNORED", TimeoutSeconds: 5}
+	svc.conf().Agent = AgentConfig{Enabled: true, Provider: "openai", APIKeyEnv: "IGNORED", TimeoutSeconds: 5}
 	svc.agentClientFactory = func(gjagent.Config) (ax.AIClient, error) { return client, nil }
 	ctx := artifactUserCtx("graphql_review_owner")
 
-	res, err := svc.gj.GraphQL(ctx, `mutation {
+	res, err := svc.gj().GraphQL(ctx, `mutation {
 		gj_watch(insert: {
 			name: "graphql_review"
 			query: "subscription graphql_review { orders(first: 25, after: $cursor) { id status } orders_cursor }"
@@ -141,7 +141,7 @@ func TestWatchUnifiedReviewGraphQLSurface(t *testing.T) {
 			enabled
 		}
 	}`, created.Watch.ID, created.Watch.FlowHash)
-	res, err = svc.gj.GraphQL(ctx, reviewMutation, nil, &core.RequestConfig{})
+	res, err = svc.gj().GraphQL(ctx, reviewMutation, nil, &core.RequestConfig{})
 	if err != nil {
 		t.Fatalf("review watch GraphQL: %v", err)
 	}
@@ -223,7 +223,7 @@ func TestWatchFlowAndActionApprovalsAreIndependent(t *testing.T) {
 	}
 	startSQLiteWatchCore(t, svc, db)
 	client := &watchFlowTestClient{content: `{"verdict":"notify","severity":"critical","summary":"Act on this roast."}`}
-	svc.conf.Agent = AgentConfig{Enabled: true, Provider: "openai", APIKeyEnv: "IGNORED", TimeoutSeconds: 5}
+	svc.conf().Agent = AgentConfig{Enabled: true, Provider: "openai", APIKeyEnv: "IGNORED", TimeoutSeconds: 5}
 	svc.agentClientFactory = func(gjagent.Config) (ax.AIClient, error) { return client, nil }
 
 	cp := newWatchControlPlane(svc)
@@ -447,7 +447,7 @@ func TestWatchDefinitionChangesInvalidateOnlyRelevantApprovals(t *testing.T) {
 	}
 
 	client := &watchFlowTestClient{content: `{"verdict":"notify","severity":"warn","summary":"Review the changed flow."}`}
-	svc.conf.Agent = AgentConfig{Enabled: true, Provider: "openai", APIKeyEnv: "IGNORED", TimeoutSeconds: 5}
+	svc.conf().Agent = AgentConfig{Enabled: true, Provider: "openai", APIKeyEnv: "IGNORED", TimeoutSeconds: 5}
 	svc.agentClientFactory = func(gjagent.Config) (ax.AIClient, error) { return client, nil }
 	flowWatch := insertFlowReviewWatch(t, cp, ctx, "invalidate_flow", "notify")
 	flowApproved, err := cp.mutateRow(ctx, core.ManagedMutationRoot{
@@ -578,7 +578,7 @@ func TestWatchFlowFailureNotifiesButDoesNotRunAction(t *testing.T) {
 	}
 	startSQLiteWatchCore(t, svc, db)
 	client := &watchFlowTestClient{content: `{"verdict":"notify","severity":"critical","summary":"Preview succeeds."}`}
-	svc.conf.Agent = AgentConfig{Enabled: true, Provider: "openai", APIKeyEnv: "IGNORED", TimeoutSeconds: 5}
+	svc.conf().Agent = AgentConfig{Enabled: true, Provider: "openai", APIKeyEnv: "IGNORED", TimeoutSeconds: 5}
 	svc.agentClientFactory = func(gjagent.Config) (ax.AIClient, error) { return client, nil }
 	cp := newWatchControlPlane(svc)
 	ctx := artifactUserCtx("fail_closed_owner")

@@ -104,10 +104,10 @@ func (ms *mcpServer) fillColumnNotFoundAugment(enhanced *EnhancedError, class Ex
 
 // columnExistsAcrossSchema reports whether the column exists on the named table; falls back to a full scan when table is empty.
 func (ms *mcpServer) columnExistsAcrossSchema(table, column string) (bool, string) {
-	if ms == nil || ms.service == nil || ms.service.gj == nil {
+	if ms == nil || ms.service == nil || ms.service.gj() == nil {
 		return false, ""
 	}
-	gj := ms.service.gj
+	gj := ms.service.gj()
 	if !gj.SchemaReady() {
 		return false, ""
 	}
@@ -136,10 +136,10 @@ func (ms *mcpServer) columnExistsAcrossSchema(table, column string) (bool, strin
 
 // execDBType returns the canonical dbType key for the default database.
 func (ms *mcpServer) execDBType() string {
-	if ms == nil || ms.service == nil || ms.service.gj == nil {
+	if ms == nil || ms.service == nil || ms.service.gj() == nil {
 		return ""
 	}
-	gj := ms.service.gj
+	gj := ms.service.gj()
 	if _, dbtype, err := gj.DBForDatabase(gj.DefaultDatabase()); err == nil {
 		return dbtype
 	}

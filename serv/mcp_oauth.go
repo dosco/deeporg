@@ -173,12 +173,12 @@ func (c *Config) mcpOAuthProtectedResourceMetadataURL(r *http.Request) string {
 }
 
 func (s *graphjinService) registerMCPOAuthMetadataRoutes(mux Mux) {
-	if s == nil || s.conf == nil || !s.conf.mcpOAuthEnabled() {
+	if s == nil || s.conf() == nil || !s.conf().mcpOAuthEnabled() {
 		return
 	}
 	mux.Handle(oauthProtectedResourceWellKnown, http.HandlerFunc(s.handleMCPOAuthProtectedResourceMetadata))
 	mux.Handle(oauthProtectedResourceWellKnown+"/", http.HandlerFunc(s.handleMCPOAuthProtectedResourceMetadata))
-	if mode := s.conf.mcpOAuthMode(); mode == "builtin" || mode == mcpOAuthModeAccounts {
+	if mode := s.conf().mcpOAuthMode(); mode == "builtin" || mode == mcpOAuthModeAccounts {
 		mux.Handle(oauthAuthorizationServerWellKnown, http.HandlerFunc(s.handleMCPOAuthAuthorizationServerMetadata))
 		mux.Handle(oidcConfigurationWellKnown, http.HandlerFunc(s.handleMCPOAuthAuthorizationServerMetadata))
 	}
@@ -186,21 +186,21 @@ func (s *graphjinService) registerMCPOAuthMetadataRoutes(mux Mux) {
 
 func (s *graphjinService) handleMCPOAuthProtectedResourceMetadata(w http.ResponseWriter, r *http.Request) {
 	writeJSONStatus(w, http.StatusOK, map[string]any{
-		"resource":                 s.conf.mcpOAuthResource(r),
-		"authorization_servers":    s.conf.mcpOAuthAuthorizationServers(r),
-		"scopes_supported":         s.conf.mcpOAuthScopes(),
+		"resource":                 s.conf().mcpOAuthResource(r),
+		"authorization_servers":    s.conf().mcpOAuthAuthorizationServers(r),
+		"scopes_supported":         s.conf().mcpOAuthScopes(),
 		"bearer_methods_supported": []string{"header"},
 		"resource_name":            "GraphJin MCP",
 	})
 }
 
 func (s *graphjinService) handleMCPOAuthAuthorizationServerMetadata(w http.ResponseWriter, r *http.Request) {
-	issuer := s.conf.mcpOAuthIssuer(r)
+	issuer := s.conf().mcpOAuthIssuer(r)
 	// A client such as Claude Code skips registering and uses a web address
 	// as its id when the server says it accepts one. Sign-in with local
 	// accounts takes registered clients only (initAccountOAuth), so it must
 	// not say so, or the client is refused at the next step.
-	metadataDocuments := s.conf.MCP.OAuth.ClientIDMetadataDocuments && s.conf.mcpOAuthMode() != mcpOAuthModeAccounts
+	metadataDocuments := s.conf().MCP.OAuth.ClientIDMetadataDocuments && s.conf().mcpOAuthMode() != mcpOAuthModeAccounts
 	body := map[string]any{
 		"issuer":                                issuer,
 		"authorization_endpoint":                issuer + routeMCPOAuthAuthorize,
@@ -208,23 +208,23 @@ func (s *graphjinService) handleMCPOAuthAuthorizationServerMetadata(w http.Respo
 		"response_types_supported":              []string{"code"},
 		"grant_types_supported":                 []string{"authorization_code", "refresh_token"},
 		"code_challenge_methods_supported":      []string{"S256"},
-		"scopes_supported":                      s.conf.mcpOAuthScopes(),
+		"scopes_supported":                      s.conf().mcpOAuthScopes(),
 		"token_endpoint_auth_methods_supported": []string{"none"},
 		"client_id_metadata_document_supported": metadataDocuments,
 	}
-	if s.conf.MCP.OAuth.DynamicClientRegistration || s.conf.mcpOAuthMode() == mcpOAuthModeAccounts {
+	if s.conf().MCP.OAuth.DynamicClientRegistration || s.conf().mcpOAuthMode() == mcpOAuthModeAccounts {
 		body["registration_endpoint"] = issuer + routeMCPOAuthRegister
 	}
 	writeJSONStatus(w, http.StatusOK, body)
 }
 
 func (s *graphjinService) newMCPAuthHandler() (auth.HandlerFunc, error) {
-	if s == nil || s.conf == nil {
+	if s == nil || s.conf() == nil {
 		return nil, errors.New("missing GraphJin service config")
 	}
-	ac := s.conf.Auth
-	oauthOn := s.conf.mcpOAuthEnabled()
-	if oauthOn && s.conf.mcpOAuthMode() == mcpOAuthModeAccounts {
+	ac := s.conf().Auth
+	oauthOn := s.conf().mcpOAuthEnabled()
+	if oauthOn && s.conf().mcpOAuthMode() == mcpOAuthModeAccounts {
 		// Tokens are signed by this server for its own accounts, so the
 		// ordinary handler already accepts exactly the right ones. The
 		// challenge that tells a client where to sign in is added by
@@ -244,15 +244,15 @@ func (s *graphjinService) newMCPAuthHandler() (auth.HandlerFunc, error) {
 	return func(w http.ResponseWriter, r *http.Request) (context.Context, error) {
 		ctx, err := base(w, r)
 		if err != nil {
-			setMCPOAuthChallenge(w, r, s.conf)
+			setMCPOAuthChallenge(w, r, s.conf())
 			return ctx, auth.Err401
 		}
 		if !auth.IsAuth(ctx) {
-			setMCPOAuthChallenge(w, r, s.conf)
+			setMCPOAuthChallenge(w, r, s.conf())
 			return ctx, auth.Err401
 		}
-		if !mcpOAuthAudienceMatches(auth.UserClaims(ctx), s.conf.mcpOAuthResource(r)) {
-			setMCPOAuthChallenge(w, r, s.conf)
+		if !mcpOAuthAudienceMatches(auth.UserClaims(ctx), s.conf().mcpOAuthResource(r)) {
+			setMCPOAuthChallenge(w, r, s.conf())
 			return ctx, auth.Err401
 		}
 		return ctx, nil

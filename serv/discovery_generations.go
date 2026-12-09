@@ -71,22 +71,22 @@ type discoveryGenerationManager struct {
 var localDiscoveryBuildMu sync.Mutex
 
 func newDiscoveryGenerationManager(s *graphjinService) (*discoveryGenerationManager, error) {
-	if s == nil || s.conf == nil || s.fs == nil {
+	if s == nil || s.conf() == nil || s.fs == nil {
 		return nil, errors.New("discovery cache requires initialized service configuration and filesystem")
 	}
-	fingerprint, err := discoveryConfigFingerprint(s.conf)
+	fingerprint, err := discoveryConfigFingerprint(s.conf())
 	if err != nil {
 		return nil, err
 	}
 	m := &discoveryGenerationManager{
 		service:     s,
-		conf:        s.conf.DiscoveryCache,
-		base:        path.Clean(s.conf.DiscoveryCache.Path),
+		conf:        s.conf().DiscoveryCache,
+		base:        path.Clean(s.conf().DiscoveryCache.Path),
 		fingerprint: fingerprint,
-		prefix:      "gj:discovery:" + cleanRuntimeScope(runtimeScope(s.conf, s.metadataDB, s.namespace)) + ":" + fingerprint[:16],
+		prefix:      "gj:discovery:" + cleanRuntimeScope(runtimeScope(s.conf(), s.metadataDB(), s.namespace)) + ":" + fingerprint[:16],
 		nodeID:      defaultRuntimeNodeID(),
 	}
-	if rawURL := strings.TrimSpace(s.conf.Redis.URL); rawURL != "" {
+	if rawURL := strings.TrimSpace(s.conf().Redis.URL); rawURL != "" {
 		opts, err := redis.ParseURL(rawURL)
 		if err != nil {
 			m.redisErr = fmt.Errorf("invalid redis URL: %w", err)
@@ -280,7 +280,7 @@ func (m *discoveryGenerationManager) refreshLoop(ctx context.Context) {
 }
 
 func (m *discoveryGenerationManager) refreshOnce(ctx context.Context) {
-	if m == nil || m.service == nil || m.service.gj == nil {
+	if m == nil || m.service == nil || m.service.gj() == nil {
 		return
 	}
 	if current, err := m.loadGeneration(m.currentDiscoveryID()); err == nil &&
@@ -300,9 +300,9 @@ func (m *discoveryGenerationManager) refreshOnce(ctx context.Context) {
 	}
 	defer m.release(context.Background(), lease) //nolint:errcheck
 	m.setBuilderStatus(ctx, lease, "building", "background_refresh")
-	coreConf := &m.service.conf.Core
-	if m.service.runtimeCore != nil {
-		coreConf = m.service.runtimeCore
+	coreConf := &m.service.conf().Core
+	if m.service.runtimeCore() != nil {
+		coreConf = m.service.runtimeCore()
 	}
 	manifest, err := m.buildWithRenewal(ctx, coreConf, m.service.buildCoreOptions(), lease)
 	if err != nil {
@@ -324,7 +324,7 @@ func (m *discoveryGenerationManager) refreshOnce(ctx context.Context) {
 // path used by startup and background refresh. Followers wait for the winning
 // activation and then atomically reload their stable GraphJin pointer.
 func (m *discoveryGenerationManager) RefreshNow(ctx context.Context) error {
-	if m == nil || m.service == nil || m.service.gj == nil {
+	if m == nil || m.service == nil || m.service.gj() == nil {
 		return errors.New("discovery cache is not initialized")
 	}
 	if m.redisErr != nil {
@@ -336,9 +336,9 @@ func (m *discoveryGenerationManager) RefreshNow(ctx context.Context) error {
 		_ = m.redis.Incr(qctx, m.prefix+":dirty").Err()
 		cancel()
 	}
-	coreConf := &m.service.conf.Core
-	if m.service.runtimeCore != nil {
-		coreConf = m.service.runtimeCore
+	coreConf := &m.service.conf().Core
+	if m.service.runtimeCore() != nil {
+		coreConf = m.service.runtimeCore()
 	}
 	if m.redis == nil {
 		localDiscoveryBuildMu.Lock()
@@ -448,7 +448,7 @@ func (s *graphjinService) closeDiscovery() {
 // generation. The staged runtime remains the validation boundary; replicas
 // converge on the fenced filesystem generation before the update returns.
 func (s *graphjinService) reconfigureDiscoveryAfterConfigChange(ctx context.Context) error {
-	if s == nil || s.discovery == nil || s.conf == nil || !s.conf.DiscoveryCache.enabled() {
+	if s == nil || s.discovery == nil || s.conf() == nil || !s.conf().DiscoveryCache.enabled() {
 		return nil
 	}
 	next, err := newDiscoveryGenerationManager(s)
@@ -464,14 +464,14 @@ func (s *graphjinService) reconfigureDiscoveryAfterConfigChange(ctx context.Cont
 }
 
 func (m *discoveryGenerationManager) loadActivated(id string) {
-	if id == "" || id == m.currentDiscoveryID() || m.service == nil || m.service.gj == nil {
+	if id == "" || id == m.currentDiscoveryID() || m.service == nil || m.service.gj() == nil {
 		return
 	}
 	if _, err := m.loadGeneration(id); err != nil {
 		m.reportDiscoveryDegraded(fmt.Errorf("activated discovery generation %q is not readable from the shared filesystem: %w", id, err))
 		return
 	}
-	if err := m.service.gj.ReloadFromRuntimeSchemaCache(m.generationDir(id)); err != nil {
+	if err := m.service.gj().ReloadFromRuntimeSchemaCache(m.generationDir(id)); err != nil {
 		m.reportDiscoveryDegraded(fmt.Errorf("activated discovery generation %q could not be loaded: %w", id, err))
 		return
 	}
@@ -605,7 +605,7 @@ func (m *discoveryGenerationManager) buildGeneration(ctx context.Context, coreCo
 			if found && configured.CanonicalKind() != "database" {
 				continue
 			}
-			if !found && (strings.EqualFold(source, m.service.metadataDB) || strings.EqualFold(source, m.service.managedArtifactDB)) {
+			if !found && (strings.EqualFold(source, m.service.metadataDB()) || strings.EqualFold(source, m.service.managedArtifactDB())) {
 				continue
 			}
 			return discoveryGenerationManifest{}, fmt.Errorf("full schema snapshot for database source %q is missing", source)

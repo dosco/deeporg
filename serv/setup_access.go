@@ -71,7 +71,7 @@ func (s *graphjinService) databaseTables(source core.SourceConfig) []map[string]
 			clash[strings.ToLower(table.Name)]++
 		}
 	}
-	access := s.conf.Core.EffectiveSourceAccess(source)
+	access := s.conf().Core.EffectiveSourceAccess(source)
 	out := make([]map[string]any, 0, len(tables))
 	for _, table := range tables {
 		who := tableForEveryone
@@ -139,8 +139,8 @@ func (s *graphjinService) setupAccess(w http.ResponseWriter, r *http.Request, ah
 		return
 	}
 	var source *core.SourceConfig
-	for i := range s.conf.Core.Sources {
-		candidate := &s.conf.Core.Sources[i]
+	for i := range s.conf().Core.Sources {
+		candidate := &s.conf().Core.Sources[i]
 		if strings.EqualFold(candidate.Name, strings.TrimSpace(req.Database)) && (candidate.Kind == "" || strings.EqualFold(candidate.Kind, "database")) {
 			source = candidate
 		}
@@ -237,7 +237,7 @@ func (s *graphjinService) saveConfigChange(ctx context.Context, editDoc func(doc
 	// Another copy on the same store, or `deeporg config import`, may write
 	// between the read and the write; the version check makes that a retry
 	// on the newer document instead of a lost change.
-	version, err := updateStoredConfig(ctx, s.accounts.store, s.conf.storeSealKey, editDoc)
+	version, err := updateStoredConfig(ctx, s.accounts.store, s.conf().storeSealKey, editDoc)
 	if err != nil {
 		return false, err
 	}
@@ -272,11 +272,11 @@ func (s *graphjinService) replyConfigChange(w http.ResponseWriter, reply map[str
 // through the staged reload a config update uses. The caller holds the
 // config lock. On an error nothing has changed in the running server.
 func (s *graphjinService) applyCoreChangeLive(ctx context.Context, edit func(conf *core.Config) error) error {
-	if s.gj == nil {
+	if s.gj() == nil {
 		return errors.New("the engine is not running")
 	}
-	oldCore := cloneCoreConfig(s.conf.Core)
-	staged := cloneCoreConfig(s.conf.Core)
+	oldCore := cloneCoreConfig(s.conf().Core)
+	staged := cloneCoreConfig(s.conf().Core)
 	if err := edit(&staged); err != nil {
 		return err
 	}

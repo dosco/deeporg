@@ -54,10 +54,9 @@ func TestRunNamedWorkflow_LoadsFromWorkflowsDir(t *testing.T) {
 		t.Fatalf("write workflow: %v", err)
 	}
 
-	s := &graphjinService{
-		fs:   newAferoFS(mem, "/"),
-		conf: &Config{Serv: Serv{MCP: MCPConfig{AllowWorkflowExecution: true}}},
-	}
+	s := seedRuntime(&graphjinService{
+		fs: newAferoFS(mem, "/"),
+	}, runtimeSnapshot{conf: &Config{Serv: Serv{MCP: MCPConfig{AllowWorkflowExecution: true}}}})
 
 	out, err := s.runNamedWorkflow(context.Background(), "hello", map[string]any{"value": 7}, nil)
 	if err != nil {
@@ -86,10 +85,9 @@ func TestRunNamedWorkflow_UsesConfiguredWorkflowPath(t *testing.T) {
 		t.Fatalf("write workflow: %v", err)
 	}
 
-	s := &graphjinService{
-		fs:   newAferoFS(mem, "/"),
-		conf: &Config{Core: core.Config{Workflows: core.WorkflowsConfig{Path: "custom_flows"}}},
-	}
+	s := seedRuntime(&graphjinService{
+		fs: newAferoFS(mem, "/"),
+	}, runtimeSnapshot{conf: &Config{Core: core.Config{Workflows: core.WorkflowsConfig{Path: "custom_flows"}}}})
 
 	out, err := s.runNamedWorkflow(context.Background(), "hello", map[string]any{}, nil)
 	if err != nil {
@@ -117,10 +115,9 @@ function main() {
 		t.Fatalf("write workflow: %v", err)
 	}
 
-	s := &graphjinService{
-		fs:   newAferoFS(mem, "/"),
-		conf: &Config{Serv: Serv{MCP: MCPConfig{AllowWorkflowExecution: true}}},
-	}
+	s := seedRuntime(&graphjinService{
+		fs: newAferoFS(mem, "/"),
+	}, runtimeSnapshot{conf: &Config{Serv: Serv{MCP: MCPConfig{AllowWorkflowExecution: true}}}})
 
 	out, err := s.runNamedWorkflow(context.Background(), "syntax", map[string]any{}, nil)
 	if err != nil {
@@ -140,7 +137,7 @@ function main() {
 
 func TestRunNamedWorkflow_CanExecuteGraphQLWhenAllowed(t *testing.T) {
 	ms := newSQLiteReadyMCPServer(t, nil, nil)
-	ms.service.conf.MCP.AllowRawQueries = true
+	ms.service.conf().MCP.AllowRawQueries = true
 
 	if err := ms.service.fs.Put("/workflows/query.js", []byte(`
 function main(input) {
@@ -175,8 +172,8 @@ function main(input) {
 
 func TestRunNamedWorkflow_CannotBypassMutationGate(t *testing.T) {
 	ms := newSQLiteReadyMCPServer(t, nil, nil)
-	ms.service.conf.MCP.AllowRawQueries = true
-	ms.service.conf.MCP.AllowMutations = false
+	ms.service.conf().MCP.AllowRawQueries = true
+	ms.service.conf().MCP.AllowMutations = false
 
 	if err := ms.service.fs.Put("/workflows/mutate.js", []byte(`
 function main() {
@@ -204,10 +201,10 @@ func TestRunNamedWorkflow_UsesConfiguredTimeout(t *testing.T) {
 		t.Fatalf("write workflow: %v", err)
 	}
 
-	s := &graphjinService{
-		fs:   newAferoFS(mem, "/"),
-		conf: &Config{Serv: Serv{MCP: MCPConfig{WorkflowTimeout: 1}}}, // 1 second
-	}
+	s := seedRuntime(&graphjinService{
+		fs: newAferoFS(mem, "/"),
+		// 1 second
+	}, runtimeSnapshot{conf: &Config{Serv: Serv{MCP: MCPConfig{WorkflowTimeout: 1}}}})
 
 	start := time.Now()
 	_, err := s.runNamedWorkflow(context.Background(), "spin", map[string]any{}, nil)
@@ -234,10 +231,10 @@ func TestRunNamedWorkflow_DefaultTimeoutWhenNotConfigured(t *testing.T) {
 		t.Fatalf("write workflow: %v", err)
 	}
 
-	s := &graphjinService{
-		fs:   newAferoFS(mem, "/"),
-		conf: &Config{}, // WorkflowTimeout not set — should default to 5s
-	}
+	s := seedRuntime(&graphjinService{
+		fs: newAferoFS(mem, "/"),
+		// WorkflowTimeout not set — should default to 5s
+	}, runtimeSnapshot{conf: &Config{}})
 
 	start := time.Now()
 	_, err := s.runNamedWorkflow(context.Background(), "spin", map[string]any{}, nil)
@@ -261,10 +258,9 @@ func TestRunNamedWorkflow_RespectsContextCancellation(t *testing.T) {
 		t.Fatalf("write workflow: %v", err)
 	}
 
-	s := &graphjinService{
-		fs:   newAferoFS(mem, "/"),
-		conf: &Config{},
-	}
+	s := seedRuntime(&graphjinService{
+		fs: newAferoFS(mem, "/"),
+	}, runtimeSnapshot{conf: &Config{}})
 
 	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Millisecond)
 	defer cancel()
@@ -292,10 +288,9 @@ function main() {
 		t.Fatalf("write workflow: %v", err)
 	}
 
-	s := &graphjinService{
-		fs:   newAferoFS(mem, "/"),
-		conf: &Config{},
-	}
+	s := seedRuntime(&graphjinService{
+		fs: newAferoFS(mem, "/"),
+	}, runtimeSnapshot{conf: &Config{}})
 
 	_, err := s.runNamedWorkflow(context.Background(), "nested", map[string]any{}, nil)
 	if err == nil {
@@ -319,7 +314,7 @@ function main(input) { return { seen: input.value }; }
 	if err := afero.WriteFile(mem, "/workflows/echo.js", []byte(src), 0o644); err != nil {
 		t.Fatalf("write workflow: %v", err)
 	}
-	s := &graphjinService{fs: newAferoFS(mem, "/"), conf: &Config{}}
+	s := seedRuntime(&graphjinService{fs: newAferoFS(mem, "/")}, runtimeSnapshot{conf: &Config{}})
 
 	_, err := s.runNamedWorkflow(context.Background(), "echo", map[string]any{}, nil)
 	if err == nil || !strings.Contains(err.Error(), "workflow requires variables") || !strings.Contains(err.Error(), "value") {
@@ -353,10 +348,9 @@ function main() {
 		t.Fatalf("write workflow: %v", err)
 	}
 
-	s := &graphjinService{
-		fs:   newAferoFS(mem, "/"),
-		conf: &Config{},
-	}
+	s := seedRuntime(&graphjinService{
+		fs: newAferoFS(mem, "/"),
+	}, runtimeSnapshot{conf: &Config{}})
 
 	_, err := s.runNamedWorkflow(context.Background(), "nope", map[string]any{}, nil)
 	if err == nil {
@@ -379,10 +373,9 @@ func TestRunNamedWorkflow_UnknownNameListsTheRealOnes(t *testing.T) {
 			t.Fatalf("write workflow: %v", err)
 		}
 	}
-	s := &graphjinService{
-		fs:   newAferoFS(mem, "/"),
-		conf: &Config{Serv: Serv{MCP: MCPConfig{AllowWorkflowExecution: true}}},
-	}
+	s := seedRuntime(&graphjinService{
+		fs: newAferoFS(mem, "/"),
+	}, runtimeSnapshot{conf: &Config{Serv: Serv{MCP: MCPConfig{AllowWorkflowExecution: true}}}})
 
 	_, err := s.runNamedWorkflow(context.Background(), "sla_breaches", map[string]any{}, nil)
 	if err == nil {

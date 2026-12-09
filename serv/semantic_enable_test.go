@@ -48,10 +48,10 @@ func newSemanticEnableFixture(t *testing.T, client SemanticEmbeddingClient, pres
 			Enabled: true, Provider: "openai", EmbeddingModel: "fake", Dimensions: preset,
 		}},
 	}}
-	service := &graphjinService{
-		conf: conf, gj: gj, dbs: map[string]*sql.DB{core.DefaultDBName: db},
+	service := seedRuntime(&graphjinService{
+
 		fs: fs, log: log, semanticEmbedder: client,
-	}
+	}, runtimeSnapshot{conf: conf, gj: gj, dbs: map[string]*sql.DB{core.DefaultDBName: db}})
 	index, err := newSemanticCatalogIndex(service)
 	if err != nil {
 		t.Fatal(err)

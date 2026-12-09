@@ -12,7 +12,7 @@ import (
 
 func TestWatchRoutineAnswersInTheWatchThreadOnce(t *testing.T) {
 	svc := newSQLiteThreadService(t)
-	db := svc.dbs["app"]
+	db := svc.dbs()["app"]
 	runner := &scriptedAgentRunner{resp: gjagent.Response{Status: "answered", Answer: "3 orders are open; two came in this hour."}}
 	withScriptedAgentRunner(t, runner)
 	ctx := threadUserCtx("user_1")
@@ -126,7 +126,7 @@ func TestWatchRoutineDeliveryValidation(t *testing.T) {
 
 func TestWatchRoutineAnswersInItsAgentsHomeThread(t *testing.T) {
 	svc := newSQLiteThreadService(t)
-	db := svc.dbs["app"]
+	db := svc.dbs()["app"]
 	runner := &scriptedAgentRunner{resp: gjagent.Response{Status: "answered", Answer: "3 orders are open."}}
 	withScriptedAgentRunner(t, runner)
 	alice := profileUserCtx("alice", "acct_1")
@@ -233,7 +233,7 @@ func fireOpenOrdersRoutine(t *testing.T, svc *graphjinService, ctx context.Conte
 // it fire once and delivers it.
 func fireRoutine(t *testing.T, svc *graphjinService, ctx context.Context, delivery map[string]any) string {
 	t.Helper()
-	db := svc.dbs["app"]
+	db := svc.dbs()["app"]
 	setOpenOrders(t, db, 1)
 	row, err := newWatchControlPlane(svc).mutateRow(ctx, core.ManagedMutationRoot{
 		Table: watchesRootTable, Operation: "insert",
@@ -277,7 +277,7 @@ func TestWatchRoutineMayProposeWritesForApproval(t *testing.T) {
 	if err := svc.initArtifactsBeforeCore(); err != nil {
 		t.Fatal(err)
 	}
-	startSQLiteWatchCore(t, svc, svc.dbs["app"])
+	startSQLiteWatchCore(t, svc, svc.dbs()["app"])
 	runner := &scriptedAgentRunner{resp: gjagent.Response{Status: gjagent.StatusAnswered, Answer: "Two open orders are stale; nothing else needs doing."}}
 	withScriptedAgentRunner(t, runner)
 	ctx := threadUserCtx("user_1")

@@ -65,7 +65,7 @@ func TestConfiguredRelationshipsResolveWithSourcePrefixAndAlias(t *testing.T) {
 		`query { details { id items { id } } }`:      `"items":`,
 		`query { details { id item { id } } }`:       `"item":`,
 	} {
-		res, err := svc.gj.GraphQL(context.Background(), query, nil, &core.RequestConfig{})
+		res, err := svc.gj().GraphQL(context.Background(), query, nil, &core.RequestConfig{})
 		if err != nil {
 			t.Errorf("%s: %v", query, err)
 			continue

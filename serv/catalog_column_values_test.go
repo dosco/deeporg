@@ -123,7 +123,7 @@ func TestQuoteSQLIdentifierEscapesQuotes(t *testing.T) {
 // publishing values and one publishing none, which made the absence look like a
 // per-column problem and cost three wrong diagnoses.
 func TestSamplingIsRetriedUntilGraphJinIsReady(t *testing.T) {
-	svc := &graphjinService{conf: &Config{}}
+	svc := seedRuntime(&graphjinService{}, runtimeSnapshot{conf: &Config{}})
 
 	// GraphJin is not ready: no attempt can be made, and none is recorded.
 	if values := svc.observedColumnValues(); values != nil {
@@ -142,7 +142,7 @@ func TestSamplingIsRetriedUntilGraphJinIsReady(t *testing.T) {
 // TestSamplingWithNoEnumColumnsStopsRetrying keeps the retry from becoming a query
 // on every catalog build: an attempt that ran and found nothing is still done.
 func TestSamplingWithNoEnumColumnsStopsRetrying(t *testing.T) {
-	svc := &graphjinService{conf: &Config{}}
+	svc := seedRuntime(&graphjinService{}, runtimeSnapshot{conf: &Config{}})
 	svc.columnValues = nil
 	svc.columnValuesSampled = true
 
@@ -156,7 +156,7 @@ func TestSamplingWithNoEnumColumnsStopsRetrying(t *testing.T) {
 
 // TestSamplingDisabledByConfigNeverAttempts holds the off-switch.
 func TestSamplingDisabledByConfigNeverAttempts(t *testing.T) {
-	svc := &graphjinService{conf: &Config{Serv: Serv{DisableColumnValueSampling: true}}}
+	svc := seedRuntime(&graphjinService{}, runtimeSnapshot{conf: &Config{Serv: Serv{DisableColumnValueSampling: true}}})
 	if values := svc.observedColumnValues(); values != nil {
 		t.Fatalf("sampling is disabled, got %v", values)
 	}
@@ -171,7 +171,7 @@ func TestSamplingDisabledByConfigNeverAttempts(t *testing.T) {
 // Only the call that completes sampling may trigger the rebuild; repeating it on
 // every build would rebuild the catalog forever.
 func TestFirstSampleIsReportedOnce(t *testing.T) {
-	svc := &graphjinService{conf: &Config{}}
+	svc := seedRuntime(&graphjinService{}, runtimeSnapshot{conf: &Config{}})
 
 	// Not ready: no attempt, so nothing to announce and the retry stays open.
 	if values, first := svc.sampleColumnValuesOnce(); values != nil || first {

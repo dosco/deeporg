@@ -176,11 +176,11 @@ func TestRuntimeRedisFallbackUsesMemoryAndDegradedStatus(t *testing.T) {
 			Redis:   RedisConfig{URL: "://not-a-redis-url"},
 		},
 	}
-	svc := &graphjinService{
-		conf:   conf,
+	svc := seedRuntime(&graphjinService{
+
 		log:    zaptest.NewLogger(t).Sugar(),
 		tracer: otel.Tracer("runtime-events-test"),
-	}
+	}, runtimeSnapshot{conf: conf})
 	if err := normalizeServiceSources(conf); err != nil {
 		t.Fatalf("normalize sources: %v", err)
 	}
@@ -220,11 +220,11 @@ func TestObservedAuthHandlerRecordsJWTFailure(t *testing.T) {
 		},
 		Serv: Serv{Auth: Auth{Type: "jwt"}},
 	}
-	svc := &graphjinService{
-		conf:   conf,
+	svc := seedRuntime(&graphjinService{
+
 		log:    zaptest.NewLogger(t).Sugar(),
 		tracer: otel.Tracer("runtime-events-test"),
-	}
+	}, runtimeSnapshot{conf: conf})
 	if err := normalizeServiceSources(conf); err != nil {
 		t.Fatalf("normalize sources: %v", err)
 	}

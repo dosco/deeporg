@@ -317,10 +317,10 @@ type semanticCatalogIndex struct {
 var localSemanticBuildMu sync.Mutex
 
 func newSemanticCatalogIndex(s *graphjinService) (*semanticCatalogIndex, error) {
-	if s == nil || s.conf == nil || s.fs == nil {
+	if s == nil || s.conf() == nil || s.fs == nil {
 		return nil, errors.New("semantic catalog index requires initialized service state")
 	}
-	conf := s.conf.CatalogSearch.Semantic
+	conf := s.conf().CatalogSearch.Semantic
 	fingerprint, err := semanticEmbeddingFingerprint(conf)
 	if err != nil {
 		return nil, err
@@ -329,21 +329,21 @@ func newSemanticCatalogIndex(s *graphjinService) (*semanticCatalogIndex, error) 
 	if embedder == nil {
 		embedder = newAxSemanticEmbeddingClient(conf)
 	}
-	base := path.Join(s.conf.DiscoveryCache.Path, "semantic", fingerprint)
+	base := path.Join(s.conf().DiscoveryCache.Path, "semantic", fingerprint)
 	index := &semanticCatalogIndex{
 		service:     s,
 		conf:        conf,
 		embedder:    embedder,
 		fingerprint: fingerprint,
 		base:        base,
-		prefix:      "gj:semantic:" + cleanRuntimeScope(runtimeScope(s.conf, s.metadataDB, s.namespace)) + ":" + fingerprint[:16],
+		prefix:      "gj:semantic:" + cleanRuntimeScope(runtimeScope(s.conf(), s.metadataDB(), s.namespace)) + ":" + fingerprint[:16],
 		dirty:       make(chan struct{}, 1),
 		cache:       newSemanticQueryLRU(),
 	}
 	// Semantic coordination owns its Redis client so discovery coordinator
 	// rotation after a config fingerprint change cannot invalidate PubSub or
 	// lease operations in an already-running semantic index.
-	if rawURL := strings.TrimSpace(s.conf.Redis.URL); rawURL != "" {
+	if rawURL := strings.TrimSpace(s.conf().Redis.URL); rawURL != "" {
 		opts, err := redis.ParseURL(rawURL)
 		if err != nil {
 			index.redisErr = fmt.Errorf("invalid redis URL: %w", err)
@@ -439,10 +439,10 @@ func (i *semanticCatalogIndex) buildLoop(ctx context.Context) {
 }
 
 func (i *semanticCatalogIndex) ensureCurrent(ctx context.Context) {
-	if i == nil || i.service == nil || i.service.gj == nil {
+	if i == nil || i.service == nil || i.service.gj() == nil {
 		return
 	}
-	snapshot, err := i.service.gj.CatalogSnapshot()
+	snapshot, err := i.service.gj().CatalogSnapshot()
 	if err != nil {
 		return
 	}
@@ -534,7 +534,7 @@ func (i *semanticCatalogIndex) ensureCurrent(ctx context.Context) {
 }
 
 func (i *semanticCatalogIndex) build(ctx context.Context, snapshot *core.CatalogSnapshot) (*semanticPersistedIndex, error) {
-	metadata, err := i.service.gj.MetadataSnapshot()
+	metadata, err := i.service.gj().MetadataSnapshot()
 	if err != nil {
 		return nil, err
 	}
@@ -1066,7 +1066,7 @@ func (i *semanticCatalogIndex) cleanupOldGenerations() {
 		return
 	}
 	deleter, ok := i.service.fs.(interface{ Delete(string) error })
-	retain := i.service.conf.DiscoveryCache.RetainGenerations
+	retain := i.service.conf().DiscoveryCache.RetainGenerations
 	if !ok || retain <= 0 {
 		return
 	}

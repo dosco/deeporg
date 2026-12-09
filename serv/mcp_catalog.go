@@ -609,7 +609,7 @@ type catalogGraphQLQuery struct {
 }
 
 func (ms *mcpServer) queryCatalogGraphQL(ctx context.Context, q catalogGraphQLQuery) ([]CatalogItem, error) {
-	if ms == nil || ms.service == nil || ms.service.gj == nil {
+	if ms == nil || ms.service == nil || ms.service.gj() == nil {
 		return nil, fmt.Errorf("GraphJin catalog GraphQL is not ready")
 	}
 	query, err := buildCatalogGraphQLQuery(q)
@@ -621,7 +621,7 @@ func (ms *mcpServer) queryCatalogGraphQL(ctx context.Context, q catalogGraphQLQu
 	if namespace := ms.getNamespace(); namespace != "" {
 		rc.SetNamespace(namespace)
 	}
-	res, err := ms.service.gj.GraphQL(ctx, query, nil, &rc)
+	res, err := ms.service.gj().GraphQL(ctx, query, nil, &rc)
 	if err != nil {
 		return nil, err
 	}
@@ -666,9 +666,9 @@ func (ms *mcpServer) queryCatalogRows(ctx context.Context, q catalogGraphQLQuery
 func (ms *mcpServer) catalogGraphQLAvailable() bool {
 	return ms != nil &&
 		ms.service != nil &&
-		ms.service.gj != nil &&
-		ms.service.conf != nil &&
-		(ms.service.conf.catalogToolsEnabled() || ms.service.conf.systemControlPlaneEnabled())
+		ms.service.gj() != nil &&
+		ms.service.conf() != nil &&
+		(ms.service.conf().catalogToolsEnabled() || ms.service.conf().systemControlPlaneEnabled())
 }
 
 func (ms *mcpServer) queryCatalogSnapshot(ctx context.Context, q catalogGraphQLQuery) ([]CatalogItem, error) {
@@ -719,8 +719,8 @@ func (ms *mcpServer) mcpCatalogSnapshot(ctx context.Context) (*core.CatalogSnaps
 	ctx = s.applyIdentityContext(ms.effectiveContext(ctx))
 	var md *core.MetadataSnapshot
 	var err error
-	if s.gj != nil {
-		md, err = s.gj.MetadataSnapshot(s.metadataSnapshotExcludes()...)
+	if s.gj() != nil {
+		md, err = s.gj().MetadataSnapshot(s.metadataSnapshotExcludes()...)
 		if err != nil {
 			return nil, err
 		}
@@ -730,8 +730,8 @@ func (ms *mcpServer) mcpCatalogSnapshot(ctx context.Context) (*core.CatalogSnaps
 	base := md
 	md = s.filterCatalogAPIOperationsForContext(ctx, md)
 	var conf *core.Config
-	if s.conf != nil {
-		conf = &s.conf.Core
+	if s.conf() != nil {
+		conf = &s.conf().Core
 	}
 	snap := s.buildCatalogSnapshotCached(base, md, conf, s.catalogBuildOptionsForContext(ctx))
 	if !s.callerSeesConfig(ctx) {
@@ -741,13 +741,13 @@ func (ms *mcpServer) mcpCatalogSnapshot(ctx context.Context) (*core.CatalogSnaps
 }
 
 func (s *graphjinService) filterCatalogAPIOperationsForContext(ctx context.Context, md *core.MetadataSnapshot) *core.MetadataSnapshot {
-	if md == nil || s == nil || s.conf == nil || len(md.APIOperations) == 0 {
+	if md == nil || s == nil || s.conf() == nil || len(md.APIOperations) == 0 {
 		return md
 	}
 	ctx = s.applyIdentityContext(ctx)
 	role := runtimeRoleClass(ctx)
-	admins := s.conf.Core.EffectiveIdentityConfig().AdminRoles
-	isAdmin := systemRootAccessAllowed(core.AccessModeAdmin, role, admins, effectiveMode(s.conf), s.conf.DefaultBlock)
+	admins := s.conf().Core.EffectiveIdentityConfig().AdminRoles
+	isAdmin := systemRootAccessAllowed(core.AccessModeAdmin, role, admins, effectiveMode(s.conf()), s.conf().DefaultBlock)
 	out := *md
 	out.APIOperations = make([]core.MetadataAPIOperation, 0, len(md.APIOperations))
 	for _, op := range md.APIOperations {
@@ -764,14 +764,14 @@ func (s *graphjinService) filterCatalogAPIOperationsForContext(ctx context.Conte
 		case "POST", "PUT", "PATCH":
 			mutation = true
 		}
-		decision := s.conf.Core.AuthorizeOpenAPIOperation(ctx, &gjopenapi.OpDescriptor{
+		decision := s.conf().Core.AuthorizeOpenAPIOperation(ctx, &gjopenapi.OpDescriptor{
 			SourceName: op.SourceName, OperationID: op.OperationID, Method: op.Method, AllowedRoles: op.AllowedRoles,
 		}, role)
 		if !decision.Allowed {
 			continue
 		}
 		if mutation {
-			if s.conf.Agent.ReadOnly || !s.conf.MCP.AllowMutations || !roleAllowedForAPIOperation(role, op.AllowedRoles) {
+			if s.conf().Agent.ReadOnly || !s.conf().MCP.AllowMutations || !roleAllowedForAPIOperation(role, op.AllowedRoles) {
 				continue
 			}
 		}
@@ -874,7 +874,7 @@ func (ms *mcpServer) catalogRevisionGraphQL(ctx context.Context) string {
 			return snap.Revision
 		}
 	}
-	if ms == nil || ms.service == nil || ms.service.gj == nil || !ms.service.conf.systemControlPlaneEnabled() {
+	if ms == nil || ms.service == nil || ms.service.gj() == nil || !ms.service.conf().systemControlPlaneEnabled() {
 		return ""
 	}
 	ctx = ms.service.applyIdentityContext(ms.effectiveContext(ctx))
@@ -882,7 +882,7 @@ func (ms *mcpServer) catalogRevisionGraphQL(ctx context.Context) string {
 	if namespace := ms.getNamespace(); namespace != "" {
 		rc.SetNamespace(namespace)
 	}
-	res, err := ms.service.gj.GraphQL(ctx, `query { gj_config(id: "current") { catalog_revision } }`, nil, &rc)
+	res, err := ms.service.gj().GraphQL(ctx, `query { gj_config(id: "current") { catalog_revision } }`, nil, &rc)
 	if err == nil && len(res.Errors) == 0 {
 		var out struct {
 			Config struct {

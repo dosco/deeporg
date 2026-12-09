@@ -25,7 +25,7 @@ const (
 // Initialize the watcher for the graphjin config file
 func initConfigWatcher(s1 *HttpService) {
 	s := s1.Load().(*graphjinService)
-	if s.conf.Serv.Production {
+	if s.conf().Serv.Production {
 		return
 	}
 
@@ -59,7 +59,7 @@ func startHTTP(s1 *HttpService) {
 	}
 
 	srv := &http.Server{
-		Addr:              s.conf.hostPort,
+		Addr:              s.conf().hostPort,
 		Handler:           routes,
 		ReadTimeout:       10 * time.Second,
 		WriteTimeout:      10 * time.Second,
@@ -98,11 +98,11 @@ func startHTTP(s1 *HttpService) {
 
 	fields := []zapcore.Field{
 		zap.String("version", ver),
-		zap.String("host-port", s.conf.hostPort),
-		zap.String("app-name", s.conf.AppName),
+		zap.String("host-port", s.conf().hostPort),
+		zap.String("app-name", s.conf().AppName),
 		zap.String("env", os.Getenv("GO_ENV")),
 		// zap.Bool("hot-deploy", s.conf.HotDeploy),
-		zap.Bool("production", s.conf.Core.Production),
+		zap.Bool("production", s.conf().Core.Production),
 		zap.String("mcp-mode", mcpMode(s)),
 	}
 
@@ -119,7 +119,7 @@ func startHTTP(s1 *HttpService) {
 	printMCPInfo(s)
 	logSetupLink(s)
 
-	l, err := net.Listen("tcp", s.conf.hostPort)
+	l, err := net.Listen("tcp", s.conf().hostPort)
 	if err != nil {
 		s.log.Fatalf("failed to init port: %s", err)
 	}
@@ -150,19 +150,19 @@ func setServerHeader(h http.Handler) http.Handler {
 func printDevModeInfo(s *graphjinService) {
 	// An install set up from the setup page is told one thing when it starts:
 	// where to go in a browser. The CLI prints that.
-	if s.conf.Serv.Production || s.conf.storePath != "" {
+	if s.conf().Serv.Production || s.conf().storePath != "" {
 		return
 	}
 
 	// Convert 0.0.0.0 to localhost for display
-	hostPort := s.conf.hostPort
+	hostPort := s.conf().hostPort
 	displayHost := hostPort
 	if strings.HasPrefix(hostPort, "0.0.0.0:") {
 		displayHost = "localhost" + hostPort[7:]
 	}
 
 	fmt.Println()
-	if effectiveMode(s.conf) == modeAgentic {
+	if effectiveMode(s.conf()) == modeAgentic {
 		fmt.Println("Server URLs")
 		fmt.Println("───────────")
 	} else {
@@ -170,21 +170,21 @@ func printDevModeInfo(s *graphjinService) {
 		fmt.Println("───────────────────────")
 	}
 
-	if s.conf.WebUI && !s.conf.MCP.Only {
+	if s.conf().WebUI && !s.conf().MCP.Only {
 		fmt.Printf("  Web UI:      http://%s/\n", displayHost)
 	}
-	if !s.conf.MCP.Only {
+	if !s.conf().MCP.Only {
 		fmt.Printf("  GraphQL:     http://%s/api/v1/graphql\n", displayHost)
 		fmt.Printf("  REST API:    http://%s/api/v1/rest/<name>\n", displayHost)
 	}
-	if s.conf.legacyDiscoveryEnabled() {
+	if s.conf().legacyDiscoveryEnabled() {
 		fmt.Printf("  Workflows:   http://%s/api/v1/workflows/<name>\n", displayHost)
 	}
-	if !s.conf.mcpDisabled() {
+	if !s.conf().mcpDisabled() {
 		fmt.Printf("  MCP:         http://%s/api/v1/mcp\n", displayHost)
 	}
 
-	if !s.conf.mcpDisabled() {
+	if !s.conf().mcpDisabled() {
 		fmt.Println()
 		fmt.Println("Connect an MCP client")
 		fmt.Println("─────────────────────")
@@ -198,7 +198,7 @@ func printDevModeInfo(s *graphjinService) {
 // and in JSON logs on a server where nobody is watching a terminal.
 func logSetupLink(s *graphjinService) {
 	// A start-config install is told the link by the CLI, once.
-	if s.conf.storePath != "" {
+	if s.conf().storePath != "" {
 		return
 	}
 	if link := setupLink(s); link != "" {
@@ -216,7 +216,7 @@ func setupLink(s *graphjinService) string {
 	if token == "" {
 		return ""
 	}
-	displayHost := s.conf.hostPort
+	displayHost := s.conf().hostPort
 	if strings.HasPrefix(displayHost, "0.0.0.0:") {
 		displayHost = "localhost" + displayHost[7:]
 	}
@@ -225,10 +225,10 @@ func setupLink(s *graphjinService) string {
 
 // mcpMode returns a short string describing the MCP server mode
 func mcpMode(s *graphjinService) string {
-	if s.conf.mcpDisabled() {
+	if s.conf().mcpDisabled() {
 		return "disabled"
 	}
-	if s.conf.MCP.Only {
+	if s.conf().MCP.Only {
 		return "mcp-only"
 	}
 	return "enabled"
@@ -236,16 +236,16 @@ func mcpMode(s *graphjinService) string {
 
 // printMCPInfo prints which MCP tools are registered on startup (debug log level only)
 func printMCPInfo(s *graphjinService) {
-	if s.conf.mcpDisabled() || s.conf.LogLevel != "debug" {
+	if s.conf().mcpDisabled() || s.conf().LogLevel != "debug" {
 		return
 	}
 
 	mode := "production"
-	if !s.conf.Serv.Production {
+	if !s.conf().Serv.Production {
 		mode = "development"
 	}
 
-	tools := mcpToolList(s.conf)
+	tools := mcpToolList(s.conf())
 
 	var coreParts, devParts []string
 	for _, t := range tools {

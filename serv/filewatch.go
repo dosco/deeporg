@@ -71,7 +71,7 @@ func startConfigWatcher(s1 *HttpService) error {
 			// Ensure that we use the correct events, as they are not uniform across
 			// platforms. See https://github.com/fsnotify/fsnotify/issues/74
 
-			if s.conf == nil {
+			if s.conf() == nil {
 				continue
 			}
 
@@ -80,7 +80,7 @@ func startConfigWatcher(s1 *HttpService) error {
 				continue
 			}
 
-			if s.conf.Serv.Production {
+			if s.conf().Serv.Production {
 				continue
 			}
 
@@ -89,7 +89,7 @@ func startConfigWatcher(s1 *HttpService) error {
 			}
 
 			// Check if new config is valid
-			cf := s.conf.AbsolutePath(GetConfigName())
+			cf := s.conf().AbsolutePath(GetConfigName())
 			conf, err := readInConfig(cf, nil)
 			if err != nil {
 				s.log.Error(err)

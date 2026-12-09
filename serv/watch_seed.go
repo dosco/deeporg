@@ -100,7 +100,7 @@ func (s *graphjinService) seedOperatorWatches(parent context.Context) {
 	}
 
 	switch {
-	case s.gj == nil:
+	case s.gj() == nil:
 		report("", "skipped", "query engine unavailable")
 		return
 	case !s.watchesEnabled():

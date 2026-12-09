@@ -16,7 +16,7 @@ var agentOpenAPISpec []byte
 // agentOpenAPIFeatures reports which agent features are switched on, keyed by
 // the x-graphjin-feature names in agent.openapi.json.
 func (s *graphjinService) agentOpenAPIFeatures() map[string]bool {
-	agent := s.conf.agentEnabled()
+	agent := s.conf().agentEnabled()
 	threads := agent && s.threadsEnabled()
 	return map[string]bool{
 		"status":        true,

@@ -99,7 +99,7 @@ func (s *graphjinService) watchDeliveryLoopWithIntervals(
 	sweepInterval time.Duration,
 	digestInterval time.Duration,
 ) {
-	interval := time.Duration(s.conf.Core.EffectiveArtifactsConfig().PollSeconds) * time.Second
+	interval := time.Duration(s.conf().Core.EffectiveArtifactsConfig().PollSeconds) * time.Second
 	if interval < watchRunnerMinInterval {
 		interval = watchRunnerMinInterval
 	}
@@ -486,7 +486,7 @@ func (s *graphjinService) sweepWatchEvents(ctx context.Context) (int, error) {
 	if _, _, _, _, ok := s.watchDB(); !ok {
 		return 0, nil
 	}
-	cfg := s.conf.Core.EffectiveWatchesConfig()
+	cfg := s.conf().Core.EffectiveWatchesConfig()
 	eventRows, err := s.internalStoreAllRows(ctx, "watch_events", "", `id watch_id created_at`, nil)
 	if err != nil {
 		return 0, err
@@ -927,10 +927,10 @@ func (s *graphjinService) storeWatchEnrichment(ctx context.Context, eventID, del
 }
 
 func (s *graphjinService) watchEnrichmentDailyCapReached(ctx context.Context, watchID string) bool {
-	if s == nil || s.conf == nil {
+	if s == nil || s.conf() == nil {
 		return false
 	}
-	cap := s.conf.Core.EffectiveWatchesConfig().EnrichmentDailyCap
+	cap := s.conf().Core.EffectiveWatchesConfig().EnrichmentDailyCap
 	if cap <= 0 {
 		return false
 	}
@@ -1055,10 +1055,10 @@ func (s *graphjinService) validateWatchWebhookURL(ctx context.Context, raw strin
 	if u.User != nil || strings.TrimSpace(u.Host) == "" {
 		return nil, fmt.Errorf("webhook URL must not include userinfo and must include host")
 	}
-	if s == nil || s.conf == nil || !watchWebhookAllowMatch(u, s.conf.Core.EffectiveWatchesConfig().WebhookAllow) {
+	if s == nil || s.conf() == nil || !watchWebhookAllowMatch(u, s.conf().Core.EffectiveWatchesConfig().WebhookAllow) {
 		return nil, fmt.Errorf("webhook URL is not in watches.webhook_allow")
 	}
-	if err := validateWebhookResolvedHost(ctx, u, s.conf.Core.EffectiveWatchesConfig().WebhookAllow); err != nil {
+	if err := validateWebhookResolvedHost(ctx, u, s.conf().Core.EffectiveWatchesConfig().WebhookAllow); err != nil {
 		return nil, err
 	}
 	return u, nil
@@ -1072,7 +1072,7 @@ func (s *graphjinService) watchWebhookTransport() http.RoundTripper {
 			if err != nil {
 				return nil, err
 			}
-			ip, err := resolveWebhookDialIP(ctx, host, s.conf.Core.EffectiveWatchesConfig().WebhookAllow)
+			ip, err := resolveWebhookDialIP(ctx, host, s.conf().Core.EffectiveWatchesConfig().WebhookAllow)
 			if err != nil {
 				return nil, err
 			}

@@ -49,7 +49,7 @@ func configApprovalService(t *testing.T, opts ...func(*Config)) (*graphjinServic
 		t.Fatalf("start service: %v", err)
 	}
 	t.Cleanup(func() { closeTestService(svc) })
-	rt, err := newServiceAgentRuntime(svc, agentConfigFromService(svc.conf))
+	rt, err := newServiceAgentRuntime(svc, agentConfigFromService(svc.conf()))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -64,7 +64,7 @@ func configAdminCtx() context.Context {
 const proposeBlocklistChange = `mutation { gj_config(id: "current", update: { blocklist: ["users.name"] }) { valid } }`
 
 func blocklisted(svc *graphjinService, item string) bool {
-	for _, have := range svc.conf.Core.Blocklist {
+	for _, have := range svc.conf().Core.Blocklist {
 		if have == item {
 			return true
 		}
@@ -121,7 +121,7 @@ func TestAgentConfigChangeIsHeldUntilTheAdminApproves(t *testing.T) {
 		t.Fatalf("approve: %v", err)
 	}
 	if stringMapValue(settled, "status") != approvalStatusExecuted || !blocklisted(svc, "users.name") {
-		t.Fatalf("the approved config change did not apply: %v blocklist=%v", settled, svc.conf.Core.Blocklist)
+		t.Fatalf("the approved config change did not apply: %v blocklist=%v", settled, svc.conf().Core.Blocklist)
 	}
 }
 
@@ -138,7 +138,7 @@ func TestStaleConfigApprovalIsRefused(t *testing.T) {
 	// The admin changes something else directly in the meantime.
 	_ = applyControlPlaneConfigUpdate(t, svc, `blocklist: ["users.email"]`, "id")
 	if !blocklisted(svc, "users.email") {
-		t.Fatalf("the admin's direct change did not land: %v", svc.conf.Core.Blocklist)
+		t.Fatalf("the admin's direct change did not land: %v", svc.conf().Core.Blocklist)
 	}
 
 	if _, err := svc.decideApproval(admin, approval.ID, "approve", approval.Hash); err == nil || !strings.Contains(err.Error(), errStaleConfigApproval.Error()) {
@@ -453,7 +453,7 @@ func TestConfigApplyKeepsTheStoreReachable(t *testing.T) {
 	admin := configAdminCtx()
 	_ = applyControlPlaneConfigUpdate(t, svc, `blocklist: ["users.email"]`, "id")
 	if !blocklisted(svc, "users.email") {
-		t.Fatalf("the admin's config change did not land: %v", svc.conf.Core.Blocklist)
+		t.Fatalf("the admin's config change did not land: %v", svc.conf().Core.Blocklist)
 	}
 	if _, err := svc.listApprovals(admin); err != nil {
 		t.Fatalf("the store is unreachable after a config reload: %v", err)
@@ -463,7 +463,7 @@ func TestConfigApplyKeepsTheStoreReachable(t *testing.T) {
 // With agent.read_only on, the agent proposes nothing, an admin's included.
 func TestReadOnlyAgentProposesNoConfigChange(t *testing.T) {
 	svc, rt := configApprovalService(t)
-	svc.conf.Agent.ReadOnly = true
+	svc.conf().Agent.ReadOnly = true
 	admin := withAgentCaller(configAdminCtx())
 	out, approval, err := rt.ProposeWrite(admin, map[string]any{"query": proposeBlocklistChange})
 	raw, _ := json.Marshal(out)

@@ -16,7 +16,7 @@ func (s *graphjinService) observeAuthHandler(ah auth.HandlerFunc) auth.HandlerFu
 	}
 	return func(w http.ResponseWriter, r *http.Request) (context.Context, error) {
 		ctx, err := ah(w, r)
-		if err != nil && s != nil && s.conf != nil && s.conf.Core.IsSourcesUsed() && strings.EqualFold(s.conf.Auth.Type, "jwt") {
+		if err != nil && s != nil && s.conf() != nil && s.conf().Core.IsSourcesUsed() && strings.EqualFold(s.conf().Auth.Type, "jwt") {
 			code := authFailureClass(err)
 			s.recordRuntimeEvent(r.Context(), runtimeEvent{
 				Phase:      "auth",
@@ -44,10 +44,10 @@ func authFailureClass(err error) string {
 }
 
 func (s *graphjinService) applyIdentityContext(ctx context.Context) context.Context {
-	if ctx == nil || s == nil || s.conf == nil || !s.conf.Core.IsSourcesUsed() {
+	if ctx == nil || s == nil || s.conf() == nil || !s.conf().Core.IsSourcesUsed() {
 		return ctx
 	}
-	id := s.conf.Core.EffectiveIdentityConfig()
+	id := s.conf().Core.EffectiveIdentityConfig()
 	claims := auth.UserClaims(ctx)
 	vars := identityVarsFromContext(ctx)
 
@@ -61,7 +61,7 @@ func (s *graphjinService) applyIdentityContext(ctx context.Context) context.Cont
 	if namespace, ok := claimValue(claims, id.NamespaceClaim); ok {
 		vars["account_id"] = namespace
 		vars[id.NamespaceClaim] = namespace
-	} else if sourceModeNeedsNamespace(&s.conf.Core) && auth.IsAuth(ctx) {
+	} else if sourceModeNeedsNamespace(&s.conf().Core) && auth.IsAuth(ctx) {
 		s.recordRuntimeEvent(ctx, runtimeEvent{
 			Phase:      "auth",
 			Status:     runtimeStatusFailed,
@@ -124,18 +124,18 @@ func (s *graphjinService) applyIdentityContext(ctx context.Context) context.Cont
 }
 
 func (s *graphjinService) identityRolesContainConfiguredRole(roles []string) bool {
-	if s == nil || s.conf == nil {
+	if s == nil || s.conf() == nil {
 		return false
 	}
 	seen := make(map[string]struct{})
-	for _, role := range s.conf.Core.Roles {
+	for _, role := range s.conf().Core.Roles {
 		if strings.TrimSpace(role.Name) != "" {
 			seen[strings.ToLower(strings.TrimSpace(role.Name))] = struct{}{}
 		}
 	}
 	seen["user"] = struct{}{}
 	seen["anon"] = struct{}{}
-	for _, role := range s.conf.Core.EffectiveIdentityConfig().AdminRoles {
+	for _, role := range s.conf().Core.EffectiveIdentityConfig().AdminRoles {
 		seen[strings.ToLower(strings.TrimSpace(role))] = struct{}{}
 	}
 	for _, role := range roles {
@@ -251,7 +251,7 @@ func accessNeedsNamespace(mode string) bool {
 }
 
 func (s *graphjinService) recordGraphQLAccessFailure(ctx context.Context, err error) {
-	if err == nil || s == nil || s.conf == nil || !s.conf.Core.IsSourcesUsed() {
+	if err == nil || s == nil || s.conf() == nil || !s.conf().Core.IsSourcesUsed() {
 		return
 	}
 	reason := graphQLAccessFailureReason(err)
@@ -299,7 +299,7 @@ func (s *graphjinService) recordGraphQLAccessFailures(ctx context.Context, query
 }
 
 func (s *graphjinService) recordDeniedSourceModeRootAccess(ctx context.Context, query string) {
-	if s == nil || s.conf == nil || !s.conf.Core.IsSourcesUsed() || strings.TrimSpace(query) == "" {
+	if s == nil || s.conf() == nil || !s.conf().Core.IsSourcesUsed() || strings.TrimSpace(query) == "" {
 		return
 	}
 	for _, root := range sourceModeRootsInQuery(query) {
@@ -324,10 +324,10 @@ func (s *graphjinService) recordDeniedSourceModeRootAccess(ctx context.Context, 
 }
 
 func (s *graphjinService) sourceModeRootAccessAllowed(root, role string) bool {
-	if s == nil || s.conf == nil {
+	if s == nil || s.conf() == nil {
 		return true
 	}
-	return systemRootAllowed(s.conf, root, systemActionRead, role)
+	return systemRootAllowed(s.conf(), root, systemActionRead, role)
 }
 
 func sourceModeRootsInQuery(query string) []string {

@@ -50,7 +50,7 @@ const (
 // other way, when there is no console to approve in, or when the server is
 // set up to serve people who have not signed in.
 func (s *graphjinService) initAccountOAuth() (*authLoginService, error) {
-	conf := s.conf
+	conf := s.conf()
 	if s.accounts == nil || conf.MCP.OAuth.Enabled || conf.mcpDisabled() || conf.MCP.Only || !conf.WebUI || s.demoSignInAvailable() {
 		return nil, nil
 	}
@@ -88,7 +88,7 @@ func (s *graphjinService) withAccountOAuthChallenge(ah auth.HandlerFunc) auth.Ha
 	if ah == nil || s == nil || s.accountOAuth == nil {
 		return ah
 	}
-	conf := s.conf
+	conf := s.conf()
 	return func(w http.ResponseWriter, r *http.Request) (context.Context, error) {
 		ctx, err := ah(w, r)
 		if err == nil && auth.IsAuth(ctx) {

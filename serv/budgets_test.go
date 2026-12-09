@@ -27,7 +27,7 @@ func TestBudgetRefusesRunsOverTheDailyCap(t *testing.T) {
 	runner := &scriptedAgentRunner{resp: gjagent.Response{Status: gjagent.StatusAnswered, Answer: "ok",
 		Usage: map[string]any{"prompt_tokens": 500, "completion_tokens": 100, "llm_calls": 2}}}
 	withScriptedAgentRunner(t, runner)
-	entry, err := svc.agentEntryRunner(agentConfigFromService(svc.conf))
+	entry, err := svc.agentEntryRunner(agentConfigFromService(svc.conf()))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -62,7 +62,7 @@ func TestBudgetCapsEachRoutine(t *testing.T) {
 	svc := newBudgetService(t)
 	runner := &scriptedAgentRunner{resp: gjagent.Response{Status: gjagent.StatusAnswered, Answer: "ok", Usage: map[string]any{"prompt_tokens": 320}}}
 	withScriptedAgentRunner(t, runner)
-	entry, err := svc.agentEntryRunner(watchRoutineAgentConfig(svc.conf))
+	entry, err := svc.agentEntryRunner(watchRoutineAgentConfig(svc.conf()))
 	if err != nil {
 		t.Fatal(err)
 	}

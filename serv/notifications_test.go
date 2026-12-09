@@ -66,7 +66,7 @@ func TestNotificationRootMarksSeenAndRefusesInserts(t *testing.T) {
 	svc := newNotificationService(t)
 	ctx := approvalUserCtx("user_1")
 	svc.notify(ctx, notification{OwnerID: "user_1", Kind: notificationRoutineAnswer, Title: "A watch fired", DedupeKey: "routine:e1"})
-	res, err := svc.gj.GraphQL(ctx, `query { gj_notification { id kind title seen } }`, nil, nil)
+	res, err := svc.gj().GraphQL(ctx, `query { gj_notification { id kind title seen } }`, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -74,16 +74,16 @@ func TestNotificationRootMarksSeenAndRefusesInserts(t *testing.T) {
 		t.Fatalf("query = %s", res.Data)
 	}
 	id := stringFromAny(mapFromAny(anySliceFrom(mapFromAny(parseJSONValue(string(res.Data)))["gj_notification"])[0])["id"])
-	if _, err := svc.gj.GraphQL(ctx, `mutation { gj_notification(where: { id: { eq: "`+id+`" } }, update: { seen: true }) { id seen } }`, nil, nil); err != nil {
+	if _, err := svc.gj().GraphQL(ctx, `mutation { gj_notification(where: { id: { eq: "`+id+`" } }, update: { seen: true }) { id seen } }`, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	if count, _ := svc.unseenNotificationCount(ctx); count != 0 {
 		t.Fatalf("unseen after GraphQL mark = %d", count)
 	}
-	if _, err := svc.gj.GraphQL(ctx, `mutation { gj_notification(insert: { kind: "x", title: "forged" }) { id } }`, nil, nil); err == nil {
+	if _, err := svc.gj().GraphQL(ctx, `mutation { gj_notification(insert: { kind: "x", title: "forged" }) { id } }`, nil, nil); err == nil {
 		t.Fatal("a person must not be able to post a notification")
 	}
-	if _, err := svc.gj.GraphQL(ctx, `mutation { gj_notification(where: { id: { eq: "`+id+`" } }, update: { title: "edited" }) { id } }`, nil, nil); err == nil {
+	if _, err := svc.gj().GraphQL(ctx, `mutation { gj_notification(where: { id: { eq: "`+id+`" } }, update: { title: "edited" }) { id } }`, nil, nil); err == nil {
 		t.Fatal("only seen is writable")
 	}
 }

@@ -15,20 +15,12 @@ var stagedViewFields = map[string]string{
 	"log":                         "copy",
 	"zlog":                        "copy",
 	"logLevel":                    "copy",
-	"conf":                        "copy",
-	"dbs":                         "copy",
 	"columnValuesMu":              "fresh",
 	"columnValuesSampled":         "copy",
 	"columnValues":                "copy",
-	"managedDBs":                  "copy",
 	"startupReadOnlyDBs":          "copy",
 	"startupReadOnlySources":      "copy",
-	"runtimeCore":                 "copy",
 	"secretStore":                 "copy",
-	"metadataDB":                  "copy",
-	"managedArtifactDB":           "copy",
-	"systemNanoDB":                "copy",
-	"gj":                          "copy",
 	"disc":                        "copy",
 	"discovery":                   "copy",
 	"semantic":                    "copy",
@@ -57,6 +49,8 @@ var stagedViewFields = map[string]string{
 	"runtimeEvents":               "copy",
 	"runtimeEventsMu":             "fresh",
 	"runtimeSwapMu":               "fresh",
+	"rt":                          "copy",
+	"rtWriteMu":                   "fresh",
 	"configPreviews":              "copy",
 	"configMu":                    "fresh",
 	"configLock":                  "copy",
@@ -125,17 +119,19 @@ func TestStagedViewCoversEveryField(t *testing.T) {
 // A view copies what it lists as copied and starts the rest empty.
 func TestStagedViewCopiesSettingsAndStartsCachesEmpty(t *testing.T) {
 	conf := &Config{}
-	live := &graphjinService{
-		conf:                conf,
-		metadataDB:          "main",
+	live := seedRuntime(&graphjinService{
 		columnValuesSampled: true,
 		columnValues:        map[string][]string{"main.deals.region": {"EMEA"}},
 		storeSeenVersion:    "v9",
 		catalogCache:        &catalogCacheEntry{revision: "r1"},
-	}
+	}, runtimeSnapshot{conf: conf, metadataDB: "main"})
 	view := live.stagedView()
-	if view.conf != conf || view.metadataDB != "main" || !view.columnValuesSampled || view.columnValues["main.deals.region"][0] != "EMEA" {
+	if view.conf() != conf || view.metadataDB() != "main" || !view.columnValuesSampled || view.columnValues["main.deals.region"][0] != "EMEA" {
 		t.Fatalf("view did not copy the live settings: %+v", view)
+	}
+	view.setMetadataDB("staged")
+	if live.metadataDB() != "main" {
+		t.Fatal("changing the view's runtime changed the live service's")
 	}
 	if view.catalogCache != nil || view.storeSeenVersion != "" {
 		t.Fatal("view must start its caches and the store apply state empty")

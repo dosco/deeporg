@@ -340,7 +340,7 @@ func TestSemanticIndexIncrementalReuseAndWarmLoad(t *testing.T) {
 			Enabled: true, Provider: "openai", EmbeddingModel: "fake", Dimensions: "tiny",
 		}},
 	}}
-	service := &graphjinService{conf: conf, gj: gj, dbs: map[string]*sql.DB{core.DefaultDBName: db}, fs: fs, log: zaptest.NewLogger(t).Sugar(), semanticEmbedder: client}
+	service := seedRuntime(&graphjinService{fs: fs, log: zaptest.NewLogger(t).Sugar(), semanticEmbedder: client}, runtimeSnapshot{conf: conf, gj: gj, dbs: map[string]*sql.DB{core.DefaultDBName: db}})
 	index, err := newSemanticCatalogIndex(service)
 	if err != nil {
 		t.Fatal(err)

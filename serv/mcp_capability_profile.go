@@ -155,7 +155,7 @@ func (ms *mcpServer) config() *Config {
 	if ms == nil || ms.service == nil {
 		return nil
 	}
-	return ms.service.conf
+	return ms.service.conf()
 }
 
 func mcpContextAuthenticated(ctx context.Context, role string) bool {

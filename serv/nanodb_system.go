@@ -16,54 +16,54 @@ import (
 )
 
 func (s *graphjinService) initSystemNanoDBBeforeCore() error {
-	if s == nil || s.conf == nil {
+	if s == nil || s.conf() == nil {
 		return nil
 	}
-	if s.runtimeCore == nil {
-		runtimeCore := cloneCoreConfig(s.conf.Core)
-		s.runtimeCore = &runtimeCore
+	if s.runtimeCore() == nil {
+		runtimeCore := cloneCoreConfig(s.conf().Core)
+		s.setRuntimeCore(&runtimeCore)
 	}
 	s.ensureRuntimeDatabaseEntries()
-	if len(registeredSystemRoots(s.conf)) == 0 {
-		s.metadataDB = ""
+	if len(registeredSystemRoots(s.conf())) == 0 {
+		s.setMetadataDB("")
 		return nil
 	}
-	name := allocateRuntimeDatabaseName(internalSystemDatabaseBase, &s.conf.Core, s.runtimeCore, s.dbs)
-	s.metadataDB = name
-	if s.systemNanoDB == nil {
-		db, err := core.NewNanoDB(systemNanoSnapshotForRoots("", nil, registeredSystemRoots(s.conf)))
+	name := allocateRuntimeDatabaseName(internalSystemDatabaseBase, &s.conf().Core, s.runtimeCore(), s.dbs())
+	s.setMetadataDB(name)
+	if s.systemNanoDB() == nil {
+		db, err := core.NewNanoDB(systemNanoSnapshotForRoots("", nil, registeredSystemRoots(s.conf())))
 		if err != nil {
 			return err
 		}
-		s.systemNanoDB = db
+		s.setSystemNanoDB(db)
 	}
-	if s.runtimeCore.Databases == nil {
-		s.runtimeCore.Databases = make(map[string]core.DatabaseConfig)
+	if s.runtimeCore().Databases == nil {
+		s.runtimeCore().Databases = make(map[string]core.DatabaseConfig)
 	}
-	s.runtimeCore.Databases[name] = core.DatabaseConfig{Type: "nanodb", ReadOnly: true}
+	s.runtimeCore().Databases[name] = core.DatabaseConfig{Type: "nanodb", ReadOnly: true}
 	s.injectSystemNanoTables(name)
-	applySystemRoleQueryDefaults(s.conf, s.runtimeCore, name)
-	if err := assertArtifactNanoRoleDefaults(s.conf, s.runtimeCore, name); err != nil {
+	applySystemRoleQueryDefaults(s.conf(), s.runtimeCore(), name)
+	if err := assertArtifactNanoRoleDefaults(s.conf(), s.runtimeCore(), name); err != nil {
 		return err
 	}
-	if err := assertWatchNanoRoleDefaults(s.conf, s.runtimeCore, name); err != nil {
+	if err := assertWatchNanoRoleDefaults(s.conf(), s.runtimeCore(), name); err != nil {
 		return err
 	}
-	if err := assertTaskNanoRoleDefaults(s.conf, s.runtimeCore, name); err != nil {
+	if err := assertTaskNanoRoleDefaults(s.conf(), s.runtimeCore(), name); err != nil {
 		return err
 	}
 	codeDB := ""
-	if s.conf.Core.MetadataAutoCodeRelationsEnabled() {
-		codeDBs := s.selectedCodeSQLDatabasesFor(&s.conf.Core, s.managedDBs)
+	if s.conf().Core.MetadataAutoCodeRelationsEnabled() {
+		codeDBs := s.selectedCodeSQLDatabasesFor(&s.conf().Core, s.managedDBs())
 		if len(codeDBs) == 1 {
 			codeDB = codeDBs[0]
-			injectMetadataCodeRelationships(s.runtimeCore, name, codeDB)
+			injectMetadataCodeRelationships(s.runtimeCore(), name, codeDB)
 		} else if len(codeDBs) > 1 {
 			s.log.Warnf("metadata auto_code_relations skipped: multiple CodeSQL databases selected: %s", strings.Join(codeDBs, ", "))
 		}
 	}
 	if codeDB != "" {
-		if err := s.systemNanoDB.Refresh(systemNanoSnapshotForRoots(codeDB, nil, registeredSystemRoots(s.conf))); err != nil {
+		if err := s.systemNanoDB().Refresh(systemNanoSnapshotForRoots(codeDB, nil, registeredSystemRoots(s.conf()))); err != nil {
 			return err
 		}
 	}
@@ -71,12 +71,12 @@ func (s *graphjinService) initSystemNanoDBBeforeCore() error {
 }
 
 func (s *graphjinService) refreshSystemNanoDB() error {
-	if s == nil || s.systemNanoDB == nil || s.metadataDB == "" {
+	if s == nil || s.systemNanoDB() == nil || s.metadataDB() == "" {
 		return nil
 	}
 	var snapshot *core.MetadataSnapshot
-	if s.gj != nil {
-		md, err := s.gj.MetadataSnapshot(s.metadataSnapshotExcludesFor(s.metadataDB, &s.conf.Core, s.managedDBs)...)
+	if s.gj() != nil {
+		md, err := s.gj().MetadataSnapshot(s.metadataSnapshotExcludesFor(s.metadataDB(), &s.conf().Core, s.managedDBs())...)
 		if err != nil {
 			return err
 		}
@@ -84,19 +84,19 @@ func (s *graphjinService) refreshSystemNanoDB() error {
 	} else {
 		snapshot = &core.MetadataSnapshot{}
 	}
-	catalogSnapshot := core.BuildCatalogSnapshotWithOptions(snapshot, &s.conf.Core, s.catalogBuildOptions())
-	return s.systemNanoDB.Refresh(s.systemNanoSnapshotFromCatalog(catalogSnapshot))
+	catalogSnapshot := core.BuildCatalogSnapshotWithOptions(snapshot, &s.conf().Core, s.catalogBuildOptions())
+	return s.systemNanoDB().Refresh(s.systemNanoSnapshotFromCatalog(catalogSnapshot))
 }
 
 func (s *graphjinService) refreshSystemNanoDBForSources(sourceNames []string) error {
-	if s == nil || s.systemNanoDB == nil || s.metadataDB == "" {
+	if s == nil || s.systemNanoDB() == nil || s.metadataDB() == "" {
 		return nil
 	}
 	sourceSet := catalogSourceSet(sourceNames)
-	if len(sourceSet) == 0 || s.gj == nil || s.conf == nil {
+	if len(sourceSet) == 0 || s.gj() == nil || s.conf() == nil {
 		return s.refreshSystemNanoDB()
 	}
-	snapshot, err := s.gj.MetadataSnapshot(s.metadataSnapshotExcludesFor(s.metadataDB, &s.conf.Core, s.managedDBs)...)
+	snapshot, err := s.gj().MetadataSnapshot(s.metadataSnapshotExcludesFor(s.metadataDB(), &s.conf().Core, s.managedDBs())...)
 	if err != nil {
 		return err
 	}
@@ -105,13 +105,13 @@ func (s *graphjinService) refreshSystemNanoDBForSources(sourceNames []string) er
 	}
 
 	opts := s.catalogBuildOptions()
-	fullCatalog := core.BuildCatalogSnapshotWithOptions(snapshot, &s.conf.Core, opts)
+	fullCatalog := core.BuildCatalogSnapshotWithOptions(snapshot, &s.conf().Core, opts)
 	s.catalogMu.Lock()
 	s.catalogCache = &catalogCacheEntry{revision: fullCatalog.Revision, snapshot: fullCatalog}
 	s.catalogMu.Unlock()
 	scopedSnapshot := filterMetadataSnapshotForCatalogSources(snapshot, sourceSet)
 	scopedOpts := filterCatalogBuildOptionsForSources(opts, sourceSet)
-	scopedCatalog := core.BuildCatalogSnapshotWithOptions(scopedSnapshot, &s.conf.Core, scopedOpts)
+	scopedCatalog := core.BuildCatalogSnapshotWithOptions(scopedSnapshot, &s.conf().Core, scopedOpts)
 	cp := newControlPlaneGraphQL(s)
 
 	var catalogRows []core.NanoRow
@@ -121,26 +121,26 @@ func (s *graphjinService) refreshSystemNanoDBForSources(sourceNames []string) er
 		}
 	}
 	var configRows []core.NanoRow
-	if s.conf.systemControlPlaneEnabled() {
+	if s.conf().systemControlPlaneEnabled() {
 		row := copyNanoRow(cp.configRow())
 		row["catalog_revision"] = fullCatalog.Revision
 		configRows = []core.NanoRow{row}
 	}
 
-	if err := core.UpdateNanoDB(s.systemNanoDB, func(tx *core.NanoUpdate) error {
-		if systemRootRegistered(s.conf, "gj_catalog") {
+	if err := core.UpdateNanoDB(s.systemNanoDB(), func(tx *core.NanoUpdate) error {
+		if systemRootRegistered(s.conf(), "gj_catalog") {
 			if err := tx.ReplaceRows("main", "gj_catalog", func(row core.NanoRow) bool {
 				return catalogNanoRowOwnedBySources(row, sourceSet)
 			}, catalogRows); err != nil {
 				return err
 			}
 		}
-		if systemRootRegistered(s.conf, "gj_security") {
+		if systemRootRegistered(s.conf(), "gj_security") {
 			if err := tx.ReplaceTable("main", "gj_security", securityNanoRows(s)); err != nil {
 				return err
 			}
 		}
-		if systemRootRegistered(s.conf, "gj_config") {
+		if systemRootRegistered(s.conf(), "gj_config") {
 			return tx.ReplaceTable("main", "gj_config", configRows)
 		}
 		return nil
@@ -158,7 +158,7 @@ func (s *graphjinService) refreshCatalogAfterCoreConfigChange(oldCore, newCore c
 	mode := "full"
 	var changed []string
 	var err error
-	if s.systemNanoDB == nil {
+	if s.systemNanoDB() == nil {
 		s.markCatalogChanged(reason)
 		s.recordCatalogRefreshRuntimeEvent(context.Background(), mode, nil, reason, nil)
 		return nil
@@ -220,15 +220,15 @@ func (s *graphjinService) recordCatalogRefreshRuntimeEvent(ctx context.Context, 
 
 func (s *graphjinService) systemNanoSnapshotFromCatalog(catalogSnapshot *core.CatalogSnapshot) core.NanoSnapshot {
 	codeDB := ""
-	codeDBs := s.selectedCodeSQLDatabasesFor(&s.conf.Core, s.managedDBs)
+	codeDBs := s.selectedCodeSQLDatabasesFor(&s.conf().Core, s.managedDBs())
 	if len(codeDBs) == 1 {
 		codeDB = codeDBs[0]
 	}
 	var conf *core.Config
-	if s.conf != nil {
-		conf = &s.conf.Core
+	if s.conf() != nil {
+		conf = &s.conf().Core
 	}
-	return systemNanoSnapshotForRoots(codeDB, systemNanoRows(s, catalogSnapshot, conf), registeredSystemRoots(s.conf))
+	return systemNanoSnapshotForRoots(codeDB, systemNanoRows(s, catalogSnapshot, conf), registeredSystemRoots(s.conf()))
 }
 
 func systemNanoSnapshotForRoots(codeDB string, rows map[string][]core.NanoRow, roots []string) core.NanoSnapshot {
@@ -694,7 +694,7 @@ func systemNanoRows(s *graphjinService, catalogSnapshot *core.CatalogSnapshot, c
 			rows["gj_task_entry"] = append(rows["gj_task_entry"], normalizeTaskEntryNanoRow(row))
 		}
 	}
-	if s != nil && s.conf != nil && s.conf.systemControlPlaneEnabled() {
+	if s != nil && s.conf() != nil && s.conf().systemControlPlaneEnabled() {
 		rows["gj_config"] = []core.NanoRow{copyNanoRow(cp.configRow())}
 	}
 	return rows
@@ -919,7 +919,7 @@ func nonEmptyStrings(values ...any) []string {
 }
 
 func (s *graphjinService) injectSystemNanoTables(database string) {
-	injectSystemNanoTablesInto(s.conf, s.runtimeCore, database)
+	injectSystemNanoTablesInto(s.conf(), s.runtimeCore(), database)
 }
 
 func injectSystemNanoTablesInto(conf *Config, runtimeCore *core.Config, database string) {
@@ -948,7 +948,7 @@ func injectSystemNanoTablesInto(conf *Config, runtimeCore *core.Config, database
 }
 
 func (s *graphjinService) refreshWatchProjection() error {
-	if s == nil || s.systemNanoDB == nil || s.metadataDB == "" || !s.watchesEnabled() {
+	if s == nil || s.systemNanoDB() == nil || s.metadataDB() == "" || !s.watchesEnabled() {
 		return nil
 	}
 	cp := newWatchControlPlane(s)
@@ -968,7 +968,7 @@ func (s *graphjinService) refreshWatchProjection() error {
 	for _, row := range eventRows {
 		nanoEventRows = append(nanoEventRows, normalizeWatchEventNanoRow(row))
 	}
-	return core.UpdateNanoDB(s.systemNanoDB, func(tx *core.NanoUpdate) error {
+	return core.UpdateNanoDB(s.systemNanoDB(), func(tx *core.NanoUpdate) error {
 		if err := tx.ReplaceTable("main", "gj_watch", nanoWatchRows); err != nil {
 			return err
 		}
@@ -983,7 +983,7 @@ func (s *graphjinService) markWatchChanged(reason string) {
 		return
 	}
 	s.invalidateCatalogCache()
-	if s.systemNanoDB == nil {
+	if s.systemNanoDB() == nil {
 		s.markCatalogChanged(reason)
 		return
 	}
@@ -993,7 +993,7 @@ func (s *graphjinService) markWatchChanged(reason string) {
 }
 
 func (s *graphjinService) refreshTaskProjection() error {
-	if s == nil || s.systemNanoDB == nil || s.metadataDB == "" || !s.tasksEnabled() {
+	if s == nil || s.systemNanoDB() == nil || s.metadataDB() == "" || !s.tasksEnabled() {
 		return nil
 	}
 	cp := newTaskControlPlane(s)
@@ -1013,7 +1013,7 @@ func (s *graphjinService) refreshTaskProjection() error {
 	for _, row := range entryRows {
 		nanoEntries = append(nanoEntries, normalizeTaskEntryNanoRow(row))
 	}
-	return core.UpdateNanoDB(s.systemNanoDB, func(tx *core.NanoUpdate) error {
+	return core.UpdateNanoDB(s.systemNanoDB(), func(tx *core.NanoUpdate) error {
 		if err := tx.ReplaceTable("main", "gj_task", nanoTasks); err != nil {
 			return err
 		}
@@ -1026,7 +1026,7 @@ func (s *graphjinService) markTaskChanged(reason string) {
 		return
 	}
 	s.invalidateCatalogCache()
-	if s.systemNanoDB == nil {
+	if s.systemNanoDB() == nil {
 		s.markCatalogChanged(reason)
 		return
 	}
@@ -1036,7 +1036,7 @@ func (s *graphjinService) markTaskChanged(reason string) {
 }
 
 func (s *graphjinService) refreshArtifactProjection() error {
-	if s == nil || s.systemNanoDB == nil || s.metadataDB == "" || s.conf == nil || !s.conf.Core.Artifacts.Enabled {
+	if s == nil || s.systemNanoDB() == nil || s.metadataDB() == "" || s.conf() == nil || !s.conf().Core.Artifacts.Enabled {
 		return nil
 	}
 	s.artifactProjectionRefreshes.Add(1)
@@ -1044,12 +1044,12 @@ func (s *graphjinService) refreshArtifactProjection() error {
 	if err != nil {
 		return err
 	}
-	maxBytes := s.conf.Core.EffectiveArtifactsConfig().ProjectionContentMaxBytes
+	maxBytes := s.conf().Core.EffectiveArtifactsConfig().ProjectionContentMaxBytes
 	nanoRows := make([]core.NanoRow, 0, len(rows))
 	for _, row := range rows {
 		nanoRows = append(nanoRows, normalizeArtifactNanoRow(row, maxBytes))
 	}
-	return core.UpdateNanoDB(s.systemNanoDB, func(tx *core.NanoUpdate) error {
+	return core.UpdateNanoDB(s.systemNanoDB(), func(tx *core.NanoUpdate) error {
 		return tx.ReplaceTable("main", "gj_artifacts", nanoRows)
 	})
 }
@@ -1059,7 +1059,7 @@ func (s *graphjinService) markArtifactChanged(reason string) {
 		return
 	}
 	s.invalidateCatalogCache()
-	if s.systemNanoDB == nil {
+	if s.systemNanoDB() == nil {
 		s.markCatalogChanged(reason)
 		return
 	}
@@ -1102,13 +1102,13 @@ func (s *graphjinService) markSystemNanoChanged(reason string) {
 }
 
 func (s *graphjinService) refreshMetadataGraphForRuntimeNano(ctx context.Context, gj *core.GraphJin, conf *core.Config, metadataDB string) error {
-	if s == nil || s.systemNanoDB == nil || metadataDB == "" {
+	if s == nil || s.systemNanoDB() == nil || metadataDB == "" {
 		return nil
 	}
 	if gj == nil || conf == nil {
 		return s.refreshSystemNanoDB()
 	}
-	excludes := s.metadataSnapshotExcludesFor(metadataDB, conf, s.managedDBs)
+	excludes := s.metadataSnapshotExcludesFor(metadataDB, conf, s.managedDBs())
 	snapshot, err := gj.MetadataSnapshot(excludes...)
 	if err != nil {
 		return err
@@ -1117,18 +1117,18 @@ func (s *graphjinService) refreshMetadataGraphForRuntimeNano(ctx context.Context
 		return err
 	}
 	catalogSnapshot := core.BuildCatalogSnapshotWithOptions(snapshot, conf, s.catalogBuildOptions())
-	return s.systemNanoDB.Refresh(s.systemNanoSnapshotFromCatalog(catalogSnapshot))
+	return s.systemNanoDB().Refresh(s.systemNanoSnapshotFromCatalog(catalogSnapshot))
 }
 
 func (s *graphjinService) refreshCodeSQLTargetsForMetadata(ctx context.Context, snapshot *core.MetadataSnapshot) error {
-	if s == nil || s.conf == nil {
+	if s == nil || s.conf() == nil {
 		return nil
 	}
-	codeDBs := s.selectedCodeSQLDatabasesFor(&s.conf.Core, s.managedDBs)
+	codeDBs := s.selectedCodeSQLDatabasesFor(&s.conf().Core, s.managedDBs())
 	if len(codeDBs) != 1 {
 		return nil
 	}
-	if managed, ok := s.managedDBs[codeDBs[0]]; ok && managed.handle != nil {
+	if managed, ok := s.managedDBs()[codeDBs[0]]; ok && managed.handle != nil {
 		targets := codeSQLTargetsFromMetadata(snapshot, nil)
 		if err := managed.handle.SetDBRefTargets(ctx, targets); err != nil {
 			return err

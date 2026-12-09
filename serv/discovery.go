@@ -19,7 +19,7 @@ func discoveryHandler(s1 *HttpService) http.Handler {
 		}
 
 		s := s1.Load().(*graphjinService)
-		if !s.conf.legacyDiscoveryEnabled() {
+		if !s.conf().legacyDiscoveryEnabled() {
 			http.NotFound(w, r)
 			return
 		}
@@ -53,7 +53,7 @@ func discoveryWildcardHandler(s1 *HttpService) http.Handler {
 		section = strings.Trim(section, "/")
 
 		s := s1.Load().(*graphjinService)
-		if !s.conf.legacyDiscoveryEnabled() {
+		if !s.conf().legacyDiscoveryEnabled() {
 			http.NotFound(w, r)
 			return
 		}
@@ -115,13 +115,13 @@ func tableListOptionsFromRequest(r *http.Request) TableListOptions {
 }
 
 func defaultDiscoveryDB(s *graphjinService) string {
-	if s.gj == nil {
+	if s.gj() == nil {
 		return ""
 	}
-	if name := s.gj.DefaultDatabase(); name != "" {
+	if name := s.gj().DefaultDatabase(); name != "" {
 		return name
 	}
-	names := s.gj.DatabaseNames()
+	names := s.gj().DatabaseNames()
 	if len(names) > 0 {
 		return names[0]
 	}

@@ -60,7 +60,7 @@ func (s *graphjinService) apiV1SSE(
 	w.WriteHeader(http.StatusOK)
 	flusher.Flush()
 
-	m, err := s.gj.Subscribe(ctx, req.Query, req.Vars, rc)
+	m, err := s.gj().Subscribe(ctx, req.Query, req.Vars, rc)
 	if err != nil {
 		writeSSEError(w, flusher, err)
 		writeSSEComplete(w, flusher)

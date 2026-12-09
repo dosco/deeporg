@@ -13,7 +13,7 @@ import (
 // registerExecutionTools registers the query execution tools
 func (ms *mcpServer) registerExecutionTools() {
 	// execute_graphql - Only registered when AllowRawQueries is true
-	if ms.service.conf.MCP.AllowRawQueries {
+	if ms.service.conf().MCP.AllowRawQueries {
 		ms.srv.AddTool(mcp.NewTool(
 			"execute_graphql",
 			mcp.WithDescription("Execute a GraphJin GraphQL query or mutation against the database. "+
@@ -91,7 +91,7 @@ const heldRunWriteRefusal = "this write did NOT run: it needs the user's approva
 func (ms *mcpServer) handleExecuteGraphQL(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 	ctx = ms.effectiveContext(ctx)
 	// Check if raw queries are allowed
-	if !ms.service.conf.MCP.AllowRawQueries {
+	if !ms.service.conf().MCP.AllowRawQueries {
 		return mcp.NewToolResultError("raw queries are not allowed. Use execute_saved_query instead or enable allow_raw_queries in config."), nil
 	}
 
@@ -104,7 +104,7 @@ func (ms *mcpServer) handleExecuteGraphQL(ctx context.Context, req mcp.CallToolR
 	}
 
 	// Check if this is a mutation and if mutations are allowed
-	if isMutation(query) && !ms.service.conf.MCP.AllowMutations {
+	if isMutation(query) && !ms.service.conf().MCP.AllowMutations {
 		return mcp.NewToolResultError("mutations are not allowed. Enable allow_mutations in config."), nil
 	}
 	if isMutation(query) && gjagent.WritesHeld(ctx) {
@@ -147,7 +147,7 @@ func (ms *mcpServer) handleExecuteGraphQL(ctx context.Context, req mcp.CallToolR
 		}
 	}
 
-	res, err := ms.service.gj.GraphQL(ctx, query, varsJSON, &rc)
+	res, err := ms.service.gj().GraphQL(ctx, query, varsJSON, &rc)
 	ms.service.recordGraphQLAccessFailures(ctx, query, res, err)
 
 	result := ExecuteResult{}
@@ -201,12 +201,12 @@ func (ms *mcpServer) handleExecuteSavedQuery(ctx context.Context, req mcp.CallTo
 	}
 
 	ctx = ms.service.applyIdentityContext(ctx)
-	if held := gjagent.WritesHeld(ctx); held || !ms.service.conf.MCP.AllowMutations {
+	if held := gjagent.WritesHeld(ctx); held || !ms.service.conf().MCP.AllowMutations {
 		mutation, err := ms.service.savedQueryIsMutation(ctx, name, &rc)
 		if err != nil {
 			return mcp.NewToolResultError(err.Error()), nil
 		}
-		if mutation && !ms.service.conf.MCP.AllowMutations {
+		if mutation && !ms.service.conf().MCP.AllowMutations {
 			return mcp.NewToolResultError("mutations are not allowed. Enable allow_mutations in config."), nil
 		}
 		if mutation {

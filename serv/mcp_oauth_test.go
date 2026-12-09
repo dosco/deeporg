@@ -15,12 +15,12 @@ import (
 )
 
 func TestMCPOAuthProtectedResourceMetadata(t *testing.T) {
-	s := &graphjinService{conf: &Config{Serv: Serv{MCP: MCPConfig{OAuth: MCPOAuthConfig{
+	s := seedRuntime(&graphjinService{}, runtimeSnapshot{conf: &Config{Serv: Serv{MCP: MCPConfig{OAuth: MCPOAuthConfig{
 		Enabled:              true,
 		Mode:                 "external",
 		Scopes:               []string{"mcp", "catalog.read"},
 		AuthorizationServers: []string{"https://auth.example.com"},
-	}}}}}
+	}}}}})
 	req := httptest.NewRequest(http.MethodGet, "https://graphjin.example.com/.well-known/oauth-protected-resource/api/v1/mcp", nil)
 	rec := httptest.NewRecorder()
 
@@ -43,13 +43,13 @@ func TestMCPOAuthProtectedResourceMetadata(t *testing.T) {
 }
 
 func TestMCPOAuthAuthorizationServerMetadataIncludesDCRCIMD(t *testing.T) {
-	s := &graphjinService{conf: &Config{Serv: Serv{MCP: MCPConfig{OAuth: MCPOAuthConfig{
+	s := seedRuntime(&graphjinService{}, runtimeSnapshot{conf: &Config{Serv: Serv{MCP: MCPConfig{OAuth: MCPOAuthConfig{
 		Enabled:                   true,
 		Mode:                      "builtin",
 		Scopes:                    []string{"mcp"},
 		DynamicClientRegistration: true,
 		ClientIDMetadataDocuments: true,
-	}}}}}
+	}}}}})
 	req := httptest.NewRequest(http.MethodGet, "https://graphjin.example.com/.well-known/oauth-authorization-server", nil)
 	rec := httptest.NewRecorder()
 
@@ -69,7 +69,7 @@ func TestMCPOAuthAuthorizationServerMetadataIncludesDCRCIMD(t *testing.T) {
 
 func TestNewMCPAuthHandlerAllowsResourceAudience(t *testing.T) {
 	resource := "https://graphjin.example.com/api/v1/mcp"
-	s := &graphjinService{conf: &Config{Serv: Serv{
+	s := seedRuntime(&graphjinService{}, runtimeSnapshot{conf: &Config{Serv: Serv{
 		Auth: Auth{
 			Type: "jwt",
 			JWT: JWTConfig{
@@ -79,7 +79,7 @@ func TestNewMCPAuthHandlerAllowsResourceAudience(t *testing.T) {
 			},
 		},
 		MCP: MCPConfig{OAuth: MCPOAuthConfig{Enabled: true, Resource: resource}},
-	}}}
+	}}})
 	h, err := s.newMCPAuthHandler()
 	if err != nil {
 		t.Fatalf("newMCPAuthHandler: %s", err)
@@ -105,7 +105,7 @@ func TestNewMCPAuthHandlerAllowsResourceAudience(t *testing.T) {
 
 func TestNewMCPAuthHandlerRejectsWrongAudienceWithChallenge(t *testing.T) {
 	resource := "https://graphjin.example.com/api/v1/mcp"
-	s := &graphjinService{conf: &Config{Serv: Serv{
+	s := seedRuntime(&graphjinService{}, runtimeSnapshot{conf: &Config{Serv: Serv{
 		Auth: Auth{
 			Type: "jwt",
 			JWT: JWTConfig{
@@ -115,7 +115,7 @@ func TestNewMCPAuthHandlerRejectsWrongAudienceWithChallenge(t *testing.T) {
 			},
 		},
 		MCP: MCPConfig{OAuth: MCPOAuthConfig{Enabled: true, Resource: resource}},
-	}}}
+	}}})
 	h, err := s.newMCPAuthHandler()
 	if err != nil {
 		t.Fatalf("newMCPAuthHandler: %s", err)

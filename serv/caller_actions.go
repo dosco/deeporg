@@ -81,10 +81,10 @@ func (ms *mcpServer) callerAllowedActions(ctx context.Context) []string {
 }
 
 func (ms *mcpServer) addCallerAllowedAPIActions(ctx context.Context, conf *Config, role string, actions map[string]bool) {
-	if ms == nil || ms.service == nil || ms.service.gj == nil || conf == nil {
+	if ms == nil || ms.service == nil || ms.service.gj() == nil || conf == nil {
 		return
 	}
-	md, err := ms.service.gj.MetadataSnapshot(ms.service.metadataSnapshotExcludes()...)
+	md, err := ms.service.gj().MetadataSnapshot(ms.service.metadataSnapshotExcludes()...)
 	if err != nil || md == nil {
 		return
 	}

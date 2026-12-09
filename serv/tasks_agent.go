@@ -206,12 +206,12 @@ func (s *graphjinService) appendTaskTrailEntry(ctx context.Context, req gjagent.
 	if s == nil || strings.TrimSpace(req.TaskID) == "" || !s.tasksEnabled() {
 		return
 	}
-	conf := agentConfigFromService(s.conf)
+	conf := agentConfigFromService(s.conf())
 	resp = sanitizeAgentResponse(conf, resp)
 	if runErr != nil {
 		_, runErr = agentPublicFailure(conf, runErr)
 	}
-	if s.conf != nil && s.conf.Core.Artifacts.Source != "" && s.conf.artifactSourceReadOnly() {
+	if s.conf() != nil && s.conf().Core.Artifacts.Source != "" && s.conf().artifactSourceReadOnly() {
 		return
 	}
 	detail := map[string]any{

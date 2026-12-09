@@ -64,7 +64,7 @@ func TestTaskOpenUnlinkedNoticeIsBoundedAndOwnerScoped(t *testing.T) {
 		t.Fatalf("identity-free run should not get task notice: %+v", resp.Notices)
 	}
 
-	svc.conf.Core.Tasks.Enabled = false
+	svc.conf().Core.Tasks.Enabled = false
 	resp = gjagent.Response{}
 	svc.appendTaskNotices(ctx, gjagent.Request{}, &resp)
 	if len(resp.Notices) != 0 {
@@ -122,7 +122,7 @@ func TestTaskContextLoadedNoticeReportsWarmStart(t *testing.T) {
 
 func TestTaskCreationNextGuidance(t *testing.T) {
 	ms := mockMcpServerWithConfig(MCPConfig{AllowRawQueries: true, IncludeToolsWithAgent: true})
-	ms.service.conf.Agent.Enabled = true
+	ms.service.conf().Agent.Enabled = true
 
 	taskQuery := `mutation {
 		gj_task (

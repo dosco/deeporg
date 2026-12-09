@@ -18,9 +18,9 @@ func TestHandleValidateConfig_ValidChangeReportsImpactWithoutMutating(t *testing
 	replacementPath := createSQLiteDBFile(t, "replacement.sqlite3", true)
 	ms := newTransactionalConfigMCPServerWithOptions(t, livePath, false, nil)
 
-	oldGJ := ms.service.gj
-	oldDB := ms.service.dbs["main"]
-	oldPath := ms.service.conf.Core.Databases["main"].Path
+	oldGJ := ms.service.gj()
+	oldDB := ms.service.dbs()["main"]
+	oldPath := ms.service.conf().Core.Databases["main"].Path
 	oldRev := ms.currentConfigCatalogRevision(context.Background())
 
 	res, err := ms.handleValidateConfig(context.Background(), newToolRequest(map[string]any{
@@ -50,13 +50,13 @@ func TestHandleValidateConfig_ValidChangeReportsImpactWithoutMutating(t *testing
 	}
 
 	// Nothing about the running service may have moved.
-	if ms.service.gj != oldGJ {
+	if ms.service.gj() != oldGJ {
 		t.Fatal("validate must not swap the live GraphJin instance")
 	}
-	if ms.service.dbs["main"] != oldDB {
+	if ms.service.dbs()["main"] != oldDB {
 		t.Fatal("validate must not swap the live database handle")
 	}
-	if got := ms.service.conf.Core.Databases["main"].Path; got != oldPath {
+	if got := ms.service.conf().Core.Databases["main"].Path; got != oldPath {
 		t.Fatalf("validate must not change live config path, got %q want %q", got, oldPath)
 	}
 	if got := ms.currentConfigCatalogRevision(context.Background()); got != oldRev {
@@ -72,8 +72,8 @@ func TestHandleValidateConfig_InvalidChangeReportsErrorsWithoutMutating(t *testi
 	emptyPath := createSQLiteDBFile(t, "empty.sqlite3", false)
 	ms := newTransactionalConfigMCPServerWithOptions(t, livePath, false, nil)
 
-	oldGJ := ms.service.gj
-	oldPath := ms.service.conf.Core.Databases["main"].Path
+	oldGJ := ms.service.gj()
+	oldPath := ms.service.conf().Core.Databases["main"].Path
 
 	res, err := ms.handleValidateConfig(context.Background(), newToolRequest(map[string]any{
 		"databases": map[string]any{
@@ -94,10 +94,10 @@ func TestHandleValidateConfig_InvalidChangeReportsErrorsWithoutMutating(t *testi
 	if len(out.Errors) == 0 {
 		t.Fatal("expected validation errors to be reported")
 	}
-	if ms.service.gj != oldGJ {
+	if ms.service.gj() != oldGJ {
 		t.Fatal("validate must not swap the live GraphJin instance on failure")
 	}
-	if got := ms.service.conf.Core.Databases["main"].Path; got != oldPath {
+	if got := ms.service.conf().Core.Databases["main"].Path; got != oldPath {
 		t.Fatalf("validate must not change live config path on failure, got %q want %q", got, oldPath)
 	}
 }
@@ -147,7 +147,7 @@ func TestHandleValidateConfig_PreValidationFailureOmitsImpact(t *testing.T) {
 func TestRegisterConfigTools_DevOnly(t *testing.T) {
 	has := func(prod bool) map[string]bool {
 		ms := newTransactionalConfigMCPServerWithOptions(t, createSQLiteDBFile(t, "reg.sqlite3", true), prod, nil)
-		ms.service.conf.MCP.AllowConfigUpdates = true
+		ms.service.conf().MCP.AllowConfigUpdates = true
 		ms.srv = server.NewMCPServer("test", "0.0.0")
 		ms.registerConfigTools()
 		out := map[string]bool{}

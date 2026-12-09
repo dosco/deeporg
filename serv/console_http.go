@@ -118,8 +118,8 @@ func (s1 *HttpService) apiV1ConsoleBootstrap(ns *string) http.Handler {
 		s := s1.Load().(*graphjinService)
 		ctx := s.applyIdentityContext(r.Context())
 		role := runtimeRoleClass(ctx)
-		roots := consoleReadableRoots(s.conf, role)
-		features := consoleEnabledFeatures(s.conf)
+		roots := consoleReadableRoots(s.conf(), role)
+		features := consoleEnabledFeatures(s.conf())
 		workspaces := []consoleBootstrapWorkspace{{
 			ID:           "user",
 			DefaultPath:  "/user/agent",
@@ -132,7 +132,7 @@ func (s1 *HttpService) apiV1ConsoleBootstrap(ns *string) http.Handler {
 				Capabilities: consoleWorkspaceCapabilities(roots, features, "admin"),
 			})
 		}
-		if consoleAdminWorkspaceAvailable(roots, features) && evalReportsDirectoryAvailable(s.conf) {
+		if consoleAdminWorkspaceAvailable(roots, features) && evalReportsDirectoryAvailable(s.conf()) {
 			workspaces = append(workspaces, consoleBootstrapWorkspace{
 				ID:           "trainer",
 				DefaultPath:  "/trainer/reports",
@@ -141,7 +141,7 @@ func (s1 *HttpService) apiV1ConsoleBootstrap(ns *string) http.Handler {
 		}
 
 		service := ""
-		if s.conf.Core.IsAPIService() {
+		if s.conf().Core.IsAPIService() {
 			// No agent, catalog or control plane here: the console offers
 			// the Workbench and the API reference.
 			service = "api"
@@ -162,12 +162,12 @@ func (s1 *HttpService) apiV1ConsoleBootstrap(ns *string) http.Handler {
 			if name := auth.UserName(ctx); name != "" {
 				identity.DisplayName = name
 			}
-			identity.Session = consoleSessionsEnabled(s.conf) && usesConsoleSession(r)
+			identity.Session = consoleSessionsEnabled(s.conf()) && usesConsoleSession(r)
 		} else {
 			identity.Suggested = s.consoleSuggestedIdentity()
 			identity.SignIn = s.consoleSignInMethods()
 		}
-		scope := consoleBootstrapScope{Environment: effectiveMode(s.conf)}
+		scope := consoleBootstrapScope{Environment: effectiveMode(s.conf())}
 		if ns != nil {
 			scope.Namespace = *ns
 		}
@@ -183,11 +183,11 @@ func (s1 *HttpService) apiV1ConsoleBootstrap(ns *string) http.Handler {
 		}
 		var connect *consoleBootstrapConnect
 		if s.accountOAuth != nil && identity.Authenticated {
-			connect = &consoleBootstrapConnect{MCPURL: s.conf.mcpOAuthResource(r)}
+			connect = &consoleBootstrapConnect{MCPURL: s.conf().mcpOAuthResource(r)}
 			switch {
-			case s.conf.agentEnabled() && s.conf.Agent.APIKeyConfigured():
+			case s.conf().agentEnabled() && s.conf().Agent.APIKeyConfigured():
 				connect.Answers = "agent"
-			case s.conf.MCP.AllowRawQueries:
+			case s.conf().MCP.AllowRawQueries:
 				connect.Answers = "queries"
 			}
 		}
@@ -220,7 +220,7 @@ func (s *graphjinService) consoleSuggestedIdentity() *consoleSuggestedIdentity {
 	if seed == nil || strings.TrimSpace(seed.UserID) == "" {
 		return nil
 	}
-	if s.conf == nil || s.conf.Serv.Production || !s.conf.Auth.Development {
+	if s.conf() == nil || s.conf().Serv.Production || !s.conf().Auth.Development {
 		return nil
 	}
 	return &consoleSuggestedIdentity{

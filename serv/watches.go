@@ -242,8 +242,8 @@ func (h watchControlPlane) allWatchEventRowsForProjection(ctx context.Context) (
 	if err != nil {
 		return nil, err
 	}
-	if h.service != nil && h.service.conf != nil {
-		rows = trimWatchEventProjectionRows(rows, h.service.conf.Core.EffectiveWatchesConfig())
+	if h.service != nil && h.service.conf() != nil {
+		rows = trimWatchEventProjectionRows(rows, h.service.conf().Core.EffectiveWatchesConfig())
 	}
 	return rows, nil
 }
@@ -389,7 +389,7 @@ func (h watchControlPlane) upsertWatch(ctx context.Context, root core.ManagedMut
 	deliveryJSON := jsonStringInput(root.Input, "delivery_json")
 	enrichJSON := jsonStringInput(root.Input, "enrich_json")
 	absenceJSON := jsonStringInput(root.Input, "absence_json")
-	if maxBytes := s.conf.Core.EffectiveWatchesConfig().SnapshotMaxBytes; maxBytes > 0 {
+	if maxBytes := s.conf().Core.EffectiveWatchesConfig().SnapshotMaxBytes; maxBytes > 0 {
 		for _, field := range []struct{ name, value string }{
 			{"variables_json", variablesJSON},
 			{"delivery_json", deliveryJSON},
@@ -443,7 +443,7 @@ func (h watchControlPlane) upsertWatch(ctx context.Context, root core.ManagedMut
 		leaseExpiresAt = expiresAt.UTC().Format(time.RFC3339)
 		leaseOwnerID = ownerID
 	}
-	if maxBytes := s.conf.Core.EffectiveWatchesConfig().SnapshotMaxBytes; maxBytes > 0 {
+	if maxBytes := s.conf().Core.EffectiveWatchesConfig().SnapshotMaxBytes; maxBytes > 0 {
 		for _, f := range []struct{ name, value string }{
 			{"variables_json", variablesJSON},
 			{"delivery_json", deliveryJSON},
@@ -781,7 +781,7 @@ func (h watchControlPlane) updateWatchEvent(ctx context.Context, root core.Manag
 			if !requested.After(nowTime) {
 				return nil, fmt.Errorf("gj_watch_event snoozed_until must be in the future")
 			}
-			if retention := s.conf.Core.EffectiveWatchesConfig().EventRetentionHours; retention > 0 {
+			if retention := s.conf().Core.EffectiveWatchesConfig().EventRetentionHours; retention > 0 {
 				maxSnooze := nowTime.Add(time.Duration(retention) * time.Hour)
 				if requested.After(maxSnooze) {
 					requested = maxSnooze
@@ -843,10 +843,10 @@ func (h watchControlPlane) validateWatchDefinition(
 		}
 		evidence["operation"] = "subscription"
 		evidence["operation_name"] = header.Name
-		if h.service != nil && h.service.gj != nil {
+		if h.service != nil && h.service.gj() != nil {
 			probeCtx, cancel := context.WithTimeout(ctx, watchValidationProbeTimeout)
 			probeCtx = context.WithValue(probeCtx, watchSavedQueryRegistrationContextKey{}, true)
-			member, err := h.service.gj.Subscribe(probeCtx, query, vars, nil)
+			member, err := h.service.gj().Subscribe(probeCtx, query, vars, nil)
 			cursorVars := memberCursorVariableNames(member)
 			if member != nil {
 				member.Unsubscribe()
@@ -868,10 +868,10 @@ func (h watchControlPlane) validateWatchDefinition(
 		}
 		return evidence, nil
 	}
-	if h.service == nil || h.service.gj == nil {
+	if h.service == nil || h.service.gj() == nil {
 		return nil, fmt.Errorf("gj_watch saved_query_name validation requires initialized GraphJin core")
 	}
-	details, err := h.service.gj.GetSavedQuery(savedQuery)
+	details, err := h.service.gj().GetSavedQuery(savedQuery)
 	if err != nil {
 		return nil, err
 	}
@@ -883,7 +883,7 @@ func (h watchControlPlane) validateWatchDefinition(
 		return nil, fmt.Errorf("gj_watch saved_query_name must reference a subscription")
 	}
 	probeCtx, cancel := context.WithTimeout(ctx, watchValidationProbeTimeout)
-	member, err := h.service.gj.SubscribeByName(probeCtx, savedQuery, vars, nil)
+	member, err := h.service.gj().SubscribeByName(probeCtx, savedQuery, vars, nil)
 	cursorVars := memberCursorVariableNames(member)
 	if member != nil {
 		member.Unsubscribe()
@@ -1186,10 +1186,10 @@ func (s *graphjinService) deleteWatchEventByID(ctx context.Context, id string) (
 }
 
 func (h watchControlPlane) enforceWatchLimit(ctx context.Context, ownerID, id string) error {
-	if h.service == nil || h.service.conf == nil {
+	if h.service == nil || h.service.conf() == nil {
 		return nil
 	}
-	max := h.service.conf.Core.EffectiveWatchesConfig().MaxPerOwner
+	max := h.service.conf().Core.EffectiveWatchesConfig().MaxPerOwner
 	if max <= 0 {
 		return nil
 	}
@@ -1213,7 +1213,7 @@ func (s *graphjinService) watchesEnabled() bool {
 	if s == nil {
 		return false
 	}
-	return configWatchesEnabled(s.conf)
+	return configWatchesEnabled(s.conf())
 }
 
 func configWatchesEnabled(conf *Config) bool {
@@ -1228,7 +1228,7 @@ func (s *graphjinService) watchDB() (*sql.DB, string, string, string, bool) {
 	if !ok {
 		return nil, "", "", "", false
 	}
-	schema := s.conf.Core.EffectiveArtifactsConfig().Schema
+	schema := s.conf().Core.EffectiveArtifactsConfig().Schema
 	return db, dbType, artifactTableName(dbType, schema, "watches"), artifactTableName(dbType, schema, "watch_events"), true
 }
 
@@ -1857,7 +1857,7 @@ func trustedWatchOwnerRole(role string, trusted bool) string {
 
 func (s *graphjinService) trustedWatchRunnerRole(role string) string {
 	role = trustedWatchOwnerRole(role, true)
-	if s == nil || s.conf == nil || s.watchRoleAllowed(role) {
+	if s == nil || s.conf() == nil || s.watchRoleAllowed(role) {
 		return role
 	}
 	if s.log != nil {
@@ -1874,15 +1874,15 @@ func (s *graphjinService) watchRoleAllowed(role string) bool {
 	if role == "user" || role == "anon" {
 		return true
 	}
-	if s == nil || s.conf == nil {
+	if s == nil || s.conf() == nil {
 		return true
 	}
-	for _, configured := range s.conf.Core.Roles {
+	for _, configured := range s.conf().Core.Roles {
 		if strings.EqualFold(strings.TrimSpace(configured.Name), role) {
 			return true
 		}
 	}
-	for _, admin := range s.conf.Core.EffectiveIdentityConfig().AdminRoles {
+	for _, admin := range s.conf().Core.EffectiveIdentityConfig().AdminRoles {
 		if strings.EqualFold(strings.TrimSpace(admin), role) {
 			return true
 		}

@@ -154,10 +154,10 @@ type runtimeQueryHandler struct {
 }
 
 func (s *graphjinService) runtimeObservabilityEnabled() bool {
-	if s == nil || s.conf == nil {
+	if s == nil || s.conf() == nil {
 		return false
 	}
-	return s.conf.runtimeRootEnabled()
+	return s.conf().runtimeRootEnabled()
 }
 
 func (s *graphjinService) initRuntimeObservability() error {
@@ -174,12 +174,12 @@ func (s *graphjinService) initRuntimeObservabilityLocked() error {
 		s.runtimeEvents = nil
 		return nil
 	}
-	opts := runtimeEventOptionsFromConfig(s.conf, s.metadataDB, s.namespace)
+	opts := runtimeEventOptionsFromConfig(s.conf(), s.metadataDB(), s.namespace)
 	if opts.NodeID == "" {
 		opts.NodeID = defaultRuntimeNodeID()
 	}
-	if s.conf.Redis.URL != "" {
-		store, err := newRedisRuntimeEventStore(s.conf.Redis.URL, opts)
+	if s.conf().Redis.URL != "" {
+		store, err := newRedisRuntimeEventStore(s.conf().Redis.URL, opts)
 		if err == nil {
 			s.runtimeEvents = store
 			s.recordRuntimeEventLocked(context.Background(), runtimeEvent{
@@ -260,8 +260,8 @@ func (s *graphjinService) recordRuntimeEventLocked(ctx context.Context, event ru
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	if event.Mode == "" && s.conf != nil {
-		event.Mode = effectiveMode(s.conf)
+	if event.Mode == "" && s.conf() != nil {
+		event.Mode = effectiveMode(s.conf())
 	}
 	if event.Source == "" {
 		event.Source = "graphjin"
@@ -275,8 +275,8 @@ func (s *graphjinService) recordRuntimeEventLocked(ctx context.Context, event ru
 	if event.DatabaseName == "" {
 		event.DatabaseName = event.ActiveDatabase
 	}
-	if s.gj != nil && !event.SchemaReady {
-		event.SchemaReady = s.gj.SchemaReady()
+	if s.gj() != nil && !event.SchemaReady {
+		event.SchemaReady = s.gj().SchemaReady()
 	}
 	s.runtimeEvents.Record(ctx, event)
 }
@@ -300,27 +300,27 @@ func (s *graphjinService) runtimeCurrentStatusLocked() runtimeStatus {
 			`query { gj_runtime(where: { kind: { in: ["source", "event"] } }, order_by: { created_at: desc }, limit: 20) { kind source created_at phase status severity summary next_action details_json } }`,
 		},
 	}
-	if s == nil || s.conf == nil {
+	if s == nil || s.conf() == nil {
 		return status
 	}
-	status.Mode = effectiveMode(s.conf)
+	status.Mode = effectiveMode(s.conf())
 	status.DatabaseName = status.ActiveDatabase
 	status.Details = map[string]any{
-		"redis_configured": s.conf.Redis.URL != "",
+		"redis_configured": s.conf().Redis.URL != "",
 		"runtime_read":     s.runtimeObservabilityEnabled(),
-		"system_roots":     registeredSystemRoots(s.conf),
+		"system_roots":     registeredSystemRoots(s.conf()),
 		"features": map[string]any{
 			"system":    s.runtimeFeatureCapabilityDetails(featurecap.KindSystem),
 			"workflows": s.runtimeFeatureCapabilityDetails(featurecap.KindWorkflows),
 		},
 	}
-	if s.gj == nil {
+	if s.gj() == nil {
 		status.Summary = "DeepORG core is not initialized."
 		status.NextAction = "Inspect recent gj_runtime events and update the database or configuration before application queries."
 		return status
 	}
-	status.SchemaReady = s.gj.SchemaReady()
-	if md, err := s.gj.MetadataSnapshot(s.metadataSnapshotExcludesFor(s.metadataDB, &s.conf.Core, s.managedDBs)...); err == nil {
+	status.SchemaReady = s.gj().SchemaReady()
+	if md, err := s.gj().MetadataSnapshot(s.metadataSnapshotExcludesFor(s.metadataDB(), &s.conf().Core, s.managedDBs())...); err == nil {
 		status.TableCount = len(md.Tables)
 		status.Details["database_count"] = len(md.Databases)
 	}
@@ -340,7 +340,7 @@ func (s *graphjinService) runtimeCurrentStatusLocked() runtimeStatus {
 }
 
 func (s *graphjinService) registerRuntimeSchemaCallbacks() {
-	if s == nil || s.gj == nil {
+	if s == nil || s.gj() == nil {
 		return
 	}
 	s.runtimeEventsMu.RLock()
@@ -349,7 +349,7 @@ func (s *graphjinService) registerRuntimeSchemaCallbacks() {
 	if !enabled {
 		return
 	}
-	s.gj.OnSchemaChange(func(dbName string, hash string) {
+	s.gj().OnSchemaChange(func(dbName string, hash string) {
 		s.recordRuntimeEvent(context.Background(), runtimeEvent{
 			Phase:        "schema",
 			Status:       runtimeStatusReady,
@@ -421,7 +421,7 @@ func (s *graphjinService) runtimeRows(ctx context.Context) []map[string]any {
 }
 
 func (s *graphjinService) runtimeSourceRowsLocked(ctx context.Context, current runtimeStatus) []map[string]any {
-	if s == nil || s.conf == nil {
+	if s == nil || s.conf() == nil {
 		return nil
 	}
 	now := time.Now()
@@ -432,8 +432,8 @@ func (s *graphjinService) runtimeSourceRowsLocked(ctx context.Context, current r
 		nodeID = s.runtimeEvents.NodeID()
 	}
 	statsByName := make(map[string]core.DatabaseStats)
-	if s.gj != nil {
-		for _, stat := range s.gj.GetAllDatabaseStats() {
+	if s.gj() != nil {
+		for _, stat := range s.gj().GetAllDatabaseStats() {
 			if strings.TrimSpace(stat.Name) != "" {
 				statsByName[stat.Name] = stat
 			}
@@ -441,9 +441,9 @@ func (s *graphjinService) runtimeSourceRowsLocked(ctx context.Context, current r
 	}
 
 	seen := make(map[string]struct{})
-	rows := make([]map[string]any, 0, len(s.conf.Core.Sources)+len(statsByName)+len(s.managedDBs))
-	if s.conf.Core.IsSourcesUsed() {
-		for _, source := range s.conf.Core.Sources {
+	rows := make([]map[string]any, 0, len(s.conf().Core.Sources)+len(statsByName)+len(s.managedDBs()))
+	if s.conf().Core.IsSourcesUsed() {
+		for _, source := range s.conf().Core.Sources {
 			name := runtimeSourceName(source)
 			if name == "" {
 				continue
@@ -458,7 +458,7 @@ func (s *graphjinService) runtimeSourceRowsLocked(ctx context.Context, current r
 			rows = append(rows, s.runtimeSourceEvent(ctx, source, stat, current, now, nodeID, store).row())
 		}
 	}
-	for name, managed := range s.managedDBs {
+	for name, managed := range s.managedDBs() {
 		if _, ok := seen[name]; ok {
 			continue
 		}
@@ -508,8 +508,8 @@ func (s *graphjinService) runtimeSourceEvent(ctx context.Context, source core.So
 			"read_only":  source.ReadOnly || stat.ReadOnly,
 		},
 	}
-	if event.Mode == "" && s != nil && s.conf != nil {
-		event.Mode = effectiveMode(s.conf)
+	if event.Mode == "" && s != nil && s.conf() != nil {
+		event.Mode = effectiveMode(s.conf())
 	}
 	if stat.Type != "" {
 		event.Details["database_type"] = stat.Type
@@ -535,12 +535,12 @@ func (s *graphjinService) runtimeSourceEvent(ctx context.Context, source core.So
 		event.Summary = fmt.Sprintf("API source %q is configured.", name)
 		event.NextAction = "Use gj_catalog and gj_security before API-source calls."
 		event.Details["specs_configured"] = len(source.Specs) != 0 || strings.TrimSpace(source.SpecsDir) != ""
-		if s != nil && s.conf != nil {
-			access := s.conf.Core.EffectiveSourceAccess(source)
+		if s != nil && s.conf() != nil {
+			access := s.conf().Core.EffectiveSourceAccess(source)
 			event.Details["access"] = map[string]string{"read": access.Read, "write": access.Write, "delete": access.Delete}
-			read, _ := s.conf.sourceCapabilityForSource(source, sourcecap.KeyAPIRead)
-			write, _ := s.conf.sourceCapabilityForSource(source, sourcecap.KeyAPIWrite)
-			deleteAllowed, _ := s.conf.sourceCapabilityForSource(source, sourcecap.KeyAPIDelete)
+			read, _ := s.conf().sourceCapabilityForSource(source, sourcecap.KeyAPIRead)
+			write, _ := s.conf().sourceCapabilityForSource(source, sourcecap.KeyAPIWrite)
+			deleteAllowed, _ := s.conf().sourceCapabilityForSource(source, sourcecap.KeyAPIDelete)
 			event.Details["effective_api_posture"] = map[string]bool{
 				"read":   read && runtimeAPIAccessEnabled(access.Read),
 				"write":  write && !source.ReadOnly && runtimeAPIAccessEnabled(access.Write),
@@ -571,17 +571,17 @@ func runtimeAPIAccessEnabled(accessMode string) bool {
 }
 
 func (s *graphjinService) runtimeAPIOperationPosture(sourceName string, source core.SourceConfig, access core.SourceAccessConfig) map[string]int {
-	if s == nil || s.gj == nil {
+	if s == nil || s.gj() == nil {
 		return nil
 	}
-	md, err := s.gj.MetadataSnapshot(s.metadataSnapshotExcludes()...)
+	md, err := s.gj().MetadataSnapshot(s.metadataSnapshotExcludes()...)
 	if err != nil || md == nil {
 		return nil
 	}
 	counts := map[string]int{}
-	read, _ := s.conf.sourceCapabilityForSource(source, sourcecap.KeyAPIRead)
-	write, _ := s.conf.sourceCapabilityForSource(source, sourcecap.KeyAPIWrite)
-	deleteAllowed, _ := s.conf.sourceCapabilityForSource(source, sourcecap.KeyAPIDelete)
+	read, _ := s.conf().sourceCapabilityForSource(source, sourcecap.KeyAPIRead)
+	write, _ := s.conf().sourceCapabilityForSource(source, sourcecap.KeyAPIWrite)
+	deleteAllowed, _ := s.conf().sourceCapabilityForSource(source, sourcecap.KeyAPIDelete)
 	for _, op := range md.APIOperations {
 		if op.SourceName != sourceName {
 			continue
@@ -627,7 +627,7 @@ func (s *graphjinService) applyRuntimeDatabaseSourceHealth(ctx context.Context, 
 	event.Details["database_type"] = dbType
 	event.Summary = fmt.Sprintf("Database source %q is ready.", name)
 	event.NextAction = "Use gj_catalog for schema discovery before querying this source."
-	if s == nil || s.gj == nil {
+	if s == nil || s.gj() == nil {
 		event.Status = runtimeStatusDegraded
 		event.Severity = "warn"
 		event.Summary = fmt.Sprintf("Database source %q is configured but GraphJin core is not initialized.", name)
@@ -635,7 +635,7 @@ func (s *graphjinService) applyRuntimeDatabaseSourceHealth(ctx context.Context, 
 		event.ErrorCode = "core_not_initialized"
 		return
 	}
-	db, liveType, err := s.gj.DBForDatabase(name)
+	db, liveType, err := s.gj().DBForDatabase(name)
 	if liveType != "" {
 		event.Details["database_type"] = liveType
 	}
@@ -680,7 +680,7 @@ func (s *graphjinService) applyRuntimeCodeSourceHealth(event *runtimeEvent, sour
 	event.DatabaseName = name
 	event.Summary = fmt.Sprintf("Code source %q is indexed for read-only insight.", name)
 	event.NextAction = "Query gj_code for files, symbols, and context; source edits are intentionally not exposed by the Web UI."
-	managed, ok := s.managedDBs[name]
+	managed, ok := s.managedDBs()[name]
 	event.Details["managed"] = ok && managed.handle != nil
 	event.Details["watch"] = ok && managed.watch
 	event.Details["read_only"] = source.ReadOnly || managed.readOnly
@@ -695,7 +695,7 @@ func (s *graphjinService) applyRuntimeCodeSourceHealth(event *runtimeEvent, sour
 }
 
 func (s *graphjinService) runtimeSourceCapabilityDetails(source core.SourceConfig, kind string) map[string]any {
-	if s == nil || s.conf == nil || kind == "" {
+	if s == nil || s.conf() == nil || kind == "" {
 		return nil
 	}
 	keys := sourceCapabilityKeys(kind)
@@ -705,7 +705,7 @@ func (s *graphjinService) runtimeSourceCapabilityDetails(source core.SourceConfi
 	enabled := make([]string, 0, len(keys))
 	overrides := make(map[string]bool)
 	for _, key := range keys {
-		value, explicit := s.conf.sourceCapabilityForSource(source, key)
+		value, explicit := s.conf().sourceCapabilityForSource(source, key)
 		if value {
 			enabled = append(enabled, key)
 		}
@@ -720,16 +720,16 @@ func (s *graphjinService) runtimeSourceCapabilityDetails(source core.SourceConfi
 }
 
 func (s *graphjinService) runtimeFeatureCapabilityDetails(kind string) map[string]any {
-	if s == nil || s.conf == nil {
+	if s == nil || s.conf() == nil {
 		return nil
 	}
 	enabled := make([]string, 0, len(featureCapabilityKeys(kind)))
 	overrides := make(map[string]bool)
 	for _, key := range featureCapabilityKeys(kind) {
-		if s.conf.effectiveFeatureCapability(kind, key) {
+		if s.conf().effectiveFeatureCapability(kind, key) {
 			enabled = append(enabled, key)
 		}
-		if value, explicit := s.conf.featureCapabilityConfigured(kind, key); explicit {
+		if value, explicit := s.conf().featureCapabilityConfigured(kind, key); explicit {
 			overrides[key] = value
 		}
 	}
@@ -772,7 +772,7 @@ func (s *graphjinService) runtimeRootQueryAuthorizedLocked(ctx context.Context) 
 	if s == nil || !s.runtimeObservabilityEnabled() {
 		return false
 	}
-	if s.conf != nil && s.conf.Core.IsSourcesUsed() {
+	if s.conf() != nil && s.conf().Core.IsSourcesUsed() {
 		return s.sourceModeRootAccessAllowed(runtimeRootTable, runtimeRoleClass(ctx))
 	}
 	return runtimeContextRole(ctx) == "user"

@@ -53,7 +53,7 @@ func OptionSetSampleData(build func(context.Context) (string, error)) Option {
 // storeBacked reports whether this install keeps its configuration in the
 // store, which is what makes the setup steps after the admin available.
 func (s *graphjinService) storeBacked() bool {
-	return s != nil && s.conf != nil && s.conf.storePath != "" && s.accounts != nil
+	return s != nil && s.conf() != nil && s.conf().storePath != "" && s.accounts != nil
 }
 
 // setupNeedsDatabase reports whether no database has been connected yet.
@@ -61,7 +61,7 @@ func (s *graphjinService) setupNeedsDatabase() bool {
 	if !s.storeBacked() {
 		return false
 	}
-	for _, source := range s.conf.Core.Sources {
+	for _, source := range s.conf().Core.Sources {
 		if strings.EqualFold(source.Kind, "database") || source.Kind == "" {
 			return false
 		}
@@ -227,7 +227,7 @@ func (s *graphjinService) callerIsAdmin(ctx context.Context) bool {
 		return false
 	}
 	role := runtimeRoleClass(ctx)
-	for _, admin := range s.conf.Core.EffectiveIdentityConfig().AdminRoles {
+	for _, admin := range s.conf().Core.EffectiveIdentityConfig().AdminRoles {
 		if strings.EqualFold(strings.TrimSpace(admin), role) {
 			return true
 		}
@@ -304,7 +304,7 @@ func (s *graphjinService) setupConnectDatabase(w http.ResponseWriter, r *http.Re
 	lock := s.configLocker()
 	lock.Lock()
 	defer lock.Unlock()
-	if _, err := updateStoredConfig(ctx, s.accounts.store, s.conf.storeSealKey, func(doc string) (string, error) {
+	if _, err := updateStoredConfig(ctx, s.accounts.store, s.conf().storeSealKey, func(doc string) (string, error) {
 		return storedConfigWithSource(doc, source)
 	}); err != nil {
 		writeStoredConfigUpdateError(w, err, "could not save the connection")

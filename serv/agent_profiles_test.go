@@ -321,7 +321,7 @@ func TestThreadMigrationAddsLastSeenAt(t *testing.T) {
 		conf.Core.Threads = core.ThreadsConfig{Enabled: true, HistoryTurns: 12, RunLeaseSeconds: 3, MaxPerOwner: 3}
 		conf.Agent.Lead.Enabled = true
 	})
-	schema := svc.conf.Core.EffectiveArtifactsConfig().Schema
+	schema := svc.conf().Core.EffectiveArtifactsConfig().Schema
 	// The thread table as an older build created it, with one answered thread.
 	for _, stmt := range threadDDL("sqlite", schema) {
 		if _, err := db.Exec(strings.Replace(stmt, "last_seen_at TEXT,\n", "", 1)); err != nil {
@@ -349,7 +349,7 @@ VALUES ('th_old', 'Old', 'user_1', '2026-01-02T03:04:05Z', '2026-01-01T00:00:00Z
 	if seen.String != "2026-01-02T03:04:05Z" {
 		t.Fatalf("old thread last_seen_at = %+v, want its last message time", seen)
 	}
-	startSQLiteWatchCore(t, svc, svc.dbs["app"])
+	startSQLiteWatchCore(t, svc, svc.dbs()["app"])
 	ctx := threadUserCtx("user_1")
 	row, err := svc.threadForCaller(ctx, "th_old")
 	if err != nil || row["unread"] != false {

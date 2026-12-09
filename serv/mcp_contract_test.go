@@ -18,7 +18,7 @@ import (
 
 func TestMCPToolSchemasMatchHandlerContracts(t *testing.T) {
 	ms := mockLegacyMcpServerWithConfig(MCPConfig{AllowWorkflowUpdates: true, LegacyDiscovery: true})
-	ms.service.conf.Serv.Production = false
+	ms.service.conf().Serv.Production = false
 	ms.srv = server.NewMCPServer("test", "0.0.0")
 	ms.registerTools()
 
@@ -283,15 +283,14 @@ func newSQLiteReadyMCPServer(t *testing.T, queries map[string]string, queryVars 
 		Serv: Serv{Production: false},
 	}
 
-	svc := &graphjinService{
-		conf:   conf,
-		dbs:    map[string]*sql.DB{core.DefaultDBName: db},
+	svc := seedRuntime(&graphjinService{
+
 		fs:     fs,
 		log:    zaptest.NewLogger(t).Sugar(),
 		tracer: otel.Tracer("graphjin-serv-test"),
-	}
+	}, runtimeSnapshot{conf: conf, dbs: map[string]*sql.DB{core.DefaultDBName: db}})
 
-	gj, err := core.NewGraphJin(&conf.Core, db, core.OptionSetFS(fs), core.OptionSetDatabases(svc.dbs))
+	gj, err := core.NewGraphJin(&conf.Core, db, core.OptionSetFS(fs), core.OptionSetDatabases(svc.dbs()))
 	if err != nil {
 		t.Fatalf("init graphjin: %v", err)
 	}
@@ -299,7 +298,7 @@ func newSQLiteReadyMCPServer(t *testing.T, queries map[string]string, queryVars 
 		gj.Close()
 	})
 
-	svc.gj = gj
+	svc.setGJ(gj)
 	return &mcpServer{service: svc, ctx: context.Background()}
 }
 

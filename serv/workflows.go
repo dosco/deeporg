@@ -74,12 +74,12 @@ func (s1 *HttpService) apiV1Workflows(ns *string) http.Handler {
 
 	h := func(w http.ResponseWriter, r *http.Request) {
 		s := s1.Load().(*graphjinService)
-		if !s.conf.legacyDiscoveryEnabled() {
+		if !s.conf().legacyDiscoveryEnabled() {
 			http.NotFound(w, r)
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
-		extendDeadlineForWorkflow(w, s.conf)
+		extendDeadlineForWorkflow(w, s.conf())
 
 		if len(r.RequestURI) <= rLen {
 			renderErr(w, errors.New("no workflow name defined"))
@@ -146,13 +146,13 @@ func parseWorkflowInput(r *http.Request) (any, error) {
 }
 
 func (s *graphjinService) workflowBasePath() string {
-	if s == nil || s.conf == nil {
+	if s == nil || s.conf() == nil {
 		return workflowsPath
 	}
-	if strings.TrimSpace(s.conf.Core.Workflows.Path) == "" {
+	if strings.TrimSpace(s.conf().Core.Workflows.Path) == "" {
 		return workflowsPath
 	}
-	path := filepath.Clean(strings.TrimSpace(s.conf.Core.Workflows.Path))
+	path := filepath.Clean(strings.TrimSpace(s.conf().Core.Workflows.Path))
 	if path == "." {
 		return workflowsPath
 	}
@@ -223,7 +223,7 @@ func (ms *mcpServer) runWorkflowScript(ctx context.Context, workflowName, script
 	vm := goja.New()
 	done := make(chan struct{})
 
-	timeoutSecs := ms.service.conf.MCP.WorkflowTimeout
+	timeoutSecs := ms.service.conf().MCP.WorkflowTimeout
 	if timeoutSecs <= 0 {
 		timeoutSecs = defaultWorkflowScriptTimeout
 	}

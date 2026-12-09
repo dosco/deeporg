@@ -46,10 +46,10 @@ func TestFileSourceRelativeRootBootsFromAnyWorkingDirectory(t *testing.T) {
 	}
 	defer closeTestService(s)
 
-	if s.gj == nil {
+	if s.gj() == nil {
 		t.Fatal("service started without a query engine; relative file root did not resolve against config_path")
 	}
-	if _, ok := s.gj.FilesystemBackend("sla_policies"); !ok {
+	if _, ok := s.gj().FilesystemBackend("sla_policies"); !ok {
 		t.Fatal("sla_policies filesystem backend was not registered")
 	}
 }

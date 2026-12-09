@@ -14,7 +14,7 @@ import (
 func skillGraphQL(t *testing.T, svc *graphjinService, ctx context.Context, query string, vars map[string]any) (json.RawMessage, string) {
 	t.Helper()
 	raw, _ := json.Marshal(vars)
-	res, err := svc.gj.GraphQL(svc.applyIdentityContext(ctx), query, raw, &core.RequestConfig{})
+	res, err := svc.gj().GraphQL(svc.applyIdentityContext(ctx), query, raw, &core.RequestConfig{})
 	if err != nil {
 		return nil, err.Error()
 	}

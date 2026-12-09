@@ -66,10 +66,10 @@ func TestNormalizeWatchEnrichmentJSONCanonicalizesInlineFlow(t *testing.T) {
 func TestRunWatchFlowReturnsFixedVerdict(t *testing.T) {
 	client := &watchFlowTestClient{content: `{"verdict":"digest","severity":"warn","summary":"Roast is drifting slowly."}`}
 	conf := &Config{Serv: Serv{Agent: AgentConfig{Enabled: true, Provider: "openai", APIKeyEnv: "IGNORED", TimeoutSeconds: 5, ServiceTier: gjagent.ServiceTierStandard}}}
-	svc := &graphjinService{
-		conf:               conf,
+	svc := seedRuntime(&graphjinService{
+
 		agentClientFactory: func(gjagent.Config) (ax.AIClient, error) { return client, nil },
-	}
+	}, runtimeSnapshot{conf: conf})
 	_, cfg, enabled, err := normalizeWatchEnrichmentJSON(`{"enabled":true,"kind":"flow","flow":"default_watch_triage"}`)
 	if err != nil || !enabled {
 		t.Fatalf("normalize builtin: enabled=%v err=%v", enabled, err)
@@ -99,10 +99,10 @@ func TestRunWatchFlowUsesSharedProviderRateLimiterForInjectedClient(t *testing.T
 		Enabled: true, Provider: "openai", APIKeyEnv: "IGNORED", TimeoutSeconds: 5,
 		RateLimit: gjagent.RateLimitConfig{RequestsPerMinute: 1},
 	}}}
-	svc := &graphjinService{
-		conf:               conf,
+	svc := seedRuntime(&graphjinService{
+
 		agentClientFactory: func(gjagent.Config) (ax.AIClient, error) { return client, nil },
-	}
+	}, runtimeSnapshot{conf: conf})
 	_, cfg, enabled, err := normalizeWatchEnrichmentJSON(`{"enabled":true,"kind":"flow","flow":"default_watch_triage"}`)
 	if err != nil || !enabled {
 		t.Fatalf("normalize builtin: enabled=%v err=%v", enabled, err)
@@ -134,10 +134,10 @@ func TestRunWatchFlowPreservesProviderJSONObjectContract(t *testing.T) {
 		"apiKey": "test-token", "model": "google/gemma-4-26b-a4b-it-maas",
 		"baseUrl": "https://example.invalid/openapi", "transport": transport,
 	})
-	svc := &graphjinService{
-		conf:               &Config{Serv: Serv{Agent: AgentConfig{Provider: "vertex-ai"}}},
+	svc := seedRuntime(&graphjinService{
+
 		agentClientFactory: func(gjagent.Config) (ax.AIClient, error) { return client, nil },
-	}
+	}, runtimeSnapshot{conf: &Config{Serv: Serv{Agent: AgentConfig{Provider: "vertex-ai"}}}})
 	_, cfg, _, err := normalizeWatchEnrichmentJSON(`{"enabled":true,"kind":"flow","flow":"default_watch_triage"}`)
 	if err != nil {
 		t.Fatal(err)
@@ -190,7 +190,7 @@ func TestWatchFlowReviewApprovesCurrentInlineFlow(t *testing.T) {
 	}
 	startSQLiteWatchCore(t, svc, db)
 	client := &watchFlowTestClient{content: `{"verdict":"notify","severity":"critical","summary":"Roast temperature crossed the safe limit."}`}
-	svc.conf.Agent = AgentConfig{Enabled: true, Provider: "openai", APIKeyEnv: "IGNORED", TimeoutSeconds: 5}
+	svc.conf().Agent = AgentConfig{Enabled: true, Provider: "openai", APIKeyEnv: "IGNORED", TimeoutSeconds: 5}
 	svc.agentClientFactory = func(gjagent.Config) (ax.AIClient, error) { return client, nil }
 
 	cp := newWatchControlPlane(svc)

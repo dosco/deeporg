@@ -242,8 +242,8 @@ func (h taskControlPlane) allTaskEntryRowsForProjection(ctx context.Context) ([]
 	if err != nil {
 		return nil, err
 	}
-	if h.service != nil && h.service.conf != nil {
-		rows = trimTaskEntryProjectionRows(rows, h.service.conf.Core.EffectiveTasksConfig())
+	if h.service != nil && h.service.conf() != nil {
+		rows = trimTaskEntryProjectionRows(rows, h.service.conf().Core.EffectiveTasksConfig())
 	}
 	return rows, nil
 }
@@ -328,7 +328,7 @@ func (h taskControlPlane) upsertTask(ctx context.Context, root core.ManagedMutat
 
 	snapshotJSON := ""
 	if _, supplied := root.Input["snapshot_json"]; supplied {
-		snapshotJSON, err = normalizeTaskJSON(jsonStringInput(root.Input, "snapshot_json"), s.conf.Core.EffectiveTasksConfig().SnapshotMaxBytes, "snapshot_json")
+		snapshotJSON, err = normalizeTaskJSON(jsonStringInput(root.Input, "snapshot_json"), s.conf().Core.EffectiveTasksConfig().SnapshotMaxBytes, "snapshot_json")
 		if err != nil {
 			return nil, err
 		}
@@ -339,7 +339,7 @@ func (h taskControlPlane) upsertTask(ctx context.Context, root core.ManagedMutat
 	verifySpec := taskVerifySpec{}
 	_, verifySupplied := root.Input["verify_json"]
 	if verifySupplied {
-		verifyJSON, verifySpec, err = s.normalizeTaskVerifyJSON(ctx, jsonStringInput(root.Input, "verify_json"), s.conf.Core.EffectiveTasksConfig().SnapshotMaxBytes)
+		verifyJSON, verifySpec, err = s.normalizeTaskVerifyJSON(ctx, jsonStringInput(root.Input, "verify_json"), s.conf().Core.EffectiveTasksConfig().SnapshotMaxBytes)
 		if err != nil {
 			return nil, err
 		}
@@ -580,7 +580,7 @@ func (h taskControlPlane) appendTaskEntry(ctx context.Context, spec taskEntrySpe
 	if len(spec.Body) > maxTaskEntryBodyBytes {
 		return nil, false, fmt.Errorf("gj_task_entry body exceeds %d bytes", maxTaskEntryBodyBytes)
 	}
-	detailJSON, err := normalizeTaskJSON(spec.DetailJSON, s.conf.Core.EffectiveTasksConfig().SnapshotMaxBytes, "detail_json")
+	detailJSON, err := normalizeTaskJSON(spec.DetailJSON, s.conf().Core.EffectiveTasksConfig().SnapshotMaxBytes, "detail_json")
 	if err != nil {
 		return nil, false, err
 	}
@@ -631,7 +631,7 @@ func (h taskControlPlane) pruneTaskEntries(ctx context.Context, taskID string) e
 	if err != nil || len(rows) == 0 {
 		return err
 	}
-	cfg := h.service.conf.Core.EffectiveTasksConfig()
+	cfg := h.service.conf().Core.EffectiveTasksConfig()
 	sort.SliceStable(rows, func(i, j int) bool {
 		return stringMapValue(rows[i], "created_at") > stringMapValue(rows[j], "created_at")
 	})
@@ -657,10 +657,10 @@ func (h taskControlPlane) pruneTaskEntries(ctx context.Context, taskID string) e
 }
 
 func (h taskControlPlane) enforceTaskLimit(ctx context.Context, ownerID, id string) error {
-	if h.service == nil || h.service.conf == nil {
+	if h.service == nil || h.service.conf() == nil {
 		return nil
 	}
-	max := h.service.conf.Core.EffectiveTasksConfig().MaxPerOwner
+	max := h.service.conf().Core.EffectiveTasksConfig().MaxPerOwner
 	if max <= 0 {
 		return nil
 	}
@@ -853,7 +853,7 @@ func (s *graphjinService) tasksEnabled() bool {
 	if s == nil {
 		return false
 	}
-	return configTasksEnabled(s.conf)
+	return configTasksEnabled(s.conf())
 }
 
 func configTasksEnabled(conf *Config) bool {
@@ -868,7 +868,7 @@ func (s *graphjinService) taskDB() (*sql.DB, string, string, string, bool) {
 	if !ok {
 		return nil, "", "", "", false
 	}
-	schema := s.conf.Core.EffectiveArtifactsConfig().Schema
+	schema := s.conf().Core.EffectiveArtifactsConfig().Schema
 	return db, dbType, artifactTableName(dbType, schema, "tasks"), artifactTableName(dbType, schema, "task_entries"), true
 }
 

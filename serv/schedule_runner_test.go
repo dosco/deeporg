@@ -581,7 +581,7 @@ func TestScheduleWatchGraphQLSurface(t *testing.T) {
 	_, replicas := newScheduleWatchReplicas(t, 1)
 	svc := replicas[0]
 	ctx := artifactUserCtx("graphql_schedule_owner")
-	res, err := svc.gj.GraphQL(ctx, `mutation {
+	res, err := svc.gj().GraphQL(ctx, `mutation {
 		gj_watch(insert: { name: "weekday_brief", schedule: { cron: "0 9 * * 1-5", timezone: "America/New_York" }, delivery_json: { kind: "inbox" } }) {
 			id schedule next_fire_at status enabled
 		}
@@ -613,7 +613,7 @@ func TestScheduleWatchGraphQLSurface(t *testing.T) {
 		t.Fatalf("next_fire_at = %q", w.NextFireAt)
 	}
 
-	res, err = svc.gj.GraphQL(ctx, `query { gj_watch(where: { id: { eq: "`+w.ID+`" } }) { id schedule next_fire_at } }`, nil, &core.RequestConfig{})
+	res, err = svc.gj().GraphQL(ctx, `query { gj_watch(where: { id: { eq: "`+w.ID+`" } }) { id schedule next_fire_at } }`, nil, &core.RequestConfig{})
 	if err != nil || len(res.Errors) != 0 {
 		t.Fatalf("read schedule watch: %v %+v", err, res)
 	}
@@ -636,7 +636,7 @@ func TestScheduleWatchWebhookActionReview(t *testing.T) {
 		w.WriteHeader(http.StatusAccepted)
 	}))
 	defer hook.Close()
-	svc.conf.Core.Watches.WebhookAllow = []string{hook.URL}
+	svc.conf().Core.Watches.WebhookAllow = []string{hook.URL}
 
 	cp := newWatchControlPlane(svc)
 	ctx := artifactUserCtx("user_1")

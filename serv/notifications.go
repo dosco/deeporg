@@ -78,7 +78,7 @@ func configNotificationsEnabled(conf *Config) bool {
 }
 
 func (s *graphjinService) notificationsEnabled() bool {
-	return s != nil && configNotificationsEnabled(s.conf)
+	return s != nil && configNotificationsEnabled(s.conf())
 }
 
 func notificationTime(t time.Time) string {

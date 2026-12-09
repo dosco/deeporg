@@ -205,7 +205,7 @@ func TestWatchControlPlaneInitializesScopesAndUpdatesEvents(t *testing.T) {
 
 func TestWatchProjectionLoadsPastGraphQLDefaultLimit(t *testing.T) {
 	db, svc := newSQLiteWatchService(t, 10)
-	svc.conf.Core.DefaultLimit = 2
+	svc.conf().Core.DefaultLimit = 2
 	if err := svc.initArtifactsBeforeCore(); err != nil {
 		t.Fatalf("initArtifactsBeforeCore: %v", err)
 	}
@@ -688,7 +688,7 @@ func TestWatchRunnerPersistsCursorCheckpointAndResumeVars(t *testing.T) {
 	if err != nil {
 		t.Fatalf("seed cursor vars: %v", err)
 	}
-	member, err := svc.gj.Subscribe(subCtx, query, vars, nil)
+	member, err := svc.gj().Subscribe(subCtx, query, vars, nil)
 	if err != nil {
 		t.Fatalf("subscribe watch query: %v", err)
 	}
@@ -766,7 +766,7 @@ func TestWatchRunnerPersistsCursorCheckpointAndResumeVars(t *testing.T) {
 
 func TestDirectWatchEventSystemSubscriptionPages(t *testing.T) {
 	db, svc := newSQLiteWatchService(t, 20)
-	svc.conf.SubsPollDuration = 200 * time.Millisecond
+	svc.conf().SubsPollDuration = 200 * time.Millisecond
 	if err := svc.initArtifactsBeforeCore(); err != nil {
 		t.Fatalf("initArtifactsBeforeCore: %v", err)
 	}
@@ -792,7 +792,7 @@ func TestDirectWatchEventSystemSubscriptionPages(t *testing.T) {
 	vars := json.RawMessage(`{"watch_id":"watch:target","gj_watch_event_cursor":null}`)
 	subCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	member, err := svc.gj.Subscribe(subCtx, query, vars, nil)
+	member, err := svc.gj().Subscribe(subCtx, query, vars, nil)
 	if err != nil {
 		t.Fatalf("subscribe gj_watch_event: %v", err)
 	}
@@ -850,7 +850,7 @@ func TestWatchRunnerEmptyInitialResultDoesNotRefireAfterRestart(t *testing.T) {
 	if err := svc.initArtifactsBeforeCore(); err != nil {
 		t.Fatalf("initArtifactsBeforeCore: %v", err)
 	}
-	startSQLiteWatchCore(t, svc, svc.dbs["app"])
+	startSQLiteWatchCore(t, svc, svc.dbs()["app"])
 
 	cp := newWatchControlPlane(svc)
 	ctx := contextWithUserRole(artifactUserCtx("user_1"), "analyst")
@@ -1140,7 +1140,7 @@ func TestWatchCleanupSweepsOrphanedSavedQueryArtifacts(t *testing.T) {
 
 func TestSweepWatchEventsPrunesExpiredAndOrphanedRows(t *testing.T) {
 	db, svc := newSQLiteWatchService(t, 20)
-	svc.conf.Core.Watches.EventRetentionHours = 1
+	svc.conf().Core.Watches.EventRetentionHours = 1
 	if err := svc.initArtifactsBeforeCore(); err != nil {
 		t.Fatalf("initArtifactsBeforeCore: %v", err)
 	}
@@ -1248,7 +1248,7 @@ func TestWatchRunnerSkipsPersistForDeletedWatch(t *testing.T) {
 
 func TestWatchRunnerCapsStoredSnapshotButHashesFullData(t *testing.T) {
 	db, svc := newSQLiteWatchService(t, 20)
-	svc.conf.Core.Watches.SnapshotMaxBytes = 96
+	svc.conf().Core.Watches.SnapshotMaxBytes = 96
 	if err := svc.initArtifactsBeforeCore(); err != nil {
 		t.Fatalf("initArtifactsBeforeCore: %v", err)
 	}
@@ -1290,8 +1290,8 @@ func TestWatchRunnerCapsStoredSnapshotButHashesFullData(t *testing.T) {
 	if !truncated {
 		t.Fatal("large watch event should be marked truncated")
 	}
-	if len(storedJSON) > svc.conf.Core.Watches.SnapshotMaxBytes {
-		t.Fatalf("stored snapshot length = %d, want <= %d: %s", len(storedJSON), svc.conf.Core.Watches.SnapshotMaxBytes, storedJSON)
+	if len(storedJSON) > svc.conf().Core.Watches.SnapshotMaxBytes {
+		t.Fatalf("stored snapshot length = %d, want <= %d: %s", len(storedJSON), svc.conf().Core.Watches.SnapshotMaxBytes, storedJSON)
 	}
 	var envelope map[string]any
 	if err := json.Unmarshal([]byte(storedJSON), &envelope); err != nil {
@@ -1321,7 +1321,7 @@ func TestWatchDeliveryWebhookAllowlistSignatureAndStatus(t *testing.T) {
 		_, _ = w.Write([]byte(`accepted`))
 	}))
 	defer hook.Close()
-	svc.conf.Core.Watches.WebhookAllow = []string{hook.URL}
+	svc.conf().Core.Watches.WebhookAllow = []string{hook.URL}
 	t.Setenv("WATCH_WEBHOOK_SECRET", "top-secret")
 
 	cp := newWatchControlPlane(svc)
@@ -1394,7 +1394,7 @@ func TestWatchWebhookDenyByDefault(t *testing.T) {
 	if _, err := svc.validateWatchWebhookURL(context.Background(), "https://hooks.example.com/watch"); err == nil || !strings.Contains(err.Error(), "webhook_allow") {
 		t.Fatalf("expected deny-by-default webhook error, got %v", err)
 	}
-	svc.conf.Core.Watches.WebhookAllow = []string{"hooks.example.com"}
+	svc.conf().Core.Watches.WebhookAllow = []string{"hooks.example.com"}
 	if _, err := svc.validateWatchWebhookURL(context.Background(), "https://hooks.example.com/watch"); err == nil || !strings.Contains(err.Error(), "webhook_allow") {
 		t.Fatalf("bare host allowlist should not match; got %v", err)
 	}
@@ -1436,7 +1436,7 @@ func TestWatchWebhookSecurityPolicyFlagsUnsafeAllowlist(t *testing.T) {
 
 func TestWatchDeliveryWorkflowRunsUnderOwnerContext(t *testing.T) {
 	db, svc := newSQLiteWatchService(t, 20)
-	svc.conf.MCP.AllowWorkflowExecution = true
+	svc.conf().MCP.AllowWorkflowExecution = true
 	if err := svc.fs.Put("/workflows/notify.js", []byte(`function main(input) {
   return { user: ctx.user_id, role: ctx.user_role, event: input.event.id };
 }`)); err != nil {
@@ -1620,7 +1620,7 @@ func TestWatchFlowRequiresServerModelCredentials(t *testing.T) {
 	const keyEnv = "GRAPHJIN_TEST_WATCH_MISSING_KEY"
 	t.Setenv(keyEnv, "")
 	db, svc := newSQLiteWatchService(t, 20)
-	svc.conf.Agent.APIKeyEnv = keyEnv
+	svc.conf().Agent.APIKeyEnv = keyEnv
 	if err := svc.initArtifactsBeforeCore(); err != nil {
 		t.Fatalf("initArtifactsBeforeCore: %v", err)
 	}
@@ -1648,7 +1648,7 @@ func TestWatchFlowRequiresServerModelCredentials(t *testing.T) {
 
 func TestWatchFlowDailyCapSkipStillDelivers(t *testing.T) {
 	db, svc := newSQLiteWatchService(t, 20)
-	svc.conf.Core.Watches.EnrichmentDailyCap = 1
+	svc.conf().Core.Watches.EnrichmentDailyCap = 1
 	if err := svc.initArtifactsBeforeCore(); err != nil {
 		t.Fatalf("initArtifactsBeforeCore: %v", err)
 	}
@@ -1745,7 +1745,7 @@ func TestWatchRunnerOwnerContextCarriesTrustedIdentity(t *testing.T) {
 
 func TestWatchRunnerDowngradesUnknownStoredOwnerRole(t *testing.T) {
 	_, svc := newSQLiteWatchService(t, 20)
-	svc.conf.Core.Roles = []core.Role{{Name: "analyst"}}
+	svc.conf().Core.Roles = []core.Role{{Name: "analyst"}}
 	if got := svc.trustedWatchRunnerRole("analyst"); got != "analyst" {
 		t.Fatalf("configured watch runner role = %q, want analyst", got)
 	}
@@ -1856,7 +1856,7 @@ func TestEphemeralWatchLeaseLifecycleAndExpiry(t *testing.T) {
 
 func TestWatchCleanupPreviewAndApplyScopesDurableDeletion(t *testing.T) {
 	db, svc := newSQLiteWatchService(t, 20)
-	svc.conf.Core.Watches.EventRetentionHours = 1
+	svc.conf().Core.Watches.EventRetentionHours = 1
 	if err := svc.initArtifactsBeforeCore(); err != nil {
 		t.Fatalf("initArtifactsBeforeCore: %v", err)
 	}
@@ -2330,7 +2330,7 @@ func TestUpsertWatchRejectsOversizedDefinitionJSON(t *testing.T) {
 
 	cp := newWatchControlPlane(svc)
 	ctx := artifactUserCtx("user_1")
-	maxBytes := svc.conf.Core.EffectiveWatchesConfig().SnapshotMaxBytes
+	maxBytes := svc.conf().Core.EffectiveWatchesConfig().SnapshotMaxBytes
 	oversized := `{"pad":"` + strings.Repeat("x", maxBytes) + `"}`
 	if _, err := cp.mutateRow(ctx, core.ManagedMutationRoot{
 		Table:     watchesRootTable,
@@ -2448,17 +2448,16 @@ func newSQLiteWatchServiceWithDBAndOptions(
 	if err := conf.Core.NormalizeSources(); err != nil {
 		t.Fatalf("NormalizeSources: %v", err)
 	}
-	return db, &graphjinService{
-		conf: conf,
-		dbs:  map[string]*sql.DB{"app": db},
-		fs:   newAferoFS(afero.NewMemMapFs(), "/"),
-	}
+	return db, seedRuntime(&graphjinService{
+
+		fs: newAferoFS(afero.NewMemMapFs(), "/"),
+	}, runtimeSnapshot{conf: conf, dbs: map[string]*sql.DB{"app": db}})
 }
 
 func startSQLiteWatchCore(t *testing.T, svc *graphjinService, db *sql.DB) {
 	t.Helper()
-	svc.metadataDB = "app"
-	svc.conf.Core.FS = svc.fs
+	svc.setMetadataDB("app")
+	svc.conf().Core.FS = svc.fs
 	svc.injectInternalStoreRole()
 	artifacts := newArtifactControlPlane(svc)
 	watches := newWatchControlPlane(svc)
@@ -2466,7 +2465,7 @@ func startSQLiteWatchCore(t *testing.T, svc *graphjinService, db *sql.DB) {
 	revisions := revisionSignalHandler{service: svc}
 	opts := []core.Option{
 		core.OptionSetFS(svc.fs),
-		core.OptionSetDatabases(svc.dbs),
+		core.OptionSetDatabases(svc.dbs()),
 		core.OptionSetSavedQuerySaveHook(svc.saveSavedQueryArtifactOrFallback),
 		core.OptionSetReservedRoleAuthorizer(svc.authorizeReservedRole),
 		core.OptionSetManagedQueryHandler("app", revisions),
@@ -2502,11 +2501,11 @@ func startSQLiteWatchCore(t *testing.T, svc *graphjinService, db *sql.DB) {
 			core.OptionSetManagedMutationHandler("app", notifications),
 		)
 	}
-	gj, err := core.NewGraphJin(&svc.conf.Core, db, opts...)
+	gj, err := core.NewGraphJin(&svc.conf().Core, db, opts...)
 	if err != nil {
 		t.Fatalf("start GraphJin core: %v", err)
 	}
-	svc.gj = gj
+	svc.setGJ(gj)
 }
 
 func approveWatchActionForTest(
@@ -2837,7 +2836,7 @@ func TestValidateWatchCycleUsesPersistedGlobalEvidence(t *testing.T) {
 
 func TestWatchRunnerPausesUnsafeSavedDefinitionDrift(t *testing.T) {
 	db, svc := newSQLiteWatchService(t, 20)
-	svc.conf.SubsPollDuration = 200 * time.Millisecond
+	svc.conf().SubsPollDuration = 200 * time.Millisecond
 	if err := svc.initArtifactsBeforeCore(); err != nil {
 		t.Fatalf("initArtifactsBeforeCore: %v", err)
 	}
@@ -2899,7 +2898,7 @@ func TestWatchRunnerPausesUnsafeSavedDefinitionDrift(t *testing.T) {
 
 func TestWatchRunnerPausesSavedQueryDependencyDrift(t *testing.T) {
 	db, svc := newSQLiteWatchService(t, 20)
-	svc.conf.SubsPollDuration = 200 * time.Millisecond
+	svc.conf().SubsPollDuration = 200 * time.Millisecond
 	if err := svc.initArtifactsBeforeCore(); err != nil {
 		t.Fatalf("initArtifactsBeforeCore: %v", err)
 	}
@@ -2985,7 +2984,7 @@ func TestWatchEventUpdateNamesAWrongIDAsNotFound(t *testing.T) {
 	insertWatchEventFixture(t, svc, owner, "event-1", "watch:target", "2026-01-01T00:00:00Z")
 
 	markSeen := func(ctx context.Context, id string) error {
-		res, err := svc.gj.GraphQL(ctx, `mutation { gj_watch_event(where: { id: { eq: "`+id+`" } }, update: { seen: true }) { id seen } }`, nil, &core.RequestConfig{})
+		res, err := svc.gj().GraphQL(ctx, `mutation { gj_watch_event(where: { id: { eq: "`+id+`" } }, update: { seen: true }) { id seen } }`, nil, &core.RequestConfig{})
 		if err == nil && res != nil && len(res.Errors) != 0 {
 			err = graphQLError(res)
 		}

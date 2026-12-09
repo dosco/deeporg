@@ -42,7 +42,7 @@ func TestFollowUpRunsOnceInItsThread(t *testing.T) {
 		t.Fatalf("fourth follow-up err = %v", err)
 	}
 
-	db := svc.dbs["app"]
+	db := svc.dbs()["app"]
 	due := time.Now().UTC().Truncate(time.Minute)
 	if _, err := db.Exec(`UPDATE "_graphjin_watches" SET next_fire_at = ? WHERE id = ?`, formatWatchFireTime(due), followUp.ID); err != nil {
 		t.Fatal(err)

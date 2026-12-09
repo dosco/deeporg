@@ -88,26 +88,26 @@ func (s *graphjinService) openCodeSQLDatabase(name string, dbConf core.DatabaseC
 func (s *graphjinService) codeSQLSourcePolicy(name string, dbConf core.DatabaseConfig) (readOnly, watch bool) {
 	readOnly = dbConf.ReadOnly
 	watch = !dbConf.ReadOnly
-	if s == nil || s.conf == nil || !s.conf.Core.IsSourcesUsed() {
+	if s == nil || s.conf() == nil || !s.conf().Core.IsSourcesUsed() {
 		return readOnly, watch
 	}
-	source, ok := s.conf.Core.SourceByName(name)
+	source, ok := s.conf().Core.SourceByName(name)
 	if !ok || source.CanonicalKind() != sourcecap.KindCode {
 		return readOnly, watch
 	}
 	if source.ReadOnly {
 		return true, false
 	}
-	writeAllowed, _ := s.conf.sourceCapabilityForSource(source, sourcecap.KeyCodeWrite)
-	watchAllowed, _ := s.conf.sourceCapabilityForSource(source, sourcecap.KeyCodeWatch)
+	writeAllowed, _ := s.conf().sourceCapabilityForSource(source, sourcecap.KeyCodeWrite)
+	watchAllowed, _ := s.conf().sourceCapabilityForSource(source, sourcecap.KeyCodeWatch)
 	return !writeAllowed, watchAllowed
 }
 
 func (s *graphjinService) closeManagedDBs(keep map[string]*sql.DB) map[string]struct{} {
 	closed := make(map[string]struct{})
-	for name, managed := range s.managedDBs {
+	for name, managed := range s.managedDBs() {
 		if managed.handle == nil {
-			delete(s.managedDBs, name)
+			delete(s.managedDBs(), name)
 			continue
 		}
 		if keep != nil && keep[name] == managed.handle.DB {
@@ -115,14 +115,14 @@ func (s *graphjinService) closeManagedDBs(keep map[string]*sql.DB) map[string]st
 		}
 		managed.handle.Close() //nolint:errcheck
 		closed[name] = struct{}{}
-		delete(s.managedDBs, name)
+		delete(s.managedDBs(), name)
 		s.log.Infof("closed managed codesql database: %s", name)
 	}
 	return closed
 }
 
 func (s *graphjinService) bindCodeSQLCacheHooks() {
-	for name, managed := range s.managedDBs {
+	for name, managed := range s.managedDBs() {
 		if managed.handle == nil {
 			continue
 		}

@@ -22,7 +22,7 @@ import (
 func TestGraphQLControlPlaneCatalogQuery(t *testing.T) {
 	svc := newControlPlaneGraphQLTestService(t, MCPConfig{}, createSQLiteDBFile(t, "app.sqlite3", true))
 
-	res, err := svc.gj.GraphQL(sourceModeUserTestContext(), `query {
+	res, err := svc.gj().GraphQL(sourceModeUserTestContext(), `query {
 		gj_catalog(search: "users", where: { kind: { eq: "table" } }, order_by: { search_rank: desc }, limit: 5) {
 			id
 			kind
@@ -70,7 +70,7 @@ func TestGraphQLControlPlaneCatalogIncludesFragments(t *testing.T) {
 		t.Fatalf("refresh system nanodb: %v", err)
 	}
 
-	res, err := svc.gj.GraphQL(sourceModeUserTestContext(), `query {
+	res, err := svc.gj().GraphQL(sourceModeUserTestContext(), `query {
 		gj_catalog(where: { kind: { eq: "fragment" } }) {
 			id
 			kind
@@ -115,7 +115,7 @@ func TestGraphQLControlPlaneCatalogIncludesFragments(t *testing.T) {
 func TestGraphQLControlPlaneCatalogIncludesSourceRows(t *testing.T) {
 	svc := newControlPlaneGraphQLTestService(t, MCPConfig{}, createSQLiteDBFile(t, "app.sqlite3", true))
 
-	res, err := svc.gj.GraphQL(sourceModeUserTestContext(), `query {
+	res, err := svc.gj().GraphQL(sourceModeUserTestContext(), `query {
 		gj_catalog(where: { kind: { eq: "source" } }, order_by: { source_kind: asc }) {
 			id
 			kind
@@ -168,7 +168,7 @@ func TestGraphQLControlPlaneCatalogIncludesSourceRows(t *testing.T) {
 func TestSystemNanoDBRefreshForSourcesPatchesOnlyOwnedCatalogRows(t *testing.T) {
 	svc := newControlPlaneGraphQLTestService(t, MCPConfig{}, createSQLiteDBFile(t, "app.sqlite3", true))
 
-	if err := core.UpdateNanoDB(svc.systemNanoDB, func(tx *core.NanoUpdate) error {
+	if err := core.UpdateNanoDB(svc.systemNanoDB(), func(tx *core.NanoUpdate) error {
 		if err := tx.ReplaceRows("main", "gj_catalog", nil, []core.NanoRow{
 			{"id": "table:main.public.stale", "kind": "table", "title": "stale", "owner_source": "main", "owner_sources_json": `["main"]`},
 			{"id": "table:other.public.keep", "kind": "table", "title": "keep", "owner_source": "other", "owner_sources_json": `["other"]`},
@@ -185,7 +185,7 @@ func TestSystemNanoDBRefreshForSourcesPatchesOnlyOwnedCatalogRows(t *testing.T) 
 		t.Fatalf("source scoped refresh: %v", err)
 	}
 
-	rows, ok := svc.systemNanoDB.Snapshot().Rows("main", "gj_catalog")
+	rows, ok := svc.systemNanoDB().Snapshot().Rows("main", "gj_catalog")
 	if !ok {
 		t.Fatal("missing gj_catalog rows")
 	}
@@ -202,7 +202,7 @@ func TestSystemNanoDBRefreshForSourcesPatchesOnlyOwnedCatalogRows(t *testing.T) 
 	if !ids["table:main:main.users"] {
 		t.Fatalf("refreshed main users table row missing; ids=%v", ids)
 	}
-	securityRows, ok := svc.systemNanoDB.Snapshot().Rows("main", "gj_security")
+	securityRows, ok := svc.systemNanoDB().Snapshot().Rows("main", "gj_security")
 	if !ok || len(securityRows) == 0 {
 		t.Fatalf("security rows missing after scoped refresh")
 	}
@@ -218,7 +218,7 @@ func TestGraphQLConfigUpdatePatchesCatalogRowsForChangedSource(t *testing.T) {
 	replacementPath := createSQLiteDBFile(t, "replacement.sqlite3", true)
 	svc := newControlPlaneGraphQLTestService(t, MCPConfig{AllowConfigUpdates: true}, livePath)
 
-	if err := core.UpdateNanoDB(svc.systemNanoDB, func(tx *core.NanoUpdate) error {
+	if err := core.UpdateNanoDB(svc.systemNanoDB(), func(tx *core.NanoUpdate) error {
 		if err := tx.ReplaceRows("main", "gj_catalog", nil, []core.NanoRow{
 			{"id": "table:main.public.stale", "kind": "table", "title": "stale", "owner_source": "main", "owner_sources_json": `["main"]`},
 			{"id": "table:other.public.keep", "kind": "table", "title": "keep", "owner_source": "other", "owner_sources_json": `["other"]`},
@@ -238,7 +238,7 @@ func TestGraphQLConfigUpdatePatchesCatalogRowsForChangedSource(t *testing.T) {
 		default: true
 	}]`, replacementPath), "id catalog_revision")
 
-	rows, ok := svc.systemNanoDB.Snapshot().Rows("main", "gj_catalog")
+	rows, ok := svc.systemNanoDB().Snapshot().Rows("main", "gj_catalog")
 	if !ok {
 		t.Fatal("missing gj_catalog rows")
 	}
@@ -255,7 +255,7 @@ func TestGraphQLConfigUpdatePatchesCatalogRowsForChangedSource(t *testing.T) {
 	if !ids["table:main:main.users"] {
 		t.Fatalf("refreshed main users table row missing; ids=%v", ids)
 	}
-	configRows, ok := svc.systemNanoDB.Snapshot().Rows("main", "gj_config")
+	configRows, ok := svc.systemNanoDB().Snapshot().Rows("main", "gj_config")
 	if !ok || len(configRows) != 1 || configRows[0]["catalog_revision"] == "old" || fmt.Sprint(configRows[0]["catalog_revision"]) == "" {
 		t.Fatalf("expected gj_config catalog revision to update, rows=%#v ok=%v", configRows, ok)
 	}
@@ -320,7 +320,7 @@ func TestGraphQLControlPlaneWorkflowLifecycle(t *testing.T) {
 			catalog_revision
 		}
 	}`
-	res, err := svc.gj.GraphQL(workflowCtx, create, nil, &core.RequestConfig{})
+	res, err := svc.gj().GraphQL(workflowCtx, create, nil, &core.RequestConfig{})
 	if err != nil {
 		t.Fatalf("workflow create error: %v", err)
 	}
@@ -367,7 +367,7 @@ func TestGraphQLControlPlaneWorkflowLifecycle(t *testing.T) {
 			catalog_revision
 		}
 	}`
-	res, err = svc.gj.GraphQL(workflowCtx, update, nil, &core.RequestConfig{})
+	res, err = svc.gj().GraphQL(workflowCtx, update, nil, &core.RequestConfig{})
 	if err != nil {
 		t.Fatalf("workflow update error: %v", err)
 	}
@@ -401,7 +401,7 @@ func TestGraphQLControlPlaneWorkflowLifecycle(t *testing.T) {
 		t.Fatalf("expected update to change catalog_revision, got create=%q update=%q", created.Workflow.CatalogRevision, updated.Workflow.CatalogRevision)
 	}
 
-	res, err = svc.gj.GraphQL(workflowCtx, `query {
+	res, err = svc.gj().GraphQL(workflowCtx, `query {
 		gj_workflow(where: { name: { eq: "customer_margin" } }) {
 			name
 			source_hash
@@ -444,7 +444,7 @@ func TestGraphQLControlPlaneWorkflowLifecycle(t *testing.T) {
 			error
 		}
 	}`
-	res, err = svc.gj.GraphQL(workflowCtx, run, nil, &core.RequestConfig{})
+	res, err = svc.gj().GraphQL(workflowCtx, run, nil, &core.RequestConfig{})
 	if err != nil {
 		t.Fatalf("workflow run error: %v", err)
 	}
@@ -466,7 +466,7 @@ func TestGraphQLControlPlaneWorkflowLifecycle(t *testing.T) {
 		t.Fatalf("unexpected workflow run response: %+v", ran.Run)
 	}
 
-	res, err = svc.gj.GraphQL(workflowCtx, `query {
+	res, err = svc.gj().GraphQL(workflowCtx, `query {
 		gj_workflow(where: { name: { eq: "customer_margin" } }) {
 			name
 			workflow_revision
@@ -495,7 +495,7 @@ func TestGraphQLControlPlaneWorkflowLifecycle(t *testing.T) {
 		t.Fatalf("workflow run should not invalidate workflow/catalog revisions: before=%+v after=%+v", updated.Workflow, afterRun.Workflows)
 	}
 
-	res, err = svc.gj.GraphQL(workflowCtx, `mutation {
+	res, err = svc.gj().GraphQL(workflowCtx, `mutation {
 		gj_workflow(where: { name: { eq: "customer_margin" } }, delete: true) {
 			name
 			deleted
@@ -542,7 +542,7 @@ func TestGraphQLControlPlaneWorkflowLifecycleSorting(t *testing.T) {
 	workflowCtx := sourceModeAdminTestContext()
 
 	for _, name := range []string{"alpha", "bravo"} {
-		res, err := svc.gj.GraphQL(workflowCtx, `mutation {
+		res, err := svc.gj().GraphQL(workflowCtx, `mutation {
 			gj_workflow(insert: {
 				name: "`+name+`"
 				description: "Workflow `+name+`"
@@ -558,7 +558,7 @@ func TestGraphQLControlPlaneWorkflowLifecycleSorting(t *testing.T) {
 		time.Sleep(2 * time.Millisecond)
 	}
 
-	res, err := svc.gj.GraphQL(workflowCtx, `query {
+	res, err := svc.gj().GraphQL(workflowCtx, `query {
 		gj_workflow(order_by: { updated_at: desc }) {
 			name
 			updated_at
@@ -604,7 +604,7 @@ func TestGraphQLControlPlaneAllowsMixedSystemAndAppRoots(t *testing.T) {
 	})
 
 	signedIn := context.WithValue(context.Background(), core.UserIDKey, "tester")
-	res, err := svc.gj.GraphQL(signedIn, `query {
+	res, err := svc.gj().GraphQL(signedIn, `query {
 		users { id }
 		gj_catalog(limit: 1) { id }
 	}`, nil, &core.RequestConfig{})
@@ -619,7 +619,7 @@ func TestGraphQLControlPlaneAllowsMixedSystemAndAppRoots(t *testing.T) {
 func TestGraphQLControlPlaneRejectsCatalogMutations(t *testing.T) {
 	svc := newControlPlaneGraphQLTestService(t, MCPConfig{AllowWorkflowUpdates: true}, createSQLiteDBFile(t, "app.sqlite3", true))
 
-	_, err := svc.gj.GraphQL(context.Background(), `mutation {
+	_, err := svc.gj().GraphQL(context.Background(), `mutation {
 		gj_catalog(insert: { id: "workflow:nope", kind: "workflow", title: "nope", summary: "nope" }) {
 			id
 		}
@@ -667,7 +667,7 @@ func TestGraphQLControlPlaneSecurityQuery(t *testing.T) {
 		t.Fatalf("refresh system nanodb: %v", err)
 	}
 
-	res, err := svc.gj.GraphQL(sourceModeAdminTestContext(), `query {
+	res, err := svc.gj().GraphQL(sourceModeAdminTestContext(), `query {
 		summary: gj_security(id: "summary") {
 			id
 			kind
@@ -738,7 +738,7 @@ func TestGraphQLControlPlaneSecurityQuery(t *testing.T) {
 func TestGraphQLControlPlaneSecurityReportsSourceAccessPolicy(t *testing.T) {
 	svc := newControlPlaneGraphQLTestService(t, MCPConfig{}, createSQLiteDBFile(t, "source-access-security.sqlite3", true))
 
-	res, err := svc.gj.GraphQL(sourceModeAdminTestContext(), `query {
+	res, err := svc.gj().GraphQL(sourceModeAdminTestContext(), `query {
 		identity: gj_security(id: "policy:system_access.identity") {
 			id
 			kind
@@ -836,7 +836,7 @@ mcp:
 		t.Fatalf("refresh system nanodb: %v", err)
 	}
 
-	res, err := svc.gj.GraphQL(sourceModeAdminTestContext(), `query {
+	res, err := svc.gj().GraphQL(sourceModeAdminTestContext(), `query {
 		summary: gj_security(id: "config:prod:summary") {
 			id
 			scope
@@ -915,7 +915,7 @@ mcp:
 func TestGraphQLControlPlaneRejectsSecurityMutations(t *testing.T) {
 	svc := newControlPlaneGraphQLTestService(t, MCPConfig{}, createSQLiteDBFile(t, "app.sqlite3", true))
 
-	_, err := svc.gj.GraphQL(context.Background(), `mutation {
+	_, err := svc.gj().GraphQL(context.Background(), `mutation {
 		gj_security(insert: { id: "finding:nope", kind: "finding", title: "nope" }) {
 			id
 		}
@@ -1024,7 +1024,7 @@ func TestSourceModeSystemRootAccessCoversAnonAndCustomRoles(t *testing.T) {
 			conf.Core.DefaultBlock = false
 		})
 
-		res, err := svc.gj.GraphQL(context.Background(), `query {
+		res, err := svc.gj().GraphQL(context.Background(), `query {
 			security: gj_security(id: "summary") { id }
 		}`, nil, &core.RequestConfig{})
 		if err != nil {
@@ -1052,7 +1052,7 @@ func TestSourceModeSystemRootAccessCoversAnonAndCustomRoles(t *testing.T) {
 		ctx = context.WithValue(ctx, core.IdentityVarsKey, map[string]interface{}{"account_id": "acct_1", "user_id": "user_1"})
 		ctx = context.WithValue(ctx, core.IdentityRolesKey, []string{"member"})
 
-		res, err := svc.gj.GraphQL(ctx, `query {
+		res, err := svc.gj().GraphQL(ctx, `query {
 			catalog: gj_catalog(limit: 1) { id }
 		}`, nil, &core.RequestConfig{})
 		if err != nil {
@@ -1071,7 +1071,7 @@ func TestSourceModeSystemRootAccessCoversAnonAndCustomRoles(t *testing.T) {
 		}
 
 		// The capability is disabled by the agentic default, so the root is absent.
-		res, err = svc.gj.GraphQL(ctx, `query {
+		res, err = svc.gj().GraphQL(ctx, `query {
 			security: gj_security(id: "summary") { id }
 		}`, nil, &core.RequestConfig{})
 		if err == nil {
@@ -1097,7 +1097,7 @@ func TestGraphQLControlPlaneAgenticSystemPermissions(t *testing.T) {
 			t.Fatalf("refresh system nanodb: %v", err)
 		}
 
-		res, err := svc.gj.GraphQL(userCtx, `query { catalog: gj_catalog(limit: 1) { id } }`, nil, &core.RequestConfig{})
+		res, err := svc.gj().GraphQL(userCtx, `query { catalog: gj_catalog(limit: 1) { id } }`, nil, &core.RequestConfig{})
 		if err != nil {
 			t.Fatalf("agentic permissions query error: %v", err)
 		}
@@ -1114,7 +1114,7 @@ func TestGraphQLControlPlaneAgenticSystemPermissions(t *testing.T) {
 			"gj_workflow": `query { workflow: gj_workflow(id: "daily_report") { name } }`,
 			"gj_security": `query { security: gj_security(id: "summary") { id } }`,
 		} {
-			res, err := svc.gj.GraphQL(userCtx, query, nil, &core.RequestConfig{})
+			res, err := svc.gj().GraphQL(userCtx, query, nil, &core.RequestConfig{})
 			if err == nil {
 				t.Fatalf("expected %s to be absent in default agentic mode, got %s", root, string(res.Data))
 			}
@@ -1124,7 +1124,7 @@ func TestGraphQLControlPlaneAgenticSystemPermissions(t *testing.T) {
 		}
 		// Configuration is there for the admin; everyone else is not told
 		// it exists.
-		res, err = svc.gj.GraphQL(userCtx, `query { config: gj_config(id: "current") { id } }`, nil, &core.RequestConfig{})
+		res, err = svc.gj().GraphQL(userCtx, `query { config: gj_config(id: "current") { id } }`, nil, &core.RequestConfig{})
 		if err == nil {
 			t.Fatalf("a normal user read gj_config: %s", string(res.Data))
 		}
@@ -1140,7 +1140,7 @@ func TestGraphQLControlPlaneAgenticSystemPermissions(t *testing.T) {
 			conf.Core.System.RootAccess = map[string]string{"gj_security": core.AccessModeAuthenticated}
 		})
 
-		res, err := svc.gj.GraphQL(userCtx, `query {
+		res, err := svc.gj().GraphQL(userCtx, `query {
 			security: gj_security(id: "summary") { id scope mode }
 		}`, nil, &core.RequestConfig{})
 		if err != nil {
@@ -1158,7 +1158,7 @@ func TestGraphQLControlPlaneAgenticSystemPermissions(t *testing.T) {
 			t.Fatalf("expected gj_security grant to return summary, got %s", string(res.Data))
 		}
 
-		res, err = svc.gj.GraphQL(userCtx, `query {
+		res, err = svc.gj().GraphQL(userCtx, `query {
 			config: gj_config(id: "current") { id }
 		}`, nil, &core.RequestConfig{})
 		if err == nil {
@@ -1177,7 +1177,7 @@ func TestGraphQLControlPlaneAgenticSystemPermissions(t *testing.T) {
 		// New security model: prod hard-gates the agentic surface, so the system
 		// nanodb host is never mounted and gj_catalog does not exist. The catalog
 		// is NOT a public prod surface anymore.
-		_, err := svc.gj.GraphQL(userCtx, `query {
+		_, err := svc.gj().GraphQL(userCtx, `query {
 			catalog: gj_catalog(limit: 1) { id }
 		}`, nil, &core.RequestConfig{})
 		if err == nil {
@@ -1204,7 +1204,7 @@ func TestGraphQLRuntimeRootAvailabilityAndPermissions(t *testing.T) {
 		svc := newControlPlaneGraphQLTestServiceWithConfig(t, MCPConfig{}, createSQLiteDBFile(t, "runtime-dev.sqlite3", true), func(conf *Config) {
 			conf.Core.Mode = "dev"
 		})
-		res, err := svc.gj.GraphQL(context.Background(), query, nil, &core.RequestConfig{})
+		res, err := svc.gj().GraphQL(context.Background(), query, nil, &core.RequestConfig{})
 		if err != nil {
 			t.Fatalf("dev runtime query error: %v", err)
 		}
@@ -1225,7 +1225,7 @@ func TestGraphQLRuntimeRootAvailabilityAndPermissions(t *testing.T) {
 		svc := newControlPlaneGraphQLTestServiceWithConfig(t, MCPConfig{}, createSQLiteDBFile(t, "runtime-prod.sqlite3", true), func(conf *Config) {
 			conf.Core.Mode = "prod"
 		})
-		_, err := svc.gj.GraphQL(userCtx, query, nil, &core.RequestConfig{})
+		_, err := svc.gj().GraphQL(userCtx, query, nil, &core.RequestConfig{})
 		if err == nil {
 			t.Fatal("expected gj_runtime to be unavailable in prod mode")
 		}
@@ -1243,7 +1243,7 @@ func TestGraphQLRuntimeRootAvailabilityAndPermissions(t *testing.T) {
 			NextAction: "Follow the test next action.",
 			Details:    map[string]any{"password": "secret", "safe": "visible"},
 		})
-		res, err := svc.gj.GraphQL(adminCtx, query, nil, &core.RequestConfig{})
+		res, err := svc.gj().GraphQL(adminCtx, query, nil, &core.RequestConfig{})
 		if err != nil {
 			t.Fatalf("runtime query error: %v", err)
 		}
@@ -1287,7 +1287,7 @@ func TestGraphQLRuntimeRootAvailabilityAndPermissions(t *testing.T) {
 			"explicit user role": context.WithValue(context.Background(), core.UserRoleKey, "user"),
 			"explicit anon role": context.WithValue(userCtx, core.UserRoleKey, "anon"),
 		} {
-			res, err := svc.gj.GraphQL(ctx, query, nil, &core.RequestConfig{})
+			res, err := svc.gj().GraphQL(ctx, query, nil, &core.RequestConfig{})
 			if err == nil {
 				t.Fatalf("expected %s gj_runtime query to be denied, got %s", name, string(res.Data))
 			}
@@ -1300,7 +1300,7 @@ func TestGraphQLRuntimeRootAvailabilityAndPermissions(t *testing.T) {
 			conf.Core.Mode = "agentic"
 			conf.Core.System.Capabilities = map[string]bool{featurecap.KeyRuntimeRead: false}
 		})
-		_, err := disabled.gj.GraphQL(adminCtx, query, nil, &core.RequestConfig{})
+		_, err := disabled.gj().GraphQL(adminCtx, query, nil, &core.RequestConfig{})
 		if err == nil || !strings.Contains(err.Error(), "not found") {
 			t.Fatalf("runtime.read false must remove gj_runtime even for admin, got %v", err)
 		}
@@ -1310,7 +1310,7 @@ func TestGraphQLRuntimeRootAvailabilityAndPermissions(t *testing.T) {
 func TestGraphQLControlPlaneCatalogSecurityGuidance(t *testing.T) {
 	svc := newControlPlaneGraphQLTestService(t, MCPConfig{}, createSQLiteDBFile(t, "app.sqlite3", true))
 
-	res, err := svc.gj.GraphQL(sourceModeUserTestContext(), `query {
+	res, err := svc.gj().GraphQL(sourceModeUserTestContext(), `query {
 		gj_catalog(where: { kind: { eq: "system_capability" }, name: { eq: "gj_security.query" } }, limit: 1) {
 			name
 			summary
@@ -1355,7 +1355,7 @@ func TestCatalogSaysWhetherTheSecurityReportIsServed(t *testing.T) {
 	enabled := func(t *testing.T, mutate func(*Config)) bool {
 		t.Helper()
 		svc := newControlPlaneGraphQLTestServiceWithConfig(t, MCPConfig{}, createSQLiteDBFile(t, "security-capability.sqlite3", true), mutate)
-		res, err := svc.gj.GraphQL(sourceModeAdminTestContext(), `query {
+		res, err := svc.gj().GraphQL(sourceModeAdminTestContext(), `query {
 			gj_catalog(where: { kind: { eq: "system_capability" }, name: { eq: "gj_security.query" } }, limit: 1) { name enabled }
 		}`, nil, &core.RequestConfig{})
 		if err != nil {
@@ -1389,7 +1389,7 @@ func TestGraphQLControlPlaneCatalogRuntimeGuidance(t *testing.T) {
 		conf.Core.Mode = "agentic"
 	})
 
-	res, err := svc.gj.GraphQL(context.WithValue(context.Background(), core.UserIDKey, "company-user"), `query {
+	res, err := svc.gj().GraphQL(context.WithValue(context.Background(), core.UserIDKey, "company-user"), `query {
 		gj_catalog(where: { kind: { eq: "system_capability" }, name: { eq: "gj_runtime.query" } }, limit: 1) {
 			name
 			summary
@@ -1441,7 +1441,7 @@ func TestGraphQLControlPlaneCatalogConfigRecipeSearch(t *testing.T) {
 		{search: "roles tables filters presets", want: "recipe.config.migrate_legacy_roles_tables"},
 	}
 	for _, tt := range tests {
-		res, err := svc.gj.GraphQL(sourceModeUserTestContext(), fmt.Sprintf(`query {
+		res, err := svc.gj().GraphQL(sourceModeUserTestContext(), fmt.Sprintf(`query {
 			gj_catalog(search: %q, order_by: { search_rank: desc }, limit: 3) {
 				id
 				kind
@@ -1488,7 +1488,7 @@ func TestSecurityNanoRowsModes(t *testing.T) {
 		},
 	}
 	conf.Core.Production = true
-	rows := securityNanoRows(&graphjinService{conf: conf})
+	rows := securityNanoRows(seedRuntime(&graphjinService{}, runtimeSnapshot{conf: conf}))
 
 	var sawSummary, sawAgenticWorkflowPolicy bool
 	for _, row := range rows {
@@ -1516,7 +1516,7 @@ func TestSecurityNanoRowsFeatureCapabilities(t *testing.T) {
 		Serv: Serv{Production: true},
 	}
 	conf.Core.Production = true
-	rows := securityNanoRows(&graphjinService{conf: conf})
+	rows := securityNanoRows(seedRuntime(&graphjinService{}, runtimeSnapshot{conf: conf}))
 
 	var sawSecurityRead, sawWorkflowExecute bool
 	for _, row := range rows {
@@ -1577,7 +1577,7 @@ func TestFileSourceCapabilitiesUseCoarseReadOnlyEnforcement(t *testing.T) {
 		t.Fatalf("file source should be read-only when either coarse mutating capability is disabled")
 	}
 
-	rows := securityNanoRows(&graphjinService{conf: conf})
+	rows := securityNanoRows(seedRuntime(&graphjinService{}, runtimeSnapshot{conf: conf}))
 	var sawWriteEvidence bool
 	for _, row := range rows {
 		if row["kind"] != "policy" || row["source_kind"] != "file" || row["capability"] != "files.write" {
@@ -1610,7 +1610,7 @@ func TestSecurityNanoRowsCoverSourceCapabilityRegistry(t *testing.T) {
 		},
 		Serv: Serv{Production: true},
 	}
-	rows := securityNanoRows(&graphjinService{conf: conf})
+	rows := securityNanoRows(seedRuntime(&graphjinService{}, runtimeSnapshot{conf: conf}))
 	seen := map[string]core.NanoRow{}
 	for _, row := range rows {
 		if row["kind"] != "policy" || row["scope"] != "runtime" {
@@ -1661,7 +1661,7 @@ func TestGraphQLControlPlaneWorkflowExecutionReadOnlyMatrix(t *testing.T) {
 		// source and gj_workflow_execution root are never mounted. Execution is
 		// blocked because the table does not exist at all (a stronger guarantee than
 		// the previous read-only table default).
-		_, err := svc.gj.GraphQL(ctx, `mutation {
+		_, err := svc.gj().GraphQL(ctx, `mutation {
 			gj_workflow_execution(insert: { workflow_name: "daily_report" }) { status error }
 		}`, nil, &core.RequestConfig{})
 		if err == nil || !strings.Contains(err.Error(), "not found") {
@@ -1675,7 +1675,7 @@ func TestGraphQLControlPlaneWorkflowExecutionReadOnlyMatrix(t *testing.T) {
 		})
 
 		ctx := context.WithValue(context.Background(), core.UserIDKey, "company-user")
-		res, err := svc.gj.GraphQL(ctx, `mutation {
+		res, err := svc.gj().GraphQL(ctx, `mutation {
 			gj_workflow_execution(insert: { workflow_name: "missing_workflow" }) { status error }
 		}`, nil, &core.RequestConfig{})
 		if err != nil {
@@ -1693,7 +1693,7 @@ func TestGraphQLControlPlaneWorkflowExecutionReadOnlyMatrix(t *testing.T) {
 		})
 
 		ctx := context.WithValue(context.Background(), core.UserIDKey, "company-user")
-		_, err := svc.gj.GraphQL(ctx, `mutation {
+		_, err := svc.gj().GraphQL(ctx, `mutation {
 			gj_workflow_execution(insert: { workflow_name: "daily_report" }) { status error }
 		}`, nil, &core.RequestConfig{})
 		if err == nil || !strings.Contains(err.Error(), "not found") {
@@ -1706,7 +1706,7 @@ func TestGraphQLControlPlaneWorkflowExecutionReadOnlyMatrix(t *testing.T) {
 			conf.Core.Mode = "agentic"
 		})
 
-		_, err := svc.gj.GraphQL(context.Background(), `mutation {
+		_, err := svc.gj().GraphQL(context.Background(), `mutation {
 			gj_workflow_execution(insert: { workflow_name: "missing_workflow" }) { status error }
 		}`, nil, &core.RequestConfig{})
 		if err == nil || !strings.Contains(err.Error(), "blocked") {
@@ -1720,7 +1720,7 @@ func TestGraphQLControlPlaneWorkflowExecutionReadOnlyMatrix(t *testing.T) {
 		})
 
 		ctx := context.WithValue(context.Background(), core.UserIDKey, "company-user")
-		_, err := svc.gj.GraphQL(ctx, `mutation {
+		_, err := svc.gj().GraphQL(ctx, `mutation {
 			gj_workflow_execution(where: { id: { eq: "run" } }, update: { status: "ok" }) { status error }
 		}`, nil, &core.RequestConfig{})
 		if err == nil || !strings.Contains(err.Error(), "Update blocked") {
@@ -1760,7 +1760,7 @@ func TestGraphQLControlPlaneRemovesLegacyCatalogRoots(t *testing.T) {
 		`query { gj_capabilities(limit: 1) { id } }`,
 		`query { gj_system_capabilities(limit: 1) { name } }`,
 	} {
-		_, err := svc.gj.GraphQL(context.Background(), query, nil, &core.RequestConfig{})
+		_, err := svc.gj().GraphQL(context.Background(), query, nil, &core.RequestConfig{})
 		if err == nil {
 			t.Fatalf("expected legacy catalog root to be unavailable: %s", query)
 		}
@@ -1770,14 +1770,14 @@ func TestGraphQLControlPlaneRemovesLegacyCatalogRoots(t *testing.T) {
 func TestGraphQLControlPlaneRemovesLegacyConfigRoots(t *testing.T) {
 	svc := newControlPlaneGraphQLTestService(t, MCPConfig{AllowConfigUpdates: true}, createSQLiteDBFile(t, "app.sqlite3", true))
 
-	_, err := svc.gj.GraphQL(context.Background(), `query {
+	_, err := svc.gj().GraphQL(context.Background(), `query {
 		gj_config_settings { id }
 	}`, nil, &core.RequestConfig{})
 	if err == nil {
 		t.Fatal("expected gj_config_settings query root to be unavailable")
 	}
 
-	_, err = svc.gj.GraphQL(context.Background(), `mutation {
+	_, err = svc.gj().GraphQL(context.Background(), `mutation {
 		gj_config_patches(insert: { mode: "apply", patch: {} }) { id }
 	}`, nil, &core.RequestConfig{})
 	if err == nil {
@@ -1789,7 +1789,7 @@ func TestGraphQLControlPlaneConfigValidationAndRepair(t *testing.T) {
 	svc := newControlPlaneGraphQLTestService(t, MCPConfig{AllowConfigUpdates: true}, createSQLiteDBFile(t, "app.sqlite3", true))
 	adminCtx := sourceModeAdminTestContext()
 
-	res, err := svc.gj.GraphQL(adminCtx, `query {
+	res, err := svc.gj().GraphQL(adminCtx, `query {
 		gj_config(id: "current") {
 			scope
 			reload_mode
@@ -1814,7 +1814,7 @@ func TestGraphQLControlPlaneConfigValidationAndRepair(t *testing.T) {
 	}
 
 	revision := controlPlaneConfigRevision(t, svc)
-	res, err = svc.gj.GraphQL(adminCtx, fmt.Sprintf(`mutation {
+	res, err = svc.gj().GraphQL(adminCtx, fmt.Sprintf(`mutation {
 		gj_config(id: "current", update: {
 			mode: "preview",
 			expected_catalog_revision: %q,
@@ -1855,14 +1855,14 @@ func TestGraphQLControlPlaneConfigValidationAndRepair(t *testing.T) {
 	if preview.Config.Scope != ConfigScopeServ || preview.Config.ReloadMode != servReloadHot || preview.Config.ReloadStrategy != "" {
 		t.Fatalf("unexpected config preview impact: %+v", preview.Config)
 	}
-	if svc.conf.MCP.AllowRawQueries || svc.conf.MCP.AllowWorkflowExecution {
+	if svc.conf().MCP.AllowRawQueries || svc.conf().MCP.AllowWorkflowExecution {
 		t.Fatal("expected preview to leave live mcp settings unchanged")
 	}
 	if got := controlPlaneConfigRevision(t, svc); got != revision {
 		t.Fatalf("preview changed catalog revision: got %q want %q", got, revision)
 	}
 
-	res, err = svc.gj.GraphQL(adminCtx, fmt.Sprintf(`mutation {
+	res, err = svc.gj().GraphQL(adminCtx, fmt.Sprintf(`mutation {
 		gj_config(id: "current", update: {
 			mode: "apply",
 			preview_id: %q,
@@ -1909,15 +1909,15 @@ func TestGraphQLControlPlaneConfigValidationAndRepair(t *testing.T) {
 	if got, _ := patched.Config.MCP["allow_workflow_execution"].(bool); !got {
 		t.Fatalf("expected returned mcp.allow_workflow_execution=true, got %+v", patched.Config.MCP)
 	}
-	if !svc.conf.MCP.AllowRawQueries {
+	if !svc.conf().MCP.AllowRawQueries {
 		t.Fatal("expected config update to update mcp.allow_raw_queries")
 	}
-	if !svc.conf.MCP.AllowWorkflowExecution {
+	if !svc.conf().MCP.AllowWorkflowExecution {
 		t.Fatal("expected config update to update mcp.allow_workflow_execution")
 	}
 
 	revision = controlPlaneConfigRevision(t, svc)
-	_, err = svc.gj.GraphQL(sourceModeAdminTestContext(), fmt.Sprintf(`mutation {
+	_, err = svc.gj().GraphQL(sourceModeAdminTestContext(), fmt.Sprintf(`mutation {
 		gj_config(id: "current", update: {
 			mode: "preview",
 			expected_catalog_revision: %q,
@@ -1936,7 +1936,7 @@ func TestGraphQLControlPlaneConfigValidationAndRepair(t *testing.T) {
 		`mutation { gj_query_validations(insert: { table: "users", where: { id: { eq: 1 } } }) { id } }`,
 		`mutation { gj_query_repairs(insert: { query: "query { userz { id } }", error: "table not found: userz" }) { id } }`,
 	} {
-		_, err = svc.gj.GraphQL(context.Background(), query, nil, &core.RequestConfig{})
+		_, err = svc.gj().GraphQL(context.Background(), query, nil, &core.RequestConfig{})
 		if err == nil {
 			t.Fatalf("expected removed control-plane mutation root to be unavailable: %s", query)
 		}
@@ -1948,28 +1948,28 @@ func TestGraphQLConfigUpdateSourcesPatchPreservesSourcesAndRecordsCatalogEvent(t
 	svc := newControlPlaneGraphQLTestServiceWithConfig(t, MCPConfig{AllowConfigUpdates: true}, createSQLiteDBFile(t, "app.sqlite3", true), func(conf *Config) {
 		allowAgenticGraphJinConfigWrite(conf)
 	})
-	oldGJ := svc.gj
-	oldMain := svc.dbs["main"]
+	oldGJ := svc.gj()
+	oldMain := svc.dbs()["main"]
 
 	_ = applyControlPlaneConfigUpdate(t, svc, fmt.Sprintf(`update_sources: [{ name: "main", path: %q }]`, replacementPath), "id catalog_revision")
 
-	main, ok := svc.conf.Core.SourceByName("main")
+	main, ok := svc.conf().Core.SourceByName("main")
 	if !ok {
 		t.Fatal("expected main source after source patch")
 	}
 	if main.Path != replacementPath || main.Kind != sourcecap.KindDatabase || main.Type != "sqlite" || !main.Default {
 		t.Fatalf("source patch did not preserve/update expected fields: %+v", main)
 	}
-	if len(svc.conf.Core.Sources) != 1 {
-		t.Fatalf("update_sources should leave only external providers, got %+v", svc.conf.Core.Sources)
+	if len(svc.conf().Core.Sources) != 1 {
+		t.Fatalf("update_sources should leave only external providers, got %+v", svc.conf().Core.Sources)
 	}
-	if got := svc.conf.Core.Databases["main"].Path; got != replacementPath {
+	if got := svc.conf().Core.Databases["main"].Path; got != replacementPath {
 		t.Fatalf("renormalized database path = %q, want %q", got, replacementPath)
 	}
-	if svc.gj != oldGJ {
+	if svc.gj() != oldGJ {
 		t.Fatal("expected GraphQL gj_config source patch to preserve the GraphJin wrapper")
 	}
-	if svc.dbs["main"] == oldMain {
+	if svc.dbs()["main"] == oldMain {
 		t.Fatal("expected GraphQL gj_config source patch to replace the changed database handle")
 	}
 	if err := oldMain.Ping(); err == nil {
@@ -2003,7 +2003,7 @@ func TestGraphQLConfigHasNoInternalSourceRows(t *testing.T) {
 	svc := newControlPlaneGraphQLTestService(t, MCPConfig{AllowConfigUpdates: true}, createSQLiteDBFile(t, "remove-source.sqlite3", true))
 
 	for _, internal := range []string{"graphjin", "workflows"} {
-		if _, ok := svc.conf.Core.SourceByName(internal); ok {
+		if _, ok := svc.conf().Core.SourceByName(internal); ok {
 			t.Fatalf("built-in feature %q leaked into configured sources", internal)
 		}
 		if rows := queryCatalogOwnerIDs(t, svc, internal); len(rows) != 0 {
@@ -2016,7 +2016,7 @@ func TestGraphQLControlPlaneConfigRejectsPlaintextSecretWithoutKeystoreKey(t *te
 	svc := newControlPlaneGraphQLTestService(t, MCPConfig{AllowConfigUpdates: true}, createSQLiteDBFile(t, "app.sqlite3", true))
 	revision := controlPlaneConfigRevision(t, svc)
 
-	_, err := svc.gj.GraphQL(sourceModeAdminTestContext(), fmt.Sprintf(`mutation {
+	_, err := svc.gj().GraphQL(sourceModeAdminTestContext(), fmt.Sprintf(`mutation {
 		gj_config(id: "current", update: {
 			mode: "preview",
 			expected_catalog_revision: %q,
@@ -2055,7 +2055,7 @@ func TestGraphQLControlPlaneConfigSourcePatchPreviewApply(t *testing.T) {
 			blocked_tables_add: ["internal_events"]
 		}
 	}]`
-	res, err := svc.gj.GraphQL(sourceModeAdminTestContext(), fmt.Sprintf(`mutation {
+	res, err := svc.gj().GraphQL(sourceModeAdminTestContext(), fmt.Sprintf(`mutation {
 		gj_config(id: "current", update: {
 			mode: "preview",
 			expected_catalog_revision: %q,
@@ -2103,7 +2103,7 @@ func TestGraphQLControlPlaneConfigSourcePatchPreviewApply(t *testing.T) {
 		t.Fatalf("preview mutated live source access: before=%+v after=%+v", before.Access, afterPreview.Access)
 	}
 
-	res, err = svc.gj.GraphQL(sourceModeAdminTestContext(), fmt.Sprintf(`mutation {
+	res, err = svc.gj().GraphQL(sourceModeAdminTestContext(), fmt.Sprintf(`mutation {
 		gj_config(id: "current", update: {
 			mode: "apply",
 			preview_id: %q,
@@ -2227,7 +2227,7 @@ func TestGraphQLControlPlaneConfigSourcePatchRejectsUnsafeInputs(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			svc := newControlPlaneGraphQLTestService(t, MCPConfig{AllowConfigUpdates: true}, createSQLiteDBFile(t, tt.name+".sqlite3", true))
 			revision := controlPlaneConfigRevision(t, svc)
-			_, err := svc.gj.GraphQL(sourceModeAdminTestContext(), fmt.Sprintf(`mutation {
+			_, err := svc.gj().GraphQL(sourceModeAdminTestContext(), fmt.Sprintf(`mutation {
 				gj_config(id: "current", update: {
 					mode: "preview",
 					expected_catalog_revision: %q,
@@ -2245,7 +2245,7 @@ func TestGraphQLControlPlaneConfigPreviewApplyGuards(t *testing.T) {
 	svc := newControlPlaneGraphQLTestService(t, MCPConfig{AllowConfigUpdates: true}, createSQLiteDBFile(t, "preview-guards.sqlite3", true))
 	revision := controlPlaneConfigRevision(t, svc)
 
-	_, err := svc.gj.GraphQL(sourceModeAdminTestContext(), fmt.Sprintf(`mutation {
+	_, err := svc.gj().GraphQL(sourceModeAdminTestContext(), fmt.Sprintf(`mutation {
 		gj_config(id: "current", update: {
 			mode: "apply",
 			expected_catalog_revision: %q,
@@ -2256,7 +2256,7 @@ func TestGraphQLControlPlaneConfigPreviewApplyGuards(t *testing.T) {
 		t.Fatalf("expected apply without preview_id to fail, got %v", err)
 	}
 
-	_, err = svc.gj.GraphQL(sourceModeAdminTestContext(), `mutation {
+	_, err = svc.gj().GraphQL(sourceModeAdminTestContext(), `mutation {
 		gj_config(id: "current", update: {
 			mode: "preview",
 			expected_catalog_revision: "stale",
@@ -2267,7 +2267,7 @@ func TestGraphQLControlPlaneConfigPreviewApplyGuards(t *testing.T) {
 		t.Fatalf("expected stale revision to fail, got %v", err)
 	}
 
-	res, err := svc.gj.GraphQL(sourceModeAdminTestContext(), fmt.Sprintf(`mutation {
+	res, err := svc.gj().GraphQL(sourceModeAdminTestContext(), fmt.Sprintf(`mutation {
 		gj_config(id: "current", update: {
 			mode: "preview",
 			expected_catalog_revision: %q,
@@ -2289,7 +2289,7 @@ func TestGraphQLControlPlaneConfigPreviewApplyGuards(t *testing.T) {
 		t.Fatal("expected preview_id")
 	}
 
-	_, err = svc.gj.GraphQL(sourceModeAdminTestContext(), fmt.Sprintf(`mutation {
+	_, err = svc.gj().GraphQL(sourceModeAdminTestContext(), fmt.Sprintf(`mutation {
 		gj_config(id: "current", update: {
 			mode: "apply",
 			preview_id: %q,
@@ -2301,7 +2301,7 @@ func TestGraphQLControlPlaneConfigPreviewApplyGuards(t *testing.T) {
 		t.Fatalf("expected payload mismatch to fail, got %v", err)
 	}
 
-	_, err = svc.gj.GraphQL(sourceModeAdminTestContext(), fmt.Sprintf(`mutation {
+	_, err = svc.gj().GraphQL(sourceModeAdminTestContext(), fmt.Sprintf(`mutation {
 		gj_config(id: "current", update: {
 			mode: "apply",
 			preview_id: "cfgprev_unknown",
@@ -2321,7 +2321,7 @@ func TestGraphQLControlPlaneConfigRuntimeEventsAreRedacted(t *testing.T) {
 	})
 	revision := controlPlaneConfigRevision(t, svc)
 
-	_, err := svc.gj.GraphQL(sourceModeAdminTestContext(), fmt.Sprintf(`mutation {
+	_, err := svc.gj().GraphQL(sourceModeAdminTestContext(), fmt.Sprintf(`mutation {
 		gj_config(id: "current", update: {
 			mode: "preview",
 			expected_catalog_revision: %q,
@@ -2362,7 +2362,7 @@ func TestGraphQLControlPlaneConfigRuntimeEventsAreRedacted(t *testing.T) {
 func TestGraphQLControlPlaneConfigUpdateDisabledRecoveryHint(t *testing.T) {
 	svc := newControlPlaneGraphQLTestService(t, MCPConfig{AllowConfigUpdates: false}, createSQLiteDBFile(t, "config-disabled.sqlite3", true))
 
-	_, err := svc.gj.GraphQL(sourceModeAdminTestContext(), `mutation {
+	_, err := svc.gj().GraphQL(sourceModeAdminTestContext(), `mutation {
 			gj_config(id: "current", update: {
 				mcp: { allow_raw_queries: true }
 			}) {
@@ -2381,7 +2381,7 @@ func controlPlaneConfigRevision(t *testing.T, svc *graphjinService) string {
 			return snap.Revision
 		}
 	}
-	res, err := svc.gj.GraphQL(sourceModeAdminTestContext(), `query {
+	res, err := svc.gj().GraphQL(sourceModeAdminTestContext(), `query {
 		gj_config(id: "current") { catalog_revision }
 	}`, nil, &core.RequestConfig{})
 	if err != nil {
@@ -2410,7 +2410,7 @@ func applyControlPlaneConfigUpdate(t *testing.T, svc *graphjinService, updateBod
 		selection = "id"
 	}
 	revision := controlPlaneConfigRevision(t, svc)
-	res, err := svc.gj.GraphQL(sourceModeAdminTestContext(), fmt.Sprintf(`mutation {
+	res, err := svc.gj().GraphQL(sourceModeAdminTestContext(), fmt.Sprintf(`mutation {
 		gj_config(id: "current", update: {
 			mode: "preview",
 			expected_catalog_revision: %q,
@@ -2439,7 +2439,7 @@ func applyControlPlaneConfigUpdate(t *testing.T, svc *graphjinService, updateBod
 	if !preview.Config.Valid || preview.Config.PreviewID == "" {
 		t.Fatalf("unexpected config preview response: %+v", preview.Config)
 	}
-	res, err = svc.gj.GraphQL(sourceModeAdminTestContext(), fmt.Sprintf(`mutation {
+	res, err = svc.gj().GraphQL(sourceModeAdminTestContext(), fmt.Sprintf(`mutation {
 		gj_config(id: "current", update: {
 			mode: "apply",
 			preview_id: %q,
@@ -2459,10 +2459,10 @@ func applyControlPlaneConfigUpdate(t *testing.T, svc *graphjinService, updateBod
 }
 
 func findTestSource(svc *graphjinService, name string) (core.SourceConfig, bool) {
-	if svc == nil || svc.conf == nil {
+	if svc == nil || svc.conf() == nil {
 		return core.SourceConfig{}, false
 	}
-	for _, source := range svc.conf.Core.Sources {
+	for _, source := range svc.conf().Core.Sources {
 		if source.Name == name {
 			return source, true
 		}
@@ -2543,10 +2543,10 @@ func allowAgenticGraphJinConfigWrite(conf *Config) {
 
 func queryCatalogOwnerIDs(t *testing.T, svc *graphjinService, owner string) []string {
 	t.Helper()
-	if svc == nil || svc.systemNanoDB == nil {
+	if svc == nil || svc.systemNanoDB() == nil {
 		t.Fatal("system nanodb is not initialized")
 	}
-	rows, ok := svc.systemNanoDB.Snapshot().Rows("main", "gj_catalog")
+	rows, ok := svc.systemNanoDB().Snapshot().Rows("main", "gj_catalog")
 	if !ok {
 		t.Fatal("gj_catalog rows are missing")
 	}
@@ -2588,31 +2588,30 @@ func newControlPlaneGraphQLTestServiceWithConfig(t *testing.T, cfg MCPConfig, db
 		configure(conf)
 	}
 	applySourceCapabilitySourceDefaults(conf)
-	svc := &graphjinService{
-		conf:   conf,
-		dbs:    map[string]*sql.DB{"main": db},
+	svc := seedRuntime(&graphjinService{
+
 		fs:     fs,
 		log:    zaptest.NewLogger(t).Sugar(),
 		tracer: otel.Tracer("graphjin-control-plane-test"),
-	}
+	}, runtimeSnapshot{conf: conf, dbs: map[string]*sql.DB{"main": db}})
 	if err := normalizeServiceSources(conf); err != nil {
 		t.Fatalf("normalize sources: %v", err)
 	}
 	applySourceCapabilityMCPDefaults(conf)
 	runtimeCore := cloneCoreConfig(conf.Core)
-	svc.runtimeCore = &runtimeCore
+	svc.setRuntimeCore(&runtimeCore)
 	if err := svc.initRuntimeObservability(); err != nil {
 		t.Fatalf("init runtime observability: %v", err)
 	}
 	if err := svc.initSystemNanoDBBeforeCore(); err != nil {
 		t.Fatalf("init system nanodb: %v", err)
 	}
-	gj, err := core.NewGraphJin(svc.runtimeCore, db, svc.buildCoreOptionsFor(svc.dbs, nil)...)
+	gj, err := core.NewGraphJin(svc.runtimeCore(), db, svc.buildCoreOptionsFor(svc.dbs(), nil)...)
 	if err != nil {
 		t.Fatalf("init graphjin: %v", err)
 	}
 	t.Cleanup(func() { gj.Close() })
-	svc.gj = gj
+	svc.setGJ(gj)
 	if err := svc.refreshSystemNanoDB(); err != nil {
 		t.Fatalf("refresh system nanodb: %v", err)
 	}

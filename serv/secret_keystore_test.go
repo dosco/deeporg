@@ -79,7 +79,7 @@ func TestLocalKeystoreMissingKeyCorruptFileRefParsingAndPrune(t *testing.T) {
 	coreConf := core.Config{Databases: map[string]core.DatabaseConfig{
 		"main": {Type: "postgres", ConnString: "gjsecret://databases/main/connection_string"},
 	}}
-	svc := &graphjinService{conf: conf}
+	svc := seedRuntime(&graphjinService{}, runtimeSnapshot{conf: conf})
 	err := svc.hydrateCoreConfigSecrets(&coreConf)
 	if err == nil || !strings.Contains(err.Error(), "secrets.keystore.key") {
 		t.Fatalf("expected missing key error, got %v", err)

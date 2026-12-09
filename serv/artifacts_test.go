@@ -39,11 +39,10 @@ func TestArtifactControlPlaneInitializesAndScopesRowsByUser(t *testing.T) {
 	if err := conf.Core.NormalizeSources(); err != nil {
 		t.Fatalf("NormalizeSources: %v", err)
 	}
-	svc := &graphjinService{
-		conf: conf,
-		dbs:  map[string]*sql.DB{"app": db},
-		fs:   newAferoFS(afero.NewMemMapFs(), "/"),
-	}
+	svc := seedRuntime(&graphjinService{
+
+		fs: newAferoFS(afero.NewMemMapFs(), "/"),
+	}, runtimeSnapshot{conf: conf, dbs: map[string]*sql.DB{"app": db}})
 	if err := svc.initArtifactsBeforeCore(); err != nil {
 		t.Fatalf("initArtifactsBeforeCore: %v", err)
 	}
@@ -225,7 +224,7 @@ func TestArtifactLockedKindsBlockDelete(t *testing.T) {
 	if err != nil {
 		t.Fatalf("save artifact: %v", err)
 	}
-	svc.conf.Core.Artifacts.Locked = []string{"saved_query"}
+	svc.conf().Core.Artifacts.Locked = []string{"saved_query"}
 	if err := svc.deleteUserArtifact(ctx, artifactKindSavedQuery, "delete_me"); !isArtifactKindLocked(err) {
 		t.Fatalf("overlay locked delete error = %v, want artifactPolicyError", err)
 	}
@@ -274,32 +273,31 @@ func newSQLiteArtifactService(t *testing.T, db *sql.DB, dsn string, locked []str
 	if err := conf.Core.NormalizeSources(); err != nil {
 		t.Fatalf("NormalizeSources: %v", err)
 	}
-	return &graphjinService{
-		conf: conf,
-		dbs:  map[string]*sql.DB{"app": db},
-		fs:   newAferoFS(afero.NewMemMapFs(), "/"),
-	}
+	return seedRuntime(&graphjinService{
+
+		fs: newAferoFS(afero.NewMemMapFs(), "/"),
+	}, runtimeSnapshot{conf: conf, dbs: map[string]*sql.DB{"app": db}})
 }
 
 func startSQLiteArtifactCore(t *testing.T, svc *graphjinService, db *sql.DB) {
 	t.Helper()
-	svc.metadataDB = "app"
-	svc.conf.Core.FS = svc.fs
+	svc.setMetadataDB("app")
+	svc.conf().Core.FS = svc.fs
 	svc.injectInternalStoreRole()
 	artifacts := newArtifactControlPlane(svc)
 	revisions := revisionSignalHandler{service: svc}
 	opts := []core.Option{
 		core.OptionSetFS(svc.fs),
-		core.OptionSetDatabases(svc.dbs),
+		core.OptionSetDatabases(svc.dbs()),
 		core.OptionSetSavedQuerySaveHook(svc.saveSavedQueryArtifactOrFallback),
 		core.OptionSetReservedRoleAuthorizer(svc.authorizeReservedRole),
 		core.OptionSetManagedQueryHandler("app", revisions),
 		core.OptionSetManagedQueryHandler("app", artifacts),
 		core.OptionSetManagedMutationHandler("app", artifacts),
 	}
-	gj, err := core.NewGraphJin(&svc.conf.Core, db, opts...)
+	gj, err := core.NewGraphJin(&svc.conf().Core, db, opts...)
 	if err != nil {
 		t.Fatalf("start GraphJin core: %v", err)
 	}
-	svc.gj = gj
+	svc.setGJ(gj)
 }

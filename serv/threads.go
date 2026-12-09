@@ -59,7 +59,7 @@ var replicaName = func() string {
 }()
 
 func (s *graphjinService) threadsEnabled() bool {
-	return s != nil && configThreadsEnabled(s.conf)
+	return s != nil && configThreadsEnabled(s.conf())
 }
 
 func configThreadsEnabled(conf *Config) bool {
@@ -158,7 +158,7 @@ func (s *graphjinService) createThread(ctx context.Context, spec threadSpec) (ma
 }
 
 func (s *graphjinService) enforceThreadLimit(ctx context.Context, ownerID string) error {
-	limit := s.conf.Core.EffectiveThreadsConfig().MaxPerOwner
+	limit := s.conf().Core.EffectiveThreadsConfig().MaxPerOwner
 	if limit <= 0 {
 		return nil
 	}
@@ -447,7 +447,7 @@ func (s *graphjinService) releaseThreadRun(ctx context.Context, threadID, runID 
 
 func (s *graphjinService) insertRun(ctx context.Context, thread map[string]any, runID string) error {
 	now := storeNow()
-	lease := time.Duration(s.conf.Core.EffectiveThreadsConfig().RunLeaseSeconds) * time.Second
+	lease := time.Duration(s.conf().Core.EffectiveThreadsConfig().RunLeaseSeconds) * time.Second
 	input := map[string]any{
 		"id":             runID,
 		"thread_id":      stringMapValue(thread, "id"),
@@ -511,7 +511,7 @@ func runAPIRow(row map[string]any) map[string]any {
 // heartbeatRun renews the run lease and reports its current status, so the
 // executing replica notices a cancel requested through any other replica.
 func (s *graphjinService) heartbeatRun(ctx context.Context, runID string) (string, error) {
-	lease := time.Duration(s.conf.Core.EffectiveThreadsConfig().RunLeaseSeconds) * time.Second
+	lease := time.Duration(s.conf().Core.EffectiveThreadsConfig().RunLeaseSeconds) * time.Second
 	if _, err := s.internalStoreMutationRows(ctx, "runs",
 		`where: { id: { eq: $id }, status: { in: ["running", "cancel_requested"] } }, update: $input`, "id",
 		map[string]any{"id": runID, "input": map[string]any{"lease_until_ms": time.Now().Add(lease).UnixMilli()}}); err != nil {
@@ -639,7 +639,7 @@ func (s *graphjinService) runEventsAfter(ctx context.Context, runID string, afte
 // --- lease sweep -------------------------------------------------------------
 
 func (s *graphjinService) startThreadSweeper(parent context.Context) {
-	if s == nil || s.gj == nil || !s.threadsEnabled() {
+	if s == nil || s.gj() == nil || !s.threadsEnabled() {
 		return
 	}
 	if _, _, ok := s.threadDB(); !ok {

@@ -194,8 +194,8 @@ func TestSeedOperatorWatchesSkipsWhenUnavailable(t *testing.T) {
 		disable func(*graphjinService)
 		want    string
 	}{
-		{"no query engine", func(s *graphjinService) { s.gj = nil }, "query engine unavailable"},
-		{"watches disabled", func(s *graphjinService) { s.conf.Core.Watches.Enabled = false }, "watches are disabled"},
+		{"no query engine", func(s *graphjinService) { s.setGJ(nil) }, "query engine unavailable"},
+		{"watches disabled", func(s *graphjinService) { s.conf().Core.Watches.Enabled = false }, "watches are disabled"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			seed := &OperatorSeed{

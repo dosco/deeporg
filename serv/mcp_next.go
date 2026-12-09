@@ -48,11 +48,11 @@ func (ms *mcpServer) toolAvailable(tool string) bool {
 		return ok
 	}
 
-	if ms.service == nil || ms.service.conf == nil {
+	if ms.service == nil || ms.service.conf() == nil {
 		return false
 	}
 
-	for _, name := range mcpToolList(ms.service.conf) {
+	for _, name := range mcpToolList(ms.service.conf()) {
 		if name == tool {
 			return true
 		}
@@ -182,7 +182,7 @@ func (ms *mcpServer) nextForConfigUpdate(result ConfigUpdateResult) *NextGuidanc
 	}
 
 	if result.Success {
-		if ms.service.gj != nil && ms.service.gj.SchemaReady() {
+		if ms.service.gj() != nil && ms.service.gj().SchemaReady() {
 			return ms.newNextGuidance("config_applied_schema_ready", []NextOption{
 				nextOption(
 					"query_catalog",

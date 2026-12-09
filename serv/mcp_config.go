@@ -30,7 +30,7 @@ import (
 // so external MCP clients keep first-class config access in dev even when the
 // built-in agent is the MCP front door.
 func (ms *mcpServer) registerConfigTools() {
-	if effectiveMode(ms.service.conf) != modeDev {
+	if effectiveMode(ms.service.conf()) != modeDev {
 		return
 	}
 
@@ -348,7 +348,7 @@ func (ms *mcpServer) registerConfigTools() {
 	ms.srv.AddTool(validateTool, ms.handleValidateConfig)
 
 	// update_current_config - only when allow_config_updates is enabled
-	if ms.service.conf.MCP.AllowConfigUpdates {
+	if ms.service.conf().MCP.AllowConfigUpdates {
 		ms.srv.AddTool(updateTool, ms.handleUpdateCurrentConfig)
 	}
 }
@@ -401,7 +401,7 @@ func (ms *mcpServer) handleGetCurrentConfig(ctx context.Context, req mcp.CallToo
 		section = "all"
 	}
 
-	conf := &ms.service.conf.Core
+	conf := &ms.service.conf().Core
 	result := MCPConfigResponse{}
 
 	// Determine the active database
@@ -431,7 +431,7 @@ func (ms *mcpServer) handleGetCurrentConfig(ctx context.Context, req mcp.CallToo
 	case "resolvers":
 		result.Resolvers = redactedConfigValue(conf.Resolvers)
 	case "mcp":
-		result.MCP = ms.service.conf.MCP
+		result.MCP = ms.service.conf().MCP
 	case "all":
 		result.Sources = redactedConfigValue(conf.Sources)
 		result.System = conf.System
@@ -444,7 +444,7 @@ func (ms *mcpServer) handleGetCurrentConfig(ctx context.Context, req mcp.CallToo
 		result.Blocklist = conf.Blocklist
 		result.Functions = redactedConfigValue(conf.Functions)
 		result.Resolvers = redactedConfigValue(conf.Resolvers)
-		result.MCP = ms.service.conf.MCP
+		result.MCP = ms.service.conf().MCP
 	default:
 		return mcp.NewToolResultError(fmt.Sprintf("unknown section: %s. Valid sections: sources, system, workflows, databases, relationships, metadata, tables, roles, blocklist, functions, resolvers, mcp, all", section)), nil
 	}
@@ -454,8 +454,8 @@ func (ms *mcpServer) handleGetCurrentConfig(ctx context.Context, req mcp.CallToo
 // getActiveDatabase returns the name of the first configured database (sorted).
 // All databases are equal; this returns the first entry in sorted order for determinism.
 func (ms *mcpServer) getActiveDatabase() string {
-	names := make([]string, 0, len(ms.service.conf.Core.Databases))
-	for name := range ms.service.conf.Core.Databases {
+	names := make([]string, 0, len(ms.service.conf().Core.Databases))
+	for name := range ms.service.conf().Core.Databases {
 		names = append(names, name)
 	}
 	sort.Strings(names)
@@ -895,7 +895,7 @@ func (ms *mcpServer) handleUpdateCurrentConfig(ctx context.Context, req mcp.Call
 	}()
 
 	args := req.GetArguments()
-	sourceMode := ms.service != nil && ms.service.conf != nil && ms.service.conf.Core.IsSourcesUsed()
+	sourceMode := ms.service != nil && ms.service.conf() != nil && ms.service.conf().Core.IsSourcesUsed()
 	mode, expectedRev, patchHash, previewID, gateFailure := ms.sourceModeConfigGate(ctx, args)
 	if sourceMode && gateFailure != nil {
 		return ms.finishConfigUpdate(ctx, *gateFailure)
@@ -908,7 +908,7 @@ func (ms *mcpServer) handleUpdateCurrentConfig(ctx context.Context, req mcp.Call
 	if paths := plaintextSecretUpdatePaths(args); len(paths) > 0 {
 		var err error
 		switch {
-		case strings.TrimSpace(ms.service.conf.Secrets.Keystore.Key) == "":
+		case strings.TrimSpace(ms.service.conf().Secrets.Keystore.Key) == "":
 			err = missingLocalKeystoreKeyError(paths)
 		default:
 			_, err = ms.service.localKeystore()
@@ -934,16 +934,16 @@ func (ms *mcpServer) handleUpdateCurrentConfig(ctx context.Context, req mcp.Call
 	var changes []string
 	var errors []string
 
-	stagedCore := cloneCoreConfig(ms.service.conf.Core)
+	stagedCore := cloneCoreConfig(ms.service.conf().Core)
 	conf := &stagedCore
-	managedArtifactStore := ms.service.conf.managedArtifactStore
+	managedArtifactStore := ms.service.conf().managedArtifactStore
 
 	// Parse create_if_not_exists early
 	createIfNotExists := false
 	if ci, ok := args["create_if_not_exists"].(bool); ok {
 		createIfNotExists = ci
 	}
-	if createIfNotExists && ms.service.conf.Serv.Production {
+	if createIfNotExists && ms.service.conf().Serv.Production {
 		errors = append(errors, "create_if_not_exists is only available in dev mode")
 		createIfNotExists = false
 	}
@@ -965,7 +965,7 @@ func (ms *mcpServer) handleUpdateCurrentConfig(ctx context.Context, req mcp.Call
 	var servPatch map[string]any
 	var servReload string
 	if rawServ, ok := args["serv"].(map[string]interface{}); ok && len(rawServ) > 0 {
-		servChanges, reload, err := validateServConfigPatchFor(ms.service.conf, rawServ)
+		servChanges, reload, err := validateServConfigPatchFor(ms.service.conf(), rawServ)
 		if err != nil {
 			errors = append(errors, err.Error())
 		} else {
@@ -1097,7 +1097,7 @@ func (ms *mcpServer) handleUpdateCurrentConfig(ctx context.Context, req mcp.Call
 			if effectiveDBName == "" {
 				effectiveDBName = name
 			}
-			if !ms.service.conf.MCP.DefaultDBAllowed && isSystemDatabase(dbType, effectiveDBName) {
+			if !ms.service.conf().MCP.DefaultDBAllowed && isSystemDatabase(dbType, effectiveDBName) {
 				errors = append(errors, systemDatabaseError(dbType, effectiveDBName))
 				continue
 			}
@@ -1442,15 +1442,15 @@ func (ms *mcpServer) handleUpdateCurrentConfig(ctx context.Context, req mcp.Call
 	}
 
 	var availableDBs []string
-	oldCore := cloneCoreConfig(ms.service.conf.Core)
+	oldCore := cloneCoreConfig(ms.service.conf().Core)
 	var sealedKeystore *localKeystore
 	var sealedSecretRefs map[string]struct{}
 	var reloadPlan configRuntimeReloadPlan
 	var impact configUpdateImpact
-	coreChanged := !reflect.DeepEqual(stagedCore, ms.service.conf.Core)
+	coreChanged := !reflect.DeepEqual(stagedCore, ms.service.conf().Core)
 	if coreChanged {
 		reloadPlan = classifyConfigRuntimeReload(oldCore, stagedCore)
-		if reloadPlan.mode == "source_scoped" && ms.service.systemNanoDB == nil && ms.service.metadataGraphEnabledForCore(&stagedCore) {
+		if reloadPlan.mode == "source_scoped" && ms.service.systemNanoDB() == nil && ms.service.metadataGraphEnabledForCore(&stagedCore) {
 			reloadPlan.mode = "full"
 			reloadPlan.fallback = true
 		}
@@ -1550,7 +1550,7 @@ func (ms *mcpServer) handleUpdateCurrentConfig(ctx context.Context, req mcp.Call
 		}
 
 		persistedCore := cloneCoreConfig(stagedCore)
-		if strings.TrimSpace(ms.service.conf.Secrets.Keystore.Key) != "" || configContainsSecretRefs(&persistedCore) {
+		if strings.TrimSpace(ms.service.conf().Secrets.Keystore.Key) != "" || configContainsSecretRefs(&persistedCore) {
 			ks, err := ms.service.localKeystore()
 			if err != nil {
 				stage.close()
@@ -1675,7 +1675,7 @@ func (ms *mcpServer) handleUpdateCurrentConfig(ctx context.Context, req mcp.Call
 		} else if err := ms.service.refreshCatalogAfterCoreConfigChange(oldCore, persistedCore, "config mutation"); err != nil {
 			errors = append(errors, fmt.Sprintf("catalog refresh error: %s", redactRuntimeError(err)))
 		}
-		if ms.service.gj != nil && ms.service.gj.SchemaReady() {
+		if ms.service.gj() != nil && ms.service.gj().SchemaReady() {
 			if reloadPlan.mode == "source_scoped" {
 				changes = append(changes, "configuration validated and runtime reloaded source-scoped")
 			} else {
@@ -1742,7 +1742,9 @@ func (ms *mcpServer) handleUpdateCurrentConfig(ctx context.Context, req mcp.Call
 	}
 
 	if mcpPatch != nil && len(errors) == 0 {
-		mcpChanges, err := applyMCPConfigPatch(ms.service.conf, mcpPatch)
+		mcpChanges, err := ms.service.patchConf(func(next *Config) ([]string, error) {
+			return applyMCPConfigPatch(next, mcpPatch)
+		})
 		if err != nil {
 			errors = append(errors, err.Error())
 		} else {
@@ -1752,18 +1754,21 @@ func (ms *mcpServer) handleUpdateCurrentConfig(ctx context.Context, req mcp.Call
 	}
 
 	if servPatch != nil && len(errors) == 0 {
-		applyServConfigPatch(ms.service.conf, servPatch)
+		_, _ = ms.service.patchConf(func(next *Config) ([]string, error) {
+			applyServConfigPatch(next, servPatch)
+			return nil, nil
+		})
 		if rawAgent, ok := servPatch["agent"].(map[string]any); ok {
 			if _, rateLimitChanged := rawAgent["rate_limit"]; rateLimitChanged {
 				// Validation above guarantees this update cannot fail. Apply it to
 				// the existing limiter now so queued calls wake and re-evaluate the
 				// hot limits without waiting for another agent request.
-				_, _ = ms.service.providerAgentRateLimiter(ms.service.conf.Agent.RateLimit)
+				_, _ = ms.service.providerAgentRateLimiter(ms.service.conf().Agent.RateLimit)
 			}
 		}
 		// Stage only the patched serv keys into viper so saveConfigToDisk
 		// persists them without rewriting unrelated defaults.
-		setServPatchViper(ms.service.conf.viper, ms.service.conf, servPatch)
+		setServPatchViper(ms.service.conf().viper, ms.service.conf(), servPatch)
 		ms.service.markCatalogChanged("config mutation")
 		if servReload == servReloadRestart {
 			changes = append(changes, "restart required for serv changes to take effect (auto when reload_on_config_change is enabled)")
@@ -1781,7 +1786,7 @@ func (ms *mcpServer) handleUpdateCurrentConfig(ctx context.Context, req mcp.Call
 	// Persist after successful reload: store-backed installs write back to
 	// the config store and schedule an applier check; file-backed configs write
 	// to disk in dev mode only.
-	if len(changes) > 0 && (ms.service.hasConfigStore() || !ms.service.conf.Serv.Production) {
+	if len(changes) > 0 && (ms.service.hasConfigStore() || !ms.service.conf().Serv.Production) {
 		var saveErr error
 		saveTarget := "disk"
 		if ms.service.hasConfigStore() {
@@ -3337,7 +3342,7 @@ func (ms *mcpServer) initStagedSystemNano(stagedCore *core.Config, stage *staged
 	if ms == nil || ms.service == nil || stagedCore == nil || stage == nil || stage.runtimeCore == nil {
 		return nil
 	}
-	scopedConf := *ms.service.conf
+	scopedConf := *ms.service.conf()
 	scopedConf.Core = *stagedCore
 	roots := registeredSystemRoots(&scopedConf)
 	if len(roots) == 0 {
@@ -3347,8 +3352,8 @@ func (ms *mcpServer) initStagedSystemNano(stagedCore *core.Config, stage *staged
 	}
 	metadataDB := allocateRuntimeDatabaseName(internalSystemDatabaseBase, stagedCore, stage.runtimeCore, stage.dbs)
 	rows := make(map[string][]core.NanoRow, len(roots))
-	if ms.service.systemNanoDB != nil {
-		if current := ms.service.systemNanoDB.Snapshot(); current != nil {
+	if ms.service.systemNanoDB() != nil {
+		if current := ms.service.systemNanoDB().Snapshot(); current != nil {
 			for _, root := range roots {
 				if currentRows, ok := current.Rows("", root); ok {
 					rows[root] = currentRows
@@ -3387,27 +3392,22 @@ func (ms *mcpServer) injectStagedInternalStoreRole(stagedCore *core.Config, stag
 	if ms == nil || ms.service == nil || stagedCore == nil || stage == nil || stage.runtimeCore == nil {
 		return
 	}
-	scopedConf := *ms.service.conf
+	scopedConf := *ms.service.conf()
 	scopedConf.Core = *stagedCore
-	scoped := &graphjinService{
-		conf:              &scopedConf,
-		runtimeCore:       stage.runtimeCore,
-		dbs:               stage.dbs,
-		managedDBs:        stage.managedDBs,
-		metadataDB:        stage.metadataDB,
-		managedArtifactDB: stage.managedArtifactDB,
-		log:               ms.service.log,
-	}
+	scoped := seedRuntime(&graphjinService{
+
+		log: ms.service.log,
+	}, runtimeSnapshot{conf: &scopedConf, runtimeCore: stage.runtimeCore, dbs: stage.dbs, managedDBs: stage.managedDBs, metadataDB: stage.metadataDB, managedArtifactDB: stage.managedArtifactDB})
 	scoped.injectInternalStoreRole()
 }
 
 func (ms *mcpServer) attachStagedManagedArtifactStore(stagedCore *core.Config, stage *stagedRuntimeState) {
 	if ms == nil || ms.service == nil || stagedCore == nil || stage == nil || stage.runtimeCore == nil ||
-		!ms.service.conf.managedArtifactStore || !stagedCore.Artifacts.Enabled {
+		!ms.service.conf().managedArtifactStore || !stagedCore.Artifacts.Enabled {
 		return
 	}
-	oldName := ms.service.managedArtifactDB
-	db := ms.service.dbs[oldName]
+	oldName := ms.service.managedArtifactDB()
+	db := ms.service.dbs()[oldName]
 	if oldName == "" || db == nil {
 		return
 	}
@@ -3417,8 +3417,8 @@ func (ms *mcpServer) attachStagedManagedArtifactStore(stagedCore *core.Config, s
 	delete(stage.runtimeCore.Databases, oldName)
 	name := allocateRuntimeDatabaseName(internalArtifactDatabaseBase, stagedCore, stage.runtimeCore, stage.dbs)
 	dbConf := core.DatabaseConfig{Type: "sqlite", MaxOpenConns: 1, MaxIdleConns: 1}
-	if ms.service.runtimeCore != nil {
-		if current, ok := ms.service.runtimeCore.Databases[oldName]; ok {
+	if ms.service.runtimeCore() != nil {
+		if current, ok := ms.service.runtimeCore().Databases[oldName]; ok {
 			dbConf = current
 		}
 	}
@@ -3429,7 +3429,7 @@ func (ms *mcpServer) attachStagedManagedArtifactStore(stagedCore *core.Config, s
 }
 
 func (ms *mcpServer) stagedCoreOptions(stagedCore *core.Config, stage *stagedRuntimeState) []core.Option {
-	scopedConf := *ms.service.conf
+	scopedConf := *ms.service.conf()
 	scopedConf.Core = *stagedCore
 	return ms.service.buildCoreOptionsForState(stage.dbs, stage.managedDBs, &scopedConf, stage.metadataDB, stage.managedArtifactDB, stage.systemNanoDB)
 }
@@ -3791,8 +3791,8 @@ func (ms *mcpServer) prepareStagedRuntime(stagedCore *core.Config, createIfNotEx
 	}
 
 	if len(stagedCore.Databases) > 0 {
-		currentDBs := ms.service.dbs
-		currentConfigs := ms.service.conf.Core.Databases
+		currentDBs := ms.service.dbs()
+		currentConfigs := ms.service.conf().Core.Databases
 
 		dbNames := make([]string, 0, len(stagedCore.Databases))
 		for name := range stagedCore.Databases {
@@ -3810,11 +3810,11 @@ func (ms *mcpServer) prepareStagedRuntime(stagedCore *core.Config, createIfNotEx
 			}
 			if existing, ok := currentDBs[name]; ok && reflect.DeepEqual(currentConfigs[name], dbConf) {
 				stage.dbs[name] = existing
-				if managed, ok := ms.service.managedDBs[name]; ok {
+				if managed, ok := ms.service.managedDBs()[name]; ok {
 					stage.managedDBs[name] = managed
 				}
-				if ms.service.runtimeCore != nil {
-					if runtime, ok := ms.service.runtimeCore.Databases[name]; ok {
+				if ms.service.runtimeCore() != nil {
+					if runtime, ok := ms.service.runtimeCore().Databases[name]; ok {
 						stage.runtimeCore.Databases[name] = runtime
 					}
 				}
@@ -3847,8 +3847,8 @@ func (ms *mcpServer) prepareStagedRuntime(stagedCore *core.Config, createIfNotEx
 		if len(stage.dbs) == 0 {
 			return stage, fmt.Errorf("database connection failed: no connections established")
 		}
-	} else if len(ms.service.dbs) > 0 {
-		for name, db := range ms.service.dbs {
+	} else if len(ms.service.dbs()) > 0 {
+		for name, db := range ms.service.dbs() {
 			stage.dbs[name] = db
 		}
 	} else {
@@ -3856,7 +3856,7 @@ func (ms *mcpServer) prepareStagedRuntime(stagedCore *core.Config, createIfNotEx
 	}
 
 	ms.attachStagedManagedArtifactStore(stagedCore, stage)
-	if oldMetadataDB := ms.service.metadataDB; oldMetadataDB != "" {
+	if oldMetadataDB := ms.service.metadataDB(); oldMetadataDB != "" {
 		if _, configured := stagedCore.Databases[oldMetadataDB]; !configured {
 			delete(stage.dbs, oldMetadataDB)
 		}
@@ -3874,7 +3874,7 @@ func (ms *mcpServer) prepareStagedRuntime(stagedCore *core.Config, createIfNotEx
 
 	if db := anyDBFromMap(stage.runtimeCore, stage.dbs); db != nil {
 		stage.availableDBs, _ = listDatabaseNames(db, primaryDBTypeFromCore(stage.runtimeCore))
-		if !ms.service.conf.MCP.DefaultDBAllowed {
+		if !ms.service.conf().MCP.DefaultDBAllowed {
 			stage.availableDBs = filterSystemDatabases(primaryDBTypeFromCore(stage.runtimeCore), stage.availableDBs)
 		}
 	}
@@ -3894,7 +3894,7 @@ func (ms *mcpServer) prepareStagedRuntime(stagedCore *core.Config, createIfNotEx
 		}
 	}
 	if stage.systemNanoDB != nil {
-		scopedConf := *ms.service.conf
+		scopedConf := *ms.service.conf()
 		scopedConf.Core = *stagedCore
 		scoped := ms.service.stagedViewOf(&scopedConf, stage)
 		if err := scoped.refreshSystemNanoDB(); err != nil {
@@ -3928,8 +3928,8 @@ func (ms *mcpServer) prepareSourceScopedRuntime(stagedCore *core.Config, changed
 		return stage, fmt.Errorf("source-scoped reload requires at least one changed source")
 	}
 
-	currentDBs := ms.service.dbs
-	currentConfigs := ms.service.conf.Core.Databases
+	currentDBs := ms.service.dbs()
+	currentConfigs := ms.service.conf().Core.Databases
 	dbNames := make([]string, 0, len(stagedCore.Databases))
 	for name := range stagedCore.Databases {
 		dbNames = append(dbNames, name)
@@ -3947,11 +3947,11 @@ func (ms *mcpServer) prepareSourceScopedRuntime(stagedCore *core.Config, changed
 		_, isChanged := changed[name]
 		if existing, ok := currentDBs[name]; ok && !isChanged && reflect.DeepEqual(currentConfigs[name], dbConf) {
 			stage.dbs[name] = existing
-			if managed, ok := ms.service.managedDBs[name]; ok {
+			if managed, ok := ms.service.managedDBs()[name]; ok {
 				stage.managedDBs[name] = managed
 			}
-			if ms.service.runtimeCore != nil {
-				if runtime, ok := ms.service.runtimeCore.Databases[name]; ok {
+			if ms.service.runtimeCore() != nil {
+				if runtime, ok := ms.service.runtimeCore().Databases[name]; ok {
 					stage.runtimeCore.Databases[name] = runtime
 				}
 			}
@@ -3989,7 +3989,7 @@ func (ms *mcpServer) prepareSourceScopedRuntime(stagedCore *core.Config, changed
 	}
 
 	ms.attachStagedManagedArtifactStore(stagedCore, stage)
-	if oldMetadataDB := ms.service.metadataDB; oldMetadataDB != "" {
+	if oldMetadataDB := ms.service.metadataDB(); oldMetadataDB != "" {
 		if _, configured := stagedCore.Databases[oldMetadataDB]; !configured {
 			delete(stage.dbs, oldMetadataDB)
 		}
@@ -4001,7 +4001,7 @@ func (ms *mcpServer) prepareSourceScopedRuntime(stagedCore *core.Config, changed
 
 	if db := anyDBFromMap(stage.runtimeCore, stage.dbs); db != nil {
 		stage.availableDBs, _ = listDatabaseNames(db, primaryDBTypeFromCore(stage.runtimeCore))
-		if !ms.service.conf.MCP.DefaultDBAllowed {
+		if !ms.service.conf().MCP.DefaultDBAllowed {
 			stage.availableDBs = filterSystemDatabases(primaryDBTypeFromCore(stage.runtimeCore), stage.availableDBs)
 		}
 	}
@@ -4089,17 +4089,17 @@ func (ms *mcpServer) recordConfigUpdateRuntimeEvent(ctx context.Context, result 
 }
 
 func (ms *mcpServer) commitSourceScopedRuntime(stagedCore core.Config, stage *stagedRuntimeState, plan configRuntimeReloadPlan) error {
-	oldDBs := ms.service.dbs
-	oldManagedDBs := ms.service.managedDBs
-	hadDatabaseMap := len(ms.service.conf.Core.Databases) > 0
-	prevLegacyDB := ms.service.conf.DB
-	prevDBType := ms.service.conf.DBType
+	oldDBs := ms.service.dbs()
+	oldManagedDBs := ms.service.managedDBs()
+	hadDatabaseMap := len(ms.service.conf().Core.Databases) > 0
+	prevLegacyDB := ms.service.conf().DB
+	prevDBType := ms.service.conf().DBType
 
 	opts := ms.stagedCoreOptions(&stagedCore, stage)
-	if err := ms.service.gj.ReloadConfigDatabases(stage.runtimeCore, plan.changedSources, opts...); err != nil {
+	if err := ms.service.gj().ReloadConfigDatabases(stage.runtimeCore, plan.changedSources, opts...); err != nil {
 		return err
 	}
-	scopedConf := *ms.service.conf
+	scopedConf := *ms.service.conf()
 	scopedConf.Core = stagedCore
 	// The source-scoped reload keeps the live engine and reloads it in
 	// place, so stage.gj is unset and the view keeps the live engine.
@@ -4113,24 +4113,20 @@ func (ms *mcpServer) commitSourceScopedRuntime(stagedCore core.Config, stage *st
 
 	ms.service.runtimeSwapMu.Lock()
 	ms.service.runtimeEventsMu.Lock()
-	ms.service.conf.Core = stagedCore
+	// The next config is a copy: requests may be reading the live one.
+	nextConf := *ms.service.conf()
+	nextConf.Core = stagedCore
 	switch {
 	case len(stagedCore.Databases) > 0:
-		syncRuntimeDBFromDatabases(ms.service.conf, stage.runtimeCore)
+		syncRuntimeDBFromDatabases(&nextConf, stage.runtimeCore)
 	case hadDatabaseMap:
-		ms.service.conf.DB = Database{}
-		ms.service.conf.DBType = ""
+		nextConf.DB = Database{}
+		nextConf.DBType = ""
 	default:
-		ms.service.conf.DB = prevLegacyDB
-		ms.service.conf.DBType = prevDBType
+		nextConf.DB = prevLegacyDB
+		nextConf.DBType = prevDBType
 	}
-
-	ms.service.dbs = stage.dbs
-	ms.service.managedDBs = stage.managedDBs
-	ms.service.runtimeCore = stage.runtimeCore
-	ms.service.metadataDB = stage.metadataDB
-	ms.service.managedArtifactDB = stage.managedArtifactDB
-	ms.service.systemNanoDB = stage.systemNanoDB
+	ms.service.publishRuntime(stage.runtimeFor(&nextConf, ms.service.gj()))
 	ms.service.closeRuntimeEventsLocked()
 	if err := ms.service.initRuntimeObservabilityLocked(); err != nil && ms.service.log != nil {
 		ms.service.log.Warnf("runtime observability init error: %s", err)
@@ -4160,9 +4156,9 @@ func (ms *mcpServer) stagedConfigSecurityFindingsJSON(stagedCore *core.Config) s
 	if ms == nil || ms.service == nil || stagedCore == nil {
 		return "[]"
 	}
-	conf := *ms.service.conf
+	conf := *ms.service.conf()
 	conf.Core = cloneCoreConfig(*stagedCore)
-	temp := &graphjinService{conf: &conf, fs: ms.service.fs}
+	temp := seedRuntime(&graphjinService{fs: ms.service.fs}, runtimeSnapshot{conf: &conf})
 	now := nowNanoTimestamp()
 	reportCtx := securityRuntimeContext(temp, now)
 	policies := securityPolicyEvaluationsForContext(reportCtx)
@@ -4188,34 +4184,29 @@ func (ms *mcpServer) stagedConfigSecurityFindingsJSON(stagedCore *core.Config) s
 }
 
 func (ms *mcpServer) commitStagedRuntime(stagedCore core.Config, stage *stagedRuntimeState) {
-	oldGJ := ms.service.gj
-	oldDBs := ms.service.dbs
-	oldManagedDBs := ms.service.managedDBs
-	hadDatabaseMap := len(ms.service.conf.Core.Databases) > 0
-	prevLegacyDB := ms.service.conf.DB
-	prevDBType := ms.service.conf.DBType
+	oldGJ := ms.service.gj()
+	oldDBs := ms.service.dbs()
+	oldManagedDBs := ms.service.managedDBs()
+	hadDatabaseMap := len(ms.service.conf().Core.Databases) > 0
+	prevLegacyDB := ms.service.conf().DB
+	prevDBType := ms.service.conf().DBType
 
 	ms.service.runtimeSwapMu.Lock()
 	ms.service.runtimeEventsMu.Lock()
-	ms.service.conf.Core = stagedCore
+	// The next config is a copy: requests may be reading the live one.
+	nextConf := *ms.service.conf()
+	nextConf.Core = stagedCore
 	switch {
 	case len(stagedCore.Databases) > 0:
-		syncRuntimeDBFromDatabases(ms.service.conf, stage.runtimeCore)
+		syncRuntimeDBFromDatabases(&nextConf, stage.runtimeCore)
 	case hadDatabaseMap:
-		ms.service.conf.DB = Database{}
-		ms.service.conf.DBType = ""
+		nextConf.DB = Database{}
+		nextConf.DBType = ""
 	default:
-		ms.service.conf.DB = prevLegacyDB
-		ms.service.conf.DBType = prevDBType
+		nextConf.DB = prevLegacyDB
+		nextConf.DBType = prevDBType
 	}
-
-	ms.service.dbs = stage.dbs
-	ms.service.managedDBs = stage.managedDBs
-	ms.service.runtimeCore = stage.runtimeCore
-	ms.service.metadataDB = stage.metadataDB
-	ms.service.managedArtifactDB = stage.managedArtifactDB
-	ms.service.systemNanoDB = stage.systemNanoDB
-	ms.service.gj = stage.gj
+	ms.service.publishRuntime(stage.runtimeFor(&nextConf, ms.service.gj()))
 	ms.service.closeRuntimeEventsLocked()
 	if err := ms.service.initRuntimeObservabilityLocked(); err != nil && ms.service.log != nil {
 		ms.service.log.Warnf("runtime observability init error: %s", err)
@@ -4355,7 +4346,7 @@ func syncRuntimeDBFromDatabases(conf *Config, runtimeCore *core.Config) bool {
 
 // saveConfigToDisk persists the current configuration to the config file
 func (ms *mcpServer) saveConfigToDisk() error {
-	v := ms.service.conf.viper
+	v := ms.service.conf().viper
 	if v == nil {
 		return fmt.Errorf("viper instance not available")
 	}
@@ -4367,15 +4358,15 @@ func (ms *mcpServer) saveConfigToDisk() error {
 	// (database/metadata/catalog/filesystems/openapi) that were never on
 	// disk. WriteConfig would serialize them and the next reload rejects
 	// them via validateIsSourcesUsed. Write a sanitized copy instead.
-	if ms.service.conf.Core.IsSourcesUsed() {
+	if ms.service.conf().Core.IsSourcesUsed() {
 		settings := v.AllSettings()
 		for _, k := range []string{"database", "databases", "metadata", "catalog", "filesystems", "openapi", "openapi_specs_dir"} {
 			delete(settings, k)
 		}
-		if len(ms.service.conf.Core.System.Capabilities) == 0 && len(ms.service.conf.Core.System.RootAccess) == 0 {
+		if len(ms.service.conf().Core.System.Capabilities) == 0 && len(ms.service.conf().Core.System.RootAccess) == 0 {
 			delete(settings, "system")
 		}
-		if strings.TrimSpace(ms.service.conf.Core.Workflows.Path) == "" && len(ms.service.conf.Core.Workflows.Capabilities) == 0 {
+		if strings.TrimSpace(ms.service.conf().Core.Workflows.Path) == "" && len(ms.service.conf().Core.Workflows.Capabilities) == 0 {
 			delete(settings, "workflows")
 		}
 		nv := viper.New()
@@ -4417,7 +4408,7 @@ func durableSourceTables(tables []core.Table) []core.Table {
 }
 
 func (ms *mcpServer) syncConfigToViper(v *viper.Viper) {
-	conf := &ms.service.conf.Core
+	conf := &ms.service.conf().Core
 
 	if conf.IsSourcesUsed() {
 		if conf.Sources != nil {
@@ -4453,7 +4444,7 @@ func (ms *mcpServer) syncConfigToViper(v *viper.Viper) {
 	if conf.Resolvers != nil {
 		v.Set("resolvers", conf.Resolvers)
 	}
-	v.Set("mcp", ms.service.conf.MCP)
+	v.Set("mcp", ms.service.conf().MCP)
 }
 
 // setServPatchViper stages only the serv keys named in a serv patch into viper,

@@ -38,7 +38,7 @@ func TestSourceRootsAccessEnforcedOnDirectGraphQL(t *testing.T) {
 
 			query := `query { gj_config(id: "current") { id } }`
 
-			res, err := svc.gj.GraphQL(sourceModeUserTestContext(), query, nil, &core.RequestConfig{})
+			res, err := svc.gj().GraphQL(sourceModeUserTestContext(), query, nil, &core.RequestConfig{})
 			if err == nil {
 				t.Fatalf("expected role user to be denied gj_config via access.roots admin, got %s", string(res.Data))
 			}
@@ -48,7 +48,7 @@ func TestSourceRootsAccessEnforcedOnDirectGraphQL(t *testing.T) {
 				t.Fatalf("expected gj_config to read as missing for role user, got: %v", err)
 			}
 
-			res, err = svc.gj.GraphQL(sourceModeAdminTestContext(), query, nil, &core.RequestConfig{})
+			res, err = svc.gj().GraphQL(sourceModeAdminTestContext(), query, nil, &core.RequestConfig{})
 			if err != nil {
 				t.Fatalf("expected admin to read gj_config with access.roots admin: %v", err)
 			}
@@ -75,7 +75,7 @@ func TestSourceRootsAccessAuthenticatedOverrideAllowsUser(t *testing.T) {
 			conf.Core.System.Capabilities = map[string]bool{"config.read": true}
 		})
 
-	res, err := svc.gj.GraphQL(sourceModeUserTestContext(), `query { gj_config(id: "current") { id } }`, nil, &core.RequestConfig{})
+	res, err := svc.gj().GraphQL(sourceModeUserTestContext(), `query { gj_config(id: "current") { id } }`, nil, &core.RequestConfig{})
 	if err != nil {
 		t.Fatalf("expected authenticated override to allow role user gj_config: %v", err)
 	}

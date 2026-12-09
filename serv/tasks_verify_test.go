@@ -16,7 +16,7 @@ import (
 func saveTaskVerificationQuery(t *testing.T, svc *graphjinService, ctx context.Context, name string) {
 	t.Helper()
 	query := fmt.Sprintf(`query %s { orders(where: { status: { eq: "late" } }, order_by: { id: asc }) { id status } }`, name)
-	res, err := svc.gj.GraphQL(ctx, query, nil, &core.RequestConfig{})
+	res, err := svc.gj().GraphQL(ctx, query, nil, &core.RequestConfig{})
 	if err != nil || len(res.Errors) != 0 {
 		t.Fatalf("save verification query %s: err=%v errors=%+v", name, err, res.Errors)
 	}
@@ -61,7 +61,7 @@ func TestTaskImmediateVerificationPassAndFail(t *testing.T) {
 
 	passedTask := insertTaskForTest(t, cp, ctx, "Close only when late orders are empty")
 	passedID := fmt.Sprint(passedTask["id"])
-	passedRevision := sqliteRevision(t, svc.dbs["app"], "tasks")
+	passedRevision := sqliteRevision(t, svc.dbs()["app"], "tasks")
 	passed, err := cp.mutateRow(ctx, core.ManagedMutationRoot{
 		Table: tasksRootTable, Operation: "update", Where: map[string]any{"id": passedID},
 		Input: map[string]any{
@@ -72,7 +72,7 @@ func TestTaskImmediateVerificationPassAndFail(t *testing.T) {
 	if err != nil || passed["status"] != "closed" || passed["verify_status"] != "verified" || passed["closed_at"] == "" || passed["verify_attempts"] != int64(1) {
 		t.Fatalf("verified close = %+v err=%v", passed, err)
 	}
-	if got := sqliteRevision(t, svc.dbs["app"], "tasks"); got != passedRevision+1 {
+	if got := sqliteRevision(t, svc.dbs()["app"], "tasks"); got != passedRevision+1 {
 		t.Fatalf("immediate verification revision = %d, want %d", got, passedRevision+1)
 	}
 	assertTaskVerificationEntries(t, svc, ctx, passedID, 1, "passed")
@@ -376,7 +376,7 @@ func TestTaskVerifyJSONSemanticRejects(t *testing.T) {
 	}); err == nil || !strings.Contains(err.Error(), "server-managed") {
 		t.Fatalf("caller-selected verifying status error = %v", err)
 	}
-	degraded := &graphjinService{conf: svc.conf}
+	degraded := seedRuntime(&graphjinService{}, runtimeSnapshot{conf: svc.conf()})
 	if _, _, err := degraded.normalizeTaskVerifyJSON(ctx, `{"saved_query_name":"missing","expect":{"path":"orders","op":"empty"}}`, 32768); err == nil || !strings.Contains(err.Error(), "engine is not initialized") {
 		t.Fatalf("degraded verification validation error = %v", err)
 	}

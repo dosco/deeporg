@@ -26,14 +26,14 @@ var internalStorePageSize = 500
 type internalStoreContextKey struct{}
 
 func (s *graphjinService) internalStoreRoot(table string) (string, string, bool) {
-	if s == nil || s.conf == nil {
+	if s == nil || s.conf() == nil {
 		return "", "", false
 	}
 	_, dbType, _, ok := s.artifactDB()
 	if !ok {
 		return "", "", false
 	}
-	cfg := s.conf.Core.EffectiveArtifactsConfig()
+	cfg := s.conf().Core.EffectiveArtifactsConfig()
 	if dbType == "postgres" || dbType == "" {
 		return table, cfg.Schema, true
 	}
@@ -66,12 +66,12 @@ func strconvQuote(s string) string {
 }
 
 func (s *graphjinService) injectInternalStoreRole() {
-	if s == nil || s.conf == nil {
+	if s == nil || s.conf() == nil {
 		return
 	}
-	coreConf := &s.conf.Core
-	if s.runtimeCore != nil {
-		coreConf = s.runtimeCore
+	coreConf := &s.conf().Core
+	if s.runtimeCore() != nil {
+		coreConf = s.runtimeCore()
 	}
 	s.injectInternalStoreRoleInto(coreConf)
 }
@@ -82,17 +82,17 @@ func (s *graphjinService) injectInternalStoreRole() {
 // calls this on that copy too: without it the reloaded engine has no
 // internal role, and tasks, threads and watches stop working.
 func (s *graphjinService) injectInternalStoreRoleInto(coreConf *core.Config) {
-	if s == nil || s.conf == nil || coreConf == nil || !s.conf.Core.Artifacts.Enabled {
+	if s == nil || s.conf() == nil || coreConf == nil || !s.conf().Core.Artifacts.Enabled {
 		return
 	}
 	dbType := ""
 	if _, resolvedType, _, ok := s.artifactDB(); ok {
 		dbType = resolvedType
 	}
-	cfg := s.conf.Core.EffectiveArtifactsConfig()
+	cfg := s.conf().Core.EffectiveArtifactsConfig()
 	dbName := cfg.Source
-	if s.managedArtifactDB != "" {
-		dbName = s.managedArtifactDB
+	if s.managedArtifactDB() != "" {
+		dbName = s.managedArtifactDB()
 	}
 	if dbName == "" {
 		dbName = core.DefaultDBName
@@ -103,13 +103,13 @@ func (s *graphjinService) injectInternalStoreRoleInto(coreConf *core.Config) {
 	// block — otherwise a public/authenticated source access mode would let
 	// callers read the raw rows and bypass owner scoping.
 	blockRoles := []string{"anon", "user"}
-	if s.conf.Core.IsSourcesUsed() {
-		blockRoles = sourceModeSystemRoleNames(s.conf)
+	if s.conf().Core.IsSourcesUsed() {
+		blockRoles = sourceModeSystemRoleNames(s.conf())
 	}
 	for _, role := range coreConf.Roles {
 		blockRoles = append(blockRoles, role.Name)
 	}
-	blockRoles = append(blockRoles, s.conf.Core.EffectiveIdentityConfig().AdminRoles...)
+	blockRoles = append(blockRoles, s.conf().Core.EffectiveIdentityConfig().AdminRoles...)
 	blockRoles = uniqueInternalStoreRoles(blockRoles)
 	add := func(table, schema string) {
 		rt := core.RoleTable{
@@ -140,7 +140,7 @@ func (s *graphjinService) injectInternalStoreRoleInto(coreConf *core.Config) {
 		}
 	}
 	addRevisionSignal := func() {
-		database := s.metadataDB
+		database := s.metadataDB()
 		if database == "" {
 			database = core.DefaultDBName
 		}
@@ -256,7 +256,7 @@ func (s *graphjinService) authorizeReservedRole(ctx context.Context, role string
 }
 
 func (s *graphjinService) internalStoreGraphQL(ctx context.Context, query string, vars any) (map[string]json.RawMessage, error) {
-	if s == nil || s.gj == nil {
+	if s == nil || s.gj() == nil {
 		return nil, fmt.Errorf("GraphJin core is not initialized")
 	}
 	var raw json.RawMessage
@@ -310,7 +310,7 @@ func (s *graphjinService) internalStoreExec(ctx context.Context, db *sql.DB, dbT
 }
 
 func (s *graphjinService) internalStoreGraphQLOnce(ctx context.Context, query string, raw json.RawMessage) (map[string]json.RawMessage, error) {
-	res, err := s.gj.GraphQL(s.internalStoreContext(ctx), query, raw, nil)
+	res, err := s.gj().GraphQL(s.internalStoreContext(ctx), query, raw, nil)
 	if err != nil {
 		return nil, err
 	}

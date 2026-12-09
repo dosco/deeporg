@@ -28,7 +28,7 @@ func newServiceIdentityService(t *testing.T) *graphjinService {
 func createOpsAgent(t *testing.T, svc *graphjinService) string {
 	t.Helper()
 	admin := contextWithUserRole(artifactUserCtx("admin_1"), "admin")
-	res, err := svc.gj.GraphQL(admin, `mutation { gj_artifacts(insert: { kind: "agent_profile", name: "Ops", content: "Keep orders tidy.", tier: "approved", runs_as: "service" }) { id } }`, nil, nil)
+	res, err := svc.gj().GraphQL(admin, `mutation { gj_artifacts(insert: { kind: "agent_profile", name: "Ops", content: "Keep orders tidy.", tier: "approved", runs_as: "service" }) { id } }`, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -61,7 +61,7 @@ func TestValidateServiceIdentity(t *testing.T) {
 func TestOnlyAnAdminMakesAnAgentRunAsTheService(t *testing.T) {
 	svc := newServiceIdentityService(t)
 	user := threadUserCtx("user_1")
-	if _, err := svc.gj.GraphQL(user, `mutation { gj_artifacts(insert: { kind: "agent_profile", name: "Mine", content: "x", runs_as: "service" }) { id } }`, nil, nil); err == nil || !strings.Contains(err.Error(), "only an admin") {
+	if _, err := svc.gj().GraphQL(user, `mutation { gj_artifacts(insert: { kind: "agent_profile", name: "Mine", content: "x", runs_as: "service" }) { id } }`, nil, nil); err == nil || !strings.Contains(err.Error(), "only an admin") {
 		t.Fatalf("a non-admin set runs_as: %v", err)
 	}
 	id := createOpsAgent(t, svc)
@@ -100,7 +100,7 @@ func TestServiceAgentRoutineRunsAsTheServiceForAnAdmin(t *testing.T) {
 	}
 
 	// The same agent, used by someone who could not have granted its role.
-	if _, err := svc.dbs["app"].Exec(`DELETE FROM "_graphjin_watches"`); err != nil {
+	if _, err := svc.dbs()["app"].Exec(`DELETE FROM "_graphjin_watches"`); err != nil {
 		t.Fatal(err)
 	}
 	user := threadUserCtx("user_1")

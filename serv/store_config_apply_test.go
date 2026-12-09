@@ -128,7 +128,7 @@ sources: []%s
 					blocklist: ["secret", "password", "new_item"]
 				}) { valid preview_id change_summary_json errors_json }
 			}`, rev)
-			previewRes, err := svc.gj.GraphQL(adminCtx, previewQuery, nil, &core.RequestConfig{})
+			previewRes, err := svc.gj().GraphQL(adminCtx, previewQuery, nil, &core.RequestConfig{})
 			if err != nil || len(previewRes.Errors) > 0 {
 				t.Fatalf("gj_config preview failed: err=%v res=%+v", err, previewRes)
 			}
@@ -154,7 +154,7 @@ sources: []%s
 					blocklist: ["secret", "password", "new_item"]
 				}) { valid applied catalog_revision change_summary_json errors_json }
 			}`, previewOut.GJConfig.PreviewID, rev)
-			applyRes, err := svc.gj.GraphQL(adminCtx, applyQuery, nil, &core.RequestConfig{})
+			applyRes, err := svc.gj().GraphQL(adminCtx, applyQuery, nil, &core.RequestConfig{})
 			if err != nil || len(applyRes.Errors) > 0 {
 				t.Fatalf("gj_config apply failed: err=%v errors=%+v data=%s", err, applyRes.Errors, string(applyRes.Data))
 			}
@@ -318,8 +318,8 @@ sources:
 	if !added.Success || !added.Applied {
 		t.Fatalf("update_sources apply failed: %+v", added)
 	}
-	if _, ok := ms.service.conf.Core.SourceByName("reporting"); !ok {
-		t.Fatalf("reporting source missing after apply: %+v", core.Config{Sources: ms.service.conf.Core.Sources})
+	if _, ok := ms.service.conf().Core.SourceByName("reporting"); !ok {
+		t.Fatalf("reporting source missing after apply: %+v", core.Config{Sources: ms.service.conf().Core.Sources})
 	}
 }
 

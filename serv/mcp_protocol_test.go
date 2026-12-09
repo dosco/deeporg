@@ -82,7 +82,7 @@ func newAxHTTPClient(t *testing.T, endpoint, userID string) (*ax.AxMCPClient, *a
 
 func TestMCPModernAxDiscoveryAndCacheMetadata(t *testing.T) {
 	ms := mockMcpServerWithConfig(MCPConfig{})
-	ms.service.conf.Core.Watches.Enabled = false
+	ms.service.conf().Core.Watches.Enabled = false
 	ms = ms.service.newMCPServerWithContext(context.Background())
 	recorder := &mcpRequestRecorder{next: compatserver.NewDualStreamableHTTPServer(ms.srv)}
 	httpServer := httptest.NewServer(recorder)
@@ -150,7 +150,7 @@ func TestMCPModernAxDiscoveryAndCacheMetadata(t *testing.T) {
 
 func TestMCPLegacyInitializeSessionAndSamplingRemoval(t *testing.T) {
 	ms := mockMcpServerWithConfig(MCPConfig{})
-	ms.service.conf.Core.Watches.Enabled = false
+	ms.service.conf().Core.Watches.Enabled = false
 	ms = ms.service.newMCPServerWithContext(context.Background())
 	httpServer := httptest.NewServer(compatserver.NewDualStreamableHTTPServer(ms.srv))
 	t.Cleanup(httpServer.Close)
@@ -331,7 +331,7 @@ func TestMCPModernMultiRoundTripResult(t *testing.T) {
 
 func TestMCPModernRequiresHeadersAndPerRequestMetadata(t *testing.T) {
 	ms := mockMcpServerWithConfig(MCPConfig{})
-	ms.service.conf.Core.Watches.Enabled = false
+	ms.service.conf().Core.Watches.Enabled = false
 	ms = ms.service.newMCPServerWithContext(context.Background())
 	httpServer := httptest.NewServer(compatserver.NewDualStreamableHTTPServer(ms.srv))
 	t.Cleanup(httpServer.Close)

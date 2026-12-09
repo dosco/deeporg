@@ -26,7 +26,7 @@ func newSQLiteTaskService(t *testing.T, maxPerOwner, maxEntries int) (*graphjinS
 			SnapshotMaxBytes:    32768,
 		}
 	})
-	db := svc.dbs["app"]
+	db := svc.dbs()["app"]
 	if err := svc.initArtifactsBeforeCore(); err != nil {
 		t.Fatalf("initArtifactsBeforeCore: %v", err)
 	}
@@ -47,7 +47,7 @@ func insertTaskForTest(t *testing.T, cp taskControlPlane, ctx context.Context, g
 
 func TestTaskControlPlaneLifecycleScopeAndTrail(t *testing.T) {
 	svc, cp := newSQLiteTaskService(t, 1, 20)
-	db := svc.dbs["app"]
+	db := svc.dbs()["app"]
 	if !sqliteTableExists(t, db, "_graphjin_tasks") || !sqliteTableExists(t, db, "_graphjin_task_entries") {
 		t.Fatal("task store tables were not initialized")
 	}
@@ -123,8 +123,8 @@ func TestTaskAgentTrailDedupesAndWarmStarts(t *testing.T) {
 	const secretEnv = "GRAPHJIN_TASK_TRAIL_PROVIDER_SECRET"
 	const secret = "AIza-task-canary-secret-1234567890"
 	t.Setenv(secretEnv, secret)
-	svc.conf.Agent.Provider = "google-gemini"
-	svc.conf.Agent.APIKeyEnv = secretEnv
+	svc.conf().Agent.Provider = "google-gemini"
+	svc.conf().Agent.APIKeyEnv = secretEnv
 	ctx := artifactUserCtx("user_1")
 	task := insertTaskForTest(t, cp, ctx, "Explain the weekly order backlog")
 	taskID := fmt.Sprint(task["id"])

@@ -155,7 +155,7 @@ func (s *graphjinService) checkWebSocketOrigin(r *http.Request) bool {
 		return false
 	}
 
-	for _, allowed := range s.conf.AllowedOrigins {
+	for _, allowed := range s.conf().AllowedOrigins {
 		allowed = strings.TrimSpace(allowed)
 		if allowed == "*" {
 			return true
@@ -230,7 +230,7 @@ func (s *graphjinService) subSwitch(wc *wsConn, req wsReq) (err error) {
 		if wc.c, err = wc.ah(wc.w, wc.r); err != nil {
 			return
 		}
-		if s.conf.AuthFailBlock && !auth.IsAuth(wc.c) {
+		if s.conf().AuthFailBlock && !auth.IsAuth(wc.c) {
 			err = auth.Err401
 			return
 		}
@@ -246,7 +246,7 @@ func (s *graphjinService) subSwitch(wc *wsConn, req wsReq) (err error) {
 		}
 
 		c := wc.c
-		if s.conf.Auth.Development {
+		if s.conf().Auth.Development {
 			var x authHeaders
 			if err = json.Unmarshal(p.Vars, &x); err != nil {
 				break
@@ -278,7 +278,7 @@ func (s *graphjinService) subSwitch(wc *wsConn, req wsReq) (err error) {
 		}
 
 		st := wsState{ID: req.ID, done: make(chan bool)}
-		if st.m, err = s.gj.Subscribe(c, p.Query, p.Vars, nil); err != nil {
+		if st.m, err = s.gj().Subscribe(c, p.Query, p.Vars, nil); err != nil {
 			break
 		}
 		wc.sessions[st.ID] = st

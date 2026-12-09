@@ -35,7 +35,7 @@ func (s *graphjinService) agentStarters() []string {
 		if len(schemas) >= agentStarterTableLimit {
 			break
 		}
-		schema, err := s.gj.GetTableSchemaForDatabase(info.Database, info.Name)
+		schema, err := s.gj().GetTableSchemaForDatabase(info.Database, info.Name)
 		if err != nil || schema == nil || schema.Blocked {
 			continue
 		}
@@ -48,17 +48,17 @@ func (s *graphjinService) agentStarters() []string {
 // server's own tables are left out: they are never something a person
 // connected, or something to suggest a question about.
 func (s *graphjinService) connectedTables() []core.TableInfo {
-	if s == nil || s.gj == nil || s.conf == nil {
+	if s == nil || s.gj() == nil || s.conf() == nil {
 		return nil
 	}
 	sources := map[string]bool{}
-	for _, source := range s.conf.Core.Sources {
+	for _, source := range s.conf().Core.Sources {
 		if source.Kind == "" || strings.EqualFold(source.Kind, "database") {
 			sources[strings.ToLower(source.Name)] = true
 		}
 	}
 	var tables []core.TableInfo
-	for _, info := range s.gj.GetTables() {
+	for _, info := range s.gj().GetTables() {
 		if !starterTableName(info.Name) || !strings.EqualFold(info.Type, "table") && info.Type != "" {
 			continue
 		}

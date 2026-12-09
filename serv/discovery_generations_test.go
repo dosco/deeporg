@@ -14,7 +14,7 @@ import (
 
 func TestDiscoveryGenerationRejectsPartialAndCorruptFiles(t *testing.T) {
 	fs := newAferoFS(afero.NewMemMapFs(), "/")
-	service := &graphjinService{conf: &Config{Serv: Serv{DiscoveryCache: DiscoveryCacheConfig{Path: ".graphjin/discovery"}}}, fs: fs}
+	service := seedRuntime(&graphjinService{fs: fs}, runtimeSnapshot{conf: &Config{Serv: Serv{DiscoveryCache: DiscoveryCacheConfig{Path: ".graphjin/discovery"}}}})
 	manager := &discoveryGenerationManager{service: service, base: ".graphjin/discovery", fingerprint: "fingerprint"}
 	id := "20260714T000000.000000000Z-valid"
 	dir := manager.generationDir(id)
@@ -97,12 +97,12 @@ func TestDiscoveryRedisScopeChangesWithSchemaFingerprint(t *testing.T) {
 	confB.Core = confA.Core
 	confB.Core.Blocklist = []string{"internal_*"}
 
-	managerA, err := newDiscoveryGenerationManager(&graphjinService{conf: confA, fs: fs})
+	managerA, err := newDiscoveryGenerationManager(seedRuntime(&graphjinService{fs: fs}, runtimeSnapshot{conf: confA}))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer managerA.Close()
-	managerB, err := newDiscoveryGenerationManager(&graphjinService{conf: &confB, fs: fs})
+	managerB, err := newDiscoveryGenerationManager(seedRuntime(&graphjinService{fs: fs}, runtimeSnapshot{conf: &confB}))
 	if err != nil {
 		t.Fatal(err)
 	}

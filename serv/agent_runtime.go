@@ -76,7 +76,7 @@ var newGraphJinAgentRunner = func(s *graphjinService, conf gjagent.Config, opts 
 		}))
 	}
 	agentOpts = append(agentOpts, opts...)
-	agent, err := gjagent.New(s.gj, conf, agentOpts...)
+	agent, err := gjagent.New(s.gj(), conf, agentOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -275,10 +275,10 @@ type agentCatalogResult struct {
 }
 
 func newServiceAgentRuntime(s *graphjinService, conf gjagent.Config) (gjagent.GraphRuntime, error) {
-	if s == nil || s.gj == nil {
+	if s == nil || s.gj() == nil {
 		return nil, gjagent.ErrMissingGraphJin
 	}
-	base, err := gjagent.NewCoreRuntime(s.gj, conf)
+	base, err := gjagent.NewCoreRuntime(s.gj(), conf)
 	if err != nil {
 		return nil, err
 	}
@@ -590,7 +590,7 @@ func (r *serviceAgentRuntime) ValidateWhereClause(ctx context.Context, args map[
 // runtime instead of the public MCP tool handler.
 func (r *serviceAgentRuntime) ExecuteGraphQL(ctx context.Context, args map[string]any) (any, error) {
 	ctx = withAgentCaller(ctx)
-	if r != nil && r.service != nil && r.service.conf != nil && !r.service.conf.MCP.AllowMutations {
+	if r != nil && r.service != nil && r.service.conf() != nil && !r.service.conf().MCP.AllowMutations {
 		if query := stringArg(args, "query"); isMutation(query) {
 			return nil, fmt.Errorf("mutations are not allowed. Enable allow_mutations in config")
 		}
@@ -643,7 +643,7 @@ func annotateAgentPolicyErrors(out any) any {
 }
 
 func (r *serviceAgentRuntime) requireCatalogAccess(ctx context.Context) error {
-	if r == nil || r.service == nil || r.service.conf == nil || !r.service.conf.Core.IsSourcesUsed() {
+	if r == nil || r.service == nil || r.service.conf() == nil || !r.service.conf().Core.IsSourcesUsed() {
 		return nil
 	}
 	if r.service.sourceModeRootAccessAllowed("gj_catalog", runtimeRoleClass(ctx)) {

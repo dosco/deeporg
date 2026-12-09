@@ -15,34 +15,32 @@ import (
 
 // mockMcpServerWithConfig creates a mock with custom MCP config
 func mockMcpServerWithConfig(cfg MCPConfig) *mcpServer {
-	svc := &graphjinService{
+	svc := seedRuntime(&graphjinService{
 		cursorCache: NewMemoryCursorCache(100, time.Hour),
-		conf: &Config{
-			Core: core.Config{Mode: "agentic", Sources: []core.SourceConfig{{Name: "graphjin", Kind: "database", Type: "sqlite"}},
-				System: core.SystemConfig{Capabilities: map[string]bool{
-					"raw_graphql.query": cfg.AllowRawQueries,
-					"config.write":      cfg.AllowConfigUpdates,
-					"schema.reload":     cfg.AllowSchemaReload,
-					"schema.write":      cfg.AllowSchemaUpdates,
-					"dev_tools.read":    cfg.AllowDevTools,
-				}},
-				Artifacts: core.ArtifactsConfig{Enabled: true},
-				Watches:   core.WatchesConfig{Enabled: true},
-			},
-			Serv: Serv{MCP: cfg},
+	}, runtimeSnapshot{conf: &Config{
+		Core: core.Config{Mode: "agentic", Sources: []core.SourceConfig{{Name: "graphjin", Kind: "database", Type: "sqlite"}},
+			System: core.SystemConfig{Capabilities: map[string]bool{
+				"raw_graphql.query": cfg.AllowRawQueries,
+				"config.write":      cfg.AllowConfigUpdates,
+				"schema.reload":     cfg.AllowSchemaReload,
+				"schema.write":      cfg.AllowSchemaUpdates,
+				"dev_tools.read":    cfg.AllowDevTools,
+			}},
+			Artifacts: core.ArtifactsConfig{Enabled: true},
+			Watches:   core.WatchesConfig{Enabled: true},
 		},
-	}
+		Serv: Serv{MCP: cfg},
+	}})
 	return &mcpServer{service: svc, ctx: context.Background()}
 }
 
 func mockLegacyMcpServerWithConfig(cfg MCPConfig) *mcpServer {
-	svc := &graphjinService{
+	svc := seedRuntime(&graphjinService{
 		cursorCache: NewMemoryCursorCache(100, time.Hour),
-		conf: &Config{
-			Core: core.Config{},
-			Serv: Serv{MCP: cfg},
-		},
-	}
+	}, runtimeSnapshot{conf: &Config{
+		Core: core.Config{},
+		Serv: Serv{MCP: cfg},
+	}})
 	return &mcpServer{service: svc, ctx: context.Background()}
 }
 
@@ -462,10 +460,10 @@ func TestMCP_DefaultConfigAllowsRawQueries(t *testing.T) {
 	})
 
 	// Just verify the config is set correctly
-	if !ms.service.conf.MCP.AllowRawQueries {
+	if !ms.service.conf().MCP.AllowRawQueries {
 		t.Error("Expected AllowRawQueries to be true")
 	}
-	if !ms.service.conf.MCP.AllowMutations {
+	if !ms.service.conf().MCP.AllowMutations {
 		t.Error("Expected AllowMutations to be true")
 	}
 }
@@ -569,15 +567,14 @@ func TestIsMutation(t *testing.T) {
 
 func TestMCP_CursorCacheNotSet(t *testing.T) {
 	// Create service without cursor cache
-	svc := &graphjinService{
+	svc := seedRuntime(&graphjinService{
 		cursorCache: nil,
-		conf: &Config{
-			Serv: Serv{MCP: MCPConfig{
-				AllowRawQueries: true,
-				AllowMutations:  true,
-			}},
-		},
-	}
+	}, runtimeSnapshot{conf: &Config{
+		Serv: Serv{MCP: MCPConfig{
+			AllowRawQueries: true,
+			AllowMutations:  true,
+		}},
+	}})
 	ms := &mcpServer{service: svc, ctx: context.Background()}
 	ctx := context.Background()
 
@@ -801,14 +798,14 @@ func TestHandleUpdateCurrentConfig_NilGraphJin(t *testing.T) {
 	// Test that update works even when gj is nil (no DB configured)
 	logger := zaptest.NewLogger(t)
 	ms := &mcpServer{
-		service: &graphjinService{
-			gj: nil, // Not initialized
-			conf: &Config{
-				Core: core.Config{},
-				Serv: Serv{Production: false},
-			},
+		service: seedRuntime(&graphjinService{
+			// Not initialized
+
 			log: logger.Sugar(),
-		},
+		}, runtimeSnapshot{gj: nil, conf: &Config{
+			Core: core.Config{},
+			Serv: Serv{Production: false},
+		}}),
 		ctx: context.Background(),
 	}
 
@@ -843,30 +840,30 @@ func TestSyncConfigToViper(t *testing.T) {
 	v := viper.New()
 	logger := zaptest.NewLogger(t)
 	ms := &mcpServer{
-		service: &graphjinService{
-			conf: &Config{
-				Core: core.Config{
-					Databases: map[string]core.DatabaseConfig{
-						"main": {Type: "postgres", Host: "localhost"},
-					},
-					Tables: []core.Table{
-						{Name: "users"},
-					},
-					Roles: []core.Role{
-						{Name: "admin"},
-					},
-					Blocklist: []string{"secrets"},
-					Functions: []core.Function{
-						{Name: "my_func", ReturnType: "text"},
-					},
-					Resolvers: []core.ResolverConfig{
-						{Name: "payments", Type: "remote_api", Table: "users"},
-					},
-				},
-				viper: v,
-			},
+		service: seedRuntime(&graphjinService{
+
 			log: logger.Sugar(),
-		},
+		}, runtimeSnapshot{conf: &Config{
+			Core: core.Config{
+				Databases: map[string]core.DatabaseConfig{
+					"main": {Type: "postgres", Host: "localhost"},
+				},
+				Tables: []core.Table{
+					{Name: "users"},
+				},
+				Roles: []core.Role{
+					{Name: "admin"},
+				},
+				Blocklist: []string{"secrets"},
+				Functions: []core.Function{
+					{Name: "my_func", ReturnType: "text"},
+				},
+				Resolvers: []core.ResolverConfig{
+					{Name: "payments", Type: "remote_api", Table: "users"},
+				},
+			},
+			viper: v,
+		}}),
 	}
 
 	ms.syncConfigToViper(v)
@@ -894,7 +891,7 @@ func TestSyncConfigToViper(t *testing.T) {
 
 func TestSyncConfigToViper_SourceModePersistsOnlyExternalSourcesAndFeatures(t *testing.T) {
 	v := viper.New()
-	ms := &mcpServer{service: &graphjinService{conf: &Config{
+	ms := &mcpServer{service: seedRuntime(&graphjinService{}, runtimeSnapshot{conf: &Config{
 		Core: core.Config{
 			Sources: []core.SourceConfig{{Name: "graphjin", Kind: "database", Type: "sqlite"}},
 			System: core.SystemConfig{
@@ -907,7 +904,7 @@ func TestSyncConfigToViper_SourceModePersistsOnlyExternalSourcesAndFeatures(t *t
 			},
 		},
 		viper: v,
-	}}}
+	}})}
 
 	ms.syncConfigToViper(v)
 
@@ -927,13 +924,13 @@ func TestSyncConfigToViper_EmptyConfig(t *testing.T) {
 	v := viper.New()
 	logger := zaptest.NewLogger(t)
 	ms := &mcpServer{
-		service: &graphjinService{
-			conf: &Config{
-				Core:  core.Config{},
-				viper: v,
-			},
+		service: seedRuntime(&graphjinService{
+
 			log: logger.Sugar(),
-		},
+		}, runtimeSnapshot{conf: &Config{
+			Core:  core.Config{},
+			viper: v,
+		}}),
 	}
 
 	// Should not panic with empty config
@@ -948,12 +945,12 @@ func TestSyncConfigToViper_EmptyConfig(t *testing.T) {
 func TestSaveConfigToDisk_NoViper(t *testing.T) {
 	logger := zaptest.NewLogger(t)
 	ms := &mcpServer{
-		service: &graphjinService{
-			conf: &Config{
-				viper: nil, // No viper instance
-			},
+		service: seedRuntime(&graphjinService{
+
 			log: logger.Sugar(),
-		},
+		}, runtimeSnapshot{conf: &Config{
+			viper: nil, // No viper instance
+		}}),
 	}
 
 	err := ms.saveConfigToDisk()
@@ -1207,20 +1204,20 @@ func TestParseResolverConfig_EmptySetHeaders(t *testing.T) {
 func TestHandleGetCurrentConfig_ResolversSection(t *testing.T) {
 	logger := zaptest.NewLogger(t)
 	ms := &mcpServer{
-		service: &graphjinService{
-			conf: &Config{
-				Core: core.Config{
-					Resolvers: []core.ResolverConfig{
-						{
-							Name:  "payments",
-							Type:  "remote_api",
-							Table: "customers",
-						},
+		service: seedRuntime(&graphjinService{
+
+			log: logger.Sugar(),
+		}, runtimeSnapshot{conf: &Config{
+			Core: core.Config{
+				Resolvers: []core.ResolverConfig{
+					{
+						Name:  "payments",
+						Type:  "remote_api",
+						Table: "customers",
 					},
 				},
 			},
-			log: logger.Sugar(),
-		},
+		}}),
 		ctx: context.Background(),
 	}
 
@@ -1246,20 +1243,20 @@ func TestHandleGetCurrentConfig_ResolversSection(t *testing.T) {
 func TestHandleGetCurrentConfig_AllIncludesResolvers(t *testing.T) {
 	logger := zaptest.NewLogger(t)
 	ms := &mcpServer{
-		service: &graphjinService{
-			conf: &Config{
-				Core: core.Config{
-					Resolvers: []core.ResolverConfig{
-						{
-							Name:  "subscriptions",
-							Type:  "remote_api",
-							Table: "users",
-						},
+		service: seedRuntime(&graphjinService{
+
+			log: logger.Sugar(),
+		}, runtimeSnapshot{conf: &Config{
+			Core: core.Config{
+				Resolvers: []core.ResolverConfig{
+					{
+						Name:  "subscriptions",
+						Type:  "remote_api",
+						Table: "users",
 					},
 				},
 			},
-			log: logger.Sugar(),
-		},
+		}}),
 		ctx: context.Background(),
 	}
 
@@ -1282,12 +1279,12 @@ func TestHandleGetCurrentConfig_AllIncludesResolvers(t *testing.T) {
 func TestHandleGetCurrentConfig_UnknownSectionListsResolvers(t *testing.T) {
 	logger := zaptest.NewLogger(t)
 	ms := &mcpServer{
-		service: &graphjinService{
-			conf: &Config{
-				Core: core.Config{},
-			},
+		service: seedRuntime(&graphjinService{
+
 			log: logger.Sugar(),
-		},
+		}, runtimeSnapshot{conf: &Config{
+			Core: core.Config{},
+		}}),
 		ctx: context.Background(),
 	}
 
@@ -1306,14 +1303,13 @@ func TestHandleGetCurrentConfig_UnknownSectionListsResolvers(t *testing.T) {
 func TestHandleUpdateCurrentConfig_AddResolver(t *testing.T) {
 	logger := zaptest.NewLogger(t)
 	ms := &mcpServer{
-		service: &graphjinService{
-			gj: nil,
-			conf: &Config{
-				Core: core.Config{},
-				Serv: Serv{Production: false},
-			},
+		service: seedRuntime(&graphjinService{
+
 			log: logger.Sugar(),
-		},
+		}, runtimeSnapshot{gj: nil, conf: &Config{
+			Core: core.Config{},
+			Serv: Serv{Production: false},
+		}}),
 		ctx: context.Background(),
 	}
 
@@ -1339,33 +1335,32 @@ func TestHandleUpdateCurrentConfig_AddResolver(t *testing.T) {
 	}
 
 	// Verify resolver was actually added to config
-	if len(ms.service.conf.Core.Resolvers) != 1 {
-		t.Fatalf("Expected 1 resolver, got %d", len(ms.service.conf.Core.Resolvers))
+	if len(ms.service.conf().Core.Resolvers) != 1 {
+		t.Fatalf("Expected 1 resolver, got %d", len(ms.service.conf().Core.Resolvers))
 	}
-	if ms.service.conf.Core.Resolvers[0].Name != "payments" {
-		t.Errorf("Expected resolver name 'payments', got %q", ms.service.conf.Core.Resolvers[0].Name)
+	if ms.service.conf().Core.Resolvers[0].Name != "payments" {
+		t.Errorf("Expected resolver name 'payments', got %q", ms.service.conf().Core.Resolvers[0].Name)
 	}
 }
 
 func TestHandleUpdateCurrentConfig_UpdateResolver(t *testing.T) {
 	logger := zaptest.NewLogger(t)
 	ms := &mcpServer{
-		service: &graphjinService{
-			gj: nil,
-			conf: &Config{
-				Core: core.Config{
-					Resolvers: []core.ResolverConfig{
-						{
-							Name:  "payments",
-							Type:  "remote_api",
-							Table: "customers",
-						},
+		service: seedRuntime(&graphjinService{
+
+			log: logger.Sugar(),
+		}, runtimeSnapshot{gj: nil, conf: &Config{
+			Core: core.Config{
+				Resolvers: []core.ResolverConfig{
+					{
+						Name:  "payments",
+						Type:  "remote_api",
+						Table: "customers",
 					},
 				},
-				Serv: Serv{Production: false},
 			},
-			log: logger.Sugar(),
-		},
+			Serv: Serv{Production: false},
+		}}),
 		ctx: context.Background(),
 	}
 
@@ -1391,29 +1386,28 @@ func TestHandleUpdateCurrentConfig_UpdateResolver(t *testing.T) {
 	}
 
 	// Verify it was updated, not appended
-	if len(ms.service.conf.Core.Resolvers) != 1 {
-		t.Fatalf("Expected 1 resolver after update, got %d", len(ms.service.conf.Core.Resolvers))
+	if len(ms.service.conf().Core.Resolvers) != 1 {
+		t.Fatalf("Expected 1 resolver after update, got %d", len(ms.service.conf().Core.Resolvers))
 	}
-	if ms.service.conf.Core.Resolvers[0].Table != "orders" {
-		t.Errorf("Expected table 'orders' after update, got %q", ms.service.conf.Core.Resolvers[0].Table)
+	if ms.service.conf().Core.Resolvers[0].Table != "orders" {
+		t.Errorf("Expected table 'orders' after update, got %q", ms.service.conf().Core.Resolvers[0].Table)
 	}
 }
 
 func TestHandleUpdateCurrentConfig_UpdateResolverCaseInsensitive(t *testing.T) {
 	logger := zaptest.NewLogger(t)
 	ms := &mcpServer{
-		service: &graphjinService{
-			gj: nil,
-			conf: &Config{
-				Core: core.Config{
-					Resolvers: []core.ResolverConfig{
-						{Name: "Payments", Type: "remote_api", Table: "customers"},
-					},
-				},
-				Serv: Serv{Production: false},
-			},
+		service: seedRuntime(&graphjinService{
+
 			log: logger.Sugar(),
-		},
+		}, runtimeSnapshot{gj: nil, conf: &Config{
+			Core: core.Config{
+				Resolvers: []core.ResolverConfig{
+					{Name: "Payments", Type: "remote_api", Table: "customers"},
+				},
+			},
+			Serv: Serv{Production: false},
+		}}),
 		ctx: context.Background(),
 	}
 
@@ -1436,27 +1430,26 @@ func TestHandleUpdateCurrentConfig_UpdateResolverCaseInsensitive(t *testing.T) {
 	if !strings.Contains(text, "updated resolver") {
 		t.Errorf("Expected update (not add) for case-insensitive match, got: %s", text)
 	}
-	if len(ms.service.conf.Core.Resolvers) != 1 {
-		t.Fatalf("Expected 1 resolver after case-insensitive update, got %d", len(ms.service.conf.Core.Resolvers))
+	if len(ms.service.conf().Core.Resolvers) != 1 {
+		t.Fatalf("Expected 1 resolver after case-insensitive update, got %d", len(ms.service.conf().Core.Resolvers))
 	}
 }
 
 func TestHandleUpdateCurrentConfig_RemoveResolver(t *testing.T) {
 	logger := zaptest.NewLogger(t)
 	ms := &mcpServer{
-		service: &graphjinService{
-			gj: nil,
-			conf: &Config{
-				Core: core.Config{
-					Resolvers: []core.ResolverConfig{
-						{Name: "payments", Type: "remote_api", Table: "customers"},
-						{Name: "subscriptions", Type: "remote_api", Table: "users"},
-					},
-				},
-				Serv: Serv{Production: false},
-			},
+		service: seedRuntime(&graphjinService{
+
 			log: logger.Sugar(),
-		},
+		}, runtimeSnapshot{gj: nil, conf: &Config{
+			Core: core.Config{
+				Resolvers: []core.ResolverConfig{
+					{Name: "payments", Type: "remote_api", Table: "customers"},
+					{Name: "subscriptions", Type: "remote_api", Table: "users"},
+				},
+			},
+			Serv: Serv{Production: false},
+		}}),
 		ctx: context.Background(),
 	}
 
@@ -1475,29 +1468,28 @@ func TestHandleUpdateCurrentConfig_RemoveResolver(t *testing.T) {
 	}
 
 	// Verify only the correct resolver was removed
-	if len(ms.service.conf.Core.Resolvers) != 1 {
-		t.Fatalf("Expected 1 resolver after removal, got %d", len(ms.service.conf.Core.Resolvers))
+	if len(ms.service.conf().Core.Resolvers) != 1 {
+		t.Fatalf("Expected 1 resolver after removal, got %d", len(ms.service.conf().Core.Resolvers))
 	}
-	if ms.service.conf.Core.Resolvers[0].Name != "subscriptions" {
-		t.Errorf("Expected 'subscriptions' to remain, got %q", ms.service.conf.Core.Resolvers[0].Name)
+	if ms.service.conf().Core.Resolvers[0].Name != "subscriptions" {
+		t.Errorf("Expected 'subscriptions' to remain, got %q", ms.service.conf().Core.Resolvers[0].Name)
 	}
 }
 
 func TestHandleUpdateCurrentConfig_RemoveResolverCaseInsensitive(t *testing.T) {
 	logger := zaptest.NewLogger(t)
 	ms := &mcpServer{
-		service: &graphjinService{
-			gj: nil,
-			conf: &Config{
-				Core: core.Config{
-					Resolvers: []core.ResolverConfig{
-						{Name: "Payments", Type: "remote_api", Table: "customers"},
-					},
-				},
-				Serv: Serv{Production: false},
-			},
+		service: seedRuntime(&graphjinService{
+
 			log: logger.Sugar(),
-		},
+		}, runtimeSnapshot{gj: nil, conf: &Config{
+			Core: core.Config{
+				Resolvers: []core.ResolverConfig{
+					{Name: "Payments", Type: "remote_api", Table: "customers"},
+				},
+			},
+			Serv: Serv{Production: false},
+		}}),
 		ctx: context.Background(),
 	}
 
@@ -1514,22 +1506,21 @@ func TestHandleUpdateCurrentConfig_RemoveResolverCaseInsensitive(t *testing.T) {
 	if !strings.Contains(text, "removed resolver") {
 		t.Errorf("Expected resolver removal with case-insensitive match, got: %s", text)
 	}
-	if len(ms.service.conf.Core.Resolvers) != 0 {
-		t.Errorf("Expected 0 resolvers after removal, got %d", len(ms.service.conf.Core.Resolvers))
+	if len(ms.service.conf().Core.Resolvers) != 0 {
+		t.Errorf("Expected 0 resolvers after removal, got %d", len(ms.service.conf().Core.Resolvers))
 	}
 }
 
 func TestHandleUpdateCurrentConfig_InvalidResolverConfig(t *testing.T) {
 	logger := zaptest.NewLogger(t)
 	ms := &mcpServer{
-		service: &graphjinService{
-			gj: nil,
-			conf: &Config{
-				Core: core.Config{},
-				Serv: Serv{Production: false},
-			},
+		service: seedRuntime(&graphjinService{
+
 			log: logger.Sugar(),
-		},
+		}, runtimeSnapshot{gj: nil, conf: &Config{
+			Core: core.Config{},
+			Serv: Serv{Production: false},
+		}}),
 		ctx: context.Background(),
 	}
 
@@ -1556,14 +1547,13 @@ func TestHandleUpdateCurrentConfig_InvalidResolverConfig(t *testing.T) {
 func TestHandleUpdateCurrentConfig_InvalidResolverNotMap(t *testing.T) {
 	logger := zaptest.NewLogger(t)
 	ms := &mcpServer{
-		service: &graphjinService{
-			gj: nil,
-			conf: &Config{
-				Core: core.Config{},
-				Serv: Serv{Production: false},
-			},
+		service: seedRuntime(&graphjinService{
+
 			log: logger.Sugar(),
-		},
+		}, runtimeSnapshot{gj: nil, conf: &Config{
+			Core: core.Config{},
+			Serv: Serv{Production: false},
+		}}),
 		ctx: context.Background(),
 	}
 
@@ -1588,17 +1578,17 @@ func TestSyncConfigToViper_WithResolvers(t *testing.T) {
 	v := viper.New()
 	logger := zaptest.NewLogger(t)
 	ms := &mcpServer{
-		service: &graphjinService{
-			conf: &Config{
-				Core: core.Config{
-					Resolvers: []core.ResolverConfig{
-						{Name: "payments", Type: "remote_api", Table: "customers"},
-					},
-				},
-				viper: v,
-			},
+		service: seedRuntime(&graphjinService{
+
 			log: logger.Sugar(),
-		},
+		}, runtimeSnapshot{conf: &Config{
+			Core: core.Config{
+				Resolvers: []core.ResolverConfig{
+					{Name: "payments", Type: "remote_api", Table: "customers"},
+				},
+			},
+			viper: v,
+		}}),
 	}
 
 	ms.syncConfigToViper(v)
@@ -1612,13 +1602,13 @@ func TestSyncConfigToViper_EmptyResolvers(t *testing.T) {
 	v := viper.New()
 	logger := zaptest.NewLogger(t)
 	ms := &mcpServer{
-		service: &graphjinService{
-			conf: &Config{
-				Core:  core.Config{},
-				viper: v,
-			},
+		service: seedRuntime(&graphjinService{
+
 			log: logger.Sugar(),
-		},
+		}, runtimeSnapshot{conf: &Config{
+			Core:  core.Config{},
+			viper: v,
+		}}),
 	}
 
 	ms.syncConfigToViper(v)
@@ -1728,18 +1718,17 @@ func TestHandleUpdateCurrentConfig_ReadOnlyTamperProtection(t *testing.T) {
 	// Use SQLite to skip connection tests (file-based, no server needed).
 	logger := zaptest.NewLogger(t)
 	ms := &mcpServer{
-		service: &graphjinService{
-			gj: nil,
-			conf: &Config{
-				Core: core.Config{
-					Databases: map[string]core.DatabaseConfig{
-						"prod": {Type: "sqlite", Path: "/tmp/test_ro.db", ReadOnly: true},
-					},
-				},
-				Serv: Serv{Production: false},
-			},
+		service: seedRuntime(&graphjinService{
+
 			log: logger.Sugar(),
-		},
+		}, runtimeSnapshot{gj: nil, conf: &Config{
+			Core: core.Config{
+				Databases: map[string]core.DatabaseConfig{
+					"prod": {Type: "sqlite", Path: "/tmp/test_ro.db", ReadOnly: true},
+				},
+			},
+			Serv: Serv{Production: false},
+		}}),
 		ctx:         context.Background(),
 		readOnlyDBs: map[string]bool{"prod": true}, // startup snapshot
 	}
@@ -1767,7 +1756,7 @@ func TestHandleUpdateCurrentConfig_ReadOnlyTamperProtection(t *testing.T) {
 	}
 
 	// Verify the config still has read_only: true
-	dbConf := ms.service.conf.Core.Databases["prod"]
+	dbConf := ms.service.conf().Core.Databases["prod"]
 	if !dbConf.ReadOnly {
 		t.Error("Expected read_only to remain true after tamper attempt")
 	}
@@ -1778,16 +1767,15 @@ func TestHandleUpdateCurrentConfig_ReadOnlyNewDBNotProtected(t *testing.T) {
 	// (only the startup snapshot is immutable)
 	logger := zaptest.NewLogger(t)
 	ms := &mcpServer{
-		service: &graphjinService{
-			gj: nil,
-			conf: &Config{
-				Core: core.Config{
-					Databases: map[string]core.DatabaseConfig{},
-				},
-				Serv: Serv{Production: false},
-			},
+		service: seedRuntime(&graphjinService{
+
 			log: logger.Sugar(),
-		},
+		}, runtimeSnapshot{gj: nil, conf: &Config{
+			Core: core.Config{
+				Databases: map[string]core.DatabaseConfig{},
+			},
+			Serv: Serv{Production: false},
+		}}),
 		ctx:         context.Background(),
 		readOnlyDBs: map[string]bool{}, // empty snapshot (no DBs at startup)
 	}

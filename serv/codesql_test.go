@@ -41,10 +41,10 @@ func Handler() {}
 	}
 	defer closeTestService(s)
 
-	if got := s.conf.Core.Databases["code"].Type; got != "codesql" {
+	if got := s.conf().Core.Databases["code"].Type; got != "codesql" {
 		t.Fatalf("logical config type = %q, want codesql", got)
 	}
-	runtime := s.runtimeCore.Databases["code"]
+	runtime := s.runtimeCore().Databases["code"]
 	if runtime.Type != "sqlite" {
 		t.Fatalf("runtime type = %q, want sqlite", runtime.Type)
 	}
@@ -59,7 +59,7 @@ func Handler() {}
 	}
 	assertGraphJinTable(t, s, "code", "gj_code")
 	assertServiceCount(t, s, "code", `SELECT count(*) FROM gj_code WHERE kind = 'symbol' AND name = 'Handler'`, 1)
-	if managed := s.managedDBs["code"]; !managed.watch {
+	if managed := s.managedDBs()["code"]; !managed.watch {
 		t.Fatalf("codesql watcher disabled in development, want enabled")
 	}
 }
@@ -94,7 +94,7 @@ func Handler() {}
 	defer closeTestService(s)
 
 	var root string
-	err = s.managedDBs["code"].handle.DB.QueryRow(`SELECT root FROM code_index_status LIMIT 1`).Scan(&root)
+	err = s.managedDBs()["code"].handle.DB.QueryRow(`SELECT root FROM code_index_status LIMIT 1`).Scan(&root)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -131,7 +131,7 @@ func Handler() {}
 	defer closeTestService(s)
 
 	assertServiceCount(t, s, "code", `SELECT count(*) FROM gj_code WHERE kind = 'symbol' AND name = 'Handler'`, 1)
-	if managed := s.managedDBs["code"]; managed.watch {
+	if managed := s.managedDBs()["code"]; managed.watch {
 		t.Fatalf("codesql watcher enabled in production by default, want disabled")
 	}
 }
@@ -164,7 +164,7 @@ func Handler() {}
 	defer closeTestService(s)
 
 	assertServiceCount(t, s, "code", `SELECT count(*) FROM gj_code WHERE kind = 'symbol' AND name = 'Handler'`, 1)
-	if managed := s.managedDBs["code"]; !managed.watch {
+	if managed := s.managedDBs()["code"]; !managed.watch {
 		t.Fatalf("codesql watcher disabled with code.watch capability, want enabled")
 	}
 }
@@ -197,7 +197,7 @@ func Handler() {}
 	defer closeTestService(s)
 
 	assertServiceCount(t, s, "code", `SELECT count(*) FROM gj_code WHERE kind = 'symbol' AND name = 'Handler'`, 1)
-	if managed := s.managedDBs["code"]; managed.watch {
+	if managed := s.managedDBs()["code"]; managed.watch {
 		t.Fatalf("codesql watcher enabled for read-only database, want disabled")
 	}
 }
@@ -228,7 +228,7 @@ func Handler() {}
 	}
 	defer closeTestService(s)
 
-	_, err = s.gj.GraphQL(context.Background(), `mutation {
+	_, err = s.gj().GraphQL(context.Background(), `mutation {
 		gj_code(insert: {
 			kind: "lock",
 			action: "acquire",
@@ -295,7 +295,7 @@ func TestCodeSQLMarkdownFenceSource(t *testing.T) {
 
 	// Metadata IDs may numerically collide with file IDs. They must not read
 	// source content unless the row actually identifies a file.
-	managed := s.managedDBs["code"].handle
+	managed := s.managedDBs()["code"].handle
 	if _, err := managed.DB.Exec(`INSERT INTO code_locks(id, path, expires_at)
 		SELECT id, 'metadata-only', '2099-01-01T00:00:00Z' FROM code_files WHERE path = 'README.md'`); err != nil {
 		t.Fatal(err)
@@ -322,7 +322,7 @@ func TestCodeSQLMarkdownFenceSource(t *testing.T) {
 					code code_context start_byte end_byte
 				}
 			}`, tc.kind, tc.name)
-			res, err := s.gj.GraphQL(context.Background(), query, nil, nil)
+			res, err := s.gj().GraphQL(context.Background(), query, nil, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -393,7 +393,7 @@ func LoadUser(id int64) int64 {
 			hash
 		}
 	}`
-	res, err := s.gj.GraphQL(context.Background(), query, nil, nil)
+	res, err := s.gj().GraphQL(context.Background(), query, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -450,7 +450,7 @@ func LoadUser(id int64) int64 {
 	preview := `mutation {
 		gj_code(insert: $input) { id kind status diff errors_json }
 	}`
-	res, err = s.gj.GraphQL(context.Background(), preview, previewVars, nil)
+	res, err = s.gj().GraphQL(context.Background(), preview, previewVars, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -486,7 +486,7 @@ func LoadUser(id int64) int64 {
 			errors_json
 		}
 	}`, previewOut.GJCode.ID, previewOut.GJCode.ID)
-	res, err = s.gj.GraphQL(context.Background(), apply, nil, nil)
+	res, err = s.gj().GraphQL(context.Background(), apply, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -512,7 +512,7 @@ func LoadUser(id int64) int64 {
 		t.Fatalf("apply did not update source:\n%s", got)
 	}
 	assertServiceCount(t, s, "code", `SELECT count(*) FROM gj_code WHERE kind = 'symbol' AND name = 'LoadUser'`, 1)
-	res, err = s.gj.GraphQL(context.Background(), query, nil, nil)
+	res, err = s.gj().GraphQL(context.Background(), query, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -544,7 +544,7 @@ func LoadUser(id int64) int64 {
 			ranges: [{ start_byte: 0, end_byte: 20 }]
 		}) { id kind status lease_token path }
 	}`
-	res, err = s.gj.GraphQL(context.Background(), lockMutation, nil, nil)
+	res, err = s.gj().GraphQL(context.Background(), lockMutation, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -568,7 +568,7 @@ func LoadUser(id int64) int64 {
 			id kind status path
 		}
 	}`, lockOut.GJCode.ID, lockOut.GJCode.ID, lockOut.GJCode.LeaseToken)
-	res, err = s.gj.GraphQL(context.Background(), release, nil, nil)
+	res, err = s.gj().GraphQL(context.Background(), release, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -612,7 +612,7 @@ func TestCodeSQLGraphQLFileLifecycleMutations(t *testing.T) {
 	defer closeTestService(s)
 
 	hashes := map[string]string{}
-	res, err := s.gj.GraphQL(context.Background(), `query {
+	res, err := s.gj().GraphQL(context.Background(), `query {
 		gj_code(where: { kind: { eq: "file" } }, order_by: { path: asc }) { path hash }
 	}`, nil, nil)
 	if err != nil {
@@ -663,7 +663,7 @@ func TestCodeSQLGraphQLFileLifecycleMutations(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	res, err = s.gj.GraphQL(context.Background(), `mutation {
+	res, err = s.gj().GraphQL(context.Background(), `mutation {
 		gj_code(insert: $input) {
 			id
 			kind
@@ -705,7 +705,7 @@ func TestCodeSQLGraphQLFileLifecycleMutations(t *testing.T) {
 			errors_json
 		}
 	}`, previewOut.GJCode.ID, previewOut.GJCode.ID)
-	res, err = s.gj.GraphQL(context.Background(), apply, nil, nil)
+	res, err = s.gj().GraphQL(context.Background(), apply, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -768,7 +768,7 @@ func Blocked() {}
 	}
 	defer closeTestService(s)
 
-	_, err = s.gj.GraphQL(context.Background(), `mutation {
+	_, err = s.gj().GraphQL(context.Background(), `mutation {
 		code_files(insert: { path: "x.go", abs_path: "x.go", language: "go", hash: "x", size: 1, mtime_unix: 1, indexed_at: "now" }) { id }
 	}`, nil, nil)
 	if err == nil || !strings.HasPrefix(err.Error(), "table not found: main.code_files") {
@@ -813,7 +813,7 @@ func WatchMe() int {
 			hash
 		}
 	}`
-	res, err := s.gj.GraphQL(context.Background(), query, nil, nil)
+	res, err := s.gj().GraphQL(context.Background(), query, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -835,7 +835,7 @@ func WatchMe() int {
 
 	deadline := time.Now().Add(5 * time.Second)
 	for {
-		res, err = s.gj.GraphQL(context.Background(), query, nil, nil)
+		res, err = s.gj().GraphQL(context.Background(), query, nil, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -879,7 +879,7 @@ func readTestFile(t *testing.T, path string) string {
 
 func assertServiceCount(t *testing.T, s *graphjinService, dbName, query string, want int) {
 	t.Helper()
-	db := s.dbs[dbName]
+	db := s.dbs()[dbName]
 	if db == nil {
 		t.Fatalf("database %q not connected", dbName)
 	}
@@ -894,10 +894,10 @@ func assertServiceCount(t *testing.T, s *graphjinService, dbName, query string, 
 
 func assertGraphJinTable(t *testing.T, s *graphjinService, dbName, tableName string) {
 	t.Helper()
-	if s.gj == nil || !s.gj.SchemaReady() {
+	if s.gj() == nil || !s.gj().SchemaReady() {
 		t.Fatalf("GraphJin schema is not ready")
 	}
-	for _, table := range s.gj.GetTablesForDatabase(dbName) {
+	for _, table := range s.gj().GetTablesForDatabase(dbName) {
 		if table.Name == tableName {
 			return
 		}

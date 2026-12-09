@@ -442,7 +442,7 @@ var mutationSyntaxReference = MutationSyntaxReference{
 
 // registerResources registers MCP resources that clients can prefetch.
 func (ms *mcpServer) registerResources() {
-	if ms.service != nil && ms.service.conf != nil && ms.service.conf.mcpDisabled() {
+	if ms.service != nil && ms.service.conf() != nil && ms.service.conf().mcpDisabled() {
 		return
 	}
 	ms.registerWatchResources()

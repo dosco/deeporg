@@ -46,7 +46,7 @@ func routesHandler(s1 *HttpService, mux Mux, ns *string) (http.Handler, error) {
 
 	// Config JSON Schema (dev only) for editor autocomplete and tooling.
 	// Contains field structure and docs, never config values.
-	if !s.conf.Serv.Production {
+	if !s.conf().Serv.Production {
 		mux.Handle(routeConfSchema, configSchemaHandler())
 	}
 
@@ -57,18 +57,18 @@ func routesHandler(s1 *HttpService, mux Mux, ns *string) (http.Handler, error) {
 	// }
 
 	// Skip GraphQL/REST/OpenAPI/WebUI in MCP-only mode.
-	if !s.conf.MCP.Only {
-		ah, err := auth.NewAuthHandlerFunc(s.conf.Auth)
+	if !s.conf().MCP.Only {
+		ah, err := auth.NewAuthHandlerFunc(s.conf().Auth)
 		if err != nil {
 			s.log.Fatalf("api: error initializing auth handler: %s", err)
 		}
-		if s.conf.Auth.Development {
+		if s.conf().Auth.Development {
 			s.log.Warn("api: auth.development=true this allows clients to bypass authentication")
 		}
 		// A session signed for a local account is checked against the account
 		// store on every request, whichever route it arrives on.
 		ah = s.withLocalAccounts(ah)
-		if consoleSessionsEnabled(s.conf) {
+		if consoleSessionsEnabled(s.conf()) {
 			// The console holds its JWT in a session cookie; sign-in verifies
 			// a token with the plain handler before it becomes a session.
 			mux.Handle(routeAuthSession, s1.AuthSession(ah))
@@ -91,7 +91,7 @@ func routesHandler(s1 *HttpService, mux Mux, ns *string) (http.Handler, error) {
 			}
 		}
 
-		if s.conf.WebUI {
+		if s.conf().WebUI {
 			mux.Handle("/", s1.WebUI("/", routeGraphQL))
 		}
 
@@ -99,13 +99,13 @@ func routesHandler(s1 *HttpService, mux Mux, ns *string) (http.Handler, error) {
 		if ns == nil {
 			mux.Handle(routeGraphQL, s1.GraphQL(ah))
 			mux.Handle(routeConsoleBootstrap, s1.ConsoleBootstrap(ah))
-			if evalReportsConfigured(s.conf) {
+			if evalReportsConfigured(s.conf()) {
 				mux.Handle(routeEvalScore, s1.EvalScore(ah))
 				mux.Handle(routeEvalReports, s1.EvalReports(ah))
 				mux.Handle(routeEvalReportsPrefix, s1.EvalReports(ah))
 			}
 			mux.Handle(routeAgentStatus, s1.AgentStatus(ah))
-			if s.conf.agentEnabled() {
+			if s.conf().agentEnabled() {
 				mux.Handle(routeAgent, s1.Agent(ah))
 				if s.threadsEnabled() {
 					mux.Handle(routeAgentFeedback, s1.AgentFeedback(ah, nil))
@@ -130,20 +130,20 @@ func routesHandler(s1 *HttpService, mux Mux, ns *string) (http.Handler, error) {
 				mux.Handle(routeWatchEvents+"/", s1.Watches(ah))
 			}
 			mux.Handle(routeREST, s1.REST(ah))
-			if s.conf.legacyDiscoveryEnabled() {
+			if s.conf().legacyDiscoveryEnabled() {
 				mux.Handle(routeWorkflows, s1.Workflows(ah))
 			}
 			mux.Handle(routeOpenAPI, apiV1Handler(s1, nil, s1.OpenAPI(), ah))
 		} else {
 			mux.Handle(routeGraphQL, s1.GraphQLWithNS(ah, *ns))
 			mux.Handle(routeConsoleBootstrap, s1.ConsoleBootstrapWithNS(ah, *ns))
-			if evalReportsConfigured(s.conf) {
+			if evalReportsConfigured(s.conf()) {
 				mux.Handle(routeEvalScore, s1.EvalScoreWithNS(ah, *ns))
 				mux.Handle(routeEvalReports, s1.EvalReportsWithNS(ah, *ns))
 				mux.Handle(routeEvalReportsPrefix, s1.EvalReportsWithNS(ah, *ns))
 			}
 			mux.Handle(routeAgentStatus, s1.AgentStatusWithNS(ah, *ns))
-			if s.conf.agentEnabled() {
+			if s.conf().agentEnabled() {
 				mux.Handle(routeAgent, s1.AgentWithNS(ah, *ns))
 				if s.threadsEnabled() {
 					mux.Handle(routeAgentFeedback, s1.AgentFeedback(ah, ns))
@@ -168,7 +168,7 @@ func routesHandler(s1 *HttpService, mux Mux, ns *string) (http.Handler, error) {
 				mux.Handle(routeWatchEvents+"/", s1.WatchesWithNS(ah, *ns))
 			}
 			mux.Handle(routeREST, s1.RESTWithNS(ah, *ns))
-			if s.conf.legacyDiscoveryEnabled() {
+			if s.conf().legacyDiscoveryEnabled() {
 				mux.Handle(routeWorkflows, s1.WorkflowsWithNS(ah, *ns))
 			}
 			mux.Handle(routeOpenAPI, apiV1Handler(s1, ns, s1.OpenAPIWithNS(*ns), ah))
@@ -177,14 +177,14 @@ func routesHandler(s1 *HttpService, mux Mux, ns *string) (http.Handler, error) {
 
 	// Keep the legacy workflow endpoint available in MCP-only mode only when
 	// legacy discovery/action surfaces are explicitly enabled.
-	if s.conf.MCP.Only && s.conf.legacyDiscoveryEnabled() {
-		ah, err := auth.NewAuthHandlerFunc(s.conf.Auth)
+	if s.conf().MCP.Only && s.conf().legacyDiscoveryEnabled() {
+		ah, err := auth.NewAuthHandlerFunc(s.conf().Auth)
 		if err != nil {
 			s.log.Fatalf("api: error initializing auth handler: %s", err)
 		}
 		ah = s.withLocalAccounts(ah)
 
-		if s.conf.Auth.Development {
+		if s.conf().Auth.Development {
 			s.log.Warn("api: auth.development=true this allows clients to bypass authentication")
 		}
 
@@ -197,8 +197,8 @@ func routesHandler(s1 *HttpService, mux Mux, ns *string) (http.Handler, error) {
 
 	// Legacy Discovery API. In sources used this is disabled unless
 	// mcp.legacy_discovery is enabled; use catalog/control-plane GraphQL instead.
-	if s.conf.legacyDiscoveryEnabled() {
-		discAuth, err := auth.NewAuthHandlerFunc(s.conf.Auth)
+	if s.conf().legacyDiscoveryEnabled() {
+		discAuth, err := auth.NewAuthHandlerFunc(s.conf().Auth)
 		if err != nil {
 			s.log.Fatalf("api: error initializing discovery auth handler: %s", err)
 		}
@@ -210,7 +210,7 @@ func routesHandler(s1 *HttpService, mux Mux, ns *string) (http.Handler, error) {
 	// MCP (Model Context Protocol) API
 	// Transport is implicit: HTTP service uses SSE/HTTP, CLI uses stdio via RunMCPStdio()
 	// Auth: Uses same auth middleware as GraphQL/REST endpoints
-	if !s.conf.mcpDisabled() {
+	if !s.conf().mcpDisabled() {
 		s.registerMCPOAuthMetadataRoutes(mux)
 		mcpAuth, err := s.newMCPAuthHandler()
 		if err != nil {

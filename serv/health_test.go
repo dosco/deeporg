@@ -41,12 +41,10 @@ func TestHealthWhileWaitingForSetup(t *testing.T) {
 	storeBacked := func(t *testing.T, sources ...core.SourceConfig) *graphjinService {
 		conf := &Config{Core: core.Config{Sources: sources}}
 		conf.SetStore("/somewhere/store.db", "seal")
-		return &graphjinService{
-			conf:              conf,
-			accounts:          &accountService{},
-			dbs:               map[string]*sql.DB{store: openStore(t)},
-			managedArtifactDB: store,
-		}
+		return seedRuntime(&graphjinService{
+
+			accounts: &accountService{},
+		}, runtimeSnapshot{conf: conf, dbs: map[string]*sql.DB{store: openStore(t)}, managedArtifactDB: store})
 	}
 
 	t.Run("a new install waiting for its database is healthy", func(t *testing.T) {
@@ -58,7 +56,7 @@ func TestHealthWhileWaitingForSetup(t *testing.T) {
 
 	t.Run("a new install whose store does not answer is not", func(t *testing.T) {
 		svc := storeBacked(t)
-		svc.dbs[store].Close() //nolint:errcheck
+		svc.dbs()[store].Close() //nolint:errcheck
 		if code, body := health(svc); code != http.StatusInternalServerError {
 			t.Fatalf("health = %d %q with a closed store, want 500", code, body)
 		}
@@ -72,13 +70,13 @@ func TestHealthWhileWaitingForSetup(t *testing.T) {
 	})
 
 	t.Run("an install from config files with no database is unhealthy", func(t *testing.T) {
-		svc := &graphjinService{conf: &Config{}, dbs: map[string]*sql.DB{}}
+		svc := seedRuntime(&graphjinService{}, runtimeSnapshot{conf: &Config{}, dbs: map[string]*sql.DB{}})
 		if code, body := health(svc); code != http.StatusServiceUnavailable || !strings.Contains(body, "no database connection") {
 			t.Fatalf("health = %d %q, want 503 as before", code, body)
 		}
 		// The same install with a store file of its own for artifacts: the
 		// store being open does not make it a new install.
-		svc = &graphjinService{conf: &Config{}, dbs: map[string]*sql.DB{store: openStore(t)}, managedArtifactDB: store}
+		svc = seedRuntime(&graphjinService{}, runtimeSnapshot{conf: &Config{}, dbs: map[string]*sql.DB{store: openStore(t)}, managedArtifactDB: store})
 		if code, body := health(svc); code != http.StatusServiceUnavailable {
 			t.Fatalf("health = %d %q with only an artifact store open, want 503 as before", code, body)
 		}
@@ -86,7 +84,7 @@ func TestHealthWhileWaitingForSetup(t *testing.T) {
 
 	t.Run("a connected database is pinged as before", func(t *testing.T) {
 		svc := storeBacked(t, core.SourceConfig{Name: "main", Kind: "database"})
-		svc.dbs["main"] = openStore(t)
+		svc.dbs()["main"] = openStore(t)
 		if code, body := health(svc); code != http.StatusOK || body != string(healthyResponse) {
 			t.Fatalf("health = %d %q with a database connected, want 200 %q", code, body, healthyResponse)
 		}

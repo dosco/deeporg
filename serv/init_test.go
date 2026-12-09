@@ -84,7 +84,7 @@ func TestIsDatabaseConfigured(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			s := &graphjinService{conf: tt.conf}
+			s := seedRuntime(&graphjinService{}, runtimeSnapshot{conf: tt.conf})
 			result := s.isDatabaseConfigured()
 			assert.Equal(t, tt.expected, result)
 		})
@@ -94,18 +94,17 @@ func TestIsDatabaseConfigured(t *testing.T) {
 func TestInitDB_DevModeWithoutDatabase(t *testing.T) {
 	// Test that initDB returns nil (no error) in dev mode without database
 	logger := zaptest.NewLogger(t)
-	s := &graphjinService{
-		conf: &Config{
-			Serv: Serv{Production: false}, // dev mode
-		},
+	s := seedRuntime(&graphjinService{
+
 		log:  logger.Sugar(),
 		zlog: logger,
-		dbs:  make(map[string]*sql.DB),
-	}
+	}, runtimeSnapshot{conf: &Config{
+		Serv: Serv{Production: false}, // dev mode
+	}, dbs: make(map[string]*sql.DB)})
 
 	err := s.initDB()
 	assert.NoError(t, err)
-	assert.Empty(t, s.dbs) // dbs should remain empty
+	assert.Empty(t, s.dbs()) // dbs should remain empty
 }
 
 func TestInitDB_ExistingDBNotReplaced(t *testing.T) {
@@ -113,14 +112,13 @@ func TestInitDB_ExistingDBNotReplaced(t *testing.T) {
 	logger := zaptest.NewLogger(t)
 
 	// Create a mock that we can verify wasn't changed
-	s := &graphjinService{
-		conf: &Config{
-			Serv: Serv{Production: false},
-		},
+	s := seedRuntime(&graphjinService{
+
 		log:  logger.Sugar(),
 		zlog: logger,
-		dbs:  make(map[string]*sql.DB),
-	}
+	}, runtimeSnapshot{conf: &Config{
+		Serv: Serv{Production: false},
+	}, dbs: make(map[string]*sql.DB)})
 
 	// When dbs is empty but not configured, it should return nil without error in dev mode
 	err := s.initDB()
@@ -138,31 +136,29 @@ func Handler() {}
 	appDB, err := sql.Open("sqlite", ":memory:")
 	require.NoError(t, err)
 
-	s := &graphjinService{
-		conf: &Config{
-			Core: core.Config{Databases: map[string]core.DatabaseConfig{
-				"app":  {Type: "sqlite", Path: ":memory:"},
-				"code": {Type: "codesql", Path: codeRoot},
-			}},
-			Serv: Serv{
-				ConfigPath: t.TempDir(),
-				Production: false,
-				MCP:        MCPConfig{Disable: true},
-			},
+	s := seedRuntime(&graphjinService{
+
+		log:  logger.Sugar(),
+		zlog: logger,
+	}, runtimeSnapshot{conf: &Config{
+		Core: core.Config{Databases: map[string]core.DatabaseConfig{
+			"app":  {Type: "sqlite", Path: ":memory:"},
+			"code": {Type: "codesql", Path: codeRoot},
+		}},
+		Serv: Serv{
+			ConfigPath: t.TempDir(),
+			Production: false,
+			MCP:        MCPConfig{Disable: true},
 		},
-		log:        logger.Sugar(),
-		zlog:       logger,
-		dbs:        map[string]*sql.DB{"app": appDB},
-		managedDBs: make(map[string]managedDB),
-	}
+	}, dbs: map[string]*sql.DB{"app": appDB}, managedDBs: make(map[string]managedDB)})
 	defer closeTestService(s)
 
 	err = s.initDB()
 	require.NoError(t, err)
-	assert.Same(t, appDB, s.dbs["app"])
-	require.NotNil(t, s.dbs["code"])
-	assert.Equal(t, "sqlite", s.runtimeCore.Databases["code"].Type)
-	assert.Equal(t, "codesql", s.conf.Core.Databases["code"].Type)
+	assert.Same(t, appDB, s.dbs()["app"])
+	require.NotNil(t, s.dbs()["code"])
+	assert.Equal(t, "sqlite", s.runtimeCore().Databases["code"].Type)
+	assert.Equal(t, "codesql", s.conf().Core.Databases["code"].Type)
 }
 
 // TestNewDBFromDatabaseConfigHonorsPostgresTLSValidation guards #564. The
@@ -170,11 +166,10 @@ func Handler() {}
 // initializer as the legacy single-database path. Missing required TLS fields
 // must therefore fail before GraphJin attempts a plaintext connection.
 func TestNewDBFromDatabaseConfigHonorsPostgresTLSValidation(t *testing.T) {
-	s := &graphjinService{
-		conf:       &Config{},
-		fs:         core.NewOsFS(""),
-		managedDBs: make(map[string]managedDB),
-	}
+	s := seedRuntime(&graphjinService{
+
+		fs: core.NewOsFS(""),
+	}, runtimeSnapshot{conf: &Config{}, managedDBs: make(map[string]managedDB)})
 
 	base := core.DatabaseConfig{
 		Type:        "postgres",

@@ -38,18 +38,18 @@ func configBudgetsEnabled(conf *Config) bool {
 }
 
 func (s *graphjinService) budgetsEnabled() bool {
-	return s != nil && configBudgetsEnabled(s.conf)
+	return s != nil && configBudgetsEnabled(s.conf())
 }
 
 func (s *graphjinService) budgetCaps() (user, routine int64) {
 	user, routine = defaultUserDailyTokens, defaultRoutineDailyTokens
-	if s == nil || s.conf == nil {
+	if s == nil || s.conf() == nil {
 		return
 	}
-	if v := s.conf.Agent.Budgets.UserDailyTokens; v > 0 {
+	if v := s.conf().Agent.Budgets.UserDailyTokens; v > 0 {
 		user = v
 	}
-	if v := s.conf.Agent.Budgets.RoutineDailyTokens; v > 0 {
+	if v := s.conf().Agent.Budgets.RoutineDailyTokens; v > 0 {
 		routine = v
 	}
 	return

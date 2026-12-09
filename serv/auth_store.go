@@ -107,11 +107,11 @@ func (a *authLoginService) state() authStateStore {
 // Wherever the table exists it has to be created before the engine starts and
 // blocked from GraphQL for every role.
 func (s *graphjinService) keyedStoreInUse() bool {
-	return s != nil && s.conf != nil && (s.authStoreEnabled() || localAccountsEnabled(s.conf))
+	return s != nil && s.conf() != nil && (s.authStoreEnabled() || localAccountsEnabled(s.conf()))
 }
 
 func (s *graphjinService) authStoreEnabled() bool {
-	return s != nil && s.conf != nil && s.conf.AuthLogin.Enabled && s.conf.Core.Artifacts.Enabled
+	return s != nil && s.conf() != nil && s.conf().AuthLogin.Enabled && s.conf().Core.Artifacts.Enabled
 }
 
 // initAuthLogin builds the built-in login service on top of the shared
@@ -121,12 +121,12 @@ func (s *graphjinService) initAuthLogin(ctx context.Context) (*authLoginService,
 	if err != nil {
 		return nil, err
 	}
-	return newAuthLoginServiceWithStore(ctx, s.conf, store)
+	return newAuthLoginServiceWithStore(ctx, s.conf(), store)
 }
 
 func (s *graphjinService) openAuthStateStore(ctx context.Context) (authStateStore, error) {
 	if !s.authStoreEnabled() {
-		if s != nil && s.log != nil && s.conf != nil && s.conf.AuthLogin.Enabled {
+		if s != nil && s.log != nil && s.conf() != nil && s.conf().AuthLogin.Enabled {
 			s.log.Warn("auth_login: artifact store disabled — login state is per-process and lost on restart")
 		}
 		return nil, nil
@@ -138,7 +138,7 @@ func (s *graphjinService) openAuthStateStore(ctx context.Context) (authStateStor
 		}
 		return nil, nil
 	}
-	schema := s.conf.Core.EffectiveArtifactsConfig().Schema
+	schema := s.conf().Core.EffectiveArtifactsConfig().Schema
 	if err := ensureStoreSchema(ctx, db, dbType, schema); err != nil {
 		return nil, fmt.Errorf("auth_login: create auth store schema: %w", err)
 	}
@@ -151,8 +151,8 @@ func (s *graphjinService) openAuthStateStore(ctx context.Context) (authStateStor
 		return nil, fmt.Errorf("auth_login: migrate auth store: %w", err)
 	}
 	st := newSQLAuthStore(db, dbType, schema)
-	if s.conf.Redis.URL != "" {
-		client, err := newAuthStoreRedis(ctx, s.conf.Redis.URL)
+	if s.conf().Redis.URL != "" {
+		client, err := newAuthStoreRedis(ctx, s.conf().Redis.URL)
 		if err != nil {
 			if s.log != nil {
 				s.log.Warnf("auth_login: Redis unavailable, reading login state from the store only: %s", err)

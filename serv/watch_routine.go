@@ -67,10 +67,10 @@ func (s *graphjinService) queryCatalogTableIDs(ctx context.Context, query string
 
 // queryTables is the {database, schema, table} of each table query reads.
 func (s *graphjinService) queryTables(ctx context.Context, query string) [][3]string {
-	if s.gj == nil || strings.TrimSpace(query) == "" {
+	if s.gj() == nil || strings.TrimSpace(query) == "" {
 		return nil
 	}
-	exp, err := s.gj.ExplainQuery(query, nil, s.gj.RequestRole(ctx))
+	exp, err := s.gj().ExplainQuery(query, nil, s.gj().RequestRole(ctx))
 	if err != nil || exp == nil {
 		return nil
 	}
@@ -122,7 +122,7 @@ func tableCardIDs(cards []core.CatalogCard, tables [][3]string) []string {
 // Anyone else's routine on that agent runs as themselves, so the service's
 // role is never borrowed by someone who could not have granted it.
 func (s *graphjinService) routineServiceIdentity(ownerCtx context.Context, def watchRuntimeDefinition, cfg watchAgentConfig) func(context.Context) context.Context {
-	identity := s.conf.Agent.ServiceIdentity
+	identity := s.conf().Agent.ServiceIdentity
 	if !identity.Configured() || cfg.Profile == "" {
 		return nil
 	}
@@ -231,7 +231,7 @@ func (s *graphjinService) deliverWatchAgent(ctx context.Context, def watchRuntim
 	runAs := s.routineServiceIdentity(s.watchOwnerContext(ctx, def), def, cfg)
 	if runAs != nil {
 		origin.DelegatedBy = def.OwnerID
-		origin.RunAsID, origin.RunAsRole = s.conf.Agent.ServiceIdentity.UserID, s.conf.Agent.ServiceIdentity.Role
+		origin.RunAsID, origin.RunAsRole = s.conf().Agent.ServiceIdentity.UserID, s.conf().Agent.ServiceIdentity.Role
 	}
 	ownerCtx := withRunOrigin(s.watchOwnerContext(ctx, def), origin)
 	agentCtx := ownerCtx
@@ -276,7 +276,7 @@ func (s *graphjinService) deliverWatchAgent(ctx context.Context, def watchRuntim
 		}
 	}
 
-	runner, err := s.agentEntryRunner(watchRoutineAgentConfig(s.conf))
+	runner, err := s.agentEntryRunner(watchRoutineAgentConfig(s.conf()))
 	if err != nil {
 		// The run row exists; record the failure in the thread rather than
 		// leaving it for the lease sweep.
@@ -339,7 +339,7 @@ func (s *graphjinService) notifyRoutineAnswer(ctx context.Context, def watchRunt
 // such as the owner asking a follow-up, instead of dropping the routine. It
 // waits as long as a turn may take.
 func (s *graphjinService) prepareWatchRoutineRun(ctx context.Context, threadID string, req *gjagent.Request, opts threadRunOptions) (*threadRun, error) {
-	deadline := time.Now().Add(time.Duration(agentConfigFromService(s.conf).TurnSeconds()) * time.Second)
+	deadline := time.Now().Add(time.Duration(agentConfigFromService(s.conf()).TurnSeconds()) * time.Second)
 	wait := time.Second
 	for {
 		run, err := s.prepareThreadRunWith(ctx, threadID, req, opts)

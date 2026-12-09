@@ -220,7 +220,7 @@ func TestCatalogCacheRevisionStableWhenRemovedSourceWorkflowFlagChanges(t *testi
 		t.Fatalf("first catalog snapshot: %v", err)
 	}
 
-	s.conf.MCP.AllowWorkflowExecution = true
+	s.conf().MCP.AllowWorkflowExecution = true
 	updated, err := s.catalogSnapshot()
 	if err != nil {
 		t.Fatalf("updated catalog snapshot: %v", err)
@@ -241,7 +241,7 @@ func TestCatalogCacheRevisionChangesWhenConfigChanges(t *testing.T) {
 	if err != nil {
 		t.Fatalf("first catalog snapshot: %v", err)
 	}
-	s.conf.Core.DefaultBlock = !s.conf.Core.DefaultBlock
+	s.conf().Core.DefaultBlock = !s.conf().Core.DefaultBlock
 
 	updated, err := s.catalogSnapshot()
 	if err != nil {
@@ -354,19 +354,18 @@ func workflowCatalogTestServer(t *testing.T, cfg MCPConfig, files map[string]str
 		}
 	}
 
-	s := &graphjinService{
+	s := seedRuntime(&graphjinService{
 		fs:     newAferoFS(mem, "/"),
 		log:    zaptest.NewLogger(t).Sugar(),
 		tracer: otel.Tracer("graphjin-workflow-catalog-test"),
-		conf: &Config{
-			Core: core.Config{
-				Mode:    "agentic",
-				Sources: []core.SourceConfig{{Name: "graphjin", Kind: "file", Backend: "local", Root: "/"}},
-			},
-			Serv: Serv{MCP: cfg},
+	}, runtimeSnapshot{conf: &Config{
+		Core: core.Config{
+			Mode:    "agentic",
+			Sources: []core.SourceConfig{{Name: "graphjin", Kind: "file", Backend: "local", Root: "/"}},
 		},
-	}
-	if err := normalizeServiceSources(s.conf); err != nil {
+		Serv: Serv{MCP: cfg},
+	}})
+	if err := normalizeServiceSources(s.conf()); err != nil {
 		t.Fatalf("normalize workflow catalog test sources: %v", err)
 	}
 	if err := s.normalStart(); err != nil {

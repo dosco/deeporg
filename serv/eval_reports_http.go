@@ -69,19 +69,19 @@ func (s1 *HttpService) apiV1EvalReports(_ *string) http.Handler {
 			return
 		}
 		s := s1.Load().(*graphjinService)
-		if !evalReportsConfigured(s.conf) {
+		if !evalReportsConfigured(s.conf()) {
 			writeJSONStatus(w, http.StatusNotFound, map[string]any{"error": "not_found", "message": "Evaluation reports are unavailable in this mode."})
 			return
 		}
 		ctx := s.applyIdentityContext(r.Context())
-		roots := consoleReadableRoots(s.conf, runtimeRoleClass(ctx))
-		features := consoleEnabledFeatures(s.conf)
+		roots := consoleReadableRoots(s.conf(), runtimeRoleClass(ctx))
+		features := consoleEnabledFeatures(s.conf())
 		if !consoleAdminWorkspaceAvailable(roots, features) {
 			writeJSONStatus(w, http.StatusForbidden, map[string]any{"error": "operator_access_required", "message": "Trainer reports require operator access to the GraphJin console."})
 			return
 		}
 
-		stateDir, err := resolveEvalReportsStateDir(s.conf)
+		stateDir, err := resolveEvalReportsStateDir(s.conf())
 		if err != nil {
 			writeJSONStatus(w, http.StatusInternalServerError, map[string]any{"error": "state_dir_invalid", "message": err.Error()})
 			return

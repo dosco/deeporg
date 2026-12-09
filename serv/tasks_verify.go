@@ -64,7 +64,7 @@ func (s *graphjinService) normalizeTaskVerifyJSON(ctx context.Context, raw strin
 	if err != nil {
 		return "", taskVerifySpec{}, fmt.Errorf("gj_task verify_json %w", err)
 	}
-	if s == nil || s.gj == nil {
+	if s == nil || s.gj() == nil {
 		return "", taskVerifySpec{}, fmt.Errorf("gj_task verify_json cannot be validated: GraphJin engine is not initialized")
 	}
 	details, _, err := s.getSavedQueryForContext(ctx, spec.SavedQueryName)
@@ -199,7 +199,7 @@ func validateTaskVerifyPath(path string) error {
 }
 
 func (s *graphjinService) runTaskVerification(ctx context.Context, spec taskVerifySpec) (taskVerificationResult, error) {
-	if s == nil || s.gj == nil {
+	if s == nil || s.gj() == nil {
 		return taskVerificationResult{}, fmt.Errorf("GraphJin engine is not initialized")
 	}
 	started := time.Now()
@@ -455,7 +455,7 @@ func (h taskControlPlane) insertTaskVerificationEntry(ctx context.Context, task 
 	} else if existing != nil {
 		return false, nil
 	}
-	detailJSON, err := normalizeTaskJSON(entrySpec.DetailJSON, h.service.conf.Core.EffectiveTasksConfig().SnapshotMaxBytes, "detail_json")
+	detailJSON, err := normalizeTaskJSON(entrySpec.DetailJSON, h.service.conf().Core.EffectiveTasksConfig().SnapshotMaxBytes, "detail_json")
 	if err != nil {
 		return false, err
 	}
@@ -475,7 +475,7 @@ func (h taskControlPlane) insertTaskVerificationEntry(ctx context.Context, task 
 }
 
 func (s *graphjinService) startTaskVerifier(parent context.Context) {
-	if s == nil || s.gj == nil || !s.tasksEnabled() {
+	if s == nil || s.gj() == nil || !s.tasksEnabled() {
 		return
 	}
 	if _, _, _, _, ok := s.taskDB(); !ok {
@@ -513,7 +513,7 @@ func (s *graphjinService) taskVerifierLoop(ctx context.Context, interval time.Du
 }
 
 func (s *graphjinService) sweepTaskVerifications(ctx context.Context, now time.Time) (int, error) {
-	if s == nil || s.gj == nil || !s.tasksEnabled() {
+	if s == nil || s.gj() == nil || !s.tasksEnabled() {
 		return 0, nil
 	}
 	if _, _, _, _, ok := s.taskDB(); !ok {

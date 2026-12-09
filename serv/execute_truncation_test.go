@@ -34,7 +34,7 @@ func TestAttachExecuteTruncationFlagsLimitClampedLists(t *testing.T) {
 		}
 	}
 
-	res, err := svc.gj.GraphQL(ctx, `query { gj_artifacts(limit: 2) { name } }`, nil, &core.RequestConfig{})
+	res, err := svc.gj().GraphQL(ctx, `query { gj_artifacts(limit: 2) { name } }`, nil, &core.RequestConfig{})
 	if err != nil || len(res.Errors) != 0 {
 		t.Fatalf("query: err=%v errors=%+v", err, res.Errors)
 	}
@@ -59,7 +59,7 @@ func TestAttachExecuteTruncationFlagsLimitClampedLists(t *testing.T) {
 	}
 
 	// A partial page stays unmarked.
-	res, err = svc.gj.GraphQL(ctx, `query { gj_artifacts(limit: 50) { name } }`, nil, &core.RequestConfig{})
+	res, err = svc.gj().GraphQL(ctx, `query { gj_artifacts(limit: 50) { name } }`, nil, &core.RequestConfig{})
 	if err != nil || len(res.Errors) != 0 {
 		t.Fatalf("partial-page query: err=%v errors=%+v", err, res.Errors)
 	}

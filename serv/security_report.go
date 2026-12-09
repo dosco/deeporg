@@ -144,7 +144,7 @@ func securityReportContexts(s *graphjinService, now string) []securityReportCont
 func securityRuntimeContext(s *graphjinService, _ string) securityReportContext {
 	var conf *Config
 	if s != nil {
-		conf = s.conf
+		conf = s.conf()
 	}
 	mode := effectiveMode(conf)
 	return securityReportContext{
@@ -163,10 +163,10 @@ func securityRuntimeContext(s *graphjinService, _ string) securityReportContext 
 }
 
 func securityConfigAuditContexts(s *graphjinService) []securityReportContext {
-	if s == nil || s.conf == nil {
+	if s == nil || s.conf() == nil {
 		return nil
 	}
-	configPath := securityConfigPath(s.conf)
+	configPath := securityConfigPath(s.conf())
 	files, err := securityConfigFileNames(s)
 	if err != nil {
 		return []securityReportContext{{
@@ -174,14 +174,14 @@ func securityConfigAuditContexts(s *graphjinService) []securityReportContext {
 			ConfigID:   "config_scan",
 			ConfigName: "config scan",
 			ConfigPath: configPath,
-			Mode:       effectiveMode(s.conf),
+			Mode:       effectiveMode(s.conf()),
 			IDPrefix:   "config:config_scan:",
 			SummaryID:  "config:config_scan:summary",
 			LoadErr:    err,
 		}}
 	}
 	ctxs := make([]securityReportContext, 0, len(files))
-	activeFile := filepath.Base(securityActiveConfigFile(s.conf))
+	activeFile := filepath.Base(securityActiveConfigFile(s.conf()))
 	for _, file := range files {
 		conf, inherited, err := readSecurityConfigFile(file, configPath, s.fs)
 		id := securityConfigID(file)
@@ -220,8 +220,8 @@ func securityConfigFileNames(s *graphjinService) ([]string, error) {
 		return filterSecurityConfigFiles(files), nil
 	}
 	configPath := "."
-	if s != nil && s.conf != nil {
-		configPath = securityConfigPath(s.conf)
+	if s != nil && s.conf() != nil {
+		configPath = securityConfigPath(s.conf())
 	}
 	entries, err := os.ReadDir(configPath)
 	if err != nil {
@@ -712,10 +712,10 @@ func securityPolicyEvaluationsForContext(ctx securityReportContext) []securityPo
 }
 
 func securityOpenAPIOperationPolicyEvaluations(ctx securityReportContext, mode string) []securityPolicyEval {
-	if !ctx.Runtime || ctx.Service == nil || ctx.Service.gj == nil {
+	if !ctx.Runtime || ctx.Service == nil || ctx.Service.gj() == nil {
 		return nil
 	}
-	md, err := ctx.Service.gj.MetadataSnapshot(ctx.Service.metadataSnapshotExcludes()...)
+	md, err := ctx.Service.gj().MetadataSnapshot(ctx.Service.metadataSnapshotExcludes()...)
 	if err != nil || md == nil {
 		return nil
 	}
@@ -1136,10 +1136,10 @@ func sourceAccessClassificationPolicies(mode, source, kind string, access core.S
 }
 
 func securitySourceAccessSchemaFindings(ctx securityReportContext, mode string) []securityPolicyEval {
-	if !ctx.Runtime || ctx.Service == nil || ctx.Service.gj == nil || ctx.Conf == nil || !ctx.Conf.Core.IsSourcesUsed() {
+	if !ctx.Runtime || ctx.Service == nil || ctx.Service.gj() == nil || ctx.Conf == nil || !ctx.Conf.Core.IsSourcesUsed() {
 		return nil
 	}
-	snapshot, err := ctx.Service.gj.MetadataSnapshot(ctx.Service.metadataSnapshotExcludesFor(ctx.Service.metadataDB, &ctx.Conf.Core, ctx.Service.managedDBs)...)
+	snapshot, err := ctx.Service.gj().MetadataSnapshot(ctx.Service.metadataSnapshotExcludesFor(ctx.Service.metadataDB(), &ctx.Conf.Core, ctx.Service.managedDBs())...)
 	if err != nil || snapshot == nil {
 		return nil
 	}
@@ -2192,17 +2192,17 @@ func securityRuntimeInfoRows(ctx securityReportContext, now string) []core.NanoR
 	}
 
 	tools := []string(nil)
-	if s.conf != nil {
-		tools = mcpToolList(s.conf)
+	if s.conf() != nil {
+		tools = mcpToolList(s.conf())
 	}
 	add("mcp_tools", "Actual MCP tool list", "mcp_tools", map[string]any{
 		"tools":    tools,
-		"mcp_on":   s.conf != nil && !s.conf.mcpDisabled(),
+		"mcp_on":   s.conf() != nil && !s.conf().mcpDisabled(),
 		"tool_cnt": len(tools),
 	})
 
-	if s.systemNanoDB != nil {
-		if snap := s.systemNanoDB.Snapshot(); snap != nil {
+	if s.systemNanoDB() != nil {
+		if snap := s.systemNanoDB().Snapshot(); snap != nil {
 			tables := make([]map[string]any, 0, len(snap.Tables))
 			for _, table := range snap.Tables {
 				tables = append(tables, map[string]any{
@@ -2213,14 +2213,14 @@ func securityRuntimeInfoRows(ctx securityReportContext, now string) []core.NanoR
 				})
 			}
 			add("nanodb_tables", "System NanoDB table snapshot", "nanodb", map[string]any{
-				"database_name": s.metadataDB,
+				"database_name": s.metadataDB(),
 				"read_only":     true,
 				"tables":        tables,
 			})
 		}
 	}
 
-	if s.conf != nil && s.conf.workflowsEnabled() {
+	if s.conf() != nil && s.conf().workflowsEnabled() {
 		snap := s.workflowSnapshot(s.workflowTimeoutSeconds())
 		hashes := make(map[string]string, len(snap.workflows))
 		runtimes := make(map[string]string, len(snap.workflows))
@@ -2234,13 +2234,13 @@ func securityRuntimeInfoRows(ctx securityReportContext, now string) []core.NanoR
 			"workflow_timeout_seconds":         snap.timeout,
 			"workflow_source_hashes":           hashes,
 			"workflow_runtimes":                runtimes,
-			"gj_workflow_execution_executable": securityWorkflowExecutionInsertAllowed(s.conf, ctx.Mode, "user", true, controlPlaneTableReadOnly(s.conf, s.metadataDB, "gj_workflow_execution")),
+			"gj_workflow_execution_executable": securityWorkflowExecutionInsertAllowed(s.conf(), ctx.Mode, "user", true, controlPlaneTableReadOnly(s.conf(), s.metadataDB(), "gj_workflow_execution")),
 		})
 	}
 
-	if len(s.managedDBs) != 0 {
-		codeDBs := make(map[string]any, len(s.managedDBs))
-		for name, managed := range s.managedDBs {
+	if len(s.managedDBs()) != 0 {
+		codeDBs := make(map[string]any, len(s.managedDBs()))
+		for name, managed := range s.managedDBs() {
 			codeDBs[name] = map[string]any{
 				"watch":     managed.watch,
 				"read_only": managed.readOnly,
@@ -2252,8 +2252,8 @@ func securityRuntimeInfoRows(ctx securityReportContext, now string) []core.NanoR
 		})
 	}
 
-	if s.gj != nil {
-		if md, err := s.gj.MetadataSnapshot(s.metadataSnapshotExcludesFor(s.metadataDB, &s.conf.Core, s.managedDBs)...); err == nil && md != nil {
+	if s.gj() != nil {
+		if md, err := s.gj().MetadataSnapshot(s.metadataSnapshotExcludesFor(s.metadataDB(), &s.conf().Core, s.managedDBs())...); err == nil && md != nil {
 			add("metadata_counts", "Metadata snapshot counts", "metadata", map[string]any{
 				"databases":     len(md.Databases),
 				"tables":        len(md.Tables),
@@ -2269,23 +2269,23 @@ func securityRuntimeInfoRows(ctx securityReportContext, now string) []core.NanoR
 		}
 	}
 
-	if s.runtimeCore != nil {
-		dbs := make(map[string]any, len(s.runtimeCore.Databases))
-		for name, dbConf := range s.runtimeCore.Databases {
-			if name == s.managedArtifactDB {
+	if s.runtimeCore() != nil {
+		dbs := make(map[string]any, len(s.runtimeCore().Databases))
+		for name, dbConf := range s.runtimeCore().Databases {
+			if name == s.managedArtifactDB() {
 				continue
 			}
-			_, connected := s.dbs[name]
+			_, connected := s.dbs()[name]
 			dbs[name] = map[string]any{
 				"type":         dbConf.Type,
 				"managed_type": dbConf.ManagedType,
 				"read_only":    dbConf.ReadOnly,
-				"connected":    connected || name == s.metadataDB,
+				"connected":    connected || name == s.metadataDB(),
 			}
 		}
-		tables := make(map[string]any, len(s.runtimeCore.Tables))
-		for _, table := range s.runtimeCore.Tables {
-			if table.Database == s.managedArtifactDB || table.Source == s.managedArtifactDB {
+		tables := make(map[string]any, len(s.runtimeCore().Tables))
+		for _, table := range s.runtimeCore().Tables {
+			if table.Database == s.managedArtifactDB() || table.Source == s.managedArtifactDB() {
 				continue
 			}
 			key := table.Name

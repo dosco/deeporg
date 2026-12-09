@@ -35,14 +35,14 @@ func newAccountsTestService(t *testing.T) *graphjinService {
 	conf.Core.Mode = modeAgentic
 	conf.Core.Sources = []core.SourceConfig{{Name: "app", Kind: "database", Type: "sqlite", Default: true}}
 	conf.Serv.Auth = Auth{Type: "jwt", JWT: JWTConfig{Secret: accountsTestSecret}}
-	return &graphjinService{
-		conf: conf,
+	return seedRuntime(&graphjinService{
+
 		accounts: &accountService{
 			store:    newSQLAuthStore(db, "sqlite", "_graphjin"),
 			cache:    make(map[string]cachedAccount),
 			failures: newSignInLimiter(),
 		},
-	}
+	}, runtimeSnapshot{conf: conf})
 }
 
 func TestAccountsCreateAndVerify(t *testing.T) {
@@ -109,7 +109,7 @@ func TestLocalAccountSessionReadsRoleAndStatusFromTheStore(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	plain, err := auth.NewAuthHandlerFunc(s.conf.Auth)
+	plain, err := auth.NewAuthHandlerFunc(s.conf().Auth)
 	if err != nil {
 		t.Fatal(err)
 	}

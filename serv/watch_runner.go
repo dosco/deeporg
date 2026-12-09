@@ -99,10 +99,10 @@ type activeWatchRuntime struct {
 }
 
 func (s *graphjinService) startWatchRunner(parent context.Context) {
-	if s == nil || s.conf == nil || !s.watchesEnabled() || s.gj == nil {
+	if s == nil || s.conf() == nil || !s.watchesEnabled() || s.gj() == nil {
 		return
 	}
-	cfg := s.conf.Core.EffectiveWatchesConfig()
+	cfg := s.conf().Core.EffectiveWatchesConfig()
 	if !strings.EqualFold(strings.TrimSpace(cfg.Runner), "all") {
 		return
 	}
@@ -143,7 +143,7 @@ func (s *graphjinService) watchRunnerLoopWithIntervals(
 	recoveryInterval time.Duration,
 	absenceInterval time.Duration,
 ) {
-	interval := time.Duration(s.conf.Core.EffectiveArtifactsConfig().PollSeconds) * time.Second
+	interval := time.Duration(s.conf().Core.EffectiveArtifactsConfig().PollSeconds) * time.Second
 	if interval < watchRunnerMinInterval {
 		interval = watchRunnerMinInterval
 	}
@@ -719,9 +719,9 @@ func (s *graphjinService) subscribeWatchMember(ctx context.Context, def watchRun
 	if s.watchSubscribeForTest != nil {
 		member, err = s.watchSubscribeForTest(ownerCtx, def, vars)
 	} else if strings.TrimSpace(def.SavedQueryName) != "" {
-		member, err = s.gj.SubscribeByName(ownerCtx, def.SavedQueryName, vars, nil)
+		member, err = s.gj().SubscribeByName(ownerCtx, def.SavedQueryName, vars, nil)
 	} else {
-		member, err = s.gj.Subscribe(ownerCtx, def.Query, vars, nil)
+		member, err = s.gj().Subscribe(ownerCtx, def.Query, vars, nil)
 	}
 	if err != nil {
 		return nil, &watchSubscribeError{kind: watchSubscribeTransient, err: err}
@@ -1094,8 +1094,8 @@ func (s *graphjinService) persistWatchResult(ctx context.Context, def *watchRunt
 
 func (s *graphjinService) watchSnapshotJSON(data string) (string, bool) {
 	max := 0
-	if s != nil && s.conf != nil {
-		max = s.conf.Core.EffectiveWatchesConfig().SnapshotMaxBytes
+	if s != nil && s.conf() != nil {
+		max = s.conf().Core.EffectiveWatchesConfig().SnapshotMaxBytes
 	}
 	return capWatchSnapshotJSON(data, max)
 }
@@ -1205,7 +1205,7 @@ func (s *graphjinService) updateWatchRunnerTransientError(
 		return watchRetryBaseBackoff, false
 	}
 	failureCount := int64MapValue(row, "failure_count") + 1
-	maxFailures := s.conf.Core.EffectiveWatchesConfig().RetryMaxFailures
+	maxFailures := s.conf().Core.EffectiveWatchesConfig().RetryMaxFailures
 	if maxFailures <= 0 {
 		maxFailures = 5
 	}
@@ -1287,7 +1287,7 @@ func (s *graphjinService) pruneWatchEvents(ctx context.Context, def *watchRuntim
 	if def == nil {
 		return nil
 	}
-	cfg := s.conf.Core.EffectiveWatchesConfig()
+	cfg := s.conf().Core.EffectiveWatchesConfig()
 	rows, err := s.internalStoreAllRows(ctx, "watch_events", `where: { watch_id: { eq: $watch_id } }`, `id watch_id created_at`, map[string]any{"watch_id": def.ID})
 	if err != nil {
 		return err

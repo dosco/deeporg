@@ -82,7 +82,7 @@ func (s *graphjinService) previewWatchCleanup(ctx context.Context, opts watchCle
 	admin := s.identityRoleIsAdmin(ctx)
 	staleHours := opts.StaleHours
 	if staleHours <= 0 {
-		staleHours = s.conf.Core.EffectiveWatchesConfig().EventRetentionHours
+		staleHours = s.conf().Core.EffectiveWatchesConfig().EventRetentionHours
 	}
 	if staleHours <= 0 {
 		staleHours = 168
@@ -90,7 +90,7 @@ func (s *graphjinService) previewWatchCleanup(ctx context.Context, opts watchCle
 	out.StaleHours = staleHours
 	staleCutoff := time.Now().UTC().Add(-time.Duration(staleHours) * time.Hour)
 	retentionCutoff := time.Time{}
-	if hours := s.conf.Core.EffectiveWatchesConfig().EventRetentionHours; hours > 0 {
+	if hours := s.conf().Core.EffectiveWatchesConfig().EventRetentionHours; hours > 0 {
 		retentionCutoff = time.Now().UTC().Add(-time.Duration(hours) * time.Hour)
 	}
 

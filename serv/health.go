@@ -26,7 +26,7 @@ const defaultHealthPingTimeout = 5 * time.Second
 func healthCheckHandler(s1 *HttpService) http.Handler {
 	h := func(w http.ResponseWriter, r *http.Request) {
 		s := s1.Load().(*graphjinService)
-		pingTimeout := s.conf.DB.PingTimeout
+		pingTimeout := s.conf().DB.PingTimeout
 		if pingTimeout <= 0 {
 			pingTimeout = defaultHealthPingTimeout
 		}
@@ -43,7 +43,7 @@ func healthCheckHandler(s1 *HttpService) http.Handler {
 			// restarts a failing program kill the server before anyone can
 			// finish setup, so the install is healthy while its own store
 			// answers.
-			if store := s.dbs[s.managedArtifactDB]; store != nil {
+			if store := s.dbs()[s.managedArtifactDB()]; store != nil {
 				if err := store.PingContext(c1); err != nil {
 					spanError(span, err)
 

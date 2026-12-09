@@ -45,7 +45,7 @@ func TestWatchRetryMaxFailuresDefault(t *testing.T) {
 
 func TestWatchRunnerTransientErrorKeepsStatusActiveThenTerminates(t *testing.T) {
 	db, svc := newSQLiteWatchService(t, 20)
-	svc.conf.Core.Watches.RetryMaxFailures = 2
+	svc.conf().Core.Watches.RetryMaxFailures = 2
 	if err := svc.initArtifactsBeforeCore(); err != nil {
 		t.Fatalf("initArtifactsBeforeCore: %v", err)
 	}
@@ -96,7 +96,7 @@ func TestWatchRunnerTransientErrorKeepsStatusActiveThenTerminates(t *testing.T) 
 
 func TestWatchSubscriptionSessionExitsOnMemberDone(t *testing.T) {
 	db, svc := newSQLiteWatchService(t, 20)
-	svc.conf.SubsPollDuration = 100 * time.Millisecond
+	svc.conf().SubsPollDuration = 100 * time.Millisecond
 	if err := svc.initArtifactsBeforeCore(); err != nil {
 		t.Fatalf("initArtifactsBeforeCore: %v", err)
 	}
@@ -123,7 +123,7 @@ func TestWatchSubscriptionSessionExitsOnMemberDone(t *testing.T) {
 		exit, _ := svc.watchSubscriptionSession(ctx, &def, member)
 		result <- exit
 	}()
-	svc.gj.Close()
+	svc.gj().Close()
 	select {
 	case exit := <-result:
 		if exit != watchSessionReconnect {
@@ -136,12 +136,12 @@ func TestWatchSubscriptionSessionExitsOnMemberDone(t *testing.T) {
 
 func TestWatchRunnerResubscribesAfterMemberDone(t *testing.T) {
 	db, svc := newSQLiteWatchService(t, 20)
-	svc.conf.SubsPollDuration = 100 * time.Millisecond
+	svc.conf().SubsPollDuration = 100 * time.Millisecond
 	if err := svc.initArtifactsBeforeCore(); err != nil {
 		t.Fatalf("initArtifactsBeforeCore: %v", err)
 	}
 	startSQLiteWatchCore(t, svc, db)
-	firstCore := svc.gj
+	firstCore := svc.gj()
 	startSQLiteWatchCore(t, svc, db)
 	cp := newWatchControlPlane(svc)
 	ownerCtx := contextWithUserRole(artifactUserCtx("user_1"), "analyst")

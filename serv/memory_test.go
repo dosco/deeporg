@@ -12,8 +12,8 @@ import (
 func newSQLiteMemoryService(t *testing.T) (*graphjinService, artifactControlPlane) {
 	t.Helper()
 	svc := newSQLiteThreadService(t)
-	svc.conf.Memory = MemoryConfig{Enabled: true, RecallLimit: 2, MaxPerOwner: 3}
-	svc.conf.Agent.Lead.Enabled = true
+	svc.conf().Memory = MemoryConfig{Enabled: true, RecallLimit: 2, MaxPerOwner: 3}
+	svc.conf().Agent.Lead.Enabled = true
 	return svc, newArtifactControlPlane(svc)
 }
 
@@ -87,7 +87,7 @@ func TestMemoryScopesAndPublishing(t *testing.T) {
 
 func TestMemoryRecallRanksAndInjects(t *testing.T) {
 	svc, cp := newSQLiteMemoryService(t)
-	svc.conf.Memory.MaxPerOwner = 10
+	svc.conf().Memory.MaxPerOwner = 10
 	ctx := threadUserCtx("alice")
 	addMemory(t, cp, ctx, "Fiscal year starts in April.")
 	addMemory(t, cp, ctx, "Use EUR as the currency for revenue.")

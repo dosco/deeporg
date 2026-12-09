@@ -306,10 +306,10 @@ func missingLocalKeystoreKeyError(paths []string) error {
 }
 
 func (s *graphjinService) localKeystore() (*localKeystore, error) {
-	if s == nil || s.conf == nil {
+	if s == nil || s.conf() == nil {
 		return nil, fmt.Errorf("config not available")
 	}
-	ks, err := newLocalKeystore(s.conf)
+	ks, err := newLocalKeystore(s.conf())
 	if err != nil {
 		return nil, err
 	}

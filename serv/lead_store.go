@@ -146,7 +146,7 @@ func (st graphLeadStore) graphql(ctx context.Context, query string, vars map[str
 	if err != nil {
 		return err
 	}
-	res, err := st.s.gj.GraphQL(ctx, query, raw, &core.RequestConfig{})
+	res, err := st.s.gj().GraphQL(ctx, query, raw, &core.RequestConfig{})
 	if err != nil {
 		return err
 	}

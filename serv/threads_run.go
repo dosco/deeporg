@@ -56,7 +56,7 @@ func (s *graphjinService) prepareThreadRunWith(ctx context.Context, threadID str
 	}
 	// The thread is the authoritative history; a caller-supplied history
 	// would let two clients of one thread disagree about what was said.
-	history, err := s.threadHistory(ctx, threadID, s.conf.Core.EffectiveThreadsConfig().HistoryTurns)
+	history, err := s.threadHistory(ctx, threadID, s.conf().Core.EffectiveThreadsConfig().HistoryTurns)
 	if err != nil {
 		return nil, err
 	}
@@ -113,7 +113,7 @@ func (r *threadRun) nextSeq() int64 {
 func (r *threadRun) record(ctx context.Context, emit threadRunEmit, kind string, payload any) {
 	// Stored events are replayed to any client of the run, so they are
 	// sanitized before they are persisted, not just before they are streamed.
-	payload = gjagent.SanitizeValue(payload, configuredAgentSecret(agentConfigFromService(r.s.conf)))
+	payload = gjagent.SanitizeValue(payload, configuredAgentSecret(agentConfigFromService(r.s.conf())))
 	seq := r.nextSeq()
 	if err := r.s.appendRunEvent(ctx, r.runID, seq, kind, payload); err != nil && r.s.log != nil {
 		r.s.log.Warnf("run %s: persist %s event: %v", r.runID, kind, err)
@@ -161,7 +161,7 @@ func (r *threadRun) execute(ctx context.Context, runner graphjinAgentRunner, req
 		// The reply text streams live as "delta" events. They are not stored
 		// and carry no id: a client that reconnects gets the stored actions
 		// and the final result, which is the authoritative answer.
-		secret := configuredAgentSecret(agentConfigFromService(s.conf))
+		secret := configuredAgentSecret(agentConfigFromService(s.conf()))
 		req.OnAnswer = func(text string, reset bool) {
 			emit(0, "delta", map[string]any{"text": gjagent.SanitizeText(text, secret), "reset": reset})
 		}
@@ -235,7 +235,7 @@ func (r *threadRun) execute(ctx context.Context, runner graphjinAgentRunner, req
 // monitor renews the run lease and watches for a cancel requested on any
 // replica until stop closes.
 func (r *threadRun) monitor(ctx context.Context, stop <-chan struct{}, onStop func(reason string)) {
-	lease := time.Duration(r.s.conf.Core.EffectiveThreadsConfig().RunLeaseSeconds) * time.Second
+	lease := time.Duration(r.s.conf().Core.EffectiveThreadsConfig().RunLeaseSeconds) * time.Second
 	renewEvery := lease / 3
 	if renewEvery < runCancelPollInterval {
 		renewEvery = runCancelPollInterval
@@ -271,7 +271,7 @@ func (r *threadRun) monitor(ctx context.Context, stop <-chan struct{}, onStop fu
 // storedResponseJSON keeps the full response with the message so the console
 // can re-render it; oversized responses drop their data and trace.
 func (s *graphjinService) storedResponseJSON(resp gjagent.Response) string {
-	limit := s.conf.Core.EffectiveThreadsConfig().ResponseMaxBytes
+	limit := s.conf().Core.EffectiveThreadsConfig().ResponseMaxBytes
 	raw, err := json.Marshal(resp)
 	if err != nil {
 		return ""

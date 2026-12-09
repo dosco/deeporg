@@ -79,23 +79,21 @@ type HookFn func(*core.Result)
 type graphjinService struct {
 	artifactProjectionRefreshes atomic.Int64
 
-	log                    *zap.SugaredLogger // logger
-	zlog                   *zap.Logger        // faster logger
-	logLevel               int                // log level
-	conf                   *Config            // parsed config
-	dbs                    map[string]*sql.DB // named database connections (all equal)
-	columnValuesMu         sync.Mutex         // guards the enum-value sampling attempt
-	columnValuesSampled    bool               // true once an attempt actually ran
+	log      *zap.SugaredLogger // logger
+	zlog     *zap.Logger        // faster logger
+	logLevel int                // log level
+
+	// rt holds what a config apply swaps: the config, the engine, the
+	// connections and the system databases. Read it through the accessors in
+	// runtime_state.go; a commit publishes a new snapshot in one store.
+	rt                     atomic.Pointer[runtimeSnapshot]
+	rtWriteMu              sync.Mutex // serializes the setters' copy-on-write
+	columnValuesMu         sync.Mutex // guards the enum-value sampling attempt
+	columnValuesSampled    bool       // true once an attempt actually ran
 	columnValues           map[string][]string
-	managedDBs             map[string]managedDB
 	startupReadOnlyDBs     map[string]bool
 	startupReadOnlySources map[string]bool
-	runtimeCore            *core.Config
 	secretStore            *localKeystore
-	metadataDB             string
-	managedArtifactDB      string
-	systemNanoDB           *core.NanoDB
-	gj                     *core.GraphJin
 	disc                   *DiscoveryManager
 	discovery              *discoveryGenerationManager
 	semantic               *semanticCatalogIndex
@@ -126,9 +124,10 @@ type graphjinService struct {
 	cursorCache     CursorCache   // MCP cursor cache for short numeric IDs
 	runtimeEvents   runtimeEventStore
 	runtimeEventsMu sync.RWMutex
-	// runtimeSwapMu is held while a config apply swaps in a new runtime (conf,
-	// engine, connections, system databases). Background loops that read
-	// those fields hold it for reading, so they never see half a swap.
+	// runtimeSwapMu is held while a config apply publishes a new runtime (see
+	// runtimeSnapshot). Background loops hold it for reading so one refresh
+	// sees one runtime throughout, and the engine it uses is not closed under
+	// it.
 	runtimeSwapMu        runtimeSwapLock
 	configPreviews       *configPreviewStore
 	configMu             sync.Mutex
@@ -173,15 +172,15 @@ type graphjinService struct {
 // anyDB returns any single connection from the dbs map (for callers
 // that just need a live connection, e.g. health checks, DDL, listing).
 func (s *graphjinService) anyDB() *sql.DB {
-	names := make([]string, 0, len(s.dbs))
-	for name := range s.dbs {
-		if name != s.managedArtifactDB {
+	names := make([]string, 0, len(s.dbs()))
+	for name := range s.dbs() {
+		if name != s.managedArtifactDB() {
 			names = append(names, name)
 		}
 	}
 	sort.Strings(names)
 	for _, name := range names {
-		if db := s.dbs[name]; db != nil {
+		if db := s.dbs()[name]; db != nil {
 			return db
 		}
 	}
@@ -190,11 +189,11 @@ func (s *graphjinService) anyDB() *sql.DB {
 
 // buildCoreOptions returns core.Option slice including OptionSetDatabases.
 func (s *graphjinService) buildCoreOptions() []core.Option {
-	return s.buildCoreOptionsWithDBs(s.dbs)
+	return s.buildCoreOptionsWithDBs(s.dbs())
 }
 
 func (s *graphjinService) buildCoreOptionsWithDBs(dbs map[string]*sql.DB) []core.Option {
-	return s.buildCoreOptionsFor(dbs, s.managedDBs)
+	return s.buildCoreOptionsFor(dbs, s.managedDBs())
 }
 
 func (s *graphjinService) buildCoreOptionsFor(dbs map[string]*sql.DB, managedDBs map[string]managedDB) []core.Option {
@@ -218,66 +217,66 @@ func (s *graphjinService) buildCoreOptionsFor(dbs map[string]*sql.DB, managedDBs
 		core.OptionSetReservedRoleAuthorizer(live.authorizeReservedRole),
 	}
 	opts = append(opts, s.coreOptions...)
-	if s.conf != nil && (s.conf.systemControlPlaneEnabled() || s.conf.workflowsEnabled()) {
-		targetDB := s.metadataDB
+	if s.conf() != nil && (s.conf().systemControlPlaneEnabled() || s.conf().workflowsEnabled()) {
+		targetDB := s.metadataDB()
 		if targetDB == "" {
 			targetDB = core.DefaultDBName
 		}
 		for _, dbName := range s.managedSystemRootDatabases(targetDB) {
 			opts = append(opts, core.OptionSetManagedMutationHandler(dbName, controlPlane))
 		}
-		if s.conf.Core.Artifacts.Enabled {
+		if s.conf().Core.Artifacts.Enabled {
 			for _, dbName := range s.managedSystemRootDatabases(targetDB) {
 				opts = append(opts, core.OptionSetManagedQueryHandler(dbName, s.guardQuery(controlPlane)))
 			}
 		}
 	}
-	if s.conf != nil && s.conf.runtimeRootRegistered() {
-		targetDB := s.metadataDB
+	if s.conf() != nil && s.conf().runtimeRootRegistered() {
+		targetDB := s.metadataDB()
 		if targetDB == "" {
 			targetDB = core.DefaultDBName
 		}
 		opts = append(opts, core.OptionSetManagedQueryHandler(targetDB, s.guardQuery(runtimeQueryHandler{service: live})))
 	}
-	if s.conf != nil && s.conf.Core.Artifacts.Enabled {
-		targetDB := s.metadataDB
+	if s.conf() != nil && s.conf().Core.Artifacts.Enabled {
+		targetDB := s.metadataDB()
 		if targetDB == "" {
 			targetDB = core.DefaultDBName
 		}
 		opts = append(opts, core.OptionSetManagedQueryHandler(targetDB, s.guardQuery(revisions)))
 		for _, dbName := range s.managedSystemRootDatabases(targetDB) {
-			if s.systemNanoDB == nil {
+			if s.systemNanoDB() == nil {
 				opts = append(opts, core.OptionSetManagedQueryHandler(dbName, s.guardQuery(artifacts)))
 			}
 			opts = append(opts, core.OptionSetManagedMutationHandler(dbName, artifacts))
 		}
 	}
-	if s.conf != nil && s.watchesEnabled() {
-		targetDB := s.metadataDB
+	if s.conf() != nil && s.watchesEnabled() {
+		targetDB := s.metadataDB()
 		if targetDB == "" {
 			targetDB = core.DefaultDBName
 		}
 		for _, dbName := range s.managedSystemRootDatabases(targetDB) {
-			if s.systemNanoDB == nil {
+			if s.systemNanoDB() == nil {
 				opts = append(opts, core.OptionSetManagedQueryHandler(dbName, s.guardQuery(watches)))
 			}
 			opts = append(opts, core.OptionSetManagedMutationHandler(dbName, watches))
 		}
 	}
-	if s.conf != nil && s.tasksEnabled() {
-		targetDB := s.metadataDB
+	if s.conf() != nil && s.tasksEnabled() {
+		targetDB := s.metadataDB()
 		if targetDB == "" {
 			targetDB = core.DefaultDBName
 		}
 		for _, dbName := range s.managedSystemRootDatabases(targetDB) {
-			if s.systemNanoDB == nil {
+			if s.systemNanoDB() == nil {
 				opts = append(opts, core.OptionSetManagedQueryHandler(dbName, s.guardQuery(tasks)))
 			}
 			opts = append(opts, core.OptionSetManagedMutationHandler(dbName, tasks))
 		}
 	}
-	if s.conf != nil && s.threadsEnabled() {
-		targetDB := s.metadataDB
+	if s.conf() != nil && s.threadsEnabled() {
+		targetDB := s.metadataDB()
 		if targetDB == "" {
 			targetDB = core.DefaultDBName
 		}
@@ -287,8 +286,8 @@ func (s *graphjinService) buildCoreOptionsFor(dbs map[string]*sql.DB, managedDBs
 			opts = append(opts, core.OptionSetManagedMutationHandler(dbName, threads))
 		}
 	}
-	if s.conf != nil && s.approvalsEnabled() {
-		targetDB := s.metadataDB
+	if s.conf() != nil && s.approvalsEnabled() {
+		targetDB := s.metadataDB()
 		if targetDB == "" {
 			targetDB = core.DefaultDBName
 		}
@@ -298,8 +297,8 @@ func (s *graphjinService) buildCoreOptionsFor(dbs map[string]*sql.DB, managedDBs
 			opts = append(opts, core.OptionSetManagedMutationHandler(dbName, approvals))
 		}
 	}
-	if s.conf != nil && s.notificationsEnabled() {
-		targetDB := s.metadataDB
+	if s.conf() != nil && s.notificationsEnabled() {
+		targetDB := s.metadataDB()
 		if targetDB == "" {
 			targetDB = core.DefaultDBName
 		}
@@ -318,8 +317,8 @@ func (s *graphjinService) buildCoreOptionsFor(dbs map[string]*sql.DB, managedDBs
 	if len(dbs) > 0 {
 		opts = append(opts, core.OptionSetDatabases(dbs))
 	}
-	if s.systemNanoDB != nil && s.metadataDB != "" {
-		opts = append(opts, core.OptionSetNanoDatabases(map[string]*core.NanoDB{s.metadataDB: s.systemNanoDB}))
+	if s.systemNanoDB() != nil && s.metadataDB() != "" {
+		opts = append(opts, core.OptionSetNanoDatabases(map[string]*core.NanoDB{s.metadataDB(): s.systemNanoDB()}))
 	}
 	for name, managed := range managedDBs {
 		if managed.handle != nil {
@@ -355,10 +354,10 @@ func (s *graphjinService) buildCoreOptionsForState(
 // live config lock and acts on the live service.
 func (s *graphjinService) scopedCopy(conf *Config, metadataDB, managedArtifactDB string, systemNanoDB *core.NanoDB) *graphjinService {
 	scoped := s.stagedView()
-	scoped.conf = conf
-	scoped.metadataDB = metadataDB
-	scoped.managedArtifactDB = managedArtifactDB
-	scoped.systemNanoDB = systemNanoDB
+	scoped.setConf(conf)
+	scoped.setMetadataDB(metadataDB)
+	scoped.setManagedArtifactDB(managedArtifactDB)
+	scoped.setSystemNanoDB(systemNanoDB)
 	return scoped
 }
 
@@ -417,7 +416,7 @@ func NewGraphJinService(conf *Config, options ...Option) (*HttpService, error) {
 	s1 := &HttpService{opt: options, cpath: conf.ConfigPath}
 	s1.Store(s)
 
-	if s.conf.WatchAndReload {
+	if s.conf().WatchAndReload {
 		initConfigWatcher(s1)
 	}
 
@@ -508,15 +507,15 @@ func (s *graphjinService) closeServResources() {
 	}
 	s.revisionConsumerWG.Wait()
 	s.revisionSignalWG.Wait()
-	if s.gj != nil {
-		s.gj.Close()
+	if s.gj() != nil {
+		s.gj().Close()
 	}
 	if s.cache != nil {
 		s.cache.Close() //nolint:errcheck
 	}
 	s.closeRuntimeEvents()
 	closedManaged := s.closeManagedDBs(nil)
-	for name, db := range s.dbs {
+	for name, db := range s.dbs() {
 		if _, ok := closedManaged[name]; ok {
 			continue
 		}
@@ -533,10 +532,10 @@ func (s *graphjinService) closeServResources() {
 // DefaultDBName key in the dbs map for backward compatibility.
 func OptionSetDB(db *sql.DB) Option {
 	return func(s *graphjinService) error {
-		if s.dbs == nil {
-			s.dbs = make(map[string]*sql.DB)
+		if s.dbs() == nil {
+			s.setDBs(make(map[string]*sql.DB))
 		}
-		s.dbs[core.DefaultDBName] = db
+		s.dbs()[core.DefaultDBName] = db
 		return nil
 	}
 }
@@ -547,12 +546,12 @@ func OptionSetDatabases(dbs map[string]*sql.DB) Option {
 		if len(dbs) == 0 {
 			return nil
 		}
-		if s.dbs == nil {
-			s.dbs = make(map[string]*sql.DB, len(dbs))
+		if s.dbs() == nil {
+			s.setDBs(make(map[string]*sql.DB, len(dbs)))
 		}
 		for name, db := range dbs {
 			if db != nil {
-				s.dbs[name] = db
+				s.dbs()[name] = db
 			}
 		}
 		return nil
@@ -699,7 +698,7 @@ func OptionSetMinLogLevel(level string) Option {
 // OptionSetLogOutput sets the log output writer (e.g., os.Stderr for MCP stdio mode)
 func OptionSetLogOutput(output zapcore.WriteSyncer) Option {
 	return func(s *graphjinService) error {
-		zlog := util.NewLoggerWithOutput(s.conf.ShouldUseJSONLogs(), output)
+		zlog := util.NewLoggerWithOutput(s.conf().ShouldUseJSONLogs(), output)
 		s.zlog = zlog
 		s.log = zlog.Sugar()
 		return nil
@@ -727,19 +726,18 @@ func newGraphJinService(conf *Config, dbs map[string]*sql.DB, options ...Option)
 	zlog := util.NewLogger(conf.ShouldUseJSONLogs())
 	prod := conf.Serv.Production
 
-	s := &graphjinService{
-		conf:           conf,
-		zlog:           zlog,
-		log:            zlog.Sugar(),
-		dbs:            dbs,
-		managedDBs:     make(map[string]managedDB),
+	s := seedRuntime(&graphjinService{
+
+		zlog: zlog,
+		log:  zlog.Sugar(),
+
 		configPreviews: newConfigPreviewStore(),
 		chash:          conf.hash,
 		prod:           prod,
 		tracer:         otel.Tracer("graphjin.com/serv"),
-	}
-	if s.dbs == nil {
-		s.dbs = make(map[string]*sql.DB)
+	}, runtimeSnapshot{conf: conf, dbs: dbs, managedDBs: make(map[string]managedDB)})
+	if s.dbs() == nil {
+		s.setDBs(make(map[string]*sql.DB))
 	}
 
 	if err := s.initConfig(); err != nil {
@@ -748,66 +746,66 @@ func newGraphJinService(conf *Config, dbs map[string]*sql.DB, options ...Option)
 	s.captureStartupReadOnlyPolicy()
 
 	// Default raw MCP execution to true in dev mode when MCP is enabled.
-	if !s.conf.Serv.Production && !s.conf.mcpDisabled() {
-		if s.conf.viper != nil && !s.conf.viper.IsSet("mcp.allow_raw_queries") {
-			s.conf.MCP.AllowRawQueries = true
+	if !s.conf().Serv.Production && !s.conf().mcpDisabled() {
+		if s.conf().viper != nil && !s.conf().viper.IsSet("mcp.allow_raw_queries") {
+			s.conf().MCP.AllowRawQueries = true
 			s.log.Info("MCP raw GraphQL execution enabled by default (dev mode)")
 		}
-		if s.conf.viper != nil && !s.conf.viper.IsSet("mcp.allow_mutations") {
-			s.conf.MCP.AllowMutations = true
+		if s.conf().viper != nil && !s.conf().viper.IsSet("mcp.allow_mutations") {
+			s.conf().MCP.AllowMutations = true
 			s.log.Info("MCP raw GraphQL mutations enabled by default (dev mode)")
 		}
 	}
 
 	// Default AllowConfigUpdates to true in dev mode when MCP is enabled
-	if !s.conf.Serv.Production && !s.conf.mcpDisabled() {
+	if !s.conf().Serv.Production && !s.conf().mcpDisabled() {
 		// Only set default if not explicitly configured by user
-		if s.conf.viper != nil && !s.conf.viper.IsSet("mcp.allow_config_updates") {
-			s.conf.MCP.AllowConfigUpdates = true
+		if s.conf().viper != nil && !s.conf().viper.IsSet("mcp.allow_config_updates") {
+			s.conf().MCP.AllowConfigUpdates = true
 			s.log.Info("MCP config updates enabled by default (dev mode)")
 		}
 	}
 
 	// Default AllowSchemaReload to true in dev mode when MCP is enabled
-	if !s.conf.Serv.Production && !s.conf.mcpDisabled() {
-		if s.conf.viper != nil && !s.conf.viper.IsSet("mcp.allow_schema_reload") {
-			s.conf.MCP.AllowSchemaReload = true
+	if !s.conf().Serv.Production && !s.conf().mcpDisabled() {
+		if s.conf().viper != nil && !s.conf().viper.IsSet("mcp.allow_schema_reload") {
+			s.conf().MCP.AllowSchemaReload = true
 			s.log.Info("MCP schema reload enabled by default (dev mode)")
 		}
 	}
 
 	// Default AllowSchemaUpdates to true in dev mode when MCP is enabled
-	if !s.conf.Serv.Production && !s.conf.mcpDisabled() {
-		if s.conf.viper != nil && !s.conf.viper.IsSet("mcp.allow_schema_updates") {
-			s.conf.MCP.AllowSchemaUpdates = true
+	if !s.conf().Serv.Production && !s.conf().mcpDisabled() {
+		if s.conf().viper != nil && !s.conf().viper.IsSet("mcp.allow_schema_updates") {
+			s.conf().MCP.AllowSchemaUpdates = true
 			s.log.Info("MCP schema updates enabled by default (dev mode)")
 		}
 	}
 
 	// Default AllowWorkflowUpdates to true in dev mode when MCP is enabled
-	if !s.conf.Serv.Production && !s.conf.mcpDisabled() {
-		if s.conf.viper != nil && !s.conf.viper.IsSet("mcp.allow_workflow_updates") {
-			s.conf.MCP.AllowWorkflowUpdates = true
+	if !s.conf().Serv.Production && !s.conf().mcpDisabled() {
+		if s.conf().viper != nil && !s.conf().viper.IsSet("mcp.allow_workflow_updates") {
+			s.conf().MCP.AllowWorkflowUpdates = true
 			s.log.Info("MCP workflow updates enabled by default (dev mode)")
 		}
 	}
 
 	// Default legacy MCP workflow execution to true in dev mode when MCP is enabled.
-	if !s.conf.Serv.Production && !s.conf.mcpDisabled() {
-		if s.conf.viper != nil && !s.conf.viper.IsSet("mcp.allow_workflow_execution") {
-			s.conf.MCP.AllowWorkflowExecution = true
+	if !s.conf().Serv.Production && !s.conf().mcpDisabled() {
+		if s.conf().viper != nil && !s.conf().viper.IsSet("mcp.allow_workflow_execution") {
+			s.conf().MCP.AllowWorkflowExecution = true
 			s.log.Info("MCP workflow execution enabled by default (dev mode)")
 		}
 	}
 
 	// Default AllowDevTools to true in dev mode when MCP is enabled
-	if !s.conf.Serv.Production && !s.conf.mcpDisabled() {
-		if s.conf.viper != nil && !s.conf.viper.IsSet("mcp.allow_dev_tools") {
-			s.conf.MCP.AllowDevTools = true
+	if !s.conf().Serv.Production && !s.conf().mcpDisabled() {
+		if s.conf().viper != nil && !s.conf().viper.IsSet("mcp.allow_dev_tools") {
+			s.conf().MCP.AllowDevTools = true
 			s.log.Info("MCP dev tools enabled by default (dev mode)")
 		}
 	}
-	applySourceCapabilityMCPDefaults(s.conf)
+	applySourceCapabilityMCPDefaults(s.conf())
 
 	if err := s.initFS(); err != nil {
 		return nil, err
@@ -856,13 +854,13 @@ func newGraphJinService(conf *Config, dbs map[string]*sql.DB, options ...Option)
 	}
 
 	// Initialize built-in OIDC login (non-fatal if disabled)
-	if s.conf.AuthLogin.Enabled {
+	if s.conf().AuthLogin.Enabled {
 		als, err := s.initAuthLogin(context.Background())
 		if err != nil {
 			return nil, fmt.Errorf("auth_login: %w", err)
 		}
 		s.authLogin = als
-		s.log.Infof("auth_login: enabled (oidc issuer: %s)", s.conf.AuthLogin.OIDC.IssuerURL)
+		s.log.Infof("auth_login: enabled (oidc issuer: %s)", s.conf().AuthLogin.OIDC.IssuerURL)
 	}
 
 	// Local accounts: email and password sign-in for an agentic server.
@@ -882,7 +880,7 @@ func newGraphJinService(conf *Config, dbs map[string]*sql.DB, options ...Option)
 		return nil, fmt.Errorf("mcp sign-in: %w", err)
 	}
 	s.accountOAuth = accountOAuth
-	s.conf.accountOAuth = accountOAuth != nil
+	s.conf().accountOAuth = accountOAuth != nil
 	// A copy of a server looks for setup changes other copies made.
 	s.startStoreWatch()
 
@@ -905,8 +903,8 @@ func newGraphJinService(conf *Config, dbs map[string]*sql.DB, options ...Option)
 		if isNonRecoverableStartupError(err) {
 			return nil, err
 		}
-		if !s.conf.Serv.Production {
-			s.gj = nil // Ensure gj is nil so checkGraphJinInitialized() works
+		if !s.conf().Serv.Production {
+			s.setGJ(nil) // Ensure gj is nil so checkGraphJinInitialized() works
 			// ERR, not WRN: the server comes up but every query and
 			// everything downstream of the engine (semantic catalog index,
 			// watches, projections) is silently skipped, which is a failed
@@ -926,7 +924,7 @@ func newGraphJinService(conf *Config, dbs map[string]*sql.DB, options ...Option)
 			Severity:    "info",
 			Summary:     "GraphJin core initialized successfully.",
 			NextAction:  "Use gj_runtime after errors or before guarded workflow, config, or schema actions.",
-			SchemaReady: s.gj != nil && s.gj.SchemaReady(),
+			SchemaReady: s.gj() != nil && s.gj().SchemaReady(),
 		})
 		s.registerRuntimeSchemaCallbacks()
 		if werr := s.startLocalFilesystemCacheWatchers(); werr != nil {
@@ -956,27 +954,27 @@ func (s *graphjinService) normalStart() error {
 	if err := s.initMetadataGraphBeforeCore(); err != nil {
 		return err
 	}
-	if s.systemNanoDB == nil {
+	if s.systemNanoDB() == nil {
 		if err := s.ensureSystemHostDBBeforeCore(); err != nil {
 			return err
 		}
 	}
 	// Skip GraphJin core initialization if no database is configured (dev mode only)
-	if len(s.dbs) == 0 && (s.systemNanoDB == nil || !s.conf.Core.IsSourcesUsed()) {
-		if !s.conf.Serv.Production {
+	if len(s.dbs()) == 0 && (s.systemNanoDB() == nil || !s.conf().Core.IsSourcesUsed()) {
+		if !s.conf().Serv.Production {
 			s.log.Info("GraphJin core not initialized - waiting for database configuration via MCP")
 			return nil
 		}
 		return fmt.Errorf("no database source configured")
 	}
 
-	coreConf := &s.conf.Core
-	if s.runtimeCore != nil {
-		coreConf = s.runtimeCore
+	coreConf := &s.conf().Core
+	if s.runtimeCore() != nil {
+		coreConf = s.runtimeCore()
 	}
 	s.injectInternalStoreRole()
 	opts := s.buildCoreOptions()
-	if s.conf.DiscoveryCache.enabled() {
+	if s.conf().DiscoveryCache.enabled() {
 		manager, err := newDiscoveryGenerationManager(s)
 		if err != nil {
 			return err
@@ -996,15 +994,16 @@ func (s *graphjinService) normalStart() error {
 	}
 
 	var err error
-	s.gj, err = core.NewGraphJin(coreConf, s.anyDB(), opts...)
+	gj, err := core.NewGraphJin(coreConf, s.anyDB(), opts...)
+	s.setGJ(gj)
 	if err != nil {
 		return err
 	}
 	if err := s.refreshMetadataGraph(); err != nil {
 		return err
 	}
-	s.disc = NewDiscoveryManager(s.gj)
-	if s.conf.CatalogSearch.Semantic.Enabled {
+	s.disc = NewDiscoveryManager(s.gj())
+	if s.conf().CatalogSearch.Semantic.Enabled {
 		semantic, err := newSemanticCatalogIndex(s)
 		if err != nil {
 			s.log.Warnf("semantic catalog initialization failed; using lexical search: %s", redactRuntimeError(err))
@@ -1075,7 +1074,7 @@ func (s *HttpService) Deploy(conf *Config, options ...Option) error {
 		return nil
 	}
 
-	s1, err := newGraphJinService(conf, os.dbs, options...)
+	s1, err := newGraphJinService(conf, os.dbs(), options...)
 	if err != nil {
 		return err
 	}
@@ -1115,7 +1114,7 @@ func (s *HttpService) attach(mux Mux, ns *string) error {
 	s1 := s.Load().(*graphjinService)
 
 	ver := version
-	dep := s1.conf.name
+	dep := s1.conf().name
 
 	if ver == "" {
 		ver = "not-set"
@@ -1123,11 +1122,11 @@ func (s *HttpService) attach(mux Mux, ns *string) error {
 
 	fields := []zapcore.Field{
 		zap.String("version", ver),
-		zap.String("app-name", s1.conf.AppName),
+		zap.String("app-name", s1.conf().AppName),
 		zap.String("deployment-name", dep),
 		zap.String("env", os.Getenv("GO_ENV")),
 		// zap.Bool("hot-deploy", s1.conf.HotDeploy),
-		zap.Bool("production", s1.conf.Core.Production),
+		zap.Bool("production", s1.conf().Core.Production),
 	}
 
 	if s1.namespace != nil {
@@ -1203,7 +1202,7 @@ func (s *HttpService) WebUI(routePrefix, gqlEndpoint string) http.Handler {
 // GetGraphJin fetching internal GraphJin core
 func (s *HttpService) GetGraphJin() *core.GraphJin {
 	s1 := s.Load().(*graphjinService)
-	return s1.gj
+	return s1.gj()
 }
 
 // GetDB fetching internal db client (returns any connection from the pool)
@@ -1215,13 +1214,13 @@ func (s *HttpService) GetDB() *sql.DB {
 // Reload re-runs database discover and reinitializes service.
 func (s *HttpService) Reload() error {
 	s1 := s.Load().(*graphjinService)
-	if s1.gj == nil {
+	if s1.gj() == nil {
 		return errors.New("graphjin: engine not initialized")
 	}
 	if s1.discovery != nil {
 		return s1.discovery.RefreshNow(context.Background())
 	}
-	return s1.gj.Reload()
+	return s1.gj().Reload()
 }
 
 // spanStart starts the tracer

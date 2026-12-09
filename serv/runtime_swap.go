@@ -8,11 +8,12 @@ import (
 	"github.com/dosco/graphjin/core/v3"
 )
 
-// runtimeSwapLock guards the fields a config apply swaps when it commits a
-// new runtime: conf (whose Core it rewrites in place), the engine, the
-// connections and the system databases. A commit holds it for writing.
-// Readers that run beside requests, such as projection refreshes and the
-// system roots' read handlers, hold it for reading.
+// runtimeSwapLock is held for writing while a config apply publishes a new
+// runtime. The runtime itself is read without it (see runtimeSnapshot), so a
+// reader never races a commit. Readers that run beside requests, such as
+// projection refreshes and the system roots' read handlers, hold it for
+// reading so that one pass sees one runtime throughout and the commit does
+// not close the engine it is using.
 //
 // It prefers readers: a reader never waits for a commit that is only waiting
 // its turn, so a reader may take it again while it holds it (a projection

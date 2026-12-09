@@ -15,12 +15,11 @@ func newLegacySurfaceRouteHandler(t *testing.T, conf *Config) http.Handler {
 	t.Helper()
 
 	logger := zap.NewNop()
-	svc := &graphjinService{
-		conf: conf,
+	svc := seedRuntime(&graphjinService{
+
 		log:  logger.Sugar(),
 		zlog: logger,
-		gj:   &core.GraphJin{},
-	}
+	}, runtimeSnapshot{conf: conf, gj: &core.GraphJin{}})
 	hs := &HttpService{}
 	hs.Store(svc)
 

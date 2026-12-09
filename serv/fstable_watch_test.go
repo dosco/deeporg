@@ -93,18 +93,16 @@ func TestLocalFilesystemCacheWatcherInvalidatesOnFileChanges(t *testing.T) {
 
 func TestLocalFilesystemWatchRootsEnabledInProduction(t *testing.T) {
 	root := t.TempDir()
-	s := &graphjinService{
-		conf: &Config{
-			Core: Core{
-				Filesystems: []core.FilesystemConfig{{
-					Name:    "uploads",
-					Backend: "local",
-					Root:    root,
-				}},
-			},
-			Serv: Serv{Production: true},
+	s := seedRuntime(&graphjinService{}, runtimeSnapshot{conf: &Config{
+		Core: Core{
+			Filesystems: []core.FilesystemConfig{{
+				Name:    "uploads",
+				Backend: "local",
+				Root:    root,
+			}},
 		},
-	}
+		Serv: Serv{Production: true},
+	}})
 
 	roots, err := s.localFilesystemWatchRoots()
 	if err != nil {
@@ -117,19 +115,17 @@ func TestLocalFilesystemWatchRootsEnabledInProduction(t *testing.T) {
 
 func TestLocalFilesystemWatchRootsSkipReadOnly(t *testing.T) {
 	root := t.TempDir()
-	s := &graphjinService{
-		conf: &Config{
-			Core: Core{
-				Filesystems: []core.FilesystemConfig{{
-					Name:     "uploads",
-					Backend:  "local",
-					Root:     root,
-					ReadOnly: true,
-				}},
-			},
-			Serv: Serv{Production: true},
+	s := seedRuntime(&graphjinService{}, runtimeSnapshot{conf: &Config{
+		Core: Core{
+			Filesystems: []core.FilesystemConfig{{
+				Name:     "uploads",
+				Backend:  "local",
+				Root:     root,
+				ReadOnly: true,
+			}},
 		},
-	}
+		Serv: Serv{Production: true},
+	}})
 
 	roots, err := s.localFilesystemWatchRoots()
 	if err != nil {
@@ -148,18 +144,16 @@ func TestLocalFilesystemWatchRootsResolveAgainstConfigPath(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(configRoot, "files"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	s := &graphjinService{
-		conf: &Config{
-			Core: Core{
-				Filesystems: []core.FilesystemConfig{{
-					Name:    "uploads",
-					Backend: "local",
-					Root:    "files",
-				}},
-			},
-			Serv: Serv{Production: true, ConfigPath: configRoot},
+	s := seedRuntime(&graphjinService{}, runtimeSnapshot{conf: &Config{
+		Core: Core{
+			Filesystems: []core.FilesystemConfig{{
+				Name:    "uploads",
+				Backend: "local",
+				Root:    "files",
+			}},
 		},
-	}
+		Serv: Serv{Production: true, ConfigPath: configRoot},
+	}})
 
 	roots, err := s.localFilesystemWatchRoots()
 	if err != nil {

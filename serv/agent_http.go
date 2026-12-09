@@ -106,7 +106,7 @@ func (s1 *HttpService) apiV1AgentStatus(ns *string) http.Handler {
 			return
 		}
 
-		status := agentStatusFromConfig(agentConfigFromService(s.conf), ns, s.agentClientFactory != nil)
+		status := agentStatusFromConfig(agentConfigFromService(s.conf()), ns, s.agentClientFactory != nil)
 		status.ThreadsEnabled = s.threadsEnabled()
 		status.MemoryEnabled = s.memoryEnabled()
 		if profile := s.agentCapabilityProfile(r.Context()); profile != nil {
@@ -133,12 +133,12 @@ func (s1 *HttpService) apiV1Agent(ns *string) http.Handler {
 		start := time.Now()
 		s := s1.Load().(*graphjinService)
 		w.Header().Set("Content-Type", "application/json")
-		extendDeadlineForAgent(w, s.conf)
+		extendDeadlineForAgent(w, s.conf())
 		defer func() {
 			if recovered := recover(); recovered != nil {
 				secret := ""
 				if s != nil {
-					secret = configuredAgentSecret(agentConfigFromService(s.conf))
+					secret = configuredAgentSecret(agentConfigFromService(s.conf()))
 				}
 				message := gjagent.SanitizeText(fmt.Sprintf("agent handler panic: %v", recovered), secret)
 				if s != nil && s.log != nil {
@@ -152,7 +152,7 @@ func (s1 *HttpService) apiV1Agent(ns *string) http.Handler {
 		ctx, span := s.spanStart(ctx, "Agent Request", opts...)
 		defer span.End()
 
-		if !s.conf.agentEnabled() {
+		if !s.conf().agentEnabled() {
 			writeAgentError(w, http.StatusNotFound, "GraphJin agent is disabled")
 			return
 		}
@@ -175,7 +175,7 @@ func (s1 *HttpService) apiV1Agent(ns *string) http.Handler {
 		if err == nil {
 			err = json.Unmarshal(body, &threadRef)
 		}
-		if err == nil && !s.conf.Agent.Lead.Enabled && (threadRef.ThreadID != "" || len(req.History) != 0) {
+		if err == nil && !s.conf().Agent.Lead.Enabled && (threadRef.ThreadID != "" || len(req.History) != 0) {
 			err = errConversationNeedsLead
 		}
 		if err == nil && threadRef.ThreadID != "" && !s.threadsEnabled() {
@@ -194,7 +194,7 @@ func (s1 *HttpService) apiV1Agent(ns *string) http.Handler {
 
 		ctx = withWatchCreatedRecorder(s.applyIdentityContext(ctx))
 		if !auth.IsAuth(ctx) {
-			writeAgentError(w, http.StatusUnauthorized, agentSignInMessage(s.conf))
+			writeAgentError(w, http.StatusUnauthorized, agentSignInMessage(s.conf()))
 			return
 		}
 		// Capabilities is server-derived and json:"-", so it is never taken from the
@@ -205,7 +205,7 @@ func (s1 *HttpService) apiV1Agent(ns *string) http.Handler {
 		taskResolved := err == nil
 		var runner graphjinAgentRunner
 		if err == nil {
-			runner, err = s.agentEntryRunner(agentConfigFromService(s.conf))
+			runner, err = s.agentEntryRunner(agentConfigFromService(s.conf()))
 		}
 		if err == nil && threadRef.ThreadID != "" {
 			s.agentThreadTurn(ctx, w, r, threadRef.ThreadID, req, taskWarm, runner, start)
@@ -232,7 +232,7 @@ func (s1 *HttpService) apiV1Agent(ns *string) http.Handler {
 			}
 		}
 		status := agentHTTPStatus(err)
-		agentConf := agentConfigFromService(s.conf)
+		agentConf := agentConfigFromService(s.conf())
 		if err != nil {
 			info, publicErr := agentPublicFailure(agentConf, err)
 			spanError(span, publicErr)
@@ -358,7 +358,7 @@ func (s *graphjinService) agentSSE(ctx context.Context, w http.ResponseWriter, r
 	w.Header().Set("X-Accel-Buffering", "no")
 	w.WriteHeader(http.StatusOK)
 
-	agentConf := agentConfigFromService(s.conf)
+	agentConf := agentConfigFromService(s.conf())
 	secret := configuredAgentSecret(agentConf)
 	writeEvent := func(event string, payload any) {
 		payload = gjagent.SanitizeValue(payload, secret)
@@ -499,7 +499,7 @@ func logFailedDelegations(s *graphjinService, surface string, resp gjagent.Respo
 			"surface", surface,
 			"delegate", i+1,
 			"question", question,
-			"reason", gjagent.SanitizeText(strings.Join(reasons, "; "), configuredAgentSecret(agentConfigFromService(s.conf))),
+			"reason", gjagent.SanitizeText(strings.Join(reasons, "; "), configuredAgentSecret(agentConfigFromService(s.conf()))),
 		)
 	}
 }
@@ -622,7 +622,7 @@ func recordAgentRuntimeEvent(s *graphjinService, ctx context.Context, req gjagen
 	if s == nil {
 		return
 	}
-	conf := agentConfigFromService(s.conf)
+	conf := agentConfigFromService(s.conf())
 	resp = sanitizeAgentResponse(conf, resp)
 	if err != nil {
 		_, err = agentPublicFailure(conf, err)

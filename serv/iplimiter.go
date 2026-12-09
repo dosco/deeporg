@@ -38,8 +38,8 @@ func rateLimiter(s1 *HttpService, h http.Handler) http.Handler {
 		var err error
 		s := s1.Load().(*graphjinService)
 
-		if s.conf.RateLimiter.IPHeader != "" {
-			iph = r.Header.Get(s.conf.RateLimiter.IPHeader)
+		if s.conf().RateLimiter.IPHeader != "" {
+			iph = r.Header.Get(s.conf().RateLimiter.IPHeader)
 		} else {
 			iph = r.Header.Get("X-Forwarded-For")
 		}
@@ -62,8 +62,8 @@ func rateLimiter(s1 *HttpService, h http.Handler) http.Handler {
 		}
 
 		if !getIPLimiter(ip,
-			s.conf.RateLimiter.Rate,
-			s.conf.RateLimiter.Bucket).Allow() {
+			s.conf().RateLimiter.Rate,
+			s.conf().RateLimiter.Bucket).Allow() {
 			http.Error(w, "429 Too Many Requests", http.StatusTooManyRequests)
 			return
 		}

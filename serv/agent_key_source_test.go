@@ -65,9 +65,9 @@ func TestGJConfigSwitchesAgentModelSourceWithoutReload(t *testing.T) {
 
 	dbPath := createSQLiteDBFile(t, "agent-key.sqlite3", true)
 	ms := newTransactionalConfigMCPServerWithOptions(t, dbPath, false, viper.New())
-	ms.service.conf.MCP.AllowConfigUpdates = true
-	ms.service.conf.Agent = AgentConfig{Enabled: true, Provider: "anthropic", Model: "gpt-4.1-mini", BaseURL: oldSrv.URL, APIKeyFile: oldKey}
-	ms.service.conf.agentKeyFileDir = keyDir
+	ms.service.conf().MCP.AllowConfigUpdates = true
+	ms.service.conf().Agent = AgentConfig{Enabled: true, Provider: "anthropic", Model: "gpt-4.1-mini", BaseURL: oldSrv.URL, APIKeyFile: oldKey}
+	ms.service.conf().agentKeyFileDir = keyDir
 
 	// Every client the agent builds is recorded, then probed with one chat
 	// call so the test sees where that client sends requests and with what key.
@@ -82,7 +82,7 @@ func TestGJConfigSwitchesAgentModelSourceWithoutReload(t *testing.T) {
 		}
 		return client, err
 	}
-	gjBefore := ms.service.gj
+	gjBefore := ms.service.gj()
 
 	res, err := ms.handleUpdateCurrentConfig(context.Background(), newToolRequest(map[string]any{
 		"serv": map[string]any{"agent": map[string]any{
@@ -99,15 +99,15 @@ func TestGJConfigSwitchesAgentModelSourceWithoutReload(t *testing.T) {
 	if !out.Success || out.ReloadMode != servReloadHot || out.ReloadStrategy != "" {
 		t.Fatalf("expected a hot serv-only change with no core reload, got %+v", out)
 	}
-	if ms.service.gj != gjBefore {
+	if ms.service.gj() != gjBefore {
 		t.Fatal("the agent model-source change reloaded the GraphJin schema")
 	}
-	agent := ms.service.conf.Agent
+	agent := ms.service.conf().Agent
 	if agent.Provider != "openai" || agent.BaseURL != newSrv.URL || agent.APIKeyFile != newKey || agent.APIKeyEnv != "" {
 		t.Fatalf("live agent config = provider %q base %q file %q env %q", agent.Provider, agent.BaseURL, agent.APIKeyFile, agent.APIKeyEnv)
 	}
 
-	runner, err := ms.service.agentEntryRunner(agentConfigFromService(ms.service.conf))
+	runner, err := ms.service.agentEntryRunner(agentConfigFromService(ms.service.conf()))
 	if err != nil {
 		t.Fatalf("agent runner: %v", err)
 	}
@@ -141,9 +141,9 @@ func TestGJConfigBadModelSourceFailsRequestClosed(t *testing.T) {
 	writeAgentKey(t, keyFile, "sk-live")
 	dbPath := createSQLiteDBFile(t, "agent-bad.sqlite3", true)
 	ms := newTransactionalConfigMCPServerWithOptions(t, dbPath, false, viper.New())
-	ms.service.conf.MCP.AllowConfigUpdates = true
-	ms.service.conf.Agent = AgentConfig{Enabled: true, Provider: "openai", APIKeyFile: keyFile}
-	ms.service.conf.agentKeyFileDir = keyDir
+	ms.service.conf().MCP.AllowConfigUpdates = true
+	ms.service.conf().Agent = AgentConfig{Enabled: true, Provider: "openai", APIKeyFile: keyFile}
+	ms.service.conf().agentKeyFileDir = keyDir
 
 	apply := func(agent map[string]any) {
 		t.Helper()
@@ -158,7 +158,7 @@ func TestGJConfigBadModelSourceFailsRequestClosed(t *testing.T) {
 	}
 	run := func() error {
 		t.Helper()
-		runner, err := ms.service.agentEntryRunner(agentConfigFromService(ms.service.conf))
+		runner, err := ms.service.agentEntryRunner(agentConfigFromService(ms.service.conf()))
 		if err != nil {
 			return err
 		}

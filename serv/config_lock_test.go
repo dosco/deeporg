@@ -6,7 +6,7 @@ import (
 )
 
 func TestScopedCopySharesTheConfigLock(t *testing.T) {
-	parent := &graphjinService{conf: &Config{}}
+	parent := seedRuntime(&graphjinService{}, runtimeSnapshot{conf: &Config{}})
 	lock := parent.configLocker()
 	lock.Lock()
 	scoped := parent.scopedCopy(&Config{}, "", "", nil)
@@ -29,7 +29,7 @@ func TestScopedCopySharesTheConfigLock(t *testing.T) {
 }
 
 func TestScopedCopyHandlersBindToTheLiveService(t *testing.T) {
-	parent := &graphjinService{conf: &Config{}}
+	parent := seedRuntime(&graphjinService{}, runtimeSnapshot{conf: &Config{}})
 	scoped := parent.scopedCopy(&Config{}, "", "", nil)
 	if scoped.liveService() != parent {
 		t.Fatal("a scoped copy must report its parent as the live service")

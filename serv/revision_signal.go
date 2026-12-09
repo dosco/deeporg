@@ -25,7 +25,7 @@ type revisionSignal struct {
 }
 
 func (h revisionSignalHandler) ManagedQueryTables() []core.ManagedTable {
-	if h.service == nil || h.service.conf == nil || !h.service.conf.Artifacts.Enabled {
+	if h.service == nil || h.service.conf() == nil || !h.service.conf().Artifacts.Enabled {
 		return nil
 	}
 	return []core.ManagedTable{managedTable(revisionSignalRootTable, []core.ManagedColumn{
@@ -136,7 +136,7 @@ func (s *graphjinService) runRevisionSignals(
 	out chan<- revisionSignal,
 ) {
 	defer close(out)
-	if s == nil || s.gj == nil || domain == "" {
+	if s == nil || s.gj() == nil || domain == "" {
 		return
 	}
 
@@ -207,7 +207,7 @@ func (s *graphjinService) subscribeRevisionSignal(
 	if err != nil {
 		return nil, err
 	}
-	return s.gj.Subscribe(
+	return s.gj().Subscribe(
 		s.internalStoreContext(ctx),
 		`subscription graphjin_revision_signal($domain: String!) {
 			gj_internal_revision(where: { domain: { eq: $domain } }) {

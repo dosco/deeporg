@@ -29,7 +29,7 @@ var setupProviderRe = regexp.MustCompile(`^[a-z][a-z0-9-]{0,39}$`)
 
 // setupNeedsModel reports whether the built-in agent has no key to run with.
 func (s *graphjinService) setupNeedsModel() bool {
-	return s.storeBacked() && s.conf.agentEnabled() && !s.conf.Agent.APIKeyConfigured()
+	return s.storeBacked() && s.conf().agentEnabled() && !s.conf().Agent.APIKeyConfigured()
 }
 
 type setupModelRequest struct {
@@ -72,7 +72,7 @@ func (s *graphjinService) setupChooseModel(w http.ResponseWriter, r *http.Reques
 	}
 
 	// Check the key against the provider before keeping it.
-	candidate := s.conf.Agent
+	candidate := s.conf().Agent
 	candidate.Provider, candidate.Model = provider, model
 	checkCtx, cancel := context.WithTimeout(ctx, setupModelCheckTimeout)
 	err := gjagent.CheckAPIKey(checkCtx, candidate, key, s.agentClientFactory)
@@ -90,11 +90,11 @@ func (s *graphjinService) setupChooseModel(w http.ResponseWriter, r *http.Reques
 	defer lock.Unlock()
 	// The key first: a configuration that names a provider with no key would
 	// leave the agent off, while a key with no configuration changes nothing.
-	if err := writeStoredSecret(ctx, s.accounts.store, s.conf.storeSealKey, StoredModelKey, key); err != nil {
+	if err := writeStoredSecret(ctx, s.accounts.store, s.conf().storeSealKey, StoredModelKey, key); err != nil {
 		writeJSONStatus(w, http.StatusInternalServerError, map[string]any{"error": "could not save the key"})
 		return
 	}
-	if _, err := updateStoredConfig(ctx, s.accounts.store, s.conf.storeSealKey, func(doc string) (string, error) {
+	if _, err := updateStoredConfig(ctx, s.accounts.store, s.conf().storeSealKey, func(doc string) (string, error) {
 		return storedConfigWithModel(doc, provider, model)
 	}); err != nil {
 		writeStoredConfigUpdateError(w, err, "could not save the model choice")

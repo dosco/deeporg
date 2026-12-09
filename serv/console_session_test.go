@@ -175,8 +175,8 @@ func TestConsoleSessionRefusals(t *testing.T) {
 func TestConsoleDemoSessionCarriesConfiguredClaims(t *testing.T) {
 	hs, ah := newConsoleSessionService(t)
 	s := hs.Load().(*graphjinService)
-	s.conf.Core.Identity.RoleClaims = []string{"groups_role"}
-	s.conf.Core.Identity.NamespaceClaim = "tenant"
+	s.conf().Core.Identity.RoleClaims = []string{"groups_role"}
+	s.conf().Core.Identity.NamespaceClaim = "tenant"
 	s.demoSignIn = &DemoSignIn{UserID: "demo-operator", Role: "admin", AccountID: "acct_demo"}
 
 	rec := httptest.NewRecorder()
@@ -204,7 +204,7 @@ func TestConsoleDemoSessionCarriesConfiguredClaims(t *testing.T) {
 
 	// The demo identity is never offered by a server whose tokens it could
 	// not sign.
-	s.conf.Auth.JWT.Provider = "auth0"
+	s.conf().Auth.JWT.Provider = "auth0"
 	if s.demoSignInAvailable() {
 		t.Fatal("demo sign-in must not be offered for an external JWT provider")
 	}
@@ -240,7 +240,7 @@ func TestConsoleBootstrapOffersSignInThenSession(t *testing.T) {
 	}
 
 	// Header-trusting development servers never need a session.
-	s.conf.Auth.Development = true
+	s.conf().Auth.Development = true
 	if s.consoleSignInMethods() != nil {
 		t.Fatal("development auth must not offer console sign-in")
 	}

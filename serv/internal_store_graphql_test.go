@@ -14,7 +14,7 @@ func TestInternalStoreRoleCanQueryBlockedArtifactTable(t *testing.T) {
 	svc := newArtifactOverlayTestService(t, nil)
 	ctx := artifactUserCtx("user_1")
 
-	res, err := svc.gj.GraphQL(ctx, `query { _graphjin_artifacts { id name } }`, nil, nil)
+	res, err := svc.gj().GraphQL(ctx, `query { _graphjin_artifacts { id name } }`, nil, nil)
 	if err == nil && len(res.Errors) == 0 {
 		t.Fatalf("user role queried physical artifact table: %s", res.Data)
 	}
@@ -25,7 +25,7 @@ func TestInternalStoreRoleCanQueryBlockedArtifactTable(t *testing.T) {
 		t.Fatalf("physical artifact table should read as missing for user role, got %v", err)
 	}
 
-	res, err = svc.gj.GraphQL(svc.internalStoreContext(ctx), `query { _graphjin_artifacts { id name } }`, nil, nil)
+	res, err = svc.gj().GraphQL(svc.internalStoreContext(ctx), `query { _graphjin_artifacts { id name } }`, nil, nil)
 	if err != nil || len(res.Errors) != 0 {
 		t.Fatalf("internal role query failed: err=%v errors=%+v", err, res.Errors)
 	}
@@ -37,7 +37,7 @@ func TestExternalReservedInternalStoreRoleCannotQueryBlockedArtifactTable(t *tes
 	ctx = context.WithValue(ctx, core.UserRoleKey, graphjinInternalStoreRole)
 	ctx = context.WithValue(ctx, core.IdentityRolesKey, []string{graphjinInternalStoreRole})
 
-	res, err := svc.gj.GraphQL(ctx, `query { _graphjin_artifacts { id name owner_id } }`, nil, nil)
+	res, err := svc.gj().GraphQL(ctx, `query { _graphjin_artifacts { id name owner_id } }`, nil, nil)
 	if err == nil && len(res.Errors) == 0 {
 		t.Fatalf("external context assumed internal store role: %s", res.Data)
 	}
@@ -134,14 +134,14 @@ func TestStoreTablesAreUnreadableAsPlainTables(t *testing.T) {
 	}
 	for who, ctx := range identities {
 		for _, query := range queries {
-			res, err := svc.gj.GraphQL(ctx, query, nil, nil)
+			res, err := svc.gj().GraphQL(ctx, query, nil, nil)
 			if err == nil && len(res.Errors) == 0 {
 				t.Errorf("%s read a store table with %s: %s", who, query, res.Data)
 			}
 		}
 	}
 
-	res, err := svc.gj.GraphQL(svc.internalStoreContext(context.Background()), `query { _graphjin_artifacts { id } }`, nil, nil)
+	res, err := svc.gj().GraphQL(svc.internalStoreContext(context.Background()), `query { _graphjin_artifacts { id } }`, nil, nil)
 	if err != nil || len(res.Errors) != 0 {
 		t.Fatalf("internal role lost the store: err=%v errors=%+v", err, res.Errors)
 	}

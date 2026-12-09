@@ -52,5 +52,5 @@ func (s *graphjinService) recallMemories(ctx context.Context, query string) ([]m
 	if err != nil {
 		return nil, err
 	}
-	return s.rankMemoryRows(ctx, rows, query, s.conf.Memory.effectiveRecallLimit())
+	return s.rankMemoryRows(ctx, rows, query, s.conf().Memory.effectiveRecallLimit())
 }

@@ -92,7 +92,7 @@ type consoleSignIn struct {
 }
 
 func (s *graphjinService) consoleSignInMethods() *consoleSignIn {
-	if !consoleSessionsEnabled(s.conf) {
+	if !consoleSessionsEnabled(s.conf()) {
 		return nil
 	}
 	out := &consoleSignIn{}
@@ -111,10 +111,10 @@ func (s *graphjinService) consoleSignInMethods() *consoleSignIn {
 }
 
 func (s *graphjinService) demoSignInAvailable() bool {
-	if s.demoSignIn == nil || s.conf.Auth.JWT.Secret == "" {
+	if s.demoSignIn == nil || s.conf().Auth.JWT.Secret == "" {
 		return false
 	}
-	switch strings.ToLower(s.conf.Auth.JWT.Provider) {
+	switch strings.ToLower(s.conf().Auth.JWT.Provider) {
 	case "", "generic", "other":
 		return true
 	}
@@ -242,14 +242,14 @@ func consoleSessionExpiry(claims map[string]any, now time.Time) time.Time {
 func (s *graphjinService) mintDemoSession() (string, time.Time, error) {
 	d := s.demoSignIn
 	iss, err := issuer.New(issuer.Config{
-		Secret:   s.conf.Auth.JWT.Secret,
-		Issuer:   s.conf.Auth.JWT.Issuer,
-		Audience: s.conf.Auth.JWT.Audience,
+		Secret:   s.conf().Auth.JWT.Secret,
+		Issuer:   s.conf().Auth.JWT.Issuer,
+		Audience: s.conf().Auth.JWT.Audience,
 	})
 	if err != nil {
 		return "", time.Time{}, fmt.Errorf("demo sign-in: %w", err)
 	}
-	id := s.conf.Core.EffectiveIdentityConfig()
+	id := s.conf().Core.EffectiveIdentityConfig()
 	exp := time.Now().Add(consoleSessionTTL)
 	claims := jwt.MapClaims{"sub": d.UserID, "exp": exp.Unix()}
 	if id.UserIDClaim != "" {

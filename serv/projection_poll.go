@@ -7,10 +7,10 @@ import (
 )
 
 func (s *graphjinService) startProjectionPoller(parent context.Context) {
-	if s == nil || s.conf == nil || s.systemNanoDB == nil || !s.conf.Core.Artifacts.Enabled {
+	if s == nil || s.conf() == nil || s.systemNanoDB() == nil || !s.conf().Core.Artifacts.Enabled {
 		return
 	}
-	intervalSeconds := s.conf.Core.EffectiveArtifactsConfig().PollSeconds
+	intervalSeconds := s.conf().Core.EffectiveArtifactsConfig().PollSeconds
 	if intervalSeconds <= 0 {
 		return
 	}
@@ -135,7 +135,7 @@ func (s *graphjinService) projectionPollLoopWithRecoveryForDomain(
 }
 
 func (s *graphjinService) artifactRevision(ctx context.Context, domain string) (int64, error) {
-	if s == nil || s.conf == nil {
+	if s == nil || s.conf() == nil {
 		return 0, nil
 	}
 	if _, _, _, ok := s.artifactDB(); !ok {

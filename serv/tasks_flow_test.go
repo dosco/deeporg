@@ -20,7 +20,7 @@ func TestTaskProjectionGraphQLTraversal(t *testing.T) {
 		conf.Core.Tasks = core.TasksConfig{Enabled: true, MaxPerOwner: 20, MaxEntriesPerTask: 500, EntryRetentionHours: 168, SnapshotMaxBytes: 32768}
 	})
 	ctx := contextWithUserRole(artifactUserCtx("projection_owner"), "user")
-	created, err := svc.gj.GraphQL(ctx, `mutation {
+	created, err := svc.gj().GraphQL(ctx, `mutation {
 		gj_task(insert: { goal: "Trace the roast backlog" }) { id goal status }
 	}`, nil, &core.RequestConfig{})
 	if err != nil || len(created.Errors) != 0 {
@@ -35,13 +35,13 @@ func TestTaskProjectionGraphQLTraversal(t *testing.T) {
 		t.Fatalf("decode task create: err=%v data=%s", err, created.Data)
 	}
 	vars := json.RawMessage(fmt.Sprintf(`{"task_id":%q}`, taskResult.Task.ID))
-	journaled, err := svc.gj.GraphQL(ctx, `mutation($task_id: String!) {
+	journaled, err := svc.gj().GraphQL(ctx, `mutation($task_id: String!) {
 		gj_task_entry(insert: { task_id: $task_id, body: "Check the current queue." }) { id task_id origin }
 	}`, vars, &core.RequestConfig{})
 	if err != nil || len(journaled.Errors) != 0 {
 		t.Fatalf("journal task through GraphQL: err=%v errors=%+v data=%s", err, journaled.Errors, journaled.Data)
 	}
-	queried, err := svc.gj.GraphQL(ctx, `query($task_id: String!) {
+	queried, err := svc.gj().GraphQL(ctx, `query($task_id: String!) {
 		gj_task_entry(where: { task_id: { eq: $task_id } }) {
 			id
 			origin
@@ -63,7 +63,7 @@ func TestTaskAgentHTTPFlowWarmStartsAndJournals(t *testing.T) {
 	svc, cp := newSQLiteTaskService(t, 5, 20)
 	logger := zap.NewNop()
 	svc.log, svc.zlog = logger.Sugar(), logger
-	svc.conf.Agent.Enabled = true
+	svc.conf().Agent.Enabled = true
 	ctx := contextWithUserRole(artifactUserCtx("flow_owner"), "analyst")
 	task := insertTaskForTest(t, cp, ctx, "Summarize and monitor overdue orders")
 	taskID := fmt.Sprint(task["id"])
@@ -153,7 +153,7 @@ func TestTaskAgentMCPFlowWarmStartsAndJournals(t *testing.T) {
 	svc, cp := newSQLiteTaskService(t, 5, 20)
 	logger := zap.NewNop()
 	svc.log, svc.zlog = logger.Sugar(), logger
-	svc.conf.Agent.Enabled = true
+	svc.conf().Agent.Enabled = true
 	ctx := contextWithUserRole(artifactUserCtx("mcp_task_owner"), "analyst")
 	task := insertTaskForTest(t, cp, ctx, "Continue the MCP investigation")
 	taskID := fmt.Sprint(task["id"])

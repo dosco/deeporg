@@ -16,7 +16,7 @@ func TestRevisionSignalIsPrivate(t *testing.T) {
 	svc := newArtifactOverlayTestService(t, nil)
 	query := `query { gj_internal_revision { domain revision updated_at } }`
 
-	res, err := svc.gj.GraphQL(svc.internalStoreContext(context.Background()), query, nil, nil)
+	res, err := svc.gj().GraphQL(svc.internalStoreContext(context.Background()), query, nil, nil)
 	if err != nil || len(res.Errors) != 0 {
 		t.Fatalf("internal revision query failed: err=%v errors=%+v", err, res.Errors)
 	}
@@ -27,7 +27,7 @@ func TestRevisionSignalIsPrivate(t *testing.T) {
 		"admin": context.WithValue(context.Background(), core.UserRoleKey, "admin"),
 	}
 	for name, ctx := range contexts {
-		res, err = svc.gj.GraphQL(ctx, query, nil, nil)
+		res, err = svc.gj().GraphQL(ctx, query, nil, nil)
 		if err == nil && len(res.Errors) == 0 {
 			t.Fatalf("%s queried private revision signal: %s", name, res.Data)
 		}
@@ -35,7 +35,7 @@ func TestRevisionSignalIsPrivate(t *testing.T) {
 
 	forged := context.WithValue(context.Background(), core.UserRoleKey, graphjinInternalStoreRole)
 	forged = context.WithValue(forged, core.IdentityRolesKey, []string{graphjinInternalStoreRole})
-	res, err = svc.gj.GraphQL(forged, query, nil, nil)
+	res, err = svc.gj().GraphQL(forged, query, nil, nil)
 	if err == nil && len(res.Errors) == 0 {
 		t.Fatalf("forged internal role queried private revision signal: %s", res.Data)
 	}
@@ -43,10 +43,10 @@ func TestRevisionSignalIsPrivate(t *testing.T) {
 	if featurecap.ValidSystemRoot(revisionSignalRootTable) {
 		t.Fatalf("%s must not be a public system root", revisionSignalRootTable)
 	}
-	if systemRootRegistered(svc.conf, revisionSignalRootTable) {
+	if systemRootRegistered(svc.conf(), revisionSignalRootTable) {
 		t.Fatalf("%s must not be registered in the public NanoDB projection", revisionSignalRootTable)
 	}
-	catalog, err := svc.gj.GraphQL(artifactUserCtx("user_1"), `query {
+	catalog, err := svc.gj().GraphQL(artifactUserCtx("user_1"), `query {
 		gj_catalog(where: { table_name: { eq: "gj_internal_revision" } }) {
 			table_name
 		}
@@ -61,12 +61,12 @@ func TestRevisionSignalIsPrivate(t *testing.T) {
 
 func TestRevisionSignalReadsPastGraphQLDefaultLimit(t *testing.T) {
 	db, svc := newSQLiteWatchService(t, 20)
-	svc.conf.Core.DefaultLimit = 2
+	svc.conf().Core.DefaultLimit = 2
 	if err := svc.initArtifactsBeforeCore(); err != nil {
 		t.Fatalf("initialize revision signal store: %v", err)
 	}
 	startSQLiteWatchCore(t, svc, db)
-	t.Cleanup(func() { svc.gj.Close() })
+	t.Cleanup(func() { svc.gj().Close() })
 
 	ctx := context.Background()
 	for _, domain := range []string{"artifacts", "watches", "watch_events"} {
@@ -80,7 +80,7 @@ func TestRevisionSignalReadsPastGraphQLDefaultLimit(t *testing.T) {
 			revision
 		}
 	}`
-	res, err := svc.gj.GraphQL(svc.internalStoreContext(ctx), query, nil, nil)
+	res, err := svc.gj().GraphQL(svc.internalStoreContext(ctx), query, nil, nil)
 	if err != nil || len(res.Errors) != 0 {
 		t.Fatalf("internal revision query failed: err=%v errors=%+v", err, res.Errors)
 	}
@@ -141,7 +141,7 @@ func TestRevisionSignalSubscriptionMembersAreIsolated(t *testing.T) {
 		t.Fatalf("subscribe watches revision: %v", err)
 	}
 	defer watches.Unsubscribe()
-	if _, err := svc.gj.GetSavedQuery("graphjin_revision_signal"); err == nil {
+	if _, err := svc.gj().GetSavedQuery("graphjin_revision_signal"); err == nil {
 		t.Fatal("private revision subscription was persisted as a saved query")
 	}
 
@@ -317,7 +317,7 @@ func TestWatchRunnerRecoveryReconcilesWithoutRevisionBump(t *testing.T) {
 	time.Sleep(500 * time.Millisecond)
 	now := time.Now().UTC()
 	id := "watch:orphan-recovery"
-	if _, err := svc.dbs["app"].Exec(`INSERT INTO "_graphjin_watches"
+	if _, err := svc.dbs()["app"].Exec(`INSERT INTO "_graphjin_watches"
 		(id, name, query, lifecycle, lease_expires_at, status, approval, enabled,
 		 owner_id, owner_role, created_at, updated_at)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -344,7 +344,7 @@ func TestWatchRunnerRecoveryReconcilesWithoutRevisionBump(t *testing.T) {
 	for time.Now().Before(deadline) {
 		var status string
 		var enabled bool
-		err := svc.dbs["app"].QueryRow(
+		err := svc.dbs()["app"].QueryRow(
 			`SELECT status, enabled FROM "_graphjin_watches" WHERE id = ?`,
 			id,
 		).Scan(&status, &enabled)
@@ -370,7 +370,7 @@ func TestWatchDeliverySweepRecoversEventWithoutRevisionBump(t *testing.T) {
 	// inserting a row without the required revision bump.
 	time.Sleep(350 * time.Millisecond)
 	now := time.Now().UTC().Format(time.RFC3339)
-	db := svc.dbs["app"]
+	db := svc.dbs()["app"]
 	if _, err := db.Exec(`INSERT INTO "_graphjin_watches"
 		(id, name, query, lifecycle, status, approval, enabled, owner_id, owner_role, created_at, updated_at)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -429,13 +429,13 @@ func waitForArtifactProjectionRefreshes(t *testing.T, svc *graphjinService, want
 func newRevisionSignalTestService(t *testing.T) *graphjinService {
 	t.Helper()
 	db, svc := newSQLiteWatchService(t, 20)
-	svc.conf.SubsPollDuration = 100 * time.Millisecond
-	svc.conf.Artifacts.PollSeconds = 1
+	svc.conf().SubsPollDuration = 100 * time.Millisecond
+	svc.conf().Artifacts.PollSeconds = 1
 	if err := svc.initArtifactsBeforeCore(); err != nil {
 		t.Fatalf("initialize revision signal store: %v", err)
 	}
 	startSQLiteWatchCore(t, svc, db)
-	t.Cleanup(func() { svc.gj.Close() })
+	t.Cleanup(func() { svc.gj().Close() })
 	return svc
 }
 

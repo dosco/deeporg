@@ -163,10 +163,10 @@ func (s *graphjinService) runWatchFlow(ctx context.Context, cfg watchEnrichmentC
 			return watchFlowRun{}, err
 		}
 	}
-	if s == nil || s.conf == nil {
+	if s == nil || s.conf() == nil {
 		return watchFlowRun{}, fmt.Errorf("watch flow service is not configured")
 	}
-	agentConf := agentConfigFromService(s.conf)
+	agentConf := agentConfigFromService(s.conf())
 	limiter, err := s.providerAgentRateLimiter(agentConf.RateLimit)
 	if err != nil {
 		return watchFlowRun{}, err

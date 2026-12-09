@@ -153,7 +153,7 @@ func (s *graphjinService) newMCPServerWithContext(ctx context.Context) *mcpServe
 				return ms.unsubscribeWatchResource(callCtx, uri)
 			},
 		),
-		server.WithInstructions(mcpServerInstructions(s.conf, startupProfile)),
+		server.WithInstructions(mcpServerInstructions(s.conf(), startupProfile)),
 	)
 
 	// Copy the startup policy captured before any MCP mutation. A new MCP
@@ -186,12 +186,12 @@ func (s *graphjinService) newMCPServerWithContext(ctx context.Context) *mcpServe
 }
 
 func (s *graphjinService) captureStartupReadOnlyPolicy() {
-	if s == nil || s.conf == nil {
+	if s == nil || s.conf() == nil {
 		return
 	}
 	if s.startupReadOnlyDBs == nil {
 		s.startupReadOnlyDBs = make(map[string]bool)
-		for name, database := range s.conf.Core.Databases {
+		for name, database := range s.conf().Core.Databases {
 			if database.ReadOnly {
 				s.startupReadOnlyDBs[name] = true
 			}
@@ -199,7 +199,7 @@ func (s *graphjinService) captureStartupReadOnlyPolicy() {
 	}
 	if s.startupReadOnlySources == nil {
 		s.startupReadOnlySources = make(map[string]bool)
-		for _, source := range s.conf.Core.Sources {
+		for _, source := range s.conf().Core.Sources {
 			if source.ReadOnly {
 				s.startupReadOnlySources[canonicalSourcePolicyName(source.Name)] = true
 			}
@@ -253,13 +253,13 @@ func (s *graphjinService) mcpHTTPTransport(ctx context.Context) *server.Streamab
 
 // registerTools registers all MCP tools with the server
 func (ms *mcpServer) registerTools() {
-	if ms.service.conf.mcpDisabled() {
+	if ms.service.conf().mcpDisabled() {
 		return
 	}
 
 	// When the agent tool is the front door, the primitives it orchestrates are
 	// Explicit mcp.include_tools_with_agent=false can hide primitives.
-	if !ms.service.conf.agentOnlyMCP() {
+	if !ms.service.conf().agentOnlyMCP() {
 		ms.registerCatalogTools()
 		ms.registerExecutionTools()
 		ms.registerSchemaTools()
@@ -278,7 +278,7 @@ func (ms *mcpServer) registerTools() {
 func (s *HttpService) RunMCPStdio(ctx context.Context) error {
 	s1 := s.Load().(*graphjinService)
 
-	if s1.conf.mcpDisabled() {
+	if s1.conf().mcpDisabled() {
 		s1.log.Warn("MCP is disabled in configuration")
 	}
 
@@ -290,11 +290,11 @@ func (s *HttpService) RunMCPStdio(ctx context.Context) error {
 	userRole := os.Getenv("GRAPHJIN_USER_ROLE")
 
 	// Fall back to config values if env vars not set
-	if userID == "" && s1.conf.MCP.StdioUserID != "" {
-		userID = s1.conf.MCP.StdioUserID
+	if userID == "" && s1.conf().MCP.StdioUserID != "" {
+		userID = s1.conf().MCP.StdioUserID
 	}
-	if userRole == "" && s1.conf.MCP.StdioUserRole != "" {
-		userRole = s1.conf.MCP.StdioUserRole
+	if userRole == "" && s1.conf().MCP.StdioUserRole != "" {
+		userRole = s1.conf().MCP.StdioUserRole
 	}
 
 	// Set context values if provided
@@ -305,7 +305,7 @@ func (s *HttpService) RunMCPStdio(ctx context.Context) error {
 		authCtx = context.WithValue(authCtx, core.UserRoleKey, userRole)
 	}
 
-	if mcpCallerIsAgent(s1.conf) {
+	if mcpCallerIsAgent(s1.conf()) {
 		ctx = withAgentCaller(ctx)
 		authCtx = withAgentCaller(authCtx)
 	}
@@ -328,15 +328,15 @@ func (s *HttpService) MCPHandler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		s1 := s.Load().(*graphjinService)
 
-		if s1.conf.mcpDisabled() {
+		if s1.conf().mcpDisabled() {
 			http.Error(w, "MCP is disabled", http.StatusNotFound)
 			return
 		}
 
-		extendDeadlineForMCPRequest(w, r, s1.conf)
+		extendDeadlineForMCPRequest(w, r, s1.conf())
 
 		w, r = s1.withOpenAPIRequestHeaders(w, r)
-		r = mcpAgentRequest(s1.conf, r)
+		r = mcpAgentRequest(s1.conf(), r)
 		s1.mcpHTTPTransport(r.Context()).ServeHTTP(w, r)
 	})
 }
@@ -353,16 +353,16 @@ func (s *HttpService) MCPMessageHandler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		s1 := s.Load().(*graphjinService)
 
-		if s1.conf.mcpDisabled() {
+		if s1.conf().mcpDisabled() {
 			http.Error(w, "MCP is disabled", http.StatusNotFound)
 			return
 		}
 
 		// See MCPHandler — same WriteTimeout extension applies here.
-		extendDeadlineForMCPRequest(w, r, s1.conf)
+		extendDeadlineForMCPRequest(w, r, s1.conf())
 
 		w, r = s1.withOpenAPIRequestHeaders(w, r)
-		r = mcpAgentRequest(s1.conf, r)
+		r = mcpAgentRequest(s1.conf(), r)
 		s1.mcpHTTPTransport(r.Context()).ServeHTTP(w, r)
 	})
 }

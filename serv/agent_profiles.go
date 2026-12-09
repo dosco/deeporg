@@ -107,7 +107,7 @@ func (h artifactControlPlane) upsertAgentProfile(ctx context.Context, root core.
 		if requested != runsAs && !admin {
 			return nil, fmt.Errorf("only an admin can set an agent's runs_as")
 		}
-		if requested == profileRunsAsService && !s.conf.Agent.ServiceIdentity.Configured() {
+		if requested == profileRunsAsService && !s.conf().Agent.ServiceIdentity.Configured() {
 			return nil, fmt.Errorf("runs_as service needs agent.service_identity configured")
 		}
 		runsAs = requested

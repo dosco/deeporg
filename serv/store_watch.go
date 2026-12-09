@@ -85,7 +85,7 @@ func (s *graphjinService) startStoreWatch() {
 	if st == nil {
 		return
 	}
-	s.storeSeenVersion = s.conf.storeVersion
+	s.storeSeenVersion = s.conf().storeVersion
 	if s.storeSeenVersion == "" {
 		if version, err := storedConfigVersion(context.Background(), st); err == nil {
 			s.storeSeenVersion = version

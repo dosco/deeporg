@@ -47,17 +47,17 @@ func LookupUser() {
 	}
 	defer closeTestService(s)
 
-	if s.metadataDB == "" || s.metadataDB == "graphjin" {
-		t.Fatalf("metadata database = %q, want collision-free runtime-only name", s.metadataDB)
+	if s.metadataDB() == "" || s.metadataDB() == "graphjin" {
+		t.Fatalf("metadata database = %q, want collision-free runtime-only name", s.metadataDB())
 	}
-	runtime := s.runtimeCore.Databases[s.metadataDB]
+	runtime := s.runtimeCore().Databases[s.metadataDB()]
 	if runtime.Type != "nanodb" || !runtime.ReadOnly {
 		t.Fatalf("metadata runtime = %+v, want read-only nanodb", runtime)
 	}
-	assertGraphJinTable(t, s, s.metadataDB, "gj_catalog")
-	assertGraphJinTable(t, s, s.metadataDB, "gj_workflow")
+	assertGraphJinTable(t, s, s.metadataDB(), "gj_catalog")
+	assertGraphJinTable(t, s, s.metadataDB(), "gj_workflow")
 	assertServiceCount(t, s, "code", `SELECT count(*) FROM gj_code WHERE kind = 'db_reference' AND db_object_id = 'app:main.users.email'`, 1)
-	res, err := s.gj.GraphQL(sourceModeUserTestContext(), `query {
+	res, err := s.gj().GraphQL(sourceModeUserTestContext(), `query {
 		gj_catalog(where: { kind: { eq: "column" }, database_name: { eq: "app" }, table_name: { eq: "users" }, column_name: { eq: "email" } }, limit: 1) {
 			id
 			kind
@@ -154,7 +154,7 @@ func LookupUser() {
 	}
 	assertServiceCount(t, s, "code", `SELECT count(*) FROM code_db_refs WHERE column_key = 'app:main.users.email' AND resolved = 1`, 1)
 
-	if !hasRuntimeRelationship(s, s.metadataDB, "gj_catalog", "code_refs_id", "code:gj_code.db_object_id") {
+	if !hasRuntimeRelationship(s, s.metadataDB(), "gj_catalog", "code_refs_id", "code:gj_code.db_object_id") {
 		t.Fatalf("missing automatic gj_catalog -> gj_code relationship")
 	}
 }
@@ -296,7 +296,7 @@ func TestMetadataCatalogMirrorRefreshesWorkflowRowsAfterMutation(t *testing.T) {
 	defer closeTestService(s)
 
 	assertWorkflowCatalogRows(t, s, "daily_report", "", 0)
-	res, err := s.gj.GraphQL(sourceModeAdminTestContext(), `mutation {
+	res, err := s.gj().GraphQL(sourceModeAdminTestContext(), `mutation {
 		gj_workflow(insert: {
 			name: "daily_report"
 			description: "Daily report"
@@ -316,7 +316,7 @@ func TestMetadataCatalogMirrorRefreshesWorkflowRowsAfterMutation(t *testing.T) {
 	assertWorkflowCatalogRows(t, s, "daily_report", "Daily report", 1)
 
 	time.Sleep(2 * time.Millisecond)
-	res, err = s.gj.GraphQL(sourceModeAdminTestContext(), `mutation {
+	res, err = s.gj().GraphQL(sourceModeAdminTestContext(), `mutation {
 		gj_workflow(where: { name: { eq: "daily_report" } }, update: {
 			description: "Updated daily report"
 			code: "function main(input) { return { updated: true }; }"
@@ -334,7 +334,7 @@ func TestMetadataCatalogMirrorRefreshesWorkflowRowsAfterMutation(t *testing.T) {
 	}
 	assertWorkflowCatalogRows(t, s, "daily_report", "Updated daily report", 1)
 
-	res, err = s.gj.GraphQL(sourceModeAdminTestContext(), `mutation {
+	res, err = s.gj().GraphQL(sourceModeAdminTestContext(), `mutation {
 		gj_workflow(where: { name: { eq: "daily_report" } }, delete: true) {
 			name
 			deleted
@@ -438,10 +438,10 @@ func TestMetadataGraphDisabledInProductionByDefault(t *testing.T) {
 	}
 	defer closeTestService(s)
 
-	if s.metadataDB != "" {
-		t.Fatalf("metadata database = %q, want disabled", s.metadataDB)
+	if s.metadataDB() != "" {
+		t.Fatalf("metadata database = %q, want disabled", s.metadataDB())
 	}
-	if _, ok := s.runtimeCore.Databases["graphjin"]; ok {
+	if _, ok := s.runtimeCore().Databases["graphjin"]; ok {
 		t.Fatalf("metadata runtime database should not be created in production by default")
 	}
 }
@@ -467,8 +467,8 @@ func TestApplicationGraphJinSourceNameDoesNotCollideWithSystemDatabase(t *testin
 		t.Fatalf("application source named graphjin should start: %v", err)
 	}
 	defer closeTestService(s)
-	if s.metadataDB == "" || strings.EqualFold(s.metadataDB, "graphjin") {
-		t.Fatalf("internal metadata database collided with application source: %q", s.metadataDB)
+	if s.metadataDB() == "" || strings.EqualFold(s.metadataDB(), "graphjin") {
+		t.Fatalf("internal metadata database collided with application source: %q", s.metadataDB())
 	}
 }
 
@@ -498,7 +498,7 @@ func assertWorkflowCatalogRows(t *testing.T, s *graphjinService, name, summary s
 		where += `, summary: { eq: ` + strconv.Quote(summary) + ` }`
 	}
 	query := `query { gj_catalog(where: { ` + where + ` }) { id summary } }`
-	res, err := s.gj.GraphQL(sourceModeUserTestContext(), query, nil, nil)
+	res, err := s.gj().GraphQL(sourceModeUserTestContext(), query, nil, nil)
 	if err != nil {
 		t.Fatalf("query workflow catalog row: %v", err)
 	}
@@ -517,10 +517,10 @@ func assertWorkflowCatalogRows(t *testing.T, s *graphjinService, name, summary s
 }
 
 func hasRuntimeRelationship(s *graphjinService, database, table, column, target string) bool {
-	if s.runtimeCore == nil {
+	if s.runtimeCore() == nil {
 		return false
 	}
-	for _, t := range s.runtimeCore.Tables {
+	for _, t := range s.runtimeCore().Tables {
 		if t.Database != database || t.Name != table {
 			continue
 		}

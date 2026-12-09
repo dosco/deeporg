@@ -496,14 +496,14 @@ func watchMetricTime(spec string, now time.Time, loc *time.Location) (time.Time,
 // runWatchMetricQuery runs the metric query once as the watch owner, with its
 // rolling variables resolved for now, and returns the decoded data.
 func (s *graphjinService) runWatchMetricQuery(ctx context.Context, query, variablesJSON string, now time.Time, loc *time.Location) (any, error) {
-	if s.gj == nil {
+	if s.gj() == nil {
 		return nil, fmt.Errorf("GraphJin core is not initialized")
 	}
 	vars, err := resolveWatchMetricVariables(variablesJSON, now, loc)
 	if err != nil {
 		return nil, err
 	}
-	res, err := s.gj.GraphQL(ctx, query, vars, nil)
+	res, err := s.gj().GraphQL(ctx, query, vars, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -563,7 +563,7 @@ func (h watchControlPlane) probeWatchMetric(ctx context.Context, query, variable
 	if header.Type != core.OpQuery {
 		return watchMetricState{}, fmt.Errorf("gj_watch metric query must be a plain query operation (\"query { ... }\"); the schedule re-runs it, so it needs no subscription or cursor")
 	}
-	if h.service == nil || h.service.gj == nil {
+	if h.service == nil || h.service.gj() == nil {
 		return watchMetricState{}, fmt.Errorf("gj_watch metric validation requires initialized GraphJin core")
 	}
 	probeCtx, cancel := context.WithTimeout(ctx, watchValidationProbeTimeout)

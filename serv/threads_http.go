@@ -226,7 +226,7 @@ func (s *graphjinService) agentThreadTurn(ctx context.Context, w http.ResponseWr
 // settleAgentResponse turns a runner result into the response a caller sees:
 // notices on success, a sanitized public error on failure.
 func (s *graphjinService) settleAgentResponse(ctx context.Context, req gjagent.Request, taskWarm taskWarmStart, resp gjagent.Response, err error) (gjagent.Response, error) {
-	agentConf := agentConfigFromService(s.conf)
+	agentConf := agentConfigFromService(s.conf())
 	if err != nil {
 		info, publicErr := agentPublicFailure(agentConf, err)
 		return gjagent.Response{Status: gjagent.StatusError, Errors: []gjagent.ErrorInfo{info}}, publicErr

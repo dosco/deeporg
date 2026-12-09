@@ -72,9 +72,9 @@ func TestOpenAPIRequestCredentialsHTTP(t *testing.T) {
 		conf.Serv.CacheControl = "public, max-age=3600"
 	})
 	cache := &personalCredentialTestCache{data: make(map[string][]byte)}
-	opts := append(svc.buildCoreOptionsFor(svc.dbs, nil), core.OptionSetResponseCache(cache))
-	svc.gj.SetOptions(opts...)
-	if err := svc.gj.Reload(); err != nil {
+	opts := append(svc.buildCoreOptionsFor(svc.dbs(), nil), core.OptionSetResponseCache(cache))
+	svc.gj().SetOptions(opts...)
+	if err := svc.gj().Reload(); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
@@ -85,7 +85,7 @@ func TestOpenAPIRequestCredentialsHTTP(t *testing.T) {
 			t.Error("test did not exercise enabled fragment caching")
 		}
 	})
-	ah, err := auth.NewAuthHandlerFunc(svc.conf.Auth)
+	ah, err := auth.NewAuthHandlerFunc(svc.conf().Auth)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -195,7 +195,7 @@ func TestOpenAPIRequestCredentialsHTTP(t *testing.T) {
 		subscriptions.Add(1)
 		go func() {
 			defer subscriptions.Done()
-			member, err := svc.gj.Subscribe(ctx, `subscription PersonalSubscription { users(id: 1) { personal_profile { name } } }`, nil, nil)
+			member, err := svc.gj().Subscribe(ctx, `subscription PersonalSubscription { users(id: 1) { personal_profile { name } } }`, nil, nil)
 			if err == nil {
 				member.Unsubscribe()
 				t.Error("personal subscription was accepted")

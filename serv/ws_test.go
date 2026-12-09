@@ -17,15 +17,15 @@ func newWebSocketTestServer(t *testing.T, allowedOrigins []string) *httptest.Ser
 	t.Helper()
 
 	logger := zap.NewNop()
-	svc := &graphjinService{
-		conf: &Config{
-			Serv: Serv{
-				AllowedOrigins: allowedOrigins,
-			},
-		},
+	svc := seedRuntime(&graphjinService{
+
 		log:  logger.Sugar(),
 		zlog: logger,
-	}
+	}, runtimeSnapshot{conf: &Config{
+		Serv: Serv{
+			AllowedOrigins: allowedOrigins,
+		},
+	}})
 
 	hs := &HttpService{}
 	hs.Store(svc)

@@ -71,7 +71,7 @@ func (s *graphjinService) setupDetails(w http.ResponseWriter, r *http.Request, a
 		tables[strings.ToLower(table.Database)]++
 	}
 	databases := []map[string]any{}
-	for _, source := range s.conf.Core.Sources {
+	for _, source := range s.conf().Core.Sources {
 		if source.Kind != "" && !strings.EqualFold(source.Kind, "database") {
 			continue
 		}
@@ -91,7 +91,7 @@ func (s *graphjinService) setupDetails(w http.ResponseWriter, r *http.Request, a
 	}
 	out["databases"] = databases
 
-	agent := agentStatusFromConfig(agentConfigFromService(s.conf), nil, s.agentClientFactory != nil)
+	agent := agentStatusFromConfig(agentConfigFromService(s.conf()), nil, s.agentClientFactory != nil)
 	out["model"] = map[string]any{"provider": agent.Provider, "model": agent.Model, "ready": agent.Ready}
 
 	self, _ := ctx.Value(localAccountKey{}).(string)

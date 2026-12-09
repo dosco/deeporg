@@ -29,17 +29,9 @@ func (s *graphjinService) stagedView() *graphjinService {
 		log:                    s.log,
 		zlog:                   s.zlog,
 		logLevel:               s.logLevel,
-		conf:                   s.conf,
-		dbs:                    s.dbs,
-		managedDBs:             s.managedDBs,
 		startupReadOnlyDBs:     s.startupReadOnlyDBs,
 		startupReadOnlySources: s.startupReadOnlySources,
-		runtimeCore:            s.runtimeCore,
 		secretStore:            s.secretStore,
-		metadataDB:             s.metadataDB,
-		managedArtifactDB:      s.managedArtifactDB,
-		systemNanoDB:           s.systemNanoDB,
-		gj:                     s.gj,
 		disc:                   s.disc,
 		discovery:              s.discovery,
 		semantic:               s.semantic,
@@ -70,6 +62,9 @@ func (s *graphjinService) stagedView() *graphjinService {
 		configApplier:          s.configApplier,
 		sampleData:             s.sampleData,
 	}
+	// The runtime the view starts from: a snapshot, never the live one, so
+	// stagedViewOf replaces it without touching the live service.
+	view.rt.Store(s.runtime())
 
 	// Column values feed the catalog. Without them the view would sample the
 	// databases again and build a different catalog.
@@ -101,15 +96,6 @@ func (s *graphjinService) stagedView() *graphjinService {
 // its config.
 func (s *graphjinService) stagedViewOf(conf *Config, stage *stagedRuntimeState) *graphjinService {
 	view := s.stagedView()
-	view.conf = conf
-	view.runtimeCore = stage.runtimeCore
-	view.metadataDB = stage.metadataDB
-	view.systemNanoDB = stage.systemNanoDB
-	view.dbs = stage.dbs
-	view.managedDBs = stage.managedDBs
-	view.managedArtifactDB = stage.managedArtifactDB
-	if stage.gj != nil {
-		view.gj = stage.gj
-	}
+	view.rt.Store(stage.runtimeFor(conf, view.runtime().gj))
 	return view
 }

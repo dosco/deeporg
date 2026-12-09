@@ -38,17 +38,12 @@ func TestAttachStagedManagedArtifactStoreMovesRuntimeAliasAroundApplicationSourc
 	}
 	t.Cleanup(func() { _ = artifactDB.Close() })
 
-	service := &graphjinService{
-		conf: &Config{
-			Core:                 core.Config{Artifacts: core.ArtifactsConfig{Enabled: true}},
-			managedArtifactStore: true,
-		},
-		dbs: map[string]*sql.DB{internalArtifactDatabaseBase: artifactDB},
-		runtimeCore: &core.Config{Databases: map[string]core.DatabaseConfig{
-			internalArtifactDatabaseBase: {Type: "sqlite", Path: "artifacts.sqlite3"},
-		}},
-		managedArtifactDB: internalArtifactDatabaseBase,
-	}
+	service := seedRuntime(&graphjinService{}, runtimeSnapshot{conf: &Config{
+		Core:                 core.Config{Artifacts: core.ArtifactsConfig{Enabled: true}},
+		managedArtifactStore: true,
+	}, dbs: map[string]*sql.DB{internalArtifactDatabaseBase: artifactDB}, runtimeCore: &core.Config{Databases: map[string]core.DatabaseConfig{
+		internalArtifactDatabaseBase: {Type: "sqlite", Path: "artifacts.sqlite3"},
+	}}, managedArtifactDB: internalArtifactDatabaseBase})
 	stagedCore := &core.Config{
 		Sources:   []core.SourceConfig{{Name: internalArtifactDatabaseBase, Kind: "database", Type: "sqlite"}},
 		Artifacts: core.ArtifactsConfig{Enabled: true},

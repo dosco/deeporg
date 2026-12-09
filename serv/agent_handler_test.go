@@ -71,12 +71,11 @@ func newAgentHTTPTestService(conf *Config) *HttpService {
 	if conf == nil {
 		conf = &Config{}
 	}
-	svc := &graphjinService{
-		conf: conf,
+	svc := seedRuntime(&graphjinService{
+
 		log:  logger.Sugar(),
 		zlog: logger,
-		gj:   &core.GraphJin{},
-	}
+	}, runtimeSnapshot{conf: conf, gj: &core.GraphJin{}})
 	hs := &HttpService{}
 	hs.Store(svc)
 	return hs
@@ -89,14 +88,14 @@ func newAgentHTTPTestService(conf *Config) *HttpService {
 func TestValidateConfRefusesDevAuthInAgenticMode(t *testing.T) {
 	logger := zap.NewNop()
 	newSvc := func(mode string, devAuth bool) *graphjinService {
-		return &graphjinService{
-			conf: &Config{
-				Core: core.Config{Mode: mode},
-				Serv: Serv{Auth: Auth{Development: devAuth}},
-			},
+		return seedRuntime(&graphjinService{
+
 			log:  logger.Sugar(),
 			zlog: logger,
-		}
+		}, runtimeSnapshot{conf: &Config{
+			Core: core.Config{Mode: mode},
+			Serv: Serv{Auth: Auth{Development: devAuth}},
+		}})
 	}
 
 	if err := validateConf(newSvc("agentic", true)); err == nil || !strings.Contains(err.Error(), "auth.development") {
@@ -438,14 +437,14 @@ func TestAgentRESTScriptedResponseAndAuthContext(t *testing.T) {
 
 	logCore, observed := observer.New(zap.InfoLevel)
 	logger := zap.New(logCore)
-	svc := &graphjinService{
-		conf: &Config{
-			Core: core.Config{Sources: []core.SourceConfig{{Name: "graphjin", Kind: "database", Type: "sqlite"}}},
-			Serv: Serv{Agent: AgentConfig{Enabled: true}},
-		},
+	svc := seedRuntime(&graphjinService{
+
 		log:  logger.Sugar(),
 		zlog: logger,
-	}
+	}, runtimeSnapshot{conf: &Config{
+		Core: core.Config{Sources: []core.SourceConfig{{Name: "graphjin", Kind: "database", Type: "sqlite"}}},
+		Serv: Serv{Agent: AgentConfig{Enabled: true}},
+	}})
 	hs := &HttpService{}
 	hs.Store(svc)
 
@@ -640,8 +639,8 @@ func TestAskGraphJinAgentMCPStructuredResponse(t *testing.T) {
 	withScriptedAgentRunner(t, runner)
 
 	ms := mockMcpServerWithConfig(MCPConfig{})
-	ms.service.conf.Agent.Enabled = true
-	ms.service.conf.Agent.TimeoutSeconds = 12
+	ms.service.conf().Agent.Enabled = true
+	ms.service.conf().Agent.TimeoutSeconds = 12
 	res, err := ms.handleAskGraphJinAgent(signedInAgentContext(), newToolRequest(map[string]any{
 		"instruction": "run approved query",
 		"max_steps":   float64(2),
@@ -694,7 +693,7 @@ func TestAskGraphJinAgentMCPRefusalAndNotices(t *testing.T) {
 	withScriptedAgentRunner(t, runner)
 
 	ms := mockMcpServerWithConfig(MCPConfig{})
-	ms.service.conf.Agent.Enabled = true
+	ms.service.conf().Agent.Enabled = true
 	res, err := ms.handleAskGraphJinAgent(signedInAgentContext(), newToolRequest(map[string]any{
 		"instruction": "run approved query",
 	}))
@@ -723,7 +722,7 @@ func TestAskGraphJinAgentMCPRefusalAndNotices(t *testing.T) {
 
 func TestAskGraphJinAgentMCPSchema(t *testing.T) {
 	ms := mockMcpServerWithConfig(MCPConfig{})
-	ms.service.conf.Agent.Enabled = true
+	ms.service.conf().Agent.Enabled = true
 	ms.srv = server.NewMCPServer("test", "0.0.0")
 	ms.registerTools()
 
@@ -763,9 +762,9 @@ func TestAskGraphJinAgentRequiresServerModelCredentials(t *testing.T) {
 	const keyEnv = "GRAPHJIN_TEST_MCP_AGENT_MISSING_KEY"
 	t.Setenv(keyEnv, "")
 	ms := mockMcpServerWithConfig(MCPConfig{})
-	ms.service.conf.Agent.Enabled = true
-	ms.service.conf.Agent.APIKeyEnv = keyEnv
-	ms.service.gj = &core.GraphJin{}
+	ms.service.conf().Agent.Enabled = true
+	ms.service.conf().Agent.APIKeyEnv = keyEnv
+	ms.service.setGJ(&core.GraphJin{})
 
 	res, err := ms.handleAskGraphJinAgent(signedInAgentContext(), newToolRequest(map[string]any{
 		"instruction": "List one saved query.",
@@ -787,14 +786,14 @@ func TestAgentRESTInjectsCapabilityProfileNotSpoofable(t *testing.T) {
 	withScriptedAgentRunner(t, runner)
 
 	logger := zap.NewNop()
-	svc := &graphjinService{
-		conf: &Config{
-			Core: core.Config{Sources: []core.SourceConfig{{Name: "graphjin", Kind: "database", Type: "sqlite"}}},
-			Serv: Serv{Agent: AgentConfig{Enabled: true}},
-		},
+	svc := seedRuntime(&graphjinService{
+
 		log:  logger.Sugar(),
 		zlog: logger,
-	}
+	}, runtimeSnapshot{conf: &Config{
+		Core: core.Config{Sources: []core.SourceConfig{{Name: "graphjin", Kind: "database", Type: "sqlite"}}},
+		Serv: Serv{Agent: AgentConfig{Enabled: true}},
+	}})
 	hs := &HttpService{}
 	hs.Store(svc)
 
@@ -827,7 +826,7 @@ func TestAskGraphJinAgentMCPInjectsCapabilityProfile(t *testing.T) {
 	withScriptedAgentRunner(t, runner)
 
 	ms := mockMcpServerWithConfig(MCPConfig{})
-	ms.service.conf.Agent.Enabled = true
+	ms.service.conf().Agent.Enabled = true
 
 	ctx := context.WithValue(signedInAgentContext(), core.UserRoleKey, "admin")
 	res, err := ms.handleAskGraphJinAgent(ctx, newToolRequest(map[string]any{
@@ -863,14 +862,14 @@ func TestAgentRESTNamespaceRouteWins(t *testing.T) {
 	withScriptedAgentRunner(t, runner)
 
 	logger := zap.NewNop()
-	svc := &graphjinService{
-		conf: &Config{
-			Core: core.Config{Sources: []core.SourceConfig{{Name: "graphjin", Kind: "database", Type: "sqlite"}}},
-			Serv: Serv{Agent: AgentConfig{Enabled: true}},
-		},
+	svc := seedRuntime(&graphjinService{
+
 		log:  logger.Sugar(),
 		zlog: logger,
-	}
+	}, runtimeSnapshot{conf: &Config{
+		Core: core.Config{Sources: []core.SourceConfig{{Name: "graphjin", Kind: "database", Type: "sqlite"}}},
+		Serv: Serv{Agent: AgentConfig{Enabled: true}},
+	}})
 	hs := &HttpService{}
 	hs.Store(svc)
 
@@ -924,10 +923,10 @@ func TestAgentProviderFailureRedactedAcrossRESTSSEAndMCP(t *testing.T) {
 	}
 
 	ms := mockMcpServerWithConfig(MCPConfig{})
-	ms.service.conf.Agent.Enabled = true
-	ms.service.conf.Agent.Provider = "google-gemini"
-	ms.service.conf.Agent.Model = "gemini-test"
-	ms.service.conf.Agent.APIKeyEnv = keyEnv
+	ms.service.conf().Agent.Enabled = true
+	ms.service.conf().Agent.Provider = "google-gemini"
+	ms.service.conf().Agent.Model = "gemini-test"
+	ms.service.conf().Agent.APIKeyEnv = keyEnv
 	runner := &scriptedAgentRunner{err: rawErr}
 	withScriptedAgentRunner(t, runner)
 	res, err := ms.handleAskGraphJinAgent(signedInAgentContext(), newToolRequest(map[string]any{"instruction": "test provider failure"}))
@@ -951,14 +950,14 @@ func TestAgentRESTSSEStreamsActionsAndResult(t *testing.T) {
 	withScriptedAgentRunner(t, runner)
 
 	logger := zap.NewNop()
-	svc := &graphjinService{
-		conf: &Config{
-			Core: core.Config{Sources: []core.SourceConfig{{Name: "graphjin", Kind: "database", Type: "sqlite"}}},
-			Serv: Serv{Agent: AgentConfig{Enabled: true}},
-		},
+	svc := seedRuntime(&graphjinService{
+
 		log:  logger.Sugar(),
 		zlog: logger,
-	}
+	}, runtimeSnapshot{conf: &Config{
+		Core: core.Config{Sources: []core.SourceConfig{{Name: "graphjin", Kind: "database", Type: "sqlite"}}},
+		Serv: Serv{Agent: AgentConfig{Enabled: true}},
+	}})
 	hs := &HttpService{}
 	hs.Store(svc)
 
@@ -1029,7 +1028,7 @@ func TestAgentAuditHelpers(t *testing.T) {
 		MaxEvents: 4,
 		Now:       func() time.Time { return time.Unix(10, 0) },
 	})
-	svc := &graphjinService{conf: &Config{Serv: Serv{Agent: AgentConfig{Provider: "google-gemini", APIKeyEnv: auditSecretEnv}}}, runtimeEvents: store}
+	svc := seedRuntime(&graphjinService{runtimeEvents: store}, runtimeSnapshot{conf: &Config{Serv: Serv{Agent: AgentConfig{Provider: "google-gemini", APIKeyEnv: auditSecretEnv}}}})
 	recordAgentRuntimeEvent(svc, context.Background(), gjagent.Request{Instruction: "run saved query", TaskID: "task:audit"}, gjagent.Response{
 		Status:  gjagent.StatusBlocked,
 		Refusal: &gjagent.Refusal{Code: "saved_query_detail_required"},
@@ -1093,7 +1092,7 @@ func TestAskGraphJinAgentMCPHistoryArg(t *testing.T) {
 	runner := &scriptedAgentRunner{resp: gjagent.Response{Status: gjagent.StatusAnswered, Answer: "ok"}}
 	withScriptedAgentRunner(t, runner)
 	ms := mockMcpServerWithConfig(MCPConfig{})
-	ms.service.conf.Agent.Enabled = true
+	ms.service.conf().Agent.Enabled = true
 	res, err := ms.handleAskGraphJinAgent(signedInAgentContext(), newToolRequest(args))
 	if err != nil {
 		t.Fatalf("handleAskGraphJinAgent: %v", err)
@@ -1111,7 +1110,7 @@ func TestAskGraphJinAgentMCPProgressTokenSetsObserver(t *testing.T) {
 	withScriptedAgentRunner(t, runner)
 
 	ms := mockMcpServerWithConfig(MCPConfig{})
-	ms.service.conf.Agent.Enabled = true
+	ms.service.conf().Agent.Enabled = true
 	ms.srv = server.NewMCPServer("test", "0.0.0")
 
 	req := newToolRequest(map[string]any{"instruction": "with progress"})
@@ -1220,7 +1219,7 @@ func TestANonStreamedAgentRequestWaitsForTheLead(t *testing.T) {
 func TestFailedDataAgentQuestionsAreLoggedWithTheirReason(t *testing.T) {
 	logCore, observed := observer.New(zap.WarnLevel)
 	logger := zap.New(logCore)
-	svc := &graphjinService{conf: &Config{}, log: logger.Sugar(), zlog: logger}
+	svc := seedRuntime(&graphjinService{log: logger.Sugar(), zlog: logger}, runtimeSnapshot{conf: &Config{}})
 
 	timeout := gjagent.ErrorInfo{Message: "The model provider did not respond before the configured timeout.", Extensions: map[string]any{"code": gjagent.ErrorCodeProviderTimeout}}
 	logFailedDelegations(svc, "rest", gjagent.Response{Data: map[string]any{"delegations": []any{

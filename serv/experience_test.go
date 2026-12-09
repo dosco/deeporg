@@ -51,7 +51,7 @@ func TestExperienceMinesPastQuestionsAsTheirAsker(t *testing.T) {
 	if err := svc.initArtifactsBeforeCore(); err != nil {
 		t.Fatal(err)
 	}
-	db := svc.dbs["app"]
+	db := svc.dbs()["app"]
 	startSQLiteWatchCore(t, svc, db)
 	for _, status := range []string{"open", "open", "open", "closed", "closed"} {
 		if _, err := db.Exec(`INSERT INTO orders (status, updated_at) VALUES (?, '2026-11-01')`, status); err != nil {

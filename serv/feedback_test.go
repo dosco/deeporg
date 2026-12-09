@@ -43,7 +43,7 @@ func newFeedbackService(t *testing.T) (*graphjinService, string) {
 
 func rateAnswer(svc *graphjinService, ctx context.Context, messageID, rating, correction string) (*core.Result, error) {
 	vars := []byte(`{"m":"` + messageID + `","c":"` + correction + `","j":{"rating":"` + rating + `"}}`)
-	return svc.gj.GraphQL(ctx, `mutation rate($m: String!, $c: String, $j: JSON) { gj_artifacts(insert: { kind: "feedback", target_ref: $m, content: $c, content_json: $j }) { id kind } }`, vars, nil)
+	return svc.gj().GraphQL(ctx, `mutation rate($m: String!, $c: String, $j: JSON) { gj_artifacts(insert: { kind: "feedback", target_ref: $m, content: $c, content_json: $j }) { id kind } }`, vars, nil)
 }
 
 func TestFeedbackRecordsTheRealConversation(t *testing.T) {

@@ -113,7 +113,7 @@ func TestHandleUpdateCurrentConfig_AddAPISourceUsesSourceScopedReload(t *testing
 	mainPath := createSQLiteDBFile(t, "main.sqlite3", true)
 	logsPath := createSQLiteDBFile(t, "logs.sqlite3", true)
 	ms := newSourceModeConfigMCPServer(t, map[string]string{"main": mainPath, "logs": logsPath})
-	oldLogs := ms.service.dbs["logs"]
+	oldLogs := ms.service.dbs()["logs"]
 
 	out := applySourceModeConfigUpdate(t, ms, map[string]any{
 		"update_sources": []any{map[string]any{
@@ -145,11 +145,11 @@ paths:
 		}},
 	})
 	assertSourceScopedConfigResult(t, out, "forum_api")
-	if ms.service.dbs["logs"] != oldLogs {
+	if ms.service.dbs()["logs"] != oldLogs {
 		t.Fatal("expected the untouched database handle to be reused")
 	}
 
-	res, err := ms.service.gj.GraphQL(context.Background(), `query { forum_latest { id title } }`, nil, &core.RequestConfig{})
+	res, err := ms.service.gj().GraphQL(context.Background(), `query { forum_latest { id title } }`, nil, &core.RequestConfig{})
 	if err != nil {
 		t.Fatalf("query new API operation: %v", err)
 	}
@@ -159,15 +159,15 @@ paths:
 
 	removed := applySourceModeConfigUpdate(t, ms, map[string]any{"remove_sources": []any{"forum_api"}})
 	assertSourceScopedConfigResult(t, removed, "forum_api")
-	if _, err := ms.service.gj.GraphQL(context.Background(), `query { forum_latest { id } }`, nil, &core.RequestConfig{}); err == nil {
+	if _, err := ms.service.gj().GraphQL(context.Background(), `query { forum_latest { id } }`, nil, &core.RequestConfig{}); err == nil {
 		t.Fatal("expected the removed API operation to be gone")
 	}
 }
 
 func TestHandleUpdateCurrentConfig_SealedAPISecretKeepsNextPatchScoped(t *testing.T) {
 	ms := newSourceModeConfigMCPServer(t, map[string]string{"main": createSQLiteDBFile(t, "main.sqlite3", true)})
-	ms.service.conf.Secrets.Keystore.Key = base64.StdEncoding.EncodeToString(make([]byte, 32))
-	ms.service.conf.Secrets.Keystore.Path = filepath.Join(t.TempDir(), "secrets.enc.yml")
+	ms.service.conf().Secrets.Keystore.Key = base64.StdEncoding.EncodeToString(make([]byte, 32))
+	ms.service.conf().Secrets.Keystore.Path = filepath.Join(t.TempDir(), "secrets.enc.yml")
 	api := func(name string) map[string]any {
 		return map[string]any{
 			"name": name, "kind": sourcecap.KindAPI, "access": map[string]any{"read": "public"},
@@ -193,7 +193,7 @@ paths:
 
 func TestSyncConfigToViper_PersistsLoadableSourceTables(t *testing.T) {
 	ms := newSourceModeConfigMCPServer(t, map[string]string{"main": createSQLiteDBFile(t, "main.sqlite3", true)})
-	ms.service.conf.Core.Tables = []core.Table{{Name: "users", Source: "main"}}
+	ms.service.conf().Core.Tables = []core.Table{{Name: "users", Source: "main"}}
 	out := applySourceModeConfigUpdate(t, ms, map[string]any{"update_sources": []any{map[string]any{
 		"name": "logs", "kind": sourcecap.KindDatabase, "type": "sqlite", "path": createSQLiteDBFile(t, "logs.sqlite3", true),
 	}}})
@@ -211,7 +211,7 @@ func TestSyncConfigToViper_PersistsLoadableSourceTables(t *testing.T) {
 	if err := json.Unmarshal(data, &tables); err != nil {
 		t.Fatal(err)
 	}
-	reloaded := core.Config{Sources: ms.service.conf.Core.Sources, Tables: tables}
+	reloaded := core.Config{Sources: ms.service.conf().Core.Sources, Tables: tables}
 	if err := reloaded.ValidateIsSourcesUsed(); err != nil {
 		t.Fatalf("persisted tables fail validation on the next start: %v", err)
 	}

@@ -31,14 +31,14 @@ func (s *graphjinService) catalogSnapshot() (*core.CatalogSnapshot, error) {
 	if s == nil {
 		return core.BuildCatalogSnapshot(&core.MetadataSnapshot{}, nil), nil
 	}
-	if s.conf != nil && !s.conf.Core.CatalogEnabled() {
+	if s.conf() != nil && !s.conf().Core.CatalogEnabled() {
 		return core.BuildCatalogSnapshot(&core.MetadataSnapshot{}, nil), nil
 	}
 
 	var md *core.MetadataSnapshot
 	var err error
-	if s.gj != nil {
-		md, err = s.gj.MetadataSnapshot(s.metadataSnapshotExcludes()...)
+	if s.gj() != nil {
+		md, err = s.gj().MetadataSnapshot(s.metadataSnapshotExcludes()...)
 		if err != nil {
 			return nil, err
 		}
@@ -48,8 +48,8 @@ func (s *graphjinService) catalogSnapshot() (*core.CatalogSnapshot, error) {
 
 	opts := s.catalogBuildOptions()
 	var conf *core.Config
-	if s.conf != nil {
-		conf = &s.conf.Core
+	if s.conf() != nil {
+		conf = &s.conf().Core
 	}
 	sourceRevisions := core.CatalogSourceRevisions(md, conf, opts)
 	revision := core.CatalogRevisionFromSourceRevisions(sourceRevisions)
@@ -66,7 +66,7 @@ func (s *graphjinService) catalogSnapshot() (*core.CatalogSnapshot, error) {
 
 	s.catalogMu.Lock()
 	entry := &catalogCacheEntry{revision: snapshot.Revision, snapshot: snapshot}
-	if s.conf != nil && s.conf.Agent.Selection.Enabled {
+	if s.conf() != nil && s.conf().Agent.Selection.Enabled {
 		entry.discovery = gjagent.NewCatalogDiscoveryIndex(snapshot)
 	}
 	s.catalogCache = entry
@@ -152,7 +152,7 @@ func (s *graphjinService) markCatalogChanged(reason string) {
 	if s.semantic != nil {
 		s.semantic.CatalogChanged()
 	}
-	if s.systemNanoDB != nil {
+	if s.systemNanoDB() != nil {
 		s.markSystemNanoChanged(reason)
 		return
 	}
@@ -186,17 +186,17 @@ func (s *graphjinService) catalogBuildOptions() core.CatalogBuildOptions {
 	// overlay), and a card that shows real values on one path and a placeholder on
 	// another is worse than neither.
 	opts.ObservedColumnValues = s.observedColumnValues()
-	if s.conf != nil {
-		opts.EnabledTools = mcpToolList(s.conf)
+	if s.conf() != nil {
+		opts.EnabledTools = mcpToolList(s.conf())
 		opts.EnabledToolsKnown = true
 	}
-	if s.conf != nil && s.conf.workflowsEnabled() {
+	if s.conf() != nil && s.conf().workflowsEnabled() {
 		workflowSnap := s.workflowSnapshot(opts.WorkflowTimeoutSeconds)
 		opts.Workflows = workflowSnap.workflows
 	}
-	if s.gj != nil {
-		opts.Fragments = catalogFragmentsFromGraphJin(s.gj)
-		opts.SavedQueries = catalogSavedQueriesFromGraphJin(s.gj)
+	if s.gj() != nil {
+		opts.Fragments = catalogFragmentsFromGraphJin(s.gj())
+		opts.SavedQueries = catalogSavedQueriesFromGraphJin(s.gj())
 	}
 	return opts
 }
@@ -245,8 +245,8 @@ func catalogSavedQueriesFromGraphJin(gj *core.GraphJin) []core.CatalogSavedQuery
 }
 
 func (s *graphjinService) workflowTimeoutSeconds() int {
-	if s != nil && s.conf != nil && s.conf.MCP.WorkflowTimeout > 0 {
-		return s.conf.MCP.WorkflowTimeout
+	if s != nil && s.conf() != nil && s.conf().MCP.WorkflowTimeout > 0 {
+		return s.conf().MCP.WorkflowTimeout
 	}
 	return defaultWorkflowScriptTimeout
 }

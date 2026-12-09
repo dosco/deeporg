@@ -76,15 +76,15 @@ func (s *graphjinService) customRoleDefined(name string) bool {
 // customRoles lists the roles of the running config other than the built-in
 // ones, sorted by name.
 func (s *graphjinService) customRoles() []string {
-	if s == nil || s.conf == nil {
+	if s == nil || s.conf() == nil {
 		return nil
 	}
 	builtIn := map[string]bool{"user": true, "anon": true, accountRoleAdmin: true}
-	for _, role := range s.conf.Core.EffectiveIdentityConfig().AdminRoles {
+	for _, role := range s.conf().Core.EffectiveIdentityConfig().AdminRoles {
 		builtIn[strings.ToLower(strings.TrimSpace(role))] = true
 	}
 	var out []string
-	for _, role := range s.conf.Core.Roles {
+	for _, role := range s.conf().Core.Roles {
 		name := strings.TrimSpace(role.Name)
 		if name == "" || builtIn[strings.ToLower(name)] || core.IsReservedRoleName(name) {
 			continue
@@ -105,7 +105,7 @@ func (s *graphjinService) roleNameProblem(name string) string {
 	case name == "user" || name == "anon" || name == accountRoleAdmin:
 		return fmt.Sprintf("%s is a built-in role", name)
 	}
-	for _, role := range s.conf.Core.EffectiveIdentityConfig().AdminRoles {
+	for _, role := range s.conf().Core.EffectiveIdentityConfig().AdminRoles {
 		if strings.EqualFold(strings.TrimSpace(role), name) {
 			return fmt.Sprintf("%s is a built-in role", name)
 		}
@@ -132,7 +132,7 @@ func (s *graphjinService) roleDetails(people, invites []map[string]any) []map[st
 	for _, role := range s.customRoles() {
 		rules := []roleRule{}
 		custom := []map[string]any{}
-		for _, source := range s.conf.Core.Sources {
+		for _, source := range s.conf().Core.Sources {
 			if source.Kind != "" && !strings.EqualFold(source.Kind, "database") {
 				continue
 			}
@@ -198,7 +198,7 @@ func consoleRule(database string, table core.SourceAccessGrantTable) (roleRule, 
 
 // tableColumns returns the columns of one table of a connected database.
 func (s *graphjinService) tableColumns(database, name string) []core.ColumnInfo {
-	if s.gj == nil {
+	if s.gj() == nil {
 		return nil
 	}
 	schema := ""
@@ -208,9 +208,9 @@ func (s *graphjinService) tableColumns(database, name string) []core.ColumnInfo 
 	var info *core.TableSchema
 	var err error
 	if schema != "" {
-		info, err = s.gj.GetTableSchemaForDatabaseSchema(database, schema, name)
+		info, err = s.gj().GetTableSchemaForDatabaseSchema(database, schema, name)
 	} else {
-		info, err = s.gj.GetTableSchemaForDatabase(database, name)
+		info, err = s.gj().GetTableSchemaForDatabase(database, name)
 	}
 	if err != nil || info == nil {
 		return nil
@@ -538,7 +538,7 @@ func (s *graphjinService) saveRole(ctx context.Context, w http.ResponseWriter, r
 		rule.Table = strings.TrimSpace(rule.Table)
 		rule.Access = strings.ToLower(strings.TrimSpace(rule.Access))
 		rule.Equals = strings.ToLower(strings.TrimSpace(rule.Equals))
-		source := databaseSource(&s.conf.Core, rule.Database)
+		source := databaseSource(&s.conf().Core, rule.Database)
 		if source == nil {
 			writeJSONStatus(w, http.StatusNotFound, map[string]any{"error": fmt.Sprintf("no database named %s is connected", rule.Database)})
 			return
@@ -573,7 +573,7 @@ func (s *graphjinService) saveRole(ctx context.Context, w http.ResponseWriter, r
 		grants[source.Name] = append(grants[source.Name], grant)
 	}
 	var databases []string
-	for _, source := range s.conf.Core.Sources {
+	for _, source := range s.conf().Core.Sources {
 		if source.Kind == "" || strings.EqualFold(source.Kind, "database") {
 			databases = append(databases, source.Name)
 		}

@@ -124,8 +124,8 @@ func (s *graphjinService) experienceCandidates(ctx context.Context, f experience
 		// been changed, the run's view of the data cannot be rebuilt.
 		unknown := ""
 		if runAs := stringMapValue(run, "run_as_id"); runAs != "" {
-			if runAs == s.conf.Agent.ServiceIdentity.UserID {
-				asker.ID, asker.Role = runAs, s.conf.Agent.ServiceIdentity.Role
+			if runAs == s.conf().Agent.ServiceIdentity.UserID {
+				asker.ID, asker.Role = runAs, s.conf().Agent.ServiceIdentity.Role
 			} else {
 				unknown = "ran as " + runAs + ", no longer the service identity"
 			}

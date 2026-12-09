@@ -277,7 +277,7 @@ func (s *graphjinService) userArtifactRow(ctx context.Context, kind, name string
 }
 
 func (s *graphjinService) executeSavedQueryByName(ctx context.Context, name string, vars json.RawMessage, rc *core.RequestConfig) (*core.Result, error) {
-	if s == nil || s.gj == nil {
+	if s == nil || s.gj() == nil {
 		return nil, fmt.Errorf("GraphJin engine is not initialized")
 	}
 	ctx = s.applyIdentityContext(ctx)
@@ -292,13 +292,13 @@ func (s *graphjinService) executeSavedQueryByName(ctx context.Context, name stri
 		return nil, err
 	}
 	if fromArtifact {
-		return s.gj.GraphQLBySavedQuery(ctx, details, vars, rc)
+		return s.gj().GraphQLBySavedQuery(ctx, details, vars, rc)
 	}
-	return s.gj.GraphQLByName(ctx, qualified, vars, rc)
+	return s.gj().GraphQLByName(ctx, qualified, vars, rc)
 }
 
 func (s *graphjinService) savedQueryIsMutation(ctx context.Context, name string, rc *core.RequestConfig) (bool, error) {
-	if s == nil || s.gj == nil {
+	if s == nil || s.gj() == nil {
 		return false, fmt.Errorf("GraphJin engine is not initialized")
 	}
 	qualified := strings.TrimSpace(name)
@@ -316,7 +316,7 @@ func (s *graphjinService) savedQueryIsMutation(ctx context.Context, name string,
 
 func (s *graphjinService) listSavedQueriesForContext(ctx context.Context) ([]core.SavedQueryInfo, error) {
 	ctx = s.applyIdentityContext(ctx)
-	global, err := s.gj.ListSavedQueries()
+	global, err := s.gj().ListSavedQueries()
 	if err != nil {
 		return nil, err
 	}
@@ -365,7 +365,7 @@ func (s *graphjinService) getSavedQueryForContext(ctx context.Context, qualified
 	} else if ok {
 		return s.savedQueryDetailsFromArtifact(ctx, row)
 	}
-	details, err := s.gj.GetSavedQuery(qualifiedName)
+	details, err := s.gj().GetSavedQuery(qualifiedName)
 	return details, false, err
 }
 
@@ -392,7 +392,7 @@ func (s *graphjinService) savedQueryDetailsFromArtifact(ctx context.Context, row
 
 func (s *graphjinService) listFragmentsForContext(ctx context.Context) ([]core.FragmentInfo, error) {
 	ctx = s.applyIdentityContext(ctx)
-	global, err := s.gj.ListFragments()
+	global, err := s.gj().ListFragments()
 	if err != nil {
 		return nil, err
 	}
@@ -445,7 +445,7 @@ func (s *graphjinService) getFragmentForContext(ctx context.Context, qualifiedNa
 			On:         fragmentOnType(def),
 		}, true, nil
 	}
-	details, err := s.gj.GetFragment(qualifiedName)
+	details, err := s.gj().GetFragment(qualifiedName)
 	return details, false, err
 }
 
@@ -455,8 +455,8 @@ func (s *graphjinService) catalogBuildOptionsForContext(ctx context.Context) cor
 	// Tables the caller's role may not read are left out of its catalog. The
 	// list is part of the build options, so each role gets a cache entry of
 	// its own.
-	if s.gj != nil {
-		opts.HiddenTables = s.gj.CatalogHiddenTablesFor(ctx)
+	if s.gj() != nil {
+		opts.HiddenTables = s.gj().CatalogHiddenTablesFor(ctx)
 	}
 	if !s.artifactStoreForUser(ctx) {
 		return opts
@@ -483,15 +483,15 @@ func (s *graphjinService) catalogSnapshotForContext(ctx context.Context) (*core.
 }
 
 func (s *graphjinService) callerCatalogSnapshot(ctx context.Context) (*core.CatalogSnapshot, error) {
-	legacyOpenAPI := s != nil && s.conf != nil && !s.conf.Core.IsSourcesUsed() &&
-		(len(s.conf.Core.OpenAPI) != 0 || strings.TrimSpace(s.conf.Core.OpenAPISpecsDir) != "")
-	if !s.artifactStoreForUser(ctx) && !legacyOpenAPI && (s.gj == nil || s.conf == nil || !s.conf.Core.IsSourcesUsed()) {
+	legacyOpenAPI := s != nil && s.conf() != nil && !s.conf().Core.IsSourcesUsed() &&
+		(len(s.conf().Core.OpenAPI) != 0 || strings.TrimSpace(s.conf().Core.OpenAPISpecsDir) != "")
+	if !s.artifactStoreForUser(ctx) && !legacyOpenAPI && (s.gj() == nil || s.conf() == nil || !s.conf().Core.IsSourcesUsed()) {
 		return s.catalogSnapshot()
 	}
 	var md *core.MetadataSnapshot
 	var err error
-	if s.gj != nil {
-		md, err = s.gj.MetadataSnapshot(s.metadataSnapshotExcludes()...)
+	if s.gj() != nil {
+		md, err = s.gj().MetadataSnapshot(s.metadataSnapshotExcludes()...)
 		if err != nil {
 			return nil, err
 		}
@@ -501,8 +501,8 @@ func (s *graphjinService) callerCatalogSnapshot(ctx context.Context) (*core.Cata
 	base := md
 	md = s.filterCatalogAPIOperationsForContext(ctx, md)
 	var conf *core.Config
-	if s.conf != nil {
-		conf = &s.conf.Core
+	if s.conf() != nil {
+		conf = &s.conf().Core
 	}
 	return s.buildCatalogSnapshotCached(base, md, conf, s.catalogBuildOptionsForContext(ctx)), nil
 }

@@ -328,7 +328,7 @@ func newSourceModeJWTHTTPTestHandler(t *testing.T, mutators ...func(*Config)) ht
 		}
 	})
 
-	ah, err := auth.NewAuthHandlerFunc(svc.conf.Auth)
+	ah, err := auth.NewAuthHandlerFunc(svc.conf().Auth)
 	if err != nil {
 		t.Fatalf("new auth handler: %v", err)
 	}
@@ -420,7 +420,7 @@ func TestSourceModeJWTGroupClaimsBecomeTrustedGroups(t *testing.T) {
 		conf.Core.Identity.GroupClaims = []string{"groups", "teams"}
 		conf.Serv.Auth = Auth{Type: "jwt", JWT: JWTConfig{Secret: sourceModeHTTPJWTSecret}}
 	})
-	ah, err := auth.NewAuthHandlerFunc(svc.conf.Auth)
+	ah, err := auth.NewAuthHandlerFunc(svc.conf().Auth)
 	if err != nil {
 		t.Fatalf("new auth handler: %v", err)
 	}
