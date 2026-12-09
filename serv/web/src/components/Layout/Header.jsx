@@ -232,20 +232,22 @@ const Header = () => {
         aria-label="DeepORG console home"
       >
         <BrandMark />
-        <span className={cn("hidden font-display text-[1.18rem] font-bold leading-none tracking-[-0.035em] min-[420px]:inline", collapsed && "md:hidden")}>DeepORG</span>
+        <span className={cn("font-display text-[1.18rem] font-bold leading-none tracking-[-0.035em]", collapsed && "md:hidden")}>DeepORG</span>
       </Link>
 
-      <div role="group" aria-label="Workspace" className={cn("flex items-center gap-4 md:mt-8", collapsed ? "md:flex-col md:gap-3" : "md:px-1.5")}>
+      {/* The switch lives in the expanded rail only. Phones and a folded rail
+          leave it out; on a phone it is in the account sheet instead. */}
+      <div role="group" aria-label="Workspace" className={cn("hidden items-center gap-4 md:mt-8 md:px-1.5", !collapsed && "md:flex")}>
           {workspaceTabs.map((item) => {
             const current = item.id === workspaceID;
             const Icon = item.icon;
             return (
-              <RailTip key={item.id} collapsed={collapsed} label={item.label}>
               <button
+                key={item.id}
                 type="button"
                 data-tone={item.tone}
                 aria-current={current ? "page" : undefined}
-                title={collapsed ? undefined : item.description}
+                title={item.description}
                 onClick={() => switchWorkspace(item)}
                 className={cn(
                   "relative flex items-center gap-1.5 py-1 text-xs font-semibold transition-colors",
@@ -253,10 +255,9 @@ const Header = () => {
                   current ? "text-foreground after:bg-brand" : "text-muted-foreground hover:text-foreground"
                 )}
               >
-                {Icon && <Icon aria-hidden="true" className={cn(collapsed ? "size-3.5 md:size-4" : "size-3.5", current && "text-[var(--tone)]")} />}
-                <span className={hideWhenFolded}>{item.label}</span>
+                {Icon && <Icon aria-hidden="true" className={cn("size-3.5", current && "text-[var(--tone)]")} />}
+                <span>{item.label}</span>
               </button>
-              </RailTip>
             );
           })}
       </div>
@@ -392,7 +393,31 @@ const Header = () => {
               <label className="grid gap-1.5 text-sm"><span className="font-medium">Account ID</span><Input value={draft.accountId} onChange={(event) => setDraft((current) => ({ ...current, accountId: event.target.value }))} placeholder="account-1" autoComplete="off" /></label>
               <div className="flex items-center justify-between gap-3"><Button type="button" variant="ghost" onClick={clearIdentity} disabled={!hasOperatorIdentity(identity)}>Clear</Button><Button type="submit" disabled={!draft.userId.trim()}>Use identity</Button></div>
             </form>}
-            {/* Phones have no rail footer, so appearance lives in the session sheet there. */}
+            {/* Phones have no rail, so the workspace switch and appearance live in the session sheet there. */}
+            {workspaceTabs.length > 1 && (
+              <div role="group" aria-label="Switch workspace" className="grid grid-cols-2 gap-2 self-end border-t pt-4 md:hidden">
+                {workspaceTabs.map((item) => {
+                  const current = item.id === workspaceID;
+                  const Icon = item.icon;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      data-tone={item.tone}
+                      aria-current={current ? "page" : undefined}
+                      onClick={() => { setIdentityOpen(false); switchWorkspace(item); }}
+                      className={cn(
+                        "flex items-center justify-center gap-2 rounded-full px-3 py-2.5 text-sm font-medium transition-colors",
+                        current ? "bg-[color-mix(in_srgb,var(--tone)_14%,transparent)] text-heading" : "bg-accent text-muted-foreground hover:text-foreground",
+                      )}
+                    >
+                      {Icon && <Icon aria-hidden="true" className="size-4 text-[var(--tone)]" />}
+                      {item.label}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
             <div role="radiogroup" aria-label="Appearance" className="flex items-center gap-1 self-end border-t pt-4 md:hidden">
               {themeOptions.map(({ value, label, icon: Icon }) => (
                 <button key={value} type="button" role="radio" aria-checked={theme === value} onClick={() => setTheme(value)} className={cn("flex items-center gap-1.5 px-2 py-1.5 text-xs font-medium", theme === value ? "text-foreground underline decoration-brand underline-offset-4" : "text-muted-foreground")}>

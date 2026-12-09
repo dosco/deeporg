@@ -42,6 +42,8 @@ function KindMark({ kind, className }) {
 }
 
 const CatalogExplorer = ({ initialKind = "all", title = "Catalog", description }) => {
+  // A view of one kind (Workflows) shows only that kind: no kind chips or column.
+  const fixed = initialKind !== "all";
   const [kind, setKind] = useState(initialKind);
   const [search, setSearch] = useState("");
   const [selected, setSelected] = useState(null);
@@ -65,6 +67,8 @@ const CatalogExplorer = ({ initialKind = "all", title = "Catalog", description }
         .some((value) => String(value).toLowerCase().includes(term));
     });
   }, [items, kind, search]);
+  const total = fixed ? items.filter((item) => item.kind === initialKind).length : items.length;
+  const columns = fixed ? "md:grid-cols-[minmax(0,1fr)_minmax(9rem,0.7fr)_7rem]" : "md:grid-cols-[10.5rem_minmax(0,1fr)_minmax(9rem,0.7fr)_7rem]";
   const kindOptions = useMemo(() => {
     const counts = new Map();
     items.forEach((item) => counts.set(item.kind, (counts.get(item.kind) || 0) + 1));
@@ -81,8 +85,8 @@ const CatalogExplorer = ({ initialKind = "all", title = "Catalog", description }
       />
 
       <div className="grid gap-3">
-        <SearchField aria-label="Search catalog" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search tables, columns and tools" />
-        <FilterChips label="Catalog row kind" value={kind} options={kindOptions} onChange={setKind} />
+        <SearchField aria-label={`Search ${title.toLowerCase()}`} value={search} onChange={(event) => setSearch(event.target.value)} placeholder={fixed ? `Search ${title.toLowerCase()}` : "Search tables, columns and tools"} />
+        {!fixed && <FilterChips label="Catalog row kind" value={kind} options={kindOptions} onChange={setKind} />}
       </div>
 
       <Panel contentClassName="p-0 sm:p-0">
@@ -96,11 +100,11 @@ const CatalogExplorer = ({ initialKind = "all", title = "Catalog", description }
           />
         ) : filtered.length ? (
           <div className="-mx-3 grid grid-cols-[minmax(0,1fr)] gap-0.5">
-            <div className="hud-label hidden grid-cols-[10.5rem_minmax(0,1fr)_minmax(9rem,0.7fr)_7rem] gap-4 px-3 pb-2 shadow-[inset_0_-1px_0_var(--border)] md:grid">
-              <span>Kind</span><span>Name · {filtered.length} of {items.length}</span><span>Location</span><span>Status</span>
+            <div className={`hud-label hidden gap-4 px-3 pb-2 shadow-[inset_0_-1px_0_var(--border)] md:grid ${columns}`}>
+              {!fixed && <span>Kind</span>}<span>Name · {filtered.length} of {total}</span><span>Location</span><span>Status</span>
             </div>
             {filtered.map((item, index) => (
-              <CatalogRow key={`${item.kind}:${item.id || item.name || item.title || "row"}:${index}`} item={item} onOpen={setSelected} />
+              <CatalogRow key={`${item.kind}:${item.id || item.name || item.title || "row"}:${index}`} item={item} onOpen={setSelected} fixed={fixed} columns={columns} />
             ))}
           </div>
         ) : (
@@ -116,15 +120,22 @@ const CatalogExplorer = ({ initialKind = "all", title = "Catalog", description }
   );
 };
 
-const CatalogRow = ({ item, onOpen }) => {
+const CatalogRow = ({ item, onOpen, fixed, columns }) => {
   const details = parseJSON(item.details_json, {});
   const location = [item.database_name, item.schema_name, item.table_name, item.column_name].filter(Boolean).join(".");
   return (
-    <button type="button" onClick={() => onOpen(item)} className="grid w-full grid-cols-[auto_minmax(0,1fr)] items-center gap-x-3 gap-y-1 rounded-xl px-3 py-2.5 text-left outline-none transition-colors hover:bg-accent focus-visible:bg-accent md:grid-cols-[10.5rem_minmax(0,1fr)_minmax(9rem,0.7fr)_7rem] md:gap-4">
-      <KindMark kind={item.kind} className="flex items-center gap-2.5 text-xs text-muted-foreground [&>span:last-child]:hidden md:[&>span:last-child]:inline" />
-      <div className="min-w-0">
+    <button type="button" onClick={() => onOpen(item)} className={`grid w-full grid-cols-[auto_minmax(0,1fr)] items-center gap-x-3 gap-y-1 rounded-xl px-3 py-2.5 text-left outline-none transition-colors hover:bg-accent focus-visible:bg-accent md:gap-4 ${columns}`}>
+      {fixed ? (
+        <KindMark kind={item.kind} className="flex items-center text-xs text-muted-foreground md:hidden [&>span:last-child]:hidden" />
+      ) : (
+        <KindMark kind={item.kind} className="flex items-center gap-2.5 text-xs text-muted-foreground [&>span:last-child]:hidden md:[&>span:last-child]:inline" />
+      )}
+      <div className="flex min-w-0 items-center gap-3">
+        {fixed && <KindMark kind={item.kind} className="hidden shrink-0 md:flex [&>span:last-child]:hidden" />}
+        <div className="min-w-0">
         <p className="truncate text-sm font-medium text-heading">{item.title || item.name || item.id}</p>
         {item.summary && <p className="mt-0.5 line-clamp-1 text-xs text-muted-foreground">{item.summary}</p>}
+        </div>
       </div>
       <span className="hidden truncate font-mono text-[0.6875rem] text-muted-foreground md:block">{location || item.source || details?.root || ""}</span>
       <span className="col-start-2 md:col-start-auto">{typeof item.enabled === "boolean" ? <StatusPill status={item.enabled ? "enabled" : "disabled"} /> : item.risk_level ? <StatusPill severity={item.risk_level} /> : null}</span>

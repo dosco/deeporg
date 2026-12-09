@@ -450,6 +450,34 @@ html {
 [data-tone="violet"] { --tone: var(--violet); }
 
 /* A section's icon in its colour. Open, with no box around it. */
+/* An add box: one raised surface holding bare fields and its own button. */
+@utility compose-box {
+  border-radius: 1.75rem;
+  background: var(--raised);
+  box-shadow: var(--soft-shadow);
+  transition: box-shadow 150ms ease;
+
+  &:focus-within {
+    box-shadow: var(--soft-shadow), 0 0 0 3px color-mix(in srgb, var(--brand) 22%, transparent);
+  }
+}
+
+/* A bare field inside a compose-box. */
+@utility compose-field {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  background: transparent;
+  outline: none;
+  font-size: 0.9375rem;
+  line-height: 1.5rem;
+  color: var(--foreground);
+
+  &::placeholder {
+    color: var(--muted-foreground);
+  }
+}
+
 /* A round, tinted holder for a small icon in its tone. */
 @utility tone-dot {
   display: inline-grid;

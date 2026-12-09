@@ -1,7 +1,7 @@
 import React from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useSearchParams } from "react-router-dom";
-import { Bot, Check, CheckCheck, Radar } from "lucide-react";
+import { Bot, Check, CheckCheck, Radar, Undo2 } from "lucide-react";
 import {
   approveAnnotation,
   demoteAnnotation,
@@ -609,6 +609,18 @@ function AnnotationsPanel({ query, drafts, approved, identity, identityKey, onOp
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ["mission", "annotations", identityKey] }),
   });
 
+  // With nothing either side, one explanation beats two empty cards.
+  if (!query.isLoading && !query.error && drafts.length === 0 && approved.length === 0) {
+    return (
+      <Panel>
+        <EmptyState
+          title="No artifacts yet"
+          message="Notes about your data, such as what a column means, wait here until you approve them for your account's agents."
+        />
+      </Panel>
+    );
+  }
+
   return (
     <div className="grid gap-4">
       <Panel
@@ -625,16 +637,16 @@ function AnnotationsPanel({ query, drafts, approved, identity, identityKey, onOp
         ) : drafts.length === 0 ? (
           <EmptyState title="Nothing to review" />
         ) : (
-          <div className="grid gap-3">
+          <div className="grid divide-y divide-border">
             {drafts.map((annotation) => {
               const task = tasks.find((item) => item.id === annotation.task_id);
               const confirming = confirmingID === annotation.id;
               return (
-                <article key={annotation.id} className="grid gap-4 py-2">
+                <article key={annotation.id} className="grid gap-4 py-4 first:pt-1 last:pb-1">
                   <AnnotationSummary annotation={annotation} task={task} onOpenTask={onOpenTask} />
                   {confirming ? (
-                    <div className="grid gap-3">
-                      <p className="text-sm font-semibold">Share this note with your account’s agents?</p>
+                    <div className="grid gap-3 rounded-2xl bg-raised p-4 shadow-soft">
+                      <p className="text-sm font-medium text-heading">Share this note with your account’s agents?</p>
                       <div className="flex gap-2">
                         <Button type="button" variant="ghost" size="sm" onClick={() => setConfirmingID("")}>
                           Cancel
@@ -645,12 +657,14 @@ function AnnotationsPanel({ query, drafts, approved, identity, identityKey, onOp
                           disabled={approveMutation.isPending}
                           onClick={() => approveMutation.mutate(annotation.id)}
                         >
+                          <Check aria-hidden="true" />
                           Approve
                         </Button>
                       </div>
                     </div>
                   ) : (
                     <Button type="button" size="sm" variant="secondary" className="justify-self-start" onClick={() => setConfirmingID(annotation.id)}>
+                      <Check aria-hidden="true" />
                       Approve
                     </Button>
                   )}
@@ -674,11 +688,11 @@ function AnnotationsPanel({ query, drafts, approved, identity, identityKey, onOp
           {approved.length === 0 ? (
             <EmptyState title="Nothing approved yet" />
           ) : (
-            <div className="grid gap-3">
+            <div className="grid divide-y divide-border">
               {approved.map((annotation) => {
                 const task = tasks.find((item) => item.id === annotation.task_id);
                 return (
-                  <article key={annotation.id} className="grid gap-4 py-2 md:grid-cols-[minmax(0,1fr)_auto]">
+                  <article key={annotation.id} className="grid gap-4 py-4 first:pt-1 last:pb-1 md:grid-cols-[minmax(0,1fr)_auto] md:items-start">
                     <AnnotationSummary annotation={annotation} task={task} onOpenTask={onOpenTask} />
                     {identity.role === "admin" && (
                       <Button
@@ -688,6 +702,7 @@ function AnnotationsPanel({ query, drafts, approved, identity, identityKey, onOp
                         disabled={demoteMutation.isPending}
                         onClick={() => demoteMutation.mutate(annotation.id)}
                       >
+                        <Undo2 aria-hidden="true" />
                         Demote
                       </Button>
                     )}
@@ -707,11 +722,11 @@ function AnnotationSummary({ annotation, task, onOpenTask }) {
     <div className="min-w-0">
       <div className="flex flex-wrap items-center gap-2">
         <StatusPill status={annotation.tier} />
-        <span className="max-w-full truncate font-mono text-xs text-muted-foreground" title={annotation.target_ref}>
+        <span data-tone="violet" className="chip max-w-full truncate font-mono text-[0.6875rem] text-[var(--tone)]" title={annotation.target_ref}>
           {annotation.target_ref || "unaddressed"}
         </span>
       </div>
-      <p className="mt-3 whitespace-pre-wrap text-sm leading-6 text-foreground">{annotation.content}</p>
+      <p className="mt-3 whitespace-pre-wrap text-[0.9375rem] leading-6 text-heading">{annotation.content}</p>
       <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-muted-foreground">
         <span>Author {annotation.author_ref || "unknown"}</span>
         {annotation.approved_ref && <span>Approved by {annotation.approved_ref}</span>}

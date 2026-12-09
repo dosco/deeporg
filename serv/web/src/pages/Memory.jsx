@@ -6,7 +6,6 @@ import { addMemory, deleteMemory, listMemories, updateMemory } from "../services
 import { operatorIdentityKey, useOperatorIdentity } from "../services/identity";
 import { Lock, Plus, Trash2, Users } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Textarea } from "@/components/ui/textarea";
 
 // Memory lists the facts the agent recalls in every run: the caller's own
 // personal memories plus team memories published to their account.
@@ -36,21 +35,21 @@ const Memory = () => {
         title="Memory"
         description="Facts the agent remembers."
       />
-      <Panel title="Add">
-        <form className="grid gap-2" onSubmit={handleSubmit}>
-          <Textarea
-            value={draft}
-            onChange={(event) => setDraft(event.target.value)}
-            placeholder="Revenue is reported in EUR"
-            rows={2}
-            maxLength={4096}
-          />
-          <div className="flex items-center justify-between gap-3">
-            {error ? <p className="text-sm text-destructive">{error.message}</p> : <span />}
-            <Button type="submit" size="sm" disabled={!draft.trim() || add.isPending}><Plus aria-hidden="true" />Remember</Button>
-          </div>
-        </form>
-      </Panel>
+      <form className="compose-box grid gap-1 p-2" onSubmit={handleSubmit}>
+        <textarea
+          value={draft}
+          onChange={(event) => setDraft(event.target.value)}
+          placeholder="Something the agent should remember, such as: revenue is reported in EUR"
+          aria-label="New memory"
+          rows={2}
+          maxLength={4096}
+          className="compose-field resize-none px-4 pt-2.5"
+        />
+        <div className="flex items-center justify-between gap-3 pl-4">
+          {error ? <p className="text-sm text-destructive">{error.message}</p> : <p className="text-xs text-muted-foreground">The agent recalls these every time it works.</p>}
+          <Button type="submit" size="sm" className="shrink-0" disabled={!draft.trim() || add.isPending}><Plus aria-hidden="true" />Remember</Button>
+        </div>
+      </form>
       <Panel title={memories.length ? `Saved · ${memories.length}` : "Saved"}>
         {memoriesQuery.isLoading ? (
           <LoadingState />
@@ -59,12 +58,15 @@ const Memory = () => {
         ) : memories.length === 0 ? (
           <EmptyState title="No memories yet" />
         ) : (
-          <ul className="grid gap-1">
+          <ul className="grid divide-y divide-border">
             {memories.map((memory) => (
-              <li key={memory.id} className="flex flex-col gap-2 py-3 sm:flex-row sm:items-start sm:justify-between">
-                <div className="grid min-w-0 gap-1">
-                  <p className="whitespace-pre-wrap break-words text-sm">{memory.content}</p>
-                  <div className="flex items-center gap-2">
+              <li key={memory.id} className="flex flex-col gap-2 py-3.5 first:pt-1 last:pb-1 sm:flex-row sm:items-start sm:justify-between">
+                <div className="flex min-w-0 gap-3">
+                  <span aria-hidden="true" data-tone={memory.scope === "team" ? "teal" : "amber"} className="tone-dot mt-0.5 size-8">
+                    {memory.scope === "team" ? <Users className="size-4" strokeWidth={1.75} /> : <Lock className="size-4" strokeWidth={1.75} />}
+                  </span>
+                  <div className="grid min-w-0 gap-1">
+                    <p className="whitespace-pre-wrap break-words text-[0.9375rem] leading-6 text-heading">{memory.content}</p>
                     <span className="font-mono text-[0.6875rem] text-muted-foreground">
                       {memory.scope === "team" ? "team" : "personal"}{!memory.mine && " · shared by a teammate"}
                     </span>
@@ -82,9 +84,8 @@ const Memory = () => {
                       {memory.scope === "team" ? <Lock aria-hidden="true" /> : <Users aria-hidden="true" />}
                       {memory.scope === "team" ? "Make personal" : "Share with team"}
                     </Button>
-                    <Button type="button" variant="ghost" size="sm" aria-label="Delete memory" className="text-muted-foreground hover:text-destructive" disabled={remove.isPending} onClick={() => remove.mutate(memory.id)}>
+                    <Button type="button" variant="ghost" size="icon-sm" aria-label="Delete memory" title="Delete" className="text-muted-foreground hover:text-destructive" disabled={remove.isPending} onClick={() => remove.mutate(memory.id)}>
                       <Trash2 aria-hidden="true" />
-                      Delete
                     </Button>
                   </div>
                 )}

@@ -4,10 +4,8 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { DataErrorState, EmptyState, LoadingState, PageHeader, Panel } from "../components/ui";
 import { addSkill, deleteSkill, listSkills, updateSkill } from "../services/agent";
 import { operatorIdentityKey, useOperatorIdentity } from "../services/identity";
-import { Lock, Pencil, Plus, Save, Trash2, Users } from "lucide-react";
+import { BookOpenText, Lock, Pencil, Plus, Save, Trash2, Users } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Textarea } from "@/components/ui/textarea";
 
 const emptyDraft = { name: "", description: "", content: "" };
 
@@ -60,29 +58,34 @@ const Skills = () => {
         title="Skills"
         description="Instructions the agent follows when a request matches."
       />
-      <Panel title={editingID ? "Edit" : "Add"}>
-        <form className="grid gap-2" onSubmit={handleSubmit}>
-          <div className="grid gap-2 sm:grid-cols-2">
-            <Input value={draft.name} onChange={set("name")} placeholder="Name" maxLength={64} aria-label="Skill name" />
-            <Input
-              value={draft.description}
-              onChange={set("description")}
-              placeholder="When to use it"
-              maxLength={200}
-              aria-label="Skill description"
-            />
-          </div>
-          <Textarea
-            value={draft.content}
-            onChange={set("content")}
-            placeholder="Instructions"
-            rows={4}
-            maxLength={8192}
-            aria-label="Skill instructions"
+      <form className="compose-box grid p-2" onSubmit={handleSubmit}>
+        <div className="grid border-b border-border sm:grid-cols-[minmax(0,15rem)_minmax(0,1fr)] sm:divide-x sm:divide-border">
+          <input value={draft.name} onChange={set("name")} placeholder="Name" maxLength={64} aria-label="Skill name" className="compose-field px-4 py-2.5 font-medium text-heading" />
+          <input
+            value={draft.description}
+            onChange={set("description")}
+            placeholder="When to use it"
+            maxLength={200}
+            aria-label="Skill description"
+            className="compose-field px-4 py-2.5"
           />
-          <div className="flex items-center justify-between gap-3">
-            {error ? <p className="text-sm text-destructive">{error.message}</p> : <span />}
-            <div className="flex items-center gap-2">
+        </div>
+        <textarea
+          value={draft.content}
+          onChange={set("content")}
+          placeholder="Instructions the agent follows"
+          rows={4}
+          maxLength={8192}
+          aria-label="Skill instructions"
+          className="compose-field resize-y px-4 py-3"
+        />
+        <div className="flex items-center justify-between gap-3 pl-4">
+          {error ? (
+            <p className="text-sm text-destructive">{error.message}</p>
+          ) : (
+            <p className="text-xs text-muted-foreground">{editingID ? "Editing a saved skill." : "The agent sees the name and when to use it, and reads the instructions when a request matches."}</p>
+          )}
+          <div className="flex shrink-0 items-center gap-2">
               {editingID && (
                 <Button type="button" variant="ghost" size="sm" onClick={reset}>
                   Cancel
@@ -92,10 +95,9 @@ const Skills = () => {
                 {editingID ? <Save aria-hidden="true" /> : <Plus aria-hidden="true" />}
                 {editingID ? "Save" : "Add"}
               </Button>
-            </div>
           </div>
-        </form>
-      </Panel>
+        </div>
+      </form>
       <Panel title={skills.length ? `Saved · ${skills.length}` : "Saved"}>
         {skillsQuery.isLoading ? (
           <LoadingState />
@@ -104,15 +106,16 @@ const Skills = () => {
         ) : skills.length === 0 ? (
           <EmptyState title="No skills yet" />
         ) : (
-          <ul className="grid gap-1">
+          <ul className="grid divide-y divide-border">
             {skills.map((skill) => (
-              <li key={skill.id} className="flex flex-col gap-2 py-3 sm:flex-row sm:items-start sm:justify-between">
-                <div className="grid min-w-0 gap-1">
-                  <p className="text-sm font-medium">{skill.name}</p>
-                  <p className="text-sm text-muted-foreground">{skill.description}</p>
-                  <p className="line-clamp-3 whitespace-pre-wrap break-words text-sm">{skill.content}</p>
-                  <div className="flex items-center gap-2">
-                    <span className="font-mono text-[0.6875rem] text-muted-foreground">
+              <li key={skill.id} className="flex flex-col gap-2 py-4 first:pt-1 last:pb-1 sm:flex-row sm:items-start sm:justify-between">
+                <div className="flex min-w-0 gap-3">
+                  <span aria-hidden="true" data-tone="blue" className="tone-dot mt-0.5 size-8"><BookOpenText className="size-4" strokeWidth={1.75} /></span>
+                  <div className="grid min-w-0 gap-1">
+                    <p className="text-[0.9375rem] font-medium text-heading">{skill.name}</p>
+                    <p className="text-sm text-muted-foreground">{skill.description}</p>
+                    <p className="mt-1 line-clamp-3 whitespace-pre-wrap break-words border-l-2 border-border pl-3 text-sm leading-6">{skill.content}</p>
+                    <span className="mt-1 font-mono text-[0.6875rem] text-muted-foreground">
                       {skill.scope === "team" ? "team" : "personal"}{!skill.mine && " · shared by a teammate"}
                     </span>
                   </div>
@@ -129,13 +132,11 @@ const Skills = () => {
                       {skill.scope === "team" ? <Lock aria-hidden="true" /> : <Users aria-hidden="true" />}
                       {skill.scope === "team" ? "Make personal" : "Share with team"}
                     </Button>
-                    <Button type="button" variant="ghost" size="sm" aria-label="Edit skill" onClick={() => edit(skill)}>
+                    <Button type="button" variant="ghost" size="icon-sm" aria-label="Edit skill" title="Edit" onClick={() => edit(skill)}>
                       <Pencil aria-hidden="true" />
-                      Edit
                     </Button>
-                    <Button type="button" variant="ghost" size="sm" aria-label="Delete skill" className="text-muted-foreground hover:text-destructive" disabled={remove.isPending} onClick={() => remove.mutate(skill.id)}>
+                    <Button type="button" variant="ghost" size="icon-sm" aria-label="Delete skill" title="Delete" className="text-muted-foreground hover:text-destructive" disabled={remove.isPending} onClick={() => remove.mutate(skill.id)}>
                       <Trash2 aria-hidden="true" />
-                      Delete
                     </Button>
                   </div>
                 )}
