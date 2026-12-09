@@ -415,7 +415,8 @@ func addConfigRecipes(out *Snapshot, opts BuildOptions) {
 			"stop_conditions":     recipe.StopConditions,
 			"forbidden_patterns":  recipe.ForbiddenPatterns,
 			"no_dry_run":          "There is no dry-run root separate from gj_config; use gj_config.update mode: \"preview\" for source-mode validation. Dev-mode MCP clients may also use the validate_config tool for a stateless dry run of any patch, including serv patches.",
-			"preview_required":    "Source-mode gj_config.update writes require mode: \"preview\" first, then mode: \"apply\" with preview_id and the exact same payload.",
+			"held_for_approval":   "A gj_config mutation from an agent or an MCP client is held for an admin's approval: send the apply mutation once and report the change as awaiting approval. The answer has no preview_id and there is no apply step: approving the held change previews and applies it.",
+			"preview_required":    "Only an admin calling gj_config directly runs the apply step: mode: \"preview\" first, then mode: \"apply\" with preview_id and the exact same payload.",
 			"no_separate_dry_run": "There is no separate gj_config_validate GraphQL root; use gj_config.update mode: \"preview\". Dev-mode MCP clients additionally have the validate_config tool for a no-side-effects dry run.",
 			"required_roots":      []string{"gj_config"},
 			"required_capability": "gj_config.update when an apply mutation is present",
@@ -449,7 +450,7 @@ func addConfigRecipes(out *Snapshot, opts BuildOptions) {
 			ID:       recipe.ID + ":state_machine",
 			CardID:   recipe.ID,
 			Section:  "state_machine",
-			Content:  "Follow this recipe as preflight, apply when supported, then verify. The preflight reads the current config and its catalog_revision; the preview validates the change and lists the high or critical findings it adds, so no security or runtime check comes first. Stop when any stop condition applies.",
+			Content:  "Follow this recipe as preflight, apply when supported, then verify once the change is applied; a change held for approval is verified after an admin approves it. The preflight reads the current config and its catalog_revision; the preview validates the change and lists the high or critical findings it adds, so no security or runtime check comes first. Stop when any stop condition applies.",
 			DataJSON: mustJSON(state),
 		})
 		out.Nodes = append(out.Nodes, Node{ID: "node:" + recipe.ID, Kind: "config_recipe", Name: recipe.ID, Summary: recipe.Summary, CardID: recipe.ID})
@@ -526,7 +527,6 @@ func configRecipes() []configRecipe {
 			Examples: []string{
 				`query_catalog(search: "add role from jwt")`,
 				`mutation { gj_config(id: "current", update: { mode: "preview", expected_catalog_revision: "<catalog_revision>", roles: [{ name: "support", match: "role = 'support'" }] }) { valid preview_id errors_json } }`,
-				`mutation { gj_config(id: "current", update: { mode: "apply", preview_id: "<preview_id>", expected_catalog_revision: "<catalog_revision>", roles: [{ name: "support", match: "role = 'support'" }] }) { applied catalog_revision errors_json } }`,
 			},
 		},
 		{
@@ -551,7 +551,6 @@ func configRecipes() []configRecipe {
 				`query_catalog(search: "account scoped source access defaults")`,
 				`access: { read: "account", write: "blocked", delete: "blocked", namespace_column: "account_id" }`,
 				`query { gj_config(id: "current") { catalog_revision sources } }`,
-				`mutation { gj_config(id: "current", update: { mode: "apply", preview_id: "<preview_id>", expected_catalog_revision: "<catalog_revision>", source_patches: [{ name: "app", access: { read: "account", write: "blocked", delete: "blocked", namespace_column: "account_id" } }] }) { applied catalog_revision errors_json } }`,
 			},
 		},
 		{
@@ -577,7 +576,6 @@ func configRecipes() []configRecipe {
 				`query_catalog(search: "block internal_events")`,
 				`public_tables: ["countries", "currencies", "plans"]`,
 				`query { gj_config(id: "current") { catalog_revision sources } }`,
-				`mutation { gj_config(id: "current", update: { mode: "apply", preview_id: "<preview_id>", expected_catalog_revision: "<catalog_revision>", source_patches: [{ name: "app", access: { public_tables_add: ["countries"], admin_tables_add: ["audit_logs"], blocked_tables_add: ["internal_events"] } }] }) { applied catalog_revision errors_json } }`,
 			},
 		},
 		{
@@ -603,7 +601,6 @@ func configRecipes() []configRecipe {
 				`gj_catalog: discovery spine; gj_artifacts: owner-scoped saved queries/fragments/workflows plus reviewed catalog annotations; gj_watch + gj_watch_event: watch definitions and their fired-event inbox; gj_task + gj_task_entry: declared goals and provenance trail; gj_workflow + gj_workflow_execution: workflow definitions and execution; gj_config: redacted config and guarded updates; gj_security: security posture; gj_runtime: runtime health and events`,
 				`system: { root_access: { gj_catalog: "public", gj_security: "admin", gj_runtime: "admin", gj_config: "admin" } }`,
 				`query { gj_config(id: "current") { catalog_revision sources } }`,
-				`mutation { gj_config(id: "current", update: { mode: "apply", preview_id: "<preview_id>", expected_catalog_revision: "<catalog_revision>", system: { root_access: { gj_catalog: "public", gj_security: "admin", gj_runtime: "admin", gj_config: "admin" } } }) { applied catalog_revision errors_json } }`,
 			},
 		},
 		{
@@ -707,7 +704,6 @@ func configRecipes() []configRecipe {
 			Examples: []string{
 				`query_catalog(search: "migrate legacy roles tables to source access")`,
 				`roles[].tables is rejected in source mode; use sources[].access and roles identity fields instead`,
-				`mutation { gj_config(id: "current", update: { mode: "apply", preview_id: "<preview_id>", expected_catalog_revision: "<catalog_revision>", roles: [{ name: "user", comment: "Authenticated user" }], sources: [{ name: "app", kind: "database", access: { read: "account", write: "blocked", delete: "blocked", namespace_column: "account_id" } }] }) { applied catalog_revision errors_json } }`,
 			},
 		},
 		{
@@ -974,6 +970,7 @@ func systemGraphQLCapabilities(enabled map[string]struct{}) []Capability {
 					"mutation with update.mode = \"preview\" and expected_catalog_revision",
 					"mutation with update.mode = \"apply\", preview_id, expected_catalog_revision, and the exact same patch payload",
 				},
+				"held_for_approval": "An agent's or MCP client's change is held as a gj_approval after the preview step: it returns no preview_id and has no apply step, because approving it previews and applies it.",
 				"update_fields": []string{
 					"mode",
 					"preview_id",

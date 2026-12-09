@@ -481,5 +481,5 @@ const adminReadInstruction = `Skill: admin_read. Inspect the visible control pla
 	`gj_security for posture/findings/policy/config audits; gj_runtime for health/source health/recent activity; gj_config only through governed reads. help:security, help:runtime, and help:config have the shapes.`
 
 const adminWriteInstruction = `Skill: admin_write. A config change is only proposed, never applied here: read the current value (help:config, the matching config_recipe), ` +
-	`then send one gj_config(id: "current", update: { changed keys only }) mutation on its own. GraphJin checks it and holds it for the admin's approval; report it as awaiting approval and stop. ` +
+	`then send one gj_config(id: "current", update: { changed keys only }) mutation on its own. GraphJin checks it and holds it for the admin's approval, with no preview_id and no apply step; report it as awaiting approval and stop. ` +
 	`Do not add agent, artifact, watch, or MCP toggles that dev/agentic mode already sets.`
