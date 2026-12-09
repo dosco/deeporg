@@ -11,7 +11,10 @@ trains are answered server-side::
       env_url=http://127.0.0.1:8090 model_name=Qwen/Qwen3-8B log_path=./runs/deeporg-rl
 
 Any ``tinker_cookbook.rl.train.Config`` field can be set the same way
-(``learning_rate=``, ``max_tokens=``, ``groups_per_batch=`` …). For Inkling, use
+(``learning_rate=``, ``max_tokens=`` …), and the dataset's fields under
+``dataset_builder.`` (``dataset_builder.group_size=4``,
+``dataset_builder.groups_per_batch=2``, ``dataset_builder.tasks=8``,
+``dataset_builder.max_turns=6``). For Inkling, use
 its ``tml_v0`` renderer (the default the cookbook recommends for it).
 
 This spends Tinker credits.
@@ -35,16 +38,21 @@ def build_config_blueprint(model_name: str = DEFAULT_MODEL_NAME, env_url: str = 
                            test_env_url: str | None = None, group_size: int = 8,
                            groups_per_batch: int = 8) -> chz.Blueprint[train.Config]:
     renderer_name = model_info.get_recommended_renderer_name(model_name)
-    builder = DeepORGDatasetBuilder(
-        env_url=env_url, test_env_url=test_env_url, model_name_for_tokenizer=model_name,
-        renderer_name=renderer_name, group_size=group_size, groups_per_batch=groups_per_batch,
-    )
+    # The builder goes in as a class with its fields as sub-parameters, not as
+    # an instance: chz refuses ``dataset_builder.group_size=4`` on the command
+    # line when the parameter already holds a built value.
     return chz.Blueprint(train.Config).apply({
         "model_name": model_name,
         "recipe_name": "deeporg_rl",
         "renderer_name": renderer_name,
         "log_path": cli_utils.runs_path("deeporg_rl"),
-        "dataset_builder": builder,
+        "dataset_builder": DeepORGDatasetBuilder,
+        "dataset_builder.env_url": env_url,
+        "dataset_builder.test_env_url": test_env_url,
+        "dataset_builder.model_name_for_tokenizer": model_name,
+        "dataset_builder.renderer_name": renderer_name,
+        "dataset_builder.group_size": group_size,
+        "dataset_builder.groups_per_batch": groups_per_batch,
         "learning_rate": 4e-5,
         "max_tokens": 2048,
         "eval_every": 0,

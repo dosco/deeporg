@@ -15,6 +15,7 @@ from .reply import (
     output_schema,
     program_from_reply,
     reply_contract,
+    reply_from_call,
 )
 from .sequence import TrainingSequence, training_sequence
 from .step import (
@@ -68,4 +69,5 @@ __all__ = [
     "check_reply",
     "output_schema",
     "reply_contract",
+    "reply_from_call",
 ]

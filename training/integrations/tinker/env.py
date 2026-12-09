@@ -44,7 +44,8 @@ from tinker_cookbook.rl import types
 from tinker_cookbook.rl.message_env import EnvFromMessageEnv, MessageEnv, MessageStepResult
 from tinker_cookbook.rl.rollout_strategy import RetryOnFailure, RolloutStrategy
 
-from graphjin_env import TRAINED_STAGES, StepEnvironment, StepError, StepState
+from graphjin_env import TRAINED_STAGES, StepEnvironment, StepError, StepState, reply_from_call
+from graphjin_env.reply import OUTPUT_FUNCTION
 
 
 class _Limits:
@@ -77,6 +78,32 @@ class _Limits:
             if limits is None:
                 limits = cls._by_key[(id(loop), key)] = cls(size)
             return limits
+
+
+def _call_parts(call: Any) -> tuple[str, Any]:
+    function = call.get("function") if isinstance(call, dict) else getattr(call, "function", None)
+    if isinstance(function, dict):
+        return str(function.get("name") or ""), function.get("arguments")
+    return str(getattr(function, "name", "") or ""), getattr(function, "arguments", None)
+
+
+def reply_text(message: renderers.Message) -> str:
+    """What to send the server for a parsed reply.
+
+    The renderer moves a native tool call out of the text and into
+    ``tool_calls``; the text alone would drop the model's action. A call to the
+    output function is the reply itself; any other call is passed on so the
+    server's refusal answers it (see ``graphjin_env.reply_from_call``).
+    """
+    text = get_text_content(message)
+    calls = [_call_parts(call) for call in (message.get("tool_calls") or [])]
+    for name, arguments in calls:
+        if name == OUTPUT_FUNCTION:
+            return reply_from_call(name, arguments)
+    if not calls:
+        return text
+    parts = ([text] if text.strip() else []) + [reply_from_call(name, arguments) for name, arguments in calls]
+    return "\n".join(parts)
 
 
 class DeepORGMessageEnv(MessageEnv):
@@ -130,7 +157,7 @@ class DeepORGMessageEnv(MessageEnv):
         self.turns += 1
         try:
             state = await self._call(
-                self._env.step, self.episode_id, get_text_content(message),
+                self._env.step, self.episode_id, reply_text(message),
                 prompt_tokens=self.prompt_tokens, completion_tokens=self.completion_tokens)
             self._trained(state)
         except BaseException:

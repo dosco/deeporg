@@ -44,6 +44,7 @@ TRAINED_STAGES = frozenset({"executor", "finalize"})
 EXECUTOR_FIELD = "javascriptCode"
 _EXECUTOR_LABEL = "Javascript Code:"
 _OUTPUT_FUNCTION = "__axOutput"
+OUTPUT_FUNCTION = _OUTPUT_FUNCTION
 _JSON_RULE = "Return one valid JSON object"
 
 CONTRACT_JSON_SCHEMA = "json_schema"
@@ -54,6 +55,29 @@ CONTRACT_UNKNOWN = "unknown"
 def executor_reply(program: str) -> str:
     """The reply that carries ``program``, in the shape the executor accepts."""
     return json.dumps({EXECUTOR_FIELD: program})
+
+
+def reply_from_call(name: str, arguments: Any) -> str:
+    """The reply text for a native tool call a model made in place of a reply.
+
+    Chat models trained on tool use often answer the prompt's function list
+    with a structured call, which a renderer parses out of the message text.
+    A call to the output function (``__axOutput``, offered in function mode)
+    carries the reply as its arguments, so the arguments are the reply. Any
+    other call, such as ``query_catalog`` called directly, is not an action the
+    executor takes: it is passed on as a JSON object naming the call, so the
+    stage refuses what the model actually did rather than an empty message.
+    """
+    if name == _OUTPUT_FUNCTION:
+        if isinstance(arguments, str):
+            return arguments.strip()
+        return json.dumps(arguments)
+    if isinstance(arguments, str):
+        try:
+            arguments = json.loads(arguments)
+        except ValueError:
+            pass
+    return json.dumps({"name": name, "arguments": arguments})
 
 
 def program_from_reply(text: str) -> str | None:

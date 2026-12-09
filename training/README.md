@@ -100,7 +100,7 @@ Install the extra for one library; the base package stays dependency-free.
 |---|---|---|---|
 | Hugging Face TRL | `pip install -e 'training[trl]'` | `trl.sft` (SFT), `trl.train_grpo` / `make_rollout_func` (GRPO) | Unit tests run TRL's real `GRPOTrainer` and `SFTTrainer`; both also ran live on a Mac with `trl-internal-testing/tiny-Qwen2ForCausalLM-2.5` |
 | verl | `pip install -e 'training[verl]'` | `verl.agent_loop` (agent loop `deeporg`), `verl.dataset`, `verl/agent_loop.yaml` | Unit tests build the loop through verl's registry and check `AgentLoopOutput.as_dict()`; ran live with a stand-in rollout server. No real verl run: it needs Linux GPUs and vLLM or SGLang |
-| Tinker | `pip install -e 'training[tinker]'` | `tinker.train_rl`, `tinker.train_sft`, `DeepORGDatasetBuilder` | Unit tests use the cookbook's own renderer, `do_group_rollout` and `assemble_training_data`; ran live with a stand-in sampler. Not run on Tinker itself (paid) |
+| Tinker | `pip install -e 'training[tinker]'` | `tinker.train_rl`, `tinker.train_sft`, `DeepORGDatasetBuilder` | Unit tests use the cookbook's own renderer, `do_group_rollout` and `assemble_training_data`. Ran on Tinker itself on 2026-12-09: SFT (2 steps) and RL (2 steps, 2 groups of 4) on `thinkingmachines/Inkling-2-Mini:peft:65536:free` with LoRA rank 8, against a live `env serve --step` with a stub support model |
 
 Modules are under `graphjin_env_integrations`, e.g.
 `python3 -m graphjin_env_integrations.trl.train_grpo --env http://127.0.0.1:8090 --model <checkpoint> --out grpo-out`.
@@ -142,7 +142,24 @@ Notes per library:
   renderer cannot parse, a context overflow) give their world back and earn 0,
   not the cookbook's default -1 / -0.1. SFT trains only the last assistant
   message (`TrainOnWhat.LAST_ASSISTANT_MESSAGE`). For Inkling use its `tml_v0`
-  renderer.
+  renderer, which the cookbook picks for every `thinkingmachines/Inkling*` id,
+  including the free tier's `:peft:65536:free`.
+  - Inkling often answers the executor with a native tool call instead of the
+    JSON reply. A call to `__axOutput` is the reply and is sent as one; any
+    other call (`query_catalog` called directly) is passed to the server as a
+    JSON object naming it, so the server refuses what the model did and asks
+    again with a correction. Some replies are malformed and end the episode
+    as a parse error with reward 0.
+  - `train_sft` takes `batch_size=` (default 32) and refuses a file with
+    fewer records than one batch: the cookbook drops a partial batch, so it
+    would train nothing.
+  - Dataset settings go under `dataset_builder.`, for example
+    `dataset_builder.group_size=4 dataset_builder.groups_per_batch=2
+    dataset_builder.tasks=8 dataset_builder.max_turns=6`.
+  - The cookbook keeps the final checkpoint with no expiry; delete it with
+    `tinker.RestClient().delete_checkpoint_from_tinker_path(...)` when you do
+    not need the weights. A Tinker account with no balance gets HTTP 402 on
+    every call, and the SDK retries it without end, so run under a timeout.
 
 ## Where the rest is
 

@@ -138,6 +138,23 @@ class TinkerEnvTest(unittest.TestCase):
         self.assertEqual(self.fake.open, 0)
         self.assertEqual(self.fake.completions, [], "a cut-off reply is never sent")
 
+    def test_a_tool_call_reaches_the_server(self) -> None:
+        # The renderer moves a native tool call out of the message text; the
+        # first live Tinker run sent the server the empty text instead.
+        url = self.serve(pool=1)
+        output_call = ('<tool_call>\n' + json.dumps({"name": "__axOutput",
+                                                     "arguments": {"javascriptCode": PASSING}}) + '\n</tool_call>')
+        group, _ = self.group(url, 1, lambda call: [(None, output_call, "stop")])
+        self.assertEqual(group.get_total_rewards(), [1.0])
+
+        url = self.serve(pool=1)
+        direct_call = '<tool_call>\n{"name": "query_catalog", "arguments": {"id": "table:x"}}\n</tool_call>'
+        group, _ = self.group(url, 1, lambda call: [(None, direct_call, "stop")])
+        self.assertEqual(group.get_total_rewards(), [0.0])
+        sent = [text for _, _, text in self.fake.completions]
+        self.assertTrue(sent and all('"query_catalog"' in text for text in sent), sent)
+        self.assertEqual(self.fake.open, 0)
+
     def test_a_group_larger_than_the_pool_waits_for_worlds(self) -> None:
         url = self.serve(pool=2, reset_wait=10.0)
         group, _ = self.group(url, 5, lambda call: [(None, executor_reply(PASSING), "stop")])
@@ -189,6 +206,37 @@ class TinkerSFTTest(unittest.TestCase):
 
     def tokenizer_decode(self, ids: list[int]) -> str:
         return get_tokenizer(MODEL).decode(ids)
+
+    def test_a_file_smaller_than_one_batch_is_refused_before_any_call(self) -> None:
+        # The cookbook drops a partial batch, so this file would start a session
+        # that trains nothing; found on the first live Tinker run (8 records,
+        # batch_size fixed at 32).
+        from graphjin_env_integrations.tinker import train_sft
+
+        with tempfile.NamedTemporaryFile("w", suffix=".jsonl", delete=False) as handle:
+            for _ in range(2):
+                handle.write(json.dumps({"messages": [{"role": "user", "content": "q"},
+                                                      {"role": "assistant", "content": "a"}]}) + "\n")
+        with self.assertRaises(SystemExit) as raised:
+            train_sft.main([f"file_path={handle.name}", "batch_size=4", "log_path=/nonexistent"])
+        self.assertIn("batch_size=2 or less", str(raised.exception))
+
+
+@unittest.skipIf(MODEL is None, SKIP_REASON)
+class TinkerRLConfigTest(unittest.TestCase):
+    def test_dataset_fields_can_be_set_from_the_command_line(self) -> None:
+        # chz refuses sub-parameters of a parameter that holds a built value;
+        # the first live run could not shrink its groups.
+        from graphjin_env_integrations.tinker.train_rl import build_config_blueprint
+
+        blueprint = build_config_blueprint("Qwen/Qwen3-8B", "http://127.0.0.1:8290")
+        blueprint.make_from_argv(["dataset_builder.group_size=4", "dataset_builder.groups_per_batch=2",
+                                  "dataset_builder.tasks=3", "dataset_builder.max_turns=5", "log_path=/tmp/x"])
+        built = blueprint.make().dataset_builder
+        self.assertEqual((built.group_size, built.groups_per_batch, built.tasks, built.max_turns),
+                         (4, 2, 3, 5))
+        self.assertEqual(built.env_url, "http://127.0.0.1:8290")
+        self.assertEqual(built.renderer_name, "qwen3")
 
 
 if __name__ == "__main__":

@@ -121,7 +121,7 @@ pip install -e 'training[trl]'     # or training[verl], training[tinker]
 |---|---|---|
 | Hugging Face TRL | SFT on the records from step 1, and GRPO through `GRPOTrainer`'s `rollout_func`, sampling from the model being trained | Both ran on a laptop with a tiny test model against a live environment |
 | verl | An agent loop named `deeporg` that generates through verl's rollout server | Tested with verl's own classes and a stand-in rollout server. A full run needs Linux GPUs with vLLM or SGLang, and none has been done yet |
-| Tinker | An RL environment for the Tinker cookbook, and SFT on the records from step 1 | Tested with the cookbook's own rollout and training-data code and a stand-in sampler. It has not yet run on Tinker itself, which is a paid service |
+| Tinker | An RL environment for the Tinker cookbook, and SFT on the records from step 1 | Both ran on Tinker itself against a live environment, using the free tier's Inkling-2-Mini with LoRA. The runs were short, two SFT steps and two RL steps, to check that the parts connect, not to improve the model |
 
 Other libraries that train on chat records, such as OpenRLHF, Unsloth and
 Axolotl, can read the file from step 1 as it is. Train only the last message of
