@@ -277,6 +277,8 @@ func (co *Compiler) CompileQuery(
 	}
 
 	i := 0
+	pageOnce, _ := c.dialect.(dialect.CursorPageOnce)
+	var pagedOnce []*qcode.Select
 
 	// For MSSQL without LATERAL: render cursor CTE at query root if any root selection uses cursor pagination
 	// CTEs must be at the top level of a SQL query, not inside subqueries
@@ -334,6 +336,24 @@ func (co *Compiler) CompileQuery(
 			}
 
 		default:
+			// The rows and the cursor are read once, from one page.
+			if pageOnce != nil && sel.Paging.Cursor && !c.dialect.SupportsLateral() {
+				pagedOnce = append(pagedOnce, sel)
+				c.dialect.RenderJSONRootField(c, sel.FieldName, func() {
+					c.dialect.RenderChildValue(c, sel, func() {
+						pageOnce.RenderCursorPageRef(c, sel)
+					})
+				})
+				c.w.WriteString(`, `)
+				c.dialect.RenderChildCursor(c, func() {
+					pageOnce.RenderCursorPageRef(c, sel)
+				})
+				c.w.WriteString(` AS `)
+				c.quoted(sel.FieldName + "_cursor")
+				i++
+				continue
+			}
+
 			c.dialect.RenderJSONRootField(c, sel.FieldName, func() {
 				if !c.dialect.SupportsLateral() {
 					// Dialects without LATERAL use inline subqueries
@@ -359,14 +379,6 @@ func (co *Compiler) CompileQuery(
 					} else {
 						c.colWithTableID("__sj", int32(sel.ID), "__cursor")
 					}
-				} else if c.dialect.Name() == "mssql" {
-					// MSSQL needs value AS [field_cursor] format for FOR JSON PATH
-					c.w.WriteString(`, `)
-					c.dialect.RenderChildCursor(c, func() {
-						c.RenderInlineChild(nil, sel)
-					})
-					c.w.WriteString(` AS `)
-					c.quoted(sel.FieldName + "_cursor")
 				} else {
 					c.w.WriteString(`, '`)
 					c.w.WriteString(sel.FieldName)
@@ -404,6 +416,11 @@ func (co *Compiler) CompileQuery(
 	c.dialect.RenderBaseTable(c)
 	c.w.WriteString(`)`)
 	c.dialect.RenderTableAlias(c, "__root_x")
+	for _, sel := range pagedOnce {
+		pageOnce.RenderCursorPageApply(c, sel, func() {
+			c.RenderInlineChild(nil, sel)
+		})
+	}
 	c.renderQuery(st, true)
 
 	return c.err

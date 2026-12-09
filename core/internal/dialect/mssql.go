@@ -1052,99 +1052,7 @@ func (d *MSSQLDialect) RenderInlineChild(ctx Context, r InlineChildRenderer, pse
 			// Use renderInlineJSONFields instead of renderBaseColumns to exclude _ord_ columns from JSON
 
 			if sel.Paging.Cursor {
-				// Cursor pagination: wrap output with json/cursor structure
-				// Structure: (SELECT [json], [cursor] FOR JSON PATH, WITHOUT_ARRAY_WRAPPER)
-				// where [json] = JSON array of results, [cursor] = cursor string
-				ctx.WriteString(`(SELECT `)
-
-				// Build the JSON array of results
-				// Use JSON_QUERY to prevent the inner JSON from being escaped as a string
-				ctx.WriteString(`JSON_QUERY(COALESCE((SELECT `)
-				d.renderInlineJSONFields(ctx, r, sel)
-				ctx.WriteString(` FROM `)
-				d.renderFromTable(ctx, r, sel, psel)
-				if sel.Rel.Type != sdata.RelEmbedded {
-					t := sel.Ti.Name
-					if sel.ID >= 0 {
-						t = fmt.Sprintf("%s_%d", t, sel.ID)
-					}
-					d.RenderTableAlias(ctx, t)
-				}
-				// Add cursor CTE join for filtering
-				ctx.WriteString(`, [__cur]`)
-				// Render joins
-				for _, join := range sel.Joins {
-					d.renderJoinWithAlias(ctx, r, nil, sel, join)
-				}
-				d.RenderJoinTables(ctx, sel)
-				// Render WHERE clause
-				if sel.Where.Exp != nil {
-					ctx.WriteString(` WHERE `)
-					d.renderWhereExp(ctx, r, nil, sel, sel.Where.Exp)
-				}
-				d.renderGroupBy(ctx, r, sel)
-				d.renderOrderBy(ctx, r, sel, "")
-				if sel.Paging.Limit != 0 || sel.Paging.LimitVar != "" {
-					r.RenderLimit(sel)
-				}
-				ctx.WriteString(` FOR JSON PATH, INCLUDE_NULL_VALUES), '[]')) AS [json], `)
-
-				// Build cursor value using a subquery to get the last row's ORDER BY column values
-				// IMPORTANT: Each subquery must use the FULL ORDER BY clause (all columns) to ensure
-				// we get values from the SAME row, not just the column-specific extreme value
-				ctx.WriteString(`CONCAT('`)
-				ctx.WriteString(r.GetSecPrefix())
-				ctx.WriteString(fmt.Sprintf(`%d`, sel.ID))
-				ctx.WriteString(`'`)
-				for i, ob := range sel.OrderBy {
-					ctx.WriteString(`, ':', CAST((SELECT `)
-					t := sel.Ti.Name
-					if sel.ID >= 0 {
-						t = fmt.Sprintf("%s_%d", t, sel.ID)
-					}
-					// Use table-qualified column name
-					r.ColWithTable(t, ob.Col.Name)
-					ctx.WriteString(` FROM `)
-					d.renderFromTable(ctx, r, sel, psel)
-					if sel.Rel.Type != sdata.RelEmbedded {
-						d.RenderTableAlias(ctx, t)
-					}
-					ctx.WriteString(`, [__cur]`)
-					for _, join := range sel.Joins {
-						d.renderJoinWithAlias(ctx, r, nil, sel, join)
-					}
-					d.RenderJoinTables(ctx, sel)
-					if sel.Where.Exp != nil {
-						ctx.WriteString(` WHERE `)
-						d.renderWhereExp(ctx, r, nil, sel, sel.Where.Exp)
-					}
-					// Use the FULL ORDER BY clause (all columns) to ensure we get values from the same row
-					// This is critical: if ORDER BY is (price DESC, id ASC), we must order by BOTH
-					// to get the correct row, not just order by the current column
-					ctx.WriteString(` ORDER BY `)
-					for j, orderCol := range sel.OrderBy {
-						if j != 0 {
-							ctx.WriteString(`, `)
-						}
-						r.ColWithTable(t, orderCol.Col.Name)
-						if orderCol.Order == qcode.OrderDesc {
-							ctx.WriteString(` DESC`)
-						} else {
-							ctx.WriteString(` ASC`)
-						}
-					}
-					// Skip to last row: OFFSET (limit-1) ROWS FETCH NEXT 1 ROWS ONLY
-					if sel.Paging.Limit > 0 {
-						ctx.WriteString(fmt.Sprintf(` OFFSET %d ROWS FETCH NEXT 1 ROWS ONLY`, sel.Paging.Limit-1))
-					} else {
-						// No limit means we need a different approach - just get first row
-						ctx.WriteString(` OFFSET 0 ROWS FETCH NEXT 1 ROWS ONLY`)
-					}
-					ctx.WriteString(`) AS NVARCHAR(MAX))`)
-					_ = i // avoid unused variable
-				}
-				// Add dummy FROM clause - FOR JSON requires a FROM in MSSQL
-				ctx.WriteString(`) AS [cursor] FROM (SELECT 1 AS _x) AS _ FOR JSON PATH, WITHOUT_ARRAY_WRAPPER)`)
+				d.renderRootCursorPage(ctx, r, sel, psel)
 			} else {
 				ctx.WriteString(`COALESCE((SELECT `)
 				d.renderInlineJSONFields(ctx, r, sel)
@@ -1195,6 +1103,80 @@ func (d *MSSQLDialect) RenderInlineChild(ctx Context, r InlineChildRenderer, pse
 			ctx.WriteString(` ELSE NULL END`)
 		}
 	}
+}
+
+// renderRootCursorPage renders a cursor-paginated root selection as
+// {"json": [rows], "cursor": "<prefix><sel>:<v1>:<v2>..."}.
+//
+// The rows and the cursor come from one read of the page. Reading the table
+// twice, once for the rows and once more for the cursor, let a row committed
+// between the two reads land in the cursor without being in the rows: under
+// READ COMMITTED an empty page came back carrying the new row's cursor, and a
+// subscription stepped past a row it never delivered. The second read also
+// took the cursor from row `limit` of the table rather than the page's last
+// row, so a page shorter than its limit had no cursor at all.
+//
+// Each page row carries its JSON object, its position and its cursor; one
+// aggregate then joins the objects in order and keeps the last row's cursor.
+func (d *MSSQLDialect) renderRootCursorPage(ctx Context, r InlineChildRenderer, sel *qcode.Select, psel *qcode.Select) {
+	t := sel.Ti.Name
+	if sel.ID >= 0 {
+		t = fmt.Sprintf("%s_%d", t, sel.ID)
+	}
+	prefix := r.GetSecPrefix() + fmt.Sprintf(`%d`, sel.ID)
+
+	ctx.WriteString(`(SELECT JSON_QUERY(COALESCE('[' + STRING_AGG([__p].[__r], ',') WITHIN GROUP (ORDER BY [__p].[__n]) + ']', '[]')) AS [json], `)
+	// An empty page keeps the value it always had: the prefix and one
+	// separator per order column, which reads as "no cursor".
+	ctx.WriteString(`COALESCE(MAX(CASE WHEN [__p].[__n] = [__p].[__m] THEN [__p].[__c] END), '`)
+	ctx.WriteString(prefix + strings.Repeat(`:`, len(sel.OrderBy)))
+	ctx.WriteString(`') AS [cursor] FROM (SELECT [__q].*, MAX([__q].[__n]) OVER () AS [__m] FROM (SELECT `)
+
+	// The row's JSON object.
+	ctx.WriteString(`(SELECT `)
+	d.renderInlineJSONFields(ctx, r, sel)
+	ctx.WriteString(` FOR JSON PATH, INCLUDE_NULL_VALUES, WITHOUT_ARRAY_WRAPPER) AS [__r], `)
+
+	// The row's position in the page order.
+	ctx.WriteString(`ROW_NUMBER() OVER (`)
+	d.renderOrderBy(ctx, r, sel, "")
+	ctx.WriteString(`) AS [__n], `)
+
+	// The cursor this row would hand out if it were the page's last row.
+	ctx.WriteString(`CONCAT('`)
+	ctx.WriteString(prefix)
+	ctx.WriteString(`'`)
+	for _, ob := range sel.OrderBy {
+		ctx.WriteString(`, ':', CAST(`)
+		r.ColWithTable(t, ob.Col.Name)
+		ctx.WriteString(` AS NVARCHAR(MAX))`)
+	}
+	ctx.WriteString(`) AS [__c]`)
+
+	ctx.WriteString(` FROM `)
+	d.renderFromTable(ctx, r, sel, psel)
+	if sel.Rel.Type != sdata.RelEmbedded {
+		d.RenderTableAlias(ctx, t)
+	}
+	// Cursor CTE join for the seek predicate.
+	ctx.WriteString(`, [__cur]`)
+	for _, join := range sel.Joins {
+		d.renderJoinWithAlias(ctx, r, nil, sel, join)
+	}
+	d.RenderJoinTables(ctx, sel)
+	if sel.Where.Exp != nil {
+		ctx.WriteString(` WHERE `)
+		d.renderWhereExp(ctx, r, nil, sel, sel.Where.Exp)
+	}
+	d.renderGroupBy(ctx, r, sel)
+	d.renderOrderBy(ctx, r, sel, "")
+	if sel.Paging.Limit != 0 || sel.Paging.LimitVar != "" {
+		r.RenderLimit(sel)
+	} else {
+		// A derived table may only be ordered alongside OFFSET.
+		ctx.WriteString(` OFFSET 0 ROWS`)
+	}
+	ctx.WriteString(`) AS [__q]) AS [__p] FOR JSON PATH, WITHOUT_ARRAY_WRAPPER)`)
 }
 
 func (d *MSSQLDialect) renderRecursiveInlineChild(ctx Context, r InlineChildRenderer, psel, sel *qcode.Select) {
@@ -1341,6 +1323,23 @@ func (d *MSSQLDialect) renderOuterOrderBy(ctx Context, r InlineChildRenderer, se
 		}
 	}
 	ctx.WriteString(`)`)
+}
+
+// RenderCursorPageRef names the cursor root's page computed once by
+// RenderCursorPageApply. Under READ COMMITTED (locking) MSSQL reads each
+// subquery separately, so the root's rows and its cursor, rendered as two
+// subqueries, could see different rows: a row committed between the reads
+// reached the cursor without reaching the rows, and a subscription stepped
+// past it.
+func (d *MSSQLDialect) RenderCursorPageRef(ctx Context, sel *qcode.Select) {
+	ctx.WriteString(fmt.Sprintf(`[__gj_page_%d].[v]`, sel.ID))
+}
+
+// RenderCursorPageApply computes a cursor root's page once for the root row.
+func (d *MSSQLDialect) RenderCursorPageApply(ctx Context, sel *qcode.Select, renderChild func()) {
+	ctx.WriteString(` CROSS APPLY (SELECT `)
+	renderChild()
+	ctx.WriteString(fmt.Sprintf(` AS [v]) AS [__gj_page_%d]`, sel.ID))
 }
 
 func (d *MSSQLDialect) RenderChildCursor(ctx Context, renderChild func()) {

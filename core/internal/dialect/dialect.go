@@ -310,3 +310,14 @@ func quoteSQLString(value string, backslash bool) string {
 	}
 	return strings.ReplaceAll(value, "'", "''")
 }
+
+// CursorPageOnce is implemented by dialects whose statements do not read one
+// snapshot: two reads of the same table in one statement may see different
+// rows. A cursor-paginated root's rows and its cursor must then come from one
+// read of the page, so the compiler renders the page once with
+// RenderCursorPageApply and points both root fields at it with
+// RenderCursorPageRef.
+type CursorPageOnce interface {
+	RenderCursorPageRef(Context, *qcode.Select)
+	RenderCursorPageApply(Context, *qcode.Select, func())
+}

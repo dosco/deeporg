@@ -1798,6 +1798,66 @@ func Example_queryWithCursorPagination2() {
 	// [{"name":"Product 76"}]
 }
 
+// A page shorter than its limit still hands out the cursor of its last row,
+// so the page after it is empty rather than a restart from the first row.
+func Example_queryWithCursorShortLastPage() {
+	gql := `query {
+		products(
+			first: 3
+			after: $cursor
+			where: { id: { lteq: 5 }}
+			order_by: { id: asc }) {
+			name
+		}
+		products_cursor
+	}`
+
+	conf := newConfig(&core.Config{
+		DBType:           dbType,
+		DisableAllowList: true,
+		SecretKey:        "not_a_real_secret",
+	})
+	gj, err := core.NewGraphJin(conf, db)
+	if err != nil {
+		panic(err)
+	}
+	defer gj.Close()
+
+	type result struct {
+		Products json.RawMessage `json:"products"`
+		Cursor   string          `json:"products_cursor"`
+	}
+
+	var val result
+	for i := 0; i < 3; i++ {
+		vars := json.RawMessage(`{"cursor": "` + val.Cursor + `"}`)
+		res, err := gj.GraphQL(context.Background(), gql, vars, nil)
+		if err != nil {
+			fmt.Println(err)
+			return
+		}
+		val = result{}
+		if err := json.Unmarshal(res.Data, &val); err != nil {
+			fmt.Println(err)
+			return
+		}
+		dst := &bytes.Buffer{}
+		if err := json.Compact(dst, val.Products); err != nil {
+			fmt.Println(err)
+			return
+		}
+		fmt.Println(dst.String())
+		if i < 2 && val.Cursor == "" {
+			fmt.Println("page has no cursor")
+			return
+		}
+	}
+	// Output:
+	// [{"name":"Product 1"},{"name":"Product 2"},{"name":"Product 3"}]
+	// [{"name":"Product 4"},{"name":"Product 5"}]
+	// []
+}
+
 func TestQueryWithJsonColumn(t *testing.T) {
 	skipCassandra(t, "no JSONB/virtual-table support in CQL")
 	skipClickHouse(t, "JSON virtual-table relationships are not supported")
