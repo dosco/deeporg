@@ -5,12 +5,12 @@ import { cva } from "class-variance-authority";
 import { cn } from "@/lib/utils";
 
 const buttonVariants = cva(
-  "inline-flex shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-full text-sm font-semibold tracking-tight transition-[background-color,color,box-shadow,border-color,filter,transform] duration-150 outline-none focus-visible:ring-ring/40 focus-visible:ring-[3px] disabled:pointer-events-none disabled:opacity-45 [&_svg]:pointer-events-none [&_svg]:size-4 [&_svg]:shrink-0",
+  "inline-flex shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-full text-sm font-medium transition-[background-color,color,box-shadow,border-color,filter,transform] duration-150 outline-none focus-visible:ring-ring/40 focus-visible:ring-[3px] disabled:pointer-events-none disabled:opacity-45 [&_svg]:pointer-events-none [&_svg]:size-4 [&_svg]:shrink-0",
   {
     variants: {
       variant: {
-        default: "bg-[linear-gradient(180deg,color-mix(in_srgb,var(--primary)_52%,#fff)_0%,color-mix(in_srgb,var(--primary)_86%,#fff)_100%)] font-semibold text-primary-foreground shadow-[inset_0_0_0_1px_rgba(255,255,255,0.55),0_8px_22px_-10px_var(--glow)] hover:-translate-y-px hover:shadow-[inset_0_0_0_1px_rgba(255,255,255,0.7),0_12px_26px_-10px_var(--glow)]",
-        contrast: "bg-foreground font-bold text-background hover:bg-foreground/88",
+        default: "bg-[linear-gradient(180deg,color-mix(in_srgb,var(--primary)_52%,#fff)_0%,color-mix(in_srgb,var(--primary)_86%,#fff)_100%)] text-primary-foreground shadow-[inset_0_0_0_1px_rgba(255,255,255,0.55),0_8px_22px_-10px_var(--glow)] hover:-translate-y-px hover:shadow-[inset_0_0_0_1px_rgba(255,255,255,0.7),0_12px_26px_-10px_var(--glow)]",
+        contrast: "bg-foreground font-semibold text-background hover:bg-foreground/88",
         destructive: "bg-destructive text-white hover:bg-destructive/88",
         outline: "border border-input bg-transparent hover:border-brand hover:text-accent-foreground",
         secondary: "bg-raised text-secondary-foreground shadow-soft hover:bg-card hover:text-heading",

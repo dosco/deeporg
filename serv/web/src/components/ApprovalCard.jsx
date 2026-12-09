@@ -44,7 +44,7 @@ export function ApprovalCard({ approval, onDecided }) {
     ? preview.change_summary.filter((change) => typeof change === "string")
     : [];
   return (
-    <section aria-label="Change awaiting approval" className="grid w-full gap-3 rounded-2xl bg-card p-4 text-sm shadow-soft">
+    <section aria-label="Change awaiting approval" className="grid w-full gap-3 rounded-2xl bg-raised p-4 text-sm shadow-[0_0_0_1px_var(--border),var(--soft-shadow)]">
       <div className="min-w-0">
         <p className="font-semibold first-letter:uppercase">{approval.summary || "Change awaiting approval"}</p>
         <p className="mt-1 text-xs leading-5 text-muted-foreground">

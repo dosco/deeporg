@@ -3,6 +3,8 @@
   "private": true,
   "type": "module",
   "dependencies": {
+    "@fontsource-variable/google-sans-code": "^5.3.3",
+    "@fontsource-variable/google-sans-flex": "^5.3.5",
     "@graphiql/react": "^0.37.7",
     "@graphiql/toolkit": "^0.12.1",
     "@radix-ui/react-dialog": "^1.1.15",

@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useSearchParams } from "react-router-dom";
 import { ArrowUp, Bot, ChevronDown, CornerDownLeft, Info, Loader2, MessageSquareText, MessagesSquare, Plus, Repeat, Sparkles, Square, ThumbsDown, ThumbsUp, Users } from "lucide-react";
 import { BrandBackdrop, BrandMark } from "@/components/brand-mark";
+import { Spinner } from "@/components/ui/spinner";
 
 import { DataErrorState, LoadingState, StatusPill } from "../components/ui";
 import {
@@ -572,23 +573,23 @@ export function ThreadList({ threads, profiles = [], activeID, onSelect, onSelec
   return (
     <nav aria-label="Conversations" className="grid min-h-0 grid-cols-[minmax(0,1fr)] content-start gap-6 overflow-y-auto overflow-x-hidden">
       <section aria-label="Chats" className="grid grid-cols-[minmax(0,1fr)] gap-0.5">
-        <h2 className="hud-label px-1.5 pt-1">Chats</h2>
+        <h2 className="hud-label px-2.5 pb-1 pt-1">Chats</h2>
         {personal.length === 0 ? (
-          <p className="px-1.5 py-1 text-xs text-muted-foreground">None yet</p>
+          <p className="px-2.5 py-1 text-xs text-muted-foreground">None yet</p>
         ) : (
           <ThreadItems threads={personal} activeID={activeID} onSelect={onSelect} disabled={disabled} />
         )}
       </section>
       {routines.length > 0 && (
         <section aria-label="From routines" className="grid grid-cols-[minmax(0,1fr)] gap-0.5">
-          <h2 className="hud-label flex items-center gap-1.5 px-1.5 pt-1">
+          <h2 className="hud-label flex items-center gap-1.5 px-2.5 pb-1 pt-1">
             <Repeat aria-hidden="true" className="size-3" />
             From routines
             <span className="ml-auto font-normal normal-case tracking-normal">{routineUnread > 0 ? `${routineUnread} unread` : routines.length}</span>
           </h2>
           <ThreadItems threads={visibleRoutines} activeID={activeID} onSelect={onSelect} disabled={disabled} routine />
           {visibleRoutines.length < routines.length && (
-            <button type="button" onClick={() => setShowAllRoutines(true)} className="flex items-center gap-1.5 px-1.5 py-1.5 text-left text-xs font-medium text-muted-foreground transition-colors hover:text-foreground">
+            <button type="button" onClick={() => setShowAllRoutines(true)} className="flex items-center gap-1.5 rounded-full px-2.5 py-1.5 text-left text-xs font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground">
               <ChevronDown aria-hidden="true" className="size-3.5" />
               Show {routines.length - visibleRoutines.length} more
             </button>
@@ -596,7 +597,7 @@ export function ThreadList({ threads, profiles = [], activeID, onSelect, onSelec
         </section>
       )}
       <section aria-label="Agents" className="grid grid-cols-[minmax(0,1fr)] gap-0.5">
-        <div className="flex items-center justify-between gap-2 px-1.5 pt-1">
+        <div className="flex items-center justify-between gap-2 pb-1 pl-2.5 pt-1">
           <h2 className="hud-label">Agents</h2>
           {onNewAgent && (
             <Button type="button" variant="ghost" size="icon-xs" className="text-muted-foreground" onClick={onNewAgent} disabled={disabled} aria-label="New agent" title="New agent">
@@ -613,7 +614,7 @@ export function ThreadList({ threads, profiles = [], activeID, onSelect, onSelec
               aria-current={group.threads.some((thread) => thread.id === activeID) ? "true" : undefined}
               data-tone={["blue", "teal", "amber", "violet"][index % 4]}
               className={cn(
-                "flex w-full items-center gap-2.5 px-1.5 py-1.5 text-left text-sm font-medium text-muted-foreground transition-colors hover:text-foreground disabled:opacity-60 aria-[current=true]:text-foreground",
+                "flex w-full items-center gap-2.5 rounded-full px-2.5 py-1.5 text-left text-sm font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground disabled:opacity-60 aria-[current=true]:text-heading",
                 group.threads.length === 1 && group.threads[0].id === activeID && "font-bold",
               )}
             >
@@ -644,13 +645,13 @@ function ThreadItems({ threads, activeID, onSelect, disabled, nested = false, ro
             aria-current={thread.id === activeID ? "page" : undefined}
             title={thread.title || undefined}
             className={cn(
-              "flex w-full items-center gap-2 px-1.5 py-1.5 text-left text-sm text-muted-foreground transition-colors hover:text-foreground disabled:opacity-60",
-              thread.id === activeID && "font-semibold text-foreground shadow-[inset_2px_0_0_var(--tone,var(--brand))]",
+              "flex w-full items-center gap-2 rounded-full px-2.5 py-1.5 text-left text-sm text-muted-foreground transition-colors hover:bg-accent hover:text-foreground disabled:opacity-60",
+              thread.id === activeID && "bg-accent font-medium text-heading",
               thread.unread && "text-foreground",
             )}
           >
             <span className="min-w-0 flex-1 truncate">{threadLabel(thread, routine)}</span>
-            {thread.active_run_id && <Loader2 aria-label="Running" className="size-3.5 shrink-0 animate-spin text-brand" />}
+            {thread.active_run_id && <Spinner aria-label="Running" role="img" className="size-3.5 text-amber" />}
             {thread.unread && <UnreadDot />}
           </button>
         </li>
@@ -856,15 +857,15 @@ export function starterPrompts(starters) {
 function EmptyAgentState({ ready, starters, onSelectPrompt }) {
   return (
     <div className="flex min-h-[18rem] items-center justify-center p-4 md:min-h-[28rem] md:p-6">
-      <div className="grid w-full max-w-2xl justify-items-center gap-6 text-center md:gap-8">
-        <div className="grid justify-items-center gap-4">
+      <div className="grid w-full min-w-0 max-w-2xl grid-cols-[minmax(0,1fr)] justify-items-center gap-6 text-center md:gap-8">
+        <div className="grid min-w-0 max-w-full justify-items-center gap-4">
           <BrandMark large className="mb-3" />
           <h2 className="font-display text-[2rem] leading-tight md:text-[2.75rem]">
             {ready ? "Ask about your data" : "The agent is off"}
           </h2>
           {ready && <p className="max-w-md text-[0.9375rem] leading-6 text-muted-foreground">It writes the query, your database runs it, and you get the answer with the work shown.</p>}
         </div>
-        <div className="grid w-full gap-0.5 text-left">
+        <div className="flex w-full flex-wrap justify-center gap-2.5 text-left">
           {starterPrompts(starters).map((prompt, index) => {
             const tones = ["warm", "blue", "amber", "teal"];
             return (
@@ -874,12 +875,12 @@ function EmptyAgentState({ ready, starters, onSelectPrompt }) {
                 data-tone={tones[index % tones.length]}
                 disabled={!ready}
                 onClick={() => onSelectPrompt(prompt.text)}
-                className="group flex w-full items-center gap-3 px-3 py-2.5 text-left text-[0.9375rem] text-muted-foreground transition-colors hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50"
+                className="group flex max-w-full items-center gap-2.5 rounded-full bg-raised/80 py-2 pl-2.5 pr-4 text-left text-[0.9375rem] text-foreground shadow-soft backdrop-blur-md transition-[transform,box-shadow,background-color] duration-200 hover:-translate-y-px hover:bg-raised hover:shadow-[var(--soft-shadow),0_10px_24px_-14px_var(--glow)] disabled:cursor-not-allowed disabled:opacity-50"
               >
-                <span aria-hidden="true" className="tone-tile">
+                <span aria-hidden="true" className="grid size-7 shrink-0 place-items-center rounded-full bg-[color-mix(in_srgb,var(--tone)_12%,transparent)] text-[var(--tone)]">
                   {index === 0 ? <Sparkles className="size-4" /> : <MessageSquareText className="size-4" />}
                 </span>
-                <span className="min-w-0">{prompt.text}</span>
+                <span className="min-w-0 truncate">{prompt.text}</span>
               </button>
             );
           })}

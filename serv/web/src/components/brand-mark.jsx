@@ -51,16 +51,16 @@ export function BrandBackdrop({ className }) {
                 <stop offset="1" className="brand-loop-core-out" />
               </radialGradient>
             </defs>
-            <circle cx="50" cy="50" r="37" fill={`url(#${gradientID}-core)`} className="brand-loop-core" />
-            <circle cx="50" cy="50" r="43.5" fill="none" stroke={`url(#${gradientID}-fill)`} strokeWidth="13" />
-            {[[6.5, 50], [50, 6.5], [93.5, 50], [50, 93.5]].map(([cx, cy], index) => (
+            <circle cx="50" cy="50" r="38" fill={`url(#${gradientID}-core)`} className="brand-loop-core" />
+            <circle cx="50" cy="50" r="44.5" fill="none" stroke={`url(#${gradientID}-fill)`} strokeWidth="11" />
+            {[[5.5, 50], [50, 5.5], [94.5, 50], [50, 94.5]].map(([cx, cy], index) => (
               <circle key={index} cx={cx} cy={cy} r="1.3" className="brand-loop-node" style={{ animationDelay: `${index === 0 ? 0 : (index - 4) * 2}s` }} />
             ))}
             <g className="brand-loop-arc">
-              <circle cx="50" cy="50" r="43.5" pathLength="100" className="brand-loop-trail-glow" />
-              <circle cx="50" cy="50" r="43.5" pathLength="100" className="brand-loop-trail" />
-              <circle cx="93.5" cy="50" r="2.4" className="brand-loop-head-halo" />
-              <circle cx="93.5" cy="50" r="1.5" className="brand-loop-head" />
+              <circle cx="50" cy="50" r="44.5" pathLength="100" className="brand-loop-trail-glow" />
+              <circle cx="50" cy="50" r="44.5" pathLength="100" className="brand-loop-trail" />
+              <circle cx="94.5" cy="50" r="2.4" className="brand-loop-head-halo" />
+              <circle cx="94.5" cy="50" r="1.5" className="brand-loop-head" />
             </g>
           </svg>
           {loopSteps.map((step, index) => (

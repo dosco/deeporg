@@ -66,7 +66,7 @@ const Inbox = () => {
       ) : notifications.length === 0 ? (
         <EmptyState title="Nothing here yet" message="Approvals, routine answers and stopped runs show up here." />
       ) : (
-        <ol className="grid gap-6" aria-label="Notifications">
+        <ol className="grid gap-3" aria-label="Notifications">
           {notifications.map((item) => (
             <NotificationItem key={item.id} item={item} onOpen={() => open(item)} onToggleSeen={() => markOne.mutate({ id: item.id, seen: !item.seen })} onDecided={refresh} />
           ))}
@@ -106,12 +106,13 @@ export function NotificationItem({ item, onOpen, onToggleSeen, onDecided }) {
     <li
       data-tone={look.tone}
       className={cn(
-        "relative grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-2",
+        "soft-card relative grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-2 p-4 sm:p-5",
+        item.seen && "bg-card/60 shadow-none",
       )}
     >
-      {!item.seen && <span aria-hidden="true" className="absolute -left-4 top-1.5 size-1.5 rounded-full bg-[var(--tone)]" />}
-      <span aria-hidden="true" className={cn("tone-tile self-start pt-0.5", item.seen && "opacity-60")}>
-        <Icon className="size-[1.125rem]" strokeWidth={1.75} />
+      <span aria-hidden="true" className={cn("ring-icon size-10 self-start", item.seen && "opacity-60")}>
+        <Icon className="size-4" strokeWidth={1.75} />
+        {!item.seen && <span className="absolute -right-0.5 -top-0.5 size-2.5 rounded-full bg-[var(--tone)] ring-2 ring-card" />}
       </span>
       <div className="grid min-w-0 gap-1.5">
         <div className="flex items-baseline justify-between gap-4">

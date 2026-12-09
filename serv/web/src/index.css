@@ -5,17 +5,18 @@
 
 @theme inline {
   /*
-   * System text, a light geometric display face for titles and figures, and
-   * system mono for small labels. Nothing is fetched: the console runs offline.
+   * Google Sans Flex for text and titles, Google Sans Code for small labels,
+   * both bundled (see index.jsx). System faces stand in while they load.
    */
-  --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI Variable Text", "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
-  --font-display: ui-sans-serif, -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI Variable Display", "Segoe UI", Inter, Roboto, "Helvetica Neue", Arial, sans-serif;
-  --font-mono: ui-monospace, "SFMono-Regular", "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
+  --font-sans: "Google Sans Flex Variable", -apple-system, BlinkMacSystemFont, "Segoe UI Variable Text", "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --font-display: "Google Sans Flex Variable", ui-sans-serif, -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI", Roboto, Arial, sans-serif;
+  --font-mono: "Google Sans Code Variable", ui-monospace, "SFMono-Regular", "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
 
   --color-background: var(--background);
   --color-foreground: var(--foreground);
   --color-card: var(--card);
   --color-card-foreground: var(--card-foreground);
+  --color-heading: var(--heading);
   --color-raised: var(--raised);
   --color-popover: var(--popover);
   --color-popover-foreground: var(--popover-foreground);
@@ -67,7 +68,7 @@
 
 /*
  * A soft, quiet canvas: pale cool grey with lighter rounded surfaces on it,
- * deep teal ink, and DeepORG's sea glass (#6fe3d1) as the one accent. Blue,
+ * near-neutral ink, and DeepORG's sea glass (#6fe3d1) as the one accent. Blue,
  * teal, violet, amber and one warm point stay as section colours. Surfaces
  * are told apart by fill, not by outlines.
  */
@@ -76,51 +77,51 @@
   --radius: 12px;
 
   --sea: #6fe3d1;
-  --warm: #c2501f;
-  --amber: #9c6410;
-  --blue: #1f6a9c;
-  --teal: #0b8f7f;
-  --violet: #5158cf;
+  --warm: #c9562a;
+  --amber: #a5690d;
+  --blue: #2368a8;
+  --teal: #0b8a7b;
+  --violet: #5552d8;
 
-  --background: #e4e9e9;
-  --foreground: #1a2a2f;
-  --heading: #0b171b;
-  --card: #f2f5f5;
-  --card-foreground: #1a2a2f;
-  --raised: #fbfcfc;
-  --popover: #f8fafa;
-  --popover-foreground: #1a2a2f;
+  --background: #e3e6e7;
+  --foreground: #20282c;
+  --heading: #0e1316;
+  --card: #f1f3f4;
+  --card-foreground: #20282c;
+  --raised: #fbfbfc;
+  --popover: #f8f9fa;
+  --popover-foreground: #20282c;
   --primary: #6fe3d1;
   --primary-foreground: #062a27;
   --brand: #0b6b64;
-  --secondary: #dae1e1;
-  --secondary-foreground: #1a2a2f;
-  --muted: #dbe2e2;
-  --muted-foreground: #56676c;
-  --accent: rgba(11, 40, 46, 0.055);
-  --accent-foreground: #0b171b;
-  --destructive: #b4472f;
-  --success: #0b8f7f;
-  --warning: #9c6410;
-  --info: #1f6a9c;
-  --border: #d0d9d9;
-  --input: #c0cccc;
+  --secondary: #dadfe0;
+  --secondary-foreground: #20282c;
+  --muted: #dce0e1;
+  --muted-foreground: #5b6569;
+  --accent: rgba(16, 26, 30, 0.05);
+  --accent-foreground: #0e1316;
+  --destructive: #b8452c;
+  --success: #0b8a7b;
+  --warning: #a5690d;
+  --info: #2368a8;
+  --border: #d2d7d9;
+  --input: #c3cacd;
   --ring: rgba(11, 107, 100, 0.55);
   --glow: rgba(11, 107, 100, 0.4);
   --glow-edge: rgba(11, 107, 100, 0.3);
   --highlight: rgba(255, 255, 255, 0.75);
-  --soft-shadow: inset 0 1px 0 var(--highlight), 0 1px 2px rgba(11, 40, 46, 0.04), 0 8px 28px -14px rgba(11, 40, 46, 0.12);
-  --float-shadow: 0 0 0 1px rgba(11, 40, 46, 0.05), 0 22px 60px -12px rgba(11, 40, 46, 0.22);
+  --soft-shadow: inset 0 1px 0 var(--highlight), 0 1px 2px rgba(16, 26, 30, 0.04), 0 10px 30px -16px rgba(16, 26, 30, 0.14);
+  --float-shadow: 0 0 0 1px rgba(16, 26, 30, 0.05), 0 24px 64px -14px rgba(16, 26, 30, 0.24);
   --raised-shadow: 0 18px 50px rgba(11, 40, 46, 0.1);
-  --chart-1: #0b8f7f;
-  --chart-2: #1f6a9c;
-  --chart-3: #5158cf;
-  --chart-4: #9c6410;
-  --chart-5: #c2501f;
+  --chart-1: #0b8a7b;
+  --chart-2: #2368a8;
+  --chart-3: #5552d8;
+  --chart-4: #a5690d;
+  --chart-5: #c9562a;
   /* Answer charts: teal, blue and violet hold apart for colour-blind readers. */
-  --viz-1: #0b8f7f;
-  --viz-2: #1f6a9c;
-  --viz-3: #5158cf;
+  --viz-1: #0b8a7b;
+  --viz-2: #2368a8;
+  --viz-3: #5552d8;
   --ribbon: #eef3f2;
   --ribbon-foreground: #17282e;
   --chrome-top: 4rem;
@@ -136,21 +137,21 @@
   --teal: #6ddbc9;
   --violet: #b3b8ff;
 
-  --background: #091316;
-  --foreground: #d8e5e4;
-  --heading: #f1f8f7;
-  --card: #111d21;
-  --card-foreground: #d8e5e4;
-  --raised: #17262b;
-  --popover: #142227;
-  --popover-foreground: #d8e5e4;
+  --background: #0b1113;
+  --foreground: #d6e0e0;
+  --heading: #f2f7f7;
+  --card: #131b1e;
+  --card-foreground: #d6e0e0;
+  --raised: #1a2427;
+  --popover: #172124;
+  --popover-foreground: #d6e0e0;
   --primary: #6fe3d1;
   --primary-foreground: #062a27;
   --brand: #8cecdc;
-  --secondary: #1a2a2f;
-  --secondary-foreground: #d8e5e4;
-  --muted: #142226;
-  --muted-foreground: #98aaad;
+  --secondary: #1c2629;
+  --secondary-foreground: #d6e0e0;
+  --muted: #161f22;
+  --muted-foreground: #96a4a7;
   --accent: rgba(176, 226, 222, 0.065);
   --accent-foreground: #f1f8f7;
   --destructive: #ff9a83;
@@ -210,7 +211,7 @@ body {
   background: var(--background);
   color: var(--foreground);
   font-family: var(--font-sans);
-  font-feature-settings: "cv11", "ss01";
+  font-optical-sizing: auto;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   text-rendering: optimizeLegibility;
@@ -458,7 +459,7 @@ html {
   font-family: var(--font-mono);
   font-size: 0.6875rem;
   font-weight: 500;
-  letter-spacing: 0.14em;
+  letter-spacing: 0.1em;
   text-transform: uppercase;
   color: var(--muted-foreground);
 }
@@ -507,7 +508,7 @@ html {
   transform: translateX(-50%);
   font-family: var(--font-display);
   font-size: min(23cqw, 38cqh);
-  font-weight: 400;
+  font-weight: 560;
   letter-spacing: -0.06em;
   line-height: 1;
   white-space: nowrap;
@@ -690,7 +691,7 @@ html body .graphiql-tooltip,
 html body [data-radix-popper-content-wrapper] {
   --color-primary: 176, 81%, 23%;
   --color-neutral: 195, 33%, 14%;
-  --color-base: 180, 10%, 90%;
+  --color-base: 200, 6%, 90%;
   --font-family: var(--font-sans);
   --font-family-mono: var(--font-mono);
   --border-radius-2: 3px;
@@ -707,7 +708,7 @@ html body.graphiql-dark .graphiql-tooltip,
 html body.graphiql-dark [data-radix-popper-content-wrapper] {
   --color-primary: 171, 67%, 66%;
   --color-neutral: 173, 18%, 88%;
-  --color-base: 193, 42%, 6%;
+  --color-base: 195, 26%, 6%;
   --popover-border: 1px solid var(--border);
 }
 

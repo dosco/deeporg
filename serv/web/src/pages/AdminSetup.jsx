@@ -4,7 +4,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
-import { DataErrorState, LoadingState } from "@/components/ui";
+import { DataErrorState, LoadingState, PageHeader } from "@/components/ui";
 import { useConsole } from "@/components/Layout/console-context";
 import { errorText } from "@/services/graphql";
 import { changeRole, inviteTeammate, makePasswordLink, manageState, removePerson, removeRole, saveRole, saveTableAccess, setupDetails, waitForRestart, withdrawInvite } from "@/services/session";
@@ -24,9 +24,8 @@ const AdminSetup = () => {
 
   if (!canManage) {
     return (
-      <div className="max-w-2xl">
-        <h1 className="text-2xl font-bold tracking-tight">Setup</h1>
-        <p className="mt-3 text-sm text-muted-foreground">Only an admin signed in with a DeepORG account can change this server's setup.</p>
+      <div className="max-w-3xl">
+        <PageHeader title="Setup" description="Only an admin signed in with a DeepORG account can change this server's setup." />
       </div>
     );
   }
@@ -55,13 +54,12 @@ const AdminSetup = () => {
   const { databases = [], model = {}, people = [], invites = [], roles = [] } = details.data || {};
   const roleNames = roles.map((role) => role.name);
   return (
-    <div className="max-w-2xl">
-      <h1 className="text-2xl font-bold tracking-tight">Setup</h1>
-      <p className="mt-3 text-sm text-muted-foreground">What this server is connected to, and who can sign in to it.</p>
+    <div className="max-w-3xl">
+      <PageHeader title="Setup" description="What this server is connected to, and who can sign in to it." />
 
       {storeBacked && (
-        <section className="mt-10" aria-labelledby="setup-data">
-          <h2 id="setup-data" className="text-base font-bold">Your data</h2>
+        <section className="soft-card mt-6 p-5 sm:p-6" aria-labelledby="setup-data">
+          <h2 id="setup-data" className="font-display text-[1.375rem] leading-tight">Your data</h2>
           {databases.length === 0 ? (
             <p className="mt-3 text-sm text-muted-foreground">No database is connected yet.</p>
           ) : (
@@ -86,8 +84,8 @@ const AdminSetup = () => {
       )}
 
       {storeBacked && (
-        <section className="mt-10" aria-labelledby="setup-model">
-          <h2 id="setup-model" className="text-base font-bold">Model</h2>
+        <section className="soft-card mt-6 p-5 sm:p-6" aria-labelledby="setup-model">
+          <h2 id="setup-model" className="font-display text-[1.375rem] leading-tight">Model</h2>
           <p className="mt-3 text-sm text-muted-foreground">
             {model.ready
               ? <>The built-in agent uses <span className="font-mono text-foreground">{model.provider}</span>{model.model ? <>, model <span className="font-mono text-foreground">{model.model}</span></> : ", with the provider's default model"}.</>
@@ -345,8 +343,8 @@ function Roles({ roles, databases, onSaved, onRestarted }) {
   if (editing) {
     const role = roles.find((item) => item.name === editing);
     return (
-      <section className="mt-10" aria-labelledby="setup-roles">
-        <h2 id="setup-roles" className="text-base font-bold">{role ? `Change the role ${role.name}` : "Make a role"}</h2>
+      <section className="soft-card mt-6 p-5 sm:p-6" aria-labelledby="setup-roles">
+        <h2 id="setup-roles" className="font-display text-[1.375rem] leading-tight">{role ? `Change the role ${role.name}` : "Make a role"}</h2>
         <RoleEditor
           role={role}
           databases={databases}
@@ -358,8 +356,8 @@ function Roles({ roles, databases, onSaved, onRestarted }) {
     );
   }
   return (
-    <section className="mt-10" aria-labelledby="setup-roles">
-      <h2 id="setup-roles" className="text-base font-bold">Roles</h2>
+    <section className="soft-card mt-6 p-5 sm:p-6" aria-labelledby="setup-roles">
+      <h2 id="setup-roles" className="font-display text-[1.375rem] leading-tight">Roles</h2>
       <p className="mt-3 text-sm text-muted-foreground">
         A role decides which rows of each table a person can read. Someone who can use DeepORG reads every table that is open to everyone. Give a person a role you make here to show them only some rows of a table, such as the deals in their own region, or to hide a table from them.
       </p>
@@ -677,8 +675,8 @@ function People({ people, invites, roles = [], onChange }) {
 
   const quiet = "text-muted-foreground underline underline-offset-4 hover:text-foreground";
   return (
-    <section className="mt-10" aria-labelledby="setup-people">
-      <h2 id="setup-people" className="text-base font-bold">People</h2>
+    <section className="soft-card mt-6 p-5 sm:p-6" aria-labelledby="setup-people">
+      <h2 id="setup-people" className="font-display text-[1.375rem] leading-tight">People</h2>
       <ul className="mt-3 grid gap-2.5 text-sm">
         {people.map((person) => (
           <li key={person.email} className="flex flex-wrap items-center gap-x-4 gap-y-1.5">

@@ -10,7 +10,7 @@ const Table = React.forwardRef(({ className, ...props }, ref) => (
 Table.displayName = "Table";
 
 const TableHeader = React.forwardRef(({ className, ...props }, ref) => (
-  <thead ref={ref} className={cn("[&_tr]:hover:bg-transparent", className)} {...props} />
+  <thead ref={ref} className={cn("[&_tr]:hover:bg-transparent [&_tr]:shadow-[inset_0_-1px_0_var(--border)]", className)} {...props} />
 ));
 TableHeader.displayName = "TableHeader";
 
@@ -20,17 +20,17 @@ const TableBody = React.forwardRef(({ className, ...props }, ref) => (
 TableBody.displayName = "TableBody";
 
 const TableRow = React.forwardRef(({ className, ...props }, ref) => (
-  <tr ref={ref} className={cn("transition-colors hover:bg-accent/50", className)} {...props} />
+  <tr ref={ref} className={cn("transition-colors hover:bg-accent [&>td:first-child]:rounded-l-xl [&>td:last-child]:rounded-r-xl", className)} {...props} />
 ));
 TableRow.displayName = "TableRow";
 
 const TableHead = React.forwardRef(({ className, ...props }, ref) => (
-  <th ref={ref} className={cn("h-9 px-3 text-left align-middle font-mono text-[0.6875rem] font-medium uppercase tracking-[0.08em] text-muted-foreground", className)} {...props} />
+  <th ref={ref} className={cn("h-10 px-3 text-left align-middle font-mono text-[0.6875rem] font-medium uppercase tracking-[0.1em] text-muted-foreground", className)} {...props} />
 ));
 TableHead.displayName = "TableHead";
 
 const TableCell = React.forwardRef(({ className, ...props }, ref) => (
-  <td ref={ref} className={cn("px-3 py-2.5 align-middle", className)} {...props} />
+  <td ref={ref} className={cn("px-3 py-3 align-middle", className)} {...props} />
 ));
 TableCell.displayName = "TableCell";
 
