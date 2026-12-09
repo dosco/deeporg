@@ -2,9 +2,9 @@ import React, { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 
 import { graphqlRequest, parseJSON, relativeTime } from "../services/graphql";
-import { DataErrorState, EmptyState, LoadingState, PageHeader, Panel, StatusPill } from "../components/ui";
-import { Input } from "@/components/ui/input";
-import { Select } from "@/components/ui/select";
+import { Blocks, Braces, Columns3, Database, LifeBuoy, ShieldCheck, Table2, Waypoints, Workflow, Wrench } from "lucide-react";
+
+import { DataErrorState, EmptyState, FilterChips, LoadingState, PageHeader, Panel, SearchField, StatusPill } from "../components/ui";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 
 const catalogQuery = `query CatalogExplorer {
@@ -14,6 +14,32 @@ const catalogQuery = `query CatalogExplorer {
 }`;
 
 const kinds = ["all", "database", "table", "column", "relationship", "system_capability", "capability", "workflow", "help"];
+
+// Each kind keeps one icon and colour wherever a catalog row shows it.
+const kindLooks = {
+  database: { icon: Database, tone: "blue" },
+  table: { icon: Table2, tone: "teal" },
+  column: { icon: Columns3, tone: "violet" },
+  relationship: { icon: Waypoints, tone: "amber" },
+  function: { icon: Braces, tone: "violet" },
+  query: { icon: Braces, tone: "blue" },
+  fragment: { icon: Braces, tone: "teal" },
+  capability: { icon: Wrench, tone: "warm" },
+  system_capability: { icon: ShieldCheck, tone: "warm" },
+  workflow: { icon: Workflow, tone: "teal" },
+  help: { icon: LifeBuoy, tone: "blue" },
+};
+
+function KindMark({ kind, className }) {
+  const look = kindLooks[kind] || { icon: Blocks, tone: "blue" };
+  const Icon = look.icon;
+  return (
+    <span data-tone={look.tone} className={className}>
+      <span aria-hidden="true" className="tone-dot size-7"><Icon className="size-3.5" strokeWidth={1.75} /></span>
+      <span>{formatKind(kind || "")}</span>
+    </span>
+  );
+}
 
 const CatalogExplorer = ({ initialKind = "all", title = "Catalog", description }) => {
   const [kind, setKind] = useState(initialKind);
@@ -39,6 +65,13 @@ const CatalogExplorer = ({ initialKind = "all", title = "Catalog", description }
         .some((value) => String(value).toLowerCase().includes(term));
     });
   }, [items, kind, search]);
+  const kindOptions = useMemo(() => {
+    const counts = new Map();
+    items.forEach((item) => counts.set(item.kind, (counts.get(item.kind) || 0) + 1));
+    return kinds
+      .filter((value) => value === "all" || counts.has(value) || value === kind)
+      .map((value) => ({ value, label: formatKind(value), count: value === "all" ? items.length : counts.get(value) || 0 }));
+  }, [items, kind]);
 
   return (
     <div className="grid max-w-6xl gap-6">
@@ -47,15 +80,9 @@ const CatalogExplorer = ({ initialKind = "all", title = "Catalog", description }
         description={description}
       />
 
-      <div className="grid gap-3 md:grid-cols-[minmax(0,1fr)_14rem] md:items-center">
-        <Input aria-label="Search catalog" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search" />
-        <Select aria-label="Catalog row kind" value={kind} onChange={(event) => setKind(event.target.value)}>
-          {kinds.map((value) => (
-            <option key={value} value={value}>
-              {formatKind(value)}
-            </option>
-          ))}
-        </Select>
+      <div className="grid gap-3">
+        <SearchField aria-label="Search catalog" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search tables, columns and tools" />
+        <FilterChips label="Catalog row kind" value={kind} options={kindOptions} onChange={setKind} />
       </div>
 
       <Panel contentClassName="p-0 sm:p-0">
@@ -68,8 +95,8 @@ const CatalogExplorer = ({ initialKind = "all", title = "Catalog", description }
             unavailableMessage="Couldn't load the catalog."
           />
         ) : filtered.length ? (
-          <div className="-mx-3 grid gap-0.5">
-            <div className="hud-label hidden grid-cols-[8rem_minmax(0,1fr)_minmax(9rem,0.7fr)_7rem] gap-4 px-3 pb-2 md:grid">
+          <div className="-mx-3 grid grid-cols-[minmax(0,1fr)] gap-0.5">
+            <div className="hud-label hidden grid-cols-[10.5rem_minmax(0,1fr)_minmax(9rem,0.7fr)_7rem] gap-4 px-3 pb-2 shadow-[inset_0_-1px_0_var(--border)] md:grid">
               <span>Kind</span><span>Name · {filtered.length} of {items.length}</span><span>Location</span><span>Status</span>
             </div>
             {filtered.map((item, index) => (
@@ -93,14 +120,14 @@ const CatalogRow = ({ item, onOpen }) => {
   const details = parseJSON(item.details_json, {});
   const location = [item.database_name, item.schema_name, item.table_name, item.column_name].filter(Boolean).join(".");
   return (
-    <button type="button" onClick={() => onOpen(item)} className="grid w-full gap-1 rounded-md px-3 py-2.5 text-left transition-colors hover:bg-accent md:grid-cols-[8rem_minmax(0,1fr)_minmax(9rem,0.7fr)_7rem] md:items-center md:gap-4">
-      <span className="font-mono text-[0.6875rem] text-muted-foreground">{formatKind(item.kind)}</span>
+    <button type="button" onClick={() => onOpen(item)} className="grid w-full grid-cols-[auto_minmax(0,1fr)] items-center gap-x-3 gap-y-1 rounded-xl px-3 py-2.5 text-left outline-none transition-colors hover:bg-accent focus-visible:bg-accent md:grid-cols-[10.5rem_minmax(0,1fr)_minmax(9rem,0.7fr)_7rem] md:gap-4">
+      <KindMark kind={item.kind} className="flex items-center gap-2.5 text-xs text-muted-foreground [&>span:last-child]:hidden md:[&>span:last-child]:inline" />
       <div className="min-w-0">
-        <p className="truncate text-sm font-semibold">{item.title || item.name || item.id}</p>
+        <p className="truncate text-sm font-medium text-heading">{item.title || item.name || item.id}</p>
         {item.summary && <p className="mt-0.5 line-clamp-1 text-xs text-muted-foreground">{item.summary}</p>}
       </div>
       <span className="hidden truncate font-mono text-[0.6875rem] text-muted-foreground md:block">{location || item.source || details?.root || ""}</span>
-      <span>{typeof item.enabled === "boolean" ? <StatusPill status={item.enabled ? "enabled" : "disabled"} /> : item.risk_level ? <StatusPill severity={item.risk_level} /> : null}</span>
+      <span className="col-start-2 md:col-start-auto">{typeof item.enabled === "boolean" ? <StatusPill status={item.enabled ? "enabled" : "disabled"} /> : item.risk_level ? <StatusPill severity={item.risk_level} /> : null}</span>
     </button>
   );
 };
@@ -125,7 +152,7 @@ const CatalogInspector = ({ item }) => {
   return (
     <>
       <SheetHeader className="px-5 py-5 pr-12 text-left">
-        <div className="flex flex-wrap items-center gap-2"><span className="hud-label">{formatKind(item.kind)}</span>{typeof item.enabled === "boolean" && <StatusPill status={item.enabled ? "enabled" : "disabled"} />}</div>
+        <div className="flex flex-wrap items-center gap-2"><KindMark kind={item.kind} className="hud-label flex items-center gap-2" />{typeof item.enabled === "boolean" && <StatusPill status={item.enabled ? "enabled" : "disabled"} />}</div>
         <SheetTitle className="mt-2 text-xl">{heading}</SheetTitle>
         {item.summary && <SheetDescription>{item.summary}</SheetDescription>}
       </SheetHeader>
@@ -135,7 +162,7 @@ const CatalogInspector = ({ item }) => {
             {metadata.map(([label, value]) => <div key={label} className="grid grid-cols-[8rem_minmax(0,1fr)] gap-4"><dt className="text-muted-foreground">{label}</dt><dd className="min-w-0 break-words font-medium">{String(value)}</dd></div>)}
           </dl>
         )}
-        {query && <InspectorSection title="GraphQL"><pre className="overflow-auto whitespace-pre-wrap break-words rounded-md bg-accent p-4 text-xs leading-5"><code>{query}</code></pre></InspectorSection>}
+        {query && <InspectorSection title="GraphQL"><pre className="overflow-auto whitespace-pre-wrap break-words rounded-2xl bg-card p-4 font-mono text-xs leading-5 shadow-[inset_0_0_0_1px_var(--border)]"><code>{query}</code></pre></InspectorSection>}
         {Object.keys(details || {}).length > 0 && <InspectorSection title="Details"><JSONBlock value={details} /></InspectorSection>}
         {hasInspectorValue(evidence) && <InspectorSection title="Evidence"><JSONBlock value={evidence} /></InspectorSection>}
         {hasInspectorValue(safety) && <InspectorSection title="Safety"><JSONBlock value={safety} /></InspectorSection>}
@@ -151,7 +178,7 @@ const InspectorSection = ({ title, children }) => (
   </section>
 );
 
-const JSONBlock = ({ value }) => <pre className="overflow-auto whitespace-pre-wrap break-words rounded-md bg-accent p-4 text-xs leading-5"><code>{JSON.stringify(value, null, 2)}</code></pre>;
+const JSONBlock = ({ value }) => <pre className="overflow-auto whitespace-pre-wrap break-words rounded-2xl bg-card p-4 font-mono text-xs leading-5 shadow-[inset_0_0_0_1px_var(--border)]"><code>{JSON.stringify(value, null, 2)}</code></pre>;
 
 function hasInspectorValue(value) {
   if (Array.isArray(value)) {

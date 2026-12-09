@@ -1,11 +1,12 @@
 import React from "react";
 import { useInRouterContext, useLocation } from "react-router-dom";
-import { CircleAlert, CircleCheck, CircleDashed, CircleX, Sparkle, TriangleAlert } from "lucide-react";
+import { CircleAlert, CircleCheck, CircleDashed, CircleX, Search, Sparkle, TriangleAlert } from "lucide-react";
 
 import { routeDefinition } from "@/app/workspaces";
 import { cn } from "@/lib/utils";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
+import { Input } from "@/components/ui/input";
 import { Spinner } from "@/components/ui/spinner";
 
 export const cx = cn;
@@ -146,20 +147,58 @@ export function EmptyState(props) {
 
 function RoutedEmptyState(props) {
   const route = routeDefinition(useLocation().pathname);
-  return <EmptyStateView {...props} icon={route?.icon} />;
+  return <EmptyStateView {...props} icon={route?.icon} tone={props.tone || route?.tone} />;
 }
 
+// The dashed ring is the console's mark for "nothing yet".
 function EmptyStateView({ title = "Nothing here", message, children, icon, tone }) {
   return (
-    <div data-tone={tone} className="flex items-start gap-3.5 py-5 text-sm">
-      <span aria-hidden="true" className="ring-icon size-9">
-        {React.createElement(icon || Sparkle, { className: "size-4", strokeWidth: 1.75 })}
+    <div data-tone={tone} className="flex flex-col items-center gap-3 px-4 py-10 text-center text-sm">
+      <span aria-hidden="true" className="relative grid size-14 place-items-center text-[var(--tone,var(--brand))]">
+        <span className="dashed-ring absolute inset-0 border-[1.5px] opacity-60" />
+        {React.createElement(icon || Sparkle, { className: "size-5", strokeWidth: 1.6 })}
       </span>
-      <div className="min-w-0 max-w-xl">
-        <strong className="font-bold text-foreground">{title}</strong>
-        {message && <p className="mt-0.5 leading-6 text-muted-foreground">{message}</p>}
-        {children ? <div className="mt-3">{children}</div> : null}
+      <div className="grid max-w-md gap-1">
+        <strong className="font-display text-lg font-normal text-heading">{title}</strong>
+        {message && <p className="leading-6 text-muted-foreground">{message}</p>}
       </div>
+      {children ? <div className="mt-1 grid w-full max-w-xl justify-items-center">{children}</div> : null}
+    </div>
+  );
+}
+
+// SearchField is the pill search box that heads a list.
+export function SearchField({ className, ...props }) {
+  return (
+    <div className={cx("relative min-w-0", className)}>
+      <Search aria-hidden="true" className="pointer-events-none absolute left-4 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+      <Input type="search" className="h-11 rounded-full pl-11 pr-4 text-[0.9375rem] shadow-soft" {...props} />
+    </div>
+  );
+}
+
+// FilterChips picks one value from a short list; each chip can carry a count.
+export function FilterChips({ label, value, options, onChange, className }) {
+  return (
+    <div role="group" aria-label={label} className={cx("flex flex-wrap gap-1.5", className)}>
+      {options.map((option) => {
+        const active = option.value === value;
+        return (
+          <button
+            key={option.value}
+            type="button"
+            aria-pressed={active}
+            onClick={() => onChange(option.value)}
+            className={cx(
+              "inline-flex h-8 items-center gap-1.5 rounded-full px-3.5 text-[0.8125rem] font-medium outline-none transition-colors focus-visible:ring-[3px] focus-visible:ring-ring/40",
+              active ? "bg-heading text-background shadow-soft" : "bg-raised/70 text-muted-foreground hover:bg-raised hover:text-foreground",
+            )}
+          >
+            {option.label}
+            {option.count != null && <span className={cx("font-mono text-[0.6875rem] tabular-nums", active ? "opacity-70" : "opacity-80")}>{option.count}</span>}
+          </button>
+        );
+      })}
     </div>
   );
 }

@@ -1,7 +1,7 @@
 import React from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useSearchParams } from "react-router-dom";
-import { Bot, CheckCheck } from "lucide-react";
+import { Bot, Check, CheckCheck, Radar } from "lucide-react";
 import {
   approveAnnotation,
   demoteAnnotation,
@@ -267,7 +267,7 @@ function TasksPanel({ query, tasks, onOpenTask }) {
         />
       ) : tasks.length === 0 ? (
         <EmptyState title="No tasks" message="Ask the agent to create one, for example: “make a task to follow up on overdue invoices”.">
-          <Button asChild size="sm" variant="ghost" className="-ml-3"><Link to="/user/agent"><Bot aria-hidden="true" />Open the agent</Link></Button>
+          <Button asChild size="sm" variant="secondary"><Link to="/user/agent"><Bot aria-hidden="true" />Open the agent</Link></Button>
         </EmptyState>
       ) : (
         <Table>
@@ -284,14 +284,14 @@ function TasksPanel({ query, tasks, onOpenTask }) {
             {tasks.map((task) => (
               <TableRow key={task.id}>
                 <TableCell className="min-w-64 max-w-xl">
-                  <button type="button" className="w-full text-left" onClick={() => onOpenTask(task)}>
-                    <span className="block truncate font-medium text-foreground">{task.goal}</span>
-                    <span className="mt-1 block truncate font-mono text-xs text-muted-foreground">{task.id}</span>
+                  <button type="button" className="w-full text-left outline-none focus-visible:underline" onClick={() => onOpenTask(task)}>
+                    <span className="block truncate font-medium text-heading">{task.goal}</span>
+                    <span className="mt-1 block truncate font-mono text-[0.6875rem] text-muted-foreground">{task.id}</span>
                   </button>
                 </TableCell>
                 <TableCell><StatusPill status={task.status} /></TableCell>
                 <TableCell><StatusPill status={task.verify_status || "not requested"} /></TableCell>
-                <TableCell>{task.verify_attempts || 0}</TableCell>
+                <TableCell className="font-mono text-[0.8125rem] tabular-nums">{task.verify_attempts || 0}</TableCell>
                 <TableCell className="whitespace-nowrap text-muted-foreground" title={formatDate(task.last_entry_at || task.updated_at)}>{timeLabel(task.last_entry_at || task.updated_at)}</TableCell>
               </TableRow>
             ))}
@@ -390,11 +390,11 @@ function TaskEntry({ entry }) {
 // subscription handed to gj_watch.
 function WatchStarterHint() {
   return (
-    <div className="grid gap-3">
-      <p className="leading-6 text-muted-foreground">
+    <div className="grid w-full gap-3 text-left">
+      <p className="text-center leading-6 text-muted-foreground">
         Ask the agent to watch something, or add one with a mutation:
       </p>
-      <pre className="overflow-x-auto rounded-md bg-accent p-3 font-mono text-xs leading-5">
+      <pre className="overflow-x-auto rounded-2xl bg-raised p-4 font-mono text-xs leading-5 shadow-soft">
 {`mutation {
   gj_watch(insert: {
     name: "urgent_tickets"
@@ -403,7 +403,7 @@ function WatchStarterHint() {
 }`}
       </pre>
       <a
-        className="text-sm font-medium underline underline-offset-4"
+        className="justify-self-center text-sm font-medium text-brand underline-offset-4 hover:underline"
         href="https://deeporg.io/watch/"
         target="_blank"
         rel="noreferrer"
@@ -414,7 +414,7 @@ function WatchStarterHint() {
   );
 }
 
-const eventPageSize = 20;
+const eventPageSize = 8;
 
 function WatchInboxPanel({ query, watches, events, identityKey, onOpenEvent, onOpenTask, tasks }) {
   const queryClient = useQueryClient();
@@ -441,36 +441,40 @@ function WatchInboxPanel({ query, watches, events, identityKey, onOpenEvent, onO
         ) : events.length === 0 ? (
           <EmptyState title="All caught up" message="New events from your watches show up here." icon={CheckCheck} tone="teal" />
         ) : (
-          <ul className="-mx-3 grid gap-0.5">
+          <ul className="-mx-3 grid grid-cols-[minmax(0,1fr)] gap-0.5" data-tone="blue">
             {visibleEvents.map((event) => {
               const watch = watchesByID.get(event.watch_id);
               const summary = metricEventSummary(parseJSON(event.data_json), watch);
               const threadID = parseJSON(event.receipt_json)?.thread_id;
               return (
-                <li key={event.id} className="flex items-start justify-between gap-3 rounded-md px-3 py-2.5 transition-colors hover:bg-accent/50">
-                  <div className="min-w-0">
-                    <button type="button" className="block max-w-full text-left" onClick={() => onOpenEvent(event)}>
-                      <span className="block truncate text-sm font-medium">{watch?.name || event.watch_id}</span>
+                <li key={event.id} className="flex items-center gap-3 rounded-xl px-3 py-2 transition-colors hover:bg-accent">
+                  <span aria-hidden="true" className="tone-dot size-8"><Radar className="size-4" strokeWidth={1.75} /></span>
+                  <div className="min-w-0 flex-1">
+                    <button type="button" className="block w-full text-left outline-none focus-visible:underline" onClick={() => onOpenEvent(event)}>
+                      <span className="block truncate text-sm font-medium text-heading">{watch?.name || event.watch_id}</span>
                       {summary && <span className="mt-0.5 block truncate text-xs text-muted-foreground">{summary}</span>}
                     </button>
-                    <span className="mt-1 block font-mono text-[0.6875rem] text-muted-foreground" title={formatDate(event.created_at)}>
-                      {event.delivery_status || "inbox"} · {timeLabel(event.created_at)}
-                    </span>
                     {threadID && (
-                      <Link className="mt-1 inline-block text-xs text-brand hover:underline" to={`/user/agent?thread=${encodeURIComponent(threadID)}`}>
+                      <Link className="mt-0.5 inline-block text-xs text-brand hover:underline" to={`/user/agent?thread=${encodeURIComponent(threadID)}`}>
                         Read the agent&apos;s answer
                       </Link>
                     )}
                   </div>
+                  <span className="hidden shrink-0 font-mono text-[0.6875rem] text-muted-foreground sm:block">{event.delivery_status || "inbox"}</span>
+                  <time className="shrink-0 text-right font-mono sm:w-24 text-[0.6875rem] text-muted-foreground" dateTime={event.created_at} title={formatDate(event.created_at)}>
+                    {timeLabel(event.created_at)}
+                  </time>
                   <Button
                     type="button"
-                    size="sm"
+                    size="icon-sm"
                     variant="ghost"
-                    className="shrink-0"
+                    className="shrink-0 text-muted-foreground hover:text-foreground"
+                    aria-label="Mark seen"
+                    title="Mark seen"
                     disabled={seenMutation.isPending && seenMutation.variables === event.id}
                     onClick={() => seenMutation.mutate(event.id)}
                   >
-                    Mark seen
+                    <Check aria-hidden="true" />
                   </Button>
                 </li>
               );
@@ -478,7 +482,7 @@ function WatchInboxPanel({ query, watches, events, identityKey, onOpenEvent, onO
           </ul>
         )}
         {events.length > visibleEvents.length && (
-          <Button type="button" variant="ghost" size="sm" className="mt-2" onClick={() => setShowAllEvents(true)}>
+          <Button type="button" variant="secondary" size="sm" className="mt-3" onClick={() => setShowAllEvents(true)}>
             Show all {events.length}
           </Button>
         )}
@@ -492,7 +496,7 @@ function WatchInboxPanel({ query, watches, events, identityKey, onOpenEvent, onO
       {!query.error && !query.isLoading && (
         <Panel>
           <MetricWatchGrid watches={watches} identityKey={identityKey} />
-          <div className="mt-6" />
+          {otherWatches.length > 0 && <h2 className="mb-2 mt-10 font-display text-[1.5rem] leading-tight">Other watches</h2>}
           {otherWatches.length === 0 && watches.length > 0 ? null : otherWatches.length === 0 ? (
             <EmptyState title="No watches">
               <WatchStarterHint />
@@ -514,11 +518,11 @@ function WatchInboxPanel({ query, watches, events, identityKey, onOpenEvent, onO
                   return (
                     <TableRow key={watch.id}>
                       <TableCell>
-                        <span className="block font-medium">{watch.name}</span>
+                        <span className="block font-medium text-heading">{watch.name}</span>
                         {watch.last_error && <span className="mt-1 block max-w-md truncate text-xs text-destructive">{watch.last_error}</span>}
                       </TableCell>
                       <TableCell><StatusPill status={watch.enabled ? watch.status : "paused"} /></TableCell>
-                      <TableCell>{watch.failure_count || 0}</TableCell>
+                      <TableCell className="font-mono text-[0.8125rem] tabular-nums">{watch.failure_count || 0}</TableCell>
                       <TableCell className="whitespace-nowrap text-muted-foreground">{watch.last_fired_at ? timeLabel(watch.last_fired_at) : "never"}</TableCell>
                       <TableCell>
                         {linkedTask ? (

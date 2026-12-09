@@ -877,7 +877,7 @@ function EmptyAgentState({ ready, starters, onSelectPrompt }) {
                 onClick={() => onSelectPrompt(prompt.text)}
                 className="group flex max-w-full items-center gap-2.5 rounded-full bg-raised/80 py-2 pl-2.5 pr-4 text-left text-[0.9375rem] text-foreground shadow-soft backdrop-blur-md transition-[transform,box-shadow,background-color] duration-200 hover:-translate-y-px hover:bg-raised hover:shadow-[var(--soft-shadow),0_10px_24px_-14px_var(--glow)] disabled:cursor-not-allowed disabled:opacity-50"
               >
-                <span aria-hidden="true" className="grid size-7 shrink-0 place-items-center rounded-full bg-[color-mix(in_srgb,var(--tone)_12%,transparent)] text-[var(--tone)]">
+                <span aria-hidden="true" className="tone-dot size-7">
                   {index === 0 ? <Sparkles className="size-4" /> : <MessageSquareText className="size-4" />}
                 </span>
                 <span className="min-w-0 truncate">{prompt.text}</span>

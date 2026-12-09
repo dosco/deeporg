@@ -450,6 +450,16 @@ html {
 [data-tone="violet"] { --tone: var(--violet); }
 
 /* A section's icon in its colour. Open, with no box around it. */
+/* A round, tinted holder for a small icon in its tone. */
+@utility tone-dot {
+  display: inline-grid;
+  place-items: center;
+  flex-shrink: 0;
+  border-radius: 9999px;
+  color: var(--tone, var(--brand));
+  background: color-mix(in srgb, var(--tone, var(--brand)) 12%, transparent);
+}
+
 @utility tone-tile {
   display: inline-grid;
   place-items: center;
