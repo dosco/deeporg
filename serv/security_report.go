@@ -304,12 +304,12 @@ func readSecurityViperFromFS(file string, fs core.FS) (*viper.Viper, string, err
 		return child, "", nil
 	}
 
-	parentData, err := fs.Get(inherited)
+	parentFile, parentData, err := readInheritedConfigFile(inherited, fs)
 	if err != nil {
 		return nil, inherited, err
 	}
 	parent := newViperWithDefaults()
-	parent.SetConfigType(securityConfigType(inherited))
+	parent.SetConfigType(securityConfigType(parentFile))
 	if err := parent.ReadConfig(bytes.NewReader(parentData)); err != nil {
 		return nil, inherited, err
 	}
@@ -321,6 +321,27 @@ func readSecurityViperFromFS(file string, fs core.FS) (*viper.Viper, string, err
 		return nil, inherited, err
 	}
 	return parent, inherited, nil
+}
+
+// readInheritedConfigFile reads the config an `inherits:` names. Like the
+// server's own loader, a name without an extension ("inherits: dev") means
+// the config file of that name with any supported extension.
+func readInheritedConfigFile(name string, fs core.FS) (string, []byte, error) {
+	if filepath.Ext(name) != "" {
+		data, err := fs.Get(name)
+		return name, data, err
+	}
+	var firstErr error
+	for _, ext := range []string{".yml", ".yaml", ".json", ".toml"} {
+		data, err := fs.Get(name + ext)
+		if err == nil {
+			return name + ext, data, nil
+		}
+		if firstErr == nil {
+			firstErr = err
+		}
+	}
+	return name, nil, fmt.Errorf("inherited config '%s' not found: %w", name, firstErr)
 }
 
 func securityConfigType(file string) string {
