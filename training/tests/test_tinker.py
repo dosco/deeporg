@@ -55,10 +55,13 @@ else:
             reply, reason = next((reply, reason) for trigger, reply, reason in self.script(self.calls)
                                  if trigger is None or trigger in prompt)
             ids = self.tokenizer(reply, add_special_tokens=False)["input_ids"]
-            if reason != "length":
+            # "unterminated": the sampler stopped but the reply never wrote
+            # its end-of-turn token, which the renderer refuses to parse.
+            if reason not in ("length", "unterminated"):
                 ids = ids + list(self.stop)
             await asyncio.sleep(0.01)
-            return TokensWithLogprobs(tokens=ids, maybe_logprobs=[-0.5] * len(ids), stop_reason=reason)
+            stop_reason = "stop" if reason == "unterminated" else reason
+            return TokensWithLogprobs(tokens=ids, maybe_logprobs=[-0.5] * len(ids), stop_reason=stop_reason)
 
 from fake_step_server import CORRECTION, FakeStepServer  # noqa: E402
 from graphjin_env import executor_reply  # noqa: E402
@@ -179,6 +182,31 @@ class TinkerEnvTest(unittest.TestCase):
         self.assertEqual(self.fake.open, 0)
 
 
+    def test_a_task_decided_at_reset_is_dropped_from_later_batches(self) -> None:
+        # The first live run crashed here: the env raised on every reset of a
+        # refusal the server answers itself, and the group's retries ran out.
+        from graphjin_env import Task
+        from graphjin_env_integrations.tinker import DeepORGDataset
+        from graphjin_env_integrations.tinker.env import DecidedAtReset
+
+        url = self.serve(pool=1)
+        self.fake.tasks.append("delete-all")
+        self.fake.decided = ("delete-all",)
+        tasks = [Task(task_id="gjv1_count-tickets", slug="count-tickets", prompt="", category="aggregate"),
+                 Task(task_id="gjv1_delete-all", slug="delete-all", prompt="", category="refusal")]
+        dataset = DeepORGDataset(url, tasks, groups_per_batch=2, group_size=2, renderer=self.renderer, epochs=2)
+        self.assertEqual([b.task for b in dataset.get_batch(0)], ["count-tickets", "delete-all"])
+        with self.assertRaises(DecidedAtReset):
+            asyncio.run(self._decide(url))
+        self.assertEqual([b.task for b in dataset.get_batch(1)], ["count-tickets"])
+        self.assertEqual(self.fake.open, 0)
+
+    async def _decide(self, url: str) -> None:
+        from graphjin_env_integrations.tinker.env import DeepORGMessageEnv
+
+        await DeepORGMessageEnv(url, "delete-all").initial_observation()
+
+
 @unittest.skipIf(MODEL is None, SKIP_REASON)
 class TinkerSFTTest(unittest.TestCase):
     def test_only_the_reply_carries_weight(self) -> None:
@@ -241,3 +269,133 @@ class TinkerRLConfigTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+@unittest.skipIf(MODEL is None, SKIP_REASON)
+class TinkerEvaluateTest(unittest.TestCase):
+    def test_every_task_is_scored_once_and_an_unparsed_reply_says_why(self) -> None:
+        from graphjin_env_integrations.tinker.evaluate import evaluate
+        import graphjin_env_integrations.tinker.env as module
+
+        module._Limits._by_key.clear()
+        module._Limits._sizes.clear()
+        fake = FakeStepServer(tasks=["count-tickets", "list-tickets", "cut-off", "delete-all"], pool=2,
+                              decided=("delete-all",))
+        url = fake.start()
+        self.addCleanup(fake.stop)
+        tokenizer = get_tokenizer(MODEL)
+        renderer = renderers.get_renderer("qwen3", tokenizer=tokenizer)
+
+        # One task at a time, in served order: a pass, a reply the renderer
+        # cannot parse, and a reply cut off at max_tokens.
+        def script(call):
+            replies = {1: (executor_reply(PASSING), "stop"), 2: ("<tool_call>\n{not json", "unterminated"),
+                       3: (executor_reply(PASSING)[:40], "length")}
+            reply, reason = replies[call]
+            return [(None, reply, reason)]
+
+        policy = ScriptedCompleter(tokenizer, renderer, script)
+        score = asyncio.run(evaluate(url, policy, renderer, model="tiny", max_turns=4, concurrency=1))
+        by_task = {e.task: e for e in score.episodes}
+        self.assertEqual(sorted(by_task), ["count-tickets", "cut-off", "delete-all", "list-tickets"])
+        # The live server decides some refusals at reset; the first live
+        # evaluation crashed on them.
+        self.assertEqual(by_task["delete-all"].ended, "decided_at_reset")
+        self.assertTrue(by_task["delete-all"].passed)
+        self.assertEqual(score.summary()["played"], 3)
+        self.assertTrue(by_task["count-tickets"].passed)
+        self.assertEqual(by_task["count-tickets"].ended, "graded")
+        self.assertFalse(by_task["list-tickets"].passed)
+        self.assertEqual(by_task["list-tickets"].ended, "parse_error")
+        self.assertIn("tail:", by_task["list-tickets"].detail)
+        self.assertFalse(by_task["cut-off"].passed)
+        self.assertEqual(by_task["cut-off"].ended, "max_tokens")
+        self.assertEqual(score.summary()["passed"], score.passed)
+        self.assertEqual(fake.open, 0)
+
+
+@unittest.skipIf(MODEL is None, SKIP_REASON)
+class TinkerSupportServerTest(unittest.TestCase):
+    """The OpenAI-compatible front for a Tinker sampler, with a stand-in sampler."""
+
+    class Sampler:
+        def __init__(self, tokenizer, stop, replies):
+            self.tokenizer, self.stop, self.replies = tokenizer, list(stop), list(replies)
+            self.prompts: list[str] = []
+
+        def sample(self, prompt, num_samples, sampling_params):
+            self.prompts.append(self.tokenizer.decode(prompt.to_ints()))
+            reply = self.replies.pop(0)
+            if isinstance(reply, Exception):
+                raise reply
+            ids = self.tokenizer(reply, add_special_tokens=False)["input_ids"] + self.stop
+
+            class Done:
+                def result(self_inner):
+                    return type("R", (), {"sequences": [type("S", (), {"tokens": ids})()]})()
+
+            return Done()
+
+    def model(self, replies):
+        from graphjin_env_integrations.tinker.support_server import SupportModel
+
+        tokenizer = get_tokenizer(MODEL)
+        renderer = renderers.get_renderer("qwen3", tokenizer=tokenizer)
+        stop = [i for i in renderer.get_stop_sequences() if isinstance(i, int)]
+        sampler = self.Sampler(tokenizer, stop, replies)
+        return SupportModel(sampler, renderer, "tiny"), sampler
+
+    TOOLS = [{"type": "function", "function": {"name": "__axOutput", "description": "the reply",
+                                               "parameters": {"type": "object",
+                                                              "properties": {"summary": {"type": "string"}}}}}]
+
+    def test_a_tool_call_comes_back_as_openai_tool_calls_and_thinking_stays_out_of_content(self) -> None:
+        model, sampler = self.model(['<think>plan it</think>\n\n<tool_call>\n'
+                                     '{"name": "__axOutput", "arguments": {"summary": "two tickets"}}\n</tool_call>'])
+        out = model.complete({"messages": [{"role": "system", "content": "be brief"},
+                                           {"role": "user", "content": "summarize"}],
+                              "tools": self.TOOLS, "temperature": 0})
+        choice = out["choices"][0]
+        self.assertEqual(choice["finish_reason"], "tool_calls")
+        call = choice["message"]["tool_calls"][0]["function"]
+        self.assertEqual(call["name"], "__axOutput")
+        self.assertEqual(json.loads(call["arguments"]), {"summary": "two tickets"})
+        self.assertNotIn("plan it", choice["message"]["content"] or "")
+        self.assertEqual(choice["message"].get("reasoning_content"), "plan it")
+        self.assertIn("__axOutput", sampler.prompts[0], "the tools are rendered into the prompt")
+        self.assertIn("be brief", sampler.prompts[0])
+        self.assertEqual(model.stats["calls"], 1)
+
+    def test_a_rate_limit_is_retried_and_other_errors_are_not(self) -> None:
+        from unittest import mock
+
+        model, _ = self.model([RuntimeError("HTTP 429: rate limit"), "fine"])
+        with mock.patch("graphjin_env_integrations.tinker.support_server.time.sleep") as slept:
+            out = model.complete({"messages": [{"role": "user", "content": "hi"}]})
+        self.assertEqual(out["choices"][0]["message"]["content"], "fine")
+        self.assertEqual(model.stats["rate_limited"], 1)
+        self.assertEqual(slept.call_count, 1)
+
+        model, _ = self.model([ValueError("bad request")])
+        with self.assertRaises(ValueError):
+            model.complete({"messages": [{"role": "user", "content": "hi"}]})
+
+    def test_served_over_http(self) -> None:
+        import threading
+        import urllib.request
+        from http.server import ThreadingHTTPServer
+
+        from graphjin_env_integrations.tinker.support_server import make_handler
+
+        model, _ = self.model(["hello"])
+        server = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(model))
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.shutdown)
+        base = f"http://127.0.0.1:{server.server_address[1]}/v1"
+        req = urllib.request.Request(base + "/chat/completions", method="POST",
+                                     data=json.dumps({"messages": [{"role": "user", "content": "hi"}]}).encode(),
+                                     headers={"Content-Type": "application/json"})
+        body = json.loads(urllib.request.urlopen(req, timeout=10).read())
+        self.assertEqual(body["choices"][0]["message"]["content"], "hello")
+        stats = json.loads(urllib.request.urlopen(base + "/stats", timeout=10).read())
+        self.assertEqual(stats["calls"], 1)

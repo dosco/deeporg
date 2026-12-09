@@ -118,11 +118,12 @@ func TestRoutingKeepsNonChatCallsOnThePolicy(t *testing.T) {
 func TestRoutingUsesTheAgentsStageNames(t *testing.T) {
 	router := &routingClient{policy: &labelledClient{name: "policy"}, support: &labelledClient{name: "support"}}
 	for stage, want := range map[string]string{
-		gjagent.StageExecutor:  "policy",
-		gjagent.StageDistiller: "support",
-		gjagent.StageResponder: "support",
-		gjagent.StageFinalize:  "policy",
-		gjagent.StageUnknown:   "policy",
+		gjagent.StageExecutor:   "policy",
+		gjagent.StageDistiller:  "support",
+		gjagent.StageResponder:  "support",
+		gjagent.StageSummarizer: "support",
+		gjagent.StageFinalize:   "policy",
+		gjagent.StageUnknown:    "policy",
 	} {
 		client, _ := router.clientFor(stage).(*labelledClient)
 		if client == nil || client.name != want {

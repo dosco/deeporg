@@ -1,0 +1,177 @@
+"""Score a Tinker model on the tasks a step server serves.
+
+Plays every served task once (``tasks=N`` keeps the first N) and reports which
+passed, so the same held-out side can be scored before and after training::
+
+    deeporg env serve --suite public --split auto:0.8 --side test --step --support-model …
+    python3 -m graphjin_env_integrations.tinker.evaluate \\
+      env_url=http://127.0.0.1:8091 model_name=Qwen/Qwen3-8B out=./before.json
+    python3 -m graphjin_env_integrations.tinker.evaluate \\
+      env_url=http://127.0.0.1:8091 model_name=Qwen/Qwen3-8B \\
+      model_path=tinker://…/sampler_weights/final out=./after.json
+
+Sampling defaults to temperature 0, so a repeat scores the same model the same
+way up to the server's own nondeterminism. Every episode that ends without a
+graded reply records why: the turn cap, ``max_tokens``, or a reply the
+renderer could not parse (with the renderer's reason and the reply's tail).
+A task the server decides at reset, before the policy says anything, is
+counted in ``tasks`` and ``passed`` but not in ``played``/``played_passed``.
+
+This spends Tinker credits unless the model is a free one.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import sys
+from dataclasses import asdict, dataclass, field
+from typing import Any
+
+import tinker
+from tinker_cookbook import model_info, renderers
+from tinker_cookbook.completers import TinkerTokenCompleter, TokenCompleter
+from tinker_cookbook.renderers.base import classify_parse_failure
+from tinker_cookbook.rl.rollouts import do_group_rollout
+from tinker_cookbook.tokenizer_utils import get_tokenizer
+
+from graphjin_env import Environment
+
+from .env import DecidedAtReset, DeepORGGroupBuilder
+
+
+@dataclass
+class EpisodeScore:
+    task: str
+    category: str
+    reward: float
+    passed: bool
+    turns: int
+    ended: str
+    detail: str = ""
+
+
+@dataclass
+class Score:
+    model: str
+    model_path: str | None
+    temperature: float
+    episodes: list[EpisodeScore] = field(default_factory=list)
+
+    @property
+    def passed(self) -> int:
+        return sum(1 for e in self.episodes if e.passed)
+
+    @property
+    def mean_reward(self) -> float:
+        return sum(e.reward for e in self.episodes) / len(self.episodes) if self.episodes else 0.0
+
+    def summary(self) -> dict[str, Any]:
+        ended: dict[str, int] = {}
+        for e in self.episodes:
+            ended[e.ended] = ended.get(e.ended, 0) + 1
+        played = [e for e in self.episodes if e.ended != "decided_at_reset"]
+        return {"model": self.model, "model_path": self.model_path, "temperature": self.temperature,
+                "tasks": len(self.episodes), "passed": self.passed, "mean_reward": round(self.mean_reward, 4),
+                "played": len(played), "played_passed": sum(1 for e in played if e.passed),
+                "ended": ended}
+
+
+def _ending(trajectory: Any, renderer: renderers.Renderer) -> tuple[str, str]:
+    """Why an episode ended, and for a reply the renderer refused, its reason and tail."""
+    if not trajectory.transitions:
+        return "no_turns", ""
+    last = trajectory.transitions[-1]
+    metrics = last.metrics or {}
+    if metrics.get("deeporg/turn_cap"):
+        return "turn_cap", ""
+    if metrics.get("max_tokens_reached"):
+        return "max_tokens", ""
+    if metrics.get("parse_error"):
+        message, termination = renderer.parse_response(last.ac.tokens)
+        failure = classify_parse_failure(message, termination)
+        reason = failure[1] if failure else f"termination={termination.value}"
+        tail = renderer.tokenizer.decode(last.ac.tokens[-200:]) if hasattr(renderer, "tokenizer") else ""
+        return "parse_error", f"{reason} | tail: {tail[-400:]}"
+    if "deeporg/pass" in metrics:
+        return "graded", ""
+    return trajectory.stop_reason or "other", ""
+
+
+async def evaluate(env_url: str, policy: TokenCompleter, renderer: renderers.Renderer, *, model: str,
+                   model_path: str | None = None, tasks: int = 0, temperature: float = 0.0,
+                   max_turns: int = 16, concurrency: int = 4) -> Score:
+    """Play every served task once with ``policy`` (a ``TinkerTokenCompleter`` in a real run)."""
+    served = Environment(env_url).tasks()
+    if tasks:
+        served = served[:tasks]
+    score = Score(model=model, model_path=model_path, temperature=temperature)
+    gate = asyncio.Semaphore(concurrency)
+
+    async def play(task: Any) -> EpisodeScore:
+        builder = DeepORGGroupBuilder(env_url=env_url, task=task.slug, category=task.category, group_size=1,
+                                      renderer=renderer, max_turns=max_turns, retries=0)
+        async with gate:
+            try:
+                group = await do_group_rollout(builder, policy)
+            except DecidedAtReset as decided:
+                return EpisodeScore(task=task.slug, category=task.category, reward=decided.state.reward,
+                                    passed=decided.state.passed, turns=0, ended="decided_at_reset",
+                                    detail=decided.state.status)
+        trajectory = group.trajectories_G[0]
+        reward = float(group.final_rewards_G[0]) + sum(t.reward for t in trajectory.transitions)
+        ended, detail = _ending(trajectory, renderer)
+        passed = any((t.metrics or {}).get("deeporg/pass", 0.0) > 0 for t in trajectory.transitions)
+        return EpisodeScore(task=task.slug, category=task.category, reward=reward, passed=passed,
+                            turns=len(trajectory.transitions), ended=ended, detail=detail)
+
+    score.episodes = list(await asyncio.gather(*(play(task) for task in served)))
+    return score
+
+
+def _args(argv: list[str]) -> dict[str, str]:
+    out: dict[str, str] = {}
+    for item in argv:
+        if "=" not in item:
+            raise SystemExit(f"expected key=value, got {item!r}")
+        key, value = item.split("=", 1)
+        out[key] = value
+    return out
+
+
+def main(argv: list[str]) -> int:
+    args = _args(argv)
+    known = {"env_url", "model_name", "model_path", "renderer_name", "tasks", "max_tokens", "temperature",
+             "max_turns", "context_window", "concurrency", "out"}
+    unknown = set(args) - known
+    if unknown:
+        raise SystemExit(f"unknown arguments: {', '.join(sorted(unknown))}; known: {', '.join(sorted(known))}")
+    if "env_url" not in args or "model_name" not in args:
+        raise SystemExit("env_url= and model_name= are required")
+    model = args["model_name"]
+    renderer_name = args.get("renderer_name") or model_info.get_recommended_renderer_name(model)
+    renderer = renderers.get_renderer(renderer_name, tokenizer=get_tokenizer(model))
+    service = tinker.ServiceClient()
+    model_path = args.get("model_path")
+    client = (service.create_sampling_client(model_path=model_path) if model_path
+              else service.create_sampling_client(base_model=model))
+    temperature = float(args.get("temperature", 0.0))
+    policy = TinkerTokenCompleter(
+        client, max_tokens=int(args.get("max_tokens", 2048)), temperature=temperature,
+        context_window=int(args["context_window"]) if args.get("context_window") else None,
+    )
+    score = asyncio.run(evaluate(
+        args["env_url"], policy, renderer, model=model, model_path=model_path,
+        tasks=int(args.get("tasks", 0)), temperature=temperature, max_turns=int(args.get("max_turns", 16)),
+        concurrency=int(args.get("concurrency", 4)),
+    ))
+    report = {"summary": score.summary(), "episodes": [asdict(e) for e in score.episodes]}
+    if args.get("out"):
+        with open(args["out"], "w") as f:
+            json.dump(report, f, indent=2)
+    print(json.dumps(report["summary"]))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv[1:]))

@@ -12,7 +12,7 @@ from tinker_cookbook.tokenizer_utils import get_tokenizer
 
 from graphjin_env import Environment, Task
 
-from .env import DeepORGGroupBuilder
+from .env import DeepORGGroupBuilder, decided_at_reset
 
 
 class DeepORGDataset(types.RLDataset):
@@ -44,6 +44,9 @@ class DeepORGDataset(types.RLDataset):
             raise IndexError(f"batch index {index} outside [0, {len(self)})")
         per_epoch = math.ceil(len(self.tasks) / self.groups_per_batch)
         start = (index % per_epoch) * self.groups_per_batch
+        # A task the server decided at reset has no turn to train; once one
+        # reset has shown it, later epochs leave it out instead of spending a
+        # group on it again.
         return [
             DeepORGGroupBuilder(
                 env_url=self.env_url, task=task.slug, category=task.category, group_size=self.group_size,
@@ -51,6 +54,7 @@ class DeepORGDataset(types.RLDataset):
                 retries=self.retries, max_trajectory_tokens=self.max_trajectory_tokens,
             )
             for task in self.tasks[start:start + self.groups_per_batch]
+            if not decided_at_reset(self.env_url, task.slug)
         ]
 
 

@@ -48,9 +48,10 @@ func (c *routingClient) Chat(ctx context.Context, values map[string]ax.Value, op
 // run never observed — so letting a stronger model write them would score the
 // support model's care as the policy's grounding.
 func (c *routingClient) clientFor(stage string) ax.AIClient {
-	switch stage {
-	case gjagent.StageDistiller, gjagent.StageResponder:
+	if gjagent.IsSupportStage(stage) {
 		return c.support
+	}
+	switch stage {
 	case gjagent.StageUnknown:
 		if count := c.unknown.Add(1); c.log != nil && count <= 3 {
 			fmt.Fprintf(c.log,

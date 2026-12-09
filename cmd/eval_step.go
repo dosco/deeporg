@@ -77,7 +77,7 @@ var errStepEpisodeGone = errors.New("the episode this call belonged to has ended
 
 func (m *stepMailbox) Chat(ctx context.Context, values map[string]ax.Value, options map[string]ax.Value) (ax.Value, error) {
 	stage := gjagent.StageOfChatRequest(values)
-	if m.support != nil && (stage == gjagent.StageDistiller || stage == gjagent.StageResponder) {
+	if m.support != nil && gjagent.IsSupportStage(stage) {
 		return m.support.Chat(ctx, values, options)
 	}
 	request := &mailboxRequest{Stage: stage, Values: values, Options: options, Reply: make(chan mailboxReply, 1)}

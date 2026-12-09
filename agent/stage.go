@@ -27,7 +27,22 @@ const (
 	StageFinalize  = "finalize"
 	StageUnknown   = "unknown"
 	StageSelection = "selection"
+	// StageSummarizer is ax's own housekeeping: it compresses a long action
+	// log (the trajectory summarizer) or a dropped turn (the tombstone
+	// summarizer) so the executor's next prompt fits. Nobody trains it.
+	StageSummarizer = "summarizer"
 )
+
+// IsSupportStage reports whether a split run serves this stage from the
+// support model rather than the policy: the calls that condense, phrase or
+// compress, never the ones that decide what to do or write the answer.
+func IsSupportStage(stage string) bool {
+	switch stage {
+	case StageDistiller, StageResponder, StageSummarizer:
+		return true
+	}
+	return false
+}
 
 // stageMarkers are matched in order. Each is the sentence its stage's prompt
 // opens the model's role with.
@@ -44,6 +59,11 @@ var stageMarkers = []struct {
 	{"You (`distiller`)", StageDistiller},
 	{"You (`executor`)", StageExecutor},
 	{"You synthesize the final answer", StageResponder},
+	// Both of ax's internal helpers open this way ("trajectory summarizer",
+	// "tombstone summarizer"). Unplaced, they went to a step-driven trainer,
+	// which had nothing to answer them with: the first Tinker learning run
+	// lost a group most steps to them.
+	{"You are an internal AxAgent ", StageSummarizer},
 	// The closing calls: the loop has run out of steps, or the draft answer
 	// named something the run never observed and has to be rewritten.
 	{"No more tool calls are available.", StageFinalize},

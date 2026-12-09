@@ -102,7 +102,7 @@ Install the extra for one library; the base package stays dependency-free.
 |---|---|---|---|
 | Hugging Face TRL | `pip install -e 'training[trl]'` | `trl.sft` (SFT), `trl.train_grpo` / `make_rollout_func` (GRPO) | Unit tests run TRL's real `GRPOTrainer` and `SFTTrainer`; both also ran live on a Mac with `trl-internal-testing/tiny-Qwen2ForCausalLM-2.5` |
 | verl | `pip install -e 'training[verl]'` | `verl.agent_loop` (agent loop `deeporg`), `verl.dataset`, `verl/agent_loop.yaml` | Unit tests build the loop through verl's registry and check `AgentLoopOutput.as_dict()`; ran live with a stand-in rollout server. No real verl run: it needs Linux GPUs and vLLM or SGLang |
-| Tinker | `pip install -e 'training[tinker]'` | `tinker.train_rl`, `tinker.train_sft`, `DeepORGDatasetBuilder` | Unit tests use the cookbook's own renderer, `do_group_rollout` and `assemble_training_data`. Ran on Tinker itself on 2026-12-09: SFT (2 steps) and RL (2 steps, 2 groups of 4) on `thinkingmachines/Inkling-2-Mini:peft:65536:free` with LoRA rank 8, against a live `env serve --step` with a stub support model |
+| Tinker | `pip install -e 'training[tinker]'` | `tinker.train_rl`, `tinker.train_sft`, `tinker.evaluate`, `tinker.support_server`, `DeepORGDatasetBuilder` | Unit tests use the cookbook's own renderer, `do_group_rollout` and `assemble_training_data`. Ran on Tinker itself on 2026-12-09: SFT (2 steps) and RL (2 steps, 2 groups of 4) on `thinkingmachines/Inkling-2-Mini:peft:65536:free` with LoRA rank 8, against a live `env serve --step` with a stub support model |
 
 Modules are under `graphjin_env_integrations`, e.g.
 `python3 -m graphjin_env_integrations.trl.train_grpo --env http://127.0.0.1:8090 --model <checkpoint> --out grpo-out`.
@@ -112,7 +112,8 @@ What every adapter does the same way:
 - **One reward per episode.** An episode is several model calls; the graded
   reward is given once, for the whole attempt.
 - **Only the executor (and finalize) is trained.** Run the server with
-  `--support-model` so the distiller and responder are answered server-side.
+  `--support-model` so the distiller, the responder and ax's own summarizer
+  calls (which compress a long action log) are answered server-side.
   TRL and verl answer those stages with the policy when there is no support
   model and mark them untrained; Tinker refuses with a message saying so.
 - **Exact tokens.** Each adapter samples with its own engine and keeps the
@@ -158,6 +159,22 @@ Notes per library:
   - Dataset settings go under `dataset_builder.`, for example
     `dataset_builder.group_size=4 dataset_builder.groups_per_batch=2
     dataset_builder.tasks=8 dataset_builder.max_turns=6`.
+  - `tinker.support_server` serves a Tinker model at an OpenAI-compatible
+    `/v1/chat/completions`, so the support stages can run on Tinker too
+    (`--support-provider openai-compatible --support-base-url
+    http://127.0.0.1:8299/v1`). It renders with the cookbook's renderer,
+    returns native tool calls as OpenAI `tool_calls`, keeps thinking out of
+    `content`, and backs off on HTTP 429. `--model-path tinker://…` serves a
+    saved sampler.
+  - `tinker.evaluate` plays every task a server serves once, at temperature 0
+    by default, and writes which passed and why each failure ended (turn cap,
+    `max_tokens`, or a parse error with the renderer's reason and the reply's
+    tail). Score the `--side eval` server before and after training with the
+    same arguments.
+  - The server answers some refusals at reset, before the policy says
+    anything (`delete all invoices`). The environment raises
+    `DecidedAtReset` for those; the dataset leaves such a task out of later
+    batches and `evaluate` counts it apart from the tasks the policy played.
   - The cookbook keeps the final checkpoint with no expiry; delete it with
     `tinker.RestClient().delete_checkpoint_from_tinker_path(...)` when you do
     not need the weights. A Tinker account with no balance gets HTTP 402 on

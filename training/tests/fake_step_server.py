@@ -100,6 +100,9 @@ class FakeStepServer:
     # with this status instead, and the episode is gone afterwards.
     fail_step: dict[int, int] = field(default_factory=dict)
     fail_reset: dict[int, int] = field(default_factory=dict)
+    # Tasks the server refuses outright: reset answers done, graded, with no
+    # turn for the policy (the live server does this for "delete all invoices").
+    decided: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         fixture = "executor_json_schema.json" if self.contract == "json_schema" else "executor_function.json"
@@ -208,6 +211,9 @@ class FakeStepServer:
                     return 503, {"error": "no_world_available", "message": "every world is held by a parked episode"}
                 self._lock.wait(remaining)
             self._next += 1
+            if slug in self.decided:
+                return 200, self._response(FakeEpisode(id=f"step-{self._next}", slug=slug, observation=None,
+                                                       reward=1.0))
             episode = FakeEpisode(id=f"step-{self._next}", slug=slug, observation=copy.deepcopy(self._first))
             self._episodes[episode.id] = episode
             self.open += 1

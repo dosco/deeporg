@@ -48,6 +48,29 @@ from graphjin_env import TRAINED_STAGES, StepEnvironment, StepError, StepState, 
 from graphjin_env.reply import OUTPUT_FUNCTION
 
 
+class DecidedAtReset(StepError):
+    """The server graded the episode before asking the policy anything.
+
+    A task whose prompt the server refuses outright (``delete all invoices``)
+    ends at reset with its verdict and no turn to train. The dataset skips a
+    task once it has seen this, and the evaluator records it apart from the
+    tasks the policy played.
+    """
+
+    def __init__(self, state: StepState):
+        super().__init__(f"episode {state.episode_id} ({state.slug}) was decided at reset "
+                         f"(status {state.status or 'none'}, pass {state.passed}): nothing to train")
+        self.state = state
+
+
+# (env_url, task) pairs a reset has shown are decided without the policy.
+_DECIDED: set[tuple[str, str]] = set()
+
+
+def decided_at_reset(env_url: str, task: str) -> bool:
+    return (env_url.rstrip("/"), task) in _DECIDED
+
+
 class _Limits:
     """Open episodes per event loop, and the threads their HTTP calls run on.
 
@@ -147,7 +170,8 @@ class DeepORGMessageEnv(MessageEnv):
             state = await self._call(self._env.reset, self.task, reward_profile=self.reward_profile)
             self.episode_id = state.episode_id
             if state.done:
-                raise StepError(f"episode {state.episode_id} ended before asking anything")
+                _DECIDED.add((self.env_url.rstrip("/"), self.task))
+                raise DecidedAtReset(state)
             return list(self._trained(state).messages)
         except BaseException:
             await self.abandon()

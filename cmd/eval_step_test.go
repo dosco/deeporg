@@ -268,6 +268,37 @@ func TestStepMailboxRoundTripsACompletion(t *testing.T) {
 	}
 }
 
+// ax's own summarizer calls are housekeeping, not the policy's work. The first
+// Tinker learning run lost a group most steps because they reached the
+// trainer as an unplaceable stage; with a support model they never park.
+func TestStepMailboxSendsAxHelperCallsToTheSupportModel(t *testing.T) {
+	support := &labelledClient{name: "support"}
+	mailbox := newStepMailbox(support)
+	for _, opening := range []string{
+		"You are an internal AxAgent trajectory summarizer. Compress the execution history.",
+		"You are an internal AxAgent tombstone summarizer.\n\nWrite the output as exactly one concise line.",
+	} {
+		values := map[string]ax.Value{"chat_prompt": []ax.Value{
+			map[string]ax.Value{"role": "system", "content": opening},
+			map[string]ax.Value{"role": "user", "content": "Code:\nawait final(inputs.instruction, {});"},
+		}}
+		if stage := gjagent.StageOfChatRequest(values); stage != gjagent.StageSummarizer {
+			t.Fatalf("%q classified as %q", opening, stage)
+		}
+		if _, err := mailbox.Chat(context.Background(), values, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if support.calls != 2 {
+		t.Fatalf("support answered %d of 2 helper calls", support.calls)
+	}
+	select {
+	case parked := <-mailbox.requests:
+		t.Fatalf("a helper call was parked for the trainer as %q", parked.Stage)
+	default:
+	}
+}
+
 // An episode that ends while a call is parked must not leave the agent blocked
 // forever holding a world.
 func TestStepMailboxUnblocksWhenTheEpisodeEnds(t *testing.T) {
