@@ -23,47 +23,6 @@ var publishedIDs = []string{
 	"mutation_pattern:update_row",
 }
 
-func TestResolveCatalogIDQualifier(t *testing.T) {
-	for _, tc := range []struct {
-		missed, want string
-		resolvable   bool
-	}{
-		// Measured: 29% of missed ids are a real card minus its qualifiers.
-		{missed: "table:accounts", want: "table:app:main.accounts", resolvable: true},
-		{missed: "table:usage_events", want: "table:app:main.usage_events", resolvable: true},
-		{missed: "table:support_tickets", want: "table:app:main.support_tickets", resolvable: true},
-		{missed: "TABLE:Accounts", want: "table:app:main.accounts", resolvable: true},
-		// These name entities that do not exist and must never resolve to something
-		// plausible-looking; table:tickets is not support_tickets.
-		{missed: "table:tickets", resolvable: false},
-		{missed: "table:risks", resolvable: false},
-		{missed: "table:harborlight_systems", resolvable: false},
-		{missed: "saved_query:ListTickets", resolvable: false},
-		{missed: "mutation_pattern:update_support_ticket", resolvable: false},
-		// A kind mismatch is not a qualifier problem.
-		{missed: "column:accounts", resolvable: false},
-		{missed: "malformed", resolvable: false},
-	} {
-		got, ok := resolveCatalogIDQualifier(tc.missed, publishedIDs)
-		if ok != tc.resolvable {
-			t.Errorf("%s: resolvable = %v, want %v (got %q)", tc.missed, ok, tc.resolvable, got)
-			continue
-		}
-		if ok && got != tc.want {
-			t.Errorf("%s: resolved to %q, want %q", tc.missed, got, tc.want)
-		}
-	}
-}
-
-// TestResolveCatalogIDQualifierRefusesAmbiguity is the safety property: the same
-// table name in two schemas must be reported, never picked.
-func TestResolveCatalogIDQualifierRefusesAmbiguity(t *testing.T) {
-	ambiguous := []string{"table:app:main.accounts", "table:billing:public.accounts"}
-	if got, ok := resolveCatalogIDQualifier("table:accounts", ambiguous); ok {
-		t.Fatalf("two schemas publishing accounts must not resolve, picked %q", got)
-	}
-}
-
 func TestSuggestCatalogIDsNamesClosestCards(t *testing.T) {
 	// table:tickets cannot be resolved, but support_tickets is the card meant.
 	got := suggestCatalogIDs("table:tickets", publishedIDs, catalogIDSuggestionLimit)
@@ -86,43 +45,6 @@ func TestSuggestCatalogIDsNamesClosestCards(t *testing.T) {
 	// Nothing plausible must produce nothing rather than noise.
 	if got := suggestCatalogIDs("table:zzzz", publishedIDs, catalogIDSuggestionLimit); len(got) != 0 {
 		t.Fatalf("unrelated name must yield no candidates, got %v", got)
-	}
-}
-
-func TestRepairCatalogDetailIDsRequiresEveryID(t *testing.T) {
-	repairs, ok := repairCatalogDetailIDs([]string{"table:accounts", "table:users"}, publishedIDs)
-	if !ok || repairs["table:accounts"] != "table:app:main.accounts" || repairs["table:users"] != "table:app:main.users" {
-		t.Fatalf("a fully resolvable batch must resolve, got %v ok=%v", repairs, ok)
-	}
-	// A batch where one id is invented is reported, not half-served: serving only
-	// part of it hands back evidence the caller did not ask for.
-	if _, ok := repairCatalogDetailIDs([]string{"table:accounts", "table:tickets"}, publishedIDs); ok {
-		t.Fatal("a batch containing an unresolvable id must not resolve")
-	}
-}
-
-func TestRewriteCatalogIDArgs(t *testing.T) {
-	repairs := map[string]string{"table:accounts": "table:app:main.accounts"}
-
-	single := rewriteCatalogIDArgs(map[string]any{"id": "table:accounts", "limit": 5}, repairs)
-	if single["id"] != "table:app:main.accounts" {
-		t.Fatalf("id not rewritten: %v", single)
-	}
-	if single["limit"] != 5 {
-		t.Fatalf("unrelated args must survive: %v", single)
-	}
-
-	batch := rewriteCatalogIDArgs(map[string]any{"ids": []any{"table:accounts", "table:app:main.users"}}, repairs)
-	list, _ := batch["ids"].([]any)
-	if len(list) != 2 || list[0] != "table:app:main.accounts" || list[1] != "table:app:main.users" {
-		t.Fatalf("ids not rewritten correctly: %v", batch["ids"])
-	}
-
-	// The original args must not be mutated; the caller still reports what was asked.
-	original := map[string]any{"id": "table:accounts"}
-	rewriteCatalogIDArgs(original, repairs)
-	if original["id"] != "table:accounts" {
-		t.Fatal("rewrite must not mutate the caller's args")
 	}
 }
 
@@ -155,13 +77,12 @@ func (r *qualifiedOnlyRuntime) ExecuteGraphQL(context.Context, map[string]any) (
 	return map[string]any{}, nil
 }
 
-// TestQueryCatalogServesQualifiedIDAfterShortMiss is the end-to-end property: a
-// short id returns the card in the same step instead of a directive, so the
-// following execution has its discovery evidence and is never refused.
-func TestQueryCatalogServesQualifiedIDAfterShortMiss(t *testing.T) {
+// TestQueryCatalogNamesTheQualifiedIDAfterShortMiss: a short id is reported
+// as a miss, and its full id leads the candidates, so the model's next lookup
+// can use it.
+func TestQueryCatalogNamesTheQualifiedIDAfterShortMiss(t *testing.T) {
 	base := &qualifiedOnlyRuntime{}
 	runtime := newProtocolRuntime(base, "Show me the accounts table.", "", 0, nil, nil, CatalogSearchFeatures{})
-	// Seed the run's known id space the way a prior broad search would.
 	for _, id := range publishedIDs {
 		runtime.state.catalogIDs[id] = true
 	}
@@ -171,25 +92,20 @@ func TestQueryCatalogServesQualifiedIDAfterShortMiss(t *testing.T) {
 		t.Fatalf("query_catalog returned an error: %v", err)
 	}
 	result := mapValue(out)
-	cards := catalogCards(result)
-	if len(cards) != 1 {
-		payload, _ := json.Marshal(result)
-		t.Fatalf("expected the canonical card to be served, got %s", payload)
-	}
-	if id, _ := mapValue(cards[0])["id"].(string); id != "table:app:main.accounts" {
-		t.Fatalf("served card id = %q, want the canonical id", id)
+	if len(catalogCards(result)) != 0 {
+		t.Fatal("a short id must not be served a card")
 	}
 	recovery := mapValue(result["recovery"])
-	if kind, _ := recovery["kind"].(string); kind != "catalog_id_qualified" {
-		t.Fatalf("recovery must state the id was qualified, got %v", recovery["kind"])
+	if kind, _ := recovery["kind"].(string); kind != "empty_detail" {
+		t.Fatalf("expected an empty_detail recovery, got %v", recovery["kind"])
 	}
-	// The canonical id has to be visible so later calls stop using the short form.
-	payload, _ := json.Marshal(recovery)
-	if !strings.Contains(string(payload), "table:app:main.accounts") {
-		t.Fatalf("recovery must name the canonical id: %s", payload)
+	payload, _ := json.Marshal(recovery["did_you_mean"])
+	var named map[string][]string
+	if err := json.Unmarshal(payload, &named); err != nil || len(named["table:accounts"]) == 0 || named["table:accounts"][0] != "table:app:main.accounts" {
+		t.Fatalf("the full id must lead the candidates: %s", payload)
 	}
-	if len(base.requested) != 2 || base.requested[0] != "table:accounts" || base.requested[1] != "table:app:main.accounts" {
-		t.Fatalf("expected the miss then one qualified retry, got %v", base.requested)
+	if len(base.requested) != 1 {
+		t.Fatalf("a miss must not trigger a retry, got %v", base.requested)
 	}
 }
 

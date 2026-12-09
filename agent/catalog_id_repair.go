@@ -17,11 +17,13 @@ import (
 // dead run. Across that run 71 of 339 episodes hit an executor TypeError, several
 // hundred occurrences deep, because the step repeats.
 //
-// Of the missed ids measured there, 29% differ from a real card only by their
-// qualifiers and are unambiguous. Those are resolved rather than reported. The rest
-// name entities that do not exist — table:tickets where the table is
-// support_tickets, or table:harborlight_systems, which is a row value mistaken for
-// a table — and those get named candidates instead of a scan list.
+// So a miss names candidates instead of a scan list. A short id
+// (table:accounts) leads with its full one (table:app:main.accounts); an id for
+// an entity that does not exist — table:tickets where the table is
+// support_tickets, or table:harborlight_systems, which is a row value mistaken
+// for a table — gets the closest published cards. Serving the short id's card
+// silently used to happen here; it ran in none of 4,068 benchmark episodes and
+// 36 routine firings (2026-12-08) and was removed.
 
 const catalogIDSuggestionLimit = 3
 
@@ -47,38 +49,7 @@ func catalogIDLeaf(rest string) string {
 	return rest
 }
 
-// resolveCatalogIDQualifier returns the one published id that a missed id names
-// once qualifiers are ignored. It resolves only when exactly one card matches, so
-// an id that could mean two tables in different schemas is never silently picked.
-func resolveCatalogIDQualifier(missed string, known []string) (string, bool) {
-	kind, rest, ok := splitCatalogID(missed)
-	if !ok {
-		return "", false
-	}
-	var matches []string
-	for _, candidate := range known {
-		candidateKind, candidateRest, ok := splitCatalogID(candidate)
-		if !ok || candidateKind != kind {
-			continue
-		}
-		if candidateRest == rest {
-			// An exact match differing only in case is already served by the caller;
-			// treat it as resolved so the retry is a no-op rather than a miss.
-			matches = appendUniqueString(matches, candidate)
-			continue
-		}
-		if catalogIDLeaf(candidateRest) == rest {
-			matches = appendUniqueString(matches, candidate)
-		}
-	}
-	if len(matches) != 1 {
-		return "", false
-	}
-	return matches[0], true
-}
-
-// suggestCatalogIDs names the closest published ids for a missed id that no
-// qualifier fix reaches. Suggestions are ordered by how much of the requested name
+// suggestCatalogIDs names the closest published ids for a missed id. Suggestions are ordered by how much of the requested name
 // they share, and are offered as candidates rather than asserted as the answer.
 func suggestCatalogIDs(missed string, known []string, limit int) []string {
 	kind, rest, ok := splitCatalogID(missed)
@@ -154,24 +125,6 @@ func nameTokens(name string) []string {
 	return out
 }
 
-// repairCatalogDetailIDs maps every missed id onto the published id it named.
-// It reports ok only when all of them resolve, so a partly-guessed batch is
-// reported rather than half-served.
-func repairCatalogDetailIDs(missedIDs, known []string) (map[string]string, bool) {
-	if len(missedIDs) == 0 || len(known) == 0 {
-		return nil, false
-	}
-	out := make(map[string]string, len(missedIDs))
-	for _, missed := range missedIDs {
-		canonical, ok := resolveCatalogIDQualifier(missed, known)
-		if !ok {
-			return nil, false
-		}
-		out[missed] = canonical
-	}
-	return out, true
-}
-
 // catalogIDSuggestions collects candidates for the ids that could not be resolved,
 // keyed by the id the caller asked for.
 func catalogIDSuggestions(missedIDs, known []string) map[string][]string {
@@ -183,43 +136,6 @@ func catalogIDSuggestions(missedIDs, known []string) map[string][]string {
 	}
 	if len(out) == 0 {
 		return nil
-	}
-	return out
-}
-
-// rewriteCatalogIDArgs returns a copy of args with requested ids replaced by their
-// canonical form, leaving every other argument untouched.
-func rewriteCatalogIDArgs(args map[string]any, repairs map[string]string) map[string]any {
-	if len(repairs) == 0 {
-		return args
-	}
-	out := make(map[string]any, len(args))
-	for key, value := range args {
-		out[key] = value
-	}
-	canonical := func(value any) any {
-		text, ok := value.(string)
-		if !ok {
-			return value
-		}
-		if fixed, ok := repairs[strings.TrimSpace(text)]; ok {
-			return fixed
-		}
-		return value
-	}
-	if value, ok := out["id"]; ok {
-		out["id"] = canonical(value)
-	}
-	for _, key := range []string{"ids", "detail_ids"} {
-		list, ok := out[key].([]any)
-		if !ok {
-			continue
-		}
-		fixed := make([]any, len(list))
-		for i, item := range list {
-			fixed[i] = canonical(item)
-		}
-		out[key] = fixed
 	}
 	return out
 }

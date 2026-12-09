@@ -476,26 +476,10 @@ func (r *protocolRuntime) QueryCatalog(ctx context.Context, args map[string]any)
 				r.state.emptyDetailStreak = 0
 			} else {
 				known := r.state.knownCatalogIDs(emptyDetailKnownIDLimit)
-				// A short id names a real card whose qualifiers were omitted. Serving
-				// it costs one base call; reporting it costs a step, and the step after
-				// a missed detail is a refused execution whose envelope has no data
-				// field, which is where executor code crashes instead of recovering.
-				if repairs, ok := repairCatalogDetailIDs(detailIDs, known); ok {
-					if repaired, repairErr := r.base.QueryCatalog(ctx, rewriteCatalogIDArgs(args, repairs)); repairErr == nil {
-						canonical := make([]string, 0, len(repairs))
-						for _, id := range repairs {
-							canonical = appendUniqueString(canonical, id)
-						}
-						if len(returnedCatalogDetailIDs(canonical, repaired)) != 0 {
-							r.state.emptyDetailStreak = 0
-							out = attachCatalogIDRepairNotice(repaired, repairs)
-							r.state.recordCatalog(rewriteCatalogIDArgs(args, repairs), out, false)
-							r.state.lastCatalogDetail = normalizeValue(out)
-							r.state.finishAction(action, "query_catalog", args, out, nil)
-							return out, nil
-						}
-					}
-				}
+				// A short id (table:accounts for table:app:main.accounts) is not
+				// served under its full id; the miss names the full id first among
+				// its candidates. Serving it silently ran in none of 4,068 benchmark
+				// episodes and 36 routine firings (2026-12-08).
 				r.state.emptyDetailStreak = 1
 				out = attachEmptyDetailRecovery(out, detailIDs, r.state.emptySearchNext(
 					"The requested catalog id was not returned. Inspect a known id or enumerate tables by kind before trying another detail lookup.",
@@ -544,28 +528,6 @@ func attachEmptySearchRecovery(out any, next map[string]any) any {
 		"instruction": "The search returned no catalog cards. Broaden once by dropping filters, enumerate tables by kind, or inspect one of the catalog ids already discovered in this run.",
 		"known_ids":   next["known_ids"],
 		"next":        next,
-	}
-	return result
-}
-
-// attachCatalogIDRepairNotice records which requested id was served under its
-// canonical name, so later calls in the run use the published id rather than the
-// short form that missed.
-func attachCatalogIDRepairNotice(out any, repairs map[string]string) any {
-	result := cloneAnyMap(mapValue(out))
-	served := make([]map[string]any, 0, len(repairs))
-	requested := make([]string, 0, len(repairs))
-	for missed := range repairs {
-		requested = appendUniqueString(requested, missed)
-	}
-	sort.Strings(requested)
-	for _, missed := range requested {
-		served = append(served, map[string]any{"requested": missed, "canonical": repairs[missed]})
-	}
-	result["recovery"] = map[string]any{
-		"kind":        "catalog_id_qualified",
-		"instruction": "The requested id omitted its database and schema qualifiers and matched exactly one published card, which is returned here. Use the canonical id for the rest of this run.",
-		"resolved":    served,
 	}
 	return result
 }
