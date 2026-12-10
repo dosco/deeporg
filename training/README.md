@@ -76,13 +76,14 @@ for run in group.runs:
 `policy(observation)` gets an Ax `Observation` and returns the reply text, or
 a `Completion` carrying the token ids and log-probabilities it sampled — the
 server only ever sees text, so a trainer that needs exact tokens keeps them on
-its side this way. Pass `stages=train_stages(agent)` everywhere: Ax defaults
-to `("executor",)` and refuses a set the server does not train.
+its side this way. Leave `stages` out and Ax uses the stages the server
+trains (`train_stages(agent)`); a set that differs from the server's is
+refused.
 
 A world serves one episode at a time, and a reset beyond the server's `--pool`
-waits for one to free. Ax's helpers do not size themselves to the pool, and
-they do not play a lost episode (410, 504, 503) again; the adapters below do
-both.
+waits for one to free. `lockstep_rollouts` opens at most the server's capacity
+at once. A lost episode (410, 504, 503) is played again only when you pass
+`retries=`; the adapters below pass it.
 
 ### The reply
 
