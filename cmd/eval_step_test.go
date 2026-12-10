@@ -91,6 +91,11 @@ func TestStepBridgeDrivesAnEpisodeToAGradedResult(t *testing.T) {
 	if response.Observation.Stage == "" || len(response.Observation.Messages) == 0 {
 		t.Fatalf("observation is not usable: %+v", response.Observation)
 	}
+	// The stage comes from Ax's identity, not a guess from the prompt.
+	if response.Observation.Identity["stage"] != gjagent.StageExecutor ||
+		response.Observation.Identity["componentId"] != "agent.stage.executor" {
+		t.Fatalf("the observation's identity is not Ax's: %+v", response.Observation.Identity)
+	}
 	if response.Observation.Messages[0].Content == "" {
 		t.Fatal("the rendered prompt did not reach the trainer")
 	}
@@ -107,7 +112,11 @@ func TestStepBridgeDrivesAnEpisodeToAGradedResult(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Keep answering whatever is asked until the episode finishes.
+	// Keep answering whatever is asked until the episode finishes. The
+	// responder (there is no support model here) refuses the executor's reply
+	// until its retries run out, and the agent then answers from the
+	// executor's final() in the action log, which Ax logs without the
+	// onTurnRecord callback so it still encodes as JSON.
 	answered := 0
 	for turn := 0; turn < 8 && !response.Done; turn++ {
 		code, response = postStepJSON(t, steps.handleStep, "/step", stepRequest{
@@ -122,20 +131,52 @@ func TestStepBridgeDrivesAnEpisodeToAGradedResult(t *testing.T) {
 	if !response.Done {
 		t.Fatal("the episode never finished")
 	}
-	if response.Score == nil {
+	if response.Grade == nil || response.Score == nil {
 		t.Fatalf("a finished episode must come back graded: %+v", response)
 	}
 	if !response.Pass {
-		t.Fatalf("the compliant program did not pass: answer=%q score=%+v", response.Answer, response.Score)
+		t.Fatalf("the compliant program did not pass: answer=%q grade=%+v", response.Answer, response.Grade)
+	}
+	// ax-step/1: the score is the one number a trainer optimizes, the reward.
+	if response.Status != "completed" || *response.Score != response.Reward {
+		t.Fatalf("status %q score %v reward %v", response.Status, *response.Score, response.Reward)
+	}
+	// Every trainer call is a turn, in order, carrying Ax's turn record: the
+	// stage identity and whether Ax accepted the reply.
+	trainerTurns := 0
+	//
+	// Not every one: the responder here refuses every reply, and Ax keeps no
+	// record of the last call, whose refusal ended the stage (no correction is
+	// sent back). The server keeps that call's place with a record of its own,
+	// whose accepted is null, so the pairing of completions to turns holds.
+	recordedByAx := 0
+	for _, turn := range response.Turns {
+		record, _ := turn.Record.(map[string]any)
+		identity, _ := record["identity"].(map[string]any)
+		if identity["stage"] == nil || record["messages"] == nil {
+			t.Fatalf("a turn without its record: %+v", turn)
+		}
+		if turn.FromTrainer {
+			trainerTurns++
+			if _, ok := record["accepted"].(bool); ok {
+				recordedByAx++
+			}
+		}
+	}
+	if recordedByAx < trainerTurns-1 {
+		t.Fatalf("Ax recorded %d of %d trainer turns: %+v", recordedByAx, trainerTurns, response.Turns)
+	}
+	if trainerTurns != answered {
+		t.Fatalf("%d trainer turns for %d completions: %+v", trainerTurns, answered, response.Turns)
 	}
 	// What the trainer reported is what the efficiency term scored. Every
 	// completion here was the trainer's, so every token it reported must arrive.
-	if got, want := response.Score.Tokens.Prompt, int64(100*answered); got != want {
+	if got, want := response.Grade.Tokens.Prompt, int64(100*answered); got != want {
 		t.Fatalf("graded prompt tokens = %d, want %d reported over %d completion(s): %+v",
-			got, want, answered, response.Score.Tokens)
+			got, want, answered, response.Grade.Tokens)
 	}
-	if got, want := response.Score.Tokens.Completion, int64(40*answered); got != want {
-		t.Fatalf("graded completion tokens = %d, want %d: %+v", got, want, response.Score.Tokens)
+	if got, want := response.Grade.Tokens.Completion, int64(40*answered); got != want {
+		t.Fatalf("graded completion tokens = %d, want %d: %+v", got, want, response.Grade.Tokens)
 	}
 
 	// The world has to come back, or a pool drains one episode at a time.
@@ -297,6 +338,51 @@ func TestStepMailboxSendsAxHelperCallsToTheSupportModel(t *testing.T) {
 		t.Fatalf("a helper call was parked for the trainer as %q", parked.Stage)
 	default:
 	}
+	// ax-step/1 pairs the trainer's completions with turns by position, so a
+	// helper call must not take a turn's place.
+	if turns := mailbox.turns(); len(turns) != 0 {
+		t.Fatalf("helper calls became %d turns", len(turns))
+	}
+}
+
+// The client's run_id from /step/reset reaches every call's identity and turn
+// record, as Ax's own step server does through usageContext, so a batch policy
+// can tell which run an observation belongs to.
+func TestStepMailboxStampsTheRunIDOnEveryCall(t *testing.T) {
+	mailbox := newStepMailbox(nil)
+	mailbox.startRun("run-9")
+	values := map[string]ax.Value{"chat_prompt": ax.MutableArray(
+		map[string]ax.Value{"role": "system", "content": "You (`executor`) write the code."},
+		map[string]ax.Value{"role": "user", "content": "count the accounts"},
+	)}
+	done := make(chan error, 1)
+	go func() {
+		_, err := mailbox.Chat(context.Background(), values, nil)
+		done <- err
+	}()
+	parked := <-mailbox.requests
+	if parked.Identity["runId"] != "run-9" {
+		t.Fatalf("parked identity = %+v", parked.Identity)
+	}
+	parked.Reply <- mailboxReply{Completion: `{"javascriptCode":"await final('done', {})"}`}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	turns := mailbox.turns()
+	if len(turns) != 1 {
+		t.Fatalf("turns = %+v", turns)
+	}
+	record, _ := turns[0].Record.(map[string]any)
+	identity, _ := record["identity"].(map[string]any)
+	if identity["runId"] != "run-9" {
+		t.Fatalf("turn identity = %+v", identity)
+	}
+
+	// The next episode on this world starts clean.
+	mailbox.startRun("")
+	if mailbox.withRunID(map[string]any{})["runId"] != nil {
+		t.Fatal("a run id outlived its episode")
+	}
 }
 
 // An episode that ends while a call is parked must not leave the agent blocked
@@ -390,10 +476,9 @@ func TestStepBridgeShowsTheTrainerWhyAReplyWasRefused(t *testing.T) {
 	}
 	firstLength := len(response.Observation.Messages)
 
-	// Bare JavaScript is the program, not the reply: the stage asks for a JSON
-	// object carrying it.
-	program := `const res = await execute_graphql({query: "query { accounts { count_id } }"});
-		await final({status: "answered", answer: String(res.data.accounts[0].count_id)});`
+	// A JSON reply must carry the program under the code field. (Bare
+	// JavaScript is accepted as the code, as in Ax's TypeScript agent.)
+	program := `{"code": "await final({status: \"answered\", answer: \"1\"});"}`
 	code, response = postStepJSON(t, steps.handleStep, "/step", stepRequest{
 		EpisodeID: response.EpisodeID, Completion: program})
 	if code != http.StatusOK || response.Done || response.Observation == nil {

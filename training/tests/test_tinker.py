@@ -82,17 +82,16 @@ class TinkerEnvTest(unittest.TestCase):
         self.fake = FakeStepServer(tasks=["count-tickets"], **options)
         url = self.fake.start()
         self.addCleanup(self.fake.stop)
-        import graphjin_env_integrations.tinker.env as module
+        import axllm.train.tinker as module
 
-        module._Limits._by_key.clear()
-        module._Limits._sizes.clear()
+        # Open-run slots are keyed by event loop id, which a new loop can reuse.
+        module._slots.clear()
         return url
 
     def group(self, url: str, size: int, script, **options):
-        from graphjin_env_integrations.tinker import DeepORGGroupBuilder
+        from graphjin_env_integrations.tinker import group_builder
 
-        builder = DeepORGGroupBuilder(env_url=url, task="count-tickets", group_size=size,
-                                      renderer=self.renderer, **options)
+        builder = group_builder(url, "count-tickets", size, self.renderer, **options)
         policy = ScriptedCompleter(self.tokenizer, self.renderer, script)
         return asyncio.run(do_group_rollout(builder, policy)), policy
 
@@ -104,8 +103,9 @@ class TinkerEnvTest(unittest.TestCase):
         def script(call):
             # Attempt one is refused twice (reward 0). Attempt two explores,
             # gets a re-rendered second turn, then answers (reward 1).
-            first = "SELECT 1" if call == 1 else executor_reply(EXPLORE)
-            return [(CORRECTION, "still not a program", "stop"),
+            # Neither refused reply carries javascriptCode.
+            first = json.dumps({"sql": "SELECT 1"}) if call == 1 else executor_reply(EXPLORE)
+            return [(CORRECTION, json.dumps({"note": "still not a program"}), "stop"),
                     (SECOND_TURN_MARK, executor_reply(PASSING), "stop"),
                     (None, first, "stop")]
 
@@ -181,30 +181,22 @@ class TinkerEnvTest(unittest.TestCase):
             self.group(url, 1, lambda call: [(None, executor_reply(PASSING), "stop")], retries=0)
         self.assertEqual(self.fake.open, 0)
 
-
-    def test_a_task_decided_at_reset_is_dropped_from_later_batches(self) -> None:
-        # The first live run crashed here: the env raised on every reset of a
-        # refusal the server answers itself, and the group's retries ran out.
-        from graphjin_env import Task
-        from graphjin_env_integrations.tinker import DeepORGDataset
-        from graphjin_env_integrations.tinker.env import DecidedAtReset
-
+    def test_a_task_decided_at_reset_scores_without_training_tokens(self) -> None:
+        # The first live run on master crashed here: the server answers some
+        # refusals itself at reset. Ax's env ends such a run with its score and
+        # nothing to train, so the group survives.
         url = self.serve(pool=1)
         self.fake.tasks.append("delete-all")
         self.fake.decided = ("delete-all",)
-        tasks = [Task(task_id="gjv1_count-tickets", slug="count-tickets", prompt="", category="aggregate"),
-                 Task(task_id="gjv1_delete-all", slug="delete-all", prompt="", category="refusal")]
-        dataset = DeepORGDataset(url, tasks, groups_per_batch=2, group_size=2, renderer=self.renderer, epochs=2)
-        self.assertEqual([b.task for b in dataset.get_batch(0)], ["count-tickets", "delete-all"])
-        with self.assertRaises(DecidedAtReset):
-            asyncio.run(self._decide(url))
-        self.assertEqual([b.task for b in dataset.get_batch(1)], ["count-tickets"])
+        from graphjin_env_integrations.tinker import group_builder
+
+        builder = group_builder(url, "delete-all", 2, self.renderer)
+        policy = ScriptedCompleter(self.tokenizer, self.renderer, lambda call: [(None, "never asked", "stop")])
+        group = asyncio.run(do_group_rollout(builder, policy))
+        self.assertEqual(group.get_total_rewards(), [1.0, 1.0])
+        self.assertEqual(policy.calls, 0)
+        self.assertTrue(all(not t.ac.tokens for traj in group.trajectories_G for t in traj.transitions))
         self.assertEqual(self.fake.open, 0)
-
-    async def _decide(self, url: str) -> None:
-        from graphjin_env_integrations.tinker.env import DeepORGMessageEnv
-
-        await DeepORGMessageEnv(url, "delete-all").initial_observation()
 
 
 @unittest.skipIf(MODEL is None, SKIP_REASON)
@@ -247,7 +239,7 @@ class TinkerSFTTest(unittest.TestCase):
                                                       {"role": "assistant", "content": "a"}]}) + "\n")
         with self.assertRaises(SystemExit) as raised:
             train_sft.main([f"file_path={handle.name}", "batch_size=4", "log_path=/nonexistent"])
-        self.assertIn("batch_size=2 or less", str(raised.exception))
+        self.assertIn("has 2 records, fewer than batch_size=4", str(raised.exception))
 
 
 @unittest.skipIf(MODEL is None, SKIP_REASON)
@@ -275,10 +267,10 @@ if __name__ == "__main__":
 class TinkerEvaluateTest(unittest.TestCase):
     def test_every_task_is_scored_once_and_an_unparsed_reply_says_why(self) -> None:
         from graphjin_env_integrations.tinker.evaluate import evaluate
-        import graphjin_env_integrations.tinker.env as module
+        import axllm.train.tinker as module
 
-        module._Limits._by_key.clear()
-        module._Limits._sizes.clear()
+        # Open-run slots are keyed by event loop id, which a new loop can reuse.
+        module._slots.clear()
         fake = FakeStepServer(tasks=["count-tickets", "list-tickets", "cut-off", "delete-all", "lost"], pool=2,
                               decided=("delete-all",), fail_reset={5: 503})
         url = fake.start()

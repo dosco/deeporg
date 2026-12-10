@@ -8,6 +8,7 @@ a free one.
 """
 
 from .dataset import DeepORGDataset, DeepORGDatasetBuilder
-from .env import DeepORGEnv, DeepORGGroupBuilder, DeepORGMessageEnv
+from .env import DeepORGEnv, DeepORGGroupBuilder, DeepORGMessageEnv, group_builder, reply_text
 
-__all__ = ["DeepORGDataset", "DeepORGDatasetBuilder", "DeepORGEnv", "DeepORGGroupBuilder", "DeepORGMessageEnv"]
+__all__ = ["DeepORGDataset", "DeepORGDatasetBuilder", "DeepORGEnv", "DeepORGGroupBuilder", "DeepORGMessageEnv",
+           "group_builder", "reply_text"]

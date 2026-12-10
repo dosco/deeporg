@@ -29,7 +29,6 @@ def main() -> int:
     parser.add_argument("--learning-rate", type=float, default=1e-6)
     parser.add_argument("--tasks", type=int, default=0, help="train on only the first N served tasks")
     parser.add_argument("--reward-profile", default=None)
-    parser.add_argument("--max-turns", type=int, default=16)
     parser.add_argument("--lora", action="store_true")
     args = parser.parse_args()
 
@@ -46,7 +45,7 @@ def main() -> int:
         model=args.model,
         reward_funcs=deeporg_reward,
         train_dataset=task_dataset(args.env, limit=args.tasks or None),
-        rollout_func=make_rollout_func(args.env, reward_profile=args.reward_profile, max_turns=args.max_turns),
+        rollout_func=make_rollout_func(args.env, reward_profile=args.reward_profile),
         peft_config=peft_config,
         args=GRPOConfig(
             output_dir=args.out,

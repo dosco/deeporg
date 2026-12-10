@@ -14,6 +14,7 @@ Skipped unless verl and the tiny test model are available::
 from __future__ import annotations
 
 import asyncio
+import json
 import os
 import sys
 import unittest
@@ -39,6 +40,9 @@ else:
 from fake_step_server import FakeStepServer  # noqa: E402
 from graphjin_env import EpisodeGone, executor_reply, program_from_reply  # noqa: E402
 
+# A reply the executor refuses: a JSON object with no javascriptCode.
+REFUSED = json.dumps({"sql": "SELECT 1"})
+
 PASSING = ('const res = await execute_graphql({query: "query { support_tickets { count_id } }"});\n'
            'await final({status: "answered", answer: String(res.data.support_tickets[0].count_id)});')
 
@@ -59,7 +63,7 @@ class FakeServerManager:
         self.max_in_flight = max(self.max_in_flight, self.in_flight)
         try:
             await asyncio.sleep(0.01)
-            text = self.replies.pop(0) if self.replies else "not a program"
+            text = self.replies.pop(0) if self.replies else REFUSED
             ids = self.tokenizer(text, add_special_tokens=False)["input_ids"] + [self.tokenizer.eos_token_id]
             return TokenOutput(token_ids=ids, log_probs=[-0.5] * len(ids), stop_reason="completed")
         finally:
@@ -79,9 +83,8 @@ class VerlAgentLoopTest(unittest.TestCase):
     def loop(self, replies, *, prompt_length=16384, response_length=512, **options):
         import hydra
 
-        import graphjin_env_integrations.verl.agent_loop as module
+        import graphjin_env_integrations.verl.agent_loop  # noqa: F401 - registers "deeporg"
 
-        module._Limits._by_url.clear()
         self.assertIn("deeporg", _agent_loop_registry)
         config = OmegaConf.create({
             "actor_rollout_ref": {"rollout": {"prompt_length": prompt_length, "response_length": response_length}},
@@ -103,7 +106,7 @@ class VerlAgentLoopTest(unittest.TestCase):
         return {"raw_prompt": [{"role": "user", "content": slug}], "extra_info": {"slug": slug, "index": 0}}
 
     def test_a_refused_reply_and_its_retry_become_one_masked_sequence(self) -> None:
-        loop, manager = self.loop(["SELECT 1", executor_reply(PASSING)])
+        loop, manager = self.loop([REFUSED, executor_reply(PASSING)])
         output = asyncio.run(loop.run({"temperature": 1.0}, **self.sample("count-tickets")))
 
         self.assertEqual(output.reward_score, 1.0)
@@ -117,7 +120,7 @@ class VerlAgentLoopTest(unittest.TestCase):
         # correction the server inserted (mask 0), then the second reply.
         first, second = manager.calls
         self.assertEqual(output.prompt_ids, first)
-        sampled = [len(self.tokenizer("SELECT 1", add_special_tokens=False)["input_ids"]) + 1,
+        sampled = [len(self.tokenizer(REFUSED, add_special_tokens=False)["input_ids"]) + 1,
                    len(self.tokenizer(executor_reply(PASSING), add_special_tokens=False)["input_ids"]) + 1]
         self.assertEqual(sum(output.response_mask), sum(sampled))
         self.assertEqual(output.response_mask[: sampled[0]], [1] * sampled[0])
@@ -167,7 +170,7 @@ class VerlAgentLoopTest(unittest.TestCase):
         loop, _ = self.loop([executor_reply(PASSING), executor_reply(PASSING)])
         output = asyncio.run(loop.run({}, **self.sample("count-tickets")))
         self.assertEqual(output.reward_score, 1.0)
-        self.assertEqual(output.extra_fields["deeporg_attempts"], 2)
+        self.assertEqual(self.fake.reset_calls, 2)
 
         self.fake.fail_step = {3: 410, 4: 410}
         loop, _ = self.loop([executor_reply(PASSING)] * 2, retries=1)

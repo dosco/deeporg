@@ -38,7 +38,7 @@ type routingClient struct {
 }
 
 func (c *routingClient) Chat(ctx context.Context, values map[string]ax.Value, options map[string]ax.Value) (ax.Value, error) {
-	return c.clientFor(gjagent.StageOfChatRequest(values)).Chat(ctx, values, options)
+	return c.clientFor(gjagent.StageOf(values, options)).Chat(ctx, values, options)
 }
 
 // clientFor picks which model answers a stage.

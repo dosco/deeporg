@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 
 	ax "github.com/ax-llm/ax/packages/go"
 	gjagent "github.com/dosco/graphjin/agent/v3"
@@ -28,17 +29,46 @@ import (
 
 // mailboxRequest is one parked model call.
 type mailboxRequest struct {
-	Stage   string
-	Values  map[string]ax.Value
-	Options map[string]ax.Value
-	Reply   chan mailboxReply
+	Stage string
+	// Identity is the stage identity Ax attached to the call, with the stage
+	// filled in from the prompt when Ax attached none (ax-step/1's
+	// observation.identity).
+	Identity map[string]any
+	Values   map[string]ax.Value
+	Options  map[string]ax.Value
+	Reply    chan mailboxReply
+}
+
+// trainedStages are the stages a trainer is taught. A support model, when
+// there is one, answers gjagent.IsSupportStage (distiller, responder and ax's
+// summarizer helpers). Every other call goes to the trainer even with a
+// support model — GraphJin's selection and calls with no stage — and is
+// reported as not trained: an unplaceable call is
+// credited to the policy rather than handed to a model that would make it look
+// better (see routingClient.clientFor). Ax's own step servers send every
+// untrained call to the support model instead.
+var (
+	trainedStages = map[string]bool{gjagent.StageExecutor: true, gjagent.StageFinalize: true}
+)
+
+// stepCall is one model call of the current episode, in call order, as a
+// step server reports it: which stage, who answered, and enough of the call
+// to stand in for its turn record if Ax did not record it.
+type stepCall struct {
+	identity    map[string]any
+	stage       string
+	fromTrainer bool
+	messages    []stepMessage
+	reply       string
 }
 
 // mailboxReply is the trainer's answer. The token counts are optional and are
 // reported rather than trusted: efficiency is a term in the reward, and a
 // trainer that omitted them would otherwise silently score as free.
 type mailboxReply struct {
-	Completion       string
+	Completion string
+	// FinishReason is "stop", or "length" for a reply the engine cut off.
+	FinishReason     string
 	PromptTokens     int64
 	CompletionTokens int64
 }
@@ -54,6 +84,36 @@ type stepMailbox struct {
 	// support optionally answers the stages the trainer is not teaching, so a
 	// loop can drive only the executor and let a fixed model condense and phrase.
 	support ax.AIClient
+
+	mu        sync.Mutex
+	calls     []stepCall
+	records   []map[string]ax.Value
+	contracts map[string]any
+	// runID is the client's run_id from /step/reset. Ax's own step server
+	// carries it into every stage identity through usageContext; this one
+	// stamps it onto each call's identity and turn record instead, so a batch
+	// client can tell which run an observation belongs to.
+	runID string
+}
+
+// startRun forgets the last episode and remembers the new one's run id.
+func (m *stepMailbox) startRun(runID string) {
+	m.reset()
+	m.mu.Lock()
+	m.runID = strings.TrimSpace(runID)
+	m.mu.Unlock()
+}
+
+func (m *stepMailbox) withRunID(identity map[string]any) map[string]any {
+	m.mu.Lock()
+	runID := m.runID
+	m.mu.Unlock()
+	if runID != "" && identity != nil {
+		if _, ok := identity["runId"]; !ok {
+			identity["runId"] = runID
+		}
+	}
+	return identity
 }
 
 func newStepMailbox(support ax.AIClient) *stepMailbox {
@@ -61,8 +121,12 @@ func newStepMailbox(support ax.AIClient) *stepMailbox {
 }
 
 // reset drops anything left parked from an episode that ended badly, so the
-// next episode does not receive the last one's question.
+// next episode does not receive the last one's question, and forgets the last
+// episode's calls and turn records.
 func (m *stepMailbox) reset() {
+	m.mu.Lock()
+	m.calls, m.records = nil, nil
+	m.mu.Unlock()
 	for {
 		select {
 		case parked := <-m.requests:
@@ -73,14 +137,76 @@ func (m *stepMailbox) reset() {
 	}
 }
 
+// RecordTurn receives Ax's turn record for each stage call (gjagent.TurnRecorder).
+func (m *stepMailbox) RecordTurn(record map[string]ax.Value) error {
+	m.mu.Lock()
+	m.records = append(m.records, record)
+	m.mu.Unlock()
+	return nil
+}
+
+// ReplyContracts keeps the reply contracts of the agent the last run built
+// (gjagent.ReplyContractSink), for /step/info.
+func (m *stepMailbox) ReplyContracts(contracts map[string]any) {
+	m.mu.Lock()
+	m.contracts = contracts
+	m.mu.Unlock()
+}
+
+func (m *stepMailbox) replyContracts() map[string]any {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.contracts
+}
+
+func (m *stepMailbox) logCall(call stepCall) {
+	m.mu.Lock()
+	m.calls = append(m.calls, call)
+	m.mu.Unlock()
+}
+
 var errStepEpisodeGone = errors.New("the episode this call belonged to has ended")
 
-func (m *stepMailbox) Chat(ctx context.Context, values map[string]ax.Value, options map[string]ax.Value) (ax.Value, error) {
-	stage := gjagent.StageOfChatRequest(values)
-	if m.support != nil && gjagent.IsSupportStage(stage) {
-		return m.support.Chat(ctx, values, options)
+// callIdentity is the call's stage identity. Ax attaches one to every stage
+// call; when it is missing (an Ax program run without a stage) the prompt's
+// role sentence names the stage instead. A helper call has no stage, and its
+// identity says so by leaving it out.
+func callIdentity(values, options map[string]ax.Value) (map[string]any, string) {
+	identity := gjagent.StageIdentity(options)
+	if identity == nil {
+		identity = map[string]any{}
 	}
-	request := &mailboxRequest{Stage: stage, Values: values, Options: options, Reply: make(chan mailboxReply, 1)}
+	stage := gjagent.StageOf(values, options)
+	if stage != gjagent.StageUnknown {
+		if _, ok := identity["stage"]; !ok {
+			identity["stage"] = stage
+		}
+	} else {
+		stage = ""
+	}
+	if stage == gjagent.StageSummarizer {
+		// Ax's own summarizers are helper calls: no stage, no turn. The
+		// support model answers them all the same (see Chat).
+		delete(identity, "stage")
+		stage = ""
+	}
+	return identity, stage
+}
+
+func (m *stepMailbox) Chat(ctx context.Context, values map[string]ax.Value, options map[string]ax.Value) (ax.Value, error) {
+	identity, stage := callIdentity(values, options)
+	identity = m.withRunID(identity)
+	if m.support != nil && gjagent.IsSupportStage(gjagent.StageOf(values, options)) {
+		response, err := m.support.Chat(ctx, values, options)
+		if err == nil {
+			// A failed call has no turn record, and no turn.
+			m.logCall(stepCall{identity: identity, stage: stage, messages: stepMessagesFromRequest(values),
+				reply: replyContent(response)})
+		}
+		return response, err
+	}
+	request := &mailboxRequest{Stage: stage, Identity: identity, Values: values, Options: options,
+		Reply: make(chan mailboxReply, 1)}
 	select {
 	case m.requests <- request:
 	case <-ctx.Done():
@@ -91,10 +217,93 @@ func (m *stepMailbox) Chat(ctx context.Context, values map[string]ax.Value, opti
 		if !ok {
 			return nil, errStepEpisodeGone
 		}
+		m.logCall(stepCall{identity: identity, stage: stage, fromTrainer: true,
+			messages: stepMessagesFromRequest(values), reply: reply.Completion})
 		return completionValue(reply), nil
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	}
+}
+
+func replyContent(response ax.Value) string {
+	shaped, _ := plainStepValue(response).(map[string]any)
+	results, _ := shaped["results"].([]any)
+	if len(results) == 0 {
+		return ""
+	}
+	first, _ := results[0].(map[string]any)
+	content, _ := first["content"].(string)
+	return content
+}
+
+// stepTurn is one stage call of a finished episode, as ax-step/1 reports it.
+type stepTurn struct {
+	Trained     bool `json:"trained"`
+	FromTrainer bool `json:"from_trainer"`
+	Record      any  `json:"record"`
+}
+
+// turns pairs each stage call with the turn record Ax made for it.
+//
+// Records arrive as Ax finishes them, which is not always call order: a
+// program's records are handed over when its forward ends. So each call takes
+// the first unused record with the same identity. A call Ax did not record
+// (a program given no stage) keeps its place with a record built from the
+// call itself, because ax-step/1 clients pair the trainer's completions with
+// these turns by position.
+func (m *stepMailbox) turns() []stepTurn {
+	m.mu.Lock()
+	calls := append([]stepCall(nil), m.calls...)
+	records := make([]any, len(m.records))
+	for i, record := range m.records {
+		records[i] = plainStepValue(record)
+		if plain, ok := records[i].(map[string]any); ok && m.runID != "" {
+			if identity, ok := plain["identity"].(map[string]any); ok {
+				if _, has := identity["runId"]; !has {
+					identity["runId"] = m.runID
+				}
+			}
+		}
+	}
+	m.mu.Unlock()
+
+	used := make([]bool, len(records))
+	out := make([]stepTurn, 0, len(calls))
+	for _, call := range calls {
+		if call.stage == "" {
+			continue // a helper call: no turn
+		}
+		var record any
+		for i, candidate := range records {
+			if used[i] {
+				continue
+			}
+			plain, _ := candidate.(map[string]any)
+			if sameIdentity(plain["identity"], call.identity) {
+				used[i], record = true, candidate
+				break
+			}
+		}
+		if record == nil {
+			record = map[string]any{"identity": call.identity, "messages": call.messages, "reply": call.reply,
+				"accepted": nil}
+		}
+		out = append(out, stepTurn{Trained: trainedStages[call.stage], FromTrainer: call.fromTrainer, Record: record})
+	}
+	return out
+}
+
+func sameIdentity(recorded any, called map[string]any) bool {
+	identity, _ := recorded.(map[string]any)
+	if identity == nil {
+		return false
+	}
+	for _, key := range []string{"agentId", "stage", "componentId", "turn", "runId"} {
+		if fmt.Sprint(identity[key]) != fmt.Sprint(called[key]) {
+			return false
+		}
+	}
+	return true
 }
 
 // GetFeatures forwards the support model's capability report when there is one.
@@ -129,13 +338,22 @@ func (m *stepMailbox) Stream(context.Context, map[string]ax.Value, map[string]ax
 // efficiency as though it were free.
 func completionValue(reply mailboxReply) ax.Value {
 	return map[string]ax.Value{
-		"results": []ax.Value{map[string]ax.Value{"content": reply.Completion}},
+		"results": []ax.Value{map[string]ax.Value{"content": reply.Completion, "finishReason": finishReason(reply)}},
 		"model_usage": map[string]ax.Value{"ai": "step", "model": "step", "tokens": map[string]ax.Value{
 			"promptTokens":     reply.PromptTokens,
 			"completionTokens": reply.CompletionTokens,
 			"totalTokens":      reply.PromptTokens + reply.CompletionTokens,
 		}},
 	}
+}
+
+// finishReason is the reply's finish reason as a provider reports it, so ax
+// treats a cut-off reply as cut off rather than as one it could not parse.
+func finishReason(reply mailboxReply) string {
+	if reply.FinishReason == "" {
+		return "stop"
+	}
+	return reply.FinishReason
 }
 
 // stepMessage is one rendered turn as the trainer sees it.

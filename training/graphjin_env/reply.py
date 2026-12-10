@@ -1,25 +1,26 @@
 """What a reply to the executor has to look like, and how to tell.
 
-The executor's action is a JavaScript program, but its *reply* is not the bare
-program: it is a JSON object carrying the program under ``javascriptCode``. A
-policy that answers with the program alone is refused, asked again with a
-correction appended, and scores nothing for the turn. A corpus that trained on
-the bare program would teach exactly that refusal.
-
-The rules here are checked against a live ``deeporg env serve --step`` server
+The executor's action is a JavaScript program. Its reply carries the program
+as a JSON object under ``javascriptCode``, which is what the training targets
+here write. The rules are Ax's (``axllm.train.check_reply``), and they are
+checked against a live ``deeporg env serve --step`` server
 (``TestPythonReplyRulesMatchTheServer`` in ``cmd/eval_step_python_test.go``), so
 a fake built on them refuses what the real server refuses:
 
-======================================  ========
-reply                                   accepted
-======================================  ========
-``{"javascriptCode": "..."}``           yes
-the same object pretty-printed          yes
-the object with extra keys              yes
-``Javascript Code: <program>``          yes
-the bare program                        no
-anything inside a markdown code fence   no
-======================================  ========
+=============================================  ========
+reply                                          accepted
+=============================================  ========
+``{"javascriptCode": "..."}``                  yes
+the same object pretty-printed or fenced       yes
+the object with extra keys                     yes
+``Javascript Code: <program>``                 yes
+the bare program, fenced or not                yes
+a JSON object without ``javascriptCode``       no
+any other JSON value                           no
+=============================================  ========
+
+A refused reply is asked again with a correction appended, and scores nothing
+for the turn.
 
 The prompt around the reply is not fixed: the agent renders it for whichever
 structured-output mechanism its model reports. Without a support model the
@@ -36,6 +37,8 @@ from __future__ import annotations
 import json
 from typing import Any
 
+from axllm.train import check_reply as _ax_check_reply
+
 # The stages a trainer answers. The distiller and responder are better served
 # by a fixed support model (`env serve --step --support-model`); finalize is the
 # executor's closing call when it runs out of steps, so it belongs to the policy.
@@ -46,6 +49,7 @@ _EXECUTOR_LABEL = "Javascript Code:"
 _OUTPUT_FUNCTION = "__axOutput"
 OUTPUT_FUNCTION = _OUTPUT_FUNCTION
 _JSON_RULE = "Return one valid JSON object"
+_EXECUTOR_CONTRACT = {"codeFieldName": EXECUTOR_FIELD, "codeFieldTitle": "Javascript Code"}
 
 CONTRACT_JSON_SCHEMA = "json_schema"
 CONTRACT_FUNCTION = "function"
@@ -82,24 +86,13 @@ def reply_from_call(name: str, arguments: Any) -> str:
 
 def program_from_reply(text: str) -> str | None:
     """The program an executor reply carries, or None if the stage would refuse it."""
-    stripped = (text or "").strip()
-    if not stripped:
+    if not (text or "").strip():
         return None
-    if stripped.startswith("{"):
-        try:
-            decoded = json.loads(stripped)
-        except ValueError:
-            return None
-        if not isinstance(decoded, dict):
-            return None
-        program = decoded.get(EXECUTOR_FIELD)
-        if isinstance(program, str) and program.strip():
-            return program
+    try:
+        program = _ax_check_reply(_EXECUTOR_CONTRACT, text)
+    except ValueError:
         return None
-    if stripped.startswith(_EXECUTOR_LABEL):
-        program = stripped[len(_EXECUTOR_LABEL):].strip()
-        return program or None
-    return None
+    return program if program.strip() else None
 
 
 def output_schema(observation: dict[str, Any] | None) -> dict[str, Any] | None:
@@ -158,8 +151,8 @@ def reply_contract(
 def check_reply(observation: dict[str, Any] | None, text: str) -> tuple[bool, str]:
     """Whether the observed stage would accept ``text``, and why not if it would not.
 
-    The executor is checked by :func:`program_from_reply`, which mirrors the
-    server. Any other stage is checked against its own output schema: a JSON
+    The executor is checked by :func:`program_from_reply`, which applies Ax's
+    rules, as the server does. Any other stage is checked against its own output schema: a JSON
     object holding every required field with the declared type. That second
     check is necessary rather than sufficient — the server also applies the
     field descriptions — and is meant for catching a reply that cannot
@@ -168,7 +161,7 @@ def check_reply(observation: dict[str, Any] | None, text: str) -> tuple[bool, st
     stage = (observation or {}).get("stage", "")
     if stage == "executor":
         if program_from_reply(text) is None:
-            return False, "the executor replies with a JSON object carrying the program under javascriptCode"
+            return False, "the executor's reply carries the program under javascriptCode, or is the program itself"
         return True, ""
     schema = output_schema(observation)
     stripped = (text or "").strip()

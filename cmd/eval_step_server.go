@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	gjagent "github.com/dosco/graphjin/agent/v3"
 	gjeval "github.com/dosco/graphjin/agent/v3/eval"
 )
 
@@ -48,10 +49,31 @@ type stepServer struct {
 	next     int64
 }
 
+// stepProtocol is the wire protocol the step server speaks: Ax's, so that
+// axllm.train.remote.RemoteAgent and every Ax training adapter can drive it.
+const stepProtocol = "ax-step/1"
+
+// stepRevision is the ax-step/1 revision served. Revision 2 added a
+// completion's finish_reason, extra result fields, GET /step/examples and
+// this field itself.
+const stepRevision = 2
+
+// stepResetRequest names the task to play. Under ax-step/1 it arrives as the
+// example ({"example": {"task_id": ...}}); the same fields at the top level
+// are still read for older clients.
 type stepResetRequest struct {
-	TaskID  string `json:"task_id,omitempty"`
-	Slug    string `json:"slug,omitempty"`
-	Profile string `json:"reward_profile,omitempty"`
+	TaskID  string            `json:"task_id,omitempty"`
+	Slug    string            `json:"slug,omitempty"`
+	Profile string            `json:"reward_profile,omitempty"`
+	Example *stepResetRequest `json:"example,omitempty"`
+	RunID   string            `json:"run_id,omitempty"`
+}
+
+func (r stepResetRequest) task() stepResetRequest {
+	if r.Example != nil {
+		return *r.Example
+	}
+	return r
 }
 
 type stepRequest struct {
@@ -59,6 +81,9 @@ type stepRequest struct {
 	Completion       string `json:"completion"`
 	PromptTokens     int64  `json:"prompt_tokens,omitempty"`
 	CompletionTokens int64  `json:"completion_tokens,omitempty"`
+	// FinishReason is how the completion ended: "stop", or "length" when the
+	// engine cut it off at its token limit. Empty reads as "stop".
+	FinishReason string `json:"finish_reason,omitempty"`
 }
 
 // stepObservation is everything the model was given: which stage asked, the
@@ -66,23 +91,35 @@ type stepRequest struct {
 // take. A trainer that received only the messages would produce completions the
 // pipeline then failed to parse.
 type stepObservation struct {
-	Stage          string        `json:"stage"`
-	Messages       []stepMessage `json:"messages"`
-	Functions      any           `json:"functions,omitempty"`
-	ResponseFormat any           `json:"response_format,omitempty"`
+	// Identity is the call's Ax stage identity (ax-step/1).
+	Identity       map[string]any `json:"identity"`
+	Stage          string         `json:"stage"`
+	Messages       []stepMessage  `json:"messages"`
+	Functions      any            `json:"functions,omitempty"`
+	ResponseFormat any            `json:"response_format,omitempty"`
 }
 
+// stepResponse is an observation or a result. A result carries ax-step/1's
+// fields (status completed, score, prediction, turns) and DeepORG's own:
+// whether the task passed, the graded reward (the same number as score) and
+// the full grade. The grade is not under "score", which ax-step/1 gives to
+// the one number a trainer optimizes.
 type stepResponse struct {
-	EpisodeID   string              `json:"episode_id"`
-	TaskID      string              `json:"task_id,omitempty"`
-	Slug        string              `json:"slug,omitempty"`
-	Done        bool                `json:"done"`
-	Observation *stepObservation    `json:"observation,omitempty"`
-	Status      string              `json:"status,omitempty"`
-	Answer      string              `json:"answer,omitempty"`
-	Pass        bool                `json:"pass,omitempty"`
-	Reward      float64             `json:"reward,omitempty"`
-	Score       *gjeval.ScoreDetail `json:"score,omitempty"`
+	EpisodeID    string              `json:"episode_id"`
+	TaskID       string              `json:"task_id,omitempty"`
+	Slug         string              `json:"slug,omitempty"`
+	Done         bool                `json:"done"`
+	Observation  *stepObservation    `json:"observation,omitempty"`
+	Status       string              `json:"status,omitempty"`
+	Score        *float64            `json:"score,omitempty"`
+	Error        *string             `json:"error,omitempty"`
+	Prediction   map[string]any      `json:"prediction,omitempty"`
+	Turns        []stepTurn          `json:"turns,omitempty"`
+	AnswerStatus string              `json:"answer_status,omitempty"`
+	Answer       string              `json:"answer,omitempty"`
+	Pass         bool                `json:"pass,omitempty"`
+	Reward       float64             `json:"reward,omitempty"`
+	Grade        *gjeval.ScoreDetail `json:"grade,omitempty"`
 }
 
 func newStepServer(env *envServer, timeout time.Duration) *stepServer {
@@ -93,9 +130,57 @@ func newStepServer(env *envServer, timeout time.Duration) *stepServer {
 }
 
 func (s *stepServer) register(mux *http.ServeMux) {
+	mux.HandleFunc("/step/info", s.handleInfo)
+	mux.HandleFunc("/step/examples", s.handleExamples)
 	mux.HandleFunc("/step/reset", s.handleReset)
 	mux.HandleFunc("/step", s.handleStep)
 	mux.HandleFunc("/step/", s.handleAbandon)
+}
+
+// handleInfo is ax-step/1's description of the server: the stages the
+// trainer answers, how many episodes can be open, and the reply contracts.
+//
+// The capacity is the pool. Unlike Ax's own step servers, a reset beyond it
+// waits for a world rather than answering 503 at once.
+//
+// The reply contracts come from the agent the last episode built, since a
+// DeepORG agent is assembled per run; before the first episode there are none.
+func (s *stepServer) handleInfo(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		s.env.writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": "method_not_allowed"})
+		return
+	}
+	contracts := map[string]any{}
+	for _, mailbox := range s.env.mailboxes {
+		if known := mailbox.replyContracts(); len(known) != 0 {
+			contracts = known
+			break
+		}
+	}
+	s.env.writeJSON(w, http.StatusOK, map[string]any{
+		"protocol": stepProtocol, "revision": stepRevision,
+		"stages":   []string{gjagent.StageExecutor, gjagent.StageFinalize},
+		"capacity": s.env.pool.Size(), "reply_contracts": contracts,
+	})
+}
+
+// handleExamples lists the served tasks as ax-step/1 examples. An example
+// names its task; the server renders the prompt itself, so no example carries
+// a copy of a prompt that could drift from what is asked.
+func (s *stepServer) handleExamples(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		s.env.writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": "method_not_allowed"})
+		return
+	}
+	examples := make([]map[string]any, 0, len(s.env.byID))
+	for _, task := range s.env.suite.Tasks {
+		if _, ok := s.env.byID[task.ID]; !ok {
+			continue
+		}
+		examples = append(examples, map[string]any{
+			"task_id": task.ID, "slug": task.Slug, "category": string(task.Category)})
+	}
+	s.env.writeJSON(w, http.StatusOK, map[string]any{"examples": examples})
 }
 
 func (s *stepServer) handleReset(w http.ResponseWriter, r *http.Request) {
@@ -103,10 +188,11 @@ func (s *stepServer) handleReset(w http.ResponseWriter, r *http.Request) {
 		s.env.writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": "method_not_allowed"})
 		return
 	}
-	var request stepResetRequest
-	if !decodeStepBody(s.env, w, r, &request) {
+	var body stepResetRequest
+	if !decodeStepBody(s.env, w, r, &body) {
 		return
 	}
+	request := body.task()
 	task, ok := s.env.resolveTask(envEpisodeRequest{TaskID: request.TaskID, Slug: request.Slug})
 	if !ok {
 		s.env.writeJSON(w, http.StatusNotFound, map[string]any{
@@ -136,7 +222,7 @@ func (s *stepServer) handleReset(w http.ResponseWriter, r *http.Request) {
 			"error": "no_mailbox", "message": "this world was not started for step-driven episodes"})
 		return
 	}
-	mailbox.reset()
+	mailbox.startRun(body.RunID)
 
 	// The episode context is deliberately not the request's: the request ends as
 	// soon as the first observation is returned, and the episode continues.
@@ -169,6 +255,15 @@ func (s *stepServer) handleStep(w http.ResponseWriter, r *http.Request) {
 	if !decodeStepBody(s.env, w, r, &request) {
 		return
 	}
+	switch request.FinishReason {
+	case "":
+		request.FinishReason = "stop"
+	case "stop", "length":
+	default:
+		s.env.writeJSON(w, http.StatusBadRequest, map[string]any{
+			"error": "invalid_finish_reason", "message": `finish_reason is "stop" or "length".`})
+		return
+	}
 	episode, ok := s.lookup(strings.TrimSpace(request.EpisodeID))
 	if !ok {
 		// Gone rather than not-found: the usual reason is that the episode timed
@@ -190,6 +285,7 @@ func (s *stepServer) handleStep(w http.ResponseWriter, r *http.Request) {
 	}
 	parked.Reply <- mailboxReply{
 		Completion:       request.Completion,
+		FinishReason:     request.FinishReason,
 		PromptTokens:     request.PromptTokens,
 		CompletionTokens: request.CompletionTokens,
 	}
@@ -224,6 +320,7 @@ func (s *stepServer) respondWithNext(w http.ResponseWriter, episode *stepEpisode
 		s.env.writeJSON(w, http.StatusOK, stepResponse{
 			EpisodeID: episode.id, TaskID: episode.task.ID, Slug: episode.task.Slug,
 			Observation: &stepObservation{
+				Identity:       parked.Identity,
 				Stage:          parked.Stage,
 				Messages:       stepMessagesFromRequest(parked.Values),
 				Functions:      plainStepValue(parked.Values["functions"]),
@@ -245,6 +342,8 @@ func (s *stepServer) completed(w http.ResponseWriter, episode *stepEpisode) {
 	episode.mu.Lock()
 	result, runErr := episode.episode, episode.runErr
 	episode.mu.Unlock()
+	// Read before finish: giving the world back resets its mailbox.
+	turns := episode.mailbox.turns()
 	s.finish(episode)
 	if runErr != nil {
 		s.env.writeJSON(w, http.StatusInternalServerError, map[string]any{
@@ -252,10 +351,13 @@ func (s *stepServer) completed(w http.ResponseWriter, episode *stepEpisode) {
 		return
 	}
 	status, answer := episodeStatusAndAnswer(result.Response)
-	score := result.Score
+	grade := result.Score
+	reward := grade.Vector.Reward
 	s.env.writeJSON(w, http.StatusOK, stepResponse{
 		EpisodeID: episode.id, TaskID: episode.task.ID, Slug: episode.task.Slug, Done: true,
-		Status: status, Answer: answer, Pass: score.Pass, Reward: score.Vector.Reward, Score: &score,
+		Status: "completed", Score: &reward, Prediction: map[string]any{"status": status, "answer": answer},
+		Turns: turns, AnswerStatus: status, Answer: answer,
+		Pass: grade.Pass, Reward: reward, Grade: &grade,
 	})
 }
 

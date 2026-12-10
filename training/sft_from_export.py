@@ -4,11 +4,12 @@ Input is what `deeporg eval export` writes: one trajectory per line. Output is
 one training record per line in the common chat format, ``{"messages": [...]}``,
 whose last message is the reply the policy has to learn to send.
 
-That reply is not the program. The executor answers with a JSON object carrying
-the program under ``javascriptCode``; a stage driven through `env serve --step`
-refuses the bare program and asks again. So the target is the reply the trace
-recorded when it carries this step's program, and otherwise the program wrapped
-in exactly that object (``graphjin_env.executor_reply``). Every record's target
+That reply is not the program. The executor's prompt asks for a JSON object
+carrying the program under ``javascriptCode``. The stage also accepts the bare
+program, but a model taught the shape its prompt asks for is not relying on
+that leniency. So the target is the reply the trace recorded when it carries
+this step's program, and otherwise the program wrapped in exactly that object
+(``graphjin_env.executor_reply``). Every record's target
 is checked with the same rule the step server applies before it is written.
 
 Train on the last assistant message only. The executor's prompt carries

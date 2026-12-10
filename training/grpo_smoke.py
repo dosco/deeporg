@@ -6,7 +6,7 @@ every model call the environment parks, and get n graded rewards back. The
 advantages are all zero — which is exactly what an untrained policy sampling
 greedily looks like, and worth seeing once before blaming a trainer for it.
 
-    deeporg env serve --demo --suite eval/suite.yml --pool 4 --step
+    deeporg env serve --demo --suite eval/suite.yml --pool 4 --step --support-model <model>
     python3 grpo_smoke.py --env http://127.0.0.1:8090 --slug count-accounts --group 4
 
 What it checks is that a full group comes back graded. A group with a missing
@@ -20,7 +20,8 @@ import argparse
 import statistics
 import sys
 
-from graphjin_env import Environment, StepState, group_advantages, group_rollout
+from graphjin_env import (Completion, Environment, Observation, grade, group_advantages, rollout_groups, step_agent,
+                          train_stages)
 
 # The same program policy_server.py answers with: discover a card, then run the
 # query it names. The discovery step is not decoration — the runtime refuses raw
@@ -39,7 +40,6 @@ def main() -> int:
     parser.add_argument("--env", default="http://127.0.0.1:8090")
     parser.add_argument("--slug", default="", help="task to sample; defaults to the first one served")
     parser.add_argument("--group", type=int, default=4, help="attempts per group")
-    parser.add_argument("--concurrency", type=int, default=1, help="parallel attempts (keep at or below --pool)")
     parser.add_argument("--reward-profile", default="rl")
     parser.add_argument("--program-file", default="", help="file holding the program to answer with")
     args = parser.parse_args()
@@ -59,24 +59,24 @@ def main() -> int:
         task = tasks[0].slug
         print(f"no --slug given; sampling {task}")
 
-    def complete(_: StepState) -> tuple[str, int, int]:
+    def complete(_: Observation) -> Completion:
         # A real loop returns its model's tokens here; reporting zero would make
         # the policy look free to the efficiency term.
-        return completion, len(program) // 4, len(program) // 4
+        return Completion(completion, prompt_tokens=len(program) // 4, completion_tokens=len(program) // 4)
 
-    group = group_rollout(
-        args.env, task, args.group, complete,
-        concurrency=args.concurrency, reward_profile=args.reward_profile,
-    )
+    agent = step_agent(args.env)
+    example = {"slug": task, "reward_profile": args.reward_profile}
+    group = rollout_groups(agent, [example], policy=complete, n=args.group, stages=train_stages(agent))[0].runs
 
-    missing = [state for state in group if not state.done]
-    rewards = [state.reward for state in group]
+    missing = [run for run in group if run.error]
+    rewards = [run.score for run in group]
     advantages = group_advantages(group)
 
     print(f"task {task}: {len(group)} attempt(s)")
-    for index, state in enumerate(group):
-        print(f"  {index}: reward {state.reward:.3f}  advantage {advantages[index]:+.3f}  "
-              f"pass {state.passed}  status {state.status or '-'}")
+    for index, run in enumerate(group):
+        status = (run.prediction or {}).get("status") or "-"
+        print(f"  {index}: reward {run.score:.3f}  advantage {advantages[index]:+.3f}  "
+              f"pass {grade(run)['pass']}  status {status}")
     print(f"mean reward {statistics.fmean(rewards):.3f}", end="")
     if len(rewards) > 1:
         print(f", spread {statistics.pstdev(rewards):.3f}")
@@ -84,7 +84,7 @@ def main() -> int:
         print()
 
     if missing:
-        print(f"{len(missing)} attempt(s) never finished; a group with holes cannot produce advantages",
+        print(f"{len(missing)} attempt(s) failed; a group with holes cannot produce advantages",
               file=sys.stderr)
         return 1
     if len(set(rewards)) == 1:

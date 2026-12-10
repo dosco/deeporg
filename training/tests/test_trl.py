@@ -8,6 +8,7 @@ Skipped unless TRL and its tiny test model are available::
 
 from __future__ import annotations
 
+import json
 import os
 import sys
 import tempfile
@@ -31,7 +32,7 @@ else:
     SKIP_REASON = ""
 
 from fake_step_server import FakeStepServer  # noqa: E402
-from graphjin_env import Completion, StepState, executor_reply, program_from_reply  # noqa: E402
+from graphjin_env import Completion, Observation, executor_reply, program_from_reply  # noqa: E402
 
 PASSING = ('const res = await execute_graphql({query: "query { support_tickets { count_id } }"});\n'
            'await final({status: "answered", answer: String(res.data.support_tickets[0].count_id)});')
@@ -56,19 +57,21 @@ class TRLGRPOTest(unittest.TestCase):
             model = HFPolicy.from_trainer(trainer)
             tokenizer = trainer.processing_class
 
-            def complete(states: list[StepState]) -> list[Completion]:
+            def complete(states: list[Observation]) -> list[Completion]:
                 # One attempt per group answers with a correct program written
                 # in real tokens, the other is the model's own sample: rewards
                 # then differ inside the group, which is the only way a GRPO
-                # step moves the weights. Chosen by episode, so a refused
-                # reply's retry stays with the same kind of answer.
+                # step moves the weights. An Ax observation does not say which
+                # episode it belongs to, so this goes by position in the wave:
+                # the second episode answers at once and leaves, and the
+                # first stays first while its samples run without an answer.
                 out = []
-                for state in states:
+                for position, state in enumerate(states):
                     sampled = model([state])[0]
-                    if int(state.episode_id.rsplit("-", 1)[-1]) % 2:
+                    if position % 2:
                         text = executor_reply(PASSING)
                         ids = tokenizer(text, add_special_tokens=False)["input_ids"] + [tokenizer.eos_token_id]
-                        sampled = Completion(text, len(sampled.prompt_ids), len(ids),
+                        sampled = Completion(text, prompt_tokens=len(sampled.prompt_ids), completion_tokens=len(ids),
                                              prompt_ids=sampled.prompt_ids, completion_ids=ids,
                                              logprobs=[-1.0] * len(ids))
                     out.append(sampled)
@@ -110,11 +113,11 @@ class TRLGRPOTest(unittest.TestCase):
         self.assertLessEqual(self.fake.max_open, 2)
 
         # Every reply the server saw went through the executor's real parse
-        # rule; the scripted ones parse, the tiny model's samples are refused.
+        # rule. The scripted reply passes; the tiny model's random samples
+        # never call final(), so its attempt ends unanswered with reward 0.
         accepted = [text for _, stage, text in self.fake.completions
                     if stage == "executor" and program_from_reply(text) is not None]
-        self.assertTrue(accepted, "no attempt produced a reply the executor accepts")
-        self.assertTrue(self.fake.refused, "the random model's samples should be refused")
+        self.assertIn(executor_reply(PASSING), accepted, "the scripted reply was not accepted")
 
         history = [entry for entry in trainer.state.log_history if "reward" in entry]
         self.assertEqual(len(history), 1)
@@ -149,7 +152,7 @@ class TRLSFTRowsTest(unittest.TestCase):
     def test_a_target_the_executor_would_refuse_is_rejected(self) -> None:
         from graphjin_env_integrations.trl.sft import prompt_completion_rows
 
-        for target in (PASSING, "```json\n" + executor_reply(PASSING) + "\n```"):
+        for target in (json.dumps({"sql": "SELECT 1"}), json.dumps([PASSING])):
             path = self.write([{"stage": "executor", "messages": [
                 {"role": "user", "content": "q"}, {"role": "assistant", "content": target}]}])
             with self.assertRaisesRegex(ValueError, "not a reply the executor accepts"):

@@ -1,4 +1,4 @@
-"""SFT records must teach the reply the step server accepts, not the bare program."""
+"""SFT records must teach the JSON reply the executor's prompt asks for, not the bare program."""
 
 from __future__ import annotations
 
@@ -43,7 +43,7 @@ class SFTRecordTest(unittest.TestCase):
     def test_an_export_without_replies_gets_the_wrapped_program(self) -> None:
         record = self.target()
         content = record["messages"][-1]["content"]
-        self.assertNotEqual(content, PROGRAM, "the bare program is the shape the executor refuses")
+        self.assertNotEqual(content, PROGRAM, "the target is the JSON reply the prompt asks for")
         self.assertEqual(program_from_reply(content), PROGRAM)
         self.assertEqual(record["reply_source"], "rebuilt")
 

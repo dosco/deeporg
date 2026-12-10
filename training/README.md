@@ -12,21 +12,25 @@ only what is in this directory. New to training a model? Start with
 follow the step-by-step guide at <https://deeporg.io/environment/training/>.
 
 ```bash
-pip install -e training
+pip install -e training     # pulls in axllm>=25.5.0 from PyPI
 ```
 
-No dependencies. The client speaks HTTP with the standard library, so it drops
-into a training image that already has opinions about torch, numpy and
-everything else without negotiating with any of them.
+Step-driven training goes through Ax's built-in trainer, `axllm.train`
+(Ax 25.5.0 and later). `deeporg env serve --step` speaks ax-step/1 revision 2,
+the protocol of Ax's own step servers, so `axllm.train.remote.RemoteAgent`
+drives it and Ax's TRL, verl and Tinker adapters train on it. This package
+keeps only what is DeepORG's own (`graphjin_env/deeporg.py`): the server as an
+Ax agent, its tasks as Ax examples, and the pass flag and grade each run
+earned.
 
 ## What is here
 
 | File | Purpose |
 |---|---|
 | `graphjin_env/client.py` | `Environment` — `/health`, `/tasks`, and whole graded episodes |
-| `graphjin_env/step.py` | `StepEnvironment`, `rollout_episode`, `group_rollouts`, `lockstep_rollouts`, `group_advantages` — the step bridge, where you supply each completion and get every turn back |
+| `graphjin_env/deeporg.py` | `step_agent(url)` (the step server as an Ax `RemoteAgent`), `train_stages`, `task_examples` (the served tasks as Ax examples, from `GET /step/examples`), `grade(run)` (the server's pass flag and grade, from `Run.info`) |
 | `graphjin_env/reply.py` | The executor's reply format: `executor_reply(program)`, `program_from_reply(text)` (the server's own acceptance rule, checked against it in `cmd/eval_step_python_test.go`) |
-| `graphjin_env/sequence.py` | `training_sequence(turns)` — the one token sequence an attempt supports, for trainers that take one per attempt |
+| `axllm.train` (re-exported) | `rollout`, `rollout_groups`, `lockstep_rollouts`, `group_advantages`, `training_sequence`, `Completion`, `Observation`, `Turn`, `Run` |
 | `integrations/` | Adapters for TRL, verl and Tinker, installed as `graphjin_env_integrations` (below) |
 | `tests/` | Unit tests, with a fake step server built from real observations; `python3 -m unittest discover -s training/tests` |
 | `policy_server.py` | A fake OpenAI-compatible server returning one fixed program. Stands in for a policy so the plumbing can be tested without a model |
@@ -53,40 +57,42 @@ you a floor to measure a real policy against.
 ## Using it
 
 ```python
-from graphjin_env import Environment, group_rollouts, group_advantages
+from graphjin_env import Environment, grade, group_advantages, rollout_groups, step_agent, train_stages
 
 env = Environment("http://127.0.0.1:8090")
 for task in env.tasks():
     print(task.slug, env.run(task).reward)
 
 # a GRPO group: n attempts at one task, scored against their own mean
-attempts = group_rollouts(env_url, task, 8, policy)
-advantages = group_advantages(attempts)
-for attempt in attempts:
-    for turn in attempt.turns:          # every call the episode made
-        print(turn.stage, turn.completion, turn.tokens, turn.trained)
-    print(attempt.reward, attempt.passed)
+agent = step_agent("http://127.0.0.1:8090")
+group = rollout_groups(agent, [{"slug": task}], policy=policy, n=8, stages=train_stages(agent))[0]
+advantages = group_advantages(group.runs)
+for run in group.runs:
+    for turn in run.turns:              # every call the episode made, with Ax's turn record
+        print(turn.stage, turn.accepted, turn.completion, turn.trained)
+    print(run.score, grade(run)["pass"])
 ```
 
-`policy(state)` gets a `StepState` and returns the reply text, or a
-`Completion` carrying the token ids and log-probabilities it sampled — the
+`policy(observation)` gets an Ax `Observation` and returns the reply text, or
+a `Completion` carrying the token ids and log-probabilities it sampled — the
 server only ever sees text, so a trainer that needs exact tokens keeps them on
-its side this way. A world serves one episode at a time; every rollout helper
-here caps the episodes it opens at the server's `--pool`, shared across the
-process, because opening more only leaves the rest waiting.
+its side this way. Pass `stages=train_stages(agent)` everywhere: Ax defaults
+to `("executor",)` and refuses a set the server does not train.
 
-An episode that is lost — reclaimed after sitting idle (410), timed out (504),
-or unable to get a world (503) — is played again from the start, `retries`
-times, and then the error is raised: a group with a missing attempt has no
-advantages to give.
+A world serves one episode at a time, and a reset beyond the server's `--pool`
+waits for one to free. Ax's helpers do not size themselves to the pool, and
+they do not play a lost episode (410, 504, 503) again; the adapters below do
+both.
 
 ### The reply
 
 The executor replies with a JSON object whose `javascriptCode` holds the
-program; the `Javascript Code:` label form is also accepted. A bare program or
-anything in a markdown fence is refused, and the same stage is asked again with
-the refused reply and a correction appended. `executor_reply(program)` builds
-an accepted reply; `program_from_reply(text)` applies the server's rule.
+program. The rules are Ax's (`axllm.train.check_reply`): the `Javascript Code:`
+label form and the bare program are also accepted, and so is one fenced code
+block. A JSON object without `javascriptCode`, or any other JSON value, is
+refused, and the same stage is asked again with the refused reply and a
+correction appended. `executor_reply(program)` builds the JSON reply the
+training targets use; `program_from_reply(text)` applies the server's rule.
 
 `sft_from_export.py` writes that reply as the training target (the recorded
 one when the export has it, rebuilt from the program otherwise) and records
@@ -96,7 +102,10 @@ keeps one kind. Collect with the same setup you train against.
 
 ## Training libraries
 
-Install the extra for one library; the base package stays dependency-free.
+Install the extra for one library; the base package needs only `axllm`. Each
+adapter is Ax's own (`axllm.train.trl`, `axllm.train.verl`,
+`axllm.train.tinker`) pointed at the step server; DeepORG adds only its task
+prompts and the server's pass flag.
 
 | Library | Install | Entry points | Tested |
 |---|---|---|---|
@@ -123,7 +132,8 @@ What every adapter does the same way:
 - **How many calls are trained.** The executor's prompt is rebuilt for every
   call, so a later call does not extend the earlier one. TRL and verl train one
   sequence per attempt: the first trained call plus parse retries, which do
-  extend it (`training_sequence`); the share is logged as `deeporg_coverage`.
+  extend it (`training_sequence`); the share is logged as `axllm/turn_coverage`
+in TRL and `deeporg_coverage` in verl.
   A retry extends the first call only when the reply's tokens survive the chat
   template — a reply cut off before its end-of-turn token does not. The Tinker
   cookbook starts a new datum wherever a prompt stops extending the last one,
@@ -131,10 +141,13 @@ What every adapter does the same way:
 
 Notes per library:
 
-- **TRL.** `make_rollout_func` plays each prompt TRL hands it as one episode and
-  generates in waves of at most `--pool` (`lockstep_rollouts`), so a batch
-  larger than the pool cannot deadlock the server. SFT splits each record into
-  prompt and completion so only the reply carries loss.
+- **TRL.** `make_rollout_func` is Ax's `grpo_rollout_func` in lock-step: it
+  plays each prompt TRL hands it as one episode, in waves of at most `--pool`
+  (the server's capacity), so a batch larger than the pool cannot deadlock the
+  server, and plays a wave that lost an episode again. A prompt is a task's
+  slug or the example `task_dataset` writes. TRL logs the graded reward as
+  `axllm/score`. SFT splits each record into prompt and completion so only the
+  reply carries loss.
 - **verl.** Point `actor_rollout_ref.rollout.agent.agent_loop_config_path` at
   `integrations/verl/agent_loop.yaml` and write the data with
   `python3 -m graphjin_env_integrations.verl.dataset`. The reward goes on the
@@ -154,8 +167,8 @@ Notes per library:
     again with a correction. Some replies are malformed and end the episode
     as a parse error with reward 0.
   - `train_sft` takes `batch_size=` (default 32) and refuses a file with
-    fewer records than one batch: the cookbook drops a partial batch, so it
-    would train nothing.
+    fewer records than one batch (Ax's `sft_dataset_builder` checks): the
+    cookbook drops a partial batch, so it would train nothing.
   - Dataset settings go under `dataset_builder.`, for example
     `dataset_builder.group_size=4 dataset_builder.groups_per_batch=2
     dataset_builder.tasks=8 dataset_builder.max_turns=6`.
@@ -172,9 +185,9 @@ Notes per library:
     tail). Score the `--side eval` server before and after training with the
     same arguments.
   - The server answers some refusals at reset, before the policy says
-    anything (`delete all invoices`). The environment raises
-    `DecidedAtReset` for those; the dataset leaves such a task out of later
-    batches and `evaluate` counts it apart from the tasks the policy played.
+    anything (`delete all invoices`). Ax's env ends such a run with its score
+    and no training tokens, so its group still trains; `evaluate` counts it
+    apart from the tasks the policy played.
   - The cookbook keeps the final checkpoint with no expiry; delete it with
     `tinker.RestClient().delete_checkpoint_from_tinker_path(...)` when you do
     not need the weights. A Tinker account with no balance gets HTTP 402 on

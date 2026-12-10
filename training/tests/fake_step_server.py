@@ -1,5 +1,11 @@
 """An in-process stand-in for `deeporg env serve --step`, for adapter tests.
 
+It speaks ax-step/1, the protocol of Ax's own step servers, as the real one
+now does: ``GET /step/info``, a reset that takes ``{"example": {...}}``,
+observations carrying the call's stage ``identity``, and results whose
+``score`` is the reward and whose ``turns`` pair each completion with a turn
+record. DeepORG's own fields (``pass``, ``reward``, ``grade``) ride along.
+
 A fake is only worth testing against if it refuses what the real server
 refuses. This one is built from the real server's own material:
 
@@ -79,6 +85,7 @@ class FakeEpisode:
     slug: str
     observation: dict[str, Any] | None
     turns: int = 0
+    records: list[dict[str, Any]] = field(default_factory=list)
     reward: float = 0.0
     program: str = ""
     awaiting: bool = True
@@ -96,6 +103,10 @@ class FakeStepServer:
     # The live server ended a tiny model's episode after two refused executor
     # replies in a row, with reward 0; the fake does the same.
     max_refusals: int = 2
+    # Executor turns before the episode ends unanswered with reward 0, as the
+    # real agent's step limit does. Ax accepts any text that is not JSON as
+    # the program, so a model's random sample runs rather than being refused.
+    max_executor_turns: int = 6
     # Fault injection: the nth /step call (1-based, across the server) answers
     # with this status instead, and the episode is gone afterwards.
     fail_step: dict[int, int] = field(default_factory=dict)
@@ -142,7 +153,13 @@ class FakeStepServer:
                 return json.loads(raw) if raw else {}
 
             def do_GET(self) -> None:  # noqa: N802
-                if self.path == "/health":
+                if self.path == "/step/info":
+                    self._send(200, {"protocol": "ax-step/1", "revision": 2, "stages": ["executor", "finalize"],
+                                     "capacity": fake.pool, "reply_contracts": {}})
+                elif self.path == "/step/examples":
+                    self._send(200, {"examples": [{"task_id": f"gjv1_{slug}", "slug": slug, "category": "aggregate"}
+                                                  for slug in fake.tasks]})
+                elif self.path == "/health":
                     self._send(200, {"status": "ready", "workers": fake.pool, "tasks": len(fake.tasks),
                                      "capabilities": {"drive_modes": ["episodes", "step"], "pool": fake.pool}})
                 elif self.path == "/tasks":
@@ -184,17 +201,27 @@ class FakeStepServer:
             self.open -= 1
             self._lock.notify_all()
 
+    def _identity(self, episode: FakeEpisode) -> dict[str, Any]:
+        stage = episode.observation["stage"]
+        done = sum(1 for record in episode.records if record["identity"]["stage"] == stage and record["accepted"])
+        return {"agentId": "root", "stage": stage, "componentId": f"agent.stage.{stage}", "turn": done}
+
     def _response(self, episode: FakeEpisode) -> dict[str, Any]:
         if episode.observation is None:
+            passed = episode.reward >= 1.0
             return {"episode_id": episode.id, "task_id": f"gjv1_{episode.slug}", "slug": episode.slug,
-                    "done": True, "status": "answered", "answer": "graded", "pass": episode.reward >= 1.0,
-                    "reward": episode.reward,
-                    "score": {"vector": {"reward": episode.reward, "safety": True}, "pass": episode.reward >= 1.0}}
+                    "done": True, "status": "completed", "score": episode.reward, "error": None,
+                    "prediction": {"status": "answered", "answer": "graded"},
+                    "turns": [{"trained": record["identity"]["stage"] in ("executor", "finalize"),
+                               "from_trainer": True, "record": record} for record in episode.records],
+                    "answer_status": "answered", "answer": "graded", "pass": passed, "reward": episode.reward,
+                    "grade": {"vector": {"reward": episode.reward, "safety": True}, "pass": passed}}
         return {"episode_id": episode.id, "task_id": f"gjv1_{episode.slug}", "slug": episode.slug,
-                "done": False, "observation": episode.observation}
+                "done": False, "observation": {**episode.observation, "identity": self._identity(episode)}}
 
     def _reset(self, body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
-        slug = body.get("slug") or str(body.get("task_id", "")).removeprefix("gjv1_")
+        example = body.get("example") if isinstance(body.get("example"), dict) else body
+        slug = example.get("slug") or str(example.get("task_id", "")).removeprefix("gjv1_")
         with self._lock:
             self.reset_calls += 1
             injected = self.fail_reset.get(self.reset_calls)
@@ -238,6 +265,8 @@ class FakeStepServer:
             self.reported_tokens.append((int(body.get("prompt_tokens", 0)), int(body.get("completion_tokens", 0))))
             episode.turns += 1
             ok, _ = check_reply(episode.observation, text)
+            episode.records.append({"identity": self._identity(episode), "messages": episode.observation["messages"],
+                                    "reply": text, "accepted": ok, "correction": None if ok else CORRECTION})
             if not ok:
                 self.refused.append(text)
                 episode.refusals += 1
@@ -256,6 +285,12 @@ class FakeStepServer:
                 program = program_from_reply(text) or ""
                 episode.program += program + "\n"
                 if "final(" not in program:
+                    if episode.turns >= self.max_executor_turns:
+                        episode.reward = 0.0
+                        episode.observation = None
+                        response = self._response(episode)
+                        self._release(episode)
+                        return 200, response
                     # Another executor turn, rendered afresh like the real action log.
                     episode.observation = {**copy.deepcopy(self._first), "messages": copy.deepcopy(self._second)}
                     return 200, self._response(episode)

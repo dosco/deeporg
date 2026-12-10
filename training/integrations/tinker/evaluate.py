@@ -35,9 +35,11 @@ from tinker_cookbook.renderers.base import classify_parse_failure
 from tinker_cookbook.rl.rollouts import do_group_rollout
 from tinker_cookbook.tokenizer_utils import get_tokenizer
 
-from graphjin_env import Environment, StepError
+from axllm.train.remote import StepError
 
-from .env import DecidedAtReset, DeepORGGroupBuilder
+from graphjin_env import Environment, grade
+
+from .env import group_builder
 
 
 @dataclass
@@ -83,7 +85,7 @@ def _ending(trajectory: Any, renderer: renderers.Renderer) -> tuple[str, str]:
         return "no_turns", ""
     last = trajectory.transitions[-1]
     metrics = last.metrics or {}
-    if metrics.get("deeporg/turn_cap"):
+    if metrics.get("axllm/turn_cap"):
         return "turn_cap", ""
     if metrics.get("max_tokens_reached"):
         return "max_tokens", ""
@@ -109,15 +111,10 @@ async def evaluate(env_url: str, policy: TokenCompleter, renderer: renderers.Ren
     gate = asyncio.Semaphore(concurrency)
 
     async def play(task: Any) -> EpisodeScore:
-        builder = DeepORGGroupBuilder(env_url=env_url, task=task.slug, category=task.category, group_size=1,
-                                      renderer=renderer, max_turns=max_turns, retries=0)
+        builder = group_builder(env_url, task.slug, 1, renderer, max_turns=max_turns, retries=0)
         async with gate:
             try:
                 group = await do_group_rollout(builder, policy)
-            except DecidedAtReset as decided:
-                return EpisodeScore(task=task.slug, category=task.category, reward=decided.state.reward,
-                                    passed=decided.state.passed, turns=0, ended="decided_at_reset",
-                                    detail=decided.state.status)
             except StepError as err:
                 # One lost episode must not throw away the rest of the
                 # evaluation; it scores 0 and says what went wrong.
@@ -125,8 +122,20 @@ async def evaluate(env_url: str, policy: TokenCompleter, renderer: renderers.Ren
                                     turns=0, ended="error", detail=f"{type(err).__name__}: {err}")
         trajectory = group.trajectories_G[0]
         reward = float(group.final_rewards_G[0]) + sum(t.reward for t in trajectory.transitions)
+        # The server's own verdict, from the run Ax kept (graphjin_env.grade).
+        verdict = next((grade(inner.episode.run) for inner in reversed(builder._made)
+                        if getattr(inner.episode, "run", None) is not None), {})
+        first = trajectory.transitions[0] if trajectory.transitions else None
+        if first is not None and not first.ac.tokens and "axllm/score" in (first.metrics or {}):
+            # Ax's env ends a run the server decided before asking the policy
+            # anything (a refusal like "delete every invoice") with one empty
+            # transition carrying its score.
+            return EpisodeScore(task=task.slug, category=task.category, reward=reward,
+                                passed=bool(verdict.get("pass")), turns=0, ended="decided_at_reset",
+                                detail=str((first.logs or {}).get("error", "")))
         ended, detail = _ending(trajectory, renderer)
-        passed = any((t.metrics or {}).get("deeporg/pass", 0.0) > 0 for t in trajectory.transitions)
+        passed = bool(verdict.get("pass")) if verdict else any(
+            (t.metrics or {}).get("deeporg/pass", 0.0) > 0 for t in trajectory.transitions)
         return EpisodeScore(task=task.slug, category=task.category, reward=reward, passed=passed,
                             turns=len(trajectory.transitions), ended=ended, detail=detail)
 

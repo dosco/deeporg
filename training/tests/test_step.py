@@ -1,7 +1,6 @@
-"""The step bridge client: turns, retries, the pool, and the reply contract.
+"""The reply contract, and axllm.train driving the step server.
 
-Run with ``python3 -m unittest discover -s training/tests`` — the base package
-has no dependencies, and neither do these tests.
+Run with ``python3 -m unittest discover -s training/tests`` (needs ``axllm``).
 """
 
 from __future__ import annotations
@@ -18,21 +17,20 @@ sys.path.insert(0, os.path.dirname(__file__))
 from fake_step_server import FakeStepServer, load_fixture  # noqa: E402
 from graphjin_env import (  # noqa: E402
     Completion,
-    StepEnvironment,
+    EpisodeGone,
+    Observation,
+    StepEpisode,
     StepError,
-    StepState,
-    Turn,
     executor_reply,
-    group_advantages,
-    group_rollout,
-    group_rollouts,
+    grade,
     lockstep_rollouts,
     output_schema,
     program_from_reply,
     reply_contract,
-    rollout_episode,
-    run_episode,
-    training_sequence,
+    rollout,
+    step_agent,
+    task_examples,
+    train_stages,
 )
 from graphjin_env.reply import check_reply, reply_from_call  # noqa: E402
 
@@ -63,16 +61,23 @@ class ReplyContractTest(unittest.TestCase):
             "json_pretty": json.dumps({"javascriptCode": program}, indent=2),
             "json_extra_key": json.dumps({"javascriptCode": program, "note": "x"}),
             "label": "Javascript Code: " + program,
-        }
-        refused = {
+            # Text that is not JSON is the code itself, as in Ax's TypeScript agent.
             "bare": program,
+        }
+        # Accepted as text; the runtime strips the one fence around it.
+        fenced = {
             "json_fenced": "```json\n" + json.dumps({"javascriptCode": program}) + "\n```",
             "js_fenced": "```javascript\n" + program + "\n```",
+        }
+        refused = {
             "empty_code": json.dumps({"javascriptCode": "  "}),
+            "wrong_field": json.dumps({"code": program}),
             "not_an_object": json.dumps([program]),
         }
         for name, text in accepted.items():
             self.assertEqual(program_from_reply(text).strip(), program.strip(), name)
+        for name, text in fenced.items():
+            self.assertIsNotNone(program_from_reply(text), name)
         for name, text in refused.items():
             self.assertIsNone(program_from_reply(text), name)
 
@@ -107,144 +112,101 @@ class ReplyContractTest(unittest.TestCase):
     def test_check_reply_uses_the_stage(self) -> None:
         observation = load_fixture("executor_json_schema.json")["observation"]
         self.assertTrue(check_reply(observation, executor_reply(PASSING))[0])
-        self.assertFalse(check_reply(observation, PASSING)[0])
+        self.assertFalse(check_reply(observation, json.dumps({"code": PASSING}))[0])
 
 
 class RolloutTest(FakeServerCase):
-    def test_rollout_keeps_every_turn_and_the_reward(self) -> None:
-        answers = iter([PASSING, executor_reply(LOOKING), executor_reply(PASSING)])
+    """``axllm.train`` driving the step server: what DeepORG relies on it for."""
 
-        def complete(state: StepState) -> Completion:
+    def test_rollout_keeps_every_turn_and_the_reward(self) -> None:
+        answers = iter([json.dumps({"code": PASSING}), executor_reply(LOOKING), executor_reply(PASSING)])
+
+        def complete(observation: Observation) -> Completion:
             return Completion(next(answers), prompt_tokens=11, completion_tokens=7,
                               prompt_ids=[1, 2], completion_ids=[3], logprobs=[-0.5])
 
-        rollout = rollout_episode(StepEnvironment(self.url), "count-tickets", complete)
-        self.assertTrue(rollout.done)
-        self.assertEqual(rollout.reward, 1.0)
-        self.assertEqual([turn.stage for turn in rollout.turns], ["executor"] * 3)
-        first, retry, second = rollout.turns
-        # The refused bare program is asked again with the correction appended,
+        agent = step_agent(self.url)
+        self.assertEqual(train_stages(agent), ("executor", "finalize"))
+        run = rollout(agent, {"slug": "count-tickets"}, policy=complete, stages=train_stages(agent))
+        self.assertEqual(run.score, 1.0)
+        self.assertEqual(grade(run)["pass"], True)
+        self.assertEqual([turn.stage for turn in run.turns], ["executor"] * 3)
+        first, retry, second = run.turns
+        # The refused reply (no javascriptCode) is asked again with the correction appended,
         # so the retry's conversation extends the first one.
         self.assertEqual(retry.messages[: len(first.messages)], first.messages)
-        self.assertEqual(retry.messages[-2], {"role": "assistant", "content": PASSING})
+        self.assertEqual(retry.messages[-2], {"role": "assistant", "content": json.dumps({"code": PASSING})})
         self.assertIn("Invalid Field", retry.messages[-1]["content"])
         # A fresh executor turn is re-rendered and does not.
         self.assertNotEqual(second.messages[: len(retry.messages)], retry.messages)
         self.assertEqual(first.completion_ids, [3])
-        self.assertEqual(first.response_format["type"], "json_schema")
-        self.assertTrue(all(turn.trained for turn in rollout.turns))
+        self.assertEqual([turn.accepted for turn in run.turns], [False, True, True])
+        self.assertTrue(all(turn.trained for turn in run.turns))
         self.assertEqual(self.fake.reported_tokens, [(11, 7)] * 3)
 
-    def test_run_episode_still_returns_the_final_state(self) -> None:
-        state = run_episode(StepEnvironment(self.url), "count-tickets", lambda _: executor_reply(PASSING))
-        self.assertIsInstance(state, StepState)
-        self.assertTrue(state.done and state.passed)
+    def test_the_server_must_speak_ax_step(self) -> None:
+        agent = step_agent(self.url)
+        self.assertEqual(agent.info()["protocol"], "ax-step/1")
+        self.assertEqual(agent.info()["capacity"], self.fake.pool)
 
-    def test_group_rollout_still_returns_final_states(self) -> None:
-        group = group_rollout(self.url, "count-tickets", 3, lambda _: executor_reply(PASSING), concurrency=2)
-        self.assertEqual([state.reward for state in group], [1.0, 1.0, 1.0])
-        self.assertTrue(all(isinstance(state, StepState) for state in group))
-        self.assertEqual(group_advantages(group), [0.0, 0.0, 0.0])
+    def test_ax_uses_the_servers_stages_when_none_are_given(self) -> None:
+        run = rollout(step_agent(self.url), {"slug": "count-tickets"}, policy=lambda _: executor_reply(PASSING))
+        self.assertEqual(grade(run)["slug"], "count-tickets")
+
+    def test_ax_refuses_a_stage_set_the_server_does_not_train(self) -> None:
+        with self.assertRaisesRegex(ValueError, "finalize"):
+            rollout(step_agent(self.url), {"slug": "count-tickets"}, policy=lambda _: executor_reply(PASSING),
+                    stages=("executor",))
+
+    def test_examples_name_the_served_tasks(self) -> None:
+        examples = task_examples(self.url, reward_profile="rl")
+        self.assertEqual(examples[0]["slug"], "count-tickets")
+        self.assertEqual(examples[0]["reward_profile"], "rl")
 
 
-class RetryTest(FakeServerCase):
-    server_options = {"fail_step": {1: 410, 2: 504}}
+class LostEpisodeTest(FakeServerCase):
+    server_options = {"fail_step": {1: 410}}
 
-    def test_a_lost_episode_is_run_again(self) -> None:
-        group = group_rollouts(self.url, "count-tickets", 1, lambda _: executor_reply(PASSING), retries=2)
-        self.assertEqual(group[0].attempts, 3)
-        self.assertEqual(group[0].reward, 1.0)
+    def test_a_lost_episode_raises_unless_retried(self) -> None:
+        with self.assertRaises(EpisodeGone):
+            rollout(step_agent(self.url), {"slug": "count-tickets"}, policy=lambda _: executor_reply(PASSING))
         self.assertEqual(self.fake.open, 0)
 
-    def test_a_group_with_a_hole_is_an_error(self) -> None:
-        with self.assertRaises(StepError):
-            group_rollouts(self.url, "count-tickets", 1, lambda _: executor_reply(PASSING), retries=0)
+    def test_ax_plays_a_lost_episode_again(self) -> None:
+        # The first step fails (fail_step {1: 410}); the second attempt passes.
+        run = rollout(step_agent(self.url), {"slug": "count-tickets"}, policy=lambda _: executor_reply(PASSING),
+                      retries=1, retry_backoff=0.0)
+        self.assertEqual(run.score, 1.0)
+        self.assertEqual(self.fake.open, 0)
 
 
 class PoolTest(FakeServerCase):
     server_options = {"pool": 2, "reset_wait": 2.0}
 
-    def test_groups_never_hold_more_episodes_than_the_pool(self) -> None:
-        barrier = threading.Barrier(2)
-
-        def group() -> None:
-            barrier.wait()
-            group_rollouts(self.url, "count-tickets", 4, lambda _: executor_reply(PASSING), concurrency=8)
-
-        threads = [threading.Thread(target=group) for _ in range(2)]
-        for thread in threads:
-            thread.start()
-        for thread in threads:
-            thread.join(30)
-        self.assertLessEqual(self.fake.max_open, 2)
-        self.assertEqual(self.fake.reset_calls, 8)
-
-    def test_lockstep_works_in_waves_and_keeps_order(self) -> None:
-        tasks = ["count-tickets", "count-accounts"] * 3  # six episodes, pool of two
+    def test_lockstep_waves_sized_to_the_capacity_keep_order(self) -> None:
+        slugs = ["count-tickets", "count-accounts"] * 3  # six episodes, pool of two
         batches: list[int] = []
 
-        def complete_batch(states: list[StepState]) -> list[str]:
-            batches.append(len(states))
-            return [executor_reply(PASSING if state.slug == "count-tickets" else FAILING) for state in states]
+        def complete_batch(observations: list[Observation]) -> list[str]:
+            batches.append(len(observations))
+            return [executor_reply(PASSING) for _ in observations]
 
-        rollouts = lockstep_rollouts(self.url, tasks, complete_batch)
-        self.assertEqual([rollout.task for rollout in rollouts], tasks)
-        self.assertEqual([rollout.reward for rollout in rollouts], [1.0, 0.0] * 3)
+        agent = step_agent(self.url)
+        runs = lockstep_rollouts(agent, [{"slug": slug} for slug in slugs], policy=complete_batch,
+                                 stages=train_stages(agent), wave=agent.info()["capacity"])
+        self.assertEqual([run.example["slug"] for run in runs], slugs)
+        self.assertEqual([run.score for run in runs], [1.0] * 6)
         self.assertLessEqual(self.fake.max_open, 2)
         self.assertTrue(all(size <= 2 for size in batches))
 
     def test_batching_past_the_pool_is_what_deadlocks(self) -> None:
-        # The failure lockstep exists to prevent: open the whole batch first.
-        env = StepEnvironment(self.url)
-        env.reset("count-tickets")
-        env.reset("count-tickets")
+        # Why the wave must be the capacity: Ax's default wave of 8 opens
+        # every reset first, and a reset past the pool waits for a world.
+        agent = step_agent(self.url)
+        for _ in range(2):
+            StepEpisode(agent, {"slug": "count-tickets"}, stages=train_stages(agent)).reset()
         with self.assertRaises(StepError):
-            env.reset("count-tickets")
-
-
-class SequenceTest(unittest.TestCase):
-    """The one-sequence layout, with a tokenizer whose ids are characters."""
-
-    @staticmethod
-    def render(messages: list[dict[str, str]]) -> list[int]:
-        text = "".join(f"<{m['role']}>{m['content']}</s>" for m in messages) + "<assistant>"
-        return [ord(c) for c in text]
-
-    def turn(self, index: int, messages: list[dict[str, str]], reply: str, stage: str = "executor") -> Turn:
-        return Turn(index=index, stage=stage, messages=messages, functions=None, response_format=None,
-                    completion=reply, prompt_ids=self.render(messages),
-                    completion_ids=[ord(c) for c in reply + "</s>"], logprobs=[-1.0] * (len(reply) + 4))
-
-    def test_a_retry_extends_the_sequence_and_a_fresh_turn_ends_it(self) -> None:
-        first_messages = [{"role": "system", "content": "S"}, {"role": "user", "content": "Q"}]
-        retry_messages = first_messages + [{"role": "assistant", "content": "bad"},
-                                           {"role": "user", "content": "fix it"}]
-        fresh_messages = [{"role": "system", "content": "S"}, {"role": "user", "content": "Q with log"}]
-        turns = [
-            self.turn(0, first_messages, "bad"),
-            self.turn(1, retry_messages, '{"javascriptCode":"x"}'),
-            self.turn(2, fresh_messages, '{"javascriptCode":"y"}'),
-        ]
-        sequence = training_sequence(turns)
-        self.assertEqual(sequence.turns_used, 2)
-        self.assertEqual(sequence.turns_trained, 3)
-        self.assertEqual(sequence.prompt_ids, turns[0].prompt_ids)
-        # Prompt + completion is exactly the retry turn's prompt + its reply.
-        self.assertEqual(sequence.prompt_ids + sequence.completion_ids,
-                         turns[1].prompt_ids + turns[1].completion_ids)
-        inserted = "".join(chr(i) for i, m in zip(sequence.completion_ids, sequence.completion_mask) if m == 0)
-        self.assertEqual(inserted, "<user>fix it</s><assistant>")
-        self.assertEqual(len(sequence.logprobs), len(sequence.completion_ids))
-
-    def test_untrained_stages_are_left_out(self) -> None:
-        responder = self.turn(0, [{"role": "user", "content": "say it"}], "{}", stage="responder")
-        self.assertIsNone(training_sequence([responder]))
-
-    def test_turns_without_tokens_are_refused_not_guessed(self) -> None:
-        turn = Turn(index=0, stage="executor", messages=[], functions=None, response_format=None, completion="x")
-        with self.assertRaises(ValueError):
-            training_sequence([turn])
-
+            StepEpisode(agent, {"slug": "count-tickets"}, stages=train_stages(agent)).reset()
 
 if __name__ == "__main__":
     unittest.main()

@@ -245,7 +245,7 @@ func (p *preparation) decide(job preparationJob) ([]map[string]any, any, error) 
 	if err != nil {
 		return nil, nil, err
 	}
-	options := map[string]ax.Value{"maxRetries": 0, "max_retries": 0}
+	options := withStage(withTurnRecorder(p.ctx, client), map[string]ax.Value{"maxRetries": 0, "max_retries": 0}, StageSelection)
 	if p.agent.rateLimiter != nil && p.agent.rateLimiter.Enabled() {
 		// Boundary wrapping covers both native Ax and injected clients once.
 		client = p.agent.rateLimiter.WrapAIClient(client, config.Provider, config.Model)

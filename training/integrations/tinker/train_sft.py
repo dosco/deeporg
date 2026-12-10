@@ -22,24 +22,18 @@ import asyncio
 import sys
 
 import chz
+from axllm.train.tinker import sft_dataset_builder
 from tinker_cookbook import cli_utils, model_info
-from tinker_cookbook.renderers import TrainOnWhat
 from tinker_cookbook.supervised import train
 from tinker_cookbook.supervised.data import FromConversationFileBuilder
-from tinker_cookbook.supervised.types import ChatDatasetBuilderCommonConfig
 
 DEFAULT_MODEL_NAME = "Qwen/Qwen3-8B"
 
 
 def dataset_builder(file_path: str, model_name: str, renderer_name: str, *, max_length: int = 32768,
                     batch_size: int = 32) -> FromConversationFileBuilder:
-    return FromConversationFileBuilder(
-        file_path=file_path,
-        common_config=ChatDatasetBuilderCommonConfig(
-            model_name_for_tokenizer=model_name, renderer_name=renderer_name, max_length=max_length,
-            batch_size=batch_size, train_on_what=TrainOnWhat.LAST_ASSISTANT_MESSAGE,
-        ),
-    )
+    """Ax's SFT builder: trains only the last message of each record."""
+    return sft_dataset_builder(file_path, model_name, renderer_name, max_length=max_length, batch_size=batch_size)
 
 
 # Arguments this script reads itself; the rest go to the cookbook's train.Config.
@@ -50,11 +44,6 @@ def _own_arg(argv: list[str], name: str) -> str | None:
     return next((item.split("=", 1)[1] for item in argv if item.startswith(name + "=")), None)
 
 
-def count_records(file_path: str) -> int:
-    with open(file_path, encoding="utf-8") as handle:
-        return sum(1 for line in handle if line.strip())
-
-
 def main(argv: list[str]) -> int:
     model_name = cli_utils.model_name_from_argv(argv, default=DEFAULT_MODEL_NAME)
     file_path = _own_arg(argv, "file_path")
@@ -62,20 +51,20 @@ def main(argv: list[str]) -> int:
         raise SystemExit("file_path=<records.jsonl> is required")
     batch_size = int(_own_arg(argv, "batch_size") or 32)
     max_length = int(_own_arg(argv, "max_length") or 32768)
-    # The cookbook drops a partial last batch, so a file smaller than one batch
-    # would start a paid session that trains nothing.
-    records = count_records(file_path)
-    if records < batch_size:
-        raise SystemExit(f"{file_path} has {records} records, fewer than batch_size={batch_size}: "
-                         f"nothing would be trained. Pass batch_size={records} or less.")
     renderer_name = model_info.get_recommended_renderer_name(model_name)
+    try:
+        # Ax refuses a file smaller than one batch before any paid session
+        # starts: the cookbook drops a partial batch, so it would train nothing.
+        builder = dataset_builder(file_path, model_name, renderer_name, max_length=max_length,
+                                  batch_size=batch_size)
+    except ValueError as err:
+        raise SystemExit(str(err)) from err
     blueprint = chz.Blueprint(train.Config).apply({
         "log_path": cli_utils.runs_path("deeporg_sft"),
         "model_name": model_name,
         "recipe_name": "deeporg_sft",
         "renderer_name": renderer_name,
-        "dataset_builder": dataset_builder(file_path, model_name, renderer_name, max_length=max_length,
-                                           batch_size=batch_size),
+        "dataset_builder": builder,
         "learning_rate": 2e-4,
         "lr_schedule": "linear",
         "num_epochs": 1,

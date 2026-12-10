@@ -25,9 +25,7 @@ func TestPythonStepClientDrivesARealEpisode(t *testing.T) {
 	if testing.Short() {
 		t.Skip("embedded service integration")
 	}
-	if _, err := exec.LookPath("python3"); err != nil {
-		t.Skip("python3 not available")
-	}
+	python := pythonWithAx(t)
 	server, steps, stop := startStepTestServer(t)
 	defer stop()
 
@@ -41,7 +39,7 @@ func TestPythonStepClientDrivesARealEpisode(t *testing.T) {
 	script := `
 import json, sys
 sys.path.insert(0, %q)
-from graphjin_env import StepEnvironment, run_episode, group_advantages
+from graphjin_env import Completion, grade, group_advantages, rollout, step_agent, train_stages
 
 PROGRAM = (
     'const detail = await query_catalog({id: "table:app:main.accounts"});\n'
@@ -51,19 +49,19 @@ PROGRAM = (
 completion = json.dumps({"javascriptCode": PROGRAM})
 
 seen = []
-def complete(state):
-    seen.append(state.stage)
-    assert state.messages, "the rendered prompt did not reach the client"
-    return completion, 100, 40
+def complete(observation):
+    seen.append(observation.stage)
+    assert observation.messages, "the rendered prompt did not reach the client"
+    return Completion(completion, prompt_tokens=100, completion_tokens=40)
 
-env = StepEnvironment(%q)
-final_state = run_episode(env, "count-accounts", complete)
+agent = step_agent(%q)
+run = rollout(agent, {"slug": "count-accounts"}, policy=complete, stages=train_stages(agent))
 print(json.dumps({
-    "done": final_state.done,
-    "pass": final_state.passed,
-    "reward": final_state.reward,
+    "done": run is not None,
+    "pass": grade(run)["pass"],
+    "reward": run.score,
     "stages": seen,
-    "advantages": group_advantages([final_state, final_state]),
+    "advantages": group_advantages([run, run]),
 }))
 `
 	source := fmt.Sprintf(script, trainingDir(t), listener.URL)
@@ -73,7 +71,7 @@ print(json.dumps({
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
-	output, err := exec.CommandContext(ctx, "python3", path).CombinedOutput()
+	output, err := exec.CommandContext(ctx, python, path).CombinedOutput()
 	if err != nil {
 		t.Fatalf("the python client could not drive an episode: %v\n%s", err, output)
 	}
@@ -120,9 +118,7 @@ func TestPythonReplyRulesMatchTheServer(t *testing.T) {
 	if testing.Short() {
 		t.Skip("embedded service integration")
 	}
-	if _, err := exec.LookPath("python3"); err != nil {
-		t.Skip("python3 not available")
-	}
+	python := pythonWithAx(t)
 	server, steps, stop := startStepTestServer(t)
 	defer stop()
 
@@ -136,7 +132,8 @@ func TestPythonReplyRulesMatchTheServer(t *testing.T) {
 	script := `
 import json, sys
 sys.path.insert(0, %q)
-from graphjin_env import StepEnvironment, rollout_episode, executor_reply, program_from_reply
+from graphjin_env import (Completion, StepEpisode, executor_reply, grade, program_from_reply, rollout, step_agent,
+                          train_stages)
 
 PROGRAM = (
     'const detail = await query_catalog({id: "table:app:main.accounts"});\n'
@@ -151,38 +148,46 @@ SHAPES = {
     "bare": PROGRAM,
     "json_fenced": "` + "```json\\n" + `" + json.dumps({"javascriptCode": PROGRAM}) + "` + "\\n```" + `",
     "js_fenced": "` + "```javascript\\n" + `" + PROGRAM + "` + "\\n```" + `",
+    "json_wrong_field": json.dumps({"code": PROGRAM}),
+    "json_not_object": json.dumps([PROGRAM]),
 }
 
-env = StepEnvironment(%q)
+agent = step_agent(%q)
+stages = train_stages(agent)
 verdicts = {}
 for name, text in SHAPES.items():
-    first = env.reset("count-accounts")
+    episode = StepEpisode(agent, {"slug": "count-accounts"}, stages=stages)
+    first = episode.reset()
     assert first.stage == "executor", first.stage
+    assert first.identity.get("componentId") == "agent.stage.executor", first.identity
     asked = len(first.messages)
-    after = env.step(first.episode_id, text)
-    refused = (not after.done and after.stage == "executor" and len(after.messages) == asked + 2
+    after = episode.step(text)
+    refused = (after is not None and after.stage == "executor" and len(after.messages) == asked + 2
                and after.messages[-2]["content"] == text)
     verdicts[name] = {"server": not refused, "python": program_from_reply(text) is not None,
                       "correction": after.messages[-1]["content"] if refused else ""}
-    if not after.done:
-        env.abandon(after.episode_id)
+    episode.abandon()
 
-answers = iter([PROGRAM, executor_reply(PROGRAM)])
-def complete(state):
-    if state.stage == "executor":
-        return next(answers, executor_reply(PROGRAM)), 100, 40
-    return json.dumps({"status": "answered", "answer": "There are 8 accounts."}), 50, 20
-rollout = rollout_episode(env, "count-accounts", complete)
+answers = iter([json.dumps({"code": PROGRAM}), executor_reply(PROGRAM)])
+asked = []
+def complete(observation):
+    asked.append(observation)
+    if observation.stage == "executor":
+        return Completion(next(answers, executor_reply(PROGRAM)), prompt_tokens=100, completion_tokens=40)
+    return Completion("Status: answered\nAnswer: There are 8 accounts.", prompt_tokens=50, completion_tokens=20)
+run = rollout(agent, {"slug": "count-accounts"}, policy=complete, stages=stages)
+trainer = [turn for turn in run.turns if turn.completion is not None]
 print(json.dumps({
     "verdicts": verdicts,
     "rollout": {
-        "done": rollout.done, "reward": rollout.reward,
-        "stages": [turn.stage for turn in rollout.turns],
-        "retry_extends": rollout.turns[1].messages[: len(rollout.turns[0].messages)] == rollout.turns[0].messages,
-        "completions": [turn.completion for turn in rollout.turns],
-        "formats": [bool(turn.response_format or turn.functions) for turn in rollout.turns],
-        "graded_prompt_tokens": rollout.score.get("tokens", {}).get("prompt", 0),
-        "reported_prompt_tokens": sum(turn.prompt_tokens for turn in rollout.turns),
+        "done": True, "reward": run.score,
+        "stages": [turn.stage for turn in run.turns],
+        "retry_extends": run.turns[1].messages[: len(run.turns[0].messages)] == run.turns[0].messages,
+        "completions": [turn.completion.text if turn.completion else turn.reply for turn in run.turns],
+        "formats": [bool(observation.response_format or observation.functions) for observation in asked],
+        "paired": len(trainer) == len(asked),
+        "graded_prompt_tokens": ((grade(run)["grade"] or {}).get("tokens") or {}).get("prompt", 0),
+        "reported_prompt_tokens": sum(100 if observation.stage == "executor" else 50 for observation in asked),
     },
 }))
 `
@@ -193,7 +198,7 @@ print(json.dumps({
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
-	output, err := exec.CommandContext(ctx, "python3", path).CombinedOutput()
+	output, err := exec.CommandContext(ctx, python, path).CombinedOutput()
 	if err != nil {
 		t.Fatalf("the python client could not drive the server: %v\n%s", err, output)
 	}
@@ -211,6 +216,7 @@ print(json.dumps({
 			RetryExtends         bool     `json:"retry_extends"`
 			Completions          []string `json:"completions"`
 			Formats              []bool   `json:"formats"`
+			Paired               bool     `json:"paired"`
 			GradedPromptTokens   int64    `json:"graded_prompt_tokens"`
 			ReportedPromptTokens int64    `json:"reported_prompt_tokens"`
 		} `json:"rollout"`
@@ -218,8 +224,8 @@ print(json.dumps({
 	if err := json.Unmarshal([]byte(lines[len(lines)-1]), &result); err != nil {
 		t.Fatalf("unreadable client output: %v\n%s", err, output)
 	}
-	if len(result.Verdicts) != 7 {
-		t.Fatalf("expected seven reply shapes, got %d: %s", len(result.Verdicts), output)
+	if len(result.Verdicts) != 9 {
+		t.Fatalf("expected nine reply shapes, got %d: %s", len(result.Verdicts), output)
 	}
 	for name, verdict := range result.Verdicts {
 		if verdict.Server != verdict.Python {
@@ -235,8 +241,10 @@ print(json.dumps({
 			t.Errorf("the server refused the %s reply", name)
 		}
 	}
-	if result.Verdicts["bare"].Server {
-		t.Error("the server accepted a bare program; SFT targets and adapters assume it does not")
+	for _, name := range []string{"json_wrong_field", "json_not_object"} {
+		if result.Verdicts[name].Server {
+			t.Errorf("the server accepted the %s reply, which has no program under javascriptCode", name)
+		}
 	}
 
 	rollout := result.Rollout
@@ -246,18 +254,37 @@ print(json.dumps({
 	if !rollout.RetryExtends {
 		t.Fatal("a parse retry must extend the refused turn's conversation")
 	}
-	if len(rollout.Completions) != len(rollout.Stages) || len(rollout.Formats) != len(rollout.Stages) {
-		t.Fatalf("a turn was not kept whole: %+v", rollout)
+	if len(rollout.Completions) != len(rollout.Stages) || !rollout.Paired {
+		t.Fatalf("a turn was not kept whole, or a completion was not paired with its turn: %+v", rollout)
 	}
 	for index, hasFormat := range rollout.Formats {
 		if !hasFormat {
-			t.Fatalf("turn %d carried no reply format: %+v", index, rollout)
+			t.Fatalf("observation %d carried no reply format: %+v", index, rollout)
 		}
 	}
 	if rollout.GradedPromptTokens != rollout.ReportedPromptTokens {
 		t.Fatalf("reported %d prompt tokens, graded %d", rollout.ReportedPromptTokens, rollout.GradedPromptTokens)
 	}
 	t.Logf("verdicts %+v; rollout stages %v reward %.3f", result.Verdicts, rollout.Stages, rollout.Reward)
+}
+
+// pythonWithAx is a Python that can import axllm.train, which the training
+// package now drives the step server with: GJ_TRAINING_PYTHON if set (a
+// virtualenv with axllm installed), else python3. The test is skipped when
+// neither has it, so a machine without the training stack still runs the rest.
+func pythonWithAx(t *testing.T) string {
+	t.Helper()
+	python := os.Getenv("GJ_TRAINING_PYTHON")
+	if python == "" {
+		python = "python3"
+	}
+	if _, err := exec.LookPath(python); err != nil {
+		t.Skipf("%s not available", python)
+	}
+	if output, err := exec.Command(python, "-c", "import axllm.train").CombinedOutput(); err != nil {
+		t.Skipf("%s cannot import axllm.train (set GJ_TRAINING_PYTHON): %v\n%s", python, err, output)
+	}
+	return python
 }
 
 func trainingDir(t *testing.T) string {

@@ -1,61 +1,35 @@
-"""The served tasks as a Tinker cookbook ``RLDataset``."""
+"""The served tasks as a Tinker cookbook ``RLDataset``, on ``axllm.train.tinker``."""
 
 from __future__ import annotations
 
-import math
 from collections.abc import Sequence
+from typing import Any
 
 import chz
+from axllm.train.tinker import AxDataset
 from tinker_cookbook import renderers
 from tinker_cookbook.rl import types
 from tinker_cookbook.tokenizer_utils import get_tokenizer
 
-from graphjin_env import Environment, Task
+from graphjin_env import step_agent, task_examples
 
-from .env import DeepORGGroupBuilder, decided_at_reset
+from .env import DeepORGGroupBuilder
 
 
-class DeepORGDataset(types.RLDataset):
-    """Batches of ``groups_per_batch`` tasks, each played ``group_size`` times."""
+class DeepORGDataset(AxDataset):
+    """Batches of ``groups_per_batch`` tasks, each played ``group_size`` times.
 
-    def __init__(self, env_url: str, tasks: Sequence[Task], *, groups_per_batch: int, group_size: int,
-                 renderer: renderers.Renderer, epochs: int = 1, reward_profile: str | None = None,
-                 max_turns: int = 16, retries: int = 1, max_trajectory_tokens: int | None = None):
-        if groups_per_batch <= 0 or group_size <= 0 or epochs <= 0:
-            raise ValueError("groups_per_batch, group_size and epochs must be positive")
-        if not tasks:
+    Ax's dataset, making DeepORG's group builder. Other keywords
+    (``max_turns``, ``retries``, ``max_trajectory_tokens`` …) are its fields.
+    """
+
+    def __init__(self, env_url: str, examples: Sequence[dict], *, groups_per_batch: int, group_size: int,
+                 renderer: renderers.Renderer, epochs: int = 1, **options: Any):
+        if not examples:
             raise ValueError(f"{env_url} serves no tasks")
-        self.env_url = env_url
-        self.tasks = tuple(tasks)
-        self.groups_per_batch = groups_per_batch
-        self.group_size = group_size
-        self.renderer = renderer
-        self.epochs = epochs
-        self.reward_profile = reward_profile
-        self.max_turns = max_turns
-        self.retries = retries
-        self.max_trajectory_tokens = max_trajectory_tokens
-
-    def __len__(self) -> int:
-        return self.epochs * math.ceil(len(self.tasks) / self.groups_per_batch)
-
-    def get_batch(self, index: int) -> Sequence[DeepORGGroupBuilder]:
-        if not 0 <= index < len(self):
-            raise IndexError(f"batch index {index} outside [0, {len(self)})")
-        per_epoch = math.ceil(len(self.tasks) / self.groups_per_batch)
-        start = (index % per_epoch) * self.groups_per_batch
-        # A task the server decided at reset has no turn to train; once one
-        # reset has shown it, later epochs leave it out instead of spending a
-        # group on it again.
-        return [
-            DeepORGGroupBuilder(
-                env_url=self.env_url, task=task.slug, category=task.category, group_size=self.group_size,
-                renderer=self.renderer, reward_profile=self.reward_profile, max_turns=self.max_turns,
-                retries=self.retries, max_trajectory_tokens=self.max_trajectory_tokens,
-            )
-            for task in self.tasks[start:start + self.groups_per_batch]
-            if not decided_at_reset(self.env_url, task.slug)
-        ]
+        super().__init__(step_agent(env_url), examples, metric=None, support=None,
+                         groups_per_batch=groups_per_batch, group_size=group_size, renderer=renderer,
+                         epochs=epochs, group_builder_cls=DeepORGGroupBuilder, **options)
 
 
 @chz.chz
@@ -64,6 +38,8 @@ class DeepORGDatasetBuilder(types.RLDatasetBuilder):
 
     ``env_url`` serves training tasks; ``test_env_url``, when given, serves the
     held-out side (``env serve --side test``) for the cookbook's evaluations.
+    Ax's ``AxDatasetBuilder`` takes its examples from an import path; this one
+    asks each server for the tasks it serves (``GET /step/examples``).
     """
 
     env_url: str
@@ -84,12 +60,10 @@ class DeepORGDatasetBuilder(types.RLDatasetBuilder):
         renderer = renderers.get_renderer(self.renderer_name, tokenizer=get_tokenizer(self.model_name_for_tokenizer))
 
         def build(url: str, group_size: int, epochs: int) -> DeepORGDataset:
-            served = Environment(url).tasks()
-            if self.tasks:
-                served = served[: self.tasks]
+            examples = task_examples(url, limit=self.tasks or None, reward_profile=self.reward_profile)
             return DeepORGDataset(
-                url, served, groups_per_batch=self.groups_per_batch, group_size=group_size, renderer=renderer,
-                epochs=epochs, reward_profile=self.reward_profile, max_turns=self.max_turns, retries=self.retries,
+                url, examples, groups_per_batch=self.groups_per_batch, group_size=group_size, renderer=renderer,
+                epochs=epochs, max_turns=self.max_turns, retries=self.retries,
                 max_trajectory_tokens=self.max_trajectory_tokens,
             )
 

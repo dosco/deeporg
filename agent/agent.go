@@ -606,6 +606,8 @@ func (a *Agent) Run(ctx context.Context, req Request) (resp Response, err error)
 	if err != nil {
 		return Response{}, err
 	}
+	// Read before the client is wrapped: the wrappers do not pass it on.
+	ctx = withTurnRecorder(ctx, client)
 	// Enforce explicit tiers at the provider boundary as well as in Ax forward
 	// options. Ax's runtime llmQuery primitive creates a nested AxGen call with
 	// fresh options, so the boundary is the only seam shared by every chat call.
@@ -868,7 +870,8 @@ func (a *Agent) Run(ctx context.Context, req Request) (resp Response, err error)
 	// Ax resolves both portable controls against the deployment profile and
 	// model rules, and rejects unsupported explicit values before transport.
 	// GraphJin only carries the operator's choices through.
-	forwardOptions := modelForwardOptions(cfg, rateLimiter)
+	reportReplyContracts(ctx, program)
+	forwardOptions := withStage(ctx, modelForwardOptions(cfg, rateLimiter), "")
 	forwardOptions["runtime"] = runtime
 	forwardOptions["max_actor_steps"] = maxSteps
 	facets := catalogFacetDigest(seed)
@@ -1671,7 +1674,7 @@ func (a *Agent) finalizeGrounded(ctx context.Context, client ax.AIClient, protoc
 	if finalizer == nil {
 		return finalized
 	}
-	forwardOptions := modelForwardOptions(cfg, rateLimiter)
+	forwardOptions := withStage(ctx, modelForwardOptions(cfg, rateLimiter), StageFinalize)
 	out, err := finalizer.Forward(ctx, client, map[string]ax.Value{
 		"instruction":      strings.TrimSpace(req.Instruction),
 		"evidence":         protocol.state.finalizeEvidenceDigest(forcedFinalizeEvidenceByteLimit),
@@ -1712,7 +1715,7 @@ func (a *Agent) forcedFinalize(ctx context.Context, client ax.AIClient, protocol
 	if finalizer == nil {
 		return Response{}, false
 	}
-	forwardOptions := modelForwardOptions(cfg, rateLimiter)
+	forwardOptions := withStage(ctx, modelForwardOptions(cfg, rateLimiter), StageFinalize)
 	out, ferr := finalizer.Forward(ctx, client, map[string]ax.Value{
 		"instruction": strings.TrimSpace(req.Instruction),
 		"evidence":    protocol.state.finalizeEvidenceDigest(forcedFinalizeEvidenceByteLimit),
