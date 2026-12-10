@@ -92,20 +92,46 @@ cannot be told apart from an episode that legitimately produced no steps.
 
 ## The step routes (`--step`)
 
-```
-POST   /step/reset   {"slug" | "task_id", "reward_profile"}
-       -> {"episode_id": "…", "observation": {stage, messages, functions, response_format}, "done": false}
+The step server speaks `ax-step/1` revision 2, the protocol of Ax's own step
+servers, so Ax's trainer (`axllm.train`) can drive it directly.
 
-POST   /step         {"episode_id": "…", "completion": …, "prompt_tokens": …, "completion_tokens": …}
+```
+GET    /step/info      -> {"protocol": "ax-step/1", "revision": 2, "stages": ["executor", "finalize"],
+                           "capacity": …, "reply_contracts": {…}}
+GET    /step/examples  -> {"examples": [{"task_id": "…", "slug": "…", "category": "…"}]}
+
+POST   /step/reset     {"example": {"slug" | "task_id", "reward_profile"}, "run_id": "…"}
+       -> {"episode_id": "…", "task_id": "…", "slug": "…", "done": false,
+           "observation": {identity, stage, messages, functions, response_format}}
+
+POST   /step           {"episode_id": "…", "completion": "…", "finish_reason": "stop" | "length",
+                        "prompt_tokens": …, "completion_tokens": …}
        -> {"observation": …, "done": false}
-        | {"done": true, "status": …, "answer": …, "reward": …, "score": …, "pass": …}
+        | {"done": true, "status": "completed", "score": …, "prediction": {status, answer},
+           "turns": […], "answer_status": …, "answer": …, "reward": …, "pass": …, "grade": {…}}
 
-DELETE /step/{id}    -> abandon; the world is returned to the pool
+DELETE /step/{id}      -> abandon; the world is returned to the pool
 ```
 
-`409` nothing is awaiting a completion · `410` the episode has ended or timed
-out · `504` it exceeded its allowance. The Python client maps these to
-`NothingAwaiting`, `EpisodeGone` and `EpisodeTimeout`.
+`capacity` is the `--pool` size. `reply_contracts` is empty until the first
+episode has run. An example names its task and carries no prompt, because the
+server writes the prompt itself. The reset also reads `slug`, `task_id` and
+`reward_profile` at the top level of the body, for older clients. `run_id` is
+optional; when given, it is copied into each observation's `identity` as
+`runId`. `finish_reason` says how the completion ended: `stop`, or `length` when
+your engine cut it off at its token limit. It defaults to `stop`.
+
+In a finished episode, `score` is the graded reward, the one number a trainer
+optimizes, and `reward` repeats it. `reward` and `pass` are left out when they
+are zero or false. The full grade is under `grade`. `turns`
+lists every model call the episode made, in order, so a client can pair each
+completion it sent with the call it answered.
+
+`400` the `finish_reason` is not `stop` or `length` · `409` nothing is awaiting
+a completion · `410` the episode has ended or timed out · `503` no world could
+be leased · `504` it exceeded its allowance. Ax's client raises
+`NothingAwaiting`, `EpisodeGone`, `NoCapacity` and `EpisodeTimeout` for the last
+four, and `graphjin_env` re-exports them.
 
 ## The external routes (`--external`)
 
@@ -133,13 +159,18 @@ own rollouts and wants only the grading.
 ## Python client
 
 ```python
-from graphjin_env import Environment, StepEnvironment, group_rollout
+from graphjin_env import Environment, step_agent, task_examples
 
 env = Environment("http://127.0.0.1:8090")
 for task in env.tasks():
     print(task.slug, env.run(task).reward)
+
+# With --step: the step server as an Ax agent, and its tasks as Ax examples
+agent = step_agent("http://127.0.0.1:8090")
+examples = task_examples("http://127.0.0.1:8090")
 ```
 
-`pip install -e training` from a DeepORG checkout. It has no dependencies
-beyond the standard library, so it drops into a training image without
+`pip install -e training` from a DeepORG checkout. Its one dependency is
+`axllm` 25.5.0 or later, Ax's runtime from PyPI, which like the client uses
+only the standard library. So it drops into a training image without
 negotiating versions with anything already there.

@@ -40,11 +40,16 @@ deeporg env serve --suite public --pool 4 --step
 ```
 
 ```
-POST   /step/reset  {"slug": "..."}                       -> {episode_id, observation, done}
-POST   /step        {"episode_id": "...", "completion": ...} -> {observation, done}
-                                                          |  {done: true, reward, score, pass}
-DELETE /step/{id}                                          -> abandon it
+GET    /step/info   -> {protocol: "ax-step/1", revision: 2, stages, capacity}
+POST   /step/reset  {"example": {"slug": "..."}}               -> {episode_id, observation, done}
+POST   /step        {"episode_id": "...", "completion": "..."} -> {observation, done}
+                                                               |  {done: true, score, reward, pass, grade}
+DELETE /step/{id}                                               -> abandon it
 ```
+
+This is `ax-step/1`, the protocol of Ax's own step servers, so Ax's trainer
+(`axllm.train`, version 25.5.0 or later) can drive it. The repository's
+connections for TRL, verl and Tinker are Ax's own adapters pointed at it.
 
 This is for the case where the weights being updated live inside your training
 process and standing up an inference server just to be called back is machinery
@@ -55,21 +60,25 @@ does not take a world with it. The agent's own deadline is raised to clear that
 allowance, so a trainer that thinks for two minutes does not lose the episode it
 is inside.
 
-The executor's reply is a JSON object with the program in its `javascriptCode`
-field. A bare program, or a reply inside a markdown code block, is refused: the
+The executor's reply is usually a JSON object with the program in its
+`javascriptCode` field. The bare program, inside a markdown code block or not,
+is also accepted, and so is the program after a `Javascript Code:` label. A
+JSON object without `javascriptCode`, or any other JSON value, is refused: the
 same stage is asked again, with the refused reply and a correction added to the
 conversation.
 
-The Python client wraps this:
+The Python client drives it through Ax's trainer:
 
 ```python
-from graphjin_env import group_rollouts
-attempts = group_rollouts("http://127.0.0.1:8090", task, 8, my_model)
+from graphjin_env import rollout_groups, step_agent, train_stages
+
+agent = step_agent("http://127.0.0.1:8090")
+group = rollout_groups(agent, [{"slug": task}], policy=my_model, n=8, stages=train_stages(agent))[0]
 ```
 
-`my_model` gets each observation and returns the reply text. Each attempt comes
-back with every turn it took (the messages, the reply, token counts) and the
-graded reward.
+`my_model` gets each observation and returns the reply text. `group.runs` holds
+the attempts. Each one comes back with every turn it took (the messages, the
+reply, whether it was accepted) and the graded reward as its `score`.
 
 ## You bring the whole agent
 

@@ -180,11 +180,17 @@ For verl, and for every setting of each tool, see `training/README.md` in the
 repository. If you write your own loop, the Python client does the same work:
 
 ```python
-from graphjin_env import group_rollouts, group_advantages
+from graphjin_env import group_advantages, rollout_groups, step_agent, train_stages
 
-attempts = group_rollouts(env_url, task, 8, policy)
-advantages = group_advantages(attempts)
+agent = step_agent(env_url)
+group = rollout_groups(agent, [{"slug": task}], policy=policy, n=8, stages=train_stages(agent))[0]
+advantages = group_advantages(group.runs)
 ```
+
+`rollout_groups` and `group_advantages` come from Ax's trainer, `axllm.train`,
+which the client installs. `train_stages(agent)` asks the server which calls it
+trains, the executor and finalize. Ax refuses a set of stages that does not
+match them.
 
 A group is several tries at one question. There is no separate model to compare
 against, so the other tries in the group are the baseline. That is why a group
@@ -212,9 +218,10 @@ executor's prompt for every call, with the results so far written into it, so a
 later call's prompt does not start with the earlier one's. TRL and verl train
 one token sequence per attempt. They train the first call, and any retry after a
 refused reply, because a retry's prompt does extend the first. Later calls still
-count towards the reward, and each adapter reports the share it trained as
-`deeporg_coverage`. Tinker splits an attempt into a new sequence wherever a
-prompt stops extending the last one, so it trains every call.
+count towards the reward. TRL reports the share it trained as
+`axllm/turn_coverage`, and verl as `deeporg_coverage`. Tinker splits an attempt
+into a new sequence wherever a prompt stops extending the last one,
+so it trains every call.
 
 ## Measure between rounds
 
@@ -261,7 +268,8 @@ that the runtime wrote for the model are marked and left out of exports by
 default, because training on them would teach the model to imitate DeepORG.
 
 The program travels inside a JSON object, in its `javascriptCode` field. The
-environment refuses a bare program, or a reply inside a markdown code block,
+environment also accepts the bare program, inside a markdown code block or not,
+but it refuses a JSON object without `javascriptCode`, or any other JSON value,
 and asks again. `sft_from_export.py` writes the exact reply the model sent as
 the training target, so a model tuned on it answers in the form the
 environment accepts.
