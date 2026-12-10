@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/dosco/graphjin/serv/v3"
+	"github.com/spf13/afero"
 	"go.uber.org/zap"
 )
 
@@ -106,5 +108,40 @@ func TestConfigUnset_RemovesKeyKeepingSiblings(t *testing.T) {
 	}
 	if !strings.Contains(out, "rate: 10") {
 		t.Fatalf("sibling rate should remain:\n%s", out)
+	}
+}
+
+// Every config a demo ships must pass the same offline check users run with
+// `deeporg config validate`. A demo that boots but fails validation reads as a
+// broken config to anyone who checks it, the built-in agent included.
+func TestExampleConfigsValidate(t *testing.T) {
+	paths, err := filepath.Glob(filepath.Join("..", "examples", "*", "*.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	checked := 0
+	for _, path := range paths {
+		switch filepath.Base(path) {
+		case "dev.yml", "prod.yml", "agentic.yml":
+		default:
+			continue
+		}
+		abs, err := filepath.Abs(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		checked++
+		t.Run(filepath.Join(filepath.Base(filepath.Dir(path)), filepath.Base(path)), func(t *testing.T) {
+			conf, err := serv.ReadInConfigFS(abs, afero.NewOsFs())
+			if err != nil {
+				t.Fatalf("read: %v", err)
+			}
+			if err := validateCoreOffline(conf); err != nil {
+				t.Fatalf("validate: %v", err)
+			}
+		})
+	}
+	if checked == 0 {
+		t.Fatal("found no example configs to validate")
 	}
 }

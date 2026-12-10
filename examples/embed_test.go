@@ -40,7 +40,6 @@ func TestEmbeddedDemoCarriesEverythingTheDemoNeeds(t *testing.T) {
 	required := []string{
 		"saas-ops/dev.yml",
 		"saas-ops/agentic.yml",
-		"saas-ops/prod.yml",
 		"saas-ops/.env.example",
 		"saas-ops/seed/app.js",
 		"saas-ops/seed/watches.yml",

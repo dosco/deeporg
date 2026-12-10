@@ -55,6 +55,7 @@ func TestValidateMultiDBType(t *testing.T) {
 		{"snowflake is valid for multi-db", "snowflake", false},
 		{"redshift is valid for multi-db", "redshift", false},
 		{"case insensitive", "PostgreS", false},
+		{"codesql from a kind: code source", "codesql", false},
 		{"invalid type", "invalid", true},
 	}
 

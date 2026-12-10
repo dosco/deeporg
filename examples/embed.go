@@ -29,7 +29,6 @@ const DefaultDemoRoot = "saas-ops"
 //go:embed saas-ops/README.md
 //go:embed saas-ops/agentic.yml
 //go:embed saas-ops/dev.yml
-//go:embed saas-ops/prod.yml
 //go:embed saas-ops/files
 //go:embed saas-ops/queries
 //go:embed saas-ops/schema-ddl

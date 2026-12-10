@@ -23,6 +23,14 @@ const DefaultDBName = "default"
 // SupportedDBTypes lists the database types supported for single-database mode
 var SupportedDBTypes = []string{"postgres", "mysql", "mariadb", "sqlite", "oracle", "mssql", "mongodb", "snowflake", "bigquery", "redshift", "databricks", "nanodb", "cassandra", "clickhouse"}
 
+// DBTypeCodeSQL is the type a `kind: code` source normalizes to. It names no
+// database the engine connects to: the service indexes the source's folder
+// into a managed SQLite cache and hands the engine that cache, typed sqlite,
+// before the engine starts. A config may not set it directly (legacy
+// databases and `kind: database` sources are refused), so it is accepted
+// only where source normalization wrote it.
+const DBTypeCodeSQL = "codesql"
+
 // SupportedMultiDBTypes lists the database types supported for multi-database mode
 var SupportedMultiDBTypes = []string{"postgres", "mysql", "mariadb", "sqlite", "oracle", "mongodb", "mssql", "snowflake", "bigquery", "redshift", "databricks", "nanodb", "cassandra", "clickhouse"}
 
@@ -135,10 +143,15 @@ func ValidateDBType(dbType string) error {
 		dbType, strings.Join(SupportedDBTypes, ", "))
 }
 
-// ValidateMultiDBType checks if the given database type is supported for multi-database mode
+// ValidateMultiDBType checks if the given database type is supported for
+// multi-database mode. It also accepts DBTypeCodeSQL, so a config with
+// `kind: code` sources validates offline the way the server boots it.
 func ValidateMultiDBType(dbType string) error {
 	if dbType == "" {
 		return nil // Empty defaults to postgres, which is valid
+	}
+	if strings.EqualFold(strings.TrimSpace(dbType), DBTypeCodeSQL) {
+		return nil
 	}
 	for _, t := range SupportedMultiDBTypes {
 		if strings.EqualFold(dbType, t) {
@@ -1169,7 +1182,7 @@ func (c *Config) NormalizeSources() error {
 			sqlSources = append(sqlSources, name)
 		case "code":
 			dbConf := source.databaseConfig()
-			dbConf.Type = "codesql"
+			dbConf.Type = DBTypeCodeSQL
 			c.Databases[name] = dbConf
 			sqlSources = append(sqlSources, name)
 		case "file":

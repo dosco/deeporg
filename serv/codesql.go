@@ -13,7 +13,7 @@ import (
 	"github.com/dosco/graphjin/core/v3/sourcecap"
 )
 
-const dbTypeCodeSQL = "codesql"
+const dbTypeCodeSQL = core.DBTypeCodeSQL
 
 type managedDB struct {
 	handle   *codesql.Managed
@@ -33,9 +33,6 @@ func validateServiceDBType(dbType string) error {
 }
 
 func validateServiceMultiDBType(dbType string) error {
-	if isCodeSQLType(dbType) {
-		return nil
-	}
 	return core.ValidateMultiDBType(dbType)
 }
 

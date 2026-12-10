@@ -88,7 +88,7 @@ sources:
   - name: design_files
     kind: file
     backend: local
-    root: examples/pcb-fab/files
+    root: files
     read_only: true
     max_list_page_size: 25
     capabilities:
@@ -100,7 +100,7 @@ sources:
 
   - name: supplier_api
     kind: api
-    specs_dir: examples/pcb-fab/specs
+    specs_dir: specs
     specs:
       parts:
         base_url: http://localhost:8093

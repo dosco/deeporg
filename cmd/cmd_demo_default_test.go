@@ -55,7 +55,6 @@ func TestResolveDemoPathExtractsBuiltinDemo(t *testing.T) {
 	// The extracted project must be a complete, bootable demo.
 	for _, name := range []string{
 		"dev.yml",
-		"prod.yml",
 		"agentic.yml",
 		"schema-ddl/app.ddl",
 		"seed/app.js",
