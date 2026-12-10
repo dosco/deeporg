@@ -1,6 +1,11 @@
 package serv
 
-import "strings"
+import (
+	"context"
+	"slices"
+	"strconv"
+	"strings"
+)
 
 func mcpServerInstructions(conf *Config, profiles ...*MCPCapabilityProfile) string {
 	if conf != nil && conf.mcpDisabled() {
@@ -11,6 +16,80 @@ func mcpServerInstructions(conf *Config, profiles ...*MCPCapabilityProfile) stri
 		profile = profiles[0]
 	}
 	return mcpCallerAwareInstructionBlock(profile) + catalogServerInstructions
+}
+
+// instructionsFor is what the server tells the caller in ctx when it
+// connects: its own surface, and the catalog guide without the server roots
+// it may not know exist.
+func (ms *mcpServer) instructionsFor(ctx context.Context) string {
+	ctx = ms.effectiveContext(ctx)
+	text := mcpServerInstructions(ms.config(), ms.callerCapabilityProfile(ctx, false))
+	if hidden := ms.hiddenServerRoots(ctx); len(hidden) != 0 {
+		text = withoutHiddenServerRoots(text, hidden)
+	}
+	return text
+}
+
+// hiddenRootEdits take a hidden root out of the guide's sentences that also
+// say something the caller still needs. Whatever still names the root after
+// these edits is dropped line by line.
+var hiddenRootEdits = map[string][][2]string{
+	"gj_config": {
+		{"relationship, workflow, language, config_recipe, config, policy, capability", "relationship, workflow, language, policy, capability"},
+		{"query gj_runtime before workflow, config, or schema actions", "query gj_runtime before workflow or schema actions"},
+		{"control-plane GraphQL mutations for workflow/config actions after discovery", "control-plane GraphQL mutations for workflow actions after discovery"},
+		{"gj_watch(insert/update/delete) including flow_review_json and action_review_json, gj_watch_event(update) for the watch inbox, and gj_config(id: \"current\", update: ...) for config changes.", "gj_watch(insert/update/delete) including flow_review_json and action_review_json, and gj_watch_event(update) for the watch inbox."},
+		{"; use catalog/config rows for schema refresh guidance", "; use catalog rows for schema refresh guidance"},
+		{` | "config"`, ""},
+		{"detailed gj_security, gj_config, and gj_workflow.code require", "detailed gj_security and gj_workflow.code require"},
+		{"before guarded workflow/config/schema actions", "before guarded workflow/schema actions"},
+		{"Control-plane GraphQL mutation roots own workflow/config verbs: gj_workflow, gj_workflow_execution, and gj_config.", "Control-plane GraphQL mutation roots own workflow verbs: gj_workflow and gj_workflow_execution."},
+	},
+	"gj_security": {
+		{` | "security"`, ""},
+	},
+	"gj_runtime": {
+		{"return to catalog items or gj_runtime when", "return to catalog items when"},
+		{` | "runtime"`, ""},
+	},
+}
+
+// hiddenRootMarkers are the words, beyond the root's own name, that tell a
+// reader the root exists: its help card, and for config its recipe kind.
+var hiddenRootMarkers = map[string][]string{
+	"gj_config":   {"help:config", "config_recipe"},
+	"gj_security": {"help:security"},
+	"gj_runtime":  {"help:runtime"},
+}
+
+// withoutHiddenServerRoots rewrites the guide for a caller who may not know
+// the hidden server roots exist (serverSurfaceRoots): a sentence that also
+// says something else loses the root, and a line about the root goes.
+func withoutHiddenServerRoots(text string, hidden []string) string {
+	var markers []string
+	for _, root := range hidden {
+		for _, edit := range hiddenRootEdits[root] {
+			text = strings.ReplaceAll(text, edit[0], edit[1])
+		}
+		markers = append(markers, root)
+		markers = append(markers, hiddenRootMarkers[root]...)
+	}
+	lines := strings.Split(text, "\n")
+	lines = slices.DeleteFunc(lines, func(line string) bool {
+		return slices.ContainsFunc(markers, func(marker string) bool { return strings.Contains(line, marker) })
+	})
+	// A dropped step leaves a gap in its numbered list.
+	step := 0
+	for i, line := range lines {
+		num, rest, ok := strings.Cut(line, ". ")
+		if !ok || num == "" || strings.Trim(num, "0123456789") != "" {
+			step = 0
+			continue
+		}
+		step++
+		lines[i] = strconv.Itoa(step) + ". " + rest
+	}
+	return strings.Join(lines, "\n")
 }
 
 func mcpCallerAwareInstructionBlock(profile *MCPCapabilityProfile) string {

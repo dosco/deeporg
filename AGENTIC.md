@@ -212,8 +212,10 @@ admin approves it in the console and the configuration has not changed since
 (otherwise the approval fails and the agent proposes again). Any other marked
 `gj_config` write is refused, and a non-admin's proposal holds nothing. A
 caller who may not read `gj_config` (and is not an admin) is not told it
-exists: its catalog, search and capability profile have no config cards,
-recipes or root; `gj_config` answers as a missing table; and its agent gets no
+exists: its catalog, search, capability profile and the instructions an MCP
+client receives on connect have no config cards, recipes or root (the same
+holds for `gj_security` and `gj_runtime`); `gj_config` answers as a missing
+table; and its agent gets no
 admin guide or rule, only a generic line that changing how the server is set up
 is not available. Optional
 `agent.selection` uses a separate Ax decision model to select roots from the

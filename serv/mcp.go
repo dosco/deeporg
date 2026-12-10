@@ -151,6 +151,14 @@ func (s *graphjinService) newMCPServerWithContext(ctx context.Context) *mcpServe
 			},
 		),
 		server.WithInstructions(mcpServerInstructions(s.conf(), startupProfile)),
+		// One HTTP server answers every caller, so its instructions are built
+		// per connecting caller rather than once for the startup context.
+		server.WithInstructionsFunc(func(callCtx context.Context) string {
+			if ms == nil {
+				return mcpServerInstructions(s.conf(), startupProfile)
+			}
+			return ms.instructionsFor(callCtx)
+		}),
 	)
 
 	// Copy the startup policy captured before any MCP mutation. A new MCP

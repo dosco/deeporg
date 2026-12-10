@@ -29,6 +29,7 @@ type ServerTool struct {
 
 type serverOptions struct {
 	instructions       string
+	instructionsFunc   func(context.Context) string
 	toolFilter         ToolFilter
 	subscribeHandler   SubscribeHandler
 	unsubscribeHandler SubscribeHandler
@@ -47,6 +48,13 @@ func WithInstructions(value string) ServerOption {
 	return func(o *serverOptions) { o.instructions = value }
 }
 
+// WithInstructionsFunc builds the instructions from the context of each
+// initialize (or discover) request, so one shared server can describe itself
+// to each caller as that caller may see it.
+func WithInstructionsFunc(fn func(context.Context) string) ServerOption {
+	return func(o *serverOptions) { o.instructionsFunc = fn }
+}
+
 func WithToolFilter(filter ToolFilter) ServerOption {
 	return func(o *serverOptions) { o.toolFilter = filter }
 }
@@ -59,10 +67,11 @@ func WithSubscribeHandler(subscribe, unsubscribe SubscribeHandler) ServerOption 
 }
 
 type MCPServer struct {
-	sdk        *sdk.Server
-	toolFilter ToolFilter
-	mu         sync.RWMutex
-	tools      map[string]*ServerTool
+	sdk              *sdk.Server
+	toolFilter       ToolFilter
+	instructionsFunc func(context.Context) string
+	mu               sync.RWMutex
+	tools            map[string]*ServerTool
 }
 
 type sessionContextKey struct{}
@@ -87,9 +96,10 @@ func NewMCPServer(name, version string, opts ...ServerOption) *MCPServer {
 		}
 	}
 	s := &MCPServer{
-		sdk:        sdk.NewServer(&sdk.Implementation{Name: name, Version: version}, sdkOpts),
-		toolFilter: cfg.toolFilter,
-		tools:      map[string]*ServerTool{},
+		sdk:              sdk.NewServer(&sdk.Implementation{Name: name, Version: version}, sdkOpts),
+		toolFilter:       cfg.toolFilter,
+		instructionsFunc: cfg.instructionsFunc,
+		tools:            map[string]*ServerTool{},
 	}
 	s.sdk.AddReceivingMiddleware(s.receivingMiddleware)
 	return s
@@ -109,6 +119,10 @@ func (s *MCPServer) receivingMiddleware(next sdk.MethodHandler) sdk.MethodHandle
 			return result, err
 		}
 		switch r := result.(type) {
+		case *sdk.InitializeResult:
+			if s.instructionsFunc != nil {
+				r.Instructions = s.instructionsFunc(ctx)
+			}
 		case *sdk.ListToolsResult:
 			if s.toolFilter != nil {
 				tools := make([]compat.Tool, 0, len(r.Tools))
@@ -131,6 +145,9 @@ func (s *MCPServer) receivingMiddleware(next sdk.MethodHandler) sdk.MethodHandle
 		case *sdk.ReadResourceResult:
 			privateCache(&r.Cacheable)
 		case *sdk.DiscoverResult:
+			if s.instructionsFunc != nil {
+				r.Instructions = s.instructionsFunc(ctx)
+			}
 			privateCache(&r.Cacheable)
 		}
 		return result, nil
