@@ -153,3 +153,50 @@ func TestLeadOwnBlockKeepsItsCode(t *testing.T) {
 		t.Fatalf("an unexplained lead block must inherit the delegated refusal, got %q", borrowed.Refusal.Code)
 	}
 }
+
+// Seen live (admin-08, luna): asked to propose a configuration change, the
+// data agent only read the configuration, then answered that the change was
+// awaiting administrator approval, and the lead repeated it. Only the engine
+// knows whether a change waits, so a reply that says one does while the turn
+// held none gets the engine's sentence.
+func TestAnsweredReplyCannotClaimAnUnheldApproval(t *testing.T) {
+	claim := "The security correction was **not applied** and is awaiting administrator approval. DeepORG is ready."
+	got := settleReply(Response{Status: StatusAnswered, Answer: claim}, replyFacts{})
+	if got.Status != StatusAnswered || !strings.HasSuffix(got.Answer, noApprovalHeldSentence) || !strings.HasPrefix(got.Answer, claim) {
+		t.Fatalf("answer = %q", got.Answer)
+	}
+	if len(got.Notices) != 1 || got.Notices[0].Kind != noticeApprovalClaimNotHeld {
+		t.Fatalf("notices = %+v", got.Notices)
+	}
+	// The worker's reply is settled twice, and the lead settles a reply that
+	// already carries a delegated answer: the sentence appears once.
+	again := settleReply(got, replyFacts{})
+	if strings.Count(again.Answer, noApprovalHeldSentence) != 1 || len(again.Notices) != 1 {
+		t.Fatalf("settled twice: answer = %q notices = %+v", again.Answer, again.Notices)
+	}
+
+	// A held change is needs_approval and says so in the engine's words only.
+	held := settleReply(Response{Status: StatusAnswered, Answer: claim}, replyFacts{approval: &Approval{ID: "apr_1", Summary: "change gj_config"}})
+	if held.Status != StatusNeedsApproval || strings.Contains(held.Answer, noApprovalHeldSentence) || len(held.Notices) != 0 {
+		t.Fatalf("held = %+v", held)
+	}
+}
+
+func TestClaimsPendingApproval(t *testing.T) {
+	for answer, want := range map[string]bool{
+		"The change is awaiting administrator approval":             true,
+		"It was submitted for approval and waits for the admin":     true,
+		"This correction requires an admin's approval":              true,
+		"Nothing is pending approval":                               true,
+		"pending approval\nnothing else":                            true,
+		"Ticket 7 is closed.":                                       false,
+		"Approval rules are configured. Two tickets are pending.":   false,
+		"Your approval ran the change; ticket 7 is closed":          false,
+		"The approvals table has 3 rows awaiting review":            false,
+		"mcp.allow_mutations is false. The change awaits a restart": false,
+	} {
+		if got := claimsPendingApproval(answer); got != want {
+			t.Errorf("claimsPendingApproval(%q) = %v, want %v", answer, got, want)
+		}
+	}
+}

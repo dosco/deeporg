@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"unicode"
 
 	ax "github.com/ax-llm/ax/packages/go"
 )
@@ -20,6 +21,9 @@ import (
 //   - A needs_clarification reply carries its question as Answer and no errors.
 //   - A needs_approval reply carries the held write as Approval, and only it
 //     does; its answer states, in the engine's words, that nothing changed yet.
+//   - An answered reply that speaks of a change waiting for approval, when the
+//     turn held none, also says in the engine's words that nothing was
+//     proposed this turn.
 //
 // The agents know different things about why a run was blocked: the worker
 // knows its guard violations, the lead knows the refusals and failures of the
@@ -97,7 +101,57 @@ func settleReply(resp Response, facts replyFacts) Response {
 	if resp.Status != StatusNeedsApproval {
 		resp.Approval = nil
 	}
+	if resp.Status == StatusAnswered && claimsPendingApproval(resp.Answer) && !strings.Contains(resp.Answer, noApprovalHeldSentence) {
+		// Only the engine knows whether a change is waiting: it held none, so
+		// the reply says that in the engine's words. A model asked to propose
+		// a change once read the configuration, sent nothing and answered that
+		// the change awaited approval, and the lead repeated it. The sentence
+		// is true whenever nothing was held, so a reply that mentions approval
+		// for another reason only gains a redundant line.
+		resp.Answer = strings.TrimSpace(resp.Answer + "\n\n" + noApprovalHeldSentence)
+		resp.Notices = append(resp.Notices, ResponseNotice{
+			Kind:    noticeApprovalClaimNotHeld,
+			Message: "The reply spoke of a change waiting for approval, but this turn held none.",
+			Count:   1,
+		})
+	}
 	return resp
+}
+
+const (
+	noticeApprovalClaimNotHeld = "approval_claim_not_held"
+	// noApprovalHeldSentence is scoped to the turn: a change an earlier turn
+	// proposed may still be waiting.
+	noApprovalHeldSentence = "No change was proposed for approval in this turn, so nothing new is waiting for approval."
+)
+
+// pendingApprovalWords are the words that, in a sentence that also says
+// "approval", describe a change as waiting for one.
+var pendingApprovalWords = map[string]bool{
+	"await": true, "awaits": true, "awaiting": true, "waiting": true, "waits": true, "pending": true,
+	"held": true, "holds": true, "needs": true, "requires": true, "until": true, "submitted": true,
+}
+
+// claimsPendingApproval reports whether a reply has a sentence that says
+// something waits for approval. A sentence that denies it ("nothing is
+// pending approval") also matches; the engine's sentence is true then too.
+func claimsPendingApproval(answer string) bool {
+	for _, sentence := range strings.FieldsFunc(strings.ToLower(answer), func(r rune) bool {
+		return r == '.' || r == '!' || r == '?' || r == '\n' || r == ';'
+	}) {
+		words := strings.FieldsFunc(sentence, func(r rune) bool {
+			return !unicode.IsLetter(r) && !unicode.IsDigit(r) && r != '_'
+		})
+		approval, pending := false, false
+		for _, word := range words {
+			approval = approval || word == "approval"
+			pending = pending || pendingApprovalWords[word]
+		}
+		if approval && pending {
+			return true
+		}
+	}
+	return false
 }
 
 // normalizeReplyStatus maps an empty status to answered and any status
