@@ -107,7 +107,7 @@ The order matters:
 
 {{< note >}}
 
-**Read this before you start.** A small base model dropped into this environment scores approximately zero: every attempt in a group fails, every advantage is zero, and GRPO has no gradient to follow. Starting at step 3 is the most common way to conclude, incorrectly, that the environment does not work. Agent runs are also not deterministic, so compare with repeats, not single runs. This page makes no claim about what a trained policy will score.
+**Read this before you start.** Many small base models score close to zero here at first. Then every attempt in a group fails, every advantage is zero, and GRPO has no gradient to follow. Starting at step 3 with such a model is the most common way to conclude, incorrectly, that the environment does not work. Agent runs are also not deterministic, so compare with repeats, not single runs. This page makes no claim about what a trained policy will score.
 
 {{< endnote >}}
 

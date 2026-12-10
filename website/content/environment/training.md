@@ -57,7 +57,7 @@ pip install -e 'training[trl]'     # or training[verl], or training[tinker]
 |---|---|---|
 | Hugging Face TRL | One machine with a GPU. The easiest place to start. | Steps 1 and 3 both ran on a laptop with a tiny test model, against a live environment |
 | verl | Many GPUs, bigger models and longer runs | Tested with verl's own classes and a stand-in rollout server. A full run needs Linux GPUs with vLLM or SGLang, and none has been done yet |
-| Tinker | No GPUs of your own: Thinking Machines runs them | Steps 1 and 3 both ran on Tinker itself with the free tier's Inkling-2-Mini and LoRA, which also answered the parts of each episode that were not being trained. Step 1, learning from gpt-6-luna's passing answers, took it from 1–3 to 16 of 21 eval-side questions. Step 3 after that left it at 16 of 21 |
+| Tinker | No GPUs of your own: Thinking Machines runs them | Steps 1 and 3 both ran on Tinker itself with the free tier's Inkling-2-Mini and LoRA, which also answered the parts of each episode that were not being trained. In a run that kept every ranking question out of training, it passed 7 of 36 eval-side questions untrained, and 5 of the 16 ranking ones. Step 1, learning from gpt-6-luna's passing answers, took it to 30–31 of 36. Step 3 started straight from the untrained model reached 32–33 of 36. Each of those passed all 16 ranking questions. Step 3 after step 1, practicing only the questions about watches, reached 33–34 of 36 |
 
 Tinker is a hosted service, so the practice questions and the model's answers
 are sent to Thinking Machines. With TRL or verl, training runs on your own
@@ -71,21 +71,28 @@ messages, and training on those teaches the examples instead of the reply.
 
 ## Why the steps have an order
 
-A small model that has never seen these questions scores close to zero. It
-skips looking up the tables, writes a query against names it guessed, and gets
-nothing back. In step 3, every try in a group fails, every try scores the same,
-and there is nothing to learn from. In the vocabulary of the method, every
+A small model that has never seen these questions often scores close to zero.
+It skips looking up the tables, writes a query against names it guessed, and
+gets nothing back. In step 3, every try in a group fails, every try scores the
+same, and there is nothing to learn from. In the vocabulary of the method, every
 advantage is zero, and GRPO has no gradient to follow.
 
-So the order is not a preference:
+How much that matters depends on the model. Inkling-2-Mini, untrained, passed 7
+of 36 eval-side questions. Step 3 started straight from it learned nothing in
+its first three steps, because every try in every group failed. From the fourth
+step on, some tries passed, and the model ended level with a run that learned
+from a teacher first. Look at the first few steps of step 3: if no group has
+tries that score differently, start with step 1.
+
+So this order is the safe one:
 
 1. **Learn from a teacher**, so the policy can finish an episode at all.
 2. **Keep its own best tries**, for harder examples in the policy's own words.
 3. **Practice with scores (GRPO)**, once tries differ from each other, because
    that difference is the entire signal.
 
-Starting at step 3 is the most common way to conclude, wrongly, that the
-environment does not work.
+Starting at step 3 with a model that passes nothing is the most common way to
+conclude, wrongly, that the environment does not work.
 
 ## Step 1: learn from a teacher
 
@@ -248,7 +255,11 @@ the model learned something general when it only saw the test.
 The eval side holds different questions of the same kinds as the train side,
 such as recording a different payment or counting a different table. A score
 there shows the model handles new questions of kinds it practiced on, not new
-kinds of question.
+kinds of question. To test a kind it never practiced, write a split file that
+puts every question of that kind on the eval side. The Tinker run above did this
+with ranking questions. Ranking questions are close to the counting and summing
+questions the model did practice, so that is a short step to a new kind, not a
+long one.
 
 ## Use the trained model
 
