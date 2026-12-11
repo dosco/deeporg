@@ -28,16 +28,16 @@ step server renders JSON-schema mode (``response_format``); with
 ``--support-model`` the executor follows the support model's provider, and an
 OpenAI-compatible one renders function mode (an ``__axOutput`` function). The
 reply above is accepted under both, but the prompt text differs, so a corpus
-and the server it trains for should be rendered under the same contract.
-:func:`reply_contract` says which one a prompt was rendered under.
+and the server it trains for should be rendered under the same contract. Ax
+records the contract on every chat log entry, and ``deeporg eval export``
+carries it on each step as ``reply_contract``; a live step's observation
+carries the request's ``functions`` and ``response_format`` themselves.
 """
 
 from __future__ import annotations
 
-import json
-from typing import Any
-
 from axllm.train import check_reply as _ax_check_reply
+from axllm.train import code_reply as _ax_code_reply
 
 # The stages a trainer answers. The distiller and responder are better served
 # by a fixed support model (`env serve --step --support-model`); finalize is the
@@ -45,18 +45,12 @@ from axllm.train import check_reply as _ax_check_reply
 TRAINED_STAGES = frozenset({"executor", "finalize"})
 
 EXECUTOR_FIELD = "javascriptCode"
-_OUTPUT_FUNCTION = "__axOutput"
-_JSON_RULE = "Return one valid JSON object"
 _EXECUTOR_CONTRACT = {"codeFieldName": EXECUTOR_FIELD, "codeFieldTitle": "Javascript Code"}
-
-CONTRACT_JSON_SCHEMA = "json_schema"
-CONTRACT_FUNCTION = "function"
-CONTRACT_UNKNOWN = "unknown"
 
 
 def executor_reply(program: str) -> str:
     """The reply that carries ``program``, in the shape the executor accepts."""
-    return json.dumps({EXECUTOR_FIELD: program})
+    return _ax_code_reply(_EXECUTOR_CONTRACT, program)
 
 
 def program_from_reply(text: str) -> str | None:
@@ -69,32 +63,3 @@ def program_from_reply(text: str) -> str | None:
         return None
     return program if program.strip() else None
 
-
-def reply_contract(
-    messages: list[dict[str, Any]] | None = None,
-    *,
-    observation: dict[str, Any] | None = None,
-) -> str:
-    """Which structured-output contract a prompt was rendered under.
-
-    Pass an exported record's messages, or a step observation. The answer is
-    read from what the model was actually shown, never assumed.
-    """
-    if observation is not None:
-        response_format = observation.get("response_format") or {}
-        if isinstance(response_format, dict) and response_format.get("type") == "json_schema":
-            return CONTRACT_JSON_SCHEMA
-        for function in observation.get("functions") or []:
-            if isinstance(function, dict) and function.get("name") == _OUTPUT_FUNCTION:
-                return CONTRACT_FUNCTION
-        messages = observation.get("messages")
-    system = ""
-    for message in messages or []:
-        if message.get("role") == "system":
-            system = message.get("content") or ""
-            break
-    if f"`{_OUTPUT_FUNCTION}`" in system:
-        return CONTRACT_FUNCTION
-    if _JSON_RULE in system:
-        return CONTRACT_JSON_SCHEMA
-    return CONTRACT_UNKNOWN

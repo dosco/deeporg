@@ -26,7 +26,6 @@ from graphjin_env import (  # noqa: E402
     grade,
     lockstep_rollouts,
     program_from_reply,
-    reply_contract,
     rollout,
     step_agent,
     task_examples,
@@ -86,11 +85,8 @@ class ReplyContractTest(unittest.TestCase):
     def test_both_contracts_carry_the_same_schema(self) -> None:
         json_mode = load_fixture("executor_json_schema.json")["observation"]
         function_mode = load_fixture("executor_function.json")["observation"]
-        self.assertEqual(reply_contract(observation=json_mode), "json_schema")
-        self.assertEqual(reply_contract(observation=function_mode), "function")
-        # The rendered prompt says the same thing as the observation's fields.
-        self.assertEqual(reply_contract(json_mode["messages"]), "json_schema")
-        self.assertEqual(reply_contract(function_mode["messages"]), "function")
+        self.assertEqual(json_mode["response_format"]["type"], "json_schema")
+        self.assertIn("__axOutput", [function["name"] for function in function_mode["functions"]])
         schema = output_schema(json_mode)
         self.assertEqual(schema, output_schema(function_mode))
         self.assertEqual(schema["required"], ["javascriptCode"])

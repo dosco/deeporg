@@ -31,7 +31,6 @@ from .reply import (
     TRAINED_STAGES,
     executor_reply,
     program_from_reply,
-    reply_contract,
 )
 
 # Errors after which the attempt can simply be run again.
@@ -64,5 +63,4 @@ __all__ = [
     "grade",
     "executor_reply",
     "program_from_reply",
-    "reply_contract",
 ]

@@ -170,6 +170,6 @@ The client drives the step endpoints. The episode endpoints above take plain
 HTTP from any language.
 
 `pip install -e training` from a DeepORG checkout. Its one dependency is
-`axllm` 25.5.0 or later, Ax's runtime from PyPI, which like the client uses
+`axllm` 25.6.0 or later, Ax's runtime from PyPI, which like the client uses
 only the standard library. So it drops into a training image without
 negotiating versions with anything already there.

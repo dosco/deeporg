@@ -43,10 +43,17 @@ type TrajectoryStep struct {
 	// refuses the bare program. A corpus that trained on Program alone would
 	// teach a policy a reply shape the environment then rejects. Empty when the
 	// trace recorded no reply that carried this program.
-	Completion  string `json:"completion,omitempty"`
-	Observation string `json:"observation,omitempty"`
-	Guidance    string `json:"guidance,omitempty"`
-	IsError     bool   `json:"is_error,omitempty"`
+	Completion string `json:"completion,omitempty"`
+	// ReplyContract is how the call's prompt asked for the reply, as Ax
+	// recorded it on the chat log entry: json_schema, json_object, function
+	// (Ax's output function) or text. The prompt text differs by contract, so
+	// a corpus should keep the steps rendered under the contract the trained
+	// model will be served with. Empty when the step carries no prompt, or the
+	// trace predates Ax recording it.
+	ReplyContract string `json:"reply_contract,omitempty"`
+	Observation   string `json:"observation,omitempty"`
+	Guidance      string `json:"guidance,omitempty"`
+	IsError       bool   `json:"is_error,omitempty"`
 }
 
 const (
@@ -202,6 +209,7 @@ func BuildTrajectory(episode Episode, opts TrajectoryOptions) (Trajectory, error
 		if prompts := stageLogs[stage].prompts; len(prompts) != 0 {
 			if promptIndex := calls[stage] - 1; promptIndex >= 0 && promptIndex < len(prompts) {
 				step.Prompt = prompts[promptIndex]
+				step.ReplyContract = stageLogs[stage].contracts[promptIndex]
 				// The reply is attached only when it carries this very program.
 				// A call whose reply produced some other program is the wrong
 				// target, and an empty field says so more honestly than a guess.
@@ -230,6 +238,8 @@ type stageLog struct {
 	// replies is each call's reply text as the model returned it, where
 	// completions holds only the program parsed out of it.
 	replies []string
+	// contracts is each call's structured-output contract, as Ax recorded it.
+	contracts []string
 }
 
 // stageChatLogs groups the trace's model calls by the stage that made them.
@@ -252,6 +262,7 @@ func stageChatLogs(trace map[string]any) map[string]stageLog {
 		log.prompts = append(log.prompts, chatEntryMessages(entry))
 		log.completions = append(log.completions, programFromCompletion(reply))
 		log.replies = append(log.replies, strings.TrimSpace(reply))
+		log.contracts = append(log.contracts, valueString(entry["outputContract"]))
 		out[name] = log
 	}
 	return out

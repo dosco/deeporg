@@ -29,7 +29,6 @@ from __future__ import annotations
 
 import asyncio
 import json
-import math
 import sys
 from dataclasses import asdict, dataclass, field
 from typing import Any
@@ -41,6 +40,7 @@ from tinker_cookbook.renderers.base import classify_parse_failure
 from tinker_cookbook.rl.rollouts import do_group_rollout
 from tinker_cookbook.tokenizer_utils import get_tokenizer
 
+from axllm.train import pass_rate_interval
 from axllm.train.remote import StepError
 
 from graphjin_env import grade, task_examples
@@ -51,16 +51,6 @@ from .env import group_builder
 NOISE_NOTE = ("The same model scored twice flips a meaningful number of tasks. Treat a difference "
               "inside the 95% intervals as noise, and confirm a real one by scoring again.")
 
-
-def wilson_interval(passed: int, total: int, z: float = 1.96) -> tuple[float, float]:
-    """A 95% interval on a pass rate that stays honest at 0% and 100%."""
-    if total == 0:
-        return 0.0, 0.0
-    rate = passed / total
-    denominator = 1 + z * z / total
-    centre = (rate + z * z / (2 * total)) / denominator
-    margin = z * math.sqrt(rate * (1 - rate) / total + z * z / (4 * total * total)) / denominator
-    return max(0.0, centre - margin), min(1.0, centre + margin)
 
 
 @dataclass
@@ -95,7 +85,7 @@ class Score:
             ended[e.ended] = ended.get(e.ended, 0) + 1
         played = [e for e in self.episodes if e.ended != "decided_at_reset"]
         played_passed = sum(1 for e in played if e.passed)
-        low, high = wilson_interval(played_passed, len(played))
+        low, high = pass_rate_interval(played_passed, len(played))
         return {"model": self.model, "model_path": self.model_path, "temperature": self.temperature,
                 "tasks": len(self.episodes), "passed": self.passed, "mean_reward": round(self.mean_reward, 4),
                 "played": len(played), "played_passed": played_passed,

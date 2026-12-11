@@ -15,7 +15,7 @@ import (
 // fixture used a tuple shape that no current trace produces, which is exactly
 // why the exporter could read a key nothing wrote and still pass its tests.
 func chatEntry(name string, prompt bool, program string) map[string]any {
-	entry := map[string]any{"name": name, "stage": "task"}
+	entry := map[string]any{"name": name, "stage": "task", "outputContract": "json_schema"}
 	if name == "distiller" {
 		entry["stage"] = "ctx"
 	}
@@ -102,6 +102,10 @@ func TestTrajectoryCarriesProgramsAndObservations(t *testing.T) {
 	}
 	if reply["javascriptCode"] != step.Program {
 		t.Fatalf("the reply carries %q, the step ran %q", reply["javascriptCode"], step.Program)
+	}
+	// The contract is the one Ax recorded on the call, not read off the prompt.
+	if step.ReplyContract != "json_schema" {
+		t.Fatalf("the step's reply contract = %q, want the chat log entry's json_schema", step.ReplyContract)
 	}
 	if !trajectory.PromptsRecorded || !trajectory.AuthorshipResolved {
 		t.Fatalf("a complete trace must report itself complete: %+v", trajectory)

@@ -17,7 +17,9 @@ few-shot examples as assistant-role messages, and an engine left on its default
 of "every assistant message" learns the examples instead of the answer.
 
 Each record also says which structured-output contract its prompt was rendered
-under (``reply_contract``: ``json_schema`` or ``function``). The reply is the
+under (``reply_contract``: ``json_schema``, ``json_object``, ``function`` or
+``text``), as Ax recorded it on the model call and the export carried it; an
+export from before Ax recorded it says ``unknown``. The reply is the
 same under both, but the prompt text is not, and GRPO through the step server
 samples under whichever contract that server renders — JSON-schema without a
 support model, the support model's own with one. ``--contract`` keeps only the
@@ -46,7 +48,7 @@ from typing import Any, Iterator
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from graphjin_env.reply import executor_reply, program_from_reply, reply_contract  # noqa: E402
+from graphjin_env.reply import executor_reply, program_from_reply  # noqa: E402
 
 
 def _normalized(program: str) -> str:
@@ -100,7 +102,7 @@ def records(trajectory: dict[str, Any], min_reward: float) -> Iterator[dict[str,
             "reward": trajectory.get("reward", 0.0),
             "task_id": trajectory.get("task_id", ""),
             "stage": step.get("stage", ""),
-            "reply_contract": reply_contract(list(prompt)),
+            "reply_contract": step.get("reply_contract") or "unknown",
             "reply_source": source,
         }
 
@@ -117,7 +119,7 @@ def main() -> int:
     )
     parser.add_argument(
         "--contract",
-        choices=["any", "json_schema", "function"],
+        choices=["any", "json_schema", "json_object", "function", "text"],
         default="any",
         help="keep only records whose prompt was rendered under this structured-output contract",
     )

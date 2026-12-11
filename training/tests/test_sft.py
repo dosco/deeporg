@@ -21,7 +21,8 @@ PROGRAM = 'const r = await execute_graphql({query: "query { accounts { count_id 
 
 def trajectory(**step: object) -> dict:
     prompt = load_fixture("executor_json_schema.json")["observation"]["messages"]
-    base = {"author": "model", "stage": "executor", "prompt": prompt, "program": PROGRAM}
+    base = {"author": "model", "stage": "executor", "prompt": prompt, "program": PROGRAM,
+            "reply_contract": "json_schema"}
     base.update(step)
     return {"reward": 1.0, "task_id": "gjv1_x", "prompts_recorded": True, "authorship_resolved": True,
             "steps": [base]}
@@ -47,6 +48,10 @@ class SFTRecordTest(unittest.TestCase):
         self.assertEqual(program_from_reply(content), PROGRAM)
         self.assertEqual(record["reply_source"], "rebuilt")
 
+    def test_an_export_from_before_ax_recorded_the_contract_says_unknown(self) -> None:
+        record = self.target(reply_contract=None)
+        self.assertEqual(record["reply_contract"], "unknown")
+
     def test_a_reply_carrying_another_program_is_not_used(self) -> None:
         record = self.target(completion=json.dumps({"javascriptCode": "await final({});"}))
         self.assertEqual(program_from_reply(record["messages"][-1]["content"]), PROGRAM)
@@ -58,7 +63,7 @@ class SFTRecordTest(unittest.TestCase):
             function_prompt = load_fixture("executor_function.json")["observation"]["messages"]
             with open(source, "w") as handle:
                 handle.write(json.dumps(trajectory()) + "\n")
-                handle.write(json.dumps(trajectory(prompt=function_prompt)) + "\n")
+                handle.write(json.dumps(trajectory(prompt=function_prompt, reply_contract="function")) + "\n")
             out = os.path.join(scratch, "sft.jsonl")
             result = subprocess.run(
                 [sys.executable, os.path.join(HERE, "..", "sft_from_export.py"), source,

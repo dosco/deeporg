@@ -12,7 +12,7 @@ only what is in this directory. New to training a model? Start with
 follow the step-by-step guide at <https://deeporg.io/environment/training/>.
 
 ```bash
-pip install -e training     # pulls in axllm>=25.5.0 from PyPI
+pip install -e training     # pulls in axllm>=25.6.0 from PyPI
 ```
 
 Step-driven training goes through Ax's built-in trainer, `axllm.train`
@@ -28,7 +28,7 @@ earned.
 | File | Purpose |
 |---|---|
 | `graphjin_env/deeporg.py` | `step_agent(url)` (the step server as an Ax `RemoteAgent`), `train_stages`, `task_examples` (the served tasks as Ax examples, from `GET /step/examples`), `grade(run)` (the server's pass flag and grade, from `Run.info`) |
-| `graphjin_env/reply.py` | The executor's reply format: `executor_reply(program)`, `program_from_reply(text)` (the server's own acceptance rule, Ax's `check_reply`, checked against it in `cmd/eval_step_python_test.go`), `reply_contract` (which structured-output contract a prompt was rendered under) |
+| `graphjin_env/reply.py` | The executor's reply format: `executor_reply(program)` (Ax's `code_reply`) and `program_from_reply(text)` (the server's own acceptance rule, Ax's `check_reply`, checked against it in `cmd/eval_step_python_test.go`) |
 | `axllm.train` (re-exported) | `rollout`, `rollout_groups`, `lockstep_rollouts`, `group_advantages`, `training_sequence`, `Completion`, `Observation`, `Turn`, `Run` |
 | `integrations/` | Adapters for TRL, verl and Tinker, installed as `graphjin_env_integrations` (below) |
 | `tests/` | Unit tests, with a fake step server built from real observations; `python3 -m unittest discover -s training/tests` |
@@ -106,8 +106,10 @@ training targets use; `program_from_reply(text)` applies the server's rule.
 `sft_from_export.py` writes that reply as the training target (the recorded
 one when the export has it, rebuilt from the program otherwise) and records
 `reply_contract`: the prompt describes the format either as a function to fill
-in or as a JSON schema, depending on how the server was set up. `--contract`
-keeps one kind. Collect with the same setup you train against.
+in or as a JSON schema, depending on how the server was set up. Ax records which
+on every model call and `deeporg eval export` carries it on each step; an export
+from an older build says `unknown`. `--contract` keeps one kind. Collect with
+the same setup you train against.
 
 ## Training libraries
 
