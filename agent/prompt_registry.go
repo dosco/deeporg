@@ -20,6 +20,9 @@ func PromptRegistryHash() string {
 		AdminOnly        bool     `json:"admin_only"`
 		RequiresAnyRoots []string `json:"requires_any_roots,omitempty"`
 		RequiresAllRoots []string `json:"requires_all_roots,omitempty"`
+		// CompleteShapeRoots changes what model_discovery_required accepts,
+		// so runs before and after a change to it must not share a hash.
+		CompleteShapeRoots []string `json:"complete_shape_roots,omitempty"`
 	}
 	type registrySnapshot struct {
 		AgentSignature              string `json:"agent_signature"`
@@ -51,13 +54,14 @@ func PromptRegistryHash() string {
 	skills := make([]skillSnapshot, 0, len(builtinSkills))
 	for _, skill := range builtinSkills {
 		skills = append(skills, skillSnapshot{
-			ID:               skill.id,
-			Name:             skill.name,
-			Content:          skill.content,
-			Write:            skill.write,
-			AdminOnly:        skill.adminOnly,
-			RequiresAnyRoots: append([]string(nil), skill.requiresAnyRoots...),
-			RequiresAllRoots: append([]string(nil), skill.requiresAllRoots...),
+			ID:                 skill.id,
+			Name:               skill.name,
+			Content:            skill.content,
+			Write:              skill.write,
+			AdminOnly:          skill.adminOnly,
+			RequiresAnyRoots:   append([]string(nil), skill.requiresAnyRoots...),
+			RequiresAllRoots:   append([]string(nil), skill.requiresAllRoots...),
+			CompleteShapeRoots: append([]string(nil), skill.completeShapeRoots...),
 		})
 	}
 	payload, err := json.Marshal(registrySnapshot{

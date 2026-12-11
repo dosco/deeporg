@@ -52,6 +52,14 @@ type discoveryState struct {
 	handedRows           bool // the server handed the run its subject rows (Request.ObservedRows)
 	catalogIDs           map[string]bool
 	catalogKinds         map[string]bool
+	// skillRoots maps each gj_* root a guide in this run's prompt gives
+	// complete shapes for to that guide's id; executedRoots holds the roots
+	// of this run's successful executions. Together they let a run that
+	// followed such a guide count as having done discovery for those roots
+	// (skillCoveredDiscovery). discoveryBySkill names the guides that did.
+	skillRoots       map[string]string
+	executedRoots    map[string]bool
+	discoveryBySkill []string
 	// A run's writes are accounted for at finalization: an "answered" final
 	// after nothing but failed writes reports work that never happened. Ten of
 	// fifteen action tasks in one benchmark run were lost to exactly that —
@@ -1006,6 +1014,7 @@ func (r *protocolRuntime) ExecuteGraphQL(ctx context.Context, args map[string]an
 		// blocked with no path out: the retry the guard demanded could only
 		// ever arrive from the cache.
 		if !executionFailed(out) {
+			r.state.recordExecutedRoots(query)
 			r.state.resolveSuccessfulExecutionViolations()
 			if ContainsMutationOperation(query) {
 				r.state.mutationAttempted = true
@@ -1166,6 +1175,7 @@ func (r *protocolRuntime) ExecuteGraphQL(ctx context.Context, args map[string]an
 		r.state.recordExecution("execute_graphql", args, out)
 		r.state.cacheSuccessfulExecution(queryKey, out)
 		if !executionFailed(out) {
+			r.state.recordExecutedRoots(query)
 			r.state.emptySearchStreak = 0
 			r.state.emptyDetailStreak = 0
 			r.state.resolveSuccessfulExecutionViolations()
@@ -1852,7 +1862,7 @@ func (s *discoveryState) clarificationNudge() string {
 }
 
 func (s *discoveryState) answerReadyForCompletion() bool {
-	return s != nil && s.seedOK && s.modelDiscoveryAction && !s.hasBlockingViolation() &&
+	return s != nil && s.seedOK && s.discoverySatisfied() && !s.hasBlockingViolation() &&
 		s.lastExecution != nil && s.pendingRequiredFinalization() == ""
 }
 
@@ -1951,6 +1961,92 @@ func (s *discoveryState) hasCatalogEvidence() bool {
 // GraphQL and makes that provenance visible in the final protocol evidence.
 func (s *discoveryState) hasCatalogDetailEvidence() bool {
 	return s != nil && len(s.catalogDetails) != 0
+}
+
+// discoverySatisfied reports whether this run has done the discovery an
+// answer needs: a model-driven lookup, or work confined to roots a loaded
+// guide gives complete shapes for.
+func (s *discoveryState) discoverySatisfied() bool {
+	return s != nil && (s.modelDiscoveryAction || len(s.skillCoveredDiscovery()) != 0)
+}
+
+// noteSkillsInPrompt records guides that reached this run's prompt, up front
+// or loaded on demand with discover({skills}).
+func (s *discoveryState) noteSkillsInPrompt(ids ...string) {
+	if s == nil {
+		return
+	}
+	for _, id := range ids {
+		for _, root := range skillCompleteShapeRoots(strings.TrimSpace(id)) {
+			if s.skillRoots == nil {
+				s.skillRoots = map[string]string{}
+			}
+			if _, ok := s.skillRoots[root]; !ok {
+				s.skillRoots[root] = strings.TrimSpace(id)
+			}
+		}
+	}
+}
+
+// recordExecutedRoots records the root fields of a successful execution.
+func (s *discoveryState) recordExecutedRoots(query string) {
+	if s == nil {
+		return
+	}
+	roots := QueryRootFields(query)
+	for _, root := range MutationRootFields(query) {
+		roots = appendUniqueString(roots, root)
+	}
+	if len(roots) == 0 {
+		// Nothing parseable: an unknown root, which no guide covers.
+		roots = []string{""}
+	}
+	if s.executedRoots == nil {
+		s.executedRoots = map[string]bool{}
+	}
+	for _, root := range roots {
+		s.executedRoots[strings.ToLower(strings.TrimSpace(root))] = true
+	}
+}
+
+// skillCoveredDiscovery returns the guides whose complete shapes stand in for
+// a catalog lookup in this run: the run executed successfully, and every root
+// it executed is one a guide in its prompt gives complete shapes for. Such a
+// guide is the system root's contract, so a lookup would only repeat it. One
+// root outside them — any application table — and the lookup is required as
+// before.
+func (s *discoveryState) skillCoveredDiscovery() []string {
+	if s == nil || len(s.executedRoots) == 0 || len(s.skillRoots) == 0 {
+		return nil
+	}
+	var skills []string
+	for root := range s.executedRoots {
+		skill, ok := s.skillRoots[root]
+		if !ok {
+			return nil
+		}
+		skills = appendUniqueString(skills, skill)
+	}
+	sort.Strings(skills)
+	return skills
+}
+
+// discoveryCoverageDetails names what a model_discovery_required refusal saw:
+// the roots this run executed and the ones a loaded guide covers.
+func (s *discoveryState) discoveryCoverageDetails() map[string]any {
+	if s == nil || len(s.executedRoots) == 0 {
+		return nil
+	}
+	details := map[string]any{"executed_roots": sortedBoolKeys(s.executedRoots)}
+	if len(s.skillRoots) != 0 {
+		covered := make([]string, 0, len(s.skillRoots))
+		for root := range s.skillRoots {
+			covered = append(covered, root)
+		}
+		sort.Strings(covered)
+		details["skill_covered_roots"] = covered
+	}
+	return details
 }
 
 // mutationTargetTable maps common Hasura-style mutation roots back to a table
@@ -2055,6 +2151,12 @@ func (s *discoveryState) onlyBlockingViolationIs(code string) bool {
 	return found
 }
 
+// model_discovery_required is deliberately absent from the list below: it is
+// raised only at finalization, after the last execution, so no execution can
+// discharge it. Its discharge conditions are checked where it is raised: a
+// model-driven lookup, rows the server handed over, or successful executions
+// confined to roots a loaded guide gives complete shapes for
+// (skillCoveredDiscovery).
 func (s *discoveryState) resolveSuccessfulExecutionViolations() {
 	for i := range s.violations {
 		violation := &s.violations[i]
@@ -2094,13 +2196,16 @@ func (s *discoveryState) finalize(resp Response) Response {
 	resp = s.recoverResolvedTerminalRefusalResponse(resp)
 	resp = s.recoverCompletionLatchResponse(resp)
 	resp = s.recoverLostExecutionResponse(resp)
+	if resp.Status == StatusAnswered && !s.modelDiscoveryAction && !s.handedRows {
+		s.discoveryBySkill = s.skillCoveredDiscovery()
+	}
 	if resp.Status == StatusAnswered {
 		switch {
 		case !s.seedOK:
 			s.addViolation("catalog_seed_required", "agent answered without successful initial catalog discovery", "", true, nil)
 			resp = blockResponse(resp)
-		case !s.modelDiscoveryAction && !s.handedRows:
-			s.addViolation("model_discovery_required", "agent answered without a model-driven catalog/help/detail discovery action", "", true, nil)
+		case !s.modelDiscoveryAction && !s.handedRows && len(s.skillCoveredDiscovery()) == 0:
+			s.addViolation("model_discovery_required", "agent answered without a model-driven catalog/help/detail discovery action", "", true, s.discoveryCoverageDetails())
 			resp = blockResponse(resp)
 		case s.pendingApproval != nil:
 			// The write is held, not failed, and the engine writes this reply's
@@ -2239,7 +2344,7 @@ func onlyActorLoopError(errors []ErrorInfo) bool {
 // structured refusal or error. This keeps real empty/error/access outcomes
 // under the normal refusal path.
 func (s *discoveryState) recoverLostExecutionResponse(resp Response) Response {
-	if s == nil || !s.seedOK || !s.modelDiscoveryAction || s.hasBlockingViolation() ||
+	if s == nil || !s.seedOK || !s.discoverySatisfied() || s.hasBlockingViolation() ||
 		len(resp.Errors) != 0 || resp.Refusal != nil || !lostExecutionEvidenceClaim(resp.Answer) {
 		return resp
 	}
@@ -2522,6 +2627,11 @@ func (s *discoveryState) mergeEvidence(model any) any {
 	}
 	if len(s.observedValueLookups) != 0 {
 		protocol["observed_value_lookups"] = s.observedValueLookups
+	}
+	if len(s.discoveryBySkill) != 0 {
+		// The answer's discovery was a loaded guide's complete shapes, not a
+		// lookup: recorded so runs that took this path can be counted.
+		protocol["discovery_by_skill"] = s.discoveryBySkill
 	}
 	if s.forcedFinalizeUsed {
 		protocol["forced_finalize"] = true

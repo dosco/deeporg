@@ -80,6 +80,13 @@ type skillDefinition struct {
 	requiresAllRoots   []string
 	requiresAnyActions []string
 	requiresAllActions []string
+	// completeShapeRoots are the gj_* roots this guide gives complete shapes
+	// for, so a run with the guide in its prompt needs no catalog lookup to
+	// author them. Only a guide whose content says its shapes are complete
+	// may list roots here, and only system roots: model_discovery_required
+	// accepts a run whose successful executions touched nothing else (see
+	// discoveryState.skillCoveredDiscovery).
+	completeShapeRoots []string
 }
 
 // builtinSkills is deliberately ordered so constructor prompts, tests, hashes,
@@ -124,6 +131,11 @@ var builtinSkills = []skillDefinition{
 		summary:          "Read and acknowledge watch inbox events (gj_watch_event): unseen events, marking them seen.",
 		content:          watchReadInstruction,
 		requiresAnyRoots: []string{systemRootWatch, systemRootWatchEvent},
+		// "the shapes here are complete": the read and the mark-seen shapes
+		// it gives are the whole job. Until 2026-12-11 a run that followed
+		// them exactly was then refused for skipping a lookup the guide said
+		// it did not need (79 of 84 replayed delivery episodes).
+		completeShapeRoots: []string{systemRootWatch, systemRootWatchEvent},
 	},
 	{
 		id:                 skillWatchWrite,
@@ -176,6 +188,17 @@ var preloadedSkillIDs = map[string]bool{
 	skillDataDiscovery:   true,
 	skillDataAggregation: true,
 	skillDataWrite:       true,
+}
+
+// skillCompleteShapeRoots returns the roots the guide with this id gives
+// complete shapes for; nil for an unknown id.
+func skillCompleteShapeRoots(id string) []string {
+	for _, skill := range builtinSkills {
+		if skill.id == id {
+			return skill.completeShapeRoots
+		}
+	}
+	return nil
 }
 
 func preloadedSkills(permitted []skillDefinition) []skillDefinition {

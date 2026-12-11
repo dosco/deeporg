@@ -740,6 +740,9 @@ func (a *Agent) Run(ctx context.Context, req Request) (resp Response, err error)
 		// steps into its final() and handed the work on unfinished.
 		skills = preloadedSkills(permittedSkills)
 	}
+	for _, skill := range skills {
+		protocol.state.noteSkillsInPrompt(skill.id)
+	}
 	capabilityInstructions := capabilityCompletionInstructions(permittedSkills, req.Capabilities)
 	runtime := newGraphJinCodeRuntime(
 		func() any { return protocol.state.lastExecution },
@@ -811,7 +814,11 @@ func (a *Agent) Run(ctx context.Context, req Request) (resp Response, err error)
 		if onDemand := onDemandSkills(permittedSkills); len(onDemand) != 0 {
 			options["skillsCatalog"] = skillCatalogValues(onDemand)
 			options["onSkillsSearch"] = ax.AxSkillsSearchFn(func(ids []ax.Value) []ax.Value {
-				return authorizedSkillValues(permittedSkills, ids)
+				values := authorizedSkillValues(permittedSkills, ids)
+				for _, value := range values {
+					protocol.state.noteSkillsInPrompt(stringFromMap(mapValue(value), "id"))
+				}
+				return values
 			})
 		}
 	}
@@ -836,6 +843,7 @@ func (a *Agent) Run(ctx context.Context, req Request) (resp Response, err error)
 			values := authorizedSkillValues(permittedSkills, ids)
 			for _, value := range values {
 				id := stringFromMap(mapValue(value), "id")
+				protocol.state.noteSkillsInPrompt(id)
 				if !loadedGuides[id] {
 					loadedGuides[id] = true
 					prepared.stats.SkillReloads++
