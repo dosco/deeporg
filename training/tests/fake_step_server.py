@@ -63,7 +63,8 @@ def output_schema(observation: dict[str, Any] | None) -> dict[str, Any] | None:
 
 def check_reply(observation: dict[str, Any] | None, text: str) -> tuple[bool, str]:
     """Whether the observed stage would take ``text``: Ax's rule for the
-    executor, the stage's required fields for any other (the responder)."""
+    executor; for any other (the responder), its output schema's required
+    fields, string types and enums."""
     if (observation or {}).get("stage") == "executor":
         return (program_from_reply(text) is not None, "")
     try:
@@ -72,9 +73,23 @@ def check_reply(observation: dict[str, Any] | None, text: str) -> tuple[bool, st
         return False, "the reply is not a JSON object"
     if not isinstance(decoded, dict):
         return False, "the reply is not a JSON object"
-    for name in (output_schema(observation) or {}).get("required") or []:
+    schema = output_schema(observation) or {}
+    properties = schema.get("properties") or {}
+    for name in schema.get("required") or []:
         if name not in decoded:
             return False, f"the reply is missing the required field {name!r}"
+    for name, value in decoded.items():
+        spec = properties.get(name)
+        if not isinstance(spec, dict):
+            continue
+        allowed = spec.get("type")
+        allowed = allowed if isinstance(allowed, list) else [allowed]
+        if value is None and "null" in allowed:
+            continue
+        if allowed == ["string"] and not isinstance(value, str):
+            return False, f"the field {name!r} must be a string"
+        if "enum" in spec and value not in spec["enum"]:
+            return False, f"the field {name!r} must be one of {spec['enum']}"
     return True, ""
 
 FIXTURES = os.path.join(os.path.dirname(__file__), "fixtures")

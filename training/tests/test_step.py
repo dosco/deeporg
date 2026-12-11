@@ -96,6 +96,15 @@ class ReplyContractTest(unittest.TestCase):
         self.assertEqual(schema["required"], ["javascriptCode"])
         self.assertNotIn("__order", json.dumps(json_mode["response_format"]))
 
+    def test_the_fake_checks_a_responder_reply_against_its_schema(self) -> None:
+        observation = {"stage": "responder", "functions": [{"name": "__axOutput", "parameters": {
+            "required": ["answer"], "properties": {"answer": {"type": "string"},
+                                                   "status": {"type": "string", "enum": ["answered", "refused"]}}}}]}
+        self.assertTrue(check_reply(observation, json.dumps({"answer": "two", "status": "answered"}))[0])
+        self.assertFalse(check_reply(observation, json.dumps({"status": "answered"}))[0])
+        self.assertFalse(check_reply(observation, json.dumps({"answer": 1}))[0])
+        self.assertFalse(check_reply(observation, json.dumps({"answer": "two", "status": "done"}))[0])
+
     def test_the_fake_checks_the_executor_with_ax_rules(self) -> None:
         observation = load_fixture("executor_json_schema.json")["observation"]
         self.assertTrue(check_reply(observation, executor_reply(PASSING))[0])

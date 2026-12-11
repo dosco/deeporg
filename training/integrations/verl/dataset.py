@@ -8,6 +8,9 @@ real prompt, so the file never carries a copy that could drift from what the
 environment renders.
 
     python3 -m graphjin_env_integrations.verl.dataset --env http://127.0.0.1:8090 --out train.parquet
+
+Run it where verl is installed (``pip install -e 'training[verl]'``): Ax's
+``example_rows`` lives in ``axllm.train.verl``, which imports verl.
 """
 
 from __future__ import annotations

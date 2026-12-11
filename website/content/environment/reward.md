@@ -82,10 +82,12 @@ pinned it, or reports nothing if nobody did.
 of tasks.** Agent runs are not deterministic even at temperature zero, and the
 suite is not large enough to resolve small differences.
 
-Treat a few points of movement as noise. The Tinker evaluator
-(`graphjin_env_integrations.tinker.evaluate`) prints a 95% confidence interval
-on the pass rate and a reminder about the noise on every run, rather than
-leaving you to remember it at the moment you most want to believe a result.
+Treat a few points of movement as noise: on the public suite, a difference
+under roughly 6 points between two runs is within what the same binary does
+twice. Score each model at least twice and compare the spread, not one number.
+The Tinker evaluator (`graphjin_env_integrations.tinker.evaluate`) prints a
+95% confidence interval on the pass rate and this reminder on every run; with
+any other engine, run the comparison twice yourself.
 
 One wrong answer is not a regression. Two runs of the same checkpoint disagreeing
 is the expected behaviour of the instrument.

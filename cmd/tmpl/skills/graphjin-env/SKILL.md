@@ -34,9 +34,9 @@ than from here — a skill that carries no facts cannot carry stale ones.
   unmeasured rather than zero.
 - **Never present a small difference as a result.** The same binary run twice
   against the same suite flips a meaningful number of tasks. Score each model
-  twice, quote the 95% interval the Tinker evaluator
-  (`graphjin_env_integrations.tinker.evaluate`) prints, and treat a difference
-  inside it as noise.
+  at least twice and treat a difference under roughly 6 points as noise. The
+  Tinker evaluator (`graphjin_env_integrations.tinker.evaluate`) prints a 95%
+  interval to quote; with any other engine, report both runs.
 - **A `GJ_ENV_` variable the server does not read is a startup error**, not a
   default. If the server refuses to start, read the error — it names the
   variable.
