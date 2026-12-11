@@ -159,16 +159,15 @@ own rollouts and wants only the grading.
 ## Python client
 
 ```python
-from graphjin_env import Environment, step_agent, task_examples
+from graphjin_env import step_agent, task_examples
 
-env = Environment("http://127.0.0.1:8090")
-for task in env.tasks():
-    print(task.slug, env.run(task).reward)
-
-# With --step: the step server as an Ax agent, and its tasks as Ax examples
+# A server run with --step, as an Ax agent, and its tasks as Ax examples
 agent = step_agent("http://127.0.0.1:8090")
 examples = task_examples("http://127.0.0.1:8090")
 ```
+
+The client drives the step endpoints. The episode endpoints above take plain
+HTTP from any language.
 
 `pip install -e training` from a DeepORG checkout. Its one dependency is
 `axllm` 25.5.0 or later, Ax's runtime from PyPI, which like the client uses

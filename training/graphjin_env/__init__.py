@@ -1,15 +1,13 @@
-"""Client for a DeepORG environment server.
+"""Training against a DeepORG environment server, through ``axllm.train``.
 
 DeepORG ships the environment; this package is what a training or evaluation
 loop uses to drive it. There is deliberately no trainer here: the loop, the
 optimizer and the GPUs stay on your side.
 
-Step-driven training goes through ``axllm.train``: ``deeporg env serve --step``
-speaks ax-step/1, so ``axllm.train.remote.RemoteAgent`` (``step_agent`` here)
-drives it, and Ax's TRL, verl and Tinker adapters train on it. This package
-keeps what is DeepORG's own: the episode client for ``env serve`` without
-``--step`` (``Environment``), the served tasks as examples, the executor's
-reply rules, and shims for the gaps in the Ax API (``graphjin_env.deeporg``).
+``deeporg env serve --step`` speaks ax-step/1, so ``axllm.train.remote.RemoteAgent``
+(``step_agent`` here) drives it, and Ax's TRL, verl and Tinker adapters train on
+it. This package keeps what is DeepORG's own: the served tasks as examples, the
+server's grade, and the executor's reply rules.
 """
 
 from axllm.train import (
@@ -28,7 +26,6 @@ from axllm.train import (
 )
 from axllm.train.remote import EpisodeGone, EpisodeTimeout, NoCapacity, NothingAwaiting, RemoteAgent, StepError
 
-from .client import Environment, Episode, Task
 from .deeporg import grade, step_agent, task_examples, train_stages
 from .reply import (
     TRAINED_STAGES,
@@ -41,9 +38,6 @@ from .reply import (
 RETRYABLE = (EpisodeGone, EpisodeTimeout, NoCapacity)
 
 __all__ = [
-    "Environment",
-    "Episode",
-    "Task",
     "StepEpisode",
     "RemoteAgent",
     "StepError",

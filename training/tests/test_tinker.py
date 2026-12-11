@@ -307,6 +307,11 @@ class TinkerEvaluateTest(unittest.TestCase):
         self.assertFalse(by_task["cut-off"].passed)
         self.assertEqual(by_task["cut-off"].ended, "max_tokens")
         self.assertEqual(score.summary()["passed"], score.passed)
+        # 1 of the 4 played passed: the interval brackets 0.25 and stays wide.
+        low, high = score.summary()["played_pass_rate_ci95"]
+        self.assertLess(low, 0.25)
+        self.assertGreater(high, 0.25)
+        self.assertGreater(high - low, 0.4)
         self.assertEqual(fake.open, 0)
 
 

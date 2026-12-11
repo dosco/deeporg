@@ -33,9 +33,10 @@ than from here — a skill that carries no facts cannot carry stale ones.
   agent's token use never reaches the server, so the efficiency term is
   unmeasured rather than zero.
 - **Never present a small difference as a result.** The same binary run twice
-  against the same suite flips a meaningful number of tasks. Use
-  `training/measure.py`, which prints a confidence interval and the resolution
-  floor, and quote both.
+  against the same suite flips a meaningful number of tasks. Score each model
+  twice, quote the 95% interval the Tinker evaluator
+  (`graphjin_env_integrations.tinker.evaluate`) prints, and treat a difference
+  inside it as noise.
 - **A `GJ_ENV_` variable the server does not read is a startup error**, not a
   default. If the server refuses to start, read the error — it names the
   variable.

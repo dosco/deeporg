@@ -17,6 +17,11 @@ renderer could not parse (with the renderer's reason and the reply's tail).
 A task the server decides at reset, before the policy says anything, is
 counted in ``tasks`` and ``passed`` but not in ``played``/``played_passed``.
 
+The summary carries a 95% interval on the played pass rate. The same model
+scored twice flips a meaningful number of tasks, so a difference inside the
+intervals is noise: score each model twice and compare the intervals, not the
+counts.
+
 This spends Tinker credits unless the model is a free one.
 """
 
@@ -24,6 +29,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import math
 import sys
 from dataclasses import asdict, dataclass, field
 from typing import Any
@@ -40,6 +46,21 @@ from axllm.train.remote import StepError
 from graphjin_env import grade, task_examples
 
 from .env import group_builder
+
+
+NOISE_NOTE = ("The same model scored twice flips a meaningful number of tasks. Treat a difference "
+              "inside the 95% intervals as noise, and confirm a real one by scoring again.")
+
+
+def wilson_interval(passed: int, total: int, z: float = 1.96) -> tuple[float, float]:
+    """A 95% interval on a pass rate that stays honest at 0% and 100%."""
+    if total == 0:
+        return 0.0, 0.0
+    rate = passed / total
+    denominator = 1 + z * z / total
+    centre = (rate + z * z / (2 * total)) / denominator
+    margin = z * math.sqrt(rate * (1 - rate) / total + z * z / (4 * total * total)) / denominator
+    return max(0.0, centre - margin), min(1.0, centre + margin)
 
 
 @dataclass
@@ -73,10 +94,12 @@ class Score:
         for e in self.episodes:
             ended[e.ended] = ended.get(e.ended, 0) + 1
         played = [e for e in self.episodes if e.ended != "decided_at_reset"]
+        played_passed = sum(1 for e in played if e.passed)
+        low, high = wilson_interval(played_passed, len(played))
         return {"model": self.model, "model_path": self.model_path, "temperature": self.temperature,
                 "tasks": len(self.episodes), "passed": self.passed, "mean_reward": round(self.mean_reward, 4),
-                "played": len(played), "played_passed": sum(1 for e in played if e.passed),
-                "ended": ended}
+                "played": len(played), "played_passed": played_passed,
+                "played_pass_rate_ci95": [round(low, 3), round(high, 3)], "ended": ended}
 
 
 def _ending(trajectory: Any, renderer: renderers.Renderer) -> tuple[str, str]:
@@ -183,6 +206,9 @@ def main(argv: list[str]) -> int:
         with open(args["out"], "w") as f:
             json.dump(report, f, indent=2)
     print(json.dumps(report["summary"]))
+    # Printed every time, deliberately: a caller comparing two models needs it
+    # in front of them at the moment of comparison.
+    print(NOISE_NOTE, file=sys.stderr)
     return 0
 
 

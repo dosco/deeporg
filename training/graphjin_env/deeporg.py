@@ -49,4 +49,9 @@ def task_examples(url: str, *, limit: int | None = None, reward_profile: str | N
 def grade(run: Run) -> dict[str, Any]:
     """``{"pass", "reward", "grade", "task_id", "slug", "answer"}`` for a run on a DeepORG server."""
     info = getattr(run, "info", None) or {}
-    return {key: info.get(key) for key in ("pass", "reward", "grade", "task_id", "slug", "answer")}
+    verdict = {key: info.get(key) for key in ("pass", "reward", "grade", "task_id", "slug", "answer")}
+    if "grade" in info or "pass" in info:
+        # The server omits a false pass and a zero reward from a graded run.
+        verdict["pass"] = bool(info.get("pass", False))
+        verdict["reward"] = float(info.get("reward", 0.0))
+    return verdict

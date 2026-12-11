@@ -236,14 +236,19 @@ Serve the eval side separately and measure your policy on questions it never
 trained on:
 
 ```bash
-deeporg env serve --suite public --split auto:0.8 --side eval --pool 4 --listen :8091
-python3 training/measure.py --env http://127.0.0.1:8091 --repeats 2
+deeporg env serve --suite public --split auto:0.8 --side eval --pool 4 --step \
+  --support-model <model> --listen :8091
+python3 -m graphjin_env_integrations.tinker.evaluate \
+  env_url=http://127.0.0.1:8091 model_name=<base model> model_path=<checkpoint> out=after.json
 ```
 
-`measure.py` prints a pass rate with a confidence interval and, always, the
-smallest difference the run can detect. **The same model run twice against the
-same questions gets a meaningful number of them differently.** Treat small
-differences as noise. The tool says so every time, so that you do not forget.
+The evaluator plays every eval-side question once and prints a pass rate with a
+95% confidence interval. **The same model run twice against the same questions
+gets a meaningful number of them differently.** Score each model twice and
+treat a difference inside the intervals as noise. The tool says so every time,
+so that you do not forget. On TRL or verl, score the eval side with your
+engine's own generation and `rollout` from `graphjin_env`, and compare the same
+way.
 
 ## Questions held out stay held out
 

@@ -19,6 +19,7 @@ from graphjin_env import (  # noqa: E402
     Completion,
     EpisodeGone,
     Observation,
+    Run,
     StepEpisode,
     StepError,
     executor_reply,
@@ -99,6 +100,20 @@ class ReplyContractTest(unittest.TestCase):
         observation = load_fixture("executor_json_schema.json")["observation"]
         self.assertTrue(check_reply(observation, executor_reply(PASSING))[0])
         self.assertFalse(check_reply(observation, json.dumps({"code": PASSING}))[0])
+
+
+class GradeTest(unittest.TestCase):
+    def test_a_failed_run_reads_as_failed(self) -> None:
+        # The server leaves a false pass and a zero reward out of its result,
+        # as a live one did for a fixed program on a payment task.
+        failed = Run(example={"slug": "x"}, prediction=None, score=0.0, turns=[],
+                     info={"slug": "x", "grade": {"pass": False}})
+        self.assertEqual((grade(failed)["pass"], grade(failed)["reward"]), (False, 0.0))
+        passed = Run(example={"slug": "x"}, prediction=None, score=1.0, turns=[],
+                     info={"pass": True, "reward": 1.0, "grade": {"pass": True}})
+        self.assertEqual((grade(passed)["pass"], grade(passed)["reward"]), (True, 1.0))
+        ungraded = Run(example={"slug": "x"}, prediction=None, score=0.0, turns=[], info={})
+        self.assertIsNone(grade(ungraded)["pass"])
 
 
 class RolloutTest(FakeServerCase):
