@@ -1530,6 +1530,12 @@ func (r *leadRun) finish(resp Response, usage any) Response {
 			}
 		}
 		for _, notice := range d.resp.Notices {
+			if notice.Kind == noticeApprovalClaimNotHeld {
+				// It is about that delegation's reply, which the caller never
+				// reads. The lead's own reply is checked when it settles: a later
+				// delegation may hold the change the earlier one only spoke of.
+				continue
+			}
 			key := notice.Kind + "\x00" + notice.Message
 			if !seenNotice[key] {
 				seenNotice[key] = true

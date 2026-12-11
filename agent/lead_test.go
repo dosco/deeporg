@@ -1494,3 +1494,49 @@ func TestAFailedQuestionKeepsItsReasonsInTheReply(t *testing.T) {
 		t.Fatalf("answered question carries errors: %#v", items[1])
 	}
 }
+
+// A delegation that only spoke of a pending change carries the notice that
+// nothing was held, about its own reply. The lead's reply is checked on its
+// own: a later delegation held the change, so the turn's reply must not say
+// nothing was held, and a turn that held nothing says so once.
+func TestLeadDoesNotForwardADelegationsUnheldApprovalClaim(t *testing.T) {
+	spoke := "Report whether the support role change is pending approval."
+	held := "Propose adding the support role."
+	unheld := ResponseNotice{Kind: noticeApprovalClaimNotHeld, Message: "The reply spoke of a change waiting for approval, but this turn held none.", Count: 1}
+	for _, tc := range []struct {
+		name      string
+		questions []string
+		status    string
+		notices   int
+	}{
+		{name: "held later", questions: []string{spoke, held}, status: StatusNeedsApproval, notices: 0},
+		{name: "never held", questions: []string{spoke}, status: StatusAnswered, notices: 1},
+	} {
+		delegate := func(_ context.Context, d DelegateRequest) (Response, error) {
+			if d.Question == held {
+				return Response{Status: StatusNeedsApproval, Answer: "held", Approval: &Approval{ID: "apr_1", Summary: "change the configuration: roles"}}, nil
+			}
+			return Response{Status: StatusAnswered, Answer: "The change is awaiting admin approval.\n\n" + noApprovalHeldSentence, Notices: []ResponseNotice{unheld}}, nil
+		}
+		client := &scriptedLeadClient{responses: []ax.Value{
+			leadToolCall("", tc.questions...),
+			leadReply(StatusAnswered, "The support role change is awaiting admin approval."),
+		}}
+		resp, err := newTestLead(t, Config{}, client, delegate).Run(context.Background(), Request{Instruction: "Add the support role."})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if resp.Status != tc.status {
+			t.Fatalf("%s: status = %s, want %s", tc.name, resp.Status, tc.status)
+		}
+		var got int
+		for _, notice := range resp.Notices {
+			if notice.Kind == noticeApprovalClaimNotHeld {
+				got++
+			}
+		}
+		if got != tc.notices {
+			t.Fatalf("%s: %d unheld-claim notices, want %d: %+v", tc.name, got, tc.notices, resp.Notices)
+		}
+	}
+}
