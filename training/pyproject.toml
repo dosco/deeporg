@@ -26,16 +26,17 @@ classifiers = [
 ]
 
 # axllm.train (ax-step/1 revision 2) first shipped in axllm 25.5.0; code_reply and
-# pass_rate_interval, which graphjin_env uses, in 25.6.0.
-dependencies = ["axllm>=25.6.0"]
+# pass_rate_interval, which graphjin_env uses, in 25.6.0; axllm.train.verl_data,
+# which writes verl rows without verl, in 25.6.1.
+dependencies = ["axllm>=25.6.1"]
 
 # Engine adapters live in graphjin_env_integrations and are Ax's own adapters
 # pointed at the step server, so each extra is axllm's for that engine (which
 # pins the engine versions Ax tests against), plus what DeepORG's scripts use.
 [project.optional-dependencies]
-trl = ["axllm[trl]>=25.6.0", "accelerate", "peft"]
-verl = ["axllm[verl]>=25.6.0"]
-tinker = ["axllm[tinker]>=25.6.0", "tinker>=0.42"]
+trl = ["axllm[trl]>=25.6.1", "accelerate", "peft"]
+verl = ["axllm[verl]>=25.6.1"]
+tinker = ["axllm[tinker]>=25.6.1", "tinker>=0.42"]
 
 [project.urls]
 Homepage = "https://deeporg.io"

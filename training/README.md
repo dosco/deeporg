@@ -162,8 +162,8 @@ Notes per library:
 - **verl.** Point `actor_rollout_ref.rollout.agent.agent_loop_config_path` at
   `integrations/verl/agent_loop.yaml` and write the data with
   `python3 -m graphjin_env_integrations.verl.dataset` (Ax's `example_rows`
-  over the step server's examples; it imports verl, so run it with the verl
-  extra installed). The reward goes on the
+  over the step server's examples; it does not need verl installed). The
+  reward goes on the
   output, so no verl reward function is involved. Set
   `actor_rollout_ref.rollout.prompt_length` above the executor's first prompt
   (several thousand tokens); the loop raises if it is not.

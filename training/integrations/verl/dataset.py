@@ -1,7 +1,7 @@
 """Write a verl dataset of DeepORG tasks.
 
 verl reads parquet rows with a ``prompt`` (chat messages) and, for agent
-loops, an ``agent_name``. The rows are Ax's (``axllm.train.verl.example_rows``):
+loops, an ``agent_name``. The rows are Ax's (``axllm.train.verl_data.example_rows``):
 each carries the step server's example for one task (its id, slug and
 category) in ``extra_info.example``, and the agent loop asks the server for the
 real prompt, so the file never carries a copy that could drift from what the
@@ -9,8 +9,8 @@ environment renders.
 
     python3 -m graphjin_env_integrations.verl.dataset --env http://127.0.0.1:8090 --out train.parquet
 
-Run it where verl is installed (``pip install -e 'training[verl]'``): Ax's
-``example_rows`` lives in ``axllm.train.verl``, which imports verl.
+Writing the file does not need verl: ``axllm.train.verl_data`` does not import
+it, so the dataset can be made on a machine that only runs the step server.
 """
 
 from __future__ import annotations
@@ -18,7 +18,7 @@ from __future__ import annotations
 import argparse
 from typing import Any
 
-from axllm.train.verl import example_rows
+from axllm.train.verl_data import example_rows
 
 from graphjin_env import task_examples
 
