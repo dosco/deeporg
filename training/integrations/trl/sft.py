@@ -3,8 +3,10 @@
 Each record is ``{"messages": [...]}`` whose last message is the reply the
 policy must learn. The prompt also contains assistant-role messages — the
 executor's few-shot examples — so training on "every assistant message" would
-teach the examples. The records are therefore split into TRL's
-prompt/completion form, where only the completion carries loss.
+teach the examples. Ax's ``axllm.train.trl.sft_dataset`` therefore splits
+each record into TRL's prompt/completion form, where only the completion
+carries loss; this module adds the check that every executor target is a
+reply the executor accepts.
 
     python3 -m graphjin_env_integrations.trl.sft sft.jsonl --model Qwen/Qwen2.5-0.5B-Instruct --out ./sft-out
 """
@@ -15,29 +17,31 @@ import argparse
 import json
 from typing import Any
 
-from datasets import Dataset
+from axllm.train.trl import sft_dataset
 
 from graphjin_env import program_from_reply
 
 
-def prompt_completion_rows(path: str) -> list[dict[str, Any]]:
-    """Records as TRL prompt/completion rows, refusing any target the executor would refuse."""
-    rows = []
+def load_records(path: str) -> list[dict[str, Any]]:
+    """The records in ``path``, refusing an executor target the executor would refuse.
+
+    Ax's :func:`~axllm.train.trl.sft_dataset` splits each record before its
+    last message, so only the reply carries loss.
+    """
+    records = []
     with open(path, encoding="utf-8") as handle:
         for number, line in enumerate(handle, 1):
             if not line.strip():
                 continue
             record = json.loads(line)
-            messages = record["messages"]
-            target = messages[-1]
-            if target.get("role") != "assistant":
-                raise ValueError(f"record {number}: the last message is not the assistant's reply")
-            if record.get("stage", "executor") in ("executor", "finalize") and program_from_reply(target["content"]) is None:
+            target = (record.get("messages") or [{}])[-1]
+            if (record.get("stage", "executor") in ("executor", "finalize")
+                    and program_from_reply(str(target.get("content", ""))) is None):
                 raise ValueError(
                     f"record {number}: the target is not a reply the executor accepts — rebuild the "
                     "corpus with the current sft_from_export.py")
-            rows.append({"prompt": messages[:-1], "completion": [target]})
-    return rows
+            records.append(record)
+    return records
 
 
 def main() -> int:
@@ -55,7 +59,7 @@ def main() -> int:
 
     from trl import SFTConfig, SFTTrainer
 
-    dataset = Dataset.from_list(prompt_completion_rows(args.records))
+    dataset = sft_dataset(load_records(args.records))
     peft_config = None
     if args.lora:
         from peft import LoraConfig

@@ -6,10 +6,10 @@ server keeping the sampled ids and log-probabilities, and returns one sequence
 — the first trained turn plus its parse retries — with the run's score as the
 reward. Given the step server as its program, it trains the server's stages,
 opens no more episodes per process than the server's capacity, and plays an
-episode lost to 410, 504 or 503 again. This subclass adds only DeepORG's
-sample shape: a sample names its task in ``extra_info.slug`` (rows from
-``graphjin_env_integrations.verl.dataset``), and the output carries the
-server's pass flag.
+episode lost to 410, 504 or 503 again. This subclass adds only the reward
+profile, rows written before the dataset used Ax's ``example_rows`` (which
+named their task in ``extra_info.slug``), and the server's pass flag in the
+output.
 
 Register it in the agent loop config verl reads from
 ``actor_rollout_ref.rollout.agent.agent_loop_config_path``::
@@ -31,16 +31,11 @@ from graphjin_env import grade, step_agent
 
 
 def task_of(kwargs: dict[str, Any]) -> dict[str, Any]:
-    """The example a sample stands for: ``extra_info.slug``, else the prompt's last message as the slug."""
+    """The example a sample stands for: an older row's ``extra_info.slug``, else Ax's ``example_of``."""
     extra = kwargs.get("extra_info") or {}
-    if isinstance(extra, dict) and extra.get("slug"):
+    if isinstance(extra, dict) and extra.get("slug") and not isinstance(extra.get("example"), dict):
         return {"slug": str(extra["slug"])}
-    if isinstance(extra, dict) and isinstance(extra.get("example"), dict):
-        return example_of(kwargs)
-    prompt = kwargs.get("raw_prompt")
-    if prompt is not None and len(prompt) and isinstance(prompt[-1], dict):
-        return {"slug": str(prompt[-1].get("content", ""))}
-    raise ValueError("a DeepORG sample needs extra_info.slug or a raw_prompt naming the task")
+    return example_of(kwargs)
 
 
 @register("deeporg")

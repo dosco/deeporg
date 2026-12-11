@@ -45,9 +45,7 @@ from axllm.train import check_reply as _ax_check_reply
 TRAINED_STAGES = frozenset({"executor", "finalize"})
 
 EXECUTOR_FIELD = "javascriptCode"
-_EXECUTOR_LABEL = "Javascript Code:"
 _OUTPUT_FUNCTION = "__axOutput"
-OUTPUT_FUNCTION = _OUTPUT_FUNCTION
 _JSON_RULE = "Return one valid JSON object"
 _EXECUTOR_CONTRACT = {"codeFieldName": EXECUTOR_FIELD, "codeFieldTitle": "Javascript Code"}
 
@@ -61,29 +59,6 @@ def executor_reply(program: str) -> str:
     return json.dumps({EXECUTOR_FIELD: program})
 
 
-def reply_from_call(name: str, arguments: Any) -> str:
-    """The reply text for a native tool call a model made in place of a reply.
-
-    Chat models trained on tool use often answer the prompt's function list
-    with a structured call, which a renderer parses out of the message text.
-    A call to the output function (``__axOutput``, offered in function mode)
-    carries the reply as its arguments, so the arguments are the reply. Any
-    other call, such as ``query_catalog`` called directly, is not an action the
-    executor takes: it is passed on as a JSON object naming the call, so the
-    stage refuses what the model actually did rather than an empty message.
-    """
-    if name == _OUTPUT_FUNCTION:
-        if isinstance(arguments, str):
-            return arguments.strip()
-        return json.dumps(arguments)
-    if isinstance(arguments, str):
-        try:
-            arguments = json.loads(arguments)
-        except ValueError:
-            pass
-    return json.dumps({"name": name, "arguments": arguments})
-
-
 def program_from_reply(text: str) -> str | None:
     """The program an executor reply carries, or None if the stage would refuse it."""
     if not (text or "").strip():
@@ -93,29 +68,6 @@ def program_from_reply(text: str) -> str | None:
     except ValueError:
         return None
     return program if program.strip() else None
-
-
-def output_schema(observation: dict[str, Any] | None) -> dict[str, Any] | None:
-    """The JSON schema the observed stage's reply must satisfy.
-
-    The schema arrives in one of two places depending on the contract: inside
-    ``response_format`` in JSON-schema mode, or as the ``__axOutput`` function's
-    parameters in function mode. Either way it is the same object, and it is
-    what a constrained decoder wants.
-    """
-    if not observation:
-        return None
-    response_format = observation.get("response_format") or {}
-    if isinstance(response_format, dict):
-        outer = response_format.get("schema") or response_format.get("json_schema") or {}
-        if isinstance(outer, dict) and isinstance(outer.get("schema"), dict):
-            return outer["schema"]
-    for function in observation.get("functions") or []:
-        if isinstance(function, dict) and function.get("name") == _OUTPUT_FUNCTION:
-            parameters = function.get("parameters")
-            if isinstance(parameters, dict):
-                return parameters
-    return None
 
 
 def reply_contract(
@@ -146,47 +98,3 @@ def reply_contract(
     if _JSON_RULE in system:
         return CONTRACT_JSON_SCHEMA
     return CONTRACT_UNKNOWN
-
-
-def check_reply(observation: dict[str, Any] | None, text: str) -> tuple[bool, str]:
-    """Whether the observed stage would accept ``text``, and why not if it would not.
-
-    The executor is checked by :func:`program_from_reply`, which applies Ax's
-    rules, as the server does. Any other stage is checked against its own output schema: a JSON
-    object holding every required field with the declared type. That second
-    check is necessary rather than sufficient — the server also applies the
-    field descriptions — and is meant for catching a reply that cannot
-    possibly parse, not for certifying one that will.
-    """
-    stage = (observation or {}).get("stage", "")
-    if stage == "executor":
-        if program_from_reply(text) is None:
-            return False, "the executor's reply carries the program under javascriptCode, or is the program itself"
-        return True, ""
-    schema = output_schema(observation)
-    stripped = (text or "").strip()
-    try:
-        decoded = json.loads(stripped)
-    except ValueError:
-        return False, "the reply is not a JSON object"
-    if not isinstance(decoded, dict):
-        return False, "the reply is not a JSON object"
-    if not schema:
-        return True, ""
-    properties = schema.get("properties") or {}
-    for name in schema.get("required") or []:
-        if name not in decoded:
-            return False, f"the reply is missing the required field {name!r}"
-    for name, value in decoded.items():
-        spec = properties.get(name)
-        if not isinstance(spec, dict):
-            continue
-        allowed = spec.get("type")
-        allowed = allowed if isinstance(allowed, list) else [allowed]
-        if value is None and "null" in allowed:
-            continue
-        if "string" in allowed and not isinstance(value, str) and allowed == ["string"]:
-            return False, f"the field {name!r} must be a string"
-        if "enum" in spec and value not in spec["enum"]:
-            return False, f"the field {name!r} must be one of {spec['enum']}"
-    return True, ""

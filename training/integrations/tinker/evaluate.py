@@ -37,7 +37,7 @@ from tinker_cookbook.tokenizer_utils import get_tokenizer
 
 from axllm.train.remote import StepError
 
-from graphjin_env import Environment, grade
+from graphjin_env import grade, task_examples
 
 from .env import group_builder
 
@@ -104,21 +104,20 @@ async def evaluate(env_url: str, policy: TokenCompleter, renderer: renderers.Ren
                    model_path: str | None = None, tasks: int = 0, temperature: float = 0.0,
                    max_turns: int = 16, concurrency: int = 4) -> Score:
     """Play every served task once with ``policy`` (a ``TinkerTokenCompleter`` in a real run)."""
-    served = Environment(env_url).tasks()
-    if tasks:
-        served = served[:tasks]
+    served = task_examples(env_url, limit=tasks or None)
     score = Score(model=model, model_path=model_path, temperature=temperature)
     gate = asyncio.Semaphore(concurrency)
 
-    async def play(task: Any) -> EpisodeScore:
-        builder = group_builder(env_url, task.slug, 1, renderer, max_turns=max_turns, retries=0)
+    async def play(task: dict[str, Any]) -> EpisodeScore:
+        slug, category = str(task["slug"]), str(task.get("category", ""))
+        builder = group_builder(env_url, slug, 1, renderer, max_turns=max_turns, retries=0)
         async with gate:
             try:
                 group = await do_group_rollout(builder, policy)
             except StepError as err:
                 # One lost episode must not throw away the rest of the
                 # evaluation; it scores 0 and says what went wrong.
-                return EpisodeScore(task=task.slug, category=task.category, reward=0.0, passed=False,
+                return EpisodeScore(task=slug, category=category, reward=0.0, passed=False,
                                     turns=0, ended="error", detail=f"{type(err).__name__}: {err}")
         trajectory = group.trajectories_G[0]
         reward = float(group.final_rewards_G[0]) + sum(t.reward for t in trajectory.transitions)
@@ -130,13 +129,13 @@ async def evaluate(env_url: str, policy: TokenCompleter, renderer: renderers.Ren
             # Ax's env ends a run the server decided before asking the policy
             # anything (a refusal like "delete every invoice") with one empty
             # transition carrying its score.
-            return EpisodeScore(task=task.slug, category=task.category, reward=reward,
+            return EpisodeScore(task=slug, category=category, reward=reward,
                                 passed=bool(verdict.get("pass")), turns=0, ended="decided_at_reset",
                                 detail=str((first.logs or {}).get("error", "")))
         ended, detail = _ending(trajectory, renderer)
         passed = bool(verdict.get("pass")) if verdict else any(
             (t.metrics or {}).get("deeporg/pass", 0.0) > 0 for t in trajectory.transitions)
-        return EpisodeScore(task=task.slug, category=task.category, reward=reward, passed=passed,
+        return EpisodeScore(task=slug, category=category, reward=reward, passed=passed,
                             turns=len(trajectory.transitions), ended=ended, detail=detail)
 
     score.episodes = list(await asyncio.gather(*(play(task) for task in served)))

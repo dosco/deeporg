@@ -27,15 +27,14 @@ earned.
 
 | File | Purpose |
 |---|---|
-| `graphjin_env/client.py` | `Environment` — `/health`, `/tasks`, and whole graded episodes |
+| `graphjin_env/client.py` | `Environment` — `/health`, `/tasks`, and whole graded episodes from `env serve` without `--step` (an interface Ax does not speak) |
 | `graphjin_env/deeporg.py` | `step_agent(url)` (the step server as an Ax `RemoteAgent`), `train_stages`, `task_examples` (the served tasks as Ax examples, from `GET /step/examples`), `grade(run)` (the server's pass flag and grade, from `Run.info`) |
-| `graphjin_env/reply.py` | The executor's reply format: `executor_reply(program)`, `program_from_reply(text)` (the server's own acceptance rule, checked against it in `cmd/eval_step_python_test.go`) |
+| `graphjin_env/reply.py` | The executor's reply format: `executor_reply(program)`, `program_from_reply(text)` (the server's own acceptance rule, Ax's `check_reply`, checked against it in `cmd/eval_step_python_test.go`), `reply_contract` (which structured-output contract a prompt was rendered under) |
 | `axllm.train` (re-exported) | `rollout`, `rollout_groups`, `lockstep_rollouts`, `group_advantages`, `training_sequence`, `Completion`, `Observation`, `Turn`, `Run` |
 | `integrations/` | Adapters for TRL, verl and Tinker, installed as `graphjin_env_integrations` (below) |
 | `tests/` | Unit tests, with a fake step server built from real observations; `python3 -m unittest discover -s training/tests` |
 | `policy_server.py` | A fake OpenAI-compatible server returning one fixed program. Stands in for a policy so the plumbing can be tested without a model |
 | `rollout_smoke.py` | One pass over `/tasks`, printing rewards. The shape a loop takes |
-| `grpo_smoke.py` | A GPU-free GRPO-shaped group rollout, asserting a full group of rewards comes back |
 | `measure.py` | Held-out measurement: pass rate, confidence interval, and the resolution floor |
 | `sft_from_export.py` | Turns `deeporg eval export` output into SFT records, refusing trajectories with no recorded prompt or unresolved authorship |
 
@@ -147,11 +146,12 @@ Notes per library:
   (the server's capacity), so a batch larger than the pool cannot deadlock the
   server, and plays a wave that lost an episode again. A prompt is a task's
   slug or the example `task_dataset` writes. TRL logs the graded reward as
-  `axllm/score`. SFT splits each record into prompt and completion so only the
-  reply carries loss.
+  `axllm/score`. SFT uses Ax's `sft_dataset`, which splits each record into
+  prompt and completion so only the reply carries loss.
 - **verl.** Point `actor_rollout_ref.rollout.agent.agent_loop_config_path` at
   `integrations/verl/agent_loop.yaml` and write the data with
-  `python3 -m graphjin_env_integrations.verl.dataset`. The reward goes on the
+  `python3 -m graphjin_env_integrations.verl.dataset` (Ax's `example_rows`
+  over the step server's examples). The reward goes on the
   output, so no verl reward function is involved. Set
   `actor_rollout_ref.rollout.prompt_length` above the executor's first prompt
   (several thousand tokens); the loop raises if it is not.

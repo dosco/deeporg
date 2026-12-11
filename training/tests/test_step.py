@@ -14,7 +14,7 @@ import unittest
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 sys.path.insert(0, os.path.dirname(__file__))
 
-from fake_step_server import FakeStepServer, load_fixture  # noqa: E402
+from fake_step_server import FakeStepServer, check_reply, load_fixture, output_schema  # noqa: E402
 from graphjin_env import (  # noqa: E402
     Completion,
     EpisodeGone,
@@ -24,7 +24,6 @@ from graphjin_env import (  # noqa: E402
     executor_reply,
     grade,
     lockstep_rollouts,
-    output_schema,
     program_from_reply,
     reply_contract,
     rollout,
@@ -32,7 +31,6 @@ from graphjin_env import (  # noqa: E402
     task_examples,
     train_stages,
 )
-from graphjin_env.reply import check_reply, reply_from_call  # noqa: E402
 
 PASSING = ('const res = await execute_graphql({query: "query { support_tickets { count_id } }"});\n'
            'await final({status: "answered", answer: String(res.data.support_tickets[0].count_id)});')
@@ -97,19 +95,7 @@ class ReplyContractTest(unittest.TestCase):
         self.assertEqual(schema["required"], ["javascriptCode"])
         self.assertNotIn("__order", json.dumps(json_mode["response_format"]))
 
-    def test_a_tool_call_to_the_output_function_is_the_reply(self) -> None:
-        # Inkling on Tinker answered with native tool calls; the output
-        # function's arguments are the reply, any other call is refused.
-        observation = load_fixture("executor_function.json")["observation"]
-        arguments = json.dumps({"javascriptCode": PASSING})
-        self.assertTrue(check_reply(observation, reply_from_call("__axOutput", arguments))[0])
-        self.assertTrue(check_reply(observation, reply_from_call("__axOutput", {"javascriptCode": PASSING}))[0])
-        direct = reply_from_call("query_catalog", '{"id": "table:app:main.payments"}')
-        self.assertFalse(check_reply(observation, direct)[0])
-        self.assertEqual(json.loads(direct), {"name": "query_catalog",
-                                              "arguments": {"id": "table:app:main.payments"}})
-
-    def test_check_reply_uses_the_stage(self) -> None:
+    def test_the_fake_checks_the_executor_with_ax_rules(self) -> None:
         observation = load_fixture("executor_json_schema.json")["observation"]
         self.assertTrue(check_reply(observation, executor_reply(PASSING))[0])
         self.assertFalse(check_reply(observation, json.dumps({"code": PASSING}))[0])

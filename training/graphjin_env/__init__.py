@@ -32,12 +32,9 @@ from .client import Environment, Episode, Task
 from .deeporg import grade, step_agent, task_examples, train_stages
 from .reply import (
     TRAINED_STAGES,
-    check_reply,
     executor_reply,
-    output_schema,
     program_from_reply,
     reply_contract,
-    reply_from_call,
 )
 
 # Errors after which the attempt can simply be run again.
@@ -73,8 +70,5 @@ __all__ = [
     "grade",
     "executor_reply",
     "program_from_reply",
-    "check_reply",
-    "output_schema",
     "reply_contract",
-    "reply_from_call",
 ]

@@ -103,7 +103,9 @@ class VerlAgentLoopTest(unittest.TestCase):
 
     @staticmethod
     def sample(slug: str) -> dict:
-        return {"raw_prompt": [{"role": "user", "content": slug}], "extra_info": {"slug": slug, "index": 0}}
+        # The row shape graphjin_env_integrations.verl.dataset writes (Ax's example_rows).
+        return {"raw_prompt": [{"role": "user", "content": json.dumps({"slug": slug})}],
+                "extra_info": {"example": {"slug": slug}, "index": 0}}
 
     def test_a_refused_reply_and_its_retry_become_one_masked_sequence(self) -> None:
         loop, manager = self.loop([REFUSED, executor_reply(PASSING)])

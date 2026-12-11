@@ -4,6 +4,6 @@
 """
 
 from .grpo import HFPolicy, deeporg_reward, make_rollout_func, task_dataset
-from .sft import prompt_completion_rows
+from .sft import load_records
 
-__all__ = ["HFPolicy", "deeporg_reward", "make_rollout_func", "task_dataset", "prompt_completion_rows"]
+__all__ = ["HFPolicy", "deeporg_reward", "make_rollout_func", "task_dataset", "load_records"]

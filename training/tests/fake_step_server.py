@@ -11,7 +11,7 @@ refuses. This one is built from the real server's own material:
 
 * Observations are the ones a live server sent (``fixtures/*.json``), so the
   messages, the response format and their sizes are real.
-* A reply is accepted by :func:`graphjin_env.reply.program_from_reply`, whose
+* An executor reply is accepted by :func:`graphjin_env.reply.program_from_reply`, whose
   rules ``TestPythonReplyRulesMatchTheServer`` (cmd/eval_step_python_test.go)
   checks against a live server. A refused reply produces what the real one
   produces: the same stage asked again, with the refused reply and a
@@ -39,7 +39,43 @@ from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any, Callable
 
-from graphjin_env.reply import check_reply, program_from_reply
+from graphjin_env.reply import program_from_reply
+
+OUTPUT_FUNCTION = "__axOutput"
+
+
+def output_schema(observation: dict[str, Any] | None) -> dict[str, Any] | None:
+    """The JSON schema a stage's reply must satisfy, in either contract."""
+    if not observation:
+        return None
+    response_format = observation.get("response_format") or {}
+    if isinstance(response_format, dict):
+        outer = response_format.get("schema") or response_format.get("json_schema") or {}
+        if isinstance(outer, dict) and isinstance(outer.get("schema"), dict):
+            return outer["schema"]
+    for function in observation.get("functions") or []:
+        if isinstance(function, dict) and function.get("name") == OUTPUT_FUNCTION:
+            parameters = function.get("parameters")
+            if isinstance(parameters, dict):
+                return parameters
+    return None
+
+
+def check_reply(observation: dict[str, Any] | None, text: str) -> tuple[bool, str]:
+    """Whether the observed stage would take ``text``: Ax's rule for the
+    executor, the stage's required fields for any other (the responder)."""
+    if (observation or {}).get("stage") == "executor":
+        return (program_from_reply(text) is not None, "")
+    try:
+        decoded = json.loads((text or "").strip())
+    except ValueError:
+        return False, "the reply is not a JSON object"
+    if not isinstance(decoded, dict):
+        return False, "the reply is not a JSON object"
+    for name in (output_schema(observation) or {}).get("required") or []:
+        if name not in decoded:
+            return False, f"the reply is missing the required field {name!r}"
+    return True, ""
 
 FIXTURES = os.path.join(os.path.dirname(__file__), "fixtures")
 

@@ -140,23 +140,25 @@ class TRLSFTRowsTest(unittest.TestCase):
         return handle.name
 
     def test_rows_put_only_the_reply_in_the_completion(self) -> None:
-        from graphjin_env_integrations.trl.sft import prompt_completion_rows
+        from axllm.train.trl import sft_dataset
+
+        from graphjin_env_integrations.trl.sft import load_records
 
         messages = [{"role": "system", "content": "s"}, {"role": "user", "content": "example"},
                     {"role": "assistant", "content": "a few-shot example"}, {"role": "user", "content": "q"},
                     {"role": "assistant", "content": executor_reply(PASSING)}]
-        rows = prompt_completion_rows(self.write([{"stage": "executor", "messages": messages}]))
+        rows = sft_dataset(load_records(self.write([{"stage": "executor", "messages": messages}])))
         self.assertEqual(rows[0]["prompt"], messages[:-1])
         self.assertEqual(rows[0]["completion"], messages[-1:])
 
     def test_a_target_the_executor_would_refuse_is_rejected(self) -> None:
-        from graphjin_env_integrations.trl.sft import prompt_completion_rows
+        from graphjin_env_integrations.trl.sft import load_records
 
         for target in (json.dumps({"sql": "SELECT 1"}), json.dumps([PASSING])):
             path = self.write([{"stage": "executor", "messages": [
                 {"role": "user", "content": "q"}, {"role": "assistant", "content": target}]}])
             with self.assertRaisesRegex(ValueError, "not a reply the executor accepts"):
-                prompt_completion_rows(path)
+                load_records(path)
 
 
 if __name__ == "__main__":
