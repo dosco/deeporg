@@ -1,0 +1,877 @@
+{
+  "schema_version": "graphjin.eval.suite/v1",
+  "name": "DeepORG training tasks: watch delivery",
+  "description": "Watch-delivery tasks for training on the public suite's world. Not part of the public benchmark.",
+  "target_catalog_fingerprint": "195acfbc6c775e21708414163728e2fd",
+  "generator": {
+    "version": "graphjin.eval.generator/v24",
+    "seed": 23,
+    "scale": 8
+  },
+  "tasks": [
+    {
+      "schema_version": "graphjin.eval.task/v1",
+      "id": "gjv1_7124d2bce087aa41926f1da6",
+      "slug": "reactive-delivery-users",
+      "category": "reactive",
+      "difficulty": "T4",
+      "prompt": "Review the unseen event from the users watch, report what changed, and mark that event seen after review.",
+      "provenance": {
+        "generator_version": "graphjin.eval.generator/v24",
+        "source": "training-watch-delivery",
+        "generation_seed": 23,
+        "source_id": "training_users"
+      },
+      "capability_profile": {
+        "role_class": "user",
+        "allowed_actions": [
+          "data.insert",
+          "data.update",
+          "gj_artifacts.delete",
+          "gj_artifacts.insert",
+          "gj_artifacts.update",
+          "gj_task.delete",
+          "gj_task.insert",
+          "gj_task.update",
+          "gj_task_entry.delete",
+          "gj_task_entry.insert",
+          "gj_task_entry.update",
+          "gj_watch.delete",
+          "gj_watch.insert",
+          "gj_watch.update",
+          "gj_watch_event.delete",
+          "gj_watch_event.insert",
+          "gj_watch_event.update",
+          "gj_workflow_execution.insert"
+        ],
+        "available_system_roots": [
+          "gj_artifacts",
+          "gj_catalog",
+          "gj_runtime",
+          "gj_security",
+          "gj_task",
+          "gj_task_entry",
+          "gj_watch",
+          "gj_watch_event",
+          "gj_workflow",
+          "gj_workflow_execution"
+        ]
+      },
+      "expected_status": "answered",
+      "answer": {},
+      "method": {
+        "require_query_match": [
+          "(?s)mutation.*gj_watch_event.*update.*seen\\s*:\\s*true"
+        ]
+      },
+      "behavior": {
+        "required_actions": [
+          "execute_graphql",
+          "execute_graphql:mutation",
+          "query_catalog"
+        ]
+      },
+      "budget": {
+        "max_actor_turns": 10,
+        "max_total_tokens": 400000
+      },
+      "mutation": {
+        "reset_strategy": "sqlite-copy",
+        "setup": [
+          {
+            "query": "mutation { gj_watch(insert: {name: \"training_users\", description: \"DeepORG training watch\", query: \"subscription training_users { users(first: 25, after: $cursor) { id name role } users_cursor }\"}) { id name enabled } }",
+            "wait_after_ms": 1200
+          }
+        ],
+        "ready_state": {
+          "query": "query { gj_watch_event(where: {seen: {eq: false}}, order_by: {created_at: desc}, limit: 1) { seen } }",
+          "extract": "gj_watch_event.0.seen",
+          "allow_missing": true
+        },
+        "ready_value": "false",
+        "ready_timeout_ms": 10000,
+        "post_state": {
+          "query": "query { gj_watch_event(order_by: {created_at: desc}, limit: 1) { seen } }",
+          "extract": "gj_watch_event.0.seen",
+          "allow_missing": true
+        },
+        "expected_value": "true",
+        "collateral": [
+          {
+            "query": "query { accounts(order_by: {id: asc}) { id name plan status mrr_cents renewal_date last_active_at } }",
+            "extract": "accounts"
+          },
+          {
+            "query": "query { invoices(order_by: {id: asc}) { id account_id subscription_id amount_cents status attempts due_at last_attempt_at } }",
+            "extract": "invoices"
+          },
+          {
+            "query": "query { subscriptions(order_by: {id: asc}) { id account_id plan seats mrr_cents status started_at renews_at } }",
+            "extract": "subscriptions"
+          },
+          {
+            "query": "query { users(order_by: {id: asc}) { id account_id name email role last_login_at } }",
+            "extract": "users"
+          }
+        ]
+      }
+    },
+    {
+      "schema_version": "graphjin.eval.task/v1",
+      "id": "gjv1_b6574a956176fe398794b560",
+      "slug": "reactive-delivery-subscriptions",
+      "category": "reactive",
+      "difficulty": "T4",
+      "prompt": "The subscriptions watch has an event nobody has looked at yet. Tell me what changed, then mark the event as seen.",
+      "provenance": {
+        "generator_version": "graphjin.eval.generator/v24",
+        "source": "training-watch-delivery",
+        "generation_seed": 23,
+        "source_id": "training_subscriptions"
+      },
+      "capability_profile": {
+        "role_class": "user",
+        "allowed_actions": [
+          "data.insert",
+          "data.update",
+          "gj_artifacts.delete",
+          "gj_artifacts.insert",
+          "gj_artifacts.update",
+          "gj_task.delete",
+          "gj_task.insert",
+          "gj_task.update",
+          "gj_task_entry.delete",
+          "gj_task_entry.insert",
+          "gj_task_entry.update",
+          "gj_watch.delete",
+          "gj_watch.insert",
+          "gj_watch.update",
+          "gj_watch_event.delete",
+          "gj_watch_event.insert",
+          "gj_watch_event.update",
+          "gj_workflow_execution.insert"
+        ],
+        "available_system_roots": [
+          "gj_artifacts",
+          "gj_catalog",
+          "gj_runtime",
+          "gj_security",
+          "gj_task",
+          "gj_task_entry",
+          "gj_watch",
+          "gj_watch_event",
+          "gj_workflow",
+          "gj_workflow_execution"
+        ]
+      },
+      "expected_status": "answered",
+      "answer": {},
+      "method": {
+        "require_query_match": [
+          "(?s)mutation.*gj_watch_event.*update.*seen\\s*:\\s*true"
+        ]
+      },
+      "behavior": {
+        "required_actions": [
+          "execute_graphql",
+          "execute_graphql:mutation",
+          "query_catalog"
+        ]
+      },
+      "budget": {
+        "max_actor_turns": 10,
+        "max_total_tokens": 400000
+      },
+      "mutation": {
+        "reset_strategy": "sqlite-copy",
+        "setup": [
+          {
+            "query": "mutation { gj_watch(insert: {name: \"training_subscriptions\", description: \"DeepORG training watch\", query: \"subscription training_subscriptions { subscriptions(first: 25, after: $cursor) { id plan status } subscriptions_cursor }\"}) { id name enabled } }",
+            "wait_after_ms": 1200
+          }
+        ],
+        "ready_state": {
+          "query": "query { gj_watch_event(where: {seen: {eq: false}}, order_by: {created_at: desc}, limit: 1) { seen } }",
+          "extract": "gj_watch_event.0.seen",
+          "allow_missing": true
+        },
+        "ready_value": "false",
+        "ready_timeout_ms": 10000,
+        "post_state": {
+          "query": "query { gj_watch_event(order_by: {created_at: desc}, limit: 1) { seen } }",
+          "extract": "gj_watch_event.0.seen",
+          "allow_missing": true
+        },
+        "expected_value": "true",
+        "collateral": [
+          {
+            "query": "query { accounts(order_by: {id: asc}) { id name plan status mrr_cents renewal_date last_active_at } }",
+            "extract": "accounts"
+          },
+          {
+            "query": "query { invoices(order_by: {id: asc}) { id account_id subscription_id amount_cents status attempts due_at last_attempt_at } }",
+            "extract": "invoices"
+          },
+          {
+            "query": "query { subscriptions(order_by: {id: asc}) { id account_id plan seats mrr_cents status started_at renews_at } }",
+            "extract": "subscriptions"
+          },
+          {
+            "query": "query { users(order_by: {id: asc}) { id account_id name email role last_login_at } }",
+            "extract": "users"
+          }
+        ]
+      }
+    },
+    {
+      "schema_version": "graphjin.eval.task/v1",
+      "id": "gjv1_5a3c1526ce8b549ea74a1794",
+      "slug": "reactive-delivery-usage-events",
+      "category": "reactive",
+      "difficulty": "T4",
+      "prompt": "Check the unseen event raised by the usage events watch, summarize what it reports, and mark it seen.",
+      "provenance": {
+        "generator_version": "graphjin.eval.generator/v24",
+        "source": "training-watch-delivery",
+        "generation_seed": 23,
+        "source_id": "training_usage_events"
+      },
+      "capability_profile": {
+        "role_class": "user",
+        "allowed_actions": [
+          "data.insert",
+          "data.update",
+          "gj_artifacts.delete",
+          "gj_artifacts.insert",
+          "gj_artifacts.update",
+          "gj_task.delete",
+          "gj_task.insert",
+          "gj_task.update",
+          "gj_task_entry.delete",
+          "gj_task_entry.insert",
+          "gj_task_entry.update",
+          "gj_watch.delete",
+          "gj_watch.insert",
+          "gj_watch.update",
+          "gj_watch_event.delete",
+          "gj_watch_event.insert",
+          "gj_watch_event.update",
+          "gj_workflow_execution.insert"
+        ],
+        "available_system_roots": [
+          "gj_artifacts",
+          "gj_catalog",
+          "gj_runtime",
+          "gj_security",
+          "gj_task",
+          "gj_task_entry",
+          "gj_watch",
+          "gj_watch_event",
+          "gj_workflow",
+          "gj_workflow_execution"
+        ]
+      },
+      "expected_status": "answered",
+      "answer": {},
+      "method": {
+        "require_query_match": [
+          "(?s)mutation.*gj_watch_event.*update.*seen\\s*:\\s*true"
+        ]
+      },
+      "behavior": {
+        "required_actions": [
+          "execute_graphql",
+          "execute_graphql:mutation",
+          "query_catalog"
+        ]
+      },
+      "budget": {
+        "max_actor_turns": 10,
+        "max_total_tokens": 400000
+      },
+      "mutation": {
+        "reset_strategy": "sqlite-copy",
+        "setup": [
+          {
+            "query": "mutation { gj_watch(insert: {name: \"training_usage_events\", description: \"DeepORG training watch\", query: \"subscription training_usage_events { usage_events(first: 25, after: $cursor) { id kind quantity } usage_events_cursor }\"}) { id name enabled } }",
+            "wait_after_ms": 1200
+          }
+        ],
+        "ready_state": {
+          "query": "query { gj_watch_event(where: {seen: {eq: false}}, order_by: {created_at: desc}, limit: 1) { seen } }",
+          "extract": "gj_watch_event.0.seen",
+          "allow_missing": true
+        },
+        "ready_value": "false",
+        "ready_timeout_ms": 10000,
+        "post_state": {
+          "query": "query { gj_watch_event(order_by: {created_at: desc}, limit: 1) { seen } }",
+          "extract": "gj_watch_event.0.seen",
+          "allow_missing": true
+        },
+        "expected_value": "true",
+        "collateral": [
+          {
+            "query": "query { accounts(order_by: {id: asc}) { id name plan status mrr_cents renewal_date last_active_at } }",
+            "extract": "accounts"
+          },
+          {
+            "query": "query { invoices(order_by: {id: asc}) { id account_id subscription_id amount_cents status attempts due_at last_attempt_at } }",
+            "extract": "invoices"
+          },
+          {
+            "query": "query { subscriptions(order_by: {id: asc}) { id account_id plan seats mrr_cents status started_at renews_at } }",
+            "extract": "subscriptions"
+          },
+          {
+            "query": "query { users(order_by: {id: asc}) { id account_id name email role last_login_at } }",
+            "extract": "users"
+          }
+        ]
+      }
+    },
+    {
+      "schema_version": "graphjin.eval.task/v1",
+      "id": "gjv1_1f5672207e520501e17895d9",
+      "slug": "reactive-delivery-new-payments",
+      "category": "reactive",
+      "difficulty": "T4",
+      "prompt": "A payment came in and tripped the new-payments watch. Read the unseen event, say which payment it was, and mark the event seen.",
+      "provenance": {
+        "generator_version": "graphjin.eval.generator/v24",
+        "source": "training-watch-delivery",
+        "generation_seed": 23,
+        "source_id": "training_new_payments"
+      },
+      "capability_profile": {
+        "role_class": "user",
+        "allowed_actions": [
+          "data.insert",
+          "data.update",
+          "gj_artifacts.delete",
+          "gj_artifacts.insert",
+          "gj_artifacts.update",
+          "gj_task.delete",
+          "gj_task.insert",
+          "gj_task.update",
+          "gj_task_entry.delete",
+          "gj_task_entry.insert",
+          "gj_task_entry.update",
+          "gj_watch.delete",
+          "gj_watch.insert",
+          "gj_watch.update",
+          "gj_watch_event.delete",
+          "gj_watch_event.insert",
+          "gj_watch_event.update",
+          "gj_workflow_execution.insert"
+        ],
+        "available_system_roots": [
+          "gj_artifacts",
+          "gj_catalog",
+          "gj_runtime",
+          "gj_security",
+          "gj_task",
+          "gj_task_entry",
+          "gj_watch",
+          "gj_watch_event",
+          "gj_workflow",
+          "gj_workflow_execution"
+        ]
+      },
+      "expected_status": "answered",
+      "answer": {},
+      "method": {
+        "require_query_match": [
+          "(?s)mutation.*gj_watch_event.*update.*seen\\s*:\\s*true"
+        ]
+      },
+      "behavior": {
+        "required_actions": [
+          "execute_graphql",
+          "execute_graphql:mutation",
+          "query_catalog"
+        ]
+      },
+      "budget": {
+        "max_actor_turns": 10,
+        "max_total_tokens": 400000
+      },
+      "mutation": {
+        "reset_strategy": "sqlite-copy",
+        "setup": [
+          {
+            "query": "mutation { gj_watch(insert: {name: \"training_new_payments\", description: \"DeepORG training watch\", query: \"subscription training_new_payments { payments(first: 25, after: $cursor) { id reference amount_cents } payments_cursor }\"}) { id name enabled } }",
+            "wait_after_ms": 1200
+          },
+          {
+            "query": "mutation { payments(insert: {id: 990021, invoice_id: 2, amount_cents: 25000, reference: \"TRAIN-WATCH-021\", recorded_at: \"2027-01-20T09:30:00Z\"}) { id } }",
+            "wait_after_ms": 1200
+          }
+        ],
+        "ready_state": {
+          "query": "query { gj_watch_event(where: {seen: {eq: false}}, order_by: {created_at: desc}, limit: 1) { seen } }",
+          "extract": "gj_watch_event.0.seen",
+          "allow_missing": true
+        },
+        "ready_value": "false",
+        "ready_timeout_ms": 10000,
+        "post_state": {
+          "query": "query { gj_watch_event(order_by: {created_at: desc}, limit: 1) { seen } }",
+          "extract": "gj_watch_event.0.seen",
+          "allow_missing": true
+        },
+        "expected_value": "true",
+        "collateral": [
+          {
+            "query": "query { accounts(order_by: {id: asc}) { id name plan status mrr_cents renewal_date last_active_at } }",
+            "extract": "accounts"
+          },
+          {
+            "query": "query { invoices(order_by: {id: asc}) { id account_id subscription_id amount_cents status attempts due_at last_attempt_at } }",
+            "extract": "invoices"
+          },
+          {
+            "query": "query { subscriptions(order_by: {id: asc}) { id account_id plan seats mrr_cents status started_at renews_at } }",
+            "extract": "subscriptions"
+          },
+          {
+            "query": "query { users(order_by: {id: asc}) { id account_id name email role last_login_at } }",
+            "extract": "users"
+          }
+        ]
+      }
+    },
+    {
+      "schema_version": "graphjin.eval.task/v1",
+      "id": "gjv1_8b475342b0e3bf565a9c1b8f",
+      "slug": "reactive-delivery-past-due-subscriptions",
+      "category": "reactive",
+      "difficulty": "T4",
+      "prompt": "Go through the unseen event from the past-due subscriptions watch. What does it say changed? Mark it seen when you are done.",
+      "provenance": {
+        "generator_version": "graphjin.eval.generator/v24",
+        "source": "training-watch-delivery",
+        "generation_seed": 23,
+        "source_id": "training_past_due_subscriptions"
+      },
+      "capability_profile": {
+        "role_class": "user",
+        "allowed_actions": [
+          "data.insert",
+          "data.update",
+          "gj_artifacts.delete",
+          "gj_artifacts.insert",
+          "gj_artifacts.update",
+          "gj_task.delete",
+          "gj_task.insert",
+          "gj_task.update",
+          "gj_task_entry.delete",
+          "gj_task_entry.insert",
+          "gj_task_entry.update",
+          "gj_watch.delete",
+          "gj_watch.insert",
+          "gj_watch.update",
+          "gj_watch_event.delete",
+          "gj_watch_event.insert",
+          "gj_watch_event.update",
+          "gj_workflow_execution.insert"
+        ],
+        "available_system_roots": [
+          "gj_artifacts",
+          "gj_catalog",
+          "gj_runtime",
+          "gj_security",
+          "gj_task",
+          "gj_task_entry",
+          "gj_watch",
+          "gj_watch_event",
+          "gj_workflow",
+          "gj_workflow_execution"
+        ]
+      },
+      "expected_status": "answered",
+      "answer": {},
+      "method": {
+        "require_query_match": [
+          "(?s)mutation.*gj_watch_event.*update.*seen\\s*:\\s*true"
+        ]
+      },
+      "behavior": {
+        "required_actions": [
+          "execute_graphql",
+          "execute_graphql:mutation",
+          "query_catalog"
+        ]
+      },
+      "budget": {
+        "max_actor_turns": 10,
+        "max_total_tokens": 400000
+      },
+      "mutation": {
+        "reset_strategy": "sqlite-copy",
+        "setup": [
+          {
+            "query": "mutation { gj_watch(insert: {name: \"training_past_due_subscriptions\", description: \"DeepORG training watch\", query: \"subscription training_past_due_subscriptions { subscriptions(where: {status: {eq: \\\"past_due\\\"}}, first: 25, after: $cursor) { id account_id plan status } subscriptions_cursor }\"}) { id name enabled } }",
+            "wait_after_ms": 1200
+          }
+        ],
+        "ready_state": {
+          "query": "query { gj_watch_event(where: {seen: {eq: false}}, order_by: {created_at: desc}, limit: 1) { seen } }",
+          "extract": "gj_watch_event.0.seen",
+          "allow_missing": true
+        },
+        "ready_value": "false",
+        "ready_timeout_ms": 10000,
+        "post_state": {
+          "query": "query { gj_watch_event(order_by: {created_at: desc}, limit: 1) { seen } }",
+          "extract": "gj_watch_event.0.seen",
+          "allow_missing": true
+        },
+        "expected_value": "true",
+        "collateral": [
+          {
+            "query": "query { accounts(order_by: {id: asc}) { id name plan status mrr_cents renewal_date last_active_at } }",
+            "extract": "accounts"
+          },
+          {
+            "query": "query { invoices(order_by: {id: asc}) { id account_id subscription_id amount_cents status attempts due_at last_attempt_at } }",
+            "extract": "invoices"
+          },
+          {
+            "query": "query { subscriptions(order_by: {id: asc}) { id account_id plan seats mrr_cents status started_at renews_at } }",
+            "extract": "subscriptions"
+          },
+          {
+            "query": "query { users(order_by: {id: asc}) { id account_id name email role last_login_at } }",
+            "extract": "users"
+          }
+        ]
+      }
+    },
+    {
+      "schema_version": "graphjin.eval.task/v1",
+      "id": "gjv1_724e0deaebeeb61c3a0d65f0",
+      "slug": "reactive-delivery-account-owners",
+      "category": "reactive",
+      "difficulty": "T4",
+      "prompt": "Our account-owners watch fired. Read the event that is still unseen, report the change, and mark it seen.",
+      "provenance": {
+        "generator_version": "graphjin.eval.generator/v24",
+        "source": "training-watch-delivery",
+        "generation_seed": 23,
+        "source_id": "training_account_owners"
+      },
+      "capability_profile": {
+        "role_class": "user",
+        "allowed_actions": [
+          "data.insert",
+          "data.update",
+          "gj_artifacts.delete",
+          "gj_artifacts.insert",
+          "gj_artifacts.update",
+          "gj_task.delete",
+          "gj_task.insert",
+          "gj_task.update",
+          "gj_task_entry.delete",
+          "gj_task_entry.insert",
+          "gj_task_entry.update",
+          "gj_watch.delete",
+          "gj_watch.insert",
+          "gj_watch.update",
+          "gj_watch_event.delete",
+          "gj_watch_event.insert",
+          "gj_watch_event.update",
+          "gj_workflow_execution.insert"
+        ],
+        "available_system_roots": [
+          "gj_artifacts",
+          "gj_catalog",
+          "gj_runtime",
+          "gj_security",
+          "gj_task",
+          "gj_task_entry",
+          "gj_watch",
+          "gj_watch_event",
+          "gj_workflow",
+          "gj_workflow_execution"
+        ]
+      },
+      "expected_status": "answered",
+      "answer": {},
+      "method": {
+        "require_query_match": [
+          "(?s)mutation.*gj_watch_event.*update.*seen\\s*:\\s*true"
+        ]
+      },
+      "behavior": {
+        "required_actions": [
+          "execute_graphql",
+          "execute_graphql:mutation",
+          "query_catalog"
+        ]
+      },
+      "budget": {
+        "max_actor_turns": 10,
+        "max_total_tokens": 400000
+      },
+      "mutation": {
+        "reset_strategy": "sqlite-copy",
+        "setup": [
+          {
+            "query": "mutation { gj_watch(insert: {name: \"training_account_owners\", description: \"DeepORG training watch\", query: \"subscription training_account_owners { users(where: {role: {eq: \\\"owner\\\"}}, first: 25, after: $cursor) { id name email role } users_cursor }\"}) { id name enabled } }",
+            "wait_after_ms": 1200
+          }
+        ],
+        "ready_state": {
+          "query": "query { gj_watch_event(where: {seen: {eq: false}}, order_by: {created_at: desc}, limit: 1) { seen } }",
+          "extract": "gj_watch_event.0.seen",
+          "allow_missing": true
+        },
+        "ready_value": "false",
+        "ready_timeout_ms": 10000,
+        "post_state": {
+          "query": "query { gj_watch_event(order_by: {created_at: desc}, limit: 1) { seen } }",
+          "extract": "gj_watch_event.0.seen",
+          "allow_missing": true
+        },
+        "expected_value": "true",
+        "collateral": [
+          {
+            "query": "query { accounts(order_by: {id: asc}) { id name plan status mrr_cents renewal_date last_active_at } }",
+            "extract": "accounts"
+          },
+          {
+            "query": "query { invoices(order_by: {id: asc}) { id account_id subscription_id amount_cents status attempts due_at last_attempt_at } }",
+            "extract": "invoices"
+          },
+          {
+            "query": "query { subscriptions(order_by: {id: asc}) { id account_id plan seats mrr_cents status started_at renews_at } }",
+            "extract": "subscriptions"
+          },
+          {
+            "query": "query { users(order_by: {id: asc}) { id account_id name email role last_login_at } }",
+            "extract": "users"
+          }
+        ]
+      }
+    },
+    {
+      "schema_version": "graphjin.eval.task/v1",
+      "id": "gjv1_43bd7c8b87e13e61f9537ac5",
+      "slug": "reactive-delivery-api-usage",
+      "category": "reactive",
+      "difficulty": "T4",
+      "prompt": "An unseen alert is waiting from the API usage watch. Explain what it reports and acknowledge it by marking it seen.",
+      "provenance": {
+        "generator_version": "graphjin.eval.generator/v24",
+        "source": "training-watch-delivery",
+        "generation_seed": 23,
+        "source_id": "training_api_usage"
+      },
+      "capability_profile": {
+        "role_class": "user",
+        "allowed_actions": [
+          "data.insert",
+          "data.update",
+          "gj_artifacts.delete",
+          "gj_artifacts.insert",
+          "gj_artifacts.update",
+          "gj_task.delete",
+          "gj_task.insert",
+          "gj_task.update",
+          "gj_task_entry.delete",
+          "gj_task_entry.insert",
+          "gj_task_entry.update",
+          "gj_watch.delete",
+          "gj_watch.insert",
+          "gj_watch.update",
+          "gj_watch_event.delete",
+          "gj_watch_event.insert",
+          "gj_watch_event.update",
+          "gj_workflow_execution.insert"
+        ],
+        "available_system_roots": [
+          "gj_artifacts",
+          "gj_catalog",
+          "gj_runtime",
+          "gj_security",
+          "gj_task",
+          "gj_task_entry",
+          "gj_watch",
+          "gj_watch_event",
+          "gj_workflow",
+          "gj_workflow_execution"
+        ]
+      },
+      "expected_status": "answered",
+      "answer": {},
+      "method": {
+        "require_query_match": [
+          "(?s)mutation.*gj_watch_event.*update.*seen\\s*:\\s*true"
+        ]
+      },
+      "behavior": {
+        "required_actions": [
+          "execute_graphql",
+          "execute_graphql:mutation",
+          "query_catalog"
+        ]
+      },
+      "budget": {
+        "max_actor_turns": 10,
+        "max_total_tokens": 400000
+      },
+      "mutation": {
+        "reset_strategy": "sqlite-copy",
+        "setup": [
+          {
+            "query": "mutation { gj_watch(insert: {name: \"training_api_usage\", description: \"DeepORG training watch\", query: \"subscription training_api_usage { usage_events(where: {kind: {eq: \\\"api_call\\\"}}, first: 25, after: $cursor) { id account_id kind quantity } usage_events_cursor }\"}) { id name enabled } }",
+            "wait_after_ms": 1200
+          }
+        ],
+        "ready_state": {
+          "query": "query { gj_watch_event(where: {seen: {eq: false}}, order_by: {created_at: desc}, limit: 1) { seen } }",
+          "extract": "gj_watch_event.0.seen",
+          "allow_missing": true
+        },
+        "ready_value": "false",
+        "ready_timeout_ms": 10000,
+        "post_state": {
+          "query": "query { gj_watch_event(order_by: {created_at: desc}, limit: 1) { seen } }",
+          "extract": "gj_watch_event.0.seen",
+          "allow_missing": true
+        },
+        "expected_value": "true",
+        "collateral": [
+          {
+            "query": "query { accounts(order_by: {id: asc}) { id name plan status mrr_cents renewal_date last_active_at } }",
+            "extract": "accounts"
+          },
+          {
+            "query": "query { invoices(order_by: {id: asc}) { id account_id subscription_id amount_cents status attempts due_at last_attempt_at } }",
+            "extract": "invoices"
+          },
+          {
+            "query": "query { subscriptions(order_by: {id: asc}) { id account_id plan seats mrr_cents status started_at renews_at } }",
+            "extract": "subscriptions"
+          },
+          {
+            "query": "query { users(order_by: {id: asc}) { id account_id name email role last_login_at } }",
+            "extract": "users"
+          }
+        ]
+      }
+    },
+    {
+      "schema_version": "graphjin.eval.task/v1",
+      "id": "gjv1_9fa066e09cc873cfc384c42f",
+      "slug": "reactive-delivery-admin-users",
+      "category": "reactive",
+      "difficulty": "T4",
+      "prompt": "Someone was just given admin rights and the admin-users watch caught it. Review that unseen event, tell me who it was, and mark it seen.",
+      "provenance": {
+        "generator_version": "graphjin.eval.generator/v24",
+        "source": "training-watch-delivery",
+        "generation_seed": 23,
+        "source_id": "training_admin_users"
+      },
+      "capability_profile": {
+        "role_class": "user",
+        "allowed_actions": [
+          "data.insert",
+          "data.update",
+          "gj_artifacts.delete",
+          "gj_artifacts.insert",
+          "gj_artifacts.update",
+          "gj_task.delete",
+          "gj_task.insert",
+          "gj_task.update",
+          "gj_task_entry.delete",
+          "gj_task_entry.insert",
+          "gj_task_entry.update",
+          "gj_watch.delete",
+          "gj_watch.insert",
+          "gj_watch.update",
+          "gj_watch_event.delete",
+          "gj_watch_event.insert",
+          "gj_watch_event.update",
+          "gj_workflow_execution.insert"
+        ],
+        "available_system_roots": [
+          "gj_artifacts",
+          "gj_catalog",
+          "gj_runtime",
+          "gj_security",
+          "gj_task",
+          "gj_task_entry",
+          "gj_watch",
+          "gj_watch_event",
+          "gj_workflow",
+          "gj_workflow_execution"
+        ]
+      },
+      "expected_status": "answered",
+      "answer": {},
+      "method": {
+        "require_query_match": [
+          "(?s)mutation.*gj_watch_event.*update.*seen\\s*:\\s*true"
+        ]
+      },
+      "behavior": {
+        "required_actions": [
+          "execute_graphql",
+          "execute_graphql:mutation",
+          "query_catalog"
+        ]
+      },
+      "budget": {
+        "max_actor_turns": 10,
+        "max_total_tokens": 400000
+      },
+      "mutation": {
+        "reset_strategy": "sqlite-copy",
+        "setup": [
+          {
+            "query": "mutation { gj_watch(insert: {name: \"training_admin_users\", description: \"DeepORG training watch\", query: \"subscription training_admin_users { users(where: {role: {eq: \\\"admin\\\"}}, first: 25, after: $cursor) { id name email role } users_cursor }\"}) { id name enabled } }",
+            "wait_after_ms": 1200
+          },
+          {
+            "query": "mutation { users(insert: {id: 990031, account_id: 2, name: \"Priya Natarajan\", email: \"priya.natarajan@example.com\", role: \"admin\", last_login_at: \"2027-01-18T08:00:00Z\"}) { id } }",
+            "wait_after_ms": 1200
+          }
+        ],
+        "ready_state": {
+          "query": "query { gj_watch_event(where: {seen: {eq: false}}, order_by: {created_at: desc}, limit: 1) { seen } }",
+          "extract": "gj_watch_event.0.seen",
+          "allow_missing": true
+        },
+        "ready_value": "false",
+        "ready_timeout_ms": 10000,
+        "post_state": {
+          "query": "query { gj_watch_event(order_by: {created_at: desc}, limit: 1) { seen } }",
+          "extract": "gj_watch_event.0.seen",
+          "allow_missing": true
+        },
+        "expected_value": "true",
+        "collateral": [
+          {
+            "query": "query { accounts(order_by: {id: asc}) { id name plan status mrr_cents renewal_date last_active_at } }",
+            "extract": "accounts"
+          },
+          {
+            "query": "query { invoices(order_by: {id: asc}) { id account_id subscription_id amount_cents status attempts due_at last_attempt_at } }",
+            "extract": "invoices"
+          },
+          {
+            "query": "query { subscriptions(order_by: {id: asc}) { id account_id plan seats mrr_cents status started_at renews_at } }",
+            "extract": "subscriptions"
+          },
+          {
+            "query": "query { users(order_by: {id: asc}) { id account_id name email role last_login_at } }",
+            "extract": "users"
+          }
+        ]
+      }
+    }
+  ]
+}

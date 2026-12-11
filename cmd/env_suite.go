@@ -28,7 +28,53 @@ const defaultAutoSplitRatio = 0.8
 
 // resolveEnvSuite loads the suite a server will serve, and says where it came
 // from.
+//
+// A comma-separated list serves several suites as one, so a trainer can add
+// its own tasks to the public suite without copying it: `public,extra.json`.
+// The suites must have been verified against the same catalog, and a task
+// that appears twice is refused by the merged suite's own validation.
 func resolveEnvSuite(spec string) (gjeval.Suite, string, error) {
+	if parts := strings.Split(spec, ","); len(parts) > 1 {
+		return resolveEnvSuiteList(parts)
+	}
+	return resolveOneEnvSuite(spec)
+}
+
+func resolveEnvSuiteList(parts []string) (gjeval.Suite, string, error) {
+	var merged gjeval.Suite
+	sources := make([]string, 0, len(parts))
+	for index, part := range parts {
+		if strings.TrimSpace(part) == "" {
+			return gjeval.Suite{}, "", fmt.Errorf("--suite list has an empty entry at position %d", index+1)
+		}
+		suite, source, err := resolveOneEnvSuite(part)
+		if err != nil {
+			return gjeval.Suite{}, "", err
+		}
+		sources = append(sources, source)
+		if index == 0 {
+			merged = suite
+			merged.Tasks = append([]gjeval.Task(nil), suite.Tasks...)
+			continue
+		}
+		if merged.CatalogFingerprint == "" {
+			merged.CatalogFingerprint = suite.CatalogFingerprint
+		} else if suite.CatalogFingerprint != "" && suite.CatalogFingerprint != merged.CatalogFingerprint {
+			return gjeval.Suite{}, "", fmt.Errorf(
+				"%s was verified against catalog %s but %s against %s; their tasks describe different databases",
+				source, suite.CatalogFingerprint, sources[0], merged.CatalogFingerprint)
+		}
+		merged.Tasks = append(merged.Tasks, suite.Tasks...)
+	}
+	merged.Generator.Scale = len(merged.Tasks)
+	label := strings.Join(sources, "+")
+	if err := merged.Validate(); err != nil {
+		return gjeval.Suite{}, "", fmt.Errorf("suites %s cannot be served together: %w", label, err)
+	}
+	return merged, label, nil
+}
+
+func resolveOneEnvSuite(spec string) (gjeval.Suite, string, error) {
 	trimmed := strings.TrimSpace(spec)
 	if strings.EqualFold(trimmed, envSuiteEmbedded) {
 		suite, err := loadPublicEvalSuite()

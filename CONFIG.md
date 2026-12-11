@@ -1407,7 +1407,7 @@ server comes up serving something nobody asked for.
 |----------|------|
 | `GJ_ENV_PATH` | `--path` |
 | `GJ_ENV_WORK_DIR` | `--work-dir` |
-| `GJ_ENV_SUITE` | `--suite` (`public` selects the embedded suite) |
+| `GJ_ENV_SUITE` | `--suite` (`public` selects the embedded suite; a comma-separated list serves several as one) |
 | `GJ_ENV_SPLIT` | `--split` (`auto[:ratio]` derives one) |
 | `GJ_ENV_SIDE` | `--side` |
 | `GJ_ENV_POOL` | `--pool` |

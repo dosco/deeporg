@@ -230,7 +230,7 @@ func envServeCmd() *cobra.Command {
 			}
 			// A relative path someone typed means relative to where they typed
 			// it, so resolve the paths before --work-dir moves the process.
-			suitePath = absoluteEnvPath(suitePath, envSuiteEmbedded)
+			suitePath = absoluteEnvSuiteList(suitePath)
 			splitPath = absoluteEnvPath(splitPath, "auto")
 			if err := enterEnvWorkDir(workDir); err != nil {
 				return err
@@ -356,7 +356,7 @@ func envServeCmd() *cobra.Command {
 		},
 	}
 	cmd.Flags().StringVar(&projectPath, "path", "", "project to serve (defaults to the built-in demo)")
-	cmd.Flags().StringVar(&suitePath, "suite", envServeDefault(roleDefaults, "suite", "eval/suite.yml"), "task suite to serve")
+	cmd.Flags().StringVar(&suitePath, "suite", envServeDefault(roleDefaults, "suite", "eval/suite.yml"), "task suite to serve; a comma-separated list serves several as one")
 	cmd.Flags().StringVar(&splitPath, "split", "", "split manifest restricting which tasks are served")
 	cmd.Flags().StringVar(&side, "side", "train", "which side of the split to serve: train or eval")
 	cmd.Flags().IntVar(&poolSize, "pool", 2, "isolated worlds to run episodes against")
@@ -872,6 +872,19 @@ func absoluteEnvPath(value string, reserved ...string) string {
 		return value
 	}
 	return absolute
+}
+
+// absoluteEnvSuiteList resolves each entry of a --suite list on its own, so
+// `public,extra.json` keeps the reserved word and makes the path absolute.
+func absoluteEnvSuiteList(value string) string {
+	if !strings.Contains(value, ",") {
+		return absoluteEnvPath(value, envSuiteEmbedded)
+	}
+	parts := strings.Split(value, ",")
+	for index, part := range parts {
+		parts[index] = absoluteEnvPath(part, envSuiteEmbedded)
+	}
+	return strings.Join(parts, ",")
 }
 
 // envDriveModes lists the ways an episode can be driven on this server. The

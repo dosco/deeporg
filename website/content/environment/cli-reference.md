@@ -24,7 +24,7 @@ worlds and generates them.
 | Flag | Default | Purpose |
 |---|---|---|
 | `--path` | built-in demo | Project to serve |
-| `--suite` | `eval/suite.yml` | Task suite. The reserved word `public` selects the embedded suite; a file named `public` is `./public` |
+| `--suite` | `eval/suite.yml` | Task suite. The reserved word `public` selects the embedded suite; a file named `public` is `./public`. A comma-separated list serves several suites as one, such as `public,training/tasks/watch-delivery.json` |
 | `--split` | — | Split manifest, or `auto[:ratio]` to derive one from the suite |
 | `--side` | `train` | Which side of the split to serve: `train` or `eval` |
 | `--pool` | `2` | Isolated worlds to run episodes against |

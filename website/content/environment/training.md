@@ -266,6 +266,11 @@ with ranking questions. Ranking questions are close to the counting and summing
 questions the model did practice, so that is a short step to a new kind, not a
 long one.
 
+To practice on questions of your own beside the public ones, list both suites:
+`--suite public,my-tasks.json`. Put your tasks' ids on the train side of the
+split file, because a task the split file does not list is served on the eval
+side.
+
 ## Use the trained model
 
 Serve the trained weights with any server that speaks the OpenAI API, such as
