@@ -1064,9 +1064,9 @@ func normalizedReasoningEffort(reasoning string) string {
 }
 
 // defaultModels names the model a provider gets when the configuration names
-// none. Without it the choice falls to the Ax library, and its choice for
-// OpenAI is gpt-5-mini from August 2025. On the sample company (2026-11-27)
-// that model took 68 seconds and seven calls to count the rows of a table, and
+// none. Without it the choice falls to the Ax library. Its choice for OpenAI
+// was gpt-5-mini from August 2025 (gpt-5.4-mini since Ax 25.6.4). On the
+// sample company (2026-11-27) gpt-5-mini took 68 seconds and seven calls to count the rows of a table, and
 // ran a second question past the lead's two-minute limit. gpt-6-luna answered
 // the same two in 12 and 23 seconds. A provider that is not listed keeps the
 // library's choice, which has not been measured here.
