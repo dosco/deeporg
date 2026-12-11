@@ -5,7 +5,7 @@ go 1.25.0
 require (
 	github.com/ax-llm/ax/packages/go v0.0.0-20261211032117-4b2dbc1c87cd
 	github.com/dop251/goja v0.0.0-20260219130522-0ba9a5494a59
-	github.com/dosco/graphjin/core/v3 v3.28.35
+	github.com/dosco/graphjin/core/v3 v3.28.36
 	github.com/gofrs/flock v0.13.0
 )
 
