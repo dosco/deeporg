@@ -785,7 +785,7 @@ func TestConfigRecipesApplyVsUnsupported(t *testing.T) {
 
 	// secret-bearing / cross-cutting settings are unsupported via gj_config and
 	// route to config-file/CLI guidance instead of an apply payload
-	for _, id := range []string{"recipe.config.enable_jwt_auth", "recipe.config.enable_redis_caching", "recipe.config.enable_uploads", "recipe.config.production_hardening"} {
+	for _, id := range []string{"recipe.config.enable_jwt_auth", "recipe.config.enable_redis_caching", "recipe.config.enable_uploads"} {
 		card, ok := findCatalogCard(snap, id)
 		if !ok {
 			t.Fatalf("missing recipe %s", id)
@@ -1019,5 +1019,44 @@ func TestNonFileSourceCardKeepsCapabilityExamples(t *testing.T) {
 	}
 	if !strings.Contains(card.ExamplesJSON, "capabilities.") {
 		t.Fatalf("code source examples should stay capability lines: %s", card.ExamplesJSON)
+	}
+}
+
+// An agent's config change is one mutation, held for an admin's approval,
+// which previews and applies it. A recipe that told it to preview first sent
+// an admin's agent round a preview it could not run without proposing, so
+// every recipe says the agent path first and keeps the preview_id handshake
+// for an admin's own direct call.
+func TestConfigRecipesTellAnAgentToSendOneChange(t *testing.T) {
+	snap := BuildWithOptions(&MetadataSnapshot{}, nil, BuildOptions{EnabledTools: []string{"query_catalog"}})
+	for _, card := range snap.Cards {
+		if card.Kind != "config_recipe" {
+			continue
+		}
+		var state map[string]any
+		if err := json.Unmarshal([]byte(card.SafetyJSON), &state); err != nil {
+			t.Fatal(err)
+		}
+		send, _ := state["send_change"].(string)
+		if !strings.Contains(send, "ONE gj_config mutation") || !strings.Contains(send, "no separate preview") {
+			t.Fatalf("recipe %s does not tell an agent to send one change: %q", card.ID, send)
+		}
+		if direct, _ := state["admin_direct_call"].(string); !strings.Contains(direct, "preview_id") {
+			t.Fatalf("recipe %s lost the admin's own preview/apply handshake: %q", card.ID, direct)
+		}
+		if _, ok := state["preview_required"]; ok {
+			t.Fatalf("recipe %s still says a preview is required first", card.ID)
+		}
+	}
+	help, ok := findCatalogCard(snap, "help:config")
+	if !ok {
+		t.Fatal("expected help:config")
+	}
+	text := help.Summary + help.SafetyJSON + help.ExamplesJSON + help.EvidenceJSON
+	for _, d := range detailsForCard(snap, "help:config") {
+		text += d.Content + d.DataJSON
+	}
+	if strings.Contains(text, "check gj_security before config writes") || !strings.Contains(text, "query of its own") {
+		t.Fatalf("help:config still sends an agent to gj_security before a change, or lets it mix roots: %s", text)
 	}
 }

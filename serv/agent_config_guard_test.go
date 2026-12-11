@@ -847,3 +847,44 @@ func TestAgentStatusShowsTheAdminProfileARunGets(t *testing.T) {
 		t.Fatalf("an admin's status shows role %q, roots %v", status.RoleClass, status.AvailableSystemRoots)
 	}
 }
+
+// The production-hardening recipe's change is the one an admin's agent sends
+// as written: it is held, and approving it turns off the dev tools and raw
+// queries and tightens the source's access. The recipe once said none of
+// hardening was a gj_config change, and an admin's agent gave up on fixes it
+// could have proposed.
+func TestProductionHardeningRecipeChangeIsHeldAndApplies(t *testing.T) {
+	svc, rt := configApprovalService(t, func(c *Config) { c.Serv.MCP.AllowDevTools = true })
+	snap, err := svc.catalogSnapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	card, ok := snap.Card("recipe.config.production_hardening")
+	if !ok || card.GraphQLMutation == "" {
+		t.Fatalf("the hardening recipe has no change to send: %+v", card)
+	}
+	query := strings.NewReplacer("<catalog_revision>", snap.Revision, "<source>", "main").Replace(card.GraphQLMutation)
+
+	admin := configAdminCtx()
+	out, approval, err := rt.ProposeWrite(withAgentCaller(admin), map[string]any{"query": query})
+	if err != nil || approval == nil {
+		t.Fatalf("the recipe's change was not held: approval=%+v out=%v err=%v", approval, out, err)
+	}
+	if !svc.conf().Serv.MCP.AllowDevTools {
+		t.Fatal("the held change was applied before approval")
+	}
+	settled, err := svc.decideApproval(admin, approval.ID, "approve", approval.Hash)
+	if err != nil {
+		t.Fatalf("approve: %v", err)
+	}
+	if stringMapValue(settled, "status") != approvalStatusExecuted {
+		t.Fatalf("the approved hardening change did not apply: %v", settled)
+	}
+	conf := svc.conf()
+	if conf.Serv.MCP.AllowDevTools || conf.Serv.MCP.AllowRawQueries {
+		t.Fatalf("dev tools or raw queries are still on: dev_tools=%v raw=%v", conf.Serv.MCP.AllowDevTools, conf.Serv.MCP.AllowRawQueries)
+	}
+	if got := conf.Core.Sources[0].Access; got.Read != "authenticated" || got.Write != "blocked" || got.Delete != "blocked" {
+		t.Fatalf("the source's access was not tightened: %+v", got)
+	}
+}
