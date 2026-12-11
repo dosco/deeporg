@@ -418,6 +418,7 @@ func addConfigRecipes(out *Snapshot, opts BuildOptions) {
 			"send_change":         "The change is ONE gj_config mutation: the apply mutation, with the preflight's catalog_revision. From an agent or an MCP client acting for someone, that one mutation is the whole change: GraphJin validates it and holds it for an admin's approval, and approving it previews and applies it. Send no separate preview first, wait for no preview_id and send no second mutation; report the change as awaiting approval and stop.",
 			"admin_direct_call":   "Only an admin calling gj_config directly, not through an agent, gets a preview back: that call returns preview_id, and the admin resends the exact same payload with mode: \"apply\" and that preview_id.",
 			"separate_queries":    "gj_config is read in a query of its own: it cannot share a request with gj_security or gj_runtime.",
+			"values":              "Every value in the change comes from the user's request. The <placeholders> in apply and examples are not defaults or suggestions: put the value the user asked for in each one you need, and send only the settings the request changes. When the request names no new value, ask the user for it and send no change.",
 			"no_separate_dry_run": "There is no separate gj_config_validate GraphQL root; use gj_config.update mode: \"preview\". Dev-mode MCP clients additionally have the validate_config tool for a no-side-effects dry run.",
 			"required_roots":      []string{"gj_config"},
 			"required_capability": "gj_config.update when an apply mutation is present",
@@ -476,6 +477,7 @@ func configRecipes() []configRecipe {
 		"the change itself would weaken what a high or critical finding is about; a finding the server already has is not a stop, and the preview lists only the findings this change adds, for the admin to weigh",
 		"target built-in GraphJin root is read-only",
 		"the recipe only has unsupported_apply for the requested change",
+		"the request names no new value for a setting it changes: ask for the value",
 	}
 	commonForbidden := []string{
 		"source-mode roles[].tables filters, presets, columns, or block rules",
@@ -519,7 +521,7 @@ func configRecipes() []configRecipe {
 				"create member role",
 			},
 			Preflight: commonPreflight,
-			Apply:     `mutation { gj_config(id: "current", update: { mode: "preview", expected_catalog_revision: "<catalog_revision>", roles: [{ name: "support", comment: "Support staff", match: "role = 'support'" }] }) { valid scope reload_mode reload_strategy preview_id expires_at change_summary_json errors_json } }`,
+			Apply:     `mutation { gj_config(id: "current", update: { mode: "preview", expected_catalog_revision: "<catalog_revision>", roles: [{ name: "<role_name>", comment: "<comment>", match: "<match>" }] }) { valid scope reload_mode reload_strategy preview_id expires_at change_summary_json errors_json } }`,
 			Verify:    commonVerify,
 			StopConditions: append([]string{
 				"requested role requires table filters or presets instead of source access",
@@ -527,7 +529,7 @@ func configRecipes() []configRecipe {
 			ForbiddenPatterns: commonForbidden,
 			Examples: []string{
 				`query_catalog(search: "add role from jwt")`,
-				`mutation { gj_config(id: "current", update: { mode: "preview", expected_catalog_revision: "<catalog_revision>", roles: [{ name: "support", match: "role = 'support'" }] }) { valid preview_id errors_json } }`,
+				`match is a predicate on the caller's claims, such as role = '<claim value>'`,
 			},
 		},
 		{
@@ -541,7 +543,7 @@ func configRecipes() []configRecipe {
 				"configure tenant namespace column",
 			},
 			Preflight: commonPreflight,
-			Apply:     `mutation { gj_config(id: "current", update: { mode: "preview", expected_catalog_revision: "<catalog_revision>", source_patches: [{ name: "app", access: { read: "account", write: "blocked", delete: "blocked", namespace_column: "account_id", missing_namespace_column: "block" } }] }) { valid scope reload_mode reload_strategy preview_id expires_at change_summary_json findings_json errors_json } }`,
+			Apply:     `mutation { gj_config(id: "current", update: { mode: "preview", expected_catalog_revision: "<catalog_revision>", source_patches: [{ name: "<source>", access: { read: "<read>", write: "<write>", delete: "<delete>" } }] }) { valid scope reload_mode reload_strategy preview_id expires_at change_summary_json findings_json errors_json } }`,
 			Verify:    commonVerify,
 			StopConditions: append([]string{
 				"preview returns valid: false",
@@ -550,7 +552,8 @@ func configRecipes() []configRecipe {
 			ForbiddenPatterns: commonForbidden,
 			Examples: []string{
 				`query_catalog(search: "account scoped source access defaults")`,
-				`access: { read: "account", write: "blocked", delete: "blocked", namespace_column: "account_id" }`,
+				`read, write and delete each take one of: account, owner, authenticated, admin, public, blocked; send only the ones the request changes`,
+				`account scoping also names the tenant column: access: { read: "account", namespace_column: "<column>", missing_namespace_column: "block" }`,
 				`query { gj_config(id: "current") { catalog_revision sources } }`,
 			},
 		},
@@ -565,7 +568,7 @@ func configRecipes() []configRecipe {
 				"hide a table from users",
 			},
 			Preflight: commonPreflight,
-			Apply:     `mutation { gj_config(id: "current", update: { mode: "preview", expected_catalog_revision: "<catalog_revision>", source_patches: [{ name: "app", access: { public_tables_add: ["countries"], admin_tables_add: ["audit_logs"], blocked_tables_add: ["internal_events"] } }] }) { valid scope reload_mode reload_strategy preview_id expires_at change_summary_json findings_json errors_json } }`,
+			Apply:     `mutation { gj_config(id: "current", update: { mode: "preview", expected_catalog_revision: "<catalog_revision>", source_patches: [{ name: "<source>", access: { admin_tables_add: ["<table>"] } }] }) { valid scope reload_mode reload_strategy preview_id expires_at change_summary_json findings_json errors_json } }`,
 			Verify:    commonVerify,
 			StopConditions: append([]string{
 				"requested table does not exist or belongs to a different source",
@@ -575,7 +578,7 @@ func configRecipes() []configRecipe {
 			Examples: []string{
 				`query_catalog(search: "make audit_logs admin only")`,
 				`query_catalog(search: "block internal_events")`,
-				`public_tables: ["countries", "currencies", "plans"]`,
+				`the lists are public_tables_add, admin_tables_add and blocked_tables_add; send only the list the request names, with the tables it names`,
 				`query { gj_config(id: "current") { catalog_revision sources } }`,
 			},
 		},
@@ -590,7 +593,7 @@ func configRecipes() []configRecipe {
 				"graphjin root access admin",
 			},
 			Preflight: commonPreflight,
-			Apply:     `mutation { gj_config(id: "current", update: { mode: "preview", expected_catalog_revision: "<catalog_revision>", system: { root_access: { gj_catalog: "public", gj_security: "admin", gj_runtime: "admin", gj_config: "admin" } } }) { valid scope reload_mode reload_strategy preview_id expires_at change_summary_json findings_json errors_json } }`,
+			Apply:     `mutation { gj_config(id: "current", update: { mode: "preview", expected_catalog_revision: "<catalog_revision>", system: { root_access: { <root>: "<access>" } } }) { valid scope reload_mode reload_strategy preview_id expires_at change_summary_json findings_json errors_json } }`,
 			Verify:    commonVerify,
 			StopConditions: append([]string{
 				"requested root is not enabled by its system feature capability",
@@ -600,7 +603,7 @@ func configRecipes() []configRecipe {
 			Examples: []string{
 				`query_catalog(search: "graphjin root access gj_security gj_config admin")`,
 				`gj_catalog: discovery spine; gj_artifacts: owner-scoped saved queries/fragments/workflows plus reviewed catalog annotations; gj_watch + gj_watch_event: watch definitions and their fired-event inbox; gj_task + gj_task_entry: declared goals and provenance trail; gj_workflow + gj_workflow_execution: workflow definitions and execution; gj_config: redacted config and guarded updates; gj_security: security posture; gj_runtime: runtime health and events`,
-				`system: { root_access: { gj_catalog: "public", gj_security: "admin", gj_runtime: "admin", gj_config: "admin" } }`,
+				`system: { root_access: { <root>: "<access>" } }  # only the roots the request names`,
 				`query { gj_config(id: "current") { catalog_revision sources } }`,
 			},
 		},
@@ -695,7 +698,7 @@ func configRecipes() []configRecipe {
 				"move filters to sources access",
 			},
 			Preflight: commonPreflight,
-			Apply:     `mutation { gj_config(id: "current", update: { mode: "preview", expected_catalog_revision: "<catalog_revision>", roles: [{ name: "user", comment: "Authenticated user" }], sources: [{ name: "app", kind: "database", access: { read: "account", write: "blocked", delete: "blocked", namespace_column: "account_id" } }] }) { valid scope reload_mode reload_strategy preview_id expires_at change_summary_json findings_json errors_json } }`,
+			Apply:     `mutation { gj_config(id: "current", update: { mode: "preview", expected_catalog_revision: "<catalog_revision>", roles: [{ name: "<role_name>" }], sources: [{ name: "<source>", kind: "database", access: { read: "<read>", write: "<write>", delete: "<delete>" } }] }) { valid scope reload_mode reload_strategy preview_id expires_at change_summary_json findings_json errors_json } }`,
 			Verify:    commonVerify,
 			StopConditions: append([]string{
 				"legacy role table rule cannot be expressed by source access defaults or classifications",
@@ -718,7 +721,7 @@ func configRecipes() []configRecipe {
 				"throttle the api",
 			},
 			Preflight: commonPreflight,
-			Apply:     `mutation { gj_config(id: "current", update: { mode: "preview", expected_catalog_revision: "<catalog_revision>", serv: { rate_limiter: { rate: 100, bucket: 20, ip_header: "X-Forwarded-For" } } }) { valid scope reload_mode reload_strategy preview_id change_summary_json errors_json } }`,
+			Apply:     `mutation { gj_config(id: "current", update: { mode: "preview", expected_catalog_revision: "<catalog_revision>", serv: { rate_limiter: { rate: <rate>, bucket: <bucket> } } }) { valid scope reload_mode reload_strategy preview_id change_summary_json errors_json } }`,
 			Verify:    commonVerify,
 			StopConditions: append([]string{
 				"rate_limiter is a server (serv) setting; changing it needs a restart to take effect",
@@ -726,9 +729,9 @@ func configRecipes() []configRecipe {
 			ForbiddenPatterns: commonForbidden,
 			Examples: []string{
 				`query { gj_config(id: "current") { serv } }`,
-				`serv: { rate_limiter: { rate: 100, bucket: 20, ip_header: "X-Forwarded-For" } }`,
+				`serv: { rate_limiter: { rate: <requests per second>, bucket: <burst size>, ip_header: "<client IP header, when behind a proxy>" } }`,
 				`reload_mode is "restart"; the new limit applies after the process restarts (automatic when reload_on_config_change is enabled)`,
-				`offline alternative: deeporg config set rate_limiter.rate 100`,
+				`offline alternative: deeporg config set rate_limiter.rate <rate>`,
 			},
 		},
 		{
@@ -747,7 +750,7 @@ func configRecipes() []configRecipe {
 				"make the agent read only",
 			},
 			Preflight: commonPreflight,
-			Apply:     `mutation { gj_config(id: "current", update: { mode: "preview", expected_catalog_revision: "<catalog_revision>", serv: { agent: { model: "gpt-4o", service_tier: "priority", max_steps: 12, timeout_seconds: 60, rate_limit: { requests_per_minute: 60, tokens_per_minute: 100000 } } } }) { valid scope reload_mode reload_strategy preview_id change_summary_json errors_json } }`,
+			Apply:     `mutation { gj_config(id: "current", update: { mode: "preview", expected_catalog_revision: "<catalog_revision>", serv: { agent: { <setting>: <value> } } }) { valid scope reload_mode reload_strategy preview_id change_summary_json errors_json } }`,
 			Verify:    commonVerify,
 			StopConditions: append([]string{
 				"agent.enabled is structural and is not writable at runtime; edit the config file and restart",
@@ -758,15 +761,16 @@ func configRecipes() []configRecipe {
 			}, commonForbidden...),
 			Examples: []string{
 				`query { gj_config(id: "current") { serv } }`,
-				`serv: { agent: { model: "gpt-4o", service_tier: "priority", max_steps: 12, timeout_seconds: 60, rate_limit: { requests_per_minute: 60, tokens_per_minute: 100000 } } }`,
-				`serv: { agent: { provider: "anthropic", model: "claude-sonnet-5-5", base_url: "https://api.anthropic.com/v1", api_key_file: "anthropic.key" } }`,
+				`send only the settings the request changes: serv: { agent: { max_steps: <max_steps> } } changes max_steps and nothing else`,
+				`settings: model, provider, base_url, api_key_env, api_key_file (strings); service_tier; max_steps, timeout_seconds (integers); read_only (boolean); rate_limit: { requests_per_minute: <n>, tokens_per_minute: <n> }`,
+				`switch provider: serv: { agent: { provider: "<provider>", model: "<model>", api_key_file: "<key file>" } }`,
 				`configure agent.provider, agent.model, and agent.api_key_env or agent.api_key_file (not both); missing server credentials fail closed, and so does a bad provider, on the next request`,
 				`rotate a key with no gj_config call at all: rewrite the api_key_file; the next request reads it`,
 				`setting api_key_file clears api_key_env and vice versa; check GET /api/v1/agent/status api_key_configured after a switch`,
 				`agent.service_tier accepts auto, standard, flex, or priority; Ax rejects unsupported explicit tiers before transport`,
 				`agent.rate_limit is outbound and process-local; top-level rate_limiter protects inbound HTTP traffic`,
 				`reload_mode is "hot"; agent settings are read per request and take effect immediately`,
-				`offline alternative: deeporg config set agent.model gpt-4o`,
+				`offline alternative: deeporg config set agent.<setting> <value>`,
 			},
 		},
 		{

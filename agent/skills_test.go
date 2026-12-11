@@ -211,8 +211,12 @@ func TestSkillPayloadBudgets(t *testing.T) {
 		// Full admin raised 8,448 -> 8,704 on 2026-12-08: admin_write now
 		// says how a config change is proposed and held for the admin's
 		// approval instead of applied (8,501 bytes).
+		// Full admin raised 8,704 -> 8,960 on 2026-12-11: admin_write now
+		// says new values come from the request, never a recipe example,
+		// after a luna eval copied max_steps 12 and a whole model switch from
+		// the agent_tuning example into an unrequested change (8,711 bytes).
 		{name: "normal user", profile: profileWithRoleAndRoots("user"), max: 3*1024 + 512},
-		{name: "full admin", profile: profileWithRoleAndRoots("admin", allRoots...), max: 8*1024 + 512},
+		{name: "full admin", profile: profileWithRoleAndRoots("admin", allRoots...), max: 8*1024 + 768},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			definitions := allowedSkills(false, tc.profile)

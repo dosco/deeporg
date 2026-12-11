@@ -2,6 +2,7 @@ package catalog
 
 import (
 	"encoding/json"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -1058,5 +1059,48 @@ func TestConfigRecipesTellAnAgentToSendOneChange(t *testing.T) {
 	}
 	if strings.Contains(text, "check gj_security before config writes") || !strings.Contains(text, "query of its own") {
 		t.Fatalf("help:config still sends an agent to gj_security before a change, or lets it mix roots: %s", text)
+	}
+}
+
+// A recipe's apply mutation is a shape, not a change to send. With real
+// values in it (max_steps: 12, model: "gpt-4o"), an admin's agent asked to
+// "change the agent max steps" proposed 12 every time, and once the whole
+// example, model switch included. Every value the user chooses is a
+// <placeholder>; only production_hardening keeps literals, because those
+// values are what hardening means.
+func TestConfigRecipeApplyValuesArePlaceholders(t *testing.T) {
+	snap := BuildWithOptions(&MetadataSnapshot{}, nil, BuildOptions{EnabledTools: []string{"query_catalog"}})
+	scalar := regexp.MustCompile(`(\w+):\s*("[^"]*"|-?[0-9][0-9.]*|true|false)`)
+	fixed := map[string]bool{"id": true, "mode": true, "expected_catalog_revision": true, "kind": true}
+	checked := 0
+	for _, card := range snap.Cards {
+		if card.Kind != "config_recipe" {
+			continue
+		}
+		var state map[string]any
+		if err := json.Unmarshal([]byte(card.SafetyJSON), &state); err != nil {
+			t.Fatal(err)
+		}
+		if values, _ := state["values"].(string); !strings.Contains(values, "comes from the user's request") || !strings.Contains(values, "ask the user for it") {
+			t.Fatalf("recipe %s does not say where a change's values come from: %q", card.ID, values)
+		}
+		if card.GraphQLMutation == "" || card.ID == "recipe.config.production_hardening" {
+			continue
+		}
+		checked++
+		for _, m := range scalar.FindAllStringSubmatch(card.GraphQLMutation, -1) {
+			if fixed[m[1]] {
+				continue
+			}
+			if !strings.HasPrefix(strings.Trim(m[2], `"`), "<") {
+				t.Fatalf("recipe %s apply sets %s to the literal %s; use a <placeholder>: %s", card.ID, m[1], m[2], card.GraphQLMutation)
+			}
+		}
+		if strings.Contains(card.GraphQLMutation+card.ExamplesJSON, "gpt-4o") {
+			t.Fatalf("recipe %s still carries a concrete model to copy: %s", card.ID, card.ExamplesJSON)
+		}
+	}
+	if checked < 6 {
+		t.Fatalf("checked %d apply mutations, want every recipe that has one", checked)
 	}
 }
