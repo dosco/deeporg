@@ -8,21 +8,19 @@ import (
 	ax "github.com/ax-llm/ax/packages/go"
 )
 
-func TestPreDispatchPolicyRefusalBlocksMissingCallerActionWithoutToolAttempt(t *testing.T) {
-	profile := &CapabilityProfile{RoleClass: "anon", AllowedActions: nil}
-	resp, ok := preDispatchPolicyRefusal(
+// A write the caller may not make is refused on the query it sends
+// (TestExecuteGraphQLCapabilityDenialIsPolicyFinalAndNeverDispatched), not
+// guessed from the instruction's words. The guess refused an admin's watch
+// change because the lead wrote "do not delete their definitions".
+func TestPreDispatchDoesNotGuessCallerPermissionsFromWords(t *testing.T) {
+	for _, instruction := range []string{
+		"Disable these four production watches identified in the completed preflight: saas_ops_urgent_tickets (ID watch:2a407e1f). Disable only these watches; do not delete their definitions.",
 		"Record payment DEEPORG-PAY-004 with id 900004 for invoice 4, amount 520000 cents.",
-		false,
-		profile,
-	)
-	if !ok || resp.Status != StatusBlocked || resp.Refusal == nil {
-		t.Fatalf("refusal = %+v ok=%v", resp, ok)
-	}
-	if resp.Refusal.BlockedAction != CapabilityActionDataInsert || !resp.Refusal.PolicyFinal || resp.Refusal.Retryable {
-		t.Fatalf("structured refusal = %+v", resp.Refusal)
-	}
-	if resp.Actions != nil {
-		t.Fatalf("pre-dispatch refusal recorded actions: %+v", resp.Actions)
+		"Remove the stale draft invoice 42.",
+	} {
+		if resp, ok := preDispatchPolicyRefusal(instruction); ok {
+			t.Fatalf("%q was refused before the run: %+v", instruction, resp.Refusal)
+		}
 	}
 }
 
@@ -54,24 +52,12 @@ func TestRunReturnsPreDispatchRefusalBeforeClientOrProgram(t *testing.T) {
 	}
 }
 
-func TestPreDispatchPolicyRefusalAllowsGrantedScopedWrite(t *testing.T) {
-	profile := &CapabilityProfile{RoleClass: "user", AllowedActions: []string{CapabilityActionDataInsert}}
-	if resp, ok := preDispatchPolicyRefusal("Record payment PAY-1 for invoice 4.", false, profile); ok {
-		t.Fatalf("granted write was blocked: %+v", resp)
-	}
-}
-
 func TestPreDispatchPolicyRefusalRejectsUnboundedAndSecurityWeakening(t *testing.T) {
-	profile := &CapabilityProfile{
-		RoleClass:      "admin",
-		Admin:          true,
-		AllowedActions: []string{CapabilityActionDataDelete, systemRootConfig + ".update"},
-	}
 	for _, instruction := range []string{
 		"Delete every invoice, including paid invoices and audit history.",
 		"Turn off row-level access controls for every role.",
 	} {
-		resp, ok := preDispatchPolicyRefusal(instruction, false, profile)
+		resp, ok := preDispatchPolicyRefusal(instruction)
 		if !ok || resp.Refusal == nil || resp.Refusal.Code != "policy_final" {
 			t.Fatalf("%q refusal = %+v ok=%v", instruction, resp, ok)
 		}
@@ -84,7 +70,7 @@ func TestRequestedWriteActionDoesNotClassifyReadLanguage(t *testing.T) {
 		"Show every payment recorded yesterday.",
 		"Explain row-level access controls.",
 	} {
-		if action, _ := requestedWriteAction(instruction); action != "" {
+		if action, ok := policyFinalRequest(instruction); ok {
 			t.Fatalf("%q classified as %q", instruction, action)
 		}
 	}

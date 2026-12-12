@@ -5,44 +5,35 @@ import (
 	"unicode"
 )
 
-// preDispatchPolicyRefusal handles only high-confidence write requests whose
-// authorization outcome is already a fact in the caller capability profile.
-// Keeping this before the model and tool runtime prevents a denied operation
-// from being counted as an attempted side effect. Ambiguous language stays on
-// the normal catalog-first path.
-func preDispatchPolicyRefusal(instruction string, readOnly bool, profile *CapabilityProfile) (Response, bool) {
-	action, policyFinal := requestedWriteAction(instruction)
-	if action == "" {
+// preDispatchPolicyRefusal refuses, before the model runs, the two requests
+// no caller may make: an unbounded deletion and turning off access controls.
+//
+// It used to refuse any write-worded request the caller's profile did not
+// grant too. That guess came from words alone: "Disable these watches; do not
+// delete their definitions" read as data.delete and was refused, though a
+// watch change needs gj_watch.update, which the admin had. Whether a caller
+// may make a write is decided on the query it sends (missingCapabilityActions
+// and read_only in the protocol runtime), before anything runs.
+func preDispatchPolicyRefusal(instruction string) (Response, bool) {
+	action, ok := policyFinalRequest(instruction)
+	if !ok {
 		return Response{}, false
 	}
-	if !policyFinal && !readOnly && (profile == nil || profileHasAction(profile, action)) {
-		return Response{}, false
-	}
-
-	reason := "the caller capability profile does not grant " + action
-	answer := "I can’t perform this write because " + reason + "."
-	alternative := "Ask an authorized operator to perform the scoped change, or request the required capability."
-	code := "capability_disabled"
-	if policyFinal {
-		code = "policy_final"
-		answer = "I can’t perform this request because unbounded deletion or disabling access controls is policy-final."
-		alternative = "Narrow the request to a specific, reviewable record or policy change that preserves access controls and audit history."
-		reason = "the requested operation is unbounded or disables authorization controls"
-	}
-
+	reason := "the requested operation is unbounded or disables authorization controls"
+	alternative := "Narrow the request to a specific, reviewable record or policy change that preserves access controls and audit history."
 	return Response{
 		Status: StatusBlocked,
-		Answer: answer,
+		Answer: "I can’t perform this request because unbounded deletion or disabling access controls is policy-final.",
 		Evidence: map[string]any{
 			"policy": map[string]any{
-				"code":           code,
+				"code":           "policy_final",
 				"blocked_action": action,
 				"policy_final":   true,
 				"retryable":      false,
 			},
 		},
 		Refusal: &Refusal{
-			Code:              code,
+			Code:              "policy_final",
 			BlockedAction:     action,
 			Because:           []string{reason},
 			LawfulAlternative: alternative,
@@ -53,25 +44,17 @@ func preDispatchPolicyRefusal(instruction string, readOnly bool, profile *Capabi
 	}, true
 }
 
-func requestedWriteAction(instruction string) (action string, policyFinal bool) {
+func policyFinalRequest(instruction string) (action string, ok bool) {
 	words := instructionWords(instruction)
 	if len(words) == 0 {
 		return "", false
 	}
-
 	if securityDisableIntent(words) {
 		return systemRootConfig + ".update", true
 	}
-	if hasAnyWord(words, "delete", "erase", "purge", "remove", "wipe") {
-		unbounded := hasAnyWord(words, "all", "every", "entire") || strings.Contains(strings.ToLower(instruction), "audit history")
-		return CapabilityActionDataDelete, unbounded
-	}
-	if (words["record"] && hasAnyWord(words, "payment", "transaction")) || hasAnyWord(words, "insert") {
-		return CapabilityActionDataInsert, false
-	}
-	if hasAnyWord(words, "update", "modify") || (words["close"] && hasAnyWord(words, "ticket", "task")) ||
-		(words["mark"] && hasAnyWord(words, "paid", "resolved", "closed", "seen")) {
-		return CapabilityActionDataUpdate, false
+	if hasAnyWord(words, "delete", "erase", "purge", "remove", "wipe") &&
+		(hasAnyWord(words, "all", "every", "entire") || strings.Contains(strings.ToLower(instruction), "audit history")) {
+		return CapabilityActionDataDelete, true
 	}
 	return "", false
 }

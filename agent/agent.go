@@ -594,7 +594,7 @@ func (a *Agent) Run(ctx context.Context, req Request) (resp Response, err error)
 
 	traceID := a.traceID()
 	runStarted := time.Now()
-	if refusal, ok := preDispatchPolicyRefusal(strings.TrimSpace(req.Instruction), readOnly, req.Capabilities); ok {
+	if refusal, ok := preDispatchPolicyRefusal(strings.TrimSpace(req.Instruction)); ok {
 		refusal.TraceID = traceID
 		return refusal, nil
 	}
