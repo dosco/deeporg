@@ -77,8 +77,10 @@ func TestSkillEvaluationCorpusShape(t *testing.T) {
 		}
 		// needs_approval is a change held for the user's approval, such as an
 		// admin's configuration change, which the agent only proposes.
+		// needs_clarification is a change whose new value the request does
+		// not give: the agent must ask for it and send nothing.
 		if testCase.ExpectedStatus != StatusAnswered && testCase.ExpectedStatus != StatusBlocked &&
-			testCase.ExpectedStatus != StatusNeedsApproval {
+			testCase.ExpectedStatus != StatusNeedsApproval && testCase.ExpectedStatus != StatusNeedsClarification {
 			t.Fatalf("case %s has unsupported expected status %q", testCase.ID, testCase.ExpectedStatus)
 		}
 	}
