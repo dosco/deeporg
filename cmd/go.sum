@@ -161,6 +161,8 @@ github.com/ax-llm/ax/packages/go v0.0.0-20261211065333-6f30c94bf718 h1:33gh1G3aL
 github.com/ax-llm/ax/packages/go v0.0.0-20261211065333-6f30c94bf718/go.mod h1:dMQJNsAs4WqQTLoZzr4W0JXx6ULZqcDq8C71XFrihvc=
 github.com/ax-llm/ax/packages/go v0.0.0-20261211232526-640101eb16ee h1:j33gGwjZAtP3p//Yh/5Up7EqMLwDRU54rXAAPNXHwV0=
 github.com/ax-llm/ax/packages/go v0.0.0-20261211232526-640101eb16ee/go.mod h1:dMQJNsAs4WqQTLoZzr4W0JXx6ULZqcDq8C71XFrihvc=
+github.com/ax-llm/ax/packages/go v0.0.0-20261212044817-68fc50b43a59 h1:ePn8uiu/7+3f/wAUmhZxG6gVVk1UQuMs3gIrpL8+2o0=
+github.com/ax-llm/ax/packages/go v0.0.0-20261212044817-68fc50b43a59/go.mod h1:dMQJNsAs4WqQTLoZzr4W0JXx6ULZqcDq8C71XFrihvc=
 github.com/bahlo/generic-list-go v0.2.0 h1:5sz/EEAK+ls5wF+NeqDpk5+iNdMDXrh3z3nPnH1Wvgk=
 github.com/bahlo/generic-list-go v0.2.0/go.mod h1:2KvAjgMlE5NNynlg/5iLrrCCZ2+5xWbdbCW3pNTGyYg=
 github.com/bitly/go-hostpool v0.0.0-20171023180738-a3a6125de932 h1:mXoPYz/Ul5HYEDvkta6I8/rnYM5gSdSV2tJ6XbZuEtY=
