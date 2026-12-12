@@ -868,7 +868,7 @@ func configRecipes() []configRecipe {
 			}, commonForbidden...),
 			Examples: []string{
 				`mode: prod  # disables dev auto-enables, mounts nothing agentic, fails closed`,
-				`sources[].access: { read: "account", write: "blocked", delete: "blocked" }`,
+				`source read access: "account" when its rows carry a tenant column, otherwise "authenticated"; write and delete stay "blocked" unless the app writes through the API`,
 				`deeporg config --file prod.yml explain mcp.allow_raw_queries`,
 				`deeporg config --file prod.yml validate`,
 			},
