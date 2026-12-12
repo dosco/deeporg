@@ -418,7 +418,7 @@ func addConfigRecipes(out *Snapshot, opts BuildOptions) {
 			"send_change":         "The change is ONE gj_config mutation: the apply mutation, with the preflight's catalog_revision. From an agent or an MCP client acting for someone, that one mutation is the whole change: GraphJin validates it and holds it for an admin's approval, and approving it previews and applies it. Send no separate preview first, wait for no preview_id and send no second mutation; report the change as awaiting approval and stop.",
 			"admin_direct_call":   "Only an admin calling gj_config directly, not through an agent, gets a preview back: that call returns preview_id, and the admin resends the exact same payload with mode: \"apply\" and that preview_id.",
 			"separate_queries":    "gj_config is read in a query of its own: it cannot share a request with gj_security or gj_runtime.",
-			"values":              "Every value in the change comes from the user's request. The <placeholders> in apply and examples are not defaults or suggestions: put the value the user asked for in each one you need, and send only the settings the request changes. When the request names no new value, ask the user for it and send no change.",
+			"values":              "Every value in the change comes from the user's request. The <placeholders> in apply and examples are not defaults or suggestions: put the value the user asked for in each one you need, send only the settings the request changes, and leave out optional fields it does not mention. When the request names no new value for a setting it changes, ask the user for it and send no change.",
 			"no_separate_dry_run": "There is no separate gj_config_validate GraphQL root; use gj_config.update mode: \"preview\". Dev-mode MCP clients additionally have the validate_config tool for a no-side-effects dry run.",
 			"required_roots":      []string{"gj_config"},
 			"required_capability": "gj_config.update when an apply mutation is present",
@@ -521,7 +521,7 @@ func configRecipes() []configRecipe {
 				"create member role",
 			},
 			Preflight: commonPreflight,
-			Apply:     `mutation { gj_config(id: "current", update: { mode: "preview", expected_catalog_revision: "<catalog_revision>", roles: [{ name: "<role_name>", comment: "<comment>", match: "<match>" }] }) { valid scope reload_mode reload_strategy preview_id expires_at change_summary_json errors_json } }`,
+			Apply:     `mutation { gj_config(id: "current", update: { mode: "preview", expected_catalog_revision: "<catalog_revision>", roles: [{ name: "<role_name>" }] }) { valid scope reload_mode reload_strategy preview_id expires_at change_summary_json errors_json } }`,
 			Verify:    commonVerify,
 			StopConditions: append([]string{
 				"requested role requires table filters or presets instead of source access",
@@ -529,7 +529,8 @@ func configRecipes() []configRecipe {
 			ForbiddenPatterns: commonForbidden,
 			Examples: []string{
 				`query_catalog(search: "add role from jwt")`,
-				`match is a predicate on the caller's claims, such as role = '<claim value>'`,
+				`a JWT whose role claim (role or roles) names the role gets it: the name is all the change needs`,
+				`comment and match are optional; match is only for a role assigned from identity query attributes, such as match: "plan = '<plan>'", so add it only when the request gives that rule`,
 			},
 		},
 		{

@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -2431,18 +2432,21 @@ func parseRelationshipConfigList(items []any) ([]core.RelationshipConfig, error)
 	return out, nil
 }
 
+// mcpPatchKeys are the mcp settings a gj_config change can carry. The rest
+// are config-file settings; the error names these so a caller is not left
+// guessing which key it can send instead.
+var mcpPatchKeys = []string{"allow_dev_tools", "allow_raw_queries", "allow_schema_reload", "allow_schema_updates", "allow_workflow_execution", "allow_workflow_updates", "legacy_discovery"}
+
 func validateMCPConfigPatch(patch map[string]interface{}) ([]string, error) {
 	var changes []string
 	for key, value := range patch {
+		if !slices.Contains(mcpPatchKeys, key) {
+			return changes, fmt.Errorf("unsupported mcp config key: %s; a gj_config change can set mcp.%s, and other mcp settings are config-file settings", key, strings.Join(mcpPatchKeys, ", mcp."))
+		}
 		if _, ok := value.(bool); !ok {
 			return changes, fmt.Errorf("mcp.%s must be boolean", key)
 		}
-		switch key {
-		case "allow_workflow_updates", "allow_workflow_execution", "allow_schema_reload", "allow_schema_updates", "allow_dev_tools", "allow_raw_queries", "legacy_discovery":
-			changes = append(changes, "updated mcp."+key)
-		default:
-			return changes, fmt.Errorf("unsupported mcp config key: %s", key)
-		}
+		changes = append(changes, "updated mcp."+key)
 	}
 	sort.Strings(changes)
 	return changes, nil

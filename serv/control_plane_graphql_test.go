@@ -1937,6 +1937,11 @@ func TestGraphQLControlPlaneConfigValidationAndRepair(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "unsupported mcp config key") {
 		t.Fatalf("expected unsupported mcp config key error, got %v", err)
 	}
+	// The refusal names the keys a change can carry, so an agent that guessed
+	// a key (mcp.allow_mutations) knows what it can send instead.
+	if !strings.Contains(err.Error(), "mcp.allow_raw_queries") || !strings.Contains(err.Error(), "config-file settings") {
+		t.Fatalf("unsupported mcp key error does not name the writable keys: %v", err)
+	}
 
 	for _, query := range []string{
 		`mutation { gj_schema_reloads(insert: {}) { id } }`,
