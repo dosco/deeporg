@@ -830,6 +830,10 @@ if (await exists(path.join(publicRoot, 'index.html'))) {
     const name = entry.match(/^name:\s*(.+)$/m)?.[1]?.trim() ?? '(unnamed)';
     const type = entry.match(/^\s+type:\s*(\S+)\s*$/m)?.[1];
     const source = entry.match(/^\s+source:\s*(\S+)\s*$/m)?.[1];
+    const logo = entry.match(/^\s+logo:\s*(\S+)\s*$/m)?.[1];
+    if (logo && !(await exists(path.join(publicRoot, 'logos', logo)))) {
+      failures.push(`data/databases.yaml: ${name} points to missing logo ${logo}`);
+    }
     if (!type && !source) {
       failures.push(`data/databases.yaml: ${name} names neither a server database type nor a source kind`);
     } else if (type && !driverTypes.has(type)) {
@@ -953,7 +957,9 @@ if (await exists(path.join(publicRoot, 'index.html'))) {
   const homeHTML = await read('index.html');
   const everySystem = await read('why', 'every-system', 'index.html');
   for (const href of guideLinks) {
-    if (!pages.includes(href)) failures.push(`data/databases.yaml links ${href}, which is not a guide page`);
+    if (href.startsWith('/guides/') && !pages.includes(href)) {
+      failures.push(`data/databases.yaml links ${href}, which is not a guide page`);
+    }
     if (homeHTML && !linksTo(homeHTML, href)) failures.push(`Homepage database logos do not link ${href}`);
     if (everySystem && !linksTo(everySystem, href)) failures.push(`/why/every-system/ database logos do not link ${href}`);
   }

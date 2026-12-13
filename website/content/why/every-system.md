@@ -25,7 +25,7 @@ Who is at renewal risk is partly in the accounts table, partly in product usage 
 
 {{< band id="databases" label="Databases and warehouses" title="Add a database to the config and the agent can use it." >}}
 
-DeepORG works with PostgreSQL, MySQL, SQLite, MongoDB, Oracle, SQL Server, Snowflake and Cassandra, and reads from BigQuery as an experimental source. The [support matrix](/reference/database-support/) says how far each one goes.
+DeepORG works with PostgreSQL, MySQL, SQLite, MongoDB, Oracle, SQL Server, Snowflake and Cassandra. BigQuery, Amazon Redshift and Databricks SQL are experimental, read-only sources. See the [support matrix](/reference/database-support/) for what each source supports.
 
 {{< database-logos >}}
 
@@ -76,6 +76,8 @@ sources:
 ```
 
 Now `customers` has `invoices`, and they come from Stripe. Supported GET operations become joins, single records or lists that sit beside database fields in the same query. Operations that change something are skipped unless you expose them, and then they wait for a person's approval.
+
+The [Salesforce and Zendesk example](/configure/openapi-config/#salesforce-and-zendesk) shows how to connect account records and support tickets to your account table.
 
 {{< endband >}}
 

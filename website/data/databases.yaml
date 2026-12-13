@@ -5,8 +5,8 @@
 # entry that is not a database names its `source` kind instead. Add a database
 # here only once `deeporg serve` can connect to it.
 #
-# `guide:` links the logo to its page under /guides/; `npm run check` fails
-# if that page was not built.
+# `guide:` links the logo to its setup instructions. The site check verifies
+# the link on both pages that render the logo grid.
 #
 # `on_dark: lighten` marks a logo drawn in a dark colour, which would vanish on
 # the dark theme; the stylesheet flips its lightness there.
@@ -56,6 +56,14 @@
   label: BQ
   type: bigquery
   guide: /guides/bigquery-ai-agent/
+- name: Amazon Redshift
+  logo: redshift.svg
+  type: redshift
+  guide: /configure/database/#amazon-redshift
+- name: Databricks SQL
+  logo: databricks.svg
+  type: databricks
+  guide: /configure/database/#databricks-sql
 - name: Cassandra / Keyspaces
   label: C*
   type: cassandra
@@ -68,9 +76,19 @@
   logo: google-cloud-sql.svg
   type: postgres
   guide: /guides/postgres-mcp-server/
+- name: Salesforce
+  logo: salesforce.svg
+  source: openapi
+  guide: /configure/openapi-config/#salesforce-and-zendesk
+- name: Zendesk
+  logo: zendesk.svg
+  on_dark: lighten
+  source: openapi
+  guide: /configure/openapi-config/#salesforce-and-zendesk
 - name: HTTP APIs
   label: API
   source: openapi
+  guide: /integrations/openapi/
 - name: S3 / GCS / Files
   label: OBJ
   source: filesystem
