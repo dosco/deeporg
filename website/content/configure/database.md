@@ -52,7 +52,7 @@ sources:
 
 ## Amazon Redshift
 
-Use the hostname of your Redshift cluster or workgroup and the name of the database you want to read.
+Redshift is an experimental, read-only source. Use the hostname of your Redshift cluster or workgroup and the name of the database you want to read.
 
 ```yaml
 sources:
@@ -69,7 +69,7 @@ The connection defaults to port `5439` and verifies the server's TLS certificate
 
 ## Databricks SQL
 
-Use your workspace hostname, SQL warehouse ID, and Unity Catalog catalog and schema.
+Databricks SQL is an experimental, read-only source. Use your workspace hostname, SQL warehouse ID, and the catalog and schema in Unity Catalog.
 
 ```yaml
 sources:

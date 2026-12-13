@@ -1,6 +1,6 @@
 {{- /* The grid of logos for every system in data/databases.yaml. The homepage
        section and the deeper pages size it with their own CSS. An entry with a
-       `guide` links to its page under /guides/. */ -}}
+       `guide` links to its setup instructions. */ -}}
 <div class="database-strip" aria-label="Supported databases and sources">
   {{ range index hugo.Data "databases" }}
     {{ $inner := partial "database-strip-item.html" . }}

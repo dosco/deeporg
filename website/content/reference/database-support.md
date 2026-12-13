@@ -25,7 +25,9 @@ Each linked name opens a setup guide for that database: connection config, addin
 | ClickHouse | Configured source | Use with feature-specific validation |
 | [Cassandra / Amazon Keyspaces](/guides/cassandra-ai-agent/) | Supported | CQL dialect; Keyspaces connects through the same driver |
 | Filesystems | Supported | Local/S3/GCS virtual tables |
-| OpenAPI | Supported for selected GETs | Remote fields and joins |
+| [OpenAPI](/integrations/openapi/) | Supported for selected GETs | Remote fields and joins |
+| [Salesforce](/configure/openapi-config/#salesforce-and-zendesk) | Read-only OpenAPI example | Account joins and opportunity lookups |
+| [Zendesk](/configure/openapi-config/#salesforce-and-zendesk) | Read-only OpenAPI example | Organization tickets, including upstream pagination |
 | CodeSQL | Supported | Source-code index tables |
 
 BigQuery has no writes, subscriptions or transactions, so a write preview fails on a BigQuery source instead of running. The [demos](/start/demos/) use a local BigQuery simulator, not a BigQuery project.
