@@ -58,6 +58,11 @@ type errorResp struct {
 
 // apiV1Handler is the main handler for all API requests
 func apiV1Handler(s1 *HttpService, ns *string, h http.Handler, ah auth.HandlerFunc) http.Handler {
+	s := s1.Load().(*graphjinService)
+	return apiV1HandlerWithAuthOptions(s1, h, ah, auth.Options{AuthFailBlock: s.conf().AuthFailBlock})
+}
+
+func apiV1HandlerWithAuthOptions(s1 *HttpService, h http.Handler, ah auth.HandlerFunc, authOpt auth.Options) http.Handler {
 	var zlog *zap.Logger
 	s := s1.Load().(*graphjinService)
 
@@ -74,7 +79,6 @@ func apiV1Handler(s1 *HttpService, ns *string, h http.Handler, ah auth.HandlerFu
 
 	if ah != nil {
 		ah = s.observeAuthHandler(ah)
-		authOpt := auth.Options{AuthFailBlock: s.conf().AuthFailBlock}
 		useAuth, err := auth.NewAuth(s.conf().Auth, zlog, authOpt, ah)
 		if err != nil {
 			s.log.Fatalf("api: error with auth: %s", err)

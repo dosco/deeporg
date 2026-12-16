@@ -97,14 +97,18 @@ type consoleBootstrapSetup struct {
 // the console workspace and navigation. It is advisory UI metadata; GraphJin's
 // normal root and action authorization remains authoritative for every request.
 func (s *HttpService) ConsoleBootstrap(ah auth.HandlerFunc) http.Handler {
-	h := s.apiV1ConsoleBootstrap(nil)
-	return apiV1Handler(s, nil, h, ah)
+	return s.consoleBootstrapHandler(nil, ah)
 }
 
 // ConsoleBootstrapWithNS is the namespaced console bootstrap endpoint.
 func (s *HttpService) ConsoleBootstrapWithNS(ah auth.HandlerFunc, ns string) http.Handler {
-	h := s.apiV1ConsoleBootstrap(&ns)
-	return apiV1Handler(s, &ns, h, ah)
+	return s.consoleBootstrapHandler(&ns, ah)
+}
+
+func (s *HttpService) consoleBootstrapHandler(ns *string, ah auth.HandlerFunc) http.Handler {
+	// Before sign-in the console needs the setup state and available login
+	// methods. Still resolve any supplied identity to scope the response.
+	return apiV1HandlerWithAuthOptions(s, s.apiV1ConsoleBootstrap(ns), ah, auth.Options{})
 }
 
 func (s1 *HttpService) apiV1ConsoleBootstrap(ns *string) http.Handler {
