@@ -623,7 +623,7 @@ tables:
     read_only: true
 ```
 
-At runtime GraphJin treats CodeSQL as `sqlite` with `read_only: true` and `analytics_mode: true`. The public graph exposes one root, `gj_code`, where `kind` selects files, symbols, references, imports, edges, database references, injections, docs, text chunks, parse errors, AST nodes, captures, index status, change sets, and locks. Raw CodeSQL storage tables stay internal by default.
+At runtime GraphJin treats CodeSQL as `sqlite` with `read_only: true`. The public graph exposes one root, `gj_code`, where `kind` selects files, symbols, references, imports, edges, database references, injections, docs, text chunks, parse errors, AST nodes, captures, index status, change sets, and locks. Raw CodeSQL storage tables stay internal by default.
 
 `infer_db_refs` is CodeSQL-only and defaults to `true`. It records best-effort references from SQL files and strings, GraphQL files and strings, GraphJin config/allowlist files, migration references, and common struct/model tags.
 
@@ -1101,8 +1101,7 @@ When `development: true`, you can set user context via headers:
 | `enable_introspection` | boolean | `false` | Generate introspection JSON file |
 | `set_user_id` | boolean | `false` | Set database session variable `user.id` |
 | `default_block` | boolean | `true` | Block all tables for anonymous users |
-| `default_limit` | integer | `20` | Default row limit for queries |
-| `analytics_mode` | boolean | `false` | OLAP mode: skip implicit row limits and require partition filters on partitioned tables |
+| `default_limit` | integer | `20` | Default page size for row listings. [Reports](#row-limits-and-reports) have no default page size. |
 | `mode` | string | derived from `production` | Deployment mode: `dev`, `prod`, or `agentic` |
 | `subs_poll_duration` | duration | `5s` | Subscription polling interval |
 | `db_schema_poll_duration` | duration | `10s` | Schema change detection interval |
@@ -1123,7 +1122,6 @@ enable_introspection: true
 set_user_id: true
 default_block: true
 default_limit: 50
-analytics_mode: false
 subs_poll_duration: 2s
 db_schema_poll_duration: 20s
 disable_agg_functions: false
@@ -1137,30 +1135,43 @@ The generated `intro.json` has no caller identity, so it omits role-scoped
 OpenAPI mutation roots. Live GraphQL introspection evaluates the caller's source
 capability, access mode, source read-only policy, and operation role allowlist.
 
-### Analytics Mode
+### Row limits and reports
 
-When `analytics_mode: true`, GraphJin compiles queries for OLAP / data-warehouse
-workloads:
+DeepORG decides how to apply `default_limit` separately for each selection in
+a query or subscription. For example, this query returns the first page of
+orders and the total for every customer with an order.
 
-- **No implicit row limit.** `default_limit` is ignored — queries return all
-  matching rows unless `limit` is set on the query or in the role's table
-  config. Use this for analytics dashboards over Snowflake, BigQuery-style
-  workloads, or any aggregate query where capping rows would corrupt results.
-- **Partition filters required.** On tables that declare a partition key,
-  queries must filter on that key. Unfiltered scans are rejected at compile
-  time to prevent unbounded warehouse scans.
+```graphql
+{
+  page: orders(order_by: {id: asc}) { id }
+  totals: orders(order_by: {customer_id: asc}) { customer_id sum_total }
+}
+```
 
-In multi-database deployments you can set `analytics_mode` globally and override
-it per database — typically `true` for an analytics warehouse and `false` for an
-OLTP application database. See [Multi-Database Configuration](#multi-database-configuration).
+- Row listings use `default_limit` (20 by default). This includes lists of
+  distinct values. A nested report leaves the parent list's page size intact.
+- Aggregates, grouped results and window functions such as `@running`,
+  `@moving`, `@previous` and `@rank` have no default page size. A dashboard
+  or agent can ask the database for all groups in a single query.
+- Use `limit`, `first` or `last` to request a smaller result, such as the top
+  ten customers. A report's variable limit can exceed `default_limit`.
+  Role limits still apply to both listings and reports.
 
-Analytics directives such as `@running`, `@moving`, `@previous`, and `@rank`
-are query syntax, not a separate config flag. They work well with analytics
-mode for business-reporting queries such as running totals, moving averages,
-row ranking, previous-period values, and first/last values in an ordered group.
-GraphJin validates support from the selected dialect and detected database
-version: MongoDB and known-old MySQL/MariaDB/SQLite/MSSQL versions fail at
-compile time with clear errors.
+For tables with a configured `partition.column` or a temporal clustering key
+detected on Snowflake, filter reports on the partition column or explicitly
+request all partitions with `unrestricted: true`. Only row listings can receive
+an automatic `partition.default_range_days` filter. A timestamp name such as
+`updated_at` alone never establishes a partition. Use `partition.none: true`
+to disable partition filtering for a table.
+
+Window functions require support from the database and its version. The
+compiler rejects them on MongoDB and on known older versions of MySQL,
+MariaDB, SQLite and SQL Server.
+
+**Upgrading existing configurations.** DeepORG accepts and ignores
+`analytics_mode` at the top level and on individual sources or databases.
+You can remove it. Clients that relied on it to fetch every raw row should
+paginate, including when exporting data.
 
 ---
 
@@ -1239,6 +1250,50 @@ mcp:
     mode: external
     scopes: ["mcp"]
 ```
+
+### Updating a stored configuration through `gj_config`
+
+When a server loads its configuration from a SQLite or PostgreSQL store,
+`gj_config` uses the store's existing encryption key for new source credentials.
+You can supply a password in `update_sources` without setting
+`secrets.keystore.key`. The password stays inside the encrypted document even
+if a local keystore is configured. Existing `gjsecret://` references still need
+their original keystore. File-based configurations still require a keystore
+key to accept new secrets through `gj_config`.
+
+In sources mode, an admin can also update `identity.role_claims`,
+`identity.group_claims` and `identity.admin_roles`. Each supplied list replaces
+the previous list. Supply at least one nonblank name per list. Keep an admin
+role you can sign in with. Other identity settings stay unchanged.
+
+```graphql
+mutation {
+  gj_config(id: "current", update: {
+    mode: "preview"
+    expected_catalog_revision: "<from gj_config>"
+    identity: {
+      role_claims: ["roles"]
+      group_claims: ["groups"]
+      admin_roles: ["admin", "operations"]
+    }
+  }) { valid preview_id change_summary_json errors_json }
+}
+```
+
+Preview leaves the document unchanged. To apply, repeat the same change with
+`mode: "apply"`, the returned `preview_id` and the same catalog revision.
+
+An apply writes each changed core section from the running configuration.
+For example, updating one password rewrites the full `sources` list and may
+include defaults or reorder entries. Untouched sections keep their values.
+The YAML is serialized again, so comments, formatting and key order can change
+throughout the document. The `mcp` and `serv` sections use merge patches.
+
+Hosts that also edit the document with `WriteStoredConfigIfVersion` should
+read the latest document and version before saving. If another writer saved
+first, `gj_config` leaves that version intact and reports a save warning in
+`change_summary_json`. The running server may already have applied its change
+in memory.
 
 ### Saved queries through config updates
 
@@ -1669,6 +1724,15 @@ It can find business concepts and likely table endpoints, but it never invents
 relationships: GraphJin follows only real, caller-visible metadata edges when
 adding a join path.
 
+For example, a vector index over articles can find referral ideas similar
+to “How can my B2B app get more referrals?” If you only need similar
+articles, an index such as SQLite-Vec may be enough. A different question
+is “Which three referral campaigns brought in the most paid accounts last
+month?” The agent can use the catalog to find campaigns and accounts, then
+ask the database to filter by date and payment status, group by campaign,
+count accounts and order the counts. Enabling catalog search does not embed
+the contents of each article.
+
 ```yaml
 discovery_cache:
   enabled: true
@@ -2017,14 +2081,63 @@ federation:
 Define variables for use in queries and filters.
 
 ```yaml
-# Static variables
 variables:
   admin_account_id: "5"
   default_status: "active"
-
-# SQL-based variables (prefixed with "sql:")
-variables:
   admin_id: "sql:select id from users where admin = true limit 1"
+  my_org: "sql:SELECT org_key FROM users WHERE id = $user_id:integer"
+```
+
+To list colleagues, compare each user's organization with the signed-in
+user's organization. The SQL variable above returns a single value. If the
+user is missing, the comparison matches no rows. An `in` list takes scalar
+values or a list variable, so a nested query cannot go inside it.
+
+```graphql
+query Colleagues {
+  users(where: {org_key: {eq: $my_org}}) { id }
+}
+```
+
+If this filter enforces access, put it in the role's query filters or the
+source grant. A client can omit a filter from its own query.
+
+#### Filter by a value supplied at runtime
+
+Write the shape of `where` inline. For this query send
+`{"private":true}` as the variables. Passing the entire object as
+`where: $where` is unsupported.
+
+```graphql
+query Uploads($private: Boolean!) {
+  uploads(where: {private: {eq: $private}, deleted_at: {is_null: true}}) {
+    id name
+  }
+}
+```
+
+PostgreSQL can compare a date stored as text or inside a JSONB document.
+For example, send `{"since":"2025-10-01"}` with this query.
+
+```graphql
+query Recent {
+  members(where: {joined: {cast: {as: "date", gte: $since}}}) { id }
+}
+```
+
+For a JSONB key, use `where: {info: {joined: {cast: {as: "date", gte: $since}}}}`.
+Use a literal type and one of `eq`, `neq`, `gt`, `gte`, `lt` or `lte`.
+Missing keys yield null. An invalid date can raise a PostgreSQL conversion error.
+
+#### Order groups by their total
+
+Select the aggregate you order by. This query produces one row per customer,
+starting with the smallest total quantity.
+
+```graphql
+query Purchases {
+  purchases(order_by: {sum_quantity: asc}) { customer_id sum_quantity }
+}
 ```
 
 #### Supply rows to a mutation
@@ -2099,6 +2212,44 @@ Configure table aliases, relationships, and column metadata.
 | `full_text` | boolean | Enable full-text search |
 | `related_to` | string | Foreign key relationship (e.g., `users.id`) |
 | `merge_on_update` | boolean | Updates merge new keys into the stored jsonb document instead of replacing it (Postgres `jsonb` columns only) |
+
+#### Reuse table rules across schemas
+
+When multiple schemas have a `news` table, use `@schema` to choose one.
+An explicit schema must exist and contain the requested table. Limit the
+database account's privileges to schemas you intend to expose. Choosing a
+schema in a query does not establish the caller's tenant.
+
+```graphql
+query News {
+  news @schema(name: "north_co") { id users { name } }
+}
+```
+
+In the Go configuration, use one template for each repeated physical table
+and one for each repeated role rule. For example, these entries apply the
+same relationship and read filter to every discovered `news` table.
+
+```go
+conf.Tables = append(conf.Tables, core.Table{
+    Name: "news", Schema: "*",
+    Columns: []core.Column{{Name: "user_id", ForeignKey: "*.users.id"}},
+})
+conf.Roles = append(conf.Roles, core.Role{
+    Name: "editor",
+    Tables: []core.RoleTable{{
+        Name: "news", Schema: "*",
+        Query: &core.Query{Filters: []string{"{user_id: {eq: $user_id}}"}},
+    }},
+})
+```
+
+The `*` in `*.users.id` refers to the schema of the current `news` table.
+In YAML, quote `schema: "*"` and `related_to: "*.users.id"`. Discovery
+reapplies the templates when the schema refreshes. A wildcard cannot overlap
+an explicit definition of the same table in the same database or role. Use
+[source grants](#grants-in-sources-mode) for permissions in sources mode,
+where `roles[].tables` is unavailable.
 
 ### Tables Examples
 
@@ -2183,6 +2334,32 @@ resolvers:
       - name: X-API-Key
         value: ${PAYMENTS_API_KEY}
 ```
+
+#### Add a JavaScript field in the service
+
+Put `badge.js` in the `resolvers` directory under your configuration root.
+The service compiles the file when it loads the resolver.
+
+```js
+function resolve({id}) {
+  return {label: "Member " + id}
+}
+```
+
+```yaml
+resolvers:
+  - name: badge
+    type: javascript
+    table: users
+    column: id
+    script: badge.js
+```
+
+Reload the service and try `{ users(id: 1) { badge { label } } }`. The
+resolver receives the configured column value as a string and returns a
+JSON value. Each call runs synchronously in a fresh JavaScript runtime with
+a one-second deadline. Only install trusted scripts. The runtime has no
+Node.js modules, network client or persistent Redis connection.
 
 ---
 
@@ -2644,6 +2821,12 @@ openapi: GET /api/dataset/{datasetId}/users.json — skipped: path parameter not
 
 Dynamically assign roles based on user attributes.
 
+Keep membership in a database table if it can change between requests.
+The role query reads the current assignment when resolving the caller's
+role. The permissions for each role still come from configuration. In
+sources mode, configure the identity lookup with `identity.query` and the
+permissions with source grants.
+
 ```yaml
 # The query receives $user_id as a parameter
 # SQL mode: column names become context values for role matching
@@ -2677,6 +2860,28 @@ GraphQL `match` supports a portable predicate subset: identifiers and dotted
 paths, string/number/boolean/null literals, `=`, `!=`, `<>`, `<`, `<=`, `>`,
 `>=`, `and`, `or`, `not`, parentheses, `is null`, and `is not null`. SQL
 functions and casts are available only with SQL `roles_query`.
+
+#### Change access without restarting the service
+
+Suppose each row of `role_assignments` has a unique user ID and two
+boolean columns, `finance` and `sales`. The following settings let the same
+person belong to either or both teams. Add the appropriate table rules
+for each role and configure the default `user` and `anon` roles as well.
+
+```yaml
+identity:
+  role_mode: union
+roles_query: "SELECT finance, sales FROM role_assignments WHERE id = $user_id"
+roles:
+  - name: finance
+    match: "finance = true"
+  - name: sales
+    match: "sales = true"
+```
+
+When the server uses this lookup, changing the row changes the roles on the
+next request. A role supplied by a trusted identity provider can take
+precedence over this lookup. See [how permissions combine](#callers-with-several-roles).
 
 #### Use the same transaction for several GraphQL operations
 
@@ -3023,32 +3228,6 @@ When a database is read-only:
 - `apply_schema_changes` targeting that database returns an error
 - All tables in the database inherit `read_only: true` for role-level enforcement
 - `update_current_config` preserves the `read_only: true` flag even if the LLM tries to change it
-
-### Per-Database Analytics Mode
-
-`analytics_mode` can be set globally on the top-level config and overridden per
-database. This is the typical setup when GraphJin fronts both an OLTP
-application DB and an analytics warehouse:
-
-```yaml
-analytics_mode: false  # default for app DBs
-
-databases:
-  app:
-    type: postgres
-    host: app-db.example.com
-    dbname: myapp
-    # inherits analytics_mode: false
-
-  warehouse:
-    type: snowflake
-    host: xy12345.snowflakecomputing.com
-    dbname: ANALYTICS
-    analytics_mode: true  # OLAP rules for this DB only
-```
-
-The per-database value, when set, fully overrides the top-level value. See
-[Analytics Mode](#analytics-mode) for what the flag does.
 
 ### Assigning Tables to Databases
 
