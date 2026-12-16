@@ -58,6 +58,19 @@ func (co *Compiler) compileMutation(
 		}
 	}
 
+	// Check the final column list after presets and relationship keys have
+	// been applied. A bare INSERT INTO t () SELECT is invalid SQL.
+	for i := range qc.Mutates {
+		m := &qc.Mutates[i]
+		if (m.Type != qcode.MTInsert && m.Type != qcode.MTUpsert) || len(m.Cols)+len(m.RCols) != 0 {
+			continue
+		}
+		if d, ok := co.dialect.(dialect.EmptyInsertDialect); ok && m.Type == qcode.MTInsert && d.SupportsEmptyInsert(m) {
+			continue
+		}
+		return fmt.Errorf("%s on %q has no columns to insert", qc.SType, m.Ti.Name)
+	}
+
 	if co.dialect.SupportsLinearExecution() {
 		c.compileLinearMutation()
 		return c.err

@@ -224,14 +224,14 @@ claude mcp add --transport http graphjin https://graphjin.example.com/api/v1/mcp
 auth:
   type: jwt
   jwt:
-    secret: ${GRAPHJIN_JWT_SECRET}
+    secret: "" # Set GJ_AUTH_JWT_SECRET
 
 auth_login:
   enabled: true
   oidc:
     issuer_url: https://accounts.google.com
-    client_id: ${GRAPHJIN_OIDC_CLIENT_ID}
-    client_secret: ${GRAPHJIN_OIDC_CLIENT_SECRET}
+    client_id: "" # Set GJ_AUTH_LOGIN_OIDC_CLIENT_ID
+    client_secret: "" # Set GJ_AUTH_LOGIN_OIDC_CLIENT_SECRET
 
 mcp:
   oauth:
@@ -945,6 +945,49 @@ query {
 | `auth.jwt.jwks_refresh` | integer | - | JWKS refresh interval in minutes |
 | `auth.jwt.jwks_min_refresh` | integer | `60` | JWKS minimum refresh interval in minutes |
 
+#### Test a JWT from your application
+
+If your application issues HS256 tokens, give the server the same signing
+secret through the `GJ_AUTH_JWT_SECRET` environment variable. Keep the
+empty `secret` key in your configuration file so the file loader can match
+the variable to it. If your identity provider publishes public keys,
+use [JWKS](#jwt-with-jwks) instead.
+
+```yaml
+auth_fail_block: true
+auth:
+  type: jwt
+  jwt:
+    secret: ""
+    issuer: https://login.example.com
+    audience: orders-api
+```
+
+1. Add the settings above to `dev.yml` with a readable `users` table.
+   Replace the issuer and audience with the token's `iss` and `aud`. Set
+   `GJ_AUTH_JWT_SECRET` in the server's environment before starting it.
+   If you embed the service with `serv.NewConfig`, assign the secret to
+   `cfg.Auth.JWT.Secret` in Go before creating the service.
+2. Sign in through your application and put its short-lived access token in
+   `ACCESS_TOKEN`. The generic provider takes the user ID from a string
+   `sub` claim. With `"sub": "42"`, the query below looks up user 42.
+3. Send the token from the client. The server supplies `$user_id` from the
+   verified identity.
+
+```sh
+curl -i http://localhost:8080/api/v1/graphql \
+  -H "Authorization: Bearer $ACCESS_TOKEN" \
+  -H 'Content-Type: application/json' \
+  --data '{"query":"query Me { users(id: $user_id) { id } }"}'
+```
+
+Repeat without the Authorization header. With `auth_fail_block: true` the
+request should return HTTP 401. If both requests fail, check the expiry,
+issuer, audience and signing key. If you also configure `auth.cookie`, a
+nonempty cookie of that name takes precedence over the header and should
+contain the raw token. See [multiple roles](#callers-with-several-roles) for
+tokens that carry more than one role. In production, save the query first.
+
 ### Header Authentication
 
 | Option | Type | Default | Description |
@@ -971,7 +1014,7 @@ auth:
 
   jwt:
     provider: auth0
-    secret: your-secret-key-here
+    secret: "" # Set GJ_AUTH_JWT_SECRET
     audience: https://api.myapp.com
     issuer: https://myapp.auth0.com/
 ```
@@ -1984,6 +2027,28 @@ variables:
   admin_id: "sql:select id from users where admin = true limit 1"
 ```
 
+#### Supply rows to a mutation
+
+Pass the fields of the row directly as the value of the mutation variable.
+For `products(id: 1, update: $data)`, use `{"data":{"name":"Tea"}}`.
+An extra `products` object around the fields leaves the update with no
+columns to change. A list of rows must contain at least one object. For
+SQL inserts supplied as a list variable, the first row determines which
+fields the database reads. For bulk updates, every row must have the
+same fields, including the primary key. An SQL insert or upsert needs
+columns from the row, presets or relationships. MySQL and MariaDB also
+accept an inline `insert: {}` to use database defaults.
+
+For a saved mutation, the engine checks every row against the saved example
+before it writes. If you add a field, save the mutation again with that
+field in the example. Inserts can omit optional columns. Updates and
+upserts must include every field in the example. Send an explicit `null`
+to clear a nullable column. For a list that compiles to separate writes,
+such as a MongoDB batch insert, match the example's row count and the
+fields at each position. A single SQL insert can take any nonempty number
+of rows with the saved fields. If a saved mutation has no example file,
+the engine compiles the saved query against each request's input.
+
 ### Header Variables
 
 Map HTTP headers to variables.
@@ -2612,6 +2677,35 @@ GraphQL `match` supports a portable predicate subset: identifiers and dotted
 paths, string/number/boolean/null literals, `=`, `!=`, `<>`, `<`, `<=`, `>`,
 `>=`, `and`, `or`, `not`, parentheses, `is null`, and `is not null`. SQL
 functions and casts are available only with SQL `roles_query`.
+
+#### Use the same transaction for several GraphQL operations
+
+In a Go application, start a transaction on the database used by the engine.
+Pass it to each call, check the result, and commit once. For example, this
+function runs two operations together. A failure rolls back the first one.
+
+```go
+func runPair(ctx context.Context, db *sql.DB, gj *core.GraphJin, first, second string) error {
+    tx, err := db.BeginTx(ctx, nil)
+    if err != nil {
+        return err
+    }
+    defer tx.Rollback()
+    for _, query := range []string{first, second} {
+        if _, err := gj.GraphQLTx(ctx, tx, query, nil, nil); err != nil {
+            return err
+        }
+    }
+    return tx.Commit()
+}
+```
+
+The role lookup runs in that same transaction, so it sees changes made
+earlier in the transaction. Use `GraphQLByNameTx` for saved operations.
+Each request in the transaction must use the same database as the transaction.
+The engine rejects requests that span databases, including nested joins,
+before executing the parent operation. The database cannot roll back
+external HTTP requests.
 
 ### Role Configuration
 
@@ -3283,7 +3377,7 @@ auth:
   type: jwt
   jwt:
     provider: other
-    secret: your-secret-key
+    secret: "" # Set GJ_AUTH_JWT_SECRET
 ```
 
 ---

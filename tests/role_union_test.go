@@ -5,8 +5,11 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"testing"
 
 	"github.com/dosco/graphjin/core/v3"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func unionRolesConfig(mode string) *core.Config {
@@ -215,4 +218,62 @@ func Example_queryUnionRolesWithSQLRolesQuery() {
 	// Output:
 	// {"products":[{"id":1,"name":"Product 1"},{"id":2,"name":"Product 2"},{"id":99,"name":"Product 99"},{"id":100,"name":"Product 100"}]}
 	// {"products":[{"id":99,"name":"Product 99"},{"id":100,"name":"Product 100"}]}
+}
+
+// A role assignment can change between requests, including changes visible
+// only to the current transaction. Reuse one engine throughout.
+func TestPostgresRoleChangesInTransaction(t *testing.T) {
+	if dbType != "postgres" {
+		t.Skip("uses a PostgreSQL role query and transaction")
+	}
+	_, err := db.Exec("CREATE TABLE role_assignments (id int PRIMARY KEY, finance boolean, sales boolean)")
+	require.NoError(t, err)
+	t.Cleanup(func() { _, _ = db.Exec("DROP TABLE role_assignments") })
+
+	const finance = `[{"id":1},{"id":2}]`
+	const sales = `[{"id":99},{"id":100}]`
+	const both = `[{"id":1},{"id":2},{"id":99},{"id":100}]`
+	for _, query := range []struct{ name, text string }{
+		{"sql", "SELECT finance, sales FROM role_assignments WHERE id = $user_id"},
+		{"graphql", "query { role_assignments(id: $user_id) { finance sales } }"},
+	} {
+		for _, mode := range []string{core.RoleModeFirst, core.RoleModeUnion} {
+			t.Run(query.name+"/"+mode, func(t *testing.T) {
+				_, err := db.Exec(`INSERT INTO role_assignments VALUES (1, true, false)
+					ON CONFLICT (id) DO UPDATE SET finance = true, sales = false`)
+				require.NoError(t, err)
+				conf := unionRolesConfig(mode)
+				conf.RolesQuery = query.text
+				for i := range conf.Roles {
+					conf.Roles[i].Match = conf.Roles[i].Name + " = true"
+				}
+				gj, err := core.NewGraphJin(conf, db)
+				require.NoError(t, err)
+				defer gj.Close()
+				ctx := context.WithValue(t.Context(), core.UserIDKey, 1)
+				check := func(rc *core.RequestConfig, want string) {
+					t.Helper()
+					res, err := gj.GraphQL(ctx, `query { products(order_by: {id: asc}) { id } }`, nil, rc)
+					require.NoError(t, err)
+					assert.JSONEq(t, `{"products":`+want+`}`, string(res.Data))
+				}
+				check(nil, finance)
+				tx, err := db.BeginTx(ctx, nil)
+				require.NoError(t, err)
+				defer tx.Rollback() //nolint:errcheck
+				_, err = tx.ExecContext(ctx, "UPDATE role_assignments SET sales = true WHERE id = 1")
+				require.NoError(t, err)
+				want := finance
+				if mode == core.RoleModeUnion {
+					want = both
+				}
+				check(&core.RequestConfig{Tx: tx}, want)
+				require.NoError(t, tx.Rollback())
+				check(nil, finance)
+				_, err = db.Exec("UPDATE role_assignments SET finance = false, sales = true WHERE id = 1")
+				require.NoError(t, err)
+				check(nil, sales)
+			})
+		}
+	}
 }

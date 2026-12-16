@@ -112,7 +112,7 @@ func (s *graphjinService) refreshSystemNanoDBForSources(sourceNames []string) er
 	scopedSnapshot := filterMetadataSnapshotForCatalogSources(snapshot, sourceSet)
 	scopedOpts := filterCatalogBuildOptionsForSources(opts, sourceSet)
 	scopedCatalog := core.BuildCatalogSnapshotWithOptions(scopedSnapshot, &s.conf().Core, scopedOpts)
-	cp := newControlPlaneGraphQL(s)
+	cp := controlPlaneGraphQL{service: s, projectedCatalog: fullCatalog}
 
 	var catalogRows []core.NanoRow
 	for _, row := range cp.allCatalogRows(scopedCatalog, core.CatalogQueryOutput{Cards: scopedCatalog.Cards}) {
@@ -122,9 +122,7 @@ func (s *graphjinService) refreshSystemNanoDBForSources(sourceNames []string) er
 	}
 	var configRows []core.NanoRow
 	if s.conf().systemControlPlaneEnabled() {
-		row := copyNanoRow(cp.configRow())
-		row["catalog_revision"] = fullCatalog.Revision
-		configRows = []core.NanoRow{row}
+		configRows = []core.NanoRow{cp.configRow()}
 	}
 
 	if err := core.UpdateNanoDB(s.systemNanoDB(), func(tx *core.NanoUpdate) error {
@@ -219,6 +217,9 @@ func (s *graphjinService) recordCatalogRefreshRuntimeEvent(ctx context.Context, 
 }
 
 func (s *graphjinService) systemNanoSnapshotFromCatalog(catalogSnapshot *core.CatalogSnapshot) core.NanoSnapshot {
+	if catalogSnapshot != nil && len(catalogSnapshot.Cards) >= 10000 && s.log != nil {
+		s.log.Infof("preparing system tables for %d catalog cards", len(catalogSnapshot.Cards))
+	}
 	codeDB := ""
 	codeDBs := s.selectedCodeSQLDatabasesFor(&s.conf().Core, s.managedDBs())
 	if len(codeDBs) == 1 {
@@ -656,11 +657,14 @@ func taskEntryNanoColumns() []core.NanoColumn {
 
 func systemNanoRows(s *graphjinService, catalogSnapshot *core.CatalogSnapshot, conf *core.Config) map[string][]core.NanoRow {
 	rows := map[string][]core.NanoRow{}
-	cp := newControlPlaneGraphQL(s)
-	if catalogSnapshot != nil {
-		for _, row := range cp.allCatalogRows(catalogSnapshot, core.CatalogQueryOutput{Cards: catalogSnapshot.Cards}) {
-			rows["gj_catalog"] = append(rows["gj_catalog"], normalizeCatalogNanoRow(row))
+	cp := controlPlaneGraphQL{service: s, projectedCatalog: catalogSnapshot}
+	if catalogSnapshot != nil && systemRootRegistered(s.conf(), "gj_catalog") {
+		raw := cp.allCatalogRows(catalogSnapshot, core.CatalogQueryOutput{Cards: catalogSnapshot.Cards})
+		catalogRows := make([]core.NanoRow, len(raw))
+		for i, row := range raw {
+			catalogRows[i] = normalizeCatalogNanoRow(row)
 		}
+		rows["gj_catalog"] = catalogRows
 	}
 	rows["gj_security"] = append(rows["gj_security"], securityNanoRows(s)...)
 	if workflowRows, err := cp.workflowRows(context.Background(), true, core.ManagedQueryRoot{}); err == nil {
@@ -695,13 +699,13 @@ func systemNanoRows(s *graphjinService, catalogSnapshot *core.CatalogSnapshot, c
 		}
 	}
 	if s != nil && s.conf() != nil && s.conf().systemControlPlaneEnabled() {
-		rows["gj_config"] = []core.NanoRow{copyNanoRow(cp.configRow())}
+		rows["gj_config"] = []core.NanoRow{cp.configRow()}
 	}
 	return rows
 }
 
-func normalizeCatalogNanoRow(in map[string]any) core.NanoRow {
-	row := copyNanoRow(in)
+// allCatalogRows creates fresh maps, so the projection can take ownership.
+func normalizeCatalogNanoRow(row core.NanoRow) core.NanoRow {
 	id := fmt.Sprint(row["id"])
 	kind := fmt.Sprint(row["kind"])
 	row["object_key"] = id

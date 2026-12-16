@@ -1068,9 +1068,15 @@ func TestAllowListWithMutations(t *testing.T) {
 		}
 	}`, id3, id3, id3, id3))
 
-	exp3 := fmt.Sprintf(`{"users": [{"id": %d}]}`, id3)
+	// The learned statement has no stripe_id parameter. Returning the ID
+	// used to report success even when the requested field was discarded.
+	_, err = gj2.GraphQL(context.Background(), gql, vars3, nil)
+	require.ErrorContains(t, err, "stripe_id")
 
-	res3, err := gj2.GraphQL(context.Background(), gql, vars3, nil)
+	// Retry with the saved fields and the same primary key to prove the
+	// rejected request didn't insert a partial row.
+	retry := json.RawMessage(fmt.Sprintf(`{"data":{"id":%d,"email":"user%d@test.com","full_name":"User %d"}}`, id3, id3, id3))
+	res3, err := gj2.GraphQLByName(context.Background(), "getProducts", retry, nil)
 	require.NoError(t, err)
-	assert.JSONEq(t, exp3, string(res3.Data))
+	assert.JSONEq(t, fmt.Sprintf(`{"users": [{"id": %d}]}`, id3), string(res3.Data))
 }

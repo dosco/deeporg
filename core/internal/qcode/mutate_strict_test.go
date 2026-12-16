@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/dosco/graphjin/core/v3/internal/qcode"
+	"github.com/dosco/graphjin/core/v3/internal/sdata"
 )
 
 // Unknown SCALAR keys in mutation input used to be silently dropped while
@@ -77,5 +78,109 @@ func TestMutationKeywordAndRelationshipKeysStillCompile(t *testing.T) {
 	// Unknown OBJECT keys keep their historical rejection.
 	if _, err := qc.Compile([]byte(`mutation { products(insert: { id: 3, name: "c", price: 5, wormhole: { id: 9 } }) { id } }`), nil, "user", ""); err == nil {
 		t.Fatal("unknown object key must still error")
+	}
+}
+
+func TestMalformedMutationInput(t *testing.T) {
+	qc := strictMutationCompiler(t)
+	for _, tc := range []struct{ name, gql, data, want string }{
+		{"duplicate root", `products(id: 1, update: $data)`, `{"products":{"name":"new"}}`, "remove the outer"},
+		{"empty update", `products(id: 1, update: $data)`, `{}`, "no columns"},
+		{"inline empty update", `products(id: 1, update: {})`, "", "no columns"},
+		{"scalar update", `products(id: 1, update: $data)`, `42`, "object"},
+		{"empty insert list", `products(insert: $data)`, `[]`, "empty"},
+		{"bad insert row", `products(insert: $data)`, `[{"id":1},false]`, "row 2"},
+		{"discarded field", `products(insert: $data)`, `[{"id":1},{"id":2,"name":"later"}]`, `row 2 sets "name"`},
+		{"nested empty list", `products(insert: $data)`, `{"name":"ok","user":[]}`, "empty"},
+		{"missing nested where", `users(id: 1, update: $data)`, `{"full_name":"new","products":{"name":"changed"}}`, "where"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			vars := map[string]json.RawMessage{"data": json.RawMessage(tc.data)}
+			_, err := qc.Compile([]byte("mutation { "+tc.gql+" { id } }"), vars, "user", "")
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("want error containing %q, got %v", tc.want, err)
+			}
+		})
+	}
+}
+
+func TestSavedMutationRowShapes(t *testing.T) {
+	compiler := strictMutationCompiler(t)
+	for _, tc := range []struct {
+		name, gql, example, data, want string
+	}{
+		{"nested fields", "users(insert: $data)", `{"id":1,"products":[{"name":"one"}]}`,
+			`{"id":3,"products":[{"name":"tea"},{"name":"pear","unknown":4}]}`, "unknown"},
+		{"nested list", "users(insert: $data)", `{"id":1,"products":[{"name":"one"}]}`,
+			`{"id":3,"products":[]}`, "empty"},
+		{"nested objects", "users(insert: $data)", `{"id":1,"products":[{"name":"one"}]}`,
+			`{"id":3,"products":[{"name":"tea"},{"name":"coffee"}]}`, ""},
+		{"connect", "products(insert: $data)", `{"name":"milk","user":{"connect":{"id":1}}}`,
+			`{"name":"tea","user":{"connect":{"id":2}}}`, ""},
+		{"optional insert column", "products(insert: $data)", `[{"id":1,"name":"milk","price":3}]`,
+			`[{"name":"tea","id":3},{"price":0,"id":4}]`, ""},
+		{"missing update field", "products(id: 1, update: $data)", `{"name":"one","price":3}`,
+			`{"name":"tea"}`, "price"},
+		{"explicit null", "products(id: 1, update: $data)", `{"name":"one","price":3}`,
+			`{"name":"tea","price":null}`, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			query := []byte("mutation { " + tc.gql + " { id } }")
+			qc, err := compiler.Compile(query, map[string]json.RawMessage{"data": json.RawMessage(tc.example)}, "user", "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			err = qc.ValidateMutationInput(map[string]json.RawMessage{"data": json.RawMessage(tc.data)})
+			if (tc.want == "" && err != nil) || (tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want))) {
+				t.Fatalf("want %q, got %v", tc.want, err)
+			}
+		})
+	}
+}
+
+func TestSavedMutationExpandedRows(t *testing.T) {
+	compiler := bulkUpdateCompiler(t, "mongodb")
+	const query = `mutation { products(insert: $data) { id } }`
+	const example = `[{"id":1,"name":"milk"},{"id":2,"price":5}]`
+	qc, err := compiler.Compile([]byte(query), map[string]json.RawMessage{"data": json.RawMessage(example)}, "admin", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ data, want string }{
+		{`[{"id":3,"name":"tea"},{"id":4,"price":3}]`, ""},
+		{`[{"id":3,"name":"tea"},{"id":4,"unknown":3}]`, "unknown"},
+		{`[{"id":3,"name":"tea"},null]`, "row 2"},
+		{`[{"id":3,"name":"tea"}]`, "2 rows"},
+	} {
+		err := qc.ValidateMutationInput(map[string]json.RawMessage{"data": json.RawMessage(tc.data)})
+		if (tc.want == "" && err != nil) || (tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want))) {
+			t.Fatalf("want %q for %s, got %v", tc.want, tc.data, err)
+		}
+	}
+}
+
+func TestSavedMutationColumnValues(t *testing.T) {
+	di := sdata.NewDBInfo("postgres", 140000, "public", "app", []sdata.DBColumn{
+		{Schema: "public", Table: "records", Name: "id", Type: "bigint", PrimaryKey: true},
+		{Schema: "public", Table: "records", Name: "payload", Type: "jsonb"},
+		{Schema: "public", Table: "records", Name: "tags", Type: "text[]", Array: true},
+	}, nil, nil)
+	schema, err := sdata.NewDBSchema(di, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	compiler, err := qcode.NewCompiler(schema, qcode.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const query = `mutation { records(insert: $data) { id } }`
+	const example = `{"id":1,"payload":{"a":true},"tags":["tea"]}`
+	qc, err := compiler.Compile([]byte(query), map[string]json.RawMessage{"data": json.RawMessage(example)}, "admin", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const data = `{"id":2,"payload":{"another":{"nested":[1,2]}},"tags":["coffee","milk"]}`
+	if err := qc.ValidateMutationInput(map[string]json.RawMessage{"data": json.RawMessage(data)}); err != nil {
+		t.Fatalf("column contents should not be treated as nested mutation fields: %v", err)
 	}
 }

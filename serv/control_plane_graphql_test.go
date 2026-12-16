@@ -19,6 +19,58 @@ import (
 	_ "modernc.org/sqlite"
 )
 
+func TestSystemProjectionUsesSuppliedCatalog(t *testing.T) {
+	s := workflowCatalogTestServer(t, MCPConfig{}, map[string]string{
+		"report.js": "function main(input) { return {}; }",
+	}).service
+	s.invalidateCatalogCache()
+	// A reload can project a newer schema than the one currently serving
+	// requests. Looking up its revision through the live service would also
+	// build and index the entire catalog again for each kind of caller.
+	snap := &core.CatalogSnapshot{Revision: "next"}
+	rows := systemNanoRows(s, snap, &s.conf().Core)
+	for _, name := range []string{"gj_config", "gj_workflow"} {
+		if len(rows[name]) != 1 || rows[name][0]["catalog_revision"] != snap.Revision {
+			t.Errorf("%s should use the projected catalog revision", name)
+		}
+	}
+	s.catalogMu.Lock()
+	defer s.catalogMu.Unlock()
+	if s.catalogCache != nil || len(s.contextCatalogCache) != 0 {
+		t.Error("projection rebuilt the live catalog")
+	}
+}
+
+// Issue #641 stalled before the listener opened at 90,746 cards. Include
+// details and edges so a return to per-card scans shows up in the benchmark.
+func BenchmarkCatalogRowsFromCards(b *testing.B) {
+	for _, count := range []int{1000, 10000, 90746} {
+		b.Run(fmt.Sprint(count), func(b *testing.B) {
+			snap := &core.CatalogSnapshot{
+				Cards:   make([]core.CatalogCard, count),
+				Details: make([]core.CatalogCardDetail, count),
+				Nodes:   make([]core.CatalogNode, count),
+				Edges:   make([]core.CatalogEdge, count),
+			}
+			for i := range snap.Cards {
+				id := fmt.Sprintf("table:warehouse.public.sales_%d", i)
+				snap.Cards[i] = core.CatalogCard{ID: id, Kind: "table", Title: id}
+				snap.Details[i] = core.CatalogCardDetail{CardID: id, Section: "key_columns"}
+				snap.Nodes[i] = core.CatalogNode{ID: "node:" + id, CardID: id}
+				snap.Edges[i] = core.CatalogEdge{FromID: "database:warehouse", ToID: "node:" + id, Kind: "contains"}
+			}
+			cp := controlPlaneGraphQL{}
+			b.ReportAllocs()
+			for b.Loop() {
+				rows := cp.catalogRowsFromCards(snap, core.CatalogQueryOutput{Cards: snap.Cards})
+				if len(rows) != count || rows[count-1]["edges_json"] == "null" || rows[count-1]["details_json"] == "null" {
+					b.Fatal("incomplete projection")
+				}
+			}
+		})
+	}
+}
+
 func TestGraphQLControlPlaneCatalogQuery(t *testing.T) {
 	svc := newControlPlaneGraphQLTestService(t, MCPConfig{}, createSQLiteDBFile(t, "app.sqlite3", true))
 

@@ -47,7 +47,6 @@ func validateConf(s *graphjinService) error {
 		if effectiveMode(s.conf()) != modeAgentic {
 			s.log.Warn("unauthenticated requests will be blocked. no role 'anon' defined")
 		}
-		s.conf().AuthFailBlock = false
 	}
 
 	// Fail closed (security, audit F2): in agentic mode the MCP/agent surface is

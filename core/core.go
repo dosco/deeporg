@@ -292,14 +292,15 @@ func (gj *graphjinEngine) saveToAllowList(ctx context.Context, qc *qcode.QCode, 
 		Fragments: make([]allow.Fragment, len(qc.Fragments)),
 	}
 
-	if len(qc.ActionVal) != 0 {
+	if len(qc.Actions) != 0 {
+		item.ActionJSON = make(map[string]json.RawMessage, len(qc.Actions))
+	}
+	for name, value := range qc.Actions {
 		var buf bytes.Buffer
-		if err = jsn.Clear(&buf, qc.ActionVal); err != nil {
+		if err = jsn.Clear(&buf, value); err != nil {
 			return
 		}
-		item.ActionJSON = map[string]json.RawMessage{
-			qc.ActionVar: json.RawMessage(buf.Bytes()),
-		}
+		item.ActionJSON[name] = json.RawMessage(buf.Bytes())
 	}
 
 	for i, f := range qc.Fragments {

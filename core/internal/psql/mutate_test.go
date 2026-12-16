@@ -2,7 +2,10 @@ package psql_test
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
+
+	"github.com/dosco/graphjin/core/v3/internal/psql"
 )
 
 func singleUpsert(t *testing.T) {
@@ -136,4 +139,29 @@ func TestCompileMutate(t *testing.T) {
 	t.Run("multiRootDelete", multiRootDelete)
 	// t.Run("blockedInsert", blockedInsert)
 	// t.Run("blockedUpdate", blockedUpdate)
+}
+
+func TestSQLInsertRequiresColumns(t *testing.T) {
+	for _, gql := range []string{
+		`mutation { products(insert: {}) { id } }`,
+		`mutation { products(insert: $data) { id } }`,
+		`mutation { products(upsert: {}, where: {id: {eq: 1}}) { id } }`,
+	} {
+		qc, err := qcompile.Compile([]byte(gql), map[string]json.RawMessage{"data": json.RawMessage(`{}`)}, "admin", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, db := range []string{"postgres", "mysql", "mariadb", "sqlite", "oracle", "mssql"} {
+			_, sql, err := psql.NewCompiler(psql.Config{DBType: db}).CompileEx(qc)
+			if (db == "mysql" || db == "mariadb") && strings.Contains(gql, "insert: {}") {
+				if err != nil || !strings.Contains(string(sql), "() VALUES ()") {
+					t.Errorf("%s: expected default values insert, got %v, SQL %s", db, err, sql)
+				}
+				continue
+			}
+			if err == nil || !strings.Contains(err.Error(), "no columns") {
+				t.Errorf("%s: expected empty row error, got %v, SQL %s", db, err, sql)
+			}
+		}
+	}
 }
