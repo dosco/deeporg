@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/dosco/graphjin/core/v3/internal/introspection"
 	"github.com/dosco/graphjin/core/v3/internal/psql"
@@ -556,27 +557,28 @@ func (gj *graphjinEngine) sortedDatabaseNames() []string {
 // This ensures groupRootsByDatabase can route queries/mutations to the correct
 // database even when the user hasn't explicitly configured every table.
 func (gj *graphjinEngine) ensureDiscoveredTablesInConfig(ctx *dbContext) {
-	if ctx.dbinfo == nil {
+	if ctx.dbinfo == nil || len(ctx.dbinfo.Tables) == 0 {
 		return
 	}
 
-	for _, dt := range ctx.dbinfo.Tables {
+	// Explicit routes and earlier sources win. Index new names as we go so
+	// discovery doesn't rescan a growing configuration for every table.
+	seen := make(map[string]struct{}, len(gj.conf.Tables))
+	for i := range gj.conf.Tables {
+		seen[strings.Map(foldTableRune, gj.conf.Tables[i].Name)] = struct{}{}
+	}
+	for i := range ctx.dbinfo.Tables {
+		dt := &ctx.dbinfo.Tables[i]
 		// Skip internal/virtual tables
 		if dt.Name == "" {
 			continue
 		}
 
-		// Check if a config entry already exists for this table name
-		found := false
-		for _, t := range gj.conf.Tables {
-			if strings.EqualFold(t.Name, dt.Name) {
-				found = true
-				break
-			}
-		}
-		if found {
+		key := strings.Map(foldTableRune, dt.Name)
+		if _, found := seen[key]; found {
 			continue
 		}
+		seen[key] = struct{}{}
 
 		// Add a minimal config entry so groupRootsByDatabase can find it
 		gj.conf.Tables = append(gj.conf.Tables, Table{
@@ -585,6 +587,18 @@ func (gj *graphjinEngine) ensureDiscoveredTablesInConfig(ctx *dbContext) {
 			Database: ctx.name,
 			Source:   ctx.name,
 		})
+	}
+}
+
+// Use the smallest rune in each simple-fold cycle to match strings.EqualFold
+// even for identifiers with more than two equivalent spellings.
+func foldTableRune(r rune) rune {
+	for {
+		next := unicode.SimpleFold(r)
+		if next <= r {
+			return next
+		}
+		r = next
 	}
 }
 

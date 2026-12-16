@@ -4,10 +4,41 @@ import (
 	"context"
 	"database/sql"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	_ "github.com/mattn/go-sqlite3"
 )
+
+func TestSQLiteDiscoveryExternalContentFTS(t *testing.T) {
+	db, err := sql.Open("sqlite3", filepath.Join(t.TempDir(), "fts.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	_, err = db.Exec(`
+		CREATE TABLE notes (title TEXT, body TEXT);
+		CREATE TABLE articles (title TEXT);
+		CREATE VIRTUAL TABLE note_search USING fts5(title, content='notes');`)
+	if err != nil && strings.Contains(err.Error(), "no such module: fts5") {
+		t.Skip("run with -tags sqlite_fts5")
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	cols, err := DiscoverColumns(context.Background(), db, "sqlite", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cols) != 3 {
+		t.Fatalf("expected only the three application columns, got %d", len(cols))
+	}
+	for _, col := range cols {
+		if want := col.Table == "notes" && col.Name == "title"; col.FullText != want {
+			t.Errorf("%s.%s full text = %v, want %v", col.Table, col.Name, col.FullText, want)
+		}
+	}
+}
 
 // In a LIKE pattern "_" matches any character, so the patterns that skip
 // internal tables and spot "_ids" array columns must escape it. Unescaped,

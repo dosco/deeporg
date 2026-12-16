@@ -19,6 +19,9 @@ import (
 
 type controlPlaneGraphQL struct {
 	service *graphjinService
+	// Only set while projecting system tables. Request handlers still use
+	// the live catalog with the caller's visibility rules.
+	projectedCatalog *core.CatalogSnapshot
 }
 
 type deleteFS interface {
@@ -304,8 +307,12 @@ func (h controlPlaneGraphQL) workflowRows(ctx context.Context, includeSource boo
 	}
 	rows := make([]map[string]any, 0, len(workflowSnap.workflows))
 	revision := ""
-	if snap, err := h.service.catalogSnapshotForContext(ctx); err == nil {
-		revision = snap.Revision
+	if h.projectedCatalog != nil {
+		revision = h.projectedCatalog.Revision
+	} else if len(workflowSnap.workflows) != 0 {
+		if snap, err := h.service.catalogSnapshotForContext(ctx); err == nil {
+			revision = snap.Revision
+		}
 	}
 	for _, wf := range workflowSnap.workflows {
 		row := map[string]any{
@@ -390,7 +397,9 @@ func (h controlPlaneGraphQL) configRow() map[string]any {
 		"mcp":             row["mcp"],
 		"serv":            row["serv"],
 	}
-	if snap, err := h.service.catalogSnapshot(); err == nil {
+	if h.projectedCatalog != nil {
+		row["catalog_revision"] = h.projectedCatalog.Revision
+	} else if snap, err := h.service.catalogSnapshot(); err == nil {
 		row["catalog_revision"] = snap.Revision
 	}
 	return row

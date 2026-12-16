@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"reflect"
 	"testing"
 
@@ -491,6 +492,43 @@ func TestEnsureDiscoveredTablesInConfig(t *testing.T) {
 			t.Errorf("expected idempotent, got %d then %d entries", countBefore, countAfter)
 		}
 	})
+}
+
+func TestDiscoveredRoutesKeepFirstCaseInsensitiveMatch(t *testing.T) {
+	gj := &graphjinEngine{conf: &Config{Tables: []Table{{Name: "Orders", Database: "primary"}}}}
+	ctx := &dbContext{name: "secondary", dbinfo: &sdata.DBInfo{Tables: []sdata.DBTable{
+		{Name: "ORDERS"}, {Name: ""}, {Name: "Stock", Schema: "first"},
+		{Name: "stock", Schema: "second"}, {Name: "ſtock"}, {Name: "items"},
+	}}}
+	gj.ensureDiscoveredTablesInConfig(ctx)
+	want := []Table{
+		{Name: "Orders", Database: "primary"},
+		{Name: "Stock", Schema: "first", Database: "secondary", Source: "secondary"},
+		{Name: "items", Database: "secondary", Source: "secondary"},
+	}
+	if !reflect.DeepEqual(gj.conf.Tables, want) {
+		t.Fatalf("got routes %+v, want %+v", gj.conf.Tables, want)
+	}
+}
+
+func BenchmarkDiscoveredTableRoutes(b *testing.B) {
+	for _, n := range []int{1000, 10000} {
+		b.Run(fmt.Sprint(n), func(b *testing.B) {
+			ctx := &dbContext{name: "warehouse", dbinfo: &sdata.DBInfo{Tables: make([]sdata.DBTable, n)}}
+			for i := range ctx.dbinfo.Tables {
+				ctx.dbinfo.Tables[i].Name = fmt.Sprintf("orders_%06d", i)
+			}
+			gj := &graphjinEngine{conf: &Config{Tables: make([]Table, 0, n)}}
+			b.ReportAllocs()
+			for b.Loop() {
+				gj.conf.Tables = gj.conf.Tables[:0]
+				gj.ensureDiscoveredTablesInConfig(ctx)
+				if len(gj.conf.Tables) != n {
+					b.Fatal("missing routes")
+				}
+			}
+		})
+	}
 }
 
 // TestGroupSelectsByDatabase verifies grouping of root selects by database.
