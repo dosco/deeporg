@@ -430,8 +430,9 @@ func TestMultiAliasDelete(t *testing.T) {
 	defer gj.Close()
 
 	ctx := context.WithValue(context.Background(), core.UserIDKey, 3)
-	const insertID1 = 980001
-	const insertID2 = 980002
+	// Keep these outside the variable IDs used by TestAllowListWithMutations.
+	const insertID1 = 2_980_001
+	const insertID2 = 2_980_002
 
 	// Insert two throwaway users
 	insGql := `mutation { users(insert: $data) { id } }`
