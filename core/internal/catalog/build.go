@@ -490,7 +490,7 @@ func configRecipes() []configRecipe {
 		{
 			ID:      "recipe.config.identity_claims",
 			Title:   "Configure source-mode identity claims",
-			Summary: "Recipe for JWT user_id_claim, role_claims, namespace/account/tenant claims, admin roles, identity.query, and roles_query alias migration.",
+			Summary: "In sources mode, admins can change role_claims, group_claims and admin_roles through gj_config. Each supplied list replaces the previous one. Omit lists that should stay unchanged.",
 			IntentExamples: []string{
 				"set jwt sub as user id",
 				"read roles from JWT roles claim",
@@ -498,7 +498,8 @@ func configRecipes() []configRecipe {
 				"configure admin roles",
 			},
 			Preflight:        commonPreflight,
-			UnsupportedApply: "Current gj_config.update does not accept top-level identity. Update the config file or add explicit identity update support before applying this through GraphQL.",
+			Apply:            `mutation { gj_config(id: "current", update: { mode: "preview", expected_catalog_revision: "<catalog_revision>", identity: { role_claims: ["<role_claim>"], group_claims: ["<group_claim>"], admin_roles: ["<admin_role>"] } }) { valid scope reload_mode reload_strategy preview_id expires_at change_summary_json errors_json } }`,
+			UnsupportedApply: "Edit the configuration document directly to change user_id_claim, namespace_claim, role_mode, identity.query or roles_query.",
 			Verify:           commonVerify,
 			StopConditions:   commonStops,
 			ForbiddenPatterns: append([]string{
@@ -507,7 +508,8 @@ func configRecipes() []configRecipe {
 			}, commonForbidden...),
 			Examples: []string{
 				`query_catalog(search: "jwt role claims account_id")`,
-				`identity: { user_id_claim: "sub", role_claims: ["role", "roles"], namespace_claim: "account_id", admin_roles: ["admin"] }`,
+				`query { gj_config(id: "current") { identity catalog_revision } }`,
+				`identity: { role_claims: ["role", "roles"] }`,
 			},
 		},
 		{

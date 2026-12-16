@@ -1397,9 +1397,12 @@ func (g *GraphJin) newGraphJinReloadingConfigDatabases(base *graphjinEngine, nex
 		gj.fsBackends = base.fsBackends
 	}
 
-	for _, name := range reloadNames {
+	// The new config only contains declared tables. Restore routes for
+	// reused schemas too, in the same order as a full initialization.
+	for _, name := range gj.sortedDatabaseNames() {
 		target := gj.databases[name]
-		if target == nil {
+		if _, reload := reloadSet[name]; !reload {
+			gj.ensureDiscoveredTablesInConfig(target)
 			continue
 		}
 		if handler := gj.managedQueryHandlers[name]; handler != nil {

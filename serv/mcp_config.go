@@ -38,10 +38,10 @@ func (ms *mcpServer) registerConfigTools() {
 	// get_current_config (read-only)
 	ms.srv.AddTool(mcp.NewTool(
 		"get_current_config",
-		mcp.WithDescription("Get current GraphJin configuration. Returns external sources, system/workflow feature overrides, databases, relationships, tables, roles, blocklist, functions, resolvers, and MCP settings. "+
+		mcp.WithDescription("Get current GraphJin configuration. Returns external sources, identity claims and admin roles, system/workflow feature overrides, databases, relationships, tables, roles, blocklist, functions, resolvers, and MCP settings. "+
 			"Use this to understand the current configuration before making changes."),
 		mcp.WithString("section",
-			mcp.Description("Optional section to retrieve: 'sources', 'system', 'workflows', 'databases', 'relationships', 'metadata', 'tables', 'roles', 'blocklist', 'functions', 'resolvers', 'mcp', or 'all' (default)"),
+			mcp.Description("Optional section to retrieve: 'sources', 'identity', 'system', 'workflows', 'databases', 'relationships', 'metadata', 'tables', 'roles', 'blocklist', 'functions', 'resolvers', 'mcp', or 'all' (default)"),
 		),
 	), ms.handleGetCurrentConfig)
 
@@ -50,13 +50,13 @@ func (ms *mcpServer) registerConfigTools() {
 		"update_current_config",
 		mcp.WithDescription("Compatibility tool for the GraphQL control-plane mutation gj_config(id: \"current\", update: ...). Update GraphJin configuration and automatically reload. "+
 			"Legacy config changes are applied in-memory immediately. Source-mode config writes require mode: preview first, then mode: apply with the returned preview_id and the exact same payload. "+
-			"Supports external sources, system/workflows feature settings, databases, relationships, MCP settings, metadata, tables, roles, blocklist, functions, and resolvers. "+
+			"Supports external sources, identity claims and admin roles, system/workflows feature settings, databases, relationships, MCP settings, metadata, tables, roles, blocklist, functions, and resolvers. "+
 			"System database names (postgres, mysql, information_schema, master, etc.) "+
 			"are rejected by default — use a user database name instead. "+
 			"Use create_if_not_exists: true to create a new database on the server before connecting (dev mode only). "+
 			"Response classification uses scope (core, serv, or mixed), reload_mode (hot or restart), and reload_strategy (full or source_scoped for core changes). "+
 			"Response includes machine-readable next-step guidance in the `next` field. "+
-			"WARNING: Changes are lost on restart unless persisted separately. "+
+			"Store-backed servers persist applied changes in the sealed configuration. File-backed servers save configuration in development mode. "+
 			"Use get_current_config first to understand the current state."),
 		mcp.WithString("mode",
 			mcp.Description("Source mode only. Use \"preview\" to validate and receive preview_id, then \"apply\" with the same payload plus preview_id. Legacy mode may omit this field."),
@@ -120,6 +120,9 @@ func (ms *mcpServer) registerConfigTools() {
 					},
 				},
 			}),
+		),
+		mcp.WithObject("identity",
+			mcp.Description("Admin only. Replace any of role_claims, group_claims and admin_roles with arrays of names. Omitted settings are preserved."),
 		),
 		mcp.WithObject("system",
 			mcp.Description("Merge-patch built-in system capabilities and root_access. Omitted values are preserved; null removes an override and restores the mode default."),
@@ -372,6 +375,7 @@ func (ms *mcpServer) handleValidateConfig(ctx context.Context, req mcp.CallToolR
 type MCPConfigResponse struct {
 	ActiveDatabase string               `json:"active_database,omitempty"`
 	Sources        any                  `json:"sources,omitempty"`
+	Identity       map[string][]string  `json:"identity,omitempty"`
 	System         core.SystemConfig    `json:"system,omitempty"`
 	Workflows      core.WorkflowsConfig `json:"workflows,omitempty"`
 	Databases      any                  `json:"databases,omitempty"`
@@ -411,6 +415,8 @@ func (ms *mcpServer) handleGetCurrentConfig(ctx context.Context, req mcp.CallToo
 	switch strings.ToLower(section) {
 	case "sources":
 		result.Sources = redactedConfigValue(conf.Sources)
+	case "identity":
+		result.Identity = configIdentityLists(conf)
 	case "system":
 		result.System = conf.System
 	case "workflows":
@@ -435,6 +441,7 @@ func (ms *mcpServer) handleGetCurrentConfig(ctx context.Context, req mcp.CallToo
 		result.MCP = ms.service.conf().MCP
 	case "all":
 		result.Sources = redactedConfigValue(conf.Sources)
+		result.Identity = configIdentityLists(conf)
 		result.System = conf.System
 		result.Workflows = conf.Workflows
 		result.Databases = redactedConfigValue(conf.Databases)
@@ -447,7 +454,7 @@ func (ms *mcpServer) handleGetCurrentConfig(ctx context.Context, req mcp.CallToo
 		result.Resolvers = redactedConfigValue(conf.Resolvers)
 		result.MCP = ms.service.conf().MCP
 	default:
-		return mcp.NewToolResultError(fmt.Sprintf("unknown section: %s. Valid sections: sources, system, workflows, databases, relationships, metadata, tables, roles, blocklist, functions, resolvers, mcp, all", section)), nil
+		return mcp.NewToolResultError(fmt.Sprintf("unknown section: %s. Valid sections: sources, identity, system, workflows, databases, relationships, metadata, tables, roles, blocklist, functions, resolvers, mcp, all", section)), nil
 	}
 	return ms.toolResultJSON("get_current_config", args, result)
 }
@@ -906,9 +913,17 @@ func (ms *mcpServer) handleUpdateCurrentConfig(ctx context.Context, req mcp.Call
 		baseSourceRevisions = ms.currentConfigSourceRevisions()
 	}
 
+	// Store-backed installs seal the entire document on save. Only file
+	// configs need a local keystore for new values. Existing gjsecret://
+	// references still go through hydration when staging either runtime.
+	storeBacked := ms.service.hasConfigStore()
 	if paths := plaintextSecretUpdatePaths(args); len(paths) > 0 {
 		var err error
 		switch {
+		case storeBacked && ms.service.configStore() == nil:
+			err = fmt.Errorf("the configuration store is not open")
+		case storeBacked:
+			_, err = storeCipher(ms.service.conf().storeSealKey)
 		case strings.TrimSpace(ms.service.conf().Secrets.Keystore.Key) == "":
 			err = missingLocalKeystoreKeyError(paths)
 		default:
@@ -1028,6 +1043,23 @@ func (ms *mcpServer) handleUpdateCurrentConfig(ctx context.Context, req mcp.Call
 			errors = append(errors, fmt.Sprintf("source_patches: %v", err))
 		} else {
 			changes = append(changes, patchChanges...)
+		}
+	}
+
+	if raw, ok := args["identity"]; ok {
+		switch {
+		case !sourceMode:
+			errors = append(errors, "identity requires sources mode")
+		case mode != "validate" && !ms.service.identityRoleIsAdmin(ctx):
+			errors = append(errors, "identity changes require an admin")
+		default:
+			if err := applyIdentityConfigPatch(conf, raw); err != nil {
+				errors = append(errors, fmt.Sprintf("identity: %v", err))
+			} else if err := validateServiceIdentity(&Config{Serv: ms.service.conf().Serv, Core: *conf}); err != nil {
+				errors = append(errors, err.Error())
+			} else {
+				changes = append(changes, "updated identity configuration")
+			}
 		}
 	}
 
@@ -1551,7 +1583,7 @@ func (ms *mcpServer) handleUpdateCurrentConfig(ctx context.Context, req mcp.Call
 		}
 
 		persistedCore := cloneCoreConfig(stagedCore)
-		if strings.TrimSpace(ms.service.conf().Secrets.Keystore.Key) != "" || configContainsSecretRefs(&persistedCore) {
+		if !storeBacked && (strings.TrimSpace(ms.service.conf().Secrets.Keystore.Key) != "" || configContainsSecretRefs(&persistedCore)) {
 			ks, err := ms.service.localKeystore()
 			if err != nil {
 				stage.close()
@@ -1787,10 +1819,10 @@ func (ms *mcpServer) handleUpdateCurrentConfig(ctx context.Context, req mcp.Call
 	// Persist after successful reload: store-backed installs write back to
 	// the config store and schedule an applier check; file-backed configs write
 	// to disk in dev mode only.
-	if len(changes) > 0 && (ms.service.hasConfigStore() || !ms.service.conf().Serv.Production) {
+	if len(changes) > 0 && (storeBacked || !ms.service.conf().Serv.Production) {
 		var saveErr error
 		saveTarget := "disk"
-		if ms.service.hasConfigStore() {
+		if storeBacked {
 			saveTarget = "store"
 			saveErr = ms.saveConfigToStore(ctx, args, mcpPatch, servPatch)
 		} else {
@@ -1868,6 +1900,50 @@ func preserveProtectedReadOnlySources(sources []core.SourceConfig, protected map
 
 func canonicalSourcePolicyName(name string) string {
 	return strings.ToLower(strings.TrimSpace(name))
+}
+
+// Keep the identity enrichment query and trusted ID claims out of the
+// editable surface. The same three lists are available to GraphQL and MCP.
+func configIdentityLists(conf *core.Config) map[string][]string {
+	id := conf.EffectiveIdentityConfig()
+	return map[string][]string{
+		"role_claims":  id.RoleClaims,
+		"group_claims": id.GroupClaims,
+		"admin_roles":  id.AdminRoles,
+	}
+}
+
+func applyIdentityConfigPatch(conf *core.Config, raw any) error {
+	patch, ok := raw.(map[string]any)
+	if !ok || len(patch) == 0 {
+		return fmt.Errorf("expected an object with role_claims, group_claims or admin_roles")
+	}
+	next := conf.Identity
+	fields := map[string]*[]string{
+		"role_claims":  &next.RoleClaims,
+		"group_claims": &next.GroupClaims,
+		"admin_roles":  &next.AdminRoles,
+	}
+	for _, key := range sortedKeys(patch) {
+		dst, ok := fields[key]
+		if !ok {
+			return fmt.Errorf("unsupported setting %q", key)
+		}
+		data, err := json.Marshal(patch[key])
+		var names []string
+		if err != nil || json.Unmarshal(data, &names) != nil || len(names) == 0 {
+			return fmt.Errorf("%s must be a non-empty array of names", key)
+		}
+		for i, name := range names {
+			names[i] = strings.TrimSpace(name)
+			if names[i] == "" {
+				return fmt.Errorf("%s names must not be blank", key)
+			}
+		}
+		*dst = names
+	}
+	conf.Identity = next
+	return nil
 }
 
 func mergeConfigSection(current any, patch map[string]interface{}, out any) error {
@@ -4456,6 +4532,7 @@ func (ms *mcpServer) syncConfigToViper(v *viper.Viper) {
 		if conf.Relationships != nil {
 			v.Set("relationships", conf.Relationships)
 		}
+		v.Set("identity", conf.Identity)
 		v.Set("system", conf.System)
 		v.Set("workflows", conf.Workflows)
 	} else if conf.Databases != nil {

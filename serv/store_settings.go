@@ -523,6 +523,7 @@ var storedConfigSections = map[string][]string{
 	"databases":     {"databases", "remove_databases"},
 	"metadata":      {"metadata"},
 	"relationships": {"relationships"},
+	"identity":      {"identity"},
 	"system":        {"system"},
 	"workflows":     {"workflows"},
 	"tables":        {"tables", "remove_tables"},
@@ -602,6 +603,8 @@ func storedConfigSectionValue(conf *core.Config, section string) (value any, ok 
 		return conf.Metadata, !sourcesMode
 	case "relationships":
 		return conf.Relationships, true
+	case "identity":
+		return conf.Identity, sourcesMode
 	case "system":
 		if len(conf.System.Capabilities) == 0 && len(conf.System.RootAccess) == 0 {
 			return nil, true

@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -372,5 +374,203 @@ roles:
 	}
 	if err := ValidateStoredConfig(out); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func storedConfigTestService(t *testing.T, withKeystore bool) (*graphjinService, string) {
+	t.Helper()
+	ctx := context.Background()
+	root := t.TempDir()
+	store := filepath.Join(root, "store.db")
+	app := createSQLiteDBFile(t, "shop.db", true)
+	doc := fmt.Sprintf(`sources:
+  - name: shop
+    kind: database
+    type: sqlite
+    path: %q
+    default: true
+    read_only: true
+identity:
+  user_id_claim: subject
+  role_mode: union
+`, app)
+	if err := WriteStoredConfig(ctx, store, testSealKey, doc); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := NewConfig("mode: agentic\nhost_port: 127.0.0.1:0\ndiscovery_cache: {enabled: false}\n"+doc, "yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.ConfigPath = root
+	cfg.SetStore(store, testSealKey)
+	cfg.Secrets.Keystore.Path = filepath.Join(root, "keystore.yml")
+	if withKeystore {
+		cfg.Secrets.Keystore.Key = testKeystoreKey(2)
+	}
+	hs, err := NewGraphJinService(cfg, OptionSetLogOutput(zapcore.AddSync(io.Discard)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = hs.Close() })
+	return hs.Load().(*graphjinService), store
+}
+
+func previewAndApplyStoredPatch(t *testing.T, svc *graphjinService, store, patch, secret string) {
+	t.Helper()
+	ctx := sourceModeAdminTestContext()
+	rev := controlPlaneConfigRevision(t, svc)
+	version, err := StoredConfigVersion(ctx, store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	preview := ""
+	for _, mode := range []string{"preview", "apply"} {
+		query := fmt.Sprintf(`mutation {
+			gj_config(id: "current", update: {
+				mode: %q, expected_catalog_revision: %q, %s %s
+			}) { valid applied preview_id change_summary_json errors_json config_json sources }
+		}`, mode, rev, preview, patch)
+		res, err := svc.gj().GraphQL(ctx, query, nil, &core.RequestConfig{})
+		if err != nil {
+			t.Fatalf("%s failed: %v", mode, err)
+		}
+		if secret != "" && strings.Contains(string(res.Data), secret) {
+			t.Fatalf("%s disclosed the password", mode)
+		}
+		var out struct {
+			Config struct {
+				Valid     bool
+				Applied   bool
+				PreviewID string `json:"preview_id"`
+			} `json:"gj_config"`
+		}
+		if err := json.Unmarshal(res.Data, &out); err != nil || !out.Config.Valid || out.Config.Applied != (mode == "apply") {
+			t.Fatalf("unexpected %s result: %s (%v)", mode, res.Data, err)
+		}
+		if mode == "preview" {
+			after, err := StoredConfigVersion(ctx, store)
+			if err != nil || after != version || out.Config.PreviewID == "" {
+				t.Fatalf("preview changed the stored version or returned no id: %v", err)
+			}
+			preview = fmt.Sprintf("preview_id: %q,", out.Config.PreviewID)
+		}
+	}
+}
+
+func TestStoreBackedGJConfigSecrets(t *testing.T) {
+	for _, withKey := range []bool{false, true} {
+		t.Run(fmt.Sprintf("keystore=%t", withKey), func(t *testing.T) {
+			svc, store := storedConfigTestService(t, withKey)
+			const password = "test-store-only-password"
+			previewAndApplyStoredPatch(t, svc, store, fmt.Sprintf(`update_sources: [{name: "shop", password: %q}]`, password), password)
+			// Reloading one source must keep the private store's table routes.
+			ctx := context.Background()
+			if err := svc.bumpArtifactRevision(ctx, "artifacts"); err != nil {
+				t.Fatal(err)
+			}
+			if got, err := svc.artifactRevision(ctx, "artifacts"); err != nil || got == 0 {
+				t.Fatalf("revision read after source reload = %d, %v", got, err)
+			}
+			raw, err := svc.configStore().get(ctx, storedConfigKind, storedConfigID)
+			if err != nil || raw == nil || strings.Contains(string(raw.data), password) {
+				t.Fatalf("expected an encrypted configuration record: %v", err)
+			}
+			doc, err := ReadStoredConfig(ctx, store, testSealKey)
+			if err != nil || !strings.Contains(doc, password) || strings.Contains(doc, "gjsecret://") {
+				t.Fatalf("source password did not round-trip inside the sealed document: %v", err)
+			}
+			if _, err := os.Stat(resolveLocalKeystorePath(svc.conf())); !os.IsNotExist(err) {
+				t.Fatalf("unexpected keystore file: %v", err)
+			}
+			reloaded, err := NewConfig(doc, "yaml")
+			if err != nil || len(reloaded.Core.Sources) != 1 || reloaded.Core.Sources[0].Password != password {
+				t.Fatalf("reloading the stored source lost its password: %v", err)
+			}
+		})
+	}
+}
+
+func TestStoreBackedGJConfigIdentity(t *testing.T) {
+	svc, store := storedConfigTestService(t, false)
+	previewAndApplyStoredPatch(t, svc, store, `identity: {
+		role_claims: ["teams"], group_claims: ["departments"], admin_roles: ["admin", "ops"]
+	}`, "")
+	res, err := svc.gj().GraphQL(sourceModeAdminTestContext(), `{ gj_config(id: "current") { identity } }`, nil, nil)
+	if err != nil || !strings.Contains(string(res.Data), "departments") {
+		t.Fatalf("gj_config identity read failed: %v", err)
+	}
+	doc, err := ReadStoredConfig(context.Background(), store, testSealKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reloaded, err := NewConfig(doc, "yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, conf := range []*Config{svc.conf(), reloaded} {
+		id := conf.Core.EffectiveIdentityConfig()
+		if !slices.Equal(id.RoleClaims, []string{"teams"}) || !slices.Equal(id.GroupClaims, []string{"departments"}) ||
+			!slices.Equal(id.AdminRoles, []string{"admin", "ops"}) || id.UserIDClaim != "subject" || id.RoleMode != "union" {
+			t.Errorf("identity patch lost settings: %+v", id)
+		}
+	}
+}
+
+func TestStoreBackedGJConfigApprovalSecrets(t *testing.T) {
+	store := filepath.Join(t.TempDir(), "store.db")
+	svc, rt := configApprovalService(t, func(c *Config) {
+		c.SetStore(store, testSealKey)
+	})
+	const password = "test-pending-password"
+	admin := configAdminCtx()
+	query := fmt.Sprintf(`mutation { gj_config(id: "current", update: { update_sources: [{name: "main", password: %q}] }) { valid } }`, password)
+	_, approval, err := rt.ProposeWrite(withAgentCaller(admin), map[string]any{"query": query})
+	if err != nil || approval == nil {
+		t.Fatalf("proposal failed: %v", err)
+	}
+	row, err := svc.approvalRow(admin, approval.ID)
+	if err != nil || row == nil {
+		t.Fatalf("get held approval: %v", err)
+	}
+	raw, _ := json.Marshal(row)
+	shown, _ := json.Marshal(approval)
+	if strings.Contains(string(raw), password) || strings.Contains(string(shown), password) ||
+		strings.Contains(string(shown), "sealed_config_patch") || !strings.Contains(string(shown), "[REDACTED]") {
+		t.Fatalf("pending credentials must be sealed and hidden from the approval view")
+	}
+	settled, err := svc.decideApproval(admin, approval.ID, "approve", approval.Hash)
+	if err != nil || stringMapValue(settled, "status") != approvalStatusExecuted {
+		t.Fatalf("approval failed: %v %s", err, stringMapValue(settled, "error"))
+	}
+	doc, err := ReadStoredConfig(admin, store, testSealKey)
+	if err != nil || !strings.Contains(doc, password) {
+		t.Fatalf("approval did not apply the original credential: %v", err)
+	}
+}
+
+func TestConfigIdentityPatchRejectsInvalidSettings(t *testing.T) {
+	for _, patch := range []map[string]any{
+		{"query": "SELECT 1"},
+		{"user_id_claim": "id"},
+		{"admin_roles": "ops"},
+		{"group_claims": []string{" "}},
+		{"admin_roles": []string{}},
+	} {
+		if err := applyIdentityConfigPatch(&core.Config{}, patch); err == nil {
+			t.Errorf("invalid identity patch accepted: %v", patch)
+		}
+	}
+}
+
+func TestStoreBackedGJConfigIdentityNeedsAdmin(t *testing.T) {
+	svc, _ := storedConfigTestService(t, false)
+	ms := &mcpServer{service: svc}
+	result, err := ms.handleUpdateCurrentConfig(sourceModeUserTestContext(), newToolRequest(map[string]any{
+		"mode": "preview", "expected_catalog_revision": controlPlaneConfigRevision(t, svc),
+		"identity": map[string]any{"admin_roles": []any{"ops"}},
+	}))
+	payload := mcpResultPayload(result, err)
+	if payload["success"] != false || !strings.Contains(firstPayloadError(payload), "require an admin") {
+		t.Fatalf("identity update from non-admin: %v", payload)
 	}
 }

@@ -598,6 +598,11 @@ func TestBuildIncludesConfigRecipes(t *testing.T) {
 			t.Fatalf("recipe %s should not mark source_patches as unsupported: %s", id, text)
 		}
 	}
+	identity, ok := findCatalogCard(snap, "recipe.config.identity_claims")
+	if !ok || !strings.Contains(identity.GraphQLMutation, "role_claims") ||
+		!strings.Contains(identity.GraphQLMutation, "group_claims") || !strings.Contains(identity.GraphQLMutation, "admin_roles") {
+		t.Fatal("identity recipe must describe the editable claim lists")
+	}
 	rootRecipe, ok := findCatalogCard(snap, "recipe.config.graphjin_roots")
 	if !ok {
 		t.Fatal("expected system root recipe")
