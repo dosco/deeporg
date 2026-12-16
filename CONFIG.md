@@ -224,14 +224,14 @@ claude mcp add --transport http graphjin https://graphjin.example.com/api/v1/mcp
 auth:
   type: jwt
   jwt:
-    secret: ${GRAPHJIN_JWT_SECRET}
+    secret: "" # Set GJ_AUTH_JWT_SECRET
 
 auth_login:
   enabled: true
   oidc:
     issuer_url: https://accounts.google.com
-    client_id: ${GRAPHJIN_OIDC_CLIENT_ID}
-    client_secret: ${GRAPHJIN_OIDC_CLIENT_SECRET}
+    client_id: "" # Set GJ_AUTH_LOGIN_OIDC_CLIENT_ID
+    client_secret: "" # Set GJ_AUTH_LOGIN_OIDC_CLIENT_SECRET
 
 mcp:
   oauth:
@@ -945,6 +945,49 @@ query {
 | `auth.jwt.jwks_refresh` | integer | - | JWKS refresh interval in minutes |
 | `auth.jwt.jwks_min_refresh` | integer | `60` | JWKS minimum refresh interval in minutes |
 
+#### Test a JWT from your application
+
+If your application issues HS256 tokens, give the server the same signing
+secret through the `GJ_AUTH_JWT_SECRET` environment variable. Keep the
+empty `secret` key in your configuration file so the file loader can match
+the variable to it. If your identity provider publishes public keys,
+use [JWKS](#jwt-with-jwks) instead.
+
+```yaml
+auth_fail_block: true
+auth:
+  type: jwt
+  jwt:
+    secret: ""
+    issuer: https://login.example.com
+    audience: orders-api
+```
+
+1. Add the settings above to `dev.yml` with a readable `users` table.
+   Replace the issuer and audience with the token's `iss` and `aud`. Set
+   `GJ_AUTH_JWT_SECRET` in the server's environment before starting it.
+   If you embed the service with `serv.NewConfig`, assign the secret to
+   `cfg.Auth.JWT.Secret` in Go before creating the service.
+2. Sign in through your application and put its short-lived access token in
+   `ACCESS_TOKEN`. The generic provider takes the user ID from a string
+   `sub` claim. With `"sub": "42"`, the query below looks up user 42.
+3. Send the token from the client. The server supplies `$user_id` from the
+   verified identity.
+
+```sh
+curl -i http://localhost:8080/api/v1/graphql \
+  -H "Authorization: Bearer $ACCESS_TOKEN" \
+  -H 'Content-Type: application/json' \
+  --data '{"query":"query Me { users(id: $user_id) { id } }"}'
+```
+
+Repeat without the Authorization header. With `auth_fail_block: true` the
+request should return HTTP 401. If both requests fail, check the expiry,
+issuer, audience and signing key. If you also configure `auth.cookie`, a
+nonempty cookie of that name takes precedence over the header and should
+contain the raw token. See [multiple roles](#callers-with-several-roles) for
+tokens that carry more than one role. In production, save the query first.
+
 ### Header Authentication
 
 | Option | Type | Default | Description |
@@ -971,7 +1014,7 @@ auth:
 
   jwt:
     provider: auth0
-    secret: your-secret-key-here
+    secret: "" # Set GJ_AUTH_JWT_SECRET
     audience: https://api.myapp.com
     issuer: https://myapp.auth0.com/
 ```
@@ -3283,7 +3326,7 @@ auth:
   type: jwt
   jwt:
     provider: other
-    secret: your-secret-key
+    secret: "" # Set GJ_AUTH_JWT_SECRET
 ```
 
 ---

@@ -21,7 +21,7 @@ reload_on_config_change: false
 auth:
   type: jwt
   jwt:
-    secret: ${GJ_AUTH_JWT_SECRET}
+    secret: "" # Set GJ_AUTH_JWT_SECRET before starting the server.
 
 # Local encrypted keystore for write-only model-supplied secrets.
 # Set GJ_SECRETS_KEYSTORE_KEY to a base64-encoded 32-byte key before using

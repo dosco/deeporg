@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -477,6 +478,68 @@ func TestSourceModeConfigRootIsAdminOnlyAndClosedWhenOff(t *testing.T) {
 	for who, token := range map[string]string{"admin": adminToken, "member": memberToken} {
 		if resp := postGraphQLJWT(t, off, token, readConfig, nil); len(resp.Errors) == 0 {
 			t.Fatalf("%s read gj_config with config.read switched off: %s", who, resp.Data)
+		}
+	}
+}
+
+// Exercise the JWT tutorial through the file loader and HTTP middleware.
+// An empty key in the file lets the loader apply GJ_AUTH_JWT_SECRET.
+func TestJWTConfigFileExample(t *testing.T) {
+	t.Setenv("GJ_AUTH_JWT_SECRET", sourceModeHTTPJWTSecret)
+	config := fmt.Sprintf(`sources:
+  - name: main
+    kind: database
+    type: sqlite
+    default: true
+    path: %q
+    access: {read: authenticated}
+auth_fail_block: true
+auth:
+  type: jwt
+  jwt:
+    secret: ""
+    issuer: https://login.example.com
+    audience: orders-api
+`, createSourceModeHTTPDB(t))
+	path := filepath.Join(t.TempDir(), "dev.yml")
+	if err := os.WriteFile(path, []byte(config), 0600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := ReadInConfig(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hs, err := NewGraphJinService(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer hs.Close()
+	router := http.NewServeMux()
+	if err := hs.Attach(router); err != nil {
+		t.Fatal(err)
+	}
+	token := signSourceModeJWT(t, jwt.MapClaims{
+		"sub": "2", "iss": "https://login.example.com", "aud": "orders-api",
+	})
+	const query = `query Me { users(id: $user_id) { id } }`
+	resp := postGraphQLJWT(t, router, token, query, nil)
+	assertNoGraphQLErrors(t, resp)
+	if string(resp.Data) != `{"users":{"id":2}}` {
+		t.Fatalf("unexpected user: %s", resp.Data)
+	}
+	wrongAudience := signSourceModeJWT(t, jwt.MapClaims{
+		"sub": "2", "iss": "https://login.example.com", "aud": "another-api",
+	})
+	for name, token := range map[string]string{"missing token": "", "wrong audience": wrongAudience} {
+		req := httptest.NewRequest(http.MethodPost, routeGraphQL, strings.NewReader(`{"query":"`+query+`"}`))
+		req.Header.Set("Content-Type", "application/json")
+		if token != "" {
+			req.Header.Set("Authorization", "Bearer "+token)
+		}
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, req)
+		if rec.Code != http.StatusUnauthorized {
+			t.Errorf("%s: got HTTP %d, want 401", name, rec.Code)
 		}
 	}
 }
