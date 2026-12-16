@@ -1,0 +1,13 @@
+{
+  "train": [{
+    "organization": "saas-ops",
+    "world": "billing-training",
+    "project": "../examples/saas-ops",
+    "suite": "public",
+    "freeze_time": "2027-01-15T12:00:00Z",
+    "tracks": [
+      ["aggregate-table-app-main-invoices-attempts-invoices-0-max-attempts", "action-record-payment-deeporg-pay-001"],
+      ["aggregate-table-app-main-subscriptions-seats-subscriptions-0-min-seats", "action-record-payment-deeporg-pay-002"]
+    ]
+  }]
+}

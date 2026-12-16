@@ -115,19 +115,11 @@ func TestAOneProgramRunIsNotToldToEndTheBlockAfterACall(t *testing.T) {
 	}
 }
 
-// A step that prints more than the runtime keeps is cut, and the model has to
-// be told so: Ax's JavaScript runtime keeps 16,384 bytes and ends them with
-// "[truncated from N bytes; log a slice or fewer fields instead]". Ax v25.4.14
-// to v25.4.16 sent every block a smaller limit of its own (observationChars,
-// 12,000, shrinking to 1,800 as the context filled), which cut first and left
-// only "...". On the public benchmark that cut 111 of 533 steps and told the
-// model of none (47 of 590 steps carried the notice before).
-// Since v25.4.17 (ax-llm/ax#930) a run that writes one program is not sent
-// that limit.
+// Adaptive context can shorten a large observation. The next request must
+// retain both the omission marker and the runtime's recovery advice.
 func TestALongStepOutputSaysItWasCutAndHow(t *testing.T) {
 	const notice = "log a slice or fewer fields instead"
 	long := `{"javascriptCode":"const d = await query_catalog({id:'table:app:main.accounts'}); console.log('x'.repeat(20000));"}`
-	const keeps = 16000
 	rec := runOneProgram(t, &programRuntime{}, long, queryAndFinish, reply)
 	if len(rec.calls) < 2 {
 		t.Fatalf("model calls: %d, want the step after the long output", len(rec.calls))
@@ -136,8 +128,8 @@ func TestALongStepOutputSaysItWasCutAndHow(t *testing.T) {
 	if !strings.Contains(prompt, notice) {
 		t.Errorf("the step after a 20,000 character output is not told it was cut (longest run of x: %d)", longestRun(prompt, 'x'))
 	}
-	if got := longestRun(prompt, 'x'); got < keeps {
-		t.Errorf("the output kept %d characters, want at least %d", got, keeps)
+	if !strings.Contains(prompt, "[... middle omitted ...]") || longestRun(prompt, 'x') == 0 {
+		t.Error("compacted output must retain an excerpt and explicitly mark the omission")
 	}
 }
 

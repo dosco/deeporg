@@ -22,6 +22,7 @@ import (
 )
 
 type evalEnvironment struct {
+	Local         *evalSwappableHandler
 	ClientFactory gjagent.ClientFactory
 	HTTPClient    *http.Client
 	StatusOut     *os.File
@@ -151,7 +152,10 @@ func (e evalEnvironment) startEmbedded(ctx context.Context, spec gjeval.EnvSpec)
 		closeEvalAPIServer(apiServer)
 		return nil, errors.New("resettable evaluation currently requires the SQLite demo target")
 	}
-	handler := &evalSwappableHandler{}
+	handler := e.Local
+	if handler == nil {
+		handler = &evalSwappableHandler{}
+	}
 	var service *serv.HttpService
 	startService := func() error {
 		fresh, readErr := serv.ReadInConfig(filepath.Join(configPath, configName))
@@ -445,6 +449,20 @@ func closeEvalAPIServer(server *httptest.Server) {
 type evalSwappableHandler struct {
 	mu      sync.RWMutex
 	handler http.Handler
+}
+
+// Do runs the same authenticated service synchronously. The handler inherits
+// the episode context, and cancellation cannot return a world while its handler runs.
+func (h *evalSwappableHandler) Do(r *http.Request) (*http.Response, error) {
+	if err := r.Context().Err(); err != nil {
+		return nil, err
+	}
+	if r.Body != nil {
+		defer r.Body.Close()
+	}
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, r)
+	return rec.Result(), nil
 }
 
 func (h *evalSwappableHandler) Set(handler http.Handler) {

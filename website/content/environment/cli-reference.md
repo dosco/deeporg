@@ -14,6 +14,7 @@ worlds and generates them.
 
 | Command | Purpose |
 |---|---|
+| `env scenarios` | Run a frozen training set, optimize instructions or compare models on reserved questions |
 | `env serve` | Serve graded episodes over HTTP for a training or evaluation loop |
 | `env health` | Check that a served environment is ready, for use as a container health check |
 | `env new-world` | Generate a fresh organization to train or measure against |
@@ -40,6 +41,34 @@ worlds and generates them.
 | `--external-timeout` | `10m` | How long an external episode may run |
 | `--advertise-url` | request `Host` | Base URL external agents should use |
 | `--support-model` and friends | — | Route the distiller and responder to a different model |
+
+### env scenarios
+
+From the repository root, start a local practice server with two billing exercises.
+
+```bash
+deeporg env scenarios --manifest training/scenarios.json --pool 2
+```
+
+Each row in `tracks` lists questions in the order you want the model to learn them.
+In this example the model first reads a number, then has to record a payment
+without changing any other record. The server restores the database before every try.
+
+| Flag | Default | Purpose |
+|---|---|---|
+| `--manifest` | required | JSON file with a list of fixtures for each split. Project and suite paths are relative to this file. |
+| `--mode` | `train` | Serve training questions, run `optimize` with training and validation questions, or serve the reserved `test` set. |
+| `--port` | 8090 | Serve on the local machine at 127.0.0.1. |
+| `--pool` | 1 | Number of separate copies of each fixture. |
+| `--difficulty` | 1 | Starting column in each row. Optimization and final testing keep this level fixed. |
+| `--budget` | 80 | Maximum number of scoring calls for instruction optimization. |
+| `--artifact` | none | Optimization writes the result here. A server registers this file as `gepa` for clients to select. |
+
+The bundled example only includes training questions. For optimization, add
+an equally sized validation set from different organizations and task families.
+Set the worker model with `GJ_AGENT_*` and the model that suggests improvements
+with `GJ_GENERATOR_*`. The generator defaults to the worker. These calls can
+incur provider charges. The optional `--support-model` handles summaries and responses.
 
 ### env clone
 

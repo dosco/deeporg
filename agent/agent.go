@@ -12,6 +12,7 @@ import (
 	"time"
 
 	ax "github.com/ax-llm/ax/packages/go"
+	"github.com/ax-llm/ax/packages/go/train"
 	"github.com/dosco/graphjin/core/v3"
 	"github.com/dosco/graphjin/core/v3/whereop"
 )
@@ -602,7 +603,7 @@ func (a *Agent) Run(ctx context.Context, req Request) (resp Response, err error)
 	ctx, cancel := context.WithTimeout(ctx, time.Duration(cfg.TimeoutSeconds)*time.Second)
 	defer cancel()
 
-	client, err := a.newClient(cfg)
+	client, err := a.runClient(ctx, cfg)
 	if err != nil {
 		return Response{}, err
 	}
@@ -878,6 +879,11 @@ func (a *Agent) Run(ctx context.Context, req Request) (resp Response, err error)
 	// Ax resolves both portable controls against the deployment profile and
 	// model rules, and rejects unsupported explicit values before transport.
 	// GraphJin only carries the operator's choices through.
+	if worker, ok := program.(*ax.AxAgent); ok {
+		if err := train.BindCandidate(ctx, worker); err != nil {
+			return Response{}, fmt.Errorf("bind training candidate: %w", err)
+		}
+	}
 	reportReplyContracts(ctx, program)
 	forwardOptions := withStage(ctx, modelForwardOptions(cfg, rateLimiter), "")
 	forwardOptions["runtime"] = runtime

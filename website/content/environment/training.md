@@ -96,8 +96,10 @@ conclude, wrongly, that the environment does not work.
 
 ## Step 1: learn from a teacher
 
-A large model answers the practice questions on the train side. Its answers that
-scored 1.0 become examples, and your policy learns to copy them.
+A large model answers the practice questions. DeepORG keeps the replies that
+passed every required check and ran successfully. A correct answer can score
+0.75 because it used more resources and still teach the model something useful.
+The export must include the actual prompt and identify who wrote each reply.
 
 ```bash
 export GJ_AGENT_PROVIDER=... GJ_AGENT_MODEL=<a-capable-model> GJ_AGENT_API_KEY_ENV=...
@@ -108,7 +110,7 @@ deeporg eval sample --demo --repeats 2 \
 deeporg eval export <run-id> --split eval/suite.split.json --side train \
   --stage executor --out teacher.jsonl
 
-python3 training/sft_from_export.py teacher.jsonl --out sft.jsonl --min-reward 1.0
+python3 training/sft_from_export.py teacher.jsonl --out sft.jsonl
 ```
 
 Then train on `sft.jsonl` with your tool:
@@ -203,9 +205,9 @@ A group is several tries at one question. There is no separate model to compare
 against, so the other tries in the group are the baseline. That is why a group
 whose rewards are all equal teaches nothing, and why step 1 exists.
 
-Each try gets its own copy of the data, and the server has `--pool` copies. The
-client never opens more tries than that at once; the server would only make the
-rest wait.
+Each try gets its own copy of the data, and the server has `--pool` copies. Ax
+uses the pool size to limit how many tries it opens together. The server
+can queue one more group of that size. Further requests get HTTP 503.
 
 ### Train one stage, not three
 
@@ -229,6 +231,22 @@ count towards the reward. TRL reports the share it trained as
 `axllm/turn_coverage`, and verl as `deeporg_coverage`. Tinker splits an attempt
 into a new sequence wherever a prompt stops extending the last one,
 so it trains every call.
+
+## How the model can practice harder questions
+
+Run `deeporg env scenarios --manifest training/scenarios.json` from the
+repository root. Each question starts with a fresh copy of the same data.
+When every try succeeds with the same score, Ax moves to the next question
+in the row. If every try fails with the same score, it goes back one level.
+Questions where some attempts score better than others come first in the
+next round. Those differences give the trainer something to learn from.
+
+The example is for practice only. For a final comparison, set aside a
+different organization with its own data and questions. Start one local
+test server with `--mode test --artifact candidate.json`. It can run
+the original instructions and the optimized instructions on the same data.
+The [training guide on GitHub](https://github.com/dosco/deeporg/blob/master/training/README.md)
+shows how to compare both on the same questions and count actual training updates.
 
 ## Measure between rounds
 

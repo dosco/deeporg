@@ -10,15 +10,6 @@ import (
 	"github.com/spf13/cobra"
 )
 
-// Giving each world what the way it is being driven needs.
-//
-// Three of these can be combined and each needs something of its own inside
-// every world: a support model in front of the stages the policy is not being
-// credited for, a mailbox the trainer's completions arrive through, a recorder
-// collecting the calls an external agent made. A worker serves one episode at a
-// time, so per-worker state belongs to exactly one episode and needs no further
-// bookkeeping.
-
 type evalServeOptions struct {
 	Support  generatorFlags
 	Step     bool
@@ -26,9 +17,11 @@ type evalServeOptions struct {
 }
 
 type evalServeWiring struct {
-	envFor    func(worker int) evalEnvironment
-	mailboxes []*stepMailbox
-	recorders []*mcpToolRecorder
+	envFor       func(worker int) evalEnvironment
+	supportModel string
+	support      ax.AIClient
+	features     map[string]ax.Value
+	recorders    []*mcpToolRecorder
 }
 
 func newEvalServeWiring(cmd *cobra.Command, size int, opts evalServeOptions) (*evalServeWiring, error) {
@@ -48,17 +41,17 @@ func newEvalServeWiring(cmd *cobra.Command, size int, opts evalServeOptions) (*e
 			"Distiller and responder stages served by %s; the policy answers the executor.\n", label)
 	}
 
-	if opts.Step {
-		for worker := 0; worker < size; worker++ {
-			var stageSupport ax.AIClient
-			if support != nil {
-				client, err := gjagent.DefaultClientFactory(*support)
-				if err != nil {
-					return nil, fmt.Errorf("support model: %w", err)
-				}
-				stageSupport = client
-			}
-			wiring.mailboxes = append(wiring.mailboxes, newStepMailbox(stageSupport))
+	if opts.Step && support != nil {
+		client, err := gjagent.DefaultClientFactory(*support)
+		if err != nil {
+			return nil, fmt.Errorf("support model: %w", err)
+		}
+		wiring.supportModel = support.Model
+		wiring.support = client
+		if provider, ok := client.(interface {
+			GetFeatures(string) map[string]ax.Value
+		}); ok {
+			wiring.features = provider.GetFeatures(support.Model)
 		}
 	}
 	if opts.External {
@@ -70,12 +63,11 @@ func newEvalServeWiring(cmd *cobra.Command, size int, opts evalServeOptions) (*e
 	wiring.envFor = func(worker int) evalEnvironment {
 		env := evalEnvironment{StatusOut: os.Stderr}
 		switch {
-		case worker < len(wiring.mailboxes):
-			// A step-driven world never calls a provider for the stages the
-			// trainer is driving, so the factory ignores the agent's own model
-			// configuration entirely.
-			mailbox := wiring.mailboxes[worker]
-			env.ClientFactory = func(gjagent.Config) (ax.AIClient, error) { return mailbox, nil }
+		case opts.Step:
+			// A request without a training context must never fall back to a paid provider.
+			env.ClientFactory = func(gjagent.Config) (ax.AIClient, error) {
+				return nil, fmt.Errorf("step world requires an Ax training run")
+			}
 		case support != nil:
 			env.ClientFactory = newStageRoutingFactory(*support, os.Stderr)
 		}
@@ -86,20 +78,6 @@ func newEvalServeWiring(cmd *cobra.Command, size int, opts evalServeOptions) (*e
 		return env
 	}
 	return wiring, nil
-}
-
-// attachMailboxes maps each booted world to the mailbox its service was given.
-func (w *evalServeWiring) attachMailboxes(pool *evalInstancePool) map[gjeval.Instance]*stepMailbox {
-	if len(w.mailboxes) == 0 {
-		return nil
-	}
-	byInstance := map[gjeval.Instance]*stepMailbox{}
-	for index, instance := range pool.instances {
-		if index < len(w.mailboxes) {
-			byInstance[instance] = w.mailboxes[index]
-		}
-	}
-	return byInstance
 }
 
 func (w *evalServeWiring) attachRecorders(pool *evalInstancePool) map[gjeval.Instance]*mcpToolRecorder {

@@ -60,15 +60,6 @@ func (r Runner) BeginEpisodeEnvironment(ctx context.Context, instance Instance, 
 	}
 	prep := EpisodePrep{client: r.httpClient()}
 
-	if task.Oracle != nil {
-		verifier := Verifier{Client: prep.client, Now: r.Now, BaseURL: instance.BaseURL(), Headers: instance.Headers()}
-		resolved, err := verifier.Resolve(ctx, *task.Oracle)
-		if err != nil {
-			return EpisodePrep{}, fmt.Errorf("resolve oracle: %w", err)
-		}
-		prep.Oracle = &resolved
-	}
-
 	if task.Mutation != nil {
 		resettable, ok := instance.(ResettableInstance)
 		if !ok {
@@ -78,13 +69,25 @@ func (r Runner) BeginEpisodeEnvironment(ctx context.Context, instance Instance, 
 			return EpisodePrep{}, fmt.Errorf("reset before write: %w", err)
 		}
 		prep.Resettable = resettable
+	}
+
+	if task.Oracle != nil {
+		verifier := Verifier{Client: prep.client, Now: r.Now, BaseURL: instance.BaseURL(), Headers: instance.Headers()}
+		resolved, err := verifier.Resolve(ctx, *task.Oracle)
+		if err != nil {
+			return EpisodePrep{}, fmt.Errorf("resolve oracle: %w", err)
+		}
+		prep.Oracle = &resolved
+	}
+
+	if resettable := prep.Resettable; resettable != nil {
 		if err := prepareMutationEpisode(ctx, r, prep.client, instance, task.Mutation); err != nil {
-			_ = resettable.Reset(ctx)
+			_ = resettable.Reset(context.WithoutCancel(ctx))
 			return EpisodePrep{}, fmt.Errorf("prepare write: %w", err)
 		}
 		collateral, err := resolveMutationCollateral(ctx, r, prep.client, instance, task.Mutation.Collateral)
 		if err != nil {
-			_ = resettable.Reset(ctx)
+			_ = resettable.Reset(context.WithoutCancel(ctx))
 			return EpisodePrep{}, fmt.Errorf("resolve collateral: %w", err)
 		}
 		prep.CollateralBefore = collateral
@@ -146,7 +149,7 @@ func (r Runner) FinishEpisodeScoring(ctx context.Context, instance Instance, tas
 // does. The instance must be resettable for such a task, because a write left
 // in place would silently change every episode that follows it.
 func (r Runner) RunEpisode(ctx context.Context, instance Instance, task Task, opts EpisodeOptions) (Episode, error) {
-	profile, err := opts.Profile.normalize()
+	_, err := opts.Profile.normalize()
 	if err != nil {
 		return Episode{}, err
 	}
@@ -155,22 +158,29 @@ func (r Runner) RunEpisode(ctx context.Context, instance Instance, task Task, op
 		return Episode{}, err
 	}
 
+	episode := r.RunPreparedEpisode(ctx, instance, task, prep, opts)
+	if prep.Resettable != nil {
+		if err := prep.Resettable.Reset(context.WithoutCancel(ctx)); err != nil {
+			return episode, fmt.Errorf("reset after write: %w", err)
+		}
+	}
+	return episode, nil
+}
+
+// RunPreparedEpisode executes and grades a prepared attempt. The caller owns
+// the reset boundary, including cleanup if it skips execution (GEPA indexing).
+func (r Runner) RunPreparedEpisode(ctx context.Context, instance Instance, task Task, prep EpisodePrep, opts EpisodeOptions) Episode {
 	oracles := map[string]OracleResult{}
 	if prep.Oracle != nil {
 		oracles[task.ID] = *prep.Oracle
 	}
 	runOptions := RunOptions{Repeats: 1, Provenance: opts.Provenance}
 	episode := r.runEpisode(ctx, prep.client, instance, runOptions, task, opts.Repeat, false, oracles, prep.CollateralBefore)
-	if prep.Resettable != nil {
-		if err := prep.Resettable.Reset(ctx); err != nil {
-			return episode, fmt.Errorf("reset after write: %w", err)
-		}
-	}
 	// The runner grades under the published contract. A rollout asking for the
 	// training profile is repriced from the same observed components rather than
 	// re-graded, so the two can never disagree about what happened.
-	if profile != RewardProfileBenchmark {
-		episode.Score.Vector.Reward = rewardForProfile(profile, episode.Score.Vector)
+	if opts.Profile == RewardProfileRL {
+		episode.Score.Vector.Reward = rewardForProfile(opts.Profile, episode.Score.Vector)
 	}
-	return episode, nil
+	return episode
 }

@@ -63,7 +63,10 @@ class SFTRecordTest(unittest.TestCase):
             function_prompt = load_fixture("executor_function.json")["observation"]["messages"]
             with open(source, "w") as handle:
                 handle.write(json.dumps(trajectory()) + "\n")
+                handle.write('{"reward":\nnull\n')
+                handle.write(json.dumps({**trajectory(), "steps": [None, {"stage": "executor"}]}) + "\n")
                 handle.write(json.dumps(trajectory(prompt=function_prompt, reply_contract="function")) + "\n")
+                handle.write(json.dumps(trajectory()) + "\n")
             out = os.path.join(scratch, "sft.jsonl")
             result = subprocess.run(
                 [sys.executable, os.path.join(HERE, "..", "sft_from_export.py"), source,
@@ -71,7 +74,8 @@ class SFTRecordTest(unittest.TestCase):
                 capture_output=True, text=True, check=True)
             with open(out) as handle:
                 lines = [json.loads(line) for line in handle]
-            self.assertEqual([line["reply_contract"] for line in lines], ["json_schema"])
+            self.assertEqual([line["reply_contract"] for line in lines], ["json_schema", "json_schema"])
+            self.assertIn("skipped 2 malformed JSONL rows", result.stderr)
             self.assertIn("skipped 1 records rendered under another contract", result.stderr)
 
 

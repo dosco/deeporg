@@ -27,6 +27,7 @@ var demoBootMu sync.Mutex
 // world each rather than taking turns on one.
 type evalInstancePool struct {
 	instances []gjeval.Instance
+	local     map[gjeval.Instance]*evalSwappableHandler
 	free      chan gjeval.Instance
 	dirs      []string
 	closeOnce sync.Once
@@ -42,11 +43,6 @@ type evalInstancePool struct {
 // unless every worker reports the same dataset: episodes are compared against
 // oracles resolved once for the run, so a worker whose rows differ would score
 // correct answers as wrong, and it would look like a model regression.
-// The environment is built per worker rather than shared, because some ways of
-// driving an episode need something of their own in each world — a mailbox a
-// trainer's completions arrive through, a recorder collecting the calls one
-// client made. A worker serves one episode at a time, so per-worker state
-// belongs to exactly one episode without any further bookkeeping.
 func newEvalInstancePool(ctx context.Context, envFor func(worker int) evalEnvironment,
 	base gjeval.EnvSpec, size int) (*evalInstancePool, error) {
 	if size < 1 {
@@ -62,7 +58,7 @@ func newEvalInstancePool(ctx context.Context, envFor func(worker int) evalEnviro
 	if err != nil {
 		return nil, err
 	}
-	pool := &evalInstancePool{free: make(chan gjeval.Instance, size)}
+	pool := &evalInstancePool{local: make(map[gjeval.Instance]*evalSwappableHandler), free: make(chan gjeval.Instance, size)}
 	started := time.Now()
 	for worker := 0; worker < size; worker++ {
 		dir, err := os.MkdirTemp("", fmt.Sprintf("graphjin-eval-pool-%02d-", worker))
@@ -78,6 +74,7 @@ func newEvalInstancePool(ctx context.Context, envFor func(worker int) evalEnviro
 		spec := base
 		spec.ConfigPath = dir
 		environment := envFor(worker)
+		environment.Local = &evalSwappableHandler{}
 		timer := newBootTimer(environment.StatusOut, worker)
 		environment.BootTimer = timer
 		instance, err := environment.Start(ctx, spec)
@@ -91,6 +88,7 @@ func newEvalInstancePool(ctx context.Context, envFor func(worker int) evalEnviro
 					worker, timer.totalMS(), summary)
 			}
 		}
+		pool.local[instance] = environment.Local
 		pool.instances = append(pool.instances, instance)
 		pool.free <- instance
 	}

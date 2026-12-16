@@ -27,7 +27,8 @@ from typing import Any
 from axllm.train.verl import AxAgentLoop, example_of
 from verl.experimental.agent_loop.agent_loop import AgentLoopOutput, register
 
-from graphjin_env import grade, step_agent
+from graphjin_env import grade
+from graphjin_env.deeporg import training_agent
 
 
 def task_of(kwargs: dict[str, Any]) -> dict[str, Any]:
@@ -41,12 +42,15 @@ def task_of(kwargs: dict[str, Any]) -> dict[str, Any]:
 @register("deeporg")
 class DeepORGAgentLoop(AxAgentLoop):
     def __init__(self, *args: Any, env_url: str = "http://127.0.0.1:8090", reward_profile: str | None = None,
-                 retries: int = 1, timeout: float = 600.0, **kwargs: Any):
-        super().__init__(*args, program=step_agent(env_url, timeout=timeout), retries=retries, **kwargs)
+                 candidate: str | None = None, retries: int = 1, timeout: float = 600.0, **kwargs: Any):
+        super().__init__(*args, program=training_agent(env_url, timeout=timeout, candidate=candidate),
+                         retries=retries, **kwargs)
         self.reward_profile = reward_profile
 
     async def run(self, sampling_params: dict[str, Any], **kwargs: Any) -> AgentLoopOutput:
         example = task_of(kwargs)
+        if example.get("split", "train") != "train" or ("split" in example and self.reward_profile):
+            raise ValueError("use unmodified training scenarios")
         if self.reward_profile:
             example["reward_profile"] = self.reward_profile
         loop = asyncio.get_running_loop()

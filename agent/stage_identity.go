@@ -82,17 +82,33 @@ func dropOrderKeys(value any) any {
 }
 
 // TurnRecorder is a client that wants Ax's turn record for every stage call a
-// run makes through it. A step-driven trainer's mailbox implements it; a
-// provider client does not, and then no records are kept.
+// run makes through it. Other clients incur no recording cost.
 type TurnRecorder interface {
 	RecordTurn(record map[string]ax.Value) error
 }
 
-// ReplyContractSink is a TurnRecorder that also wants the executor's and
-// distiller's reply contracts, read from the agent a run builds. A step server
-// describes them in /step/info without having to build an agent itself.
-type ReplyContractSink interface {
-	ReplyContracts(contracts map[string]any)
+type trainingKey struct{}
+type trainingRun struct {
+	client  ax.AIClient
+	options map[string]ax.Value
+}
+
+// WithTrainingRun binds one in-process evaluation request. No model credentials,
+// callback handles or optimizer state cross the HTTP wire.
+func WithTrainingRun(ctx context.Context, client ax.AIClient, options map[string]ax.Value) context.Context {
+	return context.WithValue(ctx, trainingKey{}, &trainingRun{client, options})
+}
+
+func (a *Agent) runClient(ctx context.Context, cfg Config) (ax.AIClient, error) {
+	if run, ok := ctx.Value(trainingKey{}).(*trainingRun); ok {
+		return run.client, nil
+	}
+	return a.newClient(cfg)
+}
+
+// TrainingProgram describes the worker before caller-specific tools are bound.
+func TrainingProgram() *ax.AxAgent {
+	return ax.NewAgent(agentSignature, map[string]any{"contextFields": []any{"context"}, "directResponse": "off", "runtime": map[string]any{"language": "JavaScript"}})
 }
 
 type turnRecorderKey struct{}
@@ -124,7 +140,29 @@ func withStage(ctx context.Context, options map[string]ax.Value, stage string) m
 	if recorder := turnRecorderFrom(ctx); recorder != nil {
 		options["onTurnRecord"] = ax.AxTurnRecordFn(recorder.RecordTurn)
 	}
+	if run, ok := ctx.Value(trainingKey{}).(*trainingRun); ok {
+		for key, value := range run.options {
+			if key == "usageContext" {
+				merged := map[string]any{}
+				for _, raw := range []any{options[key], value} {
+					fields, _ := raw.(map[string]any)
+					for k, v := range fields {
+						merged[k] = v
+					}
+				}
+				value = merged
+			}
+			options[key] = value
+		}
+	}
 	return options
+}
+
+// ReplyContractSink is a TurnRecorder that also wants the executor's and
+// distiller's reply contracts, read from the agent a run builds. A step server
+// describes them in /step/info without having to build an agent itself.
+type ReplyContractSink interface {
+	ReplyContracts(contracts map[string]any)
 }
 
 // reportReplyContracts hands the run's recorder the reply contracts of the

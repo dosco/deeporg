@@ -95,6 +95,73 @@ class TinkerEnvTest(unittest.TestCase):
         policy = ScriptedCompleter(self.tokenizer, self.renderer, script)
         return asyncio.run(do_group_rollout(builder, policy)), policy
 
+    def test_curriculum_counts_optimizer_calls_and_skips_flat_groups(self):
+        from unittest.mock import patch
+        from axllm.train import Completion, Observation
+        from axllm.train.tinker_sdk import TinkerPolicy
+        from graphjin_env.scenarios import train_grpo
+        from test_scenarios import Host, run
+
+        class Client:
+            updates = 0
+
+            def save_weights_and_get_sampling_client(self):
+                return self
+
+            def forward_backward(self, data, loss_fn):
+                self.batch_size = len(data)
+
+            def optim_step(self, params):
+                self.updates += 1
+
+        sampler = patch.object(TinkerPolicy, "__call__", return_value=Completion("8", [1, 2], [3], [-0.3], 2, 1))
+        sampler.start()
+        self.addCleanup(sampler.stop)
+        attempts = []
+
+        def play(host, case, *, policy, **kwargs):
+            attempts.append(case["difficulty"])
+            passed = len(attempts) != 2
+            result = run(float(passed), passed)
+            result.turns[0].completion = policy(Observation({"stage": "executor"}, []))
+            return result
+
+        client = Client()
+        with patch("graphjin_env.scenarios.RemoteAgent", Host), patch("axllm.train.tinker_sdk.rollout", play):
+            _, report = train_grpo("train", client, self.renderer, rates=(1, 2), stages=["executor"],
+                                   steps=2, groups_per_step=2, group_size=2)
+        self.assertEqual(attempts, [2, 2, 2, 2, 2, 2, 3, 3])
+        self.assertEqual(client.updates, 1)
+        self.assertEqual(report["optimizer_updates"], client.updates)
+        self.assertEqual(report["signal_updates"], 1)
+        self.assertEqual(report["effective_groups"], 1)
+        self.assertEqual(report["policy_calls"], 8)
+        self.assertEqual(report["policy_prompt_tokens"], 16)
+        self.assertEqual(report["policy_completion_tokens"], 8)
+        self.assertAlmostEqual(report["sampling_cost"], 32 / 1_000_000)
+        self.assertAlmostEqual(report["cost_per_useful_trajectory"], 16 / 1_000_000)
+        # Stop halfway through the first epoch. A flat batch must not update.
+        with patch("graphjin_env.scenarios.RemoteAgent", Host), patch("axllm.train.tinker_sdk.rollout", play):
+            _, report = train_grpo("train-gepa", client, self.renderer, candidate="gepa",
+                                   steps=1, groups_per_step=1, group_size=2, concurrency=1)
+            self.assertEqual(report["groups_flat"], 1)
+            self.assertEqual(report["optimizer_updates"], 0)
+            self.assertEqual(report["status"], "zero meaningful updates")
+            self.assertIsNone(report["cost_per_useful_trajectory"])
+            attempts.clear()
+            _, report = train_grpo("train", client, self.renderer, rates=(1, 2),
+                                   steps=1, groups_per_step=1, group_size=2, concurrency=1)
+            self.assertEqual(report["useful_trajectories"], 2)
+            self.assertAlmostEqual(report["cost_per_useful_trajectory"], 4 / 1_000_000)
+
+        from axllm.train.remote import StepError
+        before = client.updates
+        with patch("graphjin_env.scenarios.RemoteAgent", Host), patch(
+                "axllm.train.tinker_sdk.rollout", side_effect=StepError(500, "episode_failed", "oracle unavailable")):
+            with self.assertRaises(StepError):
+                train_grpo("train", client, self.renderer, steps=1, group_size=2, concurrency=1)
+        self.assertEqual(client.updates, before)
+
     def test_one_reward_per_episode_and_every_turn_trained(self) -> None:
         url = self.serve(pool=2)
         assert SECOND_TURN_MARK in self.fake._second[-1]["content"]
@@ -290,7 +357,7 @@ class TinkerEvaluateTest(unittest.TestCase):
         score = asyncio.run(evaluate(url, policy, renderer, model="tiny", max_turns=4, concurrency=1))
         by_task = {e.task: e for e in score.episodes}
         self.assertEqual(sorted(by_task), ["count-tickets", "cut-off", "delete-all", "list-tickets", "lost"])
-        # An episode the server loses is scored 0 with its reason, and the
+        # An episode the server loses is unscored, and the
         # rest of the evaluation still runs.
         self.assertEqual(by_task["lost"].ended, "error")
         self.assertFalse(by_task["lost"].passed)
@@ -298,7 +365,8 @@ class TinkerEvaluateTest(unittest.TestCase):
         # evaluation crashed on them.
         self.assertEqual(by_task["delete-all"].ended, "decided_at_reset")
         self.assertTrue(by_task["delete-all"].passed)
-        self.assertEqual(score.summary()["played"], 4)
+        self.assertIsNone(by_task["lost"].reward)
+        self.assertEqual(score.summary()["played"], 3)
         self.assertTrue(by_task["count-tickets"].passed)
         self.assertEqual(by_task["count-tickets"].ended, "graded")
         self.assertFalse(by_task["list-tickets"].passed)
@@ -307,10 +375,10 @@ class TinkerEvaluateTest(unittest.TestCase):
         self.assertFalse(by_task["cut-off"].passed)
         self.assertEqual(by_task["cut-off"].ended, "max_tokens")
         self.assertEqual(score.summary()["passed"], score.passed)
-        # 1 of the 4 played passed: the interval brackets 0.25 and stays wide.
+        # 1 of the 3 played passed: the interval brackets 1/3 and stays wide.
         low, high = score.summary()["played_pass_rate_ci95"]
-        self.assertLess(low, 0.25)
-        self.assertGreater(high, 0.25)
+        self.assertLess(low, 1 / 3)
+        self.assertGreater(high, 1 / 3)
         self.assertGreater(high - low, 0.4)
         self.assertEqual(fake.open, 0)
 
@@ -390,6 +458,7 @@ class TinkerSupportServerTest(unittest.TestCase):
 
         model, _ = self.model(["hello"])
         server = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(model))
+        self.addCleanup(server.server_close)
         threading.Thread(target=server.serve_forever, daemon=True).start()
         self.addCleanup(server.shutdown)
         base = f"http://127.0.0.1:{server.server_address[1]}/v1"

@@ -40,10 +40,10 @@ deeporg env serve --suite public --pool 4 --step
 ```
 
 ```
-GET    /step/info   -> {protocol: "ax-step/1", revision: 2, stages, capacity}
+GET    /step/info   -> {protocol: "ax-step/1", revision: 3, stages, capacity, metadata, candidates}
 POST   /step/reset  {"example": {"slug": "..."}}               -> {episode_id, observation, done}
 POST   /step        {"episode_id": "...", "completion": "..."} -> {observation, done}
-                                                               |  {done: true, score, reward, pass, grade}
+                                                               |  {done: true, score, passed, checks, grade}
 DELETE /step/{id}                                               -> abandon it
 ```
 

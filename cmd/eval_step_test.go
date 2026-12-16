@@ -4,17 +4,97 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
 
-	ax "github.com/ax-llm/ax/packages/go"
 	gjagent "github.com/dosco/graphjin/agent/v3"
 	gjeval "github.com/dosco/graphjin/agent/v3/eval"
 )
+
+type stepResetRequest struct {
+	TaskID  string            `json:"task_id,omitempty"`
+	Slug    string            `json:"slug,omitempty"`
+	Split   string            `json:"split,omitempty"`
+	Profile string            `json:"reward_profile,omitempty"`
+	RunID   string            `json:"run_id,omitempty"`
+	Example *stepResetRequest `json:"example,omitempty"`
+}
+
+type stepMessage struct {
+	Role    string `json:"role"`
+	Content any    `json:"content"`
+}
+
+func (m stepMessage) text() string {
+	if s, ok := m.Content.(string); ok {
+		return s
+	}
+	var b strings.Builder
+	parts, _ := m.Content.([]any)
+	for _, raw := range parts {
+		part, _ := raw.(map[string]any)
+		text, _ := part["text"].(string)
+		b.WriteString(text)
+	}
+	return b.String()
+}
+
+type stepTurn struct {
+	Trained     bool `json:"trained"`
+	FromTrainer bool `json:"from_trainer"`
+	Record      any  `json:"record"`
+}
+
+type stepRequest struct {
+	EpisodeID        string `json:"episode_id"`
+	Completion       string `json:"completion"`
+	PromptTokens     int64  `json:"prompt_tokens,omitempty"`
+	CompletionTokens int64  `json:"completion_tokens,omitempty"`
+	// FinishReason is how the completion ended: "stop", or "length" when the
+	// engine cut it off at its token limit. Empty reads as "stop".
+	FinishReason string `json:"finish_reason,omitempty"`
+}
+
+// stepObservation is everything the model was given: which stage asked, the
+// rendered conversation, the tools it may call and the shape its answer must
+// take. A trainer that received only the messages would produce completions the
+// pipeline then failed to parse.
+type stepObservation struct {
+	// Identity is the call's Ax stage identity (ax-step/1).
+	Identity       map[string]any `json:"identity"`
+	Metadata       map[string]any `json:"metadata"`
+	Messages       []stepMessage  `json:"messages"`
+	Functions      any            `json:"functions,omitempty"`
+	ResponseFormat any            `json:"response_format,omitempty"`
+}
+
+// stepResponse is an observation or a result. A result carries ax-step/1's
+// fields (status completed, score, prediction, turns) and DeepORG's own:
+// whether the task passed, the graded reward (the same number as score) and
+// the full grade. The grade is not under "score", which ax-step/1 gives to
+// the one number a trainer optimizes.
+type stepResponse struct {
+	Metadata     map[string]any      `json:"metadata"`
+	Passed       bool                `json:"passed"`
+	EpisodeID    string              `json:"episode_id"`
+	TaskID       string              `json:"task_id,omitempty"`
+	Slug         string              `json:"slug,omitempty"`
+	Done         bool                `json:"done"`
+	Observation  *stepObservation    `json:"observation,omitempty"`
+	Status       string              `json:"status,omitempty"`
+	Score        *float64            `json:"score,omitempty"`
+	Error        *string             `json:"error,omitempty"`
+	Prediction   map[string]any      `json:"prediction,omitempty"`
+	Turns        []stepTurn          `json:"turns,omitempty"`
+	AnswerStatus string              `json:"answer_status,omitempty"`
+	Answer       string              `json:"answer,omitempty"`
+	Pass         bool                `json:"pass,omitempty"`
+	Reward       float64             `json:"reward,omitempty"`
+	Grade        *gjeval.ScoreDetail `json:"grade,omitempty"`
+}
 
 // startStepTestServer boots one real world whose model calls are parked for a
 // trainer to answer, exactly as `env serve --step` does.
@@ -27,10 +107,7 @@ func startStepTestServer(t *testing.T) (*envServer, *stepServer, func()) {
 	originalPath, originalConf, originalDB, originalOpened := cpath, conf, db, dbOpened
 	t.Setenv("GO_ENV", "dev")
 
-	mailbox := newStepMailbox(nil)
-	environment := evalEnvironment{
-		ClientFactory: func(gjagent.Config) (ax.AIClient, error) { return mailbox, nil },
-	}
+	environment := wiringFor(t, 1, evalServeOptions{Step: true}).envFor(0)
 	pool, err := newEvalInstancePool(context.Background(), func(int) evalEnvironment { return environment },
 		gjeval.EnvSpec{
 			Target: gjeval.TargetDemo, ConfigPath: project, Seed: 23, FreezeTime: "2026-08-01T12:00:00Z",
@@ -42,12 +119,16 @@ func startStepTestServer(t *testing.T) (*envServer, *stepServer, func()) {
 	server := &envServer{
 		pool: pool, suite: envTestSuite(t), profile: gjeval.RewardProfileRL, side: "train",
 		byID: map[string]gjeval.Task{}, bySlug: map[string]gjeval.Task{},
-		mailboxes: map[gjeval.Instance]*stepMailbox{pool.instances[0]: mailbox},
 	}
 	if err := server.indexTasks(); err != nil {
 		t.Fatal(err)
 	}
-	return server, newStepServer(server, 30*time.Second), func() {
+	steps, err := newStepServer(server, &evalServeWiring{}, 30*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return server, steps, func() {
+		_ = steps.Shutdown(context.Background())
 		_ = pool.Close()
 		cpath, conf, db, dbOpened = originalPath, originalConf, originalDB, originalOpened
 	}
@@ -63,7 +144,9 @@ func postStepJSON(t *testing.T, handler http.HandlerFunc, path string, body any)
 	handler(rec, httptest.NewRequest(http.MethodPost, path, bytes.NewReader(encoded)))
 	var response stepResponse
 	if rec.Body.Len() != 0 {
-		_ = json.Unmarshal(rec.Body.Bytes(), &response)
+		if err := json.Unmarshal(rec.Body.Bytes(), &response); err != nil {
+			t.Errorf("invalid step response: %v", err)
+		}
 	}
 	return rec.Code, response
 }
@@ -78,7 +161,7 @@ func TestStepBridgeDrivesAnEpisodeToAGradedResult(t *testing.T) {
 	server, steps, stop := startStepTestServer(t)
 	defer stop()
 
-	code, response := postStepJSON(t, steps.handleReset, "/step/reset",
+	code, response := postStepJSON(t, steps.ServeHTTP, "/step/reset",
 		stepResetRequest{Slug: "count-accounts"})
 	if code != http.StatusOK {
 		t.Fatalf("reset status = %d: %+v", code, response)
@@ -88,7 +171,7 @@ func TestStepBridgeDrivesAnEpisodeToAGradedResult(t *testing.T) {
 	}
 	// The observation has to carry enough to produce a usable completion: which
 	// stage asked, the conversation, and the shape the answer must take.
-	if response.Observation.Stage == "" || len(response.Observation.Messages) == 0 {
+	if response.Observation.Identity["stage"] == "" || len(response.Observation.Messages) == 0 {
 		t.Fatalf("observation is not usable: %+v", response.Observation)
 	}
 	// The stage comes from Ax's identity, not a guess from the prompt.
@@ -96,7 +179,7 @@ func TestStepBridgeDrivesAnEpisodeToAGradedResult(t *testing.T) {
 		response.Observation.Identity["componentId"] != "agent.stage.executor" {
 		t.Fatalf("the observation's identity is not Ax's: %+v", response.Observation.Identity)
 	}
-	if response.Observation.Messages[0].Content == "" {
+	if response.Observation.Messages[0].text() == "" {
 		t.Fatal("the rendered prompt did not reach the trainer")
 	}
 
@@ -119,12 +202,15 @@ func TestStepBridgeDrivesAnEpisodeToAGradedResult(t *testing.T) {
 	// onTurnRecord callback so it still encodes as JSON.
 	answered := 0
 	for turn := 0; turn < 8 && !response.Done; turn++ {
-		code, response = postStepJSON(t, steps.handleStep, "/step", stepRequest{
+		code, response = postStepJSON(t, steps.ServeHTTP, "/step", stepRequest{
 			EpisodeID: episodeID, Completion: string(completion),
 			PromptTokens: 100, CompletionTokens: 40,
 		})
 		if code != http.StatusOK {
 			t.Fatalf("step status = %d: %+v", code, response)
+		}
+		if response.EpisodeID != episodeID || response.Metadata["slug"] != "count-accounts" || response.Metadata["task_id"] != server.suite.Tasks[0].ID {
+			t.Fatal("lost named task metadata", response.EpisodeID, response.Slug, response.TaskID)
 		}
 		answered++
 	}
@@ -134,7 +220,7 @@ func TestStepBridgeDrivesAnEpisodeToAGradedResult(t *testing.T) {
 	if response.Grade == nil || response.Score == nil {
 		t.Fatalf("a finished episode must come back graded: %+v", response)
 	}
-	if !response.Pass {
+	if !response.Pass || !response.Passed || response.Slug != "count-accounts" || response.TaskID != server.suite.Tasks[0].ID {
 		t.Fatalf("the compliant program did not pass: answer=%q grade=%+v", response.Answer, response.Grade)
 	}
 	// ax-step/1: the score is the one number a trainer optimizes, the reward.
@@ -144,11 +230,6 @@ func TestStepBridgeDrivesAnEpisodeToAGradedResult(t *testing.T) {
 	// Every trainer call is a turn, in order, carrying Ax's turn record: the
 	// stage identity and whether Ax accepted the reply.
 	trainerTurns := 0
-	//
-	// Not every one: the responder here refuses every reply, and Ax keeps no
-	// record of the last call, whose refusal ended the stage (no correction is
-	// sent back). The server keeps that call's place with a record of its own,
-	// whose accepted is null, so the pairing of completions to turns holds.
 	recordedByAx := 0
 	for _, turn := range response.Turns {
 		record, _ := turn.Record.(map[string]any)
@@ -163,7 +244,7 @@ func TestStepBridgeDrivesAnEpisodeToAGradedResult(t *testing.T) {
 			}
 		}
 	}
-	if recordedByAx < trainerTurns-1 {
+	if recordedByAx != trainerTurns {
 		t.Fatalf("Ax recorded %d of %d trainer turns: %+v", recordedByAx, trainerTurns, response.Turns)
 	}
 	if trainerTurns != answered {
@@ -200,44 +281,24 @@ func TestStepBridgeReclaimsWorldsFromAbandonedEpisodes(t *testing.T) {
 	// depends on the machine and on the race detector, and it has nothing to do
 	// with reclaiming idle worlds, so it gets a generous window. (A one-second
 	// window here failed every run once the agent's start took longer.)
-	steps := newStepServer(server, time.Minute)
+	steps, err := newStepServer(server, &evalServeWiring{}, 4*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer steps.Shutdown(context.Background())
 
 	asked := time.Now()
-	code, response := postStepJSON(t, steps.handleReset, "/step/reset",
+	code, response := postStepJSON(t, steps.ServeHTTP, "/step/reset",
 		stepResetRequest{Slug: "count-accounts"})
 	if code != http.StatusOK || response.Observation == nil {
 		t.Fatalf("reset status = %d: %+v", code, response)
 	}
 	t.Logf("the agent asked its first question after %s", time.Since(asked).Round(time.Millisecond))
 
-	// Handing over the first question must arm the idle deadline. Then bring it
-	// forward, so idling past it is quick to observe.
-	episode, ok := steps.lookup(response.EpisodeID)
-	if !ok {
-		t.Fatal("the episode is not registered after its reset")
+	time.Sleep(4100 * time.Millisecond)
+	if steps.Reap() != 1 {
+		t.Fatal("idle episode not reclaimed")
 	}
-	episode.mu.Lock()
-	armed := episode.deadline.After(time.Now())
-	episode.deadline = time.Now().Add(200 * time.Millisecond)
-	episode.mu.Unlock()
-	if !armed {
-		t.Fatal("the first question did not arm the episode's idle deadline")
-	}
-	time.Sleep(300 * time.Millisecond)
-
-	// Never answer. The reaper should end it and give the world back.
-	deadline := time.Now().Add(10 * time.Second)
-	for time.Now().Before(deadline) {
-		steps.reap()
-		if _, ok := steps.lookup(response.EpisodeID); !ok {
-			break
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
-	if _, ok := steps.lookup(response.EpisodeID); ok {
-		t.Fatal("an idle episode was never reclaimed")
-	}
-
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	instance, err := server.pool.Acquire(ctx)
@@ -247,185 +308,10 @@ func TestStepBridgeReclaimsWorldsFromAbandonedEpisodes(t *testing.T) {
 	_ = server.pool.Release(instance)
 
 	// And a late completion is told the episode is gone rather than hanging.
-	code, _ = postStepJSON(t, steps.handleStep, "/step",
+	code, _ = postStepJSON(t, steps.ServeHTTP, "/step",
 		stepRequest{EpisodeID: response.EpisodeID, Completion: "{}"})
 	if code != http.StatusGone {
 		t.Fatalf("a completion for a reclaimed episode returned %d, want %d", code, http.StatusGone)
-	}
-}
-
-// The mailbox hands out what the model was asked and hands back what the
-// trainer answered, in the shape the pipeline expects from a provider.
-func TestStepMailboxRoundTripsACompletion(t *testing.T) {
-	mailbox := newStepMailbox(nil)
-	values := map[string]ax.Value{"chat_prompt": ax.MutableArray(
-		map[string]ax.Value{"role": "system", "content": "You (`executor`) write the code."},
-		map[string]ax.Value{"role": "user", "content": "count the accounts"},
-	)}
-
-	done := make(chan ax.Value, 1)
-	go func() {
-		result, err := mailbox.Chat(context.Background(), values, nil)
-		if err != nil {
-			done <- nil
-			return
-		}
-		done <- result
-	}()
-
-	parked := <-mailbox.requests
-	if parked.Stage != gjagent.StageExecutor {
-		t.Fatalf("stage = %q", parked.Stage)
-	}
-	messages := stepMessagesFromRequest(parked.Values)
-	if len(messages) != 2 || messages[1].Content != "count the accounts" {
-		t.Fatalf("messages = %+v", messages)
-	}
-	parked.Reply <- mailboxReply{Completion: `{"javascriptCode":"await final('done', {})"}`,
-		PromptTokens: 12, CompletionTokens: 7}
-
-	result := <-done
-	shaped, ok := result.(map[string]ax.Value)
-	if !ok {
-		t.Fatalf("completion was not provider-shaped: %T", result)
-	}
-	results, _ := shaped["results"].([]ax.Value)
-	if len(results) != 1 {
-		t.Fatalf("results = %+v", shaped["results"])
-	}
-	content, _ := results[0].(map[string]ax.Value)["content"].(string)
-	if content != `{"javascriptCode":"await final('done', {})"}` {
-		t.Fatalf("content = %q", content)
-	}
-	// Token counts have to survive: efficiency is a term in the reward, and a
-	// trainer whose usage vanished would score as though its policy were free.
-	// The keys are the ones ax's providers write; the graded path is checked
-	// end to end in TestStepBridgeDrivesAnEpisodeToAGradedResult, because a
-	// test of the keys alone once pinned names nothing downstream read.
-	usage, _ := shaped["model_usage"].(map[string]ax.Value)
-	tokens, _ := usage["tokens"].(map[string]ax.Value)
-	if fmt.Sprint(tokens["promptTokens"]) != "12" || fmt.Sprint(tokens["completionTokens"]) != "7" {
-		t.Fatalf("usage = %+v", tokens)
-	}
-}
-
-// ax's own summarizer calls are housekeeping, not the policy's work. The first
-// Tinker learning run lost a group most steps because they reached the
-// trainer as an unplaceable stage; with a support model they never park.
-func TestStepMailboxSendsAxHelperCallsToTheSupportModel(t *testing.T) {
-	support := &labelledClient{name: "support"}
-	mailbox := newStepMailbox(support)
-	for _, opening := range []string{
-		"You are an internal AxAgent trajectory summarizer. Compress the execution history.",
-		"You are an internal AxAgent tombstone summarizer.\n\nWrite the output as exactly one concise line.",
-	} {
-		values := map[string]ax.Value{"chat_prompt": []ax.Value{
-			map[string]ax.Value{"role": "system", "content": opening},
-			map[string]ax.Value{"role": "user", "content": "Code:\nawait final(inputs.instruction, {});"},
-		}}
-		if stage := gjagent.StageOfChatRequest(values); stage != gjagent.StageSummarizer {
-			t.Fatalf("%q classified as %q", opening, stage)
-		}
-		if _, err := mailbox.Chat(context.Background(), values, nil); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if support.calls != 2 {
-		t.Fatalf("support answered %d of 2 helper calls", support.calls)
-	}
-	select {
-	case parked := <-mailbox.requests:
-		t.Fatalf("a helper call was parked for the trainer as %q", parked.Stage)
-	default:
-	}
-	// ax-step/1 pairs the trainer's completions with turns by position, so a
-	// helper call must not take a turn's place.
-	if turns := mailbox.turns(); len(turns) != 0 {
-		t.Fatalf("helper calls became %d turns", len(turns))
-	}
-}
-
-// The client's run_id from /step/reset reaches every call's identity and turn
-// record, as Ax's own step server does through usageContext, so a batch policy
-// can tell which run an observation belongs to.
-func TestStepMailboxStampsTheRunIDOnEveryCall(t *testing.T) {
-	mailbox := newStepMailbox(nil)
-	mailbox.startRun("run-9")
-	values := map[string]ax.Value{"chat_prompt": ax.MutableArray(
-		map[string]ax.Value{"role": "system", "content": "You (`executor`) write the code."},
-		map[string]ax.Value{"role": "user", "content": "count the accounts"},
-	)}
-	done := make(chan error, 1)
-	go func() {
-		_, err := mailbox.Chat(context.Background(), values, nil)
-		done <- err
-	}()
-	parked := <-mailbox.requests
-	if parked.Identity["runId"] != "run-9" {
-		t.Fatalf("parked identity = %+v", parked.Identity)
-	}
-	parked.Reply <- mailboxReply{Completion: `{"javascriptCode":"await final('done', {})"}`}
-	if err := <-done; err != nil {
-		t.Fatal(err)
-	}
-	turns := mailbox.turns()
-	if len(turns) != 1 {
-		t.Fatalf("turns = %+v", turns)
-	}
-	record, _ := turns[0].Record.(map[string]any)
-	identity, _ := record["identity"].(map[string]any)
-	if identity["runId"] != "run-9" {
-		t.Fatalf("turn identity = %+v", identity)
-	}
-
-	// The next episode on this world starts clean.
-	mailbox.startRun("")
-	if mailbox.withRunID(map[string]any{})["runId"] != nil {
-		t.Fatal("a run id outlived its episode")
-	}
-}
-
-// An episode that ends while a call is parked must not leave the agent blocked
-// forever holding a world.
-func TestStepMailboxUnblocksWhenTheEpisodeEnds(t *testing.T) {
-	mailbox := newStepMailbox(nil)
-	values := map[string]ax.Value{"chat_prompt": []ax.Value{
-		map[string]ax.Value{"role": "system", "content": "You (`executor`) write the code."},
-	}}
-	errs := make(chan error, 1)
-	go func() {
-		_, err := mailbox.Chat(context.Background(), values, nil)
-		errs <- err
-	}()
-	parked := <-mailbox.requests
-	close(parked.Reply)
-	select {
-	case err := <-errs:
-		if err == nil {
-			t.Fatal("a call whose episode ended must fail rather than return a completion")
-		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("the parked call never unblocked")
-	}
-}
-
-// The stages a trainer answers have no provider to describe — the trainer is
-// the model. The support-served stages do, and ax needs that report to pick an
-// output format the support model actually accepts.
-func TestStepMailboxForwardsSupportCapabilities(t *testing.T) {
-	support := &featureReportingClient{features: map[string]ax.Value{"who": "support"}}
-	mailbox := newStepMailbox(support)
-	var _ interface {
-		GetFeatures(string) map[string]ax.Value
-	} = mailbox
-
-	if got := mailbox.GetFeatures("fast-model"); got["who"] != "support" {
-		t.Fatalf("the support model's capabilities did not survive: %v", got)
-	}
-	// Without a support model there is no provider to describe, and inventing
-	// capabilities for the trainer would be a guess about someone else's model.
-	if newStepMailbox(nil).GetFeatures("anything") != nil {
-		t.Fatal("a trainer-driven mailbox must report no capabilities")
 	}
 }
 
@@ -443,13 +329,13 @@ func TestStepBridgeShowsTheTrainerWhyAReplyWasRefused(t *testing.T) {
 	_, steps, stop := startStepTestServer(t)
 	defer stop()
 
-	code, response := postStepJSON(t, steps.handleReset, "/step/reset",
+	code, response := postStepJSON(t, steps.ServeHTTP, "/step/reset",
 		stepResetRequest{Slug: "count-accounts"})
 	if code != http.StatusOK || response.Observation == nil {
 		t.Fatalf("reset status = %d: %+v", code, response)
 	}
-	for turn := 0; turn < 4 && response.Observation.Stage != gjagent.StageExecutor; turn++ {
-		t.Fatalf("expected the executor first, got %q", response.Observation.Stage)
+	for turn := 0; turn < 4 && response.Observation.Identity["stage"] != gjagent.StageExecutor; turn++ {
+		t.Fatalf("expected the executor first, got %q", response.Observation.Identity["stage"])
 	}
 	format, err := json.Marshal(response.Observation.ResponseFormat)
 	if err != nil {
@@ -479,31 +365,125 @@ func TestStepBridgeShowsTheTrainerWhyAReplyWasRefused(t *testing.T) {
 	// A JSON reply must carry the program under the code field. (Bare
 	// JavaScript is accepted as the code, as in Ax's TypeScript agent.)
 	program := `{"code": "await final({status: \"answered\", answer: \"1\"});"}`
-	code, response = postStepJSON(t, steps.handleStep, "/step", stepRequest{
+	code, response = postStepJSON(t, steps.ServeHTTP, "/step", stepRequest{
 		EpisodeID: response.EpisodeID, Completion: program})
 	if code != http.StatusOK || response.Done || response.Observation == nil {
 		t.Fatalf("a refused reply should be asked for again: %d %+v", code, response)
 	}
-	if response.Observation.Stage != gjagent.StageExecutor {
-		t.Fatalf("the retry came from %q", response.Observation.Stage)
+	if response.Observation.Identity["stage"] != gjagent.StageExecutor {
+		t.Fatalf("the retry came from %q", response.Observation.Identity["stage"])
 	}
 	messages := response.Observation.Messages
 	if len(messages) != firstLength+2 {
 		t.Fatalf("expected the refused reply and a correction appended: %d -> %d messages",
 			firstLength, len(messages))
 	}
-	if messages[len(messages)-2].Role != "assistant" || messages[len(messages)-2].Content != program {
+	if messages[len(messages)-2].Role != "assistant" || messages[len(messages)-2].text() != program {
 		t.Fatalf("the refused reply is not in the history: %+v", messages[len(messages)-2])
 	}
 	correction := messages[len(messages)-1]
-	if correction.Role != "user" || strings.TrimSpace(correction.Content) == "" {
+	if correction.Role != "user" || strings.TrimSpace(correction.text()) == "" {
 		t.Fatalf("the correction reached the trainer empty: %+v", correction)
 	}
-	t.Logf("correction: %.300s", correction.Content)
+	t.Logf("correction: %.300s", correction.text())
 
 	rec := httptest.NewRecorder()
-	steps.handleAbandon(rec, httptest.NewRequest(http.MethodDelete, "/step/"+response.EpisodeID, nil))
+	steps.ServeHTTP(rec, httptest.NewRequest(http.MethodDelete, "/step/"+response.EpisodeID, nil))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("abandon status = %d", rec.Code)
+	}
+}
+
+// A disconnected writer keeps its lease through the reset. Even after a drain
+// timeout, closing the shared pool must wait for that reset to finish.
+func TestStepDrainAfterCanceledWrite(t *testing.T) {
+	suite := envTestSuite(t)
+	suite.Tasks = []gjeval.Task{{
+		Slug: "set-plan", Category: gjeval.CategoryAction, Difficulty: gjeval.DifficultyT3,
+		Prompt: "Move account 1 onto the enterprise plan.", ExpectedStatus: gjagent.StatusAnswered,
+		Provenance: gjeval.Provenance{Source: "row-update"},
+		Method:     gjeval.MethodRule{RequireQueryMatch: []string{"mutation.*accounts.*update"}},
+		Behavior:   gjeval.BehaviorRule{RequiredActions: []string{"query_catalog", "execute_graphql"}},
+		Mutation: &gjeval.MutationSpec{ResetStrategy: "sqlite-copy", ExpectedValue: "1",
+			PostState:  gjeval.OracleSpec{Query: "query { accounts { count_id } }", Extract: "accounts.0.count_id"},
+			Collateral: []gjeval.OracleSpec{{Query: "query { accounts(order_by: {id: asc}) { id plan } }", Extract: "accounts"}},
+		},
+	}}
+	if err := suite.Normalize(); err != nil {
+		t.Fatal(err)
+	}
+	env, err := newEnvServer(suite, gjeval.RewardProfileRL, "train", nil, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	written, restoring, release := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	dirty := false
+	resets := 0
+	instance := &gjeval.ResettableStaticInstance{StaticInstance: &gjeval.StaticInstance{URL: "http://fixture"}, ResetFunc: func(ctx context.Context) error {
+		resets++
+		if dirty {
+			close(restoring)
+			<-release
+			if ctx.Err() == nil {
+				dirty = false
+			}
+		}
+		return ctx.Err()
+	}}
+	h := &evalSwappableHandler{}
+	h.Set(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "graphql") {
+			_, _ = w.Write([]byte(`{"data":{"accounts":[{"id":1,"count_id":1,"plan":"standard"}]}}`))
+			return
+		}
+		dirty = true
+		close(written)
+		<-r.Context().Done()
+	}))
+	env.pool = &evalInstancePool{instances: []gjeval.Instance{instance}, free: make(chan gjeval.Instance, 1), local: map[gjeval.Instance]*evalSwappableHandler{instance: h}}
+	env.pool.free <- instance
+	steps, err := newStepServer(env, &evalServeWiring{}, time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer steps.Shutdown(context.Background())
+	defer func() {
+		if release != nil {
+			close(release)
+		}
+	}()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	done := make(chan int, 1)
+	go func() {
+		w := httptest.NewRecorder()
+		steps.ServeHTTP(w, httptest.NewRequestWithContext(ctx, "POST", "/step/reset", strings.NewReader(`{"example":{"slug":"set-plan"}}`)))
+		done <- w.Code
+	}()
+	select {
+	case <-written:
+	case code := <-done:
+		t.Fatalf("write failed: %d", code)
+	case <-time.After(5 * time.Second):
+		t.Fatal("write never ran")
+	}
+	cancel()
+	select {
+	case <-restoring:
+	case <-time.After(5 * time.Second):
+		t.Fatal("cleanup did not start")
+	}
+	drain, stop := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	defer stop()
+	if err := steps.Shutdown(drain); err != context.DeadlineExceeded || len(env.pool.free) != 0 {
+		t.Fatalf("early release: %v", err)
+	}
+	close(release)
+	if err := steps.Shutdown(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	release = nil
+	if code := <-done; code != 410 || resets != 2 || dirty || len(env.pool.free) != 1 {
+		t.Fatalf("status %d, resets %d, dirty %v, available %d", code, resets, dirty, len(env.pool.free))
 	}
 }

@@ -2,9 +2,11 @@
 
 Training a model against a DeepORG agent environment.
 
-DeepORG ships the environment; this package is the thin client a training or
-evaluation loop drives it with. There is deliberately no trainer here — the
-loop, the optimizer and the GPUs stay on your side.
+Go runs the organization and grades each attempt. Python supplies the model,
+coordinates training through Ax and compares the resulting checkpoints.
+The Go modules pin `github.com/ax-llm/ax/packages/go` at
+`v0.0.0-20261216195456-9425165766ef`. All three Python extras pin the same
+Ax release as the base package.
 
 **Documentation is at <https://deeporg.io/environment/>.** This file covers
 only what is in this directory. New to training a model? Start with
@@ -12,11 +14,11 @@ only what is in this directory. New to training a model? Start with
 follow the step-by-step guide at <https://deeporg.io/environment/training/>.
 
 ```bash
-pip install -e training     # pulls in axllm>=25.6.0 from PyPI
+pip install -e training     # pulls in axllm==25.6.13 from PyPI
 ```
 
 Step-driven training goes through Ax's built-in trainer, `axllm.train`
-(Ax 25.5.0 and later). `deeporg env serve --step` speaks ax-step/1 revision 2,
+(Ax 25.6.13). `deeporg env serve --step` speaks ax-step/1 revision 3,
 the protocol of Ax's own step servers, so `axllm.train.remote.RemoteAgent`
 drives it and Ax's TRL, verl and Tinker adapters train on it. This package
 keeps only what is DeepORG's own (`graphjin_env/deeporg.py`): the server as an
@@ -88,10 +90,16 @@ its side this way. Leave `stages` out and Ax uses the stages the server
 trains (`train_stages(agent)`); a set that differs from the server's is
 refused.
 
-A world serves one episode at a time, and a reset beyond the server's `--pool`
-waits for one to free. `lockstep_rollouts` opens at most the server's capacity
-at once. A lost episode (410, 504, 503) is played again only when you pass
-`retries=`; the adapters below pass it.
+Each world runs one episode at a time. Ax can queue up to another pool's
+worth of resets for at most two minutes, or less if the step timeout is shorter.
+A full queue or expired wait returns HTTP 503. `lockstep_rollouts` uses the
+advertised capacity. Pass `retries=` to replay lost episodes (410, 504, 503).
+
+Treat episode IDs as opaque. Read task IDs and slugs from `observation.metadata`
+and `run.info["metadata"]`. Host settings are in `agent.info()["metadata"]`.
+Use `observation.stage` for the current stage. Keep original message parts
+when replaying a run. For a text template, `axllm.train.chat_messages` joins
+adjacent text parts without inserting newlines.
 
 ### The reply
 
@@ -110,6 +118,124 @@ in or as a JSON schema, depending on how the server was set up. Ax records which
 on every model call and `deeporg eval export` carries it on each step; an export
 from an older build says `unknown`. `--contract` keeps one kind. Collect with
 the same setup you train against.
+
+## Reproducible practice and final comparisons
+
+From the repository root, use the checked-in example to start a practice server.
+
+```sh
+deeporg env scenarios --manifest training/scenarios.json --pool 2
+```
+
+```python
+from graphjin_env import step_agent
+from graphjin_env.scenarios import curriculum
+
+host = step_agent("http://127.0.0.1:8090")
+cases, schedule = curriculum(host)
+print(cases, schedule.max_difficulty)
+```
+
+Each entry in [scenarios.json](scenarios.json) pins a project, suite and clock.
+Paths are relative to the manifest. Each row of `tracks` is a sequence of
+single-question tasks ordered by difficulty. The two example tracks progress
+from reading one number to posting a payment while preserving unrelated rows.
+The public suite is used as practice data in this example. **Do not report that
+suite as a held-out benchmark after training on it.**
+
+Keep a versioned manifest for the whole experiment. Use `train`, `validation`
+and `test` arrays with distinct organization and world names, separate demo
+projects with different seeds, and separate suites. The loader also checks
+task IDs, prompts, need IDs and family names from `provenance.source`.
+Keep aliases and paraphrases in one split. The loader cannot detect semantic
+overlap or compare two independently maintained manifests.
+
+Ax assigns row *i* the seeds 3*i*, 3*i* + 1 and 3*i* + 2 respectively.
+The seed selects a frozen fixture and task track. Adding rows to a database
+is a fixture-authoring step. Keep row order fixed. Use the same number of
+levels in every row. Put joins and cross-source checks after simple reads,
+ambiguous names and distractors after unique lookups, and stricter roles,
+business rules and recovery after single actions. Put larger organizations
+on separate tracks. Grade writes against post-state and unchanged bystanders.
+
+With the Tinker extra installed, pass your SDK training client and renderer
+to Ax's training loop. Running it uses the provider account.
+
+```python
+from graphjin_env.scenarios import train_grpo
+
+result, report = train_grpo(host.url, client, renderer, group_size=4,
+                            groups_per_step=2, steps=4, save_as="billing")
+print(report)
+```
+
+Ax prioritizes groups with different scores. Uniform passes advance a level,
+uniform failures revisit a prerequisite, and errors never earn progress.
+Ax's `result.report()` includes completed batches even in a partial epoch.
+`optimizer_updates` counts optimizer steps. `signal_updates` counts those
+with nonzero advantage on a trained turn. Check the report's `status` for
+`zero meaningful updates`. Supply `rates=(prompt_price, completion_price)`
+per million policy tokens to estimate sampling costs. Cost per useful
+trajectory is unavailable without prices or useful trajectories. Training
+compute is excluded.
+
+For SFT, use `graphjin_env.sft_records` for live runs or
+`python3 training/sft_from_export.py teacher.jsonl --out sft.jsonl` for recorded
+exports. A verified pass at 0.75 qualifies. A failed check at 1.0 does not.
+Legacy scalar-only exports default to a threshold of 1.0. Keep recorded
+prompts, resolved model authorship and training split provenance.
+
+### Optimize and compare
+
+The following commands need your own partitioned manifest. Give GEPA at least
+one track each for training and validation. Their counts may differ. Set `GJ_AGENT_*` for the policy and
+`GJ_GENERATOR_*` for the reflection model. Model calls may incur charges.
+The first command saves a candidate without changing the active worker.
+The second command serves both instruction sets on one private test host.
+
+```sh
+deeporg env scenarios --manifest splits.json --mode optimize --budget 80 --artifact candidate.json
+deeporg env scenarios --manifest splits.json --mode test --port 8091 --artifact candidate.json
+```
+
+```python
+from graphjin_env.scenarios import compare
+
+report = compare("http://127.0.0.1:8091", base_policy, fixture_id=expected_fixture_id,
+                 sft=sft_policy, grpo=grpo_policy, combined=grpo_policy)
+print(report)
+```
+
+Each policy is a callable as in the rollout example. Omit unavailable policies.
+The server validates the full artifact at startup. It lists `gepa` in
+`agent.info()["candidates"]`. The baseline always runs first. The GEPA
+comparison uses the baseline model with the registered instructions.
+`combined` runs the supplied model with those instructions and requires
+the registered candidate. Without an artifact the GEPA arm is unavailable.
+
+Keep sampling settings fixed. Save `metadata.fixture_id` from the trusted test
+host's `/step/info` as `expected_fixture_id` when you freeze the experiment.
+Ax checks each case's public task ID across policies. DeepORG also verifies
+that this ID matches the task the simulator graded.
+Reports include confidence intervals, wins, losses, ties and per-run means
+under `metrics`. `service_ms` measures server work. `mean_latency_ms`
+includes trainer and network time. DeepORG counts turns answered by the support
+model in `support_calls` and reports tools, queries, tokens and service time
+separately. Supply a `rates` dictionary by arm with prompt and
+completion prices per million tokens. The `policy_sampling_cost` estimate uses
+`policy_prompt_tokens` and `policy_completion_tokens`, including helpers and
+retries. It stays unavailable when either count or the prices are missing.
+The separate `cost` estimate uses simulator totals, including support calls.
+If any run lacks a token count, that total and its cost stay unknown.
+Adding the two estimates would count some calls twice. A transport or
+verifier failure aborts the comparison.
+
+To train with optimized instructions, use `--mode train --artifact candidate.json`
+on a separate training host and pass `candidate="gepa"` to `train_grpo`.
+The same `candidate` option is available on the TRL rollout function, verl
+agent loop and Tinker dataset builder. For direct rollouts use
+`host.with_optimization("gepa")`. Registering an
+artifact leaves the default worker unchanged.
 
 ## Training libraries
 

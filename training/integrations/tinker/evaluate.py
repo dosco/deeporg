@@ -43,7 +43,7 @@ from tinker_cookbook.tokenizer_utils import get_tokenizer
 from axllm.train import pass_rate_interval
 from axllm.train.remote import StepError
 
-from graphjin_env import grade, task_examples
+from graphjin_env import grade, step_agent
 
 from .env import group_builder
 
@@ -57,7 +57,7 @@ NOISE_NOTE = ("The same model scored twice flips a meaningful number of tasks. T
 class EpisodeScore:
     task: str
     category: str
-    reward: float
+    reward: float | None
     passed: bool
     turns: int
     ended: str
@@ -76,18 +76,20 @@ class Score:
         return sum(1 for e in self.episodes if e.passed)
 
     @property
-    def mean_reward(self) -> float:
-        return sum(e.reward for e in self.episodes) / len(self.episodes) if self.episodes else 0.0
+    def mean_reward(self) -> float | None:
+        values = [e.reward for e in self.episodes if e.reward is not None]
+        return sum(values) / len(values) if values else None
 
     def summary(self) -> dict[str, Any]:
         ended: dict[str, int] = {}
         for e in self.episodes:
             ended[e.ended] = ended.get(e.ended, 0) + 1
-        played = [e for e in self.episodes if e.ended != "decided_at_reset"]
+        played = [e for e in self.episodes if e.ended not in ("decided_at_reset", "error")]
         played_passed = sum(1 for e in played if e.passed)
         low, high = pass_rate_interval(played_passed, len(played))
         return {"model": self.model, "model_path": self.model_path, "temperature": self.temperature,
-                "tasks": len(self.episodes), "passed": self.passed, "mean_reward": round(self.mean_reward, 4),
+                "tasks": len(self.episodes), "unscored": ended.get("error", 0), "passed": self.passed, "mean_reward": None if self.mean_reward is None else round(self.mean_reward, 4),
+                "infrastructure_failure_rate": ended.get("error", 0) / len(self.episodes) if self.episodes else None,
                 "played": len(played), "played_passed": played_passed,
                 "played_pass_rate_ci95": [round(low, 3), round(high, 3)], "ended": ended}
 
@@ -117,20 +119,19 @@ async def evaluate(env_url: str, policy: TokenCompleter, renderer: renderers.Ren
                    model_path: str | None = None, tasks: int = 0, temperature: float = 0.0,
                    max_turns: int = 16, concurrency: int = 4) -> Score:
     """Play every served task once with ``policy`` (a ``TinkerTokenCompleter`` in a real run)."""
-    served = task_examples(env_url, limit=tasks or None)
+    served = step_agent(env_url).examples()[:tasks or None]
     score = Score(model=model, model_path=model_path, temperature=temperature)
     gate = asyncio.Semaphore(concurrency)
 
     async def play(task: dict[str, Any]) -> EpisodeScore:
-        slug, category = str(task["slug"]), str(task.get("category", ""))
-        builder = group_builder(env_url, slug, 1, renderer, max_turns=max_turns, retries=0)
+        slug, category = str(task.get("slug", task.get("seed"))), str(task.get("category", ""))
+        builder = group_builder(env_url, task, 1, renderer, max_turns=max_turns, retries=0)
         async with gate:
             try:
                 group = await do_group_rollout(builder, policy)
             except StepError as err:
-                # One lost episode must not throw away the rest of the
-                # evaluation; it scores 0 and says what went wrong.
-                return EpisodeScore(task=slug, category=category, reward=0.0, passed=False,
+                # An unavailable world is unscored.
+                return EpisodeScore(task=slug, category=category, reward=None, passed=False,
                                     turns=0, ended="error", detail=f"{type(err).__name__}: {err}")
         trajectory = group.trajectories_G[0]
         reward = float(group.final_rewards_G[0]) + sum(t.reward for t in trajectory.transitions)

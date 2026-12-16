@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ax-llm/ax/packages/go/train"
 	gjagent "github.com/dosco/graphjin/agent/v3"
 	gjeval "github.com/dosco/graphjin/agent/v3/eval"
 	"github.com/spf13/cobra"
@@ -153,15 +154,8 @@ type envServer struct {
 	// Host you reached me on", which is right whenever nothing rewrites it.
 	advertiseURL string
 	listenAddr   string
-	// Per-world state for the ways of driving an episode that need something
-	// inside the world. A world serves one episode at a time, so the world is
-	// the only identifier either of these needs.
-	mailboxes map[gjeval.Instance]*stepMailbox
+	// External episodes collect MCP events from their assigned world.
 	recorders map[gjeval.Instance]*mcpToolRecorder
-}
-
-func (s *envServer) mailboxFor(instance gjeval.Instance) *stepMailbox {
-	return s.mailboxes[instance]
 }
 
 func (s *envServer) recorderFor(instance gjeval.Instance) *mcpToolRecorder {
@@ -175,6 +169,7 @@ func envCmd() *cobra.Command {
 		SilenceUsage: true,
 	}
 	cmd.AddCommand(envServeCmd())
+	cmd.AddCommand(scenariosCmd())
 	cmd.AddCommand(envHealthCmd())
 	cmd.AddCommand(envNewWorldCmd())
 	cmd.AddCommand(envCloneCmd())
@@ -308,7 +303,6 @@ func envServeCmd() *cobra.Command {
 				server.freezeTimeSource = "flag"
 			}
 			server.pool = pool
-			server.mailboxes = wiring.attachMailboxes(pool)
 			server.recorders = wiring.attachRecorders(pool)
 
 			mux := http.NewServeMux()
@@ -318,10 +312,14 @@ func envServeCmd() *cobra.Command {
 			// The extra surfaces exist only when asked for. A trainer that did not
 			// ask for them should not find endpoints it can drive into a state the
 			// ordinary path never reaches.
+			var active *train.StepServer
 			if step {
-				steps := newStepServer(server, stepTimeout)
+				steps, err := newStepServer(server, wiring, stepTimeout)
+				if err != nil {
+					return err
+				}
+				active = steps.StepServer
 				steps.register(mux)
-				go steps.reapUntil(cmd.Context())
 			}
 			if external {
 				harness := newExternalServer(server, externalTimeout)
@@ -330,12 +328,6 @@ func envServeCmd() *cobra.Command {
 			}
 
 			httpServer := &http.Server{Addr: listen, Handler: mux, ReadHeaderTimeout: 15 * time.Second}
-			go func() {
-				<-cmd.Context().Done()
-				shutdown, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-				defer cancel()
-				_ = httpServer.Shutdown(shutdown)
-			}()
 			fmt.Fprintf(cmd.OutOrStdout(),
 				"GraphJin environment on %s — %d worlds, %d tasks, reward %s/%s\n",
 				listen, pool.Size(), len(server.byID), rewardProfile, gjeval.RewardVersion)
@@ -349,10 +341,7 @@ func envServeCmd() *cobra.Command {
 			for _, line := range fromEnv.Lines {
 				fmt.Fprintf(cmd.OutOrStdout(), "  env %s\n", line)
 			}
-			if err := httpServer.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
-				return err
-			}
-			return nil
+			return serveEnvironment(cmd.Context(), httpServer, active)
 		},
 	}
 	cmd.Flags().StringVar(&projectPath, "path", "", "project to serve (defaults to the built-in demo)")
@@ -899,4 +888,41 @@ func envDriveModes(step, external bool) []string {
 		modes = append(modes, "external")
 	}
 	return modes
+}
+
+// Both hosts must drain callbacks before their deferred pool cleanup runs.
+// Stop admission before waiting on handlers that may be parked in Ax.
+func serveEnvironment(ctx context.Context, host *http.Server, steps *train.StepServer) error {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	if steps != nil {
+		go steps.ReapUntil(ctx)
+	}
+	stopped := make(chan error, 1)
+	go func() {
+		<-ctx.Done()
+		if steps != nil {
+			steps.Close()
+		}
+		drain, done := context.WithTimeout(context.Background(), 30*time.Second)
+		defer done()
+		err := host.Shutdown(drain)
+		if err != nil {
+			// Non-step handlers can still be using the same pool.
+			err = errors.Join(err, host.Shutdown(context.Background()))
+		}
+		if steps != nil {
+			if e := steps.Shutdown(drain); e != nil {
+				// A deadline is no guarantee the last simulator has finished.
+				err = errors.Join(err, e, steps.Shutdown(context.Background()))
+			}
+		}
+		stopped <- err
+	}()
+	err := host.ListenAndServe()
+	cancel()
+	if errors.Is(err, http.ErrServerClosed) {
+		err = nil
+	}
+	return errors.Join(err, <-stopped)
 }

@@ -35,7 +35,8 @@ from axllm.train import Completion, Observation
 from axllm.train.trl import HFPolicy, example_dataset, grpo_rollout_func, metric_reward
 from datasets import Dataset
 
-from graphjin_env import step_agent, task_examples
+from graphjin_env import task_examples
+from graphjin_env.deeporg import training_agent
 
 __all__ = ["HFPolicy", "deeporg_reward", "make_rollout_func", "task_dataset"]
 
@@ -52,6 +53,7 @@ def make_rollout_func(
     env_url: str,
     *,
     reward_profile: str | None = None,
+    candidate: str | None = None,
     retries: int = 1,
     policy: Callable[[Any], Callable[[list[Observation]], list[Completion]]] | None = None,
 ) -> Callable[[list[Any], Any], dict[str, list]]:
@@ -61,7 +63,7 @@ def make_rollout_func(
     default the trainer's own model samples (:class:`HFPolicy`). The server
     answers the stages nobody trains, so start it with ``--support-model``.
     """
-    play = grpo_rollout_func(step_agent(env_url), policy=policy, lockstep=True, retries=retries)
+    play = grpo_rollout_func(training_agent(env_url, candidate=candidate), policy=policy, lockstep=True, retries=retries)
 
     def rollout_func(prompts: list[Any], trainer: Any) -> dict[str, list]:
         return play([_example_prompt(prompt, reward_profile) for prompt in prompts], trainer)
@@ -81,6 +83,8 @@ def _example_prompt(prompt: Any, reward_profile: str | None) -> str:
         example = None
     if not isinstance(example, dict):
         example = {"slug": prompt.strip()}
+    if example.get("split", "train") != "train" or ("split" in example and reward_profile):
+        raise ValueError("use unmodified training scenarios")
     if reward_profile:
         example.setdefault("reward_profile", reward_profile)
     return json.dumps(example, sort_keys=True)

@@ -48,7 +48,8 @@ from typing import Any, Iterator
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from graphjin_env.reply import executor_reply, program_from_reply  # noqa: E402
+from axllm.train import Run, Turn, sft_records  # noqa: E402
+from graphjin_env.reply import TRAINED_STAGES, executor_reply, program_from_reply  # noqa: E402
 
 
 def _normalized(program: str) -> str:
@@ -81,30 +82,63 @@ def reply_target(step: dict[str, Any]) -> tuple[str, str] | None:
     return target, "rebuilt"
 
 
-def records(trajectory: dict[str, Any], min_reward: float) -> Iterator[dict[str, Any]]:
-    if trajectory.get("reward", 0.0) < min_reward:
+def _valid_step(step: Any) -> bool:
+    """Validate the fields read from an exported TrajectoryStep before decoding its reply."""
+    if not isinstance(step, dict) or not isinstance(step.get("stage"), str):
+        return False
+    prompt = step.get("prompt")
+    return (
+        isinstance(prompt, list) and bool(prompt)
+        and all(isinstance(m, dict) and isinstance(m.get("role"), str)
+                and isinstance(m.get("content"), str) for m in prompt)
+        and all(isinstance(step.get(k) or "", str) for k in ("reply_contract", "program", "completion"))
+        and isinstance(step.get("execution") or {}, dict)
+    )
+
+
+def records(trajectory: dict[str, Any], min_reward: float | None = None) -> Iterator[dict[str, Any]]:
+    """Keep the recorded prompt, reply contract and split provenance alongside Ax's target."""
+    provenance = trajectory.get("provenance", {})
+    if not isinstance(provenance, dict) or not isinstance(trajectory.get("steps"), list):
         return
-    # A trajectory with no steps serializes its list as null rather than an
-    # empty one, so the default in .get() never fires — which crashed this
-    # script on exactly the export worth investigating.
-    for step in trajectory.get("steps") or []:
-        if step.get("author") != "model":
+    if (trajectory.get("prompts_recorded") is not True or trajectory.get("authorship_resolved") is not True
+            or provenance.get("split_side", "train") != "train" or trajectory.get("split", "train") != "train"
+            or trajectory.get("error") or not trajectory.get("task_id") or "reward" not in trajectory):
+        return
+    if trajectory.get("pass", True) is not True or trajectory.get("passed", True) is not True:
+        return
+    info = {}
+    if "pass" in trajectory or "passed" in trajectory or "checks" in trajectory:
+        passed = trajectory.get("pass", trajectory.get("passed"))
+        checks = trajectory.get("checks", {"domain": passed})
+        info = {"passed": passed, "checks": checks}
+    try:
+        run = Run({}, None, trajectory["reward"], [], info=info)
+    except ValueError:
+        # Ax rejects malformed or contradictory grades. Keep the other exported rows.
+        return
+    options = {} if min_reward is None else {"min_score": min_reward}
+    for step in trajectory["steps"]:
+        if not _valid_step(step):
             continue
-        prompt = step.get("prompt") or []
-        if not prompt:
+        stage, prompt = step["stage"], step["prompt"]
+        if (step.get("author") != "model" or stage not in TRAINED_STAGES
+                or step.get("accepted", True) is not True or step.get("is_error") or step.get("error")
+                or step.get("finish_reason", "stop") != "stop" or step.get("refused")):
             continue
         target = reply_target(step)
-        if target is None:
+        if not target:
             continue
         reply, source = target
-        yield {
-            "messages": list(prompt) + [{"role": "assistant", "content": reply}],
-            "reward": trajectory.get("reward", 0.0),
-            "task_id": trajectory.get("task_id", ""),
-            "stage": step.get("stage", ""),
-            "reply_contract": step.get("reply_contract") or "unknown",
-            "reply_source": source,
-        }
+        run.turns = [Turn(index=step.get("index", 0), trained=True, record={
+            "identity": {"stage": stage}, "accepted": True, "messages": prompt, "reply": reply,
+            "execution": step.get("execution"),
+        })]
+        for row in sft_records([run], **options):
+            yield {**row, "reward": run.score, "task_id": trajectory["task_id"], "stage": stage,
+                   "reply_contract": step.get("reply_contract") or "unknown", "reply_source": source,
+                   "run_id": trajectory.get("run_id"), "provenance": provenance,
+                   "dataset": trajectory.get("dataset"), "step": run.turns[0].index}
 
 
 def main() -> int:
@@ -114,8 +148,8 @@ def main() -> int:
     parser.add_argument(
         "--min-reward",
         type=float,
-        default=1.0,
-        help="keep only trajectories worth at least this much (default: only fully successful ones)",
+        default=None,
+        help="additional reward cutoff (default: verified passes, or 1.0 for legacy scalar grades)",
     )
     parser.add_argument(
         "--contract",
@@ -125,6 +159,7 @@ def main() -> int:
     )
     args = parser.parse_args()
 
+    skipped_malformed = 0
     skipped_no_prompt = 0
     skipped_unresolved = 0
     skipped_contract = 0
@@ -137,7 +172,14 @@ def main() -> int:
             line = line.strip()
             if not line:
                 continue
-            trajectory = json.loads(line)
+            try:
+                trajectory = json.loads(line)
+            except json.JSONDecodeError:
+                skipped_malformed += 1
+                continue
+            if not isinstance(trajectory, dict):
+                skipped_malformed += 1
+                continue
             if not trajectory.get("prompts_recorded", False):
                 skipped_no_prompt += 1
                 continue
@@ -157,6 +199,8 @@ def main() -> int:
             handle.close()
 
     print(f"wrote {kept} records", file=sys.stderr)
+    if skipped_malformed:
+        print(f"skipped {skipped_malformed} malformed JSONL rows", file=sys.stderr)
     if kept:
         print("  prompts rendered under: " + ", ".join(f"{name} {count}" for name, count in sorted(contracts.items())),
               file=sys.stderr)

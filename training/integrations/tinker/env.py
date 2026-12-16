@@ -63,8 +63,8 @@ class DeepORGGroupBuilder(AxGroupBuilder):
 
 
 def group_builder(env_url: str, task: str | Mapping[str, Any], group_size: int, renderer: renderers.Renderer,
-                  **options: Any) -> DeepORGGroupBuilder:
+                  *, candidate: str | None = None, **options: Any) -> DeepORGGroupBuilder:
     """A group of ``group_size`` attempts at one task: its slug, or an example from ``task_examples``."""
     example = {"slug": task} if isinstance(task, str) else dict(task)
-    return DeepORGGroupBuilder(program=step_agent(env_url), example=example, metric=None, support=None,
+    return DeepORGGroupBuilder(program=step_agent(env_url, candidate=candidate), example=example, metric=None, support=None,
                                group_size=group_size, renderer=renderer, **options)

@@ -34,11 +34,12 @@ func TestPythonStepClientDrivesARealEpisode(t *testing.T) {
 	mux.HandleFunc("/tasks", server.handleTasks)
 	listener := httptest.NewServer(mux)
 	defer listener.Close()
-	go steps.reapUntil(contextForTest(t))
+	go steps.ReapUntil(contextForTest(t))
 
 	script := `
 import json, sys
 sys.path.insert(0, %q)
+from axllm.train import chat_messages
 from graphjin_env import Completion, grade, group_advantages, rollout, step_agent, train_stages
 
 PROGRAM = (
@@ -51,11 +52,16 @@ completion = json.dumps({"javascriptCode": PROGRAM})
 seen = []
 def complete(observation):
     seen.append(observation.stage)
-    assert observation.messages, "the rendered prompt did not reach the client"
+    assert observation.metadata["slug"]=="count-accounts"
+    assert chat_messages(observation.messages)[0]["content"], "the rendered prompt did not reach the client"
     return Completion(completion, prompt_tokens=100, completion_tokens=40)
 
 agent = step_agent(%q)
+assert agent.info()["revision"] == 3 and agent.info()["metadata"]["split"] == "train"
+assert agent.capacity == 1 and agent.get_reply_contract("executor")
 run = rollout(agent, {"slug": "count-accounts"}, policy=complete, stages=train_stages(agent))
+assert run.info["metadata"]["task_id"] == run.info["task_id"]
+assert run.info["passed"] and run.info["checks"] and run.score == run.info["reward"]
 print(json.dumps({
     "done": run is not None,
     "pass": grade(run)["pass"],
@@ -127,11 +133,12 @@ func TestPythonReplyRulesMatchTheServer(t *testing.T) {
 	mux.HandleFunc("/tasks", server.handleTasks)
 	listener := httptest.NewServer(mux)
 	defer listener.Close()
-	go steps.reapUntil(contextForTest(t))
+	go steps.ReapUntil(contextForTest(t))
 
 	script := `
 import json, sys
 sys.path.insert(0, %q)
+from axllm.train import chat_messages
 from graphjin_env import (Completion, StepEpisode, executor_reply, grade, program_from_reply, rollout, step_agent,
                           train_stages)
 
@@ -163,9 +170,9 @@ for name, text in SHAPES.items():
     asked = len(first.messages)
     after = episode.step(text)
     refused = (after is not None and after.stage == "executor" and len(after.messages) == asked + 2
-               and after.messages[-2]["content"] == text)
+               and chat_messages(after.messages)[-2]["content"] == text)
     verdicts[name] = {"server": not refused, "python": program_from_reply(text) is not None,
-                      "correction": after.messages[-1]["content"] if refused else ""}
+                      "correction": chat_messages(after.messages)[-1]["content"] if refused else ""}
     episode.abandon()
 
 answers = iter([json.dumps({"code": PROGRAM}), executor_reply(PROGRAM)])
@@ -278,10 +285,10 @@ func pythonWithAx(t *testing.T) string {
 	if python == "" {
 		python = "python3"
 	}
-	if _, err := exec.LookPath(python); err != nil {
-		t.Skipf("%s not available", python)
-	}
-	if output, err := exec.Command(python, "-c", "import axllm.train").CombinedOutput(); err != nil {
+	if output, err := exec.Command(python, "-c", "import axllm.train, importlib.metadata as m; assert m.version('axllm') == '25.6.13'").CombinedOutput(); err != nil {
+		if os.Getenv("GJ_TRAINING_PYTHON") != "" {
+			t.Fatalf("explicit training Python %s: %v\n%s", python, err, output)
+		}
 		t.Skipf("%s cannot import axllm.train (set GJ_TRAINING_PYTHON): %v\n%s", python, err, output)
 	}
 	return python

@@ -241,7 +241,7 @@ func (p *preparation) decide(job preparationJob) ([]map[string]any, any, error) 
 	}
 	signature := instruction + ` instruction:string, candidates:string, parent_ids:string -> ` + strings.Join(fields, ", ")
 	config := Config{Provider: p.config.Provider, Model: p.config.Model, APIKeyEnv: p.config.APIKeyEnv, BaseURL: p.config.BaseURL}
-	client, err := p.agent.newClient(config.withDefaults())
+	client, err := p.agent.runClient(p.ctx, config.withDefaults())
 	if err != nil {
 		return nil, nil, err
 	}

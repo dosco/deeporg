@@ -11,6 +11,10 @@ server's grade, and the executor's reply rules.
 """
 
 from axllm.train import (
+    Curriculum,
+    group_report,
+    compare_checkpoints,
+    pass_rate_interval,
     Completion,
     Episode as StepEpisode,
     Group,
@@ -21,12 +25,11 @@ from axllm.train import (
     lockstep_rollouts,
     rollout,
     rollout_groups,
-    sft_records,
     training_sequence,
 )
 from axllm.train.remote import EpisodeGone, EpisodeTimeout, NoCapacity, NothingAwaiting, RemoteAgent, StepError
 
-from .deeporg import grade, step_agent, task_examples, train_stages
+from .deeporg import grade, sft_records, step_agent, task_examples, train_stages
 from .reply import (
     TRAINED_STAGES,
     executor_reply,
@@ -45,6 +48,10 @@ __all__ = [
     "NoCapacity",
     "NothingAwaiting",
     "RETRYABLE",
+    "Curriculum",
+    "group_report",
+    "compare_checkpoints",
+    "pass_rate_interval",
     "Completion",
     "Observation",
     "Turn",

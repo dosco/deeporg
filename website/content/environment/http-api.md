@@ -92,40 +92,51 @@ cannot be told apart from an episode that legitimately produced no steps.
 
 ## The step routes (`--step`)
 
-The step server speaks `ax-step/1` revision 2, the protocol of Ax's own step
+The step server speaks `ax-step/1` revision 3, the protocol of Ax's own step
 servers, so Ax's trainer (`axllm.train`) can drive it directly.
 
 ```
-GET    /step/info      -> {"protocol": "ax-step/1", "revision": 2, "stages": ["executor", "finalize"],
-                           "capacity": …, "reply_contracts": {…}}
+GET    /step/info      -> {"protocol": "ax-step/1", "revision": 3, "stages": ["executor", "finalize"],
+                           "capacity": …, "metadata": {"split": "train"}, "candidates": […], "reply_contracts": {…}}
 GET    /step/examples  -> {"examples": [{"task_id": "…", "slug": "…", "category": "…"}]}
 
 POST   /step/reset     {"example": {"slug" | "task_id", "reward_profile"}, "run_id": "…"}
-       -> {"episode_id": "…", "task_id": "…", "slug": "…", "done": false,
-           "observation": {identity, stage, messages, functions, response_format}}
+       -> {"episode_id": "…", "metadata": {"task_id": "…", "slug": "…", "split": "train"}, "done": false,
+           "observation": {identity, metadata, messages, functions, response_format}}
 
 POST   /step           {"episode_id": "…", "completion": "…", "finish_reason": "stop" | "length",
                         "prompt_tokens": …, "completion_tokens": …}
        -> {"observation": …, "done": false}
         | {"done": true, "status": "completed", "score": …, "prediction": {status, answer},
-           "turns": […], "answer_status": …, "answer": …, "reward": …, "pass": …, "grade": {…}}
+           "turns": […], "metadata": {…}, "passed": …, "checks": {…}, "answer_status": …, "answer": …, "reward": …, "pass": …, "grade": {…}}
 
 DELETE /step/{id}      -> abandon; the world is returned to the pool
 ```
 
-`capacity` is the `--pool` size. `reply_contracts` is empty until the first
-episode has run. An example names its task and carries no prompt, because the
-server writes the prompt itself. The reset also reads `slug`, `task_id` and
-`reward_profile` at the top level of the body, for older clients. `run_id` is
-optional; when given, it is copied into each observation's `identity` as
-`runId`. `finish_reason` says how the completion ended: `stop`, or `length` when
-your engine cut it off at its token limit. It defaults to `stop`.
+`capacity` is the pool size per fixture. The queue holds up to that many
+additional resets for at most two minutes. A full queue or an expired wait
+returns HTTP 503. Use the episode ID exactly as returned. Read task details
+from the observation's `metadata` and the stage from `identity.stage`.
+`reply_contracts` describes the reply formats even before the first run.
+Named tasks also accept `slug`, `task_id` and `reward_profile` at the top level.
+The optional `run_id` appears in each observation as `identity.runId`.
+Send `finish_reason: "length"` when sampling reached the token limit.
+The default is `stop`.
 
-In a finished episode, `score` is the graded reward, the one number a trainer
-optimizes, and `reward` repeats it. `reward` and `pass` are left out when they
-are zero or false. The full grade is under `grade`. `turns`
-lists every model call the episode made, in order, so a client can pair each
-completion it sent with the call it answered.
+For `env scenarios`, use an example exactly as returned by `/step/examples`.
+It contains only `split`, `seed` and `difficulty`. The server publishes the
+highest level and the identity of the frozen data as `metadata.max_difficulty`
+and `metadata.fixture_id` in `/step/info`. A test server accepts only its
+reserved seeds and fixed level. When `candidates` includes `gepa`, add
+`"candidate": "gepa"` beside `example` in the reset request to try the
+optimized instructions. Omit the field to use the original instructions.
+
+On completion, `score` and `reward` both carry the benchmark reward.
+`pass` records the benchmark verdict. `passed` requires every named entry
+in `checks` to pass. The response includes false and zero values.
+`objectives` describes efficiency, `grade` gives the score breakdown, and
+`turns` lists the model calls in order. A failure in the simulator, support
+model or verifier returns HTTP 500 with `episode_failed` and no score.
 
 `400` the `finish_reason` is not `stop` or `length` · `409` nothing is awaiting
 a completion · `410` the episode has ended or timed out · `503` no world could
@@ -170,6 +181,6 @@ The client drives the step endpoints. The episode endpoints above take plain
 HTTP from any language.
 
 `pip install -e training` from a DeepORG checkout. Its one dependency is
-`axllm` 25.6.0 or later, Ax's runtime from PyPI, which like the client uses
+`axllm` 25.6.13, Ax's runtime from PyPI, which like the client uses
 only the standard library. So it drops into a training image without
 negotiating versions with anything already there.
