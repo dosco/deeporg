@@ -3,7 +3,36 @@ package core
 import (
 	"encoding/json"
 	"testing"
+
+	"github.com/dosco/graphjin/core/v3/internal/qcode"
 )
+
+func TestVariableRootLimitsPerRequest(t *testing.T) {
+	// A listing and a report share a variable and a cached plan.
+	qc := &qcode.QCode{
+		Type:  qcode.QTQuery,
+		Roots: []int32{0, 1},
+		Selects: []qcode.Select{
+			{Field: qcode.Field{FieldName: "page"}, Paging: qcode.Paging{Limit: 3, LimitVar: "n"}, OrderBy: []qcode.OrderBy{{}}},
+			{Field: qcode.Field{FieldName: "report"}, Paging: qcode.Paging{LimitVar: "n"}, OrderBy: []qcode.OrderBy{{}}, GroupCols: true},
+		},
+	}
+	for _, tc := range []struct {
+		n            string
+		page, report int32
+		pageTopN     bool
+	}{
+		{"2", 2, 2, true},
+		{"8", 3, 8, false},
+		{"3", 3, 3, true},
+	} {
+		got := rootLimitInfoFromQCode(qc, map[string]json.RawMessage{"n": json.RawMessage(tc.n)})
+		if len(got) != 2 || got[0].Limit != tc.page || got[0].TopN != tc.pageTopN ||
+			got[1].Limit != tc.report || !got[1].TopN {
+			t.Errorf("limit %s: %+v", tc.n, got)
+		}
+	}
+}
 
 func limitedResult(data string, limits ...RootLimitInfo) *Result {
 	return &Result{Data: json.RawMessage(data), rootLimits: limits}

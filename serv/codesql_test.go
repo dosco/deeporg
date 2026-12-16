@@ -51,8 +51,8 @@ func Handler() {}
 	if !runtime.ReadOnly {
 		t.Fatalf("runtime read_only = false, want true")
 	}
-	if runtime.AnalyticsMode == nil || !*runtime.AnalyticsMode {
-		t.Fatalf("runtime analytics_mode = %v, want true", runtime.AnalyticsMode)
+	if runtime.AnalyticsMode != nil {
+		t.Fatalf("runtime added the retired analytics_mode setting: %v", runtime.AnalyticsMode)
 	}
 	if !strings.HasPrefix(filepath.Base(runtime.Path), "code-") {
 		t.Fatalf("cache filename = %q, want database-name prefix", filepath.Base(runtime.Path))

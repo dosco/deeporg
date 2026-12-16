@@ -53,17 +53,18 @@ func (d *SQLiteDialect) RenderChildValue(ctx Context, sel *qcode.Select, renderC
 }
 
 func (d *SQLiteDialect) RenderLimit(ctx Context, sel *qcode.Select) {
-	if sel.Paging.NoLimit {
+	if sel.Paging.NoLimit && sel.Paging.Offset == 0 && sel.Paging.OffsetVar == "" {
 		return
 	}
 
 	ctx.WriteString(` LIMIT `)
-	if sel.Paging.LimitVar != "" {
-		// Cap the variable at the configured limit, as Postgres does.
-		ctx.WriteString(`min(`)
-		ctx.AddParam(Param{Name: sel.Paging.LimitVar, Type: "integer"})
-		ctx.Write(fmt.Sprintf(", %d)", sel.Paging.Limit))
-	} else {
+	switch {
+	case sel.Paging.NoLimit:
+		ctx.WriteString("-1") // SQLite requires LIMIT before OFFSET.
+	case sel.Paging.LimitVar != "":
+		// Cap at bind time. In SQLite a negative LIMIT means no limit.
+		ctx.AddParam(Param{Name: sel.Paging.LimitVar, Type: "integer", Max: sel.Paging.Limit})
+	default:
 		ctx.Write(fmt.Sprintf("%d", sel.Paging.Limit))
 	}
 

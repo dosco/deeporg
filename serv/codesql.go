@@ -70,14 +70,12 @@ func (s *graphjinService) openCodeSQLDatabase(name string, dbConf core.DatabaseC
 	}
 	s.bindCodeSQLCacheHook(name, managed)
 
-	analyticsMode := true
 	runtime := dbConf
 	runtime.ManagedType = dbTypeCodeSQL
 	runtime.Type = "sqlite"
 	runtime.ConnString = managed.CachePath
 	runtime.Path = managed.CachePath
 	runtime.ReadOnly = true
-	runtime.AnalyticsMode = &analyticsMode
 
 	return managed.DB, runtime, managed, stats, nil
 }

@@ -59,10 +59,12 @@ func (d *SnowflakeDialect) RenderJSONPlural(ctx Context, sel *qcode.Select) {
 		ctx.WriteString(`COALESCE(ARRAY_SLICE(ARRAY_AGG("__sj_`)
 		ctx.WriteString(strconv.Itoa(int(sel.ID)))
 		ctx.WriteString(`"."json"), `)
-		if sel.Paging.Offset > 0 {
-			ctx.WriteString(fmt.Sprintf("%d, %d", sel.Paging.Offset, sel.Paging.Offset+sel.Paging.Limit))
+		// The child SELECT already applies the offset.
+		ctx.WriteString("0, ")
+		if sel.Paging.LimitVar != "" {
+			ctx.AddParam(Param{Name: sel.Paging.LimitVar, Type: "integer", Max: sel.Paging.Limit})
 		} else {
-			ctx.WriteString(fmt.Sprintf("0, %d", sel.Paging.Limit))
+			ctx.WriteString(strconv.Itoa(int(sel.Paging.Limit)))
 		}
 		ctx.WriteString(`), ARRAY_CONSTRUCT())`)
 		return
@@ -136,7 +138,7 @@ func (d *SnowflakeDialect) RenderLimit(ctx Context, sel *qcode.Select) {
 		ctx.WriteString(` LIMIT 1`)
 	case sel.Paging.LimitVar != "":
 		ctx.WriteString(` LIMIT `)
-		ctx.AddParam(Param{Name: sel.Paging.LimitVar, Type: "integer"})
+		ctx.AddParam(Param{Name: sel.Paging.LimitVar, Type: "integer", Max: sel.Paging.Limit})
 	default:
 		ctx.WriteString(fmt.Sprintf(` LIMIT %d`, sel.Paging.Limit))
 	}

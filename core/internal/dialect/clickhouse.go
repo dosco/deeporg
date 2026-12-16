@@ -47,6 +47,7 @@ type chNode struct {
 	OrderBy     []chOrder     `json:"order_by,omitempty"`
 	Limit       int           `json:"limit,omitempty"`
 	Offset      int           `json:"offset,omitempty"`
+	LimitParam  string        `json:"limit_param,omitempty"`
 	OffsetParam string        `json:"offset_param,omitempty"`
 	GroupBy     []string      `json:"group_by,omitempty"`
 	Aggregates  []chAggregate `json:"aggregates,omitempty"`
@@ -250,7 +251,6 @@ func (b *chBuilder) buildNode(qc *qcode.QCode, sel *qcode.Select) (*chNode, erro
 		if len(cn.Aggregates) > 0 {
 			cn.GroupBy = ensureCol(cn.GroupBy, rel.ChildCol)
 			cn.Columns = ensureCol(cn.Columns, rel.ChildCol)
-			cn.Limit = 0    // per-parent aggregate: one row per parent, no row limit
 			cn.Keyset = nil // no cursor on an aggregate child
 		}
 		n.Columns = ensureCol(n.Columns, rel.ParentCol) // parent must select its join column
@@ -467,7 +467,9 @@ func (b *chBuilder) buildLeaf(ti sdata.DBTable, ex *qcode.Exp) (chFilter, bool, 
 
 func (b *chBuilder) applyPaging(sel *qcode.Select, n *chNode) {
 	p := sel.Paging
-	if p.Limit > 0 {
+	if p.LimitVar != "" {
+		n.LimitParam = b.param(Param{Name: p.LimitVar, Type: "integer", Max: p.Limit})
+	} else if p.Limit > 0 {
 		n.Limit = int(p.Limit)
 	}
 	if p.Type == qcode.PTOffset {

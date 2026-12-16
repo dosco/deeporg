@@ -470,3 +470,41 @@ func assertNoRevisionResult(t *testing.T, results <-chan *core.Result, duration 
 	case <-time.After(duration):
 	}
 }
+
+// Issue #705. SQLite normally stores timestamps as TEXT. Use the temporal
+// type that Postgres exposes so the old inferred partition rule would fire.
+func TestRevisionSignalWithTemporalStoreColumn(t *testing.T) {
+	db, svc := newSQLiteWatchService(t, 20)
+	svc.conf().Core.AnalyticsMode = true // Existing deployments still set this.
+	svc.conf().Core.DefaultLimit = 1
+	svc.conf().SubsPollDuration = 100 * time.Millisecond
+	if _, err := db.Exec(`CREATE TABLE _graphjin_revisions (
+		domain TEXT PRIMARY KEY, revision INTEGER NOT NULL DEFAULT 0,
+		updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+	)`); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.initArtifactsBeforeCore(); err != nil {
+		t.Fatal(err)
+	}
+	startSQLiteWatchCore(t, svc, db)
+	t.Cleanup(func() { svc.gj().Close() })
+
+	ctx := context.Background()
+	if err := svc.bumpArtifactRevision(ctx, "artifacts"); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := svc.artifactRevision(ctx, "artifacts"); err != nil || got != 1 {
+		t.Errorf("fallback revision = %d, err = %v, want 1", got, err)
+	}
+	sub, err := svc.subscribeRevisionSignal(ctx, "artifacts")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sub.Unsubscribe()
+	assertRevisionResult(t, sub.Result, "artifacts", 1)
+	if err := svc.bumpArtifactRevision(ctx, "artifacts"); err != nil {
+		t.Fatal(err)
+	}
+	assertRevisionResult(t, sub.Result, "artifacts", 2)
+}

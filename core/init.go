@@ -218,6 +218,8 @@ func updateTable(conf *Config, dbInfo *sdata.DBInfo, table Table) error {
 	if table.Partition != nil {
 		if table.Partition.None {
 			t1.PartitionNone = true
+			t1.PartitionKey = ""
+			t1.PartitionRangeDays = 0
 		} else if table.Partition.Column != "" {
 			t1.PartitionKey = table.Partition.Column
 			t1.PartitionRangeDays = table.Partition.DefaultRangeDays

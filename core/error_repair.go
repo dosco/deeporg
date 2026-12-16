@@ -167,7 +167,7 @@ func fillRepairPartitionFilter(res *ErrorRepair, errorMsg string) {
 	res.Next = []string{"query_catalog", "validate_where_clause"}
 	m := repairPartitionReq.FindStringSubmatch(errorMsg)
 	if m == nil {
-		res.Diagnosis = "This table requires a filter on its partition or temporal column; add a where clause or pass unrestricted: true."
+		res.Diagnosis = "This report needs a filter on the partition column. Use unrestricted: true only to include all partitions."
 		return
 	}
 	res.Diagnosis = fmt.Sprintf("Table %q requires a filter on column %q. Add a where clause or pass unrestricted: true only when a full scan is intended.", m[1], m[2])

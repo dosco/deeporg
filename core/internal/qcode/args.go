@@ -380,13 +380,14 @@ func (co *Compiler) compileArgLimit(sel *Select, arg graph.Arg) (err error) {
 		if n, err = strconv.ParseInt(node.Val, 10, 32); err != nil {
 			return
 		}
+		if n < 0 {
+			return errors.New("must not be negative")
+		}
 		sel.Paging.Limit = int32(n)
-		sel.Paging.NoLimit = false
 		sel.Paging.LimitSet = true
 
 	case graph.NodeVar:
 		sel.Paging.LimitVar = node.Val
-		sel.Paging.NoLimit = false
 	}
 	return
 }

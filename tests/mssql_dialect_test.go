@@ -193,14 +193,14 @@ func TestMSSQLMixedColumnSpellingsStayTableScoped(t *testing.T) {
 	assert.Equal(t, 73, out.Beta[0].Parent)
 }
 
-// TestMSSQLVariableLimitUnderAnalytics guards #604: with analytics_mode on, a
+// TestMSSQLVariableLimitUnderAnalytics guards #604: with no implicit report limit, a
 // variable limit (limit: $n) must still apply instead of returning all rows.
 func TestMSSQLVariableLimitUnderAnalytics(t *testing.T) {
 	if dbType != "mssql" {
 		t.Skipf("skipping MSSQL variable-limit test for %s", dbType)
 	}
 
-	conf := newConfig(&core.Config{DBType: dbType, DisableAllowList: true, AnalyticsMode: true})
+	conf := newConfig(&core.Config{DBType: dbType, DisableAllowList: true, DefaultLimit: 1})
 	gj, err := core.NewGraphJin(conf, db)
 	require.NoError(t, err)
 	defer gj.Close()
@@ -210,7 +210,7 @@ func TestMSSQLVariableLimitUnderAnalytics(t *testing.T) {
 	require.Greater(t, total, 3, "need more than 3 products for the limit to matter")
 
 	res, err := gj.GraphQL(context.Background(), `query ($l: Int) {
-		p: products(unrestricted: true, limit: $l, order_by: { id: asc }) { id }
+		p: products(limit: $l, order_by: { id: asc }) { id count_id }
 	}`, json.RawMessage(`{"l":3}`), nil)
 	require.NoError(t, err)
 
@@ -220,5 +220,5 @@ func TestMSSQLVariableLimitUnderAnalytics(t *testing.T) {
 		} `json:"p"`
 	}
 	require.NoError(t, json.Unmarshal(res.Data, &out))
-	assert.Len(t, out.P, 3, "variable limit must apply under analytics_mode, not return all rows")
+	assert.Len(t, out.P, 3, "variable limit must apply to a grouped selection")
 }

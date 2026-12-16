@@ -1902,7 +1902,6 @@ func sourceConfigInputSchema(required []string) map[string]any {
 		"path":              map[string]any{"type": "string", "description": "Database/file path"},
 		"schema":            map[string]any{"type": "string", "description": "Database schema"},
 		"read_only":         map[string]any{"type": "boolean", "description": "Read-only source"},
-		"analytics_mode":    map[string]any{"type": "boolean", "description": "Analytics mode"},
 		"infer_db_refs":     map[string]any{"type": "boolean", "description": "Infer database references"},
 		"backend":           map[string]any{"type": "string", "description": "Filesystem backend"},
 		"bucket":            map[string]any{"type": "string", "description": "Filesystem bucket"},

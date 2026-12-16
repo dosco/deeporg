@@ -42,6 +42,22 @@ func TestBuildSelectFiltersAndOrder(t *testing.T) {
 	}
 }
 
+func TestLimitParameter(t *testing.T) {
+	q := QueryDSL{Root: &Node{Table: "products", Columns: []string{"id"}, LimitParam: "$1", Offset: 2}}
+	for _, args := range [][]any{nil, {-1}, {"invalid"}, {1.5}} {
+		if err := q.SubstituteParams(args); err == nil {
+			t.Errorf("accepted limit %v", args)
+		}
+	}
+	if err := q.SubstituteParams([]any{int64(0)}); err != nil {
+		t.Fatal(err)
+	}
+	got, _, err := BuildSelect(q.Root, "", nil)
+	if err != nil || got != "SELECT `id` FROM `products` LIMIT 0 OFFSET 2" {
+		t.Fatalf("sql = %q, err = %v", got, err)
+	}
+}
+
 func TestBuildSelectOrNotLikeIsNull(t *testing.T) {
 	n := &Node{
 		Table:   "t",

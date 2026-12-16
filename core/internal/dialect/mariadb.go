@@ -392,7 +392,7 @@ func (d *MariaDBDialect) RenderInlineChild(ctx Context, r InlineChildRenderer, p
 			d.renderOrderBy(ctx, r, sel, "")
 
 			// Render LIMIT
-			if sel.Paging.Limit != 0 {
+			if sel.Paging.HasPaging() {
 				r.RenderLimit(sel)
 			} else if len(sel.OrderBy) > 0 {
 				ctx.WriteString(` LIMIT 18446744073709551615`)

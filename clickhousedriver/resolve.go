@@ -145,7 +145,7 @@ func (r *Resolver) fetchNode(ctx context.Context, node *Node, extra []Filter) ([
 	var err error
 	// A limited one-to-many child needs a per-parent limit (window), not a plain
 	// LIMIT that would cap the whole IN-chunk.
-	if node.Rel != nil && node.Rel.Kind == RelOneToMany && node.Limit > 0 && len(extra) > 0 && len(node.Aggregates) == 0 {
+	if node.Rel != nil && node.Rel.Kind == RelOneToMany && node.Limit > 0 && len(extra) > 0 && len(node.Aggregates) == 0 && len(node.Windows) == 0 {
 		sqlStr, args, err = BuildWindowedChildSelect(node, db, extra)
 	} else {
 		sqlStr, args, err = BuildSelect(node, db, extra)
