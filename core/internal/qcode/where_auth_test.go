@@ -41,6 +41,37 @@ func TestWhereRoleAllowlist(t *testing.T) {
 	}
 }
 
+func TestWhereCastValidation(t *testing.T) {
+	qc := compilerForDialect(t, "postgres")
+	if err := qc.AddRole("user", "public", "products", qcode.TRConfig{
+		Query: qcode.QueryConfig{Columns: []string{"id", "name"}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ filter, want string }{
+		{`price: {cast: {as: "integer", gt: 1}}`, "db column blocked"},
+		{`name: {cast: {as: "unsupported", gt: 1}}`, "cast.as"},
+		{`name: {cast: {as: $type, gt: 1}}`, "cast.as"},
+		{`name: {cast: {as: "date", gt: 1, lt: 2}}`, "one comparison"},
+		{`name: {cast: {as: "date", like: "2025%"}}`, "cast requires"},
+		{`name: {cast: {as: "date", eq: {col: price}}}`, "scalar"},
+	} {
+		_, err := qc.Compile([]byte("query { products(where: {"+tc.filter+"}) { id } }"), nil, "user", "")
+		if err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%s: expected %q, got %v", tc.filter, tc.want, err)
+		}
+	}
+	gql := []byte(`query { products(where: {name: {cast: {as: "date", gte: $since}}}) {id} }`)
+	if _, err := qc.Compile(gql, nil, "user", ""); err != nil {
+		t.Fatal(err)
+	}
+	for _, db := range []string{"sqlite", "mysql", "mongodb"} {
+		if _, err := compilerForDialect(t, db).Compile(gql, nil, "admin", ""); err == nil || !strings.Contains(err.Error(), "PostgreSQL") {
+			t.Errorf("%s should reject unsupported casts: %v", db, err)
+		}
+	}
+}
+
 // TestWhereMatchesFieldAuthorization pins the intended invariant for queries
 // and mutation selections: filtering by a column is allowed exactly when
 // selecting that column is allowed for the active operation type.

@@ -9,7 +9,7 @@ import (
 	"github.com/dosco/graphjin/core/v3/internal/sdata"
 )
 
-func bulkUpdateCompiler(t *testing.T, dbType string) *qcode.Compiler {
+func compilerForDialect(t *testing.T, dbType string) *qcode.Compiler {
 	t.Helper()
 	di := sdata.GetTestDBInfo()
 	di.Type = dbType
@@ -34,7 +34,7 @@ func compileBulkUpdate(qc *qcode.Compiler, gql, data string) (*qcode.QCode, erro
 func TestBulkUpdateWithoutWhere(t *testing.T) {
 	for _, dbType := range []string{"", "postgres", "mysql", "mariadb", "sqlite"} {
 		t.Run(dbType, func(t *testing.T) {
-			qc := bulkUpdateCompiler(t, dbType)
+			qc := compilerForDialect(t, dbType)
 			res, err := compileBulkUpdate(qc, `mutation { products(update: $data) { id } }`,
 				`[{"id": 1, "name": "a"}, {"id": 2, "name": "b"}]`)
 			if err != nil {
@@ -56,7 +56,7 @@ func TestBulkUpdateWithoutWhere(t *testing.T) {
 
 // Snowflake joins list rows by primary key but still needs a where clause.
 func TestBulkUpdateSnowflakeRequiresWhere(t *testing.T) {
-	qc := bulkUpdateCompiler(t, "snowflake")
+	qc := compilerForDialect(t, "snowflake")
 	data := `[{"id": 1, "name": "a"}, {"id": 2, "name": "b"}]`
 	if _, err := compileBulkUpdate(qc, `mutation { products(update: $data) { id } }`, data); err == nil || err.Error() != "where clause required" {
 		t.Fatalf("expected where clause required, got %v", err)
@@ -71,7 +71,7 @@ func TestBulkUpdateSnowflakeRequiresWhere(t *testing.T) {
 func TestBulkUpdateUnsupportedDatabases(t *testing.T) {
 	for _, dbType := range []string{"mssql", "oracle", "mongodb"} {
 		t.Run(dbType, func(t *testing.T) {
-			qc := bulkUpdateCompiler(t, dbType)
+			qc := compilerForDialect(t, dbType)
 			_, err := compileBulkUpdate(qc, `mutation { products(update: $data, where: { id: { in: [1, 2] } }) { id } }`,
 				`[{"id": 1, "name": "a"}, {"id": 2, "name": "b"}]`)
 			if err == nil || !strings.Contains(err.Error(), "not supported for "+dbType) {
@@ -82,7 +82,7 @@ func TestBulkUpdateUnsupportedDatabases(t *testing.T) {
 }
 
 func TestBulkUpdateRejectsUnmatchableRows(t *testing.T) {
-	qc := bulkUpdateCompiler(t, "postgres")
+	qc := compilerForDialect(t, "postgres")
 	cases := []struct {
 		name, gql, data, want string
 	}{

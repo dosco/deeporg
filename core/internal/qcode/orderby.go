@@ -64,7 +64,7 @@ func (co *Compiler) compileArgOrderByObj(sel *Select, parent *graph.Node, cm map
 
 		case graph.NodeObj:
 			var path []sdata.TPath
-			if path, err = co.FindPath(node.Name, sel.Ti.Name, ""); err != nil {
+			if path, err = co.findPath(node.Name, sel.Ti.Name, "", sdata.PathScope{ToSchema: sel.Ti.Schema}); err != nil {
 				col, ok := co.jsonOrderColumn(ti, node)
 				if !ok {
 					continue

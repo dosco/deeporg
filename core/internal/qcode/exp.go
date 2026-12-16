@@ -220,6 +220,11 @@ func (ast *aexpst) parseNode(av aexp, node *graph.Node, selID int32) (*Exp, erro
 			return nil, err
 		}
 		vn := node.Children[0]
+		if vn.Name == "cast" {
+			if vn, err = ast.filterCast(ex, vn); err != nil {
+				return nil, err
+			}
+		}
 
 		if ok, err := ast.processOpAndVal(av, ex, vn); err != nil {
 			return nil, err
@@ -251,8 +256,8 @@ func (ast *aexpst) parseNode(av aexp, node *graph.Node, selID int32) (*Exp, erro
 
 	// { column: [value1, value2, value3] }
 	case graph.NodeList:
-		if len(node.Children) == 0 {
-			return nil, fmt.Errorf("[Where] invalid empty list: %s", name)
+		if err := validateScalarList(node); err != nil {
+			return nil, err
 		}
 		if _, err := ast.processColumn(av, ex, node, selID); err != nil {
 			return nil, err
@@ -401,6 +406,9 @@ func (ast *aexpst) processOpAndVal(av aexp, ex *Exp, node *graph.Node) (bool, er
 		ex.Op = OpLesserOrEquals
 		ex.Right.Val = node.Val
 	case "in":
+		if err := validateScalarList(node); err != nil {
+			return false, err
+		}
 		if ex.Left.Col.Array {
 			ex.Op = OpHasInCommon
 		} else {
@@ -408,6 +416,9 @@ func (ast *aexpst) processOpAndVal(av aexp, ex *Exp, node *graph.Node) (bool, er
 		}
 		setListVal(ex, node)
 	case "nin", "notIn", "not_in":
+		if err := validateScalarList(node); err != nil {
+			return false, err
+		}
 		ex.Op = OpNotIn
 		setListVal(ex, node)
 	case "like":
@@ -635,6 +646,25 @@ func getExpType(node *graph.Node) (ValType, error) {
 	default:
 		return -1, fmt.Errorf("[Where] invalid values for: %s", node.Name)
 	}
+}
+
+// Membership tests accept a list variable or literal values. A nested
+// predicate has no scalar value and would otherwise disappear from the list.
+func validateScalarList(node *graph.Node) error {
+	if node.Type != graph.NodeList {
+		return nil
+	}
+	if len(node.Children) == 0 {
+		return fmt.Errorf("[Where] invalid empty list: %s", node.Name)
+	}
+	for _, item := range node.Children {
+		switch item.Type {
+		case graph.NodeNum, graph.NodeStr, graph.NodeBool:
+		default:
+			return fmt.Errorf("[Where] %s requires scalar values or a single list variable", node.Name)
+		}
+	}
+	return nil
 }
 
 func setListVal(ex *Exp, node *graph.Node) {
@@ -951,6 +981,38 @@ func (ast *aexpst) processColumn(av aexp, ex *Exp, node *graph.Node, selID int32
 	return true, err
 }
 
+// filterCast keeps the original column for permission checks and reuses
+// ordinary comparison handling for the value on the right.
+func (ast *aexpst) filterCast(ex *Exp, node *graph.Node) (*graph.Node, error) {
+	if db := ast.co.s.DBType(); db != "" && db != "postgres" {
+		return nil, fmt.Errorf("[Where] cast filters require PostgreSQL")
+	}
+	if ast.savePath {
+		return nil, fmt.Errorf("[Where] cast filters cannot appear in mutation data")
+	}
+	as := node.CMap["as"]
+	if as == nil || as.Type != graph.NodeStr || !isAllowedCastType(as.Val) {
+		return nil, fmt.Errorf("[Where] cast.as requires a supported type name such as \"date\" or \"numeric\"")
+	}
+	if len(node.Children) != 2 {
+		return nil, fmt.Errorf("[Where] cast requires as and one comparison")
+	}
+	op := node.Children[0]
+	if op == as {
+		op = node.Children[1]
+	}
+	switch strings.TrimPrefix(op.Name, "_") {
+	case "eq", "neq", "lt", "lte", "gt", "gte":
+	default:
+		return nil, fmt.Errorf("[Where] cast requires eq, neq, lt, lte, gt or gte")
+	}
+	if op.Type == graph.NodeObj || op.Type == graph.NodeList {
+		return nil, fmt.Errorf("[Where] cast comparison requires a scalar value")
+	}
+	ex.CastType = strings.ToLower(strings.TrimSpace(as.Val))
+	return op, nil
+}
+
 func (ast *aexpst) processJSONPath(av aexp, ex *Exp, node *graph.Node, selID int32) (bool, error) {
 	// Check if this is a JSON/JSONB column with nested path
 	nn := ast.co.ParseName(node.Name)
@@ -992,6 +1054,12 @@ func (ast *aexpst) processJSONPath(av aexp, ex *Exp, node *graph.Node, selID int
 			break
 		}
 		nextNode := currentNode.Children[0]
+		if nextNode.Name == "cast" && nextNode.CMap["as"] != nil {
+			nextNode, err = ast.filterCast(ex, nextNode)
+			if err != nil {
+				return false, err
+			}
+		}
 		// Check if the next node is an operator (not a path element)
 		if ok, _ := ast.isOperator(nextNode.Name); ok {
 			// Found an operator, process it
@@ -1072,6 +1140,7 @@ func (ast *aexpst) processNestedTable(av aexp, ex *Exp, node *graph.Node) (bool,
 	}
 
 	var prev, curr string
+	prevSchema := ti.Schema
 	if ast.edge == "" {
 		prev = ti.Name
 	} else {
@@ -1090,24 +1159,21 @@ func (ast *aexpst) processNestedTable(av aexp, ex *Exp, node *graph.Node) (bool,
 		}
 		curr = ast.co.ParseName(k)
 
-		if curr == ti.Name {
-			continue
-			// return fmt.Errorf("selector table not allowed in where: %s", ti.Name)
-		}
-
 		// If curr is a column on the previously resolved table (prev), don't
 		// treat it as a relationship. This prevents FK columns like territoryid
 		// from being resolved as joins to salesterritory when used in nested
 		// WHERE filters like: { salesorderheader: { territoryid: { eq: 1 } } }
-		if prevTable, findErr := ast.co.s.Find("", prev); findErr == nil {
+		if prevTable, findErr := ast.co.s.Find(prevSchema, prev); findErr == nil {
 			if _, colErr := prevTable.GetColumn(curr); colErr == nil {
 				break
 			}
 		}
+		if curr == ti.Name && curr == prev {
+			return false, fmt.Errorf("[Where] use a column or relationship name instead of repeating table %q", curr)
+		}
 
 		var path []sdata.TPath
-		// TODO: Make this function work with schemas
-		if path, err = ast.co.FindPath(curr, prev, ""); err != nil {
+		if path, err = ast.co.findPath(curr, prev, "", sdata.PathScope{ToSchema: prevSchema}); err != nil {
 			break
 		}
 
@@ -1120,6 +1186,7 @@ func (ast *aexpst) processNestedTable(av aexp, ex *Exp, node *graph.Node) (bool,
 		}
 
 		prev = curr
+		prevSchema = path[0].LT.Schema
 		ln = n
 		n = n.Children[0]
 	}

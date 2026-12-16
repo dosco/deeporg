@@ -251,7 +251,7 @@ type Exp struct {
 	Lit      ExpLit    // OpLiteral
 	CaseArms []CaseArm // OpCase
 	Else     *Exp      // OpCase ELSE branch (optional)
-	CastType string    // OpCast — target SQL type
+	CastType string    // Target SQL type for OpCast or the left side of a comparison
 	RelPath  []sdata.DBRel
 	//                     // OpColRef: populated when the column lives on a
 	//                     //           related table reached through 1+ FK hops
@@ -988,12 +988,9 @@ func (co *Compiler) addRelInfo(
 		parentName := co.ParseName(parentF.Name)
 		childName := co.ParseName(childF.Name)
 
-		var path []sdata.TPath
-		if sel.throughKind == "column" {
-			path, err = co.FindPathByColumn(childName, parentName, sel.through)
-		} else {
-			path, err = co.FindPath(childName, parentName, sel.through)
-		}
+		path, err := co.findPath(childName, parentName, sel.through, sdata.PathScope{
+			FromSchema: sel.Schema, ToSchema: psel.Ti.Schema, ByColumn: sel.throughKind == "column",
+		})
 		if err != nil {
 			return graphError(err, childName, parentName, sel.through)
 		}
@@ -1043,6 +1040,12 @@ func (co *Compiler) addRelInfo(
 		}
 	} else {
 		sel.Ti = sel.Rel.Left.Ti
+	}
+
+	// Unqualified lookups can use the only match in another schema.
+	// An explicit @schema must never silently retarget a query or write.
+	if sel.Schema != "" && sel.Ti.Schema != sel.Schema {
+		return co.tableNotFoundError(role, name, co.s.TableNotFound(schema, co.trimSingularSuffix(name)))
 	}
 
 	if sel.ParentID == -1 && sel.Ti.Type == "remote" && sel.Ti.PrimaryCol.FKeyTable == "" {
@@ -1208,19 +1211,12 @@ func (co *Compiler) trimSingularSuffix(name string) string {
 	return strings.TrimSuffix(name, singularSuffixCamel)
 }
 
-func (co *Compiler) FindPath(from, to, through string) ([]sdata.TPath, error) {
-	if co.c.EnableCamelcase {
-		from = strings.TrimSuffix(from, singularSuffixSnake)
-		to = strings.TrimSuffix(to, singularSuffixSnake)
-	} else {
-		from = strings.TrimSuffix(from, singularSuffixCamel)
-		to = strings.TrimSuffix(to, singularSuffixCamel)
-	}
-
-	// Try normal graph path first (same-database relationships)
-	path, err := co.s.FindPath(from, to, through)
-	if err == nil {
-		return path, nil
+func (co *Compiler) findPath(from, to, through string, scope sdata.PathScope) ([]sdata.TPath, error) {
+	from = co.trimSingularSuffix(from)
+	to = co.trimSingularSuffix(to)
+	path, err := co.s.FindPathScoped(from, to, through, scope)
+	if err == nil || scope.ByColumn || scope.FromSchema != "" {
+		return path, err
 	}
 
 	// Cross-DB fallback: only fire when the in-graph relationship is
@@ -1237,17 +1233,6 @@ func (co *Compiler) FindPath(from, to, through string) ([]sdata.TPath, error) {
 	}
 
 	return nil, err
-}
-
-func (co *Compiler) FindPathByColumn(from, to, col string) ([]sdata.TPath, error) {
-	if co.c.EnableCamelcase {
-		from = strings.TrimSuffix(from, singularSuffixSnake)
-		to = strings.TrimSuffix(to, singularSuffixSnake)
-	} else {
-		from = strings.TrimSuffix(from, singularSuffixCamel)
-		to = strings.TrimSuffix(to, singularSuffixCamel)
-	}
-	return co.s.FindPathByColumn(from, to, col)
 }
 
 func buildSingleColFilter(leftCol, rightCol sdata.DBColumn, pid int32) *Exp {

@@ -139,7 +139,7 @@ func TestSavedMutationRowShapes(t *testing.T) {
 }
 
 func TestSavedMutationExpandedRows(t *testing.T) {
-	compiler := bulkUpdateCompiler(t, "mongodb")
+	compiler := compilerForDialect(t, "mongodb")
 	const query = `mutation { products(insert: $data) { id } }`
 	const example = `[{"id":1,"name":"milk"},{"id":2,"price":5}]`
 	qc, err := compiler.Compile([]byte(query), map[string]json.RawMessage{"data": json.RawMessage(example)}, "admin", "")

@@ -248,7 +248,7 @@ func (co *Compiler) compileExprRelCol(ti sdata.DBTable, relName, colName string)
 
 	// FindPath resolves from → to via the schema's relationship graph.
 	// Each element in the returned slice represents one FK hop.
-	paths, err := co.s.FindPath(ti.Name, relName, "")
+	paths, err := co.s.FindPathScoped(ti.Name, relName, "", sdata.PathScope{FromSchema: ti.Schema})
 	if err != nil {
 		return nil, fmt.Errorf("expr.col: no relationship %q from %q: %w", relName, ti.Name, err)
 	}

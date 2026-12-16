@@ -70,6 +70,7 @@ type QueryExamplesForSyntax struct {
 // FilterOperators groups filter operators by category
 type FilterOperators struct {
 	Comparison []string `json:"comparison"`
+	Cast       string   `json:"cast"`
 	List       []string `json:"list"`
 	Null       []string `json:"null"`
 	Text       []string `json:"text"`
@@ -179,6 +180,7 @@ type QueryExample struct {
 // querySyntaxReference is the static reference data for query syntax
 var querySyntaxReference = QuerySyntaxReference{
 	FilterOperators: FilterOperators{
+		Cast:       `PostgreSQL supports cast: {as: "date", gte: $since} on a column or JSON key. Use a literal type name and one comparison (eq, neq, gt, gte, lt or lte).`,
 		Comparison: []string{"eq", "neq", "gt", "gte", "lt", "lte", "distinct", "not_distinct"},
 		List:       []string{"in", "nin"},
 		Null:       []string{"is_null"},
@@ -300,6 +302,7 @@ var querySyntaxReference = QuerySyntaxReference{
 			{Description: "Fetch single object", Query: "{ product @object { id name } }"},
 		},
 		Filtering: []QueryExample{
+			{Description: "Compare a date stored as text in PostgreSQL", Query: `{ events(where: { day: { cast: { as: "date", gte: $since } } }) { id } }`, Variables: `{"since":"2025-01-01"}`},
 			{Description: "Filter with comparison", Query: "{ products(where: { price: { gt: 50 } }) { id name } }"},
 			{Description: "Filter a range (operators on one column combine with AND)", Query: "{ products(where: { price: { gte: 10, lte: 100 } }) { id } }"},
 			{Description: "Filter with AND", Query: "{ products(where: { and: [{ price: { gt: 10 } }, { price: { lt: 100 } }] }) { id } }"},

@@ -204,6 +204,23 @@ func TestWhereNestedFKColumnNotMisinterpreted(t *testing.T) {
 	}
 }
 
+func TestWhereRejectsObjectsInValueLists(t *testing.T) {
+	qc, err := qcode.NewCompiler(dbs, qcode.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, filter := range []string{`{in: [{id: {eq: $id}}]}`, `{nin: [1, {id: 2}]}`, `[{id: 1}]`} {
+		_, err := qc.Compile([]byte("query { products(where: {id: "+filter+"}) {id} }"), nil, "admin", "")
+		if err == nil || !strings.Contains(err.Error(), "scalar") {
+			t.Errorf("%s should require scalar list values, got %v", filter, err)
+		}
+	}
+	_, err = qc.Compile([]byte(`query { products(where: {products: {id: {eq: 1}}}) {id} }`), nil, "admin", "")
+	if err == nil || !strings.Contains(err.Error(), "repeating table") {
+		t.Errorf("repeated table should fail with guidance, got %v", err)
+	}
+}
+
 func TestWhereVariableRejected(t *testing.T) {
 	qc, _ := qcode.NewCompiler(dbs, qcode.Config{})
 

@@ -506,6 +506,52 @@ func Example_queryWithVariableLimit() {
 	// Output: {"products":[{"id":1},{"id":2},{"id":3},{"id":4},{"id":5},{"id":6},{"id":7},{"id":8},{"id":9},{"id":10}]}
 }
 
+func TestPostgresTypedFilters(t *testing.T) {
+	if dbType != "postgres" {
+		t.Skip("uses PostgreSQL JSONB and date casts")
+	}
+	_, err := db.Exec(`CREATE TABLE filter_members (
+		id int PRIMARY KEY, org_key text, joined text, info jsonb, private boolean, deleted_at timestamp
+	);
+	INSERT INTO filter_members VALUES
+		(1, 'west', '2025-1-2', '{"joined":"2025-1-2"}', true, NULL),
+		(2, 'east', '2025-9-1', '{"joined":"2025-9-1"}', true, now()),
+		(3, 'west', '2025-11-1', '{}', false, NULL)`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _, _ = db.Exec("DROP TABLE filter_members") })
+	conf := newConfig(&core.Config{
+		DBType: dbType, DisableAllowList: true,
+		Vars: map[string]string{"my_org": "sql:SELECT org_key FROM filter_members WHERE id = $user_id:integer"},
+	})
+	gj, err := core.NewGraphJin(conf, db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer gj.Close()
+	for _, tc := range []struct {
+		user         int
+		filter, want string
+	}{
+		{1, `org_key: {eq: $my_org}`, `[{"id":1},{"id":3}]`},
+		{2, `org_key: {eq: $my_org}`, `[{"id":2}]`},
+		{4, `org_key: {eq: $my_org}`, `[]`},
+		{1, `private: {eq: $private}, deleted_at: {is_null: true}`, `[{"id":1}]`},
+		{1, `joined: {cast: {as: "date", gte: $since}}`, `[{"id":3}]`},
+		{1, `info: {joined: {cast: {as: "date", lt: "2025-02-01"}}}`, `[{"id":1}]`},
+		{1, `info: {joined: {cast: {as: "date", lt: $since}}}`, `[{"id":1},{"id":2}]`},
+	} {
+		ctx := context.WithValue(context.Background(), core.UserIDKey, tc.user)
+		gql := `query { filter_members(where: {` + tc.filter + `}, order_by: {id: asc}) { id } }`
+		res, err := gj.GraphQL(ctx, gql, json.RawMessage(`{"private":true,"since":"2025-10-01"}`), nil)
+		if err != nil {
+			t.Fatalf("%s: %v", tc.filter, err)
+		}
+		assert.JSONEq(t, `{"filter_members":`+tc.want+`}`, string(res.Data), tc.filter)
+	}
+}
+
 func TestMutiSchema(t *testing.T) {
 	skipCassandra(t, "single keyspace; cross-schema joins aren't a CQL concept")
 	skipClickHouse(t, "single database; cross-schema joins aren't supported")
@@ -600,4 +646,95 @@ func TestMutiSchema(t *testing.T) {
 	res, err := gj.GraphQL(ctx, gql, nil, nil)
 	assert.NoError(t, err)
 	assert.Equal(t, exp, stdJSON(res.Data))
+}
+
+func TestPostgresTenantSchemas(t *testing.T) {
+	if dbType != "postgres" {
+		t.Skip("uses PostgreSQL schemas")
+	}
+	// A shared reference connects the tenant graphs. Resolving the first
+	// reachable table by name can now pick the wrong tenant via a longer path.
+	if _, err := db.Exec("CREATE TABLE shared_regions (id int PRIMARY KEY); INSERT INTO shared_regions VALUES (1)"); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _, _ = db.Exec("DROP TABLE shared_regions") })
+	for _, tenant := range []string{"north_co", "south_co"} {
+		_, err := db.Exec(fmt.Sprintf(`CREATE SCHEMA %[1]s;
+			CREATE TABLE %[1]s.tenant_authors (id int PRIMARY KEY, name text, region_id int REFERENCES public.shared_regions(id));
+			CREATE TABLE %[1]s.tenant_news (id int PRIMARY KEY, author_id int, hidden text);
+			INSERT INTO %[1]s.tenant_authors VALUES (1, '%[1]s', 1);
+			INSERT INTO %[1]s.tenant_news VALUES (1, 1, 'secret'), (2, 1, 'secret');`, tenant))
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _, _ = db.Exec("DROP SCHEMA " + tenant + " CASCADE") })
+	}
+	conf := newConfig(&core.Config{
+		DBType: dbType, DisableAllowList: true,
+		Tables: []core.Table{{
+			Name: "tenant_news", Schema: "*", Blocklist: []string{"hidden"},
+			Columns: []core.Column{{Name: "author_id", ForeignKey: "*.tenant_authors.id"}},
+		}},
+		Roles: []core.Role{{Name: "user", Tables: []core.RoleTable{{
+			Name: "tenant_news", Schema: "*", Query: &core.Query{Filters: []string{"{id: {eq: 1}}"}},
+		}}}},
+	})
+	gj, err := core.NewGraphJin(conf, db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer gj.Close()
+	ctx := context.WithValue(context.Background(), core.UserIDKey, 1)
+	for _, tenant := range []string{"north_co", "south_co"} {
+		gql := fmt.Sprintf(`query { tenant_news @schema(name: "%s") { id tenant_authors { name } } }`, tenant)
+		res, err := gj.GraphQL(ctx, gql, nil, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		assert.JSONEq(t, fmt.Sprintf(`{"tenant_news":[{"id":1,"tenant_authors":{"name":"%s"}}]}`, tenant), string(res.Data))
+		for _, name := range []string{"north_co", "south_co"} {
+			filtered := fmt.Sprintf(`query { tenant_news(where: {tenant_authors: {name: {eq: "%s"}}}) @schema(name: "%s") { id } }`, name, tenant)
+			res, err = gj.GraphQL(ctx, filtered, nil, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := `{"tenant_news":[]}`
+			if name == tenant {
+				want = `{"tenant_news":[{"id":1}]}`
+			}
+			assert.JSONEq(t, want, string(res.Data), filtered)
+		}
+		_, err = gj.GraphQL(ctx, fmt.Sprintf(`query { tenant_news @schema(name: "%s") { hidden } }`, tenant), nil, nil)
+		assert.Error(t, err)
+	}
+	_, err = gj.GraphQL(ctx, `query { users @schema(name: "missing") { id } }`, nil, nil)
+	assert.Error(t, err)
+}
+
+// The smallest customer ID has the largest total in the Postgres seed.
+// This catches both sorting by the group key and paging before grouping.
+func TestPostgresOrderGroupsBySum(t *testing.T) {
+	if dbType != "postgres" {
+		t.Skip("uses PostgreSQL purchase quantities")
+	}
+	gj, err := core.NewGraphJin(newConfig(&core.Config{
+		DBType: dbType, DisableAllowList: true, DefaultLimit: 1,
+	}), db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer gj.Close()
+	res, err := gj.GraphQL(t.Context(), `query {
+		purchases(where: {customer_id: {lte: 3}}, order_by: {sum_quantity: asc}) {
+			customer_id sum_quantity
+		}
+	}`, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assert.JSONEq(t, `{"purchases":[
+		{"customer_id":2,"sum_quantity":10},
+		{"customer_id":3,"sum_quantity":20},
+		{"customer_id":1,"sum_quantity":1000}
+	]}`, string(res.Data))
 }

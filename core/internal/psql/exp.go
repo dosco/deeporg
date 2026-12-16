@@ -197,7 +197,21 @@ func (c *expContext) renderOp(ex *qcode.Exp) {
 		c.w.WriteString(`((`)
 
 		// Handle JSON path operations
-		if len(ex.Left.Path) > 0 && ex.LeftJSONB {
+		if ex.CastType != "" {
+			if len(ex.Left.Path) > 0 {
+				c.dialect.RenderTryCast(c, func() {
+					c.renderJSONPathColumn(table, colName, ex.Left.Path, ex.Left.ID)
+				}, ex.CastType)
+			} else {
+				c.dialect.RenderCast(c, func() {
+					if ex.Left.ID == -1 {
+						c.colWithTable(table, colName)
+					} else {
+						c.colWithTableID(table, ex.Left.ID, colName)
+					}
+				}, ex.CastType)
+			}
+		} else if len(ex.Left.Path) > 0 && ex.LeftJSONB {
 			c.renderJSONBPathColumn(table, colName, ex.Left.Path, ex.Left.ID)
 		} else if len(ex.Left.Path) > 0 {
 			valType := ex.Right.ValType
@@ -419,7 +433,11 @@ func (c *expContext) renderValVar(ex *qcode.Exp) {
 		c.w.WriteString(`'`)
 
 	default:
-		c.renderParam(Param{Name: ex.Right.Val, Type: ex.Left.Col.Type, IsArray: false})
+		typ := ex.Left.Col.Type
+		if ex.CastType != "" {
+			typ = ex.CastType
+		}
+		c.renderParam(Param{Name: ex.Right.Val, Type: typ})
 	}
 }
 

@@ -297,8 +297,8 @@ func (gj *graphjinEngine) finalizeDatabaseSchema(ctx *dbContext) error {
 				gj.conf.Tables[i].Schema = schema
 				t.Schema = schema
 			}
-			// Skip aliases
-			if t.Table != "" && t.Type == "" {
+			// Templates are registered once per matching schema below.
+			if t.Schema == "*" || (t.Table != "" && t.Type == "") {
 				continue
 			}
 			if err := gj.addTableInfo(t); err != nil {
@@ -318,22 +318,27 @@ func (gj *graphjinEngine) finalizeDatabaseSchema(ctx *dbContext) error {
 	// This runs on both init and Reload(), so dynamic config changes are covered.
 	gj.ensureDiscoveredTablesInConfig(ctx)
 
+	conf, err := gj.expandSchemaTables(ctx)
+	if err != nil {
+		return fmt.Errorf("database %s: %w", ctx.name, err)
+	}
+
 	// Process tables configured for this database
-	if err := addTables(gj.conf, ctx.dbinfo, ctx.name); err != nil {
+	if err := addTables(conf, ctx.dbinfo, ctx.name); err != nil {
 		return fmt.Errorf("database %s: add tables failed: %w", ctx.name, err)
 	}
 
 	// Process foreign keys configured for this database
-	if err := addForeignKeys(gj.conf, ctx.dbinfo, ctx.name, gj.collectDBInfos()); err != nil {
+	if err := addForeignKeys(conf, ctx.dbinfo, ctx.name, gj.collectDBInfos()); err != nil {
 		return fmt.Errorf("database %s: add foreign keys failed: %w", ctx.name, err)
 	}
 
 	// Process full-text search configuration for this database
-	if err := addFullTextColumns(gj.conf, ctx.dbinfo, ctx.name); err != nil {
+	if err := addFullTextColumns(conf, ctx.dbinfo, ctx.name); err != nil {
 		return fmt.Errorf("database %s: add fulltext columns failed: %w", ctx.name, err)
 	}
 
-	if err := addMergeOnUpdateColumns(gj.conf, ctx.dbinfo, ctx.name, ctx.dbtype); err != nil {
+	if err := addMergeOnUpdateColumns(conf, ctx.dbinfo, ctx.name, ctx.dbtype); err != nil {
 		return fmt.Errorf("database %s: add merge_on_update columns failed: %w", ctx.name, err)
 	}
 
@@ -353,7 +358,6 @@ func (gj *graphjinEngine) finalizeDatabaseSchema(ctx *dbContext) error {
 	}
 
 	// Create schema
-	var err error
 	ctx.schema, err = sdata.NewDBSchema(ctx.dbinfo, getDBTableAliases(gj.conf))
 	if err != nil {
 		return fmt.Errorf("database %s: schema creation failed: %w", ctx.name, err)
@@ -380,7 +384,7 @@ func (gj *graphjinEngine) finalizeDatabaseSchema(ctx *dbContext) error {
 	}
 
 	// Add roles to the compiler
-	if err := addRoles(gj.conf, ctx.qcodeCompiler, ctx.name); err != nil {
+	if err := addRoles(gj.conf, ctx.qcodeCompiler, ctx.name, ctx.dbinfo); err != nil {
 		return fmt.Errorf("database %s: add roles failed: %w", ctx.name, err)
 	}
 
@@ -549,6 +553,51 @@ func (gj *graphjinEngine) sortedDatabaseNames() []string {
 		return append([]string{gj.defaultDB}, names...)
 	}
 	return names
+}
+
+// expandSchemaTables builds a temporary per-database view. Keep the original
+// template for rediscovery, including schemas created after startup.
+func (gj *graphjinEngine) expandSchemaTables(ctx *dbContext) (*Config, error) {
+	conf := gj.conf
+	for i, t := range gj.conf.Tables {
+		if t.Database != ctx.name || t.Schema != "*" {
+			continue
+		}
+		if t.Type != "" || t.Table != "" {
+			return nil, fmt.Errorf("schema wildcard requires a physical table: %s", t.Name)
+		}
+		for j, other := range gj.conf.Tables {
+			if i != j && other.Database == ctx.name && other.Name == t.Name {
+				return nil, fmt.Errorf("schema wildcard overlaps another table configuration for %s", t.Name)
+			}
+		}
+		if conf == gj.conf {
+			view := *gj.conf
+			view.Tables = nil
+			for _, table := range gj.conf.Tables {
+				if table.Database != ctx.name || table.Schema != "*" {
+					view.Tables = append(view.Tables, table)
+				}
+			}
+			conf = &view
+		}
+		matched := false
+		for _, dt := range ctx.dbinfo.Tables {
+			if dt.Name != t.Name {
+				continue
+			}
+			matched = true
+			t.Schema = dt.Schema
+			if err := gj.addTableInfo(t); err != nil {
+				return nil, err
+			}
+			conf.Tables = append(conf.Tables, t)
+		}
+		if !matched {
+			return nil, fmt.Errorf("schema wildcard matched no tables named %s", t.Name)
+		}
+	}
+	return conf, nil
 }
 
 // ensureDiscoveredTablesInConfig adds minimal conf.Tables entries for tables
