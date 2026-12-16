@@ -60,13 +60,23 @@ func TestGeneratedAgenticConfigWorksOnFirstBoot(t *testing.T) {
 			if res.StatusCode != http.StatusUnauthorized || !strings.Contains(res.Header.Get("WWW-Authenticate"), "resource_metadata=") {
 				t.Fatalf("an MCP client with no token got %d and the challenge %q", res.StatusCode, res.Header.Get("WWW-Authenticate"))
 			}
-			anonGraph := firstBootGraphQL(t, base, "", `query { gj_catalog(limit: 1) { id } }`)
-			if !strings.Contains(anonGraph, "errors") {
-				t.Fatalf("the catalog was readable over GraphQL without signing in: %s", clip(anonGraph))
-			}
-			anonData := firstBootGraphQL(t, base, "", `query { orders { id total } }`)
-			if !strings.Contains(anonData, "errors") {
-				t.Fatalf("a table was readable without signing in: %s", clip(anonData))
+			// The generated config sets auth_fail_block, so the middleware
+			// must reject anonymous requests before GraphQL runs.
+			const readConfig = `query { gj_config(id: "current") { id sources } }`
+			for _, query := range []string{
+				`query { gj_catalog(limit: 1) { id } }`,
+				`query { orders { id total } }`,
+				readConfig,
+			} {
+				anon := firstBootRequest(t, base+"/api/v1/graphql", "", "", map[string]any{"query": query})
+				body, err := io.ReadAll(anon.Body)
+				anon.Body.Close() //nolint:errcheck
+				if err != nil {
+					t.Fatal(err)
+				}
+				if anon.StatusCode != http.StatusUnauthorized || bytes.Contains(body, []byte(`"data"`)) || bytes.Contains(body, []byte(`"sources"`)) {
+					t.Fatalf("anonymous %s got HTTP %d: %s", query, anon.StatusCode, clip(string(body)))
+				}
 			}
 			// The console still has to learn how to sign in before anyone has.
 			if page := firstBootGet(t, base+"/api/v1/console/bootstrap"); !strings.HasPrefix(page, "200 ") || !strings.Contains(page, `"sign_in"`) {
@@ -91,7 +101,6 @@ func TestGeneratedAgenticConfigWorksOnFirstBoot(t *testing.T) {
 
 			// Configuration is the admin's. It names the databases, the roles
 			// and the access rules, so nobody else reads it.
-			const readConfig = `query { gj_config(id: "current") { id sources } }`
 			adminBody := firstBootGraphQL(t, base, admin, readConfig)
 			adminRead := strings.Contains(adminBody, `"sources"`) && !strings.Contains(adminBody, "errors")
 			if tc.configReadsOff && adminRead {
@@ -100,10 +109,8 @@ func TestGeneratedAgenticConfigWorksOnFirstBoot(t *testing.T) {
 			if !tc.configReadsOff && !adminRead {
 				t.Fatalf("the admin could not read the configuration: %s", clip(adminBody))
 			}
-			for who, token := range map[string]string{"a signed-in user who is not an admin": member, "an anonymous caller": ""} {
-				if body := firstBootGraphQL(t, base, token, readConfig); !strings.Contains(body, "errors") || strings.Contains(body, `"sources"`) {
-					t.Fatalf("%s could read the configuration: %s", who, clip(body))
-				}
+			if body := firstBootGraphQL(t, base, member, readConfig); !strings.Contains(body, "errors") || strings.Contains(body, `"sources"`) {
+				t.Fatalf("a non-admin could read the configuration: %s", clip(body))
 			}
 
 			// Writes stay off until the admin turns them on.
