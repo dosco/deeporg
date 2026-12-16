@@ -680,7 +680,7 @@ func (co *Compiler) processNestedMutations(ms *mState, m *Mutate, data *graph.No
 		k := co.ParseName(v.Name)
 
 		// Get child-to-parent relationship
-		paths, err := co.FindPath(k, m.Key, "")
+		paths, err := co.findPath(k, m.Key, "", sdata.PathScope{ToSchema: m.Ti.Schema})
 		// no relationship found must be a keyword
 		if err != nil {
 			var ty MType

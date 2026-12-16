@@ -6,7 +6,7 @@ import (
 
 // QuerySyntaxReference contains the complete GraphJin query DSL reference
 type QuerySyntaxReference struct {
-	AnalyticsModeRules  []string                  `json:"analytics_mode_rules,omitempty"`
+	AnalyticsModeRules  []string                  `json:"analytics_mode_rules,omitempty"` // Deprecated: no longer populated.
 	Patterns            []QueryPattern            `json:"patterns,omitempty"`
 	FilterOperators     FilterOperators           `json:"filter_operators"`
 	LogicalOperators    []string                  `json:"logical_operators"`
@@ -70,6 +70,7 @@ type QueryExamplesForSyntax struct {
 // FilterOperators groups filter operators by category
 type FilterOperators struct {
 	Comparison []string `json:"comparison"`
+	Cast       string   `json:"cast"`
 	List       []string `json:"list"`
 	Null       []string `json:"null"`
 	Text       []string `json:"text"`
@@ -110,7 +111,7 @@ type RecursiveSyntax struct {
 
 // MutationSyntaxReference contains the GraphJin mutation DSL reference
 type MutationSyntaxReference struct {
-	AnalyticsModeRules []string           `json:"analytics_mode_rules,omitempty"`
+	AnalyticsModeRules []string           `json:"analytics_mode_rules,omitempty"` // Deprecated: no longer populated.
 	Operations         MutationOperations `json:"operations"`
 	CodeSQL            CodeSQLMutationDSL `json:"codesql,omitempty"`
 	NestedMutations    NestedMutationInfo `json:"nested_mutations"`
@@ -179,6 +180,7 @@ type QueryExample struct {
 // querySyntaxReference is the static reference data for query syntax
 var querySyntaxReference = QuerySyntaxReference{
 	FilterOperators: FilterOperators{
+		Cast:       `PostgreSQL supports cast: {as: "date", gte: $since} on a column or JSON key. Use a literal type name and one comparison (eq, neq, gt, gte, lt or lte).`,
 		Comparison: []string{"eq", "neq", "gt", "gte", "lt", "lte", "distinct", "not_distinct"},
 		List:       []string{"in", "nin"},
 		Null:       []string{"is_null"},
@@ -199,7 +201,7 @@ var querySyntaxReference = QuerySyntaxReference{
 	},
 	LogicalOperators: []string{"and", "or", "not"},
 	Pagination: PaginationSyntax{
-		LimitOffset:    "limit: 10, offset: 20",
+		LimitOffset:    "limit: 10, offset: 20. Row listings have a default page size. Aggregates and window functions return all matching groups or rows unless the query or role sets a limit.",
 		ForwardCursor:  "first: 10, after: $<table>_cursor — cursor variable name MUST be $<table>_cursor (e.g. $products_cursor). Pass via variables object, not string interpolation",
 		BackwardCursor: "last: 10, before: $<table>_cursor — same naming rule as forward cursor",
 		CursorField:    "<table>_cursor — request this field at query root level to get the cursor for the next page. Returns null when no more pages exist",
@@ -242,7 +244,8 @@ var querySyntaxReference = QuerySyntaxReference{
 		Arguments: `by is optional and accepts a column name or list of column names. orderBy uses GraphJin object ordering like { month: asc }. order is shorthand for ordering by the annotated field.`,
 		Rules: []string{
 			"Use analytics directives when you need row-level reporting metrics: running totals, moving averages, previous-period values, or rank within a group.",
-			"Ordinary grouped summaries still use distinct: [columns] plus aggregate fields like sum_total.",
+			"Select a grouping column with an aggregate such as sum_total to return every group. Use order_by and limit for a top-N report.",
+			"For a table with a partition key, filter on that key or specify unrestricted: true to include all partitions in a report.",
 			"Analytics directives attach to real columns; alias the field to name the derived metric.",
 			"orderBy or order is required so reporting rows are deterministic.",
 			"MongoDB and known-old SQL database versions reject analytics directives with clear compile-time errors.",
@@ -299,6 +302,7 @@ var querySyntaxReference = QuerySyntaxReference{
 			{Description: "Fetch single object", Query: "{ product @object { id name } }"},
 		},
 		Filtering: []QueryExample{
+			{Description: "Compare a date stored as text in PostgreSQL", Query: `{ events(where: { day: { cast: { as: "date", gte: $since } } }) { id } }`, Variables: `{"since":"2025-01-01"}`},
 			{Description: "Filter with comparison", Query: "{ products(where: { price: { gt: 50 } }) { id name } }"},
 			{Description: "Filter a range (operators on one column combine with AND)", Query: "{ products(where: { price: { gte: 10, lte: 100 } }) { id } }"},
 			{Description: "Filter with AND", Query: "{ products(where: { and: [{ price: { gt: 10 } }, { price: { lt: 100 } }] }) { id } }"},

@@ -59,7 +59,6 @@ sources:
     kind: database
     type: snowflake
     read_only: true
-    analytics_mode: true
     access:
       read: public
       write: blocked

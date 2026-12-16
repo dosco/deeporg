@@ -92,7 +92,7 @@ func (dm *DiscoveryManager) ensureTables(database string) {
 		}
 		tables := dm.gj.GetTablesForDatabase(database)
 		index := buildCheapTableIndex(tables)
-		overview := buildCheapDatabaseOverview(database, tables, dm.gj.GetFunctionsForDatabase(database), dm.gj.EffectiveAnalyticsMode(database))
+		overview := buildCheapDatabaseOverview(database, tables, dm.gj.GetFunctionsForDatabase(database))
 		payload := &dbTablesPayload{Tables: index, DatabaseOverview: overview}
 		caps := dm.discoveryCapabilities(database)
 		if caps.AsyncRowCountWarmup {
@@ -176,7 +176,7 @@ func (dm *DiscoveryManager) ensureFullTables(database string) {
 		}
 		schemas := getSchemas(dm.gj, database)
 		details := buildTableDetails(schemas, nil)
-		overview := buildDatabaseOverview(database, schemas, nil, dm.gj.GetFunctionsForDatabase(database), dm.gj.EffectiveAnalyticsMode(database))
+		overview := buildDatabaseOverview(database, schemas, nil, dm.gj.GetFunctionsForDatabase(database))
 		dm.fullCache.Store(database, &dbFullPayload{
 			Tables:           details,
 			DatabaseOverview: overview,

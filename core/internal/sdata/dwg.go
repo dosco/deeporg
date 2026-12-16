@@ -352,22 +352,62 @@ type TPath struct {
 	ExtraPairs []ColPair // Additional column pairs for composite FKs
 }
 
-// FindPath returns a path between two tables
+// PathScope pins resolved endpoints to their schemas. An empty schema leaves
+// the endpoint open, e.g. for a foreign key targeting a shared schema.
+type PathScope struct {
+	FromSchema, ToSchema string
+	ByColumn             bool
+}
+
+// Prefer a local endpoint over an identically named table reachable via
+// another schema. A unique foreign key to a shared table still works.
+func (s *DBSchema) pathEdges(name, schema, preferred string) []edgeInfo {
+	edges := s.edgesIndex[name]
+	explicit := schema != ""
+	if !explicit {
+		if preferred == "" || len(edges) < 2 {
+			return edges
+		}
+		schema = preferred
+	}
+	var matches []edgeInfo
+	for i, e := range edges {
+		if s.tables[e.nodeID].Schema != schema {
+			continue
+		}
+		if len(matches) == 0 {
+			// Cap the slice to avoid modifying the index if an alias
+			// matches more than one node in this schema.
+			matches = edges[i : i+1 : i+1]
+		} else {
+			matches = append(matches, e)
+		}
+	}
+	if len(matches) == 0 && !explicit {
+		return edges
+	}
+	return matches
+}
+
+// FindPath returns a path between two tables.
 func (s *DBSchema) FindPath(from, to, through string) ([]TPath, error) {
-	fl, ok := s.edgesIndex[from]
-	if !ok {
+	return s.FindPathScoped(from, to, through, PathScope{})
+}
+
+func (s *DBSchema) FindPathScoped(from, to, through string, scope PathScope) ([]TPath, error) {
+	fl := s.pathEdges(from, scope.FromSchema, scope.ToSchema)
+	if len(fl) == 0 {
 		return nil, ErrFromEdgeNotFound
 	}
-
-	tl, ok := s.edgesIndex[to]
-	if !ok {
+	tl := s.pathEdges(to, scope.ToSchema, scope.FromSchema)
+	if len(tl) == 0 {
 		return nil, ErrToEdgeNotFound
 	}
-
-	res, err := s.resolvePath(fl, tl, pathOptions{
-		kind:    pathThroughTable,
-		through: through,
-	})
+	kind := pathThroughTable
+	if scope.ByColumn {
+		kind = pathThroughColumn
+	}
+	res, err := s.resolvePath(fl, tl, pathOptions{kind: kind, through: through})
 	if err != nil {
 		return nil, err
 	}
@@ -403,39 +443,7 @@ type graphResult struct {
 // FindPathByColumn returns a path between two tables, disambiguating by the FK
 // column name when the two tables have multiple foreign keys between them.
 func (s *DBSchema) FindPathByColumn(from, to, col string) ([]TPath, error) {
-	fl, ok := s.edgesIndex[from]
-	if !ok {
-		return nil, ErrFromEdgeNotFound
-	}
-	tl, ok := s.edgesIndex[to]
-	if !ok {
-		return nil, ErrToEdgeNotFound
-	}
-
-	res, err := s.resolvePath(fl, tl, pathOptions{
-		kind:    pathThroughColumn,
-		through: col,
-	})
-	if err != nil {
-		return nil, err
-	}
-
-	path := []TPath{}
-	for _, eid := range res.edges {
-		edge := s.allEdges[eid]
-		path = append(path, TPath{
-			Rel:        edge.Type,
-			LT:         edge.LT,
-			LC:         edge.L,
-			RT:         edge.RT,
-			RC:         edge.R,
-			ExtraPairs: edge.ExtraPairs,
-		})
-	}
-	if len(path) == 0 {
-		return nil, ErrPathNotFound
-	}
-	return path, nil
+	return s.FindPathScoped(from, to, col, PathScope{ByColumn: true})
 }
 
 func (s *DBSchema) detectDirectAmbiguityFromLines(lines []util.Edge, from edgeInfo) []FKCandidate {

@@ -7,7 +7,6 @@ type Config struct {
 	TConfig         map[string]TConfig
 	DefaultBlock    bool
 	DefaultLimit    int
-	AnalyticsMode   bool
 	DisableAgg      bool
 	DisableFuncs    bool
 	EnableCamelcase bool
@@ -264,7 +263,7 @@ func (trv *trval) columnAllowed(qt *QCode, name string) bool {
 }
 
 func (trv *trval) limit(qt QType) int32 {
-	if qt == QTQuery && trv.query.limit != 0 {
+	if qt == QTQuery || qt == QTSubscription {
 		return trv.query.limit
 	}
 	return 0

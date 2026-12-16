@@ -1731,3 +1731,43 @@ func TestCloneConfigRoleTablesIsolation(t *testing.T) {
 		t.Error("original.Roles[0].Tables[0].ReadOnly was mutated through clone")
 	}
 }
+
+func TestSchemaTemplatesFollowDiscovery(t *testing.T) {
+	template := Table{Name: "news", Database: "db", Schema: "*",
+		Columns: []Column{{Name: "user_id", ForeignKey: "*.users.id"}},
+	}
+	gj := &graphjinEngine{conf: &Config{Tables: []Table{template}}}
+	ctx := &dbContext{name: "db", dbinfo: &sdata.DBInfo{}}
+	if _, err := gj.expandSchemaTables(ctx); err == nil {
+		t.Fatal("a misspelled table should fail at startup")
+	}
+	for i := range 700 {
+		ctx.dbinfo.Tables = append(ctx.dbinfo.Tables, sdata.DBTable{Name: "news", Schema: fmt.Sprintf("tenant_%d", i)})
+	}
+	for _, count := range []int{700, 701} {
+		view, err := gj.expandSchemaTables(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(view.Tables) != count || len(gj.conf.Tables) != 1 || gj.conf.Tables[0].Schema != "*" {
+			t.Fatalf("got %d matches, %d configured tables", len(view.Tables), len(gj.conf.Tables))
+		}
+		for i, table := range view.Tables {
+			if table.Schema != ctx.dbinfo.Tables[i].Schema || &table.Columns[0] != &template.Columns[0] {
+				t.Fatalf("expected a shared column template and the discovered schema for table %d", i)
+			}
+		}
+		ctx.dbinfo.Tables = append(ctx.dbinfo.Tables, sdata.DBTable{Name: "news", Schema: "new_tenant"})
+	}
+
+	gj.conf.Tables = append(gj.conf.Tables, Table{Name: "news", Database: "db", Schema: "tenant_1"})
+	if _, err := gj.expandSchemaTables(ctx); err == nil {
+		t.Fatal("accepted overlapping table definitions")
+	}
+	gj.conf.Roles = []Role{{Name: "user", Tables: []RoleTable{
+		{Name: "news", Schema: "*"}, {Name: "news", Schema: "tenant_1"},
+	}}}
+	if err := addRoles(gj.conf, nil, "db", ctx.dbinfo); err == nil {
+		t.Fatal("accepted overlapping role definitions")
+	}
+}

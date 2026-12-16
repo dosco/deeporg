@@ -18,10 +18,9 @@ type RootLimitInfo struct {
 	Database  string
 	// Path is the JSON key path from the Data root, e.g. {"accounts","invoices"}.
 	Path []string
-	// Limit is the compiled row limit; 0 when NoLimit.
+	// Limit is the effective row limit after applying the request variables.
 	Limit int32
-	// NoLimit is true for analytics mode, pure aggregate selects, or an
-	// explicit no-limit request.
+	// NoLimit is true for reports without a query or role limit.
 	NoLimit bool
 	// Aggregate is true when the database computed aggregates for this
 	// select (global aggregates or grouped columns).
@@ -40,7 +39,7 @@ type TruncatedRootInfo struct {
 	Limit int32  `json:"limit"`
 }
 
-// RootLimits returns the compiled paging posture of each rendered select in
+// RootLimits returns the effective paging settings of each rendered select in
 // this result. It is empty for mutations, subscriptions, and multi-database
 // parallel-root queries (those compile per database and no combined query
 // plan is retained).
@@ -48,7 +47,7 @@ func (r *Result) RootLimits() []RootLimitInfo {
 	return r.rootLimits
 }
 
-// TruncatedRoots compares each limited list in Data against its compiled
+// TruncatedRoots compares each limited list in Data against its effective
 // limit and reports the lists that reached it. A list with exactly limit
 // rows is reported even when the table holds exactly that many rows — the
 // signal is "reached its limit; more rows may exist", never a certainty.
@@ -143,7 +142,7 @@ func joinPath(path []string) string {
 // query. Only rendered query selects are included; children recurse to a
 // small depth since deeper nesting rarely carries aggregate risk worth the
 // walk cost.
-func rootLimitInfoFromQCode(qc *qcode.QCode) []RootLimitInfo {
+func rootLimitInfoFromQCode(qc *qcode.QCode, vars map[string]json.RawMessage) []RootLimitInfo {
 	if qc == nil || qc.Type != qcode.QTQuery {
 		return nil
 	}
@@ -160,19 +159,28 @@ func rootLimitInfoFromQCode(qc *qcode.QCode) []RootLimitInfo {
 		path := make([]string, len(prefix)+1)
 		copy(path, prefix)
 		path[len(prefix)] = sel.FieldName
-		// A limit resolved from a request variable is unknown at compile
-		// time; skip rather than guess.
-		if sel.Paging.LimitVar == "" {
+		// Resolve the request separately from the cached plan. An ordered
+		// top-N request is a full answer only if the caller got its own limit.
+		limit, requested := sel.Paging.Limit, sel.Paging.LimitSet
+		var err error
+		if name := sel.Paging.LimitVar; name != "" {
+			var n int
+			n, err = pagingIntVar("limit", name, vars, true)
+			if limit == 0 || n <= int(limit) {
+				limit, requested = int32(n), true
+			}
+		}
+		if err == nil {
 			out = append(out, RootLimitInfo{
 				FieldName: sel.FieldName,
 				Table:     sel.Table,
 				Database:  sel.Database,
 				Path:      path,
-				Limit:     sel.Paging.Limit,
+				Limit:     limit,
 				NoLimit:   sel.Paging.NoLimit,
 				Aggregate: sel.GlobalAgg || sel.GroupCols,
 				Singular:  sel.Singular,
-				TopN:      sel.Paging.LimitSet && len(sel.OrderBy) != 0,
+				TopN:      requested && len(sel.OrderBy) != 0,
 			})
 		}
 		for _, child := range sel.Children {

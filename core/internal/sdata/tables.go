@@ -35,22 +35,21 @@ type DBTable struct {
 	Type       string
 	// Database is the name of the database this table belongs to (for multi-database support).
 	// Empty string means the default database.
-	Database             string
-	Columns              []DBColumn
-	PrimaryCols          []DBColumn
-	PrimaryCol           DBColumn // backward compat: alias for PrimaryCols[0]
-	SecondaryCol         DBColumn
-	FullText             []DBColumn
-	Blocked              bool
-	Func                 DBFunction
-	ClusteringKeys       []string          // Warehouse clustering key columns (normalized to snake_case)
-	ClusteringOrder      map[string]string // Cassandra clustering column -> asc|desc
-	PartitionKeys        []string          // Cassandra composite partition key columns (in order)
-	AllowFiltering       bool              // Cassandra: per-table ALLOW FILTERING opt-in
-	PartitionKey         string            // Partition column name (from config, e.g., "created_at")
-	PartitionRangeDays   int               // Default range in days for auto-injected partition filter (0 = warn only)
-	PartitionNone        bool
-	ImplicitPartitionKey string
+	Database           string
+	Columns            []DBColumn
+	PrimaryCols        []DBColumn
+	PrimaryCol         DBColumn // backward compat: alias for PrimaryCols[0]
+	SecondaryCol       DBColumn
+	FullText           []DBColumn
+	Blocked            bool
+	Func               DBFunction
+	ClusteringKeys     []string          // Warehouse clustering key columns (normalized to snake_case)
+	ClusteringOrder    map[string]string // Cassandra clustering column -> asc|desc
+	PartitionKeys      []string          // Cassandra composite partition key columns (in order)
+	AllowFiltering     bool              // Cassandra: per-table ALLOW FILTERING opt-in
+	PartitionKey       string            // Partition column name (from config, e.g., "created_at")
+	PartitionRangeDays int               // Default range in days for auto-injected partition filter (0 = warn only)
+	PartitionNone      bool
 	// StrictColumns marks Columns as the table's complete surface: selecting
 	// a column not in the list is a compile error instead of the lenient
 	// pass-through remote tables get by default. Set by integrations whose
@@ -381,44 +380,6 @@ func isInList(val string, s []string) bool {
 		}
 	}
 	return false
-}
-
-var implicitPartitionCandidates = []string{
-	"created_at",
-	"event_time",
-	"updated_at",
-	"timestamp",
-	"ingested_at",
-}
-
-func resolveImplicitPartitionKey(t *DBTable) string {
-	for _, cand := range implicitPartitionCandidates {
-		for i := range t.Columns {
-			if strings.EqualFold(t.Columns[i].Name, cand) && isTemporalType(t.Columns[i].Type) {
-				return t.Columns[i].Name
-			}
-		}
-	}
-	return ""
-}
-
-// isTemporalType returns true if the column type string represents a
-// date or timestamp type across common database dialects.
-func isTemporalType(colType string) bool {
-	t := strings.ToLower(colType)
-	switch {
-	case strings.Contains(t, "timestamp"):
-		return true
-	case strings.Contains(t, "datetime"):
-		return true
-	case t == "date":
-		return true
-	case strings.HasPrefix(t, "timestamp_"):
-		// Snowflake: TIMESTAMP_LTZ, TIMESTAMP_NTZ, TIMESTAMP_TZ
-		return true
-	default:
-		return false
-	}
 }
 
 // SQLName returns the discovered physical column name, preserving its casing.

@@ -944,7 +944,9 @@
 				},
 				"analytics_mode": {
 					"type": "boolean",
-					"title": "Analytics Mode (per-DB override)"
+					"title": "Analytics Mode (deprecated)",
+					"description": "Ignored. The compiler recognizes aggregate and window selections automatically.",
+					"deprecated": true
 				},
 				"infer_db_refs": {
 					"type": "boolean",
@@ -1701,7 +1703,7 @@
 				"default_range_days": {
 					"type": "integer",
 					"title": "Default Range Days",
-					"description": "DefaultRangeDays is the number of days to auto-filter when no partition filter\nis present in the query. Set to 0 to only warn without injecting a filter.",
+					"description": "DefaultRangeDays bounds row listings that omit the partition filter.\nZero warns without adding a date range to a listing.",
 					"examples": [
 						30
 					]
@@ -2275,7 +2277,9 @@
 				},
 				"analytics_mode": {
 					"type": "boolean",
-					"title": "Analytics Mode"
+					"title": "Analytics Mode (deprecated)",
+					"description": "Ignored. The compiler recognizes aggregate and window selections automatically.",
+					"deprecated": true
 				},
 				"infer_db_refs": {
 					"type": "boolean",
@@ -2470,7 +2474,7 @@
 				"partition": {
 					"$ref": "#/$defs/PartitionConfig",
 					"title": "Partition Configuration",
-					"description": "Partition configuration for warehouse-optimized queries (Snowflake, BigQuery).\nWhen set, queries without a filter on the partition column will either get a\ndefault time-range filter injected or produce a warning."
+					"description": "Partition configuration for warehouse-optimized queries (Snowflake, BigQuery).\nReports must specify their range or request all partitions. Row listings\nkeep their configured default range or warning."
 				},
 				"cassandra": {
 					"$ref": "#/$defs/CassandraConfig",
@@ -2997,14 +3001,14 @@
 		"default_limit": {
 			"type": "integer",
 			"title": "Default Row Limit",
-			"description": "The default max limit (number of rows) when a limit is not defined in\nthe query or the table role config.",
+			"description": "Page size for row listings without an explicit or role limit.\nAggregate and window selections do not inherit this page size.",
 			"default": 20
 		},
 		"analytics_mode": {
 			"type": "boolean",
-			"title": "Analytics Mode",
-			"description": "Disable implicit row-limit defaults for OLAP deployments",
-			"default": false
+			"title": "Analytics Mode (deprecated)",
+			"description": "Ignored. The compiler recognizes aggregate and window selections automatically.",
+			"deprecated": true
 		},
 		"disable_agg_functions": {
 			"type": "boolean",

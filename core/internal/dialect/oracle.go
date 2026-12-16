@@ -25,7 +25,7 @@ func (d *OracleDialect) QuoteIdentifier(s string) string {
 }
 
 func (d *OracleDialect) RenderLimit(ctx Context, sel *qcode.Select) {
-	if sel.Paging.NoLimit {
+	if sel.Paging.NoLimit && sel.Paging.Offset == 0 && sel.Paging.OffsetVar == "" {
 		return
 	}
 
@@ -70,7 +70,7 @@ func (d *OracleDialect) RenderLimit(ctx Context, sel *qcode.Select) {
 	if sel.Paging.LimitVar != "" || sel.Paging.Limit != 0 {
 		ctx.WriteString(` FETCH NEXT `)
 		if sel.Paging.LimitVar != "" {
-			ctx.AddParam(Param{Name: sel.Paging.LimitVar, Type: "integer"})
+			ctx.AddParam(Param{Name: sel.Paging.LimitVar, Type: "integer", Max: sel.Paging.Limit})
 		} else {
 			ctx.Write(fmt.Sprintf("%d", sel.Paging.Limit))
 		}

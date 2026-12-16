@@ -56,7 +56,11 @@ func (s *DBSchema) resolvePathPair(from, to edgeInfo, opts pathOptions) (res gra
 			return res, nil
 		}
 
-		v, ok := s.tindex[(s.DBSchema() + ":" + opts.through)]
+		schema := s.tables[to.nodeID].Schema
+		v, ok := s.tindex[schema+":"+opts.through]
+		if !ok && schema != s.DBSchema() {
+			v, ok = s.tindex[s.DBSchema()+":"+opts.through]
+		}
 		if !ok {
 			return res, ErrThoughNodeNotFound
 		}

@@ -457,6 +457,7 @@ func configNanoColumns() []core.NanoColumn {
 		{Name: "config_path", Type: "text"},
 		{Name: "active_database", Type: "text"},
 		{Name: "sources", Type: "json"},
+		{Name: "identity", Type: "json"},
 		{Name: "update_sources", Type: "json"},
 		{Name: "remove_sources", Type: "json"},
 		{Name: "system", Type: "json"},

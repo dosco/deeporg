@@ -61,3 +61,52 @@ func TestAllowListLearningFollowsDeploymentMode(t *testing.T) {
 		})
 	}
 }
+
+// A document submitted without leading whitespace must still be executable
+// after development learning and a production restart (issue #422).
+func TestLearnedQueryRoundTrip(t *testing.T) {
+	db, err := NewNanoDB(NanoSnapshot{Schema: "main", Tables: []NanoTable{{
+		Name: "records", Columns: []NanoColumn{{Name: "id", Type: "integer", PrimaryKey: true}},
+		Rows: []NanoRow{{"id": 1}},
+	}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fs := NewOsFS(t.TempDir())
+	open := func(mode string) *GraphJin {
+		t.Helper()
+		gj, err := NewGraphJin(&Config{
+			Mode: mode, Production: mode == "prod", DBType: "nanodb",
+			Databases: map[string]DatabaseConfig{DefaultDBName: {Type: "nanodb"}},
+		}, nil, OptionSetNanoDatabases(map[string]*NanoDB{DefaultDBName: db}), OptionSetFS(fs))
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { gj.Close() })
+		return gj
+	}
+	dev := open("dev")
+	queries := map[string]string{
+		"first":     "query first { records { id } }",
+		"commented": "# saved\nquery commented { records { id } }",
+	}
+	for name, query := range queries {
+		if _, err := dev.GraphQL(t.Context(), query, nil, nil); err != nil {
+			t.Fatal(err)
+		}
+		saved, err := fs.Get("queries/" + name + ".gql")
+		if err != nil || string(saved) != query {
+			t.Fatalf("saved %q, want %q, err %v", saved, query, err)
+		}
+	}
+	prod := open("prod")
+	for name := range queries {
+		result, err := prod.GraphQLByName(t.Context(), name, nil, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(result.Data) != `{"records":[{"id":1}]}` {
+			t.Errorf("%s produced %s", name, result.Data)
+		}
+	}
+}

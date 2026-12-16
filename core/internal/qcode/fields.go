@@ -264,27 +264,8 @@ func (co *Compiler) compileChildColumns(
 		// primary key in GROUP BY makes every group unique (count always 1).
 		sel.removeCacheTrackingField()
 
-		// Detect the global-aggregate case: top-level selection consists
-		// ONLY of aggregate fields (no regular columns) and has no
-		// `distinct` clause. In this case the entire result is one row of
-		// aggregates with no grouping dimension — emit no GROUP BY,
-		// no per-row LIMIT, no PK in SELECT.
-		//
-		// If the user mixes regular columns with aggregates (e.g.
-		// `{ products { name count_id } }`), the regular column needs to
-		// appear in GROUP BY — that path is unchanged. broken.md's bug
-		// only manifests for the pure-aggregate case where the SQL
-		// should collapse to a single row but currently emits LIMIT 20.
-		if len(sel.DistinctOn) == 0 && sel.Rel.Type == sdata.RelNone &&
-			!hasNonAggField(sel.Fields) {
-			sel.GlobalAgg = true
-			// Suppress LIMIT — a global aggregate produces exactly one
-			// row. Without this override, the default limit (20) applied
-			// by setLimit would land in the SQL and trigger the per-row
-			// degenerate result described in broken.md.
-			sel.Paging.NoLimit = true
-			sel.Paging.Limit = 0
-		}
+		sel.GlobalAgg = len(sel.DistinctOn) == 0 && sel.Rel.Type == sdata.RelNone &&
+			!hasNonAggField(sel.Fields)
 	}
 	return nil
 }
@@ -586,6 +567,7 @@ func (sel *Select) addField(f Field) {
 	}
 	if sel.fieldExists(f.FieldName) == -1 {
 		sel.Fields = append(sel.Fields, f)
+		sel.hasWindow = sel.hasWindow || f.Window != nil
 	}
 }
 

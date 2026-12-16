@@ -1084,7 +1084,7 @@ func (gj *graphjinEngine) query(c context.Context, r GraphqlReq) (
 	err = s.compileAndExecuteWrapper(c)
 
 	resp.qc = s.qcode()
-	resp.res.rootLimits = rootLimitInfoFromQCode(resp.qc)
+	resp.res.rootLimits = rootLimitInfoFromQCode(resp.qc, s.vmap)
 	resp.res.namingGaps = namingGapsFromQCode(resp.qc, gj.namingLookup)
 	resp.res.qc = resp.qc
 	resp.res.sql = s.sql()
@@ -1397,9 +1397,12 @@ func (g *GraphJin) newGraphJinReloadingConfigDatabases(base *graphjinEngine, nex
 		gj.fsBackends = base.fsBackends
 	}
 
-	for _, name := range reloadNames {
+	// The new config only contains declared tables. Restore routes for
+	// reused schemas too, in the same order as a full initialization.
+	for _, name := range gj.sortedDatabaseNames() {
 		target := gj.databases[name]
-		if target == nil {
+		if _, reload := reloadSet[name]; !reload {
+			gj.ensureDiscoveredTablesInConfig(target)
 			continue
 		}
 		if handler := gj.managedQueryHandlers[name]; handler != nil {
@@ -1745,7 +1748,7 @@ type TableSchema struct {
 	PrimaryKeys          []string     `json:"primary_keys,omitempty"`
 	FullTextColumns      []string     `json:"full_text_columns,omitempty"`
 	PartitionKey         string       `json:"partition_key,omitempty"`
-	ImplicitPartitionKey string       `json:"implicit_partition_key,omitempty"`
+	ImplicitPartitionKey string       `json:"implicit_partition_key,omitempty"` // Deprecated: timestamp names no longer imply partition keys.
 	Columns              []ColumnInfo `json:"columns"`
 	Relationships        struct {
 		Outgoing []RelationInfo `json:"outgoing"` // Tables this table references
@@ -1947,6 +1950,7 @@ func (g *GraphJin) GetTablesForDatabase(database string) []TableInfo {
 	return gj.getTables(database)
 }
 
+// Deprecated: reports are recognized per selection. This only reads the legacy setting.
 func (g *GraphJin) EffectiveAnalyticsMode(database string) bool {
 	gj, err := g.getEngine()
 	if err != nil {
@@ -2262,7 +2266,6 @@ func (gj *graphjinEngine) buildTableSchemaWithSchema(dbSchema *sdata.DBSchema, d
 	}
 
 	schema.PartitionKey = t.PartitionKey
-	schema.ImplicitPartitionKey = t.ImplicitPartitionKey
 
 	// FullText columns
 	for _, ft := range t.FullText {

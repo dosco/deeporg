@@ -220,6 +220,7 @@ func (s *graphjinService) buildCoreOptionsFor(dbs map[string]*sql.DB, managedDBs
 	revisions := revisionSignalHandler{service: live}
 	opts := []core.Option{
 		core.OptionSetFS(s.fs),
+		core.OptionSetResolver("javascript", javascriptResolverFactory(s.fs)),
 		core.OptionSetTrace(otelPlugin.NewTracerFrom(s.tracer)),
 		core.OptionSetSavedQuerySaveHook(live.saveSavedQueryArtifactOrFallback),
 		core.OptionSetReservedRoleAuthorizer(live.authorizeReservedRole),

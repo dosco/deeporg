@@ -204,6 +204,23 @@ func TestWhereNestedFKColumnNotMisinterpreted(t *testing.T) {
 	}
 }
 
+func TestWhereRejectsObjectsInValueLists(t *testing.T) {
+	qc, err := qcode.NewCompiler(dbs, qcode.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, filter := range []string{`{in: [{id: {eq: $id}}]}`, `{nin: [1, {id: 2}]}`, `[{id: 1}]`} {
+		_, err := qc.Compile([]byte("query { products(where: {id: "+filter+"}) {id} }"), nil, "admin", "")
+		if err == nil || !strings.Contains(err.Error(), "scalar") {
+			t.Errorf("%s should require scalar list values, got %v", filter, err)
+		}
+	}
+	_, err = qc.Compile([]byte(`query { products(where: {products: {id: {eq: 1}}}) {id} }`), nil, "admin", "")
+	if err == nil || !strings.Contains(err.Error(), "repeating table") {
+		t.Errorf("repeated table should fail with guidance, got %v", err)
+	}
+}
+
 func TestWhereVariableRejected(t *testing.T) {
 	qc, _ := qcode.NewCompiler(dbs, qcode.Config{})
 
@@ -1029,216 +1046,78 @@ func TestPostgresOrderByAlwaysProjected(t *testing.T) {
 	}
 }
 
-func TestPartitionFilterRequiredInOLAPWhenNoUserFilter(t *testing.T) {
-	// analytics_mode=true + partition configured + no user filter on partition column
-	// → compile populates PartitionFilterRequired; no filter injected.
-	pSchema, err := sdata.GetTestPartitionedSchema()
+func TestReportPartitionFilter(t *testing.T) {
+	schema, err := sdata.GetTestPartitionedSchema()
 	if err != nil {
 		t.Fatal(err)
 	}
-
-	qc, err := qcode.NewCompiler(pSchema, qcode.Config{AnalyticsMode: true})
+	qc, err := qcode.NewCompiler(schema, qcode.Config{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	_ = qc.AddRole("user", "public", "products", qcode.TRConfig{
-		Query: qcode.QueryConfig{
-			Columns: []string{"id", "name", "price", "created_at"},
-		},
-	})
-
-	result, err := qc.Compile([]byte(`
-		query {
-			products {
-				id
-				name
-			}
-		}`), nil, "user", "")
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	sel := result.Selects[0]
-	if sel.PartitionFilterRequired == "" {
-		t.Fatal("expected PartitionFilterRequired to be set in analytics_mode when user omits filter")
-	}
-	for _, needle := range []string{"products", "created_at"} {
-		if !strings.Contains(sel.PartitionFilterRequired, needle) {
-			t.Errorf("expected error to mention %q, got: %s", needle, sel.PartitionFilterRequired)
+	for _, tc := range []struct {
+		query    string
+		required bool
+		filtered bool
+	}{
+		{`{ products { count_id } }`, true, false},
+		{`{ products(limit: 1) { name sum_price } }`, true, false},
+		{`{ products { id pos: price @rank(order: desc) } }`, true, false},
+		{`{ products(where: { created_at: { gte: $start } }) { count_id } }`, false, true},
+		{`{ products(unrestricted: true) { name sum_price } }`, false, false},
+	} {
+		q, err := qc.Compile([]byte(tc.query), nil, "user", "")
+		if err != nil {
+			t.Fatal(err)
 		}
-	}
-
-	// Must NOT silently inject the default time-range filter in OLAP mode.
-	if qcode.HasFilterOnColumn(sel.Where.Exp, "created_at") {
-		t.Error("analytics_mode must not inject a default partition filter")
-	}
-}
-
-func TestPartitionFilterNotRequiredInOLAPWhenUserFilters(t *testing.T) {
-	// analytics_mode=true + user already filters on partition column
-	// → no error, no injection.
-	pSchema, err := sdata.GetTestPartitionedSchema()
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	qc, err := qcode.NewCompiler(pSchema, qcode.Config{AnalyticsMode: true})
-	if err != nil {
-		t.Fatal(err)
-	}
-	_ = qc.AddRole("user", "public", "products", qcode.TRConfig{
-		Query: qcode.QueryConfig{
-			Columns: []string{"id", "name", "price", "created_at"},
-		},
-	})
-
-	result, err := qc.Compile([]byte(`
-		query {
-			products(where: { created_at: { gte: $start_date } }) {
-				id
-				name
-			}
-		}`), nil, "user", "")
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	sel := result.Selects[0]
-	if sel.PartitionFilterRequired != "" {
-		t.Errorf("expected PartitionFilterRequired to be empty when user filters on partition column, got: %s",
-			sel.PartitionFilterRequired)
-	}
-}
-
-func TestPartitionFilterRequiredInOLAPFromImplicitTemporalColumn(t *testing.T) {
-	qc, _ := qcode.NewCompiler(dbs, qcode.Config{AnalyticsMode: true})
-	_ = qc.AddRole("user", "public", "products", qcode.TRConfig{
-		Query: qcode.QueryConfig{Columns: []string{"id", "name", "price", "created_at"}},
-	})
-
-	result, err := qc.Compile([]byte(`query { products { id name } }`), nil, "user", "")
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	sel := result.Selects[0]
-	if sel.PartitionFilterRequired == "" {
-		t.Fatal("expected implicit partition detection to require a filter in analytics_mode")
-	}
-	for _, needle := range []string{"products", "created_at", "unrestricted"} {
-		if !strings.Contains(sel.PartitionFilterRequired, needle) {
-			t.Errorf("expected error to mention %q, got: %s", needle, sel.PartitionFilterRequired)
+		sel := q.Selects[0]
+		filtered := qcode.HasFilterOnColumn(sel.Where.Exp, "created_at")
+		if (sel.PartitionFilterRequired != "") != tc.required || filtered != tc.filtered {
+			t.Errorf("%s: requirement = %q, filtered = %v", tc.query, sel.PartitionFilterRequired, filtered)
 		}
 	}
 }
 
-func TestPartitionFilterSatisfiedByFilterOnImplicitKey(t *testing.T) {
-	qc, _ := qcode.NewCompiler(dbs, qcode.Config{AnalyticsMode: true})
-	_ = qc.AddRole("user", "public", "products", qcode.TRConfig{
-		Query: qcode.QueryConfig{Columns: []string{"id", "name", "price", "created_at"}},
-	})
-
-	result, err := qc.Compile([]byte(`
-		query { products(where: { created_at: { gt: $cutoff } }) { id name } }`),
-		nil, "user", "")
+func TestTimestampsDoNotDeclarePartitions(t *testing.T) {
+	qc, err := qcode.NewCompiler(dbs, qcode.Config{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if s := result.Selects[0].PartitionFilterRequired; s != "" {
-		t.Errorf("expected empty, got: %s", s)
-	}
-}
-
-func currenciesOnlyDBInfo(partitionNone bool) *sdata.DBInfo {
-	cols := []sdata.DBColumn{
-		{Schema: "public", Table: "currencies", Name: "code", Type: "varchar", NotNull: true, PrimaryKey: true, UniqueKey: true},
-		{Schema: "public", Table: "currencies", Name: "name", Type: "varchar"},
-	}
-	di := sdata.NewDBInfo("postgres", 110000, "public", "db", cols, nil, nil)
-	if partitionNone {
-		for i := range di.Tables {
-			if di.Tables[i].Name == "currencies" {
-				di.Tables[i].PartitionNone = true
-			}
+	for _, query := range []string{`{ products { id } }`, `{ products { count_id } }`, `subscription { products { user_id sum_price } }`} {
+		q, err := qc.Compile([]byte(query), nil, "user", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		sel := q.Selects[0]
+		if sel.PartitionFilterRequired != "" || sel.Where.Exp != nil || len(q.Warnings) > 0 {
+			t.Errorf("%s: unexpected filter, requirement %q or warnings %v", query, sel.PartitionFilterRequired, q.Warnings)
 		}
 	}
-	return di
 }
 
-func TestPartitionFilterUnrestrictedBypassesCheckWhenNoColumn(t *testing.T) {
-	schema, err := sdata.NewDBSchema(currenciesOnlyDBInfo(false), nil)
+func TestPartitionNoneDisablesDiscoveredKey(t *testing.T) {
+	di := sdata.GetTestPartitionedDBInfo()
+	table, err := di.GetTable("public", "products")
 	if err != nil {
 		t.Fatal(err)
 	}
-
-	qc, _ := qcode.NewCompiler(schema, qcode.Config{AnalyticsMode: true})
-	_ = qc.AddRole("user", "public", "currencies", qcode.TRConfig{
-		Query: qcode.QueryConfig{Columns: []string{"code", "name"}},
-	})
-
-	result, err := qc.Compile([]byte(`query { currencies(unrestricted: true) { code name } }`),
-		nil, "user", "")
+	table.PartitionNone = true
+	schema, err := sdata.NewDBSchema(di, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if s := result.Selects[0].PartitionFilterRequired; s != "" {
-		t.Errorf("expected unrestricted:true to bypass partition check, got: %s", s)
-	}
-}
-
-func TestPartitionFilterUnrestrictedBypassesDetectedColumn(t *testing.T) {
-	qc, _ := qcode.NewCompiler(dbs, qcode.Config{AnalyticsMode: true})
-	_ = qc.AddRole("user", "public", "products", qcode.TRConfig{
-		Query: qcode.QueryConfig{Columns: []string{"id", "name", "price", "created_at"}},
-	})
-
-	result, err := qc.Compile([]byte(`query { products(unrestricted: true) { id name } }`),
-		nil, "user", "")
+	qc, err := qcode.NewCompiler(schema, qcode.Config{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if s := result.Selects[0].PartitionFilterRequired; s != "" {
-		t.Errorf("unrestricted:true should bypass the implicit partition check, got: %s", s)
-	}
-}
-
-func TestPartitionFilterPassesWhenNoColumnDetectable(t *testing.T) {
-	schema, err := sdata.NewDBSchema(currenciesOnlyDBInfo(false), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	qc, _ := qcode.NewCompiler(schema, qcode.Config{AnalyticsMode: true})
-	_ = qc.AddRole("user", "public", "currencies", qcode.TRConfig{
-		Query: qcode.QueryConfig{Columns: []string{"code", "name"}},
-	})
-
-	result, err := qc.Compile([]byte(`query { currencies { code name } }`), nil, "user", "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if s := result.Selects[0].PartitionFilterRequired; s != "" {
-		t.Errorf("no detectable partition column should not produce an error, got: %s", s)
-	}
-}
-
-func TestPartitionFilterNoneConfigBypassesCheck(t *testing.T) {
-	schema, err := sdata.NewDBSchema(currenciesOnlyDBInfo(true), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	qc, _ := qcode.NewCompiler(schema, qcode.Config{AnalyticsMode: true})
-	_ = qc.AddRole("user", "public", "currencies", qcode.TRConfig{
-		Query: qcode.QueryConfig{Columns: []string{"code", "name"}},
-	})
-
-	result, err := qc.Compile([]byte(`query { currencies { code name } }`), nil, "user", "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if s := result.Selects[0].PartitionFilterRequired; s != "" {
-		t.Errorf("expected PartitionNone to bypass check, got: %s", s)
+	for _, query := range []string{`{ products { id } }`, `{ products { count_id } }`} {
+		q, err := qc.Compile([]byte(query), nil, "user", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if sel := q.Selects[0]; sel.PartitionFilterRequired != "" || sel.Where.Exp != nil {
+			t.Errorf("%s: partition.none must disable filtering", query)
+		}
 	}
 }
 
@@ -1269,47 +1148,22 @@ func TestPartitionNoWarningForNonPartitionedTable(t *testing.T) {
 
 // --- Dangerous query detection tests (Snowflake) ---
 
-func TestSnowflakeAggWithoutFilterAutoFixed(t *testing.T) {
-	// Aggregation without explicit filter on a clustered Snowflake table.
-	// The auto-derived partition filter (60-day range on created_at) is
-	// injected by checkPartitionFilter, so checkDangerousQuery sees a
-	// filter and does NOT warn about aggregation.
+func TestSnowflakeReportNeedsExplicitRange(t *testing.T) {
 	sfSchema, err := sdata.GetTestSnowflakeSchema()
 	if err != nil {
 		t.Fatal(err)
 	}
-
 	qc, err := qcode.NewCompiler(sfSchema, qcode.Config{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	_ = qc.AddRole("user", "public", "products", qcode.TRConfig{
-		Query: qcode.QueryConfig{
-			Columns: []string{"id", "name", "price", "created_at", "user_id"},
-		},
-	})
-
-	result, err := qc.Compile([]byte(`
-		query {
-			products {
-				count_id
-			}
-		}`), nil, "user", "")
+	q, err := qc.Compile([]byte(`{ products { count_id } }`), nil, "user", "")
 	if err != nil {
 		t.Fatal(err)
 	}
-
-	// Partition filter auto-injected on created_at
-	sel := result.Selects[0]
-	if !qcode.HasFilterOnColumn(sel.Where.Exp, "created_at") {
-		t.Fatal("expected auto-injected partition filter on 'created_at'")
-	}
-
-	// No "aggregation without filter" warning since the partition filter was injected
-	for _, w := range result.Warnings {
-		if strings.Contains(w, "aggregation") && strings.Contains(w, "no WHERE filter") {
-			t.Errorf("unexpected aggregation warning — partition filter should have been injected: %s", w)
-		}
+	sel := q.Selects[0]
+	if !strings.Contains(sel.PartitionFilterRequired, "created_at") || sel.Where.Exp != nil {
+		t.Fatal("a clustered report must request a range instead of silently counting the last 60 days")
 	}
 }
 

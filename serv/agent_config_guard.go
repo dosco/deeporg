@@ -245,6 +245,23 @@ func (s *graphjinService) proposeConfigChange(ctx context.Context, query string,
 	if err != nil {
 		return nil, nil, err
 	}
+	// A pending approval can outlive this process. Keep only a redacted
+	// copy for display and seal the original patch until approval. A secret
+	// can also occur literally in the submitted mutation.
+	if s.hasConfigStore() && len(plaintextSecretUpdatePaths(proposal.patch)) > 0 {
+		sealed, err := sealStoredConfig(DeriveStoreSecret(s.conf().storeSealKey, "config-approval"), string(varsRaw))
+		if err != nil {
+			return nil, nil, err
+		}
+		varsRaw, err = json.Marshal(map[string]any{
+			"config_patch":        redactedConfigValue(proposal.patch),
+			"sealed_config_patch": sealed,
+		})
+		if err != nil {
+			return nil, nil, err
+		}
+		query = `mutation { gj_config(id: "current", update: $config_patch) { id } }`
+	}
 	varsJSON := string(varsRaw)
 	actions := []string{"gj_config.update"}
 	role := runtimeRoleClass(ctx)
@@ -392,6 +409,16 @@ var errStaleConfigApproval = errors.New("the configuration has changed since thi
 // own gj_config call.
 func (s *graphjinService) applyConfigApproval(ctx context.Context, row map[string]any) (status, resultJSON, errText string) {
 	vars := mapFromAny(parseJSONValue(stringMapValue(row, "variables_json")))
+	if sealed, ok := vars["sealed_config_patch"]; ok {
+		if !s.hasConfigStore() || strings.TrimSpace(s.conf().storeSealKey) == "" {
+			return approvalStatusFailed, "", "configuration store key unavailable for this approval"
+		}
+		raw, err := openStoredConfig(DeriveStoreSecret(s.conf().storeSealKey, "config-approval"), stringFromAny(sealed))
+		if err != nil {
+			return approvalStatusFailed, "", "could not open the sealed configuration change"
+		}
+		vars = mapFromAny(parseJSONValue(raw))
+	}
 	patch := mapFromAny(vars["config_patch"])
 	ms := &mcpServer{service: s, ctx: ctx}
 	run := func(mode, previewID, revision string) map[string]any {
@@ -435,9 +462,10 @@ func configApprovalAPIView(row, out map[string]any) map[string]any {
 	if !isConfigApproval(row) {
 		return out
 	}
-	vars := redactConfigJSON(parseJSONValue(stringMapValue(row, "variables_json")))
+	vars := mapFromAny(redactConfigJSON(parseJSONValue(stringMapValue(row, "variables_json"))))
+	delete(vars, "sealed_config_patch")
 	out["variables"] = vars
-	patch, _ := json.Marshal(mapFromAny(vars)["config_patch"])
+	patch, _ := json.Marshal(vars["config_patch"])
 	out["query"] = `mutation { gj_config(id: "current", update: ` + string(patch) + `) { id } }`
 	if result := out["result"]; result != nil {
 		out["result"] = redactConfigJSON(result)

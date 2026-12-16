@@ -173,15 +173,32 @@ func BuildSelect(n *Node, database string, extra []Filter) (string, []any, error
 		b.WriteString(ob)
 	}
 
-	if n.Limit > 0 {
-		fmt.Fprintf(&b, " LIMIT %d", n.Limit)
-		off := n.Offset
-		if n.resolvedOffset > 0 {
-			off = n.resolvedOffset
-		}
+	off := n.Offset
+	if n.resolvedOffset > 0 {
+		off = n.resolvedOffset
+	}
+	limited := n.Limit > 0 || n.LimitParam != ""
+	// A child report can have many groups per parent. Apply its page to
+	// each join key after aggregation, even when fetching parents in bulk.
+	if n.Rel != nil && len(extra) > 0 && (len(n.Aggregates) > 0 || len(n.Windows) > 0) && (limited || off > 0) {
+		b.WriteString(" LIMIT ")
 		if off > 0 {
-			fmt.Fprintf(&b, " OFFSET %d", off)
+			fmt.Fprintf(&b, "%d, ", off)
 		}
+		if limited {
+			fmt.Fprintf(&b, "%d", n.Limit)
+		} else {
+			b.WriteString("9223372036854775807") // LIMIT BY requires a count for offset-only pages.
+		}
+		b.WriteString(" BY ")
+		b.WriteString(quoteIdent(n.Rel.ChildCol))
+		return b.String(), args, nil
+	}
+	if limited {
+		fmt.Fprintf(&b, " LIMIT %d", n.Limit)
+	}
+	if off > 0 {
+		fmt.Fprintf(&b, " OFFSET %d", off)
 	}
 
 	return b.String(), args, nil

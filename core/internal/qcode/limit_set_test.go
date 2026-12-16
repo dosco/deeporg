@@ -34,3 +34,55 @@ func TestPagingLimitSetOnlyForQueryLimits(t *testing.T) {
 		}
 	}
 }
+
+func TestReportLimitsPerSelection(t *testing.T) {
+	qc, err := qcode.NewCompiler(dbs, qcode.Config{DefaultLimit: 3})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := qc.AddRole("reader", "public", "products", qcode.TRConfig{
+		Query: qcode.QueryConfig{Limit: 2},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		query  string
+		role   string
+		limits []int32 // -1 means no LIMIT, 0 means an uncapped variable.
+	}{
+		{`{ products { id } }`, "user", []int32{3}},
+		{`{ products(distinct: [price]) { price } }`, "user", []int32{3}},
+		{`{ products { count_id sum_price } }`, "user", []int32{-1}},
+		{`{ products { user_id sum_price } }`, "user", []int32{-1}},
+		{`{ products(distinct: [user_id]) { user_id count_id } }`, "user", []int32{-1}},
+		{`{ products(order_by: {sum_price: desc}) { user_id } }`, "user", []int32{-1}},
+		{`{ products { id running: price @running(aggregate: sum, orderBy: {id: asc}) } }`, "user", []int32{-1}},
+		{`{ products { id pos: price @rank(order: desc) } }`, "user", []int32{-1}},
+		{`{ users { id products { user_id sum_price } } }`, "user", []int32{3, -1}},
+		{`{ products(order_by: {sum_price: desc}, limit: 8) { user_id sum_price } }`, "user", []int32{8}},
+		{`{ products(first: 8) { user_id sum_price } }`, "user", []int32{8}},
+		{`{ products(limit: $n) { user_id sum_price } }`, "user", []int32{0}},
+		{`{ products(limit: $n) { id } }`, "user", []int32{3}},
+		{`subscription { products { user_id count_id } }`, "user", []int32{-1}},
+		{`{ products { user_id count_id } }`, "reader", []int32{2}},
+		{`{ products(limit: 8) { user_id count_id } }`, "reader", []int32{2}},
+		{`{ products(limit: $n) { id pos: price @rank(order: desc) } }`, "reader", []int32{2}},
+		{`subscription { products { user_id count_id } }`, "reader", []int32{2}},
+	} {
+		t.Run(tc.role+tc.query, func(t *testing.T) {
+			q, err := qc.Compile([]byte(tc.query), nil, tc.role, "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(q.Selects) != len(tc.limits) {
+				t.Fatalf("got %d selections, want %d", len(q.Selects), len(tc.limits))
+			}
+			for i, want := range tc.limits {
+				p := q.Selects[i].Paging
+				if p.NoLimit != (want == -1) || p.Limit != max(want, 0) || (want == 0 && p.LimitVar != "n") {
+					t.Errorf("%s paging = %+v, want limit %d", q.Selects[i].Table, p, want)
+				}
+			}
+		})
+	}
+}

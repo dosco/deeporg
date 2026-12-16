@@ -33,6 +33,10 @@ func (d *PostgresDialect) RenderLimit(ctx Context, sel *qcode.Select) {
 	case sel.Singular:
 		ctx.WriteString(` LIMIT 1`)
 
+	case sel.Paging.LimitVar != "" && sel.Paging.Limit == 0:
+		ctx.WriteString(` LIMIT `)
+		ctx.AddParam(Param{Name: sel.Paging.LimitVar, Type: "integer"})
+
 	case sel.Paging.LimitVar != "":
 		ctx.WriteString(` LIMIT LEAST(`)
 		ctx.AddParam(Param{Name: sel.Paging.LimitVar, Type: "integer"})

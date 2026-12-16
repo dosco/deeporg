@@ -101,10 +101,8 @@ func getDBInfoOnce(
 		switch dbType {
 		case "postgres", "":
 			row = db.QueryRowContext(qctx, postgresInfo)
-		case "mysql":
+		case "mysql", "mariadb":
 			row = db.QueryRowContext(qctx, mysqlInfo)
-		case "mariadb":
-			row = db.QueryRowContext(qctx, mariadbInfo)
 		case "sqlite":
 			row = db.QueryRowContext(qctx, sqliteInfo)
 		case "oracle":
@@ -1647,16 +1645,8 @@ func discoverClusteringKeys(ctx context.Context, db *sql.DB) (map[string][]strin
 	return result, rows.Err()
 }
 
-// autoSetPartitionFromClustering checks if the leading clustering key column
-// is a temporal type (date, timestamp, etc.) and, if so, sets it as the
-// table's partition key with a default 90-day range filter. This enables
-// zero-config partition pruning for Snowflake tables clustered by a date
-// column — queries without an explicit filter on the clustering key get a
-// `WHERE created_at >= NOW() - 90 days` predicate automatically.
-//
-// The 60-day default is conservative enough for most workloads while still
-// preventing accidental full-table scans. Users can override via config
-// (setting PartitionRangeDays to a different value or 0 for warn-only).
+// Use a temporal leading Snowflake clustering key as the partition column.
+// The 60-day default applies to row listings. Reports specify their range.
 func autoSetPartitionFromClustering(t *DBTable) {
 	if len(t.ClusteringKeys) == 0 {
 		return
@@ -1670,25 +1660,6 @@ func autoSetPartitionFromClustering(t *DBTable) {
 		t.PartitionKey = leadingKey
 		t.PartitionRangeDays = 60
 	}
-}
-
-var implicitPartitionCandidates = []string{
-	"created_at",
-	"event_time",
-	"updated_at",
-	"timestamp",
-	"ingested_at",
-}
-
-func resolveImplicitPartitionKey(t *DBTable) string {
-	for _, cand := range implicitPartitionCandidates {
-		for i := range t.Columns {
-			if strings.EqualFold(t.Columns[i].Name, cand) && isTemporalType(t.Columns[i].Type) {
-				return t.Columns[i].Name
-			}
-		}
-	}
-	return ""
 }
 
 // isTemporalType returns true if the column type string represents a

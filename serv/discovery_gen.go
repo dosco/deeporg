@@ -122,12 +122,11 @@ func buildTableDetails(schemas []*core.TableSchema, enrichment map[string]*Table
 	return out
 }
 
-func buildDatabaseOverview(database string, schemas []*core.TableSchema, enrichment map[string]*TableProfile, functions []core.FunctionInfo, analyticsMode bool) DatabaseOverview {
+func buildDatabaseOverview(database string, schemas []*core.TableSchema, enrichment map[string]*TableProfile, functions []core.FunctionInfo) DatabaseOverview {
 	overview := DatabaseOverview{
-		Database:      database,
-		AnalyticsMode: analyticsMode,
-		TotalTables:   len(schemas),
-		Functions:     functions,
+		Database:    database,
+		TotalTables: len(schemas),
+		Functions:   functions,
 	}
 
 	schemaRollup := map[string]*SchemaStats{}
@@ -175,12 +174,11 @@ func buildDatabaseOverview(database string, schemas []*core.TableSchema, enrichm
 	return overview
 }
 
-func buildCheapDatabaseOverview(database string, tables []core.TableInfo, functions []core.FunctionInfo, analyticsMode bool) DatabaseOverview {
+func buildCheapDatabaseOverview(database string, tables []core.TableInfo, functions []core.FunctionInfo) DatabaseOverview {
 	overview := DatabaseOverview{
-		Database:      database,
-		AnalyticsMode: analyticsMode,
-		TotalTables:   len(tables),
-		Functions:     functions,
+		Database:    database,
+		TotalTables: len(tables),
+		Functions:   functions,
 	}
 
 	schemaRollup := map[string]*SchemaStats{}

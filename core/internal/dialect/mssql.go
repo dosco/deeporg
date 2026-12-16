@@ -170,7 +170,7 @@ func (d *MSSQLDialect) RenderLimit(ctx Context, sel *qcode.Select) {
 			ctx.WriteString(`1`)
 		} else if sel.Paging.LimitVar != "" {
 			ctx.WriteString(`CAST(`)
-			ctx.AddParam(Param{Name: sel.Paging.LimitVar, Type: "int"})
+			ctx.AddParam(Param{Name: sel.Paging.LimitVar, Type: "int", Max: sel.Paging.Limit})
 			ctx.WriteString(` AS INT)`)
 		} else {
 			ctx.Write(fmt.Sprintf("%d", sel.Paging.Limit))
@@ -999,7 +999,7 @@ func (d *MSSQLDialect) RenderInlineChild(ctx Context, r InlineChildRenderer, pse
 
 			// Apply child paging (OFFSET/FETCH); RenderLimit adds the
 			// ORDER BY (SELECT NULL) fallback MSSQL requires when none is set.
-			if sel.Paging.Limit != 0 || sel.Paging.LimitVar != "" {
+			if sel.Paging.HasPaging() {
 				r.RenderLimit(sel)
 			}
 
@@ -1042,7 +1042,7 @@ func (d *MSSQLDialect) RenderInlineChild(ctx Context, r InlineChildRenderer, pse
 				}
 				// Render ORDER BY and OFFSET/FETCH inside the subquery
 				d.renderOrderBy(ctx, r, sel, "")
-				if sel.Paging.Limit != 0 || sel.Paging.LimitVar != "" {
+				if sel.Paging.HasPaging() {
 					r.RenderLimit(sel)
 				}
 				ctx.WriteString(`) AS __rows)`)
@@ -1085,7 +1085,7 @@ func (d *MSSQLDialect) RenderInlineChild(ctx Context, r InlineChildRenderer, pse
 				d.renderOrderBy(ctx, r, sel, "")
 
 				// Render OFFSET/FETCH
-				if sel.Paging.Limit != 0 || sel.Paging.LimitVar != "" {
+				if sel.Paging.HasPaging() {
 					r.RenderLimit(sel)
 				}
 
@@ -1170,7 +1170,7 @@ func (d *MSSQLDialect) renderRootCursorPage(ctx Context, r InlineChildRenderer, 
 	}
 	d.renderGroupBy(ctx, r, sel)
 	d.renderOrderBy(ctx, r, sel, "")
-	if sel.Paging.Limit != 0 || sel.Paging.LimitVar != "" {
+	if sel.Paging.HasPaging() {
 		r.RenderLimit(sel)
 	} else {
 		// A derived table may only be ordered alongside OFFSET.

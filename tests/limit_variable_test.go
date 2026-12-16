@@ -32,12 +32,11 @@ func Example_queryWithLimitOffsetVariables() {
 	// Output: {"products":[{"id":3},{"id":4},{"id":5}]}
 }
 
-// A variable limit never exceeds the configured default limit.
+// A variable limit on a row listing cannot exceed the default page size.
 func Example_queryWithLimitVariableCappedAtDefaultLimit() {
-	// Skip for Oracle, MSSQL, Snowflake and MongoDB: their variable limits are
-	// not capped at the configured limit yet.
+	// MongoDB does not yet cap variable limits.
 	switch dbType {
-	case "oracle", "mssql", "snowflake", "mongodb":
+	case "mongodb":
 		fmt.Println(`{"products":[{"id":1},{"id":2}]}`)
 		return
 	}

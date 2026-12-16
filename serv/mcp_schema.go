@@ -192,7 +192,7 @@ type WorkflowGuide struct {
 	QueryWorkflow      []string          `json:"query_workflow"`
 	MutationWorkflow   []string          `json:"mutation_workflow"`
 	Tips               []string          `json:"tips"`
-	AnalyticsModeRules []string          `json:"analytics_mode_rules,omitempty"`
+	AnalyticsModeRules []string          `json:"analytics_mode_rules,omitempty"` // Deprecated: no longer populated.
 	QueryPatterns      []QueryPattern    `json:"query_patterns,omitempty"`
 	ToolSequences      map[string]string `json:"tool_sequences"`
 }

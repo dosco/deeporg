@@ -52,7 +52,6 @@ sources:
     kind: database
     type: bigquery
     read_only: true
-    analytics_mode: true
     access:
       read: public
       write: blocked

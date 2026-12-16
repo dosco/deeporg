@@ -232,13 +232,11 @@ func (s *graphjinService) ensureSystemHostDBBeforeCore() error {
 	if s.runtimeCore().Databases == nil {
 		s.runtimeCore().Databases = make(map[string]core.DatabaseConfig)
 	}
-	analyticsMode := true
 	s.runtimeCore().Databases[core.DefaultDBName] = core.DatabaseConfig{
-		Type:          "sqlite",
-		ConnString:    dsn,
-		Path:          dsn,
-		ReadOnly:      true,
-		AnalyticsMode: &analyticsMode,
+		Type:       "sqlite",
+		ConnString: dsn,
+		Path:       dsn,
+		ReadOnly:   true,
 	}
 	return nil
 }

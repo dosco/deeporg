@@ -1661,11 +1661,12 @@ type Config struct {
 	// When zero it is auto-derived as one quarter of subs_poll_duration.
 	SubsTargetQueryLatency time.Duration `mapstructure:"subs_target_query_latency" json:"subs_target_query_latency" yaml:"subs_target_query_latency" jsonschema:"title=Subscription Target Query Latency,description=When zero this is auto-derived as 25% of subs_poll_duration"`
 
-	// The default max limit (number of rows) when a limit is not defined in
-	// the query or the table role config.
+	// Page size for row listings without an explicit or role limit.
+	// Aggregate and window selections do not inherit this page size.
 	DefaultLimit int `mapstructure:"default_limit" json:"default_limit" yaml:"default_limit" jsonschema:"title=Default Row Limit,default=20"`
 
-	AnalyticsMode bool `mapstructure:"analytics_mode" json:"analytics_mode" yaml:"analytics_mode" jsonschema:"title=Analytics Mode,default=false,description=Disable implicit row-limit defaults for OLAP deployments"`
+	// Deprecated: accepted for existing configurations and ignored by the compiler.
+	AnalyticsMode bool `mapstructure:"analytics_mode" json:"analytics_mode,omitempty" yaml:"analytics_mode,omitempty" jsonschema:"title=Analytics Mode (deprecated),description=Ignored. The compiler recognizes aggregate and window selections automatically." jsonschema_extras:"deprecated=true"`
 
 	// Disable all aggregation functions like count, sum, etc
 	DisableAgg bool `mapstructure:"disable_agg_functions" json:"disable_agg_functions" yaml:"disable_agg_functions" jsonschema:"title=Disable Aggregations,default=false"`
@@ -1915,7 +1916,7 @@ type SourceConfig struct {
 	PrivateKeyPEM          string                        `mapstructure:"private_key_pem" json:"private_key_pem" yaml:"private_key_pem" jsonschema:"title=Private Key PEM (Snowflake)" jsonschema_extras:"x-graphjin-sensitive=key_material"`
 	KeyPassphrase          string                        `mapstructure:"key_passphrase" json:"key_passphrase" yaml:"key_passphrase" jsonschema:"title=Key Passphrase (Snowflake)" jsonschema_extras:"x-graphjin-sensitive=secret"`
 	ReadOnly               bool                          `mapstructure:"read_only" json:"read_only" yaml:"read_only" jsonschema:"title=Read Only"`
-	AnalyticsMode          *bool                         `mapstructure:"analytics_mode" json:"analytics_mode,omitempty" yaml:"analytics_mode,omitempty" jsonschema:"title=Analytics Mode"`
+	AnalyticsMode          *bool                         `mapstructure:"analytics_mode" json:"analytics_mode,omitempty" yaml:"analytics_mode,omitempty" jsonschema:"title=Analytics Mode (deprecated),description=Ignored. The compiler recognizes aggregate and window selections automatically." jsonschema_extras:"deprecated=true"`
 	InferDBRefs            *bool                         `mapstructure:"infer_db_refs" json:"infer_db_refs,omitempty" yaml:"infer_db_refs,omitempty" jsonschema:"title=Infer Database References"`
 	Backend                string                        `mapstructure:"backend" json:"backend" yaml:"backend" jsonschema:"title=Filesystem Backend"`
 	Bucket                 string                        `mapstructure:"bucket" json:"bucket" yaml:"bucket" jsonschema:"title=Bucket"`
@@ -2163,13 +2164,15 @@ type DatabaseConfig struct {
 	// Once set in config, cannot be changed at runtime via MCP tools.
 	ReadOnly bool `mapstructure:"read_only" json:"read_only" yaml:"read_only" jsonschema:"title=Read Only"`
 
-	AnalyticsMode *bool `mapstructure:"analytics_mode" json:"analytics_mode,omitempty" yaml:"analytics_mode,omitempty" jsonschema:"title=Analytics Mode (per-DB override)"`
+	AnalyticsMode *bool `mapstructure:"analytics_mode" json:"analytics_mode,omitempty" yaml:"analytics_mode,omitempty" jsonschema:"title=Analytics Mode (deprecated),description=Ignored. The compiler recognizes aggregate and window selections automatically." jsonschema_extras:"deprecated=true"`
 
 	// InferDBRefs controls CodeSQL's best-effort code-to-database reference
 	// inference. It is only used for databases with type: codesql.
 	InferDBRefs *bool `mapstructure:"infer_db_refs" json:"infer_db_refs,omitempty" yaml:"infer_db_refs,omitempty" jsonschema:"title=Infer Database References"`
 }
 
+// Deprecated: this returns the legacy configuration value for compatibility.
+// It no longer controls query compilation.
 func (c *Config) EffectiveAnalyticsMode(database string) bool {
 	if c == nil {
 		return false
@@ -2212,8 +2215,8 @@ type Table struct {
 	// Permitted order by options
 	OrderBy map[string][]string `mapstructure:"order_by" json:"order_by" yaml:"order_by" jsonschema:"title=Order By Options,example=created_at desc"`
 	// Partition configuration for warehouse-optimized queries (Snowflake, BigQuery).
-	// When set, queries without a filter on the partition column will either get a
-	// default time-range filter injected or produce a warning.
+	// Reports must specify their range or request all partitions. Row listings
+	// keep their configured default range or warning.
 	Partition *PartitionConfig `mapstructure:"partition" json:"partition,omitempty" yaml:"partition,omitempty" jsonschema:"title=Partition Configuration"`
 	// Cassandra per-table options (allow_filtering escape hatch + key overrides).
 	Cassandra *CassandraConfig `mapstructure:"cassandra" json:"cassandra,omitempty" yaml:"cassandra,omitempty" jsonschema:"title=Cassandra Table Configuration"`
@@ -2232,14 +2235,13 @@ type CassandraConfig struct {
 }
 
 // PartitionConfig declares the partition key for a warehouse table.
-// When a query does not filter on the partition column:
-//   - If DefaultRangeDays > 0, a filter is auto-injected (e.g., created_at >= now - 30 days)
-//   - Otherwise, a warning is logged
+// Reports require a partition predicate or unrestricted: true. Only row
+// listings receive an automatic date range.
 type PartitionConfig struct {
 	// Column is the partition key column name (e.g., "created_at").
 	Column string `mapstructure:"column" json:"column" yaml:"column" jsonschema:"title=Partition Column,example=created_at"`
-	// DefaultRangeDays is the number of days to auto-filter when no partition filter
-	// is present in the query. Set to 0 to only warn without injecting a filter.
+	// DefaultRangeDays bounds row listings that omit the partition filter.
+	// Zero warns without adding a date range to a listing.
 	DefaultRangeDays int  `mapstructure:"default_range_days" json:"default_range_days,omitempty" yaml:"default_range_days,omitempty" jsonschema:"title=Default Range Days,example=30"`
 	None             bool `mapstructure:"none" json:"none,omitempty" yaml:"none,omitempty" jsonschema:"title=Disable Partition Check"`
 }

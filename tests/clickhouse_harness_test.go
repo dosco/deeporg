@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -52,9 +53,9 @@ func startClickHouseDB(ctx context.Context) (func(context.Context) error, *sql.D
 			Image:        "clickhouse/clickhouse-server:24.8",
 			ExposedPorts: []string{"9000/tcp", "8123/tcp"},
 			Env: map[string]string{
-				"CLICKHOUSE_DB":                      chDatabase,
-				"CLICKHOUSE_USER":                    chUser,
-				"CLICKHOUSE_PASSWORD":                chPass,
+				"CLICKHOUSE_DB":                        chDatabase,
+				"CLICKHOUSE_USER":                      chUser,
+				"CLICKHOUSE_PASSWORD":                  chPass,
 				"CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT": "1",
 			},
 			WaitingFor: wait.ForListeningPort("9000/tcp").WithStartupTimeout(180 * time.Second),
@@ -726,5 +727,51 @@ func TestClickHouseReads(t *testing.T) {
 	}
 	if len(grp.Purchases) != 3 || grp.Purchases[0].ProductID != 1 || grp.Purchases[0].SumQuantity != 10 {
 		t.Errorf("group-by = %+v, want 3 rows starting {1, 10}", grp.Purchases)
+	}
+}
+
+// Each product has three comment groups. The child fetch must respect the
+// requested page independently for both parents.
+func TestClickHouseGroupedPagePerParent(t *testing.T) {
+	if dbType != "clickhouse" {
+		t.Skipf("skipping for %s", dbType)
+	}
+	conf := newConfig(&core.Config{DBType: dbType, DisableAllowList: true, DefaultLimit: 1})
+	gj, err := core.NewGraphJin(conf, db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer gj.Close()
+	for _, tc := range []struct {
+		args string
+		want [2][]int
+	}{
+		{"", [2][]int{{1, 201, 202}, {2, 203, 204}}},
+		{", limit: $n", [2][]int{{1, 201}, {2, 203}}},
+		{", offset: 1, limit: 1", [2][]int{{201}, {203}}},
+		{", offset: 1", [2][]int{{201, 202}, {203, 204}}},
+	} {
+		gql := `{ products(limit: 2, order_by: {id: asc}) {
+			id comments(order_by: {id: asc}` + tc.args + `) { id count_id }
+		} }`
+		res, err := gj.GraphQL(context.Background(), gql, json.RawMessage(`{"n":2}`), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out struct {
+			Products []struct{ Comments []struct{ ID int } }
+		}
+		if err := json.Unmarshal(res.Data, &out); err != nil || len(out.Products) != 2 {
+			t.Fatalf("unexpected products: %s, err %v", res.Data, err)
+		}
+		for i, product := range out.Products {
+			var ids []int
+			for _, c := range product.Comments {
+				ids = append(ids, c.ID)
+			}
+			if !slices.Equal(ids, tc.want[i]) {
+				t.Errorf("product %d comments %q: got %v, want %v", i+1, tc.args, ids, tc.want[i])
+			}
+		}
 	}
 }

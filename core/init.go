@@ -218,6 +218,8 @@ func updateTable(conf *Config, dbInfo *sdata.DBInfo, table Table) error {
 	if table.Partition != nil {
 		if table.Partition.None {
 			t1.PartitionNone = true
+			t1.PartitionKey = ""
+			t1.PartitionRangeDays = 0
 		} else if table.Partition.Column != "" {
 			t1.PartitionKey = table.Partition.Column
 			t1.PartitionRangeDays = table.Partition.DefaultRangeDays
@@ -398,6 +400,9 @@ func addForeignKey(conf *Config, di *sdata.DBInfo, c Column, t Table, allDBInfos
 			"config: invalid foreign key defined for table '%s' and column '%s': %s",
 			t.Name, c.Name, c.ForeignKey)
 	}
+	if fk.Schema == "*" {
+		fk.Schema = schema
+	}
 	// A source prefix that names the table's own source is a same-database key.
 	if fk.Database != "" && fk.Database == t.Database {
 		fk.Database = ""
@@ -541,10 +546,32 @@ func addFunctions(conf *Config, di *sdata.DBInfo) error {
 }
 
 // addRoles adds roles to the compiler
-func addRoles(c *Config, qc *qcode.Compiler, database string) error {
+func addRoles(c *Config, qc *qcode.Compiler, database string, di *sdata.DBInfo) error {
 	for _, r := range c.Roles {
-		for _, t := range r.Tables {
+		for i, t := range r.Tables {
 			if t.Database != "" && database != "" && t.Database != database {
+				continue
+			}
+			if t.Schema == "*" {
+				for j, other := range r.Tables {
+					if i != j && other.Name == t.Name && (other.Database == "" || other.Database == database) {
+						return fmt.Errorf("role %s: schema wildcard overlaps another rule for %s", r.Name, t.Name)
+					}
+				}
+				matched := false
+				for _, dt := range di.Tables {
+					if dt.Name != t.Name {
+						continue
+					}
+					matched = true
+					t.Schema = dt.Schema
+					if err := addRole(qc, r, t, c.DefaultBlock); err != nil {
+						return err
+					}
+				}
+				if !matched {
+					return fmt.Errorf("role %s: schema wildcard matched no tables named %s", r.Name, t.Name)
+				}
 				continue
 			}
 			if err := addRole(qc, r, t, c.DefaultBlock); err != nil {

@@ -90,6 +90,7 @@ func graphjinControlPlaneTables() []core.ManagedTable {
 		}),
 		managedTable("gj_config", []core.ManagedColumn{
 			cpCol("id", "text", true), cpCol("sources_used", "boolean", false), cpCol("config_path", "text", false), cpCol("active_database", "text", false),
+			cpCol("identity", "json", false),
 			cpCol("sources", "json", false), cpCol("update_sources", "json", false), cpCol("remove_sources", "json", false),
 			cpCol("databases", "json", false), cpCol("relationships", "json", false), cpCol("tables", "json", false),
 			cpCol("roles", "json", false), cpCol("blocklist", "json", false), cpCol("functions", "json", false), cpCol("resolvers", "json", false),
@@ -368,6 +369,7 @@ func (h controlPlaneGraphQL) configRow() map[string]any {
 		"config_path":     conf.ConfigPath,
 		"active_database": (&mcpServer{service: h.service}).getActiveDatabase(),
 		"sources":         sources,
+		"identity":        configIdentityLists(coreConf),
 		"system":          redactedConfigValue(coreConf.System),
 		"workflows":       redactedConfigValue(coreConf.Workflows),
 		"databases":       databases,
@@ -385,6 +387,7 @@ func (h controlPlaneGraphQL) configRow() map[string]any {
 	row["config_json"] = map[string]any{
 		"active_database": row["active_database"],
 		"sources":         row["sources"],
+		"identity":        row["identity"],
 		"system":          row["system"],
 		"workflows":       row["workflows"],
 		"databases":       row["databases"],
@@ -483,6 +486,12 @@ func redactedConfigValue(v any) any {
 func redactConfigJSON(v any) any {
 	switch x := v.(type) {
 	case map[string]any:
+		// Header lists carry the sensitive key in name, alongside value.
+		if name, _ := x["name"].(string); isSensitiveConfigKey(name) {
+			if _, ok := x["value"]; ok {
+				x["value"] = "[REDACTED]"
+			}
+		}
 		for k, val := range x {
 			if isSensitiveConfigKey(k) {
 				x[k] = "[REDACTED]"

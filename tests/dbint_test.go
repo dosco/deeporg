@@ -119,6 +119,7 @@ func setupMultiDB(ctx context.Context) ([]func(context.Context) error, error) {
 			postgres.WithPassword("tester"),
 			postgres.WithDatabase("db"),
 			postgres.WithInitScripts("./multidb_postgres.sql"),
+			postgres.BasicWaitStrategies(),
 		)
 		if err != nil {
 			mu.Lock()
@@ -133,23 +134,6 @@ func setupMultiDB(ctx context.Context) ([]func(context.Context) error, error) {
 			setupErr = fmt.Errorf("postgres connection string failed: %w", err)
 			mu.Unlock()
 			return
-		}
-
-		// Wait for database to be ready
-		for i := 0; i < 30; i++ {
-			testDB, err := sql.Open("postgres", connStr)
-			if err == nil {
-				if err = testDB.Ping(); err == nil {
-					var count int
-					err = testDB.QueryRow("SELECT COUNT(*) FROM information_schema.tables WHERE table_name = 'users'").Scan(&count)
-					testDB.Close() //nolint:errcheck
-					if err == nil && count > 0 {
-						break
-					}
-				}
-				testDB.Close() //nolint:errcheck
-			}
-			time.Sleep(500 * time.Millisecond)
 		}
 
 		pgDB, err := sql.Open("postgres", connStr)
@@ -342,6 +326,7 @@ func TestMain(m *testing.M) {
 					postgres.WithPassword("tester"),
 					postgres.WithDatabase("db"),
 					postgres.WithInitScripts("./postgres.sql"),
+					postgres.BasicWaitStrategies(),
 				)
 				if err != nil {
 					return nil, "", err
@@ -350,24 +335,6 @@ func TestMain(m *testing.M) {
 				connStr, err := container.ConnectionString(ctx, "sslmode=disable")
 				if err != nil {
 					return nil, "", err
-				}
-
-				// Test connection and wait for database to be fully ready
-				for i := 0; i < 30; i++ {
-					testDB, err := sql.Open("postgres", connStr)
-					if err == nil {
-						if err = testDB.Ping(); err == nil {
-							// Test that our schema is loaded by checking for a table
-							var count int
-							err = testDB.QueryRow("SELECT COUNT(*) FROM information_schema.tables WHERE table_name = 'users'").Scan(&count)
-							testDB.Close() //nolint:errcheck
-							if err == nil && count > 0 {
-								break
-							}
-						}
-						testDB.Close() //nolint:errcheck
-					}
-					time.Sleep(500 * time.Millisecond)
 				}
 
 				return terminateFn(container), connStr, err

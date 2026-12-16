@@ -135,15 +135,8 @@ type Select struct {
 	OrderBy    []OrderBy
 	DistinctOn []sdata.DBColumn
 	GroupCols  bool
-	// GlobalAgg is true when this select uses aggregate functions
-	// without `distinct` — i.e. the entire selection collapses to a
-	// single row of global aggregates. Set in compileChildColumns
-	// when aggExists && len(DistinctOn) == 0 && this is the top-level
-	// select. Drives outer SELECT to skip __gj_id, BCols rendering to
-	// emit nothing, and LIMIT to be omitted (a single row is the entire
-	// result). Without this flag, the existing render path would emit
-	// `LIMIT 20` and produce 20 degenerate per-row rows of aggregates
-	// (the bug captured in broken.md).
+	// GlobalAgg collapses a selection of only aggregates to one row.
+	// The SQL compiler omits grouping columns and row-level cache keys.
 	GlobalAgg bool
 	Paging    Paging
 	Children  []int32
@@ -155,6 +148,7 @@ type Select struct {
 	Joins                   []Join
 	PartitionFilterRequired string
 	Unrestricted            bool
+	hasWindow               bool
 	order                   Order
 	through                 string
 	throughKind             string
@@ -257,7 +251,7 @@ type Exp struct {
 	Lit      ExpLit    // OpLiteral
 	CaseArms []CaseArm // OpCase
 	Else     *Exp      // OpCase ELSE branch (optional)
-	CastType string    // OpCast — target SQL type
+	CastType string    // Target SQL type for OpCast or the left side of a comparison
 	RelPath  []sdata.DBRel
 	//                     // OpColRef: populated when the column lives on a
 	//                     //           related table reached through 1+ FK hops
@@ -361,6 +355,11 @@ type Paging struct {
 	Backward  bool   // true when the query uses last
 	NoLimit   bool
 	LimitSet  bool // the query gave the limit itself (limit, first or last)
+}
+
+// HasPaging reports whether a dialect needs to emit a limit or offset clause.
+func (p Paging) HasPaging() bool {
+	return p.Limit != 0 || p.LimitVar != "" || p.Offset != 0 || p.OffsetVar != ""
 }
 
 type Cache struct {
@@ -788,8 +787,6 @@ func (co *Compiler) compileQuery(qc *QCode, op *graph.Operation, role string) er
 			return err
 		}
 
-		co.setLimit(tr, qc, sel)
-
 		if err := co.compileSelectArgs(qc, sel, field.Args, role); err != nil {
 			return err
 		}
@@ -804,6 +801,11 @@ func (co *Compiler) compileQuery(qc *QCode, op *graph.Operation, role string) er
 		if err := co.validateAnalytics(qc, sel, tr); err != nil {
 			return err
 		}
+
+		// Grouping and window functions are known only after compiling fields.
+		// A report leaves the page size of its parent and siblings intact.
+		report := (qc.Type == QTQuery || qc.Type == QTSubscription) && (sel.GroupCols || sel.hasWindow)
+		co.setLimit(tr, qc, sel, report)
 
 		// Resolve deferred order_by aliases now that the SELECT list is
 		// known. compileArgOrderByObj records alias-based ordering
@@ -826,8 +828,7 @@ func (co *Compiler) compileQuery(qc *QCode, op *graph.Operation, role string) er
 			sel.SkipRender = SkipTypeUserNeeded
 		}
 
-		// Check partition key filter: inject default or warn
-		co.checkPartitionFilter(qc, sel)
+		co.checkPartitionFilter(qc, sel, report)
 
 		// Detect dangerous Snowflake query patterns (broad scans, unfiltered aggs)
 		co.checkDangerousQuery(qc, sel)
@@ -987,12 +988,9 @@ func (co *Compiler) addRelInfo(
 		parentName := co.ParseName(parentF.Name)
 		childName := co.ParseName(childF.Name)
 
-		var path []sdata.TPath
-		if sel.throughKind == "column" {
-			path, err = co.FindPathByColumn(childName, parentName, sel.through)
-		} else {
-			path, err = co.FindPath(childName, parentName, sel.through)
-		}
+		path, err := co.findPath(childName, parentName, sel.through, sdata.PathScope{
+			FromSchema: sel.Schema, ToSchema: psel.Ti.Schema, ByColumn: sel.throughKind == "column",
+		})
 		if err != nil {
 			return graphError(err, childName, parentName, sel.through)
 		}
@@ -1042,6 +1040,12 @@ func (co *Compiler) addRelInfo(
 		}
 	} else {
 		sel.Ti = sel.Rel.Left.Ti
+	}
+
+	// Unqualified lookups can use the only match in another schema.
+	// An explicit @schema must never silently retarget a query or write.
+	if sel.Schema != "" && sel.Ti.Schema != sel.Schema {
+		return co.tableNotFoundError(role, name, co.s.TableNotFound(schema, co.trimSingularSuffix(name)))
 	}
 
 	if sel.ParentID == -1 && sel.Ti.Type == "remote" && sel.Ti.PrimaryCol.FKeyTable == "" {
@@ -1207,19 +1211,12 @@ func (co *Compiler) trimSingularSuffix(name string) string {
 	return strings.TrimSuffix(name, singularSuffixCamel)
 }
 
-func (co *Compiler) FindPath(from, to, through string) ([]sdata.TPath, error) {
-	if co.c.EnableCamelcase {
-		from = strings.TrimSuffix(from, singularSuffixSnake)
-		to = strings.TrimSuffix(to, singularSuffixSnake)
-	} else {
-		from = strings.TrimSuffix(from, singularSuffixCamel)
-		to = strings.TrimSuffix(to, singularSuffixCamel)
-	}
-
-	// Try normal graph path first (same-database relationships)
-	path, err := co.s.FindPath(from, to, through)
-	if err == nil {
-		return path, nil
+func (co *Compiler) findPath(from, to, through string, scope sdata.PathScope) ([]sdata.TPath, error) {
+	from = co.trimSingularSuffix(from)
+	to = co.trimSingularSuffix(to)
+	path, err := co.s.FindPathScoped(from, to, through, scope)
+	if err == nil || scope.ByColumn || scope.FromSchema != "" {
+		return path, err
 	}
 
 	// Cross-DB fallback: only fire when the in-graph relationship is
@@ -1236,17 +1233,6 @@ func (co *Compiler) FindPath(from, to, through string) ([]sdata.TPath, error) {
 	}
 
 	return nil, err
-}
-
-func (co *Compiler) FindPathByColumn(from, to, col string) ([]sdata.TPath, error) {
-	if co.c.EnableCamelcase {
-		from = strings.TrimSuffix(from, singularSuffixSnake)
-		to = strings.TrimSuffix(to, singularSuffixSnake)
-	} else {
-		from = strings.TrimSuffix(from, singularSuffixCamel)
-		to = strings.TrimSuffix(to, singularSuffixCamel)
-	}
-	return co.s.FindPathByColumn(from, to, col)
 }
 
 func buildSingleColFilter(leftCol, rightCol sdata.DBColumn, pid int32) *Exp {
@@ -1341,23 +1327,30 @@ func isReservedSystemTable(name string) bool {
 	return len(name) >= 3 && strings.EqualFold(name[:3], "gj_")
 }
 
-func (co *Compiler) setLimit(tr trval, qc *QCode, sel *Select) {
-	if sel.Paging.Limit != 0 || sel.Paging.NoLimit {
+func (co *Compiler) setLimit(tr trval, qc *QCode, sel *Select, report bool) {
+	p := &sel.Paging
+	roleLimit := tr.limit(qc.Type)
+	if p.LimitSet || p.Limit != 0 { // literal limit, first/last or @object
+		if roleLimit > 0 && p.Limit > roleLimit {
+			p.Limit = roleLimit
+			p.LimitSet = false // the role shortened the requested page
+		}
 		return
 	}
-	if l := tr.limit(qc.Type); l != 0 {
-		sel.Paging.Limit = l
+	if roleLimit > 0 {
+		p.Limit = roleLimit
 		return
 	}
-	if co.c.AnalyticsMode {
-		sel.Paging.NoLimit = true
+	if report {
+		// A variable can bound the result, but the page size for row
+		// listings must never clamp that variable or the number of groups.
+		p.NoLimit = p.LimitVar == ""
 		return
 	}
-	if co.c.DefaultLimit != 0 {
-		sel.Paging.Limit = int32(co.c.DefaultLimit)
-		return
+	p.Limit = int32(co.c.DefaultLimit)
+	if p.Limit == 0 {
+		p.Limit = 20
 	}
-	sel.Paging.Limit = 20
 }
 
 // This
@@ -1495,20 +1488,24 @@ func addFilters(qc *QCode, where *Filter, trv trval) bool {
 	return false
 }
 
-func (co *Compiler) checkPartitionFilter(qc *QCode, sel *Select) {
+func (co *Compiler) checkPartitionFilter(qc *QCode, sel *Select, report bool) {
 	if qc.Type != QTQuery && qc.Type != QTSubscription {
 		return
 	}
-
-	if co.c.AnalyticsMode {
-		co.enforcePartitionFilterOLAP(sel)
+	key := sel.Ti.PartitionKey
+	if key == "" || sel.Ti.PartitionNone || HasFilterOnColumn(sel.Where.Exp, key) {
 		return
 	}
 
-	if sel.Ti.PartitionKey == "" {
-		return
-	}
-	if HasFilterOnColumn(sel.Where.Exp, sel.Ti.PartitionKey) {
+	// A default date range changes totals just as silently as a default
+	// row limit drops groups. Ask for the intended range or an explicit
+	// full scan, and never infer a partition from a timestamp's name.
+	if report {
+		if !sel.Unrestricted {
+			sel.PartitionFilterRequired = fmt.Sprintf(
+				"table %q requires a filter on partition column %q. Filter on %s or pass unrestricted: true to include all partitions.",
+				sel.Ti.Name, key, key)
+		}
 		return
 	}
 
@@ -1531,31 +1528,6 @@ func (co *Compiler) checkPartitionFilter(qc *QCode, sel *Select) {
 		qc.Warnings = append(qc.Warnings,
 			fmt.Sprintf("query on %q has no filter on partition column %q — this may scan all partitions",
 				sel.Ti.Name, sel.Ti.PartitionKey))
-	}
-}
-
-func (co *Compiler) enforcePartitionFilterOLAP(sel *Select) {
-	if sel.Ti.PartitionNone {
-		return
-	}
-
-	if sel.Ti.PartitionKey != "" {
-		if HasFilterOnColumn(sel.Where.Exp, sel.Ti.PartitionKey) {
-			return
-		}
-		sel.PartitionFilterRequired = fmt.Sprintf(
-			"table %q requires a filter on partition column %q. Add one of: where: { %s: { gte: \"<date>\" } }; or pass unrestricted: true to override.",
-			sel.Ti.Name, sel.Ti.PartitionKey, sel.Ti.PartitionKey)
-		return
-	}
-
-	if sel.Ti.ImplicitPartitionKey != "" {
-		if HasFilterOnColumn(sel.Where.Exp, sel.Ti.ImplicitPartitionKey) || sel.Unrestricted {
-			return
-		}
-		sel.PartitionFilterRequired = fmt.Sprintf(
-			"table %q requires a filter on temporal column %q. Add one of: where: { %s: { gte: \"<date>\" } }; or pass unrestricted: true to override.",
-			sel.Ti.Name, sel.Ti.ImplicitPartitionKey, sel.Ti.ImplicitPartitionKey)
 	}
 }
 

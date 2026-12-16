@@ -141,8 +141,13 @@ func (gj *graphjinEngine) hideStoreTables(dbinfo *sdata.DBInfo) {
 		return
 	}
 	for i := range dbinfo.Tables {
-		if gj.isStoreTable(&dbinfo.Tables[i]) {
-			dbinfo.Tables[i].Blocked = true
+		table := &dbinfo.Tables[i]
+		if gj.isStoreTable(table) {
+			table.Blocked = true
+			// Store reads must see all revisions, regardless of age. They
+			// have their own keys and paging, independent of report filters.
+			table.PartitionKey = ""
+			table.PartitionRangeDays = 0
 		}
 	}
 }

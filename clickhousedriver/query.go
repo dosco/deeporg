@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
 )
 
@@ -62,6 +63,7 @@ type Node struct {
 	Limit   int       `json:"limit,omitempty"`
 	Offset  int       `json:"offset,omitempty"`
 
+	LimitParam  string      `json:"limit_param,omitempty"`
 	OffsetParam string      `json:"offset_param,omitempty"`
 	GroupBy     []string    `json:"group_by,omitempty"`
 	Aggregates  []Aggregate `json:"aggregates,omitempty"`
@@ -221,24 +223,31 @@ func stripLeadingComment(s string) string {
 }
 
 // SubstituteParams resolves $N placeholders against positional args, inlining the
-// values into filter / assignment / offset / cursor fields.
+// values into filter / assignment / paging / cursor fields.
 func (q *QueryDSL) SubstituteParams(args []any) error {
 	pm := make(map[string]any, len(args))
 	for i, a := range args {
 		pm[fmt.Sprintf("$%d", i+1)] = a
 	}
 	if q.Root != nil {
-		q.Root.substitute(pm)
+		return q.Root.substitute(pm)
 	}
 	if q.Mutation != nil {
-		q.Mutation.substitute(pm)
+		return q.Mutation.substitute(pm)
 	}
 	return nil
 }
 
-func (n *Node) substitute(pm map[string]any) {
+func (n *Node) substitute(pm map[string]any) error {
 	for i := range n.Filters {
 		n.Filters[i].substitute(pm)
+	}
+	if n.LimitParam != "" {
+		limit, err := strconv.Atoi(fmt.Sprint(pm[n.LimitParam]))
+		if err != nil || limit < 0 {
+			return fmt.Errorf("clickhousedriver: expected non-negative integer for limit %s", n.LimitParam)
+		}
+		n.Limit = limit
 	}
 	if n.OffsetParam != "" {
 		if v, ok := pm[n.OffsetParam]; ok {
@@ -253,8 +262,11 @@ func (n *Node) substitute(pm map[string]any) {
 		}
 	}
 	for _, c := range n.Children {
-		c.substitute(pm)
+		if err := c.substitute(pm); err != nil {
+			return err
+		}
 	}
+	return nil
 }
 
 func (f *Filter) substitute(pm map[string]any) {
@@ -277,7 +289,7 @@ func (f *Filter) substitute(pm map[string]any) {
 	}
 }
 
-func (m *Mutation) substitute(pm map[string]any) {
+func (m *Mutation) substitute(pm map[string]any) error {
 	for i := range m.Set {
 		if m.Set[i].Param != "" {
 			if v, ok := pm[m.Set[i].Param]; ok {
@@ -294,6 +306,7 @@ func (m *Mutation) substitute(pm map[string]any) {
 		}
 	}
 	if m.Returning != nil {
-		m.Returning.substitute(pm)
+		return m.Returning.substitute(pm)
 	}
+	return nil
 }
