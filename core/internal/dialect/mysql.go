@@ -782,6 +782,12 @@ func (d *MySQLDialect) RenderMutationCTE(ctx Context, m *qcode.Mutate, renderBod
 	ctx.WriteString(`)`)
 }
 
+// MySQL and MariaDB support INSERT INTO t () VALUES (). A variable
+// uses INSERT ... SELECT instead and must have a nonempty projection.
+func (d *MySQLDialect) SupportsEmptyInsert(m *qcode.Mutate) bool {
+	return !m.IsJSON
+}
+
 func (d *MySQLDialect) RenderInsert(ctx Context, m *qcode.Mutate, values func()) {
 	ctx.WriteString(`INSERT INTO `)
 	ctx.ColWithTable(m.Ti.Schema, m.Ti.Name)

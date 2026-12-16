@@ -277,15 +277,39 @@ func cloneBytes(in []byte) []byte {
 }
 
 func (s *gstate) compile() (err error) {
-	if !s.gj.prodSec {
-		err = s.compileQueryForRole()
-		return
+	// Without a saved input shape, compilation depends on this request's
+	// rows. Caching it would also cache a malformed first request's error.
+	if s.r.operation == qcode.QTMutation && len(s.r.aschema) == 0 {
+		return s.compileQueryForRole()
 	}
+	if s.gj.prodSec {
+		err = s.compileQueryForRoleOnce()
+	} else {
+		err = s.compileQueryForRole()
+	}
+	if err != nil {
+		return err
+	}
+	qc := s.qcode()
+	if err := s.validateSavedMutation(qc); err != nil {
+		return err
+	}
+	if qc != nil && qc.InlineMutationVariables {
+		// Keep the cached template immutable. Only statements that embed
+		// variable values need a request-local copy.
+		db := s.getTargetDBCtx()
+		st := stmt{role: s.role, roc: s.cs.st.roc}
+		s.cs = nil
+		return s.compileWithCompilers(st, s.vmap, db.qcodeCompiler, db.psqlCompiler, s.database)
+	}
+	return nil
+}
 
-	// In production mode and compile and cache the result
-	// In production mode the query is derived from the allow list
-	err = s.compileQueryForRoleOnce()
-	return
+func (s *gstate) validateSavedMutation(qc *qcode.QCode) error {
+	if qc != nil && qc.Type == qcode.QTMutation && len(s.r.aschema) != 0 {
+		return qc.ValidateMutationInput(s.vmap)
+	}
+	return nil
 }
 
 func (s *gstate) compileQueryForRoleOnce() (err error) {
@@ -492,10 +516,12 @@ func (s *gstate) compileAndExecuteWrapper(c context.Context) (err error) {
 				// Multi-database parallel execution path
 				s.multiDB = true
 				s.dbGroups = byDB
-				if err = s.executeParallelRoots(c); err != nil {
-					return
-				}
-				return
+				return s.executeParallelRoots(c)
+			}
+			// Cached statements skip compileForDatabase. Keep the route on
+			// each request, including a retry after invalid mutation input.
+			for name := range byDB {
+				s.database = name
 			}
 		}
 	}

@@ -96,18 +96,22 @@ type MTable struct {
 }
 
 type mState struct {
-	st        *util.StackInf
-	qc        *QCode
-	mt        MType
-	id        int32
-	rootSelID int32
+	st *util.StackInf
+	qc *QCode
+	mt MType
+	id int32
 }
 
 func (co *Compiler) compileMutation(qc *QCode,
 	vmap map[string]json.RawMessage, role string,
 ) (err error) {
-	if qc.ActionVar != "" {
-		qc.ActionVal = vmap[qc.ActionVar]
+	for _, arg := range qc.actionArgs {
+		if arg.Val != nil && arg.Val.Type == graph.NodeVar {
+			if qc.Actions == nil {
+				qc.Actions = make(map[string]json.RawMessage, len(qc.actionArgs))
+			}
+			qc.Actions[arg.Val.Val] = vmap[arg.Val.Val]
+		}
 	}
 
 	var whereReq bool
@@ -168,6 +172,12 @@ func (co *Compiler) compileMutation(qc *QCode,
 		if err != nil {
 			return err
 		}
+		// A variable in a multi-root statement, or a list of MongoDB
+		// documents, is rendered as literals instead of one parameter.
+		if arg := qc.actionArgs[sel.FieldName].Val; arg != nil && arg.Type == graph.NodeVar &&
+			(!m.IsJSON || (m.Data.Type == graph.NodeList && co.s.DBType() == "mongodb")) {
+			qc.InlineMutationVariables = true
+		}
 
 		// A bulk update matches every row of the list to its target row by
 		// primary key. Where the database supports it the list itself scopes
@@ -177,6 +187,8 @@ func (co *Compiler) compileMutation(qc *QCode,
 			if bulkWithoutWhere, err = co.checkBulkUpdateData(m); err != nil {
 				return err
 			}
+		} else if err := co.validateMutationRows(m.Key, m.mData); err != nil {
+			return err
 		}
 
 		if whereReq && sel.Where.Exp == nil && !bulkWithoutWhere {
@@ -225,7 +237,6 @@ func (co *Compiler) compileMutation(qc *QCode,
 			continue
 		}
 
-		ms.rootSelID = item.SelID
 		if err := co.newMutate(&ms, item, role); err != nil {
 			return err
 		}
@@ -278,6 +289,39 @@ func (co *Compiler) compileMutation(qc *QCode,
 		return err
 	}
 	return co.configureInsertConflict(qc)
+}
+
+// Only mutation targets are rows. JSON and array columns may hold arbitrary
+// data, including empty lists. SQL recordsets take their shape from row one.
+func (co *Compiler) validateMutationRows(table string, md mData) error {
+	switch md.Data.Type {
+	case graph.NodeObj:
+		return nil
+	case graph.NodeList:
+		rows := md.Data.Children
+		if len(rows) == 0 {
+			return fmt.Errorf("mutation on %q: the list of rows is empty", table)
+		}
+		// processList compiles inline and MongoDB rows independently. SQL
+		// recordsets use one projection, so a new key in a later row would
+		// be silently dropped. Missing optional values can still be null.
+		recordset := md.IsJSON && co.s.DBType() != "mongodb"
+		for i, row := range rows {
+			if row.Type != graph.NodeObj {
+				return fmt.Errorf("mutation on %q: row %d must be an object", table, i+1)
+			}
+			if recordset && i != 0 {
+				for _, field := range row.Children {
+					if _, ok := rows[0].CMap[field.Name]; !ok {
+						return fmt.Errorf("mutation on %q: row %d sets %q, which is missing from the first row", table, i+1, field.Name)
+					}
+				}
+			}
+		}
+		return nil
+	default:
+		return fmt.Errorf("mutation on %q requires an object or a list of objects", table)
+	}
 }
 
 // checkBulkUpdateData rejects list update payloads that the database cannot
@@ -405,7 +449,7 @@ func (co *Compiler) configureInsertConflict(qc *QCode) error {
 	if qc.actionArg.Val != nil && qc.actionArg.Val.Type == graph.NodeList {
 		return errors.New("on_conflict: get does not support bulk or nested inserts")
 	}
-	if strings.HasPrefix(strings.TrimSpace(string(qc.ActionVal)), "[") {
+	if strings.HasPrefix(strings.TrimSpace(string(qc.Actions[qc.ActionVar])), "[") {
 		return errors.New("on_conflict: get does not support bulk or nested inserts")
 	}
 	if len(qc.Roots) != 1 || len(qc.Mutates) != 1 {
@@ -468,9 +512,10 @@ func (co *Compiler) configureInsertConflict(qc *QCode) error {
 }
 
 type mData struct {
-	Data   *graph.Node
-	IsJSON bool
-	Array  bool
+	Data        *graph.Node
+	IsJSON      bool
+	Array       bool
+	expandedRow int // 1-based position when a list compiles to separate mutations
 }
 
 func parseDataValue(qc *QCode, actionVal *graph.Node, isJSON bool) (mData, error) {
@@ -495,10 +540,11 @@ func parseMutationData(qc *QCode) (mData, error) {
 	av := qc.actionArg.Val
 	switch av.Type {
 	case graph.NodeVar:
-		if len(qc.ActionVal) == 0 {
+		val := qc.Actions[av.Val]
+		if len(val) == 0 {
 			return md, fmt.Errorf("variable not found: %s", av.Val)
 		}
-		md.Data, err = graph.ParseArgValue(string(qc.ActionVal), true)
+		md.Data, err = graph.ParseArgValue(string(val), true)
 		if err != nil {
 			return md, err
 		}
@@ -562,6 +608,14 @@ func (co *Compiler) newMutate(ms *mState, m Mutate, role string) error {
 
 	if err := co.addTablesAndColumns(&m, items, data, trv); err != nil {
 		return err
+	}
+	if m.Type == MTUpdate {
+		if len(m.Cols) == 0 {
+			return fmt.Errorf("update on %q has no columns to set", m.Key)
+		}
+		if m.ParentID != -1 && m.Rel.Type == sdata.RelOneToOne && m.Where.Exp == nil {
+			return fmt.Errorf("nested update on %q requires a where filter", m.Key)
+		}
 	}
 
 	m.render = true
@@ -668,9 +722,8 @@ func (co *Compiler) processNestedMutations(ms *mState, m *Mutate, data *graph.No
 			rel := sdata.PathToRel(paths[0])
 			ti := rel.Left.Ti
 
-			if rel.Type != sdata.RelRecursive &&
-				ms.id == 1 && ti.Name == ms.qc.Selects[ms.rootSelID].Ti.Name {
-				return nil, fmt.Errorf("remove json root '%s' from '%s' data", k, ms.qc.SType)
+			if rel.Type != sdata.RelRecursive && m.ParentID == -1 && ti.Name == m.Ti.Name {
+				return nil, fmt.Errorf("remove the outer %q object from the %s data and pass its fields directly", k, ms.qc.SType)
 			}
 
 			ml = []Mutate{{
@@ -686,6 +739,9 @@ func (co *Compiler) processNestedMutations(ms *mState, m *Mutate, data *graph.No
 			}}
 		}
 
+		if err = co.validateMutationRows(k, md); err != nil {
+			return nil, err
+		}
 		if err = co.processDirectives(ms, &ml[0], md.Data, trv); err != nil {
 			return nil, err
 		}
@@ -705,38 +761,20 @@ func (co *Compiler) processNestedMutations(ms *mState, m *Mutate, data *graph.No
 }
 
 func (co *Compiler) processList(m Mutate) []Mutate {
-	// For MongoDB: always expand arrays into multiple mutations
-	// MongoDB processes each element separately in its driver
-	if co.s.DBType() == "mongodb" {
-		// For single objects, return single mutation
-		if m.Data.Type != graph.NodeList {
-			return []Mutate{m}
-		}
-		// For arrays, create separate mutations for each element
-		var mList []Mutate
-		for i := range m.Data.Children {
-			m1 := m
-			m1.Data = m.Data.Children[i]
-			m1.Array = m1.Data.Type == graph.NodeList
-			m1.ID += int32(i)
-			mList = append(mList, m1)
-		}
-		return mList
-	}
-
 	// For SQL databases: use Array flag to control json_to_recordset vs json_to_record
 	// The SQL is generated once and processes all elements from the JSON parameter
-	if m.IsJSON {
+	if m.IsJSON && co.s.DBType() != "mongodb" {
 		m.Array = m.Data.Type == graph.NodeList
 		m.Data = m.Data.Children[0]
 		return []Mutate{m}
 	}
 
-	// For non-IsJSON (inline data), create separate mutations for each element
-	var mList []Mutate
+	// MongoDB and inline data use a separate mutation for each element.
+	mList := make([]Mutate, 0, len(m.Data.Children))
 	for i := range m.Data.Children {
 		m1 := m
 		m1.Data = m.Data.Children[i]
+		m1.expandedRow = i + 1
 		m1.Array = m1.Data.Type == graph.NodeList
 		m1.ID += int32(i)
 		mList = append(mList, m1)

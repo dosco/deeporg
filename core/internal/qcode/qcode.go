@@ -71,7 +71,7 @@ type QCode struct {
 	SType     QType
 	Name      string
 	ActionVar string
-	ActionVal json.RawMessage
+	Actions   map[string]json.RawMessage // input variables for all mutation roots
 	Vars      []Var
 	Selects   []Select
 	Consts    []Constraint
@@ -106,8 +106,11 @@ type QCode struct {
 	// role query filter, so an empty result can be reported as authorization
 	// rather than as an unresolved concurrency race.
 	InsertConflictReadFiltered bool
-	actionArg                  graph.Arg
-	actionArgs                 map[string]graph.Arg
+	// InlineMutationVariables means a saved statement embeds example
+	// values and must be rendered again with the current request's rows.
+	InlineMutationVariables bool
+	actionArg               graph.Arg
+	actionArgs              map[string]graph.Arg
 }
 
 type Fragment struct {

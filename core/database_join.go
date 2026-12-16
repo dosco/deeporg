@@ -886,7 +886,18 @@ func (s *gstate) planDatabaseRoots(dbName string, rootFields []string) (*databas
 		}
 	}
 
-	plan := &databaseRoots{dbName: dbName, dbCtx: dbCtx, qc: qc, vars: vars}
+	// Validate every database's rows during preflight. The saved example
+	// determines the SQL shape, but only the request supplies values.
+	if err := s.validateSavedMutation(qc); err != nil {
+		return nil, err
+	}
+	if qc.InlineMutationVariables && len(s.r.aschema) != 0 {
+		qc, err = dbCtx.qcodeCompiler.Compile(subQuery, s.vmap, s.role, s.r.namespace)
+		if err != nil {
+			return nil, fmt.Errorf("qcode compile failed for %s: %w", dbName, err)
+		}
+	}
+	plan := &databaseRoots{dbName: dbName, dbCtx: dbCtx, qc: qc, vars: s.vmap}
 	if dbCtx.nano != nil {
 		return plan, nil
 	}

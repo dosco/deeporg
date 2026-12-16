@@ -2027,6 +2027,28 @@ variables:
   admin_id: "sql:select id from users where admin = true limit 1"
 ```
 
+#### Supply rows to a mutation
+
+Pass the fields of the row directly as the value of the mutation variable.
+For `products(id: 1, update: $data)`, use `{"data":{"name":"Tea"}}`.
+An extra `products` object around the fields leaves the update with no
+columns to change. A list of rows must contain at least one object. For
+SQL inserts supplied as a list variable, the first row determines which
+fields the database reads. For bulk updates, every row must have the
+same fields, including the primary key. An SQL insert or upsert needs
+columns from the row, presets or relationships. MySQL and MariaDB also
+accept an inline `insert: {}` to use database defaults.
+
+For a saved mutation, the engine checks every row against the saved example
+before it writes. If you add a field, save the mutation again with that
+field in the example. Inserts can omit optional columns. Updates and
+upserts must include every field in the example. Send an explicit `null`
+to clear a nullable column. For a list that compiles to separate writes,
+such as a MongoDB batch insert, match the example's row count and the
+fields at each position. A single SQL insert can take any nonempty number
+of rows with the saved fields. If a saved mutation has no example file,
+the engine compiles the saved query against each request's input.
+
 ### Header Variables
 
 Map HTTP headers to variables.

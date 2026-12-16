@@ -1,8 +1,9 @@
 package dialect
 
 import (
-	"strings"
 	"fmt"
+	"strings"
+
 	"github.com/dosco/graphjin/core/v3/internal/qcode"
 	"github.com/dosco/graphjin/core/v3/internal/sdata"
 )
@@ -258,6 +259,11 @@ type FullMutationCompiler interface {
 	// CompileFullMutation generates the complete mutation output.
 	// Returns true if it handled the compilation, false to use default SQL generation.
 	CompileFullMutation(ctx Context, qc *qcode.QCode) bool
+}
+
+// EmptyInsertDialect can render an insert with no supplied columns.
+type EmptyInsertDialect interface {
+	SupportsEmptyInsert(m *qcode.Mutate) bool
 }
 
 // InsertConflictGetMode describes how an optional dialect implementation
