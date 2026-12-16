@@ -48,10 +48,9 @@ func (gj *graphjinEngine) prepareRoleStmt() error {
 	// Use dialect-specific SELECT prefix (e.g., MSSQL uses TOP instead of LIMIT)
 	io.WriteString(w, dialect.RoleSelectPrefix())
 
-	for roleName, role := range gj.roles {
-		if role.Match == "" {
-			continue
-		}
+	// CASE uses the first match, so preserve the configured role order.
+	for _, roleName := range gj.matchRoleNames() {
+		role := gj.roles[roleName]
 		io.WriteString(w, ` WHEN `)
 		// Transform boolean literals using dialect (e.g., MSSQL uses 1/0 instead of true/false)
 		match := dialect.TransformBooleanLiterals(role.Match)
@@ -74,7 +73,7 @@ func (gj *graphjinEngine) prepareRoleStmt() error {
 }
 
 // matchRoleNames returns the roles that have a match rule, in config order, so
-// union role keys and statement columns stay stable across restarts.
+// role precedence and union keys stay stable across restarts.
 func (gj *graphjinEngine) matchRoleNames() []string {
 	var names []string
 	for _, role := range gj.conf.Roles {

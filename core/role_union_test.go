@@ -317,3 +317,26 @@ func TestScanRoleUnionRowOutcomes(t *testing.T) {
 		}
 	}
 }
+
+func TestSQLFirstRoleUsesConfigurationOrder(t *testing.T) {
+	for _, dialect := range []string{"postgres", "mysql", "mariadb", "sqlite", "oracle", "mssql"} {
+		t.Run(dialect, func(t *testing.T) {
+			gj := unionEngine(RoleModeFirst, "sales", "finance")
+			gj.abacEnabled = true
+			gj.conf.RolesQuery = "SELECT id FROM users WHERE id = $user_id"
+			gj.roles["sales"].Match = "id > 0"
+			gj.roles["finance"].Match = "id = 1"
+			gj.databases = map[string]*dbContext{gj.defaultDB: {
+				psqlCompiler: psql.NewCompiler(psql.Config{DBType: dialect}),
+			}}
+			if err := gj.prepareRoleStmt(); err != nil {
+				t.Fatal(err)
+			}
+			sales := strings.Index(gj.roleStatement, "THEN 'sales'")
+			finance := strings.Index(gj.roleStatement, "THEN 'finance'")
+			if sales < 0 || finance <= sales {
+				t.Fatalf("expected sales to match first, got %s", gj.roleStatement)
+			}
+		})
+	}
+}

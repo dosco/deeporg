@@ -579,6 +579,8 @@ func (s *gstate) readOnlyDatabaseMutationError(routed bool) error {
 	return nil
 }
 
+var errCrossDatabaseTx = errors.New("a SQL transaction can only cover one database: split the cross-database request")
+
 func (s *gstate) compileAndExecute(c context.Context) (err error) {
 	if s.gj.conf.MockDB {
 		// compile query for the role
@@ -594,24 +596,10 @@ func (s *gstate) compileAndExecute(c context.Context) (err error) {
 		return
 	}
 
-	var defaultConn *sql.Conn
-
-	// For ABAC, we need to execute role query first using default database
-	if s.role == "user" && s.gj.abacEnabled && s.tx() == nil {
-		c1, span1 := s.gj.spanStart(c, "Get Default Connection for ABAC")
-		defer span1.End()
-
-		err = retryOperation(c1, func() (err1 error) {
-			defaultConn, err1 = s.gj.primaryDB().db.Conn(c1)
-			return
-		})
-		if err != nil {
-			span1.Error(err)
-			return
-		}
-		defer defaultConn.Close() //nolint:errcheck
-
-		if err = s.executeRoleQuery(c, defaultConn); err != nil {
+	// Resolve permissions before compiling. The role query uses the caller's
+	// transaction when present, otherwise it borrows its own connection.
+	if s.role == "user" && s.gj.abacEnabled {
+		if err = s.executeRoleQuery(c, nil); err != nil {
 			return
 		}
 	}
@@ -634,6 +622,11 @@ func (s *gstate) compileAndExecute(c context.Context) (err error) {
 	}
 	if err = s.sourceModeBlockedRootError(); err != nil {
 		return
+	}
+	// A nested cross-database join also needs another connection. Check the
+	// compiled selection before executing even the parent mutation.
+	if qc := s.qcode(); s.tx() != nil && qc != nil && countDatabaseJoins(qc) != 0 {
+		return errCrossDatabaseTx
 	}
 
 	// All-remote shortcut: skip SQL when every root is a remote select.

@@ -2656,6 +2656,35 @@ paths, string/number/boolean/null literals, `=`, `!=`, `<>`, `<`, `<=`, `>`,
 `>=`, `and`, `or`, `not`, parentheses, `is null`, and `is not null`. SQL
 functions and casts are available only with SQL `roles_query`.
 
+#### Use the same transaction for several GraphQL operations
+
+In a Go application, start a transaction on the database used by the engine.
+Pass it to each call, check the result, and commit once. For example, this
+function runs two operations together. A failure rolls back the first one.
+
+```go
+func runPair(ctx context.Context, db *sql.DB, gj *core.GraphJin, first, second string) error {
+    tx, err := db.BeginTx(ctx, nil)
+    if err != nil {
+        return err
+    }
+    defer tx.Rollback()
+    for _, query := range []string{first, second} {
+        if _, err := gj.GraphQLTx(ctx, tx, query, nil, nil); err != nil {
+            return err
+        }
+    }
+    return tx.Commit()
+}
+```
+
+The role lookup runs in that same transaction, so it sees changes made
+earlier in the transaction. Use `GraphQLByNameTx` for saved operations.
+Each request in the transaction must use the same database as the transaction.
+The engine rejects requests that span databases, including nested joins,
+before executing the parent operation. The database cannot roll back
+external HTTP requests.
+
 ### Role Configuration
 
 | Option | Type | Description |

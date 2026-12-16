@@ -726,6 +726,11 @@ type databaseRoots struct {
 // and merges the results. This is called when a single GraphQL query references
 // tables from multiple databases.
 func (s *gstate) executeParallelRoots(c context.Context) error {
+	// Each root gets a different connection. None can participate in the
+	// caller's transaction, so reject the whole request before dispatch.
+	if s.tx() != nil {
+		return errCrossDatabaseTx
+	}
 	if !s.multiDB || len(s.dbGroups) == 0 {
 		return fmt.Errorf("executeParallelRoots called without multi-DB configuration")
 	}

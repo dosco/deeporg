@@ -80,6 +80,47 @@ const crossDatabaseWrite = `mutation {
 	tickets(where: { id: { eq: 1 } }, update: { status: "resolved" }) { id status }
 }`
 
+func TestCrossDatabaseTransaction(t *testing.T) {
+	e := newCrossDatabaseEngine(t, func(c *Config) {
+		c.Tables = []Table{{Name: "tickets", Database: "app",
+			Columns: []Column{{Name: "id", ForeignKey: "ledger:notes.id"}}}}
+	})
+	ctx := t.Context()
+	tx, err := e.app.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	for _, query := range []string{
+		crossDatabaseWrite,
+		`query { tickets { id } notes { id } }`,
+		`query { tickets(id: 1) { id notes { body } } }`,
+		`mutation { tickets(id: 1, update: {status: "changed"}) { id notes { body } } }`,
+	} {
+		if _, err := e.gj.GraphQLTx(ctx, tx, query, nil, nil); err == nil || !strings.Contains(err.Error(), "transaction") {
+			t.Errorf("expected a transaction error for %s, got %v", query, err)
+		}
+	}
+	// Refusal leaves the transaction open and untouched. A request that
+	// only uses its database can still write and roll back normally.
+	var status string
+	if err := tx.QueryRow("SELECT status FROM tickets WHERE id=1").Scan(&status); err != nil || status != "open" {
+		t.Fatalf("refused request changed the transaction: status=%q err=%v", status, err)
+	}
+	if _, err := e.gj.GraphQLTx(ctx, tx, `mutation { tickets(id: 1, update: {status: "changed"}) { id } }`, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.QueryRow("SELECT status FROM tickets WHERE id=1").Scan(&status); err != nil || status != "changed" {
+		t.Fatalf("single-database mutation: status=%q err=%v", status, err)
+	}
+	if err := tx.Rollback(); err != nil {
+		t.Fatal(err)
+	}
+	if e.ticketStatus(t, 1) != "open" || e.noteCount(t) != 1 {
+		t.Fatal("a write escaped the transaction")
+	}
+}
+
 // Both halves run, each as its database's own script, and the answer carries
 // both roots.
 func TestCrossDatabaseMutationWritesBothDatabases(t *testing.T) {
