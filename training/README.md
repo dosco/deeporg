@@ -237,6 +237,46 @@ agent loop and Tinker dataset builder. For direct rollouts use
 `host.with_optimization("gepa")`. Registering an
 artifact leaves the default worker unchanged.
 
+### Repeated benchmark with one shared instruction
+
+From the repository root, prepare a private directory for the benchmark.
+The first test uses local demo databases and checks the reference answers.
+It writes the manifest, task suites, fixture fingerprints and a copy of
+[the frozen GEPA instruction](../cmd/testdata/shared-gepa.json).
+
+```sh
+export GJ_SHARED_DIR="$(mktemp -d)"
+go test -tags luna_gepa -count=1 ./cmd -run '^TestSharedBenchmark$'
+```
+
+The practice set contains 16 questions about a coffee roastery. Each requires
+following relationships across tables. The 100 held-out SaaS questions exclude
+the original 20 pilot tasks. The 55 new questions use row IDs only in the
+grader and the other 45 are pinned by content ID from the public suite.
+Keep the held-out results out of checkpoint and prompt selection.
+
+For any trainable model, serve this manifest with the existing scenario commands
+above. Use `$GJ_SHARED_DIR/manifest.json` and `$GJ_SHARED_DIR/gepa.json` on
+both hosts. Use the matching train and test fingerprints in `fixtures.json`.
+Compare the original model, the same model with the shared instruction,
+SFT alone, GRPO alone and SFT followed by GRPO with the shared instruction.
+Check that each training stage reports signal updates. A group of attempts
+with identical rewards contributes no GRPO update.
+
+To run the Luna baseline and shared instruction as a separate reference,
+set `OPENAI_API_KEY` and run the following command. This sends demo data to
+OpenAI and makes billable model calls for 600 episodes. Reduce `-parallel`
+to 1 to run the three repetitions sequentially.
+
+```sh
+GJ_SHARED_LIVE=1 go test -tags luna_gepa -count=1 -timeout 3h -parallel 3 -v ./cmd -run '^TestSharedLuna$'
+```
+
+Each repetition shuffles the questions and alternates which variant goes
+first. The run directory contains the instruction and three subdirectories
+with individual episodes and paired summaries. Count the three attempts
+per question together when estimating uncertainty across questions.
+
 ## Training libraries
 
 Install the extra for one library; the base package needs only `axllm`. Each

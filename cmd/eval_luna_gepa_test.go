@@ -318,7 +318,7 @@ func TestLunaGEPA(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer test.close()
-	lunaPairs(t, dir, test, wiring, client, result, selected)
+	lunaPairs(t, dir, test, wiring, client, result, selected, nil)
 }
 
 func lunaProposalArtifact(proposal map[string]any) any {
@@ -340,7 +340,7 @@ type lunaResult struct {
 	Failure           string
 }
 
-func lunaPairs(t *testing.T, dir string, set *scenarioSet, wiring *evalServeWiring, client ax.AIClient, artifact any, selected bool) {
+func lunaPairs(t *testing.T, dir string, set *scenarioSet, wiring *evalServeWiring, client ax.AIClient, artifact any, selected bool, schedule []int) {
 	env := set.environment("test")
 	fixture := set.fingerprint("test")
 	// Keep the same native Ax client for every stage, as in optimization.
@@ -369,11 +369,11 @@ func lunaPairs(t *testing.T, dir string, set *scenarioSet, wiring *evalServeWiri
 		rows = append(rows, row)
 		lunaSave(t, filepath.Join(dir, "episodes.json"), rows)
 	}
-	runPair := func(t *testing.T, i int) {
+	runPair := func(t *testing.T, i, position int) {
 		task := set.tracks["test"][i].levels[0]
 		// Alternate order to balance warm-up and execution-time effects.
 		order := []string{"baseline", "gepa"}
-		if i%2 == 1 {
+		if position%2 == 1 {
 			order[0], order[1] = order[1], order[0]
 		}
 		for _, name := range order {
@@ -398,8 +398,12 @@ func lunaPairs(t *testing.T, dir string, set *scenarioSet, wiring *evalServeWiri
 	var wg sync.WaitGroup
 	for worker := range lunaWorkers {
 		wg.Go(func() {
-			for i := worker; i < len(cases); i += lunaWorkers {
-				if !t.Run(set.tracks["test"][i].levels[0].Slug, func(t *testing.T) { runPair(t, i) }) {
+			for position := worker; position < len(cases); position += lunaWorkers {
+				i := position
+				if schedule != nil {
+					i = schedule[position]
+				}
+				if !t.Run(set.tracks["test"][i].levels[0].Slug, func(t *testing.T) { runPair(t, i, position) }) {
 					return
 				}
 			}

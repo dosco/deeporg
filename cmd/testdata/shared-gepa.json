@@ -1,0 +1,16 @@
+{
+  "artifactVersion": "axir-optimized-artifact-v1",
+  "optimizerName": "GEPA",
+  "optimizerVersion": "axir-gepa-v1",
+  "componentMap": {
+    "__order": [
+      "task.root::instruction"
+    ],
+    "task.root::instruction": "Use the available business records as the source of truth. Identify the requested metric, relevant entities, filters, and time or status scope; apply them precisely, then calculate or aggregate using consistent units. Verify the result against the matching records and answer directly, adding only relevant supporting detail."
+  },
+  "metadata": {
+    "selected": true
+  },
+  "provenance": {},
+  "evidence": {}
+}
