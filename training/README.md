@@ -1,6 +1,8 @@
 # graphjin_env
 
-Training a model against a DeepORG agent environment.
+Use DeepORG’s training loop to adapt an agent to one company’s schema,
+terminology and workflows. Keep the resulting instructions and checkpoints
+scoped to that company. The generic agent remains the baseline.
 
 Go runs the organization and grades each attempt. Python supplies the model,
 coordinates training through Ax and compares the resulting checkpoints.
@@ -143,12 +145,25 @@ from reading one number to posting a payment while preserving unrelated rows.
 The public suite is used as practice data in this example. **Do not report that
 suite as a held-out benchmark after training on it.**
 
+### Measure improvement within one company
+
+Keep the schema, tools, permissions and business rules fixed across practice,
+validation and test. Give each split its own frozen records and questions.
+For example, a roastery might practice tracing orders to roast schedules,
+then test whether the agent can flag late shipments using a fresh set of
+orders. Keep variations of the same question together in one split.
+
+Select instructions and checkpoints using validation results. Compare the
+original and tuned agents on identical unseen test cases. Report accuracy,
+full passes, cost per successful task and latency separately for each company.
+
 Keep a versioned manifest for the whole experiment. Use `train`, `validation`
 and `test` arrays with distinct organization and world names, separate demo
-projects with different seeds, and separate suites. The loader also checks
-task IDs, prompts, need IDs and family names from `provenance.source`.
-Keep aliases and paraphrases in one split. The loader cannot detect semantic
-overlap or compare two independently maintained manifests.
+projects with different seeds, and separate suites. These names identify
+isolated copies of the company environment. Each copy can use the same schema.
+The loader also checks for shared task IDs, prompts, need IDs and family
+names from `provenance.source`. It cannot detect semantic overlap or compare
+two independently maintained manifests.
 
 Ax assigns row *i* the seeds 3*i*, 3*i* + 1 and 3*i* + 2 respectively.
 The seed selects a frozen fixture and task track. Adding rows to a database
@@ -237,7 +252,11 @@ agent loop and Tinker dataset builder. For direct rollouts use
 `host.with_optimization("gepa")`. Registering an
 artifact leaves the default worker unchanged.
 
-### Repeated benchmark with one shared instruction
+### Cross-company benchmark with one shared instruction
+
+This separate experiment measures how well an instruction transfers from a
+coffee roastery to a SaaS business. Its results cannot tell you how much
+either company benefits from tuning on its own workflows.
 
 From the repository root, prepare a private directory for the benchmark.
 The first test uses local demo databases and checks the reference answers.
