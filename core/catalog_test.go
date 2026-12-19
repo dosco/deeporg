@@ -436,3 +436,46 @@ func TestCatalogCardLookupMatchesPerCardScans(t *testing.T) {
 		t.Fatal("expected at least one card with edges")
 	}
 }
+
+func TestCatalogCardLookupPreservesDetailsAndIncidentEdges(t *testing.T) {
+	snapshot := &CatalogSnapshot{
+		Details: []CatalogCardDetail{
+			{ID: "first", CardID: "a"},
+			{ID: "other", CardID: "b"},
+			{ID: "second", CardID: "a"},
+		},
+		Nodes: []CatalogNode{
+			{ID: "a1", CardID: "a"},
+			{ID: "a2", CardID: "a"},
+			{ID: "shared", CardID: "a"},
+			{ID: "shared", CardID: "b"},
+			{ID: "shared", CardID: "a"},
+			{ID: "b", CardID: "b"},
+			{ID: "unowned"},
+		},
+		Edges: []CatalogEdge{
+			{ID: "incoming", FromID: "b", ToID: "a1"},
+			{ID: "same-card", FromID: "a1", ToID: "a2"},
+			{ID: "shared", FromID: "shared", ToID: "b"},
+			{ID: "self-loop", FromID: "a2", ToID: "a2"},
+			{ID: "missing-from", FromID: "missing", ToID: "a1"},
+			{ID: "shared-loop", FromID: "shared", ToID: "shared"},
+			{ID: "unowned", FromID: "unowned", ToID: "b"},
+			{ID: "unrelated", FromID: "missing", ToID: "unknown"},
+		},
+	}
+	lookup := snapshot.CardLookup()
+	for _, id := range []string{"a", "b", "", "unknown"} {
+		if got, want := lookup.Details(id), snapshot.CardDetails(id); !reflect.DeepEqual(got, want) {
+			t.Errorf("details for %q: got %v, want %v", id, got, want)
+		}
+		if got, want := lookup.Edges(id), snapshot.CardEdges(id); !reflect.DeepEqual(got, want) {
+			t.Errorf("edges for %q: got %v, want %v", id, got, want)
+		}
+	}
+
+	var nilSnapshot *CatalogSnapshot
+	if lookup := nilSnapshot.CardLookup(); lookup.Details("a") != nil || lookup.Edges("a") != nil {
+		t.Fatal("nil snapshot should return nil details and edges")
+	}
+}
