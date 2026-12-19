@@ -429,19 +429,25 @@ func (s *CatalogSnapshot) CardLookup() CatalogCardLookup {
 	for _, detail := range s.Details {
 		lookup.details[detail.CardID] = append(lookup.details[detail.CardID], detail)
 	}
-	nodeCards := make(map[string]string, len(s.Nodes))
+	nodeCards := make(map[string]map[string]struct{}, len(s.Nodes))
 	for _, node := range s.Nodes {
-		if node.CardID != "" {
-			nodeCards[node.ID] = node.CardID
+		cards := nodeCards[node.ID]
+		if cards == nil {
+			cards = make(map[string]struct{})
+			nodeCards[node.ID] = cards
 		}
+		cards[node.CardID] = struct{}{}
 	}
+	// Visit edges in snapshot order and add each edge once per incident card.
 	for _, edge := range s.Edges {
-		from, to := nodeCards[edge.FromID], nodeCards[edge.ToID]
-		if from != "" {
-			lookup.edges[from] = append(lookup.edges[from], edge)
+		fromCards, toCards := nodeCards[edge.FromID], nodeCards[edge.ToID]
+		for cardID := range fromCards {
+			lookup.edges[cardID] = append(lookup.edges[cardID], edge)
 		}
-		if to != "" && to != from {
-			lookup.edges[to] = append(lookup.edges[to], edge)
+		for cardID := range toCards {
+			if _, alreadyAdded := fromCards[cardID]; !alreadyAdded {
+				lookup.edges[cardID] = append(lookup.edges[cardID], edge)
+			}
 		}
 	}
 	return lookup

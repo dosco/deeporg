@@ -41,24 +41,48 @@ func TestSystemProjectionUsesSuppliedCatalog(t *testing.T) {
 	}
 }
 
+func largeCatalogSnapshot(count int) *core.CatalogSnapshot {
+	snap := &core.CatalogSnapshot{
+		Cards:   make([]core.CatalogCard, count),
+		Details: make([]core.CatalogCardDetail, count),
+		Nodes:   make([]core.CatalogNode, count),
+		Edges:   make([]core.CatalogEdge, count),
+	}
+	for i := range snap.Cards {
+		id := fmt.Sprintf("table:warehouse.public.sales_%d", i)
+		snap.Cards[i] = core.CatalogCard{ID: id, Kind: "table", Title: id}
+		snap.Details[i] = core.CatalogCardDetail{CardID: id, Section: "key_columns"}
+		snap.Nodes[i] = core.CatalogNode{ID: "node:" + id, CardID: id}
+		snap.Edges[i] = core.CatalogEdge{FromID: "database:warehouse", ToID: "node:" + id, Kind: "contains"}
+	}
+	return snap
+}
+
+func TestCatalogRowsFromCardsLarge(t *testing.T) {
+	snap := largeCatalogSnapshot(10000)
+	rows := (controlPlaneGraphQL{}).catalogRowsFromCards(snap, core.CatalogQueryOutput{Cards: snap.Cards})
+	if len(rows) != len(snap.Cards) {
+		t.Fatalf("got %d rows, want %d", len(rows), len(snap.Cards))
+	}
+	for i, row := range rows {
+		if got, want := row["id"], snap.Cards[i].ID; got != want {
+			t.Fatalf("row %d: got ID %v, want %s", i, got, want)
+		}
+		if got, want := row["details_json"], mustMarshalString(snap.Details[i:i+1]); got != want {
+			t.Fatalf("row %d details: got %v, want %s", i, got, want)
+		}
+		if got, want := row["edges_json"], mustMarshalString(snap.Edges[i:i+1]); got != want {
+			t.Fatalf("row %d edges: got %v, want %s", i, got, want)
+		}
+	}
+}
+
 // Issue #641 stalled before the listener opened at 90,746 cards. Include
 // details and edges so a return to per-card scans shows up in the benchmark.
 func BenchmarkCatalogRowsFromCards(b *testing.B) {
 	for _, count := range []int{1000, 10000, 90746} {
 		b.Run(fmt.Sprint(count), func(b *testing.B) {
-			snap := &core.CatalogSnapshot{
-				Cards:   make([]core.CatalogCard, count),
-				Details: make([]core.CatalogCardDetail, count),
-				Nodes:   make([]core.CatalogNode, count),
-				Edges:   make([]core.CatalogEdge, count),
-			}
-			for i := range snap.Cards {
-				id := fmt.Sprintf("table:warehouse.public.sales_%d", i)
-				snap.Cards[i] = core.CatalogCard{ID: id, Kind: "table", Title: id}
-				snap.Details[i] = core.CatalogCardDetail{CardID: id, Section: "key_columns"}
-				snap.Nodes[i] = core.CatalogNode{ID: "node:" + id, CardID: id}
-				snap.Edges[i] = core.CatalogEdge{FromID: "database:warehouse", ToID: "node:" + id, Kind: "contains"}
-			}
+			snap := largeCatalogSnapshot(count)
 			cp := controlPlaneGraphQL{}
 			b.ReportAllocs()
 			for b.Loop() {
