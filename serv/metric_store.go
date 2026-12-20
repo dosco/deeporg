@@ -1,0 +1,292 @@
+package serv
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+
+	"github.com/dosco/graphjin/core/v3"
+)
+
+// The active revision and its check are a single record. A check stores a
+// read, never the answer observed on the day the correction was made.
+type metricRevision struct {
+	ID    string           `json:"id"`
+	Rule  metricDefinition `json:"rule"`
+	Check metricCheck      `json:"check"`
+}
+
+type metricCheck struct {
+	Generated bool            `json:"generated,omitempty"`
+	Question  string          `json:"question"`
+	Query     string          `json:"query"`
+	Variables json.RawMessage `json:"variables"`
+	Extract   string          `json:"extract"`
+	Unit      string          `json:"unit"`
+}
+
+type metricBook struct {
+	key, version string
+	Active       []metricRevision          `json:"active"`
+	Previous     map[string]metricRevision `json:"previous,omitempty"`
+}
+
+var (
+	errMetricExists   = errors.New("You already have a metric with that name. Cancel and choose Edit to change its calculation")
+	errMetricConflict = errors.New("Your definitions changed. Refresh and try again")
+	errMetricDisabled = errors.New("Personal metric changes are unavailable for this account")
+)
+
+func (s *graphjinService) metricsEnabled(ctx context.Context) bool {
+	_, ok := artifactUserID(ctx)
+	if !ok || !s.threadsEnabled() || !s.memoryEnabled() {
+		return false
+	}
+	role := runtimeRoleClass(ctx)
+	return systemRootAllowed(s.conf(), "gj_artifacts", systemActionRead, role) &&
+		systemRootAllowed(s.conf(), threadsRootTable, systemActionRead, role) &&
+		systemRootAllowed(s.conf(), threadMessagesRootTable, systemActionRead, role)
+}
+
+func (s *graphjinService) canChangeMetric(ctx context.Context, action string) bool {
+	return s.metricsEnabled(ctx) && !s.conf().Agent.ReadOnly &&
+		systemRootAllowed(s.conf(), "gj_artifacts", action, runtimeRoleClass(ctx)) &&
+		s.checkArtifactKindWritable(artifactKindMemory) == nil
+}
+
+func (s *graphjinService) metricBook(ctx context.Context, namespace string) (metricBook, error) {
+	var b metricBook
+	if !s.metricsEnabled(ctx) {
+		return b, errMetricDisabled
+	}
+	owner, _ := artifactUserID(ctx)
+	account, _ := identityVarString(ctx, "account_id")
+	key, _ := json.Marshal([3]string{owner, account, namespace})
+	b.key = hashString(string(key))
+	rows, err := s.internalStoreRows(ctx, "personal_metrics", `where: { id: { eq: $id } }, limit: 1`, "version document", map[string]any{"id": b.key})
+	if err != nil {
+		return b, fmt.Errorf("read personal definitions: %w", err)
+	}
+	if len(rows) > 0 {
+		b.version = stringMapValue(rows[0], "version")
+		if err := json.Unmarshal([]byte(jsonMapString(rows[0], "document")), &b); err != nil {
+			return b, fmt.Errorf("read personal definitions: %w", err)
+		}
+	}
+	return b, nil
+}
+
+// Both writes and undo compare the version observed before the calculation.
+// A second replica cannot clobber a concurrent edit to this user's book.
+func (s *graphjinService) writeMetricBook(ctx context.Context, ns string, b metricBook) error {
+	doc, err := json.Marshal(b)
+	if err != nil {
+		return err
+	}
+	if len(doc) > 60*1024 {
+		return errors.New("Personal metric storage is full. Remove a definition to make space")
+	}
+	version := taskRandomHex()
+	input := map[string]any{"document": string(doc), "version": version}
+	op := `insert: $input`
+	vars := map[string]any{"input": input}
+	if b.version == "" {
+		input["id"] = b.key
+	} else {
+		op = `where: { id: { eq: $id }, version: { eq: $previous } }, update: $input`
+		vars["id"], vars["previous"] = b.key, b.version
+	}
+	_, err = s.internalStoreMutationRows(ctx, "personal_metrics", op, "id", vars)
+	if err != nil {
+		// The first write races on a unique key instead of a version.
+		// Inspect the winner rather than parsing dialect-specific errors.
+		if b.version == "" {
+			if current, readErr := s.metricBook(ctx, ns); readErr == nil && current.version != "" {
+				return errMetricConflict
+			}
+		}
+		return fmt.Errorf("write personal definitions: %w", err)
+	}
+	check, err := s.metricBook(ctx, ns)
+	if err != nil {
+		return err
+	}
+	if check.version != version {
+		return errMetricConflict
+	}
+	return nil
+}
+
+func (s *graphjinService) undoMetric(ctx context.Context, ns, id string) error {
+	if !s.canChangeMetric(ctx, systemActionDelete) {
+		return errMetricDisabled
+	}
+	b, err := s.metricBook(ctx, ns)
+	if err != nil {
+		return err
+	}
+	for i, m := range b.Active {
+		if m.ID != id {
+			continue
+		}
+		if previous, ok := b.Previous[id]; ok {
+			b.Active[i] = previous
+			delete(b.Previous, id)
+		} else {
+			b.Active = slices.Delete(b.Active, i, i+1)
+		}
+		return s.writeMetricBook(ctx, ns, b)
+	}
+	return errMetricConflict
+}
+
+func (s *graphjinService) learnMetric(ctx context.Context, ns, question, correction string) (metricRevision, metricExecution, error) {
+	return s.saveMetric(ctx, ns, question, correction, "", false)
+}
+
+func (s *graphjinService) saveMetric(ctx context.Context, ns, question, correction, expectedID string, createOnly bool) (metricRevision, metricExecution, error) {
+	var zero metricRevision
+	if !s.canChangeMetric(ctx, systemActionInsert) {
+		return zero, metricExecution{}, errMetricDisabled
+	}
+	name, text := metricCorrection(correction)
+	inferred := name == ""
+	if inferred {
+		name = metricSubject(question)
+		if name == "" {
+			return zero, metricExecution{}, errors.New("This question needs more than a single total. Give the metric a name, for example “Define MRR as sum mrr_cents on subscriptions where status = active”")
+		}
+		text = correction
+	}
+	d, err := parseMetric(name, text)
+	if err != nil {
+		return zero, metricExecution{}, err
+	}
+	// In a count question "we only count active subscriptions" means
+	// rows. In an amount question such as MRR it qualifies the measure.
+	if d.Operation == "sum" && d.Column == "" && d.matches(metricSubject(question)) &&
+		strings.HasPrefix(strings.ToLower(metricWords(question)), "how many ") &&
+		strings.Contains(" "+strings.ToLower(metricWords(text))+" ", " count ") {
+		d.Operation = "count"
+	}
+	b, err := s.metricBook(ctx, ns)
+	if err != nil {
+		return zero, metricExecution{}, err
+	}
+	index := slices.IndexFunc(b.Active, func(old metricRevision) bool { return metricKey(old.Rule.Name) == metricKey(name) })
+	// When a question used the initials of a longer name, correct that
+	// definition instead of creating a new exact name that shadows it.
+	if index < 0 && (inferred || expectedID != "") && metricSubject(question) != "" {
+		match, matchErr := matchMetric(b.Active, name)
+		if matchErr == nil && match.ID != "" {
+			index = slices.IndexFunc(b.Active, func(m metricRevision) bool { return m.ID == match.ID })
+		}
+	}
+	if expectedID != "" {
+		if index < 0 || b.Active[index].ID != expectedID {
+			return zero, metricExecution{}, errMetricConflict
+		}
+		question = b.Active[index].Check.Question
+	}
+	d, err = s.bindMetric(ctx, d)
+	if err != nil {
+		return zero, metricExecution{}, err
+	}
+	if index >= 0 {
+		d.Name = b.Active[index].Rule.Name
+	}
+	q, vars := d.query()
+	generated := !d.matches(metricSubject(question)) || len(question) > 256
+	if expectedID != "" && b.Active[index].Check.Generated {
+		generated = true
+	}
+	if generated {
+		question = "What is my " + d.Name + "?"
+	}
+	m := metricRevision{
+		ID: taskRandomHex(), Rule: d,
+		Check: metricCheck{
+			Generated: generated, Question: question, Query: q, Variables: vars,
+			Extract: d.Table + ".0." + d.Operation + "_" + d.Column, Unit: d.Unit,
+		},
+	}
+	value, err := s.readMetric(ctx, ns, q, vars, d.Table, d.Operation+"_"+d.Column)
+	if err != nil {
+		return zero, metricExecution{}, err
+	}
+	if index >= 0 {
+		if !s.canChangeMetric(ctx, systemActionUpdate) {
+			return zero, metricExecution{}, errMetricDisabled
+		}
+		old := b.Active[index]
+		if old.Check.Query == q && string(old.Check.Variables) == string(vars) && old.Rule.Unit == d.Unit && slices.Equal(old.Rule.Types, d.Types) {
+			value.Unchanged = true
+			return old, value, nil
+		}
+		// A retry of the same creation is harmless. A different calculation
+		// under the same normalized name requires an explicit edit.
+		if createOnly {
+			return zero, metricExecution{}, errMetricExists
+		}
+		if b.Previous == nil {
+			b.Previous = make(map[string]metricRevision)
+		}
+		delete(b.Previous, old.ID)
+		b.Previous[m.ID] = old
+		b.Active[index] = m
+	} else {
+		b.Active = append(b.Active, m)
+	}
+	selected, err := matchMetric(b.Active, metricSubject(m.Check.Question))
+	if err != nil || selected.ID != m.ID {
+		return zero, metricExecution{}, errors.New("Please use the full metric name to distinguish your definitions")
+	}
+	if err = s.writeMetricBook(ctx, ns, b); err != nil {
+		return zero, metricExecution{}, err
+	}
+	return m, value, nil
+}
+
+// Carry the successful read through to the action trail. The response
+// formatter must not reconstruct evidence from what we intended to run.
+type metricExecution struct {
+	ID, Query, ParametersHash, Value string
+	Unchanged                        bool // A retry of a save must not offer to undo the original edit.
+}
+
+// Re-execute as the current caller. An empty result, blocked field or changed
+// result shape is not evidence of zero. Preserve integer precision for money.
+func (s *graphjinService) readMetric(ctx context.Context, ns, query string, vars json.RawMessage, table, field string) (metricExecution, error) {
+	rc := &core.RequestConfig{}
+	if ns != "" {
+		rc.SetNamespace(ns)
+	}
+	result, err := s.gj().GraphQL(withAgentCaller(ctx), query, vars, rc)
+	if err != nil || result == nil || len(result.Errors) > 0 {
+		return metricExecution{}, errMetricUnavailable
+	}
+	// A one-row result alone does not prove that the database aggregated
+	// the measure. Require the compiled field to be the requested function.
+	columns := result.Columns()
+	op, _, ok := strings.Cut(field, "_")
+	if !ok || (op != "sum" && op != "count") || len(columns) != 1 ||
+		columns[0].Root != table || columns[0].Name != field || columns[0].Aggregate != op {
+		return metricExecution{}, errMetricUnavailable
+	}
+	var data map[string][]map[string]json.RawMessage
+	if json.Unmarshal(result.Data, &data) != nil || len(data[table]) != 1 {
+		return metricExecution{}, errMetricUnavailable
+	}
+	n := string(data[table][0][field])
+	if strings.TrimSpace(n) == "" || n == "null" {
+		return metricExecution{}, errMetricEmpty
+	}
+	var v json.Number
+	if json.Unmarshal([]byte(n), &v) != nil || v.String() == "" {
+		return metricExecution{}, errMetricUnavailable
+	}
+	return metricExecution{ID: taskRandomHex(), Query: query, ParametersHash: hashString(string(vars)), Value: v.String()}, nil
+}

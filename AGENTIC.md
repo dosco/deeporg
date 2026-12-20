@@ -448,6 +448,85 @@ agent answers can be rated. `GET /api/v1/agent/feedback` lists your reports (an
 admin's lists everyone's); `?format=corpus` returns the wrong-answer reports as
 draft lead-corpus cases, ready for an oracle.
 
+### Personal metric definitions
+
+In a regular console chat, ask “What's our MRR?” and then say “For MRR, use
+only active subscriptions.” If the table has a matching measure such as
+`mrr_cents` and a `status` column, DeepORG runs the calculation, shows the
+result and saves the definition for your future chats. You can also choose
+**Wrong → Remember for me** on an answer. **Send feedback** files a feedback
+report that admins can read. Saving a personal metric creates no such report.
+The existing access rules for thread history still apply.
+
+To enter a calculation, open **Memory → Personal metrics → New metric**.
+Choose an example or fill in the name and calculation. Use **Edit** to
+revise an existing metric and **Restore previous** to reverse that edit.
+You can also type a complete definition in chat.
+
+```text
+Define MRR as sum mrr_cents on subscriptions where status = active
+Define open orders as count orders where status = open
+Define paid invoices as count invoices where paid = true and region = west
+```
+
+Each rule covers a single table and a sum or count with up to eight equality
+filters joined by `and`. A row count uses the primary key. A sum of a column
+ending in `_cents` displays as dollars. Other sums keep their stored units.
+Use an unambiguous table name. A number by itself, an exclusion with several
+possible meanings or a calculation that returns no number cannot be saved.
+
+Direct questions such as “Show me my MRR” use the exact name first, then
+the initials of a longer name. If several names have those initials, ask
+again using the full name. Rankings, breakdowns and date ranges stay with
+the regular agent. Each direct answer runs a fresh database aggregate with
+your current permissions. An unavailable source or incompatible column
+blocks the answer. A definition belongs to one user, account and namespace.
+It does not set a team default or apply to watches, tasks or agent profiles.
+
+**Run check** replays the original question, or a generated standalone
+question, through the same selection logic without chat history or a model
+call. It compares the chosen revision, executed query, parameters, unit and
+answer with the saved calculation run on current data. This catches a change
+in method even if the totals happen to agree. It checks adherence to the
+rule you supplied. You decide whether that rule describes your business.
+**Undo** restores the previous version or removes a new metric. One previous
+version is kept for each definition.
+
+A follow-up correction in chat checks the revision that produced the
+previous answer. If you edited the definition in another tab, review it
+in **Memory** before trying again. Switching the console identity clears
+the chat and any unsent draft. For regular users, stored threads, messages,
+runs and feedback require a matching user ID and account ID. A thread
+created without an account remains available to its owner without an
+account. Admins retain their existing access to conversations and reports.
+
+The feature uses the agent, lead, threads, artifacts and memory settings.
+Read-only mode and a lock on memory writes prevent changes. The console
+lists definitions with `GET /api/v1/agent/metrics`. Use `POST` on the same
+route with a JSON body such as one of the following. A `message_id` is
+optional for a complete definition. When correcting an answer that used a
+personal metric, the server reads the revision from the stored answer.
+For a direct edit, include the current revision's `id`. In either case a
+stale edit returns HTTP 409. Creating a different calculation with the
+same name also returns HTTP 409. Repeating the same creation is safe.
+Use the active revision's `id` for checks and undo.
+
+```json
+{"action":"learn","correction":"Define open orders as count orders where status = open"}
+```
+
+```json
+{"action":"learn","message_id":"<answer id>","correction":"sum mrr_cents on subscriptions where status = active"}
+```
+
+```json
+{"action":"check","id":"<revision id>"}
+```
+
+```json
+{"action":"undo","id":"<revision id>"}
+```
+
 ### Write Approvals
 
 With `agent.write_approval: required` (the default in agentic mode), the agent

@@ -1,6 +1,6 @@
 ---
 title: "Lead Agent"
-description: "The lead agent holds the conversation, your skills and your memories, and asks a stateless data worker the questions. Every part of it is readable and writable through GraphQL."
+description: "The lead agent holds the conversation, your skills and your memories, and asks a stateless data worker the questions."
 nav_group: "agentic"
 doc_kind: "guide"
 weight: 6
@@ -19,12 +19,10 @@ None of the conversation reaches a worker. The lead resolves "that customer" or
 Questions it sends together run in parallel. The lead never computes aggregates
 itself; it asks a worker, and the worker computes them in the database.
 
-Everything the lead keeps is a row in the graph: skills and memories in
-`gj_artifacts`, conversations in `gj_thread`, `gj_thread_message`, and
-`gj_thread_run`. A GUI that lists, edits, and shares them needs only
-`/api/v1/graphql`. REST is left for the actions that are not row writes:
-starting a turn, following or cancelling a run, and finding an agent's home
-thread.
+The console uses GraphQL to manage skills and memories in `gj_artifacts`
+and conversations in `gj_thread`, `gj_thread_message` and `gj_thread_run`.
+It uses REST to start a turn, follow or cancel a run, find an agent's home
+thread and manage [personal metrics](#personal-metrics).
 
 {{< verified by="TestLeadKeepsConversationStateOutOfWorkers" file="agent/lead_test.go" >}}
 {{< verified by="TestLeadFansOutQuestionsInParallel" file="agent/lead_test.go" >}}
@@ -35,7 +33,7 @@ thread.
 
 | Setting | What `POST /api/v1/agent` and `ask_graphjin_agent` run |
 |---------|--------------------------------------------------------|
-| `agent.lead.enabled: true` | The lead, for every call: console chat, other thread turns, single questions, and watch routines. The worker is reachable only through the lead's questions. |
+| `agent.lead.enabled: true` | The lead handles conversations, single questions and watch routines. Direct questions about personal metrics in a regular console thread can run the saved calculation without a model call. |
 | `agent.lead.enabled: false` | The worker, directly, for single self-contained questions. Conversations, memories, skills, and agent profiles are unavailable. |
 
 In `dev` and `agentic` modes the default follows `agent.enabled`, so the lead is
@@ -173,11 +171,77 @@ and in the response's `memories` field.
 {{< verified by="TestMemoryScopesAndPublishing" file="serv/memory_test.go" >}}
 {{< verified by="TestLeadRemembersOnlyOnWritableTurns" file="agent/lead_test.go" >}}
 
+## Personal metrics
+
+You can teach DeepORG how you calculate a number. In the SaaS Ops demo,
+ask “What's our MRR?” in a regular chat. Then say “For MRR, use only active
+subscriptions.” DeepORG adds up the monthly recurring revenue of active
+subscriptions and shows you the calculation. Open a new chat and ask
+“What's our MRR?” again. DeepORG runs the same calculation on the latest
+data you can read.
+
+You can also select **Wrong** under an answer. **Remember for me** saves
+a calculation for your chats. **Send feedback** sends a report that admins
+can read. Saving a calculation leaves the team's definitions alone. Anyone
+who already has permission to read the thread can still read its messages.
+
+### How to add or change a calculation
+
+Open **Memory → Personal metrics → New metric**. Choose an example or enter
+a name and a calculation using the table and column names in your catalog.
+
+| Metric name | Calculation |
+| --- | --- |
+| MRR | `sum mrr_cents on subscriptions where status = active` |
+| Open orders | `count orders where status = open` |
+| Paid invoices | `count invoices where paid = true and region = west` |
+
+Select **Save metric** to check the calculation against your data. A sum
+of a column ending in `_cents` displays as dollars. A row count uses the
+table's primary key. You can use one table and up to eight equality
+conditions joined with `and`. If a table name matches multiple sources,
+DeepORG tells you the name is ambiguous and leaves the calculation unsaved.
+
+**Edit** changes the calculation. **Restore previous** brings back the prior
+version. DeepORG keeps one previous version per metric. **Remove** appears
+when there is no earlier version. When you correct a personal metric in
+your next message or choose **Remember for me**, DeepORG checks which
+version produced the answer. If that version has changed, open **Memory**
+to review the latest calculation before you edit it.
+
+### Which definition does chat use?
+
+DeepORG looks for the exact name first. It also recognizes initials of
+names with three or more words. If your definitions for monthly recurring
+revenue and monthly renewal revenue both match “MRR”, DeepORG asks you to
+use the full name. Rankings, breakdowns and time ranges go to the regular
+agent. A question like “MRR by plan” needs its own calculation.
+
+**Run check** asks the saved question again without chat history. DeepORG
+compares the selected definition, query, filters, units and answer with
+the saved calculation on current data. A passing check means DeepORG still
+follows your rule. You decide whether the rule fits your business.
+
+Definitions belong to your user, account and namespace. A change in your
+permissions can limit the rows you see or block the calculation. The
+feature requires the agent, lead, threads, artifacts and memory. It applies
+to your own regular web chats. Agent profiles, pinned tasks, scheduled
+watches and MCP requests do not use these definitions.
+
+{{< verified by="TestPersonalMetricChatAndManagement" file="serv/metric_test.go" >}}
+{{< verified by="TestPersonalMetricRevisionEdit" file="serv/metric_test.go" >}}
+{{< verified by="TestPersonalMetricCorrectOriginalRevision" file="serv/metric_integrity_test.go" >}}
+{{< verified by="TestPersonalMetricCallerPermissions" file="serv/metric_test.go" >}}
+
 ## Threads
 
 A thread is a persistent conversation. Threads, their messages, and their runs
-are three GraphQL roots, enabled with `threads.enabled`. The rows are the
-caller's own; an admin can read every owner's.
+are three GraphQL roots, enabled with `threads.enabled`. You can read your
+own conversations and feedback in the current account. An admin can read
+conversations and feedback across accounts. Switching the console identity
+clears the open chat and unsent draft.
+
+{{< verified by="TestPersonalMetricThreadAccountIsolation" file="serv/metric_integrity_test.go" >}}
 
 | Root | Fields | Writes |
 |------|--------|--------|

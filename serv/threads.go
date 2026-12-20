@@ -183,6 +183,12 @@ func (s *graphjinService) threadStoreRow(ctx context.Context, id string) (map[st
 	return rows[0], nil
 }
 
+// Thread IDs are global, but the same user ID can exist in multiple accounts.
+// Check both keys for the thread and its stored messages, runs and feedback.
+func matchesThreadOwner(row map[string]any, ownerID, accountID string) bool {
+	return ownerID != "" && stringMapValue(row, "owner_id") == ownerID && stringMapValue(row, "account_id") == accountID
+}
+
 // threadForCaller returns a thread the caller owns; admins may read any.
 func (s *graphjinService) threadForCaller(ctx context.Context, id string) (map[string]any, error) {
 	row, err := s.ownedThreadStoreRow(ctx, id)
@@ -205,7 +211,8 @@ func (s *graphjinService) ownedThreadStoreRow(ctx context.Context, id string) (m
 	if err != nil {
 		return nil, err
 	}
-	if row == nil || (stringMapValue(row, "owner_id") != ownerID && !s.identityRoleIsAdmin(ctx)) {
+	accountID, _ := identityVarString(ctx, "account_id")
+	if row == nil || (!matchesThreadOwner(row, ownerID, accountID) && !s.identityRoleIsAdmin(ctx)) {
 		return nil, errThreadNotFound
 	}
 	return row, nil
@@ -487,7 +494,8 @@ func (s *graphjinService) runForCaller(ctx context.Context, runID string) (map[s
 	if err != nil {
 		return nil, err
 	}
-	if row == nil || (stringMapValue(row, "owner_id") != ownerID && !s.identityRoleIsAdmin(ctx)) {
+	accountID, _ := identityVarString(ctx, "account_id")
+	if row == nil || (!matchesThreadOwner(row, ownerID, accountID) && !s.identityRoleIsAdmin(ctx)) {
 		return nil, errRunNotFound
 	}
 	return row, nil

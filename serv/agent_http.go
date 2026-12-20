@@ -59,11 +59,12 @@ type agentStatusResponse struct {
 	AvailableSystemRoots []string                `json:"available_system_roots,omitempty"`
 	BlockedSystemRoots   []string                `json:"blocked_system_roots,omitempty"`
 	// Starters are first questions drawn from the connected tables.
-	Starters        []string                 `json:"starters,omitempty"`
-	EvalFingerprint string                   `json:"eval_fingerprint,omitempty"`
-	Selection       *gjagent.SelectionConfig `json:"selection,omitempty"`
-	ThreadsEnabled  bool                     `json:"threads_enabled"`
-	MemoryEnabled   bool                     `json:"memory_enabled"`
+	Starters                []string                 `json:"starters,omitempty"`
+	EvalFingerprint         string                   `json:"eval_fingerprint,omitempty"`
+	Selection               *gjagent.SelectionConfig `json:"selection,omitempty"`
+	ThreadsEnabled          bool                     `json:"threads_enabled"`
+	MemoryEnabled           bool                     `json:"memory_enabled"`
+	PersonalMetricsWritable bool                     `json:"personal_metrics_writable"`
 	// LeadEnabled says whether this endpoint holds a conversation. Without the
 	// lead a request carrying history or a thread is refused, so a client that
 	// means to send either can find out here first.
@@ -109,9 +110,11 @@ func (s1 *HttpService) apiV1AgentStatus(ns *string) http.Handler {
 		status := agentStatusFromConfig(agentConfigFromService(s.conf()), ns, s.agentClientFactory != nil)
 		status.ThreadsEnabled = s.threadsEnabled()
 		status.MemoryEnabled = s.memoryEnabled()
+		ctx := s.applyIdentityContext(r.Context())
+		status.PersonalMetricsWritable = s.conf().agentEnabled() && s.canChangeMetric(ctx, systemActionInsert)
 		// The same identity a run gets (see apiV1Agent): without it a signed-in
 		// admin's token reads here as role "user" with no admin roots.
-		if profile := s.agentCapabilityProfile(s.applyIdentityContext(r.Context())); profile != nil {
+		if profile := s.agentCapabilityProfile(ctx); profile != nil {
 			status.RoleClass = profile.RoleClass
 			status.AllowedActions = append([]string(nil), profile.AllowedActions...)
 			status.AvailableSystemRoots = append([]string(nil), profile.AvailableSystemRoots...)
@@ -120,7 +123,7 @@ func (s1 *HttpService) apiV1AgentStatus(ns *string) http.Handler {
 		status.EvalFingerprint = agentEvalFingerprint(status)
 		// Suggestions are for the page and say nothing about how the agent
 		// is set up, so they stay out of the fingerprint.
-		if auth.IsAuth(s.applyIdentityContext(r.Context())) {
+		if auth.IsAuth(ctx) {
 			status.Starters = s.agentStarters()
 		}
 		_ = json.NewEncoder(w).Encode(status)
@@ -207,11 +210,12 @@ func (s1 *HttpService) apiV1Agent(ns *string) http.Handler {
 		taskResolved := err == nil
 		var runner graphjinAgentRunner
 		if err == nil {
-			runner, err = s.agentEntryRunner(agentConfigFromService(s.conf()))
-		}
-		if err == nil && threadRef.ThreadID != "" {
-			s.agentThreadTurn(ctx, w, r, threadRef.ThreadID, req, taskWarm, runner, start)
-			return
+			runner, err = s.agentRunnerBeforeBudget(agentConfigFromService(s.conf()))
+			if err == nil && threadRef.ThreadID != "" {
+				s.agentThreadTurn(ctx, w, r, threadRef.ThreadID, req, taskWarm, runner, start)
+				return
+			}
+			runner = s.withBudgets(runner)
 		}
 		if err == nil && isSSERequest(r) {
 			s.agentSSE(ctx, w, req, taskWarm, runner, start)

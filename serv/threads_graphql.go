@@ -86,11 +86,13 @@ func (h threadControlPlane) queryRows(ctx context.Context, root core.ManagedQuer
 		return nil, nil
 	}
 	admin := s.identityRoleIsAdmin(ctx)
+	accountID, _ := identityVarString(ctx, "account_id")
 	// Scope in the store: the caller's rows, narrowed to one thread when the
 	// query names it, so reading a thread never loads every message.
 	scope := map[string]any{}
 	if !admin {
 		scope["owner_id"] = map[string]any{"eq": "$owner_id"}
+		scope["account_id"] = map[string]any{"eq": "$thread_account"}
 	}
 	threadID := stringWhere(root.Where, "thread_id")
 	var (
@@ -114,7 +116,7 @@ func (h threadControlPlane) queryRows(ctx context.Context, root core.ManagedQuer
 	if threadID != "" && root.Table != threadsRootTable {
 		scope["thread_id"] = map[string]any{"eq": "$thread_id"}
 	}
-	args, vars := threadScopeArgs(scope, ownerID, threadID)
+	args, vars := threadScopeArgs(scope, ownerID, accountID, threadID)
 	var rows []map[string]any
 	var err error
 	if order != "" {
@@ -127,7 +129,7 @@ func (h threadControlPlane) queryRows(ctx context.Context, root core.ManagedQuer
 	}
 	out := make([]map[string]any, 0, len(rows))
 	for _, row := range rows {
-		if !admin && stringMapValue(row, "owner_id") != ownerID {
+		if !admin && !matchesThreadOwner(row, ownerID, accountID) {
 			continue
 		}
 		out = append(out, shape(row))
@@ -136,14 +138,14 @@ func (h threadControlPlane) queryRows(ctx context.Context, root core.ManagedQuer
 }
 
 // threadScopeArgs renders the store filter for a scope built from the
-// placeholders $owner_id and $thread_id.
-func threadScopeArgs(scope map[string]any, ownerID, threadID string) (string, map[string]any) {
+// placeholders $owner_id, $thread_account and $thread_id.
+func threadScopeArgs(scope map[string]any, ownerID, accountID, threadID string) (string, map[string]any) {
 	if len(scope) == 0 {
 		return "", nil
 	}
 	args := "where: { "
 	first := true
-	for _, key := range []string{"id", "owner_id", "thread_id"} {
+	for _, key := range []string{"id", "owner_id", "account_id", "thread_id"} {
 		cond, ok := scope[key].(map[string]any)
 		if !ok {
 			continue
@@ -158,6 +160,7 @@ func threadScopeArgs(scope map[string]any, ownerID, threadID string) (string, ma
 	vars := map[string]any{}
 	if _, ok := scope["owner_id"]; ok {
 		vars["owner_id"] = ownerID
+		vars["thread_account"] = accountID
 	}
 	if threadID != "" {
 		vars["thread_id"] = threadID

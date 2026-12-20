@@ -52,6 +52,8 @@ var agentOpenAPITypeNames = map[reflect.Type]string{
 	reflect.TypeOf(gjagent.Response{}):          "AgentResponse",
 	reflect.TypeOf(threadAgentResponse{}):       "AgentThreadResponse",
 	reflect.TypeOf(agentStatusResponse{}):       "AgentStatus",
+	reflect.TypeOf(metricView{}):                "AgentMetric",
+	reflect.TypeOf(metricCommand{}):             "AgentMetricCommand",
 	reflect.TypeOf(gjagent.ActionEvent{}):       "AgentActionEvent",
 	reflect.TypeOf(experienceResponse{}):        "AgentExperience",
 	reflect.TypeOf(experienceSummaryResponse{}): "AgentExperienceSummary",
@@ -394,6 +396,28 @@ func agentOpenAPIPaths() map[string]any {
 				},
 			},
 		},
+		routeAgentMetrics: map[string]any{
+			"x-graphjin-feature": "metrics",
+			"get": map[string]any{
+				"operationId": "listPersonalMetrics", "tags": agentTag, "summary": "List your private metric definitions and check questions",
+				"responses": map[string]any{
+					"200": jsonResponse("Your active definitions.", objectOf(map[string]any{"metrics": arrayOf(ref("AgentMetric")), "writable": prop("boolean", "Whether you may save a definition.")}, "metrics", "writable")),
+					"403": jsonResponse("Personal learning is unavailable.", errorBody()),
+				},
+			},
+			"post": map[string]any{
+				"operationId": "managePersonalMetric", "tags": agentTag, "summary": "Learn, check or undo a private calculation",
+				"description": "Use learn with a correction. Supply message_id to correct an answer, or id to edit a specific revision. Use check or undo with the current revision id. A complete definition can read “Define revenue as sum amount_cents on invoices where status = paid”.",
+				"requestBody": map[string]any{"required": true, "content": jsonContent(ref("AgentMetricCommand"))},
+				"responses": map[string]any{
+					"200": jsonResponse("The learned metric, replay verdict or undo result.", map[string]any{"oneOf": []any{ref("AgentMetric"), objectOf(map[string]any{"verdict": prop("string", "Replay result.")}, "verdict"), objectOf(map[string]any{"undone": prop("boolean", "Change undone.")}, "undone")}}),
+					"400": jsonResponse("Invalid correction.", errorBody()),
+					"403": jsonResponse("Action unavailable.", errorBody()),
+					"404": jsonResponse("Answer unavailable.", errorBody()),
+					"409": jsonResponse("Definition changed or the metric name is already in use.", errorBody()),
+				},
+			},
+		},
 		routeAgentFeedback: map[string]any{
 			"x-graphjin-feature": "threads",
 			"get": map[string]any{
@@ -564,7 +588,7 @@ func TestAgentOpenAPICoversEveryAgentRoute(t *testing.T) {
 	if err := json.Unmarshal(agentOpenAPISpec, &doc); err != nil {
 		t.Fatal(err)
 	}
-	for _, route := range []string{routeAgent, routeAgentStatus, routeAgentRuns, routeAgentProfiles, routeAgentApprovals, routeAgentFeedback, routeAgentExperience, routeNotifications, routeAgentReliability} {
+	for _, route := range []string{routeAgent, routeAgentStatus, routeAgentRuns, routeAgentProfiles, routeAgentApprovals, routeAgentFeedback, routeAgentMetrics, routeAgentExperience, routeNotifications, routeAgentReliability} {
 		found := false
 		for path := range doc.Paths {
 			if path == route || strings.HasPrefix(path, strings.TrimSuffix(route, "/")+"/") {

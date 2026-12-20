@@ -21,7 +21,8 @@ func configStoreTableNames(conf *Config) []string {
 	if conf == nil || !conf.Core.Artifacts.Enabled {
 		return nil
 	}
-	names := []string{"artifacts", "revisions"}
+	// Keep the private table protected if threads or memory are later disabled.
+	names := []string{"artifacts", "revisions", "personal_metrics"}
 	if configWatchesEnabled(conf) {
 		names = append(names, "watches", "watch_events")
 	}

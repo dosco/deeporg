@@ -8,7 +8,7 @@ weight: 5
 
 DeepORG's built-in agent - the server-side agent - runs the catalog-first discovery loop **inside DeepORG** and exposes it as a single MCP tool, `ask_graphjin_agent`, and a single REST endpoint, `POST /api/v1/agent`. Instead of your client chaining `query_catalog` → `query_catalog(id)` → `validate_where_clause` → `execute_saved_query` itself, you send one instruction and DeepORG discovers, validates, executes, and returns a typed, evidence-backed answer.
 
-With `agent.lead.enabled` on (the default in `dev` and `agentic` modes), every call runs the [lead agent](/agentic/lead-agent/), which holds the conversation, your skills, and your memories, and sends this loop self-contained questions. This page describes the data worker behind it.
+With `agent.lead.enabled` on (the default in `dev` and `agentic` modes), the [lead agent](/agentic/lead-agent/) holds the conversation, your skills and your memories. It sends this loop self-contained questions. In a regular console thread, a direct question about a [personal metric](/agentic/lead-agent/#personal-metrics) can run its calculation without calling a model. This page describes the data worker behind it.
 
 It is enabled by default in `dev` and `agentic` modes. Use it when you want DeepORG to orchestrate discovery in one caller-scoped, auditable call; use the [MCP tools](/agentic/mcp/) directly when you want to drive the loop step by step yourself. Production mode keeps its existing opt-in behavior.
 
@@ -176,9 +176,42 @@ A proposed change can carry `expect`: a read query, the number to read from it, 
 
 {{< verified by="TestBudgetRefusesRunsOverTheDailyCap" file="serv/budgets_test.go" >}}
 
+## Personal metric API
+
+With threads and memory enabled, `GET /api/v1/agent/metrics` lists the
+signed-in user's [personal metrics](/agentic/lead-agent/#personal-metrics).
+The response includes `writable` and a list of active definitions under
+`metrics`. Each definition has a revision `id` and a check question.
+
+To save a definition, send JSON to `POST /api/v1/agent/metrics`.
+
+```json
+{"action":"learn","correction":"Define MRR as sum mrr_cents on subscriptions where status = active"}
+```
+
+The server returns the definition, its current value and its revision ID.
+Repeating the same request keeps the original revision. Trying to create a
+different calculation with the same name returns HTTP 409.
+To correct a chat answer, include its `message_id`. If the answer used a
+personal metric, the server checks the revision that produced the answer.
+To edit a definition directly, include its current `id` and keep the same
+metric name. Both kinds of edits return HTTP 409 if the revision has
+changed. Fetch the list and review the latest calculation before retrying.
+Use the same endpoint to check the current revision or undo it.
+
+```json
+{"action":"check","id":"<revision id>"}
+```
+
+```json
+{"action":"undo","id":"<revision id>"}
+```
+
+{{< verified by="TestPersonalMetricChatAndManagement" file="serv/metric_test.go" >}}
+
 ## OpenAPI description
 
-`GET /api/v1/openapi.json` describes every agent endpoint that is switched on — ask, status, run events and cancel, profile home threads, approvals and feedback — beside the saved-query REST endpoints, as OpenAPI 3.1. The schemas come from the server's own Go types, and a test checks that real responses validate against them, so a client generated from the spec matches what the server sends. The console's API page renders it.
+`GET /api/v1/openapi.json` describes every agent endpoint that is switched on — ask, status, run events and cancel, profile home threads, approvals, personal metrics and feedback — beside the saved-query REST endpoints, as OpenAPI 3.1. The schemas come from the server's own Go types, and a test checks that real responses validate against them, so a client generated from the spec matches what the server sends. The console's API page renders it.
 
 {{< verified by="TestAgentOpenAPISchemasAcceptWhatTheServerSends" file="serv/agent_openapi_test.go" >}}
 

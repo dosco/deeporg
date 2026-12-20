@@ -113,11 +113,8 @@ export function parseSSEFrame(frame) {
   }
 }
 
-// Everything below reads and writes through the graph: threads are the
-// gj_thread / gj_thread_message / gj_thread_run roots, and memories, skills
-// and agent profiles are gj_artifacts rows of their kind. Only starting a
-// turn (POST /api/v1/agent), following or cancelling a run, and finding a
-// profile's home thread are REST actions.
+// Threads, memories, skills and agent profiles are GraphQL resources.
+// Personal metrics use a separate owner-only REST endpoint.
 
 async function gql(query, variables = {}) {
   const payload = await graphqlRequest(query, variables);
@@ -140,7 +137,7 @@ function scoped(row, ref) {
   return { ...row, scope: row.tier === "approved" ? "team" : "personal", mine: Boolean(ref) && row.owner_ref === ref };
 }
 
-const threadFields = "id title profile status channel active_run_id unread last_message_at last_seen_at created_at updated_at";
+const threadFields = "id title profile status channel owner_ref active_run_id unread last_message_at last_seen_at created_at updated_at";
 
 // Persistent threads (threads.enabled). A thread's stored messages are the
 // conversation history, so threaded requests send thread_id instead of
@@ -197,6 +194,18 @@ export async function runsForThread(threadID) {
 export async function listFeedback() {
   const payload = await fetchJSON("/api/v1/agent/feedback");
   return payload?.feedback || [];
+}
+
+export function listPersonalMetrics() {
+  return fetchJSON("/api/v1/agent/metrics");
+}
+
+export function changePersonalMetric(command) {
+  return fetchJSON("/api/v1/agent/metrics", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(command),
+  });
 }
 
 // sendFeedback rates an agent answer. The server records the question, the

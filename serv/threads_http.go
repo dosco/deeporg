@@ -185,6 +185,10 @@ func (s *graphjinService) agentThreadTurn(ctx context.Context, w http.ResponseWr
 		writeThreadResult(w, http.StatusOK, nil, err)
 		return
 	}
+	if s.metricsEnabled(ctx) && privateMetricThread(ctx, run.thread) && req.TaskID == "" && len(req.Context) == 0 {
+		runner = metricChat{s: s, next: runner, threadID: threadID}
+	}
+	runner = s.withBudgets(runner)
 	settle := func(ctx context.Context, resp gjagent.Response, err error) (gjagent.Response, error) {
 		return s.settleAgentResponse(ctx, req, taskWarm, resp, err)
 	}

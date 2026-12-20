@@ -124,18 +124,29 @@ func (h artifactControlPlane) upsertFeedback(ctx context.Context, root core.Mana
 	return artifactProjectionRow(input, s.identityRoleIsAdmin(ctx)), nil
 }
 
-// feedbackReport reads the rated answer and the conversation before it from
-// the thread. Only the owner's own agent answers can be rated.
-func (s *graphjinService) feedbackReport(ctx context.Context, ownerID, messageID string) (map[string]any, error) {
+// Both operator feedback and private corrections start with an answer
+// written by the service in the caller's own thread.
+func (s *graphjinService) feedbackAnswer(ctx context.Context, ownerID, messageID string) (map[string]any, error) {
 	rows, err := s.internalStoreRows(ctx, "messages", `where: { id: { eq: $id } }, limit: 1`, messageStoreFields, map[string]any{"id": messageID})
 	if err != nil {
 		return nil, err
 	}
-	if len(rows) == 0 || stringMapValue(rows[0], "owner_id") != ownerID || stringMapValue(rows[0], "role") != "assistant" {
+	accountID, _ := identityVarString(ctx, "account_id")
+	if len(rows) == 0 || !matchesThreadOwner(rows[0], ownerID, accountID) || stringMapValue(rows[0], "role") != "assistant" {
 		return nil, errFeedbackMessageNotFound
 	}
-	answer := rows[0]
+	return rows[0], nil
+}
+
+// feedbackReport reads the rated answer and the conversation before it from
+// the thread. Only the owner's own agent answers can be rated.
+func (s *graphjinService) feedbackReport(ctx context.Context, ownerID, messageID string) (map[string]any, error) {
+	answer, err := s.feedbackAnswer(ctx, ownerID, messageID)
+	if err != nil {
+		return nil, err
+	}
 	threadID := stringMapValue(answer, "thread_id")
+	accountID := stringMapValue(answer, "account_id")
 	seq := int64MapValue(answer, "seq")
 	earlier, err := s.internalStoreAllRowsOrdered(ctx, "messages", `where: { thread_id: { eq: $thread_id } }`, messageStoreFields, "seq",
 		map[string]any{"thread_id": threadID})
@@ -145,7 +156,7 @@ func (s *graphjinService) feedbackReport(ctx context.Context, ownerID, messageID
 	var turns []map[string]any
 	question := ""
 	for _, row := range earlier {
-		if int64MapValue(row, "seq") >= seq || stringMapValue(row, "owner_id") != ownerID {
+		if int64MapValue(row, "seq") >= seq || !matchesThreadOwner(row, ownerID, accountID) {
 			continue
 		}
 		turns = append(turns, map[string]any{"role": stringMapValue(row, "role"), "content": stringMapValue(row, "content")})
@@ -191,8 +202,9 @@ func (s *graphjinService) listFeedback(ctx context.Context) ([]map[string]any, e
 		return nil, nil
 	}
 	admin := s.identityRoleIsAdmin(ctx)
-	args := `where: { kind: { eq: "feedback" }, owner_id: { eq: $owner_id } }`
-	vars := map[string]any{"owner_id": ownerID}
+	accountID, _ := identityVarString(ctx, "account_id")
+	args := `where: { kind: { eq: "feedback" }, owner_id: { eq: $owner_id }, account_id: { eq: $thread_account } }`
+	vars := map[string]any{"owner_id": ownerID, "thread_account": accountID}
 	if admin {
 		args, vars = `where: { kind: { eq: "feedback" } }`, nil
 	}
@@ -202,7 +214,7 @@ func (s *graphjinService) listFeedback(ctx context.Context) ([]map[string]any, e
 	}
 	out := make([]map[string]any, 0, len(rows))
 	for _, row := range rows {
-		if !admin && stringMapValue(row, "owner_id") != ownerID {
+		if !admin && !matchesThreadOwner(row, ownerID, accountID) {
 			continue
 		}
 		report := mapFromAny(parseJSONValue(jsonMapString(row, "content_json")))

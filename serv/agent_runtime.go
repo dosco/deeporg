@@ -122,12 +122,18 @@ var errConversationNeedsLead = errors.New("conversations (thread_id, history) re
 // is the lead over the worker, so the worker is reachable only through the
 // lead's questions; without it the worker is exposed directly.
 func (s *graphjinService) agentEntryRunner(conf gjagent.Config) (graphjinAgentRunner, error) {
+	runner, err := s.agentRunnerBeforeBudget(conf)
+	return s.withBudgets(runner), err
+}
+
+// The HTTP thread path installs its private metric handler inside the
+// budget boundary once the thread's owner and channel are known.
+func (s *graphjinService) agentRunnerBeforeBudget(conf gjagent.Config) (graphjinAgentRunner, error) {
 	worker, err := newGraphJinAgentRunner(s, conf)
 	if err != nil || !conf.Lead.Enabled {
-		return s.withBudgets(worker), err
+		return worker, err
 	}
-	runner, err := s.threadAgentRunner(conf, worker)
-	return s.withBudgets(runner), err
+	return s.threadAgentRunner(conf, worker)
 }
 
 // threadAgentRunner is what a thread turn runs: the lead, holding the

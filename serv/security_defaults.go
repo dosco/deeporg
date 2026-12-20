@@ -222,7 +222,14 @@ func applyArtifactRoleProjectionDefaults(conf *Config, role string, rt *core.Rol
 		rt.Delete = &core.Delete{Block: true}
 		return
 	}
-	rt.Query.Filters = []string{`{ or: [{ owner_ref: { eq: $user_ref } }, { visibility: { eq: "global" } }, { and: [{ visibility: { eq: "account" } }, { account_ref: { eq: $account_ref } }] }, { and: [{ visibility: { eq: "account" } }, { account_ref: { eq: "" } }] }] }`}
+	// Feedback includes the original conversation. Apply the thread's
+	// account boundary to this copy too, including account-less deployments.
+	rt.Query.Filters = []string{`{ or: [
+		{ and: [{ owner_ref: { eq: $user_ref } }, { or: [{ kind: { neq: "feedback" } }, { account_ref: { eq: $account_ref } }] }] },
+		{ visibility: { eq: "global" } },
+		{ and: [{ visibility: { eq: "account" } }, { account_ref: { eq: $account_ref } }] },
+		{ and: [{ visibility: { eq: "account" } }, { account_ref: { eq: "" } }] }
+	] }`}
 }
 
 func artifactPublicProjectionColumns() []string {

@@ -1,9 +1,12 @@
 import React from "react";
-import { cleanup, render, screen, within } from "@testing-library/react";
+import { act, cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { AgentDisabledAlert, AgentInspector, AnswerFeedback, groupActionsByDelegate, groupThreadsByAgent, ResponseSummaryBadges, starterPrompts, ThinkingMessage, ThreadList } from "./AgentChat";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { MemoryRouter } from "react-router-dom";
+import { writeOperatorIdentity } from "@/services/identity";
+import AgentChat, { AgentDisabledAlert, AgentInspector, AnswerFeedback, groupActionsByDelegate, groupThreadsByAgent, ResponseSummaryBadges, starterPrompts, ThinkingMessage, ThreadList } from "./AgentChat";
 import { ApprovalCard } from "@/components/ApprovalCard";
 import { ConsoleProvider } from "@/components/Layout/console-context";
 
@@ -329,4 +332,86 @@ describe("the agent is off", () => {
     expect(screen.getByText("Agent key is missing")).toBeInTheDocument();
     expect(screen.getByText("DEEPORG_MODEL_KEY")).toBeInTheDocument();
   });
+});
+
+describe("personal metric corrections", () => {
+  it("saves a personal calculation independently of feedback, then undoes it", async () => {
+    const user = userEvent.setup();
+    const onRate = vi.fn();
+    const onMetric = vi.fn().mockResolvedValueOnce({ id: "rev1", name: "MRR", value: "$14,600.00", calculation: "sum of mrr_cents" }).mockResolvedValueOnce({ undone: true });
+    render(<AnswerFeedback messageID="m1" onRate={onRate} onMetric={onMetric} />);
+    await user.click(screen.getByRole("button", { name: "Wrong" }));
+    await user.type(screen.getByRole("textbox"), "We only count active subscriptions");
+    await user.click(screen.getByRole("button", { name: "Remember for me" }));
+    expect(onMetric).toHaveBeenCalledWith({ action: "learn", message_id: "m1", correction: "We only count active subscriptions" });
+    expect(screen.getByRole("status")).toHaveTextContent("$14,600.00");
+    await user.click(screen.getByRole("button", { name: "Undo" }));
+    expect(onMetric).toHaveBeenLastCalledWith({ action: "undo", id: "rev1" });
+    expect(screen.getByRole("status")).toHaveTextContent("undone");
+    expect(onRate).not.toHaveBeenCalled();
+  });
+
+  it("leaves a failed correction editable", async () => {
+    const user = userEvent.setup();
+    render(<AnswerFeedback messageID="m1" onRate={vi.fn()} onMetric={vi.fn().mockRejectedValue(new Error("Specify a calculation"))} />);
+    await user.click(screen.getByRole("button", { name: "Wrong" }));
+    await user.type(screen.getByRole("textbox"), "123");
+    await user.click(screen.getByRole("button", { name: "Remember for me" }));
+    expect(screen.getByText("Specify a calculation")).toBeInTheDocument();
+    expect(screen.getByRole("textbox")).toHaveValue("123");
+  });
+});
+
+it("requires an explicit send to file feedback and never undoes an unchanged rule", async () => {
+  const user = userEvent.setup();
+  const onRate = vi.fn();
+  const onMetric = vi.fn().mockResolvedValue({ id: "r1", name: "MRR", value: "$14,600.00", unchanged: true });
+  render(<AnswerFeedback messageID="m1" onRate={onRate} onMetric={onMetric} />);
+  await user.click(screen.getByRole("button", { name: "Wrong" }));
+  await user.type(screen.getByRole("textbox"), "For MRR, use only active subscriptions");
+  await user.click(screen.getByRole("button", { name: "Remember for me" }));
+  expect(await screen.findByText("Already saved.")).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Undo" })).toBeNull();
+  expect(onRate).not.toHaveBeenCalled();
+  await user.click(screen.getByRole("button", { name: "Wrong" }));
+  await user.click(screen.getByRole("button", { name: "Send feedback" }));
+  expect(onRate).toHaveBeenCalledWith("m1", "down", "");
+});
+
+it("drops personal answers and unsent corrections on an account change", async () => {
+  const user = userEvent.setup();
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const identity = { userId: "alice", role: "user", accountId: "finance" };
+  const thread = { id: "th_1", channel: "web", owner_ref: "alice", title: "Revenue" };
+  const message = { id: "a_1", role: "assistant", content: "Private MRR calculation", status: "answered" };
+  vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
+  vi.stubGlobal("IntersectionObserver", class { observe() {} unobserve() {} disconnect() {} });
+  global.fetch = vi.fn(async (url, options) => {
+    if (url === "/api/v1/agent/status") {
+      return Response.json({ ready: true, threads_enabled: true, personal_metrics_writable: true });
+    }
+    const mine = options.headers["X-Account-ID"] === "finance";
+    return Response.json({ data: { gj_thread: mine ? [thread] : [], gj_thread_message: mine ? [message] : [] } });
+  });
+  try {
+    writeOperatorIdentity(identity);
+    render(
+      <QueryClientProvider client={client}>
+        <ConsoleProvider value={{ bootstrap: { identity: { user_ref: "alice" } } }}>
+          <MemoryRouter initialEntries={["/user/agent?thread=th_1"]}><AgentChat /></MemoryRouter>
+        </ConsoleProvider>
+      </QueryClientProvider>,
+    );
+    expect(await screen.findByText(message.content)).toBeInTheDocument();
+    await user.type(screen.getByPlaceholderText("Ask a question"), "For MRR, use only active subscriptions.");
+    act(() => writeOperatorIdentity({ ...identity, accountId: "sales" }));
+    const composer = await screen.findByPlaceholderText("Ask a question");
+    expect(screen.queryByText(message.content)).toBeNull();
+    expect(composer).toHaveValue("");
+  } finally {
+    cleanup();
+    client.clear();
+    localStorage.clear();
+    vi.unstubAllGlobals();
+  }
 });

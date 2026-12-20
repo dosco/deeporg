@@ -567,6 +567,51 @@
         },
         "type": "object"
       },
+      "AgentMetric": {
+        "additionalProperties": false,
+        "properties": {
+          "calculation": {
+            "type": "string"
+          },
+          "can_restore": {
+            "type": "boolean"
+          },
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "question": {
+            "type": "string"
+          },
+          "unchanged": {
+            "type": "boolean"
+          },
+          "value": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "AgentMetricCommand": {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "type": "string"
+          },
+          "correction": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "message_id": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
       "AgentMineDrop": {
         "additionalProperties": false,
         "description": "MineDrop is one question that did not become a test, and why.",
@@ -1300,6 +1345,9 @@
           "namespace": {
             "type": "string"
           },
+          "personal_metrics_writable": {
+            "type": "boolean"
+          },
           "provider": {
             "type": "string"
           },
@@ -2028,6 +2076,197 @@
         ]
       },
       "x-graphjin-feature": "threads"
+    },
+    "/api/v1/agent/metrics": {
+      "get": {
+        "operationId": "listPersonalMetrics",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "metrics": {
+                      "items": {
+                        "$ref": "#/components/schemas/AgentMetric"
+                      },
+                      "type": "array"
+                    },
+                    "writable": {
+                      "description": "Whether you may save a definition.",
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "metrics",
+                    "writable"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Your active definitions."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "error": {
+                      "description": "What went wrong.",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Personal learning is unavailable."
+          }
+        },
+        "summary": "List your private metric definitions and check questions",
+        "tags": [
+          "agent"
+        ]
+      },
+      "post": {
+        "description": "Use learn with a correction. Supply message_id to correct an answer, or id to edit a specific revision. Use check or undo with the current revision id. A complete definition can read “Define revenue as sum amount_cents on invoices where status = paid”.",
+        "operationId": "managePersonalMetric",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AgentMetricCommand"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/AgentMetric"
+                    },
+                    {
+                      "properties": {
+                        "verdict": {
+                          "description": "Replay result.",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "verdict"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "properties": {
+                        "undone": {
+                          "description": "Change undone.",
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "undone"
+                      ],
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "The learned metric, replay verdict or undo result."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "error": {
+                      "description": "What went wrong.",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Invalid correction."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "error": {
+                      "description": "What went wrong.",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Action unavailable."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "error": {
+                      "description": "What went wrong.",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Answer unavailable."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "error": {
+                      "description": "What went wrong.",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Definition changed or the metric name is already in use."
+          }
+        },
+        "summary": "Learn, check or undo a private calculation",
+        "tags": [
+          "agent"
+        ]
+      },
+      "x-graphjin-feature": "metrics"
     },
     "/api/v1/agent/profiles/{profile_id}/thread": {
       "get": {

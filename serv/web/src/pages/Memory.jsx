@@ -5,6 +5,7 @@ import { DataErrorState, EmptyState, LoadingState, PageHeader, Panel } from "../
 import { addMemory, deleteMemory, listMemories, updateMemory } from "../services/agent";
 import { operatorIdentityKey, useOperatorIdentity } from "../services/identity";
 import { Lock, Plus, Trash2, Users } from "lucide-react";
+import { PersonalMetrics } from "./PersonalMetrics";
 import { Button } from "@/components/ui/button";
 
 // Memory lists the facts the agent recalls in every run: the caller's own
@@ -33,8 +34,9 @@ const Memory = () => {
     <div className="grid max-w-3xl gap-6">
       <PageHeader
         title="Memory"
-        description="Facts the agent remembers."
+        description="Manage the calculations and preferences DeepORG uses in your chats."
       />
+      <PersonalMetrics key={identityKey} identityKey={identityKey} />
       <form className="compose-box grid gap-1 p-2" onSubmit={handleSubmit}>
         <textarea
           value={draft}
@@ -50,7 +52,7 @@ const Memory = () => {
           <Button type="submit" size="sm" className="shrink-0" disabled={!draft.trim() || add.isPending}><Plus aria-hidden="true" />Remember</Button>
         </div>
       </form>
-      <Panel title={memories.length ? `Saved · ${memories.length}` : "Saved"}>
+      <Panel title="Facts and preferences">
         {memoriesQuery.isLoading ? (
           <LoadingState />
         ) : memoriesQuery.error ? (

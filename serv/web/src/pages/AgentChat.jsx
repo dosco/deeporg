@@ -10,6 +10,7 @@ import {
   agentStatus,
   askAgentStream,
   cancelRun,
+  changePersonalMetric,
   createProfile,
   createThread,
   fetchThread,
@@ -67,9 +68,15 @@ const promptStarters = [
   },
 ];
 
+// Thread contents, pending replies and drafts live outside the query cache.
+// Give each operator a fresh chat even when the URL has not changed.
 const AgentChat = () => {
-  const identity = useOperatorIdentity();
-  const identityKey = operatorIdentityKey(identity);
+  const identityKey = operatorIdentityKey(useOperatorIdentity());
+  return <OperatorChat key={identityKey} identityKey={identityKey} />;
+};
+
+const OperatorChat = ({ identityKey }) => {
+  const { bootstrap } = useConsole();
   const [searchParams, setSearchParams] = useSearchParams();
   const linkedTaskID = searchParams.get("task_id") || "";
   const threadID = searchParams.get("thread") || "";
@@ -100,6 +107,11 @@ const AgentChat = () => {
     await sendFeedback(messageID, rating, correction);
     await queryClient.invalidateQueries({ queryKey: ["agent-feedback"] });
   }, [queryClient]);
+  const changeMetric = React.useCallback(async (command) => {
+    const result = await changePersonalMetric(command);
+    await queryClient.invalidateQueries({ queryKey: ["personal-metrics"] });
+    return result;
+  }, [queryClient]);
   const threadsQuery = useQuery({
     queryKey: ["agent-threads", identityKey],
     queryFn: listThreads,
@@ -112,7 +124,8 @@ const AgentChat = () => {
   });
   const profiles = React.useMemo(() => profilesQuery.data || [], [profilesQuery.data]);
   const threads = React.useMemo(() => threadsQuery.data || [], [threadsQuery.data]);
-  const activeProfile = profileForThread(threads.find((thread) => thread.id === threadID), profiles);
+  const activeThread = threads.find((thread) => thread.id === threadID);
+  const activeProfile = profileForThread(activeThread, profiles);
   const [newAgentOpen, setNewAgentOpen] = React.useState(false);
   const [messages, setMessages] = React.useState(initialMessages);
   // After an approval decision the server posts its outcome into the thread;
@@ -134,6 +147,9 @@ const AgentChat = () => {
   const [streamingText, setStreamingText] = React.useState("");
   const [inspection, setInspection] = React.useState(null);
   const [pinnedTaskID, setPinnedTaskID] = React.useState(linkedTaskID);
+  const canRememberMetric = status?.personal_metrics_writable && !pinnedTaskID &&
+    activeThread?.channel === "web" && !activeThread.profile &&
+    activeThread.owner_ref && activeThread.owner_ref === bootstrap?.identity?.user_ref;
   const pinnedTaskQuery = useQuery({
     queryKey: ["mission", "task", identityKey, pinnedTaskID],
     queryFn: () => fetchMissionTask(pinnedTaskID),
@@ -419,6 +435,7 @@ const AgentChat = () => {
                 messages.map((message, index) => (
                   <MessageScrollerItem key={message.id} scrollAnchor={index === messages.length - 1 && !pending}>
                     <ChatMessage message={message} onPinTask={pinTask} onInspect={setInspection} onApprovalDecided={reloadThread}
+                      onMetric={canRememberMetric ? changeMetric : undefined}
                       rating={message.serverID ? ratings[message.serverID] : undefined} onRate={threadsEnabled ? rateAnswer : undefined} />
                   </MessageScrollerItem>
                 ))
@@ -1123,7 +1140,7 @@ export function AgentDisabledAlert({ status }) {
   );
 }
 
-function ChatMessage({ message, onPinTask, onInspect, onApprovalDecided, rating, onRate }) {
+function ChatMessage({ message, onPinTask, onInspect, onApprovalDecided, rating, onRate, onMetric }) {
   const isUser = message.role === "user";
   const response = message.response;
   return (
@@ -1150,7 +1167,7 @@ function ChatMessage({ message, onPinTask, onInspect, onApprovalDecided, rating,
         {response && <NoticeList notices={response.notices} onPinTask={onPinTask} />}
         {/* With no answer the errors already are the message, so they are not repeated. */}
         {hasValue(response?.answer) && response?.errors?.length > 0 && <NoticeFrame title="Agent errors" message={response.errors.map((error) => error.message).filter(Boolean).join(" · ")} variant="destructive" />}
-        {!isUser && message.serverID && onRate && !failedResponse(response) && <AnswerFeedback messageID={message.serverID} rating={rating} onRate={onRate} />}
+        {!isUser && message.serverID && onRate && !failedResponse(response) && <AnswerFeedback messageID={message.serverID} rating={rating} onRate={onRate} onMetric={onMetric} learned={response?.evidence?.personal_metric} />}
       </MessageContent>
     </Message>
   );
@@ -1297,11 +1314,32 @@ function AgentNotice({ notice, onPinTask }) {
 
 // AnswerFeedback rates an answer. "Wrong" asks what the right answer is; the
 // server keeps it with the real conversation so it can become an eval case.
-export function AnswerFeedback({ messageID, rating, onRate }) {
+export function AnswerFeedback({ messageID, rating, onRate, onMetric, learned }) {
   const [correcting, setCorrecting] = React.useState(false);
   const [correction, setCorrection] = React.useState("");
   const [saving, setSaving] = React.useState(false);
   const [error, setError] = React.useState("");
+  const [metric, setMetric] = React.useState(null);
+  const [undone, setUndone] = React.useState(false);
+  const revision = metric ? metric.id : learned?.saved && learned.revision;
+
+  async function updateDefinition(undo) {
+    setError("");
+    setSaving(true);
+    try {
+      const result = await onMetric(undo
+        ? { action: "undo", id: revision }
+        : { action: "learn", message_id: messageID, correction: correction.trim() });
+      setMetric(undo ? null : result);
+      setUndone(undo);
+      setCorrecting(false);
+      setCorrection("");
+    } catch (failure) {
+      setError(failure.message || "The definition couldn't be saved.");
+    } finally {
+      setSaving(false);
+    }
+  }
 
   async function rate(value, text = "") {
     setSaving(true);
@@ -1323,7 +1361,7 @@ export function AnswerFeedback({ messageID, rating, onRate }) {
         className="grid w-full gap-2"
         onSubmit={(event) => {
           event.preventDefault();
-          void rate("down", correction.trim());
+          if (!onMetric) void rate("down", correction.trim());
         }}
       >
         <Textarea
@@ -1333,16 +1371,29 @@ export function AnswerFeedback({ messageID, rating, onRate }) {
           onChange={(event) => setCorrection(event.target.value)}
           className="min-h-16 text-sm"
         />
-        <div className="flex items-center gap-2">
-          <Button type="submit" size="sm" disabled={saving}>Send</Button>
+        {onMetric && <p className="text-xs text-muted-foreground">Remember a calculation just for your chats, such as “For MRR, use only active subscriptions.” Sending feedback shares the correction with admins.</p>}
+        <div className="flex flex-wrap items-center gap-2">
+          {onMetric && <Button type="button" variant="secondary" size="sm" disabled={saving || !correction.trim()} onClick={() => updateDefinition(false)}>Remember for me</Button>}
+          {onMetric
+            ? <Button type="button" size="sm" variant="outline" disabled={saving} onClick={() => rate("down", correction.trim())}>Send feedback</Button>
+            : <Button type="submit" size="sm" disabled={saving}>Send</Button>}
           <Button type="button" size="sm" variant="ghost" disabled={saving} onClick={() => setCorrecting(false)}>Cancel</Button>
-          {error && <span className="text-xs text-destructive">{error}</span>}
+          {error && <span role="alert" className="text-xs text-destructive">{error}</span>}
         </div>
       </form>
     );
   }
   return (
-    <div className="-ml-1.5 flex items-center gap-1 text-xs text-muted-foreground" aria-label="Rate this answer">
+    <div className="-ml-1.5 flex flex-wrap items-center gap-1 text-xs text-muted-foreground" aria-label="Rate this answer">
+      {onMetric && revision && !undone && <div className="flex w-full flex-wrap items-center gap-2 pl-1.5">
+        <span role="status">{metric ? `${metric.name} is ${metric.value} · ${metric.calculation}` : "Personal definition saved."}</span>
+        {metric?.unchanged ? <span>Already saved.</span> : (
+          <Button type="button" size="sm" variant="ghost" disabled={saving} onClick={() => updateDefinition(true)}>Undo</Button>
+        )}
+        <a href="/user/memory" className="underline">View checks</a>
+      </div>}
+      {undone && <span role="status" className="px-1.5">Definition undone.</span>}
+      {error && <span role="alert" className="text-destructive">{error}</span>}
       {rating === "up" && <span className="px-1.5">Marked helpful.</span>}
       {rating === "down" && <span className="px-1.5">Marked wrong.</span>}
       <button type="button" disabled={saving} className={cn("flex items-center gap-1.5 rounded-md px-1.5 py-1 transition-colors hover:bg-accent hover:text-foreground", rating === "up" && "text-success")} onClick={() => void rate("up")}>
@@ -1353,7 +1404,6 @@ export function AnswerFeedback({ messageID, rating, onRate }) {
         <ThumbsDown aria-hidden="true" className="size-3.5" />
         Wrong
       </button>
-      {error && <span className="text-destructive">{error}</span>}
     </div>
   );
 }

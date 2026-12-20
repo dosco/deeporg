@@ -350,7 +350,12 @@ VALUES ('th_old', 'Old', 'user_1', '2026-01-02T03:04:05Z', '2026-01-01T00:00:00Z
 		t.Fatalf("old thread last_seen_at = %+v, want its last message time", seen)
 	}
 	startSQLiteWatchCore(t, svc, svc.dbs()["app"])
-	ctx := threadUserCtx("user_1")
+	// The legacy row has no account. Only the original unscoped owner
+	// should recover it, even if an account later reuses the user ID.
+	if _, err := svc.threadForCaller(threadUserCtx("user_1"), "th_old"); !errors.Is(err, errThreadNotFound) {
+		t.Fatalf("account-scoped read of unscoped thread: %v", err)
+	}
+	ctx := context.WithValue(threadUserCtx("user_1"), core.IdentityVarsKey, map[string]any{})
 	row, err := svc.threadForCaller(ctx, "th_old")
 	if err != nil || row["unread"] != false {
 		t.Fatalf("migrated thread = %+v err=%v", row, err)

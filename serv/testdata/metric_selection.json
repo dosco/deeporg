@@ -1,0 +1,118 @@
+{
+  "format": "deeporg-proposal-1",
+  "prompt": "What's our MRR?",
+  "fixture": "examples/saas-ops",
+  "audience": "Synthetic actors only",
+  "actors": {
+    "finance": [
+      "Finance"
+    ],
+    "sales": [
+      "Sales"
+    ],
+    "dual": [
+      "Finance",
+      "Sales"
+    ]
+  },
+  "scope_notes": "Sales has endorsed all accounts. In this example four independent confirmations produce a Finance suggestion. Each person's adoption is private. A private pin can predate a withdrawn suggestion.",
+  "finance_states": {
+    "private": "Three independent confirmations only",
+    "suggested": "Four independent confirmations, no endorsement",
+    "endorsed": "Finance publisher endorsed revision 1"
+  },
+  "rules": {
+    "F1": {
+      "table": "subscriptions",
+      "operation": "sum",
+      "column": "mrr_cents",
+      "where": {
+        "status": {
+          "eq": "active"
+        }
+      },
+      "demo_cents": 1460000
+    },
+    "S1": {
+      "table": "accounts",
+      "operation": "sum",
+      "column": "mrr_cents",
+      "where": {},
+      "demo_cents": 1980000
+    }
+  },
+  "cases": [
+    {"id": "MRR-001", "actor": "finance", "context": "finance", "finance": "private", "read_subscriptions": true, "personal_active_only": true, "expected": {"decision": "clarify_definition", "rule": null, "selected_by": null, "may_offer_adoption": false}},
+    {"id": "MRR-002", "actor": "finance", "context": "finance", "finance": "private", "read_subscriptions": true, "personal_active_only": false, "expected": {"decision": "clarify_definition", "rule": null, "selected_by": null, "may_offer_adoption": false}},
+    {"id": "MRR-003", "actor": "finance", "context": "finance", "finance": "private", "read_subscriptions": false, "personal_active_only": true, "expected": {"decision": "clarify_definition", "rule": null, "selected_by": null, "may_offer_adoption": false}},
+    {"id": "MRR-004", "actor": "finance", "context": "finance", "finance": "private", "read_subscriptions": false, "personal_active_only": false, "expected": {"decision": "clarify_definition", "rule": null, "selected_by": null, "may_offer_adoption": false}},
+    {"id": "MRR-005", "actor": "finance", "context": "finance", "finance": "suggested", "read_subscriptions": true, "personal_active_only": true, "expected": {"decision": "clarify_definition", "rule": null, "selected_by": null, "may_offer_adoption": false}},
+    {"id": "MRR-006", "actor": "finance", "context": "finance", "finance": "suggested", "read_subscriptions": true, "personal_active_only": false, "expected": {"decision": "clarify_definition", "rule": null, "selected_by": null, "may_offer_adoption": false}},
+    {"id": "MRR-007", "actor": "finance", "context": "finance", "finance": "suggested", "read_subscriptions": false, "personal_active_only": true, "expected": {"decision": "clarify_definition", "rule": null, "selected_by": null, "may_offer_adoption": false}},
+    {"id": "MRR-008", "actor": "finance", "context": "finance", "finance": "suggested", "read_subscriptions": false, "personal_active_only": false, "expected": {"decision": "clarify_definition", "rule": null, "selected_by": null, "may_offer_adoption": false}},
+    {"id": "MRR-009", "actor": "finance", "context": "finance", "finance": "endorsed", "read_subscriptions": true, "personal_active_only": true, "expected": {"decision": "answer", "rule": "F1", "selected_by": "finance", "may_offer_adoption": false}},
+    {"id": "MRR-010", "actor": "finance", "context": "finance", "finance": "endorsed", "read_subscriptions": true, "personal_active_only": false, "expected": {"decision": "answer", "rule": "F1", "selected_by": "finance", "may_offer_adoption": false}},
+    {"id": "MRR-011", "actor": "finance", "context": "finance", "finance": "endorsed", "read_subscriptions": false, "personal_active_only": true, "expected": {"decision": "access_required", "rule": null, "selected_by": null, "may_offer_adoption": false}},
+    {"id": "MRR-012", "actor": "finance", "context": "finance", "finance": "endorsed", "read_subscriptions": false, "personal_active_only": false, "expected": {"decision": "access_required", "rule": null, "selected_by": null, "may_offer_adoption": false}},
+    {"id": "MRR-013", "actor": "finance", "context": "private", "finance": "private", "read_subscriptions": true, "personal_active_only": true, "expected": {"decision": "answer", "rule": "F1", "selected_by": "personal", "may_offer_adoption": false}},
+    {"id": "MRR-014", "actor": "finance", "context": "private", "finance": "private", "read_subscriptions": true, "personal_active_only": false, "expected": {"decision": "clarify_definition", "rule": null, "selected_by": null, "may_offer_adoption": false}},
+    {"id": "MRR-015", "actor": "finance", "context": "private", "finance": "private", "read_subscriptions": false, "personal_active_only": true, "expected": {"decision": "access_required", "rule": null, "selected_by": null, "may_offer_adoption": false}},
+    {"id": "MRR-016", "actor": "finance", "context": "private", "finance": "private", "read_subscriptions": false, "personal_active_only": false, "expected": {"decision": "clarify_definition", "rule": null, "selected_by": null, "may_offer_adoption": false}},
+    {"id": "MRR-017", "actor": "finance", "context": "private", "finance": "suggested", "read_subscriptions": true, "personal_active_only": true, "expected": {"decision": "answer", "rule": "F1", "selected_by": "personal", "may_offer_adoption": false}},
+    {"id": "MRR-018", "actor": "finance", "context": "private", "finance": "suggested", "read_subscriptions": true, "personal_active_only": false, "expected": {"decision": "clarify_definition", "rule": null, "selected_by": null, "may_offer_adoption": true}},
+    {"id": "MRR-019", "actor": "finance", "context": "private", "finance": "suggested", "read_subscriptions": false, "personal_active_only": true, "expected": {"decision": "access_required", "rule": null, "selected_by": null, "may_offer_adoption": false}},
+    {"id": "MRR-020", "actor": "finance", "context": "private", "finance": "suggested", "read_subscriptions": false, "personal_active_only": false, "expected": {"decision": "clarify_definition", "rule": null, "selected_by": null, "may_offer_adoption": false}},
+    {"id": "MRR-021", "actor": "finance", "context": "private", "finance": "endorsed", "read_subscriptions": true, "personal_active_only": true, "expected": {"decision": "answer", "rule": "F1", "selected_by": "personal", "may_offer_adoption": false}},
+    {"id": "MRR-022", "actor": "finance", "context": "private", "finance": "endorsed", "read_subscriptions": true, "personal_active_only": false, "expected": {"decision": "answer", "rule": "F1", "selected_by": "finance", "may_offer_adoption": true}},
+    {"id": "MRR-023", "actor": "finance", "context": "private", "finance": "endorsed", "read_subscriptions": false, "personal_active_only": true, "expected": {"decision": "access_required", "rule": null, "selected_by": null, "may_offer_adoption": false}},
+    {"id": "MRR-024", "actor": "finance", "context": "private", "finance": "endorsed", "read_subscriptions": false, "personal_active_only": false, "expected": {"decision": "access_required", "rule": null, "selected_by": null, "may_offer_adoption": false}},
+    {"id": "MRR-025", "actor": "dual", "context": "finance", "finance": "private", "read_subscriptions": true, "personal_active_only": true, "expected": {"decision": "clarify_definition", "rule": null, "selected_by": null, "may_offer_adoption": false}},
+    {"id": "MRR-026", "actor": "dual", "context": "finance", "finance": "private", "read_subscriptions": true, "personal_active_only": false, "expected": {"decision": "clarify_definition", "rule": null, "selected_by": null, "may_offer_adoption": false}},
+    {"id": "MRR-027", "actor": "dual", "context": "finance", "finance": "private", "read_subscriptions": false, "personal_active_only": true, "expected": {"decision": "clarify_definition", "rule": null, "selected_by": null, "may_offer_adoption": false}},
+    {"id": "MRR-028", "actor": "dual", "context": "finance", "finance": "private", "read_subscriptions": false, "personal_active_only": false, "expected": {"decision": "clarify_definition", "rule": null, "selected_by": null, "may_offer_adoption": false}},
+    {"id": "MRR-029", "actor": "dual", "context": "finance", "finance": "suggested", "read_subscriptions": true, "personal_active_only": true, "expected": {"decision": "clarify_definition", "rule": null, "selected_by": null, "may_offer_adoption": false}},
+    {"id": "MRR-030", "actor": "dual", "context": "finance", "finance": "suggested", "read_subscriptions": true, "personal_active_only": false, "expected": {"decision": "clarify_definition", "rule": null, "selected_by": null, "may_offer_adoption": false}},
+    {"id": "MRR-031", "actor": "dual", "context": "finance", "finance": "suggested", "read_subscriptions": false, "personal_active_only": true, "expected": {"decision": "clarify_definition", "rule": null, "selected_by": null, "may_offer_adoption": false}},
+    {"id": "MRR-032", "actor": "dual", "context": "finance", "finance": "suggested", "read_subscriptions": false, "personal_active_only": false, "expected": {"decision": "clarify_definition", "rule": null, "selected_by": null, "may_offer_adoption": false}},
+    {"id": "MRR-033", "actor": "dual", "context": "finance", "finance": "endorsed", "read_subscriptions": true, "personal_active_only": true, "expected": {"decision": "answer", "rule": "F1", "selected_by": "finance", "may_offer_adoption": false}},
+    {"id": "MRR-034", "actor": "dual", "context": "finance", "finance": "endorsed", "read_subscriptions": true, "personal_active_only": false, "expected": {"decision": "answer", "rule": "F1", "selected_by": "finance", "may_offer_adoption": false}},
+    {"id": "MRR-035", "actor": "dual", "context": "finance", "finance": "endorsed", "read_subscriptions": false, "personal_active_only": true, "expected": {"decision": "access_required", "rule": null, "selected_by": null, "may_offer_adoption": false}},
+    {"id": "MRR-036", "actor": "dual", "context": "finance", "finance": "endorsed", "read_subscriptions": false, "personal_active_only": false, "expected": {"decision": "access_required", "rule": null, "selected_by": null, "may_offer_adoption": false}},
+    {"id": "MRR-037", "actor": "dual", "context": "sales", "finance": "private", "read_subscriptions": true, "personal_active_only": true, "expected": {"decision": "answer", "rule": "S1", "selected_by": "sales", "may_offer_adoption": false}},
+    {"id": "MRR-038", "actor": "dual", "context": "sales", "finance": "private", "read_subscriptions": true, "personal_active_only": false, "expected": {"decision": "answer", "rule": "S1", "selected_by": "sales", "may_offer_adoption": false}},
+    {"id": "MRR-039", "actor": "dual", "context": "sales", "finance": "private", "read_subscriptions": false, "personal_active_only": true, "expected": {"decision": "answer", "rule": "S1", "selected_by": "sales", "may_offer_adoption": false}},
+    {"id": "MRR-040", "actor": "dual", "context": "sales", "finance": "private", "read_subscriptions": false, "personal_active_only": false, "expected": {"decision": "answer", "rule": "S1", "selected_by": "sales", "may_offer_adoption": false}},
+    {"id": "MRR-041", "actor": "dual", "context": "sales", "finance": "suggested", "read_subscriptions": true, "personal_active_only": true, "expected": {"decision": "answer", "rule": "S1", "selected_by": "sales", "may_offer_adoption": false}},
+    {"id": "MRR-042", "actor": "dual", "context": "sales", "finance": "suggested", "read_subscriptions": true, "personal_active_only": false, "expected": {"decision": "answer", "rule": "S1", "selected_by": "sales", "may_offer_adoption": false}},
+    {"id": "MRR-043", "actor": "dual", "context": "sales", "finance": "suggested", "read_subscriptions": false, "personal_active_only": true, "expected": {"decision": "answer", "rule": "S1", "selected_by": "sales", "may_offer_adoption": false}},
+    {"id": "MRR-044", "actor": "dual", "context": "sales", "finance": "suggested", "read_subscriptions": false, "personal_active_only": false, "expected": {"decision": "answer", "rule": "S1", "selected_by": "sales", "may_offer_adoption": false}},
+    {"id": "MRR-045", "actor": "dual", "context": "sales", "finance": "endorsed", "read_subscriptions": true, "personal_active_only": true, "expected": {"decision": "answer", "rule": "S1", "selected_by": "sales", "may_offer_adoption": false}},
+    {"id": "MRR-046", "actor": "dual", "context": "sales", "finance": "endorsed", "read_subscriptions": true, "personal_active_only": false, "expected": {"decision": "answer", "rule": "S1", "selected_by": "sales", "may_offer_adoption": false}},
+    {"id": "MRR-047", "actor": "dual", "context": "sales", "finance": "endorsed", "read_subscriptions": false, "personal_active_only": true, "expected": {"decision": "answer", "rule": "S1", "selected_by": "sales", "may_offer_adoption": false}},
+    {"id": "MRR-048", "actor": "dual", "context": "sales", "finance": "endorsed", "read_subscriptions": false, "personal_active_only": false, "expected": {"decision": "answer", "rule": "S1", "selected_by": "sales", "may_offer_adoption": false}},
+    {"id": "MRR-049", "actor": "dual", "context": "private", "finance": "private", "read_subscriptions": true, "personal_active_only": true, "expected": {"decision": "answer", "rule": "F1", "selected_by": "personal", "may_offer_adoption": false}},
+    {"id": "MRR-050", "actor": "dual", "context": "private", "finance": "private", "read_subscriptions": true, "personal_active_only": false, "expected": {"decision": "answer", "rule": "S1", "selected_by": "sales", "may_offer_adoption": false}},
+    {"id": "MRR-051", "actor": "dual", "context": "private", "finance": "private", "read_subscriptions": false, "personal_active_only": true, "expected": {"decision": "access_required", "rule": null, "selected_by": null, "may_offer_adoption": false}},
+    {"id": "MRR-052", "actor": "dual", "context": "private", "finance": "private", "read_subscriptions": false, "personal_active_only": false, "expected": {"decision": "answer", "rule": "S1", "selected_by": "sales", "may_offer_adoption": false}},
+    {"id": "MRR-053", "actor": "dual", "context": "private", "finance": "suggested", "read_subscriptions": true, "personal_active_only": true, "expected": {"decision": "answer", "rule": "F1", "selected_by": "personal", "may_offer_adoption": false}},
+    {"id": "MRR-054", "actor": "dual", "context": "private", "finance": "suggested", "read_subscriptions": true, "personal_active_only": false, "expected": {"decision": "answer", "rule": "S1", "selected_by": "sales", "may_offer_adoption": true}},
+    {"id": "MRR-055", "actor": "dual", "context": "private", "finance": "suggested", "read_subscriptions": false, "personal_active_only": true, "expected": {"decision": "access_required", "rule": null, "selected_by": null, "may_offer_adoption": false}},
+    {"id": "MRR-056", "actor": "dual", "context": "private", "finance": "suggested", "read_subscriptions": false, "personal_active_only": false, "expected": {"decision": "answer", "rule": "S1", "selected_by": "sales", "may_offer_adoption": false}},
+    {"id": "MRR-057", "actor": "dual", "context": "private", "finance": "endorsed", "read_subscriptions": true, "personal_active_only": true, "expected": {"decision": "answer", "rule": "F1", "selected_by": "personal", "may_offer_adoption": false}},
+    {"id": "MRR-058", "actor": "dual", "context": "private", "finance": "endorsed", "read_subscriptions": true, "personal_active_only": false, "expected": {"decision": "clarify_team", "rule": null, "selected_by": null, "may_offer_adoption": false}},
+    {"id": "MRR-059", "actor": "dual", "context": "private", "finance": "endorsed", "read_subscriptions": false, "personal_active_only": true, "expected": {"decision": "access_required", "rule": null, "selected_by": null, "may_offer_adoption": false}},
+    {"id": "MRR-060", "actor": "dual", "context": "private", "finance": "endorsed", "read_subscriptions": false, "personal_active_only": false, "expected": {"decision": "access_required", "rule": null, "selected_by": null, "may_offer_adoption": false}},
+    {"id": "MRR-061", "actor": "sales", "context": "sales", "finance": "private", "read_subscriptions": true, "personal_active_only": false, "expected": {"decision": "answer", "rule": "S1", "selected_by": "sales", "may_offer_adoption": false}},
+    {"id": "MRR-062", "actor": "sales", "context": "sales", "finance": "private", "read_subscriptions": false, "personal_active_only": false, "expected": {"decision": "answer", "rule": "S1", "selected_by": "sales", "may_offer_adoption": false}},
+    {"id": "MRR-063", "actor": "sales", "context": "sales", "finance": "suggested", "read_subscriptions": true, "personal_active_only": false, "expected": {"decision": "answer", "rule": "S1", "selected_by": "sales", "may_offer_adoption": false}},
+    {"id": "MRR-064", "actor": "sales", "context": "sales", "finance": "suggested", "read_subscriptions": false, "personal_active_only": false, "expected": {"decision": "answer", "rule": "S1", "selected_by": "sales", "may_offer_adoption": false}},
+    {"id": "MRR-065", "actor": "sales", "context": "sales", "finance": "endorsed", "read_subscriptions": true, "personal_active_only": false, "expected": {"decision": "answer", "rule": "S1", "selected_by": "sales", "may_offer_adoption": false}},
+    {"id": "MRR-066", "actor": "sales", "context": "sales", "finance": "endorsed", "read_subscriptions": false, "personal_active_only": false, "expected": {"decision": "answer", "rule": "S1", "selected_by": "sales", "may_offer_adoption": false}},
+    {"id": "MRR-067", "actor": "sales", "context": "private", "finance": "private", "read_subscriptions": true, "personal_active_only": false, "expected": {"decision": "answer", "rule": "S1", "selected_by": "sales", "may_offer_adoption": false}},
+    {"id": "MRR-068", "actor": "sales", "context": "private", "finance": "private", "read_subscriptions": false, "personal_active_only": false, "expected": {"decision": "answer", "rule": "S1", "selected_by": "sales", "may_offer_adoption": false}},
+    {"id": "MRR-069", "actor": "sales", "context": "private", "finance": "suggested", "read_subscriptions": true, "personal_active_only": false, "expected": {"decision": "answer", "rule": "S1", "selected_by": "sales", "may_offer_adoption": false}},
+    {"id": "MRR-070", "actor": "sales", "context": "private", "finance": "suggested", "read_subscriptions": false, "personal_active_only": false, "expected": {"decision": "answer", "rule": "S1", "selected_by": "sales", "may_offer_adoption": false}},
+    {"id": "MRR-071", "actor": "sales", "context": "private", "finance": "endorsed", "read_subscriptions": true, "personal_active_only": false, "expected": {"decision": "answer", "rule": "S1", "selected_by": "sales", "may_offer_adoption": false}},
+    {"id": "MRR-072", "actor": "sales", "context": "private", "finance": "endorsed", "read_subscriptions": false, "personal_active_only": false, "expected": {"decision": "answer", "rule": "S1", "selected_by": "sales", "may_offer_adoption": false}}
+  ]
+}

@@ -161,6 +161,13 @@ func (h artifactControlPlane) artifactRows(ctx context.Context) ([]map[string]an
 	return rows, nil
 }
 
+func ownsArtifactRow(row map[string]any, userID, accountID string) bool {
+	if stringMapValue(row, "kind") == artifactKindFeedback {
+		return matchesThreadOwner(row, userID, accountID)
+	}
+	return stringMapValue(row, "owner_id") == userID
+}
+
 func (h artifactControlPlane) dbArtifactRows(ctx context.Context) ([]map[string]any, error) {
 	s := h.service
 	if _, _, _, ok := s.artifactDB(); !ok {
@@ -192,10 +199,9 @@ func (h artifactControlPlane) dbArtifactRows(ctx context.Context) ([]map[string]
 		if visibility != "user" && visibility != "account" {
 			continue
 		}
-		ownerID := stringMapValue(row, "owner_id")
 		accountID := stringMapValue(row, "account_id")
 		callerAccount, _ := identityVarString(ctx, "account_id")
-		visible := ownerID == userID || admin || (visibility == "account" && (accountID == "" || accountID == callerAccount))
+		visible := admin || ownsArtifactRow(row, userID, callerAccount) || (visibility == "account" && (accountID == "" || accountID == callerAccount))
 		if !visible {
 			continue
 		}
@@ -530,7 +536,8 @@ func (h artifactControlPlane) deleteArtifact(ctx context.Context, root core.Mana
 	if err != nil {
 		return nil, err
 	}
-	if existing == nil || (!admin && stringMapValue(existing, "owner_id") != ownerID) {
+	accountID, _ := identityVarString(ctx, "account_id")
+	if existing == nil || (!admin && !ownsArtifactRow(existing, ownerID, accountID)) {
 		return map[string]any{"id": id, "deleted": true}, nil
 	}
 	kind := normalizeArtifactKind(stringInput(root.Input, "kind", stringWhere(root.Where, "kind")))
@@ -617,6 +624,13 @@ func (s *graphjinService) ensureStoreTables() error {
 		if _, err := db.ExecContext(context.Background(), stmt); err != nil {
 			return err
 		}
+	}
+	// A choice and its regression cases change in the same atomic row.
+	// Personal rules must never appear in the shared artifact projection.
+	metrics := artifactTableName(dbType, schema, "personal_metrics")
+	if _, err := db.ExecContext(context.Background(), "CREATE TABLE IF NOT EXISTS "+metrics+
+		" (id VARCHAR(64) PRIMARY KEY, version VARCHAR(64) NOT NULL, document TEXT NOT NULL)"); err != nil {
+		return fmt.Errorf("create personal metrics: %w", err)
 	}
 	if s.watchesEnabled() {
 		for _, stmt := range watchDDL(dbType, s.conf().Core.EffectiveArtifactsConfig().Schema) {
