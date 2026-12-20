@@ -1,0 +1,273 @@
+package serv
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/dosco/graphjin/core/v3"
+)
+
+// gj_review is a live, permission-filtered view. A native review has no
+// duplicate state here: the original feature owns its decision and effects.
+type reviewControlPlane struct{ service *graphjinService }
+
+func (h reviewControlPlane) ManagedQueryTables() []core.ManagedTable {
+	if h.service == nil || !h.service.notificationsEnabled() {
+		return nil
+	}
+	cols := []core.ManagedColumn{cpCol("id", "text", true)}
+	for _, name := range []string{"kind", "direction", "title", "status", "version", "thread_id", "created_at", "expires_at",
+		"expected_version", "action", "value", "message_id", "question", "target", "route"} {
+		cols = append(cols, cpCol(name, "text", false))
+	}
+	for _, name := range []string{"detail", "actions", "options"} {
+		cols = append(cols, cpCol(name, "json", false))
+	}
+	return []core.ManagedTable{managedTable(reviewsRootTable, cols)}
+}
+
+func (h reviewControlPlane) ManagedMutationTables() []string {
+	if h.service == nil || !h.service.notificationsEnabled() {
+		return nil
+	}
+	return []string{reviewsRootTable}
+}
+
+func (h reviewControlPlane) ExecuteManagedQuery(ctx context.Context, req core.ManagedQueryRequest) (json.RawMessage, error) {
+	s := h.service
+	if !s.reviewAllowed(ctx, systemActionRead) {
+		return nil, errReviewAccess
+	}
+	ns := s.reviewNamespace(ctx)
+	out := map[string]any{}
+	for _, root := range req.Roots {
+		id := stringFromWhere(root.Where, "id")
+		rows := []map[string]any{}
+		if id == "" || strings.HasPrefix(id, "question_") {
+			items, err := s.questionRows(ctx, ns, id, stringFromWhere(root.Where, "thread_id"))
+			if err != nil {
+				return nil, err
+			}
+			rows = append(rows, items...)
+		}
+		if !strings.HasPrefix(id, "question_") && stringFromWhere(root.Where, "kind") != "question" {
+			native, err := s.nativeReviews(ctx, ns, id)
+			if err != nil {
+				return nil, err
+			}
+			rows = append(rows, native...)
+		}
+		out[root.FieldName] = filterRows(applyManagedQuery(rows, root), root.Fields)
+	}
+	return json.Marshal(out)
+}
+
+func (h reviewControlPlane) ExecuteManagedMutation(ctx context.Context, req core.ManagedMutationRequest) (json.RawMessage, error) {
+	if len(req.Roots) != 1 || req.Roots[0].Operation != "update" {
+		return nil, errReviewInput
+	}
+	root := req.Roots[0]
+	cmd, err := decodeReviewCommand(exactWatchReviewID(root.Where), root.Input)
+	if err != nil {
+		return nil, err
+	}
+	row, err := h.service.reviewDecision(ctx, h.service.reviewNamespace(ctx), cmd)
+	if err != nil {
+		if errors.Is(err, errReviewAccess) || errors.Is(err, errReviewStale) || errors.Is(err, errReviewInput) {
+			return nil, err
+		}
+		if errors.Is(err, errPublicationChanged) {
+			return nil, errReviewStale
+		}
+		return nil, errors.New("Could not complete this review. Refresh and check the original item")
+	}
+	return json.Marshal(map[string]any{root.FieldName: filterRow(row, root.Fields)})
+}
+
+func watchReviewVersion(projected map[string]any, part string) string {
+	hash := stringMapValue(projected, part+"_hash")
+	if hash == "" || stringMapValue(projected, part+"_approval") != watchReviewPending {
+		return ""
+	}
+	return reviewKey(hash, stringMapValue(projected, "updated_at"))
+}
+
+func (s *graphjinService) nativeReviews(ctx context.Context, ns, id string) ([]map[string]any, error) {
+	user, _ := artifactUserID(ctx)
+	account, _ := identityVarString(ctx, "account_id")
+	role := runtimeRoleClass(ctx)
+	access := func(root, action string) bool {
+		// A custom role projection may restrict individual fields or rows.
+		// Such decisions stay on the original surface.
+		if rt, ok := securityRoleTable(s.conf(), role, root); ok && !rt.Generated {
+			if action == systemActionRead && rt.Query != nil && (rt.Query.Block || len(rt.Query.Filters) > 0 || len(rt.Query.Columns) > 0) {
+				return false
+			}
+			if action == systemActionUpdate && rt.Update != nil && (rt.Update.Block || len(rt.Update.Filters) > 0 || len(rt.Update.Columns) > 0 || len(rt.Update.Presets) > 0) {
+				return false
+			}
+		}
+		return systemRootAllowed(s.conf(), root, action, role) && (action == systemActionRead || (!controlPlaneTableReadOnly(s.conf(), "", root) && s.reviewAllowed(ctx, systemActionUpdate)))
+	}
+	var items []map[string]any
+	add := func(kind, key, version, title string, detail any, actions ...string) {
+		if id != "" && id != key {
+			return
+		}
+		items = append(items, map[string]any{"id": key, "kind": kind, "version": version, "title": title, "detail": detail,
+			"status": "pending", "direction": "incoming", "actions": actions})
+	}
+	if s.approvalsEnabled() && (id == "" || strings.HasPrefix(id, "approval_")) && access(approvalsRootTable, systemActionRead) && access(approvalsRootTable, systemActionUpdate) {
+		rows, err := s.internalStoreAllRows(ctx, "approvals", `where: {owner_id:{eq:$owner}, status:{eq:"pending"}}`, approvalStoreFields, map[string]any{"owner": user})
+		if err != nil {
+			return nil, err
+		}
+		now := time.Now().UTC()
+		for _, r := range rows {
+			if stringMapValue(r, "owner_id") != user || stringMapValue(r, "account_id") != account || stringMapValue(r, "namespace") != ns || approvalStatus(r, now) != approvalStatusPending {
+				continue
+			}
+			kind := "write"
+			if isConfigApproval(r) {
+				if !s.callerIsAdmin(ctx) {
+					continue
+				}
+				kind = "configuration"
+			}
+			a := approvalAPIRow(r, now)
+			delete(a, "owner_id")
+			delete(a, "delegated_by")
+			delete(a, "decided_by")
+			add(kind, "approval_"+stringMapValue(r, "id"), stringMapValue(r, "hash"), approvalSummaryText(r), a, "approve", "reject")
+		}
+	}
+	if (id == "" || strings.HasPrefix(id, "metric_")) && s.metricsEnabled(ctx) && s.reviewAllowed(ctx, systemActionUpdate) {
+		if publishers := s.metricPublishingTeams(ctx); len(publishers) != 0 {
+			suggestions, err := s.metricSuggestions(ctx, ns, metricBook{}, "")
+			if err != nil {
+				return nil, err
+			}
+			_, reviews, err := s.metricPublicationViews(ctx, ns, publishers, publishers, suggestions)
+			if err != nil {
+				return nil, err
+			}
+			for _, r := range reviews {
+				if r.Pending == nil && len(r.Candidates) == 0 {
+					continue
+				}
+				actions := []string{"endorse", "preview_review"}
+				if r.Pending != nil {
+					actions = []string{"cancel_endorsement"}
+					if slices.ContainsFunc(r.Candidates, func(item metricSuggestion) bool { return item.ID == r.Pending.SuggestionID }) {
+						actions = append(actions, "publish", "preview_review")
+					}
+				}
+				key := reviewKey(account, ns, r.Team, metricKey(r.Name))
+				if r.Name == "Unavailable definition" {
+					key = reviewKey(key, r.Version)
+				}
+				add("metric", "metric_"+key, reviewKey(key, mustMarshalString(r)), r.Name, r, actions...)
+			}
+		}
+	}
+	// Watches have no route namespace. Only show them in the default namespace.
+	if s.watchesEnabled() && ns == "" && (id == "" || strings.HasPrefix(id, "watch_")) && access("gj_watch", systemActionRead) && access("gj_watch", systemActionUpdate) {
+		watches := newWatchControlPlane(s)
+		args := `where: {account_id:{eq:$account}}`
+		vars := map[string]any{"account": account}
+		admin := s.identityRoleIsAdmin(ctx)
+		if !admin {
+			args = `where: {owner_id:{eq:$owner}, account_id:{eq:$account}}`
+			vars["owner"] = user
+		}
+		rows, err := s.internalStoreAllRows(ctx, "watches", args, watchStoreFields, vars)
+		if err != nil {
+			return nil, err
+		}
+		for _, raw := range rows {
+			if stringMapValue(raw, "account_id") != account || (!admin && stringMapValue(raw, "owner_id") != user) {
+				continue
+			}
+			row := watches.projectWatchRow(ctx, raw, admin)
+			for _, part := range []string{"flow", "action"} {
+				version := watchReviewVersion(row, part)
+				if version == "" {
+					continue
+				}
+				detail := map[string]any{"id": row["id"], "hash": row[part+"_hash"], "part": part, "query": row["query"], "saved_query_name": row["saved_query_name"],
+					"variables": jsonFieldValue(row["variables_json"]), "condition": row["condition_js"], "schedule": row["schedule"], "absence": jsonFieldValue(row["absence_json"]),
+					"delivery": jsonFieldValue(row["delivery_json"]), "enrichment": jsonFieldValue(row["enrich_json"]), "preview": row["flow_preview_json"]}
+				actions := []string{"approve", "reject"}
+				if part == "flow" {
+					actions = append(actions, "preview")
+				}
+				add("watch_"+part, "watch_"+part+"_"+stringMapValue(raw, "id"), version, stringMapValue(raw, "name"), detail, actions...)
+			}
+		}
+	}
+	return items, nil
+}
+
+func (s *graphjinService) nativeReviewDecision(ctx context.Context, ns string, cmd reviewCommand) (map[string]any, error) {
+	rows, err := s.nativeReviews(ctx, ns, cmd.ID)
+	if err != nil {
+		return nil, err
+	}
+	if len(rows) != 1 {
+		return nil, errReviewAccess
+	}
+	r := rows[0]
+	if stringMapValue(r, "version") != cmd.Version || !slices.Contains(r["actions"].([]string), cmd.Action) {
+		return nil, errReviewStale
+	}
+	var result any
+	switch r["kind"] {
+	case "write", "configuration":
+		a := r["detail"].(map[string]any)
+		row, e := s.decideApproval(ctx, stringMapValue(a, "id"), cmd.Action, cmd.Version)
+		if e != nil {
+			return nil, e
+		}
+		result = map[string]any{"status": row["status"], "outcome": row["outcome"]}
+	case "metric":
+		review := r["detail"].(metricReview)
+		if cmd.Action == "preview_review" || cmd.Action == "endorse" {
+			if !slices.ContainsFunc(review.Candidates, func(item metricSuggestion) bool {
+				return item.ID == cmd.Target && (review.Pending == nil || review.Pending.SuggestionID == cmd.Target)
+			}) {
+				return nil, errReviewStale
+			}
+		}
+		if cmd.Action == "publish" || cmd.Action == "cancel_endorsement" {
+			if review.Pending == nil || review.Pending.ID != cmd.Target {
+				return nil, errReviewStale
+			}
+		}
+		result, err = s.metricPublicationCommand(ctx, ns, metricCommand{Action: cmd.Action, Team: review.Team, Version: review.Version, ID: cmd.Target})
+	case "watch_flow", "watch_action":
+		d := r["detail"].(map[string]any)
+		part := stringMapValue(d, "part")
+		decision := map[string]any{"decision": cmd.Action, "expected_" + part + "_hash": d["hash"]}
+		if cmd.Action == "preview" && cmd.Value != "" {
+			var samples []map[string]any
+			if len(cmd.Value) > 12000 || json.Unmarshal([]byte(cmd.Value), &samples) != nil || len(samples) == 0 || len(samples) > 10 {
+				return nil, errReviewInput
+			}
+			decision["samples_json"] = samples
+		}
+		root := core.ManagedMutationRoot{Table: "gj_watch", Operation: "update",
+			Where: map[string]any{"id": map[string]any{"eq": d["id"]}},
+			Input: map[string]any{part + "_review_json": decision}}
+		_, err = newWatchControlPlane(s).reviewWatchAtVersion(ctx, root, cmd.Version)
+	default:
+		return nil, errReviewInput
+	}
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{"id": cmd.ID, "status": "recorded", "detail": result}, nil
+}

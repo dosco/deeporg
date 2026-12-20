@@ -17,6 +17,13 @@ import (
 
 const runEventPollInterval = 500 * time.Millisecond
 
+// These fields are handled only by the service. A UI choice is tied to
+// the revision the user saw and is never an instruction for a model.
+type agentThreadRef struct {
+	ThreadID             string `json:"thread_id,omitempty" jsonschema:"description=Run the turn in this thread (create it with the gj_thread GraphQL root). Its stored history replaces any history in the body\\, and the turn is stored with its run."`
+	MetricChoiceRevision string `json:"metric_choice_revision,omitempty" jsonschema:"description=For a team choice button send the displayed metric_choices revision with thread_id and the corresponding team reply. A stale choice cannot run a different calculation."`
+}
+
 // threadAgentResponse is the agent response of a threaded run, tagged with the
 // thread and run it belongs to.
 type threadAgentResponse struct {
@@ -178,19 +185,25 @@ func writeSSERaw(w http.ResponseWriter, flusher http.Flusher, seq int64, event s
 // agentThreadTurn serves POST /api/v1/agent with a thread_id: the turn is
 // recorded in the thread and streamed (SSE) or returned (JSON) as usual.
 func (s *graphjinService) agentThreadTurn(ctx context.Context, w http.ResponseWriter, r *http.Request,
-	threadID string, req gjagent.Request, taskWarm taskWarmStart, runner graphjinAgentRunner, start time.Time,
+	ref agentThreadRef, req gjagent.Request, taskWarm taskWarmStart, runner graphjinAgentRunner, start time.Time,
 ) {
+	threadID := ref.ThreadID
 	run, err := s.prepareThreadRun(ctx, threadID, &req)
 	if err != nil {
 		writeThreadResult(w, http.StatusOK, nil, err)
 		return
 	}
-	if s.metricsEnabled(ctx) && privateMetricThread(ctx, run.thread) && req.TaskID == "" && len(req.Context) == 0 {
-		runner = metricChat{s: s, next: runner, threadID: threadID}
+	if req.TaskID == "" && len(req.Context) == 0 && privateMetricThread(ctx, run.thread) {
+		req.ReviewRoutes = s.reviewRouteNames(ctx)
 	}
+	runner = metricChat{s: s, next: runner, thread: run.thread, choiceRevision: ref.MetricChoiceRevision}
 	runner = s.withBudgets(runner)
 	settle := func(ctx context.Context, resp gjagent.Response, err error) (gjagent.Response, error) {
-		return s.settleAgentResponse(ctx, req, taskWarm, resp, err)
+		resp, err = s.settleAgentResponse(ctx, req, taskWarm, resp, err)
+		if err == nil {
+			s.prepareReviewDraft(ctx, req, &resp)
+		}
+		return resp, err
 	}
 	var emit threadRunEmit
 	sse := isSSERequest(r)

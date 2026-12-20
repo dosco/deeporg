@@ -217,6 +217,7 @@ func (s *graphjinService) buildCoreOptionsFor(dbs map[string]*sql.DB, managedDBs
 	threads := newThreadControlPlane(live)
 	approvals := approvalControlPlane{service: live}
 	notifications := notificationControlPlane{service: live}
+	reviews := reviewControlPlane{service: live}
 	revisions := revisionSignalHandler{service: live}
 	opts := []core.Option{
 		core.OptionSetFS(s.fs),
@@ -315,6 +316,8 @@ func (s *graphjinService) buildCoreOptionsFor(dbs map[string]*sql.DB, managedDBs
 		for _, dbName := range s.managedSystemRootDatabases(targetDB) {
 			opts = append(opts, core.OptionSetManagedQueryHandler(dbName, s.guardQuery(notifications)))
 			opts = append(opts, core.OptionSetManagedMutationHandler(dbName, notifications))
+			opts = append(opts, core.OptionSetManagedQueryHandler(dbName, s.guardQuery(reviews)))
+			opts = append(opts, core.OptionSetManagedMutationHandler(dbName, reviews))
 		}
 	}
 	if s.namespace != nil {

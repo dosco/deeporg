@@ -64,6 +64,8 @@ type agentStatusResponse struct {
 	Selection               *gjagent.SelectionConfig `json:"selection,omitempty"`
 	ThreadsEnabled          bool                     `json:"threads_enabled"`
 	MemoryEnabled           bool                     `json:"memory_enabled"`
+	ReviewRankings          []gjagent.ReviewProposal `json:"review_rankings,omitempty"`
+	ReviewRoutes            []string                 `json:"review_routes,omitempty"`
 	PersonalMetricsWritable bool                     `json:"personal_metrics_writable"`
 	// LeadEnabled says whether this endpoint holds a conversation. Without the
 	// lead a request carrying history or a thread is refused, so a client that
@@ -111,6 +113,13 @@ func (s1 *HttpService) apiV1AgentStatus(ns *string) http.Handler {
 		status.ThreadsEnabled = s.threadsEnabled()
 		status.MemoryEnabled = s.memoryEnabled()
 		ctx := s.applyIdentityContext(r.Context())
+		status.ReviewRoutes = s.reviewRouteNames(ctx)
+		for _, name := range status.ReviewRoutes {
+			r, _ := s.reviewRoute(name)
+			if r.Ranking != nil {
+				status.ReviewRankings = append(status.ReviewRankings, gjagent.ReviewProposal{Route: name, Question: r.Ranking.Question, Options: r.Ranking.options()})
+			}
+		}
 		status.PersonalMetricsWritable = s.conf().agentEnabled() && s.canChangeMetric(ctx, systemActionInsert)
 		// The same identity a run gets (see apiV1Agent): without it a signed-in
 		// admin's token reads here as role "user" with no admin roots.
@@ -169,9 +178,7 @@ func (s1 *HttpService) apiV1Agent(ns *string) http.Handler {
 		var req gjagent.Request
 		// thread_id is a service-level field: it selects a persistent thread
 		// whose stored history replaces any history in the body.
-		var threadRef struct {
-			ThreadID string `json:"thread_id"`
-		}
+		var threadRef agentThreadRef
 		body, err := io.ReadAll(io.LimitReader(r.Body, maxReadBytes))
 		if err == nil {
 			defer r.Body.Close() //nolint:errcheck
@@ -185,6 +192,9 @@ func (s1 *HttpService) apiV1Agent(ns *string) http.Handler {
 		}
 		if err == nil && threadRef.ThreadID != "" && !s.threadsEnabled() {
 			err = errors.New("thread_id requires threads.enabled")
+		}
+		if err == nil && threadRef.MetricChoiceRevision != "" && threadRef.ThreadID == "" {
+			err = errors.New("metric_choice_revision requires thread_id")
 		}
 		if err != nil {
 			spanError(span, err)
@@ -212,7 +222,7 @@ func (s1 *HttpService) apiV1Agent(ns *string) http.Handler {
 		if err == nil {
 			runner, err = s.agentRunnerBeforeBudget(agentConfigFromService(s.conf()))
 			if err == nil && threadRef.ThreadID != "" {
-				s.agentThreadTurn(ctx, w, r, threadRef.ThreadID, req, taskWarm, runner, start)
+				s.agentThreadTurn(ctx, w, r, threadRef, req, taskWarm, runner, start)
 				return
 			}
 			runner = s.withBudgets(runner)

@@ -6,6 +6,8 @@ import { DataErrorState, LoadingState, Panel } from "../components/ui";
 import { Button } from "../components/ui/button";
 import { Input } from "../components/ui/input";
 import { Textarea } from "../components/ui/textarea";
+import { MetricSharing, MetricSuggestions } from "./MetricSuggestions";
+import { TeamMetrics } from "./TeamMetrics";
 import { changePersonalMetric, listPersonalMetrics } from "../services/agent";
 
 const examples = [
@@ -46,6 +48,7 @@ function MetricEditor({ original, busy, onSave, onCancel }) {
           onChange={(event) => setDraft({ ...draft, calculation: event.target.value })} />
       </label>
       <p className="text-xs leading-5 text-muted-foreground">Use a sum or count on one table. DeepORG checks the calculation on live data before saving it for your chats.</p>
+      {original.shared_with?.length > 0 && <p className="text-xs text-warning">Changing this calculation withdraws your contributions to {original.shared_with.join(", ")}.</p>}
       <div className="flex flex-wrap items-center gap-2">
         <Button type="submit" size="sm" disabled={busy || !name || !calculation}>{busy ? "Checking…" : editing ? "Save changes" : "Save metric"}</Button>
         <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={onCancel}>Cancel</Button>
@@ -76,12 +79,14 @@ export function PersonalMetrics({ identityKey }) {
       await query.refetch();
     },
     onError: (error) => {
-      if (error.status === 409) void query.refetch();
+      if (error.status === 403 || error.status === 409) void query.refetch();
     },
   });
   if ([401, 403, 404].includes(query.error?.status)) return null;
   if (query.error) return <DataErrorState error={query.error} unavailableMessage="Couldn't load personal metrics." />;
   const writable = query.data?.writable;
+  const teams = query.data?.teams || [];
+  const threshold = query.data?.threshold ?? 3;
   const busy = mutation.isPending;
   const metrics = query.data?.metrics || [];
   function openEditor(item) {
@@ -90,6 +95,7 @@ export function PersonalMetrics({ identityKey }) {
     setEditor(item);
   }
   return (
+    <>
     <Panel title="Personal metrics" action={writable && !editor &&
       <Button size="sm" disabled={busy} onClick={() => openEditor({ name: "", calculation: "" })}><Plus aria-hidden="true" />New metric</Button>
     }>
@@ -102,6 +108,7 @@ export function PersonalMetrics({ identityKey }) {
         )}
         {mutation.error && <p role="alert" className="text-sm text-destructive">{mutation.error.message}</p>}
         {mutation.data?.value && <p role="status" className="text-sm text-success">{mutation.data.unchanged ? "Already saved." : "Saved."} {mutation.data.name} is {mutation.data.value}.</p>}
+        {mutation.data?.shared === false && <p role="status" className="text-sm text-muted-foreground">Contribution withdrawn. Your personal calculation is unchanged.</p>}
         {mutation.data?.undone && <p role="status" className="text-sm text-success">Definition updated.</p>}
         {!editor && metrics.length > 0 && <ul className="grid min-w-0 divide-y divide-border">
           {metrics.map((item) => {
@@ -132,11 +139,30 @@ export function PersonalMetrics({ identityKey }) {
                     </Button>}
                   </>}
                 </div>
+                {query.data?.can_share && !removing && (
+                  <MetricSharing key={JSON.stringify([teams, item.shared_with, threshold])}
+                    item={item} teams={teams} threshold={threshold} busy={busy} onChange={mutation.mutate} />
+                )}
               </div>
             </li>;
           })}
         </ul>}
       </div>
     </Panel>
+    <TeamMetrics query={query} disabled={busy || !!editor} />
+    {teams.length > 0 && (
+      <Panel title="Team suggestions">
+        <div className="grid gap-3">
+          <div className="flex flex-wrap items-center gap-1.5">
+            {teams.map((team) => <span key={team} className="rounded-full bg-muted px-2.5 py-1 text-xs font-medium">{team}</span>)}
+          </div>
+          <p className="text-sm leading-5 text-muted-foreground">
+            Suggestions appear when at least {threshold} people on a team independently contribute the same calculation. Preview values using your access. Adopting saves a personal copy.
+          </p>
+          <MetricSuggestions items={query.data.suggestions || []} writable={writable && !editor && !busy} query={query} />
+        </div>
+      </Panel>
+    )}
+    </>
   );
 }

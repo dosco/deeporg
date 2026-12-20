@@ -2499,6 +2499,8 @@ func startSQLiteWatchCore(t *testing.T, svc *graphjinService, db *sql.DB) {
 		opts = append(opts,
 			core.OptionSetManagedQueryHandler("app", notifications),
 			core.OptionSetManagedMutationHandler("app", notifications),
+			core.OptionSetManagedQueryHandler("app", reviewControlPlane{service: svc}),
+			core.OptionSetManagedMutationHandler("app", reviewControlPlane{service: svc}),
 		)
 	}
 	gj, err := core.NewGraphJin(&svc.conf().Core, db, opts...)

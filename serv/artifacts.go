@@ -632,6 +632,21 @@ func (s *graphjinService) ensureStoreTables() error {
 		" (id VARCHAR(64) PRIMARY KEY, version VARCHAR(64) NOT NULL, document TEXT NOT NULL)"); err != nil {
 		return fmt.Errorf("create personal metrics: %w", err)
 	}
+	for _, stmt := range metricContributionDDL(dbType, schema) {
+		if _, err := db.ExecContext(context.Background(), stmt); err != nil {
+			return fmt.Errorf("create metric contributions: %w", err)
+		}
+	}
+	for _, stmt := range humanReviewDDL(dbType, schema) {
+		if _, err := db.ExecContext(context.Background(), stmt); err != nil {
+			return fmt.Errorf("create human reviews: %w", err)
+		}
+	}
+	for _, stmt := range metricPublicationDDL(dbType, schema) {
+		if _, err := db.ExecContext(context.Background(), stmt); err != nil {
+			return fmt.Errorf("create team metric publications: %w", err)
+		}
+	}
 	if s.watchesEnabled() {
 		for _, stmt := range watchDDL(dbType, s.conf().Core.EffectiveArtifactsConfig().Schema) {
 			if _, err := db.ExecContext(context.Background(), stmt); err != nil {

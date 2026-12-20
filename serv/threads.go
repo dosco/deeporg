@@ -274,7 +274,7 @@ func (s *graphjinService) deleteThread(ctx context.Context, id string) error {
 			return err
 		}
 	}
-	for _, table := range []string{"runs", "messages"} {
+	for _, table := range []string{"human_reviews", "runs", "messages"} {
 		if _, err := s.internalStoreMutationRows(ctx, table, `delete: true, where: { thread_id: { eq: $thread_id } }`, "id",
 			map[string]any{"thread_id": id}); err != nil {
 			return err
@@ -334,14 +334,19 @@ func messageAPIRow(row map[string]any) map[string]any {
 	return out
 }
 
-// threadHistory loads the most recent messages as agent history turns.
-func (s *graphjinService) threadHistory(ctx context.Context, threadID string, turns int) ([]gjagent.Turn, error) {
+// threadHistoryBefore loads the most recent messages preceding a turn.
+// A zero boundary includes the entire conversation up to the current turn.
+func (s *graphjinService) threadHistoryBefore(ctx context.Context, threadID string, turns, before int) ([]gjagent.Turn, error) {
 	if turns <= 0 {
 		return nil, nil
 	}
-	rows, err := s.internalStoreRows(ctx, "messages",
-		fmt.Sprintf(`where: { thread_id: { eq: $thread_id } }, order_by: { seq: desc }, limit: %d`, turns),
-		`role content status`, map[string]any{"thread_id": threadID})
+	scope := "thread_id: { eq: $thread_id }"
+	vars := map[string]any{"thread_id": threadID}
+	if before > 0 {
+		scope += ", seq: { lt: $before }"
+		vars["before"] = before
+	}
+	rows, err := s.internalStoreRows(ctx, "messages", fmt.Sprintf(`where: { %s }, order_by: { seq: desc }, limit: %d`, scope, turns), `role content status`, vars)
 	if err != nil {
 		return nil, err
 	}
@@ -669,13 +674,15 @@ func (s *graphjinService) startThreadSweeper(parent context.Context) {
 			if _, err := s.sweepExpiredRuns(ctx, time.Now()); err != nil && ctx.Err() == nil && s.log != nil {
 				s.log.Warnf("thread run sweep failed: %v", err)
 			}
+			if err := s.sweepReviews(ctx, time.Now().UTC()); err != nil && ctx.Err() == nil && s.log != nil {
+				s.log.Warnf("review sweep failed: %v", err)
+			}
 		}
 	}()
 }
 
-// sweepExpiredRuns fails runs whose replica stopped renewing their lease. Each
-// expired run is claimed with a compare-and-set on its old lease, so exactly
-// one replica fails it. Runs are never re-executed: they may have written data.
+// sweepExpiredRuns settles runs whose replica stopped renewing their lease.
+// Guard each update with the old lease. Never re-execute a lost run.
 func (s *graphjinService) sweepExpiredRuns(ctx context.Context, now time.Time) (int, error) {
 	rows, err := s.internalStoreAllRows(ctx, "runs",
 		`where: { status: { in: ["running", "cancel_requested"] }, lease_until_ms: { lt: $now } }`,
@@ -687,22 +694,38 @@ func (s *graphjinService) sweepExpiredRuns(ctx context.Context, now time.Time) (
 	for _, row := range rows {
 		runID := stringMapValue(row, "id")
 		lease := int64MapValue(row, "lease_until_ms")
+		threadID := stringMapValue(row, "thread_id")
+		status, reason := runStatusFailed, "run lost: the replica executing it stopped"
+		if strings.HasPrefix(runID, reviewRunPrefix) {
+			answered, err := s.hasReviewAnswer(ctx, threadID, runID)
+			if err != nil {
+				return failed, err
+			}
+			if answered {
+				status, reason = runStatusDone, ""
+			}
+		}
 		ts := storeNow()
 		if _, err := s.internalStoreMutationRows(ctx, "runs",
 			`where: { id: { eq: $id }, lease_until_ms: { eq: $lease }, status: { in: ["running", "cancel_requested"] } }, update: $input`, "id",
 			map[string]any{"id": runID, "lease": lease, "input": map[string]any{
-				"status": runStatusFailed, "error": "run lost: the replica executing it stopped",
+				"status": status, "error": reason,
 				"updated_at": ts, "finished_at": ts,
 			}}); err != nil {
 			return failed, err
 		}
 		current, err := s.runStoreRow(ctx, runID)
-		if err != nil || current == nil || stringMapValue(current, "status") != runStatusFailed ||
+		if err != nil || current == nil || stringMapValue(current, "status") != status ||
 			int64MapValue(current, "lease_until_ms") != lease {
 			continue
 		}
+		if status == runStatusDone {
+			if err := s.releaseThreadRun(ctx, threadID, runID); err != nil {
+				return failed, err
+			}
+			continue
+		}
 		failed++
-		threadID := stringMapValue(row, "thread_id")
 		if _, err := s.appendMessage(ctx, messageSpec{
 			ThreadID: threadID, Role: "assistant", Status: runStatusFailed, RunID: runID,
 			Content:   "This run stopped before it finished because the server handling it went away. Ask again to retry.",

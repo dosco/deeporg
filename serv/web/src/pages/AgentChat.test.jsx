@@ -7,6 +7,8 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter } from "react-router-dom";
 import { writeOperatorIdentity } from "@/services/identity";
 import AgentChat, { AgentDisabledAlert, AgentInspector, AnswerFeedback, groupActionsByDelegate, groupThreadsByAgent, ResponseSummaryBadges, starterPrompts, ThinkingMessage, ThreadList } from "./AgentChat";
+import { ChatTeamChoices } from "./TeamMetrics";
+import { ChatMetricSuggestions } from "./MetricSuggestions";
 import { ApprovalCard } from "@/components/ApprovalCard";
 import { ConsoleProvider } from "@/components/Layout/console-context";
 
@@ -412,6 +414,193 @@ it("drops personal answers and unsent corrections on an account change", async (
     cleanup();
     client.clear();
     localStorage.clear();
+    vi.unstubAllGlobals();
+  }
+});
+
+it("renders only fresh authorized chat suggestions and dismisses a single choice", async () => {
+  const user = userEvent.setup();
+  const finance = { id: "finance-id", team: "Finance", contributors: 3, name: "MRR", calculation: "sum mrr_cents on subscriptions" };
+  const other = { ...finance, id: "another-id", team: "Unrelated" };
+  const list = { writable: true, suggestions: [finance, other] };
+  const replies = [list, { dismissed: true }, { writable: true, suggestions: [other] }];
+  global.fetch = vi.fn(async () => Response.json(replies.shift()));
+  render(<QueryClientProvider client={new QueryClient()}><ChatMetricSuggestions ids={["expired-id", "finance-id"]} /></QueryClientProvider>);
+  expect(await screen.findByText(/Finance · 3 contributors/)).toBeInTheDocument();
+  expect(screen.queryByText(/Unrelated/)).toBeNull();
+  await user.click(screen.getByRole("button", { name: "Dismiss" }));
+  expect(await screen.findByText(/Suggestion dismissed for you/)).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Adopt" })).toBeNull();
+  expect(JSON.parse(global.fetch.mock.calls[1][1].body)).toEqual({ action: "dismiss", id: finance.id });
+});
+
+it("expires a preview when the same chat suggestion is revalidated", async () => {
+  const user = userEvent.setup();
+  const client = new QueryClient();
+  const item = { id: "finance-id", team: "Finance", contributors: 3, name: "MRR", calculation: "sum mrr_cents on subscriptions" };
+  global.fetch = vi.fn().mockResolvedValueOnce(Response.json({ writable: true, suggestions: [item] }))
+    .mockResolvedValueOnce(Response.json({ preview: "$19,800.00" }))
+    .mockResolvedValueOnce(Response.json({ writable: true, suggestions: [{ ...item, contributors: 4 }] }))
+    .mockResolvedValueOnce(Response.json({ preview: "$14,600.00" }));
+  render(<QueryClientProvider client={client}><ChatMetricSuggestions ids={[item.id]} /></QueryClientProvider>);
+  await user.click(await screen.findByRole("button", { name: "Preview value" }));
+  expect(await screen.findByText("$19,800.00")).toBeInTheDocument();
+  // A role can lose access to some rows while the formula remains visible.
+  await client.invalidateQueries({ queryKey: ["personal-metrics"] });
+  expect(await screen.findByText(/Finance · 4 contributors/)).toBeInTheDocument();
+  expect(screen.queryByText("$19,800.00")).toBeNull();
+  await user.click(screen.getByRole("button", { name: "Preview value" }));
+  expect(await screen.findByText("$14,600.00")).toBeInTheDocument();
+});
+
+it("retires an earlier suggestion after a personal correction in the same chat", async () => {
+  const user = userEvent.setup();
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const item = { id: "finance-id", team: "Finance", contributors: 3, name: "MRR", calculation: "sum mrr_cents on subscriptions" };
+  const thread = { id: "th_1", channel: "web", owner_ref: "alice", title: "Revenue" };
+  const offer = { id: "a_1", role: "assistant", response: { status: "needs_clarification", answer: "Which MRR?", evidence: { metric_suggestions: [item.id] } } };
+  const response = { status: "answered", answer: "Saved MRR.", evidence: { personal_metric: { revision: "m_1", name: "MRR", saved: true } } };
+  let saved = false;
+  vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
+  vi.stubGlobal("IntersectionObserver", class { observe() {} unobserve() {} disconnect() {} });
+  global.fetch = vi.fn(async (url) => {
+    if (url === "/api/v1/agent/status") return Response.json({ ready: true, threads_enabled: true, personal_metrics_writable: true });
+    if (url === "/api/v1/agent/metrics") return Response.json({ writable: true, suggestions: saved ? [] : [item] });
+    if (url === "/api/v1/agent") {
+      saved = true;
+      return Response.json(response);
+    }
+    const messages = saved ? [offer, { id: "a_2", role: "assistant", response }] : [offer];
+    return Response.json({ data: { gj_thread: [thread], gj_thread_message: messages } });
+  });
+  try {
+    render(
+      <QueryClientProvider client={client}>
+        <ConsoleProvider value={{ bootstrap: { identity: { user_ref: "alice" } } }}>
+          <MemoryRouter initialEntries={["/user/agent?thread=th_1"]}><AgentChat /></MemoryRouter>
+        </ConsoleProvider>
+      </QueryClientProvider>,
+    );
+    expect(await screen.findByRole("button", { name: "Adopt" })).toBeEnabled();
+    await user.type(screen.getByPlaceholderText("Ask a question"), "For MRR, use only active subscriptions.{Enter}");
+    expect(await screen.findByText("Saved MRR.")).toBeInTheDocument();
+    expect(await screen.findByText("No suggestions available right now.")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Adopt" })).toBeNull();
+  } finally {
+    cleanup();
+    client.clear();
+    vi.unstubAllGlobals();
+  }
+});
+
+it("offers only current team revisions and never silently picks the remaining choice", async () => {
+  const user = userEvent.setup();
+  const onChoose = vi.fn();
+  const items = [
+    { team: "Finance", id: "a", calculation: "sum of mrr_cents on subscriptions" },
+    { team: "Sales", id: "b", calculation: "sum of mrr_cents on accounts" },
+  ];
+  const choices = items.map(({ team, id }) => ({ team, revision: id }));
+  const client = new QueryClient();
+  global.fetch = vi.fn().mockResolvedValueOnce(Response.json({ team_defaults: items }))
+    .mockResolvedValueOnce(Response.json({ team_defaults: [items[0]] }));
+  render(<QueryClientProvider client={client}><ChatTeamChoices choices={choices} onChoose={onChoose} /></QueryClientProvider>);
+  await user.click(await screen.findByRole("button", { name: "Use Sales" }));
+  expect(onChoose).toHaveBeenCalledWith("Sales", "b");
+  await client.invalidateQueries({ queryKey: ["personal-metrics"] });
+  expect(await screen.findByText(/available definitions changed/i)).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Use Finance" })).toBeNull();
+  expect(screen.queryByText(items[1].calculation)).toBeNull();
+});
+
+it("sends the displayed revision when a reader chooses a team and keeps their draft", async () => {
+  const user = userEvent.setup();
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const thread = { id: "th_1", channel: "web", owner_ref: "alice", title: "MRR" };
+  const defaults = [
+    { team: "Finance", id: "rev_finance", calculation: "sum of mrr_cents on subscriptions" },
+    { team: "Sales", id: "rev_sales", calculation: "sum of mrr_cents on accounts" },
+  ];
+  const choices = defaults.map(({ team, id }) => ({ team, revision: id }));
+  const messages = [{ id: "a_1", role: "assistant", response: {
+    status: "needs_clarification", answer: "Which MRR?", evidence: { metric_choices: choices },
+  } }];
+  const requests = [];
+  vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
+  vi.stubGlobal("IntersectionObserver", class { observe() {} unobserve() {} disconnect() {} });
+  global.fetch = vi.fn(async (url, options) => {
+    if (url === "/api/v1/agent/status") return Response.json({ ready: true, threads_enabled: true, personal_metrics_writable: false });
+    if (url === "/api/v1/agent/metrics") return Response.json({ team_defaults: defaults });
+    if (url === "/api/v1/agent") {
+      requests.push(JSON.parse(options.body));
+      const response = { status: "answered", answer: "Finance MRR is $14,600." };
+      messages.push({ id: "a_2", role: "assistant", response });
+      return Response.json(response);
+    }
+    return Response.json({ data: { gj_thread: [thread], gj_thread_message: messages } });
+  });
+  try {
+    render(
+      <QueryClientProvider client={client}>
+        <ConsoleProvider value={{ bootstrap: { identity: { user_ref: "alice" } } }}>
+          <MemoryRouter initialEntries={["/user/agent?thread=th_1"]}><AgentChat /></MemoryRouter>
+        </ConsoleProvider>
+      </QueryClientProvider>,
+    );
+    const choose = await screen.findByRole("button", { name: "Use Finance" });
+    await user.type(screen.getByPlaceholderText("Ask a question"), "Next question");
+    await user.click(choose);
+    expect(await screen.findByText("Finance MRR is $14,600.")).toBeInTheDocument();
+    expect(requests).toEqual([{ thread_id: "th_1", instruction: "Use Finance", metric_choice_revision: "rev_finance" }]);
+    expect(screen.getByPlaceholderText("Ask a question")).toHaveValue("Next question");
+  } finally {
+    cleanup();
+    client.clear();
+    vi.unstubAllGlobals();
+  }
+});
+
+it("loads a review answer completed by another tab without resubmitting it", async () => {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const thread = { id: "th_1", channel: "web", owner_ref: "alice", title: "Tickets" };
+  const bootstrap = { identity: { user_ref: "alice" }, workspaces: [{ id: "user", capabilities: ["gj_review"] }] };
+  const review = { id: "question_one", route: "Support", question: "Which comes first?" };
+  const offer = { id: "a_1", role: "assistant", response: { status: "needs_clarification", answer: "Ask Support?", review } };
+  const result = { id: "a_2", role: "assistant", run_id: "run_review_one", response: { status: "answered", answer: "Here are the tickets in deadline order." } };
+  let finished = false;
+  const decisions = [];
+  vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
+  vi.stubGlobal("IntersectionObserver", class { observe() {} unobserve() {} disconnect() {} });
+  global.fetch = vi.fn(async (url, options) => {
+    if (url === "/api/v1/agent/status") return Response.json({ ready: true, threads_enabled: true, review_routes: ["Support"] });
+    const { query } = JSON.parse(options?.body || "{}");
+    if (query?.includes("gj_review")) {
+      if (query.startsWith("mutation")) decisions.push(query);
+      return Response.json({ data: { gj_review: [{
+        id: review.id, kind: "question", direction: "outgoing", thread_id: thread.id, actions: [],
+        status: finished ? "completed" : "running", version: finished ? "v2" : "v1",
+        detail: { ...review, answer: "Deadline", result_run_id: result.run_id },
+      }] } });
+    }
+    return Response.json({ data: { gj_thread: [thread], gj_thread_message: finished ? [offer, result] : [offer] } });
+  });
+  try {
+    render(
+      <QueryClientProvider client={client}>
+        <ConsoleProvider value={{ bootstrap }}>
+          <MemoryRouter initialEntries={["/user/agent?thread=th_1"]}><AgentChat /></MemoryRouter>
+        </ConsoleProvider>
+      </QueryClientProvider>,
+    );
+    expect(await screen.findByText("Continuing in chat")).toBeInTheDocument();
+    finished = true;
+    await act(async () => { await client.invalidateQueries({ queryKey: ["reviews"] }); });
+    expect(await screen.findByText("Completed in chat")).toBeInTheDocument();
+    expect(await screen.findByText(result.response.answer)).toBeInTheDocument();
+    expect(decisions).toEqual([]);
+  } finally {
+    cleanup();
+    client.clear();
     vi.unstubAllGlobals();
   }
 });

@@ -65,6 +65,20 @@ func (s *discoveryState) displayHints() []DisplayHint {
 	return buildDisplayHints(s.lastColumns, mapValue(data))
 }
 
+// RankedDisplay builds a table from an already ordered query result. Keep
+// that order even when a chart would normally be suggested for these columns.
+func RankedDisplay(columns []core.ResultColumn, root string, rows []map[string]any) []DisplayHint {
+	values := make([]any, len(rows))
+	for i, row := range rows {
+		values[i] = row
+	}
+	hints := buildDisplayHints(columns, map[string]any{root: values})
+	for i := range hints {
+		hints[i].Kind = "table"
+	}
+	return hints
+}
+
 func buildDisplayHints(columns []core.ResultColumn, data map[string]any) []DisplayHint {
 	byRoot := map[string][]DisplayColumn{}
 	var roots []string

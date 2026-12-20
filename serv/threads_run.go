@@ -34,8 +34,10 @@ type threadRunEmit func(seq int64, kind string, payload any)
 // instead of running the agent again; Display replaces the instruction as the
 // user message the thread shows.
 type threadRunOptions struct {
-	RunID   string
-	Display string
+	// A continuation sees only the conversation leading up to its original goal.
+	HistoryBefore int
+	RunID         string
+	Display       string
 	// RunAs, when set, gives the agent a different identity than the
 	// thread's owner: a service-identity routine thinks and acts as the
 	// service, while the thread, its messages and its run stay the owner's.
@@ -56,7 +58,7 @@ func (s *graphjinService) prepareThreadRunWith(ctx context.Context, threadID str
 	}
 	// The thread is the authoritative history; a caller-supplied history
 	// would let two clients of one thread disagree about what was said.
-	history, err := s.threadHistory(ctx, threadID, s.conf().Core.EffectiveThreadsConfig().HistoryTurns)
+	history, err := s.threadHistoryBefore(ctx, threadID, s.conf().Core.EffectiveThreadsConfig().HistoryTurns, opts.HistoryBefore)
 	if err != nil {
 		return nil, err
 	}

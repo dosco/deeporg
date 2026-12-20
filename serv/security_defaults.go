@@ -58,7 +58,7 @@ func controlPlaneSourceReadOnly(conf *Config, table string) bool {
 		return configThreadsEnabled(conf) && conf.Core.Artifacts.Source != "" && conf.artifactSourceReadOnly()
 	case approvalsRootTable:
 		return configApprovalsEnabled(conf) && conf.Core.Artifacts.Source != "" && conf.artifactSourceReadOnly()
-	case notificationsRootTable:
+	case notificationsRootTable, reviewsRootTable:
 		return configNotificationsEnabled(conf) && conf.Core.Artifacts.Source != "" && conf.artifactSourceReadOnly()
 	case "gj_artifacts":
 		return conf.Core.Artifacts.Enabled && conf.Core.Artifacts.Source != "" && conf.artifactSourceReadOnly()
@@ -81,7 +81,7 @@ func defaultControlPlaneTableReadOnly(conf *Config, table string) bool {
 		return true
 	case approvalsRootTable:
 		return !configApprovalsEnabled(conf)
-	case notificationsRootTable:
+	case notificationsRootTable, reviewsRootTable:
 		return !configNotificationsEnabled(conf)
 	case "gj_workflow":
 		return !conf.effectiveFeatureCapability(featurecap.KindWorkflows, featurecap.KeyWorkflowWrite)
@@ -581,7 +581,7 @@ func sourceModeSystemRoleNames(conf *Config) []string {
 func ownerScopedSystemRoot(table string) bool {
 	switch strings.ToLower(strings.TrimSpace(table)) {
 	case "gj_artifacts", "gj_watch", "gj_watch_event", "gj_task", "gj_task_entry",
-		threadsRootTable, threadMessagesRootTable, threadRunsRootTable, approvalsRootTable, notificationsRootTable:
+		threadsRootTable, threadMessagesRootTable, threadRunsRootTable, approvalsRootTable, notificationsRootTable, reviewsRootTable:
 		return true
 	default:
 		return false

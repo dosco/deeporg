@@ -1366,7 +1366,7 @@ they inherit that deployment's capabilities rather than OpenAI's.
 | `agent.rate_limit.requests_per_minute` | integer | `0` | Process-local rolling-minute ceiling for outbound model requests; zero disables request limiting |
 | `agent.rate_limit.tokens_per_minute` | integer | `0` | Process-local rolling-minute ceiling charged from provider-reported token usage; zero disables token limiting |
 | `agent.read_only` | boolean | `false` | Force the server-side agent to reject mutations before execution |
-| `agent.write_approval` | string | agentic: `required` (with the artifact store); otherwise `off` | `required` holds every agent application-data and API write, and every change to an existing watch (pause, edit, delete), for the user's approval: the reply is `needs_approval` with a dry-run preview, and only `gj_approval` / `POST /api/v1/agent/approvals/{id}` runs it. `off` runs agent writes directly. `required` needs `artifacts.enabled`. Env `GJ_AGENT_WRITE_APPROVAL` |
+| `agent.write_approval` | string | agentic: `required` (with the artifact store); otherwise `off` | `required` holds every agent application-data and API write, and every change to an existing watch (pause, edit, delete), for the user's approval: the reply is `needs_approval` with a dry-run preview, and `gj_approval`, the Inbox through `gj_review` or `POST /api/v1/agent/approvals/{id}` decides it. `off` runs agent writes directly. `required` needs `artifacts.enabled`. Env `GJ_AGENT_WRITE_APPROVAL` |
 | `agent.write_approval_ttl` | duration | `24h` | How long a held write stays approvable. Env `GJ_AGENT_WRITE_APPROVAL_TTL` |
 | `agent.autonomy` | list | empty (everything asks) | Rules `{action, table, level, max_rows}` that let a dry-run write run at once: `level` is `ask`, `notify` (run, then tell the owner) or `auto` (run and record); `action` is `data.insert`, `data.update` or `data.delete` (API calls always ask); `table` may be `*`; `max_rows` caps the rows the dry run changed. |
 | `agent.budgets.enabled` | bool | agentic: on; otherwise off | Caps model tokens over a rolling 24 hours. A run over a cap is refused as `blocked` with `budget_exceeded`. |
@@ -1608,6 +1608,99 @@ memory:
 | `memory.enabled` | boolean | dev/agentic: artifact setting; prod: `false` | Enable memory artifacts and the lead's recall and `remember`. Requires `agent.lead.enabled` |
 | `memory.recall_limit` | integer | `5` | Memories recalled into a run (also capped at 2 KB in total) |
 | `memory.max_per_owner` | integer | `200` | Maximum memories per owner |
+| `memory.metric_teams` | string list | `[]` | Eligible verified groups for metric suggestions. Empty allows all verified groups. Names match exactly. |
+| `memory.metric_publishers` | list of team and group pairs | `[]` | Grants publishing authority to people in both the business team and its publisher group. No one can publish until you configure a grant. |
+| `memory.metric_suggestion_threshold` | integer | `3` | Minimum distinct contributors per team and calculation. The minimum configurable threshold is 2. |
+
+In source mode, set `identity.group_claims` to the claims your identity
+provider uses for teams (default `[groups]`). For example, with
+`group_claims: [departments]` and `metric_teams: [Finance, Sales]`, a verified
+`departments: [Finance, Engineering]` claim gives access to Finance suggestions.
+Roles, local accounts without groups and client-supplied team names do not
+confer membership. If any source or system root uses account-scoped access,
+team suggestions require a nonempty account claim. Each person must
+explicitly contribute each calculation.
+See [team suggestions](AGENTIC.md#team-suggestions) for the API and withdrawal rules.
+
+For example, allow members of Finance who are also in Accountants to
+review and publish Finance defaults. Use exact names from your identity
+provider. A publisher group is excluded from automatic team discovery
+unless you explicitly include it in `metric_teams`.
+
+```yaml
+identity:
+  group_claims: [departments]
+memory:
+  enabled: true
+  metric_teams: [Finance, Sales]
+  metric_suggestion_threshold: 3
+  metric_publishers:
+    - team: Finance
+      group: Accountants
+    - team: Sales
+      group: Sales leads
+```
+
+Each grant requires distinct, nonempty names. An admin role alone carries
+no publishing permission. The same authorized person can endorse and
+publish. Read-only mode and a lock on memory writes prevent both actions.
+Removing a grant takes away publishing authority. Existing defaults stay
+live until a publisher replaces or removes them. See
+[team defaults](AGENTIC.md#team-defaults) for selection and rollback.
+
+#### Review destinations
+
+Enable private web threads, the lead agent and a writable artifact store.
+Set `review_routes` at the top level of the server configuration. The
+default is an empty list. Existing approvals, metric endorsements and
+watch reviews can appear in Inbox without any routes.
+
+```yaml
+identity:
+  group_claims: [departments]
+review_routes:
+  - name: Support
+    group: Support leads
+    requester_group: Operations
+```
+
+Use a unique destination name and the exact verified group name. Here,
+members of Operations can ask Support and anyone else in Support leads
+can answer. Omit `requester_group` to let any eligible signed-in user ask.
+Admin status alone grants no group membership. Only verified claims count.
+The `gj_review` system root controls access to the shared view. Each
+underlying operation still checks its own permissions. See the
+[review API](AGENTIC.md#human-review-in-chat-and-inbox).
+
+A destination can optionally offer a fixed ranking question. The SaaS Ops
+[agentic config](examples/saas-ops/agentic.yml) pairs it with
+[ticket_sla_context](examples/saas-ops/queries/ticket_sla_context.graphql).
+For example, add this block to the route above.
+
+```yaml
+    ranking:
+      question: "How should we rank the 20 open tickets with the earliest deadlines?"
+      saved_query: ticket_sla_context
+      root: support_tickets
+      columns: [id, subject, severity, sla_due_at]
+      choices:
+        - label: Severity first
+          field: severity
+          priority: [critical, urgent, high, normal, low]
+        - label: Deadline first
+          field: sla_due_at
+```
+
+Use a deployed, parameter-free saved read returning at most 16,000 bytes.
+The selected root must be an ordered list of at most 100 rows. Only the
+listed columns reach the thread. Each choice names a nonempty
+string field. An explicit priority list ranks categories in the given order.
+Without a list, ascending string order works for consistent UTC timestamps.
+Ties keep the saved query's order. A changed query or rule, a missing
+field or an unknown category stops the ranking. The requester must opt in
+before sending and cannot redirect a fixed question.
+
+#### Thread API
 
 Threads are GraphQL roots, owner-scoped (admins may read any thread), so a
 GUI lists and manages conversations through `/api/v1/graphql`:

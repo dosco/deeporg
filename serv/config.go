@@ -171,6 +171,9 @@ type Serv struct {
 	// Server-side GraphJin discovery/answer agent configuration
 	Agent AgentConfig `mapstructure:"agent" jsonschema:"title=GraphJin Agent Configuration"`
 
+	// Verified reviewer groups for the shared Inbox.
+	ReviewRoutes []ReviewRoute `mapstructure:"review_routes" jsonschema:"title=Human review destinations"`
+
 	// Persistent agent memory recalled into every agent run
 	Memory MemoryConfig `mapstructure:"memory" jsonschema:"title=Agent Memory"`
 
@@ -509,9 +512,19 @@ func (c DiscoveryCacheConfig) enabled() bool {
 // catalog_search.semantic embedder when it is enabled and falls back to
 // keyword overlap otherwise.
 type MemoryConfig struct {
-	Enabled     bool `mapstructure:"enabled" jsonschema:"title=Enable Agent Memory,description=Parsed dev and agentic configs default to enabled when artifacts are enabled"`
-	RecallLimit int  `mapstructure:"recall_limit" jsonschema:"title=Recalled Memories Per Run,default=5"`
-	MaxPerOwner int  `mapstructure:"max_per_owner" jsonschema:"title=Max Memories Per Owner,default=200"`
+	MetricPublishers          []MetricPublisherConfig `mapstructure:"metric_publishers" jsonschema:"title=Groups allowed to publish metric defaults for their teams"`
+	MetricSuggestionThreshold int                     `mapstructure:"metric_suggestion_threshold" jsonschema:"title=Independent contributors per team suggestion,default=3,minimum=2"`
+	MetricTeams               []string                `mapstructure:"metric_teams" jsonschema:"title=Eligible group claims for metric contributions,description=An empty list allows all verified groups"`
+	Enabled                   bool                    `mapstructure:"enabled" jsonschema:"title=Enable Agent Memory,description=Parsed dev and agentic configs default to enabled when artifacts are enabled"`
+	RecallLimit               int                     `mapstructure:"recall_limit" jsonschema:"title=Recalled Memories Per Run,default=5"`
+	MaxPerOwner               int                     `mapstructure:"max_per_owner" jsonschema:"title=Max Memories Per Owner,default=200"`
+}
+
+// A publisher must belong to both groups. A business role or a matching
+// account alone is never an endorsement grant.
+type MetricPublisherConfig struct {
+	Team  string `mapstructure:"team" jsonschema:"title=Team whose defaults may be published,required"`
+	Group string `mapstructure:"group" jsonschema:"title=Verified publisher group,required"`
 }
 
 func (c MemoryConfig) effectiveMaxPerOwner() int {
@@ -1228,6 +1241,17 @@ func normalizeAgentConfig(c *Config) error {
 	if c == nil {
 		return nil
 	}
+	if err := validateReviewRoutes(c.ReviewRoutes); err != nil {
+		return err
+	}
+	if c.Memory.MetricSuggestionThreshold < 2 {
+		return fmt.Errorf("memory.metric_suggestion_threshold must be at least 2")
+	}
+	for i, grant := range c.Memory.MetricPublishers {
+		if !validMetricGroup(grant.Team) || !validMetricGroup(grant.Group) || strings.EqualFold(grant.Team, grant.Group) {
+			return fmt.Errorf("memory.metric_publishers[%d] needs distinct team and group names", i)
+		}
+	}
 	if err := gjagent.ValidateStructuredOutputMode(c.Agent.StructuredOutputMode, c.Agent.ResponseFormat); err != nil {
 		return err
 	}
@@ -1422,6 +1446,9 @@ func newViperWithDefaults() *viper.Viper {
 	vi.SetDefault("mcp.oauth.client_id_metadata_documents", true)
 	vi.SetDefault("mcp.oauth.access_token_ttl", time.Hour)
 	vi.SetDefault("mcp.oauth.refresh_token_ttl", 720*time.Hour)
+
+	vi.SetDefault("memory.metric_suggestion_threshold", defaultMetricSuggestionThreshold)
+	vi.SetDefault("memory.metric_teams", []string{})
 
 	// Server-side agent defaults. Parsed dev and agentic configs enable the
 	// endpoint and MCP tool through applyRuntimeModeDefaults.

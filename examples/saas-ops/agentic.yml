@@ -8,3 +8,18 @@ auth:
   development: false
   jwt:
     secret: saas-ops-demo-jwt-secret
+
+review_routes:
+  - name: Support
+    group: Support leads
+    ranking:
+      question: "How should we rank the 20 open tickets with the earliest deadlines?"
+      saved_query: ticket_sla_context
+      root: support_tickets
+      columns: [id, subject, severity, sla_due_at]
+      choices:
+        - label: Severity first
+          field: severity
+          priority: [critical, urgent, high, normal, low]
+        - label: Deadline first
+          field: sla_due_at

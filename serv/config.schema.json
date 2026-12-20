@@ -1592,6 +1592,27 @@
 		},
 		"MemoryConfig": {
 			"properties": {
+				"metric_publishers": {
+					"items": {
+						"$ref": "#/$defs/MetricPublisherConfig"
+					},
+					"type": "array",
+					"title": "Groups allowed to publish metric defaults for their teams"
+				},
+				"metric_suggestion_threshold": {
+					"type": "integer",
+					"minimum": 2,
+					"title": "Independent contributors per team suggestion",
+					"default": 3
+				},
+				"metric_teams": {
+					"items": {
+						"type": "string"
+					},
+					"type": "array",
+					"title": "Eligible group claims for metric contributions",
+					"description": "An empty list allows all verified groups"
+				},
 				"enabled": {
 					"type": "boolean",
 					"title": "Enable Agent Memory",
@@ -1642,6 +1663,25 @@
 			"additionalProperties": false,
 			"type": "object",
 			"description": "MetadataConfig controls the managed metadata graph database."
+		},
+		"MetricPublisherConfig": {
+			"properties": {
+				"team": {
+					"type": "string",
+					"title": "Team whose defaults may be published"
+				},
+				"group": {
+					"type": "string",
+					"title": "Verified publisher group"
+				}
+			},
+			"additionalProperties": false,
+			"type": "object",
+			"required": [
+				"team",
+				"group"
+			],
+			"description": "A publisher must belong to both groups."
 		},
 		"OperationOverride": {
 			"properties": {
@@ -1821,6 +1861,89 @@
 			},
 			"additionalProperties": false,
 			"type": "object"
+		},
+		"ReviewOrder": {
+			"properties": {
+				"label": {
+					"type": "string"
+				},
+				"field": {
+					"type": "string"
+				},
+				"priority": {
+					"items": {
+						"type": "string"
+					},
+					"type": "array"
+				}
+			},
+			"additionalProperties": false,
+			"type": "object",
+			"required": [
+				"label",
+				"field"
+			]
+		},
+		"ReviewRanking": {
+			"properties": {
+				"question": {
+					"type": "string"
+				},
+				"saved_query": {
+					"type": "string"
+				},
+				"root": {
+					"type": "string"
+				},
+				"columns": {
+					"items": {
+						"type": "string"
+					},
+					"type": "array"
+				},
+				"choices": {
+					"items": {
+						"$ref": "#/$defs/ReviewOrder"
+					},
+					"type": "array"
+				}
+			},
+			"additionalProperties": false,
+			"type": "object",
+			"required": [
+				"question",
+				"saved_query",
+				"root",
+				"columns",
+				"choices"
+			],
+			"description": "ReviewRanking binds a fixed question to a bounded, ordered saved read."
+		},
+		"ReviewRoute": {
+			"properties": {
+				"ranking": {
+					"$ref": "#/$defs/ReviewRanking"
+				},
+				"name": {
+					"type": "string",
+					"title": "Destination label"
+				},
+				"group": {
+					"type": "string",
+					"title": "Verified reviewer group"
+				},
+				"requester_group": {
+					"type": "string",
+					"title": "Optional verified requester group"
+				}
+			},
+			"additionalProperties": false,
+			"type": "object",
+			"required": [
+				"name",
+				"group"
+			],
+			"description": "ReviewRoute maps a destination label to a verified group."
 		},
 		"Role": {
 			"properties": {
@@ -3232,6 +3355,14 @@
 			"$ref": "#/$defs/AgentConfig",
 			"title": "GraphJin Agent Configuration",
 			"description": "Server-side GraphJin discovery/answer agent configuration"
+		},
+		"review_routes": {
+			"items": {
+				"$ref": "#/$defs/ReviewRoute"
+			},
+			"type": "array",
+			"title": "Human review destinations",
+			"description": "Verified reviewer groups for the shared Inbox."
 		},
 		"memory": {
 			"$ref": "#/$defs/MemoryConfig",

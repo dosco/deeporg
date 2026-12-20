@@ -36,7 +36,7 @@ export const workspaceDefinitions = {
     items: [
       { path: "/user/agent", label: "Agent", layout: "canvas", icon: Bot, tone: "warm" },
       // Shown only when the server offers notifications to this viewer.
-      { path: "/user/inbox", label: "Inbox", layout: "collection", icon: Inbox, tone: "amber", requiresCapability: "gj_notification", count: "notifications" },
+      { path: "/user/inbox", label: "Inbox", layout: "collection", icon: Inbox, tone: "amber", requiresAny: ["gj_notification", "gj_review"], count: "notifications" },
       { path: "/user/tasks", label: "Tasks", layout: "collection", icon: ListTodo, tone: "teal" },
       { path: "/user/watches", label: "Watches", layout: "collection", icon: Radar, tone: "blue" },
       { path: "/user/artifacts", label: "Artifacts", layout: "collection", icon: FileCheck2, tone: "violet" },
@@ -131,6 +131,7 @@ export function visibleItems(workspace, bootstrap) {
   return (workspace?.items || []).filter((item) =>
     (!apiService || item.apiService) &&
     (!item.requiresCapability || capabilities.has(item.requiresCapability)) &&
+    (!item.requiresAny || item.requiresAny.some((name) => capabilities.has(name))) &&
     (!item.requiresConnect || Boolean(bootstrap?.connect?.mcp_url)) &&
     (!item.requiresManage || Boolean(bootstrap?.manage))
   );

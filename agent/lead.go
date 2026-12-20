@@ -437,6 +437,11 @@ func (l *Lead) Run(ctx context.Context, req Request) (Response, error) {
 		instructions, outputs = leadUnattendedInstructions, leadUnattendedOutputFields
 		runtime.record = run.turnRecord
 	}
+	if len(req.ReviewRoutes) != 0 && !proposes {
+		routes, _ := json.Marshal(req.ReviewRoutes)
+		instructions += leadReviewInstructions + string(routes)
+		outputs += leadReviewFields
+	}
 	instructions = withProfile(instructions, req.Profile)
 	signature := leadSignatureFor(instructions) + outputs
 	runtime.usage = leadCodeInstructions(instructions)
@@ -564,6 +569,9 @@ func (l *Lead) Run(ctx context.Context, req Request) (Response, error) {
 		}
 	}
 	resp = settleReply(resp, replyFacts{refusal: run.delegatedRefusal, failures: run.failures(), approval: approval})
+	if ferr == nil && canDraftReview(req, resp) && approval == nil && len(run.failures()) == 0 {
+		resp.Review = leadReviewProposal(req.ReviewRoutes, mapValue(normalizeValue(out)))
+	}
 	if resp.Status == StatusAnswered {
 		resp.Display = run.displayHints()
 	}

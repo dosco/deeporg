@@ -139,9 +139,12 @@ type Config struct {
 }
 
 type Request struct {
-	Instruction string         `json:"instruction"`
-	Context     map[string]any `json:"context,omitempty"`
-	Namespace   string         `json:"namespace,omitempty"`
+	// ReviewRoutes comes only from an eligible console thread. The lead can
+	// draft a question, but sharing it requires a separate human action.
+	ReviewRoutes []string       `json:"-"`
+	Instruction  string         `json:"instruction"`
+	Context      map[string]any `json:"context,omitempty"`
+	Namespace    string         `json:"namespace,omitempty"`
 	// TaskID is an owner-scoped correlation label used by the service to load
 	// declared task context and append a run trail. Like History, it never
 	// satisfies a protocol evidence guard and never grants access.
@@ -284,9 +287,10 @@ const (
 )
 
 type Response struct {
-	Status string       `json:"status"`
-	Answer string       `json:"answer,omitempty"`
-	Skills []SkillUsage `json:"skills,omitempty"`
+	Review *ReviewProposal `json:"review,omitempty"`
+	Status string          `json:"status"`
+	Answer string          `json:"answer,omitempty"`
+	Skills []SkillUsage    `json:"skills,omitempty"`
 	// Memories names the saved memories that shaped a lead's answer.
 	Memories []MemoryUsage `json:"memories,omitempty"`
 	// Figures names where each figure in a lead's answer came from; a figure

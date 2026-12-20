@@ -75,15 +75,19 @@ func (d metricDefinition) matches(subject string) bool {
 	if metricKey(d.Name) == metricKey(subject) {
 		return true
 	}
+	return subject != "" && d.initials() == strings.ToLower(subject)
+}
+
+func (d metricDefinition) initials() string {
 	words := strings.Fields(metricKey(d.Name))
 	if len(words) < 3 {
-		return false
+		return ""
 	}
 	var initials strings.Builder
 	for _, w := range words {
 		initials.WriteByte(w[0])
 	}
-	return initials.String() == strings.ToLower(subject)
+	return initials.String()
 }
 
 func metricCorrection(text string) (name, calculation string) {

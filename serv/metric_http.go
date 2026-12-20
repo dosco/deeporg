@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 
 	"github.com/dosco/graphjin/auth/v3"
@@ -14,6 +15,8 @@ import (
 // The console manages the signed-in person's definitions, independently
 // of feedback reports (which are readable by an operator).
 type metricCommand struct {
+	Version    string `json:"version,omitempty"`
+	Team       string `json:"team,omitempty"`
 	Action     string `json:"action"`
 	MessageID  string `json:"message_id,omitempty"`
 	Correction string `json:"correction,omitempty"`
@@ -21,17 +24,19 @@ type metricCommand struct {
 }
 
 type metricView struct {
-	ID          string `json:"id"`
-	Name        string `json:"name"`
-	Calculation string `json:"calculation"`
-	Question    string `json:"question"`
-	Value       string `json:"value,omitempty"`
-	Unchanged   bool   `json:"unchanged,omitempty"`
-	CanRestore  bool   `json:"can_restore,omitempty"`
+	Shared      []string `json:"shared_with,omitempty"`
+	Adopted     bool     `json:"adopted,omitempty"`
+	ID          string   `json:"id"`
+	Name        string   `json:"name"`
+	Calculation string   `json:"calculation"`
+	Question    string   `json:"question"`
+	Value       string   `json:"value,omitempty"`
+	Unchanged   bool     `json:"unchanged,omitempty"`
+	CanRestore  bool     `json:"can_restore,omitempty"`
 }
 
 func viewMetric(m metricRevision) metricView {
-	return metricView{ID: m.ID, Name: m.Rule.Name, Calculation: m.Rule.description(), Question: m.Check.Question}
+	return metricView{Shared: m.Shared, Adopted: m.Adopted, ID: m.ID, Name: m.Rule.Name, Calculation: m.Rule.description(), Question: m.Check.Question}
 }
 
 // A correction is for the answer the person saw. Recover its question
@@ -54,8 +59,9 @@ func (s *graphjinService) metricSource(ctx context.Context, messageID string) (q
 	if err != nil || len(turns) == 0 {
 		return "", "", errFeedbackMessageNotFound
 	}
-	metric := storedMetricEvidence(answer)
-	question = stringMapValue(turns[0], "content")
+	evidence := storedMetricEvidence(answer)
+	metric := mapFromAny(evidence["personal_metric"])
+	question = metricCorrectionQuestion(stringMapValue(turns[0], "content"), evidence)
 	revision = stringMapValue(metric, "revision")
 	// A reply confirming "For MRR, use only active subscriptions" also
 	// has a correction button. Its prompt is an instruction, not a question.
@@ -67,6 +73,12 @@ func (s *graphjinService) metricSource(ctx context.Context, messageID string) (q
 
 func (s *graphjinService) metricCommand(ctx context.Context, ns string, cmd metricCommand) (any, error) {
 	switch cmd.Action {
+	case "endorse", "publish", "cancel_endorsement", "unpublish", "rollback", "preview_review", "check_default":
+		return s.metricPublicationCommand(ctx, ns, cmd)
+	case "share", "withdraw":
+		return s.changeMetricSharing(ctx, ns, cmd)
+	case "adopt", "dismiss", "preview":
+		return s.decideMetricSuggestion(ctx, ns, cmd)
 	case "learn":
 		if cmd.Correction == "" || len(cmd.Correction) > maxFeedbackCorrectionBytes {
 			return nil, errMetricSyntax
@@ -106,7 +118,7 @@ func (s *graphjinService) metricCommand(ctx context.Context, ns string, cmd metr
 		}
 		return nil, errMetricConflict
 	default:
-		return nil, errors.New("Choose learn, check or undo")
+		return nil, errors.New("Unrecognized metric action")
 	}
 }
 
@@ -145,13 +157,33 @@ func (s1 *HttpService) AgentMetrics(ah auth.HandlerFunc, ns *string) http.Handle
 					// Compile the exact read as this caller, without fetching data.
 					d, err := s.bindMetricIn(ctx, m.Rule, snap)
 					if err != nil || !s.canReadMetricColumns(d, role) {
-						row = metricView{ID: m.ID, Name: "Unavailable definition"}
+						row = metricView{ID: m.ID, Name: "Unavailable definition", Shared: m.Shared}
 					}
 					_, row.CanRestore = b.Previous[m.ID]
 					out = append(out, row)
 				}
 			}
-			writeJSONStatus(w, 200, map[string]any{"metrics": out, "writable": s.canChangeMetric(ctx, systemActionInsert)})
+			suggestions, err := s.metricSuggestions(ctx, namespace, metricBook{}, "")
+			if err != nil {
+				fail(500, "Could not read team suggestions")
+				return
+			}
+			teams := s.metricTeams(ctx)
+			publishers := s.metricPublishingTeams(ctx)
+			defaults, reviews, err := s.metricPublicationViews(ctx, namespace, teams, publishers, suggestions)
+			if err != nil {
+				fail(500, "Could not read team defaults")
+				return
+			}
+			suggestions = slices.DeleteFunc(suggestions, func(item metricSuggestion) bool {
+				return slices.Contains(b.Dismissed, item.ID) || conflictsWithPersonalMetric(b.Active, item.rule)
+			})
+			writeJSONStatus(w, 200, map[string]any{
+				"metrics": out, "writable": s.canChangeMetric(ctx, systemActionInsert),
+				"team_defaults": defaults, "publishing_teams": publishers, "reviews": reviews,
+				"teams": teams, "suggestions": suggestions, "threshold": s.metricThreshold(),
+				"can_share": len(teams) > 0 && s.canChangeMetric(ctx, systemActionUpdate),
+			})
 		case http.MethodPost:
 			if !strings.EqualFold(strings.TrimSpace(strings.Split(r.Header.Get("Content-Type"), ";")[0]), "application/json") {
 				fail(415, "Expected JSON")
@@ -169,7 +201,7 @@ func (s1 *HttpService) AgentMetrics(ah auth.HandlerFunc, ns *string) http.Handle
 				switch {
 				case errors.Is(err, errMetricDisabled):
 					fail(403, err.Error())
-				case errors.Is(err, errMetricConflict), errors.Is(err, errMetricExists):
+				case errors.Is(err, errPublicationChanged), errors.Is(err, errMetricConflict), errors.Is(err, errMetricExists), errors.Is(err, errSuggestionChanged):
 					fail(409, err.Error())
 				case errors.Is(err, errFeedbackMessageNotFound):
 					fail(404, err.Error())

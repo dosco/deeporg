@@ -527,6 +527,198 @@ Use the active revision's `id` for checks and undo.
 {"action":"undo","id":"<revision id>"}
 ```
 
+### Team suggestions
+
+Personal definitions are private by default. In **Memory**, choose
+**Contribute to a team** for a saved calculation and confirm the team.
+The server verifies the saved check before accepting the contribution.
+Each contributor counts once per team, account, namespace and rule.
+DeepORG groups the normalized metric name, source, schema, table,
+aggregate, measure, unit, column types and sorted typed predicates.
+Two formulas that happen to return the same total remain distinct.
+
+The default threshold is three independent contributors. Set
+`memory.metric_suggestion_threshold` to an integer of at least two.
+`memory.metric_teams` can restrict which groups from `identity.group_claims`
+are eligible. An empty list allows verified groups except those reserved
+for publishing. Membership comes
+from the caller's trusted group claims, independently of their role.
+When the deployment requires an account claim, sign-ins missing that
+claim cannot contribute or see suggestions. Single-tenant installations
+can use verified groups without an account claim.
+There is no local department directory or automatic endorsement.
+
+**Team suggestions** shows the formula, including filter literals, team
+and count to eligible readers. It omits contributor identities, thread
+history, checks and results. Preview and adoption run with the reader's
+own current row and column access. Personal choices take precedence in
+chat. DeepORG omits suggestions that would replace or make ambiguous a
+personal name or abbreviation. When no default applies, a matching
+suggestion prompts for a decision. Adoption creates a
+separate personal revision with its own regression check. Adopted copies
+do not add support. Dismissal hides a particular team and calculation
+for this user (the latest 100 dismissals are kept).
+
+**Withdraw**, editing a rule or undoing a contributed revision ends its
+contribution. Restoring an older rule does not restore consent. When an
+owner next uses metrics with updated claims and write access, contributions
+to groups they left are withdrawn. There is no background directory sync.
+Adopted copies survive withdrawal and keep using the adopter's access.
+
+`GET /api/v1/agent/metrics` includes `teams`, `can_share`, `threshold`,
+`metrics` (with optional `shared_with` and `adopted`) and `suggestions`.
+Use `POST` on the same endpoint with `action` set to `share` or `withdraw`,
+the revision `id` and `team`. Use `preview`, `adopt` or `dismiss` with the
+suggestion `id` alone. The server rechecks eligibility. A stale suggestion
+returns HTTP 409. Chat returns only suggestion IDs in
+`evidence.metric_suggestions`. Resolve these against the current list.
+
+### Team defaults
+
+Configure `memory.metric_publishers` in [the server configuration](CONFIG.md).
+Each grant names a `team` and a separate verified `group`. The caller must
+belong to both and have write access to memory. The scope is one account,
+namespace and team. Contributors and admins receive no implicit grant.
+
+In **Memory → Review team definitions**, inspect the current calculation
+and preview the proposal with your own access. **Endorse** records a
+pending decision. **Publish** checks support, access and the calculation
+again before making it live. One publisher may complete both steps.
+Only one endorsement can be pending for the same team and normalized name.
+Cancel it to review a different proposal or to remove an existing default.
+Published revisions have a generated regression check and are independent
+of later contributor withdrawals. **Unpublish** stops automatic selection.
+**Restore previous default** rechecks the last published calculation and
+creates a fresh revision. There is one previous revision per team and name.
+
+In ordinary web threads, a personal definition wins. With no personal match,
+DeepORG uses an applicable team default and labels the team in the answer.
+Equivalent calculations agree. Different ones prompt for a one-turn choice.
+Reply with the team name or ask “What is MRR for Finance?” to explicitly use
+that team's definition for this turn, including when you have a personal
+definition. DeepORG verifies membership and executes as the person asking.
+An inaccessible match blocks the answer instead of silently switching teams.
+Tasks, profiles, watches and MCP calls do not inherit chat defaults.
+
+`GET /api/v1/agent/metrics` adds `team_defaults`, `publishing_teams` and
+`reviews`. Publishers can review independently supported calculations even
+when they already use a personal definition. Each review contains its
+`team`, `name`, `version`, `candidates` and any `pending`, `current` or
+`previous` record. Send `action`, `team`, `id` and the exact review
+`version` (initially an empty string) to the same endpoint by POST.
+
+| Action | Which ID to send |
+| --- | --- |
+| `preview_review`, `endorse` | Candidate suggestion |
+| `publish`, `cancel_endorsement` | Pending endorsement |
+| `unpublish` | Current published revision |
+| `rollback` | Previous revision |
+| `check_default` | Published revision from `team_defaults`. Any eligible reader can run this without a version. |
+
+A change returns `action`, `id` and a new `version`. Reload after HTTP 409.
+The server stores time and pseudonymous actor references with the endorsement
+and publication. A team answer includes `evidence.team_metric`. When teams
+disagree, `evidence.metric_choices` identifies the team and revision for each
+option. Resolve those references against the current list before showing
+calculations. For a button click, send the selected `revision` as
+`metric_choice_revision` with `thread_id` and `instruction` (for example,
+`"Use Finance"`) to `POST /api/v1/agent`. The server checks the choice
+against the latest clarification in that thread and the current default.
+A stale selection requires a fresh question.
+
+### Human review in chat and Inbox
+
+A signed-in person can use **Ask a team** on an eligible reply in their own
+web thread. The lead can also draft a question when the data leaves a
+business decision open. Drafts remain in the thread until the person selects
+**Send question**. A draft never sends a message on its own.
+
+Configure [review routes](CONFIG.md#review-destinations) and read the
+caller's eligible labels from `GET /api/v1/agent/status` in `review_routes`.
+A response's `review.id` identifies the opportunity to ask once about that
+turn. Optional `route`, `question` and `options` prefill the form. The
+server binds the original goal to the stored user message. The reviewer
+sees the submitted question, alternatives, any explicitly added context,
+an opaque requester reference and timing information. The review grants
+no access to the original thread, queries or results.
+
+Use the signed-in person's GraphQL endpoint. The same namespace must be
+used for the original turn, review and continuation.
+
+```graphql
+query Inbox {
+  gj_review {
+    id kind direction title status version actions detail
+    thread_id created_at expires_at
+  }
+}
+
+mutation Decide($id: String!, $input: json!) {
+  gj_review(where: { id: { eq: $id } }, update: $input) {
+    id status version detail
+  }
+}
+```
+
+For the first mutation, use the reply's `review.id` as `id` and send
+the following `input`. The message ID belongs to the stored assistant
+reply in `gj_thread_message`.
+
+```json
+{
+  "action": "send",
+  "message_id": "th_example-00000002",
+  "route": "Support",
+  "question": "How should we rank today's open tickets?",
+  "options": ["Severity first", "Deadline first"]
+}
+```
+
+An empty options list asks for a short written answer. A choice question
+requires two to six distinct options of up to 140 bytes each. Questions
+are limited to 600 bytes. To use a configured ranking, add
+`"target": "ranking"` and use the exact question and options returned
+in `review_rankings` on the status endpoint.
+
+After sending, copy the latest `version` to `expected_version` with every
+action. For example, an eligible reviewer can submit
+`{"action":"answer","expected_version":"…","value":"Severity first"}`.
+On a conflict, reload the review and show the current state before acting.
+Only offer actions listed by the server.
+
+| Kind | Who can act and what the action does |
+| --- | --- |
+| `question` | A different member of the configured reviewer group can `claim` for 30 minutes, `pass` to release the claim, `ask_context` with a question in `value`, or `answer` with one exact option or a written fact of up to 400 bytes. The requester can add `context` in `value` (600 bytes), `redirect` an ordinary question to another allowed `route`, or `cancel`. Redirection clears extra context and claims. |
+| `metric` | Eligible publishers can `preview_review` or `endorse` with a candidate ID in `target`. Use the pending endorsement ID for `publish` or `cancel_endorsement`. Publishing still requires support and an up-to-date calculation. |
+| `write`, `configuration` | The original owner can `approve` or `reject` the held proposal. Configuration still requires current admin authority. The version is the proposal hash. |
+| `watch_flow`, `watch_action` | Each part has its own version and approval. Use `preview` for a flow with prior events or a JSON array encoded as a string in `value` (up to 10 example events). Use `approve` or `reject` for the chosen part. |
+
+**Needs my input** lists incoming work. **Waiting on others** lists
+outgoing questions. Marking notifications seen has no effect on reviews.
+The view projects native decisions live and invokes the existing handler
+for each. It creates no second approval, publication or follow-up run.
+
+Questions wait in `needs_review` or `needs_context` for up to seven days.
+The server limits coordination to 32 history entries, including the initial
+send. It stops offering new claims and requests for context when there is
+no room for a reply. Reviewers can still answer and owners can cancel.
+An answer moves the request to `ready`. The console submits `continue`
+with the owner's current credentials when the original chat or Inbox is
+open. Other clients should do the same. DeepORG checks current access,
+claims the original thread, and records the run as `running`. A busy
+thread stays ready with a short backoff. The result is `completed` only
+when a successful response is stored. On `failed`, the owner can retry
+while `continue` is available. The stored answer survives a model outage.
+After an interruption, DeepORG checks for the saved reply before offering
+a retry. An open chat also loads replies completed from another tab.
+The thread stays usable while waiting. Query by `id` or by `thread_id`
+to see closed questions, `detail.history` and `detail.result_run_id`.
+
+The continuation is read-only and case-specific. It cannot publish a
+default, approve a write or resume a script. The configured ranking uses
+a fresh saved read. Other questions go to the lead with the original goal
+and decision. A reviewer cannot run that turn on the requester's behalf.
+
 ### Write Approvals
 
 With `agent.write_approval: required` (the default in agentic mode), the agent

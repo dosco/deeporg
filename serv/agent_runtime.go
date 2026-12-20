@@ -203,7 +203,12 @@ func (r leadRunner) Run(ctx context.Context, req gjagent.Request) (gjagent.Respo
 		if err != nil {
 			return gjagent.Response{}, err
 		}
+		var attached map[string]any
+		if answer, ok := ctx.Value(reviewAnswerKey{}).(reviewAnswer); ok {
+			attached = map[string]any{"case_specific_review": map[string]any{"question": answer.Question, "answer": answer.Answer}}
+		}
 		return worker.Run(ctx, gjagent.Request{
+			Context:            attached,
 			Instruction:        d.Question,
 			Namespace:          req.Namespace,
 			Capabilities:       req.Capabilities,

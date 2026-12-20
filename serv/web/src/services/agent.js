@@ -9,7 +9,7 @@ export function agentStatus() {
 // parses the SSE frames the agent endpoint emits: one `action` event per
 // executed tool call, then a final `result` event with the agent response.
 // Falls back to the blocking JSON contract when the server answers with JSON.
-export async function askAgentStream({ instruction, history, task_id, thread_id }, { onAction, onRun, onDelta } = {}) {
+export async function askAgentStream({ instruction, history, task_id, thread_id, metric_choice_revision }, { onAction, onRun, onDelta } = {}) {
   let response;
   try {
     response = await fetch("/api/v1/agent", {
@@ -20,7 +20,7 @@ export async function askAgentStream({ instruction, history, task_id, thread_id 
         Accept: "text/event-stream",
         ...operatorIdentityHeaders(),
       },
-      body: JSON.stringify({ instruction, history, task_id, thread_id }),
+      body: JSON.stringify({ instruction, history, task_id, thread_id, metric_choice_revision }),
     });
   } catch (error) {
     throw new RequestError(`Service unavailable: ${error.message}`, { kind: "unavailable" });
@@ -124,7 +124,7 @@ async function gql(query, variables = {}) {
   return payload.data || {};
 }
 
-// The caller's own rows carry the bootstrap's user_ref as owner_ref.
+// The public artifact projection exposes the hashed author_ref.
 let userRefPromise;
 function userRef() {
   userRefPromise ||= fetchJSON("/api/v1/console/bootstrap")
@@ -134,7 +134,7 @@ function userRef() {
 }
 
 function scoped(row, ref) {
-  return { ...row, scope: row.tier === "approved" ? "team" : "personal", mine: Boolean(ref) && row.owner_ref === ref };
+  return { ...row, scope: row.tier === "approved" ? "team" : "personal", mine: Boolean(ref) && (row.author_ref || row.owner_ref) === ref };
 }
 
 const threadFields = "id title profile status channel owner_ref active_run_id unread last_message_at last_seen_at created_at updated_at";
@@ -256,7 +256,7 @@ export async function followRun(runID, { onAction, after = 0 } = {}) {
   return readAgentEvents(response, { onAction });
 }
 
-const artifactFields = "id name kind content description icon tier owner_ref created_at updated_at";
+const artifactFields = "id name kind content description icon tier author_ref created_at updated_at";
 
 async function listArtifacts(kind) {
   const [data, ref] = await Promise.all([
@@ -339,4 +339,20 @@ export async function createProfile({ name, instructions = "", icon = "" }) {
 
 export function profileHomeThread(id) {
   return fetchJSON(`/api/v1/agent/profiles/${encodeURIComponent(id)}/thread`).then((payload) => payload?.data);
+}
+
+const reviewFields = "id kind title version direction status thread_id created_at expires_at actions detail";
+
+export async function listReviews(thread = "") {
+  const data = thread
+    ? await gql(`query ($thread: String!) { gj_review(where: { kind: { eq: "question" }, thread_id: { eq: $thread } }) { ${reviewFields} } }`, { thread })
+    : await gql(`query { gj_review { ${reviewFields} } }`);
+  return data.gj_review || [];
+}
+
+export async function changeReview({ id, ...input }) {
+  const data = await gql(`mutation ($id: String!, $input: json!) {
+    gj_review(where: { id: { eq: $id } }, update: $input) { id status version detail }
+  }`, { id, input });
+  return data.gj_review;
 }

@@ -9,11 +9,13 @@ import { NotificationItem, inboxSummary, relativeTime } from "./Inbox";
 afterEach(cleanup);
 
 describe("inbox", () => {
-  it("shows the Inbox item only when the server grants notifications", () => {
+  it("shows the Inbox item when the server grants notifications or reviews", () => {
     const user = workspaceDefinitions.user;
     expect(visibleItems(user, null).map((item) => item.label)).not.toContain("Inbox");
     const granted = { workspaces: [{ id: "user", capabilities: ["gj_notification"] }] };
     expect(visibleItems(user, granted).map((item) => item.label)).toContain("Inbox");
+    const reviews = { workspaces: [{ id: "user", capabilities: ["gj_review"] }] };
+    expect(visibleItems(user, reviews).map((item) => item.label)).toContain("Inbox");
   });
 
   it("emphasizes unseen notifications and opens their link", async () => {

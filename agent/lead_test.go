@@ -1540,3 +1540,21 @@ func TestLeadDoesNotForwardADelegationsUnheldApprovalClaim(t *testing.T) {
 		}
 	}
 }
+
+func TestLeadDraftsReviewOnlyForAvailableTeam(t *testing.T) {
+	for _, route := range []string{"Support", "Unknown"} {
+		reply, _ := json.Marshal(map[string]any{"status": "needs_clarification", "answer": "Which ranking should apply?", "review_route": route, "review_question": "Which rule?", "review_options": []string{"Deadline", "Severity"}})
+		client := &scriptedLeadClient{responses: []ax.Value{
+			leadCode(`final("needs a business rule")`),
+			ax.Object("results", ax.Array(ax.Object("content", string(reply), "function_calls", ax.Array()))),
+		}}
+		lead := newTestLead(t, Config{}, client, func(context.Context, DelegateRequest) (Response, error) {
+			t.Fatal("unexpected delegation")
+			return Response{}, nil
+		})
+		resp, err := lead.Run(context.Background(), Request{Instruction: "Ask Support which ranking to use.", ReviewRoutes: []string{"Support"}})
+		if err != nil || resp.Status != StatusNeedsClarification || (route == "Support") != (resp.Review != nil) || resp.Review != nil && len(resp.Review.Options) != 2 {
+			t.Fatalf("draft %#v err %v status %s", resp.Review, err, resp.Status)
+		}
+	}
+}

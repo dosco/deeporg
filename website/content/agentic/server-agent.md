@@ -209,6 +209,110 @@ Use the same endpoint to check the current revision or undo it.
 
 {{< verified by="TestPersonalMetricChatAndManagement" file="serv/metric_test.go" >}}
 
+## Team suggestion API
+
+For deployments using `sources`, DeepORG reads group names from verified
+identity claims. This example limits contributions to two groups and
+requires three different people to contribute the same rule.
+
+```yaml
+identity:
+  group_claims: [departments]
+memory:
+  enabled: true
+  metric_teams: [Finance, Sales]
+  metric_suggestion_threshold: 3
+```
+
+The default claim is `groups`. An empty team list allows verified
+groups except those reserved for publishing. Team names must match the claim exactly. The threshold defaults
+to three and must be at least two. The account and namespace each limit
+who can see or contribute to a suggestion. If any source or system root
+uses account-scoped access, the sign-in must include the account claim
+to enable team suggestions. A new sign-in can change which
+teams you see. DeepORG checks existing contributions when the owner next
+uses metrics with updated claims and write access. It does not poll an
+external directory.
+
+`GET /api/v1/agent/metrics` includes `teams`, `threshold`, `can_share` and
+`suggestions`. The `shared_with` field on a personal metric lists where you
+contribute it. Each suggestion has an `id`, `team`, `name`, `calculation`
+and `contributors`. A chat offer returns `needs_clarification` with IDs
+in `evidence.metric_suggestions`. Fetch the current list before displaying
+calculations in an older thread.
+
+Send one JSON object per request to `POST /api/v1/agent/metrics`.
+
+| Action | Example request |
+| --- | --- |
+| Contribute a personal revision | `{"action":"share","team":"Finance","id":"<revision id>"}` |
+| Withdraw that revision | `{"action":"withdraw","team":"Finance","id":"<revision id>"}` |
+| Calculate using your access | `{"action":"preview","id":"<suggestion id>"}` |
+| Save your own copy | `{"action":"adopt","id":"<suggestion id>"}` |
+| Dismiss for yourself | `{"action":"dismiss","id":"<suggestion id>"}` |
+
+The server checks membership, agreement and data access again on each
+decision. HTTP 409 means you should reload the list. HTTP 403 means the
+requested change is unavailable to you.
+
+{{< verified by="TestCommunityMetricJWTAndHTTP" file="serv/metric_community_test.go" >}}
+
+### Publishing team defaults
+
+Add `metric_publishers` to your existing `memory` settings to let domain
+experts [review and publish definitions](/agentic/lead-agent/#how-to-publish-a-team-default).
+By default nobody can publish. This example requires both Finance and
+Accountants in the caller's verified groups. An admin role alone gives
+no publishing access.
+
+```yaml
+memory:
+  enabled: true
+  metric_teams: [Finance, Sales]
+  metric_publishers:
+    - team: Finance
+      group: Accountants
+```
+
+The two group names must be different. Each grant applies within the
+caller's account and namespace. A publisher needs permission to change
+memory. The same publisher may endorse and publish. Removing a grant
+leaves published definitions in place.
+
+`GET /api/v1/agent/metrics` returns `team_defaults` for readers and
+`publishing_teams` and `reviews` for publishers. Each review lists the
+candidates and any pending endorsement, current default and previous
+default. Send the review's `version` with each decision. It starts as an
+empty string. After a change, reload the review to get the latest IDs
+and version. A stale version returns HTTP 409.
+
+| Action on the metrics endpoint | Example POST body |
+| --- | --- |
+| Preview a proposal | `{"action":"preview_review","team":"Finance","id":"<candidate id>","version":""}` |
+| Endorse it | `{"action":"endorse","team":"Finance","id":"<candidate id>","version":""}` |
+| Publish it | `{"action":"publish","team":"Finance","id":"<pending id>","version":"<version>"}` |
+| Cancel an endorsement | `{"action":"cancel_endorsement","team":"Finance","id":"<pending id>","version":"<version>"}` |
+| Check a published calculation | `{"action":"check_default","team":"Finance","id":"<current id>"}` |
+| Remove the default | `{"action":"unpublish","team":"Finance","id":"<current id>","version":"<version>"}` |
+| Restore the previous calculation | `{"action":"rollback","team":"Finance","id":"<previous id>","version":"<version>"}` |
+
+Chat returns the selected team and revision in `evidence.team_metric`.
+When teams disagree, the response includes `evidence.metric_choices`.
+Check each revision against the current `team_defaults` before showing
+its formula. When someone clicks a button, send the selected team's
+revision with the reply to `POST /api/v1/agent`.
+
+```json
+{"thread_id":"<thread id>","instruction":"Use Finance","metric_choice_revision":"<selected revision>"}
+```
+
+The server checks membership, access and the latest clarification in
+that thread. If the choice has changed, ask the original question again.
+Someone typing a team name directly can still reply without a revision.
+
+{{< verified by="TestTeamMetricPublisherJWT" file="serv/metric_publication_test.go" >}}
+{{< verified by="TestTeamMetricWithdrawalAndReview" file="serv/metric_publication_test.go" >}}
+
 ## OpenAPI description
 
 `GET /api/v1/openapi.json` describes every agent endpoint that is switched on — ask, status, run events and cancel, profile home threads, approvals, personal metrics and feedback — beside the saved-query REST endpoints, as OpenAPI 3.1. The schemas come from the server's own Go types, and a test checks that real responses validate against them, so a client generated from the spec matches what the server sends. The console's API page renders it.
@@ -220,6 +324,71 @@ Use the same endpoint to check the current revision or undo it.
 An answered reply carries `display`, built from the compiled query and the schema rather than the model's text: for each result root, a suggested `kind` (`value`, `bar`, `line` or `table`), typed `columns` with a `role` (`key`, `reference`, `measure`, `time`, `text`) and any `aggregate`, and the `rows` themselves (at most 50). A text column whose every value is an ISO 8601 date counts as `time`. A GUI can lay out the data behind an answer without guessing which numbers are measures or which column names the rows, and the built-in console draws bar and line hints as charts under the answer.
 
 {{< verified by="TestDisplayKindFollowsTheColumnRoles" file="agent/display_test.go" >}}
+
+## Set up human reviews
+
+Enable the lead, private threads and a writable artifact store. Give each
+destination a name and a group from your identity provider. This example
+lets people in Operations send a question to Support. A different person
+in Support leads can answer it.
+
+```yaml
+identity:
+  group_claims: [departments]
+review_routes:
+  - name: Support
+    group: Support leads
+    requester_group: Operations
+```
+
+Omit `requester_group` to let everyone who can use reviews ask that group.
+A role or a team name typed into chat gives no review authority. Existing
+approval and publication requests appear even without configured groups.
+
+In a private web thread, `review.id` on a reply lets the requester prepare
+a question. `review.route`, `review.question` and `review.options` can
+supply a draft. Check `review_routes` and optional `review_rankings` on
+the agent status endpoint for the current user.
+
+Use the signed-in person's GraphQL endpoint for the shared Inbox.
+
+```graphql
+query Inbox {
+  gj_review {
+    id kind direction title status actions version detail thread_id expires_at
+  }
+}
+
+mutation Decide($id: String!, $input: json!) {
+  gj_review(where: { id: { eq: $id } }, update: $input) {
+    id status version detail
+  }
+}
+```
+
+Use the draft ID and send `action` set to `send`, the stored assistant
+`message_id`, `route`, `question` and `options`. Use an empty array for
+a written answer or two to six choices for a decision. The original goal
+comes from the private thread.
+
+On later actions, include the current `version` as `expected_version`.
+For example, send `{"action":"answer","value":"Severity first","expected_version":"…"}`
+from the reviewer's session. Use only the actions returned for that user
+and reload after a change. A question becomes `ready` when answered.
+The owner's console sends `continue` to run the remaining read-only work
+with fresh permissions. A failed run keeps the decision for a retry.
+Query by `thread_id` to include completed questions and their history.
+
+The view also shows held writes, configuration changes, watch flows and
+actions, and team definitions. Each keeps its existing checks. Only the
+owner can approve a held write. Configuration changes also require admin
+access. Each watch part keeps its own approval, and endorsing a definition
+still leaves the decision to publish it open.
+
+{{< verified by="TestReviewNativeApproval" file="serv/human_review_test.go" >}}
+{{< verified by="TestReviewNativeConfig" file="serv/human_review_test.go" >}}
+{{< verified by="TestReviewNativeMetric" file="serv/human_review_test.go" >}}
+{{< verified by="TestReviewNativeWatch" file="serv/human_review_test.go" >}}
 
 ## Write approvals
 

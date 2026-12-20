@@ -1,0 +1,334 @@
+package serv
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"slices"
+	"strings"
+	"time"
+)
+
+const (
+	// Leave room for a paired response to each claim or context request.
+	reviewCoordinationLimit = 32
+
+	reviewWaiting   = "needs_review"
+	reviewContext   = "needs_context"
+	reviewReady     = "ready"
+	reviewRunning   = "running"
+	reviewDone      = "completed"
+	reviewFailed    = "failed"
+	reviewCancelled = "cancelled"
+	reviewExpired   = "expired"
+)
+
+type reviewCommand struct {
+	ID, Action, Version, Route, Value, MessageID, Question, Target string
+	Options                                                        []string
+}
+
+func (s *graphjinService) sendReview(ctx context.Context, ns string, cmd reviewCommand) (map[string]any, error) {
+	if !slices.Contains(s.reviewRouteNames(ctx), cmd.Route) || !validReviewQuestion(cmd.Question, cmd.Options) {
+		return nil, errReviewInput
+	}
+	owner, _ := artifactUserID(ctx)
+	account, _ := identityVarString(ctx, "account_id")
+	answer, err := s.feedbackAnswer(ctx, owner, cmd.MessageID)
+	if err != nil {
+		return nil, errReviewAccess
+	}
+	thread, run := stringMapValue(answer, "thread_id"), stringMapValue(answer, "run_id")
+	source := mapFromAny(parseJSONValue(jsonMapString(answer, "response_json")))
+	if run == "" || cmd.ID != reviewID(ctx, ns, thread, run) || stringMapValue(mapFromAny(source["review"]), "id") != cmd.ID {
+		return nil, errReviewAccess
+	}
+	t, err := s.threadStoreRow(ctx, thread)
+	if err != nil || !privateMetricThread(ctx, t) || stringMapValue(t, "status") != "open" {
+		return nil, errReviewAccess
+	}
+	turns, err := s.internalStoreRows(ctx, "messages", `where: { thread_id: { eq: $thread }, run_id: { eq: $run }, role: { eq: "user" } }, limit: 1`, "seq content", map[string]any{"thread": thread, "run": run})
+	if err != nil || len(turns) != 1 {
+		return nil, errReviewAccess
+	}
+	route, _ := s.reviewRoute(cmd.Route)
+	now := time.Now().UTC()
+	q := humanReview{ID: cmd.ID, Owner: owner, Account: account, Namespace: ns, Thread: thread, Run: run,
+		GoalSeq: intFromAny(turns[0]["seq"]), Goal: stringMapValue(turns[0], "content"), Route: route.Name, Group: route.Group, Question: cmd.Question, Options: cmd.Options,
+		Created: now, Expires: now.Add(reviewExpiry), Status: reviewWaiting}
+	if q.GoalSeq < 1 || q.Goal == "" || len(q.Goal) > 12000 {
+		return nil, errReviewInput
+	}
+	if cmd.Target != "" {
+		r := route.Ranking
+		if cmd.Target != "ranking" || r == nil || r.Question != q.Question || !slices.Equal(r.options(), q.Options) {
+			return nil, errReviewInput
+		}
+		_, pin, err := s.rankingRead(ns, r)
+		if err != nil {
+			return nil, err
+		}
+		q.Ranking = pin
+	}
+	key := reviewKey(q.Route, q.Group, q.Question, mustMarshalString(q.Options), q.Ranking)
+	q.addEvent("send", owner, key, now)
+	if err := s.saveReview(ctx, &q); err != nil {
+		if errors.Is(err, errReviewStale) {
+			if prev, _ := s.loadReview(ctx, q.ID); prev != nil && prev.owned(ctx) && prev.Namespace == ns && len(prev.History) > 0 && prev.History[0].Key == key {
+				return s.reviewView(ctx, *prev, now), nil
+			}
+		}
+		return nil, err
+	}
+	return s.reviewView(ctx, q, now), nil
+}
+
+func (q humanReview) pending() bool              { return q.Status == reviewWaiting || q.Status == reviewContext }
+func (q humanReview) expired(now time.Time) bool { return q.pending() && !now.Before(q.Expires) }
+
+func (s *graphjinService) reviewActions(ctx context.Context, q humanReview, now time.Time) []string {
+	if q.expired(now) || !s.reviewAllowed(ctx, systemActionUpdate) || s.conf().Agent.ReadOnly {
+		return nil
+	}
+	if q.owned(ctx) {
+		if !systemRootAllowed(s.conf(), threadsRootTable, systemActionRead, runtimeRoleClass(ctx)) {
+			return nil
+		}
+		if q.pending() {
+			out := []string{"cancel"}
+			if routes := s.reviewRouteNames(ctx); len(routes) > 0 {
+				if q.Ranking == "" && len(q.History) < reviewCoordinationLimit && slices.ContainsFunc(routes, func(name string) bool { return name != q.Route }) {
+					out = append(out, "redirect")
+				}
+				r, ok := s.reviewRoute(q.Route)
+				if q.Status == reviewContext && ok && r.Group == q.Group && slices.Contains(routes, q.Route) {
+					out = append(out, "context")
+				}
+			}
+			return out
+		}
+		if q.Status == reviewReady || q.Status == reviewFailed {
+			if s.canResumeReview(ctx, q) && !now.Before(q.RetryAt) {
+				return []string{"continue", "cancel"}
+			}
+			return []string{"cancel"}
+		}
+		return nil
+	}
+	if !s.reviewer(ctx, q) || q.Status != reviewWaiting {
+		return nil
+	}
+	user, _ := artifactUserID(ctx)
+	if now.Before(q.ClaimUntil) && q.Claimant != user {
+		return nil
+	}
+	actions := []string{"answer"}
+	if len(q.History)+2 <= reviewCoordinationLimit {
+		actions = append(actions, "ask_context")
+		if !now.Before(q.ClaimUntil) {
+			actions = append(actions, "claim")
+		}
+	}
+	if q.Claimant == user && now.Before(q.ClaimUntil) {
+		actions = append(actions, "pass")
+	}
+	return actions
+}
+
+func (s *graphjinService) reviewView(ctx context.Context, q humanReview, now time.Time) map[string]any {
+	mine := q.owned(ctx)
+	if !mine && (!s.reviewer(ctx, q) || q.Status != reviewWaiting || q.expired(now)) {
+		return nil
+	}
+	actions := s.reviewActions(ctx, q, now)
+	state := q.Status
+	if q.expired(now) {
+		state = reviewExpired
+	}
+	detail := map[string]any{"route": q.Route, "question": q.Question, "options": q.Options, "context": q.Context, "requester_ref": safeArtifactIdentity(q.Owner, false)}
+	row := map[string]any{"id": q.ID, "kind": "question", "title": q.Question, "version": q.Version, "status": state, "direction": "incoming",
+		"actions": actions, "detail": detail, "created_at": notificationTime(q.Created), "expires_at": notificationTime(q.Expires)}
+	if q.Status == reviewWaiting && now.Before(q.ClaimUntil) {
+		detail["claimed_until"] = notificationTime(q.ClaimUntil)
+	}
+	if mine {
+		row["direction"] = "outgoing"
+		row["thread_id"] = q.Thread
+		detail["followup"] = q.Followup
+		detail["answer"] = q.Answer
+		if q.Attempt > 0 {
+			detail["result_run_id"] = q.resumeRun()
+		}
+		detail["decider_ref"] = safeArtifactIdentity(q.Decider, false)
+		history := slices.Clone(q.History)
+		for i := range history {
+			history[i].Key = ""
+		}
+		detail["history"] = history
+		r, ok := s.reviewRoute(q.Route)
+		detail["route_unavailable"] = !ok || r.Group != q.Group
+	}
+	return row
+}
+
+func (s *graphjinService) reviewDecision(ctx context.Context, ns string, cmd reviewCommand) (map[string]any, error) {
+	if !s.reviewAllowed(ctx, systemActionRead) || !s.reviewAllowed(ctx, systemActionUpdate) {
+		return nil, errReviewAccess
+	}
+	if !strings.HasPrefix(cmd.ID, "question_") {
+		return s.nativeReviewDecision(ctx, ns, cmd)
+	}
+	if !s.threadsEnabled() || s.conf().Agent.ReadOnly {
+		return nil, errReviewAccess
+	}
+	if cmd.Action == "send" {
+		return s.sendReview(ctx, ns, cmd)
+	}
+	q, err := s.loadReview(ctx, cmd.ID)
+	user, _ := artifactUserID(ctx)
+	account, _ := identityVarString(ctx, "account_id")
+	if err != nil || q == nil || q.Account != account || q.Namespace != ns || (!q.owned(ctx) && !s.reviewer(ctx, *q)) {
+		return nil, errReviewAccess
+	}
+	now := time.Now().UTC()
+	key := reviewKey(user, cmd.Version, cmd.Action, cmd.Value, cmd.Route)
+	for _, ev := range q.History {
+		if ev.Key == key {
+			return map[string]any{"id": q.ID, "status": "recorded"}, nil
+		}
+	}
+	if !q.owned(ctx) && !q.pending() {
+		return nil, errReviewAccess
+	}
+	if q.Version != cmd.Version || q.expired(now) {
+		return nil, errReviewStale
+	}
+	if !slices.Contains(s.reviewActions(ctx, *q, now), cmd.Action) {
+		return nil, errReviewAccess
+	}
+	q.Claimant, q.ClaimUntil = "", time.Time{}
+	switch cmd.Action {
+	case "claim":
+		q.Claimant, q.ClaimUntil = user, now.Add(reviewLease)
+	case "pass":
+	case "ask_context":
+		if !validReviewText(cmd.Value, 400) {
+			return nil, errReviewInput
+		}
+		q.Status, q.Followup = reviewContext, cmd.Value
+	case "context":
+		r, ok := s.reviewRoute(q.Route)
+		if !ok || r.Group != q.Group || !validReviewText(cmd.Value, 600) {
+			return nil, errReviewInput
+		}
+		q.Context, q.Followup, q.Status = cmd.Value, "", reviewWaiting
+	case "redirect":
+		if cmd.Route == q.Route || !slices.Contains(s.reviewRouteNames(ctx), cmd.Route) {
+			return nil, errReviewAccess
+		}
+		r, _ := s.reviewRoute(cmd.Route)
+		q.Route, q.Group, q.Context, q.Followup, q.Status = r.Name, r.Group, "", "", reviewWaiting
+	case "answer":
+		if !validReviewText(cmd.Value, 400) || (len(q.Options) > 0 && !slices.Contains(q.Options, cmd.Value)) {
+			return nil, errReviewInput
+		}
+		q.Status, q.Answer, q.Decider = reviewReady, cmd.Value, user
+	case "cancel":
+		q.Status = reviewCancelled
+	case "continue":
+		return s.resumeReview(ctx, q, key)
+	default:
+		return nil, errReviewInput
+	}
+	q.addEvent(cmd.Action, user, key, now)
+	if err := s.saveReview(ctx, q); err != nil {
+		return nil, err
+	}
+	if cmd.Action == "answer" || cmd.Action == "ask_context" {
+		s.reviewNotice(ctx, *q)
+	}
+	if view := s.reviewView(ctx, *q, now); view != nil {
+		return view, nil
+	}
+	return map[string]any{"id": q.ID, "status": "recorded"}, nil
+}
+
+func (s *graphjinService) reviewNotice(ctx context.Context, q humanReview) {
+	title := map[string]string{reviewReady: "A team answered your question", reviewContext: "A team needs more context", reviewDone: "DeepORG continued your work", reviewFailed: "A review needs your attention", reviewExpired: "A review expired"}[q.Status]
+	if title == "" {
+		return
+	}
+	link := "/user/inbox"
+	if q.Status == reviewDone {
+		link = "/user/agent?thread=" + q.Thread
+	}
+	s.notify(ctx, notification{OwnerID: q.Owner, AccountID: q.Account, Kind: "review", Severity: notificationSeverityAction,
+		Title: title, RefKind: "review", RefID: q.ID, Link: link, DedupeKey: "review:" + q.ID + ":" + q.Version})
+}
+
+func (s *graphjinService) questionRows(ctx context.Context, ns, id, thread string) ([]map[string]any, error) {
+	if !s.threadsEnabled() {
+		return nil, nil
+	}
+	user, _ := artifactUserID(ctx)
+	account, _ := identityVarString(ctx, "account_id")
+	args := `where: {requester:{eq:$requester},state:{in:["needs_review","needs_context","ready","running","failed"]}}`
+	vars := map[string]any{"requester": reviewKey(account, ns, user)}
+	var routes []string
+	for _, r := range s.conf().ReviewRoutes {
+		if reviewGroup(ctx, r.Group) {
+			routes = append(routes, reviewKey(account, ns, r.Name, r.Group))
+		}
+	}
+	if len(routes) > 0 {
+		args = `where: {or:[{requester:{eq:$requester},state:{in:["needs_review","needs_context","ready","running","failed"]}},{audience:{in:$audiences},state:{eq:"needs_review"}}]}`
+		vars["audiences"] = routes
+	}
+	if thread != "" {
+		args = `where: {requester:{eq:$requester},thread_id:{eq:$thread}}`
+		vars = map[string]any{"requester": reviewKey(account, ns, user), "thread": thread}
+	}
+	if id != "" {
+		args = `where: {id:{eq:$id}}`
+		vars = map[string]any{"id": id}
+	}
+	rows, err := s.readReviews(ctx, args, vars)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]map[string]any, 0, len(rows))
+	now := time.Now().UTC()
+	for _, q := range rows {
+		if q.Account != account || q.Namespace != ns || (!q.pending() && q.Status != reviewReady && q.Status != reviewRunning && q.Status != reviewFailed && id == "" && thread == "") {
+			continue
+		}
+		if thread != "" && (!q.owned(ctx) || q.Thread != thread) {
+			continue
+		}
+		if q.owned(ctx) && !systemRootAllowed(s.conf(), threadsRootTable, systemActionRead, runtimeRoleClass(ctx)) {
+			continue
+		}
+		if row := s.reviewView(ctx, q, now); row != nil {
+			out = append(out, row)
+		}
+	}
+	return out, nil
+}
+
+func decodeReviewCommand(id string, input map[string]any) (reviewCommand, error) {
+	for k := range input {
+		switch k {
+		case "action", "value", "route", "expected_version", "target", "question", "options", "message_id":
+		default:
+			return reviewCommand{}, errReviewInput
+		}
+	}
+	cmd := reviewCommand{ID: id, Action: stringInput(input, "action", ""), Value: stringInput(input, "value", ""), Route: stringInput(input, "route", ""), Version: stringInput(input, "expected_version", ""), Target: stringInput(input, "target", ""), MessageID: stringInput(input, "message_id", ""), Question: stringInput(input, "question", "")}
+	if v := jsonStringInput(input, "options"); v != "" && json.Unmarshal([]byte(v), &cmd.Options) != nil {
+		return cmd, errReviewInput
+	}
+	if id == "" || cmd.Action == "" || cmd.Action != "send" && cmd.Version == "" {
+		return cmd, errReviewInput
+	}
+	return cmd, nil
+}

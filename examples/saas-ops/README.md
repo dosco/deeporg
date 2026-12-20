@@ -53,6 +53,17 @@ In agentic mode the server verifies HS256 JWTs
 tokens automatically. In plain dev mode header identity
 (`X-User-ID` / `X-User-Role` / `X-Account-ID`) is trusted instead.
 
+## Ask Support to choose the ticket order
+
+Run the demo in agentic mode. Sign in with a verified JWT and ask the
+lead to prepare an escalation list. Select **Ask a team**, choose
+**Support**, turn on **Use the saved ranking question** and send it.
+A different user with `groups: ["Support leads"]` in the same account
+can answer in **Inbox → Needs my input**. Keep the original chat open
+or return to it to see the fresh list. The saved query selects up to 20
+open tickets with the earliest deadlines. Only the ticket ID, subject,
+severity and deadline reach the thread. This example changes no tickets.
+
 ## Smoke suite
 
 ```bash

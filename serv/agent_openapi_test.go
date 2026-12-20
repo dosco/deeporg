@@ -40,10 +40,10 @@ func TestAgentOpenAPIIsCurrent(t *testing.T) {
 }
 
 // agentRequestDoc is the POST /api/v1/agent body: the agent request plus the
-// service-level thread_id.
+// service-level thread and metric choice fields.
 type agentRequestDoc struct {
 	gjagent.Request
-	ThreadID string `json:"thread_id,omitempty" jsonschema:"description=Run the turn in this thread (create it with the gj_thread GraphQL root). Its stored history replaces any history in the body\\, and the turn is stored with its run."`
+	agentThreadRef
 }
 
 // Each schema name a reflected Go type gets in components.schemas.
@@ -52,7 +52,12 @@ var agentOpenAPITypeNames = map[reflect.Type]string{
 	reflect.TypeOf(gjagent.Response{}):          "AgentResponse",
 	reflect.TypeOf(threadAgentResponse{}):       "AgentThreadResponse",
 	reflect.TypeOf(agentStatusResponse{}):       "AgentStatus",
+	reflect.TypeOf(gjagent.ReviewProposal{}):    "AgentReviewProposal",
 	reflect.TypeOf(metricView{}):                "AgentMetric",
+	reflect.TypeOf(metricSuggestion{}):          "AgentMetricSuggestion",
+	reflect.TypeOf(metricReview{}):              "AgentMetricReview",
+	reflect.TypeOf(metricDefaultView{}):         "AgentMetricDefault",
+	reflect.TypeOf(metricEndorsement{}):         "AgentMetricEndorsement",
 	reflect.TypeOf(metricCommand{}):             "AgentMetricCommand",
 	reflect.TypeOf(gjagent.ActionEvent{}):       "AgentActionEvent",
 	reflect.TypeOf(experienceResponse{}):        "AgentExperience",
@@ -399,22 +404,31 @@ func agentOpenAPIPaths() map[string]any {
 		routeAgentMetrics: map[string]any{
 			"x-graphjin-feature": "metrics",
 			"get": map[string]any{
-				"operationId": "listPersonalMetrics", "tags": agentTag, "summary": "List your private metric definitions and check questions",
+				"operationId": "listPersonalMetrics", "tags": agentTag, "summary": "List personal metrics, verified teams, suggestions, defaults and reviews",
 				"responses": map[string]any{
-					"200": jsonResponse("Your active definitions.", objectOf(map[string]any{"metrics": arrayOf(ref("AgentMetric")), "writable": prop("boolean", "Whether you may save a definition.")}, "metrics", "writable")),
+					"200": jsonResponse("Your definitions, eligible suggestions, published defaults and reviewer queue.", objectOf(map[string]any{
+						"metrics": arrayOf(ref("AgentMetric")), "writable": prop("boolean", "Whether you may save a definition."),
+						"teams": arrayOf(prop("string", "Verified team name.")), "threshold": prop("integer", "Minimum independent contributors."),
+						"team_defaults": arrayOf(ref("AgentMetricDefault")), "publishing_teams": arrayOf(prop("string", "Team you can publish for.")), "reviews": arrayOf(ref("AgentMetricReview")),
+						"suggestions": arrayOf(ref("AgentMetricSuggestion")), "can_share": prop("boolean", "Whether you can change sharing."),
+					}, "metrics", "writable", "teams", "threshold", "suggestions", "can_share", "team_defaults", "publishing_teams", "reviews")),
 					"403": jsonResponse("Personal learning is unavailable.", errorBody()),
 				},
 			},
 			"post": map[string]any{
-				"operationId": "managePersonalMetric", "tags": agentTag, "summary": "Learn, check or undo a private calculation",
-				"description": "Use learn with a correction. Supply message_id to correct an answer, or id to edit a specific revision. Use check or undo with the current revision id. A complete definition can read “Define revenue as sum amount_cents on invoices where status = paid”.",
+				"operationId": "managePersonalMetric", "tags": agentTag, "summary": "Manage a personal metric, decide on a suggestion or publish a team default",
+				"description": "Use learn with a correction. Supply message_id to correct an answer, or id to edit a specific revision. Use check or undo with the current revision id. Use share or withdraw with a revision id and team. Use preview, adopt or dismiss with a suggestion id. For team actions send team and id. Use check_default with a published revision. Send the review version for preview_review or endorse with a candidate id, publish or cancel_endorsement with a pending id, unpublish with the current id, or rollback with the previous id. A complete definition can read “Define revenue as sum amount_cents on invoices where status = paid”.",
 				"requestBody": map[string]any{"required": true, "content": jsonContent(ref("AgentMetricCommand"))},
 				"responses": map[string]any{
-					"200": jsonResponse("The learned metric, replay verdict or undo result.", map[string]any{"oneOf": []any{ref("AgentMetric"), objectOf(map[string]any{"verdict": prop("string", "Replay result.")}, "verdict"), objectOf(map[string]any{"undone": prop("boolean", "Change undone.")}, "undone")}}),
+					"200": jsonResponse("The saved metric or requested action result.", map[string]any{"oneOf": []any{ref("AgentMetric"),
+						objectOf(map[string]any{"action": prop("string", "Publication decision."), "version": prop("string", "Updated review version."), "id": prop("string", "Endorsement or revision.")}, "action", "version", "id"),
+						objectOf(map[string]any{"shared": prop("boolean", "Current sharing state.")}, "shared"),
+						objectOf(map[string]any{"dismissed": prop("boolean", "Suggestion dismissed.")}, "dismissed"),
+						objectOf(map[string]any{"preview": prop("string", "Current value under your permissions.")}, "preview"), objectOf(map[string]any{"verdict": prop("string", "Replay result.")}, "verdict"), objectOf(map[string]any{"undone": prop("boolean", "Change undone.")}, "undone")}}),
 					"400": jsonResponse("Invalid correction.", errorBody()),
 					"403": jsonResponse("Action unavailable.", errorBody()),
 					"404": jsonResponse("Answer unavailable.", errorBody()),
-					"409": jsonResponse("Definition changed or the metric name is already in use.", errorBody()),
+					"409": jsonResponse("Definition or suggestion changed, or the metric name is already in use.", errorBody()),
 				},
 			},
 		},

@@ -233,6 +233,128 @@ watches and MCP requests do not use these definitions.
 {{< verified by="TestPersonalMetricCorrectOriginalRevision" file="serv/metric_integrity_test.go" >}}
 {{< verified by="TestPersonalMetricCallerPermissions" file="serv/metric_test.go" >}}
 
+## Team suggestions
+
+Suppose three people in Finance independently calculate MRR by adding up
+active subscriptions. Each person opens **Memory → Personal metrics**,
+chooses **Contribute to a team**, selects Finance and confirms. Once the
+third person contributes, teammates with access to the data can see the
+suggestion in **Memory → Team suggestions**.
+
+The suggestion shows the team, number of contributors, metric name and
+calculation, including the filter values. Check those values before you
+contribute. The suggestion leaves out names of contributors, questions and
+results. A personal calculation stays private until you contribute it.
+
+If you ask “What's our MRR?” without a personal or team default, DeepORG offers
+matching suggestions in chat. If you belong to both Finance and Sales,
+you can compare their formulas and preview each value using your own
+access. You decide which definition to use.
+
+If you already use “MRR” to ask for your personal “monthly recurring
+revenue” calculation, DeepORG keeps that choice. It hides suggestions
+that would change what “MRR” means in your chats.
+
+- **Preview value** runs the calculation without saving it.
+- **Adopt** saves your own copy and creates a check. Future chats use that
+  copy. Adopting a rule leaves the contributor count unchanged.
+- **Dismiss** hides that suggestion for you. You can ask the question again
+  to continue without it.
+
+**Withdraw** ends your contribution. Changing or removing the calculation
+also ends it. If the count falls below the threshold, the suggestion goes
+away. People who already adopted it keep their copies. A suggestion never
+becomes a team default on its own.
+
+### How DeepORG identifies your teams
+
+DeepORG reads groups from your verified sign-in. A role such as admin
+doesn't give you membership. If your sign-in supplies no eligible groups,
+you can still use personal metrics. If your organization requires an
+account ID, your sign-in needs to supply it to see team suggestions.
+Operators can choose eligible groups
+and [set the number of independent contributors](/agentic/server-agent/#team-suggestion-api).
+
+{{< verified by="TestCommunityMetricLifecycle" file="serv/metric_community_test.go" >}}
+{{< verified by="TestCommunityMetricMembershipAndCompetingDefinitions" file="serv/metric_community_test.go" >}}
+
+## How to publish a team default
+
+A Finance expert can review a calculation once so everyone in Finance can
+use it. An operator [chooses which groups can publish](/agentic/server-agent/#publishing-team-defaults).
+The expert must belong to both Finance and its publisher group.
+
+1. Open **Memory → Review team definitions**. You can see proposals here
+   even if you already use a personal definition.
+2. Compare the proposal with the current default. **Preview value** runs
+   the calculation on the rows you can see.
+3. Choose **Endorse** when the formula matches your team's practice.
+   DeepORG checks it and holds it for publication. The current default
+   stays in effect.
+4. Choose **Publish for Finance**. You or another Finance publisher can
+   do this. DeepORG checks the calculation and contributor count again.
+   If support has dropped, cancel the endorsement and review the remaining
+   suggestions.
+
+### Which calculation will chat use?
+
+Your personal definition takes precedence. Otherwise, if Finance has
+published a default, “What's our MRR?” uses that calculation. The answer
+names the team and uses the data you can see. If your permissions prevent
+the calculation, DeepORG tells you it couldn't verify it.
+
+Suppose you belong to Finance and Sales. Finance counts active
+subscriptions and Sales adds up the amounts on all accounts. DeepORG
+asks which one to use. Choose **Use Finance** or reply “Sales”. The choice
+applies to this answer. You can also ask “What is MRR for Finance?” to
+use Finance's calculation once, even if you have a personal definition.
+
+Open **Memory → Team defaults** and choose **Check default** to test the
+published calculation with your current access. Each publication creates
+a check. If a contributor later withdraws, the published default stays
+in effect. A publisher can **Unpublish** it or choose **Restore previous
+default** to check and reinstate the last version. Personal copies stay
+as they were.
+
+{{< verified by="TestTeamMetricPublicationLifecycle" file="serv/metric_publication_test.go" >}}
+{{< verified by="TestTeamMetricThreadSelection" file="serv/metric_publication_test.go" >}}
+
+## Ask another team for a decision
+
+Suppose you're preparing a support escalation list. A low-severity ticket
+is due in ten minutes and an urgent one is due tomorrow. Which comes
+first? When the data leaves a decision open, DeepORG can draft a question
+in a private chat. You can also choose **Ask a team** under an answer.
+
+1. Choose **Support** and check the question. Offer choices such as
+   **Severity first** and **Deadline first**, or leave the choices blank
+   for a short written answer.
+2. Choose **Send question**. The group sees your question and choices.
+   They can ask you for more context. Your chat and results stay private.
+3. Keep working. Open **Inbox → Waiting on others** to see the request.
+   You can cancel it or send an ordinary question to a different team.
+4. Someone in the Support review group opens **Inbox → Needs my input**.
+   They can answer, or claim the question for 30 minutes while they
+   investigate. **Pass** releases a claim.
+
+The first answer applies only to that request. When you have Inbox or the
+original chat open, DeepORG uses your current access to continue in the
+same conversation. It can read fresh data. A separate approval is still
+required for a held change. Open **Review history** to see what happened.
+An unanswered question expires after seven days.
+
+In the SaaS Ops demo, select **Use the saved ranking question** before
+sending. DeepORG reads up to 20 open tickets with the earliest deadlines
+when the answer arrives and orders them by the rule Support chose. The saved
+question has fixed choices and stays with Support.
+
+The same Inbox shows changes waiting for your approval, watch reviews
+and calculations you're allowed to endorse or publish. Marking every
+notification seen leaves those decisions open.
+
+{{< verified by="TestHumanReviewRoundTrip" file="serv/human_review_test.go" >}}
+{{< verified by="TestHumanReviewFreshRanking" file="serv/human_review_test.go" >}}
+
 ## Threads
 
 A thread is a persistent conversation. Threads, their messages, and their runs

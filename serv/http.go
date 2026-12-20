@@ -202,6 +202,7 @@ func (s1 *HttpService) apiV1GraphQL(ns *string, ah auth.HandlerFunc) http.Handle
 
 		if ns != nil {
 			rc.SetNamespace(*ns)
+			ctx = context.WithValue(ctx, reviewNamespaceKey{}, *ns)
 		}
 		ctx = s.applyIdentityContext(ctx)
 
@@ -344,6 +345,7 @@ func (s1 *HttpService) apiV1Rest(ns *string, ah auth.HandlerFunc) http.Handler {
 
 		if ns != nil {
 			rc.SetNamespace(*ns)
+			ctx = context.WithValue(ctx, reviewNamespaceKey{}, *ns)
 		}
 		ctx = s.applyIdentityContext(ctx)
 

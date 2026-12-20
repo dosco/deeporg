@@ -1,4 +1,7 @@
 import React from "react";
+import { ReviewInbox, useReviews } from "./Reviews";
+import { workspaceServes } from "../app/workspaces";
+import { useConsole } from "../components/Layout/console-context";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "react-router-dom";
 import { ArrowUpRight, Bot, CheckCheck, CircleX, Eye, EyeOff, Hand, PenLine, ShieldCheck, TriangleAlert } from "lucide-react";
@@ -22,11 +25,15 @@ import { cn } from "@/lib/utils";
 // (useNotificationStream refreshes this list).
 const Inbox = () => {
   const identityKey = operatorIdentityKey(useOperatorIdentity());
+  const { bootstrap } = useConsole();
+  const showReviews = workspaceServes(bootstrap, "user", "gj_review");
+  const showNotices = workspaceServes(bootstrap, "user", "gj_notification");
+  const reviews = useReviews(identityKey, "", showReviews);
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   const query = useQuery({
     queryKey: [...notificationsKey, identityKey],
-    queryFn: () => listNotifications({ limit: 100 }),
+    queryFn: () => listNotifications({ limit: 100 }), enabled: showNotices,
   });
   const refresh = () => Promise.all([
     queryClient.invalidateQueries({ queryKey: notificationsKey }),
@@ -35,8 +42,8 @@ const Inbox = () => {
   const markAll = useMutation({ mutationFn: markAllNotificationsSeen, onSuccess: refresh });
   const markOne = useMutation({ mutationFn: ({ id, seen }) => markNotificationSeen(id, seen), onSuccess: refresh });
 
-  const notifications = query.data?.notifications || [];
-  const unseen = query.data?.unseen_count ?? notifications.filter((item) => !item.seen).length;
+  const notifications = (showNotices && query.data?.notifications) || [];
+  const unseen = showNotices ? query.data?.unseen_count ?? notifications.filter((item) => !item.seen).length : 0;
 
   function open(item) {
     if (!item.seen) {
@@ -59,16 +66,18 @@ const Inbox = () => {
           </Button>
         )}
       />
+      {showReviews && <ReviewInbox query={reviews} />}
+      {reviews.data?.length > 0 && notifications.length > 0 && <h2 className="font-semibold text-heading">Notifications</h2>}
       {query.isLoading ? (
         <LoadingState />
       ) : query.error ? (
         <DataErrorState error={query.error} unavailableMessage="Couldn't load your inbox." />
       ) : notifications.length === 0 ? (
-        <EmptyState title="Nothing here yet" message="Approvals, routine answers and stopped runs show up here." />
+        !reviews.error && !reviews.isLoading && !reviews.data?.length && <EmptyState title="Nothing here yet" message="Questions, approvals and updates from DeepORG show up here." />
       ) : (
         <ol className="grid gap-3" aria-label="Notifications">
           {notifications.map((item) => (
-            <NotificationItem key={item.id} item={item} onOpen={() => open(item)} onToggleSeen={() => markOne.mutate({ id: item.id, seen: !item.seen })} onDecided={refresh} />
+            <NotificationItem queued={reviews.data?.some((row) => row.id === "approval_" + item.ref_id)} key={item.id} item={item} onOpen={() => open(item)} onToggleSeen={() => markOne.mutate({ id: item.id, seen: !item.seen })} onDecided={refresh} />
           ))}
         </ol>
       )}
@@ -98,8 +107,8 @@ export function inboxSummary(unseen, total) {
   return undefined;
 }
 
-export function NotificationItem({ item, onOpen, onToggleSeen, onDecided }) {
-  const waiting = item.kind === "approval_pending" && !item.seen;
+export function NotificationItem({ queued, item, onOpen, onToggleSeen, onDecided }) {
+  const waiting = !queued && item.kind === "approval_pending" && !item.seen;
   const look = notificationLooks[item.kind] || { icon: Bot, tone: "blue" };
   const Icon = look.icon;
   return (

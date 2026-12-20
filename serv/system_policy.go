@@ -86,6 +86,8 @@ func systemRootActionEnabled(conf *Config, root, action string) bool {
 			return false
 		}
 		return action == systemActionRead || (action == systemActionUpdate && !conf.artifactSourceReadOnly())
+	case reviewsRootTable:
+		return configNotificationsEnabled(conf) && (action == systemActionRead || (action == systemActionUpdate && !conf.artifactSourceReadOnly()))
 	case notificationsRootTable:
 		// Posted only by GraphJin; a person reads them and marks them seen.
 		if !configNotificationsEnabled(conf) {

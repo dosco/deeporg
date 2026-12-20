@@ -421,6 +421,7 @@ var mutationSyntaxReference = MutationSyntaxReference{
 		Example:   "mutation @constraint(variable: \"email\", format: \"email\") { users(insert: { email: $email }) { id } }",
 	},
 	CommonMistakes: []MistakeExample{
+		{Wrong: `gj_review(update: $decision)`, Right: "Ask the signed-in person to open the Inbox.", Reason: "Only a person can submit a versioned decision. An agent can prepare a private draft in chat."},
 		{Wrong: `products(insert: { id: 1, name: "X" })`, Right: `products(insert: { name: "X" })`, Reason: "Don't include auto-generated ID in insert unless using upsert"},
 		{Wrong: `products(update: { name: "X" })`, Right: `products(id: $id, update: { name: "X" })`, Reason: "Update requires id or where clause to identify records"},
 		{Wrong: `products(delete: true)`, Right: `products(delete: true, where: { id: { eq: $id } })`, Reason: "Delete requires where clause to prevent accidental mass deletion"},

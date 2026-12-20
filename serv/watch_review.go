@@ -316,6 +316,10 @@ func hasWatchActionReviewInput(input map[string]interface{}) bool {
 }
 
 func (h watchControlPlane) reviewWatch(ctx context.Context, root core.ManagedMutationRoot) (map[string]any, error) {
+	return h.reviewWatchAtVersion(ctx, root, "")
+}
+
+func (h watchControlPlane) reviewWatchAtVersion(ctx context.Context, root core.ManagedMutationRoot, version string) (map[string]any, error) {
 	if root.Operation != "update" {
 		return nil, fmt.Errorf("gj_watch review controls require update")
 	}
@@ -342,6 +346,22 @@ func (h watchControlPlane) reviewWatch(ctx context.Context, root core.ManagedMut
 	admin := h.service.identityRoleIsAdmin(ctx)
 	if watchRow == nil || (!admin && stringMapValue(watchRow, "owner_id") != ownerID) {
 		return nil, fmt.Errorf("gj_watch %s not found", watchID)
+	}
+	if version != "" {
+		// Approval and rejection change the watch timestamp without changing
+		// the proposal hash. Bind the inbox decision to the very same row
+		// version used by the conditional update below.
+		part := "action"
+		if hasFlow {
+			part = "flow"
+		}
+		account, _ := identityVarString(ctx, "account_id")
+		if account != stringMapValue(watchRow, "account_id") {
+			return nil, errReviewAccess
+		}
+		if version != watchReviewVersion(h.projectWatchRow(ctx, watchRow, admin), part) {
+			return nil, errReviewStale
+		}
 	}
 
 	evidence := mapFromAny(parseJSONValue(jsonMapString(watchRow, "evidence_json")))

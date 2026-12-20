@@ -2,6 +2,7 @@ package serv
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -14,9 +15,11 @@ import (
 // The active revision and its check are a single record. A check stores a
 // read, never the answer observed on the day the correction was made.
 type metricRevision struct {
-	ID    string           `json:"id"`
-	Rule  metricDefinition `json:"rule"`
-	Check metricCheck      `json:"check"`
+	Shared  []string         `json:"shared,omitempty"`
+	Adopted bool             `json:"adopted,omitempty"`
+	ID      string           `json:"id"`
+	Rule    metricDefinition `json:"rule"`
+	Check   metricCheck      `json:"check"`
 }
 
 type metricCheck struct {
@@ -30,6 +33,8 @@ type metricCheck struct {
 
 type metricBook struct {
 	key, version string
+	hadShares    bool
+	Dismissed    []string                  `json:"dismissed,omitempty"`
 	Active       []metricRevision          `json:"active"`
 	Previous     map[string]metricRevision `json:"previous,omitempty"`
 }
@@ -57,7 +62,33 @@ func (s *graphjinService) canChangeMetric(ctx context.Context, action string) bo
 		s.checkArtifactKindWritable(artifactKindMemory) == nil
 }
 
-func (s *graphjinService) metricBook(ctx context.Context, namespace string) (metricBook, error) {
+func (s *graphjinService) metricBook(ctx context.Context, ns string) (metricBook, error) {
+	b, err := s.readMetricBook(ctx, ns)
+	if err != nil || !b.hadShares || !s.canChangeMetric(ctx, systemActionUpdate) {
+		return b, err
+	}
+	// There is no external directory to poll. Reconcile consent when the
+	// owner next presents updated claims, never on another reader's behalf.
+	if b.pruneShares(s.metricTeams(ctx)) {
+		if err := s.writeMetricBook(ctx, ns, b); err != nil {
+			return metricBook{}, err
+		}
+		return s.readMetricBook(ctx, ns)
+	}
+	return b, nil
+}
+
+func (b metricBook) pruneShares(teams []string) bool {
+	changed := false
+	for i := range b.Active {
+		before := len(b.Active[i].Shared)
+		b.Active[i].Shared = slices.DeleteFunc(b.Active[i].Shared, func(team string) bool { return !slices.Contains(teams, team) })
+		changed = changed || len(b.Active[i].Shared) != before
+	}
+	return changed
+}
+
+func (s *graphjinService) readMetricBook(ctx context.Context, namespace string) (metricBook, error) {
 	var b metricBook
 	if !s.metricsEnabled(ctx) {
 		return b, errMetricDisabled
@@ -75,6 +106,7 @@ func (s *graphjinService) metricBook(ctx context.Context, namespace string) (met
 		if err := json.Unmarshal([]byte(jsonMapString(rows[0], "document")), &b); err != nil {
 			return b, fmt.Errorf("read personal definitions: %w", err)
 		}
+		b.hadShares = slices.ContainsFunc(b.Active, func(m metricRevision) bool { return len(m.Shared) != 0 })
 	}
 	return b, nil
 }
@@ -82,6 +114,9 @@ func (s *graphjinService) metricBook(ctx context.Context, namespace string) (met
 // Both writes and undo compare the version observed before the calculation.
 // A second replica cannot clobber a concurrent edit to this user's book.
 func (s *graphjinService) writeMetricBook(ctx context.Context, ns string, b metricBook) error {
+	// A share covers a particular revision. Never transfer it to a new
+	// calculation or to a restored revision.
+	b.pruneShares(s.metricTeams(ctx))
 	doc, err := json.Marshal(b)
 	if err != nil {
 		return err
@@ -89,35 +124,67 @@ func (s *graphjinService) writeMetricBook(ctx context.Context, ns string, b metr
 	if len(doc) > 60*1024 {
 		return errors.New("Personal metric storage is full. Remove a definition to make space")
 	}
+	db, dbType, _, ok := s.artifactDB()
+	if !ok {
+		return errMetricDisabled
+	}
 	version := taskRandomHex()
-	input := map[string]any{"document": string(doc), "version": version}
-	op := `insert: $input`
-	vars := map[string]any{"input": input}
-	if b.version == "" {
-		input["id"] = b.key
-	} else {
-		op = `where: { id: { eq: $id }, version: { eq: $previous } }, update: $input`
-		vars["id"], vars["previous"] = b.key, b.version
-	}
-	_, err = s.internalStoreMutationRows(ctx, "personal_metrics", op, "id", vars)
-	if err != nil {
-		// The first write races on a unique key instead of a version.
-		// Inspect the winner rather than parsing dialect-specific errors.
-		if b.version == "" {
-			if current, readErr := s.metricBook(ctx, ns); readErr == nil && current.version != "" {
-				return errMetricConflict
-			}
+	for attempt := 0; ; attempt++ {
+		err = s.commitMetricBook(ctx, db, dbType, ns, b, version, string(doc))
+		if dbType != "sqlite" || !isInternalStoreSQLiteBusyError(err) || attempt+1 == internalStoreSQLiteBusyMaxAttempts {
+			break
 		}
-		return fmt.Errorf("write personal definitions: %w", err)
+		if err := waitInternalStoreSQLiteRetry(ctx, internalStoreSQLiteBusyDelay(attempt)); err != nil {
+			return err
+		}
 	}
-	check, err := s.metricBook(ctx, ns)
+	if err != nil && b.version == "" {
+		// Two first writes race on the unique book key. Check for a
+		// winner after rollback instead of parsing driver errors.
+		if current, readErr := s.readMetricBook(ctx, ns); readErr == nil && current.version != "" && current.version != version {
+			return errMetricConflict
+		}
+	}
+	if err != nil && !errors.Is(err, errMetricConflict) {
+		return fmt.Errorf("save personal definitions: %w", err)
+	}
+	return err
+}
+
+// A contribution must never outlive its private revision. Commit both in one
+// transaction and check the affected row count before changing the index.
+func (s *graphjinService) commitMetricBook(ctx context.Context, db *sql.DB, dbType, ns string, b metricBook, version, doc string) error {
+	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
-	if check.version != version {
-		return errMetricConflict
+	defer tx.Rollback()
+	schema := s.conf().Core.EffectiveArtifactsConfig().Schema
+	table := artifactTableName(dbType, schema, "personal_metrics")
+	arg := func(i int) string { return taskVerifySQLPlaceholder(dbType, i) }
+	if b.version == "" {
+		query := fmt.Sprintf("INSERT INTO %s (id, version, document) VALUES (%s, %s, %s)", table, arg(1), arg(2), arg(3))
+		if _, err := tx.ExecContext(ctx, query, b.key, version, doc); err != nil {
+			return fmt.Errorf("insert personal definitions: %w", err)
+		}
+	} else {
+		query := fmt.Sprintf("UPDATE %s SET version = %s, document = %s WHERE id = %s AND version = %s", table, arg(1), arg(2), arg(3), arg(4))
+		res, err := tx.ExecContext(ctx, query, version, doc, b.key, b.version)
+		if err != nil {
+			return fmt.Errorf("update personal definitions: %w", err)
+		}
+		n, err := res.RowsAffected()
+		if err != nil {
+			return err
+		}
+		if n != 1 {
+			return errMetricConflict
+		}
 	}
-	return nil
+	if err := replaceMetricContributions(ctx, tx, dbType, schema, ns, b); err != nil {
+		return fmt.Errorf("update metric contributions: %w", err)
+	}
+	return tx.Commit()
 }
 
 func (s *graphjinService) undoMetric(ctx context.Context, ns, id string) error {
@@ -176,10 +243,32 @@ func (s *graphjinService) saveMetric(ctx context.Context, ns, question, correcti
 	if err != nil {
 		return zero, metricExecution{}, err
 	}
+	return s.saveMetricRule(ctx, ns, b, d, metricSave{question: question, expectedID: expectedID, inferred: inferred, createOnly: createOnly})
+}
+
+func newMetricRevision(d metricDefinition, question string, generated bool) metricRevision {
+	q, vars := d.query()
+	return metricRevision{
+		ID: taskRandomHex(), Rule: d,
+		Check: metricCheck{
+			Generated: generated, Question: question, Query: q, Variables: vars,
+			Extract: d.Table + ".0." + d.Operation + "_" + d.Column, Unit: d.Unit,
+		},
+	}
+}
+
+type metricSave struct {
+	question, expectedID          string
+	inferred, createOnly, adopted bool
+}
+
+func (s *graphjinService) saveMetricRule(ctx context.Context, ns string, b metricBook, d metricDefinition, opts metricSave) (metricRevision, metricExecution, error) {
+	var zero metricRevision
+	name, question, expectedID := d.Name, opts.question, opts.expectedID
 	index := slices.IndexFunc(b.Active, func(old metricRevision) bool { return metricKey(old.Rule.Name) == metricKey(name) })
 	// When a question used the initials of a longer name, correct that
 	// definition instead of creating a new exact name that shadows it.
-	if index < 0 && (inferred || expectedID != "") && metricSubject(question) != "" {
+	if index < 0 && (opts.inferred || expectedID != "") && metricSubject(question) != "" {
 		match, matchErr := matchMetric(b.Active, name)
 		if matchErr == nil && match.ID != "" {
 			index = slices.IndexFunc(b.Active, func(m metricRevision) bool { return m.ID == match.ID })
@@ -191,14 +280,13 @@ func (s *graphjinService) saveMetric(ctx context.Context, ns, question, correcti
 		}
 		question = b.Active[index].Check.Question
 	}
-	d, err = s.bindMetric(ctx, d)
+	d, err := s.bindMetric(ctx, d)
 	if err != nil {
 		return zero, metricExecution{}, err
 	}
 	if index >= 0 {
 		d.Name = b.Active[index].Rule.Name
 	}
-	q, vars := d.query()
 	generated := !d.matches(metricSubject(question)) || len(question) > 256
 	if expectedID != "" && b.Active[index].Check.Generated {
 		generated = true
@@ -206,13 +294,9 @@ func (s *graphjinService) saveMetric(ctx context.Context, ns, question, correcti
 	if generated {
 		question = "What is my " + d.Name + "?"
 	}
-	m := metricRevision{
-		ID: taskRandomHex(), Rule: d,
-		Check: metricCheck{
-			Generated: generated, Question: question, Query: q, Variables: vars,
-			Extract: d.Table + ".0." + d.Operation + "_" + d.Column, Unit: d.Unit,
-		},
-	}
+	m := newMetricRevision(d, question, generated)
+	m.Adopted = opts.adopted
+	q, vars := m.Check.Query, m.Check.Variables
 	value, err := s.readMetric(ctx, ns, q, vars, d.Table, d.Operation+"_"+d.Column)
 	if err != nil {
 		return zero, metricExecution{}, err
@@ -228,13 +312,14 @@ func (s *graphjinService) saveMetric(ctx context.Context, ns, question, correcti
 		}
 		// A retry of the same creation is harmless. A different calculation
 		// under the same normalized name requires an explicit edit.
-		if createOnly {
+		if opts.createOnly {
 			return zero, metricExecution{}, errMetricExists
 		}
 		if b.Previous == nil {
 			b.Previous = make(map[string]metricRevision)
 		}
 		delete(b.Previous, old.ID)
+		old.Shared = nil
 		b.Previous[m.ID] = old
 		b.Active[index] = m
 	} else {

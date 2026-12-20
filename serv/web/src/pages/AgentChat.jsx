@@ -1,4 +1,6 @@
 import React from "react";
+import { ChatReview, useReviews } from "./Reviews";
+import { workspaceServes } from "../app/workspaces";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useSearchParams } from "react-router-dom";
 import { ArrowUp, Bot, ChevronDown, CornerDownLeft, Info, Loader2, MessageSquareText, MessagesSquare, Plus, Repeat, Sparkles, Square, ThumbsDown, ThumbsUp, Users } from "lucide-react";
@@ -48,6 +50,8 @@ import { cn } from "@/lib/utils";
 import { useConsole } from "@/components/Layout/console-context";
 import { InRail, useRailSlot } from "@/components/Layout/rail-slot";
 import { returnToModelStep, setupState } from "@/services/session";
+import { ChatMetricSuggestions } from "./MetricSuggestions";
+import { ChatTeamChoices } from "./TeamMetrics";
 import { AnswerDisplays } from "./AnswerDisplay";
 import { ApprovalCard } from "@/components/ApprovalCard";
 
@@ -128,14 +132,23 @@ const OperatorChat = ({ identityKey }) => {
   const activeProfile = profileForThread(activeThread, profiles);
   const [newAgentOpen, setNewAgentOpen] = React.useState(false);
   const [messages, setMessages] = React.useState(initialMessages);
+  // A correction typed into chat can supersede a suggestion in an older
+  // message. This also covers a run that finished while the tab was away.
+  const metric = messages.at(-1)?.response?.evidence?.personal_metric;
+  const savedRevision = metric?.saved ? metric.revision : undefined;
+  React.useEffect(() => {
+    if (savedRevision) void queryClient.invalidateQueries({ queryKey: ["personal-metrics", identityKey] });
+  }, [savedRevision, queryClient, identityKey]);
   // After an approval decision the server posts its outcome into the thread;
   // reload so it shows below the card.
+  const selectedThread = React.useRef(threadID);
+  React.useEffect(() => { selectedThread.current = threadID; }, [threadID]);
   const reloadThread = React.useCallback(async () => {
     if (!threadID) {
       return;
     }
     const thread = await fetchThread(threadID);
-    if (thread) {
+    if (thread && selectedThread.current === threadID) {
       setMessages(messagesFromThread(thread));
     }
   }, [threadID]);
@@ -147,9 +160,12 @@ const OperatorChat = ({ identityKey }) => {
   const [streamingText, setStreamingText] = React.useState("");
   const [inspection, setInspection] = React.useState(null);
   const [pinnedTaskID, setPinnedTaskID] = React.useState(linkedTaskID);
-  const canRememberMetric = status?.personal_metrics_writable && !pinnedTaskID &&
+  const privateMetricThread = !pinnedTaskID && threadsEnabled &&
     activeThread?.channel === "web" && !activeThread.profile &&
     activeThread.owner_ref && activeThread.owner_ref === bootstrap?.identity?.user_ref;
+  const canRememberMetric = status?.personal_metrics_writable && privateMetricThread;
+  const canReview = privateMetricThread && workspaceServes(bootstrap, "user", "gj_review");
+  const reviewQuery = useReviews(identityKey, threadID, Boolean(canReview && threadID && messages.some((msg) => msg.response?.review?.id)));
   const pinnedTaskQuery = useQuery({
     queryKey: ["mission", "task", identityKey, pinnedTaskID],
     queryFn: () => fetchMissionTask(pinnedTaskID),
@@ -236,6 +252,25 @@ const OperatorChat = ({ identityKey }) => {
 
   const ready = status?.ready === true;
   const pending = mutation.isPending || resuming;
+
+  // A different tab can win the continuation, or its HTTP response can
+  // be lost. Refresh from the saved thread when a result is missing here.
+  const missingReviewRuns = (canReview ? reviewQuery.data ?? [] : [])
+    .filter((row) => row.thread_id === threadID && ["completed", "failed"].includes(row.status))
+    .map((row) => row.detail.result_run_id)
+    .filter((id) => id && !messages.some((msg) => msg.role === "assistant" && msg.runID === id))
+    .join(",");
+  React.useEffect(() => {
+    if (!missingReviewRuns || pending) return;
+    let cancelled = false;
+    void fetchThread(threadID).then((thread) => {
+      if (cancelled || !thread) return;
+      setMessages(messagesFromThread(thread));
+      if (thread.unread) void markSeen(threadID);
+    }).catch(() => {});
+    return () => { cancelled = true; };
+  }, [missingReviewRuns, pending, threadID, markSeen]);
+
   const inputDisabled = !ready || pending;
   const canSubmit = ready && !pending && instruction.trim().length > 0;
 
@@ -285,13 +320,13 @@ const OperatorChat = ({ identityKey }) => {
     }
   }
 
-  async function submitInstruction(override) {
+  async function submitInstruction(override, choiceRevision) {
     const text = (typeof override === "string" ? override : instruction).trim();
     if (!text || !ready || mutation.isPending) {
       return;
     }
 
-    setInstruction("");
+    if (!choiceRevision) setInstruction("");
     // Prior turns become the request history so follow-ups and clarification
     // answers keep their conversation context (the agent still re-discovers
     // its own evidence every run). A thread carries its own stored history.
@@ -325,6 +360,7 @@ const OperatorChat = ({ identityKey }) => {
         history: history.length ? history : undefined,
         task_id: pinnedTaskID || undefined,
         thread_id: currentThreadID || undefined,
+        metric_choice_revision: choiceRevision,
       });
       setMessages((current) => [
         ...current,
@@ -434,8 +470,10 @@ const OperatorChat = ({ identityKey }) => {
               ) : (
                 messages.map((message, index) => (
                   <MessageScrollerItem key={message.id} scrollAnchor={index === messages.length - 1 && !pending}>
-                    <ChatMessage message={message} onPinTask={pinTask} onInspect={setInspection} onApprovalDecided={reloadThread}
+                    <ChatMessage message={message} reviewQuery={canReview ? reviewQuery : null} reviewRoutes={status?.review_routes || []} rankings={status?.review_rankings || []} pending={pending} onPinTask={pinTask} onInspect={setInspection} onApprovalDecided={reloadThread}
                       onMetric={canRememberMetric ? changeMetric : undefined}
+                      onChooseTeam={index === messages.length - 1 && !pending && ready && privateMetricThread
+                        ? (team, revision) => void submitInstruction("Use " + team, revision) : undefined}
                       rating={message.serverID ? ratings[message.serverID] : undefined} onRate={threadsEnabled ? rateAnswer : undefined} />
                   </MessageScrollerItem>
                 ))
@@ -758,6 +796,7 @@ function messagesFromThread(thread) {
     id: message.id,
     // Only stored messages can be rated: feedback names the server's id.
     serverID: message.id,
+    runID: message.run_id,
     role: message.role,
     content: message.role === "assistant" && message.response ? displayAnswer(message.response) || message.content : message.content,
     status: message.status || undefined,
@@ -1140,7 +1179,7 @@ export function AgentDisabledAlert({ status }) {
   );
 }
 
-function ChatMessage({ message, onPinTask, onInspect, onApprovalDecided, rating, onRate, onMetric }) {
+function ChatMessage({ message, reviewQuery, reviewRoutes, rankings, pending, onPinTask, onInspect, onApprovalDecided, rating, onRate, onMetric, onChooseTeam }) {
   const isUser = message.role === "user";
   const response = message.response;
   return (
@@ -1167,7 +1206,15 @@ function ChatMessage({ message, onPinTask, onInspect, onApprovalDecided, rating,
         {response && <NoticeList notices={response.notices} onPinTask={onPinTask} />}
         {/* With no answer the errors already are the message, so they are not repeated. */}
         {hasValue(response?.answer) && response?.errors?.length > 0 && <NoticeFrame title="Agent errors" message={response.errors.map((error) => error.message).filter(Boolean).join(" · ")} variant="destructive" />}
-        {!isUser && message.serverID && onRate && !failedResponse(response) && <AnswerFeedback messageID={message.serverID} rating={rating} onRate={onRate} onMetric={onMetric} learned={response?.evidence?.personal_metric} />}
+        {!isUser && onMetric && Array.isArray(response?.evidence?.metric_suggestions) && (
+          <ChatMetricSuggestions ids={response.evidence.metric_suggestions} />
+        )}
+        {!isUser && onChooseTeam && Array.isArray(response?.evidence?.metric_choices) && (
+          <ChatTeamChoices choices={response.evidence.metric_choices} onChoose={onChooseTeam} />
+        )}
+        {!isUser && message.serverID && reviewQuery && response?.review?.id &&
+          <ChatReview key={response.review.id} query={reviewQuery} rankings={rankings} proposal={response.review} messageID={message.serverID} routes={reviewRoutes} pending={pending} />}
+        {!isUser && message.serverID && onRate && !response?.evidence?.metric_suggestions && !response?.evidence?.metric_choices && !failedResponse(response) && <AnswerFeedback messageID={message.serverID} rating={rating} onRate={onRate} onMetric={onMetric} learned={response?.evidence?.personal_metric} />}
       </MessageContent>
     </Message>
   );
