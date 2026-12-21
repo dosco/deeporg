@@ -282,12 +282,14 @@ func applyWatchRoleProjectionDefaults(conf *Config, role string, rt *core.RoleTa
 	}
 }
 
+const workOwnerFilter = `{ and: [{ owner_ref: { eq: $user_ref } }, { account_ref: { eq: $account_ref } }] }`
+
 func watchOwnerQuery(query *core.Query, columns []string) *core.Query {
 	if query == nil {
 		query = &core.Query{}
 	}
 	query.Columns = columns
-	query.Filters = []string{`{ owner_ref: { eq: $user_ref } }`}
+	query.Filters = []string{workOwnerFilter}
 	return query
 }
 
@@ -496,14 +498,7 @@ func watchRoleQueryHasPrivacy(query *core.Query) bool {
 	if query == nil || query.Block {
 		return false
 	}
-	hasFilter := false
-	for _, filter := range query.Filters {
-		f := strings.ToLower(strings.ReplaceAll(filter, " ", ""))
-		if strings.Contains(f, "owner_ref:{eq:$user_ref}") {
-			hasFilter = true
-		}
-	}
-	if !hasFilter || len(query.Columns) == 0 {
+	if len(query.Filters) != 1 || query.Filters[0] != workOwnerFilter || len(query.Columns) == 0 {
 		return false
 	}
 	for _, col := range query.Columns {

@@ -408,6 +408,19 @@ To ask for a suggestion before sending, use `recommend` with the same
 `detail.reason` and `detail.alternatives`. A missing route means the
 requester needs to choose.
 
+The owner can see `detail.task_id` and `detail.watch_id` for questions
+linked to a task or a recurring routine. In a private routine draft,
+use `detail.draft` and `detail.message_id` to edit and send the question.
+The owner can dismiss the draft with `cancel`. Repeated events link to
+the same question through `review_id` in their delivery receipts.
+If `detail.source_unavailable` is true, check the original task or routine
+before asking again.
+
+A routine can prepare a draft when it runs as the owner without a saved
+agent profile. It can suggest only destinations that have no
+`requester_group`. The signed-in owner chooses who receives the question.
+One-time follow-ups and routines that use a service account are excluded.
+
 On later actions, include the current `version` as `expected_version`.
 For example, send `{"action":"answer","value":"Severity first","expected_version":"…"}`
 from the reviewer's session. Use only the actions returned for that user

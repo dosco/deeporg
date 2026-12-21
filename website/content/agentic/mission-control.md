@@ -43,6 +43,11 @@ request sends that ID, warm-starts from the owner-scoped goal and recent trail,
 and journals the run under the task. The ID remains correlation only and never
 grants access or satisfies an evidence guard.
 
+When you ask a team for a decision, the task history records when you
+sent the question, when the team answered and whether DeepORG finished.
+Open the link to see the result in chat. You still decide when to close
+the task.
+
 ## Review the watch inbox
 
 The Watch Inbox joins unseen events to their watch names, shows delivery status,

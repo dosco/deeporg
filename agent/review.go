@@ -9,6 +9,9 @@ import (
 // ReviewProposal is a private draft. Only the service assigns an ID, and
 // only a person's explicit send creates work in another team's Inbox.
 type ReviewProposal struct {
+	TaskID       string   `json:"task_id,omitempty"`
+	WatchID      string   `json:"watch_id,omitempty"`
+	Linked       bool     `json:"linked,omitempty"`
 	ID           string   `json:"id,omitempty"`
 	Route        string   `json:"route,omitempty"`
 	Reason       string   `json:"reason,omitempty"`

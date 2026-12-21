@@ -9,8 +9,15 @@ names, and the requester's own completed questions. A reviewer can compare
 options privately and match notes to a proposed choice. An explicit send
 and the owner's authenticated session are still required. The
 [live evaluation](../../AGENTIC.md#live-review-evaluations) exercises the
-handoff on synthetic data. Named expert discovery, automatic sending,
-linked tasks and workflow suspension remain proposals.
+handoff on synthetic data.
+
+Increment 4 now covers [linked tasks and recurring owner-run routines](../../AGENTIC.md#reviews-for-tasks-and-recurring-routines).
+One routine waits on one private draft or sent question while the watch
+continues monitoring. The owner sends the question and returns to Inbox
+or chat for a fresh read. The task journal records progress separately
+from task verification. Named experts, automatic sending, delegated
+service identities, background continuation and workflow checkpoints
+remain proposals.
 
 ## What a person should experience
 

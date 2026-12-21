@@ -159,24 +159,10 @@ func (s *graphjinService) unseenWatchEventsPayload(ctx context.Context, watchIDs
 	if !ok {
 		return payload, nil
 	}
-	where := `where: { owner_id: { eq: $owner_id } }`
-	vars := map[string]any{"owner_id": ownerID}
-	accountID, hasAccount := identityVarString(ctx, "account_id")
-	watchID := ""
-	if len(watchIDs) != 0 {
-		watchID = strings.TrimSpace(watchIDs[0])
-	}
-	switch {
-	case hasAccount && watchID != "":
-		where = `where: { owner_id: { eq: $owner_id }, account_id: { eq: $account_id }, watch_id: { eq: $watch_id } }`
-		vars["account_id"] = accountID
-		vars["watch_id"] = watchID
-	case hasAccount:
-		where = `where: { owner_id: { eq: $owner_id }, account_id: { eq: $account_id } }`
-		vars["account_id"] = accountID
-	case watchID != "":
-		where = `where: { owner_id: { eq: $owner_id }, watch_id: { eq: $watch_id } }`
-		vars["watch_id"] = watchID
+	where, vars := workOwnerScope(ctx, ownerID)
+	if len(watchIDs) != 0 && strings.TrimSpace(watchIDs[0]) != "" {
+		where = `where: { ` + workOwnerConditions + `, watch_id: { eq: $watch_id } }`
+		vars["watch_id"] = strings.TrimSpace(watchIDs[0])
 	}
 	rows, err := s.internalStoreAllRows(ctx, "watch_events", where, watchEventStoreFields, vars)
 	if err != nil {

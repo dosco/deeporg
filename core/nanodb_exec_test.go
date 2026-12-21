@@ -20,6 +20,29 @@ func TestNanoDBRoleFilterUsesTrustedIdentityVars(t *testing.T) {
 	assertNanoDBDocTitles(t, res, err, "global", "mine")
 }
 
+func TestNanoDBRoleFilterSeparatesAccountsForSameOwner(t *testing.T) {
+	owner := nanoDBTestIdentityRef("same-user")
+	gj := newNanoDBIdentityFilterTestGraphJin(t, `{ and: [{ owner_ref: { eq: $user_ref } }, { account_ref: { eq: $account_ref } }] }`, owner, owner)
+	defer gj.Close()
+
+	ctx := context.WithValue(context.Background(), UserIDKey, "same-user")
+	for _, tc := range []struct {
+		name string
+		vars map[string]any
+		want []string
+	}{
+		{"no account", map[string]any{"user_ref": owner, "account_ref": ""}, []string{"mine"}},
+		{"signed in account", map[string]any{"user_ref": owner, "account_ref": "account-two"}, []string{"theirs"}},
+		{"missing reference", map[string]any{"user_ref": owner}, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			user := context.WithValue(ctx, IdentityVarsKey, tc.vars)
+			res, err := gj.GraphQL(user, `query { docs(order_by: { title: asc }) { title } }`, json.RawMessage(`{"account_ref":"account-two"}`), nil)
+			assertNanoDBDocTitles(t, res, err, tc.want...)
+		})
+	}
+}
+
 func TestNanoDBRoleFilterDoesNotTrustClientSuppliedUserRef(t *testing.T) {
 	user1Ref := nanoDBTestIdentityRef("user_1")
 	user2Ref := nanoDBTestIdentityRef("user_2")
@@ -69,11 +92,12 @@ func newNanoDBIdentityFilterTestGraphJin(t *testing.T, filter string, user1Ref, 
 			{Name: "title", Type: "text"},
 			{Name: "visibility", Type: "text", Index: true},
 			{Name: "owner_ref", Type: "text", Index: true},
+			{Name: "account_ref", Type: "text", Index: true},
 		},
 		Rows: []NanoRow{
 			{"id": "global", "title": "global", "visibility": "global", "owner_ref": ""},
-			{"id": "mine", "title": "mine", "visibility": "user", "owner_ref": user1Ref},
-			{"id": "theirs", "title": "theirs", "visibility": "user", "owner_ref": user2Ref},
+			{"id": "mine", "title": "mine", "visibility": "user", "owner_ref": user1Ref, "account_ref": ""},
+			{"id": "theirs", "title": "theirs", "visibility": "user", "owner_ref": user2Ref, "account_ref": "account-two"},
 		},
 	}}})
 	if err != nil {

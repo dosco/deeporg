@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"slices"
 	"strings"
+	"time"
 	"unicode"
 
 	gjagent "github.com/dosco/graphjin/agent/v3"
@@ -25,11 +26,13 @@ func reviewPhrase(value string) string {
 	}), " ")
 }
 
-func (s *graphjinService) reviewRecommendation(ctx context.Context, ns string, cmd reviewCommand) (map[string]any, error) {
+func (s *graphjinService) reviewRecommendation(ctx context.Context, ns string, cmd reviewCommand, work humanReview) (map[string]any, error) {
 	p := &gjagent.ReviewProposal{Question: cmd.Question, Options: cmd.Options}
 	s.recommendReview(ctx, ns, p, true)
 	// A send in another tab can finish while the selector is running.
-	if existing, err := s.loadReview(ctx, cmd.ID); err != nil || existing != nil {
+	existing, err := s.loadReview(ctx, cmd.ID)
+	if err != nil || !s.reviewWorkCurrent(ctx, work) || existing == nil && work.Version != "" ||
+		existing != nil && (existing.Status != reviewDraft || existing.Version != work.Version || existing.expired(time.Now())) {
 		return nil, errReviewStale
 	}
 	return map[string]any{"id": cmd.ID, "status": "draft", "detail": p}, nil

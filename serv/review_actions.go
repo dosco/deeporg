@@ -13,6 +13,7 @@ const (
 	// Leave room for a paired response to each claim or context request.
 	reviewCoordinationLimit = 32
 
+	reviewDraft     = "draft"
 	reviewWaiting   = "needs_review"
 	reviewContext   = "needs_context"
 	reviewReady     = "ready"
@@ -41,18 +42,39 @@ func (s *graphjinService) sendReview(ctx context.Context, ns string, cmd reviewC
 	}
 	thread, run := stringMapValue(answer, "thread_id"), stringMapValue(answer, "run_id")
 	source := mapFromAny(parseJSONValue(jsonMapString(answer, "response_json")))
-	if run == "" || cmd.ID != reviewID(ctx, ns, thread, run) || stringMapValue(mapFromAny(source["review"]), "id") != cmd.ID {
+	proposal := mapFromAny(source["review"])
+	work := humanReview{ID: cmd.ID, Owner: owner, Account: account, Namespace: ns, Thread: thread, Run: run, TaskID: stringMapValue(proposal, "task_id"), WatchID: stringMapValue(proposal, "watch_id")}
+	pin, current := s.reviewWorkPin(ctx, work)
+	if run == "" || !current || cmd.ID != linkedReviewID(reviewID(ctx, ns, thread, run), pin) || stringMapValue(proposal, "id") != cmd.ID || boolMapValue(proposal, "linked") {
 		return nil, errReviewAccess
 	}
 	t, err := s.threadStoreRow(ctx, thread)
-	if err != nil || !privateMetricThread(ctx, t) || stringMapValue(t, "status") != "open" {
+	if err != nil || !privateReviewThread(ctx, t, work.WatchID) || stringMapValue(t, "status") != "open" {
 		return nil, errReviewAccess
 	}
-	if cmd.Action == "recommend" {
-		if existing, err := s.loadReview(ctx, cmd.ID); err != nil || existing != nil {
+	work.WorkPin = pin
+	if work.WatchID != "" || cmd.Action == "recommend" {
+		existing, err := s.loadReview(ctx, cmd.ID)
+		if err != nil {
+			return nil, err
+		}
+		if work.WatchID != "" {
+			if existing == nil || !existing.owned(ctx) || existing.Namespace != ns || existing.Run != run || existing.WorkPin != pin || existing.expired(time.Now()) {
+				return nil, errReviewStale
+			}
+			if existing.Status != reviewDraft {
+				if cmd.Action == "send" && existing.Status == reviewWaiting && existing.Question == cmd.Question && existing.Route == cmd.Route && slices.Equal(existing.Options, cmd.Options) && (cmd.Target == "ranking") == (existing.Ranking != "") {
+					return s.reviewView(ctx, *existing, time.Now()), nil
+				}
+				return nil, errReviewStale
+			}
+			work.Version, work.Goal = existing.Version, existing.Goal
+		} else if existing != nil {
 			return nil, errReviewStale
 		}
-		return s.reviewRecommendation(ctx, ns, cmd)
+	}
+	if cmd.Action == "recommend" {
+		return s.reviewRecommendation(ctx, ns, cmd, work)
 	}
 	turns, err := s.internalStoreRows(ctx, "messages", `where: { thread_id: { eq: $thread }, run_id: { eq: $run }, role: { eq: "user" } }, limit: 1`, "seq content", map[string]any{"thread": thread, "run": run})
 	if err != nil || len(turns) != 1 {
@@ -60,9 +82,13 @@ func (s *graphjinService) sendReview(ctx context.Context, ns string, cmd reviewC
 	}
 	route, _ := s.reviewRoute(cmd.Route)
 	now := time.Now().UTC()
-	q := humanReview{ID: cmd.ID, Owner: owner, Account: account, Namespace: ns, Thread: thread, Run: run,
-		GoalSeq: intFromAny(turns[0]["seq"]), Goal: stringMapValue(turns[0], "content"), Route: route.Name, Group: route.Group, Question: cmd.Question, Options: cmd.Options,
-		Created: now, Expires: now.Add(reviewExpiry), Status: reviewWaiting}
+	q := work
+	q.GoalSeq = intFromAny(turns[0]["seq"])
+	if q.WatchID == "" {
+		q.Goal = stringMapValue(turns[0], "content")
+	}
+	q.Route, q.Group, q.Question, q.Options = route.Name, route.Group, cmd.Question, cmd.Options
+	q.Created, q.Expires, q.Status = now, now.Add(reviewExpiry), reviewWaiting
 	if q.GoalSeq < 1 || q.Goal == "" || len(q.Goal) > 12000 {
 		return nil, errReviewInput
 	}
@@ -87,19 +113,28 @@ func (s *graphjinService) sendReview(ctx context.Context, ns string, cmd reviewC
 		}
 		return nil, err
 	}
+	s.recordTaskReview(ctx, q)
 	return s.reviewView(ctx, q, now), nil
 }
 
-func (q humanReview) pending() bool              { return q.Status == reviewWaiting || q.Status == reviewContext }
+func (q humanReview) pending() bool {
+	return q.Status == reviewDraft || q.Status == reviewWaiting || q.Status == reviewContext
+}
 func (q humanReview) expired(now time.Time) bool { return q.pending() && !now.Before(q.Expires) }
 
 func (s *graphjinService) reviewActions(ctx context.Context, q humanReview, now time.Time) []string {
+	return s.reviewActionsForWork(ctx, q, now, s.reviewWorkCurrent(ctx, q))
+}
+func (s *graphjinService) reviewActionsForWork(ctx context.Context, q humanReview, now time.Time, current bool) []string {
 	if q.expired(now) || !s.reviewAllowed(ctx, systemActionUpdate) || s.conf().Agent.ReadOnly {
 		return nil
 	}
 	if q.owned(ctx) {
 		if !systemRootAllowed(s.conf(), threadsRootTable, systemActionRead, runtimeRoleClass(ctx)) {
 			return nil
+		}
+		if q.Status == reviewDraft || !current && (q.pending() || q.Status == reviewReady || q.Status == reviewFailed) {
+			return []string{"cancel"}
 		}
 		if q.pending() {
 			out := []string{"cancel"}
@@ -122,7 +157,7 @@ func (s *graphjinService) reviewActions(ctx context.Context, q humanReview, now 
 		}
 		return nil
 	}
-	if !s.reviewer(ctx, q) || q.Status != reviewWaiting {
+	if !current || !s.reviewer(ctx, q) || q.Status != reviewWaiting {
 		return nil
 	}
 	user, _ := artifactUserID(ctx)
@@ -153,7 +188,11 @@ func (s *graphjinService) reviewView(ctx context.Context, q humanReview, now tim
 	if !mine && (!s.reviewer(ctx, q) || q.Status != reviewWaiting || q.expired(now)) {
 		return nil
 	}
-	actions := s.reviewActions(ctx, q, now)
+	current := s.reviewWorkCurrent(ctx, q)
+	if !mine && !current {
+		return nil
+	}
+	actions := s.reviewActionsForWork(ctx, q, now, current)
 	state := q.Status
 	if q.expired(now) {
 		state = reviewExpired
@@ -167,6 +206,29 @@ func (s *graphjinService) reviewView(ctx context.Context, q humanReview, now tim
 	if mine {
 		row["direction"] = "outgoing"
 		row["thread_id"] = q.Thread
+		if state == reviewDraft && current && s.canAskReview(ctx) {
+			// The original assistant message is required for both chat and Inbox.
+			messages, err := s.internalStoreRows(ctx, "messages", `where:{thread_id:{eq:$thread},run_id:{eq:$run},role:{eq:"assistant"}},limit:1`, "id response_json", map[string]any{"thread": q.Thread, "run": q.Run})
+			if err == nil && len(messages) == 1 {
+				answer := mapFromAny(parseJSONValue(jsonMapString(messages[0], "response_json")))
+				if p := mapFromAny(answer["review"]); stringMapValue(p, "id") == q.ID {
+					detail["message_id"] = messages[0]["id"]
+					detail["draft"] = p
+					if len(s.reviewRouteNames(ctx)) != 0 {
+						row["actions"] = append(actions, "recommend", "send")
+					}
+				}
+			}
+		}
+		if q.TaskID != "" {
+			detail["task_id"] = q.TaskID
+		}
+		if q.WatchID != "" {
+			detail["watch_id"] = q.WatchID
+		}
+		if !current {
+			detail["source_unavailable"] = true
+		}
 		detail["followup"] = q.Followup
 		detail["answer"] = q.Answer
 		if q.Attempt > 0 {
@@ -179,7 +241,7 @@ func (s *graphjinService) reviewView(ctx context.Context, q humanReview, now tim
 		}
 		detail["history"] = history
 		r, ok := s.reviewRoute(q.Route)
-		detail["route_unavailable"] = !ok || r.Group != q.Group
+		detail["route_unavailable"] = q.Status != reviewDraft && (!ok || r.Group != q.Group)
 	}
 	return row
 }
@@ -260,6 +322,10 @@ func (s *graphjinService) reviewDecision(ctx context.Context, ns string, cmd rev
 	if err := s.saveReview(ctx, q); err != nil {
 		return nil, err
 	}
+	switch cmd.Action {
+	case "answer", "ask_context", "cancel", "context", "redirect":
+		s.recordTaskReview(ctx, *q)
+	}
 	if cmd.Action == "answer" || cmd.Action == "ask_context" {
 		s.reviewNotice(ctx, *q)
 	}
@@ -288,7 +354,7 @@ func (s *graphjinService) questionRows(ctx context.Context, ns, id, thread strin
 	}
 	user, _ := artifactUserID(ctx)
 	account, _ := identityVarString(ctx, "account_id")
-	args := `where: {requester:{eq:$requester},state:{in:["needs_review","needs_context","ready","running","failed"]}}`
+	args := `where: {requester:{eq:$requester},state:{in:["draft","needs_review","needs_context","ready","running","failed"]}}`
 	vars := map[string]any{"requester": reviewKey(account, ns, user)}
 	var routes []string
 	for _, r := range s.conf().ReviewRoutes {
@@ -297,7 +363,7 @@ func (s *graphjinService) questionRows(ctx context.Context, ns, id, thread strin
 		}
 	}
 	if len(routes) > 0 {
-		args = `where: {or:[{requester:{eq:$requester},state:{in:["needs_review","needs_context","ready","running","failed"]}},{audience:{in:$audiences},state:{eq:"needs_review"}}]}`
+		args = `where: {or:[{requester:{eq:$requester},state:{in:["draft","needs_review","needs_context","ready","running","failed"]}},{audience:{in:$audiences},state:{eq:"needs_review"}}]}`
 		vars["audiences"] = routes
 	}
 	if thread != "" {

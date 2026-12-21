@@ -371,6 +371,26 @@ notification seen leaves those decisions open.
 {{< verified by="TestHumanReviewFreshRanking" file="serv/human_review_test.go" >}}
 {{< verified by="TestReviewPrivateAssistance" file="serv/review_assist_test.go" >}}
 
+## When a task or routine needs a decision
+
+Suppose your morning report needs a ruling from Finance about overdue
+subscriptions. If you started the report from **Tasks**, open the task
+to see the review status and follow the link to the original chat. The task
+stays open so you can check the result before closing it.
+
+If a routine prepares the report, look in **Inbox → Private drafts**.
+Check the wording and choose **Send question** or **Dismiss draft**.
+Nobody else sees the draft. While you wait, the watch keeps checking
+the data. Later events link to the same question in **Watches**.
+
+When Finance answers, open Inbox or the original chat. DeepORG reads
+the current figures under your account. The answer applies only to
+this report. If you change the routine or close the task while you
+wait, DeepORG can no longer use the answer for that work.
+
+{{< verified by="TestReviewTaskLifecycle" file="serv/review_work_test.go" >}}
+{{< verified by="TestReviewRoutinePauseAndStale" file="serv/review_work_test.go" >}}
+
 ## Threads
 
 A thread is a persistent conversation. Threads, their messages, and their runs

@@ -161,6 +161,9 @@ func (snap *rankingSnapshot) order(choice ReviewOrder) ([]int, error) {
 }
 
 func (rr reviewRankingRunner) Run(ctx context.Context, _ gjagent.Request) (gjagent.Response, error) {
+	if !rr.service.reviewWorkCurrent(ctx, rr.review) {
+		return gjagent.Response{}, errReviewStale
+	}
 	snap, err := rr.snapshot(ctx)
 	if err != nil {
 		return gjagent.Response{}, err

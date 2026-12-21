@@ -908,8 +908,9 @@ func (s *graphjinService) ownerContext(parent context.Context, ownerID, ownerRol
 	ctx = context.WithValue(ctx, core.UserRoleKey, role)
 	ctx = context.WithValue(ctx, core.IdentityRolesKey, []string{role})
 	vars := map[string]interface{}{
-		"user_id":  ownerID,
-		"user_ref": safeArtifactIdentity(ownerID, false),
+		"user_id":     ownerID,
+		"user_ref":    safeArtifactIdentity(ownerID, false),
+		"account_ref": "",
 	}
 	if strings.TrimSpace(accountID) != "" {
 		vars["account_id"] = accountID
@@ -1487,12 +1488,7 @@ func (s *graphjinService) unseenWatchEventSummary(ctx context.Context, watchIDs 
 	if !ok {
 		return 0, "", nil, nil
 	}
-	where := `where: { owner_id: { eq: $owner_id } }`
-	vars := map[string]any{"owner_id": ownerID}
-	if accountID, ok := identityVarString(ctx, "account_id"); ok {
-		where = `where: { owner_id: { eq: $owner_id }, account_id: { eq: $account_id } }`
-		vars["account_id"] = accountID
-	}
+	where, vars := workOwnerScope(ctx, ownerID)
 	rows, err := s.internalStoreAllRows(ctx, "watch_events", where, `id watch_id seen snoozed_until created_at owner_id account_id`, vars)
 	if err != nil {
 		return 0, "", nil, err

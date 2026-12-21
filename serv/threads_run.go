@@ -36,6 +36,7 @@ type threadRunEmit func(seq int64, kind string, payload any)
 type threadRunOptions struct {
 	// A continuation sees only the conversation leading up to its original goal.
 	HistoryBefore int
+	Recurring     bool
 	RunID         string
 	Display       string
 	// RunAs, when set, gives the agent a different identity than the
@@ -58,7 +59,7 @@ func (s *graphjinService) prepareThreadRunWith(ctx context.Context, threadID str
 	}
 	// The thread is the authoritative history; a caller-supplied history
 	// would let two clients of one thread disagree about what was said.
-	history, err := s.threadHistoryBefore(ctx, threadID, s.conf().Core.EffectiveThreadsConfig().HistoryTurns, opts.HistoryBefore)
+	history, err := s.threadHistoryBefore(ctx, threadID, s.conf().Core.EffectiveThreadsConfig().HistoryTurns, opts.HistoryBefore, opts.Recurring)
 	if err != nil {
 		return nil, err
 	}

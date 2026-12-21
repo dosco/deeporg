@@ -1677,6 +1677,22 @@ The `gj_review` system root controls access to the shared view. Each
 underlying operation still checks its own permissions. See the
 [review API](AGENTIC.md#human-review-in-chat-and-inbox).
 
+For task reviews, enable `tasks.enabled` and allow the owner to read
+`gj_task` and `gj_task_entry`. For recurring routines, enable
+`watches.enabled` and allow
+the owner to read `gj_watch`. The same routes and decision model apply.
+A background run has no fresh group claims, so it can draft only against
+destinations without `requester_group`. In the example above it can
+suggest Finance. When the owner opens the draft, their signed-in groups
+determine the destinations they can choose. Only an explicit send shares it.
+
+Routines must run as the owner in their own watch thread or a private web
+thread. One-time follow-ups, agent profiles and service identities are
+excluded. A held change still goes through its own approval process.
+Repeated events wait on the same question while monitoring continues.
+[Task and routine reviews](AGENTIC.md#reviews-for-tasks-and-recurring-routines)
+describes the lifecycle.
+
 List up to 12 distinct `subjects` of up to 120 bytes and 12 `workflows`
 per route. Subjects are visible to eligible requesters. A workflow
 contributes its name only if the requester has workflow read access and

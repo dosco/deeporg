@@ -139,7 +139,7 @@ type Config struct {
 }
 
 type Request struct {
-	// ReviewRoutes comes only from an eligible console thread. The lead can
+	// ReviewRoutes comes only from an eligible owner thread or routine. The lead can
 	// draft a question, but sharing it requires a separate human action.
 	ReviewRoutes []string       `json:"-"`
 	Instruction  string         `json:"instruction"`

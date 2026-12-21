@@ -186,8 +186,7 @@ func (h taskControlPlane) taskRowsWithScope(ctx context.Context, allOwners bool)
 	args := ""
 	var vars any
 	if !allOwners && !admin {
-		args = `where: { owner_id: { eq: $owner_id } }`
-		vars = map[string]any{"owner_id": ownerID}
+		args, vars = workOwnerScope(ctx, ownerID)
 	}
 	rows, err := s.internalStoreAllRows(ctx, "tasks", args, taskStoreFields, vars)
 	if err != nil {
@@ -195,7 +194,7 @@ func (h taskControlPlane) taskRowsWithScope(ctx context.Context, allOwners bool)
 	}
 	out := make([]map[string]any, 0, len(rows))
 	for _, row := range rows {
-		if !allOwners && !admin && stringMapValue(row, "owner_id") != ownerID {
+		if !allOwners && !admin && !matchesThreadOwner(row, ownerID, workAccountID(ctx)) {
 			continue
 		}
 		out = append(out, taskStoreRow(row, admin || allOwners))
@@ -216,8 +215,7 @@ func (h taskControlPlane) taskEntryRowsWithScope(ctx context.Context, allOwners 
 	args := ""
 	var vars any
 	if !allOwners && !admin {
-		args = `where: { owner_id: { eq: $owner_id } }`
-		vars = map[string]any{"owner_id": ownerID}
+		args, vars = workOwnerScope(ctx, ownerID)
 	}
 	rows, err := s.internalStoreAllRows(ctx, "task_entries", args, taskEntryStoreFields, vars)
 	if err != nil {
@@ -225,7 +223,7 @@ func (h taskControlPlane) taskEntryRowsWithScope(ctx context.Context, allOwners 
 	}
 	out := make([]map[string]any, 0, len(rows))
 	for _, row := range rows {
-		if !allOwners && !admin && stringMapValue(row, "owner_id") != ownerID {
+		if !allOwners && !admin && !matchesThreadOwner(row, ownerID, workAccountID(ctx)) {
 			continue
 		}
 		out = append(out, taskEntryStoreRow(row, admin || allOwners))
@@ -275,7 +273,7 @@ func (h taskControlPlane) upsertTask(ctx context.Context, root core.ManagedMutat
 			return nil, err
 		}
 	}
-	if existing != nil && !admin && stringMapValue(existing, "owner_id") != ownerID {
+	if existing != nil && !admin && !matchesThreadOwner(existing, ownerID, workAccountID(ctx)) {
 		return nil, errTaskNotFoundOrClosed
 	}
 	if existing == nil && root.Operation == "update" {
@@ -503,7 +501,7 @@ func (h taskControlPlane) deleteTask(ctx context.Context, root core.ManagedMutat
 	if err != nil {
 		return nil, err
 	}
-	if existing == nil || (!admin && stringMapValue(existing, "owner_id") != ownerID) {
+	if existing == nil || (!admin && !matchesThreadOwner(existing, ownerID, workAccountID(ctx))) {
 		return map[string]any{"id": id, "deleted": true}, nil
 	}
 	if _, err := s.internalStoreMutationRows(ctx, "task_entries", `where: { task_id: { eq: $task_id } }, delete: true`, `id`, map[string]any{"task_id": id}); err != nil {
@@ -565,12 +563,12 @@ func (h taskControlPlane) appendTaskEntry(ctx context.Context, spec taskEntrySpe
 	if err != nil {
 		return nil, false, err
 	}
-	if task == nil || !taskStatusActive(stringMapValue(task, "status")) || (!admin && stringMapValue(task, "owner_id") != ownerID) {
+	if task == nil || !taskStatusActive(stringMapValue(task, "status")) || (!admin && !matchesThreadOwner(task, ownerID, workAccountID(ctx))) {
 		return nil, false, errTaskNotFoundOrClosed
 	}
 	spec.Origin = strings.ToLower(strings.TrimSpace(spec.Origin))
 	switch spec.Origin {
-	case "caller", "agent_run", "watch_created", "verification":
+	case "caller", "agent_run", "watch_created", "verification", "review":
 	default:
 		return nil, false, fmt.Errorf("gj_task_entry origin is invalid")
 	}
@@ -792,9 +790,9 @@ func taskID(ownerID, goal string) string {
 func taskEntryID(taskID, origin, traceID, watchID, verificationHash string, verificationAttempt int64) string {
 	var key string
 	switch origin {
-	case "agent_run":
+	case "agent_run", "review":
 		if strings.TrimSpace(traceID) != "" {
-			key = taskID + ":agent_run:" + strings.TrimSpace(traceID)
+			key = taskID + ":" + origin + ":" + strings.TrimSpace(traceID)
 		}
 	case "watch_created":
 		if strings.TrimSpace(watchID) != "" {

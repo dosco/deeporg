@@ -560,9 +560,9 @@ it("sends the displayed revision when a reader chooses a team and keeps their dr
   }
 });
 
-it("loads a review answer completed by another tab without resubmitting it", async () => {
+it.each([["web", ""], ["web", "&task_id=pinned"], ["watch", ""]])("loads a completed %s review from another tab without resubmitting it %s", async (channel, pin) => {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  const thread = { id: "th_1", channel: "web", owner_ref: "alice", title: "Tickets" };
+  const thread = { id: "th_1", channel, owner_ref: "alice", title: "Tickets" };
   const bootstrap = { identity: { user_ref: "alice" }, workspaces: [{ id: "user", capabilities: ["gj_review"] }] };
   const review = { id: "question_one", route: "Support", question: "Which comes first?" };
   const offer = { id: "a_1", role: "assistant", response: { status: "needs_clarification", answer: "Ask Support?", review } };
@@ -588,7 +588,7 @@ it("loads a review answer completed by another tab without resubmitting it", asy
     render(
       <QueryClientProvider client={client}>
         <ConsoleProvider value={{ bootstrap }}>
-          <MemoryRouter initialEntries={["/user/agent?thread=th_1"]}><AgentChat /></MemoryRouter>
+          <MemoryRouter initialEntries={["/user/agent?thread=th_1" + pin]}><AgentChat /></MemoryRouter>
         </ConsoleProvider>
       </QueryClientProvider>,
     );

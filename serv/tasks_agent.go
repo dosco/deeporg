@@ -14,6 +14,8 @@ import (
 const maxTaskWarmEntryTurns = 5
 
 type taskWarmStart struct {
+	reviewPin     string
+	history       []gjagent.Turn
 	TaskID        string
 	Goal          string
 	EntriesLoaded int
@@ -25,7 +27,7 @@ func (s *graphjinService) resolveAgentTaskContext(ctx context.Context, req *gjag
 		return taskWarmStart{}, nil
 	}
 	req.TaskID = strings.TrimSpace(req.TaskID)
-	if !s.tasksEnabled() {
+	if !s.canReadReviewTask(ctx) || !systemRootAllowed(s.conf(), taskEntriesRootTable, systemActionRead, runtimeRoleClass(ctx)) {
 		return taskWarmStart{}, errTaskNotFoundOrClosed
 	}
 	ownerID, ok := artifactUserID(ctx)
@@ -37,7 +39,7 @@ func (s *graphjinService) resolveAgentTaskContext(ctx context.Context, req *gjag
 		return taskWarmStart{}, err
 	}
 	admin := s.identityRoleIsAdmin(ctx)
-	if task == nil || !taskStatusActive(stringMapValue(task, "status")) || (!admin && stringMapValue(task, "owner_id") != ownerID) {
+	if task == nil || !taskStatusActive(stringMapValue(task, "status")) || stringMapValue(task, "account_id") != workAccountID(ctx) || (!admin && stringMapValue(task, "owner_id") != ownerID) {
 		return taskWarmStart{}, errTaskNotFoundOrClosed
 	}
 	rows, err := s.internalStoreAllRows(ctx, "task_entries", `where: { task_id: { eq: $task_id } }`, taskEntryStoreFields, map[string]any{"task_id": req.TaskID})
@@ -77,6 +79,8 @@ func (s *graphjinService) resolveAgentTaskContext(ctx context.Context, req *gjag
 		}
 		warm = append(warm, turn)
 	}
+	warmStart.history = warm
+	warmStart.reviewPin = taskReviewPin(task, ownerID, workAccountID(ctx))
 	req.History = append(warm, req.History...)
 	return warmStart, nil
 }
@@ -100,7 +104,7 @@ func (s *graphjinService) appendTaskNotices(ctx context.Context, req gjagent.Req
 	active := make([]map[string]any, 0, len(rows))
 	failed := make([]map[string]any, 0, len(rows))
 	for _, row := range rows {
-		if stringMapValue(row, "owner_id") != ownerID {
+		if !matchesThreadOwner(row, ownerID, workAccountID(ctx)) {
 			continue
 		}
 		if taskStatusActive(stringMapValue(row, "status")) {

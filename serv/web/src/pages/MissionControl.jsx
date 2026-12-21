@@ -1,4 +1,6 @@
 import React from "react";
+import { LinkedReviews, useReviews } from "./Reviews";
+import { workspaceServes } from "../app/workspaces";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useSearchParams } from "react-router-dom";
 import { Bot, Check, CheckCheck, Radar, Undo2 } from "lucide-react";
@@ -78,6 +80,14 @@ const MissionControl = ({ section }) => {
   const tasks = tasksQuery.data || [];
   const watches = watchesQuery.data?.watches || [];
   const events = watchesQuery.data?.events || [];
+  const reviewsEnabled = (tasks.length > 0 || watches.length > 0) && workspaceServes(bootstrap, "user", "gj_review");
+  const reviews = useReviews(identityKey, "", reviewsEnabled);
+  const visibleReviews = reviewsEnabled && !reviews.error ? reviews.data : [];
+  const watchID = searchParams.get("watch_id");
+  const watchesLoaded = Boolean(watchesQuery.data);
+  React.useEffect(() => {
+    if (watchID && watchesLoaded) document.getElementById("watch-" + watchID)?.scrollIntoView?.({ block: "center" });
+  }, [watchID, watchesLoaded]);
   const annotations = annotationsQuery.data || [];
   const drafts = annotations.filter((annotation) => annotation.tier === "observed");
   const approved = annotations.filter((annotation) => annotation.tier === "approved");
@@ -199,10 +209,10 @@ const MissionControl = ({ section }) => {
               </Tabs>}
 
               {tab === "tasks" && !unavailable.tasks && (
-                <TasksPanel query={tasksQuery} tasks={tasks} onOpenTask={openTask} />
+                <TasksPanel reviews={visibleReviews} query={tasksQuery} tasks={tasks} onOpenTask={openTask} />
               )}
               {tab === "watches" && !unavailable.watches && (
-                <WatchInboxPanel
+                <WatchInboxPanel reviews={visibleReviews}
                   query={watchesQuery}
                   watches={watches}
                   events={events}
@@ -228,7 +238,7 @@ const MissionControl = ({ section }) => {
         </>
       )}
 
-      <TaskDrawer task={selectedTask} identityKey={identityKey} onClose={closeTask} />
+      <TaskDrawer reviews={visibleReviews} task={selectedTask} identityKey={identityKey} onClose={closeTask} />
       <WatchEventDrawer event={selectedEvent} watches={watches} identityKey={identityKey} onClose={() => setSelectedEvent(null)} />
     </div>
   );
@@ -254,7 +264,7 @@ function FeatureUnavailableHints({ unavailable }) {
   );
 }
 
-function TasksPanel({ query, tasks, onOpenTask }) {
+function TasksPanel({ reviews, query, tasks, onOpenTask }) {
   return (
     <Panel>
       {query.isLoading ? (
@@ -288,6 +298,7 @@ function TasksPanel({ query, tasks, onOpenTask }) {
                     <span className="block truncate font-medium text-heading">{task.goal}</span>
                     <span className="mt-1 block truncate font-mono text-[0.6875rem] text-muted-foreground">{task.id}</span>
                   </button>
+                  <LinkedReviews reviews={reviews} taskID={task.id} />
                 </TableCell>
                 <TableCell><StatusPill status={task.status} /></TableCell>
                 <TableCell><StatusPill status={task.verify_status || "not requested"} /></TableCell>
@@ -302,7 +313,7 @@ function TasksPanel({ query, tasks, onOpenTask }) {
   );
 }
 
-function TaskDrawer({ task, identityKey, onClose }) {
+function TaskDrawer({ reviews, task, identityKey, onClose }) {
   const entriesQuery = useQuery({
     queryKey: ["mission", "task-entries", identityKey, task?.id],
     queryFn: () => fetchMissionTaskEntries(task.id),
@@ -331,6 +342,7 @@ function TaskDrawer({ task, identityKey, onClose }) {
                 {task.outcome && <DetailRow label="Outcome" value={task.outcome} />}
                 {task.verify_after && <DetailRow label="Verify after" value={formatDate(task.verify_after)} />}
               </dl>
+              <LinkedReviews reviews={reviews} taskID={task.id} />
               {task.verify_json && <JSONBlock title="Verification contract" value={task.verify_json} />}
               <Button asChild variant="secondary" size="sm" className="justify-self-start">
                 <Link to={`/user/agent?task_id=${encodeURIComponent(task.id)}`}>Continue in Agent</Link>
@@ -369,7 +381,9 @@ function TaskEntry({ entry }) {
         <time className="text-xs text-muted-foreground" dateTime={entry.created_at} title={formatDate(entry.created_at)}>{timeLabel(entry.created_at)}</time>
       </div>
       {entry.body && <p className="text-sm leading-6 text-foreground">{entry.body}</p>}
-      {verification ? (
+      {entry.origin === "review" && detail?.thread_id ? (
+        <Link className="text-sm underline" to={"/user/agent?thread=" + encodeURIComponent(detail.thread_id)}>Open review in chat</Link>
+      ) : verification ? (
         <div className="grid gap-2 sm:grid-cols-2">
           <JSONBlock title="Expected" value={detail?.expect ?? "not recorded"} open />
           <JSONBlock title="Observed" value={detail?.observed ?? detail?.error ?? "not recorded"} open />
@@ -378,7 +392,7 @@ function TaskEntry({ entry }) {
         <JSONBlock title="Entry detail" value={detail} />
       ) : null}
       <div className="flex flex-wrap gap-3 font-mono text-[11px] text-muted-foreground">
-        {entry.trace_id && <span>trace {entry.trace_id}</span>}
+        {entry.origin !== "review" && entry.trace_id && <span>trace {entry.trace_id}</span>}
         {entry.watch_id && <span>watch {entry.watch_id}</span>}
       </div>
     </article>
@@ -416,7 +430,7 @@ function WatchStarterHint() {
 
 const eventPageSize = 8;
 
-function WatchInboxPanel({ query, watches, events, identityKey, onOpenEvent, onOpenTask, tasks }) {
+function WatchInboxPanel({ reviews, query, watches, events, identityKey, onOpenEvent, onOpenTask, tasks }) {
   const queryClient = useQueryClient();
   const seenMutation = useMutation({
     mutationFn: markWatchEventSeen,
@@ -495,7 +509,7 @@ function WatchInboxPanel({ query, watches, events, identityKey, onOpenEvent, onO
 
       {!query.error && !query.isLoading && (
         <Panel>
-          <MetricWatchGrid watches={watches} identityKey={identityKey} />
+          <MetricWatchGrid reviews={reviews} watches={watches} identityKey={identityKey} />
           {otherWatches.length > 0 && <h2 className="mb-2 mt-10 font-display text-[1.5rem] leading-tight">Other watches</h2>}
           {otherWatches.length === 0 && watches.length > 0 ? null : otherWatches.length === 0 ? (
             <EmptyState title="No watches">
@@ -516,9 +530,10 @@ function WatchInboxPanel({ query, watches, events, identityKey, onOpenEvent, onO
                 {otherWatches.map((watch) => {
                   const linkedTask = tasks.find((task) => task.id === watch.task_id);
                   return (
-                    <TableRow key={watch.id}>
+                    <TableRow key={watch.id} id={"watch-" + watch.id}>
                       <TableCell>
                         <span className="block font-medium text-heading">{watch.name}</span>
+                        <LinkedReviews reviews={reviews} watchID={watch.id} />
                         {watch.last_error && <span className="mt-1 block max-w-md truncate text-xs text-destructive">{watch.last_error}</span>}
                       </TableCell>
                       <TableCell><StatusPill status={watch.enabled ? watch.status : "paused"} /></TableCell>

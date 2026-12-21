@@ -92,6 +92,14 @@ and never satisfies a protocol guard.
 
 {{< verified by="TestTaskAgentHTTPFlowWarmStartsAndJournals" file="serv/tasks_flow_test.go" line="63" >}}
 
+## Ask a team while working on a task
+
+Open the task and choose **Continue in Agent**. Use **Ask a team** under
+a reply to send a question. The team sees the question and choices you
+share. The task history stays private. Each `review` entry links to the
+chat through `detail_json.thread_id`. A completed review leaves the task
+open for you to check.
+
 ## Link a watch
 
 Set `task_id` when creating `gj_watch` to preserve why the standing question

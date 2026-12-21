@@ -214,8 +214,7 @@ func (h watchControlPlane) watchRowsWithScope(ctx context.Context, allOwners boo
 	args := ""
 	var vars any
 	if !allOwners && !admin {
-		args = `where: { owner_id: { eq: $owner_id } }`
-		vars = map[string]any{"owner_id": ownerID}
+		args, vars = workOwnerScope(ctx, ownerID)
 	}
 	var rows []map[string]any
 	var err error
@@ -225,7 +224,7 @@ func (h watchControlPlane) watchRowsWithScope(ctx context.Context, allOwners boo
 	}
 	var out []map[string]any
 	for _, row := range rows {
-		if !allOwners && !admin && stringMapValue(row, "owner_id") != ownerID {
+		if !allOwners && !admin && !matchesThreadOwner(row, ownerID, workAccountID(ctx)) {
 			continue
 		}
 		out = append(out, h.projectWatchRow(ctx, row, admin || allOwners))
@@ -261,8 +260,7 @@ func (h watchControlPlane) watchEventRowsWithScope(ctx context.Context, allOwner
 	args := ""
 	var vars any
 	if !allOwners && !admin {
-		args = `where: { owner_id: { eq: $owner_id } }`
-		vars = map[string]any{"owner_id": ownerID}
+		args, vars = workOwnerScope(ctx, ownerID)
 	}
 	var rows []map[string]any
 	var err error
@@ -272,7 +270,7 @@ func (h watchControlPlane) watchEventRowsWithScope(ctx context.Context, allOwner
 	}
 	var out []map[string]any
 	for _, row := range rows {
-		if !allOwners && !admin && stringMapValue(row, "owner_id") != ownerID {
+		if !allOwners && !admin && !matchesThreadOwner(row, ownerID, workAccountID(ctx)) {
 			continue
 		}
 		out = append(out, watchEventStoreRow(row, admin || allOwners))
@@ -365,7 +363,7 @@ func (h watchControlPlane) upsertWatch(ctx context.Context, root core.ManagedMut
 	if err != nil {
 		return nil, err
 	}
-	if existing != nil && !admin && stringMapValue(existing, "owner_id") != ownerID {
+	if existing != nil && !admin && !matchesThreadOwner(existing, ownerID, workAccountID(ctx)) {
 		return nil, fmt.Errorf("gj_watch write denied")
 	}
 	taskID := strings.TrimSpace(stringInput(root.Input, "task_id", ""))
@@ -378,7 +376,7 @@ func (h watchControlPlane) upsertWatch(ctx context.Context, root core.ManagedMut
 		if taskErr != nil {
 			return nil, taskErr
 		}
-		if task == nil || !taskStatusActive(stringMapValue(task, "status")) || (!admin && stringMapValue(task, "owner_id") != ownerID) {
+		if task == nil || !taskStatusActive(stringMapValue(task, "status")) || (!admin && !matchesThreadOwner(task, ownerID, workAccountID(ctx))) {
 			return nil, errTaskNotFoundOrClosed
 		}
 	}
@@ -647,7 +645,7 @@ func (h watchControlPlane) completeWatchUpdateInput(ctx context.Context, root co
 	if err != nil {
 		return nil, err
 	}
-	if existing == nil || (!s.identityRoleIsAdmin(ctx) && stringMapValue(existing, "owner_id") != ownerID) {
+	if existing == nil || (!s.identityRoleIsAdmin(ctx) && !matchesThreadOwner(existing, ownerID, workAccountID(ctx))) {
 		return nil, fmt.Errorf("gj_watch %s not found", id)
 	}
 	input := map[string]any{
@@ -706,7 +704,7 @@ func (h watchControlPlane) deleteWatch(ctx context.Context, root core.ManagedMut
 	if err != nil {
 		return nil, err
 	}
-	if existing == nil || (!admin && stringMapValue(existing, "owner_id") != ownerID) {
+	if existing == nil || (!admin && !matchesThreadOwner(existing, ownerID, workAccountID(ctx))) {
 		return map[string]any{"id": id, "deleted": true}, nil
 	}
 	if _, err := s.internalStoreMutationRows(ctx, "watches", `where: { id: { eq: $id } }, delete: true`, `id`, map[string]any{"id": id}); err != nil {
@@ -761,7 +759,7 @@ func (h watchControlPlane) updateWatchEvent(ctx context.Context, root core.Manag
 	// A missing id and another owner's event read the same, so nothing about
 	// other owners leaks; neither is an access refusal, so the caller re-reads
 	// the id instead of giving up.
-	if existing == nil || (!admin && stringMapValue(existing, "owner_id") != ownerID) {
+	if existing == nil || (!admin && !matchesThreadOwner(existing, ownerID, workAccountID(ctx))) {
 		return nil, fmt.Errorf("gj_watch_event %s not found: no watch event you can update has this id; read the id from a gj_watch_event query and pass it exactly", id)
 	}
 	update := map[string]any{"updated_at": now}

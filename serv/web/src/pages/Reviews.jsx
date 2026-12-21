@@ -14,6 +14,7 @@ const card = "soft-card grid min-w-0 gap-3 p-4 text-sm leading-5 sm:p-5";
 const note = "text-xs leading-5 text-muted-foreground";
 const byteLength = (text) => new TextEncoder().encode(text).length;
 const states = {
+  draft: "Private draft",
   needs_review: "Waiting for an answer", needs_context: "More context requested",
   ready: "Ready to continue", running: "Continuing in chat", completed: "Completed in chat",
   expired: "Expired", cancelled: "Cancelled", failed: "Couldn’t finish in chat",
@@ -26,7 +27,7 @@ export function useReviews(identity, thread = "", enabled = true) {
     queryFn: () => listReviews(thread), enabled, retry: false, staleTime: 0, gcTime: 0,
     refetchOnWindowFocus: "always",
     refetchInterval: (query) => {
-      if (query.state.data?.some((item) => ["ready", "running", "needs_review", "needs_context"].includes(item.status))) return 5000;
+      if (query.state.data?.some((item) => ["draft", "ready", "running", "needs_review", "needs_context"].includes(item.status))) return 5000;
       return thread ? false : 30000;
     },
   });
@@ -40,6 +41,7 @@ function useDecision(row) {
     onSettled: async (result, error, { action }) => {
       if (!error && ["preview_review", "recommend", "compare", "match"].includes(action)) return;
       await client.invalidateQueries({ queryKey: ["reviews"] });
+      if (row.task_id || row.detail?.task_id) await client.invalidateQueries({ queryKey: ["mission"] });
       if (row.kind === "metric") await client.invalidateQueries({ queryKey: ["personal-metrics"] });
       if (row.kind === "write" || row.kind === "configuration") {
         await client.invalidateQueries({ queryKey: ["notifications"] });
@@ -62,7 +64,29 @@ function RoutePicker({ names, route, setRoute }) {
   </label>;
 }
 
-export function ChatReview({ proposal, messageID, routes, rankings = [], query, pending }) {
+function WorkLinks({ work }) {
+  if (!work?.task_id && !work?.watch_id) return null;
+  return <div className={"grid gap-1 " + note}>
+    <div className="flex flex-wrap gap-3">
+      {work.task_id && <Link className="underline" to={"/user/tasks?task_id=" + encodeURIComponent(work.task_id)}>Open task</Link>}
+      {work.watch_id && <Link className="underline" to={"/user/watches?watch_id=" + encodeURIComponent(work.watch_id)}>Open routine</Link>}
+    </div>
+    {work.source_unavailable && <p role="alert">This work changed or is no longer available. The decision can’t be used.</p>}
+  </div>;
+}
+
+export function LinkedReviews({ reviews, taskID, watchID }) {
+  const rows = reviews?.filter((item) => item.kind === "question" && item.direction === "outgoing" &&
+    (taskID ? item.detail?.task_id === taskID : watchID && item.detail?.watch_id === watchID));
+  if (!rows?.length) return null;
+  return <div className="grid gap-1 py-1">{rows.map((row) =>
+    <Link key={row.id} className="block truncate text-xs text-primary underline underline-offset-2"
+      to={"/user/agent?thread=" + encodeURIComponent(row.thread_id)}>
+      {row.detail.source_unavailable ? "Work changed" : states[row.status]} · {row.detail.question}
+    </Link>)}</div>;
+}
+
+export function ChatReview({ proposal, messageID, routes, rankings = [], query, pending, inbox = false }) {
   const [open, setOpen] = React.useState(Boolean(proposal.question));
   const [selected, setRoute] = React.useState(null);
   const suggest = useDecision(proposal);
@@ -83,14 +107,19 @@ export function ChatReview({ proposal, messageID, routes, rankings = [], query, 
   if (query.error) return <Failure error={query.error} />;
   if (!query.data) return null;
   const row = query.data.find((item) => item.id === proposal.id);
-  if (row) return <Question key={row.version} row={row} routes={routes} pending={pending} />;
-  if (!routes.length) return null;
+  if (proposal.linked) return <Link className={note + " underline"} to="/user/inbox">{states[row?.status] || "View decision"} · Inbox</Link>;
+  if (row && (row.status !== "draft" || row.detail?.source_unavailable || !routes.length)) {
+    return <Question key={row.version} row={row} routes={routes} pending={pending} inbox={inbox} />;
+  }
+  if (!routes.length || (proposal.watch_id && !row)) return null;
   if (!open) return <Button size="sm" variant="ghost" className="justify-self-start" onClick={() => setOpen(true)}><Users aria-hidden="true" />Ask a team</Button>;
   return <form className={card} onSubmit={(e) => {
     e.preventDefault();
     if (valid && routes.includes(route) && !request.isPending) request.mutate({ action: "send", route, question: question.trim(), options, message_id: messageID, ...(preset ? { target: "ranking" } : {}) });
   }}>
-    <h3 className="font-semibold text-heading">Ask a team</h3>
+    <h3 className="font-semibold text-heading">{proposal.watch_id ? "Review a private routine question" : "Ask a team"}</h3>
+    <WorkLinks work={proposal} />
+    {proposal.watch_id && <p className={note}>Your watch keeps monitoring. This routine waits for the decision or for you to dismiss the draft. Future runs won’t inherit the answer.</p>}
     <p className={note}>Members of the selected group can see the question and choices below. Your conversation stays private. Leave out sensitive details.</p>
     <RoutePicker names={routes} route={route} setRoute={(name) => {
       if (preset) { setQuestion(""); setChoices(""); setPreset(false); }
@@ -127,7 +156,10 @@ export function ChatReview({ proposal, messageID, routes, rankings = [], query, 
     <p className={note}>The first answer applies only here. DeepORG will continue this request with read-only access when you have chat or Inbox open.</p>
     <div className="flex flex-wrap gap-2">
       <Button size="sm" disabled={!valid || !routes.includes(route) || request.isPending}>Send question</Button>
-      <Button type="button" size="sm" variant="ghost" onClick={() => setOpen(false)}>Keep private</Button>
+      {row?.actions?.includes("cancel")
+        ? <Button type="button" size="sm" variant="ghost" disabled={request.isPending} onClick={() => request.mutate({ action: "cancel", expected_version: row.version })}>Dismiss draft</Button>
+        : <Button type="button" size="sm" variant="ghost" onClick={() => setOpen(false)}>Keep private</Button>}
+      {inbox && row?.thread_id && <Link className="self-center text-xs underline" to={"/user/agent?thread=" + encodeURIComponent(row.thread_id)}>Open chat</Link>}
     </div>
     <Failure error={request.error} />
   </form>;
@@ -198,6 +230,9 @@ function Question({ row, routes, pending, inbox }) {
       <span>{states[status]}</span>
     </div>
     <h3 className="break-words font-semibold text-heading">{detail.question}</h3>
+    {outgoing && <WorkLinks work={detail} />}
+    {outgoing && detail.watch_id && !detail.source_unavailable && ["needs_review", "needs_context", "ready", "failed"].includes(status) &&
+      <p className={note}>Your watch keeps monitoring. This routine waits here until the review finishes, expires or is cancelled.</p>}
     {detail.context && <p>{detail.context}</p>}
     {detail.followup && <p>They asked “{detail.followup}”</p>}
     {detail.answer && <p>Answer from {detail.route} · <strong>{detail.answer}</strong></p>}
@@ -297,18 +332,21 @@ export function ReviewInbox({ query }) {
   const identityKey = operatorIdentityKey(useOperatorIdentity());
   const status = useQuery({
     queryKey: ["agent-status", identityKey], queryFn: agentStatus,
-    enabled: Boolean(query.data?.some((row) => row.actions?.includes("redirect"))),
+    enabled: Boolean(query.data?.some((row) => row.status === "draft" || row.actions?.includes("redirect"))),
   });
   if (query.error) return <p role="alert">Couldn’t load reviews. <button className="underline" onClick={() => query.refetch()}>Try again</button></p>;
   if (query.isLoading) return <p role="status" className={note}>Checking for reviews…</p>;
   return <>
-    {[["incoming", "Needs my input"], ["outgoing", "Waiting on others"]].map(([direction, heading]) => {
-      const rows = (query.data || []).filter((item) => item.direction === direction);
+    {[["draft", "Private drafts"], ["incoming", "Needs my input"], ["outgoing", "Waiting on others"]].map(([direction, heading]) => {
+      const rows = (query.data || []).filter((item) => (item.status === "draft" ? "draft" : item.direction) === direction);
       // The same request and version can be visible to two different people.
       // Remount the private form even when both already have a cached Inbox.
       return rows.length > 0 && <section key={identityKey + ":" + direction} className="grid gap-3" aria-label={heading}>
         <h2 className="font-semibold text-heading">{heading} <span className={note}>{rows.length}</span></h2>
-        {rows.map((row) => row.kind === "question"
+        {rows.map((row) => row.status === "draft" && row.detail.draft && row.detail.message_id
+          ? <ChatReview inbox query={query} key={row.id + row.version} proposal={row.detail.draft} messageID={row.detail.message_id}
+              rankings={status.data?.review_rankings || []} routes={status.data?.review_routes || []} />
+          : row.kind === "question"
           ? <Question inbox key={row.id + row.version} row={row} routes={status.data?.review_routes || []} />
           : <ExistingReview key={row.id + row.version} row={row} />)}
       </section>;

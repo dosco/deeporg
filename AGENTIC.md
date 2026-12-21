@@ -764,6 +764,49 @@ fresh total for the remaining work. If that calculation fails, the
 decision stays available for retry and the model receives no request
 to estimate it. A reviewer cannot run that turn on the requester's behalf.
 
+### Reviews for tasks and recurring routines
+
+Pin a task with **Tasks → Continue in Agent**. The private thread keeps
+the declared goal and recent task entries alongside its own history.
+The owner can ask a team on that turn even after unpinning the task.
+The stored reply binds `review.task_id` to the original task. The task
+trail records review transitions under `origin: "review"`, with
+`review_id` and `thread_id` in `detail_json`. A decision never closes
+the task or replaces its verification.
+
+Owner access to tasks, task entries, watches and delivery receipts checks
+both the user and the account. A user signed in without an account sees
+only their own work created without an account. Existing administrator
+permissions still apply.
+
+A recurring owner-run watch can draft a question in its private watch
+thread or a private web thread. **Inbox → Private drafts** lets the owner
+edit, send or dismiss it. A draft is an outgoing `gj_review` with status
+`draft`. Use `detail.draft` and `detail.message_id` for the same
+`recommend` and `send` calls as chat. To dismiss it, use `cancel` with
+`expected_version`. Unsent drafts expire after seven days. Sending starts
+a new seven-day response window.
+
+One routine can wait for one decision at a time. The watch keeps checking
+the data and recording events. Until the review finishes, expires or is
+cancelled, the same routine records a link in each new delivery receipt
+(`review_id`) and thread reply (`review.linked`). It skips another agent
+call and notification. Removing a review destination leaves an outstanding
+question paused. The owner can cancel it from Inbox. Other routines in
+the same thread can still run.
+The owner continues the original routine prompt with current access and
+fresh data, without replaying event rows or skipped runs. The next firing
+can ask again. An answer never becomes a standing rule.
+
+The owner's `detail.task_id` and `detail.watch_id` link back to the work.
+Reviewers receive neither ID. The server checks ownership and the
+definition again before sharing, accepting an answer and continuing.
+A closed task, changed goal, changed watch definition, disabled watch or
+deleted source blocks continuation. Check `detail.source_unavailable`
+and the current `actions` before acting. The owner can cancel a stale
+request. See [review destinations](CONFIG.md#review-destinations) for
+the eligible routines and group restrictions.
+
 ### Live review evaluations
 
 Run `scripts/agent-review-eval.sh` with `TYPESAFE_API_KEY` and
@@ -781,6 +824,12 @@ checks both amounts in the private Finance comparison. The fixture
 changes before the requester continues, so an answer copied from the
 earlier comparison fails. An open question checks whether the data worker
 finds the current plan for cancelled subscriptions.
+
+The task and routine cases use a pinned goal and a real schedule sweep.
+They require an owner-only draft, a single shared decision across two
+firings, the selected total after a database change and an open task with
+a completed review in its trail. A separate routine with an explicit
+filter must report the correct amount without asking anyone.
 
 ### Write Approvals
 

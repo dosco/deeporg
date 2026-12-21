@@ -497,7 +497,7 @@ func TestAssertWatchNanoRoleDefaultsFailsClosed(t *testing.T) {
 		Artifacts: core.ArtifactsConfig{Enabled: true},
 		Watches:   core.WatchesConfig{Enabled: true},
 	}}
-	filters := []string{`{ owner_ref: { eq: $user_ref } }`}
+	filters := []string{workOwnerFilter}
 	watchCols := watchPublicProjectionColumns()
 	eventCols := watchEventPublicProjectionColumns()
 	runtimeCore := func(watchColumns, eventColumns []string, watchFilters, eventFilters []string) *core.Config {
@@ -520,6 +520,9 @@ func TestAssertWatchNanoRoleDefaultsFailsClosed(t *testing.T) {
 
 	if err := assertWatchNanoRoleDefaults(conf, runtimeCore(watchCols, eventCols, filters, filters), "graphjin"); err != nil {
 		t.Fatalf("valid watch projection defaults rejected: %v", err)
+	}
+	if err := assertWatchNanoRoleDefaults(conf, runtimeCore(watchCols, eventCols, []string{`{ owner_ref: { eq: $user_ref } }`}, filters), "graphjin"); err == nil {
+		t.Fatal("a watch owner filter without an account check should fail closed")
 	}
 	if err := assertWatchNanoRoleDefaults(conf, runtimeCore(watchCols, eventCols, nil, filters), "graphjin"); err == nil {
 		t.Fatal("missing watch owner filter should fail closed")

@@ -344,7 +344,7 @@ func (h watchControlPlane) reviewWatchAtVersion(ctx context.Context, root core.M
 		return nil, err
 	}
 	admin := h.service.identityRoleIsAdmin(ctx)
-	if watchRow == nil || (!admin && stringMapValue(watchRow, "owner_id") != ownerID) {
+	if watchRow == nil || (!admin && !matchesThreadOwner(watchRow, ownerID, workAccountID(ctx))) {
 		return nil, fmt.Errorf("gj_watch %s not found", watchID)
 	}
 	if version != "" {

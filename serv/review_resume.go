@@ -31,11 +31,11 @@ func (s *graphjinService) canResumeReview(ctx context.Context, q humanReview) bo
 // Never save or reconstruct a token, or inherit the deciding person's grants.
 func (s *graphjinService) resumeReview(ctx context.Context, q *humanReview, key string) (map[string]any, error) {
 	now := time.Now().UTC()
-	if !s.canResumeReview(ctx, *q) || q.Answer == "" || now.Before(q.RetryAt) {
+	if !s.canResumeReview(ctx, *q) || !s.reviewWorkCurrent(ctx, *q) || q.Answer == "" || now.Before(q.RetryAt) {
 		return nil, errReviewAccess
 	}
 	t, err := s.threadStoreRow(ctx, q.Thread)
-	if err != nil || !privateMetricThread(ctx, t) || stringMapValue(t, "status") != "open" {
+	if err != nil || !privateReviewThread(ctx, t, q.WatchID) || stringMapValue(t, "status") != "open" {
 		return nil, errReviewAccess
 	}
 	if stringMapValue(t, "active_run_id") != "" {
@@ -72,6 +72,18 @@ func (s *graphjinService) resumeReview(ctx context.Context, q *humanReview, key 
 		Context:     map[string]any{"original_goal": q.Goal, "question": q.Question, "answer": q.Answer, "options": q.Options, "context": q.Context},
 		Namespace:   q.Namespace, Capabilities: s.agentCapabilityProfile(ctx),
 	}
+	if q.TaskID != "" {
+		task, err := s.internalTaskStoreRow(ctx, q.TaskID)
+		if err != nil || !s.reviewWorkCurrent(ctx, *q) || !matchesThreadOwner(task, q.Owner, q.Account) {
+			return s.finishReview(ctx, q, reviewFailed)
+		}
+		req.TaskID = q.TaskID
+		req.Context["task_goal"] = stringMapValue(task, "goal")
+		req.Instruction += " Use task_goal to interpret the original request. The task still requires separate verification."
+	}
+	if q.WatchID != "" {
+		req.Instruction += " Use current data for the routine prompt. Disregard previous event values. Never schedule a follow-up."
+	}
 	run, err := s.prepareThreadRunWith(ctx, q.Thread, &req, threadRunOptions{HistoryBefore: q.GoalSeq, RunID: q.resumeRun(), Display: q.Route + " answered the review. Continue the original request with read-only access."})
 	if errors.Is(err, errThreadBusy) {
 		q.Attempt--
@@ -80,6 +92,9 @@ func (s *graphjinService) resumeReview(ctx context.Context, q *humanReview, key 
 	}
 	if err != nil {
 		return s.finishReview(ctx, q, reviewFailed)
+	}
+	if q.WatchID != "" {
+		req.History = nil
 	}
 	// Pass only the decision to data workers, never the original conversation.
 	ctx = context.WithValue(ctx, reviewAnswerKey{}, reviewAnswer{q.Question, q.Answer})
@@ -100,6 +115,9 @@ type reviewResumeRunner struct {
 
 func (r reviewResumeRunner) Run(ctx context.Context, req gjagent.Request) (gjagent.Response, error) {
 	q := r.review
+	if !r.service.reviewWorkCurrent(ctx, q) {
+		return gjagent.Response{}, errReviewStale
+	}
 	if plan, ok := reviewTotals(q); ok {
 		i := slices.Index(q.Options, q.Answer)
 		if i < 0 {
@@ -131,6 +149,7 @@ func (s *graphjinService) finishReview(ctx context.Context, q *humanReview, stat
 		return nil, err
 	}
 	if state != reviewReady {
+		s.recordTaskReview(ctx, *q)
 		s.reviewNotice(ctx, *q)
 	}
 	return s.reviewView(ctx, *q, now), nil
@@ -174,7 +193,7 @@ func (s *graphjinService) sweepReviews(ctx context.Context, now time.Time) error
 	if s.conf().artifactSourceReadOnly() {
 		return nil
 	}
-	rows, err := s.readReviews(ctx, `where:{state:{in:["needs_review","needs_context","running"]}}`, nil)
+	rows, err := s.readReviews(ctx, `where:{state:{in:["draft","needs_review","needs_context","running"]}}`, nil)
 	if err != nil {
 		return err
 	}

@@ -10,6 +10,21 @@ import (
 	"github.com/dosco/graphjin/core/v3"
 )
 
+// A task or watch owner is identified by both keys. An empty account
+// selects only work created without an account.
+func workAccountID(ctx context.Context) string {
+	id, _ := identityVarString(ctx, "account_id")
+	return id
+}
+
+// $account_id is a required identity variable in source mode. Bind the
+// trusted value separately so an account-less owner can match the empty scope.
+const workOwnerConditions = `owner_id: { eq: $owner_id }, account_id: { eq: $work_account }`
+
+func workOwnerScope(ctx context.Context, ownerID string) (string, map[string]any) {
+	return `where: { ` + workOwnerConditions + ` }`, map[string]any{"owner_id": ownerID, "work_account": workAccountID(ctx)}
+}
+
 func (s *graphjinService) observeAuthHandler(ah auth.HandlerFunc) auth.HandlerFunc {
 	if ah == nil {
 		return nil

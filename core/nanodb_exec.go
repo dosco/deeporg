@@ -497,8 +497,15 @@ func (s *gstate) nanoTrustedVarValue(ctx context.Context, name string) (string, 
 	case UserGroupsVar:
 		return nanoMissingIdentityValue, true
 	default:
-		if v, ok := identityContextVar(ctx, canonical); ok && identityValuePresent(v) {
-			return fmt.Sprint(v), true
+		if v, ok := identityContextVar(ctx, canonical); ok {
+			// Account-less owners have an explicit empty account reference.
+			// A missing claim must still fail closed, even with client variables.
+			if canonical == "account_ref" && v == "" && identityValuePresent(ctx.Value(UserIDKey)) {
+				return "", true
+			}
+			if identityValuePresent(v) {
+				return fmt.Sprint(v), true
+			}
 		}
 	}
 	return nanoMissingIdentityValue, true

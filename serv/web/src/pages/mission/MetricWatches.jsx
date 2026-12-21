@@ -1,4 +1,5 @@
 import React from "react";
+import { LinkedReviews } from "../Reviews";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import { Plus, Radar, TrendingDown, TrendingUp } from "lucide-react";
@@ -150,7 +151,7 @@ function trendOf(points) {
   return (values[values.length - 1] - values[0]) / Math.abs(values[0]);
 }
 
-function MetricWatchCard({ watch, profiles, onEdit, onChanged }) {
+function MetricWatchCard({ reviews, watch, profiles, onEdit, onChanged }) {
   const metric = metricOf(watch);
   const state = stateOf(watch);
   const schedule = scheduleOf(watch);
@@ -163,7 +164,7 @@ function MetricWatchCard({ watch, profiles, onEdit, onChanged }) {
   const TrendIcon = trend != null && trend < 0 ? TrendingDown : TrendingUp;
 
   return (
-    <article data-tone={breached ? "amber" : "blue"} className="soft-card flex min-w-0 flex-col gap-4 p-5 sm:p-6">
+    <article id={"watch-" + watch.id} data-tone={breached ? "amber" : "blue"} className="soft-card flex min-w-0 flex-col gap-4 p-5 sm:p-6">
       <header className="flex items-start justify-between gap-3">
         <span aria-hidden="true" className="ring-icon size-11"><Radar className="size-[1.125rem]" strokeWidth={1.75} /></span>
         {!watch.enabled ? (
@@ -184,6 +185,7 @@ function MetricWatchCard({ watch, profiles, onEdit, onChanged }) {
         </p>
       </div>
 
+      <LinkedReviews reviews={reviews} watchID={watch.id} />
       {groups.length ? (
         <div className="grid gap-1 text-sm">
           {groups.slice(0, 6).map(([key, value]) => (
@@ -267,7 +269,7 @@ function NewWatchCard({ onNew }) {
   );
 }
 
-export function MetricWatchGrid({ watches, identityKey }) {
+export function MetricWatchGrid({ reviews, watches, identityKey }) {
   const queryClient = useQueryClient();
   const [editing, setEditing] = React.useState(null);
   const refresh = () => queryClient.invalidateQueries({ queryKey: ["mission", "watches", identityKey] });
@@ -281,7 +283,7 @@ export function MetricWatchGrid({ watches, identityKey }) {
       <h2 className="font-display text-[1.5rem] leading-tight">Metric watches</h2>
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
         {metricWatches.map((watch) => (
-          <MetricWatchCard key={watch.id} watch={watch} profiles={profiles} onEdit={setEditing} onChanged={refresh} />
+          <MetricWatchCard reviews={reviews} key={watch.id} watch={watch} profiles={profiles} onEdit={setEditing} onChanged={refresh} />
         ))}
         <NewWatchCard onNew={() => setEditing({})} />
       </div>

@@ -437,7 +437,10 @@ func (l *Lead) Run(ctx context.Context, req Request) (Response, error) {
 		instructions, outputs = leadUnattendedInstructions, leadUnattendedOutputFields
 		runtime.record = run.turnRecord
 	}
-	if len(req.ReviewRoutes) != 0 && !proposes {
+	if len(req.ReviewRoutes) != 0 {
+		if proposes {
+			instructions += "\nWhen a business decision is missing, set proposes_change to false and leave change_request empty. A routine can prepare a private question for its owner."
+		}
 		routes, _ := json.Marshal(req.ReviewRoutes)
 		instructions += leadReviewInstructions + string(routes)
 		outputs += leadReviewFields
@@ -504,7 +507,10 @@ func (l *Lead) Run(ctx context.Context, req Request) (Response, error) {
 	usage := usageSummary(program)
 	var stated *leadDelegation
 	if proposes && ferr == nil {
-		stated = run.proposeStated(ctx, out)
+		fields := mapValue(normalizeValue(out))
+		if len(req.ReviewRoutes) == 0 || (stringValue(fields["status"]) == StatusAnswered && strings.TrimSpace(stringValue(fields["review_question"])) == "") {
+			stated = run.proposeStated(ctx, out)
+		}
 	}
 	resp := Response{Status: StatusAnswered}
 	if ferr != nil {

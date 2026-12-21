@@ -158,3 +158,39 @@ it("clears private reviewer work when the operator changes on the same request",
     act(() => writeOperatorIdentity(before));
   }
 });
+
+it("lets the owner inspect and dismiss a private routine draft without sharing it", async () => {
+  const user = userEvent.setup();
+  const routine = { ...proposal, task_id: "report", watch_id: "daily" };
+  const draft = { ...row, direction: "outgoing", status: "draft", thread_id: "t1", actions: ["cancel"], detail: routine };
+  const commands = show(<ChatReview query={{ data: [draft] }} routes={["Support"]} proposal={routine} messageID="a1" />);
+  expect(screen.getByLabelText("Question")).toHaveValue(routine.question);
+  expect(screen.getByRole("link", { name: "Open task" })).toHaveAttribute("href", "/user/tasks?task_id=report");
+  expect(screen.getByRole("link", { name: "Open routine" })).toHaveAttribute("href", "/user/watches?watch_id=daily");
+  expect(commands).toEqual([]);
+  await user.click(screen.getByRole("button", { name: "Dismiss draft" }));
+  await waitFor(() => expect(commands).toEqual([{ id: row.id, input: { action: "cancel", expected_version: "v1" } }]));
+});
+
+it("shows a repeat firing as a link and continues only once on the original card", async () => {
+  const ready = { ...row, direction: "outgoing", status: "ready", thread_id: "t1", actions: ["continue"] };
+  const query = { data: [ready] };
+  const commands = show(<>
+    <ChatReview query={query} routes={["Support"]} proposal={{ ...proposal, watch_id: "daily" }} />
+    <ChatReview query={query} routes={["Support"]} proposal={{ ...proposal, watch_id: "daily", linked: true }} />
+  </>);
+  expect(screen.getByRole("link", { name: /Ready to continue/ })).toHaveAttribute("href", "/user/inbox");
+  await waitFor(() => expect(commands).toHaveLength(1));
+  expect(screen.queryByLabelText("Question")).not.toBeInTheDocument();
+});
+
+it("keeps an unavailable task decision cancellable and out of the send form", () => {
+  const stale = { ...row, direction: "outgoing", status: "draft", thread_id: "t1", actions: ["cancel"],
+    detail: { ...proposal, task_id: "report", source_unavailable: true } };
+  const commands = show(<ReviewInbox query={{ data: [stale] }} />);
+  expect(screen.getByRole("heading", { name: /Private drafts/ })).toBeInTheDocument();
+  expect(screen.getByRole("alert")).toHaveTextContent("work changed");
+  expect(screen.queryByRole("button", { name: "Send question" })).not.toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Cancel request" })).toBeInTheDocument();
+  expect(commands).toEqual([]);
+});

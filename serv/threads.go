@@ -336,7 +336,7 @@ func messageAPIRow(row map[string]any) map[string]any {
 
 // threadHistoryBefore loads the most recent messages preceding a turn.
 // A zero boundary includes the entire conversation up to the current turn.
-func (s *graphjinService) threadHistoryBefore(ctx context.Context, threadID string, turns, before int) ([]gjagent.Turn, error) {
+func (s *graphjinService) threadHistoryBefore(ctx context.Context, threadID string, turns, before int, recurring bool) ([]gjagent.Turn, error) {
 	if turns <= 0 {
 		return nil, nil
 	}
@@ -346,13 +346,18 @@ func (s *graphjinService) threadHistoryBefore(ctx context.Context, threadID stri
 		scope += ", seq: { lt: $before }"
 		vars["before"] = before
 	}
-	rows, err := s.internalStoreRows(ctx, "messages", fmt.Sprintf(`where: { %s }, order_by: { seq: desc }, limit: %d`, scope, turns), `role content status`, vars)
+	rows, err := s.internalStoreRows(ctx, "messages", fmt.Sprintf(`where: { %s }, order_by: { seq: desc }, limit: %d`, scope, turns), `role content status run_id`, vars)
 	if err != nil {
 		return nil, err
 	}
 	history := make([]gjagent.Turn, 0, len(rows))
 	for i := len(rows) - 1; i >= 0; i-- {
 		row := rows[i]
+		// Decisions resolve one case. Preserve ordinary history, but never
+		// provide a prior review continuation as guidance to another firing.
+		if recurring && strings.HasPrefix(stringMapValue(row, "run_id"), reviewRunPrefix) {
+			continue
+		}
 		content := stringMapValue(row, "content")
 		role := stringMapValue(row, "role")
 		if strings.TrimSpace(content) == "" || (role != "user" && role != "assistant") {

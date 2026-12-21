@@ -193,7 +193,11 @@ func (s *graphjinService) agentThreadTurn(ctx context.Context, w http.ResponseWr
 		writeThreadResult(w, http.StatusOK, nil, err)
 		return
 	}
-	if req.TaskID == "" && len(req.Context) == 0 && privateMetricThread(ctx, run.thread) {
+	// The thread replaces client history. Keep only the server's task prefix.
+	if req.TaskID != "" {
+		req.History = append(taskWarm.history, req.History...)
+	}
+	if (req.TaskID == "" || taskWarm.reviewPin != "") && len(req.Context) == 0 && privateMetricThread(ctx, run.thread) {
 		req.ReviewRoutes = s.reviewRouteNames(ctx)
 	}
 	runner = metricChat{s: s, next: runner, thread: run.thread, choiceRevision: ref.MetricChoiceRevision}
@@ -202,6 +206,10 @@ func (s *graphjinService) agentThreadTurn(ctx context.Context, w http.ResponseWr
 		resp, err = s.settleAgentResponse(ctx, req, taskWarm, resp, err)
 		if err == nil {
 			s.prepareReviewDraft(ctx, req, &resp)
+			if resp.Review != nil && req.TaskID != "" {
+				resp.Review.TaskID = req.TaskID
+				resp.Review.ID = linkedReviewID(resp.Review.ID, taskWarm.reviewPin)
+			}
 		}
 		return resp, err
 	}

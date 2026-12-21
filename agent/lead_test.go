@@ -1558,3 +1558,22 @@ func TestLeadDraftsReviewWithOptionalEligibleRoute(t *testing.T) {
 		}
 	}
 }
+
+func TestUnattendedReviewBlocksConflictingChange(t *testing.T) {
+	reply, _ := json.Marshal(map[string]any{"status": StatusNeedsClarification, "answer": "Which rule?", "review_question": "Which rule?", "review_route": "Support", "proposes_change": true, "change_request": "Close all tickets"})
+	client := &scriptedLeadClient{responses: []ax.Value{
+		routineLookup("missing rule", "Check ticket 25"), ax.Object("results", ax.Array(ax.Object("content", string(reply), "function_calls", ax.Array()))),
+	}}
+	req := routineRequest
+	req.ReviewRoutes = []string{"Support"}
+	lead := newTestLead(t, unattendedConfig, client, func(_ context.Context, d DelegateRequest) (Response, error) {
+		if d.Question != "Check ticket 25" {
+			t.Error("conflicting change reached the data agent")
+		}
+		return Response{Status: StatusAnswered, Answer: "The ticket is open."}, nil
+	})
+	resp, err := lead.Run(context.Background(), req)
+	if err != nil || resp.Review == nil || resp.Review.Question != "Which rule?" || resp.Approval != nil {
+		t.Fatalf("draft %+v %v", resp, err)
+	}
+}

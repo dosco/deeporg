@@ -255,7 +255,7 @@ func (s *graphjinService) deliverWatchAgent(ctx context.Context, def watchRuntim
 		},
 		Capabilities: s.agentCapabilityProfile(agentCtx),
 	}
-	opts := threadRunOptions{RunID: runID, Display: watchRoutineDisplay(def, mapFromAny(data)) + "\n" + cfg.Prompt, RunAs: runAs}
+	opts := threadRunOptions{RunID: runID, Recurring: !cfg.Once, Display: watchRoutineDisplay(def, mapFromAny(data)) + "\n" + cfg.Prompt, RunAs: runAs}
 	if cfg.Once {
 		// A follow-up the agent scheduled: the note is the whole story.
 		req.Instruction = cfg.Prompt
@@ -276,21 +276,36 @@ func (s *graphjinService) deliverWatchAgent(ctx context.Context, def watchRuntim
 		}
 	}
 
-	runner, err := s.agentEntryRunner(watchRoutineAgentConfig(s.conf()))
+	review, err := s.routineReview(ownerCtx, run, def, cfg, &req)
+	var runner graphjinAgentRunner
+	if err == nil {
+		if review != nil && review.ID != "" {
+			runner = waitingRoutine{}
+		} else {
+			runner, err = s.agentEntryRunner(watchRoutineAgentConfig(s.conf()))
+		}
+	}
 	if err != nil {
 		// The run row exists; record the failure in the thread rather than
 		// leaving it for the lease sweep.
 		run.execute(ownerCtx, failingAgentRunner{err: err}, req, s.watchRoutineSettle(req), nil) //nolint:errcheck
 		return receipt, err
 	}
-	resp, err := run.execute(ownerCtx, runner, req, s.watchRoutineSettle(req), nil)
+	resp, err := run.execute(ownerCtx, runner, req, func(ctx context.Context, resp gjagent.Response, err error) (gjagent.Response, error) {
+		return s.settleRoutineReview(ctx, req, review, resp, err)
+	}, nil)
+	if resp.Review != nil {
+		receipt["review_id"] = resp.Review.ID
+	}
 	receipt["answer_status"] = resp.Status
 	if err != nil {
 		return receipt, err
 	}
 	receipt["status"] = "delivered"
 	receipt["delivered_at"] = time.Now().UTC().Format(time.RFC3339)
-	s.notifyRoutineAnswer(ownerCtx, def, event, threadID, resp)
+	if resp.Review == nil || !resp.Review.Linked {
+		s.notifyRoutineAnswer(ownerCtx, def, event, threadID, resp)
+	}
 	return receipt, nil
 }
 
@@ -310,6 +325,8 @@ func (s *graphjinService) notifyRoutineAnswer(ctx context.Context, def watchRunt
 	severity := notificationSeverityInfo
 	title := name + " fired: no change proposed"
 	switch {
+	case resp.Review != nil:
+		severity, title = notificationSeverityAction, name+" prepared a private question for you to review"
 	case resp.Status == gjagent.StatusNeedsApproval:
 		title = name + " fired: a change waits for your approval"
 	case resp.Status == gjagent.StatusError || resp.Status == gjagent.StatusBlocked:
