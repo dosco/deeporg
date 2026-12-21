@@ -64,6 +64,16 @@ or return to it to see the fresh list. The saved query selects up to 20
 open tickets with the earliest deadlines. Only the ticket ID, subject,
 severity and deadline reach the thread. This example changes no tickets.
 
+Try **Suggest a team** on “Which rule applies to ticket escalation?”
+and “Which payments count toward monthly recurring revenue?” The demo
+maps those questions to Support and Finance. For the saved ranking,
+**Ask DeepORG to compare** shows a reviewer how many tickets would move
+using their own access. Only **Send answer** shares the selected rule.
+
+For live routing and reviewer tests against synthetic data, run
+`scripts/agent-review-eval.sh` from the repo root. See the
+[live evaluation setup](../../AGENTIC.md#live-review-evaluations).
+
 ## Smoke suite
 
 ```bash

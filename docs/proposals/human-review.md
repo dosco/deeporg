@@ -1,12 +1,16 @@
 # Human review across DeepORG
 
-**Implementation status.** Increments 1 and 2 are implemented. See the
+**Implementation status.** Increments 1 through 3 are implemented. See the
 [review API](../../AGENTIC.md#human-review-in-chat-and-inbox) and
 [operator setup](../../CONFIG.md#review-destinations) for the shipped
-contract. The pilot uses a verified group, explicit send and the owner's
-next authenticated session for continuation. Agent-assisted comparisons,
-automatic expert ranking, linked tasks and workflow suspension remain
-proposals. The design below also describes those future steps.
+contract. Routing recommends eligible groups and explains its evidence.
+It uses configured subjects, visible workflow and published definition
+names, and the requester's own completed questions. A reviewer can compare
+options privately and match notes to a proposed choice. An explicit send
+and the owner's authenticated session are still required. The
+[live evaluation](../../AGENTIC.md#live-review-evaluations) exercises the
+handoff on synthetic data. Named expert discovery, automatic sending,
+linked tasks and workflow suspension remain proposals.
 
 ## What a person should experience
 

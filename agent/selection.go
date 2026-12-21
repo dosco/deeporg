@@ -23,6 +23,7 @@ const rootScopeInstruction = `"GraphJin prepared-root scope check. Decide whethe
 // Explicit provider configuration avoids accidentally using the expensive
 // execution model for speculative discovery.
 type SelectionConfig struct {
+	Reviews         bool   `mapstructure:"reviews" json:"reviews,omitempty" jsonschema:"default=false,description=Use this decision model for review routing and matching private notes to options"`
 	Enabled         bool   `mapstructure:"enabled" json:"enabled" jsonschema:"default=false"`
 	Mode            string `mapstructure:"mode" json:"mode" jsonschema:"default=both,enum=both,enum=catalog,enum=skills"`
 	Provider        string `mapstructure:"provider" json:"provider"`
@@ -38,7 +39,10 @@ func (c SelectionConfig) Validate() error {
 	if c.Mode != "" && c.Mode != "both" && c.Mode != "catalog" && c.Mode != "skills" {
 		return fmt.Errorf("agent.selection.mode must be both, catalog, or skills")
 	}
-	if c.Enabled && strings.TrimSpace(c.Provider) == "" {
+	if c.Reviews && strings.TrimSpace(c.APIKeyEnv) == "" {
+		return fmt.Errorf("agent.selection.api_key_env is required for review decisions")
+	}
+	if (c.Enabled || c.Reviews) && strings.TrimSpace(c.Provider) == "" {
 		return fmt.Errorf("agent.selection.provider is required when selection is enabled")
 	}
 	if c.StartupBudgetMS < 0 || c.Concurrency < 0 || c.Concurrency > 16 || c.ContextBytes < 0 || (c.ContextBytes > 0 && c.ContextBytes < 1024) {
@@ -241,24 +245,18 @@ func (p *preparation) decide(job preparationJob) ([]map[string]any, any, error) 
 	}
 	signature := instruction + ` instruction:string, candidates:string, parent_ids:string -> ` + strings.Join(fields, ", ")
 	config := Config{Provider: p.config.Provider, Model: p.config.Model, APIKeyEnv: p.config.APIKeyEnv, BaseURL: p.config.BaseURL}
-	client, err := p.agent.runClient(p.ctx, config.withDefaults())
-	if err != nil {
-		return nil, nil, err
-	}
-	options := withStage(withTurnRecorder(p.ctx, client), map[string]ax.Value{"maxRetries": 0, "max_retries": 0}, StageSelection)
-	if p.agent.rateLimiter != nil && p.agent.rateLimiter.Enabled() {
-		// Boundary wrapping covers both native Ax and injected clients once.
-		client = p.agent.rateLimiter.WrapAIClient(client, config.Provider, config.Model)
-	}
-	program := p.agent.newSelector(signature, options)
-	output, err := program.Forward(p.ctx, client, map[string]ax.Value{"instruction": p.req.Instruction, "candidates": stringify(candidates), "parent_ids": stringify(job.parentIDs)}, options)
-	usage := usageSummary(program)
+	return p.agent.decideSlots(p.ctx, config.withDefaults(), signature, map[string]ax.Value{"instruction": p.req.Instruction, "candidates": stringify(candidates), "parent_ids": stringify(job.parentIDs)}, len(candidates), score)
+}
+
+// One typed Ax decision per slot, in a single bounded call. Both catalog
+// selection and human review share the client, limiter and refusal handling.
+func (a *Agent) decideSlots(ctx context.Context, config Config, signature string, input map[string]ax.Value, count int, score bool) ([]map[string]any, any, error) {
+	values, usage, err := a.selectorCall(ctx, config, signature, input)
 	if err != nil {
 		return nil, usage, err
 	}
-	values := mapValue(output)
-	evidence := make([]map[string]any, len(candidates))
-	for i := range candidates {
+	evidence := make([]map[string]any, count)
+	for i := range count {
 		field := mapValue(values[fmt.Sprintf("slot%d", i)])
 		if field == nil {
 			return nil, usage, fmt.Errorf("missing decision evidence for slot%d", i)
@@ -278,6 +276,25 @@ func (p *preparation) decide(job preparationJob) ([]map[string]any, any, error) 
 		evidence[i] = field
 	}
 	return evidence, usage, nil
+}
+
+func (a *Agent) selectorCall(ctx context.Context, config Config, signature string, input map[string]ax.Value) (map[string]any, any, error) {
+	client, err := a.runClient(ctx, config)
+	if err != nil {
+		return nil, nil, err
+	}
+	options := withStage(withTurnRecorder(ctx, client), map[string]ax.Value{"maxRetries": 0, "max_retries": 0}, StageSelection)
+	if a.rateLimiter != nil && a.rateLimiter.Enabled() {
+		// Boundary wrapping covers both native Ax and injected clients once.
+		client = a.rateLimiter.WrapAIClient(client, config.Provider, config.Model)
+	}
+	program := a.newSelector(signature, options)
+	output, err := program.Forward(ctx, client, input, options)
+	usage := usageSummary(program)
+	if err != nil {
+		return nil, usage, err
+	}
+	return mapValue(output), usage, nil
 }
 
 func selectionScore(value any) (float64, bool) {

@@ -1301,6 +1301,12 @@
         "additionalProperties": false,
         "description": "ReviewProposal is a private draft.",
         "properties": {
+          "alternatives": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "id": {
             "type": "string"
           },
@@ -1311,6 +1317,9 @@
             "type": "array"
           },
           "question": {
+            "type": "string"
+          },
+          "reason": {
             "type": "string"
           },
           "route": {
@@ -1405,6 +1414,11 @@
           },
           "provider": {
             "type": "string"
+          },
+          "reviews": {
+            "default": false,
+            "description": "Use this decision model for review routing and matching private notes to options",
+            "type": "boolean"
           },
           "startup_budget_ms": {
             "default": 2000,

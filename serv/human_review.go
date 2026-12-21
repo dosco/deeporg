@@ -17,6 +17,8 @@ import (
 // ReviewRoute maps a destination label to a verified group. The optional
 // requester group limits who can address it, independently of who may decide.
 type ReviewRoute struct {
+	Subjects       []string       `mapstructure:"subjects" jsonschema:"title=Business subjects this team owns"`
+	Workflows      []string       `mapstructure:"workflows" jsonschema:"title=Maintained workflows visible in the catalog"`
 	Ranking        *ReviewRanking `mapstructure:"ranking"`
 	Name           string         `mapstructure:"name" jsonschema:"title=Destination label,required"`
 	Group          string         `mapstructure:"group" jsonschema:"title=Verified reviewer group,required"`
@@ -29,6 +31,19 @@ func validateReviewRoutes(routes []ReviewRoute) error {
 		k := strings.ToLower(r.Name)
 		if !validMetricGroup(r.Name) || !validMetricGroup(r.Group) || seen[k] || (r.RequesterGroup != "" && !validMetricGroup(r.RequesterGroup)) {
 			return fmt.Errorf("review_routes requires unique names and valid group names")
+		}
+		if len(r.Subjects) > 12 || len(r.Workflows) > 12 {
+			return fmt.Errorf("review_routes: too many subjects or workflows for %q", r.Name)
+		}
+		for i, subject := range r.Subjects {
+			if !validReviewText(subject, 120) || reviewPhrase(subject) == "" || slices.ContainsFunc(r.Subjects[:i], func(v string) bool { return reviewPhrase(v) == reviewPhrase(subject) }) {
+				return fmt.Errorf("review_routes: invalid or duplicate subject for %q", r.Name)
+			}
+		}
+		for i, name := range r.Workflows {
+			if !reviewName.MatchString(name) || len(name) > 120 || slices.Contains(r.Workflows[:i], name) {
+				return fmt.Errorf("review_routes: invalid or duplicate workflow for %q", r.Name)
+			}
 		}
 		if r.Ranking != nil && !r.Ranking.valid() {
 			return fmt.Errorf("review_routes: invalid ranking for %q", r.Name)
@@ -148,8 +163,10 @@ func (s *graphjinService) prepareReviewDraft(ctx context.Context, req gjagent.Re
 		return
 	}
 	p := &gjagent.ReviewProposal{ID: reviewID(ctx, req.Namespace, origin.threadID, origin.runID)}
-	if draft != nil && resp.Status == gjagent.StatusNeedsClarification && slices.Contains(req.ReviewRoutes, draft.Route) && validReviewQuestion(draft.Question, draft.Options) {
-		p.Route, p.Question, p.Options = draft.Route, draft.Question, draft.Options
+	if draft != nil && resp.Status == gjagent.StatusNeedsClarification && (draft.Route == "" || slices.Contains(req.ReviewRoutes, draft.Route)) && validReviewQuestion(draft.Question, draft.Options) {
+		p.Question, p.Options = draft.Question, draft.Options
+		// Lead output is a draft. Only scoped evidence can preselect a team.
+		s.recommendReview(ctx, req.Namespace, p, s.conf().Agent.Selection.Reviews)
 	}
 	resp.Review = p
 }

@@ -12,6 +12,8 @@ auth:
 review_routes:
   - name: Support
     group: Support leads
+    subjects: [ticket escalation, response deadlines, open tickets]
+    workflows: [sla_breach_check]
     ranking:
       question: "How should we rank the 20 open tickets with the earliest deadlines?"
       saved_query: ticket_sla_context
@@ -23,3 +25,7 @@ review_routes:
           priority: [critical, urgent, high, normal, low]
         - label: Deadline first
           field: sla_due_at
+  - name: Finance
+    group: Finance leads
+    subjects: [monthly recurring revenue, invoice collections, subscription payments]
+    workflows: [dunning_retry_check]

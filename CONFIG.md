@@ -1662,6 +1662,11 @@ review_routes:
   - name: Support
     group: Support leads
     requester_group: Operations
+    subjects: [ticket escalation, response deadlines]
+    workflows: [sla_breach_check]
+  - name: Finance
+    group: Finance leads
+    subjects: [monthly recurring revenue, invoice collections]
 ```
 
 Use a unique destination name and the exact verified group name. Here,
@@ -1671,6 +1676,40 @@ Admin status alone grants no group membership. Only verified claims count.
 The `gj_review` system root controls access to the shared view. Each
 underlying operation still checks its own permissions. See the
 [review API](AGENTIC.md#human-review-in-chat-and-inbox).
+
+List up to 12 distinct `subjects` of up to 120 bytes and 12 `workflows`
+per route. Subjects are visible to eligible requesters. A workflow
+contributes its name only if the requester has workflow read access and
+the workflow appears in their catalog. A route matching a metric team
+by name can use published definitions visible to that requester. These
+settings explain recommendations. The group checks still decide access.
+
+To use a separate Ax decision model for review questions, set these
+fields under the existing `agent` block.
+
+```yaml
+agent:
+  selection:
+    reviews: true
+    provider: typesafe
+    model: jev-latest
+    api_key_env: TYPESAFE_API_KEY
+    startup_budget_ms: 2000
+```
+
+`agent.selection.reviews` defaults to false and works independently of
+`agent.selection.enabled`, which controls catalog and skill discovery.
+Set `GJ_AGENT_SELECTION_REVIEWS=true` for the equivalent environment
+override. Supply the provider and the name of its key variable explicitly.
+The decision provider receives a draft question and eligible subject,
+workflow or metric labels for routing. Matching notes sends the shared
+question, choices and the private note to that provider. It receives no
+group IDs, previous answers or conversation history from the router.
+An unavailable selector leaves the choice to the person. With review
+selection off, drafts use deterministic matches and explicit requests
+for suggestions can use the lead model. Saved rankings and explicit
+sums by status use the database directly. The read-only data worker
+handles open-ended questions under the reviewer’s identity.
 
 A destination can optionally offer a fixed ranking question. The SaaS Ops
 [agentic config](examples/saas-ops/agentic.yml) pairs it with

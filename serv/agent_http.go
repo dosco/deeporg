@@ -349,7 +349,7 @@ func agentStatusFromConfig(conf gjagent.Config, ns *string, injectedServerClient
 	if ns != nil {
 		resp.Namespace = *ns
 	}
-	if conf.Selection.Enabled {
+	if conf.Selection.Enabled || conf.Selection.Reviews {
 		selection := conf.Selection
 		resp.Selection = &selection
 	}

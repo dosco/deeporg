@@ -1921,6 +1921,20 @@
 		},
 		"ReviewRoute": {
 			"properties": {
+				"subjects": {
+					"items": {
+						"type": "string"
+					},
+					"type": "array",
+					"title": "Business subjects this team owns"
+				},
+				"workflows": {
+					"items": {
+						"type": "string"
+					},
+					"type": "array",
+					"title": "Maintained workflows visible in the catalog"
+				},
 				"ranking": {
 					"$ref": "#/$defs/ReviewRanking"
 				},
@@ -2041,6 +2055,11 @@
 		},
 		"SelectionConfig": {
 			"properties": {
+				"reviews": {
+					"type": "boolean",
+					"description": "Use this decision model for review routing and matching private notes to options",
+					"default": false
+				},
 				"enabled": {
 					"type": "boolean",
 					"default": false

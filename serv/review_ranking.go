@@ -82,20 +82,22 @@ type reviewRankingRunner struct {
 	review  humanReview
 }
 
-func (rr reviewRankingRunner) Run(ctx context.Context, _ gjagent.Request) (gjagent.Response, error) {
+type rankingSnapshot struct {
+	ranking *ReviewRanking
+	columns []core.ResultColumn
+	list    []map[string]any
+}
+
+func (rr reviewRankingRunner) snapshot(ctx context.Context) (*rankingSnapshot, error) {
 	s, q := rr.service, rr.review
 	route, ok := s.reviewRoute(q.Route)
 	if !ok || route.Group != q.Group {
-		return gjagent.Response{}, errReviewAccess
+		return nil, errReviewAccess
 	}
 	r := route.Ranking
 	d, pin, err := s.rankingRead(q.Namespace, r)
 	if err != nil || pin != q.Ranking {
-		return gjagent.Response{}, errReviewStale
-	}
-	idx := slices.Index(r.options(), q.Answer)
-	if idx < 0 {
-		return gjagent.Response{}, errReviewInput
+		return nil, errReviewStale
 	}
 	rc := &core.RequestConfig{}
 	if q.Namespace != "" {
@@ -103,14 +105,14 @@ func (rr reviewRankingRunner) Run(ctx context.Context, _ gjagent.Request) (gjage
 	}
 	res, err := s.gj().GraphQLBySavedQuery(withAgentCaller(ctx), d, nil, rc)
 	if err != nil || res == nil || len(res.Errors) > 0 || len(res.Data) > 16000 {
-		return gjagent.Response{}, errReviewAccess
+		return nil, errReviewAccess
 	}
 	// Only the configured fields of this one list may reach the result,
 	// including display hints. Saved queries can also return unrelated roots.
 	var data map[string]json.RawMessage
 	var list []map[string]any
 	if json.Unmarshal(res.Data, &data) != nil || json.Unmarshal(data[r.Root], &list) != nil || list == nil || len(list) > 100 {
-		return gjagent.Response{}, errReviewInput
+		return nil, errReviewInput
 	}
 	var columns []core.ResultColumn
 	for _, col := range res.Columns() {
@@ -119,7 +121,7 @@ func (rr reviewRankingRunner) Run(ctx context.Context, _ gjagent.Request) (gjage
 		}
 	}
 	if len(columns) != len(r.Columns) {
-		return gjagent.Response{}, errReviewAccess
+		return nil, errReviewAccess
 	}
 	for _, row := range list {
 		for k := range row {
@@ -128,23 +130,56 @@ func (rr reviewRankingRunner) Run(ctx context.Context, _ gjagent.Request) (gjage
 			}
 		}
 	}
-	choice := r.Choices[idx]
+	return &rankingSnapshot{r, columns, list}, nil
+}
+
+// Return source positions so every option is evaluated against the same
+// fresh rows and ties retain their original order, even without an ID.
+func (snap *rankingSnapshot) order(choice ReviewOrder) ([]int, error) {
+	list := snap.list
 	// The saved query supplies a stable tie-break. An unknown value must
 	// never silently sort ahead of the first approved category.
 	for _, row := range list {
 		v, ok := row[choice.Field].(string)
 		if !ok || v == "" || len(choice.Priority) > 0 && !slices.Contains(choice.Priority, v) {
-			return gjagent.Response{}, errReviewInput
+			return nil, errReviewInput
 		}
 	}
-	slices.SortStableFunc(list, func(a, b map[string]any) int {
+	order := make([]int, len(list))
+	for i := range order {
+		order[i] = i
+	}
+	slices.SortStableFunc(order, func(i, j int) int {
+		a, b := list[i], list[j]
 		x, y := a[choice.Field].(string), b[choice.Field].(string)
 		if len(choice.Priority) > 0 {
 			return slices.Index(choice.Priority, x) - slices.Index(choice.Priority, y)
 		}
 		return strings.Compare(x, y)
 	})
+	return order, nil
+}
+
+func (rr reviewRankingRunner) Run(ctx context.Context, _ gjagent.Request) (gjagent.Response, error) {
+	snap, err := rr.snapshot(ctx)
+	if err != nil {
+		return gjagent.Response{}, err
+	}
+	r, q := snap.ranking, rr.review
+	idx := slices.Index(r.options(), q.Answer)
+	if idx < 0 {
+		return gjagent.Response{}, errReviewInput
+	}
+	choice := r.Choices[idx]
+	order, err := snap.order(choice)
+	if err != nil {
+		return gjagent.Response{}, err
+	}
+	list := make([]map[string]any, len(order))
+	for i, pos := range order {
+		list[i] = snap.list[pos]
+	}
 	answer := fmt.Sprintf("%s chose %s. The current list has %d results.", q.Route, choice.Label, len(list))
-	display := gjagent.RankedDisplay(columns, r.Root, list)
+	display := gjagent.RankedDisplay(snap.columns, r.Root, list)
 	return gjagent.Response{Status: gjagent.StatusAnswered, Answer: answer, Data: map[string]any{r.Root: list}, Display: display, Evidence: map[string]any{"review_id": q.ID, "saved_query": r.SavedQuery}}, nil
 }

@@ -339,11 +339,43 @@ review_routes:
   - name: Support
     group: Support leads
     requester_group: Operations
+    subjects: [ticket escalation, response deadlines]
+    workflows: [sla_breach_check]
+  - name: Finance
+    group: Finance leads
+    subjects: [monthly recurring revenue, invoice collections]
 ```
 
 Omit `requester_group` to let everyone who can use reviews ask that group.
 A role or a team name typed into chat gives no review authority. Existing
 approval and publication requests appear even without configured groups.
+
+DeepORG can use an exact subject phrase, a workflow the requester can
+see, or a published definition from a team with the same name. It can
+also recognize a question the same person got answered before. It
+leaves conflicting matches for the requester to resolve.
+
+To have a small decision model consider less obvious matches, add
+the following settings to the server configuration. Put the key in
+`TYPESAFE_API_KEY` on the server.
+
+```yaml
+agent:
+  selection:
+    reviews: true
+    provider: typesafe
+    model: jev-latest
+    api_key_env: TYPESAFE_API_KEY
+    startup_budget_ms: 2000
+```
+
+`agent.selection.reviews` is off by default and independent of catalog
+selection. With it on, the decision model can see a proposed question
+and the eligible subjects, workflow names and metric names. When a
+reviewer asks it to match a note, it receives the note, question and
+choices. It cannot see the original chat or contact anyone. If it times
+out, the user can choose manually. With it off, the lead model can still
+suggest a team or a choice when someone asks.
 
 In a private web thread, `review.id` on a reply lets the requester prepare
 a question. `review.route`, `review.question` and `review.options` can
@@ -371,6 +403,11 @@ Use the draft ID and send `action` set to `send`, the stored assistant
 a written answer or two to six choices for a decision. The original goal
 comes from the private thread.
 
+To ask for a suggestion before sending, use `recommend` with the same
+`message_id`, `question` and `options`. Look for `detail.route`,
+`detail.reason` and `detail.alternatives`. A missing route means the
+requester needs to choose.
+
 On later actions, include the current `version` as `expected_version`.
 For example, send `{"action":"answer","value":"Severity first","expected_version":"…"}`
 from the reviewer's session. Use only the actions returned for that user
@@ -379,12 +416,26 @@ The owner's console sends `continue` to run the remaining read-only work
 with fresh permissions. A failed run keeps the decision for a retry.
 Query by `thread_id` to include completed questions and their history.
 
+An eligible reviewer can send `compare` with `expected_version` to get
+a private read-only assessment in `detail.text`. For a choice question,
+`match` takes a note in `value` and may return a suggested `detail.choice`.
+Both leave the review open. Only a separate `answer` sends the decision.
+
+Saved rankings and simple sums by status can run without a model call.
+For example, ask “What is the total mrr_cents for each option?” and
+offer “Only active subscriptions” and “Active and past_due subscriptions”.
+DeepORG checks the table and columns and calculates each total under the
+reviewer's current permissions. It shows which statuses went into each
+total. A data agent can investigate more open-ended questions.
+
 The view also shows held writes, configuration changes, watch flows and
 actions, and team definitions. Each keeps its existing checks. Only the
 owner can approve a held write. Configuration changes also require admin
 access. Each watch part keeps its own approval, and endorsing a definition
 still leaves the decision to publish it open.
 
+{{< verified by="TestReviewStatusTotals" file="serv/review_assist_test.go" >}}
+{{< verified by="TestReviewRecommendationScope" file="serv/review_assist_test.go" >}}
 {{< verified by="TestReviewNativeApproval" file="serv/human_review_test.go" >}}
 {{< verified by="TestReviewNativeConfig" file="serv/human_review_test.go" >}}
 {{< verified by="TestReviewNativeMetric" file="serv/human_review_test.go" >}}

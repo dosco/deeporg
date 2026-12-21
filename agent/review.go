@@ -9,10 +9,12 @@ import (
 // ReviewProposal is a private draft. Only the service assigns an ID, and
 // only a person's explicit send creates work in another team's Inbox.
 type ReviewProposal struct {
-	ID       string   `json:"id,omitempty"`
-	Route    string   `json:"route,omitempty"`
-	Question string   `json:"question,omitempty"`
-	Options  []string `json:"options,omitempty"`
+	ID           string   `json:"id,omitempty"`
+	Route        string   `json:"route,omitempty"`
+	Reason       string   `json:"reason,omitempty"`
+	Alternatives []string `json:"alternatives,omitempty"`
+	Question     string   `json:"question,omitempty"`
+	Options      []string `json:"options,omitempty"`
 }
 
 const leadReviewInstructions = `
@@ -25,7 +27,7 @@ func canDraftReview(req Request, resp Response) bool {
 
 func leadReviewProposal(routes []string, fields map[string]any) *ReviewProposal {
 	p := &ReviewProposal{Route: strings.TrimSpace(stringValue(fields["review_route"])), Question: strings.TrimSpace(stringValue(fields["review_question"]))}
-	if !slices.Contains(routes, p.Route) || p.Question == "" || len(p.Question) > 600 {
+	if len(routes) == 0 || (p.Route != "" && !slices.Contains(routes, p.Route)) || p.Question == "" || len(p.Question) > 600 {
 		return nil
 	}
 	if raw := fields["review_options"]; raw != nil {

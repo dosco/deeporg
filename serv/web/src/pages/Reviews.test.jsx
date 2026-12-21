@@ -1,11 +1,12 @@
 import React from "react";
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter } from "react-router-dom";
 import { ChatReview, ReviewInbox } from "./Reviews";
 import { listReviews } from "../services/agent";
+import { readOperatorIdentity, writeOperatorIdentity } from "../services/identity";
 
 afterEach(() => {
   cleanup();
@@ -18,13 +19,13 @@ const row = {
   version: "v1", actions: ["answer", "claim", "ask_context"], expires_at: "2027-01-01T00:00:00Z",
 };
 
-function show(element) {
+function show(element, respond = () => ({ status: "recorded" })) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const commands = [];
   vi.stubGlobal("fetch", vi.fn(async (_url, req) => {
     const { variables, query } = JSON.parse(req.body);
     if (query.startsWith("mutation")) commands.push(variables);
-    return Response.json({ data: { gj_review: query.startsWith("mutation") ? { status: "recorded" } : [row] } });
+    return Response.json({ data: { gj_review: query.startsWith("mutation") ? await respond(variables.input) : [row] } });
   }));
   render(<QueryClientProvider client={client}><MemoryRouter>{element}</MemoryRouter></QueryClientProvider>);
   return commands;
@@ -87,4 +88,73 @@ it("keeps a metric endorsement separate from an owner's held configuration chang
     { id: "m", input: { action: "endorse", expected_version: "m2", target: "suggested" } },
     { id: "cfg", input: { action: "reject", expected_version: "hash" } },
   ]);
+});
+
+it("explains recommendations, keeps a manual override and discards stale suggestions after an edit", async () => {
+  const user = userEvent.setup();
+  const draft = { ...proposal, route: "", reason: "Choose a team.", alternatives: ["Finance", "Support"] };
+  const commands = show(<ChatReview query={{ data: [] }} routes={["Support", "Finance"]} proposal={draft} messageID="reply" />,
+    () => ({ status: "draft", detail: { ...proposal, reason: "This team handles open tickets." } }));
+  const send = screen.getByRole("button", { name: "Send question" });
+  expect(send).toBeDisabled();
+  expect(screen.getByText(/Possible teams/)).toBeVisible();
+  await user.click(screen.getByRole("button", { name: "Suggest a team" }));
+  expect(await screen.findByText("This team handles open tickets.")).toBeVisible();
+  expect(screen.getByLabelText("Send to")).toHaveValue("Support");
+  await user.type(screen.getByLabelText("Question"), " Today");
+  expect(screen.queryByText(/handles open tickets/)).toBeNull();
+  expect(send).toBeDisabled();
+  await user.selectOptions(screen.getByLabelText("Send to"), "Finance");
+  await user.clear(screen.getByLabelText("Question"));
+  await user.type(screen.getByLabelText("Question"), proposal.question);
+  expect(screen.getByLabelText("Send to")).toHaveValue("Finance");
+  expect(screen.getByRole("button", { name: "Use Support" })).toBeVisible();
+  await user.click(send);
+  expect(commands.map(({ input }) => input.action)).toEqual(["recommend", "send"]);
+  expect(commands[1].input.route).toBe("Finance");
+});
+
+it("keeps private comparisons and notes out of the answer and requires confirmation", async () => {
+  const user = userEvent.setup();
+  const incoming = { ...row, actions: ["answer", "compare", "match"] };
+  const commands = show(<ReviewInbox query={{ data: [incoming] }} />, ({ action }) => ({
+    detail: action === "compare" ? { text: "**Two tickets change position.**", source: "tickets" } : { choice: "Deadline" },
+  }));
+  const send = screen.getByRole("button", { name: "Send answer" });
+  await user.click(screen.getByRole("button", { name: "Ask DeepORG to compare" }));
+  expect(await screen.findByText("Two tickets change position.")).toBeVisible();
+  await user.click(screen.getByText("Match my notes to a choice"));
+  await user.type(screen.getByLabelText("Private notes"), "Due soonest");
+  await user.click(screen.getByRole("button", { name: "Suggest a choice" }));
+  expect(send).toBeDisabled();
+  await user.click(await screen.findByRole("button", { name: "Use Deadline" }));
+  expect(screen.getByRole("button", { name: "Deadline" })).toHaveAttribute("aria-pressed", "true");
+  expect(commands).toHaveLength(2);
+  await user.click(send);
+  expect(commands.map(({ input }) => input)).toEqual([
+    { action: "compare", expected_version: "v1" },
+    { action: "match", value: "Due soonest", expected_version: "v1" },
+    { action: "answer", value: "Deadline", expected_version: "v1" },
+  ]);
+});
+
+it("clears private reviewer work when the operator changes on the same request", async () => {
+  const user = userEvent.setup();
+  const before = readOperatorIdentity();
+  try {
+    writeOperatorIdentity({ userId: "first", accountId: "org" });
+    const incoming = { ...row, actions: ["answer", "compare", "match"] };
+    show(<ReviewInbox query={{ data: [incoming] }} />, () => ({ detail: { text: "Private analysis" } }));
+    await user.click(screen.getByRole("button", { name: "Ask DeepORG to compare" }));
+    expect(await screen.findByText("Private analysis")).toBeVisible();
+    await user.click(screen.getByText("Match my notes to a choice"));
+    await user.type(screen.getByLabelText("Private notes"), "First reviewer's draft");
+    await user.click(screen.getByRole("button", { name: "Deadline" }));
+    act(() => writeOperatorIdentity({ userId: "second", accountId: "org" }));
+    expect(screen.queryByText("Private analysis")).toBeNull();
+    expect(screen.getByLabelText("Private notes")).toHaveValue("");
+    expect(screen.getByRole("button", { name: "Send answer" })).toBeDisabled();
+  } finally {
+    act(() => writeOperatorIdentity(before));
+  }
 });

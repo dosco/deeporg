@@ -29,7 +29,8 @@ type reviewCommand struct {
 }
 
 func (s *graphjinService) sendReview(ctx context.Context, ns string, cmd reviewCommand) (map[string]any, error) {
-	if !slices.Contains(s.reviewRouteNames(ctx), cmd.Route) || !validReviewQuestion(cmd.Question, cmd.Options) {
+	routes := s.reviewRouteNames(ctx)
+	if len(routes) == 0 || (cmd.Action == "send" && !slices.Contains(routes, cmd.Route)) || !validReviewQuestion(cmd.Question, cmd.Options) {
 		return nil, errReviewInput
 	}
 	owner, _ := artifactUserID(ctx)
@@ -46,6 +47,12 @@ func (s *graphjinService) sendReview(ctx context.Context, ns string, cmd reviewC
 	t, err := s.threadStoreRow(ctx, thread)
 	if err != nil || !privateMetricThread(ctx, t) || stringMapValue(t, "status") != "open" {
 		return nil, errReviewAccess
+	}
+	if cmd.Action == "recommend" {
+		if existing, err := s.loadReview(ctx, cmd.ID); err != nil || existing != nil {
+			return nil, errReviewStale
+		}
+		return s.reviewRecommendation(ctx, ns, cmd)
 	}
 	turns, err := s.internalStoreRows(ctx, "messages", `where: { thread_id: { eq: $thread }, run_id: { eq: $run }, role: { eq: "user" } }, limit: 1`, "seq content", map[string]any{"thread": thread, "run": run})
 	if err != nil || len(turns) != 1 {
@@ -123,6 +130,12 @@ func (s *graphjinService) reviewActions(ctx context.Context, q humanReview, now 
 		return nil
 	}
 	actions := []string{"answer"}
+	if s.conf().agentEnabled() {
+		actions = append(actions, "compare")
+		if len(q.Options) > 0 {
+			actions = append(actions, "match")
+		}
+	}
 	if len(q.History)+2 <= reviewCoordinationLimit {
 		actions = append(actions, "ask_context")
 		if !now.Before(q.ClaimUntil) {
@@ -181,7 +194,7 @@ func (s *graphjinService) reviewDecision(ctx context.Context, ns string, cmd rev
 	if !s.threadsEnabled() || s.conf().Agent.ReadOnly {
 		return nil, errReviewAccess
 	}
-	if cmd.Action == "send" {
+	if cmd.Action == "send" || cmd.Action == "recommend" {
 		return s.sendReview(ctx, ns, cmd)
 	}
 	q, err := s.loadReview(ctx, cmd.ID)
@@ -205,6 +218,9 @@ func (s *graphjinService) reviewDecision(ctx context.Context, ns string, cmd rev
 	}
 	if !slices.Contains(s.reviewActions(ctx, *q, now), cmd.Action) {
 		return nil, errReviewAccess
+	}
+	if cmd.Action == "compare" || cmd.Action == "match" {
+		return s.assistReview(ctx, *q, cmd)
 	}
 	q.Claimant, q.ClaimUntil = "", time.Time{}
 	switch cmd.Action {
@@ -327,7 +343,7 @@ func decodeReviewCommand(id string, input map[string]any) (reviewCommand, error)
 	if v := jsonStringInput(input, "options"); v != "" && json.Unmarshal([]byte(v), &cmd.Options) != nil {
 		return cmd, errReviewInput
 	}
-	if id == "" || cmd.Action == "" || cmd.Action != "send" && cmd.Version == "" {
+	if id == "" || cmd.Action == "" || cmd.Action != "send" && cmd.Action != "recommend" && cmd.Version == "" {
 		return cmd, errReviewInput
 	}
 	return cmd, nil

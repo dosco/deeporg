@@ -326,7 +326,9 @@ is due in ten minutes and an urgent one is due tomorrow. Which comes
 first? When the data leaves a decision open, DeepORG can draft a question
 in a private chat. You can also choose **Ask a team** under an answer.
 
-1. Choose **Support** and check the question. Offer choices such as
+1. Choose **Suggest a team** or pick **Support** yourself. If DeepORG
+   suggests a team, it explains why. When several teams cover the
+   question, you choose who to ask. Check the question and offer choices such as
    **Severity first** and **Deadline first**, or leave the choices blank
    for a short written answer.
 2. Choose **Send question**. The group sees your question and choices.
@@ -337,6 +339,18 @@ in a private chat. You can also choose **Ask a team** under an answer.
    They can answer, or claim the question for 30 minutes while they
    investigate. **Pass** releases a claim.
 
+As a reviewer, choose **Ask DeepORG to compare** to see how the choices
+affect your data. For a question without choices, choose **Ask DeepORG to
+investigate**. DeepORG uses your own read access. The requester sees only
+the answer you send.
+
+If you know what you mean but the choices use different words, open
+**Match my notes to a choice**. For example, type “Handle the ticket due
+soonest” and choose **Suggest a choice**. If DeepORG suggests **Deadline
+first**, you can select it or choose another option. Check your selection
+and choose **Send answer**. Your notes and the comparison stay out of
+the shared question.
+
 The first answer applies only to that request. When you have Inbox or the
 original chat open, DeepORG uses your current access to continue in the
 same conversation. It can read fresh data. A separate approval is still
@@ -346,7 +360,8 @@ An unanswered question expires after seven days.
 In the SaaS Ops demo, select **Use the saved ranking question** before
 sending. DeepORG reads up to 20 open tickets with the earliest deadlines
 when the answer arrives and orders them by the rule Support chose. The saved
-question has fixed choices and stays with Support.
+question has fixed choices and stays with Support. A reviewer can compare
+the two orders on the same set of tickets and see how many would move.
 
 The same Inbox shows changes waiting for your approval, watch reviews
 and calculations you're allowed to endorse or publish. Marking every
@@ -354,6 +369,7 @@ notification seen leaves those decisions open.
 
 {{< verified by="TestHumanReviewRoundTrip" file="serv/human_review_test.go" >}}
 {{< verified by="TestHumanReviewFreshRanking" file="serv/human_review_test.go" >}}
+{{< verified by="TestReviewPrivateAssistance" file="serv/review_assist_test.go" >}}
 
 ## Threads
 

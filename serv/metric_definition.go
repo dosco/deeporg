@@ -289,17 +289,22 @@ func (d metricDefinition) query() (string, json.RawMessage) {
 		args = "(" + strings.Join(declarations, ", ") + ")"
 		where = "(where: { " + strings.Join(conditions, ", ") + " })"
 	}
+	raw, _ := json.Marshal(values)
+	return d.aggregateQuery(args, where), raw
+}
+
+// The caller supplies only compiler-owned clauses with bound parameters.
+func (d metricDefinition) aggregateQuery(args, where string) string {
 	db, _ := json.Marshal(d.Database)
 	target := " @database(name: " + string(db) + ")"
 	if d.Schema != "" {
 		schema, _ := json.Marshal(d.Schema)
 		target += " @schema(name: " + string(schema) + ")"
 	}
-	raw, _ := json.Marshal(values)
 	// The prefix spelling alone could select a real field named sum_amount.
 	// Make the function explicit while keeping the result path stable.
 	field := fmt.Sprintf("%s_%s: %s(column: %s)", d.Operation, d.Column, d.Operation, d.Column)
-	return fmt.Sprintf("query%s { %s%s%s { %s } }", args, d.Table, where, target, field), raw
+	return fmt.Sprintf("query%s { %s%s%s { %s } }", args, d.Table, where, target, field)
 }
 
 func (d metricDefinition) description() string {

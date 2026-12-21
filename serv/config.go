@@ -1470,11 +1470,12 @@ func newViperWithDefaults() *viper.Viper {
 	vi.SetDefault("agent.seed_limit", 40)
 	vi.SetDefault("agent.catalog_default_limit", 20)
 	vi.SetDefault("agent.selection.enabled", false)
+	vi.SetDefault("agent.selection.reviews", false)
 	vi.SetDefault("agent.selection.mode", "both")
 	vi.SetDefault("agent.selection.startup_budget_ms", 2000)
 	vi.SetDefault("agent.selection.concurrency", 4)
 	vi.SetDefault("agent.selection.context_bytes", 98304)
-	for _, key := range []string{"enabled", "mode", "provider", "model", "api_key_env", "base_url", "startup_budget_ms", "concurrency", "context_bytes"} {
+	for _, key := range []string{"enabled", "reviews", "mode", "provider", "model", "api_key_env", "base_url", "startup_budget_ms", "concurrency", "context_bytes"} {
 		suffix := strings.ToUpper(key)
 		vi.BindEnv("agent.selection."+key, "GJ_AGENT_SELECTION_"+suffix, "SG_AGENT_SELECTION_"+suffix, "SJ_AGENT_SELECTION_"+suffix) //nolint:errcheck
 	}

@@ -660,7 +660,17 @@ mutation Decide($id: String!, $input: json!) {
 }
 ```
 
-For the first mutation, use the reply's `review.id` as `id` and send
+Before sharing, the requester can use `action: "recommend"` with the
+stored reply's `message_id`, edited `question` and `options`. This
+returns `status: "draft"` and a private `detail` with the proposed
+`route`, a server-generated `reason` and optional `alternatives`.
+The same fields can appear on the initial `review`. If no team clearly
+matches, `route` is absent and the draft keeps its question and options.
+The requester can always pick an eligible team. A suggestion that
+finishes after the draft was sent returns a stale review error.
+Neither recommendation path sends a question.
+
+For the first shared request, use the reply's `review.id` as `id` and send
 the following `input`. The message ID belongs to the stored assistant
 reply in `gj_thread_message`.
 
@@ -693,6 +703,37 @@ Only offer actions listed by the server.
 | `write`, `configuration` | The original owner can `approve` or `reject` the held proposal. Configuration still requires current admin authority. The version is the proposal hash. |
 | `watch_flow`, `watch_action` | Each part has its own version and approval. Use `preview` for a flow with prior events or a JSON array encoded as a string in `value` (up to 10 example events). Use `approve` or `reject` for the chosen part. |
 
+Reviewers can request two private previews on an open question. Both use
+the current `expected_version`. No preview records a decision, changes
+the claim or adds anything to the original chat.
+
+* `{"action":"compare","expected_version":"…"}` returns `detail.text`.
+  A saved ranking compares all alternatives on one fresh read under the
+  reviewer's identity and identifies the saved query in `detail.source`.
+  DeepORG can also compute a sum for explicit status choices directly.
+  For example, ask “What is the total mrr_cents for each option?” with
+  “Only active subscriptions” and “Active and past_due subscriptions”.
+  The reviewer sees the status filters and totals in cents. A blocked
+  or empty read produces no estimate. For other questions the read-only
+  data worker receives the shared question, options and any extra context.
+* `{"action":"match","expected_version":"…","value":"Earliest due first"}`
+  takes a private note up to 600 bytes for a choice question. It can return
+  one exact `detail.choice` or ask the reviewer to choose manually in
+  `detail.text`. The person must still send `answer` separately.
+
+Exact subject phrases, visible published metric names, maintained workflow
+names and a matching saved ranking can identify a destination. DeepORG
+checks up to 64 of this requester's completed questions for an identical
+question and choices if those signals do not match. A redirect counts
+only for the final destination. A conflict needs a person. For less
+obvious cases a single tool-free Ax call can score up to 16 evidence
+items. A team normally needs at least 2.5 out of 3 with a lead of at least
+0.6. If there are competing teams and they all score 1 or less, a score
+of 2.3 is enough. A second score of 2 or more always calls for a person
+to choose. The same thresholds apply to matching a note to a choice.
+A refusal, timeout or larger candidate set leaves the choice open.
+See [decision model setup](CONFIG.md#review-destinations).
+
 **Needs my input** lists incoming work. **Waiting on others** lists
 outgoing questions. Marking notifications seen has no effect on reviews.
 The view projects native decisions live and invokes the existing handler
@@ -717,7 +758,29 @@ to see closed questions, `detail.history` and `detail.result_run_id`.
 The continuation is read-only and case-specific. It cannot publish a
 default, approve a write or resume a script. The configured ranking uses
 a fresh saved read. Other questions go to the lead with the original goal
-and decision. A reviewer cannot run that turn on the requester's behalf.
+and decision. For explicit sums by status, DeepORG recalculates the
+chosen option using the requester's current access. The lead gets that
+fresh total for the remaining work. If that calculation fails, the
+decision stays available for retry and the model receives no request
+to estimate it. A reviewer cannot run that turn on the requester's behalf.
+
+### Live review evaluations
+
+Run `scripts/agent-review-eval.sh` with `TYPESAFE_API_KEY` and
+`OPENAI_API_KEY` set in the shell or the repository's `.env`. It uses
+an isolated SQLite fixture and paid model calls. The default models are
+`jev-latest` for decisions and `gpt-4.1` for investigation and chat.
+Set `GJ_REVIEW_SELECTOR=lead` to test the general model alone,
+`GJ_REVIEW_MODEL` to change the OpenAI model, or `GJ_REVIEW_REPEATS=3`
+to repeat every case. The script fails on any missed case.
+
+The tests compare assisted routing with deterministic matches, require
+abstention for ambiguous and unrelated questions, check note matching
+and check that an explicit rule gets a direct answer. A database query
+checks both amounts in the private Finance comparison. The fixture
+changes before the requester continues, so an answer copied from the
+earlier comparison fails. An open question checks whether the data worker
+finds the current plan for cancelled subscriptions.
 
 ### Write Approvals
 

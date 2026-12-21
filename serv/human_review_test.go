@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -31,7 +32,7 @@ func openReview(t *testing.T) (*graphjinService, context.Context, *scriptedAgent
 	t.Helper()
 	s, _, _ := newMetricServiceWithConfig(t, func(c *Config) {
 		teamMetricConfig(c)
-		c.ReviewRoutes = []ReviewRoute{{Name: "Support", Group: "Support leads", RequesterGroup: "Operations"}, {Name: "Sales", Group: "Sales leads"}}
+		c.ReviewRoutes = []ReviewRoute{{Name: "Support", Group: "Support leads", RequesterGroup: "Operations", Subjects: []string{"open tickets"}}, {Name: "Sales", Group: "Sales leads"}}
 	})
 	ctx := metricMember("jane", "org", "Operations", "Support leads")
 	r := &scriptedAgentRunner{resp: gjagent.Response{Status: gjagent.StatusNeedsClarification, Answer: "Ask Support?", Review: &gjagent.ReviewProposal{Route: "Support", Question: "How should we rank open tickets?", Options: []string{"Severity first", "Deadline first"}}}}
@@ -345,6 +346,10 @@ func TestHumanReviewFreshRanking(t *testing.T) {
 	if err != nil {
 		t.Fatal("send", err)
 	}
+	compared, err := s.reviewDecision(reviewer, "", reviewCommand{ID: cmd.ID, Action: "compare", Version: stringMapValue(row, "version")})
+	if err != nil || !strings.Contains(mustMarshalString(compared), "2 results change position") || strings.Contains(mustMarshalString(compared), "Outage") {
+		t.Fatalf("ranking comparison: %v %v", compared, err)
+	}
 	if _, err = db.Exec(`UPDATE support_tickets SET severity='critical',subject='Escalated' WHERE id=2`); err != nil {
 		t.Fatal(err)
 	}
@@ -485,6 +490,8 @@ func TestHumanReviewCancellationAndRevocation(t *testing.T) {
 func TestHumanReviewRouteValidation(t *testing.T) {
 	for _, routes := range [][]ReviewRoute{
 		{{Name: "Support", Group: ""}},
+		{{Name: "Support", Group: "Leads", Subjects: []string{"time to reply", "Time-to-reply"}}},
+		{{Name: "Support", Group: "Leads", Workflows: []string{"bad name"}}},
 		{{Name: "Support", Group: "Leads"}, {Name: "support", Group: "Other"}},
 		{{Name: "Support", Group: "Leads", Ranking: &ReviewRanking{SavedQuery: "invalid name"}}},
 	} {
@@ -580,7 +587,7 @@ func TestHumanReviewContextLimit(t *testing.T) {
 	for len(q.History) < reviewCoordinationLimit-1 {
 		q.addEvent("pass", "sam", "", time.Now())
 	}
-	if got := s.reviewActions(reviewer, *q, time.Now()); len(got) != 1 || got[0] != "answer" {
+	if got := s.reviewActions(reviewer, *q, time.Now()); !slices.Contains(got, "answer") || slices.Contains(got, "ask_context") || slices.Contains(got, "claim") {
 		t.Fatalf("offered action without room for a reply: %v", got)
 	}
 	// If a previous server accepted a context request at the limit, its
@@ -597,7 +604,7 @@ func TestHumanReviewContextLimit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := s.reviewActions(reviewer, *q, time.Now()); len(got) != 1 || got[0] != "answer" {
+	if got := s.reviewActions(reviewer, *q, time.Now()); !slices.Contains(got, "answer") || slices.Contains(got, "ask_context") || slices.Contains(got, "claim") {
 		t.Fatalf("unexpected options %v", got)
 	}
 	if _, err := s.reviewDecision(reviewer, "", reviewCommand{ID: q.ID, Version: q.Version, Action: "answer", Value: q.Options[0]}); err != nil {

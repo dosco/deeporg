@@ -29,6 +29,19 @@ func TestAgentSelectionEnvironmentAndValidation(t *testing.T) {
 	if !selection.Enabled || selection.Provider != "typesafe" || selection.Model != "jev-latest" || selection.APIKeyEnv != "JEV_API_KEY" || selection.Mode != "catalog" || selection.Concurrency != 2 || selection.StartupBudgetMS != 2000 {
 		t.Fatalf("config: %+v", selection)
 	}
+	t.Setenv("GJ_AGENT_SELECTION_ENABLED", "false")
+	t.Setenv("GJ_AGENT_SELECTION_REVIEWS", "true")
+	conf, err = ReadInConfig(path)
+	if err != nil || conf.Agent.Selection.Enabled || !conf.Agent.Selection.Reviews {
+		t.Fatal("review selection should be independent", err)
+	}
+	t.Setenv("GJ_AGENT_SELECTION_API_KEY_ENV", "")
+	if _, err := ReadInConfig(path); err == nil {
+		t.Fatal("review selector inherited execution key")
+	}
+	t.Setenv("GJ_AGENT_SELECTION_API_KEY_ENV", "JEV_API_KEY")
+	t.Setenv("GJ_AGENT_SELECTION_ENABLED", "true")
+	t.Setenv("GJ_AGENT_SELECTION_REVIEWS", "false")
 	t.Setenv("GJ_AGENT_SELECTION_CONCURRENCY", "17")
 	if _, err := ReadInConfig(path); err == nil {
 		t.Fatal("invalid concurrency accepted")

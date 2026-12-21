@@ -1,9 +1,10 @@
 import React from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
-import { ArrowUpRight, Users } from "lucide-react";
+import { ArrowUpRight, ArrowRightLeft, Sparkles, Users } from "lucide-react";
 import { ApprovalCard } from "../components/ApprovalCard";
 import { Button } from "../components/ui/button";
+import { MarkdownContent } from "../components/ui/markdown-content";
 import { agentStatus, changeReview, listReviews } from "../services/agent";
 import { operatorIdentityKey, useOperatorIdentity } from "../services/identity";
 import { Review as MetricReview } from "./TeamMetrics";
@@ -11,6 +12,7 @@ import { Review as MetricReview } from "./TeamMetrics";
 const field = "w-full min-w-0 rounded-lg border border-border bg-background p-2 text-sm text-foreground";
 const card = "soft-card grid min-w-0 gap-3 p-4 text-sm leading-5 sm:p-5";
 const note = "text-xs leading-5 text-muted-foreground";
+const byteLength = (text) => new TextEncoder().encode(text).length;
 const states = {
   needs_review: "Waiting for an answer", needs_context: "More context requested",
   ready: "Ready to continue", running: "Continuing in chat", completed: "Completed in chat",
@@ -33,9 +35,10 @@ export function useReviews(identity, thread = "", enabled = true) {
 function useDecision(row) {
   const client = useQueryClient();
   return useMutation({
+    gcTime: 0,
     mutationFn: (input) => changeReview({ id: row.id, expected_version: row.version, ...input }),
     onSettled: async (result, error, { action }) => {
-      if (!error && action === "preview_review") return;
+      if (!error && ["preview_review", "recommend", "compare", "match"].includes(action)) return;
       await client.invalidateQueries({ queryKey: ["reviews"] });
       if (row.kind === "metric") await client.invalidateQueries({ queryKey: ["personal-metrics"] });
       if (row.kind === "write" || row.kind === "configuration") {
@@ -61,15 +64,21 @@ function RoutePicker({ names, route, setRoute }) {
 
 export function ChatReview({ proposal, messageID, routes, rankings = [], query, pending }) {
   const [open, setOpen] = React.useState(Boolean(proposal.question));
-  const [route, setRoute] = React.useState(proposal.route || "");
+  const [selected, setRoute] = React.useState(null);
+  const suggest = useDecision(proposal);
   const [question, setQuestion] = React.useState(proposal.question || "");
   const [choices, setChoices] = React.useState((proposal.options || []).join("\n"));
   const [preset, setPreset] = React.useState(false);
-  const ranking = rankings.find((item) => item.route === route);
   const request = useDecision(proposal);
   const options = choices.split("\n").map((s) => s.trim()).filter(Boolean);
-  const valid = routes.includes(route) && question.trim() && !/[\r\n]/.test(question.trim()) &&
-    options.length !== 1 && options.length <= 6 && options.every((v) => v.length <= 140) &&
+  const matches = (item) => item?.question === question.trim() && JSON.stringify(item.options || []) === JSON.stringify(options);
+  const hint = matches(suggest.data?.detail) ? suggest.data.detail : matches(proposal) ? proposal : null;
+  const suggested = routes.includes(hint?.route) ? hint.route : "";
+  // A late suggestion must never replace a team the requester picked.
+  const route = selected ?? suggested;
+  const ranking = rankings.find((item) => item.route === route);
+  const valid = question.trim() && byteLength(question.trim()) <= 600 && !/[\r\n]/.test(question.trim()) &&
+    options.length !== 1 && options.length <= 6 && options.every((v) => byteLength(v) <= 140) &&
     new Set(options.map((v) => v.toLowerCase())).size === options.length;
   if (query.error) return <Failure error={query.error} />;
   if (!query.data) return null;
@@ -79,7 +88,7 @@ export function ChatReview({ proposal, messageID, routes, rankings = [], query, 
   if (!open) return <Button size="sm" variant="ghost" className="justify-self-start" onClick={() => setOpen(true)}><Users aria-hidden="true" />Ask a team</Button>;
   return <form className={card} onSubmit={(e) => {
     e.preventDefault();
-    if (valid) request.mutate({ action: "send", route, question: question.trim(), options, message_id: messageID, ...(preset ? { target: "ranking" } : {}) });
+    if (valid && routes.includes(route) && !request.isPending) request.mutate({ action: "send", route, question: question.trim(), options, message_id: messageID, ...(preset ? { target: "ranking" } : {}) });
   }}>
     <h3 className="font-semibold text-heading">Ask a team</h3>
     <p className={note}>Members of the selected group can see the question and choices below. Your conversation stays private. Leave out sensitive details.</p>
@@ -87,8 +96,24 @@ export function ChatReview({ proposal, messageID, routes, rankings = [], query, 
       if (preset) { setQuestion(""); setChoices(""); setPreset(false); }
       setRoute(name);
     }} />
+    {!preset && <div className="grid gap-2">
+      {hint?.reason && (!hint.route || suggested) && <div role="status" className="grid gap-1 rounded-lg bg-muted p-3">
+        {suggested && <strong>Suggested team · {suggested}</strong>}
+        <p>{hint.reason}</p>
+        {hint.alternatives?.some((name) => routes.includes(name)) && <p className={note}>
+          {suggested ? "Also relevant" : "Possible teams"} · {hint.alternatives.filter((name) => routes.includes(name)).join(", ")}
+        </p>}
+        {suggested && suggested !== route && <Button type="button" variant="secondary" size="sm" className="justify-self-start" onClick={() => setRoute(suggested)}>Use {suggested}</Button>}
+      </div>}
+      {routes.length > 1 && <Button type="button" variant="ghost" size="sm" className="justify-self-start" disabled={!valid || suggest.isPending || request.isPending}
+        onClick={() => suggest.mutate({ action: "recommend", message_id: messageID, question: question.trim(), options })}>
+        <Sparkles aria-hidden="true" />{suggest.isPending ? "Checking teams…" : "Suggest a team"}
+      </Button>}
+      <Failure error={suggest.error} />
+    </div>}
     {ranking && <label className="flex items-start gap-2 rounded-lg bg-muted p-3">
       <input type="checkbox" className="mt-1" checked={preset} onChange={(e) => {
+        setRoute(route);
         setPreset(e.target.checked);
         setQuestion(e.target.checked ? ranking.question : proposal.question || "");
         setChoices(((e.target.checked ? ranking.options : proposal.options) || []).join("\n"));
@@ -101,11 +126,51 @@ export function ChatReview({ proposal, messageID, routes, rankings = [], query, 
     </label>
     <p className={note}>The first answer applies only here. DeepORG will continue this request with read-only access when you have chat or Inbox open.</p>
     <div className="flex flex-wrap gap-2">
-      <Button size="sm" disabled={!valid || request.isPending}>Send question</Button>
+      <Button size="sm" disabled={!valid || !routes.includes(route) || request.isPending}>Send question</Button>
       <Button type="button" size="sm" variant="ghost" onClick={() => setOpen(false)}>Keep private</Button>
     </div>
     <Failure error={request.error} />
   </form>;
+}
+
+function ReviewerHelp({ row, disabled, onChoose }) {
+  const [draft, setDraft] = React.useState("");
+  const compare = useDecision(row);
+  const match = useDecision(row);
+  const options = row.detail.options || [];
+  const preview = compare.data?.detail;
+  const result = match.variables?.value === draft.trim() ? match.data?.detail : null;
+  return <section aria-label="Private reviewer assistance" className="grid gap-2 rounded-lg bg-muted/60 p-3">
+    <p className={note}>Only you see this analysis. The requester receives the answer you send.</p>
+    {row.actions.includes("compare") && <>
+      <Button size="sm" variant="secondary" className="justify-self-start" disabled={disabled || compare.isPending}
+        onClick={() => compare.mutate({ action: "compare" })}>
+        <ArrowRightLeft aria-hidden="true" />{compare.isPending ? "Checking current data…" : options.length ? "Ask DeepORG to compare" : "Ask DeepORG to investigate"}
+      </Button>
+      <div role="status" className="grid min-w-0 gap-2">
+        {preview?.text && <MarkdownContent value={preview.text} className="min-w-0" />}
+        {preview?.source && <p className={note}>Saved query · {preview.source}</p>}
+      </div>
+      <Failure error={compare.error} />
+    </>}
+    {row.actions.includes("match") && <details>
+      <summary className="cursor-pointer font-medium">Match my notes to a choice</summary>
+      <div className="mt-2 grid gap-2">
+        <label className="grid gap-1">Private notes
+          <input className={field} maxLength={600} value={draft} onChange={(e) => setDraft(e.target.value)} />
+        </label>
+        <Button size="sm" variant="secondary" className="justify-self-start"
+          disabled={disabled || match.isPending || !draft.trim() || byteLength(draft.trim()) > 600}
+          onClick={() => match.mutate({ action: "match", value: draft.trim() })}>
+          {match.isPending ? "Matching…" : "Suggest a choice"}
+        </Button>
+        {result?.text && <p role="status">{result.text}</p>}
+        {options.includes(result?.choice) && <Button className="h-auto min-h-9 whitespace-normal text-left" size="sm" variant="outline"
+          disabled={disabled} onClick={() => onChoose(result.choice)}>Use {result.choice}</Button>}
+        <Failure error={match.error} />
+      </div>
+    </details>}
+  </section>;
 }
 
 function Question({ row, routes, pending, inbox }) {
@@ -140,6 +205,8 @@ function Question({ row, routes, pending, inbox }) {
     {detail.route_unavailable && <p role="alert">This destination is no longer available.</p>}
     {detail.claimed_until && <p className={note}>Claimed until {date(detail.claimed_until)}</p>}
     {["needs_review", "needs_context"].includes(status) && <p className={note}>Expires {date(row.expires_at)} · One answer applies to this request only.</p>}
+    {!mode && allowed("answer") && (allowed("compare") || allowed("match")) &&
+      <ReviewerHelp row={row} disabled={busy} onChoose={setValue} />}
     {mode === "redirect" ? <>
       <RoutePicker names={routes.filter((name) => name !== detail.route)} route={route} setRoute={setRoute} />
       <p className={note}>The new team receives the original question and choices. Extra context stays behind.</p>
@@ -237,7 +304,9 @@ export function ReviewInbox({ query }) {
   return <>
     {[["incoming", "Needs my input"], ["outgoing", "Waiting on others"]].map(([direction, heading]) => {
       const rows = (query.data || []).filter((item) => item.direction === direction);
-      return rows.length > 0 && <section key={direction} className="grid gap-3" aria-label={heading}>
+      // The same request and version can be visible to two different people.
+      // Remount the private form even when both already have a cached Inbox.
+      return rows.length > 0 && <section key={identityKey + ":" + direction} className="grid gap-3" aria-label={heading}>
         <h2 className="font-semibold text-heading">{heading} <span className={note}>{rows.length}</span></h2>
         {rows.map((row) => row.kind === "question"
           ? <Question inbox key={row.id + row.version} row={row} routes={status.data?.review_routes || []} />

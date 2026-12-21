@@ -77,7 +77,7 @@ func (h reviewControlPlane) ExecuteManagedMutation(ctx context.Context, req core
 	}
 	row, err := h.service.reviewDecision(ctx, h.service.reviewNamespace(ctx), cmd)
 	if err != nil {
-		if errors.Is(err, errReviewAccess) || errors.Is(err, errReviewStale) || errors.Is(err, errReviewInput) {
+		if errors.Is(err, errReviewComparison) || errors.Is(err, errReviewAccess) || errors.Is(err, errReviewStale) || errors.Is(err, errReviewInput) {
 			return nil, err
 		}
 		if errors.Is(err, errPublicationChanged) {
