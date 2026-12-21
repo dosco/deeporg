@@ -1,0 +1,61 @@
+---
+title: "Human in the loop"
+headline: "DeepORG can finish the work once your team decides."
+description: "See how DeepORG pauses for a team decision, keeps private data out of the question and continues the work in the original chat."
+lede: "Imagine you’re sorting out failed payments. You know which invoices failed. Finance knows when to involve an account manager. DeepORG can ask Finance and use the answer to finish your list."
+review_example: true
+aliases: ["/human-in-the-loop/"]
+actions:
+  - label: "Ask a team in chat"
+    href: "/agentic/lead-agent/#ask-another-team-for-a-decision"
+  - label: "Set up review groups"
+    href: "/agentic/server-agent/#set-up-human-reviews"
+landing: true
+toc: false
+---
+
+{{< band label="What you share" title="Finance sees the question you send." >}}
+
+The billing workflow sorts the invoices and saves the result privately. Before it goes any further, you see a draft in your Inbox.
+
+> How should we handle failed invoices after three or more attempts in this batch?
+
+Check the team and the choices, then send the question or dismiss it. Finance gets the question and the choices. The invoice numbers, the underlying records and the rest of your chat stay private. If Finance needs more context, you decide what to share.
+
+{{< endband >}}
+
+{{< band label="Who decides" title="Someone who knows the work can answer." >}}
+
+An administrator connects each review group to a team in your identity system. For a question you ask in chat, DeepORG can suggest a team based on the subject, the workflows it maintains and earlier questions it answered for you. You choose where to send it. The billing workflow already names Finance.
+
+A member of Finance can claim the question, ask for context or pass it to someone else in the group. They can ask DeepORG to compare the choices using the data they’re allowed to see. Their notes stay private. They pick the answer and confirm it.
+
+{{< endband >}}
+
+{{< band label="What happens next" title="You can close the laptop while you wait." >}}
+
+After sending the question, you can give DeepORG permission to finish this request once in the background, if your organization allows it. It checks access again before continuing. Otherwise, open chat or Inbox to pick up the work.
+
+For the invoice list, DeepORG runs the next step with the saved batch and Finance’s answer. You can see a receipt for each step in chat. If either script changed while you waited, DeepORG stops. Even if the same answer arrives twice, the step runs only once.
+
+[See how to set up a workflow that pauses for review.](/agentic/server-agent/#workflow-checkpoints)
+
+{{< endband >}}
+
+{{< band label="Other decisions" title="The same Inbox works across the organization." >}}
+
+**Support** can choose whether the escalation list should put the most severe tickets first or start with the nearest deadlines. DeepORG can show the reviewer both lists and use the chosen order to prepare a fresh report.
+
+**Operations** can settle a question that comes up during a morning routine. The watch keeps monitoring while the routine waits. When the work belongs to a task, the task shows the review status and stays open for verification.
+
+[Follow a task or routine through review.](/agentic/lead-agent/#when-a-task-or-routine-needs-a-decision)
+
+{{< endband >}}
+
+{{< band label="Limits" title="A decision applies to one request." >}}
+
+Choosing “Hold for Finance” changes the recommendation for this batch. It doesn’t charge anyone, contact a customer or change the rule for the next batch. A proposed change to your data goes through [your normal approval rules](/why/your-rules/).
+
+If your team agrees that a calculation should apply to everyone, a domain expert can [review and publish a team definition](/agentic/lead-agent/#how-to-publish-a-team-default) separately.
+
+{{< endband >}}

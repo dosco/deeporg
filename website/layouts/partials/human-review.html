@@ -1,0 +1,23 @@
+<figure class="decision-example" aria-label="Interactive example of a Finance review">
+  <figcaption><strong>Failed payments</strong><span>Interactive example</span></figcaption>
+  <div class="decision-step">
+    <span class="decision-step-number" aria-hidden="true">1</span>
+    <h3>In your private chat</h3>
+    <p>Three payments failed. One is eligible for a retry. The other two have failed three times.</p>
+  </div>
+  <div class="decision-step">
+    <span class="decision-step-number" aria-hidden="true">2</span>
+    <h3>In Finance’s Inbox</h3>
+    <fieldset>
+      <legend>How should we handle the invoices that failed three times?</legend>
+      <label><input type="radio" name="example-decision" value="hold" checked>Hold for Finance</label>
+      <label><input type="radio" name="example-decision" value="escalate">Escalate to the account manager</label>
+    </fieldset>
+  </div>
+  <div class="decision-step">
+    <span class="decision-step-number" aria-hidden="true">3</span>
+    <h3>Back in your chat</h3>
+    <p aria-live="polite"><span class="decision-hold">Hold invoices 104 and 108 for Finance.</span><span class="decision-escalate">Flag invoices 104 and 108 for the account manager.</span> Invoice 113 is still a candidate for a retry.</p>
+  </div>
+  <p class="decision-hint">Try either answer. This example sends nothing and makes no charges.</p>
+</figure>

@@ -39,8 +39,13 @@ func workThread(t *testing.T, s *graphjinService, ctx context.Context, task, pro
 
 func workWatch(t *testing.T, s *graphjinService, ctx context.Context, task, prompt string) string {
 	t.Helper()
+	return workProfileWatch(t, s, ctx, task, prompt, "")
+}
+
+func workProfileWatch(t *testing.T, s *graphjinService, ctx context.Context, task, prompt, profile string) string {
+	t.Helper()
 	row, err := newWatchControlPlane(s).mutateRow(ctx, core.ManagedMutationRoot{Table: watchesRootTable, Operation: "insert", Input: map[string]any{
-		"name": "revenue_check", "task_id": task, "schedule": map[string]any{"cron": "*/5 * * * *"}, "delivery_json": map[string]any{"kind": "agent", "prompt": prompt},
+		"name": "revenue_check", "task_id": task, "schedule": map[string]any{"cron": "*/5 * * * *"}, "delivery_json": map[string]any{"kind": "agent", "prompt": prompt, "profile": profile},
 	}})
 	if err != nil {
 		t.Fatal(err)

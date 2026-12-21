@@ -27,6 +27,8 @@ const requiredRoutes = [
   'index.html',
   'why/index.html',
   'why/complete-agent/index.html',
+  'why/human-in-the-loop/index.html',
+  'human-in-the-loop/index.html',
   'why/no-hand-built-tools/index.html',
   'why/answers-with-evidence/index.html',
   'why/your-rules/index.html',
@@ -322,7 +324,15 @@ const requiredRenderedContent = [
   ['agentic/lead-agent/index.html', 'Turn the lead on or off'],
   ['agentic/lead-agent/index.html', 'gj_thread_message'],
   ['agentic/lead-agent/index.html', 'Needs my input'],
-  ['agentic/lead-agent/index.html', 'Waiting on others'],
+  ['agentic/lead-agent/index.html', 'My requests'],
+  ['agentic/lead-agent/index.html', 'Allow one background read'],
+  ['agentic/lead-agent/index.html', 'Turn off background access'],
+  ['agentic/server-agent/index.html', 'review_delegations'],
+  ['agentic/server-agent/index.html', 'send_workflow'],
+  ['agentic/server-agent/index.html', 'checkpoint_key'],
+  ['agentic/lead-agent/index.html', 'Create private draft'],
+  ['agentic/lead-agent/index.html', 'TestWorkflowCheckpointRoundTrip'],
+  ['agentic/server-agent/index.html', 'background_offer'],
   ['agentic/lead-agent/index.html', 'TestHumanReviewFreshRanking'],
   ['agentic/lead-agent/index.html', 'Suggest a team'],
   ['agentic/lead-agent/index.html', 'Ask DeepORG to compare'],
@@ -430,7 +440,13 @@ const requiredRenderedContent = [
   ['index.html', 'formerly GraphJin'],
   ['index.html', 'asks before it changes anything'],
   ['index.html', 'a searchable map of everything you connect'],
-  ['why/index.html', 'Nine reasons, one page each.'],
+  ['why/index.html', 'Ten reasons, one page each.'],
+  ['index.html', 'How human review works'],
+  ['index.html', 'DeepORG can pause for a team decision.'],
+  ['why/human-in-the-loop/index.html', 'Finance sees the question you send.'],
+  ['why/human-in-the-loop/index.html', 'Hold invoices 104 and 108 for Finance.'],
+  ['why/human-in-the-loop/index.html', 'Flag invoices 104 and 108 for the account manager.'],
+  ['why/human-in-the-loop/index.html', 'A decision applies to one request.'],
   ['why/complete-agent/index.html', 'Use DeepORG as the agent.'],
   ['why/complete-agent/index.html', 'needs_approval'],
   ['why/complete-agent/index.html', 'Set it up by talking to it.'],
@@ -576,6 +592,7 @@ for (const [route, expected] of requiredRenderedContent) {
 }
 
 for (const [route, target] of [
+  ['human-in-the-loop/index.html', '/why/human-in-the-loop/'],
   ['benchmark/methodology/index.html', '/benchmarks/deeporg/methodology/'],
   ['benchmark/runs/index.html', '/benchmarks/deeporg/runs/'],
   ['benchmarks/organizational-agent/index.html', '/benchmarks/deeporg/'],
@@ -1882,7 +1899,9 @@ for (const file of htmlFiles) {
     rel === path.join('benchmarks', 'organizational-agent', 'index.html') ||
     rel.startsWith(path.join('benchmarks', 'organizational-agent') + path.sep);
   const isBuildOnlyDocument = rel === path.join('og', 'index.html');
-  if (!isBenchmarkAlias && !isBuildOnlyDocument) {
+  const isReviewAlias = rel === path.join('human-in-the-loop', 'index.html') &&
+    /http-equiv=["']?refresh/i.test(html) && html.includes('/why/human-in-the-loop/');
+  if (!isBenchmarkAlias && !isReviewAlias && !isBuildOnlyDocument) {
     for (const meta of ['section', 'kind', 'slug', 'source']) {
       const metaPattern = new RegExp(`\\sdata-pagefind-meta=(?:"${meta}"|'${meta}'|${meta})(?=\\s|>|/)`);
       if (!metaPattern.test(html)) {

@@ -174,6 +174,9 @@ type Serv struct {
 	// Verified reviewer groups for the shared Inbox.
 	ReviewRoutes []ReviewRoute `mapstructure:"review_routes" jsonschema:"title=Human review destinations"`
 
+	// Operator-managed identity bindings for one-off background review reads.
+	ReviewDelegations []ReviewDelegation `mapstructure:"review_delegations" jsonschema:"title=External identities eligible for background review reads"`
+
 	// Persistent agent memory recalled into every agent run
 	Memory MemoryConfig `mapstructure:"memory" jsonschema:"title=Agent Memory"`
 
@@ -1241,6 +1244,9 @@ func normalizeAgentConfig(c *Config) error {
 	if c == nil {
 		return nil
 	}
+	if err := validateReviewDelegations(c); err != nil {
+		return err
+	}
 	if err := validateReviewRoutes(c.ReviewRoutes); err != nil {
 		return err
 	}
@@ -1668,12 +1674,22 @@ func validateServiceIdentity(c *Config) error {
 	if strings.EqualFold(role, "anon") {
 		return fmt.Errorf("agent.service_identity.role cannot be anon")
 	}
+	if !configuredBackgroundRole(c, role) {
+		return fmt.Errorf("agent.service_identity.role %q is not a configured role", role)
+	}
+	return nil
+}
+
+func configuredBackgroundRole(c *Config, role string) bool {
+	if strings.EqualFold(role, "anon") || trustedWatchOwnerRole(role, true) != role {
+		return false
+	}
 	if strings.EqualFold(role, "user") {
-		return nil
+		return true
 	}
 	for _, configured := range c.Core.Roles {
 		if strings.EqualFold(strings.TrimSpace(configured.Name), role) {
-			return nil
+			return true
 		}
 	}
 	admins := c.Core.EffectiveIdentityConfig().AdminRoles
@@ -1682,8 +1698,8 @@ func validateServiceIdentity(c *Config) error {
 	}
 	for _, admin := range admins {
 		if strings.EqualFold(strings.TrimSpace(admin), role) {
-			return nil
+			return true
 		}
 	}
-	return fmt.Errorf("agent.service_identity.role %q is not a configured role", role)
+	return false
 }

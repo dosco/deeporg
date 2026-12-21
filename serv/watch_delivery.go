@@ -820,6 +820,7 @@ func (s *graphjinService) deliverWatchWorkflow(ctx context.Context, def watchRun
 		return nil, errors.New("workflow delivery requires name")
 	}
 	ownerCtx := s.watchOwnerContext(ctx, def)
+	ownerCtx = context.WithValue(ownerCtx, workflowStartKey{}, workflowStart{key: event.ID, watch: def.ID, actionHash: def.ActionHash})
 	out, err := s.runNamedWorkflowPinned(ownerCtx, cfg.Name, def.WorkflowSourceHash, watchDeliveryPayload(def, event), nil)
 	receipt := map[string]any{
 		"status": "delivered",

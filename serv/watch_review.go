@@ -28,6 +28,7 @@ type watchActionProposal struct {
 	Kind               string
 	WorkflowName       string
 	WorkflowSourceHash string
+	ResumeSourceHash   string
 }
 
 func normalizeWatchDeliveryJSON(raw string) (string, watchDeliveryConfig, bool, error) {
@@ -163,12 +164,28 @@ func (s *graphjinService) watchActionProposal(
 		if s == nil {
 			return watchActionProposal{}, fmt.Errorf("workflow action hashing requires an initialized service")
 		}
-		wf, _, _, err := s.resolveWorkflowForContext(ctx, proposal.WorkflowName)
+		wf, src, personal, err := s.resolveWorkflowForContext(ctx, proposal.WorkflowName)
 		if err != nil {
 			return watchActionProposal{}, fmt.Errorf("resolve watch workflow %q: %w", proposal.WorkflowName, err)
 		}
 		proposal.WorkflowSourceHash = wf.SourceHash
 		action["workflow_source_hash"] = wf.SourceHash
+		header := workflowHeader(src)
+		if strings.HasPrefix(header, resumeMarker) {
+			return proposal, fmt.Errorf("a watch cannot invoke a continuation directly")
+		}
+		if strings.HasPrefix(header, checkpointMarker) {
+			d, err := parseWorkflowQuestion(header)
+			if err != nil || personal || hashString(src) != wf.SourceHash {
+				return proposal, errReviewStale
+			}
+			next, err := s.checkpointTarget(ctx, wf.Name, d.Next)
+			if err != nil {
+				return proposal, err
+			}
+			proposal.ResumeSourceHash = next.SourceHash
+			action["resume_source_hash"] = next.SourceHash
+		}
 	}
 	proposal.Hash = workflowHashJSON(action)
 	return proposal, nil
@@ -260,6 +277,9 @@ func actionReviewEvidence(proposal watchActionProposal, approval, now string) ma
 	if proposal.WorkflowName != "" {
 		out["workflow_name"] = proposal.WorkflowName
 		out["workflow_source_hash"] = proposal.WorkflowSourceHash
+		if proposal.ResumeSourceHash != "" {
+			out["resume_source_hash"] = proposal.ResumeSourceHash
+		}
 	}
 	return out
 }

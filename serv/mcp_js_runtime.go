@@ -105,6 +105,7 @@ func (ms *mcpServer) buildJSRuntimeAPI() JSRuntimeAPI {
 			"Workflow variables are supported: POST JSON body is passed to global `input` and `main(input)`.",
 			"GET variables are supported via query param: /api/v1/workflows/<name>?variables={...json...}.",
 			"Inside scripts you can read variables from either `input` global or the `main(input)` argument.",
+			"A deployed // @deeporg-checkpoint script and its // @deeporg-resume target only transform JSON, with no tools. An authenticated owner starts it via gj_workflow_execution(insert: { workflow_name, variables, checkpoint_key }) and sends the question in Inbox. The next step cannot be called directly.",
 			"When saving workflows, declare expected variables in workflow metadata so callers know which execute_workflow variables are required.",
 		},
 	}

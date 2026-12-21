@@ -21,7 +21,7 @@ links against the built site, so run it after every build.
 
 The homepage is written for someone who has never heard of the product. It
 gives a full section to the three reasons that define DeepORG (the agent, the
-benchmark, the training environment), to standing questions and to how it
+benchmark, the training environment), to standing questions, to human review and to how it
 works; four more reasons share one row of cards. Each links to a deeper page.
 The list lives in `data/values.yaml`; the `/why/` index and the pager on every
 `/why/` page are generated from it, and `npm run check` fails if a value has no

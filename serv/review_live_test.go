@@ -1,6 +1,7 @@
 package serv
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"strconv"
@@ -218,34 +219,49 @@ func TestLiveReviewInvestigation(t *testing.T) {
 }
 
 // Exercise both entry points with actual model responses. The two firings
-// share one decision. Only the owner can start a fresh read with that answer.
+// share one decision. An explicit owner grant also lets a fresh replica
+// finish the read while the owner is away, under the authorized identity.
 func TestLiveReviewLongWork(t *testing.T) {
 	if os.Getenv("GJ_REVIEW_LIVE") != "1" {
 		t.Skip("run scripts/agent-review-eval.sh")
 	}
-	for _, kind := range []string{"task", "routine"} {
+	for _, kind := range []string{"task", "routine", "background_task", "service_routine"} {
 		t.Run(kind, func(t *testing.T) {
 			s, db, _ := newMetricServiceWithConfig(t, func(c *Config) {
 				liveReviewConfig(c)
 				c.Core.Tasks.Enabled = true
-				if kind == "routine" {
+				if kind == "service_routine" {
+					serviceReviewConfig(c)
+				}
+				if kind == "background_task" {
+					c.ReviewDelegations = []ReviewDelegation{backgroundOwner("owner", "org", "user")}
+				}
+				if strings.HasSuffix(kind, "routine") {
 					c.Agent.WriteApproval = gjagent.WriteApprovalRequired
 				}
 			})
 			ctx := metricMember("owner", "org")
 			reviewer := metricMember("expert", "org", "Finance leads")
+			var profile, as string
+			if kind == "service_routine" {
+				ctx = contextWithUserRole(artifactUserCtx("admin_1"), "admin")
+				reviewer = metricMember("expert", "acct_1", "Finance leads")
+				profile, as = createOpsAgent(t, s), "service"
+			} else if kind == "background_task" {
+				as = "owner"
+			}
 			task := workTask(t, s, ctx)
 			if _, err := db.Exec("UPDATE subscriptions SET mrr_cents=81000 WHERE status='cancelled'"); err != nil {
 				t.Fatal(err)
 			}
 			var thread, id, question, route, watch string
 			count := 3
-			if kind == "task" {
+			if strings.HasSuffix(kind, "task") {
 				th, p := workThread(t, s, ctx, task, workPrompt)
 				thread, id, question, route = th, p.ID, p.Question, p.Route
 			} else {
 				count++
-				watch = workWatch(t, s, ctx, task, workPrompt)
+				watch = workProfileWatch(t, s, ctx, task, workPrompt, profile)
 				first := workTick(t, s, ctx, watch)
 				id, thread = stringMapValue(first, "review_id"), stringMapValue(first, "thread_id")
 				q, err := s.loadReview(ctx, id)
@@ -274,26 +290,65 @@ func TestLiveReviewLongWork(t *testing.T) {
 					t.Fatalf("duplicate referral %+v", again)
 				}
 			}
+			if as != "" {
+				grant := allowBackground(t, s, ctx, row, as)
+				row["version"] = grant.Version
+			}
 			if _, err := s.reviewDecision(reviewer, "", reviewCommand{ID: id, Action: "answer", Version: stringMapValue(row, "version"), Value: cmd.Options[1]}); err != nil {
 				t.Fatal(err)
 			}
 			if _, err := db.Exec("UPDATE subscriptions SET mrr_cents=mrr_cents+7000 WHERE status='past_due'"); err != nil {
 				t.Fatal(err)
 			}
-			q, _ := s.loadReview(ctx, id)
-			if _, err := s.reviewDecision(ctx, "", reviewCommand{ID: id, Action: "continue", Version: q.Version}); err != nil {
+			q := mustReview(t, s, id)
+			if as != "" {
+				if as == "service" {
+					if _, err := db.Exec("UPDATE subscriptions SET mrr_cents=1469000 WHERE status='active'"); err != nil {
+						t.Fatal(err)
+					}
+				}
+				for range 2 {
+					if err := s.continueQueuedReviews(context.Background(), time.Now()); err != nil {
+						t.Fatal(err)
+					}
+				}
+			} else if _, err := s.reviewDecision(ctx, "", reviewCommand{ID: id, Action: "continue", Version: q.Version}); err != nil {
 				t.Fatal(err)
 			}
-			q, _ = s.loadReview(ctx, id)
+			q = mustReview(t, s, id)
+			if as == "service" {
+				run, err := s.runStoreRow(ctx, q.resumeRun())
+				if err != nil || run["run_as_id"] != "svc_reports" || run["delegated_by"] != q.Owner {
+					t.Fatalf("missing delegation: %+v %v", run, err)
+				}
+			}
 			messages, err := s.internalStoreRows(ctx, "messages", `where:{run_id:{eq:$run},role:{eq:"assistant"}}`, "content", map[string]any{"run": q.resumeRun()})
 			if err != nil || len(messages) != 1 || q.Status != reviewDone || q.Attempt != 1 {
 				t.Fatalf("resume: %v %s %+v", err, q.Status, messages)
 			}
 			answer := stringMapValue(messages[0], "content")
 			t.Logf("fresh %s result %s", kind, answer)
-			var actual, total int
-			if err := db.QueryRow("SELECT SUM(CASE WHEN status IN ('active','past_due') THEN mrr_cents ELSE 0 END),SUM(mrr_cents) FROM subscriptions").Scan(&actual, &total); err != nil || total != 2068000 || actual != 1987000 || !strings.Contains(strings.ReplaceAll(answer, ",", ""), strconv.Itoa(actual)) || strings.Contains(strings.ReplaceAll(answer, ",", ""), strconv.Itoa(total)) {
-				t.Fatalf("fresh total or data changed: %d %d %v", actual, total, err)
+			var active, actual, total int
+			if err := db.QueryRow("SELECT SUM(CASE WHEN status='active' THEN mrr_cents ELSE 0 END),SUM(CASE WHEN status IN ('active','past_due') THEN mrr_cents ELSE 0 END),SUM(mrr_cents) FROM subscriptions").Scan(&active, &actual, &total); err != nil {
+				t.Fatal(err)
+			}
+			want, excluded := actual, active
+			if as == "service" {
+				// The configured limited role sees active rows only. An owner
+				// or reviewer read would also count the past-due subscription.
+				want, excluded = active, actual
+				if !strings.Contains(answer, "service account") {
+					t.Fatal("missing service scope")
+				}
+				if actual != 1996000 || active != 1469000 {
+					t.Fatal("fixture changed")
+				}
+			} else if total != 2068000 || actual != 1987000 {
+				t.Fatal("fixture changed")
+			}
+			plain := strings.ReplaceAll(answer, ",", "")
+			if !strings.Contains(plain, strconv.Itoa(want)) || strings.Contains(plain, strconv.Itoa(excluded)) || strings.Contains(plain, strconv.Itoa(total)) {
+				t.Fatalf("expected only the fresh authorized total %d: %s", want, answer)
 			}
 			checkWorkTrail(t, s, ctx, task, count)
 		})
@@ -311,5 +366,38 @@ func TestLiveReviewRoutineNoReferral(t *testing.T) {
 	messages, err := s.threadMessages(ctx, stringMapValue(first, "thread_id"))
 	if err != nil || len(messages) != 2 || first["answer_status"] != gjagent.StatusAnswered || first["review_id"] != nil || !strings.Contains(strings.ReplaceAll(stringMapValue(messages[1], "content"), ",", ""), "1460000") {
 		t.Fatalf("expected direct answer, got %+v %v %s", first, err, truncateUTF8(mustMarshalString(messages), 1000))
+	}
+}
+
+// Exercise the cheap selector only for interpreting a private note. Neither
+// the state transition nor the workflow outcome depends on a model verdict.
+func TestLiveReviewWorkflowCheckpoint(t *testing.T) {
+	if os.Getenv("GJ_REVIEW_LIVE") != "1" {
+		t.Skip("run scripts/agent-review-eval.sh")
+	}
+	s, ctx, input := workflowFixture(t)
+	liveReviewConfig(s.conf())
+	draft := checkpointDraft(t, s, ctx, input)
+	sendWorkflowQuestion(t, s, ctx, draft)
+	q := mustReview(t, s, draft.ID)
+	expert := metricMember("expert", "org", "Finance leads")
+	out, err := s.reviewDecision(expert, "", reviewCommand{ID: q.ID, Version: q.Version, Action: "match", Value: "Please keep these invoices on hold with our finance team for now."})
+	if err != nil || stringMapValue(mapFromAny(out["detail"]), "choice") != q.Options[1] {
+		t.Fatalf("private match %v %v", out, err)
+	}
+	if stored := mustReview(t, s, q.ID); stored.Version != q.Version || stored.Answer != "" {
+		t.Fatal("advice committed an answer")
+	}
+	if _, err = s.reviewDecision(expert, "", reviewCommand{ID: q.ID, Version: q.Version, Action: "answer", Value: q.Options[1]}); err != nil {
+		t.Fatal(err)
+	}
+	q = mustReview(t, s, q.ID)
+	if _, err = s.reviewDecision(ctx, "", reviewCommand{ID: q.ID, Version: q.Version, Action: "continue"}); err != nil {
+		t.Fatal(err)
+	}
+	q = mustReview(t, s, q.ID)
+	rows, err := s.internalStoreRows(ctx, "messages", `where:{run_id:{eq:$id},role:{eq:"assistant"}}`, "content", map[string]any{"id": q.resumeRun()})
+	if err != nil || q.Status != reviewDone || len(rows) != 1 || !strings.Contains(stringMapValue(rows[0], "content"), "\"finance_hold\": [\n    \"inv-private\"") {
+		t.Fatalf("wrong decision outcome %v %v", rows, err)
 	}
 }

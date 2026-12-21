@@ -11,7 +11,7 @@ import (
 // one outstanding decision, even across processes. Independent watch queries,
 // event storage and other routines sharing the thread continue as usual.
 func (s *graphjinService) routineReview(ctx context.Context, run *threadRun, def watchRuntimeDefinition, cfg watchAgentConfig, req *gjagent.Request) (*humanReview, error) {
-	if cfg.Once || cfg.Profile != "" || run.runAs != nil || !privateReviewThread(ctx, run.thread, def.ID) || !s.notificationsEnabled() {
+	if cfg.Once || !privateReviewThread(ctx, run.thread, def.ID) || !s.notificationsEnabled() {
 		return nil, nil
 	}
 	// Removing a route must not restart an outstanding decision. Check the
@@ -31,15 +31,33 @@ func (s *graphjinService) routineReview(ctx context.Context, run *threadRun, def
 		return nil, nil
 	}
 	q.WorkPin = pin
-	rows, err := s.readReviews(ctx, `where:{thread_id:{eq:$thread},requester:{eq:$owner},state:{in:["draft","needs_review","needs_context","ready","running","failed"]}}`,
-		map[string]any{"thread": q.Thread, "owner": reviewKey(q.Account, q.Namespace, q.Owner)})
+	// A removed profile sends later events to the watch's own thread.
+	// Respect a pending decision in the original home thread there too.
+	sourceThread := q.Thread
+	if cfg.Profile != "" && cfg.ThreadID == "" {
+		sourceThread = profileHomeThreadID(q.Owner, cfg.Profile)
+	}
+	rows, err := s.readReviews(ctx, `where:{thread_id:{eq:$thread},requester:{eq:$owner},state:{in:["draft","needs_review","needs_context","queued","ready","running","failed"]}}`,
+		map[string]any{"thread": sourceThread, "owner": reviewKey(q.Account, q.Namespace, q.Owner)})
 	if err != nil {
 		return nil, err
 	}
 	for i := range rows {
 		prev := &rows[i]
-		if prev.owned(ctx) && prev.Namespace == ns && prev.Thread == q.Thread && prev.WatchID == q.WatchID && prev.WorkPin == pin && !prev.expired(time.Now()) {
+		if prev.owned(ctx) && prev.Namespace == ns && prev.Thread == sourceThread && prev.WatchID == q.WatchID && prev.WorkPin == pin && !prev.expired(time.Now()) {
 			return prev, nil
+		}
+	}
+	if cfg.Profile != stringMapValue(run.thread, "profile") {
+		return nil, nil
+	}
+	if cfg.Profile != "" {
+		if run.runAs == nil || cfg.ThreadID != "" {
+			return nil, nil
+		}
+		q.Profile, q.ServicePin = cfg.Profile, s.serviceReviewPin(cfg.Profile, req.Profile)
+		if q.ServicePin == "" {
+			return nil, nil
 		}
 	}
 	routes := s.reviewRouteNames(ctx)

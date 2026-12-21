@@ -419,15 +419,53 @@ before asking again.
 A routine can prepare a draft when it runs as the owner without a saved
 agent profile. It can suggest only destinations that have no
 `requester_group`. The signed-in owner chooses who receives the question.
-One-time follow-ups and routines that use a service account are excluded.
+An administrator's routine that already uses a service account can also
+draft in the saved agent's home chat. One-time follow-ups are excluded.
 
 On later actions, include the current `version` as `expected_version`.
 For example, send `{"action":"answer","value":"Severity first","expected_version":"…"}`
 from the reviewer's session. Use only the actions returned for that user
-and reload after a change. A question becomes `ready` when answered.
-The owner's console sends `continue` to run the remaining read-only work
-with fresh permissions. A failed run keeps the decision for a retry.
-Query by `thread_id` to include completed questions and their history.
+and reload after a change. By default, a question becomes `ready` when
+answered. The owner's console sends `continue` to run the remaining
+read-only work with fresh permissions. If `detail.manual_only` is true,
+wait for the owner to choose **Continue in chat**. A failed run keeps
+the decision for a retry. Query by `thread_id` to include completed
+questions and their history.
+
+### How to allow a background read
+
+DeepORG can check a local account directly while the owner is away.
+For an external account, an operator can add a top-level setting to
+the server configuration.
+
+```yaml
+review_delegations:
+  - user_id: "report-owner"
+    account_id: "north"
+    role: analyst
+```
+
+Each entry must match the signed-in owner and role. Include `namespace`
+if the server uses one. Omitted values match only empty values. Remove
+the entry on every server when the person's access ends. DeepORG cannot
+check for changes at your identity provider while the person is away.
+Teams that require `requester_group` always need a live session.
+
+The owner still grants permission for each sent question. If the
+`actions` list includes `delegate`, show which account DeepORG will use
+from `detail.background_as`. Send `delegate` with `expected_version`
+and the exact `detail.background_offer` as `target`. Use `revoke` before
+the read begins to withdraw consent. Redirecting clears consent too.
+
+With permission, the answer enters `queued`. DeepORG checks access again
+and saves the result in the original chat. For a service read it checks
+that the administrator, saved agent and service account are still
+authorized. If a check fails, the answer stays available for the owner.
+A background read cannot approve a change or close a task.
+
+{{< verified by="TestReviewBackgroundRevalidation" file="serv/review_background_test.go" >}}
+
+### How reviewers can compare answers
 
 An eligible reviewer can send `compare` with `expected_version` to get
 a private read-only assessment in `detail.text`. For a choice question,
@@ -453,6 +491,65 @@ still leaves the decision to publish it open.
 {{< verified by="TestReviewNativeConfig" file="serv/human_review_test.go" >}}
 {{< verified by="TestReviewNativeMetric" file="serv/human_review_test.go" >}}
 {{< verified by="TestReviewNativeWatch" file="serv/human_review_test.go" >}}
+
+## Workflow checkpoints
+
+A checkpoint lets two deployed JavaScript files share one team decision.
+Use the existing review group, thread store and workflow permissions.
+The owner must be able to start workflows, create a thread and read
+and update reviews. Personal copies cannot replace either file.
+
+In `dunning_review.js` put the following directive on one line before the
+code, after any workflow metadata. Return only the JSON the next step needs.
+
+```js
+// @deeporg-checkpoint {"next":"dunning_resolution","route":"Finance","question":"How should we handle failed invoices after three or more attempts in this batch?","options":["Escalate to the account manager","Hold for Finance"]}
+function main({ invoices }) {
+  return invoices.filter(i => i.status === "failed" && i.attempts >= 3).map(i => i.id)
+}
+```
+
+In `dunning_resolution.js`, read the saved result and the confirmed choice.
+The two scripts run separately and have no access to tools. Each must
+return a non-null JSON value of at most 12 KiB. The next step also receives
+`choice_index`, starting at zero, and `execution_id`.
+
+```js
+// @deeporg-resume
+function main({ state, answer }) {
+  return { invoices: state, recommendation: answer }
+}
+```
+
+Start from [Workflows in the console](/agentic/lead-agent/#when-a-workflow-pauses-for-a-team)
+or send this mutation as the owner.
+
+```graphql
+mutation StartCheckpoint($input: JSON!) {
+  gj_workflow_execution(insert: $input) { id status result_json error }
+}
+```
+
+```json
+{"input":{"workflow_name":"dunning_review","checkpoint_key":"batch-104","variables":{"invoices":[{"id":104,"status":"failed","attempts":3}]}}}
+```
+
+The response includes the private draft’s `review_id` and `thread_id`
+in `result_json`. An optional `task_id` links an active task.
+Use `send_workflow` with the current `expected_version` to send the
+declared question. Use the usual review actions to answer and continue.
+An approved workflow watch uses the event ID as its key. Each distinct
+event creates its own draft.
+
+The owner can read `detail.workflow.receipts` on `gj_review`.
+DeepORG reserves each step before running it. Retry the same input
+with the same `checkpoint_key` to find the original review. A changed
+file or different input invalidates the request. If a step started and
+its outcome is uncertain, inspect the receipt and chat before creating
+another run. Deleting the thread removes the saved state and review.
+A record of the hashes, time and status remains to prevent replay.
+
+{{< verified by="TestWorkflowCheckpointRestartAndReplicas" file="serv/workflow_checkpoint_test.go" >}}
 
 ## Write approvals
 

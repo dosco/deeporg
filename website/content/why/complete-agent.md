@@ -76,6 +76,8 @@ The lead never computes a total itself. It asks, and the database answers.
 
 Ask it to close a ticket or correct a record and, by default, it does not change your data itself. It writes the change, and DeepORG tries it inside a transaction and rolls it back. You are shown a one-line summary, the exact query, and the rows it would change. It runs once, as you, after you approve that exact version.
 
+When the work calls for a business decision, DeepORG can [ask another team and wait for its answer](/why/human-in-the-loop/). An answer helps it finish the work. A change still needs whatever approval your rules require.
+
 [Your rules, your approval](/why/your-rules/) covers the whole flow, including the rules that let it act alone within limits you set.
 
 {{< endband >}}

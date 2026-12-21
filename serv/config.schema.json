@@ -1862,6 +1862,29 @@
 			"additionalProperties": false,
 			"type": "object"
 		},
+		"ReviewDelegation": {
+			"properties": {
+				"user_id": {
+					"type": "string"
+				},
+				"role": {
+					"type": "string"
+				},
+				"account_id": {
+					"type": "string"
+				},
+				"namespace": {
+					"type": "string"
+				}
+			},
+			"additionalProperties": false,
+			"type": "object",
+			"required": [
+				"user_id",
+				"role"
+			],
+			"description": "ReviewDelegation is an operator's current binding for an external identity."
+		},
 		"ReviewOrder": {
 			"properties": {
 				"label": {
@@ -3382,6 +3405,14 @@
 			"type": "array",
 			"title": "Human review destinations",
 			"description": "Verified reviewer groups for the shared Inbox."
+		},
+		"review_delegations": {
+			"items": {
+				"$ref": "#/$defs/ReviewDelegation"
+			},
+			"type": "array",
+			"title": "External identities eligible for background review reads",
+			"description": "Operator-managed identity bindings for one-off background review reads."
 		},
 		"memory": {
 			"$ref": "#/$defs/MemoryConfig",

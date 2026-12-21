@@ -169,7 +169,7 @@ func (s *graphjinService) runNamedWorkflow(ctx context.Context, name string, inp
 		return nil, err
 	}
 
-	wf, src, _, err := s.resolveWorkflowForContext(ctx, normName)
+	wf, src, personal, err := s.resolveWorkflowForContext(ctx, normName)
 	if err != nil {
 		return nil, err
 	}
@@ -178,8 +178,7 @@ func (s *graphjinService) runNamedWorkflow(ctx context.Context, name string, inp
 		return nil, err
 	}
 
-	ms := s.newMCPServerWithContext(ctx)
-	return ms.runWorkflowScript(ctx, normName, src, input, ns)
+	return s.dispatchWorkflow(ctx, wf, src, personal, input, ns)
 }
 
 func (s *graphjinService) runNamedWorkflowPinned(ctx context.Context, name, expectedSourceHash string, input any, ns *string) (any, error) {
@@ -187,19 +186,18 @@ func (s *graphjinService) runNamedWorkflowPinned(ctx context.Context, name, expe
 	if err != nil {
 		return nil, err
 	}
-	wf, src, _, err := s.resolveWorkflowForContext(ctx, normName)
+	wf, src, personal, err := s.resolveWorkflowForContext(ctx, normName)
 	if err != nil {
 		return nil, err
 	}
-	if strings.TrimSpace(expectedSourceHash) == "" || wf.SourceHash != strings.TrimSpace(expectedSourceHash) {
-		return nil, fmt.Errorf("workflow source changed; watch action approval is required")
+	if strings.TrimSpace(expectedSourceHash) == "" || wf.SourceHash != strings.TrimSpace(expectedSourceHash) || hashString(src) != wf.SourceHash {
+		return nil, errors.New("workflow source changed; review the current version before starting")
 	}
 	meta := WorkflowMeta{Variables: workflowVariablesFromCatalog(wf.Variables)}
 	if err := validateWorkflowInput(meta, input); err != nil {
 		return nil, err
 	}
-	ms := s.newMCPServerWithContext(ctx)
-	return ms.runWorkflowScript(ctx, normName, src, input, ns)
+	return s.dispatchWorkflow(ctx, wf, src, personal, input, ns)
 }
 
 func normalizeWorkflowName(name string) (string, error) {
@@ -256,7 +254,7 @@ func (ms *mcpServer) runWorkflowScript(ctx context.Context, workflowName, script
 
 	console := vm.NewObject()
 	console.Set("log", func(args ...any) {
-		if ms.service.log != nil {
+		if ms.service.log != nil && ctx.Value(workflowStepKey{}) == nil {
 			ms.service.log.Debugw("workflow console.log", "workflow", workflowName, "args", args)
 		}
 	}) //nolint:errcheck
@@ -300,6 +298,11 @@ func (ms *mcpServer) runWorkflowScript(ctx context.Context, workflowName, script
 
 func (ms *mcpServer) newWorkflowGlobals(vm *goja.Runtime, ctx context.Context, ns *string) (*goja.Object, error) {
 	gj := vm.NewObject()
+	if ctx.Value(workflowStepKey{}) != nil {
+		// Checkpoint scripts transform JSON. They never inherit MCP tools,
+		// GraphQL mutations, approval grants or the general workflow API.
+		return gj, nil
+	}
 	tools := vm.NewObject()
 
 	callTool := func(call goja.FunctionCall) goja.Value {

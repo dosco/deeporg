@@ -75,6 +75,9 @@ func (s *graphjinService) reviewPinWithWatch(ctx context.Context, q humanReview,
 		}
 		pin = watchReviewPin(row, pin)
 	}
+	if q.Workflow != nil {
+		return s.workflowReviewPin(ctx, q, pin, row)
+	}
 	return pin, true
 }
 
@@ -99,8 +102,13 @@ func privateReviewThread(ctx context.Context, t map[string]any, watchID string) 
 		return true
 	}
 	owner, ok := artifactUserID(ctx)
-	return ok && watchID != "" && matchesThreadOwner(t, owner, workAccountID(ctx)) &&
-		stringMapValue(t, "profile") == "" && stringMapValue(t, "channel") == "watch" && stringMapValue(t, "channel_ref") == watchID
+	if !ok || watchID == "" || !matchesThreadOwner(t, owner, workAccountID(ctx)) {
+		return false
+	}
+	if profile := stringMapValue(t, "profile"); profile != "" {
+		return stringMapValue(t, "channel") == "web" && stringMapValue(t, "id") == profileHomeThreadID(owner, profile)
+	}
+	return stringMapValue(t, "channel") == "watch" && stringMapValue(t, "channel_ref") == watchID
 }
 
 // The task trail mirrors committed transitions. It contains no private
@@ -113,6 +121,7 @@ func (s *graphjinService) recordTaskReview(ctx context.Context, q humanReview) {
 		reviewDraft:     "A routine prepared a private question. Check it in your Inbox.",
 		reviewWaiting:   "Waiting for a team decision.",
 		reviewContext:   "The team asked for more context.",
+		reviewQueued:    "A team answered. DeepORG will continue this request in the background.",
 		reviewReady:     "A team answered. The work is ready to continue.",
 		reviewDone:      "DeepORG finished the read-only follow-up. Check the result in chat.",
 		reviewFailed:    "The follow-up could not finish. The answer is saved.",

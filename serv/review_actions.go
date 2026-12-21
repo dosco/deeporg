@@ -16,6 +16,7 @@ const (
 	reviewDraft     = "draft"
 	reviewWaiting   = "needs_review"
 	reviewContext   = "needs_context"
+	reviewQueued    = "queued"
 	reviewReady     = "ready"
 	reviewRunning   = "running"
 	reviewDone      = "completed"
@@ -69,6 +70,10 @@ func (s *graphjinService) sendReview(ctx context.Context, ns string, cmd reviewC
 				return nil, errReviewStale
 			}
 			work.Version, work.Goal = existing.Version, existing.Goal
+			work.Profile, work.ServicePin = existing.Profile, existing.ServicePin
+			if work.Profile != stringMapValue(t, "profile") {
+				return nil, errReviewStale
+			}
 		} else if existing != nil {
 			return nil, errReviewStale
 		}
@@ -123,9 +128,9 @@ func (q humanReview) pending() bool {
 func (q humanReview) expired(now time.Time) bool { return q.pending() && !now.Before(q.Expires) }
 
 func (s *graphjinService) reviewActions(ctx context.Context, q humanReview, now time.Time) []string {
-	return s.reviewActionsForWork(ctx, q, now, s.reviewWorkCurrent(ctx, q))
+	return s.reviewActionsForWork(ctx, q, now, s.reviewWorkCurrent(ctx, q), s.reviewOffer(ctx, q))
 }
-func (s *graphjinService) reviewActionsForWork(ctx context.Context, q humanReview, now time.Time, current bool) []string {
+func (s *graphjinService) reviewActionsForWork(ctx context.Context, q humanReview, now time.Time, current bool, offer *reviewAuthority) []string {
 	if q.expired(now) || !s.reviewAllowed(ctx, systemActionUpdate) || s.conf().Agent.ReadOnly {
 		return nil
 	}
@@ -133,13 +138,24 @@ func (s *graphjinService) reviewActionsForWork(ctx context.Context, q humanRevie
 		if !systemRootAllowed(s.conf(), threadsRootTable, systemActionRead, runtimeRoleClass(ctx)) {
 			return nil
 		}
+		if q.Status == reviewQueued {
+			return []string{"revoke", "cancel"}
+		}
+		if q.Workflow != nil && q.Status == reviewDraft && current {
+			return []string{"send_workflow", "cancel"}
+		}
 		if q.Status == reviewDraft || !current && (q.pending() || q.Status == reviewReady || q.Status == reviewFailed) {
 			return []string{"cancel"}
 		}
 		if q.pending() {
 			out := []string{"cancel"}
+			if q.Delegation != nil {
+				out = append(out, "revoke")
+			} else if offer != nil {
+				out = append(out, "delegate")
+			}
 			if routes := s.reviewRouteNames(ctx); len(routes) > 0 {
-				if q.Ranking == "" && len(q.History) < reviewCoordinationLimit && slices.ContainsFunc(routes, func(name string) bool { return name != q.Route }) {
+				if q.Workflow == nil && q.Ranking == "" && len(q.History) < reviewCoordinationLimit && slices.ContainsFunc(routes, func(name string) bool { return name != q.Route }) {
 					out = append(out, "redirect")
 				}
 				r, ok := s.reviewRoute(q.Route)
@@ -150,6 +166,11 @@ func (s *graphjinService) reviewActionsForWork(ctx context.Context, q humanRevie
 			return out
 		}
 		if q.Status == reviewReady || q.Status == reviewFailed {
+			if q.Workflow != nil && q.Status == reviewFailed {
+				if receipt, err := s.workflowReceipt(ctx, q.ID, "resume"); err != nil || receipt != nil {
+					return []string{"cancel"}
+				}
+			}
 			if s.canResumeReview(ctx, q) && !now.Before(q.RetryAt) {
 				return []string{"continue", "cancel"}
 			}
@@ -192,7 +213,8 @@ func (s *graphjinService) reviewView(ctx context.Context, q humanReview, now tim
 	if !mine && !current {
 		return nil
 	}
-	actions := s.reviewActionsForWork(ctx, q, now, current)
+	offer := s.reviewOffer(ctx, q)
+	actions := s.reviewActionsForWork(ctx, q, now, current, offer)
 	state := q.Status
 	if q.expired(now) {
 		state = reviewExpired
@@ -206,7 +228,20 @@ func (s *graphjinService) reviewView(ctx context.Context, q humanReview, now tim
 	if mine {
 		row["direction"] = "outgoing"
 		row["thread_id"] = q.Thread
-		if state == reviewDraft && current && s.canAskReview(ctx) {
+		if slices.Contains(actions, "delegate") {
+			detail["background_offer"] = offer.grant.Pin
+			detail["background_as"] = q.backgroundAs()
+		}
+		if q.Delegation != nil {
+			detail["background_as"] = q.backgroundAs()
+			detail["background_enabled"] = true
+		}
+		if q.ManualOnly || q.ServicePin != "" {
+			detail["manual_only"] = true
+		}
+		if q.Workflow != nil {
+			detail["workflow"] = s.workflowReviewDetail(ctx, q)
+		} else if state == reviewDraft && current && s.canAskReview(ctx) {
 			// The original assistant message is required for both chat and Inbox.
 			messages, err := s.internalStoreRows(ctx, "messages", `where:{thread_id:{eq:$thread},run_id:{eq:$run},role:{eq:"assistant"}},limit:1`, "id response_json", map[string]any{"thread": q.Thread, "run": q.Run})
 			if err == nil && len(messages) == 1 {
@@ -267,6 +302,9 @@ func (s *graphjinService) reviewDecision(ctx context.Context, ns string, cmd rev
 	}
 	now := time.Now().UTC()
 	key := reviewKey(user, cmd.Version, cmd.Action, cmd.Value, cmd.Route)
+	if cmd.Action == "delegate" {
+		key = reviewKey(key, cmd.Target)
+	}
 	for _, ev := range q.History {
 		if ev.Key == key {
 			return map[string]any{"id": q.ID, "status": "recorded"}, nil
@@ -278,14 +316,33 @@ func (s *graphjinService) reviewDecision(ctx context.Context, ns string, cmd rev
 	if q.Version != cmd.Version || q.expired(now) {
 		return nil, errReviewStale
 	}
-	if !slices.Contains(s.reviewActions(ctx, *q, now), cmd.Action) {
+	offer := s.reviewOffer(ctx, *q)
+	if !slices.Contains(s.reviewActionsForWork(ctx, *q, now, s.reviewWorkCurrent(ctx, *q), offer), cmd.Action) {
 		return nil, errReviewAccess
 	}
 	if cmd.Action == "compare" || cmd.Action == "match" {
 		return s.assistReview(ctx, *q, cmd)
 	}
-	q.Claimant, q.ClaimUntil = "", time.Time{}
+	if cmd.Action != "delegate" && cmd.Action != "revoke" {
+		q.Claimant, q.ClaimUntil = "", time.Time{}
+	}
 	switch cmd.Action {
+	case "send_workflow":
+		thread, err := s.threadStoreRow(ctx, q.Thread)
+		if err != nil || !privateReviewThread(ctx, thread, q.WatchID) || stringMapValue(thread, "status") != "open" {
+			return nil, errReviewStale
+		}
+		q.Status, q.Expires = reviewWaiting, now.Add(reviewExpiry)
+	case "delegate":
+		if offer == nil || cmd.Target != offer.grant.Pin {
+			return nil, errReviewStale
+		}
+		q.Delegation, q.ManualOnly = &offer.grant, false
+	case "revoke":
+		q.Delegation, q.ManualOnly = nil, true
+		if q.Status == reviewQueued {
+			q.Status, q.RetryAt = reviewReady, time.Time{}
+		}
 	case "claim":
 		q.Claimant, q.ClaimUntil = user, now.Add(reviewLease)
 	case "pass":
@@ -306,15 +363,21 @@ func (s *graphjinService) reviewDecision(ctx context.Context, ns string, cmd rev
 		}
 		r, _ := s.reviewRoute(cmd.Route)
 		q.Route, q.Group, q.Context, q.Followup, q.Status = r.Name, r.Group, "", "", reviewWaiting
+		if q.Delegation != nil {
+			q.Delegation, q.ManualOnly = nil, true
+		}
 	case "answer":
 		if !validReviewText(cmd.Value, 400) || (len(q.Options) > 0 && !slices.Contains(q.Options, cmd.Value)) {
 			return nil, errReviewInput
 		}
 		q.Status, q.Answer, q.Decider = reviewReady, cmd.Value, user
+		if q.Delegation != nil {
+			q.Status = reviewQueued
+		}
 	case "cancel":
-		q.Status = reviewCancelled
+		q.Status, q.Delegation = reviewCancelled, nil
 	case "continue":
-		return s.resumeReview(ctx, q, key)
+		return s.resumeReview(ctx, q, key, nil)
 	default:
 		return nil, errReviewInput
 	}
@@ -323,8 +386,15 @@ func (s *graphjinService) reviewDecision(ctx context.Context, ns string, cmd rev
 		return nil, err
 	}
 	switch cmd.Action {
-	case "answer", "ask_context", "cancel", "context", "redirect":
+	case "send_workflow", "answer", "ask_context", "cancel", "context", "redirect":
 		s.recordTaskReview(ctx, *q)
+	case "revoke":
+		// A queued answer had no ready notification. It now needs the
+		// owner, and the task trail must no longer promise a background run.
+		if q.Status == reviewReady {
+			s.recordTaskReview(ctx, *q)
+			s.reviewNotice(ctx, *q)
+		}
 	}
 	if cmd.Action == "answer" || cmd.Action == "ask_context" {
 		s.reviewNotice(ctx, *q)
@@ -354,7 +424,7 @@ func (s *graphjinService) questionRows(ctx context.Context, ns, id, thread strin
 	}
 	user, _ := artifactUserID(ctx)
 	account, _ := identityVarString(ctx, "account_id")
-	args := `where: {requester:{eq:$requester},state:{in:["draft","needs_review","needs_context","ready","running","failed"]}}`
+	args := `where: {requester:{eq:$requester},state:{in:["draft","needs_review","needs_context","queued","ready","running","failed"]}}`
 	vars := map[string]any{"requester": reviewKey(account, ns, user)}
 	var routes []string
 	for _, r := range s.conf().ReviewRoutes {
@@ -363,7 +433,7 @@ func (s *graphjinService) questionRows(ctx context.Context, ns, id, thread strin
 		}
 	}
 	if len(routes) > 0 {
-		args = `where: {or:[{requester:{eq:$requester},state:{in:["draft","needs_review","needs_context","ready","running","failed"]}},{audience:{in:$audiences},state:{eq:"needs_review"}}]}`
+		args = `where: {or:[{requester:{eq:$requester},state:{in:["draft","needs_review","needs_context","queued","ready","running","failed"]}},{audience:{in:$audiences},state:{eq:"needs_review"}}]}`
 		vars["audiences"] = routes
 	}
 	if thread != "" {
@@ -381,7 +451,7 @@ func (s *graphjinService) questionRows(ctx context.Context, ns, id, thread strin
 	out := make([]map[string]any, 0, len(rows))
 	now := time.Now().UTC()
 	for _, q := range rows {
-		if q.Account != account || q.Namespace != ns || (!q.pending() && q.Status != reviewReady && q.Status != reviewRunning && q.Status != reviewFailed && id == "" && thread == "") {
+		if q.Account != account || q.Namespace != ns || (!q.pending() && q.Status != reviewQueued && q.Status != reviewReady && q.Status != reviewRunning && q.Status != reviewFailed && id == "" && thread == "") {
 			continue
 		}
 		if thread != "" && (!q.owned(ctx) || q.Thread != thread) {

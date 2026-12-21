@@ -637,6 +637,12 @@ func (s *graphjinService) ensureStoreTables() error {
 			return fmt.Errorf("create metric contributions: %w", err)
 		}
 	}
+	// Receipts deliberately survive thread deletion. They hold only hashes and
+	// timestamps so a repeated delivery cannot replay a forgotten checkpoint.
+	if _, err := db.ExecContext(context.Background(), "CREATE TABLE IF NOT EXISTS "+artifactTableName(dbType, schema, "workflow_receipts")+
+		" (id VARCHAR(64) PRIMARY KEY, fingerprint VARCHAR(64) NOT NULL, state VARCHAR(16) NOT NULL, started_at VARCHAR(40) NOT NULL, finished_at VARCHAR(40), result_hash VARCHAR(64))"); err != nil {
+		return fmt.Errorf("create workflow receipts: %w", err)
+	}
 	for _, stmt := range humanReviewDDL(dbType, schema) {
 		if _, err := db.ExecContext(context.Background(), stmt); err != nil {
 			return fmt.Errorf("create human reviews: %w", err)

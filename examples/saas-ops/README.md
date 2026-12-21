@@ -33,6 +33,10 @@ watches, artifacts).
 - **Saved queries**: `churn_risk_context`, `mrr_summary_context`,
   `ticket_sla_context` (also served as REST at `/api/v1/rest/<name>`).
 - **Workflows**: `sla_breach_check`, `dunning_retry_check`.
+  In agentic mode, [try a Finance checkpoint](../../AGENTIC.md#workflow-checkpoints)
+  with `dunning_review` and `dunning_resolution`. The first sorts supplied
+  invoices and prepares a private question. The second uses the decision
+  to recommend a follow-up. Neither charges anyone.
 - **Watches + artifacts** enabled (`gj_watch`, `gj_watch_event`,
   `gj_artifacts`; the `runbook` artifact kind is locked to demo policy
   refusals).

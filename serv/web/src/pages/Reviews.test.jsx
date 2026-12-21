@@ -194,3 +194,66 @@ it("keeps an unavailable task decision cancellable and out of the send form", ()
   expect(screen.getByRole("button", { name: "Cancel request" })).toBeInTheDocument();
   expect(commands).toEqual([]);
 });
+
+it("uses the current server offer and requires a click before granting a single service read", async () => {
+  const user = userEvent.setup();
+  const waiting = { ...row, direction: "outgoing", actions: ["delegate", "cancel"],
+    detail: { ...proposal, watch_id: "w1", background_as: "service", background_offer: "bound-to-this-review" } };
+  const commands = show(<ReviewInbox query={{ data: [waiting] }} />);
+  expect(screen.getByText(/routine’s service account/)).toBeVisible();
+  expect(commands).toHaveLength(0);
+  await user.click(screen.getByRole("button", { name: "Allow one service read" }));
+  expect(commands).toEqual([{ id: row.id, input: { expected_version: "v1", action: "delegate", target: "bound-to-this-review" } }]);
+});
+
+it("lets an owner revoke a queued read without cancelling the question", async () => {
+  const user = userEvent.setup();
+  const queued = { ...row, status: "queued", direction: "outgoing", actions: ["revoke", "cancel"],
+    detail: { ...proposal, background_enabled: true, background_as: "owner", answer: "Deadline" } };
+  const commands = show(<ChatReview query={{ data: [queued] }} routes={["Support"]} proposal={proposal} />);
+  expect(screen.getByText("Queued for background continuation")).toBeVisible();
+  expect(commands).toHaveLength(0);
+  await user.click(screen.getByRole("button", { name: "Turn off background access" }));
+  expect(commands).toEqual([{ id: row.id, input: { expected_version: "v1", action: "revoke" } }]);
+});
+
+it("keeps an answer manual when the background grant was revoked", async () => {
+  const user = userEvent.setup();
+  const ready = { ...row, status: "ready", direction: "outgoing", actions: ["continue"],
+    detail: { ...proposal, manual_only: true, answer: "Deadline" } };
+  const commands = show(<ReviewInbox query={{ data: [ready] }} />);
+  expect(screen.getByText(/Background access is off/)).toBeVisible();
+  expect(commands).toHaveLength(0);
+  await user.click(screen.getByRole("button", { name: "Continue in chat" }));
+  expect(commands).toEqual([{ id: row.id, input: { expected_version: "v1", action: "continue" } }]);
+});
+
+it("shows pinned workflow steps and sends only the draft version from chat", async () => {
+  const draft = { ...row, direction: "outgoing", status: "draft", actions: ["send_workflow", "cancel"],
+    detail: { ...proposal, workflow: { name: "dunning_review", next: "dunning_resolution",
+      receipts: [{ id: "receipt-id", step: "prepare", state: "completed", started_at: "2026-12-10T00:00:00Z" }] } } };
+  const commands = show(<ChatReview proposal={{ ...proposal, linked: true }} routes={["Support"]} query={{ data: [draft] }} />);
+  const user = userEvent.setup();
+  expect(screen.getByRole("region", { name: "Workflow steps" })).toHaveTextContent("dunning_resolution");
+  expect(screen.queryByLabelText("Question")).toBeNull();
+  await user.click(screen.getByText(/dunning_review · completed/));
+  expect(screen.getByText("receipt-id")).toBeVisible();
+  await user.click(screen.getByRole("button", { name: "Send question" }));
+  expect(commands).toEqual([{ id: row.id, input: { action: "send_workflow", expected_version: row.version } }]);
+});
+
+it("warns when a standalone workflow changes while the draft is open", () => {
+  const stale = { ...row, status: "draft", direction: "outgoing", actions: ["cancel"], detail: {
+    ...proposal, source_unavailable: true, workflow: { name: "first", next: "second" } } };
+  show(<ReviewInbox query={{ data: [stale] }} />);
+  expect(screen.getByRole("alert")).toHaveTextContent("changed or is no longer available");
+  expect(screen.queryByText("Send question")).toBeNull();
+});
+
+it("explains an uncertain workflow receipt without offering a replay", async () => {
+  const failed = { ...row, status: "failed", direction: "outgoing", actions: ["cancel"], detail: { ...proposal,
+    workflow: { name: "first", next: "second", receipts: [{ id: "r", step: "resume", state: "running", started_at: "2026-12-10T00:00:00Z" }] } } };
+  show(<ReviewInbox query={{ data: [failed] }} />);
+  expect(screen.getByRole("alert")).toHaveTextContent("already started");
+  expect(screen.queryByText("Continue in chat")).toBeNull();
+});

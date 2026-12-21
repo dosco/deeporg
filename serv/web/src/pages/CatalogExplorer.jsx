@@ -1,14 +1,16 @@
 import React, { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 
+import { operatorIdentityKey, useOperatorIdentity } from "../services/identity";
+import { WorkflowLauncher } from "./WorkflowLauncher";
 import { graphqlRequest, parseJSON, relativeTime } from "../services/graphql";
 import { Blocks, Braces, Columns3, Database, LifeBuoy, ShieldCheck, Table2, Waypoints, Workflow, Wrench } from "lucide-react";
 
 import { DataErrorState, EmptyState, FilterChips, LoadingState, PageHeader, Panel, SearchField, StatusPill } from "../components/ui";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 
-const catalogQuery = `query CatalogExplorer {
-  items: gj_catalog(where: { kind: { in: ["database", "table", "column", "relationship", "function", "query", "fragment", "capability", "system_capability", "workflow", "help"] } }, order_by: { kind: asc }, limit: 240) {
+const catalogQuery = (workflowsOnly) => `query CatalogExplorer {
+  items: gj_catalog(where: { kind: ${workflowsOnly ? '{ eq: "workflow" }' : '{ in: ["database", "table", "column", "relationship", "function", "query", "fragment", "capability", "system_capability", "workflow", "help"] }'} }, order_by: { kind: asc }, limit: 240) {
     id kind name title summary database_name schema_name table_name column_name source source_kind risk_level confidence sensitive sensitivity enabled capability_kind details_json evidence_json examples_json safety_json edges_json graphql_query graphql_mutation updated_at
   }
 }`;
@@ -47,9 +49,10 @@ const CatalogExplorer = ({ initialKind = "all", title = "Catalog", description }
   const [kind, setKind] = useState(initialKind);
   const [search, setSearch] = useState("");
   const [selected, setSelected] = useState(null);
+  const identity = operatorIdentityKey(useOperatorIdentity());
   const { data, isLoading, error } = useQuery({
-    queryKey: ["catalog-explorer"],
-    queryFn: () => graphqlRequest(catalogQuery),
+    queryKey: ["catalog-explorer", identity, initialKind],
+    queryFn: () => graphqlRequest(catalogQuery(initialKind === "workflow")),
     staleTime: 60000,
   });
   const items = data?.data?.items || [];
@@ -173,6 +176,7 @@ const CatalogInspector = ({ item }) => {
             {metadata.map(([label, value]) => <div key={label} className="grid grid-cols-[8rem_minmax(0,1fr)] gap-4"><dt className="text-muted-foreground">{label}</dt><dd className="min-w-0 break-words font-medium">{String(value)}</dd></div>)}
           </dl>
         )}
+        {item.kind === "workflow" && item.name && <WorkflowLauncher key={item.name} name={item.name} />}
         {query && <InspectorSection title="GraphQL"><pre className="overflow-auto whitespace-pre-wrap break-words rounded-2xl bg-card p-4 font-mono text-xs leading-5 shadow-[inset_0_0_0_1px_var(--border)]"><code>{query}</code></pre></InspectorSection>}
         {Object.keys(details || {}).length > 0 && <InspectorSection title="Details"><JSONBlock value={details} /></InspectorSection>}
         {hasInspectorValue(evidence) && <InspectorSection title="Evidence"><JSONBlock value={evidence} /></InspectorSection>}

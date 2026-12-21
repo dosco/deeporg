@@ -734,7 +734,7 @@ to choose. The same thresholds apply to matching a note to a choice.
 A refusal, timeout or larger candidate set leaves the choice open.
 See [decision model setup](CONFIG.md#review-destinations).
 
-**Needs my input** lists incoming work. **Waiting on others** lists
+**Needs my input** lists incoming work. **My requests** lists
 outgoing questions. Marking notifications seen has no effect on reviews.
 The view projects native decisions live and invokes the existing handler
 for each. It creates no second approval, publication or follow-up run.
@@ -743,9 +743,10 @@ Questions wait in `needs_review` or `needs_context` for up to seven days.
 The server limits coordination to 32 history entries, including the initial
 send. It stops offering new claims and requests for context when there is
 no room for a reply. Reviewers can still answer and owners can cancel.
-An answer moves the request to `ready`. The console submits `continue`
-with the owner's current credentials when the original chat or Inbox is
-open. Other clients should do the same. DeepORG checks current access,
+By default an answer moves the request to `ready`. The console submits
+`continue` with the owner's current credentials when the original chat or
+Inbox is open, unless `detail.manual_only` is true. In that case, wait
+for the owner to choose **Continue in chat**. DeepORG checks current access,
 claims the original thread, and records the run as `running`. A busy
 thread stays ready with a short backoff. The result is `completed` only
 when a successful response is stored. On `failed`, the owner can retry
@@ -759,7 +760,7 @@ The continuation is read-only and case-specific. It cannot publish a
 default, approve a write or resume a script. The configured ranking uses
 a fresh saved read. Other questions go to the lead with the original goal
 and decision. For explicit sums by status, DeepORG recalculates the
-chosen option using the requester's current access. The lead gets that
+chosen option using the current run's access. The lead gets that
 fresh total for the remaining work. If that calculation fails, the
 decision stays available for retry and the model receives no request
 to estimate it. A reviewer cannot run that turn on the requester's behalf.
@@ -779,8 +780,9 @@ both the user and the account. A user signed in without an account sees
 only their own work created without an account. Existing administrator
 permissions still apply.
 
-A recurring owner-run watch can draft a question in its private watch
-thread or a private web thread. **Inbox → Private drafts** lets the owner
+A recurring watch can draft a question in its private watch thread
+or a private web thread. A routine running as a service can draft in
+the administrator's home thread for that saved agent. **Inbox → Private drafts** lets the owner
 edit, send or dismiss it. A draft is an outgoing `gj_review` with status
 `draft`. Use `detail.draft` and `detail.message_id` for the same
 `recommend` and `send` calls as chat. To dismiss it, use `cancel` with
@@ -807,6 +809,113 @@ and the current `actions` before acting. The owner can cancel a stale
 request. See [review destinations](CONFIG.md#review-destinations) for
 the eligible routines and group restrictions.
 
+### Continue a review while the owner is away
+
+After sending a question in chat or **Inbox → My requests**, the owner
+can choose **Allow one background read**. For a routine already running
+as a service the choice is **Allow one service read**. The permission
+covers this question and this destination until the original expiry.
+It allows one read-only follow-up in the same thread. The reviewer
+cannot grant access. See [identity setup](CONFIG.md#background-review-access).
+
+Use `gj_review` with the current `expected_version`. Only offer actions
+listed in `actions`. The owner's `detail.background_as` identifies
+`owner` or `service`. The server picks the identity.
+
+| Action | Input and effect |
+| --- | --- |
+| `delegate` | While waiting, pass `detail.background_offer` unchanged as `target`. A changed offer requires a refresh. The owner sees `detail.background_enabled`. |
+| `revoke` | Turn off access before the server claims the work. A queued answer becomes `ready` and waits for an explicit click. |
+| `redirect` | Send the question to a new destination and clear the previous consent. |
+| `cancel` | Stop the request, including any queued follow-up. |
+
+An answer with consent enters `queued` in the same update that stores
+the answer. Each server checks for work at startup and every 15 seconds,
+processing one read at a time. The version check gives one worker the
+claim. A busy thread defers it. The worker rechecks the identity, route,
+source and thread as it claims the work. Loss of authority or expiry
+leaves the answer available for manual continuation with current owner
+access, subject to the same source checks.
+
+The thread records the result and Inbox links to it. Look for
+`background_owner` or `background_service` in the review history.
+Service runs also record `delegated_by` and `run_as_id`. If a server
+stops before creating the run, recovery can reuse the same run ID.
+A saved answer completes the request. An interrupted run without a
+saved result requires manual retry. Later routine firings need fresh
+consent for a new question.
+
+### Workflow checkpoints
+
+A deployed JavaScript workflow can stop at a named boundary for one
+team decision. Start with the two files in
+the SaaS Ops example under `examples/saas-ops/workflows/`. The first directive
+is one line, after optional workflow metadata.
+
+```js
+// @deeporg-checkpoint {"next":"dunning_resolution","route":"Finance","question":"How should we handle failed invoices after three or more attempts in this batch?","options":["Escalate to the account manager","Hold for Finance"]}
+function main(input) {
+  return input.invoices.filter(i => i.status === "failed" && i.attempts >= 3).map(i => i.id)
+}
+```
+
+Declare the next file separately as `dunning_resolution.js`.
+
+```js
+// @deeporg-resume
+function main({ state, choice_index, answer, execution_id }) {
+  return { batch: execution_id, recommendation: answer, invoices: state }
+}
+```
+
+Use **Admin → Workflows** or insert as the authenticated owner.
+For example, send this mutation with JSON variables to `/api/v1/graphql`.
+
+```graphql
+mutation StartCheckpoint($input: JSON!) {
+  gj_workflow_execution(insert: $input) { id status result_json error }
+}
+```
+
+```json
+{"input":{"workflow_name":"dunning_review","checkpoint_key":"billing-2026-12-21","variables":{"invoices":[{"id":104,"status":"failed","attempts":3},{"id":108,"status":"failed","attempts":4},{"id":113,"status":"failed","attempts":1}]}}}
+```
+
+The first result is a private `draft`. The response includes
+`execution_id`, `review_id` and `thread_id` in `result_json`. An optional
+`task_id` links an active task. Pass `expected_source_hash` from
+`gj_workflow` to reject a changed starting file. A watch with an approved
+workflow action uses the event ID as its key. Each distinct event gets
+its own review. The approval covers the source of both steps.
+
+1. Read `gj_review` for the returned ID. Only its owner sees
+   `detail.workflow` and execution receipts. In Inbox choose **Send question**
+   (`send_workflow` with `expected_version`) or **Dismiss draft**. This
+   versioned action uses the declared team, question and two to six
+   choices. It cannot edit or redirect them.
+2. A member of the configured group can ask for context, privately
+   compare options and confirm one exact answer. No intermediate data,
+   task, receipts or thread is attached to the team question.
+3. Use the usual `continue` action or authorize one background continuation
+   after sending. The second step receives the first step's JSON in `state`,
+   the exact `answer`, its zero-based `choice_index` and `execution_id`.
+   The result goes to the original chat. Each step runs in a fresh
+   JavaScript runtime with no MCP or GraphQL tools and must return non-null
+   JSON of at most 12 KiB. No model chooses the next step. The decision
+   cannot approve a write, charge a card or complete a task.
+
+Keep `checkpoint_key` stable for every retry of the same operation
+(1–160 bytes). It belongs to one requester, account and namespace.
+Reusing it with a different workflow, input or linked work is rejected.
+A successful duplicate returns the existing review. A unique receipt
+is reserved before each step. Inspect the step status, source hash, result
+hash and timestamps in **Workflow steps**. After a crash, a `running` receipt
+can mean the outcome is unknown. If a step already started, DeepORG will
+not run it again under that key. Inspect the result before using a new key.
+Deleting the thread removes its review and private state. The minimal
+receipt remains to prevent replay. Ordinary workflows retain their normal
+single-run behavior.
+
 ### Live review evaluations
 
 Run `scripts/agent-review-eval.sh` with `TYPESAFE_API_KEY` and
@@ -830,6 +939,11 @@ They require an owner-only draft, a single shared decision across two
 firings, the selected total after a database change and an open task with
 a completed review in its trail. A separate routine with an explicit
 filter must report the correct amount without asking anyone.
+The background cases also check a task with no client connected and
+a service routine whose role can read only active subscriptions.
+They compare the result with fresh totals for both access levels.
+The workflow case matches a Finance note to an option, verifies the model
+left the decision open and checks the invoice list after a person confirms.
 
 ### Write Approvals
 

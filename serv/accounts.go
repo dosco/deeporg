@@ -218,21 +218,27 @@ func (a *accountService) get(ctx context.Context, id string) (*localAccount, err
 	}
 	a.mu.Unlock()
 
-	row, err := a.store.get(ctx, accountKind, id)
+	account, err := a.current(ctx, id)
 	if err != nil {
 		return nil, err
-	}
-	var account *localAccount
-	if row != nil {
-		account = &localAccount{}
-		if err := json.Unmarshal(row.data, account); err != nil {
-			return nil, err
-		}
 	}
 	a.mu.Lock()
 	a.cache[id] = cachedAccount{account: account, at: now}
 	a.mu.Unlock()
 	return account, nil
+}
+
+// current bypasses the session cache when checking a background grant.
+func (a *accountService) current(ctx context.Context, id string) (*localAccount, error) {
+	row, err := a.store.get(ctx, accountKind, id)
+	if err != nil || row == nil {
+		return nil, err
+	}
+	var account localAccount
+	if err := json.Unmarshal(row.data, &account); err != nil {
+		return nil, err
+	}
+	return &account, nil
 }
 
 func (a *accountService) forget(id string) {

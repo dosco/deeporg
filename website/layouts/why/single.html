@@ -13,6 +13,7 @@
         {{ with .Params.lede }}<p class="why-lede">{{ . | markdownify }}</p>{{ end }}
         {{ with .Params.actions }}<div class="home-actions">{{ range $i, $a := . }}<a class="{{ if eq $i 0 }}button-primary{{ else }}button-secondary{{ end }}" href="{{ $a.href }}">{{ $a.label }}</a>{{ end }}</div>{{ end }}
       </div>
+      {{ if .Params.review_example }}{{ partial "human-review.html" . }}{{ end }}
       {{ with .Params.scene }}{{ partial "ascii.html" (dict "page" $ "scene" . "label" $.Params.scene_label "caption" $.Params.scene_caption) }}{{ end }}
     </div>
   </header>

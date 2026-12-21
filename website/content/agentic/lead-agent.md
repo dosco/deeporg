@@ -333,7 +333,7 @@ in a private chat. You can also choose **Ask a team** under an answer.
    for a short written answer.
 2. Choose **Send question**. The group sees your question and choices.
    They can ask you for more context. Your chat and results stay private.
-3. Keep working. Open **Inbox → Waiting on others** to see the request.
+3. Keep working. Open **Inbox → My requests** to see the request.
    You can cancel it or send an ordinary question to a different team.
 4. Someone in the Support review group opens **Inbox → Needs my input**.
    They can answer, or claim the question for 30 minutes while they
@@ -351,9 +351,9 @@ first**, you can select it or choose another option. Check your selection
 and choose **Send answer**. Your notes and the comparison stay out of
 the shared question.
 
-The first answer applies only to that request. When you have Inbox or the
-original chat open, DeepORG uses your current access to continue in the
-same conversation. It can read fresh data. A separate approval is still
+The first answer applies only to that request. By default, DeepORG
+continues in the same conversation when you have Inbox or the original
+chat open. It can read fresh data. A separate approval is still
 required for a held change. Open **Review history** to see what happened.
 An unanswered question expires after seven days.
 
@@ -383,13 +383,59 @@ Check the wording and choose **Send question** or **Dismiss draft**.
 Nobody else sees the draft. While you wait, the watch keeps checking
 the data. Later events link to the same question in **Watches**.
 
-When Finance answers, open Inbox or the original chat. DeepORG reads
-the current figures under your account. The answer applies only to
-this report. If you change the routine or close the task while you
-wait, DeepORG can no longer use the answer for that work.
+### How to finish the report while you’re away
+
+After sending the question, open **Inbox → My requests**. If you see
+**Allow one background read**, choose it to let DeepORG finish this
+report after Finance replies. You can close the console. DeepORG reads
+the latest figures and leaves the result in the original chat.
+
+If the routine already runs under a service account, its administrator
+may see **Allow one service read** instead. The result covers only the
+data that account can read. A service account can have different access
+from yours.
+
+Choose **Turn off background access** before the read starts to keep
+the answer and wait. If access changes, check Inbox. **Continue in chat**
+uses your own current permissions. Changing the routine or closing the
+task can make the answer unusable for that work. You choose again for
+each new request.
+
+{{< verified by="TestReviewBackgroundRestart" file="serv/review_background_test.go" >}}
+{{< verified by="TestReviewBackgroundService" file="serv/review_background_test.go" >}}
 
 {{< verified by="TestReviewTaskLifecycle" file="serv/review_work_test.go" >}}
 {{< verified by="TestReviewRoutinePauseAndStale" file="serv/review_work_test.go" >}}
+
+## When a workflow pauses for a team
+
+In **Admin → Workflows**, open a workflow that has a review step.
+The SaaS Ops example includes `dunning_review`. Enter the following
+sample data under **Variables**.
+
+```json
+{"invoices":[
+  {"id":104,"status":"failed","attempts":3},
+  {"id":108,"status":"failed","attempts":4},
+  {"id":113,"status":"failed","attempts":1}
+]}
+```
+
+Choose **Create private draft**. Keep the run key if you need to retry.
+Open the chat or **Inbox → Private drafts**. Check the team, question
+and choices. Choose **Send question** or **Dismiss draft**. The workflow
+fixes these choices so its next step can use the answer.
+
+A member of **Finance leads** can choose **Hold for Finance** and
+confirm. In your chat, invoices 104 and 108 are then listed for Finance
+and 113 remains a retry candidate. The example makes no charges.
+Expand a step to see its execution receipt. If the workflow changed
+while you waited, start again after checking the new version.
+
+[See the interactive example](/why/human-in-the-loop/) or
+[set up workflow checkpoints](/agentic/server-agent/#workflow-checkpoints).
+
+{{< verified by="TestWorkflowCheckpointRoundTrip" file="serv/workflow_checkpoint_test.go" >}}
 
 ## Threads
 

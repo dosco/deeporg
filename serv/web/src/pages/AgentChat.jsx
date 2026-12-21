@@ -160,9 +160,9 @@ const OperatorChat = ({ identityKey }) => {
   const [streamingText, setStreamingText] = React.useState("");
   const [inspection, setInspection] = React.useState(null);
   const [pinnedTaskID, setPinnedTaskID] = React.useState(linkedTaskID);
-  const ownedThread = threadsEnabled && !activeThread?.profile && activeThread?.owner_ref &&
+  const ownedThread = threadsEnabled && activeThread?.owner_ref &&
     activeThread.owner_ref === bootstrap?.identity?.user_ref;
-  const privateMetricThread = !pinnedTaskID && ownedThread && activeThread.channel === "web";
+  const privateMetricThread = !pinnedTaskID && ownedThread && !activeThread.profile && activeThread.channel === "web";
   const canRememberMetric = status?.personal_metrics_writable && privateMetricThread;
   const canReview = ownedThread && ["web", "watch"].includes(activeThread.channel) && workspaceServes(bootstrap, "user", "gj_review");
   const reviewQuery = useReviews(identityKey, threadID, Boolean(canReview && threadID && messages.some((msg) => msg.response?.review?.id)));

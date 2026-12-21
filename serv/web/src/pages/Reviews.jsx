@@ -16,7 +16,7 @@ const byteLength = (text) => new TextEncoder().encode(text).length;
 const states = {
   draft: "Private draft",
   needs_review: "Waiting for an answer", needs_context: "More context requested",
-  ready: "Ready to continue", running: "Continuing in chat", completed: "Completed in chat",
+  queued: "Queued for background continuation", ready: "Ready to continue", running: "Continuing in chat", completed: "Completed in chat",
   expired: "Expired", cancelled: "Cancelled", failed: "Couldn’t finish in chat",
 };
 const date = (time) => new Date(time).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
@@ -27,7 +27,7 @@ export function useReviews(identity, thread = "", enabled = true) {
     queryFn: () => listReviews(thread), enabled, retry: false, staleTime: 0, gcTime: 0,
     refetchOnWindowFocus: "always",
     refetchInterval: (query) => {
-      if (query.state.data?.some((item) => ["draft", "ready", "running", "needs_review", "needs_context"].includes(item.status))) return 5000;
+      if (query.state.data?.some((item) => ["draft", "queued", "ready", "running", "needs_review", "needs_context"].includes(item.status))) return 5000;
       return thread ? false : 30000;
     },
   });
@@ -65,11 +65,11 @@ function RoutePicker({ names, route, setRoute }) {
 }
 
 function WorkLinks({ work }) {
-  if (!work?.task_id && !work?.watch_id) return null;
+  if (!work?.task_id && !work?.watch_id && !work?.source_unavailable) return null;
   return <div className={"grid gap-1 " + note}>
     <div className="flex flex-wrap gap-3">
       {work.task_id && <Link className="underline" to={"/user/tasks?task_id=" + encodeURIComponent(work.task_id)}>Open task</Link>}
-      {work.watch_id && <Link className="underline" to={"/user/watches?watch_id=" + encodeURIComponent(work.watch_id)}>Open routine</Link>}
+      {work.watch_id && <Link className="underline" to={"/user/watches?watch_id=" + encodeURIComponent(work.watch_id)}>{work.workflow ? "Open watch" : "Open routine"}</Link>}
     </div>
     {work.source_unavailable && <p role="alert">This work changed or is no longer available. The decision can’t be used.</p>}
   </div>;
@@ -107,6 +107,7 @@ export function ChatReview({ proposal, messageID, routes, rankings = [], query, 
   if (query.error) return <Failure error={query.error} />;
   if (!query.data) return null;
   const row = query.data.find((item) => item.id === proposal.id);
+  if (row?.detail?.workflow) return <Question key={row.version} row={row} routes={routes} pending={pending} inbox={inbox} />;
   if (proposal.linked) return <Link className={note + " underline"} to="/user/inbox">{states[row?.status] || "View decision"} · Inbox</Link>;
   if (row && (row.status !== "draft" || row.detail?.source_unavailable || !routes.length)) {
     return <Question key={row.version} row={row} routes={routes} pending={pending} inbox={inbox} />;
@@ -153,7 +154,7 @@ export function ChatReview({ proposal, messageID, routes, rankings = [], query, 
     <label className="grid gap-1.5">Answer choices<textarea className={field} rows={2} readOnly={preset} value={choices} onChange={(e) => setChoices(e.target.value)} />
       {!preset && <span className={note}>Enter two to six choices, one per line. Leave blank for a short written answer.</span>}
     </label>
-    <p className={note}>The first answer applies only here. DeepORG will continue this request with read-only access when you have chat or Inbox open.</p>
+    <p className={note}>The answer applies only to this request. After sending, you can allow a single background read if your account is eligible.</p>
     <div className="flex flex-wrap gap-2">
       <Button size="sm" disabled={!valid || !routes.includes(route) || request.isPending}>Send question</Button>
       {row?.actions?.includes("cancel")
@@ -205,6 +206,55 @@ function ReviewerHelp({ row, disabled, onChoose }) {
   </section>;
 }
 
+function BackgroundRead({ detail, allowed, status, busy, send }) {
+  const service = detail.background_as === "service";
+  const identity = service ? "the routine’s service account" : "your account";
+  const enabled = detail.background_enabled;
+  const canGrant = allowed("delegate") && detail.background_offer;
+  if (!enabled && !canGrant) {
+    if (detail.manual_only && status === "ready") return <p role="status" className={note}>
+      Background access is off. The answer is saved. {allowed("continue") ? "Continue in chat to use your current access." : "Check your access before continuing."}
+    </p>;
+    if (status === "needs_review") return <p className={note}>{detail.manual_only
+      ? "After the team answers, you can continue in chat using your own access."
+      : "DeepORG will continue with your current access when you have chat or Inbox open."}</p>;
+    return null;
+  }
+  return <div className="grid gap-2 rounded-lg border border-border bg-muted/50 p-3">
+    <p className="flex flex-wrap items-center gap-2 font-medium text-heading">
+      <span aria-hidden="true" className={"size-2 rounded-full " + (enabled ? "bg-primary" : "bg-muted-foreground")} />
+      {enabled ? "Background read enabled" : "Finish while I’m away"}
+    </p>
+    <p className={note}>{detail.workflow
+      ? <>DeepORG {enabled ? "will" : "can"} run <strong>{detail.workflow.next}</strong> once as you after the team answers, even if you close the console. It uses the saved input and posts the result in this chat.</>
+      : enabled ? <>DeepORG will use {identity} for one read-only follow-up and save the result in this chat.</>
+      : <>Allow DeepORG to use {identity} once after the team answers, even if you close the console. It can read fresh data and post the result in this chat.</>}</p>
+    {allowed("revoke") && <Button type="button" size="sm" className="justify-self-start" variant="secondary" disabled={busy} onClick={() => send("revoke")}>Turn off background access</Button>}
+    {canGrant && <Button type="button" size="sm" className="justify-self-start" variant="secondary" disabled={busy}
+      onClick={() => send("delegate", { target: detail.background_offer })}>{service ? "Allow one service read" : "Allow one background read"}</Button>}
+  </div>;
+}
+
+function WorkflowReceipts({ workflow, status }) {
+  const { name, next, receipts, receipts_unavailable } = workflow;
+  const attempted = receipts?.some((receipt) => receipt.step === "resume");
+  return <section aria-label="Workflow steps" className="grid min-w-0 gap-2 rounded-lg border border-border p-3">
+    <p className="break-words font-medium">{name} <span aria-hidden="true">→</span> {next}</p>
+    {status === "draft" && <p className={note}>Only the question and choices go to the team. Their choice determines the next step. It can’t approve a write.</p>}
+    {receipts?.map((receipt) => <details key={receipt.id} className={note}>
+      <summary className="cursor-pointer break-words">
+        {receipt.step === "prepare" ? name : next} · {receipt.state} · {date(receipt.finished_at || receipt.started_at)}
+      </summary>
+      <dl className="mt-2 grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1">
+        {[["Receipt", receipt.id], ["Source", receipt.source_hash], ["Result", receipt.result_hash]].map(([label, hash]) =>
+          hash && <React.Fragment key={label}><dt>{label}</dt><dd className="break-all font-mono">{hash}</dd></React.Fragment>)}
+      </dl>
+    </details>)}
+    {receipts_unavailable && <p role="alert">Couldn’t load all execution receipts.</p>}
+    {status === "failed" && attempted && <p role="alert">The next step already started. Check its receipt and the chat before starting a new run. DeepORG won’t repeat it.</p>}
+  </section>;
+}
+
 function Question({ row, routes, pending, inbox }) {
   const { detail, actions, status, direction } = row;
   const [value, setValue] = React.useState("");
@@ -216,11 +266,11 @@ function Question({ row, routes, pending, inbox }) {
   const send = (action, extra = {}) => decision.mutate({ action, ...extra });
   const continued = React.useRef(false);
   React.useEffect(() => {
-    if (status === "ready" && direction === "outgoing" && actions?.includes("continue") && !pending && !continued.current) {
+    if (status === "ready" && direction === "outgoing" && !detail.manual_only && actions?.includes("continue") && !pending && !continued.current) {
       continued.current = true;
       decision.mutate({ action: "continue" });
     }
-  }, [status, direction, actions, pending, decision.mutate]);
+  }, [status, direction, detail.manual_only, actions, pending, decision.mutate]);
   const outgoing = direction === "outgoing";
   const writing = mode === "ask_context" || allowed("context");
   const options = detail.options || [];
@@ -231,7 +281,9 @@ function Question({ row, routes, pending, inbox }) {
     </div>
     <h3 className="break-words font-semibold text-heading">{detail.question}</h3>
     {outgoing && <WorkLinks work={detail} />}
-    {outgoing && detail.watch_id && !detail.source_unavailable && ["needs_review", "needs_context", "ready", "failed"].includes(status) &&
+    {outgoing && detail.workflow && <WorkflowReceipts workflow={detail.workflow} status={status} />}
+    {outgoing && !detail.source_unavailable && <BackgroundRead detail={detail} allowed={allowed} status={status} busy={busy} send={send} />}
+    {outgoing && detail.watch_id && !detail.workflow && !detail.source_unavailable && ["needs_review", "needs_context", "queued", "ready", "failed"].includes(status) &&
       <p className={note}>Your watch keeps monitoring. This routine waits here until the review finishes, expires or is cancelled.</p>}
     {detail.context && <p>{detail.context}</p>}
     {detail.followup && <p>They asked “{detail.followup}”</p>}
@@ -260,12 +312,13 @@ function Question({ row, routes, pending, inbox }) {
     </div>}
     <div className="flex flex-wrap items-center gap-2">
       {mode ? <Button size="sm" variant="ghost" onClick={() => { setMode(""); setValue(""); }}>Back</Button> : <>
+        {allowed("send_workflow") && <Button type="button" size="sm" disabled={busy} onClick={() => send("send_workflow")}>Send question</Button>}
         {allowed("continue") && <Button size="sm" disabled={busy} onClick={() => send("continue")}>{busy ? "Continuing…" : "Continue in chat"}</Button>}
         {allowed("claim") && <Button size="sm" variant="secondary" disabled={busy} onClick={() => send("claim")}>Claim</Button>}
         {allowed("ask_context") && <Button size="sm" variant="ghost" disabled={busy} onClick={() => { setMode("ask_context"); setValue(""); }}>Ask for context</Button>}
         {allowed("pass") && <Button size="sm" variant="ghost" disabled={busy} onClick={() => send("pass")}>Pass</Button>}
         {allowed("redirect") && routes.some((name) => name !== detail.route) && <Button size="sm" variant="secondary" disabled={busy} onClick={() => setMode("redirect")}>Redirect</Button>}
-        {allowed("cancel") && <Button size="sm" variant="ghost" disabled={busy} onClick={() => send("cancel")}>Cancel request</Button>}
+        {allowed("cancel") && <Button size="sm" variant="ghost" disabled={busy} onClick={() => send("cancel")}>{detail.workflow && status === "draft" ? "Dismiss draft" : "Cancel request"}</Button>}
       </>}
       {inbox && row.thread_id && <Link className="inline-flex items-center gap-1 text-xs underline" to={"/user/agent?thread=" + encodeURIComponent(row.thread_id)}>Open chat <ArrowUpRight className="size-3" /></Link>}
     </div>
@@ -337,7 +390,7 @@ export function ReviewInbox({ query }) {
   if (query.error) return <p role="alert">Couldn’t load reviews. <button className="underline" onClick={() => query.refetch()}>Try again</button></p>;
   if (query.isLoading) return <p role="status" className={note}>Checking for reviews…</p>;
   return <>
-    {[["draft", "Private drafts"], ["incoming", "Needs my input"], ["outgoing", "Waiting on others"]].map(([direction, heading]) => {
+    {[["draft", "Private drafts"], ["incoming", "Needs my input"], ["outgoing", "My requests"]].map(([direction, heading]) => {
       const rows = (query.data || []).filter((item) => (item.status === "draft" ? "draft" : item.direction) === direction);
       // The same request and version can be visible to two different people.
       // Remount the private form even when both already have a cached Inbox.

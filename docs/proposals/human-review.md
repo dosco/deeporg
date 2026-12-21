@@ -6,18 +6,19 @@
 contract. Routing recommends eligible groups and explains its evidence.
 It uses configured subjects, visible workflow and published definition
 names, and the requester's own completed questions. A reviewer can compare
-options privately and match notes to a proposed choice. An explicit send
-and the owner's authenticated session are still required. The
+options privately and match notes to a proposed choice. The requester still sends the question
+explicitly and can authorize a single background read. The
 [live evaluation](../../AGENTIC.md#live-review-evaluations) exercises the
 handoff on synthetic data.
 
-Increment 4 now covers [linked tasks and recurring owner-run routines](../../AGENTIC.md#reviews-for-tasks-and-recurring-routines).
-One routine waits on one private draft or sent question while the watch
-continues monitoring. The owner sends the question and returns to Inbox
-or chat for a fresh read. The task journal records progress separately
-from task verification. Named experts, automatic sending, delegated
-service identities, background continuation and workflow checkpoints
-remain proposals.
+Increment 4 now covers [linked tasks and recurring routines](../../AGENTIC.md#reviews-for-tasks-and-recurring-routines)
+and [background continuation](../../AGENTIC.md#continue-a-review-while-the-owner-is-away).
+A routine waits on one question while its watch keeps monitoring.
+A delegated service read rechecks the original admin's authority and
+service profile. Task verification remains separate.
+[Workflow checkpoints](../../AGENTIC.md#workflow-checkpoints) now support
+two named read-only scripts with durable receipts and an explicit decision
+between them. Named experts and automatic sending remain proposals.
 
 ## What a person should experience
 
@@ -270,14 +271,15 @@ Cancelling the underlying task also prevents any queued continuation.
    reconciliation. Never blindly replay writes. An accepted decision
    survives a model outage. Put a limit on repeated reviews and retries.
 
-For workflows, initially support explicit boundaries between named steps.
-Use the source check in `runNamedWorkflowPinned` when starting the next
-authorized step. Existing scripts cannot be safely suspended mid-execution.
-Do not restart a whole workflow that may already have changed data.
+For workflows, both deployed sources are pinned before the first step.
+A private review stores the intermediate JSON. The second script runs in a
+fresh runtime after a human decision. Each step claims a unique receipt
+before execution. An unknown outcome requires inspection. Existing scripts
+still run without suspension.
 
 ## Web experience
 
-* **Inbox** gets **Needs my input** and **Waiting on others**. Show open
+* **Inbox** gets **Needs my input** and **My requests**. Show open
   decisions independently of notifications. A team queue checks current
   claims when loaded. Use existing streams for personal notices and
   refetch the authorized queue on focus and after decisions.

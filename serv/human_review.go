@@ -175,6 +175,10 @@ func (s *graphjinService) prepareReviewDraft(ctx context.Context, req gjagent.Re
 // durable continuation intent commit in the same conditional statement.
 // Only the explicit projection in reviewView can leave this store.
 type humanReview struct {
+	Workflow                                             *workflowCheckpoint `json:",omitempty"`
+	Delegation                                           *reviewGrant        `json:",omitempty"`
+	ManualOnly                                           bool                `json:",omitempty"`
+	Profile, ServicePin                                  string
 	TaskID, WatchID, WorkPin                             string
 	GoalSeq                                              int
 	Ranking                                              string

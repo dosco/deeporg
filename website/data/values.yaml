@@ -23,28 +23,33 @@ values:
     title: "It keeps watch"
     line: "Leave a question with it. It tells you when the answer changes, or when something expected never arrives."
     href: /watch/
-  - id: no-hand-built-tools
+  - id: human-in-the-loop
     index: "05"
+    title: "Human in the loop"
+    line: "DeepORG can pause for a team decision and pick up the work once someone answers."
+    href: /why/human-in-the-loop/
+  - id: no-hand-built-tools
+    index: "06"
     title: "No hand-built tools"
     line: "The agent reads a map of everything you connect and writes its own queries. Nobody maintains a tool for each question."
     href: /why/no-hand-built-tools/
   - id: answers-with-evidence
-    index: "06"
+    index: "07"
     title: "Answers with the data behind them"
     line: "An answer arrives with the rows it rests on and a record of what ran. A claim with nothing behind it is blocked."
     href: /why/answers-with-evidence/
   - id: your-rules
-    index: "07"
+    index: "08"
     title: "Your rules, your approval"
     line: "It sees and changes only what your access rules allow, and by default a change waits for your approval."
     href: /why/your-rules/
   - id: every-system
-    index: "08"
+    index: "09"
     title: "Every system you run"
     line: "Databases, warehouses, APIs, files and source code behind one agent. Adding one is a few lines of config."
     href: /why/every-system/
   - id: open-engine
-    index: "09"
+    index: "10"
     title: "An open engine underneath"
     line: "How a question becomes one database query, in an Apache 2.0 engine you can also use without the agent."
     href: /why/open-engine/

@@ -1686,9 +1686,10 @@ destinations without `requester_group`. In the example above it can
 suggest Finance. When the owner opens the draft, their signed-in groups
 determine the destinations they can choose. Only an explicit send shares it.
 
-Routines must run as the owner in their own watch thread or a private web
-thread. One-time follow-ups, agent profiles and service identities are
-excluded. A held change still goes through its own approval process.
+Routines can ask in the owner's private watch or web thread. An admin's
+routine running as the service can also ask in its saved agent's home
+thread. One-time follow-ups are excluded. A held change still goes
+through its own approval process.
 Repeated events wait on the same question while monitoring continues.
 [Task and routine reviews](AGENTIC.md#reviews-for-tasks-and-recurring-routines)
 describes the lifecycle.
@@ -1754,6 +1755,59 @@ Without a list, ascending string order works for consistent UTC timestamps.
 Ties keep the saved query's order. A changed query or rule, a missing
 field or an unknown category stops the ranking. The requester must opt in
 before sending and cannot redirect a fixed question.
+
+#### Background review access
+
+Owners can opt in separately for each sent question. Local accounts
+use the current account store. DeepORG checks the account directly
+before running and drops the grant if the account was disabled, removed,
+reset or assigned a different role. Local background reads require an
+account with no external account namespace.
+
+For an external identity provider, the operator can supply an explicit
+binding at the top level of the server configuration.
+
+```yaml
+review_delegations:
+  - user_id: "report-owner"
+    account_id: "north"
+    role: analyst
+    namespace: "sales"
+```
+
+The signed-in owner's user ID, account, role and server namespace must
+match exactly. An omitted account or namespace means the empty value.
+Wildcards and duplicate bindings for the same user, account and namespace
+are invalid. Use a configured role. This binding is the server's offline
+authority. DeepORG cannot check an external directory while the owner is
+away. Remove the binding on every replica when access ends. A change at
+the identity provider alone cannot revoke it. No token or group list is
+saved. A destination requiring `requester_group` needs a live session.
+
+Service access also requires `agent.service_identity` and an admin-owned
+routine that already ran under a saved agent marked `runs_as: service`.
+The same agent, instructions, service ID and role must remain available
+in the same account. The original owner must still qualify as an admin.
+A revoked grant leaves the answer in Inbox for the owner. See the
+[review actions](AGENTIC.md#continue-a-review-while-the-owner-is-away).
+
+#### Workflow checkpoints
+
+A [workflow checkpoint](AGENTIC.md#workflow-checkpoints) uses the existing
+`review_routes`, thread store and workflow execution permissions. Deploy
+both files under the configured workflows path. The team in the directive
+must match a route name. Its requester group, when present, must be
+verifiable for the owner. The owner also needs permission to create a
+thread and read and update `gj_review`. Personal workflow overrides cannot
+stand in for a deployed step.
+
+An approved watch action pins both files. Review it again after either
+file changes. A checkpoint can use one optional owner delegation, subject
+to the same background access checks as other reviews. It never borrows
+the reviewer's access. Plan for the private `workflow_receipts` store
+to retain a small record per attempted step even after thread deletion.
+The record contains digests, timestamps and status. It holds no input,
+answer text or output rows.
 
 #### Thread API
 

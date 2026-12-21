@@ -665,7 +665,8 @@ func (s *graphjinService) startThreadSweeper(parent context.Context) {
 	}
 	ctx, cancel := context.WithCancel(parent)
 	s.addCloseFn(cancel)
-	s.revisionConsumerWG.Add(1)
+	s.revisionConsumerWG.Add(2)
+	go s.runReviewQueue(ctx)
 	go func() {
 		defer s.revisionConsumerWG.Done()
 		ticker := time.NewTicker(threadSweepInterval)

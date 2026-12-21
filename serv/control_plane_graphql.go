@@ -112,7 +112,7 @@ func workflowControlPlaneTables() []core.ManagedTable {
 			cpCol("created_at", "text", false), cpCol("updated_at", "text", false), cpCol("workflow_revision", "text", false),
 			cpCol("catalog_item_id", "text", false), cpCol("catalog_revision", "text", false), cpCol("deleted", "boolean", false),
 		}),
-		managedTable("gj_workflow_execution", []core.ManagedColumn{cpCol("id", "text", true), cpCol("workflow_name", "text", false), cpCol("namespace", "text", false), cpCol("variables", "json", false), cpCol("status", "text", false), cpCol("result_json", "json", false), cpCol("error", "text", false), cpCol("duration_ms", "integer", false)}),
+		managedTable("gj_workflow_execution", []core.ManagedColumn{cpCol("id", "text", true), cpCol("workflow_name", "text", false), cpCol("checkpoint_key", "text", false), cpCol("expected_source_hash", "text", false), cpCol("task_id", "text", false), cpCol("namespace", "text", false), cpCol("variables", "json", false), cpCol("status", "text", false), cpCol("result_json", "json", false), cpCol("error", "text", false), cpCol("duration_ms", "integer", false)}),
 	}
 }
 
@@ -554,15 +554,16 @@ func (h controlPlaneGraphQL) systemCapabilityRows() []map[string]any {
 		},
 		{
 			"name": "gj_workflow_execution.insert", "kind": "execution", "enabled": workflowExecutionEnabled,
-			"summary":          "Execute a saved JavaScript workflow and return an ephemeral result row. This is mutation-only and does not store run history.",
+			"summary":          "Execute a JavaScript workflow. Ordinary results are ephemeral. Deployed review checkpoints require a stable checkpoint_key and leave private receipts in gj_review.",
 			"graphql_mutation": "gj_workflow_execution(insert)",
 			"details_json": mustMarshalString(map[string]any{
-				"root":          "gj_workflow_execution",
-				"mutation_only": true,
-				"ephemeral":     true,
-				"stores_runs":   false,
-				"input_shape":   `gj_workflow_execution(insert: { workflow_name: "...", variables: {...} })`,
-				"return_fields": []string{"id", "workflow_name", "namespace", "status", "result_json", "error", "duration_ms"},
+				"root":              "gj_workflow_execution",
+				"mutation_only":     true,
+				"ephemeral":         true,
+				"stores_runs":       false,
+				"checkpoint_inputs": []string{"checkpoint_key", "task_id", "expected_source_hash"},
+				"input_shape":       `gj_workflow_execution(insert: { workflow_name: "...", variables: {...} })`,
+				"return_fields":     []string{"id", "workflow_name", "namespace", "status", "result_json", "error", "duration_ms"},
 			}),
 			"safety_json": mustMarshalString(map[string]any{"preferred_for_data_questions": true, "mutation_only": true, "ephemeral": true, "blocked_by": "read_only"}),
 		},
@@ -1006,7 +1007,14 @@ func (h controlPlaneGraphQL) runWorkflow(ctx context.Context, root core.ManagedM
 		vars = map[string]interface{}{}
 	}
 	start := time.Now()
-	out, err := h.service.runNamedWorkflow(ctx, name, vars, nsPtr)
+	ctx = context.WithValue(ctx, workflowStartKey{}, workflowStart{key: stringFrom(input, "checkpoint_key"), task: stringFrom(input, "task_id")})
+	var out any
+	var err error
+	if hash := stringFrom(input, "expected_source_hash"); hash != "" {
+		out, err = h.service.runNamedWorkflowPinned(ctx, name, hash, vars, nsPtr)
+	} else {
+		out, err = h.service.runNamedWorkflow(ctx, name, vars, nsPtr)
+	}
 	duration := time.Since(start).Milliseconds()
 	row := map[string]any{
 		"id":            fmt.Sprintf("%x", sha256.Sum256([]byte(fmt.Sprintf("%s:%d", name, start.UnixNano()))))[:16],
@@ -1032,12 +1040,17 @@ func (h controlPlaneGraphQL) runWorkflow(ctx context.Context, root core.ManagedM
 	}
 	row["status"] = "ok"
 	row["result_json"] = mustMarshalString(out)
+	summary, nextAction := "Workflow execution completed.", "Continue with the workflow result; query gj_runtime again if follow-up state is uncertain."
+	if checkpoint, ok := out.(*workflowStartResult); ok {
+		row["id"], row["status"] = checkpoint.ExecutionID, checkpoint.Status
+		summary, nextAction = "Workflow checkpoint located.", "Check the review in Inbox or the original chat."
+	}
 	h.service.recordRuntimeEvent(ctx, runtimeEvent{
 		Phase:      "workflow",
 		Status:     runtimeStatusReady,
 		Severity:   "info",
-		Summary:    "Workflow execution completed.",
-		NextAction: "Continue with the workflow result; query gj_runtime again if follow-up state is uncertain.",
+		Summary:    summary,
+		NextAction: nextAction,
 		DurationMS: duration,
 		Details:    map[string]any{"workflow_name": name, "namespace": namespace},
 	})

@@ -2506,6 +2506,10 @@ func startSQLiteWatchCore(t *testing.T, svc *graphjinService, db *sql.DB) {
 			core.OptionSetManagedMutationHandler("app", reviewControlPlane{service: svc}),
 		)
 	}
+	if svc.conf().workflowsEnabled() {
+		plane := controlPlaneGraphQL{service: svc}
+		opts = append(opts, core.OptionSetManagedQueryHandler("app", plane), core.OptionSetManagedMutationHandler("app", plane))
+	}
 	gj, err := core.NewGraphJin(&svc.conf().Core, db, opts...)
 	if err != nil {
 		t.Fatalf("start GraphJin core: %v", err)
