@@ -1,5 +1,5 @@
 import React from "react";
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { BadgeCheck, Eye, RefreshCw, Users } from "lucide-react";
 
 import { Panel } from "../components/ui";
@@ -105,11 +105,13 @@ export function Review({ review, act, busy, preview, queueOnly }) {
 }
 
 export function TeamMetrics({ query, disabled }) {
-  const { team_defaults: defaults = [], publishing_teams: teams = [], reviews = [] } = query.data || {};
+  const client = useQueryClient();
+  const { organization_defaults: organization = [], team_defaults: defaults = [], publishing_teams: teams = [], reviews = [] } = query.data || {};
   const decision = useMutation({
     mutationFn: changePersonalMetric,
     onMutate: () => query.dataUpdatedAt,
     onSuccess: async (data) => {
+      if (data.action) await client.invalidateQueries({ queryKey: ["reviews"] });
       if (data.action || (data.verdict && data.verdict !== "passed")) await query.refetch();
     },
     onError: () => query.refetch(),
@@ -120,6 +122,27 @@ export function TeamMetrics({ query, disabled }) {
   const preview = fresh && result?.preview ? { id: decision.variables.id, value: result.preview } : null;
   return (
     <>
+      {organization.length > 0 && (
+        <Panel title="Organization defaults">
+          <p className="mb-4 text-sm leading-5 text-muted-foreground">DeepORG uses these calculations when you have no matching personal or team definition. Your data permissions still apply.</p>
+          <ul className="divide-y divide-border text-sm">
+            {organization.map((d) => (
+              <li key={d.id} className="grid min-w-0 gap-2 py-4 first:pt-0 last:pb-0">
+                <h3 className="font-medium text-heading">{d.name}</h3>
+                <Formula>{d.calculation}</Formula>
+                <div className="flex flex-wrap items-center gap-2">
+                  <Button size="sm" variant="secondary" disabled={busy}
+                    onClick={() => decision.mutate({ action: "check_organization", id: d.id })}>
+                    <RefreshCw aria-hidden="true" />Check organization default
+                  </Button>
+                  {result?.verdict && decision.variables.id === d.id && (fresh || result.verdict !== "passed") &&
+                    <span role="status" className="text-xs">{result.verdict === "passed" ? "The calculation matches." : "Couldn’t verify the organization default."}</span>}
+                </div>
+              </li>
+            ))}
+          </ul>
+        </Panel>
+      )}
       {defaults.length > 0 && (
         <Panel title="Team defaults">
           <p className="mb-4 text-sm leading-5 text-muted-foreground">These calculations apply in chat when you have no personal definition. Ask for a team by name to use its default for one question.</p>

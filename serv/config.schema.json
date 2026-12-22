@@ -1592,6 +1592,13 @@
 		},
 		"MemoryConfig": {
 			"properties": {
+				"organization_metrics": {
+					"items": {
+						"$ref": "#/$defs/OrganizationMetricConfig"
+					},
+					"type": "array",
+					"title": "Metrics eligible for organization defaults"
+				},
 				"metric_publishers": {
 					"items": {
 						"$ref": "#/$defs/MetricPublisherConfig"
@@ -1729,6 +1736,29 @@
 			"additionalProperties": false,
 			"type": "object",
 			"description": "OperationOverride applies presentation, classification, and mutation-policy settings to an operation."
+		},
+		"OrganizationMetricConfig": {
+			"properties": {
+				"name": {
+					"type": "string",
+					"title": "Shared metric name"
+				},
+				"teams": {
+					"items": {
+						"type": "string"
+					},
+					"type": "array",
+					"minItems": 2,
+					"title": "Teams whose publishers must agree"
+				}
+			},
+			"additionalProperties": false,
+			"type": "object",
+			"required": [
+				"name",
+				"teams"
+			],
+			"description": "OrganizationMetricConfig defines the approval scope, never a calculation."
 		},
 		"PartitionConfig": {
 			"properties": {

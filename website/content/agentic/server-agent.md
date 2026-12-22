@@ -533,6 +533,45 @@ or `rule` for the expert queue. Send the current version with every change.
 
 {{< verified by="TestDecisionMemoryConsentScopeAndReplay" file="serv/review_rules_test.go" >}}
 
+## Set up organization defaults
+
+Choose which teams must agree on a metric. Each team needs a publisher
+group. In this example, a Finance publisher must belong to both Finance
+and Accountants. A Sales publisher must belong to Sales and Sales leads.
+
+```yaml
+identity:
+  group_claims: [groups]
+memory:
+  enabled: true
+  metric_teams: [Finance, Sales]
+  metric_publishers:
+    - team: Finance
+      group: Accountants
+    - team: Sales
+      group: Sales leads
+  organization_metrics:
+    - name: MRR
+      teams: [Finance, Sales]
+```
+
+Use the same name on each published team definition. DeepORG checks that
+the sources, columns, filters and units match. Every team must endorse
+through a different person. An administrator has to meet the same group
+requirements to vote. Leaving out `organization_metrics` disables sharing
+across teams.
+
+The default applies within one account and namespace. Private chats
+run the calculation with the reader's current permissions. Reviewers
+see which teams have endorsed. Individual votes, private answers and
+preview amounts stay out of the published definition.
+
+Use `gj_review` with `kind` equal to `consensus` for these proposals.
+[Follow the review steps in the console.](/agentic/lead-agent/#how-to-publish-an-organization-default)
+
+{{< verified by="TestOrganizationMetricConfig" file="serv/metric_consensus_test.go" >}}
+{{< verified by="TestOrganizationMetricAccess" file="serv/metric_consensus_test.go" >}}
+
 ## Workflow checkpoints
 
 A checkpoint lets two deployed JavaScript files share one team decision.

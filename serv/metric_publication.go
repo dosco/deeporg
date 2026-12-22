@@ -15,7 +15,8 @@ import (
 // One compare-and-set per team and normalized metric. Endorsements point
 // to live suggestions. Published revisions survive contributor withdrawal.
 type metricPublication struct {
-	Decision      *decisionRule `json:"decision,omitempty"`
+	Consensus     *metricConsensus `json:"consensus,omitempty"`
+	Decision      *decisionRule    `json:"decision,omitempty"`
 	team, version string
 	Name          string             `json:"name"`
 	Pending       *metricEndorsement `json:"pending,omitempty"`
@@ -60,7 +61,7 @@ type metricReview struct {
 	Previous          *metricDefaultView `json:"previous,omitempty"`
 }
 
-var errPublicationChanged = errors.New("The team definition or its support changed. Refresh before deciding")
+var errPublicationChanged = errors.New("The definition or its support changed. Refresh before deciding")
 
 func metricPublicationDDL(dbType, schema string) []string {
 	table := artifactTableName(dbType, schema, "metric_publications")
@@ -83,6 +84,10 @@ func (s *graphjinService) metricPublications(ctx context.Context, ns string, tea
 		return nil, nil
 	}
 	byScope, args, vars := metricScopeFilter(ctx, ns, teams, subject)
+	return s.readPublications(ctx, byScope, args, vars)
+}
+
+func (s *graphjinService) readPublications(ctx context.Context, byScope map[string]string, args string, vars map[string]any) ([]metricPublication, error) {
 	rows, err := s.internalStoreAllRows(ctx, "metric_publications", args, "id team_scope version document", vars)
 	if err != nil {
 		return nil, fmt.Errorf("read team definitions: %w", err)
@@ -90,8 +95,8 @@ func (s *graphjinService) metricPublications(ctx context.Context, ns string, tea
 	out := make([]metricPublication, 0, len(rows))
 	for _, row := range rows {
 		scope := stringMapValue(row, "team_scope")
-		team := byScope[scope]
-		if team == "" {
+		team, ok := byScope[scope]
+		if !ok {
 			continue
 		}
 		var p metricPublication
@@ -108,13 +113,20 @@ func (s *graphjinService) metricPublications(ctx context.Context, ns string, tea
 }
 
 func (s *graphjinService) saveMetricPublication(ctx context.Context, ns string, p metricPublication) (string, error) {
+	if p.Consensus != nil || !slices.Contains(s.metricPublishingTeams(ctx), p.team) {
+		return "", errMetricDisabled
+	}
+	return s.writePublication(ctx, metricTeamScope(ctx, ns, p.team), p)
+}
+
+// Both publication paths use one versioned record per scope and term.
+func (s *graphjinService) writePublication(ctx context.Context, scope string, p metricPublication) (string, error) {
 	db, kind, _, ok := s.artifactDB()
-	if !ok || !slices.Contains(s.metricPublishingTeams(ctx), p.team) {
+	if !ok {
 		return "", errMetricDisabled
 	}
 	table := artifactTableName(kind, s.conf().Core.EffectiveArtifactsConfig().Schema, "metric_publications")
 	arg := func(i int) string { return taskVerifySQLPlaceholder(kind, i) }
-	scope := metricTeamScope(ctx, ns, p.team)
 	key, version := publicationKey(scope, p.Name), taskRandomHex()
 	doc, err := json.Marshal(p)
 	if err != nil {
@@ -245,7 +257,7 @@ func (s *graphjinService) checkTeamMetric(ctx context.Context, ns, team string, 
 	if err != nil || selected.revision.ID != m.ID {
 		return "selection_changed"
 	}
-	resp := s.executeSelectedMetric(ctx, req, selected.revision, team)
+	resp := s.executeSelectedMetric(ctx, req, selected.revision, metricOrigin{team: team})
 	return s.checkMetricReplay(ctx, ns, m, resp, "team_metric")
 }
 

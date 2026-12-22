@@ -1000,12 +1000,78 @@ chooses an answer. Guidance never selects a choice, resumes a workflow,
 or approves a write by itself. An expert can use `withdraw_rule` in
 Memory even when the source cases have gone away.
 
+### Cross-team consensus and organization defaults
+
+For each [configured metric](CONFIG.md#organization-defaults), the service
+compares the named teams' **published** definitions within the account
+and namespace. A team can start with a community suggestion or a reviewed
+decision. A draft, an individual answer or a suggestion alone cannot
+count as agreement. Reviewer guidance and approvals stay local.
+
+**Inbox → Organization proposals** shows each eligible publisher which
+team they represent. **Memory** also includes published proposals.
+One person may see both Finance and Sales cards. They can endorse for
+only one team. A different authorized publisher must represent each
+remaining team. Administrators and agents have no implicit vote.
+
+```graphql
+query OrganizationProposals {
+  gj_review(where: {kind: {eq: "consensus"}}) {
+    id kind title status version actions detail
+  }
+}
+```
+
+The response includes the represented `team`, participating `teams`,
+`missing` and `endorsed` team names, and whether a prior publication is
+`paused`. A missing definition yields `waiting`. Different calculations
+yield `conflict`. Neither exposes another team's formula. Matching means
+the same normalized name, data source, aggregate, typed filters, column
+types and unit. Matching initials or today's totals are insufficient.
+
+Use the [review mutation](#decision-memory-and-team-rules) with the row ID
+and an input such as `{"action":"endorse_organization","expected_version":"…"}`.
+Re-read after every change. The server derives the team and formula.
+A stale version or lost authority blocks the action.
+
+| Action | Effect |
+| --- | --- |
+| `validate_organization` | Replay the generated check with your access. Only you see the live amount in `detail.preview`. |
+| `assist_organization` | Ask the lead to explain the calculation and flag an exception. The review selector checks the explanation. The models see the name and common formula, without votes, team lists or results. The response in `detail.draft` is advisory and private. |
+| `endorse_organization` | Check the proposed definition and record one endorsement for your team. Every team must endorse to move from `proposed` to `ready`. |
+| `retract_endorsement` | Remove your team's endorsement before publication. |
+| `publish_organization` | A participating publisher rechecks a ready proposal and makes the default available in chat. |
+| `withdraw_organization` | A participating publisher removes the shared default and all endorsements. Team definitions stay in place. |
+
+A new revision or withdrawal by a participating team invalidates the
+agreement, even if the same formula is later restored. The service checks
+the current policy, grants and source revisions on reads. Endorsements
+are historical decisions. A publisher who loses access to the data
+can still retract an endorsement or withdraw a default without seeing
+the calculation. Removing a person from a group prevents new
+actions and does not erase earlier decisions.
+
+In ordinary private web chat, a personal match wins, then an applicable
+team default. A disagreement between teams prompts for a choice. An
+explicit team request or blocked match never switches to the organization
+default. If only the organization has published MRR and you ask for
+“MRR for Support”, DeepORG tells you the team definition is missing.
+Otherwise, DeepORG can answer using the organization calculation
+with the caller's current data permissions and label it in `organization_metric`
+evidence. The fallback works for someone outside the participating teams.
+
+**Memory → Organization defaults** shows the same accessible definitions
+as `organization_defaults` on `GET /api/v1/agent/metrics`. To run the
+saved check, POST `{"action":"check_organization","id":"<revision>"}` to
+that endpoint. The result contains a verdict. Published definitions do
+not include reviewers, underlying contributions or cached totals.
+
 ### Live review evaluations
 
 Run `scripts/agent-review-eval.sh` with `TYPESAFE_API_KEY` and
 `OPENAI_API_KEY` set in the shell or the repository's `.env`. It uses
 an isolated SQLite fixture and paid model calls. The default models are
-`jev-latest` for decisions and `gpt-4.1` for investigation and chat.
+`jev-latest` for decisions and `gpt-6-luna` for investigation, drafting and chat.
 Set `GJ_REVIEW_SELECTOR=lead` to test the general model alone,
 `GJ_REVIEW_MODEL` to change the OpenAI model, or `GJ_REVIEW_REPEATS=3`
 to repeat every case. The script fails on any missed case.
@@ -1033,6 +1099,9 @@ The rule case starts from two shared Finance decisions. It requires an
 editable draft that preserves the chosen status and asks about an exception.
 It checks that endorsement alone leaves a teammate's chat unchanged, then
 publishes and verifies a fresh answer after changing the source data.
+The organization case asks the lead and selector for an expert brief,
+confirms that no endorsement was cast, obtains two human endorsements
+and tests the published fallback with a new reader and a changed total.
 
 ### Write Approvals
 

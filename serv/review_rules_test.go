@@ -353,6 +353,10 @@ func TestDecisionMemorySaaSOpsConfig(t *testing.T) {
 		!slices.ContainsFunc(c.Memory.MetricPublishers, func(p MetricPublisherConfig) bool { return p.Team == "Finance" && p.Group == "Accountants" }) {
 		t.Fatal("missing Finance rule settings")
 	}
+	if len(c.Memory.OrganizationMetrics) != 1 || c.Memory.OrganizationMetrics[0].Name != "MRR" ||
+		!slices.Equal(c.Memory.OrganizationMetrics[0].Teams, []string{"Finance", "Sales"}) {
+		t.Fatal("missing MRR agreement settings")
+	}
 	if validateReviewRoutes([]ReviewRoute{{Name: "R", Group: "Team", RuleTeam: " invalid "}}) == nil {
 		t.Fatal("invalid rule team")
 	}

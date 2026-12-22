@@ -1610,6 +1610,7 @@ memory:
 | `memory.max_per_owner` | integer | `200` | Maximum memories per owner |
 | `memory.metric_teams` | string list | `[]` | Eligible verified groups for metric suggestions. Empty allows all verified groups. Names match exactly. |
 | `memory.metric_publishers` | list of team and group pairs | `[]` | Grants publishing authority to people in both the business team and its publisher group. No one can publish until you configure a grant. |
+| `memory.organization_metrics` | list of names and teams | `[]` | Opt in to organization defaults for metrics that require agreement across two or more teams. |
 | `memory.metric_suggestion_threshold` | integer | `3` | Minimum distinct contributors per team and calculation. The minimum configurable threshold is 2. |
 
 In source mode, set `identity.group_claims` to the claims your identity
@@ -1715,6 +1716,48 @@ checked when sharing, reading guidance or acting as an expert. Removing a
 person from a group does not rewrite earlier decisions. See
 [decision memory](AGENTIC.md#decision-memory-and-team-rules) for withdrawal,
 the review API and limits on automatic calculations.
+
+### Organization defaults
+
+Name each metric and the teams that must agree. Keep memory, threads,
+artifacts and the review inbox enabled. The example uses verified
+`groups` claims. Merge the entries into your existing settings.
+
+```yaml
+identity:
+  group_claims: [groups]
+memory:
+  enabled: true
+  metric_teams: [Finance, Sales]
+  metric_publishers:
+    - team: Finance
+      group: Accountants
+    - team: Sales
+      group: Sales leads
+  organization_metrics:
+    - name: MRR
+      teams: [Finance, Sales]
+```
+
+Each named team must be eligible for metrics and have a publishing
+grant. Use distinct team names and unambiguous metric names, including
+initials. Omit `organization_metrics` to keep team definitions separate.
+The [SaaS demo](examples/saas-ops/agentic.yml) includes this policy.
+
+The list defines who must agree and lets those teams' publishers see
+one another's participation. It does not set a formula. A Finance
+representative needs Finance and Accountants membership. A different
+Sales representative needs Sales and Sales leads. They need permission
+to read the calculation, update memory and use `gj_review`. Each team
+publishes the same named metric and endorses the common calculation.
+An explicit publication makes it available to users with data access
+in that account and namespace, including users outside those teams.
+
+A change to the participating teams, publisher groups or published team
+revisions prevents an old agreement from applying to the new setup.
+Withdraw a default in Memory to clear its endorsements permanently.
+See [the review process](AGENTIC.md#cross-team-consensus-and-organization-defaults)
+for precedence, revalidation and withdrawal.
 
 ### Task and routine reviews
 

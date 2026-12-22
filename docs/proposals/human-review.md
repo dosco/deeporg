@@ -27,6 +27,12 @@ conflicting answers. Models can draft a note. An expert validates,
 endorses and publishes the choice. Supported calculations become team
 defaults. All other rules guide a person making the next decision.
 
+Increment 6 adds [cross-team consensus](../../AGENTIC.md#cross-team-consensus-and-organization-defaults).
+For each configured metric, DeepORG compares published team calculations.
+A different publisher must endorse for each team. A separate publication
+makes the common calculation available when no personal or team definition
+applies. A team revision or withdrawal pauses the shared default.
+
 ## What a person should experience
 
 > Prepare today's support escalation list. Ask Support how to prioritize
@@ -309,6 +315,7 @@ still run without suspension.
 | 3. Agent-assisted routing | Rank multiple eligible groups, explain the route, support a pass or context request, and let a reviewer compare alternatives | Test ambiguous and unknown domains, misleading evidence, abstention and human overrides. Compare against deterministic routing on held-out cases |
 | 4. Longer work | Linked tasks, recurring routines, service delegations and explicit workflow boundaries | Restart before and after accepting an answer, compete across replicas, revoke access, change a workflow and retry a busy thread. Verify no missed answer or repeated effect |
 | 5. Decision memory | Shared evidence, assisted drafts, replay, endorsement and publication | Count different requesters, reject stale or divided evidence, validate the selected calculation and check a teammate's fresh answer. Require human confirmation for guidance. |
+| 6. Organization defaults | Compare published calculations, gather independent team endorsements, publish or withdraw | Block disagreement, duplicate voters, stale revisions and unauthorized access. Check personal and team precedence and replay with current data. |
 
 Every increment includes the web UI, API documentation, operator setup,
 and tests. Use scripted model responses for repeatable Go tests, actual

@@ -510,17 +510,24 @@ func (c DiscoveryCacheConfig) enabled() bool {
 	return c.Enabled == nil || *c.Enabled
 }
 
+// OrganizationMetricConfig defines the approval scope, never a calculation.
+type OrganizationMetricConfig struct {
+	Name  string   `mapstructure:"name" jsonschema:"title=Shared metric name,required"`
+	Teams []string `mapstructure:"teams" jsonschema:"title=Teams whose publishers must agree,required,minItems=2"`
+}
+
 // MemoryConfig configures agent memory: short personal or team facts stored as
 // memory artifacts and recalled into each agent run. Recall ranks with the
 // catalog_search.semantic embedder when it is enabled and falls back to
 // keyword overlap otherwise.
 type MemoryConfig struct {
-	MetricPublishers          []MetricPublisherConfig `mapstructure:"metric_publishers" jsonschema:"title=Groups allowed to publish metric defaults for their teams"`
-	MetricSuggestionThreshold int                     `mapstructure:"metric_suggestion_threshold" jsonschema:"title=Independent contributors per team suggestion,default=3,minimum=2"`
-	MetricTeams               []string                `mapstructure:"metric_teams" jsonschema:"title=Eligible group claims for metric contributions,description=An empty list allows all verified groups"`
-	Enabled                   bool                    `mapstructure:"enabled" jsonschema:"title=Enable Agent Memory,description=Parsed dev and agentic configs default to enabled when artifacts are enabled"`
-	RecallLimit               int                     `mapstructure:"recall_limit" jsonschema:"title=Recalled Memories Per Run,default=5"`
-	MaxPerOwner               int                     `mapstructure:"max_per_owner" jsonschema:"title=Max Memories Per Owner,default=200"`
+	OrganizationMetrics       []OrganizationMetricConfig `mapstructure:"organization_metrics" jsonschema:"title=Metrics eligible for organization defaults"`
+	MetricPublishers          []MetricPublisherConfig    `mapstructure:"metric_publishers" jsonschema:"title=Groups allowed to publish metric defaults for their teams"`
+	MetricSuggestionThreshold int                        `mapstructure:"metric_suggestion_threshold" jsonschema:"title=Independent contributors per team suggestion,default=3,minimum=2"`
+	MetricTeams               []string                   `mapstructure:"metric_teams" jsonschema:"title=Eligible group claims for metric contributions,description=An empty list allows all verified groups"`
+	Enabled                   bool                       `mapstructure:"enabled" jsonschema:"title=Enable Agent Memory,description=Parsed dev and agentic configs default to enabled when artifacts are enabled"`
+	RecallLimit               int                        `mapstructure:"recall_limit" jsonschema:"title=Recalled Memories Per Run,default=5"`
+	MaxPerOwner               int                        `mapstructure:"max_per_owner" jsonschema:"title=Max Memories Per Owner,default=200"`
 }
 
 // A publisher must belong to both groups. A business role or a matching
@@ -1257,6 +1264,9 @@ func normalizeAgentConfig(c *Config) error {
 		if !validMetricGroup(grant.Team) || !validMetricGroup(grant.Group) || strings.EqualFold(grant.Team, grant.Group) {
 			return fmt.Errorf("memory.metric_publishers[%d] needs distinct team and group names", i)
 		}
+	}
+	if err := validateOrganizationMetrics(c.Memory); err != nil {
+		return err
 	}
 	if err := gjagent.ValidateStructuredOutputMode(c.Agent.StructuredOutputMode, c.Agent.ResponseFormat); err != nil {
 		return err

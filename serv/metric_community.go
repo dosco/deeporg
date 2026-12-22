@@ -18,6 +18,18 @@ func validMetricGroup(name string) bool {
 		strings.TrimSpace(name) == name && !strings.ContainsAny(name, "\r\n\t")
 }
 
+// Use the same eligibility check for claimed groups and policy teams.
+func (m MemoryConfig) metricTeamAllowed(group string) bool {
+	if !validMetricGroup(group) {
+		return false
+	}
+	if len(m.MetricTeams) > 0 {
+		return slices.Contains(m.MetricTeams, group)
+	}
+	// A publisher group isn't itself a team unless explicitly listed.
+	return !slices.ContainsFunc(m.MetricPublishers, func(g MetricPublisherConfig) bool { return g.Group == group })
+}
+
 // Only verified group claims are eligible. Neither a role nor account
 // membership on its own makes someone a member of a business team.
 func (s *graphjinService) metricTeams(ctx context.Context) []string {
@@ -31,17 +43,12 @@ func (s *graphjinService) metricTeams(ctx context.Context) []string {
 	if account, _ := identityVarString(ctx, "account_id"); strings.TrimSpace(account) == "" && sourceModeNeedsNamespace(&s.conf().Core) {
 		return []string{}
 	}
-	allow := s.conf().Memory.MetricTeams
+	memory := s.conf().Memory
 	teams := []string{}
 	for _, group := range groups {
-		if !validMetricGroup(group) || (len(allow) > 0 && !slices.Contains(allow, group)) {
-			continue
+		if memory.metricTeamAllowed(group) {
+			teams = append(teams, group)
 		}
-		// A publisher group isn't itself a team unless explicitly listed.
-		if len(allow) == 0 && slices.ContainsFunc(s.conf().Memory.MetricPublishers, func(g MetricPublisherConfig) bool { return g.Group == group }) {
-			continue
-		}
-		teams = append(teams, group)
 	}
 	sort.Strings(teams)
 	return slices.Compact(teams)

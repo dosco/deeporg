@@ -246,7 +246,7 @@ calculation, including the filter values. Check those values before you
 contribute. The suggestion leaves out names of contributors, questions and
 results. A personal calculation stays private until you contribute it.
 
-If you ask “What's our MRR?” without a personal or team default, DeepORG offers
+If you ask “What's our MRR?” and no definition applies, DeepORG offers
 matching suggestions in chat. If you belong to both Finance and Sales,
 you can compare their formulas and preview each value using your own
 access. You decide which definition to use.
@@ -470,6 +470,36 @@ the answer for that request. You can withdraw the guidance in **Memory**.
 
 {{< verified by="TestReviewRuleMetricPublication" file="serv/review_rules_test.go" >}}
 {{< verified by="TestReviewRuleGuidance" file="serv/review_rules_test.go" >}}
+
+## How to publish an organization default
+
+Your administrator [sets up the teams for a metric](/agentic/server-agent/#set-up-organization-defaults).
+Suppose Finance and Sales each publish a definition for monthly recurring
+revenue under the name **MRR**. Their experts see **Organization proposals**
+in **Inbox** and **Memory**. If one definition is missing or the calculations
+differ, each team can keep using its own definition.
+
+1. Check which team you represent and read the common calculation.
+   **Check calculation** shows a current result using your access.
+   **Ask DeepORG to explain** sends the metric name and formula to the
+   configured models. You can skip this step.
+2. Choose **Endorse for Finance** if you agree. A different person must
+   endorse for Sales. **Retract endorsement** removes your team's vote.
+3. Once every team has endorsed, a publisher from any of those teams can
+   choose **Publish organization default**. DeepORG checks the calculation
+   again before making it available.
+
+People with access can see and check the formula in **Memory → Organization
+defaults**. Chat uses it when no personal or team definition applies.
+If two of your teams disagree, DeepORG still asks which to use.
+
+Any participating publisher can choose **Withdraw organization default**
+in **Memory**. This clears the endorsements and leaves team defaults in
+place. If a team changes or removes its definition, the shared default
+pauses until the teams agree and publish again.
+
+{{< verified by="TestOrganizationMetricLifecycle" file="serv/metric_consensus_test.go" >}}
+{{< verified by="TestOrganizationMetricWithdrawalAndReapproval" file="serv/metric_consensus_test.go" >}}
 
 ## Threads
 

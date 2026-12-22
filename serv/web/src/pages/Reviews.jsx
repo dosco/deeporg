@@ -39,10 +39,10 @@ export function useDecision(row) {
     gcTime: 0,
     mutationFn: (input) => changeReview({ id: row.id, expected_version: row.version, ...input }),
     onSettled: async (result, error, { action }) => {
-      if (!error && ["preview_review", "recommend", "compare", "match", "assist_rule"].includes(action)) return;
+      if (!error && ["preview_review", "recommend", "compare", "match", "assist_rule", "assist_organization", "validate_organization"].includes(action)) return;
       await client.invalidateQueries({ queryKey: ["reviews"] });
       if (row.task_id || row.detail?.task_id) await client.invalidateQueries({ queryKey: ["mission"] });
-      if (row.kind === "metric" || row.kind === "rule") await client.invalidateQueries({ queryKey: ["personal-metrics"] });
+      if (row.kind === "metric" || row.kind === "rule" || row.kind === "consensus") await client.invalidateQueries({ queryKey: ["personal-metrics"] });
       if (row.kind === "write" || row.kind === "configuration") {
         await client.invalidateQueries({ queryKey: ["notifications"] });
         await client.invalidateQueries({ queryKey: ["notifications-count"] });

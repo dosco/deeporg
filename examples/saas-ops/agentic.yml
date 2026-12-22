@@ -14,10 +14,15 @@ identity:
 
 memory:
   enabled: true
-  metric_teams: [Finance, Support]
+  metric_teams: [Finance, Sales, Support]
   metric_publishers:
     - team: Finance
       group: Accountants
+    - team: Sales
+      group: Sales leads
+  organization_metrics:
+    - name: MRR
+      teams: [Finance, Sales]
 
 review_routes:
   - name: Support

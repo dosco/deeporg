@@ -12,7 +12,7 @@ for name in OPENAI_API_KEY TYPESAFE_API_KEY; do
   fi
 done
 export GJ_REVIEW_LIVE=1
-export GJ_REVIEW_MODEL="${GJ_REVIEW_MODEL:-gpt-4.1}"
+export GJ_REVIEW_MODEL="${GJ_REVIEW_MODEL:-gpt-6-luna}"
 export GJ_REVIEW_SELECTOR="${GJ_REVIEW_SELECTOR:-jev-latest}"
 : "${OPENAI_API_KEY:?Set OPENAI_API_KEY for the lead and worker}"
 if [[ "$GJ_REVIEW_SELECTOR" != lead ]]; then

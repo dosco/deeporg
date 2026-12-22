@@ -58,7 +58,7 @@ func (c metricChat) Run(ctx context.Context, req gjagent.Request) (gjagent.Respo
 		if err != nil {
 			return metricFailure(err), nil
 		}
-		return metricAnswer(req, m, value, !value.Unchanged, ""), nil
+		return metricAnswer(req, m, value, !value.Unchanged, metricOrigin{}), nil
 	}
 	if resp, ok := c.s.answerPersonalMetric(ctx, req); ok {
 		return resp, nil
@@ -261,7 +261,7 @@ func (s *graphjinService) answerScopedMetric(ctx context.Context, req gjagent.Re
 			return metricFailure(err), true
 		}
 		if personal.revision.ID != "" {
-			return s.executeSelectedMetric(ctx, req, personal.revision, ""), true
+			return s.executeSelectedMetric(ctx, req, personal.revision, metricOrigin{}), true
 		}
 	}
 	states, err := s.metricPublications(ctx, req.Namespace, teams, subject)
@@ -291,6 +291,26 @@ func (s *graphjinService) answerScopedMetric(ctx context.Context, req gjagent.Re
 	if err != nil {
 		return metricFailure(err), true
 	}
+	origin := metricOrigin{team: selection.source}
+	// A published organization metric makes a request for a missing
+	// team definition unambiguous. Never substitute the organization
+	// calculation or let the general agent guess the requested formula.
+	if selection.revision.ID == "" && expectedID == "" {
+		org, err := s.organizationDefaults(ctx, req.Namespace, subject)
+		if err != nil {
+			return metricFailure(errMetricUnavailable), true
+		}
+		if len(org) > 0 {
+			if team != "" {
+				return missingTeamMetric(subject), true
+			}
+			selection, err = (metricChoices{organization: org}).selectMetric(req.Instruction, "", func(d metricDefinition) bool { return s.visibleMetricRule(ctx, d) })
+			if err != nil {
+				return metricFailure(err), true
+			}
+			origin = metricOrigin{organization: true}
+		}
+	}
 	m := selection.revision
 	if expectedID != "" && expectedID != m.ID {
 		return metricFailure(errPublicationChanged), true
@@ -302,7 +322,7 @@ func (s *graphjinService) answerScopedMetric(ctx context.Context, req gjagent.Re
 			if personal, matchErr := matchMetric(b.Active, subject); len(states) == 0 && personal.ID == "" && matchErr == nil {
 				return gjagent.Response{}, false
 			}
-			return gjagent.Response{Status: gjagent.StatusNeedsClarification, Answer: "I couldn't find a published team definition for " + subject + "."}, true
+			return missingTeamMetric(subject), true
 		}
 		if !s.canChangeMetric(ctx, systemActionInsert) {
 			return gjagent.Response{}, false
@@ -326,17 +346,27 @@ func (s *graphjinService) answerScopedMetric(ctx context.Context, req gjagent.Re
 			Evidence: map[string]any{"metric_suggestions": ids},
 		}, true
 	}
-	return s.executeSelectedMetric(ctx, req, m, selection.source), true
+	return s.executeSelectedMetric(ctx, req, m, origin), true
 }
 
-func (s *graphjinService) executeSelectedMetric(ctx context.Context, req gjagent.Request, m metricRevision, team string) gjagent.Response {
+func missingTeamMetric(subject string) gjagent.Response {
+	return gjagent.Response{Status: gjagent.StatusNeedsClarification, Answer: "I couldn't find a published team definition for " + subject + "."}
+}
+
+// A verified team can itself be named "organization".
+type metricOrigin struct {
+	team         string
+	organization bool
+}
+
+func (s *graphjinService) executeSelectedMetric(ctx context.Context, req gjagent.Request, m metricRevision, origin metricOrigin) gjagent.Response {
 	d := m.Rule
 	query, vars := d.query()
 	value, err := s.readMetric(ctx, req.Namespace, query, vars, d.Table, d.Operation+"_"+d.Column)
 	if err != nil {
 		return metricFailure(err)
 	}
-	return metricAnswer(req, m, value, false, team)
+	return metricAnswer(req, m, value, false, origin)
 }
 
 func metricDisplay(value, unit string) string {
@@ -363,10 +393,13 @@ func metricDisplay(value, unit string) string {
 	return "$" + whole + "." + fraction
 }
 
-func metricAnswer(req gjagent.Request, m metricRevision, read metricExecution, saved bool, team string) gjagent.Response {
+func metricAnswer(req gjagent.Request, m metricRevision, read metricExecution, saved bool, origin metricOrigin) gjagent.Response {
+	team := origin.team
 	amount := metricDisplay(read.Value, m.Rule.Unit)
 	source, label := "personal_metric", "your personal definition"
-	if team != "" {
+	if origin.organization {
+		source, label = "organization_metric", "the organization default"
+	} else if team != "" {
 		source, label = "team_metric", "the "+team+" team default"
 	}
 	action := gjagent.ActionEvent{
@@ -387,7 +420,7 @@ func metricAnswer(req gjagent.Request, m metricRevision, read metricExecution, s
 	details := map[string]any{"revision": m.ID, "name": m.Rule.Name, "action": action.Index, "execution_id": read.ID}
 	if team != "" {
 		details["team"] = team
-	} else {
+	} else if !origin.organization {
 		details["saved"] = saved
 	}
 	return gjagent.Response{Status: gjagent.StatusAnswered, Answer: answer,

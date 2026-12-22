@@ -103,3 +103,68 @@ it("prevents endorsing an unsaved change to the expert note", async () => {
   expect(screen.getByRole("button", { name: "Endorse rule" })).toBeDisabled();
   expect(screen.getByRole("button", { name: "Revise draft" })).toBeEnabled();
 });
+
+const proposal = { id: "consensus_fin", kind: "consensus", title: "MRR", version: "one", status: "proposed",
+  actions: ["validate_organization", "assist_organization", "endorse_organization"],
+  detail: { team: "Finance", teams: ["Finance", "Sales"], calculation: detail.calculation, endorsed: ["Sales"] } };
+
+it("checks the calculation and asks for a brief before explicitly endorsing and publishing", async () => {
+  const user = userEvent.setup();
+  const rows = [proposal];
+  const commands = show(<Queue />, rows, ({ action }) => {
+    if (action === "validate_organization") return { version: "one", detail: { preview: "$14,600.00" } };
+    if (action === "assist_organization") return { version: "one", detail: { draft: "What about trials?" } };
+    rows[0] = action === "endorse_organization" ? { ...proposal, version: "two", status: "ready",
+      actions: ["publish_organization", "retract_endorsement"], detail: { ...proposal.detail, endorsed: ["Finance", "Sales"] } }
+      : { ...proposal, status: "published", version: "three", actions: ["withdraw_organization"] };
+    return rows[0];
+  });
+  const click = async (name) => user.click(await screen.findByRole("button", { name }));
+  expect(await screen.findByText("You represent Finance")).toBeVisible();
+  expect(screen.queryByText("Publish organization default")).toBeNull();
+  await click("Check calculation");
+  expect(await screen.findByText(/With your access · \$14,600/)).toBeVisible();
+  await click("Ask DeepORG to explain");
+  expect(await screen.findByText("What about trials?")).toBeVisible();
+  await click("Endorse for Finance");
+  expect(await screen.findByText(/2 of 2 teams/)).toBeVisible();
+  expect(screen.queryByText("What about trials?")).toBeNull();
+  await click("Publish organization default");
+  expect(commands.map((c) => c.input)).toEqual(["validate_organization", "assist_organization", "endorse_organization", "publish_organization"]
+    .map((action, i) => ({ action, expected_version: i === 3 ? "two" : "one" })));
+  await waitFor(() => expect(screen.queryByText("Organization proposals")).toBeNull());
+});
+
+it("shows missing defaults and paused disagreements without voting controls", async () => {
+  show(<Queue />, [{ ...proposal, status: "conflict", detail: { ...proposal.detail, paused: true, calculation: null }, actions: null },
+    { ...proposal, id: "waiting", status: "waiting", actions: null, detail: { ...proposal.detail, calculation: null, missing: ["Sales"] } }]);
+  expect(await screen.findByText(/organization default is paused/)).toBeVisible();
+  expect(screen.getByText(/different calculations/)).toBeVisible();
+  expect(screen.getByText(/published team default from Sales/)).toBeVisible();
+  expect(screen.queryByRole("button")).toBeNull();
+});
+
+it("confirms withdrawal in Memory without changing a team default", async () => {
+  const user = userEvent.setup();
+  const rows = [{ ...proposal, status: "published", actions: ["withdraw_organization"] }];
+  const commands = show(<DecisionMemory identityKey="c" />, rows, () => { rows[0] = proposal; return proposal; });
+  await user.click(await screen.findByText("Withdraw organization default"));
+  expect(commands).toEqual([]);
+  await user.click(screen.getByText("Confirm withdrawal"));
+  expect(await screen.findByText("Endorse for Finance")).toBeVisible();
+  expect(commands[0]).toEqual({ id: proposal.id, input: { action: "withdraw_organization", expected_version: "one" } });
+});
+
+it("lets a publisher withdraw an inaccessible default without showing a formula or preview", async () => {
+  const user = userEvent.setup();
+  const rows = [{ ...proposal, status: "published", detail: { ...proposal.detail, calculation: undefined },
+    actions: ["withdraw_organization"] }];
+  show(<DecisionMemory identityKey="restricted" />, rows);
+  expect(await screen.findByText(/unavailable with your current access/)).toBeVisible();
+  expect(screen.queryByText(detail.calculation)).toBeNull();
+  expect(screen.queryByText("Check calculation")).toBeNull();
+  await user.click(screen.getByText("Withdraw organization default"));
+  expect(screen.getByText("Confirm withdrawal")).toBeVisible();
+  await user.click(screen.getByText("Cancel"));
+  expect(screen.queryByText("Confirm withdrawal")).toBeNull();
+});

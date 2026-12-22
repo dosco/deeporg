@@ -264,3 +264,15 @@ it("confirms rollback and drops stale publishing controls on a conflict", async 
   expect(screen.queryByRole("button", { name: "Unpublish" })).toBeNull();
   expect(requests).toEqual([{ action: "rollback", team: "Finance", id: "pub1", version: "v3" }]);
 });
+
+it("lets a reader without team membership check an organization default", async () => {
+  const entry = { id: "org1", name: "MRR", calculation: "sum of mrr_cents on subscriptions" };
+  const fetch = vi.fn(async (url, options) => Response.json(options?.body
+    ? { verdict: "passed" } : { metrics: [], organization_defaults: [entry] }));
+  vi.stubGlobal("fetch", fetch);
+  render(<QueryClientProvider client={new QueryClient()}><PersonalMetrics identityKey="reader" /></QueryClientProvider>);
+  expect(await screen.findByText(entry.calculation)).toBeVisible();
+  await userEvent.setup().click(screen.getByRole("button", { name: "Check organization default" }));
+  expect(await screen.findByText("The calculation matches.")).toBeVisible();
+  expect(JSON.parse(fetch.mock.calls[1][1].body)).toEqual({ action: "check_organization", id: entry.id });
+});

@@ -73,6 +73,18 @@ func (s *graphjinService) metricSource(ctx context.Context, messageID string) (q
 
 func (s *graphjinService) metricCommand(ctx context.Context, ns string, cmd metricCommand) (any, error) {
 	switch cmd.Action {
+	case "check_organization":
+		defaults, err := s.organizationDefaults(ctx, ns, "")
+		if err != nil {
+			return nil, err
+		}
+		for _, m := range defaults {
+			if m.ID == cmd.ID && s.visibleMetricRule(ctx, m.Rule) {
+				verdict, _ := s.checkOrganizationMetric(ctx, ns, m)
+				return map[string]string{"verdict": verdict}, nil
+			}
+		}
+		return nil, errPublicationChanged
 	case "endorse", "publish", "cancel_endorsement", "unpublish", "rollback", "preview_review", "check_default":
 		return s.metricPublicationCommand(ctx, ns, cmd)
 	case "share", "withdraw":
@@ -175,12 +187,23 @@ func (s1 *HttpService) AgentMetrics(ah auth.HandlerFunc, ns *string) http.Handle
 				fail(500, "Could not read team defaults")
 				return
 			}
+			org, err := s.organizationDefaults(ctx, namespace, "")
+			if err != nil {
+				fail(500, "Could not read organization defaults")
+				return
+			}
+			shared := make([]metricView, 0, len(org))
+			for _, m := range org {
+				if s.visibleMetricRule(ctx, m.Rule) {
+					shared = append(shared, viewMetric(m))
+				}
+			}
 			suggestions = slices.DeleteFunc(suggestions, func(item metricSuggestion) bool {
 				return slices.Contains(b.Dismissed, item.ID) || conflictsWithPersonalMetric(b.Active, item.rule)
 			})
 			writeJSONStatus(w, 200, map[string]any{
 				"metrics": out, "writable": s.canChangeMetric(ctx, systemActionInsert),
-				"team_defaults": defaults, "publishing_teams": publishers, "reviews": reviews,
+				"organization_defaults": shared, "team_defaults": defaults, "publishing_teams": publishers, "reviews": reviews,
 				"teams": teams, "suggestions": suggestions, "threshold": s.metricThreshold(),
 				"can_share": len(teams) > 0 && s.canChangeMetric(ctx, systemActionUpdate),
 			})

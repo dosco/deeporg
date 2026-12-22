@@ -66,6 +66,18 @@ Once an expert endorses and publishes the calculation, teammates can ask “What
 
 {{< endband >}}
 
+{{< band label="Across teams" title="How teams agree on a shared calculation" >}}
+
+Suppose someone in Support asks “What’s our monthly recurring revenue?” Finance and Sales both count active subscriptions. DeepORG checks that their published calculations use the same data and filters. Two different formulas can give the same total today and disagree tomorrow.
+
+An expert from each team checks the calculation and endorses it. One of them then publishes it for the organization. Support gets a fresh answer using the data they can see. Anyone with a personal or team definition keeps it.
+
+If Sales changes its calculation, DeepORG stops using the shared default until both teams agree again.
+
+[See how teams review a shared calculation.](/agentic/lead-agent/#how-to-publish-an-organization-default)
+
+{{< endband >}}
+
 {{< band label="Limits" title="A decision applies to one request." >}}
 
 Choosing “Hold for Finance” changes the recommendation for this batch. It doesn’t charge anyone, contact a customer or change the rule for the next batch. A proposed change to your data goes through [your normal approval rules](/why/your-rules/).

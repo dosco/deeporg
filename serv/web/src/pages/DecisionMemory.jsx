@@ -5,6 +5,7 @@ import { Check, History, Sparkles, Users } from "lucide-react";
 import { Button } from "../components/ui/button";
 import { listDecisionMemory } from "../services/agent";
 import { DecisionConsent, useDecision } from "./Reviews";
+import { ConsensusCard } from "./OrganizationMetrics";
 
 const card = "soft-card grid min-w-0 gap-3 p-4 text-sm leading-5 [overflow-wrap:anywhere] sm:p-5";
 const note = "text-xs leading-5 text-muted-foreground";
@@ -14,6 +15,7 @@ function useMemoryRows(identityKey, kind, enabled = true) {
   return useQuery({
     queryKey: ["reviews", identityKey, "memory", kind], queryFn: () => listDecisionMemory(kind),
     enabled, retry: false, gcTime: 0, refetchOnWindowFocus: "always",
+    refetchInterval: (query) => kind === "consensus" && query.state.data?.length ? 30000 : false,
   });
 }
 
@@ -33,7 +35,7 @@ function Decision({ row }) {
 }
 
 export function DecisionMemory({ identityKey }) {
-  const rules = useMemoryRows(identityKey, "rule");
+  const rules = useRuleRows(identityKey, true);
   const decisions = useMemoryRows(identityKey, "decision");
   const [all, setAll] = React.useState(false);
   const rows = decisions.data || [];
@@ -57,20 +59,35 @@ const labels = {
   pending_definition: "Another proposal is pending", endorsed: "Endorsed", published: "Published", dismissed: "Dismissed",
 };
 
+function useRuleRows(identityKey, enabled) {
+  const rules = useMemoryRows(identityKey, "rule", enabled);
+  const consensus = useMemoryRows(identityKey, "consensus", enabled);
+  return { data: [rules, consensus].flatMap((query) => query.error ? [] : query.data || []),
+    error: rules.error || consensus.error, isLoading: rules.isLoading || consensus.isLoading };
+}
+
 export function useInboxRules(identityKey, enabled) {
-  const query = useMemoryRows(identityKey, "rule", enabled);
+  const query = useRuleRows(identityKey, enabled);
   const data = (query.data || []).filter((row) => row.detail.disagreement || !["dismissed", "published"].includes(row.status));
   return { data, error: query.error, isLoading: query.isLoading };
 }
 
 export function RuleQueue({ query }) {
-  if (query.error) return <p role="alert">Couldn’t load team rules.</p>;
   const rows = query.data || [];
-  if (!rows.length) return null;
-  return <section aria-label="Team rules" className="grid min-w-0 gap-3">
-    <h2 className="flex items-center gap-2 font-semibold text-heading"><Users className="size-4" aria-hidden="true" />Team rules</h2>
-    {rows.map((row) => <Rule key={row.id} row={row} />)}
-  </section>;
+  if (!rows.length && !query.error) return null;
+  const proposals = rows.filter((row) => row.kind === "consensus");
+  const rules = rows.filter((row) => row.kind === "rule");
+  return <>
+    {query.error && <p role="alert">Some review proposals couldn’t load. Refresh to try again.</p>}
+    {proposals.length > 0 && <section aria-label="Organization proposals" className="grid min-w-0 gap-3">
+      <h2 className="flex items-center gap-2 font-semibold text-heading"><Users className="size-4" aria-hidden="true" />Organization proposals</h2>
+      {proposals.map((row) => <ConsensusCard key={row.id} row={row} />)}
+    </section>}
+    {rules.length > 0 && <section aria-label="Team rules" className="grid min-w-0 gap-3">
+      <h2 className="flex items-center gap-2 font-semibold text-heading"><Users className="size-4" aria-hidden="true" />Team rules</h2>
+      {rules.map((row) => <Rule key={row.id} row={row} />)}
+    </section>}
+  </>;
 }
 
 function Draft({ row, decision, value, setValue }) {

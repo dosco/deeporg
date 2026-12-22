@@ -49,6 +49,14 @@ func (h reviewControlPlane) ExecuteManagedQuery(ctx context.Context, req core.Ma
 		kind := stringFromWhere(root.Where, "kind")
 		// Decision history is an explicit Memory view. Never add closed
 		// cases to the ordinary Inbox or expose another owner's history.
+		if kind == "consensus" || strings.HasPrefix(id, "consensus_") {
+			rows, err := s.consensusRows(ctx, ns, id)
+			if err != nil {
+				return nil, err
+			}
+			out[root.FieldName] = filterRows(applyManagedQuery(rows, root), root.Fields)
+			continue
+		}
 		if kind == "decision" || kind == "rule" || strings.HasPrefix(id, "rule_") {
 			rows, err := s.decisionRows(ctx, ns, kind, id)
 			if err != nil {
@@ -224,6 +232,9 @@ func (s *graphjinService) nativeReviews(ctx context.Context, ns, id string) ([]m
 }
 
 func (s *graphjinService) nativeReviewDecision(ctx context.Context, ns string, cmd reviewCommand) (map[string]any, error) {
+	if strings.HasPrefix(cmd.ID, "consensus_") {
+		return s.decideConsensus(ctx, ns, cmd)
+	}
 	if strings.HasPrefix(cmd.ID, "rule_") {
 		return s.decideRule(ctx, ns, cmd)
 	}
