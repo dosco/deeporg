@@ -9,6 +9,16 @@ auth:
   jwt:
     secret: saas-ops-demo-jwt-secret
 
+identity:
+  group_claims: [groups]
+
+memory:
+  enabled: true
+  metric_teams: [Finance, Support]
+  metric_publishers:
+    - team: Finance
+      group: Accountants
+
 review_routes:
   - name: Support
     group: Support leads
@@ -27,5 +37,6 @@ review_routes:
           field: sla_due_at
   - name: Finance
     group: Finance leads
+    rule_team: Finance
     subjects: [monthly recurring revenue, invoice collections, subscription payments]
     workflows: [dunning_retry_check]

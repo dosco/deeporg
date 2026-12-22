@@ -1677,6 +1677,47 @@ The `gj_review` system root controls access to the shared view. Each
 underlying operation still checks its own permissions. See the
 [review API](AGENTIC.md#human-review-in-chat-and-inbox).
 
+### Decision memory and publishing
+
+Decision sharing is off by default. To enable it for a destination, set
+`rule_team` to a verified business team and configure the existing
+memory and publisher settings. Merge these entries with your other routes.
+
+```yaml
+identity:
+  group_claims: [departments]
+memory:
+  enabled: true
+  metric_teams: [Finance]
+  metric_suggestion_threshold: 3
+  metric_publishers:
+    - team: Finance
+      group: Accountants
+review_routes:
+  - name: Finance
+    group: Finance leads
+    rule_team: Finance
+```
+
+The requester needs Finance membership and permission to ask this route.
+They must opt in separately for each completed decision. Reviewing a
+proposal requires Finance, Finance leads and Accountants membership in the
+same account. Only Finance members who review that route see published
+guidance. A published calculation follows normal team definition access.
+Keep the route's reviewer group distinct from the business team if you
+want a smaller group to handle incoming requests. The same expert can
+endorse and publish in separate steps.
+
+The threshold counts different requesters (default three, minimum two).
+Changing the route, audience or team invalidates the old sharing token.
+Contributions are snapshots of permission at sharing time. Membership is
+checked when sharing, reading guidance or acting as an expert. Removing a
+person from a group does not rewrite earlier decisions. See
+[decision memory](AGENTIC.md#decision-memory-and-team-rules) for withdrawal,
+the review API and limits on automatic calculations.
+
+### Task and routine reviews
+
 For task reviews, enable `tasks.enabled` and allow the owner to read
 `gj_task` and `gj_task_entry`. For recurring routines, enable
 `watches.enabled` and allow

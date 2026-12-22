@@ -1,4 +1,5 @@
 import React from "react";
+import { RuleQueue, useInboxRules } from "./DecisionMemory";
 import { ReviewInbox, useReviews } from "./Reviews";
 import { workspaceServes } from "../app/workspaces";
 import { useConsole } from "../components/Layout/console-context";
@@ -29,6 +30,8 @@ const Inbox = () => {
   const showReviews = workspaceServes(bootstrap, "user", "gj_review");
   const showNotices = workspaceServes(bootstrap, "user", "gj_notification");
   const reviews = useReviews(identityKey, "", showReviews);
+  const rules = useInboxRules(identityKey, showReviews);
+  const hasReviews = showReviews && (reviews.data?.length > 0 || rules.data.length > 0);
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   const query = useQuery({
@@ -67,13 +70,14 @@ const Inbox = () => {
         )}
       />
       {showReviews && <ReviewInbox query={reviews} />}
-      {reviews.data?.length > 0 && notifications.length > 0 && <h2 className="font-semibold text-heading">Notifications</h2>}
+      {showReviews && <RuleQueue key={identityKey} query={rules} />}
+      {hasReviews && notifications.length > 0 && <h2 className="font-semibold text-heading">Notifications</h2>}
       {query.isLoading ? (
         <LoadingState />
       ) : query.error ? (
         <DataErrorState error={query.error} unavailableMessage="Couldn't load your inbox." />
       ) : notifications.length === 0 ? (
-        !reviews.error && !reviews.isLoading && !reviews.data?.length && <EmptyState title="Nothing here yet" message="Questions, approvals and updates from DeepORG show up here." />
+        !reviews.error && !reviews.isLoading && !rules.isLoading && !rules.error && !hasReviews && <EmptyState title="Nothing here yet" message="Questions, approvals and updates from DeepORG show up here." />
       ) : (
         <ol className="grid gap-3" aria-label="Notifications">
           {notifications.map((item) => (

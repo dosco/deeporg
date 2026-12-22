@@ -15,6 +15,7 @@ import (
 // One compare-and-set per team and normalized metric. Endorsements point
 // to live suggestions. Published revisions survive contributor withdrawal.
 type metricPublication struct {
+	Decision      *decisionRule `json:"decision,omitempty"`
 	team, version string
 	Name          string             `json:"name"`
 	Pending       *metricEndorsement `json:"pending,omitempty"`
@@ -326,14 +327,7 @@ func (s *graphjinService) metricPublicationCommand(ctx context.Context, ns strin
 		return nil, errMetricUnavailable
 	}
 	validate := func(m metricRevision) error {
-		if !s.visibleMetricRule(ctx, m.Rule) {
-			return errMetricUnavailable
-		}
-		next := slices.DeleteFunc(defaults, func(old metricRevision) bool { return metricKey(old.Rule.Name) == metricKey(m.Rule.Name) })
-		if s.checkTeamMetric(ctx, ns, cmd.Team, m, append(next, m)) != "passed" {
-			return errMetricUnavailable
-		}
-		return nil
+		return s.validateTeamRevision(ctx, ns, cmd.Team, m, defaults)
 	}
 	var id string
 	switch cmd.Action {
@@ -380,9 +374,21 @@ func (s *graphjinService) metricPublicationCommand(ctx context.Context, ns strin
 	default:
 		return nil, errPublicationChanged
 	}
+	p.Decision = nil
 	version, err := s.saveMetricPublication(ctx, ns, p)
 	if err != nil {
 		return nil, err
 	}
 	return map[string]string{"action": cmd.Action, "id": id, "version": version}, nil
+}
+
+func (s *graphjinService) validateTeamRevision(ctx context.Context, ns, team string, m metricRevision, defaults []metricRevision) error {
+	if !s.visibleMetricRule(ctx, m.Rule) {
+		return errMetricUnavailable
+	}
+	next := slices.DeleteFunc(slices.Clone(defaults), func(old metricRevision) bool { return metricKey(old.Rule.Name) == metricKey(m.Rule.Name) })
+	if s.checkTeamMetric(ctx, ns, team, m, append(next, m)) != "passed" {
+		return errMetricUnavailable
+	}
+	return nil
 }

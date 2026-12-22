@@ -916,6 +916,90 @@ Deleting the thread removes its review and private state. The minimal
 receipt remains to prevent replay. Ordinary workflows retain their normal
 single-run behavior.
 
+### Decision memory and team rules
+
+Open **Memory → Decision memory** to see completed questions you requested.
+A completion never counts toward a team rule on its own. On an
+[enabled route](CONFIG.md#decision-memory-and-publishing), select **Share for
+review** to contribute the exact question, choices and answer. Review that
+text for sensitive details first. The original chat, names, comparison
+results, notes and task inputs stay out of proposals. **Keep case-specific**
+hides the invitation. You can reconsider or withdraw a contribution later.
+Deleting the source thread also removes its evidence. Already published
+rules remain until an expert changes or withdraws them.
+
+Use the same `gj_review` root. These two explicit views keep personal
+history out of the normal Inbox and avoid loading it for every chat.
+
+```graphql
+query MyDecisions {
+  gj_review(where: {kind: {eq: "decision"}}) {
+    id version title thread_id status actions detail
+  }
+}
+query ReviewRules {
+  gj_review(where: {kind: {eq: "rule"}}) {
+    id version title status actions detail
+  }
+}
+mutation Decide($id: String!, $input: JSON!) {
+  gj_review(where: {id: {eq: $id}}, update: $input) {
+    id version status detail
+  }
+}
+```
+
+Always re-read the row after a change. Send `expected_version` from the
+current view and only an action the server offers. For `share_decision`
+include `target` from `detail.consent`, which pins the destination and
+content shown to the requester. `keep_case` also withdraws an existing
+contribution. `reconsider` restores the invitation without sharing.
+
+The expert queue groups contributions by account, namespace, route,
+verified groups, question, ordered choices and workflow or ranking version.
+It includes completed multiple-choice answers from a different person,
+without added context or a service identity. Free text and one-off extra
+context stay in the request. Each requester counts once toward
+`memory.metric_suggestion_threshold`. Every contributed case counts in
+the replay. If any answer differs, the queue shows the split and blocks
+publication. There is no majority override.
+
+1. **Draft.** Experts see the choices, counts and the proposed answer.
+   `assist_rule` asks the lead for a paraphrase and a possible exception.
+   Only the shared question, options and winning answer go to the model.
+   The normal review selector checks the paraphrase against the choices,
+   using Jev when configured. This step spends the caller's model budget
+   and returns an editable `detail.draft`. It stores nothing. `draft_rule`
+   saves an optional expert note in `value` (up to 400 bytes). Notes never
+   become instructions, filters or exceptions that execute.
+2. **Validate.** `validate_rule` replays the proposed choice against
+   the shared cases. A recognized calculation also runs the existing team
+   selection and database regression check. Only this caller receives
+   `detail.preview` and, when replacing a default, `detail.prior`.
+   These are fresh values with the caller's access. Historical database
+   snapshots are not retained.
+3. **Endorse and publish.** `endorse_rule` and `publish_rule` are separate
+   expert decisions. Each checks permissions, current support and the
+   calculation again. A changed proposal or team definition requires a
+   fresh review. `dismiss_rule` and `reopen_rule` manage proposals. If
+   another rule already has a draft for that metric, `replace_draft`
+   discards that proposal and any endorsement before starting a new
+   draft. It leaves the published definition unchanged.
+
+For example, ask “Which subscriptions count toward MRR?” with choices
+“Only active subscriptions” and “Active and past_due subscriptions”.
+If everyone chooses the first option and the schema supports it, the
+expert can publish a sum filtered to `status = "active"`. Named sums
+from the [review comparison](#human-review-in-chat-and-inbox) also work
+when the chosen option includes exactly one status. These use the existing
+team definition, regression check, personal precedence and rollback tools.
+
+Other matching questions, including workflows and saved rankings, can
+publish guidance. The next eligible reviewer sees `detail.guidance` and
+chooses an answer. Guidance never selects a choice, resumes a workflow,
+or approves a write by itself. An expert can use `withdraw_rule` in
+Memory even when the source cases have gone away.
+
 ### Live review evaluations
 
 Run `scripts/agent-review-eval.sh` with `TYPESAFE_API_KEY` and
@@ -944,6 +1028,11 @@ a service routine whose role can read only active subscriptions.
 They compare the result with fresh totals for both access levels.
 The workflow case matches a Finance note to an option, verifies the model
 left the decision open and checks the invoice list after a person confirms.
+
+The rule case starts from two shared Finance decisions. It requires an
+editable draft that preserves the chosen status and asks about an exception.
+It checks that endorsement alone leaves a teammate's chat unchanged, then
+publishes and verifies a fresh answer after changing the source data.
 
 ### Write Approvals
 

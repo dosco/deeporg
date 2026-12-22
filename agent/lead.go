@@ -440,6 +440,8 @@ func (l *Lead) Run(ctx context.Context, req Request) (Response, error) {
 	if len(req.ReviewRoutes) != 0 {
 		if proposes {
 			instructions += "\nWhen a business decision is missing, set proposes_change to false and leave change_request empty. A routine can prepare a private question for its owner."
+		} else {
+			instructions += "\nWhen the user asks for a team ruling, draft the question now and wait for that decision before doing any work that depends on it. Set status to needs_clarification and fill review_question even if the answer text mentions the decision. For repeated questions preserve the scope, wording and order of choices."
 		}
 		routes, _ := json.Marshal(req.ReviewRoutes)
 		instructions += leadReviewInstructions + string(routes)

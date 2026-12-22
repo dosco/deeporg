@@ -52,10 +52,24 @@ For the invoice list, DeepORG runs the next step with the saved batch and Financ
 
 {{< endband >}}
 
+{{< band label="Decision memory" title="How a recurring question becomes a team rule" >}}
+
+Three people ask Finance whether past-due subscriptions count toward monthly recurring revenue. Finance chooses “Only active subscriptions” each time. Each person can keep the answer in their own chat or share the question, choices and answer for review.
+
+If all three share the same question and choices, a Finance expert can see how often each answer came up. If the answers differ, DeepORG shows the split and stops there.
+
+The expert can ask DeepORG to draft a note and flag a possible exception, such as a subscription in a grace period. They can then check the proposed rule against the shared decisions and see what the calculation returns with today’s data.
+
+Once an expert endorses and publishes the calculation, teammates can ask “What’s our monthly recurring revenue?” and get a fresh total using the Finance definition.
+
+[See how to review a proposed rule.](/agentic/lead-agent/#how-to-review-a-proposed-rule)
+
+{{< endband >}}
+
 {{< band label="Limits" title="A decision applies to one request." >}}
 
 Choosing “Hold for Finance” changes the recommendation for this batch. It doesn’t charge anyone, contact a customer or change the rule for the next batch. A proposed change to your data goes through [your normal approval rules](/why/your-rules/).
 
-If your team agrees that a calculation should apply to everyone, a domain expert can [review and publish a team definition](/agentic/lead-agent/#how-to-publish-a-team-default) separately.
+For a workflow like this one, an expert can publish guidance for the next reviewer. A person still has to choose what happens to each batch.
 
 {{< endband >}}

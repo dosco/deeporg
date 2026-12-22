@@ -492,6 +492,47 @@ still leaves the decision to publish it open.
 {{< verified by="TestReviewNativeMetric" file="serv/human_review_test.go" >}}
 {{< verified by="TestReviewNativeWatch" file="serv/human_review_test.go" >}}
 
+## Set up decision memory
+
+Sharing is off until you add `rule_team` to a review route. Enable
+memory and name the team and its publishers. For example, add these
+settings to a server that already supports human reviews.
+
+```yaml
+identity:
+  group_claims: [departments]
+memory:
+  enabled: true
+  metric_teams: [Finance]
+  metric_suggestion_threshold: 3
+  metric_publishers:
+    - team: Finance
+      group: Accountants
+review_routes:
+  - name: Finance
+    group: Finance leads
+    rule_team: Finance
+```
+
+A Finance member can contribute a completed multiple-choice decision.
+Three different requesters must share the same question and choices
+before an expert sees a proposal. The minimum is two. The expert must
+belong to Finance, Finance leads and Accountants. The same person can
+endorse and publish in separate steps.
+
+DeepORG keeps accounts, namespaces, routes and workflow versions separate.
+Questions with extra context and decisions made under a service identity
+stay out of the queue. A model can help write a note. The service derives
+the calculation from the agreed choice and checks it against your database.
+A simple sum for one status can become a chat definition. Other decisions
+can guide a human reviewer.
+
+Use `gj_review` with `kind` equal to `decision` for the requester's history
+or `rule` for the expert queue. Send the current version with every change.
+[Walk through a proposal in the console.](/agentic/lead-agent/#how-to-review-a-proposed-rule)
+
+{{< verified by="TestDecisionMemoryConsentScopeAndReplay" file="serv/review_rules_test.go" >}}
+
 ## Workflow checkpoints
 
 A checkpoint lets two deployed JavaScript files share one team decision.

@@ -643,6 +643,10 @@ func (s *graphjinService) ensureStoreTables() error {
 		" (id VARCHAR(64) PRIMARY KEY, fingerprint VARCHAR(64) NOT NULL, state VARCHAR(16) NOT NULL, started_at VARCHAR(40) NOT NULL, finished_at VARCHAR(40), result_hash VARCHAR(64))"); err != nil {
 		return fmt.Errorf("create workflow receipts: %w", err)
 	}
+	if _, err := db.ExecContext(context.Background(), "CREATE TABLE IF NOT EXISTS "+artifactTableName(dbType, schema, "review_rules")+
+		" (id VARCHAR(64) PRIMARY KEY, team_scope VARCHAR(64) NOT NULL, version VARCHAR(64) NOT NULL, document TEXT NOT NULL)"); err != nil {
+		return fmt.Errorf("create review rules: %w", err)
+	}
 	for _, stmt := range humanReviewDDL(dbType, schema) {
 		if _, err := db.ExecContext(context.Background(), stmt); err != nil {
 			return fmt.Errorf("create human reviews: %w", err)

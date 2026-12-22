@@ -33,16 +33,16 @@ export function useReviews(identity, thread = "", enabled = true) {
   });
 }
 
-function useDecision(row) {
+export function useDecision(row) {
   const client = useQueryClient();
   return useMutation({
     gcTime: 0,
     mutationFn: (input) => changeReview({ id: row.id, expected_version: row.version, ...input }),
     onSettled: async (result, error, { action }) => {
-      if (!error && ["preview_review", "recommend", "compare", "match"].includes(action)) return;
+      if (!error && ["preview_review", "recommend", "compare", "match", "assist_rule"].includes(action)) return;
       await client.invalidateQueries({ queryKey: ["reviews"] });
       if (row.task_id || row.detail?.task_id) await client.invalidateQueries({ queryKey: ["mission"] });
-      if (row.kind === "metric") await client.invalidateQueries({ queryKey: ["personal-metrics"] });
+      if (row.kind === "metric" || row.kind === "rule") await client.invalidateQueries({ queryKey: ["personal-metrics"] });
       if (row.kind === "write" || row.kind === "configuration") {
         await client.invalidateQueries({ queryKey: ["notifications"] });
         await client.invalidateQueries({ queryKey: ["notifications-count"] });
@@ -288,6 +288,11 @@ function Question({ row, routes, pending, inbox }) {
     {detail.context && <p>{detail.context}</p>}
     {detail.followup && <p>They asked “{detail.followup}”</p>}
     {detail.answer && <p>Answer from {detail.route} · <strong>{detail.answer}</strong></p>}
+    {outgoing && status === "completed" && <DecisionConsent row={row} busy={busy} send={send} />}
+    {!outgoing && detail.guidance && <aside className="rounded-lg border border-border bg-muted/40 p-3">
+      <p>Team guidance · <strong>{detail.guidance}</strong></p>
+      <p className={note}>Choose the answer that fits this request. You can make a different decision.</p>
+    </aside>}
     {outgoing && !detail.answer && !!options.length && <p className={note}>{options.join(" · ")}</p>}
     {detail.route_unavailable && <p role="alert">This destination is no longer available.</p>}
     {detail.claimed_until && <p className={note}>Claimed until {date(detail.claimed_until)}</p>}
@@ -405,4 +410,23 @@ export function ReviewInbox({ query }) {
       </section>;
     })}
   </>;
+}
+
+export function DecisionConsent({ row, busy, send }) {
+  const { detail: d, actions } = row;
+  const can = (action) => actions?.includes(action);
+  if (!d.shared && !d.case_only && !can("share_decision")) return null;
+  return <div className="grid min-w-0 gap-2">
+    {d.shared ? <p className={note}>Shared for review{d.rule_team && ` with ${d.rule_team}`}. Withdrawing removes this case from future proposals. Published rules stay in place.</p>
+      : d.case_only ? <p className={note}>Kept for this case only.</p>
+      : <div className={note}>
+        <p>Share the question, choices and answer with {d.rule_team} experts to help them propose a rule. Your chat stays private.</p>
+        <p>Choices · {d.options.join(" · ")}</p>
+      </div>}
+    <div className="flex flex-wrap gap-2">
+      {can("share_decision") && <Button size="sm" variant="secondary" disabled={busy} onClick={() => send("share_decision", { target: d.consent })}>Share for review</Button>}
+      {can("keep_case") && <Button size="sm" variant="ghost" disabled={busy} onClick={() => send("keep_case")}>{d.shared ? "Withdraw contribution" : "Keep case-specific"}</Button>}
+      {can("reconsider") && <Button size="sm" variant="ghost" disabled={busy} onClick={() => send("reconsider")}>Reconsider sharing</Button>}
+    </div>
+  </div>;
 }

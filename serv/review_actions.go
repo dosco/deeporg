@@ -138,6 +138,9 @@ func (s *graphjinService) reviewActionsForWork(ctx context.Context, q humanRevie
 		if !systemRootAllowed(s.conf(), threadsRootTable, systemActionRead, runtimeRoleClass(ctx)) {
 			return nil
 		}
+		if q.Status == reviewDone {
+			return s.decisionActions(ctx, q)
+		}
 		if q.Status == reviewQueued {
 			return []string{"revoke", "cancel"}
 		}
@@ -225,7 +228,15 @@ func (s *graphjinService) reviewView(ctx context.Context, q humanReview, now tim
 	if q.Status == reviewWaiting && now.Before(q.ClaimUntil) {
 		detail["claimed_until"] = notificationTime(q.ClaimUntil)
 	}
+	if !mine && q.Status == reviewWaiting {
+		if guidance := s.publishedGuidance(ctx, q); guidance != "" {
+			detail["guidance"] = guidance
+		}
+	}
 	if mine {
+		if q.Status == reviewDone {
+			s.decisionDetails(ctx, q, detail)
+		}
 		row["direction"] = "outgoing"
 		row["thread_id"] = q.Thread
 		if slices.Contains(actions, "delegate") {
@@ -302,7 +313,7 @@ func (s *graphjinService) reviewDecision(ctx context.Context, ns string, cmd rev
 	}
 	now := time.Now().UTC()
 	key := reviewKey(user, cmd.Version, cmd.Action, cmd.Value, cmd.Route)
-	if cmd.Action == "delegate" {
+	if cmd.Action == "delegate" || cmd.Action == "share_decision" {
 		key = reviewKey(key, cmd.Target)
 	}
 	for _, ev := range q.History {
@@ -327,6 +338,16 @@ func (s *graphjinService) reviewDecision(ctx context.Context, ns string, cmd rev
 		q.Claimant, q.ClaimUntil = "", time.Time{}
 	}
 	switch cmd.Action {
+	case "share_decision":
+		route, _ := s.reviewRoute(q.Route)
+		if cmd.Target != s.decisionConsent(*q, route) {
+			return nil, errReviewStale
+		}
+		q.RuleShare, q.CaseOnly = cmd.Target, false
+	case "keep_case":
+		q.RuleShare, q.CaseOnly = "", true
+	case "reconsider":
+		q.CaseOnly = false
 	case "send_workflow":
 		thread, err := s.threadStoreRow(ctx, q.Thread)
 		if err != nil || !privateReviewThread(ctx, thread, q.WatchID) || stringMapValue(thread, "status") != "open" {

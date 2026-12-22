@@ -86,13 +86,21 @@ func TestLiveReviewHandoff(t *testing.T) {
 	if os.Getenv("GJ_REVIEW_LIVE") != "1" {
 		t.Skip("run scripts/agent-review-eval.sh")
 	}
-	s, db, _ := newMetricServiceWithConfig(t, liveReviewConfig)
+	s, db, _ := newMetricServiceWithConfig(t, func(c *Config) {
+		liveReviewConfig(c)
+		teamMetricConfig(c)
+		for i, route := range c.ReviewRoutes {
+			if route.Name == "Finance" {
+				c.ReviewRoutes[i].RuleTeam = "Finance"
+			}
+		}
+	})
 	// An unfiltered sum must differ from both eligible totals.
 	const cancelled = 81000
 	if _, err := db.Exec("UPDATE subscriptions SET mrr_cents=? WHERE status='cancelled'", cancelled); err != nil {
 		t.Fatal(err)
 	}
-	owner, reviewer := metricMember("owner", "org"), metricMember("reviewer", "org", "Finance leads")
+	owner, reviewer := metricMember("owner", "org", "Finance"), metricMember("reviewer", "org", "Finance leads")
 	hs := &HttpService{}
 	hs.Store(s)
 	thread, err := s.createThread(owner, threadSpec{})
@@ -173,6 +181,16 @@ func TestLiveReviewHandoff(t *testing.T) {
 	var sum int
 	if err = db.QueryRow("SELECT SUM(mrr_cents) FROM subscriptions").Scan(&sum); err != nil || sum != combined+7000+cancelled {
 		t.Fatal("unexpected data change")
+	}
+	// A real resumed turn has to be eligible without exposing any part
+	// of the private result to publishers or implicitly contributing it.
+	history := reviewGraph(t, s, owner, decisionList, nil)
+	if !strings.Contains(history, cmd.ID) || !strings.Contains(history, "share_decision") || q.RuleShare != "" {
+		t.Fatal("missing private decision", history)
+	}
+	shareDecision(t, s, *q)
+	if out := reviewGraph(t, s, ruleExpert(), ruleQueue, nil); strings.Contains(out, cmd.ID) || strings.Contains(out, cmd.Question) {
+		t.Fatal("one requester created a proposal", out)
 	}
 }
 
@@ -400,4 +418,11 @@ func TestLiveReviewWorkflowCheckpoint(t *testing.T) {
 	if err != nil || q.Status != reviewDone || len(rows) != 1 || !strings.Contains(stringMapValue(rows[0], "content"), "\"finance_hold\": [\n    \"inv-private\"") {
 		t.Fatalf("wrong decision outcome %v %v", rows, err)
 	}
+}
+
+func TestLiveReviewRulePublication(t *testing.T) {
+	if os.Getenv("GJ_REVIEW_LIVE") != "1" {
+		t.Skip("run scripts/agent-review-eval.sh")
+	}
+	exerciseRulePublication(t, true)
 }

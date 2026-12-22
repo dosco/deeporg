@@ -437,6 +437,40 @@ while you waited, start again after checking the new version.
 
 {{< verified by="TestWorkflowCheckpointRoundTrip" file="serv/workflow_checkpoint_test.go" >}}
 
+## How to review a proposed rule
+
+In **Memory**, open **Decision memory** to find your completed requests.
+If the team accepts contributions, check the question, choices and answer
+before selecting **Share for review**. If any part is private, choose
+**Keep case-specific**. You can change your mind later. Withdrawing a
+contribution leaves any published rule in place.
+
+Experts can find **Team rules** in **Inbox** and **Memory**. Suppose three
+different people shared the same question, “Which subscriptions count
+toward MRR?” MRR means monthly recurring revenue. The card shows how
+often Finance chose each answer. If the answers differ, the team needs
+to keep deciding each case separately.
+
+1. Choose **Ask DeepORG to draft** if you want help spotting exceptions.
+   Edit the note or write your own. **Save draft** keeps the note for
+   experts. Only the choice shown on the card can become the rule.
+2. Choose **Validate rule**. DeepORG checks the choice against every
+   shared case. For a calculation, it runs the proposed definition with
+   your access. If a team default exists, you can compare the two amounts.
+3. Check the result before choosing **Endorse rule**. A separate
+   **Publish team default** step makes the calculation available in chat.
+   [Team definitions](/agentic/lead-agent/#how-to-publish-a-team-default)
+   let you restore the previous version.
+
+If the card says **Reviewer guidance**, choose **Publish guidance**.
+The next reviewer sees the suggestion on a matching question and chooses
+the answer for that request. You can withdraw the guidance in **Memory**.
+
+[Set up decision memory.](/agentic/server-agent/#set-up-decision-memory)
+
+{{< verified by="TestReviewRuleMetricPublication" file="serv/review_rules_test.go" >}}
+{{< verified by="TestReviewRuleGuidance" file="serv/review_rules_test.go" >}}
+
 ## Threads
 
 A thread is a persistent conversation. Threads, their messages, and their runs

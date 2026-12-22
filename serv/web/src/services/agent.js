@@ -356,3 +356,8 @@ export async function changeReview({ id, ...input }) {
   }`, { id, input });
   return data.gj_review;
 }
+
+export async function listDecisionMemory(kind) {
+  const data = await gql(`query ($kind: String!) { gj_review(where: { kind: { eq: $kind } }) { ${reviewFields} } }`, { kind });
+  return (data.gj_review || []).filter((row) => row.kind === kind);
+}

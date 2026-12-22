@@ -1944,6 +1944,10 @@
 		},
 		"ReviewRoute": {
 			"properties": {
+				"rule_team": {
+					"type": "string",
+					"title": "Team allowed to contribute completed decisions for expert review"
+				},
 				"subjects": {
 					"items": {
 						"type": "string"

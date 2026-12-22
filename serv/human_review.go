@@ -17,6 +17,7 @@ import (
 // ReviewRoute maps a destination label to a verified group. The optional
 // requester group limits who can address it, independently of who may decide.
 type ReviewRoute struct {
+	RuleTeam       string         `mapstructure:"rule_team" jsonschema:"title=Team allowed to contribute completed decisions for expert review"`
 	Subjects       []string       `mapstructure:"subjects" jsonschema:"title=Business subjects this team owns"`
 	Workflows      []string       `mapstructure:"workflows" jsonschema:"title=Maintained workflows visible in the catalog"`
 	Ranking        *ReviewRanking `mapstructure:"ranking"`
@@ -29,7 +30,7 @@ func validateReviewRoutes(routes []ReviewRoute) error {
 	seen := map[string]bool{}
 	for _, r := range routes {
 		k := strings.ToLower(r.Name)
-		if !validMetricGroup(r.Name) || !validMetricGroup(r.Group) || seen[k] || (r.RequesterGroup != "" && !validMetricGroup(r.RequesterGroup)) {
+		if (r.RuleTeam != "" && !validMetricGroup(r.RuleTeam)) || !validMetricGroup(r.Name) || !validMetricGroup(r.Group) || seen[k] || (r.RequesterGroup != "" && !validMetricGroup(r.RequesterGroup)) {
 			return fmt.Errorf("review_routes requires unique names and valid group names")
 		}
 		if len(r.Subjects) > 12 || len(r.Workflows) > 12 {
@@ -175,6 +176,8 @@ func (s *graphjinService) prepareReviewDraft(ctx context.Context, req gjagent.Re
 // durable continuation intent commit in the same conditional statement.
 // Only the explicit projection in reviewView can leave this store.
 type humanReview struct {
+	RuleShare                                            string              `json:",omitempty"`
+	CaseOnly                                             bool                `json:",omitempty"`
 	Workflow                                             *workflowCheckpoint `json:",omitempty"`
 	Delegation                                           *reviewGrant        `json:",omitempty"`
 	ManualOnly                                           bool                `json:",omitempty"`

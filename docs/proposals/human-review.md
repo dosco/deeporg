@@ -20,6 +20,13 @@ service profile. Task verification remains separate.
 two named read-only scripts with durable receipts and an explicit decision
 between them. Named experts and automatic sending remain proposals.
 
+Increment 5 adds [decision memory and team rules](../../AGENTIC.md#decision-memory-and-team-rules).
+Requesters opt in per completed case. The expert queue compares identical
+questions and ordered choices, counts distinct requesters and blocks
+conflicting answers. Models can draft a note. An expert validates,
+endorses and publishes the choice. Supported calculations become team
+defaults. All other rules guide a person making the next decision.
+
 ## What a person should experience
 
 > Prepare today's support escalation list. Ask Support how to prioritize
@@ -301,6 +308,7 @@ still run without suspension.
 | 2. Existing reviews | Surface held writes and metric endorsements through the same view, then watch and configuration reviews | A publisher can endorse a formula but cannot sign someone else's write. Stale hashes and changed defaults fail. Each native decision triggers its existing consequence once |
 | 3. Agent-assisted routing | Rank multiple eligible groups, explain the route, support a pass or context request, and let a reviewer compare alternatives | Test ambiguous and unknown domains, misleading evidence, abstention and human overrides. Compare against deterministic routing on held-out cases |
 | 4. Longer work | Linked tasks, recurring routines, service delegations and explicit workflow boundaries | Restart before and after accepting an answer, compete across replicas, revoke access, change a workflow and retry a busy thread. Verify no missed answer or repeated effect |
+| 5. Decision memory | Shared evidence, assisted drafts, replay, endorsement and publication | Count different requesters, reject stale or divided evidence, validate the selected calculation and check a teammate's fresh answer. Require human confirmation for guidance. |
 
 Every increment includes the web UI, API documentation, operator setup,
 and tests. Use scripted model responses for repeatable Go tests, actual

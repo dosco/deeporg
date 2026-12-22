@@ -5,12 +5,16 @@ import { DataErrorState, EmptyState, LoadingState, PageHeader, Panel } from "../
 import { addMemory, deleteMemory, listMemories, updateMemory } from "../services/agent";
 import { operatorIdentityKey, useOperatorIdentity } from "../services/identity";
 import { Lock, Plus, Trash2, Users } from "lucide-react";
+import { DecisionMemory } from "./DecisionMemory";
+import { workspaceServes } from "../app/workspaces";
+import { useConsole } from "../components/Layout/console-context";
 import { PersonalMetrics } from "./PersonalMetrics";
 import { Button } from "@/components/ui/button";
 
 // Memory lists the facts the agent recalls in every run: the caller's own
 // personal memories plus team memories published to their account.
 const Memory = () => {
+  const { bootstrap } = useConsole();
   const identityKey = operatorIdentityKey(useOperatorIdentity());
   const queryClient = useQueryClient();
   const memoriesQuery = useQuery({ queryKey: ["agent-memories", identityKey], queryFn: listMemories });
@@ -36,6 +40,7 @@ const Memory = () => {
         title="Memory"
         description="Manage the calculations and preferences DeepORG uses in your chats."
       />
+      {workspaceServes(bootstrap, "user", "gj_review") && <DecisionMemory key={"decisions-" + identityKey} identityKey={identityKey} />}
       <PersonalMetrics key={identityKey} identityKey={identityKey} />
       <form className="compose-box grid gap-1 p-2" onSubmit={handleSubmit}>
         <textarea
