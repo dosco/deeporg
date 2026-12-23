@@ -572,6 +572,25 @@ Use `gj_review` with `kind` equal to `consensus` for these proposals.
 {{< verified by="TestOrganizationMetricConfig" file="serv/metric_consensus_test.go" >}}
 {{< verified by="TestOrganizationMetricAccess" file="serv/metric_consensus_test.go" >}}
 
+## Let owners choose published calculations
+
+Enable memory, threads, artifacts and notifications along with tasks
+or watches. Give owners read and update access to `gj_review` and the
+corresponding `gj_task` or `gj_watch`. The agent must allow updates.
+The person choosing a calculation needs access to its published
+definition. The identity running the task or routine needs data access
+for every check.
+
+A routine runs as its owner or delegated service. It has no live team
+sign-in. The owner’s choice authorizes the exact calculation on that
+routine even if their external group membership changes. Remove the link
+or withdraw the publication to end that use. The watch still checks
+its usual trigger.
+
+[Follow the steps in the console.](/agentic/lead-agent/#choose-a-calculation-for-a-task-or-routine)
+
+{{< verified by="TestWorkMetricRoutine" file="serv/metric_work_test.go" >}}
+
 ## Workflow checkpoints
 
 A checkpoint lets two deployed JavaScript files share one team decision.

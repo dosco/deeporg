@@ -1759,6 +1759,24 @@ Withdraw a default in Memory to clear its endorsements permanently.
 See [the review process](AGENTIC.md#cross-team-consensus-and-organization-defaults)
 for precedence, revalidation and withdrawal.
 
+### Published calculations on work
+
+With memory, threads, artifacts and notifications enabled, an owner can
+[link one published calculation to a task or recurring agent delivery](AGENTIC.md#published-definitions-for-tasks-and-routines).
+Use the existing published team or organization definitions. The owner
+needs read and update access to `gj_review` and the corresponding `gj_task`
+or `gj_watch`, with agent read-only mode off. The calculation needs read
+access to its data, artifacts, threads and messages. No new model,
+scheduler or configuration flag is required.
+
+The private `work_metrics` table in the artifact store holds the choice
+and check state. Link routines in the server's default namespace because
+the scheduler has no request route. Scheduled runs use the watch's
+owner or delegated service role. An explicit routine link to a team formula survives loss of external
+group membership because scheduled jobs have no live group claims. Remove
+the link or withdraw the publication if access to the formula must end.
+A change to the calculation needs a fresh check and confirmation.
+
 ### Task and routine reviews
 
 For task reviews, enable `tasks.enabled` and allow the owner to read

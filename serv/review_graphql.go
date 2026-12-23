@@ -115,23 +115,24 @@ func watchReviewVersion(projected map[string]any, part string) string {
 	return reviewKey(hash, stringMapValue(projected, "updated_at"))
 }
 
+func (s *graphjinService) nativeReviewAccess(ctx context.Context, root, action string) bool {
+	role := runtimeRoleClass(ctx)
+	// A custom role projection may restrict individual fields or rows.
+	// Such decisions stay on the original surface.
+	if rt, ok := securityRoleTable(s.conf(), role, root); ok && !rt.Generated {
+		if action == systemActionRead && rt.Query != nil && (rt.Query.Block || len(rt.Query.Filters) > 0 || len(rt.Query.Columns) > 0) {
+			return false
+		}
+		if action == systemActionUpdate && rt.Update != nil && (rt.Update.Block || len(rt.Update.Filters) > 0 || len(rt.Update.Columns) > 0 || len(rt.Update.Presets) > 0) {
+			return false
+		}
+	}
+	return systemRootAllowed(s.conf(), root, action, role) && (action == systemActionRead || (!controlPlaneTableReadOnly(s.conf(), "", root) && s.reviewAllowed(ctx, systemActionUpdate)))
+}
+
 func (s *graphjinService) nativeReviews(ctx context.Context, ns, id string) ([]map[string]any, error) {
 	user, _ := artifactUserID(ctx)
 	account, _ := identityVarString(ctx, "account_id")
-	role := runtimeRoleClass(ctx)
-	access := func(root, action string) bool {
-		// A custom role projection may restrict individual fields or rows.
-		// Such decisions stay on the original surface.
-		if rt, ok := securityRoleTable(s.conf(), role, root); ok && !rt.Generated {
-			if action == systemActionRead && rt.Query != nil && (rt.Query.Block || len(rt.Query.Filters) > 0 || len(rt.Query.Columns) > 0) {
-				return false
-			}
-			if action == systemActionUpdate && rt.Update != nil && (rt.Update.Block || len(rt.Update.Filters) > 0 || len(rt.Update.Columns) > 0 || len(rt.Update.Presets) > 0) {
-				return false
-			}
-		}
-		return systemRootAllowed(s.conf(), root, action, role) && (action == systemActionRead || (!controlPlaneTableReadOnly(s.conf(), "", root) && s.reviewAllowed(ctx, systemActionUpdate)))
-	}
 	var items []map[string]any
 	add := func(kind, key, version, title string, detail any, actions ...string) {
 		if id != "" && id != key {
@@ -140,7 +141,14 @@ func (s *graphjinService) nativeReviews(ctx context.Context, ns, id string) ([]m
 		items = append(items, map[string]any{"id": key, "kind": kind, "version": version, "title": title, "detail": detail,
 			"status": "pending", "direction": "incoming", "actions": actions})
 	}
-	if s.approvalsEnabled() && (id == "" || strings.HasPrefix(id, "approval_")) && access(approvalsRootTable, systemActionRead) && access(approvalsRootTable, systemActionUpdate) {
+	if id == "" || strings.HasPrefix(id, "binding_") {
+		rows, err := s.workMetricRows(ctx, ns, id)
+		if err != nil {
+			return nil, err
+		}
+		items = append(items, rows...)
+	}
+	if s.approvalsEnabled() && (id == "" || strings.HasPrefix(id, "approval_")) && s.nativeReviewAccess(ctx, approvalsRootTable, systemActionRead) && s.nativeReviewAccess(ctx, approvalsRootTable, systemActionUpdate) {
 		rows, err := s.internalStoreAllRows(ctx, "approvals", `where: {owner_id:{eq:$owner}, status:{eq:"pending"}}`, approvalStoreFields, map[string]any{"owner": user})
 		if err != nil {
 			return nil, err
@@ -194,7 +202,7 @@ func (s *graphjinService) nativeReviews(ctx context.Context, ns, id string) ([]m
 		}
 	}
 	// Watches have no route namespace. Only show them in the default namespace.
-	if s.watchesEnabled() && ns == "" && (id == "" || strings.HasPrefix(id, "watch_")) && access("gj_watch", systemActionRead) && access("gj_watch", systemActionUpdate) {
+	if s.watchesEnabled() && ns == "" && (id == "" || strings.HasPrefix(id, "watch_")) && s.nativeReviewAccess(ctx, "gj_watch", systemActionRead) && s.nativeReviewAccess(ctx, "gj_watch", systemActionUpdate) {
 		watches := newWatchControlPlane(s)
 		args := `where: {account_id:{eq:$account}}`
 		vars := map[string]any{"account": account}
@@ -232,6 +240,9 @@ func (s *graphjinService) nativeReviews(ctx context.Context, ns, id string) ([]m
 }
 
 func (s *graphjinService) nativeReviewDecision(ctx context.Context, ns string, cmd reviewCommand) (map[string]any, error) {
+	if strings.HasPrefix(cmd.ID, "binding_") {
+		return s.decideWorkMetric(ctx, ns, cmd)
+	}
 	if strings.HasPrefix(cmd.ID, "consensus_") {
 		return s.decideConsensus(ctx, ns, cmd)
 	}

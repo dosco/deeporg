@@ -87,6 +87,9 @@ func (s *graphjinService) resumeReview(ctx context.Context, q *humanReview, key 
 	} else {
 		runner, err = s.agentRunnerBeforeBudget(conf)
 		if err == nil {
+			if id := workMetricID(q.TaskID, q.WatchID); id != "" {
+				runner = workMetricRunner{s: s, next: runner, id: id, owner: q.Owner, account: q.Account, ns: q.Namespace, resuming: true}
+			}
 			runner = s.withBudgets(reviewResumeRunner{s, *q, runner})
 		}
 	}

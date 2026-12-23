@@ -1,4 +1,5 @@
 import React from "react";
+import { WorkMetric } from "../WorkMetric";
 import { LinkedReviews } from "../Reviews";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
@@ -186,6 +187,7 @@ function MetricWatchCard({ reviews, watch, profiles, onEdit, onChanged }) {
       </div>
 
       <LinkedReviews reviews={reviews} watchID={watch.id} />
+      <WorkMetric watch={watch} reviews={reviews} />
       {groups.length ? (
         <div className="grid gap-1 text-sm">
           {groups.slice(0, 6).map(([key, value]) => (

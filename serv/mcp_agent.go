@@ -119,7 +119,7 @@ func (ms *mcpServer) handleAskGraphJinAgent(ctx context.Context, req mcp.CallToo
 	}
 
 	var resp gjagent.Response
-	runner, err := ms.service.agentEntryRunner(agentConf)
+	runner, err := ms.service.agentRunnerBeforeBudget(agentConf)
 	if err != nil {
 		if errors.Is(err, gjagent.ErrMissingAPIKey) {
 			recordAgentRuntimeEvent(ms.service, ctx, agentReq, resp, taskWarm, time.Since(start), err)
@@ -132,6 +132,7 @@ func (ms *mcpServer) handleAskGraphJinAgent(ctx context.Context, req mcp.CallToo
 		ms.service.appendTaskTrailEntry(ctx, agentReq, resp, time.Since(start), publicErr)
 		return ms.toolResultJSON(mcpToolAskGraphJinAgent, args, resp)
 	}
+	runner = ms.service.withBudgets(ms.service.taskMetricRunner(ctx, agentReq, runner))
 	threadID := strings.TrimSpace(stringArg(args, "thread_id"))
 	if threadID != "" {
 		return ms.askAgentInThread(ctx, args, threadID, agentReq, taskWarm, runner, start)

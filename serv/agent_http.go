@@ -221,6 +221,9 @@ func (s1 *HttpService) apiV1Agent(ns *string) http.Handler {
 		var runner graphjinAgentRunner
 		if err == nil {
 			runner, err = s.agentRunnerBeforeBudget(agentConfigFromService(s.conf()))
+			if err == nil {
+				runner = s.taskMetricRunner(ctx, req, runner)
+			}
 			if err == nil && threadRef.ThreadID != "" {
 				s.agentThreadTurn(ctx, w, r, threadRef, req, taskWarm, runner, start)
 				return

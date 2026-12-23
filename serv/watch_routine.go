@@ -282,7 +282,14 @@ func (s *graphjinService) deliverWatchAgent(ctx context.Context, def watchRuntim
 		if review != nil && review.ID != "" {
 			runner = waitingRoutine{}
 		} else {
-			runner, err = s.agentEntryRunner(watchRoutineAgentConfig(s.conf()))
+			runner, err = s.agentRunnerBeforeBudget(watchRoutineAgentConfig(s.conf()))
+			if err == nil {
+				if !cfg.Once {
+					req.Namespace = s.reviewNamespace(ownerCtx)
+					runner = workMetricRunner{s: s, next: runner, id: workMetricID("", def.ID), watch: &def, prompt: cfg.Prompt, owner: def.OwnerID, account: def.AccountID, ns: req.Namespace}
+				}
+				runner = s.withBudgets(runner)
+			}
 		}
 	}
 	if err != nil {
@@ -303,7 +310,9 @@ func (s *graphjinService) deliverWatchAgent(ctx context.Context, def watchRuntim
 	}
 	receipt["status"] = "delivered"
 	receipt["delivered_at"] = time.Now().UTC().Format(time.RFC3339)
-	if resp.Review == nil || !resp.Review.Linked {
+	if id := stringMapValue(mapFromAny(resp.Evidence), "work_metric_review"); id != "" {
+		receipt["review_id"] = id
+	} else if resp.Review == nil || !resp.Review.Linked {
 		s.notifyRoutineAnswer(ownerCtx, def, event, threadID, resp)
 	}
 	return receipt, nil

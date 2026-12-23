@@ -78,6 +78,16 @@ If Sales changes its calculation, DeepORG stops using the shared default until b
 
 {{< endband >}}
 
+{{< band label="Recurring work" title="What happens when a calculation changes?" >}}
+
+You choose Finance’s definition of monthly recurring revenue for your weekly report. Each Monday, DeepORG runs the calculation again. New subscriptions change the total, and the report appears in your chat as usual.
+
+Then Finance starts counting past-due subscriptions. DeepORG pauses the report and shows you the new calculation in Inbox. You can check it and use it for the next report, pick another published definition or remove the link. You get one request for that report even if another Monday passes.
+
+[See how to choose a calculation for a task or routine.](/agentic/lead-agent/#choose-a-calculation-for-a-task-or-routine)
+
+{{< endband >}}
+
 {{< band label="Limits" title="A decision applies to one request." >}}
 
 Choosing “Hold for Finance” changes the recommendation for this batch. It doesn’t charge anyone, contact a customer or change the rule for the next batch. A proposed change to your data goes through [your normal approval rules](/why/your-rules/).

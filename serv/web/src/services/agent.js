@@ -357,6 +357,11 @@ export async function changeReview({ id, ...input }) {
   return data.gj_review;
 }
 
+export async function getWorkMetric(id) {
+  const data = await gql(`query ($id: String!) { gj_review(where: { id: { eq: $id } }) { ${reviewFields} } }`, { id });
+  return data.gj_review?.find((row) => row.id === id && row.kind === "work_metric") || null;
+}
+
 export async function listDecisionMemory(kind) {
   const data = await gql(`query ($kind: String!) { gj_review(where: { kind: { eq: $kind } }) { ${reviewFields} } }`, { kind });
   return (data.gj_review || []).filter((row) => row.kind === kind);

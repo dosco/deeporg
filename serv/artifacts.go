@@ -647,6 +647,11 @@ func (s *graphjinService) ensureStoreTables() error {
 		" (id VARCHAR(64) PRIMARY KEY, team_scope VARCHAR(64) NOT NULL, version VARCHAR(64) NOT NULL, document TEXT NOT NULL)"); err != nil {
 		return fmt.Errorf("create review rules: %w", err)
 	}
+	for _, stmt := range workMetricDDL(dbType, schema) {
+		if _, err := db.ExecContext(context.Background(), stmt); err != nil {
+			return fmt.Errorf("create work metric links: %w", err)
+		}
+	}
 	for _, stmt := range humanReviewDDL(dbType, schema) {
 		if _, err := db.ExecContext(context.Background(), stmt); err != nil {
 			return fmt.Errorf("create human reviews: %w", err)

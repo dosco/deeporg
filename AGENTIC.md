@@ -599,6 +599,7 @@ that team's definition for this turn, including when you have a personal
 definition. DeepORG verifies membership and executes as the person asking.
 An inaccessible match blocks the answer instead of silently switching teams.
 Tasks, profiles, watches and MCP calls do not inherit chat defaults.
+An owner can [choose a published definition for a particular task or routine](#published-definitions-for-tasks-and-routines).
 
 `GET /api/v1/agent/metrics` adds `team_defaults`, `publishing_teams` and
 `reviews`. Publishers can review independently supported calculations even
@@ -1066,6 +1067,53 @@ saved check, POST `{"action":"check_organization","id":"<revision>"}` to
 that endpoint. The result contains a verdict. Published definitions do
 not include reviewers, underlying contributions or cached totals.
 
+### Published definitions for tasks and routines
+
+Open an active task in **Tasks** or a recurring agent delivery in
+**Watches**. Expand **Published definition**, choose one published team
+or organization calculation, read the formula and select **Check and use**.
+For example, a weekly report can use Finance's MRR even if your private
+chats use a different definition. Suggestions and personal corrections
+are never choices. A task and a routine linked to it have separate choices.
+
+DeepORG replays the published check when you make the choice and before
+each agent run. It checks the source, fields, filters, units and current
+result with the identity doing the work. A direct question like “What is
+MRR?” can be answered by the database alone. For a broader request the
+lead and its data worker receive the checked calculation and fresh value.
+The watch trigger, task verification and write approvals stay as configured.
+One-time follow-ups are excluded.
+
+A new total is normal. An equivalent publication can pass the next check
+without a prompt. A changed formula, changed work, withdrawn publication
+or failed check stops that run before the model receives the value.
+**Inbox** shows one item per affected task or routine. Open it to choose
+and check a current definition, or confirm **Remove link** to proceed
+without one. Retry the task or wait for the next routine run. Resolving
+the item does not replay skipped runs. Opening Inbox compares the
+publication and work without querying business totals.
+
+A task using a team definition needs current membership. When a reviewer
+answers, continue that task while signed in. Background continuation
+cannot verify team membership, so DeepORG does not offer it for these
+tasks. Organization definitions can still be used in a delegated run.
+
+A scheduled routine cannot refresh external group claims. Choosing a team calculation
+authorizes that exact formula for that routine while published, even if
+your external group membership later changes. Remove the link to revoke
+it. The routine still needs data access as its owner or configured service.
+No other team definitions, user tokens or saved totals travel with it.
+
+For API clients, read `gj_review` by the exact ID `binding_task_<task-id>`
+or `binding_routine_<watch-id>` to include healthy and unlinked work.
+Use the returned `version` as `expected_version` in the existing review
+mutation. Send `action: "bind_metric"` and `target` equal to the revision
+`id` from `team_defaults` or `organization_defaults` on
+`GET /api/v1/agent/metrics`. To remove the link send `action: "unbind_metric"`
+without a target. Refresh after a stale choice. The ordinary Inbox only
+lists `work_metric` rows in `changed`, `work_changed`, `unavailable` or
+`check_failed` state. A failed check needs a new explicit choice.
+
 ### Live review evaluations
 
 Run `scripts/agent-review-eval.sh` with `TYPESAFE_API_KEY` and
@@ -1102,6 +1150,10 @@ publishes and verifies a fresh answer after changing the source data.
 The organization case asks the lead and selector for an expert brief,
 confirms that no endorsement was cast, obtains two human endorsements
 and tests the published fallback with a new reader and a changed total.
+The linked work case uses the same publication for a task and scheduled
+report. It checks the dollar amounts and active subscription filter before
+and after changing the data, then withdraws the definition and requires
+the next delivery to stop with the matching Inbox item.
 
 ### Write Approvals
 

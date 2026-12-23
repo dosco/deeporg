@@ -207,6 +207,12 @@ func (r leadRunner) Run(ctx context.Context, req gjagent.Request) (gjagent.Respo
 		if answer, ok := ctx.Value(reviewAnswerKey{}).(reviewAnswer); ok {
 			attached = map[string]any{"case_specific_review": map[string]any{"question": answer.Question, "answer": answer.Answer}}
 		}
+		if metric, ok := ctx.Value(workMetricInputKey{}).(map[string]any); ok {
+			if attached == nil {
+				attached = map[string]any{}
+			}
+			attached["published_metric"] = metric
+		}
 		return worker.Run(ctx, gjagent.Request{
 			Context:            attached,
 			Instruction:        d.Question,

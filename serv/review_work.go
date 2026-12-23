@@ -78,7 +78,7 @@ func (s *graphjinService) reviewPinWithWatch(ctx context.Context, q humanReview,
 	if q.Workflow != nil {
 		return s.workflowReviewPin(ctx, q, pin, row)
 	}
-	return pin, true
+	return s.withWorkMetricPin(ctx, q, pin)
 }
 
 func watchReviewPin(row map[string]any, taskPin string) string {

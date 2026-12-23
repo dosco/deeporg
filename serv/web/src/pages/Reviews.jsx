@@ -7,6 +7,7 @@ import { Button } from "../components/ui/button";
 import { MarkdownContent } from "../components/ui/markdown-content";
 import { agentStatus, changeReview, listReviews } from "../services/agent";
 import { operatorIdentityKey, useOperatorIdentity } from "../services/identity";
+import { WorkMetricForm } from "./WorkMetric";
 import { Review as MetricReview } from "./TeamMetrics";
 
 const field = "w-full min-w-0 rounded-lg border border-border bg-background p-2 text-sm text-foreground";
@@ -42,6 +43,7 @@ export function useDecision(row) {
       if (!error && ["preview_review", "recommend", "compare", "match", "assist_rule", "assist_organization", "validate_organization"].includes(action)) return;
       await client.invalidateQueries({ queryKey: ["reviews"] });
       if (row.task_id || row.detail?.task_id) await client.invalidateQueries({ queryKey: ["mission"] });
+      if (row.kind === "work_metric" && error) await client.invalidateQueries({ queryKey: ["personal-metrics"] });
       if (row.kind === "metric" || row.kind === "rule" || row.kind === "consensus") await client.invalidateQueries({ queryKey: ["personal-metrics"] });
       if (row.kind === "write" || row.kind === "configuration") {
         await client.invalidateQueries({ queryKey: ["notifications"] });
@@ -344,6 +346,7 @@ function ExistingReview({ row }) {
     return <ApprovalCard approval={{ ...d, summary: d.summary?.text || row.title, expect: d.expect?.text }}
       onDecision={async (action) => (await decision.mutateAsync({ action }))?.detail} />;
   }
+  if (row.kind === "work_metric") return <article className={card}><WorkMetricForm row={row} inbox /></article>;
   if (row.kind === "metric") {
     const preview = decision.data?.detail?.preview;
     return <div className={card}>

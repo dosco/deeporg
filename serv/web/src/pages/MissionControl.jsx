@@ -1,4 +1,5 @@
 import React from "react";
+import { WorkMetric } from "./WorkMetric";
 import { LinkedReviews, useReviews } from "./Reviews";
 import { workspaceServes } from "../app/workspaces";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -343,6 +344,7 @@ function TaskDrawer({ reviews, task, identityKey, onClose }) {
                 {task.verify_after && <DetailRow label="Verify after" value={formatDate(task.verify_after)} />}
               </dl>
               <LinkedReviews reviews={reviews} taskID={task.id} />
+              <WorkMetric task={task} reviews={reviews} />
               {task.verify_json && <JSONBlock title="Verification contract" value={task.verify_json} />}
               <Button asChild variant="secondary" size="sm" className="justify-self-start">
                 <Link to={`/user/agent?task_id=${encodeURIComponent(task.id)}`}>Continue in Agent</Link>
@@ -534,6 +536,7 @@ function WatchInboxPanel({ reviews, query, watches, events, identityKey, onOpenE
                       <TableCell>
                         <span className="block font-medium text-heading">{watch.name}</span>
                         <LinkedReviews reviews={reviews} watchID={watch.id} />
+                        <WorkMetric watch={watch} reviews={reviews} />
                         {watch.last_error && <span className="mt-1 block max-w-md truncate text-xs text-destructive">{watch.last_error}</span>}
                       </TableCell>
                       <TableCell><StatusPill status={watch.enabled ? watch.status : "paused"} /></TableCell>

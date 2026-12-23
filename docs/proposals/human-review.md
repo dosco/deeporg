@@ -33,6 +33,11 @@ A different publisher must endorse for each team. A separate publication
 makes the common calculation available when no personal or team definition
 applies. A team revision or withdrawal pauses the shared default.
 
+Increment 7 completes the integration with [published definitions on tasks and routines](../../AGENTIC.md#published-definitions-for-tasks-and-routines).
+Owners explicitly link one published calculation. DeepORG checks it
+before use and shows the affected work in the existing Inbox if the
+calculation changes, becomes unavailable or fails its check.
+
 ## What a person should experience
 
 > Prepare today's support escalation list. Ask Support how to prioritize
@@ -316,6 +321,7 @@ still run without suspension.
 | 4. Longer work | Linked tasks, recurring routines, service delegations and explicit workflow boundaries | Restart before and after accepting an answer, compete across replicas, revoke access, change a workflow and retry a busy thread. Verify no missed answer or repeated effect |
 | 5. Decision memory | Shared evidence, assisted drafts, replay, endorsement and publication | Count different requesters, reject stale or divided evidence, validate the selected calculation and check a teammate's fresh answer. Require human confirmation for guidance. |
 | 6. Organization defaults | Compare published calculations, gather independent team endorsements, publish or withdraw | Block disagreement, duplicate voters, stale revisions and unauthorized access. Check personal and team precedence and replay with current data. |
+| 7. Final integration | Choose a published definition on a task or routine, recheck it on use and resolve problems in Inbox | Accept fresh totals, pause on changed or withdrawn formulas, suppress repeat requests and require the owner's current choice. |
 
 Every increment includes the web UI, API documentation, operator setup,
 and tests. Use scripted model responses for repeatable Go tests, actual

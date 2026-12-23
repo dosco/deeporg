@@ -501,6 +501,34 @@ pauses until the teams agree and publish again.
 {{< verified by="TestOrganizationMetricLifecycle" file="serv/metric_consensus_test.go" >}}
 {{< verified by="TestOrganizationMetricWithdrawalAndReapproval" file="serv/metric_consensus_test.go" >}}
 
+## Choose a calculation for a task or routine
+
+Suppose your weekly report should always use Finance’s definition of
+monthly recurring revenue, even when you use a different one in chat.
+
+1. Open the task in **Tasks** or find the recurring routine in **Watches**.
+2. Open **Published definition**. Pick a calculation published by a team
+   or the organization. Read the formula and choose **Check and use**.
+3. DeepORG checks it again each time the agent runs. A different total is
+   fine. If the formula changes, disappears or fails the check, open
+   **Inbox** and choose a calculation to use next. You can also select
+   **Remove link** and confirm to continue without it.
+
+Retry the task or wait for the next scheduled run. DeepORG skips any
+runs that came due while it waited. This choice applies to one task or
+routine. It leaves the watch trigger and your chat preferences alone.
+
+If a task uses a team calculation and waits for someone’s answer,
+sign in to continue it. DeepORG needs to check that you still belong
+to the team.
+
+A routine uses its own data access. It can keep using the approved
+calculation without a live team sign-in, even if you leave the team.
+Remove the link to stop that use.
+
+{{< verified by="TestWorkMetricTask" file="serv/metric_work_test.go" >}}
+{{< verified by="TestWorkMetricRoutine" file="serv/metric_work_test.go" >}}
+
 ## Threads
 
 A thread is a persistent conversation. Threads, their messages, and their runs

@@ -80,7 +80,7 @@ func (s *graphjinService) resolveAgentTaskContext(ctx context.Context, req *gjag
 		warm = append(warm, turn)
 	}
 	warmStart.history = warm
-	warmStart.reviewPin = taskReviewPin(task, ownerID, workAccountID(ctx))
+	warmStart.reviewPin, _ = s.withWorkMetricPin(ctx, humanReview{TaskID: req.TaskID, Owner: ownerID, Account: workAccountID(ctx), Namespace: req.Namespace}, taskReviewPin(task, ownerID, workAccountID(ctx)))
 	req.History = append(warm, req.History...)
 	return warmStart, nil
 }
