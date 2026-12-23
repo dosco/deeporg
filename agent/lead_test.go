@@ -1559,6 +1559,39 @@ func TestLeadDraftsReviewWithOptionalEligibleRoute(t *testing.T) {
 	}
 }
 
+// An explicit request for a team decision can finish without a lookup.
+// Both the code and reply stages need that instruction on a scheduled run.
+func TestLeadTeamDraftBeforeDependentWork(t *testing.T) {
+	for _, scheduled := range []bool{false, true} {
+		cfg := Config{}
+		req := Request{Instruction: "Ask Finance if trial accounts count. Report revenue after they answer.", ReviewRoutes: []string{"Finance"}}
+		var responses []ax.Value
+		fields := map[string]any{"status": StatusNeedsClarification, "answer": "Check this draft.", "review_route": "Finance", "review_question": "Do trial accounts count?"}
+		if scheduled {
+			cfg = unattendedConfig
+			req.Context = routineRequest.Context
+			fields["proposes_change"] = false
+			responses = append(responses, leadCode(`final("draft the question", {})`))
+		}
+		reply, _ := json.Marshal(fields)
+		responses = append(responses, leadCode(`final()`), ax.Object("results", ax.Array(ax.Object("content", string(reply), "function_calls", ax.Array()))))
+		client := &scriptedLeadClient{responses: responses}
+		lead := newTestLead(t, cfg, client, func(context.Context, DelegateRequest) (Response, error) {
+			t.Fatal("dependent work began before the human decision")
+			return Response{}, nil
+		})
+		resp, err := lead.Run(context.Background(), req)
+		if err != nil || resp.Review == nil || resp.Review.Question != fields["review_question"] || resp.Review.Route != "Finance" || resp.Approval != nil {
+			t.Fatalf("scheduled=%t: draft %+v, err %v", scheduled, resp, err)
+		}
+		for i, request := range client.requests {
+			if !strings.Contains(request, "prepare the private draft first") || !strings.Contains(request, "fill review_question") {
+				t.Fatalf("scheduled=%t: stage %d lacks team draft instructions", scheduled, i)
+			}
+		}
+	}
+}
+
 func TestUnattendedReviewBlocksConflictingChange(t *testing.T) {
 	reply, _ := json.Marshal(map[string]any{"status": StatusNeedsClarification, "answer": "Which rule?", "review_question": "Which rule?", "review_route": "Support", "proposes_change": true, "change_request": "Close all tickets"})
 	client := &scriptedLeadClient{responses: []ax.Value{

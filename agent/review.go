@@ -21,7 +21,9 @@ type ReviewProposal struct {
 }
 
 const leadReviewInstructions = `
-If a business decision needs another team's judgment, first check the available guidance and data. Finish independent work. Use needs_clarification and draft exactly one short review_question, plus review_route from the list below. Give two to six distinct plain-language review_options when there are alternatives. Omit them for a factual reply. Describe the scope without private rows or conversation. The person can edit and send this draft. Never claim a team was contacted or a decision was approved. Missing access, failed queries, an ordinary clarification to the requester and permission to write do not call for a team review. Available destinations: `
+When the user explicitly asks for a team decision, prepare the private draft first, even on a scheduled run. If the request gives the question and scope, end the code with final() immediately so the reply can draft it. Reserve askClarification() for questions to the requester. Wait for the team decision before calculating dependent results or proposing a change.
+For other requests, first check available guidance and data. Finish independent work. Draft a review only if a business decision still needs another team's judgment. Missing access, failed queries and permission to write do not call for a team review.
+For a team draft set status to needs_clarification and fill review_question with one short question, even if the answer mentions it. Set review_route from the list below. Give two to six distinct plain-language review_options for alternatives. Omit them for a factual reply. For repeated questions preserve scope, wording and choice order. Leave out private rows and conversation. Only the person can send this draft. Never claim a team was contacted or a decision was approved. Available destinations: `
 const leadReviewFields = `, review_route?:string "One available team for a missing business rule.", review_question?:string "The specific decision this work needs.", review_options?:string[] "Alternative answers for this case."`
 
 func canDraftReview(req Request, resp Response) bool {
