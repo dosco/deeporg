@@ -91,6 +91,16 @@ func (h swapGuardedQueryHandler) ManagedQueryTables() []core.ManagedTable {
 	return h.handler.ManagedQueryTables()
 }
 
+func (h swapGuardedQueryHandler) NanoDBQueryFilter(ctx context.Context, table string, columns []string) (func(core.NanoRow) bool, bool) {
+	projected, ok := h.handler.(core.ManagedQueryProjection)
+	if !ok {
+		return nil, false
+	}
+	h.live.runtimeSwapMu.RLock()
+	defer h.live.runtimeSwapMu.RUnlock()
+	return projected.NanoDBQueryFilter(ctx, table, columns)
+}
+
 func (h swapGuardedQueryHandler) ExecuteManagedQuery(ctx context.Context, req core.ManagedQueryRequest) (json.RawMessage, error) {
 	h.live.runtimeSwapMu.RLock()
 	defer h.live.runtimeSwapMu.RUnlock()

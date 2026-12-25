@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -93,40 +94,76 @@ func (s *gstate) renderNanoSelect(
 
 	search := nanoSearchTerm(sel, s.vmap)
 	checkpoint := checkpointForSelect(sel, s.vmap)
-	parentRows := parent
-	filtered := make([]nanodb.Row, 0, len(rows))
-	for _, row := range rows {
-		if !nanoAliasMatch(sel, row) {
+	include := s.nanoFilters[sel.ID]
+	kind := nanoAliasKind(sel)
+	indices, indexed := s.nanoCandidates(ctx, snap, sel, sel.Where.Exp, parent, checkpoint)
+	n := len(rows)
+	if indexed {
+		n = len(indices)
+	}
+
+	// Count over every matching row before paging, without storing the
+	// matches. An unfiltered count can use the index's empty bucket directly.
+	aggs := managedCountAggregates(sel.Fields)
+	if sel.Paging.Cursor || nanoHasPlainFields(sel.Fields) {
+		aggs = nil
+	}
+	counts := make([]int, len(aggs))
+	var start, limit int
+	var err error
+	if len(aggs) == 0 {
+		if start, err = pagingOffset(sel, s.vmap); err != nil {
+			return nil, nil, err
+		}
+		if limit, err = pagingLimit(sel, s.vmap); err != nil {
+			return nil, nil, err
+		}
+		if sel.Paging.NoLimit || limit <= 0 {
+			limit = n
+		}
+	} else if len(aggs) == 1 && sel.Where.Exp == nil && include == nil && search == "" && kind == "" {
+		if empty, ok := snap.Lookup(sel.Ti.Schema, sel.Ti.Name, aggs[0].column, ""); ok {
+			counts[0] = n - len(empty)
+			n = 0
+		}
+	}
+
+	filtered := make([]nanodb.Row, 0, min(limit, n))
+	for i := range n {
+		if indexed {
+			i = indices[i]
+		}
+		row := rows[i]
+		if (kind != "" && nanodb.Text(row["kind"]) != kind) || (include != nil && !include(row)) {
 			continue
 		}
-		if !s.nanoEval(ctx, sel.Where.Exp, row, parentRows, checkpoint) {
+		if !s.nanoEval(ctx, sel.Where.Exp, row, parent, checkpoint) {
 			continue
 		}
 		if search != "" && snap.SearchRank(sel.Ti.Schema, sel.Ti.Name, row, search) <= 0 {
 			continue
 		}
-		filtered = append(filtered, row)
-	}
-
-	// Aggregate-only count selections fold the whole filtered set into the
-	// single-row shape the SQL path produces, before paging: SQL COUNT ignores
-	// the default row limit. Before this, nanoRenderRow silently dropped every
-	// non-search function field, so `gj_watch { count_id }` returned [{}].
-	if aggs := managedCountAggregates(sel.Fields); len(aggs) != 0 &&
-		!sel.Paging.Cursor && !nanoHasPlainFields(sel.Fields) {
-		row := make(map[string]any, len(aggs))
-		for _, agg := range aggs {
-			if agg.column == "" {
-				row[agg.fieldName] = len(filtered)
-				continue
-			}
-			count := 0
-			for _, r := range filtered {
-				if !isNullish(r[agg.column]) {
-					count++
+		if len(aggs) != 0 {
+			for j, agg := range aggs {
+				if agg.column == "" || !isNullish(row[agg.column]) {
+					counts[j]++
 				}
 			}
-			row[agg.fieldName] = count
+			continue
+		}
+		if len(sel.OrderBy) == 0 && start > 0 {
+			start--
+			continue
+		}
+		filtered = append(filtered, row)
+		if len(sel.OrderBy) == 0 && len(filtered) == limit {
+			break
+		}
+	}
+	if len(aggs) != 0 {
+		row := make(map[string]any, len(aggs))
+		for i, agg := range aggs {
+			row[agg.fieldName] = counts[i]
 		}
 		if sel.Singular {
 			return row, nil, nil
@@ -134,33 +171,17 @@ func (s *gstate) renderNanoSelect(
 		return []any{row}, nil, nil
 	}
 
-	sort.SliceStable(filtered, func(i, j int) bool {
-		return s.nanoLess(snap, sel, filtered[i], filtered[j], search)
-	})
-
-	start, err := pagingOffset(sel, s.vmap)
-	if err != nil {
-		return nil, nil, err
+	if len(sel.OrderBy) != 0 {
+		sort.SliceStable(filtered, func(i, j int) bool {
+			return s.nanoLess(snap, sel, filtered[i], filtered[j], search)
+		})
+		filtered = filtered[min(start, len(filtered)):]
+		filtered = filtered[:min(limit, len(filtered))]
 	}
-	if start > len(filtered) {
-		start = len(filtered)
-	}
-	limit, err := pagingLimit(sel, s.vmap)
-	if err != nil {
-		return nil, nil, err
-	}
-	if limit <= 0 || sel.Paging.NoLimit {
-		limit = len(filtered)
-	}
-	end := start + limit
-	if end > len(filtered) {
-		end = len(filtered)
-	}
-	filtered = filtered[start:end]
 
 	items := make([]any, 0, len(filtered))
 	for _, row := range filtered {
-		item, err := s.nanoRenderRow(ctx, dbCtx, qc, sel, row, parentRows, search)
+		item, err := s.nanoRenderRow(ctx, dbCtx, qc, sel, row, parent, search)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -240,18 +261,41 @@ func (s *gstate) nanoRenderRow(
 	return out, nil
 }
 
-func nanoAliasMatch(sel *qcode.Select, row nanodb.Row) bool {
-	if sel == nil || sel.Ti.Name != "gj_catalog" {
-		return true
+// Only equality predicates required by the whole expression can narrow
+// the scan. Re-evaluate the full expression (including role rules) on hits.
+func (s *gstate) nanoCandidates(ctx context.Context, snap *nanodb.Snapshot, sel *qcode.Select, ex *qcode.Exp, parent map[int32]nanodb.Row, checkpoint cursorCheckpoint) ([]int, bool) {
+	if ex == nil {
+		return nil, false
 	}
-	switch sel.FieldName {
-	case "columns":
-		return fmt.Sprint(row["kind"]) == "column"
-	case "relationships":
-		return fmt.Sprint(row["kind"]) == "relationship"
-	default:
-		return true
+	switch ex.Op {
+	case qcode.OpAnd:
+		for _, child := range ex.Children {
+			if indices, ok := s.nanoCandidates(ctx, snap, sel, child, parent, checkpoint); ok {
+				return indices, true
+			}
+		}
+	case qcode.OpEquals:
+		if ex.Left.Table != "__cur" && ex.Right.Table != "__cur" {
+			key := nanodb.Text(s.nanoRight(ctx, ex, parent, checkpoint))
+			// nil compares as "<nil>" but shares the empty index bucket.
+			if key != "<nil>" {
+				return snap.Lookup(sel.Ti.Schema, sel.Ti.Name, ex.Left.Col.Name, key)
+			}
+		}
 	}
+	return nil, false
+}
+
+func nanoAliasKind(sel *qcode.Select) string {
+	if sel != nil && sel.Ti.Name == "gj_catalog" {
+		switch sel.FieldName {
+		case "columns":
+			return "column"
+		case "relationships":
+			return "relationship"
+		}
+	}
+	return ""
 }
 
 func nanoSearchTerm(sel *qcode.Select, vars map[string]json.RawMessage) string {
@@ -360,20 +404,8 @@ func (s *gstate) nanoEval(
 		return equalValues(left, right)
 	case qcode.OpNotEquals, qcode.OpDistinct:
 		return !equalValues(left, right)
-	case qcode.OpIn:
-		for _, v := range s.nanoRightList(ctx, ex) {
-			if equalValues(left, v) {
-				return true
-			}
-		}
-		return false
-	case qcode.OpNotIn:
-		for _, v := range s.nanoRightList(ctx, ex) {
-			if equalValues(left, v) {
-				return false
-			}
-		}
-		return true
+	case qcode.OpIn, qcode.OpNotIn:
+		return s.nanoListContains(ctx, ex, left) == (ex.Op == qcode.OpIn)
 	case qcode.OpGreaterThan:
 		return compareValues(left, right) > 0
 	case qcode.OpGreaterOrEquals:
@@ -441,27 +473,22 @@ func (s *gstate) nanoRightValue(ctx context.Context, ex *qcode.Exp, _ map[int32]
 	}
 }
 
-func (s *gstate) nanoRightList(ctx context.Context, ex *qcode.Exp) []any {
-	if ex == nil {
-		return nil
-	}
+func (s *gstate) nanoListContains(ctx context.Context, ex *qcode.Exp, left any) bool {
 	if ex.Right.ValType == qcode.ValVar {
 		if v, trusted := s.nanoTrustedVarValue(ctx, ex.Right.Val); trusted {
-			return []any{v}
+			return equalValues(left, v)
 		}
 		var out []any
 		if err := json.Unmarshal(s.vmap[ex.Right.Val], &out); err == nil {
-			return out
+			return slices.ContainsFunc(out, func(v any) bool { return equalValues(left, v) })
 		}
 		if v := s.nanoVarValue(ctx, ex.Right.Val); v != "" {
-			return []any{v}
+			return equalValues(left, v)
 		}
 	}
-	out := make([]any, len(ex.Right.ListVal))
-	for i, v := range ex.Right.ListVal {
-		out[i] = v
-	}
-	return out
+	// Role filters often exclude a fixed list of kinds or IDs. Reuse the
+	// compiled strings rather than allocating a new list for every row.
+	return slices.Contains(ex.Right.ListVal, nanodb.Text(left))
 }
 
 const nanoMissingIdentityValue = "\x00graphjin:nanodb:missing-identity\x00"
@@ -550,7 +577,7 @@ func rawJSONScalar(raw json.RawMessage) string {
 }
 
 func equalValues(a, b any) bool {
-	return fmt.Sprint(a) == fmt.Sprint(b)
+	return nanodb.Text(a) == nanodb.Text(b)
 }
 
 func compareValues(a, b any) int {
@@ -615,7 +642,7 @@ func regexValue(a, b any, insensitive bool) bool {
 }
 
 func isNullish(v any) bool {
-	return v == nil || fmt.Sprint(v) == ""
+	return v == nil || nanodb.Text(v) == ""
 }
 
 // nanoHasPlainFields reports whether the selection carries any regular column

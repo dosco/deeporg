@@ -486,10 +486,9 @@ func renderErr(w http.ResponseWriter, err error) {
 		w.WriteHeader(http.StatusUnauthorized)
 	}
 
-	err1 := json.NewEncoder(w).Encode(errorResp{[]string{err.Error()}})
-	if err1 != nil {
-		panic(fmt.Errorf("%s: %w", err, err1))
-	}
+	// A disconnected client or expired write deadline can also prevent
+	// writing the error response. There is no further response to send.
+	_ = json.NewEncoder(w).Encode(errorResp{[]string{err.Error()}})
 }
 
 // parseBody parses the request body

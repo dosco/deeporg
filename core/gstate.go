@@ -41,6 +41,8 @@ type gstate struct {
 	// dbGroups maps database names to their root field names for multi-DB queries.
 	// Only populated when multiDB is true.
 	dbGroups map[string][]string
+	// Per-request visibility checks for projected managed roots, by select ID.
+	nanoFilters map[int32]func(NanoRow) bool
 
 	// Cache-related fields
 	cacheKey       string    // Cache key for this query

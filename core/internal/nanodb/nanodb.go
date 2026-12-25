@@ -318,7 +318,12 @@ func buildTableData(table Table) *tableData {
 			}
 		}
 		for col := range td.indexes {
-			key := valueKey(row[col])
+			// Match the executor's text comparisons, keeping missing and
+			// empty values together for count_<column>.
+			key := ""
+			if v := row[col]; v != nil {
+				key = Text(v)
+			}
 			td.indexes[col][key] = append(td.indexes[col][key], i)
 		}
 		text := td.rowSearchText(row)
@@ -363,6 +368,25 @@ func (s *Snapshot) Rows(schema, name string) ([]Row, bool) {
 		return nil, false
 	}
 	return td.table.Rows, true
+}
+
+// Lookup returns read-only row positions in snapshot order. An empty result
+// with ok=true is an index miss, distinct from an unindexed column.
+func (s *Snapshot) Lookup(schema, table, column, key string) ([]int, bool) {
+	td := s.tableData(schema, table)
+	if td == nil {
+		return nil, false
+	}
+	index, ok := td.indexes[column]
+	return index[key], ok
+}
+
+// Text is the scalar representation used for NanoDB equality comparisons.
+func Text(v any) string {
+	if s, ok := v.(string); ok {
+		return s
+	}
+	return fmt.Sprint(v)
 }
 
 func (s *Snapshot) SearchRank(schema, table string, row Row, query string) float64 {

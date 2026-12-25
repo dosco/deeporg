@@ -81,6 +81,58 @@ func managedDBTable(schema string, table ManagedTable) sdata.DBTable {
 	return sdata.NewDBTable(schema, table.Name, "managed", cols)
 }
 
+// ManagedQueryProjection lets a handler delegate a root to its existing
+// NanoDB projection. A non-nil filter further restricts the rows visible to
+// this caller, before counting, sorting or paging. Columns includes fields
+// used only for filtering, ordering or aggregation.
+type ManagedQueryProjection interface {
+	NanoDBQueryFilter(ctx context.Context, table string, columns []string) (include func(NanoRow) bool, ok bool)
+}
+
+// Delegate only if every root opts in. Mixed requests must still go through
+// the managed mux, including its count and cursor handling.
+func (s *gstate) useManagedProjection(ctx context.Context, handler ManagedQueryHandler, req ManagedQueryRequest) bool {
+	db := s.getTargetDBCtx()
+	if db == nil || db.nano == nil {
+		return false
+	}
+	qc := s.cs.st.qc
+	var filters map[int32]func(NanoRow) bool
+	for i, root := range req.Roots {
+		sel := &qc.Selects[qc.Roots[i]]
+		if len(sel.Children) != 0 || nanoSearchTerm(sel, s.vmap) != "" {
+			return false
+		}
+		h := handler
+		if mux, ok := handler.(*managedQueryMux); ok {
+			h = mux.byTable[strings.ToLower(root.Table)]
+		}
+		projected, ok := h.(ManagedQueryProjection)
+		if !ok {
+			return false
+		}
+		columns := managedFilterColumns(sel.Where.Exp)
+		for _, field := range root.Fields {
+			columns = append(columns, field.Column)
+		}
+		for _, order := range root.OrderBy {
+			columns = append(columns, order.Column)
+		}
+		include, ok := projected.NanoDBQueryFilter(ctx, root.Table, columns)
+		if !ok {
+			return false
+		}
+		if include != nil {
+			if filters == nil {
+				filters = make(map[int32]func(NanoRow) bool)
+			}
+			filters[sel.ID] = include
+		}
+	}
+	s.nanoFilters = filters
+	return true
+}
+
 func (s *gstate) executeManagedQuery(c context.Context) (bool, error) {
 	handled, data, err := s.executeManagedQueryRaw(c, false)
 	if !handled || err != nil {
@@ -195,6 +247,9 @@ func (s *gstate) executeManagedQueryRaw(c context.Context, forSubscription bool)
 		req.Roots = append(req.Roots, root)
 	}
 
+	if s.useManagedProjection(c, handler, req) {
+		return false, nil, nil
+	}
 	data, err := handler.ExecuteManagedQuery(c, req)
 	if err != nil {
 		return true, nil, err
