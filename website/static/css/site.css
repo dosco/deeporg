@@ -6819,11 +6819,14 @@ html[data-theme="dark"] .database-strip img.database-logo--lighten {
   filter: grayscale(1);
 }
 
+.why-hero:has(+ .mrr-comic) .why-hero-inner {
+  padding-bottom: clamp(1.5rem, 3vw, 2.5rem);
+}
+
 .mrr-comic {
-  max-width: 73rem;
+  max-width: 80rem;
   margin: 0 auto;
-  padding: 0 1.25rem clamp(3rem, 7vw, 5.25rem);
-  scroll-margin-top: 6rem;
+  padding: 0 1.25rem clamp(1.5rem, 3vw, 2.5rem);
 }
 
 .mrr-comic-intro {
