@@ -11,11 +11,13 @@
 {{- $data := .data -}}
 {{- .page.Store.Set "hasAscii" true -}}
 <figure class="ascii-figure" data-ascii-frame>
+  {{ if .href }}<a class="dx-art-link" href="{{ .href | relURL }}" aria-label="{{ .link_label }}">{{ end }}
   <div class="ascii-stage" role="img" aria-label="{{ .label }}">
     <pre class="ascii{{ with $narrow }} ascii--wide{{ end }}" data-ascii="{{ $scene }}"{{ with $data }} data-ascii-data="{{ . }}"{{ end }} style="--ascii-cols: {{ $size.cols }}; --ascii-rows: {{ $size.rows }}" aria-hidden="true">{{ $size.still }}</pre>
     {{- with $narrow }}{{ $small := index hugo.Data.ascii . }}
     <pre class="ascii ascii--narrow" data-ascii="{{ . }}"{{ with $data }} data-ascii-data="{{ . }}"{{ end }} style="--ascii-cols: {{ $small.cols }}; --ascii-rows: {{ $small.rows }}" aria-hidden="true">{{ $small.still }}</pre>
     {{- end }}
   </div>
+  {{ if .href }}</a>{{ end }}
   <figcaption><span>{{ .caption }}</span><button class="ascii-toggle" type="button" data-ascii-toggle aria-pressed="false" hidden>pause</button></figcaption>
 </figure>

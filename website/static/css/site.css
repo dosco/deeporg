@@ -4459,6 +4459,35 @@ h3 {
   font-size: 0.95rem;
 }
 
+.content-home .dx-links {
+  align-items: center;
+  gap: 0.4rem 0.65rem;
+  margin-top: 1.25rem;
+}
+
+.content-home .dx-links > a,
+.content-home .quickstart-more > a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 2.75rem;
+  padding: 0.45rem 0.8rem;
+  border-radius: 0.65rem;
+}
+
+.content-home .dx-links > a {
+  margin-top: 0;
+}
+
+.content-home .dx-more {
+  border: 1px solid var(--line-strong);
+  background: var(--glass);
+}
+
+.content-home .dx-links > a:hover,
+.content-home .quickstart-more > a:hover {
+  background: color-mix(in srgb, var(--accent) 16%, var(--glass));
+}
+
 /* --- ASCII figures ------------------------------------------------------- */
 
 .ascii-figure {
@@ -4873,6 +4902,28 @@ h3 {
   min-width: 0;
 }
 
+.dx-art-link {
+  display: block;
+  border-radius: var(--art-link-radius, 20px);
+  color: inherit;
+  text-decoration: none;
+}
+
+.dx-art-link:hover,
+.dx-art-link:focus-visible {
+  outline: 2px solid var(--accent-readable);
+  outline-offset: 4px;
+  color: inherit;
+}
+
+.dx-art-link:has(.mrr-panel--teaser) {
+  --art-link-radius: 4px;
+}
+
+.dx-agent-result {
+  --art-link-radius: 8px;
+}
+
 .dx-value--flip > .dx-value-copy {
   order: 2;
 }
@@ -4955,12 +5006,13 @@ h3 {
 }
 
 .dx-quote {
-  max-width: 62rem;
+  max-width: 80rem;
   margin: 0 auto;
   padding: clamp(2.6rem, 6vw, 4.6rem) 1.25rem;
 }
 
 .dx-quote blockquote {
+  max-width: 60rem;
   margin: 0.9rem 0 0;
   color: var(--heading);
   font-family: var(--font-display);
