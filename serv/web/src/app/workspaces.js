@@ -35,6 +35,7 @@ export const workspaceDefinitions = {
     defaultPath: "/user/agent",
     items: [
       { path: "/user/agent", label: "Agent", layout: "canvas", icon: Bot, tone: "warm" },
+      { path: "/user/demo", label: "SaaS Ops walkthrough", layout: "collection", icon: GraduationCap, tone: "teal", requiresMRRGuide: true },
       // Shown only when the server offers notifications to this viewer.
       { path: "/user/inbox", label: "Inbox", layout: "collection", icon: Inbox, tone: "amber", requiresAny: ["gj_notification", "gj_review"], count: "notifications" },
       { path: "/user/tasks", label: "Tasks", layout: "collection", icon: ListTodo, tone: "teal" },
@@ -94,6 +95,7 @@ export function isAPIService(bootstrap) {
 // homePath is where the console opens: the agent, or on an API service the
 // Workbench.
 export function homePath(bootstrap) {
+  if (bootstrap?.mrr_guide) return "/user/demo";
   return isAPIService(bootstrap) ? "/admin/workbench" : "/user/agent";
 }
 
@@ -133,6 +135,7 @@ export function visibleItems(workspace, bootstrap) {
     (!item.requiresCapability || capabilities.has(item.requiresCapability)) &&
     (!item.requiresAny || item.requiresAny.some((name) => capabilities.has(name))) &&
     (!item.requiresConnect || Boolean(bootstrap?.connect?.mcp_url)) &&
+    (!item.requiresMRRGuide || bootstrap?.mrr_guide) &&
     (!item.requiresManage || Boolean(bootstrap?.manage))
   );
 }

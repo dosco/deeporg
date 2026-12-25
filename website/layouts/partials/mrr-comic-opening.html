@@ -1,0 +1,13 @@
+<article class="mrr-panel mrr-panel--opening{{ if .home }} mrr-panel--teaser{{ end }}" aria-labelledby="mrr-panel-one">
+  <div class="mrr-panel-art mrr-opening-art">
+    <img src="{{ "/images/mrr-comic/office.webp" | relURL }}" alt="" width="1200" height="800" loading="lazy" decoding="async">
+  </div>
+  <div class="mrr-panel-body">
+    <header class="mrr-panel-heading">
+      <span class="mrr-panel-number" aria-hidden="true">1</span>
+      <h3 id="mrr-panel-one">Which number goes in Monday’s report?</h3>
+    </header>
+    <p>Finance and Sales start with the same subscriptions. Sales includes past-due subscriptions in monthly recurring revenue.</p>
+    {{ partial "mrr-capture.html" (dict "file" "totals" "alt" "Finance MRR is $14,600 for active subscriptions. Sales MRR is $19,800 including past-due subscriptions." "width" 1104 "height" 196 "caption" "The SaaS Ops console calculates both totals.") }}
+  </div>
+</article>

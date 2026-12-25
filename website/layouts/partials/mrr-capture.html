@@ -1,0 +1,5 @@
+{{- $src := printf "/images/mrr-comic/%s.webp" .file | relURL -}}
+<figure class="mrr-capture">
+  <img src="{{ $src }}" alt="{{ .alt }}" width="{{ .width }}" height="{{ .height }}" loading="lazy" decoding="async">
+  <figcaption>{{ .caption }}</figcaption>
+</figure>

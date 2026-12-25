@@ -1114,6 +1114,17 @@ without a target. Refresh after a stale choice. The ordinary Inbox only
 lists `work_metric` rows in `changed`, `work_changed`, `unavailable` or
 `check_failed` state. A failed check needs a new explicit choice.
 
+### Walk through human review in SaaS Ops
+
+Run the built-in demo in agentic mode and open **SaaS Ops walkthrough** in
+the console. The walkthrough compares two published MRR calculations, asks
+Finance for a decision, continues the work in the background, and shows how
+a later definition change pauses a weekly report. It uses the demo’s
+subscription data and a dedicated demo account.
+
+See the [walkthrough and live evaluation](https://github.com/dosco/deeporg/blob/master/examples/saas-ops/README.md#walk-through-a-weekly-revenue-report)
+for startup instructions and how to run it with Luna and Jev.
+
 ### Live review evaluations
 
 Run `scripts/agent-review-eval.sh` with `TYPESAFE_API_KEY` and

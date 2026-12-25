@@ -2,17 +2,18 @@
 title: "Human in the loop"
 headline: "DeepORG can finish the work once your team decides."
 description: "See how DeepORG pauses for a team decision, keeps private data out of the question and continues the work in the original chat."
-lede: "Imagine you’re sorting out failed payments. You know which invoices failed. Finance knows when to involve an account manager. DeepORG can ask Finance and use the answer to finish your list."
-review_example: true
+lede: "Ask the people who know the work. When they answer, DeepORG can use their decision to pick up where it paused."
 aliases: ["/human-in-the-loop/"]
 actions:
-  - label: "Ask a team in chat"
-    href: "/agentic/lead-agent/#ask-another-team-for-a-decision"
+  - label: "Read the comic"
+    href: "#mrr-comic"
   - label: "Set up review groups"
     href: "/agentic/server-agent/#set-up-human-reviews"
 landing: true
 toc: false
 ---
+
+{{< mrr-comic >}}
 
 {{< band label="What you share" title="Finance sees the question you send." >}}
 
@@ -21,6 +22,8 @@ The billing workflow sorts the invoices and saves the result privately. Before i
 > How should we handle failed invoices after three or more attempts in this batch?
 
 Check the team and the choices, then send the question or dismiss it. Finance gets the question and the choices. The invoice numbers, the underlying records and the rest of your chat stay private. If Finance needs more context, you decide what to share.
+
+{{< human-review >}}
 
 {{< endband >}}
 

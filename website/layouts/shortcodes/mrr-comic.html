@@ -1,0 +1,98 @@
+{{- if eq (.Get 0) "opening" -}}
+{{ partial "mrr-comic-opening.html" (dict "home" true) }}
+{{- else -}}
+<section class="mrr-comic" id="mrr-comic" aria-labelledby="mrr-comic-title">
+  <header class="mrr-comic-intro">
+    <h2 id="mrr-comic-title">The Monday revenue report</h2>
+    <p>Five panels from the SaaS Ops demo, with captures from the real console.</p>
+  </header>
+
+  <ol class="mrr-panel-list" role="list">
+    <li class="mrr-panel-wide">{{ partial "mrr-comic-opening.html" (dict "home" false) }}</li>
+
+    <li>
+      <article class="mrr-panel" aria-labelledby="mrr-panel-two">
+        <div class="mrr-panel-art mrr-panel-art--finance">
+          <img src="{{ "/images/mrr-comic/finance.webp" | relURL }}" alt="" width="960" height="640" loading="lazy" decoding="async">
+          <p class="mrr-bubble">“Count active subscriptions for this report.”</p>
+        </div>
+        <div class="mrr-panel-body">
+          <header class="mrr-panel-heading">
+            <span class="mrr-panel-number" aria-hidden="true">2</span>
+            <h3 id="mrr-panel-two">Finance makes the call.</h3>
+          </header>
+          <p>DeepORG drafts the question. You check it and send it to Finance, where a reviewer makes the decision.</p>
+          {{ partial "mrr-capture.html" (dict "file" "finance-review" "alt" "Finance review request in the SaaS Ops walkthrough. The reviewer can confirm Answer as Finance, Use active only." "width" 1200 "height" 796 "caption" "The reviewer confirms which subscriptions count.") }}
+        </div>
+      </article>
+    </li>
+
+    <li>
+      <article class="mrr-panel" aria-labelledby="mrr-panel-three">
+        <div class="mrr-panel-art mrr-panel-art--coffee">
+          <img src="{{ "/images/mrr-comic/coffee.webp" | relURL }}" alt="" width="960" height="640" loading="lazy" decoding="async">
+        </div>
+        <div class="mrr-panel-body">
+          <header class="mrr-panel-heading">
+            <span class="mrr-panel-number" aria-hidden="true">3</span>
+            <h3 id="mrr-panel-three">The report is ready when you get back.</h3>
+          </header>
+          <p>You give DeepORG permission to continue once in the background. It uses Finance’s decision to calculate the total and posts it in the same conversation.</p>
+          {{ partial "mrr-capture.html" (dict "file" "continued" "alt" "The continued report uses Finance’s decision. Active subscriptions total $14,600." "width" 1104 "height" 200 "caption" "The finished report appears in the original chat.") }}
+        </div>
+      </article>
+    </li>
+
+    <li class="mrr-panel-wide">
+      <article class="mrr-panel mrr-panel--spread" aria-labelledby="mrr-panel-four">
+        <div class="mrr-panel-art mrr-panel-art--agreement">
+          <img src="{{ "/images/mrr-comic/agreement.webp" | relURL }}" alt="" width="960" height="640" loading="lazy" decoding="async">
+        </div>
+        <div class="mrr-panel-body">
+          <header class="mrr-panel-heading">
+            <span class="mrr-panel-number" aria-hidden="true">4</span>
+            <h3 id="mrr-panel-four">Both teams agree on the weekly formula.</h3>
+          </header>
+          <p>Finance and Sales each endorse the active-only calculation. Once it’s published, the Monday routine can use it.</p>
+          {{ partial "mrr-capture.html" (dict "file" "endorsements" "alt" "The walkthrough confirms that both teams endorsed the calculation. The Publish organization default button is available." "width" 1200 "height" 568 "caption" "Both endorsements are in. A person can publish the shared definition.") }}
+        </div>
+      </article>
+    </li>
+
+    <li class="mrr-panel-wide">
+      <article class="mrr-panel mrr-panel--replay" aria-labelledby="mrr-panel-five">
+        <div class="mrr-panel-body mrr-replay">
+          <header class="mrr-panel-heading">
+            <span class="mrr-panel-number" aria-hidden="true">5</span>
+            <h3 id="mrr-panel-five">What if Sales changes its formula?</h3>
+          </header>
+          <div class="mrr-replay-grid">
+            <fieldset class="mrr-replay-choices">
+              <legend>Replay the next Monday run</legend>
+              <label><input type="radio" name="mrr-formula" value="shared" checked> Keep the shared formula</label>
+              <label><input type="radio" name="mrr-formula" value="changed"> Restore Sales’ old formula</label>
+            </fieldset>
+            <div class="mrr-replay-output" aria-live="polite">
+              <div class="mrr-replay-state mrr-replay-shared">
+                <p class="mrr-replay-status">Report delivered</p>
+                <p>The teams still agree. DeepORG runs the published calculation and reports $14,600.</p>
+                {{ partial "mrr-capture.html" (dict "file" "weekly-report" "alt" "The weekly routine reports published MRR of $14,600, counting active subscriptions." "width" 1104 "height" 272 "caption" "Weekly routine result") }}
+              </div>
+              <div class="mrr-replay-state mrr-replay-changed">
+                <p class="mrr-replay-status">Report paused</p>
+                <p>Sales includes past-due subscriptions again. The shared definition pauses, and DeepORG puts one review item in Inbox.</p>
+                {{ partial "mrr-capture.html" (dict "file" "inbox" "alt" "The Inbox card for Weekly MRR walkthrough says its definition needs review because the definition is no longer available." "width" 1536 "height" 498 "caption" "Inbox shows the affected routine.") }}
+              </div>
+            </div>
+          </div>
+        </div>
+      </article>
+    </li>
+  </ol>
+
+  <footer class="mrr-comic-footer">
+    <p>Try the same decisions in DeepORG, from the two totals to the Inbox pause.</p>
+    <a class="button-primary" href="{{ "/start/demos/" | relURL }}#walk-through-a-decision-about-recurring-revenue">Run the SaaS Ops walkthrough</a>
+  </footer>
+</section>
+{{- end -}}

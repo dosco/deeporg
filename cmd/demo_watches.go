@@ -167,7 +167,7 @@ func demoSignInOption(demo *DemoRuntime, configPath string) serv.Option {
 	if demo == nil {
 		return nil
 	}
-	identity := serv.DemoSignIn{UserID: "demo-operator", Role: "admin"}
+	identity := serv.DemoSignIn{UserID: "demo-operator", Role: "admin", MRRGuide: conf.AppName == "SaaS Ops Demo"}
 	if seed, ok, err := loadDemoWatchSeeds(configPath); err == nil && ok {
 		identity.UserID = seed.UserID
 		identity.AccountID = seed.AccountID

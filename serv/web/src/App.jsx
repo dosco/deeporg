@@ -19,6 +19,7 @@ const QueryEditor = lazy(() => import("./pages/QueryEditor"));
 const ApiDocs = lazy(() => import("./pages/ApiDocs"));
 const Inbox = lazy(() => import("./pages/Inbox"));
 const AgentChat = lazy(() => import("./pages/AgentChat"));
+const MRRGuide = lazy(() => import("./pages/MRRGuide"));
 const MissionControl = lazy(() => import("./pages/MissionControl"));
 const Memory = lazy(() => import("./pages/Memory"));
 const Skills = lazy(() => import("./pages/Skills"));
@@ -52,6 +53,7 @@ const App = () => {
                   <Route path="/invite" element={<LoadingState />} />
                   <Route path="/reset" element={<LoadingState />} />
                   <Route path="/user/agent" element={<AgentChat />} />
+                  <Route path="/user/demo" element={<MRRGuide />} />
                   <Route path="/user/inbox" element={<Inbox />} />
                   <Route path="/user/tasks" element={<MissionControl section="tasks" />} />
                   <Route path="/user/watches" element={<MissionControl section="watches" />} />

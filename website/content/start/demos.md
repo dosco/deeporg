@@ -100,6 +100,22 @@ deeporg serve --demo --path examples/saas-ops    # from a repo clone
 - "Summarize MRR by plan and flag any account with failed payments."
 - "Which open support tickets are past or nearest their SLA - and who owns them?"
 
+### Walk through a decision about recurring revenue
+
+Finance reports $14,600 and Sales reports $19,800 from the same subscriptions.
+Finance counts active subscriptions, and Sales includes past-due ones. Run the
+agentic demo with a model key and open **SaaS Ops walkthrough** in the console.
+You’ll draft and send a question to Finance, answer as the reviewer and see the
+report continue in the original conversation. Then you’ll publish an agreed
+calculation, schedule a weekly report and see what happens in Inbox when Sales
+changes its formula.
+
+```sh
+GO_ENV=agentic GJ_AGENT_MODEL=gpt-6-luna deeporg serve --demo
+```
+
+[Follow the walkthrough and configure the model keys.](https://github.com/dosco/deeporg/blob/master/examples/saas-ops/README.md#walk-through-a-weekly-revenue-report)
+
 The SaaS Ops demo is also the no-Docker starting point for
 [evaluating the agent](/agentic/evaluation/). `deeporg eval create --demo`
 builds a verified suite from this catalog before any evaluated-agent traffic,

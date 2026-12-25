@@ -41,6 +41,7 @@ type DemoSignIn struct {
 	UserID    string
 	Role      string
 	AccountID string
+	MRRGuide  bool
 }
 
 // OptionSetDemoSignIn offers a one-click console sign-in as identity. It is for
@@ -170,13 +171,17 @@ func (s *graphjinService) startConsoleSession(w http.ResponseWriter, r *http.Req
 	var token string
 	var exp time.Time
 	switch {
-	case req.Method == "demo":
-		if !s.demoSignInAvailable() {
+	case req.Method == "demo" || req.Method == "demo_mrr":
+		if !s.demoSignInAvailable() || req.Method == "demo_mrr" && !s.mrrGuideEnabled() {
 			writeJSONStatus(w, http.StatusNotFound, map[string]any{"error": "demo sign-in is not enabled on this server"})
 			return
 		}
+		identity := *s.demoSignIn
+		if req.Method == "demo_mrr" {
+			identity = DemoSignIn{UserID: demoMRROwner, AccountID: demoMRRAccount, Role: "user"}
+		}
 		var err error
-		if token, exp, err = s.mintDemoSession(); err != nil {
+		if token, exp, err = s.mintDemoSession(identity); err != nil {
 			writeJSONStatus(w, http.StatusInternalServerError, map[string]any{"error": err.Error()})
 			return
 		}
@@ -239,8 +244,7 @@ func consoleSessionExpiry(claims map[string]any, now time.Time) time.Time {
 
 // mintDemoSession signs a session for the demo identity with the server's own
 // JWT secret, using the claim names this server reads identity from.
-func (s *graphjinService) mintDemoSession() (string, time.Time, error) {
-	d := s.demoSignIn
+func (s *graphjinService) mintDemoSession(d DemoSignIn) (string, time.Time, error) {
 	iss, err := issuer.New(issuer.Config{
 		Secret:   s.conf().Auth.JWT.Secret,
 		Issuer:   s.conf().Auth.JWT.Issuer,

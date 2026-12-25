@@ -100,6 +100,9 @@ func routesHandler(s1 *HttpService, mux Mux, ns *string) (http.Handler, error) {
 		if ns == nil {
 			mux.Handle(routeGraphQL, s1.GraphQL(ah))
 			mux.Handle(routeConsoleBootstrap, s1.ConsoleBootstrap(ah))
+			if s.mrrGuideEnabled() {
+				mux.Handle("/api/v1/demo/mrr", s1.demoMRRGuide(ah))
+			}
 			if evalReportsConfigured(s.conf()) {
 				mux.Handle(routeEvalScore, s1.EvalScore(ah))
 				mux.Handle(routeEvalReports, s1.EvalReports(ah))

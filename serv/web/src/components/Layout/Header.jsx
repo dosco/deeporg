@@ -93,6 +93,7 @@ const Header = () => {
   const scopeLabel = bootstrap?.scope?.environment || bootstrap?.scope?.source || "local";
   const session = signInState(bootstrap);
   const promptedSignIn = React.useRef(false);
+  const guideSignIn = bootstrap?.mrr_guide && ["/", "/user/demo"].includes(location.pathname);
   const navItems = visibleItems(workspace, bootstrap);
   const notificationsOn = navItems.some((item) => item.count === "notifications");
   // The stream (useNotificationStream) keeps this current; the query only
@@ -125,11 +126,11 @@ const Header = () => {
   // A JWT-only server shows nothing until the console has a session, so ask
   // once instead of leaving every page to fail with 401.
   React.useEffect(() => {
-    if (session.required && !session.signedIn && !promptedSignIn.current) {
+    if (session.required && !session.signedIn && !guideSignIn && !promptedSignIn.current) {
       promptedSignIn.current = true;
       setIdentityOpen(true);
     }
-  }, [session.required, session.signedIn]);
+  }, [session.required, session.signedIn, guideSignIn]);
 
   React.useEffect(() => {
     const handleKeyDown = (event) => {

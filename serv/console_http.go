@@ -60,6 +60,7 @@ type consoleBootstrapResponse struct {
 	Scope      consoleBootstrapScope       `json:"scope"`
 	Workspaces []consoleBootstrapWorkspace `json:"workspaces"`
 	Features   []string                    `json:"features"`
+	MRRGuide   bool                        `json:"mrr_guide,omitempty"`
 	// Setup is present while a first-run step is still to be done, so the
 	// console can open on it.
 	Setup *consoleBootstrapSetup `json:"setup,omitempty"`
@@ -205,6 +206,7 @@ func (s1 *HttpService) apiV1ConsoleBootstrap(ns *string) http.Handler {
 			Scope:         scope,
 			Workspaces:    workspaces,
 			Features:      features,
+			MRRGuide:      ns == nil && s.mrrGuideEnabled(),
 			Setup:         setup,
 			Connect:       connect,
 			Manage:        manage,

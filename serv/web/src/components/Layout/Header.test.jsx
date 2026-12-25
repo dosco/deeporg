@@ -69,6 +69,19 @@ describe("console header", () => {
     expect(JSON.parse(options.body)).toEqual({ method: "demo" });
   });
 
+  it("lets the walkthrough present its own sign-in on the demo landing page", () => {
+    renderHeader({
+      mrr_guide: true,
+      scope: { environment: "agentic" },
+      identity: { role: "anon", sign_in: { methods: ["demo", "token"] } },
+      workspaces: [{ id: "user" }],
+    }, "/user/demo");
+    expect(screen.getByRole("link", { name: "SaaS Ops walkthrough" })).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Sign in" })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
+    expect(screen.getByRole("heading", { name: "Sign in" })).toBeInTheDocument();
+  });
+
   it("shows the signed-in session and offers sign out", () => {
     renderHeader({
       scope: { environment: "agentic" },

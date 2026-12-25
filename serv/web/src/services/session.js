@@ -11,6 +11,10 @@ export function signInAsDemo() {
   return startSession({ method: "demo" });
 }
 
+export function signInForMRRGuide() {
+  return startSession({ method: "demo_mrr" });
+}
+
 export function signInWithPassword(email, password) {
   return startSession({ method: "password", email, password });
 }

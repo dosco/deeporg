@@ -6,7 +6,7 @@
 {{- $n := len $values -}}
 <article class="why-page">
   <header class="why-hero">
-    <div class="why-hero-inner">
+    <div class="why-hero-inner{{ if not (or .Params.review_example .Params.scene) }} why-hero-inner--solo{{ end }}">
       <div>
         <p class="dx-kicker"><a href="{{ "/why/" | relURL }}">Why DeepORG</a><i></i>{{ if ge $at 0 }}<b>{{ (index $values $at).index }}</b>{{ end }}<span>{{ .Title }}</span></p>
         <h1>{{ .Params.headline | default .Title }}</h1>

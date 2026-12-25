@@ -18,6 +18,44 @@ Put a model key (`OPENAI_API_KEY` / `ANTHROPIC_API_KEY` / `GOOGLE_APIKEY`) in
 `./.env` and `--demo` auto-enables the agentic surface (server-side agent,
 watches, artifacts).
 
+## Walk through a weekly revenue report
+
+Start the built-in demo from a fresh directory with an OpenAI key in your
+environment, then open the **SaaS Ops walkthrough** in the console.
+
+```sh
+GO_ENV=agentic GJ_AGENT_MODEL=gpt-6-luna deeporg serve --demo
+```
+
+The walkthrough signs you into a dedicated demo account with synthetic data.
+It opens with two calculations from the same subscription rows. Finance
+reports **$14,600** from active subscriptions. Sales reports **$19,800**
+because it also includes past-due subscriptions.
+
+1. Draft a question for Finance, review the comparison of both choices, and send it.
+2. Authorize one background continuation. Acting as the Finance reviewer,
+   choose **Use active only**. The requester’s conversation gets the fresh report.
+3. As the Sales publisher, adopt the active-only calculation. Endorse the
+   shared formula as Finance and Sales, then publish it.
+4. Create a Monday report and run its next scheduled check from the guide.
+5. Restore Sales’ earlier formula and run the next check. Open **Inbox**
+   to see why the linked report paused.
+
+Each approval is a separate action. The guide advances the selected routine’s
+next scheduled run so you can see the result during the session. Reloading
+restores the recorded progress. To start a new walkthrough from scratch, run
+the built-in demo in a new directory.
+
+### Run the live evaluation
+
+Run `scripts/agent-mrr-demo-eval.sh` from the repo root with
+`OPENAI_API_KEY` and `TYPESAFE_API_KEY` in your environment or the root
+`.env`. It builds and starts a fresh built-in demo, uses Luna for drafting
+and continuing the report and Jev for review assistance, and checks both
+totals against the database. It also verifies that the review waits for a
+human decision, consensus requires both endorsements, and the routine pauses
+with one Inbox item after Sales changes its calculation.
+
 ## What's inside
 
 - **app** (SQLite): accounts, users, subscriptions, invoices, payments, support_tickets,

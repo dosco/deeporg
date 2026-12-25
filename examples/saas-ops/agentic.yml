@@ -24,6 +24,12 @@ memory:
     - name: MRR
       teams: [Finance, Sales]
 
+# The walkthrough's requester can explicitly delegate a single continuation.
+review_delegations:
+  - user_id: demo-mrr-requester
+    account_id: demo-mrr
+    role: user
+
 review_routes:
   - name: Support
     group: Support leads
