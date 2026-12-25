@@ -26,7 +26,7 @@ func newArtifactOverlayTestServiceWithArtifacts(t *testing.T, files map[string]s
 }
 
 func newArtifactOverlayTestServiceWithOptions(
-	t *testing.T,
+	t testing.TB,
 	files map[string]string,
 	artifacts core.ArtifactsConfig,
 	configure func(*Config),

@@ -19,8 +19,7 @@ import (
 
 type controlPlaneGraphQL struct {
 	service *graphjinService
-	// Only set while projecting system tables. Request handlers still use
-	// the live catalog with the caller's visibility rules.
+	// Only set while projecting system tables at refresh time.
 	projectedCatalog *core.CatalogSnapshot
 }
 
@@ -126,6 +125,57 @@ func cpCol(name, typ string, pk bool) core.ManagedColumn {
 
 func cpFullTextCol(name string) core.ManagedColumn {
 	return core.ManagedColumn{Name: name, Type: "text", FullText: true}
+}
+
+// NanoDBQueryFilter reuses the rows materialized at catalog refresh. Config
+// is global. Catalog search, private overlays and hidden source tables need
+// the caller-specific snapshot and its own graph and search index.
+func (h controlPlaneGraphQL) NanoDBQueryFilter(ctx context.Context, table string, columns []string) (func(core.NanoRow) bool, bool) {
+	if table == "gj_config" {
+		return nil, true
+	}
+	if table != "gj_catalog" {
+		return nil, false
+	}
+	s := h.service
+	ctx = s.applyIdentityContext(ctx)
+	if s.artifactStoreForUser(ctx) {
+		// Probe the store, not a cached empty flag. The first write must be
+		// visible even when it came from another service between polls.
+		rows, err := s.internalStoreRows(ctx, "artifacts", "limit: 1", "id", nil)
+		if err != nil || len(rows) != 0 {
+			return nil, false
+		}
+	}
+	if len(s.gj().CatalogHiddenTablesFor(ctx)) != 0 {
+		return nil, false
+	}
+	md, err := s.gj().MetadataSnapshot(s.metadataSnapshotExcludes()...)
+	if err != nil {
+		return nil, false
+	}
+	visible := s.filterCatalogAPIOperationsForContext(ctx, md)
+	hidden := s.hiddenServerRoots(ctx)
+	if len(hidden) == 0 && len(visible.APIOperations) == len(md.APIOperations) {
+		return nil, true
+	}
+	// Edges on a visible card may refer to a hidden one. Use the trimmed
+	// graph for any query that can inspect those edges.
+	if slices.Contains(columns, "edges_json") {
+		return nil, false
+	}
+	allowed := make(map[string]bool, len(visible.APIOperations))
+	for _, op := range visible.APIOperations {
+		allowed["api_operation:"+op.ID] = true
+	}
+	drop := hiddenRootsCatalogRow(hidden)
+	return func(row core.NanoRow) bool {
+		if row["kind"] == "api_operation" {
+			id, _ := row["id"].(string)
+			return allowed[id]
+		}
+		return !drop(row)
+	}, true
 }
 
 func (h controlPlaneGraphQL) ExecuteManagedQuery(ctx context.Context, req core.ManagedQueryRequest) (json.RawMessage, error) {

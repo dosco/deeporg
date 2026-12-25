@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -317,7 +318,9 @@ func (s *graphjinService) savedQueryIsMutation(ctx context.Context, name string,
 func (s *graphjinService) listSavedQueriesForContext(ctx context.Context) ([]core.SavedQueryInfo, error) {
 	ctx = s.applyIdentityContext(ctx)
 	global, err := s.gj().ListSavedQueries()
-	if err != nil {
+	// The first saved query can live entirely in the artifact store, before
+	// the global queries directory exists.
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return nil, err
 	}
 	byKey := make(map[string]core.SavedQueryInfo, len(global))

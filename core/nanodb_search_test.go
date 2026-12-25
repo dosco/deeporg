@@ -3,6 +3,7 @@ package core
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -185,5 +186,56 @@ func TestNanoDBCursorPaginationRejectsBackwardPaging(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), "does not support last/before") {
 			t.Fatalf("backward paging error = %v, want explicit unsupported error", err)
 		}
+	}
+}
+
+func TestNanoDBIndexedCatalogSelection(t *testing.T) {
+	gj := newNanoDBSearchTestGraphJin(t)
+	defer gj.Close()
+
+	for _, tc := range []struct {
+		query string
+		want  []string
+	}{
+		{`query { gj_catalog(where: {kind: {eq: "column"}}, offset: 1, limit: 2) { id } }`, []string{"mid1", "mid2"}},
+		{`query { gj_catalog(where: {kind: {eq: "column"}, title: {eq: "two"}}) { id } }`, []string{"mid2"}},
+		{`query { gj_catalog(where: {kind: {eq: "column"}}, order_by: {id: desc}, limit: 1) { id } }`, []string{"none"}},
+		{`query { gj_catalog(where: {or: [{kind: {eq: "entrypoint"}}, {id: {eq: "mid3"}}]}) { id } }`, []string{"mid3", "lo"}},
+		{`query { gj_catalog(where: {kind: {eq: "missing"}}) { id } }`, nil},
+	} {
+		if got := nanoDBSearchDocs(t, gj, tc.query); !slices.Equal(got, tc.want) {
+			t.Errorf("%s: got %v, want %v", tc.query, got, tc.want)
+		}
+	}
+}
+
+func TestNanoDBIndexedCounts(t *testing.T) {
+	db, err := NewNanoDB(NanoSnapshot{Tables: []NanoTable{{
+		Name:    "docs",
+		Columns: []NanoColumn{{Name: "id", PrimaryKey: true}, {Name: "kind", Index: true}},
+		Rows: []NanoRow{
+			{"id": "a", "kind": "public"}, {"id": "b", "kind": "public"},
+			{"id": "c", "kind": ""}, {"id": "d", "kind": nil}, {"id": "e"},
+		},
+	}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	gj, err := NewGraphJin(&Config{DBType: "nanodb", DisableAllowList: true,
+		Databases: map[string]DatabaseConfig{DefaultDBName: {Type: "nanodb"}},
+	}, nil, OptionSetNanoDatabases(map[string]*NanoDB{DefaultDBName: db}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer gj.Close()
+	res, err := gj.GraphQL(context.Background(), `query {
+		all: docs { count_kind }
+		filtered: docs(where: {kind: {eq: "public"}}, limit: 1) { count_id count_kind }
+	}`, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(res.Data) != `{"all":[{"count_kind":2}],"filtered":[{"count_id":2,"count_kind":2}]}` {
+		t.Fatalf("counts should exclude missing and empty values and ignore paging: %s", res.Data)
 	}
 }

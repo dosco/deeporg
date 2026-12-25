@@ -52,7 +52,9 @@ func (g *GraphJin) CatalogHiddenTablesFor(ctx context.Context) []string {
 			continue
 		}
 		for _, t := range dbctx.schema.GetTables() {
-			if t.Type == "virtual" || t.Blocked {
+			// MetadataSnapshot excludes reserved roots. Access to them is
+			// handled separately from visibility of source tables.
+			if t.Type == "virtual" || t.Blocked || strings.HasPrefix(strings.ToLower(t.Name), "gj_") {
 				continue
 			}
 			// Admin-only and blocked tables are left out of every catalog
