@@ -55,7 +55,7 @@ type firstRoutineRequest struct {
 }
 
 func (s *graphjinService) canSetUpFirstRoutine(ctx context.Context) bool {
-	if additionalWorkspace(ctx) || s.gj() == nil || !s.watchesEnabled() || !s.notificationsEnabled() || !s.canAskReview(ctx) ||
+	if s.gj() == nil || !s.watchesEnabled() || !s.notificationsEnabled() || !s.canAskReview(ctx) ||
 		!s.nativeSystemRootAccess(ctx, watchesRootTable, systemActionRead) ||
 		!s.nativeSystemRootAccess(ctx, watchesRootTable, systemActionInsert) {
 		return false
@@ -232,7 +232,7 @@ func (s *graphjinService) sendFirstRoutine(ctx context.Context, req firstRoutine
 	}
 	setup := &firstRoutineReview{Plan: plan}
 	if local, _ := localWorkOwner(ctx); local != "" {
-		person, err := s.localWorkLogin(ctx, local, account)
+		person, _, err := s.localWorkLogin(ctx, local, account)
 		if err != nil || person == nil || person.Disabled || local != owner || person.InstanceID != localAccountInstance(ctx) {
 			return nil, errReviewAccess
 		}
@@ -242,9 +242,9 @@ func (s *graphjinService) sendFirstRoutine(ctx context.Context, req firstRoutine
 	route, group := req.Route, ""
 	if req.Reviewer != "" {
 		email := normalizeEmail(req.Reviewer)
-		person, recipient := s.firstRoutineRecipient(ctx, owner, email, setup.LocalOwnerCreated)
-		if person == nil {
-			return nil, errors.New("Choose a teammate with an active account on this server. An admin can invite them from Setup.")
+		person, recipient := s.reviewRecipientForEmail(ctx, owner, email)
+		if setup.LocalOwnerCreated == 0 || person == nil {
+			return nil, errors.New("Choose a teammate who can review work in this account.")
 		}
 		route, setup.Recipient, setup.RecipientCreated = person.Email, recipient, person.CreatedAt
 		setup.RecipientInstance = person.InstanceID
@@ -272,46 +272,9 @@ func (s *graphjinService) sendFirstRoutine(ctx context.Context, req firstRoutine
 		return nil, err
 	}
 	if setup.Recipient != "" {
-		s.notify(ctx, notification{OwnerID: setup.Recipient, AccountID: account, Kind: "review", Severity: notificationSeverityAction,
-			Title: "A routine needs your review", RefKind: "review", RefID: q.ID, Link: "/user/inbox", DedupeKey: "review:" + q.ID})
+		s.notifyNamedReviewer(ctx, q, "A routine needs your review")
 	}
 	return s.reviewView(ctx, q, now), nil
-}
-
-func (s *graphjinService) firstRoutineRecipient(ctx context.Context, owner, email string, localCreated int64) (*localAccount, string) {
-	if s.accounts == nil || localCreated == 0 || !validAccountEmail(email) {
-		return nil, ""
-	}
-	person, recipient, err := s.localRecipient(ctx, email)
-	if err != nil || person == nil || recipient == owner {
-		return nil, ""
-	}
-	role := s.localAccountRole(person)
-	if !systemRootAllowed(s.conf(), reviewsRootTable, systemActionRead, role) || !systemRootAllowed(s.conf(), reviewsRootTable, systemActionUpdate, role) {
-		return nil, ""
-	}
-	return person, recipient
-}
-
-func (q humanReview) audienceKey() string {
-	if p := q.RoutineSetup; p != nil && p.Recipient != "" {
-		return firstRoutineAudience(q.Account, q.Namespace, p.Recipient)
-	}
-	return reviewKey(q.Account, q.Namespace, q.Route, q.Group)
-}
-
-func firstRoutineAudience(account, ns, recipient string) string {
-	return reviewKey(account, ns, "routine_setup", recipient)
-}
-
-func (s *graphjinService) firstRoutineReviewer(ctx context.Context, q humanReview) bool {
-	person, _ := localWorkOwner(ctx)
-	if person == "" || person != q.RoutineSetup.Recipient || person == q.Owner || s.accounts == nil {
-		return false
-	}
-	account, err := s.localWorkLogin(ctx, person, q.Account)
-	return err == nil && account.matchesInstance(q.RoutineSetup.RecipientCreated, q.RoutineSetup.RecipientInstance) &&
-		account.InstanceID == localAccountInstance(ctx)
 }
 
 func (s *graphjinService) firstRoutineCanSchedule(ctx context.Context, q humanReview, now time.Time) bool {
@@ -326,9 +289,8 @@ func (s *graphjinService) firstRoutineCanSchedule(ctx context.Context, q humanRe
 }
 
 func (s *graphjinService) firstRoutineDestinationCurrent(ctx context.Context, q humanReview) bool {
-	if p := q.RoutineSetup; p.Recipient != "" {
-		person, recipient := s.firstRoutineRecipient(ctx, q.Owner, q.Route, p.LocalOwnerCreated)
-		return isLocalAccountContext(ctx) && person.matchesInstance(p.RecipientCreated, p.RecipientInstance) && recipient == p.Recipient
+	if q.namedReviewer().ID != "" {
+		return isLocalAccountContext(ctx) && s.namedReviewerCurrent(ctx, q)
 	}
 	r, ok := s.reviewRoute(q.Route)
 	return ok && r.Group == q.Group && slices.Contains(s.reviewRouteNames(ctx), q.Route)
@@ -415,11 +377,11 @@ func (s *graphjinService) firstRoutineRunContext(ctx context.Context, owner, rol
 	if s.accounts == nil {
 		return nil, errReviewAccess
 	}
-	person, err := s.localWorkLogin(ctx, owner, account)
+	person, currentRole, err := s.localWorkLogin(ctx, owner, account)
 	if err != nil || !person.matchesInstance(localCreated, instance) {
 		return nil, errReviewAccess
 	}
-	ctx = s.ownerContext(ctx, owner, s.localAccountRole(person), account)
+	ctx = s.ownerContext(ctx, owner, currentRole, account)
 	if ctx.Err() != nil {
 		return nil, errReviewAccess
 	}

@@ -43,6 +43,24 @@ it("keeps a team's draft private until the requester chooses the exact saved ran
   expect(commands).toEqual([{ id: proposal.id, input: { ...ranking, target: "ranking", message_id: "a1", action: "send" } }]);
 });
 
+it("sends a named review to the selected account and waits for explicit consent", async () => {
+  const user = userEvent.setup();
+  const account = "71";
+  const named = { ...proposal, route: "", choose_teammate: true };
+  const commands = show(<ChatReview query={{ data: [] }} routes={[]} proposal={named} messageID="answer1" account={account} />);
+  const send = screen.getByRole("button", { name: "Send question" });
+  expect(send).toBeDisabled();
+  await user.type(screen.getByLabelText("Teammate’s email in this account"), "finance@example.test");
+  expect(commands).toHaveLength(0);
+  await user.click(send);
+  expect(commands).toEqual([{
+    id: named.id, input: {
+      action: "send", reviewer: "finance@example.test", question: named.question, options: named.options, message_id: "answer1",
+    },
+  }]);
+  expect(fetch.mock.calls[0][0]).toContain("/api/v1/accounts/71/graphql");
+});
+
 it("requires an explicit choice and confirmation without showing write approval controls", async () => {
   const user = userEvent.setup();
   const commands = show(<ReviewInbox query={{ data: [row] }} />);

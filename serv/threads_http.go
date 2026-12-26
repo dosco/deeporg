@@ -219,7 +219,7 @@ func (s *graphjinService) agentThreadTurn(ctx context.Context, w http.ResponseWr
 		req.History = append(taskWarm.history, req.History...)
 	}
 	if (req.TaskID == "" || taskWarm.reviewPin != "") && len(req.Context) == 0 && privateMetricThread(ctx, run.thread) {
-		req.ReviewRoutes = s.reviewRouteNames(ctx)
+		s.setReviewDestinations(ctx, &req)
 	}
 	if !protected {
 		runner = metricChat{s: s, next: runner, thread: run.thread, choiceRevision: ref.MetricChoiceRevision}

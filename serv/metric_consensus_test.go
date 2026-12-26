@@ -155,7 +155,10 @@ func TestOrganizationMetricLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	req := httptest.NewRequest("GET", routeAgentMetrics, nil)
-	req.Header.Set("Authorization", "Bearer "+signSourceModeJWT(t, jwt.MapClaims{"sub": "outsider", "account_id": "org"}))
+	claims := jwt.MapClaims{"sub": "outsider", "account_id": "org"}
+	accountID := seedProviderBoundFixture(t, s, verifiedSourceModeContext(t, s, claims))
+	req = req.WithContext(context.WithValue(req.Context(), workspaceRequestedKey{}, accountID))
+	req.Header.Set("Authorization", "Bearer "+signSourceModeJWT(t, claims))
 	w := httptest.NewRecorder()
 	hs.AgentMetrics(ah, nil).ServeHTTP(w, req)
 	var data map[string]any

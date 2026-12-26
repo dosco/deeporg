@@ -2,7 +2,9 @@ package serv
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"path"
 	"sort"
@@ -15,6 +17,7 @@ import (
 
 const (
 	routeAccounts             = "/api/v1/accounts"
+	routeAccountMembers       = "/api/v1/account-members"
 	routeUnifiedNotifications = "/api/v1/inbox/notifications"
 )
 
@@ -65,9 +68,18 @@ func (s *graphjinService) workspaceMemberships(ctx context.Context) (workspacePr
 	if err != nil {
 		return p, nil, err
 	}
-	role := firstNonEmpty(p.localRole, runtimeRoleClass(ctx))
-	rows, err := s.workspaceDirectory.memberships(ctx, p, role)
+	rows, err := s.workspaceDirectory.memberships(ctx, p)
 	return p, rows, err
+}
+
+func (s *graphjinService) workspaceInstallationAdmin(ctx context.Context, p workspacePrincipal) bool {
+	if p.id == 0 {
+		return false
+	}
+	if p.localID != "" {
+		return s.workspaceDataRole(p.localRole) != p.localRole
+	}
+	return s.callerIsAdmin(ctx)
 }
 
 // Called after the ordinary authentication middleware and before any handler
@@ -86,11 +98,16 @@ func (s *graphjinService) authorizeWorkspaceRequest(w http.ResponseWriter, r *ht
 		workspaceError(w, http.StatusUnauthorized, "a verified login is required")
 		return r, false
 	}
-	// Directory endpoints need the verified login to enumerate accounts.
-	// All other authenticated work, including unprefixed clients and MCP,
-	// runs under exactly one numeric grant.
-	if requested == 0 && (r.URL.Path == routeAccounts || r.URL.Path == routeUnifiedNotifications || !auth.IsAuth(ctx)) {
-		return r, true
+	// These endpoints act on the login or the installation. A login with
+	// zero memberships can still sign in and use the account directory.
+	if requested == 0 {
+		switch r.URL.Path {
+		case routeAccounts, routeUnifiedNotifications, routeConsoleBootstrap, routeAuthSession, routeMCPOAuthConsent:
+			return r.WithContext(ctx), true
+		}
+		if !auth.IsAuth(ctx) || r.URL.Path == routeSetup || strings.HasPrefix(r.URL.Path, routeSetup+"/") {
+			return r.WithContext(ctx), true
+		}
 	}
 	p, memberships, err := s.workspaceMemberships(ctx)
 	if err != nil {
@@ -101,8 +118,26 @@ func (s *graphjinService) authorizeWorkspaceRequest(w http.ResponseWriter, r *ht
 		workspaceError(w, http.StatusUnauthorized, "a verified login is required")
 		return r, false
 	}
+	if requested != 0 && r.URL.Path == routeAccountMembers && s.workspaceInstallationAdmin(ctx, p) {
+		return r.WithContext(ctx), true
+	}
+	if requested == 0 && len(memberships) == 1 && r.URL.Path != routeAccountMembers {
+		// A legacy unprefixed client must never be sent to a different
+		// account after the grant it used is withdrawn.
+		var other bool
+		dir := s.workspaceDirectory
+		err := dir.db.QueryRowContext(ctx, dir.bind(`SELECT EXISTS (SELECT 1 FROM {members}
+			WHERE user_id=? AND account_id<>?)`), p.id, memberships[0].ID).Scan(&other)
+		if err != nil {
+			workspaceError(w, http.StatusServiceUnavailable, "account membership could not be verified")
+			return r, false
+		}
+		if !other {
+			requested = memberships[0].ID
+		}
+	}
 	for _, m := range memberships {
-		if m.ID == requested || (requested == 0 && m.Home) {
+		if m.ID == requested {
 			w.Header().Set("Cache-Control", "private, no-store")
 			scoped := s.workspaceContext(ctx, p, m)
 			if r.URL.Path == routeNotifications || strings.HasPrefix(r.URL.Path, routeNotifications+"/") {
@@ -112,20 +147,16 @@ func (s *graphjinService) authorizeWorkspaceRequest(w http.ResponseWriter, r *ht
 				}
 			}
 			if isSSERequest(r) || strings.HasSuffix(r.URL.Path, "/stream") || strings.HasSuffix(r.URL.Path, "/events") {
-				// Home-account report turns check their source before emitting a
-				// result and return a terminal error when access is removed.
-				// Preserve that response while policing role changes on managed
-				// streams and on home-account data and notification subscriptions.
-				var localRole string
-				if !m.Home || r.URL.Path == routeGraphQL || r.URL.Path == routeNotifications+"/stream" {
-					localRole = p.localRole
-				}
-				scoped = s.watchWorkspaceMembership(scoped, ctx, m, localRole)
+				scoped = s.watchWorkspaceMembership(scoped, ctx, m, p.localRole)
 			}
 			return r.WithContext(scoped), true
 		}
 	}
-	workspaceError(w, http.StatusNotFound, "account is unavailable")
+	if requested == 0 && len(memberships) > 0 && r.URL.Path != routeAccountMembers {
+		workspaceError(w, http.StatusBadRequest, "choose an account using /api/v1/accounts/{id}/")
+	} else {
+		workspaceError(w, http.StatusNotFound, "account is unavailable")
+	}
 	return r, false
 }
 
@@ -154,11 +185,21 @@ func (s1 *HttpService) workspaceAccountsHTTP(ah auth.HandlerFunc) http.Handler {
 				rows[i].InboxNotifications = s.notificationsEnabled() && s.nativeSystemRootAccess(accountCtx, notificationsRootTable, systemActionRead)
 				rows[i].InboxReviews = s.reviewAllowed(accountCtx, systemActionRead)
 			}
-			writeJSONStatus(w, http.StatusOK, map[string]any{
-				"accounts": rows, "user_id": strconv.FormatInt(p.id, 10), "can_create": s.callerIsAdmin(ctx),
-			})
+			admin := s.workspaceInstallationAdmin(ctx, p)
+			result := map[string]any{
+				"accounts": rows, "user_id": strconv.FormatInt(p.id, 10), "can_create": admin,
+			}
+			if admin {
+				accounts, err := s.workspaceDirectory.accounts(ctx)
+				if err != nil {
+					workspaceError(w, http.StatusServiceUnavailable, "accounts could not be listed")
+					return
+				}
+				result["managed_accounts"] = accounts
+			}
+			writeJSONStatus(w, http.StatusOK, result)
 		case http.MethodPost:
-			if !s.callerIsAdmin(ctx) || !consoleSameOrigin(r) {
+			if !s.workspaceInstallationAdmin(ctx, p) || !consoleSameOrigin(r) {
 				workspaceError(w, http.StatusForbidden, "an installation admin must create the account")
 				return
 			}
@@ -189,15 +230,27 @@ func (s1 *HttpService) workspaceAccountsHTTP(ah auth.HandlerFunc) http.Handler {
 func (s1 *HttpService) workspaceMembersHTTP(ah auth.HandlerFunc) http.Handler {
 	return apiV1Handler(s1, nil, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		s := s1.Load().(*graphjinService)
-		m, ok := r.Context().Value(workspaceContextKey{}).(workspaceMembership)
-		if !ok || m.Home || m.Role != "admin" || !consoleSameOrigin(r) {
+		ctx := r.Context()
+		requested, _ := ctx.Value(workspaceRequestedKey{}).(int64)
+		m, scoped := ctx.Value(workspaceContextKey{}).(workspaceMembership)
+		if requested == 0 || !consoleSameOrigin(r) || (scoped && m.Role != "admin") {
 			workspaceError(w, http.StatusNotFound, "account membership management is unavailable")
 			return
 		}
 		dir := s.workspaceDirectory
+		var accountID int64
+		if err := dir.db.QueryRowContext(ctx, dir.bind(`SELECT id FROM {accounts} WHERE id=?`), requested).Scan(&accountID); err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				workspaceError(w, http.StatusNotFound, "account is unavailable")
+			} else {
+				workspaceError(w, http.StatusServiceUnavailable, "account could not be verified")
+			}
+			return
+		}
+
 		switch r.Method {
 		case http.MethodGet:
-			rows, err := dir.members(r.Context(), m.ID)
+			rows, err := dir.members(ctx, accountID)
 			if err != nil {
 				workspaceError(w, http.StatusServiceUnavailable, "members could not be listed")
 				return
@@ -209,7 +262,19 @@ func (s1 *HttpService) workspaceMembersHTTP(ah auth.HandlerFunc) http.Handler {
 				workspaceError(w, http.StatusBadRequest, "provide the user's DeepORG ID")
 				return
 			}
-			found, err := dir.setMember(r.Context(), m.ID, user, r.Method == http.MethodPost)
+			role := ""
+			if r.Method == http.MethodPost {
+				role = firstNonEmpty(r.URL.Query().Get("role"), "member")
+				if role != "member" && role != "admin" {
+					workspaceError(w, http.StatusBadRequest, "choose the member or admin role")
+					return
+				}
+			}
+			found, err := dir.setMember(ctx, accountID, user, role, m.MembershipID)
+			if errors.Is(err, errWorkspaceAdmin) {
+				workspaceError(w, http.StatusNotFound, "account membership management is unavailable")
+				return
+			}
 			if err != nil {
 				workspaceError(w, http.StatusServiceUnavailable, "membership could not be updated")
 				return
@@ -312,13 +377,13 @@ func (s *graphjinService) watchWorkspaceMembership(scoped, original context.Cont
 				if err != nil {
 					return
 				}
-				rows, err := s.workspaceDirectory.memberships(ctx, p, runtimeRoleClass(original))
+				rows, err := s.workspaceDirectory.memberships(ctx, p)
 				if err != nil {
 					return
 				}
 				active := false
 				for _, row := range rows {
-					active = active || (row.ID == membership.ID && row.MembershipID == membership.MembershipID)
+					active = active || (row.ID == membership.ID && row.MembershipID == membership.MembershipID && row.Role == membership.Role)
 				}
 				if !active {
 					return

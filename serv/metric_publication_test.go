@@ -376,7 +376,8 @@ func TestTeamMetricPublisherJWT(t *testing.T) {
 		req := httptest.NewRequest(method, routeAgentMetrics, strings.NewReader(string(body)))
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("X-User-Groups", "Finance,Accountants")
-		req.Header.Set("Authorization", "Bearer "+signSourceModeJWT(t, jwt.MapClaims{"sub": "subscriptionsa", "account_id": "org", "roles": []string{"admin"}, "departments": groups}))
+		claims := jwt.MapClaims{"sub": "subscriptionsa", "account_id": "org", "roles": []string{"admin"}, "departments": groups}
+		req.Header.Set("Authorization", "Bearer "+signSourceModeJWT(t, claims))
 		w := httptest.NewRecorder()
 		hs.AgentMetrics(ah, nil).ServeHTTP(w, req)
 		var out map[string]any

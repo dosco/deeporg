@@ -79,6 +79,8 @@ func TestAdminChoosesWhoCanReadEachTable(t *testing.T) {
 		t.Fatalf("accepting the invite answered %d: %s", status, body)
 	}
 
+	grantFixtureAccount(t, base, ada, sam)
+
 	const ordersQuery = `query { orders(order_by: { id: asc }) { id total } }`
 	const customersQuery = `query { customers(order_by: { id: asc }) { id name } }`
 	reads := func(base, cookie, query, field string) bool {

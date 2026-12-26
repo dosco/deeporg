@@ -175,6 +175,7 @@ func TestStoreInPostgresNeedsNoDisk(t *testing.T) {
 	if status != http.StatusOK || sam == "" {
 		t.Fatalf("accepting the invite answered %d: %s", status, body)
 	}
+	grantFixtureAccount(t, base, ada, sam)
 	// What the server keeps through the engine, such as a task, is in the
 	// same store.
 	if body := accountsGraphQL(t, base, sam, `mutation { gj_task(insert: { goal: "check the store" }) { id status } }`); !strings.Contains(body, `"status":"open"`) {
@@ -394,6 +395,7 @@ func TestTwoCopiesShareAPostgresStore(t *testing.T) {
 	if status != http.StatusOK || sam == "" {
 		t.Fatalf("joining through the other copy answered %d: %s", status, body)
 	}
+	grantFixtureAccount(t, second.base, ada, sam)
 	// What one copy keeps, the other reads.
 	if body := accountsGraphQL(t, first.base, sam, `mutation { gj_task(insert: { goal: "seen by both" }) { id } }`); !strings.Contains(body, `"id"`) {
 		t.Fatalf("a task could not be kept: %s", clip(body))

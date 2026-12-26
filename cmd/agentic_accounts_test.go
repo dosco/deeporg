@@ -92,7 +92,7 @@ func TestFirstAdminSetupAndPasswordSignIn(t *testing.T) {
 	if body := firstBootGraphQL(t, base, signFirstBootToken(t, "not the server secret at all, sorry", "x", "admin"), readConfig); !strings.Contains(body, "errors") && !strings.Contains(body, "unauthorized") {
 		t.Fatalf("a token signed with another secret was accepted: %s", clip(body))
 	}
-	if body := firstBootGraphQL(t, base, signFirstBootToken(t, secret, "sam", ""), readConfig); !strings.Contains(body, "errors") {
+	if body := firstBootGraphQL(t, base, signFirstBootToken(t, secret, "sam", ""), readConfig); !strings.Contains(body, "errors") && !strings.Contains(body, "account is unavailable") {
 		t.Fatalf("a non-admin token read the configuration: %s", clip(body))
 	}
 
@@ -113,6 +113,27 @@ func TestFirstAdminSetupAndPasswordSignIn(t *testing.T) {
 
 // accountsPost sends a JSON body the way the console does and returns the
 // status, the body and the session cookie the server set, if any.
+func grantFixtureAccount(t *testing.T, base, admin, teammate string) {
+	t.Helper()
+	var owner struct {
+		Accounts []struct {
+			ID string `json:"id"`
+		} `json:"accounts"`
+	}
+	connectJSON(t, accountsGet(t, base+"/api/v1/accounts", admin), &owner)
+	var person struct {
+		UserID string `json:"user_id"`
+	}
+	connectJSON(t, accountsGet(t, base+"/api/v1/accounts", teammate), &person)
+	if len(owner.Accounts) != 1 || person.UserID == "" {
+		t.Fatalf("fixture identities have no account or user ID: %+v %+v", owner, person)
+	}
+	url := base + "/api/v1/accounts/" + owner.Accounts[0].ID + "/account-members?user_id=" + person.UserID
+	if status, body, _ := accountsPost(t, url, admin, nil); status != http.StatusNoContent {
+		t.Fatalf("grant access: HTTP %d %s", status, body)
+	}
+}
+
 func accountsPost(t *testing.T, url, cookie string, body any) (int, string, string) {
 	t.Helper()
 	raw, err := json.Marshal(body)
@@ -262,7 +283,11 @@ func TestAdminInvitesATeammate(t *testing.T) {
 		t.Fatalf("an invite was accepted twice (%d): %s", status, body)
 	}
 
-	// The teammate reads the data, as everyone signed in does.
+	// A login can open data only after the admin adds it to an account.
+	if denied := accountsGraphQL(t, base, sam, `query { orders { id } }`); !strings.Contains(denied, "account is unavailable") {
+		t.Fatalf("a login with no grant read data: %s", clip(denied))
+	}
+	grantFixtureAccount(t, base, admin, sam)
 	if body := accountsGraphQL(t, base, sam, `query { orders(order_by: { id: asc }) { id total } }`); !strings.Contains(body, `"total"`) {
 		t.Fatalf("the teammate could not read a table: %s", clip(body))
 	}

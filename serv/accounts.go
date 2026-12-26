@@ -568,6 +568,16 @@ func (s *graphjinService) setupCreateAdmin(w http.ResponseWriter, r *http.Reques
 	if s.log != nil {
 		s.log.Infof("setup: admin account created for %s", account.Email)
 	}
+	if s.workspaceDirectory != nil {
+		p, err := s.workspaceDirectory.register(r.Context(), s.localPrincipal(account))
+		if err == nil {
+			_, err = s.workspaceDirectory.create(r.Context(), p, "Default account")
+		}
+		if err != nil {
+			workspaceError(w, http.StatusServiceUnavailable, "login created; sign in and create an account from the switcher")
+			return
+		}
+	}
 	s.finishAccountSignIn(w, r, account)
 }
 
@@ -582,7 +592,7 @@ func (s *graphjinService) finishAccountSignIn(w http.ResponseWriter, r *http.Req
 	if s.workspaceDirectory != nil {
 		p, err := s.workspaceDirectory.register(r.Context(), s.localPrincipal(account))
 		if err != nil {
-			workspaceError(w, http.StatusServiceUnavailable, "could not open the home account")
+			workspaceError(w, http.StatusServiceUnavailable, "could not register the login")
 			return
 		}
 		userID = fmt.Sprint(p.id)

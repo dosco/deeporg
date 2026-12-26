@@ -1307,6 +1307,9 @@
             },
             "type": "array"
           },
+          "choose_teammate": {
+            "type": "boolean"
+          },
           "id": {
             "type": "string"
           },

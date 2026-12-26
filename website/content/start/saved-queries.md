@@ -18,7 +18,7 @@ query RecentOrders {
 }
 ```
 
-You can change the fields and reuse the name. The server compiles the new text and checks access again. A request without an account prefix uses your home account. See [Accounts](/start/accounts/) for switching and the unified inbox.
+You can change the fields and reuse the name. The server compiles the new text and checks access again. Include the account ID in the request path to select the account. See [Accounts](/start/accounts/) for switching and the unified inbox.
 
 ## Save work you want to reuse
 

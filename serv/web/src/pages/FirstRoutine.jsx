@@ -19,8 +19,9 @@ const freshPlan = () => ({
 });
 const newRequestID = () => Array.from(window.crypto.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, "0")).join("");
 
-function submitSetup(action, plan, extra = {}) {
+function submitSetup(account, action, plan, extra = {}) {
   return fetchJSON(endpoint, {
+    account,
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ action, plan, ...extra }),
@@ -32,16 +33,17 @@ export default function FirstRoutine() {
   const [params, setParams] = useSearchParams();
   const id = params.get("review");
   const account = bootstrap?.identity?.user_ref;
+  const workspace = bootstrap?.account?.id;
   const enabled = Boolean(bootstrap?.first_routine);
   const client = useQueryClient();
   const [carry, setCarry] = React.useState(null);
   const options = useQuery({
-    queryKey: ["routine-setup-options", account], queryFn: () => fetchJSON(endpoint),
+    queryKey: ["routine-setup-options", account], queryFn: () => fetchJSON(endpoint, { account: workspace }),
     retry: false, enabled: enabled && !id,
   });
   const review = useQuery({
     queryKey: ["routine-setup-review", account, id], enabled: enabled && Boolean(id), retry: false, staleTime: 0,
-    queryFn: () => fetchJSON(endpoint + "?review=" + encodeURIComponent(id)),
+    queryFn: () => fetchJSON(endpoint + "?review=" + encodeURIComponent(id), { account: workspace }),
     refetchOnMount: "always",
     refetchInterval: ({ state }) => ["needs_review", "needs_context", "running"].includes(state.data?.status) ? 5000 : false,
   });
@@ -65,13 +67,13 @@ export default function FirstRoutine() {
       <Button variant="outline" className="justify-self-start" onClick={() => (id ? review : options).refetch()}>Try again</Button>
     </div>}
     {enabled && id && review.data && <ReviewProgress key={account + ":" + id + ":" + review.data.version}
-      row={review.data} refresh={() => review.refetch()} startAgain={(plan) => { setCarry(plan); setParams({}); }} />}
-    {enabled && !id && options.data && <RoutineDraft key={account} initial={carry} options={options.data}
+      row={{ ...review.data, workspace_id: workspace }} refresh={() => review.refetch()} startAgain={(plan) => { setCarry(plan); setParams({}); }} />}
+    {enabled && !id && options.data && <RoutineDraft key={account} workspace={workspace} initial={carry} options={options.data}
       invitedByAdmin={Boolean(bootstrap?.manage)} onSent={opened} />}
   </div>;
 }
 
-function RoutineDraft({ initial, options, invitedByAdmin, onSent }) {
+function RoutineDraft({ workspace, initial, options, invitedByAdmin, onSent }) {
   const [plan, setPlan] = React.useState(() => initial || freshPlan());
   const [reviewer, setReviewer] = React.useState("");
   const [destination, setDestination] = React.useState(options.local_reviewers ? "person" : "team");
@@ -79,7 +81,7 @@ function RoutineDraft({ initial, options, invitedByAdmin, onSent }) {
   const [preview, setPreview] = React.useState(null);
   const [requestID, setRequestID] = React.useState(newRequestID);
   const [error, setError] = React.useState(null);
-  const run = useMutation({ mutationFn: ({ action, plan, extra }) => submitSetup(action, plan, extra) });
+  const run = useMutation({ mutationFn: ({ action, plan, extra }) => submitSetup(workspace, action, plan, extra) });
   const busy = run.isPending;
   const teams = options.routes || [];
 
@@ -165,7 +167,7 @@ function RoutineDraft({ initial, options, invitedByAdmin, onSent }) {
             <option value="person">Teammate</option><option value="team">Review team</option>
           </select>
         </label>}
-        {destination === "person" ? <label className="grid gap-1.5 text-sm font-medium">Teammate’s account email
+        {destination === "person" ? <label className="grid gap-1.5 text-sm font-medium">Teammate’s email in this account
           <Input type="email" value={reviewer} onChange={(e) => setReviewer(e.target.value)} />
         </label> : <label className="grid gap-1.5 text-sm font-medium">Review team
           <select className={field} value={route} onChange={(e) => setRoute(e.target.value)}>

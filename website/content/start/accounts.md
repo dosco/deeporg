@@ -19,41 +19,42 @@ Set up the first admin, reconnect your sources and check your roles and row rule
 
 ## Add someone to an account
 
-An installation admin can create an account in **Accounts**. The person who creates it manages its membership.
+An installation admin can create and manage accounts from **Accounts**. The person who creates an account joins it as an account admin.
 
-1. Have the teammate sign in to this DeepORG server. If you use local sign-in, send them an invitation from **Admin → Setup** first.
-2. Ask them for the DeepORG user ID shown in their **Accounts** panel.
-3. Switch to the new account, open **Accounts**, and enter that ID under **Add by DeepORG user ID**. The teammate can select the account the next time their console checks membership.
+1. Have the teammate sign in to this DeepORG server. If you use password sign-in, send an invitation from **Admin → Setup** first. They can sign in while they wait for access.
+2. Ask them for the DeepORG user ID shown in **Accounts**.
+3. Open the account’s member list, enter the user ID, choose **Member** or **Account admin**, and save. The account appears in the teammate’s switcher.
 
-Removing a member blocks subsequent requests to that account, including old links. Adding the same member again starts a new membership. Work from the previous membership stays in the store and is inaccessible through the new membership.
+Account admins can manage members of their own account. Installation admins can manage membership in any account. They still need an active membership to open its work. The same rules apply to the first account created during setup.
 
 ## How account access works
 
-Everyone has a home account. For local sign-in, this is the account for the installation. When a person resets their password, their user ID stays the same. If you remove a login and invite the same email address again, the person gets a new user ID.
+Removing a member stops their access to that account, including open streams and pending background work. Their login and other memberships stay active. Adding them again starts a new membership. The new membership cannot reopen private work from the old one.
 
-An external login is identified by the provider and its subject ID. A person's email address alone never joins two logins. The provider's verified account claim determines which home account they can open. If that claim changes, the same user can have a different home account.
+A password reset keeps the same DeepORG user ID. Removing the login itself and inviting the same email address again creates a new user. For external sign-in, DeepORG uses the verified provider and subject ID to identify the person. Account access comes from an active membership. Verified group claims apply to the account named by the provider’s account claim.
 
-The account switcher changes where DeepORG stores your work. Installation admins manage connections and data permissions in **Admin → Setup**. An additional account has its own member list. Its admin can manage that list without gaining installation admin permissions.
+If several teams share a database, configure row rules for the data each team can see. New grants use DeepORG’s numeric IDs for `$user_id` and `$account_id`. Existing grants tied to an external provider’s source IDs keep using those verified IDs for database rules.
 
-If several teams share a database, configure row rules for the data each team can see. In the local home account and in additional accounts, `$user_id` and `$account_id` use DeepORG's numeric IDs. An external home account uses the verified source IDs for those rules. Check these values against the columns your rules use.
-
-Guided routine setup, team report delivery and local background review consent use the home account. You can switch accounts for chat, tasks and watches.
+Use the switcher to choose where a routine runs. Its reviewer and report recipients must be members of that account. Each recipient also needs access to the approved calculation. People who sign in with a password can choose a named teammate for review and approve one background read to finish the work.
 
 ## Use an account in the API
 
-Send the same session cookie or verified bearer token you already use. List the accounts with `GET /api/v1/accounts`. It returns your `user_id` and a list of accounts. Each entry has an account `id`, a `membership_id`, a `role` and a `home` flag. The membership ID changes when someone removes you and adds you back. IDs are numeric identifiers returned as decimal strings so JavaScript can preserve the full value.
+Send the same session cookie or verified bearer token you already use. List the accounts with `GET /api/v1/accounts`. It returns your `user_id` and a list of accounts. Each entry has an account `id`, a `membership_id`, and a `role`. Installation admins also see `managed_accounts` for membership management. The membership ID changes when someone removes you and adds you back. IDs are numeric identifiers returned as decimal strings so JavaScript can preserve the full value.
 
 | Operation | Endpoint |
 | --- | --- |
 | List your accounts | `GET /api/v1/accounts` |
 | Create an account as installation admin | `POST /api/v1/accounts` with `{"name":"Finance"}` |
-| List members as account admin | `GET /api/v1/accounts/{id}/account-members` |
-| Add or remove a member as account admin | `POST` or `DELETE /api/v1/accounts/{id}/account-members?user_id={user_id}` |
+| List members as account or installation admin | `GET /api/v1/accounts/{id}/account-members` |
+| Add or change membership | `POST /api/v1/accounts/{id}/account-members?user_id={user_id}&role=member` (or `role=admin`) |
+| Remove a member | `DELETE /api/v1/accounts/{id}/account-members?user_id={user_id}` |
 | Query or change work in an account | `POST /api/v1/accounts/{id}/graphql` |
 | Ask the agent in an account | `POST /api/v1/accounts/{id}/agent` |
+| Set up a reviewed routine | `GET` or `POST /api/v1/accounts/{id}/routines/setup` |
+| Manage a routine’s recipients | `GET` or `PUT /api/v1/accounts/{id}/routines/delivery?watch={watch-id}` |
 | Read notices across accounts | `GET /api/v1/inbox/notifications` |
 | Open or mark an Inbox item | Use its `workspace_id` in `/api/v1/accounts/{id}/notifications/…` |
 
-Authenticated GraphQL subscriptions on a server with accounts use server-sent events. A request without an account in the path, including an MCP request, uses your home account. Opening an item from Inbox uses the account that sent it.
+Authenticated GraphQL subscriptions on a server with accounts use server-sent events. Include the account ID in API and MCP requests so the request always targets the intended account. The unprefixed work endpoints are available when you have only ever belonged to one account and still have access. Opening an item from Inbox uses the account that sent it.
 
 For setup instructions, see [the deployment guide]({{< relref "/start/deploy" >}}).

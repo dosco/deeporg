@@ -84,6 +84,7 @@ func TestAdminMakesRolesThatLimitRows(t *testing.T) {
 		if status != http.StatusOK || cookie == "" {
 			t.Fatalf("%s accepting the invite answered %d: %s", email, status, body)
 		}
+		grantFixtureAccount(t, base, ada, cookie)
 		return cookie
 	}
 	roles := base + "/api/v1/setup/roles"
@@ -406,6 +407,8 @@ func TestAdminRoleRulesCarryToLinkedTables(t *testing.T) {
 	if status != http.StatusOK || dana == "" {
 		t.Fatalf("dana accepting the invite answered %d: %s", status, body)
 	}
+
+	grantFixtureAccount(t, base, ada, dana)
 
 	expect := func(when, base, query string, want ...string) {
 		t.Helper()

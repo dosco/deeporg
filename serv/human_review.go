@@ -92,6 +92,23 @@ func (s *graphjinService) canAskReview(ctx context.Context) bool {
 		systemRootAllowed(s.conf(), threadsRootTable, systemActionRead, role) && systemRootAllowed(s.conf(), threadMessagesRootTable, systemActionRead, role)
 }
 
+// Named reviews resolve the recipient in the current account.
+func (s *graphjinService) canAskAccountMember(ctx context.Context) bool {
+	return isLocalAccountContext(ctx) && s.canAskReview(ctx)
+}
+
+func (s *graphjinService) setReviewDestinations(ctx context.Context, req *gjagent.Request) {
+	req.ReviewRoutes = s.reviewRouteNames(ctx)
+	req.ReviewToMember = s.canAskAccountMember(ctx)
+	if !req.ReviewToMember && s.workspaceDirectory != nil && s.canAskReview(ctx) {
+		// Scheduled runs have no browser session. Only an active local owner
+		// with the same scoped role can get a private draft.
+		owner, _ := artifactUserID(ctx)
+		person, role, err := s.localWorkLogin(ctx, owner, workAccountID(ctx))
+		req.ReviewToMember = err == nil && person != nil && role == runtimeRoleClass(ctx)
+	}
+}
+
 func reviewGroup(ctx context.Context, group string) bool {
 	vars, _ := ctx.Value(core.IdentityVarsKey).(map[string]any)
 	groups, _ := vars[core.UserGroupsVar].([]string)
@@ -155,7 +172,7 @@ func (s *graphjinService) prepareReviewDraft(ctx context.Context, req gjagent.Re
 	draft := resp.Review
 	resp.Review = nil
 	origin := runThreadFrom(ctx)
-	if len(req.ReviewRoutes) == 0 || origin.runID == "" || resp.Approval != nil || resp.Refusal != nil || len(resp.Errors) > 0 ||
+	if !req.HasReviewDestination() || origin.runID == "" || resp.Approval != nil || resp.Refusal != nil || len(resp.Errors) > 0 ||
 		(resp.Status != gjagent.StatusAnswered && resp.Status != gjagent.StatusNeedsClarification) {
 		return
 	}
@@ -163,11 +180,15 @@ func (s *graphjinService) prepareReviewDraft(ctx context.Context, req gjagent.Re
 	if ev["metric_choices"] != nil || ev["metric_suggestions"] != nil {
 		return
 	}
-	p := &gjagent.ReviewProposal{ID: reviewID(ctx, req.Namespace, origin.threadID, origin.runID)}
+	p := &gjagent.ReviewProposal{
+		ID: reviewID(ctx, req.Namespace, origin.threadID, origin.runID), ChooseTeammate: req.ReviewToMember,
+	}
 	if draft != nil && resp.Status == gjagent.StatusNeedsClarification && (draft.Route == "" || slices.Contains(req.ReviewRoutes, draft.Route)) && validReviewQuestion(draft.Question, draft.Options) {
 		p.Question, p.Options = draft.Question, draft.Options
 		// Lead output is a draft. Only scoped evidence can preselect a team.
-		s.recommendReview(ctx, req.Namespace, p, s.conf().Agent.Selection.Reviews)
+		if len(req.ReviewRoutes) > 0 {
+			s.recommendReview(ctx, req.Namespace, p, s.conf().Agent.Selection.Reviews)
+		}
 	}
 	resp.Review = p
 }
@@ -176,6 +197,7 @@ func (s *graphjinService) prepareReviewDraft(ctx context.Context, req gjagent.Re
 // durable continuation intent commit in the same conditional statement.
 // Only the explicit projection in reviewView can leave this store.
 type humanReview struct {
+	Reviewer                                             *reviewRecipient    `json:",omitempty"`
 	RoutineSetup                                         *firstRoutineReview `json:",omitempty"`
 	RuleShare                                            string              `json:",omitempty"`
 	CaseOnly                                             bool                `json:",omitempty"`
@@ -216,8 +238,12 @@ func (q humanReview) owned(ctx context.Context) bool {
 	return ok && user == q.Owner && q.Account == account
 }
 func (s *graphjinService) reviewer(ctx context.Context, q humanReview) bool {
-	if q.RoutineSetup != nil && q.RoutineSetup.Recipient != "" {
-		return s.firstRoutineReviewer(ctx, q)
+	if named := q.namedReviewer(); named.ID != "" {
+		owner, local := localWorkOwner(ctx)
+		if !local || owner != named.ID || owner == q.Owner || workAccountID(ctx) != q.Account {
+			return false
+		}
+		return named.Instance == localAccountInstance(ctx) && s.namedReviewerCurrent(ctx, q)
 	}
 	r, ok := s.reviewRoute(q.Route)
 	return ok && !q.owned(ctx) && r.Group == q.Group && reviewGroup(ctx, r.Group)

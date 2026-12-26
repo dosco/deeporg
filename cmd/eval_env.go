@@ -188,8 +188,11 @@ func (e evalEnvironment) startEmbedded(ctx context.Context, spec gjeval.EnvSpec)
 			// freezing this leaves relative questions drifting against fixed rows.
 			options = append(options, serv.OptionSetAgentNow(func() time.Time { return frozenNow }))
 		}
-		if runtime != nil && len(runtime.Databases) != 0 {
-			options = append(options, serv.OptionSetDatabases(runtime.Databases), serv.OptionSetRuntimeSchemaDDLDir(demoRuntimeSchemaDDLDir()))
+		if runtime != nil {
+			options = append(options, demoSignInOption(runtime, configPath))
+			if len(runtime.Databases) != 0 {
+				options = append(options, serv.OptionSetDatabases(runtime.Databases), serv.OptionSetRuntimeSchemaDDLDir(demoRuntimeSchemaDDLDir()))
+			}
 		}
 		created, createErr := serv.NewGraphJinService(&serviceConfig, options...)
 		if createErr != nil {

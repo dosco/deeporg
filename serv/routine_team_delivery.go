@@ -47,7 +47,7 @@ type routineAudienceRequest struct {
 
 func (s *graphjinService) canUseTeamReports(ctx context.Context) bool {
 	return s.storeBacked() && s.watchesEnabled() && s.notificationsEnabled() && isLocalAccountContext(ctx) &&
-		s.localHomeContext(ctx) && !isAgentCaller(ctx) &&
+		!isAgentCaller(ctx) &&
 		s.nativeSystemRootAccess(ctx, notificationsRootTable, systemActionRead)
 }
 
@@ -138,7 +138,7 @@ func (s *graphjinService) reviewedRoutine(ctx context.Context, id string) (*huma
 		!matchesFirstRoutineWatch(watch, *q) || q.RoutineSetup.Plan.Query != stringMapValue(watch, "query") {
 		return nil, errReviewAccess
 	}
-	owner, err := s.localWorkLogin(ctx, q.Owner, q.Account)
+	owner, _, err := s.localWorkLogin(ctx, q.Owner, q.Account)
 	if err != nil {
 		return nil, err
 	}
@@ -202,12 +202,12 @@ func (s *graphjinService) setRoutineAudience(ctx context.Context, routine *human
 			next.Recipients = append(next.Recipients, previous.Recipients[i])
 			continue
 		}
-		person, id, err := s.localRecipient(ctx, email)
+		person, id, role, err := s.localRecipient(ctx, email)
 		if id != "" && id == routine.Owner {
 			return nil, errors.New("Your own reports already appear in Inbox.")
 		}
 		if err != nil || person == nil || person.Disabled {
-			return nil, errors.New("Each recipient needs an active account on this server.")
+			return nil, errors.New("Each recipient needs an active membership in this account.")
 		}
 		rt := s.runtime()
 		if ownerScope == "" {
@@ -216,7 +216,7 @@ func (s *graphjinService) setRoutineAudience(ctx context.Context, routine *human
 				ownerScope = s.currentReportScope(ownerCtx, rt, setup.Plan.Query)
 			}
 		}
-		if !s.recipientCanReadReport(ctx, rt, person, id, routine.Account, setup.Plan.Query, ownerScope) {
+		if !s.recipientCanReadReport(ctx, rt, id, role, routine.Account, setup.Plan.Query, ownerScope) {
 			return nil, errors.New("Each new recipient needs access to the same calculation. Check their data access and try again.")
 		}
 		next.Recipients = append(next.Recipients, routineRecipient{
@@ -276,11 +276,10 @@ func (s *graphjinService) currentReportScope(ctx context.Context, rt *runtimeSna
 	return scope
 }
 
-func (s *graphjinService) recipientCanReadReport(ctx context.Context, rt *runtimeSnapshot, person *localAccount, owner, account, query, scope string) bool {
-	if scope == "" || person == nil || person.Disabled {
+func (s *graphjinService) recipientCanReadReport(ctx context.Context, rt *runtimeSnapshot, owner, role, account, query, scope string) bool {
+	if scope == "" || role == "" {
 		return false
 	}
-	role := s.localAccountRole(person)
 	reader := s.ownerContext(ctx, owner, role, account)
 	return reader.Err() == nil && s.nativeSystemRootAccess(reader, notificationsRootTable, systemActionRead) &&
 		s.currentReportScope(reader, rt, query) == scope
@@ -348,11 +347,11 @@ func (s *graphjinService) deliverTeamRoutineReport(ctx context.Context, row map[
 		if !slices.Contains(access.Grants, member.Grant) {
 			continue
 		}
-		person, err := s.localWorkLogin(ctx, member.ID, routine.Account)
+		person, role, err := s.localWorkLogin(ctx, member.ID, routine.Account)
 		if err != nil {
 			return err
 		}
-		if !person.matchesInstance(member.Created, member.InstanceID) || !s.recipientCanReadReport(ctx, rt, person, member.ID, routine.Account, query, access.Scope) {
+		if !person.matchesInstance(member.Created, member.InstanceID) || !s.recipientCanReadReport(ctx, rt, member.ID, role, routine.Account, query, access.Scope) {
 			skipped = true
 			continue
 		}
@@ -413,11 +412,11 @@ func (s *graphjinService) openTeamRoutineReport(ctx context.Context, notice map[
 	if localAccountInstance(ctx) != member.InstanceID || !slices.Contains(ids, stringMapValue(notice, "id")) || !slices.Contains(access.Grants, member.Grant) {
 		return nil, errReviewAccess
 	}
-	person, err := s.localWorkLogin(ctx, viewer, routine.Account)
+	person, role, err := s.localWorkLogin(ctx, viewer, routine.Account)
 	rt := s.runtime()
 	plan := routine.RoutineSetup.Plan
 	if err != nil || !person.matchesInstance(member.Created, member.InstanceID) ||
-		s.localAccountRole(person) != runtimeRoleClass(ctx) || !s.recipientCanReadReport(ctx, rt, person, viewer, routine.Account, plan.Query, access.Scope) {
+		role != runtimeRoleClass(ctx) || !s.recipientCanReadReport(ctx, rt, viewer, role, routine.Account, plan.Query, access.Scope) {
 		return nil, errReviewAccess
 	}
 	// The live read also checks the connected database's current permissions.
@@ -448,8 +447,8 @@ func (s *graphjinService) openTeamRoutineReport(ctx context.Context, notice map[
 	if err != nil || !slices.Contains(current.Recipients, member) || s.runtime() != rt {
 		return nil, errReviewAccess
 	}
-	currentPerson, err := s.localWorkLogin(ctx, viewer, routine.Account)
-	if err != nil || !currentPerson.matchesInstance(member.Created, member.InstanceID) || currentPerson.Role != person.Role {
+	currentPerson, currentRole, err := s.localWorkLogin(ctx, viewer, routine.Account)
+	if err != nil || !currentPerson.matchesInstance(member.Created, member.InstanceID) || currentRole != role {
 		return nil, errReviewAccess
 	}
 	if version, err := storedConfigVersion(ctx, s.accounts.store); err != nil || version != rt.conf.storeVersion {

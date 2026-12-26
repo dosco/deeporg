@@ -75,6 +75,12 @@ func (s *graphjinService) previewWatchCleanup(ctx context.Context, opts watchCle
 		return out, fmt.Errorf("watch cleanup requires user identity")
 	}
 	admin := s.identityRoleIsAdmin(ctx)
+	visible := func(row map[string]any) bool {
+		if s.workspaceDirectory != nil {
+			return s.workOwnerAllowed(ctx, row, ownerID)
+		}
+		return admin || stringMapValue(row, "owner_id") == ownerID
+	}
 	staleHours := opts.StaleHours
 	if staleHours <= 0 {
 		staleHours = s.conf().Core.EffectiveWatchesConfig().EventRetentionHours
@@ -95,7 +101,7 @@ func (s *graphjinService) previewWatchCleanup(ctx context.Context, opts watchCle
 	}
 	visibleWatchIDs := map[string]struct{}{}
 	for _, row := range watchRows {
-		if !s.workspaceRowAllowed(ctx, row) || (!admin && stringMapValue(row, "owner_id") != ownerID) {
+		if !visible(row) {
 			continue
 		}
 		id := stringMapValue(row, "id")
@@ -112,7 +118,7 @@ func (s *graphjinService) previewWatchCleanup(ctx context.Context, opts watchCle
 		return out, err
 	}
 	for _, row := range eventRows {
-		if !s.workspaceRowAllowed(ctx, row) || (!admin && stringMapValue(row, "owner_id") != ownerID) {
+		if !visible(row) {
 			continue
 		}
 		watchID := stringMapValue(row, "watch_id")

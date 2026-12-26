@@ -21,9 +21,9 @@ type workspaceMembership struct {
 	Name               string `json:"name"`
 	Role               string `json:"role"`
 	MembershipID       int64  `json:"membership_id,string"`
-	Home               bool   `json:"home"`
-	InboxNotifications bool   `json:"inbox_notifications"`
-	InboxReviews       bool   `json:"inbox_reviews"`
+	sourceBound        bool
+	InboxNotifications bool `json:"inbox_notifications"`
+	InboxReviews       bool `json:"inbox_reviews"`
 }
 
 type workspacePrincipal struct {
@@ -107,7 +107,7 @@ func (d *workspaceDirectory) init(ctx context.Context) error {
 	// stores allow multiple NULLs but only one live (1) grant in this index.
 	for _, ddl := range []string{
 		"CREATE TABLE IF NOT EXISTS {users} (id " + id + ", credential_key VARCHAR(64) NOT NULL UNIQUE, local_id VARCHAR(191) NOT NULL)",
-		"CREATE TABLE IF NOT EXISTS {accounts} (id " + id + ", account_key VARCHAR(64) NOT NULL UNIQUE, name VARCHAR(120) NOT NULL, home INTEGER NOT NULL, source_namespace TEXT NOT NULL)",
+		"CREATE TABLE IF NOT EXISTS {accounts} (id " + id + ", account_key VARCHAR(64) NOT NULL UNIQUE, name VARCHAR(120) NOT NULL, source_namespace TEXT NOT NULL)",
 		"CREATE TABLE IF NOT EXISTS {members} (id " + id + `,
 			user_id BIGINT NOT NULL REFERENCES {users}(id), account_id BIGINT NOT NULL REFERENCES {accounts}(id),
 			role VARCHAR(16) NOT NULL, active INTEGER, source_user TEXT NOT NULL,
@@ -117,7 +117,7 @@ func (d *workspaceDirectory) init(ctx context.Context) error {
 			return err
 		}
 	}
-	return nil
+	return d.upgradeMemberships(ctx)
 }
 
 func workspaceKey(parts ...string) string {
@@ -185,7 +185,8 @@ func (s *graphjinService) localPrincipal(account *localAccount) workspacePrincip
 	}
 }
 
-func (p workspacePrincipal) homeKey() string {
+// Existing source-bound grants retain their verified issuer and namespace binding.
+func (p workspacePrincipal) sourceKey() string {
 	return workspaceKey("home", p.authority, p.sourceNamespace)
 }
 
@@ -206,9 +207,7 @@ func (d *workspaceDirectory) user(ctx context.Context, key string) (int64, error
 	return id, err
 }
 
-// An installation login and a verified issuer/namespace each have a home
-// account. Changing a namespace never makes the old home selectable. The
-// source user is a data binding, never a lookup key for work or membership.
+// A verified login registers the person even when they have no accounts.
 func (d *workspaceDirectory) register(ctx context.Context, p workspacePrincipal) (workspacePrincipal, error) {
 	return storeWithBusyRetry(ctx, d.dbType, func() (workspacePrincipal, error) {
 		return d.registerOnce(ctx, p)
@@ -216,18 +215,9 @@ func (d *workspaceDirectory) register(ctx context.Context, p workspacePrincipal)
 }
 
 func (d *workspaceDirectory) registerOnce(ctx context.Context, p workspacePrincipal) (workspacePrincipal, error) {
-	lookup := d.bind(`SELECT u.id, m.source_user FROM {users} u
-		JOIN {members} m ON m.user_id=u.id JOIN {accounts} a ON a.id=m.account_id
-		WHERE u.credential_key=? AND a.account_key=? AND m.active=1`)
-	var source string
-	err := d.db.QueryRowContext(ctx, lookup, p.key, p.homeKey()).Scan(&p.id, &source)
-	if err == nil {
-		if source != p.sourceUser {
-			return p, errors.New("the verified source user changed")
-		}
-		return p, nil
-	}
+	id, err := d.user(ctx, p.key)
 	if !errors.Is(err, sql.ErrNoRows) {
+		p.id = id
 		return p, err
 	}
 	err = storeTransaction(ctx, d.db, d.dbType, func(tx *sql.Tx) error {
@@ -235,59 +225,55 @@ func (d *workspaceDirectory) registerOnce(ctx context.Context, p workspacePrinci
 			"credential_key", p.key, p.localID); err != nil {
 			return err
 		}
-		name := "Default account"
-		if p.sourceNamespace != "" {
-			name = p.sourceNamespace
-			if chars := []rune(name); len(chars) > 120 {
-				name = string(chars[:120])
-			}
-		}
-		if err := d.insertOnce(ctx, tx, `INSERT INTO {accounts}(account_key, name, home, source_namespace) VALUES (?, ?, 1, ?)`,
-			"account_key", p.homeKey(), name, p.sourceNamespace); err != nil {
-			return err
-		}
-		if err := d.insertOnce(ctx, tx, `INSERT INTO {members}(user_id, account_id, role, active, source_user)
-		SELECT u.id, a.id, 'member', 1, ? FROM {users} u CROSS JOIN {accounts} a WHERE u.credential_key=? AND a.account_key=?`,
-			"user_id,account_id,active", p.sourceUser, p.key, p.homeKey()); err != nil {
-			return err
-		}
-		if err := tx.QueryRowContext(ctx, lookup, p.key, p.homeKey()).Scan(&p.id, &source); err != nil {
-			return err
-		}
-		if source != p.sourceUser {
-			return errors.New("the verified source user changed")
-		}
-		return nil
+		return tx.QueryRowContext(ctx, d.bind(`SELECT id FROM {users} WHERE credential_key=?`), p.key).Scan(&p.id)
 	})
 	return p, err
 }
 
-func (d *workspaceDirectory) memberships(ctx context.Context, p workspacePrincipal, role string) ([]workspaceMembership, error) {
+func (d *workspaceDirectory) memberships(ctx context.Context, p workspacePrincipal) ([]workspaceMembership, error) {
 	return storeWithBusyRetry(ctx, d.dbType, func() ([]workspaceMembership, error) {
-		return d.listMemberships(ctx, p, role)
+		rows, err := d.db.QueryContext(ctx, d.bind(`
+			SELECT a.id, a.name, m.role, m.id, m.source_user
+			FROM {accounts} a JOIN {members} m ON a.id=m.account_id
+			WHERE m.user_id=? AND m.active=1
+			  AND (m.source_user='' OR (a.account_key=? AND m.source_user=?))
+			ORDER BY a.id`), p.id, p.sourceKey(), p.sourceUser)
+		if err != nil {
+			return nil, err
+		}
+		defer rows.Close() //nolint:errcheck
+		out := []workspaceMembership{}
+		for rows.Next() {
+			var m workspaceMembership
+			var sourceUser string
+			if err := rows.Scan(&m.ID, &m.Name, &m.Role, &m.MembershipID, &sourceUser); err != nil {
+				return nil, err
+			}
+			m.sourceBound = sourceUser != ""
+			out = append(out, m)
+		}
+		return out, rows.Err()
 	})
 }
 
-func (d *workspaceDirectory) listMemberships(ctx context.Context, p workspacePrincipal, role string) ([]workspaceMembership, error) {
-	rows, err := d.db.QueryContext(ctx, d.bind(`
-		SELECT a.id, a.name, a.home, m.role, m.id
-		FROM {accounts} a JOIN {members} m ON a.id=m.account_id
-		WHERE m.user_id=? AND m.active=1 AND (a.home=0 OR (a.account_key=? AND m.source_user=?))
-		ORDER BY a.home DESC, a.id`), p.id, p.homeKey(), p.sourceUser)
+type workspaceAccount struct {
+	ID   int64  `json:"id,string"`
+	Name string `json:"name"`
+}
+
+func (d *workspaceDirectory) accounts(ctx context.Context) ([]workspaceAccount, error) {
+	rows, err := d.db.QueryContext(ctx, d.bind(`SELECT id, name FROM {accounts} ORDER BY id`))
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close() //nolint:errcheck
-	out := []workspaceMembership{}
+	out := []workspaceAccount{}
 	for rows.Next() {
-		var m workspaceMembership
-		if err := rows.Scan(&m.ID, &m.Name, &m.Home, &m.Role, &m.MembershipID); err != nil {
+		var account workspaceAccount
+		if err := rows.Scan(&account.ID, &account.Name); err != nil {
 			return nil, err
 		}
-		if m.Home {
-			m.Role = role
-		}
-		out = append(out, m)
+		out = append(out, account)
 	}
 	return out, rows.Err()
 }
@@ -300,7 +286,7 @@ func (d *workspaceDirectory) create(ctx context.Context, p workspacePrincipal, n
 	return storeWithBusyRetry(ctx, d.dbType, func() (int64, error) {
 		var id int64
 		err := storeTransaction(ctx, d.db, d.dbType, func(tx *sql.Tx) error {
-			if _, err := tx.ExecContext(ctx, d.bind(`INSERT INTO {accounts}(account_key, name, home, source_namespace) VALUES (?, ?, 0, '')`), key, name); err != nil {
+			if _, err := tx.ExecContext(ctx, d.bind(`INSERT INTO {accounts}(account_key, name, source_namespace) VALUES (?, ?, '')`), key, name); err != nil {
 				return err
 			}
 			if err := tx.QueryRowContext(ctx, d.bind(`SELECT id FROM {accounts} WHERE account_key=?`), key).Scan(&id); err != nil {
@@ -337,25 +323,52 @@ func (d *workspaceDirectory) members(ctx context.Context, account int64) ([]work
 	return out, rows.Err()
 }
 
-// Creation assigns one permanent account admin. Adding or revoking members is
-// idempotent. Reactivation gets a new generation so old work cannot run again
-// on the strength of a new membership.
-func (d *workspaceDirectory) setMember(ctx context.Context, account, user int64, add bool) (bool, error) {
+var errWorkspaceAdmin = errors.New("account membership administration is unavailable")
+
+// A role change keeps the membership. Revocation retires it permanently,
+// so inviting the same person back cannot reopen work under the old grant.
+func (d *workspaceDirectory) setMember(ctx context.Context, account, user int64, role string, actor int64) (bool, error) {
 	return storeWithBusyRetry(ctx, d.dbType, func() (bool, error) {
-		if !add {
-			_, err := d.db.ExecContext(ctx, d.bind(`UPDATE {members} SET active = NULL
-		WHERE user_id = ? AND account_id = ? AND role = 'member' AND active = 1 AND account_id IN (SELECT id FROM {accounts} WHERE home=0)`), user, account)
-			return err == nil, err
-		}
 		err := storeTransaction(ctx, d.db, d.dbType, func(tx *sql.Tx) error {
-			err := d.insertOnce(ctx, tx, `INSERT INTO {members}(user_id, account_id, role, active, source_user)
-			SELECT u.id, a.id, 'member', 1, '' FROM {users} u CROSS JOIN {accounts} a
-			WHERE u.id=? AND a.id=? AND a.home=0`, "user_id,account_id,active", user, account)
-			if err != nil {
+			// Serialize changes to this account, and recheck delegated admins
+			// under that lock so a concurrent removal cannot authorize a change.
+			if _, err := tx.ExecContext(ctx, d.bind(`UPDATE {accounts} SET name=name WHERE id=?`), account); err != nil {
+				return err
+			}
+			if actor != 0 {
+				var active int
+				err := tx.QueryRowContext(ctx, d.bind(`SELECT active FROM {members}
+				WHERE id=? AND account_id=? AND active=1 AND role='admin'`), actor, account).Scan(&active)
+				if errors.Is(err, sql.ErrNoRows) {
+					return errWorkspaceAdmin
+				}
+				if err != nil {
+					return err
+				}
+			}
+			if role == "" {
+				_, err := tx.ExecContext(ctx, d.bind(`UPDATE {members} SET active=NULL
+					WHERE user_id=? AND account_id=? AND active=1`), user, account)
+				return err
+			}
+			if _, err := tx.ExecContext(ctx, d.bind(`UPDATE {members} SET role=?
+				WHERE user_id=? AND account_id=? AND active=1 AND role<>?`), role, user, account, role); err != nil {
+				return err
+			}
+			var sourceUser string
+			err := tx.QueryRowContext(ctx, d.bind(`SELECT source_user FROM {members}
+			WHERE user_id=? AND account_id=? ORDER BY id DESC LIMIT 1`), user, account).Scan(&sourceUser)
+			if err != nil && !errors.Is(err, sql.ErrNoRows) {
+				return err
+			}
+			if err := d.insertOnce(ctx, tx, `INSERT INTO {members}(user_id, account_id, role, active, source_user)
+			SELECT u.id, a.id, ?, 1, ? FROM {users} u CROSS JOIN {accounts} a WHERE u.id=? AND a.id=?`,
+				"user_id,account_id,active", role, sourceUser, user, account); err != nil {
 				return err
 			}
 			var active int
-			return tx.QueryRowContext(ctx, d.bind(`SELECT active FROM {members} WHERE user_id = ? AND account_id = ? AND active=1`), user, account).Scan(&active)
+			return tx.QueryRowContext(ctx, d.bind(`SELECT active FROM {members}
+			WHERE user_id=? AND account_id=? AND active=1`), user, account).Scan(&active)
 		})
 		if errors.Is(err, sql.ErrNoRows) {
 			return false, nil
@@ -368,11 +381,6 @@ type workspaceContextKey struct{}
 
 func (m workspaceMembership) account() string { return strconv.FormatInt(m.ID, 10) }
 func (m workspaceMembership) owner() string   { return strconv.FormatInt(m.MembershipID, 10) }
-
-func additionalWorkspace(ctx context.Context) bool {
-	m, ok := ctx.Value(workspaceContextKey{}).(workspaceMembership)
-	return ok && !m.Home
-}
 
 func positiveWorkspaceID(raw string) (int64, bool) {
 	id, err := strconv.ParseInt(raw, 10, 64)
@@ -387,12 +395,19 @@ func (s *graphjinService) workspaceContext(ctx context.Context, p workspacePrinc
 	}
 	// Customer source claims remain separate from DeepORG's work owner.
 	vars := identityVarsFromContext(ctx)
-	if !m.Home || p.localID != "" {
+	if !m.sourceBound {
 		user := strconv.FormatInt(p.id, 10)
 		vars = map[string]any{"user_id": user, "account_id": m.account()}
 		id := s.conf().Core.EffectiveIdentityConfig()
 		vars[id.UserIDClaim] = user
 		vars[id.NamespaceClaim] = m.account()
+		// Verified groups can authorize team work only in the account the
+		// issuer named. Source queries still use the DeepORG numeric IDs.
+		if p.localID == "" && p.sourceNamespace == m.account() {
+			if groups, ok := identityVarsFromContext(ctx)[core.UserGroupsVar].([]string); ok {
+				vars[core.UserGroupsVar] = groups
+			}
+		}
 		if email, ok := identityVarString(ctx, core.UserEmailVar); ok {
 			vars[core.UserEmailVar] = email
 		}
@@ -401,12 +416,12 @@ func (s *graphjinService) workspaceContext(ctx context.Context, p workspacePrinc
 	vars["user_ref"] = safeArtifactIdentity(m.owner(), false)
 	vars["account_ref"] = safeArtifactIdentity(m.account(), false)
 	ctx = context.WithValue(ctx, core.IdentityVarsKey, vars)
-	if m.Home {
+	if m.Role == "admin" {
 		return ctx
 	}
 	// Keep the verified role candidates in their original order so the engine
 	// still applies its configured role selection or union. Installation
-	// admin roles are specific to the original account.
+	// admin roles do not grant account data authority to an ordinary member.
 	roles, _ := ctx.Value(core.IdentityRolesKey).([]string)
 	scopedRoles := make([]string, 0, len(roles))
 	for _, role := range roles {
@@ -429,7 +444,7 @@ func (s *graphjinService) workspaceRowAllowed(ctx context.Context, row map[strin
 
 func (s *graphjinService) workOwnerAllowed(ctx context.Context, row map[string]any, owner string) bool {
 	return row != nil && (matchesThreadOwner(row, owner, workAccountID(ctx)) ||
-		(s.identityRoleIsAdmin(ctx) && s.workspaceRowAllowed(ctx, row)))
+		(s.workspaceDirectory == nil && s.identityRoleIsAdmin(ctx)))
 }
 
 func (s *graphjinService) workspaceDataRole(role string) string {
@@ -461,10 +476,11 @@ func (d *workspaceDirectory) grant(ctx context.Context, owner, account string) (
 	}
 	g.member.ID, g.member.MembershipID = aid, mid
 	err := d.db.QueryRowContext(ctx, d.bind(`
-		SELECT u.id, u.credential_key, u.local_id, a.home, a.source_namespace, m.source_user
+		SELECT u.id, u.credential_key, u.local_id, m.role, a.source_namespace, m.source_user
 		FROM {members} m JOIN {accounts} a ON m.account_id=a.id JOIN {users} u ON m.user_id=u.id
 		WHERE m.id=? AND m.account_id=? AND m.active=1`), mid, aid).Scan(
-		&g.principal.id, &g.principal.key, &g.principal.localID, &g.member.Home, &g.principal.sourceNamespace, &g.principal.sourceUser)
+		&g.principal.id, &g.principal.key, &g.principal.localID, &g.member.Role, &g.principal.sourceNamespace, &g.principal.sourceUser)
+	g.member.sourceBound = g.principal.sourceUser != ""
 	return g, err
 }
 
@@ -488,54 +504,76 @@ func (s *graphjinService) backgroundWorkspaceMember(ctx context.Context, owner, 
 		return false
 	}
 	if g.principal.localID == "" {
-		return true
+		return g.member.Role == "admin" || s.workspaceDataRole(role) == role
 	}
 	person, err := s.grantLogin(ctx, g)
 	if err != nil || person == nil {
 		return false
 	}
-	current := s.localAccountRole(person)
-	if !g.member.Home {
-		current = s.workspaceDataRole(current)
-	}
-	return current == role
+	return s.workspaceMemberDataRole(g.member, person) == role
 }
 
-// Local credentials are indexed by email in the private auth store. Resolve
-// recipients to their numeric home membership before creating any work.
-func (s *graphjinService) localRecipient(ctx context.Context, email string) (*localAccount, string, error) {
+func (s *graphjinService) workspaceMemberDataRole(member workspaceMembership, person *localAccount) string {
+	role := s.localAccountRole(person)
+	if member.Role != "admin" {
+		return s.workspaceDataRole(role)
+	}
+	return role
+}
+
+// Resolve an email to its active membership in the selected account. The
+// membership, rather than the email, is the owner of any work sent to it.
+func (s *graphjinService) localRecipient(ctx context.Context, email string) (*localAccount, string, string, error) {
 	person, err := s.accounts.current(ctx, accountID(email))
 	if err != nil || person == nil || person.Disabled {
-		return nil, "", err
+		return nil, "", "", err
 	}
 	if s.workspaceDirectory == nil {
-		return person, person.ID, nil
+		return person, person.ID, s.localAccountRole(person), nil
 	}
 	p := s.localPrincipal(person)
-	var id int64
-	err = s.workspaceDirectory.db.QueryRowContext(ctx, s.workspaceDirectory.bind(`SELECT m.id
-		FROM {members} m JOIN {accounts} a ON a.id=m.account_id JOIN {users} u ON u.id=m.user_id
-		WHERE u.credential_key=? AND m.account_id=? AND m.active=1 AND a.account_key=?`),
-		p.key, workAccountID(ctx), p.homeKey()).Scan(&id)
+	var member workspaceMembership
+	err = s.workspaceDirectory.db.QueryRowContext(ctx, s.workspaceDirectory.bind(`SELECT m.id, m.role
+		FROM {members} m JOIN {users} u ON u.id=m.user_id
+		WHERE u.credential_key=? AND m.account_id=? AND m.active=1`),
+		p.key, workAccountID(ctx)).Scan(&member.MembershipID, &member.Role)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, "", "", nil
+	}
+	if err != nil {
+		return nil, "", "", err
+	}
+	return person, member.owner(), s.workspaceMemberDataRole(member, person), nil
+}
+
+// Background work must resolve the exact grant it was created under. The
+// reported role has the same installation-admin restrictions as HTTP work.
+func (s *graphjinService) localWorkLogin(ctx context.Context, owner, scope string) (*localAccount, string, error) {
+	if s.accounts == nil {
+		return nil, "", nil
+	}
+	if s.workspaceDirectory == nil {
+		if scope != "" {
+			return nil, "", nil
+		}
+		person, err := s.accounts.current(ctx, owner)
+		if err != nil || person == nil || person.Disabled {
+			return nil, "", err
+		}
+		return person, s.localAccountRole(person), nil
+	}
+	g, err := s.workspaceDirectory.grant(ctx, owner, scope)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, "", nil
+	}
 	if err != nil {
 		return nil, "", err
 	}
-	return person, strconv.FormatInt(id, 10), nil
-}
-
-// Reports and delegated reviews are available in the local home account.
-func (s *graphjinService) localWorkLogin(ctx context.Context, owner, scope string) (*localAccount, error) {
-	if s.workspaceDirectory == nil {
-		if scope != "" {
-			return nil, nil
-		}
-		return s.accounts.current(ctx, owner)
+	person, err := s.grantLogin(ctx, g)
+	if err != nil || person == nil {
+		return nil, "", err
 	}
-	g, err := s.workspaceDirectory.grant(ctx, owner, scope)
-	if err != nil || !g.member.Home {
-		return nil, err
-	}
-	return s.grantLogin(ctx, g)
+	return person, s.workspaceMemberDataRole(g.member, person), nil
 }
 
 // localWorkOwner is only meaningful after local authentication. The login
@@ -546,12 +584,4 @@ func localWorkOwner(ctx context.Context) (string, bool) {
 		return m.owner(), true
 	}
 	return local, ok
-}
-
-func (s *graphjinService) localHomeContext(ctx context.Context) bool {
-	if s.workspaceDirectory == nil {
-		return workAccountID(ctx) == ""
-	}
-	m, ok := ctx.Value(workspaceContextKey{}).(workspaceMembership)
-	return ok && m.Home && isLocalAccountContext(ctx)
 }

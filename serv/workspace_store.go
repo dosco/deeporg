@@ -2,7 +2,10 @@ package serv
 
 import (
 	"context"
+	"database/sql"
+	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 )
 
@@ -45,7 +48,7 @@ func (d *workspaceDirectory) checkFormat(ctx context.Context) error {
 
 	if tables[workspaceMembers] {
 		// These columns were introduced together with numeric work ownership.
-		check, err := d.db.QueryContext(ctx, d.bind(`SELECT m.id, m.source_user, a.account_key, a.home, u.credential_key
+		check, err := d.db.QueryContext(ctx, d.bind(`SELECT m.id, m.source_user, a.account_key, u.credential_key
 			FROM {members} m JOIN {users} u ON u.id=m.user_id JOIN {accounts} a ON a.id=m.account_id WHERE 1=0`))
 		if err != nil {
 			return errors.Join(errWorkspaceFormat, err)
@@ -86,4 +89,53 @@ func (d *workspaceDirectory) checkFormat(ctx context.Context) error {
 		}
 	}
 	return nil
+}
+
+// Keep numeric grants and their work when opening a v4.0.0 store.
+func (d *workspaceDirectory) upgradeMemberships(ctx context.Context) error {
+	rows, err := d.db.QueryContext(ctx, d.bind(`SELECT * FROM {accounts} WHERE 1=0`))
+	if err != nil {
+		return err
+	}
+	columns, err := rows.Columns()
+	if closeErr := rows.Close(); err == nil {
+		err = closeErr
+	}
+	if err != nil || !slices.Contains(columns, "home") {
+		return err
+	}
+	var initial int64
+	err = d.db.QueryRowContext(ctx, d.bind(`SELECT id FROM {accounts} WHERE home=1 AND account_key=?`),
+		(workspacePrincipal{authority: workspaceKey("local")}).sourceKey()).Scan(&initial)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+	var admins []string
+	if initial != 0 {
+		store := newSQLAuthStore(d.db, d.dbType, d.schema)
+		people, err := store.list(ctx, accountKind, 2147483647)
+		if err != nil {
+			return err
+		}
+		for _, row := range people {
+			var person localAccount
+			if err := json.Unmarshal(row.data, &person); err != nil {
+				return err
+			}
+			if person.Role == accountRoleAdmin && !person.Disabled {
+				admins = append(admins, workspaceKey("local", person.ID, person.InstanceID))
+			}
+		}
+	}
+	return storeTransaction(ctx, d.db, d.dbType, func(tx *sql.Tx) error {
+		for _, key := range admins {
+			_, err := tx.ExecContext(ctx, d.bind(`UPDATE {members} SET role='admin' WHERE active=1 AND account_id=?
+				AND user_id IN (SELECT id FROM {users} WHERE credential_key=?)`), initial, key)
+			if err != nil {
+				return err
+			}
+		}
+		_, err := tx.ExecContext(ctx, d.bind(`ALTER TABLE {accounts} DROP COLUMN home`))
+		return err
+	})
 }

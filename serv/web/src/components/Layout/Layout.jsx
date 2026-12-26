@@ -132,7 +132,8 @@ const Layout = ({ children }) => {
 
   // With an admin in place the next step is the database. Only the admin can
   // take it, so anyone else, signed in or not, gets the ordinary console.
-  const signedInAdmin = Boolean(bootstrapQuery.data?.identity?.authenticated) && bootstrapQuery.data?.identity?.role === "admin";
+  const signedInAdmin = Boolean(bootstrapQuery.data?.identity?.authenticated) &&
+    (Boolean(bootstrapQuery.data?.manage) || bootstrapQuery.data?.identity?.role === "admin");
   if (setupState(bootstrapQuery.data).needsDatabase && signedInAdmin && !skippedDatabase) {
     return (
       <div className="relative min-h-dvh bg-background text-foreground">
@@ -198,7 +199,10 @@ const Layout = ({ children }) => {
             )}
           >
             {bootstrapQuery.data?.accountUnavailable && location.pathname !== "/user/inbox"
-              ? <p role="alert" className="p-3 text-sm">This account is no longer available. Choose an account to continue.</p>
+              && !(location.pathname === "/admin/setup" && bootstrapQuery.data?.manage)
+              ? <p role="alert" className="p-3 text-sm">{bootstrapQuery.data.directory?.accounts?.length
+                  ? "This account is no longer available. Choose an account to continue."
+                  : "You’re signed in. Ask an account admin to add you using the user ID in Accounts."}</p>
               : (bootstrapQuery.isLoading && !bootstrapQuery.data) || (bootstrapQuery.error && preferredAccount())
                 ? <p role="status" className="p-3 text-sm">{bootstrapQuery.error ? "Couldn’t check account access." : "Checking account access…"}</p>
                 : children}

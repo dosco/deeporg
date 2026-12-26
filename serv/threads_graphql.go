@@ -89,7 +89,7 @@ func (h threadControlPlane) queryRows(ctx context.Context, root core.ManagedQuer
 	if !ok {
 		return nil, nil
 	}
-	admin := s.identityRoleIsAdmin(ctx)
+	admin := s.workspaceDirectory == nil && s.identityRoleIsAdmin(ctx)
 	accountID := workAccountID(ctx)
 	// Scope in the store: the caller's rows, narrowed to one thread when the
 	// query names it, so reading a thread never loads every message.
@@ -97,7 +97,7 @@ func (h threadControlPlane) queryRows(ctx context.Context, root core.ManagedQuer
 	if !admin {
 		scope["owner_id"] = map[string]any{"eq": "$owner_id"}
 	}
-	if !admin || s.workspaceDirectory != nil {
+	if !admin {
 		scope["account_id"] = map[string]any{"eq": "$thread_account"}
 	}
 	threadID := stringWhere(root.Where, "thread_id")

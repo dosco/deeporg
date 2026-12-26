@@ -27,15 +27,30 @@ const (
 
 type reviewCommand struct {
 	ID, Action, Version, Route, Value, MessageID, Question, Target string
+	Reviewer                                                       string
 	Options                                                        []string
 }
 
 func (s *graphjinService) sendReview(ctx context.Context, ns string, cmd reviewCommand) (map[string]any, error) {
 	routes := s.reviewRouteNames(ctx)
-	if len(routes) == 0 || (cmd.Action == "send" && !slices.Contains(routes, cmd.Route)) || !validReviewQuestion(cmd.Question, cmd.Options) {
+	if !validReviewQuestion(cmd.Question, cmd.Options) {
 		return nil, errReviewInput
 	}
 	owner, _ := artifactUserID(ctx)
+	var named *reviewRecipient
+	if cmd.Reviewer != "" {
+		if cmd.Action != "send" || cmd.Route != "" || cmd.Target != "" || !s.canAskAccountMember(ctx) {
+			return nil, errReviewInput
+		}
+		person, recipient := s.reviewRecipientForEmail(ctx, owner, normalizeEmail(cmd.Reviewer))
+		if person == nil {
+			return nil, errReviewAccess
+		}
+		named = &reviewRecipient{ID: recipient, Created: person.CreatedAt, Instance: person.InstanceID}
+		cmd.Route = person.Email
+	} else if len(routes) == 0 || (cmd.Action == "send" && !slices.Contains(routes, cmd.Route)) {
+		return nil, errReviewInput
+	}
 	account := workAccountID(ctx)
 	answer, err := s.feedbackAnswer(ctx, owner, cmd.MessageID)
 	if err != nil {
@@ -64,7 +79,7 @@ func (s *graphjinService) sendReview(ctx context.Context, ns string, cmd reviewC
 				return nil, errReviewStale
 			}
 			if existing.Status != reviewDraft {
-				if cmd.Action == "send" && existing.Status == reviewWaiting && existing.Question == cmd.Question && existing.Route == cmd.Route && slices.Equal(existing.Options, cmd.Options) && (cmd.Target == "ranking") == (existing.Ranking != "") {
+				if cmd.Action == "send" && existing.Status == reviewWaiting && existing.Question == cmd.Question && existing.Route == cmd.Route && existing.namedReviewer() == reviewerValue(named) && slices.Equal(existing.Options, cmd.Options) && (cmd.Target == "ranking") == (existing.Ranking != "") {
 					return s.reviewView(ctx, *existing, time.Now()), nil
 				}
 				return nil, errReviewStale
@@ -92,7 +107,8 @@ func (s *graphjinService) sendReview(ctx context.Context, ns string, cmd reviewC
 	if q.WatchID == "" {
 		q.Goal = stringMapValue(turns[0], "content")
 	}
-	q.Route, q.Group, q.Question, q.Options = route.Name, route.Group, cmd.Question, cmd.Options
+	q.Route, q.Group, q.Question, q.Options = cmd.Route, route.Group, cmd.Question, cmd.Options
+	q.Reviewer = named
 	q.Created, q.Expires, q.Status = now, now.Add(reviewExpiry), reviewWaiting
 	if q.GoalSeq < 1 || q.Goal == "" || len(q.Goal) > 12000 {
 		return nil, errReviewInput
@@ -109,6 +125,9 @@ func (s *graphjinService) sendReview(ctx context.Context, ns string, cmd reviewC
 		q.Ranking = pin
 	}
 	key := reviewKey(q.Route, q.Group, q.Question, mustMarshalString(q.Options), q.Ranking)
+	if named != nil {
+		key = reviewKey(key, named.ID, named.Instance)
+	}
 	q.addEvent("send", owner, key, now)
 	if err := s.saveReview(ctx, &q); err != nil {
 		if errors.Is(err, errReviewStale) {
@@ -117,6 +136,9 @@ func (s *graphjinService) sendReview(ctx context.Context, ns string, cmd reviewC
 			}
 		}
 		return nil, err
+	}
+	if named != nil {
+		s.notifyNamedReviewer(ctx, q, "A question needs your review")
 	}
 	s.recordTaskReview(ctx, q)
 	return s.reviewView(ctx, q, now), nil
@@ -178,7 +200,11 @@ func (s *graphjinService) reviewActionsForWork(ctx context.Context, q humanRevie
 			} else if offer != nil {
 				out = append(out, "delegate")
 			}
-			if routes := s.reviewRouteNames(ctx); len(routes) > 0 {
+			if q.namedReviewer().ID != "" {
+				if q.Status == reviewContext && s.namedReviewerCurrent(ctx, q) && len(q.History) < reviewCoordinationLimit {
+					out = append(out, "context")
+				}
+			} else if routes := s.reviewRouteNames(ctx); len(routes) > 0 {
 				if q.Workflow == nil && q.Ranking == "" && len(q.History) < reviewCoordinationLimit && slices.ContainsFunc(routes, func(name string) bool { return name != q.Route }) {
 					out = append(out, "redirect")
 				}
@@ -290,7 +316,10 @@ func (s *graphjinService) reviewView(ctx context.Context, q humanReview, now tim
 					detail["message_id"] = messages[0]["id"]
 					detail["draft"] = p
 					if len(s.reviewRouteNames(ctx)) != 0 {
-						row["actions"] = append(actions, "recommend", "send")
+						actions = append(actions, "recommend")
+					}
+					if len(s.reviewRouteNames(ctx)) != 0 || s.canAskAccountMember(ctx) {
+						row["actions"] = append(actions, "send")
 					}
 				}
 			}
@@ -319,6 +348,8 @@ func (s *graphjinService) reviewView(ctx context.Context, q humanReview, now tim
 		detail["route_unavailable"] = q.Status != reviewDraft && (!ok || r.Group != q.Group)
 		if q.RoutineSetup != nil {
 			detail["route_unavailable"] = !s.firstRoutineDestinationCurrent(ctx, q)
+		} else if q.Reviewer != nil {
+			detail["route_unavailable"] = !s.namedReviewerCurrent(ctx, q)
 		}
 	}
 	return row
@@ -409,6 +440,8 @@ func (s *graphjinService) reviewDecision(ctx context.Context, ns string, cmd rev
 		destination := ok && r.Group == q.Group
 		if q.RoutineSetup != nil {
 			destination = s.firstRoutineDestinationCurrent(ctx, *q)
+		} else if q.Reviewer != nil {
+			destination = s.namedReviewerCurrent(ctx, *q)
 		}
 		if !destination || !validReviewText(cmd.Value, 600) {
 			return nil, errReviewInput
@@ -496,7 +529,7 @@ func (s *graphjinService) questionRows(ctx context.Context, ns, id, thread strin
 		}
 	}
 	if local, _ := localWorkOwner(ctx); local != "" && local == user {
-		routes = append(routes, firstRoutineAudience(account, ns, local))
+		routes = append(routes, memberReviewAudience(account, ns, local))
 	}
 	if len(routes) > 0 {
 		args = `where: {or:[{requester:{eq:$requester},state:{in:["draft","needs_review","needs_context","queued","ready","running","failed"]}},{audience:{in:$audiences},state:{eq:"needs_review"}}]}`
@@ -536,12 +569,12 @@ func (s *graphjinService) questionRows(ctx context.Context, ns, id, thread strin
 func decodeReviewCommand(id string, input map[string]any) (reviewCommand, error) {
 	for k := range input {
 		switch k {
-		case "action", "value", "route", "expected_version", "target", "question", "options", "message_id":
+		case "action", "value", "route", "expected_version", "target", "question", "options", "message_id", "reviewer":
 		default:
 			return reviewCommand{}, errReviewInput
 		}
 	}
-	cmd := reviewCommand{ID: id, Action: stringInput(input, "action", ""), Value: stringInput(input, "value", ""), Route: stringInput(input, "route", ""), Version: stringInput(input, "expected_version", ""), Target: stringInput(input, "target", ""), MessageID: stringInput(input, "message_id", ""), Question: stringInput(input, "question", "")}
+	cmd := reviewCommand{ID: id, Action: stringInput(input, "action", ""), Value: stringInput(input, "value", ""), Route: stringInput(input, "route", ""), Version: stringInput(input, "expected_version", ""), Target: stringInput(input, "target", ""), MessageID: stringInput(input, "message_id", ""), Reviewer: stringInput(input, "reviewer", ""), Question: stringInput(input, "question", "")}
 	if v := jsonStringInput(input, "options"); v != "" && json.Unmarshal([]byte(v), &cmd.Options) != nil {
 		return cmd, errReviewInput
 	}

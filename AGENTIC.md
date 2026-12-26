@@ -2389,7 +2389,9 @@ normal setup flow to connect a separately seeded SQLite database and invite
 real test accounts. Luna drafts the calculation and Jev suggests a review
 answer. The evaluation checks the preview and two scheduled readings
 against SQLite, as well as who can approve, activate, receive and open the
-routine’s reports.
+routine’s reports. It also checks private follow-ups and background review
+when memberships are removed. Set `GJ_FIRST_ROUTINE_ACCOUNT=finance` to run
+the same lifecycle in a separately created account.
 
 **Team delivery** on an approved routine lets its owner select up to 12 named
 teammates with local accounts on a store-backed install. Delivery and opening

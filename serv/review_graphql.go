@@ -21,7 +21,7 @@ func (h reviewControlPlane) ManagedQueryTables() []core.ManagedTable {
 	}
 	cols := []core.ManagedColumn{cpCol("id", "text", true)}
 	for _, name := range []string{"kind", "direction", "title", "status", "version", "thread_id", "created_at", "expires_at",
-		"expected_version", "action", "value", "message_id", "question", "target", "route"} {
+		"expected_version", "action", "value", "message_id", "question", "target", "route", "reviewer"} {
 		cols = append(cols, cpCol(name, "text", false))
 	}
 	for _, name := range []string{"detail", "actions", "options"} {
@@ -196,7 +196,7 @@ func (s *graphjinService) nativeReviews(ctx context.Context, ns, id string) ([]m
 		watches := newWatchControlPlane(s)
 		args := `where: {account_id:{eq:$account}}`
 		vars := map[string]any{"account": account}
-		admin := s.identityRoleIsAdmin(ctx)
+		admin := s.workspaceDirectory == nil && s.identityRoleIsAdmin(ctx)
 		if !admin {
 			args = `where: {owner_id:{eq:$owner}, account_id:{eq:$account}}`
 			vars["owner"] = user

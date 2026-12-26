@@ -15,12 +15,12 @@ export function preferredAccount() {
   }
 }
 
-export function setActiveAccount(id) {
+export function setActiveAccount(id, { preservePreference = false } = {}) {
   activeAccount = numericID.test(id || "") ? id : "";
   const url = new URL(window.location.href);
   try {
     if (!activeAccount) {
-      sessionStorage.removeItem(preferenceKey);
+      if (!preservePreference) sessionStorage.removeItem(preferenceKey);
       return;
     }
     sessionStorage.setItem(preferenceKey, activeAccount);

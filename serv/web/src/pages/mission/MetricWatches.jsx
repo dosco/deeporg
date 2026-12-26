@@ -239,7 +239,7 @@ function MetricWatchCard({ reviews, watch, profiles, onEdit, onChanged }) {
       <footer className="mt-auto flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
         <span>{state.last_checked_at ? `Checked ${relativeTime(state.last_checked_at)}` : "Not checked yet"}</span>
         <div className="flex items-center gap-1">
-          {teamDelivery && <RoutineTeamDelivery watch={watch} viewer={viewer} />}
+          {teamDelivery && <RoutineTeamDelivery watch={watch} viewer={viewer} account={bootstrap?.account?.id} />}
           {delivery.kind === "agent" && watch.last_fired_at && (
             <Button asChild type="button" size="sm" variant="ghost" title="Open the thread the agent answers in">
               <Link to={`/user/agent?thread=${encodeURIComponent(watch.routine_thread_id || delivery.thread_id || "")}`}>

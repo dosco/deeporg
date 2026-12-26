@@ -101,7 +101,7 @@ Do not hardcode `gj-`, `__gj-enc:`, or any cursor prefix in an MCP client. DeepO
 
 ## Production identity
 
-Sign in to the running server to use MCP. Requests use your home account by default. Use `/api/v1/accounts/{id}/mcp` to select a particular membership.
+Sign in to the running server to use MCP. Use a verified bearer token with `/api/v1/accounts/{id}/mcp` to select an account. The built-in OAuth connection uses the unprefixed MCP path, which works when your login has only ever belonged to one account and still has access.
 
 ## Capability-aware tools
 

@@ -63,6 +63,7 @@ func bootPlainDemo(t *testing.T, project string, overrides ...string) string {
 	t.Cleanup(func() { cleanupAll(context.Background(), demo.Cleanups) })
 
 	service, err := serv.NewGraphJinService(bootConf, demoAssets(bootConf),
+		demoSignInOption(demo, project),
 		serv.OptionSetDatabases(demo.Databases),
 		serv.OptionSetRuntimeSchemaDDLDir(demoRuntimeSchemaDDLDir()),
 		serv.OptionSetZapLogger(zap.NewNop()),

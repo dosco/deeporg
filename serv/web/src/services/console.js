@@ -12,13 +12,19 @@ export async function fetchConsoleBootstrap() {
     const accounts = directory.accounts || [];
     const preferred = preferredAccount();
     const selected = preferred ? accounts.find((item) => item.id === preferred) : accounts[0];
-    if (!selected) return { ...initial, directory, accountUnavailable: true };
+    if (!selected) {
+      setActiveAccount("", { preservePreference: true });
+      return { ...initial, directory, accountUnavailable: true };
+    }
     try {
       const scoped = await fetchJSON("/api/v1/console/bootstrap", { account: selected.id });
       setActiveAccount(selected.id);
-      return { ...scoped, directory, account: selected };
+      return { ...scoped, manage: initial.manage, directory, account: selected };
     } catch (error) {
-      if (error.status === 403 || error.status === 404) return { ...initial, directory, accountUnavailable: true };
+      if (error.status === 403 || error.status === 404) {
+        setActiveAccount("", { preservePreference: true });
+        return { ...initial, directory, accountUnavailable: true };
+      }
       throw error;
     }
   } catch (error) {

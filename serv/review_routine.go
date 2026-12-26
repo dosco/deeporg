@@ -60,11 +60,10 @@ func (s *graphjinService) routineReview(ctx context.Context, run *threadRun, def
 			return nil, nil
 		}
 	}
-	routes := s.reviewRouteNames(ctx)
-	if len(routes) == 0 {
+	s.setReviewDestinations(ctx, req)
+	if !req.HasReviewDestination() {
 		return nil, nil
 	}
-	req.ReviewRoutes = routes
 	req.Namespace = ns
 	return q, nil
 }

@@ -37,7 +37,7 @@ A member of Finance can claim the question, ask for context or pass it to someon
 
 {{< band label="What happens next" title="You can close the laptop while you wait." >}}
 
-After sending the question, you can give DeepORG permission to finish this request once in the background, if your organization allows it. It checks access again before continuing. Otherwise, open chat or Inbox to pick up the work.
+After sending the question, you can give DeepORG permission to finish this request once in the background, if your organization allows it. It checks your account membership again before continuing. You can ask a teammate in the selected account for the decision. You can also open chat or Inbox to pick up the work.
 
 For the invoice list, DeepORG runs the next step with the saved batch and Finance’s answer. You can see a receipt for each step in chat. If either script changed while you waited, DeepORG stops. Even if the same answer arrives twice, the step runs only once.
 

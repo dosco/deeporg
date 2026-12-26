@@ -83,6 +83,42 @@ func TestGeneratedAgenticConfigWorksOnFirstBoot(t *testing.T) {
 				t.Fatalf("the console could not load its sign-in options: %s", clip(page))
 			}
 
+			// A verified identity can sign in before it gets a data grant.
+			created := firstBootRequest(t, base+"/api/v1/accounts", admin, "", map[string]any{"name": "First boot"})
+			var account struct {
+				ID string `json:"id"`
+			}
+			err := json.NewDecoder(created.Body).Decode(&account)
+			created.Body.Close() //nolint:errcheck
+			if err != nil || created.StatusCode != http.StatusCreated || account.ID == "" {
+				t.Fatalf("create first account: HTTP %d, %v", created.StatusCode, err)
+			}
+			directoryRequest, err := http.NewRequest(http.MethodGet, base+"/api/v1/accounts", nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			directoryRequest.Header.Set("Authorization", "Bearer "+member)
+			directory, err := firstBootClient.Do(directoryRequest)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var person struct {
+				UserID   string `json:"user_id"`
+				Accounts []struct {
+					ID string `json:"id"`
+				} `json:"accounts"`
+			}
+			err = json.NewDecoder(directory.Body).Decode(&person)
+			directory.Body.Close() //nolint:errcheck
+			if err != nil || directory.StatusCode != http.StatusOK || person.UserID == "" || len(person.Accounts) != 0 {
+				t.Fatalf("standalone login: HTTP %d, %v", directory.StatusCode, err)
+			}
+			grant := firstBootRequest(t, base+"/api/v1/accounts/"+account.ID+"/account-members?user_id="+person.UserID, admin, "", nil)
+			grant.Body.Close() //nolint:errcheck
+			if grant.StatusCode != http.StatusNoContent {
+				t.Fatalf("grant access to first account: HTTP %d", grant.StatusCode)
+			}
+
 			// The catalog search is the first thing an MCP client calls.
 			catalog := firstBootMCPCall(t, base, admin, "query_catalog", map[string]any{"search": "customers and their orders"})
 			if strings.Contains(catalog, "invalid query or fragment name") {

@@ -187,7 +187,7 @@ func (s1 *HttpService) apiV1ConsoleBootstrap(ns *string) http.Handler {
 			Scope:               scope,
 			Workspaces:          workspaces,
 			Features:            features,
-			MRRGuide:            ns == nil && !additionalWorkspace(ctx) && s.mrrGuideEnabled(),
+			MRRGuide:            ns == nil && s.mrrGuideEnabled(),
 			FirstRoutine:        ns == nil && auth.IsAuth(ctx) && s.canSetUpFirstRoutine(ctx),
 			RoutineTeamDelivery: ns == nil && auth.IsAuth(ctx) && s.canUseTeamReports(ctx),
 			Setup:               setup,

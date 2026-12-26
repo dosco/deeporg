@@ -97,16 +97,14 @@ func (s *graphjinService) reviewAuthority(q humanReview, local bool) *reviewAuth
 		if s.accounts == nil {
 			return nil
 		}
-		a, err := s.localWorkLogin(ctx, q.Owner, q.Account)
+		a, scopedRole, err := s.localWorkLogin(ctx, q.Owner, q.Account)
 		if err != nil || a == nil || a.Disabled {
 			return nil
 		}
-		role, email = a.Role, a.Email
-		if role == accountRoleAdmin {
-			role = s.accountAdminRole()
-		} else if role != accountRoleUser && !s.customRoleDefined(role) {
+		if a.Role != accountRoleAdmin && a.Role != accountRoleUser && !s.customRoleDefined(a.Role) {
 			return nil
 		}
+		role, email = scopedRole, a.Email
 		instance = a.InstanceID
 		revision = reviewKey(fmt.Sprint(a.CreatedAt), fmt.Sprint(a.SessionsAfter), email, instance)
 	} else {

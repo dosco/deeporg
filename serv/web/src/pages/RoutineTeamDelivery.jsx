@@ -10,7 +10,7 @@ import { errorText, fetchJSON } from "@/services/graphql";
 import { openNotificationThread } from "@/services/notifications";
 import { RoutinePlan } from "./Reviews";
 
-export function RoutineTeamDelivery({ watch, viewer }) {
+export function RoutineTeamDelivery({ watch, viewer, account }) {
   const [open, setOpen] = React.useState(false);
   return <>
     <Button type="button" variant="ghost" size="sm" onClick={() => setOpen(true)}>
@@ -22,21 +22,22 @@ export function RoutineTeamDelivery({ watch, viewer }) {
           <SheetTitle>Team delivery</SheetTitle>
           <SheetDescription>{watch.name}. Send each scheduled report to teammates in Inbox.</SheetDescription>
         </SheetHeader>
-        {open && <RecipientEditor key={viewer + ":" + watch.id} id={watch.id} viewer={viewer} />}
+        {open && <RecipientEditor key={viewer + ":" + watch.id} id={watch.id} viewer={viewer} account={account} />}
       </SheetContent>
     </Sheet>
   </>;
 }
 
-function RecipientEditor({ id, viewer }) {
-  const key = ["routine-team-delivery", viewer, id];
+function RecipientEditor({ id, viewer, account }) {
+  const key = ["routine-team-delivery", viewer, account, id];
   const path = "/api/v1/routines/delivery?watch=" + encodeURIComponent(id);
   const client = useQueryClient();
-  const audience = useQuery({ queryKey: key, queryFn: () => fetchJSON(path), retry: false, gcTime: 0 });
+  const audience = useQuery({ queryKey: key, queryFn: () => fetchJSON(path, { account }), retry: false, gcTime: 0 });
   const [draft, setDraft] = React.useState(null);
   const text = draft ?? audience.data?.recipients?.join("\n") ?? "";
   const save = useMutation({
     mutationFn: () => fetchJSON(path, {
+      account,
       method: "PUT",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -54,7 +55,7 @@ function RecipientEditor({ id, viewer }) {
       <Textarea rows={5} maxLength={3500} value={text} disabled={save.isPending}
         onChange={(event) => { setDraft(event.target.value); save.reset(); }} />
     </label>
-    <p className="text-sm text-muted-foreground">Enter one email per line, up to 12. Each teammate needs access to the same calculation. Remove an address to revoke its report links.</p>
+    <p className="text-sm text-muted-foreground">Enter one email per line, up to 12. Each teammate needs membership in this account and access to the same calculation. Remove an address to revoke its report links.</p>
     {save.error && <div className="grid gap-2 text-sm" role="alert">
       <p className="text-destructive">{errorText(save.error, "Couldn’t save recipients.")}</p>
       {save.error.status === 409 && <Button className="justify-self-start" type="button" variant="outline"

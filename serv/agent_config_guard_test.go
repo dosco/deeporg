@@ -827,6 +827,14 @@ func TestAgentStatusShowsTheAdminProfileARunGets(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	ctx := verifiedSourceModeContext(t, svc, jwt.MapClaims{"sub": "admin_1", "roles": []string{"admin"}})
+	principal, _, err := svc.workspaceMemberships(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.workspaceDirectory.create(ctx, principal, "Account"); err != nil {
+		t.Fatal(err)
+	}
 	hs := &HttpService{}
 	hs.Store(svc)
 	token := signSourceModeJWT(t, jwt.MapClaims{"sub": "admin_1", "roles": []string{"admin"}})

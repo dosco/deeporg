@@ -23,8 +23,14 @@ func (q humanReview) resumeRun() string {
 }
 
 func (s *graphjinService) canResumeReview(ctx context.Context, q humanReview) bool {
+	if !q.owned(ctx) || q.Attempt >= 4 || len(q.History) >= 64 || !s.canAskReview(ctx) {
+		return false
+	}
+	if q.Reviewer != nil {
+		return s.namedReviewerCurrent(ctx, q)
+	}
 	route, ok := s.reviewRoute(q.Route)
-	return ok && route.Group == q.Group && q.owned(ctx) && slices.Contains(s.reviewRouteNames(ctx), q.Route) && q.Attempt < 4 && len(q.History) < 64
+	return ok && route.Group == q.Group && slices.Contains(s.reviewRouteNames(ctx), q.Route)
 }
 
 // A logged-in owner and the queue use the same conditional claim, run
@@ -133,6 +139,9 @@ func (s *graphjinService) resumeReview(ctx context.Context, q *humanReview, key 
 	ctx = context.WithValue(ctx, reviewAnswerKey{}, reviewAnswer{q.Question, q.Answer})
 	_, _ = run.execute(ctx, runner, req, func(ctx context.Context, resp gjagent.Response, err error) (gjagent.Response, error) {
 		resp.Review = nil
+		if authority != nil && s.checkedReviewAuthority(*q) == nil {
+			return gjagent.Response{Status: gjagent.StatusError, Errors: []gjagent.ErrorInfo{{Message: "Background review access changed."}}}, errReviewAccess
+		}
 		if opts.RunAs != nil && err == nil && resp.Status == gjagent.StatusAnswered {
 			resp.Answer = "This result covers only the data visible to the routine’s service account.\n\n" + resp.Answer
 		}

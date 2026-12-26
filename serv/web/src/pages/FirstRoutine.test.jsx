@@ -32,7 +32,7 @@ it("invalidates the preview on edits and sends only the plan the requester previ
   const name = await screen.findByRole("textbox", { name: "Routine name" });
   await user.type(name, "Invoices");
   await user.type(screen.getByRole("textbox", { name: "What should it report?" }), "Count invoices");
-  await user.type(screen.getByRole("textbox", { name: "Teammate’s account email" }), "finance@example.com");
+  await user.type(screen.getByRole("textbox", { name: "Teammate’s email in this account" }), "finance@example.com");
   await user.click(screen.getByRole("button", { name: "Draft with DeepORG" }));
   const preview = screen.getByRole("button", { name: "Preview calculation" });
   expect(screen.getByRole("button", { name: "Send for review" })).toBeDisabled();

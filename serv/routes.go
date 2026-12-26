@@ -88,7 +88,7 @@ func routesHandler(s1 *HttpService, mux Mux, ns *string) (http.Handler, error) {
 			if workspaceDirectoryEnabled(s.conf()) {
 				mux.Handle(routeAccounts, s1.workspaceAccountsHTTP(ah))
 				mux.Handle(routeAccounts+"/", workspaceRoute(mux))
-				mux.Handle("/api/v1/account-members", s1.workspaceMembersHTTP(ah))
+				mux.Handle(routeAccountMembers, s1.workspaceMembersHTTP(ah))
 				mux.Handle(routeUnifiedNotifications, s1.workspaceInboxHTTP(ah))
 			}
 			mux.Handle(routeFirstRoutine, s1.firstRoutine(ah))

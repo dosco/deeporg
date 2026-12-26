@@ -3,6 +3,7 @@ package serv
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"net/http/httptest"
@@ -28,22 +29,59 @@ func scopedMetricMember(t *testing.T, s *graphjinService, user, account string, 
 	if s.workspaceDirectory == nil {
 		return metricMember(user, account, teams...)
 	}
-	ah, err := auth.NewAuthHandlerFunc(s.conf().Auth)
-	if err != nil {
-		t.Fatal(err)
-	}
+	claims := jwt.MapClaims{"sub": user, "account_id": account, "departments": teams}
+	ctx := verifiedSourceModeContext(t, s, claims)
+	accountID := seedProviderBoundFixture(t, s, ctx)
+	ctx = context.WithValue(ctx, workspaceRequestedKey{}, accountID)
 	req := httptest.NewRequest("GET", routeAgentMetrics, nil)
-	req.Header.Set("Authorization", "Bearer "+signSourceModeJWT(t, jwt.MapClaims{"sub": user, "account_id": account, "departments": teams}))
 	w := httptest.NewRecorder()
-	ctx, err := ah(w, req)
-	if err != nil {
-		t.Fatal(err)
-	}
 	r, ok := s.authorizeWorkspaceRequest(w, req.WithContext(ctx))
 	if !ok {
 		t.Fatalf("membership: %s", w.Body.String())
 	}
 	return r.Context()
+}
+
+func verifiedSourceModeContext(t *testing.T, s *graphjinService, claims jwt.MapClaims) context.Context {
+	t.Helper()
+	ah, err := auth.NewAuthHandlerFunc(s.conf().Auth)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequest("GET", routeAgentMetrics, nil)
+	req.Header.Set("Authorization", "Bearer "+signSourceModeJWT(t, claims))
+	ctx, err := ah(httptest.NewRecorder(), req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s.applyIdentityContext(ctx)
+}
+
+// Exercise the verified issuer and source namespace bindings retained by
+// existing v4 grants. Sign-in itself never inserts one of these fixtures.
+func seedProviderBoundFixture(t *testing.T, s *graphjinService, ctx context.Context) int64 {
+	t.Helper()
+	p, _, err := s.workspaceMemberships(ctx)
+	if err != nil || p.id == 0 {
+		t.Fatalf("fixture login: %+v %v", p, err)
+	}
+	d := s.workspaceDirectory
+	var accountID int64
+	err = storeTransaction(ctx, d.db, d.dbType, func(tx *sql.Tx) error {
+		if err := d.insertOnce(ctx, tx, `INSERT INTO {accounts}(account_key,name,source_namespace) VALUES (?,?,?)`,
+			"account_key", p.sourceKey(), p.sourceNamespace, p.sourceNamespace); err != nil {
+			return err
+		}
+		if err := tx.QueryRowContext(ctx, d.bind(`SELECT id FROM {accounts} WHERE account_key=?`), p.sourceKey()).Scan(&accountID); err != nil {
+			return err
+		}
+		return d.insertOnce(ctx, tx, `INSERT INTO {members}(user_id,account_id,role,active,source_user)
+			VALUES (?,?,'member',1,?)`, "user_id,account_id,active", p.id, accountID, p.sourceUser)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return accountID
 }
 
 func contributeMetric(t *testing.T, s *graphjinService, ctx context.Context, team, formula string) metricRevision {
@@ -198,7 +236,9 @@ func TestCommunityMetricJWTAndHTTP(t *testing.T) {
 		req := httptest.NewRequest(method, routeAgentMetrics, bytes.NewReader(body))
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("X-User-Groups", "Finance")
-		req.Header.Set("Authorization", "Bearer "+signSourceModeJWT(t, jwt.MapClaims{"sub": user, "account_id": "org", "departments": groups, "groups": []string{"Finance"}}))
+		claims := jwt.MapClaims{"sub": user, "account_id": "org", "departments": groups, "groups": []string{"Finance"}}
+		seedProviderBoundFixture(t, s, verifiedSourceModeContext(t, s, claims))
+		req.Header.Set("Authorization", "Bearer "+signSourceModeJWT(t, claims))
 		w := httptest.NewRecorder()
 		hs.AgentMetrics(ah, nil).ServeHTTP(w, req)
 		var data map[string]any

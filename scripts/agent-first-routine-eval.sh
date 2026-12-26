@@ -1,7 +1,13 @@
 #!/usr/bin/env bash
+# Runs the live lifecycle in the first account by default. Set
+# GJ_FIRST_ROUTINE_ACCOUNT=finance to run it in a separately created account.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 repo="$(pwd)"
+case "${GJ_FIRST_ROUTINE_ACCOUNT:-initial}" in
+  initial|finance) ;;
+  *) echo "GJ_FIRST_ROUTINE_ACCOUNT must be initial or finance." >&2; exit 2 ;;
+esac
 
 for name in OPENAI_API_KEY TYPESAFE_API_KEY; do
   if [[ -z "${!name:-}" && -f .env ]]; then

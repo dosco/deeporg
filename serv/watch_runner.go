@@ -945,7 +945,7 @@ func (s *graphjinService) runOwnerContext(ctx context.Context, ownerID, ownerRol
 			cancel()
 			return context.WithValue(denied, core.IdentityVarsKey, map[string]any{})
 		}
-		if grant.member.Home && grant.principal.localID == "" {
+		if grant.member.sourceBound {
 			user, namespace = grant.principal.sourceUser, grant.principal.sourceNamespace
 		} else {
 			user = fmt.Sprint(grant.principal.id)

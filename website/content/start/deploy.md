@@ -192,7 +192,7 @@ Each person can connect their own Claude Code from the **Connect** page. On a se
 
 ### Work across accounts
 
-Open **Accounts** in the console to see the accounts available to your sign-in. An installation admin can create an additional account and add people by their DeepORG user ID. [Accounts and membership]({{< relref "/start/accounts" >}}) explains how to add a teammate, switch accounts, and use the account ID in an API request.
+Open **Accounts** in the console to see the accounts available to your sign-in. An installation admin can create an account and add people by their DeepORG user ID. [Accounts and membership]({{< relref "/start/accounts" >}}) explains how to add a teammate, switch accounts, and use the account ID in an API request.
 
 ### Set up your first routine
 

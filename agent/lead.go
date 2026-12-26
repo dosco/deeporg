@@ -436,12 +436,15 @@ func (l *Lead) Run(ctx context.Context, req Request) (Response, error) {
 		instructions, outputs = leadUnattendedInstructions, leadUnattendedOutputFields
 		runtime.record = run.turnRecord
 	}
-	if len(req.ReviewRoutes) != 0 {
+	if req.HasReviewDestination() {
 		if proposes {
 			instructions += "\nWhen a business decision is missing, set proposes_change to false and leave change_request empty. A routine can prepare a private question for its owner."
 		}
 		routes, _ := json.Marshal(req.ReviewRoutes)
 		instructions += leadReviewInstructions + string(routes)
+		if req.ReviewToMember {
+			instructions += "\nA person in this account can review a private question. The requester will choose the person before sending. Do not guess an address."
+		}
 		outputs += leadReviewFields
 	}
 	instructions = withProfile(instructions, req.Profile)
@@ -507,7 +510,7 @@ func (l *Lead) Run(ctx context.Context, req Request) (Response, error) {
 	var stated *leadDelegation
 	if proposes && ferr == nil {
 		fields := mapValue(normalizeValue(out))
-		if len(req.ReviewRoutes) == 0 || (stringValue(fields["status"]) == StatusAnswered && strings.TrimSpace(stringValue(fields["review_question"])) == "") {
+		if !req.HasReviewDestination() || (stringValue(fields["status"]) == StatusAnswered && strings.TrimSpace(stringValue(fields["review_question"])) == "") {
 			stated = run.proposeStated(ctx, out)
 		}
 	}
@@ -575,7 +578,7 @@ func (l *Lead) Run(ctx context.Context, req Request) (Response, error) {
 	}
 	resp = settleReply(resp, replyFacts{refusal: run.delegatedRefusal, failures: run.failures(), approval: approval})
 	if ferr == nil && canDraftReview(req, resp) && approval == nil && len(run.failures()) == 0 {
-		resp.Review = leadReviewProposal(req.ReviewRoutes, mapValue(normalizeValue(out)))
+		resp.Review = leadReviewProposal(req, mapValue(normalizeValue(out)))
 	}
 	if resp.Status == StatusAnswered {
 		resp.Display = run.displayHints()

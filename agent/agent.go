@@ -134,10 +134,11 @@ type Config struct {
 type Request struct {
 	// ReviewRoutes comes only from an eligible owner thread or routine. The lead can
 	// draft a question, but sharing it requires a separate human action.
-	ReviewRoutes []string       `json:"-"`
-	Instruction  string         `json:"instruction"`
-	Context      map[string]any `json:"context,omitempty"`
-	Namespace    string         `json:"namespace,omitempty"`
+	ReviewRoutes   []string       `json:"-"`
+	ReviewToMember bool           `json:"-"`
+	Instruction    string         `json:"instruction"`
+	Context        map[string]any `json:"context,omitempty"`
+	Namespace      string         `json:"namespace,omitempty"`
 	// TaskID is an owner-scoped correlation label used by the service to load
 	// declared task context and append a run trail. Like History, it never
 	// satisfies a protocol evidence guard and never grants access.

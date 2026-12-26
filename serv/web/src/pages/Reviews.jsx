@@ -94,6 +94,7 @@ export function LinkedReviews({ reviews, taskID, watchID }) {
 export function ChatReview({ proposal, messageID, routes, rankings = [], query, pending, inbox = false, account }) {
   const [open, setOpen] = React.useState(Boolean(proposal.question));
   const [selected, setRoute] = React.useState(null);
+  const [teammate, setTeammate] = React.useState("");
   const suggest = useDecision({ ...proposal, workspace_id: account });
   const [question, setQuestion] = React.useState(proposal.question || "");
   const [choices, setChoices] = React.useState((proposal.options || []).join("\n"));
@@ -105,6 +106,10 @@ export function ChatReview({ proposal, messageID, routes, rankings = [], query, 
   const suggested = routes.includes(hint?.route) ? hint.route : "";
   // A late suggestion must never replace a team the requester picked.
   const route = selected ?? suggested;
+  const chooseMember = proposal.choose_teammate === true;
+  const memberSelected = chooseMember && route === "";
+  const canSend = memberSelected ? teammate.trim().includes("@") : routes.includes(route);
+  const title = chooseMember ? "Ask for a review" : "Ask a team";
   const ranking = rankings.find((item) => item.route === route);
   const valid = question.trim() && byteLength(question.trim()) <= 600 && !/[\r\n]/.test(question.trim()) &&
     options.length !== 1 && options.length <= 6 && options.every((v) => byteLength(v) <= 140) &&
@@ -114,23 +119,32 @@ export function ChatReview({ proposal, messageID, routes, rankings = [], query, 
   const row = query.data.find((item) => item.id === proposal.id && (!account || item.workspace_id === account));
   if (row?.detail?.workflow) return <Question key={row.version} row={row} routes={routes} pending={pending} inbox={inbox} />;
   if (proposal.linked) return <Link className={note + " underline"} to="/user/inbox">{states[row?.status] || "View decision"} · Inbox</Link>;
-  if (row && (row.status !== "draft" || row.detail?.source_unavailable || !routes.length)) {
+  if (row && (row.status !== "draft" || row.detail?.source_unavailable || (!routes.length && !chooseMember))) {
     return <Question key={row.version} row={row} routes={routes} pending={pending} inbox={inbox} />;
   }
-  if (!routes.length || (proposal.watch_id && !row)) return null;
-  if (!open) return <Button size="sm" variant="ghost" className="justify-self-start" onClick={() => setOpen(true)}><Users aria-hidden="true" />Ask a team</Button>;
+  if ((!routes.length && !chooseMember) || (proposal.watch_id && !row)) return null;
+  if (!open) return <Button size="sm" variant="ghost" className="justify-self-start" onClick={() => setOpen(true)}><Users aria-hidden="true" />{title}</Button>;
   return <form className={card} onSubmit={(e) => {
     e.preventDefault();
-    if (valid && routes.includes(route) && !request.isPending) request.mutate({ action: "send", route, question: question.trim(), options, message_id: messageID, ...(preset ? { target: "ranking" } : {}) });
+    if (valid && canSend && !request.isPending) request.mutate({
+      action: "send", question: question.trim(), options, message_id: messageID,
+      ...(memberSelected ? { reviewer: teammate.trim() } : { route }),
+      ...(preset ? { target: "ranking" } : {}),
+    });
   }}>
-    <h3 className="font-semibold text-heading">{proposal.watch_id ? "Review a private routine question" : "Ask a team"}</h3>
+    <h3 className="font-semibold text-heading">{proposal.watch_id ? "Review a private routine question" : title}</h3>
     <WorkLinks work={{ ...proposal, workspace_id: account }} />
     {proposal.watch_id && <p className={note}>Your watch keeps monitoring. This routine waits for the decision or for you to dismiss the draft. Future runs won’t inherit the answer.</p>}
-    <p className={note}>Members of the selected group can see the question and choices below. Your conversation stays private. Leave out sensitive details.</p>
-    <RoutePicker names={routes} route={route} setRoute={(name) => {
+    <p className={note}>The reviewer can see the question and choices below. Your conversation stays private. Leave out sensitive details.</p>
+    {routes.length > 0 && <RoutePicker names={routes} route={route} setRoute={(name) => {
       if (preset) { setQuestion(""); setChoices(""); setPreset(false); }
       setRoute(name);
-    }} />
+    }} />}
+    {chooseMember && routes.length > 0 && !memberSelected &&
+      <Button type="button" variant="ghost" size="sm" className="justify-self-start" onClick={() => { setRoute(""); setPreset(false); }}>Choose a teammate</Button>}
+    {memberSelected && <label className="grid gap-1.5">Teammate’s email in this account
+      <input className={field} type="email" value={teammate} onChange={(e) => setTeammate(e.target.value)} required />
+    </label>}
     {!preset && <div className="grid gap-2">
       {hint?.reason && (!hint.route || suggested) && <div role="status" className="grid gap-1 rounded-lg bg-muted p-3">
         {suggested && <strong>Suggested team · {suggested}</strong>}
@@ -161,7 +175,7 @@ export function ChatReview({ proposal, messageID, routes, rankings = [], query, 
     </label>
     <p className={note}>The answer applies only to this request. After sending, you can allow a single background read if your account is eligible.</p>
     <div className="flex flex-wrap gap-2">
-      <Button size="sm" disabled={!valid || !routes.includes(route) || request.isPending}>Send question</Button>
+      <Button size="sm" disabled={!valid || !canSend || request.isPending}>Send question</Button>
       {row?.actions?.includes("cancel")
         ? <Button type="button" size="sm" variant="ghost" disabled={request.isPending} onClick={() => request.mutate({ action: "cancel", expected_version: row.version })}>Dismiss draft</Button>
         : <Button type="button" size="sm" variant="ghost" onClick={() => setOpen(false)}>Keep private</Button>}

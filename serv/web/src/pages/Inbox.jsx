@@ -42,7 +42,7 @@ const Inbox = () => {
   const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
   const reportID = params.get("report");
-  const reportAccount = params.get("report-account") || noticeAccounts?.find((account) => account.home)?.id;
+  const reportAccount = params.get("report-account");
   const reportAccessible = !unified || noticeAccounts?.some((account) => account.id === reportAccount);
   const query = useQuery({
     queryKey: [...notificationsKey, identityKey, unified, inboxMemberships(noticeAccounts)],
