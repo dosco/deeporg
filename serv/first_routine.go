@@ -56,12 +56,8 @@ type firstRoutineRequest struct {
 
 func (s *graphjinService) canSetUpFirstRoutine(ctx context.Context) bool {
 	if s.gj() == nil || !s.watchesEnabled() || !s.notificationsEnabled() || !s.canAskReview(ctx) ||
-		!s.nativeReviewAccess(ctx, watchesRootTable, systemActionRead) ||
-		!systemRootAllowed(s.conf(), watchesRootTable, systemActionInsert, runtimeRoleClass(ctx)) ||
-		controlPlaneTableReadOnly(s.conf(), "", watchesRootTable) {
-		return false
-	}
-	if rt, ok := securityRoleTable(s.conf(), runtimeRoleClass(ctx), watchesRootTable); ok && !rt.Generated && rt.Insert != nil {
+		!s.nativeSystemRootAccess(ctx, watchesRootTable, systemActionRead) ||
+		!s.nativeSystemRootAccess(ctx, watchesRootTable, systemActionInsert) {
 		return false
 	}
 	return isLocalAccountContext(ctx) || len(s.reviewRouteNames(ctx)) > 0

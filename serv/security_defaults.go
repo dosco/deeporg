@@ -1,6 +1,7 @@
 package serv
 
 import (
+	"context"
 	"fmt"
 	"strconv"
 	"strings"
@@ -646,4 +647,28 @@ func appendRuntimeRoleTable(conf *core.Config, role string, table core.RoleTable
 		}
 	}
 	conf.Roles = append(conf.Roles, core.Role{Name: role, Tables: []core.RoleTable{table}})
+}
+
+// nativeSystemRootAccess checks REST paths that operate on the same records
+// as a managed GraphQL root. Caller-specific filters and presets stay on the
+// GraphQL path that enforces them.
+func (s *graphjinService) nativeSystemRootAccess(ctx context.Context, root, action string) bool {
+	conf, role := s.conf(), runtimeRoleClass(ctx)
+	if rt, ok := securityRoleTable(conf, role, root); ok && !rt.Generated {
+		switch action {
+		case systemActionRead:
+			if q := rt.Query; q != nil && (q.Block || len(q.Filters) > 0 || len(q.Columns) > 0) {
+				return false
+			}
+		case systemActionInsert:
+			if rt.Insert != nil {
+				return false
+			}
+		case systemActionUpdate:
+			if u := rt.Update; u != nil && (u.Block || len(u.Filters) > 0 || len(u.Columns) > 0 || len(u.Presets) > 0) {
+				return false
+			}
+		}
+	}
+	return systemRootAllowed(conf, root, action, role) && (action == systemActionRead || !controlPlaneTableReadOnly(conf, "", root))
 }

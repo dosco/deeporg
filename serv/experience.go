@@ -106,7 +106,7 @@ func (s *graphjinService) experienceCandidates(ctx context.Context, f experience
 			}
 			threads[threadID] = thread
 		}
-		if thread == nil {
+		if thread == nil || threadHasSource(thread) {
 			continue
 		}
 		origin := experienceRunOrigin(runID, stringMapValue(thread, "channel"))

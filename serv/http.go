@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/dosco/graphjin/auth/v3"
@@ -35,6 +36,16 @@ const (
 )
 
 var errUnauthorized = errors.New("not authorized")
+
+type responsePrivacyKey struct{}
+
+// Managed resources can require a fresh authorization check even when the
+// server normally adds cache headers to GET queries.
+func markResponsePrivate(ctx context.Context) {
+	if flag, _ := ctx.Value(responsePrivacyKey{}).(*atomic.Bool); flag != nil {
+		flag.Store(true)
+	}
+}
 
 type extensions struct {
 	Persisted apqExt `json:"persistedQuery"`
@@ -225,6 +236,7 @@ func (s1 *HttpService) apiV1GraphQL(ns *string, ah auth.HandlerFunc) http.Handle
 
 		extendDeadlineForConfigMutation(w, s.conf(), req.Query)
 
+		ctx = context.WithValue(ctx, responsePrivacyKey{}, new(atomic.Bool))
 		res, err := s.gj().GraphQL(ctx, req.Query, req.Vars, &rc)
 		s.recordGraphQLAccessFailures(ctx, req.Query, res, err)
 		if res == nil && err != nil {
@@ -354,6 +366,7 @@ func (s1 *HttpService) apiV1Rest(ns *string, ah auth.HandlerFunc) http.Handler {
 			return
 		}
 
+		ctx = context.WithValue(ctx, responsePrivacyKey{}, new(atomic.Bool))
 		res, err := s.executeSavedQueryByName(ctx, queryName, vars, &rc)
 		s.responseHandler(
 			ctx,
@@ -386,6 +399,9 @@ func (s *graphjinService) responseHandler(ct context.Context,
 	res *core.Result,
 	err error,
 ) {
+	if flag, _ := ct.Value(responsePrivacyKey{}).(*atomic.Bool); flag != nil && flag.Load() {
+		w.Header().Set("Cache-Control", "private, no-store")
+	}
 	if s.hook != nil {
 		s.hook(res)
 	}

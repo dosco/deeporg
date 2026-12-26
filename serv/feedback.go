@@ -135,6 +135,15 @@ func (s *graphjinService) feedbackAnswer(ctx context.Context, ownerID, messageID
 	if len(rows) == 0 || !matchesThreadOwner(rows[0], ownerID, accountID) || stringMapValue(rows[0], "role") != "assistant" {
 		return nil, errFeedbackMessageNotFound
 	}
+	thread, err := s.threadStoreRow(ctx, stringMapValue(rows[0], "thread_id"))
+	if err != nil {
+		return nil, err
+	}
+	// Feedback becomes an independently readable artifact and can enter the
+	// evaluation corpus. Sourced answers keep their permissions in the thread.
+	if threadHasSource(thread) {
+		return nil, errFeedbackMessageNotFound
+	}
 	return rows[0], nil
 }
 

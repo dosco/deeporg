@@ -132,6 +132,9 @@ const OperatorChat = ({ identityKey }) => {
   const activeProfile = profileForThread(activeThread, profiles);
   const [newAgentOpen, setNewAgentOpen] = React.useState(false);
   const [messages, setMessages] = React.useState(initialMessages);
+  const [inboxThread, setInboxThread] = React.useState(null);
+  const fromInbox = activeThread?.channel === "notification" || inboxThread?.id === threadID;
+  const inboxUnavailable = inboxThread?.id === threadID && inboxThread.available === false;
   // A correction typed into chat can supersede a suggestion in an older
   // message. This also covers a run that finished while the tab was away.
   const metric = messages.at(-1)?.response?.evidence?.personal_metric;
@@ -143,15 +146,39 @@ const OperatorChat = ({ identityKey }) => {
   // reload so it shows below the card.
   const selectedThread = React.useRef(threadID);
   React.useEffect(() => { selectedThread.current = threadID; }, [threadID]);
+  const hideInboxThread = React.useCallback((id) => {
+    setInboxThread({ id, available: false });
+    setMessages(initialMessages);
+    setInspection(null);
+  }, []);
+  const showThread = React.useCallback((thread) => {
+    if (thread.source_available === false) {
+      hideInboxThread(thread.id);
+      return;
+    }
+    const sourced = thread.channel === "notification";
+    setInboxThread(sourced ? { id: thread.id, available: thread.source_available } : null);
+    setMessages(messagesFromThread(thread));
+  }, [hideInboxThread]);
   const reloadThread = React.useCallback(async () => {
     if (!threadID) {
       return;
     }
     const thread = await fetchThread(threadID);
     if (thread && selectedThread.current === threadID) {
-      setMessages(messagesFromThread(thread));
+      showThread(thread);
     }
-  }, [threadID]);
+  }, [showThread, threadID]);
+  React.useEffect(() => {
+    if (!fromInbox) return undefined;
+    const refresh = () => {
+      void reloadThread().catch((error) => {
+        if (selectedThread.current === threadID && [401, 403, 404].includes(error.status)) hideInboxThread(threadID);
+      });
+    };
+    window.addEventListener("focus", refresh);
+    return () => window.removeEventListener("focus", refresh);
+  }, [fromInbox, hideInboxThread, reloadThread, threadID]);
   const [activeRunID, setActiveRunID] = React.useState("");
   const [resuming, setResuming] = React.useState(false);
   const [instruction, setInstruction] = React.useState("");
@@ -207,11 +234,11 @@ const OperatorChat = ({ identityKey }) => {
       if (cancelled || !thread) {
         return;
       }
-      setMessages(messagesFromThread(thread));
+      showThread(thread);
       if (thread.unread) {
         void markSeen(threadID);
       }
-      if (thread.active_run_id) {
+      if (thread.active_run_id && thread.source_available !== false) {
         setActiveRunID(thread.active_run_id);
         setResuming(true);
         setPendingActions([]);
@@ -230,7 +257,7 @@ const OperatorChat = ({ identityKey }) => {
         setPendingActions([]);
         const finished = await fetchThread(threadID);
         if (!cancelled && finished) {
-          setMessages(messagesFromThread(finished));
+          showThread(finished);
         }
         await markSeen(threadID);
       }
@@ -239,7 +266,7 @@ const OperatorChat = ({ identityKey }) => {
     return () => {
       cancelled = true;
     };
-  }, [threadID, threadsEnabled, queryClient, markSeen]);
+  }, [threadID, threadsEnabled, queryClient, markSeen, showThread]);
 
   const mutation = useMutation({
     mutationFn: (vars) =>
@@ -271,8 +298,8 @@ const OperatorChat = ({ identityKey }) => {
     return () => { cancelled = true; };
   }, [missingReviewRuns, pending, threadID, markSeen]);
 
-  const inputDisabled = !ready || pending;
-  const canSubmit = ready && !pending && instruction.trim().length > 0;
+  const inputDisabled = !ready || pending || inboxUnavailable;
+  const canSubmit = !inputDisabled && instruction.trim().length > 0;
 
   function selectThread(nextID) {
     const next = new URLSearchParams(searchParams);
@@ -282,8 +309,9 @@ const OperatorChat = ({ identityKey }) => {
       next.delete("thread");
     }
     setSearchParams(next, { replace: false });
-    if (!nextID) {
+    if (nextID !== threadID) {
       setMessages(initialMessages);
+      setInspection(null);
     }
   }
 
@@ -322,7 +350,7 @@ const OperatorChat = ({ identityKey }) => {
 
   async function submitInstruction(override, choiceRevision) {
     const text = (typeof override === "string" ? override : instruction).trim();
-    if (!text || !ready || mutation.isPending) {
+    if (!text || !ready || mutation.isPending || inboxUnavailable) {
       return;
     }
 
@@ -358,7 +386,7 @@ const OperatorChat = ({ identityKey }) => {
       const response = await mutation.mutateAsync({
         instruction: text,
         history: history.length ? history : undefined,
-        task_id: pinnedTaskID || undefined,
+        task_id: fromInbox ? undefined : pinnedTaskID || undefined,
         thread_id: currentThreadID || undefined,
         metric_choice_revision: choiceRevision,
       });
@@ -373,19 +401,22 @@ const OperatorChat = ({ identityKey }) => {
         },
       ]);
     } catch (error) {
-      setMessages((current) => [
-        ...current,
-        {
-          id: messageID(),
-          role: "assistant",
-          status: "error",
-          content: error.message || "The agent request failed.",
-          response: {
+      if (!fromInbox || selectedThread.current === currentThreadID) {
+        if (fromInbox && [401, 403, 404].includes(error.status)) hideInboxThread(currentThreadID);
+        else setMessages((current) => [
+          ...current,
+          {
+            id: messageID(),
+            role: "assistant",
             status: "error",
-            errors: error.errors?.length ? error.errors : [{ message: error.message }],
+            content: error.message || "The agent request failed.",
+            response: {
+              status: "error",
+              errors: error.errors?.length ? error.errors : [{ message: error.message }],
+            },
           },
-        },
-      ]);
+        ]);
+      }
     } finally {
       setPendingActions([]);
       setStreamingText("");
@@ -394,8 +425,8 @@ const OperatorChat = ({ identityKey }) => {
         // Reload the stored messages so the answer carries its server id,
         // which rating it needs.
         const stored = await fetchThread(currentThreadID).catch(() => null);
-        if (stored?.messages?.length) {
-          setMessages(messagesFromThread(stored));
+        if (stored && selectedThread.current === currentThreadID && (stored.messages.length || stored.channel === "notification")) {
+          showThread(stored);
         }
       }
       if (threadsEnabled) {
@@ -463,9 +494,15 @@ const OperatorChat = ({ identityKey }) => {
         <MessageScroller className="relative min-h-0">
           <MessageScrollerViewport>
             <MessageScrollerContent className="mx-auto w-full max-w-3xl px-4 py-8 sm:px-6">
-              {messages.length === 0 ? (
+              {inboxUnavailable ? (
                 <MessageScrollerItem scrollAnchor>
-                  <EmptyAgentState ready={ready} starters={status?.starters} onSelectPrompt={(text) => void submitInstruction(text)} />
+                  <p role="alert" className="text-sm">The source for this conversation is no longer available to you.</p>
+                </MessageScrollerItem>
+              ) : messages.length === 0 ? (
+                <MessageScrollerItem scrollAnchor>
+                  {fromInbox
+                    ? <p className="text-sm text-muted-foreground">Ask a question about the item you opened from Inbox.</p>
+                    : <EmptyAgentState ready={ready} starters={status?.starters} onSelectPrompt={(text) => void submitInstruction(text)} />}
                 </MessageScrollerItem>
               ) : (
                 messages.map((message, index) => (
@@ -474,7 +511,7 @@ const OperatorChat = ({ identityKey }) => {
                       onMetric={canRememberMetric ? changeMetric : undefined}
                       onChooseTeam={index === messages.length - 1 && !pending && ready && privateMetricThread
                         ? (team, revision) => void submitInstruction("Use " + team, revision) : undefined}
-                      rating={message.serverID ? ratings[message.serverID] : undefined} onRate={threadsEnabled ? rateAnswer : undefined} />
+                      rating={message.serverID ? ratings[message.serverID] : undefined} onRate={threadsEnabled && !fromInbox ? rateAnswer : undefined} />
                   </MessageScrollerItem>
                 ))
               )}
@@ -492,7 +529,7 @@ const OperatorChat = ({ identityKey }) => {
       <form className="relative min-w-0 px-3 pb-4 pt-2 sm:px-6 sm:pb-6" onSubmit={handleSubmit}>
         <div className="mx-auto grid w-full min-w-0 max-w-3xl gap-2.5">
           {!ready && <AgentDisabledAlert status={status} />}
-          {pinnedTaskID && (
+          {pinnedTaskID && !fromInbox && (
             <PinnedTask taskID={pinnedTaskID} task={pinnedTaskQuery.data} isLoading={pinnedTaskQuery.isLoading} onClear={clearPinnedTask} />
           )}
           <div className="min-w-0 overflow-hidden rounded-[1.75rem] bg-raised/90 shadow-[0_0_0_1px_var(--border),var(--soft-shadow)] backdrop-blur-xl transition-shadow focus-within:shadow-[0_0_0_1px_var(--glow-edge),0_10px_34px_-14px_var(--glow)]">
@@ -500,7 +537,7 @@ const OperatorChat = ({ identityKey }) => {
               value={instruction}
               onChange={(event) => setInstruction(event.target.value)}
               onKeyDown={handleInstructionKeyDown}
-              placeholder={ready ? "Ask a question" : "The agent is off"}
+              placeholder={inboxUnavailable ? "Inbox item unavailable" : ready ? "Ask a question" : "The agent is off"}
               disabled={inputDisabled}
               rows={2}
               className="min-h-20 resize-none border-0 bg-transparent px-5 py-4 text-[0.9375rem] shadow-none focus-visible:bg-transparent focus-visible:ring-0"

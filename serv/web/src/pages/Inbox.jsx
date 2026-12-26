@@ -96,7 +96,7 @@ const Inbox = () => {
           ))}
         </ol>
       )}
-      {reportID && <InboxRoutineReport id={reportID} viewer={bootstrap?.identity?.user_ref || identityKey} onClose={closeReport} />}
+      {reportID && <InboxRoutineReport key={identityKey + ":" + reportID} id={reportID} viewer={bootstrap?.identity?.user_ref || identityKey} onClose={closeReport} />}
     </div>
   );
 };

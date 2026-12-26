@@ -170,7 +170,7 @@ func TestThreadTurnRunsTheLeadOverStatelessWorkers(t *testing.T) {
 	// none, so the count is the lead's three: ask, finish, reply.
 	runs, err := newThreadControlPlane(svc).queryRows(ctx, core.ManagedQueryRoot{
 		Table: threadRunsRootTable, Where: map[string]any{"id": map[string]any{"eq": first.RunID}},
-	})
+	}, svc.threadSourceCheck(ctx))
 	if err != nil || len(runs) != 1 || runs[0]["llm_calls"].(int64) != 3 {
 		t.Fatalf("gj_thread_run for the first turn = %+v err=%v, want the lead's 3 llm_calls", runs, err)
 	}
@@ -183,7 +183,7 @@ func TestThreadTurnRunsTheLeadOverStatelessWorkers(t *testing.T) {
 	}
 	runs, err = newThreadControlPlane(svc).queryRows(ctx, core.ManagedQueryRoot{
 		Table: threadRunsRootTable, Where: map[string]any{"id": map[string]any{"eq": second.RunID}},
-	})
+	}, svc.threadSourceCheck(ctx))
 	if err != nil || len(runs) != 1 || fmt.Sprint(runs[0]["unverified_figures"]) != "[$1,250]" {
 		t.Fatalf("gj_thread_run for the second turn = %+v err=%v, want unverified_figures [$1,250]", runs, err)
 	}

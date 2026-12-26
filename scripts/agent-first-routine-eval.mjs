@@ -232,9 +232,103 @@ const [secondNotice] = notices;
 const secondReport = await openReport(recipient, secondNotice);
 assert.equal(secondReport.value, expected());
 assert.equal(secondReport.previous.value, firstReport.value);
-await call(admin, "setup/people", { email: recipientEmail, role: restrictedRole });
-await openReport(recipient, secondNotice, 404);
+
+const threadEndpoint = "notifications/" + encodeURIComponent(secondNotice.id) + "/thread";
+assert.equal(secondReport.conversation_available, true);
+const opened = await Promise.all([call(recipient, threadEndpoint, {}), call(recipient, threadEndpoint, {})]);
+const [{ data: conversation }, { data: reopened }] = opened;
+assert.equal(conversation.id, reopened.id, "Opening the same Inbox item must reuse the thread.");
+assert.equal(conversation.channel, "notification");
+await gql(recipient, `mutation { gj_thread(insert: {title: "Forged source", channel: "notification"}) { id } }`, {}, true);
+await call(owner, threadEndpoint, {}, 404);
+await call(other, threadEndpoint, {}, 404);
+await call(admin, threadEndpoint, {}, 404);
+const getConversation = (session) => gql(session, `query ($thread: String!) {
+  gj_thread(where: {id: {eq: $thread}}) {id source_available}
+  gj_thread_message(where: {thread_id: {eq: $thread}}) {id role content}
+  gj_thread_run(where: {thread_id: {eq: $thread}}) {id status llm_calls}
+}`, { thread: conversation.id });
+const ask = (session, instruction, expectedStatus = 200, input = {}) =>
+  call(session, "agent", { instruction, thread_id: conversation.id, ...input }, expectedStatus);
+const numericAnswer = (answer) => (answer?.match(/\d[\d,]*/g) || []).map((value) => Number(value.replaceAll(",", "")));
+const seeAnswer = (answer, cents) => {
+  assert.equal(answer.status, "answered", JSON.stringify(answer.errors || answer.answer));
+  assert(numericAnswer(answer.answer).includes(Number(cents)), answer.answer);
+  assert(!answer.approval && !answer.review);
+};
+
 execFileSync("sqlite3", [source, "INSERT INTO receivables VALUES (7, 'overdue', 250);"]);
+const scheduledAnswer = await ask(recipient, "How many cents did this report record? Give me the scheduled reading, not a fresh total.", 200,
+  { context: { inbox_item: { data: { value: "987654321" } } } });
+seeAnswer(scheduledAnswer, secondReport.value);
+assert(!numericAnswer(scheduledAnswer.answer).includes(987654321), "Client context cannot replace Inbox evidence.");
+assert(!numericAnswer(scheduledAnswer.answer).includes(Number(expected())), "The historical answer must use the stored reading.");
+const currentAnswer = await ask(recipient, "How much is overdue right now, in cents, using the same calculation?");
+seeAnswer(currentAnswer, expected());
+assert(currentAnswer.actions?.some((action) => action.status === "ok" &&
+  ["execute_graphql", "execute_sql", "execute_raw_query"].includes(action.tool) &&
+  /sum[_\s(]/i.test(JSON.stringify(action.args || action.summary))), "A fresh total must come from a successful database aggregate.");
+const transcript = await getConversation(recipient);
+assert.equal(transcript.gj_thread[0].source_available, true);
+assert.equal(transcript.gj_thread_message.length, 4);
+assert.equal(transcript.gj_thread_run.length, 2);
+for (const session of [owner, reviewer, other, admin]) {
+  assert.deepEqual(await getConversation(session), { gj_thread: [], gj_thread_message: [], gj_thread_run: [] });
+  await ask(session, "What was the latest reading?", 404);
+}
+const replay = "agent/runs/" + encodeURIComponent(currentAnswer.run_id) + "/events";
+assert.match(await call(recipient, replay), /event: result/);
+await call(admin, replay, undefined, 404);
+const transcriptURL = new URL(base + "/api/v1/graphql");
+transcriptURL.searchParams.set("query", `query { gj_thread_message(where: {thread_id: {eq: "${conversation.id}"}}) { content } }`);
+const transcriptGET = await fetch(transcriptURL, { headers: { Cookie: recipient.cookie } });
+assert.equal(transcriptGET.status, 200);
+assert.match(transcriptGET.headers.get("cache-control"), /private, no-store/);
+assert.equal(transcriptGET.headers.get("etag"), null);
+assert.equal((await transcriptGET.json()).data.gj_thread_message.length, 4);
+console.log("Luna distinguished the recorded reading from a fresh database aggregate in the recipient’s private thread.");
+
+const inFlight = await fetch(base + "/api/v1/agent", {
+  method: "POST",
+  headers: { Cookie: recipient.cookie, Origin: base, "Content-Type": "application/json", Accept: "text/event-stream" },
+  body: JSON.stringify({ thread_id: conversation.id, instruction: "Which invoices make up the current overdue total? Show their invoice IDs and amounts in cents." }),
+  signal: AbortSignal.timeout(190000),
+});
+assert.equal(inFlight.status, 200);
+const reader = inFlight.body.getReader();
+const decoder = new TextDecoder();
+let events = "";
+while (!events.includes("event: run")) {
+  const { done, value } = await reader.read();
+  assert(!done, "Expected the run to start before testing in-flight revocation.");
+  events += decoder.decode(value, { stream: true });
+}
+await call(admin, "setup/people", { email: recipientEmail, role: restrictedRole });
+for (;;) {
+  const { done, value } = await reader.read();
+  if (done) break;
+  events += decoder.decode(value, { stream: true });
+}
+const outcomeFrame = events.split("\n\n").find((frame) => frame.split("\n").includes("event: result"));
+assert(outcomeFrame, "Expected a terminal response after revoking access.");
+const outcome = JSON.parse(outcomeFrame.split("\n").find((line) => line.startsWith("data: ")).slice(6));
+assert.equal(outcome.status, "error");
+assert.match(outcome.errors[0].message, /source for this conversation is no longer available/);
+assert.equal(outcome.answer, undefined);
+assert.doesNotMatch(events, /event: (delta|action)/, "An in-flight revocation must not release partial results.");
+await openReport(recipient, secondNotice, 404);
+await ask(recipient, "Remind me what the report said.", 404);
+await call(recipient, replay, undefined, 404);
+assert.deepEqual(await getConversation(recipient), {
+  gj_thread: [{ id: conversation.id, source_available: false }], gj_thread_message: [], gj_thread_run: [],
+});
+const broad = await gql(recipient, `query ($run: String!) {
+  gj_thread_message(where: {run_id: {eq: $run}}) { content }
+  gj_thread_run(where: {id: {eq: $run}}) { status }
+}`, { run: currentAnswer.run_id });
+assert.deepEqual(broad, { gj_thread_message: [], gj_thread_run: [] });
+console.log("Revoking the recipient’s access during a live turn suppressed its answer and blocked subsequent turns and replay.");
+
 await tick(1000);
 assert.equal((await reportNotices(recipient)).length, 2, "A recipient who changed roles must not get the next report.");
 const deliveryIssues = (await call(owner, "notifications")).notifications.filter((notice) => notice.kind === "team_routine_report_issue");
@@ -243,11 +337,15 @@ await call(admin, "setup/people", { email: recipientEmail, role: "user" });
 await openReport(recipient, secondNotice);
 const cleared = await putAudience(owner, activeAudience.version, []);
 await openReport(recipient, secondNotice, 404);
+await ask(recipient, "Remind me what the report said.", 404);
+await call(recipient, replay, undefined, 404);
 execFileSync("sqlite3", [source, "INSERT INTO receivables VALUES (8, 'overdue', 125);"]);
 await tick(1000);
 assert.equal((await reportNotices(recipient)).length, 2, "Removing a recipient must stop future notices.");
 const grantedAgain = await putAudience(owner, cleared.version, [recipientEmail]);
 await openReport(recipient, secondNotice, 404);
+await ask(recipient, "Can you still see the old report?", 404);
+assert.equal((await getConversation(recipient)).gj_thread[0].source_available, false);
 console.log("Inbox delivery exposed the current and previous scheduled readings only to the selected teammate. A narrower role blocked old links and the next report, with one owner notice.");
 console.log("Removing a recipient stopped future deliveries. Re-adding them left old links revoked.");
 
@@ -266,7 +364,12 @@ await openReport({ ...staleSession }, recentNotice, 401);
 const replacement = newSession();
 await invite(replacement, recipientEmail);
 await openReport({ ...staleSession }, recentNotice, 401);
+await ask({ ...staleSession }, "What did that report say?", 401);
 await openReport(replacement, recentNotice, 404);
+await call(replacement, threadEndpoint, {}, 404);
+await ask(replacement, "What did that report say?", 404);
+await call(replacement, replay, undefined, 404);
+assert.deepEqual(await getConversation(replacement), { gj_thread: [], gj_thread_message: [], gj_thread_run: [] });
 const beforeOffboardedTick = (await reportNotices(replacement)).length;
 execFileSync("sqlite3", [source, "INSERT INTO receivables VALUES (10, 'overdue', 100);"]);
 await tick(1000);
@@ -274,4 +377,4 @@ assert.equal((await reportNotices(replacement)).length, beforeOffboardedTick, "T
 const clearedOldAccount = await putAudience(owner, grantedAgain.version, []);
 await putAudience(owner, clearedOldAccount.version, [recipientEmail]);
 await openReport(replacement, recentNotice, 404);
-console.log("Offboarding invalidated the old session. Re-inviting the same email inherited neither old links nor future deliveries.");
+console.log("Offboarding invalidated the old session. Re-inviting the same email did not inherit old conversations, report links, or future deliveries.");

@@ -2422,6 +2422,20 @@ re-invited account, only applies to future readings.
 Changes to the stored configuration invalidate earlier links. The owner’s
 conversation remains governed by the existing thread permissions.
 
+**Ask about this report** uses the existing private agent thread. A thread
+opened from Inbox stores the notification ID as its source reference.
+`POST /api/v1/notifications/{id}/thread` opens the viewer’s conversation for
+that item. The thread resolves the notification through the same content
+access check as Inbox. Message reads, run replay, and each turn recheck the
+source. The current role must match the one that produced the transcript,
+since replies can include other records the viewer was allowed to read.
+A local account invited again starts with a separate set of Inbox conversations.
+Inbox and thread responses use private, no-store HTTP caching headers.
+The agent runs read-only as the viewer and distinguishes the recorded
+reading from any fresh query. Access is checked again before releasing the
+answer. The live first-routine eval covers both kinds of question and
+denies follow-ups and transcript replay after revocation.
+
 #### Metric watches: thresholds on aggregates
 
 A row subscription cannot watch a number: aggregates and group-bys have no

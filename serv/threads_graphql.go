@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 
 	"github.com/dosco/graphjin/core/v3"
 )
@@ -41,6 +42,7 @@ func (h threadControlPlane) ManagedQueryTables() []core.ManagedTable {
 			cpCol("id", "text", true), cpCol("title", "text", false), cpCol("profile", "text", false),
 			cpCol("status", "text", false), cpCol("channel", "text", false), cpCol("active_run_id", "text", false),
 			cpCol("unread", "boolean", false), cpCol("owner_ref", "text", false),
+			cpCol("source_available", "boolean", false),
 			cpCol("last_message_at", "text", false), cpCol("last_seen_at", "text", false),
 			cpCol("created_at", "text", false), cpCol("updated_at", "text", false), cpCol("deleted", "boolean", false),
 		}),
@@ -68,9 +70,11 @@ func (h threadControlPlane) ManagedMutationTables() []string {
 }
 
 func (h threadControlPlane) ExecuteManagedQuery(ctx context.Context, req core.ManagedQueryRequest) (json.RawMessage, error) {
+	markResponsePrivate(ctx)
 	out := make(map[string]any, len(req.Roots))
+	canReadSource := h.service.threadSourceCheck(ctx)
 	for _, root := range req.Roots {
-		rows, err := h.queryRows(ctx, root)
+		rows, err := h.queryRows(ctx, root, canReadSource)
 		if err != nil {
 			return nil, err
 		}
@@ -79,7 +83,7 @@ func (h threadControlPlane) ExecuteManagedQuery(ctx context.Context, req core.Ma
 	return json.Marshal(out)
 }
 
-func (h threadControlPlane) queryRows(ctx context.Context, root core.ManagedQueryRoot) ([]map[string]any, error) {
+func (h threadControlPlane) queryRows(ctx context.Context, root core.ManagedQueryRoot, canReadSource func(map[string]any) bool) ([]map[string]any, error) {
 	s := h.service
 	ownerID, ok := artifactUserID(ctx)
 	if !ok {
@@ -102,6 +106,14 @@ func (h threadControlPlane) queryRows(ctx context.Context, root core.ManagedQuer
 	switch root.Table {
 	case threadsRootTable:
 		table, fields, shape = "threads", threadStoreFields, threadAPIRow
+		requestedSource := slices.ContainsFunc(root.Fields, func(f core.ManagedMutationField) bool { return f.Column == "source_available" })
+		if requestedSource {
+			shape = func(row map[string]any) map[string]any {
+				view := threadAPIRow(row)
+				view["source_available"] = canReadSource(row)
+				return view
+			}
+		}
 		if id := stringWhere(root.Where, "id"); id != "" {
 			threadID = id
 			scope["id"] = map[string]any{"eq": "$thread_id"}
@@ -127,9 +139,36 @@ func (h threadControlPlane) queryRows(ctx context.Context, root core.ManagedQuer
 	if err != nil {
 		return nil, err
 	}
+	sources := map[string]map[string]any{}
+	if root.Table != threadsRootTable && len(rows) != 0 {
+		// Scope exact thread reads to one parent. Broader queries only need
+		// the parents that carry an access-controlled source.
+		if threadID != "" {
+			thread, err := s.threadStoreRow(ctx, threadID)
+			if err != nil {
+				return nil, err
+			}
+			sources[threadID] = thread
+		} else {
+			protected, err := s.internalStoreAllRows(ctx, "threads", `where:{channel:{eq:$channel}}`, threadStoreFields,
+				map[string]any{"channel": threadChannelNotification})
+			if err != nil {
+				return nil, err
+			}
+			for _, thread := range protected {
+				sources[stringMapValue(thread, "id")] = thread
+			}
+		}
+	}
 	out := make([]map[string]any, 0, len(rows))
 	for _, row := range rows {
 		if !admin && !matchesThreadOwner(row, ownerID, accountID) {
+			continue
+		}
+		if root.Table == threadsRootTable && !s.threadMetadataAllowed(ctx, row, ownerID, accountID) {
+			continue
+		}
+		if parent, ok := sources[stringMapValue(row, "thread_id")]; ok && (parent == nil || !canReadSource(parent)) {
 			continue
 		}
 		out = append(out, shape(row))

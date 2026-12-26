@@ -205,6 +205,8 @@ DeepORG checks that each recipient can read the same calculation when the report
 
 Removing a teammate’s account also revokes their report access. If you invite them again, the routine owner needs to remove their old recipient entry and add them back for future reports.
 
+Choose **Ask about this report** to open a private chat with the approved calculation and its scheduled reading. You can ask what the report recorded or ask the agent to check the current figures with your own data access. DeepORG checks that you can still open the report each time you read or continue the conversation.
+
 ### 5. Look after the accounts
 
 The same page lists everyone who has an account. Next to each person you can do three things.

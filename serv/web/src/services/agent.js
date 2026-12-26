@@ -155,7 +155,7 @@ export async function createThread({ title = "", profile = "" } = {}) {
 export async function fetchThread(threadID) {
   const data = await gql(
     `query ($id: String!) {
-      gj_thread(where: { id: { eq: $id } }) { ${threadFields} }
+      gj_thread(where: { id: { eq: $id } }) { ${threadFields} source_available }
       gj_thread_message(where: { thread_id: { eq: $id } }, order_by: { seq: asc }) { id thread_id seq role content status run_id response created_at }
     }`,
     { id: threadID },

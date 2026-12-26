@@ -157,6 +157,49 @@ func notificationAPIRow(row map[string]any) map[string]any {
 	}
 }
 
+// notificationForOwner returns the authoritative Inbox reference under its
+// recipient scope. Notification links and previews are display data.
+func (s *graphjinService) notificationForOwner(ctx context.Context, id, owner, account string) (map[string]any, error) {
+	if id == "" || len(id) > 80 || owner == "" {
+		return nil, errNotificationNotFound
+	}
+	rows, err := s.internalStoreRows(ctx, "notifications", `where:{id:{eq:$id},owner_id:{eq:$owner},account_id:{eq:$account}},limit:1`,
+		"id owner_id account_id kind ref_id", map[string]any{"id": id, "owner": owner, "account": account})
+	if err != nil {
+		return nil, err
+	}
+	if len(rows) != 1 || !matchesThreadOwner(rows[0], owner, account) {
+		return nil, errNotificationNotFound
+	}
+	return rows[0], nil
+}
+
+type notificationContent struct {
+	Kind          string         `json:"kind"`
+	Data          map[string]any `json:"data"`
+	agentGuidance string
+}
+
+// Resolve protected Inbox content with the viewer's current permissions.
+// Every surface that opens the item or uses it as input calls this resolver.
+func (s *graphjinService) openNotificationContent(ctx context.Context, id string) (notificationContent, error) {
+	owner, _ := artifactUserID(ctx)
+	if !s.notificationsEnabled() || !s.nativeSystemRootAccess(ctx, notificationsRootTable, systemActionRead) {
+		return notificationContent{}, errNotificationNotFound
+	}
+	notice, err := s.notificationForOwner(ctx, id, owner, workAccountID(ctx))
+	if err != nil {
+		return notificationContent{}, err
+	}
+	switch stringMapValue(notice, "kind") {
+	case notificationTeamReport:
+		data, err := s.openTeamRoutineReport(ctx, notice)
+		return notificationContent{Kind: notificationTeamReport, Data: data, agentGuidance: reportConversationGuidance}, err
+	default:
+		return notificationContent{}, errNotificationNotFound
+	}
+}
+
 // listNotifications is the caller's notifications, newest first.
 func (s *graphjinService) listNotifications(ctx context.Context, unseenOnly bool, limit int, after string) ([]map[string]any, error) {
 	ownerID, ok := artifactUserID(ctx)
@@ -294,6 +337,7 @@ func (h notificationControlPlane) ManagedMutationTables() []string {
 }
 
 func (h notificationControlPlane) ExecuteManagedQuery(ctx context.Context, req core.ManagedQueryRequest) (json.RawMessage, error) {
+	markResponsePrivate(ctx)
 	out := make(map[string]any, len(req.Roots))
 	for _, root := range req.Roots {
 		rows, err := h.service.listNotifications(ctx, false, notificationListMaxLimit, "")
@@ -359,6 +403,7 @@ func (s1 *HttpService) Notifications(ah auth.HandlerFunc, ns *string) http.Handl
 	return apiV1Handler(s1, ns, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		s := s1.Load().(*graphjinService)
 		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Cache-Control", "private, no-store")
 		if !s.notificationsEnabled() {
 			writeJSONStatus(w, http.StatusNotFound, map[string]any{"error": "notifications are disabled"})
 			return
@@ -392,13 +437,20 @@ func (s1 *HttpService) Notifications(ah auth.HandlerFunc, ns *string) http.Handl
 		case path == "stream" && r.Method == http.MethodGet:
 			s.streamNotifications(ctx, w, r)
 		case ns == nil && strings.HasSuffix(path, "/routine-report") && r.Method == http.MethodGet:
-			w.Header().Set("Cache-Control", "private, no-store")
-			report, err := s.openTeamRoutineReport(ctx, strings.TrimSuffix(path, "/routine-report"))
-			if err != nil {
+			content, err := s.openNotificationContent(ctx, strings.TrimSuffix(path, "/routine-report"))
+			if err != nil || content.Kind != notificationTeamReport {
 				writeJSONStatus(w, http.StatusNotFound, map[string]string{"error": "This routine report is no longer available to you."})
 				return
 			}
-			writeJSONStatus(w, http.StatusOK, report)
+			content.Data["conversation_available"] = s.canOpenNotificationThread(ctx)
+			writeJSONStatus(w, http.StatusOK, content.Data)
+		case ns == nil && strings.HasSuffix(path, "/thread") && r.Method == http.MethodPost:
+			if !auth.IsAuth(ctx) || !consoleSameOrigin(r) {
+				writeThreadResult(w, http.StatusOK, nil, errThreadNotFound)
+				return
+			}
+			thread, err := s.openNotificationThread(ctx, strings.TrimSuffix(path, "/thread"))
+			writeThreadResult(w, http.StatusOK, thread, err)
 		case path == "seen" && r.Method == http.MethodPost:
 			n, err := s.setNotificationsSeen(ctx, ownerID, nil, true)
 			if err != nil {

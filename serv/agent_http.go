@@ -218,15 +218,15 @@ func (s1 *HttpService) apiV1Agent(ns *string) http.Handler {
 		taskWarm, resolveErr := s.resolveAgentTaskContext(ctx, &req)
 		err = resolveErr
 		taskResolved := err == nil
+		if err == nil && threadRef.ThreadID != "" {
+			s.agentThreadTurn(ctx, w, r, threadRef, req, taskWarm, start)
+			return
+		}
 		var runner graphjinAgentRunner
 		if err == nil {
 			runner, err = s.agentRunnerBeforeBudget(agentConfigFromService(s.conf()))
 			if err == nil {
 				runner = s.taskMetricRunner(ctx, req, runner)
-			}
-			if err == nil && threadRef.ThreadID != "" {
-				s.agentThreadTurn(ctx, w, r, threadRef, req, taskWarm, runner, start)
-				return
 			}
 			runner = s.withBudgets(runner)
 		}
@@ -632,6 +632,8 @@ func agentHTTPStatus(err error) int {
 		return http.StatusBadRequest
 	case errors.Is(err, gjagent.ErrMissingAPIKey):
 		return http.StatusServiceUnavailable
+	case errors.Is(err, errThreadSourceUnavailable):
+		return http.StatusNotFound
 	default:
 		return http.StatusInternalServerError
 	}

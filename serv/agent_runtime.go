@@ -126,6 +126,13 @@ func (s *graphjinService) agentEntryRunner(conf gjagent.Config) (graphjinAgentRu
 	return s.withBudgets(runner), err
 }
 
+func readOnlyAgentConfig(conf gjagent.Config) gjagent.Config {
+	conf.ReadOnly = true
+	conf.HeldWritesOnly = false
+	conf.WriteApproval = gjagent.WriteApprovalOff
+	return conf
+}
+
 // The HTTP thread path installs its private metric handler inside the
 // budget boundary once the thread's owner and channel are known.
 func (s *graphjinService) agentRunnerBeforeBudget(conf gjagent.Config) (graphjinAgentRunner, error) {

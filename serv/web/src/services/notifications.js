@@ -33,6 +33,11 @@ export function markAllNotificationsSeen() {
   return fetchJSON("/api/v1/notifications/seen", { method: "POST" });
 }
 
+export async function openNotificationThread(id) {
+  const result = await fetchJSON(`/api/v1/notifications/${encodeURIComponent(id)}/thread`, { method: "POST" });
+  return result.data;
+}
+
 // followNotifications reads the server's notification stream until signal
 // aborts. It returns the response status, so a caller can stop retrying a
 // server that has notifications off (404) or a signed-out viewer (401).

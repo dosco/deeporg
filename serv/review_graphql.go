@@ -116,18 +116,7 @@ func watchReviewVersion(projected map[string]any, part string) string {
 }
 
 func (s *graphjinService) nativeReviewAccess(ctx context.Context, root, action string) bool {
-	role := runtimeRoleClass(ctx)
-	// A custom role projection may restrict individual fields or rows.
-	// Such decisions stay on the original surface.
-	if rt, ok := securityRoleTable(s.conf(), role, root); ok && !rt.Generated {
-		if action == systemActionRead && rt.Query != nil && (rt.Query.Block || len(rt.Query.Filters) > 0 || len(rt.Query.Columns) > 0) {
-			return false
-		}
-		if action == systemActionUpdate && rt.Update != nil && (rt.Update.Block || len(rt.Update.Filters) > 0 || len(rt.Update.Columns) > 0 || len(rt.Update.Presets) > 0) {
-			return false
-		}
-	}
-	return systemRootAllowed(s.conf(), root, action, role) && (action == systemActionRead || (!controlPlaneTableReadOnly(s.conf(), "", root) && s.reviewAllowed(ctx, systemActionUpdate)))
+	return s.nativeSystemRootAccess(ctx, root, action) && (action == systemActionRead || s.reviewAllowed(ctx, systemActionUpdate))
 }
 
 func (s *graphjinService) nativeReviews(ctx context.Context, ns, id string) ([]map[string]any, error) {

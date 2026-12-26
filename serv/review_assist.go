@@ -12,11 +12,7 @@ import (
 )
 
 func (s *graphjinService) reviewAgentConfig() gjagent.Config {
-	conf := agentConfigFromService(s.conf())
-	conf.ReadOnly = true
-	conf.HeldWritesOnly = false
-	conf.WriteApproval = gjagent.WriteApprovalOff
-	return conf
+	return readOnlyAgentConfig(agentConfigFromService(s.conf()))
 }
 
 // Private previews bypass all decision persistence, notification and resume

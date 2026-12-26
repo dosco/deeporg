@@ -15,11 +15,11 @@ func (s *graphjinService) threadMessages(ctx context.Context, threadID string) (
 		Table:   threadMessagesRootTable,
 		Where:   map[string]any{"thread_id": map[string]any{"eq": threadID}},
 		OrderBy: []core.ManagedOrderBy{{Column: "seq"}},
-	})
+	}, s.threadSourceCheck(ctx))
 }
 
 func (s *graphjinService) listThreads(ctx context.Context, includeArchived bool) ([]map[string]any, error) {
-	rows, err := newThreadControlPlane(s).queryRows(ctx, core.ManagedQueryRoot{Table: threadsRootTable})
+	rows, err := newThreadControlPlane(s).queryRows(ctx, core.ManagedQueryRoot{Table: threadsRootTable}, s.threadSourceCheck(ctx))
 	if err != nil {
 		return nil, err
 	}

@@ -1,10 +1,12 @@
 import React from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Users } from "lucide-react";
+import { useNavigate } from "react-router-dom";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Textarea } from "@/components/ui/textarea";
 import { errorText, fetchJSON } from "@/services/graphql";
+import { openNotificationThread } from "@/services/notifications";
 import { RoutinePlan } from "./Reviews";
 
 export function RoutineTeamDelivery({ watch, viewer }) {
@@ -65,6 +67,11 @@ function RecipientEditor({ id, viewer }) {
 }
 
 export function InboxRoutineReport({ id, viewer, onClose }) {
+  const navigate = useNavigate();
+  const conversation = useMutation({
+    mutationFn: () => openNotificationThread(id),
+    onSuccess: (thread) => navigate("/user/agent?thread=" + encodeURIComponent(thread.id)),
+  });
   const report = useQuery({
     queryKey: ["inbox-routine-report", viewer, id],
     queryFn: () => fetchJSON("/api/v1/notifications/" + encodeURIComponent(id) + "/routine-report"),
@@ -95,6 +102,13 @@ export function InboxRoutineReport({ id, viewer, onClose }) {
               </div>}
             </dl>
             <RoutinePlan plan={result.plan} />
+            {result.conversation_available && (
+              <Button className="justify-self-start" type="button" disabled={conversation.isPending}
+                onClick={() => conversation.mutate()}>
+                {conversation.isPending ? "Opening conversation…" : "Ask about this report"}
+              </Button>
+            )}
+            {conversation.error && <p role="alert">{errorText(conversation.error, "Couldn’t open the conversation.")}</p>}
           </>}
       </div>
     </SheetContent>

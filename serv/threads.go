@@ -189,7 +189,8 @@ func matchesThreadOwner(row map[string]any, ownerID, accountID string) bool {
 	return ownerID != "" && stringMapValue(row, "owner_id") == ownerID && stringMapValue(row, "account_id") == accountID
 }
 
-// threadForCaller returns a thread the caller owns; admins may read any.
+// threadForCaller returns visible metadata. The transcript can require
+// additional access to the thread's source.
 func (s *graphjinService) threadForCaller(ctx context.Context, id string) (map[string]any, error) {
 	row, err := s.ownedThreadStoreRow(ctx, id)
 	if err != nil {
@@ -211,21 +212,33 @@ func (s *graphjinService) ownedThreadStoreRow(ctx context.Context, id string) (m
 	if err != nil {
 		return nil, err
 	}
-	accountID, _ := identityVarString(ctx, "account_id")
-	if row == nil || (!matchesThreadOwner(row, ownerID, accountID) && !s.identityRoleIsAdmin(ctx)) {
+	if !s.threadMetadataAllowed(ctx, row, ownerID, workAccountID(ctx)) {
 		return nil, errThreadNotFound
 	}
 	return row, nil
 }
 
+func (s *graphjinService) threadMetadataAllowed(ctx context.Context, thread map[string]any, owner, account string) bool {
+	if threadHasSource(thread) {
+		return matchesThreadOwner(thread, owner, account) &&
+			stringMapValue(thread, "id") == notificationThreadID(ctx, owner, account, stringMapValue(thread, "owner_role"), stringMapValue(thread, "channel_ref"))
+	}
+	return thread != nil && (matchesThreadOwner(thread, owner, account) || s.identityRoleIsAdmin(ctx))
+}
+
 func (s *graphjinService) updateThread(ctx context.Context, id string, input map[string]any) (map[string]any, error) {
-	if _, err := s.ownedThreadStoreRow(ctx, id); err != nil {
+	thread, err := s.ownedThreadStoreRow(ctx, id)
+	if err != nil {
 		return nil, err
 	}
 	update := map[string]any{"updated_at": storeNow()}
 	for field := range input {
 		switch field {
-		case "title", "status", "profile", "seen":
+		case "title", "profile":
+			if threadHasSource(thread) {
+				return nil, fmt.Errorf("the source sets this conversation’s %s", field)
+			}
+		case "status", "seen":
 		default:
 			return nil, fmt.Errorf("thread %s is not editable", field)
 		}
@@ -494,7 +507,8 @@ func (s *graphjinService) runStoreRow(ctx context.Context, runID string) (map[st
 	return rows[0], nil
 }
 
-// runForCaller returns a run the caller owns; admins may read any.
+// runForCaller applies both the normal ownership check and the access
+// requirements of the containing thread.
 func (s *graphjinService) runForCaller(ctx context.Context, runID string) (map[string]any, error) {
 	ownerID, ok := artifactUserID(ctx)
 	if !ok {
@@ -506,6 +520,13 @@ func (s *graphjinService) runForCaller(ctx context.Context, runID string) (map[s
 	}
 	accountID, _ := identityVarString(ctx, "account_id")
 	if row == nil || (!matchesThreadOwner(row, ownerID, accountID) && !s.identityRoleIsAdmin(ctx)) {
+		return nil, errRunNotFound
+	}
+	thread, err := s.ownedThreadStoreRow(ctx, stringMapValue(row, "thread_id"))
+	if err != nil {
+		return nil, errRunNotFound
+	}
+	if _, err := s.threadSource(ctx, thread); err != nil {
 		return nil, errRunNotFound
 	}
 	return row, nil

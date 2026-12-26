@@ -92,7 +92,7 @@ func writeThreadResult(w http.ResponseWriter, status int, data any, err error) {
 
 func threadErrorStatus(err error) int {
 	switch {
-	case errors.Is(err, errThreadNotFound), errors.Is(err, errRunNotFound):
+	case errors.Is(err, errThreadNotFound), errors.Is(err, errRunNotFound), errors.Is(err, errThreadSourceUnavailable):
 		return http.StatusNotFound
 	case errors.Is(err, errThreadBusy):
 		return http.StatusConflict
@@ -107,8 +107,14 @@ func threadErrorStatus(err error) int {
 // ?after=N) and follows new ones until the run finishes. Any replica can serve
 // it, because the events live in the store.
 func (s *graphjinService) streamRunEvents(ctx context.Context, w http.ResponseWriter, r *http.Request, runID string) {
-	if _, err := s.runForCaller(ctx, runID); err != nil {
+	run, err := s.runForCaller(ctx, runID)
+	if err != nil {
 		writeThreadResult(w, http.StatusOK, nil, err)
+		return
+	}
+	thread, err := s.ownedThreadStoreRow(ctx, stringMapValue(run, "thread_id"))
+	if err != nil {
+		writeThreadResult(w, http.StatusOK, nil, errRunNotFound)
 		return
 	}
 	flusher, ok := w.(http.Flusher)
@@ -130,6 +136,12 @@ func (s *graphjinService) streamRunEvents(ctx context.Context, w http.ResponseWr
 		if err != nil {
 			writeSSE(w, flusher, 0, "error", map[string]any{"error": err.Error()})
 			return
+		}
+		if len(events) > 0 {
+			if _, err := s.threadSource(ctx, thread); err != nil {
+				writeSSE(w, flusher, 0, "error", map[string]any{"error": err.Error()})
+				return
+			}
 		}
 		for _, event := range events {
 			writeSSERaw(w, flusher, event.Seq, event.Kind, event.Payload)
@@ -160,7 +172,7 @@ func (s *graphjinService) streamRunEvents(ctx context.Context, w http.ResponseWr
 func startSSE(w http.ResponseWriter) {
 	clearStreamDeadline(w)
 	w.Header().Set("Content-Type", "text/event-stream")
-	w.Header().Set("Cache-Control", "no-cache, no-transform")
+	w.Header().Set("Cache-Control", "private, no-store, no-transform")
 	w.Header().Set("Connection", "keep-alive")
 	w.Header().Set("X-Accel-Buffering", "no")
 	w.WriteHeader(http.StatusOK)
@@ -185,10 +197,28 @@ func writeSSERaw(w http.ResponseWriter, flusher http.Flusher, seq int64, event s
 // agentThreadTurn serves POST /api/v1/agent with a thread_id: the turn is
 // recorded in the thread and streamed (SSE) or returned (JSON) as usual.
 func (s *graphjinService) agentThreadTurn(ctx context.Context, w http.ResponseWriter, r *http.Request,
-	ref agentThreadRef, req gjagent.Request, taskWarm taskWarmStart, runner graphjinAgentRunner, start time.Time,
+	ref agentThreadRef, req gjagent.Request, taskWarm taskWarmStart, start time.Time,
 ) {
 	threadID := ref.ThreadID
-	run, err := s.prepareThreadRun(ctx, threadID, &req)
+	thread, err := s.ownedThreadStoreRow(ctx, threadID)
+	if err != nil {
+		writeThreadResult(w, http.StatusOK, nil, err)
+		return
+	}
+	conf := agentConfigFromService(s.conf())
+	protected := threadHasSource(thread)
+	if protected {
+		w.Header().Set("Cache-Control", "private, no-store")
+		conf = readOnlyAgentConfig(conf)
+	}
+	runner, err := s.agentRunnerBeforeBudget(conf)
+	if err != nil {
+		info, publicErr := agentPublicFailure(conf, err)
+		writeJSONStatus(w, agentHTTPStatus(err), gjagent.Response{Status: gjagent.StatusError, Answer: publicErr.Error(), Errors: []gjagent.ErrorInfo{info}})
+		return
+	}
+	runner = s.taskMetricRunner(ctx, req, runner)
+	run, err := s.prepareThreadRunFor(ctx, thread, &req, threadRunOptions{Interactive: true})
 	if err != nil {
 		writeThreadResult(w, http.StatusOK, nil, err)
 		return
@@ -200,11 +230,13 @@ func (s *graphjinService) agentThreadTurn(ctx context.Context, w http.ResponseWr
 	if (req.TaskID == "" || taskWarm.reviewPin != "") && len(req.Context) == 0 && privateMetricThread(ctx, run.thread) {
 		req.ReviewRoutes = s.reviewRouteNames(ctx)
 	}
-	runner = metricChat{s: s, next: runner, thread: run.thread, choiceRevision: ref.MetricChoiceRevision}
+	if !protected {
+		runner = metricChat{s: s, next: runner, thread: run.thread, choiceRevision: ref.MetricChoiceRevision}
+	}
 	runner = s.withBudgets(runner)
 	settle := func(ctx context.Context, resp gjagent.Response, err error) (gjagent.Response, error) {
 		resp, err = s.settleAgentResponse(ctx, req, taskWarm, resp, err)
-		if err == nil {
+		if err == nil && !protected {
 			s.prepareReviewDraft(ctx, req, &resp)
 			if resp.Review != nil && req.TaskID != "" {
 				resp.Review.TaskID = req.TaskID
@@ -237,7 +269,16 @@ func (s *graphjinService) agentThreadTurn(ctx context.Context, w http.ResponseWr
 	}
 	resp, runErr := run.execute(ctx, runner, req, settle, emit)
 	s.appendTaskTrailEntry(ctx, req, resp, time.Since(start), runErr)
-	recordAgentRuntimeEvent(s, ctx, req, resp, taskWarm, time.Since(start), runErr)
+	audit := resp
+	auditErr := runErr
+	if protected {
+		// Runtime events have their own readers, outside thread permissions.
+		audit = gjagent.Response{Status: resp.Status, Usage: resp.Usage}
+		if auditErr != nil {
+			auditErr = errors.New("Inbox conversation failed")
+		}
+	}
+	recordAgentRuntimeEvent(s, ctx, req, audit, taskWarm, time.Since(start), auditErr)
 	if sse {
 		return
 	}
