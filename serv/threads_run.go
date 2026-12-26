@@ -9,6 +9,7 @@ import (
 	"time"
 
 	gjagent "github.com/dosco/graphjin/agent/v4"
+	"github.com/dosco/graphjin/core/v4"
 )
 
 // threadRun is one agent turn on a persistent thread. prepareThreadRun claims
@@ -28,6 +29,8 @@ type threadRun struct {
 
 // threadRunEmit receives each streamed run event after it is persisted.
 type threadRunEmit func(seq int64, kind string, payload any)
+
+const runAccessChanged = "source_access_changed"
 
 // threadRunOptions are for runs a person did not type. RunID, when set, is the
 // run's fixed id, so a second attempt at the same work fails on the insert
@@ -221,6 +224,8 @@ func (r *threadRun) execute(ctx context.Context, runner graphjinAgentRunner, req
 	status := runStatusDone
 	errMsg := ""
 	switch {
+	case stopReason == runAccessChanged:
+		status, err, errMsg = runStatusFailed, errThreadSourceUnavailable, errThreadSourceUnavailable.Error()
 	case stopReason == runStatusCancelRequested:
 		status = runStatusCancelled
 		resp = gjagent.Response{Status: runStatusCancelled, Answer: "Stopped."}
@@ -284,6 +289,10 @@ func (r *threadRun) monitor(ctx context.Context, stop <-chan struct{}, onStop fu
 		case <-stop:
 			return
 		case <-ticker.C:
+		}
+		if threadHasSource(r.thread) && !core.SourceAccessStillCurrent(ctx) {
+			onStop(runAccessChanged)
+			return
 		}
 		var status string
 		if time.Since(lastRenew) >= renewEvery {

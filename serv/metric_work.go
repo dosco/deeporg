@@ -73,7 +73,8 @@ func (s *graphjinService) currentWorkMetric(ctx context.Context, ns string, m wo
 		}
 		return none, nil
 	}
-	if !s.conf().Memory.metricTeamAllowed(m.Team) || (!scheduled && !slices.Contains(s.metricTeams(ctx), m.Team)) {
+	if (strings.HasPrefix(m.Team, workspaceTeamPrefix) || !scheduled) && !slices.Contains(s.metricTeams(ctx), m.Team) ||
+		!strings.HasPrefix(m.Team, workspaceTeamPrefix) && !s.conf().Memory.metricTeamAllowed(m.Team) {
 		return none, nil
 	}
 	pubs, err := s.metricPublications(ctx, ns, []string{m.Team}, m.Name)

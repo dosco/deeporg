@@ -56,6 +56,10 @@ func TestValidateSourceAccessGrants(t *testing.T) {
 			wantErr: "takes no columns, filter or ignore_related_limits"},
 		{name: "block with a filter", access: SourceAccessConfig{Grants: []SourceAccessGrant{financeGrant(SourceAccessGrantTable{Name: "orders", Block: true, Filter: `{ id: { eq: 1 } }`})}},
 			wantErr: "takes no columns, filter or ignore_related_limits"},
+		{name: "block with operations", access: SourceAccessConfig{Grants: []SourceAccessGrant{financeGrant(SourceAccessGrantTable{Name: "orders", Block: true, BlockedOperations: []string{"insert"}})}},
+			wantErr: "takes no blocked_operations"},
+		{name: "unknown operation", access: SourceAccessConfig{Grants: []SourceAccessGrant{financeGrant(SourceAccessGrantTable{Name: "orders", BlockedOperations: []string{"replace"}})}},
+			wantErr: "unsupported blocked operation"},
 		{name: "blank column", access: SourceAccessConfig{Grants: []SourceAccessGrant{financeGrant(SourceAccessGrantTable{Name: "orders", Columns: []string{"id", " "}})}},
 			wantErr: "column names must not be empty"},
 		{name: "blocked table", access: SourceAccessConfig{BlockedTables: []string{"Orders"}, Grants: []SourceAccessGrant{financeGrant(orders)}},
@@ -269,15 +273,39 @@ func TestApplyWholeTableGrants(t *testing.T) {
 	}
 }
 
+func TestApplySourceGrantsRestrictsWrites(t *testing.T) {
+	grant := financeGrant(SourceAccessGrantTable{Name: "orders", BlockedOperations: []string{"insert", "upsert", "delete"}})
+	conf, err := applyGrants(t, SourceAccessConfig{Read: AccessModeAdmin, Write: AccessModeAccount, Delete: AccessModeAccount, Grants: []SourceAccessGrant{grant}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	orders := roleTable(t, conf, "finance", "orders")
+	if !orders.Query.Block || !orders.Insert.Block || !orders.Upsert.Block || !orders.Delete.Block || orders.Update.Block {
+		t.Fatalf("expected update only with source reads still blocked: %+v", orders)
+	}
+	if want := []string{`{ account_id: { eq: $account_id } }`}; !reflect.DeepEqual(orders.Update.Filters, want) || orders.Update.Presets["account_id"] != "$account_id" {
+		t.Fatalf("update lost its account filter or preset: %+v", orders.Update)
+	}
+	user := roleTable(t, conf, "user", "orders")
+	if user.Insert.Block || user.Update.Block || user.Upsert.Block || user.Delete.Block {
+		t.Fatalf("finance restricted another role's writes: %+v", user)
+	}
+	conf, err = applyGrants(t, SourceAccessConfig{Write: AccessModeBlocked, Grants: []SourceAccessGrant{grant}})
+	if err != nil || !roleTable(t, conf, "finance", "orders").Update.Block {
+		t.Fatalf("a restriction allowed a blocked source write: %v", err)
+	}
+}
+
 func TestSourceAccessGrantsClone(t *testing.T) {
 	access := SourceAccessConfig{Grants: []SourceAccessGrant{
-		financeGrant(SourceAccessGrantTable{Name: "orders", Columns: []string{"id"}}),
+		financeGrant(SourceAccessGrantTable{Name: "orders", Columns: []string{"id"}, BlockedOperations: []string{"insert"}}),
 	}}
 	out := access.clone()
 	out.Grants[0].Role = "sales"
 	out.Grants[0].Tables[0].Name = "notes"
 	out.Grants[0].Tables[0].Columns[0] = "amount"
-	if access.Grants[0].Role != "finance" || access.Grants[0].Tables[0].Name != "orders" || access.Grants[0].Tables[0].Columns[0] != "id" {
+	out.Grants[0].Tables[0].BlockedOperations[0] = "update"
+	if access.Grants[0].Role != "finance" || access.Grants[0].Tables[0].Name != "orders" || access.Grants[0].Tables[0].Columns[0] != "id" || access.Grants[0].Tables[0].BlockedOperations[0] != "insert" {
 		t.Fatalf("clone shares grant data: %+v", access.Grants)
 	}
 }

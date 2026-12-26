@@ -10,7 +10,7 @@ You can belong to several accounts on the same DeepORG server. Open **Accounts**
 
 ## Starting fresh with DeepORG 4
 
-**DeepORG 4 requires a fresh store for accounts and users.** There is no automatic migration. Keep your version 3 store, configuration and secret key together if you need to open the old installation again. Never point both versions at the same store. Your connected business databases can stay where they are.
+**Use a fresh installation store for the redesigned access controls.** Keep the previous store, configuration, and key with its original binary. Set up accounts and invites on the new installation. Your connected business databases can stay where they are.
 
 - On a laptop, choose a new store with `export DEEPORG_STORE="$HOME/.deeporg-v4/store.db"`. Supply a fresh `DEEPORG_SECRET_KEY` of at least 32 characters from your secret manager and run `deeporg serve`. Keep these settings for every restart.
 - In a container, mount a new volume. For a server that stores its settings in Postgres, give it an empty database and a new secret key. All copies of the new server need the same settings.
@@ -33,9 +33,37 @@ Removing a member stops their access to that account, including open streams and
 
 A password reset keeps the same DeepORG user ID. Removing the login itself and inviting the same email address again creates a new user. For external sign-in, DeepORG uses the verified provider and subject ID to identify the person. Account access comes from an active membership. Verified group claims apply to the account named by the provider’s account claim.
 
-If several teams share a database, configure row rules for the data each team can see. New grants use DeepORG’s numeric IDs for `$user_id` and `$account_id`. Existing grants tied to an external provider’s source IDs keep using those verified IDs for database rules.
+If several teams share a database, configure row rules for the data each team can see. Database rules use DeepORG’s numeric IDs for `$user_id` and `$account_id`. A verified external provider still handles sign-in and can supply account-scoped groups.
 
 Use the switcher to choose where a routine runs. Its reviewer and report recipients must be members of that account. Each recipient also needs access to the approved calculation. People who sign in with a password can choose a named teammate for review and approve one background read to finish the work.
+
+## Limit the sources an account can use
+
+In **Accounts**, choose an account and open **Account access and teams**. An installation admin can set the account's source ceiling. Choose which sources the account can read and where it can also write. Then choose the data roles the account admin can use in access labels. The ceiling applies to everyone in the account, including its admins and background routines.
+
+An empty ceiling blocks all source access. An account without a ceiling uses the installation's source rules. DeepORG starts new accounts created in the console with an empty ceiling and requires access labels. You can set a ceiling for an existing account even if it does not require labels.
+
+## Give members an access label
+
+After the installation admin sets the ceiling, an account admin can define labels and assign them to active members of that account. Each label uses one of the delegated data roles and can narrow the account's source access further. An account that inherits installation source rules uses labels defined by the installation admin.
+
+For example, create an **Operations analyst** label with **Read** for Billing and Finance and **Read and write** for Ops. In **Setup → Roles**, open **Write restrictions for tickets** on the data role. Block insert, upsert, and delete to leave the ticket updates allowed by the Ops source. Hide any Ops tables Casey should have no access to, or block all four write operations on tables Casey should only read. Assign the label to Casey in this account. Casey can have a different label in another account.
+
+A label applies the selected data role together with the account and label source limits. Database rules still decide which tables, rows, columns, and operations are available. When labels are required, a member without a label can still use permitted account features such as Inbox and reviews. They have no source data access.
+
+Each member has one label per account. Lowering the account's source ceiling removes excess grants from existing labels. Removing a delegated data role clears the labels that used it and their assignments. Increasing the ceiling later leaves those removed grants revoked. If you remove and re-add a member, assign the label again to their new membership.
+
+## Create teams and choose reviewers
+
+An account admin can create a team, add members, and choose who can review and who can publish team definitions. Review topics help DeepORG suggest a destination. Send a routine or a question to the team and an eligible reviewer receives it in the existing Inbox. If model assistance is enabled, the model can suggest a choice. The reviewer makes the decision.
+
+Team members can use the team’s published definitions through their own data permissions. A team assignment does not grant source access. Reviewing and publishing are separate permissions, and a reviewer cannot approve their own request. Removing the reviewer role cuts off pending review access. Archiving a team retires its review destination and keeps its ID reserved for its history.
+
+## Apply changes together and view their history
+
+Edit the account description, labels, people, and teams in one draft. Add a change comment and select **Apply changes** to save the draft. If a change fails or someone else saves first, the whole draft stays unapplied.
+
+Open **Access history** to see who changed access, when they changed it, and what their comment said. An account admin can read the history for the account they manage. An installation admin can read any account's history.
 
 ## Use an account in the API
 
@@ -44,16 +72,20 @@ Send the same session cookie or verified bearer token you already use. List the 
 | Operation | Endpoint |
 | --- | --- |
 | List your accounts | `GET /api/v1/accounts` |
-| Create an account as installation admin | `POST /api/v1/accounts` with `{"name":"Finance"}` |
+| Create a restricted account as installation admin | `POST /api/v1/accounts` with `{"name":"Finance","restricted":true}` |
 | List members as account or installation admin | `GET /api/v1/accounts/{id}/account-members` |
 | Add or change membership | `POST /api/v1/accounts/{id}/account-members?user_id={user_id}&role=member` (or `role=admin`) |
 | Remove a member | `DELETE /api/v1/accounts/{id}/account-members?user_id={user_id}` |
+| Read or save the account ceiling, labels, assignments and teams | `GET` or `PATCH /api/v1/accounts/{id}/account-access` |
+| Read access history | `GET /api/v1/accounts/{id}/account-access?history=1` |
 | Query or change work in an account | `POST /api/v1/accounts/{id}/graphql` |
 | Ask the agent in an account | `POST /api/v1/accounts/{id}/agent` |
 | Set up a reviewed routine | `GET` or `POST /api/v1/accounts/{id}/routines/setup` |
 | Manage a routine’s recipients | `GET` or `PUT /api/v1/accounts/{id}/routines/delivery?watch={watch-id}` |
 | Read notices across accounts | `GET /api/v1/inbox/notifications` |
 | Open or mark an Inbox item | Use its `workspace_id` in `/api/v1/accounts/{id}/notifications/…` |
+
+To save access through the API, fetch the account-access view first. Submit a patch with its current `policy.version`, the changes to apply together, and an optional comment. Use `after_user` with the returned `next_after_user` to page through members. Installation admins control `source_ceiling`, `label_roles`, and `restricted`. Use `null` for an inherited ceiling or `{}` to block all sources. In a ceiling or label, a source value of `false` permits reads and `true` also permits eligible writes. Omit a source to exclude it. Assign labels and team permissions using each member’s `membership_id`. Saving with an outdated version returns a conflict so changes made in another tab are preserved.
 
 Authenticated GraphQL subscriptions on a server with accounts use server-sent events. Include the account ID in API and MCP requests so the request always targets the intended account. The unprefixed work endpoints are available when you have only ever belonged to one account and still have access. Opening an item from Inbox uses the account that sent it.
 

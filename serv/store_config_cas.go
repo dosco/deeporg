@@ -2,6 +2,7 @@ package serv
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -39,6 +40,16 @@ func WriteStoredConfigIfVersion(ctx context.Context, store, sealKey, doc, expect
 }
 
 func readStoredConfigWithVersion(ctx context.Context, st *sqlAuthStore, sealKey string) (string, string, error) {
+	for range storedConfigCASAttempts {
+		doc, version, err := readStoredConfigRevision(ctx, st, sealKey)
+		if !errors.Is(err, ErrStoredConfigChanged) {
+			return doc, version, err
+		}
+	}
+	return "", "", ErrStoredConfigChanged
+}
+
+func readStoredConfigRevision(ctx context.Context, st *sqlAuthStore, sealKey string) (string, string, error) {
 	row, err := st.get(ctx, storedConfigKind, storedConfigID)
 	if err != nil {
 		return "", "", err
@@ -51,14 +62,19 @@ func readStoredConfigWithVersion(ctx context.Context, st *sqlAuthStore, sealKey 
 		return "", "", err
 	}
 	version := strconv.FormatInt(row.version, 10)
-	if record.Sealed == "" {
-		return "", version, nil
+	if record.Format != storedConfigurationFormat {
+		return "", version, errWorkspaceFormat
 	}
 	doc, err := openStoredConfig(sealKey, record.Sealed)
 	if err != nil {
-		return "", "", err
+		return "", version, err
 	}
-	return doc, version, nil
+	sources, err := loadStoredSources(ctx, st, sealKey, row.version, record.SourceCount)
+	if err != nil {
+		return "", version, err
+	}
+	doc, err = hydrateCompilerRoles(ctx, st, sealKey, doc, row.version, record.CompilerRuleCount, sources, record.SourcesPresent)
+	return doc, version, err
 }
 
 func writeStoredConfigIfVersion(ctx context.Context, st *sqlAuthStore, sealKey, doc, expected string) (string, error) {
@@ -72,6 +88,45 @@ func writeStoredConfigIfVersion(ctx context.Context, st *sqlAuthStore, sealKey, 
 	return commitStoredConfig(ctx, st, rec, expected)
 }
 func commitStoredConfig(ctx context.Context, st *sqlAuthStore, rec *storedConfigRecord, expected string) (string, error) {
+	return commitCompilerConfig(ctx, st, rec, func(writer *sqlAuthStore) (string, error) {
+		return writeConfigCAS(ctx, writer, rec, expected)
+	})
+}
+
+func commitCompilerConfig(ctx context.Context, st *sqlAuthStore, rec *storedConfigRecord, write func(*sqlAuthStore) (string, error)) (string, error) {
+	return storeWithBusyRetry(ctx, st.dbType, func() (string, error) {
+		var version string
+		err := storeTransaction(ctx, st.db, st.dbType, func(tx *sql.Tx) error {
+			var data string
+			err := tx.QueryRowContext(ctx, st.q(`SELECT data FROM {t} WHERE kind=? AND id=?`), storedConfigKind, storedConfigID).Scan(&data)
+			if err == nil {
+				var existing storedConfigRecord
+				if err = json.Unmarshal([]byte(data), &existing); err != nil {
+					return err
+				}
+				if existing.Format != storedConfigurationFormat {
+					return errWorkspaceFormat
+				}
+			} else if !errors.Is(err, sql.ErrNoRows) {
+				return err
+			}
+			writer := *st
+			writer.tx = tx
+			version, err = write(&writer)
+			if err != nil {
+				return err
+			}
+			if err := persistCompilerRules(ctx, tx, st, rec.roles); err != nil {
+				return err
+			}
+			return persistStoredSources(ctx, tx, st, rec.sources)
+		})
+		return version, err
+	})
+}
+
+func writeConfigCAS(ctx context.Context, st *sqlAuthStore, rec *storedConfigRecord, expected string) (string, error) {
+
 	if expected == "" || expected == storedConfigNoVersion {
 		won, err := st.insertIfAbsent(ctx, storedConfigKind, storedConfigID, rec, time.Time{})
 		if err != nil {

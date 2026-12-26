@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -22,7 +23,7 @@ func TestStoredConfigRoundTripsThroughTheStoreFile(t *testing.T) {
 	if err := WriteStoredConfig(ctx, path, testSealKey, doc); err != nil {
 		t.Fatalf("write: %v", err)
 	}
-	if got, err := ReadStoredConfig(ctx, path, testSealKey); err != nil || got != doc {
+	if got, err := ReadStoredConfig(ctx, path, testSealKey); err != nil || !sameStoredSettings(got, doc) {
 		t.Fatalf("read back: %q err=%v", got, err)
 	}
 	// Writing again replaces the document.
@@ -116,4 +117,12 @@ func TestDeriveStoreSecretSeparatesPurposes(t *testing.T) {
 	if len(session) < 32 {
 		t.Fatalf("derived key is too short: %d", len(session))
 	}
+}
+
+// The relational store reconstructs exported YAML from typed records.
+// Key order and whitespace are not part of the configuration.
+func sameStoredSettings(a, b string) bool {
+	left, leftErr := parseStoredConfig(a)
+	right, rightErr := parseStoredConfig(b)
+	return leftErr == nil && rightErr == nil && reflect.DeepEqual(left, right)
 }

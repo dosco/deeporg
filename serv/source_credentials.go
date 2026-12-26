@@ -137,6 +137,20 @@ func prepareStoredConfig(ctx context.Context, st *sqlAuthStore, key, doc string,
 			return nil, err
 		}
 	}
+	var extracted bool
+	record.roles, extracted, err = splitCompilerRules(settings, key)
+	if err != nil {
+		return nil, err
+	}
+	record.Format = storedConfigurationFormat
+	record.sources, record.SourcesPresent, err = splitStoredSources(settings, key)
+	if err != nil {
+		return nil, err
+	}
+	record.SourceCount = len(record.sources)
+	record.CompilerRuleCount = len(record.roles)
+	changed = changed || extracted || record.SourcesPresent
+
 	if changed {
 		data, err := yaml.Marshal(settings)
 		if err != nil {

@@ -60,7 +60,7 @@ func (g *GraphJin) CatalogHiddenTablesFor(ctx context.Context) []string {
 			// Admin-only and blocked tables are left out of every catalog
 			// already, so they are not repeated here: a role with nothing of
 			// its own hidden builds the same catalog as before.
-			if dbctx.qcodeCompiler.TableHidden(role, t) && !catalogHiddenForEveryone(gj.conf, dbName, t.Schema, t.Name) {
+			if !SourceAccessAllowed(ctx, dbName, false) || dbctx.qcodeCompiler.TableHidden(role, t) && !catalogHiddenForEveryone(gj.conf, dbName, t.Schema, t.Name) {
 				out = append(out, catalogMetadataTableKey(dbName, t.Schema, t.Name))
 			}
 		}

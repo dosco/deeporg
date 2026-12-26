@@ -249,7 +249,7 @@ func (s *graphjinService) sendFirstRoutine(ctx context.Context, req firstRoutine
 		route, setup.Recipient, setup.RecipientCreated = person.Email, recipient, person.CreatedAt
 		setup.RecipientInstance = person.InstanceID
 	} else {
-		r, ok := s.reviewRoute(route)
+		r, ok := s.reviewRouteFor(ctx, route)
 		if !ok || !slices.Contains(s.reviewRouteNames(ctx), route) {
 			return nil, errReviewAccess
 		}
@@ -292,8 +292,8 @@ func (s *graphjinService) firstRoutineDestinationCurrent(ctx context.Context, q 
 	if q.namedReviewer().ID != "" {
 		return isLocalAccountContext(ctx) && s.namedReviewerCurrent(ctx, q)
 	}
-	r, ok := s.reviewRoute(q.Route)
-	return ok && r.Group == q.Group && slices.Contains(s.reviewRouteNames(ctx), q.Route)
+	r, ok := s.reviewRouteFor(ctx, q.Route)
+	return ok && r.Group == q.Group && slices.Contains(s.reviewRouteNames(ctx), q.Route) && s.workspaceTeamDecisionCurrent(ctx, q)
 }
 
 func (s *graphjinService) scheduleFirstRoutine(ctx context.Context, q *humanReview, key string, now time.Time) (map[string]any, error) {

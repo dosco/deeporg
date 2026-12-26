@@ -42,6 +42,7 @@ const (
 
 	ruleMatching = "matching"
 	ruleHidden   = "hidden"
+	ruleInherit  = "inherit"
 	// ruleEvery shows every row of a table, even those that point at rows
 	// another rule of the role hides.
 	ruleEvery = "every"
@@ -63,12 +64,13 @@ var (
 
 // roleRule is one table's rule for a role, as the console shows it.
 type roleRule struct {
-	Database string `json:"database"`
-	Table    string `json:"table"`
-	Access   string `json:"access"`
-	Column   string `json:"column,omitempty"`
-	Equals   string `json:"equals,omitempty"`
-	Value    string `json:"value,omitempty"`
+	Database          string   `json:"database"`
+	Table             string   `json:"table"`
+	Access            string   `json:"access"`
+	Column            string   `json:"column,omitempty"`
+	Equals            string   `json:"equals,omitempty"`
+	Value             string   `json:"value,omitempty"`
+	BlockedOperations []string `json:"blocked_operations,omitempty"`
 }
 
 // customRoleDefined reports whether name is a role an admin made.
@@ -172,7 +174,7 @@ func (s *graphjinService) roleDetails(people, invites []map[string]any) []map[st
 // written by hand, with a column list or a filter of another shape, is not
 // one.
 func consoleRule(database string, table core.SourceAccessGrantTable) (roleRule, bool) {
-	rule := roleRule{Database: database, Table: table.Name}
+	rule := roleRule{Database: database, Table: table.Name, BlockedOperations: table.BlockedOperations}
 	if len(table.Columns) != 0 {
 		return rule, false
 	}
@@ -186,6 +188,10 @@ func consoleRule(database string, table core.SourceAccessGrantTable) (roleRule, 
 			return rule, false
 		}
 		rule.Access = ruleEvery
+		return rule, true
+	}
+	if filter == "" && len(table.BlockedOperations) != 0 {
+		rule.Access = ruleInherit
 		return rule, true
 	}
 	if m := emailRuleFilter.FindStringSubmatch(filter); m != nil {
@@ -236,10 +242,17 @@ func (s *graphjinService) tableColumns(database, name string) []core.ColumnInfo 
 // grantForRule turns a rule into the grant the engine enforces, after
 // checking it against the table.
 func (s *graphjinService) grantForRule(rule roleRule) (core.SourceAccessGrantTable, error) {
-	grant := core.SourceAccessGrantTable{Name: rule.Table}
+	grant := core.SourceAccessGrantTable{Name: rule.Table, BlockedOperations: rule.BlockedOperations, Block: rule.Access == ruleHidden}
+	if err := grant.ValidateBlockedOperations(); err != nil {
+		return grant, err
+	}
 	switch rule.Access {
 	case ruleHidden:
-		grant.Block = true
+		return grant, nil
+	case ruleInherit:
+		if len(grant.BlockedOperations) == 0 {
+			return grant, fmt.Errorf("a rule using source read access must block at least one write operation for %s", rule.Table)
+		}
 		return grant, nil
 	case ruleEvery:
 		grant.IgnoreRelatedLimits = true

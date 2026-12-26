@@ -31,7 +31,7 @@ For multiple servers, set `DEEPORG_STORE` to the same PostgreSQL address and sup
 
 ## Administration
 
-Use **Admin → Setup** to connect sources, choose the model and manage people. The store holds the encrypted configuration, model credentials, local accounts and memberships. [Identity and access](docs/IDENTITY.md) covers verified source identities, account grants and revocation.
+Use **Admin → Setup** to connect sources, choose the model and manage people. The installation database holds the encrypted settings, individual source definitions and compiler permission rules, credentials, local accounts, and memberships. DeepORG assembles the running configuration from those records. [Identity and access](docs/IDENTITY.md) covers verified source identities, account grants and revocation.
 
 Run `deeporg config export` with the same environment as the server. It prints YAML with `gjsecret://` references for source credentials. Keep the output private. It can still contain internal addresses, access rules and other sensitive settings.
 
@@ -2481,7 +2481,7 @@ DeepORG rejects `roles[].tables`. The `union` setting merges the rules that Deep
 
 ### Source grants
 
-A grant gives one role read access to tables of a database source. Use grants for per-role columns and row filters.
+A grant configures reads for one role on tables of a database source. Use it for per-role columns, row filters, and write restrictions.
 
 ```yaml
 roles:
@@ -2506,6 +2506,7 @@ sources:
               columns: [id, region]
             - name: deals
               filter: '{ owner_email: { eq: $user_email } }'
+              blocked_operations: [insert, upsert, delete]
             - name: salaries
               block: true
         - role: enterprise_team
@@ -2519,7 +2520,7 @@ sources:
 With `identity.role_mode: union`, a caller with `finance` and `sales` reads every order without `amount`.
 
 - A grant replaces the source read mode for its role and table. It sets the columns and adds the filter. A grant with no `columns` reads every column.
-- `block: true` closes the table to the role, for reads and writes, and the role sees it as missing. A blocking grant takes no columns, filter or `ignore_related_limits`.
+- `block: true` closes the table to the role, for reads and writes, and the role sees it as missing. A blocking grant takes no other table options.
 - A grant's filter carries to the tables that point at its table through a foreign key. In the example, `enterprise_team` reads only the enterprise accounts, so it also reads only the invoices and subscriptions of those accounts, and only the payments of those invoices. GraphJin adds a related-table filter to those tables, such as `{ account: { plan: { eq: "enterprise" } } }` on `invoices`, so lists, totals and nested selections all follow it. The rules:
   - Only a filter carries. A table the role cannot read, or reads in full, limits nothing that points at it.
   - A table that points at several limited tables is limited by each of them.
@@ -2529,7 +2530,7 @@ With `identity.role_mode: union`, a caller with `finance` and `sales` reads ever
   - `ignore_related_limits: true` on a grant gives the role every row of that table again, and the table passes no limit on to the tables that point at it. Its own `filter`, if it has one, still applies.
 - If the source read mode is `account` or `owner`, GraphJin joins that filter with the grant filter by `and`. A grant never removes the account or owner filter.
 - A role without a grant for a table keeps the source read mode.
-- Grants cover reads only. Writes and deletes keep `access.write` and `access.delete`.
+- `blocked_operations` removes any listed operation from the writes allowed by `access.write` and `access.delete`. Its values are `insert`, `update`, `upsert`, and `delete`. A grant with only `name` and `blocked_operations` inherits the source read rules. Source write filters and presets still apply to the operations left enabled.
 - The filter can use `$user_id`, `$account_id`, `$user_groups` and `$user_email`. `$user_email` is the email of a local account, or the `email` claim of a sign-in token, and a request cannot set it.
 - Admin roles do not use grants, so a grant for an admin role is a config error.
 

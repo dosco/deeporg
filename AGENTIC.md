@@ -484,10 +484,10 @@ version is kept for each definition.
 A follow-up correction in chat checks the revision that produced the
 previous answer. If you edited the definition in another tab, review it
 in **Memory** before trying again. Switching the console identity clears
-the chat and any unsent draft. For regular users, stored threads, messages,
-runs and feedback require a matching user ID and account ID. A thread
-created without an account remains available to its owner without an
-account. Admins retain their existing access to conversations and reports.
+the chat and any unsent draft. In a directory-backed installation, stored
+threads, messages, runs and feedback belong to the selected account and the
+membership grant that created them. Account switches do not carry ownership or
+data access into another account. See the [identity guide](docs/IDENTITY.md).
 
 The feature uses the agent, lead, threads, artifacts and memory settings.
 Read-only mode and a lock on memory writes prevent changes. The console
@@ -767,9 +767,9 @@ trail records review transitions under `origin: "review"`, with
 the task or replaces its verification.
 
 Owner access to tasks, task entries, watches and delivery receipts checks
-both the user and the account. A user signed in without an account sees
-only their own work created without an account. Existing administrator
-permissions still apply.
+both the work owner and the account. In a directory-backed installation the
+owner is the original membership grant. Background runs resolve that grant and
+apply the current account ceiling, source scope and applicable data role.
 
 A recurring watch can draft a question in its private watch thread
 or a private web thread. A routine running as a service can draft in
@@ -2391,7 +2391,9 @@ answer. The evaluation checks the preview and two scheduled readings
 against SQLite, as well as who can approve, activate, receive and open the
 routine’s reports. It also checks private follow-ups and background review
 when memberships are removed. Set `GJ_FIRST_ROUTINE_ACCOUNT=finance` to run
-the same lifecycle in a separately created account.
+the same lifecycle in a separately created account. Set `GJ_ACCOUNT_ACCESS_EVAL=1` to
+check the installation's source ceiling, account-admin label delegation, team
+approval, cross-account revocation and the audit entry for a batch of access changes with the same models.
 
 **Team delivery** on an approved routine lets its owner select up to 12 named
 teammates with local accounts on a store-backed install. Delivery and opening

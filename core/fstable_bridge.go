@@ -226,6 +226,9 @@ type filesystemBridge struct {
 }
 
 func (b *filesystemBridge) Resolve(ctx context.Context, req ResolverReq) ([]byte, error) {
+	if !SourceAccessAllowed(ctx, b.name, false) {
+		return nil, fmt.Errorf("file source is unavailable in the selected account")
+	}
 	if req.Sel == nil {
 		return nil, errors.New("filesystem: resolve called without a select")
 	}

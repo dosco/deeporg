@@ -114,7 +114,7 @@ func (s1 *HttpService) apiV1AgentStatus(ns *string) http.Handler {
 		ctx := s.applyIdentityContext(r.Context())
 		status.ReviewRoutes = s.reviewRouteNames(ctx)
 		for _, name := range status.ReviewRoutes {
-			r, _ := s.reviewRoute(name)
+			r, _ := s.reviewRouteFor(ctx, name)
 			if r.Ranking != nil {
 				status.ReviewRankings = append(status.ReviewRankings, gjagent.ReviewProposal{Route: name, Question: r.Ranking.Question, Options: r.Ranking.options()})
 			}
@@ -132,7 +132,7 @@ func (s1 *HttpService) apiV1AgentStatus(ns *string) http.Handler {
 		// Suggestions are for the page and say nothing about how the agent
 		// is set up, so they stay out of the fingerprint.
 		if auth.IsAuth(ctx) {
-			status.Starters = s.agentStarters()
+			status.Starters = s.agentStarters(ctx)
 		}
 		_ = json.NewEncoder(w).Encode(status)
 	}

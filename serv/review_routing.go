@@ -55,7 +55,7 @@ func (s *graphjinService) previousReviewRoutes(ctx context.Context, ns string, p
 		if json.Unmarshal([]byte(jsonMapString(row, "document")), &q) != nil || !q.owned(ctx) || q.Namespace != ns || q.Status != reviewDone || q.Question != p.Question || !slices.Equal(q.Options, p.Options) {
 			continue
 		}
-		if r, ok := s.reviewRoute(q.Route); ok && q.Group == r.Group && !slices.Contains(matched, r.Name) {
+		if r, ok := s.reviewRouteFor(ctx, q.Route); ok && q.Group == r.Group && !slices.Contains(matched, r.Name) {
 			matched = append(matched, r.Name)
 		}
 	}
@@ -71,7 +71,7 @@ func (s *graphjinService) routeEvidence(ctx context.Context, ns string, p *gjage
 	var facts []routeEvidence
 	var needWorkflows bool
 	for _, name := range names {
-		r, _ := s.reviewRoute(name)
+		r, _ := s.reviewRouteFor(ctx, name)
 		if r.Ranking != nil && r.Ranking.Question == p.Question && slices.Equal(r.Ranking.options(), p.Options) {
 			facts = append(facts, routeEvidence{name: name, exact: true, reason: "This team owns the saved ranking question."})
 		}
@@ -102,7 +102,7 @@ func (s *graphjinService) routeEvidence(ctx context.Context, ns string, p *gjage
 					}
 					workflow := strings.TrimPrefix(card.ID, "workflow:")
 					for _, name := range names {
-						r, _ := s.reviewRoute(name)
+						r, _ := s.reviewRouteFor(ctx, name)
 						if slices.Contains(r.Workflows, workflow) {
 							facts = append(facts, routeEvidence{name: name, fact: "Maintains workflow: " + reviewPhrase(workflow), exact: contains(workflow), reason: "This team maintains the " + workflow + " workflow."})
 						}

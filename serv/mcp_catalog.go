@@ -759,26 +759,7 @@ func (ms *mcpServer) mcpCatalogSnapshot(ctx context.Context) (*core.CatalogSnaps
 	if ms == nil || ms.service == nil {
 		return core.BuildCatalogSnapshot(&core.MetadataSnapshot{}, nil), nil
 	}
-	s := ms.service
-	ctx = s.applyIdentityContext(ms.effectiveContext(ctx))
-	var md *core.MetadataSnapshot
-	var err error
-	if s.gj() != nil {
-		md, err = s.gj().MetadataSnapshot(s.metadataSnapshotExcludes()...)
-		if err != nil {
-			return nil, err
-		}
-	} else {
-		md = &core.MetadataSnapshot{}
-	}
-	base := md
-	md = s.filterCatalogAPIOperationsForContext(ctx, md)
-	var conf *core.Config
-	if s.conf() != nil {
-		conf = &s.conf().Core
-	}
-	snap := s.buildCatalogSnapshotCached(base, md, conf, s.catalogBuildOptionsForContext(ctx))
-	return s.catalogWithoutRoots(snap, s.hiddenServerRoots(ctx)), nil
+	return ms.service.catalogSnapshotForContext(ms.effectiveContext(ctx))
 }
 
 func (s *graphjinService) filterCatalogAPIOperationsForContext(ctx context.Context, md *core.MetadataSnapshot) *core.MetadataSnapshot {
@@ -792,6 +773,9 @@ func (s *graphjinService) filterCatalogAPIOperationsForContext(ctx context.Conte
 	out := *md
 	out.APIOperations = make([]core.MetadataAPIOperation, 0, len(md.APIOperations))
 	for _, op := range md.APIOperations {
+		if !core.SourceAccessAllowed(ctx, op.SourceName, false) {
+			continue
+		}
 		if !op.Active {
 			if isAdmin {
 				out.APIOperations = append(out.APIOperations, op)

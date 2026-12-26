@@ -3,9 +3,11 @@ import { execFileSync } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { setTimeout as pause } from "node:timers/promises";
+import { accessPatch } from "../serv/web/src/app/accessPolicy.js";
 
 const [base, scratch] = process.argv.slice(2);
 const runInFinance = process.env.GJ_FIRST_ROUTINE_ACCOUNT === "finance";
+const accountAccessEval = process.env.GJ_ACCOUNT_ACCESS_EVAL === "1";
 assert(base && scratch, "Run the shell entry point against an isolated install.");
 const source = join(scratch, "customer.sqlite");
 const store = join(scratch, "store.db");
@@ -15,6 +17,7 @@ const admin = newSession(), owner = newSession(), reviewer = newSession(), other
 const recipient = newSession();
 const recipientEmail = "reports@example.test";
 const restrictedRole = "limited_receivables";
+const operationsRole = "operations_analyst";
 const api = "routines/setup";
 const name = "Weekly overdue receivables";
 const goal = "Report the total amount in cents for overdue receivables. Include only rows with payment_state overdue.";
@@ -46,6 +49,14 @@ async function call(session, route, body, expected = 200, method = body === unde
   return res.headers.get("content-type")?.includes("application/json") ? JSON.parse(raw) : raw;
 }
 
+async function editAccess(session, route, baseline, next, expected = 200, comment = "Verify account access", members = []) {
+  const result = await call(session, route, accessPatch(baseline, next, comment, members), expected, "PATCH");
+  if (expected !== 200) return result;
+  const { policy } = await call(session, route);
+  assert.equal(result.version, policy.version);
+  return policy;
+}
+
 async function waitFor(read, acceptable, label) {
   for (let attempt = 0; attempt < 70; attempt++) {
     let value;
@@ -66,8 +77,13 @@ const watches = (session) => gql(session, "query { gj_watch { id name enabled st
 const latest = async (id) => call(owner, api + "?review=" + encodeURIComponent(id));
 async function gql(session, query, variables = {}, shouldFail = false) {
   const result = await call(session, "graphql", { query, variables });
-  if (shouldFail) assert(result.errors?.length, JSON.stringify(result));
-  else assert(!result.errors?.length, JSON.stringify(result.errors));
+  if (shouldFail instanceof RegExp) {
+    assert.match(JSON.stringify(result.errors || []), shouldFail);
+  } else if (shouldFail) {
+    assert(result.errors?.length, JSON.stringify(result));
+  } else {
+    assert(!result.errors?.length, JSON.stringify(result.errors));
+  }
   return result.data;
 }
 
@@ -81,9 +97,19 @@ const boot = await waitFor(() => readFile(join(scratch, "server.log"), "utf8"),
 const token = boot.match(/\/setup\?token=([A-Za-z0-9_-]+)/)[1];
 const adminLogin = await call(admin, "setup/admin", { token, email: "admin@example.test", password });
 assert.match(adminLogin.user_id, /^[1-9][0-9]*$/);
-const dbSetup = await call(admin, "setup/database", { type: "sqlite", path: source });
-await waitFor(() => call(admin, "setup"), (state) => state && state.boot !== dbSetup.boot && !state.needs_database, "database setup");
-console.log("Connected the separately seeded SQLite database through Setup.");
+const previousBoot = (await call(admin, "setup")).boot;
+if (accountAccessEval) {
+  // Connect writable fixtures so the label and compiler role must enforce the restrictions.
+  const sources = [["main", source], ["finance", join(scratch, "finance.sqlite")], ["ops", join(scratch, "ops.sqlite")]]
+    .map(([name, path]) => ({ name, path, kind: "database", type: "sqlite", access: { write: "authenticated", delete: "authenticated" } }));
+  execFileSync(join(scratch, "deeporg"), ["config", "apply"], {
+    cwd: scratch, input: JSON.stringify({ sources }),
+  });
+} else {
+  await call(admin, "setup/database", { type: "sqlite", path: source });
+}
+await waitFor(() => call(admin, "setup"), (state) => state && state.boot !== previousBoot && !state.needs_database, "database setup");
+console.log(accountAccessEval ? "Connected the Billing, Finance, and Ops fixtures with source writes enabled." : "Connected the separately seeded SQLite database through Setup.");
 const modelSetup = await call(admin, "setup/model", { provider: "openai", model: "gpt-6-luna", api_key: process.env.OPENAI_API_KEY });
 await waitFor(() => call(admin, "setup"), (state) => state && state.boot !== modelSetup.boot && !state.needs_model, "model setup");
 
@@ -92,6 +118,14 @@ const roleSetup = await call(admin, "setup/roles", { name: restrictedRole, rules
 ] });
 if (roleSetup.restarting) await waitFor(() => call(admin, "setup"),
   (state) => state && state.boot !== roleSetup.boot, "restricted role setup");
+
+if (accountAccessEval) {
+  const saved = await call(admin, "setup/roles", { name: operationsRole, rules: [
+    { database: "ops", table: "tickets", access: "inherit", blocked_operations: ["insert", "upsert", "delete"] },
+    { database: "ops", table: "ops_settings", access: "hidden" },
+  ] });
+  if (saved.restarting) await waitFor(() => call(admin, "setup"), (state) => state.boot !== saved.boot, "operations analyst role setup");
+}
 
 async function invite(session, email, role = "user") {
   const result = await call(admin, "setup/invites", { email, role });
@@ -113,7 +147,12 @@ const scoped = (session, account) => ({ ...session, account });
 const ownerID = await invite(owner, "requester@example.test");
 const reviewerID = await invite(reviewer, "finance@example.test");
 const otherID = await invite(other, "unrelated@example.test", restrictedRole);
-await invite(recipient, recipientEmail);
+await invite(recipient, accountAccessEval ? "casey@example.test" : recipientEmail);
+if (accountAccessEval) {
+  await runAccountAccessEval();
+  process.exit(0);
+}
+
 await call(scoped(owner, initialAccount.id), "console/bootstrap", undefined, 404);
 for (const user of [ownerID, reviewerID, otherID]) {
   await call(admin, accountMembers(initialAccount.id, user), {}, 204);
@@ -430,6 +469,18 @@ assert.equal(transcriptGET.headers.get("etag"), null);
 assert.equal((await transcriptGET.json()).data.gj_thread_message.length, 4);
 console.log("Luna distinguished the recorded reading from a fresh database aggregate in the recipient’s private thread.");
 
+const routineAccess = `accounts/${routineAccount}/account-access`;
+const beforeCeiling = (await call(admin, routineAccess)).policy;
+const narrowedCeiling = await editAccess(admin, routineAccess, beforeCeiling, { ...beforeCeiling, source_ceiling: { main: false } });
+assert.equal((await openReport(recipient, secondNotice)).value, secondReport.value);
+assert.deepEqual(await getConversation(recipient), { gj_thread: [], gj_thread_message: [], gj_thread_run: [] });
+await ask(recipient, "What was the latest reading?", 404);
+await call(recipient, replay, undefined, 404);
+const { data: narrowedConversation } = await call(recipient, threadEndpoint, {});
+assert.notEqual(narrowedConversation.id, conversation.id);
+await editAccess(admin, routineAccess, narrowedCeiling, beforeCeiling);
+console.log("The report stayed readable after narrowing its account ceiling, and its old follow-up transcript became unavailable.");
+
 async function assertReportRevocation(session, thread, revoke) {
   const inFlight = await fetch(base + "/api/v1/accounts/" + routineAccount + "/agent", {
     method: "POST",
@@ -605,4 +656,209 @@ console.log("Offboarding invalidated the old session. Re-inviting the same email
   assert.deepEqual((await gql(owner, 'query ($id: String!) { gj_thread(where:{id:{eq:$id}}) {id} }',
     { id: originalThread })).gj_thread, []);
   console.log("Withdrawing the requester’s membership cancelled queued background access before Luna ran. A new membership did not restore the old review.");
+}
+
+async function runAccountAccessEval() {
+  const { id } = await call(admin, "accounts", { name: "Access pilot", restricted: true }, 201);
+  const access = `accounts/${id}/account-access`;
+  const initialData = await call(admin, access);
+  assert(initialData.policy.restricted);
+  assert.deepEqual(initialData.policy.source_ceiling, {});
+  assert.deepEqual(initialData.policy.labels, []);
+  await call(owner, access, undefined, 404);
+  const grant = (user, role) => call(admin, `accounts/${id}/account-members?user_id=${user}&role=${role}`, {}, 204);
+  const requester = (await call(owner, "accounts")).user_id;
+  const expert = (await call(reviewer, "accounts")).user_id;
+  const observer = (await call(other, "accounts")).user_id;
+  await grant(requester, "member");
+  await grant(expert, "admin");
+  await grant(observer, "member");
+  await call(admin, accountMembers(initialAccount.id, requester), {}, 204);
+  await call(admin, accountMembers(initialAccount.id, expert), {}, 204);
+  for (const session of [owner, reviewer, other]) session.account = id;
+  assert(!JSON.stringify(await gql(owner, "query { gj_catalog { id } }")).includes("receivables"));
+  await gql(owner, "query { receivables { id } }", {}, true);
+
+  const accessState = await call(admin, access);
+  const versions = new Map([[accessState.policy.version, accessState.policy]]);
+  const save = async (session, policy, status = 200, comment, members) => {
+    const previous = versions.get(policy.version);
+    assert(previous, "Missing draft baseline");
+    const result = await editAccess(session, access, previous, policy, status, comment, members);
+    if (status === 200) versions.set(result.version, result);
+    return result;
+  };
+
+  const membership = (id) => accessState.members.find((member) => member.user_id === id).membership_id;
+  const rmid = membership(requester), emid = membership(expert), omid = membership(observer);
+  const accountAdminView = await call(reviewer, access);
+  assert.equal(accountAdminView.can_manage_ceiling, false);
+  assert.deepEqual(accountAdminView.sources || [], []);
+  assert.equal(accessState.can_manage_ceiling, true);
+  await call(owner, access, undefined, 404);
+  await call(reviewer, `accounts/${initialAccount.id}/account-access`, undefined, 404);
+  await call(reviewer, accountMembers(initialAccount.id, observer), {}, 404);
+  await call(reviewer, "setup/roles", { name: "unauthorized_installation_role", rules: [] }, 403);
+  await call(reviewer, "accounts", { name: "Unauthorized account" }, 403);
+  await save(reviewer, { ...accessState.policy, source_ceiling: { main: true } }, 403);
+  await save(reviewer, { ...accessState.policy, label_roles: [restrictedRole] }, 403);
+  await save(reviewer, { ...accessState.policy, restricted: false }, 403);
+  const opsExcluded = await save(admin, { ...accessState.policy, source_ceiling: { main: false }, label_roles: ["user"] });
+  const billingLabel = { id: "billing_reader", name: "Billing reader", role: "user", sources: { main: false } };
+  const paidLabel = { id: "paid_billing", name: "Paid invoices only", role: restrictedRole, sources: { main: false } };
+  await save(reviewer, { ...opsExcluded, labels: [paidLabel] }, 403);
+  await save(reviewer, { ...opsExcluded, labels: [{ ...billingLabel, sources: { main: true } }] }, 403);
+  await save(reviewer, { ...opsExcluded, labels: [{ ...billingLabel, sources: { ops: false } }] }, 403);
+  const ceiling = await save(admin, { ...opsExcluded, source_ceiling: { main: false, finance: false, ops: true }, label_roles: ["user", restrictedRole, operationsRole] });
+  const caseyLabel = { id: "operations_analyst", name: "Operations analyst", role: operationsRole, sources: { main: false, finance: false, ops: true } };
+  const labeled = await save(reviewer, { ...ceiling,
+    labels: [
+      billingLabel,
+      paidLabel,
+    ],
+  });
+  assert.equal((await call(reviewer, access)).can_define_labels, true);
+  assert.equal((await call(admin, access)).can_define_labels, true);
+  await save(reviewer, { ...labeled, labels: [{ ...labeled.labels[0], sources: { main: true, ops: true } }] }, 403);
+  const invalid = accessPatch(labeled, { ...labeled, description: "Should roll back" }, "Rejected batch", [
+    { user_id: "9223372036854775807", role: "member" },
+  ]);
+  await call(reviewer, access, invalid, 400, "PATCH");
+  assert.equal((await call(admin, access)).policy.version, labeled.version);
+  const recipientID = (await call(recipient, "accounts")).user_id;
+  const assigned = await save(reviewer, { ...labeled, description: "Source access pilot",
+    labels: [billingLabel, { ...paidLabel, description: "Only paid invoices" }, caseyLabel],
+    assignments: { [rmid]: "paid_billing", [emid]: "billing_reader", [omid]: "billing_reader" },
+    teams: [{ id: "billing", name: "Billing", description: "Receivables reviewers", subjects: ["overdue receivables"], members: { [emid]: { review: true }, [omid]: {} } }],
+  }, 200, "Give Casey scoped billing access and route the first review", [
+    { user_id: recipientID, role: "member", label_id: caseyLabel.id },
+  ]);
+  const casey = scoped(recipient, id);
+  assert.equal((await call(casey, "agent/status")).role_class, operationsRole);
+  assert.deepEqual((await gql(casey, "query { receivables(id:2) { id } expenses(id:10) { id } }")).receivables, { id: 2 });
+  assert.deepEqual((await gql(casey, "query { expenses(id:10) { amount_cents } }")).expenses, { amount_cents: 2795 });
+  const updateTicket = 'mutation { tickets(id:501, update:{status:"triaged"}) { id status } }';
+  assert.deepEqual((await gql(casey, updateTicket)).tickets, { id: 501, status: "triaged" });
+  for (const query of [
+    'mutation { receivables(id:2, update:{payment_state:"open"}) { id } }',
+    'mutation { expenses(id:10, update:{amount_cents:0}) { id } }',
+  ]) await gql(casey, query, {}, /unavailable for this operation/);
+  for (const query of [
+    'mutation { tickets(insert:{id:503,status:"open"}) { id } }',
+    'mutation { tickets(where:{id:{eq:501}}, upsert:{id:501,status:"open"}) { id } }',
+    'mutation { tickets(id:501, delete:true) { id } }',
+  ]) await gql(casey, query, {}, /blocked: tickets/);
+  await gql(casey, 'mutation { ops_settings(id:1, update:{value:"changed"}) { id } }', {}, /ops_settings.*(not found|does not exist)|blocked: ops_settings/);
+  const ticketStatus = execFileSync("sqlite3", [join(scratch, "ops.sqlite"), "SELECT status FROM tickets WHERE id=501"], { encoding: "utf8" }).trim();
+  assert.equal(ticketStatus, "triaged");
+  const financeAccount = await call(admin, "accounts", { name: "Finance only", restricted: true }, 201);
+  const financeAccess = `accounts/${financeAccount.id}/account-access`;
+  const financePolicy = (await call(admin, financeAccess)).policy;
+  await editAccess(admin, financeAccess, financePolicy, {
+    ...financePolicy, source_ceiling: { finance: false }, label_roles: ["user"],
+    labels: [{ ...caseyLabel, name: "Finance reader", role: "user", sources: { finance: false } }],
+  }, 200, "Assign Casey a different label in Finance", [{ user_id: recipientID, role: "member", label_id: caseyLabel.id }]);
+  const caseyFinance = scoped(recipient, financeAccount.id);
+  assert.equal((await call(caseyFinance, "agent/status")).role_class, "user");
+  assert.deepEqual((await gql(caseyFinance, "query { expenses(id:10) { id } }")).expenses, { id: 10 });
+  await gql(caseyFinance, updateTicket, {}, true);
+  const caseyMemberships = (await call(recipient, "accounts")).accounts;
+  const financeMembership = caseyMemberships.find((account) => account.id === financeAccount.id).membership_id;
+  const caseyOpsGrant = caseyMemberships.find((account) => account.id === id).membership_id;
+  await call(reviewer, access, { version: assigned.version, assignments: { [financeMembership]: caseyLabel.id } }, 400, "PATCH");
+  await call(reviewer, access, { version: assigned.version, team_members: [{ team_id: "billing", membership_id: financeMembership, rights: { review: true } }] }, 400, "PATCH");
+  console.log("Casey used one account label to read Billing and Finance and update tickets. Other Ops writes and Billing and Finance writes were blocked.");
+  const history = await call(reviewer, access + "?history=1");
+  assert.equal(history.events[0].comment, "Give Casey scoped billing access and route the first review");
+  assert.equal(history.events[0].user_id, expert);
+  assert.equal(history.events[0].membership_id, emid);
+  assert.equal(history.events[0].version, assigned.version);
+  const auditDetail = await call(reviewer, access + "?history_event=" + history.events[0].id);
+  await call(reviewer, `accounts/${initialAccount.id}/account-access?history_event=${history.events[0].id}`, undefined, 404);
+  assert(auditDetail.changes.some((change) => change.resource === "label_assignment"));
+  assert(auditDetail.changes.some((change) => change.resource === "team_member"));
+  assert(auditDetail.changes.some((change) => change.resource === "membership" && change.after.user_id === recipientID));
+  assert(auditDetail.changes.some((change) => change.after?.description === "Only paid invoices"));
+  await call(owner, access + "?history=1", undefined, 404);
+  await save(reviewer, labeled, 409);
+  assert.equal((await call(owner, "agent/status")).role_class, restrictedRole);
+  assert.equal((await call(scoped(owner, initialAccount.id), "agent/status")).role_class, "user");
+  const paid = await gql(owner, "query { receivables { id payment_state } }");
+  assert.deepEqual(paid.receivables, [{ id: 2, payment_state: "paid" }]);
+  await gql(owner, "query { tickets { id } }", {}, true);
+  await gql(owner, 'mutation { receivables(id:2, update:{payment_state:"open"}) {id} }', {}, true);
+  assert.equal((await gql(scoped(owner, initialAccount.id), "query { tickets { id } }")).tickets.length, 2);
+  const catalog = await gql(owner, "query { gj_catalog { id kind title } }");
+  assert(!JSON.stringify(catalog).includes("tickets"));
+  assert(!JSON.stringify(catalog).includes("ops.sqlite"));
+  console.log("The billing label applied only in its account, intersected the existing row role, hid Ops and blocked writes.");
+
+  const boot = await call(owner, "console/bootstrap");
+  assert.equal(boot.team_names["team:billing"], "Billing");
+  assert.equal((await call(owner, "agent/status")).model, "gpt-6-luna");
+  assert.equal((await call(owner, "agent/status")).selection?.model, "jev-latest");
+  const input = { goal: "Report the sum of amount_cents for paid receivables only, in cents." };
+  const drafted = await call(owner, api, { action: "draft", plan: input });
+  assert.match(drafted.query, /sum_amount_cents/i);
+  const plan = { ...input, name: "Paid billing", query: drafted.query, cadence: "weekly", day: "1", time: "09:00", timezone: "UTC" };
+  const sample = await call(owner, api, { action: "preview", plan });
+  const cents = execFileSync("sqlite3", [source, "SELECT SUM(amount_cents) FROM receivables WHERE payment_state='paid'"], { encoding: "utf8" }).trim();
+  assert.equal(sample.value, cents);
+  const sent = await call(owner, api, { action: "send", plan, route: "team:billing", request_id: "billing-review" });
+  const initialAccess = `accounts/${initialAccount.id}/account-access`;
+  const otherAccount = await call(admin, initialAccess);
+  const otherReviewer = otherAccount.members.find((member) => member.user_id === expert).membership_id;
+  await editAccess(admin, initialAccess, otherAccount.policy, { ...otherAccount.policy, teams: [{ id: "billing", name: "Separate billing team",
+    members: { [otherReviewer]: { review: true, publish: true } } }] });
+  assert.deepEqual((await readReview(scoped(reviewer, initialAccount.id), sent.id)).gj_review, [],
+    "The same team ID and a reviewer grant in another account cannot expose this review.");
+  const [incoming] = (await readReview(reviewer, sent.id)).gj_review;
+  assert(incoming?.actions.includes("answer"));
+  assert.equal(incoming.detail.route_label, "Billing");
+  assert.deepEqual((await readReview(other, sent.id)).gj_review, [], "Team membership does not confer reviewer rights.");
+  assert(!JSON.stringify(incoming.detail).includes(cents), "A review does not expose the data preview.");
+  const suggested = (await mutate(reviewer, incoming, "match", { value: "The calculation looks good; go ahead with the schedule." })).gj_review;
+  assert.equal(suggested.detail.choice, approve);
+  assert.equal((await latest(sent.id)).status, "needs_review");
+  await mutate(reviewer, incoming, "answer", { value: approve });
+  const ready = await latest(sent.id);
+  assert(ready.actions.includes("schedule_routine"));
+  console.log("Luna calculated the expected result. Jev suggested approval in the existing Inbox, and the designated team reviewer made the decision.");
+
+  console.log("The access batch committed membership, label, and team changes with one attributed audit entry. An invalid batch left no changes.");
+  const noReviewer = await save(admin, { ...assigned, teams: [{ ...assigned.teams[0], members: { [omid]: { review: true }, [emid]: {} } }] });
+  assert(!(await latest(sent.id)).actions.includes("schedule_routine"), "A revoked reviewer's pending authority must not enable scheduling.");
+  await mutate(owner, ready, "schedule_routine", {}, true);
+  const noBilling = await save(admin, { ...noReviewer, source_ceiling: { ops: true } });
+  assert(noBilling.labels.every((label) => !Object.hasOwn(label.sources, "main")));
+  await gql(owner, "query { receivables { id } }", {}, true);
+  await gql(casey, "query { expenses { id } }", {}, true);
+  const allowBillingAgain = await save(admin, { ...noBilling, source_ceiling: { ops: true, main: false } });
+  await gql(owner, "query { receivables { id } }", {}, true);
+  const reassigned = await save(reviewer, { ...allowBillingAgain, labels: [billingLabel, paidLabel] });
+  assert.deepEqual((await gql(owner, "query { receivables { id } }")).receivables, [{ id: 2 }]);
+  await save(reviewer, { ...reassigned, assignments: { [emid]: "billing_reader", [omid]: "billing_reader" } });
+  await gql(owner, "query { receivables { id } }", {}, true);
+  assert.equal((await gql(scoped(owner, initialAccount.id), "query { receivables { count_id } }")).receivables[0].count_id, 5);
+  await call(admin, accountMembers(id, expert), {}, 204, "DELETE");
+  await call(reviewer, access, undefined, 404);
+  await save(reviewer, reassigned, 404);
+  assert.equal((await gql(scoped(reviewer, initialAccount.id), "query { receivables { count_id } }")).receivables[0].count_id, 5);
+  await grant(expert, "member");
+  await call(reviewer, access, undefined, 404);
+  await gql(reviewer, "query { receivables { id } }", {}, true);
+  const beforeWithdrawal = (await call(admin, access)).policy;
+  await editAccess(admin, access, beforeWithdrawal, {
+    ...beforeWithdrawal,
+    labels: [...beforeWithdrawal.labels, { ...caseyLabel, sources: { ops: true } }],
+    assignments: { ...beforeWithdrawal.assignments, [caseyOpsGrant]: caseyLabel.id },
+  }, 200, "Restore Casey's scoped Ops access before verifying withdrawal");
+  assert.equal((await gql(casey, updateTicket)).tickets.status, "triaged");
+  await call(admin, accountMembers(id, recipientID), {}, 204, "DELETE");
+  await call(casey, "graphql", { query: updateTicket }, 404);
+  assert.deepEqual((await gql(caseyFinance, "query { expenses(id:10) { id } }")).expenses, { id: 10 });
+  await grant(recipientID, "member");
+  assert.notEqual((await call(recipient, "accounts")).accounts.find((account) => account.id === id).membership_id, caseyOpsGrant);
+  await gql(casey, updateTicket, {}, true);
+  console.log("Casey lost an active Ops write grant and retained Finance access. Rejoining did not revive the write grant. A removed admin kept their other membership and lost account administration.");
 }

@@ -219,9 +219,15 @@ func (s *graphjinService) callerIsAdmin(ctx context.Context) bool {
 	if ctx == nil || ctx.Value(core.UserIDKey) == nil {
 		return false
 	}
-	role := runtimeRoleClass(ctx)
+	return s.configuredAdminRole(runtimeRoleClass(ctx))
+}
+
+func (s *graphjinService) configuredAdminRole(role string) bool {
+	if s == nil || s.conf() == nil || strings.TrimSpace(role) == "" {
+		return false
+	}
 	for _, admin := range s.conf().Core.EffectiveIdentityConfig().AdminRoles {
-		if strings.EqualFold(strings.TrimSpace(admin), role) {
+		if strings.EqualFold(strings.TrimSpace(admin), strings.TrimSpace(role)) {
 			return true
 		}
 	}

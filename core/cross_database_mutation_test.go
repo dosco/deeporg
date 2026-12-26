@@ -287,3 +287,39 @@ func mutationContext(t *testing.T) context.Context {
 	ctx := context.WithValue(t.Context(), UserIDKey, 1)
 	return context.WithValue(ctx, IdentityVarsKey, map[string]any{"account_id": 1})
 }
+
+func TestAccountSourceAccessChecksEveryRootBeforeWriting(t *testing.T) {
+	e := newCrossDatabaseEngine(t, func(c *Config) {
+		c.Tables = []Table{{Name: "tickets", Source: "app",
+			Columns: []Column{{Name: "id", ForeignKey: "ledger:notes.id"}}}}
+	})
+	user := mutationContext(t)
+	restricted := WithRequestAccess(user, RequestAccess{Sources: map[string]bool{"app": true}})
+	for _, query := range []string{
+		`query { notes { body } }`,
+		`query { tickets(id: 1) { id notes { body } } }`,
+	} {
+		if _, err := e.gj.GraphQL(restricted, query, nil, nil); err == nil || !strings.Contains(err.Error(), "ledger") {
+			t.Fatalf("expected source refusal for %s: %v", query, err)
+		}
+	}
+	if _, err := e.gj.Subscribe(restricted, `subscription { notes { body } }`, nil, nil); err == nil {
+		t.Fatal("subscription read from a denied source")
+	}
+	if res, err := e.gj.GraphQL(restricted, "query IntrospectionQuery { __schema { types { name } } }", nil, nil); err != nil || strings.Contains(string(res.Data), `"notes"`) {
+		t.Fatalf("introspection exposed denied source: %v", err)
+	}
+	readLedger := WithRequestAccess(user, RequestAccess{Sources: map[string]bool{"app": true, "ledger": false}})
+	if _, err := e.gj.GraphQL(readLedger, crossDatabaseWrite, nil, nil); err == nil {
+		t.Fatal("a read-only source accepted a write")
+	}
+	if e.ticketStatus(t, 1) != "open" || e.noteCount(t) != 1 {
+		t.Fatal("the approved half ran before the denied half was checked")
+	}
+	if _, err := e.gj.GraphQL(readLedger, `mutation { tickets(id: 1, update: {status: "resolved"}) { id notes { body } } }`, nil, nil); err != nil {
+		t.Fatalf("write to app with read-only ledger join: %v", err)
+	}
+	if e.ticketStatus(t, 1) != "resolved" || e.noteCount(t) != 1 {
+		t.Fatal("the source policy did not distinguish read and write")
+	}
+}

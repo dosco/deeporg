@@ -33,7 +33,7 @@ func (s *graphjinService) decisionActions(ctx context.Context, q humanReview) []
 	if q.RuleShare != "" {
 		return []string{"keep_case"}
 	}
-	r, ok := s.reviewRoute(q.Route)
+	r, ok := s.reviewRouteFor(ctx, q.Route)
 	if !ok || !reusableDecision(q) || r.Group != q.Group || r.RuleTeam == "" ||
 		!s.canChangeMetric(ctx, systemActionUpdate) || !slices.Contains(s.metricTeams(ctx), r.RuleTeam) ||
 		!slices.Contains(s.reviewRouteNames(ctx), r.Name) || len(q.History) >= 60 {
@@ -46,7 +46,7 @@ func (s *graphjinService) decisionActions(ctx context.Context, q humanReview) []
 }
 
 func (s *graphjinService) decisionDetails(ctx context.Context, q humanReview, detail map[string]any) {
-	r, ok := s.reviewRoute(q.Route)
+	r, ok := s.reviewRouteFor(ctx, q.Route)
 	if q.RuleShare != "" {
 		detail["shared"] = true
 		if ok && q.RuleShare == s.decisionConsent(q, r) {
@@ -84,7 +84,7 @@ func (s *graphjinService) decisionRows(ctx context.Context, ns, kind, id string)
 	}
 	patterns := map[string]*pattern{}
 	for _, q := range cases {
-		r, ok := s.reviewRoute(q.Route)
+		r, ok := s.reviewRouteFor(ctx, q.Route)
 		if !ok || r.Group != q.Group || !reusableDecision(q) || !q.owned(ctx) || q.Namespace != ns {
 			continue
 		}
@@ -102,7 +102,7 @@ func (s *graphjinService) decisionRows(ctx context.Context, ns, kind, id string)
 		}
 		detail := map[string]any{"route": q.Route, "question": q.Question, "options": q.Options, "answer": q.Answer}
 		s.decisionDetails(ctx, q, detail)
-		if r, ok := s.reviewRoute(q.Route); ok && q.Group == r.Group && reusableDecision(q) {
+		if r, ok := s.reviewRouteFor(ctx, q.Route); ok && q.Group == r.Group && reusableDecision(q) {
 			if p := patterns[ruleKey(ctx, ns, r, q)]; p != nil && p.total > 1 {
 				detail["personal_matches"], detail["personal_cases"] = p.answers[q.Answer], p.total
 			}
@@ -131,7 +131,7 @@ func (s *graphjinService) ruleDestinations(ctx context.Context) []ReviewRoute {
 	}
 	teams := s.metricPublishingTeams(ctx)
 	var routes []ReviewRoute
-	for _, r := range s.conf().ReviewRoutes {
+	for _, r := range s.reviewRoutesFor(ctx) {
 		if r.RuleTeam != "" && reviewGroup(ctx, r.Group) && slices.Contains(teams, r.RuleTeam) {
 			routes = append(routes, r)
 		}

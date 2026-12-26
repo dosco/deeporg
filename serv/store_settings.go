@@ -52,7 +52,13 @@ var storedConfigRefusedKeys = []string{
 
 // storedConfigRecord atomically stores the encrypted document and its credentials.
 type storedConfigRecord struct {
-	Sealed string `json:"sealed"`
+	Sealed            string `json:"sealed"`
+	Format            int    `json:"format,omitempty"`
+	SourceCount       int    `json:"source_count,omitempty"`
+	SourcesPresent    bool   `json:"sources_present,omitempty"`
+	sources           []storedSourceDefinition
+	CompilerRuleCount int `json:"compiler_rule_count,omitempty"`
+	roles             []storedCompilerRule
 	// The sealed document holds references. Its separately encrypted values
 	// travel with the same database version and compare-and-swap.
 	Credentials map[string]string `json:"credentials,omitempty"`
@@ -217,18 +223,8 @@ func WriteStoredConfig(ctx context.Context, path, sealKey, doc string) error {
 }
 
 func readStoredConfig(ctx context.Context, st *sqlAuthStore, sealKey string) (string, error) {
-	row, err := st.get(ctx, storedConfigKind, storedConfigID)
-	if err != nil || row == nil {
-		return "", err
-	}
-	var record storedConfigRecord
-	if err := json.Unmarshal(row.data, &record); err != nil {
-		return "", err
-	}
-	if record.Sealed == "" {
-		return "", nil
-	}
-	return openStoredConfig(sealKey, record.Sealed)
+	doc, _, err := readStoredConfigWithVersion(ctx, st, sealKey)
+	return doc, err
 }
 
 func writeStoredConfig(ctx context.Context, st *sqlAuthStore, sealKey, doc string) error {
@@ -239,7 +235,10 @@ func writeStoredConfig(ctx context.Context, st *sqlAuthStore, sealKey, doc strin
 	if err != nil {
 		return err
 	}
-	return st.upsert(ctx, storedConfigKind, storedConfigID, record, time.Time{})
+	_, err = commitCompilerConfig(ctx, st, record, func(writer *sqlAuthStore) (string, error) {
+		return "", writer.upsert(ctx, storedConfigKind, storedConfigID, record, time.Time{})
+	})
+	return err
 }
 
 // storedSecretKind marks a single secret kept in the store, such as the model
@@ -445,6 +444,12 @@ func initSQLAuthStore(ctx context.Context, db *sql.DB, dbType, schema, where str
 	}
 	if err := migrateAuthStoreSchema(ctx, db, dbType, schema); err != nil {
 		return nil, fmt.Errorf("store %s: %s", where, redactRuntimeError(err))
+	}
+	if err := createCompilerRules(ctx, db, dbType, schema); err != nil {
+		return nil, err
+	}
+	if err := createStoredSources(ctx, db, dbType, schema); err != nil {
+		return nil, err
 	}
 	return newSQLAuthStore(db, dbType, schema), nil
 }

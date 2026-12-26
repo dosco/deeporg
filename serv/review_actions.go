@@ -7,6 +7,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/dosco/graphjin/core/v4"
 )
 
 const (
@@ -100,7 +102,7 @@ func (s *graphjinService) sendReview(ctx context.Context, ns string, cmd reviewC
 	if err != nil || len(turns) != 1 {
 		return nil, errReviewAccess
 	}
-	route, _ := s.reviewRoute(cmd.Route)
+	route, _ := s.reviewRouteFor(ctx, cmd.Route)
 	now := time.Now().UTC()
 	q := work
 	q.GoalSeq = intFromAny(turns[0]["seq"])
@@ -208,7 +210,7 @@ func (s *graphjinService) reviewActionsForWork(ctx context.Context, q humanRevie
 				if q.Workflow == nil && q.Ranking == "" && len(q.History) < reviewCoordinationLimit && slices.ContainsFunc(routes, func(name string) bool { return name != q.Route }) {
 					out = append(out, "redirect")
 				}
-				r, ok := s.reviewRoute(q.Route)
+				r, ok := s.reviewRouteFor(ctx, q.Route)
 				if q.Status == reviewContext && ok && r.Group == q.Group && slices.Contains(routes, q.Route) {
 					out = append(out, "context")
 				}
@@ -272,6 +274,15 @@ func (s *graphjinService) reviewView(ctx context.Context, q humanReview, now tim
 		state = reviewExpired
 	}
 	detail := map[string]any{"route": q.Route, "question": q.Question, "options": q.Options, "context": q.Context, "requester_ref": safeArtifactIdentity(q.Owner, false)}
+	if names := workspaceTeamNames(ctx); len(names) != 0 {
+		detail["route_names"] = names
+		if name := names[q.Route]; name != "" {
+			detail["route_label"] = name
+		}
+	}
+	if mine && (state == reviewDraft || slices.Contains(actions, "redirect")) {
+		detail["routes"] = append([]string{}, s.reviewRouteNames(ctx)...)
+	}
 	row := map[string]any{"id": q.ID, "kind": "question", "title": q.Question, "version": q.Version, "status": state, "direction": "incoming",
 		"actions": actions, "detail": detail, "created_at": notificationTime(q.Created), "expires_at": notificationTime(q.Expires)}
 	if p := q.RoutineSetup; p != nil {
@@ -344,7 +355,7 @@ func (s *graphjinService) reviewView(ctx context.Context, q humanReview, now tim
 			history[i].Key = ""
 		}
 		detail["history"] = history
-		r, ok := s.reviewRoute(q.Route)
+		r, ok := s.reviewRouteFor(ctx, q.Route)
 		detail["route_unavailable"] = q.Status != reviewDraft && (!ok || r.Group != q.Group)
 		if q.RoutineSetup != nil {
 			detail["route_unavailable"] = !s.firstRoutineDestinationCurrent(ctx, q)
@@ -356,7 +367,7 @@ func (s *graphjinService) reviewView(ctx context.Context, q humanReview, now tim
 }
 
 func (s *graphjinService) reviewDecision(ctx context.Context, ns string, cmd reviewCommand) (map[string]any, error) {
-	if !s.reviewAllowed(ctx, systemActionRead) || !s.reviewAllowed(ctx, systemActionUpdate) {
+	if !core.SourceAccessStillCurrent(ctx) || !s.reviewAllowed(ctx, systemActionRead) || !s.reviewAllowed(ctx, systemActionUpdate) {
 		return nil, errReviewAccess
 	}
 	if !strings.HasPrefix(cmd.ID, "question_") {
@@ -402,7 +413,7 @@ func (s *graphjinService) reviewDecision(ctx context.Context, ns string, cmd rev
 	}
 	switch cmd.Action {
 	case "share_decision":
-		route, _ := s.reviewRoute(q.Route)
+		route, _ := s.reviewRouteFor(ctx, q.Route)
 		if cmd.Target != s.decisionConsent(*q, route) {
 			return nil, errReviewStale
 		}
@@ -436,7 +447,7 @@ func (s *graphjinService) reviewDecision(ctx context.Context, ns string, cmd rev
 		}
 		q.Status, q.Followup = reviewContext, cmd.Value
 	case "context":
-		r, ok := s.reviewRoute(q.Route)
+		r, ok := s.reviewRouteFor(ctx, q.Route)
 		destination := ok && r.Group == q.Group
 		if q.RoutineSetup != nil {
 			destination = s.firstRoutineDestinationCurrent(ctx, *q)
@@ -451,7 +462,7 @@ func (s *graphjinService) reviewDecision(ctx context.Context, ns string, cmd rev
 		if cmd.Route == q.Route || !slices.Contains(s.reviewRouteNames(ctx), cmd.Route) {
 			return nil, errReviewAccess
 		}
-		r, _ := s.reviewRoute(cmd.Route)
+		r, _ := s.reviewRouteFor(ctx, cmd.Route)
 		q.Route, q.Group, q.Context, q.Followup, q.Status = r.Name, r.Group, "", "", reviewWaiting
 		if q.Delegation != nil {
 			q.Delegation, q.ManualOnly = nil, true
@@ -523,7 +534,7 @@ func (s *graphjinService) questionRows(ctx context.Context, ns, id, thread strin
 	args := `where: {requester:{eq:$requester},state:{in:["draft","needs_review","needs_context","queued","ready","running","failed"]}}`
 	vars := map[string]any{"requester": reviewKey(account, ns, user)}
 	var routes []string
-	for _, r := range s.conf().ReviewRoutes {
+	for _, r := range s.reviewRoutesFor(ctx) {
 		if reviewGroup(ctx, r.Group) {
 			routes = append(routes, reviewKey(account, ns, r.Name, r.Group))
 		}

@@ -151,12 +151,12 @@ func (ms *mcpServer) handleExecuteGraphQL(ctx context.Context, req mcp.CallToolR
 
 	result := ExecuteResult{}
 	if err != nil {
-		result.Errors = []ErrorInfo{ms.errorInfo(query, err.Error(), "execute_graphql")}
+		result.Errors = []ErrorInfo{ms.errorInfo(ctx, query, err.Error(), "execute_graphql")}
 	} else {
 		// Replace encrypted cursors with short numeric IDs for LLM-friendly responses
 		result.Data = ms.processCursorsForMCP(ctx, res.Data)
 		for _, e := range res.Errors {
-			result.Errors = append(result.Errors, ms.errorInfoFromCoreError(query, e, "execute_graphql"))
+			result.Errors = append(result.Errors, ms.errorInfoFromCoreError(ctx, query, e, "execute_graphql"))
 		}
 		result = attachExecuteTruncation(result, res)
 	}
@@ -216,12 +216,12 @@ func (ms *mcpServer) handleExecuteSavedQuery(ctx context.Context, req mcp.CallTo
 
 	result := ExecuteResult{}
 	if err != nil {
-		result.Errors = []ErrorInfo{ms.errorInfo("", err.Error(), "execute_saved_query")}
+		result.Errors = []ErrorInfo{ms.errorInfo(ctx, "", err.Error(), "execute_saved_query")}
 	} else {
 		// Replace encrypted cursors with short numeric IDs for LLM-friendly responses
 		result.Data = ms.processCursorsForMCP(ctx, res.Data)
 		for _, e := range res.Errors {
-			result.Errors = append(result.Errors, ms.errorInfoFromCoreError("", e, "execute_saved_query"))
+			result.Errors = append(result.Errors, ms.errorInfoFromCoreError(ctx, "", e, "execute_saved_query"))
 		}
 		result = attachExecuteTruncation(result, res)
 	}

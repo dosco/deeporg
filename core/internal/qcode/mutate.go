@@ -285,10 +285,89 @@ func (co *Compiler) compileMutation(qc *QCode,
 		}
 	}
 	qc.Mutates = mutates
+	if err := co.checkMutationPermissions(qc, role); err != nil {
+		return err
+	}
 	if err := checkBulkUpdateMutates(qc); err != nil {
 		return err
 	}
 	return co.configureInsertConflict(qc)
+}
+
+// A mutation target can appear in the input without appearing in the result
+// selection, so the selector's role check cannot authorize the whole plan.
+func (co *Compiler) checkMutationPermissions(qc *QCode, role string) error {
+	for _, m := range qc.Mutates {
+		var operation QType
+		switch m.Type {
+		case MTInsert:
+			operation = QTInsert
+		case MTUpdate:
+			operation = QTUpdate
+		case MTUpsert:
+			operation = QTUpsert
+		case MTDelete:
+			operation = QTDelete
+		case MTConnect, MTDisconnect:
+			operation = QTQuery
+			if co.linkUpdatesTarget(qc, m) {
+				operation = QTUpdate
+			}
+		default:
+			continue
+		}
+		tr := co.getRole(role, m.Ti.Schema, m.Ti.Name, m.Ti.Name)
+		if tr.isBlocked(operation) || (m.Ti.Blocked && !tr.allowsBlockedTable(operation)) {
+			return fmt.Errorf("%s blocked: %s (role: %s)", operation, m.Ti.Name, role)
+		}
+	}
+	return nil
+}
+
+func (co *Compiler) linkUpdatesTarget(qc *QCode, m Mutate) bool {
+	switch co.s.DBType() {
+	case "postgres", "", "redshift":
+		// One-to-many modifiers supply values to the parent write. The
+		// one-to-one statement updates the related row itself.
+		return m.Rel.Type == sdata.RelOneToOne
+	case "mongodb":
+		if qc.SType == QTInsert {
+			return m.ParentID != -1 && qc.Mutates[m.ParentID].Ti.Name == m.Ti.Name
+		}
+		if m.ParentID == -1 || m.Rel.Type == sdata.RelNone {
+			return true
+		}
+		if m.Rel.Type == sdata.RelOneToOne {
+			return m.Rel.Left.Ti.Name == m.Ti.Name
+		}
+		return m.Rel.Right.Ti.Name == m.Ti.Name
+	case "sqlite":
+		if m.Type == MTDisconnect {
+			return true
+		}
+		for id := range m.DependsOn {
+			parent := qc.Mutates[id].Ti.Name
+			if m.Rel.Left.Col.Table != m.Rel.Right.Col.Table &&
+				(parent == m.Rel.Right.Col.Table && !m.Rel.Right.Col.PrimaryKey ||
+					parent == m.Rel.Left.Col.Table && !m.Rel.Left.Col.PrimaryKey) {
+				continue
+			}
+			return true
+		}
+		return false
+	case "mysql", "mariadb", "mssql", "oracle", "snowflake":
+		if m.Type == MTDisconnect {
+			return true
+		}
+		for id := range m.DependsOn {
+			if qc.Mutates[id].Ti.Name == m.Rel.Right.Col.Table {
+				return true
+			}
+		}
+		return false
+	default:
+		return true
+	}
 }
 
 // Only mutation targets are rows. JSON and array columns may hold arbitrary

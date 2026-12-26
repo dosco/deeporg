@@ -4,9 +4,11 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
+	"reflect"
 	"testing"
 
 	"github.com/dosco/graphjin/serv/v4"
+	"gopkg.in/yaml.v3"
 )
 
 func TestImportStoredConfigChecksVersionAndReturnsNewVersion(t *testing.T) {
@@ -15,6 +17,23 @@ func TestImportStoredConfigChecksVersionAndReturnsNewVersion(t *testing.T) {
 	sc := &startConfig{
 		SecretKey: "test-secret-key-for-import-cas-checks",
 		Store:     storePath,
+	}
+	assertStoredConfig := func(want string) {
+		t.Helper()
+		got, err := serv.ReadStoredConfig(ctx, storePath, sc.sealKey())
+		if err != nil {
+			t.Fatal(err)
+		}
+		var actual, expected map[string]any
+		if err := yaml.Unmarshal([]byte(got), &actual); err != nil {
+			t.Fatal(err)
+		}
+		if err := yaml.Unmarshal([]byte(want), &expected); err != nil {
+			t.Fatal(err)
+		}
+		if !reflect.DeepEqual(actual, expected) {
+			t.Fatalf("stored config = %q, want %q", got, want)
+		}
 	}
 
 	version, err := serv.StoredConfigVersion(ctx, storePath)
@@ -43,9 +62,7 @@ func TestImportStoredConfigChecksVersionAndReturnsNewVersion(t *testing.T) {
 			t.Fatalf("config %q should fail validation before writing, got %v", invalid, err)
 		}
 	}
-	if got, err := serv.ReadStoredConfig(ctx, storePath, sc.sealKey()); err != nil || got != imported {
-		t.Fatalf("invalid config replaced the source: %q (err=%v)", got, err)
-	}
+	assertStoredConfig(imported)
 
 	// Simulate another writer advancing the store after import read its version.
 	const concurrent = "sources:\n  - name: concurrent\n    kind: database\n    type: sqlite\n    path: /tmp/concurrent.db\n"
@@ -55,7 +72,5 @@ func TestImportStoredConfigChecksVersionAndReturnsNewVersion(t *testing.T) {
 	if _, err := importStoredConfig(ctx, sc, imported, newVer); !errors.Is(err, serv.ErrStoredConfigChanged) {
 		t.Fatalf("stale import got err=%v, want ErrStoredConfigChanged", err)
 	}
-	if got, err := serv.ReadStoredConfig(ctx, storePath, sc.sealKey()); err != nil || got != concurrent {
-		t.Fatalf("concurrent write was overwritten: %q (err=%v)", got, err)
-	}
+	assertStoredConfig(concurrent)
 }

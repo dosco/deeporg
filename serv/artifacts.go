@@ -1041,12 +1041,9 @@ func (s *graphjinService) identityRoleIsAdmin(ctx context.Context) bool {
 	case string:
 		roles = append(roles, rs)
 	}
-	admins := s.conf().Core.EffectiveIdentityConfig().AdminRoles
 	for _, role := range roles {
-		for _, admin := range admins {
-			if strings.EqualFold(strings.TrimSpace(role), strings.TrimSpace(admin)) {
-				return true
-			}
+		if s.configuredAdminRole(role) {
+			return true
 		}
 	}
 	return false

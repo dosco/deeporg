@@ -299,6 +299,8 @@ type sqlAuthStore struct {
 	db     *sql.DB
 	dbType string
 	table  string
+	schema string
+	tx     *sql.Tx
 	// cache optionally fronts reads of records that never change after they
 	// are written (OAuth clients, refresh tokens). The store stays the source
 	// of truth; single-use records are never cached.
@@ -318,7 +320,7 @@ func (r *authStoreRow) expired(now time.Time) bool {
 }
 
 func newSQLAuthStore(db *sql.DB, dbType, schema string) *sqlAuthStore {
-	return &sqlAuthStore{db: db, dbType: dbType, table: artifactTableName(dbType, schema, authStoreTable)}
+	return &sqlAuthStore{db: db, dbType: dbType, schema: schema, table: artifactTableName(dbType, schema, authStoreTable)}
 }
 
 // q expands {t} to the table name and rebinds ? placeholders for postgres.
@@ -400,6 +402,13 @@ func (st *sqlAuthStore) insert(ctx context.Context, kind, id, lookupKey string, 
 	return err
 }
 
+func (st *sqlAuthStore) writeExec(ctx context.Context, query string, args ...any) (sql.Result, error) {
+	if st.tx != nil {
+		return st.tx.ExecContext(ctx, query, args...)
+	}
+	return st.db.ExecContext(ctx, query, args...)
+}
+
 func (st *sqlAuthStore) upsert(ctx context.Context, kind, id string, v any, expiresAt time.Time) error {
 	data, err := json.Marshal(v)
 	if err != nil {
@@ -413,7 +422,7 @@ func (st *sqlAuthStore) upsert(ctx context.Context, kind, id string, v any, expi
 	default:
 		query += `ON CONFLICT (kind, id) DO UPDATE SET data = excluded.data, expires_at = excluded.expires_at, updated_at = excluded.updated_at, version = {t}.version + 1`
 	}
-	_, err = st.db.ExecContext(ctx, st.q(query), kind, id, string(data), unixMilli(expiresAt), now, now)
+	_, err = st.writeExec(ctx, st.q(query), kind, id, string(data), unixMilli(expiresAt), now, now)
 	return err
 }
 
@@ -432,7 +441,7 @@ func (st *sqlAuthStore) insertIfAbsent(ctx context.Context, kind, id string, v a
 	default:
 		query += `ON CONFLICT (kind, id) DO NOTHING`
 	}
-	res, err := st.db.ExecContext(ctx, st.q(query), kind, id, string(data), unixMilli(expiresAt), now, now)
+	res, err := st.writeExec(ctx, st.q(query), kind, id, string(data), unixMilli(expiresAt), now, now)
 	if err != nil {
 		return false, err
 	}
@@ -447,7 +456,7 @@ func (st *sqlAuthStore) updateIfVersion(ctx context.Context, kind, id string, v 
 	if err != nil {
 		return false, err
 	}
-	res, err := st.db.ExecContext(ctx,
+	res, err := st.writeExec(ctx,
 		st.q(`UPDATE {t} SET data = ?, expires_at = ?, updated_at = ?, version = version + 1 WHERE kind = ? AND id = ? AND version = ?`),
 		string(data), unixMilli(expiresAt), time.Now().UnixMilli(), kind, id, expectedVersion)
 	if err != nil {

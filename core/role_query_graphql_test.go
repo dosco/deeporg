@@ -32,6 +32,28 @@ func TestGraphQLRoleQueryMatchesConfiguredRole(t *testing.T) {
 	}
 }
 
+func TestGraphQLRoleQueryUnderSourceCeiling(t *testing.T) {
+	db := newGraphQLRoleTestDB(t)
+	defer db.Close() //nolint:errcheck
+	gj, err := core.NewGraphJin(graphQLRoleTestConfig(), db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer gj.Close()
+	ctx := context.WithValue(t.Context(), core.UserIDKey, 1)
+	const query = `{ users(id: 1) { id email } }`
+	for _, tc := range []struct {
+		fixed string
+		role  string
+	}{{"", "admin"}, {"user", "user"}} {
+		scoped := core.WithRequestAccess(ctx, core.RequestAccess{Role: tc.fixed, Sources: map[string]bool{"default": false}})
+		res, err := gj.GraphQL(scoped, query, nil, nil)
+		if err != nil || res.Role() != tc.role {
+			t.Fatalf("fixed=%q: want %s role, got %+v, %v", tc.fixed, tc.role, res, err)
+		}
+	}
+}
+
 func TestGraphQLRoleQueryDefaultsToUser(t *testing.T) {
 	db := newGraphQLRoleTestDB(t)
 	defer db.Close() //nolint:errcheck

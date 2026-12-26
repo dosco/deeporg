@@ -182,13 +182,29 @@ func (s *graphjinService) injectInternalStoreRoleInto(coreConf *core.Config) {
 			blockAll(root, schema)
 		}
 	}
+	privateTables := []string{}
 	if workspaceDirectoryEnabled(s.conf()) {
-		for _, table := range []string{workspaceUsers, workspaceAccounts, workspaceMembers} {
-			if root, schema, ok := s.internalStoreRoot(table); ok {
-				blockAll(root, schema)
+		privateTables = append(privateTables, workspaceUsers, workspaceAccounts, workspaceMembers)
+		for _, entry := range workspaceAccessTables {
+			privateTables = append(privateTables, entry.name)
+		}
+	}
+	if db, kind, _, ok := s.artifactDB(); ok {
+		directory := workspaceDirectory{db: db, dbType: kind, schema: cfg.Schema}
+		for _, private := range []string{storedCompilerRulesTable, storedSourcesTable} {
+			rows, err := db.QueryContext(context.Background(), "SELECT 1 FROM "+directory.table(private)+" WHERE 1=0")
+			if err == nil {
+				_ = rows.Close()
+				privateTables = append(privateTables, private)
 			}
 		}
 	}
+	for _, table := range privateTables {
+		if root, schema, ok := s.internalStoreRoot(table); ok {
+			blockAll(root, schema)
+		}
+	}
+
 	prefix := strings.TrimSpace(cfg.Schema)
 	if prefix == "" {
 		prefix = "_graphjin"

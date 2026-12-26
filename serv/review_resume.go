@@ -29,8 +29,8 @@ func (s *graphjinService) canResumeReview(ctx context.Context, q humanReview) bo
 	if q.Reviewer != nil {
 		return s.namedReviewerCurrent(ctx, q)
 	}
-	route, ok := s.reviewRoute(q.Route)
-	return ok && route.Group == q.Group && slices.Contains(s.reviewRouteNames(ctx), q.Route)
+	route, ok := s.reviewRouteFor(ctx, q.Route)
+	return ok && route.Group == q.Group && slices.Contains(s.reviewRouteNames(ctx), q.Route) && s.workspaceTeamDecisionCurrent(ctx, q)
 }
 
 // A logged-in owner and the queue use the same conditional claim, run

@@ -58,7 +58,7 @@ func TestWriteStoredConfigIfVersionChecksAndReturnsVersions(t *testing.T) {
 	if _, err := WriteStoredConfigIfVersion(ctx, path, testSealKey, firstDoc, ver0); !errors.Is(err, ErrStoredConfigChanged) {
 		t.Fatalf("stale write got err=%v, want ErrStoredConfigChanged", err)
 	}
-	if got, err := ReadStoredConfig(ctx, path, testSealKey); err != nil || got != secondDoc {
+	if got, err := ReadStoredConfig(ctx, path, testSealKey); err != nil || !sameStoredSettings(got, secondDoc) {
 		t.Fatalf("stored doc after rejected write = %q err=%v, want %q", got, err, secondDoc)
 	}
 

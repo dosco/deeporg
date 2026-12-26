@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Runs the live lifecycle in the first account by default. Set
 # GJ_FIRST_ROUTINE_ACCOUNT=finance to run it in a separately created account.
+# GJ_ACCOUNT_ACCESS_EVAL=1 runs the account label and team lifecycle.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 repo="$(pwd)"
@@ -38,13 +39,24 @@ INSERT INTO receivables VALUES
   (1, 'overdue', 3100), (2, 'paid', 120000), (3, 'overdue', 7400),
   (4, 'pending', 20000), (5, 'overdue', 1250);
 SQL
+if [[ "${GJ_ACCOUNT_ACCESS_EVAL:-0}" == 1 ]]; then
+  sqlite3 "$scratch/ops.sqlite" <<'SQL'
+CREATE TABLE tickets (id INTEGER PRIMARY KEY, status TEXT NOT NULL);
+INSERT INTO tickets VALUES (501, 'open'), (502, 'closed');
+CREATE TABLE ops_settings (id INTEGER PRIMARY KEY, value TEXT NOT NULL);
+INSERT INTO ops_settings VALUES (1, 'manual');
+SQL
+  sqlite3 "$scratch/finance.sqlite" <<'SQL'
+CREATE TABLE expenses (id INTEGER PRIMARY KEY, amount_cents INTEGER NOT NULL);
+INSERT INTO expenses VALUES (10, 2795);
+SQL
+fi
 port="$(node --input-type=module -e 'import net from "node:net"; const s = net.createServer(); s.listen(0, "127.0.0.1", () => { console.log(s.address().port); s.close(); });')"
 go build -o "$scratch/deeporg" ./cmd
+unset GO_ENV DEEPORG_CONFIG
+export DEEPORG_STORE="$scratch/store.db" DEEPORG_SECRET_KEY="$(openssl rand -hex 32)" DEEPORG_LISTEN="127.0.0.1:$port"
 (
   cd "$scratch"
-  unset GO_ENV DEEPORG_STORE DEEPORG_SECRET_KEY
-  unset DEEPORG_CONFIG
-  export DEEPORG_STORE="$scratch/store.db" DEEPORG_SECRET_KEY="$(openssl rand -hex 32)" DEEPORG_LISTEN="127.0.0.1:$port"
   export GJ_AGENT_SELECTION_REVIEWS=true GJ_AGENT_SELECTION_PROVIDER=typesafe
   export GJ_AGENT_SELECTION_MODEL=jev-latest GJ_AGENT_SELECTION_API_KEY_ENV=TYPESAFE_API_KEY
   export GJ_ARTIFACTS_POLL_SECONDS=2

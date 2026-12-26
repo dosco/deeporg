@@ -111,6 +111,7 @@ const (
 
 type subIdentity struct {
 	values []subIdentityValue
+	access *sourceAccessScope
 }
 
 type subIdentityValue struct {
@@ -131,6 +132,9 @@ func newSubIdentity(ctx context.Context) *subIdentity {
 		IdentityRolesKey,
 	}
 	identity := &subIdentity{values: make([]subIdentityValue, 0, len(keys))}
+	if scope, ok := ctx.Value(sourceAccessKey{}).(sourceAccessScope); ok {
+		identity.access = &scope
+	}
 	for _, key := range keys {
 		if value := ctx.Value(key); value != nil {
 			identity.values = append(identity.values, subIdentityValue{key: key, value: cloneSubIdentityValue(value)})
@@ -143,6 +147,9 @@ func (identity *subIdentity) context() context.Context {
 	ctx := context.Background()
 	if identity == nil {
 		return ctx
+	}
+	if identity.access != nil {
+		ctx = context.WithValue(ctx, sourceAccessKey{}, *identity.access)
 	}
 	for _, item := range identity.values {
 		ctx = context.WithValue(ctx, item.key, cloneSubIdentityValue(item.value))
@@ -211,6 +218,15 @@ func (m *Member) Done() <-chan struct{} {
 	return m.sub.done
 }
 
+// SourceAccessCurrent checks whether a buffered subscription result is still
+// authorized before the consumer uses it.
+func (m *Member) SourceAccessCurrent(ctx context.Context) bool {
+	if m == nil {
+		return false
+	}
+	return m.ident == nil || m.ident.access == nil || m.ident.access.current == nil || m.ident.access.current(ctx)
+}
+
 // Subscribe function is called on the GraphJin struct to subscribe to query.
 // Any database changes that apply to the query are streamed back in realtime.
 func (g *GraphJin) Subscribe(
@@ -260,7 +276,7 @@ func (gj *graphjinEngine) subscribe(c context.Context, r GraphqlReq) (
 		return
 	}
 
-	if s.role == "user" && gj.abacEnabled {
+	if s.role == "user" && gj.abacEnabled && !sourceAccessFixesRole(c) {
 		if err = s.executeRoleQuery(c, nil); err != nil {
 			return
 		}
@@ -293,6 +309,10 @@ func (gj *graphjinEngine) subscribe(c context.Context, r GraphqlReq) (
 		if err != nil {
 			gj.subs.Delete(k)
 			return
+		}
+
+		if err := gj.checkRequestSources(c, sub.s.database, sub.s.qcode()); err != nil {
+			return nil, err
 		}
 
 		var memberArgs args
@@ -459,6 +479,10 @@ func (gj *graphjinEngine) initSub(c context.Context, sub *sub) (err error) {
 	if err = sub.s.compile(); err != nil {
 		return
 	}
+	if err := gj.checkRequestSources(c, sub.s.database, sub.s.qcode()); err != nil {
+		return err
+	}
+
 	for _, sel := range sub.s.cs.st.qc.Selects {
 		key := sel.Table
 		if sel.ParentID != -1 {

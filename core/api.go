@@ -864,6 +864,9 @@ func (gj *graphjinEngine) query(c context.Context, r GraphqlReq) (
 			return
 		}
 		if handled {
+			if HasSourceAccessRestriction(c) {
+				return resp, errors.New("federation metadata requires an unrestricted source scope")
+			}
 			resp.res.Data = data
 			return
 		}
@@ -1584,7 +1587,7 @@ func (gj *graphjinEngine) readableTableNames(ctx context.Context) []string {
 			if t.Type == "virtual" || t.Blocked {
 				continue
 			}
-			if dbctx.qcodeCompiler != nil && dbctx.qcodeCompiler.TableHidden(role, t) {
+			if !gj.requestTableSourceVisible(ctx, dbName, t) || dbctx.qcodeCompiler != nil && dbctx.qcodeCompiler.TableHidden(role, t) {
 				continue
 			}
 			names = append(names, t.Name)
@@ -1605,7 +1608,7 @@ func (gj *graphjinEngine) tableHiddenFrom(ctx context.Context, database, schema,
 		return false
 	}
 	role, _ := gj.initialRequestRole(ctx)
-	return dbctx.qcodeCompiler.TableHidden(role, t)
+	return !gj.requestTableSourceVisible(ctx, database, t) || dbctx.qcodeCompiler.TableHidden(role, t)
 }
 
 // missingTableSchemaError is the error getTableSchema returns for a name that

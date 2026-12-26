@@ -68,12 +68,12 @@ export default function FirstRoutine() {
     </div>}
     {enabled && id && review.data && <ReviewProgress key={account + ":" + id + ":" + review.data.version}
       row={{ ...review.data, workspace_id: workspace }} refresh={() => review.refetch()} startAgain={(plan) => { setCarry(plan); setParams({}); }} />}
-    {enabled && !id && options.data && <RoutineDraft key={account} workspace={workspace} initial={carry} options={options.data}
+    {enabled && !id && options.data && <RoutineDraft key={account} workspace={workspace} initial={carry} options={options.data} teamNames={bootstrap?.team_names}
       invitedByAdmin={Boolean(bootstrap?.manage)} onSent={opened} />}
   </div>;
 }
 
-function RoutineDraft({ workspace, initial, options, invitedByAdmin, onSent }) {
+function RoutineDraft({ workspace, initial, options, teamNames, invitedByAdmin, onSent }) {
   const [plan, setPlan] = React.useState(() => initial || freshPlan());
   const [reviewer, setReviewer] = React.useState("");
   const [destination, setDestination] = React.useState(options.local_reviewers ? "person" : "team");
@@ -171,7 +171,7 @@ function RoutineDraft({ workspace, initial, options, invitedByAdmin, onSent }) {
           <Input type="email" value={reviewer} onChange={(e) => setReviewer(e.target.value)} />
         </label> : <label className="grid gap-1.5 text-sm font-medium">Review team
           <select className={field} value={route} onChange={(e) => setRoute(e.target.value)}>
-            <option value="">Choose a team</option>{teams.map((team) => <option key={team}>{team}</option>)}
+            <option value="">Choose a team</option>{teams.map((team) => <option key={team} value={team}>{teamNames?.[team] || team}</option>)}
           </select>
         </label>}
         {destination === "person" && invitedByAdmin && <Link to="/admin/setup" className="justify-self-start text-sm text-primary underline">Invite a teammate in Setup</Link>}

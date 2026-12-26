@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	gjagent "github.com/dosco/graphjin/agent/v4"
+	"github.com/dosco/graphjin/core/v4"
 	gjopenapi "github.com/dosco/graphjin/core/v4/openapi"
 	"github.com/dosco/graphjin/core/v4/sourcecap"
 )
@@ -25,6 +26,9 @@ func (ms *mcpServer) callerAllowedActions(ctx context.Context) []string {
 
 	admins := conf.Core.EffectiveIdentityConfig().AdminRoles
 	for _, source := range conf.Core.Sources {
+		if !core.SourceAccessAllowed(ctx, source.Name, true) {
+			continue
+		}
 		kind := source.CanonicalKind()
 		switch kind {
 		case sourcecap.KindDatabase:

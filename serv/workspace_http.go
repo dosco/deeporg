@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"path"
 	"sort"
@@ -13,6 +14,7 @@ import (
 	"time"
 
 	"github.com/dosco/graphjin/auth/v4"
+	"github.com/dosco/graphjin/core/v4"
 )
 
 const (
@@ -22,6 +24,19 @@ const (
 )
 
 type workspaceRequestedKey struct{}
+type workspaceAdminKey struct{}
+
+type workspaceAdministration struct {
+	account, user, membership int64
+	installation              bool
+}
+
+func workspaceAdminRequest(r *http.Request) (workspaceAdministration, bool) {
+	ctx := r.Context()
+	admin, ok := ctx.Value(workspaceAdminKey{}).(workspaceAdministration)
+	account, _ := ctx.Value(workspaceRequestedKey{}).(int64)
+	return admin, ok && admin.account == account && account != 0 && consoleSameOrigin(r)
+}
 
 func workspaceRoute(mux Mux) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -43,7 +58,7 @@ func workspaceRoute(mux Mux) http.Handler {
 func workspaceAPI(path string) bool {
 	switch path {
 	case "graphql", "mcp", "mcp/message", "console/bootstrap", "agent", "agent/status", "agent/feedback", "agent/metrics",
-		"agent/experience", "agent/approvals", "agent/reliability", "watches", "watch-events", "notifications", "account-members":
+		"agent/experience", "agent/approvals", "agent/reliability", "watches", "watch-events", "notifications", "account-members", "account-access":
 		return true
 	}
 	for _, prefix := range []string{"agent/approvals/", "agent/runs/", "agent/profiles/", "notifications/", "rest/", "workflows/", "watches/", "watch-events/", "routines/"} {
@@ -77,7 +92,7 @@ func (s *graphjinService) workspaceInstallationAdmin(ctx context.Context, p work
 		return false
 	}
 	if p.localID != "" {
-		return s.workspaceDataRole(p.localRole) != p.localRole
+		return p.installationAdmin
 	}
 	return s.callerIsAdmin(ctx)
 }
@@ -118,10 +133,12 @@ func (s *graphjinService) authorizeWorkspaceRequest(w http.ResponseWriter, r *ht
 		workspaceError(w, http.StatusUnauthorized, "a verified login is required")
 		return r, false
 	}
-	if requested != 0 && r.URL.Path == routeAccountMembers && s.workspaceInstallationAdmin(ctx, p) {
-		return r.WithContext(ctx), true
+	management := r.URL.Path == routeAccountMembers || r.URL.Path == routeWorkspacePolicy
+	if requested != 0 && management && s.workspaceInstallationAdmin(ctx, p) {
+		admin := workspaceAdministration{account: requested, user: p.id, installation: true}
+		return r.WithContext(context.WithValue(ctx, workspaceAdminKey{}, admin)), true
 	}
-	if requested == 0 && len(memberships) == 1 && r.URL.Path != routeAccountMembers {
+	if requested == 0 && len(memberships) == 1 && r.URL.Path != routeAccountMembers && r.URL.Path != routeWorkspacePolicy {
 		// A legacy unprefixed client must never be sent to a different
 		// account after the grant it used is withdrawn.
 		var other bool
@@ -140,19 +157,23 @@ func (s *graphjinService) authorizeWorkspaceRequest(w http.ResponseWriter, r *ht
 		if m.ID == requested {
 			w.Header().Set("Cache-Control", "private, no-store")
 			scoped := s.workspaceContext(ctx, p, m)
+			if management && m.Role == "admin" {
+				admin := workspaceAdministration{account: m.ID, user: p.id, membership: m.MembershipID}
+				scoped = context.WithValue(scoped, workspaceAdminKey{}, admin)
+			}
 			if r.URL.Path == routeNotifications || strings.HasPrefix(r.URL.Path, routeNotifications+"/") {
 				if !s.nativeSystemRootAccess(scoped, notificationsRootTable, systemActionRead) {
 					workspaceError(w, http.StatusNotFound, "account notifications are unavailable")
 					return r, false
 				}
 			}
-			if isSSERequest(r) || strings.HasSuffix(r.URL.Path, "/stream") || strings.HasSuffix(r.URL.Path, "/events") {
+			if r.URL.Path == routeAgent || isSSERequest(r) || strings.HasSuffix(r.URL.Path, "/stream") || strings.HasSuffix(r.URL.Path, "/events") {
 				scoped = s.watchWorkspaceMembership(scoped, ctx, m, p.localRole)
 			}
 			return r.WithContext(scoped), true
 		}
 	}
-	if requested == 0 && len(memberships) > 0 && r.URL.Path != routeAccountMembers {
+	if requested == 0 && len(memberships) > 0 && r.URL.Path != routeAccountMembers && r.URL.Path != routeWorkspacePolicy {
 		workspaceError(w, http.StatusBadRequest, "choose an account using /api/v1/accounts/{id}/")
 	} else {
 		workspaceError(w, http.StatusNotFound, "account is unavailable")
@@ -204,7 +225,10 @@ func (s1 *HttpService) workspaceAccountsHTTP(ah auth.HandlerFunc) http.Handler {
 				return
 			}
 			var body struct {
-				Name string `json:"name"`
+				Name        string `json:"name"`
+				Description string `json:"description"`
+				Comment     string `json:"comment"`
+				Restricted  bool   `json:"restricted"`
 			}
 			if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&body); err != nil {
 				workspaceError(w, http.StatusBadRequest, "provide an account name")
@@ -215,7 +239,11 @@ func (s1 *HttpService) workspaceAccountsHTTP(ah auth.HandlerFunc) http.Handler {
 				workspaceError(w, http.StatusBadRequest, "account name must be between 1 and 120 characters")
 				return
 			}
-			id, err := s.workspaceDirectory.create(ctx, p, name)
+			if len(body.Description) > 2000 || len(body.Comment) > 1000 {
+				workspaceError(w, http.StatusBadRequest, "account descriptions can have up to 2000 bytes and comments up to 1000 bytes")
+				return
+			}
+			id, err := s.workspaceDirectory.createWithDetails(ctx, p, name, body.Description, body.Restricted, body.Comment)
 			if err != nil {
 				workspaceError(w, http.StatusServiceUnavailable, "account could not be created")
 				return
@@ -231,15 +259,14 @@ func (s1 *HttpService) workspaceMembersHTTP(ah auth.HandlerFunc) http.Handler {
 	return apiV1Handler(s1, nil, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		s := s1.Load().(*graphjinService)
 		ctx := r.Context()
-		requested, _ := ctx.Value(workspaceRequestedKey{}).(int64)
-		m, scoped := ctx.Value(workspaceContextKey{}).(workspaceMembership)
-		if requested == 0 || !consoleSameOrigin(r) || (scoped && m.Role != "admin") {
+		admin, allowed := workspaceAdminRequest(r)
+		if !allowed {
 			workspaceError(w, http.StatusNotFound, "account membership management is unavailable")
 			return
 		}
 		dir := s.workspaceDirectory
 		var accountID int64
-		if err := dir.db.QueryRowContext(ctx, dir.bind(`SELECT id FROM {accounts} WHERE id=?`), requested).Scan(&accountID); err != nil {
+		if err := dir.db.QueryRowContext(ctx, dir.bind(`SELECT id FROM {accounts} WHERE id=?`), admin.account).Scan(&accountID); err != nil {
 			if errors.Is(err, sql.ErrNoRows) {
 				workspaceError(w, http.StatusNotFound, "account is unavailable")
 			} else {
@@ -255,6 +282,7 @@ func (s1 *HttpService) workspaceMembersHTTP(ah auth.HandlerFunc) http.Handler {
 				workspaceError(w, http.StatusServiceUnavailable, "members could not be listed")
 				return
 			}
+			s.workspaceMemberContacts(ctx, rows)
 			writeJSONStatus(w, http.StatusOK, map[string]any{"members": rows})
 		case http.MethodPost, http.MethodDelete:
 			user, valid := positiveWorkspaceID(r.URL.Query().Get("user_id"))
@@ -270,7 +298,21 @@ func (s1 *HttpService) workspaceMembersHTTP(ah auth.HandlerFunc) http.Handler {
 					return
 				}
 			}
-			found, err := dir.setMember(ctx, accountID, user, role, m.MembershipID)
+			var input struct {
+				Comment string `json:"comment"`
+			}
+			if r.Body != nil && r.ContentLength != 0 {
+				dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096))
+				if err := dec.Decode(&input); err != nil && !errors.Is(err, io.EOF) {
+					workspaceError(w, http.StatusBadRequest, "provide a valid membership change comment")
+					return
+				}
+			}
+			if len(input.Comment) > 1000 {
+				workspaceError(w, http.StatusBadRequest, "comments can have up to 1000 bytes")
+				return
+			}
+			found, err := dir.setMemberAs(ctx, accountID, user, role, accessAuditActor{userID: admin.user, membershipID: admin.membership, comment: strings.TrimSpace(input.Comment)})
 			if errors.Is(err, errWorkspaceAdmin) {
 				workspaceError(w, http.StatusNotFound, "account membership management is unavailable")
 				return
@@ -379,6 +421,9 @@ func (s *graphjinService) watchWorkspaceMembership(scoped, original context.Cont
 				}
 				rows, err := s.workspaceDirectory.memberships(ctx, p)
 				if err != nil {
+					return
+				}
+				if !core.SourceAccessStillCurrent(scoped) {
 					return
 				}
 				active := false

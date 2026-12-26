@@ -91,6 +91,15 @@ If you need to change how GraphJin discovers tables or relationships:
 -   **Source declarations** belong in `sources`. Go callers supply `core.Config.Sources`. The compiler derives `Resolved` from those declarations.
 -   **Dynamic queries** run with the caller’s current user, account and permissions. Explicitly saved artifacts belong to the installation database. See [Embedding the Go compiler](docs/GO.md).
 
+### 8. Identity and Permissions
+
+Read the [identity and permissions implementation guide](docs/IDENTITY.md) before modifying authentication, APIs, source access, Inbox, reviews, or background work. It maps the trusted entry points and explains which identifiers belong in storage, request paths and database rules.
+
+-   **Work scope** uses the selected account and immutable membership grant. Use `workAccountID`, `artifactUserID` and the shared authorization helpers. Preserve numeric IDs as decimal strings at the HTTP boundary.
+-   **Data scope** intersects the installation-admin source ceiling, the member’s access label when required, and the compiler’s source and role policies. Run both execution and discovery with the scoped context. Account-admin label permissions and team review or publishing rights use distinct checks.
+-   **Access edits** use one account revision and one transaction for the batch and its audit comment. Keep the permission tables private. Load account and membership grants by ID and assemble compiler policy from the versioned rule rows.
+-   **Shared and background work** must revalidate the relevant grants at use. Use the existing Inbox, thread, recipient, review and owner-context infrastructure. Test cross-account access and removal followed by re-enrollment.
+
 ## Testing Guidelines
 
 ### 1. Running Tests

@@ -432,7 +432,7 @@ func (a *localAccount) matchesInstance(created int64, instance string) bool {
 func (s *graphjinService) localAccountRole(account *localAccount) string {
 	switch {
 	case account.Role == accountRoleAdmin:
-		return s.accountAdminRole()
+		return s.installationAdminRoleName()
 	case account.Role != accountRoleUser && s.customRoleDefined(account.Role):
 		return account.Role
 	default:
@@ -445,8 +445,8 @@ func isLocalAccountContext(ctx context.Context) bool {
 	return ok
 }
 
-// accountAdminRole is the role name this server treats as admin.
-func (s *graphjinService) accountAdminRole() string {
+// installationAdminRoleName maps a verified local installation admin to the configured role name.
+func (s *graphjinService) installationAdminRoleName() string {
 	for _, role := range s.conf().Core.EffectiveIdentityConfig().AdminRoles {
 		if role = strings.TrimSpace(role); role != "" {
 			return role
@@ -571,7 +571,7 @@ func (s *graphjinService) setupCreateAdmin(w http.ResponseWriter, r *http.Reques
 	if s.workspaceDirectory != nil {
 		p, err := s.workspaceDirectory.register(r.Context(), s.localPrincipal(account))
 		if err == nil {
-			_, err = s.workspaceDirectory.create(r.Context(), p, "Default account")
+			_, err = s.workspaceDirectory.create(r.Context(), p, "Default account", false)
 		}
 		if err != nil {
 			workspaceError(w, http.StatusServiceUnavailable, "login created; sign in and create an account from the switcher")

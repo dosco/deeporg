@@ -130,7 +130,7 @@ func (s *graphjinService) reviewAuthority(q humanReview, local bool) *reviewAuth
 		return nil
 	}
 	if q.Ranking != "" {
-		route, _ := s.reviewRoute(q.Route)
+		route, _ := s.reviewRouteFor(ctx, q.Route)
 		if _, pin, err := s.rankingRead(q.Namespace, route.Ranking); err != nil || pin != q.Ranking {
 			return nil
 		}

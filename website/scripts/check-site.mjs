@@ -258,7 +258,7 @@ const requiredRenderedContent = [
   ['releases/index.html', 'Version 3.27'],
   ['releases/index.html', 'Version 4.0'],
   ['start/deploy/index.html', 'Version 4 requires a fresh store'],
-  ['start/accounts/index.html', 'DeepORG 4 requires a fresh store'],
+  ['start/accounts/index.html', 'Use a fresh installation store for the redesigned access controls'],
   ['start/accounts/index.html', 'membership_id'],
   // A server with no disk keeps the store in Postgres.
   ['start/deploy/index.html', 'If the server has no disk'],
@@ -271,7 +271,7 @@ const requiredRenderedContent = [
   ['start/deploy/index.html', 'for everyone, for admins only, or for nobody'],
   ['start/deploy/index.html', 'The change takes effect as soon as you save it'],
   ['start/deploy/index.html', 'Show some people only some rows'],
-  ['start/deploy/index.html', 'A role decides which rows of each table a person can read.'],
+  ['start/deploy/index.html', 'A role decides which rows a person can read and can restrict what they write.'],
   ['start/deploy/index.html', 'also limits the tables linked to it'],
   ['releases/index.html', 'Who can read each table'],
   ['start/deploy/index.html', 'deeporg reset-password you@example.com'],

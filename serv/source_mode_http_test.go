@@ -502,6 +502,7 @@ auth:
 	if err != nil {
 		t.Fatal(err)
 	}
+	cfg.DataDir = t.TempDir()
 	hs, err := NewGraphJinService(cfg)
 	if err != nil {
 		t.Fatal(err)
@@ -511,14 +512,22 @@ auth:
 	if err := hs.Attach(router); err != nil {
 		t.Fatal(err)
 	}
-	token := signSourceModeJWT(t, jwt.MapClaims{
-		"sub": "2", "iss": "https://login.example.com", "aud": "orders-api",
-	})
+	claims := jwt.MapClaims{"sub": "provider-bea", "iss": "https://login.example.com", "aud": "orders-api"}
+	service := hs.Load().(*graphjinService)
+	ctx := verifiedSourceModeContext(t, service, claims)
+	principal, _, err := service.workspaceMemberships(ctx)
+	if err != nil || principal.id == 0 {
+		t.Fatalf("verified login: %+v %v", principal, err)
+	}
+	if _, err := service.workspaceDirectory.create(ctx, principal, "Example account", false); err != nil {
+		t.Fatal(err)
+	}
+	token := signSourceModeJWT(t, claims)
 	const query = `query Me { users(id: $user_id) { id } }`
 	resp := postGraphQLJWT(t, router, token, query, nil)
 	assertNoGraphQLErrors(t, resp)
-	if string(resp.Data) != `{"users":{"id":2}}` {
-		t.Fatalf("unexpected user: %s", resp.Data)
+	if want := fmt.Sprintf(`{"users":{"id":%d}}`, principal.id); string(resp.Data) != want {
+		t.Fatalf("unexpected user: %s, wanted %s", resp.Data, want)
 	}
 	wrongAudience := signSourceModeJWT(t, jwt.MapClaims{
 		"sub": "2", "iss": "https://login.example.com", "aud": "another-api",

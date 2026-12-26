@@ -30,7 +30,12 @@ func validateOrganizationMetrics(memory MemoryConfig) error {
 		for j, t := range c.Teams {
 			duplicate := slices.ContainsFunc(c.Teams[:j], func(old string) bool { return strings.EqualFold(old, t) })
 			granted := slices.ContainsFunc(memory.MetricPublishers, func(g MetricPublisherConfig) bool { return g.Team == t })
-			if !memory.metricTeamAllowed(t) || duplicate || !granted {
+			accountID, accountTeam := strings.CutPrefix(t, workspaceTeamPrefix)
+			eligible := memory.metricTeamAllowed(t) && granted
+			if accountTeam {
+				eligible = validWorkspacePolicyName(accountID, accountID)
+			}
+			if duplicate || !eligible {
 				return fmt.Errorf("memory.organization_metrics[%d] requires distinct eligible teams with publisher grants", i)
 			}
 		}
@@ -162,6 +167,22 @@ func (s *graphjinService) consensusItems(ctx context.Context, ns, subject string
 	if account, _ := identityVarString(ctx, "account_id"); strings.TrimSpace(account) == "" && sourceModeNeedsNamespace(&s.conf().Core) {
 		return nil, nil
 	}
+	// Account team publishers are delegated in the account directory.
+	// Give those teams the same proof binding as a configured publisher
+	// group without adding a claim to the caller's external identity.
+	memory.MetricTeams = slices.Clone(memory.MetricTeams)
+	memory.MetricPublishers = slices.Clone(memory.MetricPublishers)
+	for _, team := range workspaceTeams(ctx) {
+		if !team.hasPublisher {
+			continue
+		}
+		id := workspaceTeamPrefix + team.ID
+		if len(memory.MetricTeams) > 0 {
+			memory.MetricTeams = append(memory.MetricTeams, id)
+		}
+		memory.MetricPublishers = append(memory.MetricPublishers, MetricPublisherConfig{Team: id, Group: id + ":publish"})
+	}
+
 	var publishers []string
 	if review {
 		if !s.reviewAllowed(ctx, systemActionRead) || !s.reviewAllowed(ctx, systemActionUpdate) {

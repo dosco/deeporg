@@ -106,7 +106,7 @@ func (s *graphjinService) workflowReviewPin(ctx context.Context, q humanReview, 
 	} else {
 		ctx = s.ownerContext(ctx, q.Owner, "user", q.Account)
 	}
-	route, ok := s.reviewRoute(q.Route)
+	route, ok := s.reviewRouteFor(ctx, q.Route)
 	if !ok || route.Group != q.Group {
 		return "", false
 	}
@@ -151,7 +151,7 @@ func (s *graphjinService) startWorkflowReview(ctx context.Context, wf core.Catal
 	account := workAccountID(ctx)
 	ns := s.reviewNamespace(ctx)
 	id := reviewKey(account, ns, owner, start.watch, start.key)
-	route, _ := s.reviewRoute(d.Route)
+	route, _ := s.reviewRouteFor(ctx, d.Route)
 	next, err := s.checkpointTarget(ctx, wf.Name, d.Next)
 	if err != nil {
 		return nil, err

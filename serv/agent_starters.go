@@ -1,6 +1,7 @@
 package serv
 
 import (
+	"context"
 	"sort"
 	"strings"
 
@@ -29,13 +30,13 @@ type starterTable struct {
 
 // agentStarters returns up to four questions about the connected tables, or
 // nil when there are none to ask about.
-func (s *graphjinService) agentStarters() []string {
+func (s *graphjinService) agentStarters(ctx context.Context) []string {
 	var schemas []*core.TableSchema
 	for _, info := range s.connectedTables() {
 		if len(schemas) >= agentStarterTableLimit {
 			break
 		}
-		schema, err := s.gj().GetTableSchemaForDatabase(info.Database, info.Name)
+		schema, err := s.gj().GetTableSchemaFor(ctx, info.Database, info.Name)
 		if err != nil || schema == nil || schema.Blocked {
 			continue
 		}

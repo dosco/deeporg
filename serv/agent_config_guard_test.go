@@ -832,7 +832,7 @@ func TestAgentStatusShowsTheAdminProfileARunGets(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := svc.workspaceDirectory.create(ctx, principal, "Account"); err != nil {
+	if _, err := svc.workspaceDirectory.create(ctx, principal, "Account", false); err != nil {
 		t.Fatal(err)
 	}
 	hs := &HttpService{}

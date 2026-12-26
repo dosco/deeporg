@@ -61,6 +61,11 @@ func (c *Config) authorizeOpenAPIOperation(ctx context.Context, op *openapi.OpDe
 		return d
 	}
 
+	if !SourceAccessAllowed(ctx, source.Name, method != "GET") {
+		d.Gate = "account_source"
+		d.Reason = "source is unavailable for this operation in the selected account"
+		return d
+	}
 	if method != "GET" && source.ReadOnly {
 		d.Gate = "source.read_only"
 		d.Reason = fmt.Sprintf("api source %q is read-only", source.Name)

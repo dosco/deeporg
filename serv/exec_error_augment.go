@@ -1,6 +1,7 @@
 package serv
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -9,7 +10,7 @@ import (
 )
 
 // enhanceExecError augments a driver error with structured repair fields and a schema cross-check; falls back to enhanceError when unclassifiable.
-func (ms *mcpServer) enhanceExecError(errMsg, currentTool string) string {
+func (ms *mcpServer) enhanceExecError(ctx context.Context, errMsg, currentTool string) string {
 	if errMsg == "" {
 		return errMsg
 	}
@@ -29,7 +30,12 @@ func (ms *mcpServer) enhanceExecError(errMsg, currentTool string) string {
 
 	switch class.Kind {
 	case ExecKindColumnNotFound:
-		ms.fillColumnNotFoundAugment(&enhanced, class)
+		if core.HasSourceAccessRestriction(ctx) {
+			enhanced.Suggestion = "Use the account catalog to check which columns are available."
+			enhanced.RelatedTool = "query_catalog"
+		} else {
+			ms.fillColumnNotFoundAugment(&enhanced, class)
+		}
 	case ExecKindTableNotFound:
 		enhanced.Suggestion = "Table not found. Check spelling and the database/schema namespace; some dialects are case-sensitive."
 		enhanced.RelatedTool = "query_catalog"
@@ -56,17 +62,17 @@ func (ms *mcpServer) enhanceExecError(errMsg, currentTool string) string {
 	return string(data)
 }
 
-func (ms *mcpServer) errorInfo(query, errMsg, currentTool string) ErrorInfo {
-	info := ErrorInfo{Message: ms.enhanceExecError(errMsg, currentTool)}
+func (ms *mcpServer) errorInfo(ctx context.Context, query, errMsg, currentTool string) ErrorInfo {
+	info := ErrorInfo{Message: ms.enhanceExecError(ctx, errMsg, currentTool)}
 	if repair := core.BuildGraphJinErrorRepair(query, errMsg); repair.Known() {
 		info.Extensions = map[string]any{"graphjin_repair": repair}
 	}
 	return info
 }
 
-func (ms *mcpServer) errorInfoFromCoreError(query string, err core.Error, currentTool string) ErrorInfo {
+func (ms *mcpServer) errorInfoFromCoreError(ctx context.Context, query string, err core.Error, currentTool string) ErrorInfo {
 	info := ErrorInfo{
-		Message:    ms.enhanceExecError(err.Message, currentTool),
+		Message:    ms.enhanceExecError(ctx, err.Message, currentTool),
 		Extensions: err.Extensions,
 	}
 	if len(info.Extensions) == 0 {

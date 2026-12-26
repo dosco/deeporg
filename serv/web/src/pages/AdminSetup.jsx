@@ -309,6 +309,9 @@ function ruleSummary(rule) {
   if (rule.access === "every") {
     return <><span className="font-mono">{rule.table}</span>: every row, including those linked to rows this role cannot see</>;
   }
+  if (rule.access === "inherit") {
+    return <><span className="font-mono">{rule.table}</span>: source read rules</>;
+  }
   const what = rule.equals === "email" ? "the person's email" : <span className="font-mono">{rule.value}</span>;
   return <><span className="font-mono">{rule.table}</span>: rows where <span className="font-mono">{rule.column}</span> is {what}</>;
 }
@@ -359,7 +362,7 @@ function Roles({ roles, databases, onSaved, onRestarted }) {
     <section className="soft-card mt-6 p-5 sm:p-6" aria-labelledby="setup-roles">
       <h2 id="setup-roles" className="font-display text-[1.375rem] leading-tight">Roles</h2>
       <p className="mt-3 text-sm text-muted-foreground">
-        A role decides which rows of each table a person can read. Someone who can use DeepORG reads every table that is open to everyone. Give a person a role you make here to show them only some rows of a table, such as the deals in their own region, or to hide a table from them.
+        Use a role to filter rows, hide tables, or restrict writes. You can delegate these roles to account admins for use in access labels.
       </p>
       {roles.length > 0 && (
         <ul className="mt-4 grid gap-3 text-sm">
@@ -390,7 +393,9 @@ function Roles({ roles, databases, onSaved, onRestarted }) {
               <ul className="grid gap-0.5 text-muted-foreground">
                 {role.rules.length === 0 && (role.custom || []).length === 0 && <li>Reads every table that is open to everyone.</li>}
                 {role.rules.map((rule) => (
-                  <li key={`${rule.database}:${rule.table}`}>{ruleSummary(rule)}</li>
+                  <li key={`${rule.database}:${rule.table}`}>{ruleSummary(rule)}{rule.blocked_operations?.length > 0 && (
+                    <span> · Blocks {listWords(rule.blocked_operations)}</span>
+                  )}</li>
                 ))}
                 {databases.flatMap((database) => {
                   const ruleFor = (table) => role.rules.find((rule) => rule.database === database.name && rule.table === table);
@@ -432,6 +437,7 @@ function RoleEditor({ role, databases, onCancel, onSaved, onRestarted }) {
   });
   const [pending, setPending] = React.useState(false);
   const [error, setError] = React.useState("");
+  const custom = new Set((role?.custom || []).map((rule) => `${rule.database}:${rule.table}`));
 
   // Only tables everyone may read take a role's rule. Admin-only and hidden
   // tables stay as they are for every role.
@@ -445,12 +451,13 @@ function RoleEditor({ role, databases, onCancel, onSaved, onRestarted }) {
     const key = `${database}:${table.name}`;
     setRules((previous) => {
       const next = { ...previous };
-      if (change === null) {
+      const base = previous[key] || { database, table: table.name, access: "inherit", column: (table.columns || [])[0] || "", equals: "value", value: "" };
+      const updated = { ...base, ...change };
+      if (updated.access === "inherit" && !updated.blocked_operations?.length) {
         delete next[key];
         return next;
       }
-      const base = previous[key] || { database, table: table.name, access: "matching", column: (table.columns || [])[0] || "", equals: "value", value: "" };
-      next[key] = { ...base, ...change };
+      next[key] = updated;
       return next;
     });
   }
@@ -463,11 +470,11 @@ function RoleEditor({ role, databases, onCancel, onSaved, onRestarted }) {
     setPending(true);
     setError("");
     try {
-      const list = Object.values(rules).map((rule) => (
-        rule.access === "hidden" || rule.access === "every"
-          ? { database: rule.database, table: rule.table, access: rule.access }
-          : { database: rule.database, table: rule.table, access: "matching", column: rule.column, equals: rule.equals, value: rule.equals === "value" ? rule.value : "" }
-      ));
+      const list = Object.values(rules).map((rule) => ({
+        database: rule.database, table: rule.table, access: rule.access,
+        ...(rule.access === "matching" && { column: rule.column, equals: rule.equals, value: rule.equals === "value" ? rule.value : "" }),
+        ...(rule.access !== "hidden" && rule.blocked_operations?.length && { blocked_operations: rule.blocked_operations }),
+      }));
       const reply = await saveRole(name.trim(), list);
       if (reply.restarting) {
         await waitForRestart({ boot: reply.boot, restarting: true });
@@ -501,8 +508,10 @@ function RoleEditor({ role, databases, onCancel, onSaved, onRestarted }) {
           {open.length > 1 && <p className="font-mono text-muted-foreground">{database.name}</p>}
           <ul className="grid gap-3">
             {database.tables.map((table) => {
+              if (custom.has(`${database.name}:${table.name}`)) return null;
               const rule = ruleFor(database.name, table);
-              const choice = rule ? ({ hidden: "none", every: "every" }[rule.access] || "some") : "all";
+              const choice = { hidden: "none", every: "every", matching: "some" }[rule?.access] || "all";
+              const blocked = rule?.blocked_operations || [];
               const from = linked[table.name] || [];
               // The links a table would take if it were not set to every row.
               const reachable = choice === "every"
@@ -519,7 +528,9 @@ function RoleEditor({ role, databases, onCancel, onSaved, onRestarted }) {
                       disabled={pending}
                       onChange={(event) => {
                         const value = event.target.value;
-                        setRule(database.name, table, value === "all" ? null : { access: { none: "hidden", every: "every" }[value] || "matching" });
+                        setRule(database.name, table, {
+                          access: { all: "inherit", none: "hidden", every: "every", some: "matching" }[value],
+                        });
                       }}
                     >
                       <option value="all">{reachable.length > 0 ? "linked rows" : "all of it"}</option>
@@ -551,6 +562,22 @@ function RoleEditor({ role, databases, onCancel, onSaved, onRestarted }) {
                         <Input aria-label={`Value of ${table.name}.${rule.column}`} className="w-40" value={rule.value} disabled={pending} onChange={(event) => setRule(database.name, table, { value: event.target.value })} />
                       )}
                     </div>
+                  )}
+                  {choice !== "none" && (
+                    <details className="pl-4" open={blocked.length > 0 || undefined}>
+                      <summary>Write restrictions for {table.name}</summary>
+                      <p className="text-xs text-muted-foreground">These restrictions apply to writes already enabled on the source.</p>
+                      <div className="mt-1 flex flex-wrap gap-3">
+                        {["insert", "update", "upsert", "delete"].map((operation) => (
+                          <label key={operation} className="flex items-center gap-1">
+                            <input type="checkbox" checked={blocked.includes(operation)} disabled={pending} onChange={(event) => {
+                              const next = event.target.checked ? [...blocked, operation] : blocked.filter((item) => item !== operation);
+                              setRule(database.name, table, { blocked_operations: next });
+                            }} /> Block {operation}
+                          </label>
+                        ))}
+                      </div>
+                    </details>
                   )}
                 </li>
               );

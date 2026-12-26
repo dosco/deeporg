@@ -783,6 +783,7 @@ func (c SourceAccessConfig) clone() SourceAccessConfig {
 				out.Grants[i].Tables = make([]SourceAccessGrantTable, len(grant.Tables))
 				for j, table := range grant.Tables {
 					table.Columns = append([]string(nil), table.Columns...)
+					table.BlockedOperations = append([]string(nil), table.BlockedOperations...)
 					out.Grants[i].Tables[j] = table
 				}
 			}
@@ -1455,8 +1456,8 @@ type SourceAccessConfig struct {
 	Grants                 []SourceAccessGrant `mapstructure:"grants" json:"grants,omitempty" yaml:"grants,omitempty" jsonschema:"title=Role Grants"`
 }
 
-// SourceAccessGrant gives one role read access to tables of a database
-// source. A grant replaces the source read mode for that role and table.
+// SourceAccessGrant configures reads and can restrict writes for one role
+// on tables of a database source.
 type SourceAccessGrant struct {
 	Role   string                   `mapstructure:"role" json:"role" yaml:"role" jsonschema:"title=Role"`
 	Tables []SourceAccessGrantTable `mapstructure:"tables" json:"tables" yaml:"tables" jsonschema:"title=Tables"`
@@ -1477,6 +1478,7 @@ type SourceAccessGrantTable struct {
 	Filter              string   `mapstructure:"filter" json:"filter,omitempty" yaml:"filter,omitempty" jsonschema:"title=Row Filter"`
 	Block               bool     `mapstructure:"block" json:"block,omitempty" yaml:"block,omitempty" jsonschema:"title=Block,description=Close the table to this role"`
 	IgnoreRelatedLimits bool     `mapstructure:"ignore_related_limits" json:"ignore_related_limits,omitempty" yaml:"ignore_related_limits,omitempty" jsonschema:"title=Ignore Related Limits,description=Do not limit this table's rows by the row filters of the tables it points at through foreign keys"`
+	BlockedOperations   []string `mapstructure:"blocked_operations" json:"blocked_operations,omitempty" yaml:"blocked_operations,omitempty" jsonschema:"title=Blocked Write Operations"`
 }
 
 // SystemConfig controls GraphJin-owned capabilities and caller access to

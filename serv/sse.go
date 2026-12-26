@@ -88,7 +88,7 @@ func (s *graphjinService) apiV1SSE(
 	for {
 		select {
 		case v, ok := <-m.Result:
-			if !ok {
+			if !ok || !core.SourceAccessStillCurrent(ctx) {
 				writeSSEComplete(w, flusher)
 				return
 			}

@@ -2,6 +2,7 @@ package core
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/dosco/graphjin/core/v4/internal/sdata"
@@ -41,6 +42,9 @@ func (c *Config) validateSourceAccessGrants(source, kind string, access SourceAc
 			if table.Block && (len(table.Columns) != 0 || strings.TrimSpace(table.Filter) != "" || table.IgnoreRelatedLimits) {
 				return fmt.Errorf("%s: a grant that blocks the table takes no columns, filter or ignore_related_limits", tpath)
 			}
+			if err := table.ValidateBlockedOperations(); err != nil {
+				return fmt.Errorf("%s: %w", tpath, err)
+			}
 			for _, col := range table.Columns {
 				if strings.TrimSpace(col) == "" {
 					return fmt.Errorf("%s: column names must not be empty", tpath)
@@ -54,6 +58,24 @@ func (c *Config) validateSourceAccessGrants(source, kind string, access SourceAc
 				return fmt.Errorf("%s: role %q has more than one grant for table %q", tpath, role, name)
 			}
 			seen[key] = struct{}{}
+		}
+	}
+	return nil
+}
+
+// ValidateBlockedOperations checks a grant's restrictions before it is saved.
+func (t SourceAccessGrantTable) ValidateBlockedOperations() error {
+	if t.Block && len(t.BlockedOperations) != 0 {
+		return fmt.Errorf("a grant that blocks the table takes no blocked_operations")
+	}
+	for i, operation := range t.BlockedOperations {
+		switch operation {
+		case "insert", "update", "upsert", "delete":
+		default:
+			return fmt.Errorf("unsupported blocked operation %q", operation)
+		}
+		if slices.Contains(t.BlockedOperations[:i], operation) {
+			return fmt.Errorf("duplicate blocked operation %q", operation)
 		}
 	}
 	return nil
@@ -168,6 +190,22 @@ func applySourceGrant(rt *RoleTable, grant *sourceGrantEntry, table *sdata.DBTab
 		rt.Update = &Update{Block: true}
 		rt.Upsert = &Upsert{Block: true}
 		rt.Delete = &Delete{Block: true}
+		return nil
+	}
+	for _, operation := range grant.table.BlockedOperations {
+		switch operation {
+		case "insert":
+			rt.Insert.Block = true
+		case "update":
+			rt.Update.Block = true
+		case "upsert":
+			rt.Upsert.Block = true
+		case "delete":
+			rt.Delete.Block = true
+		}
+	}
+	// A write-only restriction preserves the source's existing read rule.
+	if len(grant.table.BlockedOperations) != 0 && len(grant.table.Columns) == 0 && strings.TrimSpace(grant.table.Filter) == "" && !grant.table.IgnoreRelatedLimits {
 		return nil
 	}
 	if readMode == AccessModeBlocked {

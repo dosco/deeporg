@@ -591,7 +591,7 @@ var errCrossDatabaseTx = errors.New("a SQL transaction can only cover one databa
 func (s *gstate) compileAndExecute(c context.Context) (err error) {
 	// Resolve permissions before compiling. The role query uses the caller's
 	// transaction when present, otherwise it borrows its own connection.
-	if s.role == "user" && s.gj.abacEnabled {
+	if s.role == "user" && s.gj.abacEnabled && !sourceAccessFixesRole(c) {
 		if err = s.executeRoleQuery(c, nil); err != nil {
 			return
 		}
@@ -614,6 +614,9 @@ func (s *gstate) compileAndExecute(c context.Context) (err error) {
 		return
 	}
 	if err = s.sourceModeBlockedRootError(); err != nil {
+		return
+	}
+	if err = s.gj.checkRequestSources(c, s.database, s.qcode()); err != nil {
 		return
 	}
 	// A nested cross-database join also needs another connection. Check the

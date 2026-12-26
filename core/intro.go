@@ -201,6 +201,8 @@ type Introspection struct {
 	inputValues             map[string]InputValue
 	result                  IntroResult
 	visibleOpenAPIMutations map[string]bool
+	tableVisible            func(sdata.DBTable, string) bool
+	database                string
 }
 
 // introQuery returns the introspection query result
@@ -212,7 +214,7 @@ func (gj *graphjinEngine) introQuery() (result json.RawMessage, err error) {
 }
 
 func (gj *graphjinEngine) introQueryForContext(ctx context.Context) (json.RawMessage, error) {
-	if gj == nil || gj.openapiRuntime == nil {
+	if gj == nil || gj.openapiRuntime == nil && !HasSourceAccessRestriction(ctx) {
 		return gj.getIntroResult()
 	}
 	role, _ := gj.initialRequestRole(ctx)
@@ -228,10 +230,38 @@ func (gj *graphjinEngine) introQueryForContext(ctx context.Context) (json.RawMes
 			}
 		}
 	}
-	return gj.introQueryWithVisibleOpenAPIMutations(visible)
+	return gj.introQueryScoped(ctx, visible)
 }
 
-func (gj *graphjinEngine) introQueryWithVisibleOpenAPIMutations(visible map[string]bool) (result json.RawMessage, err error) {
+func (gj *graphjinEngine) introQueryWithVisibleOpenAPIMutations(visible map[string]bool) (json.RawMessage, error) {
+	return gj.introQueryScoped(context.Background(), visible)
+}
+
+func (gj *graphjinEngine) introQueryScoped(ctx context.Context, visible map[string]bool) (result json.RawMessage, err error) {
+	if !SourceAccessStillCurrent(ctx) {
+		return nil, fmt.Errorf("account source access changed; retry with current access")
+	}
+	role, _ := gj.initialRequestRole(ctx)
+	canSee := func(table sdata.DBTable, dbName string) bool {
+		if !HasSourceAccessRestriction(ctx) {
+			return true
+		}
+		if table.Type == "openapi_mutation" {
+			return visible[table.Name]
+		}
+
+		if table.Database != "" {
+			dbName = table.Database
+		}
+		if dbName == "" {
+			dbName = gj.defaultDB
+		}
+		db := gj.databases[dbName]
+		if db != nil && db.qcodeCompiler != nil && db.qcodeCompiler.TableHidden(role, table) {
+			return false
+		}
+		return gj.requestTableSourceVisible(ctx, dbName, table)
+	}
 	// Initialize the introspection object
 	in := Introspection{
 		camelCase:               gj.conf.EnableCamelcase,
@@ -240,6 +270,7 @@ func (gj *graphjinEngine) introQueryWithVisibleOpenAPIMutations(visible map[stri
 		enumValues:              make(map[string]EnumValue),
 		inputValues:             make(map[string]InputValue),
 		visibleOpenAPIMutations: visible,
+		tableVisible:            canSee,
 	}
 
 	// Initialize the schema
@@ -288,10 +319,11 @@ func (gj *graphjinEngine) introQueryWithVisibleOpenAPIMutations(visible map[stri
 		}
 		// Set the current schema for relationship lookups within addTable
 		in.schema = ctx.schema
+		in.database = dbName
 
 		// Add tables enum type for this schema's tables
 		for _, t := range ctx.schema.GetTables() {
-			if t.Blocked {
+			if t.Blocked || !canSee(t, dbName) {
 				continue
 			}
 			// Add to the global tables enum
@@ -345,6 +377,9 @@ func (gj *graphjinEngine) introQueryWithVisibleOpenAPIMutations(visible map[stri
 
 // addTable adds a table to the introspection schema
 func (in *Introspection) addTable(table sdata.DBTable, alias string) (err error) {
+	if in.tableVisible != nil && !in.tableVisible(table, in.database) {
+		return nil
+	}
 	if table.Blocked {
 		return
 	}
@@ -867,6 +902,9 @@ func (in *Introspection) addInputType(table sdata.DBTable, ft FullType) (retFT F
 	ty.Name = ("insert" + table.Name + SUFFIX_INPUT)
 	for _, relNode := range allNodes {
 		t1 := relNode.Table
+		if in.tableVisible != nil && !in.tableVisible(relNode.Table, in.database) {
+			continue
+		}
 		if relNode.Type == sdata.RelRemote ||
 			relNode.Type == sdata.RelPolymorphic ||
 			relNode.Type == sdata.RelEmbedded {
@@ -886,6 +924,9 @@ func (in *Introspection) addInputType(table sdata.DBTable, ft FullType) (retFT F
 	i := 0
 	for _, relNode := range allNodes {
 		t1 := relNode.Table
+		if in.tableVisible != nil && !in.tableVisible(relNode.Table, in.database) {
+			continue
+		}
 		if relNode.Type == sdata.RelRemote ||
 			relNode.Type == sdata.RelPolymorphic ||
 			relNode.Type == sdata.RelEmbedded {
@@ -1150,6 +1191,9 @@ func relationshipSupportsCursor(relType sdata.RelType, tr *TypeRef) bool {
 func (in *Introspection) getTableField(relNode sdata.RelNode) (
 	f FieldObject, skip bool, err error,
 ) {
+	if in.tableVisible != nil && !in.tableVisible(relNode.Table, in.database) {
+		return f, true, nil
+	}
 	f.Args = []InputValue{}
 	f.Name = in.getName(relNode.Name)
 

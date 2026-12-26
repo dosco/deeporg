@@ -158,6 +158,10 @@ func (s *gstate) executeDatabaseJoinQuery(
 		return nil, fmt.Errorf("qcode compile failed: %w", err)
 	}
 
+	if err := s.gj.checkRequestSources(ctx, dbCtx.name, qc); err != nil {
+		return nil, err
+	}
+
 	if dbCtx.nano != nil {
 		raw, err := s.renderNanoDBQuery(ctx, dbCtx, qc)
 		if err == nil && len(raw) == 0 {
@@ -759,7 +763,7 @@ func (s *gstate) executeParallelRoots(c context.Context) error {
 			return err
 		}
 		for i, name := range names {
-			plan, err := states[i].planDatabaseRoots(name, s.dbGroups[name])
+			plan, err := states[i].planDatabaseRoots(c, name, s.dbGroups[name])
 			if err != nil {
 				return fmt.Errorf("database %s: %w", name, err)
 			}
@@ -784,7 +788,7 @@ func (s *gstate) executeParallelRoots(c context.Context) error {
 			var err error
 			plan := plans[idx]
 			if plan == nil {
-				plan, err = rootState.planDatabaseRoots(db, s.dbGroups[db])
+				plan, err = rootState.planDatabaseRoots(ctx1, db, s.dbGroups[db])
 			}
 			if err == nil {
 				data, err = rootState.runDatabaseRoots(ctx1, plan)
@@ -846,7 +850,7 @@ func partlyAppliedMutationError(results []dbResult) error {
 // planDatabaseRoots builds a sub-query for the specified root fields and
 // compiles it with the target database's compilers. It makes every refusal
 // that can be made without the database, and sends the database nothing.
-func (s *gstate) planDatabaseRoots(dbName string, rootFields []string) (*databaseRoots, error) {
+func (s *gstate) planDatabaseRoots(ctx context.Context, dbName string, rootFields []string) (*databaseRoots, error) {
 	dbCtx, ok := s.gj.GetDatabase(dbName)
 	if !ok {
 		return nil, fmt.Errorf("database not found: %s", dbName)
@@ -896,6 +900,9 @@ func (s *gstate) planDatabaseRoots(dbName string, rootFields []string) (*databas
 		if err != nil {
 			return nil, fmt.Errorf("qcode compile failed for %s: %w", dbName, err)
 		}
+	}
+	if err := s.gj.checkRequestSources(ctx, dbName, qc); err != nil {
+		return nil, err
 	}
 	plan := &databaseRoots{dbName: dbName, dbCtx: dbCtx, qc: qc, vars: s.vmap}
 	if dbCtx.nano != nil {

@@ -1,3 +1,4 @@
+import { useConsole } from "@/components/Layout/console-context";
 import React from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import AccountLink from "@/components/Layout/AccountLink";
@@ -60,11 +61,13 @@ function Failure({ error }) {
   return error ? <p role="alert" className="text-sm text-destructive">{error.message || "Couldn’t update this review. Refresh and try again."}</p> : null;
 }
 
-function RoutePicker({ names, route, setRoute }) {
+function RoutePicker({ names, route, setRoute, labels }) {
+  const { bootstrap } = useConsole();
+  const display = labels || bootstrap?.team_names;
   return <label className="grid gap-1.5">Send to
     <select className={field} value={route} onChange={(e) => setRoute(e.target.value)}>
       <option value="">Choose a team</option>
-      {names.map((name) => <option key={name}>{name}</option>)}
+      {names.map((name) => <option key={name} value={name}>{display?.[name] || name}</option>)}
     </select>
   </label>;
 }
@@ -91,7 +94,7 @@ export function LinkedReviews({ reviews, taskID, watchID }) {
     </Link>)}</div>;
 }
 
-export function ChatReview({ proposal, messageID, routes, rankings = [], query, pending, inbox = false, account }) {
+export function ChatReview({ proposal, messageID, routes, routeNames, rankings = [], query, pending, inbox = false, account }) {
   const [open, setOpen] = React.useState(Boolean(proposal.question));
   const [selected, setRoute] = React.useState(null);
   const [teammate, setTeammate] = React.useState("");
@@ -136,7 +139,7 @@ export function ChatReview({ proposal, messageID, routes, rankings = [], query, 
     <WorkLinks work={{ ...proposal, workspace_id: account }} />
     {proposal.watch_id && <p className={note}>Your watch keeps monitoring. This routine waits for the decision or for you to dismiss the draft. Future runs won’t inherit the answer.</p>}
     <p className={note}>The reviewer can see the question and choices below. Your conversation stays private. Leave out sensitive details.</p>
-    {routes.length > 0 && <RoutePicker names={routes} route={route} setRoute={(name) => {
+    {routes.length > 0 && <RoutePicker names={routes} route={route} labels={routeNames} setRoute={(name) => {
       if (preset) { setQuestion(""); setChoices(""); setPreset(false); }
       setRoute(name);
     }} />}
@@ -309,7 +312,7 @@ function Question({ row, routes, pending, inbox }) {
   const routine = detail.routine_setup;
   return <article className={card}>
     <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-medium text-muted-foreground">
-      <span className="inline-flex items-center gap-1.5"><Users className="size-4" aria-hidden="true" />{detail.route}</span>
+      <span className="inline-flex items-center gap-1.5"><Users className="size-4" aria-hidden="true" />{detail.route_label || detail.route}</span>
       <span>{routine && status === "ready" ? "Review answered" : routine && status === "running" ? "Scheduling" : states[status]}</span>
     </div>
     <h3 className="break-words font-semibold text-heading">{detail.question}</h3>
@@ -321,7 +324,7 @@ function Question({ row, routes, pending, inbox }) {
       <p className={note}>Your watch keeps monitoring. This routine waits here until the review finishes, expires or is cancelled.</p>}
     {detail.context && <p>{detail.context}</p>}
     {detail.followup && <p>They asked “{detail.followup}”</p>}
-    {detail.answer && <p>Answer from {detail.route} · <strong>{detail.answer}</strong></p>}
+    {detail.answer && <p>Answer from {detail.route_label || detail.route} · <strong>{detail.answer}</strong></p>}
     {outgoing && !routine && status === "completed" && <DecisionConsent row={row} busy={busy} send={send} />}
     {!outgoing && detail.guidance && <aside className="rounded-lg border border-border bg-muted/40 p-3">
       <p>Team guidance · <strong>{detail.guidance}</strong></p>
@@ -334,7 +337,7 @@ function Question({ row, routes, pending, inbox }) {
     {!mode && allowed("answer") && (allowed("compare") || allowed("match")) &&
       <ReviewerHelp row={row} disabled={busy} onChoose={setValue} />}
     {mode === "redirect" ? <>
-      <RoutePicker names={routes.filter((name) => name !== detail.route)} route={route} setRoute={setRoute} />
+      <RoutePicker names={routes.filter((name) => name !== detail.route)} route={route} labels={detail.route_names} setRoute={setRoute} />
       <p className={note}>The new team receives the original question and choices. Extra context stays behind.</p>
       <Button size="sm" disabled={busy || !route} onClick={() => send("redirect", { route })}>Send to new team</Button>
     </> : writing || (allowed("answer") && !options.length) ? <>
@@ -441,9 +444,9 @@ export function ReviewInbox({ query }) {
           {row.workspace_name && <p className={note}>{row.workspace_name}</p>}
           {row.status === "draft" && row.detail.draft && row.detail.message_id
             ? <ChatReview inbox query={query} account={row.workspace_id} proposal={row.detail.draft} messageID={row.detail.message_id}
-                rankings={status.data?.review_rankings || []} routes={status.data?.review_routes || []} />
+                rankings={status.data?.review_rankings || []} routes={row.detail?.routes || status.data?.review_routes || []} routeNames={row.detail?.route_names} />
             : row.kind === "question"
-            ? <Question inbox row={row} routes={status.data?.review_routes || []} />
+            ? <Question inbox row={row} routes={row.detail?.routes || status.data?.review_routes || []} />
             : <ExistingReview row={row} />}
         </div>)}
       </section>;

@@ -1,8 +1,9 @@
 import React from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation } from "@tanstack/react-query";
 import { Building2 } from "lucide-react";
 import { Link } from "react-router-dom";
 
+import AccountAccess from "./AccountAccess";
 import { useConsole } from "./console-context";
 import { openAccount } from "@/services/accounts";
 import { fetchJSON } from "@/services/graphql";
@@ -44,13 +45,15 @@ export default function AccountSwitcher({ collapsed }) {
         </label>
         <p className="text-sm text-muted-foreground">Your DeepORG user ID is <code>{directory.user_id}</code>.</p>
         {directory.can_create && managedAccounts.length > 0 && (
-          <label className="grid gap-2 text-sm font-medium">Manage members in
+          <label className="grid gap-2 text-sm font-medium">Manage access in
             <Select value={membershipAccount || ""} onChange={(event) => setManaged(event.target.value)}>
               {managedAccounts.map((item) => <option key={item.id} value={item.id}>{item.name} · #{item.id}</option>)}
             </Select>
           </label>
         )}
-        {membershipAccount && open && <Members key={membershipAccount} account={membershipAccount} viewer={directory.user_id} />}
+        {membershipAccount && open && <React.Fragment key={membershipAccount}>
+          <AccountAccess account={membershipAccount} />
+        </React.Fragment>}
         {directory.can_create && open && <CreateAccount />}
         {bootstrap.manage && <Link className="text-sm underline" to="/admin/setup" onClick={() => setOpen(false)}>Installation setup</Link>}
       </div>
@@ -60,9 +63,11 @@ export default function AccountSwitcher({ collapsed }) {
 
 function CreateAccount() {
   const [name, setName] = React.useState("");
+  const [description, setDescription] = React.useState("");
+  const [comment, setComment] = React.useState("");
   const create = useMutation({
     mutationFn: () => fetchJSON("/api/v1/accounts", {
-      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name }),
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name, description, comment, restricted: true }),
     }),
     onSuccess: (result) => openAccount(result.id),
   });
@@ -70,53 +75,13 @@ function CreateAccount() {
     <label className="grid gap-2 text-sm font-medium">New account name
       <Input value={name} maxLength={120} onChange={(event) => setName(event.target.value)} required />
     </label>
+    <label className="grid gap-1 text-sm">Description
+      <Input value={description} maxLength={2000} onChange={(event) => setDescription(event.target.value)} />
+    </label>
+    <label className="grid gap-1 text-sm">Creation comment
+      <Input value={comment} maxLength={1000} onChange={(event) => setComment(event.target.value)} />
+    </label>
     <Button className="justify-self-start" disabled={!name.trim() || create.isPending}>Create account</Button>
     {create.error && <p role="alert" className="text-sm">{create.error.message}</p>}
   </form>;
-}
-
-function Members({ account, viewer }) {
-  const url = "/api/v1/accounts/" + account + "/account-members";
-  const [user, setUser] = React.useState("");
-  const [role, setRole] = React.useState("member");
-  const queryClient = useQueryClient();
-  const { data, error, refetch } = useQuery({
-    queryKey: ["account-members", account], queryFn: () => fetchJSON(url), retry: false, gcTime: 0,
-  });
-  const update = useMutation({
-    mutationFn: ({ method, id }) => {
-      const params = new URLSearchParams({ user_id: id });
-      if (method === "POST") params.set("role", role);
-      return fetchJSON(url + "?" + params, { method });
-    },
-    onSuccess: (_, { method, id }) => {
-      if (method === "POST") setUser("");
-      if (id === viewer) void queryClient.invalidateQueries({ queryKey: ["console-bootstrap"] });
-      void refetch();
-    },
-  });
-  return <section className="grid gap-2" aria-label="Account members">
-    <h3 className="text-sm font-semibold">Members</h3>
-    <ul className="grid gap-1 text-sm">
-      {(data?.members || []).map((member) => <li key={member.user_id} className="flex items-center justify-between gap-2">
-        <span>User {member.user_id} · {member.role}</span>
-        <Button size="sm" variant="ghost" disabled={update.isPending}
-          aria-label={member.user_id === viewer ? "Remove my access" : "Remove user " + member.user_id}
-          onClick={() => update.mutate({ method: "DELETE", id: member.user_id })}>Remove</Button>
-      </li>)}
-    </ul>
-    <form className="grid gap-2" onSubmit={(event) => { event.preventDefault(); update.mutate({ method: "POST", id: user }); }}>
-      <label className="grid gap-2 text-sm">Add by DeepORG user ID
-        <Input value={user} onChange={(event) => setUser(event.target.value)} inputMode="numeric" pattern="[1-9][0-9]*" required />
-      </label>
-      <label className="grid gap-2 text-sm">Account role
-        <Select value={role} onChange={(event) => setRole(event.target.value)}>
-          <option value="member">Member</option>
-          <option value="admin">Account admin</option>
-        </Select>
-      </label>
-      <Button className="justify-self-start" size="sm" disabled={!/^[1-9][0-9]*$/.test(user) || update.isPending}>Save membership</Button>
-    </form>
-    {(update.error || error) && <p role="alert" className="text-sm">{(update.error || error).message}</p>}
-  </section>;
 }

@@ -1,0 +1,323 @@
+package serv
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strconv"
+	"strings"
+
+	"gopkg.in/yaml.v3"
+)
+
+const storedCompilerRulesTable = "compiler_permission_rules"
+
+type compilerRulePosition struct {
+	Source      string
+	Role, Table int
+}
+
+const sourcePolicyHeader = -4
+
+var sourceTableLists = []string{"public_tables", "admin_tables", "blocked_tables"}
+
+type storedCompilerRule struct {
+	position     compilerRulePosition
+	blob, digest string
+}
+
+func createCompilerRules(ctx context.Context, db *sql.DB, dbType, schema string) error {
+	_, err := db.ExecContext(ctx, "CREATE TABLE IF NOT EXISTS "+artifactTableName(dbType, schema, storedCompilerRulesTable)+
+		" (source_name VARCHAR(191) NOT NULL, role_position INTEGER NOT NULL, table_position INTEGER NOT NULL, digest VARCHAR(128) NOT NULL, sealed_rule TEXT NOT NULL, PRIMARY KEY(source_name, role_position, table_position))")
+	return err
+}
+
+// Keep role and table order because the existing role matcher can use order
+// when several candidates match. Each rule remains in the compiler's format.
+func splitCompilerRules(settings map[string]any, key string) ([]storedCompilerRule, bool, error) {
+	var rows []storedCompilerRule
+	changed := false
+	store := func(position compilerRulePosition, value any) error {
+		data, err := json.Marshal(value)
+		if err != nil {
+			return err
+		}
+		sealKey := compilerRuleKey(key, position)
+		encrypted, err := sealStoredConfig(sealKey, string(data))
+		if err != nil {
+			return err
+		}
+		rows = append(rows, storedCompilerRule{position, encrypted, DeriveStoreSecret(sealKey, "rule:"+string(data))})
+		return nil
+	}
+	storeRoles := func(source string, value any) error {
+		if value == nil {
+			return nil
+		}
+		roles, ok := value.([]any)
+		if !ok {
+			return errors.New("roles and source grants must be lists")
+		}
+		for i, entry := range roles {
+			role, ok := entry.(map[string]any)
+			if !ok {
+				return errors.New("role or source grant must be an object")
+			}
+			var tables []any
+			if raw := role["tables"]; raw != nil {
+				tables, ok = raw.([]any)
+				if !ok {
+					return errors.New("role tables must be a list")
+				}
+			}
+			delete(role, "tables")
+			if err := store(compilerRulePosition{source, i, -1}, role); err != nil {
+				return err
+			}
+			for j, table := range tables {
+				if err := store(compilerRulePosition{source, i, j}, table); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
+	}
+	if roles, has := settings["roles"]; has {
+		if err := storeRoles("", roles); err != nil {
+			return nil, false, err
+		}
+		delete(settings, "roles")
+		changed = true
+	}
+	sources, _ := settings["sources"].([]any)
+	for _, entry := range sources {
+		source, _ := entry.(map[string]any)
+		if source["access"] == nil {
+			continue
+		}
+		scope, _ := source["name"].(string)
+		policy, ok := source["access"].(map[string]any)
+		if !ok || scope == "" {
+			return nil, false, errors.New("source access requires a named source and an access object")
+		}
+		grants := policy["grants"]
+		delete(policy, "grants")
+		for i, list := range sourceTableLists {
+			raw := policy[list]
+			if raw == nil {
+				continue
+			}
+			tables, ok := raw.([]any)
+			if !ok {
+				return nil, false, fmt.Errorf("%s must list tables", list)
+			}
+			for j, table := range tables {
+				if err := store(compilerRulePosition{scope, sourcePolicyHeader + 1 + i, j}, table); err != nil {
+					return nil, false, err
+				}
+			}
+			delete(policy, list)
+		}
+		if err := store(compilerRulePosition{scope, sourcePolicyHeader, -1}, policy); err != nil {
+			return nil, false, err
+		}
+		if err := storeRoles(scope, grants); err != nil {
+			return nil, false, err
+		}
+		delete(source, "access")
+		changed = true
+	}
+	return rows, changed, nil
+}
+
+func compilerRuleKey(key string, position compilerRulePosition) string {
+	return DeriveStoreSecret(key, "compiler-rule/"+strconv.Quote(position.Source)+"/"+strconv.Itoa(position.Role)+"/"+strconv.Itoa(position.Table))
+}
+
+func persistCompilerRules(ctx context.Context, tx *sql.Tx, st *sqlAuthStore, rules []storedCompilerRule) error {
+	table := artifactTableName(st.dbType, st.schema, storedCompilerRulesTable)
+	previous, err := accessRows(ctx, tx, "SELECT source_name, role_position, table_position, digest FROM "+table, func(row *sql.Rows) (storedCompilerRule, error) {
+		var r storedCompilerRule
+		err := row.Scan(&r.position.Source, &r.position.Role, &r.position.Table, &r.digest)
+		return r, err
+	})
+	if err != nil {
+		return err
+	}
+	known := make(map[compilerRulePosition]string, len(previous))
+	for _, r := range previous {
+		known[r.position] = r.digest
+	}
+	for _, rule := range rules {
+		version, exists := known[rule.position]
+		delete(known, rule.position)
+		if version == rule.digest {
+			continue
+		}
+		if exists {
+			_, err = tx.ExecContext(ctx, st.q("UPDATE "+table+" SET digest=?,sealed_rule=? WHERE source_name=? AND role_position=? AND table_position=?"), rule.digest, rule.blob, rule.position.Source, rule.position.Role, rule.position.Table)
+		} else {
+			_, err = tx.ExecContext(ctx, st.q("INSERT INTO "+table+"(source_name,role_position,table_position,digest,sealed_rule) VALUES (?,?,?,?,?)"),
+				rule.position.Source, rule.position.Role, rule.position.Table, rule.digest, rule.blob)
+		}
+		if err != nil {
+			return err
+		}
+	}
+	for k := range known {
+		if _, err := tx.ExecContext(ctx, st.q("DELETE FROM "+table+" WHERE source_name=? AND role_position=? AND table_position=?"), k.Source, k.Role, k.Table); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func hydrateCompilerRoles(ctx context.Context, st *sqlAuthStore, key, doc string, version int64, count int, definitions []any, present bool) (string, error) {
+	table := artifactTableName(st.dbType, st.schema, storedCompilerRulesTable)
+	// One statement binds the rule rows to the configuration revision. A
+	// concurrent replacement cannot combine old settings and new rules.
+	rows, err := accessRows(ctx, st.db, st.q(`SELECT r.source_name,r.role_position,r.table_position,r.sealed_rule
+		FROM {t} c LEFT JOIN `+table+` r ON 1=1 WHERE c.kind=? AND c.id=? AND c.version=?
+		ORDER BY r.source_name,r.role_position,r.table_position`), func(row *sql.Rows) (storedCompilerRule, error) {
+		var role, table sql.NullInt64
+		var blob, source sql.NullString
+		err := row.Scan(&source, &role, &table, &blob)
+		return storedCompilerRule{position: compilerRulePosition{source.String, int(role.Int64), int(table.Int64)}, blob: blob.String}, err
+	}, storedConfigKind, storedConfigID, version)
+	if err != nil {
+		return "", err
+	}
+	if len(rows) == 0 {
+		return "", ErrStoredConfigChanged
+	}
+	if len(rows) == 1 && rows[0].blob == "" {
+		rows = nil
+	}
+	if count != len(rows) {
+		return "", errors.New("stored compiler permission rules are incomplete")
+	}
+	if len(rows) == 0 && !present {
+		return doc, nil
+	}
+	settings, err := parseStoredConfig(doc)
+	if err != nil {
+		return "", err
+	}
+	if present {
+		if definitions == nil {
+			definitions = []any{}
+		}
+		settings["sources"] = definitions
+	}
+
+	type scopeRules struct {
+		source map[string]any
+		roles  []map[string]any
+	}
+	bySource := map[string]*scopeRules{}
+	for _, rule := range rows {
+		clear, err := openStoredConfig(compilerRuleKey(key, rule.position), rule.blob)
+		if err != nil {
+			return "", err
+		}
+		var value any
+		decoder := json.NewDecoder(strings.NewReader(clear))
+		decoder.UseNumber()
+		if err := decoder.Decode(&value); err != nil {
+			return "", err
+		}
+		value = compilerRuleNumbers(value)
+		pos := rule.position
+		rules := bySource[pos.Source]
+		if rules == nil {
+			rules = &scopeRules{}
+			bySource[pos.Source] = rules
+		}
+		object, _ := value.(map[string]any)
+		switch {
+		case pos.Role == sourcePolicyHeader:
+			if pos.Source == "" || (value != nil && object == nil) {
+				return "", errors.New("invalid stored source policy")
+			}
+			rules.source = object
+			if rules.source == nil {
+				rules.source = map[string]any{}
+			}
+		case pos.Role < 0:
+			index := pos.Role - sourcePolicyHeader - 1
+			if rules.source == nil || index < 0 || index >= len(sourceTableLists) {
+				return "", errors.New("invalid stored source table list")
+			}
+			name := sourceTableLists[index]
+			tables, _ := rules.source[name].([]any)
+			rules.source[name] = append(tables, value)
+		case pos.Table == -1:
+			if pos.Role != len(rules.roles) || object == nil {
+				return "", errors.New("stored compiler role order is invalid")
+			}
+			rules.roles = append(rules.roles, object)
+		default:
+			if pos.Role != len(rules.roles)-1 || len(rules.roles) == 0 {
+				return "", errors.New("stored compiler table rule has no role")
+			}
+			role := rules.roles[pos.Role]
+			tables, _ := role["tables"].([]any)
+			if pos.Table != len(tables) {
+				return "", errors.New("stored compiler table rule order is invalid")
+			}
+			role["tables"] = append(tables, value)
+		}
+	}
+	if root := bySource[""]; root != nil {
+		settings["roles"] = root.roles
+		delete(bySource, "")
+	}
+	sources, _ := settings["sources"].([]any)
+	for _, entry := range sources {
+		source, _ := entry.(map[string]any)
+		name, _ := source["name"].(string)
+		if scope := bySource[name]; scope != nil && scope.source != nil {
+			if len(scope.roles) != 0 {
+				scope.source["grants"] = scope.roles
+			}
+			source["access"] = scope.source
+			delete(bySource, name)
+		}
+	}
+
+	if len(bySource) != 0 {
+		return "", errors.New("stored compiler policy has no configured source")
+	}
+	data, err := yaml.Marshal(settings)
+	if err != nil {
+		return "", fmt.Errorf("assemble compiler role settings: %w", err)
+	}
+	return string(data), nil
+}
+
+// Keep integer values exact across the JSON row representation and YAML export.
+func compilerRuleNumbers(value any) any {
+	switch v := value.(type) {
+	case json.Number:
+		if integer, err := v.Int64(); err == nil {
+			return integer
+		}
+		if integer, err := strconv.ParseUint(string(v), 10, 64); err == nil {
+			return integer
+		}
+		if fractional, err := v.Float64(); err == nil {
+			return fractional
+		}
+	case map[string]any:
+		for key, entry := range v {
+			v[key] = compilerRuleNumbers(entry)
+		}
+	case []any:
+		for i, entry := range v {
+			v[i] = compilerRuleNumbers(entry)
+		}
+	}
+	return value
+}

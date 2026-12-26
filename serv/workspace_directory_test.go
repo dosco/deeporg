@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strconv"
 	"sync"
 	"testing"
 
@@ -78,7 +79,22 @@ func TestWorkspaceVerifiedLoginIsolatesIssuers(t *testing.T) {
 func TestWorkspaceKeepsNonAdminRoleCandidates(t *testing.T) {
 	s := testWorkspaceDirectory(t)
 	ctx := context.WithValue(context.Background(), core.IdentityRolesKey, []string{"finance", "admin", "anon", "audit"})
-	scoped := s.workspaceContext(ctx, workspacePrincipal{id: 1}, workspaceMembership{ID: 2, MembershipID: 1})
+	p, err := s.workspaceDirectory.register(ctx, workspacePrincipal{key: "verified-operator"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	account, err := s.workspaceDirectory.create(ctx, p, "Account", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.workspaceDirectory.setMember(ctx, account, p.id, "member", 0); err != nil {
+		t.Fatal(err)
+	}
+	members, err := s.workspaceDirectory.memberships(ctx, p)
+	if err != nil || len(members) != 1 {
+		t.Fatalf("memberships: %v, %v", members, err)
+	}
+	scoped := s.workspaceContext(ctx, p, members[0])
 	got, _ := scoped.Value(core.IdentityRolesKey).([]string)
 	if !slices.Equal(got, []string{"finance", "anon", "audit"}) {
 		t.Fatalf("managed account changed non-admin role candidates: %v", got)
@@ -112,7 +128,7 @@ func TestWorkspaceRegistrationBusyCommitRollsBack(t *testing.T) {
 	if err := reader.QueryRowContext(ctx, countSQL).Scan(&count); err != nil {
 		t.Fatal(err)
 	}
-	p := workspacePrincipal{key: workspaceKey("test"), authority: workspaceKey("local"), localID: "test"}
+	p := workspacePrincipal{key: workspaceKey("test"), localID: "test"}
 	if _, err := dir.registerOnce(ctx, p); !isInternalStoreSQLiteBusyError(err) {
 		t.Fatalf("expected a busy transaction, got %v", err)
 	}
@@ -164,7 +180,7 @@ func TestWorkspaceMembershipGenerationAndConcurrentEnrollment(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	account, err := dir.create(ctx, p, "Second account")
+	account, err := dir.create(ctx, p, "Second account", false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -178,7 +194,7 @@ func TestWorkspaceMembershipGenerationAndConcurrentEnrollment(t *testing.T) {
 			t.Fatalf("membership update: %v %v", ok, err)
 		}
 	}
-	if _, err := dir.create(ctx, p, "First account"); err != nil {
+	if _, err := dir.create(ctx, p, "First account", false); err != nil {
 		t.Fatal(err)
 	}
 	set(true)
@@ -303,62 +319,41 @@ func TestWorkspaceLoginAndSourceIdentitiesAreIndependent(t *testing.T) {
 	if err != nil || len(rows) != 0 {
 		t.Fatalf("first login: %v %+v", err, rows)
 	}
+
 	dir := s.workspaceDirectory
-	// A v4.0.0 store could bind an existing grant to verified source IDs.
-	if _, err := dir.db.ExecContext(t.Context(), dir.bind(`ALTER TABLE {accounts} ADD COLUMN home INTEGER NOT NULL DEFAULT 1`)); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := dir.db.ExecContext(t.Context(), dir.bind(`INSERT INTO {accounts}(id, account_key, name, source_namespace)
-		VALUES (9, ?, 'East', 'east')`), p.sourceKey()); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := dir.db.ExecContext(t.Context(), dir.bind(`INSERT INTO {members}(user_id,account_id,role,active,source_user)
-		VALUES (?,9,'member',1,?)`), p.id, p.sourceUser); err != nil {
+	account, err := dir.create(t.Context(), p, "East", false)
+	if err != nil {
 		t.Fatal(err)
 	}
 	rows, err = dir.memberships(t.Context(), p)
 	if err != nil || len(rows) != 1 {
-		t.Fatalf("source grant: %+v %v", rows, err)
+		t.Fatalf("account grant: %+v %v", rows, err)
 	}
 	original := rows[0]
-	check := func(ctx context.Context) {
+	check := func(ctx context.Context, wantSource string) {
 		t.Helper()
 		owner, _ := artifactUserID(ctx)
-		source, _ := identityVarString(ctx, "account_id")
-		if owner != original.owner() || workAccountID(ctx) != original.account() || source != "east" || auth.UserID(ctx) != "employee-47" {
-			t.Fatalf("work owner %s/%s, source %v/%s", owner, workAccountID(ctx), auth.UserID(ctx), source)
+		sourceAccount, _ := identityVarString(ctx, "account_id")
+		if owner != original.owner() || workAccountID(ctx) != original.account() || sourceAccount != original.account() || auth.UserID(ctx) != wantSource {
+			t.Fatalf("work owner %s/%s, source %v/%s", owner, workAccountID(ctx), auth.UserID(ctx), sourceAccount)
 		}
 	}
-	check(s.workspaceContext(first, p, original))
-	service := s.runOwnerContext(first, original.owner(), "user", original.account(), original.owner())
-	source, _ := identityVarString(service, "account_id")
-	if source != "east" || auth.UserID(service) != original.owner() || workAccountID(service) != original.account() {
-		t.Fatal("service ID was resolved as a membership or lost its owner's source namespace")
-	}
-	if err := s.workspaceDirectory.init(t.Context()); err != nil {
-		t.Fatalf("v4 restart: %v", err)
-	}
-	again, rows, err := s.workspaceMemberships(first)
-	if err != nil || again.id != p.id || len(rows) != 1 || rows[0] != original {
-		t.Fatalf("reopening changed membership: %v %+v", err, rows)
+	check(s.workspaceContext(first, p, original), strconv.FormatInt(p.id, 10))
+	check(s.runOwnerContext(first, original.owner(), "user", original.account(), original.owner()), original.owner())
+	if err := dir.init(t.Context()); err != nil {
+		t.Fatal(err)
 	}
 	second := login("west")
 	other, rows, err := s.workspaceMemberships(second)
-	if err != nil || other.id != p.id || len(rows) != 0 {
-		t.Fatalf("namespace change: %v %+v", err, rows)
+	if err != nil || other.id != p.id || len(rows) != 1 || rows[0] != original {
+		t.Fatalf("provider namespace changed a DeepORG grant: %+v %v", rows, err)
 	}
-	check(s.ownerContext(first, original.owner(), "user", original.account()))
-	req := httptest.NewRequest(http.MethodGet, routeGraphQL, nil)
-	req = req.WithContext(context.WithValue(second, workspaceRequestedKey{}, original.ID))
-	if _, ok := s.authorizeWorkspaceRequest(httptest.NewRecorder(), req); ok {
-		t.Fatal("previous namespace still available")
-	}
-	if ok, err := dir.setMember(t.Context(), original.ID, p.id, "", 0); !ok || err != nil {
-		t.Fatalf("could not revoke a source-bound grant: %v", err)
+	if ok, err := dir.setMember(t.Context(), account, p.id, "", 0); !ok || err != nil {
+		t.Fatalf("revoke grant: %v", err)
 	}
 	after, rows, err := s.workspaceMemberships(first)
 	if err != nil || after.id != p.id || len(rows) != 0 {
-		t.Fatalf("verified login restored a revoked grant: %+v %v", rows, err)
+		t.Fatalf("login restored revoked grant: %+v %v", rows, err)
 	}
 }
 
@@ -389,7 +384,7 @@ func TestWorkspaceLocalLoginLifetime(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	account, err := dir.create(ctx, admin, "Operations")
+	account, err := dir.create(ctx, admin, "Operations", false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -463,7 +458,7 @@ func TestWorkspaceLocalWorkUsesTheCurrentGrantAndScopedRole(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	account, err := s.workspaceDirectory.create(ctx, registered, "Finance")
+	account, err := s.workspaceDirectory.create(ctx, registered, "Finance", false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -511,11 +506,11 @@ func TestWorkspaceRevokingTheFirstAccountKeepsOtherGrants(t *testing.T) {
 		t.Fatal(err)
 	}
 	dir := s.workspaceDirectory
-	first, err := dir.create(ctx, p, "First")
+	first, err := dir.create(ctx, p, "First", false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	second, err := dir.create(ctx, p, "Second")
+	second, err := dir.create(ctx, p, "Second", false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -570,11 +565,11 @@ func TestWorkspaceVerifiedGroupsAreScopedToAnExplicitAccount(t *testing.T) {
 		t.Fatal(err)
 	}
 	dir := s.workspaceDirectory
-	first, err := dir.create(t.Context(), p, "First")
+	first, err := dir.create(t.Context(), p, "First", false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := dir.create(t.Context(), p, "Second"); err != nil {
+	if _, err := dir.create(t.Context(), p, "Second", false); err != nil {
 		t.Fatal(err)
 	}
 	ctx := login(fmt.Sprint(first))
@@ -590,44 +585,13 @@ func TestWorkspaceVerifiedGroupsAreScopedToAnExplicitAccount(t *testing.T) {
 	}
 }
 
-func TestWorkspaceUpgradeKeepsTheFirstAccountGrant(t *testing.T) {
+func TestWorkspaceRejectsOldHomeAccountSchema(t *testing.T) {
 	s := testWorkspaceDirectory(t)
-	ctx := t.Context()
-	person, err := s.accounts.create(ctx, "admin@example.test", "a long enough password", accountRoleAdmin)
-	if err != nil {
+	d := s.workspaceDirectory
+	if _, err := d.db.ExecContext(t.Context(), d.bind(`ALTER TABLE {accounts} ADD COLUMN home INTEGER NOT NULL DEFAULT 1`)); err != nil {
 		t.Fatal(err)
 	}
-	dir := s.workspaceDirectory
-	p, err := dir.register(ctx, s.localPrincipal(person))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := dir.db.ExecContext(ctx, dir.bind(`ALTER TABLE {accounts} ADD COLUMN home INTEGER NOT NULL DEFAULT 1`)); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := dir.db.ExecContext(ctx, dir.bind(`INSERT INTO {accounts}(id,account_key,name,source_namespace)
-		VALUES (9,?,'Default account','')`), p.sourceKey()); err != nil {
-		t.Fatal(err)
-	}
-	if ok, err := dir.setMember(ctx, 9, p.id, "member", 0); !ok || err != nil {
-		t.Fatalf("fixture membership: %v", err)
-	}
-	before, err := dir.memberships(ctx, p)
-	if err != nil || len(before) != 1 {
-		t.Fatalf("fixture membership: %+v %v", before, err)
-	}
-	if err := dir.init(ctx); err != nil {
-		t.Fatal(err)
-	}
-	after, err := dir.memberships(ctx, p)
-	if err != nil || len(after) != 1 || after[0].MembershipID != before[0].MembershipID || after[0].Role != "admin" {
-		t.Fatalf("upgrade did not keep the admin's account and work grant: %+v %v", after, err)
-	}
-	if ok, err := dir.setMember(ctx, 9, p.id, "member", 0); !ok || err != nil {
-		t.Fatalf("change role: %v", err)
-	}
-	after, err = dir.memberships(ctx, p)
-	if err != nil || len(after) != 1 || after[0].MembershipID != before[0].MembershipID || after[0].Role != "member" {
-		t.Fatalf("a role change lost the member's work grant: %+v %v", after, err)
+	if err := d.init(t.Context()); !errors.Is(err, errWorkspaceFormat) {
+		t.Fatalf("expected fresh store requirement: %v", err)
 	}
 }

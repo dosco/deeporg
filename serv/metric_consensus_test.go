@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http/httptest"
 	"os"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -156,7 +157,8 @@ func TestOrganizationMetricLifecycle(t *testing.T) {
 	}
 	req := httptest.NewRequest("GET", routeAgentMetrics, nil)
 	claims := jwt.MapClaims{"sub": "outsider", "account_id": "org"}
-	accountID := seedProviderBoundFixture(t, s, verifiedSourceModeContext(t, s, claims))
+	accountID := seedAccountMemberFixture(t, s, verifiedSourceModeContext(t, s, claims))
+	claims["account_id"] = strconv.FormatInt(accountID, 10)
 	req = req.WithContext(context.WithValue(req.Context(), workspaceRequestedKey{}, accountID))
 	req.Header.Set("Authorization", "Bearer "+signSourceModeJWT(t, claims))
 	w := httptest.NewRecorder()

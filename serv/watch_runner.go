@@ -793,7 +793,7 @@ func (s *graphjinService) watchSubscriptionSession(
 		case <-member.Done():
 			return watchSessionReconnect, nil
 		case res, ok := <-member.Result:
-			if !ok {
+			if !ok || !member.SourceAccessCurrent(ctx) {
 				return watchSessionReconnect, nil
 			}
 			if res == nil {
@@ -945,11 +945,7 @@ func (s *graphjinService) runOwnerContext(ctx context.Context, ownerID, ownerRol
 			cancel()
 			return context.WithValue(denied, core.IdentityVarsKey, map[string]any{})
 		}
-		if grant.member.sourceBound {
-			user, namespace = grant.principal.sourceUser, grant.principal.sourceNamespace
-		} else {
-			user = fmt.Sprint(grant.principal.id)
-		}
+		user = fmt.Sprint(grant.principal.id)
 	}
 	if serviceID != "" {
 		user = serviceID
@@ -977,7 +973,8 @@ func (s *graphjinService) runOwnerContext(ctx context.Context, ownerID, ownerRol
 		vars["user_ref"] = safeArtifactIdentity(ownerID, false)
 		vars["account_ref"] = safeArtifactIdentity(accountID, false)
 	}
-	return context.WithValue(ctx, core.IdentityVarsKey, vars)
+	ctx = context.WithValue(ctx, core.IdentityVarsKey, vars)
+	return s.scopeWorkspacePolicy(ctx, grant.member, serviceID != "")
 }
 
 func (s *graphjinService) persistWatchResult(ctx context.Context, def *watchRuntimeDefinition, res *core.Result) (string, bool, error) {

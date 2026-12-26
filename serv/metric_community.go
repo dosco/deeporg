@@ -37,17 +37,20 @@ func (s *graphjinService) metricTeams(ctx context.Context) []string {
 	groups, _ := vars[core.UserGroupsVar].([]string)
 	// A sign-in missing a required tenant claim must never join a shared
 	// empty-account audience. Single-tenant installs can still use groups.
-	if len(groups) == 0 {
-		return []string{}
-	}
 	if account, _ := identityVarString(ctx, "account_id"); strings.TrimSpace(account) == "" && sourceModeNeedsNamespace(&s.conf().Core) {
 		return []string{}
 	}
 	memory := s.conf().Memory
 	teams := []string{}
 	for _, group := range groups {
-		if memory.metricTeamAllowed(group) {
+		if !strings.HasPrefix(group, workspaceTeamPrefix) && memory.metricTeamAllowed(group) {
 			teams = append(teams, group)
+		}
+	}
+	scope := workspaceScope(ctx)
+	for _, team := range workspaceTeams(ctx) {
+		if _, member := team.Members[scope.membership]; member && !team.Archived {
+			teams = append(teams, workspaceTeamPrefix+team.ID)
 		}
 	}
 	sort.Strings(teams)
@@ -71,12 +74,18 @@ func metricTeamScope(ctx context.Context, ns, team string) string {
 
 func (s *graphjinService) metricPublishingTeams(ctx context.Context) []string {
 	teams := []string{}
-	if len(s.conf().Memory.MetricPublishers) == 0 || !s.canChangeMetric(ctx, systemActionUpdate) {
+	if !s.canChangeMetric(ctx, systemActionUpdate) {
 		return teams
 	}
 	vars, _ := ctx.Value(core.IdentityVarsKey).(map[string]any)
 	groups, _ := vars[core.UserGroupsVar].([]string)
 	for _, team := range s.metricTeams(ctx) {
+		if strings.HasPrefix(team, workspaceTeamPrefix) {
+			if rights, ok := workspaceTeamMembership(ctx, team); ok && rights.Publish {
+				teams = append(teams, team)
+			}
+			continue
+		}
 		for _, g := range s.conf().Memory.MetricPublishers {
 			if g.Team == team && validMetricGroup(g.Group) && !strings.EqualFold(g.Group, team) && slices.Contains(groups, g.Group) {
 				teams = append(teams, team)

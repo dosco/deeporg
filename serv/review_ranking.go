@@ -90,7 +90,7 @@ type rankingSnapshot struct {
 
 func (rr reviewRankingRunner) snapshot(ctx context.Context) (*rankingSnapshot, error) {
 	s, q := rr.service, rr.review
-	route, ok := s.reviewRoute(q.Route)
+	route, ok := s.reviewRouteFor(ctx, q.Route)
 	if !ok || route.Group != q.Group {
 		return nil, errReviewAccess
 	}

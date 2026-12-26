@@ -42,6 +42,7 @@ type consoleBootstrapWorkspace struct {
 }
 
 type consoleBootstrapResponse struct {
+	TeamNames           map[string]string           `json:"team_names,omitempty"`
 	AccountDirectory    bool                        `json:"account_directory,omitempty"`
 	SchemaVersion       string                      `json:"schema_version"`
 	Identity            consoleBootstrapIdentity    `json:"identity"`
@@ -182,6 +183,7 @@ func (s1 *HttpService) apiV1ConsoleBootstrap(ns *string) http.Handler {
 		w.Header().Set("Cache-Control", "private, no-store")
 		_ = json.NewEncoder(w).Encode(consoleBootstrapResponse{
 			SchemaVersion:       consoleBootstrapSchemaVersion,
+			TeamNames:           workspaceTeamNames(ctx),
 			AccountDirectory:    ns == nil && s.workspaceDirectory != nil,
 			Identity:            identity,
 			Scope:               scope,

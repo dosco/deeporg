@@ -176,7 +176,7 @@ On the same page, under **Your data**, choose **Change** next to a database. Eac
 
 #### Show some people only some rows
 
-A role decides which rows of each table a person can read. Under **Roles** on the same page, choose **Make a role** and give it a name, such as `emea_sales`. Then choose what people with the role see of each table that is open to everyone:
+A role decides which rows a person can read and can restrict what they write. Under **Roles** on the same page, choose **Make a role** and give it a name, such as `emea_sales`. Choose what people with the role see of each table that is open to everyone. Open **Write restrictions** for a table to block individual operations the source allows.
 
 - **All of it**, which is what everyone sees without a role.
 - **Some rows**, where a column has a value you type, such as `region` is `EMEA`, or where a column holds the person's own email, such as `owner_email`. Each person with the role then sees only their own rows.

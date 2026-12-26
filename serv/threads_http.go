@@ -13,6 +13,7 @@ import (
 
 	gjagent "github.com/dosco/graphjin/agent/v4"
 	"github.com/dosco/graphjin/auth/v4"
+	"github.com/dosco/graphjin/core/v4"
 )
 
 const runEventPollInterval = 500 * time.Millisecond
@@ -236,6 +237,21 @@ func (s *graphjinService) agentThreadTurn(ctx context.Context, w http.ResponseWr
 		}
 		return resp, err
 	}
+	execute := func(emit threadRunEmit) (gjagent.Response, error) {
+		resp, runErr := run.execute(ctx, runner, req, settle, emit)
+		s.appendTaskTrailEntry(ctx, req, resp, time.Since(start), runErr)
+		audit := resp
+		auditErr := runErr
+		if protected {
+			// Runtime events have their own readers, outside thread permissions.
+			audit = gjagent.Response{Status: resp.Status, Usage: resp.Usage}
+			if auditErr != nil {
+				auditErr = errors.New("Inbox conversation failed")
+			}
+		}
+		recordAgentRuntimeEvent(s, ctx, req, audit, taskWarm, time.Since(start), auditErr)
+		return resp, runErr
+	}
 	var emit threadRunEmit
 	sse := isSSERequest(r)
 	if sse {
@@ -246,9 +262,11 @@ func (s *graphjinService) agentThreadTurn(ctx context.Context, w http.ResponseWr
 		}
 		startSSE(w)
 		writeSSE(w, flusher, 0, "run", map[string]any{"thread_id": threadID, "run_id": run.runID})
-		// Writes stop once the client goes away; the run itself carries on.
-		// Parallel delegations and the streamed reply write from different
-		// goroutines, so writes are serialized.
+		if protected {
+			s.streamProtectedTurn(ctx, w, flusher, execute)
+			return
+		}
+		// Parallel delegations and the streamed reply may write concurrently.
 		var writeMu sync.Mutex
 		emit = func(seq int64, kind string, payload any) {
 			writeMu.Lock()
@@ -258,18 +276,8 @@ func (s *graphjinService) agentThreadTurn(ctx context.Context, w http.ResponseWr
 			}
 		}
 	}
-	resp, runErr := run.execute(ctx, runner, req, settle, emit)
-	s.appendTaskTrailEntry(ctx, req, resp, time.Since(start), runErr)
-	audit := resp
-	auditErr := runErr
-	if protected {
-		// Runtime events have their own readers, outside thread permissions.
-		audit = gjagent.Response{Status: resp.Status, Usage: resp.Usage}
-		if auditErr != nil {
-			auditErr = errors.New("Inbox conversation failed")
-		}
-	}
-	recordAgentRuntimeEvent(s, ctx, req, audit, taskWarm, time.Since(start), auditErr)
+	resp, runErr := execute(emit)
+
 	if sse {
 		return
 	}
@@ -278,6 +286,41 @@ func (s *graphjinService) agentThreadTurn(ctx context.Context, w http.ResponseWr
 		status = agentHTTPStatus(runErr)
 	}
 	writeJSONStatus(w, status, threadAgentResponse{Response: resp, ThreadID: threadID, RunID: run.runID})
+}
+
+// A sourced turn has no partial output. Closing its response on revoked
+// access does not have to wait for the model. Run settlement and replay keep
+// using the shared thread store.
+func (s *graphjinService) streamProtectedTurn(ctx context.Context, w http.ResponseWriter, flusher http.Flusher,
+	execute func(threadRunEmit) (gjagent.Response, error)) {
+	type frame struct {
+		seq  int64
+		kind string
+		body any
+	}
+	frames := make(chan frame, 2)
+	release := s.useRuntime()
+	go func() {
+		defer release()
+		defer close(frames)
+		execute(func(seq int64, kind string, body any) {
+			select {
+			case <-ctx.Done():
+			case frames <- frame{seq, kind, body}:
+			}
+		})
+	}()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case next, ok := <-frames:
+			if !ok || ctx.Err() != nil || !core.SourceAccessStillCurrent(ctx) {
+				return
+			}
+			writeSSE(w, flusher, next.seq, next.kind, next.body)
+		}
+	}
 }
 
 // settleAgentResponse turns a runner result into the response a caller sees:

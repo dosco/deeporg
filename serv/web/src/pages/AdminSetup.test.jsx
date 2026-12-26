@@ -225,6 +225,32 @@ describe("admin setup", () => {
     });
   });
 
+  it("saves table write restrictions with the source's read rules", async () => {
+    const table_list = [{ name: "tickets", access: "everyone", columns: ["status"] }];
+    const fetchMock = stubFetch((method, url) => {
+      if (method === "POST" && url === "/api/v1/setup/roles") {
+        return { status: 200, body: { name: "operations_analyst", restarting: false, boot: "b1" } };
+      }
+      return { status: 200, body: { ...details, databases: [{ name: "ops", type: "sqlite", table_list }], roles: [] } };
+    });
+    renderPage(admin);
+
+    fireEvent.click(await screen.findByRole("button", { name: "Make a role" }));
+    fireEvent.change(screen.getByLabelText(/^Name/), { target: { value: "operations_analyst" } });
+    fireEvent.click(screen.getByText("Write restrictions for tickets"));
+    for (const operation of ["insert", "upsert", "delete"]) {
+      fireEvent.click(screen.getByRole("checkbox", { name: `Block ${operation}` }));
+    }
+    fireEvent.click(screen.getByRole("button", { name: "Make the role" }));
+
+    await screen.findByRole("button", { name: "Make a role" });
+    const post = fetchMock.mock.calls.find(([url, options]) => url === "/api/v1/setup/roles" && options?.method === "POST");
+    expect(JSON.parse(post[1].body)).toEqual({
+      name: "operations_analyst",
+      rules: [{ database: "ops", table: "tickets", access: "inherit", blocked_operations: ["insert", "upsert", "delete"] }],
+    });
+  });
+
   it("shows which tables a row rule carries to, and lets a table show every row", async () => {
     const table_list = [
       { name: "accounts", access: "everyone", columns: ["id", "plan"] },

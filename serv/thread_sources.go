@@ -3,15 +3,20 @@ package serv
 import (
 	"context"
 	"errors"
+
+	"github.com/dosco/graphjin/core/v4"
 )
 
 const threadChannelNotification = "notification"
 
 var errThreadSourceUnavailable = errors.New("The source for this conversation is no longer available to you.")
 
-// Local account IDs follow the email address. Include the account instance
-// so an account invited again cannot inherit old Inbox conversations.
+// Bind a sourced conversation to the original grant and its data scope.
+// The agent may have read other sources while answering a follow-up.
 func notificationThreadID(ctx context.Context, owner, account, role, notificationID string) string {
+	if sources := workspaceScope(ctx).sources; sources != nil {
+		return "th_" + reviewKey(threadChannelNotification, account, owner, localAccountInstance(ctx), role, notificationID, mustMarshalString(sources))
+	}
 	return "th_" + reviewKey(threadChannelNotification, account, owner, localAccountInstance(ctx), role, notificationID)
 }
 
@@ -73,7 +78,7 @@ func (s *graphjinService) threadSource(ctx context.Context, thread map[string]an
 		return notificationContent{}, nil
 	}
 	owner, _ := artifactUserID(ctx)
-	if !s.threadMetadataAllowed(ctx, thread, owner, workAccountID(ctx)) || runtimeRoleClass(ctx) != stringMapValue(thread, "owner_role") ||
+	if !core.SourceAccessStillCurrent(ctx) || !s.threadMetadataAllowed(ctx, thread, owner, workAccountID(ctx)) || runtimeRoleClass(ctx) != stringMapValue(thread, "owner_role") ||
 		!s.canReadThreadSource(ctx) {
 		return notificationContent{}, errThreadSourceUnavailable
 	}

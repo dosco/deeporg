@@ -30,7 +30,7 @@ func validateReviewRoutes(routes []ReviewRoute) error {
 	seen := map[string]bool{}
 	for _, r := range routes {
 		k := strings.ToLower(r.Name)
-		if (r.RuleTeam != "" && !validMetricGroup(r.RuleTeam)) || !validMetricGroup(r.Name) || !validMetricGroup(r.Group) || seen[k] || (r.RequesterGroup != "" && !validMetricGroup(r.RequesterGroup)) {
+		if strings.HasPrefix(r.Name, workspaceTeamPrefix) || strings.HasPrefix(r.Group, workspaceTeamPrefix) || (r.RuleTeam != "" && !validMetricGroup(r.RuleTeam)) || !validMetricGroup(r.Name) || !validMetricGroup(r.Group) || seen[k] || (r.RequesterGroup != "" && !validMetricGroup(r.RequesterGroup)) {
 			return fmt.Errorf("review_routes requires unique names and valid group names")
 		}
 		if len(r.Subjects) > 12 || len(r.Workflows) > 12 {
@@ -110,22 +110,48 @@ func (s *graphjinService) setReviewDestinations(ctx context.Context, req *gjagen
 }
 
 func reviewGroup(ctx context.Context, group string) bool {
+	if strings.HasPrefix(group, workspaceTeamPrefix) {
+		rights, ok := workspaceTeamMembership(ctx, group)
+		return ok && rights.Review
+	}
 	vars, _ := ctx.Value(core.IdentityVarsKey).(map[string]any)
 	groups, _ := vars[core.UserGroupsVar].([]string)
 	return group != "" && slices.Contains(groups, group)
 }
 
 func (s *graphjinService) reviewRouteNames(ctx context.Context) []string {
-	if len(s.conf().ReviewRoutes) == 0 || !s.canAskReview(ctx) {
+	if !s.canAskReview(ctx) {
 		return nil
 	}
 	var names []string
-	for _, r := range s.conf().ReviewRoutes {
+	for _, r := range s.reviewRoutesFor(ctx) {
 		if r.RequesterGroup == "" || reviewGroup(ctx, r.RequesterGroup) {
 			names = append(names, r.Name)
 		}
 	}
 	return names
+}
+
+func (s *graphjinService) reviewRoutesFor(ctx context.Context) []ReviewRoute {
+	routes := slices.Clone(s.conf().ReviewRoutes)
+	for _, team := range workspaceTeams(ctx) {
+		if route, ok := workspaceReviewRoute(team); ok {
+			routes = append(routes, route)
+		}
+	}
+	return routes
+}
+
+func (s *graphjinService) reviewRouteFor(ctx context.Context, name string) (ReviewRoute, bool) {
+	if strings.HasPrefix(name, workspaceTeamPrefix) {
+		for _, team := range workspaceTeams(ctx) {
+			if workspaceTeamPrefix+team.ID == name {
+				return workspaceReviewRoute(team)
+			}
+		}
+		return ReviewRoute{}, false
+	}
+	return s.reviewRoute(name)
 }
 
 func (s *graphjinService) reviewRoute(name string) (ReviewRoute, bool) {
@@ -238,6 +264,9 @@ func (q humanReview) owned(ctx context.Context) bool {
 	return ok && user == q.Owner && q.Account == account
 }
 func (s *graphjinService) reviewer(ctx context.Context, q humanReview) bool {
+	if q.Account != workAccountID(ctx) {
+		return false
+	}
 	if named := q.namedReviewer(); named.ID != "" {
 		owner, local := localWorkOwner(ctx)
 		if !local || owner != named.ID || owner == q.Owner || workAccountID(ctx) != q.Account {
@@ -245,7 +274,7 @@ func (s *graphjinService) reviewer(ctx context.Context, q humanReview) bool {
 		}
 		return named.Instance == localAccountInstance(ctx) && s.namedReviewerCurrent(ctx, q)
 	}
-	r, ok := s.reviewRoute(q.Route)
+	r, ok := s.reviewRouteFor(ctx, q.Route)
 	return ok && !q.owned(ctx) && r.Group == q.Group && reviewGroup(ctx, r.Group)
 }
 
