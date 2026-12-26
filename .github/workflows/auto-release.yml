@@ -8,10 +8,15 @@ on:
   # release-pipeline fix cannot trigger itself, and a failed publish otherwise
   # needs an unrelated commit to retry.
   #
-  # With no input it cuts a release from master. With npm_publish_version it runs
-  # only the npm-publish job at the bottom of this file.
+  # With no input it cuts a release from master. An existing tag can be
+  # published after a failed build without moving the tag or bumping master.
+  # With npm_publish_version it runs only the npm-publish job.
   workflow_dispatch:
     inputs:
+      tagged_release_version:
+        description: "Publish an existing, unreleased product tag (for example 4.0.0)."
+        required: false
+        default: ""
       npm_publish_version:
         description: "Publish only the npm package of a release that is already out, e.g. 3.21.22. Empty: a normal release."
         required: false
@@ -78,11 +83,24 @@ jobs:
 
       - name: Calculate new version
         id: new_version
+        env:
+          TAGGED_VERSION: ${{ inputs.tagged_release_version }}
         run: |
-          ./scripts/release-versions.sh "${{ steps.current_version.outputs.current }}" "${{ steps.version_increment.outputs.increment_type }}" >> "$GITHUB_OUTPUT"
+          if [ -n "$TAGGED_VERSION" ]; then
+            if ! [[ "$TAGGED_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+              echo "::error ::Use a numeric version such as 4.0.0"
+              exit 1
+            fi
+            echo "new_version=$TAGGED_VERSION" >> "$GITHUB_OUTPUT"
+          else
+            ./scripts/release-versions.sh "${{ steps.current_version.outputs.current }}" "${{ steps.version_increment.outputs.increment_type }}" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Prepare release target
         id: release_target
+        env:
+          TAGGED_VERSION: ${{ inputs.tagged_release_version }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
 
@@ -90,6 +108,23 @@ jobs:
           WORKFLOW_SHA="${{ github.event.workflow_run.head_sha || github.sha }}"
 
           git fetch origin master:refs/remotes/origin/master --tags
+
+          if [ -n "$TAGGED_VERSION" ]; then
+            release_tag="refs/tags/v$NEW_VERSION"
+            git merge-base --is-ancestor "$release_tag" origin/master
+            git checkout --detach "$release_tag"
+            if [ "$(node -p "require('./package.json').version")" != "$NEW_VERSION" ]; then
+              echo "::error ::Version in package.json does not match $release_tag"
+              exit 1
+            fi
+            if response=$(gh release view "v$NEW_VERSION" 2>&1) || [ "$response" != "release not found" ]; then
+              echo "::error ::Could not confirm v$NEW_VERSION is unpublished"
+              exit 1
+            fi
+            echo "should_release=true" >> "$GITHUB_OUTPUT"
+            echo "mode=tagged" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
 
           REMOTE_SHA=$(git rev-parse origin/master)
           if [ "$REMOTE_SHA" = "$WORKFLOW_SHA" ]; then
@@ -175,13 +210,14 @@ jobs:
 
       - name: Set up Go
         if: steps.release_target.outputs.should_release == 'true'
-        uses: actions/setup-go@v4
+        uses: actions/setup-go@v5
         with:
-          go-version: "1.23.1"
+          go-version-file: go.work
+          cache: false
 
       - name: Cache Go modules
         if: steps.release_target.outputs.should_release == 'true'
-        uses: actions/cache@v3
+        uses: actions/cache@v4
         with:
           path: ~/go/pkg/mod
           key: ${{ runner.os }}-go-${{ hashFiles('**/go.sum') }}
@@ -211,7 +247,7 @@ jobs:
 
       - name: Create and push tags
         id: push_release
-        if: steps.release_target.outputs.should_release == 'true'
+        if: steps.release_target.outputs.should_release == 'true' && steps.release_target.outputs.mode != 'tagged'
         run: |
           set -euo pipefail
 
@@ -275,7 +311,7 @@ jobs:
           gh release delete "v$NEW_VERSION" --yes 2>/dev/null || true
 
       - name: Import GPG key
-        if: steps.push_release.outputs.pushed == 'true'
+        if: steps.push_release.outputs.pushed == 'true' || steps.release_target.outputs.mode == 'tagged'
         id: import_gpg
         uses: crazy-max/ghaction-import-gpg@v4
         with:
@@ -283,15 +319,27 @@ jobs:
           passphrase: ${{ secrets.GPG_PASSPHRASE }}
 
       - name: Login to Docker Hub
-        if: steps.push_release.outputs.pushed == 'true'
+        if: steps.push_release.outputs.pushed == 'true' || steps.release_target.outputs.mode == 'tagged'
         uses: docker/login-action@v3
         with:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
 
+      - name: Select product release tags
+        if: steps.push_release.outputs.pushed == 'true' || steps.release_target.outputs.mode == 'tagged'
+        env:
+          RELEASE_TAG: v${{ steps.new_version.outputs.new_version }}
+        run: |
+          test "$(git rev-parse "refs/tags/${RELEASE_TAG}^{commit}")" = "$(git rev-parse HEAD)"
+          echo "GORELEASER_CURRENT_TAG=$RELEASE_TAG" >> "$GITHUB_ENV"
+          previous=$(git describe --tags --abbrev=0 --match 'v[0-9]*' --exclude "$RELEASE_TAG" HEAD || true)
+          if [ -n "$previous" ]; then
+            echo "GORELEASER_PREVIOUS_TAG=$previous" >> "$GITHUB_ENV"
+          fi
+
       - name: Run GoReleaser
-        if: steps.push_release.outputs.pushed == 'true'
-        uses: goreleaser/goreleaser-action@v4
+        if: steps.push_release.outputs.pushed == 'true' || steps.release_target.outputs.mode == 'tagged'
+        uses: goreleaser/goreleaser-action@v6
         with:
           distribution: goreleaser
           version: latest
@@ -304,7 +352,7 @@ jobs:
           # is how v3.21.24 pushed its images to one of the two repositories.
 
       - name: Publish to npm
-        if: steps.push_release.outputs.pushed == 'true'
+        if: steps.push_release.outputs.pushed == 'true' || steps.release_target.outputs.mode == 'tagged'
         run: |
           # Trusted publishing (OIDC): the CLI mints a short-lived, workflow-scoped
           # credential, so there is no NPM_TOKEN to leak or rotate. Requires npm >= 11.5
