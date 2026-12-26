@@ -668,7 +668,7 @@ func (s *graphjinService) decideApproval(ctx context.Context, id, decision, expe
 	if err != nil {
 		return nil, err
 	}
-	if row == nil || stringMapValue(row, "owner_id") != ownerID {
+	if row == nil || stringMapValue(row, "owner_id") != ownerID || !s.workspaceRowAllowed(ctx, row) {
 		return nil, errApprovalNotFound
 	}
 	if status := approvalStatus(row, time.Now().UTC()); status != approvalStatusPending {
@@ -1127,15 +1127,19 @@ func (s *graphjinService) listApprovals(ctx context.Context) ([]map[string]any, 
 	if !ok {
 		return nil, nil
 	}
-	rows, err := s.internalStoreAllRowsOrdered(ctx, "approvals", `where: { owner_id: { eq: $owner_id } }`, approvalStoreFields, "id",
-		map[string]any{"owner_id": ownerID})
+	args := `where: { owner_id: { eq: $owner_id } }`
+	vars := map[string]any{"owner_id": ownerID}
+	if s.workspaceDirectory != nil {
+		args, vars = workOwnerScope(ctx, ownerID)
+	}
+	rows, err := s.internalStoreAllRowsOrdered(ctx, "approvals", args, approvalStoreFields, "id", vars)
 	if err != nil {
 		return nil, err
 	}
 	now := time.Now().UTC()
 	out := make([]map[string]any, 0, len(rows))
 	for i := len(rows) - 1; i >= 0; i-- {
-		if stringMapValue(rows[i], "owner_id") == ownerID {
+		if stringMapValue(rows[i], "owner_id") == ownerID && s.workspaceRowAllowed(ctx, rows[i]) {
 			out = append(out, approvalAPIRow(rows[i], now))
 		}
 	}

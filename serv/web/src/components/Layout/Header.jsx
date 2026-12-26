@@ -31,6 +31,7 @@ import { useTheme } from "@/components/theme-provider";
 import { signInState } from "@/services/session";
 import { useConsole } from "./console-context";
 import { RailSlot } from "./rail-slot";
+import AccountSwitcher from "./AccountSwitcher";
 import SignInPanel from "./SignInPanel";
 import { BrandMark } from "@/components/brand-mark";
 
@@ -96,14 +97,17 @@ const Header = () => {
   const promptedSignIn = React.useRef(false);
   const guideSignIn = bootstrap?.mrr_guide && ["/", "/user/demo"].includes(location.pathname);
   const navItems = visibleItems(workspace, bootstrap);
-  const notificationsOn = navItems.some((item) => item.count === "notifications");
+  const notificationsOn = bootstrap?.directory
+    ? bootstrap.directory.accounts?.some((account) => account.inbox_notifications)
+    : navItems.some((item) => item.count === "notifications");
   // The stream (useNotificationStream) keeps this current; the query only
   // seeds it on first load.
   const { data: unseenCount = 0 } = useQuery({
     queryKey: [...notificationCountKey, operatorIdentityKey(identity)],
-    queryFn: () => listNotifications({ unseen: true, limit: 1 }).then((payload) => payload?.unseen_count ?? 0),
+    queryFn: () => listNotifications({ unseen: true, limit: 1, unified: Boolean(bootstrap?.directory) }).then((payload) => payload?.unseen_count ?? 0),
     enabled: notificationsOn,
     staleTime: Infinity,
+    refetchInterval: bootstrap?.directory ? 5000 : false,
   });
 
   React.useEffect(() => {
@@ -236,6 +240,8 @@ const Header = () => {
         <BrandMark />
         <span className={cn("font-display text-[1.18rem] font-bold leading-none tracking-[-0.035em]", collapsed && "md:hidden")}>DeepORG</span>
       </Link>
+
+      <AccountSwitcher collapsed={collapsed} />
 
       {/* The switch lives in the expanded rail only. Phones and a folded rail
           leave it out; on a phone it is in the account sheet instead. */}

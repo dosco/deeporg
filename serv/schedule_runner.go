@@ -311,6 +311,9 @@ func (s *graphjinService) fireWatchSchedule(
 	due, now time.Time,
 ) (bool, time.Time, error) {
 	def := watchScheduleDefinition(s, row)
+	if !s.backgroundWorkspaceMember(ctx, def.OwnerID, def.AccountID, def.OwnerRole) {
+		return false, time.Time{}, nil
+	}
 	ownerCtx := s.watchOwnerContext(ctx, def)
 	proposal, err := s.watchActionProposal(ownerCtx, def.Query, "", def.VariablesJSON, def.EnrichJSON, def.DeliveryJSON, "")
 	if err != nil {

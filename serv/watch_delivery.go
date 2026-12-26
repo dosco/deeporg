@@ -698,6 +698,9 @@ func (s *graphjinService) deliverWatchEvent(ctx context.Context, def watchRuntim
 	var attempts int64
 	var receipt map[string]any
 	for attempt := 1; attempt <= watchDeliveryMaxAttempts; attempt++ {
+		if !s.backgroundWorkspaceMember(ctx, def.OwnerID, def.AccountID, def.OwnerRole) {
+			return nil, attempts, errors.New("the watch owner is no longer an account member")
+		}
 		attempts++
 		switch cfg.Kind {
 		case "webhook":

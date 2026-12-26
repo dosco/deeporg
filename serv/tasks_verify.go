@@ -543,6 +543,12 @@ func (s *graphjinService) sweepTaskVerifications(ctx context.Context, now time.T
 		if !due || taskStatus(stringMapValue(row, "status")) != "verifying" {
 			continue
 		}
+		owner := stringMapValue(row, "owner_id")
+		account := stringMapValue(row, "account_id")
+		role := stringMapValue(row, "owner_role")
+		if !s.backgroundWorkspaceMember(ctx, owner, account, role) {
+			continue
+		}
 		claimed, claimStatus, err := s.claimTaskVerification(ctx, row, now)
 		if err != nil {
 			return completed, err
@@ -563,7 +569,7 @@ func (s *graphjinService) sweepTaskVerifications(ctx context.Context, now time.T
 			completed++
 			continue
 		}
-		ownerCtx := s.ownerContext(ctx, stringMapValue(claimed, "owner_id"), stringMapValue(claimed, "owner_role"), stringMapValue(claimed, "account_id"))
+		ownerCtx := s.ownerContext(ctx, owner, role, account)
 		result, err := s.runTaskVerification(ownerCtx, spec)
 		if err != nil {
 			return completed, err

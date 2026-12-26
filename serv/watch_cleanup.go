@@ -100,7 +100,7 @@ func (s *graphjinService) previewWatchCleanup(ctx context.Context, opts watchCle
 	}
 	visibleWatchIDs := map[string]struct{}{}
 	for _, row := range watchRows {
-		if !admin && stringMapValue(row, "owner_id") != ownerID {
+		if !s.workspaceRowAllowed(ctx, row) || (!admin && stringMapValue(row, "owner_id") != ownerID) {
 			continue
 		}
 		id := stringMapValue(row, "id")
@@ -117,7 +117,7 @@ func (s *graphjinService) previewWatchCleanup(ctx context.Context, opts watchCle
 		return out, err
 	}
 	for _, row := range eventRows {
-		if !admin && stringMapValue(row, "owner_id") != ownerID {
+		if !s.workspaceRowAllowed(ctx, row) || (!admin && stringMapValue(row, "owner_id") != ownerID) {
 			continue
 		}
 		watchID := stringMapValue(row, "watch_id")
@@ -454,7 +454,7 @@ func (s *graphjinService) orphanedSavedQueryArtifacts(
 	}
 	var out []watchCleanupCandidate
 	for _, row := range artifactRows {
-		if !admin && stringMapValue(row, "owner_id") != ownerID {
+		if !s.workspaceRowAllowed(ctx, row) || (!admin && stringMapValue(row, "owner_id") != ownerID) {
 			continue
 		}
 		if !savedQueryWatchRegisteredArtifact(row) {

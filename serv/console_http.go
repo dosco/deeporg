@@ -41,6 +41,7 @@ type consoleSuggestedIdentity struct {
 }
 
 type consoleBootstrapScope struct {
+	AccountID   int64  `json:"account_id,string,omitempty"`
 	Environment string `json:"environment"`
 	Namespace   string `json:"namespace,omitempty"`
 }
@@ -52,7 +53,8 @@ type consoleBootstrapWorkspace struct {
 }
 
 type consoleBootstrapResponse struct {
-	SchemaVersion string `json:"schema_version"`
+	AccountDirectory bool   `json:"account_directory,omitempty"`
+	SchemaVersion    string `json:"schema_version"`
 	// Service is "api" on an API service, where the console is a place to
 	// try queries and nothing else. It is empty on an agent server.
 	Service             string                      `json:"service,omitempty"`
@@ -175,6 +177,9 @@ func (s1 *HttpService) apiV1ConsoleBootstrap(ns *string) http.Handler {
 			identity.SignIn = s.consoleSignInMethods()
 		}
 		scope := consoleBootstrapScope{Environment: effectiveMode(s.conf())}
+		if account, ok := ctx.Value(workspaceContextKey{}).(workspaceMembership); ok {
+			scope.AccountID = account.ID
+		}
 		if ns != nil {
 			scope.Namespace = *ns
 		}
@@ -203,12 +208,13 @@ func (s1 *HttpService) apiV1ConsoleBootstrap(ns *string) http.Handler {
 		w.Header().Set("Cache-Control", "private, no-store")
 		_ = json.NewEncoder(w).Encode(consoleBootstrapResponse{
 			SchemaVersion:       consoleBootstrapSchemaVersion,
+			AccountDirectory:    ns == nil && s.workspaceDirectory != nil,
 			Service:             service,
 			Identity:            identity,
 			Scope:               scope,
 			Workspaces:          workspaces,
 			Features:            features,
-			MRRGuide:            ns == nil && s.mrrGuideEnabled(),
+			MRRGuide:            ns == nil && !managedWorkspaceScope(workAccountID(ctx)) && s.mrrGuideEnabled(),
 			FirstRoutine:        ns == nil && auth.IsAuth(ctx) && s.canSetUpFirstRoutine(ctx),
 			RoutineTeamDelivery: ns == nil && auth.IsAuth(ctx) && s.canUseTeamReports(ctx),
 			Setup:               setup,

@@ -22,6 +22,8 @@ const revise = "Request changes";
 
 async function call(session, route, body, expected = 200, method = body === undefined ? "GET" : "POST") {
   let res;
+  const scoped = session.account && /^(graphql|console\/bootstrap|routines|agent|notifications)(?:[/?]|$)/.test(route);
+  if (scoped) route = "accounts/" + session.account + "/" + route;
   try {
     res = await fetch(base + "/api/v1/" + route, {
       method,
@@ -99,6 +101,112 @@ await invite(owner, "requester@example.test");
 await invite(reviewer, "finance@example.test");
 await invite(other, "unrelated@example.test", restrictedRole);
 await invite(recipient, recipientEmail);
+
+const seededThread = (await gql(owner, 'mutation { gj_thread(insert: {title: "Existing conversation"}) { id } }')).gj_thread.id;
+const unresolvedPreview = await call(admin, "setup/identity-migration");
+assert(unresolvedPreview.totals.unresolved > 0, JSON.stringify(unresolvedPreview.totals));
+const adminDirectory = await call(admin, "accounts");
+const ownerDirectories = await Promise.all([call(owner, "accounts"), call(owner, "accounts")]);
+const directory = ownerDirectories[0];
+assert.deepEqual(ownerDirectories[0], ownerDirectories[1], "Concurrent requests must resolve the same numeric user.");
+const [home] = directory.accounts;
+assert.match(directory.user_id, /^[1-9][0-9]*$/);
+assert.match(home.id, /^[1-9][0-9]*$/);
+assert.notEqual(directory.user_id, adminDirectory.user_id);
+assert.equal(home.id, adminDirectory.accounts[0].id);
+assert(home.legacy);
+const previewIdentity = await call(admin, "setup/identity-migration");
+assert(previewIdentity.groups.some((row) => row.resource === "threads" && row.status === "mapped" && row.user_id === directory.user_id && row.account_id === home.id));
+await call(owner, "setup/identity-migration", undefined, 403);
+await call(owner, "accounts", { name: "Unauthorized" }, 403);
+
+const { id: secondary } = await call(admin, "accounts", { name: "Finance sandbox" }, 201);
+const { id: operations } = await call(admin, "accounts", { name: "Operations sandbox" }, 201);
+const accountMembers = (id, user) => `accounts/${id}/account-members?user_id=${user}`;
+const scoped = (session, account) => ({ ...session, account });
+const ownerFinance = scoped(owner, secondary);
+const ownerOps = scoped(owner, operations);
+await call(ownerFinance, "console/bootstrap", undefined, 404);
+await call(admin, accountMembers(secondary, directory.user_id), {}, 204);
+await call(admin, accountMembers(operations, directory.user_id), {}, 204);
+await call(admin, accountMembers(secondary, directory.user_id), {}, 204);
+assert.deepEqual((await call(owner, "accounts")).accounts.map((item) => item.id), [home.id, secondary, operations]);
+await call(owner, `accounts/${secondary}/account-members`, undefined, 404);
+await call(owner, `accounts/${secondary}/setup/people`, undefined, 404);
+
+const homeOwner = scoped(owner, home.id);
+assert((await gql(homeOwner, "query { gj_thread { id } }")).gj_thread.some((row) => row.id === seededThread));
+assert.deepEqual((await gql(ownerFinance, "query { gj_thread { id } }")).gj_thread, []);
+const privateThread = (await gql(ownerFinance, 'mutation { gj_thread(insert: {title: "Finance-only conversation"}) { id } }')).gj_thread.id;
+for (const session of [ownerOps, homeOwner, admin, scoped(admin, home.id), scoped(admin, secondary)]) {
+  assert.deepEqual((await gql(session, `query { gj_thread(where: {id: {eq: "${privateThread}"}}) { id } }`)).gj_thread, []);
+}
+// Seed the two account-specific Inbox views in this isolated store. The REST
+// handlers still have to resolve the current principal, membership and scope.
+const sqlite = (sql) => execFileSync("sqlite3", [store, "-cmd", ".timeout 5000", sql], { encoding: "utf8" }).trim();
+const noticeTable = sqlite("SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE '%_notifications';");
+const threadTable = sqlite("SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE '%_threads';");
+assert.match(noticeTable, /^[A-Za-z_]+$/);
+assert.match(threadTable, /^[A-Za-z_]+$/);
+assert.match(privateThread, /^[A-Za-z_0-9:-]+$/);
+assert.match(seededThread, /^[A-Za-z_0-9:-]+$/);
+sqlite(`INSERT INTO "${noticeTable}" (id, owner_id, account_id, kind, title, created_at)
+  SELECT 'workspace-check-finance', owner_id, account_id, 'routine_answer', 'Finance account notice', '2026-03-10T12:00:01.000000Z'
+  FROM "${threadTable}" WHERE id = '${privateThread}';
+  INSERT INTO "${noticeTable}" (id, owner_id, account_id, kind, title, created_at)
+  SELECT 'workspace-check-original', owner_id, account_id, 'routine_answer', 'Original account notice', '2026-03-10T12:00:00.000000Z'
+  FROM "${threadTable}" WHERE id = '${seededThread}';`);
+const readInbox = () => call(owner, "inbox/notifications?limit=100");
+const checkNotices = (rows) => rows.notifications.filter((item) => item.id.startsWith("workspace-check-"));
+const inboxBefore = await readInbox();
+assert.deepEqual(checkNotices(inboxBefore).map((item) => [item.id, item.workspace_id]), [
+  ["workspace-check-finance", secondary], ["workspace-check-original", home.id],
+]);
+assert.equal(inboxBefore.unseen_count, 2);
+await call(homeOwner, "notifications/workspace-check-finance/seen", {}, 404);
+await call(ownerFinance, "notifications/workspace-check-finance/seen", {});
+assert.equal((await readInbox()).unseen_count, 1);
+
+const stream = await fetch(base + `/api/v1/accounts/${secondary}/notifications/stream`, {
+  headers: { Cookie: owner.cookie, Accept: "text/event-stream" }, signal: AbortSignal.timeout(15000),
+});
+assert.equal(stream.status, 200);
+assert.match(stream.headers.get("cache-control") || "", /private, no-store/);
+const streamReader = stream.body.getReader();
+assert(!((await streamReader.read()).done), "Expected the stream to start before revocation.");
+await call(admin, accountMembers(secondary, directory.user_id), {}, 204, "DELETE");
+await call(ownerFinance, "console/bootstrap", undefined, 404);
+while (!(await streamReader.read()).done) { /* Drain data already sent before revocation. */ }
+assert.deepEqual(checkNotices(await readInbox()).map((item) => item.id), ["workspace-check-original"]);
+await call(admin, accountMembers(secondary, directory.user_id), {}, 204);
+assert.deepEqual((await gql(ownerFinance, "query { gj_thread { id } }")).gj_thread, []);
+assert.deepEqual(checkNotices(await readInbox()).map((item) => item.id), ["workspace-check-original"]);
+
+const restricted = await call(other, "accounts");
+await call(admin, accountMembers(secondary, restricted.user_id), {}, 204);
+const readReceivables = (session) => gql(session, "query { receivables(order_by: {id: asc}) { id payment_state } }");
+const paid = { receivables: [{ id: 2, payment_state: "paid" }] };
+for (const session of [other, scoped(other, home.id), scoped(other, secondary)]) {
+  assert.deepEqual(await readReceivables(session), paid, "Selecting an account must preserve the row restriction.");
+}
+const directoryBeforePreview = sqlite("SELECT count(*) FROM _graphjin_workspace_users; SELECT count(*) FROM _graphjin_workspace_members;");
+const fullPreview = await call(admin, "setup/identity-migration");
+assert(!fullPreview.groups.some((row) => row.account_id === secondary), "Preview should inventory legacy work.");
+assert.equal(sqlite("SELECT count(*) FROM _graphjin_workspace_users; SELECT count(*) FROM _graphjin_workspace_members;"), directoryBeforePreview);
+assert((await gql(homeOwner, "query { gj_thread { id } }")).gj_thread.some((row) => row.id === seededThread));
+console.log("Inbox merged both accounts, routed updates to the right account and dropped a revoked stream. The preview left records and row permissions intact.");
+const financeThread = (await gql(ownerFinance, 'mutation { gj_thread(insert: {title: "Scoped calculation"}) { id } }')).gj_thread.id;
+const financeAnswer = await call(ownerFinance, "agent", {
+  thread_id: financeThread, instruction: "What is the sum of amount_cents for overdue receivables? Give the number in cents.",
+});
+const financeOracle = execFileSync("sqlite3", [source, "SELECT SUM(amount_cents) FROM receivables WHERE payment_state = 'overdue';"], { encoding: "utf8" }).trim();
+assert.equal(financeAnswer.status, "answered", JSON.stringify(financeAnswer.errors || financeAnswer.answer));
+assert(financeAnswer.answer.replaceAll(",", "").includes(financeOracle), financeAnswer.answer);
+assert.equal((await call(owner, "accounts")).user_id, directory.user_id);
+assert.equal((await call(owner, "accounts")).accounts.find((item) => item.id === secondary)?.id, secondary);
+for (const session of [owner, reviewer, other, recipient]) session.account = home.id;
+console.log("One sign-in resolved to three accounts. Scoped requests preserved legacy work and isolated private threads after revocation and rejoining.");
+
 
 const bootstrap = await call(owner, "console/bootstrap");
 assert.equal(bootstrap.mrr_guide, undefined, "This must be a normal configured server.");
@@ -235,6 +343,12 @@ assert.equal(secondReport.previous.value, firstReport.value);
 
 const threadEndpoint = "notifications/" + encodeURIComponent(secondNotice.id) + "/thread";
 assert.equal(secondReport.conversation_available, true);
+const recipientDirectory = await call(recipient, "accounts");
+await call(admin, accountMembers(operations, recipientDirectory.user_id), {}, 204);
+const unified = await call(recipient, "inbox/notifications?limit=100");
+assert(unified.notifications.some((item) => item.id === secondNotice.id && item.workspace_id === home.id));
+assert.deepEqual((await call(scoped(recipient, operations), "notifications")).notifications, []);
+await call(scoped(recipient, operations), threadEndpoint, {}, 404);
 const opened = await Promise.all([call(recipient, threadEndpoint, {}), call(recipient, threadEndpoint, {})]);
 const [{ data: conversation }, { data: reopened }] = opened;
 assert.equal(conversation.id, reopened.id, "Opening the same Inbox item must reuse the thread.");
@@ -279,7 +393,7 @@ for (const session of [owner, reviewer, other, admin]) {
 const replay = "agent/runs/" + encodeURIComponent(currentAnswer.run_id) + "/events";
 assert.match(await call(recipient, replay), /event: result/);
 await call(admin, replay, undefined, 404);
-const transcriptURL = new URL(base + "/api/v1/graphql");
+const transcriptURL = new URL(base + "/api/v1/accounts/" + home.id + "/graphql");
 transcriptURL.searchParams.set("query", `query { gj_thread_message(where: {thread_id: {eq: "${conversation.id}"}}) { content } }`);
 const transcriptGET = await fetch(transcriptURL, { headers: { Cookie: recipient.cookie } });
 assert.equal(transcriptGET.status, 200);
@@ -288,7 +402,7 @@ assert.equal(transcriptGET.headers.get("etag"), null);
 assert.equal((await transcriptGET.json()).data.gj_thread_message.length, 4);
 console.log("Luna distinguished the recorded reading from a fresh database aggregate in the recipient’s private thread.");
 
-const inFlight = await fetch(base + "/api/v1/agent", {
+const inFlight = await fetch(base + "/api/v1/accounts/" + home.id + "/agent", {
   method: "POST",
   headers: { Cookie: recipient.cookie, Origin: base, "Content-Type": "application/json", Accept: "text/event-stream" },
   body: JSON.stringify({ thread_id: conversation.id, instruction: "Which invoices make up the current overdue total? Show their invoice IDs and amounts in cents." }),

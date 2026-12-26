@@ -6,6 +6,7 @@ import { GraphiQL } from "graphiql";
 import { PageHeader } from "../components/ui";
 import { useTheme } from "@/components/theme-provider";
 import { useConsole } from "@/components/Layout/console-context";
+import { accountURL } from "@/services/accounts";
 import { isAPIService } from "@/app/workspaces";
 import "graphiql/style.css";
 
@@ -52,15 +53,16 @@ const QueryEditor = () => {
       apiPath = ep;
     }
 
+    apiPath = accountURL(apiPath, bootstrap?.account?.id);
     const wsProtocol = window.location.protocol === "https:" ? "wss:" : "ws:";
 
     const fetcher = createGraphiQLFetcher({
       url: `${window.location.protocol}//${window.location.host}${apiPath}`,
-      subscriptionUrl: `${wsProtocol}//${window.location.host}${apiPath}`,
+      ...(bootstrap?.account ? {} : { subscriptionUrl: `${wsProtocol}//${window.location.host}${apiPath}` }),
     });
 
     return fetcher;
-  }, []);
+  }, [bootstrap?.account]);
 
   return (
     <div className="grid h-[calc(100dvh-var(--chrome-top)-var(--chrome-bottom))] min-h-[38rem] grid-rows-[auto_minmax(0,1fr)] overflow-hidden">

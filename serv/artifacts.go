@@ -202,6 +202,9 @@ func (h artifactControlPlane) dbArtifactRows(ctx context.Context) ([]map[string]
 		accountID := stringMapValue(row, "account_id")
 		callerAccount, _ := identityVarString(ctx, "account_id")
 		visible := admin || ownsArtifactRow(row, userID, callerAccount) || (visibility == "account" && (accountID == "" || accountID == callerAccount))
+		if s.workspaceDirectory != nil {
+			visible = accountID == callerAccount && (admin || visibility == "account" || matchesThreadOwner(row, userID, callerAccount))
+		}
 		if !visible {
 			continue
 		}
@@ -470,7 +473,7 @@ func (h artifactControlPlane) upsertArtifact(ctx context.Context, root core.Mana
 	if err != nil {
 		return nil, err
 	}
-	if existing != nil && !admin && stringMapValue(existing, "owner_id") != ownerID {
+	if existing != nil && (!s.workspaceRowAllowed(ctx, existing) || (!admin && stringMapValue(existing, "owner_id") != ownerID)) {
 		return nil, fmt.Errorf("gj_artifacts write denied")
 	}
 	if existing == nil {
@@ -537,7 +540,7 @@ func (h artifactControlPlane) deleteArtifact(ctx context.Context, root core.Mana
 		return nil, err
 	}
 	accountID, _ := identityVarString(ctx, "account_id")
-	if existing == nil || (!admin && !ownsArtifactRow(existing, ownerID, accountID)) {
+	if existing == nil || !s.workspaceRowAllowed(ctx, existing) || (!admin && !ownsArtifactRow(existing, ownerID, accountID)) {
 		return map[string]any{"id": id, "deleted": true}, nil
 	}
 	kind := normalizeArtifactKind(stringInput(root.Input, "kind", stringWhere(root.Where, "kind")))

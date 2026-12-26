@@ -3,6 +3,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useLocation, useNavigate } from "react-router-dom";
 
 import Header from "./Header";
+import { preferredAccount } from "@/services/accounts";
 import { ConsoleProvider } from "./console-context";
 import { RailSlotProvider } from "./rail-slot";
 import { routeDefinition } from "@/app/workspaces";
@@ -55,6 +56,7 @@ const Layout = ({ children }) => {
     queryKey: ["console-bootstrap", identityKey],
     queryFn: fetchConsoleBootstrap,
     staleTime: 30000,
+    refetchInterval: (query) => query.state.data?.directory ? 10000 : false,
     retry: 1,
   });
   // Adopting rewrites identityKey, which refetches bootstrap with the new
@@ -63,7 +65,7 @@ const Layout = ({ children }) => {
     adoptSuggestedIdentity(bootstrapQuery.data?.identity?.suggested);
   }, [bootstrapQuery.data]);
   const notificationsOn = (bootstrapQuery.data?.workspaces || []).some((workspace) => (workspace?.capabilities || []).includes("gj_notification"));
-  useNotificationStream(notificationsOn);
+  useNotificationStream(notificationsOn, Boolean(bootstrapQuery.data?.directory));
   const route = routeDefinition(location.pathname);
   const consoleValue = React.useMemo(() => ({
     bootstrap: bootstrapQuery.data,
@@ -203,7 +205,11 @@ const Layout = ({ children }) => {
               layoutClasses[route.layout] || layoutClasses.collection
             )}
           >
-            {children}
+            {bootstrapQuery.data?.accountUnavailable && location.pathname !== "/user/inbox"
+              ? <p role="alert" className="p-3 text-sm">This account is no longer available. Choose an account to continue.</p>
+              : (bootstrapQuery.isLoading && !bootstrapQuery.data) || (bootstrapQuery.error && preferredAccount())
+                ? <p role="status" className="p-3 text-sm">{bootstrapQuery.error ? "Couldn’t check account access." : "Checking account access…"}</p>
+                : children}
           </main>
         </div>
       </div>

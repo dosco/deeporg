@@ -9,6 +9,7 @@ import { useNavigate, useSearchParams } from "react-router-dom";
 import { ArrowUpRight, Bot, CheckCheck, CircleX, Eye, EyeOff, Hand, PenLine, ShieldCheck, TriangleAlert, Users } from "lucide-react";
 
 import { DataErrorState, EmptyState, LoadingState, PageHeader } from "../components/ui";
+import { openAccount } from "../services/accounts";
 import { fetchApproval } from "../services/agent";
 import { operatorIdentityKey, useOperatorIdentity } from "../services/identity";
 import {
@@ -28,34 +29,53 @@ import { cn } from "@/lib/utils";
 const Inbox = () => {
   const identityKey = operatorIdentityKey(useOperatorIdentity());
   const { bootstrap } = useConsole();
-  const showReviews = workspaceServes(bootstrap, "user", "gj_review");
-  const showNotices = workspaceServes(bootstrap, "user", "gj_notification");
-  const reviews = useReviews(identityKey, "", showReviews);
-  const rules = useInboxRules(identityKey, showReviews);
+  const accounts = bootstrap?.directory?.accounts;
+  const unified = Boolean(bootstrap?.directory);
+  const reviewAccounts = accounts?.filter((account) => account.inbox_reviews);
+  const noticeAccounts = accounts?.filter((account) => account.inbox_notifications);
+  const showReviews = unified ? Boolean(reviewAccounts?.length) : workspaceServes(bootstrap, "user", "gj_review");
+  const showNotices = unified ? Boolean(noticeAccounts?.length) : workspaceServes(bootstrap, "user", "gj_notification");
+  const reviews = useReviews(identityKey, "", showReviews, reviewAccounts);
+  const rules = useInboxRules(identityKey, showReviews, reviewAccounts);
   const hasReviews = showReviews && (reviews.data?.length > 0 || rules.data.length > 0);
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
   const reportID = params.get("report");
+  const reportAccount = params.get("report-account") || noticeAccounts?.find((account) => account.legacy)?.id;
+  const reportAccessible = !unified || noticeAccounts?.some((account) => account.id === reportAccount);
   const query = useQuery({
-    queryKey: [...notificationsKey, identityKey],
-    queryFn: () => listNotifications({ limit: 100 }), enabled: showNotices,
+    queryKey: [...notificationsKey, identityKey, unified, noticeAccounts?.map(({ id, version }) => [id, version])],
+    queryFn: () => listNotifications({ limit: 100, unified }), enabled: showNotices,
+    refetchInterval: unified ? 5000 : false,
   });
   const refresh = () => Promise.all([
     queryClient.invalidateQueries({ queryKey: notificationsKey }),
     queryClient.invalidateQueries({ queryKey: notificationCountKey }),
   ]);
-  const markAll = useMutation({ mutationFn: markAllNotificationsSeen, onSuccess: refresh });
-  const markOne = useMutation({ mutationFn: ({ id, seen }) => markNotificationSeen(id, seen), onSuccess: refresh });
+  const markAll = useMutation({ mutationFn: () => unified ? Promise.all(noticeAccounts.map((account) => markAllNotificationsSeen(account.id))) : markAllNotificationsSeen(), onSettled: refresh });
+  const markOne = useMutation({ mutationFn: ({ id, seen, account }) => markNotificationSeen(id, seen, account), onSuccess: refresh });
 
   const notifications = (showNotices && query.data?.notifications) || [];
   const unseen = showNotices ? query.data?.unseen_count ?? notifications.filter((item) => !item.seen).length : 0;
 
   function open(item) {
     if (!item.seen) {
-      markOne.mutate({ id: item.id, seen: true });
+      markOne.mutate({ id: item.id, seen: true, account: item.workspace_id }, {
+        onSettled: () => openLink(item),
+      });
+      return;
     }
-    if (item.link) {
+    openLink(item);
+  }
+
+  function openLink(item) {
+    if (!item.link) return;
+    if (item.kind === "team_routine_report" && item.workspace_id) {
+      setParams({ report: item.id, "report-account": item.workspace_id });
+    } else if (item.workspace_id && item.workspace_id !== bootstrap?.account?.id) {
+      openAccount(item.workspace_id, item.link);
+    } else {
       navigate(item.link);
     }
   }
@@ -64,6 +84,7 @@ const Inbox = () => {
     setParams((current) => {
       const next = new URLSearchParams(current);
       next.delete("report");
+      next.delete("report-account");
       return next;
     }, { replace: true });
   }
@@ -92,11 +113,12 @@ const Inbox = () => {
       ) : (
         <ol className="grid gap-3" aria-label="Notifications">
           {notifications.map((item) => (
-            <NotificationItem queued={reviews.data?.some((row) => row.id === "approval_" + item.ref_id)} key={item.id} item={item} onOpen={() => open(item)} onToggleSeen={() => markOne.mutate({ id: item.id, seen: !item.seen })} onDecided={refresh} />
+            <NotificationItem queued={reviews.data?.some((row) => row.id === "approval_" + item.ref_id && row.workspace_id === item.workspace_id)} key={item.workspace_id + ":" + item.id} item={item} onOpen={() => open(item)} onToggleSeen={() => markOne.mutate({ id: item.id, seen: !item.seen, account: item.workspace_id })} onDecided={refresh} />
           ))}
         </ol>
       )}
-      {reportID && <InboxRoutineReport key={identityKey + ":" + reportID} id={reportID} viewer={bootstrap?.identity?.user_ref || identityKey} onClose={closeReport} />}
+      {reportID && <InboxRoutineReport key={identityKey + ":" + reportAccount + ":" + reportID} id={reportID}
+        account={reportAccount} accessible={reportAccessible} viewer={bootstrap?.identity?.user_ref || identityKey} onClose={closeReport} />}
     </div>
   );
 };
@@ -150,8 +172,9 @@ export function NotificationItem({ queued, item, onOpen, onToggleSeen, onDecided
             {relativeTime(item.created_at)}
           </time>
         </div>
+        {item.workspace_name && <p className="text-xs text-muted-foreground">{item.workspace_name}</p>}
         {item.body && <p className="line-clamp-3 whitespace-pre-wrap break-words text-sm leading-6 text-muted-foreground">{item.body}</p>}
-        {waiting && <PendingApproval approvalID={item.ref_id} onDecided={onDecided} />}
+        {waiting && <PendingApproval account={item.workspace_id} approvalID={item.ref_id} onDecided={onDecided} />}
         <div className="-ml-2 flex flex-wrap items-center gap-1 text-xs">
           {item.link && (
             <Button type="button" variant="ghost" size="sm" onClick={onOpen}>
@@ -171,10 +194,10 @@ export function NotificationItem({ queued, item, onOpen, onToggleSeen, onDecided
 }
 
 // PendingApproval lets a person decide a held change right from the inbox.
-function PendingApproval({ approvalID, onDecided }) {
+function PendingApproval({ approvalID, account, onDecided }) {
   const { data: row } = useQuery({
-    queryKey: ["approval", approvalID],
-    queryFn: () => fetchApproval(approvalID),
+    queryKey: ["approval", approvalID, account],
+    queryFn: () => fetchApproval(approvalID, account),
     enabled: Boolean(approvalID),
   });
   if (!row) {
@@ -189,7 +212,7 @@ function PendingApproval({ approvalID, onDecided }) {
     expires_at: row.expires_at,
     expect: row.expect?.text || "",
   };
-  return <ApprovalCard approval={approval} onDecided={onDecided} />;
+  return <ApprovalCard approval={approval} account={account} onDecided={onDecided} />;
 }
 
 export function relativeTime(value, now = Date.now()) {

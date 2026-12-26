@@ -96,6 +96,8 @@ func (h threadControlPlane) queryRows(ctx context.Context, root core.ManagedQuer
 	scope := map[string]any{}
 	if !admin {
 		scope["owner_id"] = map[string]any{"eq": "$owner_id"}
+	}
+	if !admin || s.workspaceDirectory != nil {
 		scope["account_id"] = map[string]any{"eq": "$thread_account"}
 	}
 	threadID := stringWhere(root.Where, "thread_id")
@@ -199,6 +201,8 @@ func threadScopeArgs(scope map[string]any, ownerID, accountID, threadID string) 
 	vars := map[string]any{}
 	if _, ok := scope["owner_id"]; ok {
 		vars["owner_id"] = ownerID
+	}
+	if _, ok := scope["account_id"]; ok {
 		vars["thread_account"] = accountID
 	}
 	if threadID != "" {

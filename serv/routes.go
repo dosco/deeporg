@@ -100,6 +100,13 @@ func routesHandler(s1 *HttpService, mux Mux, ns *string) (http.Handler, error) {
 		if ns == nil {
 			mux.Handle(routeGraphQL, s1.GraphQL(ah))
 			mux.Handle(routeConsoleBootstrap, s1.ConsoleBootstrap(ah))
+			if workspaceDirectoryEnabled(s.conf()) {
+				mux.Handle(routeAccounts, s1.workspaceAccountsHTTP(ah))
+				mux.Handle(routeAccounts+"/", workspaceRoute(mux))
+				mux.Handle("/api/v1/account-members", s1.workspaceMembersHTTP(ah))
+				mux.Handle(routeWorkspacePreview, s1.workspacePreviewHTTP(ah))
+				mux.Handle(routeUnifiedNotifications, s1.workspaceInboxHTTP(ah))
+			}
 			mux.Handle(routeFirstRoutine, s1.firstRoutine(ah))
 			mux.Handle(routeRoutineTeamDelivery, s1.routineTeamDelivery(ah))
 			if s.mrrGuideEnabled() {

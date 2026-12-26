@@ -1,0 +1,66 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { accountPage, accountURL, inboxRows, setActiveAccount } from "./accounts";
+import { fetchConsoleBootstrap } from "./console";
+
+const workspace = { id: "9007199254740993", name: "Finance", role: "member" };
+
+describe("console account selection", () => {
+  beforeEach(() => {
+    sessionStorage.clear();
+    setActiveAccount("");
+    window.history.replaceState(null, "", "/user/inbox");
+  });
+
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("uses the account path for work and leaves sign-in and the combined Inbox at their own endpoints", async () => {
+    const fetcher = vi.fn()
+      .mockResolvedValueOnce(Response.json({ account_directory: true, identity: { authenticated: true } }))
+      .mockResolvedValueOnce(Response.json({ user_id: "8", accounts: [{ id: "1", name: "Default account" }, workspace] }))
+      .mockResolvedValueOnce(Response.json({ identity: { user_ref: "finance-user" } }));
+    vi.stubGlobal("fetch", fetcher);
+    window.history.replaceState(null, "", accountPage(workspace.id, "/user/inbox"));
+    const boot = await fetchConsoleBootstrap();
+    expect(boot.account).toEqual(workspace);
+    expect(fetcher.mock.calls.map(([url]) => url)).toEqual([
+      "/api/v1/console/bootstrap", "/api/v1/accounts", "/api/v1/accounts/9007199254740993/console/bootstrap",
+    ]);
+    expect(accountURL("/api/v1/graphql")).toBe("/api/v1/accounts/9007199254740993/graphql");
+    expect(accountURL("/api/v1/auth/session")).toBe("/api/v1/auth/session");
+    expect(accountURL("/api/v1/inbox/notifications")).toBe("/api/v1/inbox/notifications");
+    expect(accountURL("/api/v1/notifications/abc/seen", "1")).toBe("/api/v1/accounts/1/notifications/abc/seen");
+  });
+
+  it("does not switch accounts on refresh when the initial membership is revoked", async () => {
+    const legacy = { account_directory: true, identity: { authenticated: true } };
+    const fallback = { id: "12", name: "Support" };
+    const fetcher = vi.fn()
+      .mockResolvedValueOnce(Response.json(legacy))
+      .mockResolvedValueOnce(Response.json({ user_id: "8", accounts: [workspace, fallback] }))
+      .mockResolvedValueOnce(Response.json({ identity: { user_ref: "finance-user" } }))
+      .mockResolvedValueOnce(Response.json(legacy))
+      .mockResolvedValueOnce(Response.json({ user_id: "8", accounts: [fallback] }));
+    vi.stubGlobal("fetch", fetcher);
+    expect((await fetchConsoleBootstrap()).account).toEqual(workspace);
+    expect((await fetchConsoleBootstrap()).accountUnavailable).toBe(true);
+    expect(fetcher).toHaveBeenCalledTimes(5);
+  });
+
+  it("keeps a revoked account visible as unavailable until the user picks another", async () => {
+    sessionStorage.setItem("deeporg.account", workspace.id);
+    const fetcher = vi.fn()
+      .mockResolvedValueOnce(Response.json({ account_directory: true, identity: { authenticated: true } }))
+      .mockResolvedValueOnce(Response.json({ user_id: "8", accounts: [{ id: "1", name: "Default account" }] }));
+    vi.stubGlobal("fetch", fetcher);
+    expect((await fetchConsoleBootstrap()).accountUnavailable).toBe(true);
+    expect(fetcher).toHaveBeenCalledTimes(2);
+  });
+
+  it("retains the originating account on Inbox rows after a membership changes", async () => {
+    const rows = await inboxRows([workspace, { id: "4", name: "Support" }], async (id) => {
+      if (id === "4") throw Object.assign(new Error("unavailable"), { status: 404 });
+      return [{ id: "review-1", created_at: "2026-12-25T00:00:00Z" }];
+    });
+    expect(rows).toEqual([{ id: "review-1", created_at: "2026-12-25T00:00:00Z", workspace_id: workspace.id, workspace_name: workspace.name }]);
+  });
+});

@@ -58,6 +58,7 @@ func (s *graphjinService) stagedView() *graphjinService {
 		root:                   s.liveService(),
 		authLogin:              s.authLogin,
 		accounts:               s.accounts,
+		workspaceDirectory:     s.workspaceDirectory,
 		accountOAuth:           s.accountOAuth,
 		configApplier:          s.configApplier,
 		sampleData:             s.sampleData,

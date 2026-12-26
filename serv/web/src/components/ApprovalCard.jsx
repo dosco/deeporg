@@ -6,14 +6,14 @@ import { decideApproval, fetchApproval } from "@/services/agent";
 // ApprovalCard is a write the agent held for the user. The exact query runs
 // only on Approve, once; the card reads the approval's current state, so a
 // reloaded thread never offers a decision that was already made.
-export function ApprovalCard({ approval, onDecided, onDecision }) {
+export function ApprovalCard({ approval, account, onDecided, onDecision }) {
   const [state, setState] = React.useState({ status: "pending", error: "", result: null, outcome: null });
   const [deciding, setDeciding] = React.useState("");
 
   React.useEffect(() => {
     if (onDecision) return;
     let cancelled = false;
-    fetchApproval(approval.id)
+    fetchApproval(approval.id, account)
       .then((row) => {
         if (!cancelled && row?.status) {
           setState({ status: row.status, error: row.error || "", result: row.result || null, outcome: row.outcome || null });
@@ -23,12 +23,12 @@ export function ApprovalCard({ approval, onDecided, onDecision }) {
     return () => {
       cancelled = true;
     };
-  }, [approval.id, onDecision]);
+  }, [approval.id, account, onDecision]);
 
   async function decide(decision) {
     setDeciding(decision);
     try {
-      const row = onDecision ? await onDecision(decision) : await decideApproval(approval.id, decision, approval.hash);
+      const row = onDecision ? await onDecision(decision) : await decideApproval(approval.id, decision, approval.hash, account);
       setState({ status: row?.status || decision, error: row?.error || "", result: row?.result || null });
       await onDecided?.();
     } catch (error) {

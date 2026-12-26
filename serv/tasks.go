@@ -194,7 +194,7 @@ func (h taskControlPlane) taskRowsWithScope(ctx context.Context, allOwners bool)
 	}
 	out := make([]map[string]any, 0, len(rows))
 	for _, row := range rows {
-		if !allOwners && !admin && !matchesThreadOwner(row, ownerID, workAccountID(ctx)) {
+		if !allOwners && !s.workOwnerAllowed(ctx, row, ownerID) {
 			continue
 		}
 		out = append(out, taskStoreRow(row, admin || allOwners))
@@ -223,7 +223,7 @@ func (h taskControlPlane) taskEntryRowsWithScope(ctx context.Context, allOwners 
 	}
 	out := make([]map[string]any, 0, len(rows))
 	for _, row := range rows {
-		if !allOwners && !admin && !matchesThreadOwner(row, ownerID, workAccountID(ctx)) {
+		if !allOwners && !s.workOwnerAllowed(ctx, row, ownerID) {
 			continue
 		}
 		out = append(out, taskEntryStoreRow(row, admin || allOwners))
@@ -273,7 +273,7 @@ func (h taskControlPlane) upsertTask(ctx context.Context, root core.ManagedMutat
 			return nil, err
 		}
 	}
-	if existing != nil && !admin && !matchesThreadOwner(existing, ownerID, workAccountID(ctx)) {
+	if existing != nil && !s.workOwnerAllowed(ctx, existing, ownerID) {
 		return nil, errTaskNotFoundOrClosed
 	}
 	if existing == nil && root.Operation == "update" {
@@ -496,12 +496,11 @@ func (h taskControlPlane) deleteTask(ctx context.Context, root core.ManagedMutat
 	if id == "" {
 		return nil, fmt.Errorf("gj_task delete requires id")
 	}
-	admin := s.identityRoleIsAdmin(ctx)
 	existing, err := s.internalTaskStoreRow(ctx, id)
 	if err != nil {
 		return nil, err
 	}
-	if existing == nil || (!admin && !matchesThreadOwner(existing, ownerID, workAccountID(ctx))) {
+	if !s.workOwnerAllowed(ctx, existing, ownerID) {
 		return map[string]any{"id": id, "deleted": true}, nil
 	}
 	if _, err := s.internalStoreMutationRows(ctx, "task_entries", `where: { task_id: { eq: $task_id } }, delete: true`, `id`, map[string]any{"task_id": id}); err != nil {
@@ -563,7 +562,7 @@ func (h taskControlPlane) appendTaskEntry(ctx context.Context, spec taskEntrySpe
 	if err != nil {
 		return nil, false, err
 	}
-	if task == nil || !taskStatusActive(stringMapValue(task, "status")) || (!admin && !matchesThreadOwner(task, ownerID, workAccountID(ctx))) {
+	if task == nil || !taskStatusActive(stringMapValue(task, "status")) || !s.workOwnerAllowed(ctx, task, ownerID) {
 		return nil, false, errTaskNotFoundOrClosed
 	}
 	spec.Origin = strings.ToLower(strings.TrimSpace(spec.Origin))

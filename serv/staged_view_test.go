@@ -79,6 +79,7 @@ var stagedViewFields = map[string]string{
 	"onboardingCandidates":        "copy",
 	"authLogin":                   "copy",
 	"accounts":                    "copy",
+	"workspaceDirectory":          "copy",
 	"accountOAuth":                "copy",
 	"configApplier":               "copy",
 	"storeApplyMu":                "fresh",

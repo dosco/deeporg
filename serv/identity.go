@@ -62,6 +62,9 @@ func (s *graphjinService) applyIdentityContext(ctx context.Context) context.Cont
 	if ctx == nil || s == nil || s.conf() == nil || !s.conf().Core.IsSourcesUsed() {
 		return ctx
 	}
+	if _, scoped := ctx.Value(workspaceContextKey{}).(workspaceMembership); scoped {
+		return ctx
+	}
 	id := s.conf().Core.EffectiveIdentityConfig()
 	claims := auth.UserClaims(ctx)
 	vars := identityVarsFromContext(ctx)

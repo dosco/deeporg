@@ -165,6 +165,7 @@ type graphjinService struct {
 	onboardingMu         sync.RWMutex
 	onboardingCandidates map[string]cachedDiscoveredCandidate
 	authLogin            *authLoginService // built-in OIDC login (optional)
+	workspaceDirectory   *workspaceDirectory
 	accounts             *accountService   // local accounts (agentic, optional)
 	accountOAuth         *authLoginService // signs MCP clients in with a local account
 	configApplier        func() error      // makes a changed stored configuration take effect
@@ -884,6 +885,9 @@ func newGraphJinService(conf *Config, dbs map[string]*sql.DB, options ...Option)
 		return nil, fmt.Errorf("accounts: %w", err)
 	}
 	s.accounts = accounts
+	if err := s.initWorkspaceDirectory(context.Background()); err != nil {
+		return nil, fmt.Errorf("workspace directory: %w", err)
+	}
 	if err := s.initConfigStore(context.Background()); err != nil {
 		return nil, fmt.Errorf("configuration store: %w", err)
 	}

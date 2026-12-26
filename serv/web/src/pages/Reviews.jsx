@@ -1,5 +1,7 @@
 import React from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import AccountLink from "@/components/Layout/AccountLink";
+import { inboxRows } from "@/services/accounts";
 import { Link } from "react-router-dom";
 import { ArrowUpRight, ArrowRightLeft, Sparkles, Users } from "lucide-react";
 import { ApprovalCard } from "../components/ApprovalCard";
@@ -23,10 +25,10 @@ const states = {
 };
 const date = (time) => new Date(time).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 
-export function useReviews(identity, thread = "", enabled = true) {
+export function useReviews(identity, thread = "", enabled = true, accounts) {
   return useQuery({
-    queryKey: ["reviews", identity, thread],
-    queryFn: () => listReviews(thread), enabled, retry: false, staleTime: 0, gcTime: 0,
+    queryKey: ["reviews", identity, thread, accounts?.map((account) => account.id)],
+    queryFn: () => inboxRows(accounts, (account) => listReviews(thread, account)), enabled, retry: false, staleTime: 0, gcTime: 0,
     refetchOnWindowFocus: "always",
     refetchInterval: (query) => {
       if (query.state.data?.some((item) => ["draft", "queued", "ready", "running", "needs_review", "needs_context"].includes(item.status))) return 5000;
@@ -39,7 +41,7 @@ export function useDecision(row) {
   const client = useQueryClient();
   return useMutation({
     gcTime: 0,
-    mutationFn: (input) => changeReview({ id: row.id, expected_version: row.version, ...input }),
+    mutationFn: (input) => changeReview({ id: row.id, expected_version: row.version, ...input }, row.workspace_id),
     onSettled: async (result, error, { action }) => {
       if (!error && ["preview_review", "recommend", "compare", "match", "assist_rule", "assist_organization", "validate_organization"].includes(action)) return;
       await client.invalidateQueries({ queryKey: ["reviews"] });
@@ -71,8 +73,8 @@ function WorkLinks({ work }) {
   if (!work?.task_id && !work?.watch_id && !work?.source_unavailable) return null;
   return <div className={"grid gap-1 " + note}>
     <div className="flex flex-wrap gap-3">
-      {work.task_id && <Link className="underline" to={"/user/tasks?task_id=" + encodeURIComponent(work.task_id)}>Open task</Link>}
-      {work.watch_id && <Link className="underline" to={"/user/watches?watch_id=" + encodeURIComponent(work.watch_id)}>{work.workflow ? "Open watch" : "Open routine"}</Link>}
+      {work.task_id && <AccountLink account={work.workspace_id} className="underline" to={"/user/tasks?task_id=" + encodeURIComponent(work.task_id)}>Open task</AccountLink>}
+      {work.watch_id && <AccountLink account={work.workspace_id} className="underline" to={"/user/watches?watch_id=" + encodeURIComponent(work.watch_id)}>{work.workflow ? "Open watch" : "Open routine"}</AccountLink>}
     </div>
     {work.source_unavailable && <p role="alert">This work changed or is no longer available. The decision can’t be used.</p>}
   </div>;
@@ -89,14 +91,14 @@ export function LinkedReviews({ reviews, taskID, watchID }) {
     </Link>)}</div>;
 }
 
-export function ChatReview({ proposal, messageID, routes, rankings = [], query, pending, inbox = false }) {
+export function ChatReview({ proposal, messageID, routes, rankings = [], query, pending, inbox = false, account }) {
   const [open, setOpen] = React.useState(Boolean(proposal.question));
   const [selected, setRoute] = React.useState(null);
-  const suggest = useDecision(proposal);
+  const suggest = useDecision({ ...proposal, workspace_id: account });
   const [question, setQuestion] = React.useState(proposal.question || "");
   const [choices, setChoices] = React.useState((proposal.options || []).join("\n"));
   const [preset, setPreset] = React.useState(false);
-  const request = useDecision(proposal);
+  const request = useDecision({ ...proposal, workspace_id: account });
   const options = choices.split("\n").map((s) => s.trim()).filter(Boolean);
   const matches = (item) => item?.question === question.trim() && JSON.stringify(item.options || []) === JSON.stringify(options);
   const hint = matches(suggest.data?.detail) ? suggest.data.detail : matches(proposal) ? proposal : null;
@@ -109,7 +111,7 @@ export function ChatReview({ proposal, messageID, routes, rankings = [], query, 
     new Set(options.map((v) => v.toLowerCase())).size === options.length;
   if (query.error) return <Failure error={query.error} />;
   if (!query.data) return null;
-  const row = query.data.find((item) => item.id === proposal.id);
+  const row = query.data.find((item) => item.id === proposal.id && (!account || item.workspace_id === account));
   if (row?.detail?.workflow) return <Question key={row.version} row={row} routes={routes} pending={pending} inbox={inbox} />;
   if (proposal.linked) return <Link className={note + " underline"} to="/user/inbox">{states[row?.status] || "View decision"} · Inbox</Link>;
   if (row && (row.status !== "draft" || row.detail?.source_unavailable || !routes.length)) {
@@ -122,7 +124,7 @@ export function ChatReview({ proposal, messageID, routes, rankings = [], query, 
     if (valid && routes.includes(route) && !request.isPending) request.mutate({ action: "send", route, question: question.trim(), options, message_id: messageID, ...(preset ? { target: "ranking" } : {}) });
   }}>
     <h3 className="font-semibold text-heading">{proposal.watch_id ? "Review a private routine question" : "Ask a team"}</h3>
-    <WorkLinks work={proposal} />
+    <WorkLinks work={{ ...proposal, workspace_id: account }} />
     {proposal.watch_id && <p className={note}>Your watch keeps monitoring. This routine waits for the decision or for you to dismiss the draft. Future runs won’t inherit the answer.</p>}
     <p className={note}>Members of the selected group can see the question and choices below. Your conversation stays private. Leave out sensitive details.</p>
     <RoutePicker names={routes} route={route} setRoute={(name) => {
@@ -163,7 +165,7 @@ export function ChatReview({ proposal, messageID, routes, rankings = [], query, 
       {row?.actions?.includes("cancel")
         ? <Button type="button" size="sm" variant="ghost" disabled={request.isPending} onClick={() => request.mutate({ action: "cancel", expected_version: row.version })}>Dismiss draft</Button>
         : <Button type="button" size="sm" variant="ghost" onClick={() => setOpen(false)}>Keep private</Button>}
-      {inbox && row?.thread_id && <Link className="self-center text-xs underline" to={"/user/agent?thread=" + encodeURIComponent(row.thread_id)}>Open chat</Link>}
+      {inbox && row?.thread_id && <AccountLink account={row.workspace_id} className="self-center text-xs underline" to={"/user/agent?thread=" + encodeURIComponent(row.thread_id)}>Open chat</AccountLink>}
     </div>
     <Failure error={request.error} />
   </form>;
@@ -298,7 +300,7 @@ function Question({ row, routes, pending, inbox }) {
     </div>
     <h3 className="break-words font-semibold text-heading">{detail.question}</h3>
     {routine && <RoutinePlan plan={routine} />}
-    {outgoing && <WorkLinks work={detail} />}
+    {outgoing && <WorkLinks work={{ ...detail, workspace_id: row.workspace_id }} />}
     {outgoing && detail.workflow && <WorkflowReceipts workflow={detail.workflow} status={status} />}
     {outgoing && !routine && !detail.source_unavailable && <BackgroundRead detail={detail} allowed={allowed} status={status} busy={busy} send={send} />}
     {outgoing && !routine && detail.watch_id && !detail.workflow && !detail.source_unavailable && ["needs_review", "needs_context", "queued", "ready", "failed"].includes(status) &&
@@ -343,8 +345,8 @@ function Question({ row, routes, pending, inbox }) {
         {allowed("redirect") && routes.some((name) => name !== detail.route) && <Button size="sm" variant="secondary" disabled={busy} onClick={() => setMode("redirect")}>Redirect</Button>}
         {allowed("cancel") && <Button size="sm" variant="ghost" disabled={busy} onClick={() => send("cancel")}>{detail.workflow && status === "draft" ? "Dismiss draft" : "Cancel request"}</Button>}
       </>}
-      {inbox && row.thread_id && <Link className="inline-flex items-center gap-1 text-xs underline" to={"/user/agent?thread=" + encodeURIComponent(row.thread_id)}>Open chat <ArrowUpRight className="size-3" /></Link>}
-      {outgoing && routine && <Link className="inline-flex items-center gap-1 text-xs underline" to={"/user/routines/setup?review=" + encodeURIComponent(row.id)}>Open routine setup <ArrowUpRight className="size-3" /></Link>}
+      {inbox && row.thread_id && <AccountLink account={row.workspace_id} className="inline-flex items-center gap-1 text-xs underline" to={"/user/agent?thread=" + encodeURIComponent(row.thread_id)}>Open chat <ArrowUpRight className="size-3" /></AccountLink>}
+      {outgoing && routine && <AccountLink account={row.workspace_id} className="inline-flex items-center gap-1 text-xs underline" to={"/user/routines/setup?review=" + encodeURIComponent(row.id)}>Open routine setup <ArrowUpRight className="size-3" /></AccountLink>}
     </div>
     {detail.history?.length > 0 && <details className={note}>
       <summary className="cursor-pointer">Review history</summary>
@@ -421,12 +423,15 @@ export function ReviewInbox({ query }) {
       // Remount the private form even when both already have a cached Inbox.
       return rows.length > 0 && <section key={identityKey + ":" + direction} className="grid gap-3" aria-label={heading}>
         <h2 className="font-semibold text-heading">{heading} <span className={note}>{rows.length}</span></h2>
-        {rows.map((row) => row.status === "draft" && row.detail.draft && row.detail.message_id
-          ? <ChatReview inbox query={query} key={row.id + row.version} proposal={row.detail.draft} messageID={row.detail.message_id}
-              rankings={status.data?.review_rankings || []} routes={status.data?.review_routes || []} />
-          : row.kind === "question"
-          ? <Question inbox key={row.id + row.version} row={row} routes={status.data?.review_routes || []} />
-          : <ExistingReview key={row.id + row.version} row={row} />)}
+        {rows.map((row) => <div key={row.workspace_id + ":" + row.id + ":" + row.version} className="grid gap-1">
+          {row.workspace_name && <p className={note}>{row.workspace_name}</p>}
+          {row.status === "draft" && row.detail.draft && row.detail.message_id
+            ? <ChatReview inbox query={query} account={row.workspace_id} proposal={row.detail.draft} messageID={row.detail.message_id}
+                rankings={status.data?.review_rankings || []} routes={status.data?.review_routes || []} />
+            : row.kind === "question"
+            ? <Question inbox row={row} routes={status.data?.review_routes || []} />
+            : <ExistingReview row={row} />}
+        </div>)}
       </section>;
     })}
   </>;

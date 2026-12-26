@@ -172,7 +172,7 @@ func mergeWatchRESTInput(ctx context.Context, s *graphjinService, id string, inp
 	if !ok {
 		return nil, fmt.Errorf("gj_watch write requires user identity")
 	}
-	if !s.identityRoleIsAdmin(ctx) && stringMapValue(existing, "owner_id") != ownerID {
+	if !s.workOwnerAllowed(ctx, existing, ownerID) {
 		return nil, fmt.Errorf("gj_watch write denied")
 	}
 	merged := map[string]interface{}{

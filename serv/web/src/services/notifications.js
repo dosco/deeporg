@@ -1,6 +1,7 @@
 import React from "react";
 import { useQueryClient } from "@tanstack/react-query";
 
+import { accountURL } from "./accounts";
 import { parseSSEFrame } from "./agent";
 import { fetchJSON } from "./graphql";
 import { operatorIdentityHeaders, operatorIdentityKey, useOperatorIdentity } from "./identity";
@@ -13,28 +14,29 @@ import { operatorIdentityHeaders, operatorIdentityKey, useOperatorIdentity } fro
 export const notificationsKey = ["notifications"];
 export const notificationCountKey = ["notifications-count"];
 
-export function listNotifications({ unseen = false, limit = 100 } = {}) {
+export function listNotifications({ unseen = false, limit = 100, unified = false } = {}) {
   const params = new URLSearchParams({ limit: String(limit) });
   if (unseen) {
     params.set("unseen", "1");
   }
-  return fetchJSON(`/api/v1/notifications?${params}`);
+  return fetchJSON(`/api/v1/${unified ? "inbox/" : ""}notifications?${params}`);
 }
 
-export function markNotificationSeen(id, seen = true) {
+export function markNotificationSeen(id, seen = true, account) {
   return fetchJSON(`/api/v1/notifications/${encodeURIComponent(id)}/seen`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ seen }),
+    account,
   });
 }
 
-export function markAllNotificationsSeen() {
-  return fetchJSON("/api/v1/notifications/seen", { method: "POST" });
+export function markAllNotificationsSeen(account) {
+  return fetchJSON("/api/v1/notifications/seen", { method: "POST", account });
 }
 
-export async function openNotificationThread(id) {
-  const result = await fetchJSON(`/api/v1/notifications/${encodeURIComponent(id)}/thread`, { method: "POST" });
+export async function openNotificationThread(id, account) {
+  const result = await fetchJSON(`/api/v1/notifications/${encodeURIComponent(id)}/thread`, { method: "POST", account });
   return result.data;
 }
 
@@ -42,7 +44,7 @@ export async function openNotificationThread(id) {
 // aborts. It returns the response status, so a caller can stop retrying a
 // server that has notifications off (404) or a signed-out viewer (401).
 export async function followNotifications({ signal, onNotification, onCount }) {
-  const response = await fetch("/api/v1/notifications/stream", {
+  const response = await fetch(accountURL("/api/v1/notifications/stream"), {
     credentials: "same-origin",
     signal,
     headers: { Accept: "text/event-stream", ...operatorIdentityHeaders() },
@@ -74,11 +76,11 @@ export async function followNotifications({ signal, onNotification, onCount }) {
 
 // useNotificationStream keeps the unseen count and the inbox list current for
 // the signed-in viewer. Mount it once, high in the tree.
-export function useNotificationStream(enabled = true) {
+export function useNotificationStream(enabled = true, unified = false) {
   const queryClient = useQueryClient();
   const identityKey = operatorIdentityKey(useOperatorIdentity());
   React.useEffect(() => {
-    if (!enabled) {
+    if (!enabled || unified) {
       return undefined;
     }
     const controller = new AbortController();
@@ -108,5 +110,5 @@ export function useNotificationStream(enabled = true) {
       stopped = true;
       controller.abort();
     };
-  }, [queryClient, identityKey, enabled]);
+  }, [queryClient, identityKey, enabled, unified]);
 }

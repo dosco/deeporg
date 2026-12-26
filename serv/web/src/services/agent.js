@@ -1,4 +1,5 @@
 import { fetchJSON, graphqlRequest, RequestError } from "./graphql";
+import { accountURL } from "./accounts";
 import { operatorIdentityHeaders } from "./identity";
 
 export function agentStatus() {
@@ -12,7 +13,7 @@ export function agentStatus() {
 export async function askAgentStream({ instruction, history, task_id, thread_id, metric_choice_revision }, { onAction, onRun, onDelta } = {}) {
   let response;
   try {
-    response = await fetch("/api/v1/agent", {
+    response = await fetch(accountURL("/api/v1/agent"), {
       method: "POST",
       credentials: "same-origin",
       headers: {
@@ -116,8 +117,8 @@ export function parseSSEFrame(frame) {
 // Threads, memories, skills and agent profiles are GraphQL resources.
 // Personal metrics use a separate owner-only REST endpoint.
 
-async function gql(query, variables = {}) {
-  const payload = await graphqlRequest(query, variables);
+async function gql(query, variables = {}, account) {
+  const payload = await graphqlRequest(query, variables, account);
   if (payload.errors?.length) {
     throw new RequestError(payload.errors.map((error) => error.message).join("; "), { errors: payload.errors });
   }
@@ -220,14 +221,15 @@ export async function sendFeedback(messageID, rating, correction = "") {
 
 // fetchApproval reads one held write, so a reloaded thread shows whether it
 // was already decided.
-export function fetchApproval(id) {
-  return fetchJSON(`/api/v1/agent/approvals/${encodeURIComponent(id)}`);
+export function fetchApproval(id, account) {
+  return fetchJSON(`/api/v1/agent/approvals/${encodeURIComponent(id)}`, { account });
 }
 
 // decideApproval approves or rejects a held write. The hash pins the exact
 // query the user saw; a stale or wrong hash is refused.
-export function decideApproval(id, decision, hash) {
+export function decideApproval(id, decision, hash, account) {
   return fetchJSON(`/api/v1/agent/approvals/${encodeURIComponent(id)}`, {
+    account,
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ decision, hash }),
@@ -243,7 +245,7 @@ export function cancelRun(runID) {
 export async function followRun(runID, { onAction, after = 0 } = {}) {
   let response;
   try {
-    response = await fetch(`/api/v1/agent/runs/${encodeURIComponent(runID)}/events?after=${after}`, {
+    response = await fetch(accountURL(`/api/v1/agent/runs/${encodeURIComponent(runID)}/events?after=${after}`), {
       credentials: "same-origin",
       headers: { Accept: "text/event-stream", ...operatorIdentityHeaders() },
     });
@@ -343,17 +345,17 @@ export function profileHomeThread(id) {
 
 const reviewFields = "id kind title version direction status thread_id created_at expires_at actions detail";
 
-export async function listReviews(thread = "") {
+export async function listReviews(thread = "", account) {
   const data = thread
-    ? await gql(`query ($thread: String!) { gj_review(where: { kind: { eq: "question" }, thread_id: { eq: $thread } }) { ${reviewFields} } }`, { thread })
-    : await gql(`query { gj_review { ${reviewFields} } }`);
+    ? await gql(`query ($thread: String!) { gj_review(where: { kind: { eq: "question" }, thread_id: { eq: $thread } }) { ${reviewFields} } }`, { thread }, account)
+    : await gql(`query { gj_review { ${reviewFields} } }`, {}, account);
   return data.gj_review || [];
 }
 
-export async function changeReview({ id, ...input }) {
+export async function changeReview({ id, ...input }, account) {
   const data = await gql(`mutation ($id: String!, $input: json!) {
     gj_review(where: { id: { eq: $id } }, update: $input) { id status version detail }
-  }`, { id, input });
+  }`, { id, input }, account);
   return data.gj_review;
 }
 
@@ -362,7 +364,7 @@ export async function getWorkMetric(id) {
   return data.gj_review?.find((row) => row.id === id && row.kind === "work_metric") || null;
 }
 
-export async function listDecisionMemory(kind) {
-  const data = await gql(`query ($kind: String!) { gj_review(where: { kind: { eq: $kind } }) { ${reviewFields} } }`, { kind });
+export async function listDecisionMemory(kind, account) {
+  const data = await gql(`query ($kind: String!) { gj_review(where: { kind: { eq: $kind } }) { ${reviewFields} } }`, { kind }, account);
   return (data.gj_review || []).filter((row) => row.kind === kind);
 }

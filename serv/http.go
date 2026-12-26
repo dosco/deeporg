@@ -84,6 +84,13 @@ func apiV1HandlerWithAuthOptions(s1 *HttpService, h http.Handler, ah auth.Handle
 	next := h
 	h = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		current := s1.Load().(*graphjinService)
+		r, allowed := current.authorizeWorkspaceRequest(w, r)
+		if !allowed {
+			return
+		}
+		if _, scoped := r.Context().Value(workspaceContextKey{}).(workspaceMembership); scoped {
+			w = &personalAPIResponseWriter{ResponseWriter: w}
+		}
 		w, r = current.withOpenAPIRequestHeaders(w, r)
 		next.ServeHTTP(w, r)
 	})

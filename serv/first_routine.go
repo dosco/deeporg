@@ -55,7 +55,7 @@ type firstRoutineRequest struct {
 }
 
 func (s *graphjinService) canSetUpFirstRoutine(ctx context.Context) bool {
-	if s.gj() == nil || !s.watchesEnabled() || !s.notificationsEnabled() || !s.canAskReview(ctx) ||
+	if managedWorkspaceScope(workAccountID(ctx)) || s.gj() == nil || !s.watchesEnabled() || !s.notificationsEnabled() || !s.canAskReview(ctx) ||
 		!s.nativeSystemRootAccess(ctx, watchesRootTable, systemActionRead) ||
 		!s.nativeSystemRootAccess(ctx, watchesRootTable, systemActionInsert) {
 		return false

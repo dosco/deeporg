@@ -127,13 +127,14 @@ export function workspaceServes(bootstrap, workspaceID, capability) {
 export function visibleItems(workspace, bootstrap) {
   const served = (bootstrap?.workspaces || []).find((candidate) => candidate?.id === workspace?.id);
   const capabilities = new Set(served?.capabilities || []);
+  const unifiedInbox = bootstrap?.directory?.accounts?.some((account) => account.inbox_notifications || account.inbox_reviews);
   // An API service has no agent, catalog or control plane, so only the views
   // that work without them are shown.
   const apiService = isAPIService(bootstrap);
   return (workspace?.items || []).filter((item) =>
     (!apiService || item.apiService) &&
     (!item.requiresCapability || capabilities.has(item.requiresCapability)) &&
-    (!item.requiresAny || item.requiresAny.some((name) => capabilities.has(name))) &&
+    (!item.requiresAny || item.requiresAny.some((name) => capabilities.has(name)) || (item.count === "notifications" && unifiedInbox)) &&
     (!item.requiresConnect || Boolean(bootstrap?.connect?.mcp_url)) &&
     (!item.requiresMRRGuide || bootstrap?.mrr_guide) &&
     (!item.requiresManage || Boolean(bootstrap?.manage))

@@ -1,3 +1,4 @@
+import { accountURL } from "./accounts";
 import { operatorIdentityHeaders } from "./identity";
 
 const defaultEndpoint = import.meta.env.VITE_DEFAULT_ENDPOINT || "/api/v1/graphql";
@@ -22,8 +23,9 @@ export const endpointPath = () => {
   return defaultEndpoint;
 };
 
-export async function graphqlRequest(query, variables = {}) {
+export async function graphqlRequest(query, variables = {}, account) {
   const payload = await fetchJSON(endpointPath(), {
+    account,
     method: "POST",
     headers: {
       "Content-Type": "application/json",
@@ -42,10 +44,10 @@ export async function graphqlRequest(query, variables = {}) {
   return payload;
 }
 
-export async function fetchJSON(url, options = {}) {
+export async function fetchJSON(url, { account, ...options } = {}) {
   let response;
   try {
-    response = await fetch(url, {
+    response = await fetch(accountURL(url, account), {
       credentials: "same-origin",
       ...options,
       headers: {

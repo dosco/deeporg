@@ -230,7 +230,7 @@ func (s *graphjinService) subSwitch(wc *wsConn, req wsReq) (err error) {
 		if wc.c, err = wc.ah(wc.w, wc.r); err != nil {
 			return
 		}
-		if s.conf().AuthFailBlock && !auth.IsAuth(wc.c) {
+		if s.reservedWorkspaceIdentity(s.applyIdentityContext(wc.c)) || (s.conf().AuthFailBlock && !auth.IsAuth(wc.c)) {
 			err = auth.Err401
 			return
 		}

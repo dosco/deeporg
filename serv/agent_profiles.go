@@ -225,7 +225,7 @@ func (s *graphjinService) visibleProfileRow(ctx context.Context, id string) (map
 	if err != nil || row == nil || normalizeArtifactKind(stringMapValue(row, "kind")) != artifactKindAgentProfile {
 		return nil, err
 	}
-	if stringMapValue(row, "owner_id") == ownerID {
+	if stringMapValue(row, "owner_id") == ownerID && s.workspaceRowAllowed(ctx, row) {
 		return row, nil
 	}
 	accountID, _ := identityVarString(ctx, "account_id")

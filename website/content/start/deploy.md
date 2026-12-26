@@ -184,6 +184,10 @@ A rule takes one value. People who each need a different set of rows that no col
 
 Each person can connect their own Claude Code from the **Connect** page. On a server, the command there holds the server's address.
 
+### Work across accounts
+
+Open **Accounts** in the console to see the accounts available to your sign-in. An installation admin can create an additional account and preview how stored work maps to DeepORG user and account IDs. [Accounts and membership]({{< relref "/start/accounts" >}}) explains how to add a teammate, switch accounts, and use the account ID in an API request.
+
 ### Set up your first routine
 
 Open **Watches → Set up a routine** after connecting a database, choosing a model and inviting a teammate. Start with one number your team already checks, such as the total amount on overdue invoices.

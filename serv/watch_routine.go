@@ -224,6 +224,9 @@ func (s *graphjinService) watchRoutineThread(ownerCtx context.Context, def watch
 
 func (s *graphjinService) deliverWatchAgent(ctx context.Context, def watchRuntimeDefinition, event watchDeliveryEvent, cfg watchAgentConfig) (map[string]any, error) {
 	receipt := map[string]any{"kind": "agent", "status": "failed"}
+	if !s.backgroundWorkspaceMember(ctx, def.OwnerID, def.AccountID, def.OwnerRole) {
+		return receipt, errors.New("the routine owner is no longer an account member")
+	}
 	if !s.threadsEnabled() {
 		return receipt, errors.New("agent delivery needs agent threads; enable threads in the agent config")
 	}

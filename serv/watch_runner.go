@@ -293,6 +293,9 @@ func (s *graphjinService) loadRunnableWatches(ctx context.Context) ([]watchRunti
 			LastDataHash:   stringMapValue(row, "last_data_hash"),
 			LastCursorJSON: jsonMapString(row, "last_cursor_json"),
 		}
+		if !s.backgroundWorkspaceMember(ctx, def.OwnerID, def.AccountID, def.OwnerRole) {
+			continue
+		}
 		def.OwnerRole = s.trustedWatchRunnerRole(def.OwnerRole)
 		evidence := mapFromAny(parseJSONValue(jsonMapString(row, "evidence_json")))
 		if evidence == nil {
@@ -707,7 +710,7 @@ func (s *graphjinService) runWatchSubscription(ctx context.Context, def watchRun
 }
 
 func (s *graphjinService) subscribeWatchMember(ctx context.Context, def watchRuntimeDefinition) (*core.Member, error) {
-	if strings.TrimSpace(def.OwnerID) == "" {
+	if strings.TrimSpace(def.OwnerID) == "" || !s.backgroundWorkspaceMember(ctx, def.OwnerID, def.AccountID, def.OwnerRole) {
 		return nil, &watchSubscribeError{kind: watchSubscribeInvalid, err: fmt.Errorf("watch owner_id is missing")}
 	}
 	ownerCtx := s.watchOwnerContext(ctx, def)
@@ -1261,6 +1264,9 @@ func (s *graphjinService) updateWatchRunnerTransientError(
 }
 
 func (s *graphjinService) watchLeaseCurrent(ctx context.Context, def *watchRuntimeDefinition) bool {
+	if def != nil && !s.backgroundWorkspaceMember(ctx, def.OwnerID, def.AccountID, def.OwnerRole) {
+		return false
+	}
 	if def == nil || !def.lease.valid() {
 		return true
 	}

@@ -184,6 +184,13 @@ func (s *graphjinService) injectInternalStoreRoleInto(coreConf *core.Config) {
 			blockAll(root, schema)
 		}
 	}
+	if workspaceDirectoryEnabled(s.conf()) {
+		for _, table := range []string{workspaceUsers, workspaceAccounts, workspaceMembers} {
+			if root, schema, ok := s.internalStoreRoot(table); ok {
+				blockAll(root, schema)
+			}
+		}
+	}
 	prefix := strings.TrimSpace(cfg.Schema)
 	if prefix == "" {
 		prefix = "_graphjin"

@@ -223,7 +223,7 @@ func (s *graphjinService) threadMetadataAllowed(ctx context.Context, thread map[
 		return matchesThreadOwner(thread, owner, account) &&
 			stringMapValue(thread, "id") == notificationThreadID(ctx, owner, account, stringMapValue(thread, "owner_role"), stringMapValue(thread, "channel_ref"))
 	}
-	return thread != nil && (matchesThreadOwner(thread, owner, account) || s.identityRoleIsAdmin(ctx))
+	return thread != nil && (matchesThreadOwner(thread, owner, account) || (s.identityRoleIsAdmin(ctx) && s.workspaceRowAllowed(ctx, thread)))
 }
 
 func (s *graphjinService) updateThread(ctx context.Context, id string, input map[string]any) (map[string]any, error) {
@@ -518,8 +518,7 @@ func (s *graphjinService) runForCaller(ctx context.Context, runID string) (map[s
 	if err != nil {
 		return nil, err
 	}
-	accountID, _ := identityVarString(ctx, "account_id")
-	if row == nil || (!matchesThreadOwner(row, ownerID, accountID) && !s.identityRoleIsAdmin(ctx)) {
+	if !s.workOwnerAllowed(ctx, row, ownerID) {
 		return nil, errRunNotFound
 	}
 	thread, err := s.ownedThreadStoreRow(ctx, stringMapValue(row, "thread_id"))

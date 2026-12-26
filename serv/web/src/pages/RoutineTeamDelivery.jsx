@@ -1,3 +1,4 @@
+import { openAccount } from "@/services/accounts";
 import React from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Users } from "lucide-react";
@@ -66,16 +67,20 @@ function RecipientEditor({ id, viewer }) {
   </form>;
 }
 
-export function InboxRoutineReport({ id, viewer, onClose }) {
+export function InboxRoutineReport({ id, account, accessible = true, viewer, onClose }) {
   const navigate = useNavigate();
   const conversation = useMutation({
-    mutationFn: () => openNotificationThread(id),
-    onSuccess: (thread) => navigate("/user/agent?thread=" + encodeURIComponent(thread.id)),
+    mutationFn: () => openNotificationThread(id, account),
+    onSuccess: (thread) => {
+      const path = "/user/agent?thread=" + encodeURIComponent(thread.id);
+      if (account) openAccount(account, path);
+      else navigate(path);
+    },
   });
   const report = useQuery({
-    queryKey: ["inbox-routine-report", viewer, id],
-    queryFn: () => fetchJSON("/api/v1/notifications/" + encodeURIComponent(id) + "/routine-report"),
-    enabled: Boolean(id), retry: false, gcTime: 0, refetchOnWindowFocus: "always",
+    queryKey: ["inbox-routine-report", viewer, account, id],
+    queryFn: () => fetchJSON("/api/v1/notifications/" + encodeURIComponent(id) + "/routine-report", { account }),
+    enabled: Boolean(id) && accessible, retry: false, gcTime: 0, refetchOnWindowFocus: "always", refetchInterval: 5000,
   });
   const result = report.data;
   const date = (value) => new Date(value).toLocaleString();
@@ -86,7 +91,8 @@ export function InboxRoutineReport({ id, viewer, onClose }) {
         <SheetDescription>The approved calculation and its scheduled database reading.</SheetDescription>
       </SheetHeader>
       <div className="grid min-w-0 gap-4 px-5 pb-5">
-        {report.isFetching ? <p role="status">Checking report access…</p>
+        {!accessible ? <p role="alert">This routine report is no longer available to you.</p>
+          : report.isPending ? <p role="status">Checking report access…</p>
           : report.error ? <p role="alert">{errorText(report.error, "This routine report is unavailable.")}</p>
           : result && <>
             <dl className="grid grid-cols-2 gap-4 rounded-lg bg-muted p-4">
