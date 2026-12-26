@@ -83,18 +83,6 @@ paths:
 	})
 }
 
-func skipOpenAPIQueryRegressionForUnscopedFixture(t *testing.T, conf *core.Config) {
-	t.Helper()
-	// Some non-relational suites describe their shared fixture with unscoped
-	// tables. GraphJin correctly rejects those tables once an API source is also
-	// configured, before these OpenAPI response semantics can be exercised.
-	for _, table := range conf.Tables {
-		if strings.TrimSpace(table.Source) == "" {
-			t.Skipf("%s: shared fixture declares table %q without a source, which cannot coexist with an api source", dbType, table.Name)
-		}
-	}
-}
-
 func TestOpenAPIWhereOrderAndPagingAreApplied(t *testing.T) {
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/alerts" {
@@ -112,7 +100,6 @@ func TestOpenAPIWhereOrderAndPagingAreApplied(t *testing.T) {
 	defer upstream.Close()
 
 	conf := openAPIQueryRegressionConfig(t, dbType, upstream.URL, time.Second)
-	skipOpenAPIQueryRegressionForUnscopedFixture(t, conf)
 	gj, err := core.NewGraphJin(conf, db)
 	if err != nil {
 		t.Fatal(err)
@@ -140,6 +127,11 @@ func TestOpenAPIWhereOrderAndPagingAreApplied(t *testing.T) {
 
 func TestOpenAPIRowJoinWhereNullsNonMatchingObject(t *testing.T) {
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if dbType == "cassandra" || dbType == "clickhouse" {
+			t.Error("unsupported join reached the remote API")
+			http.Error(w, "unexpected request", http.StatusBadRequest)
+			return
+		}
 		if !strings.HasPrefix(r.URL.Path, "/projects/") {
 			http.NotFound(w, r)
 			return
@@ -150,7 +142,6 @@ func TestOpenAPIRowJoinWhereNullsNonMatchingObject(t *testing.T) {
 	defer upstream.Close()
 
 	conf := openAPIQueryRegressionConfig(t, dbType, upstream.URL, time.Second)
-	skipOpenAPIQueryRegressionForUnscopedFixture(t, conf)
 	gj, err := core.NewGraphJin(conf, db)
 	if err != nil {
 		t.Fatal(err)
@@ -163,6 +154,14 @@ func TestOpenAPIRowJoinWhereNullsNonMatchingObject(t *testing.T) {
 			live(where: {warningCount: {gt: 999}}) { id warningCount }
 		}
 	}`, nil, nil)
+	// These single-root compilers cannot project remote IDs. Refuse the
+	// document before returning partial rows or contacting the upstream.
+	if dbType == "cassandra" || dbType == "clickhouse" {
+		if err == nil || !strings.Contains(err.Error(), "remote row joins are not supported") || (res != nil && len(res.Data) > 0) {
+			t.Fatalf("expected an unsupported remote join error without rows, got %v, %v", res, err)
+		}
+		return
+	}
 	if err != nil || len(res.Errors) != 0 {
 		t.Fatalf("row-join filter: err=%v errors=%+v data=%s", err, res.Errors, res.Data)
 	}

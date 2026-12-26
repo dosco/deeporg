@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/dosco/graphjin/core/v4"
@@ -25,7 +26,7 @@ func TestSourceSeedFilesSortedBySource(t *testing.T) {
 		}
 	}
 
-	files, err := sourceSeedFiles(".js")
+	files, err := sourceSeedFiles()
 	if err != nil {
 		t.Fatalf("sourceSeedFiles: %v", err)
 	}
@@ -37,28 +38,50 @@ func TestSourceSeedFilesSortedBySource(t *testing.T) {
 	}
 }
 
-func TestSeedCoreConfigFiltersToOpenSQLDatabases(t *testing.T) {
+func TestSeedCoreConfigScopesAllBindings(t *testing.T) {
 	oldConf := conf
 	defer func() { conf = oldConf }()
-
-	conf = &serv.Config{Core: core.Config{Resolved: core.ResolvedSources{Databases: map[string]core.DatabaseConfig{
-		"ops":           {Type: "postgres"},
-		"business_code": {Type: "codesql"},
-		"missing":       {Type: "postgres"},
-	}}}}
-
-	coreConf := seedCoreConfig(seedJSContext{Databases: map[string]*sql.DB{
-		"ops":           new(sql.DB),
-		"business_code": new(sql.DB),
-	}})
-
-	if _, ok := coreConf.Resolved.Databases["ops"]; !ok {
-		t.Fatal("ops source should remain available to seed GraphQL")
+	conf = &serv.Config{Core: core.Config{
+		DefaultBlock: true,
+		Sources:      []core.SourceConfig{{Name: "ops"}, {Name: "other"}, {Name: "docs"}, {Name: "business_code"}},
+		Resolved: core.ResolvedSources{
+			Databases:   map[string]core.DatabaseConfig{"ops": {Type: "postgres"}, "other": {Type: "postgres"}, "business_code": {Type: core.DBTypeCodeSQL}},
+			Filesystems: []core.FilesystemConfig{{}},
+		},
+	}}
+	cfg, err := seedCoreConfig("ops")
+	if err != nil {
+		t.Fatal(err)
 	}
-	if _, ok := coreConf.Resolved.Databases["business_code"]; ok {
-		t.Fatal("codesql source should not be passed to seed GraphQL initialization")
+	if len(cfg.Sources) != 1 || cfg.Sources[0].Name != "ops" || len(cfg.Resolved.Databases) != 1 || cfg.Resolved.Databases["ops"].Type != "postgres" || len(cfg.Resolved.Filesystems) != 0 || !cfg.DefaultBlock {
+		t.Fatal("expected only the named database and unchanged default permissions")
 	}
-	if _, ok := coreConf.Resolved.Databases["missing"]; ok {
-		t.Fatal("sources without open seed connections should not be passed to seed GraphQL initialization")
+	if len(conf.Sources) != 4 || len(conf.Resolved.Databases) != 3 {
+		t.Fatal("seed changed the service config")
+	}
+	for _, name := range []string{"missing", "business_code", "docs", ""} {
+		if _, err := seedCoreConfig(name); err == nil || demoDBWritable(name) {
+			t.Errorf("unexpected seed access to %q", name)
+		}
+	}
+}
+
+func TestSeedFileCannotSwitchSources(t *testing.T) {
+	ctx := seedJSContext{Source: "app", DB: new(sql.DB)}
+	dir := t.TempDir()
+	if err := compileAndRunJSWithContext(filepath.Join(dir, "other.js"), ctx); err == nil || !strings.Contains(err.Error(), "does not match source") {
+		t.Fatal("accepted a file for another source")
+	}
+	for _, script := range []string{
+		`seed.insert("users", [{id:1}], {source:"other"})`,
+		`graphql("query { users { id } }", {}, {source:"other"})`,
+	} {
+		path := filepath.Join(dir, "app.js")
+		if err := os.WriteFile(path, []byte(script), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if err := compileAndRunJSWithContext(path, ctx); err == nil || !strings.Contains(err.Error(), "may only use source") {
+			t.Fatalf("expected source mismatch, got %v", err)
+		}
 	}
 }

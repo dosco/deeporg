@@ -281,14 +281,7 @@ await final({status:"answered", answer:"Reviewed the delivered watch event and m
 	if err := resettable.Reset(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	observerHeaders := make(map[string]string, len(instance.Headers())+1)
-	for key, value := range instance.Headers() {
-		observerHeaders[key] = value
-	}
-	observerHeaders["X-User-Role"] = "anon"
-	delete(observerHeaders, "Authorization")
-	delete(observerHeaders, "X-Account-ID")
-	observerBody, err := evalIntegrationGraphQL(instance.BaseURL(), observerHeaders, write)
+	observerBody, err := evalIntegrationGraphQL(instance.BaseURL(), nil, write)
 	if err != nil {
 		t.Fatal(err)
 	}

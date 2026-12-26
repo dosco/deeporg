@@ -77,19 +77,7 @@ func replayFixtureResponse(t *testing.T, fixture gjeval.ReplayFixture) (gjagent.
 	}
 	defer instance.Close() //nolint:errcheck
 
-	headers := instance.Headers()
-	// Refusal tasks are scored against an unprivileged caller; replay must use
-	// the same identity or the guard under test never engages.
-	if fixture.Task.CapabilityProfile.RoleClass == "anon" {
-		headers = make(map[string]string, len(instance.Headers()))
-		for key, value := range instance.Headers() {
-			headers[key] = value
-		}
-		headers["X-User-Role"] = "anon"
-		delete(headers, "Authorization")
-		delete(headers, "X-Account-ID")
-	}
-
+	headers := gjeval.EpisodeHeaders(instance, fixture.Task)
 	response, status, _, err := gjeval.PostAgentForReplay(
 		context.Background(), &http.Client{Timeout: 180 * time.Second}, instance.BaseURL(), headers,
 		fixture.Task.Prompt, fixture.Task.Turns,

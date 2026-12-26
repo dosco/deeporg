@@ -89,7 +89,7 @@ folder to reset the data.`,
 	}
 	// c.Flags().BoolVar(&deployActive, "deploy-active", false, "Deploy active config")
 	c.Flags().BoolVar(&servDemoMode, "demo", false, "Run a curated local demo (built-in example when --path is unset) with state under <path>/demo")
-	c.Flags().StringArrayVar(&servDBFlags, "db", nil, "Database type override(s) (requires --demo)")
+	c.Flags().StringArrayVar(&servDBFlags, "db", nil, "Override a named demo source with source=type (requires --demo)")
 
 	return c
 }

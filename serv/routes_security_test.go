@@ -38,12 +38,8 @@ func newSecuredTestHandler(t *testing.T) http.Handler {
 
 	logger := zap.NewNop()
 	fs := &fixtureAssets{}
-	if err := fs.Put("/queries/listUsers.gql", []byte(`query listUsers { users { id name } }`)); err != nil {
-		t.Fatalf("write query file: %v", err)
-	}
-
 	coreConf := core.Config{
-		Sources: []core.SourceConfig{{Name: "default", Kind: "database", Type: "sqlite", Access: core.SourceAccessConfig{Read: "public"}}},
+		Sources: []core.SourceConfig{{Name: "default", Kind: "database", Type: "sqlite", Access: core.SourceAccessConfig{Read: "authenticated"}}},
 	}
 	gj, err := core.NewGraphJin(&coreConf, db,
 		core.OptionSetSchemaCache(fs),
@@ -52,24 +48,16 @@ func newSecuredTestHandler(t *testing.T) http.Handler {
 		t.Fatalf("create test GraphJin: %v", err)
 	}
 
+	t.Cleanup(func() { gj.Close() })
 	svc := seedRuntime(&graphjinService{
 
 		log:  logger.Sugar(),
 		zlog: logger,
 	}, runtimeSnapshot{gj: gj, conf: &Config{
 		Serv: Serv{
-			WebUI: true,
-			Auth: auth.Auth{
-				Type: "header",
-				Header: struct {
-					Name   string
-					Value  string
-					Exists bool
-				}{
-					Name:  "X-Test-Auth",
-					Value: "secret",
-				},
-			},
+			WebUI:         true,
+			Auth:          auth.Auth{Type: "jwt", JWT: auth.JWTConfig{Secret: consoleTestSecret}},
+			AuthFailBlock: true,
 		},
 	}})
 
@@ -97,11 +85,44 @@ func TestOpenAPIRouteRequiresAuth(t *testing.T) {
 	}
 
 	req = httptest.NewRequest(http.MethodGet, "/api/v1/openapi.json", nil)
-	req.Header.Set("X-Test-Auth", "secret")
+	req.Header.Set("Authorization", "Bearer "+consoleTestToken(t, map[string]any{"sub": "tester"}))
 	rec = httptest.NewRecorder()
 	handler.ServeHTTP(rec, req)
 
 	if rec.Code != http.StatusOK {
 		t.Fatalf("expected 200 with auth for openapi route, got %d: %s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestHTTPUpgradesDoNotBypassSignIn(t *testing.T) {
+	handler := newSecuredTestHandler(t)
+	for _, path := range []string{routeGraphQL, routeREST + "someQuery", routeOpenAPI} {
+		for _, signed := range []bool{false, true} {
+			req := httptest.NewRequest(http.MethodGet, path, nil)
+			req.Header.Set("Connection", "Upgrade")
+			req.Header.Set("Upgrade", "websocket")
+			req.Header.Set("X-Test-Auth", "secret")
+			want := http.StatusUnauthorized
+			if signed {
+				req.Header.Set("Authorization", "Bearer "+consoleTestToken(t, map[string]any{"sub": "tester"}))
+				want = http.StatusBadRequest
+			}
+			rec := httptest.NewRecorder()
+			handler.ServeHTTP(rec, req)
+			if rec.Code != want {
+				t.Errorf("path %s signed %t: got %d, want %d", path, signed, rec.Code, want)
+			}
+		}
+	}
+}
+
+func TestMissingVerifierCannotOpenProtectedRoute(t *testing.T) {
+	hs := &HttpService{}
+	hs.Store(seedRuntime(&graphjinService{}, runtimeSnapshot{conf: &Config{Serv: Serv{AuthFailBlock: true}}}))
+	handler := hs.GraphQL(nil)
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, routeGraphQL, nil))
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("got %d without a verifier", rec.Code)
 	}
 }

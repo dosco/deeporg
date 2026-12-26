@@ -22,8 +22,8 @@ GraphJin is a compiler that turns GraphQL into database queries. For SQL databas
 | `core/internal/dialect` | **Dialect Interface** | Database-specific SQL generation methods. Each dialect implements this interface. |
 | `core/internal/graph` | **GraphQL Parser** | Lexer and parser for GraphQL input. Builds AST. |
 | `core/internal/jsn` | **JSON Processing** | High-performance JSON parsing and filtering utilities. |
-| `serv/` | **HTTP Service** | Standalone server with REST, GraphQL, and WebSocket APIs. |
-| `auth/` | **Authentication** | Auth providers: JWT, Auth0, Firebase, Rails session. |
+| `serv/` | **HTTP Service** | Account-scoped HTTP APIs, GraphQL and SSE subscriptions. |
+| `auth/` | **Authentication** | JWT verification with generic keys, Auth0, Firebase or JWKS. |
 | `cmd/` | **CLI Tool** | Command-line interface for migrations, deployment, and management. |
 | `serv/store_settings.go` | **Stored settings** | Loads the encrypted configuration document from the installation database. |
 | `wasm/` | **WebAssembly** | WASM build for NodeJS integration. |
@@ -136,7 +136,7 @@ Flags: `--agent` (require agent checks), `--agent-eval` (stricter model-driven e
 
 -   **Domain checks** (this demo's tables, saved queries, workflows) go in the demo's own `scripts/smoke.sh`.
 -   **Reusable capability suites** (`run_watch_lifecycle_suite`, `run_refusal_suite`, …) go in `examples/lib/smoke-common.sh` and are parameterized by table/prompt so every demo can call them.
--   The shared lib provides: `graphql <label> <query>`, `mcp_tool <name> <json-args>`, `post_json`, `run_agent_rest_prompt`, `assert_jq <file> <jq-expr> <message>`, `assert_jq_args`, `log`/`pass`/`fail`, and identity helpers (`graphql_as_identity`, `build_auth_args_for_identity`) that send dev headers plus a minted HS256 JWT so the same test runs against header-trust and JWT-verified servers.
+-   The shared lib provides: `graphql <label> <query>`, `mcp_tool <name> <json-args>`, `post_json`, `run_agent_rest_prompt`, `assert_jq <file> <jq-expr> <message>`, `assert_jq_args`, `log`/`pass`/`fail`, and identity helpers (`graphql_as_identity`, `build_auth_args_for_identity`) that sign a demo JWT for each test identity.
 
 ### 2. Capability contract comments
 

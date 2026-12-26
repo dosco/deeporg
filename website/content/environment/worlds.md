@@ -68,26 +68,9 @@ ENV GJ_ENV_DATA_ANCHOR=2026-08-01
 A derived image can set `ENTRYPOINT`, `ENV` and `WORKDIR`, which is exactly why
 this customization belongs here rather than in the base image.
 
-### The one trap
+### Where the demo stores its data
 
-Everything in a DeepORG config resolves against the **config directory** —
-`root:` on a file source, `path:` on a code
-source. There is one exception: a SQLite `path:` is handed to the driver exactly
-as written, and so stays relative to the **working directory**.
-
-In the image the working directory is `/tmp/graphjin-env`, not `/world`. Make it
-absolute:
-
-```yaml
-sources:
-  - name: app
-    kind: database
-    type: sqlite
-    path: /world/demo/app.sqlite3
-```
-
-This catches everyone once. It is the only path in a DeepORG config that
-behaves this way.
+A world supplies schema and seed files for each named source. For example, `schema-ddl/app.ddl` and `seed/app.js` belong to the `app` database. When you build an image, keep those paths together under the world directory. Use absolute paths for SQLite databases if the process starts in another directory.
 
 ### Pin the day
 

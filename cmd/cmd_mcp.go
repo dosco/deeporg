@@ -43,7 +43,7 @@ Two modes, auto-selected:
 
 Demo mode (--demo, local mode only):
   deeporg mcp --demo                            # built-in demo (SQLite, no containers)
-  deeporg mcp --demo --path examples/webshop
+  deeporg mcp --demo --path examples/saas-ops
   deeporg mcp --demo --path examples/coffee-roastery
 
 Without --path the built-in saas-ops demo is extracted to
@@ -60,7 +60,7 @@ Authentication for local mode:
 	c.Flags().StringVar(&mcpUserID, "user-id", "", "User ID for MCP session (local mode)")
 	c.Flags().StringVar(&mcpUserRole, "user-role", "", "User role for MCP session (local mode)")
 	c.Flags().BoolVar(&mcpDemoMode, "demo", false, "Run a curated local demo (built-in example when --path is unset) with state under <path>/demo (local mode)")
-	c.Flags().StringArrayVar(&mcpDBFlags, "db", nil, "Database type override(s) (requires --demo)")
+	c.Flags().StringArrayVar(&mcpDBFlags, "db", nil, "Override a named demo source with source=type (requires --demo)")
 
 	// Subcommands
 	c.AddCommand(setupCmd())
@@ -254,7 +254,7 @@ func printMCPConfig(conf *serv.Config, demoMode bool) {
 }
 
 // slugify converts a string to a URL-safe slug
-// e.g., "Webshop Development" -> "webshop-development"
+// e.g., "SaaS Ops" -> "saas-ops"
 func slugify(s string) string {
 	// Convert to lowercase
 	s = strings.ToLower(s)

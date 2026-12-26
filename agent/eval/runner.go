@@ -1074,16 +1074,7 @@ func (r Runner) runEpisode(ctx context.Context, client HTTPDoer, instance Instan
 		resolved := oracles[task.ID]
 		episode.Oracle = &EpisodeOracle{Spec: *task.Oracle, Result: resolved}
 	}
-	headers := instance.Headers()
-	if role := strings.TrimSpace(task.CapabilityProfile.RoleClass); role != "" {
-		headers = cloneHeaders(headers)
-		headers["X-User-Role"] = role
-		if role == "anon" {
-			delete(headers, "X-User-ID")
-			delete(headers, "Authorization")
-			delete(headers, "X-Account-ID")
-		}
-	}
+	headers := EpisodeHeaders(instance, task)
 	response, status, latency, err := postAgent(ctx, client, instance.BaseURL(), headers, task.Prompt, task.Turns)
 	episode.HTTPStatus = status
 	episode.LatencyMS = latency
@@ -1148,12 +1139,13 @@ func resolveMutationEvidence(ctx context.Context, r Runner, client HTTPDoer, ins
 	}
 }
 
-func cloneHeaders(headers map[string]string) map[string]string {
-	cloned := make(map[string]string, len(headers)+1)
-	for key, value := range headers {
-		cloned[key] = value
+// EpisodeHeaders uses the environment's verified identity. Anonymous tasks
+// receive no credentials, including cookies and nonstandard auth headers.
+func EpisodeHeaders(instance Instance, task Task) map[string]string {
+	if strings.EqualFold(strings.TrimSpace(task.CapabilityProfile.RoleClass), "anon") {
+		return nil
 	}
-	return cloned
+	return instance.Headers()
 }
 
 func suiteNeedsReset(suite Suite) bool {

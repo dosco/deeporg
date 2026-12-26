@@ -73,14 +73,10 @@ Expected shape (batch codes embed the seed date, so the digits vary):
 {"data":{"customers":[{"id":1,"name":"Northstar Grocers"}],"roast_batches":[{"id":1001,"batch_code":"RB-2026-0709-001"}]}}
 ```
 
-Run an agent workflow as an authenticated caller. In plain dev mode the
-`X-User-*` development headers below are trusted; in **agentic mode** GraphJin
-refuses header-trust identity and verifies HS256 JWTs instead
-(`auth.jwt.secret: coffee-roastery-demo-jwt-secret` in `agentic.yml`) — the
-smoke suite mints those tokens automatically, and you can mint one yourself:
+The smoke suite signs a JWT for every demo user. To run a workflow by hand, sign a token with the public demo secret.
 
 ```bash
-# agentic mode: mint a demo JWT (requires jq + openssl)
+# Sign a demo JWT (requires jq + openssl)
 b64() { openssl base64 -A | tr '+/' '-_' | tr -d '='; }
 H=$(printf '{"alg":"HS256","typ":"JWT"}' | b64)
 P=$(jq -nc '{sub:"101", roles:["user"], account_id:"1", exp:(now|floor)+3600}' | b64)
@@ -90,12 +86,8 @@ TOKEN="$H.$P.$S"
 curl -sS http://localhost:8080/api/v1/graphql \
   -H 'content-type: application/json' \
   -H "Authorization: Bearer $TOKEN" \
-  -H 'X-User-ID: 101' -H 'X-User-Role: user' -H 'X-Account-ID: 1' \
   --data '{"query":"mutation { gj_workflow_execution(insert: { workflow_name: \"daily_roast_plan\", variables: { orders: [], schedule: [], subscriptions: [] } }) { workflow_name status result_json error duration_ms } }"}'
 ```
-
-(Sending both the bearer token and the dev headers makes the same request work
-against either mode.)
 
 The web console needs no token: under `deeporg serve --demo` its sign-in sheet
 offers **Sign in as the demo operator**, which mints a session from the same
@@ -143,7 +135,7 @@ the contract and its deeper Go coverage.
 | `TASK-VERIFY-NOW` | task control suite; deterministic `--agent` notices | `TestTaskImmediateVerificationPassAndFail` | GraphQL, saved query, REST agent |
 | `TASK-VERIFY-LATER` | task control suite; verifier suite with `--deep` | `TestTaskDelayedVerificationSweepAndReopenCancellation`; `TestTaskVerificationClaimIsSingleWinnerAcrossReplicas` | GraphQL, background worker |
 | `ANNOTATION-DRAFT` | `run_annotation_suite`, default | `TestAnnotationTaskMustHaveSameOwner` | GraphQL, MCP, artifact store |
-| `ANNOTATION-SCOPE` | `run_annotation_suite`, default | `TestAnnotationLifecycleScopeCatalogMergeAndDemotion` | JWT/dev identity, GraphQL, MCP |
+| `ANNOTATION-SCOPE` | `run_annotation_suite`, default | `TestAnnotationLifecycleScopeCatalogMergeAndDemotion` | Signed demo identity, GraphQL, MCP |
 | `ANNOTATION-DETAIL` | `run_annotation_suite`, default | `TestAnnotationStaleDetailDeploymentScopeAndServerFields` | raw catalog, MCP detail |
 | `ANNOTATION-MODERATE` | `run_annotation_suite`, default | `TestAnnotationLifecycleScopeCatalogMergeAndDemotion` | admin identity, runtime events |
 | `ANNOTATION-SEMANTIC` | `run_annotation_semantic_smoke`, semantic fixture | `TestApprovedAnnotationsAreSeparateAccountFilteredSemanticDocuments`; `TestAnnotationApprovalEmbedsOnlyTheNewDocument` | embeddings, generation rebuild, MCP |
@@ -305,4 +297,4 @@ GOCACHE=/tmp/go-build go test -count=1 ./tests/hostedemu/bigquery
 - Go build cache permission errors under `~/Library/Caches/go-build`: use `GOCACHE=/tmp/go-build`.
 - Port `8080` already in use: change `host_port` in `dev.yml`.
 - Invalid or stale demo state: delete `examples/coffee-roastery/demo/` and start again.
-- Anonymous workflow execution is blocked by design. Use the local development identity headers shown above.
+- Anonymous workflow execution is blocked by design. Use the signed demo token shown above.

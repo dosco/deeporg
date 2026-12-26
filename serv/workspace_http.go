@@ -29,12 +29,6 @@ func workspaceRoute(mux Mux) http.Handler {
 			http.NotFound(w, r)
 			return
 		}
-		// WebSocket authentication and session lifetime are handled by their
-		// legacy transport. Use the authorized account SSE transport here.
-		if isWebSocketUpgrade(r) {
-			http.Error(w, "use SSE for account-scoped subscriptions", http.StatusBadRequest)
-			return
-		}
 		scoped := r.Clone(context.WithValue(r.Context(), workspaceRequestedKey{}, account))
 		scoped.URL.Path = "/api/v1/" + tail
 		scoped.URL.RawPath = ""
@@ -97,10 +91,6 @@ func (s *graphjinService) authorizeWorkspaceRequest(w http.ResponseWriter, r *ht
 	// runs under exactly one numeric grant.
 	if requested == 0 && (r.URL.Path == routeAccounts || r.URL.Path == routeUnifiedNotifications || !auth.IsAuth(ctx)) {
 		return r, true
-	}
-	if isWebSocketUpgrade(r) {
-		workspaceError(w, http.StatusBadRequest, "use SSE for account-scoped subscriptions")
-		return r, false
 	}
 	p, memberships, err := s.workspaceMemberships(ctx)
 	if err != nil {

@@ -67,6 +67,12 @@ DeepORG 4 runs only the agent server. A fresh installation starts from the proce
 
 Every installed query requires a verified session and a live account membership. The server rejects development identity headers. Dynamic text is compiled for each request. A saved query or workflow confers no authority. Source permissions, row filters, read-only restrictions and approval requirements apply to the caller. Restrict raw GraphQL tools independently of the agent’s internal operations.
 
+The HTTP service accepts subscriptions over Server-Sent Events (SSE) and rejects protocol upgrades. Account streams use the same verified identity as a regular request and watch for membership changes. The server marks subscription, thread and agent streams private and disables storage by caches.
+
+## Demo projects
+
+Only run `--demo` with trusted fixtures in an isolated environment. Shipped demo sign-in credentials are public. A demo provisions databases from `schema-ddl/<source>.ddl` and runs JavaScript from `seed/<source>.js`. It ignores raw SQL files. The optional `--db source=type` override must name an existing demo source. A file named `seed/app.js` receives access to the demo database named `app`. Scripts can call `graphql` and `seed.insert`. The normal installation does not load these files.
+
 ## Credential storage
 
 DeepORG stores encrypted source credentials and the settings that refer to them in the same database transaction. Each `gjsecret://` reference is bound to the installation, source, field and connection details. Rotation retires the old reference. Protect a consistent database backup and keep `DEEPORG_SECRET_KEY` separately. Treat exported settings as sensitive even when credential values are hidden.

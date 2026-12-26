@@ -66,12 +66,12 @@ The agent has no sign-in mode of its own. Every query it writes passes through t
 
 {{< grid >}}
 
-- **Only an admin changes the configuration.** Databases, who can read which table, roles, the model and the MCP settings change only when an admin changes them, in the console's admin pages, with the `deeporg` command on the server, or in the config files. An admin can also ask the agent for a change, and the change waits for their approval. The agent shows exactly what would change, with passwords and keys hidden, and nothing changes until an admin approves it. If the configuration changed in the meantime, the change is not made and the agent has to ask again. For someone who is not an admin, the agent does not see the configuration at all. If they ask for a change, it says only that it cannot make it, and nothing waits.
+- **Only an admin changes the configuration.** Databases, who can read which table, roles, the model and the MCP settings change only when an admin changes them, in the console or through the `deeporg` command on the server. An admin can also ask the agent for a change, and the change waits for their approval. The agent shows exactly what would change, with passwords and keys hidden, and nothing changes until an admin approves it. If the configuration changed in the meantime, the change is not made and the agent has to ask again. For someone who is not an admin, the agent does not see the configuration at all. If they ask for a change, it says only that it cannot make it, and nothing waits.
 - **Read-only stays read-only.** `read_only: true` on a source is final. A config change made through an assistant cannot turn it writable.
 - **One switch makes the agent read-only.** `agent.read_only` limits it to reading and discovery, whatever a role allows.
 - **Secrets stay out of reach.** Config values are redacted wherever they can be read, and a runtime change accepts a reference to a secret, not the secret.
 - **API writes are opt-in.** A call that changes something on a remote API is off until you expose it, and it always waits for a person.
-- **The strict mode is the default.** Production runs reviewed saved queries with every agent surface switched off. The agent runs in its own mode, which refuses to start with development sign-in. A missing or ambiguous mode is treated as production.
+- **Permissions follow the person.** DeepORG checks your sign-in and account membership when you run a query. Saving a query never gives another person permission to use your data.
 
 {{< endgrid >}}
 
@@ -153,7 +153,7 @@ query {
 {{< band label="In the docs" title="Go deeper." >}}
 
 - [Access rules](/configure/auth-rbac/): roles, filters, columns and sign-in.
-- [Security](/story/security/): the full model, mode by mode.
+- [Security](/story/security/): how DeepORG checks access.
 - [The security graph](/agentic/security-graph/): what `gj_security` reports.
 - [Production](/configure/environment-production/): the settings for a live server.
 - [How the agent works](/agentic/server-agent/): approvals, autonomy and outcomes.

@@ -25,8 +25,8 @@ Export a provider key (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, or `GOOGLE_APIKEY`
 | [coffee-roastery](coffee-roastery/) | Specialty coffee ops | Postgres + BigQuery-emu + TypeScript CodeSQL + workflows | 8080 | ~1-2 min (postgres pull) |
 | [saas-ops](saas-ops/) — **built-in** (`deeporg serve --demo`) | SaaS company ops | SQLite (zero Docker) + workflows | 8083 | seconds |
 | [corrugated-plant](corrugated-plant/) | Corrugated-box manufacturing | MySQL + BigQuery-emu + Python CodeSQL + JWT roles + workflows | 8081 | ~2-4 min (mysql pull) |
+| [contoso](contoso/) | Retail stores, orders and sales | SQLite (zero Docker) | 8084 | seconds |
 | [pcb-fab](pcb-fab/) | PCB design + fab | Postgres + Snowflake-emu + MongoDB + file source + OpenAPI supplier API + TypeScript CodeSQL | 8082 | ~3-5 min (postgres+mongo pull) |
-| [webshop](webshop/) | Minimal single-DB starter | Postgres | 8080 | ~1 min |
 
 ## Smoke suites
 
@@ -61,7 +61,7 @@ make smoke-all
 ```
 
 The suites share one harness, [`lib/smoke-common.sh`](lib/smoke-common.sh):
-transport/assert helpers, dev-header and JWT auth modes, legacy stateful-MCP
+transport/assert helpers, signed demo JWTs, stateful MCP
 session helpers, and generic capability suites each demo composes with its own
 domain checks. Model-resolution checks verify that missing GraphJin-owned
 provider credentials fail closed with `model_credentials_required`.

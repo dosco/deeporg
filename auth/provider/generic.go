@@ -1,20 +1,16 @@
 package provider
 
 import (
-	"context"
 	"crypto/ecdsa"
 	"crypto/rsa"
-	"errors"
 	"fmt"
 
-	"github.com/dosco/graphjin/core/v4"
 	jwt "github.com/golang-jwt/jwt/v5"
 )
 
 type GenericProvider struct {
-	key    interface{}
-	aud    string
-	issuer string
+	key interface{}
+	claimPolicy
 }
 
 // NewGenericProvider creates a new generic JWT provider
@@ -24,9 +20,8 @@ func NewGenericProvider(config JWTConfig) (*GenericProvider, error) {
 		return nil, err
 	}
 	return &GenericProvider{
-		key:    key,
-		aud:    config.Audience,
-		issuer: config.Issuer,
+		key:         key,
+		claimPolicy: claimPolicy{aud: config.Audience, issuer: config.Issuer},
 	}, nil
 }
 
@@ -51,52 +46,4 @@ func (p *GenericProvider) KeyFunc() jwt.Keyfunc {
 		}
 		return p.key, nil
 	}
-}
-
-// VerifyAudience verifies the audience claim of the JWT token
-func (p *GenericProvider) VerifyAudience(claims jwt.MapClaims) bool {
-	if claims == nil {
-		return false
-	}
-	if p.aud == "" {
-		return true
-	}
-	aud, err := claims.GetAudience()
-	if err != nil {
-		return false
-	}
-	for _, a := range aud {
-		if a == p.aud {
-			return true
-		}
-	}
-	return false
-}
-
-// VerifyIssuer verifies the issuer claim of the JWT token
-func (p *GenericProvider) VerifyIssuer(claims jwt.MapClaims) bool {
-	if claims == nil {
-		return false
-	}
-	if p.issuer == "" {
-		return true
-	}
-	iss, err := claims.GetIssuer()
-	if err != nil {
-		return false
-	}
-	return iss == p.issuer
-}
-
-// SetContextValues sets the user ID and provider in the context
-func (p *GenericProvider) SetContextValues(ctx context.Context, claims jwt.MapClaims) (context.Context, error) {
-	if claims == nil {
-		return ctx, errors.New("undefined claims")
-	}
-	sub, found := claims["sub"].(string)
-	if !found {
-		return ctx, errors.New("subject claim not found")
-	}
-	ctx = context.WithValue(ctx, core.UserIDKey, sub)
-	return ctx, nil
 }

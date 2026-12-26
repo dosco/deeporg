@@ -87,10 +87,7 @@ with one Inbox item after Sales changes its calculation.
 
 ## Identity
 
-In agentic mode the server verifies HS256 JWTs
-(`auth.jwt.secret: saas-ops-demo-jwt-secret`); the smoke suite mints demo
-tokens automatically. In plain dev mode header identity
-(`X-User-ID` / `X-User-Role` / `X-Account-ID`) is trusted instead.
+The demo verifies signed JWTs. The smoke suite signs its test requests with the public SaaS Ops demo secret. Keep this fixture isolated from private data.
 
 ## Ask Support to choose the ticket order
 

@@ -135,7 +135,7 @@ func (e evalEnvironment) startEmbedded(ctx context.Context, spec gjeval.EnvSpec)
 		cpath = configPath
 		conf = &cloned
 		demoPinnedDataAnchor = dataAnchor
-		runtime, err = StartDemo(ctx, []string{"sqlite"}, e.StatusOut)
+		runtime, err = StartDemo(ctx, nil, e.StatusOut)
 		if err != nil {
 			closeEvalAPIServer(apiServer)
 			restoreDemoGlobals()
@@ -243,7 +243,7 @@ func (e evalEnvironment) startEmbedded(ctx context.Context, spec gjeval.EnvSpec)
 		e.BootTimer.mark("snapshot")
 		cpath = configPath
 		conf = &cloned
-		runtime, err = StartDemo(ctx, []string{"sqlite"}, e.StatusOut)
+		runtime, err = StartDemo(ctx, nil, e.StatusOut)
 		if err != nil {
 			_ = diskSnapshot.Close()
 			restoreDemoGlobals()
@@ -348,7 +348,7 @@ func (e evalEnvironment) startEmbedded(ctx context.Context, spec gjeval.EnvSpec)
 		// every episode before it.
 		demoPinnedDataAnchor = dataAnchor
 		var restartErr error
-		runtime, restartErr = StartDemo(resetCtx, []string{"sqlite"}, e.StatusOut)
+		runtime, restartErr = StartDemo(resetCtx, nil, e.StatusOut)
 		if restartErr != nil {
 			return restartErr
 		}

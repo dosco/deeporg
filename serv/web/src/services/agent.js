@@ -1,5 +1,6 @@
 import { fetchJSON, graphqlRequest, RequestError } from "./graphql";
 import { accountURL } from "./accounts";
+import { readEvents } from "./sse";
 
 export function agentStatus() {
   return fetchJSON("/api/v1/agent/status");
@@ -58,58 +59,22 @@ export async function askAgentStream({ instruction, history, task_id, thread_id,
 // Action payloads pass through whole: a lead run's actions carry `delegate`
 // (the 1-based delegated question) and `question`, which the trail groups on.
 async function readAgentEvents(response, { onAction, onRun, onDelta } = {}) {
-  const reader = response.body.getReader();
-  const decoder = new TextDecoder();
-  let buffer = "";
   let result = null;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) {
-      break;
-    }
-    buffer += decoder.decode(value, { stream: true });
-    let boundary;
-    while ((boundary = buffer.indexOf("\n\n")) >= 0) {
-      const frame = parseSSEFrame(buffer.slice(0, boundary));
-      buffer = buffer.slice(boundary + 2);
-      if (!frame) {
-        continue;
-      }
-      if (frame.event === "run" && typeof onRun === "function") {
-        onRun(frame.data);
-      } else if (frame.event === "action" && typeof onAction === "function") {
-        onAction(frame.data);
-      } else if (frame.event === "delta" && typeof onDelta === "function") {
-        onDelta(frame.data);
-      } else if (frame.event === "result") {
-        result = frame.data;
-      }
+  for await (const frame of readEvents(response)) {
+    if (frame.event === "run" && typeof onRun === "function") {
+      onRun(frame.data);
+    } else if (frame.event === "action" && typeof onAction === "function") {
+      onAction(frame.data);
+    } else if (frame.event === "delta" && typeof onDelta === "function") {
+      onDelta(frame.data);
+    } else if (frame.event === "result") {
+      result = frame.data;
     }
   }
   if (!result) {
     throw new RequestError("The agent stream ended without a result.", { kind: "invalid" });
   }
   return result;
-}
-
-export function parseSSEFrame(frame) {
-  let event = "message";
-  const dataLines = [];
-  for (const line of frame.split("\n")) {
-    if (line.startsWith("event:")) {
-      event = line.slice(6).trim();
-    } else if (line.startsWith("data:")) {
-      dataLines.push(line.slice(5).trim());
-    }
-  }
-  if (dataLines.length === 0) {
-    return null;
-  }
-  try {
-    return { event, data: JSON.parse(dataLines.join("\n")) };
-  } catch {
-    return null;
-  }
 }
 
 // Threads, memories, skills and agent profiles are GraphQL resources.

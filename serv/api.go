@@ -999,9 +999,9 @@ func (s *HttpService) OpenAPIWithNS(ns string) http.Handler {
 func (s *HttpService) apiHandler(ns *string, ah auth.HandlerFunc, rest bool) http.Handler {
 	var h http.Handler
 	if rest {
-		h = s.apiV1Rest(ns, ah)
+		h = s.apiV1Rest(ns)
 	} else {
-		h = s.apiV1GraphQL(ns, ah)
+		h = s.apiV1GraphQL(ns)
 	}
 	return apiV1Handler(s, ns, h, ah)
 }

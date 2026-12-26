@@ -116,7 +116,7 @@ func (s *graphjinService) demoSignInAvailable() bool {
 		return false
 	}
 	switch strings.ToLower(s.conf().Auth.JWT.Provider) {
-	case "", "generic", "other":
+	case "", "generic":
 		return true
 	}
 	return false
@@ -143,7 +143,7 @@ func (s1 *HttpService) AuthSession(ah auth.HandlerFunc) http.Handler {
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		}
 	})
-	return apiV1Handler(s1, nil, h, nil)
+	return apiV1HandlerWithAuthOptions(s1, h, nil, auth.Options{})
 }
 
 func (s *graphjinService) startConsoleSession(w http.ResponseWriter, r *http.Request, ah auth.HandlerFunc) {

@@ -17,114 +17,31 @@ import (
 	"github.com/spf13/cobra"
 )
 
-func TestParseDBFlags_Empty(t *testing.T) {
-	primary, overrides := parseDBFlags([]string{})
-	if primary != "" {
-		t.Errorf("expected empty primary, got %q", primary)
+func TestParseDBFlagsRequireNamedSources(t *testing.T) {
+	databases := map[string]core.DatabaseConfig{"ops": {}, "warehouse": {}}
+	for _, flags := range [][]string{{"postgres"}, {"=mysql"}, {"ops="}, {"typo=mysql"}, {"ops=mysql", "ops=postgres"}} {
+		if _, err := parseDBFlags(flags, databases); err == nil {
+			t.Errorf("accepted invalid source override %v", flags)
+		}
 	}
-	if len(overrides) != 0 {
-		t.Errorf("expected empty overrides, got %v", overrides)
-	}
-}
-
-func TestParseDBFlags_SingleType(t *testing.T) {
-	primary, overrides := parseDBFlags([]string{"postgres"})
-	if primary != "postgres" {
-		t.Errorf("expected 'postgres', got %q", primary)
-	}
-	if len(overrides) != 0 {
-		t.Errorf("expected empty overrides, got %v", overrides)
+	got, err := parseDBFlags([]string{"ops=mysql", "warehouse=bigquery"}, databases)
+	if err != nil || len(got) != 2 || got["ops"] != "mysql" || got["warehouse"] != "bigquery" {
+		t.Fatalf("named overrides: %v, %v", got, err)
 	}
 }
 
-func TestParseDBFlags_NamedOverride(t *testing.T) {
-	primary, overrides := parseDBFlags([]string{"primary=mysql", "secondary=postgres"})
-	if primary != "" {
-		t.Errorf("expected empty primary, got %q", primary)
+func TestWarehouseSimulatorRequiresNamedDDL(t *testing.T) {
+	old := cpath
+	t.Cleanup(func() { cpath = old })
+	cpath = t.TempDir()
+	if err := os.Mkdir(filepath.Join(cpath, "schema"), 0700); err != nil {
+		t.Fatal(err)
 	}
-	if overrides["primary"] != "mysql" {
-		t.Errorf("expected 'mysql' for primary, got %q", overrides["primary"])
+	if err := os.WriteFile(filepath.Join(cpath, "schema", "warehouse.sql"), []byte("SELECT 1"), 0600); err != nil {
+		t.Fatal(err)
 	}
-	if overrides["secondary"] != "postgres" {
-		t.Errorf("expected 'postgres' for secondary, got %q", overrides["secondary"])
-	}
-}
-
-func TestParseDBFlags_Mixed(t *testing.T) {
-	primary, overrides := parseDBFlags([]string{"postgres", "analytics=mysql"})
-	if primary != "postgres" {
-		t.Errorf("expected 'postgres', got %q", primary)
-	}
-	if overrides["analytics"] != "mysql" {
-		t.Errorf("expected 'mysql' for analytics, got %q", overrides["analytics"])
-	}
-}
-
-func TestParseDBFlags_TableDriven(t *testing.T) {
-	tests := []struct {
-		name              string
-		flags             []string
-		expectedPrimary   string
-		expectedOverrides map[string]string
-	}{
-		{
-			name:              "empty",
-			flags:             []string{},
-			expectedPrimary:   "",
-			expectedOverrides: map[string]string{},
-		},
-		{
-			name:              "single type",
-			flags:             []string{"postgres"},
-			expectedPrimary:   "postgres",
-			expectedOverrides: map[string]string{},
-		},
-		{
-			name:              "named override",
-			flags:             []string{"primary=mysql"},
-			expectedPrimary:   "",
-			expectedOverrides: map[string]string{"primary": "mysql"},
-		},
-		{
-			name:              "mixed",
-			flags:             []string{"postgres", "analytics=mysql"},
-			expectedPrimary:   "postgres",
-			expectedOverrides: map[string]string{"analytics": "mysql"},
-		},
-		{
-			name:            "multiple overrides",
-			flags:           []string{"db1=postgres", "db2=mysql"},
-			expectedPrimary: "",
-			expectedOverrides: map[string]string{
-				"db1": "postgres",
-				"db2": "mysql",
-			},
-		},
-		{
-			name:            "override with equals in value",
-			flags:           []string{"db=type=foo"},
-			expectedPrimary: "",
-			expectedOverrides: map[string]string{
-				"db": "type=foo",
-			},
-		},
-	}
-
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			primary, overrides := parseDBFlags(tc.flags)
-			if primary != tc.expectedPrimary {
-				t.Errorf("primary = %q, want %q", primary, tc.expectedPrimary)
-			}
-			if len(overrides) != len(tc.expectedOverrides) {
-				t.Errorf("overrides len = %d, want %d", len(overrides), len(tc.expectedOverrides))
-			}
-			for k, v := range tc.expectedOverrides {
-				if overrides[k] != v {
-					t.Errorf("overrides[%s] = %q, want %q", k, overrides[k], v)
-				}
-			}
-		})
+	if _, err := warehouseSimulatorSetupSQL("warehouse", "bigquery"); !os.IsNotExist(err) {
+		t.Fatalf("expected missing DDL, got %v", err)
 	}
 }
 
@@ -413,9 +330,9 @@ func TestCoffeeRoasteryBigQueryDDLAndSeedScript(t *testing.T) {
 
 	seedPath := filepath.Join(cpath, "seed", "roast_warehouse.js")
 	if err := compileAndRunJSWithContext(seedPath, seedJSContext{
-		DB:            db,
-		ConfigPath:    cpath,
-		DefaultSource: "roast_warehouse",
+		DB:         db,
+		ConfigPath: cpath,
+		Source:     "roast_warehouse",
 	}); err != nil {
 		t.Fatalf("run roast warehouse seed: %v", err)
 	}
@@ -490,9 +407,9 @@ func runWarehouseSeedScript(t *testing.T, examplePath, source, dialect string, a
 
 	seedPath := filepath.Join(cpath, "seed", source+".js")
 	if err := compileAndRunJSWithContext(seedPath, seedJSContext{
-		DB:            db,
-		ConfigPath:    cpath,
-		DefaultSource: source,
+		DB:         db,
+		ConfigPath: cpath,
+		Source:     source,
 	}); err != nil {
 		t.Fatalf("run %s seed: %v", source, err)
 	}

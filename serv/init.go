@@ -58,10 +58,6 @@ func (s *graphjinService) initConfig() error {
 		return err
 	}
 
-	if c.Auth.Type == "" || c.Auth.Type == "none" {
-		c.DefaultBlock = false
-	}
-
 	hp := strings.SplitN(s.conf().HostPort, ":", 2)
 
 	if len(hp) == 2 {

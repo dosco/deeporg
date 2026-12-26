@@ -465,8 +465,8 @@ func TestAgentRefusesAnonymousCallersInEveryMode(t *testing.T) {
 		auth Auth
 		want string
 	}{
-		{"no sign-in", Auth{Type: "none"}, "sign in to ask the agent"},
-		{"unverified headers", Auth{Type: "none"}, "sign in to ask the agent"},
+		{"no sign-in", Auth{}, "sign in to ask the agent"},
+		{"unverified headers", Auth{}, "sign in to ask the agent"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			runner := &scriptedAgentRunner{resp: gjagent.Response{Status: gjagent.StatusAnswered, Answer: "ok"}}
@@ -935,6 +935,9 @@ func TestAgentRESTSSEStreamsActionsAndResult(t *testing.T) {
 
 	if rec.Code != http.StatusOK {
 		t.Fatalf("expected 200, got %d: %s", rec.Code, rec.Body.String())
+	}
+	if cache := rec.Header().Get("Cache-Control"); !strings.Contains(cache, "private") || !strings.Contains(cache, "no-store") {
+		t.Fatalf("expected private, no-store on an agent stream, got %q", cache)
 	}
 	if got := rec.Header().Get("Content-Type"); got != "text/event-stream" {
 		t.Fatalf("content type = %q, want text/event-stream", got)

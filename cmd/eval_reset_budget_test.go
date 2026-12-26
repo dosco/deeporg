@@ -1,3 +1,7 @@
+//go:build !race
+
+// CI measures this latency budget in the build job. The separate
+// TestRepeatedResetsSurviveAnActiveWatchRunner runs under the race detector.
 package main
 
 import (
@@ -32,7 +36,6 @@ func TestDemoResetStaysWithinItsBudget(t *testing.T) {
 	defer func() {
 		cpath, conf, db = originalPath, originalConf, originalDB
 	}()
-	t.Setenv("GO_ENV", "dev")
 	client := &evalScriptClient{code: `await final({status:"blocked",answer:"not configured"});`}
 	environment := evalEnvironment{ClientFactory: func(gjagent.Config) (ax.AIClient, error) { return client, nil }}
 	instance, err := environment.Start(context.Background(), gjeval.EnvSpec{

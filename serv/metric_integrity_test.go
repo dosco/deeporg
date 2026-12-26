@@ -41,6 +41,45 @@ func openMetricStore(t *testing.T, dsn string, setup string) (*graphjinService, 
 	return s, db
 }
 
+func TestPersonalMetricBusyCommitRollsBack(t *testing.T) {
+	s, _ := openMetricStore(t, "file:"+t.TempDir()+"/app.db", "CREATE TABLE invoices(id INTEGER PRIMARY KEY)")
+	db, kind, _, ok := s.artifactDB()
+	if !ok {
+		t.Fatal("missing artifact store")
+	}
+	db.SetMaxOpenConns(2)
+	ctx := approvalUserCtx("alice")
+	b, err := s.readMetricBook(ctx, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	table := artifactTableName(kind, s.conf().Core.EffectiveArtifactsConfig().Schema, "personal_metrics")
+	query := "SELECT count(*) FROM " + table + " WHERE id = ?"
+	// On a rollback-journal database the reader lets the second connection
+	// insert but prevents its COMMIT. The next reader must see no change.
+	reader, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reader.Rollback() //nolint:errcheck
+	var count int
+	if err := reader.QueryRowContext(ctx, query, b.key).Scan(&count); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.commitMetricBook(ctx, db, kind, "", b, "new", "{}"); !isInternalStoreSQLiteBusyError(err) {
+		t.Fatalf("expected a busy commit, got %v", err)
+	}
+	if err := db.QueryRowContext(ctx, query, b.key).Scan(&count); err != nil || count != 0 {
+		t.Fatalf("uncommitted personal definitions visible: count %d, error %v", count, err)
+	}
+	if err := reader.Rollback(); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.writeMetricBook(ctx, "", b); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestPersonalMetricRestartAndSchemaChange(t *testing.T) {
 	dsn := "file:" + t.TempDir() + "/app.db"
 	s, db := openMetricStore(t, dsn, `CREATE TABLE invoices (id INTEGER PRIMARY KEY, amount_cents INTEGER, status TEXT);

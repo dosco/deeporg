@@ -1,15 +1,12 @@
 import "../setupGraphiQLWorkers";
-import React, { useMemo } from "react";
-import { createGraphiQLFetcher } from "@graphiql/toolkit";
+import React, { useEffect, useMemo } from "react";
 import { GraphiQL } from "graphiql";
 
 import { PageHeader } from "../components/ui";
 import { useTheme } from "@/components/theme-provider";
 import { useConsole } from "@/components/Layout/console-context";
-import { accountURL } from "@/services/accounts";
+import { workbenchFetcher } from "@/services/workbench";
 import "graphiql/style.css";
-
-const defaultEndpoint = import.meta.env.VITE_DEFAULT_ENDPOINT || "/api/v1/graphql";
 
 const defaultQuery = `query SourceHealth {
   gj_runtime(where: { kind: { eq: "source" } }, order_by: { source: asc }) {
@@ -26,14 +23,9 @@ const defaultQuery = `query SourceHealth {
 const QueryEditor = () => {
   const { resolvedTheme } = useTheme();
   const { bootstrap } = useConsole();
-  const fetcher = useMemo(() => {
-    const apiPath = accountURL(defaultEndpoint, bootstrap?.account?.id);
-    const fetcher = createGraphiQLFetcher({
-      url: `${window.location.protocol}//${window.location.host}${apiPath}`,
-    });
-
-    return fetcher;
-  }, [bootstrap?.account]);
+  const account = bootstrap?.account?.id;
+  const fetcher = useMemo(() => workbenchFetcher(account), [account]);
+  useEffect(() => () => fetcher.stop(), [fetcher]);
 
   return (
     <div className="grid h-[calc(100dvh-var(--chrome-top)-var(--chrome-bottom))] min-h-[38rem] grid-rows-[auto_minmax(0,1fr)] overflow-hidden">
@@ -41,7 +33,7 @@ const QueryEditor = () => {
         <PageHeader title="Workbench" />
       </div>
       <div className="graphiql-shell min-h-0">
-        <GraphiQL fetcher={fetcher} forcedTheme={resolvedTheme} initialQuery={defaultQuery} />
+        <GraphiQL key={account} fetcher={fetcher} forcedTheme={resolvedTheme} initialQuery={defaultQuery} />
       </div>
     </div>
   );

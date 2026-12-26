@@ -169,15 +169,6 @@ func (s *graphjinService) streamRunEvents(ctx context.Context, w http.ResponseWr
 	}
 }
 
-func startSSE(w http.ResponseWriter) {
-	clearStreamDeadline(w)
-	w.Header().Set("Content-Type", "text/event-stream")
-	w.Header().Set("Cache-Control", "private, no-store, no-transform")
-	w.Header().Set("Connection", "keep-alive")
-	w.Header().Set("X-Accel-Buffering", "no")
-	w.WriteHeader(http.StatusOK)
-}
-
 func writeSSE(w http.ResponseWriter, flusher http.Flusher, seq int64, event string, payload any) {
 	data, err := json.Marshal(payload)
 	if err != nil {

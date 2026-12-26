@@ -23,10 +23,12 @@ deeporg serve --demo --path examples/<name>
 
 Each demo is a self-contained vertical: one command boots its databases (Docker containers and in-process emulators), applies the schema, seeds realistic data, and starts the server. First boot creates state under the project's `demo/` folder - `./graphjin-demo/demo/` for the built-in demo, `examples/<name>/demo/` for the rest. Delete that folder to reset from scratch. Seed dates anchor to today and shift forward on reuse, so questions like "what's scheduled today?" keep working no matter when you run them.
 
-Export a model API key in the shell that starts the demo (`GOOGLE_API_KEY`, `GEMINI_API_KEY`, `OPENAI_API_KEY`, or `ANTHROPIC_API_KEY` - checked in that order, with legacy `GOOGLE_APIKEY` still accepted) and `--demo` automatically switches into agentic mode and enables the [built-in agent](/agentic/server-agent/). The web console is at `http://localhost:<port>/`, and the agent chat - which streams every tool call live as the agent works - is at `/agent`.
+Export a model API key in the shell that starts the demo (`GOOGLE_API_KEY`, `GEMINI_API_KEY`, `OPENAI_API_KEY`, or `ANTHROPIC_API_KEY` - checked in that order, with legacy `GOOGLE_APIKEY` still accepted) and `--demo` enables the [built-in agent](/agentic/server-agent/). The web console is at `http://localhost:<port>/`, and the agent chat - which streams every tool call live as the agent works - is at `/agent`.
 
 [Mission Control](/agentic/mission-control/) is available at `/mission` for
 task trails, the watch-event inbox, and annotation review.
+
+Only run trusted demo projects on an isolated machine. Demo credentials are public, and startup runs the project’s schema and seed scripts.
 
 ## Pick a demo {#pick-a-demo}
 
@@ -35,8 +37,8 @@ task trails, the watch-event inbox, and annotation review.
 | [Coffee roastery](#coffee-roastery) | Specialty coffee ops | Postgres · BigQuery-emu · TS CodeSQL | 8080 | Yes | ~1-2 min |
 | [SaaS ops](#saas-ops) | SaaS company ops | SQLite | 8083 | **No** | Seconds |
 | [Corrugated plant](#corrugated-plant) | Box manufacturing | MySQL · BigQuery-emu · Python CodeSQL | 8081 | Yes | ~2-4 min |
+| [Contoso Retail](#contoso) | Stores, customers and sales | SQLite | 8084 | **No** | Seconds |
 | [PCB fab](#pcb-fab) | PCB design + fabrication | 8 sources incl. MongoDB, files, OpenAPI | 8082 | Yes | ~3-5 min |
-| [Webshop](#webshop) | E-commerce starter | Postgres | 8080 | Yes | ~1 min |
 
 No Docker on your machine? Start with the SaaS ops demo - it runs entirely in-process on SQLite.
 
@@ -162,16 +164,15 @@ deeporg serve --demo --path examples/pcb-fab
 
 More prompts: [pcb-fab/PROMPTS.md](https://github.com/dosco/deeporg/blob/master/examples/pcb-fab/PROMPTS.md)
 
-## Webshop {#webshop}
+## Contoso Retail {#contoso}
 
-The classic GraphQL starter: a single-Postgres e-commerce shop - users, products, categories, purchases. No agent surface; this one is about the query engine itself.
+You can explore purchases across stores, products and currencies in the same SQLite database used for the [DeepContoso benchmark](/benchmarks/deepcontoso/).
 
 ```bash
-deeporg serve --demo --path examples/webshop
+deeporg serve --demo --path examples/contoso
 ```
 
-- **Shows off:** RBAC roles, insert/update presets, a Stripe-style remote API join, a polymorphic relationship, and recursive self-joins (threaded comments). Port 8080.
-- Start here if you want plain GraphQL over your database before any agent story.
+Open `http://localhost:8084` and ask which product categories generated the most sales.
 
 ## Smoke suites {#smoke-suites}
 

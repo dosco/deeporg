@@ -81,7 +81,7 @@ mutation PreviewCodeChange($input: gj_code_insert_input!) {
 {{< verified by="TestCodeSQLGraphQLSourceMutationsPreviewApplyAndLocks" file="serv/codesql_test.go" line="267" >}}
 {{< verified by="TestCodeSQLRawTableMutationRootsUnavailable" file="serv/codesql_test.go" line="657" >}}
 
-In development, live watch is enabled by default. In production, enable it only with `code.watch: true`; read-only CodeSQL disables live watching and source mutations.
+A read-only code source disables live watching and changes to source files. For a writable source, set `code.watch` to `true` to enable live watching.
 
 {{< verified by="TestCodeSQLProductionDisablesLiveWatcherByDefault" file="serv/codesql_test.go" line="103" >}}
 {{< verified by="TestCodeSQLProductionEnablesLiveWatcherWithCapability" file="serv/codesql_test.go" line="136" >}}

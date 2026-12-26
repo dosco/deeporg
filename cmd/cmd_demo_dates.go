@@ -174,13 +174,8 @@ func presentTemporalColumns(ctx context.Context, conn *sql.DB, dbType string, ta
 	return present, nil
 }
 
-// demoSourceDBType resolves the configured database type for a demo source,
-// covering both multi-database and single-database modes.
 func demoSourceDBType(name string) string {
-	if dbConf, ok := conf.Resolved.Databases[name]; ok && dbConf.Type != "" {
-		return dbConf.Type
-	}
-	return conf.DB.Type
+	return conf.Resolved.Databases[name].Type
 }
 
 // shiftDemoConnDates shifts every date/timestamp column in tables forward by

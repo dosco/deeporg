@@ -10,10 +10,7 @@
 #   DEMO_NAME            display name used in log lines (default: demo)
 #   BASE_URL             default server URL (default: http://localhost:8080)
 #   SMOKE_USAGE_TEXT     usage text printed by --help
-#   SMOKE_JWT_SECRET     HS256 secret; when set, every request carries BOTH the
-#                        dev identity headers AND an Authorization bearer JWT,
-#                        so one suite works against dev-mode (header identity)
-#                        and agentic-mode (JWT-verified) servers alike
+#   SMOKE_JWT_SECRET     required demo signing secret for the selected fixture
 #   SMOKE_JWT_ROLES_CLAIM  claim name for roles (default: roles)
 #   SMOKE_LOCKED_KIND    artifact kind expected to refuse writes (optional)
 
@@ -27,7 +24,6 @@ TIMEOUT="${GRAPHJIN_SMOKE_TIMEOUT:-180}"
 USER_ID="${GRAPHJIN_SMOKE_USER_ID:-demo-user}"
 USER_ROLE="${GRAPHJIN_SMOKE_USER_ROLE:-user}"
 ACCOUNT_ID="${GRAPHJIN_SMOKE_ACCOUNT_ID:-1}"
-SMOKE_JWT_ROLES_CLAIM="${SMOKE_JWT_ROLES_CLAIM:-roles}"
 MCP_STREAM_PIDS=()
 
 usage() {
@@ -96,17 +92,12 @@ smoke_parse_args() {
     exit 2
   fi
 
-  for bin in curl jq; do
+  for bin in curl jq openssl; do
     if ! command -v "$bin" >/dev/null 2>&1; then
       echo "missing required command: $bin" >&2
       exit 2
     fi
   done
-  if [ -n "${SMOKE_JWT_SECRET:-}" ] && ! command -v openssl >/dev/null 2>&1; then
-    echo "missing required command: openssl (needed to mint smoke JWTs)" >&2
-    exit 2
-  fi
-
   TMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/gj-smoke.XXXXXX")"
   trap 'smoke_cleanup' EXIT
 
@@ -173,48 +164,15 @@ fail() {
 
 # --- auth ------------------------------------------------------------------
 
-b64url() {
-  openssl base64 -A | tr '+/' '-_' | tr -d '='
-}
+# shellcheck source=smoke-auth.sh
+source "$(dirname "${BASH_SOURCE[0]}")/smoke-auth.sh"
 
-# jwt_hs256 <secret> <claims-json> -> prints a signed HS256 JWT
-jwt_hs256() {
-  local secret="$1"
-  local claims="$2"
-  local header payload sig
-  header="$(printf '%s' '{"alg":"HS256","typ":"JWT"}' | b64url)"
-  payload="$(printf '%s' "$claims" | b64url)"
-  sig="$(printf '%s.%s' "$header" "$payload" | openssl dgst -sha256 -hmac "$secret" -binary | b64url)"
-  printf '%s.%s.%s' "$header" "$payload" "$sig"
-}
-
-# build_auth_args_for_identity <user> <role> <account> sets AUTH_ARGS for an
-# explicit principal. Keeping identity construction in one place lets the same
-# isolation tests run against dev header trust and agentic JWT verification.
 build_auth_args_for_identity() {
-  local user="$1"
-  local role="$2"
-  local account="$3"
-  AUTH_ARGS=(
-    -H "Content-Type: application/json"
-    -H "X-User-ID: ${user}"
-    -H "X-User-Role: ${role}"
-    -H "X-Account-ID: ${account}"
-  )
-  if [ -n "${SMOKE_JWT_SECRET:-}" ]; then
-    local claims token
-    claims="$(jq -nc \
-      --arg sub "$user" \
-      --arg role "$role" \
-      --arg acct "$account" \
-      --arg rc "$SMOKE_JWT_ROLES_CLAIM" \
-      '{sub: $sub, account_id: $acct, iat: (now | floor), exp: ((now | floor) + 3600)} + {($rc): [$role]}')"
-    token="$(jwt_hs256 "$SMOKE_JWT_SECRET" "$claims")"
-    AUTH_ARGS+=(-H "Authorization: Bearer ${token}")
-  fi
+  local bearer
+  bearer="$(smoke_bearer_header "$1" "$2" "$3")" || fail "could not sign demo request"
+  AUTH_ARGS=(-H "Content-Type: application/json" -H "$bearer")
 }
 
-# build_auth_args [role] preserves the original role-only helper contract.
 build_auth_args() {
   build_auth_args_for_identity "$USER_ID" "${1:-$USER_ROLE}" "$ACCOUNT_ID"
 }

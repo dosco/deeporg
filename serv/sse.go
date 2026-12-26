@@ -12,6 +12,11 @@ import (
 	"go.uber.org/zap"
 )
 
+type Payload struct {
+	Data   json.RawMessage `json:"data,omitempty"`
+	Errors []core.Error    `json:"errors,omitempty"`
+}
+
 // isSSERequest reports whether the client requested a Server-Sent Events
 // stream via the Accept header.
 func isSSERequest(r *http.Request) bool {
@@ -19,12 +24,22 @@ func isSSERequest(r *http.Request) bool {
 }
 
 // clearStreamDeadline removes the per-request read/write deadlines for
-// long-lived streams (SSE, WebSocket). The global http.Server WriteTimeout
+// SSE streams. The global http.Server WriteTimeout
 // would otherwise terminate the connection after a few seconds.
 func clearStreamDeadline(w http.ResponseWriter) {
 	rc := http.NewResponseController(w)
 	_ = rc.SetWriteDeadline(time.Time{})
 	_ = rc.SetReadDeadline(time.Time{})
+}
+
+// Share one cache policy across subscriptions, agent responses and thread streams.
+func startSSE(w http.ResponseWriter) {
+	clearStreamDeadline(w)
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("Cache-Control", "private, no-store, no-transform")
+	w.Header().Set("Connection", "keep-alive")
+	w.Header().Set("X-Accel-Buffering", "no")
+	w.WriteHeader(http.StatusOK)
 }
 
 // apiV1SSE streams subscription results to the client using Server-Sent Events.
@@ -51,13 +66,7 @@ func (s *graphjinService) apiV1SSE(
 		return
 	}
 
-	clearStreamDeadline(w)
-
-	w.Header().Set("Content-Type", "text/event-stream")
-	w.Header().Set("Cache-Control", "no-cache, no-transform")
-	w.Header().Set("Connection", "keep-alive")
-	w.Header().Set("X-Accel-Buffering", "no")
-	w.WriteHeader(http.StatusOK)
+	startSSE(w)
 	flusher.Flush()
 
 	m, err := s.gj().Subscribe(ctx, req.Query, req.Vars, rc)

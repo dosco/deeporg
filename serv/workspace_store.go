@@ -2,8 +2,6 @@ package serv
 
 import (
 	"context"
-	"database/sql"
-	"database/sql/driver"
 	"errors"
 	"strings"
 )
@@ -88,31 +86,4 @@ func (d *workspaceDirectory) checkFormat(ctx context.Context) error {
 		}
 	}
 	return nil
-}
-
-// A busy SQLite COMMIT can leave the transaction open after database/sql
-// marks the Tx done. Keep the connection pinned until the transaction has
-// either committed or been rolled back before another request can use it.
-func (d *workspaceDirectory) write(ctx context.Context, change func(*sql.Tx) error) error {
-	conn, err := d.db.Conn(ctx)
-	if err != nil {
-		return err
-	}
-	defer conn.Close() //nolint:errcheck
-	tx, err := conn.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback() //nolint:errcheck
-	if err = change(tx); err != nil {
-		return err
-	}
-	err = tx.Commit()
-	if (d.dbType == "sqlite" || d.dbType == "sqlite3") && isInternalStoreSQLiteBusyError(err) {
-		if _, rollbackErr := conn.ExecContext(context.Background(), "ROLLBACK"); rollbackErr != nil {
-			// Never return a connection with uncertain transaction state.
-			_ = conn.Raw(func(any) error { return driver.ErrBadConn })
-		}
-	}
-	return err
 }

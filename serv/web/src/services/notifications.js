@@ -2,7 +2,7 @@ import React from "react";
 import { useQueryClient } from "@tanstack/react-query";
 
 import { accountURL } from "./accounts";
-import { parseSSEFrame } from "./agent";
+import { readEvents } from "./sse";
 import { fetchJSON } from "./graphql";
 import { operatorIdentityKey, useOperatorIdentity } from "./identity";
 
@@ -52,26 +52,14 @@ export async function followNotifications({ signal, onNotification, onCount }) {
   if (!response.ok || !response.body) {
     return response.status;
   }
-  const reader = response.body.getReader();
-  const decoder = new TextDecoder();
-  let buffer = "";
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) {
-      return response.status;
-    }
-    buffer += decoder.decode(value, { stream: true });
-    let boundary;
-    while ((boundary = buffer.indexOf("\n\n")) >= 0) {
-      const frame = parseSSEFrame(buffer.slice(0, boundary));
-      buffer = buffer.slice(boundary + 2);
-      if (frame?.event === "notification") {
-        onNotification?.(frame.data);
-      } else if (frame?.event === "count") {
-        onCount?.(frame.data?.unseen_count ?? 0);
-      }
+  for await (const frame of readEvents(response)) {
+    if (frame.event === "notification") {
+      onNotification?.(frame.data);
+    } else if (frame.event === "count") {
+      onCount?.(frame.data?.unseen_count ?? 0);
     }
   }
+  return response.status;
 }
 
 // useNotificationStream keeps the unseen count and the inbox list current for

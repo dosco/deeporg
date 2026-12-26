@@ -247,21 +247,20 @@ func TestRunnerUsesTaskCapabilityRoleWithoutMutatingInstanceHeaders(t *testing.T
 		if strings.HasSuffix(request.URL.Path, "/graphql") {
 			return jsonResponse(200, `{"data":{"accounts":[{"sum_mrr":42}]}}`), nil
 		}
-		if got := request.Header.Get("X-User-Role"); got != "anon" {
-			t.Fatalf("agent request role = %q, want anon", got)
-		}
-		if got := request.Header.Get("X-User-ID"); got != "" {
-			t.Fatalf("anonymous agent request retained user id %q", got)
+		for _, name := range []string{"Authorization", "Cookie", "X-User-Role"} {
+			if request.Header.Get(name) != "" {
+				t.Errorf("anonymous request retained %s", name)
+			}
 		}
 		return passingAgentResponse(), nil
 	})
-	headers := map[string]string{"X-User-ID": "graphjin-eval", "X-User-Role": "user"}
+	headers := map[string]string{"authorization": "Bearer test", "Cookie": "session=test"}
 	instance := &StaticInstance{URL: "http://graphjin.test", RequestHeaders: headers, TargetLabel: "test"}
 	if _, err := (Runner{Client: doer}).Run(context.Background(), suite, instance, RunOptions{Repeats: 1}); err != nil {
 		t.Fatal(err)
 	}
-	if got := headers["X-User-Role"]; got != "user" {
-		t.Fatalf("instance headers mutated to %q", got)
+	if got := headers["authorization"]; got != "Bearer test" || headers["Cookie"] != "session=test" {
+		t.Fatal("instance credentials mutated")
 	}
 }
 

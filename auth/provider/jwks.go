@@ -7,7 +7,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/dosco/graphjin/core/v4"
 	jwt "github.com/golang-jwt/jwt/v5"
 	"github.com/lestrrat-go/jwx/jwk"
 )
@@ -86,9 +85,8 @@ func (k *keychainCache) getKey(kid string) (interface{}, error) {
 }
 
 type JWKSProvider struct {
-	aud    string
-	issuer string
-	cache  *keychainCache
+	claimPolicy
+	cache *keychainCache
 }
 
 // NewJWKSProvider creates a new JWKSProvider
@@ -97,9 +95,8 @@ func NewJWKSProvider(config JWTConfig) (*JWKSProvider, error) {
 		return nil, errors.New("undefined JWKSURL")
 	}
 	return &JWKSProvider{
-		aud:    config.Audience,
-		issuer: config.Issuer,
-		cache:  newKeychainCache(config.JWKSURL, config.JWKSRefresh, config.JWKSMinRefresh),
+		claimPolicy: claimPolicy{aud: config.Audience, issuer: config.Issuer},
+		cache:       newKeychainCache(config.JWKSURL, config.JWKSRefresh, config.JWKSMinRefresh),
 	}, nil
 }
 
@@ -130,52 +127,4 @@ func (p *JWKSProvider) KeyFunc() jwt.Keyfunc {
 		}
 		return key, nil
 	}
-}
-
-// VerifyAudience checks if the audience claim is valid
-func (p *JWKSProvider) VerifyAudience(claims jwt.MapClaims) bool {
-	if claims == nil {
-		return false
-	}
-	if p.aud == "" {
-		return true
-	}
-	aud, err := claims.GetAudience()
-	if err != nil {
-		return false
-	}
-	for _, a := range aud {
-		if a == p.aud {
-			return true
-		}
-	}
-	return false
-}
-
-// VerifyIssuer checks if the issuer claim is valid
-func (p *JWKSProvider) VerifyIssuer(claims jwt.MapClaims) bool {
-	if claims == nil {
-		return false
-	}
-	if p.issuer == "" {
-		return true
-	}
-	iss, err := claims.GetIssuer()
-	if err != nil {
-		return false
-	}
-	return iss == p.issuer
-}
-
-// SetContextValues sets the user ID and provider in the context
-func (p *JWKSProvider) SetContextValues(ctx context.Context, claims jwt.MapClaims) (context.Context, error) {
-	if claims == nil {
-		return ctx, errors.New("undefined claims")
-	}
-	sub, found := claims["sub"].(string)
-	if !found {
-		return ctx, errors.New("subject claim not found")
-	}
-	ctx = context.WithValue(ctx, core.UserIDKey, sub)
-	return ctx, nil
 }

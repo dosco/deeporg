@@ -127,7 +127,7 @@ func TestSnowflakeVarcharPKMutation(t *testing.T) {
 	defer gj.Close()
 
 	gql := `mutation { graph_node(id: "a", update: { label: "renamed-a" }) { id label } }`
-	res, err := gj.GraphQL(context.Background(), gql, nil, nil)
+	res, err := gj.GraphQL(sourceModeIntegrationUserContext(), gql, nil, nil)
 	require.NoError(t, err, "mutation against VARCHAR-PK table must succeed")
 	require.Contains(t, string(res.Data), `"id":"a"`)
 	require.Contains(t, string(res.Data), `"label":"renamed-a"`)

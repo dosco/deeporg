@@ -234,6 +234,9 @@ func (b *chBuilder) buildNode(qc *qcode.QCode, sel *qcode.Select) (*chNode, erro
 
 	for _, cid := range sel.Children {
 		child := &qc.Selects[cid]
+		if child.SkipRender == qcode.SkipTypeRemote {
+			return nil, fmt.Errorf("clickhouse: remote row joins are not supported")
+		}
 		if child.SkipRender != qcode.SkipTypeNone {
 			continue
 		}

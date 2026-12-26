@@ -103,7 +103,7 @@ func newAuthLoginServiceWithStore(ctx context.Context, conf *Config, store authS
 		return nil, errors.New("auth_login: oidc.issuer_url and oidc.client_id are required when enabled")
 	}
 	switch strings.ToLower(conf.Auth.JWT.Provider) {
-	case "", "generic", "other":
+	case "", "generic":
 		// ok — we sign and verify with the same generic provider
 	default:
 		return nil, fmt.Errorf("auth_login: incompatible with auth.jwt.provider=%q (must be blank or 'generic' — external IdPs mint their own tokens)", conf.Auth.JWT.Provider)

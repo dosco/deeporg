@@ -26,9 +26,7 @@ import (
 // wraps it in the same HTTP routing the production server uses, and returns
 // the handler plus the open *sql.DB so tests can drive subscription updates.
 //
-// The auth config matches newSecuredTestHandler (X-Test-Auth: secret) so the
-// test can talk to the protected /api/v1/graphql endpoint without bypassing
-// auth in the server.
+// Use the console session verifier on the real HTTP subscription route.
 func newLiveSSEHandler(t *testing.T) (http.Handler, *sql.DB) {
 	t.Helper()
 
@@ -54,7 +52,7 @@ func newLiveSSEHandler(t *testing.T) (http.Handler, *sql.DB) {
 	fs := &fixtureAssets{}
 
 	coreConf := core.Config{
-		Sources: []core.SourceConfig{{Name: "default", Kind: "database", Type: "sqlite", Access: core.SourceAccessConfig{Read: "public"}}},
+		Sources: []core.SourceConfig{{Name: "default", Kind: "database", Type: "sqlite", Access: core.SourceAccessConfig{Read: "authenticated"}}},
 
 		SubsPollDuration: 200 * time.Millisecond,
 	}
@@ -65,6 +63,7 @@ func newLiveSSEHandler(t *testing.T) (http.Handler, *sql.DB) {
 		t.Fatalf("create test GraphJin: %v", err)
 	}
 
+	t.Cleanup(func() { gj.Close() })
 	svc := seedRuntime(&graphjinService{
 
 		log:    logger.Sugar(),
@@ -72,17 +71,8 @@ func newLiveSSEHandler(t *testing.T) (http.Handler, *sql.DB) {
 		tracer: otel.Tracer("graphjin.com/serv/test"),
 	}, runtimeSnapshot{gj: gj, conf: &Config{
 		Serv: Serv{
-			Auth: auth.Auth{
-				Type: "header",
-				Header: struct {
-					Name   string
-					Value  string
-					Exists bool
-				}{
-					Name:  "X-Test-Auth",
-					Value: "secret",
-				},
-			},
+			Auth:          auth.Auth{Type: "jwt", JWT: auth.JWTConfig{Secret: consoleTestSecret}},
+			AuthFailBlock: true,
 		},
 	}})
 
@@ -128,7 +118,7 @@ func TestSSESubscription_LivePath(t *testing.T) {
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "text/event-stream")
-	req.Header.Set("X-Test-Auth", "secret")
+	req.Header.Set("Authorization", "Bearer "+consoleTestToken(t, map[string]any{"sub": "tester"}))
 
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
@@ -139,6 +129,9 @@ func TestSSESubscription_LivePath(t *testing.T) {
 	if resp.StatusCode != http.StatusOK {
 		got, _ := io.ReadAll(resp.Body)
 		t.Fatalf("status = %d, body=%s", resp.StatusCode, string(got))
+	}
+	if cache := resp.Header.Get("Cache-Control"); !strings.Contains(cache, "private") || !strings.Contains(cache, "no-store") {
+		t.Fatalf("expected private, no-store on a live subscription, got %q", cache)
 	}
 	if ct := resp.Header.Get("Content-Type"); !strings.Contains(ct, "text/event-stream") {
 		t.Fatalf("Content-Type = %q, want text/event-stream", ct)

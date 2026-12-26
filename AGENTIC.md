@@ -66,15 +66,7 @@ inbox, and observed annotation drafts awaiting review. Agent chat renders all
 response notices as actions into those views and can pin a `task_id` above the
 composer so later turns warm-start and journal against the declared goal.
 
-Owner-scoped roots require an identity. In development auth, the header's
-operator-identity control persists a user, role, and account in the browser and
-sends `X-User-ID`, `X-User-Role`, and `X-Account-ID`. With no development
-identity, Mission Control reports that state explicitly rather than mistaking an
-empty owner scope for an empty workload.
-
-A server that only trusts JWTs (`auth.type: jwt`, which agentic mode requires)
-ignores those headers, so the console signs in instead. The identity control
-becomes a sign-in sheet that opens on its own when you have no session:
+Mission Control uses your verified session and the account you selected. When you have no session, the console offers the sign-in methods configured for this installation.
 
 - **Single sign-on**, when `auth_login` is enabled: the browser goes through
   your OIDC provider and comes back to the page it started on.

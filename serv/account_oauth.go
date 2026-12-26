@@ -112,7 +112,7 @@ func (s1 *HttpService) OAuthConsent(ah auth.HandlerFunc) http.Handler {
 		}
 		s.accountOAuth.handleConsent(w, r, s, ah)
 	})
-	return apiV1Handler(s1, nil, h, nil)
+	return apiV1HandlerWithAuthOptions(s1, h, nil, auth.Options{})
 }
 
 const consentGone = "This request has expired or was already answered. Start again from the app you are connecting."

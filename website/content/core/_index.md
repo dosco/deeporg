@@ -16,6 +16,6 @@ Core pages explain the DeepORG query model from first query to production-grade 
 | [Relationships](/core/relationships/) | Same-database joins, MongoDB lookups, remote joins, cross-database joins, recursive paths, and polymorphic selections. |
 | [Aggregations And Functions](/core/aggregations-functions/) | Aggregate fields, grouped summaries, expression aggregates, analytics directives, search, and database functions. |
 | [Mutations](/core/mutations/) | Inserts, bulk and nested writes, connect, validation, presets, updates, deletes, and dialect mutation strategies. |
-| [Subscriptions](/core/subscriptions/) | WebSocket/SSE live queries, resume cursors, MCP cursor IDs, and the dynamic security-prefix pitfall. |
+| [Subscriptions](/core/subscriptions/) | Live queries over SSE, resuming a subscription and using MCP cursor IDs. |
 
 The examples here are intentionally close to the Go examples and compiler tests so docs drift is easier to catch.

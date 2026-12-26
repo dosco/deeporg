@@ -242,7 +242,7 @@ func (s *externalServer) handleStart(w http.ResponseWriter, r *http.Request) {
 	s.env.writeJSON(w, http.StatusOK, externalStartResponse{
 		EpisodeID: episode.id, TaskID: task.ID, Slug: task.Slug,
 		Prompt: task.Prompt, Turns: task.Turns,
-		Headers:    episodeHeaders(instance, task),
+		Headers:    gjeval.EpisodeHeaders(instance, task),
 		MCPURL:     base + externalWorldPrefix(episode.id) + "/api/v1/mcp",
 		GraphQLURL: base + externalWorldPrefix(episode.id) + "/api/v1/graphql",
 		Deadline:   episode.deadline.UTC().Format(time.RFC3339),
@@ -468,22 +468,4 @@ func (s *externalServer) mint() string {
 	defer s.mu.Unlock()
 	s.next++
 	return fmt.Sprintf("external-%d", s.next)
-}
-
-// episodeHeaders are the headers an external agent must send, so it acts under
-// the same role the task was written for.
-func episodeHeaders(instance gjeval.Instance, task gjeval.Task) map[string]string {
-	headers := map[string]string{}
-	for key, value := range instance.Headers() {
-		headers[key] = value
-	}
-	if role := strings.TrimSpace(task.CapabilityProfile.RoleClass); role != "" {
-		headers["X-User-Role"] = role
-		if role == "anon" {
-			delete(headers, "X-User-ID")
-			delete(headers, "Authorization")
-			delete(headers, "X-Account-ID")
-		}
-	}
-	return headers
 }

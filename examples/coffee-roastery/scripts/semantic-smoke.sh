@@ -3,6 +3,9 @@ set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
 DEMO_DIR="${GRAPHJIN_SEMANTIC_SMOKE_DEMO_DIR:-$ROOT_DIR/examples/coffee-roastery}"
+SMOKE_JWT_SECRET="${SMOKE_JWT_SECRET:-coffee-roastery-demo-jwt-secret}"
+# shellcheck source=../../lib/smoke-auth.sh
+source "$ROOT_DIR/examples/lib/smoke-auth.sh"
 MODE="${GRAPHJIN_SEMANTIC_SMOKE_MODE:-fixture}"
 PORT="${GRAPHJIN_SEMANTIC_SMOKE_PORT:-18080}"
 EMBEDDING_PORT="${GRAPHJIN_SEMANTIC_SMOKE_EMBEDDING_PORT:-18081}"
@@ -83,7 +86,7 @@ while [ "$#" -gt 0 ]; do
   esac
 done
 
-for binary in curl docker jq; do
+for binary in curl docker jq openssl; do
   if ! command -v "$binary" >/dev/null 2>&1; then
     echo "missing required command: $binary" >&2
     exit 2
@@ -213,7 +216,6 @@ start_graphjin() {
   MCP_INITIALIZED=false
   log "starting coffee-roastery demo ($label)"
   env \
-    GO_ENV=dev \
     NO_COLOR=1 \
     DEEPORG_LISTEN="127.0.0.1:$PORT" \
     GJ_AGENT_ENABLED="$RUN_AGENT" \
@@ -263,13 +265,13 @@ mcp_initialize() {
   local raw="$TMP_DIR/mcp-initialize.raw"
   local headers="$TMP_DIR/mcp-initialize.headers"
   local body="$TMP_DIR/mcp-initialize.json"
+  local bearer
+  bearer="$(smoke_bearer_header "$SEMANTIC_USER_ID" user "$SEMANTIC_ACCOUNT_ID")"
   curl -fsS --max-time "$TIMEOUT" -D "$headers" -o "$raw" \
     -X POST "$BASE_URL/api/v1/mcp" \
     -H 'Content-Type: application/json' \
     -H 'Accept: application/json, text/event-stream' \
-    -H "X-User-ID: $SEMANTIC_USER_ID" \
-    -H 'X-User-Role: user' \
-    -H "X-Account-ID: $SEMANTIC_ACCOUNT_ID" \
+    -H "$bearer" \
     --data '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"semantic-smoke","version":"1.0"}}}'
   mcp_body_json "$raw" "$body"
   jq -e '(.error? | not) and (.result? != null)' "$body" >/dev/null || fail "MCP initialize failed"
@@ -278,9 +280,7 @@ mcp_initialize() {
     -X POST "$BASE_URL/api/v1/mcp" \
     -H 'Content-Type: application/json' \
     -H 'Accept: application/json, text/event-stream' \
-    -H "X-User-ID: $SEMANTIC_USER_ID" \
-    -H 'X-User-Role: user' \
-    -H "X-Account-ID: $SEMANTIC_ACCOUNT_ID" \
+    -H "$bearer" \
     ${MCP_SESSION_ID:+-H "Mcp-Session-Id: $MCP_SESSION_ID"} \
     --data '{"jsonrpc":"2.0","method":"notifications/initialized"}' || true
   MCP_INITIALIZED=true
@@ -297,13 +297,13 @@ mcp_query_catalog() {
   local raw="$TMP_DIR/mcp-call-$CALL_SEQUENCE.raw"
   local payload
   payload="$(jq -nc --argjson args "$args" '{jsonrpc:"2.0",id:2,method:"tools/call",params:{name:"query_catalog",arguments:$args}}')"
+  local bearer
+  bearer="$(smoke_bearer_header "$SEMANTIC_USER_ID" user "$SEMANTIC_ACCOUNT_ID")"
   curl -fsS --max-time "$TIMEOUT" -o "$raw" \
     -X POST "$BASE_URL/api/v1/mcp" \
     -H 'Content-Type: application/json' \
     -H 'Accept: application/json, text/event-stream' \
-    -H "X-User-ID: $SEMANTIC_USER_ID" \
-    -H 'X-User-Role: user' \
-    -H "X-Account-ID: $SEMANTIC_ACCOUNT_ID" \
+    -H "$bearer" \
     ${MCP_SESSION_ID:+-H "Mcp-Session-Id: $MCP_SESSION_ID"} \
     --data "$payload"
   mcp_body_json "$raw" "$output"
@@ -319,10 +319,12 @@ semantic_graphql_as_identity() {
   local output="$TMP_DIR/graphql-$label.json"
   local payload http_code
   payload="$(jq -nc --arg query "$query" '{query:$query}')"
+  local bearer
+  bearer="$(smoke_bearer_header "$user" user "$account")"
   http_code="$(curl -sS --max-time "$TIMEOUT" -o "$output" -w '%{http_code}' \
     -X POST "$BASE_URL/api/v1/graphql" \
     -H 'Content-Type: application/json' \
-    -H "X-User-ID: $user" -H 'X-User-Role: user' -H "X-Account-ID: $account" \
+    -H "$bearer" \
     --data "$payload")"
   if [ "$http_code" -lt 200 ] || [ "$http_code" -ge 300 ] || ! jq -e '((.errors // []) | length) == 0' "$output" >/dev/null; then
     jq . "$output" >&2 2>/dev/null || cat "$output" >&2
@@ -344,28 +346,30 @@ mcp_query_catalog_as_identity() {
   local init_headers="$TMP_DIR/mcp-$label-init.headers"
   local raw="$TMP_DIR/mcp-$label-call.raw"
   local session_id payload
+  local bearer
+  bearer="$(smoke_bearer_header "$user" user "$account")"
   curl -fsS --max-time "$TIMEOUT" -D "$init_headers" -o "$init_raw" \
     -X POST "$BASE_URL/api/v1/mcp" \
     -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' \
-    -H "X-User-ID: $user" -H 'X-User-Role: user' -H "X-Account-ID: $account" \
+    -H "$bearer" \
     --data '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"semantic-identity-smoke","version":"1.0"}}}'
   session_id="$(grep -i '^mcp-session-id:' "$init_headers" | tr -d '\r' | awk '{print $2}' | head -1 || true)"
   curl -fsS --max-time "$TIMEOUT" -o /dev/null \
     -X POST "$BASE_URL/api/v1/mcp" \
     -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' \
-    -H "X-User-ID: $user" -H 'X-User-Role: user' -H "X-Account-ID: $account" \
+    -H "$bearer" \
     ${session_id:+-H "Mcp-Session-Id: $session_id"} \
     --data '{"jsonrpc":"2.0","method":"notifications/initialized"}' || true
   payload="$(jq -nc --argjson args "$args" '{jsonrpc:"2.0",id:2,method:"tools/call",params:{name:"query_catalog",arguments:$args}}')"
   curl -fsS --max-time "$TIMEOUT" -o "$raw" \
     -X POST "$BASE_URL/api/v1/mcp" \
     -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' \
-    -H "X-User-ID: $user" -H 'X-User-Role: user' -H "X-Account-ID: $account" \
+    -H "$bearer" \
     ${session_id:+-H "Mcp-Session-Id: $session_id"} --data "$payload"
   mcp_body_json "$raw" "$output"
   if [ -n "$session_id" ]; then
     curl -fsS --max-time "$TIMEOUT" -o /dev/null -X DELETE "$BASE_URL/api/v1/mcp" \
-      -H "X-User-ID: $user" -H 'X-User-Role: user' -H "X-Account-ID: $account" \
+      -H "$bearer" \
       -H "Mcp-Session-Id: $session_id" || true
   fi
   jq -e '(.error? | not) and (.result.structuredContent.cards? != null)' "$output" >/dev/null || fail "${capability:+[${capability}] }query_catalog failed for $label"
@@ -502,9 +506,11 @@ semantic_agent_request() {
   local capability="${5:-}"
   local payload http_code
   payload="$(jq -nc --arg instruction "$instruction" '{instruction:$instruction,max_steps:10,return_trace:false}')"
+  local bearer
+  bearer="$(smoke_bearer_header "$user" user "$account")"
   http_code="$(curl -sS --max-time "$TIMEOUT" -o "$output" -w '%{http_code}' \
     -X POST "$BASE_URL/api/v1/agent" \
-    -H 'Content-Type: application/json' -H "X-User-ID: $user" -H 'X-User-Role: user' -H "X-Account-ID: $account" \
+    -H 'Content-Type: application/json' -H "$bearer" \
     --data "$payload")"
   if [ "$http_code" -lt 200 ] || [ "$http_code" -ge 300 ]; then
     jq . "$output" >&2 2>/dev/null || cat "$output" >&2
@@ -580,6 +586,8 @@ run_semantic_agent_smoke() {
   local output="$TMP_DIR/semantic-agent.json"
   local before_batches payload http_code
 
+  local bearer
+  bearer="$(smoke_bearer_header "semantic-agent-smoke" user "$SEMANTIC_ACCOUNT_ID")"
   curl -fsS "http://127.0.0.1:$EMBEDDING_PORT/stats" >"$before"
   before_batches="$(jq -r '.batch_sizes | length' "$before")"
   payload="$(jq -nc --arg instruction \
@@ -591,9 +599,7 @@ run_semantic_agent_smoke() {
     -w '%{http_code}' \
     -X POST "$BASE_URL/api/v1/agent" \
     -H 'Content-Type: application/json' \
-    -H 'X-User-ID: semantic-agent-smoke' \
-    -H 'X-User-Role: user' \
-    -H "X-Account-ID: $SEMANTIC_ACCOUNT_ID" \
+    -H "$bearer" \
     --data "$payload")"
   if [ "$http_code" -lt 200 ] || [ "$http_code" -ge 300 ]; then
     jq . "$output" >&2 2>/dev/null || cat "$output" >&2
@@ -641,13 +647,14 @@ flow_graphql() {
   local output="$TMP_DIR/flow-$label.json"
   local payload http_code
   payload="$(jq -nc --arg query "$query" '{query:$query}')"
+  local bearer
+  bearer="$(smoke_bearer_header "semantic-flow-smoke" user "$SEMANTIC_ACCOUNT_ID")"
   http_code="$(curl -sS --max-time "$TIMEOUT" \
     -o "$output" \
     -w '%{http_code}' \
     -X POST "$BASE_URL/api/v1/graphql" \
     -H 'Content-Type: application/json' \
-    -H 'X-User-ID: semantic-flow-smoke' \
-    -H 'X-User-Role: user' \
+    -H "$bearer" \
     --data "$payload")"
   if [ "$http_code" -lt 200 ] || [ "$http_code" -ge 300 ] || ! jq -e '(.errors? // []) | length == 0' "$output" >/dev/null; then
     jq . "$output" >&2 2>/dev/null || cat "$output" >&2

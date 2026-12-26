@@ -1,6 +1,6 @@
 ---
 title: "Subscriptions"
-description: "Stream query changes over WebSocket or SSE with the same compiler and policy model."
+description: "Stream query changes over Server-Sent Events using the same access rules as a regular query."
 nav_group: "core"
 doc_kind: "reference"
 weight: 80
@@ -8,7 +8,11 @@ weight: 80
 
 ## Transport
 
-DeepORG supports subscription clients over WebSocket and SSE. The subscription query still goes through authentication, role matching, query compilation, saved-query policy, and cursor handling.
+DeepORG sends subscription results over Server-Sent Events (SSE). In Workbench, run a subscription like any other query. Stop it with the stop button or switch accounts to close the stream.
+
+To subscribe from an application, send a GraphQL subscription in a JSON `POST` to `/api/v1/accounts/<account-id>/graphql` with your session and the `Accept: text/event-stream` header. Each subscription uses one HTTP request. DeepORG checks your account membership and applies the same access rules as a regular query.
+
+Each `next` event carries a result. A `complete` event ends the subscription. To resume a cursor subscription after a disconnect, send a new request with the last cursor you received.
 
 {{< svg "subscriptions-transport" "Subscription transports" >}}
 
@@ -79,11 +83,6 @@ Only cursor-shaped variable names are expanded. Non-cursor variables are left al
 
 ```yaml
 subs_poll_duration: "2s"
-subs_max_clients: 10000
-
-http:
-  sse: true
-  websocket: true
 ```
 
 Use explicit `order_by` with cursor subscriptions. Result ordering is undefined without it, and cursor resume depends on a stable order.

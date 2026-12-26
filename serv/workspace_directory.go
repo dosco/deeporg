@@ -230,7 +230,7 @@ func (d *workspaceDirectory) registerOnce(ctx context.Context, p workspacePrinci
 	if !errors.Is(err, sql.ErrNoRows) {
 		return p, err
 	}
-	err = d.write(ctx, func(tx *sql.Tx) error {
+	err = storeTransaction(ctx, d.db, d.dbType, func(tx *sql.Tx) error {
 		if err := d.insertOnce(ctx, tx, `INSERT INTO {users}(credential_key, local_id) VALUES (?, ?)`,
 			"credential_key", p.key, p.localID); err != nil {
 			return err
@@ -299,7 +299,7 @@ func (d *workspaceDirectory) create(ctx context.Context, p workspacePrincipal, n
 	}
 	return storeWithBusyRetry(ctx, d.dbType, func() (int64, error) {
 		var id int64
-		err := d.write(ctx, func(tx *sql.Tx) error {
+		err := storeTransaction(ctx, d.db, d.dbType, func(tx *sql.Tx) error {
 			if _, err := tx.ExecContext(ctx, d.bind(`INSERT INTO {accounts}(account_key, name, home, source_namespace) VALUES (?, ?, 0, '')`), key, name); err != nil {
 				return err
 			}
@@ -347,7 +347,7 @@ func (d *workspaceDirectory) setMember(ctx context.Context, account, user int64,
 		WHERE user_id = ? AND account_id = ? AND role = 'member' AND active = 1 AND account_id IN (SELECT id FROM {accounts} WHERE home=0)`), user, account)
 			return err == nil, err
 		}
-		err := d.write(ctx, func(tx *sql.Tx) error {
+		err := storeTransaction(ctx, d.db, d.dbType, func(tx *sql.Tx) error {
 			err := d.insertOnce(ctx, tx, `INSERT INTO {members}(user_id, account_id, role, active, source_user)
 			SELECT u.id, a.id, 'member', 1, '' FROM {users} u CROSS JOIN {accounts} a
 			WHERE u.id=? AND a.id=? AND a.home=0`, "user_id,account_id,active", user, account)

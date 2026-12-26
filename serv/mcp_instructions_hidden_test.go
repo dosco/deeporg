@@ -31,7 +31,8 @@ func TestGuideWithoutHiddenServerRoots(t *testing.T) {
 		"Control-plane GraphQL mutation roots own workflow verbs: gj_workflow and gj_workflow_execution.",
 		`| errors | graphql_help(for: "errors") |`,
 		`"workflows" | "code" | "errors"`,
-		"8. Prefer execute_saved_query",
+		"8. Use execute_saved_query",
+		"It runs with the caller's current permissions.",
 		"9. Prefer GraphJin control-plane GraphQL mutations for workflow actions",
 		"11. Observe results, then return to catalog items when",
 	} {

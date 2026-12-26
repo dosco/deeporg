@@ -7,9 +7,8 @@ import (
 )
 
 // retiredRuntimeMaxWait caps how long a config apply keeps the connections
-// it replaced open for requests that started before it. A stream (a
-// WebSocket, an SSE feed) counts as one long request, so without a cap its
-// old connections would stay open for as long as it does.
+// it replaced open for requests that started before it. A long-running
+// SSE stream could otherwise keep old connections open indefinitely.
 const retiredRuntimeMaxWait = 5 * time.Minute
 
 // runtimeUsers counts the users of one runtime: HTTP requests and agent runs

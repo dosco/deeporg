@@ -1,9 +1,7 @@
 package provider
 
 import (
-	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -12,7 +10,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/dosco/graphjin/core/v4"
 	jwt "github.com/golang-jwt/jwt/v5"
 )
 
@@ -32,8 +29,7 @@ var firebasePublicKeys = firebasePKCache{
 }
 
 type FirebaseProvider struct {
-	aud    string
-	issuer string
+	claimPolicy
 }
 
 // NewFirebaseProvider creates a new Firebase JWT provider
@@ -43,62 +39,13 @@ func NewFirebaseProvider(config JWTConfig) (*FirebaseProvider, error) {
 		issuer = firebaseIssuerPrefix + config.Audience
 	}
 	return &FirebaseProvider{
-		aud:    config.Audience,
-		issuer: issuer,
+		claimPolicy: claimPolicy{aud: config.Audience, issuer: issuer},
 	}, nil
 }
 
 // KeyFunc returns a function that returns the key used to verify the JWT token
 func (p *FirebaseProvider) KeyFunc() jwt.Keyfunc {
 	return firebaseKeyFunction
-}
-
-// VerifyAudience checks if the audience claim is valid
-func (p *FirebaseProvider) VerifyAudience(claims jwt.MapClaims) bool {
-	if claims == nil {
-		return false
-	}
-	if p.aud == "" {
-		return true
-	}
-	aud, err := claims.GetAudience()
-	if err != nil {
-		return false
-	}
-	for _, a := range aud {
-		if a == p.aud {
-			return true
-		}
-	}
-	return false
-}
-
-// VerifyIssuer checks if the issuer claim is valid
-func (p *FirebaseProvider) VerifyIssuer(claims jwt.MapClaims) bool {
-	if claims == nil {
-		return false
-	}
-	if p.issuer == "" {
-		return true
-	}
-	iss, err := claims.GetIssuer()
-	if err != nil {
-		return false
-	}
-	return iss == p.issuer
-}
-
-// SetContextValues sets the user ID and provider in the context
-func (p *FirebaseProvider) SetContextValues(ctx context.Context, claims jwt.MapClaims) (context.Context, error) {
-	if claims == nil {
-		return ctx, errors.New("undefined claims")
-	}
-	sub, found := claims["sub"].(string)
-	if !found {
-		return ctx, errors.New("subject claim not found")
-	}
-	ctx = context.WithValue(ctx, core.UserIDKey, sub)
-	return ctx, nil
 }
 
 type firebaseKeyError struct {

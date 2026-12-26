@@ -411,70 +411,57 @@ func populateMetadataDB(ctx context.Context, db *sql.DB, snapshot *core.Metadata
 		catalogSnapshot = core.BuildCatalogSnapshot(snapshot, nil)
 	}
 
-	tx, err := db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	for _, table := range []string{"gj_indexes", "gj_functions", "gj_relationships", "gj_columns", "gj_tables", "gj_databases"} {
-		if _, err := tx.ExecContext(ctx, "DELETE FROM "+table); err != nil {
-			tx.Rollback() //nolint:errcheck
-			return err
+	return storeTransaction(ctx, db, "sqlite", func(tx *sql.Tx) error {
+		for _, table := range []string{"gj_indexes", "gj_functions", "gj_relationships", "gj_columns", "gj_tables", "gj_databases"} {
+			if _, err := tx.ExecContext(ctx, "DELETE FROM "+table); err != nil {
+				return err
+			}
 		}
-	}
-	for _, d := range snapshot.Databases {
-		if _, err := tx.ExecContext(ctx, `INSERT INTO gj_databases(id, name, type, is_default, read_only)
+		for _, d := range snapshot.Databases {
+			if _, err := tx.ExecContext(ctx, `INSERT INTO gj_databases(id, name, type, is_default, read_only)
 		  VALUES (?, ?, ?, ?, ?)`, d.ID, d.Name, d.Type, d.IsDefault, d.ReadOnly); err != nil {
-			tx.Rollback() //nolint:errcheck
-			return err
+				return err
+			}
 		}
-	}
-	for _, t := range snapshot.Tables {
-		if _, err := tx.ExecContext(ctx, `INSERT INTO gj_tables(id, database_name, schema_name, table_name, type, comment, primary_key, column_count, table_key, code_db_refs_id)
+		for _, t := range snapshot.Tables {
+			if _, err := tx.ExecContext(ctx, `INSERT INTO gj_tables(id, database_name, schema_name, table_name, type, comment, primary_key, column_count, table_key, code_db_refs_id)
 		  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-			t.ID, t.DatabaseName, t.SchemaName, t.TableName, t.Type, t.Comment, t.PrimaryKey, t.ColumnCount, t.TableKey, t.TableKey); err != nil {
-			tx.Rollback() //nolint:errcheck
-			return err
+				t.ID, t.DatabaseName, t.SchemaName, t.TableName, t.Type, t.Comment, t.PrimaryKey, t.ColumnCount, t.TableKey, t.TableKey); err != nil {
+				return err
+			}
 		}
-	}
-	for _, c := range snapshot.Columns {
-		if _, err := tx.ExecContext(ctx, `INSERT INTO gj_columns(id, table_id, database_name, schema_name, table_name, column_name, type, array, not_null,
+		for _, c := range snapshot.Columns {
+			if _, err := tx.ExecContext(ctx, `INSERT INTO gj_columns(id, table_id, database_name, schema_name, table_name, column_name, type, array, not_null,
 		  primary_key, unique_key, indexed, index_name, default_value, comment, ordinal, table_key, column_key, code_db_refs_id)
 		  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-			c.ID, c.TableID, c.DatabaseName, c.SchemaName, c.TableName, c.ColumnName, c.Type, c.Array, c.NotNull,
-			c.PrimaryKey, c.UniqueKey, c.Indexed, c.IndexName, c.DefaultValue, c.Comment, c.Ordinal, c.TableKey, c.ColumnKey, c.ColumnKey); err != nil {
-			tx.Rollback() //nolint:errcheck
-			return err
+				c.ID, c.TableID, c.DatabaseName, c.SchemaName, c.TableName, c.ColumnName, c.Type, c.Array, c.NotNull,
+				c.PrimaryKey, c.UniqueKey, c.Indexed, c.IndexName, c.DefaultValue, c.Comment, c.Ordinal, c.TableKey, c.ColumnKey, c.ColumnKey); err != nil {
+				return err
+			}
 		}
-	}
-	for _, r := range snapshot.Relationships {
-		if _, err := tx.ExecContext(ctx, `INSERT INTO gj_relationships(id, from_database_name, from_schema_name, from_table_name, from_column_name,
+		for _, r := range snapshot.Relationships {
+			if _, err := tx.ExecContext(ctx, `INSERT INTO gj_relationships(id, from_database_name, from_schema_name, from_table_name, from_column_name,
 		  from_column_id, to_database_name, to_schema_name, to_table_name, to_column_name, to_column_id, rel_type, is_cross_database, source)
 		  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-			r.ID, r.FromDatabaseName, r.FromSchemaName, r.FromTableName, r.FromColumnName, r.FromColumnID,
-			r.ToDatabaseName, r.ToSchemaName, r.ToTableName, r.ToColumnName, r.ToColumnID, r.RelType, r.IsCrossDatabase, r.Source); err != nil {
-			tx.Rollback() //nolint:errcheck
-			return err
+				r.ID, r.FromDatabaseName, r.FromSchemaName, r.FromTableName, r.FromColumnName, r.FromColumnID,
+				r.ToDatabaseName, r.ToSchemaName, r.ToTableName, r.ToColumnName, r.ToColumnID, r.RelType, r.IsCrossDatabase, r.Source); err != nil {
+				return err
+			}
 		}
-	}
-	for _, f := range snapshot.Functions {
-		if _, err := tx.ExecContext(ctx, `INSERT INTO gj_functions(id, database_name, schema_name, name, return_type, aggregate, comment)
+		for _, f := range snapshot.Functions {
+			if _, err := tx.ExecContext(ctx, `INSERT INTO gj_functions(id, database_name, schema_name, name, return_type, aggregate, comment)
 		  VALUES (?, ?, ?, ?, ?, ?, ?)`, f.ID, f.DatabaseName, f.SchemaName, f.Name, f.ReturnType, f.Aggregate, f.Comment); err != nil {
-			tx.Rollback() //nolint:errcheck
-			return err
+				return err
+			}
 		}
-	}
-	for _, idx := range snapshot.Indexes {
-		if _, err := tx.ExecContext(ctx, `INSERT INTO gj_indexes(id, database_name, schema_name, table_name, column_name, name, unique_index)
+		for _, idx := range snapshot.Indexes {
+			if _, err := tx.ExecContext(ctx, `INSERT INTO gj_indexes(id, database_name, schema_name, table_name, column_name, name, unique_index)
 		  VALUES (?, ?, ?, ?, ?, ?, ?)`, idx.ID, idx.DatabaseName, idx.SchemaName, idx.TableName, idx.ColumnName, idx.Name, idx.Unique); err != nil {
-			tx.Rollback() //nolint:errcheck
-			return err
+				return err
+			}
 		}
-	}
-	if err := replaceMetadataCatalogTables(ctx, tx, catalogSnapshot); err != nil {
-		tx.Rollback() //nolint:errcheck
-		return err
-	}
-	return tx.Commit()
+		return replaceMetadataCatalogTables(ctx, tx, catalogSnapshot)
+	})
 }
 
 func populateMetadataCatalogDB(ctx context.Context, db *sql.DB, catalogSnapshot *core.CatalogSnapshot) error {
@@ -484,15 +471,9 @@ func populateMetadataCatalogDB(ctx context.Context, db *sql.DB, catalogSnapshot 
 	if err := ensureMetadataCatalogCardColumns(ctx, db); err != nil {
 		return err
 	}
-	tx, err := db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	if err := replaceMetadataCatalogTables(ctx, tx, catalogSnapshot); err != nil {
-		tx.Rollback() //nolint:errcheck
-		return err
-	}
-	return tx.Commit()
+	return storeTransaction(ctx, db, "sqlite", func(tx *sql.Tx) error {
+		return replaceMetadataCatalogTables(ctx, tx, catalogSnapshot)
+	})
 }
 
 func replaceMetadataCatalogTables(ctx context.Context, exec metadataExecer, catalogSnapshot *core.CatalogSnapshot) error {

@@ -2123,11 +2123,9 @@ func Example_queryWithSkippingAuthRequiredSelectors() {
 }
 
 func Example_queryBlockWithRoles() {
-	// Skip for MongoDB: RolesQuery uses SQL which is not supported by MongoDB driver
-	if dbType == "mongodb" {
-		fmt.Println(`{"users":null}`)
-		return
-	}
+	// These drivers accept a database-specific DSL instead of raw SQL.
+	// Exercise the same denied role via the verified identity in that case.
+	sqlIdentity := dbType != "mongodb" && dbType != "cassandra" && dbType != "clickhouse"
 
 	gql := `query {
 		users {
@@ -2138,8 +2136,11 @@ func Example_queryBlockWithRoles() {
 	}`
 
 	conf := newConfig(&core.Config{})
-	conf.Identity.Query = `SELECT * FROM users WHERE id = $user_id`
-	conf.Roles = []core.Role{{Name: "disabled_user", Match: "disabled = true"}}
+	conf.Roles = []core.Role{{Name: "disabled_user"}}
+	if sqlIdentity {
+		conf.Identity.Query = `SELECT * FROM users WHERE id = $user_id`
+		conf.Roles[0].Match = "disabled = true"
+	}
 
 	conf.Sources[0].Access.Grants = []core.SourceAccessGrant{{
 		Role: "disabled_user", Tables: []core.SourceAccessGrantTable{{Name: "users", Block: true}},
@@ -2152,6 +2153,9 @@ func Example_queryBlockWithRoles() {
 	defer gj.Close()
 
 	ctx := context.WithValue(context.Background(), core.UserIDKey, 50)
+	if !sqlIdentity {
+		ctx = context.WithValue(ctx, core.IdentityRolesKey, []string{"disabled_user"})
+	}
 	res, err := gj.GraphQL(ctx, gql, nil, nil)
 	if err != nil && strings.Contains(err.Error(), "table not found:") && strings.Contains(err.Error(), "users") {
 		fmt.Println("users hidden")

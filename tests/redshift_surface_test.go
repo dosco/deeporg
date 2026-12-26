@@ -227,13 +227,13 @@ func TestRedshiftMutationInsertWithSuppliedPK(t *testing.T) {
 		t.Skip("redshift-only test")
 	}
 
-	gj, err := core.NewGraphJin(newConfig(&core.Config{Sources: []core.SourceConfig{{Name: core.DefaultDBName, Kind: "database", Type: "redshift", Access: core.SourceAccessConfig{Read: "public", Write: "authenticated", Delete: "authenticated"}}}}), db)
+	gj, err := core.NewGraphJin(newConfig(&core.Config{}), db)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer gj.Close()
 
-	res, err := gj.GraphQL(context.Background(), `
+	res, err := gj.GraphQL(sourceModeIntegrationUserContext(), `
 	mutation {
 		users(insert: { id: 710001, org_id: 1, email: "insert-redshift@example.com" }) {
 			id
@@ -253,13 +253,13 @@ func TestRedshiftMutationUpdateByPK(t *testing.T) {
 		t.Skip("redshift-only test")
 	}
 
-	gj, err := core.NewGraphJin(newConfig(&core.Config{Sources: []core.SourceConfig{{Name: core.DefaultDBName, Kind: "database", Type: "redshift", Access: core.SourceAccessConfig{Read: "public", Write: "authenticated", Delete: "authenticated"}}}}), db)
+	gj, err := core.NewGraphJin(newConfig(&core.Config{}), db)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer gj.Close()
 
-	_, err = gj.GraphQL(context.Background(), `
+	_, err = gj.GraphQL(sourceModeIntegrationUserContext(), `
 	mutation {
 		users(insert: { id: 710002, org_id: 1, email: "update-redshift@example.com" }) {
 			id
@@ -269,7 +269,7 @@ func TestRedshiftMutationUpdateByPK(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	res, err := gj.GraphQL(context.Background(), `
+	res, err := gj.GraphQL(sourceModeIntegrationUserContext(), `
 	mutation {
 		users(id: 710002, update: { phone: "555-7102" }) {
 			id
@@ -289,13 +289,13 @@ func TestRedshiftMutationDeleteReturnsPreDeleteRow(t *testing.T) {
 		t.Skip("redshift-only test")
 	}
 
-	gj, err := core.NewGraphJin(newConfig(&core.Config{Sources: []core.SourceConfig{{Name: core.DefaultDBName, Kind: "database", Type: "redshift", Access: core.SourceAccessConfig{Read: "public", Write: "authenticated", Delete: "authenticated"}}}}), db)
+	gj, err := core.NewGraphJin(newConfig(&core.Config{}), db)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer gj.Close()
 
-	_, err = gj.GraphQL(context.Background(), `
+	_, err = gj.GraphQL(sourceModeIntegrationUserContext(), `
 	mutation {
 		users(insert: { id: 710003, org_id: 1, email: "delete-redshift@example.com", phone: "555-7103" }) {
 			id
@@ -305,7 +305,7 @@ func TestRedshiftMutationDeleteReturnsPreDeleteRow(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	res, err := gj.GraphQL(context.Background(), `
+	res, err := gj.GraphQL(sourceModeIntegrationUserContext(), `
 	mutation {
 		users(id: 710003, delete: true) {
 			id
@@ -320,7 +320,7 @@ func TestRedshiftMutationDeleteReturnsPreDeleteRow(t *testing.T) {
 		t.Fatalf("unexpected delete result: %s", res.Data)
 	}
 
-	check, err := gj.GraphQL(context.Background(), `
+	check, err := gj.GraphQL(sourceModeIntegrationUserContext(), `
 	query {
 		users(id: 710003) {
 			id

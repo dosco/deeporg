@@ -4,6 +4,12 @@ Import `github.com/dosco/graphjin/core/v4`. DeepORG manages sign-in, membership,
 
 The server resolves `gjsecret://` references in a private connector configuration. The Go compiler accepts an in-memory configuration and open connections. Embedded applications must supply their own credentials. The compiler never looks up a reference in an installation database or expands environment variables inside OpenAPI settings.
 
+## Verifying HTTP requests
+
+If you embed the HTTP middleware, use a verified request context or configure `jwt` authentication. The JWT provider can be `generic` (the default), `auth0`, `firebase` or `jwks`. Unknown provider names fail at initialization. Each verified JWT needs a nonblank string subject. An empty auth type relies on the embedding application to authenticate the request. Never copy identity from client-supplied headers into the context.
+
+For subscriptions, request `text/event-stream` over authenticated HTTP. The server rejects WebSocket upgrades.
+
 ## Connecting a source
 
 Create an engine once for a set of sources and access rules. The example assumes a connected PostgreSQL pool and an `orders` table with `id`, `account_id` and `total` columns.

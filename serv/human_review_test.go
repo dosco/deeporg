@@ -145,7 +145,7 @@ func TestReviewReadUsesPrivateCachePolicy(t *testing.T) {
 	reviewer := metricMember("sam", "org", "Support leads")
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/graphql?query="+url.QueryEscape(reviewListQuery), nil).WithContext(reviewer)
 	rec := httptest.NewRecorder()
-	hs.apiV1GraphQL(nil, nil).ServeHTTP(rec, req)
+	hs.apiV1GraphQL(nil).ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), q.ID) {
 		t.Fatalf("expected the reviewer to receive their question: %d: %s", rec.Code, rec.Body.String())
 	}

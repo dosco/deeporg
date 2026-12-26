@@ -1666,12 +1666,7 @@ only that panel.
   approval publishes it to the account, displays author/approver attribution,
   and lets admins demote approved notes.
 
-In development mode, use the operator-identity control in the console header to
-set the `X-User-ID`, `X-User-Role`, and `X-Account-ID` request context. The
-browser stores that development identity locally. Without one, Mission Control
-shows an explicit no-identity state instead of silently presenting empty
-owner-scoped lists. Authenticated deployments continue to send their
-same-origin session cookies.
+Mission Control uses the current signed-in user and selected account. It prompts for sign-in when there is no session.
 
 Agent chat renders every response notice and links it to the corresponding
 Mission Control view. An open task can be pinned above the composer; subsequent

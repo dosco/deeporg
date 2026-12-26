@@ -244,7 +244,8 @@ func TestClickHouseMutations(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ctx := context.Background()
+	defer gj.Close()
+	ctx := sourceModeIntegrationUserContext()
 
 	// INSERT + read-after-write via the returning selection.
 	ins := json.RawMessage(`{"data":{"id":5001,"name":"CH Insert","description":"d","price":99.5,"owner_id":1,"country_code":"US"}}`)

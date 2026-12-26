@@ -3,6 +3,7 @@ package serv
 import (
 	"context"
 	"database/sql"
+	"database/sql/driver"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -301,6 +302,33 @@ func (s *graphjinService) internalStoreExec(ctx context.Context, db *sql.DB, dbT
 	return storeWithBusyRetry(ctx, dbType, func() (sql.Result, error) {
 		return db.ExecContext(ctx, query, args...)
 	})
+}
+
+// A busy SQLite COMMIT can leave the transaction open after database/sql
+// marks the Tx done. Keep the connection pinned until the transaction has
+// either committed or been rolled back before another request can use it.
+func storeTransaction(ctx context.Context, db *sql.DB, dbType string, change func(*sql.Tx) error) error {
+	conn, err := db.Conn(ctx)
+	if err != nil {
+		return err
+	}
+	defer conn.Close() //nolint:errcheck
+	tx, err := conn.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback() //nolint:errcheck
+	if err = change(tx); err != nil {
+		return err
+	}
+	err = tx.Commit()
+	if (dbType == "sqlite" || dbType == "sqlite3") && isInternalStoreSQLiteBusyError(err) {
+		if _, rollbackErr := conn.ExecContext(context.Background(), "ROLLBACK"); rollbackErr != nil {
+			// Never return a connection with uncertain transaction state.
+			_ = conn.Raw(func(any) error { return driver.ErrBadConn })
+		}
+	}
+	return err
 }
 
 // storeWithBusyRetry is only for reads and writes safe to repeat in full.

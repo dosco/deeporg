@@ -106,7 +106,7 @@ func localAccountsEnabled(conf *Config) bool {
 		return false
 	}
 	switch strings.ToLower(conf.Auth.JWT.Provider) {
-	case "", "generic", "other":
+	case "", "generic":
 		return true
 	}
 	return false
@@ -514,7 +514,7 @@ func (s1 *HttpService) Setup(ah auth.HandlerFunc) http.Handler {
 			http.Error(w, "not found", http.StatusNotFound)
 		}
 	})
-	return apiV1Handler(s1, nil, h, nil)
+	return apiV1HandlerWithAuthOptions(s1, h, nil, auth.Options{})
 }
 
 func (s *graphjinService) setupCreateAdmin(w http.ResponseWriter, r *http.Request, ah auth.HandlerFunc) {

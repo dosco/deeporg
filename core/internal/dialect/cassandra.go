@@ -225,6 +225,9 @@ func (b *casBuilder) buildNode(qc *qcode.QCode, sel *qcode.Select) (*casNode, er
 
 	for _, cid := range sel.Children {
 		child := &qc.Selects[cid]
+		if child.SkipRender == qcode.SkipTypeRemote {
+			return nil, fmt.Errorf("cassandra: remote row joins are not supported")
+		}
 		if child.SkipRender != qcode.SkipTypeNone {
 			continue
 		}

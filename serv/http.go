@@ -17,7 +17,6 @@ import (
 	"github.com/dosco/graphjin/auth/v4"
 	"github.com/dosco/graphjin/core/v4"
 	"github.com/dosco/graphjin/core/v4/fstable"
-	"github.com/dosco/graphjin/serv/v4/internal/etags"
 	"github.com/klauspost/compress/gzhttp"
 	"github.com/rs/cors"
 
@@ -63,6 +62,8 @@ func apiV1Handler(s1 *HttpService, ns *string, h http.Handler, ah auth.HandlerFu
 	return apiV1HandlerWithAuthOptions(s1, h, ah, auth.Options{AuthFailBlock: s.conf().AuthFailBlock})
 }
 
+// Only the sign-in, setup, consent and console bootstrap handlers opt out
+// of mandatory sign-in. They check individual actions inside their handlers.
 func apiV1HandlerWithAuthOptions(s1 *HttpService, h http.Handler, ah auth.HandlerFunc, authOpt auth.Options) http.Handler {
 	var zlog *zap.Logger
 	s := s1.Load().(*graphjinService)
@@ -73,6 +74,10 @@ func apiV1HandlerWithAuthOptions(s1 *HttpService, h http.Handler, ah auth.Handle
 
 	next := h
 	h = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Upgrade") != "" {
+			http.Error(w, "HTTP upgrades are unsupported. Use SSE for subscriptions.", http.StatusBadRequest)
+			return
+		}
 		current := s1.Load().(*graphjinService)
 		r, allowed := current.authorizeWorkspaceRequest(w, r)
 		if !allowed {
@@ -85,6 +90,13 @@ func apiV1HandlerWithAuthOptions(s1 *HttpService, h http.Handler, ah auth.Handle
 		next.ServeHTTP(w, r)
 	})
 
+	// A protected route must never drop authentication because its caller
+	// forgot the verifier (including the local membership checks).
+	if ah == nil && authOpt.AuthFailBlock {
+		return http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			http.Error(w, "401 unauthorized", http.StatusUnauthorized)
+		})
+	}
 	if ah != nil {
 		ah = s.observeAuthHandler(ah)
 		useAuth, err := auth.NewAuth(s.conf().Auth, zlog, authOpt, ah)
@@ -112,8 +124,6 @@ func apiV1HandlerWithAuthOptions(s1 *HttpService, h http.Handler, ah auth.Handle
 		h = c.Handler(h)
 	}
 
-	h = etags.Handler(h, false)
-
 	if s.conf().rateLimiterEnable() {
 		h = rateLimiter(s1, h)
 	}
@@ -133,7 +143,7 @@ func apiV1HandlerWithAuthOptions(s1 *HttpService, h http.Handler, ah auth.Handle
 }
 
 // apiV1GraphQLHandler handles the GraphQL API requests
-func (s1 *HttpService) apiV1GraphQL(ns *string, ah auth.HandlerFunc) http.Handler {
+func (s1 *HttpService) apiV1GraphQL(ns *string) http.Handler {
 	dtrace := otel.GetTextMapPropagator()
 
 	h := func(w http.ResponseWriter, r *http.Request) {
@@ -143,11 +153,6 @@ func (s1 *HttpService) apiV1GraphQL(ns *string, ah auth.HandlerFunc) http.Handle
 		s := s1.Load().(*graphjinService)
 
 		w.Header().Set("Content-Type", "application/json")
-
-		if isWebSocketUpgrade(r) {
-			s.apiV1Ws(w, r, ah)
-			return
-		}
 
 		var req gqlReq
 
@@ -218,7 +223,7 @@ func (s1 *HttpService) apiV1GraphQL(ns *string, ah auth.HandlerFunc) http.Handle
 		}
 
 		if req.OpName == "subscription" {
-			err := errors.New("use websockets or SSE (Accept: text/event-stream) for subscriptions")
+			err := errors.New("use SSE (Accept: text/event-stream) for subscriptions")
 			spanError(span, err)
 			renderErr(w, err)
 			return
@@ -293,7 +298,7 @@ func extendDeadlineForConfigUpdate(w http.ResponseWriter, conf *Config) {
 }
 
 // apiV1Rest returns a handler that handles the REST API requests
-func (s1 *HttpService) apiV1Rest(ns *string, ah auth.HandlerFunc) http.Handler {
+func (s1 *HttpService) apiV1Rest(ns *string) http.Handler {
 	rLen := len(routeREST)
 	dtrace := otel.GetTextMapPropagator()
 
@@ -304,11 +309,6 @@ func (s1 *HttpService) apiV1Rest(ns *string, ah auth.HandlerFunc) http.Handler {
 		s := s1.Load().(*graphjinService)
 
 		w.Header().Set("Content-Type", "application/json")
-
-		if isWebSocketUpgrade(r) {
-			s.apiV1Ws(w, r, ah)
-			return
-		}
 
 		var vars json.RawMessage
 		var span trace.Span

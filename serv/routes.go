@@ -49,7 +49,7 @@ func routesHandler(s1 *HttpService, mux Mux, ns *string) (http.Handler, error) {
 	if !s.conf().MCP.Only {
 		ah, err := auth.NewAuthHandlerFunc(s.conf().Auth)
 		if err != nil {
-			s.log.Fatalf("api: error initializing auth handler: %s", err)
+			return nil, err
 		}
 		// A session signed for a local account is checked against the account
 		// store on every request, whichever route it arrives on.

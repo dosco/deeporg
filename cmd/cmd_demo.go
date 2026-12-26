@@ -118,60 +118,30 @@ func StartDemo(ctx context.Context, dbFlags []string, statusOut io.Writer) (*Dem
 		return nil, err
 	}
 
+	if len(conf.Resolved.Databases) == 0 {
+		return nil, fmt.Errorf("a demo requires a named database source")
+	}
+	dbOverrides, err := parseDBFlags(dbFlags, conf.Resolved.Databases)
+	if err != nil {
+		return nil, err
+	}
 	state, err := initDemoState(status)
 	if err != nil {
 		return nil, err
 	}
 	currentDemo = state
 
-	primaryType, dbOverrides := parseDBFlags(dbFlags)
-
 	runtime := &DemoRuntime{
-		Databases: make(map[string]*sql.DB),
-		Status:    status,
-		FirstRun:  state.FirstRun,
+		Status:   status,
+		FirstRun: state.FirstRun,
 	}
 
-	// Check if multi-database mode (conf.Core.Databases is populated)
-	if len(conf.Resolved.Databases) > 0 {
-		// Multi-database mode
-		cleanups, dbs, err := startMultiDBDemo(ctx, primaryType, dbOverrides, state)
-		if err != nil {
-			return nil, fmt.Errorf("failed to start demo sources: %w", err)
-		}
-		runtime.Cleanups = append(runtime.Cleanups, cleanups...)
-		for name, db := range dbs {
-			runtime.Databases[name] = db
-		}
-	} else {
-		// Single-database mode
-		dbType := conf.DB.Type
-		if primaryType != "" {
-			dbType = primaryType
-		}
-		if dbType == "" {
-			dbType = "postgres" // Default
-		}
-
-		status.Emit("database", "starting", fmt.Sprintf("starting %s", dbType))
-		cleanup, connInfo, err := startDemoContainer(ctx, core.DefaultDBName, core.DatabaseConfig{Type: dbType}, state)
-		if err != nil {
-			return nil, fmt.Errorf("failed to start demo database: %w", err)
-		}
-
-		runtime.Cleanups = append(runtime.Cleanups, cleanup)
-
-		// Override config with container connection
-		applyContainerConfig(connInfo)
-
-		conn, err := openDemoConnection(connInfo)
-		if err != nil {
-			cleanupAll(ctx, runtime.Cleanups)
-			return nil, err
-		}
-		db = conn
-		runtime.Databases[core.DefaultDBName] = conn
+	cleanups, dbs, err := startMultiDBDemo(ctx, dbOverrides, state)
+	if err != nil {
+		return nil, fmt.Errorf("failed to start demo sources: %w", err)
 	}
+	runtime.Cleanups = cleanups
+	runtime.Databases = dbs
 
 	// The account-health API is a backing service like the databases above: a
 	// demo that lists it has to serve it, or the catalog advertises a table
@@ -428,9 +398,6 @@ func (s *demoState) writeManifest(dbs map[string]*sql.DB) error {
 		}
 		s.Manifest.Sources[name] = demoManifestItem{Type: dbConf.Type, Status: status, DataAnchor: lagging(name)}
 	}
-	if len(conf.Resolved.Databases) == 0 && conf.DB.Type != "" {
-		s.Manifest.Sources[core.DefaultDBName] = demoManifestItem{Type: conf.DB.Type, Status: "verified", DataAnchor: lagging(core.DefaultDBName)}
-	}
 	if err := os.MkdirAll(s.Dir, 0o755); err != nil {
 		return err
 	}
@@ -481,9 +448,6 @@ func writeDemoSchemaCache(dbs map[string]*sql.DB, state *demoState, status demoS
 	for _, name := range names {
 		dbConf := conf.Resolved.Databases[name]
 		dbType := dbConf.Type
-		if dbType == "" && len(conf.Resolved.Databases) == 0 {
-			dbType = conf.DB.Type
-		}
 		if dbType == "" {
 			dbType = "postgres"
 		}
@@ -507,19 +471,22 @@ func writeDemoSchemaCache(dbs map[string]*sql.DB, state *demoState, status demoS
 	status.Emit("schema-cache", "verified", fmt.Sprintf("%d DDL cache files written", wrote))
 }
 
-// parseDBFlags parses --db flags into a map of database name -> type
-// Returns: primary type (if any), per-name overrides map
-func parseDBFlags(flags []string) (primaryType string, overrides map[string]string) {
-	overrides = make(map[string]string)
+func parseDBFlags(flags []string, databases map[string]core.DatabaseConfig) (map[string]string, error) {
+	overrides := make(map[string]string, len(flags))
 	for _, flag := range flags {
-		if strings.Contains(flag, "=") {
-			parts := strings.SplitN(flag, "=", 2)
-			overrides[parts[0]] = parts[1] // name=type
-		} else {
-			primaryType = flag // Just a type, e.g., "mysql"
+		name, kind, ok := strings.Cut(flag, "=")
+		if !ok || name == "" || kind == "" {
+			return nil, fmt.Errorf("--db requires source=type")
 		}
+		if _, ok := databases[name]; !ok {
+			return nil, fmt.Errorf("--db: unknown demo source %q", name)
+		}
+		if _, ok := overrides[name]; ok {
+			return nil, fmt.Errorf("--db: duplicate override for %q", name)
+		}
+		overrides[name] = kind
 	}
-	return
+	return overrides, nil
 }
 
 // startDemoContainer starts or opens the appropriate local demo database.
@@ -570,9 +537,9 @@ func startDemoContainer(ctx context.Context, name string, dbConf core.DatabaseCo
 	case "mongodb", "mongo":
 		return startMongoDBDemo(ctx, name, dataDir, state.Status)
 	case "bigquery":
-		return startBigQueryDemo(ctx, name, dbConf, dataDir, state)
+		return startWarehouseSimDemo(ctx, name, dataDir, state, "bigquery", "BigQuery", hostedbigquery.NewAdapter())
 	case "snowflake":
-		return startSnowflakeDemo(ctx, name, dbConf, dataDir, state)
+		return startWarehouseSimDemo(ctx, name, dataDir, state, "snowflake", "Snowflake", hostedsnowflake.NewAdapter())
 	case "codesql":
 		codePath := strings.TrimSpace(dbConf.Path)
 		if codePath != "" && !filepath.IsAbs(codePath) {
@@ -1085,21 +1052,13 @@ func startMongoDBDemo(ctx context.Context, name, dataDir string, status demoStat
 	}, nil
 }
 
-func startBigQueryDemo(ctx context.Context, name string, dbConf core.DatabaseConfig, dataDir string, state *demoState) (func(context.Context) error, *DemoConnInfo, error) {
-	return startWarehouseSimDemo(ctx, name, dbConf, dataDir, state, "bigquery", "BigQuery", hostedbigquery.NewAdapter())
-}
-
-func startSnowflakeDemo(ctx context.Context, name string, dbConf core.DatabaseConfig, dataDir string, state *demoState) (func(context.Context) error, *DemoConnInfo, error) {
-	return startWarehouseSimDemo(ctx, name, dbConf, dataDir, state, "snowflake", "Snowflake", hostedsnowflake.NewAdapter())
-}
-
 // startWarehouseSimDemo starts a cloud-warehouse source on the hostedemu
 // DuckDB simulator; dialect selects the GraphJin SQL dialect and the adapter
 // translates warehouse SQL/discovery onto DuckDB.
-func startWarehouseSimDemo(ctx context.Context, name string, dbConf core.DatabaseConfig, dataDir string, state *demoState, dialect, label string, adapter hostedemu.Adapter) (func(context.Context) error, *DemoConnInfo, error) {
+func startWarehouseSimDemo(ctx context.Context, name, dataDir string, state *demoState, dialect, label string, adapter hostedemu.Adapter) (func(context.Context) error, *DemoConnInfo, error) {
 	status := state.Status
 	status.Emit(name, "opening", fmt.Sprintf("opening %s simulator", label))
-	setupSQL, setupSource, setupIsDDL, err := warehouseSimulatorSetupSQL(name, dbConf, dialect)
+	setupSQL, err := warehouseSimulatorSetupSQL(name, dialect)
 	if err != nil {
 		status.Emit(name, "failed", err.Error())
 		return nil, nil, err
@@ -1134,10 +1093,8 @@ func startWarehouseSimDemo(ctx context.Context, name string, dbConf core.Databas
 	}
 	if initialized {
 		status.Emit(name, "verified", fmt.Sprintf("%s simulator state reused", label))
-	} else if setupIsDDL {
-		status.Emit(name, "applied", fmt.Sprintf("%s applied via simulator", filepath.Base(setupSource)))
 	} else {
-		status.Emit(name, "applied", fmt.Sprintf("%s applied via legacy simulator SQL", filepath.Base(setupSource)))
+		status.Emit(name, "applied", name+".ddl applied via simulator")
 	}
 	status.Emit(name, "verified", fmt.Sprintf("%s simulator ready", label))
 
@@ -1152,30 +1109,17 @@ func startWarehouseSimDemo(ctx context.Context, name string, dbConf core.Databas
 	}, nil
 }
 
-func warehouseSimulatorSetupSQL(name string, dbConf core.DatabaseConfig, dialect string) (setupSQL, sourcePath string, ddl bool, err error) {
+func warehouseSimulatorSetupSQL(name, dialect string) (string, error) {
 	ddlPath := filepath.Join(cpath, filepath.FromSlash(core.SourceSchemaDDLPath(name)))
-	if data, readErr := os.ReadFile(ddlPath); readErr == nil {
-		sqls, genErr := core.GenerateSchemaSQL(dialect, data, conf.Blocklist)
-		if genErr != nil {
-			return "", ddlPath, true, genErr
-		}
-		return strings.Join(sqls, "\n\n"), ddlPath, true, nil
-	} else if !os.IsNotExist(readErr) {
-		return "", ddlPath, true, readErr
-	}
-
-	seedPath := strings.TrimSpace(dbConf.Path)
-	if seedPath == "" {
-		seedPath = filepath.Join("schema", name+".sql")
-	}
-	if !filepath.IsAbs(seedPath) {
-		seedPath = filepath.Join(cpath, seedPath)
-	}
-	data, err := os.ReadFile(seedPath)
+	data, err := os.ReadFile(ddlPath)
 	if err != nil {
-		return "", seedPath, false, err
+		return "", err
 	}
-	return string(data), seedPath, false, nil
+	sqls, err := core.GenerateSchemaSQL(dialect, data, conf.Blocklist)
+	if err != nil {
+		return "", err
+	}
+	return strings.Join(sqls, "\n\n"), nil
 }
 
 func warehouseSimulatorInitialized(dbPath string) bool {
@@ -1183,19 +1127,8 @@ func warehouseSimulatorInitialized(dbPath string) bool {
 	return err == nil && st.Size() > 0
 }
 
-// applyContainerConfig updates the configuration with container connection info
-func applyContainerConfig(connInfo *DemoConnInfo) {
-	conf.DB.Type = connInfo.Type
-	conf.DB.Host = connInfo.Host
-	conf.DB.Port = connInfo.Port
-	conf.DB.User = connInfo.User
-	conf.DB.Password = connInfo.Password
-	conf.DB.DBName = connInfo.DBName
-	conf.DB.ConnString = connInfo.ConnStr
-}
-
 // startMultiDBDemo starts or opens all databases in the config.
-func startMultiDBDemo(ctx context.Context, primaryType string, overrides map[string]string, state *demoState) (
+func startMultiDBDemo(ctx context.Context, overrides map[string]string, state *demoState) (
 	cleanups []func(context.Context) error,
 	dbs map[string]*sql.DB,
 	err error,
@@ -1345,104 +1278,17 @@ func cleanupAll(ctx context.Context, cleanups []func(context.Context) error) {
 	}
 }
 
-func runDemoSQLFiles(dirName, phase string) bool {
-	dir := filepath.Join(cpath, dirName)
-	entries, err := os.ReadDir(dir)
-	if os.IsNotExist(err) {
-		return false
-	}
-	if err != nil {
-		log.Warnf("Error reading %s directory: %s", dirName, err)
-		if currentDemo != nil {
-			currentDemo.Status.Emit(phase, "failed", err.Error())
-		}
-		return false
-	}
-
-	names := make([]string, 0, len(entries))
-	for _, entry := range entries {
-		if entry.IsDir() || !strings.EqualFold(filepath.Ext(entry.Name()), ".sql") {
-			continue
-		}
-		names = append(names, entry.Name())
-	}
-	sort.Strings(names)
-	if len(names) == 0 {
-		return false
-	}
-
-	var ran bool
-	for _, fileName := range names {
-		dbName := strings.TrimSuffix(fileName, filepath.Ext(fileName))
-		conn := demoConnectionForSQLFile(dbName, len(names) == 1)
-		if conn == nil {
-			if currentDemo != nil {
-				currentDemo.Status.Emit(dbName, "skipped", fmt.Sprintf("%s SQL has no writable database", phase))
-			}
-			continue
-		}
-		path := filepath.Join(dir, fileName)
-		if err := execDemoSQLFile(conn, path); err != nil {
-			log.Warnf("Error applying %s to %s: %s", path, dbName, err)
-			if currentDemo != nil {
-				currentDemo.Status.Emit(dbName, "failed", err.Error())
-			}
-			continue
-		}
-		ran = true
-		if currentDemo != nil {
-			currentDemo.Status.Emit(dbName, "verified", fmt.Sprintf("%s SQL applied", phase))
-		}
-	}
-	return ran
-}
-
-func demoConnectionForSQLFile(dbName string, singleFile bool) *sql.DB {
-	if len(multiDBConns) != 0 {
-		if !demoDBWritable(dbName) {
-			return nil
-		}
-		return multiDBConns[dbName]
-	}
-	if db == nil {
-		return nil
-	}
-	if singleFile || dbName == core.DefaultDBName || dbName == "default" || dbName == "db" || dbName == "graphjin_demo" {
-		if conf.DB.Type == "mongodb" || demoWarehouseSimType(conf.DB.Type) {
-			return nil
-		}
-		return db
-	}
-	return nil
-}
-
 func demoDBWritable(dbName string) bool {
 	dbConf, ok := conf.Resolved.Databases[dbName]
 	if !ok {
-		return true
+		return false
 	}
 	dbType := strings.ToLower(dbConf.Type)
 	return !dbConf.ReadOnly && dbType != "codesql" && dbType != "mongodb"
 }
 
-func execDemoSQLFile(conn *sql.DB, path string) error {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return err
-	}
-	if strings.TrimSpace(string(data)) == "" {
-		return nil
-	}
-	_, err = conn.ExecContext(context.Background(), string(data))
-	return err
-}
-
 func runDemoSourceSeedJS() bool {
-	dir := filepath.Join(cpath, "seed")
-	entries, err := os.ReadDir(dir)
-	if os.IsNotExist(err) {
-		return false
-	}
+	files, err := sourceSeedFiles()
 	if err != nil {
 		log.Warnf("Error reading seed directory: %s", err)
 		if currentDemo != nil {
@@ -1450,47 +1296,21 @@ func runDemoSourceSeedJS() bool {
 		}
 		return false
 	}
-
-	names := make([]string, 0, len(entries))
-	for _, entry := range entries {
-		if entry.IsDir() || !strings.EqualFold(filepath.Ext(entry.Name()), ".js") {
-			continue
-		}
-		names = append(names, entry.Name())
-	}
-	sort.Strings(names)
-	if len(names) == 0 {
-		return false
-	}
-
 	var ran bool
-	for _, fileName := range names {
-		source := strings.TrimSuffix(fileName, filepath.Ext(fileName))
-		conn, directSeed := demoConnectionForSeedJS(source, len(names) == 1)
-		if conn == nil {
+	for _, file := range files {
+		source := file.Source
+		directSeed := demoDBDirectSeed(source)
+		conn := multiDBConns[source]
+		if conn == nil || (!demoDBWritable(source) && !directSeed) {
 			if currentDemo != nil {
 				currentDemo.Status.Emit(source, "skipped", "seed JS has no writable database")
 			}
 			continue
 		}
-		if len(conf.Resolved.Databases) != 0 && !demoDBWritable(source) && !directSeed {
-			if currentDemo != nil {
-				currentDemo.Status.Emit(source, "skipped", "seed JS has no writable database")
-			}
-			continue
-		}
-
-		path := filepath.Join(dir, fileName)
-		log.Infof("Running seed script from %s", path)
-		prepareSeedConfig()
+		path := file.Path
 		seedCtx := seedJSContext{
-			DB:            conn,
-			Databases:     multiDBConns,
-			ConfigPath:    cpath,
-			DefaultSource: source,
-		}
-		if len(seedCtx.Databases) == 0 {
-			seedCtx.Databases = nil
+			DB:         conn,
+			ConfigPath: cpath, Source: source,
 		}
 		if err := compileAndRunJSWithContext(path, seedCtx); err != nil {
 			log.Warnf("Failed to execute seed file %s: %s", path, err)
@@ -1502,26 +1322,13 @@ func runDemoSourceSeedJS() bool {
 		ran = true
 		if currentDemo != nil {
 			if directSeed {
-				currentDemo.Status.Emit(source, "verified", fmt.Sprintf("%s seeded directly", fileName))
+				currentDemo.Status.Emit(source, "verified", fmt.Sprintf("%s seeded directly", filepath.Base(path)))
 			} else {
 				currentDemo.Status.Emit(source, "verified", "seed JS completed")
 			}
 		}
 	}
 	return ran
-}
-
-func demoConnectionForSeedJS(source string, singleFile bool) (*sql.DB, bool) {
-	if len(multiDBConns) != 0 {
-		if demoDBWritable(source) {
-			return multiDBConns[source], false
-		}
-		if demoDBDirectSeed(source) {
-			return multiDBConns[source], true
-		}
-		return nil, false
-	}
-	return demoConnectionForSQLFile(source, singleFile), false
 }
 
 func demoDBDirectSeed(source string) bool {
@@ -1536,84 +1343,15 @@ func demoDBDirectSeed(source string) bool {
 	return dbConf.ReadOnly && demoWarehouseSimType(dbConf.Type)
 }
 
-func prepareSeedConfig() {
-	conf.DefaultBlock = false
-	conf.DBSchemaPollDuration = -1
-	conf.Blocklist = nil
-}
-
 // runDemoMigrations syncs the database schema from GraphJin DDL.
 func runDemoMigrations() {
 	if currentDemo != nil && !currentDemo.FirstRun {
 		currentDemo.Status.Emit("schema", "skipped", "existing demo state verified")
 		return
 	}
-	if len(conf.Resolved.Databases) > 0 && len(multiDBConns) > 0 {
-		if runDemoMigrationsMultiDB() {
-			return
-		}
-	} else if runDemoProjectDDL() {
-		return
+	if !runDemoMigrationsMultiDB() && currentDemo != nil {
+		currentDemo.Status.Emit("schema", "skipped", "no schema found for demo sources")
 	}
-
-	if runDemoSQLFiles("schema", "schema") {
-		return
-	}
-
-	if conf.DB.Type == "mongodb" {
-		log.Info("Schema sync not applicable for MongoDB, skipping")
-		if currentDemo != nil {
-			currentDemo.Status.Emit("schema", "skipped", "schema sync not applicable for MongoDB")
-		}
-		return
-	}
-
-	log.Info("No GraphJin DDL found, skipping schema sync")
-	if currentDemo != nil {
-		currentDemo.Status.Emit("schema", "skipped", "no db.ddl, schema-ddl/*.ddl, legacy db.graphql, or legacy schema/*.sql found")
-	}
-}
-
-func runDemoProjectDDL() bool {
-	schemaBytes, schemaPath, err := readProjectSchemaDDL()
-	if err != nil {
-		return false
-	}
-	log.Infof("Syncing schema from %s", schemaPath)
-
-	// Compute schema diff
-	opts := core.DiffOptions{Destructive: false}
-	ops, err := core.SchemaDiff(db, conf.DB.Type, schemaBytes, conf.Blocklist, opts)
-	if err != nil {
-		log.Warnf("Error computing schema diff: %s", err)
-		if currentDemo != nil {
-			currentDemo.Status.Emit("schema", "failed", err.Error())
-		}
-		return true
-	}
-
-	if len(ops) == 0 {
-		log.Info("Schema is already in sync")
-		if currentDemo != nil {
-			currentDemo.Status.Emit("schema", "verified", "DDL already in sync")
-		}
-		return true
-	}
-
-	sqls := core.GenerateDiffSQL(ops)
-	if err := applySQLChanges(context.Background(), db, conf.DB.Type, "", sqls); err != nil {
-		log.Warnf("Error applying schema: %s", err)
-		if currentDemo != nil {
-			currentDemo.Status.Emit("schema", "failed", err.Error())
-		}
-		return true
-	}
-
-	log.Infof("Schema sync completed (%d changes applied)", len(ops))
-	if currentDemo != nil {
-		currentDemo.Status.Emit("schema", "verified", fmt.Sprintf("%d DDL changes applied", len(ops)))
-	}
-	return true
 }
 
 // runDemoMigrationsMultiDB syncs schemas for all databases in multi-DB mode
@@ -1745,86 +1483,7 @@ func runDemoSeed() {
 		currentDemo.Status.Emit("seed", "skipped", "existing demo state verified")
 		return
 	}
-	if runDemoSourceSeedJS() {
-		return
+	if !runDemoSourceSeedJS() && currentDemo != nil {
+		currentDemo.Status.Emit("seed", "skipped", "no named seed files for demo sources")
 	}
-	if runDemoSQLFiles("seed", "seed") {
-		return
-	}
-
-	if conf.DB.Type == "mysql" {
-		log.Warn("Seed scripts not supported with MySQL, skipping")
-		if currentDemo != nil {
-			currentDemo.Status.Emit("seed", "skipped", "seed.js is not supported with MySQL")
-		}
-		return
-	}
-
-	if conf.DB.Type == "mongodb" {
-		log.Info("Seed scripts not applicable for MongoDB, skipping")
-		if currentDemo != nil {
-			currentDemo.Status.Emit("seed", "skipped", "seed.js is not applicable for MongoDB")
-		}
-		return
-	}
-
-	seedPath := filepath.Join(cpath, "seed.js")
-	if _, err := os.Stat(seedPath); os.IsNotExist(err) {
-		log.Info("No seed.js found, skipping")
-		if currentDemo != nil {
-			currentDemo.Status.Emit("seed", "skipped", "no seed.js, seed/*.js, or seed/*.sql found")
-		}
-		return
-	}
-
-	log.Infof("Running seed script from %s", seedPath)
-
-	prepareSeedConfig()
-
-	seedCtx := seedJSContext{
-		DB:            db,
-		Databases:     multiDBConns,
-		ConfigPath:    cpath,
-		DefaultSource: seedDefaultSource(),
-	}
-	if len(seedCtx.Databases) == 0 {
-		seedCtx.Databases = nil
-	}
-	if err := compileAndRunJSWithContext(seedPath, seedCtx); err != nil {
-		log.Warnf("Failed to execute seed file: %s", err)
-		if currentDemo != nil {
-			currentDemo.Status.Emit("seed", "failed", err.Error())
-		}
-		return
-	}
-
-	log.Info("Seed script completed")
-	if currentDemo != nil {
-		currentDemo.Status.Emit("seed", "verified", "seed script completed")
-	}
-}
-
-func seedDefaultSource() string {
-	for _, source := range conf.Core.Sources {
-		if !source.Default {
-			continue
-		}
-		kind := strings.ToLower(strings.TrimSpace(source.Kind))
-		if kind == "database" || kind == "code" {
-			return source.Name
-		}
-	}
-	if len(multiDBConns) != 0 {
-		names := make([]string, 0, len(multiDBConns))
-		for name := range multiDBConns {
-			if demoDBWritable(name) {
-				names = append(names, name)
-			}
-		}
-		sort.Strings(names)
-		if len(names) != 0 {
-			return names[0]
-		}
-	}
-	return core.DefaultDBName
 }

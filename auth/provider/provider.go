@@ -3,6 +3,11 @@ package provider
 import (
 	"context"
 	"errors"
+	"fmt"
+	"slices"
+	"strings"
+
+	"github.com/dosco/graphjin/core/v4"
 
 	jwt "github.com/golang-jwt/jwt/v5"
 )
@@ -10,18 +15,17 @@ import (
 // JWTConfig struct contains JWT authentication related config values used by
 // the GraphJin service
 type JWTConfig struct {
-	// Provider can be one of auth0, firebase, jwks or other
-	Provider string `jsonschema:"title=JWT Provider,enum=auth0,enum=firebase,enum=jwks,enum=other"`
+	// An omitted provider uses the locally configured verification key.
+	Provider string `jsonschema:"title=JWT Provider,enum=auth0,enum=firebase,enum=jwks,enum=generic"`
 
 	// The secret key used for signing and encrypting the JWT token
 	Secret string `jsonschema:"title=JWT Secret Key"`
 
-	// Public keys can be used instead of using a secret
-	// PublicKeyFile points to the file containing the public key
+	// PEM public key supplied by the embedding application.
 	PubKey string `mapstructure:"public_key" jsonschema:"title=Public Key"`
 
-	// Public key file type can be one of ecdsa or rsa
-	PubKeyType string `mapstructure:"public_key_type" jsonschema:"title=Public Key File Type,enum=ecdsa,enum=rsa"`
+	// Public key type can be either ecdsa or rsa.
+	PubKeyType string `mapstructure:"public_key_type" jsonschema:"title=Public Key Type,enum=ecdsa,enum=rsa"`
 
 	// Audience value that the JWT token needs to match
 	Audience string `mapstructure:"audience" jsonschema:"title=Match Audience Value"`
@@ -60,39 +64,74 @@ func NewProvider(config JWTConfig) (JWTProvider, error) {
 		return NewFirebaseProvider(config)
 	case "jwks":
 		return NewJWKSProvider(config)
-	default:
+	case "", "generic":
 		return NewGenericProvider(config)
+	default:
+		return nil, fmt.Errorf("unknown JWT provider %q", config.Provider)
 	}
+}
+
+// Every provider applies the same claim checks after signature verification.
+type claimPolicy struct {
+	aud    string
+	issuer string
+}
+
+func (p claimPolicy) VerifyAudience(claims jwt.MapClaims) bool {
+	if claims == nil {
+		return false
+	}
+	if p.aud == "" {
+		return true
+	}
+	aud, err := claims.GetAudience()
+	return err == nil && slices.Contains(aud, p.aud)
+}
+
+func (p claimPolicy) VerifyIssuer(claims jwt.MapClaims) bool {
+	if claims == nil {
+		return false
+	}
+	if p.issuer == "" {
+		return true
+	}
+	iss, err := claims.GetIssuer()
+	return err == nil && iss == p.issuer
+}
+
+func jwtSubject(claims jwt.MapClaims) (string, error) {
+	sub, err := claims.GetSubject()
+	if err != nil || strings.TrimSpace(sub) == "" {
+		return "", errors.New("a non-empty JWT subject is required")
+	}
+	return sub, nil
+}
+
+func (claimPolicy) SetContextValues(ctx context.Context, claims jwt.MapClaims) (context.Context, error) {
+	sub, err := jwtSubject(claims)
+	if err != nil {
+		return nil, err
+	}
+	return context.WithValue(ctx, core.UserIDKey, sub), nil
 }
 
 // getKey returns the key used to verify the JWT token
 func getKey(config JWTConfig) (interface{}, error) {
-	var key interface{}
-	var err error
-
 	switch {
+	case config.PubKey != "" && config.Secret != "":
+		return nil, errors.New("configure one JWT verification key")
 	case config.PubKey != "":
-		pubKey := []byte(config.PubKey)
 		switch config.PubKeyType {
-		case "ecdsa":
-			key, err = jwt.ParseECPublicKeyFromPEM(pubKey)
+		case "", "ecdsa":
+			return jwt.ParseECPublicKeyFromPEM([]byte(config.PubKey))
 		case "rsa":
-			key, err = jwt.ParseRSAPublicKeyFromPEM(pubKey)
+			return jwt.ParseRSAPublicKeyFromPEM([]byte(config.PubKey))
 		default:
-			key, err = jwt.ParseECPublicKeyFromPEM(pubKey)
+			return nil, fmt.Errorf("unknown JWT public key type %q", config.PubKeyType)
 		}
-		if err != nil {
-			return nil, err
-		}
-		// TODO: Log message informing that a public key will be used
-
 	case config.Secret != "":
-		key = []byte(config.Secret)
-		// TODO: Log message informing that a secret will be used
-
-	}
-	if key == nil {
+		return []byte(config.Secret), nil
+	default:
 		return nil, errors.New("undefined key")
 	}
-	return key, nil
 }

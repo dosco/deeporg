@@ -129,15 +129,9 @@ func (s *graphjinService) writeMetricBook(ctx context.Context, ns string, b metr
 		return errMetricDisabled
 	}
 	version := taskRandomHex()
-	for attempt := 0; ; attempt++ {
-		err = s.commitMetricBook(ctx, db, dbType, ns, b, version, string(doc))
-		if dbType != "sqlite" || !isInternalStoreSQLiteBusyError(err) || attempt+1 == internalStoreSQLiteBusyMaxAttempts {
-			break
-		}
-		if err := waitInternalStoreSQLiteRetry(ctx, internalStoreSQLiteBusyDelay(attempt)); err != nil {
-			return err
-		}
-	}
+	_, err = storeWithBusyRetry(ctx, dbType, func() (struct{}, error) {
+		return struct{}{}, s.commitMetricBook(ctx, db, dbType, ns, b, version, string(doc))
+	})
 	if err != nil && b.version == "" {
 		// Two first writes race on the unique book key. Check for a
 		// winner after rollback instead of parsing driver errors.
@@ -154,37 +148,34 @@ func (s *graphjinService) writeMetricBook(ctx context.Context, ns string, b metr
 // A contribution must never outlive its private revision. Commit both in one
 // transaction and check the affected row count before changing the index.
 func (s *graphjinService) commitMetricBook(ctx context.Context, db *sql.DB, dbType, ns string, b metricBook, version, doc string) error {
-	tx, err := db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	schema := s.conf().Core.EffectiveArtifactsConfig().Schema
-	table := artifactTableName(dbType, schema, "personal_metrics")
-	arg := func(i int) string { return taskVerifySQLPlaceholder(dbType, i) }
-	if b.version == "" {
-		query := fmt.Sprintf("INSERT INTO %s (id, version, document) VALUES (%s, %s, %s)", table, arg(1), arg(2), arg(3))
-		if _, err := tx.ExecContext(ctx, query, b.key, version, doc); err != nil {
-			return fmt.Errorf("insert personal definitions: %w", err)
+	return storeTransaction(ctx, db, dbType, func(tx *sql.Tx) error {
+		schema := s.conf().Core.EffectiveArtifactsConfig().Schema
+		table := artifactTableName(dbType, schema, "personal_metrics")
+		arg := func(i int) string { return taskVerifySQLPlaceholder(dbType, i) }
+		if b.version == "" {
+			query := fmt.Sprintf("INSERT INTO %s (id, version, document) VALUES (%s, %s, %s)", table, arg(1), arg(2), arg(3))
+			if _, err := tx.ExecContext(ctx, query, b.key, version, doc); err != nil {
+				return fmt.Errorf("insert personal definitions: %w", err)
+			}
+		} else {
+			query := fmt.Sprintf("UPDATE %s SET version = %s, document = %s WHERE id = %s AND version = %s", table, arg(1), arg(2), arg(3), arg(4))
+			res, err := tx.ExecContext(ctx, query, version, doc, b.key, b.version)
+			if err != nil {
+				return fmt.Errorf("update personal definitions: %w", err)
+			}
+			n, err := res.RowsAffected()
+			if err != nil {
+				return err
+			}
+			if n != 1 {
+				return errMetricConflict
+			}
 		}
-	} else {
-		query := fmt.Sprintf("UPDATE %s SET version = %s, document = %s WHERE id = %s AND version = %s", table, arg(1), arg(2), arg(3), arg(4))
-		res, err := tx.ExecContext(ctx, query, version, doc, b.key, b.version)
-		if err != nil {
-			return fmt.Errorf("update personal definitions: %w", err)
+		if err := replaceMetricContributions(ctx, tx, dbType, schema, ns, b); err != nil {
+			return fmt.Errorf("update metric contributions: %w", err)
 		}
-		n, err := res.RowsAffected()
-		if err != nil {
-			return err
-		}
-		if n != 1 {
-			return errMetricConflict
-		}
-	}
-	if err := replaceMetricContributions(ctx, tx, dbType, schema, ns, b); err != nil {
-		return fmt.Errorf("update metric contributions: %w", err)
-	}
-	return tx.Commit()
+		return nil
+	})
 }
 
 func (s *graphjinService) undoMetric(ctx context.Context, ns, id string) error {

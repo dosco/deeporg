@@ -368,12 +368,7 @@ func (s *graphjinService) agentSSE(ctx context.Context, w http.ResponseWriter, r
 		writeAgentError(w, http.StatusInternalServerError, "streaming unsupported")
 		return
 	}
-	clearStreamDeadline(w)
-	w.Header().Set("Content-Type", "text/event-stream")
-	w.Header().Set("Cache-Control", "no-cache, no-transform")
-	w.Header().Set("Connection", "keep-alive")
-	w.Header().Set("X-Accel-Buffering", "no")
-	w.WriteHeader(http.StatusOK)
+	startSSE(w)
 
 	agentConf := agentConfigFromService(s.conf())
 	secret := configuredAgentSecret(agentConf)

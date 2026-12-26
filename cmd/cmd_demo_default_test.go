@@ -19,14 +19,14 @@ func withDemoCwd(t *testing.T) {
 
 func TestResolveDemoPathExplicitPathUnchanged(t *testing.T) {
 	withDemoCwd(t)
-	cpath = "examples/webshop"
+	cpath = "examples/contoso"
 
 	var out bytes.Buffer
 	got, err := resolveDemoPath(true, &out)
 	if err != nil {
 		t.Fatalf("resolveDemoPath: %v", err)
 	}
-	if got != "examples/webshop" {
+	if got != "examples/contoso" {
 		t.Errorf("expected explicit path to pass through, got %q", got)
 	}
 	if _, err := os.Stat(demoDefaultPath); !os.IsNotExist(err) {

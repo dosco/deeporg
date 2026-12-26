@@ -38,14 +38,6 @@ func TestMixedRootDBPlusFilesystemContent(t *testing.T) {
 			{Name: "policies", Kind: "file", Backend: "local", Root: root},
 		},
 	})
-	// Engines whose shared fixture declares source-less tables cannot coexist
-	// with a non-database source (same skip as the OpenAPI join test).
-	for _, table := range conf.Tables {
-		if strings.TrimSpace(table.Source) == "" {
-			t.Skipf("%s: shared fixture declares table %q without a source", dbType, table.Name)
-		}
-	}
-
 	gj, err := core.NewGraphJin(conf, db)
 	if err != nil {
 		t.Fatal(err)
@@ -60,6 +52,12 @@ func TestMixedRootDBPlusFilesystemContent(t *testing.T) {
 			users(where: { id: { eq: 1 } }) { id email count_id }
 			policies(key: "support/sla-policy.md") { key content_type text data }
 		}`, nil, nil)
+	if dbType == "cassandra" || dbType == "clickhouse" {
+		if err == nil || !strings.Contains(err.Error(), "only a single root selection is supported") || (res != nil && len(res.Data) > 0) {
+			t.Fatalf("expected an unsupported mixed root error without data, got %v, %v", res, err)
+		}
+		return
+	}
 	if err != nil {
 		t.Fatalf("mixed-root execution: %v", err)
 	}

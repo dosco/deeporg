@@ -1,8 +1,8 @@
 ---
 title: "An open engine underneath"
 headline: "The engine underneath is open source, and works on its own."
-description: "DeepORG is built on an Apache 2.0 engine that compiles each query into a single database query. The engine is also a GraphQL API server and a Go library in its own right."
-lede: "DeepORG is built on an engine that compiles each query into a single database query. You can use the engine without the agent, as a GraphQL API server or a Go library, under Apache 2.0."
+description: "DeepORG runs queries through an open source Go compiler available under Apache 2.0."
+lede: "DeepORG compiles a request into a database query and applies your access rules. You can also embed the compiler in your own Go service under Apache 2.0."
 scene: "engine"
 scene_label: "Animated diagram: a nested GraphQL query on the left is compiled into one SQL statement on the right."
 scene_caption: "graphql in / one statement out"
@@ -44,18 +44,19 @@ The exception is a join that crosses two databases or reaches a remote API. Ther
 
 {{< endband >}}
 
-{{< band id="capabilities" label="On its own" title="A full backend, not just an agent gateway." >}}
+{{< band id="capabilities" label="Using the engine" title="How to use the compiler in your application" >}}
 
-The same binary and config that serve the agent also run your realtime, files, remote APIs, sign-in, and federation, with no extra services to operate.
+Your application can send queries to DeepORG or call the compiler directly in Go.
 
 {{< grid >}}
 
-- **A GraphQL API server.** `deeporg serve` in front of your database, with no resolvers to write.
-- **A Go library.** Embed the compiler in your own service. The examples in the package docs are tests.
-- **Realtime.** Subscribe with the same GraphQL over WebSocket or SSE. Streams resume after a drop.
-- **Saved queries.** In production, run reviewed queries by name and refuse anything else.
+- **The account API.** Send a GraphQL query to DeepORG with your session. You get the same access rules as the agent.
+- **The Go library.** Supply your own database connections, access rules and verified user identity.
+- **Live updates.** You can subscribe to changes over Server-Sent Events and use a cursor to resume after a disconnect.
+- **Saved queries.** DeepORG checks your current permissions each time you run a saved query.
+
 - **Caching.** Response caching on Redis with an in-memory fallback and stale-while-revalidate. A change invalidates what it touched.
-- **Sign-in.** JWT and OIDC from Auth0, Firebase, Okta, or any JWKS, across HTTP, WebSocket, SSE, and MCP.
+- **Sign-in.** DeepORG can verify signed tokens from an identity provider or manage local accounts.
 - **Files and APIs as tables.** A bucket or an OpenAPI spec becomes something you can join.
 - **Federation.** Every keyed table can be an Apollo Federation v2 subgraph.
 
