@@ -7,8 +7,6 @@ import (
 )
 
 const (
-	ModeDev     = "dev"
-	ModeProd    = "prod"
 	ModeAgentic = "agentic"
 )
 
@@ -70,48 +68,34 @@ type Definition struct {
 	Severity       string
 	Enforcement    string
 	ReadOnlyBlocks bool
-	DefaultDev     bool
-	DefaultProd    bool
 	DefaultAgentic bool
 	MCPFlag        string
 	ExampleValue   string
 }
 
-// Default returns the secure default for a deployment mode.
-func (d Definition) Default(mode string) bool {
-	switch strings.ToLower(strings.TrimSpace(mode)) {
-	case ModeDev:
-		return d.DefaultDev
-	case ModeAgentic:
-		return d.DefaultAgentic
-	default:
-		return d.DefaultProd
-	}
-}
-
 var kindOrder = []string{KindDatabase, KindCode, KindFile, KindAPI}
 
 var definitions = []Definition{
-	def(KindDatabase, KeyDataRead, ActionRead, true, true, true, "medium", EnforcementExistingPolicy, false, "Read application database data.", kindReason(KindDatabase), readRecommendation),
-	def(KindDatabase, KeyDataWrite, ActionWrite, true, true, true, "high", EnforcementExistingReadOnlyAndPolicy, true, "Write application database data.", kindReason(KindDatabase), mutateRecommendation),
-	def(KindDatabase, KeySchemaRead, ActionRead, true, true, true, "medium", EnforcementExistingPolicy, false, "Read application database schema metadata.", kindReason(KindDatabase), readRecommendation),
-	def(KindDatabase, KeySchemaWrite, ActionWrite, true, false, false, "critical", EnforcementExistingReadOnlyAndPolicy, true, "Write application database schema.", kindReason(KindDatabase), mutateRecommendation),
+	def(KindDatabase, KeyDataRead, ActionRead, true, "medium", EnforcementExistingPolicy, false, "Read application database data.", kindReason(KindDatabase), readRecommendation),
+	def(KindDatabase, KeyDataWrite, ActionWrite, true, "high", EnforcementExistingReadOnlyAndPolicy, true, "Write application database data.", kindReason(KindDatabase), mutateRecommendation),
+	def(KindDatabase, KeySchemaRead, ActionRead, true, "medium", EnforcementExistingPolicy, false, "Read application database schema metadata.", kindReason(KindDatabase), readRecommendation),
+	def(KindDatabase, KeySchemaWrite, ActionWrite, false, "critical", EnforcementExistingReadOnlyAndPolicy, true, "Write application database schema.", kindReason(KindDatabase), mutateRecommendation),
 
-	def(KindCode, KeyCodeSearch, ActionRead, true, true, true, "medium", EnforcementConfigAudit, false, "Search indexed code source metadata.", kindReason(KindCode), readRecommendation),
-	def(KindCode, KeyCodeRead, ActionRead, true, true, true, "medium", EnforcementConfigAudit, false, "Read indexed code source contents.", kindReason(KindCode), readRecommendation),
-	def(KindCode, KeyCodeWrite, ActionWrite, true, false, false, "high", EnforcementRuntime, true, "Write code source contents.", kindReason(KindCode), mutateRecommendation),
-	def(KindCode, KeyCodeWatch, ActionWatch, true, false, false, "medium", EnforcementRuntime, true, "Watch code source changes.", kindReason(KindCode), mutateRecommendation),
-	def(KindCode, KeyCodeInferDBRefs, ActionUse, true, true, true, "medium", EnforcementRuntime, false, "Infer database references from code sources.", kindReason(KindCode), readRecommendation),
+	def(KindCode, KeyCodeSearch, ActionRead, true, "medium", EnforcementConfigAudit, false, "Search indexed code source metadata.", kindReason(KindCode), readRecommendation),
+	def(KindCode, KeyCodeRead, ActionRead, true, "medium", EnforcementConfigAudit, false, "Read indexed code source contents.", kindReason(KindCode), readRecommendation),
+	def(KindCode, KeyCodeWrite, ActionWrite, false, "high", EnforcementRuntime, true, "Write code source contents.", kindReason(KindCode), mutateRecommendation),
+	def(KindCode, KeyCodeWatch, ActionWatch, false, "medium", EnforcementRuntime, true, "Watch code source changes.", kindReason(KindCode), mutateRecommendation),
+	def(KindCode, KeyCodeInferDBRefs, ActionUse, true, "medium", EnforcementRuntime, false, "Infer database references from code sources.", kindReason(KindCode), readRecommendation),
 
-	def(KindFile, KeyFilesList, ActionRead, true, true, true, "medium", EnforcementConfigAudit, false, "List file source objects.", kindReason(KindFile), readRecommendation),
-	def(KindFile, KeyFilesRead, ActionRead, true, true, true, "medium", EnforcementConfigAudit, false, "Read file source objects.", kindReason(KindFile), readRecommendation),
-	def(KindFile, KeyFilesWrite, ActionWrite, true, false, false, "high", EnforcementRuntimeCoarseReadOnly, true, "Write file source objects.", kindReason(KindFile), mutateRecommendation),
-	def(KindFile, KeyFilesDelete, ActionDelete, true, false, false, "critical", EnforcementRuntimeCoarseReadOnly, true, "Delete file source objects.", kindReason(KindFile), mutateRecommendation),
-	def(KindFile, KeyFilesWatch, ActionWatch, true, false, false, "medium", EnforcementRuntimeCoarseReadOnly, true, "Watch file source changes.", kindReason(KindFile), mutateRecommendation),
+	def(KindFile, KeyFilesList, ActionRead, true, "medium", EnforcementConfigAudit, false, "List file source objects.", kindReason(KindFile), readRecommendation),
+	def(KindFile, KeyFilesRead, ActionRead, true, "medium", EnforcementConfigAudit, false, "Read file source objects.", kindReason(KindFile), readRecommendation),
+	def(KindFile, KeyFilesWrite, ActionWrite, false, "high", EnforcementRuntimeCoarseReadOnly, true, "Write file source objects.", kindReason(KindFile), mutateRecommendation),
+	def(KindFile, KeyFilesDelete, ActionDelete, false, "critical", EnforcementRuntimeCoarseReadOnly, true, "Delete file source objects.", kindReason(KindFile), mutateRecommendation),
+	def(KindFile, KeyFilesWatch, ActionWatch, false, "medium", EnforcementRuntimeCoarseReadOnly, true, "Watch file source changes.", kindReason(KindFile), mutateRecommendation),
 
-	def(KindAPI, KeyAPIRead, ActionRead, true, true, true, "medium", EnforcementRuntime, false, "Call read operations on remote API sources.", kindReason(KindAPI), readRecommendation),
-	def(KindAPI, KeyAPIWrite, ActionWrite, true, false, false, "high", EnforcementRuntime, true, "Call POST, PUT, and PATCH operations on remote API sources.", kindReason(KindAPI), mutateRecommendation),
-	def(KindAPI, KeyAPIDelete, ActionDelete, false, false, false, "critical", EnforcementRuntime, true, "Call DELETE operations on remote API sources.", kindReason(KindAPI), mutateRecommendation),
+	def(KindAPI, KeyAPIRead, ActionRead, true, "medium", EnforcementRuntime, false, "Call read operations on remote API sources.", kindReason(KindAPI), readRecommendation),
+	def(KindAPI, KeyAPIWrite, ActionWrite, false, "high", EnforcementRuntime, true, "Call POST, PUT, and PATCH operations on remote API sources.", kindReason(KindAPI), mutateRecommendation),
+	def(KindAPI, KeyAPIDelete, ActionDelete, false, "critical", EnforcementRuntime, true, "Call DELETE operations on remote API sources.", kindReason(KindAPI), mutateRecommendation),
 }
 
 var byKind map[string][]Definition
@@ -126,13 +110,11 @@ func init() {
 	}
 }
 
-func def(kind, key, action string, dev, prod, agentic bool, severity, enforcement string, readOnlyBlocks bool, summary, reason, recommendation string, opts ...func(*Definition)) Definition {
+func def(kind, key, action string, agentic bool, severity, enforcement string, readOnlyBlocks bool, summary, reason, recommendation string, opts ...func(*Definition)) Definition {
 	d := Definition{
 		Kind:           kind,
 		Key:            key,
 		Action:         action,
-		DefaultDev:     dev,
-		DefaultProd:    prod,
 		DefaultAgentic: agentic,
 		Severity:       severity,
 		Enforcement:    enforcement,

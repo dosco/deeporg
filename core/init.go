@@ -5,34 +5,26 @@ import (
 	"strings"
 	"unicode"
 
-	"github.com/dosco/graphjin/core/v3/internal/allow"
-	"github.com/dosco/graphjin/core/v3/internal/qcode"
-	"github.com/dosco/graphjin/core/v3/internal/sdata"
+	"github.com/dosco/graphjin/core/v4/internal/qcode"
+	"github.com/dosco/graphjin/core/v4/internal/sdata"
 )
 
 // Initializes the graphjin instance with the config
 func (gj *graphjinEngine) initConfig() error {
 	c := gj.conf
 
-	if err := c.ValidateIsSourcesUsed(); err != nil {
+	if err := c.ValidateSources(); err != nil {
 		return err
 	}
 	if err := c.NormalizeSources(); err != nil {
 		return err
 	}
-	if !c.IsSourcesUsed() {
-		if err := c.applyRelationshipOverlays(); err != nil {
-			return err
-		}
-	}
-
 	// Validate configuration before proceeding
 	if err := c.Validate(); err != nil {
 		return err
 	}
 
-	// Normalize databases so the primary DB is always an entry in Databases
-	c.NormalizeDatabases()
+	c.normalizeDatabases()
 
 	tableMap := make(map[string]struct{})
 
@@ -50,7 +42,7 @@ func (gj *graphjinEngine) initConfig() error {
 		}
 		if n, ok := isASCII(v); !ok {
 			return fmt.Errorf("variables: %s: invalid character '%s' at %d",
-				k, c.RolesQuery[:n+1], n+1)
+				k, v[:n+1], n+1)
 		}
 	}
 
@@ -90,10 +82,10 @@ func (gj *graphjinEngine) initConfig() error {
 		gj.roles["anon"] = &ur
 	}
 
-	if c.RolesQuery != "" {
-		if n, ok := isASCII(c.RolesQuery); !ok {
+	if c.Identity.Query != "" {
+		if n, ok := isASCII(c.Identity.Query); !ok {
 			return fmt.Errorf("roles_query: invalid character (%s) at %d",
-				c.RolesQuery[:n+1], n+1)
+				c.Identity.Query[:n+1], n+1)
 		}
 
 		// More than 2 roles tell us that custom roles have been added
@@ -702,17 +694,4 @@ func isASCII(s string) (int, bool) {
 		}
 	}
 	return -1, true
-}
-
-// initAllowList initializes the allow list
-func (gj *graphjinEngine) initAllowList() (err error) {
-	gj.allowList, err = allow.New(
-		gj.log,
-		gj.fs,
-		gj.conf.DisableAllowList) // if true then read only
-	if err != nil {
-		return fmt.Errorf("failed to initialize allow list: %w", err)
-	}
-
-	return nil
 }

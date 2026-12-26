@@ -12,7 +12,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	gjagent "github.com/dosco/graphjin/agent/v3"
+	gjagent "github.com/dosco/graphjin/agent/v4"
 )
 
 // Threads persist agent conversations in the control-plane store so every
@@ -119,7 +119,7 @@ func (s *graphjinService) createThread(ctx context.Context, spec threadSpec) (ma
 	if err := s.enforceThreadLimit(ctx, ownerID); err != nil {
 		return nil, err
 	}
-	accountID, _ := identityVarString(ctx, "account_id")
+	accountID := workAccountID(ctx)
 	channel := strings.TrimSpace(spec.Channel)
 	if channel == "" {
 		channel = "web"

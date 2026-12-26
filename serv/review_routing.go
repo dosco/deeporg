@@ -9,7 +9,7 @@ import (
 	"time"
 	"unicode"
 
-	gjagent "github.com/dosco/graphjin/agent/v3"
+	gjagent "github.com/dosco/graphjin/agent/v4"
 )
 
 // The model only scores facts. The service maps slots to eligible groups
@@ -43,7 +43,7 @@ func (s *graphjinService) reviewRecommendation(ctx context.Context, ns string, c
 // is sent to a model. A redirect credits only the final team.
 func (s *graphjinService) previousReviewRoutes(ctx context.Context, ns string, p *gjagent.ReviewProposal) []string {
 	owner, _ := artifactUserID(ctx)
-	account, _ := identityVarString(ctx, "account_id")
+	account := workAccountID(ctx)
 	rows, err := s.internalStoreRows(ctx, "human_reviews", `where:{requester:{eq:$owner},state:{eq:"completed"}},order_by:{id:asc},limit:64`, "document",
 		map[string]any{"owner": reviewKey(account, ns, owner)})
 	if err != nil {

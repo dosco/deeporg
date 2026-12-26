@@ -10,9 +10,9 @@ import (
 	"time"
 
 	ax "github.com/ax-llm/ax/packages/go"
-	gjagent "github.com/dosco/graphjin/agent/v3"
-	core "github.com/dosco/graphjin/core/v3"
-	"github.com/dosco/graphjin/core/v3/featurecap"
+	gjagent "github.com/dosco/graphjin/agent/v4"
+	core "github.com/dosco/graphjin/core/v4"
+	"github.com/dosco/graphjin/core/v4/featurecap"
 )
 
 func TestReviewRecommendationScope(t *testing.T) {
@@ -65,7 +65,7 @@ func TestReviewRecommendationScope(t *testing.T) {
 
 func TestReviewRecommendationWorkflow(t *testing.T) {
 	service := func(enabled bool) *graphjinService {
-		return newArtifactOverlayTestServiceWithOptions(t, map[string]string{"/workflows/renewal_check.js": "function main() { return {}; }"}, core.ArtifactsConfig{Enabled: true, Source: "main", GlobalsPath: "."}, func(c *Config) {
+		return newArtifactOverlayTestServiceWithOptions(t, map[string]string{"/workflows/renewal_check.js": "function main() { return {}; }"}, core.ArtifactsConfig{Enabled: true, Source: "main"}, func(c *Config) {
 			c.ReviewRoutes = []ReviewRoute{{Name: "Billing", Group: "Billing leads", Workflows: []string{"renewal_check", "hidden_check"}}}
 			c.Core.Workflows.Capabilities = map[string]bool{featurecap.KeyWorkflowRead: enabled}
 		})
@@ -317,7 +317,7 @@ func TestReviewStatusTotalsScope(t *testing.T) {
 
 func TestReviewResumeOwnerTotal(t *testing.T) {
 	s, owner, runner, q := openReview(t)
-	q.Goal = "Sum mrr_cents using the approved statuses."
+	q.Goal = "Sum mrr_cents using the approved statuses and report the amount in dollars."
 	q.Question = "What is the total mrr_cents under each rule?"
 	q.Options = []string{"Only active subscriptions", "Active and past_due subscriptions"}
 	if err := s.saveReview(owner, q); err != nil {
@@ -339,6 +339,9 @@ func TestReviewResumeOwnerTotal(t *testing.T) {
 	limited := contextWithUserRole(owner, "limited")
 	if _, err = s.reviewDecision(limited, "", reviewCommand{ID: q.ID, Action: "continue", Version: q.Version}); err != nil {
 		t.Fatal(err)
+	}
+	if runner.req.Context["original_goal"] != q.Goal || !strings.Contains(runner.req.Instruction, "units requested in original_goal") {
+		t.Fatal("continuation lost the requester's choice of units")
 	}
 	total, _ := runner.req.Context["chosen_total"].(string)
 	if !strings.Contains(total, "1460000") || strings.Contains(total, "1980000") || !strings.Contains(total, "past_due") || strings.Count(total, "1460000") != 1 {

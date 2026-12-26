@@ -18,10 +18,7 @@ deeporg serve --demo --path examples/<name>
 # or: make demo DEMO_PATH=examples/<name>
 ```
 
-Put a model provider key (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, or
-`GOOGLE_APIKEY`) in `./.env` and `--demo` switches to the authenticated
-agentic config. The dev and agentic configs both get the server-side agent,
-MCP, watches, and managed artifacts from their mode defaults.
+Export a provider key (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, or `GOOGLE_APIKEY`) in the server environment to use the agent. The demo reads the sample data from the path you give it. The example definitions ship with DeepORG.
 
 | Demo | Domain | Sources | Port | First boot |
 | :--- | :--- | :--- | :--- | :--- |

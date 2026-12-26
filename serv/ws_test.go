@@ -9,7 +9,7 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
-	"github.com/dosco/graphjin/auth/v3"
+	"github.com/dosco/graphjin/auth/v4"
 	"go.uber.org/zap"
 )
 

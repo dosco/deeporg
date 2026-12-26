@@ -18,8 +18,8 @@ func TestMetadataSnapshotIsReusedUntilReload(t *testing.T) {
 	if _, err := db.Exec(`CREATE TABLE customers (id INTEGER PRIMARY KEY, email TEXT)`); err != nil {
 		t.Fatal(err)
 	}
-	gj, err := NewGraphJin(&Config{DBType: "sqlite", DisableAllowList: true}, db,
-		OptionSetFS(NewOsFS(base)), OptionSetDBSchemaWatcherDisabled(true))
+	gj, err := NewGraphJin(&Config{Sources: []SourceConfig{{Name: "default", Kind: "database", Type: "sqlite", Access: SourceAccessConfig{Read: "public"}}}}, db,
+		OptionSetDBSchemaWatcherDisabled(true))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -5,7 +5,7 @@ import (
 	"database/sql"
 	"testing"
 
-	core "github.com/dosco/graphjin/core/v3"
+	core "github.com/dosco/graphjin/core/v4"
 	_ "github.com/mattn/go-sqlite3"
 )
 

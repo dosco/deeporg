@@ -3,7 +3,7 @@ package qcode
 import (
 	"testing"
 
-	"github.com/dosco/graphjin/core/v3/internal/graph"
+	"github.com/dosco/graphjin/core/v4/internal/graph"
 )
 
 func TestArgTypesText(t *testing.T) {

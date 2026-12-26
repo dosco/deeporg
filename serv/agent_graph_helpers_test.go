@@ -4,7 +4,7 @@ import (
 	"context"
 	"sort"
 
-	"github.com/dosco/graphjin/core/v3"
+	"github.com/dosco/graphjin/core/v4"
 )
 
 // Test helpers that read conversations, memories and profiles the way a GUI

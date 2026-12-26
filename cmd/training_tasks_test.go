@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	gjagent "github.com/dosco/graphjin/agent/v3"
-	gjeval "github.com/dosco/graphjin/agent/v3/eval"
+	gjagent "github.com/dosco/graphjin/agent/v4"
+	gjeval "github.com/dosco/graphjin/agent/v4/eval"
 )
 
 // Extra training tasks for the public suite's world, kept out of the public

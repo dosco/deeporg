@@ -31,7 +31,7 @@ Cache keys include query/APQ identity, variables, role, user identity, and datab
 
 ```yaml
 redis:
-  url: ${REDIS_URL}
+  url: redis://cache.example.com:6379/0
 ```
 
 Redis is useful when multiple DeepORG instances need shared cache state.

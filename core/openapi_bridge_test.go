@@ -8,14 +8,12 @@ import (
 	_log "log"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/dosco/graphjin/core/v3/internal/sdata"
-	"github.com/dosco/graphjin/core/v3/openapi"
+	"github.com/dosco/graphjin/core/v4/internal/sdata"
+	"github.com/dosco/graphjin/core/v4/openapi"
 	"github.com/getkin/kin-openapi/openapi3"
 )
 
@@ -142,7 +140,7 @@ func TestOpenAPIBridgeResolve(t *testing.T) {
 func TestLoadOpenAPIIntegrationDormantWithoutSpecs(t *testing.T) {
 	// Use an explicit non-existent dir rather than the default; the
 	// default may exist on a developer's box in the wrong way.
-	conf := &Config{OpenAPISpecsDir: filepath.Join(os.TempDir(), "graphjin-test-nonexistent-xyz")}
+	conf := &Config{}
 	gj := &graphjinEngine{conf: conf, log: silentLogger(t)}
 	if err := gj.loadOpenAPIIntegration(); err != nil {
 		t.Errorf("loadOpenAPIIntegration with no specs should not error, got %v", err)

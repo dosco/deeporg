@@ -10,8 +10,8 @@ import (
 	"strings"
 	"time"
 
-	gjagent "github.com/dosco/graphjin/agent/v3"
-	"github.com/dosco/graphjin/core/v3"
+	gjagent "github.com/dosco/graphjin/agent/v4"
+	"github.com/dosco/graphjin/core/v4"
 )
 
 const (
@@ -74,7 +74,7 @@ func (h artifactControlPlane) upsertAnnotation(ctx context.Context, root core.Ma
 	}
 
 	authorID := actorID
-	accountID, _ := identityVarString(ctx, "account_id")
+	accountID := workAccountID(ctx)
 	id := ""
 	name := strings.TrimSpace(stringInput(root.Input, "name", ""))
 	createdAt := ""

@@ -13,7 +13,7 @@ import (
 
 	clickhouse "github.com/ClickHouse/clickhouse-go/v2"
 	"github.com/dosco/graphjin/clickhousedriver"
-	core "github.com/dosco/graphjin/core/v3"
+	core "github.com/dosco/graphjin/core/v4"
 	"github.com/testcontainers/testcontainers-go"
 	"github.com/testcontainers/testcontainers-go/wait"
 )
@@ -239,7 +239,7 @@ func TestClickHouseMutations(t *testing.T) {
 	if dbType != "clickhouse" {
 		t.Skipf("skipping for %s", dbType)
 	}
-	conf := newConfig(&core.Config{DBType: dbType, DisableAllowList: true})
+	conf := newConfig(&core.Config{})
 	gj, err := core.NewGraphJin(conf, db)
 	if err != nil {
 		t.Fatal(err)
@@ -292,7 +292,7 @@ func TestClickHousePagination(t *testing.T) {
 	if dbType != "clickhouse" {
 		t.Skipf("skipping for %s", dbType)
 	}
-	conf := newConfig(&core.Config{DBType: dbType, DisableAllowList: true})
+	conf := newConfig(&core.Config{})
 	gj, err := core.NewGraphJin(conf, db)
 	if err != nil {
 		t.Fatal(err)
@@ -331,7 +331,7 @@ func TestClickHouseCursor(t *testing.T) {
 	if dbType != "clickhouse" {
 		t.Skipf("skipping for %s", dbType)
 	}
-	conf := newConfig(&core.Config{DBType: dbType, DisableAllowList: true, SecretKey: "ch_test_secret"})
+	conf := newConfig(&core.Config{SecretKey: "ch_test_secret"})
 	gj, err := core.NewGraphJin(conf, db)
 	if err != nil {
 		t.Fatal(err)
@@ -390,7 +390,7 @@ func TestClickHouseExprAggregate(t *testing.T) {
 	if dbType != "clickhouse" {
 		t.Skipf("skipping for %s", dbType)
 	}
-	conf := newConfig(&core.Config{DBType: dbType, DisableAllowList: true})
+	conf := newConfig(&core.Config{})
 	gj, err := core.NewGraphJin(conf, db)
 	if err != nil {
 		t.Fatal(err)
@@ -421,7 +421,7 @@ func TestClickHouseWindow(t *testing.T) {
 	if dbType != "clickhouse" {
 		t.Skipf("skipping for %s", dbType)
 	}
-	conf := newConfig(&core.Config{DBType: dbType, DisableAllowList: true})
+	conf := newConfig(&core.Config{})
 	gj, err := core.NewGraphJin(conf, db)
 	if err != nil {
 		t.Fatal(err)
@@ -497,7 +497,7 @@ func TestClickHouseNullableCursor(t *testing.T) {
 	if dbType != "clickhouse" {
 		t.Skipf("skipping for %s", dbType)
 	}
-	conf := newConfig(&core.Config{DBType: dbType, DisableAllowList: true, SecretKey: "ch_test_secret"})
+	conf := newConfig(&core.Config{SecretKey: "ch_test_secret"})
 	gj, err := core.NewGraphJin(conf, db)
 	if err != nil {
 		t.Fatal(err)
@@ -551,7 +551,7 @@ func TestClickHouseNestedAggregate(t *testing.T) {
 	if dbType != "clickhouse" {
 		t.Skipf("skipping for %s", dbType)
 	}
-	conf := newConfig(&core.Config{DBType: dbType, DisableAllowList: true})
+	conf := newConfig(&core.Config{})
 	gj, err := core.NewGraphJin(conf, db)
 	if err != nil {
 		t.Fatal(err)
@@ -594,7 +594,7 @@ func TestClickHouseNestedLimit(t *testing.T) {
 	if dbType != "clickhouse" {
 		t.Skipf("skipping for %s", dbType)
 	}
-	conf := newConfig(&core.Config{DBType: dbType, DisableAllowList: true})
+	conf := newConfig(&core.Config{})
 	gj, err := core.NewGraphJin(conf, db)
 	if err != nil {
 		t.Fatal(err)
@@ -639,7 +639,7 @@ func TestClickHouseReads(t *testing.T) {
 	if dbType != "clickhouse" {
 		t.Skipf("skipping for %s", dbType)
 	}
-	conf := newConfig(&core.Config{DBType: dbType, DisableAllowList: true})
+	conf := newConfig(&core.Config{})
 	gj, err := core.NewGraphJin(conf, db)
 	if err != nil {
 		t.Fatal(err)
@@ -736,7 +736,7 @@ func TestClickHouseGroupedPagePerParent(t *testing.T) {
 	if dbType != "clickhouse" {
 		t.Skipf("skipping for %s", dbType)
 	}
-	conf := newConfig(&core.Config{DBType: dbType, DisableAllowList: true, DefaultLimit: 1})
+	conf := newConfig(&core.Config{DefaultLimit: 1})
 	gj, err := core.NewGraphJin(conf, db)
 	if err != nil {
 		t.Fatal(err)

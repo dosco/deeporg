@@ -65,11 +65,13 @@ func writeStoredConfigIfVersion(ctx context.Context, st *sqlAuthStore, sealKey, 
 	if err := ValidateStoredConfig(doc); err != nil {
 		return "", err
 	}
-	sealed, err := sealStoredConfig(sealKey, doc)
+	rec, err := prepareStoredConfig(ctx, st, sealKey, doc, nil)
 	if err != nil {
 		return "", err
 	}
-	rec := &storedConfigRecord{Sealed: sealed}
+	return commitStoredConfig(ctx, st, rec, expected)
+}
+func commitStoredConfig(ctx context.Context, st *sqlAuthStore, rec *storedConfigRecord, expected string) (string, error) {
 	if expected == "" || expected == storedConfigNoVersion {
 		won, err := st.insertIfAbsent(ctx, storedConfigKind, storedConfigID, rec, time.Time{})
 		if err != nil {

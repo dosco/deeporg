@@ -7,9 +7,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/dosco/graphjin/core/v3/internal/psql"
-	"github.com/dosco/graphjin/core/v3/openapi"
-	"github.com/dosco/graphjin/core/v3/sourcecap"
+	"github.com/dosco/graphjin/core/v4/internal/psql"
+	"github.com/dosco/graphjin/core/v4/openapi"
+	"github.com/dosco/graphjin/core/v4/sourcecap"
 )
 
 func unionEngine(mode string, roles ...string) *graphjinEngine {
@@ -33,12 +33,12 @@ func TestValidateRoleMode(t *testing.T) {
 		wantErr string
 	}{
 		{name: "default first", conf: Config{}},
-		{name: "explicit first with sql roles query", conf: Config{Identity: IdentityConfig{RoleMode: "first"}, RolesQuery: "SELECT * FROM users WHERE id = $user_id"}},
+		{name: "explicit first with sql roles query", conf: Config{Identity: IdentityConfig{RoleMode: "first", Query: "SELECT * FROM users WHERE id = $user_id"}}},
 		{name: "union with claims", conf: Config{Identity: IdentityConfig{RoleMode: "union"}, Roles: []Role{{Name: "finance"}}}},
-		{name: "union with graphql roles query", conf: Config{Identity: IdentityConfig{RoleMode: "Union"}, RolesQuery: "query { users(id: $user_id) { role } }"}},
+		{name: "union with graphql roles query", conf: Config{Identity: IdentityConfig{RoleMode: "Union", Query: "query { users(id: $user_id) { role } }"}}},
 		{name: "unknown mode", conf: Config{Identity: IdentityConfig{RoleMode: "all"}}, wantErr: "unsupported value"},
 		{name: "separator in role name", conf: Config{Identity: IdentityConfig{RoleMode: "union"}, Roles: []Role{{Name: "a+b"}}}, wantErr: "must not contain"},
-		{name: "union with sql roles query", conf: Config{Identity: IdentityConfig{RoleMode: "union"}, RolesQuery: "SELECT * FROM users WHERE id = $user_id"}},
+		{name: "union with sql roles query", conf: Config{Identity: IdentityConfig{RoleMode: "union", Query: "SELECT * FROM users WHERE id = $user_id"}}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -231,8 +231,8 @@ func TestGroupsVariableIsTrustedIdentity(t *testing.T) {
 }
 
 func TestConfigValidateRunsRoleModeValidation(t *testing.T) {
-	conf := &Config{
-		DBType:   "postgres",
+	conf := &Config{Resolved: ResolvedSources{DBType: "postgres"},
+
 		Identity: IdentityConfig{RoleMode: RoleModeUnion},
 		Roles:    []Role{{Name: "finance+sales"}},
 	}
@@ -323,7 +323,7 @@ func TestSQLFirstRoleUsesConfigurationOrder(t *testing.T) {
 		t.Run(dialect, func(t *testing.T) {
 			gj := unionEngine(RoleModeFirst, "sales", "finance")
 			gj.abacEnabled = true
-			gj.conf.RolesQuery = "SELECT id FROM users WHERE id = $user_id"
+			gj.conf.Identity.Query = "SELECT id FROM users WHERE id = $user_id"
 			gj.roles["sales"].Match = "id > 0"
 			gj.roles["finance"].Match = "id = 1"
 			gj.databases = map[string]*dbContext{gj.defaultDB: {

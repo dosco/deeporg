@@ -7,9 +7,9 @@ import (
 	"net/http"
 	"testing"
 
-	"github.com/dosco/graphjin/core/v3"
-	"github.com/dosco/graphjin/serv/v3"
-	"github.com/dosco/graphjin/tests/v3/hostedemu/databricks"
+	"github.com/dosco/graphjin/core/v4"
+	"github.com/dosco/graphjin/serv/v4"
+	"github.com/dosco/graphjin/tests/v4/hostedemu/databricks"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/zap"
 )
@@ -32,13 +32,11 @@ func TestDatabricksSimulator(t *testing.T) {
 		Type: "databricks", ConnString: "databricks://simulator.example/simulator?catalog=memory&schema=main",
 		Password: "simulator-token",
 	}}}
-	warehouse, err := serv.NewDB(conf, false, zap.NewNop().Sugar(), nil)
+	warehouse, err := serv.NewDB(conf, false, zap.NewNop().Sugar())
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, warehouse.Close()) })
 
-	engine, err := core.NewGraphJin(newConfig(&core.Config{
-		DBType: "databricks", DisableAllowList: true,
-	}), warehouse)
+	engine, err := core.NewGraphJin(newConfig(&core.Config{Sources: []core.SourceConfig{{Name: core.DefaultDBName, Kind: "database", Type: "databricks", Access: core.SourceAccessConfig{Read: "public", Write: "authenticated", Delete: "authenticated"}}}}), warehouse)
 	require.NoError(t, err)
 	defer engine.Close()
 

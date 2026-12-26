@@ -1,17 +1,10 @@
 package tests_test
 
 import (
-	"bytes"
 	"encoding/json"
-	"net/http"
-	"net/http/httptest"
-	"net/url"
-	"os"
-	"path/filepath"
 	"testing"
 
-	"github.com/dosco/graphjin/core/v3"
-	"github.com/dosco/graphjin/serv/v3"
+	"github.com/dosco/graphjin/serv/v4"
 )
 
 const productByIDWorkflow = `
@@ -23,95 +16,53 @@ function main(input) {
 }
 `
 
-func TestWorkflowRESTExecuteGraphQLWithPostVariables(t *testing.T) {
-	h := newWorkflowHandler(t, "product_by_id", productByIDWorkflow)
+func TestWorkflowExecutesDynamicGraphQLWithVariables(t *testing.T) {
+	gjs := newCatalogControlPlaneService(t, serv.MCPConfig{
 
-	req := httptest.NewRequest(http.MethodPost, "/api/v1/workflows/product_by_id", bytes.NewBufferString(`{"id":2}`))
-	req.Header.Set("Content-Type", "application/json")
-
-	res := httptest.NewRecorder()
-	h.ServeHTTP(res, req)
-
-	assertWorkflowProductResponse(t, res, 2)
-}
-
-func TestWorkflowRESTExecuteGraphQLWithGetVariables(t *testing.T) {
-	h := newWorkflowHandler(t, "product_by_id", productByIDWorkflow)
-
-	vars := url.QueryEscape(`{"id":3}`)
-	req := httptest.NewRequest(http.MethodGet, "/api/v1/workflows/product_by_id?variables="+vars, nil)
-
-	res := httptest.NewRecorder()
-	h.ServeHTTP(res, req)
-
-	assertWorkflowProductResponse(t, res, 3)
-}
-
-func newWorkflowHandler(t *testing.T, workflowName, workflowJS string) http.Handler {
-	t.Helper()
-
-	dir := t.TempDir()
-	if err := os.MkdirAll(filepath.Join(dir, "workflows"), 0o755); err != nil {
-		t.Fatalf("mkdir workflows: %v", err)
-	}
-
-	workflowFile := filepath.Join(dir, "workflows", workflowName+".js")
-	if err := os.WriteFile(workflowFile, []byte(workflowJS), 0o644); err != nil {
-		t.Fatalf("write workflow: %v", err)
-	}
-
-	coreConf := newConfig(&core.Config{
-		DBType:           dbType,
-		DisableAllowList: true,
+		AllowWorkflowUpdates: true,
+		AllowRawQueries:      true,
 	})
-
-	svcConf := &serv.Config{Core: *coreConf}
-	svcConf.MCP.AllowRawQueries = true
-
-	gjs, err := serv.NewGraphJinService(
-		svcConf,
-		serv.OptionSetDB(db),
-		serv.OptionSetFS(core.NewOsFS(dir)),
-	)
+	vars, err := json.Marshal(map[string]string{"name": "product_by_id", "code": productByIDWorkflow})
 	if err != nil {
-		t.Fatalf("new graphjin service: %v", err)
+		t.Fatal(err)
 	}
-
-	return gjs.Workflows(nil)
-}
-
-func assertWorkflowProductResponse(t *testing.T, res *httptest.ResponseRecorder, wantID int) {
-	t.Helper()
-
-	if res.Code != http.StatusOK {
-		t.Fatalf("expected status 200, got %d: %s", res.Code, res.Body.String())
+	_, err = gjs.GetGraphJin().GraphQL(sourceModeIntegrationAdminContext(),
+		`mutation SaveWorkflow($name: String!, $code: String!) { gj_workflow(insert:{ name:$name description:"Look up one product by ID" code:$code }) { name } }`, vars, nil)
+	if err != nil {
+		t.Fatalf("save workflow: %v", err)
 	}
-
-	var out struct {
-		Data struct {
+	for _, id := range []int{2, 3} {
+		vars, err := json.Marshal(map[string]int{"id": id})
+		if err != nil {
+			t.Fatal(err)
+		}
+		res, err := gjs.GetGraphJin().GraphQL(sourceModeIntegrationAdminContext(), `mutation RunWorkflow($id: Int!) {
+			gj_workflow_execution(insert: {workflow_name: "product_by_id", variables: {id: $id}}) {
+				status result_json error
+			}
+		}`, vars, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out struct {
+			Run struct {
+				Status string `json:"status"`
+				Result string `json:"result_json"`
+			} `json:"gj_workflow_execution"`
+		}
+		decodeControlPlaneJSON(t, res.Data, &out)
+		if out.Run.Status != "ok" {
+			t.Fatalf("workflow failed: %s", res.Data)
+		}
+		var result struct {
 			Data struct {
-				Products struct {
-					ID int `json:"id"`
-				} `json:"products"`
-			} `json:"data"`
-			Errors []struct {
-				Message string `json:"message"`
-			} `json:"errors"`
-		} `json:"data"`
-		Errors []string `json:"errors"`
-	}
-
-	if err := json.Unmarshal(res.Body.Bytes(), &out); err != nil {
-		t.Fatalf("decode workflow response: %v", err)
-	}
-
-	if len(out.Errors) != 0 {
-		t.Fatalf("unexpected endpoint errors: %v", out.Errors)
-	}
-	if len(out.Data.Errors) != 0 {
-		t.Fatalf("unexpected graphql errors: %+v", out.Data.Errors)
-	}
-	if out.Data.Data.Products.ID != wantID {
-		t.Fatalf("expected product id=%d, got %d", wantID, out.Data.Data.Products.ID)
+				Products struct{ ID int }
+			}
+			Errors []any
+		}
+		decodeControlPlaneJSON(t, []byte(out.Run.Result), &result)
+		if len(result.Errors) != 0 || result.Data.Products.ID != id {
+			t.Fatalf("expected product %d, got %s", id, out.Run.Result)
+		}
 	}
 }

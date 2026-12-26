@@ -29,7 +29,7 @@ paths:
                   id: {type: integer}
                   next_id: {%s}
 `, schema.version, schema.property)
-			loaded, err := Load(LoaderOptions{SpecsDir: t.TempDir()}, map[string]SpecConfig{"record": {Document: document}}, nil)
+			loaded, err := loadTestSpecs(map[string]SpecConfig{"record": {Document: document}}, nil)
 			if err != nil {
 				t.Fatal(err)
 			}

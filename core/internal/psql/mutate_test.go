@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/dosco/graphjin/core/v3/internal/psql"
+	"github.com/dosco/graphjin/core/v4/internal/psql"
 )
 
 func singleUpsert(t *testing.T) {

@@ -8,7 +8,7 @@ import (
 	"time"
 
 	"github.com/dop251/goja"
-	"github.com/dosco/graphjin/core/v3"
+	"github.com/dosco/graphjin/core/v4"
 )
 
 // JavaScript resolvers supply external fields. Only the operator can install
@@ -18,7 +18,7 @@ type javascriptResolver struct {
 	program *goja.Program
 }
 
-func javascriptResolverFactory(fs core.FS) core.ResolverFn {
+func javascriptResolverFactory(fs assetStore) core.ResolverFn {
 	return func(props core.ResolverProps) (core.Resolver, error) {
 		name, _ := props["script"].(string)
 		if !strings.HasSuffix(name, ".js") || strings.ContainsAny(name, `/\:`) {

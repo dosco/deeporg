@@ -4,7 +4,7 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/dosco/graphjin/core/v3"
+	"github.com/dosco/graphjin/core/v4"
 )
 
 // Display hints. A reply carries markdown and raw rows, and a GUI had to

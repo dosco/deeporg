@@ -10,14 +10,14 @@ import (
 	"testing"
 	"time"
 
-	gjeval "github.com/dosco/graphjin/agent/v3/eval"
-	"github.com/dosco/graphjin/core/v3"
+	gjeval "github.com/dosco/graphjin/agent/v4/eval"
+	"github.com/dosco/graphjin/core/v4"
 )
 
 func TestEvalReportsMissingDirectoryIsHonestEmptyState(t *testing.T) {
 	project := t.TempDir()
-	hs := newAgentHTTPTestService(&Config{Core: core.Config{Mode: "dev"}, Serv: Serv{ConfigPath: project}})
-	req := httptest.NewRequest(http.MethodGet, routeEvalReports, nil)
+	hs := newAgentHTTPTestService(&Config{Core: core.Config{Mode: "agentic", Sources: []core.SourceConfig{{Name: "app", Kind: "database", Type: "sqlite"}}}, Serv: Serv{DataDir: project}})
+	req := httptest.NewRequest(http.MethodGet, routeEvalReports, nil).WithContext(configAdminCtx())
 	rec := httptest.NewRecorder()
 	hs.EvalReports(nil).ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK {
@@ -46,9 +46,9 @@ func TestEvalReportsListAndDetailFallback(t *testing.T) {
 	if err := os.Remove(store.ReportMarkdownPath(report.RunID)); err != nil {
 		t.Fatal(err)
 	}
-	hs := newAgentHTTPTestService(&Config{Core: core.Config{Mode: "dev"}, Serv: Serv{EvalStateDir: stateDir}})
+	hs := newAgentHTTPTestService(&Config{Core: core.Config{Mode: "agentic", Sources: []core.SourceConfig{{Name: "app", Kind: "database", Type: "sqlite"}}}, Serv: Serv{EvalStateDir: stateDir}})
 
-	listReq := httptest.NewRequest(http.MethodGet, routeEvalReports, nil)
+	listReq := httptest.NewRequest(http.MethodGet, routeEvalReports, nil).WithContext(configAdminCtx())
 	listRec := httptest.NewRecorder()
 	hs.EvalReports(nil).ServeHTTP(listRec, listReq)
 	if listRec.Code != http.StatusOK {
@@ -59,7 +59,7 @@ func TestEvalReportsListAndDetailFallback(t *testing.T) {
 		t.Fatalf("list = %+v err=%v", list, err)
 	}
 
-	detailReq := httptest.NewRequest(http.MethodGet, routeEvalReportsPrefix+report.RunID, nil)
+	detailReq := httptest.NewRequest(http.MethodGet, routeEvalReportsPrefix+report.RunID, nil).WithContext(configAdminCtx())
 	detailRec := httptest.NewRecorder()
 	hs.EvalReports(nil).ServeHTTP(detailRec, detailReq)
 	if detailRec.Code != http.StatusOK {
@@ -78,7 +78,7 @@ func TestEvalReportsListAndDetailFallback(t *testing.T) {
 		}
 	}
 
-	badReq := httptest.NewRequest(http.MethodGet, routeEvalReportsPrefix+"bad%2Frun", nil)
+	badReq := httptest.NewRequest(http.MethodGet, routeEvalReportsPrefix+"bad%2Frun", nil).WithContext(configAdminCtx())
 	badRec := httptest.NewRecorder()
 	hs.EvalReports(nil).ServeHTTP(badRec, badReq)
 	if badRec.Code != http.StatusBadRequest {
@@ -98,15 +98,15 @@ func TestEvalReportsPartialRunHasFriendlyProgressAndTechnicalReport(t *testing.T
 	if _, err := store.WritePartialReport(report); err != nil {
 		t.Fatal(err)
 	}
-	hs := newAgentHTTPTestService(&Config{Core: core.Config{Mode: "dev"}, Serv: Serv{EvalStateDir: stateDir}})
-	listReq := httptest.NewRequest(http.MethodGet, routeEvalReports, nil)
+	hs := newAgentHTTPTestService(&Config{Core: core.Config{Mode: "agentic", Sources: []core.SourceConfig{{Name: "app", Kind: "database", Type: "sqlite"}}}, Serv: Serv{EvalStateDir: stateDir}})
+	listReq := httptest.NewRequest(http.MethodGet, routeEvalReports, nil).WithContext(configAdminCtx())
 	listRec := httptest.NewRecorder()
 	hs.EvalReports(nil).ServeHTTP(listRec, listReq)
 	var list evalReportsListResponse
 	if err := json.Unmarshal(listRec.Body.Bytes(), &list); err != nil || len(list.Reports) != 1 || list.Reports[0].FriendlySummary.CompletedTestAttempts != 36 {
 		t.Fatalf("list = %+v err=%v", list, err)
 	}
-	req := httptest.NewRequest(http.MethodGet, routeEvalReportsPrefix+report.RunID, nil)
+	req := httptest.NewRequest(http.MethodGet, routeEvalReportsPrefix+report.RunID, nil).WithContext(configAdminCtx())
 	rec := httptest.NewRecorder()
 	hs.EvalReports(nil).ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK {
@@ -146,8 +146,8 @@ func TestEvalReportsRecognizesLegacySingleTechnicalMarkdown(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	hs := newAgentHTTPTestService(&Config{Core: core.Config{Mode: "dev"}, Serv: Serv{EvalStateDir: stateDir}})
-	req := httptest.NewRequest(http.MethodGet, routeEvalReportsPrefix+report.RunID, nil)
+	hs := newAgentHTTPTestService(&Config{Core: core.Config{Mode: "agentic", Sources: []core.SourceConfig{{Name: "app", Kind: "database", Type: "sqlite"}}}, Serv: Serv{EvalStateDir: stateDir}})
+	req := httptest.NewRequest(http.MethodGet, routeEvalReportsPrefix+report.RunID, nil).WithContext(configAdminCtx())
 	rec := httptest.NewRecorder()
 	hs.EvalReports(nil).ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK {
@@ -174,8 +174,8 @@ func TestEvalReportsRegeneratesMissingTechnicalMarkdown(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	hs := newAgentHTTPTestService(&Config{Core: core.Config{Mode: "dev"}, Serv: Serv{EvalStateDir: stateDir}})
-	req := httptest.NewRequest(http.MethodGet, routeEvalReportsPrefix+report.RunID, nil)
+	hs := newAgentHTTPTestService(&Config{Core: core.Config{Mode: "agentic", Sources: []core.SourceConfig{{Name: "app", Kind: "database", Type: "sqlite"}}}, Serv: Serv{EvalStateDir: stateDir}})
+	req := httptest.NewRequest(http.MethodGet, routeEvalReportsPrefix+report.RunID, nil).WithContext(configAdminCtx())
 	rec := httptest.NewRecorder()
 	hs.EvalReports(nil).ServeHTTP(rec, req)
 	var detail evalReportDetailResponse
@@ -192,7 +192,7 @@ func TestEvalReportsRequireOperatorAndStayOffInProduction(t *testing.T) {
 	if err := gjeval.NewStore(stateDir).Init(); err != nil {
 		t.Fatal(err)
 	}
-	agentic := newAgentHTTPTestService(&Config{Core: core.Config{Mode: "agentic"}, Serv: Serv{EvalStateDir: stateDir}})
+	agentic := newAgentHTTPTestService(&Config{Core: core.Config{Mode: "agentic", Sources: []core.SourceConfig{{Name: "app", Kind: "database", Type: "sqlite"}}}, Serv: Serv{EvalStateDir: stateDir}})
 	req := httptest.NewRequest(http.MethodGet, routeEvalReports, nil)
 	rec := httptest.NewRecorder()
 	agentic.EvalReports(nil).ServeHTTP(rec, req)
@@ -209,7 +209,7 @@ func TestEvalReportsRequireOperatorAndStayOffInProduction(t *testing.T) {
 }
 
 func TestEvalReportsRejectMethod(t *testing.T) {
-	hs := newAgentHTTPTestService(&Config{Core: core.Config{Mode: "dev"}})
+	hs := newAgentHTTPTestService(&Config{Core: core.Config{Mode: "agentic"}})
 	req := httptest.NewRequest(http.MethodPost, routeEvalReports, nil)
 	rec := httptest.NewRecorder()
 	hs.EvalReports(nil).ServeHTTP(rec, req)

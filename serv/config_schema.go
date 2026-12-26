@@ -2,7 +2,6 @@ package serv
 
 import (
 	_ "embed"
-	"net/http"
 	"reflect"
 	"strings"
 )
@@ -13,10 +12,7 @@ import (
 //go:embed config.schema.json
 var configSchemaJSON []byte
 
-// ConfigJSONSchema returns the JSON Schema describing the full GraphJin
-// configuration file (serv.Config, core sections included). It powers editor
-// autocomplete via yaml-language-server modelines, the dev-mode
-// /api/v1/config/schema.json endpoint, and `deeporg config schema`.
+// ConfigJSONSchema describes the settings accepted by DeepORG.
 func ConfigJSONSchema() []byte {
 	out := make([]byte, len(configSchemaJSON))
 	copy(out, configSchemaJSON)
@@ -66,15 +62,4 @@ func ConfigKeyScope(key string) (scope string, reload string) {
 		return ConfigScopeServ, ""
 	}
 	return ConfigScopeCore, ""
-}
-
-// configSchemaHandler serves the config JSON Schema (dev mode only; see
-// routesHandler). The schema describes the file format and carries no
-// configuration values.
-func configSchemaHandler() http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/schema+json")
-		w.Header().Set("Cache-Control", "no-cache")
-		_, _ = w.Write(configSchemaJSON)
-	})
 }

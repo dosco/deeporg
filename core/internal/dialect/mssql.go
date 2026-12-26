@@ -4,9 +4,9 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/dosco/graphjin/core/v3/internal/graph"
-	"github.com/dosco/graphjin/core/v3/internal/qcode"
-	"github.com/dosco/graphjin/core/v3/internal/sdata"
+	"github.com/dosco/graphjin/core/v4/internal/graph"
+	"github.com/dosco/graphjin/core/v4/internal/qcode"
+	"github.com/dosco/graphjin/core/v4/internal/sdata"
 )
 
 // MSSQLDialect implements the Dialect interface for Microsoft SQL Server.

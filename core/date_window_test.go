@@ -26,7 +26,7 @@ INSERT INTO usage_events VALUES
 	if err != nil {
 		t.Fatal(err)
 	}
-	gj, err := NewGraphJin(&Config{DBType: "sqlite", DisableAllowList: true, DefaultLimit: 1}, db)
+	gj, err := NewGraphJin(&Config{Sources: []SourceConfig{{Name: "default", Kind: "database", Type: "sqlite", Access: SourceAccessConfig{Read: "public"}}}, DefaultLimit: 1}, db)
 	if err != nil {
 		t.Fatal(err)
 	}

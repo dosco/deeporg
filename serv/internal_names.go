@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/dosco/graphjin/core/v3"
+	"github.com/dosco/graphjin/core/v4"
 )
 
 const (
@@ -26,12 +26,12 @@ func allocateRuntimeDatabaseName(base string, conf *core.Config, runtime *core.C
 		for _, source := range conf.Sources {
 			add(source.Name)
 		}
-		for name := range conf.Databases {
+		for name := range conf.Resolved.Databases {
 			add(name)
 		}
 	}
 	if runtime != nil {
-		for name := range runtime.Databases {
+		for name := range runtime.Resolved.Databases {
 			add(name)
 		}
 	}

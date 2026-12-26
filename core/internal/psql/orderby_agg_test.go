@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/dosco/graphjin/core/v3/internal/psql"
+	"github.com/dosco/graphjin/core/v4/internal/psql"
 )
 
 // compileToSQL compiles a GraphQL query through the shared qcode + psql

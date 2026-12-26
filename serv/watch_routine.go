@@ -8,8 +8,8 @@ import (
 	"strings"
 	"time"
 
-	gjagent "github.com/dosco/graphjin/agent/v3"
-	"github.com/dosco/graphjin/core/v3"
+	gjagent "github.com/dosco/graphjin/agent/v4"
+	"github.com/dosco/graphjin/core/v4"
 )
 
 // A routine is a watch whose delivery is an agent turn: when the watch fires,
@@ -138,7 +138,7 @@ func (s *graphjinService) routineServiceIdentity(ownerCtx context.Context, def w
 	}
 	return func(c context.Context) context.Context {
 		origin := runOriginFrom(c)
-		return withRunOrigin(s.ownerContext(c, identity.UserID, identity.Role, def.AccountID), origin)
+		return withRunOrigin(s.runOwnerContext(c, def.OwnerID, identity.Role, def.AccountID, identity.UserID), origin)
 	}
 }
 

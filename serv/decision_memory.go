@@ -71,7 +71,7 @@ func (s *graphjinService) decisionRows(ctx context.Context, ns, kind, id string)
 		return nil, nil
 	}
 	owner, _ := artifactUserID(ctx)
-	account, _ := identityVarString(ctx, "account_id")
+	account := workAccountID(ctx)
 	cases, err := s.readReviews(ctx, `where:{requester:{eq:$owner},state:{eq:"completed"}}`, map[string]any{"owner": reviewKey(account, ns, owner)})
 	if err != nil {
 		return nil, err
@@ -161,7 +161,7 @@ type ruleEvidence struct {
 }
 
 func (s *graphjinService) ruleEvidence(ctx context.Context, ns string, r ReviewRoute) (map[string]*ruleEvidence, error) {
-	account, _ := identityVarString(ctx, "account_id")
+	account := workAccountID(ctx)
 	rows, err := s.readReviews(ctx, `where:{audience:{eq:$audience},state:{eq:"completed"}}`,
 		map[string]any{"audience": reviewKey(account, ns, r.Name, r.Group)})
 	if err != nil {

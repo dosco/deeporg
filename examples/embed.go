@@ -11,7 +11,7 @@ import "embed"
 const DefaultDemoRoot = "saas-ops"
 
 // DefaultDemoFS holds the zero-container saas-ops demo: SQLite source,
-// schema DDL, seed script, saved queries, workflows, and configs.
+// schema DDL, seed script and sample documents.
 //
 // The paths are listed rather than globbed with all:saas-ops, which also swept
 // in demo/ and .graphjin/ — gitignored local runtime state that exists only if
@@ -24,15 +24,24 @@ const DefaultDemoRoot = "saas-ops"
 // embed_test.go asserts both halves of this: that the excluded state is absent,
 // and that everything the demo actually boots from is present.
 //
-//go:embed saas-ops/.env.example
 //go:embed saas-ops/PROMPTS.md
 //go:embed saas-ops/README.md
-//go:embed saas-ops/agentic.yml
-//go:embed saas-ops/dev.yml
 //go:embed saas-ops/files
-//go:embed saas-ops/queries
 //go:embed saas-ops/schema-ddl
 //go:embed saas-ops/seed
-//go:embed saas-ops/specs
-//go:embed saas-ops/workflows
 var DefaultDemoFS embed.FS
+
+// Compiled teaching material never gets extracted to the working directory.
+//
+//go:embed coffee-roastery/queries
+//go:embed coffee-roastery/workflows
+//go:embed contoso/queries
+//go:embed corrugated-plant/queries
+//go:embed corrugated-plant/workflows
+//go:embed pcb-fab/queries
+//go:embed pcb-fab/workflows
+//go:embed pcb-fab/specs
+//go:embed saas-ops/queries
+//go:embed saas-ops/workflows
+//go:embed saas-ops/specs
+var DemoAssets embed.FS

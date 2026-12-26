@@ -8,7 +8,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/dosco/graphjin/core/v3/internal/qcode"
+	"github.com/dosco/graphjin/core/v4/internal/qcode"
 )
 
 type roleQueryMode uint8
@@ -38,7 +38,7 @@ func (gj *graphjinEngine) prepareGraphQLRoleStmt() error {
 	}
 
 	qc, err := pdb.qcodeCompiler.Compile(
-		[]byte(gj.conf.RolesQuery),
+		[]byte(gj.conf.Identity.Query),
 		nil,
 		internalRoleQueryRole,
 		gj.namespace)

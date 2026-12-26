@@ -1,8 +1,6 @@
 package serv
 
 import (
-	"os"
-	"path/filepath"
 	"testing"
 )
 
@@ -11,24 +9,14 @@ import (
 // so nil means "leave it alone" and a zero value means "greedy, deliberately,
 // and recorded as such in run provenance".
 //
-// That distinction only survives if viper actually decodes a pointer field the
+// That distinction only survives if the settings loader decodes a pointer field the
 // way this assumes. This is the tripwire for that assumption — if it ever
 // fails, the fix is a plain float plus a separate "pinned" flag, and nothing
 // downstream of the config needs to change.
 func TestAgentSamplingConfigDistinguishesUnsetFromZero(t *testing.T) {
-	write := func(t *testing.T, body string) string {
-		t.Helper()
-		dir := t.TempDir()
-		path := filepath.Join(dir, "dev.yml")
-		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
-			t.Fatal(err)
-		}
-		return path
-	}
-
 	const base = "app_name: test\nhost_port: 0.0.0.0:8080\nsources: []\n"
 
-	absent, err := ReadInConfig(write(t, base))
+	absent, err := NewConfig(base, "yaml")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -37,7 +25,7 @@ func TestAgentSamplingConfigDistinguishesUnsetFromZero(t *testing.T) {
 			absent.Agent.Temperature, absent.Agent.TopP)
 	}
 
-	pinnedZero, err := ReadInConfig(write(t, base+"agent:\n  temperature: 0\n"))
+	pinnedZero, err := NewConfig(base+"agent:\n  temperature: 0\n", "yaml")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -48,7 +36,7 @@ func TestAgentSamplingConfigDistinguishesUnsetFromZero(t *testing.T) {
 		t.Fatalf("temperature = %v, want 0", *pinnedZero.Agent.Temperature)
 	}
 
-	both, err := ReadInConfig(write(t, base+"agent:\n  temperature: 0.8\n  top_p: 0.95\n"))
+	both, err := NewConfig(base+"agent:\n  temperature: 0.8\n  top_p: 0.95\n", "yaml")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -64,14 +52,10 @@ func TestAgentSamplingConfigDistinguishesUnsetFromZero(t *testing.T) {
 // needs BindEnv: the generic GJ_* mapper only carries keys that already read
 // non-nil, so an unbound key set only in the environment is silently dropped.
 func TestAgentSamplingReadsTheEnvironment(t *testing.T) {
-	dir := t.TempDir()
-	path := filepath.Join(dir, "dev.yml")
-	if err := os.WriteFile(path, []byte("app_name: test\nhost_port: 0.0.0.0:8080\nsources: []\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	document := "app_name: test\nhost_port: 0.0.0.0:8080\nsources: []\n"
 	t.Setenv("GJ_AGENT_TEMPERATURE", "0.8")
 	t.Setenv("GJ_AGENT_TOP_P", "0.95")
-	conf, err := ReadInConfig(path)
+	conf, err := NewConfig(document, "yaml")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -86,12 +70,8 @@ func TestAgentSamplingReadsTheEnvironment(t *testing.T) {
 // Out-of-range values fail at load rather than at request time, where they
 // read as a provider outage instead of a typo.
 func TestAgentSamplingIsRangeChecked(t *testing.T) {
-	dir := t.TempDir()
-	path := filepath.Join(dir, "dev.yml")
-	if err := os.WriteFile(path, []byte("app_name: test\nhost_port: 0.0.0.0:8080\nsources: []\nagent:\n  temperature: 5\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := ReadInConfig(path); err == nil {
+	document := "app_name: test\nhost_port: 0.0.0.0:8080\nsources: []\nagent:\n  temperature: 5\n"
+	if _, err := NewConfig(document, "yaml"); err == nil {
 		t.Fatal("a temperature outside the accepted range must be refused at load")
 	}
 }

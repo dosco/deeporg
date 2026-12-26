@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	gjagent "github.com/dosco/graphjin/agent/v3"
+	gjagent "github.com/dosco/graphjin/agent/v4"
 )
 
 // The cheater battery is the regression net for the reward contract.

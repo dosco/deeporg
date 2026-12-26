@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	core "github.com/dosco/graphjin/core/v3"
+	core "github.com/dosco/graphjin/core/v4"
 )
 
 const QueryTimeout = 5 * time.Second

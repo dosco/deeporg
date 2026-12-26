@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"net"
 	"net/http"
@@ -13,17 +14,13 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/dosco/graphjin/serv/v3"
+	"github.com/dosco/graphjin/serv/v4"
 	"github.com/spf13/cobra"
 	"gopkg.in/yaml.v3"
 )
 
-// The start config is the one file a new install has. It says where the store
-// is and holds the secret key; everything else is read from the store. On a
-// laptop the first run writes it, so a newcomer never has to.
-
+// Installation settings are supplied by the process. All mutable settings live in the store.
 const (
-	startConfigName   = "deeporg.yml"
 	startConfigDirEnv = "DEEPORG_HOME"
 	startConfigEnv    = "DEEPORG_CONFIG"
 
@@ -49,15 +46,7 @@ func firstRunListen() string {
 }
 
 type startConfig struct {
-	Store     string `yaml:"store"`
-	SecretKey string `yaml:"secret_key"`
-	Listen    string `yaml:"listen,omitempty"`
-	LogLevel  string `yaml:"log_level,omitempty"`
-
-	// path is the file this was read from or written to.
-	path string
-	// created is true when this run wrote the file.
-	created bool
+	Store, SecretKey, Listen, LogLevel string
 	// listenChosen is true when the address was set for this run through
 	// the environment. Then it is used as given, or not at all.
 	listenChosen bool
@@ -66,47 +55,7 @@ type startConfig struct {
 	portTaken string
 }
 
-// usesStartConfig decides which flow `serve` takes. The legacy flow is chosen
-// by anything that marks an existing install: GO_ENV, an explicit config
-// directory, or a ./config directory. Only an install with none of those, or
-// one that already has a start config, takes the new flow.
-func usesStartConfig(cmd *cobra.Command) (file string, ok bool) {
-	if file := strings.TrimSpace(os.Getenv(startConfigEnv)); file != "" {
-		return file, true
-	}
-	if cmd != nil && (cmd.Flags().Changed("path") || cmd.Flags().Changed("config")) {
-		// --path names a config directory in the legacy flow. Pointed at a
-		// file, it names a start config.
-		if info, err := os.Stat(cpath); err == nil && !info.IsDir() {
-			return cpath, true
-		}
-		return "", false
-	}
-	// A project made by `deeporg serve new` keeps its config files in its own
-	// folder. Started from inside it, those are the files to use. Before
-	// this, the default of ./config was looked for, not found, and a second
-	// set of files was written there.
-	if info, err := os.Stat("config"); (err != nil || !info.IsDir()) && projectConfigHere() {
-		cpath = "."
-		return "", false
-	}
-	if os.Getenv("GO_ENV") != "" {
-		return "", false
-	}
-	if _, err := os.Stat(startConfigName); err == nil {
-		return startConfigName, true
-	}
-	if info, err := os.Stat("config"); err == nil && info.IsDir() {
-		return "", false
-	}
-	home, err := startConfigHome()
-	if err != nil {
-		return "", false
-	}
-	return filepath.Join(home, startConfigName), true
-}
-
-// startConfigHome is where a laptop install keeps its start config and store.
+// startConfigHome is the default location for the SQLite store.
 func startConfigHome() (string, error) {
 	if dir := strings.TrimSpace(os.Getenv(startConfigDirEnv)); dir != "" {
 		return filepath.Abs(dir)
@@ -118,77 +67,40 @@ func startConfigHome() (string, error) {
 	return filepath.Join(home, ".deeporg"), nil
 }
 
-// projectConfigHere reports whether the current directory holds config files
-// of its own, as a project made by `deeporg serve new` does.
-func projectConfigHere() bool {
-	for _, name := range []string{"dev.yml", "prod.yml", "agentic.yml"} {
-		if info, err := os.Stat(name); err == nil && !info.IsDir() {
-			return true
-		}
+func loadStartConfig() (*startConfig, error) {
+	if strings.TrimSpace(os.Getenv(startConfigEnv)) != "" {
+		return nil, errors.New("DeepORG 4 does not load DEEPORG_CONFIG. Set DEEPORG_STORE and DEEPORG_SECRET_KEY")
 	}
-	return false
-}
-
-// loadStartConfig reads the start config at file, creating it with a new
-// secret key and a local store when it does not exist. Environment variables
-// override what the file says.
-func loadStartConfig(file string) (*startConfig, error) {
-	file, err := filepath.Abs(file)
-	if err != nil {
-		return nil, err
+	if mode := strings.ToLower(strings.TrimSpace(os.Getenv("GO_ENV"))); mode != "" && mode != "agentic" {
+		return nil, errors.New("DeepORG 4 only supports agentic operation. Remove GO_ENV and use DEEPORG_STORE")
 	}
-	sc := &startConfig{path: file}
-	raw, err := os.ReadFile(file)
-	switch {
-	case err == nil:
-		if err := yaml.Unmarshal(raw, sc); err != nil {
-			return nil, fmt.Errorf("%s: %w", file, err)
-		}
-	case os.IsNotExist(err) && storeFromEnvIsPostgres():
-		// A server whose store is a database is told everything through its
-		// environment, so that it needs no disk. No file is written, and the
-		// secret key is not made up here: a key kept only on this machine
-		// would be lost with it, and the stored passwords could not be read.
+	sc := &startConfig{Store: strings.TrimSpace(os.Getenv(startStoreEnv)), SecretKey: strings.TrimSpace(os.Getenv(startSecretKeyEnv)), Listen: strings.TrimSpace(os.Getenv(startListenEnv)), LogLevel: strings.TrimSpace(os.Getenv(startLogLevelEnv))}
+	if len(sc.SecretKey) < 32 {
+		return nil, errors.New("Set DEEPORG_SECRET_KEY to a persistent secret of at least 32 characters. Generate it once with openssl rand -hex 32 and keep it in your secret manager")
+	}
+	sc.listenChosen = sc.Listen != ""
+	if !sc.listenChosen {
 		sc.Listen = firstRunListen()
-		if strings.TrimSpace(os.Getenv(startSecretKeyEnv)) == "" {
-			return nil, missingSecretKeyForDatabaseStore()
+	}
+	if sc.Store == "" {
+		home, err := startConfigHome()
+		if err != nil {
+			return nil, err
 		}
-	case os.IsNotExist(err):
-		sc.Store = filepath.Join(filepath.Dir(file), "store.db")
-		sc.SecretKey = newInstallSecret()
-		sc.Listen = firstRunListen()
-		if err := writeStartConfig(sc); err != nil {
-			return nil, homeNotWritableError(filepath.Dir(file), err)
+		sc.Store = filepath.Join(home, "store.db")
+	}
+	if !serv.StoreIsPostgres(sc.Store) {
+		dir, err := os.Getwd()
+		if err != nil {
+			return nil, err
 		}
-		sc.created = true
-	case errors.Is(err, fs.ErrPermission):
-		return nil, fmt.Errorf("DeepORG cannot read %s: permission denied.\nMake the file readable for the user DeepORG runs as (user %d) and start again.", file, os.Getuid())
-	default:
-		return nil, err
-	}
-
-	for env, target := range map[string]*string{
-		startStoreEnv: &sc.Store, startSecretKeyEnv: &sc.SecretKey, startListenEnv: &sc.Listen, startLogLevelEnv: &sc.LogLevel,
-	} {
-		if value := strings.TrimSpace(os.Getenv(env)); value != "" {
-			*target = value
+		sc.Store, err = startStorePath(sc.Store, dir)
+		if err != nil {
+			return nil, err
 		}
-	}
-	sc.listenChosen = strings.TrimSpace(os.Getenv(startListenEnv)) != ""
-	if strings.TrimSpace(sc.SecretKey) == "" {
-		return nil, missingSecretKeyError(file)
-	}
-	if len(strings.TrimSpace(sc.SecretKey)) < 32 {
-		return nil, fmt.Errorf("the secret key in %s is too short; it needs at least 32 characters", file)
-	}
-	if strings.TrimSpace(sc.Store) == "" {
-		sc.Store = filepath.Join(filepath.Dir(file), "store.db")
-	}
-	if sc.Store, err = startStorePath(sc.Store, filepath.Dir(file)); err != nil {
-		return nil, err
-	}
-	if strings.TrimSpace(sc.Listen) == "" {
-		sc.Listen = "0.0.0.0:8080"
+		if sc.Store == dir {
+			return nil, errors.New("DEEPORG_STORE must name a SQLite database or PostgreSQL address")
+		}
 	}
 	return sc, nil
 }
@@ -207,18 +119,6 @@ func (sc *startConfig) storeWritable() error {
 		return homeNotWritableError(dir, err)
 	}
 	return nil
-}
-
-// unreachableListenAdvice is what the server image says when it is about to
-// listen where nothing outside the container can reach it. That is what a
-// start config written by an image older than this default holds.
-func (sc *startConfig) unreachableListenAdvice() string {
-	host, port, err := net.SplitHostPort(sc.Listen)
-	if !serverImage || err != nil || !loopbackHost(host) {
-		return ""
-	}
-	return fmt.Sprintf("DeepORG is listening on %s, which nothing outside this container can reach.\nTo open it, set `listen: 0.0.0.0:%s` in %s, or set %s, and start again.",
-		sc.Listen, port, sc.path, startListenEnv)
 }
 
 // checkWritable makes sure files can be created in dir, creating it first
@@ -255,7 +155,7 @@ func homeNotWritableError(dir string, err error) error {
 	}
 	lines := []string{
 		fmt.Sprintf("DeepORG cannot write to %s: %s.", dir, reason),
-		"It keeps its start config and its store in that folder.",
+		"It keeps its SQLite database in that folder.",
 	}
 	home, homeErr := os.UserHomeDir()
 	if !serverImage || homeErr != nil || home == "" {
@@ -284,12 +184,12 @@ const startPortTries = 20
 func (sc *startConfig) findListen() error {
 	host, port, err := net.SplitHostPort(sc.Listen)
 	if err != nil {
-		return fmt.Errorf("the listen address %q in %s is not a host and port, such as 127.0.0.1:8080", sc.Listen, sc.path)
+		return fmt.Errorf("the listen address %q in %s is not a host and port, such as 127.0.0.1:8080", sc.Listen, startListenEnv)
 	}
 	if listenFree(sc.Listen) {
 		return nil
 	}
-	taken := fmt.Errorf("Port %s is already in use.\nStop whatever is using it, or set another address as `listen` in %s or as %s, and start again.", port, sc.path, startListenEnv)
+	taken := fmt.Errorf("Port %s is already in use.\nStop whatever is using it, or set another address with %s and start again.", port, startListenEnv)
 	number, err := net.LookupPort("tcp", port)
 	if err != nil || sc.listenChosen || !loopbackHost(host) {
 		return taken
@@ -324,19 +224,7 @@ func loopbackHost(host string) bool {
 	return ip != nil && ip.IsLoopback()
 }
 
-// storeFromEnvIsPostgres reports whether the environment names a Postgres
 // database as the store.
-func storeFromEnvIsPostgres() bool {
-	return serv.StoreIsPostgres(os.Getenv(startStoreEnv))
-}
-
-// missingSecretKeyForDatabaseStore is missingSecretKeyError for a server
-// that keeps its store in a database: the key goes in the environment, and
-// it has to be kept, because the stored passwords are encrypted with it.
-func missingSecretKeyForDatabaseStore() error {
-	return fmt.Errorf("DeepORG needs a secret key.\nSet this as %s and start again. Keep it somewhere safe and use the same key every time: the database passwords and the model key in the store are encrypted with it.\n\n  %s\n", startSecretKeyEnv, newInstallSecret())
-}
-
 // localDir is the folder on this machine for what sits beside a file store,
 // such as the cache of what was found in the connected databases. With the
 // store in a database there is no such folder, so the system's temporary
@@ -346,12 +234,6 @@ func (sc *startConfig) localDir() string {
 		return filepath.Join(os.TempDir(), "deeporg")
 	}
 	return filepath.Dir(sc.Store)
-}
-
-// missingSecretKeyError tells whoever started the server exactly what to add,
-// with a key ready to paste, so nobody has to work out how to make one.
-func missingSecretKeyError(file string) error {
-	return fmt.Errorf("DeepORG needs a secret key.\nAdd this to %s, or set it as %s, and start again:\n\n  secret_key: %s\n", file, startSecretKeyEnv, newInstallSecret())
 }
 
 // startStorePath resolves the store setting. It is a local SQLite file, or
@@ -384,44 +266,6 @@ func startStorePath(store, dir string) (string, error) {
 	return filepath.Clean(store), nil
 }
 
-func writeStartConfig(sc *startConfig) error {
-	if err := os.MkdirAll(filepath.Dir(sc.path), 0o700); err != nil {
-		return err
-	}
-	body := fmt.Sprintf(`# DeepORG start config.
-#
-# This file says where DeepORG keeps its own data and holds its secret key.
-# Everything else is set through setup and the console, and kept in the store.
-
-# The database DeepORG keeps its own data in.
-store: %s
-
-# Signs sign-in sessions and encrypts stored secrets. Keep it private. If it is
-# lost, everyone is signed out and stored database passwords cannot be read.
-secret_key: %s
-
-# Address and port to listen on. %s
-listen: %s
-`, yamlString(sc.Store), yamlString(sc.SecretKey), listenReach(sc.Listen), yamlString(sc.Listen))
-	return os.WriteFile(sc.path, []byte(body), 0o600)
-}
-
-// listenReach is the line the start config carries about its listen address.
-func listenReach(listen string) string {
-	if host, _, err := net.SplitHostPort(listen); err == nil && loopbackHost(host) {
-		return "This one is reachable from this machine only."
-	}
-	return "This one is reachable from other machines."
-}
-
-func yamlString(value string) string {
-	out, err := yaml.Marshal(value)
-	if err != nil {
-		return fmt.Sprintf("%q", value)
-	}
-	return strings.TrimSpace(string(out))
-}
-
 // startLogLevel is the least important kind of log line a start-config
 // install prints: warnings and errors unless the start config asks for more.
 func startLogLevel(sc *startConfig) string {
@@ -437,31 +281,29 @@ func startLogLevel(sc *startConfig) string {
 func startBaseConfig(sc *startConfig) string {
 	logLevel := startLogLevel(sc)
 	base := map[string]any{
-		"app_name":                "DeepORG",
-		"mode":                    "agentic",
-		"host_port":               sc.Listen,
-		"web_ui":                  true,
-		"log_level":               logLevel,
-		"log_format":              "plain",
-		"http_compress":           true,
-		"auth_fail_block":         true,
-		"enable_tracing":          false,
-		"reload_on_config_change": false,
+		"app_name":        "DeepORG",
+		"mode":            "agentic",
+		"host_port":       sc.Listen,
+		"web_ui":          true,
+		"log_level":       logLevel,
+		"log_format":      "plain",
+		"http_compress":   true,
+		"auth_fail_block": true,
+		"enable_tracing":  false,
 		"auth": map[string]any{
 			"type": "jwt",
 			"jwt":  map[string]any{"secret": serv.DeriveStoreSecret(sc.SecretKey, "session")},
 		},
 		"mcp": map[string]any{
-			"allow_mutations":          true,
-			"allow_raw_queries":        false,
-			"allow_workflow_execution": false,
-			"allow_workflow_updates":   false,
-			"allow_schema_reload":      false,
-			"allow_schema_updates":     false,
-			"allow_dev_tools":          false,
-			"legacy_discovery":         false,
+			"allow_mutations":   true,
+			"allow_raw_queries": false,
+
+			"allow_workflow_updates": false,
+			"allow_schema_reload":    false,
+			"allow_schema_updates":   false,
+			"allow_dev_tools":        false,
 		},
-		"discovery_cache": map[string]any{"enabled": true, "path": ".graphjin/discovery"},
+		"discovery_cache": map[string]any{"enabled": false},
 		"sources":         []any{},
 	}
 	out, err := yaml.Marshal(base)
@@ -472,7 +314,6 @@ func startBaseConfig(sc *startConfig) string {
 }
 
 // agentChoiceEnv are the settings that decide which model provider is called.
-// Each can also arrive as an SG_ or SJ_ variable.
 var agentChoiceEnv = []string{"AGENT_PROVIDER", "AGENT_MODEL", "AGENT_BASE_URL"}
 
 // dropAgentChoiceFromEnv makes the model chosen on the setup page the one that
@@ -491,14 +332,25 @@ func dropAgentChoiceFromEnv(doc string) []string {
 	}
 	var dropped []string
 	for _, name := range agentChoiceEnv {
-		for _, prefix := range []string{"GJ_", "SG_", "SJ_"} {
-			if _, set := os.LookupEnv(prefix + name); set {
-				os.Unsetenv(prefix + name) //nolint:errcheck
-				dropped = append(dropped, prefix+name)
-			}
+		key := "GJ_" + name
+		if _, set := os.LookupEnv(key); set {
+			os.Unsetenv(key) //nolint:errcheck
+			dropped = append(dropped, key)
 		}
 	}
 	return dropped
+}
+
+// Installation identity and storage cannot be redirected by compiler environment overrides.
+func installationConfig(sc *startConfig, merged string) (*serv.Config, error) {
+	c, err := serv.NewConfig(merged, "yaml")
+	if err != nil {
+		return nil, err
+	}
+	if !c.AuthFailBlock || c.Auth.Type != "jwt" || c.Auth.JWT.Secret != serv.DeriveStoreSecret(sc.SecretKey, "session") || !c.UsesManagedArtifactStore() {
+		return nil, errors.New("DeepORG requires verified account sign-in and the managed store. Remove overriding authentication or artifact environment settings")
+	}
+	return c, nil
 }
 
 // loadStartFlowConfig builds the running configuration for a start-config
@@ -525,12 +377,12 @@ func loadStartFlowConfig(sc *startConfig) (*serv.Config, error) {
 	if dropped := dropAgentChoiceFromEnv(doc); len(dropped) != 0 {
 		log.Warnf("The model chosen during setup is used. Ignoring %s from the environment.", strings.Join(dropped, ", "))
 	}
-	c, err := serv.NewConfig(merged, "yaml")
+	c, err := installationConfig(sc, merged)
 	if err != nil {
 		return nil, fmt.Errorf("stored configuration: %w", err)
 	}
 	// Relative paths, such as the discovery cache, sit beside the store.
-	c.Serv.ConfigPath = sc.localDir()
+	c.Serv.DataDir = sc.localDir()
 	c.SetStore(sc.Store, sc.sealKey())
 	c.SetStoreVersion(version)
 
@@ -619,57 +471,44 @@ func displayListen(listen string) string {
 	return listen
 }
 
-// existingStartConfig loads the start config for commands that read or change
-// a store that must already exist. It never creates one.
 func existingStartConfig(cmd *cobra.Command) (*startConfig, error) {
-	file, ok := usesStartConfig(cmd)
-	if !ok {
-		return nil, errors.New("this directory uses config files, not a start config; edit them with `deeporg config set`")
+	if cmd != nil && cmd.Flags().Changed("path") {
+		return nil, errors.New("--path is for demo data and evaluations only. Use DEEPORG_STORE")
 	}
-	// A server whose store is a database has no start config file: its
-	// settings are in the environment, and the same settings find the store.
-	if _, err := os.Stat(file); err != nil && !storeFromEnvIsPostgres() {
-		return nil, fmt.Errorf("no start config at %s; run `deeporg` once to create it", file)
+	sc, err := loadStartConfig()
+	if err != nil {
+		return nil, err
 	}
-	return loadStartConfig(file)
+	if !serv.StoreIsPostgres(sc.Store) {
+		if _, err := os.Stat(sc.Store); err != nil {
+			return nil, fmt.Errorf("open DeepORG store: %w", err)
+		}
+	}
+	return sc, nil
 }
 
-func configImportCmd() *cobra.Command {
-	return &cobra.Command{
-		Use:   "import <file>",
-		Short: "Load a configuration file into the store",
-		Long: `Replace the configuration kept in the store with the contents of a YAML file.
-
-The file uses the same settings as a config file, without the ones that belong
-to the start config (mode, auth, host_port, artifacts, secrets). A running
-DeepORG notices the change within a few seconds and restarts itself to load it.
-
-Examples:
-  deeporg config import sources.yml
-  deeporg config export > backup.yml`,
-		Args: cobra.ExactArgs(1),
-		Run: func(cmd *cobra.Command, args []string) {
-			sc, err := existingStartConfig(cmd)
-			if err != nil {
-				log.Fatalf("%s", err)
-			}
-			version, err := serv.StoredConfigVersion(context.Background(), sc.Store)
-			if err != nil {
-				log.Fatalf("%s", err)
-			}
-			raw, err := os.ReadFile(args[0])
-			if err != nil {
-				log.Fatalf("%s", err)
-			}
-			if _, err := importStoredConfig(context.Background(), sc, string(raw), version); err != nil {
-				if errors.Is(err, serv.ErrStoredConfigChanged) {
-					log.Fatalf("the stored configuration changed while importing; run the command again")
-				}
-				log.Fatalf("%s: %s", args[0], err)
-			}
-			fmt.Printf("Stored the configuration from %s. A running DeepORG loads it within a few seconds.\n", args[0])
-		},
-	}
+func configCmd() *cobra.Command {
+	cmd := &cobra.Command{Use: "config", Short: "Manage the encrypted DeepORG database settings"}
+	cmd.AddCommand(configExportCmd(), &cobra.Command{Use: "apply", Short: "Replace settings from standard input with version checking", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {
+		sc, err := existingStartConfig(cmd)
+		if err != nil {
+			return err
+		}
+		version, err := serv.StoredConfigVersion(cmd.Context(), sc.Store)
+		if err != nil {
+			return err
+		}
+		raw, err := io.ReadAll(io.LimitReader(cmd.InOrStdin(), (4<<20)+1))
+		if err != nil {
+			return err
+		}
+		if len(raw) > 4<<20 || len(strings.TrimSpace(string(raw))) == 0 {
+			return errors.New("expected a settings document on standard input (up to 4 MiB)")
+		}
+		_, err = importStoredConfig(cmd.Context(), sc, string(raw), version)
+		return err
+	}})
+	return cmd
 }
 
 func importStoredConfig(ctx context.Context, sc *startConfig, doc, expectedVersion string) (string, error) {
@@ -682,7 +521,11 @@ func importStoredConfig(ctx context.Context, sc *startConfig, doc, expectedVersi
 	if err != nil {
 		return "", err
 	}
-	if _, err := serv.NewConfig(merged, "yaml"); err != nil {
+	cfg, err := installationConfig(sc, merged)
+	if err != nil {
+		return "", err
+	}
+	if err := cfg.NormalizeSources(); err != nil {
 		return "", err
 	}
 	return serv.WriteStoredConfigIfVersion(ctx, sc.Store, sc.sealKey(), doc, expectedVersion)
@@ -692,7 +535,7 @@ func configExportCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "export",
 		Short: "Print the configuration kept in the store",
-		Long:  "Print the configuration document kept in the store, as YAML. Redirect it to a file to keep a copy. Database passwords in it are as they were given; treat the output as a secret.",
+		Long:  "Print the configuration document kept in the store, as YAML. Redirect it to a file to keep a copy. Source credentials are opaque references bound to this installation. Protect the store and its key when backing up.",
 		Args:  cobra.NoArgs,
 		Run: func(cmd *cobra.Command, args []string) {
 			sc, err := existingStartConfig(cmd)

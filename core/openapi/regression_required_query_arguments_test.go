@@ -43,10 +43,11 @@ paths:
 	}{
 		{name: "missing", wantError: true},
 		{name: "provided", args: map[string]string{"tenantId": "tenant-7"}},
-		{name: "configured default", defaults: map[string]string{"tenantid": "tenant-7"}},
+		{name: "configured default", defaults: map[string]string{"tenantId": "tenant-7"}},
+		{name: "wrong case", defaults: map[string]string{"tenantid": "tenant-7"}, wantError: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			loaded, err := Load(LoaderOptions{SpecsDir: t.TempDir()}, map[string]SpecConfig{"records": {Document: document, Operations: map[string]OperationOverride{"listRecords": {Defaults: tc.defaults}}}}, nil)
+			loaded, err := loadTestSpecs(map[string]SpecConfig{"records": {Document: document, Operations: map[string]OperationOverride{"listRecords": {Defaults: tc.defaults}}}}, nil)
 			if err != nil {
 				t.Fatal(err)
 			}

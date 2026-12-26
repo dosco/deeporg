@@ -8,7 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/dosco/graphjin/core/v3"
+	"github.com/dosco/graphjin/core/v4"
 )
 
 const managedArtifactRelativePath = ".graphjin/artifacts.sqlite3"
@@ -49,10 +49,10 @@ func (s *graphjinService) initManagedArtifactStore() error {
 		runtime := cloneCoreConfig(s.conf().Core)
 		s.setRuntimeCore(&runtime)
 	}
-	if s.runtimeCore().Databases == nil {
-		s.runtimeCore().Databases = make(map[string]core.DatabaseConfig)
+	if s.runtimeCore().Resolved.Databases == nil {
+		s.runtimeCore().Resolved.Databases = make(map[string]core.DatabaseConfig)
 	}
-	s.runtimeCore().Databases[name] = core.DatabaseConfig{
+	s.runtimeCore().Resolved.Databases[name] = core.DatabaseConfig{
 		Type:         "sqlite",
 		Path:         path,
 		MaxOpenConns: 1,
@@ -65,7 +65,7 @@ func (s *graphjinService) initManagedArtifactStore() error {
 	if s.conf().Core.Mode == "agentic" && s.threadsEnabled() && s.conf().storePath == "" {
 		// Threads, runs and watches are shared state; a private sqlite file
 		// gives every replica its own copy of them.
-		s.log.Warn("The managed artifact store is a local sqlite file, so agent threads are not shared between replicas. Point artifacts.source at a shared Postgres or MySQL source before running more than one replica.")
+		s.log.Warn("The managed artifact store is a local sqlite file, so agent threads are not shared between replicas. Set DEEPORG_STORE to a shared PostgreSQL database before running more than one replica.")
 	}
 	return nil
 }
@@ -84,10 +84,10 @@ func (s *graphjinService) initManagedPostgresStore(name string) error {
 		runtime := cloneCoreConfig(s.conf().Core)
 		s.setRuntimeCore(&runtime)
 	}
-	if s.runtimeCore().Databases == nil {
-		s.runtimeCore().Databases = make(map[string]core.DatabaseConfig)
+	if s.runtimeCore().Resolved.Databases == nil {
+		s.runtimeCore().Resolved.Databases = make(map[string]core.DatabaseConfig)
 	}
-	s.runtimeCore().Databases[name] = core.DatabaseConfig{Type: "postgres", ConnString: store}
+	s.runtimeCore().Resolved.Databases[name] = core.DatabaseConfig{Type: "postgres", ConnString: store}
 	s.runtimeCore().Artifacts.Source = name
 	s.dbs()[name] = db
 	s.setManagedArtifactDB(name)

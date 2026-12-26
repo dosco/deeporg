@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/dosco/graphjin/tests/v3/hostedemu/snowflake/catalog"
+	"github.com/dosco/graphjin/tests/v4/hostedemu/snowflake/catalog"
 	_ "github.com/duckdb/duckdb-go/v2"
 )
 

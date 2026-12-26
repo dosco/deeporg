@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dosco/graphjin/serv/v3"
+	"github.com/dosco/graphjin/serv/v4"
 )
 
 // freePort grabs an ephemeral port from the kernel and releases it so the

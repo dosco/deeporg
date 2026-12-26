@@ -32,33 +32,42 @@ actions:
 curl -fsSL https://deeporg.io/install.sh | bash
 ```
 
+Follow the [quick start](/start/quick-start/) to set the installation key and connect a database. This example shows the source in the [stored settings](/configure/how-it-works/).
+
 ```yaml
-# config/dev.yml: Apache Cassandra
-database:
-  type: cassandra
-  connection_string: cassandra://10.0.0.1,10.0.0.2
-  dbname: shop                 # the keyspace
-  user: ${CASSANDRA_USER}
-  password: ${CASSANDRA_PASSWORD}
-  consistency: LOCAL_QUORUM    # the default
+# Source: Apache Cassandra
+sources:
+  - name: app
+    kind: database
+    type: cassandra
+    connection_string: cassandra://10.0.0.1,10.0.0.2
+    dbname: shop                 # the keyspace
+    user: example-cassandra-user
+    password: example-cassandra-password
+    consistency: LOCAL_QUORUM    # the default
 ```
 
 Amazon Keyspaces needs TLS on port 9142 and service-specific credentials. Its certificate authority is already in the system trust store:
 
+Follow the [quick start](/start/quick-start/) to set the installation key and connect a database. This example shows the source in the [stored settings](/configure/how-it-works/).
+
 ```yaml
-# config/dev.yml: Amazon Keyspaces
-database:
-  type: cassandra
-  host: cassandra.us-east-1.amazonaws.com
-  port: 9142
-  dbname: shop
-  user: ${KEYSPACES_USER}
-  password: ${KEYSPACES_PASSWORD}
-  enable_tls: true
-  consistency: LOCAL_QUORUM
+# Source: Amazon Keyspaces
+sources:
+  - name: app
+    kind: database
+    type: cassandra
+    host: cassandra.us-east-1.amazonaws.com
+    port: 9142
+    dbname: shop
+    user: example-keyspaces-user
+    password: example-keyspaces-password
+    enable_tls: true
+    consistency: LOCAL_QUORUM
 ```
 
 ```bash
+# Start with the same DEEPORG_SECRET_KEY on every run.
 deeporg serve
 ```
 
@@ -67,8 +76,8 @@ deeporg serve
 {{< band label="Your AI client" title="Add it to Claude Code or Codex." >}}
 
 ```bash
-claude mcp add deeporg -- deeporg mcp --path /absolute/path/to/config
-codex mcp add deeporg -- deeporg mcp --path /absolute/path/to/config
+deeporg mcp add claude
+deeporg mcp add codex
 ```
 
 Your client's model does the reasoning; DeepORG supplies the catalog, checks each query and runs it.

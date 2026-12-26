@@ -32,9 +32,9 @@ paths:
             application/json:
               schema: {type: array, items: {type: object, properties: {id: {type: integer}}}}
 `, srv.URL)
-	loaded, err := Load(LoaderOptions{SpecsDir: t.TempDir()}, map[string]SpecConfig{"teams": {
+	loaded, err := loadTestSpecs(map[string]SpecConfig{"teams": {
 		Document:   document,
-		Operations: map[string]OperationOverride{"get_teams_teamid_members": {ExposeTopLevel: true, ExposeAs: "team_members", Defaults: map[string]string{"teamid": "team-7"}}},
+		Operations: map[string]OperationOverride{"get_teams_teamId_members": {ExposeTopLevel: true, ExposeAs: "team_members", Defaults: map[string]string{"teamId": "team-7"}}},
 	}}, nil)
 	if err != nil {
 		t.Fatal(err)

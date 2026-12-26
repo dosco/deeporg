@@ -8,20 +8,18 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/dosco/graphjin/core/v3"
-	"github.com/dosco/graphjin/core/v3/openapi"
-	"github.com/dosco/graphjin/serv/v3"
+	"github.com/dosco/graphjin/core/v4"
+	"github.com/dosco/graphjin/core/v4/openapi"
+	"github.com/dosco/graphjin/serv/v4"
 )
 
 func openAPIQueryRegressionConfig(t *testing.T, databaseType, upstreamURL string, timeout time.Duration) *core.Config {
 	t.Helper()
-	specsDir := t.TempDir()
 	spec := fmt.Sprintf(`
 openapi: "3.0.0"
 info: { title: Query Regression, version: "1.0.0" }
@@ -59,23 +57,19 @@ paths:
                   id: { type: string }
                   warningCount: { type: integer }
 `, upstreamURL)
-	if err := os.WriteFile(filepath.Join(specsDir, "regression.yaml"), []byte(spec), 0o600); err != nil {
-		t.Fatal(err)
-	}
 	return newConfig(&core.Config{
-		Mode:                 "dev",
-		DBType:               databaseType,
-		DisableAllowList:     true,
+		Mode: "agentic",
+
 		DBSchemaPollDuration: -1,
 		DefaultLimit:         10,
 		Sources: []core.SourceConfig{
 			{Name: core.DefaultDBName, Kind: "database", Type: databaseType, Default: true, Access: core.SourceAccessConfig{Read: core.AccessModePublic}},
 			{
-				Name: "upstream", Kind: "api", SpecsDir: specsDir,
+				Name: "upstream", Kind: "api",
 				Access: core.SourceAccessConfig{Read: core.AccessModePublic},
 				Specs: map[string]openapi.SpecConfig{
 					"regression": {
-						Timeout: timeout,
+						Document: spec, Timeout: timeout,
 						Joins: map[string]openapi.JoinConfig{
 							"getProject": {ParentTable: "users", ParentColumn: "id", Param: "id", ExposeAs: "live"},
 						},
@@ -208,8 +202,8 @@ func TestOpenAPITimeoutReturnsHTTPPartialDataAndError(t *testing.T) {
 	conf := openAPIQueryRegressionConfig(t, "sqlite", upstream.URL, 40*time.Millisecond)
 	gjs, err := serv.NewGraphJinService(&serv.Config{
 		Core: *conf,
-		Serv: serv.Serv{ConfigPath: t.TempDir(), MCP: serv.MCPConfig{Disable: true}},
-	}, serv.OptionSetDB(appDB))
+		Serv: serv.Serv{DataDir: t.TempDir(), MCP: serv.MCPConfig{Disable: true}},
+	}, serv.OptionSetDatabases(map[string]*sql.DB{core.DefaultDBName: appDB}))
 	if err != nil {
 		_ = appDB.Close()
 		t.Fatal(err)

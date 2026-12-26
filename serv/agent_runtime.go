@@ -8,8 +8,8 @@ import (
 	"strings"
 	"time"
 
-	gjagent "github.com/dosco/graphjin/agent/v3"
-	"github.com/dosco/graphjin/core/v3"
+	gjagent "github.com/dosco/graphjin/agent/v4"
+	"github.com/dosco/graphjin/core/v4"
 )
 
 const modelCredentialsRequiredCode = "model_credentials_required"
@@ -36,7 +36,7 @@ func (c *Config) agentOnlyMCP() bool {
 // assignment and a field added to the agent config can no longer be dropped
 // here by omission. It used to be a field-by-field literal, which is how
 // show_thoughts was settable, bound to GJ_AGENT_SHOW_THOUGHTS, populated by
-// viper — and inert for every episode ever recorded. Only the service-side
+// the decoder and ignored during recording. Only the service-side
 // normalization is layered on top.
 func agentConfigFromService(conf *Config) gjagent.Config {
 	if conf == nil {
@@ -667,7 +667,7 @@ func annotateAgentPolicyErrors(out any) any {
 }
 
 func (r *serviceAgentRuntime) requireCatalogAccess(ctx context.Context) error {
-	if r == nil || r.service == nil || r.service.conf() == nil || !r.service.conf().Core.IsSourcesUsed() {
+	if r == nil || r.service == nil || r.service.conf() == nil {
 		return nil
 	}
 	if r.service.sourceModeRootAccessAllowed("gj_catalog", runtimeRoleClass(ctx)) {

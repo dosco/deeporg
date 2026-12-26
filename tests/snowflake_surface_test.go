@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dosco/graphjin/core/v3"
+	"github.com/dosco/graphjin/core/v4"
 	"github.com/stretchr/testify/require"
 )
 
@@ -16,7 +16,7 @@ func TestSnowflakeLowercaseEndToEnd(t *testing.T) {
 		t.Skip("snowflake-only test")
 	}
 
-	conf := newConfig(&core.Config{DBType: dbType, DisableAllowList: true})
+	conf := newConfig(&core.Config{})
 	gj, err := core.NewGraphJin(conf, db)
 	require.NoError(t, err)
 	defer gj.Close()
@@ -34,7 +34,7 @@ func TestSnowflakeTypenameMatchesUserCase(t *testing.T) {
 		t.Skip("snowflake-only test")
 	}
 
-	conf := newConfig(&core.Config{DBType: dbType, DisableAllowList: true})
+	conf := newConfig(&core.Config{})
 	gj, err := core.NewGraphJin(conf, db)
 	require.NoError(t, err)
 	defer gj.Close()
@@ -50,7 +50,7 @@ func TestSnowflakeGroupByAutoDerive(t *testing.T) {
 		t.Skip("snowflake-only test")
 	}
 
-	conf := newConfig(&core.Config{DBType: dbType, DisableAllowList: true})
+	conf := newConfig(&core.Config{})
 	gj, err := core.NewGraphJin(conf, db)
 	require.NoError(t, err)
 	defer gj.Close()
@@ -67,7 +67,7 @@ func TestSnowflakeMutationWithPK(t *testing.T) {
 		t.Skip("snowflake-only test")
 	}
 
-	conf := newConfig(&core.Config{DBType: dbType, DisableAllowList: true})
+	conf := newConfig(&core.Config{})
 	gj, err := core.NewGraphJin(conf, db)
 	require.NoError(t, err)
 	defer gj.Close()
@@ -88,7 +88,7 @@ func TestSnowflakeIncludeDirectiveEmptyProjection(t *testing.T) {
 		t.Skip("snowflake-only test")
 	}
 
-	conf := newConfig(&core.Config{DBType: dbType, DisableAllowList: true})
+	conf := newConfig(&core.Config{})
 	gj, err := core.NewGraphJin(conf, db)
 	require.NoError(t, err)
 	defer gj.Close()
@@ -105,7 +105,7 @@ func TestSnowflakeClusteredTableEndToEnd(t *testing.T) {
 		t.Skip("snowflake-only test")
 	}
 
-	conf := newConfig(&core.Config{DBType: dbType, DisableAllowList: true})
+	conf := newConfig(&core.Config{})
 	gj, err := core.NewGraphJin(conf, db)
 	require.NoError(t, err)
 	defer gj.Close()
@@ -121,7 +121,7 @@ func TestSnowflakeVarcharPKMutation(t *testing.T) {
 		t.Skip("snowflake-only test")
 	}
 
-	conf := newConfig(&core.Config{DBType: dbType, DisableAllowList: true})
+	conf := newConfig(&core.Config{})
 	gj, err := core.NewGraphJin(conf, db)
 	require.NoError(t, err)
 	defer gj.Close()
@@ -138,7 +138,7 @@ func TestSnowflakeFKDiscoveryLive(t *testing.T) {
 		t.Skip("snowflake-only test")
 	}
 
-	conf := newConfig(&core.Config{DBType: dbType, DisableAllowList: true})
+	conf := newConfig(&core.Config{})
 	gj, err := core.NewGraphJin(conf, db)
 	require.NoError(t, err)
 	defer gj.Close()
@@ -157,7 +157,7 @@ func TestSnowflakeOrderByAlias(t *testing.T) {
 		t.Skip("snowflake-only test")
 	}
 
-	conf := newConfig(&core.Config{DBType: dbType, DisableAllowList: true})
+	conf := newConfig(&core.Config{})
 	gj, err := core.NewGraphJin(conf, db)
 	require.NoError(t, err)
 	defer gj.Close()
@@ -186,7 +186,7 @@ func TestSnowflakePhysicalIdentifierIsolation(t *testing.T) {
 		_, err = db.Exec(`INSERT INTO ` + fixture.table + ` VALUES (1, 'original')`)
 		require.NoError(t, err)
 	}
-	conf := newConfig(&core.Config{DBType: dbType, DisableAllowList: true})
+	conf := newConfig(&core.Config{})
 	conf.DBSchemaPollDuration = 5 * time.Second
 	gj, err := core.NewGraphJin(conf, db)
 	require.NoError(t, err)

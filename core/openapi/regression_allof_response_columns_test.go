@@ -67,7 +67,7 @@ components:
             id: {description: inherited identifier}
             name: {type: string}
 `, srv.URL)
-	loaded, err := Load(LoaderOptions{SpecsDir: t.TempDir()}, map[string]SpecConfig{"records": {Document: document}}, nil)
+	loaded, err := loadTestSpecs(map[string]SpecConfig{"records": {Document: document}}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

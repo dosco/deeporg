@@ -12,15 +12,15 @@ import (
 	"strings"
 	"time"
 
-	gjagent "github.com/dosco/graphjin/agent/v3"
-	"github.com/dosco/graphjin/core/v3"
-	"github.com/dosco/graphjin/serv/v3/internal/mcpcompat/mcp"
+	gjagent "github.com/dosco/graphjin/agent/v4"
+	"github.com/dosco/graphjin/core/v4"
+	"github.com/dosco/graphjin/serv/v4/internal/mcpcompat/mcp"
 )
 
 // Configuration changes through an agent only as a change an admin approves.
 //
 // An admin changes configuration directly from the console's admin pages, the
-// deeporg CLI on the server, or the config files. An agent acting for an
+// deeporg CLI on the server. An agent acting for an
 // admin (the lead, its data agents, a routine the admin owns, an MCP client
 // signed in as the admin on a deployed server) may only propose a change: it
 // is validated without being applied and held as a gj_approval showing what
@@ -61,7 +61,7 @@ var (
 	// errAgentConfigChange refuses an agent's config write that was not
 	// proposed for approval.
 	errAgentConfigChange = errors.New("configuration changes from an agent are blocked unless held for an admin's approval: " +
-		"an admin approves the held change, or makes it from the console's admin pages, the deeporg CLI on the server, or the config files")
+		"an admin approves the held change, or makes it from the console's admin pages, the deeporg CLI on the server")
 )
 
 // configWriteAction reports whether a capability action changes configuration.
@@ -81,15 +81,6 @@ func configChangeActions(actions []string) (touches, only bool) {
 		}
 	}
 	return touches, touches && only
-}
-
-// mcpCallerIsAgent reports whether an MCP client on this server is treated
-// as an agent. On a deployed server (agentic or prod) it always is: it acts
-// for whoever connected it. In dev mode, the API-only service, the client is
-// the developer's own tool editing their own project's dev.yml, as an editor
-// would, so the dev config tools keep working there.
-func mcpCallerIsAgent(conf *Config) bool {
-	return effectiveMode(conf) != modeDev
 }
 
 // --- proposing ----------------------------------------------------------------
@@ -180,11 +171,11 @@ func (s *graphjinService) proposeConfigChange(ctx context.Context, query string,
 		return configRefusal(errors.New("configuration changes are blocked: the agent is read-only on this server")), nil, nil
 	}
 	if controlPlaneTableReadOnly(s.conf(), s.metadataDB(), "gj_config") {
-		return configRefusal(errors.New("configuration changes are blocked on this server: gj_config is read-only, so the agent cannot propose one; an admin changes the config files instead")), nil, nil
+		return configRefusal(errors.New("configuration changes are blocked on this server: gj_config is read-only, so the agent cannot propose one; an admin updates the stored settings")), nil, nil
 	}
 	if !s.approvalsEnabled() {
 		return configRefusal(errors.New("configuration changes from an agent are blocked on this server: it cannot hold a change for an admin's approval; " +
-			"an admin makes the change from the console's admin pages, the deeporg CLI on the server, or the config files")), nil, nil
+			"an admin makes the change from the console's admin pages, the deeporg CLI on the server")), nil, nil
 	}
 
 	fingerprint, revision := s.configFingerprint(), ""
@@ -265,7 +256,7 @@ func (s *graphjinService) proposeConfigChange(ctx context.Context, query string,
 	varsJSON := string(varsRaw)
 	actions := []string{"gj_config.update"}
 	role := runtimeRoleClass(ctx)
-	accountID, _ := identityVarString(ctx, "account_id")
+	accountID := workAccountID(ctx)
 	hash := approvalHash(query, varsJSON, namespace, ownerID, role)
 	ref := runThreadFrom(ctx)
 	now := time.Now().UTC()
@@ -436,17 +427,12 @@ func (s *graphjinService) applyConfigApproval(ctx context.Context, row map[strin
 		res, err := ms.handleUpdateCurrentConfig(ctx, mcp.CallToolRequest{Params: mcp.CallToolParams{Arguments: args}})
 		return mcpResultPayload(res, err)
 	}
-	var payload map[string]any
-	if s.conf().Core.IsSourcesUsed() {
-		revision := stringFromAny(mapFromAny(parseJSONValue(stringMapValue(row, "preview_json")))["catalog_revision"])
-		previewed := run("preview", "", revision)
-		if previewed["success"] == false || stringFromAny(previewed["preview_id"]) == "" {
-			return approvalStatusFailed, "", firstPayloadError(previewed)
-		}
-		payload = run("apply", stringFromAny(previewed["preview_id"]), revision)
-	} else {
-		payload = run("apply", "", "")
+	revision := stringFromAny(mapFromAny(parseJSONValue(stringMapValue(row, "preview_json")))["catalog_revision"])
+	previewed := run("preview", "", revision)
+	if previewed["success"] == false || stringFromAny(previewed["preview_id"]) == "" {
+		return approvalStatusFailed, "", firstPayloadError(previewed)
 	}
+	payload := run("apply", stringFromAny(previewed["preview_id"]), revision)
 	raw, _ := json.Marshal(redactConfigJSON(cloneJSONValue(payload)))
 	if payload["success"] == false || payload["applied"] == false {
 		return approvalStatusFailed, string(raw), firstPayloadError(payload)

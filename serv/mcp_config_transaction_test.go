@@ -5,20 +5,16 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
-	"os"
 	"path/filepath"
 	"sort"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/dosco/graphjin/core/v3"
-	"github.com/dosco/graphjin/core/v3/featurecap"
-	"github.com/dosco/graphjin/core/v3/sourcecap"
-	"github.com/spf13/afero"
-	"github.com/spf13/viper"
-	"go.opentelemetry.io/otel"
-	"go.uber.org/zap/zaptest"
+	"github.com/dosco/graphjin/core/v4"
+	"github.com/dosco/graphjin/core/v4/featurecap"
+	"github.com/dosco/graphjin/core/v4/sourcecap"
+	"github.com/dosco/graphjin/serv/v4/internal/mcpcompat/mcp"
 	_ "modernc.org/sqlite"
 )
 
@@ -102,16 +98,9 @@ func TestHandleUpdateCurrentConfig_TransactionalFailureLeavesLiveStateUntouched(
 
 	oldGJ := ms.service.gj()
 	oldDB := ms.service.dbs()["main"]
-	oldPath := ms.service.conf().Core.Databases["main"].Path
+	oldPath := ms.service.conf().Core.Resolved.Databases["main"].Path
 
-	res, err := ms.handleUpdateCurrentConfig(context.Background(), newToolRequest(map[string]any{
-		"databases": map[string]any{
-			"main": map[string]any{
-				"type": "sqlite",
-				"path": emptyPath,
-			},
-		},
-	}))
+	res, err := previewAndApply(t, ms, newToolRequest(replaceMainSource(emptyPath)))
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -132,7 +121,7 @@ func TestHandleUpdateCurrentConfig_TransactionalFailureLeavesLiveStateUntouched(
 	if ms.service.dbs()["main"] != oldDB {
 		t.Fatal("expected live database handle to remain unchanged on staged failure")
 	}
-	if got := ms.service.conf().Core.Databases["main"].Path; got != oldPath {
+	if got := ms.service.conf().Core.Resolved.Databases["main"].Path; got != oldPath {
 		t.Fatalf("expected live config path %q to remain unchanged, got %q", oldPath, got)
 	}
 	if err := oldDB.Ping(); err != nil {
@@ -140,366 +129,56 @@ func TestHandleUpdateCurrentConfig_TransactionalFailureLeavesLiveStateUntouched(
 	}
 }
 
-func TestHandleUpdateCurrentConfig_StagedFailureDoesNotSaveConfigFile(t *testing.T) {
-	livePath := createSQLiteDBFile(t, "live.sqlite3", true)
-	emptyPath := createSQLiteDBFile(t, "empty.sqlite3", false)
-
-	confPath := filepath.Join(t.TempDir(), "dev.yml")
-	before := []byte("app_name: test\n")
-	if err := os.WriteFile(confPath, before, 0o644); err != nil {
-		t.Fatalf("write config file: %v", err)
-	}
-
-	v := viper.New()
-	v.SetConfigFile(confPath)
-	v.SetConfigType("yaml")
-	if err := v.ReadInConfig(); err != nil {
-		t.Fatalf("read config file: %v", err)
-	}
-
-	ms := newTransactionalConfigMCPServerWithOptions(t, livePath, false, v)
-	res, err := ms.handleUpdateCurrentConfig(context.Background(), newToolRequest(map[string]any{
-		"databases": map[string]any{
-			"main": map[string]any{
-				"type": "sqlite",
-				"path": emptyPath,
-			},
-		},
-	}))
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-
-	var out ConfigUpdateResult
-	if err := json.Unmarshal([]byte(assertToolSuccess(t, res)), &out); err != nil {
-		t.Fatalf("decode response: %v", err)
-	}
-	if out.Success {
-		t.Fatalf("expected staged update to fail, got %+v", out)
-	}
-
-	after, err := os.ReadFile(confPath)
-	if err != nil {
-		t.Fatalf("read config file: %v", err)
-	}
-	if string(after) != string(before) {
-		t.Fatalf("expected failed staged update to leave config file untouched\nbefore:\n%s\nafter:\n%s", before, after)
+func TestLegacyProviderPatchesAreRejected(t *testing.T) {
+	ms := newTransactionalConfigMCPServer(t, createSQLiteDBFile(t, "main.sqlite3", true))
+	before := ms.service.gj()
+	for _, key := range append(removedProviderKeys, "remove_databases") {
+		out := applyConfigUpdate(t, ms, map[string]any{"mode": "validate", key: map[string]any{}, "blocklist": []any{"private_notes"}})
+		if out.Valid || out.Success || !strings.Contains(strings.Join(out.Errors, " "), key) || ms.service.gj() != before {
+			t.Fatalf("old setting %q was not rejected: %+v", key, out)
+		}
 	}
 }
 
-func TestHandleUpdateCurrentConfig_RejectsPlaintextSecretWithoutKeystoreKey(t *testing.T) {
+func TestHandleUpdateCurrentConfig_RejectsPlaintextSecretWithoutStore(t *testing.T) {
 	livePath := createSQLiteDBFile(t, "live.sqlite3", true)
 	replacementPath := createSQLiteDBFile(t, "replacement.sqlite3", true)
 	ms := newTransactionalConfigMCPServer(t, livePath)
 
 	out := applyConfigUpdate(t, ms, map[string]any{
-		"databases": map[string]any{
-			"main": map[string]any{
-				"type":              "sqlite",
-				"connection_string": replacementPath,
-			},
-		},
+		"mode": "validate", "update_sources": []any{map[string]any{
+			"name": "main", "kind": "database", "type": "sqlite", "connection_string": replacementPath,
+		}},
 	})
 	if out.Success {
-		t.Fatalf("expected missing keystore key rejection, got %+v", out)
+		t.Fatalf("expected missing database store rejection, got %+v", out)
 	}
-	if len(out.Errors) == 0 || !strings.Contains(out.Errors[0], "secrets.keystore.key") {
-		t.Fatalf("expected secrets.keystore.key error, got %+v", out.Errors)
+	if len(out.Errors) == 0 || !strings.Contains(out.Errors[0], "encrypted database store") {
+		t.Fatalf("expected encrypted database store error, got %+v", out.Errors)
 	}
-	if got := ms.service.conf().Core.Databases["main"].ConnString; got != "" {
+	if got := ms.service.conf().Core.Resolved.Databases["main"].ConnString; got != "" {
 		t.Fatalf("expected persisted config to remain unchanged, got connection_string %q", got)
 	}
-	if got := ms.service.conf().Core.Databases["main"].Path; got != livePath {
+	if got := ms.service.conf().Core.Resolved.Databases["main"].Path; got != livePath {
 		t.Fatalf("expected live path %q to remain unchanged, got %q", livePath, got)
 	}
 }
 
-func TestHandleUpdateCurrentConfig_RejectsPlaintextSecretWithInvalidKeystoreKey(t *testing.T) {
-	livePath := createSQLiteDBFile(t, "live.sqlite3", true)
-	replacementPath := createSQLiteDBFile(t, "replacement.sqlite3", true)
-	ms := newTransactionalConfigMCPServer(t, livePath)
-	ms.service.conf().Secrets.Keystore.Key = "not-base64"
-	ms.service.conf().Secrets.Keystore.Path = filepath.Join(t.TempDir(), "secrets.enc.yml")
-
-	out := applyConfigUpdate(t, ms, map[string]any{
-		"databases": map[string]any{
-			"main": map[string]any{
-				"type":              "sqlite",
-				"connection_string": replacementPath,
-			},
-		},
-	})
-	if out.Success {
-		t.Fatalf("expected invalid keystore key rejection, got %+v", out)
-	}
-	if len(out.Errors) == 0 || !strings.Contains(out.Errors[0], "32 bytes") {
-		t.Fatalf("expected 32-byte key error, got %+v", out.Errors)
-	}
-	if got := ms.service.conf().Core.Databases["main"].Path; got != livePath {
-		t.Fatalf("expected live path %q to remain unchanged, got %q", livePath, got)
-	}
-}
-
-func TestHandleUpdateCurrentConfig_SealsPlaintextSecretHydratesRuntimeAndSavesRefs(t *testing.T) {
-	livePath := createSQLiteDBFile(t, "live.sqlite3", true)
-	replacementPath := createSQLiteDBFile(t, "replacement.sqlite3", true)
-
-	confPath := filepath.Join(t.TempDir(), "dev.yml")
-	if err := os.WriteFile(confPath, []byte("app_name: test\n"), 0o644); err != nil {
-		t.Fatalf("write config file: %v", err)
-	}
-	v := viper.New()
-	v.SetConfigFile(confPath)
-	v.SetConfigType("yaml")
-	if err := v.ReadInConfig(); err != nil {
-		t.Fatalf("read config file: %v", err)
-	}
-	ms := newTransactionalConfigMCPServerWithOptions(t, livePath, false, v)
-	keystorePath := filepath.Join(t.TempDir(), "secrets.enc.yml")
-	ms.service.conf().Secrets.Keystore.Key = testKeystoreKey(4)
-	ms.service.conf().Secrets.Keystore.Path = keystorePath
-
-	out := applyConfigUpdate(t, ms, map[string]any{
-		"databases": map[string]any{
-			"main": map[string]any{
-				"type":              "sqlite",
-				"connection_string": replacementPath,
-			},
-		},
-	})
-	if !out.Success {
-		t.Fatalf("expected config update to succeed, got %+v", out)
-	}
-	ref := "gjsecret://databases/main/connection_string"
-	if got := ms.service.conf().Core.Databases["main"].ConnString; got != ref {
-		t.Fatalf("persisted connection string = %q, want %q", got, ref)
-	}
-	if got := ms.service.runtimeCore().Databases["main"].ConnString; got != replacementPath {
-		t.Fatalf("runtime connection string = %q, want %q", got, replacementPath)
-	}
-
-	savedConfig, err := os.ReadFile(confPath)
-	if err != nil {
-		t.Fatalf("read saved config: %v", err)
-	}
-	if strings.Contains(string(savedConfig), replacementPath) {
-		t.Fatalf("saved config leaked plaintext path:\n%s", string(savedConfig))
-	}
-	if !strings.Contains(string(savedConfig), ref) {
-		t.Fatalf("saved config missing secret ref %q:\n%s", ref, string(savedConfig))
-	}
-	savedKeystore, err := os.ReadFile(keystorePath)
-	if err != nil {
-		t.Fatalf("read keystore: %v", err)
-	}
-	if strings.Contains(string(savedKeystore), replacementPath) {
-		t.Fatalf("keystore leaked plaintext path:\n%s", string(savedKeystore))
-	}
-
-	res, err := ms.handleGetCurrentConfig(context.Background(), newToolRequest(map[string]any{"section": "databases"}))
-	if err != nil {
-		t.Fatalf("get_current_config error: %v", err)
-	}
-	payload := assertToolSuccess(t, res)
-	if strings.Contains(payload, replacementPath) {
-		t.Fatalf("get_current_config leaked plaintext: %s", payload)
-	}
-	if strings.Contains(payload, ref) {
-		t.Fatalf("get_current_config exposed stable secret ref instead of redacting: %s", payload)
-	}
-
-	restartedConf := &Config{
-		Core: core.Config{
-			Databases: map[string]core.DatabaseConfig{
-				"main": {Type: "sqlite", ConnString: ref},
-			},
-		},
-		Serv: Serv{
-			Production: false,
-			Secrets: SecretsConfig{Keystore: KeystoreConfig{
-				Key:  testKeystoreKey(4),
-				Path: keystorePath,
-			}},
-		},
-	}
-	restarted, err := newGraphJinService(restartedConf, nil)
-	if err != nil {
-		t.Fatalf("restart with encrypted ref: %v", err)
-	}
-	t.Cleanup(func() { closeTestService(restarted) })
-	if got := restarted.conf().Core.Databases["main"].ConnString; got != ref {
-		t.Fatalf("restart persisted config = %q, want %q", got, ref)
-	}
-	if got := restarted.runtimeCore().Databases["main"].ConnString; got != replacementPath {
-		t.Fatalf("restart runtime connection string = %q, want %q", got, replacementPath)
-	}
-}
-
-func TestHandleUpdateCurrentConfig_ConfigSaveFailureKeepsRemovedKeystoreEntry(t *testing.T) {
-	livePath := createSQLiteDBFile(t, "live.sqlite3", true)
-	oldPath := createSQLiteDBFile(t, "old.sqlite3", true)
-	confPath := filepath.Join(t.TempDir(), "dev.yml")
-	oldRef := "gjsecret://databases/old/connection_string"
-	before := []byte("databases:\n  main:\n    type: sqlite\n    path: " + livePath + "\n  old:\n    type: sqlite\n    connection_string: " + oldRef + "\n")
-	if err := os.WriteFile(confPath, before, 0o644); err != nil {
-		t.Fatalf("write config file: %v", err)
-	}
-	v := viper.New()
-	v.SetConfigFile(confPath)
-	v.SetConfigType("yaml")
-	if err := v.ReadInConfig(); err != nil {
-		t.Fatalf("read config file: %v", err)
-	}
-
-	ms := newTransactionalConfigMCPServerWithOptions(t, livePath, false, v)
-	keystorePath := filepath.Join(t.TempDir(), "secrets.enc.yml")
-	seedKeystoreRef(t, ms, keystorePath, testKeystoreKey(8), oldRef, oldPath)
-	ms.service.conf().Core.Databases["old"] = core.DatabaseConfig{Type: "sqlite", ConnString: oldRef}
-
-	if err := os.Chmod(confPath, 0o400); err != nil {
-		t.Fatalf("make config read-only: %v", err)
-	}
-	t.Cleanup(func() {
-		_ = os.Chmod(confPath, 0o600)
-	})
-
-	out := applyConfigUpdate(t, ms, map[string]any{
-		"remove_databases": []any{"old"},
-	})
-	if !out.Success {
-		t.Fatalf("expected runtime update to succeed with config save warning, got %+v", out)
-	}
-	if !configUpdateChangesContain(out.Changes, "config save warning") {
-		t.Fatalf("expected config save warning, got changes %+v", out.Changes)
-	}
-
-	after, err := os.ReadFile(confPath)
-	if err != nil {
-		t.Fatalf("read config file: %v", err)
-	}
-	if string(after) != string(before) {
-		t.Fatalf("expected failed config save to leave on-disk config unchanged\nbefore:\n%s\nafter:\n%s", before, after)
-	}
-
-	reopened, err := newLocalKeystore(&Config{Serv: Serv{Secrets: SecretsConfig{Keystore: KeystoreConfig{
-		Key:  testKeystoreKey(8),
-		Path: keystorePath,
-	}}}})
-	if err != nil {
-		t.Fatalf("reopen keystore: %v", err)
-	}
-	got, err := reopened.Open(oldRef)
-	if err != nil {
-		t.Fatalf("expected removed ref to remain after failed config save: %v", err)
-	}
-	if got != oldPath {
-		t.Fatalf("old ref decrypted to %q, want %q", got, oldPath)
-	}
-}
-
-func TestHandleUpdateCurrentConfig_ConfigSaveSuccessPrunesRemovedKeystoreEntry(t *testing.T) {
-	livePath := createSQLiteDBFile(t, "live.sqlite3", true)
-	oldPath := createSQLiteDBFile(t, "old.sqlite3", true)
-	confPath := filepath.Join(t.TempDir(), "dev.yml")
-	oldRef := "gjsecret://databases/old/connection_string"
-	if err := os.WriteFile(confPath, []byte("app_name: test\n"), 0o644); err != nil {
-		t.Fatalf("write config file: %v", err)
-	}
-	v := viper.New()
-	v.SetConfigFile(confPath)
-	v.SetConfigType("yaml")
-	if err := v.ReadInConfig(); err != nil {
-		t.Fatalf("read config file: %v", err)
-	}
-
-	ms := newTransactionalConfigMCPServerWithOptions(t, livePath, false, v)
-	keystorePath := filepath.Join(t.TempDir(), "secrets.enc.yml")
-	seedKeystoreRef(t, ms, keystorePath, testKeystoreKey(9), oldRef, oldPath)
-	ms.service.conf().Core.Databases["old"] = core.DatabaseConfig{Type: "sqlite", ConnString: oldRef}
-
-	out := applyConfigUpdate(t, ms, map[string]any{
-		"remove_databases": []any{"old"},
-	})
-	if !out.Success {
-		t.Fatalf("expected config update to succeed, got %+v", out)
-	}
-
-	savedConfig, err := os.ReadFile(confPath)
-	if err != nil {
-		t.Fatalf("read saved config: %v", err)
-	}
-	if strings.Contains(string(savedConfig), oldRef) {
-		t.Fatalf("saved config still references removed secret ref:\n%s", string(savedConfig))
-	}
-
-	reopened, err := newLocalKeystore(&Config{Serv: Serv{Secrets: SecretsConfig{Keystore: KeystoreConfig{
-		Key:  testKeystoreKey(9),
-		Path: keystorePath,
-	}}}})
-	if err != nil {
-		t.Fatalf("reopen keystore: %v", err)
-	}
-	if _, err := reopened.Open(oldRef); err == nil || !strings.Contains(err.Error(), "not found") {
-		t.Fatalf("expected removed ref to be pruned after successful config save, got %v", err)
-	}
-}
-
-func TestNewGraphJinServiceLoadsPlaintextSecretConfigWithoutKeystoreKey(t *testing.T) {
+func TestNewGraphJinServiceLoadsPlaintextSecretConfigWithoutStore(t *testing.T) {
 	dbPath := createSQLiteDBFile(t, "plaintext.sqlite3", true)
 	conf := &Config{
 		Core: core.Config{
-			Databases: map[string]core.DatabaseConfig{
-				"main": {Type: "sqlite", ConnString: dbPath},
-			},
+			Sources: []core.SourceConfig{{Name: "main", Kind: "database", Type: "sqlite", ConnString: dbPath}},
 		},
-		Serv: Serv{Production: false},
+		Serv: Serv{},
 	}
 	svc, err := newGraphJinService(conf, nil)
 	if err != nil {
 		t.Fatalf("expected plaintext bootstrap config to load without keystore key: %v", err)
 	}
 	t.Cleanup(func() { closeTestService(svc) })
-	if got := svc.runtimeCore().Databases["main"].ConnString; got != dbPath {
+	if got := svc.runtimeCore().Resolved.Databases["main"].ConnString; got != dbPath {
 		t.Fatalf("runtime connection string = %q, want %q", got, dbPath)
-	}
-}
-
-func TestNewGraphJinServiceRequiresKeystoreForEncryptedRefs(t *testing.T) {
-	ref := "gjsecret://databases/main/connection_string"
-	baseCore := core.Config{Databases: map[string]core.DatabaseConfig{
-		"main": {Type: "sqlite", ConnString: ref},
-	}}
-
-	_, err := newGraphJinService(&Config{Core: baseCore, Serv: Serv{Production: false}}, nil)
-	if err == nil || !strings.Contains(err.Error(), "secrets.keystore.key") {
-		t.Fatalf("expected missing key startup error, got %v", err)
-	}
-
-	missingPath := filepath.Join(t.TempDir(), "missing.yml")
-	_, err = newGraphJinService(&Config{
-		Core: baseCore,
-		Serv: Serv{Production: false, Secrets: SecretsConfig{Keystore: KeystoreConfig{
-			Key:  testKeystoreKey(5),
-			Path: missingPath,
-		}}},
-	}, nil)
-	if err == nil || !strings.Contains(err.Error(), "not found") {
-		t.Fatalf("expected missing keystore entry startup error, got %v", err)
-	}
-
-	corruptPath := filepath.Join(t.TempDir(), "corrupt.yml")
-	if err := os.WriteFile(corruptPath, []byte("secrets: ["), 0o600); err != nil {
-		t.Fatalf("write corrupt keystore: %v", err)
-	}
-	_, err = newGraphJinService(&Config{
-		Core: baseCore,
-		Serv: Serv{Production: false, Secrets: SecretsConfig{Keystore: KeystoreConfig{
-			Key:  testKeystoreKey(5),
-			Path: corruptPath,
-		}}},
-	}, nil)
-	if err == nil || !strings.Contains(err.Error(), "parse secrets keystore") {
-		t.Fatalf("expected corrupt keystore startup error, got %v", err)
 	}
 }
 
@@ -511,14 +190,7 @@ func TestHandleUpdateCurrentConfig_TransactionalSuccessSwapsRuntime(t *testing.T
 	oldGJ := ms.service.gj()
 	oldDB := ms.service.dbs()["main"]
 
-	res, err := ms.handleUpdateCurrentConfig(context.Background(), newToolRequest(map[string]any{
-		"databases": map[string]any{
-			"main": map[string]any{
-				"type": "sqlite",
-				"path": replacementPath,
-			},
-		},
-	}))
+	res, err := previewAndApply(t, ms, newToolRequest(replaceMainSource(replacementPath)))
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -536,7 +208,7 @@ func TestHandleUpdateCurrentConfig_TransactionalSuccessSwapsRuntime(t *testing.T
 	if ms.service.dbs()["main"] == oldDB {
 		t.Fatal("expected transactional update to replace the database handle")
 	}
-	if got := ms.service.conf().Core.Databases["main"].Path; got != replacementPath {
+	if got := ms.service.conf().Core.Resolved.Databases["main"].Path; got != replacementPath {
 		t.Fatalf("expected live config path %q, got %q", replacementPath, got)
 	}
 	if ms.service.gj() == nil || !ms.service.gj().SchemaReady() {
@@ -557,7 +229,7 @@ func TestHandleUpdateCurrentConfig_RuntimeReadDisabledStopsRuntimeStore(t *testi
 			},
 			System: core.SystemConfig{Capabilities: map[string]bool{featurecap.KeyRuntimeRead: true}},
 		},
-		Serv: Serv{Production: false},
+		Serv: Serv{},
 	}
 	svc, err := newGraphJinService(conf, nil)
 	if err != nil {
@@ -568,9 +240,8 @@ func TestHandleUpdateCurrentConfig_RuntimeReadDisabledStopsRuntimeStore(t *testi
 	oldStore := &trackingRuntimeStore{name: "tracking"}
 	svc.runtimeEvents = oldStore
 	ms := &mcpServer{
-		service:     svc,
-		ctx:         context.Background(),
-		readOnlyDBs: map[string]bool{},
+		service: svc,
+		ctx:     context.Background(),
 	}
 
 	out := applySourceModeConfigUpdate(t, ms, map[string]any{
@@ -816,7 +487,7 @@ func TestHandleUpdateCurrentConfig_SerializesConcurrentUpdates(t *testing.T) {
 	done := make(chan error, 1)
 	go func() {
 		close(started)
-		res, err := ms.handleUpdateCurrentConfig(context.Background(), newToolRequest(map[string]any{
+		res, err := previewAndApply(t, ms, newToolRequest(map[string]any{
 			"mcp": map[string]any{"allow_raw_queries": true},
 		}))
 		if err != nil {
@@ -857,19 +528,8 @@ func TestHandleUpdateCurrentConfig_SerializesConcurrentUpdates(t *testing.T) {
 	}
 }
 
-func TestHandleUpdateCurrentConfig_MetadataReloadTogglesAutoCodeRelations(t *testing.T) {
-	metadataEnabled := true
-	conf := &Config{Core: core.Config{Metadata: core.MetadataConfig{Enabled: &metadataEnabled}}}
-	_, err := newGraphJinService(conf, nil)
-	if err == nil || !strings.Contains(err.Error(), "system.capabilities.catalog.read") {
-		t.Fatalf("legacy metadata config error = %v, want migration guidance", err)
-	}
-}
-
 func TestHandleUpdateCurrentConfig_MetadataReloadSwitchesCodeDatabasesAndInferDBRefs(t *testing.T) {
-	conf := &Config{Core: core.Config{Databases: map[string]core.DatabaseConfig{
-		"code": {Type: "codesql", Path: t.TempDir()},
-	}}}
+	conf := &Config{Core: core.Config{Sources: []core.SourceConfig{{Name: "code", Kind: "database", Type: "codesql", Path: t.TempDir()}}}}
 	_, err := newGraphJinService(conf, nil)
 	if err == nil || !strings.Contains(err.Error(), "kind: code") {
 		t.Fatalf("legacy codesql config error = %v, want migration guidance", err)
@@ -952,14 +612,12 @@ func newSourceModeConfigMCPServer(t *testing.T, dbPaths map[string]string) *mcpS
 	}
 	conf := &Config{
 		Core: core.Config{
-			Mode:             modeAgentic,
-			Production:       false,
-			DisableAllowList: true,
-			Sources:          sources,
+			Mode: modeAgentic,
+
+			Sources: sources,
 		},
 		Serv: Serv{
-			Production: false,
-			MCP:        MCPConfig{},
+			MCP: MCPConfig{},
 		},
 	}
 	svc, err := newGraphJinService(conf, nil)
@@ -969,26 +627,8 @@ func newSourceModeConfigMCPServer(t *testing.T, dbPaths map[string]string) *mcpS
 	t.Cleanup(func() { closeTestService(svc) })
 
 	return &mcpServer{
-		service:     svc,
-		ctx:         context.Background(),
-		readOnlyDBs: map[string]bool{},
-	}
-}
-
-func seedKeystoreRef(t *testing.T, ms *mcpServer, path, key, ref, plaintext string) {
-	t.Helper()
-
-	ms.service.conf().Secrets.Keystore.Key = key
-	ms.service.conf().Secrets.Keystore.Path = path
-	ks, err := ms.service.localKeystore()
-	if err != nil {
-		t.Fatalf("new keystore: %v", err)
-	}
-	if err := ks.Seal(ref, plaintext); err != nil {
-		t.Fatalf("seal ref: %v", err)
-	}
-	if err := ks.Save(map[string]struct{}{ref: {}}); err != nil {
-		t.Fatalf("save keystore: %v", err)
+		service: svc,
+		ctx:     context.Background(),
 	}
 }
 
@@ -1052,58 +692,39 @@ func cloneConfigUpdateArgs(t *testing.T, args map[string]any) map[string]any {
 }
 
 func newTransactionalConfigMCPServer(t *testing.T, dbPath string) *mcpServer {
-	return newTransactionalConfigMCPServerWithOptions(t, dbPath, true, nil)
+	return newSourceModeConfigMCPServer(t, map[string]string{"main": dbPath})
 }
 
-func newTransactionalConfigMCPServerWithOptions(t *testing.T, dbPath string, production bool, v *viper.Viper) *mcpServer {
+// Changing a source with a global edit exercises the full reload path.
+func replaceMainSource(path string) map[string]any {
+	return map[string]any{
+		"update_sources": []any{map[string]any{"name": "main", "kind": "database", "type": "sqlite", "path": path}},
+		"blocklist":      []any{"private_notes"},
+	}
+}
+
+// Exercise the same two requests as the console, including failures at
+// preview time. Tests of the gate itself still send individual requests.
+func previewAndApply(t *testing.T, ms *mcpServer, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 	t.Helper()
-
-	db, err := sql.Open("sqlite", dbPath)
-	if err != nil {
-		t.Fatalf("open sqlite: %v", err)
+	ctx := context.Background()
+	args := req.GetArguments()
+	args["expected_catalog_revision"] = ms.currentConfigCatalogRevision(ctx)
+	args["mode"] = "preview"
+	res, err := ms.handleUpdateCurrentConfig(ctx, req)
+	if err != nil || res.IsError {
+		return res, err
 	}
-	t.Cleanup(func() {
-		db.Close()
-	})
-
-	conf := &Config{
-		Core: core.Config{
-			DBType:     "sqlite",
-			Production: production,
-			Databases: map[string]core.DatabaseConfig{
-				"main": {
-					Type: "sqlite",
-					Path: dbPath,
-				},
-			},
-		},
-		Serv:  Serv{Production: production},
-		viper: v,
+	var out ConfigUpdateResult
+	if err := json.Unmarshal([]byte(assertToolSuccess(t, res)), &out); err != nil {
+		return nil, err
 	}
-	syncDBFromDatabases(conf)
-
-	fs := newAferoFS(afero.NewMemMapFs(), "/")
-	svc := seedRuntime(&graphjinService{
-
-		fs:     fs,
-		log:    zaptest.NewLogger(t).Sugar(),
-		tracer: otel.Tracer("graphjin-transaction-test"),
-	}, runtimeSnapshot{conf: conf, dbs: map[string]*sql.DB{"main": db}})
-
-	gj, err := core.NewGraphJin(&conf.Core, db, core.OptionSetFS(fs), core.OptionSetDatabases(svc.dbs()))
-	if err != nil {
-		t.Fatalf("init graphjin: %v", err)
+	if !out.Success || !out.Valid || out.PreviewID == "" {
+		return res, nil
 	}
-	t.Cleanup(func() {
-		gj.Close()
-	})
-	svc.setGJ(gj)
-
-	return &mcpServer{
-		service:     svc,
-		ctx:         context.Background(),
-		readOnlyDBs: map[string]bool{},
-	}
+	args["mode"] = "apply"
+	args["preview_id"] = out.PreviewID
+	return ms.handleUpdateCurrentConfig(ctx, req)
 }
 
 type trackingRuntimeStore struct {

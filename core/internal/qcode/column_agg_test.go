@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/dosco/graphjin/core/v3/internal/qcode"
+	"github.com/dosco/graphjin/core/v4/internal/qcode"
 )
 
 // The `<agg>(column: <col>)` spelling is what models naturally write for the

@@ -8,6 +8,8 @@ weight: 22
 
 This page shows every screen you see when you set DeepORG up. Part 1 is your own computer and takes about five minutes. Part 2 puts it on a server so your team can use it. Do Part 1 first even if a server is where you are heading, because the steps on a server are the same ones.
 
+**Coming from DeepORG 3?** Version 4 requires a fresh store for accounts and users. Follow [the instructions for a new store]({{< relref "/start/accounts" >}}#starting-fresh-with-deeporg-4) before you start the new server.
+
 ## Part 1: Set it up on your laptop
 
 ### 1. Install and start
@@ -16,6 +18,8 @@ Run these two commands in a terminal:
 
 ```bash
 curl -fsSL https://deeporg.io/install.sh | bash
+# Generate once. Save this value in your secret manager and reuse it on every start.
+export DEEPORG_SECRET_KEY="$(openssl rand -hex 32)"
 deeporg
 ```
 
@@ -85,6 +89,8 @@ You need a server with a disk that keeps its files across restarts. If people wi
 
 There are two ways to do this. Pick one.
 
+Set `DEEPORG_SECRET_KEY` in your service manager or container environment first. Use a new key for a new store and the original key when restoring a backup.
+
 **With the install script.** Setting `DEEPORG_LISTEN` makes DeepORG reachable from other computers.
 
 ```bash
@@ -97,7 +103,7 @@ Run it with whatever your server uses to keep a program running, such as systemd
 **With Docker.**
 
 ```bash
-docker run -d --name deeporg \
+docker run -d --name deeporg -e DEEPORG_SECRET_KEY \
   -p 8080:8080 \
   -v deeporg:/home/nonroot \
   dosco/deeporg
@@ -116,7 +122,7 @@ DEEPORG_STORE=postgres://deeporg:password@db.internal:5432/deeporg
 DEEPORG_SECRET_KEY=a-long-secret-of-32-characters-or-more
 ```
 
-`DEEPORG_STORE` is the address of a Postgres database for DeepORG's own tables. It is best to give DeepORG a database of its own. `DEEPORG_SECRET_KEY` encrypts the database passwords and the model key kept there. If you leave it out, DeepORG stops and prints a new key for you to use. Keep the key somewhere safe and use the same one every time, because without it the stored passwords cannot be read.
+`DEEPORG_STORE` is the address of a Postgres database for DeepORG's own tables. It is best to give DeepORG a database of its own. `DEEPORG_SECRET_KEY` encrypts the database passwords and the model key kept there. Every installation requires this key, including one using SQLite. Keep the key somewhere safe and use the same one every time, because without it the stored passwords cannot be read.
 
 The sample company is not offered in setup on such a server, because it is a file.
 
@@ -186,7 +192,7 @@ Each person can connect their own Claude Code from the **Connect** page. On a se
 
 ### Work across accounts
 
-Open **Accounts** in the console to see the accounts available to your sign-in. An installation admin can create an additional account and preview how stored work maps to DeepORG user and account IDs. [Accounts and membership]({{< relref "/start/accounts" >}}) explains how to add a teammate, switch accounts, and use the account ID in an API request.
+Open **Accounts** in the console to see the accounts available to your sign-in. An installation admin can create an additional account and add people by their DeepORG user ID. [Accounts and membership]({{< relref "/start/accounts" >}}) explains how to add a teammate, switch accounts, and use the account ID in an API request.
 
 ### Set up your first routine
 
@@ -231,13 +237,9 @@ It prints a link written for the server itself, like the setup link. Replace the
 
 ### What to know before you rely on it
 
-- **Back up DeepORG's folder.** That is `~/.deeporg/`, or the Docker volume. With the store in Postgres, back up that database and keep the secret key. The file `deeporg.yml` in it holds a secret key, and `store.db` holds the accounts and settings. Database passwords and the model key are encrypted with that key. If you lose it, everyone is signed out and the stored passwords cannot be read.
+- **Back up the database and its key.** Keep a consistent backup of the SQLite store or PostgreSQL database. Save `DEEPORG_SECRET_KEY` separately so you can restore the encrypted settings.
 - **One server with a local file.** Two servers cannot share the file. To run more than one, keep the store in Postgres.
 - **The health address is `/health`.** It answers as soon as DeepORG is running, before setup is finished too. If your hosting restarts a program that fails its health check, you can turn that check on from the start.
 - **To update,** read the [release notes](/releases/), install the new version, and start it again.
 
 The [release notes](/releases/#what-deeporg-does-not-do-yet) list what this setup cannot do yet. For example, a database can be added or replaced from the console, but not disconnected.
-
-## If you want the API service instead
-
-This page sets up the agent server. DeepORG can also run as an API over your database that serves saved queries, with no agent and no setup page. That path uses config files. Start with [saved queries](/start/saved-queries/) and [Production Deploy](/configure/environment-production/).

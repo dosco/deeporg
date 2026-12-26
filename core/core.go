@@ -1,16 +1,12 @@
 package core
 
 import (
-	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"strings"
 
-	"github.com/dosco/graphjin/core/v3/internal/allow"
-	"github.com/dosco/graphjin/core/v3/internal/jsn"
-	"github.com/dosco/graphjin/core/v3/internal/qcode"
+	"github.com/dosco/graphjin/core/v4/internal/qcode"
 )
 
 var (
@@ -36,21 +32,6 @@ func (gj *graphjinEngine) getIntroResult() (data json.RawMessage, err error) {
 		return
 	}
 	gj.cache.Set("_intro", data)
-	return
-}
-
-func (gj *graphjinEngine) initIntro() (err error) {
-	if !gj.prod && gj.conf.EnableIntrospection {
-		var introJSON json.RawMessage
-		introJSON, err = gj.getIntroResult()
-		if err != nil {
-			return
-		}
-		err = gj.fs.Put("intro.json", []byte(introJSON))
-		if err != nil {
-			return
-		}
-	}
 	return
 }
 
@@ -277,58 +258,6 @@ func (s *gstate) debugLogStmt() {
 			s.gj.log.Printf("Field skipped, blocked: %s", sel.FieldName)
 		}
 	}
-}
-
-// Saved the query qcode to the allow list
-func (gj *graphjinEngine) saveToAllowList(ctx context.Context, qc *qcode.QCode, ns string) (err error) {
-	if qc == nil || gj.conf.DisableAllowList {
-		return nil
-	}
-
-	item := allow.Item{
-		Namespace: ns,
-		Name:      qc.Name,
-		Query:     qc.Query,
-		Fragments: make([]allow.Fragment, len(qc.Fragments)),
-	}
-
-	if len(qc.Actions) != 0 {
-		item.ActionJSON = make(map[string]json.RawMessage, len(qc.Actions))
-	}
-	for name, value := range qc.Actions {
-		var buf bytes.Buffer
-		if err = jsn.Clear(&buf, value); err != nil {
-			return
-		}
-		item.ActionJSON[name] = json.RawMessage(buf.Bytes())
-	}
-
-	for i, f := range qc.Fragments {
-		item.Fragments[i] = allow.Fragment{Name: f.Name, Value: f.Value}
-	}
-
-	if gj.savedQuerySaveHook != nil {
-		req := SavedQuerySaveRequest{
-			Namespace:  item.Namespace,
-			Name:       item.Name,
-			Operation:  strings.ToLower(qc.Type.String()),
-			Query:      append([]byte(nil), item.Query...),
-			Fragments:  make([]SavedQueryFragment, len(item.Fragments)),
-			ActionJSON: item.ActionJSON,
-		}
-		for i, f := range item.Fragments {
-			req.Fragments[i] = SavedQueryFragment{Name: f.Name, Value: append([]byte(nil), f.Value...)}
-		}
-		handled, err := gj.savedQuerySaveHook(ctx, req)
-		if err != nil {
-			return err
-		}
-		if handled {
-			return nil
-		}
-	}
-
-	return gj.allowList.Set(item)
 }
 
 // Starts tracing with the given name

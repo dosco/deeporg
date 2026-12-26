@@ -7,7 +7,7 @@ import (
 	"sort"
 	"time"
 
-	gjagent "github.com/dosco/graphjin/agent/v3"
+	gjagent "github.com/dosco/graphjin/agent/v4"
 )
 
 // RescoreRun deterministically recomputes a completed report from its stored

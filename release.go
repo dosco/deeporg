@@ -9,8 +9,8 @@ import (
 )
 
 func main() {
-	if len(os.Args) != 2 {
-		fmt.Println("Usage: go run script.go <version>")
+	if len(os.Args) != 2 || !regexp.MustCompile(`^3\.[0-9]+\.[0-9]+$`).MatchString(os.Args[1]) {
+		fmt.Println("This legacy tool only accepts Go module versions in the 3.x series. Use auto-release for the DeepORG application.")
 		os.Exit(1)
 	}
 
@@ -68,7 +68,6 @@ func gitCommands(version string) error {
 
 		{"git", []string{"tag", fmt.Sprintf("auth/v%s", version)}},
 		{"git", []string{"tag", fmt.Sprintf("cmd/v%s", version)}},
-		{"git", []string{"tag", fmt.Sprintf("conf/v%s", version)}},
 		{"git", []string{"tag", fmt.Sprintf("core/v%s", version)}},
 		{"git", []string{"tag", fmt.Sprintf("plugin/otel/v%s", version)}},
 		{"git", []string{"tag", fmt.Sprintf("serv/v%s", version)}},

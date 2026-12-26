@@ -10,9 +10,9 @@ import (
 	"strings"
 	"testing"
 
-	gjagent "github.com/dosco/graphjin/agent/v3"
-	"github.com/dosco/graphjin/auth/v3"
-	"github.com/dosco/graphjin/core/v3"
+	gjagent "github.com/dosco/graphjin/agent/v4"
+	"github.com/dosco/graphjin/auth/v4"
+	"github.com/dosco/graphjin/core/v4"
 	jwt "github.com/golang-jwt/jwt/v5"
 )
 
@@ -20,6 +20,30 @@ func metricMember(user, account string, teams ...string) context.Context {
 	return context.WithValue(approvalUserCtx(user), core.IdentityVarsKey, map[string]any{
 		"account_id": account, core.UserGroupsVar: teams,
 	})
+}
+
+// Give direct fixture calls the same numeric grant as the signed HTTP client.
+func scopedMetricMember(t *testing.T, s *graphjinService, user, account string, teams ...string) context.Context {
+	t.Helper()
+	if s.workspaceDirectory == nil {
+		return metricMember(user, account, teams...)
+	}
+	ah, err := auth.NewAuthHandlerFunc(s.conf().Auth)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequest("GET", routeAgentMetrics, nil)
+	req.Header.Set("Authorization", "Bearer "+signSourceModeJWT(t, jwt.MapClaims{"sub": user, "account_id": account, "departments": teams}))
+	w := httptest.NewRecorder()
+	ctx, err := ah(w, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, ok := s.authorizeWorkspaceRequest(w, req.WithContext(ctx))
+	if !ok {
+		t.Fatalf("membership: %s", w.Body.String())
+	}
+	return r.Context()
 }
 
 func contributeMetric(t *testing.T, s *graphjinService, ctx context.Context, team, formula string) metricRevision {

@@ -1,5 +1,4 @@
 import { accountURL } from "./accounts";
-import { operatorIdentityHeaders } from "./identity";
 
 const defaultEndpoint = import.meta.env.VITE_DEFAULT_ENDPOINT || "/api/v1/graphql";
 
@@ -52,7 +51,6 @@ export async function fetchJSON(url, { account, ...options } = {}) {
       ...options,
       headers: {
         Accept: "application/json",
-        ...operatorIdentityHeaders(),
         ...(options.headers || {}),
       },
     });

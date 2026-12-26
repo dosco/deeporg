@@ -8,9 +8,9 @@ import (
 	"strings"
 	"time"
 
-	gjagent "github.com/dosco/graphjin/agent/v3"
-	"github.com/dosco/graphjin/auth/v3"
-	"github.com/dosco/graphjin/serv/v3/internal/mcpcompat/mcp"
+	gjagent "github.com/dosco/graphjin/agent/v4"
+	"github.com/dosco/graphjin/auth/v4"
+	"github.com/dosco/graphjin/serv/v4/internal/mcpcompat/mcp"
 	"go.opentelemetry.io/otel/trace"
 )
 
@@ -30,7 +30,7 @@ func (ms *mcpServer) registerAgentTools() {
 		historyAbout = "Prior conversation turns, most recent last: {role:'user'|'assistant', content, status?}. The lead resolves follow-ups against them."
 	}
 	opts := []mcp.ToolOption{
-		mcp.WithDescription(about+" Blocked responses include a structured refusal (code, because, unblock steps, policy_final/retryable): run the unblock steps and retry only when retryable. Responses may also carry notices: watch_events_unseen lists watch_ids to review, task_open_unlinked lists open task_ids that were not attached to the run, task_context_loaded confirms retained task context, and annotations_unshared lists owner-only annotation drafts awaiting review. The agent always uses GraphJin-owned provider credentials. Caller identity and permissions are unchanged."),
+		mcp.WithDescription(about + " Blocked responses include a structured refusal (code, because, unblock steps, policy_final/retryable): run the unblock steps and retry only when retryable. Responses may also carry notices: watch_events_unseen lists watch_ids to review, task_open_unlinked lists open task_ids that were not attached to the run, task_context_loaded confirms retained task context, and annotations_unshared lists owner-only annotation drafts awaiting review. The agent always uses GraphJin-owned provider credentials. Caller identity and permissions are unchanged."),
 		mcp.WithString("instruction",
 			mcp.Required(),
 			mcp.Description("The user's goal or question for GraphJin."),
@@ -197,15 +197,12 @@ func modelCredentialsRequiredToolResult(conf gjagent.Config) *mcp.CallToolResult
 		"code":    modelCredentialsRequiredCode,
 		"message": "GraphJin-owned model credentials are required for agent execution.",
 	}
-	if apiKeyFile := strings.TrimSpace(conf.APIKeyFile); apiKeyFile != "" {
-		payload["api_key_file"] = apiKeyFile
-	} else {
-		apiKeyEnv := strings.TrimSpace(conf.APIKeyEnv)
-		if apiKeyEnv == "" {
-			apiKeyEnv = defaultAgentAPIKeyEnv
-		}
-		payload["api_key_env"] = apiKeyEnv
+
+	apiKeyEnv := strings.TrimSpace(conf.APIKeyEnv)
+	if apiKeyEnv == "" {
+		apiKeyEnv = defaultAgentAPIKeyEnv
 	}
+	payload["api_key_env"] = apiKeyEnv
 	data, err := mcpMarshalJSON(payload, false)
 	if err != nil {
 		return mcp.NewToolResultError(modelCredentialsRequiredCode)

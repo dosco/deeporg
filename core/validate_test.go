@@ -38,7 +38,7 @@ func TestValidateDBType(t *testing.T) {
 	}
 }
 
-func TestValidateMultiDBType(t *testing.T) {
+func TestValidateResolvedDBType(t *testing.T) {
 	tests := []struct {
 		name    string
 		dbType  string
@@ -61,46 +61,26 @@ func TestValidateMultiDBType(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			err := ValidateMultiDBType(tt.dbType)
+			err := ValidateResolvedDBType(tt.dbType)
 			if (err != nil) != tt.wantErr {
-				t.Errorf("ValidateMultiDBType(%q) error = %v, wantErr %v", tt.dbType, err, tt.wantErr)
+				t.Errorf("ValidateResolvedDBType(%q) error = %v, wantErr %v", tt.dbType, err, tt.wantErr)
 			}
 		})
 	}
 }
 
 func TestNormalizeMode(t *testing.T) {
-	tests := []struct {
-		name           string
-		mode           string
-		production     bool
-		wantMode       string
-		wantProduction bool
-		wantErr        bool
-	}{
-		{name: "empty dev", wantMode: "dev"},
-		{name: "empty prod from production", production: true, wantMode: "prod", wantProduction: true},
-		{name: "dev", mode: "dev", production: true, wantMode: "dev", wantProduction: true},
-		{name: "prod", mode: "prod", wantMode: "prod"},
-		{name: "agentic", mode: "agentic", wantMode: "agentic"},
-		{name: "invalid", mode: "secure-ish", wantErr: true},
+	for _, mode := range []string{"", "agentic"} {
+		c := Config{Mode: mode}
+		if err := c.NormalizeSources(); err != nil || c.Mode != "agentic" || c.Sources == nil {
+			t.Fatalf("empty installation: %q %v", c.Mode, err)
+		}
 	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			conf := Config{Mode: tt.mode, Production: tt.production}
-			err := conf.NormalizeMode()
-			if (err != nil) != tt.wantErr {
-				t.Fatalf("NormalizeMode() error = %v, wantErr %v", err, tt.wantErr)
-			}
-			if tt.wantErr {
-				return
-			}
-			if conf.Mode != tt.wantMode || conf.Production != tt.wantProduction {
-				t.Fatalf("NormalizeMode() = mode %q production %v, want mode %q production %v",
-					conf.Mode, conf.Production, tt.wantMode, tt.wantProduction)
-			}
-		})
+	for _, mode := range []string{"dev", "development", "api", "prod", "production", "unknown"} {
+		c := Config{Mode: mode}
+		if err := c.Validate(); err == nil {
+			t.Errorf("accepted mode %q", mode)
+		}
 	}
 }
 
@@ -118,32 +98,26 @@ func TestConfigValidate(t *testing.T) {
 		},
 		{
 			name:    "valid postgres config",
-			config:  Config{DBType: "postgres"},
+			config:  Config{Sources: []SourceConfig{{Name: "db", Kind: "database", Type: "postgres"}}},
 			wantErr: false,
 		},
 		{
 			name:    "invalid primary db type",
-			config:  Config{DBType: "invalid"},
+			config:  Config{Sources: []SourceConfig{{Name: "db", Kind: "database", Type: "invalid"}}},
 			wantErr: true,
 			errMsg:  "unsupported database type",
 		},
 		{
 			name: "valid multi-database config",
 			config: Config{
-				DBType: "postgres",
-				Databases: map[string]DatabaseConfig{
-					"secondary": {Type: "mysql"},
-				},
+				Sources: []SourceConfig{{Name: "primary", Kind: "database", Type: "postgres"}, {Name: "secondary", Kind: "database", Type: "mysql"}},
 			},
 			wantErr: false,
 		},
 		{
 			name: "invalid multi-database type",
 			config: Config{
-				DBType: "postgres",
-				Databases: map[string]DatabaseConfig{
-					"secondary": {Type: "invalid"},
-				},
+				Sources: []SourceConfig{{Name: "primary", Kind: "database", Type: "postgres"}, {Name: "secondary", Kind: "database", Type: "invalid"}},
 			},
 			wantErr: true,
 			errMsg:  "database \"secondary\"",
@@ -151,58 +125,45 @@ func TestConfigValidate(t *testing.T) {
 		{
 			name: "mongodb valid in multi-db",
 			config: Config{
-				DBType: "postgres",
-				Databases: map[string]DatabaseConfig{
-					"mongo": {Type: "mongodb"},
-				},
+				Sources: []SourceConfig{{Name: "primary", Kind: "database", Type: "postgres"}, {Name: "mongo", Kind: "database", Type: "mongodb"}},
 			},
 			wantErr: false,
 		},
 		{
 			name: "snowflake valid in multi-db",
 			config: Config{
-				DBType: "postgres",
-				Databases: map[string]DatabaseConfig{
-					"snowflake": {Type: "snowflake"},
-				},
+				Sources: []SourceConfig{{Name: "primary", Kind: "database", Type: "postgres"}, {Name: "snowflake", Kind: "database", Type: "snowflake"}},
 			},
 			wantErr: false,
 		},
 		{
 			name: "redshift valid in multi-db",
 			config: Config{
-				DBType: "postgres",
-				Databases: map[string]DatabaseConfig{
-					"redshift": {Type: "redshift"},
-				},
+				Sources: []SourceConfig{{Name: "primary", Kind: "database", Type: "postgres"}, {Name: "redshift", Kind: "database", Type: "redshift"}},
 			},
 			wantErr: false,
 		},
 		{
-			name: "legacy codesql database rejected",
-			config: Config{
-				Databases: map[string]DatabaseConfig{"code": {Type: "codesql"}},
-			},
+			name:    "legacy codesql database rejected",
+			config:  Config{Sources: []SourceConfig{{Name: "code", Kind: "database", Type: "codesql"}}},
 			wantErr: true,
 			errMsg:  "kind: code",
 		},
 		{
 			name: "sources used rejects legacy databases",
-			config: Config{
-				Sources:   []SourceConfig{{Name: "app", Kind: "database", Type: "postgres"}},
-				Databases: map[string]DatabaseConfig{"app": {Type: "postgres"}},
+			config: Config{Resolved: ResolvedSources{Databases: map[string]DatabaseConfig{"app": {Type: "postgres"}}},
+				Sources: []SourceConfig{{Name: "app", Kind: "database", Type: "postgres"}},
 			},
 			wantErr: true,
-			errMsg:  "databases is legacy",
+			errMsg:  "runtime bindings",
 		},
 		{
 			name: "empty sources still selects sources used",
-			config: Config{
-				Sources:   []SourceConfig{},
-				Databases: map[string]DatabaseConfig{"app": {Type: "postgres"}},
+			config: Config{Resolved: ResolvedSources{Databases: map[string]DatabaseConfig{"app": {Type: "postgres"}}},
+				Sources: []SourceConfig{},
 			},
 			wantErr: true,
-			errMsg:  "databases is legacy",
+			errMsg:  "runtime bindings",
 		},
 		{
 			name: "sources used requires table source",
@@ -276,17 +237,7 @@ func TestConfigValidate(t *testing.T) {
 				Roles:   []Role{{Name: "user", Tables: []RoleTable{{Name: "users"}}}},
 			},
 			wantErr: true,
-			errMsg:  `query_catalog(search: "migrate legacy roles tables to source access")`,
-		},
-		{
-			name: "sources used rejects conflicting identity query aliases",
-			config: Config{
-				Sources:    []SourceConfig{{Name: "app", Kind: "database", Type: "postgres"}},
-				RolesQuery: `SELECT * FROM legacy_roles WHERE id = $user_id`,
-				Identity:   IdentityConfig{Query: `SELECT * FROM source_roles WHERE id = $user_id`},
-			},
-			wantErr: true,
-			errMsg:  "identity.query and roles_query are aliases",
+			errMsg:  `query_catalog(search: "source grants for roles and table filters")`,
 		},
 		{
 			name: "sources used rejects public write",
@@ -349,7 +300,7 @@ func TestConfigValidate(t *testing.T) {
 			if (err != nil) != tt.wantErr {
 				t.Errorf("Config.Validate() error = %v, wantErr %v", err, tt.wantErr)
 			}
-			if tt.wantErr && tt.errMsg != "" && !strings.Contains(err.Error(), tt.errMsg) {
+			if err != nil && tt.wantErr && tt.errMsg != "" && !strings.Contains(err.Error(), tt.errMsg) {
 				t.Errorf("Config.Validate() error = %v, should contain %q", err, tt.errMsg)
 			}
 		})
@@ -358,7 +309,7 @@ func TestConfigValidate(t *testing.T) {
 
 func TestNormalizeSourcesAppliesIdentityAccessAndArtifactDefaults(t *testing.T) {
 	conf := &Config{
-		RolesQuery: `SELECT * FROM users WHERE id = $user_id`,
+		Identity: IdentityConfig{Query: `SELECT * FROM users WHERE id = $user_id`},
 		Sources: []SourceConfig{
 			{Name: "app", Kind: "database", Type: "postgres", Default: true},
 		},
@@ -367,24 +318,17 @@ func TestNormalizeSourcesAppliesIdentityAccessAndArtifactDefaults(t *testing.T) 
 	if err := conf.NormalizeSources(); err != nil {
 		t.Fatalf("NormalizeSources: %v", err)
 	}
-	if conf.Identity.UserIDClaim != "sub" || conf.Identity.NamespaceClaim != "account_id" || conf.Identity.Query != conf.RolesQuery {
+	if conf.Identity.UserIDClaim != "sub" || conf.Identity.NamespaceClaim != "account_id" {
 		t.Fatalf("identity defaults not applied: %+v", conf.Identity)
 	}
-	if conf.Artifacts.Source != "app" || conf.Artifacts.Schema != "_graphjin" || conf.Artifacts.GlobalsPath != "./config" || conf.Artifacts.PollSeconds != 15 || conf.Artifacts.MaxPerOwner != 200 {
+	if conf.Artifacts.Source != "app" || conf.Artifacts.Schema != "_graphjin" || conf.Artifacts.PollSeconds != 15 || conf.Artifacts.MaxPerOwner != 200 {
 		t.Fatalf("artifact defaults not applied: %+v", conf.Artifacts)
 	}
 	app, _ := conf.SourceByName("app")
-	if app.Access.Read != AccessModeAccount || app.Access.Write != AccessModeBlocked || app.Access.Delete != AccessModeBlocked ||
+	if app.Access.Read != AccessModeAuthenticated || app.Access.Write != AccessModeBlocked || app.Access.Delete != AccessModeBlocked ||
 		app.Access.NamespaceColumn != "account_id" || app.Access.MissingNamespaceColumn != MissingNamespaceBlock {
 		t.Fatalf("database access defaults not applied: %+v", app.Access)
 	}
-	rootAccess := conf.EffectiveSystemRootAccess()
-	for _, root := range []string{"gj_catalog", "gj_artifacts", "gj_watch", "gj_watch_event", "gj_task", "gj_task_entry", "gj_workflow", "gj_workflow_execution", "gj_runtime", "gj_security", "gj_config"} {
-		if got := rootAccess[root]; got != AccessModePublic {
-			t.Fatalf("dev system %s root access = %q, want public: %+v", root, got, rootAccess)
-		}
-	}
-
 	agentic := &Config{
 		Mode: "agentic",
 		Sources: []SourceConfig{
@@ -416,24 +360,6 @@ func TestNormalizeSourcesAppliesIdentityAccessAndArtifactDefaults(t *testing.T) 
 		t.Fatalf("agentic system root access defaults not applied: %+v", agenticAccess)
 	}
 
-	// prod is the only pre-agentic compatibility mode: the agentic surface is
-	// gated off at the serv layer, and the gj_* root defaults are admin as
-	// defense-in-depth (never public).
-	prod := &Config{
-		Mode: "prod",
-		Sources: []SourceConfig{
-			{Name: "app", Kind: "database", Type: "postgres", Default: true},
-		},
-	}
-	if err := prod.NormalizeSources(); err != nil {
-		t.Fatalf("NormalizeSources prod: %v", err)
-	}
-	prodAccess := prod.EffectiveSystemRootAccess()
-	for _, root := range []string{"gj_catalog", "gj_artifacts", "gj_watch", "gj_watch_event", "gj_task", "gj_task_entry", "gj_workflow", "gj_workflow_execution", "gj_runtime", "gj_security", "gj_config"} {
-		if got := prodAccess[root]; got != AccessModeAdmin {
-			t.Fatalf("prod system %s root access = %q, want admin: %+v", root, got, prodAccess)
-		}
-	}
 }
 
 func TestValidateNormalizedRuntimeArtifactSource(t *testing.T) {
@@ -454,93 +380,43 @@ func TestValidateNormalizedRuntimeArtifactSource(t *testing.T) {
 
 	t.Run("writable runtime SQLite is accepted", func(t *testing.T) {
 		conf := base()
-		conf.Databases[conf.Artifacts.Source] = DatabaseConfig{Type: "sqlite"}
-		if err := conf.ValidateIsSourcesUsed(); err != nil {
-			t.Fatalf("ValidateIsSourcesUsed: %v", err)
+		conf.Resolved.Databases[conf.Artifacts.Source] = DatabaseConfig{Type: "sqlite"}
+		if err := conf.ValidateSources(); err != nil {
+			t.Fatalf("ValidateSources: %v", err)
 		}
 	})
 
 	t.Run("read-only runtime database is rejected", func(t *testing.T) {
 		conf := base()
-		conf.Databases[conf.Artifacts.Source] = DatabaseConfig{Type: "sqlite", ReadOnly: true}
-		err := conf.ValidateIsSourcesUsed()
+		conf.Resolved.Databases[conf.Artifacts.Source] = DatabaseConfig{Type: "sqlite", ReadOnly: true}
+		err := conf.ValidateSources()
 		if err == nil || !strings.Contains(err.Error(), "is read-only") {
-			t.Fatalf("ValidateIsSourcesUsed error = %v, want read-only rejection", err)
+			t.Fatalf("ValidateSources error = %v, want read-only rejection", err)
 		}
 	})
 
 	t.Run("non-SQL runtime database is rejected", func(t *testing.T) {
 		conf := base()
-		conf.Databases[conf.Artifacts.Source] = DatabaseConfig{Type: "nanodb"}
-		err := conf.ValidateIsSourcesUsed()
+		conf.Resolved.Databases[conf.Artifacts.Source] = DatabaseConfig{Type: "nanodb"}
+		err := conf.ValidateSources()
 		if err == nil || !strings.Contains(err.Error(), "must be a writable SQL database source") {
-			t.Fatalf("ValidateIsSourcesUsed error = %v, want SQL source rejection", err)
+			t.Fatalf("ValidateSources error = %v, want SQL source rejection", err)
 		}
 	})
 }
 
-// TestNormalizeModeFailsClosedInSourceMode locks in audit finding F1: a source-mode
-// config with no explicit mode must resolve to prod (fail closed), never dev, so an
-// unspecified mode can never silently expose the gj_* roots publicly. Legacy
-// (non-source) configs keep the long-standing dev default.
-func TestNormalizeModeFailsClosedInSourceMode(t *testing.T) {
-	for _, tc := range []struct {
-		name string
-		conf *Config
-		want string
-	}{
-		{name: "source mode, no mode, not production -> prod (fail closed)",
-			conf: &Config{Sources: []SourceConfig{{Name: "app", Kind: "database", Type: "postgres", Default: true}}}, want: "prod"},
-		{name: "legacy mode, no mode, not production -> dev (unchanged)",
-			conf: &Config{}, want: "dev"},
-		{name: "explicit dev is preserved in source mode",
-			conf: &Config{Mode: "dev", Sources: []SourceConfig{{Name: "app", Kind: "database", Type: "postgres", Default: true}}}, want: "dev"},
-		{name: "explicit agentic is preserved in source mode",
-			conf: &Config{Mode: "agentic", Sources: []SourceConfig{{Name: "app", Kind: "database", Type: "postgres", Default: true}}}, want: "agentic"},
-		{name: "production flag still implies prod",
-			conf: &Config{Production: true}, want: "prod"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			if err := tc.conf.NormalizeMode(); err != nil {
-				t.Fatalf("NormalizeMode: %v", err)
-			}
-			if tc.conf.Mode != tc.want {
-				t.Fatalf("mode = %q, want %q", tc.conf.Mode, tc.want)
-			}
-		})
+func TestSourceIdentityQuery(t *testing.T) {
+	const query = "SELECT * FROM roles WHERE id = $user_id"
+	conf := Config{Identity: IdentityConfig{Query: query}, Sources: []SourceConfig{{Name: "app", Kind: "database", Type: "postgres"}}}
+	if err := conf.NormalizeSources(); err != nil {
+		t.Fatal(err)
 	}
-}
-
-func TestNormalizeSourcesTreatsIdentityQueryAsV1LiteRolesQueryAlias(t *testing.T) {
-	sourceMode := []SourceConfig{{Name: "app", Kind: "database", Type: "postgres", Default: true}}
-
-	t.Run("identity query populates roles query", func(t *testing.T) {
-		conf := &Config{
-			Sources:  sourceMode,
-			Identity: IdentityConfig{Query: `SELECT * FROM roles WHERE id = $user_id`},
-		}
-		if err := conf.NormalizeSources(); err != nil {
-			t.Fatalf("NormalizeSources: %v", err)
-		}
-		if conf.RolesQuery != conf.Identity.Query {
-			t.Fatalf("identity.query should normalize to roles_query in V1-lite mode: identity=%q roles_query=%q",
-				conf.Identity.Query, conf.RolesQuery)
-		}
-	})
-
-	t.Run("roles query populates identity query", func(t *testing.T) {
-		conf := &Config{
-			Sources:    sourceMode,
-			RolesQuery: `SELECT * FROM roles WHERE id = $user_id`,
-		}
-		if err := conf.NormalizeSources(); err != nil {
-			t.Fatalf("NormalizeSources: %v", err)
-		}
-		if conf.Identity.Query != conf.RolesQuery {
-			t.Fatalf("roles_query should remain a deprecated identity.query alias in source mode: identity=%q roles_query=%q",
-				conf.Identity.Query, conf.RolesQuery)
-		}
-	})
+	if err := conf.RenormalizeSources(); err != nil {
+		t.Fatal(err)
+	}
+	if conf.Identity.Query != query {
+		t.Fatal("lost identity query on reload")
+	}
 }
 
 func TestNormalizeSourcesMapsSourcesAndRelationships(t *testing.T) {
@@ -563,11 +439,11 @@ func TestNormalizeSourcesMapsSourcesAndRelationships(t *testing.T) {
 	if err := conf.NormalizeSources(); err != nil {
 		t.Fatalf("NormalizeSources: %v", err)
 	}
-	if conf.Databases["app"].Type != "postgres" || conf.Databases["code"].Type != "codesql" {
-		t.Fatalf("unexpected database normalization: %+v", conf.Databases)
+	if conf.Resolved.Databases["app"].Type != "postgres" || conf.Resolved.Databases["code"].Type != "codesql" {
+		t.Fatalf("unexpected database normalization: %+v", conf.Resolved.Databases)
 	}
-	if len(conf.Filesystems) != 2 || conf.Filesystems[0].Name != "avatars" || conf.Filesystems[1].Name != "graphjin" {
-		t.Fatalf("unexpected filesystem normalization: %+v", conf.Filesystems)
+	if len(conf.Resolved.Filesystems) != 2 || conf.Resolved.Filesystems[0].Name != "avatars" || conf.Resolved.Filesystems[1].Name != "graphjin" {
+		t.Fatalf("unexpected filesystem normalization: %+v", conf.Resolved.Filesystems)
 	}
 	if conf.Tables[0].Database != "app" || conf.Tables[1].Database != "code" || conf.Tables[2].Database != "app" {
 		t.Fatalf("unexpected table database mapping: %+v", conf.Tables)
@@ -590,7 +466,7 @@ func TestRenormalizeSourcesRebuildsGeneratedRuntimeFields(t *testing.T) {
 	if err := conf.NormalizeSources(); err != nil {
 		t.Fatalf("NormalizeSources: %v", err)
 	}
-	if got := conf.Databases["app"].Path; got != "old.sqlite3" {
+	if got := conf.Resolved.Databases["app"].Path; got != "old.sqlite3" {
 		t.Fatalf("normalized database path = %q", got)
 	}
 	if got := conf.Tables[0].Database; got != "app" {
@@ -601,7 +477,7 @@ func TestRenormalizeSourcesRebuildsGeneratedRuntimeFields(t *testing.T) {
 	if err := conf.RenormalizeSources(); err != nil {
 		t.Fatalf("RenormalizeSources: %v", err)
 	}
-	if got := conf.Databases["app"].Path; got != "new.sqlite3" {
+	if got := conf.Resolved.Databases["app"].Path; got != "new.sqlite3" {
 		t.Fatalf("renormalized database path = %q", got)
 	}
 	if got := conf.Tables[0].Database; got != "app" {

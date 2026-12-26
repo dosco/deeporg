@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/dosco/graphjin/core/v3/internal/sdata"
+	"github.com/dosco/graphjin/core/v4/internal/sdata"
 )
 
 // TestBuildFederationSDL_Smoke verifies the SDL contains the federation
@@ -126,10 +126,10 @@ func TestBytesContainsToken(t *testing.T) {
 
 func TestFederationTypeName(t *testing.T) {
 	cases := map[string]string{
-		"users":           "Users",
-		"order_items":     "OrderItems",
-		"line_item_tax":   "LineItemTax",
-		"already_camel":   "AlreadyCamel",
+		"users":         "Users",
+		"order_items":   "OrderItems",
+		"line_item_tax": "LineItemTax",
+		"already_camel": "AlreadyCamel",
 	}
 	for in, want := range cases {
 		if got := federationTypeName(in); got != want {

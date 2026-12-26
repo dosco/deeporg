@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/dosco/graphjin/core/v3"
+	"github.com/dosco/graphjin/core/v4"
 )
 
 type workflowRegistrySnapshot struct {
@@ -83,7 +83,7 @@ func (s *graphjinService) workflowFilesystemState() ([]workflowFileState, string
 		return nil, workflowRegistryRevision(nil)
 	}
 
-	basePath := s.workflowBasePath()
+	basePath := workflowsPath
 	files, err := s.fs.List(basePath)
 	if err != nil {
 		return nil, workflowHashJSON(map[string]string{"missing": basePath})
@@ -127,7 +127,7 @@ func (s *graphjinService) scanWorkflowRegistry(states []workflowFileState, timeo
 	}
 	workflows := make([]core.CatalogWorkflow, 0, len(states))
 	now := time.Now().UTC()
-	basePath := s.workflowBasePath()
+	basePath := workflowsPath
 	runtime := s.workflowRuntime()
 	for _, state := range states {
 		name := state.Name

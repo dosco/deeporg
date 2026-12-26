@@ -25,8 +25,8 @@ import (
 	"strings"
 	"time"
 
-	gjagent "github.com/dosco/graphjin/agent/v3"
-	"github.com/dosco/graphjin/agent/v3/internal/methodevidence"
+	gjagent "github.com/dosco/graphjin/agent/v4"
+	"github.com/dosco/graphjin/agent/v4/internal/methodevidence"
 )
 
 type capabilityProfile struct {

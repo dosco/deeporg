@@ -17,8 +17,8 @@ import (
 	"time"
 
 	ax "github.com/ax-llm/ax/packages/go"
-	gjagent "github.com/dosco/graphjin/agent/v3"
-	gjeval "github.com/dosco/graphjin/agent/v3/eval"
+	gjagent "github.com/dosco/graphjin/agent/v4"
+	gjeval "github.com/dosco/graphjin/agent/v4/eval"
 )
 
 const lunaModel = "gpt-6-luna"

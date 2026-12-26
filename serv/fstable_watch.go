@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/dosco/graphjin/core/v3"
+	"github.com/dosco/graphjin/core/v4"
 	"github.com/fsnotify/fsnotify"
 )
 
@@ -48,18 +48,18 @@ func (s *graphjinService) localFilesystemWatchRoots() ([]localFSWatchRoot, error
 	if s == nil || s.conf() == nil {
 		return nil, nil
 	}
-	if len(s.conf().Core.Filesystems) == 0 {
+	if len(s.conf().Core.Resolved.Filesystems) == 0 {
 		return nil, nil
 	}
-	// Same base the engine resolves filesystems[].root against — the
+	// Same base the engine resolves the file source root against — the
 	// watcher has to land on the exact directory the backend serves or
 	// it silently invalidates nothing.
 	base, err := s.basePath()
 	if err != nil {
-		return nil, fmt.Errorf("filesystem watcher: resolve config path: %w", err)
+		return nil, fmt.Errorf("filesystem watcher: resolve data directory: %w", err)
 	}
-	roots := make([]localFSWatchRoot, 0, len(s.conf().Core.Filesystems))
-	for _, fc := range s.conf().Core.Filesystems {
+	roots := make([]localFSWatchRoot, 0, len(s.conf().Core.Resolved.Filesystems))
+	for _, fc := range s.conf().Core.Resolved.Filesystems {
 		if fc.ReadOnly || !strings.EqualFold(fc.Backend, "local") || strings.TrimSpace(fc.Root) == "" {
 			continue
 		}

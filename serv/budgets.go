@@ -8,7 +8,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	gjagent "github.com/dosco/graphjin/agent/v3"
+	gjagent "github.com/dosco/graphjin/agent/v4"
 )
 
 // Budgets cap model usage over a rolling 24 hours: per person (their own runs
@@ -95,7 +95,7 @@ type usageScope struct {
 
 func (s *graphjinService) usageScope(ctx context.Context) usageScope {
 	identity, _ := artifactUserID(ctx)
-	accountID, _ := identityVarString(ctx, "account_id")
+	accountID := workAccountID(ctx)
 	origin := runOriginFrom(ctx)
 	scope := usageScope{identity: identity, person: identity, accountID: accountID, delegatedBy: origin.DelegatedBy, kind: origin.Origin}
 	if origin.DelegatedBy != "" {

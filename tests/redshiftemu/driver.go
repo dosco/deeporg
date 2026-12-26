@@ -3,8 +3,8 @@ package redshiftemu
 import (
 	"database/sql/driver"
 
-	"github.com/dosco/graphjin/tests/v3/hostedemu"
-	"github.com/dosco/graphjin/tests/v3/hostedemu/redshift"
+	"github.com/dosco/graphjin/tests/v4/hostedemu"
+	"github.com/dosco/graphjin/tests/v4/hostedemu/redshift"
 )
 
 const (

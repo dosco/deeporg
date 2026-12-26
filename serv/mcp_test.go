@@ -7,9 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dosco/graphjin/core/v3"
-	"github.com/dosco/graphjin/serv/v3/internal/mcpcompat/mcp"
-	"github.com/spf13/viper"
+	"github.com/dosco/graphjin/core/v4"
+	"github.com/dosco/graphjin/serv/v4/internal/mcpcompat/mcp"
 	"go.uber.org/zap/zaptest"
 )
 
@@ -803,7 +802,7 @@ func TestHandleUpdateCurrentConfig_NilGraphJin(t *testing.T) {
 			log: logger.Sugar(),
 		}, runtimeSnapshot{gj: nil, conf: &Config{
 			Core: core.Config{},
-			Serv: Serv{Production: false},
+			Serv: Serv{},
 		}}),
 		ctx: context.Background(),
 	}
@@ -814,7 +813,7 @@ func TestHandleUpdateCurrentConfig_NilGraphJin(t *testing.T) {
 		},
 	})
 
-	result, err := ms.handleUpdateCurrentConfig(context.Background(), req)
+	result, err := previewAndApply(t, ms, req)
 	if err != nil {
 		t.Fatalf("Unexpected error: %v", err)
 	}
@@ -832,132 +831,6 @@ func TestHandleUpdateCurrentConfig_NilGraphJin(t *testing.T) {
 				t.Errorf("Expected result to mention 'users', got: %s", tc.Text)
 			}
 		}
-	}
-}
-
-func TestSyncConfigToViper(t *testing.T) {
-	v := viper.New()
-	logger := zaptest.NewLogger(t)
-	ms := &mcpServer{
-		service: seedRuntime(&graphjinService{
-
-			log: logger.Sugar(),
-		}, runtimeSnapshot{conf: &Config{
-			Core: core.Config{
-				Databases: map[string]core.DatabaseConfig{
-					"main": {Type: "postgres", Host: "localhost"},
-				},
-				Tables: []core.Table{
-					{Name: "users"},
-				},
-				Roles: []core.Role{
-					{Name: "admin"},
-				},
-				Blocklist: []string{"secrets"},
-				Functions: []core.Function{
-					{Name: "my_func", ReturnType: "text"},
-				},
-				Resolvers: []core.ResolverConfig{
-					{Name: "payments", Type: "remote_api", Table: "users"},
-				},
-			},
-			viper: v,
-		}}),
-	}
-
-	ms.syncConfigToViper(v)
-
-	// Verify values were synced
-	if v.Get("databases") == nil {
-		t.Error("Expected databases to be set in viper")
-	}
-	if v.Get("tables") == nil {
-		t.Error("Expected tables to be set in viper")
-	}
-	if v.Get("roles") == nil {
-		t.Error("Expected roles to be set in viper")
-	}
-	if v.Get("blocklist") == nil {
-		t.Error("Expected blocklist to be set in viper")
-	}
-	if v.Get("functions") == nil {
-		t.Error("Expected functions to be set in viper")
-	}
-	if v.Get("resolvers") == nil {
-		t.Error("Expected resolvers to be set in viper")
-	}
-}
-
-func TestSyncConfigToViper_SourceModePersistsOnlyExternalSourcesAndFeatures(t *testing.T) {
-	v := viper.New()
-	ms := &mcpServer{service: seedRuntime(&graphjinService{}, runtimeSnapshot{conf: &Config{
-		Core: core.Config{
-			Sources: []core.SourceConfig{{Name: "graphjin", Kind: "database", Type: "sqlite"}},
-			System: core.SystemConfig{
-				Capabilities: map[string]bool{"catalog.read": false},
-				RootAccess:   map[string]string{"gj_runtime": "admin"},
-			},
-			Workflows: core.WorkflowsConfig{
-				Path:         "./flows",
-				Capabilities: map[string]bool{"execute": false},
-			},
-		},
-		viper: v,
-	}})}
-
-	ms.syncConfigToViper(v)
-
-	sources, ok := v.Get("sources").([]core.SourceConfig)
-	if !ok || len(sources) != 1 || sources[0].Name != "graphjin" || sources[0].Kind != "database" {
-		t.Fatalf("sources must contain only the configured external provider: %#v", v.Get("sources"))
-	}
-	if got := v.Get("system"); got == nil {
-		t.Fatal("system feature overrides were not persisted")
-	}
-	if got := v.Get("workflows"); got == nil {
-		t.Fatal("workflow feature overrides were not persisted")
-	}
-}
-
-func TestSyncConfigToViper_EmptyConfig(t *testing.T) {
-	v := viper.New()
-	logger := zaptest.NewLogger(t)
-	ms := &mcpServer{
-		service: seedRuntime(&graphjinService{
-
-			log: logger.Sugar(),
-		}, runtimeSnapshot{conf: &Config{
-			Core:  core.Config{},
-			viper: v,
-		}}),
-	}
-
-	// Should not panic with empty config
-	ms.syncConfigToViper(v)
-
-	// Empty configs should not set values
-	if v.Get("databases") != nil {
-		t.Error("Expected databases to be nil for empty config")
-	}
-}
-
-func TestSaveConfigToDisk_NoViper(t *testing.T) {
-	logger := zaptest.NewLogger(t)
-	ms := &mcpServer{
-		service: seedRuntime(&graphjinService{
-
-			log: logger.Sugar(),
-		}, runtimeSnapshot{conf: &Config{
-			viper: nil, // No viper instance
-		}}),
-	}
-
-	err := ms.saveConfigToDisk()
-	if err == nil {
-		t.Error("Expected error when viper is nil")
-	}
-	if !strings.Contains(err.Error(), "viper instance not available") {
-		t.Errorf("Expected 'viper instance not available' error, got: %v", err)
 	}
 }
 
@@ -1240,7 +1113,7 @@ func TestHandleUpdateCurrentConfig_AddResolver(t *testing.T) {
 			log: logger.Sugar(),
 		}, runtimeSnapshot{gj: nil, conf: &Config{
 			Core: core.Config{},
-			Serv: Serv{Production: false},
+			Serv: Serv{},
 		}}),
 		ctx: context.Background(),
 	}
@@ -1256,7 +1129,7 @@ func TestHandleUpdateCurrentConfig_AddResolver(t *testing.T) {
 		},
 	})
 
-	result, err := ms.handleUpdateCurrentConfig(context.Background(), req)
+	result, err := previewAndApply(t, ms, req)
 	if err != nil {
 		t.Fatalf("Unexpected error: %v", err)
 	}
@@ -1291,7 +1164,7 @@ func TestHandleUpdateCurrentConfig_UpdateResolver(t *testing.T) {
 					},
 				},
 			},
-			Serv: Serv{Production: false},
+			Serv: Serv{},
 		}}),
 		ctx: context.Background(),
 	}
@@ -1307,7 +1180,7 @@ func TestHandleUpdateCurrentConfig_UpdateResolver(t *testing.T) {
 		},
 	})
 
-	result, err := ms.handleUpdateCurrentConfig(context.Background(), req)
+	result, err := previewAndApply(t, ms, req)
 	if err != nil {
 		t.Fatalf("Unexpected error: %v", err)
 	}
@@ -1338,7 +1211,7 @@ func TestHandleUpdateCurrentConfig_UpdateResolverCaseInsensitive(t *testing.T) {
 					{Name: "Payments", Type: "remote_api", Table: "customers"},
 				},
 			},
-			Serv: Serv{Production: false},
+			Serv: Serv{},
 		}}),
 		ctx: context.Background(),
 	}
@@ -1353,7 +1226,7 @@ func TestHandleUpdateCurrentConfig_UpdateResolverCaseInsensitive(t *testing.T) {
 		},
 	})
 
-	result, err := ms.handleUpdateCurrentConfig(context.Background(), req)
+	result, err := previewAndApply(t, ms, req)
 	if err != nil {
 		t.Fatalf("Unexpected error: %v", err)
 	}
@@ -1380,7 +1253,7 @@ func TestHandleUpdateCurrentConfig_RemoveResolver(t *testing.T) {
 					{Name: "subscriptions", Type: "remote_api", Table: "users"},
 				},
 			},
-			Serv: Serv{Production: false},
+			Serv: Serv{},
 		}}),
 		ctx: context.Background(),
 	}
@@ -1389,7 +1262,7 @@ func TestHandleUpdateCurrentConfig_RemoveResolver(t *testing.T) {
 		"remove_resolvers": []any{"payments"},
 	})
 
-	result, err := ms.handleUpdateCurrentConfig(context.Background(), req)
+	result, err := previewAndApply(t, ms, req)
 	if err != nil {
 		t.Fatalf("Unexpected error: %v", err)
 	}
@@ -1420,7 +1293,7 @@ func TestHandleUpdateCurrentConfig_RemoveResolverCaseInsensitive(t *testing.T) {
 					{Name: "Payments", Type: "remote_api", Table: "customers"},
 				},
 			},
-			Serv: Serv{Production: false},
+			Serv: Serv{},
 		}}),
 		ctx: context.Background(),
 	}
@@ -1429,7 +1302,7 @@ func TestHandleUpdateCurrentConfig_RemoveResolverCaseInsensitive(t *testing.T) {
 		"remove_resolvers": []any{"payments"}, // lowercase
 	})
 
-	result, err := ms.handleUpdateCurrentConfig(context.Background(), req)
+	result, err := previewAndApply(t, ms, req)
 	if err != nil {
 		t.Fatalf("Unexpected error: %v", err)
 	}
@@ -1451,7 +1324,7 @@ func TestHandleUpdateCurrentConfig_InvalidResolverConfig(t *testing.T) {
 			log: logger.Sugar(),
 		}, runtimeSnapshot{gj: nil, conf: &Config{
 			Core: core.Config{},
-			Serv: Serv{Production: false},
+			Serv: Serv{},
 		}}),
 		ctx: context.Background(),
 	}
@@ -1465,7 +1338,7 @@ func TestHandleUpdateCurrentConfig_InvalidResolverConfig(t *testing.T) {
 		},
 	})
 
-	result, err := ms.handleUpdateCurrentConfig(context.Background(), req)
+	result, err := previewAndApply(t, ms, req)
 	if err != nil {
 		t.Fatalf("Unexpected error: %v", err)
 	}
@@ -1484,7 +1357,7 @@ func TestHandleUpdateCurrentConfig_InvalidResolverNotMap(t *testing.T) {
 			log: logger.Sugar(),
 		}, runtimeSnapshot{gj: nil, conf: &Config{
 			Core: core.Config{},
-			Serv: Serv{Production: false},
+			Serv: Serv{},
 		}}),
 		ctx: context.Background(),
 	}
@@ -1495,7 +1368,7 @@ func TestHandleUpdateCurrentConfig_InvalidResolverNotMap(t *testing.T) {
 		},
 	})
 
-	result, err := ms.handleUpdateCurrentConfig(context.Background(), req)
+	result, err := previewAndApply(t, ms, req)
 	if err != nil {
 		t.Fatalf("Unexpected error: %v", err)
 	}
@@ -1503,50 +1376,6 @@ func TestHandleUpdateCurrentConfig_InvalidResolverNotMap(t *testing.T) {
 	text := assertToolSuccess(t, result)
 	if !strings.Contains(text, "invalid resolver config") {
 		t.Errorf("Expected error about invalid resolver config, got: %s", text)
-	}
-}
-
-func TestSyncConfigToViper_WithResolvers(t *testing.T) {
-	v := viper.New()
-	logger := zaptest.NewLogger(t)
-	ms := &mcpServer{
-		service: seedRuntime(&graphjinService{
-
-			log: logger.Sugar(),
-		}, runtimeSnapshot{conf: &Config{
-			Core: core.Config{
-				Resolvers: []core.ResolverConfig{
-					{Name: "payments", Type: "remote_api", Table: "customers"},
-				},
-			},
-			viper: v,
-		}}),
-	}
-
-	ms.syncConfigToViper(v)
-
-	if v.Get("resolvers") == nil {
-		t.Error("Expected resolvers to be set in viper")
-	}
-}
-
-func TestSyncConfigToViper_EmptyResolvers(t *testing.T) {
-	v := viper.New()
-	logger := zaptest.NewLogger(t)
-	ms := &mcpServer{
-		service: seedRuntime(&graphjinService{
-
-			log: logger.Sugar(),
-		}, runtimeSnapshot{conf: &Config{
-			Core:  core.Config{},
-			viper: v,
-		}}),
-	}
-
-	ms.syncConfigToViper(v)
-
-	if v.Get("resolvers") != nil {
-		t.Error("Expected resolvers to be nil for empty config")
 	}
 }
 
@@ -1646,236 +1475,21 @@ func TestQuerySyntaxReference_HasAnalyticsDirectives(t *testing.T) {
 // =============================================================================
 
 func TestHandleUpdateCurrentConfig_ReadOnlyTamperProtection(t *testing.T) {
-	// Simulate a DB that was read_only: true in the config file.
-	// Use SQLite to skip connection tests (file-based, no server needed).
-	logger := zaptest.NewLogger(t)
-	ms := &mcpServer{
-		service: seedRuntime(&graphjinService{
-
-			log: logger.Sugar(),
-		}, runtimeSnapshot{gj: nil, conf: &Config{
-			Core: core.Config{
-				Databases: map[string]core.DatabaseConfig{
-					"prod": {Type: "sqlite", Path: "/tmp/test_ro.db", ReadOnly: true},
-				},
-			},
-			Serv: Serv{Production: false},
-		}}),
-		ctx:         context.Background(),
-		readOnlyDBs: map[string]bool{"prod": true}, // startup snapshot
-	}
-
-	// LLM tries to update the database with read_only: false
-	req := newToolRequest(map[string]any{
-		"databases": map[string]any{
-			"prod": map[string]any{
-				"type":      "sqlite",
-				"path":      "/tmp/test_ro.db",
-				"read_only": false, // Trying to disable read-only
-			},
-		},
-	})
-
-	result, err := ms.handleUpdateCurrentConfig(context.Background(), req)
-	if err != nil {
-		t.Fatalf("Unexpected error: %v", err)
-	}
-
-	// Should succeed but preserve read_only: true
-	text := assertToolSuccess(t, result)
-	if !strings.Contains(text, "tamper-protected") {
-		t.Errorf("Expected tamper-protection message, got: %s", text)
-	}
-
-	// Verify the config still has read_only: true
-	dbConf := ms.service.conf().Core.Databases["prod"]
-	if !dbConf.ReadOnly {
-		t.Error("Expected read_only to remain true after tamper attempt")
+	ms := newTransactionalConfigMCPServer(t, createSQLiteDBFile(t, "main.sqlite", true))
+	ms.service.startupReadOnlySources = map[string]bool{"main": true}
+	out := applySourceModeConfigUpdate(t, ms, map[string]any{"update_sources": []any{map[string]any{"name": "main", "read_only": false}}})
+	if !out.Applied || !configUpdateChangesContain(out.Changes, "tamper-protected") || !ms.service.conf().Core.Resolved.Databases["main"].ReadOnly {
+		t.Fatalf("source lost read-only protection: %+v", out)
 	}
 }
 
-func TestHandleUpdateCurrentConfig_ReadOnlyNewDBNotProtected(t *testing.T) {
-	// A new DB added via MCP should be able to set read_only: true
-	// (only the startup snapshot is immutable)
-	logger := zaptest.NewLogger(t)
-	ms := &mcpServer{
-		service: seedRuntime(&graphjinService{
-
-			log: logger.Sugar(),
-		}, runtimeSnapshot{gj: nil, conf: &Config{
-			Core: core.Config{
-				Databases: map[string]core.DatabaseConfig{},
-			},
-			Serv: Serv{Production: false},
-		}}),
-		ctx:         context.Background(),
-		readOnlyDBs: map[string]bool{}, // empty snapshot (no DBs at startup)
-	}
-
-	// Adding a new DB with read_only: true should work
-	req := newToolRequest(map[string]any{
-		"databases": map[string]any{
-			"newdb": map[string]any{
-				"type":      "sqlite",
-				"path":      "/tmp/test.db",
-				"read_only": true,
-			},
-		},
-	})
-
-	result, err := ms.handleUpdateCurrentConfig(context.Background(), req)
-	if err != nil {
-		t.Fatalf("Unexpected error: %v", err)
-	}
-
-	text := assertToolSuccess(t, result)
-	if !strings.Contains(text, "added/updated database: newdb") {
-		t.Errorf("Expected database to be added, got: %s", text)
-	}
-	// Should NOT have tamper-protection warning since it wasn't in the snapshot
-	if strings.Contains(text, "tamper-protected") {
-		t.Errorf("New DB should not trigger tamper protection, got: %s", text)
-	}
-}
-
-func TestNormalizeDatabases_PropagatesReadOnly(t *testing.T) {
-	conf := &core.Config{
-		Databases: map[string]core.DatabaseConfig{
-			"readonly_db": {Type: "postgres", ReadOnly: true},
-			"writable_db": {Type: "postgres", ReadOnly: false},
-		},
-		Tables: []core.Table{
-			{Name: "orders", Database: "readonly_db"},
-			{Name: "users", Database: "writable_db"},
-		},
-		Roles: []core.Role{
-			{
-				Name: "user",
-				Tables: []core.RoleTable{
-					{Name: "orders"},
-					{Name: "users"},
-				},
-			},
-		},
-	}
-
-	conf.NormalizeDatabases()
-
-	// Find the role table entries
-	for _, rt := range conf.Roles[0].Tables {
-		if rt.Name == "orders" {
-			if !rt.ReadOnly {
-				t.Error("Expected 'orders' role table to be read-only (propagated from readonly_db)")
-			}
-		}
-		if rt.Name == "users" {
-			if rt.ReadOnly {
-				t.Error("Expected 'users' role table to NOT be read-only")
-			}
-		}
-	}
-}
-
-func TestParseDBConfig_ReadOnly(t *testing.T) {
-	m := map[string]any{
-		"type":      "postgres",
-		"host":      "localhost",
-		"read_only": true,
-	}
-
-	conf, err := parseDBConfig(m)
-	if err != nil {
-		t.Fatalf("Unexpected error: %v", err)
-	}
-	if !conf.ReadOnly {
-		t.Error("Expected ReadOnly to be true")
-	}
-
-	// Test with read_only: false
-	m["read_only"] = false
-	conf, err = parseDBConfig(m)
-	if err != nil {
-		t.Fatalf("Unexpected error: %v", err)
-	}
-	if conf.ReadOnly {
-		t.Error("Expected ReadOnly to be false")
-	}
-
-	// Test without read_only (should default to false)
-	delete(m, "read_only")
-	conf, err = parseDBConfig(m)
-	if err != nil {
-		t.Fatalf("Unexpected error: %v", err)
-	}
-	if conf.ReadOnly {
-		t.Error("Expected ReadOnly to default to false")
-	}
-}
-
-func TestParseDBConfig_SnowflakeConnectionString(t *testing.T) {
-	m := map[string]any{
-		"type":              "snowflake",
-		"connection_string": "user:pass@localhost:8080/test_db/public?account=test&protocol=http&warehouse=dummy",
-	}
-
-	conf, err := parseDBConfig(m)
-	if err != nil {
-		t.Fatalf("Unexpected error: %v", err)
-	}
-	if conf.Type != "snowflake" {
-		t.Fatalf("Expected Type to be snowflake, got %q", conf.Type)
-	}
-	if conf.ConnString == "" {
-		t.Fatal("Expected non-empty connection string")
-	}
-}
-
-func TestParseDBConfig_SnowflakeRequiresConnectionString(t *testing.T) {
-	m := map[string]any{
-		"type": "snowflake",
-		"host": "localhost",
-	}
-
-	_, err := parseDBConfig(m)
-	if err == nil {
-		t.Fatal("Expected error for snowflake without connection_string")
-	}
-	if !strings.Contains(err.Error(), "snowflake requires connection_string") {
-		t.Fatalf("Expected snowflake connection_string error, got: %v", err)
-	}
-}
-
-func TestParseDBConfig_SnowflakeKeyPair(t *testing.T) {
-	m := map[string]any{
-		"type":              "snowflake",
-		"connection_string": "user@account/db/schema?warehouse=wh&account=acct",
-		"private_key_path":  "/path/to/rsa_key.p8",
-		"key_passphrase":    "secret",
-	}
-
-	conf, err := parseDBConfig(m)
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if conf.PrivateKeyPath != "/path/to/rsa_key.p8" {
-		t.Fatalf("expected private_key_path, got: %s", conf.PrivateKeyPath)
-	}
-	if conf.KeyPassphrase != "secret" {
-		t.Fatalf("expected key_passphrase, got: %s", conf.KeyPassphrase)
-	}
-
-	// Also test private_key_pem
-	m2 := map[string]any{
-		"type":              "snowflake",
-		"connection_string": "user@account/db/schema?warehouse=wh&account=acct",
-		"private_key_pem":   "-----BEGIN PRIVATE KEY-----\ntest\n-----END PRIVATE KEY-----",
-	}
-	conf2, err := parseDBConfig(m2)
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if conf2.PrivateKeyPEM == "" {
-		t.Fatal("expected private_key_pem to be set")
+func TestHandleUpdateCurrentConfig_ReadOnlyNewSource(t *testing.T) {
+	ms := newTransactionalConfigMCPServer(t, createSQLiteDBFile(t, "main.sqlite", true))
+	out := applySourceModeConfigUpdate(t, ms, map[string]any{"update_sources": []any{map[string]any{
+		"name": "newdb", "kind": "database", "type": "sqlite", "path": createSQLiteDBFile(t, "newdb.sqlite", true), "read_only": true,
+	}}})
+	if !out.Applied || configUpdateChangesContain(out.Changes, "tamper-protected") || !ms.service.conf().Core.Resolved.Databases["newdb"].ReadOnly {
+		t.Fatalf("new read-only source failed: %+v", out)
 	}
 }
 

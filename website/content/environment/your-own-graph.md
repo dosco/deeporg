@@ -22,7 +22,7 @@ deeporg env clone --url https://graphjin.internal --out ./clone-acme --seed 7
 
 This reads the **catalog** of a running server and writes a local SQLite project
 you can boot. What crosses over is what any connected agent can already see:
-table and column structure, relationships, saved query names, and the closed
+table and column structure, relationships and the closed
 value sets the catalog publishes — the fact that `status` is one of
 `active`/`past_due`/`cancelled`.
 

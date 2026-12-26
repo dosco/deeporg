@@ -9,7 +9,7 @@ import (
 	"time"
 
 	ax "github.com/ax-llm/ax/packages/go"
-	gjagent "github.com/dosco/graphjin/agent/v3"
+	gjagent "github.com/dosco/graphjin/agent/v4"
 )
 
 const ruleMRR = "For monthly recurring revenue, what is the total mrr_cents in cents under each rule, excluding cancelled subscriptions?"
@@ -341,22 +341,7 @@ func TestDecisionMemoryExcludesPrivateContextAndOneOffs(t *testing.T) {
 	}
 }
 
-func TestDecisionMemorySaaSOpsConfig(t *testing.T) {
-	c, err := ReadInConfig("../examples/saas-ops/agentic.yml")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := validateReviewRoutes(c.ReviewRoutes); err != nil {
-		t.Fatal(err)
-	}
-	if !c.Memory.Enabled || !slices.ContainsFunc(c.ReviewRoutes, func(r ReviewRoute) bool { return r.Name == "Finance" && r.RuleTeam == "Finance" }) ||
-		!slices.ContainsFunc(c.Memory.MetricPublishers, func(p MetricPublisherConfig) bool { return p.Team == "Finance" && p.Group == "Accountants" }) {
-		t.Fatal("missing Finance rule settings")
-	}
-	if len(c.Memory.OrganizationMetrics) != 1 || c.Memory.OrganizationMetrics[0].Name != "MRR" ||
-		!slices.Equal(c.Memory.OrganizationMetrics[0].Teams, []string{"Finance", "Sales"}) {
-		t.Fatal("missing MRR agreement settings")
-	}
+func TestDecisionMemoryRejectsMalformedRuleSettings(t *testing.T) {
 	if validateReviewRoutes([]ReviewRoute{{Name: "R", Group: "Team", RuleTeam: " invalid "}}) == nil {
 		t.Fatal("invalid rule team")
 	}

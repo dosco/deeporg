@@ -7,9 +7,9 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	gjagent "github.com/dosco/graphjin/agent/v3"
-	gjeval "github.com/dosco/graphjin/agent/v3/eval"
-	"github.com/dosco/graphjin/core/v3"
+	gjagent "github.com/dosco/graphjin/agent/v4"
+	gjeval "github.com/dosco/graphjin/agent/v4/eval"
+	"github.com/dosco/graphjin/core/v4"
 )
 
 func scoreTestTask(t *testing.T) gjeval.Task {
@@ -41,12 +41,12 @@ func scoreTestResponse(answer string) gjagent.Response {
 
 func postScore(t *testing.T, body any) (*httptest.ResponseRecorder, evalScoreResponse) {
 	t.Helper()
-	hs := newAgentHTTPTestService(&Config{Core: core.Config{Mode: "dev"}, Serv: Serv{ConfigPath: t.TempDir()}})
+	hs := newAgentHTTPTestService(&Config{Core: core.Config{Mode: "agentic", Sources: []core.SourceConfig{{Name: "app", Kind: "database", Type: "sqlite"}}}, Serv: Serv{DataDir: t.TempDir()}})
 	encoded, err := json.Marshal(body)
 	if err != nil {
 		t.Fatal(err)
 	}
-	req := httptest.NewRequest(http.MethodPost, routeEvalScore, bytes.NewReader(encoded))
+	req := httptest.NewRequest(http.MethodPost, routeEvalScore, bytes.NewReader(encoded)).WithContext(configAdminCtx())
 	rec := httptest.NewRecorder()
 	hs.EvalScore(nil).ServeHTTP(rec, req)
 	var response evalScoreResponse
@@ -160,7 +160,7 @@ func TestEvalScoreGradesAWriteByItsObservedEffect(t *testing.T) {
 }
 
 func TestEvalScoreRejectsNonPost(t *testing.T) {
-	hs := newAgentHTTPTestService(&Config{Core: core.Config{Mode: "dev"}, Serv: Serv{ConfigPath: t.TempDir()}})
+	hs := newAgentHTTPTestService(&Config{Core: core.Config{Mode: "agentic", Sources: []core.SourceConfig{{Name: "app", Kind: "database", Type: "sqlite"}}}, Serv: Serv{DataDir: t.TempDir()}})
 	req := httptest.NewRequest(http.MethodGet, routeEvalScore, nil)
 	rec := httptest.NewRecorder()
 	hs.EvalScore(nil).ServeHTTP(rec, req)

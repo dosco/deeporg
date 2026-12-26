@@ -9,8 +9,8 @@ import (
 	"strings"
 	"time"
 
-	gjagent "github.com/dosco/graphjin/agent/v3"
-	"github.com/dosco/graphjin/core/v3"
+	gjagent "github.com/dosco/graphjin/agent/v4"
+	"github.com/dosco/graphjin/core/v4"
 )
 
 const watchRunnerMinInterval = time.Second
@@ -722,7 +722,15 @@ func (s *graphjinService) subscribeWatchMember(ctx context.Context, def watchRun
 	if s.watchSubscribeForTest != nil {
 		member, err = s.watchSubscribeForTest(ownerCtx, def, vars)
 	} else if strings.TrimSpace(def.SavedQueryName) != "" {
-		member, err = s.gj().SubscribeByName(ownerCtx, def.SavedQueryName, vars, nil)
+		details, _, lookupErr := s.getSavedQueryForContext(ownerCtx, def.SavedQueryName)
+		if lookupErr != nil {
+			return nil, &watchSubscribeError{kind: watchSubscribeTransient, err: lookupErr}
+		}
+		header, parseErr := core.Operation(details.Query)
+		if parseErr != nil || header.Type != core.OpSubscription {
+			return nil, &watchSubscribeError{kind: watchSubscribeInvalid, err: fmt.Errorf("saved watch requires a subscription")}
+		}
+		member, err = s.gj().Subscribe(ownerCtx, details.Query, vars, nil)
 	} else {
 		member, err = s.gj().Subscribe(ownerCtx, def.Query, vars, nil)
 	}
@@ -902,21 +910,71 @@ func (s *graphjinService) watchOwnerContext(parent context.Context, def watchRun
 }
 
 func (s *graphjinService) ownerContext(parent context.Context, ownerID, ownerRole, accountID string) context.Context {
-	ctx := parent
+	return s.runOwnerContext(parent, ownerID, ownerRole, accountID, "")
+}
+
+// A service identity replaces the data user, never the membership that owns
+// this work. Its configured user ID can itself look like a membership ID.
+func (s *graphjinService) runOwnerContext(ctx context.Context, ownerID, ownerRole, accountID, serviceID string) context.Context {
 	if ctx == nil {
 		ctx = context.Background()
 	}
+	ctx = context.WithValue(ctx, workspaceContextKey{}, nil)
+	ctx = context.WithValue(ctx, localAccountKey{}, nil)
+	ctx = context.WithValue(ctx, localAccountInstanceKey{}, nil)
+	ctx = context.WithValue(ctx, localAccountEmailKey{}, nil)
 	role := s.trustedWatchRunnerRole(ownerRole)
-	ctx = context.WithValue(ctx, core.UserIDKey, ownerID)
+	user, namespace := ownerID, accountID
+	var grant workspaceGrant
+	var email string
+	if s.workspaceDirectory != nil {
+		var err error
+		grant, err = s.workspaceDirectory.grant(ctx, ownerID, accountID)
+		if err == nil && grant.principal.localID != "" {
+			person, lookupErr := s.grantLogin(ctx, grant)
+			if lookupErr != nil || person == nil {
+				err = errReviewAccess
+			} else if serviceID == "" {
+				email = person.Email
+			}
+		}
+		if err != nil {
+			// Never reinterpret an expired grant as a source user, even if
+			// the data source accepts numeric IDs.
+			denied, cancel := context.WithCancel(context.Background())
+			cancel()
+			return context.WithValue(denied, core.IdentityVarsKey, map[string]any{})
+		}
+		if grant.member.Home && grant.principal.localID == "" {
+			user, namespace = grant.principal.sourceUser, grant.principal.sourceNamespace
+		} else {
+			user = fmt.Sprint(grant.principal.id)
+		}
+	}
+	if serviceID != "" {
+		user = serviceID
+	}
+	ctx = context.WithValue(ctx, core.UserIDKey, user)
 	ctx = context.WithValue(ctx, core.UserRoleKey, role)
 	ctx = context.WithValue(ctx, core.IdentityRolesKey, []string{role})
-	vars := map[string]interface{}{
-		"user_id":     ownerID,
-		"user_ref":    safeArtifactIdentity(ownerID, false),
-		"account_ref": "",
+	vars := map[string]any{
+		"user_id": user, "user_ref": safeArtifactIdentity(user, false), "account_ref": "",
 	}
-	if strings.TrimSpace(accountID) != "" {
-		vars["account_id"] = accountID
+	if namespace != "" {
+		vars["account_id"] = namespace
+		vars["account_ref"] = safeArtifactIdentity(namespace, false)
+	}
+	if email != "" {
+		vars[core.UserEmailVar] = email
+	}
+	if grant.member.ID != 0 {
+		ctx = context.WithValue(ctx, workspaceContextKey{}, grant.member)
+		id := s.conf().Core.EffectiveIdentityConfig()
+		vars[id.UserIDClaim] = user
+		if namespace != "" {
+			vars[id.NamespaceClaim] = namespace
+		}
+		vars["user_ref"] = safeArtifactIdentity(ownerID, false)
 		vars["account_ref"] = safeArtifactIdentity(accountID, false)
 	}
 	return context.WithValue(ctx, core.IdentityVarsKey, vars)

@@ -6,9 +6,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/dosco/graphjin/core/v3/internal/psql"
-	"github.com/dosco/graphjin/core/v3/internal/qcode"
-	"github.com/dosco/graphjin/core/v3/internal/sdata"
+	"github.com/dosco/graphjin/core/v4/internal/psql"
+	"github.com/dosco/graphjin/core/v4/internal/qcode"
+	"github.com/dosco/graphjin/core/v4/internal/sdata"
 )
 
 // Issue #642: the target column names must not make the plain FK hint select

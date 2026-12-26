@@ -4,7 +4,7 @@ import (
 	"context"
 	"testing"
 
-	gjeval "github.com/dosco/graphjin/agent/v3/eval"
+	gjeval "github.com/dosco/graphjin/agent/v4/eval"
 )
 
 // The frozen public suite records which catalog its 113 questions were written
@@ -34,9 +34,9 @@ func TestFrozenPublicSuiteMatchesLiveCatalogFingerprint(t *testing.T) {
 	if err := extractDefaultDemo(project); err != nil {
 		t.Fatal(err)
 	}
-	originalPath, originalConf, originalDB, originalOpened := cpath, conf, db, dbOpened
+	originalPath, originalConf, originalDB := cpath, conf, db
 	defer func() {
-		cpath, conf, db, dbOpened = originalPath, originalConf, originalDB, originalOpened
+		cpath, conf, db = originalPath, originalConf, originalDB
 	}()
 	t.Setenv("GO_ENV", "dev")
 

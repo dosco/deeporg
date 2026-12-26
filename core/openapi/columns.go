@@ -4,7 +4,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/dosco/graphjin/core/v3/internal/sdata"
+	"github.com/dosco/graphjin/core/v4/internal/sdata"
 	"github.com/getkin/kin-openapi/openapi3"
 )
 

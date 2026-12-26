@@ -1,6 +1,6 @@
 // This preference belongs to this tab. The server authorizes the numeric
 // account in every request, including when an old link or tab is reopened.
-const preferenceKey = "deeporg.account";
+const preferenceKey = "deeporg.v4.account";
 const scopedResources = /^(graphql|console\/bootstrap|agent|watches|watch-events|notifications|routines|rest)(?:[/?]|$)/;
 const numericID = /^[1-9][0-9]*$/;
 let activeAccount = "";
@@ -18,8 +18,11 @@ export function preferredAccount() {
 export function setActiveAccount(id) {
   activeAccount = numericID.test(id || "") ? id : "";
   const url = new URL(window.location.href);
-  if (!activeAccount) return;
   try {
+    if (!activeAccount) {
+      sessionStorage.removeItem(preferenceKey);
+      return;
+    }
     sessionStorage.setItem(preferenceKey, activeAccount);
     if (url.searchParams.get("account") === activeAccount) {
       url.searchParams.delete("account");
@@ -60,4 +63,8 @@ export async function inboxRows(accounts, load) {
     }
   }));
   return batches.flat().sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at));
+}
+
+export function inboxMemberships(accounts) {
+  return accounts?.map(({ id, membership_id }) => [id, membership_id]);
 }

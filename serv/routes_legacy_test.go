@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/dosco/graphjin/core/v3"
+	"github.com/dosco/graphjin/core/v4"
 	jwt "github.com/golang-jwt/jwt/v5"
 	"go.uber.org/zap"
 )
@@ -56,10 +56,10 @@ func TestIsSourcesUsedHidesLegacyRESTDiscoveryAndWorkflows(t *testing.T) {
 	}
 }
 
-func TestIsSourcesUsedLegacyDiscoveryEnablesLegacyRESTSurfaces(t *testing.T) {
+func TestRemovedDiscoveryCannotEnableLegacyRESTSurfaces(t *testing.T) {
 	handler := newLegacySurfaceRouteHandler(t, &Config{
 		Core: core.Config{Mode: "agentic", Sources: []core.SourceConfig{{Name: "graphjin", Kind: "database", Type: "sqlite"}}, System: core.SystemConfig{Capabilities: map[string]bool{"legacy_discovery.read": true}}},
-		Serv: Serv{MCP: MCPConfig{Disable: true, LegacyDiscovery: true}},
+		Serv: Serv{MCP: MCPConfig{Disable: true}},
 	})
 
 	for _, tc := range []struct {
@@ -73,8 +73,8 @@ func TestIsSourcesUsedLegacyDiscoveryEnablesLegacyRESTSurfaces(t *testing.T) {
 			req := httptest.NewRequest(tc.method, tc.path, nil)
 			rec := httptest.NewRecorder()
 			handler.ServeHTTP(rec, req)
-			if rec.Code == http.StatusNotFound {
-				t.Fatalf("expected legacy REST surface %s to be registered with mcp.legacy_discovery", tc.path)
+			if rec.Code != http.StatusNotFound {
+				t.Fatalf("retired surface %s is still registered", tc.path)
 			}
 		})
 	}
@@ -168,7 +168,7 @@ func TestAgentRouteRegistration(t *testing.T) {
 	}
 }
 
-func TestLegacyModeKeepsLegacyRESTSurfaces(t *testing.T) {
+func TestEmptySourcesDoesNotEnableRemovedRESTSurfaces(t *testing.T) {
 	handler := newLegacySurfaceRouteHandler(t, &Config{
 		Core: core.Config{},
 		Serv: Serv{MCP: MCPConfig{Disable: true}},
@@ -185,8 +185,8 @@ func TestLegacyModeKeepsLegacyRESTSurfaces(t *testing.T) {
 			req := httptest.NewRequest(tc.method, tc.path, nil)
 			rec := httptest.NewRecorder()
 			handler.ServeHTTP(rec, req)
-			if rec.Code == http.StatusNotFound {
-				t.Fatalf("expected legacy mode to register REST surface %s", tc.path)
+			if rec.Code != http.StatusNotFound {
+				t.Fatalf("unexpected retired REST surface %s", tc.path)
 			}
 		})
 	}
@@ -194,8 +194,7 @@ func TestLegacyModeKeepsLegacyRESTSurfaces(t *testing.T) {
 
 func TestLegacyProductionHidesMCPRoutesByDefault(t *testing.T) {
 	handler := newLegacySurfaceRouteHandler(t, &Config{
-		Core: core.Config{},
-		Serv: Serv{Production: true},
+		Core: core.Config{Mode: "prod"},
 	})
 
 	for _, tc := range []struct {

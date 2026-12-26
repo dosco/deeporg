@@ -8,89 +8,10 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/dosco/graphjin/core/v3/internal/jsn"
-	"github.com/dosco/graphjin/core/v3/internal/qcode"
-	"github.com/dosco/graphjin/core/v3/internal/sdata"
+	"github.com/dosco/graphjin/core/v4/internal/jsn"
+	"github.com/dosco/graphjin/core/v4/internal/qcode"
+	"github.com/dosco/graphjin/core/v4/internal/sdata"
 )
-
-// TestCacheKeyIncludesDatabase verifies that the cache key includes
-// the database identifier to prevent cross-database cache collisions.
-func TestCacheKeyIncludesDatabase(t *testing.T) {
-	tests := []struct {
-		name      string
-		namespace string
-		qname     string
-		role      string
-		database  string
-		wantKey   string
-	}{
-		{
-			name:      "empty database (backward compatible)",
-			namespace: "ns1",
-			qname:     "getUsers",
-			role:      "user",
-			database:  "",
-			wantKey:   "ns1getUsersuser",
-		},
-		{
-			name:      "with database",
-			namespace: "ns1",
-			qname:     "getUsers",
-			role:      "user",
-			database:  "main",
-			wantKey:   "ns1getUsersusermain",
-		},
-		{
-			name:      "different database same query",
-			namespace: "ns1",
-			qname:     "getUsers",
-			role:      "user",
-			database:  "analytics",
-			wantKey:   "ns1getUsersuseranalytics",
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			s := gstate{
-				r: GraphqlReq{
-					namespace: tt.namespace,
-					name:      tt.qname,
-				},
-				role:     tt.role,
-				database: tt.database,
-			}
-
-			got := s.key()
-			if got != tt.wantKey {
-				t.Errorf("key() = %q, want %q", got, tt.wantKey)
-			}
-		})
-	}
-}
-
-// TestCacheKeyIsolation verifies that same query with different databases
-// produces different cache keys.
-func TestCacheKeyIsolation(t *testing.T) {
-	s1 := gstate{
-		r:        GraphqlReq{namespace: "ns", name: "query"},
-		role:     "user",
-		database: "db1",
-	}
-
-	s2 := gstate{
-		r:        GraphqlReq{namespace: "ns", name: "query"},
-		role:     "user",
-		database: "db2",
-	}
-
-	key1 := s1.key()
-	key2 := s2.key()
-
-	if key1 == key2 {
-		t.Errorf("cache keys should be different for different databases: key1=%q, key2=%q", key1, key2)
-	}
-}
 
 // TestDatabaseConfigParsing verifies that DatabaseConfig fields are properly defined.
 func TestDatabaseConfigParsing(t *testing.T) {
@@ -112,22 +33,21 @@ func TestDatabaseConfigParsing(t *testing.T) {
 
 // TestMultiDBConfigInConfig verifies that Databases map is properly defined in Config.
 func TestMultiDBConfigInConfig(t *testing.T) {
-	conf := Config{
-		Databases: map[string]DatabaseConfig{
-			"main": {
-				Type: "postgres",
-			},
-			"analytics": {
-				Type: "sqlite",
-			},
+	conf := Config{Resolved: ResolvedSources{Databases: map[string]DatabaseConfig{
+		"main": {
+			Type: "postgres",
 		},
+		"analytics": {
+			Type: "sqlite",
+		},
+	}},
 	}
 
-	if len(conf.Databases) != 2 {
-		t.Errorf("Databases length = %d, want 2", len(conf.Databases))
+	if len(conf.Resolved.Databases) != 2 {
+		t.Errorf("Databases length = %d, want 2", len(conf.Resolved.Databases))
 	}
 
-	main, ok := conf.Databases["main"]
+	main, ok := conf.Resolved.Databases["main"]
 	if !ok {
 		t.Error("main database not found")
 	}
@@ -135,7 +55,7 @@ func TestMultiDBConfigInConfig(t *testing.T) {
 		t.Errorf("main.Type = %q, want %q", main.Type, "postgres")
 	}
 
-	analytics, ok := conf.Databases["analytics"]
+	analytics, ok := conf.Resolved.Databases["analytics"]
 	if !ok {
 		t.Error("analytics database not found")
 	}
@@ -1163,50 +1083,26 @@ func TestResolveDatabaseJoinsNullID(t *testing.T) {
 
 // TestNormalizeDatabases verifies config normalization behavior.
 func TestNormalizeDatabases(t *testing.T) {
-	t.Run("old-style config with DBType only", func(t *testing.T) {
-		conf := Config{
-			DBType: "mysql",
-		}
-		conf.NormalizeDatabases()
-
-		if len(conf.Databases) != 1 {
-			t.Fatalf("expected 1 database, got %d", len(conf.Databases))
-		}
-		dbConf, ok := conf.Databases[DefaultDBName]
-		if !ok {
-			t.Fatalf("expected %q entry in Databases", DefaultDBName)
-		}
-		if dbConf.Type != "mysql" {
-			t.Errorf("Type = %q, want %q", dbConf.Type, "mysql")
-		}
-		// No Default flag — first entry is always the default
-	})
-
-	t.Run("empty DBType defaults to postgres", func(t *testing.T) {
+	t.Run("no implicit connection", func(t *testing.T) {
 		conf := Config{}
-		conf.NormalizeDatabases()
-
-		dbConf := conf.Databases[DefaultDBName]
-		if dbConf.Type != "postgres" {
-			t.Errorf("Type = %q, want %q", dbConf.Type, "postgres")
-		}
-		if conf.DBType != "postgres" {
-			t.Errorf("DBType = %q, want %q", conf.DBType, "postgres")
+		conf.normalizeDatabases()
+		if len(conf.Resolved.Databases) != 0 || conf.Resolved.DBType != "" {
+			t.Fatal("empty sources created an implicit database")
 		}
 	})
 
 	t.Run("databases map with tables preserved", func(t *testing.T) {
-		conf := Config{
-			Databases: map[string]DatabaseConfig{
-				"main":      {Type: "postgres"},
-				"analytics": {Type: "sqlite"},
-			},
+		conf := Config{Resolved: ResolvedSources{Databases: map[string]DatabaseConfig{
+			"main":      {Type: "postgres"},
+			"analytics": {Type: "sqlite"},
+		}},
+
 			Tables: []Table{
 				{Name: "users"},
 				{Name: "orders", Database: "analytics"},
 			},
 		}
-		conf.NormalizeDatabases()
+		conf.normalizeDatabases()
 
 		// users should be tagged with one of the configured databases
 		// (map iteration order is non-deterministic, so either is valid)
@@ -1220,37 +1116,37 @@ func TestNormalizeDatabases(t *testing.T) {
 	})
 
 	t.Run("runtime database cannot displace application source", func(t *testing.T) {
-		conf := Config{
+		conf := Config{Resolved: ResolvedSources{Databases: map[string]DatabaseConfig{
+			"app":                  {Type: "sqlite"},
+			"__gj_internal_system": {Type: "nanodb", ReadOnly: true},
+		}},
 			Sources: []SourceConfig{{Name: "app", Kind: "database", Type: "sqlite", Default: true}},
-			Databases: map[string]DatabaseConfig{
-				"app":                  {Type: "sqlite"},
-				"__gj_internal_system": {Type: "nanodb", ReadOnly: true},
-			},
+
 			Tables: []Table{{Name: "users"}},
 		}
-		conf.NormalizeDatabases()
+		conf.normalizeDatabases()
 
-		if conf.DBType != "sqlite" {
-			t.Fatalf("DBType = %q, want application source type sqlite", conf.DBType)
+		if conf.Resolved.DBType != "sqlite" {
+			t.Fatalf("DBType = %q, want application source type sqlite", conf.Resolved.DBType)
 		}
 		if conf.Tables[0].Database != "app" {
 			t.Fatalf("users.Database = %q, want app", conf.Tables[0].Database)
 		}
 	})
 
-	t.Run("runtime database cannot displace legacy default database", func(t *testing.T) {
-		conf := Config{
-			DBType: "mongodb",
-			Databases: map[string]DatabaseConfig{
-				DefaultDBName:          {Type: "mongodb"},
-				"__gj_internal_system": {Type: "nanodb", ReadOnly: true},
-			},
+	t.Run("runtime database cannot displace declared application source", func(t *testing.T) {
+		conf := Config{Resolved: ResolvedSources{Databases: map[string]DatabaseConfig{
+			DefaultDBName:          {Type: "mongodb"},
+			"__gj_internal_system": {Type: "nanodb", ReadOnly: true},
+		}},
+			Sources: []SourceConfig{{Name: DefaultDBName, Kind: "database", Type: "mongodb"}},
+
 			Tables: []Table{{Name: "products"}},
 		}
-		conf.NormalizeDatabases()
+		conf.normalizeDatabases()
 
-		if conf.DBType != "mongodb" {
-			t.Fatalf("DBType = %q, want legacy application type mongodb", conf.DBType)
+		if conf.Resolved.DBType != "mongodb" {
+			t.Fatalf("DBType = %q, want application type mongodb", conf.Resolved.DBType)
 		}
 		if conf.Tables[0].Database != DefaultDBName {
 			t.Fatalf("products.Database = %q, want %q", conf.Tables[0].Database, DefaultDBName)
@@ -1258,13 +1154,13 @@ func TestNormalizeDatabases(t *testing.T) {
 	})
 
 	t.Run("explicit database on table preserved", func(t *testing.T) {
-		conf := Config{
-			DBType: "postgres",
+		conf := Config{Resolved: ResolvedSources{DBType: "postgres"},
+
 			Tables: []Table{
 				{Name: "events", Database: "analytics"},
 			},
 		}
-		conf.NormalizeDatabases()
+		conf.normalizeDatabases()
 
 		if conf.Tables[0].Database != "analytics" {
 			t.Errorf("events.Database = %q, want %q", conf.Tables[0].Database, "analytics")
@@ -1272,17 +1168,17 @@ func TestNormalizeDatabases(t *testing.T) {
 	})
 
 	t.Run("idempotency", func(t *testing.T) {
-		conf := Config{
-			DBType: "postgres",
+		conf := Config{Resolved: ResolvedSources{Databases: map[string]DatabaseConfig{DefaultDBName: {Type: "postgres"}}},
+
 			Tables: []Table{
 				{Name: "users"},
 			},
 		}
-		conf.NormalizeDatabases()
-		conf.NormalizeDatabases() // second call
+		conf.normalizeDatabases()
+		conf.normalizeDatabases() // second call
 
-		if len(conf.Databases) != 1 {
-			t.Fatalf("expected 1 database after double normalization, got %d", len(conf.Databases))
+		if len(conf.Resolved.Databases) != 1 {
+			t.Fatalf("expected 1 database after double normalization, got %d", len(conf.Resolved.Databases))
 		}
 		if conf.Tables[0].Database != DefaultDBName {
 			t.Errorf("users.Database = %q, want %q", conf.Tables[0].Database, DefaultDBName)
@@ -1290,15 +1186,14 @@ func TestNormalizeDatabases(t *testing.T) {
 	})
 
 	t.Run("DBType synced from default entry", func(t *testing.T) {
-		conf := Config{
-			Databases: map[string]DatabaseConfig{
-				"primary": {Type: "mysql"},
-			},
+		conf := Config{Resolved: ResolvedSources{Databases: map[string]DatabaseConfig{
+			"primary": {Type: "mysql"},
+		}},
 		}
-		conf.NormalizeDatabases()
+		conf.normalizeDatabases()
 
-		if conf.DBType != "mysql" {
-			t.Errorf("DBType = %q, want %q", conf.DBType, "mysql")
+		if conf.Resolved.DBType != "mysql" {
+			t.Errorf("DBType = %q, want %q", conf.Resolved.DBType, "mysql")
 		}
 	})
 }
@@ -1635,7 +1530,7 @@ func TestIntroQueryDeterministic(t *testing.T) {
 	}
 
 	gj := &graphjinEngine{
-		conf:      &Config{DBType: "postgres"},
+		conf:      &Config{Resolved: ResolvedSources{DBType: "postgres"}},
 		roles:     make(map[string]*Role),
 		defaultDB: "main",
 		databases: map[string]*dbContext{
@@ -1668,9 +1563,8 @@ func TestIntroQueryDeterministic(t *testing.T) {
 // caller's original Config. This is critical for config reuse: creating
 // multiple GraphJin instances from the same *Config must be safe.
 func TestCloneConfigIsolation(t *testing.T) {
-	original := &Config{
-		DBType:           "postgres",
-		DisableAllowList: true,
+	original := &Config{Resolved: ResolvedSources{DBType: "postgres"},
+
 		Tables: []Table{
 			{Name: "orders"},
 		},
@@ -1684,7 +1578,7 @@ func TestCloneConfigIsolation(t *testing.T) {
 	clone := original.clone()
 
 	// Mutate the clone the way init would
-	clone.NormalizeDatabases()
+	clone.normalizeDatabases()
 	clone.Tables = append(clone.Tables, Table{
 		Name: "users", Schema: "public", Database: DefaultDBName,
 	})
@@ -1703,14 +1597,14 @@ func TestCloneConfigIsolation(t *testing.T) {
 		t.Errorf("original.Tables[0].Schema changed: got %q, want %q",
 			original.Tables[0].Schema, origSchema)
 	}
-	if original.Databases != nil {
-		t.Errorf("original.Databases should still be nil, got %v", original.Databases)
+	if original.Resolved.Databases != nil {
+		t.Errorf("original.Databases should still be nil, got %v", original.Resolved.Databases)
 	}
 }
 
 func TestCloneConfigRoleTablesIsolation(t *testing.T) {
-	original := &Config{
-		DBType: "postgres",
+	original := &Config{Resolved: ResolvedSources{DBType: "postgres"},
+
 		Roles: []Role{
 			{
 				Name: "user",
@@ -1769,5 +1663,43 @@ func TestSchemaTemplatesFollowDiscovery(t *testing.T) {
 	}}}
 	if err := addRoles(gj.conf, nil, "db", ctx.dbinfo); err == nil {
 		t.Fatal("accepted overlapping role definitions")
+	}
+}
+
+func TestNormalizeDatabases_PropagatesReadOnly(t *testing.T) {
+	conf := &Config{Resolved: ResolvedSources{Databases: map[string]DatabaseConfig{
+		"readonly_db": {Type: "postgres", ReadOnly: true},
+		"writable_db": {Type: "postgres", ReadOnly: false},
+	}},
+
+		Tables: []Table{
+			{Name: "orders", Database: "readonly_db"},
+			{Name: "users", Database: "writable_db"},
+		},
+		Roles: []Role{
+			{
+				Name: "user",
+				Tables: []RoleTable{
+					{Name: "orders"},
+					{Name: "users"},
+				},
+			},
+		},
+	}
+
+	conf.normalizeDatabases()
+
+	// Find the role table entries
+	for _, rt := range conf.Roles[0].Tables {
+		if rt.Name == "orders" {
+			if !rt.ReadOnly {
+				t.Error("Expected 'orders' role table to be read-only (propagated from readonly_db)")
+			}
+		}
+		if rt.Name == "users" {
+			if rt.ReadOnly {
+				t.Error("Expected 'users' role table to NOT be read-only")
+			}
+		}
 	}
 }

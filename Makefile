@@ -1,12 +1,12 @@
 BUILD         ?= $(shell git rev-parse --short HEAD)
 BUILD_DATE    ?= $(shell git log -1 --format=%ci)
 BUILD_BRANCH  ?= $(shell git rev-parse --abbrev-ref HEAD)
-BUILD_VERSION ?= $(shell git describe --always --tags)
+BUILD_VERSION ?= v$(shell awk -F'"' '/"version":/ {print $$4; exit}' package.json)
 
 GOPATH  ?= $(shell go env GOPATH)
 GOROOT ?= $(shell go env GOROOT)
 
-PACKAGES ?= ./core ./plugin/otel ./serv ./auth ./cmd ./conf ./examples ./bigquerydriver/...
+PACKAGES ?= ./core ./plugin/otel ./serv ./auth ./cmd ./examples ./bigquerydriver/...
 DEMO_PATH ?= examples/coffee-roastery
 
 ifndef GOPATH
@@ -14,7 +14,7 @@ override GOPATH = $(HOME)/go
 endif
 
 # Build-time Go variables
-BUILD_FLAGS ?= -ldflags '-s -w -X "main.version=${BUILD_VERSION}" -X "main.commit=${BUILD}" -X "main.date=${BUILD_DATE}" -X "github.com/dosco/graphjin/serv/v3.version=${BUILD_VERSION}"'
+BUILD_FLAGS ?= -ldflags '-s -w -X "main.version=${BUILD_VERSION}" -X "main.commit=${BUILD}" -X "main.date=${BUILD_DATE}" -X "github.com/dosco/graphjin/serv/v4.version=${BUILD_VERSION}"'
 
 .PHONY: all download-tools build wasm-build gen config-schema agent-openapi clean tidy test test-parallel-dbs test-packages test-packages-except-cmd test-cmd-shard test-db test-sequential test-norace run demo demo-agent demo-smoke demo-agent-smoke smoke-all smoke-default env-image env-image-smoke run-github-actions lint changlog release version help test-mongodb test-cassandra test-clickhouse $(PLATFORMS)
 
@@ -154,11 +154,12 @@ gen: download-tools
 	@cd serv && go generate ./...
 	@cd auth && go generate ./...
 	@cd cmd && go generate ./...
-	@cd conf && go generate ./...
 	@cd plugin/otel && go generate ./...
 	@cd tests && go generate ./...
 	@cd wasm && go generate ./...
 
+# Let go build check the module inputs even if an older binary exists.
+.PHONY: $(BINARY)
 $(BINARY):
 	@CGO_ENABLED=0 GOTOOLCHAIN=auto go build $(BUILD_FLAGS) -o $(BINARY) ./cmd
 $(WASM):

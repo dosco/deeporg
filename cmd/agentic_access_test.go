@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dosco/graphjin/serv/v3"
+	"github.com/dosco/graphjin/serv/v4"
 	"go.uber.org/zap/zapcore"
 )
 
@@ -27,11 +27,10 @@ func TestAdminChoosesWhoCanReadEachTable(t *testing.T) {
 	const setupToken = "access-setup-token"
 	t.Setenv("DEEPORG_SETUP_TOKEN", setupToken)
 
-	file, ok := usesStartConfig(nil)
-	if !ok {
-		t.Fatal("an empty directory did not take the new flow")
+	sc, err := loadStartConfig()
+	if err == nil {
+		err = sc.storeWritable()
 	}
-	sc, err := loadStartConfig(file)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -14,9 +14,9 @@ Install DeepORG and run it. A setup page opens in your browser, and you finish t
 | [Set Up And Deploy](/start/deploy/) | See each setup screen, then put DeepORG on a server for your team. |
 | [Demos](/start/demos/) | Try a made-up company with its data already filled in. |
 
-If you run DeepORG as an API service for your own application, with no agent, these two pages are for you:
+You can also inspect the queries DeepORG runs and save useful ones in your account.
 
 | Page | Use it for |
 | --- | --- |
 | [First Query](/start/first-query/) | Root fields, primary-key lookups, aliases, variables, and explicit ordering. |
-| [Saved Queries](/start/saved-queries/) | Serve only the queries you saved. |
+| [Saved Queries](/start/saved-queries/) | Run dynamic queries and reuse work in your account. |

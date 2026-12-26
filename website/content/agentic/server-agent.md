@@ -8,16 +8,16 @@ weight: 5
 
 DeepORG's built-in agent - the server-side agent - runs the catalog-first discovery loop **inside DeepORG** and exposes it as a single MCP tool, `ask_graphjin_agent`, and a single REST endpoint, `POST /api/v1/agent`. Instead of your client chaining `query_catalog` → `query_catalog(id)` → `validate_where_clause` → `execute_saved_query` itself, you send one instruction and DeepORG discovers, validates, executes, and returns a typed, evidence-backed answer.
 
-With `agent.lead.enabled` on (the default in `dev` and `agentic` modes), the [lead agent](/agentic/lead-agent/) holds the conversation, your skills and your memories. It sends this loop self-contained questions. In a regular console thread, a direct question about a [personal metric](/agentic/lead-agent/#personal-metrics) can run its calculation without calling a model. This page describes the data worker behind it.
+With `agent.lead.enabled` on (the default), the [lead agent](/agentic/lead-agent/) holds the conversation, your skills and your memories. It sends this loop self-contained questions. In a regular console thread, a direct question about a [personal metric](/agentic/lead-agent/#personal-metrics) can run its calculation without calling a model. This page describes the data worker behind it.
 
-It is enabled by default in `dev` and `agentic` modes. Use it when you want DeepORG to orchestrate discovery in one caller-scoped, auditable call; use the [MCP tools](/agentic/mcp/) directly when you want to drive the loop step by step yourself. Production mode keeps its existing opt-in behavior.
+The built-in agent is enabled by default. It can look up the schema and run a query with your permissions in one request. You can also use the [MCP tools](/agentic/mcp/) to run each step yourself.
 
 ## Try it in five minutes
 
 The coffee-roastery demo ships with data, workflows, source code, and the agent wired up:
 
 ```bash
-# with OPENAI_API_KEY, ANTHROPIC_API_KEY, or GOOGLE_API_KEY in ./.env the demo
+# with OPENAI_API_KEY, ANTHROPIC_API_KEY, or GOOGLE_API_KEY in the environment the demo
 # switches into agentic mode and enables the built-in agent automatically
 deeporg serve --demo --path examples/coffee-roastery
 ```
@@ -46,14 +46,9 @@ The same contract is published across vendors in [DeepORG](/benchmarks/deeporg/)
 
 ## Configure it
 
-`agentic.yml` loads when the environment is agentic. The agent itself needs no feature toggle:
-
-```bash
-GO_ENV=agentic deeporg serve --path ./config
-```
+Choose the provider and model in **Admin → Setup**. You can also supply provider settings in the [stored configuration](/configure/how-it-works/).
 
 ```yaml
-# agentic.yml (provider overrides are optional)
 agent:
   provider: openai
   model: gpt-4.1-mini
@@ -440,10 +435,14 @@ the server configuration.
 
 ```yaml
 review_delegations:
-  - user_id: "report-owner"
-    account_id: "north"
+  - user_id: "47"
+    account_id: "3"
     role: analyst
 ```
+
+On a server with the account switcher, use the DeepORG `user_id` and the
+account's `id` from `GET /api/v1/accounts`. The server checks the original
+membership again before resuming a review.
 
 Each entry must match the signed-in owner and role. Include `namespace`
 if the server uses one. Omitted values match only empty values. Remove
@@ -715,38 +714,9 @@ agent:
 
 Deployments differ in which structured-output mechanisms they support, and `auto` takes the one the profile and model rule have verified for that pairing. Set `native`, `function`, or `json_object` to override it; an explicit mode the deployment cannot serve fails before a request is sent.
 
-## Rotating keys and switching providers live
+## Changing a provider or rotating its key
 
-The agent builds its model client on every request. Changing the key or the
-provider therefore needs no restart and no schema reload.
-
-Use a key file in place of an environment variable, and rewrite the file to rotate the key:
-
-```yaml
-agent:
-  provider: openai
-  model: gpt-4.1
-  api_key_file: /run/secrets/agent/openai.key # read on every request; not with api_key_env
-```
-
-To switch provider, base URL, or key source, an admin patches them through
-`gj_config`. The next request uses the new values:
-
-```graphql
-mutation {
-  gj_config(id: "current", update: {
-    mode: "apply",
-    serv: { agent: { provider: "anthropic", model: "claude-sonnet-5-5", api_key_file: "anthropic.key" } }
-  }) { applied reload_mode errors_json }
-}
-```
-
-A runtime key file must be in the directory of the configured
-`api_key_file`, and a runtime `api_key_env` must end in `_API_KEY`. Without
-these limits, a config write could send any secret on the host to any
-`base_url`. A bad provider or a missing key fails the next request closed.
-`GET /api/v1/agent/status` reports `api_key_configured` from the file as it
-is at that moment.
+An administrator can change the model and provider key in **Admin → Setup**. The agent reads the configured key on each request. If you use `agent.api_key_env` in a live settings update, the variable name must end in `_API_KEY`. Check `GET /api/v1/agent/status` to see whether the provider has credentials.
 
 ## Fast catalog discovery and skill selection
 
@@ -832,12 +802,11 @@ pairing does not advertise support. The setting applies to the REST and MCP
 agent, recovery finalizers, and watch flows; the separately
 configured semantic-search embedding client is unchanged.
 
-Use `GJ_AGENT_SERVICE_TIER` for environment-only deployments. `SG_` and `SJ_`
-remain compatibility aliases. The requested tier is included in agent status
+Use `GJ_AGENT_SERVICE_TIER` for environment-only deployments. The requested tier is included in agent status
 and evaluation provenance; `auto` continues to delegate the applied tier to the
 provider.
 
-**Migration note.** Ax 24 separates the official `openai` profile from the conservative `openai-compatible` one. If you point DeepORG at a third-party OpenAI-compatible endpoint, use `provider: openai-compatible` so it inherits that deployment's capabilities rather than OpenAI's. The deprecated `agent.response_format` still works: `json_schema` maps to `native`, `json_object` to `json_object`.
+For a third-party OpenAI-compatible endpoint, set `provider: openai-compatible` so the client uses the capabilities of that deployment.
 
 ## Provider rate limits
 
@@ -847,8 +816,7 @@ top-level `rate_limiter` that protects inbound DeepORG HTTP traffic. Both
 disables that dimension. The rolling-minute allowance is shared by the REST and
 MCP agent and watch flows inside one DeepORG process.
 Use `GJ_AGENT_RATE_LIMIT_REQUESTS_PER_MINUTE` and
-`GJ_AGENT_RATE_LIMIT_TOKENS_PER_MINUTE` for environment-only deployments (`SG_`
-and `SJ_` remain compatibility aliases).
+`GJ_AGENT_RATE_LIMIT_TOKENS_PER_MINUTE` for environment-only deployments.
 Divide the provider allowance across DeepORG replicas when scaling
 horizontally.
 

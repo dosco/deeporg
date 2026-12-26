@@ -7,8 +7,8 @@ import (
 	"strings"
 	"time"
 
-	gjagent "github.com/dosco/graphjin/agent/v3"
-	"github.com/dosco/graphjin/core/v3"
+	gjagent "github.com/dosco/graphjin/agent/v4"
+	"github.com/dosco/graphjin/core/v4"
 )
 
 // ReviewDelegation is an operator's current binding for an external identity.
@@ -68,6 +68,23 @@ func (s *graphjinService) serviceReviewPin(profile string, instructions *gjagent
 	return reviewKey(profile, instructions.Name, instructions.Instructions, id.UserID, id.Role)
 }
 
+func (s *graphjinService) delegatedReviewRole(ctx context.Context, q humanReview) string {
+	user := q.Owner
+	if s.workspaceDirectory != nil {
+		g, err := s.workspaceDirectory.grant(ctx, q.Owner, q.Account)
+		if err != nil || g.principal.localID != "" {
+			return ""
+		}
+		user = fmt.Sprint(g.principal.id)
+	}
+	for _, d := range s.conf().ReviewDelegations {
+		if d.UserID == user && d.AccountID == q.Account && d.Namespace == q.Namespace {
+			return d.Role
+		}
+	}
+	return ""
+}
+
 // Resolve a new owner context from the account store or the operator's
 // current binding. No request context (including a reviewer's) is inherited.
 func (s *graphjinService) reviewAuthority(q humanReview, local bool) *reviewAuthority {
@@ -77,11 +94,11 @@ func (s *graphjinService) reviewAuthority(q humanReview, local bool) *reviewAuth
 	}
 	var role, revision, email, instance string
 	if local {
-		if s.accounts == nil || q.Account != "" {
+		if s.accounts == nil {
 			return nil
 		}
-		a, err := s.accounts.current(ctx, q.Owner)
-		if err != nil || a == nil || a.ID != q.Owner || a.Disabled {
+		a, err := s.localWorkLogin(ctx, q.Owner, q.Account)
+		if err != nil || a == nil || a.Disabled {
 			return nil
 		}
 		role, email = a.Role, a.Email
@@ -93,17 +110,15 @@ func (s *graphjinService) reviewAuthority(q humanReview, local bool) *reviewAuth
 		instance = a.InstanceID
 		revision = reviewKey(fmt.Sprint(a.CreatedAt), fmt.Sprint(a.SessionsAfter), email, instance)
 	} else {
-		for _, d := range s.conf().ReviewDelegations {
-			if d.UserID == q.Owner && d.AccountID == q.Account && d.Namespace == q.Namespace {
-				role = d.Role
-				break
-			}
-		}
+		role = s.delegatedReviewRole(ctx, q)
 	}
 	if role == "" || strings.EqualFold(role, "anon") || !s.watchRoleAllowed(role) || trustedWatchOwnerRole(role, true) != role {
 		return nil
 	}
 	ctx = s.ownerContext(ctx, q.Owner, role, q.Account)
+	if ctx.Err() != nil {
+		return nil
+	}
 	if local {
 		ctx.Value(core.IdentityVarsKey).(map[string]any)[core.UserEmailVar] = email
 		ctx = context.WithValue(ctx, localAccountInstanceKey{}, instance)
@@ -157,7 +172,7 @@ func (s *graphjinService) reviewOffer(ctx context.Context, q humanReview) *revie
 	if q.Delegation != nil || q.Status != reviewWaiting || len(q.History) >= reviewCoordinationLimit || !q.owned(ctx) || !s.canResumeReview(ctx, q) {
 		return nil
 	}
-	localID, local := ctx.Value(localAccountKey{}).(string)
+	localID, local := localWorkOwner(ctx)
 	if local && localID != q.Owner {
 		return nil
 	}

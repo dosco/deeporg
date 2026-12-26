@@ -11,8 +11,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/dosco/graphjin/core/v3"
-	"github.com/dosco/graphjin/core/v3/whereop"
+	"github.com/dosco/graphjin/core/v4"
+	"github.com/dosco/graphjin/core/v4/whereop"
 )
 
 // A metric is data, never a saved GraphQL string or a prompt. Only this

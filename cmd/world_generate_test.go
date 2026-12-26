@@ -139,7 +139,7 @@ func TestWorldWritesACompleteProject(t *testing.T) {
 	}
 	// These are exactly the files a hand-written project has. A generated world
 	// that needed its own boot path would stop exercising the real one.
-	for _, name := range []string{"dev.yml", "schema-ddl/app.ddl", "seed/app.js", "README.md"} {
+	for _, name := range []string{"schema-ddl/app.ddl", "seed/app.js", "README.md"} {
 		if _, err := os.Stat(filepath.Join(directory, name)); err != nil {
 			t.Fatalf("generated world is missing %s: %v", name, err)
 		}

@@ -13,9 +13,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/dosco/graphjin/core/v3"
-	"github.com/dosco/graphjin/core/v3/featurecap"
-	"github.com/dosco/graphjin/core/v3/sourcecap"
+	"github.com/dosco/graphjin/core/v4"
+	"github.com/dosco/graphjin/core/v4/featurecap"
+	"github.com/dosco/graphjin/core/v4/sourcecap"
 	"github.com/redis/go-redis/v9"
 )
 
@@ -287,7 +287,7 @@ func (s *graphjinService) runtimeCurrentStatusLocked() runtimeStatus {
 		activeDatabase = s.activeRuntimeDatabase()
 	}
 	status := runtimeStatus{
-		Mode:           modeDev,
+		Mode:           modeAgentic,
 		Phase:          "runtime",
 		Status:         runtimeStatusDegraded,
 		Severity:       "warn",
@@ -442,21 +442,13 @@ func (s *graphjinService) runtimeSourceRowsLocked(ctx context.Context, current r
 
 	seen := make(map[string]struct{})
 	rows := make([]map[string]any, 0, len(s.conf().Core.Sources)+len(statsByName)+len(s.managedDBs()))
-	if s.conf().Core.IsSourcesUsed() {
-		for _, source := range s.conf().Core.Sources {
-			name := runtimeSourceName(source)
-			if name == "" {
-				continue
-			}
-			seen[name] = struct{}{}
-			rows = append(rows, s.runtimeSourceEvent(ctx, source, statsByName[name], current, now, nodeID, store).row())
+	for _, source := range s.conf().Core.Sources {
+		name := runtimeSourceName(source)
+		if name == "" {
+			continue
 		}
-	} else {
-		for _, stat := range sortedRuntimeDatabaseStats(statsByName) {
-			source := core.SourceConfig{Name: stat.Name, Kind: sourcecap.KindDatabase, Type: stat.Type, ReadOnly: stat.ReadOnly}
-			seen[stat.Name] = struct{}{}
-			rows = append(rows, s.runtimeSourceEvent(ctx, source, stat, current, now, nodeID, store).row())
-		}
+		seen[name] = struct{}{}
+		rows = append(rows, s.runtimeSourceEvent(ctx, source, statsByName[name], current, now, nodeID, store).row())
 	}
 	for name, managed := range s.managedDBs() {
 		if _, ok := seen[name]; ok {
@@ -534,7 +526,7 @@ func (s *graphjinService) runtimeSourceEvent(ctx context.Context, source core.So
 	case sourcecap.KindAPI:
 		event.Summary = fmt.Sprintf("API source %q is configured.", name)
 		event.NextAction = "Use gj_catalog and gj_security before API-source calls."
-		event.Details["specs_configured"] = len(source.Specs) != 0 || strings.TrimSpace(source.SpecsDir) != ""
+		event.Details["specs_configured"] = len(source.Specs) != 0
 		if s != nil && s.conf() != nil {
 			access := s.conf().Core.EffectiveSourceAccess(source)
 			event.Details["access"] = map[string]string{"read": access.Read, "write": access.Write, "delete": access.Delete}
@@ -772,10 +764,7 @@ func (s *graphjinService) runtimeRootQueryAuthorizedLocked(ctx context.Context) 
 	if s == nil || !s.runtimeObservabilityEnabled() {
 		return false
 	}
-	if s.conf() != nil && s.conf().Core.IsSourcesUsed() {
-		return s.sourceModeRootAccessAllowed(runtimeRootTable, runtimeRoleClass(ctx))
-	}
-	return runtimeContextRole(ctx) == "user"
+	return s.conf() != nil && s.sourceModeRootAccessAllowed(runtimeRootTable, runtimeRoleClass(ctx))
 }
 
 func runtimeManagedTable() core.ManagedTable {
@@ -1283,7 +1272,7 @@ func sanitizeRuntimeEvent(event runtimeEvent) runtimeEvent {
 	event.Status = trimRuntimeString(event.Status, 64)
 	event.Severity = trimRuntimeString(event.Severity, 32)
 	if event.Mode == "" {
-		event.Mode = modeDev
+		event.Mode = modeAgentic
 	}
 	if event.Status == "" {
 		event.Status = "info"

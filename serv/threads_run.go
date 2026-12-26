@@ -8,7 +8,7 @@ import (
 	"sync"
 	"time"
 
-	gjagent "github.com/dosco/graphjin/agent/v3"
+	gjagent "github.com/dosco/graphjin/agent/v4"
 )
 
 // threadRun is one agent turn on a persistent thread. prepareThreadRun claims

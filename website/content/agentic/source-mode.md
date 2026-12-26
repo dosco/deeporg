@@ -53,27 +53,13 @@ The generated filters use trusted identity values from the request context. Clie
 
 ## Artifact identity
 
-The artifact overlay uses trusted `user_id` as the primary namespace for saved-query, fragment, and workflow edits. `account_id` can still be stored on the artifact row as tenant metadata, but it is not the primary lookup key.
+DeepORG binds each request to a verified login and an active account. Personal queries, fragments and workflows live in `gj_artifacts` in the managed store. Named operations run dynamically. They never save themselves.
 
-Annotations use both identities intentionally: `user_id` owns an observed draft;
-approval publishes it to the trusted `account_id`. With no account identity,
-approved annotation visibility degrades to deployment-wide. Exact catalog
-detail applies that scope at query time.
-
-When the artifact store is present and the request has `user_id`, writes go to `gj_artifacts`. Without `user_id`, DeepORG keeps the development fallback behavior and writes global config files only in dev mode.
-
-{{< verified by="TestSavedQueryAutoSaveUsesUserArtifactWhenConfigured" file="serv/artifact_overlay_test.go" line="71" >}}
+{{< verified by="TestDynamicQueriesNeverSaveImplicitly" file="serv/artifact_overlay_test.go" line="96" >}}
 
 ## Agentic environment
 
-`GO_ENV=agentic` requires `agentic.yml`. Agentic configs can inherit production settings and then enable model-facing discovery surfaces deliberately.
-
-```yaml
-inherits: prod
-mode: agentic
-```
-
-{{< verified by="TestReadInConfigAgenticCanInheritProd" file="serv/serv_test.go" line="56" >}}
+Use [Setup](/start/quick-start/) to connect databases. The server reads settings from the store on startup. See [Deployment](/configure/environment-production/) for the environment variables used to locate and unlock it.
 
 ## Source-scoped reloads
 

@@ -3,7 +3,7 @@ package discovery
 import (
 	"strings"
 
-	core "github.com/dosco/graphjin/core/v3"
+	core "github.com/dosco/graphjin/core/v4"
 )
 
 type metadataScope string

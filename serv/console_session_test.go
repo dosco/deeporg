@@ -14,8 +14,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dosco/graphjin/auth/v3"
-	"github.com/dosco/graphjin/core/v3"
+	"github.com/dosco/graphjin/auth/v4"
+	"github.com/dosco/graphjin/core/v4"
 	jwt "github.com/golang-jwt/jwt/v5"
 )
 
@@ -239,11 +239,6 @@ func TestConsoleBootstrapOffersSignInThenSession(t *testing.T) {
 		t.Fatalf("signed-in identity = %+v, want a named session and no sign-in offer", signed)
 	}
 
-	// Header-trusting development servers never need a session.
-	s.conf().Auth.Development = true
-	if s.consoleSignInMethods() != nil {
-		t.Fatal("development auth must not offer console sign-in")
-	}
 }
 
 func TestConsoleNextPathStaysOnServer(t *testing.T) {

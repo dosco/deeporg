@@ -8,7 +8,7 @@ import (
 	"time"
 
 	ax "github.com/ax-llm/ax/packages/go"
-	"github.com/dosco/graphjin/core/v3"
+	"github.com/dosco/graphjin/core/v4"
 )
 
 const (
@@ -375,7 +375,7 @@ func (h watchControlPlane) reviewWatchAtVersion(ctx context.Context, root core.M
 		if hasFlow {
 			part = "flow"
 		}
-		account, _ := identityVarString(ctx, "account_id")
+		account := workAccountID(ctx)
 		if account != stringMapValue(watchRow, "account_id") {
 			return nil, errReviewAccess
 		}

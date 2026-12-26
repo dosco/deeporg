@@ -1,5 +1,7 @@
 # Source Mode Migration
 
+> Historical design for version 3. DeepORG 4 starts with a new database and uses `sources` for every provider. See the [configuration reference](../CONFIG.md) for current instructions.
+
 This guide shows how to move a multi-user GraphJin app from legacy role table
 rules to source mode. Source mode is the migration target for account-scoped
 applications, agentic deployments, and GraphJin system roots such as

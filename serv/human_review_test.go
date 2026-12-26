@@ -14,8 +14,8 @@ import (
 	"time"
 
 	ax "github.com/ax-llm/ax/packages/go"
-	gjagent "github.com/dosco/graphjin/agent/v3"
-	"github.com/dosco/graphjin/core/v3"
+	gjagent "github.com/dosco/graphjin/agent/v4"
+	"github.com/dosco/graphjin/core/v4"
 )
 
 const reviewListQuery = `query {gj_review { id title direction kind status actions detail version thread_id created_at expires_at }}`
@@ -268,6 +268,7 @@ func TestReviewNativeConfig(t *testing.T) {
 
 func TestReviewNativeWatch(t *testing.T) {
 	db, s := newSQLiteWatchService(t, 2)
+	s.conf().Agent.Enabled = true
 	if err := s.fs.Put("/workflows/notify.js", []byte(`function main(input) { return {event: input.event.id}; }`)); err != nil {
 		t.Fatal(err)
 	}

@@ -8,8 +8,8 @@ import (
 	"sync"
 	"time"
 
-	core "github.com/dosco/graphjin/core/v3"
-	corediscovery "github.com/dosco/graphjin/core/v3/discovery"
+	core "github.com/dosco/graphjin/core/v4"
+	corediscovery "github.com/dosco/graphjin/core/v4/discovery"
 	"golang.org/x/sync/singleflight"
 )
 

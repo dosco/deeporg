@@ -12,8 +12,8 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
-	"github.com/dosco/graphjin/auth/v3"
-	"github.com/dosco/graphjin/core/v3"
+	"github.com/dosco/graphjin/auth/v4"
+	"github.com/dosco/graphjin/core/v4"
 	"go.uber.org/zap"
 	"go.uber.org/zap/zapcore"
 )
@@ -214,12 +214,6 @@ func firstHeaderValue(value string) string {
 	return strings.TrimSpace(value)
 }
 
-type authHeaders struct {
-	UserIDProvider string      `json:"X-User-ID-Provider"`
-	UserRole       string      `json:"X-User-Role"`
-	UserID         interface{} `json:"X-User-ID"`
-}
-
 // subSwitch handles the websocket message types
 func (s *graphjinService) subSwitch(wc *wsConn, req wsReq) (err error) {
 	switch req.Type {
@@ -230,7 +224,7 @@ func (s *graphjinService) subSwitch(wc *wsConn, req wsReq) (err error) {
 		if wc.c, err = wc.ah(wc.w, wc.r); err != nil {
 			return
 		}
-		if s.reservedWorkspaceIdentity(s.applyIdentityContext(wc.c)) || (s.conf().AuthFailBlock && !auth.IsAuth(wc.c)) {
+		if (s.workspaceDirectory != nil && auth.IsAuth(wc.c)) || (s.conf().AuthFailBlock && !auth.IsAuth(wc.c)) {
 			err = auth.Err401
 			return
 		}
@@ -246,22 +240,6 @@ func (s *graphjinService) subSwitch(wc *wsConn, req wsReq) (err error) {
 		}
 
 		c := wc.c
-		if s.conf().Auth.Development {
-			var x authHeaders
-			if err = json.Unmarshal(p.Vars, &x); err != nil {
-				break
-			}
-			if x.UserIDProvider != "" {
-				c = context.WithValue(c, core.UserIDProviderKey, x.UserIDProvider)
-			}
-			if x.UserRole != "" && !core.IsReservedRoleName(x.UserRole) {
-				c = context.WithValue(c, core.UserRoleKey, x.UserRole)
-			}
-			if x.UserID != nil {
-				c = context.WithValue(c, core.UserIDKey, x.UserID)
-			}
-		}
-
 		// Check for _discovery subscription
 		if isDiscoverySubscription(p.Query) {
 			database := extractDiscoveryDatabase(p.Vars)

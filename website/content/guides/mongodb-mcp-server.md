@@ -32,15 +32,17 @@ actions:
 curl -fsSL https://deeporg.io/install.sh | bash
 ```
 
+Follow the [quick start](/start/quick-start/) to set the installation key and connect a database. This example shows the source in the [stored settings](/configure/how-it-works/).
+
 ```yaml
-# config/dev.yml
+# Source
 sources:
   - name: docs
     kind: database
     type: mongodb
     default: true
     # mongodb+srv://user:pass@cluster.example.net
-    connection_string: ${MONGODB_URI}
+    connection_string: mongodb://db.example.com:27017/app
     dbname: app                         # required: the database to read
     read_only: true   # start read-only
 ```
@@ -58,6 +60,7 @@ tables:
 The agent then follows `orders → customer` as it would on any SQL database. Fields are addressed as `id`; the engine maps them to `_id`.
 
 ```bash
+# Start with the same DEEPORG_SECRET_KEY on every run.
 deeporg serve
 ```
 
@@ -66,8 +69,8 @@ deeporg serve
 {{< band label="Your AI client" title="Add it to Claude Code or Codex." >}}
 
 ```bash
-claude mcp add deeporg -- deeporg mcp --path /absolute/path/to/config
-codex mcp add deeporg -- deeporg mcp --path /absolute/path/to/config
+deeporg mcp add claude
+deeporg mcp add codex
 ```
 
 Your client's model does the reasoning. With a server already running, `deeporg mcp add claude http://localhost:8080` registers it over HTTP.

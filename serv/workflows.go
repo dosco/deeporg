@@ -6,14 +6,13 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"path/filepath"
 	"sort"
 	"strings"
 	"time"
 
 	"github.com/dop251/goja"
-	"github.com/dosco/graphjin/core/v3"
-	"github.com/dosco/graphjin/serv/v3/internal/mcpcompat/mcp"
+	"github.com/dosco/graphjin/core/v4"
+	"github.com/dosco/graphjin/serv/v4/internal/mcpcompat/mcp"
 )
 
 const (
@@ -65,98 +64,6 @@ func extendDeadlineForWorkflow(w http.ResponseWriter, conf *Config) {
 		return
 	}
 	_ = rc.SetReadDeadline(deadline)
-}
-
-// apiV1Workflows handles REST execution of named JS workflows.
-// Route format: /api/v1/workflows/<name>
-func (s1 *HttpService) apiV1Workflows(ns *string) http.Handler {
-	rLen := len(routeWorkflows)
-
-	h := func(w http.ResponseWriter, r *http.Request) {
-		s := s1.Load().(*graphjinService)
-		if !s.conf().legacyDiscoveryEnabled() {
-			http.NotFound(w, r)
-			return
-		}
-		w.Header().Set("Content-Type", "application/json")
-		extendDeadlineForWorkflow(w, s.conf())
-
-		if len(r.RequestURI) <= rLen {
-			renderErr(w, errors.New("no workflow name defined"))
-			return
-		}
-
-		workflowName := r.RequestURI[rLen:]
-		if n := strings.IndexRune(workflowName, '?'); n != -1 {
-			workflowName = workflowName[:n]
-		}
-
-		input, err := parseWorkflowInput(r)
-		if err != nil {
-			renderErr(w, err)
-			return
-		}
-
-		result, err := s.runNamedWorkflow(r.Context(), workflowName, input, ns)
-		if err != nil {
-			renderErr(w, err)
-			return
-		}
-
-		if err := json.NewEncoder(w).Encode(map[string]any{"data": result}); err != nil {
-			renderErr(w, err)
-		}
-	}
-
-	return http.HandlerFunc(h)
-}
-
-func parseWorkflowInput(r *http.Request) (any, error) {
-	switch r.Method {
-	case http.MethodPost:
-		b, err := parseBody(r)
-		if err != nil {
-			return nil, err
-		}
-		if len(strings.TrimSpace(string(b))) == 0 {
-			return map[string]any{}, nil
-		}
-
-		var input any
-		if err := json.Unmarshal(b, &input); err != nil {
-			return nil, fmt.Errorf("invalid request body JSON: %w", err)
-		}
-		return input, nil
-
-	case http.MethodGet:
-		vars := strings.TrimSpace(r.URL.Query().Get("variables"))
-		if vars == "" {
-			return map[string]any{}, nil
-		}
-
-		var input any
-		if err := json.Unmarshal([]byte(vars), &input); err != nil {
-			return nil, fmt.Errorf("invalid variables JSON: %w", err)
-		}
-		return input, nil
-
-	default:
-		return nil, fmt.Errorf("unsupported method %q (use GET or POST)", r.Method)
-	}
-}
-
-func (s *graphjinService) workflowBasePath() string {
-	if s == nil || s.conf() == nil {
-		return workflowsPath
-	}
-	if strings.TrimSpace(s.conf().Core.Workflows.Path) == "" {
-		return workflowsPath
-	}
-	path := filepath.Clean(strings.TrimSpace(s.conf().Core.Workflows.Path))
-	if path == "." {
-		return workflowsPath
-	}
-	return path
 }
 
 func (s *graphjinService) workflowRuntime() string {

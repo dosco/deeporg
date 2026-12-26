@@ -6,7 +6,7 @@ import (
 	"io"
 	"time"
 
-	"github.com/dosco/graphjin/core/v3/fstable"
+	"github.com/dosco/graphjin/core/v4/fstable"
 )
 
 type cacheInvalidatingFilesystemBackend struct {

@@ -8,8 +8,8 @@ import (
 	"errors"
 	"syscall/js"
 
-	"github.com/dosco/graphjin/conf/v3"
-	"github.com/dosco/graphjin/core/v3"
+	"github.com/dosco/graphjin/core/v4"
+	"strings"
 )
 
 func main() {
@@ -19,54 +19,30 @@ func main() {
 
 func graphjinFunc() js.Func {
 	fn := js.FuncOf(func(this js.Value, args []js.Value) interface{} {
-		var err error
-
-		if len(args) != 4 {
-			err := errors.New("required arguments: config path, config, database and filesystem")
+		if len(args) != 2 || args[0].Type() != js.TypeString || args[1].Type() != js.TypeObject {
+			return toJSError(errors.New("expected a sources configuration and a database"))
+		}
+		var conf core.Config
+		decoder := json.NewDecoder(strings.NewReader(args[0].String()))
+		decoder.DisallowUnknownFields()
+		if err := decoder.Decode(&conf); err != nil {
 			return toJSError(err)
 		}
-
-		cpv := args[0]
-		cov := args[1]
-		dbv := args[2]
-		fsv := args[3]
-
-		if cpv.Type() != js.TypeString || cpv.String() == "" {
-			err = errors.New("config path argument missing")
-		}
-
-		if cov.Type() != js.TypeObject || cov.Get("value").String() == "" {
-			err = errors.New("config file / value argument missing")
-		}
-
-		if dbv.Type() != js.TypeObject {
-			err = errors.New("database argument missing")
-		}
-
-		if fsv.Type() != js.TypeObject {
-			err = errors.New("filesystem argument missing")
-		}
-
-		if err != nil {
+		if err := conf.NormalizeSources(); err != nil {
 			return toJSError(err)
 		}
-
-		fs := NewJSFS(fsv, cpv.String())
-
-		confVal := cov.Get("value").String()
-		confValIsFile := cov.Get("isFile").Bool()
-
-		conf, err := getConfig(confVal, confValIsFile, fs)
-		if err != nil {
-			return toJSError(err)
+		if len(conf.Resolved.Databases) != 1 {
+			return toJSError(errors.New("expected exactly one database source"))
 		}
-
+		dbv := args[1]
 		var db *sql.DB
-		switch conf.DBType {
+		switch conf.Resolved.DBType {
 		case "mysql":
 			db = sql.OpenDB(NewMyDBConn(dbv))
-		default:
+		case "postgres":
 			db = sql.OpenDB(NewPgDBConn(dbv))
+		default:
+			return toJSError(errors.New("expected a postgres or mysql database source"))
 		}
 
 		h := js.FuncOf(func(this js.Value, args []js.Value) interface{} {
@@ -74,7 +50,7 @@ func graphjinFunc() js.Func {
 			reject := args[1]
 
 			go func() {
-				gj, err := newGraphJin(conf, db, fs)
+				gj, err := core.NewGraphJin(&conf, db)
 				if err != nil {
 					reject.Invoke(toJSError(err))
 				} else {
@@ -90,29 +66,7 @@ func graphjinFunc() js.Func {
 
 func newGraphJinObj(gj *core.GraphJin) map[string]interface{} {
 	return map[string]interface{}{
-		"query":           query(gj),
-		"subscribe":       subscribe(gj),
-		"queryByName":     queryByName(gj),
-		"subscribeByName": subscribeByName(gj),
+		"query":     query(gj),
+		"subscribe": subscribe(gj),
 	}
-}
-
-func newGraphJin(config *core.Config, db *sql.DB, fs core.FS) (gj *core.GraphJin, err error) {
-	return core.NewGraphJinWithFS(config, db, fs)
-}
-
-func getConfig(config string, confIsFile bool, fs core.FS) (
-	c *core.Config, err error,
-) {
-	if confIsFile {
-		if c, err = conf.NewConfigWithFS(fs, config); err != nil {
-			return
-		}
-	} else {
-		c = &core.Config{}
-		if err = json.Unmarshal([]byte(config), c); err != nil {
-			return
-		}
-	}
-	return
 }

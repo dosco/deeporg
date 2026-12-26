@@ -1469,9 +1469,6 @@
           "api_key_env": {
             "type": "string"
           },
-          "api_key_file": {
-            "type": "string"
-          },
           "available_system_roots": {
             "items": {
               "type": "string"
@@ -1530,9 +1527,6 @@
             "type": "boolean"
           },
           "reasoning": {
-            "type": "string"
-          },
-          "response_format": {
             "type": "string"
           },
           "rest_ready": {

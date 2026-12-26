@@ -2,7 +2,7 @@ package main
 
 import (
 	"fmt"
-	gjagent "github.com/dosco/graphjin/agent/v3"
+	gjagent "github.com/dosco/graphjin/agent/v4"
 	"testing"
 )
 

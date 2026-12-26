@@ -13,16 +13,13 @@ import (
 	"text/template"
 	"unicode"
 
-	"github.com/dosco/graphjin/core/v3/internal/introspection"
-	"github.com/dosco/graphjin/core/v3/internal/sdata"
+	"github.com/dosco/graphjin/core/v4/internal/introspection"
+	"github.com/dosco/graphjin/core/v4/internal/sdata"
 )
 
 const (
 	// SchemaDDLFile is the canonical project-level GraphJin DDL file.
 	SchemaDDLFile = "db.ddl"
-
-	// LegacySchemaGraphQLFile is the legacy name for SchemaDDLFile.
-	LegacySchemaGraphQLFile = "db.graphql"
 
 	// SourceSchemaDDLDir stores source-local desired schema DDL files.
 	SourceSchemaDDLDir = "schema-ddl"

@@ -77,7 +77,7 @@ func TestWriteStoredConfigIfVersionInitialEmptyStringAndValidation(t *testing.T)
 	path := filepath.Join(t.TempDir(), "store.db")
 
 	// Refused keys fail validation without creating or mutating any row.
-	if _, err := WriteStoredConfigIfVersion(ctx, path, testSealKey, "mode: dev\n", storedConfigNoVersion); err == nil || errors.Is(err, ErrStoredConfigChanged) {
+	if _, err := WriteStoredConfigIfVersion(ctx, path, testSealKey, "mode: agentic\n", storedConfigNoVersion); err == nil || errors.Is(err, ErrStoredConfigChanged) {
 		t.Fatalf("expected validation error, got %v", err)
 	}
 	if ver, err := StoredConfigVersion(ctx, path); err != nil || ver != storedConfigNoVersion {

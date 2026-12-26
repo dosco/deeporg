@@ -93,7 +93,7 @@ type LeadConfig struct {
 	// Enabled makes the lead the agent: every agent request runs it, and the
 	// worker is reachable only through its questions. Conversations, memories,
 	// custom skills and profiles are lead features and need it on.
-	Enabled   bool   `mapstructure:"enabled" json:"enabled,omitempty" jsonschema:"title=Enable Lead Agent,description=Parsed dev and agentic configs default to agent.enabled"`
+	Enabled   bool   `mapstructure:"enabled" json:"enabled,omitempty" jsonschema:"title=Enable Lead Agent,description=Defaults to agent.enabled"`
 	Provider  string `mapstructure:"provider" json:"provider,omitempty" jsonschema:"title=Lead Provider,description=Defaults to agent.provider"`
 	Model     string `mapstructure:"model" json:"model,omitempty" jsonschema:"title=Lead Model,description=Defaults to agent.model"`
 	APIKeyEnv string `mapstructure:"api_key_env" json:"api_key_env,omitempty" jsonschema:"title=Lead API Key Environment Variable,description=Required when the lead provider differs from agent.provider"`
@@ -145,14 +145,13 @@ func (c Config) LeadModelConfig() Config {
 	m := c.withDefaults()
 	l := c.Lead
 	if l.Provider != "" && !strings.EqualFold(l.Provider, m.Provider) {
-		// The worker's key file belongs to the worker's provider too.
-		m.Provider, m.APIKeyEnv, m.APIKeyFile, m.BaseURL, m.Model = l.Provider, l.APIKeyEnv, "", "", ""
+		m.Provider, m.APIKeyEnv, m.BaseURL, m.Model = l.Provider, l.APIKeyEnv, "", ""
 	}
 	if l.Model != "" {
 		m.Model = l.Model
 	}
 	if l.APIKeyEnv != "" {
-		m.APIKeyEnv, m.APIKeyFile = l.APIKeyEnv, ""
+		m.APIKeyEnv = l.APIKeyEnv
 	}
 	if l.BaseURL != "" {
 		m.BaseURL = l.BaseURL

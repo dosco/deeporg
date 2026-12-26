@@ -8,14 +8,14 @@ import (
 	"strings"
 	"testing"
 
-	gjagent "github.com/dosco/graphjin/agent/v3"
-	"github.com/dosco/graphjin/core/v3"
+	gjagent "github.com/dosco/graphjin/agent/v4"
+	"github.com/dosco/graphjin/core/v4"
 	"go.uber.org/zap"
 )
 
 func TestTaskProjectionGraphQLTraversal(t *testing.T) {
 	svc := newArtifactOverlayTestServiceWithOptions(t, nil, core.ArtifactsConfig{
-		Enabled: true, Source: "main", GlobalsPath: ".",
+		Enabled: true, Source: "main",
 	}, func(conf *Config) {
 		conf.Core.Tasks = core.TasksConfig{Enabled: true, MaxPerOwner: 20, MaxEntriesPerTask: 500, EntryRetentionHours: 168, SnapshotMaxBytes: 32768}
 	})

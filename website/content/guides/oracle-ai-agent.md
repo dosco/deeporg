@@ -26,27 +26,30 @@ actions:
 
 {{< endband >}}
 
-{{< band id="connect" label="Connect" title="Name the database in config." >}}
+{{< band id="connect" label="Connect" title="Connect a database in Setup." >}}
 
 ```bash
 curl -fsSL https://deeporg.io/install.sh | bash
 ```
 
+Follow the [quick start](/start/quick-start/) to set the installation key and connect a database. This example shows the source in the [stored settings](/configure/how-it-works/).
+
 ```yaml
-# config/dev.yml
+# Source
 sources:
   - name: ops
     kind: database
     type: oracle
     default: true
     # oracle://user:pass@host:1521/SERVICE_NAME
-    connection_string: ${ORACLE_DSN}
+    connection_string: oracle://reader@db.example.com:1521/service
     read_only: true   # start read-only
 ```
 
 For a first run, connect as a user that has `SELECT` on the schemas the agent should see and nothing else.
 
 ```bash
+# Start with the same DEEPORG_SECRET_KEY on every run.
 deeporg serve
 ```
 
@@ -55,8 +58,8 @@ deeporg serve
 {{< band label="Your AI client" title="Add it to Claude Code or Codex." >}}
 
 ```bash
-claude mcp add deeporg -- deeporg mcp --path /absolute/path/to/config
-codex mcp add deeporg -- deeporg mcp --path /absolute/path/to/config
+deeporg mcp add claude
+deeporg mcp add codex
 ```
 
 DeepORG runs over stdio with your config, and your client's model does the reasoning. Against a running server, `deeporg mcp add claude http://localhost:8080` registers it over HTTP.

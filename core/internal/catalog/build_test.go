@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/dosco/graphjin/core/v3/sourcecap"
+	"github.com/dosco/graphjin/core/v4/sourcecap"
 )
 
 func TestBuildWithOptionsWorkflowCards(t *testing.T) {
@@ -540,7 +540,7 @@ func TestBuildIncludesConfigRecipes(t *testing.T) {
 		"recipe.config.graphjin_roots",
 		"recipe.config.enable_artifacts",
 		"recipe.config.enable_watches",
-		"recipe.config.migrate_legacy_roles_tables",
+		"recipe.config.source_role_grants",
 		"recipe.config.rate_limiting",
 		"recipe.config.agent_tuning",
 		"recipe.config.enable_jwt_auth",
@@ -622,10 +622,8 @@ func TestBuildIncludesConfigRecipes(t *testing.T) {
 			t.Fatalf("expected config recipe %s", id)
 		}
 		text := card.Summary + card.ExamplesJSON + card.SafetyJSON
-		for _, want := range []string{"dev", "agentic"} {
-			if !strings.Contains(text, want) {
-				t.Fatalf("recipe %s missing %s zero-config guidance: %s", id, want, text)
-			}
+		if strings.Contains(text, "dev/agentic") || strings.Contains(text, "globals_path") || !strings.Contains(text, "installation database") {
+			t.Fatalf("recipe %s must describe the installation database: %s", id, text)
 		}
 	}
 	agentRecipe, ok := findCatalogCard(snap, "recipe.config.agent_tuning")
@@ -637,7 +635,7 @@ func TestBuildIncludesConfigRecipes(t *testing.T) {
 	}
 	// The model source is hot (#655): provider, base_url and key source change
 	// through gj_config with no restart; only enabled stays structural.
-	for _, want := range []string{"api_key_file", "base_url", "no schema reload", "agent.enabled is structural"} {
+	for _, want := range []string{"api_key_env", "base_url", "no schema reload", "agent.enabled is structural"} {
 		if !strings.Contains(agentRecipe.Summary+agentRecipe.ExamplesJSON+agentRecipe.SafetyJSON, want) {
 			t.Fatalf("agent tuning recipe lacks hot model-source guidance %q: %+v", want, agentRecipe)
 		}
@@ -660,7 +658,7 @@ func TestConfigRecipeSearchRanking(t *testing.T) {
 		{search: "make audit_logs admin only", want: "recipe.config.table_classifications"},
 		{search: "user scoped artifacts", want: "recipe.config.enable_artifacts"},
 		{search: "enable watches", want: "recipe.config.enable_watches"},
-		{search: "roles tables filters presets", want: "recipe.config.migrate_legacy_roles_tables"},
+		{search: "source grants for roles and table filters", want: "recipe.config.source_role_grants"},
 	}
 	for _, tt := range tests {
 		result, err := snap.Query(Query{Search: tt.search, Limit: 5, Explain: true})

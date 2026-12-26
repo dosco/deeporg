@@ -30,7 +30,7 @@ query Products($min: Float!, $max: Float!, $ids: [Int!]) {
 { "min": 10, "max": 100, "ids": [1, 2, 3] }
 ```
 
-Do not pass the entire filter as `where: $where`. Whole-object filters are rejected so saved queries and allow-list review keep a stable operation shape.
+Do not pass the entire filter as `where: $where`. Write the filter in the query and pass each value as a variable. This lets the engine check the fields and operators before it runs the query.
 
 ## Scalar and list operators
 

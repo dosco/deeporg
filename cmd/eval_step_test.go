@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	gjagent "github.com/dosco/graphjin/agent/v3"
-	gjeval "github.com/dosco/graphjin/agent/v3/eval"
+	gjagent "github.com/dosco/graphjin/agent/v4"
+	gjeval "github.com/dosco/graphjin/agent/v4/eval"
 )
 
 type stepResetRequest struct {
@@ -104,7 +104,7 @@ func startStepTestServer(t *testing.T) (*envServer, *stepServer, func()) {
 	if err := extractDefaultDemo(project); err != nil {
 		t.Fatal(err)
 	}
-	originalPath, originalConf, originalDB, originalOpened := cpath, conf, db, dbOpened
+	originalPath, originalConf, originalDB := cpath, conf, db
 	t.Setenv("GO_ENV", "dev")
 
 	environment := wiringFor(t, 1, evalServeOptions{Step: true}).envFor(0)
@@ -113,7 +113,7 @@ func startStepTestServer(t *testing.T) (*envServer, *stepServer, func()) {
 			Target: gjeval.TargetDemo, ConfigPath: project, Seed: 23, FreezeTime: "2026-08-01T12:00:00Z",
 		}, 1)
 	if err != nil {
-		cpath, conf, db, dbOpened = originalPath, originalConf, originalDB, originalOpened
+		cpath, conf, db = originalPath, originalConf, originalDB
 		t.Fatal(err)
 	}
 	server := &envServer{
@@ -130,7 +130,7 @@ func startStepTestServer(t *testing.T) (*envServer, *stepServer, func()) {
 	return server, steps, func() {
 		_ = steps.Shutdown(context.Background())
 		_ = pool.Close()
-		cpath, conf, db, dbOpened = originalPath, originalConf, originalDB, originalOpened
+		cpath, conf, db = originalPath, originalConf, originalDB
 	}
 }
 

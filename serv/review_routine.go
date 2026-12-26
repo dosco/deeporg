@@ -4,7 +4,7 @@ import (
 	"context"
 	"time"
 
-	gjagent "github.com/dosco/graphjin/agent/v3"
+	gjagent "github.com/dosco/graphjin/agent/v4"
 )
 
 // Called with the routine's thread claimed. The same watch definition has

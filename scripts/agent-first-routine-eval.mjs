@@ -78,7 +78,8 @@ const mutate = (session, review, action, extra = {}, shouldFail = false) => gql(
 const boot = await waitFor(() => readFile(join(scratch, "server.log"), "utf8"),
   (log) => /\/setup\?token=[A-Za-z0-9_-]+/.test(log || ""), "setup link");
 const token = boot.match(/\/setup\?token=([A-Za-z0-9_-]+)/)[1];
-await call(admin, "setup/admin", { token, email: "admin@example.test", password });
+const adminLogin = await call(admin, "setup/admin", { token, email: "admin@example.test", password });
+assert.match(adminLogin.user_id, /^[1-9][0-9]*$/);
 const dbSetup = await call(admin, "setup/database", { type: "sqlite", path: source });
 await waitFor(() => call(admin, "setup"), (state) => state && state.boot !== dbSetup.boot && !state.needs_database, "database setup");
 console.log("Connected the separately seeded SQLite database through Setup.");
@@ -95,7 +96,9 @@ async function invite(session, email, role = "user") {
   const result = await call(admin, "setup/invites", { email, role });
   const token = new URL(result.link).searchParams.get("token");
   assert(token);
-  await call(session, "setup/invite", { token, password });
+  const login = await call(session, "setup/invite", { token, password });
+  assert.match(login.user_id, /^[1-9][0-9]*$/);
+  assert.equal((await call(session, "accounts")).user_id, login.user_id);
 }
 await invite(owner, "requester@example.test");
 await invite(reviewer, "finance@example.test");
@@ -103,9 +106,8 @@ await invite(other, "unrelated@example.test", restrictedRole);
 await invite(recipient, recipientEmail);
 
 const seededThread = (await gql(owner, 'mutation { gj_thread(insert: {title: "Existing conversation"}) { id } }')).gj_thread.id;
-const unresolvedPreview = await call(admin, "setup/identity-migration");
-assert(unresolvedPreview.totals.unresolved > 0, JSON.stringify(unresolvedPreview.totals));
 const adminDirectory = await call(admin, "accounts");
+assert.equal(adminLogin.user_id, adminDirectory.user_id);
 const ownerDirectories = await Promise.all([call(owner, "accounts"), call(owner, "accounts")]);
 const directory = ownerDirectories[0];
 assert.deepEqual(ownerDirectories[0], ownerDirectories[1], "Concurrent requests must resolve the same numeric user.");
@@ -114,10 +116,8 @@ assert.match(directory.user_id, /^[1-9][0-9]*$/);
 assert.match(home.id, /^[1-9][0-9]*$/);
 assert.notEqual(directory.user_id, adminDirectory.user_id);
 assert.equal(home.id, adminDirectory.accounts[0].id);
-assert(home.legacy);
-const previewIdentity = await call(admin, "setup/identity-migration");
-assert(previewIdentity.groups.some((row) => row.resource === "threads" && row.status === "mapped" && row.user_id === directory.user_id && row.account_id === home.id));
-await call(owner, "setup/identity-migration", undefined, 403);
+assert(home.home);
+assert.match(home.membership_id, /^[1-9][0-9]*$/);
 await call(owner, "accounts", { name: "Unauthorized" }, 403);
 
 const { id: secondary } = await call(admin, "accounts", { name: "Finance sandbox" }, 201);
@@ -158,6 +158,7 @@ sqlite(`INSERT INTO "${noticeTable}" (id, owner_id, account_id, kind, title, cre
   FROM "${threadTable}" WHERE id = '${seededThread}';`);
 const readInbox = () => call(owner, "inbox/notifications?limit=100");
 const checkNotices = (rows) => rows.notifications.filter((item) => item.id.startsWith("workspace-check-"));
+const inboxMembership = (await call(owner, "accounts")).accounts.find((item) => item.id === secondary);
 const inboxBefore = await readInbox();
 assert.deepEqual(checkNotices(inboxBefore).map((item) => [item.id, item.workspace_id]), [
   ["workspace-check-finance", secondary], ["workspace-check-original", home.id],
@@ -179,6 +180,7 @@ await call(ownerFinance, "console/bootstrap", undefined, 404);
 while (!(await streamReader.read()).done) { /* Drain data already sent before revocation. */ }
 assert.deepEqual(checkNotices(await readInbox()).map((item) => item.id), ["workspace-check-original"]);
 await call(admin, accountMembers(secondary, directory.user_id), {}, 204);
+assert.notEqual((await call(owner, "accounts")).accounts.find((a) => a.id === secondary).membership_id, inboxMembership.membership_id);
 assert.deepEqual((await gql(ownerFinance, "query { gj_thread { id } }")).gj_thread, []);
 assert.deepEqual(checkNotices(await readInbox()).map((item) => item.id), ["workspace-check-original"]);
 
@@ -189,12 +191,12 @@ const paid = { receivables: [{ id: 2, payment_state: "paid" }] };
 for (const session of [other, scoped(other, home.id), scoped(other, secondary)]) {
   assert.deepEqual(await readReceivables(session), paid, "Selecting an account must preserve the row restriction.");
 }
-const directoryBeforePreview = sqlite("SELECT count(*) FROM _graphjin_workspace_users; SELECT count(*) FROM _graphjin_workspace_members;");
-const fullPreview = await call(admin, "setup/identity-migration");
-assert(!fullPreview.groups.some((row) => row.account_id === secondary), "Preview should inventory legacy work.");
-assert.equal(sqlite("SELECT count(*) FROM _graphjin_workspace_users; SELECT count(*) FROM _graphjin_workspace_members;"), directoryBeforePreview);
+for (const [thread, account] of [[seededThread, home], [privateThread, inboxMembership]]) {
+  assert.equal(sqlite(`SELECT owner_id || ':' || account_id FROM "${threadTable}" WHERE id = '${thread}'`),
+    account.membership_id + ":" + account.id);
+}
 assert((await gql(homeOwner, "query { gj_thread { id } }")).gj_thread.some((row) => row.id === seededThread));
-console.log("Inbox merged both accounts, routed updates to the right account and dropped a revoked stream. The preview left records and row permissions intact.");
+console.log("Inbox merged both accounts, routed updates to the right account and dropped a revoked stream. Stored work uses numeric membership and account IDs. Row restrictions held across accounts.");
 const financeThread = (await gql(ownerFinance, 'mutation { gj_thread(insert: {title: "Scoped calculation"}) { id } }')).gj_thread.id;
 const financeAnswer = await call(ownerFinance, "agent", {
   thread_id: financeThread, instruction: "What is the sum of amount_cents for overdue receivables? Give the number in cents.",
@@ -205,7 +207,7 @@ assert(financeAnswer.answer.replaceAll(",", "").includes(financeOracle), finance
 assert.equal((await call(owner, "accounts")).user_id, directory.user_id);
 assert.equal((await call(owner, "accounts")).accounts.find((item) => item.id === secondary)?.id, secondary);
 for (const session of [owner, reviewer, other, recipient]) session.account = home.id;
-console.log("One sign-in resolved to three accounts. Scoped requests preserved legacy work and isolated private threads after revocation and rejoining.");
+console.log("One sign-in resolved to three accounts. Scoped requests selected the same home account and isolated private threads after revocation and rejoining.");
 
 
 const bootstrap = await call(owner, "console/bootstrap");

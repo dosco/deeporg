@@ -1,14 +1,14 @@
 package serv
 
 import (
-	"github.com/dosco/graphjin/core/v3"
-	"github.com/dosco/graphjin/core/v3/featurecap"
-	"github.com/dosco/graphjin/core/v3/sourcecap"
+	"github.com/dosco/graphjin/core/v4"
+	"github.com/dosco/graphjin/core/v4/featurecap"
+	"github.com/dosco/graphjin/core/v4/sourcecap"
 )
 
 func sourceCapabilityDefault(mode, kind, capability string) bool {
 	if def, ok := sourcecap.Lookup(kind, capability); ok {
-		return def.Default(mode)
+		return def.DefaultAgentic
 	}
 	return false
 }
@@ -19,7 +19,7 @@ func sourceCapabilityKeys(kind string) []string {
 
 func featureCapabilityDefault(mode, kind, capability string) bool {
 	if def, ok := featurecap.Lookup(kind, capability); ok {
-		return def.Default(mode)
+		return def.DefaultAgentic
 	}
 	return false
 }
@@ -54,7 +54,7 @@ func (c *Config) sourceCapabilityForSource(source core.SourceConfig, capability 
 }
 
 func applySourceCapabilitySourceDefaults(conf *Config) {
-	if conf == nil || !conf.Core.IsSourcesUsed() {
+	if conf == nil {
 		return
 	}
 	for i := range conf.Core.Sources {
@@ -75,7 +75,7 @@ func applySourceCapabilitySourceDefaults(conf *Config) {
 }
 
 func applySourceCapabilityMCPDefaults(conf *Config) {
-	if conf == nil || !conf.Core.IsSourcesUsed() {
+	if conf == nil {
 		return
 	}
 	for _, kind := range featurecap.Kinds() {
@@ -103,8 +103,6 @@ func (c *Config) setMCPFlag(flag string, value bool) {
 		c.MCP.AllowMutations = value
 	case featurecap.MCPAllowDevTools:
 		c.MCP.AllowDevTools = value
-	case featurecap.MCPLegacyDiscovery:
-		c.MCP.LegacyDiscovery = value
 	case featurecap.MCPAllowWorkflowUpdates:
 		c.MCP.AllowWorkflowUpdates = value
 	}

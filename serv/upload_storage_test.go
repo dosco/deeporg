@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/dosco/graphjin/core/v3/fstable"
+	"github.com/dosco/graphjin/core/v4/fstable"
 )
 
 // TestParseMultipart_StreamsToBackend verifies that when a backend is

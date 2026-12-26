@@ -1,6 +1,7 @@
 package serv
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"database/sql"
@@ -8,7 +9,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/url"
-	"path/filepath"
 	"reflect"
 	"regexp"
 	"slices"
@@ -16,346 +16,12 @@ import (
 	"strings"
 	"time"
 
-	gjagent "github.com/dosco/graphjin/agent/v3"
-	"github.com/dosco/graphjin/core/v3"
-	"github.com/dosco/graphjin/core/v3/openapi"
-	"github.com/dosco/graphjin/core/v3/sourcecap"
-	"github.com/dosco/graphjin/serv/v3/internal/mcpcompat/mcp"
-	"github.com/spf13/viper"
+	gjagent "github.com/dosco/graphjin/agent/v4"
+	"github.com/dosco/graphjin/core/v4"
+	"github.com/dosco/graphjin/core/v4/openapi"
+	"github.com/dosco/graphjin/core/v4/sourcecap"
+	"github.com/dosco/graphjin/serv/v4/internal/mcpcompat/mcp"
 )
-
-// registerConfigTools registers the config read/validate/update MCP tools.
-// Dev mode only: effectiveMode is the authoritative mode selector, so agentic
-// and prod deployments register nothing here. registerTools calls this
-// outside the agentOnlyMCP gate
-// so external MCP clients keep first-class config access in dev even when the
-// built-in agent is the MCP front door.
-func (ms *mcpServer) registerConfigTools() {
-	if effectiveMode(ms.service.conf()) != modeDev {
-		return
-	}
-
-	// get_current_config (read-only)
-	ms.srv.AddTool(mcp.NewTool(
-		"get_current_config",
-		mcp.WithDescription("Get current GraphJin configuration. Returns external sources, identity claims and admin roles, system/workflow feature overrides, databases, relationships, tables, roles, blocklist, functions, resolvers, and MCP settings. "+
-			"Use this to understand the current configuration before making changes."),
-		mcp.WithString("section",
-			mcp.Description("Optional section to retrieve: 'sources', 'identity', 'system', 'workflows', 'databases', 'relationships', 'metadata', 'tables', 'roles', 'blocklist', 'functions', 'resolvers', 'mcp', or 'all' (default)"),
-		),
-	), ms.handleGetCurrentConfig)
-
-	// validate_config shares the update tool's payload schema.
-	updateTool := mcp.NewTool(
-		"update_current_config",
-		mcp.WithDescription("Compatibility tool for the GraphQL control-plane mutation gj_config(id: \"current\", update: ...). Update GraphJin configuration and automatically reload. "+
-			"Legacy config changes are applied in-memory immediately. Source-mode config writes require mode: preview first, then mode: apply with the returned preview_id and the exact same payload. "+
-			"Supports external sources, identity claims and admin roles, system/workflows feature settings, databases, relationships, MCP settings, metadata, tables, roles, blocklist, functions, and resolvers. "+
-			"System database names (postgres, mysql, information_schema, master, etc.) "+
-			"are rejected by default — use a user database name instead. "+
-			"Use create_if_not_exists: true to create a new database on the server before connecting (dev mode only). "+
-			"Response classification uses scope (core, serv, or mixed), reload_mode (hot or restart), and reload_strategy (full or source_scoped for core changes). "+
-			"Response includes machine-readable next-step guidance in the `next` field. "+
-			"Store-backed servers persist applied changes in the sealed configuration. File-backed servers save configuration in development mode. "+
-			"Use get_current_config first to understand the current state."),
-		mcp.WithString("mode",
-			mcp.Description("Source mode only. Use \"preview\" to validate and receive preview_id, then \"apply\" with the same payload plus preview_id. Legacy mode may omit this field."),
-		),
-		mcp.WithString("preview_id",
-			mcp.Description("Source mode apply only. Returned by a successful preview; expires after 10 minutes and requires the exact same patch payload."),
-		),
-		mcp.WithString("expected_catalog_revision",
-			mcp.Description("Source mode preview/apply guard. Read gj_config(id: \"current\") { catalog_revision } immediately before preview/apply and send that value."),
-		),
-		mcp.WithArray("sources",
-			mcp.Description("Replace-all source list. Use update_sources/remove_sources for focused edits that preserve omitted sources."),
-			mcp.Items(sourceConfigInputSchema([]string{"name", "kind"})),
-		),
-		mcp.WithArray("update_sources",
-			mcp.Description("Merge-patch sources by name. Existing source patches require name. New source patches require name and kind. Omitted fields are preserved, null clears fields, arrays replace, nested objects merge."),
-			mcp.Items(sourceConfigInputSchema([]string{"name"})),
-		),
-		mcp.WithArray("remove_sources",
-			mcp.Description("Array of source names to remove from configuration."),
-			mcp.WithStringItems(),
-		),
-		mcp.WithArray("update_saved_queries",
-			mcp.Description("Saved queries to add or replace in the config folder (queries/<name>.gql). Each item is {name, query}. Names use letters, numbers, underscores and dashes."),
-			mcp.Items(map[string]any{
-				"type":     "object",
-				"required": []string{"name", "query"},
-				"properties": map[string]any{
-					"name":  map[string]any{"type": "string"},
-					"query": map[string]any{"type": "string", "description": "GraphQL document"},
-				},
-			}),
-		),
-		mcp.WithArray("remove_saved_queries",
-			mcp.Description("Names of saved queries to remove from the config folder."),
-			mcp.WithStringItems(),
-		),
-		mcp.WithArray("source_patches",
-			mcp.Description("Source mode patch-by-name updates for external sources. Preserves unmentioned source fields. Supports access read/write/delete, namespace_column, owner_column, missing_namespace_column, and public/admin/blocked table add/remove."),
-			mcp.Items(map[string]any{
-				"type":     "object",
-				"required": []string{"name"},
-				"properties": map[string]any{
-					"name": map[string]any{"type": "string", "description": "Exact existing source name"},
-					"access": map[string]any{
-						"type": "object",
-						"properties": map[string]any{
-							"read":                     map[string]any{"type": "string", "enum": []string{"blocked", "public", "authenticated", "account", "owner", "admin"}},
-							"write":                    map[string]any{"type": "string", "enum": []string{"blocked", "authenticated", "account", "owner", "admin"}},
-							"delete":                   map[string]any{"type": "string", "enum": []string{"blocked", "authenticated", "account", "owner", "admin"}},
-							"namespace_column":         map[string]any{"type": "string"},
-							"owner_column":             map[string]any{"type": "string"},
-							"missing_namespace_column": map[string]any{"type": "string", "enum": []string{"block", "allow"}},
-							"public_tables_add":        map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
-							"public_tables_remove":     map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
-							"admin_tables_add":         map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
-							"admin_tables_remove":      map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
-							"blocked_tables_add":       map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
-							"blocked_tables_remove":    map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
-						},
-					},
-				},
-			}),
-		),
-		mcp.WithObject("identity",
-			mcp.Description("Admin only. Replace any of role_claims, group_claims and admin_roles with arrays of names. Omitted settings are preserved."),
-		),
-		mcp.WithObject("system",
-			mcp.Description("Merge-patch built-in system capabilities and root_access. Omitted values are preserved; null removes an override and restores the mode default."),
-		),
-		mcp.WithObject("workflows",
-			mcp.Description("Merge-patch built-in workflow path and execute/read/write capabilities. The JavaScript runtime is fixed to Goja."),
-		),
-		mcp.WithObject("databases",
-			mcp.Description("Map of database configs to add/update. Key is database name, value is DatabaseConfig with type, host, port, dbname, user, password, read_only, infer_db_refs for CodeSQL, etc. NOTE: read_only cannot be changed from true to false at runtime if it was set in the config file."),
-		),
-		mcp.WithArray("tables",
-			mcp.Description("Array of table configs to add/update. Each table has name, database (optional), blocklist (optional), columns (optional), order_by (optional)."),
-			mcp.Items(map[string]any{
-				"type":     "object",
-				"required": []string{"name"},
-				"properties": map[string]any{
-					"name":      map[string]any{"type": "string", "description": "Table name (required)"},
-					"database":  map[string]any{"type": "string", "description": "Database name"},
-					"schema":    map[string]any{"type": "string", "description": "Schema name"},
-					"type":      map[string]any{"type": "string", "description": "Table type"},
-					"blocklist": map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Columns to block"},
-					"columns": map[string]any{
-						"type":        "array",
-						"description": "Column definitions",
-						"items": map[string]any{
-							"type":     "object",
-							"required": []string{"name"},
-							"properties": map[string]any{
-								"name":       map[string]any{"type": "string", "description": "Column name"},
-								"type":       map[string]any{"type": "string", "description": "Column type"},
-								"primary":    map[string]any{"type": "boolean", "description": "Is primary key"},
-								"array":      map[string]any{"type": "boolean", "description": "Is array type"},
-								"full_text":  map[string]any{"type": "boolean", "description": "Full-text search enabled"},
-								"related_to": map[string]any{"type": "string", "description": "Foreign key reference (e.g. 'users.id' or 'other_db:users.id' for cross-database)"},
-							},
-						},
-					},
-					"order_by": map[string]any{
-						"type":        "object",
-						"description": "Order-by configuration (keys are names, values are arrays of column strings)",
-						"additionalProperties": map[string]any{
-							"type":  "array",
-							"items": map[string]any{"type": "string"},
-						},
-					},
-				},
-			}),
-		),
-		mcp.WithArray("roles",
-			mcp.Description("Array of role configs to add/update. Each role has name, match (optional), and tables array with query/insert/update/delete permissions."),
-			mcp.Items(map[string]any{
-				"type":     "object",
-				"required": []string{"name"},
-				"properties": map[string]any{
-					"name":    map[string]any{"type": "string", "description": "Role name (required)"},
-					"comment": map[string]any{"type": "string", "description": "Role comment"},
-					"match":   map[string]any{"type": "string", "description": "Match expression for role"},
-					"tables": map[string]any{
-						"type":        "array",
-						"description": "Table permissions for this role",
-						"items": map[string]any{
-							"type":     "object",
-							"required": []string{"name"},
-							"properties": map[string]any{
-								"name":      map[string]any{"type": "string", "description": "Table name"},
-								"schema":    map[string]any{"type": "string", "description": "Schema name"},
-								"database":  map[string]any{"type": "string", "description": "External database/source name for multi-database tables; built-in system roots do not use a public database name"},
-								"read_only": map[string]any{"type": "boolean", "description": "Read-only access"},
-								"query": map[string]any{
-									"type":        "object",
-									"description": "Query permissions",
-									"properties": map[string]any{
-										"limit":             map[string]any{"type": "number", "description": "Row limit"},
-										"filters":           map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Query filters"},
-										"columns":           map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Allowed columns"},
-										"disable_functions": map[string]any{"type": "boolean", "description": "Disable functions"},
-										"block":             map[string]any{"type": "boolean", "description": "Block this operation"},
-									},
-								},
-								"insert": map[string]any{
-									"type":        "object",
-									"description": "Insert permissions",
-									"properties": map[string]any{
-										"filters": map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Insert filters"},
-										"columns": map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Allowed columns"},
-										"presets": map[string]any{"type": "object", "description": "Preset values", "additionalProperties": map[string]any{"type": "string"}},
-										"block":   map[string]any{"type": "boolean", "description": "Block this operation"},
-									},
-								},
-								"update": map[string]any{
-									"type":        "object",
-									"description": "Update permissions",
-									"properties": map[string]any{
-										"filters": map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Update filters"},
-										"columns": map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Allowed columns"},
-										"presets": map[string]any{"type": "object", "description": "Preset values", "additionalProperties": map[string]any{"type": "string"}},
-										"block":   map[string]any{"type": "boolean", "description": "Block this operation"},
-									},
-								},
-								"upsert": map[string]any{
-									"type":        "object",
-									"description": "Upsert permissions",
-									"properties": map[string]any{
-										"filters": map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Upsert filters"},
-										"columns": map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Allowed columns"},
-										"presets": map[string]any{"type": "object", "description": "Preset values", "additionalProperties": map[string]any{"type": "string"}},
-										"block":   map[string]any{"type": "boolean", "description": "Block this operation"},
-									},
-								},
-								"delete": map[string]any{
-									"type":        "object",
-									"description": "Delete permissions",
-									"properties": map[string]any{
-										"filters": map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Delete filters"},
-										"columns": map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Allowed columns"},
-										"block":   map[string]any{"type": "boolean", "description": "Block this operation"},
-									},
-								},
-							},
-						},
-					},
-				},
-			}),
-		),
-		mcp.WithArray("blocklist",
-			mcp.Description("Array of tables/columns to block globally. Use 'table_name' to block entire table or 'table_name.column_name' to block specific column."),
-			mcp.WithStringItems(),
-		),
-		mcp.WithArray("functions",
-			mcp.Description("Array of database function configs. Each function has name and return_type."),
-			mcp.Items(map[string]any{
-				"type":     "object",
-				"required": []string{"name"},
-				"properties": map[string]any{
-					"name":        map[string]any{"type": "string", "description": "Function name (required)"},
-					"schema":      map[string]any{"type": "string", "description": "Schema name"},
-					"return_type": map[string]any{"type": "string", "description": "Return type of the function"},
-				},
-			}),
-		),
-		mcp.WithBoolean("create_if_not_exists",
-			mcp.Description("Dev mode only. When true, creates databases on the server if they don't exist before connecting. "+
-				"Works for PostgreSQL, MySQL/MariaDB, MSSQL, and Oracle. "+
-				"SQLite and MongoDB create databases automatically. Snowflake is not supported for create_if_not_exists."),
-		),
-		mcp.WithArray("remove_databases",
-			mcp.Description("Array of database names to remove from configuration."),
-			mcp.WithStringItems(),
-		),
-		mcp.WithArray("remove_tables",
-			mcp.Description("Array of table names to remove from configuration."),
-			mcp.WithStringItems(),
-		),
-		mcp.WithArray("remove_roles",
-			mcp.Description("Array of role names to remove from configuration."),
-			mcp.WithStringItems(),
-		),
-		mcp.WithArray("remove_blocklist_items",
-			mcp.Description("Array of blocklist entries to remove."),
-			mcp.WithStringItems(),
-		),
-		mcp.WithArray("remove_functions",
-			mcp.Description("Array of function names to remove from configuration."),
-			mcp.WithStringItems(),
-		),
-		mcp.WithArray("resolvers",
-			mcp.Description("Array of resolver configs to add/update. Resolvers join DB tables with remote APIs."),
-			mcp.Items(map[string]any{
-				"type":     "object",
-				"required": []string{"name", "type", "table"},
-				"properties": map[string]any{
-					"name":         map[string]any{"type": "string", "description": "Resolver name, used as the virtual table name in queries (required)"},
-					"type":         map[string]any{"type": "string", "description": "Resolver type: 'remote_api' (required)"},
-					"table":        map[string]any{"type": "string", "description": "DB table whose column provides the $id value (required)"},
-					"column":       map[string]any{"type": "string", "description": "DB column used as $id (defaults to primary key)"},
-					"schema":       map[string]any{"type": "string", "description": "DB schema name"},
-					"strip_path":   map[string]any{"type": "string", "description": "Dot-path to extract from API response (e.g., 'data')"},
-					"url":          map[string]any{"type": "string", "description": "Remote API URL with $id placeholder (e.g., 'http://api/payments/$id')"},
-					"debug":        map[string]any{"type": "boolean", "description": "Log HTTP request/response"},
-					"pass_headers": map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Headers to forward from original request"},
-					"set_headers": map[string]any{
-						"type":        "array",
-						"description": "Headers to set on remote request",
-						"items": map[string]any{
-							"type":     "object",
-							"required": []string{"name", "value"},
-							"properties": map[string]any{
-								"name":  map[string]any{"type": "string", "description": "Header name"},
-								"value": map[string]any{"type": "string", "description": "Header value"},
-							},
-						},
-					},
-				},
-			}),
-		),
-		mcp.WithArray("remove_resolvers",
-			mcp.Description("Array of resolver names to remove from configuration."),
-			mcp.WithStringItems(),
-		),
-		mcp.WithObject("serv",
-			mcp.Description("Merge-patch for server-side settings (serv.Config). Writable v1 keys: agent (model, structured_output_mode, response_format [deprecated alias], service_tier, max_steps, timeout_seconds, read_only, return_trace, seed_limit, catalog_default_limit, rate_limit), log_level, log_format, web_ui, http_compress, server_timing, rate_limiter (rate, bucket, ip_header). "+
-				"agent changes are read live; the rest are persisted and take effect on the next restart (automatic when reload_on_config_change is enabled). "+
-				"Secret-bearing sections (auth, redis, uploads) are read-only on gj_config and cannot be patched here. scope reports serv or mixed and reload_mode reports hot or restart."),
-		),
-	)
-
-	// validate_config: dry-run through the exact update pipeline (validation,
-	// staged runtime build, reload-impact classification), then discard the
-	// staged runtime. Shares update_current_config's payload schema minus the
-	// preview-flow control args, and stays available even when config updates
-	// are disabled.
-	validateTool := updateTool
-	validateTool.Name = "validate_config"
-	validateTool.Description = "Dry-run a proposed configuration change without applying it. " +
-		"Runs the same pipeline as update_current_config — validation, staged runtime build (databases connected, schema discovered), and reload-impact classification — then discards the staged runtime. " +
-		"Returns valid, errors, a change summary, scope (core, serv, or mixed), reload_mode (hot or restart), and reload_strategy (full or source_scoped for core changes). The running config, catalog revision, and config file are never mutated and no preview is created. " +
-		"Accepts the same payload fields as update_current_config. expected_catalog_revision is optional and only checked when provided."
-	validateProps := make(map[string]any, len(updateTool.InputSchema.Properties))
-	for k, v := range updateTool.InputSchema.Properties {
-		if k == "mode" || k == "preview_id" {
-			continue
-		}
-		validateProps[k] = v
-	}
-	validateTool.InputSchema.Properties = validateProps
-	ms.srv.AddTool(validateTool, ms.handleValidateConfig)
-
-	// update_current_config: these tools exist only in dev mode, the
-	// API-only service, where the MCP client is the developer's own tool
-	// editing their dev.yml. On a deployed server an MCP client's change is
-	// held for an admin's approval (agent_config_guard.go).
-	ms.srv.AddTool(updateTool, ms.handleUpdateCurrentConfig)
-}
 
 // handleValidateConfig runs the update pipeline in validate mode: full
 // validation and reload classification with a staged runtime that is always
@@ -378,9 +44,7 @@ type MCPConfigResponse struct {
 	Identity       map[string][]string  `json:"identity,omitempty"`
 	System         core.SystemConfig    `json:"system,omitempty"`
 	Workflows      core.WorkflowsConfig `json:"workflows,omitempty"`
-	Databases      any                  `json:"databases,omitempty"`
 	Relationships  any                  `json:"relationships,omitempty"`
-	Metadata       core.MetadataConfig  `json:"metadata,omitempty"`
 	Tables         any                  `json:"tables,omitempty"`
 	Roles          any                  `json:"roles,omitempty"`
 	Blocklist      []string             `json:"blocklist,omitempty"`
@@ -391,10 +55,9 @@ type MCPConfigResponse struct {
 
 // RoleInfo provides role information safe for JSON serialization
 type RoleInfo struct {
-	Name    string           `json:"name"`
-	Comment string           `json:"comment,omitempty"`
-	Match   string           `json:"match,omitempty"`
-	Tables  []core.RoleTable `json:"tables,omitempty"`
+	Name    string `json:"name"`
+	Comment string `json:"comment,omitempty"`
+	Match   string `json:"match,omitempty"`
 }
 
 // handleGetCurrentConfig returns the current configuration
@@ -423,12 +86,8 @@ func (ms *mcpServer) handleGetCurrentConfig(ctx context.Context, req mcp.CallToo
 		result.Workflows = conf.Workflows
 	case "relationships":
 		result.Relationships = redactedConfigValue(conf.Relationships)
-	case "databases":
-		result.Databases = redactedConfigValue(conf.Databases)
-	case "metadata":
-		result.Metadata = conf.Metadata
 	case "tables":
-		result.Tables = redactedConfigValue(conf.Tables)
+		result.Tables = redactedConfigValue(durableSourceTables(conf.Tables))
 	case "roles":
 		result.Roles = redactedConfigValue(convertRolesToInfo(conf.Roles))
 	case "blocklist":
@@ -444,17 +103,15 @@ func (ms *mcpServer) handleGetCurrentConfig(ctx context.Context, req mcp.CallToo
 		result.Identity = configIdentityLists(conf)
 		result.System = conf.System
 		result.Workflows = conf.Workflows
-		result.Databases = redactedConfigValue(conf.Databases)
 		result.Relationships = redactedConfigValue(conf.Relationships)
-		result.Metadata = conf.Metadata
-		result.Tables = redactedConfigValue(conf.Tables)
+		result.Tables = redactedConfigValue(durableSourceTables(conf.Tables))
 		result.Roles = redactedConfigValue(convertRolesToInfo(conf.Roles))
 		result.Blocklist = conf.Blocklist
 		result.Functions = redactedConfigValue(conf.Functions)
 		result.Resolvers = redactedConfigValue(conf.Resolvers)
 		result.MCP = ms.service.conf().MCP
 	default:
-		return mcp.NewToolResultError(fmt.Sprintf("unknown section: %s. Valid sections: sources, identity, system, workflows, databases, relationships, metadata, tables, roles, blocklist, functions, resolvers, mcp, all", section)), nil
+		return mcp.NewToolResultError(fmt.Sprintf("unknown section: %s. Valid sections: sources, identity, system, workflows, relationships, tables, roles, blocklist, functions, resolvers, mcp, all", section)), nil
 	}
 	return ms.toolResultJSON("get_current_config", args, result)
 }
@@ -462,8 +119,8 @@ func (ms *mcpServer) handleGetCurrentConfig(ctx context.Context, req mcp.CallToo
 // getActiveDatabase returns the name of the first configured database (sorted).
 // All databases are equal; this returns the first entry in sorted order for determinism.
 func (ms *mcpServer) getActiveDatabase() string {
-	names := make([]string, 0, len(ms.service.conf().Core.Databases))
-	for name := range ms.service.conf().Core.Databases {
+	names := make([]string, 0, len(ms.service.conf().Core.Resolved.Databases))
+	for name := range ms.service.conf().Core.Resolved.Databases {
 		names = append(names, name)
 	}
 	sort.Strings(names)
@@ -475,150 +132,16 @@ func (ms *mcpServer) getActiveDatabase() string {
 
 // convertRolesToInfo converts roles to a JSON-safe format
 func convertRolesToInfo(roles []core.Role) []RoleInfo {
+	roles = durableSourceRoles(roles)
 	result := make([]RoleInfo, len(roles))
 	for i, r := range roles {
 		result[i] = RoleInfo{
 			Name:    r.Name,
 			Comment: r.Comment,
 			Match:   r.Match,
-			Tables:  r.Tables,
 		}
 	}
 	return result
-}
-
-// ConfigUpdateRequest represents the update request structure
-type ConfigUpdateRequest struct {
-	Databases map[string]DatabaseConfigInput `json:"databases,omitempty"`
-	Metadata  *core.MetadataConfig           `json:"metadata,omitempty"`
-	Tables    []TableConfigInput             `json:"tables,omitempty"`
-	Roles     []RoleConfigInput              `json:"roles,omitempty"`
-	Blocklist []string                       `json:"blocklist,omitempty"`
-	Functions []FunctionConfigInput          `json:"functions,omitempty"`
-}
-
-// DatabaseConfigInput represents a database config for input
-type DatabaseConfigInput struct {
-	Type        string `json:"type"`
-	ConnString  string `json:"connection_string,omitempty"`
-	Host        string `json:"host,omitempty"`
-	Port        int    `json:"port,omitempty"`
-	DBName      string `json:"dbname,omitempty"`
-	User        string `json:"user,omitempty"`
-	Password    string `json:"password,omitempty"`
-	Path        string `json:"path,omitempty"`
-	Schema      string `json:"schema,omitempty"`
-	ReadOnly    bool   `json:"read_only,omitempty"`
-	InferDBRefs *bool  `json:"infer_db_refs,omitempty"`
-}
-
-// TableConfigInput represents a table config for input
-type TableConfigInput struct {
-	Name      string              `json:"name"`
-	Source    string              `json:"source,omitempty"`
-	Database  string              `json:"database,omitempty"`
-	ReadOnly  bool                `json:"read_only,omitempty"`
-	Blocklist []string            `json:"blocklist,omitempty"`
-	Columns   []ColumnConfigInput `json:"columns,omitempty"`
-	OrderBy   map[string][]string `json:"order_by,omitempty"`
-}
-
-// ColumnConfigInput represents a column config for input
-type ColumnConfigInput struct {
-	Name       string `json:"name"`
-	Type       string `json:"type,omitempty"`
-	Primary    bool   `json:"primary,omitempty"`
-	Array      bool   `json:"array,omitempty"`
-	FullText   bool   `json:"full_text,omitempty"`
-	ForeignKey string `json:"related_to,omitempty"`
-}
-
-// RoleConfigInput represents a role config for input
-type RoleConfigInput struct {
-	Name    string                 `json:"name"`
-	Comment string                 `json:"comment,omitempty"`
-	Match   string                 `json:"match,omitempty"`
-	Tables  []RoleTableConfigInput `json:"tables,omitempty"`
-}
-
-// RoleTableConfigInput represents a role table config for input
-type RoleTableConfigInput struct {
-	Name     string             `json:"name"`
-	Schema   string             `json:"schema,omitempty"`
-	Database string             `json:"database,omitempty"`
-	ReadOnly bool               `json:"read_only,omitempty"`
-	Query    *QueryConfigInput  `json:"query,omitempty"`
-	Insert   *InsertConfigInput `json:"insert,omitempty"`
-	Update   *UpdateConfigInput `json:"update,omitempty"`
-	Upsert   *UpsertConfigInput `json:"upsert,omitempty"`
-	Delete   *DeleteConfigInput `json:"delete,omitempty"`
-}
-
-// QueryConfigInput represents query permissions
-type QueryConfigInput struct {
-	Limit            int      `json:"limit,omitempty"`
-	Filters          []string `json:"filters,omitempty"`
-	Columns          []string `json:"columns,omitempty"`
-	DisableFunctions bool     `json:"disable_functions,omitempty"`
-	Block            bool     `json:"block,omitempty"`
-}
-
-// InsertConfigInput represents insert permissions
-type InsertConfigInput struct {
-	Filters []string          `json:"filters,omitempty"`
-	Columns []string          `json:"columns,omitempty"`
-	Presets map[string]string `json:"presets,omitempty"`
-	Block   bool              `json:"block,omitempty"`
-}
-
-// UpdateConfigInput represents update permissions
-type UpdateConfigInput struct {
-	Filters []string          `json:"filters,omitempty"`
-	Columns []string          `json:"columns,omitempty"`
-	Presets map[string]string `json:"presets,omitempty"`
-	Block   bool              `json:"block,omitempty"`
-}
-
-// UpsertConfigInput represents upsert permissions
-type UpsertConfigInput struct {
-	Filters []string          `json:"filters,omitempty"`
-	Columns []string          `json:"columns,omitempty"`
-	Presets map[string]string `json:"presets,omitempty"`
-	Block   bool              `json:"block,omitempty"`
-}
-
-// DeleteConfigInput represents delete permissions
-type DeleteConfigInput struct {
-	Filters []string `json:"filters,omitempty"`
-	Columns []string `json:"columns,omitempty"`
-	Block   bool     `json:"block,omitempty"`
-}
-
-// FunctionConfigInput represents a function config for input
-type FunctionConfigInput struct {
-	Name       string `json:"name"`
-	Schema     string `json:"schema,omitempty"`
-	ReturnType string `json:"return_type"`
-}
-
-// ResolverConfigInput represents a resolver config for input
-type ResolverConfigInput struct {
-	Name        string           `json:"name"`
-	Type        string           `json:"type"`
-	Schema      string           `json:"schema,omitempty"`
-	Table       string           `json:"table"`
-	Column      string           `json:"column,omitempty"`
-	StripPath   string           `json:"strip_path,omitempty"`
-	URL         string           `json:"url,omitempty"`
-	Debug       bool             `json:"debug,omitempty"`
-	PassHeaders []string         `json:"pass_headers,omitempty"`
-	SetHeaders  []SetHeaderInput `json:"set_headers,omitempty"`
-}
-
-// SetHeaderInput represents a header name-value pair for resolver config
-type SetHeaderInput struct {
-	Name  string `json:"name"`
-	Value string `json:"value"`
 }
 
 // ConfigUpdateResult represents the result of a config update
@@ -811,7 +334,7 @@ func catalogDriftConflicts(base, current map[string]string, changedSources []str
 	return conflicts
 }
 
-func (ms *mcpServer) sourceModeConfigGate(ctx context.Context, args map[string]interface{}) (mode string, expectedRev string, patchHash string, previewID string, fail *ConfigUpdateResult) {
+func (ms *mcpServer) configUpdateGate(ctx context.Context, args map[string]interface{}) (mode string, expectedRev string, patchHash string, previewID string, fail *ConfigUpdateResult) {
 	mode = strings.ToLower(configStringArg(args, "mode"))
 	expectedRev = configStringArg(args, "expected_catalog_revision")
 	previewID = configStringArg(args, "preview_id")
@@ -843,17 +366,17 @@ func (ms *mcpServer) sourceModeConfigGate(ctx context.Context, args map[string]i
 		}
 		return mode, expectedRev, patchHash, previewID, nil
 	default:
-		return mode, expectedRev, patchHash, previewID, failure("source-mode gj_config updates require mode: \"preview\" first, then mode: \"apply\" with preview_id", "missing or unsupported mode for source-mode config update; next_action: query_catalog(search: \"safe gj_config preview apply source_patches\")")
+		return mode, expectedRev, patchHash, previewID, failure("gj_config updates require mode: \"preview\" first, then mode: \"apply\" with preview_id", "missing or unsupported mode for configuration update; next_action: query_catalog(search: \"safe gj_config preview apply source_patches\")")
 	}
 	if currentRev != "" && expectedRev == "" {
-		return mode, expectedRev, patchHash, previewID, failure("source-mode gj_config updates require expected_catalog_revision", "read gj_config(id: \"current\") { catalog_revision } before preview/apply")
+		return mode, expectedRev, patchHash, previewID, failure("gj_config updates require expected_catalog_revision", "read gj_config(id: \"current\") { catalog_revision } before preview/apply")
 	}
 	if currentRev != "" && expectedRev != "" && expectedRev != currentRev && !ms.previewToleratesCatalogDrift(mode, previewID, expectedRev) {
 		return mode, expectedRev, patchHash, previewID, failure("expected_catalog_revision is stale; read gj_config again before retrying", fmt.Sprintf("expected_catalog_revision %q does not match current catalog_revision %q", expectedRev, currentRev))
 	}
 	if mode == "apply" {
 		if previewID == "" {
-			return mode, expectedRev, patchHash, previewID, failure("source-mode config apply requires preview_id", "run mode: \"preview\" first, then resend the same payload with mode: \"apply\" and preview_id")
+			return mode, expectedRev, patchHash, previewID, failure("configuration apply requires preview_id", "run mode: \"preview\" first, then resend the same payload with mode: \"apply\" and preview_id")
 		}
 		rec, ok := ms.ensureConfigPreviewStore().get(previewID)
 		if !ok {
@@ -903,31 +426,22 @@ func (ms *mcpServer) handleUpdateCurrentConfig(ctx context.Context, req mcp.Call
 	}()
 
 	args := req.GetArguments()
-	sourceMode := ms.service != nil && ms.service.conf() != nil && ms.service.conf().Core.IsSourcesUsed()
-	mode, expectedRev, patchHash, previewID, gateFailure := ms.sourceModeConfigGate(ctx, args)
-	if sourceMode && gateFailure != nil {
+	mode, expectedRev, patchHash, previewID, gateFailure := ms.configUpdateGate(ctx, args)
+	if gateFailure != nil {
 		return ms.finishConfigUpdate(ctx, *gateFailure)
 	}
 	var baseSourceRevisions map[string]string
-	if sourceMode && mode == "preview" {
+	if mode == "preview" {
 		baseSourceRevisions = ms.currentConfigSourceRevisions()
 	}
 
-	// Store-backed installs seal the entire document on save. Only file
-	// configs need a local keystore for new values. Existing gjsecret://
-	// references still go through hydration when staging either runtime.
 	storeBacked := ms.service.hasConfigStore()
 	if paths := plaintextSecretUpdatePaths(args); len(paths) > 0 {
 		var err error
-		switch {
-		case storeBacked && ms.service.configStore() == nil:
-			err = fmt.Errorf("the configuration store is not open")
-		case storeBacked:
+		if !storeBacked || ms.service.configStore() == nil {
+			err = fmt.Errorf("secret updates require the encrypted database store")
+		} else {
 			_, err = storeCipher(ms.service.conf().storeSealKey)
-		case strings.TrimSpace(ms.service.conf().Secrets.Keystore.Key) == "":
-			err = missingLocalKeystoreKeyError(paths)
-		default:
-			_, err = ms.service.localKeystore()
 		}
 		if err != nil {
 			result := ConfigUpdateResult{
@@ -936,13 +450,11 @@ func (ms *mcpServer) handleUpdateCurrentConfig(ctx context.Context, req mcp.Call
 				Errors:  []string{redactRuntimeError(err)},
 				Mode:    mode,
 			}
-			if sourceMode {
-				result.Valid = false
-				result.Applied = false
-				result.CatalogRevision = expectedRev
-				result.ChangeSummaryJSON = "[]"
-				result.ErrorsJSON = jsonStringValue(result.Errors)
-			}
+			result.Valid = false
+			result.Applied = false
+			result.CatalogRevision = expectedRev
+			result.ChangeSummaryJSON = "[]"
+			result.ErrorsJSON = jsonStringValue(result.Errors)
 			return ms.finishConfigUpdate(ctx, result)
 		}
 	}
@@ -959,11 +471,6 @@ func (ms *mcpServer) handleUpdateCurrentConfig(ctx context.Context, req mcp.Call
 	if ci, ok := args["create_if_not_exists"].(bool); ok {
 		createIfNotExists = ci
 	}
-	if createIfNotExists && ms.service.conf().Serv.Production {
-		errors = append(errors, "create_if_not_exists is only available in dev mode")
-		createIfNotExists = false
-	}
-
 	var mcpPatch map[string]interface{}
 	if rawMCP, ok := args["mcp"].(map[string]interface{}); ok && len(rawMCP) > 0 {
 		if _, err := validateMCPConfigPatch(rawMCP); err != nil {
@@ -975,9 +482,8 @@ func (ms *mcpServer) handleUpdateCurrentConfig(ctx context.Context, req mcp.Call
 	}
 
 	// Server-side settings (serv.Config) flow through the same machinery as the
-	// core sections: validated here, applied and persisted after the core stage
-	// commits. Restart-class changes are persisted and take effect on the next
-	// start (auto when reload_on_config_change is enabled).
+	// core sections. Restart-class changes are persisted and take effect on the next
+	// start.
 	var servPatch map[string]any
 	var servReload string
 	if rawServ, ok := args["serv"].(map[string]interface{}); ok && len(rawServ) > 0 {
@@ -996,7 +502,7 @@ func (ms *mcpServer) handleUpdateCurrentConfig(ctx context.Context, req mcp.Call
 		if err != nil {
 			errors = append(errors, fmt.Sprintf("sources: %v", err))
 		} else {
-			preserved := preserveProtectedReadOnlySources(parsed, ms.readOnlySources)
+			preserved := preserveProtectedReadOnlySources(parsed, ms.service.startupReadOnlySources)
 			conf.Sources = parsed
 			if err := renormalizeCoreSourcesWithManagedArtifacts(managedArtifactStore, conf); err != nil {
 				errors = append(errors, fmt.Sprintf("sources: %v", err))
@@ -1012,7 +518,7 @@ func (ms *mcpServer) handleUpdateCurrentConfig(ctx context.Context, req mcp.Call
 		if err != nil {
 			errors = append(errors, fmt.Sprintf("update_sources: %v", err))
 		} else {
-			preserved := preserveProtectedReadOnlySources(updated, ms.readOnlySources)
+			preserved := preserveProtectedReadOnlySources(updated, ms.service.startupReadOnlySources)
 			conf.Sources = updated
 			if err := renormalizeCoreSourcesWithManagedArtifacts(managedArtifactStore, conf); err != nil {
 				errors = append(errors, fmt.Sprintf("update_sources: %v", err))
@@ -1048,8 +554,6 @@ func (ms *mcpServer) handleUpdateCurrentConfig(ctx context.Context, req mcp.Call
 
 	if raw, ok := args["identity"]; ok {
 		switch {
-		case !sourceMode:
-			errors = append(errors, "identity requires sources mode")
 		case mode != "validate" && !ms.service.identityRoleIsAdmin(ctx):
 			errors = append(errors, "identity changes require an admin")
 		default:
@@ -1076,13 +580,20 @@ func (ms *mcpServer) handleUpdateCurrentConfig(ctx context.Context, req mcp.Call
 		var next core.WorkflowsConfig
 		if err := mergeConfigSection(conf.Workflows, patch, &next); err != nil {
 			errors = append(errors, fmt.Sprintf("workflows: %v", err))
+		} else if _, removed := patch["path"]; removed {
+			errors = append(errors, "workflow directories are unsupported. Store workflows in the database")
 		} else {
 			conf.Workflows = next
 			changes = append(changes, "updated workflow feature configuration")
 		}
 	}
-	if _, legacy := args["metadata"]; legacy {
-		errors = append(errors, "metadata: removed; use system.capabilities.catalog.read")
+	for _, key := range removedProviderKeys {
+		if _, ok := args[key]; ok {
+			errors = append(errors, legacyProviderError(key).Error())
+		}
+	}
+	if _, ok := args["remove_databases"]; ok {
+		errors = append(errors, "remove_databases was removed. Use remove_sources")
 	}
 
 	if relationships, ok := args["relationships"].([]any); ok {
@@ -1092,117 +603,6 @@ func (ms *mcpServer) handleUpdateCurrentConfig(ctx context.Context, req mcp.Call
 		} else {
 			conf.Relationships = parsed
 			changes = append(changes, "updated relationships")
-		}
-	}
-
-	// Process databases: parse, validate, test connections, then commit
-	type parsedDB struct {
-		name   string
-		config core.DatabaseConfig
-	}
-	var parsedDBs []parsedDB
-
-	if databases, ok := args["databases"].(map[string]any); ok && len(databases) > 0 {
-		dbSortedNames := make([]string, 0, len(databases))
-		for name := range databases {
-			dbSortedNames = append(dbSortedNames, name)
-		}
-		sort.Strings(dbSortedNames)
-		for _, name := range dbSortedNames {
-			dbAny := databases[name]
-			dbMap, ok := dbAny.(map[string]any)
-			if !ok {
-				errors = append(errors, fmt.Sprintf("invalid database config for '%s'", name))
-				continue
-			}
-			dbConf, err := parseDBConfig(dbMap)
-			if err != nil {
-				errors = append(errors, fmt.Sprintf("database '%s': %v", name, err))
-				continue
-			}
-			// Infer dbname from map key if not explicitly set
-			if dbConf.DBName == "" && dbConf.ConnString == "" {
-				dbConf.DBName = name
-			}
-			// Guard: reject system/default database names unless allowed
-			dbType := strings.ToLower(dbConf.Type)
-			effectiveDBName := dbConf.DBName
-			if effectiveDBName == "" {
-				effectiveDBName = name
-			}
-			if !ms.service.conf().MCP.DefaultDBAllowed && isSystemDatabase(dbType, effectiveDBName) {
-				errors = append(errors, systemDatabaseError(dbType, effectiveDBName))
-				continue
-			}
-			parsedDBs = append(parsedDBs, parsedDB{name: name, config: dbConf})
-		}
-
-		// Pre-commit: test each new/updated database connection
-		var connErrors []string
-		for _, pdb := range parsedDBs {
-			dbConf := pdb.config
-			dbType := strings.ToLower(dbConf.Type)
-			host := dbConf.Host
-			port := dbConf.Port
-			user := dbConf.User
-			password := dbConf.Password
-			dbName := dbConf.DBName
-
-			// Skip connection test for file-managed databases.
-			if dbType == "sqlite" || isCodeSQLType(dbType) {
-				continue
-			}
-
-			// If create_if_not_exists, try to create the database first
-			if createIfNotExists {
-				if err := createDatabaseOnServer(dbType, host, port, user, password, dbName, ms.service.log); err != nil {
-					ms.service.log.Warnf("create_if_not_exists for '%s': %s", pdb.name, redactRuntimeError(err))
-					if dbType == "snowflake" {
-						changes = append(changes, fmt.Sprintf("database %s: create_if_not_exists is not supported for snowflake; continuing with connection test", pdb.name))
-					}
-				}
-			}
-
-			// Test connectivity
-			_, err := testDatabaseConnection(dbType, host, port, user, password, dbName, dbConf.ConnString)
-			if err != nil {
-				connErrors = append(connErrors, fmt.Sprintf("database '%s' (%s@%s:%d/%s): connection failed: %v",
-					pdb.name, user, host, port, dbName, redactRuntimeError(err)))
-			}
-		}
-
-		// If ANY connection test failed, skip ALL database config changes
-		if len(connErrors) > 0 {
-			errors = append(errors, connErrors...)
-			result := ConfigUpdateResult{
-				Success: false,
-				Message: "Database connection test failed — config changes not applied",
-				Errors:  errors,
-				Mode:    mode,
-			}
-			if sourceMode {
-				result.Valid = false
-				result.Applied = false
-				result.CatalogRevision = expectedRev
-				result.ErrorsJSON = jsonStringValue(errors)
-			}
-			return ms.finishConfigUpdate(ctx, result)
-		}
-
-		// All connections passed — commit database configs
-		if conf.Databases == nil {
-			conf.Databases = make(map[string]core.DatabaseConfig)
-		}
-		for _, pdb := range parsedDBs {
-			// Tamper protection: if the startup snapshot says this DB is read-only,
-			// preserve that setting regardless of what the LLM sends.
-			if ms.readOnlyDBs[pdb.name] && !pdb.config.ReadOnly {
-				pdb.config.ReadOnly = true
-				ms.service.log.Warnf("database %q: read_only is protected and cannot be changed to false at runtime", pdb.name)
-				changes = append(changes, fmt.Sprintf("database %s: read_only preserved as true (tamper-protected)", pdb.name))
-			}
-			conf.Databases[pdb.name] = pdb.config
-			changes = append(changes, fmt.Sprintf("added/updated database: %s", pdb.name))
 		}
 	}
 
@@ -1346,18 +746,6 @@ func (ms *mcpServer) handleUpdateCurrentConfig(ctx context.Context, req mcp.Call
 		}
 	}
 
-	// Process remove_databases
-	if removeDBs, ok := args["remove_databases"].([]any); ok {
-		for _, item := range removeDBs {
-			if name, ok := item.(string); ok && name != "" {
-				if _, exists := conf.Databases[name]; exists {
-					delete(conf.Databases, name)
-					changes = append(changes, fmt.Sprintf("removed database: %s", name))
-				}
-			}
-		}
-	}
-
 	// Process remove_tables
 	if removeTables, ok := args["remove_tables"].([]any); ok {
 		for _, item := range removeTables {
@@ -1433,9 +821,11 @@ func (ms *mcpServer) handleUpdateCurrentConfig(ctx context.Context, req mcp.Call
 		}
 	}
 
-	savedQueryWrites, savedQueryRemovals, savedQueryChanges, savedQueryErrs := parseSavedQueryUpdates(args)
-	changes = append(changes, savedQueryChanges...)
-	errors = append(errors, savedQueryErrs...)
+	for _, key := range []string{"update_saved_queries", "remove_saved_queries"} {
+		if _, exists := args[key]; exists {
+			errors = append(errors, key+" was removed. Save an account artifact instead")
+		}
+	}
 
 	// If no changes were made, return early
 	if len(changes) == 0 && len(errors) == 0 {
@@ -1447,13 +837,11 @@ func (ms *mcpServer) handleUpdateCurrentConfig(ctx context.Context, req mcp.Call
 		if mode == "validate" {
 			result.Valid = true
 		}
-		if sourceMode {
-			result.Valid = true
-			result.Applied = false
-			result.CatalogRevision = expectedRev
-			result.ChangeSummaryJSON = "[]"
-			result.ErrorsJSON = "[]"
-		}
+		result.Valid = true
+		result.Applied = false
+		result.CatalogRevision = expectedRev
+		result.ChangeSummaryJSON = "[]"
+		result.ErrorsJSON = "[]"
 		return ms.finishConfigUpdate(ctx, result)
 	}
 	if len(errors) > 0 {
@@ -1464,22 +852,32 @@ func (ms *mcpServer) handleUpdateCurrentConfig(ctx context.Context, req mcp.Call
 			Errors:  errors,
 			Mode:    mode,
 		}
-		if sourceMode {
-			result.Valid = false
-			result.Applied = false
-			result.CatalogRevision = expectedRev
-			result.ChangeSummaryJSON = jsonStringValue(changes)
-			result.ErrorsJSON = jsonStringValue(errors)
-		}
+		result.Valid = false
+		result.Applied = false
+		result.CatalogRevision = expectedRev
+		result.ChangeSummaryJSON = jsonStringValue(changes)
+		result.ErrorsJSON = jsonStringValue(errors)
 		return ms.finishConfigUpdate(ctx, result)
 	}
 
 	var availableDBs []string
 	oldCore := cloneCoreConfig(ms.service.conf().Core)
-	var sealedKeystore *localKeystore
-	var sealedSecretRefs map[string]struct{}
 	var reloadPlan configRuntimeReloadPlan
 	var impact configUpdateImpact
+	persist := func(candidate *core.Config) *ConfigUpdateResult {
+		if !storeBacked || len(changes) == 0 {
+			return nil
+		}
+		if err := ms.saveConfigToStore(ctx, candidate, args, mcpPatch, servPatch); err != nil {
+			message := "configuration was not persisted: " + redactRuntimeError(err)
+			result := &ConfigUpdateResult{Message: message, Errors: []string{message}, Mode: mode,
+				CatalogRevision: expectedRev, ErrorsJSON: jsonStringValue([]string{message})}
+			impact.apply(result)
+			return result
+		}
+		changes = append(changes, "configuration saved to store")
+		return nil
+	}
 	coreChanged := !reflect.DeepEqual(stagedCore, ms.service.conf().Core)
 	if coreChanged {
 		reloadPlan = classifyConfigRuntimeReload(oldCore, stagedCore)
@@ -1518,22 +916,18 @@ func (ms *mcpServer) handleUpdateCurrentConfig(ctx context.Context, req mcp.Call
 				Mode:      mode,
 			}
 			impact.apply(&result)
-			if sourceMode {
-				result.Valid = false
-				result.Applied = false
-				result.CatalogRevision = expectedRev
-				result.ChangeSummaryJSON = jsonStringValue(changes)
-				result.ErrorsJSON = jsonStringValue(errs)
-			}
+			result.Valid = false
+			result.Applied = false
+			result.CatalogRevision = expectedRev
+			result.ChangeSummaryJSON = jsonStringValue(changes)
+			result.ErrorsJSON = jsonStringValue(errs)
 			return ms.finishConfigUpdate(ctx, result)
 		}
 
 		availableDBs = stage.availableDBs
 		if mode == "validate" {
 			var findingsJSON string
-			if sourceMode {
-				findingsJSON = ms.stagedConfigSecurityFindingsJSON(conf)
-			}
+			findingsJSON = ms.stagedConfigSecurityFindingsJSON(conf)
 			stage.close()
 			result := ConfigUpdateResult{
 				Success:           true,
@@ -1551,7 +945,7 @@ func (ms *mcpServer) handleUpdateCurrentConfig(ctx context.Context, req mcp.Call
 			impact.apply(&result)
 			return ms.finishConfigUpdate(ctx, result)
 		}
-		if sourceMode && mode == "preview" {
+		if mode == "preview" {
 			findingsJSON := ms.stagedConfigSecurityFindingsJSON(conf)
 			stage.close()
 			rec := ms.ensureConfigPreviewStore().put(configPreviewRecord{
@@ -1583,96 +977,14 @@ func (ms *mcpServer) handleUpdateCurrentConfig(ctx context.Context, req mcp.Call
 		}
 
 		persistedCore := cloneCoreConfig(stagedCore)
-		if !storeBacked && (strings.TrimSpace(ms.service.conf().Secrets.Keystore.Key) != "" || configContainsSecretRefs(&persistedCore)) {
-			ks, err := ms.service.localKeystore()
-			if err != nil {
-				stage.close()
-				result := ConfigUpdateResult{
-					Success:   false,
-					Message:   "Config secret sealing failed, changes not applied",
-					Changes:   changes,
-					Errors:    []string{redactRuntimeError(err)},
-					Databases: availableDBs,
-					Mode:      mode,
-				}
-				impact.apply(&result)
-				if sourceMode {
-					result.Valid = false
-					result.Applied = false
-					result.CatalogRevision = expectedRev
-					result.ChangeSummaryJSON = jsonStringValue(changes)
-					result.ErrorsJSON = jsonStringValue(result.Errors)
-				}
-				return ms.finishConfigUpdate(ctx, result)
-			}
-			if !ks.hasKey() && configContainsSecretRefs(&persistedCore) {
-				stage.close()
-				result := ConfigUpdateResult{
-					Success:   false,
-					Message:   "Config secret hydration failed, changes not applied",
-					Changes:   changes,
-					Errors:    []string{missingLocalKeystoreKeyError(secretRefsInConfig(&persistedCore)).Error()},
-					Databases: availableDBs,
-					Mode:      mode,
-				}
-				impact.apply(&result)
-				if sourceMode {
-					result.Valid = false
-					result.Applied = false
-					result.CatalogRevision = expectedRev
-					result.ChangeSummaryJSON = jsonStringValue(changes)
-					result.ErrorsJSON = jsonStringValue(result.Errors)
-				}
-				return ms.finishConfigUpdate(ctx, result)
-			}
-			if ks.hasKey() {
-				usedRefs, err := sealCoreConfigSecretsWithOptions(&persistedCore, ks, managedArtifactStore)
-				if err != nil {
-					stage.close()
-					result := ConfigUpdateResult{
-						Success:   false,
-						Message:   "Config secret sealing failed, changes not applied",
-						Changes:   changes,
-						Errors:    []string{redactRuntimeError(err)},
-						Databases: availableDBs,
-						Mode:      mode,
-					}
-					impact.apply(&result)
-					if sourceMode {
-						result.Valid = false
-						result.Applied = false
-						result.CatalogRevision = expectedRev
-						result.ChangeSummaryJSON = jsonStringValue(changes)
-						result.ErrorsJSON = jsonStringValue(result.Errors)
-					}
-					return ms.finishConfigUpdate(ctx, result)
-				}
-				if err := ks.Save(nil); err != nil {
-					stage.close()
-					result := ConfigUpdateResult{
-						Success:   false,
-						Message:   "Config secret keystore save failed, changes not applied",
-						Changes:   changes,
-						Errors:    []string{redactRuntimeError(err)},
-						Databases: availableDBs,
-						Mode:      mode,
-					}
-					impact.apply(&result)
-					if sourceMode {
-						result.Valid = false
-						result.Applied = false
-						result.CatalogRevision = expectedRev
-						result.ChangeSummaryJSON = jsonStringValue(changes)
-						result.ErrorsJSON = jsonStringValue(result.Errors)
-					}
-					return ms.finishConfigUpdate(ctx, result)
-				}
-				sealedKeystore = ks
-				sealedSecretRefs = usedRefs
-			}
-		}
 		if reloadPlan.mode == "source_scoped" {
-			if err := ms.commitSourceScopedRuntime(persistedCore, stage, reloadPlan); err != nil {
+			commit := func() error {
+				if failed := persist(&persistedCore); failed != nil {
+					return fmt.Errorf("%s", failed.Message)
+				}
+				return nil
+			}
+			if err := ms.commitSourceScopedRuntime(&persistedCore, stage, reloadPlan, commit); err != nil {
 				stage.close()
 				errText := redactRuntimeError(err)
 				result := ConfigUpdateResult{
@@ -1684,16 +996,18 @@ func (ms *mcpServer) handleUpdateCurrentConfig(ctx context.Context, req mcp.Call
 					Mode:      mode,
 				}
 				impact.apply(&result)
-				if sourceMode {
-					result.Valid = false
-					result.Applied = false
-					result.CatalogRevision = expectedRev
-					result.ChangeSummaryJSON = jsonStringValue(changes)
-					result.ErrorsJSON = jsonStringValue(result.Errors)
-				}
+				result.Valid = false
+				result.Applied = false
+				result.CatalogRevision = expectedRev
+				result.ChangeSummaryJSON = jsonStringValue(changes)
+				result.ErrorsJSON = jsonStringValue(result.Errors)
 				return ms.finishConfigUpdate(ctx, result)
 			}
 		} else {
+			if failed := persist(&persistedCore); failed != nil {
+				stage.close()
+				return ms.finishConfigUpdate(ctx, *failed)
+			}
 			ms.commitStagedRuntime(persistedCore, stage)
 		}
 		// The live engine already serves the new config. The discovery
@@ -1720,7 +1034,7 @@ func (ms *mcpServer) handleUpdateCurrentConfig(ctx context.Context, req mcp.Call
 		impact = classifyConfigUpdateImpact(false, reloadPlan, mcpPatch != nil, servPatch != nil, servReload)
 	}
 
-	if sourceMode && mode == "preview" {
+	if mode == "preview" {
 		findingsJSON := ms.stagedConfigSecurityFindingsJSON(conf)
 		rec := ms.ensureConfigPreviewStore().put(configPreviewRecord{
 			PatchHash:           patchHash,
@@ -1754,9 +1068,7 @@ func (ms *mcpServer) handleUpdateCurrentConfig(ctx context.Context, req mcp.Call
 	// payload): report validity without touching the running config.
 	if mode == "validate" {
 		var findingsJSON string
-		if sourceMode {
-			findingsJSON = ms.stagedConfigSecurityFindingsJSON(conf)
-		}
+		findingsJSON = ms.stagedConfigSecurityFindingsJSON(conf)
 		result := ConfigUpdateResult{
 			Success:           true,
 			Message:           "Config is valid; validate mode never applies changes",
@@ -1772,6 +1084,12 @@ func (ms *mcpServer) handleUpdateCurrentConfig(ctx context.Context, req mcp.Call
 		}
 		impact.apply(&result)
 		return ms.finishConfigUpdate(ctx, result)
+	}
+
+	if !coreChanged {
+		if failed := persist(&stagedCore); failed != nil {
+			return ms.finishConfigUpdate(ctx, *failed)
+		}
 	}
 
 	if mcpPatch != nil && len(errors) == 0 {
@@ -1799,49 +1117,9 @@ func (ms *mcpServer) handleUpdateCurrentConfig(ctx context.Context, req mcp.Call
 				_, _ = ms.service.providerAgentRateLimiter(ms.service.conf().Agent.RateLimit)
 			}
 		}
-		// Stage only the patched serv keys into viper so saveConfigToDisk
-		// persists them without rewriting unrelated defaults.
-		setServPatchViper(ms.service.conf().viper, ms.service.conf(), servPatch)
 		ms.service.markCatalogChanged("config mutation")
 		if servReload == servReloadRestart {
-			changes = append(changes, "restart required for serv changes to take effect (auto when reload_on_config_change is enabled)")
-		}
-	}
-
-	if len(errors) == 0 {
-		if err := ms.applySavedQueryUpdates(savedQueryWrites, savedQueryRemovals); err != nil {
-			errors = append(errors, err.Error())
-		} else if len(savedQueryWrites) > 0 || len(savedQueryRemovals) > 0 {
-			ms.service.markCatalogChanged("saved query update")
-		}
-	}
-
-	// Persist after successful reload: store-backed installs write back to
-	// the config store and schedule an applier check; file-backed configs write
-	// to disk in dev mode only.
-	if len(changes) > 0 && (storeBacked || !ms.service.conf().Serv.Production) {
-		var saveErr error
-		saveTarget := "disk"
-		if storeBacked {
-			saveTarget = "store"
-			saveErr = ms.saveConfigToStore(ctx, args, mcpPatch, servPatch)
-		} else {
-			saveErr = ms.saveConfigToDisk()
-		}
-		if saveErr != nil {
-			msg := redactRuntimeError(saveErr)
-			ms.service.log.Warnf("Failed to save config to %s: %s", saveTarget, msg)
-			changes = append(changes, fmt.Sprintf("config save warning: %s (changes applied in-memory only)", msg))
-		} else {
-			ms.service.log.Infof("Configuration saved to %s", saveTarget)
-			changes = append(changes, "configuration saved to "+saveTarget)
-			if sealedKeystore != nil && sealedSecretRefs != nil {
-				if err := sealedKeystore.Save(sealedSecretRefs); err != nil {
-					msg := redactRuntimeError(err)
-					ms.service.log.Warnf("Failed to prune secrets keystore: %s", msg)
-					changes = append(changes, fmt.Sprintf("secret keystore prune warning: %s (stale encrypted entries retained)", msg))
-				}
-			}
+			changes = append(changes, "restart required for serv changes to take effect")
 		}
 	}
 
@@ -1853,16 +1131,14 @@ func (ms *mcpServer) handleUpdateCurrentConfig(ctx context.Context, req mcp.Call
 		Databases: availableDBs,
 		Mode:      mode,
 	}
-	if sourceMode {
-		result.Applied = len(errors) == 0 && mode == "apply"
-		result.Valid = len(errors) == 0
-		result.PreviewID = previewID
-		result.CatalogRevision = ms.currentConfigCatalogRevision(ctx)
-		result.ChangeSummaryJSON = jsonStringValue(changes)
-		result.ErrorsJSON = jsonStringValue(errors)
-		if result.Applied {
-			ms.ensureConfigPreviewStore().delete(previewID)
-		}
+	result.Applied = len(errors) == 0 && mode == "apply"
+	result.Valid = len(errors) == 0
+	result.PreviewID = previewID
+	result.CatalogRevision = ms.currentConfigCatalogRevision(ctx)
+	result.ChangeSummaryJSON = jsonStringValue(changes)
+	result.ErrorsJSON = jsonStringValue(errors)
+	if result.Applied {
+		ms.ensureConfigPreviewStore().delete(previewID)
 	}
 	impact.apply(&result)
 	if snap, err := ms.service.catalogSnapshot(); err == nil && snap != nil {
@@ -1881,7 +1157,9 @@ func parseSourceConfigList(items []any) ([]core.SourceConfig, error) {
 		return nil, err
 	}
 	var out []core.SourceConfig
-	if err := json.Unmarshal(data, &out); err != nil {
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&out); err != nil {
 		return nil, err
 	}
 	return out, nil
@@ -1985,7 +1263,7 @@ func sourceConfigInputSchema(required []string) map[string]any {
 		"endpoint":          map[string]any{"type": "string", "description": "Cloud endpoint"},
 		"prefix":            map[string]any{"type": "string", "description": "Filesystem prefix"},
 		"root":              map[string]any{"type": "string", "description": "Filesystem root"},
-		"specs_dir":         map[string]any{"type": "string", "description": "OpenAPI specs directory"},
+
 		"specs": map[string]any{
 			"type": "object", "description": "OpenAPI spec configurations keyed by spec name",
 			"additionalProperties": map[string]any{
@@ -2023,7 +1301,7 @@ func sourceConfigInputSchema(required []string) map[string]any {
 		"client_key":               map[string]any{"type": "string", "description": "TLS client key"},
 		"encrypt":                  map[string]any{"type": "boolean", "description": "MSSQL encrypt"},
 		"trust_server_certificate": map[string]any{"type": "boolean", "description": "MSSQL trust server certificate"},
-		"private_key_path":         map[string]any{"type": "string", "description": "Snowflake private key path"},
+		"credentials_json":         map[string]any{"type": "string", "description": "BigQuery service account JSON"},
 		"private_key_pem":          map[string]any{"type": "string", "description": "Snowflake private key PEM"},
 		"key_passphrase":           map[string]any{"type": "string", "description": "Snowflake private key passphrase"},
 	}
@@ -2036,7 +1314,7 @@ func sourceConfigInputSchema(required []string) map[string]any {
 }
 
 func applySourceConfigMergePatches(existing []core.SourceConfig, patches []any) ([]core.SourceConfig, []string, error) {
-	out := append([]core.SourceConfig(nil), existing...)
+	out := append([]core.SourceConfig{}, existing...)
 	positions := make(map[string]int, len(out))
 	for i, source := range out {
 		name := strings.TrimSpace(source.Name)
@@ -2119,7 +1397,7 @@ func removeSourceConfigs(existing []core.SourceConfig, names []any) ([]core.Sour
 		}
 	}
 	if len(remove) == 0 {
-		return append([]core.SourceConfig(nil), existing...), nil, nil
+		return append([]core.SourceConfig{}, existing...), nil, nil
 	}
 
 	out := make([]core.SourceConfig, 0, len(existing))
@@ -2288,7 +1566,7 @@ func applySourceAccessConfigPatches(conf *core.Config, items []any, managedArtif
 		}
 		changes = append(changes, patchChanges...)
 	}
-	if err := validateCoreIsSourcesUsedWithManagedArtifacts(managedArtifactStore, conf); err != nil {
+	if err := validateSourceConfig(managedArtifactStore, conf); err != nil {
 		return changes, err
 	}
 	sort.Strings(changes)
@@ -2507,16 +1785,14 @@ func parseRelationshipConfigList(items []any) ([]core.RelationshipConfig, error)
 	return out, nil
 }
 
-// mcpPatchKeys are the mcp settings a gj_config change can carry. The rest
-// are config-file settings; the error names these so a caller is not left
-// guessing which key it can send instead.
-var mcpPatchKeys = []string{"allow_dev_tools", "allow_raw_queries", "allow_schema_reload", "allow_schema_updates", "allow_workflow_execution", "allow_workflow_updates", "legacy_discovery"}
+// mcpPatchKeys enumerates the settings that can change through gj_config.
+var mcpPatchKeys = []string{"allow_dev_tools", "allow_raw_queries", "allow_schema_reload", "allow_schema_updates", "allow_workflow_updates"}
 
 func validateMCPConfigPatch(patch map[string]interface{}) ([]string, error) {
 	var changes []string
 	for key, value := range patch {
 		if !slices.Contains(mcpPatchKeys, key) {
-			return changes, fmt.Errorf("unsupported mcp config key: %s; a gj_config change can set mcp.%s, and other mcp settings are config-file settings", key, strings.Join(mcpPatchKeys, ", mcp."))
+			return changes, fmt.Errorf("unsupported mcp config key: %s; a gj_config change can set mcp.%s, and other mcp settings require an installation configuration update", key, strings.Join(mcpPatchKeys, ", mcp."))
 		}
 		if _, ok := value.(bool); !ok {
 			return changes, fmt.Errorf("mcp.%s must be boolean", key)
@@ -2537,8 +1813,6 @@ func applyMCPConfigPatch(conf *Config, patch map[string]interface{}) ([]string, 
 		switch key {
 		case "allow_workflow_updates":
 			conf.MCP.AllowWorkflowUpdates = v
-		case "allow_workflow_execution":
-			conf.MCP.AllowWorkflowExecution = v
 		case "allow_schema_reload":
 			conf.MCP.AllowSchemaReload = v
 		case "allow_schema_updates":
@@ -2547,8 +1821,6 @@ func applyMCPConfigPatch(conf *Config, patch map[string]interface{}) ([]string, 
 			conf.MCP.AllowDevTools = v
 		case "allow_raw_queries":
 			conf.MCP.AllowRawQueries = v
-		case "legacy_discovery":
-			conf.MCP.LegacyDiscovery = v
 		}
 	}
 	return changes, nil
@@ -2581,13 +1853,10 @@ var servWritableReload = map[string]string{
 // to the next request without a schema reload.
 var agentWritableFields = map[string]bool{
 	"model": true, "max_steps": true, "timeout_seconds": true,
-	"provider": true, "base_url": true, "api_key_env": true, "api_key_file": true,
+	"provider": true, "base_url": true, "api_key_env": true,
 	"structured_output_mode": true,
-	// response_format is the deprecated alias of structured_output_mode; it
-	// stays writable so existing automation keeps working.
-	"response_format": true,
-	"service_tier":    true,
-	"read_only":       true, "return_trace": true,
+	"service_tier":           true,
+	"read_only":              true, "return_trace": true,
 	"seed_limit": true, "catalog_default_limit": true,
 	"rate_limit": true,
 }
@@ -2634,23 +1903,12 @@ func validateServConfigPatchFor(conf *Config, patch map[string]any) (changes []s
 					return nil, "", fmt.Errorf("serv.agent.%s is not writable; writable agent fields: %s", f, strings.Join(sortedKeys(agentWritableFields), ", "))
 				}
 			}
-			structuredMode, legacyFormat := "", ""
 			if mode, ok := m["structured_output_mode"]; ok {
 				value, ok := mode.(string)
 				if !ok {
 					return nil, "", fmt.Errorf("serv.agent.structured_output_mode must be a string")
 				}
-				structuredMode = value
-			}
-			if responseFormat, ok := m["response_format"]; ok {
-				value, ok := responseFormat.(string)
-				if !ok {
-					return nil, "", fmt.Errorf("serv.agent.response_format must be a string")
-				}
-				legacyFormat = value
-			}
-			if structuredMode != "" || legacyFormat != "" {
-				if err := gjagent.ValidateStructuredOutputMode(structuredMode, legacyFormat); err != nil {
+				if err := gjagent.ValidateStructuredOutputMode(value); err != nil {
 					return nil, "", err
 				}
 			}
@@ -2754,16 +2012,12 @@ func applyServConfigPatch(conf *Config, patch map[string]any) {
 }
 
 // runtimeAPIKeyEnvPattern is what a runtime write may name as the key
-// variable. The config file may name any variable; a gj_config write together
+// variable. A gj_config write together
 // with base_url could otherwise send any secret in the process environment
 // (a database password, a JWT signing key) to a server of the writer's choice.
 var runtimeAPIKeyEnvPattern = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*_API_KEY$`)
 
-// validateAgentModelSourcePatch checks the hot model-source fields: provider,
-// base_url, and the key source. A runtime write may switch between key
-// sources but never widen which secrets the agent can send out: a key file
-// must sit in the directory of the key file the config file names, and a key
-// variable must be named like one.
+// validateAgentModelSourcePatch limits credential selection during hot updates.
 func validateAgentModelSourcePatch(conf *Config, m map[string]any) error {
 	str := func(field string) (string, bool, error) {
 		raw, exists := m[field]
@@ -2793,61 +2047,26 @@ func validateAgentModelSourcePatch(conf *Config, m map[string]any) error {
 			return fmt.Errorf("serv.agent.base_url must be an absolute http or https URL")
 		}
 		if u.User != nil {
-			return fmt.Errorf("serv.agent.base_url must not carry credentials; use api_key_env or api_key_file")
+			return fmt.Errorf("serv.agent.base_url must not carry credentials; use api_key_env")
 		}
 	}
 	keyEnv, hasKeyEnv, err := str("api_key_env")
 	if err != nil {
 		return err
 	}
-	keyFile, hasKeyFile, err := str("api_key_file")
-	if err != nil {
-		return err
-	}
-	if keyEnv != "" && keyFile != "" {
-		return gjagent.ErrAPIKeySourceConflict
-	}
 	if hasKeyEnv && !runtimeAPIKeyEnvPattern.MatchString(keyEnv) {
-		return fmt.Errorf("serv.agent.api_key_env must name a provider key variable ending in _API_KEY; other variables can be named only in the config file")
+		return fmt.Errorf("serv.agent.api_key_env must name a provider key variable ending in _API_KEY")
 	}
-	if hasKeyFile && keyFile != "" {
-		if _, err := runtimeAgentKeyFile(conf, keyFile); err != nil {
-			return err
-		}
-	}
-	if conf == nil || !(hasProvider || hasKeyEnv || hasKeyFile) {
+	if conf == nil || !(hasProvider || hasKeyEnv) {
 		return nil
 	}
 	// Check the agent config the patch produces: a provider switch must still
 	// satisfy the lead's own-key rule.
 	next := conf.Agent
 	applyAgentConfigPatch(&next, m, conf)
-	if err := next.ValidateKeySource(); err != nil {
-		return err
-	}
 	return next.ValidateLead()
 }
 
-// runtimeAgentKeyFile resolves a runtime-written api_key_file and confines it
-// to the directory of the key file the config file names. Without one there
-// is no directory an operator has vouched for, so the write is refused.
-func runtimeAgentKeyFile(conf *Config, path string) (string, error) {
-	if conf == nil || conf.agentKeyFileDir == "" {
-		return "", fmt.Errorf("serv.agent.api_key_file can be changed at runtime only when the config file sets agent.api_key_file; the new file must sit in that file's directory")
-	}
-	if !filepath.IsAbs(path) {
-		path = filepath.Join(conf.agentKeyFileDir, path)
-	}
-	path = filepath.Clean(path)
-	if filepath.Dir(path) != conf.agentKeyFileDir {
-		return "", fmt.Errorf("serv.agent.api_key_file must sit in %s, the directory of the configured key file", conf.agentKeyFileDir)
-	}
-	return path, nil
-}
-
-// applyAgentConfigPatch applies a validated agent patch. Writing one key
-// source clears the other, so a runtime switch between them never leaves the
-// conflicting pair that config validation rejects.
 func applyAgentConfigPatch(a *AgentConfig, m map[string]any, conf *Config) {
 	if v, ok := m["model"].(string); ok {
 		a.Model = v
@@ -2859,23 +2078,10 @@ func applyAgentConfigPatch(a *AgentConfig, m map[string]any, conf *Config) {
 		a.BaseURL = strings.TrimSpace(v)
 	}
 	if v, ok := m["api_key_env"].(string); ok {
-		a.APIKeyEnv, a.APIKeyFile = strings.TrimSpace(v), ""
+		a.APIKeyEnv = strings.TrimSpace(v)
 	}
-	if v, ok := m["api_key_file"].(string); ok {
-		if v = strings.TrimSpace(v); v == "" {
-			a.APIKeyFile = ""
-		} else if path, err := runtimeAgentKeyFile(conf, v); err == nil {
-			a.APIKeyFile, a.APIKeyEnv = path, ""
-		}
-	}
-	if v, ok := m["response_format"].(string); ok {
-		a.ResponseFormat = strings.TrimSpace(v)
-		a.StructuredOutputMode = gjagent.EffectiveStructuredOutputMode("", v)
-	}
-	// Applied after the alias so an explicit canonical value in the same patch
-	// wins, matching the precedence config loading uses.
 	if v, ok := m["structured_output_mode"].(string); ok {
-		a.StructuredOutputMode = gjagent.EffectiveStructuredOutputMode(v, "")
+		a.StructuredOutputMode = gjagent.EffectiveStructuredOutputMode(v)
 	}
 	if v, ok := m["service_tier"].(string); ok {
 		a.ServiceTier = gjagent.EffectiveServiceTier(v)
@@ -2945,72 +2151,6 @@ func configExactInt(v any) (int, bool) {
 	return n, true
 }
 
-// parseDBConfig parses a database config from a map
-func parseDBConfig(m map[string]any) (core.DatabaseConfig, error) {
-	var conf core.DatabaseConfig
-
-	if t, ok := m["type"].(string); ok {
-		conf.Type = t
-	}
-	if cs, ok := m["connection_string"].(string); ok {
-		conf.ConnString = cs
-	}
-	if h, ok := m["host"].(string); ok {
-		conf.Host = h
-	}
-	if p, ok := m["port"].(float64); ok {
-		conf.Port = int(p)
-	}
-	if db, ok := m["dbname"].(string); ok {
-		conf.DBName = db
-	}
-	if u, ok := m["user"].(string); ok {
-		conf.User = u
-	}
-	if pw, ok := m["password"].(string); ok {
-		conf.Password = pw
-	}
-	if path, ok := m["path"].(string); ok {
-		conf.Path = path
-	}
-	if s, ok := m["schema"].(string); ok {
-		conf.Schema = s
-	}
-	if ro, ok := m["read_only"].(bool); ok {
-		conf.ReadOnly = ro
-	}
-	if infer, ok := m["infer_db_refs"].(bool); ok {
-		conf.InferDBRefs = &infer
-	}
-	if pkp, ok := m["private_key_path"].(string); ok {
-		conf.PrivateKeyPath = pkp
-	}
-	if pkpem, ok := m["private_key_pem"].(string); ok {
-		conf.PrivateKeyPEM = pkpem
-	}
-	if kp, ok := m["key_passphrase"].(string); ok {
-		conf.KeyPassphrase = kp
-	}
-
-	// Validate type
-	if conf.Type == "" {
-		return conf, fmt.Errorf("database type is required")
-	}
-	conf.Type = strings.ToLower(strings.TrimSpace(conf.Type))
-	if err := validateServiceMultiDBType(conf.Type); err != nil {
-		return conf, err
-	}
-	if isCodeSQLType(conf.Type) && strings.TrimSpace(conf.Path) == "" {
-		return conf, fmt.Errorf("codesql requires path")
-	}
-
-	if conf.Type == "snowflake" && strings.TrimSpace(conf.ConnString) == "" {
-		return conf, fmt.Errorf("snowflake requires connection_string")
-	}
-
-	return conf, nil
-}
-
 // parseTableConfig parses a table config from a map
 func parseTableConfig(m map[string]any) (core.Table, error) {
 	var table core.Table
@@ -3021,8 +2161,8 @@ func parseTableConfig(m map[string]any) (core.Table, error) {
 		return table, fmt.Errorf("table name is required")
 	}
 
-	if db, ok := m["database"].(string); ok {
-		table.Database = db
+	if _, ok := m["database"]; ok {
+		return table, fmt.Errorf("tables[%q]: use source instead of database", table.Name)
 	}
 	if source, ok := m["source"].(string); ok {
 		table.Source = source
@@ -3105,203 +2245,10 @@ func parseRoleConfig(m map[string]any) (core.Role, error) {
 		role.Match = match
 	}
 
-	if tables, ok := m["tables"].([]any); ok {
-		for _, tableAny := range tables {
-			if tableMap, ok := tableAny.(map[string]any); ok {
-				rt, err := parseRoleTableConfig(tableMap)
-				if err != nil {
-					return role, err
-				}
-				role.Tables = append(role.Tables, rt)
-			}
-		}
+	if _, ok := m["tables"]; ok {
+		return role, fmt.Errorf("roles[%q].tables was removed. Use sources[].access", role.Name)
 	}
-
 	return role, nil
-}
-
-// parseRoleTableConfig parses a role table config from a map
-func parseRoleTableConfig(m map[string]any) (core.RoleTable, error) {
-	var rt core.RoleTable
-
-	if name, ok := m["name"].(string); ok && name != "" {
-		rt.Name = name
-	} else {
-		return rt, fmt.Errorf("role table name is required")
-	}
-
-	if schema, ok := m["schema"].(string); ok {
-		rt.Schema = schema
-	}
-	if database, ok := m["database"].(string); ok {
-		rt.Database = database
-	}
-	if readOnly, ok := m["read_only"].(bool); ok {
-		rt.ReadOnly = readOnly
-	}
-
-	if query, ok := m["query"].(map[string]any); ok {
-		rt.Query = parseQueryConfig(query)
-	}
-	if insert, ok := m["insert"].(map[string]any); ok {
-		rt.Insert = parseInsertConfig(insert)
-	}
-	if update, ok := m["update"].(map[string]any); ok {
-		rt.Update = parseUpdateConfig(update)
-	}
-	if upsert, ok := m["upsert"].(map[string]any); ok {
-		rt.Upsert = parseUpsertConfig(upsert)
-	}
-	if del, ok := m["delete"].(map[string]any); ok {
-		rt.Delete = parseDeleteConfig(del)
-	}
-
-	return rt, nil
-}
-
-// parseQueryConfig parses query config from a map
-func parseQueryConfig(m map[string]any) *core.Query {
-	q := &core.Query{}
-	if limit, ok := m["limit"].(float64); ok {
-		q.Limit = int(limit)
-	}
-	if filters, ok := m["filters"].([]any); ok {
-		for _, f := range filters {
-			if s, ok := f.(string); ok {
-				q.Filters = append(q.Filters, s)
-			}
-		}
-	}
-	if cols, ok := m["columns"].([]any); ok {
-		for _, c := range cols {
-			if s, ok := c.(string); ok {
-				q.Columns = append(q.Columns, s)
-			}
-		}
-	}
-	if df, ok := m["disable_functions"].(bool); ok {
-		q.DisableFunctions = df
-	}
-	if block, ok := m["block"].(bool); ok {
-		q.Block = block
-	}
-	return q
-}
-
-// parseInsertConfig parses insert config from a map
-func parseInsertConfig(m map[string]any) *core.Insert {
-	i := &core.Insert{}
-	if filters, ok := m["filters"].([]any); ok {
-		for _, f := range filters {
-			if s, ok := f.(string); ok {
-				i.Filters = append(i.Filters, s)
-			}
-		}
-	}
-	if cols, ok := m["columns"].([]any); ok {
-		for _, c := range cols {
-			if s, ok := c.(string); ok {
-				i.Columns = append(i.Columns, s)
-			}
-		}
-	}
-	if presets, ok := m["presets"].(map[string]any); ok {
-		i.Presets = make(map[string]string)
-		for k, v := range presets {
-			if s, ok := v.(string); ok {
-				i.Presets[k] = s
-			}
-		}
-	}
-	if block, ok := m["block"].(bool); ok {
-		i.Block = block
-	}
-	return i
-}
-
-// parseUpdateConfig parses update config from a map
-func parseUpdateConfig(m map[string]any) *core.Update {
-	u := &core.Update{}
-	if filters, ok := m["filters"].([]any); ok {
-		for _, f := range filters {
-			if s, ok := f.(string); ok {
-				u.Filters = append(u.Filters, s)
-			}
-		}
-	}
-	if cols, ok := m["columns"].([]any); ok {
-		for _, c := range cols {
-			if s, ok := c.(string); ok {
-				u.Columns = append(u.Columns, s)
-			}
-		}
-	}
-	if presets, ok := m["presets"].(map[string]any); ok {
-		u.Presets = make(map[string]string)
-		for k, v := range presets {
-			if s, ok := v.(string); ok {
-				u.Presets[k] = s
-			}
-		}
-	}
-	if block, ok := m["block"].(bool); ok {
-		u.Block = block
-	}
-	return u
-}
-
-// parseUpsertConfig parses upsert config from a map
-func parseUpsertConfig(m map[string]any) *core.Upsert {
-	u := &core.Upsert{}
-	if filters, ok := m["filters"].([]any); ok {
-		for _, f := range filters {
-			if s, ok := f.(string); ok {
-				u.Filters = append(u.Filters, s)
-			}
-		}
-	}
-	if cols, ok := m["columns"].([]any); ok {
-		for _, c := range cols {
-			if s, ok := c.(string); ok {
-				u.Columns = append(u.Columns, s)
-			}
-		}
-	}
-	if presets, ok := m["presets"].(map[string]any); ok {
-		u.Presets = make(map[string]string)
-		for k, v := range presets {
-			if s, ok := v.(string); ok {
-				u.Presets[k] = s
-			}
-		}
-	}
-	if block, ok := m["block"].(bool); ok {
-		u.Block = block
-	}
-	return u
-}
-
-// parseDeleteConfig parses delete config from a map
-func parseDeleteConfig(m map[string]any) *core.Delete {
-	d := &core.Delete{}
-	if filters, ok := m["filters"].([]any); ok {
-		for _, f := range filters {
-			if s, ok := f.(string); ok {
-				d.Filters = append(d.Filters, s)
-			}
-		}
-	}
-	if cols, ok := m["columns"].([]any); ok {
-		for _, c := range cols {
-			if s, ok := c.(string); ok {
-				d.Columns = append(d.Columns, s)
-			}
-		}
-	}
-	if block, ok := m["block"].(bool); ok {
-		d.Block = block
-	}
-	return d
 }
 
 // parseFunctionConfig parses a function config from a map
@@ -3444,13 +2391,13 @@ func (ms *mcpServer) initStagedSystemNano(stagedCore *core.Config, stage *staged
 	}
 	stage.metadataDB = metadataDB
 	stage.systemNanoDB = nano
-	if stage.runtimeCore.Databases == nil {
-		stage.runtimeCore.Databases = make(map[string]core.DatabaseConfig)
+	if stage.runtimeCore.Resolved.Databases == nil {
+		stage.runtimeCore.Resolved.Databases = make(map[string]core.DatabaseConfig)
 	}
-	stage.runtimeCore.Databases[metadataDB] = core.DatabaseConfig{Type: "nanodb", ReadOnly: true}
+	stage.runtimeCore.Resolved.Databases[metadataDB] = core.DatabaseConfig{Type: "nanodb", ReadOnly: true}
 	injectSystemNanoTablesInto(&scopedConf, stage.runtimeCore, metadataDB)
 	applySystemRoleQueryDefaults(&scopedConf, stage.runtimeCore, metadataDB)
-	if stagedCore.MetadataAutoCodeRelationsEnabled() {
+	if stagedCore.CatalogEnabled() {
 		codeDBs := ms.service.selectedCodeSQLDatabasesFor(stagedCore, stage.managedDBs)
 		if len(codeDBs) == 1 {
 			injectMetadataCodeRelationships(stage.runtimeCore, metadataDB, codeDBs[0])
@@ -3491,16 +2438,16 @@ func (ms *mcpServer) attachStagedManagedArtifactStore(stagedCore *core.Config, s
 	if stage.dbs[oldName] == db {
 		delete(stage.dbs, oldName)
 	}
-	delete(stage.runtimeCore.Databases, oldName)
+	delete(stage.runtimeCore.Resolved.Databases, oldName)
 	name := allocateRuntimeDatabaseName(internalArtifactDatabaseBase, stagedCore, stage.runtimeCore, stage.dbs)
 	dbConf := core.DatabaseConfig{Type: "sqlite", MaxOpenConns: 1, MaxIdleConns: 1}
 	if ms.service.runtimeCore() != nil {
-		if current, ok := ms.service.runtimeCore().Databases[oldName]; ok {
+		if current, ok := ms.service.runtimeCore().Resolved.Databases[oldName]; ok {
 			dbConf = current
 		}
 	}
 	stage.dbs[name] = db
-	stage.runtimeCore.Databases[name] = dbConf
+	stage.runtimeCore.Resolved.Databases[name] = dbConf
 	stage.runtimeCore.Artifacts.Source = name
 	stage.managedArtifactDB = name
 }
@@ -3538,14 +2485,14 @@ func (st *stagedRuntimeState) close() {
 func cloneCoreConfig(src core.Config) core.Config {
 	dst := src
 
-	if src.Databases != nil {
-		dst.Databases = make(map[string]core.DatabaseConfig, len(src.Databases))
-		for name, dbConf := range src.Databases {
-			dst.Databases[name] = dbConf
+	if src.Resolved.Databases != nil {
+		dst.Resolved.Databases = make(map[string]core.DatabaseConfig, len(src.Resolved.Databases))
+		for name, dbConf := range src.Resolved.Databases {
+			dst.Resolved.Databases[name] = dbConf
 		}
 	}
 	if src.Sources != nil {
-		dst.Sources = append([]core.SourceConfig(nil), src.Sources...)
+		dst.Sources = append([]core.SourceConfig{}, src.Sources...)
 		for i := range dst.Sources {
 			dst.Sources[i].Access = cloneSourceAccessConfig(src.Sources[i].Access)
 			if src.Sources[i].Capabilities != nil {
@@ -3562,10 +2509,10 @@ func cloneCoreConfig(src core.Config) core.Config {
 			}
 		}
 	}
-	if src.OpenAPI != nil {
-		dst.OpenAPI = make(map[string]openapi.SpecConfig, len(src.OpenAPI))
-		for name, spec := range src.OpenAPI {
-			dst.OpenAPI[name] = spec.Clone()
+	if src.Resolved.OpenAPI != nil {
+		dst.Resolved.OpenAPI = make(map[string]openapi.SpecConfig, len(src.Resolved.OpenAPI))
+		for name, spec := range src.Resolved.OpenAPI {
+			dst.Resolved.OpenAPI[name] = spec.Clone()
 		}
 	}
 	if src.System.Capabilities != nil {
@@ -3588,9 +2535,6 @@ func cloneCoreConfig(src core.Config) core.Config {
 	}
 	if src.Relationships != nil {
 		dst.Relationships = append([]core.RelationshipConfig(nil), src.Relationships...)
-	}
-	if src.Metadata.CodeDatabases != nil {
-		dst.Metadata.CodeDatabases = append([]string(nil), src.Metadata.CodeDatabases...)
 	}
 	if src.Tables != nil {
 		dst.Tables = append([]core.Table(nil), src.Tables...)
@@ -3717,20 +2661,20 @@ func anyDBFromMap(conf *core.Config, dbs map[string]*sql.DB) *sql.DB {
 }
 
 func primaryDBTypeFromCore(conf *core.Config) string {
-	if len(conf.Databases) == 0 {
-		return conf.DBType
+	if len(conf.Resolved.Databases) == 0 {
+		return conf.Resolved.DBType
 	}
-	names := make([]string, 0, len(conf.Databases))
-	for name := range conf.Databases {
+	names := make([]string, 0, len(conf.Resolved.Databases))
+	for name := range conf.Resolved.Databases {
 		if !isInternalArtifactDatabase(conf, name) {
 			names = append(names, name)
 		}
 	}
 	sort.Strings(names)
 	if len(names) == 0 {
-		return conf.DBType
+		return conf.Resolved.DBType
 	}
-	return conf.Databases[names[0]].Type
+	return conf.Resolved.Databases[names[0]].Type
 }
 
 type configRuntimeReloadPlan struct {
@@ -3748,9 +2692,6 @@ func classifyConfigRuntimeReload(oldCore, newCore core.Config) configRuntimeRelo
 	plan.changedSources = sortedSourceSet(changed)
 	plan.fallback = true
 
-	if !oldCore.IsSourcesUsed() || !newCore.IsSourcesUsed() {
-		return plan
-	}
 	if !sourceScopedCatalogPatchAllowed(oldCore, newCore, changed) ||
 		!coreConfigChangeScopedToSources(oldCore, newCore, changed) {
 		return plan
@@ -3783,7 +2724,7 @@ func databaseSourceRuntimePatchAllowed(oldCore, newCore core.Config, sources map
 			return false
 		}
 		if hasNewSource {
-			dbConf, ok := newCore.Databases[name]
+			dbConf, ok := newCore.Resolved.Databases[name]
 			if !ok {
 				return false
 			}
@@ -3792,7 +2733,7 @@ func databaseSourceRuntimePatchAllowed(oldCore, newCore core.Config, sources map
 			}
 		}
 		if hadOldSource {
-			dbConf, ok := oldCore.Databases[name]
+			dbConf, ok := oldCore.Resolved.Databases[name]
 			if !ok {
 				return false
 			}
@@ -3841,11 +2782,10 @@ func newSourceDatabaseConfig(source core.SourceConfig) core.DatabaseConfig {
 		ClientKey:              source.ClientKey,
 		Encrypt:                source.Encrypt,
 		TrustServerCertificate: source.TrustServerCertificate,
-		PrivateKeyPath:         source.PrivateKeyPath,
 		PrivateKeyPEM:          source.PrivateKeyPEM,
+		CredentialsJSON:        source.CredentialsJSON,
 		KeyPassphrase:          source.KeyPassphrase,
 		ReadOnly:               source.ReadOnly,
-		AnalyticsMode:          source.AnalyticsMode,
 		InferDBRefs:            source.InferDBRefs,
 	}
 	if dbConf.Type == "" {
@@ -3867,21 +2807,21 @@ func (ms *mcpServer) prepareStagedRuntime(stagedCore *core.Config, createIfNotEx
 		newConnections: make(map[string]*sql.DB),
 	}
 
-	if len(stagedCore.Databases) > 0 {
+	if len(stagedCore.Resolved.Databases) > 0 {
 		currentDBs := ms.service.dbs()
-		currentConfigs := ms.service.conf().Core.Databases
+		currentConfigs := ms.service.conf().Core.Resolved.Databases
 
-		dbNames := make([]string, 0, len(stagedCore.Databases))
-		for name := range stagedCore.Databases {
+		dbNames := make([]string, 0, len(stagedCore.Resolved.Databases))
+		for name := range stagedCore.Resolved.Databases {
 			dbNames = append(dbNames, name)
 		}
 		sort.Strings(dbNames)
 
 		for _, name := range dbNames {
-			dbConf := stagedCore.Databases[name]
+			dbConf := stagedCore.Resolved.Databases[name]
 			runtimeDBConf := dbConf
-			if runtimeCore.Databases != nil {
-				if hydrated, ok := runtimeCore.Databases[name]; ok {
+			if runtimeCore.Resolved.Databases != nil {
+				if hydrated, ok := runtimeCore.Resolved.Databases[name]; ok {
 					runtimeDBConf = hydrated
 				}
 			}
@@ -3891,8 +2831,8 @@ func (ms *mcpServer) prepareStagedRuntime(stagedCore *core.Config, createIfNotEx
 					stage.managedDBs[name] = managed
 				}
 				if ms.service.runtimeCore() != nil {
-					if runtime, ok := ms.service.runtimeCore().Databases[name]; ok {
-						stage.runtimeCore.Databases[name] = runtime
+					if runtime, ok := ms.service.runtimeCore().Resolved.Databases[name]; ok {
+						stage.runtimeCore.Resolved.Databases[name] = runtime
 					}
 				}
 				continue
@@ -3934,7 +2874,7 @@ func (ms *mcpServer) prepareStagedRuntime(stagedCore *core.Config, createIfNotEx
 
 	ms.attachStagedManagedArtifactStore(stagedCore, stage)
 	if oldMetadataDB := ms.service.metadataDB(); oldMetadataDB != "" {
-		if _, configured := stagedCore.Databases[oldMetadataDB]; !configured {
+		if _, configured := stagedCore.Resolved.Databases[oldMetadataDB]; !configured {
 			delete(stage.dbs, oldMetadataDB)
 		}
 	}
@@ -4006,18 +2946,18 @@ func (ms *mcpServer) prepareSourceScopedRuntime(stagedCore *core.Config, changed
 	}
 
 	currentDBs := ms.service.dbs()
-	currentConfigs := ms.service.conf().Core.Databases
-	dbNames := make([]string, 0, len(stagedCore.Databases))
-	for name := range stagedCore.Databases {
+	currentConfigs := ms.service.conf().Core.Resolved.Databases
+	dbNames := make([]string, 0, len(stagedCore.Resolved.Databases))
+	for name := range stagedCore.Resolved.Databases {
 		dbNames = append(dbNames, name)
 	}
 	sort.Strings(dbNames)
 
 	for _, name := range dbNames {
-		dbConf := stagedCore.Databases[name]
+		dbConf := stagedCore.Resolved.Databases[name]
 		runtimeDBConf := dbConf
-		if runtimeCore.Databases != nil {
-			if hydrated, ok := runtimeCore.Databases[name]; ok {
+		if runtimeCore.Resolved.Databases != nil {
+			if hydrated, ok := runtimeCore.Resolved.Databases[name]; ok {
 				runtimeDBConf = hydrated
 			}
 		}
@@ -4028,8 +2968,8 @@ func (ms *mcpServer) prepareSourceScopedRuntime(stagedCore *core.Config, changed
 				stage.managedDBs[name] = managed
 			}
 			if ms.service.runtimeCore() != nil {
-				if runtime, ok := ms.service.runtimeCore().Databases[name]; ok {
-					stage.runtimeCore.Databases[name] = runtime
+				if runtime, ok := ms.service.runtimeCore().Resolved.Databases[name]; ok {
+					stage.runtimeCore.Resolved.Databases[name] = runtime
 				}
 			}
 			continue
@@ -4061,13 +3001,13 @@ func (ms *mcpServer) prepareSourceScopedRuntime(stagedCore *core.Config, changed
 		stage.newConnections[name] = db
 	}
 
-	if len(stage.dbs) == 0 && len(stagedCore.Databases) > 0 {
+	if len(stage.dbs) == 0 && len(stagedCore.Resolved.Databases) > 0 {
 		return stage, fmt.Errorf("database connection failed: no connections established")
 	}
 
 	ms.attachStagedManagedArtifactStore(stagedCore, stage)
 	if oldMetadataDB := ms.service.metadataDB(); oldMetadataDB != "" {
-		if _, configured := stagedCore.Databases[oldMetadataDB]; !configured {
+		if _, configured := stagedCore.Resolved.Databases[oldMetadataDB]; !configured {
 			delete(stage.dbs, oldMetadataDB)
 		}
 	}
@@ -4090,7 +3030,7 @@ func stagedRuntimeHasApplicationDatabase(conf *core.Config, managedDBs map[strin
 	if conf == nil {
 		return false
 	}
-	for name, dbConf := range conf.Databases {
+	for name, dbConf := range conf.Resolved.Databases {
 		if _, ok := managedDBs[name]; ok {
 			continue
 		}
@@ -4165,20 +3105,17 @@ func (ms *mcpServer) recordConfigUpdateRuntimeEvent(ctx context.Context, result 
 	})
 }
 
-func (ms *mcpServer) commitSourceScopedRuntime(stagedCore core.Config, stage *stagedRuntimeState, plan configRuntimeReloadPlan) error {
+func (ms *mcpServer) commitSourceScopedRuntime(stagedCore *core.Config, stage *stagedRuntimeState, plan configRuntimeReloadPlan, commit func() error) error {
 	oldRuntime := ms.service.runtime()
 	oldDBs := ms.service.dbs()
 	oldManagedDBs := ms.service.managedDBs()
-	hadDatabaseMap := len(ms.service.conf().Core.Databases) > 0
-	prevLegacyDB := ms.service.conf().DB
-	prevDBType := ms.service.conf().DBType
 
-	opts := ms.stagedCoreOptions(&stagedCore, stage)
-	if err := ms.service.gj().ReloadConfigDatabases(stage.runtimeCore, plan.changedSources, opts...); err != nil {
+	opts := ms.stagedCoreOptions(stagedCore, stage)
+	if err := ms.service.gj().ReloadConfigDatabasesWithCommit(stage.runtimeCore, plan.changedSources, commit, opts...); err != nil {
 		return err
 	}
 	scopedConf := *ms.service.conf()
-	scopedConf.Core = stagedCore
+	scopedConf.Core = *stagedCore
 	// The source-scoped reload keeps the live engine and reloads it in
 	// place, so stage.gj is unset and the view keeps the live engine.
 	scoped := ms.service.stagedViewOf(&scopedConf, stage)
@@ -4193,17 +3130,10 @@ func (ms *mcpServer) commitSourceScopedRuntime(stagedCore core.Config, stage *st
 	ms.service.runtimeEventsMu.Lock()
 	// The next config is a copy: requests may be reading the live one.
 	nextConf := *ms.service.conf()
-	nextConf.Core = stagedCore
-	switch {
-	case len(stagedCore.Databases) > 0:
-		syncRuntimeDBFromDatabases(&nextConf, stage.runtimeCore)
-	case hadDatabaseMap:
-		nextConf.DB = Database{}
-		nextConf.DBType = ""
-	default:
-		nextConf.DB = prevLegacyDB
-		nextConf.DBType = prevDBType
-	}
+	nextConf.Core = *stagedCore
+	nextConf.DB = Database{}
+	nextConf.Resolved.DBType = ""
+	syncRuntimeDBFromDatabases(&nextConf, stage.runtimeCore)
 	ms.service.publishRuntime(stage.runtimeFor(&nextConf, ms.service.gj()))
 	ms.service.closeRuntimeEventsLocked()
 	if err := ms.service.initRuntimeObservabilityLocked(); err != nil && ms.service.log != nil {
@@ -4300,25 +3230,15 @@ func (ms *mcpServer) commitStagedRuntime(stagedCore core.Config, stage *stagedRu
 	oldRuntime := ms.service.runtime()
 	oldDBs := ms.service.dbs()
 	oldManagedDBs := ms.service.managedDBs()
-	hadDatabaseMap := len(ms.service.conf().Core.Databases) > 0
-	prevLegacyDB := ms.service.conf().DB
-	prevDBType := ms.service.conf().DBType
 
 	ms.service.runtimeSwapMu.Lock()
 	ms.service.runtimeEventsMu.Lock()
 	// The next config is a copy: requests may be reading the live one.
 	nextConf := *ms.service.conf()
 	nextConf.Core = stagedCore
-	switch {
-	case len(stagedCore.Databases) > 0:
-		syncRuntimeDBFromDatabases(&nextConf, stage.runtimeCore)
-	case hadDatabaseMap:
-		nextConf.DB = Database{}
-		nextConf.DBType = ""
-	default:
-		nextConf.DB = prevLegacyDB
-		nextConf.DBType = prevDBType
-	}
+	nextConf.DB = Database{}
+	nextConf.Resolved.DBType = ""
+	syncRuntimeDBFromDatabases(&nextConf, stage.runtimeCore)
 	ms.service.publishRuntime(stage.runtimeFor(&nextConf, ms.service.gj()))
 	ms.service.closeRuntimeEventsLocked()
 	if err := ms.service.initRuntimeObservabilityLocked(); err != nil && ms.service.log != nil {
@@ -4387,13 +3307,13 @@ func sqlDBMapContains(databases map[string]*sql.DB, target *sql.DB) bool {
 // syncDBFromDatabases copies the first entry from conf.Core.Databases
 // into conf.DB so that newDBOnce/newDB can use it (they read from conf.DB)
 func syncDBFromDatabases(conf *Config) bool {
-	if len(conf.Core.Databases) == 0 {
+	if len(conf.Core.Resolved.Databases) == 0 {
 		return false
 	}
 
 	// Use the first entry (sorted for deterministic behavior)
-	names := make([]string, 0, len(conf.Core.Databases))
-	for name := range conf.Core.Databases {
+	names := make([]string, 0, len(conf.Core.Resolved.Databases))
+	for name := range conf.Core.Resolved.Databases {
 		if !isInternalArtifactDatabase(&conf.Core, name) {
 			names = append(names, name)
 		}
@@ -4402,7 +3322,7 @@ func syncDBFromDatabases(conf *Config) bool {
 	if len(names) == 0 {
 		return false
 	}
-	dbConf := conf.Core.Databases[names[0]]
+	dbConf := conf.Core.Resolved.Databases[names[0]]
 
 	conf.DB.Type = dbConf.Type
 	conf.DB.Host = dbConf.Host
@@ -4438,11 +3358,11 @@ func syncDBFromDatabases(conf *Config) bool {
 	conf.DB.TrustServerCertificate = dbConf.TrustServerCertificate
 
 	// Snowflake key pair auth
-	conf.DB.PrivateKeyPath = dbConf.PrivateKeyPath
 	conf.DB.PrivateKeyPEM = dbConf.PrivateKeyPEM
+	conf.DB.CredentialsJSON = dbConf.CredentialsJSON
 	conf.DB.KeyPassphrase = dbConf.KeyPassphrase
 
-	conf.DBType = dbConf.Type
+	conf.Resolved.DBType = dbConf.Type
 	return true
 }
 
@@ -4455,59 +3375,12 @@ func syncRuntimeDBFromDatabases(conf *Config, runtimeCore *core.Config) bool {
 		return false
 	}
 	conf.DB = tmp.DB
-	conf.DBType = tmp.DBType
+	conf.Resolved.DBType = tmp.Resolved.DBType
 	return true
 }
 
-// saveConfigToDisk persists the current configuration to the config file
-func (ms *mcpServer) saveConfigToDisk() error {
-	v := ms.service.conf().viper
-	if v == nil {
-		return fmt.Errorf("viper instance not available")
-	}
-
-	// Sync current config state to viper
-	ms.syncConfigToViper(v)
-
-	// In sources mode the viper tree still carries defaulted legacy keys
-	// (database/metadata/catalog/filesystems/openapi) that were never on
-	// disk. WriteConfig would serialize them and the next reload rejects
-	// them via validateIsSourcesUsed. Write a sanitized copy instead.
-	if ms.service.conf().Core.IsSourcesUsed() {
-		settings := v.AllSettings()
-		for _, k := range []string{"database", "databases", "metadata", "catalog", "filesystems", "openapi", "openapi_specs_dir"} {
-			delete(settings, k)
-		}
-		if len(ms.service.conf().Core.System.Capabilities) == 0 && len(ms.service.conf().Core.System.RootAccess) == 0 {
-			delete(settings, "system")
-		}
-		if strings.TrimSpace(ms.service.conf().Core.Workflows.Path) == "" && len(ms.service.conf().Core.Workflows.Capabilities) == 0 {
-			delete(settings, "workflows")
-		}
-		nv := viper.New()
-		nv.SetConfigFile(v.ConfigFileUsed())
-		if err := nv.MergeConfigMap(settings); err != nil {
-			return fmt.Errorf("failed to stage sanitized config: %w", err)
-		}
-		if err := nv.WriteConfig(); err != nil {
-			return fmt.Errorf("failed to write config: %w", err)
-		}
-		return nil
-	}
-
-	// Write the config file
-	if err := v.WriteConfig(); err != nil {
-		return fmt.Errorf("failed to write config: %w", err)
-	}
-
-	return nil
-}
-
-// syncConfigToViper updates viper with the current config values for sections that can be modified.
-// Only sets values that are non-nil to avoid polluting viper with empty entries.
 // durableSourceTables drops what source normalization derives: generated
-// tables and the database each table inherits from its source. A config
-// file that holds them fails validation on the next start.
+// tables and the database each table inherits from its source.
 func durableSourceTables(tables []core.Table) []core.Table {
 	out := make([]core.Table, 0, len(tables))
 	for _, table := range tables {
@@ -4520,72 +3393,4 @@ func durableSourceTables(tables []core.Table) []core.Table {
 		out = append(out, table)
 	}
 	return out
-}
-
-func (ms *mcpServer) syncConfigToViper(v *viper.Viper) {
-	conf := &ms.service.conf().Core
-
-	if conf.IsSourcesUsed() {
-		if conf.Sources != nil {
-			v.Set("sources", conf.Sources)
-		}
-		if conf.Relationships != nil {
-			v.Set("relationships", conf.Relationships)
-		}
-		v.Set("identity", conf.Identity)
-		v.Set("system", conf.System)
-		v.Set("workflows", conf.Workflows)
-	} else if conf.Databases != nil {
-		v.Set("databases", conf.Databases)
-	}
-	if !conf.IsSourcesUsed() {
-		v.Set("metadata", conf.Metadata)
-	}
-	if conf.Tables != nil {
-		if conf.IsSourcesUsed() {
-			v.Set("tables", durableSourceTables(conf.Tables))
-		} else {
-			v.Set("tables", conf.Tables)
-		}
-	}
-	if conf.Roles != nil {
-		v.Set("roles", conf.Roles)
-	}
-	if conf.Blocklist != nil {
-		v.Set("blocklist", conf.Blocklist)
-	}
-	if conf.Functions != nil {
-		v.Set("functions", conf.Functions)
-	}
-	if conf.Resolvers != nil {
-		v.Set("resolvers", conf.Resolvers)
-	}
-	v.Set("mcp", ms.service.conf().MCP)
-}
-
-// setServPatchViper stages only the serv keys named in a serv patch into viper,
-// reading their new values from conf. Keeping it patch-scoped avoids rewriting
-// unrelated serv defaults into the config file on save.
-func setServPatchViper(v *viper.Viper, conf *Config, patch map[string]any) {
-	if v == nil || conf == nil {
-		return
-	}
-	for key := range patch {
-		switch key {
-		case "agent":
-			v.Set("agent", conf.Serv.Agent)
-		case "log_level":
-			v.Set("log_level", conf.Serv.LogLevel)
-		case "log_format":
-			v.Set("log_format", conf.Serv.LogFormat)
-		case "web_ui":
-			v.Set("web_ui", conf.Serv.WebUI)
-		case "http_compress":
-			v.Set("http_compress", conf.Serv.HTTPGZip)
-		case "server_timing":
-			v.Set("server_timing", conf.Serv.ServerTiming)
-		case "rate_limiter":
-			v.Set("rate_limiter", conf.Serv.RateLimiter)
-		}
-	}
 }

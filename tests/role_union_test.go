@@ -7,21 +7,21 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/dosco/graphjin/core/v3"
+	"github.com/dosco/graphjin/core/v4"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
 func unionRolesConfig(mode string) *core.Config {
-	conf := newConfig(&core.Config{DBType: dbType, DisableAllowList: true})
+	conf := newConfig(&core.Config{})
 	conf.Identity.RoleMode = mode
-	if err := conf.AddRoleTable("finance", "products", core.Query{
+	if err := addCompilerRule(conf, "finance", "products", core.Query{
 		Filters: []string{`{ id: { lte: 2 } }`},
 		Columns: []string{"id", "name", "price"},
 	}); err != nil {
 		panic(err)
 	}
-	if err := conf.AddRoleTable("sales", "products", core.Query{
+	if err := addCompilerRule(conf, "sales", "products", core.Query{
 		// Bounded so rows that other examples insert stay out of the result.
 		Filters: []string{`{ and: [{ id: { gte: 99 } }, { id: { lte: 100 } }] }`},
 		Columns: []string{"id", "name"},
@@ -103,8 +103,8 @@ func Example_queryWithGroupsFilter() {
 		return
 	}
 
-	conf := newConfig(&core.Config{DBType: dbType, DisableAllowList: true})
-	if err := conf.AddRoleTable("member", "users", core.Query{
+	conf := newConfig(&core.Config{})
+	if err := addCompilerRule(conf, "member", "users", core.Query{
 		Filters: []string{`{ email: { in: $user_groups } }`},
 		Columns: []string{"id", "email"},
 	}); err != nil {
@@ -150,7 +150,7 @@ func Example_queryUnionRolesWithGraphQLRolesQuery() {
 	}
 
 	conf := unionRolesConfig(core.RoleModeUnion)
-	conf.RolesQuery = `query {
+	conf.Identity.Query = `query {
 		users(id: $user_id) {
 			id
 		}
@@ -187,7 +187,7 @@ func Example_queryUnionRolesWithSQLRolesQuery() {
 	}
 
 	conf := unionRolesConfig(core.RoleModeUnion)
-	conf.RolesQuery = `SELECT * FROM users WHERE id = $user_id`
+	conf.Identity.Query = `SELECT * FROM users WHERE id = $user_id`
 	for i := range conf.Roles {
 		switch conf.Roles[i].Name {
 		case "finance":
@@ -243,7 +243,7 @@ func TestPostgresRoleChangesInTransaction(t *testing.T) {
 					ON CONFLICT (id) DO UPDATE SET finance = true, sales = false`)
 				require.NoError(t, err)
 				conf := unionRolesConfig(mode)
-				conf.RolesQuery = query.text
+				conf.Identity.Query = query.text
 				for i := range conf.Roles {
 					conf.Roles[i].Match = conf.Roles[i].Name + " = true"
 				}

@@ -6,7 +6,7 @@ import (
 	"io"
 	"time"
 
-	gjeval "github.com/dosco/graphjin/agent/v3/eval"
+	gjeval "github.com/dosco/graphjin/agent/v4/eval"
 )
 
 // A public benchmark run is hours of provider traffic, and providers have bad

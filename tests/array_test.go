@@ -5,7 +5,7 @@ import (
 	"encoding/json"
 	"testing"
 
-	"github.com/dosco/graphjin/core/v3"
+	"github.com/dosco/graphjin/core/v4"
 	"github.com/stretchr/testify/assert"
 )
 
@@ -44,10 +44,10 @@ func TestQueryParentAndChildrenViaArrayColumn(t *testing.T) {
 		}
 	}`
 
-	conf := newConfig(&core.Config{DBType: dbType, DisableAllowList: true, DefaultLimit: 2})
+	conf := newConfig(&core.Config{DefaultLimit: 2})
 	conf.Tables = []core.Table{
 		{
-			Name: "products",
+			Source: core.DefaultDBName, Name: "products",
 			Columns: []core.Column{
 				{Name: "category_ids", ForeignKey: "categories.id", Array: true},
 			},
@@ -103,9 +103,9 @@ func TestInsertIntoTableAndConnectToRelatedTableWithArrayColumn(t *testing.T) {
 		}
 	}`)
 
-	conf := newConfig(&core.Config{DBType: dbType, DisableAllowList: true})
+	conf := newConfig(&core.Config{})
 	conf.Tables = []core.Table{
-		{Name: "products", Columns: []core.Column{{Name: "category_ids", ForeignKey: "categories.id", Array: true}}},
+		{Source: core.DefaultDBName, Name: "products", Columns: []core.Column{{Name: "category_ids", ForeignKey: "categories.id", Array: true}}},
 	}
 
 	gj, err := core.NewGraphJin(conf, db)
@@ -175,9 +175,9 @@ func TestVeryComplexQueryWithArrayColumns(t *testing.T) {
 		}
 	}`
 
-	conf := newConfig(&core.Config{DBType: dbType, DisableAllowList: true})
+	conf := newConfig(&core.Config{})
 	conf.Tables = append(conf.Tables, core.Table{
-		Name:  "category_counts",
+		Source: core.DefaultDBName, Name: "category_counts",
 		Table: "users",
 		Type:  "json",
 		Columns: []core.Column{
@@ -200,7 +200,7 @@ func TestVeryComplexQueryWithArrayColumns(t *testing.T) {
 	}
 	if !found {
 		conf.Tables = append(conf.Tables, core.Table{
-			Name:    "products",
+			Name: "products", Source: core.DefaultDBName,
 			Columns: []core.Column{categoryIDs},
 		})
 	}

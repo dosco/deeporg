@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dosco/graphjin/core/v3"
+	"github.com/dosco/graphjin/core/v4"
 )
 
 // A mutation that writes two SQLite databases must leave no statement open on
@@ -51,10 +51,9 @@ INSERT INTO tickets VALUES (1, 'open'), (2, 'open');`)
 	defer ledger.Close() //nolint:errcheck
 
 	conf := core.Config{
-		DisableAllowList: true,
-		Databases: map[string]core.DatabaseConfig{
-			"app":    {Type: "sqlite"},
-			"ledger": {Type: "sqlite"},
+		Sources: []core.SourceConfig{
+			{Name: "app", Kind: "database", Type: "sqlite", Default: true, Access: core.SourceAccessConfig{Write: "authenticated"}},
+			{Name: "ledger", Kind: "database", Type: "sqlite", Access: core.SourceAccessConfig{Write: "authenticated"}},
 		},
 	}
 	gj, err := core.NewGraphJin(&conf, app,
@@ -63,7 +62,7 @@ INSERT INTO tickets VALUES (1, 'open'), (2, 'open');`)
 		t.Fatal(err)
 	}
 
-	res, err := gj.GraphQL(context.Background(), `mutation {
+	res, err := gj.GraphQL(context.WithValue(t.Context(), core.UserIDKey, 1), `mutation {
 	notes(insert: { id: 1, body: "sorted out" }) { id }
 	tickets(where: { id: { eq: 1 } }, update: { status: "resolved" }) { id status }
 }`, nil, nil)

@@ -2,20 +2,15 @@ package serv
 
 import (
 	"encoding/json"
-	"os"
-	"path/filepath"
 	"testing"
 
-	"github.com/dosco/graphjin/core/v3"
+	"github.com/dosco/graphjin/core/v4"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
-// writeTestServiceAccountKey writes a service-account key file the Google
-// client accepts. It lets these tests build a connector on a machine with no
-// Google credentials, and nothing is sent anywhere: a token is only requested
-// when the first query runs.
-func writeTestServiceAccountKey(t *testing.T, dir, name string) string {
+// No token is requested until the first query runs.
+func testServiceAccountKey(t *testing.T) string {
 	t.Helper()
 	key, err := json.Marshal(map[string]string{
 		"type":           "service_account",
@@ -27,56 +22,41 @@ func writeTestServiceAccountKey(t *testing.T, dir, name string) string {
 		"token_uri":      "https://oauth2.googleapis.com/token",
 	})
 	require.NoError(t, err)
-	path := filepath.Join(dir, name)
-	require.NoError(t, os.WriteFile(path, key, 0o600))
-	return path
+	return string(key)
 }
 
 func TestInitDBDriver_BigQuery(t *testing.T) {
-	dir := t.TempDir()
-	keyPath := writeTestServiceAccountKey(t, dir, "sa.json")
-	connString := "bigquery://acme-prod/analytics?location=EU&credentials_file=" + keyPath
+	key := testServiceAccountKey(t)
+	connString := "bigquery://acme-prod/analytics?location=EU"
 
 	t.Run("type bigquery", func(t *testing.T) {
-		conf := &Config{Serv: Serv{DB: Database{Type: "bigquery", ConnString: connString}}}
-		dc, err := initDBDriver(conf, true, false, core.NewOsFS(dir))
+		conf := &Config{Serv: Serv{DB: Database{Type: "bigquery", ConnString: connString, CredentialsJSON: key}}}
+		dc, err := initDBDriver(conf, true, false)
 		require.NoError(t, err)
-		assert.Equal(t, "bigquery", conf.DBType)
+		assert.Equal(t, "bigquery", conf.Resolved.DBType)
 		assert.Equal(t, "bigquery", dc.driverName)
 		assert.NotNil(t, dc.connector, "bigquery opens through a connector, not a driver name")
 	})
 
 	t.Run("type left out", func(t *testing.T) {
-		conf := &Config{Serv: Serv{DB: Database{ConnString: connString}}}
-		dc, err := initDBDriver(conf, true, false, core.NewOsFS(dir))
+		conf := &Config{Serv: Serv{DB: Database{ConnString: connString, CredentialsJSON: key}}}
+		dc, err := initDBDriver(conf, true, false)
 		require.NoError(t, err)
-		assert.Equal(t, "bigquery", conf.DBType, "a bigquery:// connection string names the type")
+		assert.Equal(t, "bigquery", conf.Resolved.DBType, "a bigquery:// connection string names the type")
 		assert.NotNil(t, dc.connector)
 	})
 
-	t.Run("entry under databases", func(t *testing.T) {
-		conf := configuredDatabaseServiceConfig("bigquery", core.DatabaseConfig{Type: "bigquery", ConnString: connString})
-		dc, err := initDBDriver(conf, false, false, core.NewOsFS(dir))
+	t.Run("resolved database source", func(t *testing.T) {
+		conf := configuredDatabaseServiceConfig("bigquery", core.DatabaseConfig{Type: "bigquery", ConnString: connString, CredentialsJSON: key})
+		dc, err := initDBDriver(conf, false, false)
 		require.NoError(t, err)
-		assert.Equal(t, "bigquery", conf.DBType)
+		assert.Equal(t, "bigquery", conf.Resolved.DBType)
 		assert.NotNil(t, dc.connector)
 	})
 
-	t.Run("key file relative to the config folder", func(t *testing.T) {
-		conf := &Config{Serv: Serv{DB: Database{
-			Type:       "bigquery",
-			ConnString: "bigquery://acme-prod/analytics?credentials_file=sa.json",
-		}}}
-		// The working directory is not dir, so this only passes if the file
-		// is read from the config filesystem.
-		dc, err := initDBDriver(conf, true, false, core.NewOsFS(dir))
-		require.NoError(t, err)
-		assert.NotNil(t, dc.connector)
-	})
 }
 
 func TestInitDBDriver_BigQueryConfigErrors(t *testing.T) {
-	dir := t.TempDir()
 	cases := []struct {
 		name string
 		db   Database
@@ -98,14 +78,14 @@ func TestInitDBDriver_BigQueryConfigErrors(t *testing.T) {
 			want: `unknown connection string option "locaton"`,
 		},
 		{
-			name: "missing key file",
+			name: "reject relative key file",
 			db:   Database{Type: "bigquery", ConnString: "bigquery://acme-prod/analytics?credentials_file=absent.json"},
-			want: `reading credentials_file "absent.json"`,
+			want: `unknown connection string option "credentials_file"`,
 		},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			_, err := initDBDriver(&Config{Serv: Serv{DB: c.db}}, true, false, core.NewOsFS(dir))
+			_, err := initDBDriver(&Config{Serv: Serv{DB: c.db}}, true, false)
 			require.Error(t, err)
 			assert.Contains(t, err.Error(), c.want)
 		})

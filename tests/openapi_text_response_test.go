@@ -5,8 +5,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 
-	"github.com/dosco/graphjin/core/v3"
-	"github.com/dosco/graphjin/core/v3/openapi"
+	"github.com/dosco/graphjin/core/v4"
+	"github.com/dosco/graphjin/core/v4/openapi"
 )
 
 // Example_queryWithOpenAPITextResponse pins dosco/graphjin#636: a GET whose
@@ -21,8 +21,7 @@ func Example_queryWithOpenAPITextResponse() {
 	defer server.Close()
 
 	conf := newConfig(&core.Config{
-		DBType:           dbType,
-		DisableAllowList: true,
+
 		Sources: []core.SourceConfig{
 			{Name: core.DefaultDBName, Kind: "database", Type: dbType, Default: true, Access: core.SourceAccessConfig{
 				Read: core.AccessModeAuthenticated,

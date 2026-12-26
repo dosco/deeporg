@@ -11,7 +11,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/dosco/graphjin/core/v3"
+	"github.com/dosco/graphjin/core/v4"
 	"github.com/redis/go-redis/v9"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/metric"
@@ -363,7 +363,7 @@ func (c *RedisCache) InvalidateTables(ctx context.Context, tables []string) erro
 	refs := make([]core.RowRef, 0, len(tables))
 	for _, table := range tables {
 		table = strings.TrimSpace(table)
-		ref := core.RowRef{Kind: core.CacheKindTable, Table: table}
+		ref := core.DBTableRef("", table)
 		if table == "" || refExcludedByConfig(c.excludeTable, ref) {
 			continue
 		}

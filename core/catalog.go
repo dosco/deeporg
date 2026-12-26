@@ -5,8 +5,8 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/dosco/graphjin/core/v3/internal/catalog"
-	"github.com/dosco/graphjin/core/v3/sourcecap"
+	"github.com/dosco/graphjin/core/v4/internal/catalog"
+	"github.com/dosco/graphjin/core/v4/sourcecap"
 )
 
 type CatalogSnapshot catalog.Snapshot
@@ -88,64 +88,11 @@ func (g *GraphJin) CatalogSnapshot(exclude ...string) (*CatalogSnapshot, error) 
 	if catalogConf == nil {
 		catalogConf = gj.conf
 	}
-	opts := CatalogBuildOptions{
-		Fragments:    g.catalogFragments(),
-		SavedQueries: g.catalogSavedQueries(),
-	}
+	opts := CatalogBuildOptions{}
 	opts = catalogBuildOptionsFromConfig(catalogConf, opts)
 	snap := catalog.BuildWithOptions(catalogMetadataSnapshot(md), catalogConf, opts)
 	out := CatalogSnapshot(*snap)
 	return &out, nil
-}
-
-func (g *GraphJin) catalogFragments() []CatalogFragment {
-	fragments, err := g.ListFragments()
-	if err != nil {
-		return nil
-	}
-	out := make([]CatalogFragment, 0, len(fragments))
-	for _, fragment := range fragments {
-		details, err := g.GetFragment(qualifiedFragmentName(fragment.Namespace, fragment.Name))
-		if err != nil {
-			continue
-		}
-		out = append(out, CatalogFragment{
-			Name:       details.Name,
-			Namespace:  details.Namespace,
-			Definition: details.Definition,
-			On:         details.On,
-		})
-	}
-	return out
-}
-
-func (g *GraphJin) catalogSavedQueries() []CatalogSavedQuery {
-	queries, err := g.ListSavedQueries()
-	if err != nil {
-		return nil
-	}
-	out := make([]CatalogSavedQuery, 0, len(queries))
-	for _, query := range queries {
-		details, err := g.GetSavedQuery(qualifiedFragmentName(query.Namespace, query.Name))
-		if err != nil {
-			continue
-		}
-		out = append(out, CatalogSavedQuery{
-			Name:      details.Name,
-			Namespace: details.Namespace,
-			Operation: details.Operation,
-			Query:     details.Query,
-			Variables: details.Variables,
-		})
-	}
-	return out
-}
-
-func qualifiedFragmentName(namespace, name string) string {
-	if namespace == "" {
-		return name
-	}
-	return namespace + "." + name
 }
 
 // BuildCatalogSnapshot builds a catalog from an existing metadata snapshot.
@@ -220,7 +167,7 @@ func catalogSourcesFromConfig(conf *Config) []CatalogSource {
 }
 
 func catalogVisibleMetadataSnapshot(md *MetadataSnapshot, conf *Config, hiddenForCaller []string) *MetadataSnapshot {
-	if md == nil || conf == nil || !conf.IsSourcesUsed() {
+	if md == nil || conf == nil {
 		return md
 	}
 	hiddenTables := make(map[string]struct{})

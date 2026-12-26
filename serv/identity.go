@@ -6,13 +6,16 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/dosco/graphjin/auth/v3"
-	"github.com/dosco/graphjin/core/v3"
+	"github.com/dosco/graphjin/auth/v4"
+	"github.com/dosco/graphjin/core/v4"
 )
 
 // A task or watch owner is identified by both keys. An empty account
 // selects only work created without an account.
 func workAccountID(ctx context.Context) string {
+	if m, ok := ctx.Value(workspaceContextKey{}).(workspaceMembership); ok {
+		return m.account()
+	}
 	id, _ := identityVarString(ctx, "account_id")
 	return id
 }
@@ -31,7 +34,7 @@ func (s *graphjinService) observeAuthHandler(ah auth.HandlerFunc) auth.HandlerFu
 	}
 	return func(w http.ResponseWriter, r *http.Request) (context.Context, error) {
 		ctx, err := ah(w, r)
-		if err != nil && s != nil && s.conf() != nil && s.conf().Core.IsSourcesUsed() && strings.EqualFold(s.conf().Auth.Type, "jwt") {
+		if err != nil && s != nil && s.conf() != nil && strings.EqualFold(s.conf().Auth.Type, "jwt") {
 			code := authFailureClass(err)
 			s.recordRuntimeEvent(r.Context(), runtimeEvent{
 				Phase:      "auth",
@@ -59,7 +62,7 @@ func authFailureClass(err error) string {
 }
 
 func (s *graphjinService) applyIdentityContext(ctx context.Context) context.Context {
-	if ctx == nil || s == nil || s.conf() == nil || !s.conf().Core.IsSourcesUsed() {
+	if ctx == nil || s == nil || s.conf() == nil {
 		return ctx
 	}
 	if _, scoped := ctx.Value(workspaceContextKey{}).(workspaceMembership); scoped {
@@ -247,7 +250,7 @@ func extractClaimRoles(claims map[string]interface{}, names []string) []string {
 }
 
 func sourceModeNeedsNamespace(conf *core.Config) bool {
-	if conf == nil || !conf.IsSourcesUsed() {
+	if conf == nil {
 		return false
 	}
 	for _, source := range conf.Sources {
@@ -269,7 +272,7 @@ func accessNeedsNamespace(mode string) bool {
 }
 
 func (s *graphjinService) recordGraphQLAccessFailure(ctx context.Context, err error) {
-	if err == nil || s == nil || s.conf() == nil || !s.conf().Core.IsSourcesUsed() {
+	if err == nil || s == nil || s.conf() == nil {
 		return
 	}
 	reason := graphQLAccessFailureReason(err)
@@ -317,7 +320,7 @@ func (s *graphjinService) recordGraphQLAccessFailures(ctx context.Context, query
 }
 
 func (s *graphjinService) recordDeniedSourceModeRootAccess(ctx context.Context, query string) {
-	if s == nil || s.conf() == nil || !s.conf().Core.IsSourcesUsed() || strings.TrimSpace(query) == "" {
+	if s == nil || s.conf() == nil || strings.TrimSpace(query) == "" {
 		return
 	}
 	for _, root := range sourceModeRootsInQuery(query) {

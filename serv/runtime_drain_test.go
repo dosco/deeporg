@@ -1,7 +1,6 @@
 package serv
 
 import (
-	"context"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -10,11 +9,7 @@ import (
 
 func replaceMainDatabase(t *testing.T, ms *mcpServer, path string) {
 	t.Helper()
-	res, err := ms.handleUpdateCurrentConfig(context.Background(), newToolRequest(map[string]any{
-		"databases": map[string]any{
-			"main": map[string]any{"type": "sqlite", "path": path},
-		},
-	}))
+	res, err := previewAndApply(t, ms, newToolRequest(replaceMainSource(path)))
 	if err != nil {
 		t.Fatalf("update config: %v", err)
 	}

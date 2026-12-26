@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	core "github.com/dosco/graphjin/core/v3"
+	core "github.com/dosco/graphjin/core/v4"
 )
 
 // The notice names the exact selection that adds each name, for a foreign key

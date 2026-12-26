@@ -215,7 +215,7 @@ start_graphjin() {
   env \
     GO_ENV=dev \
     NO_COLOR=1 \
-    GJ_HOST_PORT="127.0.0.1:$PORT" \
+    DEEPORG_LISTEN="127.0.0.1:$PORT" \
     GJ_AGENT_ENABLED="$RUN_AGENT" \
     GJ_AGENT_PROVIDER=openai \
     GJ_AGENT_MODEL=coffee-agent-smoke-v1 \

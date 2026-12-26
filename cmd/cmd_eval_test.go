@@ -14,7 +14,7 @@ import (
 	"testing"
 	"time"
 
-	gjeval "github.com/dosco/graphjin/agent/v3/eval"
+	gjeval "github.com/dosco/graphjin/agent/v4/eval"
 	"github.com/spf13/cobra"
 )
 
@@ -392,7 +392,7 @@ func TestPrintEvalReportMarksUnknownProviderUsageAsLowerBound(t *testing.T) {
 
 func TestPrintEvalReportShowsArtifactsConsoleAndPublishCommand(t *testing.T) {
 	projectPath := t.TempDir()
-	if err := os.WriteFile(filepath.Join(projectPath, "dev.yml"), []byte("host_port: 0.0.0.0:8083\n"), 0o600); err != nil {
+	if err := extractDefaultDemo(projectPath); err != nil {
 		t.Fatal(err)
 	}
 	store := gjeval.NewStore(filepath.Join(projectPath, gjeval.DefaultStateDir))

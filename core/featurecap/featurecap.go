@@ -10,8 +10,6 @@ import (
 )
 
 const (
-	ModeDev     = "dev"
-	ModeProd    = "prod"
 	ModeAgentic = "agentic"
 )
 
@@ -37,26 +35,19 @@ const (
 	MCPAllowRawQueries      = "allow_raw_queries"
 	MCPAllowMutations       = "allow_mutations"
 	MCPAllowDevTools        = "allow_dev_tools"
-	MCPLegacyDiscovery      = "legacy_discovery"
 	MCPAllowWorkflowUpdates = "allow_workflow_updates"
 )
 
 const (
-	KeyCatalogRead  = "catalog.read"
-	KeySecurityRead = "security.read"
-	KeyConfigRead   = "config.read"
-	// RetiredConfigWrite was the switch for configuration writes. An admin
-	// always may change configuration, and an agent or MCP client acting for
-	// one only proposes a change held for approval, so there is nothing to
-	// switch. Older files that still set it load; the key does nothing.
-	RetiredConfigWrite     = "config.write"
-	KeyRuntimeRead         = "runtime.read"
-	KeyRawGraphQLQuery     = "raw_graphql.query"
-	KeyRawGraphQLMutate    = "raw_graphql.mutate"
-	KeySchemaReload        = "schema.reload"
-	KeySchemaWrite         = "schema.write"
-	KeyDevToolsRead        = "dev_tools.read"
-	KeyLegacyDiscoveryRead = "legacy_discovery.read"
+	KeyCatalogRead      = "catalog.read"
+	KeySecurityRead     = "security.read"
+	KeyConfigRead       = "config.read"
+	KeyRuntimeRead      = "runtime.read"
+	KeyRawGraphQLQuery  = "raw_graphql.query"
+	KeyRawGraphQLMutate = "raw_graphql.mutate"
+	KeySchemaReload     = "schema.reload"
+	KeySchemaWrite      = "schema.write"
+	KeyDevToolsRead     = "dev_tools.read"
 
 	KeyWorkflowExecute = "execute"
 	KeyWorkflowRead    = "read"
@@ -74,22 +65,9 @@ type Definition struct {
 	Severity       string
 	Enforcement    string
 	ReadOnlyBlocks bool
-	DefaultDev     bool
-	DefaultProd    bool
 	DefaultAgentic bool
 	MCPFlag        string
 	ExampleValue   string
-}
-
-func (d Definition) Default(mode string) bool {
-	switch strings.ToLower(strings.TrimSpace(mode)) {
-	case ModeDev:
-		return d.DefaultDev
-	case ModeAgentic:
-		return d.DefaultAgentic
-	default:
-		return d.DefaultProd
-	}
 }
 
 var kindOrder = []string{KindSystem, KindWorkflows}
@@ -101,20 +79,19 @@ var systemRoots = []string{
 }
 
 var definitions = []Definition{
-	def(KindSystem, KeyCatalogRead, ActionRead, true, true, true, "medium", false, "Read the GraphJin catalog."),
-	def(KindSystem, KeySecurityRead, ActionRead, true, false, false, "high", false, "Read detailed GraphJin security audit rows."),
-	def(KindSystem, KeyConfigRead, ActionRead, true, false, true, "high", false, "Read GraphJin configuration rows."),
-	def(KindSystem, KeyRuntimeRead, ActionRead, true, false, true, "medium", false, "Read compact GraphJin runtime status and recent redacted events."),
-	def(KindSystem, KeyRawGraphQLQuery, ActionQuery, true, false, false, "high", false, "Execute raw GraphQL queries through MCP.", mcp(MCPAllowRawQueries)),
-	def(KindSystem, KeyRawGraphQLMutate, ActionMutate, true, false, false, "critical", true, "Execute raw GraphQL mutations through MCP.", mcp(MCPAllowMutations)),
-	def(KindSystem, KeySchemaReload, ActionReload, true, false, false, "high", true, "Reload GraphJin schema metadata.", mcp(MCPAllowSchemaReload)),
-	def(KindSystem, KeySchemaWrite, ActionWrite, true, false, false, "critical", true, "Write schema changes through GraphJin tools.", mcp(MCPAllowSchemaUpdates)),
-	def(KindSystem, KeyDevToolsRead, ActionRead, true, false, false, "medium", false, "Read development and diagnostic tool output.", mcp(MCPAllowDevTools)),
-	def(KindSystem, KeyLegacyDiscoveryRead, ActionRead, true, false, false, "medium", false, "Read legacy discovery surfaces.", mcp(MCPLegacyDiscovery)),
+	def(KindSystem, KeyCatalogRead, ActionRead, true, "medium", false, "Read the GraphJin catalog."),
+	def(KindSystem, KeySecurityRead, ActionRead, false, "high", false, "Read detailed GraphJin security audit rows."),
+	def(KindSystem, KeyConfigRead, ActionRead, true, "high", false, "Read GraphJin configuration rows."),
+	def(KindSystem, KeyRuntimeRead, ActionRead, true, "medium", false, "Read compact GraphJin runtime status and recent redacted events."),
+	def(KindSystem, KeyRawGraphQLQuery, ActionQuery, false, "high", false, "Execute raw GraphQL queries through MCP.", mcp(MCPAllowRawQueries)),
+	def(KindSystem, KeyRawGraphQLMutate, ActionMutate, false, "critical", true, "Execute raw GraphQL mutations through MCP.", mcp(MCPAllowMutations)),
+	def(KindSystem, KeySchemaReload, ActionReload, false, "high", true, "Reload GraphJin schema metadata.", mcp(MCPAllowSchemaReload)),
+	def(KindSystem, KeySchemaWrite, ActionWrite, false, "critical", true, "Write schema changes through GraphJin tools.", mcp(MCPAllowSchemaUpdates)),
+	def(KindSystem, KeyDevToolsRead, ActionRead, false, "medium", false, "Read development and diagnostic tool output.", mcp(MCPAllowDevTools)),
 
-	def(KindWorkflows, KeyWorkflowExecute, ActionExecute, true, false, true, "critical", true, "Execute approved workflows."),
-	def(KindWorkflows, KeyWorkflowRead, ActionRead, true, false, false, "high", false, "Read workflow definitions and code."),
-	def(KindWorkflows, KeyWorkflowWrite, ActionWrite, true, false, false, "high", true, "Write workflow definitions and code.", mcp(MCPAllowWorkflowUpdates)),
+	def(KindWorkflows, KeyWorkflowExecute, ActionExecute, true, "critical", true, "Execute approved workflows."),
+	def(KindWorkflows, KeyWorkflowRead, ActionRead, false, "high", false, "Read workflow definitions and code."),
+	def(KindWorkflows, KeyWorkflowWrite, ActionWrite, false, "high", true, "Write workflow definitions and code.", mcp(MCPAllowWorkflowUpdates)),
 }
 
 var byKind map[string][]Definition
@@ -129,18 +106,18 @@ func init() {
 	}
 }
 
-func def(kind, key, action string, dev, prod, agentic bool, severity string, readOnlyBlocks bool, summary string, opts ...func(*Definition)) Definition {
+func def(kind, key, action string, agentic bool, severity string, readOnlyBlocks bool, summary string, opts ...func(*Definition)) Definition {
 	d := Definition{
 		Kind: kind, Key: key, Action: action, Summary: summary,
 		Reason:         "Built-in feature capabilities expose GraphJin-owned behavior.",
 		Recommendation: "Keep this capability disabled unless the deployment needs it.",
 		Severity:       severity, Enforcement: EnforcementRuntime, ReadOnlyBlocks: readOnlyBlocks,
-		DefaultDev: dev, DefaultProd: prod, DefaultAgentic: agentic,
+		DefaultAgentic: agentic,
 	}
 	for _, opt := range opts {
 		opt(&d)
 	}
-	if dev || agentic {
+	if agentic {
 		d.ExampleValue = "true"
 	} else {
 		d.ExampleValue = "false"

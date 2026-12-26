@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dosco/graphjin/core/v3"
+	"github.com/dosco/graphjin/core/v4"
 )
 
 func TestLocalFilesystemCacheWatcherInvalidatesOnFileChanges(t *testing.T) {
@@ -91,17 +91,15 @@ func TestLocalFilesystemCacheWatcherInvalidatesOnFileChanges(t *testing.T) {
 	}
 }
 
-func TestLocalFilesystemWatchRootsEnabledInProduction(t *testing.T) {
+func TestLocalFilesystemWatchRootsWithWritableSource(t *testing.T) {
 	root := t.TempDir()
 	s := seedRuntime(&graphjinService{}, runtimeSnapshot{conf: &Config{
-		Core: Core{
-			Filesystems: []core.FilesystemConfig{{
-				Name:    "uploads",
-				Backend: "local",
-				Root:    root,
-			}},
+		Core: Core{Resolved: core.ResolvedSources{Filesystems: []core.FilesystemConfig{{
+			Name:    "uploads",
+			Backend: "local",
+			Root:    root,
+		}}},
 		},
-		Serv: Serv{Production: true},
 	}})
 
 	roots, err := s.localFilesystemWatchRoots()
@@ -116,15 +114,13 @@ func TestLocalFilesystemWatchRootsEnabledInProduction(t *testing.T) {
 func TestLocalFilesystemWatchRootsSkipReadOnly(t *testing.T) {
 	root := t.TempDir()
 	s := seedRuntime(&graphjinService{}, runtimeSnapshot{conf: &Config{
-		Core: Core{
-			Filesystems: []core.FilesystemConfig{{
-				Name:     "uploads",
-				Backend:  "local",
-				Root:     root,
-				ReadOnly: true,
-			}},
+		Core: Core{Resolved: core.ResolvedSources{Filesystems: []core.FilesystemConfig{{
+			Name:     "uploads",
+			Backend:  "local",
+			Root:     root,
+			ReadOnly: true,
+		}}},
 		},
-		Serv: Serv{Production: true},
 	}})
 
 	roots, err := s.localFilesystemWatchRoots()
@@ -139,20 +135,19 @@ func TestLocalFilesystemWatchRootsSkipReadOnly(t *testing.T) {
 // A relative root names a directory beside the config file, not beside
 // the process working directory. The watcher has to agree with the
 // engine here or it watches a path the backend never serves.
-func TestLocalFilesystemWatchRootsResolveAgainstConfigPath(t *testing.T) {
+func TestLocalFilesystemWatchRootsResolveAgainstDataDir(t *testing.T) {
 	configRoot := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(configRoot, "files"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	s := seedRuntime(&graphjinService{}, runtimeSnapshot{conf: &Config{
-		Core: Core{
-			Filesystems: []core.FilesystemConfig{{
-				Name:    "uploads",
-				Backend: "local",
-				Root:    "files",
-			}},
+		Core: Core{Resolved: core.ResolvedSources{Filesystems: []core.FilesystemConfig{{
+			Name:    "uploads",
+			Backend: "local",
+			Root:    "files",
+		}}},
 		},
-		Serv: Serv{Production: true, ConfigPath: configRoot},
+		Serv: Serv{DataDir: configRoot},
 	}})
 
 	roots, err := s.localFilesystemWatchRoots()

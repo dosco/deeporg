@@ -11,10 +11,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/dosco/graphjin/auth/v3"
-	"github.com/dosco/graphjin/core/v3"
-	"github.com/dosco/graphjin/serv/v3/internal/mcpcompat/mcp"
-	"github.com/dosco/graphjin/serv/v3/internal/mcpcompat/server"
+	"github.com/dosco/graphjin/auth/v4"
+	"github.com/dosco/graphjin/core/v4"
+	"github.com/dosco/graphjin/serv/v4/internal/mcpcompat/mcp"
+	"github.com/dosco/graphjin/serv/v4/internal/mcpcompat/server"
 )
 
 // mcpMarshalJSON marshals data to JSON without HTML escaping.
@@ -102,10 +102,6 @@ func mcpToolList(conf *Config) []string {
 			tools = append(tools, "execute_graphql")
 		}
 	}
-	// Mirror of registerConfigTools: dev-only, independent of agentOnlyMCP.
-	if effectiveMode(conf) == modeDev {
-		tools = append(tools, "get_current_config", "validate_config", "update_current_config")
-	}
 	if conf.agentEnabled() {
 		tools = append(tools, "ask_graphjin_agent")
 	}
@@ -115,11 +111,9 @@ func mcpToolList(conf *Config) []string {
 
 // mcpServer wraps the MCP server instance
 type mcpServer struct {
-	srv             *server.MCPServer
-	service         *graphjinService
-	ctx             context.Context // Auth context (user_id, user_role)
-	readOnlyDBs     map[string]bool // snapshot from config at startup, immutable at runtime
-	readOnlySources map[string]bool // file-configured source read_only veto, immutable at runtime
+	srv     *server.MCPServer
+	service *graphjinService
+	ctx     context.Context // Auth context (user_id, user_role)
 }
 
 // newMCPServerWithContext creates a new MCP server with an auth context
@@ -161,20 +155,10 @@ func (s *graphjinService) newMCPServerWithContext(ctx context.Context) *mcpServe
 		}),
 	)
 
-	// Copy the startup policy captured before any MCP mutation. A new MCP
-	// transport must not turn an earlier file-configured veto into writable.
-	if s.startupReadOnlyDBs == nil || s.startupReadOnlySources == nil {
-		s.captureStartupReadOnlyPolicy()
-	}
-	readOnlyDBs := cloneReadOnlyPolicy(s.startupReadOnlyDBs)
-	readOnlySources := cloneReadOnlyPolicy(s.startupReadOnlySources)
-
 	ms = &mcpServer{
-		srv:             mcpSrv,
-		service:         s,
-		ctx:             ctx,
-		readOnlyDBs:     readOnlyDBs,
-		readOnlySources: readOnlySources,
+		srv:     mcpSrv,
+		service: s,
+		ctx:     ctx,
 	}
 
 	if s.mcpToolRecorder != nil {
@@ -194,14 +178,6 @@ func (s *graphjinService) captureStartupReadOnlyPolicy() {
 	if s == nil || s.conf() == nil {
 		return
 	}
-	if s.startupReadOnlyDBs == nil {
-		s.startupReadOnlyDBs = make(map[string]bool)
-		for name, database := range s.conf().Core.Databases {
-			if database.ReadOnly {
-				s.startupReadOnlyDBs[name] = true
-			}
-		}
-	}
 	if s.startupReadOnlySources == nil {
 		s.startupReadOnlySources = make(map[string]bool)
 		for _, source := range s.conf().Core.Sources {
@@ -210,14 +186,6 @@ func (s *graphjinService) captureStartupReadOnlyPolicy() {
 			}
 		}
 	}
-}
-
-func cloneReadOnlyPolicy(in map[string]bool) map[string]bool {
-	out := make(map[string]bool, len(in))
-	for name, value := range in {
-		out[name] = value
-	}
-	return out
 }
 
 type mcpHTTPTransportCache struct {
@@ -269,10 +237,6 @@ func (ms *mcpServer) registerTools() {
 		ms.registerExecutionTools()
 		ms.registerSchemaTools()
 	}
-	// Config tools are dev-only but register independently of agentOnlyMCP:
-	// external MCP clients keep config read/validate/update access alongside
-	// the agent front door (the agent's own tool surface is unchanged).
-	ms.registerConfigTools()
 	ms.registerAgentTools()
 }
 
@@ -310,18 +274,16 @@ func (s *HttpService) RunMCPStdio(ctx context.Context) error {
 		authCtx = context.WithValue(authCtx, core.UserRoleKey, userRole)
 	}
 
-	if mcpCallerIsAgent(s1.conf()) {
-		ctx = withAgentCaller(ctx)
-		authCtx = withAgentCaller(authCtx)
-	}
+	ctx = withAgentCaller(ctx)
+	authCtx = withAgentCaller(authCtx)
 	mcpSrv := s1.newMCPServerWithContext(authCtx)
 	return server.ServeStdio(ctx, mcpSrv.srv)
 }
 
 // mcpAgentRequest marks an MCP request as an agent's on a deployed server
 // (agent_config_guard.go).
-func mcpAgentRequest(conf *Config, r *http.Request) *http.Request {
-	if r == nil || !mcpCallerIsAgent(conf) {
+func mcpAgentRequest(r *http.Request) *http.Request {
+	if r == nil {
 		return r
 	}
 	return r.WithContext(withAgentCaller(r.Context()))
@@ -341,7 +303,7 @@ func (s *HttpService) MCPHandler() http.Handler {
 		extendDeadlineForMCPRequest(w, r, s1.conf())
 
 		w, r = s1.withOpenAPIRequestHeaders(w, r)
-		r = mcpAgentRequest(s1.conf(), r)
+		r = mcpAgentRequest(r)
 		s1.mcpHTTPTransport(r.Context()).ServeHTTP(w, r)
 	})
 }
@@ -367,7 +329,7 @@ func (s *HttpService) MCPMessageHandler() http.Handler {
 		extendDeadlineForMCPRequest(w, r, s1.conf())
 
 		w, r = s1.withOpenAPIRequestHeaders(w, r)
-		r = mcpAgentRequest(s1.conf(), r)
+		r = mcpAgentRequest(r)
 		s1.mcpHTTPTransport(r.Context()).ServeHTTP(w, r)
 	})
 }

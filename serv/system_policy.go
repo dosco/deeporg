@@ -3,7 +3,7 @@ package serv
 import (
 	"strings"
 
-	"github.com/dosco/graphjin/core/v3/featurecap"
+	"github.com/dosco/graphjin/core/v4/featurecap"
 )
 
 const (
@@ -31,11 +31,7 @@ func systemRootActionEnabled(conf *Config, root, action string) bool {
 
 	switch root {
 	case "gj_catalog":
-		enabled := system(featurecap.KeyCatalogRead)
-		if !conf.Core.IsSourcesUsed() {
-			enabled = enabled && conf.Core.CatalogEnabled()
-		}
-		return action == systemActionRead && enabled
+		return action == systemActionRead && system(featurecap.KeyCatalogRead)
 	case "gj_security":
 		return action == systemActionRead && system(featurecap.KeySecurityRead)
 	case "gj_runtime":

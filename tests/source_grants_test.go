@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/dosco/graphjin/core/v3"
+	"github.com/dosco/graphjin/core/v4"
 )
 
 func Example_queryWithSourceAccessGrants() {
@@ -22,10 +22,9 @@ func Example_queryWithSourceAccessGrants() {
 	}
 
 	conf := newConfig(&core.Config{
-		DBType:           dbType,
-		DisableAllowList: true,
-		Identity:         core.IdentityConfig{RoleMode: core.RoleModeUnion},
-		Roles:            []core.Role{{Name: "finance"}, {Name: "sales"}},
+
+		Identity: core.IdentityConfig{RoleMode: core.RoleModeUnion},
+		Roles:    []core.Role{{Name: "finance"}, {Name: "sales"}},
 		Sources: []core.SourceConfig{{
 			Name: core.DefaultDBName, Kind: "database", Type: dbType, Default: true,
 			Access: core.SourceAccessConfig{
@@ -96,9 +95,8 @@ func Example_queryWithRowRulesCarriedToRelatedTables() {
 	}
 	products := core.SourceAccessGrantTable{Name: "products", Filter: `{ id: { lte: 3 } }`}
 	conf := newConfig(&core.Config{
-		DBType:           dbType,
-		DisableAllowList: true,
-		Roles:            []core.Role{{Name: "few_products"}, {Name: "every_purchase"}, {Name: "no_purchases"}},
+
+		Roles: []core.Role{{Name: "few_products"}, {Name: "every_purchase"}, {Name: "no_purchases"}},
 		Sources: []core.SourceConfig{{
 			Name: core.DefaultDBName, Kind: "database", Type: dbType, Default: true,
 			Access: core.SourceAccessConfig{

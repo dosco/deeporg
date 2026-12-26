@@ -12,13 +12,14 @@ weight: 30
 sources:
   - name: billing_api
     kind: api
-    specs_dir: config/specs
     specs:
       stripe:
+        document: |
+          # Paste the complete OpenAPI document here.
         base_url: "https://api.stripe.com"
         auth:
           scheme: bearer
-          token: ${STRIPE_TOKEN}
+          token: example-stripe-token
         joins:
           listInvoices:
             parent_table: customers

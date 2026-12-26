@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dosco/graphjin/core/v3"
-	"github.com/dosco/graphjin/serv/v3"
+	"github.com/dosco/graphjin/core/v4"
+	"github.com/dosco/graphjin/serv/v4"
 )
 
 func TestDemoDataShiftDays(t *testing.T) {
@@ -253,9 +253,9 @@ func TestDemoStateShiftDaysFromStaleAnchor(t *testing.T) {
 		conf = oldConf
 	}()
 	cpath = t.TempDir()
-	conf = &serv.Config{Core: core.Config{Databases: map[string]core.DatabaseConfig{
+	conf = &serv.Config{Core: core.Config{Resolved: core.ResolvedSources{Databases: map[string]core.DatabaseConfig{
 		"ops": {Type: "postgres"},
-	}}}
+	}}}}
 
 	stateDir := filepath.Join(cpath, "demo")
 	if err := os.MkdirAll(stateDir, 0o755); err != nil {

@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dosco/graphjin/core/v3"
+	"github.com/dosco/graphjin/core/v4"
 	_ "github.com/mattn/go-sqlite3"
 )
 
@@ -70,13 +70,12 @@ func TestGraphQLRoleQueryMultipleRowsError(t *testing.T) {
 	defer db.Close() //nolint:errcheck
 
 	conf := &core.Config{
-		DBType:           "sqlite",
-		DisableAllowList: true,
-		RolesQuery: `query {
+		Sources: []core.SourceConfig{{Name: "default", Kind: "database", Type: "sqlite", Access: core.SourceAccessConfig{Read: "public"}}},
+		Identity: core.IdentityConfig{Query: `query {
 			users(where: { id: { gt: $user_id } }) {
 				userid: id
 			}
-		}`,
+		}`},
 		Roles: []core.Role{
 			{Name: "admin", Match: "userid = 1"},
 		},
@@ -103,9 +102,8 @@ func TestGraphQLRoleQueryMalformedMatchErrorsAtInit(t *testing.T) {
 	defer db.Close() //nolint:errcheck
 
 	conf := &core.Config{
-		DBType:           "sqlite",
-		DisableAllowList: true,
-		RolesQuery:       `query { users(id: $user_id) { userid: id } }`,
+		Sources:  []core.SourceConfig{{Name: "default", Kind: "database", Type: "sqlite", Access: core.SourceAccessConfig{Read: "public"}}},
+		Identity: core.IdentityConfig{Query: `query { users(id: $user_id) { userid: id } }`},
 		Roles: []core.Role{
 			{Name: "admin", Match: "userid <"},
 		},
@@ -143,15 +141,14 @@ func TestSubscriptionGraphQLRoleQueryWithNilRequestConfig(t *testing.T) {
 
 func graphQLRoleTestConfig() *core.Config {
 	return &core.Config{
-		DBType:           "sqlite",
-		DisableAllowList: true,
-		SecretKey:        "not_a_real_secret",
-		RolesQuery: `query {
+		Sources:   []core.SourceConfig{{Name: "default", Kind: "database", Type: "sqlite", Access: core.SourceAccessConfig{Read: "public"}}},
+		SecretKey: "not_a_real_secret",
+		Identity: core.IdentityConfig{Query: `query {
 			users(id: $user_id) {
 				role
 				userid: id
 			}
-		}`,
+		}`},
 		Roles: []core.Role{
 			{Name: "admin", Match: "role = 'the_admin_dude' or userid < 10"},
 		},

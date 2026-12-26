@@ -10,8 +10,8 @@ import (
 	"strings"
 	"testing"
 
-	gjagent "github.com/dosco/graphjin/agent/v3"
-	"github.com/dosco/graphjin/core/v3"
+	gjagent "github.com/dosco/graphjin/agent/v4"
+	"github.com/dosco/graphjin/core/v4"
 )
 
 func newMetricService(t *testing.T) (*graphjinService, *sql.DB, context.Context) {
@@ -40,6 +40,9 @@ func newMetricServiceWithConfig(t *testing.T, configure func(*Config)) (*graphji
 	CREATE TABLE accounts(id INTEGER PRIMARY KEY, status TEXT, mrr_cents INTEGER);
 	INSERT INTO accounts VALUES(1,'active',1460000),(2,'at_risk',520000);`)
 	if err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.initWorkspaceDirectory(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	if err := svc.initArtifactsBeforeCore(); err != nil {

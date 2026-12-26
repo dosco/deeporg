@@ -6,8 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	gjeval "github.com/dosco/graphjin/agent/v3/eval"
-	"github.com/dosco/graphjin/serv/v3"
+	gjeval "github.com/dosco/graphjin/agent/v4/eval"
 )
 
 // Writing the documents an authored task is graded against.
@@ -17,25 +16,12 @@ import (
 // being authored against — the same directory the instance already booted from,
 // so the running server serves it without being restarted.
 
-// evalProjectConfigName resolves which config file a project boots from,
-// mirroring how the evaluation environment picks one. Reading a different file
-// than the instance did would resolve document roots against the wrong source
-// list.
-func evalProjectConfigName(projectPath string, target gjeval.Target) string {
-	if target == gjeval.TargetDemo {
-		if _, err := os.Stat(filepath.Join(projectPath, "dev.yml")); err == nil {
-			return "dev"
-		}
-	}
-	return serv.GetConfigName()
-}
-
 // evalFileSourceRoots maps each file source to the directory on disk it serves.
 //
 // A relative root resolves against the config directory, which is where the
 // engine resolves it too.
 func evalFileSourceRoots(projectPath string, target gjeval.Target) (map[string]string, error) {
-	config, err := serv.ReadInConfig(filepath.Join(projectPath, evalProjectConfigName(projectPath, target)))
+	config, err := demoConfig(projectPath)
 	if err != nil {
 		return nil, err
 	}

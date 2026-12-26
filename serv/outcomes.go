@@ -11,8 +11,8 @@ import (
 	"strings"
 	"time"
 
-	gjagent "github.com/dosco/graphjin/agent/v3"
-	"github.com/dosco/graphjin/auth/v3"
+	gjagent "github.com/dosco/graphjin/agent/v4"
+	"github.com/dosco/graphjin/auth/v4"
 )
 
 // Outcomes close the loop on what the agent does. A change it proposes may
@@ -285,10 +285,11 @@ func (s *graphjinService) checkOutcome(ctx context.Context, row map[string]any, 
 	id := stringMapValue(row, "id")
 	exp := expectationFromRow(row)
 	identityID, identityRole := stringMapValue(row, "owner_id"), stringMapValue(row, "owner_role")
-	if runAs := stringMapValue(row, "run_as_id"); runAs != "" {
-		identityID, identityRole = runAs, stringMapValue(row, "run_as_role")
+	runAs := stringMapValue(row, "run_as_id")
+	if runAs != "" {
+		identityRole = stringMapValue(row, "run_as_role")
 	}
-	checkCtx := s.ownerContext(context.WithoutCancel(ctx), identityID, identityRole, stringMapValue(row, "account_id"))
+	checkCtx := s.runOwnerContext(context.WithoutCancel(ctx), identityID, identityRole, stringMapValue(row, "account_id"), runAs)
 	status, observedText := outcomeError, ""
 	var observed float64
 	if exp == nil {

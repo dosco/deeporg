@@ -17,7 +17,7 @@ import (
 	"sync"
 	"time"
 
-	gjagent "github.com/dosco/graphjin/agent/v3"
+	gjagent "github.com/dosco/graphjin/agent/v4"
 )
 
 type RunOptions struct {
@@ -1080,6 +1080,7 @@ func (r Runner) runEpisode(ctx context.Context, client HTTPDoer, instance Instan
 		headers["X-User-Role"] = role
 		if role == "anon" {
 			delete(headers, "X-User-ID")
+			delete(headers, "Authorization")
 			delete(headers, "X-Account-ID")
 		}
 	}

@@ -5,8 +5,7 @@ import (
 	"encoding/json"
 	"testing"
 
-	gjagent "github.com/dosco/graphjin/agent/v3"
-	"github.com/spf13/viper"
+	gjagent "github.com/dosco/graphjin/agent/v4"
 )
 
 // Workstream C: server-side settings (serv.Config) are first-class in the same
@@ -31,22 +30,6 @@ func TestServConfigMap_RedactsSecretsAndExposesSettings(t *testing.T) {
 	blob, _ := json.Marshal(m)
 	if bytesContains(blob, "jwt-signing-secret") {
 		t.Fatalf("serv config map leaked the JWT secret: %s", blob)
-	}
-}
-
-func TestServConfigMap_ReportsKeystoreWithoutTheKey(t *testing.T) {
-	conf := &Config{}
-	if got := servConfigMap(conf)["secrets_keystore_configured"]; got != false {
-		t.Fatalf("secrets_keystore_configured = %v without a key, want false", got)
-	}
-	conf.Secrets.Keystore.Key = "keystore-key-value"
-	m := servConfigMap(conf)
-	if got := m["secrets_keystore_configured"]; got != true {
-		t.Fatalf("secrets_keystore_configured = %v with a key, want true", got)
-	}
-	blob, _ := json.Marshal(m)
-	if bytesContains(blob, "keystore-key-value") {
-		t.Fatalf("serv config map leaked the keystore key: %s", blob)
 	}
 }
 
@@ -86,18 +69,17 @@ func TestClassifyConfigUpdateImpact(t *testing.T) {
 	}
 }
 
-func TestHandleUpdateCurrentConfig_ServAgentPatchHotAppliesAndPersists(t *testing.T) {
+func TestHandleUpdateCurrentConfig_ServAgentPatchHotApplies(t *testing.T) {
 	dbPath := createSQLiteDBFile(t, "serv.sqlite3", true)
-	v := viper.New()
-	ms := newTransactionalConfigMCPServerWithOptions(t, dbPath, false, v)
+	ms := newTransactionalConfigMCPServer(t, dbPath)
 	limiter, err := ms.service.providerAgentRateLimiter(gjagent.RateLimitConfig{RequestsPerMinute: 5})
 	if err != nil {
 		t.Fatalf("seed provider limiter: %v", err)
 	}
 
-	res, err := ms.handleUpdateCurrentConfig(context.Background(), newToolRequest(map[string]any{
+	res, err := previewAndApply(t, ms, newToolRequest(map[string]any{
 		"serv": map[string]any{
-			"agent": map[string]any{"model": "gpt-hot", "response_format": "json_object", "service_tier": "flex", "max_steps": float64(11), "rate_limit": map[string]any{"requests_per_minute": float64(25), "tokens_per_minute": float64(64000)}},
+			"agent": map[string]any{"model": "gpt-hot", "structured_output_mode": "json_object", "service_tier": "flex", "max_steps": float64(11), "rate_limit": map[string]any{"requests_per_minute": float64(25), "tokens_per_minute": float64(64000)}},
 		},
 	}))
 	if err != nil {
@@ -120,13 +102,8 @@ func TestHandleUpdateCurrentConfig_ServAgentPatchHotAppliesAndPersists(t *testin
 	if got := ms.service.conf().Serv.Agent.MaxSteps; got != 11 {
 		t.Fatalf("agent.max_steps not applied live, got %d", got)
 	}
-	if got := ms.service.conf().Serv.Agent.ResponseFormat; got != "json_object" {
-		t.Fatalf("agent.response_format not applied live, got %q", got)
-	}
-	// The deprecated alias still resolves to a canonical mode, so the runtime
-	// reads one value regardless of which key the operator patched.
 	if got := ms.service.conf().Serv.Agent.StructuredOutputMode; got != "json_object" {
-		t.Fatalf("legacy response_format did not resolve to a mode, got %q", got)
+		t.Fatalf("structured output mode was not applied, got %q", got)
 	}
 	if got := ms.service.conf().Serv.Agent.ServiceTier; got != gjagent.ServiceTierFlex {
 		t.Fatalf("agent.service_tier not applied live, got %q", got)
@@ -137,21 +114,14 @@ func TestHandleUpdateCurrentConfig_ServAgentPatchHotAppliesAndPersists(t *testin
 	if got := limiter.Config(); got.RequestsPerMinute != 25 || got.TokensPerMinute != 64000 {
 		t.Fatalf("running provider limiter not hot-updated: %+v", got)
 	}
-	// Persisted into viper so a save writes it. viper stores the struct under
-	// "agent" (dotted traversal into a struct value is unsupported), mirroring
-	// how the existing code persists "mcp".
-	staged, ok := v.Get("agent").(AgentConfig)
-	if !ok || staged.Model != "gpt-hot" || staged.ResponseFormat != "json_object" || staged.ServiceTier != gjagent.ServiceTierFlex || staged.RateLimit.RequestsPerMinute != 25 || staged.RateLimit.TokensPerMinute != 64000 {
-		t.Fatalf("agent not staged into viper for persistence, got %#v", v.Get("agent"))
-	}
+
 }
 
 func TestHandleUpdateCurrentConfig_ServRateLimiterPatchReportsRestart(t *testing.T) {
 	dbPath := createSQLiteDBFile(t, "serv2.sqlite3", true)
-	v := viper.New()
-	ms := newTransactionalConfigMCPServerWithOptions(t, dbPath, false, v)
+	ms := newTransactionalConfigMCPServer(t, dbPath)
 
-	res, err := ms.handleUpdateCurrentConfig(context.Background(), newToolRequest(map[string]any{
+	res, err := previewAndApply(t, ms, newToolRequest(map[string]any{
 		"serv": map[string]any{
 			"rate_limiter": map[string]any{"rate": float64(42), "bucket": float64(7)},
 		},

@@ -27,9 +27,6 @@ func TestRegistryCompleteness(t *testing.T) {
 			if _, ok := Lookup(kind, def.Key); !ok {
 				t.Fatalf("lookup failed for %s.%s", kind, def.Key)
 			}
-			_ = def.Default(ModeDev)
-			_ = def.Default(ModeProd)
-			_ = def.Default(ModeAgentic)
 		}
 	}
 }
@@ -67,7 +64,7 @@ func TestAPICapabilitiesUseRuntimeEnforcement(t *testing.T) {
 		}
 	}
 	deleteDef, _ := Lookup(KindAPI, KeyAPIDelete)
-	if deleteDef.Default(ModeDev) || deleteDef.Default(ModeProd) || deleteDef.Default(ModeAgentic) || !deleteDef.ReadOnlyBlocks || deleteDef.Severity != "critical" {
+	if deleteDef.DefaultAgentic || !deleteDef.ReadOnlyBlocks || deleteDef.Severity != "critical" {
 		t.Fatalf("unsafe api.delete definition: %+v", deleteDef)
 	}
 }

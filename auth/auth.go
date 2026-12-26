@@ -1,36 +1,8 @@
 // Package auth provides an API to use GraphJin serv auth handles with your own application. Works with routers like chi and http mux.
 // For detailed documentation visit https://deeporg.io
 //
-// Example usage:
-/*
-	package main
-
-	import (
-		"net/http"
-		"path/filepath"
-		"github.com/go-chi/chi"
-		"github.com/dosco/graphjin/serv/v3"
-		"github.com/dosco/graphjin/auth/v3"
-	)
-
-	func main() {
-		conf, err := serv.ReadInConfig(filepath.Join("./config", serv.GetConfigName()))
-		if err != nil {
-			panic(err)
-		}
-
-		useAuth, err := auth.NewAuth(conf.Auth, log, auth.Options{AuthFailBlock: true})
-		if err != nil {
-			panic(err)
-		}
-
-		r := chi.NewRouter()
-		r.Use(useAuth)
-		r.Get("/user", userInfo)
-
-		http.ListenAndServe(":8080", r)
-	}
-*/
+// Configure the provider from the embedding application and pass its
+// verified handler to the router.
 package auth
 
 import (
@@ -42,20 +14,17 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/dosco/graphjin/core/v3"
+	"github.com/dosco/graphjin/core/v4"
 	"go.uber.org/zap"
 	"go.uber.org/zap/zapcore"
 
-	"github.com/dosco/graphjin/auth/v3/provider"
+	"github.com/dosco/graphjin/auth/v4/provider"
 )
 
 type JWTConfig = provider.JWTConfig
 
 // Auth struct contains authentication related config values used by the GraphJin service
 type Auth struct {
-	// Enable development mode used to set credentials in the header and vars for testing
-	Development bool `jsonschema:"title=Development Mode,default=false"`
-
 	// Name is a friendly name for this auth config
 	Name string
 
@@ -157,31 +126,25 @@ func NewAuthHandlerFunc(ac Auth) (HandlerFunc, error) {
 	var h HandlerFunc
 	var err error
 
-	switch ac.Development {
-	case true:
-		h, err = SimpleHandler(ac)
+	switch ac.Type {
+	case "jwt":
+		h, err = JwtHandler(ac)
+
+	case "header":
+		h, err = HeaderHandler(ac)
+
+	// case "magiclink":
+	// 	h, err = MagicLinkHandler(ac, next)
+
+	case "", "none":
+		h, err = NoAuth()
 
 	default:
-		switch ac.Type {
-		case "jwt":
-			h, err = JwtHandler(ac)
+		return nil, fmt.Errorf("auth: unknown auth type: %s", ac.Type)
+	}
 
-		case "header":
-			h, err = HeaderHandler(ac)
-
-		// case "magiclink":
-		// 	h, err = MagicLinkHandler(ac, next)
-
-		case "", "none":
-			h, err = NoAuth()
-
-		default:
-			return nil, fmt.Errorf("auth: unknown auth type: %s", ac.Type)
-		}
-
-		if err != nil {
-			return nil, fmt.Errorf("%s: %s", ac.Type, err.Error())
-		}
+	if err != nil {
+		return nil, fmt.Errorf("%s: %s", ac.Type, err.Error())
 	}
 	return h, err
 }
@@ -251,36 +214,6 @@ func NewAuth(ac Auth, log *zap.Logger, opt Options, hFn ...HandlerFunc) (
 		})
 
 		return ah
-	}, nil
-}
-
-// SimpleHandler is a simple auth handler that sets the user ID, provider and role
-func SimpleHandler(ac Auth) (HandlerFunc, error) {
-	return func(_ http.ResponseWriter, r *http.Request) (context.Context, error) {
-		c := r.Context()
-
-		userIDProvider := r.Header.Get("X-User-ID-Provider")
-		if userIDProvider != "" {
-			c = context.WithValue(c, core.UserIDProviderKey, userIDProvider)
-		}
-
-		userID := r.Header.Get("X-User-ID")
-		if userID != "" {
-			c = context.WithValue(c, core.UserIDKey, userID)
-		}
-
-		userRole := r.Header.Get("X-User-Role")
-		if userRole != "" && !core.IsReservedRoleName(userRole) {
-			c = context.WithValue(c, core.UserRoleKey, userRole)
-			c = context.WithValue(c, core.IdentityRolesKey, []string{userRole})
-		}
-
-		accountID := r.Header.Get("X-Account-ID")
-		if accountID != "" {
-			c = context.WithValue(c, core.IdentityVarsKey, map[string]interface{}{"account_id": accountID})
-		}
-
-		return c, nil
 	}, nil
 }
 

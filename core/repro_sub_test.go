@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dosco/graphjin/core/v3"
+	"github.com/dosco/graphjin/core/v4"
 	_ "github.com/mattn/go-sqlite3"
 )
 
@@ -47,8 +47,7 @@ func TestReproSubHang(t *testing.T) {
 	}`
 
 	conf := &core.Config{
-		DBType:           "sqlite",
-		DisableAllowList: true,
+		Sources:          []core.SourceConfig{{Name: "default", Kind: "database", Type: "sqlite", Access: core.SourceAccessConfig{Read: "public"}}},
 		SubsPollDuration: 1 * time.Second,
 		SecretKey:        "not_a_real_secret",
 	}
@@ -103,15 +102,11 @@ func TestSubscriptionRoleQueryWithNilRequestConfig(t *testing.T) {
 	}
 
 	conf := &core.Config{
-		DBType:           "sqlite",
-		DisableAllowList: true,
-		RolesQuery:       "SELECT * FROM users WHERE id = $user_id",
+		Sources:  []core.SourceConfig{{Name: "default", Kind: "database", Type: "sqlite", Access: core.SourceAccessConfig{Read: "public"}}},
+		Identity: core.IdentityConfig{Query: "SELECT * FROM users WHERE id = $user_id"},
 		Roles: []core.Role{
 			{Name: "disabled_user", Match: "disabled = 1"},
 		},
-	}
-	if err := conf.AddRoleTable("disabled_user", "users", core.Query{}); err != nil {
-		t.Fatal(err)
 	}
 
 	gj, err := core.NewGraphJin(conf, db)
@@ -154,8 +149,7 @@ func TestSubscriptionWhereVariableRejected(t *testing.T) {
 	}
 
 	conf := &core.Config{
-		DBType:           "sqlite",
-		DisableAllowList: true,
+		Sources: []core.SourceConfig{{Name: "default", Kind: "database", Type: "sqlite", Access: core.SourceAccessConfig{Read: "public"}}},
 	}
 	gj, err := core.NewGraphJin(conf, db)
 	if err != nil {
@@ -199,8 +193,7 @@ func TestSubscriptionMemberDone(t *testing.T) {
 		t.Fatal(err)
 	}
 	gj, err := core.NewGraphJin(&core.Config{
-		DBType:           "sqlite",
-		DisableAllowList: true,
+		Sources:          []core.SourceConfig{{Name: "default", Kind: "database", Type: "sqlite", Access: core.SourceAccessConfig{Read: "public"}}},
 		SubsPollDuration: 200 * time.Millisecond,
 	}, db)
 	if err != nil {

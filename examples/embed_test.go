@@ -38,9 +38,6 @@ func TestEmbeddedDemoExcludesLocalRuntimeState(t *testing.T) {
 // path here is one extraction or the eval boot actually needs.
 func TestEmbeddedDemoCarriesEverythingTheDemoNeeds(t *testing.T) {
 	required := []string{
-		"saas-ops/dev.yml",
-		"saas-ops/agentic.yml",
-		"saas-ops/.env.example",
 		"saas-ops/seed/app.js",
 		"saas-ops/seed/watches.yml",
 	}
@@ -51,8 +48,8 @@ func TestEmbeddedDemoCarriesEverythingTheDemoNeeds(t *testing.T) {
 	}
 	// Directories the project boots from; each must exist and carry files.
 	for _, dir := range []string{
-		"saas-ops/schema-ddl", "saas-ops/queries", "saas-ops/workflows",
-		"saas-ops/files", "saas-ops/specs", "saas-ops/seed",
+		"saas-ops/schema-ddl",
+		"saas-ops/files", "saas-ops/seed",
 	} {
 		entries, err := fs.ReadDir(DefaultDemoFS, dir)
 		if err != nil {

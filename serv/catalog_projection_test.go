@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/dosco/graphjin/core/v3"
-	"github.com/dosco/graphjin/core/v3/openapi"
+	"github.com/dosco/graphjin/core/v4"
+	"github.com/dosco/graphjin/core/v4/openapi"
 )
 
 var catalogProjectionQueries = []struct{ name, query string }{
@@ -22,7 +22,7 @@ var catalogProjectionQueries = []struct{ name, query string }{
 func newCatalogProjectionService(t testing.TB, tables int, enabled bool) *graphjinService {
 	t.Helper()
 	svc := newArtifactOverlayTestServiceWithOptions(t, nil, core.ArtifactsConfig{
-		Enabled: enabled, Source: "main", GlobalsPath: ".",
+		Enabled: enabled, Source: "main",
 	}, func(conf *Config) {
 		// Keep connections open so a store probe doesn't reparse the entire
 		// SQLite schema on a new connection for each query.
@@ -164,7 +164,7 @@ func TestCatalogProjectionTracksCallerArtifacts(t *testing.T) {
 
 func TestCatalogProjectionRespectsCallerVisibility(t *testing.T) {
 	svc := newArtifactOverlayTestServiceWithOptions(t, nil, core.ArtifactsConfig{
-		Enabled: true, Source: "main", GlobalsPath: ".",
+		Enabled: true, Source: "main",
 	}, func(conf *Config) {
 		conf.Core.Roles = []core.Role{{Name: "restricted"}}
 		conf.Core.Sources = append(conf.Core.Sources, core.SourceConfig{

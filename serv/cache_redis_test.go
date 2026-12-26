@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dosco/graphjin/core/v3"
+	"github.com/dosco/graphjin/core/v4"
 )
 
 func TestCacheEntry_Serialization(t *testing.T) {
@@ -110,11 +110,11 @@ func TestRedisCache_FilterExcludedTables(t *testing.T) {
 	}
 
 	refs := []core.RowRef{
-		{Table: "users", ID: "1"},
-		{Table: "audit_logs", ID: "100"}, // excluded
-		{Table: "products", ID: "5"},
-		{Table: "sessions", ID: "abc"}, // excluded
-		{Table: "orders", ID: "42"},
+		core.DBRowRef("", "users", "1"),
+		core.DBRowRef("", "audit_logs", "100"), // excluded
+		core.DBRowRef("", "products", "5"),
+		core.DBRowRef("", "sessions", "abc"), // excluded
+		core.DBRowRef("", "orders", "42"),
 	}
 
 	filtered := rc.filterExcludedTables(refs)
@@ -190,8 +190,8 @@ func TestRedisCache_FilterExcludedTables_Empty(t *testing.T) {
 	}
 
 	refs := []core.RowRef{
-		{Table: "users", ID: "1"},
-		{Table: "products", ID: "5"},
+		core.DBRowRef("", "users", "1"),
+		core.DBRowRef("", "products", "5"),
 	}
 
 	filtered := rc.filterExcludedTables(refs)
@@ -420,8 +420,8 @@ func TestRedisCache_FilterExcludedTables_AllExcluded(t *testing.T) {
 	}
 
 	refs := []core.RowRef{
-		{Table: "users", ID: "1"},
-		{Table: "products", ID: "5"},
+		core.DBRowRef("", "users", "1"),
+		core.DBRowRef("", "products", "5"),
 	}
 
 	filtered := rc.filterExcludedTables(refs)

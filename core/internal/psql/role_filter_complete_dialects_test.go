@@ -1,7 +1,7 @@
 package psql_test
 
 import (
-	"github.com/dosco/graphjin/core/v3/internal/qcode"
+	"github.com/dosco/graphjin/core/v4/internal/qcode"
 	"testing"
 )
 

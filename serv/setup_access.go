@@ -9,8 +9,8 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/dosco/graphjin/auth/v3"
-	"github.com/dosco/graphjin/core/v3"
+	"github.com/dosco/graphjin/auth/v4"
+	"github.com/dosco/graphjin/core/v4"
 	"gopkg.in/yaml.v3"
 )
 
@@ -130,7 +130,7 @@ func (s *graphjinService) databaseTables(source core.SourceConfig) []map[string]
 // every table that is not for everyone; a table it leaves out is for everyone.
 func (s *graphjinService) setupAccess(w http.ResponseWriter, r *http.Request, ah auth.HandlerFunc) {
 	if !s.storeBacked() {
-		writeJSONStatus(w, http.StatusNotFound, map[string]any{"error": "this server is set up through its config files"})
+		writeJSONStatus(w, http.StatusNotFound, map[string]any{"error": "database setup is unavailable for this server"})
 		return
 	}
 	ctx, ok := s.setupAdminContext(w, r, ah)

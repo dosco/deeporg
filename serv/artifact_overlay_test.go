@@ -11,14 +11,13 @@ import (
 	"testing"
 	"time"
 
-	gjagent "github.com/dosco/graphjin/agent/v3"
-	"github.com/dosco/graphjin/core/v3"
-	"github.com/spf13/afero"
+	gjagent "github.com/dosco/graphjin/agent/v4"
+	"github.com/dosco/graphjin/core/v4"
 )
 
 func newArtifactOverlayTestService(t *testing.T, files map[string]string) *graphjinService {
 	t.Helper()
-	return newArtifactOverlayTestServiceWithArtifacts(t, files, core.ArtifactsConfig{Enabled: true, Source: "main", GlobalsPath: "."})
+	return newArtifactOverlayTestServiceWithArtifacts(t, files, core.ArtifactsConfig{Enabled: true, Source: "main"})
 }
 
 func newArtifactOverlayTestServiceWithArtifacts(t *testing.T, files map[string]string, artifacts core.ArtifactsConfig) *graphjinService {
@@ -48,33 +47,30 @@ func newArtifactOverlayTestServiceWithOptions(
 		t.Fatalf("close setup db: %v", err)
 	}
 
-	mem := afero.NewMemMapFs()
+	mem := &fixtureAssets{}
 	for path, body := range files {
-		if err := afero.WriteFile(mem, path, []byte(body), 0o644); err != nil {
+		if err := mem.Put(path, []byte(body)); err != nil {
 			t.Fatalf("write %s: %v", path, err)
 		}
 	}
-	fs := newAferoFS(mem, "/")
+	fs := mem
 	conf := &Config{
 		Core: core.Config{
-			DBType:     "sqlite",
-			Mode:       "agentic",
-			Production: false,
+			Mode: "agentic",
 			Sources: []core.SourceConfig{
 				{Name: "main", Kind: "database", Type: "sqlite", Path: dbPath, Default: true, Access: core.SourceAccessConfig{Read: core.AccessModePublic}},
 			},
 			Artifacts: artifacts,
 		},
 		Serv: Serv{
-			Production: false,
-			ConfigPath: tmp,
-			MCP:        MCPConfig{AllowWorkflowUpdates: true, AllowWorkflowExecution: true},
+			DataDir: tmp,
+			MCP:     MCPConfig{AllowWorkflowUpdates: true},
 		},
 	}
 	if configure != nil {
 		configure(conf)
 	}
-	svc, err := newGraphJinService(conf, nil, OptionSetFS(fs))
+	svc, err := newGraphJinService(conf, nil, withFixtureAssets(fs))
 	if err != nil {
 		t.Fatalf("new service: %v", err)
 	}
@@ -93,36 +89,26 @@ func artifactUserCtx(userID string) context.Context {
 	})
 }
 
-func TestSavedQueryAutoSaveUsesUserArtifactWhenConfigured(t *testing.T) {
-	svc := newArtifactOverlayTestServiceWithOptions(t, nil, core.ArtifactsConfig{
-		Enabled: true, Source: "main", GlobalsPath: ".",
-	}, func(conf *Config) {
-		conf.Core.Mode = "dev"
-	})
+func TestDynamicQueriesNeverSaveImplicitly(t *testing.T) {
+	svc := newArtifactOverlayTestService(t, nil)
 	ctx := artifactUserCtx("user_1")
-	res, err := svc.gj().GraphQL(ctx, `query auto_users { users(order_by: { id: asc }) { id name } }`, nil, &core.RequestConfig{})
-	if err != nil || len(res.Errors) != 0 {
-		t.Fatalf("GraphQL auto save: err=%v errors=%+v", err, res.Errors)
+	for _, query := range []string{"query same { users { id } }", "query same { users { name } }"} {
+		res, err := svc.gj().GraphQL(ctx, query, nil, &core.RequestConfig{})
+		if err != nil || len(res.Errors) != 0 {
+			t.Fatalf("dynamic query: %v %+v", err, res)
+		}
 	}
-	if _, ok, err := svc.userArtifactRow(ctx, artifactKindSavedQuery, "auto_users"); err != nil || !ok {
-		t.Fatalf("expected saved query artifact, ok=%v err=%v", ok, err)
+	if _, ok, err := svc.userArtifactRow(ctx, artifactKindSavedQuery, "same"); err != nil || ok {
+		t.Fatalf("query persisted: %v %v", ok, err)
 	}
-	if ok, _ := svc.fs.Exists("/queries/auto_users.gql"); ok {
-		t.Fatal("user-scoped auto-save should not write global query file")
-	}
-
-	_, err = svc.gj().GraphQL(context.Background(), `query global_users { users(order_by: { id: asc }) { id name } }`, nil, &core.RequestConfig{})
-	if err != nil {
-		t.Fatalf("GraphQL global fallback save: %v", err)
-	}
-	if ok, _ := svc.fs.Exists("/queries/global_users.gql"); !ok {
-		t.Fatal("anonymous dev auto-save should write global query file")
+	if ok, _ := svc.fs.Exists("/queries/same.gql"); ok {
+		t.Fatal("disk query created")
 	}
 }
 
-func TestArtifactOwnerCapBlocksDirectWritesButLearningNoOps(t *testing.T) {
+func TestArtifactOwnerCapBlocksNewWritesButAllowsUpdates(t *testing.T) {
 	svc := newArtifactOverlayTestServiceWithArtifacts(t, nil, core.ArtifactsConfig{
-		Enabled: true, Source: "main", GlobalsPath: ".", MaxPerOwner: 2,
+		Enabled: true, Source: "main", MaxPerOwner: 2,
 	})
 	ctx := artifactUserCtx("user_1")
 	if _, err := svc.saveUserArtifact(ctx, artifactKindSavedQuery, "query_one", `query query_one { users { id } }`, nil); err != nil {
@@ -142,30 +128,6 @@ func TestArtifactOwnerCapBlocksDirectWritesButLearningNoOps(t *testing.T) {
 		t.Fatalf("update at cap: %v", err)
 	}
 
-	handled, err := svc.saveSavedQueryArtifactOrFallback(ctx, core.SavedQuerySaveRequest{
-		Name:      "learned_query",
-		Operation: "query",
-		Query:     []byte(`query learned_query { users { id } }`),
-	})
-	if err != nil || !handled {
-		t.Fatalf("learning at cap: handled=%v err=%v", handled, err)
-	}
-	if _, ok, err := svc.userArtifactRow(ctx, artifactKindSavedQuery, "learned_query"); err != nil || ok {
-		t.Fatalf("learning must stop without writing at cap: ok=%v err=%v", ok, err)
-	}
-	if svc.runtimeEvents == nil {
-		t.Fatal("runtime event store is not initialized")
-	}
-	sawCapEvent := false
-	for _, row := range svc.runtimeEvents.Rows(context.Background(), svc.runtimeCurrentStatus()) {
-		if row["kind"] == runtimeKindEvent && row["error_code"] == "artifact_owner_cap_reached" {
-			sawCapEvent = true
-			break
-		}
-	}
-	if !sawCapEvent {
-		t.Fatal("learning no-op did not emit artifact_owner_cap_reached runtime event")
-	}
 }
 
 func TestUserArtifactSavedQueryOverridesGlobalOnlyForOwner(t *testing.T) {
@@ -394,8 +356,8 @@ func TestArtifactNanoProjectionScopesRowsAndHidesRawOwnerIDs(t *testing.T) {
 			content_truncated
 		}
 	}`)
-	if !artifactRowsContain(userRows, "private_query") || !artifactRowsContain(userRows, "global_query") {
-		t.Fatalf("owner should see private and global artifact rows, got %+v", userRows)
+	if !artifactRowsContain(userRows, "private_query") || artifactRowsContain(userRows, "global_query") {
+		t.Fatalf("owner should see only private artifact rows, got %+v", userRows)
 	}
 	private := artifactRowByName(userRows, "private_query")
 	if private["visibility"] != "user" {
@@ -410,8 +372,8 @@ func TestArtifactNanoProjectionScopesRowsAndHidesRawOwnerIDs(t *testing.T) {
 			visibility
 		}
 	}`)
-	if artifactRowsContain(otherRows, "private_query") || !artifactRowsContain(otherRows, "global_query") {
-		t.Fatalf("other user should see only global artifact rows, got %+v", otherRows)
+	if artifactRowsContain(otherRows, "private_query") || artifactRowsContain(otherRows, "global_query") {
+		t.Fatalf("other user should see no artifact rows, got %+v", otherRows)
 	}
 
 	res, err := svc.gj().GraphQL(ctx, `query { gj_artifacts { owner_id account_id owner_ref account_ref } }`, nil, &core.RequestConfig{})
@@ -456,7 +418,7 @@ func TestArtifactNanoProjectionRefreshesAfterMutation(t *testing.T) {
 
 func TestArtifactProjectionLoadsPastGraphQLDefaultLimit(t *testing.T) {
 	svc := newArtifactOverlayTestServiceWithOptions(t, nil, core.ArtifactsConfig{
-		Enabled: true, Source: "main", GlobalsPath: ".",
+		Enabled: true, Source: "main",
 	}, func(conf *Config) {
 		conf.Core.DefaultLimit = 2
 	})
@@ -575,7 +537,7 @@ func TestArtifactProjectionCapsJSONFieldsButStoreKeepsFull(t *testing.T) {
 
 func TestArtifactProjectionHonorsConfiguredCap(t *testing.T) {
 	svc := newArtifactOverlayTestServiceWithArtifacts(t, nil, core.ArtifactsConfig{
-		Enabled: true, Source: "main", GlobalsPath: ".",
+		Enabled: true, Source: "main",
 		ProjectionContentMaxBytes: 64,
 	})
 	ctx := artifactUserCtx("user_1")
@@ -609,7 +571,6 @@ func TestArtifactProjectionSubscriptionCatchesExternalRevision(t *testing.T) {
 	svc := newArtifactOverlayTestServiceWithOptions(t, nil, core.ArtifactsConfig{
 		Enabled:     true,
 		Source:      "main",
-		GlobalsPath: ".",
 		PollSeconds: 1,
 	}, func(conf *Config) {
 		conf.SubsPollDuration = 100 * time.Millisecond

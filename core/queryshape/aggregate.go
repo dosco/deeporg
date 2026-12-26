@@ -6,7 +6,7 @@ import (
 	"errors"
 	"strings"
 
-	"github.com/dosco/graphjin/core/v3/internal/graph"
+	"github.com/dosco/graphjin/core/v4/internal/graph"
 )
 
 // ScalarAggregatePath accepts a read with one table and one native aggregate.

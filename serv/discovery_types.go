@@ -1,8 +1,8 @@
 package serv
 
 import (
-	core "github.com/dosco/graphjin/core/v3"
-	corediscovery "github.com/dosco/graphjin/core/v3/discovery"
+	core "github.com/dosco/graphjin/core/v4"
+	corediscovery "github.com/dosco/graphjin/core/v4/discovery"
 )
 
 type TableIndexEntry struct {
@@ -79,7 +79,6 @@ type NumericStats struct {
 
 type DatabaseOverview struct {
 	Database            string              `json:"database"`
-	AnalyticsMode       bool                `json:"analytics_mode,omitempty"` // Deprecated: reports are detected per selection.
 	TotalTables         int                 `json:"total_tables"`
 	TotalColumns        int                 `json:"total_columns"`
 	ApproxRowTotal      int64               `json:"approx_row_total,omitempty"`
@@ -218,7 +217,6 @@ type TableSampleResult struct {
 	Indexes               []IndexInfo             `json:"indexes,omitempty"`
 	Aggregations          *AggregationInfo        `json:"aggregations,omitempty"`
 	ExampleQueries        []ExampleQuery          `json:"example_queries,omitempty"`
-	AnalyticsModeRules    []string                `json:"analytics_mode_rules,omitempty"` // Deprecated: no longer populated.
 	AggregationHint       string                  `json:"aggregation_hint,omitempty"`
 	TemporalFilterWarning string                  `json:"temporal_filter_warning,omitempty"`
 

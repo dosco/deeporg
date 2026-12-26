@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	gjagent "github.com/dosco/graphjin/agent/v3"
+	gjagent "github.com/dosco/graphjin/agent/v4"
 )
 
 // A follow-up the lead schedules runs once in its conversation, with the

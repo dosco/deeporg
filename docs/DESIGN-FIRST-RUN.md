@@ -1,5 +1,7 @@
 # First-Run Setup Design
 
+> Historical design for version 3. DeepORG 4 starts with a new database and uses `sources` for every provider. See the [configuration reference](../CONFIG.md) for current instructions.
+
 Status: proposal, not implemented. Written 2026-11-24.
 
 ## The goal

@@ -1,67 +1,27 @@
 ---
 title: "Saved Queries"
-description: "Use reviewed operation files as the production contract."
+description: "Run dynamic queries and deliberately save work for your own account."
 nav_group: "start"
 doc_kind: "guide"
 weight: 40
 ---
 
-## Why saved queries matter
+## Run a query
 
-In development, DeepORG can accept dynamic GraphQL. In production, the secure default is to execute reviewed saved operations. This keeps the runtime shape fixed while still letting clients pass variables.
+The agent can write a new query for each question. DeepORG checks your membership and applies your account’s roles, row filters and source permissions when it runs. A query name helps you recognize the operation. Giving it a name never saves it or gives it permission to run.
+
+For example, a member of account `42` can send a signed request to `POST /api/v1/accounts/42/graphql` with this query if their role can read the table.
 
 ```graphql
-# queries/products.graphql
-query Products($limit: Int) {
-  products(limit: $limit, order_by: { id: asc }) {
-    id
-    name
-  }
+query RecentOrders {
+  orders(limit: 5, order_by: { id: desc }) { id total }
 }
 ```
 
-The client calls the saved operation by name rather than sending a new query body.
+You can change the fields and reuse the name. The server compiles the new text and checks access again. A request without an account prefix uses your home account. See [Accounts](/start/accounts/) for switching and the unified inbox.
 
-Saved operations can be namespaced when a deployment needs separate surfaces for web clients, internal jobs, and agents. The allow-list loader stores the compiled operation and invalidates cached compiled state when the operation changes.
+## Save work you want to reuse
 
-Config files under `queries/` are global saved queries. When artifacts are enabled (the `dev`/`agentic` default) and a request has `user_id`, `gj_artifacts` becomes a user-scoped overlay: execution resolves the user's `kind = "saved_query"` artifact first, then falls back to the global file. Fragments use the same rule under `queries/fragments/`.
+If your role permits it, save a query as a `saved_query` in [`gj_artifacts`](/agentic/artifacts/). Fragments and workflows also live in the database. Another person can use the same name without changing your work. A saved query still runs with the caller’s current permissions. Watches that refer to a saved subscription resolve it as the watch owner.
 
-{{< verified by="TestAllowList" file="tests/core_test.go" line="92" >}}
-{{< verified by="TestGetByNameAllowsNamespacedQueries" file="core/internal/allow/allow_test.go" line="68" >}}
-{{< verified by="TestUserArtifactSavedQueryOverridesGlobalOnlyForOwner" file="serv/artifact_overlay_test.go" line="94" >}}
-
-## Production call shape
-
-```bash
-curl http://localhost:8080/api/v1/rest/Products \
-  -H 'content-type: application/json' \
-  -d '{"limit":10}'
-```
-
-The exact route shape depends on the service mode and client, but the important contract is the same: the caller supplies a saved name plus variables, not new GraphQL text.
-
-For MCP clients, prefer saved-query execution tools when a production server disables raw GraphQL.
-
-REST saved-query routes, MCP `execute_saved_query`, and MCP catalog discovery all use the same merged resolver. The server-side agent's catalog leaves saved queries out: it authors every query itself. A user artifact can override a global saved query for that caller without changing another caller's result.
-
-## What this protects
-
-- Query shape changes require code review.
-- RBAC and allow-list checks run against known operations.
-- Agents can discover approved capabilities without inventing arbitrary operations.
-- Variables still keep the operation reusable.
-
-## Authoring checklist
-
-| Check | Why |
-| --- | --- |
-| Give the operation a clear name | Logs, cache keys, metrics, and client code become easier to inspect. |
-| Add `order_by` when order matters | Tests and pagination stay deterministic across dialects. |
-| Keep variables scalar or input values | DeepORG validates the query shape before runtime variable values arrive. |
-| Include cursors as returned values | Cursor strings are opaque and must be replayed unchanged. |
-
-## Related controls
-
-Saved queries fit with [role-based access control](/configure/auth-rbac/), [production recommendations](/configure/environment-production/), and [MCP execution](/agentic/mcp/).
-
-For DB-backed user edits and dev-mode fallback behavior, see [Artifacts Overlay](/agentic/artifacts/).
+There is no query directory to deploy or synchronize. A fresh installation never imports old query files. To repeat a report and deliver the result to teammates, set up a [routine](/start/deploy/#set-up-your-first-routine).

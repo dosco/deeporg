@@ -15,9 +15,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dosco/graphjin/auth/v3"
-	"github.com/dosco/graphjin/core/v3"
-	"github.com/dosco/graphjin/core/v3/openapi"
+	"github.com/dosco/graphjin/auth/v4"
+	"github.com/dosco/graphjin/core/v4"
+	"github.com/dosco/graphjin/core/v4/openapi"
 	jwt "github.com/golang-jwt/jwt/v5"
 )
 
@@ -38,31 +38,26 @@ func TestOpenAPIRequestCredentialsHTTP(t *testing.T) {
 		_ = json.NewEncoder(w).Encode(map[string]any{"id": "1", "name": token})
 	}))
 	defer upstream.Close()
-	specDir := t.TempDir()
 	spec, err := os.ReadFile(filepath.Join("..", "core", "openapi", "testdata", "generic_mutations.yaml"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	spec = bytes.ReplaceAll(spec, []byte("/widgets/{id}"), []byte("/widgets/{widgetId}"))
 	spec = bytes.ReplaceAll(spec, []byte("name: id, in: path"), []byte("name: widgetId, in: path"))
-	for _, name := range []string{"personal", "joined"} {
-		if err := os.WriteFile(filepath.Join(specDir, name+".yaml"), spec, 0600); err != nil {
-			t.Fatal(err)
-		}
-	}
 	svc := newControlPlaneGraphQLTestServiceWithConfig(t, MCPConfig{AllowRawQueries: true, AllowMutations: true}, createSourceModeHTTPDB(t), func(conf *Config) {
+		conf.Core.Mode = "agentic"
 		conf.Core.Roles = []core.Role{{Name: "member"}}
 		authConfig := openapi.AuthConfig{Scheme: "bearer", TokenFromRequest: &openapi.TokenFromRequest{Header: "X-Workspace-Token"}}
 		conf.Core.Sources = append(conf.Core.Sources, core.SourceConfig{
-			Name: "workspace", Kind: "api", SpecsDir: specDir,
+			Name: "workspace", Kind: "api",
 			Capabilities: map[string]bool{"api.read": true, "api.write": true},
 			Access:       core.SourceAccessConfig{Read: core.AccessModeAuthenticated, Write: core.AccessModeAuthenticated},
 			Specs: map[string]openapi.SpecConfig{
-				"personal": {BaseURL: upstream.URL, Auth: authConfig, Operations: map[string]openapi.OperationOverride{
+				"personal": {Document: string(spec), BaseURL: upstream.URL, Auth: authConfig, Operations: map[string]openapi.OperationOverride{
 					"getWidget":    {ExposeAs: "personal_widget", ExposeTopLevel: true},
 					"createWidget": {ExposeAs: "create_personal_widget", ExposeMutation: true, AllowedRoles: []string{"member"}},
 				}},
-				"joined": {BaseURL: upstream.URL, Auth: authConfig, Joins: map[string]openapi.JoinConfig{
+				"joined": {Document: string(spec), BaseURL: upstream.URL, Auth: authConfig, Joins: map[string]openapi.JoinConfig{
 					"getWidget": {ParentTable: "users", ParentColumn: "id", Param: "widgetId", ExposeAs: "personal_profile"},
 				}},
 			},

@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dosco/graphjin/core/v3"
+	"github.com/dosco/graphjin/core/v4"
 )
 
 func TestWorkflowRegistryReusesSnapshotWhenFilesAreUnchanged(t *testing.T) {

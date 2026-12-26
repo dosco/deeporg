@@ -7,13 +7,10 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"io/fs"
-	"os"
-	"path/filepath"
 	"strings"
 	"time"
 
-	"github.com/dosco/graphjin/core/v3"
+	"github.com/dosco/graphjin/core/v4"
 )
 
 const artifactsRootTable = "gj_artifacts"
@@ -132,33 +129,7 @@ func (h artifactControlPlane) mutateRow(ctx context.Context, root core.ManagedMu
 }
 
 func (h artifactControlPlane) artifactRows(ctx context.Context) ([]map[string]any, error) {
-	var rows []map[string]any
-	dbRows, err := h.dbArtifactRows(ctx)
-	if err != nil {
-		return nil, err
-	}
-	rows = append(rows, dbRows...)
-
-	seen := make(map[string]struct{}, len(dbRows))
-	for _, row := range dbRows {
-		if name, _ := row["name"].(string); name != "" {
-			kind, _ := row["kind"].(string)
-			seen[artifactOverlayKey(kind, name)] = struct{}{}
-		}
-	}
-	globalRows, err := h.globalArtifactRows()
-	if err != nil {
-		return nil, err
-	}
-	for _, row := range globalRows {
-		name, _ := row["name"].(string)
-		kind, _ := row["kind"].(string)
-		if _, ok := seen[artifactOverlayKey(kind, name)]; ok {
-			continue
-		}
-		rows = append(rows, row)
-	}
-	return rows, nil
+	return h.dbArtifactRows(ctx)
 }
 
 func ownsArtifactRow(row map[string]any, userID, accountID string) bool {
@@ -180,10 +151,17 @@ func (h artifactControlPlane) dbArtifactRows(ctx context.Context) ([]map[string]
 	admin := s.identityRoleIsAdmin(ctx)
 	where := `where: { owner_id: { eq: $owner_id } }`
 	vars := map[string]any{"owner_id": userID}
-	if admin {
+	if s.workspaceDirectory != nil {
+		where = `where: { account_id: { eq: $work_account } }`
+		vars = map[string]any{"work_account": workAccountID(ctx)}
+		if !admin {
+			where = `where: { account_id: { eq: $work_account }, or: [{ owner_id: { eq: $owner_id } }, { visibility: { eq: "account" } }] }`
+			vars["owner_id"] = userID
+		}
+	} else if admin {
 		where = ""
 		vars = nil
-	} else if accountID, ok := identityVarString(ctx, "account_id"); ok {
+	} else if accountID := workAccountID(ctx); accountID != "" {
 		where = `where: { or: [{ owner_id: { eq: $owner_id } }, { and: [{ visibility: { eq: "account" } }, { account_id: { eq: $account_id } }] }, { and: [{ visibility: { eq: "account" } }, { account_id: { eq: "" } }] }] }`
 		vars["account_id"] = accountID
 	} else {
@@ -200,7 +178,7 @@ func (h artifactControlPlane) dbArtifactRows(ctx context.Context) ([]map[string]
 			continue
 		}
 		accountID := stringMapValue(row, "account_id")
-		callerAccount, _ := identityVarString(ctx, "account_id")
+		callerAccount := workAccountID(ctx)
 		visible := admin || ownsArtifactRow(row, userID, callerAccount) || (visibility == "account" && (accountID == "" || accountID == callerAccount))
 		if s.workspaceDirectory != nil {
 			visible = accountID == callerAccount && (admin || visibility == "account" || matchesThreadOwner(row, userID, callerAccount))
@@ -214,18 +192,7 @@ func (h artifactControlPlane) dbArtifactRows(ctx context.Context) ([]map[string]
 }
 
 func (h artifactControlPlane) allArtifactRowsForProjection(ctx context.Context) ([]map[string]any, error) {
-	dbRows, err := h.dbArtifactRowsForProjection(ctx)
-	if err != nil {
-		return nil, err
-	}
-	globalRows, err := h.globalArtifactRows()
-	if err != nil {
-		return nil, err
-	}
-	rows := make([]map[string]any, 0, len(dbRows)+len(globalRows))
-	rows = append(rows, dbRows...)
-	rows = append(rows, globalRows...)
-	return rows, nil
+	return h.dbArtifactRowsForProjection(ctx)
 }
 
 func (h artifactControlPlane) dbArtifactRowsForProjection(ctx context.Context) ([]map[string]any, error) {
@@ -242,140 +209,6 @@ func (h artifactControlPlane) dbArtifactRowsForProjection(ctx context.Context) (
 		out = append(out, artifactProjectionRow(row, true))
 	}
 	return out, nil
-}
-
-func (h artifactControlPlane) globalArtifactRows() ([]map[string]any, error) {
-	s := h.service
-	if s == nil || s.conf() == nil {
-		return nil, nil
-	}
-	cfg := s.conf().Core.EffectiveArtifactsConfig()
-	root := cfg.GlobalsPath
-	if root == "" {
-		return nil, nil
-	}
-	var out []map[string]any
-	appendRow := func(rel string, b []byte) {
-		rel = filepath.ToSlash(strings.TrimPrefix(rel, "/"))
-		kind := artifactKindFromPath(rel)
-		content := string(b)
-		now := time.Now().UTC().Format(time.RFC3339)
-		out = append(out, map[string]any{
-			"id":               "config:" + rel,
-			"name":             strings.TrimSuffix(filepath.Base(rel), filepath.Ext(rel)),
-			"kind":             kind,
-			"path":             rel,
-			"source":           "config",
-			"visibility":       "global",
-			"read_only":        true,
-			"account_id":       "",
-			"owner_id":         "",
-			"content":          content,
-			"content_json":     nil,
-			"metadata_json":    map[string]any{"path": rel},
-			"content_hash":     hashString(content),
-			"status":           "approved",
-			"target_ref":       "",
-			"tier":             "",
-			"catalog_revision": "",
-			"task_id":          "",
-			"approved_by":      "",
-			"approved_at":      "",
-			"revision":         int64(1),
-			"account_ref":      "",
-			"owner_ref":        "",
-			"created_at":       now,
-			"updated_at":       now,
-		})
-	}
-	if s.fs != nil {
-		for _, dir := range artifactGlobalFSSearchDirs(root) {
-			names, err := s.fs.List(dir)
-			if err != nil {
-				continue
-			}
-			for _, name := range names {
-				path := artifactFSJoin(dir, name)
-				if !artifactGlobalFile(path) {
-					continue
-				}
-				b, err := s.fs.Get(path)
-				if err != nil {
-					return nil, err
-				}
-				appendRow(artifactFSRel(root, path), b)
-			}
-		}
-		if len(out) != 0 {
-			return out, nil
-		}
-	}
-	if !filepath.IsAbs(root) {
-		base, err := s.basePath()
-		if err != nil {
-			return nil, err
-		}
-		root = filepath.Join(base, root)
-	}
-	if _, err := os.Stat(root); err != nil {
-		if os.IsNotExist(err) {
-			return nil, nil
-		}
-		return nil, err
-	}
-	err := filepath.WalkDir(root, func(path string, de fs.DirEntry, err error) error {
-		if err != nil || de.IsDir() || !artifactGlobalFile(path) {
-			return err
-		}
-		b, err := os.ReadFile(path)
-		if err != nil {
-			return err
-		}
-		rel, _ := filepath.Rel(root, path)
-		appendRow(rel, b)
-		return nil
-	})
-	return out, err
-}
-
-func artifactGlobalFSSearchDirs(root string) []string {
-	root = filepath.ToSlash(strings.TrimSpace(root))
-	root = strings.TrimSuffix(root, "/")
-	if root == "" || root == "." {
-		root = "."
-	}
-	return []string{
-		root,
-		artifactFSJoin(root, "queries"),
-		artifactFSJoin(root, "queries/fragments"),
-		artifactFSJoin(root, "workflows"),
-	}
-}
-
-func artifactFSJoin(base, elem string) string {
-	base = filepath.ToSlash(strings.TrimSpace(base))
-	elem = filepath.ToSlash(strings.TrimSpace(elem))
-	switch {
-	case base == "" || base == ".":
-		return elem
-	case base == "/":
-		return "/" + strings.TrimPrefix(elem, "/")
-	default:
-		return strings.TrimSuffix(base, "/") + "/" + strings.TrimPrefix(elem, "/")
-	}
-}
-
-func artifactFSRel(root, path string) string {
-	root = filepath.ToSlash(strings.TrimSpace(root))
-	path = filepath.ToSlash(strings.TrimSpace(path))
-	if root == "" || root == "." || root == "/" {
-		return strings.TrimPrefix(path, "/")
-	}
-	rel, err := filepath.Rel(filepath.FromSlash(root), filepath.FromSlash(path))
-	if err != nil {
-		return strings.TrimPrefix(path, "/")
-	}
-	return filepath.ToSlash(rel)
 }
 
 func (h artifactControlPlane) upsertArtifact(ctx context.Context, root core.ManagedMutationRoot) (map[string]any, error) {
@@ -444,7 +277,7 @@ func (h artifactControlPlane) upsertArtifact(ctx context.Context, root core.Mana
 	if name == "" {
 		return nil, fmt.Errorf("gj_artifacts mutation requires name")
 	}
-	now := time.Now().UTC().Format(time.RFC3339)
+	now := formatWorkflowTime(time.Now().UTC())
 	admin := s.identityRoleIsAdmin(ctx)
 	kind := normalizeArtifactKind(stringInput(root.Input, "kind", "artifact"))
 	if err := s.checkArtifactKindWritable(kind); err != nil {
@@ -468,7 +301,7 @@ func (h artifactControlPlane) upsertArtifact(ctx context.Context, root core.Mana
 	metadataJSON := jsonStringInput(root.Input, "metadata_json")
 	contentHash := artifactContentHash(content, contentJSON)
 	status := "approved"
-	accountID, _ := identityVarString(ctx, "account_id")
+	accountID := workAccountID(ctx)
 	existing, err := s.internalArtifactStoreRow(ctx, id)
 	if err != nil {
 		return nil, err
@@ -539,7 +372,7 @@ func (h artifactControlPlane) deleteArtifact(ctx context.Context, root core.Mana
 	if err != nil {
 		return nil, err
 	}
-	accountID, _ := identityVarString(ctx, "account_id")
+	accountID := workAccountID(ctx)
 	if existing == nil || !s.workspaceRowAllowed(ctx, existing) || (!admin && !ownsArtifactRow(existing, ownerID, accountID)) {
 		return map[string]any{"id": id, "deleted": true}, nil
 	}
@@ -749,7 +582,7 @@ func (s *graphjinService) artifactDB() (*sql.DB, string, string, bool) {
 	if s.runtimeCore() != nil {
 		coreConf = s.runtimeCore()
 	}
-	dbConf := coreConf.Databases[source]
+	dbConf := coreConf.Resolved.Databases[source]
 	dbType := strings.ToLower(dbConf.Type)
 	if dbType == "" {
 		dbType = "postgres"
@@ -1230,29 +1063,6 @@ func safeArtifactIdentity(value string, admin bool) string {
 func artifactID(ownerID, kind, name string) string {
 	sum := sha256.Sum256([]byte(ownerID + ":" + normalizeArtifactKind(kind) + ":" + name))
 	return "artifact:" + hex.EncodeToString(sum[:16])
-}
-
-func artifactGlobalFile(path string) bool {
-	switch strings.ToLower(filepath.Ext(path)) {
-	case ".graphql", ".gql", ".js", ".json", ".yaml", ".yml", ".sql":
-		return true
-	default:
-		return false
-	}
-}
-
-func artifactKindFromPath(path string) string {
-	p := strings.ToLower(filepath.ToSlash(path))
-	switch {
-	case strings.Contains(p, "fragment"):
-		return "fragment"
-	case strings.Contains(p, "workflow"):
-		return "workflow"
-	case strings.Contains(p, "query"), strings.Contains(p, "queries/"):
-		return "saved_query"
-	default:
-		return "artifact"
-	}
 }
 
 func stringInput(input map[string]interface{}, key, def string) string {

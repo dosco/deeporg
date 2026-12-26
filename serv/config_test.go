@@ -6,12 +6,12 @@ import (
 	"testing"
 	"time"
 
-	gjagent "github.com/dosco/graphjin/agent/v3"
+	gjagent "github.com/dosco/graphjin/agent/v4"
 )
 
 func TestNewConfigParsesOpenAPITimeout(t *testing.T) {
 	conf, err := NewConfig(`
-mode: dev
+mode: agentic
 sources:
   - name: upstream
     kind: api
@@ -60,7 +60,7 @@ sources:
 
 func TestNewConfigCatalogEnabledAuto(t *testing.T) {
 	conf, err := NewConfig(`
-mode: dev
+mode: agentic
 sources:
   - name: graphjin
     kind: database
@@ -70,11 +70,9 @@ sources:
 		t.Fatalf("NewConfig: %v", err)
 	}
 	if !conf.Core.CatalogEnabled() {
-		t.Fatal("catalog.enabled: auto should enable catalog outside production")
+		t.Fatal("catalog.enabled: auto should use the agent catalog")
 	}
-	if !conf.Core.CatalogAutoCodeRelationsEnabled() {
-		t.Fatal("catalog.auto_code_relations: auto should follow catalog.enabled")
-	}
+
 }
 
 func TestNewConfigPreservesDottedFeatureCapabilityKeys(t *testing.T) {
@@ -102,32 +100,6 @@ workflows:
 	}
 }
 
-func TestNewConfigCatalogEnabledAutoProduction(t *testing.T) {
-	conf, err := NewConfig(`
-production: true
-sources:
-  - name: graphjin
-    kind: database
-    type: sqlite
-`, "yaml")
-	if err != nil {
-		t.Fatalf("NewConfig: %v", err)
-	}
-	if conf.Core.CatalogEnabled() {
-		t.Fatal("catalog.enabled: auto should disable catalog in production")
-	}
-	if conf.Core.CatalogAutoCodeRelationsEnabled() {
-		t.Fatal("catalog.auto_code_relations: auto should follow catalog.enabled in production")
-	}
-}
-
-func TestGetConfigNameAgentic(t *testing.T) {
-	t.Setenv("GO_ENV", "agentic")
-	if got := GetConfigName(); got != "agentic" {
-		t.Fatalf("GetConfigName() = %q, want agentic", got)
-	}
-}
-
 func TestDiscoveryAndSemanticNestedEnvironmentOverrides(t *testing.T) {
 	t.Setenv("GJ_DISCOVERY_CACHE_ENABLED", "true")
 	t.Setenv("GJ_DISCOVERY_CACHE_PATH", ".graphjin/semantic-smoke")
@@ -139,12 +111,11 @@ func TestDiscoveryAndSemanticNestedEnvironmentOverrides(t *testing.T) {
 	t.Setenv("GJ_CATALOG_SEARCH_SEMANTIC_BASE_URL", "http://127.0.0.1:18081/v1")
 	t.Setenv("GJ_CATALOG_SEARCH_SEMANTIC_DIMENSIONS", "tiny")
 
-	vi := newViperWithDefaults()
-	var conf Config
-	if err := vi.Unmarshal(&conf); err != nil {
+	conf, err := NewConfig("", "yaml")
+	if err != nil {
 		t.Fatal(err)
 	}
-	if err := normalizeDiscoveryAndSemanticConfig(&conf); err != nil {
+	if err := normalizeDiscoveryAndSemanticConfig(conf); err != nil {
 		t.Fatal(err)
 	}
 	if !conf.DiscoveryCache.enabled() || conf.DiscoveryCache.Path != ".graphjin/semantic-smoke" || conf.DiscoveryCache.RefreshInterval.String() != "1h0m0s" {
@@ -159,48 +130,14 @@ func TestDiscoveryAndSemanticNestedEnvironmentOverrides(t *testing.T) {
 func TestAgentModelAndBaseURLEnvironmentOverrides(t *testing.T) {
 	t.Setenv("GJ_AGENT_MODEL", "coffee-agent-smoke-v1")
 	t.Setenv("GJ_AGENT_BASE_URL", "http://127.0.0.1:18081/v1")
-	t.Setenv("GJ_AGENT_RESPONSE_FORMAT", "json_object")
+	t.Setenv("GJ_AGENT_STRUCTURED_OUTPUT_MODE", "json_object")
 
-	vi := newViperWithDefaults()
-	var conf Config
-	if err := vi.Unmarshal(&conf); err != nil {
+	conf, err := NewConfig("", "yaml")
+	if err != nil {
 		t.Fatal(err)
 	}
-	if conf.Agent.Model != "coffee-agent-smoke-v1" || conf.Agent.BaseURL != "http://127.0.0.1:18081/v1" || conf.Agent.ResponseFormat != "json_object" {
+	if conf.Agent.Model != "coffee-agent-smoke-v1" || conf.Agent.BaseURL != "http://127.0.0.1:18081/v1" || conf.Agent.StructuredOutputMode != "json_object" {
 		t.Fatalf("agent environment overrides were not applied: %+v", conf.Agent)
-	}
-}
-
-func TestLegacyProductionDisablesMCPByDefault(t *testing.T) {
-	conf, err := NewConfig(`
-production: true
-`, "yaml")
-	if err != nil {
-		t.Fatalf("NewConfig: %v", err)
-	}
-	if !conf.mcpDisabled() {
-		t.Fatal("legacy production config should disable MCP by default")
-	}
-}
-
-// The API service is an API and nothing else. There used to be a way to turn
-// the MCP server back on in production by writing mcp.disable: false.
-func TestAPIServiceNeverMountsMCP(t *testing.T) {
-	for _, body := range []string{
-		"production: true\nmcp:\n  disable: false\n",
-		"mode: api\nmcp:\n  disable: false\n",
-		"mode: prod\nproduction: false\nmcp:\n  disable: false\n",
-	} {
-		conf, err := NewConfig(body, "yaml")
-		if err != nil {
-			t.Fatalf("NewConfig: %v", err)
-		}
-		if !conf.mcpDisabled() {
-			t.Fatalf("the MCP server is on in the API service:\n%s", body)
-		}
-		if len(mcpToolList(conf)) != 0 {
-			t.Fatalf("MCP tools are listed in the API service:\n%s", body)
-		}
 	}
 }
 
@@ -211,9 +148,8 @@ mode: agentic
 	if err != nil {
 		t.Fatalf("NewConfig: %v", err)
 	}
-	if conf.Core.Mode != "agentic" || conf.Serv.Production || conf.Core.Production {
-		t.Fatalf("agentic mode normalization drift: mode=%q serv_prod=%v core_prod=%v",
-			conf.Core.Mode, conf.Serv.Production, conf.Core.Production)
+	if conf.Core.Mode != "agentic" {
+		t.Fatalf("mode=%q", conf.Core.Mode)
 	}
 	if conf.mcpDisabled() {
 		t.Fatal("agentic config should keep MCP enabled by default")
@@ -228,7 +164,7 @@ agent:
   model: local-model
   api_key_env: GRAPHJIN_AGENT_KEY
   base_url: http://127.0.0.1:11434/v1
-  response_format: json_object
+  structured_output_mode: json_object
   service_tier: flex
   rate_limit:
     requests_per_minute: 30
@@ -244,7 +180,7 @@ agent:
 	if !conf.Agent.Enabled || conf.Agent.Provider != "openai-compatible" || conf.Agent.Model != "local-model" {
 		t.Fatalf("agent provider config drift: %+v", conf.Agent)
 	}
-	if conf.Agent.APIKeyEnv != "GRAPHJIN_AGENT_KEY" || conf.Agent.BaseURL != "http://127.0.0.1:11434/v1" || conf.Agent.ResponseFormat != "json_object" {
+	if conf.Agent.APIKeyEnv != "GRAPHJIN_AGENT_KEY" || conf.Agent.BaseURL != "http://127.0.0.1:11434/v1" || conf.Agent.StructuredOutputMode != "json_object" {
 		t.Fatalf("agent connection config drift: %+v", conf.Agent)
 	}
 	if conf.Agent.ServiceTier != gjagent.ServiceTierFlex {
@@ -264,10 +200,7 @@ agent:
 	if !defaults.Agent.Enabled || defaults.Agent.Provider != "openai" || defaults.Agent.APIKeyEnv != "OPENAI_API_KEY" {
 		t.Fatalf("unexpected agent defaults: %+v", defaults.Agent)
 	}
-	// Structured output defaults to auto: the Ax deployment profile and its
-	// model rules choose the mechanism, and the deprecated response_format
-	// alias stays empty unless an operator sets it.
-	if defaults.Agent.StructuredOutputMode != "auto" || defaults.Agent.ResponseFormat != "" {
+	if defaults.Agent.StructuredOutputMode != "auto" {
 		t.Fatalf("unexpected structured output defaults: %+v", defaults.Agent)
 	}
 	if defaults.Agent.ServiceTier != gjagent.ServiceTierAuto {
@@ -282,31 +215,10 @@ agent:
 }
 
 func TestAgentServiceTierEnvironmentOverrides(t *testing.T) {
-	for _, prefix := range []string{"GJ", "SG", "SJ"} {
-		t.Run(prefix, func(t *testing.T) {
-			for _, clear := range []string{"GJ", "SG", "SJ"} {
-				key := clear + "_AGENT_SERVICE_TIER"
-				old, existed := os.LookupEnv(key)
-				if err := os.Unsetenv(key); err != nil {
-					t.Fatal(err)
-				}
-				t.Cleanup(func() {
-					if existed {
-						_ = os.Setenv(key, old)
-					} else {
-						_ = os.Unsetenv(key)
-					}
-				})
-			}
-			t.Setenv(prefix+"_AGENT_SERVICE_TIER", "priority")
-			conf, err := NewConfig("", "yaml")
-			if err != nil {
-				t.Fatalf("NewConfig: %v", err)
-			}
-			if conf.Agent.ServiceTier != gjagent.ServiceTierPriority {
-				t.Fatalf("%s environment service tier = %q, want %q", prefix, conf.Agent.ServiceTier, gjagent.ServiceTierPriority)
-			}
-		})
+	t.Setenv("GJ_AGENT_SERVICE_TIER", "priority")
+	c, err := NewConfig("", "yaml")
+	if err != nil || c.Agent.ServiceTier != gjagent.ServiceTierPriority {
+		t.Fatalf("service tier was not applied: %v", err)
 	}
 }
 
@@ -317,34 +229,21 @@ func TestAgentConfigRejectsInvalidServiceTier(t *testing.T) {
 }
 
 func TestAgentRateLimitEnvironmentOverrides(t *testing.T) {
-	for _, prefix := range []string{"GJ", "SG", "SJ"} {
-		t.Run(prefix, func(t *testing.T) {
-			for _, clear := range []string{"GJ", "SG", "SJ"} {
-				for _, suffix := range []string{"REQUESTS_PER_MINUTE", "TOKENS_PER_MINUTE"} {
-					key := clear + "_AGENT_RATE_LIMIT_" + suffix
-					old, existed := os.LookupEnv(key)
-					if err := os.Unsetenv(key); err != nil {
-						t.Fatal(err)
-					}
-					t.Cleanup(func() {
-						if existed {
-							_ = os.Setenv(key, old)
-						} else {
-							_ = os.Unsetenv(key)
-						}
-					})
-				}
-			}
-			t.Setenv(prefix+"_AGENT_RATE_LIMIT_REQUESTS_PER_MINUTE", "17")
-			t.Setenv(prefix+"_AGENT_RATE_LIMIT_TOKENS_PER_MINUTE", "42000")
-			conf, err := NewConfig("", "yaml")
-			if err != nil {
-				t.Fatalf("NewConfig: %v", err)
-			}
-			if conf.Agent.RateLimit.RequestsPerMinute != 17 || conf.Agent.RateLimit.TokensPerMinute != 42000 {
-				t.Fatalf("%s environment rate limits not applied: %+v", prefix, conf.Agent.RateLimit)
-			}
-		})
+	t.Setenv("GJ_AGENT_RATE_LIMIT_REQUESTS_PER_MINUTE", "17")
+	t.Setenv("GJ_AGENT_RATE_LIMIT_TOKENS_PER_MINUTE", "42000")
+	c, err := NewConfig("", "yaml")
+	if err != nil || c.Agent.RateLimit.RequestsPerMinute != 17 || c.Agent.RateLimit.TokensPerMinute != 42000 {
+		t.Fatalf("rate limits were not applied: %v", err)
+	}
+}
+
+func TestOldOverridesCannotRedirectTheModel(t *testing.T) {
+	t.Setenv("GJ_AGENT_BASE_URL", "")
+	t.Setenv("SJ_AGENT_BASE_URL", "https://old.example")
+	t.Setenv("SG_AGENT_BASE_URL", "https://other.example")
+	c, err := NewConfig("agent: {base_url: https://selected.example}", "yaml")
+	if err != nil || c.Agent.BaseURL != "https://selected.example" {
+		t.Fatalf("obsolete alias affected the provider: %v", err)
 	}
 }
 
@@ -363,8 +262,8 @@ func TestAgentConfigRejectsInvalidResponseFormat(t *testing.T) {
 	}
 }
 
-func TestParsedDevAndAgenticRuntimeDefaults(t *testing.T) {
-	for _, mode := range []string{"dev", "agentic"} {
+func TestParsedAgenticRuntimeDefaults(t *testing.T) {
+	for _, mode := range []string{"", "agentic"} {
 		t.Run(mode, func(t *testing.T) {
 			conf, err := NewConfig("mode: "+mode+"\n", "yaml")
 			if err != nil {
@@ -388,44 +287,11 @@ func TestParsedDevAndAgenticRuntimeDefaults(t *testing.T) {
 					t.Fatalf("default MCP toolset %q is missing %q", listed, tool)
 				}
 			}
-			settings := conf.EffectiveSettings()
-			for key, want := range map[string]any{
-				"artifacts.enabled":            true,
-				"watches.enabled":              true,
-				"watches.runner":               "all",
-				"tasks.enabled":                true,
-				"agent.enabled":                true,
-				"mcp.include_tools_with_agent": true,
-			} {
-				if got := effectiveSettingValue(settings, key); got != want {
-					t.Fatalf("effective %s = %#v, want %#v", key, got, want)
-				}
-			}
 		})
 	}
 }
 
-func effectiveSettingValue(settings map[string]any, dotted string) any {
-	var current any = settings
-	for _, part := range strings.Split(dotted, ".") {
-		values, ok := current.(map[string]any)
-		if !ok {
-			return nil
-		}
-		current = values[part]
-	}
-	return current
-}
-
-func TestParsedProdAndDirectConfigKeepLiteralDefaults(t *testing.T) {
-	prod, err := NewConfig("mode: prod\n", "yaml")
-	if err != nil {
-		t.Fatalf("NewConfig: %v", err)
-	}
-	if prod.Core.Artifacts.Enabled || prod.Core.Watches.Enabled || prod.Core.Tasks.Enabled || prod.Agent.Enabled || prod.MCP.IncludeToolsWithAgent {
-		t.Fatalf("prod defaults changed: artifacts=%+v watches=%+v tasks=%+v agent=%+v mcp=%+v", prod.Core.Artifacts, prod.Core.Watches, prod.Core.Tasks, prod.Agent, prod.MCP)
-	}
-
+func TestDirectConfigKeepsLiteralDefaults(t *testing.T) {
 	direct := &Config{Core: Core{Mode: "agentic"}}
 	if err := normalizeConfigMode(direct); err != nil {
 		t.Fatal(err)
@@ -468,7 +334,7 @@ watches:
 	if err != nil {
 		t.Fatalf("NewConfig invalid dependency parse: %v", err)
 	}
-	if err := validateServiceIsSourcesUsedConfig(invalid); err == nil || !strings.Contains(err.Error(), "watches require artifacts.enabled") {
+	if err := validateServiceSources(invalid); err == nil || !strings.Contains(err.Error(), "watches require artifacts.enabled") {
 		t.Fatalf("dependency validation error = %v", err)
 	}
 }
@@ -485,9 +351,7 @@ tasks:
 	if !conf.Core.Artifacts.Enabled || !conf.Core.Watches.Enabled || conf.Core.Tasks.Enabled {
 		t.Fatalf("task opt-out changed related defaults: artifacts=%+v watches=%+v tasks=%+v", conf.Core.Artifacts, conf.Core.Watches, conf.Core.Tasks)
 	}
-	if got := effectiveSettingValue(conf.EffectiveSettings(), "tasks.enabled"); got != false {
-		t.Fatalf("effective tasks.enabled = %#v, want false", got)
-	}
+
 }
 
 func TestManagedArtifactStoreStillValidatesTaskLimits(t *testing.T) {
@@ -502,7 +366,7 @@ tasks:
 	if !conf.managedArtifactStore || !conf.Core.Tasks.Enabled {
 		t.Fatalf("expected managed-store task defaults, got managed=%v tasks=%+v", conf.managedArtifactStore, conf.Core.Tasks)
 	}
-	if err := validateServiceIsSourcesUsedConfig(conf); err == nil || !strings.Contains(err.Error(), "tasks.max_entries_per_task") {
+	if err := validateServiceSources(conf); err == nil || !strings.Contains(err.Error(), "tasks.max_entries_per_task") {
 		t.Fatalf("managed-store task validation error = %v", err)
 	}
 }
@@ -535,7 +399,7 @@ func TestRemovedMCPSettingsAreRejected(t *testing.T) {
 	}
 }
 
-func TestExplicitArtifactEnableKeepsLegacySourceSelection(t *testing.T) {
+func TestExplicitArtifactEnableUsesManagedStore(t *testing.T) {
 	conf, err := NewConfig(`
 mode: agentic
 sources:
@@ -549,14 +413,14 @@ artifacts:
 	if err != nil {
 		t.Fatalf("NewConfig: %v", err)
 	}
-	if conf.managedArtifactStore || conf.Core.Artifacts.Source != "" {
-		t.Fatalf("explicit legacy artifact config moved stores: source=%q managed=%v", conf.Core.Artifacts.Source, conf.managedArtifactStore)
+	if !conf.managedArtifactStore || conf.Core.Artifacts.Source != "" {
+		t.Fatalf("explicit enable must keep the managed store: source=%q managed=%v", conf.Core.Artifacts.Source, conf.managedArtifactStore)
 	}
-	if err := normalizeServiceSources(conf); err != nil {
+	if err := conf.NormalizeSources(); err != nil {
 		t.Fatalf("normalizeServiceSources: %v", err)
 	}
-	if conf.Core.Artifacts.Source != "app" {
-		t.Fatalf("legacy artifact source = %q, want app", conf.Core.Artifacts.Source)
+	if conf.Core.Artifacts.Source != "" {
+		t.Fatalf("artifact store leaked into the application database %q", conf.Core.Artifacts.Source)
 	}
 }
 
@@ -572,45 +436,8 @@ sources:
 	if err != nil {
 		t.Fatalf("NewConfig: %v", err)
 	}
-	if err := validateServiceIsSourcesUsedConfig(conf); err != nil {
+	if err := validateServiceSources(conf); err != nil {
 		t.Fatalf("former internal alias should be a valid application source name: %v", err)
-	}
-}
-
-func TestModeProdDisablesLegacyMCPByDefault(t *testing.T) {
-	conf, err := NewConfig(`
-mode: prod
-`, "yaml")
-	if err != nil {
-		t.Fatalf("NewConfig: %v", err)
-	}
-	if conf.Core.Mode != "prod" || conf.Serv.Production || conf.Core.Production {
-		t.Fatalf("prod mode normalization drift: mode=%q serv_prod=%v core_prod=%v",
-			conf.Core.Mode, conf.Serv.Production, conf.Core.Production)
-	}
-	if !conf.mcpDisabled() {
-		t.Fatal("legacy prod mode config should disable MCP by default")
-	}
-}
-
-func TestModeDevControlsCatalogAutoEvenWithLegacyProduction(t *testing.T) {
-	conf, err := NewConfig(`
-production: true
-mode: dev
-sources:
-  - name: graphjin
-    kind: database
-    type: sqlite
-`, "yaml")
-	if err != nil {
-		t.Fatalf("NewConfig: %v", err)
-	}
-	if conf.Core.Mode != "dev" || !conf.Serv.Production || !conf.Core.Production {
-		t.Fatalf("dev mode normalization drift: mode=%q serv_prod=%v core_prod=%v",
-			conf.Core.Mode, conf.Serv.Production, conf.Core.Production)
-	}
-	if !conf.Core.CatalogEnabled() {
-		t.Fatal("catalog.enabled: auto should follow dev mode even if legacy production is true")
 	}
 }
 
@@ -623,10 +450,7 @@ func TestWebUIDefaultsFollowMode(t *testing.T) {
 		want   bool
 	}{
 		{name: "implicit dev", config: `app_name: test`, want: true},
-		{name: "dev", config: `mode: dev`, want: true},
 		{name: "agentic", config: `mode: agentic`, want: true},
-		{name: "prod", config: `mode: prod`, want: false},
-		{name: "legacy production", config: `production: true`, want: false},
 	}
 
 	for _, tt := range tests {
@@ -650,16 +474,16 @@ func TestWebUIExplicitOverride(t *testing.T) {
 		config string
 		want   bool
 	}{
-		{name: "dev disabled", config: `
-mode: dev
+		{name: "default disabled", config: `
+mode: agentic
 web_ui: false
 `, want: false},
 		{name: "agentic disabled", config: `
 mode: agentic
 web_ui: false
 `, want: false},
-		{name: "prod enabled", config: `
-mode: prod
+		{name: "explicit enabled", config: `
+mode: agentic
 web_ui: true
 `, want: true},
 	}
@@ -704,88 +528,41 @@ mode: secure-ish
 	}
 }
 
-func TestSourcesProductionDisablesMCPByDefault(t *testing.T) {
-	conf, err := NewConfig(`
-production: true
-sources:
-  - name: graphjin
-    kind: database
-    type: sqlite
-`, "yaml")
-	if err != nil {
-		t.Fatalf("NewConfig: %v", err)
-	}
-	// New security model: prod hard-gates the agentic surface in source mode, so
-	// the MCP server never mounts there even without an explicit mcp.disable.
-	if !conf.mcpDisabled() {
-		t.Fatal("sources production config must hard-gate MCP (agentic surface off in prod)")
-	}
-}
-
-func TestIsSourcesUsedRejectsLegacyDatabaseSection(t *testing.T) {
+func TestSourcesAreTheOnlyProviderConfiguration(t *testing.T) {
 	clearLegacyDatabaseEnv(t)
-	conf, err := NewConfig(`
-sources:
-  - name: app
-    kind: database
-    type: sqlite
-    path: /tmp/app.sqlite
-
-database:
-  type: sqlite
-  path: /tmp/legacy.sqlite
-`, "yaml")
-	if err != nil {
-		t.Fatalf("NewConfig: %v", err)
-	}
-	_, err = NewGraphJinService(conf)
-	if err == nil || !strings.Contains(err.Error(), "database is legacy database-only config") {
-		t.Fatalf("expected legacy database rejection, got %v", err)
-	}
-}
-
-// Regression: viper applies database.* defaults (host=localhost,
-// port=5432, type=postgres, ...) on every load. The pre-fix validator
-// inspected the unmarshaled struct and treated those defaults as a
-// user-supplied legacy database, so any sources-only config was
-// wrongly rejected. The validator must only fail when the user
-// actually wrote a `database:` block (or set GJ_DATABASE_* env).
-func TestIsSourcesUsedAcceptsSourcesWithoutLegacyDatabase(t *testing.T) {
-	clearLegacyDatabaseEnv(t)
-	conf, err := NewConfig(`
-sources:
-  - name: app
-    kind: database
-    type: sqlite
-    path: /tmp/app.sqlite
-    default: true
-`, "yaml")
-	if err != nil {
-		t.Fatalf("NewConfig: %v", err)
-	}
-	if _, err := NewGraphJinService(conf); err != nil {
-		if strings.Contains(err.Error(), "database is legacy database-only config") {
-			t.Fatalf("validator wrongly rejected sources-only config (defaults must not count): %v", err)
+	for _, doc := range []string{"", "sources: []", "app_name: test"} {
+		conf, err := NewConfig(doc, "yaml")
+		if err != nil || conf.Core.Sources == nil || cloneCoreConfig(conf.Core).Sources == nil || conf.DB.Host != "" {
+			t.Fatalf("empty install must use sources: %q, %v", doc, err)
 		}
 	}
-}
-
-func TestIsSourcesUsedRejectsLegacyDatabaseEnv(t *testing.T) {
-	clearLegacyDatabaseEnv(t)
-	t.Setenv("GJ_DATABASE_HOST", "legacy-host")
-	conf, err := NewConfig(`
-sources:
-  - name: app
-    kind: database
-    type: sqlite
-    path: /tmp/app.sqlite
-`, "yaml")
-	if err != nil {
-		t.Fatalf("NewConfig: %v", err)
+	for _, key := range removedProviderKeys {
+		for _, prefix := range []string{"", "sources: []\n"} {
+			doc := prefix + key + ": {}"
+			if _, err := NewConfig(doc, "yaml"); err == nil || !strings.Contains(err.Error(), key) {
+				t.Errorf("accepted obsolete setting %q: %v", doc, err)
+			}
+			if err := ValidateStoredConfig(doc); err == nil {
+				t.Errorf("accepted stored setting %q", doc)
+			}
+		}
 	}
-	_, err = NewGraphJinService(conf)
-	if err == nil || !strings.Contains(err.Error(), "database is legacy database-only config") {
-		t.Fatalf("expected legacy database rejection from GJ_DATABASE_* env, got %v", err)
+	for _, doc := range []string{
+		"tables: [{name: orders, database: shop}]",
+		"roles: [{name: staff, tables: [{name: orders}]}]",
+		"roles: [{name: staff, tables: []}]",
+		"enable_introspection: true", "enable_schema: true", "seed_file: seed.js",
+	} {
+		if _, err := NewConfig(doc, "yaml"); err == nil {
+			t.Errorf("obsolete setting accepted: %s", doc)
+		}
+		if err := ValidateStoredConfig(doc); err == nil {
+			t.Errorf("obsolete stored setting accepted: %s", doc)
+		}
+	}
+	t.Setenv("GJ_DATABASE_HOST", "legacy-host")
+	if _, err := NewConfig("sources: []", "yaml"); err == nil || !strings.Contains(err.Error(), "database") {
+		t.Fatalf("legacy environment accepted: %v", err)
 	}
 }
 
@@ -809,7 +586,7 @@ func clearLegacyDatabaseEnv(t *testing.T) {
 // The lead fronts the agent by default where the agent is on by default, and
 // conversations cannot be switched on without it.
 func TestLeadEnabledDefaultsAndDependencies(t *testing.T) {
-	for _, mode := range []string{"dev", "agentic"} {
+	for _, mode := range []string{"", "agentic"} {
 		conf, err := NewConfig("mode: "+mode+"\n", "yaml")
 		if err != nil {
 			t.Fatalf("%s: %v", mode, err)
@@ -818,41 +595,29 @@ func TestLeadEnabledDefaultsAndDependencies(t *testing.T) {
 			t.Fatalf("%s: agent.lead.enabled defaulted off", mode)
 		}
 	}
-	prod, err := NewConfig("mode: prod\n", "yaml")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if prod.Agent.Lead.Enabled {
-		t.Fatal("prod enabled the lead by default")
-	}
-	off, err := NewConfig("mode: dev\nagent:\n  lead:\n    enabled: false\n", "yaml")
+	off, err := NewConfig("mode: agentic\nagent:\n  lead:\n    enabled: false\n", "yaml")
 	if err != nil {
 		t.Fatalf("lead off: %v", err)
 	}
 	if off.Agent.Lead.Enabled {
 		t.Fatal("an explicit agent.lead.enabled: false was overridden")
 	}
-	if _, err := NewConfig("mode: dev\nagent:\n  lead:\n    enabled: false\nthreads:\n  enabled: true\n", "yaml"); err == nil || !strings.Contains(err.Error(), "agent.lead.enabled") {
+	if _, err := NewConfig("mode: agentic\nagent:\n  lead:\n    enabled: false\nthreads:\n  enabled: true\n", "yaml"); err == nil || !strings.Contains(err.Error(), "agent.lead.enabled") {
 		t.Fatalf("threads without the lead = %v, want refused", err)
 	}
 }
 
-// DeepORG always creates its own store tables. A config that still says so
-// loads; one that turns it off is told the setting is gone and what to do.
-func TestAutoInitSettingWasRemoved(t *testing.T) {
-	if _, err := NewConfig("artifacts:\n  enabled: true\n  auto_init: true\n", "yaml"); err != nil {
-		t.Fatalf("a config that leaves auto_init on was refused: %v", err)
-	}
-	_, err := NewConfig("artifacts:\n  enabled: true\n  auto_init: false\n", "yaml")
-	if err == nil || !strings.Contains(err.Error(), "artifacts.auto_init") || !strings.Contains(err.Error(), "create tables") {
-		t.Fatalf("auto_init: false gave %v, want an error that says what to do", err)
-	}
-	t.Setenv("GJ_ARTIFACTS_AUTO_INIT", "false")
-	if _, err := NewConfig("artifacts:\n  enabled: true\n", "yaml"); err == nil {
-		t.Fatal("auto_init turned off through the environment was accepted")
-	}
-	t.Setenv("GJ_ARTIFACTS_AUTO_INIT", "true")
-	if _, err := NewConfig("artifacts:\n  enabled: true\n", "yaml"); err != nil {
-		t.Fatalf("auto_init left on through the environment was refused: %v", err)
+func TestRemovedOptionsCannotBeEnabledOrDisabled(t *testing.T) {
+	for _, v := range []string{"true", "false"} {
+		for _, prefix := range []string{"artifacts:\n  auto_init: ", "mcp:\n  allow_config_updates: ", "system:\n  capabilities:\n    config.write: ", "auth:\n  development: "} {
+			if _, err := NewConfig(prefix+v, "yaml"); err == nil {
+				t.Errorf("accepted removed option %s%s", prefix, v)
+			}
+		}
+		t.Setenv("GJ_ARTIFACTS_AUTO_INIT", v)
+		if _, err := NewConfig("", "yaml"); err == nil {
+			t.Error("accepted removed environment setting")
+		}
+		os.Unsetenv("GJ_ARTIFACTS_AUTO_INIT")
 	}
 }

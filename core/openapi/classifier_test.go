@@ -292,25 +292,6 @@ paths:
 	}
 }
 
-func TestExpandEnv(t *testing.T) {
-	t.Setenv("OPENAPI_TEST_VAR", "secret")
-
-	cases := []struct {
-		in, want string
-	}{
-		{"https://${OPENAPI_TEST_VAR}.example.com", "https://secret.example.com"},
-		{"$OPENAPI_TEST_VAR", "$OPENAPI_TEST_VAR"}, // bare $VAR intentionally NOT expanded
-		{"plain", "plain"},
-		{"${MISSING_VAR}", ""}, // missing vars expand to empty
-	}
-	for _, tc := range cases {
-		got := expandEnv(tc.in)
-		if got != tc.want {
-			t.Errorf("expandEnv(%q) = %q, want %q", tc.in, got, tc.want)
-		}
-	}
-}
-
 func TestToSnakeCase(t *testing.T) {
 	cases := []struct {
 		in, want string
@@ -580,7 +561,7 @@ paths:
 	}
 }
 
-func TestClassifyCanonicalisesDefaultsKeyCasing(t *testing.T) {
+func TestClassifyPreservesDefaultParameterCasing(t *testing.T) {
 	doc := loadDoc(t, `
 openapi: 3.0.0
 info: { title: Test, version: 1.0.0 }
@@ -606,8 +587,8 @@ paths:
 		"listPartnerWidgets": {
 			ExposeTopLevel: true,
 			Defaults: map[string]string{
-				"partnerid": "acme",
-				"pagesize":  "50",
+				"partnerId": "acme",
+				"pageSize":  "50",
 			},
 		},
 	}}
@@ -617,7 +598,7 @@ paths:
 	}
 	op := ops[0]
 	if got := op.Defaults["partnerId"]; got != "acme" {
-		t.Errorf("Defaults[partnerId] = %q, want acme — classifier did not restore camelCase from lowercased viper key", got)
+		t.Errorf("Defaults[partnerId] = %q, want acme", got)
 	}
 	if got := op.Defaults["pageSize"]; got != "50" {
 		t.Errorf("Defaults[pageSize] = %q, want 50", got)

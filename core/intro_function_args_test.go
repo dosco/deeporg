@@ -3,7 +3,7 @@ package core
 import (
 	"testing"
 
-	"github.com/dosco/graphjin/core/v3/internal/sdata"
+	"github.com/dosco/graphjin/core/v4/internal/sdata"
 )
 
 // Issue #446: a zero-argument function produced an INPUT_OBJECT with null

@@ -23,7 +23,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"github.com/dosco/graphjin/agent/v3/internal/methodevidence"
+	"github.com/dosco/graphjin/agent/v4/internal/methodevidence"
 	"io"
 	"math"
 	"net/http"
@@ -35,7 +35,7 @@ import (
 	"strings"
 	"time"
 
-	gjagent "github.com/dosco/graphjin/agent/v3"
+	gjagent "github.com/dosco/graphjin/agent/v4"
 )
 
 type dataEvalCase struct {

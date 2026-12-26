@@ -10,7 +10,7 @@ import (
 	"time"
 
 	"github.com/dosco/graphjin/codesql"
-	"github.com/dosco/graphjin/core/v3"
+	"github.com/dosco/graphjin/core/v4"
 )
 
 const metadataSchemaSQL = `
@@ -192,14 +192,11 @@ func (s *graphjinService) metadataGraphEnabledForCore(conf *core.Config) bool {
 		return false
 	}
 	if s == nil || s.conf() == nil {
-		return conf.MetadataEnabled() || conf.CatalogEnabled() || conf.Artifacts.Enabled
+		return conf.CatalogEnabled() || conf.Artifacts.Enabled
 	}
 	scoped := *s.conf()
 	scoped.Core = *conf
-	if conf.IsSourcesUsed() {
-		return len(registeredSystemRoots(&scoped)) != 0
-	}
-	return conf.MetadataEnabled() || conf.CatalogEnabled() || conf.Artifacts.Enabled
+	return len(registeredSystemRoots(&scoped)) != 0
 }
 
 func (s *graphjinService) ensureSystemHostDBBeforeCore() error {
@@ -229,10 +226,10 @@ func (s *graphjinService) ensureSystemHostDBBeforeCore() error {
 		s.setDBs(make(map[string]*sql.DB))
 	}
 	s.dbs()[core.DefaultDBName] = db
-	if s.runtimeCore().Databases == nil {
-		s.runtimeCore().Databases = make(map[string]core.DatabaseConfig)
+	if s.runtimeCore().Resolved.Databases == nil {
+		s.runtimeCore().Resolved.Databases = make(map[string]core.DatabaseConfig)
 	}
-	s.runtimeCore().Databases[core.DefaultDBName] = core.DatabaseConfig{
+	s.runtimeCore().Resolved.Databases[core.DefaultDBName] = core.DatabaseConfig{
 		Type:       "sqlite",
 		ConnString: dsn,
 		Path:       dsn,
@@ -291,26 +288,26 @@ func ensureMetadataCatalogCardColumns(ctx context.Context, db *sql.DB) error {
 }
 
 func (s *graphjinService) ensureRuntimeDatabaseEntries() {
-	if s.runtimeCore().Databases == nil {
-		s.runtimeCore().Databases = make(map[string]core.DatabaseConfig)
+	if s.runtimeCore().Resolved.Databases == nil {
+		s.runtimeCore().Resolved.Databases = make(map[string]core.DatabaseConfig)
 	}
 	for name := range s.dbs() {
-		if _, ok := s.runtimeCore().Databases[name]; ok {
+		if _, ok := s.runtimeCore().Resolved.Databases[name]; ok {
 			continue
 		}
-		if conf, ok := s.conf().Core.Databases[name]; ok {
-			s.runtimeCore().Databases[name] = conf
+		if conf, ok := s.conf().Core.Resolved.Databases[name]; ok {
+			s.runtimeCore().Resolved.Databases[name] = conf
 			continue
 		}
 		if name == core.DefaultDBName {
-			dbType := s.conf().DBType
+			dbType := s.conf().Resolved.DBType
 			if dbType == "" {
 				dbType = s.conf().DB.Type
 			}
 			if dbType == "" {
 				dbType = "postgres"
 			}
-			s.runtimeCore().Databases[name] = core.DatabaseConfig{
+			s.runtimeCore().Resolved.Databases[name] = core.DatabaseConfig{
 				Type:            dbType,
 				ConnString:      s.conf().DB.ConnString,
 				Host:            s.conf().DB.Host,
@@ -338,7 +335,7 @@ func (s *graphjinService) refreshMetadataGraphForRuntime(gj *core.GraphJin, conf
 	if s.systemNanoDB() != nil {
 		return s.refreshMetadataGraphForRuntimeNano(context.Background(), gj, conf, metadataDB)
 	}
-	if gj == nil || conf == nil || !conf.MetadataEnabled() || metadataDB == "" {
+	if gj == nil || conf == nil || !conf.CatalogEnabled() || metadataDB == "" {
 		return nil
 	}
 	db := dbs[metadataDB]
@@ -383,7 +380,7 @@ var metadataCatalogTables = []string{
 }
 
 func (s *graphjinService) refreshMetadataCatalogMirror() error {
-	if s == nil || s.gj() == nil || s.conf() == nil || !s.conf().Core.MetadataEnabled() || s.metadataDB() == "" {
+	if s == nil || s.gj() == nil || s.conf() == nil || !s.conf().Core.CatalogEnabled() || s.metadataDB() == "" {
 		return nil
 	}
 	db := s.dbs()[s.metadataDB()]
@@ -651,19 +648,6 @@ func (s *graphjinService) selectedCodeSQLDatabasesFor(conf *core.Config, managed
 	if conf == nil {
 		return nil
 	}
-	codeDatabases := conf.CatalogCodeDatabases()
-	if len(codeDatabases) > 0 {
-		out := make([]string, 0, len(codeDatabases))
-		for _, name := range codeDatabases {
-			if s.isConfiguredCodeSQLDatabaseFor(name, conf, managedDBs) {
-				out = append(out, name)
-				continue
-			}
-			s.log.Warnf("metadata code_databases ignored non-CodeSQL database: %s", name)
-		}
-		sort.Strings(out)
-		return out
-	}
 	return s.allCodeSQLDatabasesFor(conf, managedDBs)
 }
 
@@ -673,12 +657,12 @@ func (s *graphjinService) allCodeSQLDatabasesFor(conf *core.Config, managedDBs m
 		seen[name] = struct{}{}
 	}
 	if conf != nil {
-		for name, dbConf := range conf.Databases {
+		for name, dbConf := range conf.Resolved.Databases {
 			if isCodeSQLType(dbConf.Type) {
 				seen[name] = struct{}{}
 			}
 		}
-		if isCodeSQLType(conf.DBType) {
+		if isCodeSQLType(conf.Resolved.DBType) {
 			seen[core.DefaultDBName] = struct{}{}
 		}
 	}
@@ -700,13 +684,13 @@ func (s *graphjinService) isConfiguredCodeSQLDatabaseFor(name string, conf *core
 	if conf == nil {
 		return false
 	}
-	if dbConf, ok := conf.Databases[name]; ok {
+	if dbConf, ok := conf.Resolved.Databases[name]; ok {
 		if isCodeSQLType(dbConf.Type) {
 			return true
 		}
 	}
 	if name == core.DefaultDBName {
-		return isCodeSQLType(conf.DBType)
+		return isCodeSQLType(conf.Resolved.DBType)
 	}
 	return false
 }

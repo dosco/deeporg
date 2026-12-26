@@ -3,7 +3,7 @@ package queryshape
 import (
 	"strconv"
 
-	"github.com/dosco/graphjin/core/v3/internal/graph"
+	"github.com/dosco/graphjin/core/v4/internal/graph"
 )
 
 // Shape is what a GraphQL operation asks for, read by the engine's own parser.

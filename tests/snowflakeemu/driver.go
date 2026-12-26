@@ -3,8 +3,8 @@ package snowflakeemu
 import (
 	"database/sql/driver"
 
-	"github.com/dosco/graphjin/tests/v3/hostedemu"
-	"github.com/dosco/graphjin/tests/v3/hostedemu/snowflake"
+	"github.com/dosco/graphjin/tests/v4/hostedemu"
+	"github.com/dosco/graphjin/tests/v4/hostedemu/snowflake"
 )
 
 const (

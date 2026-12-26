@@ -37,7 +37,8 @@ go build -o "$scratch/deeporg" ./cmd
 (
   cd "$scratch"
   unset GO_ENV DEEPORG_STORE DEEPORG_SECRET_KEY
-  export DEEPORG_CONFIG="$scratch/deeporg.yml" DEEPORG_LISTEN="127.0.0.1:$port"
+  unset DEEPORG_CONFIG
+  export DEEPORG_STORE="$scratch/store.db" DEEPORG_SECRET_KEY="$(openssl rand -hex 32)" DEEPORG_LISTEN="127.0.0.1:$port"
   export GJ_AGENT_SELECTION_REVIEWS=true GJ_AGENT_SELECTION_PROVIDER=typesafe
   export GJ_AGENT_SELECTION_MODEL=jev-latest GJ_AGENT_SELECTION_API_KEY_ENV=TYPESAFE_API_KEY
   export GJ_ARTIFACTS_POLL_SECONDS=2

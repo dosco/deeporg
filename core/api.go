@@ -20,13 +20,12 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/dosco/graphjin/core/v3/fstable"
-	"github.com/dosco/graphjin/core/v3/internal/allow"
-	"github.com/dosco/graphjin/core/v3/internal/graph"
-	"github.com/dosco/graphjin/core/v3/internal/psql"
-	"github.com/dosco/graphjin/core/v3/internal/qcode"
-	"github.com/dosco/graphjin/core/v3/internal/sdata"
-	"github.com/dosco/graphjin/core/v3/openapi"
+	"github.com/dosco/graphjin/core/v4/fstable"
+	"github.com/dosco/graphjin/core/v4/internal/graph"
+	"github.com/dosco/graphjin/core/v4/internal/psql"
+	"github.com/dosco/graphjin/core/v4/internal/qcode"
+	"github.com/dosco/graphjin/core/v4/internal/sdata"
+	"github.com/dosco/graphjin/core/v4/openapi"
 )
 
 type contextkey int
@@ -54,10 +53,6 @@ const (
 	IdentityRolesKey
 )
 
-const (
-	APQ_PX = "_apq"
-)
-
 // dbContext holds per-database state for multi-database support.
 // Each database gets its own connection pool, schema discovery, and SQL compiler.
 type dbContext struct {
@@ -77,14 +72,12 @@ type graphjinEngine struct {
 	conf                       *Config
 	catalogConf                *Config
 	log                        *_log.Logger
-	fs                         FS
+	schemaCache                SchemaCache
+	dataDir                    string
 	trace                      Tracer
-	allowList                  *allow.List
-	savedQuerySaveHook         SavedQuerySaveHook
 	encryptionKey              [32]byte
 	encryptionKeySet           bool
 	cache                      Cache
-	queries                    sync.Map
 	metadataSnapshots          sync.Map
 	sqliteConflictGetMu        sync.Mutex
 	roles                      map[string]*Role
@@ -101,9 +94,6 @@ type graphjinEngine struct {
 	openapiRuntime             *openapi.Runtime
 	abacEnabled                bool
 	subs                       sync.Map
-	prod                       bool
-	prodSec                    bool
-	learn                      bool
 	namespace                  string
 	printFormat                []byte
 	opts                       []Option
@@ -185,28 +175,6 @@ type Option func(*graphjinEngine) error
 // internal role, for a specific request context.
 type ReservedRoleAuthorizer func(context.Context, string) bool
 
-// SavedQueryFragment is a fragment captured while saving a named query.
-type SavedQueryFragment struct {
-	Name  string
-	Value []byte
-}
-
-// SavedQuerySaveRequest is passed to SavedQuerySaveHook before dev-mode named
-// query auto-save writes to the configured filesystem allow-list.
-type SavedQuerySaveRequest struct {
-	Namespace  string
-	Name       string
-	Operation  string
-	Query      []byte
-	Fragments  []SavedQueryFragment
-	ActionJSON map[string]json.RawMessage
-}
-
-// SavedQuerySaveHook lets an embedding service redirect dev-mode named-query
-// saves. Returning handled=false preserves the default filesystem allow-list
-// behavior.
-type SavedQuerySaveHook func(context.Context, SavedQuerySaveRequest) (handled bool, err error)
-
 // OnSchemaChange registers a callback that fires when the database schema changes.
 // The callback receives the database name and a hex-encoded hash of the schema.
 // Callbacks also fire once at startup after initial schema discovery.
@@ -264,30 +232,8 @@ func (g *GraphJin) fireAllSchemaCallbacks() {
 // NewGraphJin creates the GraphJin struct, this involves querying the database to learn its
 // schemas and relationships
 func NewGraphJin(conf *Config, db *sql.DB, options ...Option) (g *GraphJin, err error) {
-	fs, err := getFS(conf)
-	if err != nil {
-		return
-	}
-
 	g = &GraphJin{done: make(chan bool)}
-	if err = g.newGraphJin(conf, db, nil, fs, options...); err != nil {
-		g = nil
-		return
-	}
-
-	if err = g.initDBWatcher(); err != nil {
-		g = nil
-		return
-	}
-
-	g.fireAllSchemaCallbacks()
-	return
-}
-
-// NewGraphJinWithFS creates the GraphJin struct, this involves querying the database to learn its
-func NewGraphJinWithFS(conf *Config, db *sql.DB, fs FS, options ...Option) (g *GraphJin, err error) {
-	g = &GraphJin{done: make(chan bool)}
-	if err = g.newGraphJin(conf, db, nil, fs, options...); err != nil {
+	if err = g.newGraphJin(conf, db, nil, options...); err != nil {
 		g = nil
 		return
 	}
@@ -316,7 +262,7 @@ func (g *GraphJin) getEngine() (*graphjinEngine, error) {
 }
 
 // FilesystemBackend returns the backend instance configured under the
-// given filesystems[].name, or false if no such filesystem exists.
+// given file source name, or false if no such filesystem exists.
 // Useful for callers that want to bypass the GraphQL surface — e.g.
 // the multipart upload parser streaming directly to object storage.
 func (g *GraphJin) FilesystemBackend(name string) (fstable.Backend, bool) {
@@ -357,7 +303,6 @@ func (g *GraphJin) Close() {
 func (g *GraphJin) newGraphJin(conf *Config,
 	db *sql.DB,
 	dbinfo *sdata.DBInfo,
-	fs FS,
 	options ...Option,
 ) (err error) {
 	if conf == nil {
@@ -378,18 +323,10 @@ func (g *GraphJin) newGraphJin(conf *Config,
 	gj := &graphjinEngine{
 		conf:        conf,
 		log:         _log.New(os.Stderr, "", 0),
-		prod:        productionEnabled(conf),
-		prodSec:     productionEnabled(conf),
-		learn:       !conf.Production && !isAgenticMode(conf),
 		printFormat: []byte(fmt.Sprintf("gj-%x:", t.UnixNano())),
 		opts:        options,
-		fs:          fs,
 		trace:       &tracer{},
 		done:        g.done,
-	}
-
-	if gj.conf.DisableProdSecurity {
-		gj.prodSec = false
 	}
 
 	// ordering of these initializer matter, do not re-order!
@@ -402,26 +339,22 @@ func (g *GraphJin) newGraphJin(conf *Config,
 		return
 	}
 
+	if db != nil && len(conf.Resolved.Databases) == 0 {
+		return errors.New("a database connection requires a declared database source")
+	}
+
 	// Set defaultDB from the normalized config, preferring application sources
 	// over service-owned runtime databases.
 	if gj.defaultDB == "" {
 		gj.defaultDB = gj.conf.defaultDatabaseName()
 	}
 
-	// Determine dbtype for the primary database
-	dbtype := conf.DBType
-	if dbtype == "" {
-		dbtype = "postgres"
-	}
-
-	// Store the primary DB as a bare context in gj.databases.
-	// Always create the entry even when db is nil (e.g. MockDB mode).
+	// An empty installation has no implicit database or dialect.
 	gj.databases = make(map[string]*dbContext)
-	gj.databases[gj.defaultDB] = &dbContext{
-		name:   gj.defaultDB,
-		db:     db, // may be nil for MockDB
-		dbtype: dbtype,
-		dbinfo: dbinfo, // may be preset from watcher/tests
+	if gj.defaultDB != "" {
+		gj.databases[gj.defaultDB] = &dbContext{
+			name: gj.defaultDB, db: db, dbtype: conf.Resolved.DBType, dbinfo: dbinfo,
+		}
 	}
 
 	for _, op := range options {
@@ -456,17 +389,11 @@ func (g *GraphJin) newGraphJin(conf *Config,
 
 	// Only initialize dependent features if at least one database has a schema
 	if gj.anyDatabaseReady() {
-		if err = gj.initAllowList(); err != nil {
-			return
-		}
 
 		if err = gj.prepareRoleStmt(); err != nil {
 			return
 		}
 
-		if err = gj.initIntro(); err != nil {
-			return
-		}
 	}
 
 	if conf.SecretKey != "" {
@@ -486,22 +413,15 @@ func OptionSetNamespace(namespace string) Option {
 	}
 }
 
-// OptionSetFS sets the file system to be used by GraphJin
-func OptionSetFS(fs FS) Option {
-	return func(s *graphjinEngine) error {
-		s.fs = fs
-		return nil
-	}
+// OptionSetSchemaCache provides storage for discovered schema snapshots.
+// Keys cannot supply executable operations or configuration.
+func OptionSetSchemaCache(cache SchemaCache) Option {
+	return func(gj *graphjinEngine) error { gj.schemaCache = cache; return nil }
 }
 
-// OptionSetSavedQuerySaveHook installs a service hook for dev-mode named-query
-// auto-save. If the hook returns handled=false, GraphJin writes to the
-// configured filesystem allow-list as before.
-func OptionSetSavedQuerySaveHook(h SavedQuerySaveHook) Option {
-	return func(s *graphjinEngine) error {
-		s.savedQuerySaveHook = h
-		return nil
-	}
+// OptionSetDataDir resolves relative paths of local data sources.
+func OptionSetDataDir(dir string) Option {
+	return func(gj *graphjinEngine) error { gj.dataDir = dir; return nil }
 }
 
 // OptionSetReservedRoleAuthorizer installs an internal authorization hook for
@@ -516,7 +436,7 @@ func OptionSetReservedRoleAuthorizer(h ReservedRoleAuthorizer) Option {
 
 // OptionSetRuntimeSchemaDDLDir overrides where generated schema restart
 // snapshots are read from and written to. Relative and absolute paths are
-// passed through to the configured filesystem implementation unchanged.
+// used as an opaque prefix for the configured schema cache.
 func OptionSetRuntimeSchemaDDLDir(dir string) Option {
 	return func(s *graphjinEngine) error {
 		s.runtimeSchemaDDLDir = strings.TrimSpace(dir)
@@ -751,21 +671,18 @@ type Result struct {
 	namingGaps   []namingGapCandidate
 	// qc is the compiled query, kept so Columns can describe the result on
 	// request instead of on every query.
-	qc *qcode.QCode
-	Vars         json.RawMessage   `json:"-"`
-	Data         json.RawMessage   `json:"data,omitempty"`
-	Hash         [sha256.Size]byte `json:"-"`
-	Errors       []Error           `json:"errors,omitempty"`
-	Validation   []qcode.ValidErr  `json:"validation,omitempty"`
+	qc         *qcode.QCode
+	Vars       json.RawMessage   `json:"-"`
+	Data       json.RawMessage   `json:"data,omitempty"`
+	Hash       [sha256.Size]byte `json:"-"`
+	Errors     []Error           `json:"errors,omitempty"`
+	Validation []qcode.ValidErr  `json:"validation,omitempty"`
 	// Extensions   *extensions     `json:"extensions,omitempty"`
 }
 
 // RequestConfig is used to pass request specific config values to the GraphQL and Subscribe functions. Dynamic variables can be set here.
 type RequestConfig struct {
 	ns *string
-
-	// APQKey is set when using GraphJin with automatic persisted queries
-	APQKey string
 
 	// Pass additional variables complex variables such as functions that return string values.
 	Vars map[string]interface{}
@@ -798,14 +715,7 @@ func (rc *RequestConfig) GetNamespace() (string, bool) {
 	return "", false
 }
 
-// GraphQL function is our main function it takes a GraphQL query compiles it
-// to SQL and executes returning the resulting JSON.
-//
-// In production mode the compiling happens only once and from there on the compiled queries
-// are directly executed.
-//
-// In developer mode all named queries are saved into the queries folder and in production mode only
-// queries from these saved queries can be used.
+// GraphQL compiles and executes the caller's operation and variables.
 func (g *GraphJin) GraphQL(c context.Context,
 	query string,
 	vars json.RawMessage,
@@ -819,19 +729,7 @@ func (g *GraphJin) GraphQL(c context.Context,
 	c1, span := gj.spanStart(c, "GraphJin Query")
 	defer span.End()
 
-	var queryBytes []byte
-	var inCache bool
-
-	// get query from apq cache if apq key exists
-	if rc != nil && rc.APQKey != "" {
-		queryBytes, inCache = gj.cache.Get(APQ_PX + rc.APQKey)
-	}
-
-	// query not found in apq cache so use original query
-	if len(queryBytes) == 0 {
-		queryBytes = []byte(query)
-	}
-
+	queryBytes := []byte(query)
 	// fast extract name and query type from query
 	h, err := graph.FastParseBytes(queryBytes)
 	if err != nil {
@@ -839,38 +737,7 @@ func (g *GraphJin) GraphQL(c context.Context,
 	}
 	r := gj.newGraphqlReq(rc, h.Operation, h.Name, queryBytes, vars)
 
-	// if production security enabled then get query and metadata
-	// from allow list
-	if gj.prodSec {
-		var item allow.Item
-		item, err = gj.allowList.GetByName(h.Name, true)
-		if err != nil {
-			err = fmt.Errorf("%w: %s", err, h.Name)
-			return
-		}
-		r.Set(item)
-	}
-
-	// do the query
-	resp, err := gj.query(c1, r)
-	res = &resp.res
-	if err != nil {
-		return
-	}
-
-	// save to apq cache is apq key exists and not already in cache
-	if !inCache && rc != nil && rc.APQKey != "" {
-		gj.cache.Set((APQ_PX + rc.APQKey), r.query)
-	}
-
-	// Development learning saves named queries to the allow list. Agentic mode
-	// keeps dynamic authoring enabled but does not mint permanent query entries.
-	if gj.learn && r.name != "" && r.name != "IntrospectionQuery" {
-		if err = gj.saveToAllowList(c, resp.qc, resp.res.namespace); err != nil {
-			return
-		}
-	}
-	return
+	return gj.queryWithResult(c1, r)
 }
 
 // GraphQLTx is similiar to the GraphQL function except that it can be used
@@ -887,34 +754,6 @@ func (g *GraphJin) GraphQLTx(c context.Context,
 		rc.Tx = tx
 	}
 	return g.GraphQL(c, query, vars, rc)
-}
-
-// GraphQLByName is similar to the GraphQL function except that queries saved
-// in the queries folder can directly be used just by their name (filename).
-func (g *GraphJin) GraphQLByName(c context.Context,
-	name string,
-	vars json.RawMessage,
-	rc *RequestConfig,
-) (res *Result, err error) {
-	gj, err := g.getEngine()
-	if err != nil {
-		return
-	}
-
-	c1, span := gj.spanStart(c, "GraphJin Query")
-	defer span.End()
-
-	item, err := gj.allowList.GetByName(name, gj.prod)
-	if err != nil {
-		err = fmt.Errorf("%w: %s", err, name)
-		return
-	}
-
-	r := gj.newGraphqlReq(rc, "", name, nil, vars)
-	r.Set(item)
-
-	res, err = gj.queryWithResult(c1, r)
-	return
 }
 
 // GraphQLBySavedQuery executes a saved query definition supplied by the
@@ -942,43 +781,15 @@ func (g *GraphJin) GraphQLBySavedQuery(c context.Context,
 	c1, span := gj.spanStart(c, "GraphJin Query")
 	defer span.End()
 
-	operation := strings.TrimSpace(details.Operation)
-	if operation == "" {
-		h, parseErr := graph.FastParseBytes([]byte(details.Query))
-		if parseErr != nil {
-			return nil, parseErr
-		}
-		operation = h.Operation
+	h, err := graph.FastParseBytes([]byte(details.Query))
+	if err != nil {
+		return nil, err
 	}
-
-	item := allow.Item{
-		Namespace:  details.Namespace,
-		Name:       details.Name,
-		Operation:  operation,
-		Query:      []byte(details.Query),
-		ActionJSON: savedQueryVariablesToRaw(details.Variables),
-	}
-	r := gj.newGraphqlReq(rc, "", details.Name, nil, vars)
-	r.Set(item)
-
+	r := gj.newGraphqlReq(rc, h.Operation, details.Name, []byte(details.Query), vars)
+	r.namespace = details.Namespace
+	r.aschema = savedQueryVariablesToRaw(details.Variables)
 	res, err = gj.queryWithResult(c1, r)
 	return
-}
-
-// GraphQLByNameTx is similiar to the GraphQLByName function except
-// that it can be used within a database transactions.
-func (g *GraphJin) GraphQLByNameTx(c context.Context,
-	tx *sql.Tx,
-	name string,
-	vars json.RawMessage,
-	rc *RequestConfig,
-) (res *Result, err error) {
-	if rc == nil {
-		rc = &RequestConfig{Tx: tx}
-	} else {
-		rc.Tx = tx
-	}
-	return g.GraphQLByName(c, name, vars, rc)
 }
 
 type GraphqlReq struct {
@@ -1021,15 +832,6 @@ func (gj *graphjinEngine) newGraphqlReq(rc *RequestConfig,
 	return
 }
 
-// Set is used to set the namespace, operation type, name and query for the GraphQL request
-func (r *GraphqlReq) Set(item allow.Item) {
-	r.namespace = item.Namespace
-	r.operation = qcode.GetQTypeByName(item.Operation)
-	r.name = item.Name
-	r.query = item.Query
-	r.aschema = item.ActionJSON
-}
-
 // GraphQL function is our main function it takes a GraphQL query compiles it
 func (gj *graphjinEngine) queryWithResult(c context.Context, r GraphqlReq) (res *Result, err error) {
 	resp, err := gj.query(c, r)
@@ -1046,7 +848,7 @@ func (gj *graphjinEngine) query(c context.Context, r GraphqlReq) (
 		name:      r.name,
 	}
 
-	if !gj.prodSec && r.name == "IntrospectionQuery" {
+	if r.name == "IntrospectionQuery" {
 		resp.res.Data, err = gj.introQueryForContext(c)
 		return
 	}
@@ -1126,7 +928,7 @@ func (g *GraphJin) Reload() error {
 	if gj.catalogConf != nil {
 		reloadConf = gj.catalogConf
 	}
-	if err := g.newGraphJin(reloadConf, db, nil, gj.fs, gj.opts...); err != nil {
+	if err := g.newGraphJin(reloadConf, db, nil, gj.opts...); err != nil {
 		return err
 	}
 	g.fireAllSchemaCallbacks()
@@ -1170,6 +972,14 @@ func (g *GraphJin) ReloadDatabase(name string) error {
 // global config, auth, relationship, resolver, API, filesystem, or workflow
 // changes.
 func (g *GraphJin) ReloadConfigDatabases(conf *Config, databases []string, opts ...Option) error {
+	return g.ReloadConfigDatabasesWithCommit(conf, databases, nil, opts...)
+}
+
+// ReloadConfigDatabasesWithCommit calls commit after building the candidate
+// engine, immediately before making it visible. A failed commit leaves the
+// previous engine and subscriptions intact. The callback runs under the reload
+// lock and must not initiate another reload.
+func (g *GraphJin) ReloadConfigDatabasesWithCommit(conf *Config, databases []string, commit func() error, opts ...Option) error {
 	if conf == nil {
 		return fmt.Errorf("config is required")
 	}
@@ -1194,7 +1004,7 @@ func (g *GraphJin) ReloadConfigDatabases(conf *Config, databases []string, opts 
 	if len(opts) == 0 {
 		opts = base.opts
 	}
-	if err := g.newGraphJinReloadingConfigDatabases(base, conf, reloadSet, opts...); err != nil {
+	if err := g.newGraphJinReloadingConfigDatabases(base, conf, reloadSet, commit, opts...); err != nil {
 		return err
 	}
 	next, err := g.getEngine()
@@ -1226,7 +1036,7 @@ func (g *GraphJin) ReloadWithDB(db *sql.DB) error {
 	if gj.catalogConf != nil {
 		reloadConf = gj.catalogConf
 	}
-	return g.newGraphJin(reloadConf, db, nil, gj.fs, gj.opts...)
+	return g.newGraphJin(reloadConf, db, nil, gj.opts...)
 }
 
 // ReloadFromRuntimeSchemaCache atomically rebuilds the engine from a complete,
@@ -1257,25 +1067,18 @@ func (g *GraphJin) ReloadFromRuntimeSchemaCache(dir string) error {
 		OptionSetRuntimeSchemaCacheFirst(true),
 		OptionSetRuntimeSchemaCacheRequired(true),
 	)
-	if err := g.newGraphJin(reloadConf, db, nil, base.fs, opts...); err != nil {
+	if err := g.newGraphJin(reloadConf, db, nil, opts...); err != nil {
 		return err
 	}
 	g.fireAllSchemaCallbacks()
 	return nil
 }
 
-func (g *GraphJin) newGraphJinReloadingConfigDatabases(base *graphjinEngine, nextConf *Config, reloadSet map[string]struct{}, opts ...Option) error {
+func (g *GraphJin) newGraphJinReloadingConfigDatabases(base *graphjinEngine, nextConf *Config, reloadSet map[string]struct{}, commit func() error, opts ...Option) error {
 	if base == nil {
 		return errors.New("graphjin engine is not initialized")
 	}
 	conf := nextConf.clone()
-	if conf.IsSourcesUsed() {
-		for i := range conf.Tables {
-			if conf.Tables[i].Source == "" && conf.Tables[i].Database != "" {
-				conf.Tables[i].Source = conf.Tables[i].Database
-			}
-		}
-	}
 	if err := conf.NormalizeMode(); err != nil {
 		return err
 	}
@@ -1296,18 +1099,12 @@ func (g *GraphJin) newGraphJinReloadingConfigDatabases(base *graphjinEngine, nex
 	gj := &graphjinEngine{
 		conf:        conf,
 		log:         log,
-		prod:        productionEnabled(conf),
-		prodSec:     productionEnabled(conf),
-		learn:       !conf.Production && !isAgenticMode(conf),
+		schemaCache: base.schemaCache, dataDir: base.dataDir,
 		printFormat: printFormat,
 		opts:        opts,
-		fs:          base.fs,
 		trace:       trace,
 		namespace:   base.namespace,
 		done:        g.done,
-	}
-	if gj.conf.DisableProdSecurity {
-		gj.prodSec = false
 	}
 	if err := gj.initCache(); err != nil {
 		return err
@@ -1336,7 +1133,7 @@ func (g *GraphJin) newGraphJinReloadingConfigDatabases(base *graphjinEngine, nex
 			reloadSet[name] = struct{}{}
 			continue
 		}
-		if !reflect.DeepEqual(base.conf.Databases[name], conf.Databases[name]) || baseCtx.db != ctx.db || baseCtx.nano != ctx.nano {
+		if !reflect.DeepEqual(base.conf.Resolved.Databases[name], conf.Resolved.Databases[name]) || baseCtx.db != ctx.db || baseCtx.nano != ctx.nano {
 			reloadSet[name] = struct{}{}
 			continue
 		}
@@ -1346,7 +1143,7 @@ func (g *GraphJin) newGraphJinReloadingConfigDatabases(base *graphjinEngine, nex
 	// API operations live as synthetic tables in the primary database schema,
 	// so an API source change rebuilds that schema and the OpenAPI runtime.
 	for name := range reloadSet {
-		if _, isDatabase := conf.Databases[name]; !isDatabase && gj.defaultDB != "" {
+		if _, isDatabase := conf.Resolved.Databases[name]; !isDatabase && gj.defaultDB != "" {
 			reloadSet[gj.defaultDB] = struct{}{}
 			break
 		}
@@ -1418,13 +1215,7 @@ func (g *GraphJin) newGraphJinReloadingConfigDatabases(base *graphjinEngine, nex
 		}
 	}
 	if gj.anyDatabaseReady() {
-		if err := gj.initAllowList(); err != nil {
-			return err
-		}
 		if err := gj.prepareRoleStmt(); err != nil {
-			return err
-		}
-		if err := gj.initIntro(); err != nil {
 			return err
 		}
 	}
@@ -1432,6 +1223,11 @@ func (g *GraphJin) newGraphJinReloadingConfigDatabases(base *graphjinEngine, nex
 		sk := sha256.Sum256([]byte(conf.SecretKey))
 		gj.encryptionKey = sk
 		gj.encryptionKeySet = true
+	}
+	if commit != nil {
+		if err := commit(); err != nil {
+			return err
+		}
 	}
 	g.Store(gj)
 	return nil
@@ -1442,13 +1238,6 @@ func (g *GraphJin) newGraphJinReloadingDatabase(base *graphjinEngine, database s
 		return errors.New("graphjin engine is not initialized")
 	}
 	conf := base.conf.clone()
-	if conf.IsSourcesUsed() {
-		for i := range conf.Tables {
-			if conf.Tables[i].Source == "" && conf.Tables[i].Database != "" {
-				conf.Tables[i].Source = conf.Tables[i].Database
-			}
-		}
-	}
 	if err := conf.NormalizeMode(); err != nil {
 		return err
 	}
@@ -1469,18 +1258,12 @@ func (g *GraphJin) newGraphJinReloadingDatabase(base *graphjinEngine, database s
 	gj := &graphjinEngine{
 		conf:        conf,
 		log:         log,
-		prod:        productionEnabled(conf),
-		prodSec:     productionEnabled(conf),
-		learn:       !conf.Production && !isAgenticMode(conf),
+		schemaCache: base.schemaCache, dataDir: base.dataDir,
 		printFormat: printFormat,
 		opts:        base.opts,
-		fs:          base.fs,
 		trace:       trace,
 		namespace:   base.namespace,
 		done:        g.done,
-	}
-	if gj.conf.DisableProdSecurity {
-		gj.prodSec = false
 	}
 	if err := gj.initCache(); err != nil {
 		return err
@@ -1547,13 +1330,7 @@ func (g *GraphJin) newGraphJinReloadingDatabase(base *graphjinEngine, database s
 		return err
 	}
 	if gj.anyDatabaseReady() {
-		if err := gj.initAllowList(); err != nil {
-			return err
-		}
 		if err := gj.prepareRoleStmt(); err != nil {
-			return err
-		}
-		if err := gj.initIntro(); err != nil {
 			return err
 		}
 	}
@@ -1593,15 +1370,6 @@ func (g *GraphJin) SetOptions(opts ...Option) {
 	gj.opts = opts
 }
 
-// IsProd return true for production mode or false for development mode
-func (g *GraphJin) IsProd() bool {
-	gj, err := g.getEngine()
-	if err != nil {
-		return false
-	}
-	return gj.prod
-}
-
 type Header struct {
 	Type OpType
 	Name string
@@ -1617,61 +1385,11 @@ func Operation(query string) (h Header, err error) {
 	return
 }
 
-// getFS returns the file system to be used by GraphJin
-func getFS(conf *Config) (fs FS, err error) {
-	if v, ok := conf.FS.(FS); ok {
-		fs = v
-		return
-	}
-
-	v, err := os.Getwd()
-	if err != nil {
-		return
-	}
-
-	// Wrapped so it does not satisfy FSBase. ./config here is a default
-	// core invented, not a directory the caller pointed at, and relative
-	// OS paths a caller wrote in a Go-built Config mean what they say —
-	// re-anchoring them on an invented ./config would be its own
-	// surprise. Callers with a real config directory (serv, cmd) hand one
-	// in, and their configs get the config-dir rule.
-	fs = defaultFS{NewOsFS(filepath.Join(v, "config"))}
-	return
-}
-
-// defaultFS marks the filesystem core falls back to when the caller
-// supplied none. It forwards every FS method to the wrapped osFS but
-// deliberately drops BasePath: embedding the FS interface, not the
-// concrete type, is what hides it.
-type defaultFS struct{ FS }
-
-// configDir returns the directory relative config paths resolve
-// against, or "" when the filesystem isn't backed by one (a deploy
-// bundle, an embedded FS, a test double).
-func (gj *graphjinEngine) configDir() string {
-	v, ok := gj.fs.(FSBase)
-	if !ok {
-		return ""
-	}
-	return v.BasePath()
-}
-
-// configRelPath resolves a config path that is handed to the OS
-// directly rather than read through gj.fs — a local filesystem table's
-// root, the OpenAPI specs dir. Relative values resolve against the
-// config directory, the same base every gj.fs-backed path already uses,
-// so a config keeps working no matter which working directory the
-// server was started from. Absolute values and configs with no config
-// directory behind them are returned unchanged.
-func (gj *graphjinEngine) configRelPath(p string) string {
-	if p == "" || filepath.IsAbs(p) {
+func (gj *graphjinEngine) dataPath(p string) string {
+	if p == "" || filepath.IsAbs(p) || gj.dataDir == "" {
 		return p
 	}
-	dir := gj.configDir()
-	if dir == "" {
-		return p
-	}
-	return filepath.Join(dir, p)
+	return filepath.Join(gj.dataDir, p)
 }
 
 // newError creates a new error list
@@ -1738,19 +1456,18 @@ type RelationInfo struct {
 
 // TableSchema represents full table schema with relationships
 type TableSchema struct {
-	Name                 string       `json:"name"`
-	Schema               string       `json:"schema,omitempty"`
-	Database             string       `json:"database,omitempty"`
-	Type                 string       `json:"type"`
-	Comment              string       `json:"comment,omitempty"`
-	Blocked              bool         `json:"blocked,omitempty"`
-	PrimaryKey           string       `json:"primary_key,omitempty"`
-	PrimaryKeys          []string     `json:"primary_keys,omitempty"`
-	FullTextColumns      []string     `json:"full_text_columns,omitempty"`
-	PartitionKey         string       `json:"partition_key,omitempty"`
-	ImplicitPartitionKey string       `json:"implicit_partition_key,omitempty"` // Deprecated: timestamp names no longer imply partition keys.
-	Columns              []ColumnInfo `json:"columns"`
-	Relationships        struct {
+	Name            string       `json:"name"`
+	Schema          string       `json:"schema,omitempty"`
+	Database        string       `json:"database,omitempty"`
+	Type            string       `json:"type"`
+	Comment         string       `json:"comment,omitempty"`
+	Blocked         bool         `json:"blocked,omitempty"`
+	PrimaryKey      string       `json:"primary_key,omitempty"`
+	PrimaryKeys     []string     `json:"primary_keys,omitempty"`
+	FullTextColumns []string     `json:"full_text_columns,omitempty"`
+	PartitionKey    string       `json:"partition_key,omitempty"`
+	Columns         []ColumnInfo `json:"columns"`
+	Relationships   struct {
 		Outgoing []RelationInfo `json:"outgoing"` // Tables this table references
 		Incoming []RelationInfo `json:"incoming"` // Tables that reference this table
 	} `json:"relationships"`
@@ -1948,15 +1665,6 @@ func (g *GraphJin) GetTablesForDatabase(database string) []TableInfo {
 		return nil
 	}
 	return gj.getTables(database)
-}
-
-// Deprecated: reports are recognized per selection. This only reads the legacy setting.
-func (g *GraphJin) EffectiveAnalyticsMode(database string) bool {
-	gj, err := g.getEngine()
-	if err != nil {
-		return false
-	}
-	return gj.conf.EffectiveAnalyticsMode(database)
 }
 
 // DBForDatabase returns the read-only connection pool and database type for
@@ -3207,7 +2915,7 @@ func buildDeletePermission(del *Delete, readOnly bool) *OperationPermission {
 	}
 }
 
-// SavedQueryInfo represents a saved query from the allow list
+// SavedQueryInfo represents a saved query from the artifact store
 type SavedQueryInfo struct {
 	Name      string `json:"name"`
 	Namespace string `json:"namespace,omitempty"`
@@ -3241,80 +2949,6 @@ func savedQueryVariablesToRaw(vars map[string]interface{}) map[string]json.RawMe
 	return out
 }
 
-// ResolveGraphQLFile reads a GraphQL file from fs and expands #import
-// directives using the same allow-list path validation as saved queries.
-func ResolveGraphQLFile(fs FS, fname string) ([]byte, error) {
-	return allow.ReadGQL(fs, fname)
-}
-
-// ListSavedQueries returns all saved queries from the allow list
-func (g *GraphJin) ListSavedQueries() ([]SavedQueryInfo, error) {
-	gj, err := g.getEngine()
-	if err != nil {
-		return nil, err
-	}
-	if gj.allowList == nil {
-		return []SavedQueryInfo{}, nil
-	}
-
-	items, err := gj.allowList.ListAll()
-	if err != nil {
-		return nil, err
-	}
-
-	result := make([]SavedQueryInfo, 0, len(items))
-	for _, item := range items {
-		result = append(result, SavedQueryInfo{
-			Name:      item.Name,
-			Namespace: item.Namespace,
-			Operation: item.Operation,
-		})
-	}
-	// Sort by (namespace, name) so output is deterministic across runs
-	// regardless of the order returned by the underlying allow-list walk.
-	sort.SliceStable(result, func(i, j int) bool {
-		if result[i].Namespace != result[j].Namespace {
-			return result[i].Namespace < result[j].Namespace
-		}
-		return result[i].Name < result[j].Name
-	})
-	return result, nil
-}
-
-// GetSavedQuery returns details of a specific saved query
-func (g *GraphJin) GetSavedQuery(name string) (*SavedQueryDetails, error) {
-	gj, err := g.getEngine()
-	if err != nil {
-		return nil, err
-	}
-
-	item, err := gj.allowList.GetByName(name, false)
-	if err != nil {
-		return nil, err
-	}
-
-	details := &SavedQueryDetails{
-		Name:      item.Name,
-		Namespace: item.Namespace,
-		Operation: item.Operation,
-		Query:     string(item.Query),
-	}
-
-	// Parse action JSON if present
-	if len(item.ActionJSON) > 0 {
-		details.Variables = make(map[string]interface{})
-		for k, v := range item.ActionJSON {
-			var val interface{}
-			if err := json.Unmarshal(v, &val); err == nil {
-				details.Variables[k] = val
-			}
-		}
-	}
-
-	return details, nil
-}
-
-// FragmentInfo represents a fragment from the allow list
 type FragmentInfo struct {
 	Name      string `json:"name"`
 	Namespace string `json:"namespace,omitempty"`
@@ -3328,85 +2962,6 @@ type FragmentDetails struct {
 	On         string `json:"on,omitempty"` // The type the fragment is defined on
 }
 
-// ListFragments returns all fragments from the allow list
-func (g *GraphJin) ListFragments() ([]FragmentInfo, error) {
-	gj, err := g.getEngine()
-	if err != nil {
-		return nil, err
-	}
-	if gj.allowList == nil {
-		return []FragmentInfo{}, nil
-	}
-
-	fragments, err := gj.allowList.ListFragments()
-	if err != nil {
-		return nil, err
-	}
-
-	result := make([]FragmentInfo, 0, len(fragments))
-	for _, f := range fragments {
-		ns, name := splitFragmentName(f.Name)
-		result = append(result, FragmentInfo{
-			Name:      name,
-			Namespace: ns,
-		})
-	}
-	// Sort by (namespace, name) so output is deterministic across runs
-	// regardless of the order returned by the underlying allow-list walk.
-	sort.SliceStable(result, func(i, j int) bool {
-		if result[i].Namespace != result[j].Namespace {
-			return result[i].Namespace < result[j].Namespace
-		}
-		return result[i].Name < result[j].Name
-	})
-	return result, nil
-}
-
-// GetFragment returns details of a specific fragment
-func (g *GraphJin) GetFragment(name string) (*FragmentDetails, error) {
-	gj, err := g.getEngine()
-	if err != nil {
-		return nil, err
-	}
-
-	fragment, err := gj.allowList.GetFragment(name)
-	if err != nil {
-		return nil, err
-	}
-
-	ns, fragName := splitFragmentName(fragment.Name)
-
-	details := &FragmentDetails{
-		Name:       fragName,
-		Namespace:  ns,
-		Definition: string(fragment.Value),
-	}
-
-	// Try to extract the "on" type from the fragment definition
-	// Format: fragment FragmentName on TypeName { ... }
-	def := string(fragment.Value)
-	if idx := strings.Index(def, " on "); idx != -1 {
-		rest := def[idx+4:]
-		if endIdx := strings.IndexAny(rest, " {"); endIdx != -1 {
-			details.On = strings.TrimSpace(rest[:endIdx])
-		}
-	}
-
-	return details, nil
-}
-
-// splitFragmentName splits a fragment name into namespace and name
-func splitFragmentName(name string) (string, string) {
-	i := strings.LastIndex(name, ".")
-	if i == -1 {
-		return "", name
-	} else if i < len(name)-1 {
-		return name[:i], name[(i + 1):]
-	}
-	return "", ""
-}
-
-// DatabaseStats represents statistics and info for a database connection
 type DatabaseStats struct {
 	Name       string     `json:"name"`
 	Type       string     `json:"type"`
@@ -3440,7 +2995,7 @@ func (g *GraphJin) GetAllDatabaseStats() []DatabaseStats {
 		ctx := gj.databases[name]
 		// Check if database is read-only from config
 		readOnly := false
-		if dbConf, ok := gj.conf.Databases[name]; ok {
+		if dbConf, ok := gj.conf.Resolved.Databases[name]; ok {
 			readOnly = dbConf.ReadOnly
 		}
 		ds := DatabaseStats{

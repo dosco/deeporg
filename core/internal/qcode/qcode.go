@@ -11,9 +11,9 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/dosco/graphjin/core/v3/internal/graph"
-	"github.com/dosco/graphjin/core/v3/internal/sdata"
-	"github.com/dosco/graphjin/core/v3/internal/util"
+	"github.com/dosco/graphjin/core/v4/internal/graph"
+	"github.com/dosco/graphjin/core/v4/internal/sdata"
+	"github.com/dosco/graphjin/core/v4/internal/util"
 )
 
 const (

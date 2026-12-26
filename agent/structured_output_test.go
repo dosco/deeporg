@@ -52,29 +52,6 @@ func TestStructuredOutputModeReachesForwardOptions(t *testing.T) {
 	}
 }
 
-// The deprecated agent.response_format keeps working so existing configuration
-// loads unchanged.
-func TestLegacyResponseFormatMapsOntoModes(t *testing.T) {
-	for _, tc := range []struct{ legacy, want string }{
-		{ResponseFormatJSONSchema, StructuredOutputNative},
-		{ResponseFormatJSONObject, StructuredOutputJSONObject},
-	} {
-		mode, _, _ := forwardedMode(t, Config{ResponseFormat: tc.legacy})
-		if mode != tc.want {
-			t.Fatalf("response_format %q produced mode %q, want %q", tc.legacy, mode, tc.want)
-		}
-	}
-}
-
-// An operator migrating one key at a time must never have to reason about
-// which of the two settings is in effect.
-func TestCanonicalModeWinsOverLegacyAlias(t *testing.T) {
-	mode, _, _ := forwardedMode(t, Config{StructuredOutputMode: StructuredOutputFunction, ResponseFormat: ResponseFormatJSONSchema})
-	if mode != StructuredOutputFunction {
-		t.Fatalf("mode = %q, want the canonical %q to win", mode, StructuredOutputFunction)
-	}
-}
-
 func TestInvalidStructuredOutputModeFailsBeforeTheModel(t *testing.T) {
 	called := false
 	runner := newAgent(Config{StructuredOutputMode: "strict-json", TimeoutSeconds: 5}, &fakeRuntime{},

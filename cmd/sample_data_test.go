@@ -11,7 +11,7 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/dosco/graphjin/serv/v3"
+	"github.com/dosco/graphjin/serv/v4"
 	"go.uber.org/zap/zapcore"
 )
 
@@ -22,8 +22,8 @@ func TestBuildSampleDataMakesTheDemoCompanysDatabase(t *testing.T) {
 		t.Skip("builds the demo database")
 	}
 	// The demo's provisioning works on package globals; put them back.
-	originalPath, originalConf, originalDB, originalOpened := cpath, conf, db, dbOpened
-	defer func() { cpath, conf, db, dbOpened = originalPath, originalConf, originalDB, originalOpened }()
+	originalPath, originalConf, originalDB := cpath, conf, db
+	defer func() { cpath, conf, db = originalPath, originalConf, originalDB }()
 	inEmptyDir(t)
 
 	dir := filepath.Join(t.TempDir(), "sample")
@@ -97,8 +97,7 @@ func TestSetupConnectsSampleData(t *testing.T) {
 	const setupToken = "sample-data-setup-token"
 	t.Setenv("DEEPORG_SETUP_TOKEN", setupToken)
 
-	file, _ := usesStartConfig(nil)
-	sc, err := loadStartConfig(file)
+	sc, err := loadStartConfig()
 	if err != nil {
 		t.Fatal(err)
 	}

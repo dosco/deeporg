@@ -6,8 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	gjeval "github.com/dosco/graphjin/agent/v3/eval"
-	"github.com/dosco/graphjin/serv/v3"
+	gjeval "github.com/dosco/graphjin/agent/v4/eval"
 )
 
 func fileSourceSchema() gjeval.ImportedSchema {
@@ -89,7 +88,7 @@ func TestClonedProjectBootsWithWatchesAndArtifactsOn(t *testing.T) {
 	if err := writeWorld(world, dir); err != nil {
 		t.Fatal(err)
 	}
-	config, err := serv.ReadInConfig(filepath.Join(dir, "dev"))
+	config, err := demoConfig(dir)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -9,8 +9,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/dosco/graphjin/core/v3/internal/qcode"
-	"github.com/dosco/graphjin/core/v3/openapi"
+	"github.com/dosco/graphjin/core/v4/internal/qcode"
+	"github.com/dosco/graphjin/core/v4/openapi"
 )
 
 func (s *gstate) executeOpenAPIMutation(ctx context.Context) (bool, error) {

@@ -30,7 +30,7 @@ port="$(node --input-type=module -e 'import net from "node:net"; const s = net.c
 go build -o "$scratch/deeporg" ./cmd
 (
   cd "$scratch"
-  export GO_ENV=agentic GJ_HOST_PORT="127.0.0.1:$port"
+  export DEEPORG_LISTEN="127.0.0.1:$port"
   export GJ_AGENT_PROVIDER=openai GJ_AGENT_API_KEY_ENV=OPENAI_API_KEY
   export GJ_AGENT_MODEL="${GJ_REVIEW_MODEL:-gpt-6-luna}"
   export GJ_AGENT_SELECTION_REVIEWS=true GJ_AGENT_SELECTION_PROVIDER=typesafe

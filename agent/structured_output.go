@@ -23,27 +23,10 @@ const (
 	StructuredOutputJSONObject = "json_object"
 )
 
-// Legacy response_format values, kept so existing configuration keeps loading.
-const (
-	// ResponseFormatJSONSchema is the deprecated spelling of native decoding.
-	ResponseFormatJSONSchema = "json_schema"
-	// ResponseFormatJSONObject is the deprecated spelling of json_object.
-	ResponseFormatJSONObject = "json_object"
-)
-
-// EffectiveStructuredOutputMode resolves the configured mode, folding in the
-// deprecated agent.response_format alias. The canonical setting wins whenever
-// it is set explicitly, so an operator migrating one key at a time never has to
-// reason about which of the two is in effect.
-func EffectiveStructuredOutputMode(mode, legacyResponseFormat string) string {
+// EffectiveStructuredOutputMode uses Ax's default when the setting is omitted.
+func EffectiveStructuredOutputMode(mode string) string {
 	if normalized := strings.ToLower(strings.TrimSpace(mode)); normalized != "" {
 		return normalized
-	}
-	switch strings.ToLower(strings.TrimSpace(legacyResponseFormat)) {
-	case ResponseFormatJSONSchema:
-		return StructuredOutputNative
-	case ResponseFormatJSONObject:
-		return StructuredOutputJSONObject
 	}
 	return defaultStructuredOutputMode
 }
@@ -51,15 +34,8 @@ func EffectiveStructuredOutputMode(mode, legacyResponseFormat string) string {
 // ValidateStructuredOutputMode rejects modes Ax does not define. Ax itself
 // rejects a mode the deployment cannot serve; this only catches typos before a
 // run starts.
-func ValidateStructuredOutputMode(mode, legacyResponseFormat string) error {
-	if legacy := strings.ToLower(strings.TrimSpace(legacyResponseFormat)); legacy != "" {
-		switch legacy {
-		case ResponseFormatJSONSchema, ResponseFormatJSONObject:
-		default:
-			return fmt.Errorf("agent.response_format must be one of %s, %s", ResponseFormatJSONSchema, ResponseFormatJSONObject)
-		}
-	}
-	switch EffectiveStructuredOutputMode(mode, legacyResponseFormat) {
+func ValidateStructuredOutputMode(mode string) error {
+	switch EffectiveStructuredOutputMode(mode) {
 	case StructuredOutputAuto, StructuredOutputNative, StructuredOutputFunction, StructuredOutputJSONObject:
 		return nil
 	default:

@@ -3,7 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import { Check, History, Sparkles, Users } from "lucide-react";
 import { Button } from "../components/ui/button";
-import { inboxRows } from "@/services/accounts";
+import { inboxMemberships, inboxRows } from "@/services/accounts";
 import { listDecisionMemory } from "../services/agent";
 import { DecisionConsent, useDecision } from "./Reviews";
 import { ConsensusCard } from "./OrganizationMetrics";
@@ -14,7 +14,7 @@ const date = (at) => new Date(at).toLocaleDateString(undefined, { month: "short"
 
 function useMemoryRows(identityKey, kind, enabled = true, accounts) {
   return useQuery({
-    queryKey: ["reviews", identityKey, "memory", kind, accounts?.map((account) => account.id)], queryFn: () => inboxRows(accounts, (account) => listDecisionMemory(kind, account)),
+    queryKey: ["reviews", identityKey, "memory", kind, inboxMemberships(accounts)], queryFn: () => inboxRows(accounts, (account) => listDecisionMemory(kind, account)),
     enabled, retry: false, gcTime: 0, refetchOnWindowFocus: "always",
     refetchInterval: (query) => kind === "consensus" && query.state.data?.length ? 30000 : false,
   });

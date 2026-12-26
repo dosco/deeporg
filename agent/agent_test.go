@@ -11,7 +11,7 @@ import (
 	"time"
 
 	ax "github.com/ax-llm/ax/packages/go"
-	"github.com/dosco/graphjin/core/v3"
+	"github.com/dosco/graphjin/core/v4"
 )
 
 type fakeClient struct{}

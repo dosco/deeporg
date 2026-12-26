@@ -5,8 +5,8 @@ import (
 	"errors"
 	"testing"
 
-	mcp "github.com/dosco/graphjin/serv/v3/internal/mcpcompat/mcp"
-	mcpserver "github.com/dosco/graphjin/serv/v3/internal/mcpcompat/server"
+	mcp "github.com/dosco/graphjin/serv/v4/internal/mcpcompat/mcp"
+	mcpserver "github.com/dosco/graphjin/serv/v4/internal/mcpcompat/server"
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 

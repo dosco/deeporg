@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	gjagent "github.com/dosco/graphjin/agent/v3"
-	"github.com/dosco/graphjin/core/v3"
+	gjagent "github.com/dosco/graphjin/agent/v4"
+	"github.com/dosco/graphjin/core/v4"
 )
 
 const startCheckpointMutation = `mutation StartCheckpoint($input:JSON!){ gj_workflow_execution(insert:$input) {id status result_json error} }`
@@ -34,6 +34,7 @@ func workflowFixture(t *testing.T) (*graphjinService, context.Context, map[strin
 	t.Helper()
 	s, _, _ := newMetricServiceWithConfig(t, func(c *Config) {
 		c.Core.Tasks.Enabled = true
+		c.Core.Workflows.Capabilities = map[string]bool{"read": true}
 		c.ReviewRoutes = []ReviewRoute{{Name: "Finance", Group: "Finance leads"}, {Name: "Support", Group: "Support leads"}}
 		c.ReviewDelegations = []ReviewDelegation{backgroundOwner("owner", "org", "user")}
 	})

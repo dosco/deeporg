@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dosco/graphjin/core/v3/queryshape"
+	"github.com/dosco/graphjin/core/v4/queryshape"
 )
 
 // mineRows answers each query from a fixed table, as the server's runner

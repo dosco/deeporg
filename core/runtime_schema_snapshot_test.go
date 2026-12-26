@@ -2,8 +2,7 @@ package core
 
 import (
 	"database/sql"
-	"github.com/dosco/graphjin/core/v3/internal/sdata"
-	"os"
+	"github.com/dosco/graphjin/core/v4/internal/sdata"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -22,10 +21,10 @@ func TestRuntimeSchemaCacheFirstUsesFullSnapshot(t *testing.T) {
 	if _, err := db.Exec(`CREATE TABLE customers (id INTEGER PRIMARY KEY, email TEXT DEFAULT 'unknown')`); err != nil {
 		t.Fatal(err)
 	}
-	conf := &Config{DBType: "sqlite", DisableAllowList: true}
-	fs := NewOsFS(base)
+	conf := &Config{Sources: []SourceConfig{{Name: "default", Kind: "database", Type: "sqlite", Access: SourceAccessConfig{Read: "public"}}}}
+	fs := testSchemaCache{}
 	options := []Option{
-		OptionSetFS(fs),
+		OptionSetSchemaCache(fs),
 		OptionSetDBSchemaWatcherDisabled(true),
 		OptionSetRuntimeSchemaDDLDir("generation"),
 	}
@@ -34,7 +33,7 @@ func TestRuntimeSchemaCacheFirstUsesFullSnapshot(t *testing.T) {
 		t.Fatalf("live discovery: %v", err)
 	}
 	live.Close()
-	if _, err := os.Stat(filepath.Join(base, "generation", filepath.Base(RuntimeSchemaSnapshotPath(DefaultDBName)))); err != nil {
+	if ok, err := fs.Exists(filepath.Join("generation", filepath.Base(RuntimeSchemaSnapshotPath(DefaultDBName)))); !ok || err != nil {
 		t.Fatalf("full schema snapshot was not written: %v", err)
 	}
 
@@ -91,14 +90,14 @@ func TestReloadFromRuntimeSchemaCacheIsAtomic(t *testing.T) {
 	if _, err := db.Exec(`CREATE TABLE customers (id INTEGER PRIMARY KEY, email TEXT)`); err != nil {
 		t.Fatal(err)
 	}
-	conf := &Config{DBType: "sqlite", DisableAllowList: true}
-	fs := NewOsFS("")
+	conf := &Config{Sources: []SourceConfig{{Name: "default", Kind: "database", Type: "sqlite", Access: SourceAccessConfig{Read: "public"}}}}
+	fs := testSchemaCache{}
 	generationOne := filepath.Join(base, "generation-one")
 	generationTwo := filepath.Join(base, "generation-two")
 	writeGeneration := func(dir string) {
 		t.Helper()
 		live, err := NewGraphJin(conf, db,
-			OptionSetFS(fs),
+			OptionSetSchemaCache(fs),
 			OptionSetDBSchemaWatcherDisabled(true),
 			OptionSetRuntimeSchemaDDLDir(dir),
 		)
@@ -109,7 +108,7 @@ func TestReloadFromRuntimeSchemaCacheIsAtomic(t *testing.T) {
 	}
 	writeGeneration(generationOne)
 	stable, err := NewGraphJin(conf, db,
-		OptionSetFS(fs),
+		OptionSetSchemaCache(fs),
 		OptionSetDBSchemaWatcherDisabled(true),
 		OptionSetRuntimeSchemaDDLDir(generationOne),
 		OptionSetRuntimeSchemaCacheFirst(true),
@@ -156,7 +155,7 @@ func tableInfoNamed(tables []TableInfo, name string) *TableInfo {
 }
 
 func TestRuntimeSchemaReloadRecompilesPhysicalCase(t *testing.T) {
-	fs := NewOsFS(t.TempDir())
+	fs := testSchemaCache{}
 	writeGeneration := func(dir, physical string) {
 		info := sdata.NewDBInfo("snowflake", 1, "public", "analytics", []sdata.DBColumn{
 			{Schema: "public", Table: "da", Name: "id", OrigName: "id", Type: "int", PrimaryKey: true},
@@ -172,8 +171,8 @@ func TestRuntimeSchemaReloadRecompilesPhysicalCase(t *testing.T) {
 	}
 	writeGeneration("before", "Name")
 	writeGeneration("after", "name")
-	gj, err := NewGraphJin(&Config{DBType: "snowflake", DisableAllowList: true}, nil,
-		OptionSetFS(fs), OptionSetDBSchemaWatcherDisabled(true),
+	gj, err := NewGraphJin(&Config{Sources: []SourceConfig{{Name: "default", Kind: "database", Type: "snowflake", Access: SourceAccessConfig{Read: "public"}}}}, nil,
+		OptionSetSchemaCache(fs), OptionSetDBSchemaWatcherDisabled(true),
 		OptionSetRuntimeSchemaDDLDir("before"), OptionSetRuntimeSchemaCacheFirst(true), OptionSetRuntimeSchemaCacheRequired(true))
 	if err != nil {
 		t.Fatal(err)
@@ -198,3 +197,9 @@ func TestRuntimeSchemaReloadRecompilesPhysicalCase(t *testing.T) {
 		t.Fatalf("compiler retained stale physical casing: %s", after.CompiledQuery)
 	}
 }
+
+type testSchemaCache map[string][]byte
+
+func (m testSchemaCache) Exists(k string) (bool, error) { _, ok := m[k]; return ok, nil }
+func (m testSchemaCache) Get(k string) ([]byte, error)  { return m[k], nil }
+func (m testSchemaCache) Put(k string, b []byte) error  { m[k] = b; return nil }

@@ -4,7 +4,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/dosco/graphjin/core/v3"
+	"github.com/dosco/graphjin/core/v4"
 )
 
 // GitHub issue #656 and the validator audit that followed it: the advisory

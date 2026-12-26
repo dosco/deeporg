@@ -6,7 +6,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/dosco/graphjin/core/v3/internal/sdata"
+	"github.com/dosco/graphjin/core/v4/internal/sdata"
 )
 
 type MetadataSnapshot struct {
@@ -166,7 +166,7 @@ func (gj *graphjinEngine) metadataSnapshot(skip map[string]struct{}) *MetadataSn
 			continue
 		}
 		readOnly := false
-		if dbConf, ok := gj.conf.Databases[dbName]; ok {
+		if dbConf, ok := gj.conf.Resolved.Databases[dbName]; ok {
 			readOnly = dbConf.ReadOnly
 		}
 		out.Databases = append(out.Databases, MetadataDatabase{

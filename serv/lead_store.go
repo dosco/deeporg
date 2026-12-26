@@ -7,8 +7,8 @@ import (
 	"sort"
 	"strings"
 
-	gjagent "github.com/dosco/graphjin/agent/v3"
-	"github.com/dosco/graphjin/core/v3"
+	gjagent "github.com/dosco/graphjin/agent/v4"
+	"github.com/dosco/graphjin/core/v4"
 )
 
 // graphLeadStore is the lead's view of the caller's skills and memories. It

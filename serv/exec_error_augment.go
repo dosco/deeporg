@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/dosco/graphjin/core/v3"
+	"github.com/dosco/graphjin/core/v4"
 )
 
 // enhanceExecError augments a driver error with structured repair fields and a schema cross-check; falls back to enhanceError when unclassifiable.
@@ -43,7 +43,7 @@ func (ms *mcpServer) enhanceExecError(errMsg, currentTool string) string {
 		enhanced.RelatedTool = "query_catalog"
 		enhanced.Hint = "Use the graphjin_repair error extension and catalog rows to repair the original GraphQL."
 	case ExecKindPermission:
-		enhanced.Suggestion = "Current role lacks permission. Check role configuration or use a saved query that's allowlisted."
+		enhanced.Suggestion = "Current role lacks permission. Check the active account and the source access rules. Saved queries use the same permissions."
 		enhanced.RelatedTool = "audit_role_permissions"
 	default:
 		enhanced.Suggestion = "Unrecognized execution error class."

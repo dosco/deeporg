@@ -10,7 +10,6 @@ import { routeDefinition } from "@/app/workspaces";
 import { cn } from "@/lib/utils";
 import { fetchConsoleBootstrap } from "@/services/console";
 import { useNotificationStream } from "@/services/notifications";
-import { adoptSuggestedIdentity, operatorIdentityKey, useOperatorIdentity } from "@/services/identity";
 import { SKIP_MODEL_KEY, setupState, signInState } from "@/services/session";
 import ConnectApprove from "@/pages/ConnectApprove";
 import Invite from "@/pages/Invite";
@@ -48,22 +47,15 @@ const Layout = ({ children }) => {
   const location = useLocation();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
-  const identity = useOperatorIdentity();
   const [skippedDatabase, setSkippedDatabase] = React.useState(() => stepSkipped(SKIP_DATABASE_KEY));
   const [skippedModel, setSkippedModel] = React.useState(() => stepSkipped(SKIP_MODEL_KEY));
-  const identityKey = operatorIdentityKey(identity);
   const bootstrapQuery = useQuery({
-    queryKey: ["console-bootstrap", identityKey],
+    queryKey: ["console-bootstrap", preferredAccount()],
     queryFn: fetchConsoleBootstrap,
     staleTime: 30000,
     refetchInterval: (query) => query.state.data?.directory ? 10000 : false,
     retry: 1,
   });
-  // Adopting rewrites identityKey, which refetches bootstrap with the new
-  // headers; the suggestion is then absent and this settles after one pass.
-  React.useEffect(() => {
-    adoptSuggestedIdentity(bootstrapQuery.data?.identity?.suggested);
-  }, [bootstrapQuery.data]);
   const notificationsOn = (bootstrapQuery.data?.workspaces || []).some((workspace) => (workspace?.capabilities || []).includes("gj_notification"));
   useNotificationStream(notificationsOn, Boolean(bootstrapQuery.data?.directory));
   const route = routeDefinition(location.pathname);

@@ -6,7 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 
-	"github.com/dosco/graphjin/core/v3"
+	"github.com/dosco/graphjin/core/v4"
 )
 
 // jsonKeyItems creates a table whose rows keep their fields in one jsonb
@@ -34,9 +34,8 @@ func jsonKeyGraphJin() (*core.GraphJin, error) {
 		return nil, err
 	}
 	conf := newConfig(&core.Config{
-		DBType:           dbType,
-		DisableAllowList: true,
-		SecretKey:        "not_a_real_secret",
+
+		SecretKey: "not_a_real_secret",
 	})
 	return core.NewGraphJin(conf, db)
 }
@@ -244,9 +243,9 @@ func Example_updateJSONColumnMerge() {
 		panic(err)
 	}
 
-	conf := newConfig(&core.Config{DBType: dbType, DisableAllowList: true})
+	conf := newConfig(&core.Config{})
 	conf.Tables = append(conf.Tables, core.Table{
-		Name:    "json_merge_items",
+		Source: conf.Sources[0].Name, Name: "json_merge_items",
 		Columns: []core.Column{{Name: "doc", MergeOnUpdate: true}},
 	})
 	gj, err := core.NewGraphJin(conf, db)
@@ -262,7 +261,7 @@ func Example_updateJSONColumnMerge() {
 		}
 	}`
 	vars := json.RawMessage(`{"id": 1, "data": {"doc": {"rank": 3}}}`)
-	res, err := gj.GraphQL(context.Background(), gql, vars, nil)
+	res, err := gj.GraphQL(sourceModeIntegrationUserContext(), gql, vars, nil)
 	if err != nil {
 		fmt.Println(err)
 		return

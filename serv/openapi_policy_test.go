@@ -4,9 +4,9 @@ import (
 	"context"
 	"testing"
 
-	"github.com/dosco/graphjin/core/v3"
-	"github.com/dosco/graphjin/core/v3/openapi"
-	"github.com/dosco/graphjin/core/v3/sourcecap"
+	"github.com/dosco/graphjin/core/v4"
+	"github.com/dosco/graphjin/core/v4/openapi"
+	"github.com/dosco/graphjin/core/v4/sourcecap"
 )
 
 func TestPreserveProtectedReadOnlyAPISource(t *testing.T) {
@@ -27,7 +27,7 @@ func TestStartupReadOnlySourcePolicySurvivesLaterConfigChanges(t *testing.T) {
 	svc.conf().Core.Sources[0].ReadOnly = false
 	svc.captureStartupReadOnlyPolicy()
 
-	policy := cloneReadOnlyPolicy(svc.startupReadOnlySources)
+	policy := svc.startupReadOnlySources
 	if !policy["protected_api"] {
 		t.Fatalf("startup policy was lost: %+v", policy)
 	}
@@ -52,8 +52,8 @@ func TestCloneCoreConfigKeepsOpenAPIProvenanceAndOwnership(t *testing.T) {
 			ExposeMutation: true, AllowedRoles: []string{"operator"}, Defaults: map[string]string{"store": "default"},
 		}},
 	}
-	src := core.Config{
-		OpenAPI: map[string]openapi.SpecConfig{"legacy": contract},
+	src := core.Config{Resolved: core.ResolvedSources{OpenAPI: map[string]openapi.SpecConfig{"legacy": contract}},
+
 		Sources: []core.SourceConfig{{
 			Name: "api", Kind: sourcecap.KindAPI,
 			Access: core.SourceAccessConfig{PublicTables: []string{"reference"}},
@@ -71,13 +71,13 @@ func TestCloneCoreConfigKeepsOpenAPIProvenanceAndOwnership(t *testing.T) {
 	spec.Operations["create"] = op
 	clone.Sources[0].Specs["contract"] = spec
 	clone.Sources[0].Access.PublicTables[0] = "changed"
-	legacy := clone.OpenAPI["legacy"]
+	legacy := clone.Resolved.OpenAPI["legacy"]
 	legacy.Auth.Scopes[0] = "changed"
 	legacy.Auth.Request.Body["secret"] = "changed"
 	legacy.Auth.Request.Headers["X-Secret"] = "changed"
 	original := src.Sources[0].Specs["contract"].Operations["create"]
 	if original.AllowedRoles[0] != "operator" || original.Defaults["store"] != "default" || src.Sources[0].Access.PublicTables[0] != "reference" ||
-		src.OpenAPI["legacy"].Auth.Scopes[0] != "write" || src.OpenAPI["legacy"].Auth.Request.Body["secret"] != "value" || src.OpenAPI["legacy"].Auth.Request.Headers["X-Secret"] != "value" {
+		src.Resolved.OpenAPI["legacy"].Auth.Scopes[0] != "write" || src.Resolved.OpenAPI["legacy"].Auth.Request.Body["secret"] != "value" || src.Resolved.OpenAPI["legacy"].Auth.Request.Headers["X-Secret"] != "value" {
 		t.Fatal("clone aliases mutable OpenAPI/source access state")
 	}
 }
@@ -139,21 +139,6 @@ func TestCatalogOpenAPIMutationsAreCallerScoped(t *testing.T) {
 	visible = s.filterCatalogAPIOperationsForContext(admin, md)
 	if len(visible.APIOperations) != 2 { // GET plus skipped; active POST allows operator only.
 		t.Fatalf("admin operations = %+v", visible.APIOperations)
-	}
-}
-
-func TestLegacyOpenAPICatalogPreservesGETButHidesWrites(t *testing.T) {
-	s := seedRuntime(&graphjinService{}, runtimeSnapshot{conf: &Config{
-		Core: core.Config{OpenAPI: map[string]openapi.SpecConfig{"legacy": {}}},
-		Serv: Serv{MCP: MCPConfig{AllowMutations: true}},
-	}})
-	md := &core.MetadataSnapshot{APIOperations: []core.MetadataAPIOperation{
-		{ID: "legacy:get", SourceName: core.LegacyOpenAPISourceName, OperationID: "get", Method: "GET", Active: true},
-		{ID: "legacy:post", SourceName: core.LegacyOpenAPISourceName, OperationID: "post", Method: "POST", Active: true, AllowedRoles: []string{"admin"}},
-	}}
-	visible := s.filterCatalogAPIOperationsForContext(context.Background(), md)
-	if len(visible.APIOperations) != 1 || visible.APIOperations[0].Method != "GET" {
-		t.Fatalf("legacy operations = %+v", visible.APIOperations)
 	}
 }
 

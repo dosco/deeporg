@@ -6,8 +6,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dosco/graphjin/core/v3"
-	"github.com/dosco/graphjin/serv/v3"
+	"github.com/dosco/graphjin/core/v4"
+	"github.com/dosco/graphjin/serv/v4"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -15,7 +15,7 @@ import (
 func newDiscoveryDM(t *testing.T) (*core.GraphJin, *serv.DiscoveryManager) {
 	t.Helper()
 	skipCassandra(t, "discovery exercises SQL-path row counts/enrichment CQL lacks")
-	conf := newConfig(&core.Config{DBType: dbType, DisableAllowList: true})
+	conf := newConfig(&core.Config{})
 	gj, err := core.NewGraphJin(conf, db)
 	require.NoError(t, err)
 	t.Cleanup(func() { gj.Close() })

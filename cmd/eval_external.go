@@ -10,9 +10,9 @@ import (
 	"sync"
 	"time"
 
-	gjagent "github.com/dosco/graphjin/agent/v3"
-	gjeval "github.com/dosco/graphjin/agent/v3/eval"
-	"github.com/dosco/graphjin/serv/v3"
+	gjagent "github.com/dosco/graphjin/agent/v4"
+	gjeval "github.com/dosco/graphjin/agent/v4/eval"
+	"github.com/dosco/graphjin/serv/v4"
 )
 
 // Grading an agent this harness does not host.
@@ -481,6 +481,7 @@ func episodeHeaders(instance gjeval.Instance, task gjeval.Task) map[string]strin
 		headers["X-User-Role"] = role
 		if role == "anon" {
 			delete(headers, "X-User-ID")
+			delete(headers, "Authorization")
 			delete(headers, "X-Account-ID")
 		}
 	}

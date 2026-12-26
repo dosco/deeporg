@@ -2,7 +2,7 @@
   "schema_version": "graphjin.eval.suite/v1",
   "name": "DeepORG training tasks: watch delivery",
   "description": "Watch-delivery tasks for training on the public suite's world. Not part of the public benchmark.",
-  "target_catalog_fingerprint": "195acfbc6c775e21708414163728e2fd",
+  "target_catalog_fingerprint": "bc1332d4097fbb67695e6fd795375113",
   "generator": {
     "version": "graphjin.eval.generator/v24",
     "seed": 23,

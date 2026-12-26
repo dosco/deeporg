@@ -6,12 +6,11 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"path/filepath"
+
 	"time"
 
-	"github.com/dosco/graphjin/core/v3"
-	"github.com/dosco/graphjin/core/v3/openapi"
+	"github.com/dosco/graphjin/core/v4"
+	"github.com/dosco/graphjin/core/v4/openapi"
 )
 
 // Example_queryWithOpenAPITopLevel exercises a top-level OpenAPI virtual
@@ -43,12 +42,6 @@ func Example_queryWithOpenAPITopLevel() {
 	server := httptest.NewServer(mux)
 	defer server.Close()
 
-	specsDir, err := os.MkdirTemp("", "graphjin-openapi-toplevel-*")
-	if err != nil {
-		panic(err)
-	}
-	defer os.RemoveAll(specsDir) //nolint:errcheck
-
 	specYAML := fmt.Sprintf(`
 openapi: 3.0.0
 info: { title: Audit, version: '1.0' }
@@ -77,25 +70,19 @@ paths:
                         action: { type: string }
 `, server.URL)
 
-	specPath := filepath.Join(specsDir, "audit.yaml")
-	if err := os.WriteFile(specPath, []byte(specYAML), 0o644); err != nil {
-		panic(err)
-	}
-
 	conf := newConfig(&core.Config{
-		DBType:           dbType,
-		DisableAllowList: true,
-		DefaultLimit:     2,
+
+		DefaultLimit: 2,
 		Sources: []core.SourceConfig{
 			{Name: core.DefaultDBName, Kind: "database", Type: dbType, Default: true, Access: core.SourceAccessConfig{
 				Read: core.AccessModeAuthenticated,
 			}},
 			{
-				Name:     "upstream",
-				Kind:     "api",
-				SpecsDir: specsDir,
+				Name: "upstream",
+				Kind: "api",
+
 				Specs: map[string]openapi.SpecConfig{
-					"audit": {
+					"audit": {Document: specYAML,
 						Auth: openapi.AuthConfig{
 							Scheme: "bearer",
 							Token:  "top-tok",
@@ -151,12 +138,6 @@ func Example_queryWithOpenAPITopLevelAliases() {
 	server := httptest.NewServer(mux)
 	defer server.Close()
 
-	specsDir, err := os.MkdirTemp("", "graphjin-openapi-alias-*")
-	if err != nil {
-		panic(err)
-	}
-	defer os.RemoveAll(specsDir) //nolint:errcheck
-
 	specYAML := fmt.Sprintf(`
 openapi: 3.0.0
 info: { title: Audit, version: '1.0' }
@@ -185,24 +166,19 @@ paths:
                         action: { type: string }
 `, server.URL)
 
-	if err := os.WriteFile(filepath.Join(specsDir, "audit.yaml"), []byte(specYAML), 0o644); err != nil {
-		panic(err)
-	}
-
 	conf := newConfig(&core.Config{
-		DBType:           dbType,
-		DisableAllowList: true,
-		DefaultLimit:     2,
+
+		DefaultLimit: 2,
 		Sources: []core.SourceConfig{
 			{Name: core.DefaultDBName, Kind: "database", Type: dbType, Default: true, Access: core.SourceAccessConfig{
 				Read: core.AccessModeAuthenticated,
 			}},
 			{
-				Name:     "upstream",
-				Kind:     "api",
-				SpecsDir: specsDir,
+				Name: "upstream",
+				Kind: "api",
+
 				Specs: map[string]openapi.SpecConfig{
-					"audit": {
+					"audit": {Document: specYAML,
 						Operations: map[string]openapi.OperationOverride{
 							"listAuditLogs": {ExposeAs: "audit_logs"},
 						},
@@ -264,12 +240,6 @@ func Example_queryMixedRootDBPlusOpenAPI() {
 		time.Sleep(50 * time.Millisecond)
 	}
 
-	specsDir, err := os.MkdirTemp("", "graphjin-openapi-mixed-*")
-	if err != nil {
-		panic(err)
-	}
-	defer os.RemoveAll(specsDir) //nolint:errcheck
-
 	specYAML := fmt.Sprintf(`
 openapi: 3.0.0
 info: { title: Audit, version: '1.0' }
@@ -297,24 +267,20 @@ paths:
                         id: { type: string }
                         action: { type: string }
 `, port)
-	if err := os.WriteFile(filepath.Join(specsDir, "audit.yaml"), []byte(specYAML), 0o644); err != nil {
-		panic(err)
-	}
 
 	conf := newConfig(&core.Config{
-		DBType:           dbType,
-		DisableAllowList: true,
-		DefaultLimit:     2,
+
+		DefaultLimit: 2,
 		Sources: []core.SourceConfig{
 			{Name: core.DefaultDBName, Kind: "database", Type: dbType, Default: true, Access: core.SourceAccessConfig{
 				Read: core.AccessModeAuthenticated,
 			}},
 			{
-				Name:     "upstream",
-				Kind:     "api",
-				SpecsDir: specsDir,
+				Name: "upstream",
+				Kind: "api",
+
 				Specs: map[string]openapi.SpecConfig{
-					"audit": {
+					"audit": {Document: specYAML,
 						Operations: map[string]openapi.OperationOverride{
 							"listAuditLogs": {ExposeAs: "audit_logs"},
 						},

@@ -1,5 +1,7 @@
 # Design: DeepORG's own data in Postgres
 
+> Historical design for version 3. DeepORG 4 starts with a new database and uses `sources` for every provider. See the [configuration reference](../CONFIG.md) for current instructions.
+
 Status: steps 1 and 2 are built (2026-11-27): the store in Postgres with no
 disk, and more than one copy on it. Step 3, moving a file store into Postgres,
 is proposed and not built. Written 2026-11-26.

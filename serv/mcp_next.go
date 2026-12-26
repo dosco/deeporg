@@ -166,7 +166,7 @@ func (ms *mcpServer) nextForConfigUpdate(result ConfigUpdateResult) *NextGuidanc
 				"update_current_config",
 				2,
 				"Adjust dbname or create a database.",
-				"Use create_if_not_exists in dev mode if needed.",
+				"An administrator can create the source if needed.",
 				nil,
 				[]string{"databases", "create_if_not_exists"},
 			),

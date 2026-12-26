@@ -12,7 +12,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/dosco/graphjin/tests/v3/hostedemu"
+	"github.com/dosco/graphjin/tests/v4/hostedemu"
 )
 
 const redshiftFixture = `

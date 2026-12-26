@@ -8,7 +8,7 @@ import (
 	"testing"
 )
 
-func TestLoadAndCallExpandsNestedTokenExchangeCredentials(t *testing.T) {
+func TestTokenExchangeCannotInterpolateProcessSecrets(t *testing.T) {
 	t.Setenv("OPENAPI_TEST_CLIENT", "example-client")
 	t.Setenv("OPENAPI_TEST_SECRET", "example-secret")
 	t.Setenv("OPENAPI_TEST_AUDIENCE", "records")
@@ -27,8 +27,8 @@ func TestLoadAndCallExpandsNestedTokenExchangeCredentials(t *testing.T) {
 			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 				t.Error(err)
 			}
-			if body.Credentials.Client != "example-client" || body.Credentials.Secret != "example-secret" || len(body.Audiences) != 1 || body.Audiences[0] != "records" || len(body.Options) != 1 || body.Options[0].Audience != "records" {
-				http.Error(w, "credentials not expanded", 401)
+			if body.Credentials.Client != "${OPENAPI_TEST_CLIENT}" || body.Credentials.Secret != "${OPENAPI_TEST_SECRET}" || len(body.Audiences) != 1 || body.Audiences[0] != "${OPENAPI_TEST_AUDIENCE}" || len(body.Options) != 1 || body.Options[0].Audience != "${OPENAPI_TEST_AUDIENCE}" {
+				http.Error(w, "environment interpolation is forbidden", 401)
 				return
 			}
 			_, _ = w.Write([]byte(`{"access_token":"example-token","expires_in":3600}`))
@@ -59,7 +59,7 @@ paths:
             application/json:
               schema: {type: object, properties: {id: {type: integer}}}
 `
-	loaded, err := Load(LoaderOptions{SpecsDir: t.TempDir()}, map[string]SpecConfig{"records": {Document: document, BaseURL: srv.URL, Auth: AuthConfig{Scheme: "token_exchange", TokenURL: srv.URL + "/token", Request: &TokenExchangeRequest{Body: original}}}}, nil)
+	loaded, err := loadTestSpecs(map[string]SpecConfig{"records": {Document: document, BaseURL: srv.URL, Auth: AuthConfig{Scheme: "token_exchange", TokenURL: srv.URL + "/token", Request: &TokenExchangeRequest{Body: original}}}}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

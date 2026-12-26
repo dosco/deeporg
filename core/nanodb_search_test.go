@@ -34,9 +34,7 @@ func newNanoDBSearchTestGraphJin(t *testing.T) *GraphJin {
 		t.Fatal(err)
 	}
 	conf := &Config{
-		DBType:           "nanodb",
-		DisableAllowList: true,
-		Databases:        map[string]DatabaseConfig{DefaultDBName: {Type: "nanodb"}},
+		Sources: []SourceConfig{{Name: DefaultDBName, Kind: "database", Type: "nanodb", Access: SourceAccessConfig{Read: "public"}}},
 	}
 	gj, err := NewGraphJin(conf, nil, OptionSetNanoDatabases(map[string]*NanoDB{DefaultDBName: db}))
 	if err != nil {
@@ -221,9 +219,7 @@ func TestNanoDBIndexedCounts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	gj, err := NewGraphJin(&Config{DBType: "nanodb", DisableAllowList: true,
-		Databases: map[string]DatabaseConfig{DefaultDBName: {Type: "nanodb"}},
-	}, nil, OptionSetNanoDatabases(map[string]*NanoDB{DefaultDBName: db}))
+	gj, err := NewGraphJin(&Config{Sources: []SourceConfig{{Name: DefaultDBName, Kind: "database", Type: "nanodb", Access: SourceAccessConfig{Read: "public"}}}}, nil, OptionSetNanoDatabases(map[string]*NanoDB{DefaultDBName: db}))
 	if err != nil {
 		t.Fatal(err)
 	}

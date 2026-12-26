@@ -5,7 +5,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/dosco/graphjin/core/v3"
+	"github.com/dosco/graphjin/core/v4"
 )
 
 const selectionShardSize = 24

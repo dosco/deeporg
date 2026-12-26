@@ -6,7 +6,7 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/dosco/graphjin/core/v3/queryshape"
+	"github.com/dosco/graphjin/core/v4/queryshape"
 )
 
 const Version = "graphjin.eval.method/v2"

@@ -11,8 +11,8 @@ import (
 	"strings"
 	"time"
 
-	gjagent "github.com/dosco/graphjin/agent/v3"
-	"github.com/dosco/graphjin/core/v3"
+	gjagent "github.com/dosco/graphjin/agent/v4"
+	"github.com/dosco/graphjin/core/v4"
 )
 
 type workflowStatFS interface {
@@ -195,20 +195,20 @@ func (s *graphjinService) catalogBuildOptions() core.CatalogBuildOptions {
 		opts.Workflows = workflowSnap.workflows
 	}
 	if s.gj() != nil {
-		opts.Fragments = catalogFragmentsFromGraphJin(s.gj())
-		opts.SavedQueries = catalogSavedQueriesFromGraphJin(s.gj())
+		opts.Fragments = s.catalogDemoFragments()
+		opts.SavedQueries = s.catalogDemoSavedQueries()
 	}
 	return opts
 }
 
-func catalogFragmentsFromGraphJin(gj *core.GraphJin) []core.CatalogFragment {
-	fragments, err := gj.ListFragments()
+func (s *graphjinService) catalogDemoFragments() []core.CatalogFragment {
+	fragments, err := s.demoFragments()
 	if err != nil {
 		return nil
 	}
 	out := make([]core.CatalogFragment, 0, len(fragments))
 	for _, fragment := range fragments {
-		details, err := gj.GetFragment(qualifyAllowListName(fragment.Namespace, fragment.Name))
+		details, err := s.demoFragment(qualifyArtifactName(fragment.Namespace, fragment.Name))
 		if err != nil {
 			continue
 		}
@@ -222,14 +222,14 @@ func catalogFragmentsFromGraphJin(gj *core.GraphJin) []core.CatalogFragment {
 	return out
 }
 
-func catalogSavedQueriesFromGraphJin(gj *core.GraphJin) []core.CatalogSavedQuery {
-	queries, err := gj.ListSavedQueries()
+func (s *graphjinService) catalogDemoSavedQueries() []core.CatalogSavedQuery {
+	queries, err := s.demoQueries()
 	if err != nil {
 		return nil
 	}
 	out := make([]core.CatalogSavedQuery, 0, len(queries))
 	for _, query := range queries {
-		details, err := gj.GetSavedQuery(qualifyAllowListName(query.Namespace, query.Name))
+		details, err := s.demoQuery(qualifyArtifactName(query.Namespace, query.Name))
 		if err != nil {
 			continue
 		}

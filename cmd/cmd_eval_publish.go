@@ -10,7 +10,7 @@ import (
 	"strings"
 	"time"
 
-	gjeval "github.com/dosco/graphjin/agent/v3/eval"
+	gjeval "github.com/dosco/graphjin/agent/v4/eval"
 	"github.com/spf13/cobra"
 	"gopkg.in/yaml.v3"
 )
@@ -59,21 +59,21 @@ type benchmarkSuite struct {
 }
 
 type benchmarkEntry struct {
-	RunID          string    `yaml:"run_id"`
-	Slug           string    `yaml:"slug"`
-	Label          string    `yaml:"label"`
-	Release        string    `yaml:"release,omitempty"`
-	Notes          string    `yaml:"notes,omitempty"`
-	Ranked         bool      `yaml:"ranked"`
-	UnrankedReason string    `yaml:"unranked_reason,omitempty"`
-	Generation     string    `yaml:"generation"`
-	GeneratedAt    time.Time `yaml:"generated_at"`
-	Model          string    `yaml:"model"`
-	Provider       string    `yaml:"provider,omitempty"`
-	ModelKey       string    `yaml:"model_key"`
-	BoardEligible  bool      `yaml:"board_eligible"`
-	ResponseFormat string    `yaml:"response_format,omitempty"`
-	ServiceTier    string    `yaml:"service_tier,omitempty"`
+	RunID                string    `yaml:"run_id"`
+	Slug                 string    `yaml:"slug"`
+	Label                string    `yaml:"label"`
+	Release              string    `yaml:"release,omitempty"`
+	Notes                string    `yaml:"notes,omitempty"`
+	Ranked               bool      `yaml:"ranked"`
+	UnrankedReason       string    `yaml:"unranked_reason,omitempty"`
+	Generation           string    `yaml:"generation"`
+	GeneratedAt          time.Time `yaml:"generated_at"`
+	Model                string    `yaml:"model"`
+	Provider             string    `yaml:"provider,omitempty"`
+	ModelKey             string    `yaml:"model_key"`
+	BoardEligible        bool      `yaml:"board_eligible"`
+	StructuredOutputMode string    `yaml:"structured_output_mode,omitempty"`
+	ServiceTier          string    `yaml:"service_tier,omitempty"`
 	// Reasoning records the provider thinking effort the run used. It changes
 	// both capability and cost, so two rows for the same model are not
 	// comparable without it — and it used to survive only as prose in the notes.
@@ -671,7 +671,7 @@ func benchmarkEntryFromReport(report gjeval.Report, slug, label, release, notes 
 		RunID: report.RunID, Slug: slug, Label: label, Release: release, Notes: strings.TrimSpace(notes), Ranked: ranked, UnrankedReason: reason,
 		Generation: gjeval.PublicBenchmarkGeneration, GeneratedAt: report.GeneratedAt, Model: report.Provenance.Model, Provider: report.Provenance.Provider,
 		ModelKey: benchmarkModelKey(benchmarkEntry{Model: report.Provenance.Model, Provider: report.Provenance.Provider, Label: label}), BoardEligible: ranked && !scoringSuspect,
-		ResponseFormat: report.Provenance.ResponseFormat, ServiceTier: report.Provenance.ServiceTier, Reasoning: report.Provenance.Reasoning,
+		StructuredOutputMode: report.Provenance.StructuredOutputMode, ServiceTier: report.Provenance.ServiceTier, Reasoning: report.Provenance.Reasoning,
 		GraphJinCommit: report.Provenance.GraphJinCommit, BinaryFingerprint: report.Provenance.BinaryFingerprint,
 		SuiteIdentity: gjeval.SuiteIdentity(report), SuiteFingerprint: report.SuiteFingerprint,
 		CatalogHash: report.DatasetFingerprint.CatalogHash, SeedManifestHash: report.DatasetFingerprint.SeedManifestHash,

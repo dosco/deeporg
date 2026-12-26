@@ -9,123 +9,38 @@ import (
 	"strings"
 	"time"
 
-	"github.com/dosco/graphjin/core/v3/featurecap"
-	"github.com/dosco/graphjin/core/v3/internal/qcode"
-	"github.com/dosco/graphjin/core/v3/internal/sdata"
-	"github.com/dosco/graphjin/core/v3/openapi"
-	"github.com/dosco/graphjin/core/v3/sourcecap"
+	"github.com/dosco/graphjin/core/v4/featurecap"
+	"github.com/dosco/graphjin/core/v4/internal/qcode"
+	"github.com/dosco/graphjin/core/v4/internal/sdata"
+	"github.com/dosco/graphjin/core/v4/openapi"
+	"github.com/dosco/graphjin/core/v4/sourcecap"
 )
 
 // DefaultDBName is the canonical name used for the primary/default database
 // after config normalization. It replaces the empty-string and "_default" sentinels.
 const DefaultDBName = "default"
 
-// SupportedDBTypes lists the database types supported for single-database mode
+// SupportedDBTypes lists database source dialects.
 var SupportedDBTypes = []string{"postgres", "mysql", "mariadb", "sqlite", "oracle", "mssql", "mongodb", "snowflake", "bigquery", "redshift", "databricks", "nanodb", "cassandra", "clickhouse"}
 
 // DBTypeCodeSQL is the type a `kind: code` source normalizes to. It names no
 // database the engine connects to: the service indexes the source's folder
 // into a managed SQLite cache and hands the engine that cache, typed sqlite,
-// before the engine starts. A config may not set it directly (legacy
-// databases and `kind: database` sources are refused), so it is accepted
-// only where source normalization wrote it.
+// before the engine starts. Only a code source may resolve to this type.
 const DBTypeCodeSQL = "codesql"
 
-// SupportedMultiDBTypes lists the database types supported for multi-database mode
-var SupportedMultiDBTypes = []string{"postgres", "mysql", "mariadb", "sqlite", "oracle", "mongodb", "mssql", "snowflake", "bigquery", "redshift", "databricks", "nanodb", "cassandra", "clickhouse"}
-
-// CanonicalMode normalizes the public top-level mode value.
-func CanonicalMode(mode string) (string, error) {
-	switch strings.ToLower(strings.TrimSpace(mode)) {
-	case "":
-		return "", nil
-	case "dev", "development":
-		return sourcecap.ModeDev, nil
-	case "api", "prod", "production":
-		// The API service. "api" is the name to write; "prod" is the older
-		// one and means the same thing.
-		return sourcecap.ModeProd, nil
-	case "agent", "agentic":
-		return sourcecap.ModeAgentic, nil
-	default:
-		return "", fmt.Errorf("unsupported mode %q: supported modes are agentic, api (also written prod) and dev", mode)
-	}
-}
-
-// IsAPIService reports whether DeepORG runs as an API service: GraphQL and
-// REST over saved queries, with nothing agentic mounted. It is the mode
-// written `api` or `prod`, or chosen with `production: true`.
-//
-// A config with sources that names no mode at all is not one: it is held to
-// the locked-down posture it has always had, with nothing agentic mounted and
-// access rules generated from its sources.
-//
-// The API service limits data the way it always has, with the rules written
-// under roles[].tables. The agent server generates its rules from each
-// source's `access` block instead. That is the one difference between the
-// two in how a database source is read.
-func (c *Config) IsAPIService() bool {
-	if c == nil || c.modeUnchosen {
-		return false
-	}
-	if mode, err := CanonicalMode(c.Mode); err == nil && mode != "" {
-		return mode == sourcecap.ModeProd
-	}
-	return c.Production
-}
-
-// generatesSourceAccess reports whether access rules for database sources
-// are generated from sources[].access.
-func (c *Config) generatesSourceAccess() bool {
-	return c != nil && c.IsSourcesUsed() && !c.IsAPIService()
-}
-
-func isAgenticMode(c *Config) bool {
-	if c == nil {
-		return false
-	}
-	mode, err := CanonicalMode(c.Mode)
-	return err == nil && mode == sourcecap.ModeAgentic
-}
-
-// productionEnabled reports whether the legacy production behaviour applies.
-// Agentic mode ignores the production flag. The agent writes its queries as
-// it goes, so the saved-queries-only rule cannot hold there, and that rule
-// also rejects the unnamed queries the service runs against its own store.
-func productionEnabled(c *Config) bool {
-	return c != nil && c.Production && !isAgenticMode(c)
-}
-
-// NormalizeMode makes mode the single deployment-mode selector. When mode is
-// omitted, existing production:true configs continue to imply prod mode.
+// NormalizeMode rejects removed deployment modes before any discovery runs.
 func (c *Config) NormalizeMode() error {
 	if c == nil {
 		return nil
 	}
-	mode, err := CanonicalMode(c.Mode)
-	if err != nil {
-		return err
+	if mode := strings.ToLower(strings.TrimSpace(c.Mode)); mode != "" && mode != sourcecap.ModeAgentic {
+		return fmt.Errorf("unsupported mode %q: only agentic operation is supported", c.Mode)
 	}
-	if mode == "" {
-		switch {
-		case c.Production:
-			mode = sourcecap.ModeProd
-		case c.IsSourcesUsed():
-			// Fail closed (security, audit F1): in source mode an unspecified
-			// deployment mode must NOT silently fall back to dev. Dev makes every
-			// gj_* system root public and mounts the agentic surface; defaulting
-			// to it on a missing `mode` is fail-open. Require an explicit
-			// dev/agentic selection (GO_ENV, dev.yml/agentic.yml, or `mode:`);
-			// anything ambiguous resolves to the locked-down prod posture.
-			mode = sourcecap.ModeProd
-			c.modeUnchosen = true
-		default:
-			// Legacy (non-source) configs keep the long-standing dev default so
-			// existing local development without `sources:` is unaffected.
-			mode = sourcecap.ModeDev
-		}
+	c.Mode = sourcecap.ModeAgentic
+	if c.Sources == nil {
+		c.Sources = []SourceConfig{}
 	}
-	c.Mode = mode
 	return nil
 }
 
@@ -143,23 +58,12 @@ func ValidateDBType(dbType string) error {
 		dbType, strings.Join(SupportedDBTypes, ", "))
 }
 
-// ValidateMultiDBType checks if the given database type is supported for
-// multi-database mode. It also accepts DBTypeCodeSQL, so a config with
-// `kind: code` sources validates offline the way the server boots it.
-func ValidateMultiDBType(dbType string) error {
-	if dbType == "" {
-		return nil // Empty defaults to postgres, which is valid
-	}
-	if strings.EqualFold(strings.TrimSpace(dbType), DBTypeCodeSQL) {
+// ValidateResolvedDBType also accepts the private type assigned to a code source.
+func ValidateResolvedDBType(dbType string) error {
+	if strings.EqualFold(dbType, DBTypeCodeSQL) {
 		return nil
 	}
-	for _, t := range SupportedMultiDBTypes {
-		if strings.EqualFold(dbType, t) {
-			return nil
-		}
-	}
-	return fmt.Errorf("unsupported database type %q: supported types are %s",
-		dbType, strings.Join(SupportedMultiDBTypes, ", "))
+	return ValidateDBType(dbType)
 }
 
 // Validate checks the configuration for errors
@@ -171,19 +75,19 @@ func (c *Config) Validate() error {
 		return err
 	}
 	if !c.sourcesNormalized {
-		if err := c.ValidateIsSourcesUsed(); err != nil {
+		if err := c.ValidateSources(); err != nil {
 			return err
 		}
 	}
 
 	// Validate primary database type
-	if err := ValidateDBType(c.DBType); err != nil {
+	if err := ValidateResolvedDBType(c.Resolved.DBType); err != nil {
 		return err
 	}
 
 	// Validate multi-database types
-	for name, dbConf := range c.Databases {
-		if err := ValidateMultiDBType(dbConf.Type); err != nil {
+	for name, dbConf := range c.Resolved.Databases {
+		if err := ValidateResolvedDBType(dbConf.Type); err != nil {
 			return fmt.Errorf("database %q: %w", name, err)
 		}
 	}
@@ -212,26 +116,22 @@ func (c *Config) Validate() error {
 	return nil
 }
 
-// ValidateIsSourcesUsed checks the public config mode boundary before any
-// source entries are normalized into legacy runtime fields.
-func (c *Config) ValidateIsSourcesUsed() error {
+// ValidateSources checks the provider and access policy before discovery.
+func (c *Config) ValidateSources() error {
 	if c == nil {
 		return nil
+	}
+	if err := c.NormalizeMode(); err != nil {
+		return err
 	}
 	if err := c.validateFeatureConfig(); err != nil {
 		return err
 	}
-	if c.IsSourcesUsed() {
-		return c.validateIsSourcesUsed()
-	}
-	return c.validateLegacyMode()
+	return c.validateSources()
 }
 
 func (c *Config) validateFeatureConfig() error {
 	for key := range c.System.Capabilities {
-		if key == featurecap.RetiredConfigWrite {
-			continue
-		}
 		if _, ok := featurecap.Lookup(featurecap.KindSystem, key); !ok {
 			return fmt.Errorf("system.capabilities.%s: unsupported capability (supported: %s)", key, featurecap.ValidKeyList(featurecap.KindSystem))
 		}
@@ -252,49 +152,10 @@ func (c *Config) validateFeatureConfig() error {
 	return nil
 }
 
-func (c *Config) validateLegacyMode() error {
-	for name, dbConf := range c.Databases {
-		if strings.EqualFold(strings.TrimSpace(dbConf.Type), "codesql") {
-			return fmt.Errorf("database %q uses type codesql; move CodeSQL configuration to sources with kind: code", name)
-		}
+func (c *Config) validateSources() error {
+	if !c.sourcesNormalized && (c.Resolved.DBType != "" || len(c.Resolved.Databases) > 0 || len(c.Resolved.Filesystems) > 0 || len(c.Resolved.OpenAPI) > 0) {
+		return fmt.Errorf("runtime bindings cannot be supplied as configuration. Declare providers in sources")
 	}
-	if len(c.Filesystems) != 0 {
-		return fmt.Errorf("top-level filesystems is no longer supported; move file providers to sources with kind: file")
-	}
-	if strings.TrimSpace(c.OpenAPISpecsDir) != "" || len(c.OpenAPI) != 0 {
-		return fmt.Errorf("top-level openapi/openapi_specs_dir is no longer supported; move API providers to sources with kind: api")
-	}
-	if c.metadataConfigured() {
-		return fmt.Errorf("top-level metadata is no longer supported; use system.capabilities.catalog.read")
-	}
-	if c.catalogConfigured() {
-		return fmt.Errorf("top-level catalog is no longer supported; use system.capabilities.catalog.read")
-	}
-	return nil
-}
-
-func (c *Config) validateIsSourcesUsed() error {
-	identityQuery := strings.TrimSpace(c.Identity.Query)
-	rolesQuery := strings.TrimSpace(c.RolesQuery)
-	if identityQuery != "" && rolesQuery != "" && identityQuery != rolesQuery {
-		return fmt.Errorf("identity.query and roles_query are aliases in source mode; configure only identity.query or keep both values identical")
-	}
-	if len(c.Databases) != 0 && !c.sourcesNormalized {
-		return fmt.Errorf("databases is legacy database-only config; move SQL/CodeSQL providers to sources")
-	}
-	if len(c.Filesystems) != 0 && !c.sourcesNormalized {
-		return fmt.Errorf("top-level filesystems is legacy config; move file providers to sources")
-	}
-	if (strings.TrimSpace(c.OpenAPISpecsDir) != "" || len(c.OpenAPI) != 0) && !c.sourcesNormalized {
-		return fmt.Errorf("top-level openapi/openapi_specs_dir is legacy config; move API providers to sources")
-	}
-	if c.metadataConfigured() {
-		return fmt.Errorf("top-level metadata is legacy config; configure GraphJin metadata through sources")
-	}
-	if c.catalogConfigured() {
-		return fmt.Errorf("top-level catalog is legacy config; configure GraphJin catalog through sources")
-	}
-
 	seen := make(map[string]struct{}, len(c.Sources))
 	seenFolded := make(map[string]string, len(c.Sources))
 	for i, source := range c.Sources {
@@ -312,14 +173,19 @@ func (c *Config) validateIsSourcesUsed() error {
 		if err != nil {
 			return fmt.Errorf("sources[%q]: %w", name, err)
 		}
+		if kind == sourcecap.KindDatabase {
+			if strings.EqualFold(strings.TrimSpace(source.Type), DBTypeCodeSQL) {
+				return fmt.Errorf("sources[%q]: use kind: code instead of kind: database with type: codesql", name)
+			}
+			if err := ValidateDBType(source.Type); err != nil {
+				return fmt.Errorf("database %q: %w", name, err)
+			}
+		}
 		for key := range source.Capabilities {
 			if _, ok := sourcecap.Lookup(kind, key); !ok {
 				return fmt.Errorf("sources[%q].capabilities.%s: unsupported capability for kind %q (supported: %s)",
 					name, key, kind, sourcecap.ValidKeyList(kind))
 			}
-		}
-		if kind == sourcecap.KindDatabase && c.IsAPIService() && !source.Access.isUnset() {
-			return fmt.Errorf("sources[%q].access: the API service limits data with the rules under roles[].tables, not with a source's access block. Move these rules there, or set mode: agentic to run the agent server", name)
 		}
 		if err := validateSourceAccessConfig(name, kind, source.Access); err != nil {
 			return err
@@ -333,31 +199,21 @@ func (c *Config) validateIsSourcesUsed() error {
 					return fmt.Errorf("sources[%q].specs[%q]: request/response byte limits must be greater than or equal to zero", name, specKey)
 				}
 				for opID, override := range spec.Operations {
-					if override.ExposeMutation && c.modeForSourceDefaults() != sourcecap.ModeDev && !hasNonEmptyRole(override.AllowedRoles) {
-						return fmt.Errorf("sources[%q].specs[%q].operations[%q]: allowed_roles is required for exposed mutations in %s mode", name, specKey, opID, c.modeForSourceDefaults())
+					if override.ExposeMutation && !hasNonEmptyRole(override.AllowedRoles) {
+						return fmt.Errorf("sources[%q].specs[%q].operations[%q]: allowed_roles is required for exposed mutations in %s mode", name, specKey, opID, sourcecap.ModeAgentic)
 					}
 				}
 			}
 		}
 	}
-	for i, table := range c.Tables {
+	for _, table := range c.Tables {
 		if table.Generated {
 			continue
 		}
-		if c.IsAPIService() && strings.TrimSpace(table.Source) == "" {
-			// An API service's table entries were written before sources
-			// existed. One that names no source belongs to the database it
-			// names, or to the default one.
-			if table.Database == "" {
-				continue
-			}
-			c.Tables[i].Source = table.Database
-			table = c.Tables[i]
-		}
 		if strings.TrimSpace(table.Source) == "" {
-			return fmt.Errorf("tables[%q]: source is required when sources is configured", table.Name)
+			return fmt.Errorf("tables[%q]: source is required", table.Name)
 		}
-		if table.Database != "" && !c.sourcesNormalized && !c.IsAPIService() {
+		if table.Database != "" && !c.sourcesNormalized {
 			return fmt.Errorf("tables[%q]: database is legacy config; use source instead", table.Name)
 		}
 		if _, ok := seen[table.Source]; !ok {
@@ -365,14 +221,9 @@ func (c *Config) validateIsSourcesUsed() error {
 		}
 	}
 	for _, role := range c.Roles {
-		if c.IsAPIService() {
-			// The API service's own rules. They are how it has always
-			// limited what a role can read and write.
-			break
-		}
 		for _, table := range role.Tables {
 			if !table.Generated {
-				return fmt.Errorf("roles[%q].tables is legacy table access config and is not supported when sources is configured; use sources[].access; next_action: query_catalog(search: \"migrate legacy roles tables to source access\")", role.Name)
+				return fmt.Errorf("roles[%q].tables was removed. Use sources[].access.grants; next_action: query_catalog(search: \"source grants for roles and table filters\")", role.Name)
 			}
 		}
 	}
@@ -399,21 +250,6 @@ func hasNonEmptyRole(roles []string) bool {
 
 func CanonicalSourceKind(kind string) (string, error) {
 	return sourcecap.CanonicalKind(kind)
-}
-
-func (c *Config) metadataConfigured() bool {
-	return c.Metadata.Enabled != nil ||
-		strings.TrimSpace(c.Metadata.Database) != "" ||
-		c.Metadata.AutoCodeRelations != nil ||
-		len(c.Metadata.CodeDatabases) != 0
-}
-
-func (c *Config) catalogConfigured() bool {
-	return c.Catalog.Enabled != nil ||
-		strings.TrimSpace(c.Catalog.Database) != "" ||
-		strings.TrimSpace(c.Catalog.Samples) != "" ||
-		c.Catalog.AutoCodeRelations != nil ||
-		len(c.Catalog.CodeDatabases) != 0
 }
 
 // clone returns a shallow copy of Config with deep copies of the mutable
@@ -446,10 +282,10 @@ func (c *Config) clone() *Config {
 			}
 		}
 	}
-	if c.OpenAPI != nil {
-		out.OpenAPI = make(map[string]openapi.SpecConfig, len(c.OpenAPI))
-		for key, spec := range c.OpenAPI {
-			out.OpenAPI[key] = spec.Clone()
+	if c.Resolved.OpenAPI != nil {
+		out.Resolved.OpenAPI = make(map[string]openapi.SpecConfig, len(c.Resolved.OpenAPI))
+		for key, spec := range c.Resolved.OpenAPI {
+			out.Resolved.OpenAPI[key] = spec.Clone()
 		}
 	}
 
@@ -458,10 +294,10 @@ func (c *Config) clone() *Config {
 		copy(out.Relationships, c.Relationships)
 	}
 
-	if c.Databases != nil {
-		out.Databases = make(map[string]DatabaseConfig, len(c.Databases))
-		for k, v := range c.Databases {
-			out.Databases[k] = v
+	if c.Resolved.Databases != nil {
+		out.Resolved.Databases = make(map[string]DatabaseConfig, len(c.Resolved.Databases))
+		for k, v := range c.Resolved.Databases {
+			out.Resolved.Databases[k] = v
 		}
 	}
 
@@ -485,12 +321,6 @@ func (c *Config) clone() *Config {
 	out.Workflows = c.Workflows.clone()
 
 	return &out
-}
-
-// IsSourcesUsed returns true when the public config is using the new sources
-// boundary. Without sources, GraphJin stays in legacy database-only mode.
-func (c *Config) IsSourcesUsed() bool {
-	return c != nil && c.Sources != nil
 }
 
 const (
@@ -599,7 +429,7 @@ func (c *Config) validateArtifactsConfig() error {
 		// injection. Those private databases deliberately do not appear in the
 		// public sources list, but remain valid artifact stores when present in
 		// the normalized runtime database map.
-		db, runtime := c.Databases[sourceName]
+		db, runtime := c.Resolved.Databases[sourceName]
 		if !c.sourcesNormalized || !runtime {
 			return fmt.Errorf("artifacts.source %q is not configured", sourceName)
 		}
@@ -672,7 +502,7 @@ func (c *Config) validateTasksConfig() error {
 }
 
 func (c *Config) normalizeIdentityDefaults() {
-	if c == nil || !c.IsSourcesUsed() {
+	if c == nil {
 		return
 	}
 	if strings.TrimSpace(c.Identity.UserIDClaim) == "" {
@@ -690,12 +520,6 @@ func (c *Config) normalizeIdentityDefaults() {
 	if len(c.Identity.GroupClaims) == 0 {
 		c.Identity.GroupClaims = []string{"groups"}
 	}
-	if strings.TrimSpace(c.Identity.Query) == "" && strings.TrimSpace(c.RolesQuery) != "" {
-		c.Identity.Query = c.RolesQuery
-	}
-	if strings.TrimSpace(c.RolesQuery) == "" && strings.TrimSpace(c.Identity.Query) != "" {
-		c.RolesQuery = c.Identity.Query
-	}
 }
 
 func (c *Config) normalizeArtifactsDefaults() {
@@ -712,9 +536,6 @@ func (c *Config) normalizeArtifactsDefaults() {
 	}
 	if strings.TrimSpace(c.Artifacts.Schema) == "" {
 		c.Artifacts.Schema = "_graphjin"
-	}
-	if strings.TrimSpace(c.Artifacts.GlobalsPath) == "" {
-		c.Artifacts.GlobalsPath = "./config"
 	}
 	if c.Artifacts.PollSeconds == 0 {
 		c.Artifacts.PollSeconds = 15
@@ -796,18 +617,14 @@ func (c *Config) normalizeThreadsDefaults() {
 }
 
 func (c *Config) normalizeSourceAccessDefaults() {
-	if c == nil || !c.IsSourcesUsed() {
+	if c == nil {
 		return
 	}
 	for i := range c.Sources {
 		kind := c.Sources[i].CanonicalKind()
-		if kind == sourcecap.KindDatabase && c.IsAPIService() {
-			// Left unset: roles[].tables decides, and nothing is generated.
-			continue
-		}
 		switch kind {
 		case sourcecap.KindDatabase:
-			c.Sources[i].Access = effectiveDatabaseAccess(c.Sources[i].Access, c.modeForSourceDefaults())
+			c.Sources[i].Access = effectiveDatabaseAccess(c.Sources[i].Access)
 		case sourcecap.KindAPI:
 			c.Sources[i].Access = effectiveAPIAccess(c.Sources[i].Access)
 		}
@@ -839,15 +656,9 @@ func effectiveAPIAccess(access SourceAccessConfig) SourceAccessConfig {
 // In agentic mode every signed-in user can read every table: the agent is a
 // general database agent and cannot assume the tables carry a tenant column.
 // The admin narrows access with table blocks, row filters and roles.
-//
-// The legacy dev and prod modes keep the older default, which scopes rows by
-// the namespace column and blocks tables that lack it.
-func effectiveDatabaseAccess(access SourceAccessConfig, mode string) SourceAccessConfig {
+func effectiveDatabaseAccess(access SourceAccessConfig) SourceAccessConfig {
 	if strings.TrimSpace(access.Read) == "" {
-		access.Read = AccessModeAccount
-		if strings.EqualFold(strings.TrimSpace(mode), sourcecap.ModeAgentic) {
-			access.Read = AccessModeAuthenticated
-		}
+		access.Read = AccessModeAuthenticated
 	} else {
 		access.Read = normalizeAccessMode(access.Read)
 	}
@@ -875,22 +686,7 @@ func effectiveDatabaseAccess(access SourceAccessConfig, mode string) SourceAcces
 	return access
 }
 
-func (c *Config) modeForSourceDefaults() string {
-	if c == nil {
-		return sourcecap.ModeDev
-	}
-	mode, err := CanonicalMode(c.Mode)
-	if err == nil && mode != "" {
-		return mode
-	}
-	if c.Production {
-		return sourcecap.ModeProd
-	}
-	return sourcecap.ModeDev
-}
-
-// EffectiveSystemRootAccess sets the per-mode default access for the gj_* system
-// roots. Modes set safe defaults; explicit system.root_access entries always win.
+// EffectiveSystemRootAccess returns defaults with explicit root overrides.
 //
 // Row-level owner scoping for the artifact-backed roots (gj_artifacts, gj_watch,
 // gj_watch_event, gj_task, gj_task_entry, gj_workflow, gj_workflow_execution) is enforced by the artifact
@@ -903,77 +699,28 @@ func (c *Config) EffectiveSystemRootAccess() map[string]string {
 	for root, mode := range c.System.RootAccess {
 		access[strings.ToLower(strings.TrimSpace(root))] = normalizeAccessMode(mode)
 	}
-	var defaults map[string]string
-	switch strings.ToLower(strings.TrimSpace(c.modeForSourceDefaults())) {
-	case sourcecap.ModeDev:
-		// Local development of the new stack: the whole surface is open.
-		defaults = map[string]string{
-			"gj_catalog":            AccessModePublic,
-			"gj_artifacts":          AccessModePublic,
-			"gj_watch":              AccessModePublic,
-			"gj_watch_event":        AccessModePublic,
-			"gj_task":               AccessModePublic,
-			"gj_task_entry":         AccessModePublic,
-			"gj_thread":             AccessModePublic,
-			"gj_thread_message":     AccessModePublic,
-			"gj_thread_run":         AccessModePublic,
-			"gj_approval":           AccessModePublic,
-			"gj_notification":       AccessModePublic,
-			"gj_review":             AccessModePublic,
-			"gj_workflow":           AccessModePublic,
-			"gj_workflow_execution": AccessModePublic,
-			"gj_runtime":            AccessModePublic,
-			"gj_security":           AccessModePublic,
-			"gj_config":             AccessModePublic,
-		}
-	case sourcecap.ModeAgentic:
-		// Sign-in is required in agentic mode. The catalog names every table
-		// and column and carries sampled values, so it is for signed-in users
-		// only; personal artifacts/workflows are owner-scoped and the control
-		// plane is admin-only.
-		defaults = map[string]string{
-			"gj_catalog":            AccessModeAuthenticated,
-			"gj_artifacts":          AccessModeOwner,
-			"gj_watch":              AccessModeOwner,
-			"gj_watch_event":        AccessModeOwner,
-			"gj_task":               AccessModeOwner,
-			"gj_task_entry":         AccessModeOwner,
-			"gj_thread":             AccessModeOwner,
-			"gj_thread_message":     AccessModeOwner,
-			"gj_thread_run":         AccessModeOwner,
-			"gj_approval":           AccessModeOwner,
-			"gj_notification":       AccessModeOwner,
-			"gj_review":             AccessModeOwner,
-			"gj_workflow":           AccessModeOwner,
-			"gj_workflow_execution": AccessModeOwner,
-			"gj_runtime":            AccessModeAdmin,
-			"gj_security":           AccessModeAdmin,
-			"gj_config":             AccessModeAdmin,
-		}
-	default:
-		// prod is the only pre-agentic compatibility mode: the agentic surface is
-		// hard-gated off entirely (see serv agenticSurfaceEnabled). These admin
-		// defaults are defense-in-depth for any root that would otherwise be
-		// reachable.
-		defaults = map[string]string{
-			"gj_catalog":            AccessModeAdmin,
-			"gj_artifacts":          AccessModeAdmin,
-			"gj_watch":              AccessModeAdmin,
-			"gj_watch_event":        AccessModeAdmin,
-			"gj_task":               AccessModeAdmin,
-			"gj_task_entry":         AccessModeAdmin,
-			"gj_thread":             AccessModeAdmin,
-			"gj_thread_message":     AccessModeAdmin,
-			"gj_thread_run":         AccessModeAdmin,
-			"gj_approval":           AccessModeAdmin,
-			"gj_notification":       AccessModeAdmin,
-			"gj_review":             AccessModeAdmin,
-			"gj_workflow":           AccessModeAdmin,
-			"gj_workflow_execution": AccessModeAdmin,
-			"gj_runtime":            AccessModeAdmin,
-			"gj_security":           AccessModeAdmin,
-			"gj_config":             AccessModeAdmin,
-		}
+	// Sign-in is required in agentic mode. The catalog names every table
+	// and column and carries sampled values, so it is for signed-in users
+	// only; personal artifacts/workflows are owner-scoped and the control
+	// plane is admin-only.
+	defaults := map[string]string{
+		"gj_catalog":            AccessModeAuthenticated,
+		"gj_artifacts":          AccessModeOwner,
+		"gj_watch":              AccessModeOwner,
+		"gj_watch_event":        AccessModeOwner,
+		"gj_task":               AccessModeOwner,
+		"gj_task_entry":         AccessModeOwner,
+		"gj_thread":             AccessModeOwner,
+		"gj_thread_message":     AccessModeOwner,
+		"gj_thread_run":         AccessModeOwner,
+		"gj_approval":           AccessModeOwner,
+		"gj_notification":       AccessModeOwner,
+		"gj_review":             AccessModeOwner,
+		"gj_workflow":           AccessModeOwner,
+		"gj_workflow_execution": AccessModeOwner,
+		"gj_runtime":            AccessModeAdmin,
+		"gj_security":           AccessModeAdmin,
+		"gj_config":             AccessModeAdmin,
 	}
 	for root, m := range defaults {
 		if strings.TrimSpace(access[root]) == "" {
@@ -1054,7 +801,7 @@ func (c *Config) FeatureCapability(kind, key string) bool {
 		return value
 	}
 	def, ok := featurecap.Lookup(kind, key)
-	return ok && def.Default(c.modeForSourceDefaults())
+	return ok && def.DefaultAgentic
 }
 
 // FeatureCapabilityConfigured reports an explicit top-level feature override.
@@ -1081,7 +828,7 @@ func (c *Config) EffectiveIdentityConfig() IdentityConfig {
 		return IdentityConfig{UserIDClaim: "sub", RoleClaims: []string{"role", "roles"}, NamespaceClaim: "account_id", AdminRoles: []string{"admin"}, GroupClaims: []string{"groups"}, RoleMode: RoleModeFirst}
 	}
 	out := c.Identity.clone()
-	tmp := &Config{Identity: out, RolesQuery: c.RolesQuery, Sources: c.Sources}
+	tmp := &Config{Identity: out, Sources: c.Sources}
 	tmp.normalizeIdentityDefaults()
 	return tmp.Identity
 }
@@ -1089,7 +836,7 @@ func (c *Config) EffectiveIdentityConfig() IdentityConfig {
 // EffectiveArtifactsConfig returns artifact config with source-mode defaults.
 func (c *Config) EffectiveArtifactsConfig() ArtifactsConfig {
 	if c == nil {
-		return ArtifactsConfig{Schema: "_graphjin", GlobalsPath: "./config", PollSeconds: 15, ProjectionContentMaxBytes: 32 * 1024, MaxPerOwner: 200}
+		return ArtifactsConfig{Schema: "_graphjin", PollSeconds: 15, ProjectionContentMaxBytes: 32 * 1024, MaxPerOwner: 200}
 	}
 	out := c.Artifacts.clone()
 	tmp := &Config{Artifacts: out, Sources: c.Sources}
@@ -1135,7 +882,7 @@ func (c *Config) EffectiveThreadsConfig() ThreadsConfig {
 func (c *Config) EffectiveSourceAccess(source SourceConfig) SourceAccessConfig {
 	switch source.CanonicalKind() {
 	case sourcecap.KindDatabase:
-		return effectiveDatabaseAccess(source.Access.clone(), c.modeForSourceDefaults())
+		return effectiveDatabaseAccess(source.Access.clone())
 	case sourcecap.KindAPI:
 		return effectiveAPIAccess(source.Access.clone())
 	default:
@@ -1146,10 +893,10 @@ func (c *Config) EffectiveSourceAccess(source SourceConfig) SourceAccessConfig {
 // NormalizeSources translates public sources into the existing runtime config
 // fields consumed by the engine and service. It is intentionally idempotent.
 func (c *Config) NormalizeSources() error {
-	if c == nil || !c.IsSourcesUsed() || c.sourcesNormalized {
+	if c == nil || c.sourcesNormalized {
 		return nil
 	}
-	if err := c.ValidateIsSourcesUsed(); err != nil {
+	if err := c.ValidateSources(); err != nil {
 		return err
 	}
 	c.normalizeIdentityDefaults()
@@ -1160,10 +907,9 @@ func (c *Config) NormalizeSources() error {
 	c.normalizeSourceAccessDefaults()
 
 	sqlSources := make([]string, 0, len(c.Sources))
-	c.Databases = make(map[string]DatabaseConfig)
-	c.Filesystems = nil
-	c.OpenAPISpecsDir = ""
-	c.OpenAPI = nil
+	c.Resolved.Databases = make(map[string]DatabaseConfig)
+	c.Resolved.Filesystems = nil
+	c.Resolved.OpenAPI = nil
 
 	specOwners := make(map[string]string)
 	for _, source := range c.Sources {
@@ -1178,28 +924,19 @@ func (c *Config) NormalizeSources() error {
 			if dbConf.Type == "" {
 				dbConf.Type = "postgres"
 			}
-			if strings.EqualFold(dbConf.Type, "codesql") {
-				return fmt.Errorf("sources[%q]: use kind: code instead of kind: database with type: codesql", name)
-			}
-			c.Databases[name] = dbConf
+			c.Resolved.Databases[name] = dbConf
 			sqlSources = append(sqlSources, name)
 		case "code":
 			dbConf := source.databaseConfig()
 			dbConf.Type = DBTypeCodeSQL
-			c.Databases[name] = dbConf
+			c.Resolved.Databases[name] = dbConf
 			sqlSources = append(sqlSources, name)
 		case "file":
-			c.Filesystems = append(c.Filesystems, source.filesystemConfig())
+			c.Resolved.Filesystems = append(c.Resolved.Filesystems, source.filesystemConfig())
 		case "api":
-			if source.SpecsDir != "" {
-				if c.OpenAPISpecsDir != "" && c.OpenAPISpecsDir != source.SpecsDir {
-					return fmt.Errorf("sources[%q]: multiple openapi specs_dir values are not supported", name)
-				}
-				c.OpenAPISpecsDir = source.SpecsDir
-			}
 			if len(source.Specs) != 0 {
-				if c.OpenAPI == nil {
-					c.OpenAPI = make(map[string]openapi.SpecConfig, len(source.Specs))
+				if c.Resolved.OpenAPI == nil {
+					c.Resolved.OpenAPI = make(map[string]openapi.SpecConfig, len(source.Specs))
 				}
 				keys := make([]string, 0, len(source.Specs))
 				for key := range source.Specs {
@@ -1217,7 +954,7 @@ func (c *Config) NormalizeSources() error {
 						}
 					}
 					spec.SourceName = name
-					c.OpenAPI[key] = spec
+					c.Resolved.OpenAPI[key] = spec
 					specOwners[key] = name
 				}
 			}
@@ -1225,6 +962,7 @@ func (c *Config) NormalizeSources() error {
 	}
 
 	defaultDB := c.defaultSQLSource(sqlSources)
+	c.Resolved.DBType = c.Resolved.Databases[defaultDB].Type
 	for i := range c.Tables {
 		source, _ := c.SourceByName(c.Tables[i].Source)
 		if source.ReadOnly {
@@ -1252,14 +990,9 @@ func (c *Config) RenormalizeSources() error {
 		return nil
 	}
 	c.sourcesNormalized = false
-	if c.IsSourcesUsed() {
-		c.Databases = nil
-		c.Filesystems = nil
-		c.OpenAPISpecsDir = ""
-		c.OpenAPI = nil
-		for i := range c.Tables {
-			c.Tables[i].Database = ""
-		}
+	c.Resolved = ResolvedSources{}
+	for i := range c.Tables {
+		c.Tables[i].Database = ""
 	}
 	return c.NormalizeSources()
 }
@@ -1293,7 +1026,7 @@ func (c *Config) defaultDatabaseName() string {
 		if kind != sourcecap.KindDatabase && kind != sourcecap.KindCode {
 			continue
 		}
-		if _, ok := c.Databases[source.Name]; !ok {
+		if _, ok := c.Resolved.Databases[source.Name]; !ok {
 			continue
 		}
 		if source.Default {
@@ -1305,14 +1038,9 @@ func (c *Config) defaultDatabaseName() string {
 		sort.Strings(sourceNames)
 		return sourceNames[0]
 	}
-	// Legacy database-only service configurations store the application
-	// connection under DefaultDBName. Prefer it over runtime-only databases
-	// injected by the service.
-	if _, ok := c.Databases[DefaultDBName]; ok {
-		return DefaultDBName
-	}
-	names := make([]string, 0, len(c.Databases))
-	for name := range c.Databases {
+	// An installation with only service-owned databases has no application source.
+	names := make([]string, 0, len(c.Resolved.Databases))
+	for name := range c.Resolved.Databases {
 		names = append(names, name)
 	}
 	sort.Strings(names)
@@ -1347,11 +1075,10 @@ func (s SourceConfig) databaseConfig() DatabaseConfig {
 		ClientKey:              s.ClientKey,
 		Encrypt:                s.Encrypt,
 		TrustServerCertificate: s.TrustServerCertificate,
-		PrivateKeyPath:         s.PrivateKeyPath,
 		PrivateKeyPEM:          s.PrivateKeyPEM,
+		CredentialsJSON:        s.CredentialsJSON,
 		KeyPassphrase:          s.KeyPassphrase,
 		ReadOnly:               s.ReadOnly,
-		AnalyticsMode:          s.AnalyticsMode,
 		InferDBRefs:            s.InferDBRefs,
 	}
 }
@@ -1469,36 +1196,13 @@ func splitTablePath(path string) (string, string, string) {
 	return db, "", path
 }
 
-// NormalizeDatabases ensures the primary database is represented as an entry
-// in the Databases map, eliminating special-casing of empty targetDB strings.
-// It is idempotent and should be called during core initialization.
-func (c *Config) NormalizeDatabases() {
-	// If no databases configured, create a default entry
-	if len(c.Databases) == 0 {
-		dbType := c.DBType
-		if dbType == "" {
-			dbType = "postgres"
-		}
-		c.Databases = map[string]DatabaseConfig{
-			DefaultDBName: {
-				Type: dbType,
-			},
-		}
+// normalizeDatabases binds generated tables to the primary runtime database.
+func (c *Config) normalizeDatabases() {
+	if len(c.Resolved.Databases) == 0 {
+		return
 	}
-
-	// Prefer a configured application source. Service-owned runtime databases
-	// are absent from Sources and must never become the primary database merely
-	// because their collision-free identifier sorts first.
 	defaultName := c.defaultDatabaseName()
-
-	// Sync DBType with the default entry's Type
-	defConf := c.Databases[defaultName]
-	if defConf.Type == "" && c.DBType != "" {
-		defConf.Type = c.DBType
-		c.Databases[defaultName] = defConf
-	} else if defConf.Type != "" && c.DBType == "" {
-		c.DBType = defConf.Type
-	}
+	c.Resolved.DBType = c.Resolved.Databases[defaultName].Type
 
 	// Tag tables that have empty Database with the default name
 	for i := range c.Tables {
@@ -1510,7 +1214,7 @@ func (c *Config) NormalizeDatabases() {
 	// Propagate database-level ReadOnly to all roles' table entries
 	// belonging to that database. This leverages the existing table-level
 	// read_only enforcement in the core engine.
-	for dbName, dbConf := range c.Databases {
+	for dbName, dbConf := range c.Resolved.Databases {
 		if !dbConf.ReadOnly {
 			continue
 		}
@@ -1529,27 +1233,12 @@ func (c *Config) NormalizeDatabases() {
 			}
 		}
 	}
-
-	c.Databases[defaultName] = defConf
 }
 
 // Configuration for the GraphJin compiler core
 type Config struct {
 	// Is used to encrypt opaque values such as the cursor. Auto-generated when not set
 	SecretKey string `mapstructure:"secret_key" json:"secret_key" yaml:"secret_key"  jsonschema:"title=Secret Key" jsonschema_extras:"x-graphjin-sensitive=secret"`
-
-	// When set to true it disables the allow list workflow
-	DisableAllowList bool `mapstructure:"disable_allow_list" json:"disable_allow_list" yaml:"disable_allow_list" jsonschema:"title=Disable Allow List,default=false"`
-
-	// When set to true a database schema file will be generated in dev mode and
-	// used in production mode. Auto database discovery will be disabled
-	// in production mode.
-	EnableSchema bool `mapstructure:"enable_schema" json:"enable_schema" yaml:"enable_schema" jsonschema:"title=Enable Schema,default=false"`
-
-	// When set to true an introspection json file will be generated in dev mode.
-	// This file can be used with other GraphQL tooling to generate clients, enable
-	// autocomplete, etc
-	EnableIntrospection bool `mapstructure:"enable_introspection" json:"enable_introspection" yaml:"enable_introspection" jsonschema:"title=Generate introspection JSON,default=false"`
 
 	// Forces the database session variable 'user.id' to be set to the user id
 	SetUserID bool `mapstructure:"set_user_id" json:"set_user_id" yaml:"set_user_id" jsonschema:"title=Set User ID,default=false"`
@@ -1573,7 +1262,7 @@ type Config struct {
 	// resolver would join json from a remote API into your query response
 	Resolvers []ResolverConfig `jsonschema:"-"`
 
-	// Sources is the canonical external graph provider config. When present, all
+	// Sources declares every external provider. All
 	// SQL, CodeSQL, filesystem, and OpenAPI providers must be declared here.
 	Sources []SourceConfig `mapstructure:"sources" json:"sources" yaml:"sources" jsonschema:"title=Sources"`
 
@@ -1603,19 +1292,6 @@ type Config struct {
 	// runs and run events kept in the control-plane store.
 	Threads ThreadsConfig `mapstructure:"threads" json:"threads" yaml:"threads" jsonschema:"title=Threads"`
 
-	// OpenAPISpecsDir is the directory that GraphJin scans at startup for
-	// OpenAPI 3 specification files (*.yaml / *.yml). Each spec dropped in
-	// is parsed, classified, and exposed as remote-joinable fields and/or
-	// top-level virtual tables. Defaults to "./config/specs" when empty.
-	OpenAPISpecsDir string `mapstructure:"openapi_specs_dir" json:"openapi_specs_dir" yaml:"openapi_specs_dir" jsonschema:"title=OpenAPI Specs Directory,default=./config/specs"`
-
-	// OpenAPI carries per-spec configuration keyed by the spec filename
-	// without extension (e.g. "interaction_studio" matches
-	// "config/specs/interaction_studio.yaml"). Operations classifiable from
-	// the spec are auto-exposed; entries here add credentials, base URL
-	// overrides, DB-to-API join wiring, and concurrency caps.
-	OpenAPI map[string]openapi.SpecConfig `mapstructure:"openapi" json:"openapi" yaml:"openapi" jsonschema:"title=Legacy OpenAPI Specifications"`
-
 	// All table specific configuration such as aliased tables and relationships
 	// between tables
 	Tables []Table `jsonschema:"title=Tables"`
@@ -1628,17 +1304,10 @@ type Config struct {
 	// All function specific configuration such as return types
 	Functions []Function `jsonschema:"title=Functions"`
 
-	// An SQL query if set enables attribute based access control. This query is
-	// used to fetch the user attribute that then dynamically define the users role
-	RolesQuery string `mapstructure:"roles_query" json:"roles_query" yaml:"roles_query" jsonschema:"title=Roles Query"`
-
 	// Roles contains the configuration for all the roles you want to support 'user' and
 	// 'anon' are two default roles. The 'user' role is used when a user ID is available
-	// and 'anon' when it's not. Use the 'Roles Query' config to add more custom roles
+	// and 'anon' when it's not. Use identity.query to resolve custom roles.
 	Roles []Role
-
-	// Database type name Defaults to 'postgres' (options: postgres, mysql, mariadb, sqlite, oracle, mssql, nanodb)
-	DBType string `mapstructure:"db_type" json:"db_type" yaml:"db_type" jsonschema:"title=Database Type,enum=postgres,enum=mysql,enum=mariadb,enum=sqlite,enum=oracle,enum=mssql,enum=snowflake,enum=nanodb"`
 
 	// Log warnings and other debug information
 	Debug bool `jsonschema:"title=Debug,default=false"`
@@ -1668,41 +1337,20 @@ type Config struct {
 	// Aggregate and window selections do not inherit this page size.
 	DefaultLimit int `mapstructure:"default_limit" json:"default_limit" yaml:"default_limit" jsonschema:"title=Default Row Limit,default=20"`
 
-	// Deprecated: accepted for existing configurations and ignored by the compiler.
-	AnalyticsMode bool `mapstructure:"analytics_mode" json:"analytics_mode,omitempty" yaml:"analytics_mode,omitempty" jsonschema:"title=Analytics Mode (deprecated),description=Ignored. The compiler recognizes aggregate and window selections automatically." jsonschema_extras:"deprecated=true"`
-
 	// Disable all aggregation functions like count, sum, etc
 	DisableAgg bool `mapstructure:"disable_agg_functions" json:"disable_agg_functions" yaml:"disable_agg_functions" jsonschema:"title=Disable Aggregations,default=false"`
 
 	// Disable all functions like count, length,  etc
 	DisableFuncs bool `mapstructure:"disable_functions" json:"disable_functions" yaml:"disable_functions" jsonschema:"title=Disable Functions,default=false"`
 
-	// When set to true, GraphJin will not connect to a database and instead
-	// return mock data based on the query structure.
-	MockDB bool `mapstructure:"mock_db" json:"mock_db" yaml:"mock_db" jsonschema:"title=Mock DB,default=false"`
-
 	// Enable automatic coversion of camel case in GraphQL to snake case in SQL
 	EnableCamelcase bool `mapstructure:"enable_camelcase" json:"enable_camelcase" yaml:"enable_camelcase" jsonschema:"title=Enable Camel Case,default=false"`
 
-	// Legacy production switch. Prefer Mode for new configs.
-	Production bool `jsonschema:"title=Production Mode,default=false"`
-
-	// Mode selects the deployment-mode defaults. Empty derives from Production.
-	Mode string `mapstructure:"mode" json:"mode" yaml:"mode" jsonschema:"title=Mode,enum=dev,enum=prod,enum=agentic"`
+	// Mode, when supplied, must be agentic.
+	Mode string `mapstructure:"mode" json:"mode,omitempty" yaml:"mode,omitempty" jsonschema:"enum=agentic"`
 
 	// Duration for polling the database to detect schema changes
 	DBSchemaPollDuration time.Duration `mapstructure:"db_schema_poll_duration" json:"db_schema_poll_duration" yaml:"db_schema_poll_duration" jsonschema:"title=Schema Change Detection Polling Duration,default=10s"`
-
-	// When set to true it disables production security features like enforcing the allow list
-	DisableProdSecurity bool `mapstructure:"disable_production_security" json:"disable_production_security" yaml:"disable_production_security" jsonschema:"title=Disable Production Security"`
-
-	// The filesystem to use for this instance of GraphJin
-	FS interface{} `mapstructure:"-" jsonschema:"-" json:"-"`
-
-	// Multiple database configurations for multi-database support.
-	// When set, allows querying across multiple databases in a single GraphQL request.
-	// Each database gets its own connection pool, schema, and SQL compiler.
-	Databases map[string]DatabaseConfig `mapstructure:"databases" json:"databases" yaml:"databases" jsonschema:"title=Databases"`
 
 	// CacheTrackingEnabled enables injection of __gj_id fields for cache row tracking.
 	// This is set by the service layer when Redis caching is enabled.
@@ -1714,28 +1362,23 @@ type Config struct {
 	// FederationConfig for the full surface.
 	Federation FederationConfig `mapstructure:"federation" json:"federation" yaml:"federation" jsonschema:"title=Apollo Federation v2"`
 
-	// Filesystems exposes object stores (local directories, S3, GCS) as
-	// virtual tables in the GraphQL schema. Each entry materialises one
-	// table with a fixed shape — key/size/content_type/etag/modified_at/url/data —
-	// and routes queries through a pluggable Backend.
-	Filesystems []FilesystemConfig `mapstructure:"filesystems" json:"filesystems" yaml:"filesystems" jsonschema:"title=Filesystem Tables"`
-
-	// Metadata exposes GraphJin-discovered database metadata for legacy
-	// internal helpers. Public GraphQL discovery should use gj_catalog
-	// catalog items instead of separate table/column roots.
-	Metadata MetadataConfig `mapstructure:"metadata" json:"metadata" yaml:"metadata" jsonschema:"title=Metadata Graph"`
-
-	// Catalog exposes GraphJin's AI-first self-model as a managed read-only
-	// database. It supersedes the older metadata-only graph.
-	Catalog CatalogConfig `mapstructure:"catalog" json:"catalog" yaml:"catalog" jsonschema:"title=Catalog Graph"`
+	// Resolved holds the engine's runtime bindings. Configure providers in
+	// Sources. Only NormalizeSources and service initialization populate this.
+	Resolved ResolvedSources `mapstructure:"-" json:"-" yaml:"-" jsonschema:"-"`
 
 	sourcesNormalized bool
-	// modeUnchosen is true when the config named no mode and was given the
-	// locked-down one because it has sources. See IsAPIService.
-	modeUnchosen bool
 }
 
-// IdentityConfig declares how request-wide identity is extracted in source mode.
+// ResolvedSources describes the connections and inline API documents derived
+// from Sources. It is runtime state, excluded from stored configuration.
+type ResolvedSources struct {
+	DBType      string
+	Databases   map[string]DatabaseConfig
+	Filesystems []FilesystemConfig
+	OpenAPI     map[string]openapi.SpecConfig
+}
+
+// IdentityConfig declares how request-wide identity is extracted.
 type IdentityConfig struct {
 	UserIDClaim    string   `mapstructure:"user_id_claim" json:"user_id_claim" yaml:"user_id_claim" jsonschema:"title=User ID Claim,default=sub"`
 	RoleClaims     []string `mapstructure:"role_claims" json:"role_claims" yaml:"role_claims" jsonschema:"title=Role Claims"`
@@ -1753,10 +1396,9 @@ type IdentityConfig struct {
 
 // ArtifactsConfig declares the GraphJin-managed SQL artifact store.
 type ArtifactsConfig struct {
-	Enabled                   bool     `mapstructure:"enabled" json:"enabled" yaml:"enabled" jsonschema:"title=Enable Artifacts,description=Enable the GraphJin-managed SQL artifact store for saved queries/fragments/workflows and catalog annotations; parsed dev and agentic configs default to enabled"`
-	Source                    string   `mapstructure:"source" json:"source" yaml:"source" jsonschema:"title=Artifact Source,description=Database source name that hosts the artifact store; omitted dev and agentic configs use private managed SQLite while legacy explicit enablement uses the first writable SQL source"`
+	Enabled                   bool     `mapstructure:"enabled" json:"enabled" yaml:"enabled" jsonschema:"title=Enable Artifacts,description=Enable the GraphJin-managed SQL artifact store for saved queries/fragments/workflows and catalog annotations"`
+	Source                    string   `mapstructure:"source" json:"source" yaml:"source" jsonschema:"title=Artifact Source,description=Service-owned installation database binding"`
 	Schema                    string   `mapstructure:"schema" json:"schema" yaml:"schema" jsonschema:"title=Artifact Schema,default=_graphjin,description=Schema for the artifact store tables"`
-	GlobalsPath               string   `mapstructure:"globals_path" json:"globals_path" yaml:"globals_path" jsonschema:"title=Global Config Artifact Path,default=./config,description=Directory of read-only global artifacts loaded from config files"`
 	Locked                    []string `mapstructure:"locked" json:"locked" yaml:"locked" jsonschema:"title=Locked Artifact Kinds,description=Artifact kinds that refuse writes through gj_artifacts"`
 	PollSeconds               int      `mapstructure:"poll_seconds" json:"poll_seconds" yaml:"poll_seconds" jsonschema:"title=Artifact Poll Seconds,default=15,description=Fallback and reconnect interval for internal artifact and watch revision subscriptions"`
 	ProjectionContentMaxBytes int      `mapstructure:"projection_content_max_bytes" json:"projection_content_max_bytes" yaml:"projection_content_max_bytes" jsonschema:"title=Projection Content Max Bytes,default=32768,description=Per-field byte cap for content and JSON fields in the in-memory gj_artifacts search projection; oversized values are dropped from the projection but stay fully readable through the artifact store"`
@@ -1765,12 +1407,12 @@ type ArtifactsConfig struct {
 
 // WatchesConfig declares the GraphJin-managed watch store and runner settings.
 type WatchesConfig struct {
-	Enabled             bool     `mapstructure:"enabled" json:"enabled" yaml:"enabled" jsonschema:"title=Enable Watches,description=Enable durable owner-scoped watches; parsed dev and agentic configs default to enabled when artifacts are enabled"`
+	Enabled             bool     `mapstructure:"enabled" json:"enabled" yaml:"enabled" jsonschema:"title=Enable Watches,description=Enable durable owner-scoped watches"`
 	MaxPerOwner         int      `mapstructure:"max_per_owner" json:"max_per_owner" yaml:"max_per_owner" jsonschema:"title=Max Watches Per Owner,default=20,description=Maximum active watches per owner"`
 	EventRetentionHours int      `mapstructure:"event_retention_hours" json:"event_retention_hours" yaml:"event_retention_hours" jsonschema:"title=Watch Event Retention Hours,default=168,description=Hours to keep fired watch events before pruning"`
 	MaxEventsPerWatch   int      `mapstructure:"max_events_per_watch" json:"max_events_per_watch" yaml:"max_events_per_watch" jsonschema:"title=Max Events Per Watch,default=500,description=Maximum stored events per watch; oldest are pruned first"`
 	SnapshotMaxBytes    int      `mapstructure:"snapshot_max_bytes" json:"snapshot_max_bytes" yaml:"snapshot_max_bytes" jsonschema:"title=Watch Snapshot Max Bytes,default=32768,description=Byte cap for stored event snapshots and user-supplied watch-definition JSON fields"`
-	Runner              string   `mapstructure:"runner" json:"runner" yaml:"runner" jsonschema:"title=Watch Runner,enum=all,enum=off,description=Which replicas evaluate watches; parsed dev and agentic configs default to all while literal and prod configs remain off"`
+	Runner              string   `mapstructure:"runner" json:"runner" yaml:"runner" jsonschema:"title=Watch Runner,enum=all,enum=off,description=Which replicas evaluate watches"`
 	WebhookAllow        []string `mapstructure:"webhook_allow" json:"webhook_allow" yaml:"webhook_allow" jsonschema:"title=Watch Webhook Allowlist,description=Allowlist of webhook URL prefixes watch deliveries may call; empty denies all webhooks"`
 	EnrichmentDailyCap  int      `mapstructure:"enrichment_daily_cap" json:"enrichment_daily_cap" yaml:"enrichment_daily_cap" jsonschema:"title=Watch Enrichment Daily Cap,default=10,description=Maximum flow triage runs per watch per day"`
 	EnrichmentWorkers   int      `mapstructure:"enrichment_workers" json:"enrichment_workers" yaml:"enrichment_workers" jsonschema:"title=Watch Enrichment Workers,default=1,description=Concurrent watch enrichment workers"`
@@ -1779,7 +1421,7 @@ type WatchesConfig struct {
 
 // TasksConfig declares the GraphJin-managed durable declared-intent task store.
 type TasksConfig struct {
-	Enabled             bool `mapstructure:"enabled" json:"enabled" yaml:"enabled" jsonschema:"title=Enable Tasks,description=Enable durable owner-scoped declared-intent tasks; parsed dev and agentic configs default to enabled when artifacts are enabled"`
+	Enabled             bool `mapstructure:"enabled" json:"enabled" yaml:"enabled" jsonschema:"title=Enable Tasks,description=Enable durable owner-scoped declared-intent tasks"`
 	MaxPerOwner         int  `mapstructure:"max_per_owner" json:"max_per_owner" yaml:"max_per_owner" jsonschema:"title=Max Tasks Per Owner,default=20,description=Maximum open tasks per owner"`
 	MaxEntriesPerTask   int  `mapstructure:"max_entries_per_task" json:"max_entries_per_task" yaml:"max_entries_per_task" jsonschema:"title=Max Entries Per Task,default=500,description=Maximum stored trail entries per task; oldest are pruned first"`
 	EntryRetentionHours int  `mapstructure:"entry_retention_hours" json:"entry_retention_hours" yaml:"entry_retention_hours" jsonschema:"title=Task Entry Retention Hours,default=168,description=Hours to keep task trail entries before prune-on-write and projection trimming"`
@@ -1790,7 +1432,7 @@ type TasksConfig struct {
 // replica reads and writes them through the control-plane store, so a run
 // started on one replica can be resumed or cancelled from another.
 type ThreadsConfig struct {
-	Enabled          bool `mapstructure:"enabled" json:"enabled" yaml:"enabled" jsonschema:"title=Enable Threads,description=Enable persistent owner-scoped agent threads; parsed dev and agentic configs default to enabled when artifacts and the agent are enabled"`
+	Enabled          bool `mapstructure:"enabled" json:"enabled" yaml:"enabled" jsonschema:"title=Enable Threads,description=Enable persistent owner-scoped agent threads"`
 	HistoryTurns     int  `mapstructure:"history_turns" json:"history_turns" yaml:"history_turns" jsonschema:"title=History Turns,default=12,description=Prior messages loaded from the thread into each agent run"`
 	RunLeaseSeconds  int  `mapstructure:"run_lease_seconds" json:"run_lease_seconds" yaml:"run_lease_seconds" jsonschema:"title=Run Lease Seconds,default=30,description=How long a running agent run stays claimed without a heartbeat before another replica marks it failed"`
 	MaxPerOwner      int  `mapstructure:"max_per_owner" json:"max_per_owner" yaml:"max_per_owner" jsonschema:"title=Max Threads Per Owner,default=500,description=Maximum open threads per owner"`
@@ -1798,7 +1440,7 @@ type ThreadsConfig struct {
 }
 
 // SourceAccessConfig declares source-level access defaults plus table/root
-// classifications. It is intentionally small; it compiles down to legacy role
+// classifications. It compiles down to per-role
 // table rules before qcode runs.
 type SourceAccessConfig struct {
 	Read                   string              `mapstructure:"read" json:"read" yaml:"read" jsonschema:"title=Read Access Mode"`
@@ -1811,13 +1453,6 @@ type SourceAccessConfig struct {
 	AdminTables            []string            `mapstructure:"admin_tables" json:"admin_tables" yaml:"admin_tables" jsonschema:"title=Admin Tables"`
 	BlockedTables          []string            `mapstructure:"blocked_tables" json:"blocked_tables" yaml:"blocked_tables" jsonschema:"title=Blocked Tables"`
 	Grants                 []SourceAccessGrant `mapstructure:"grants" json:"grants,omitempty" yaml:"grants,omitempty" jsonschema:"title=Role Grants"`
-}
-
-// isUnset reports whether the config says nothing about access.
-func (a SourceAccessConfig) isUnset() bool {
-	return a.Read == "" && a.Write == "" && a.Delete == "" && a.NamespaceColumn == "" && a.OwnerColumn == "" &&
-		a.MissingNamespaceColumn == "" && len(a.PublicTables) == 0 && len(a.AdminTables) == 0 &&
-		len(a.BlockedTables) == 0 && len(a.Grants) == 0
 }
 
 // SourceAccessGrant gives one role read access to tables of a database
@@ -1871,7 +1506,6 @@ func (c SystemConfig) clone() SystemConfig {
 // WorkflowsConfig controls workflow discovery and permissions. GraphJin ships
 // one JavaScript runtime (Goja), so runtime selection is intentionally absent.
 type WorkflowsConfig struct {
-	Path         string          `mapstructure:"path" json:"path,omitempty" yaml:"path,omitempty" jsonschema:"title=Workflow Path,default=./workflows"`
 	Capabilities map[string]bool `mapstructure:"capabilities" json:"capabilities,omitempty" yaml:"capabilities,omitempty" jsonschema:"title=Workflow Capabilities"`
 }
 
@@ -1915,11 +1549,10 @@ type SourceConfig struct {
 	ClientKey              string                        `mapstructure:"client_key" json:"client_key" yaml:"client_key" jsonschema:"title=Client Key" jsonschema_extras:"x-graphjin-sensitive=key_material"`
 	Encrypt                *bool                         `mapstructure:"encrypt" json:"encrypt,omitempty" yaml:"encrypt,omitempty" jsonschema:"title=MSSQL Encrypt"`
 	TrustServerCertificate *bool                         `mapstructure:"trust_server_certificate" json:"trust_server_certificate,omitempty" yaml:"trust_server_certificate,omitempty" jsonschema:"title=MSSQL Trust Server Certificate"`
-	PrivateKeyPath         string                        `mapstructure:"private_key_path" json:"private_key_path" yaml:"private_key_path" jsonschema:"title=Private Key File Path (Snowflake)" jsonschema_extras:"x-graphjin-sensitive=secret_ref"`
 	PrivateKeyPEM          string                        `mapstructure:"private_key_pem" json:"private_key_pem" yaml:"private_key_pem" jsonschema:"title=Private Key PEM (Snowflake)" jsonschema_extras:"x-graphjin-sensitive=key_material"`
+	CredentialsJSON        string                        `mapstructure:"credentials_json" json:"credentials_json" yaml:"credentials_json" jsonschema:"title=Service account JSON (BigQuery)" jsonschema_extras:"x-graphjin-sensitive=key_material"`
 	KeyPassphrase          string                        `mapstructure:"key_passphrase" json:"key_passphrase" yaml:"key_passphrase" jsonschema:"title=Key Passphrase (Snowflake)" jsonschema_extras:"x-graphjin-sensitive=secret"`
 	ReadOnly               bool                          `mapstructure:"read_only" json:"read_only" yaml:"read_only" jsonschema:"title=Read Only"`
-	AnalyticsMode          *bool                         `mapstructure:"analytics_mode" json:"analytics_mode,omitempty" yaml:"analytics_mode,omitempty" jsonschema:"title=Analytics Mode (deprecated),description=Ignored. The compiler recognizes aggregate and window selections automatically." jsonschema_extras:"deprecated=true"`
 	InferDBRefs            *bool                         `mapstructure:"infer_db_refs" json:"infer_db_refs,omitempty" yaml:"infer_db_refs,omitempty" jsonschema:"title=Infer Database References"`
 	Backend                string                        `mapstructure:"backend" json:"backend" yaml:"backend" jsonschema:"title=Filesystem Backend"`
 	Bucket                 string                        `mapstructure:"bucket" json:"bucket" yaml:"bucket" jsonschema:"title=Bucket"`
@@ -1930,7 +1563,6 @@ type SourceConfig struct {
 	PresignTTL             time.Duration                 `mapstructure:"presign_ttl" json:"presign_ttl" yaml:"presign_ttl" jsonschema:"title=Presigned URL TTL"`
 	PublicBaseURL          string                        `mapstructure:"public_base_url" json:"public_base_url" yaml:"public_base_url" jsonschema:"title=Public Base URL"`
 	MaxListPageSize        int                           `mapstructure:"max_list_page_size" json:"max_list_page_size" yaml:"max_list_page_size" jsonschema:"title=Max List Page Size"`
-	SpecsDir               string                        `mapstructure:"specs_dir" json:"specs_dir" yaml:"specs_dir" jsonschema:"title=OpenAPI Specs Directory"`
 	Specs                  map[string]openapi.SpecConfig `mapstructure:"specs" json:"specs" yaml:"specs" jsonschema:"title=OpenAPI Specifications"`
 	Capabilities           map[string]bool               `mapstructure:"capabilities" json:"capabilities,omitempty" yaml:"capabilities,omitempty" jsonschema:"title=Capabilities"`
 	Access                 SourceAccessConfig            `mapstructure:"access" json:"access" yaml:"access" jsonschema:"title=Access"`
@@ -1942,93 +1574,11 @@ type RelationshipConfig struct {
 	As   string `mapstructure:"as" json:"as,omitempty" yaml:"as,omitempty" jsonschema:"title=Alias"`
 }
 
-// MetadataConfig controls the managed metadata graph database.
-type MetadataConfig struct {
-	// Enabled controls whether GraphJin exposes discovered metadata tables.
-	// When omitted, it defaults to enabled in dev and disabled in production.
-	Enabled *bool `mapstructure:"enabled" json:"enabled,omitempty" yaml:"enabled,omitempty" jsonschema:"title=Enable Metadata Graph"`
-
-	// Database is the virtual database name. Defaults to "graphjin".
-	Database string `mapstructure:"database" json:"database" yaml:"database" jsonschema:"title=Metadata Database,default=graphjin"`
-
-	// AutoCodeRelations controls automatic relationships from catalog items
-	// to CodeSQL's public gj_code projection. When omitted, it follows Enabled.
-	AutoCodeRelations *bool `mapstructure:"auto_code_relations" json:"auto_code_relations,omitempty" yaml:"auto_code_relations,omitempty" jsonschema:"title=Auto Code Relations"`
-
-	// CodeDatabases optionally pins which CodeSQL database should be linked.
-	// Empty means auto-detect, but only when exactly one CodeSQL DB exists.
-	CodeDatabases []string `mapstructure:"code_databases" json:"code_databases,omitempty" yaml:"code_databases,omitempty" jsonschema:"title=CodeSQL Databases"`
-}
-
-// CatalogConfig controls the managed AI-first catalog graph database.
-type CatalogConfig struct {
-	// Enabled controls whether GraphJin exposes catalog tables.
-	// When omitted, it defaults to enabled in dev and disabled in production.
-	Enabled any `mapstructure:"enabled" json:"enabled,omitempty" yaml:"enabled,omitempty" jsonschema:"title=Enable Catalog Graph,enum=auto,enum=true,enum=false,default=auto"`
-
-	// Database is the virtual database name. Defaults to "graphjin".
-	Database string `mapstructure:"database" json:"database" yaml:"database" jsonschema:"title=Catalog Database,default=graphjin"`
-
-	// Samples controls whether live sample/profile data is inlined or fetched on
-	// demand. Default: on_demand.
-	Samples string `mapstructure:"samples" json:"samples" yaml:"samples" jsonschema:"title=Catalog Sample Mode,enum=on_demand,enum=inline,enum=off,default=on_demand"`
-
-	// AutoCodeRelations controls automatic relationships from catalog/schema
-	// tables to CodeSQL's code_db_refs. When omitted, it follows Enabled.
-	AutoCodeRelations any `mapstructure:"auto_code_relations" json:"auto_code_relations,omitempty" yaml:"auto_code_relations,omitempty" jsonschema:"title=Auto Code Relations,enum=auto,enum=true,enum=false,default=auto"`
-
-	// CodeDatabases optionally pins which CodeSQL database should be linked.
-	// Empty means auto-detect, but only when exactly one CodeSQL DB exists.
-	CodeDatabases []string `mapstructure:"code_databases" json:"code_databases,omitempty" yaml:"code_databases,omitempty" jsonschema:"title=CodeSQL Databases"`
-}
-
 func (c *Config) CatalogEnabled() bool {
 	if c == nil {
 		return false
 	}
-	if c.modeForSourceDefaults() == sourcecap.ModeProd {
-		return false
-	}
 	return c.FeatureCapability(featurecap.KindSystem, featurecap.KeyCatalogRead)
-}
-
-func (c *Config) CatalogDatabaseName() string {
-	if c == nil {
-		return "graphjin"
-	}
-	if strings.TrimSpace(c.Catalog.Database) != "" {
-		return strings.TrimSpace(c.Catalog.Database)
-	}
-	if strings.TrimSpace(c.Metadata.Database) != "" {
-		return strings.TrimSpace(c.Metadata.Database)
-	}
-	return "graphjin"
-}
-
-func (c *Config) CatalogAutoCodeRelationsEnabled() bool {
-	if c == nil {
-		return false
-	}
-	return c.CatalogEnabled()
-}
-
-func (c *Config) CatalogCodeDatabases() []string {
-	return nil
-}
-
-func (c *Config) MetadataEnabled() bool {
-	if c == nil {
-		return false
-	}
-	return c.CatalogEnabled()
-}
-
-func (c *Config) MetadataDatabaseName() string {
-	return c.CatalogDatabaseName()
-}
-
-func (c *Config) MetadataAutoCodeRelationsEnabled() bool {
-	return c.CatalogAutoCodeRelationsEnabled()
 }
 
 // FilesystemConfig declares one filesystem-backed virtual table.
@@ -2159,31 +1709,17 @@ type DatabaseConfig struct {
 
 	// Snowflake key pair authentication (PKCS#8 PEM format).
 	// Generate key: openssl genrsa 2048 | openssl pkcs8 -topk8 -inform PEM -out rsa_key.p8
-	PrivateKeyPath string `mapstructure:"private_key_path" json:"private_key_path" yaml:"private_key_path" jsonschema:"title=Private Key File Path (Snowflake)" jsonschema_extras:"x-graphjin-sensitive=secret_ref"`
-	PrivateKeyPEM  string `mapstructure:"private_key_pem" json:"private_key_pem" yaml:"private_key_pem" jsonschema:"title=Private Key PEM (Snowflake)" jsonschema_extras:"x-graphjin-sensitive=key_material"`
-	KeyPassphrase  string `mapstructure:"key_passphrase" json:"key_passphrase" yaml:"key_passphrase" jsonschema:"title=Key Passphrase (Snowflake)" jsonschema_extras:"x-graphjin-sensitive=secret"`
+	PrivateKeyPEM   string `mapstructure:"private_key_pem" json:"private_key_pem" yaml:"private_key_pem" jsonschema:"title=Private Key PEM (Snowflake)" jsonschema_extras:"x-graphjin-sensitive=key_material"`
+	CredentialsJSON string `mapstructure:"credentials_json" json:"credentials_json" yaml:"credentials_json" jsonschema:"title=Service account JSON (BigQuery)" jsonschema_extras:"x-graphjin-sensitive=key_material"`
+	KeyPassphrase   string `mapstructure:"key_passphrase" json:"key_passphrase" yaml:"key_passphrase" jsonschema:"title=Key Passphrase (Snowflake)" jsonschema_extras:"x-graphjin-sensitive=secret"`
 
 	// Read-only mode — blocks all mutations and DDL against this database.
 	// Once set in config, cannot be changed at runtime via MCP tools.
 	ReadOnly bool `mapstructure:"read_only" json:"read_only" yaml:"read_only" jsonschema:"title=Read Only"`
 
-	AnalyticsMode *bool `mapstructure:"analytics_mode" json:"analytics_mode,omitempty" yaml:"analytics_mode,omitempty" jsonschema:"title=Analytics Mode (deprecated),description=Ignored. The compiler recognizes aggregate and window selections automatically." jsonschema_extras:"deprecated=true"`
-
 	// InferDBRefs controls CodeSQL's best-effort code-to-database reference
 	// inference. It is only used for databases with type: codesql.
 	InferDBRefs *bool `mapstructure:"infer_db_refs" json:"infer_db_refs,omitempty" yaml:"infer_db_refs,omitempty" jsonschema:"title=Infer Database References"`
-}
-
-// Deprecated: this returns the legacy configuration value for compatibility.
-// It no longer controls query compilation.
-func (c *Config) EffectiveAnalyticsMode(database string) bool {
-	if c == nil {
-		return false
-	}
-	if db, ok := c.Databases[database]; ok && db.AnalyticsMode != nil {
-		return *db.AnalyticsMode
-	}
-	return c.AnalyticsMode
 }
 
 // SnowflakeKeyPairConfig allows external services to inject Snowflake key pair
@@ -2192,6 +1728,7 @@ type SnowflakeKeyPairConfig interface {
 	GetAccount() string
 	GetUser() string
 	GetPrivateKeyPEM() []byte
+	GetCredentialsJSON() []byte
 	GetKeyPassphrase() string
 	GetWarehouse() string
 	GetDatabase() string
@@ -2207,10 +1744,9 @@ type Table struct {
 	// Generated marks runtime-only table configuration injected by GraphJin.
 	// It cannot be set through public configuration.
 	Generated bool `mapstructure:"-" json:"-" yaml:"-" jsonschema:"-"`
-	// Source is required in sources used and points at one sources[].name.
+	// Source names the provider that owns this table.
 	Source string `mapstructure:"source" json:"source" yaml:"source" jsonschema:"title=Source"`
-	// Database name for multi-database support. References a key in Config.Databases.
-	// If empty, uses the default database.
+	// Database is assigned by source normalization or by the engine for a generated table.
 	Database  string `mapstructure:"database" json:"database" yaml:"database" jsonschema:"title=Database"`
 	ReadOnly  bool   `mapstructure:"read_only" json:"read_only" yaml:"read_only" jsonschema:"title=Read Only"`
 	Blocklist []string
@@ -2425,100 +1961,4 @@ type ResolverReq struct {
 	Log  *log.Logger
 	Vars map[string]json.RawMessage
 	*RequestConfig
-}
-
-// AddRoleTable function is a helper function to make it easy to add per-table
-// row-level config
-func (c *Config) AddRoleTable(role, table string, conf interface{}) error {
-	var r *Role
-
-	for i := range c.Roles {
-		if strings.EqualFold(c.Roles[i].Name, role) {
-			r = &c.Roles[i]
-			break
-		}
-	}
-	if r == nil {
-		nr := Role{Name: role}
-		c.Roles = append(c.Roles, nr)
-		r = &c.Roles[len(c.Roles)-1]
-	}
-
-	var schema string
-
-	if v := strings.SplitN(table, ".", 2); len(v) == 2 {
-		schema = v[0]
-		table = v[1]
-	}
-
-	var t *RoleTable
-	for i := range r.Tables {
-		if strings.EqualFold(r.Tables[i].Name, table) &&
-			strings.EqualFold(r.Tables[i].Schema, schema) {
-			t = &r.Tables[i]
-			break
-		}
-	}
-	if t == nil {
-		nt := RoleTable{Name: table, Schema: schema}
-		r.Tables = append(r.Tables, nt)
-		t = &r.Tables[len(r.Tables)-1]
-	}
-
-	switch v := conf.(type) {
-	case Query:
-		t.Query = &v
-	case Insert:
-		t.Insert = &v
-	case Update:
-		t.Update = &v
-	case Upsert:
-		t.Upsert = &v
-	case Delete:
-		t.Delete = &v
-	default:
-		return fmt.Errorf("unsupported object type: %t", v)
-	}
-	return nil
-}
-
-func (c *Config) RemoveRoleTable(role, table string) error {
-	ri := -1
-
-	for i := range c.Roles {
-		if strings.EqualFold(c.Roles[i].Name, role) {
-			ri = i
-			break
-		}
-	}
-	if ri == -1 {
-		return fmt.Errorf("role not found: %s", role)
-	}
-
-	tables := c.Roles[ri].Tables
-	ti := -1
-
-	var schema string
-
-	if v := strings.SplitN(table, ".", 2); len(v) == 2 {
-		schema = v[0]
-		table = v[1]
-	}
-
-	for i, t := range tables {
-		if strings.EqualFold(t.Name, table) &&
-			strings.EqualFold(t.Schema, schema) {
-			ti = i
-			break
-		}
-	}
-	if ti == -1 {
-		return fmt.Errorf("table not found: %s", table)
-	}
-
-	c.Roles[ri].Tables = append(tables[:ti], tables[ti+1:]...)
-	if len(c.Roles[ri].Tables) == 0 {
-		c.Roles = append(c.Roles[:ri], c.Roles[ri+1:]...)
-	}
-	return nil
 }

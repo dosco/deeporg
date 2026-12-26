@@ -7,7 +7,7 @@ import (
 	"strconv"
 	"testing"
 
-	"github.com/dosco/graphjin/core/v3"
+	"github.com/dosco/graphjin/core/v4"
 	"github.com/stretchr/testify/require"
 )
 
@@ -74,7 +74,7 @@ func Example_update() {
 		} 
 	}`)
 
-	conf := newConfig(&core.Config{DBType: dbType, DisableAllowList: true})
+	conf := newConfig(&core.Config{})
 	gj, err := core.NewGraphJin(conf, db)
 	if err != nil {
 		panic(err)
@@ -121,7 +121,7 @@ func Example_updateMultipleRelatedTables1() {
 		}
 	}`)
 
-	conf := newConfig(&core.Config{DBType: dbType, DisableAllowList: true, Debug: true})
+	conf := newConfig(&core.Config{Debug: true})
 	gj, err := core.NewGraphJin(conf, db)
 	if err != nil {
 		panic(err)
@@ -165,7 +165,7 @@ func Example_updateTableAndConnectToRelatedTables() {
 		}
 	}`)
 
-	conf := newConfig(&core.Config{DBType: dbType, DisableAllowList: true})
+	conf := newConfig(&core.Config{})
 	gj, err := core.NewGraphJin(conf, db)
 	if err != nil {
 		panic(err)
@@ -209,7 +209,7 @@ func Example_updateTableAndRelatedTable() {
 		}
 	}`)
 
-	conf := newConfig(&core.Config{DBType: dbType, DisableAllowList: true})
+	conf := newConfig(&core.Config{})
 	gj, err := core.NewGraphJin(conf, db)
 	if err != nil {
 		panic(err)
@@ -239,7 +239,7 @@ func Example_setArrayColumnToValue() {
 		}
 	}`
 
-	conf := newConfig(&core.Config{DBType: dbType, DisableAllowList: true})
+	conf := newConfig(&core.Config{})
 	gj, err := core.NewGraphJin(conf, db)
 	if err != nil {
 		panic(err)
@@ -269,7 +269,7 @@ func Example_setArrayColumnToEmpty() {
 		}
 	}`
 
-	conf := newConfig(&core.Config{DBType: dbType, DisableAllowList: true})
+	conf := newConfig(&core.Config{})
 	gj, err := core.NewGraphJin(conf, db)
 	if err != nil {
 		panic(err)
@@ -312,7 +312,7 @@ func TestMultiAliasUpdate(t *testing.T) {
 		"data2": { "name": "Multi Alias Product 88" }
 	}`)
 
-	conf := newConfig(&core.Config{DBType: dbType, DisableAllowList: true})
+	conf := newConfig(&core.Config{})
 	gj, err := core.NewGraphJin(conf, db)
 	require.NoError(t, err)
 	defer gj.Close()
@@ -373,7 +373,7 @@ func TestMultiAliasUpdateThreeRoots(t *testing.T) {
 		"d3": { "name": "Tri 83" }
 	}`)
 
-	conf := newConfig(&core.Config{DBType: dbType, DisableAllowList: true})
+	conf := newConfig(&core.Config{})
 	gj, err := core.NewGraphJin(conf, db)
 	require.NoError(t, err)
 	defer gj.Close()
@@ -424,7 +424,7 @@ func TestMultiAliasDelete(t *testing.T) {
 	skipCassandra(t, "multi-root/related mutations aren't supported (single-table by PK only)")
 	skipClickHouse(t, "multi-root/related mutations aren't supported (single-table only)")
 
-	conf := newConfig(&core.Config{DBType: dbType, DisableAllowList: true})
+	conf := newConfig(&core.Config{})
 	gj, err := core.NewGraphJin(conf, db)
 	require.NoError(t, err)
 	defer gj.Close()
@@ -495,7 +495,7 @@ func TestBulkUpdateMatchesRowsByPrimaryKey(t *testing.T) {
 		t.Skipf("bulk update without a where clause is not supported for %s", dbType)
 	}
 
-	conf := newConfig(&core.Config{DBType: dbType, DisableAllowList: true})
+	conf := newConfig(&core.Config{})
 	gj, err := core.NewGraphJin(conf, db)
 	require.NoError(t, err)
 	defer gj.Close()

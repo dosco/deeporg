@@ -6,7 +6,7 @@ import (
 	"encoding/json"
 )
 
-const PublicBenchmarkGeneration = "2028.10"
+const PublicBenchmarkGeneration = "2028.11"
 
 type PublicBenchmarkSpec struct {
 	Generation       string  `json:"generation"`
@@ -121,7 +121,10 @@ func PublicBenchmark() PublicBenchmarkSpec {
 // and the catalog is unchanged. The other seven refusal tasks, asked by a
 // signed-in caller, stay.
 // `deeporg eval freeze-suite --retire-task refusal-anon-` reproduces the file.
-const publicBenchmarkSuiteFingerprint = "e21a7f5aa9ab4a49aa11cd0cf0a4efaf"
+//
+// Generation 2028.11 keeps all 113 questions and records the v4 source-only
+// catalog. The deployment-mode capability defaults are gone.
+const publicBenchmarkSuiteFingerprint = "c46f085a3b6df534242284f6963c19be"
 
 // PublicBenchmarkRollupVersion freezes the capability-rollup mapping below.
 // The board's single recall conflates two different deployment questions —

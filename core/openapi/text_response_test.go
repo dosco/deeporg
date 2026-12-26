@@ -189,7 +189,7 @@ func loadTextRuntime(t *testing.T, base string, client *http.Client, cfg SpecCon
 	t.Helper()
 	cfg.Document = textSpec("/magento_version", []string{"text/html"}, "{type: string}")
 	cfg.BaseURL = base
-	loaded, err := Load(LoaderOptions{SpecsDir: t.TempDir()}, map[string]SpecConfig{"magento": cfg}, nil)
+	loaded, err := loadTestSpecs(map[string]SpecConfig{"magento": cfg}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -263,7 +263,7 @@ func TestTextResponseWithPlainTextMediaType(t *testing.T) {
 		_, _ = w.Write([]byte("2.4.7-p3"))
 	}))
 	defer srv.Close()
-	loaded, err := Load(LoaderOptions{SpecsDir: t.TempDir()}, map[string]SpecConfig{"shop": {
+	loaded, err := loadTestSpecs(map[string]SpecConfig{"shop": {
 		Document: textSpec("/version", []string{"text/plain"}, "{type: string}"),
 		BaseURL:  srv.URL,
 	}}, nil)

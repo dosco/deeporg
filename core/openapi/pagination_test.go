@@ -34,7 +34,7 @@ func TestCuratedSaaSOperations(t *testing.T) {
 			}},
 		},
 	}
-	loaded, err := Load(LoaderOptions{SpecsDir: specsDir}, cfg, nil)
+	loaded, err := loadFixtureDocuments(t, specsDir, false, cfg, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

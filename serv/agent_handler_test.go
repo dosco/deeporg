@@ -11,11 +11,11 @@ import (
 	"testing"
 	"time"
 
-	gjagent "github.com/dosco/graphjin/agent/v3"
-	"github.com/dosco/graphjin/auth/v3"
-	"github.com/dosco/graphjin/core/v3"
-	"github.com/dosco/graphjin/serv/v3/internal/mcpcompat/mcp"
-	"github.com/dosco/graphjin/serv/v3/internal/mcpcompat/server"
+	gjagent "github.com/dosco/graphjin/agent/v4"
+	"github.com/dosco/graphjin/auth/v4"
+	"github.com/dosco/graphjin/core/v4"
+	"github.com/dosco/graphjin/serv/v4/internal/mcpcompat/mcp"
+	"github.com/dosco/graphjin/serv/v4/internal/mcpcompat/server"
 	jwt "github.com/golang-jwt/jwt/v5"
 	"go.opentelemetry.io/otel/attribute"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
@@ -81,35 +81,6 @@ func newAgentHTTPTestService(conf *Config) *HttpService {
 	return hs
 }
 
-// TestValidateConfRefusesDevAuthInAgenticMode locks in audit finding F2: agentic
-// mode must refuse to boot with auth.development=true, because the header-trust
-// SimpleHandler lets any caller spoof X-User-Role/X-User-ID and role is the only
-// authorization control in agentic mode.
-func TestValidateConfRefusesDevAuthInAgenticMode(t *testing.T) {
-	logger := zap.NewNop()
-	newSvc := func(mode string, devAuth bool) *graphjinService {
-		return seedRuntime(&graphjinService{
-
-			log:  logger.Sugar(),
-			zlog: logger,
-		}, runtimeSnapshot{conf: &Config{
-			Core: core.Config{Mode: mode},
-			Serv: Serv{Auth: Auth{Development: devAuth}},
-		}})
-	}
-
-	if err := validateConf(newSvc("agentic", true)); err == nil || !strings.Contains(err.Error(), "auth.development") {
-		t.Fatalf("agentic + auth.development must be refused at startup, got %v", err)
-	}
-	// Not agentic, or verified auth: allowed.
-	if err := validateConf(newSvc("agentic", false)); err != nil {
-		t.Fatalf("agentic with verified auth should boot, got %v", err)
-	}
-	if err := validateConf(newSvc("dev", true)); err != nil {
-		t.Fatalf("dev mode may use auth.development, got %v", err)
-	}
-}
-
 func TestAgentStatusDisabledMissingKeyAndReady(t *testing.T) {
 	t.Setenv("GRAPHJIN_DISABLED_AGENT_KEY", "")
 	disabled := newAgentHTTPTestService(&Config{
@@ -171,15 +142,15 @@ func TestAgentStatusDisabledMissingKeyAndReady(t *testing.T) {
 	t.Setenv("GRAPHJIN_READY_AGENT_KEY", "test-secret")
 	ready := newAgentHTTPTestService(&Config{
 		Serv: Serv{
-			Auth: Auth{Development: true},
+			Auth: Auth{},
 			MCP:  MCPConfig{AllowRawQueries: true, AllowMutations: true},
 			Agent: AgentConfig{
-				Enabled:        true,
-				Provider:       "anthropic",
-				Model:          "test-model",
-				APIKeyEnv:      "GRAPHJIN_READY_AGENT_KEY",
-				ResponseFormat: "json_object",
-				ServiceTier:    gjagent.ServiceTierPriority,
+				Enabled:              true,
+				Provider:             "anthropic",
+				Model:                "test-model",
+				APIKeyEnv:            "GRAPHJIN_READY_AGENT_KEY",
+				StructuredOutputMode: "json_object",
+				ServiceTier:          gjagent.ServiceTierPriority,
 				RateLimit: gjagent.RateLimitConfig{
 					RequestsPerMinute: 20,
 					TokensPerMinute:   50000,
@@ -213,7 +184,7 @@ func TestAgentStatusDisabledMissingKeyAndReady(t *testing.T) {
 	if readyStatus.ServiceTier != gjagent.ServiceTierPriority {
 		t.Fatalf("status service_tier = %q, want %q", readyStatus.ServiceTier, gjagent.ServiceTierPriority)
 	}
-	if readyStatus.Provider != "anthropic" || readyStatus.Model != "test-model" || readyStatus.ResponseFormat != "json_object" || readyStatus.MaxSteps != 3 || readyStatus.TimeoutSeconds != 50 {
+	if readyStatus.Provider != "anthropic" || readyStatus.Model != "test-model" || readyStatus.StructuredOutputMode != "json_object" || readyStatus.MaxSteps != 3 || readyStatus.TimeoutSeconds != 50 {
 		t.Fatalf("configured values not reflected in status: %+v", readyStatus)
 	}
 	if !readyStatus.ReadOnly || !readyStatus.ReturnTrace || !readyStatus.ShowThoughts {
@@ -262,7 +233,7 @@ func TestAgentEvalFingerprintIncludesShowThoughts(t *testing.T) {
 
 // The bridge every server-owned agent entrypoint runs on used to be a
 // field-by-field struct literal, and it omitted exactly one field: ShowThoughts.
-// GJ_AGENT_SHOW_THOUGHTS was bound and viper populated conf.Agent.ShowThoughts,
+// GJ_AGENT_SHOW_THOUGHTS was bound and the decoder populated conf.Agent.ShowThoughts,
 // so the flag read as configured and never reached the provider — across every
 // episode recorded under .graphjin-evals, not one carried a thought. The bridge
 // now copies the struct whole, which cannot drop a field by omission; this pins
@@ -487,8 +458,7 @@ func TestAgentRESTScriptedResponseAndAuthContext(t *testing.T) {
 }
 
 // The agent answers only callers who signed in, on every kind of server, over
-// REST and over the MCP ask tool. A server that trusts development headers says
-// which one to send.
+// REST and over the MCP ask tool.
 func TestAgentRefusesAnonymousCallersInEveryMode(t *testing.T) {
 	for _, tc := range []struct {
 		name string
@@ -496,7 +466,7 @@ func TestAgentRefusesAnonymousCallersInEveryMode(t *testing.T) {
 		want string
 	}{
 		{"no sign-in", Auth{Type: "none"}, "sign in to ask the agent"},
-		{"development headers", Auth{Type: "none", Development: true}, "send X-User-ID"},
+		{"unverified headers", Auth{Type: "none"}, "sign in to ask the agent"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			runner := &scriptedAgentRunner{resp: gjagent.Response{Status: gjagent.StatusAnswered, Answer: "ok"}}
@@ -577,14 +547,14 @@ func TestAgenticServerAsksAnonymousCallersToSignIn(t *testing.T) {
 	}
 }
 
-func TestAgentRESTDevelopmentAuthHeadersMatchGraphQLContext(t *testing.T) {
+func TestAgentRESTDoesNotTrustUnverifiedIdentityHeaders(t *testing.T) {
 	runner := &scriptedAgentRunner{resp: gjagent.Response{Status: gjagent.StatusAnswered, Answer: "ok"}}
 	withScriptedAgentRunner(t, runner)
 
 	conf := &Config{
 		Core: core.Config{Sources: []core.SourceConfig{{Name: "graphjin", Kind: "database", Type: "sqlite"}}},
 		Serv: Serv{
-			Auth:  Auth{Development: true},
+			Auth:  Auth{},
 			Agent: AgentConfig{Enabled: true},
 		},
 	}
@@ -601,27 +571,8 @@ func TestAgentRESTDevelopmentAuthHeadersMatchGraphQLContext(t *testing.T) {
 	rec := httptest.NewRecorder()
 	hs.Agent(ah).ServeHTTP(rec, req)
 
-	if rec.Code != http.StatusOK {
-		t.Fatalf("expected development-auth agent request to reach handler, got %d: %s", rec.Code, rec.Body.String())
-	}
-	if got := runner.ctx.Value(core.UserIDKey); got != "demo-user" {
-		t.Fatalf("auth context user_id = %v, want demo-user", got)
-	}
-	vars, _ := runner.ctx.Value(core.IdentityVarsKey).(map[string]interface{})
-	if got := vars["account_id"]; got != "1" {
-		t.Fatalf("identity account_id = %v, want 1", got)
-	}
-	if runner.req.Capabilities == nil {
-		t.Fatal("capability profile was not injected")
-	}
-	if got := runner.req.Capabilities.RoleClass; got != "user" {
-		t.Fatalf("RoleClass = %q, want user", got)
-	}
-	if !runner.req.Capabilities.Authenticated {
-		t.Fatal("development-auth user should be marked authenticated")
-	}
-	if !stringSliceContains(runner.req.Capabilities.AvailableSystemRoots, "gj_catalog") {
-		t.Fatalf("authenticated user should see gj_catalog, got %+v", runner.req.Capabilities.AvailableSystemRoots)
+	if rec.Code != http.StatusUnauthorized || runner.ctx != nil {
+		t.Fatalf("identity headers reached the agent: status %d", rec.Code)
 	}
 }
 

@@ -7,8 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dosco/graphjin/core/v3"
-	"github.com/spf13/afero"
+	"github.com/dosco/graphjin/core/v4"
 )
 
 func TestJavaScriptResolverJoin(t *testing.T) {
@@ -38,7 +37,7 @@ resolvers:
 }
 
 func TestJavaScriptResolverIsolation(t *testing.T) {
-	fs := newAferoFS(afero.NewMemMapFs(), "/")
+	fs := &fixtureAssets{}
 	factory := javascriptResolverFactory(fs)
 	if err := fs.Put("resolvers/bad.js", []byte("function (")); err != nil {
 		t.Fatal(err)
@@ -70,7 +69,7 @@ func TestJavaScriptResolverIsolation(t *testing.T) {
 }
 
 func TestJavaScriptResolverRejectsNonJSONResults(t *testing.T) {
-	fs := newAferoFS(afero.NewMemMapFs(), "/")
+	fs := &fixtureAssets{}
 	factory := javascriptResolverFactory(fs)
 	for _, source := range []string{
 		"function resolve() {}",

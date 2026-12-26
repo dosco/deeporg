@@ -8,12 +8,10 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 
-	"github.com/dosco/graphjin/serv/v3"
+	"github.com/dosco/graphjin/serv/v4"
 	"go.uber.org/zap"
 )
 
@@ -34,11 +32,11 @@ type demoAccountHealthRow struct {
 // databases StartDemo opened — and returns the base URL it answers on. No eval
 // harness is involved, so nothing here serves the account-health API except
 // what demo boot itself starts.
-func bootPlainDemo(t *testing.T, project string) string {
+func bootPlainDemo(t *testing.T, project string, overrides ...string) string {
 	t.Helper()
-	originalPath, originalConf, originalDB, originalOpened, originalLog := cpath, conf, db, dbOpened, log
+	originalPath, originalConf, originalDB, originalLog := cpath, conf, db, log
 	t.Cleanup(func() {
-		cpath, conf, db, dbOpened, log = originalPath, originalConf, originalDB, originalOpened, originalLog
+		cpath, conf, db, log = originalPath, originalConf, originalDB, originalLog
 	})
 	t.Setenv("GO_ENV", "dev")
 	log = zap.NewNop().Sugar()
@@ -47,7 +45,15 @@ func bootPlainDemo(t *testing.T, project string) string {
 	// other provisioning path in this package takes.
 	demoBootMu.Lock()
 	cpath, conf = project, nil
-	setup(cpath)
+	var err error
+	conf, err = demoConfig(cpath)
+	if err != nil {
+		demoBootMu.Unlock()
+		t.Fatal(err)
+	}
+	if len(overrides) > 0 {
+		setDemoAccountHealthBaseURL(conf, overrides[0], false)
+	}
 	demo, err := StartDemo(context.Background(), nil, io.Discard)
 	bootConf := conf
 	demoBootMu.Unlock()
@@ -56,7 +62,7 @@ func bootPlainDemo(t *testing.T, project string) string {
 	}
 	t.Cleanup(func() { cleanupAll(context.Background(), demo.Cleanups) })
 
-	service, err := serv.NewGraphJinService(bootConf,
+	service, err := serv.NewGraphJinService(bootConf, demoAssets(bootConf),
 		serv.OptionSetDatabases(demo.Databases),
 		serv.OptionSetRuntimeSchemaDDLDir(demoRuntimeSchemaDDLDir()),
 		serv.OptionSetZapLogger(zap.NewNop()),
@@ -84,10 +90,7 @@ func queryDemoAccountHealth(t *testing.T, baseURL, query string) ([]demoAccountH
 		t.Fatal(err)
 	}
 	request.Header.Set("Content-Type", "application/json")
-	// The demo's dev config trusts header identity, and the API source is
-	// closed to an anonymous caller.
-	request.Header.Set("X-User-ID", "demo-user")
-	request.Header.Set("X-User-Role", "user")
+	request.Header.Set("Authorization", "Bearer "+signFirstBootToken(t, "saas-ops-demo-jwt-secret", "demo-user", "user"))
 	response, err := http.DefaultClient.Do(request)
 	if err != nil {
 		t.Fatal(err)
@@ -181,20 +184,7 @@ func TestPlainDemoKeepsOperatorAccountHealthAPI(t *testing.T) {
 	if err := extractDefaultDemo(project); err != nil {
 		t.Fatal(err)
 	}
-	configPath := filepath.Join(project, "dev.yml")
-	config, err := os.ReadFile(configPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !bytes.Contains(config, []byte("base_url: "+demoAccountHealthBaseURL)) {
-		t.Fatalf("the demo config no longer names %s; the fixture would never start", demoAccountHealthBaseURL)
-	}
-	config = bytes.Replace(config, []byte("base_url: "+demoAccountHealthBaseURL), []byte("base_url: "+own.URL), 1)
-	if err := os.WriteFile(configPath, config, 0o644); err != nil {
-		t.Fatal(err)
-	}
-	baseURL := bootPlainDemo(t, project)
-
+	baseURL := bootPlainDemo(t, project, own.URL)
 	rows, raw := queryDemoAccountHealth(t, baseURL,
 		`query { accounts(where: {id: {eq: 1}}, limit: 1) { name account_health { health executive_owner open_risk_count } } }`)
 	if len(rows) != 1 || rows[0].Health == nil {

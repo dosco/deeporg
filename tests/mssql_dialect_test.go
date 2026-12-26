@@ -6,7 +6,7 @@ import (
 	"encoding/json"
 	"testing"
 
-	"github.com/dosco/graphjin/core/v3"
+	"github.com/dosco/graphjin/core/v4"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -52,7 +52,7 @@ func TestMSSQLPascalCaseNaming(t *testing.T) {
 	cleanup := mssqlPascalFixture(t, db)
 	defer cleanup()
 
-	conf := newConfig(&core.Config{DBType: dbType, DisableAllowList: true})
+	conf := newConfig(&core.Config{})
 	gj, err := core.NewGraphJin(conf, db)
 	require.NoError(t, err)
 	defer gj.Close()
@@ -160,7 +160,7 @@ func TestMSSQLMixedColumnSpellingsStayTableScoped(t *testing.T) {
 		_, _ = db.Exec(`IF OBJECT_ID('SyntheticAlpha','U') IS NOT NULL DROP TABLE SyntheticAlpha`)
 	})
 
-	conf := newConfig(&core.Config{DBType: dbType, DisableAllowList: true})
+	conf := newConfig(&core.Config{})
 	gj, err := core.NewGraphJin(conf, db)
 	require.NoError(t, err)
 	defer gj.Close()
@@ -200,7 +200,7 @@ func TestMSSQLVariableLimitUnderAnalytics(t *testing.T) {
 		t.Skipf("skipping MSSQL variable-limit test for %s", dbType)
 	}
 
-	conf := newConfig(&core.Config{DBType: dbType, DisableAllowList: true, DefaultLimit: 1})
+	conf := newConfig(&core.Config{DefaultLimit: 1})
 	gj, err := core.NewGraphJin(conf, db)
 	require.NoError(t, err)
 	defer gj.Close()

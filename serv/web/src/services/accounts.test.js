@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { accountPage, accountURL, inboxRows, setActiveAccount } from "./accounts";
+import { accountPage, accountURL, inboxMemberships, inboxRows, preferredAccount, setActiveAccount } from "./accounts";
 import { fetchConsoleBootstrap } from "./console";
 
 const workspace = { id: "9007199254740993", name: "Finance", role: "member" };
@@ -12,6 +12,22 @@ describe("console account selection", () => {
   });
 
   afterEach(() => vi.unstubAllGlobals());
+
+  it("ignores v3 account preferences and clears the v4 selection on sign-out", () => {
+    sessionStorage.setItem("deeporg.account", workspace.id);
+    expect(preferredAccount()).toBe("");
+    setActiveAccount("15");
+    expect(preferredAccount()).toBe("15");
+    setActiveAccount("");
+    expect(preferredAccount()).toBe("");
+    expect(accountURL("/api/v1/graphql")).toBe("/api/v1/graphql");
+  });
+
+  it("invalidates Inbox results on removal and re-enrollment in the same account", () => {
+    const before = inboxMemberships([{ ...workspace, membership_id: "1" }]);
+    const after = inboxMemberships([{ ...workspace, membership_id: "2" }]);
+    expect(before).not.toEqual(after);
+  });
 
   it("uses the account path for work and leaves sign-in and the combined Inbox at their own endpoints", async () => {
     const fetcher = vi.fn()
@@ -32,13 +48,13 @@ describe("console account selection", () => {
   });
 
   it("does not switch accounts on refresh when the initial membership is revoked", async () => {
-    const legacy = { account_directory: true, identity: { authenticated: true } };
+    const initial = { account_directory: true, identity: { authenticated: true } };
     const fallback = { id: "12", name: "Support" };
     const fetcher = vi.fn()
-      .mockResolvedValueOnce(Response.json(legacy))
+      .mockResolvedValueOnce(Response.json(initial))
       .mockResolvedValueOnce(Response.json({ user_id: "8", accounts: [workspace, fallback] }))
       .mockResolvedValueOnce(Response.json({ identity: { user_ref: "finance-user" } }))
-      .mockResolvedValueOnce(Response.json(legacy))
+      .mockResolvedValueOnce(Response.json(initial))
       .mockResolvedValueOnce(Response.json({ user_id: "8", accounts: [fallback] }));
     vi.stubGlobal("fetch", fetcher);
     expect((await fetchConsoleBootstrap()).account).toEqual(workspace);
@@ -47,7 +63,7 @@ describe("console account selection", () => {
   });
 
   it("keeps a revoked account visible as unavailable until the user picks another", async () => {
-    sessionStorage.setItem("deeporg.account", workspace.id);
+    sessionStorage.setItem("deeporg.v4.account", workspace.id);
     const fetcher = vi.fn()
       .mockResolvedValueOnce(Response.json({ account_directory: true, identity: { authenticated: true } }))
       .mockResolvedValueOnce(Response.json({ user_id: "8", accounts: [{ id: "1", name: "Default account" }] }));

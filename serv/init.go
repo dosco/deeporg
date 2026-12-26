@@ -7,12 +7,11 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 	"sort"
 	"strings"
 	"time"
 
-	"github.com/dosco/graphjin/core/v3"
+	"github.com/dosco/graphjin/core/v4"
 )
 
 // initLogLevel initializes the log level
@@ -31,67 +30,6 @@ func initLogLevel(s *graphjinService) {
 	}
 }
 
-// validateConf validates the configuration
-func validateConf(s *graphjinService) error {
-	var anonFound bool
-
-	for _, r := range s.conf().Roles {
-		if r.Name == "anon" {
-			anonFound = true
-		}
-	}
-
-	if !anonFound && s.conf().DefaultBlock {
-		// An agentic server requires sign-in, so having nothing for people
-		// who have not signed in is what was asked for, not a warning.
-		if effectiveMode(s.conf()) != modeAgentic {
-			s.log.Warn("unauthenticated requests will be blocked. no role 'anon' defined")
-		}
-	}
-
-	// Fail closed (security, audit F2): in agentic mode the MCP/agent surface is
-	// exposed to agents and authorization rests entirely on the caller's role.
-	// auth.development=true swaps in the header-trust SimpleHandler, which lets
-	// any client set X-User-Role / X-User-ID / X-Account-ID unverified — trivial
-	// role and account spoofing. Refuse to start rather than only warn.
-	if s.conf().Auth.Development && effectiveMode(s.conf()) == modeAgentic {
-		return fmt.Errorf("security: auth.development=true is not allowed in agentic mode (it trusts X-User-Role/X-User-ID headers without verification); use auth.type: jwt, or auth.type: none behind a trusted proxy or network boundary")
-	}
-
-	// prod hard-gate (security model): prod is the only pre-agentic compatibility
-	// mode and never mounts the agentic surface. The serv predicates
-	// (agenticSurfaceEnabled) already gate the catalog/MCP/agent/workflow/
-	// control-plane surfaces off in prod; here we force-disable the core-owned
-	// artifacts flag (so nothing is persisted to the database even if it was set)
-	// and warn loudly for each agentic subsystem a prod config tried to enable, so
-	// the override is visible rather than silent.
-	if effectiveMode(s.conf()) == modeProd {
-		if s.conf().Core.Artifacts.Enabled {
-			s.log.Warn("prod mode: artifacts persistence is disabled (agentic-only); saved queries, fragments, workflows, and catalog annotations are not written to the database. Use agentic mode to enable it.")
-			s.conf().Core.Artifacts.Enabled = false
-		}
-		if s.conf().Agent.Enabled {
-			s.log.Warn("prod mode: the GraphJin agent and MCP server are disabled (agentic-only). Use agentic mode to expose the agent endpoint and MCP tools.")
-		}
-	}
-
-	return nil
-}
-
-// initFS initializes the file system
-func (s *graphjinService) initFS() error {
-	basePath, err := s.basePath()
-	if err != nil {
-		return err
-	}
-
-	err = OptionSetFS(core.NewOsFS(basePath))(s)
-	if err != nil {
-		return err
-	}
-	return nil
-}
-
 // initConfig initializes the configuration
 func (s *graphjinService) initConfig() error {
 	c := s.conf()
@@ -103,35 +41,22 @@ func (s *graphjinService) initConfig() error {
 		return err
 	}
 
-	if err := validateServiceIsSourcesUsedConfig(c); err != nil {
+	if err := validateServiceSources(c); err != nil {
 		return err
 	}
 	if err := validateMCPOAuthConfig(c); err != nil {
 		return err
 	}
 	applySourceCapabilitySourceDefaults(c)
-	if err := normalizeServiceSources(c); err != nil {
+	if err := c.NormalizeSources(); err != nil {
 		return err
-	}
-
-	// copy over db_type from database.type
-	if c.DBType == "" {
-		c.DBType = c.DB.Type
 	}
 
 	// Validate database type early. CodeSQL is a service-level logical type;
 	// it is translated to SQLite before core initialization.
-	if err := validateServiceDBType(c.DBType); err != nil {
+	if err := validateServiceDBType(c.Resolved.DBType); err != nil {
 		return err
 	}
-
-	// if c.HotDeploy {
-	// 	if c.AdminSecretKey != "" {
-	// 		s.asec = sha256.Sum256([]byte(s.conf.AdminSecretKey))
-	// 	} else {
-	// 		return fmt.Errorf("please set an admin_secret_key")
-	// 	}
-	// }
 
 	if c.Auth.Type == "" || c.Auth.Type == "none" {
 		c.DefaultBlock = false
@@ -170,73 +95,26 @@ func (s *graphjinService) checkGraphJinInitialized() error {
 }
 
 // isDatabaseConfigured checks if a database connection is configured
-func (s *graphjinService) isDatabaseConfigured() bool {
-	// Check if connection string is provided
-	if s.conf().DB.ConnString != "" {
-		return true
-	}
-	if s.conf().DB.Path != "" {
-		return true
-	}
-	// Check if host and dbname are provided (minimal required fields for auto-connect)
-	if s.conf().DB.Host != "" && s.conf().DB.DBName != "" {
-		return true
-	}
-	// Check if multi-database configs exist with actual connection info
-	for _, dbConf := range s.conf().Core.Databases {
-		if dbConf.ConnString != "" || dbConf.Host != "" || dbConf.Path != "" {
-			return true
-		}
-	}
-	return false
-}
-
 // initDB initializes database connections for all entries in conf.Core.Databases.
 func (s *graphjinService) initDB() error {
 	runtimeCore := cloneCoreConfig(s.conf().Core)
 	if err := s.hydrateCoreConfigSecrets(&runtimeCore); err != nil {
 		return err
 	}
-	if err := s.hydrateLegacyDatabaseSecrets(&s.conf().DB); err != nil {
-		return err
-	}
 	s.setRuntimeCore(&runtimeCore)
 
-	if len(s.dbs()) > 0 && !s.hasDatabaseConfigs() {
+	// A fresh installation and virtual sources do not open a customer
+	// database. The system host is initialized separately in normalStart.
+	if !s.hasDatabaseConfigs() {
 		return nil
 	}
-
-	// In dev mode, allow starting without a database configured
-	if !s.conf().Serv.Production && !s.isDatabaseConfigured() {
-		// An install set up from the setup page connects its database
-		// there, and the page says so.
-		if s.conf().storePath == "" {
-			s.log.Warn("No databases configured. Use MCP to add a database configuration.")
-		}
-		return nil
-	}
-
-	// In sources used, absence of SQL/CodeSQL connection details means there is
-	// no legacy database to fall back to. Virtual/system sources get a small
-	// host database in normalStart when needed.
-	if s.conf().Core.IsSourcesUsed() && !s.hasDatabaseConfigs() {
-		return nil
-	}
-
-	// If there are entries in conf.Core.Databases with connection info, use them.
-	// Otherwise fall back to the legacy single-DB path via conf.DB.
-	if s.hasDatabaseConfigs() {
-		return s.initAllDBs()
-	}
-
-	// Legacy single-DB path: create one connection from conf.DB
-	return s.initLegacyDB()
+	return s.initAllDBs()
 }
 
 // hasDatabaseConfigs returns true if any entry in conf.Core.Databases
 // has enough info to create a connection.
 func (s *graphjinService) hasDatabaseConfigs() bool {
-	for _, dbConf := range s.conf().Core.Databases {
+	for _, dbConf := range s.conf().Core.Resolved.Databases {
 		if dbConf.ConnString != "" || dbConf.Host != "" || dbConf.Path != "" {
 			return true
 		}
@@ -246,16 +124,16 @@ func (s *graphjinService) hasDatabaseConfigs() bool {
 
 // initAllDBs creates connections for every entry in conf.Core.Databases.
 func (s *graphjinService) initAllDBs() error {
-	dbNames := make([]string, 0, len(s.conf().Core.Databases))
-	for name := range s.conf().Core.Databases {
+	dbNames := make([]string, 0, len(s.conf().Core.Resolved.Databases))
+	for name := range s.conf().Core.Resolved.Databases {
 		dbNames = append(dbNames, name)
 	}
 	sort.Strings(dbNames)
 	for _, name := range dbNames {
-		dbConf := s.conf().Core.Databases[name]
+		dbConf := s.conf().Core.Resolved.Databases[name]
 		runtimeDBConf := dbConf
-		if s.runtimeCore() != nil && s.runtimeCore().Databases != nil {
-			if hydrated, ok := s.runtimeCore().Databases[name]; ok {
+		if s.runtimeCore() != nil && s.runtimeCore().Resolved.Databases != nil {
+			if hydrated, ok := s.runtimeCore().Resolved.Databases[name]; ok {
 				runtimeDBConf = hydrated
 			}
 		}
@@ -283,9 +161,6 @@ func (s *graphjinService) initAllDBs() error {
 				ErrorCode:    "database_connect_failed",
 				Details:      map[string]any{"database": name, "database_type": dbConf.Type, "error": redactRuntimeStringValue(err.Error())},
 			})
-			if s.conf().Serv.Production {
-				return fmt.Errorf("database %s: %s", name, redactRuntimeStringValue(err.Error()))
-			}
 			s.log.Warnf("Database '%s' connection failed: %s. Skipping.", name, redactRuntimeStringValue(err.Error()))
 			continue
 		}
@@ -300,119 +175,10 @@ func (s *graphjinService) initAllDBs() error {
 			Details:      map[string]any{"database": name, "database_type": dbConf.Type},
 		})
 	}
-	// Sync legacy conf.DB from first database for code that still reads it
+	// Project the selected source into the driver settings.
 	if len(s.dbs()) > 0 {
 		syncRuntimeDBFromDatabases(s.conf(), s.runtimeCore())
 	}
-	return nil
-}
-
-// initLegacyDB creates a single connection from the legacy conf.DB fields.
-func (s *graphjinService) initLegacyDB() error {
-	if isCodeSQLType(s.conf().DB.Type) || isCodeSQLType(s.conf().DBType) {
-		dbConf := core.DatabaseConfig{
-			Type:            dbTypeCodeSQL,
-			Path:            s.conf().DB.Path,
-			PingTimeout:     s.conf().DB.PingTimeout,
-			PoolSize:        s.conf().DB.PoolSize,
-			MaxConnections:  s.conf().DB.MaxConnections,
-			MaxConnIdleTime: s.conf().DB.MaxConnIdleTime,
-			MaxConnLifeTime: s.conf().DB.MaxConnLifeTime,
-		}
-		db, err := s.newDBFromDatabaseConfigInto(core.DefaultDBName, dbConf, s.runtimeCore(), s.managedDBs())
-		if err != nil {
-			s.recordRuntimeEvent(context.Background(), runtimeEvent{
-				Phase:        "database",
-				Status:       runtimeStatusFailed,
-				Severity:     "error",
-				Summary:      "CodeSQL database initialization failed.",
-				NextAction:   "Inspect CodeSQL source configuration before application queries.",
-				DatabaseName: core.DefaultDBName,
-				ErrorCode:    "database_connect_failed",
-				Details:      map[string]any{"database": core.DefaultDBName, "database_type": dbTypeCodeSQL, "error": redactRuntimeStringValue(err.Error())},
-			})
-			if s.conf().Serv.Production {
-				return fmt.Errorf("%s", redactRuntimeStringValue(err.Error()))
-			}
-			s.log.Warnf("CodeSQL database initialization failed: %s. Server starting without database — use MCP to configure.", redactRuntimeStringValue(err.Error()))
-			return nil
-		}
-		s.dbs()[core.DefaultDBName] = db
-		s.recordRuntimeEvent(context.Background(), runtimeEvent{
-			Phase:        "database",
-			Status:       runtimeStatusReady,
-			Severity:     "info",
-			Summary:      "CodeSQL database initialized.",
-			NextAction:   "Proceed with schema discovery and catalog-guided queries.",
-			DatabaseName: core.DefaultDBName,
-			Details:      map[string]any{"database": core.DefaultDBName, "database_type": dbTypeCodeSQL},
-		})
-		if s.runtimeCore().Databases != nil {
-			runtime := s.runtimeCore().Databases[core.DefaultDBName]
-			s.conf().DB.Type = runtime.Type
-			s.conf().DB.Path = runtime.Path
-			s.conf().DB.ConnString = runtime.ConnString
-			s.conf().DBType = runtime.Type
-		}
-		return nil
-	}
-
-	var db *sql.DB
-	var err error
-
-	if s.conf().Serv.Production {
-		db, err = newDB(s.conf(), true, true, s.log, s.fs)
-		if err != nil {
-			s.recordRuntimeEvent(context.Background(), runtimeEvent{
-				Phase:        "database",
-				Status:       runtimeStatusFailed,
-				Severity:     "error",
-				Summary:      "Database connection failed.",
-				NextAction:   "Fix database configuration before starting GraphJin in production.",
-				DatabaseName: core.DefaultDBName,
-				ErrorCode:    "database_connect_failed",
-				Details:      map[string]any{"database": core.DefaultDBName, "database_type": s.conf().DB.Type, "error": redactRuntimeStringValue(err.Error())},
-			})
-			return fmt.Errorf("%s", redactRuntimeStringValue(err.Error()))
-		}
-	} else {
-		db, err = newDBOnce(s.conf(), true, true, s.log, s.fs)
-		if err != nil {
-			s.recordRuntimeEvent(context.Background(), runtimeEvent{
-				Phase:        "database",
-				Status:       runtimeStatusFailed,
-				Severity:     "error",
-				Summary:      "Database connection failed.",
-				NextAction:   "Use MCP/config tools to fix the database configuration before application queries.",
-				DatabaseName: core.DefaultDBName,
-				ErrorCode:    "database_connect_failed",
-				Details:      map[string]any{"database": core.DefaultDBName, "database_type": s.conf().DB.Type, "error": redactRuntimeStringValue(err.Error())},
-			})
-			s.log.Warnf("Database connection failed: %s. Server starting without database — use MCP to configure.", redactRuntimeStringValue(err.Error()))
-			return nil
-		}
-	}
-
-	// Store under the first Databases key (sorted for determinism)
-	name := core.DefaultDBName
-	if len(s.conf().Core.Databases) > 0 {
-		names := make([]string, 0, len(s.conf().Core.Databases))
-		for n := range s.conf().Core.Databases {
-			names = append(names, n)
-		}
-		sort.Strings(names)
-		name = names[0]
-	}
-	s.dbs()[name] = db
-	s.recordRuntimeEvent(context.Background(), runtimeEvent{
-		Phase:        "database",
-		Status:       runtimeStatusReady,
-		Severity:     "info",
-		Summary:      "Database connection established.",
-		NextAction:   "Proceed with schema discovery and catalog-guided queries.",
-		DatabaseName: name,
-		Details:      map[string]any{"database": name, "database_type": s.conf().DB.Type},
-	})
 	return nil
 }
 
@@ -429,12 +195,12 @@ func (s *graphjinService) newDBFromDatabaseConfigInto(name string, dbConf core.D
 		}
 		readOnly, watch := s.codeSQLSourcePolicy(name, dbConf)
 		if runtimeCore != nil {
-			if runtimeCore.Databases == nil {
-				runtimeCore.Databases = make(map[string]core.DatabaseConfig)
+			if runtimeCore.Resolved.Databases == nil {
+				runtimeCore.Resolved.Databases = make(map[string]core.DatabaseConfig)
 			}
-			runtimeCore.Databases[name] = runtime
-			if runtimeCore.DBType == "" || isCodeSQLType(runtimeCore.DBType) {
-				runtimeCore.DBType = runtime.Type
+			runtimeCore.Resolved.Databases[name] = runtime
+			if runtimeCore.Resolved.DBType == "" || isCodeSQLType(runtimeCore.Resolved.DBType) {
+				runtimeCore.Resolved.DBType = runtime.Type
 			}
 		}
 		if managed != nil {
@@ -463,11 +229,7 @@ func (s *graphjinService) newDBFromDatabaseConfigInto(name string, dbConf core.D
 		dbConf.DBName = name
 	}
 	conf := configuredDatabaseServiceConfig(dbType, dbConf)
-	fs := s.fs
-	if fs == nil {
-		fs = core.NewOsFS("")
-	}
-	driver, err := initDBDriver(conf, openDB, false, fs)
+	driver, err := initDBDriver(conf, openDB, false)
 	if err != nil {
 		return nil, err
 	}
@@ -488,7 +250,7 @@ func configuredDatabaseServiceConfig(dbType string, dbConf core.DatabaseConfig) 
 		maxConnections = dbConf.MaxOpenConns
 	}
 	return &Config{
-		Core: core.Config{DBType: dbType},
+		Core: core.Config{Resolved: core.ResolvedSources{DBType: dbType}},
 		Serv: Serv{DB: Database{
 			Type:                   dbType,
 			ConnString:             dbConf.ConnString,
@@ -511,8 +273,8 @@ func configuredDatabaseServiceConfig(dbType string, dbConf core.DatabaseConfig) 
 			ClientKey:              dbConf.ClientKey,
 			Encrypt:                dbConf.Encrypt,
 			TrustServerCertificate: dbConf.TrustServerCertificate,
-			PrivateKeyPath:         dbConf.PrivateKeyPath,
 			PrivateKeyPEM:          dbConf.PrivateKeyPEM,
+			CredentialsJSON:        dbConf.CredentialsJSON,
 			KeyPassphrase:          dbConf.KeyPassphrase,
 		}},
 	}
@@ -566,16 +328,12 @@ func driverForType(dbType string) string {
 	}
 }
 
-// basePath returns the base path
+// basePath resolves explicitly configured local data sources.
 func (s *graphjinService) basePath() (string, error) {
-	if s.conf().ConfigPath == "" {
-		if cp, err := os.Getwd(); err == nil {
-			return filepath.Join(cp, "config"), nil
-		} else {
-			return "", err
-		}
+	if s.conf().DataDir != "" {
+		return s.conf().DataDir, nil
 	}
-	return s.conf().ConfigPath, nil
+	return os.Getwd()
 }
 
 // initResponseCache initializes the response cache (Redis or in-memory)

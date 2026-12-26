@@ -5,9 +5,9 @@ import (
 	"encoding/json"
 	"fmt"
 
-	gjagent "github.com/dosco/graphjin/agent/v3"
-	"github.com/dosco/graphjin/core/v3"
-	"github.com/dosco/graphjin/serv/v3/internal/mcpcompat/mcp"
+	gjagent "github.com/dosco/graphjin/agent/v4"
+	"github.com/dosco/graphjin/core/v4"
+	"github.com/dosco/graphjin/serv/v4/internal/mcpcompat/mcp"
 )
 
 // registerExecutionTools registers the query execution tools
@@ -34,9 +34,8 @@ func (ms *mcpServer) registerExecutionTools() {
 	// execute_saved_query - Execute a pre-defined saved query
 	ms.srv.AddTool(mcp.NewTool(
 		"execute_saved_query",
-		mcp.WithDescription("Execute a pre-defined saved query from the allow-list by name. "+
-			"PREFER this over execute_graphql when a matching saved query exists - "+
-			"saved queries are pre-validated and safer. Use query_catalog to find available saved queries."),
+		mcp.WithDescription("Run a saved query by name with the caller's current permissions. "+
+			"Use query_catalog to find available saved queries and inspect the variable contract."),
 		mcp.WithString("name",
 			mcp.Required(),
 			mcp.Description("Name of the saved query to execute"),

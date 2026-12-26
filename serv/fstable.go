@@ -3,7 +3,7 @@ package serv
 import (
 	"sync"
 
-	"github.com/dosco/graphjin/core/v3"
+	"github.com/dosco/graphjin/core/v4"
 )
 
 // builtinFsBackends collects backend factories that this package

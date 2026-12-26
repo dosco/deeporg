@@ -8,8 +8,8 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/dosco/graphjin/tests/v3/hostedemu"
-	"github.com/dosco/graphjin/tests/v3/hostedemu/snowflake/catalog"
+	"github.com/dosco/graphjin/tests/v4/hostedemu"
+	"github.com/dosco/graphjin/tests/v4/hostedemu/snowflake/catalog"
 )
 
 type Adapter struct{}

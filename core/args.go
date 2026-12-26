@@ -9,7 +9,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/dosco/graphjin/core/v3/internal/psql"
+	"github.com/dosco/graphjin/core/v4/internal/psql"
 )
 
 // argList function is used to create a list of arguments to pass
@@ -50,9 +50,7 @@ func (gj *graphjinEngine) argList(c context.Context,
 		case "user_id", "userID", "userId":
 			if v := c.Value(UserIDKey); v != nil {
 				switch v1 := v.(type) {
-				case string:
-					vl[i] = v1
-				case int:
+				case string, int, int64:
 					vl[i] = v1
 				case float64:
 					vl[i] = int(v1)
@@ -204,7 +202,7 @@ func (gj *graphjinEngine) argList(c context.Context,
 
 func (gj *graphjinEngine) sourceModeTrustedIdentityParam(name string) bool {
 	name = strings.ToLower(strings.TrimSpace(name))
-	if name == "" || gj == nil || gj.conf == nil || !gj.conf.IsSourcesUsed() {
+	if name == "" || gj == nil || gj.conf == nil {
 		return false
 	}
 	id := gj.conf.EffectiveIdentityConfig()

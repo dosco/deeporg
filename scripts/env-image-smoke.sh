@@ -73,7 +73,7 @@ REF="$(tail -n 1 "$REFS_FILE" | tr -d '[:space:]')"
 echo "==> built ${REF}"
 
 # ko derives the app path from the import path's base, and this module is
-# .../cmd/v3 — so the entrypoint is an expectation, not a fact. Print it.
+# .../cmd/v4 — so the entrypoint is an expectation, not a fact. Print it.
 ENTRYPOINT="$(docker inspect --format '{{join .Config.Entrypoint " "}}' "$REF")"
 echo "==> entrypoint: ${ENTRYPOINT}"
 [ -n "$ENTRYPOINT" ] || { echo "the image has no entrypoint" >&2; exit 1; }

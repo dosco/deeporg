@@ -37,7 +37,7 @@ func TestWatcherRecompilesChangedColumns(t *testing.T) {
 	if _, err = db.Exec(`CREATE TABLE customers (id INTEGER PRIMARY KEY, name TEXT); INSERT INTO customers VALUES (1, 'Ada')`); err != nil {
 		t.Fatal(err)
 	}
-	g, err := NewGraphJin(&Config{DBType: "sqlite", DisableAllowList: true}, db, OptionSetFS(NewOsFS(t.TempDir())), OptionSetDBSchemaWatcherDisabled(true))
+	g, err := NewGraphJin(&Config{Sources: []SourceConfig{{Name: "default", Kind: "database", Type: "sqlite", Access: SourceAccessConfig{Read: "public"}}}}, db, OptionSetDBSchemaWatcherDisabled(true))
 	if err != nil {
 		t.Fatal(err)
 	}

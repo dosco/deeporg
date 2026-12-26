@@ -6,7 +6,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/dosco/graphjin/serv/v3"
+	"github.com/dosco/graphjin/serv/v4"
 )
 
 func TestImportStoredConfigChecksVersionAndReturnsNewVersion(t *testing.T) {
@@ -28,6 +28,23 @@ func TestImportStoredConfigChecksVersionAndReturnsNewVersion(t *testing.T) {
 	}
 	if newVer != "0" {
 		t.Fatalf("newVer = %q, want 0", newVer)
+	}
+
+	// Neither an old provider layout nor a table without a source may
+	// replace a working installation.
+	for _, invalid := range []string{
+		"database: {type: sqlite}",
+		"tables: [{name: orders, database: shop}]",
+		"roles: [{name: staff, tables: [{name: orders}]}]",
+		"tables: [{name: orders}]",
+		"sources: []\ntables: [{name: orders, source: missing}]",
+	} {
+		if _, err := importStoredConfig(ctx, sc, invalid, newVer); err == nil || errors.Is(err, serv.ErrStoredConfigChanged) {
+			t.Fatalf("config %q should fail validation before writing, got %v", invalid, err)
+		}
+	}
+	if got, err := serv.ReadStoredConfig(ctx, storePath, sc.sealKey()); err != nil || got != imported {
+		t.Fatalf("invalid config replaced the source: %q (err=%v)", got, err)
 	}
 
 	// Simulate another writer advancing the store after import read its version.

@@ -2,15 +2,19 @@
 
 This repository is configured with automatic version incrementing and releases on every push to the `master` branch.
 
-## How It Works
+## Application and Go module versions
 
-The `.github/workflows/auto-release.yml` workflow automatically:
+After Build succeeds on master, `.github/workflows/auto-release.yml` reads the DeepORG application version from `package.json`. The GitHub release, CLI, Docker images and npm packages use this version. The root tag for DeepORG 4.0.0 is `v4.0.0`.
 
-1. **Increments the version number** based on commit message conventions
-2. **Updates all Go modules** with the new version
-3. **Updates package.json** with the new version
-4. **Creates Git tags** for all modules
-5. **Triggers the existing release pipeline** which builds and publishes the release
+The Go libraries and the application are released together. Version 4 uses `/v4` module paths. A future major release must update those paths before publishing.
+
+To preview both numbers without publishing anything, run the following command at the repository root.
+
+```bash
+./scripts/release-versions.sh "$(node -p "require('./package.json').version")" patch
+```
+
+If a new major version is already in the package and lockfile and has no tag in the checked-out history, the workflow releases it exactly once. Subsequent releases use the normal increment rules.
 
 ## Version Increment Rules
 
@@ -45,7 +49,7 @@ git commit -m "docs: update README [skip-release]"
 
 ## What Gets Released
 
-When a version tag is created, the existing `.github/workflows/build.yml` workflow runs and:
+The release workflow runs GoReleaser and publishes the npm packages after the tags are pushed.
 
 - Builds binaries for all platforms (Linux, Windows, macOS)
 - Creates signed releases with GPG
@@ -64,15 +68,3 @@ gh workflow run auto-release.yml -f npm_publish_version=3.21.22
 The package is published under two names, `deeporg` and `graphjin` (its name before the rename), and the run handles each on its own. It prints what npm is asked to trust (repository, workflow file, environment) and npm's own reason if it refuses. It does nothing for a name that already has that version, and it refuses a version older than the one npm calls `latest`.
 
 A new package name has to exist on npm before any of this works, because a trusted publisher can only be set on a package that exists. A placeholder version is enough (`deeporg` started as `0.0.0-stage`); the first release after that publishes the real one.
-
-## Manual Override
-
-If you need to manually control the version, you can still:
-
-1. Temporarily disable the auto-release workflow
-2. Use the original manual process with `./release.sh <version>`
-3. Create tags manually
-
-## Current Version
-
-The current version is automatically read from `package.json`: **3.0.26** 

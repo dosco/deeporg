@@ -7,7 +7,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/dosco/graphjin/core/v3/internal/qcode"
+	"github.com/dosco/graphjin/core/v4/internal/qcode"
 )
 
 const systemCursorVersion = "m1:"
@@ -45,22 +45,17 @@ func decodeSystemCursor(raw string) (int32, []any, bool) {
 	if err != nil {
 		return 0, nil, false
 	}
-	if strings.HasPrefix(parts[1], systemCursorVersion) {
-		data, err := base64.RawURLEncoding.DecodeString(strings.TrimPrefix(parts[1], systemCursorVersion))
-		if err != nil {
-			return 0, nil, false
-		}
-		var values []any
-		if err := json.Unmarshal(data, &values); err != nil {
-			return 0, nil, false
-		}
-		return int32(id), values, true
+	payload, ok := strings.CutPrefix(parts[1], systemCursorVersion)
+	if !ok {
+		return 0, nil, false
 	}
-
-	legacy := strings.Split(parts[1], ",")
-	values := make([]any, len(legacy))
-	for i := range legacy {
-		values[i] = legacy[i]
+	data, err := base64.RawURLEncoding.DecodeString(payload)
+	if err != nil {
+		return 0, nil, false
+	}
+	var values []any
+	if err := json.Unmarshal(data, &values); err != nil {
+		return 0, nil, false
 	}
 	return int32(id), values, true
 }

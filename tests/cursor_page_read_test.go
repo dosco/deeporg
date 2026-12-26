@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dosco/graphjin/core/v3"
+	"github.com/dosco/graphjin/core/v4"
 )
 
 // TestCursorPageAndCursorAreReadTogether pins that a cursor page and the
@@ -23,7 +23,7 @@ func TestCursorPageAndCursorAreReadTogether(t *testing.T) {
 	if dbType != "mssql" {
 		t.Skip("only MSSQL reads a statement's subqueries without one snapshot")
 	}
-	conf := newConfig(&core.Config{DBType: dbType, DisableAllowList: true, SecretKey: "not_a_real_secret"})
+	conf := newConfig(&core.Config{SecretKey: "not_a_real_secret"})
 	gj, err := core.NewGraphJin(conf, db)
 	if err != nil {
 		t.Fatal(err)

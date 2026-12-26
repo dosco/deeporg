@@ -61,10 +61,8 @@ func newNanoSystemSubscriptionTestGraphJin(t *testing.T) (*GraphJin, *NanoDB) {
 		t.Fatal(err)
 	}
 	conf := &Config{
-		DBType:           "nanodb",
-		DisableAllowList: true,
+		Sources:          []SourceConfig{{Name: DefaultDBName, Kind: "database", Type: "nanodb", Access: SourceAccessConfig{Read: "public"}}},
 		SubsPollDuration: minPollDuration,
-		Databases:        map[string]DatabaseConfig{DefaultDBName: {Type: "nanodb"}},
 	}
 	gj, err := NewGraphJin(conf, nil, OptionSetNanoDatabases(map[string]*NanoDB{DefaultDBName: db}))
 	if err != nil {
@@ -147,13 +145,12 @@ func TestNanoDBSystemSubscriptionIdentityIsolation(t *testing.T) {
 		t.Fatal(err)
 	}
 	conf := &Config{
-		DBType:           "nanodb",
-		DisableAllowList: true,
+		Sources:          []SourceConfig{{Name: DefaultDBName, Kind: "database", Type: "nanodb", Access: SourceAccessConfig{Read: "public"}}},
 		SubsPollDuration: minPollDuration,
-		Databases:        map[string]DatabaseConfig{DefaultDBName: {Type: "nanodb"}},
+
 		Roles: []Role{{
 			Name: "user",
-			Tables: []RoleTable{{
+			Tables: []RoleTable{{Generated: true,
 				Name:     "docs",
 				Database: DefaultDBName,
 				Query: &Query{
@@ -185,6 +182,16 @@ func TestNanoDBSystemSubscriptionIdentityIsolation(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer member2.Unsubscribe()
+
+	// A second query in the same account can reuse the operation name.
+	other, err := gj.Subscribe(ctx1, `subscription shared_identity { docs(order_by: { id: asc }) { id } }`, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer other.Unsubscribe()
+	if member1.sub == other.sub || member1.sub == member2.sub {
+		t.Fatal("different callers or query texts shared a poller")
+	}
 
 	timeout, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
@@ -266,10 +273,8 @@ func TestNanoDBSystemSubscriptionExtractsNamedRootCursors(t *testing.T) {
 		t.Fatal(err)
 	}
 	conf := &Config{
-		DBType:           "nanodb",
-		DisableAllowList: true,
+		Sources:          []SourceConfig{{Name: DefaultDBName, Kind: "database", Type: "nanodb", Access: SourceAccessConfig{Read: "public"}}},
 		SubsPollDuration: minPollDuration,
-		Databases:        map[string]DatabaseConfig{DefaultDBName: {Type: "nanodb"}},
 	}
 	gj, err := NewGraphJin(conf, nil, OptionSetNanoDatabases(map[string]*NanoDB{DefaultDBName: db}))
 	if err != nil {

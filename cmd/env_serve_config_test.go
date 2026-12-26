@@ -12,8 +12,8 @@ import (
 	"time"
 
 	ax "github.com/ax-llm/ax/packages/go"
-	gjagent "github.com/dosco/graphjin/agent/v3"
-	gjeval "github.com/dosco/graphjin/agent/v3/eval"
+	gjagent "github.com/dosco/graphjin/agent/v4"
+	gjeval "github.com/dosco/graphjin/agent/v4/eval"
 )
 
 // A container is configured by whoever wrote its manifest. Every serve flag has
@@ -214,10 +214,10 @@ func TestTheResolvedDeadlineReachesTheServedWorld(t *testing.T) {
 	if err := extractDefaultDemo(project); err != nil {
 		t.Fatal(err)
 	}
-	originalPath, originalConf, originalDB, originalOpened := cpath, conf, db, dbOpened
+	originalPath, originalConf, originalDB := cpath, conf, db
 	t.Setenv("GO_ENV", "dev")
 	t.Setenv("GJ_AGENT_TIMEOUT_SECONDS", "")
-	defer func() { cpath, conf, db, dbOpened = originalPath, originalConf, originalDB, originalOpened }()
+	defer func() { cpath, conf, db = originalPath, originalConf, originalDB }()
 
 	seconds, err := resolveEnvAgentTimeout("", true, 5*time.Minute)
 	if err != nil {

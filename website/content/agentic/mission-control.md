@@ -6,25 +6,7 @@ doc_kind: "guide"
 weight: 48
 ---
 
-Mission Control is the human window over DeepORG's durable agentic state. Open
-`/mission` in the built-in console to see the work that otherwise lives behind
-the `gj_task`, `gj_watch_event`, and `gj_artifacts` GraphQL roots.
-
-It is available with the console in development and agentic modes. The page
-polls DeepORG rather than introducing a second state store or privileged API:
-people and agents read the same rows under the same caller identity and role.
-
-## Set the development identity
-
-Owner-scoped roots intentionally return no rows when no caller identity exists.
-Use the identity control in the console header to set a development user, role,
-and account. The console persists those values in browser local storage and
-sends them as `X-User-ID`, `X-User-Role`, and `X-Account-ID`.
-
-These headers are for `auth.development` only. With real authentication,
-same-origin session cookies continue to flow as they do for every other console
-page. Mission Control makes the missing-development-identity state explicit, so
-an unauthenticated empty scope cannot look like an empty workload.
+Sign in and select an account in the console. Open `/mission` to see the tasks, watch events and drafts you can access in that account. To see another account’s work, use the account switcher. The server checks your membership and permissions on each request.
 
 ## Follow declared work
 

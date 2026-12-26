@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/dosco/graphjin/auth/v3"
+	"github.com/dosco/graphjin/auth/v4"
 	"golang.org/x/crypto/bcrypt"
 )
 

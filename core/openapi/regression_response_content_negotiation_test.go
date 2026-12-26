@@ -52,7 +52,7 @@ paths:
             application/vnd.api+json:
               schema: {type: object, properties: {id: {type: integer}}}
 `, srv.URL)
-	loaded, err := Load(LoaderOptions{SpecsDir: t.TempDir()}, map[string]SpecConfig{"records": {Document: document, Operations: map[string]OperationOverride{"createRecord": {ExposeMutation: true}}}}, nil)
+	loaded, err := loadTestSpecs(map[string]SpecConfig{"records": {Document: document, Operations: map[string]OperationOverride{"createRecord": {ExposeMutation: true}}}}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

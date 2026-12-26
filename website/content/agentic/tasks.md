@@ -198,7 +198,7 @@ mutation {
 ```
 
 Prefer close over delete so the trail remains auditable. A real owner delete
-cascades entries and unlinks watches. Parsed `dev` and `agentic` configs enable
+cascades entries and unlinks watches. DeepORG enables
 tasks with the [artifact store](/agentic/artifacts/); tune `tasks.max_per_owner`,
 `tasks.max_entries_per_task`, `tasks.entry_retention_hours`, and
 `tasks.snapshot_max_bytes` when needed. There are no task-specific REST wrappers

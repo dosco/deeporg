@@ -44,13 +44,11 @@ var mcpCLIResources = []MCPCLIResource{
 // This is used by the CLI to publish first-class commands for every server tool.
 func MCPAllToolNames() []string {
 	conf := &Config{}
-	conf.Serv.Production = false
 	conf.MCP.AllowWorkflowUpdates = true
 	conf.MCP.AllowSchemaReload = true
 	conf.MCP.AllowSchemaUpdates = true
 	conf.MCP.AllowDevTools = true
 	conf.MCP.AllowRawQueries = true
-	conf.MCP.LegacyDiscovery = true
 
 	out := mcpToolList(conf)
 	// graphql_help and query_catalog are the catalog-first discovery tools the

@@ -4,7 +4,7 @@ import (
 	"context"
 	"database/sql"
 
-	"github.com/dosco/graphjin/tests/v3/redshiftemu"
+	"github.com/dosco/graphjin/tests/v4/redshiftemu"
 )
 
 func startRedshiftDB(context.Context) (func(context.Context) error, *sql.DB, error) {

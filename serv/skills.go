@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/dosco/graphjin/core/v3"
+	"github.com/dosco/graphjin/core/v4"
 )
 
 // A skill is an artifact kind: a named, reusable instruction a user writes
@@ -111,7 +111,7 @@ func (h artifactControlPlane) upsertSkill(ctx context.Context, root core.Managed
 
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 	ownerID := actorID
-	accountID, _ := identityVarString(ctx, "account_id")
+	accountID := workAccountID(ctx)
 	id, createdAt, revision := "", now, int64(1)
 	approvedBy, approvedAt := "", ""
 	if existing != nil {

@@ -10,9 +10,9 @@ import (
 	"testing"
 	"time"
 
-	gjagent "github.com/dosco/graphjin/agent/v3"
-	"github.com/dosco/graphjin/core/v3"
-	"github.com/dosco/graphjin/core/v3/sourcecap"
+	gjagent "github.com/dosco/graphjin/agent/v4"
+	"github.com/dosco/graphjin/core/v4"
+	"github.com/dosco/graphjin/core/v4/sourcecap"
 )
 
 const approvalTestWrite = `mutation { orders(where: { id: { eq: 1 } }, update: { status: "closed" }) { id status } }`
@@ -208,9 +208,9 @@ func TestApprovalDryRunTargetRefusesSourcesWithSideEffects(t *testing.T) {
 	if _, table, reason, _ := svc.approvalDryRunTarget(ctx, approvalTestWrite, "{}"); reason != "" || table != "orders" {
 		t.Fatalf("sqlite target: table = %q reason = %q", table, reason)
 	}
-	dbConf := svc.conf().Core.Databases["app"]
+	dbConf := svc.conf().Core.Resolved.Databases["app"]
 	dbConf.Type = "snowflake"
-	svc.conf().Core.Databases["app"] = dbConf
+	svc.conf().Core.Resolved.Databases["app"] = dbConf
 	if _, _, reason, _ := svc.approvalDryRunTarget(ctx, approvalTestWrite, "{}"); reason == "" {
 		t.Fatal("a warehouse source must not be dry-run")
 	}
@@ -285,6 +285,7 @@ func TestApprovalOutcomeLandsInItsThread(t *testing.T) {
 func TestDiscoveryFingerprintCoversTheApprovalsTable(t *testing.T) {
 	conf := &Config{Core: core.Config{Artifacts: core.ArtifactsConfig{Enabled: true}}}
 	conf.Agent.Enabled = true
+	conf.Agent.WriteApproval = "off"
 	before, err := discoveryConfigFingerprint(conf)
 	if err != nil {
 		t.Fatal(err)

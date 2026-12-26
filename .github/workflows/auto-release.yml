@@ -79,34 +79,7 @@ jobs:
       - name: Calculate new version
         id: new_version
         run: |
-          CURRENT="${{ steps.current_version.outputs.current }}"
-          INCREMENT_TYPE="${{ steps.version_increment.outputs.increment_type }}"
-          
-          # Split version into parts
-          IFS='.' read -ra VERSION_PARTS <<< "$CURRENT"
-          MAJOR=${VERSION_PARTS[0]}
-          MINOR=${VERSION_PARTS[1]}
-          PATCH=${VERSION_PARTS[2]}
-          
-          # Increment based on type
-          case $INCREMENT_TYPE in
-            "major")
-              MAJOR=$((MAJOR + 1))
-              MINOR=0
-              PATCH=0
-              ;;
-            "minor")
-              MINOR=$((MINOR + 1))
-              PATCH=0
-              ;;
-            "patch")
-              PATCH=$((PATCH + 1))
-              ;;
-          esac
-          
-          NEW_VERSION="$MAJOR.$MINOR.$PATCH"
-          echo "new_version=$NEW_VERSION" >> $GITHUB_OUTPUT
-          echo "New version: $NEW_VERSION"
+          ./scripts/release-versions.sh "${{ steps.current_version.outputs.current }}" "${{ steps.version_increment.outputs.increment_type }}" >> "$GITHUB_OUTPUT"
 
       - name: Prepare release target
         id: release_target
@@ -197,7 +170,7 @@ jobs:
         if: steps.release_target.outputs.mode == 'create'
         run: |
           NEW_VERSION="${{ steps.new_version.outputs.new_version }}"
-          npm version $NEW_VERSION --no-git-tag-version
+          npm version "$NEW_VERSION" --no-git-tag-version --allow-same-version
           echo "Updated package.json to version $NEW_VERSION"
 
       - name: Set up Go
@@ -218,7 +191,7 @@ jobs:
       - name: Update Go module versions
         if: steps.release_target.outputs.mode == 'create'
         run: |
-          NEW_VERSION="${{ steps.new_version.outputs.new_version }}"
+          NEW_VERSION="${{ steps.new_version.outputs.go_version }}"
           chmod +x ./release.sh
           ./release.sh $NEW_VERSION
           echo "Updated Go modules to version $NEW_VERSION"
@@ -234,7 +207,7 @@ jobs:
         run: |
           NEW_VERSION="${{ steps.new_version.outputs.new_version }}"
           git add .
-          git commit -m "chore: bump version to v$NEW_VERSION [skip-release] [skip ci]"
+          git commit --allow-empty -m "chore: bump version to v$NEW_VERSION [skip-release] [skip ci]"
 
       - name: Create and push tags
         id: push_release
@@ -246,14 +219,16 @@ jobs:
           RELEASE_MODE="${{ steps.release_target.outputs.mode }}"
           WORKFLOW_SHA="${{ github.event.workflow_run.head_sha || github.sha }}"
 
+          GO_VERSION="${{ steps.new_version.outputs.go_version }}"
           tags=(
-            "auth/v$NEW_VERSION"
-            "cmd/v$NEW_VERSION"
-            "conf/v$NEW_VERSION"
-            "core/v$NEW_VERSION"
-            "plugin/otel/v$NEW_VERSION"
-            "serv/v$NEW_VERSION"
-            "tests/v$NEW_VERSION"
+            "agent/v$GO_VERSION"
+            "auth/v$GO_VERSION"
+            "cmd/v$GO_VERSION"
+            "core/v$GO_VERSION"
+            "plugin/otel/v$GO_VERSION"
+            "serv/v$GO_VERSION"
+            "tests/v$GO_VERSION"
+            "wasm/v$GO_VERSION"
             "v$NEW_VERSION"
           )
           tag_refs=()

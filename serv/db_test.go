@@ -9,7 +9,6 @@ import (
 	"encoding/pem"
 	"testing"
 
-	"github.com/dosco/graphjin/core/v3"
 	"github.com/snowflakedb/gosnowflake"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -29,7 +28,7 @@ func TestInitMssql_BasicConnectionString(t *testing.T) {
 		},
 	}
 
-	dc, err := initMssql(conf, true, false, core.NewOsFS(""))
+	dc, err := initMssql(conf, true, false)
 	require.NoError(t, err)
 	assert.Equal(t, "sqlserver", dc.driverName)
 	assert.Equal(t, "sqlserver://sa:mypassword@localhost:1433?database=testdb", dc.connString)
@@ -51,7 +50,7 @@ func TestInitMssql_EncryptDisable(t *testing.T) {
 		},
 	}
 
-	dc, err := initMssql(conf, true, false, core.NewOsFS(""))
+	dc, err := initMssql(conf, true, false)
 	require.NoError(t, err)
 	assert.Contains(t, dc.connString, "encrypt=disable")
 	assert.Contains(t, dc.connString, "database=testdb")
@@ -72,7 +71,7 @@ func TestInitMssql_EncryptTrue(t *testing.T) {
 		},
 	}
 
-	dc, err := initMssql(conf, false, false, core.NewOsFS(""))
+	dc, err := initMssql(conf, false, false)
 	require.NoError(t, err)
 	assert.Contains(t, dc.connString, "encrypt=true")
 }
@@ -95,7 +94,7 @@ func TestInitMssql_TrustServerCertificate(t *testing.T) {
 		},
 	}
 
-	dc, err := initMssql(conf, true, false, core.NewOsFS(""))
+	dc, err := initMssql(conf, true, false)
 	require.NoError(t, err)
 	assert.Contains(t, dc.connString, "encrypt=disable")
 	assert.Contains(t, dc.connString, "trustservercertificate=true")
@@ -115,7 +114,7 @@ func TestInitMssql_SpecialCharsInPassword(t *testing.T) {
 		},
 	}
 
-	dc, err := initMssql(conf, true, false, core.NewOsFS(""))
+	dc, err := initMssql(conf, true, false)
 	require.NoError(t, err)
 	assert.Contains(t, dc.connString, "GraphJin%21Passw0rd")
 	assert.NotContains(t, dc.connString, "GraphJin!Passw0rd")
@@ -132,7 +131,7 @@ func TestInitMssql_ConnStringUsedAsIs(t *testing.T) {
 		},
 	}
 
-	dc, err := initMssql(conf, true, false, core.NewOsFS(""))
+	dc, err := initMssql(conf, true, false)
 	require.NoError(t, err)
 	assert.Equal(t, "sqlserver://custom:conn@host:1433?database=testdb", dc.connString)
 }
@@ -160,7 +159,7 @@ func TestInitMssql_DefaultPort(t *testing.T) {
 				},
 			}
 
-			dc, err := initMssql(conf, false, false, core.NewOsFS(""))
+			dc, err := initMssql(conf, false, false)
 			require.NoError(t, err)
 			assert.Contains(t, dc.connString, "localhost:1433")
 		})
@@ -185,7 +184,7 @@ func TestInitMssql_AllOptions(t *testing.T) {
 		},
 	}
 
-	dc, err := initMssql(conf, true, false, core.NewOsFS(""))
+	dc, err := initMssql(conf, true, false)
 	require.NoError(t, err)
 	expected := "sqlserver://sa:GraphJin%21Passw0rd@mssqlhost:1433?database=testdb&encrypt=disable&trustservercertificate=true"
 	assert.Equal(t, expected, dc.connString)
@@ -200,7 +199,7 @@ func TestInitSnowflake_RequiresConnectionString(t *testing.T) {
 		},
 	}
 
-	_, err := initSnowflake(conf, true, false, core.NewOsFS(""))
+	_, err := initSnowflake(conf, true, false)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "snowflake requires connection_string")
 }
@@ -216,7 +215,7 @@ func TestInitSnowflake_UsesConnectionString(t *testing.T) {
 		},
 	}
 
-	dc, err := initSnowflake(conf, true, false, core.NewOsFS(""))
+	dc, err := initSnowflake(conf, true, false)
 	require.NoError(t, err)
 	assert.Equal(t, "snowflake", dc.driverName)
 	assert.Equal(t, conn, dc.connString)
@@ -232,9 +231,9 @@ func TestInitDBDriver_DBTypeFallbackToDatabaseType(t *testing.T) {
 		},
 	}
 
-	dc, err := initDBDriver(conf, true, false, core.NewOsFS(""))
+	dc, err := initDBDriver(conf, true, false)
 	require.NoError(t, err)
-	assert.Equal(t, "snowflake", conf.DBType)
+	assert.Equal(t, "snowflake", conf.Resolved.DBType)
 	assert.Equal(t, "snowflake", dc.driverName)
 }
 
@@ -300,7 +299,7 @@ func TestInitSnowflake_KeyPairReturnsConnector(t *testing.T) {
 		},
 	}
 
-	dc, err := initSnowflake(conf, true, false, core.NewOsFS(""))
+	dc, err := initSnowflake(conf, true, false)
 	require.NoError(t, err)
 	assert.NotNil(t, dc.connector, "key pair auth should return a connector")
 	assert.Empty(t, dc.connString, "key pair auth should not set connString")
@@ -314,12 +313,11 @@ func TestInitSnowflake_PlainDSNFallback(t *testing.T) {
 			DB: Database{
 				Type:       "snowflake",
 				ConnString: conn,
-				// No PrivateKeyPath or PrivateKeyPEM
 			},
 		},
 	}
 
-	dc, err := initSnowflake(conf, true, false, core.NewOsFS(""))
+	dc, err := initSnowflake(conf, true, false)
 	require.NoError(t, err)
 	assert.Equal(t, "snowflake", dc.driverName)
 	assert.Equal(t, conn, dc.connString)
@@ -337,7 +335,7 @@ func TestInitSnowflake_InvalidKeyPEM(t *testing.T) {
 		},
 	}
 
-	_, err := initSnowflake(conf, true, false, core.NewOsFS(""))
+	_, err := initSnowflake(conf, true, false)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "no PEM block found")
 }

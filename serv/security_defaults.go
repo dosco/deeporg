@@ -6,8 +6,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/dosco/graphjin/core/v3"
-	"github.com/dosco/graphjin/core/v3/featurecap"
+	"github.com/dosco/graphjin/core/v4"
+	"github.com/dosco/graphjin/core/v4/featurecap"
 )
 
 func controlPlaneTableReadOnly(conf *Config, database, table string) bool {
@@ -99,74 +99,27 @@ func applySystemRoleQueryDefaults(conf *Config, runtimeCore *core.Config, databa
 	if conf == nil || runtimeCore == nil {
 		return
 	}
-	mode := effectiveMode(conf)
-
 	systemTables := registeredSystemRoots(conf)
-	roles := []string{"user", "anon"}
-	if conf.Core.IsSourcesUsed() {
-		roles = sourceModeSystemRoleNames(conf)
-	}
+	roles := sourceModeSystemRoleNames(conf)
 	for _, role := range roles {
 		for _, table := range systemTables {
-			if conf.Core.IsSourcesUsed() {
-				if systemRoleTableConfigured(&conf.Core, role, table, database) {
-					continue
-				}
-				queryBlock := !systemRootAllowed(conf, table, systemActionRead, role)
-				rt := core.RoleTable{
-					Name:     table,
-					Database: database,
-					Query:    &core.Query{Block: queryBlock},
-					Insert:   &core.Insert{Block: !systemRootAllowed(conf, table, systemActionInsert, role)},
-					Update:   &core.Update{Block: !systemRootAllowed(conf, table, systemActionUpdate, role)},
-					Upsert:   &core.Upsert{Block: !systemRootAllowed(conf, table, systemActionUpdate, role)},
-					Delete:   &core.Delete{Block: !systemRootAllowed(conf, table, systemActionDelete, role)},
-				}
-				applyArtifactRoleProjectionDefaults(conf, role, &rt, queryBlock)
-				applyWatchRoleProjectionDefaults(conf, role, &rt, queryBlock)
-				applyTaskRoleProjectionDefaults(conf, role, &rt, queryBlock)
-				applyCatalogRoleProjectionDefaults(conf, role, &rt, queryBlock)
-				appendRuntimeRoleTable(runtimeCore, role, rt)
-				continue
-			}
-			allowed := systemReadAllowedBySource(conf, mode, role, table)
-			if allowed {
-				if ownerScopedSystemRoot(table) && !systemRoleTableConfigured(&conf.Core, role, table, database) {
-					rt := core.RoleTable{
-						Name:     table,
-						Database: database,
-						Query:    &core.Query{Block: false},
-						Insert:   &core.Insert{Block: false},
-						Update:   &core.Update{Block: false},
-						Upsert:   &core.Upsert{Block: false},
-						Delete:   &core.Delete{Block: false},
-					}
-					applyArtifactRoleProjectionDefaults(conf, role, &rt, false)
-					applyWatchRoleProjectionDefaults(conf, role, &rt, false)
-					applyTaskRoleProjectionDefaults(conf, role, &rt, false)
-					appendRuntimeRoleTable(runtimeCore, role, rt)
-				}
-				continue
-			}
 			if systemRoleTableConfigured(&conf.Core, role, table, database) {
 				continue
 			}
-			rt := core.RoleTable{Name: table, Database: database, Generated: true, Query: &core.Query{Block: true}}
-			if role == "anon" {
-				insertBlock := true
-				if strings.EqualFold(table, "gj_workflow_execution") {
-					insertBlock = !securityWorkflowExecutionInsertAllowed(conf, mode, role, conf.workflowsEnabled(), controlPlaneTableReadOnly(conf, database, table))
-				}
-				rt.Insert = &core.Insert{Block: insertBlock}
-				rt.Update = &core.Update{Block: true}
-				rt.Upsert = &core.Upsert{Block: true}
-				rt.Delete = &core.Delete{Block: true}
-			} else {
-				rt.Insert = &core.Insert{Block: false}
-				rt.Update = &core.Update{Block: false}
-				rt.Upsert = &core.Upsert{Block: false}
-				rt.Delete = &core.Delete{Block: false}
+			queryBlock := !systemRootAllowed(conf, table, systemActionRead, role)
+			rt := core.RoleTable{
+				Name:     table,
+				Database: database,
+				Query:    &core.Query{Block: queryBlock},
+				Insert:   &core.Insert{Block: !systemRootAllowed(conf, table, systemActionInsert, role)},
+				Update:   &core.Update{Block: !systemRootAllowed(conf, table, systemActionUpdate, role)},
+				Upsert:   &core.Upsert{Block: !systemRootAllowed(conf, table, systemActionUpdate, role)},
+				Delete:   &core.Delete{Block: !systemRootAllowed(conf, table, systemActionDelete, role)},
 			}
+			applyArtifactRoleProjectionDefaults(conf, role, &rt, queryBlock)
+			applyWatchRoleProjectionDefaults(conf, role, &rt, queryBlock)
+			applyTaskRoleProjectionDefaults(conf, role, &rt, queryBlock)
+			applyCatalogRoleProjectionDefaults(conf, role, &rt, queryBlock)
 			appendRuntimeRoleTable(runtimeCore, role, rt)
 		}
 	}
@@ -399,10 +352,7 @@ func assertWatchNanoRoleDefaults(conf *Config, runtimeCore *core.Config, databas
 	if conf == nil || runtimeCore == nil || !configWatchesEnabled(conf) {
 		return nil
 	}
-	roles := []string{"user", "anon"}
-	if conf.Core.IsSourcesUsed() {
-		roles = sourceModeSystemRoleNames(conf)
-	}
+	roles := sourceModeSystemRoleNames(conf)
 	for _, role := range roles {
 		if artifactRoleIsAdmin(conf, role) {
 			continue
@@ -427,10 +377,7 @@ func assertTaskNanoRoleDefaults(conf *Config, runtimeCore *core.Config, database
 	if conf == nil || runtimeCore == nil || !configTasksEnabled(conf) {
 		return nil
 	}
-	roles := []string{"user", "anon"}
-	if conf.Core.IsSourcesUsed() {
-		roles = sourceModeSystemRoleNames(conf)
-	}
+	roles := sourceModeSystemRoleNames(conf)
 	for _, role := range roles {
 		if artifactRoleIsAdmin(conf, role) {
 			continue
@@ -455,10 +402,7 @@ func assertArtifactNanoRoleDefaults(conf *Config, runtimeCore *core.Config, data
 	if conf == nil || runtimeCore == nil || !conf.Core.Artifacts.Enabled {
 		return nil
 	}
-	roles := []string{"user", "anon"}
-	if conf.Core.IsSourcesUsed() {
-		roles = sourceModeSystemRoleNames(conf)
-	}
+	roles := sourceModeSystemRoleNames(conf)
 	for _, role := range roles {
 		if artifactRoleIsAdmin(conf, role) || !systemReadAllowedBySource(conf, effectiveMode(conf), role, "gj_artifacts") {
 			continue

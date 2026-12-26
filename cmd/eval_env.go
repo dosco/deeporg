@@ -16,9 +16,10 @@ import (
 	"sync"
 	"time"
 
-	gjagent "github.com/dosco/graphjin/agent/v3"
-	gjeval "github.com/dosco/graphjin/agent/v3/eval"
-	"github.com/dosco/graphjin/serv/v3"
+	gjagent "github.com/dosco/graphjin/agent/v4"
+	gjeval "github.com/dosco/graphjin/agent/v4/eval"
+	"github.com/dosco/graphjin/serv/v4"
+	"github.com/golang-jwt/jwt/v5"
 )
 
 type evalEnvironment struct {
@@ -92,18 +93,17 @@ func (e evalEnvironment) startEmbedded(ctx context.Context, spec gjeval.EnvSpec)
 	if err != nil {
 		return nil, err
 	}
-	configName := serv.GetConfigName()
-	if spec.Target == gjeval.TargetDemo {
-		// Embedded demo evaluation intentionally uses the dev config's trusted
-		// local identity and then forces the agent read-only. This avoids minting
-		// or persisting credentials while preserving the same data/catalog.
-		if _, statErr := os.Stat(filepath.Join(configPath, "dev.yml")); statErr == nil {
-			configName = "dev"
-		}
-	}
-	loaded, err := serv.ReadInConfig(filepath.Join(configPath, configName))
+	loaded, err := demoConfig(configPath)
 	if err != nil {
 		return nil, err
+	}
+	token := strings.TrimSpace(os.Getenv("GRAPHJIN_EVAL_TOKEN"))
+	if token == "" {
+		loaded.Auth.JWT.Secret = newInstallSecret()
+		token, err = jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.MapClaims{"sub": "graphjin-eval", "role": "user", "roles": []string{"user"}, "exp": time.Now().Add(24 * time.Hour).Unix()}).SignedString([]byte(loaded.Auth.JWT.Secret))
+		if err != nil {
+			return nil, err
+		}
 	}
 	cloned := *loaded
 	configureEvalInstance(&cloned, spec)
@@ -126,10 +126,10 @@ func (e evalEnvironment) startEmbedded(ctx context.Context, spec gjeval.EnvSpec)
 		// at once, but only one may be provisioned at a time.
 		demoBootMu.Lock()
 		defer demoBootMu.Unlock()
-		previousPath, previousConf, previousDB, previousOpened := cpath, conf, db, dbOpened
+		previousPath, previousConf, previousDB := cpath, conf, db
 		previousAnchor := demoPinnedDataAnchor
 		restoreDemoGlobals = func() {
-			cpath, conf, db, dbOpened = previousPath, previousConf, previousDB, previousOpened
+			cpath, conf, db = previousPath, previousConf, previousDB
 			demoPinnedDataAnchor = previousAnchor
 		}
 		cpath = configPath
@@ -158,10 +158,11 @@ func (e evalEnvironment) startEmbedded(ctx context.Context, spec gjeval.EnvSpec)
 	}
 	var service *serv.HttpService
 	startService := func() error {
-		fresh, readErr := serv.ReadInConfig(filepath.Join(configPath, configName))
+		fresh, readErr := demoConfig(configPath)
 		if readErr != nil {
 			return readErr
 		}
+		fresh.Auth.JWT.Secret = loaded.Auth.JWT.Secret
 		configureEvalInstance(fresh, spec)
 		applySaaSOpsEvalAPIBaseURL(fresh, apiServer)
 		// Each embedded service owns its config for its entire lifetime, so one
@@ -173,9 +174,9 @@ func (e evalEnvironment) startEmbedded(ctx context.Context, spec gjeval.EnvSpec)
 		// waits for them — and the copy stays because a service owning its own
 		// configuration is right regardless.
 		serviceConfig := *fresh
-		// The demo keeps its trusted local dev identity, but Eval suppresses
+		// The isolated evaluation uses a signed session and suppresses
 		// named-query learning so an episode cannot mutate benchmark identity.
-		options := []serv.Option{serv.OptionSetLogOutput(os.Stderr), serv.OptionDisableQueryLearning()}
+		options := []serv.Option{demoAssets(fresh), serv.OptionSetLogOutput(os.Stderr)}
 		if e.ClientFactory != nil {
 			options = append(options, serv.OptionSetAgentClientFactory(e.ClientFactory))
 		}
@@ -262,14 +263,7 @@ func (e evalEnvironment) startEmbedded(ctx context.Context, spec gjeval.EnvSpec)
 		e.BootTimer.mark("restart")
 	}
 	server := httptest.NewServer(handler)
-	headers := map[string]string{}
-	if cloned.Auth.Development {
-		headers["X-User-ID"] = "graphjin-eval"
-		headers["X-User-Role"] = "user"
-	}
-	if token := strings.TrimSpace(os.Getenv("GRAPHJIN_EVAL_TOKEN")); token != "" {
-		headers["Authorization"] = "Bearer " + token
-	}
+	headers := map[string]string{"Authorization": "Bearer " + token}
 	client := e.HTTPClient
 	if client == nil {
 		client = server.Client()
@@ -393,7 +387,6 @@ func configureEvalInstance(config *serv.Config, spec gjeval.EnvSpec) {
 	if spec.AgentTimeoutSeconds > 0 {
 		config.Agent.TimeoutSeconds = spec.AgentTimeoutSeconds
 	}
-	config.WatchAndReload = false
 	if spec.Reactive {
 		config.Core.Watches.Runner = "all"
 		// Eval owns this isolated instance, so a one-second revision poll and a

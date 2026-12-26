@@ -9,7 +9,7 @@ import { useNavigate, useSearchParams } from "react-router-dom";
 import { ArrowUpRight, Bot, CheckCheck, CircleX, Eye, EyeOff, Hand, PenLine, ShieldCheck, TriangleAlert, Users } from "lucide-react";
 
 import { DataErrorState, EmptyState, LoadingState, PageHeader } from "../components/ui";
-import { openAccount } from "../services/accounts";
+import { inboxMemberships, openAccount } from "../services/accounts";
 import { fetchApproval } from "../services/agent";
 import { operatorIdentityKey, useOperatorIdentity } from "../services/identity";
 import {
@@ -42,10 +42,10 @@ const Inbox = () => {
   const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
   const reportID = params.get("report");
-  const reportAccount = params.get("report-account") || noticeAccounts?.find((account) => account.legacy)?.id;
+  const reportAccount = params.get("report-account") || noticeAccounts?.find((account) => account.home)?.id;
   const reportAccessible = !unified || noticeAccounts?.some((account) => account.id === reportAccount);
   const query = useQuery({
-    queryKey: [...notificationsKey, identityKey, unified, noticeAccounts?.map(({ id, version }) => [id, version])],
+    queryKey: [...notificationsKey, identityKey, unified, inboxMemberships(noticeAccounts)],
     queryFn: () => listNotifications({ limit: 100, unified }), enabled: showNotices,
     refetchInterval: unified ? 5000 : false,
   });

@@ -16,7 +16,7 @@ import (
 	"sync"
 	"time"
 
-	gjagent "github.com/dosco/graphjin/agent/v3"
+	gjagent "github.com/dosco/graphjin/agent/v4"
 )
 
 type CatalogRow struct {
@@ -41,7 +41,6 @@ type AgentStatus struct {
 	Provider             string                  `json:"provider,omitempty"`
 	Model                string                  `json:"model"`
 	APIKeyEnv            string                  `json:"api_key_env,omitempty"`
-	ResponseFormat       string                  `json:"response_format,omitempty"`
 	StructuredOutputMode string                  `json:"structured_output_mode,omitempty"`
 	ServiceTier          string                  `json:"service_tier,omitempty"`
 	TimeoutSeconds       int                     `json:"timeout_seconds,omitempty"`

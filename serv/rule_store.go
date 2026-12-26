@@ -95,7 +95,7 @@ func (s *graphjinService) saveGuidance(ctx context.Context, ns, team string, r *
 
 func (s *graphjinService) publishedGuidance(ctx context.Context, q humanReview) string {
 	r, ok := s.reviewRoute(q.Route)
-	account, _ := identityVarString(ctx, "account_id")
+	account := workAccountID(ctx)
 	if !ok || q.Account != account || !s.metricsEnabled(ctx) || r.RuleTeam == "" || r.Group != q.Group || q.Context != "" || q.ServicePin != "" || q.owned(ctx) ||
 		!s.reviewer(ctx, q) || !slices.Contains(s.metricTeams(ctx), r.RuleTeam) {
 		return ""

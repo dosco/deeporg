@@ -3,7 +3,7 @@ package serv
 import (
 	"testing"
 
-	gjagent "github.com/dosco/graphjin/agent/v3"
+	gjagent "github.com/dosco/graphjin/agent/v4"
 )
 
 func newBudgetService(t *testing.T) *graphjinService {
@@ -89,8 +89,8 @@ func TestBudgetsFollowTheMode(t *testing.T) {
 	conf := &Config{}
 	conf.Agent.Enabled = true
 	conf.Core.Artifacts.Enabled = true
-	if configBudgetsEnabled(conf) {
-		t.Fatal("budgets are off outside agentic mode unless configured")
+	if !configBudgetsEnabled(conf) {
+		t.Fatal("budgets are on in agentic mode by default")
 	}
 	off := false
 	conf.Agent.Budgets.Enabled = &off

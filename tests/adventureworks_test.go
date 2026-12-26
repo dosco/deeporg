@@ -6,8 +6,8 @@ import (
 	"fmt"
 	"testing"
 
-	"github.com/dosco/graphjin/core/v3"
-	"github.com/dosco/graphjin/serv/v3"
+	"github.com/dosco/graphjin/core/v4"
+	"github.com/dosco/graphjin/serv/v4"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -24,7 +24,7 @@ func skipIfNotAdventureWorks(t *testing.T) {
 func newAdventureWorksGJ(t *testing.T) *core.GraphJin {
 	t.Helper()
 	// AdventureWorks is always PostgreSQL, regardless of the -db flag value
-	conf := newConfig(&core.Config{DBType: "postgres", DisableAllowList: true})
+	conf := newConfig(&core.Config{Sources: []core.SourceConfig{{Name: core.DefaultDBName, Kind: "database", Type: "postgres", Access: core.SourceAccessConfig{Read: "public", Write: "authenticated", Delete: "authenticated"}}}})
 	gj, err := core.NewGraphJin(conf, db)
 	require.NoError(t, err)
 	t.Cleanup(func() { gj.Close() })
@@ -92,8 +92,8 @@ func TestAdventureWorksOrderWithDetails(t *testing.T) {
 
 	var result struct {
 		SalesOrderHeader []struct {
-			SalesOrderID     int     `json:"salesorderid"`
-			TotalDue         float64 `json:"totaldue"`
+			SalesOrderID      int     `json:"salesorderid"`
+			TotalDue          float64 `json:"totaldue"`
 			SalesOrderDetails []struct {
 				ProductID int     `json:"productid"`
 				OrderQty  int     `json:"orderqty"`
@@ -980,8 +980,8 @@ func TestAdventureWorksVendorSupplyChain(t *testing.T) {
 
 	var result struct {
 		ProductVendor []struct {
-			StandardPrice  float64 `json:"standardprice"`
-			AverageLeadTime int    `json:"averageleadtime"`
+			StandardPrice   float64 `json:"standardprice"`
+			AverageLeadTime int     `json:"averageleadtime"`
 			Vendor          struct {
 				Name string `json:"name"`
 			} `json:"vendors"`

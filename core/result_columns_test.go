@@ -23,7 +23,7 @@ INSERT INTO plans VALUES (1, 'growth');
 INSERT INTO accounts VALUES (1, 'Meridian', 1, 480000, '2026-12-01T00:00:00Z');`); err != nil {
 		t.Fatal(err)
 	}
-	gj, err := NewGraphJin(&Config{DBType: "sqlite", DisableAllowList: true}, db)
+	gj, err := NewGraphJin(&Config{Sources: []SourceConfig{{Name: "default", Kind: "database", Type: "sqlite", Access: SourceAccessConfig{Read: "public"}}}}, db)
 	if err != nil {
 		t.Fatal(err)
 	}

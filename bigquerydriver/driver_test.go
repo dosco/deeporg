@@ -403,24 +403,25 @@ func TestQualifyLeavesLiteralsAndOrdinaryQueriesAlone(t *testing.T) {
 }
 
 func TestParseDSN(t *testing.T) {
-	conf, err := ParseDSN("bigquery://acme-prod/analytics?location=EU&credentials_file=/keys/sa.json&max_bytes_billed=1000")
+	conf, err := ParseDSN("bigquery://acme-prod/analytics?location=EU&max_bytes_billed=1000")
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := Config{ProjectID: "acme-prod", DatasetID: "analytics", Location: "EU", CredentialsFile: "/keys/sa.json", MaxBytesBilled: 1000}
+	want := Config{ProjectID: "acme-prod", DatasetID: "analytics", Location: "EU", MaxBytesBilled: 1000}
 	if conf.ProjectID != want.ProjectID || conf.DatasetID != want.DatasetID || conf.Location != want.Location ||
-		conf.CredentialsFile != want.CredentialsFile || conf.MaxBytesBilled != want.MaxBytesBilled {
+		conf.MaxBytesBilled != want.MaxBytesBilled {
 		t.Errorf("ParseDSN = %+v, want %+v", conf, want)
 	}
 
 	bad := map[string]string{
-		"postgres://acme-prod/analytics":                      "must start with bigquery://",
-		"bigquery://acme-prod":                                "dataset id is required",
-		"bigquery:///analytics":                               "project id is required",
-		"bigquery://acme-prod/analytics/users":                "project/dataset",
-		"bigquery://acme-prod/analytics?locaton=EU":           "unknown connection string option",
-		"bigquery://acme-prod/analytics?max_bytes_billed=1GB": "whole number of bytes",
-		"bigquery://acme-prod/ana`lytics":                     "invalid dataset id",
+		"postgres://acme-prod/analytics":                                "must start with bigquery://",
+		"bigquery://acme-prod":                                          "dataset id is required",
+		"bigquery:///analytics":                                         "project id is required",
+		"bigquery://acme-prod/analytics/users":                          "project/dataset",
+		"bigquery://acme-prod/analytics?credentials_file=/keys/sa.json": "unknown connection string option",
+		"bigquery://acme-prod/analytics?locaton=EU":                     "unknown connection string option",
+		"bigquery://acme-prod/analytics?max_bytes_billed=1GB":           "whole number of bytes",
+		"bigquery://acme-prod/ana`lytics":                               "invalid dataset id",
 	}
 	for dsn, msg := range bad {
 		if _, err := ParseDSN(dsn); err == nil || !strings.Contains(err.Error(), msg) {

@@ -9,9 +9,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/dosco/graphjin/auth/v3"
-	"github.com/dosco/graphjin/auth/v3/issuer"
-	"github.com/dosco/graphjin/auth/v3/oidc"
+	"github.com/dosco/graphjin/auth/v4"
+	"github.com/dosco/graphjin/auth/v4/issuer"
+	"github.com/dosco/graphjin/auth/v4/oidc"
 )
 
 // Signing an MCP client in with a local account.

@@ -4,58 +4,11 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
-
-	"github.com/subosito/gotenv"
 )
 
 const demoAgentTimeoutSeconds = 300
-
-func loadDemoEnv(configPath string, out io.Writer) error {
-	paths := []string{".env", filepath.Join(configPath, ".env")}
-	seen := make(map[string]bool, len(paths))
-	for _, envPath := range paths {
-		if abs, err := filepath.Abs(envPath); err == nil {
-			envPath = abs
-		}
-		if seen[envPath] {
-			continue
-		}
-		seen[envPath] = true
-		if err := loadDemoEnvFile(envPath, out); err != nil {
-			return err
-		}
-	}
-	applyDemoAgentEnvDefaults(out)
-	return nil
-}
-
-func loadDemoEnvFile(envPath string, out io.Writer) error {
-	if abs, err := filepath.Abs(envPath); err == nil {
-		envPath = abs
-	}
-
-	info, err := os.Stat(envPath)
-	if os.IsNotExist(err) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	if info.IsDir() {
-		return fmt.Errorf("demo env path is a directory: %s", envPath)
-	}
-
-	if err := gotenv.Load(envPath); err != nil {
-		return err
-	}
-	if out != nil {
-		fmt.Fprintf(out, "demo env %-18s loaded %s\n", ".env", envPath)
-	}
-	return nil
-}
 
 func applyDemoAgentEnvDefaults(out io.Writer) {
 	keyEnv, provider := demoAgentKeyEnv()

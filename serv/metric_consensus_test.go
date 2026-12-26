@@ -9,8 +9,8 @@ import (
 	"strings"
 	"testing"
 
-	gjagent "github.com/dosco/graphjin/agent/v3"
-	"github.com/dosco/graphjin/auth/v3"
+	gjagent "github.com/dosco/graphjin/agent/v4"
+	"github.com/dosco/graphjin/auth/v4"
 	jwt "github.com/golang-jwt/jwt/v5"
 )
 
@@ -21,14 +21,14 @@ func consensusConfig(c *Config) {
 	c.Memory.OrganizationMetrics = []OrganizationMetricConfig{{Name: "MRR", Teams: []string{"Finance", "Sales"}}}
 }
 
-func orgPublisher(team string) context.Context {
+func orgPublisher(t *testing.T, s *graphjinService, team string) context.Context {
 	if team == "Operations" {
-		return metricMember("ops-editor", "org", "Operations", "Ops leads")
+		return scopedMetricMember(t, s, "ops-editor", "org", "Operations", "Ops leads")
 	}
 	if team == "Finance" {
-		return metricMember("fin-editor", "org", "Finance", "Accountants")
+		return scopedMetricMember(t, s, "fin-editor", "org", "Finance", "Accountants")
 	}
-	return metricMember("sales-editor", "org", "Sales", "Sales leads")
+	return scopedMetricMember(t, s, "sales-editor", "org", "Sales", "Sales leads")
 }
 
 // Exercise the normal independent contribution, suggestion and publishing
@@ -36,9 +36,9 @@ func orgPublisher(team string) context.Context {
 func orgTeamDefault(t *testing.T, s *graphjinService, team, formula string) map[string]string {
 	t.Helper()
 	for _, suffix := range []string{"1", "2"} {
-		contributeMetric(t, s, metricMember(team+suffix, "org", team), team, formula)
+		contributeMetric(t, s, scopedMetricMember(t, s, team+suffix, "org", team), team, formula)
 	}
-	ctx := orgPublisher(team)
+	ctx := orgPublisher(t, s, team)
 	items, err := s.metricSuggestions(ctx, "", metricBook{}, "")
 	if err != nil || len(items) != 1 {
 		t.Fatalf("missing %s suggestion %+v %v", team, items, err)
@@ -48,7 +48,7 @@ func orgTeamDefault(t *testing.T, s *graphjinService, team, formula string) map[
 
 func consensusFor(t *testing.T, s *graphjinService, team, expected string) consensusReview {
 	t.Helper()
-	rows, err := s.consensusReviews(orgPublisher(team), "", "")
+	rows, err := s.consensusReviews(orgPublisher(t, s, team), "", "")
 	if err != nil || len(rows) != 1 || rows[0].item.status != expected {
 		t.Fatalf("want %s for %s got %+v %v", expected, team, rows, err)
 	}
@@ -60,7 +60,7 @@ func (r consensusReview) command(action string) reviewCommand {
 func consensusStep(t *testing.T, s *graphjinService, team, status, action string) map[string]any {
 	t.Helper()
 	r := consensusFor(t, s, team, status)
-	out, err := s.reviewDecision(orgPublisher(team), "", r.command(action))
+	out, err := s.reviewDecision(orgPublisher(t, s, team), "", r.command(action))
 	if err != nil {
 		t.Fatalf("%s %s: %v (%v)", team, action, err, r.actions)
 	}
@@ -79,7 +79,7 @@ func TestOrganizationMetricLifecycle(t *testing.T) {
 		c.Core.Identity.GroupClaims = []string{"departments"}
 		c.Serv.Auth = Auth{Type: "jwt", JWT: JWTConfig{Secret: sourceModeHTTPJWTSecret}}
 	})
-	peer := metricMember("outsider", "org")
+	peer := scopedMetricMember(t, s, "outsider", "org")
 	ask := func(ctx context.Context, ns string) gjagent.Response {
 		t.Helper()
 		r, _ := s.answerPersonalMetric(ctx, gjagent.Request{Namespace: ns, Instruction: "What's our MRR?"})
@@ -91,31 +91,31 @@ func TestOrganizationMetricLifecycle(t *testing.T) {
 	}
 	orgTeamDefault(t, s, "Sales", activeMetricFormula)
 	r := consensusFor(t, s, "Finance", "proposed")
-	out := reviewGraph(t, s, orgPublisher("Finance"), consensusList, map[string]any{"kind": "consensus"})
+	out := reviewGraph(t, s, orgPublisher(t, s, "Finance"), consensusList, map[string]any{"kind": "consensus"})
 	if !strings.Contains(out, r.id) || !strings.Contains(out, "endorse_organization") || strings.Contains(out, "14,600") {
 		t.Fatal(out)
 	}
-	for _, ctx := range []context.Context{peer, contextWithUserRole(peer, "admin"), metricMember("x", "org", "Accountants"), metricMember("x", "org", "Finance"), orgPublisher("Sales"), metricMember("x", "elsewhere", "Finance", "Accountants"), withAgentCaller(orgPublisher("Finance"))} {
+	for _, ctx := range []context.Context{peer, contextWithUserRole(peer, "admin"), scopedMetricMember(t, s, "x", "org", "Accountants"), scopedMetricMember(t, s, "x", "org", "Finance"), orgPublisher(t, s, "Sales"), scopedMetricMember(t, s, "x", "elsewhere", "Finance", "Accountants"), withAgentCaller(orgPublisher(t, s, "Finance"))} {
 		if _, err := s.reviewDecision(ctx, "", r.command("endorse_organization")); !errors.Is(err, errReviewAccess) {
 			t.Fatalf("unauthorized vote %v", err)
 		}
 	}
-	if _, err := s.reviewDecision(orgPublisher("Finance"), "", r.command("publish_organization")); !errors.Is(err, errReviewAccess) {
+	if _, err := s.reviewDecision(orgPublisher(t, s, "Finance"), "", r.command("publish_organization")); !errors.Is(err, errReviewAccess) {
 		t.Fatal("published without all votes", err)
 	}
-	got := reviewGraph(t, s, orgPublisher("Finance"), reviewChangeQuery, map[string]any{"id": r.id, "input": map[string]any{"action": "validate_organization", "expected_version": r.item.version}})
+	got := reviewGraph(t, s, orgPublisher(t, s, "Finance"), reviewChangeQuery, map[string]any{"id": r.id, "input": map[string]any{"action": "validate_organization", "expected_version": r.item.version}})
 	if !strings.Contains(got, "14,600.00") {
 		t.Fatal(got)
 	}
 	oldSales := consensusFor(t, s, "Sales", "proposed").command("endorse_organization")
-	got = reviewGraph(t, s, orgPublisher("Finance"), reviewChangeQuery, map[string]any{"id": r.id, "input": map[string]any{"action": "endorse_organization", "expected_version": r.item.version}})
+	got = reviewGraph(t, s, orgPublisher(t, s, "Finance"), reviewChangeQuery, map[string]any{"id": r.id, "input": map[string]any{"action": "endorse_organization", "expected_version": r.item.version}})
 	if !strings.Contains(got, "proposed") {
 		t.Fatal(got)
 	}
-	if _, err := s.reviewDecision(orgPublisher("Sales"), "", oldSales); !errors.Is(err, errReviewStale) {
+	if _, err := s.reviewDecision(orgPublisher(t, s, "Sales"), "", oldSales); !errors.Is(err, errReviewStale) {
 		t.Fatal("stale vote", err)
 	}
-	same := metricMember("fin-editor", "org", "Finance", "Accountants", "Sales", "Sales leads")
+	same := scopedMetricMember(t, s, "fin-editor", "org", "Finance", "Accountants", "Sales", "Sales leads")
 	sales := consensusFor(t, s, "Sales", "proposed")
 	if _, err := s.reviewDecision(same, "", sales.command("endorse_organization")); !errors.Is(err, errReviewAccess) {
 		t.Fatal("one person cast two votes", err)
@@ -126,7 +126,7 @@ func TestOrganizationMetricLifecycle(t *testing.T) {
 	}
 	stale := consensusFor(t, s, "Sales", "ready").command("publish_organization")
 	consensusStep(t, s, "Finance", "ready", "retract_endorsement")
-	if _, err := s.reviewDecision(orgPublisher("Sales"), "", stale); !errors.Is(err, errReviewStale) {
+	if _, err := s.reviewDecision(orgPublisher(t, s, "Sales"), "", stale); !errors.Is(err, errReviewStale) {
 		t.Fatal(err)
 	}
 	consensusStep(t, s, "Finance", "proposed", "endorse_organization")
@@ -134,10 +134,10 @@ func TestOrganizationMetricLifecycle(t *testing.T) {
 	if got := ask(peer, ""); !strings.Contains(got.Answer, "$14,600.00") || mapFromAny(got.Evidence)["organization_metric"] == nil {
 		t.Fatal(got)
 	}
-	if got := ask(orgPublisher("Finance"), ""); mapFromAny(got.Evidence)["team_metric"] == nil {
+	if got := ask(orgPublisher(t, s, "Finance"), ""); mapFromAny(got.Evidence)["team_metric"] == nil {
 		t.Fatal(got)
 	}
-	for _, got := range []gjagent.Response{ask(metricMember("x", "other"), ""), ask(peer, "other")} {
+	for _, got := range []gjagent.Response{ask(scopedMetricMember(t, s, "x", "other"), ""), ask(peer, "other")} {
 		if got.Answer != "" {
 			t.Fatal("escaped tenant", got)
 		}
@@ -173,8 +173,8 @@ func TestOrganizationMetricLifecycle(t *testing.T) {
 		t.Fatal(got)
 	}
 	staleWithdrawal := consensusFor(t, s, "Finance", "published").command("withdraw_organization")
-	stopped := publicationStep(t, s, orgPublisher("Finance"), "Finance", "unpublish", finance["id"], finance["version"])
-	if got := ask(metricMember("new", "org"), ""); got.Answer != "" {
+	stopped := publicationStep(t, s, orgPublisher(t, s, "Finance"), "Finance", "unpublish", finance["id"], finance["version"])
+	if got := ask(scopedMetricMember(t, s, "new", "org"), ""); got.Answer != "" {
 		t.Fatal("withdrawn source still in use", got)
 	}
 	if _, err := s.metricCommand(peer, "", metricCommand{Action: "check_organization", ID: rev.ID}); !errors.Is(err, errPublicationChanged) {
@@ -186,18 +186,18 @@ func TestOrganizationMetricLifecycle(t *testing.T) {
 	}
 	// Restoring an identical calculation creates a new revision. Experts
 	// must agree on that revision before it can be used again.
-	publicationStep(t, s, orgPublisher("Finance"), "Finance", "rollback", finance["id"], stopped["version"])
-	if _, err := s.reviewDecision(orgPublisher("Finance"), "", staleWithdrawal); !errors.Is(err, errReviewStale) {
+	publicationStep(t, s, orgPublisher(t, s, "Finance"), "Finance", "rollback", finance["id"], stopped["version"])
+	if _, err := s.reviewDecision(orgPublisher(t, s, "Finance"), "", staleWithdrawal); !errors.Is(err, errReviewStale) {
 		t.Fatal("old publication was actionable", err)
 	}
-	if got := ask(metricMember("new", "org"), ""); got.Answer != "" {
+	if got := ask(scopedMetricMember(t, s, "new", "org"), ""); got.Answer != "" {
 		t.Fatal("restoring a team revision restored organization approval", got)
 	}
-	if out := reviewGraph(t, s, orgPublisher("Sales"), consensusList, map[string]any{"kind": "consensus"}); !strings.Contains(out, `"paused":true`) {
+	if out := reviewGraph(t, s, orgPublisher(t, s, "Sales"), consensusList, map[string]any{"kind": "consensus"}); !strings.Contains(out, `"paused":true`) {
 		t.Fatal(out)
 	}
 	publishOrganization(t, s)
-	if got := ask(metricMember("new", "org"), ""); !strings.Contains(got.Answer, "17,000") {
+	if got := ask(scopedMetricMember(t, s, "new", "org"), ""); !strings.Contains(got.Answer, "17,000") {
 		t.Fatal(got)
 	}
 }
@@ -208,7 +208,7 @@ func TestOrganizationMetricAccess(t *testing.T) {
 		orgTeamDefault(t, s, team, "sum mrr_cents on accounts where status = active")
 	}
 	r := consensusFor(t, s, "Finance", "proposed")
-	limited := contextWithUserRole(orgPublisher("Finance"), "limited")
+	limited := contextWithUserRole(orgPublisher(t, s, "Finance"), "limited")
 	if rows, err := s.consensusReviews(limited, "", ""); err != nil || len(rows) != 0 {
 		t.Fatal(rows, err)
 	}
@@ -217,7 +217,7 @@ func TestOrganizationMetricAccess(t *testing.T) {
 	}
 	forged := r.command("endorse_organization")
 	forged.Value = "sum mrr_cents on subscriptions"
-	if _, err := s.reviewDecision(orgPublisher("Finance"), "", forged); !errors.Is(err, errReviewInput) {
+	if _, err := s.reviewDecision(orgPublisher(t, s, "Finance"), "", forged); !errors.Is(err, errReviewInput) {
 		t.Fatal(err)
 	}
 	publishOrganization(t, s)
@@ -250,7 +250,7 @@ func TestOrganizationMetricDisagreement(t *testing.T) {
 	if x := consensusFor(t, s, "Finance", "conflict"); len(x.actions) != 0 {
 		t.Fatal(x)
 	}
-	if got := reviewGraph(t, s, orgPublisher("Finance"), consensusList, map[string]any{"kind": "consensus"}); strings.Contains(got, "accounts") || strings.Contains(got, "14,600") {
+	if got := reviewGraph(t, s, orgPublisher(t, s, "Finance"), consensusList, map[string]any{"kind": "consensus"}); strings.Contains(got, "accounts") || strings.Contains(got, "14,600") {
 		t.Fatal(got)
 	}
 }
@@ -288,7 +288,7 @@ func TestOrganizationMetricWithdrawalAndReapproval(t *testing.T) {
 	if got := ask(metricMember("visitor", "org"), "MRR"); got.Answer != "" {
 		t.Fatal(got)
 	}
-	if got := ask(orgPublisher("Finance"), "MRR"); !strings.Contains(got.Answer, "14,600") {
+	if got := ask(orgPublisher(t, s, "Finance"), "MRR"); !strings.Contains(got.Answer, "14,600") {
 		t.Fatal("team default lost", got)
 	}
 	if len(consensusFor(t, s, "Finance", "proposed").item.state.Votes) > 0 {
@@ -307,7 +307,7 @@ func TestOrganizationMetricConcurrentEndorsements(t *testing.T) {
 		r := consensusFor(t, s, team, "proposed")
 		go func() {
 			<-start
-			_, err := s.reviewDecision(orgPublisher(r.team), "", r.command("endorse_organization"))
+			_, err := s.reviewDecision(orgPublisher(t, s, r.team), "", r.command("endorse_organization"))
 			results <- err
 		}()
 	}
@@ -368,7 +368,7 @@ func mixedOrganizationDefaults(t *testing.T, s *graphjinService) {
 func TestOrganizationMetricFromDecisionsAndSuggestions(t *testing.T) {
 	s, _, _ := newMetricServiceWithConfig(t, func(c *Config) { ruleConfig(c); consensusConfig(c) })
 	mixedOrganizationDefaults(t, s)
-	out := reviewGraph(t, s, orgPublisher("Sales"), consensusList, map[string]any{"kind": "consensus"})
+	out := reviewGraph(t, s, orgPublisher(t, s, "Sales"), consensusList, map[string]any{"kind": "consensus"})
 	if strings.Contains(out, "private") || strings.Contains(out, "Which subscriptions") || !strings.Contains(out, "mrr_cents") {
 		t.Fatal(out)
 	}

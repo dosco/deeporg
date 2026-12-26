@@ -28,25 +28,18 @@ start the investigation.
 
 ## Security Model Overview
 
-Source mode is DeepORG's secure multi-user configuration model. Source mode is
-enabled when `sources:` is present in configuration.
-
-In source mode:
+DeepORG 4 requires `sources` for every data connection. The installation owns accounts, memberships and settings. Embedded Go callers supply an identity and access policy for their connections.
 
 - Request identity is request-wide and comes from verified authentication
   context, usually JWT claims plus optional identity enrichment.
 - Source access is declared once at the source level, with small table/root
   classifications for exceptions.
-- DeepORG generates internal role table rules from source access. Users should
-  not hand-write low-level `roles[].tables` filters and presets in source mode.
+- DeepORG generates internal role table rules from source access. Declare table grants under the source. DeepORG rejects `roles[].tables`.
 - The existing qcode/SQL compiler remains the enforcement path.
 - Client variables are not trusted for identity fields such as `$account_id` or
   `$user_id`.
 - Blocked or unauthorized direct access returns authorization errors. It should
   not silently look like an empty result set.
-
-Legacy role table security still exists for legacy configurations, but source
-mode is intentionally stricter and is the migration target.
 
 For LLM or MCP operators, discovery is intent-first. Start goal-driven config or
 security work with:
@@ -56,8 +49,7 @@ query_catalog(search: "<user instruction>")
 ```
 
 The best result should usually be a `config_recipe` row for roles, identity,
-source access, table classifications, artifacts, DeepORG system roots, or
-legacy `roles[].tables` migration. Inspect it with `query_catalog(id: "...")`
+source access, table classifications, artifacts, or DeepORG system roots. Inspect it with `query_catalog(id: "...")`
 before reading `gj_config` or attempting a `gj_config(id: "current", update: ...)`
 mutation. Use `graphql_help(for: "discovery")` only when the user intent is
 unclear or catalog search returns no useful rows.
@@ -69,89 +61,19 @@ safety notes. If `gj_catalog`, `gj_security`, `gj_runtime`, or `gj_config` is
 not visible to the caller, the operator or model must request the required
 authenticated/admin access instead of guessing schema or policy.
 
-## Operating Modes
+## Installation and query permissions
 
-DeepORG runs in one of three operating modes. The mode sets safe defaults and
-decides whether the agentic surface exists at all. The agentic surface is the
-catalog, artifacts persistence, workflows, code source, the
-`gj_config`/`gj_security`/`gj_runtime` control-plane roots, the MCP server, and
-the agent.
+DeepORG 4 runs only the agent server. A fresh installation starts from the process environment and a database. It never reads a project directory, an environment-specific configuration file or a query allow-list. See [CONFIG.md](CONFIG.md) for deployment.
 
-| Mode | Purpose | Agentic surface | Auth posture |
-| ---- | ------- | --------------- | ------------ |
-| `dev` | Local development of the new stack. Not a compatibility mode. | On, wide-open (`public`). | None. No auth. |
-| `api` (also written `prod`) | The API service: GraphQL and REST over saved queries, as DeepORG worked before agents. | Off — hard-gated, never mounts, startup warning if explicitly enabled. | Roles and the rules written under `roles[].tables`. With `production: true` only saved queries are served. |
-| `agentic` | The new mode for trusted agents (MCP + REST). | On, role-gated. | Verified roles plus `user_id`/`account_id` row filters. |
+Every installed query requires a verified session and a live account membership. The server rejects development identity headers. Dynamic text is compiled for each request. A saved query or workflow confers no authority. Source permissions, row filters, read-only restrictions and approval requirements apply to the caller. Restrict raw GraphQL tools independently of the agent’s internal operations.
 
-**dev** is for local development of the new stack, not a backward-compatibility
-mode. The full agentic surface is on and every `gj_*` root is `public` with no
-auth.
+## Credential storage
 
-**prod** is the only pre-agentic backward-compatibility mode. It serves the
-classic public REST/GraphQL API over compiled/allow-listed queries controlled by
-roles and row-level security. In prod the entire agentic surface is hard-gated
-off and never mounts — the catalog, artifacts persistence, workflows, code
-source, the `gj_config`/`gj_security`/`gj_runtime` roots, the MCP server, and
-the agent are all disabled even if they are explicitly enabled in
-configuration. When a prod config explicitly enables one of these subsystems,
-DeepORG logs a startup warning rather than silently honoring it. Artifacts
-persistence is force-disabled in prod: no saved queries, fragments, or
-workflows are written to a database.
-
-**agentic** is the new mode for trusted agents over MCP and REST. The full
-agentic surface is available and gated by the caller's role plus per-row
-`user_id`/`account_id` filters.
-
-Mode selection and safe defaults:
-
-- The mode is selected by `GO_ENV`, by the config filename (`dev.yml`,
-  `prod.yml`, `agentic.yml`), or by an explicit `mode:` key in configuration.
-- A missing or ambiguous mode fails **closed**, never to `dev`: nothing
-  agentic mounts. The agentic surface mounts only on an explicit `agentic` mode. This
-  is the fail-safe for audit finding F1.
-- In agentic mode, `auth.development: true` (header-trust auth, e.g.
-  `X-User-Role: admin`) is refused at startup with a fatal config error.
-  Agentic mode requires verified authentication (JWT), or `none` behind a
-  trusted proxy or network boundary. This is audit finding F2.
-- The agent has no auth mode of its own. The per-request `safe`,
-  `discovery_only`, and `raw_allowed` modes and the `allow_raw_graphql` /
-  `allow_mutations` flags are removed. The agent's capability is derived
-  entirely from the caller's role: raw GraphQL is always available to the agent,
-  and every query still passes through role table access plus
-  `user_id`/`account_id` filters at the compiler. Writes are gated solely by the
-  role's insert/update/delete access. A single global operator kill-switch,
-  `agent.read_only` (default false), forces the agent to read/discovery-only
-  regardless of role for incident response.
+DeepORG stores encrypted source credentials and the settings that refer to them in the same database transaction. Each `gjsecret://` reference is bound to the installation, source, field and connection details. Rotation retires the old reference. Protect a consistent database backup and keep `DEEPORG_SECRET_KEY` separately. Treat exported settings as sensitive even when credential values are hidden.
 
 ## Sources And Access Rules
 
-Every config file declares its databases under `sources:`. A config file with
-no `sources:` block is refused at startup, with the block to add. The older
-top-level `database:` section is no longer read. (A program that embeds the Go
-library can still pass its connection settings directly; that form is treated
-as the API service.)
-
-How a database source is protected depends on which of the two servers runs:
-
-- **The agent server** (`mode: agentic`, and `mode: dev` for demos and tests)
-  generates its access rules from each source's `access` block. It refuses
-  hand-written `roles[].tables` rules, so there is one place that says who
-  reads what.
-- **The API service** (`mode: api`) uses the rules written under
-  `roles[].tables`: row filters, mutation presets, column lists and blocked
-  operations. Nothing is generated. A table with no rule is readable by an
-  authenticated role, as it always has been. A source `access` block has no
-  meaning there, and writing one on a database source is a startup error, so
-  a rule is never quietly left unapplied.
-
-A config with sources that names no mode, by `mode:`, by `production: true`,
-by its file name or by `GO_ENV`, is held to a locked-down posture: nothing
-agentic is mounted and access rules are generated.
-
-If you ran a config with sources in `mode: prod` before this change and relied
-on the generated default (rows scoped by `account_id`, tables without it
-blocked), write those limits as `roles[].tables` rules before upgrading.
-Nothing is generated for the API service any more.
+Configure data connections under `sources` in the managed settings document. Set table access through Setup. Check the application database’s row rules as well as workspace membership. An account grant alone cannot partition source rows.
 
 ## OpenAPI Outbound Mutations
 
@@ -164,9 +86,9 @@ gate:
   `DELETE` separately requires `api.delete` plus `access.delete`.
 - API sources default to authenticated reads and blocked writes/deletes.
 - `sources[].read_only: true` is an immutable veto for non-GET calls. MCP config
-  updates cannot turn a file-configured read-only source writable.
+  updates cannot turn a startup read-only source writable.
 - The caller role must also appear in the operation's `allowed_roles`. That
-  allowlist is required for exposed mutations in production and agentic modes.
+  allowlist is required for exposed mutations in the agent server.
 - `mcp.allow_mutations` and `agent.read_only` remain additional entry-point kill
   switches; the core runtime decision is authoritative even when discovery is
   stale or a saved artifact invokes the mutation.
@@ -220,9 +142,7 @@ Role selection uses this order:
 3. Authenticated callers fall back to `user`.
 4. Unauthenticated callers fall back to `anon`.
 
-`roles_query` remains available as a deprecated alias in source mode. For V1,
-`identity.query` should be treated conservatively as the source-mode name for
-the existing `roles_query` enrichment path, not as a general policy language.
+Use `identity.query` to enrich a verified identity. DeepORG rejects the old `roles_query` setting.
 
 Generated source policies use trusted identity variables such as `$account_id`
 and `$user_id`. These values must come from verified auth context. Client
@@ -267,13 +187,12 @@ as a hash, like an invite. Nobody sets a password for someone else.
 - An admin cannot remove or demote their own account, and nobody can remove or
   demote the last admin, so a server is never left with nobody in charge.
 - `deeporg reset-password <email>` makes a password link from the command line.
-  It needs the store file and so the machine the server runs on, which is what
+  It requires the store address, database access and the installation key. This
   makes it the way back in for an admin who has lost their password.
 
 On a server set up in the browser an admin chooses who reads each table of a
 connected database: everyone who signs in, admins only, or nobody. The choice is
-stored as the source's `admin_tables` and `blocked_tables`, the same settings a
-config file uses, so the engine enforces it for every query. A table in either
+stored as the source's `admin_tables` and `blocked_tables`, and the engine enforces it for every query. A table in either
 list is left out of the catalog for every caller, so the agent does not use it.
 The running server takes the change at once; other servers on the same store
 take it within a few seconds.
@@ -448,10 +367,7 @@ a delete preset because deletes do not create or rewrite row values.
 
 ## DeepORG System Roots
 
-DeepORG system roots are built-in features. They exist only when
-the agentic surface is on — that is, in `dev` and `agentic` mode. In `prod` the
-entire set is gated off and none of these roots mount, regardless of
-configuration (see [Operating Modes](#operating-modes)).
+DeepORG system roots expose built-in features through the same permission checks.
 
 ```yaml
 system:
@@ -468,13 +384,6 @@ system:
     gj_security: admin
     gj_runtime: admin
 ```
-
-Default root access depends on the operating mode:
-
-- In **prod** all system roots are gated off entirely. They do not mount and are
-  not reachable over GraphQL.
-- In **dev** all system roots are `public` with no auth.
-- In **agentic** the defaults are the role-gated matrix below.
 
 Agentic-mode defaults (this table is the canonical access matrix; for how the
 roots fit together architecturally, see the canonical diagram in
@@ -519,62 +428,7 @@ reason to expose them more broadly.
 
 ## Artifacts
 
-Artifacts are configured with `artifacts` and exposed through the GraphQL system
-root `gj_artifacts`.
-
-```yaml
-artifacts:
-  enabled: true
-  source: app
-  schema: _graphjin
-  globals_path: ./config
-watches:
-  enabled: true
-  runner: off
-tasks:
-  enabled: true
-```
-
-V1 artifacts require a writable SQL database source. Object stores and file
-backends are not artifact stores.
-
-Logical artifact tables are:
-
-- `_graphjin.artifacts`
-- `_graphjin.watches`
-- `_graphjin.watch_events`
-- `_graphjin.tasks`
-- `_graphjin.task_entries`
-
-SQL dialects without schemas may use equivalent prefixed physical table names,
-but operators should treat them as DeepORG-managed tables under the configured
-artifact schema.
-
-Artifact behavior:
-
-- DeepORG creates and migrates its store tables before normal schema
-  discovery whenever artifacts are enabled.
-- Files from `globals_path` are surfaced as `source=config`,
-  `visibility=global`, and `read_only=true`.
-- Config-folder globals are not copied into the database and cannot be mutated
-  through `gj_artifacts`.
-- Database-backed artifacts are user-scoped by `owner_id = user_id`.
-- A database artifact can override a same-name global for that user without
-  changing config files.
-- Non-admin responses redact or hash identity fields such as account/user ids.
-- Global writes are denied. Cross-account writes are denied by scoping IDs and
-  filters to trusted identity.
-- Watches are exposed as `gj_watch` and `gj_watch_event` and use the same
-  artifact database, identity scoping, and non-admin identity redaction.
-- Tasks are exposed as `gj_task` and `gj_task_entry` and use the same artifact
-  database. Creation is explicit; entry provenance and identity are
-  server-managed, and `task_id` never authorizes a caller. Saved-query outcome
-  verification runs under the stored task-owner identity after revalidating the
-  stored role; `verifying` remains an active owner-scoped state, and only a
-  passing declared check sets a verified close timestamp.
-- Watch creation stores `owner_id`, `account_id`, and `owner_role` from trusted
-  request context, never from mutation input, so the runner can reconstruct the
-  same caller envelope that was validated at creation time.
+Saved queries, fragments and workflows are explicit database records. The server identifies each owner by the immutable membership ID in that account. A user cannot resolve an artifact by guessing another account’s name. Inline watch operations do not create or remove personal saved queries. Execution checks the current grant even when a task was scheduled earlier.
 
 ## Visibility And Discovery
 
@@ -587,7 +441,6 @@ For non-admin callers, blocked/admin-only tables should be omitted from:
 - GraphQL introspection
 - `gj_catalog`
 - MCP help, search, examples, and agent-facing discovery rows
-- legacy discovery surfaces where source mode still exposes compatibility paths
 
 Admins can use `gj_security` to see that a table or root exists and why it is
 blocked, admin-only, or unsafe.
@@ -629,110 +482,9 @@ auth/access outcomes such as:
 full variables, full query text, connection strings, or plaintext account/user
 identifiers. Prefer hashes, counts, classes, and short reason codes.
 
-## Secure Source-Mode Example
+## Installation boundary
 
-This is an `agentic`-mode configuration, where the full agentic surface is on
-and role-gated. In `prod` the agentic surface and its built-in roots do not
-mount; in `dev` every enabled root is `public`.
-
-```yaml
-mode: agentic
-
-identity:
-  user_id_claim: sub
-  role_claims: [role, roles]
-  namespace_claim: account_id
-  admin_roles: [admin]
-  query: ""
-
-artifacts:
-  enabled: true
-  source: app
-  schema: _graphjin
-  globals_path: ./config
-
-sources:
-  - name: app
-    kind: database
-    type: postgres
-    default: true
-    access:
-      read: account
-      write: blocked
-      delete: blocked
-      namespace_column: account_id
-      missing_namespace_column: block
-      public_tables: [countries, currencies, plans]
-      admin_tables: [audit_logs]
-      blocked_tables: [internal_events]
-
-system:
-  root_access:
-    gj_catalog: public
-    gj_artifacts: owner
-    gj_watch: owner
-    gj_watch_event: owner
-    gj_task: owner
-    gj_task_entry: owner
-    gj_workflow: owner
-    gj_workflow_execution: owner
-    gj_config: admin
-    gj_security: admin
-    gj_runtime: admin
-```
-
-This example starts with account-scoped reads, blocks writes/deletes by default,
-keeps reference tables public, hides internal tables, keeps the
-`gj_config`/`gj_security`/`gj_runtime` control-plane roots admin-only, scopes
-`gj_artifacts`, `gj_task`, and `gj_workflow` per-owner, gates `gj_code` write to admin by
-default, and stores mutable artifacts in DeepORG-managed SQL tables. Because it
-runs in `agentic` mode, verified JWT auth is required — `auth.development: true`
-would be refused at startup.
-
-## Migration Guidance
-
-For new multi-user deployments, start in source mode rather than adding more
-legacy role table rules.
-
-Use [Source Mode Migration](docs/SOURCE-MODE-MIGRATION.md) for step-by-step
-before/after examples. This section summarizes the security intent.
-
-For agent-assisted migrations, the model-facing starting point is:
-
-```graphql
-query_catalog(search: "migrate legacy roles tables to source access")
-```
-
-The returned `config_recipe` row distinguishes currently supported
-`gj_config.update` fields from changes that still require direct config-file
-edits or future mutation support. Source-mode `gj_config.update` writes are
-two-step: first run `mode: "preview"` with `expected_catalog_revision`, then
-resend the exact same payload with `mode: "apply"` and the returned
-`preview_id`. Preview IDs are bounded in memory, expire after 10 minutes, and
-store only a patch hash, base catalog revision, expiry, and redacted summaries.
-Source access and DeepORG root policy changes should use `source_patches` by
-exact source name so unmentioned source fields are preserved automatically.
-Top-level `identity` and `artifacts` changes still require direct config-file
-edits or future mutation support.
-
-When migrating:
-
-1. Move provider configuration into `sources`.
-2. Move common JWT claim configuration into `identity`.
-3. Replace repeated `roles[].tables.query.filters` with source-level
-   `access.read`.
-4. Replace mutation namespace presets with source-level `access.write`.
-5. Keep `delete` blocked unless explicitly required.
-6. Classify shared lookup tables as `public_tables`.
-7. Classify audit/control tables as `admin_tables`.
-8. Classify internal-only tables as `blocked_tables`.
-9. Move user-scoped mutable fragments, saved queries, and workflows to
-   `gj_artifacts`.
-10. Keep config-folder fragments, saved queries, and workflows as read-only
-    globals.
-
-The public config name is `artifacts`, and the GraphQL root is
-`gj_artifacts`.
+Use a dedicated store and a new `DEEPORG_SECRET_KEY` for version 4. Keep the original database and key for any version 3 installation. The server does not migrate accounts or inherit old sessions and approvals. See [identity boundaries](https://github.com/dosco/deeporg/blob/master/docs/IDENTITY.md) and [configuration](CONFIG.md).
 
 ## Before Merge: Follow-Up Verification
 

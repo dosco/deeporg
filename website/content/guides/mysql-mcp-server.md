@@ -26,27 +26,30 @@ actions:
 
 {{< endband >}}
 
-{{< band id="connect" label="Connect" title="Name the database in config." >}}
+{{< band id="connect" label="Connect" title="Connect a database in Setup." >}}
 
 ```bash
 curl -fsSL https://deeporg.io/install.sh | bash
 ```
 
+Follow the [quick start](/start/quick-start/) to set the installation key and connect a database. This example shows the source in the [stored settings](/configure/how-it-works/).
+
 ```yaml
-# config/dev.yml
+# Source
 sources:
   - name: app
     kind: database
     type: mysql                         # or mariadb
     default: true
     # user:pass@tcp(host:3306)/app?multiStatements=true&parseTime=true&interpolateParams=true
-    connection_string: ${MYSQL_DSN}
+    connection_string: reader@tcp(db.example.com:3306)/app
     read_only: true   # start read-only
 ```
 
 The connection string is the Go driver's DSN, with the parameters the engine expects. A `mysql://` prefix is accepted and stripped. Amazon Aurora MySQL, RDS for MySQL and Google Cloud SQL for MySQL connect the same way.
 
 ```bash
+# Start with the same DEEPORG_SECRET_KEY on every run.
 deeporg serve
 ```
 
@@ -73,11 +76,11 @@ From then on the join is on the map, the agent can follow it, and the engine com
 {{< band label="Your AI client" title="Add it to Claude Code or Codex." >}}
 
 ```bash
-claude mcp add deeporg -- deeporg mcp --path /absolute/path/to/config
-codex mcp add deeporg -- deeporg mcp --path /absolute/path/to/config
+deeporg mcp add claude
+deeporg mcp add codex
 ```
 
-That runs DeepORG over stdio with your config; your client's model does the reasoning. Against a running server, use `deeporg mcp add claude http://localhost:8080` instead.
+Sign in to the running server. Your client uses the same access rules as your account in the console.
 
 {{< endband >}}
 

@@ -4,7 +4,7 @@ import (
 	"database/sql"
 	"testing"
 
-	"github.com/dosco/graphjin/core/v3"
+	"github.com/dosco/graphjin/core/v4"
 )
 
 func TestAllocateRuntimeDatabaseNameAvoidsPublicAndRuntimeCollisions(t *testing.T) {
@@ -14,10 +14,10 @@ func TestAllocateRuntimeDatabaseNameAvoidsPublicAndRuntimeCollisions(t *testing.
 			{Name: internalArtifactDatabaseBase, Kind: "database", Type: "sqlite"},
 		},
 	}
-	runtime := &core.Config{Databases: map[string]core.DatabaseConfig{
+	runtime := &core.Config{Resolved: core.ResolvedSources{Databases: map[string]core.DatabaseConfig{
 		internalSystemDatabaseBase + "_2":   {Type: "sqlite"},
 		internalArtifactDatabaseBase + "_2": {Type: "sqlite"},
-	}}
+	}}}
 	active := map[string]*sql.DB{
 		internalSystemDatabaseBase + "_3":   nil,
 		internalArtifactDatabaseBase + "_3": nil,
@@ -41,9 +41,9 @@ func TestAttachStagedManagedArtifactStoreMovesRuntimeAliasAroundApplicationSourc
 	service := seedRuntime(&graphjinService{}, runtimeSnapshot{conf: &Config{
 		Core:                 core.Config{Artifacts: core.ArtifactsConfig{Enabled: true}},
 		managedArtifactStore: true,
-	}, dbs: map[string]*sql.DB{internalArtifactDatabaseBase: artifactDB}, runtimeCore: &core.Config{Databases: map[string]core.DatabaseConfig{
+	}, dbs: map[string]*sql.DB{internalArtifactDatabaseBase: artifactDB}, runtimeCore: &core.Config{Resolved: core.ResolvedSources{Databases: map[string]core.DatabaseConfig{
 		internalArtifactDatabaseBase: {Type: "sqlite", Path: "artifacts.sqlite3"},
-	}}, managedArtifactDB: internalArtifactDatabaseBase})
+	}}}, managedArtifactDB: internalArtifactDatabaseBase})
 	stagedCore := &core.Config{
 		Sources:   []core.SourceConfig{{Name: internalArtifactDatabaseBase, Kind: "database", Type: "sqlite"}},
 		Artifacts: core.ArtifactsConfig{Enabled: true},
@@ -55,9 +55,9 @@ func TestAttachStagedManagedArtifactStoreMovesRuntimeAliasAroundApplicationSourc
 	t.Cleanup(func() { _ = applicationDB.Close() })
 	stage := &stagedRuntimeState{
 		dbs: map[string]*sql.DB{internalArtifactDatabaseBase: applicationDB},
-		runtimeCore: &core.Config{Databases: map[string]core.DatabaseConfig{
+		runtimeCore: &core.Config{Resolved: core.ResolvedSources{Databases: map[string]core.DatabaseConfig{
 			internalArtifactDatabaseBase: {Type: "sqlite"},
-		}},
+		}}},
 	}
 
 	(&mcpServer{service: service}).attachStagedManagedArtifactStore(stagedCore, stage)

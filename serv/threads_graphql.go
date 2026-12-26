@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"slices"
 
-	"github.com/dosco/graphjin/core/v3"
+	"github.com/dosco/graphjin/core/v4"
 )
 
 // Threads, their messages and their runs are GraphQL roots, so a console or
@@ -90,7 +90,7 @@ func (h threadControlPlane) queryRows(ctx context.Context, root core.ManagedQuer
 		return nil, nil
 	}
 	admin := s.identityRoleIsAdmin(ctx)
-	accountID, _ := identityVarString(ctx, "account_id")
+	accountID := workAccountID(ctx)
 	// Scope in the store: the caller's rows, narrowed to one thread when the
 	// query names it, so reading a thread never loads every message.
 	scope := map[string]any{}

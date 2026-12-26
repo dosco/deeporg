@@ -10,7 +10,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/dosco/graphjin/core/v3"
+	"github.com/dosco/graphjin/core/v4"
 )
 
 // A metric watch is a schedule watch that also runs a query on every tick and

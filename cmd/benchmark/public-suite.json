@@ -1,8 +1,8 @@
 {
   "schema_version": "graphjin.eval.suite/v1",
-  "name": "DeepORG Public Benchmark 2028.10",
+  "name": "DeepORG Public Benchmark 2028.11",
   "description": "Deterministic catalog-derived organizational agent evaluation suite.",
-  "target_catalog_fingerprint": "195acfbc6c775e21708414163728e2fd",
+  "target_catalog_fingerprint": "bc1332d4097fbb67695e6fd795375113",
   "generator": {
     "version": "graphjin.eval.generator/v24",
     "seed": 23,

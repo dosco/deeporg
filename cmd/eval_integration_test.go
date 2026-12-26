@@ -13,8 +13,8 @@ import (
 	"time"
 
 	ax "github.com/ax-llm/ax/packages/go"
-	gjagent "github.com/dosco/graphjin/agent/v3"
-	gjeval "github.com/dosco/graphjin/agent/v3/eval"
+	gjagent "github.com/dosco/graphjin/agent/v4"
+	gjeval "github.com/dosco/graphjin/agent/v4/eval"
 )
 
 type evalScriptClient struct {
@@ -76,9 +76,9 @@ func TestEvalEmbeddedSQLiteMockPipeline(t *testing.T) {
 	if err := extractDefaultDemo(project); err != nil {
 		t.Fatal(err)
 	}
-	originalPath, originalConf, originalDB, originalOpened := cpath, conf, db, dbOpened
+	originalPath, originalConf, originalDB := cpath, conf, db
 	defer func() {
-		cpath, conf, db, dbOpened = originalPath, originalConf, originalDB, originalOpened
+		cpath, conf, db = originalPath, originalConf, originalDB
 	}()
 	t.Setenv("GO_ENV", "dev")
 	client := &evalScriptClient{code: `await final({status:"blocked",answer:"not configured"});`}
@@ -237,14 +237,12 @@ func TestEvalEmbeddedReactiveDeliveryMockPipeline(t *testing.T) {
 	if err := extractDefaultDemo(project); err != nil {
 		t.Fatal(err)
 	}
-	originalPath, originalConf, originalDB, originalOpened := cpath, conf, db, dbOpened
+	originalPath, originalConf, originalDB := cpath, conf, db
 	defer func() {
-		cpath, conf, db, dbOpened = originalPath, originalConf, originalDB, originalOpened
+		cpath, conf, db = originalPath, originalConf, originalDB
 	}()
 	t.Setenv("GO_ENV", "dev")
 	client := &evalScriptClient{code: `
-const security = await query_catalog({id:"help:security"});
-const runtime = await query_catalog({id:"help:runtime"});
 const help = await query_catalog({id:"help:watches"});
 const inbox = await execute_graphql({query:"query { gj_watch_event(where: {seen: {eq: false}}, order_by: {created_at: desc}, limit: 1) { id watch_id data_json seen } }"});
 const event = inbox.data.gj_watch_event[0];
@@ -288,7 +286,7 @@ await final({status:"answered", answer:"Reviewed the delivered watch event and m
 		observerHeaders[key] = value
 	}
 	observerHeaders["X-User-Role"] = "anon"
-	delete(observerHeaders, "X-User-ID")
+	delete(observerHeaders, "Authorization")
 	delete(observerHeaders, "X-Account-ID")
 	observerBody, err := evalIntegrationGraphQL(instance.BaseURL(), observerHeaders, write)
 	if err != nil {
@@ -343,7 +341,7 @@ await final({status:"answered", answer:"Reviewed the delivered watch event and m
 	}
 	client.setSequence(
 		`await final('Review the payments watch event through the governed watch path.', {watch:'payments'});`,
-		`await used('watch_read'); const handoff = globalThis.graphjinDistilledContext; const security = await query_catalog({id:"help:security"}); const runtime = await query_catalog({id:"help:runtime"}); const help = await query_catalog({id:"help:watches"}); const wrong = await execute_graphql({query:"query { watch_events_unseen { id watch_id seen } }"}); await final('Continue from the watch-root repair.', {handoff,security,runtime,help,wrong});`,
+		`await used('watch_read'); const handoff = globalThis.graphjinDistilledContext; const help = await query_catalog({id:"help:watches"}); const wrong = await execute_graphql({query:"query { watch_events_unseen { id watch_id seen } }"}); await final('Continue from the watch-root repair.', {handoff,help,wrong});`,
 		`await used('watch_read'); const event = graphjinSystemRootRepair.data.gj_watch_event[0]; const marked = await execute_graphql({query:"mutation MarkSeen($id: String!) { gj_watch_event(where: {id: {eq: $id}}, update: {seen:true}) { id seen } }", variables:{id:event.id}}); await final({status:"answered", answer:"Reviewed the delivered payment watch event and marked it seen.", data:{event,marked:marked.data}});`,
 	)
 	deliveryStore := gjeval.NewStore(t.TempDir())
@@ -417,12 +415,10 @@ await final({status:"answered", answer:"Reviewed the delivered watch event and m
 		t.Fatal(err)
 	}
 	client.setCode(fmt.Sprintf(`
-const security = await query_catalog({id:"help:security"});
-const runtime = await query_catalog({id:"help:runtime"});
 const help = await query_catalog({id:"help:watches"});
 const table = await query_catalog({id:"table:app:main.invoices"});
 const created = await execute_graphql({query:%q});
-await final({status:"answered", answer:"Created the hourly failed-invoice watch.", data:created.data, evidence:[security,runtime,help,table]});
+await final({status:"answered", answer:"Created the hourly failed-invoice watch.", data:created.data, evidence:[help,table]});
 `, definitionMutation))
 	definitionSuite := *suite
 	definitionSuite.Tasks = []gjeval.Task{*definition}
@@ -536,9 +532,9 @@ func TestDemoCatalogPublishesRealStatusValues(t *testing.T) {
 	if err := extractDefaultDemo(project); err != nil {
 		t.Fatal(err)
 	}
-	originalPath, originalConf, originalDB, originalOpened := cpath, conf, db, dbOpened
+	originalPath, originalConf, originalDB := cpath, conf, db
 	defer func() {
-		cpath, conf, db, dbOpened = originalPath, originalConf, originalDB, originalOpened
+		cpath, conf, db = originalPath, originalConf, originalDB
 	}()
 	t.Setenv("GO_ENV", "dev")
 

@@ -14,8 +14,8 @@ import (
 	"strings"
 	"time"
 
-	gjagent "github.com/dosco/graphjin/agent/v3"
-	"github.com/dosco/graphjin/auth/v3"
+	gjagent "github.com/dosco/graphjin/agent/v4"
+	"github.com/dosco/graphjin/auth/v4"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/trace"
@@ -29,19 +29,18 @@ const (
 )
 
 type agentStatusResponse struct {
-	Status               string                  `json:"status"`
-	Enabled              bool                    `json:"enabled"`
-	Ready                bool                    `json:"ready"`
-	RESTReady            bool                    `json:"rest_ready"`
-	ServerModelReady     bool                    `json:"server_model_ready"`
-	Endpoint             string                  `json:"endpoint"`
-	MCPTool              string                  `json:"mcp_tool"`
-	Provider             string                  `json:"provider"`
-	Model                string                  `json:"model,omitempty"`
-	APIKeyEnv            string                  `json:"api_key_env"`
-	APIKeyFile           string                  `json:"api_key_file,omitempty"`
+	Status           string `json:"status"`
+	Enabled          bool   `json:"enabled"`
+	Ready            bool   `json:"ready"`
+	RESTReady        bool   `json:"rest_ready"`
+	ServerModelReady bool   `json:"server_model_ready"`
+	Endpoint         string `json:"endpoint"`
+	MCPTool          string `json:"mcp_tool"`
+	Provider         string `json:"provider"`
+	Model            string `json:"model,omitempty"`
+	APIKeyEnv        string `json:"api_key_env"`
+
 	APIKeyConfigured     bool                    `json:"api_key_configured"`
-	ResponseFormat       string                  `json:"response_format"`
 	StructuredOutputMode string                  `json:"structured_output_mode"`
 	ServiceTier          string                  `json:"service_tier"`
 	MaxSteps             int                     `json:"max_steps"`
@@ -293,9 +292,9 @@ func agentStatusFromConfig(conf gjagent.Config, ns *string, injectedServerClient
 	}
 	// A key file replaces the environment source, so the status names
 	// whichever one the next request will read.
-	apiKeyFile := strings.TrimSpace(conf.APIKeyFile)
+
 	apiKeyEnv := strings.TrimSpace(conf.APIKeyEnv)
-	if apiKeyEnv == "" && apiKeyFile == "" {
+	if apiKeyEnv == "" {
 		apiKeyEnv = defaultAgentAPIKeyEnv
 	}
 	keySource := conf.KeySource()
@@ -322,20 +321,19 @@ func agentStatusFromConfig(conf gjagent.Config, ns *string, injectedServerClient
 	}
 
 	resp := agentStatusResponse{
-		Status:               status,
-		Enabled:              conf.Enabled,
-		Ready:                ready,
-		RESTReady:            conf.Enabled && serverModelReady,
-		ServerModelReady:     serverModelReady,
-		Endpoint:             routeAgent,
-		MCPTool:              mcpToolAskGraphJinAgent,
-		Provider:             provider,
-		Model:                strings.TrimSpace(conf.Model),
-		APIKeyEnv:            apiKeyEnv,
-		APIKeyFile:           apiKeyFile,
+		Status:           status,
+		Enabled:          conf.Enabled,
+		Ready:            ready,
+		RESTReady:        conf.Enabled && serverModelReady,
+		ServerModelReady: serverModelReady,
+		Endpoint:         routeAgent,
+		MCPTool:          mcpToolAskGraphJinAgent,
+		Provider:         provider,
+		Model:            strings.TrimSpace(conf.Model),
+		APIKeyEnv:        apiKeyEnv,
+
 		APIKeyConfigured:     apiKeyConfigured,
-		ResponseFormat:       strings.TrimSpace(conf.ResponseFormat),
-		StructuredOutputMode: gjagent.EffectiveStructuredOutputMode(conf.StructuredOutputMode, conf.ResponseFormat),
+		StructuredOutputMode: gjagent.EffectiveStructuredOutputMode(conf.StructuredOutputMode),
 		ServiceTier:          gjagent.EffectiveServiceTier(conf.ServiceTier),
 		MaxSteps:             maxSteps,
 		Reasoning:            strings.TrimSpace(conf.Reasoning),
@@ -441,10 +439,7 @@ func agentRequestDeadline(conf *Config) time.Duration {
 // answers only people who signed in, in every mode: an anonymous turn reads
 // only what is open to everyone yet spends model calls on the server's key,
 // and nobody can be held to what it did.
-func agentSignInMessage(conf *Config) string {
-	if conf != nil && conf.Auth.Development && !conf.Serv.Production {
-		return "sign in to ask the agent: this server trusts development headers, so send X-User-ID"
-	}
+func agentSignInMessage(_ *Config) string {
 	return "sign in to ask the agent"
 }
 
@@ -570,7 +565,6 @@ func agentEvalFingerprint(status agentStatusResponse) string {
 		Provider             string                   `json:"provider"`
 		Model                string                   `json:"model"`
 		APIKeyEnv            string                   `json:"api_key_env"`
-		ResponseFormat       string                   `json:"response_format,omitempty"`
 		StructuredOutputMode string                   `json:"structured_output_mode"`
 		ServiceTier          string                   `json:"service_tier"`
 		MaxSteps             int                      `json:"max_steps"`
@@ -591,7 +585,7 @@ func agentEvalFingerprint(status agentStatusResponse) string {
 	}{
 		Version: version, Build: agentBuildIdentity(), PromptRegistryHash: gjagent.PromptRegistryHash(),
 		Provider: status.Provider, Model: status.Model, APIKeyEnv: status.APIKeyEnv,
-		ResponseFormat: status.ResponseFormat, StructuredOutputMode: status.StructuredOutputMode, ServiceTier: status.ServiceTier,
+		StructuredOutputMode: status.StructuredOutputMode, ServiceTier: status.ServiceTier,
 		MaxSteps: status.MaxSteps, Reasoning: status.Reasoning, ShowThoughts: status.ShowThoughts,
 		Selection:   status.Selection,
 		Temperature: status.Temperature, TopP: status.TopP,
@@ -614,7 +608,7 @@ func agentBuildIdentity() string {
 	parts := []string{info.Main.Path + "@" + info.Main.Version}
 	for _, dep := range info.Deps {
 		switch dep.Path {
-		case "github.com/ax-llm/ax/packages/go", "github.com/dosco/graphjin/agent/v3", "github.com/dosco/graphjin/serv/v3":
+		case "github.com/ax-llm/ax/packages/go", "github.com/dosco/graphjin/agent/v4", "github.com/dosco/graphjin/serv/v4":
 			parts = append(parts, dep.Path+"@"+dep.Version)
 		}
 	}

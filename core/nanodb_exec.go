@@ -12,8 +12,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/dosco/graphjin/core/v3/internal/nanodb"
-	"github.com/dosco/graphjin/core/v3/internal/qcode"
+	"github.com/dosco/graphjin/core/v4/internal/nanodb"
+	"github.com/dosco/graphjin/core/v4/internal/qcode"
 )
 
 func (s *gstate) executeNanoDB(ctx context.Context, dbCtx *dbContext) error {

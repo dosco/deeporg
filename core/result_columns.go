@@ -3,7 +3,7 @@ package core
 import (
 	"strings"
 
-	"github.com/dosco/graphjin/core/v3/internal/qcode"
+	"github.com/dosco/graphjin/core/v4/internal/qcode"
 )
 
 // ResultColumn describes one field a query returned, from the compiled query

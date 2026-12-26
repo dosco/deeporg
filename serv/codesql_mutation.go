@@ -6,7 +6,7 @@ import (
 	"fmt"
 
 	"github.com/dosco/graphjin/codesql"
-	"github.com/dosco/graphjin/core/v3"
+	"github.com/dosco/graphjin/core/v4"
 )
 
 type codeSQLMutationAdapter struct {

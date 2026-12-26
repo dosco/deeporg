@@ -6,7 +6,7 @@ import (
 	"io"
 	"strings"
 
-	"github.com/dosco/graphjin/core/v3/internal/psql"
+	"github.com/dosco/graphjin/core/v4/internal/psql"
 )
 
 // nolint:errcheck
@@ -15,11 +15,11 @@ func (gj *graphjinEngine) prepareRoleStmt() error {
 		return nil
 	}
 
-	if !strings.Contains(gj.conf.RolesQuery, "$user_id") {
+	if !strings.Contains(gj.conf.Identity.Query, "$user_id") {
 		return fmt.Errorf("roles_query: $user_id variable missing")
 	}
 
-	if isGraphQLRoleQuery(gj.conf.RolesQuery) {
+	if isGraphQLRoleQuery(gj.conf.Identity.Query) {
 		gj.roleQueryMode = roleQueryGraphQL
 		return gj.prepareGraphQLRoleStmt()
 	}
@@ -34,7 +34,7 @@ func (gj *graphjinEngine) prepareRoleStmt() error {
 	if gj.conf.roleUnionEnabled() {
 		gj.roleUnionRoles = gj.matchRoleNames()
 		gj.roleStatement = renderRoleUnionStatement(pdb.psqlCompiler, &gj.roleStatementMetadata,
-			gj.conf.RolesQuery, gj.roleUnionRoles, gj.roles)
+			gj.conf.Identity.Query, gj.roleUnionRoles, gj.roles)
 		return nil
 	}
 
@@ -42,7 +42,7 @@ func (gj *graphjinEngine) prepareRoleStmt() error {
 	dialect := pdb.psqlCompiler.GetDialect()
 
 	io.WriteString(w, `SELECT (CASE WHEN EXISTS (`)
-	pdb.psqlCompiler.RenderVar(w, &gj.roleStatementMetadata, gj.conf.RolesQuery)
+	pdb.psqlCompiler.RenderVar(w, &gj.roleStatementMetadata, gj.conf.Identity.Query)
 	io.WriteString(w, `) THEN `)
 
 	// Use dialect-specific SELECT prefix (e.g., MSSQL uses TOP instead of LIMIT)
@@ -61,7 +61,7 @@ func (gj *graphjinEngine) prepareRoleStmt() error {
 	}
 
 	io.WriteString(w, ` ELSE 'user' END) FROM (`)
-	pdb.psqlCompiler.RenderVar(w, &gj.roleStatementMetadata, gj.conf.RolesQuery)
+	pdb.psqlCompiler.RenderVar(w, &gj.roleStatementMetadata, gj.conf.Identity.Query)
 	// Use dialect-specific LIMIT suffix
 	io.WriteString(w, dialect.RoleLimitSuffix())
 

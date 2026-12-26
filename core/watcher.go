@@ -4,18 +4,13 @@ import (
 	"context"
 	"time"
 
-	"github.com/dosco/graphjin/core/v3/internal/introspection"
+	"github.com/dosco/graphjin/core/v4/internal/introspection"
 )
 
 // initDBWatcher initializes the database schema watcher
 func (g *GraphJin) initDBWatcher() error {
 	gj := g.Load().(*graphjinEngine)
 	if gj.disableDBSchemaWatcher {
-		return nil
-	}
-
-	// no schema polling in production
-	if gj.prod {
 		return nil
 	}
 
@@ -91,7 +86,7 @@ func (g *GraphJin) startDBWatcher(ps time.Duration) {
 			gj = g.Load().(*graphjinEngine)
 			pdb := gj.primaryDB()
 			if pdb != nil {
-				if err := g.newGraphJin(gj.conf, pdb.db, nil, gj.fs, gj.opts...); err != nil {
+				if err := g.newGraphJin(gj.conf, pdb.db, nil, gj.opts...); err != nil {
 					gj.log.Println(err)
 				} else {
 					g.fireAllSchemaCallbacks()

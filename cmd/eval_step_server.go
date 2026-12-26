@@ -14,8 +14,8 @@ import (
 
 	ax "github.com/ax-llm/ax/packages/go"
 	"github.com/ax-llm/ax/packages/go/train"
-	gjagent "github.com/dosco/graphjin/agent/v3"
-	gjeval "github.com/dosco/graphjin/agent/v3/eval"
+	gjagent "github.com/dosco/graphjin/agent/v4"
+	gjeval "github.com/dosco/graphjin/agent/v4/eval"
 )
 
 type stepServer struct {

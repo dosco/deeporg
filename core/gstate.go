@@ -11,13 +11,12 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"time"
 
-	"github.com/dosco/graphjin/core/v3/internal/graph"
-	"github.com/dosco/graphjin/core/v3/internal/psql"
-	"github.com/dosco/graphjin/core/v3/internal/qcode"
+	"github.com/dosco/graphjin/core/v4/internal/graph"
+	"github.com/dosco/graphjin/core/v4/internal/psql"
+	"github.com/dosco/graphjin/core/v4/internal/qcode"
 )
 
 type gstate struct {
@@ -33,7 +32,7 @@ type gstate struct {
 	trustedReservedRole bool
 	verrs               []qcode.ValidErr
 	// database is the target database name for multi-database support.
-	// Empty string means default database (backward compatible single-DB mode).
+	// Empty selects the default database source.
 	database string
 	// multiDB is true when the query spans multiple databases and requires
 	// parallel execution with result merging.
@@ -54,9 +53,7 @@ type gstate struct {
 }
 
 type cstate struct {
-	sync.Once
-	st  stmt
-	err error
+	st stmt
 }
 
 type stmt struct {
@@ -111,7 +108,7 @@ func (gj *graphjinEngine) initialRequestRole(ctx context.Context) (string, bool)
 		}
 	}
 	switch ctx.Value(UserIDKey).(type) {
-	case string, int:
+	case string, int, int64:
 		return "user", false
 	default:
 		return "anon", false
@@ -279,17 +276,7 @@ func cloneBytes(in []byte) []byte {
 }
 
 func (s *gstate) compile() (err error) {
-	// Without a saved input shape, compilation depends on this request's
-	// rows. Caching it would also cache a malformed first request's error.
-	if s.r.operation == qcode.QTMutation && len(s.r.aschema) == 0 {
-		return s.compileQueryForRole()
-	}
-	if s.gj.prodSec {
-		err = s.compileQueryForRoleOnce()
-	} else {
-		err = s.compileQueryForRole()
-	}
-	if err != nil {
+	if err = s.compileQueryForRole(); err != nil {
 		return err
 	}
 	qc := s.qcode()
@@ -314,20 +301,6 @@ func (s *gstate) validateSavedMutation(qc *qcode.QCode) error {
 	return nil
 }
 
-func (s *gstate) compileQueryForRoleOnce() (err error) {
-	val, loaded := s.gj.queries.LoadOrStore(s.key(), &cstate{})
-	s.cs = val.(*cstate)
-
-	if !loaded {
-		s.cs.Do(func() {
-			s.cs.err = s.compileQueryForRole()
-		})
-	}
-
-	err = s.cs.err
-	return
-}
-
 func (s *gstate) compileQueryForRole() (err error) {
 	if isReservedRoleName(s.role) && !s.trustedReservedRole {
 		return fmt.Errorf(`role '%s' is reserved`, s.role)
@@ -342,9 +315,9 @@ func (s *gstate) compileQueryForRole() (err error) {
 	}
 
 	var vars map[string]json.RawMessage
-	if len(s.r.aschema) != 0 { // compile in prod (once)
+	if len(s.r.aschema) != 0 {
 		vars = s.r.aschema
-	} else { // compiling in dev
+	} else {
 		vars = s.vmap
 	}
 
@@ -384,6 +357,9 @@ func (s *gstate) compileQueryForRole() (err error) {
 
 	// Default path: compile with default (primary) database's compilers
 	pdb := s.gj.primaryDB()
+	if pdb == nil {
+		return errors.New("no database source is configured")
+	}
 	return s.compileWithCompilers(st, vars, pdb.qcodeCompiler, pdb.psqlCompiler, "")
 }
 
@@ -395,6 +371,9 @@ func (s *gstate) compileForDatabase(st stmt, vars map[string]json.RawMessage, db
 
 // compileWithCompilers performs the actual compilation with the given compilers.
 func (s *gstate) compileWithCompilers(st stmt, vars map[string]json.RawMessage, qcc *qcode.Compiler, pc *psql.Compiler, dbName string) (err error) {
+	if qcc == nil || pc == nil {
+		return errors.New("database source has no initialized schema")
+	}
 	if st.qc, err = qcc.Compile(
 		s.r.query,
 		vars,
@@ -601,7 +580,7 @@ func (s *gstate) readOnlyDatabaseMutationError(routed bool) error {
 	if !routed && s.gj.managedMutationHandlers[dbName] != nil {
 		return nil
 	}
-	if dbConf, ok := s.gj.conf.Databases[dbName]; ok && dbConf.ReadOnly {
+	if dbConf, ok := s.gj.conf.Resolved.Databases[dbName]; ok && dbConf.ReadOnly {
 		return fmt.Errorf("mutations blocked: database %s is read-only", dbName)
 	}
 	return nil
@@ -610,20 +589,6 @@ func (s *gstate) readOnlyDatabaseMutationError(routed bool) error {
 var errCrossDatabaseTx = errors.New("a SQL transaction can only cover one database: split the cross-database request")
 
 func (s *gstate) compileAndExecute(c context.Context) (err error) {
-	if s.gj.conf.MockDB {
-		// compile query for the role
-		if err = s.compile(); err != nil {
-			return
-		}
-
-		// set default variables
-		s.setDefaultVars()
-
-		// execute query
-		err = s.executeMock(c)
-		return
-	}
-
 	// Resolve permissions before compiling. The role query uses the caller's
 	// transaction when present, otherwise it borrows its own connection.
 	if s.role == "user" && s.gj.abacEnabled {
@@ -758,7 +723,7 @@ func (s *gstate) compileAndExecute(c context.Context) (err error) {
 }
 
 func (s *gstate) sourceModeAuthorizeCompileError(err error) error {
-	if err == nil || s == nil || s.gj == nil || s.gj.conf == nil || !s.gj.conf.IsSourcesUsed() {
+	if err == nil || s == nil || s.gj == nil || s.gj.conf == nil {
 		return err
 	}
 	msg := strings.ToLower(err.Error())
@@ -769,7 +734,7 @@ func (s *gstate) sourceModeAuthorizeCompileError(err error) error {
 }
 
 func (s *gstate) sourceModeBlockedRootError() error {
-	if s == nil || s.gj == nil || s.gj.conf == nil || !s.gj.conf.IsSourcesUsed() || s.cs == nil || s.cs.st.qc == nil {
+	if s == nil || s.gj == nil || s.gj.conf == nil || s.cs == nil || s.cs.st.qc == nil {
 		return nil
 	}
 	qc := s.cs.st.qc
@@ -1202,6 +1167,8 @@ func (s *gstate) setLocalUserID(c context.Context, conn *sql.Conn) (err error) {
 			val = v1
 		case int:
 			val = strconv.Itoa(v1)
+		case int64:
+			val = strconv.FormatInt(v1, 10)
 		}
 
 		q := s.getTargetPsqlCompiler().RenderSetSessionVar("user.id", val)
@@ -1266,23 +1233,6 @@ func (s *gstate) tx() (tx *sql.Tx) {
 	return
 }
 
-func (s *gstate) key() (key string) {
-	// CRITICAL: Include database in cache key to prevent cross-database cache collisions.
-	// Same query name with different databases must have different cache entries.
-	if s.multiDB && len(s.dbGroups) > 0 {
-		// For multi-DB queries, include sorted list of ALL databases
-		dbs := make([]string, 0, len(s.dbGroups))
-		for db := range s.dbGroups {
-			dbs = append(dbs, db)
-		}
-		sort.Strings(dbs)
-		key = s.r.namespace + s.r.name + s.role + strings.Join(dbs, ",")
-	} else {
-		key = s.r.namespace + s.r.name + s.role + s.database
-	}
-	return
-}
-
 // tryCacheGet attempts to retrieve the response from cache.
 // Returns true if cache hit (s.data is populated), false otherwise.
 func (s *gstate) tryCacheGet(c context.Context) bool {
@@ -1291,10 +1241,10 @@ func (s *gstate) tryCacheGet(c context.Context) bool {
 	}
 
 	// Build cache key
-	s.cacheKey = s.gj.cacheKeyBuilder.Build(c, s.r.name, s.getAPQKey(), s.r.query, s.r.vars, s.role, s.cacheDatabaseScope())
+	s.cacheKey = s.gj.cacheKeyBuilder.Build(c, s.r.name, s.r.query, s.r.vars, s.role, s.cacheDatabaseScope())
 
-	// Skip if anonymous query (no operation name or APQ key)
-	if s.cacheKey == "" || !s.gj.cacheKeyBuilder.ShouldCache(s.r.name, s.getAPQKey()) {
+	// Skip if anonymous query (no operation name)
+	if s.cacheKey == "" || !s.gj.cacheKeyBuilder.ShouldCache(s.r.name) {
 		s.skipCache = true
 		return false
 	}
@@ -1513,14 +1463,6 @@ func (s *gstate) invalidateCache(c context.Context) {
 		refs = s.scopeDBRefs(dbName, refs)
 		_ = s.gj.responseCache.InvalidateRows(c, refs)
 	}
-}
-
-// getAPQKey returns the APQ key if one was provided in the request.
-func (s *gstate) getAPQKey() string {
-	if s.r.requestconfig != nil && s.r.requestconfig.APQKey != "" {
-		return s.r.requestconfig.APQKey
-	}
-	return ""
 }
 
 // hasOffsetPagination checks if any selection uses offset-based pagination.

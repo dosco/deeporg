@@ -8,8 +8,8 @@ import (
 	"testing"
 
 	ax "github.com/ax-llm/ax/packages/go"
-	gjagent "github.com/dosco/graphjin/agent/v3"
-	gjeval "github.com/dosco/graphjin/agent/v3/eval"
+	gjagent "github.com/dosco/graphjin/agent/v4"
+	gjeval "github.com/dosco/graphjin/agent/v4/eval"
 )
 
 // A pinned world must be dated where it was pinned, on any calendar day.
@@ -118,7 +118,7 @@ func bootAnchoredPool(t *testing.T, spec gjeval.EnvSpec, size int) (*evalInstanc
 	if err := extractDefaultDemo(project); err != nil {
 		t.Fatal(err)
 	}
-	originalPath, originalConf, originalDB, originalOpened := cpath, conf, db, dbOpened
+	originalPath, originalConf, originalDB := cpath, conf, db
 	t.Setenv("GO_ENV", "dev")
 
 	client := &evalScriptClient{code: `await final({status:"blocked",answer:"not configured"});`}
@@ -131,11 +131,11 @@ func bootAnchoredPool(t *testing.T, spec gjeval.EnvSpec, size int) (*evalInstanc
 	pool, err := newEvalInstancePool(context.Background(),
 		func(int) evalEnvironment { return environment }, spec, size)
 	if err != nil {
-		cpath, conf, db, dbOpened = originalPath, originalConf, originalDB, originalOpened
+		cpath, conf, db = originalPath, originalConf, originalDB
 		t.Fatal(err)
 	}
 	return pool, func() {
 		_ = pool.Close()
-		cpath, conf, db, dbOpened = originalPath, originalConf, originalDB, originalOpened
+		cpath, conf, db = originalPath, originalConf, originalDB
 	}
 }

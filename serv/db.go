@@ -15,7 +15,6 @@ import (
 	"time"
 
 	"github.com/dosco/graphjin/bigquerydriver"
-	"github.com/dosco/graphjin/core/v3"
 	"github.com/dosco/graphjin/mongodriver"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/stdlib"
@@ -28,10 +27,6 @@ import (
 	_ "github.com/microsoft/go-mssqldb"
 	_ "github.com/sijms/go-ora/v2"
 	_ "modernc.org/sqlite"
-)
-
-const (
-	pemSig = "--BEGIN "
 )
 
 const (
@@ -48,56 +43,56 @@ type dbConf struct {
 	connector  driver.Connector // for drivers that require sql.OpenDB (e.g. MongoDB)
 }
 
-// Config holds the configuration for the service
-func NewDB(conf *Config, openDB bool, log *zap.SugaredLogger, fs core.FS) (*sql.DB, error) {
-	return newDB(conf, openDB, false, log, fs)
+// NewDB opens a connection for a resolved database source.
+func NewDB(conf *Config, openDB bool, log *zap.SugaredLogger) (*sql.DB, error) {
+	return newDB(conf, openDB, false, log)
 }
 
 // detectDBType detects the database type from the connection string and updates conf.DBType
 func detectDBType(conf *Config) {
 	if cs := conf.DB.ConnString; cs != "" {
-		if conf.DBType != "redshift" && (strings.HasPrefix(cs, "postgres://") || strings.HasPrefix(cs, "postgresql://") || conf.DB.Type == "postgres") {
-			conf.DBType = "postgres"
+		if conf.Resolved.DBType != "redshift" && (strings.HasPrefix(cs, "postgres://") || strings.HasPrefix(cs, "postgresql://") || conf.DB.Type == "postgres") {
+			conf.Resolved.DBType = "postgres"
 		}
 		if strings.HasPrefix(cs, "mysql://") {
-			conf.DBType = "mysql"
+			conf.Resolved.DBType = "mysql"
 			conf.DB.ConnString = strings.TrimPrefix(cs, "mysql://")
 		}
 		if strings.HasPrefix(cs, "sqlserver://") {
-			conf.DBType = "mssql"
+			conf.Resolved.DBType = "mssql"
 		}
 		if strings.HasPrefix(cs, "oracle://") {
-			conf.DBType = "oracle"
+			conf.Resolved.DBType = "oracle"
 		}
 		if strings.HasPrefix(cs, "mongodb://") || strings.HasPrefix(cs, "mongodb+srv://") {
-			conf.DBType = "mongodb"
+			conf.Resolved.DBType = "mongodb"
 		}
 		if strings.HasPrefix(cs, "snowflake://") {
-			conf.DBType = "snowflake"
+			conf.Resolved.DBType = "snowflake"
 		}
 		if strings.HasPrefix(cs, "cassandra://") {
-			conf.DBType = "cassandra"
+			conf.Resolved.DBType = "cassandra"
 		}
 		if strings.HasPrefix(cs, "clickhouse://") {
-			conf.DBType = "clickhouse"
+			conf.Resolved.DBType = "clickhouse"
 		}
 		if strings.HasPrefix(cs, "redshift://") {
-			conf.DBType = "redshift"
+			conf.Resolved.DBType = "redshift"
 		}
 		if strings.HasPrefix(cs, "databricks://") {
-			conf.DBType = "databricks"
+			conf.Resolved.DBType = "databricks"
 		}
 		if strings.HasPrefix(cs, bigquerydriver.Scheme) {
-			conf.DBType = "bigquery"
+			conf.Resolved.DBType = "bigquery"
 		}
 	}
 }
 
 // initDBDriver initializes the database driver config based on the DB type
-func initDBDriver(conf *Config, openDB, useTelemetry bool, fs core.FS) (*dbConf, error) {
+func initDBDriver(conf *Config, openDB, useTelemetry bool) (*dbConf, error) {
 	// Honor explicit database.type when db_type is unset.
-	if conf.DBType == "" && conf.DB.Type != "" {
-		conf.DBType = strings.ToLower(conf.DB.Type)
+	if conf.Resolved.DBType == "" && conf.DB.Type != "" {
+		conf.Resolved.DBType = strings.ToLower(conf.DB.Type)
 	}
 
 	detectDBType(conf)
@@ -105,33 +100,33 @@ func initDBDriver(conf *Config, openDB, useTelemetry bool, fs core.FS) (*dbConf,
 	var dc *dbConf
 	var err error
 
-	switch conf.DBType {
+	switch conf.Resolved.DBType {
 	case "", "postgres":
-		dc, err = initPostgres(conf, openDB, useTelemetry, fs)
+		dc, err = initPostgres(conf, openDB, useTelemetry)
 	case "mysql", "mariadb":
-		dc, err = initMysql(conf, openDB, useTelemetry, fs)
+		dc, err = initMysql(conf, openDB, useTelemetry)
 	case "mssql":
-		dc, err = initMssql(conf, openDB, useTelemetry, fs)
+		dc, err = initMssql(conf, openDB, useTelemetry)
 	case "sqlite":
-		dc, err = initSqlite(conf, openDB, useTelemetry, fs)
+		dc, err = initSqlite(conf, openDB, useTelemetry)
 	case "oracle":
-		dc, err = initOracle(conf, openDB, useTelemetry, fs)
+		dc, err = initOracle(conf, openDB, useTelemetry)
 	case "mongodb":
-		dc, err = initMongo(conf, openDB, useTelemetry, fs)
+		dc, err = initMongo(conf, openDB, useTelemetry)
 	case "snowflake":
-		dc, err = initSnowflake(conf, openDB, useTelemetry, fs)
+		dc, err = initSnowflake(conf, openDB, useTelemetry)
 	case "cassandra":
-		dc, err = initCassandra(conf, openDB, useTelemetry, fs)
+		dc, err = initCassandra(conf, openDB, useTelemetry)
 	case "clickhouse":
-		dc, err = initClickhouse(conf, openDB, useTelemetry, fs)
+		dc, err = initClickhouse(conf, openDB, useTelemetry)
 	case "bigquery":
-		dc, err = initBigQuery(conf, openDB, useTelemetry, fs)
+		dc, err = initBigQuery(conf, openDB, useTelemetry)
 	case "redshift":
 		dc, err = initRedshift(conf)
 	case "databricks":
 		dc, err = initDatabricks(conf)
 	default:
-		return nil, fmt.Errorf("unsupported database type %q: supported types are postgres, mysql, mariadb, mssql, sqlite, oracle, mongodb, snowflake, cassandra, clickhouse, bigquery, redshift, databricks", conf.DBType)
+		return nil, fmt.Errorf("unsupported database type %q: supported types are postgres, mysql, mariadb, mssql, sqlite, oracle, mongodb, snowflake, cassandra, clickhouse, bigquery, redshift, databricks", conf.Resolved.DBType)
 	}
 
 	if err != nil {
@@ -145,12 +140,11 @@ func newDB(
 	conf *Config,
 	openDB, useTelemetry bool,
 	log *zap.SugaredLogger,
-	fs core.FS,
 ) (*sql.DB, error) {
 	var db *sql.DB
 	var err error
 
-	dc, err := initDBDriver(conf, openDB, useTelemetry, fs)
+	dc, err := initDBDriver(conf, openDB, useTelemetry)
 	if err != nil {
 		return nil, err
 	}
@@ -191,43 +185,8 @@ func newDB(
 	}
 }
 
-// newDBOnce attempts a single database connection without retries
-func newDBOnce(
-	conf *Config,
-	openDB, useTelemetry bool,
-	log *zap.SugaredLogger,
-	fs core.FS,
-) (*sql.DB, error) {
-	dc, err := initDBDriver(conf, openDB, useTelemetry, fs)
-	if err != nil {
-		return nil, err
-	}
-
-	var db *sql.DB
-	if dc.connector != nil {
-		db = sql.OpenDB(dc.connector)
-	} else {
-		db, err = sql.Open(dc.driverName, dc.connString)
-		if err != nil {
-			return nil, fmt.Errorf("database open: %s", redactRuntimeError(err))
-		}
-	}
-
-	db.SetMaxIdleConns(conf.DB.PoolSize)
-	db.SetMaxOpenConns(conf.DB.MaxConnections)
-	db.SetConnMaxIdleTime(conf.DB.MaxConnIdleTime)
-	db.SetConnMaxLifetime(conf.DB.MaxConnLifeTime)
-
-	if err := db.Ping(); err != nil {
-		db.Close() //nolint:errcheck
-		return nil, fmt.Errorf("database ping: %s", redactRuntimeError(err))
-	}
-
-	return db, nil
-}
-
 // initPostgres initializes the postgres database
-func initPostgres(conf *Config, openDB, useTelemetry bool, fs core.FS) (*dbConf, error) {
+func initPostgres(conf *Config, openDB, useTelemetry bool) (*dbConf, error) {
 	confCopy := conf
 	config, err := pgx.ParseConfig(confCopy.DB.ConnString)
 	if err != nil {
@@ -280,19 +239,7 @@ func initPostgres(conf *Config, openDB, useTelemetry bool, fs core.FS) (*dbConf,
 		}
 
 		rootCertPool := x509.NewCertPool()
-		var pem []byte
-		var err error
-
-		if strings.Contains(confCopy.DB.ServerCert, pemSig) {
-			pem = []byte(strings.ReplaceAll(confCopy.DB.ServerCert, `\n`, "\n"))
-		} else {
-			pem, err = fs.Get(confCopy.DB.ServerCert)
-		}
-
-		if err != nil {
-			return nil, fmt.Errorf("tls: %w", err)
-		}
-
+		pem := []byte(strings.ReplaceAll(confCopy.DB.ServerCert, `\n`, "\n"))
 		if ok := rootCertPool.AppendCertsFromPEM(pem); !ok {
 			return nil, errors.New("tls: failed to append pem")
 		}
@@ -309,16 +256,10 @@ func initPostgres(conf *Config, openDB, useTelemetry bool, fs core.FS) (*dbConf,
 			}
 
 			clientCert := make([]tls.Certificate, 0, 1)
-			var certs tls.Certificate
-
-			if strings.Contains(confCopy.DB.ClientCert, pemSig) {
-				certs, err = tls.X509KeyPair(
-					[]byte(strings.ReplaceAll(confCopy.DB.ClientCert, `\n`, "\n")),
-					[]byte(strings.ReplaceAll(confCopy.DB.ClientKey, `\n`, "\n")),
-				)
-			} else {
-				certs, err = loadX509KeyPair(fs, confCopy.DB.ClientCert, confCopy.DB.ClientKey)
-			}
+			certs, err := tls.X509KeyPair(
+				[]byte(strings.ReplaceAll(confCopy.DB.ClientCert, `\n`, "\n")),
+				[]byte(strings.ReplaceAll(confCopy.DB.ClientKey, `\n`, "\n")),
+			)
 
 			if err != nil {
 				return nil, fmt.Errorf("tls: %w", err)
@@ -333,7 +274,7 @@ func initPostgres(conf *Config, openDB, useTelemetry bool, fs core.FS) (*dbConf,
 }
 
 // initMysql initializes the mysql database
-func initMysql(conf *Config, openDB, useTelemetry bool, fs core.FS) (*dbConf, error) {
+func initMysql(conf *Config, openDB, useTelemetry bool) (*dbConf, error) {
 	var connString string
 	c := conf
 
@@ -351,7 +292,7 @@ func initMysql(conf *Config, openDB, useTelemetry bool, fs core.FS) (*dbConf, er
 }
 
 // initMssql initializes the mssql database
-func initMssql(conf *Config, openDB, useTelemetry bool, fs core.FS) (*dbConf, error) {
+func initMssql(conf *Config, openDB, useTelemetry bool) (*dbConf, error) {
 	var connString string
 	c := conf
 
@@ -394,7 +335,7 @@ func queryParamSep(s string) string {
 }
 
 // initSqlite initializes the sqlite database
-func initSqlite(conf *Config, openDB, useTelemetry bool, fs core.FS) (*dbConf, error) {
+func initSqlite(conf *Config, openDB, useTelemetry bool) (*dbConf, error) {
 	connString := conf.DB.ConnString
 	if connString == "" {
 		connString = conf.DB.Path
@@ -407,7 +348,7 @@ func initSqlite(conf *Config, openDB, useTelemetry bool, fs core.FS) (*dbConf, e
 }
 
 // initOracle initializes the oracle database
-func initOracle(conf *Config, openDB, useTelemetry bool, fs core.FS) (*dbConf, error) {
+func initOracle(conf *Config, openDB, useTelemetry bool) (*dbConf, error) {
 	var connString string
 	c := conf
 
@@ -430,7 +371,7 @@ func initOracle(conf *Config, openDB, useTelemetry bool, fs core.FS) (*dbConf, e
 }
 
 // initMongo initializes the mongodb database using the mongodriver connector
-func initMongo(conf *Config, openDB, useTelemetry bool, fs core.FS) (*dbConf, error) {
+func initMongo(conf *Config, openDB, useTelemetry bool) (*dbConf, error) {
 	connString := conf.DB.ConnString
 	if connString == "" {
 		if conf.DB.Host == "" {
@@ -471,9 +412,9 @@ func silenceSnowflakeDriverLogs() {
 
 // initSnowflake initializes the snowflake database.
 // Snowflake requires a full DSN in connection_string.
-// When private_key_path or private_key_pem is set, key pair (JWT) authentication
+// When private_key_pem is set, key pair (JWT) authentication
 // is used via the gosnowflake driver's built-in support.
-func initSnowflake(conf *Config, openDB, useTelemetry bool, fs core.FS) (*dbConf, error) {
+func initSnowflake(conf *Config, openDB, useTelemetry bool) (*dbConf, error) {
 	silenceSnowflakeDriverLogs()
 
 	connString := strings.TrimSpace(conf.DB.ConnString)
@@ -481,27 +422,12 @@ func initSnowflake(conf *Config, openDB, useTelemetry bool, fs core.FS) (*dbConf
 		return nil, fmt.Errorf("snowflake requires connection_string")
 	}
 
-	keyPath := strings.TrimSpace(conf.DB.PrivateKeyPath)
 	keyPEM := strings.TrimSpace(conf.DB.PrivateKeyPEM)
-
-	// No key pair config — plain DSN passthrough (existing behavior)
-	if keyPath == "" && keyPEM == "" {
+	if keyPEM == "" {
 		return &dbConf{driverName: "snowflake", connString: connString}, nil
 	}
 
-	// Load PEM data from file or inline
-	var pemData []byte
-	if keyPath != "" {
-		data, err := fs.Get(keyPath)
-		if err != nil {
-			return nil, fmt.Errorf("snowflake: reading private key file %q: %w", keyPath, err)
-		}
-		pemData = data
-	} else {
-		pemData = []byte(keyPEM)
-	}
-
-	privKey, err := loadSnowflakePrivateKey(pemData, conf.DB.KeyPassphrase)
+	privKey, err := loadSnowflakePrivateKey([]byte(keyPEM), conf.DB.KeyPassphrase)
 	if err != nil {
 		return nil, fmt.Errorf("snowflake: %w", err)
 	}
@@ -647,19 +573,4 @@ func loadSnowflakePrivateKey(pemData []byte, passphrase string) (*rsa.PrivateKey
 	}
 
 	return rsaKey, nil
-}
-
-// loadX509KeyPair loads a X509 key pair from a file system
-func loadX509KeyPair(fs core.FS, certFile, keyFile string) (
-	cert tls.Certificate, err error,
-) {
-	certPEMBlock, err := fs.Get(certFile)
-	if err != nil {
-		return cert, err
-	}
-	keyPEMBlock, err := fs.Get(keyFile)
-	if err != nil {
-		return cert, err
-	}
-	return tls.X509KeyPair(certPEMBlock, keyPEMBlock)
 }

@@ -9,8 +9,8 @@ import (
 	"testing"
 
 	ax "github.com/ax-llm/ax/packages/go"
-	gjagent "github.com/dosco/graphjin/agent/v3"
-	gjeval "github.com/dosco/graphjin/agent/v3/eval"
+	gjagent "github.com/dosco/graphjin/agent/v4"
+	gjeval "github.com/dosco/graphjin/agent/v4/eval"
 )
 
 // Ten of fifteen action tasks in run c3-r2 were lost to one episode shape: the
@@ -32,9 +32,9 @@ func demoFailedWriteInstance(t *testing.T, client *evalScriptClient) gjeval.Inst
 	if err := extractDefaultDemo(project); err != nil {
 		t.Fatal(err)
 	}
-	originalPath, originalConf, originalDB, originalOpened := cpath, conf, db, dbOpened
+	originalPath, originalConf, originalDB := cpath, conf, db
 	t.Cleanup(func() {
-		cpath, conf, db, dbOpened = originalPath, originalConf, originalDB, originalOpened
+		cpath, conf, db = originalPath, originalConf, originalDB
 	})
 	t.Setenv("GO_ENV", "dev")
 	environment := evalEnvironment{ClientFactory: func(gjagent.Config) (ax.AIClient, error) { return client, nil }}

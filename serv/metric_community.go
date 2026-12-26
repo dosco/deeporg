@@ -10,7 +10,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/dosco/graphjin/core/v3"
+	"github.com/dosco/graphjin/core/v4"
 )
 
 func validMetricGroup(name string) bool {
@@ -64,7 +64,7 @@ func (s *graphjinService) metricThreshold() int {
 }
 
 func metricTeamScope(ctx context.Context, ns, team string) string {
-	account, _ := identityVarString(ctx, "account_id")
+	account := workAccountID(ctx)
 	key, _ := json.Marshal([3]string{account, ns, team})
 	return hashString(string(key))
 }

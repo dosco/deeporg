@@ -7,7 +7,7 @@
 				"enabled": {
 					"type": "boolean",
 					"title": "Enable GraphJin Agent",
-					"description": "Parsed dev and agentic service configs default to enabled; prod and direct Go configs remain disabled"
+					"description": "The DeepORG service enables the agent by default"
 				},
 				"provider": {
 					"type": "string",
@@ -22,11 +22,6 @@
 					"type": "string",
 					"title": "Agent API Key Environment Variable",
 					"default": "OPENAI_API_KEY"
-				},
-				"api_key_file": {
-					"type": "string",
-					"title": "Agent API Key File",
-					"description": "Path of a file holding the provider key; read per request so rewriting it rotates the key without a restart. Mutually exclusive with api_key_env"
 				},
 				"base_url": {
 					"type": "string",
@@ -55,15 +50,6 @@
 					"title": "Agent Structured Output Mode",
 					"description": "StructuredOutputMode selects the Ax structured-output mechanism. \"auto\"\nlets the deployment profile and its model rules choose the mechanism Ax\nhas verified for that pairing; the explicit values are an override.",
 					"default": "auto"
-				},
-				"response_format": {
-					"type": "string",
-					"enum": [
-						"json_schema",
-						"json_object"
-					],
-					"title": "Agent Response Format (deprecated: use structured_output_mode)",
-					"description": "ResponseFormat is the deprecated predecessor of StructuredOutputMode:\njson_schema maps to native, json_object to json_object. Set only one."
 				},
 				"reasoning": {
 					"type": "string",
@@ -169,112 +155,6 @@
 			"additionalProperties": false,
 			"type": "object"
 		},
-		"ArtifactsConfig": {
-			"properties": {
-				"enabled": {
-					"type": "boolean",
-					"title": "Enable Artifacts",
-					"description": "Enable the GraphJin-managed SQL artifact store for saved queries/fragments/workflows and catalog annotations; parsed dev and agentic configs default to enabled"
-				},
-				"source": {
-					"type": "string",
-					"title": "Artifact Source",
-					"description": "Database source name that hosts the artifact store; omitted dev and agentic configs use private managed SQLite while legacy explicit enablement uses the first writable SQL source"
-				},
-				"schema": {
-					"type": "string",
-					"title": "Artifact Schema",
-					"description": "Schema for the artifact store tables",
-					"default": "_graphjin"
-				},
-				"globals_path": {
-					"type": "string",
-					"title": "Global Config Artifact Path",
-					"description": "Directory of read-only global artifacts loaded from config files",
-					"default": "./config"
-				},
-				"locked": {
-					"items": {
-						"type": "string"
-					},
-					"type": "array",
-					"title": "Locked Artifact Kinds",
-					"description": "Artifact kinds that refuse writes through gj_artifacts"
-				},
-				"poll_seconds": {
-					"type": "integer",
-					"title": "Artifact Poll Seconds",
-					"description": "Fallback and reconnect interval for internal artifact and watch revision subscriptions",
-					"default": 15
-				},
-				"projection_content_max_bytes": {
-					"type": "integer",
-					"title": "Projection Content Max Bytes",
-					"description": "Per-field byte cap for content and JSON fields in the in-memory gj_artifacts search projection; oversized values are dropped from the projection but stay fully readable through the artifact store",
-					"default": 32768
-				},
-				"max_per_owner": {
-					"type": "integer",
-					"title": "Max Artifacts Per Owner",
-					"description": "Shared maximum catalog-visible saved-query fragment and workflow artifacts per owner; existing rows remain updatable at the cap",
-					"default": 200
-				}
-			},
-			"additionalProperties": false,
-			"type": "object",
-			"description": "ArtifactsConfig declares the GraphJin-managed SQL artifact store."
-		},
-		"Auth": {
-			"properties": {
-				"development": {
-					"type": "boolean",
-					"title": "Development Mode",
-					"description": "Enable development mode used to set credentials in the header and vars for testing",
-					"default": false
-				},
-				"name": {
-					"type": "string",
-					"description": "Name of the HTTP header"
-				},
-				"type": {
-					"type": "string",
-					"enum": [
-						"jwt",
-						"header"
-					],
-					"title": "Type",
-					"description": "Type can be one of jwt or header"
-				},
-				"cookie": {
-					"type": "string",
-					"title": "Cookie Name",
-					"description": "The name of the cookie that holds the authentication token"
-				},
-				"jwt": {
-					"$ref": "#/$defs/JWTConfig",
-					"description": "JWT authentication"
-				},
-				"header": {
-					"properties": {
-						"name": {
-							"type": "string"
-						},
-						"value": {
-							"type": "string"
-						},
-						"exists": {
-							"type": "boolean"
-						}
-					},
-					"additionalProperties": false,
-					"type": "object",
-					"description": "Header authentication"
-				}
-			},
-			"additionalProperties": false,
-			"type": "object",
-			"description": "Auth struct contains authentication related config values used by the GraphJin service"
-		},
 		"AuthConfig": {
 			"properties": {
 				"scheme": {
@@ -283,7 +163,7 @@
 				},
 				"token": {
 					"type": "string",
-					"description": "Bearer: use either a static/env-supplied token or TokenFromRequest.\nGraphQL and HTTP MCP forward only explicitly configured credential headers.",
+					"description": "Bearer: use either a supplied token or TokenFromRequest.\nGraphQL and HTTP MCP forward only explicitly configured credential headers.",
 					"x-graphjin-sensitive": "secret"
 				},
 				"token_from_request": {
@@ -553,46 +433,6 @@
 			"type": "object",
 			"description": "CassandraConfig declares per-table Cassandra options."
 		},
-		"CatalogConfig": {
-			"properties": {
-				"enabled": {
-					"title": "Enable Catalog Graph",
-					"description": "Enabled controls whether GraphJin exposes catalog tables.\nWhen omitted, it defaults to enabled in dev and disabled in production."
-				},
-				"database": {
-					"type": "string",
-					"title": "Catalog Database",
-					"description": "Database is the virtual database name. Defaults to \"graphjin\".",
-					"default": "graphjin"
-				},
-				"samples": {
-					"type": "string",
-					"enum": [
-						"on_demand",
-						"inline",
-						"off"
-					],
-					"title": "Catalog Sample Mode",
-					"description": "Samples controls whether live sample/profile data is inlined or fetched on\ndemand. Default: on_demand.",
-					"default": "on_demand"
-				},
-				"auto_code_relations": {
-					"title": "Auto Code Relations",
-					"description": "AutoCodeRelations controls automatic relationships from catalog/schema\ntables to CodeSQL's code_db_refs. When omitted, it follows Enabled."
-				},
-				"code_databases": {
-					"items": {
-						"type": "string"
-					},
-					"type": "array",
-					"title": "CodeSQL Databases",
-					"description": "CodeDatabases optionally pins which CodeSQL database should be linked.\nEmpty means auto-detect, but only when exactly one CodeSQL DB exists."
-				}
-			},
-			"additionalProperties": false,
-			"type": "object",
-			"description": "CatalogConfig controls the managed AI-first catalog graph database."
-		},
 		"CatalogSearchConfig": {
 			"properties": {
 				"semantic": {
@@ -657,341 +497,18 @@
 			"type": "object",
 			"description": "ConcurrencyConfig bounds outgoing-request fan-out per spec."
 		},
-		"Database": {
-			"properties": {
-				"connection_string": {
-					"type": "string",
-					"title": "Connection String"
-				},
-				"type": {
-					"type": "string",
-					"enum": [
-						"postgres",
-						"mysql",
-						"mariadb",
-						"mssql",
-						"sqlite",
-						"oracle",
-						"mongodb",
-						"snowflake",
-						"bigquery",
-						"redshift",
-						"databricks",
-						"cassandra",
-						"clickhouse",
-						"codesql"
-					],
-					"title": "Type"
-				},
-				"host": {
-					"type": "string",
-					"title": "Host"
-				},
-				"port": {
-					"type": "integer",
-					"title": "Port"
-				},
-				"dbname": {
-					"type": "string",
-					"title": "Database Name"
-				},
-				"user": {
-					"type": "string",
-					"title": "User"
-				},
-				"password": {
-					"type": "string",
-					"title": "Password"
-				},
-				"schema": {
-					"type": "string",
-					"title": "Postgres Schema"
-				},
-				"path": {
-					"type": "string",
-					"title": "File Path (SQLite)",
-					"description": "File path for SQLite databases"
-				},
-				"pool_size": {
-					"type": "integer",
-					"title": "Connection Pool Size",
-					"description": "Size of database connection pool"
-				},
-				"max_connections": {
-					"type": "integer",
-					"title": "Maximum Connections",
-					"description": "Max number of active database connections allowed"
-				},
-				"max_connection_idle_time": {
-					"type": "integer",
-					"title": "Connection Idel Time",
-					"description": "Max time after which idle database connections are closed"
-				},
-				"max_connection_life_time": {
-					"type": "integer",
-					"title": "Connection Life Time",
-					"description": "Max time after which database connections are not reused"
-				},
-				"ping_timeout": {
-					"type": "integer",
-					"title": "Healthcheck Ping Timeout",
-					"description": "Database ping timeout is used for db health checking"
-				},
-				"enable_tls": {
-					"type": "boolean",
-					"title": "Enable TLS",
-					"description": "Set up an secure TLS encrypted database connection"
-				},
-				"server_name": {
-					"type": "string",
-					"title": "TLS Server Name",
-					"description": "Required for TLS. For example with Google Cloud SQL it's\n\u003cgcp-project-id\u003e:\u003ccloud-sql-instance\u003e"
-				},
-				"server_cert": {
-					"type": "string",
-					"title": "Server Certificate",
-					"description": "Required for TLS. Can be a file path or the contents of the PEM file"
-				},
-				"client_cert": {
-					"type": "string",
-					"title": "Client Certificate",
-					"description": "Required for TLS. Can be a file path or the contents of the PEM file"
-				},
-				"client_key": {
-					"type": "string",
-					"title": "Client Key",
-					"description": "Required for TLS. Can be a file path or the contents of the pem file"
-				},
-				"encrypt": {
-					"type": "boolean",
-					"title": "MSSQL Encrypt",
-					"description": "MSSQL: disable TLS encryption (default: true in go-mssqldb)"
-				},
-				"trust_server_certificate": {
-					"type": "boolean",
-					"title": "MSSQL Trust Server Certificate",
-					"description": "MSSQL: trust server certificate without validation"
-				},
-				"private_key_path": {
-					"type": "string",
-					"title": "Private Key File Path (Snowflake)",
-					"description": "Snowflake key pair authentication (PKCS#8 PEM format).\nGenerate key: openssl genrsa 2048 | openssl pkcs8 -topk8 -inform PEM -out rsa_key.p8"
-				},
-				"private_key_pem": {
-					"type": "string",
-					"title": "Private Key PEM (Snowflake)"
-				},
-				"key_passphrase": {
-					"type": "string",
-					"title": "Key Passphrase (Snowflake)"
-				},
-				"consistency": {
-					"type": "string",
-					"title": "Cassandra Consistency Level",
-					"description": "Cassandra / Amazon Keyspaces consistency level (default LOCAL_QUORUM)."
-				}
-			},
-			"additionalProperties": false,
-			"type": "object",
-			"description": "Database configuration"
-		},
-		"DatabaseConfig": {
-			"properties": {
-				"type": {
-					"type": "string",
-					"enum": [
-						"postgres",
-						"mysql",
-						"mariadb",
-						"sqlite",
-						"oracle",
-						"mongodb",
-						"snowflake",
-						"nanodb",
-						"codesql"
-					],
-					"title": "Database Type",
-					"description": "Database type (postgres, mysql, mariadb, sqlite, oracle, mongodb, snowflake, nanodb)"
-				},
-				"connection_string": {
-					"type": "string",
-					"title": "Connection String",
-					"description": "Connection string for the database (alternative to individual params)",
-					"x-graphjin-sensitive": "connection"
-				},
-				"host": {
-					"type": "string",
-					"title": "Host",
-					"description": "Database host"
-				},
-				"port": {
-					"type": "integer",
-					"title": "Port",
-					"description": "Database port"
-				},
-				"dbname": {
-					"type": "string",
-					"title": "Database Name",
-					"description": "Database name"
-				},
-				"user": {
-					"type": "string",
-					"title": "User",
-					"description": "Database user"
-				},
-				"password": {
-					"type": "string",
-					"title": "Password",
-					"description": "Database password",
-					"x-graphjin-sensitive": "secret"
-				},
-				"path": {
-					"type": "string",
-					"title": "File Path (SQLite)",
-					"description": "File path for SQLite databases"
-				},
-				"max_open_conns": {
-					"type": "integer",
-					"title": "Max Open Connections",
-					"description": "Maximum number of open connections"
-				},
-				"max_idle_conns": {
-					"type": "integer",
-					"title": "Max Idle Connections",
-					"description": "Maximum number of idle connections"
-				},
-				"schema": {
-					"type": "string",
-					"title": "Schema",
-					"description": "Schema name to use (for databases that support schemas)"
-				},
-				"pool_size": {
-					"type": "integer",
-					"title": "Connection Pool Size",
-					"description": "Connection pool settings"
-				},
-				"max_connections": {
-					"type": "integer",
-					"title": "Maximum Connections"
-				},
-				"max_connection_idle_time": {
-					"type": "integer",
-					"title": "Connection Idle Time"
-				},
-				"max_connection_life_time": {
-					"type": "integer",
-					"title": "Connection Life Time"
-				},
-				"ping_timeout": {
-					"type": "integer",
-					"title": "Healthcheck Ping Timeout",
-					"description": "Health check"
-				},
-				"enable_tls": {
-					"type": "boolean",
-					"title": "Enable TLS",
-					"description": "TLS settings"
-				},
-				"server_name": {
-					"type": "string",
-					"title": "TLS Server Name"
-				},
-				"server_cert": {
-					"type": "string",
-					"title": "Server Certificate",
-					"x-graphjin-sensitive": "certificate"
-				},
-				"client_cert": {
-					"type": "string",
-					"title": "Client Certificate",
-					"x-graphjin-sensitive": "certificate"
-				},
-				"client_key": {
-					"type": "string",
-					"title": "Client Key",
-					"x-graphjin-sensitive": "key_material"
-				},
-				"encrypt": {
-					"type": "boolean",
-					"title": "MSSQL Encrypt",
-					"description": "MSSQL-specific: disable TLS encryption (go-mssqldb defaults to encrypt=true)"
-				},
-				"trust_server_certificate": {
-					"type": "boolean",
-					"title": "MSSQL Trust Server Certificate",
-					"description": "MSSQL-specific: trust server certificate without validation"
-				},
-				"private_key_path": {
-					"type": "string",
-					"title": "Private Key File Path (Snowflake)",
-					"description": "Snowflake key pair authentication (PKCS#8 PEM format).\nGenerate key: openssl genrsa 2048 | openssl pkcs8 -topk8 -inform PEM -out rsa_key.p8",
-					"x-graphjin-sensitive": "secret_ref"
-				},
-				"private_key_pem": {
-					"type": "string",
-					"title": "Private Key PEM (Snowflake)",
-					"x-graphjin-sensitive": "key_material"
-				},
-				"key_passphrase": {
-					"type": "string",
-					"title": "Key Passphrase (Snowflake)",
-					"x-graphjin-sensitive": "secret"
-				},
-				"read_only": {
-					"type": "boolean",
-					"title": "Read Only",
-					"description": "Read-only mode — blocks all mutations and DDL against this database.\nOnce set in config, cannot be changed at runtime via MCP tools."
-				},
-				"analytics_mode": {
-					"type": "boolean",
-					"title": "Analytics Mode (deprecated)",
-					"description": "Ignored. The compiler recognizes aggregate and window selections automatically.",
-					"deprecated": true
-				},
-				"infer_db_refs": {
-					"type": "boolean",
-					"title": "Infer Database References",
-					"description": "InferDBRefs controls CodeSQL's best-effort code-to-database reference\ninference. It is only used for databases with type: codesql."
-				}
-			},
-			"additionalProperties": false,
-			"type": "object",
-			"description": "DatabaseConfig defines configuration for a single database in multi-database mode"
-		},
-		"Delete": {
-			"properties": {
-				"filters": {
-					"items": {
-						"type": "string"
-					},
-					"type": "array"
-				},
-				"columns": {
-					"items": {
-						"type": "string"
-					},
-					"type": "array"
-				},
-				"block": {
-					"type": "boolean"
-				}
-			},
-			"additionalProperties": false,
-			"type": "object",
-			"description": "Table configuration for deleting from a table with a role"
-		},
 		"DiscoveryCacheConfig": {
 			"properties": {
 				"enabled": {
 					"type": "boolean",
 					"title": "Enable Discovery Cache",
-					"description": "Enabled starts GraphJin Service from validated filesystem generations and\nmoves schema refreshes onto the coordinated generation path.",
+					"description": "Enabled starts GraphJin Service from validated schema snapshots and\nmoves schema refreshes onto the coordinated generation path.",
 					"default": true
 				},
 				"path": {
 					"type": "string",
 					"title": "Discovery Cache Path",
-					"description": "Path stores immutable full schema snapshots, manifests, activation\nreceipts, and semantic indexes. Horizontal replicas must share this path.",
+					"description": "Path stores immutable full schema snapshots, manifests, activation\nreceipts, and semantic indexes. The namespace is process-local.",
 					"default": ".graphjin/discovery"
 				},
 				"refresh_interval": {
@@ -1007,7 +524,7 @@
 				"retain_generations": {
 					"type": "integer",
 					"title": "Retained Discovery Generations",
-					"description": "RetainGenerations is the number of activated generations kept when the\nconfigured filesystem supports deletion.",
+					"description": "RetainGenerations is the number of activated generations kept when the\ncache supports deletion.",
 					"default": 2
 				}
 			},
@@ -1068,74 +585,6 @@
 			"additionalProperties": false,
 			"type": "object",
 			"description": "FederationConfig configures Apollo Federation v2 subgraph emission."
-		},
-		"FilesystemConfig": {
-			"properties": {
-				"name": {
-					"type": "string",
-					"title": "Table Name",
-					"description": "Name is the table name surfaced in GraphQL (e.g. \"avatars\")."
-				},
-				"backend": {
-					"type": "string",
-					"enum": [
-						"local",
-						"s3",
-						"gcs"
-					],
-					"title": "Backend",
-					"description": "Backend selects the implementation: \"local\", \"s3\", or \"gcs\".\nS3 and GCS are gated by build tags; on a slim build, configuring\nthem produces a clear error."
-				},
-				"bucket": {
-					"type": "string",
-					"title": "Bucket",
-					"description": "Bucket is the S3 bucket / GCS bucket name. Ignored for local."
-				},
-				"region": {
-					"type": "string",
-					"title": "Region",
-					"description": "Region is the S3 region (e.g. \"us-east-1\"). Ignored for local/gcs."
-				},
-				"endpoint": {
-					"type": "string",
-					"title": "Endpoint Override",
-					"description": "Endpoint, when non-empty, overrides the S3 endpoint URL — useful\nfor MinIO, localstack, or non-AWS S3-compatible services."
-				},
-				"prefix": {
-					"type": "string",
-					"title": "Key Prefix",
-					"description": "Prefix is prepended to every key. Effective root for the table."
-				},
-				"root": {
-					"type": "string",
-					"title": "Local Root Directory",
-					"description": "Root is the local filesystem root directory. Required for the\nlocal backend; ignored otherwise."
-				},
-				"presign_ttl": {
-					"type": "integer",
-					"title": "Presigned URL TTL",
-					"description": "PresignTTL bounds how long generated presigned URLs are valid.\nDefaults to 15 minutes when zero. Local backend ignores this."
-				},
-				"public_base_url": {
-					"type": "string",
-					"title": "Public Base URL",
-					"description": "PublicBaseURL, when set, replaces the presigned-URL host. Useful\nwhen objects are fronted by a CDN. The path is appended unchanged."
-				},
-				"read_only": {
-					"type": "boolean",
-					"title": "Read Only",
-					"description": "ReadOnly disables GraphJin-managed writes and local filesystem watch\ninvalidation for this filesystem table."
-				},
-				"max_list_page_size": {
-					"type": "integer",
-					"title": "Max List Page Size",
-					"description": "MaxListPageSize caps the number of entries returned per list call.\nDefaults to 1000 when zero.",
-					"default": 1000
-				}
-			},
-			"additionalProperties": false,
-			"type": "object",
-			"description": "FilesystemConfig declares one filesystem-backed virtual table."
 		},
 		"Function": {
 			"properties": {
@@ -1209,103 +658,7 @@
 			},
 			"additionalProperties": false,
 			"type": "object",
-			"description": "IdentityConfig declares how request-wide identity is extracted in source mode."
-		},
-		"Insert": {
-			"properties": {
-				"filters": {
-					"items": {
-						"type": "string"
-					},
-					"type": "array"
-				},
-				"columns": {
-					"items": {
-						"type": "string"
-					},
-					"type": "array"
-				},
-				"presets": {
-					"additionalProperties": {
-						"type": "string"
-					},
-					"type": "object"
-				},
-				"block": {
-					"type": "boolean"
-				}
-			},
-			"additionalProperties": false,
-			"type": "object",
-			"description": "Table configuration for inserting into a table with a role"
-		},
-		"JWTConfig": {
-			"properties": {
-				"provider": {
-					"type": "string",
-					"enum": [
-						"auth0",
-						"firebase",
-						"jwks",
-						"other"
-					],
-					"title": "JWT Provider",
-					"description": "Provider can be one of auth0, firebase, jwks or other"
-				},
-				"secret": {
-					"type": "string",
-					"title": "JWT Secret Key",
-					"description": "The secret key used for signing and encrypting the JWT token"
-				},
-				"public_key": {
-					"type": "string",
-					"title": "Public Key",
-					"description": "Public keys can be used instead of using a secret\nPublicKeyFile points to the file containing the public key"
-				},
-				"public_key_type": {
-					"type": "string",
-					"enum": [
-						"ecdsa",
-						"rsa"
-					],
-					"title": "Public Key File Type",
-					"description": "Public key file type can be one of ecdsa or rsa"
-				},
-				"audience": {
-					"type": "string",
-					"title": "Match Audience Value",
-					"description": "Audience value that the JWT token needs to match"
-				},
-				"issuer": {
-					"type": "string",
-					"title": "Match Issuer Value",
-					"description": "Issuer value that the JWT token needs to match:\nExample: http://my-domain.auth0.com",
-					"examples": [
-						"http://my-domain.auth0.com"
-					]
-				},
-				"jwks_url": {
-					"type": "string",
-					"title": "JWKS Endpoint URL",
-					"description": "Sets the url of the JWKS endpoint.\nExample: https://YOUR_DOMAIN/.well-known/jwks.json",
-					"examples": [
-						"https://YOUR_DOMAIN/.well-known/jwks.json"
-					]
-				},
-				"jwks_refresh": {
-					"type": "integer",
-					"title": "JWKS Refresh Timeout (minutes)",
-					"description": "Sets in minutes interval between refreshes, overriding the adaptive token refreshing"
-				},
-				"jwks_min_refresh": {
-					"type": "integer",
-					"title": "JWKS Minimum Refresh Timeout (minutes)",
-					"description": "JWKSMinRefresh sets in minutes fallback value when tokens are refreshed, default\nto 60 minutes"
-				}
-			},
-			"additionalProperties": false,
-			"type": "object",
-			"description": "JWTConfig struct contains JWT authentication related config values used by the GraphJin service"
+			"description": "IdentityConfig declares how request-wide identity is extracted."
 		},
 		"JoinConfig": {
 			"properties": {
@@ -1328,28 +681,12 @@
 			"type": "object",
 			"description": "JoinConfig wires an operation to a DB table+column."
 		},
-		"KeystoreConfig": {
-			"properties": {
-				"key": {
-					"type": "string",
-					"title": "Keystore Key",
-					"x-graphjin-sensitive": "secret"
-				},
-				"path": {
-					"type": "string",
-					"title": "Keystore Path"
-				}
-			},
-			"additionalProperties": false,
-			"type": "object",
-			"description": "KeystoreConfig configures the local encrypted keystore."
-		},
 		"LeadConfig": {
 			"properties": {
 				"enabled": {
 					"type": "boolean",
 					"title": "Enable Lead Agent",
-					"description": "Parsed dev and agentic configs default to agent.enabled"
+					"description": "Defaults to agent.enabled"
 				},
 				"provider": {
 					"type": "string",
@@ -1377,38 +714,35 @@
 				},
 				"max_steps": {
 					"type": "integer",
-					"title": "Lead Max Steps",
-					"description": "MaxSteps bounds the lead's model calls in one turn.",
-					"default": 6
+					"title": "Lead Max Steps (deprecated",
+					"description": "Deprecated: ignored. GraphJin sets the lead's limits; these fields\nstay so existing configs and callers still load and compile."
 				},
 				"max_parallel": {
 					"type": "integer",
-					"title": "Lead Max Parallel Questions",
-					"description": "MaxParallel bounds how many delegated questions run at once.",
-					"default": 4
+					"title": "Lead Max Parallel Questions (deprecated",
+					"description": "Deprecated: ignored, as MaxSteps."
 				},
 				"max_questions": {
 					"type": "integer",
-					"title": "Lead Max Questions Per Turn",
-					"description": "MaxQuestions bounds delegated questions in one turn.",
-					"default": 8
+					"title": "Lead Max Questions Per Turn (deprecated",
+					"description": "Deprecated: ignored, as MaxSteps."
 				},
 				"timeout_seconds": {
 					"type": "integer",
-					"title": "Lead Timeout Seconds",
-					"default": 300
+					"title": "Lead Timeout Seconds (deprecated",
+					"description": "Deprecated: ignored. The lead's turn runs five minutes, or\nagent.timeout_seconds when that is longer."
 				}
 			},
 			"additionalProperties": false,
 			"type": "object",
-			"description": "LeadConfig selects the lead's model and bounds its fan-out."
+			"description": "LeadConfig selects the lead's model."
 		},
 		"MCPConfig": {
 			"properties": {
 				"disable": {
 					"type": "boolean",
 					"title": "Disable MCP Server",
-					"description": "Disable the MCP server. MCP is enabled by default except for legacy\ndatabase-only prod/agentic configs, where it must be explicitly enabled.",
+					"description": "Disable the MCP server.",
 					"default": false
 				},
 				"oauth": {
@@ -1419,25 +753,19 @@
 				"allow_mutations": {
 					"type": "boolean",
 					"title": "Allow Mutations",
-					"description": "Allow mutation operations via raw MCP GraphQL execution.\nAuto-enabled in dev mode. Default: false",
+					"description": "Allow mutation operations via raw MCP GraphQL execution.",
 					"default": false
 				},
 				"allow_raw_queries": {
 					"type": "boolean",
 					"title": "Allow Raw Queries",
-					"description": "Allow arbitrary GraphQL queries (vs only saved queries from allow-list)\nAuto-enabled in dev mode. Default: false",
+					"description": "Allow dynamic GraphQL queries over MCP subject to source permissions.",
 					"default": false
 				},
 				"include_tools_with_agent": {
 					"type": "boolean",
 					"title": "Include MCP Tools With Agent",
-					"description": "Parsed dev and agentic configs default to true; prod and direct Go configs remain false"
-				},
-				"legacy_discovery": {
-					"type": "boolean",
-					"title": "Enable Legacy Discovery Tools",
-					"description": "LegacyDiscovery keeps legacy HTTP helper endpoints such as\n/api/v1/discovery and /api/v1/workflows available for compatibility.\nIt no longer expands the MCP tool surface; MCP is catalog-first.",
-					"default": false
+					"description": "DeepORG includes tools by default"
 				},
 				"stdio_user_id": {
 					"type": "string",
@@ -1452,7 +780,7 @@
 				"only": {
 					"type": "boolean",
 					"title": "MCP Only Mode",
-					"description": "Run in MCP-only mode - disables GraphQL, REST saved-query API, WebUI, and OpenAPI endpoints.\nHealth check and MCP endpoints remain available. Legacy HTTP helper endpoints\nalso remain available only when legacy_discovery is enabled.",
+					"description": "Run in MCP-only mode - disables GraphQL, REST saved-query API, WebUI, and OpenAPI endpoints.\nHealth check and MCP endpoints remain available.",
 					"default": false
 				},
 				"cursor_cache_ttl": {
@@ -1470,31 +798,25 @@
 				"allow_schema_reload": {
 					"type": "boolean",
 					"title": "Allow Schema Reload",
-					"description": "AllowSchemaReload enables the MCP reload_schema tool for manual schema refresh\nUseful when user adds tables and wants immediate discovery without waiting for poll\nDefault: false (auto-enabled in dev mode if not explicitly set)",
+					"description": "AllowSchemaReload enables the MCP reload_schema tool for manual schema refresh\nUseful when user adds tables and wants immediate discovery without waiting for poll",
 					"default": false
 				},
 				"allow_schema_updates": {
 					"type": "boolean",
 					"title": "Allow Schema Updates",
-					"description": "AllowSchemaUpdates enables MCP tools to preview and apply database schema changes (DDL)\nUses GraphJin DDL (db.ddl) format. Auto-enabled in dev mode. Default: false",
+					"description": "AllowSchemaUpdates enables MCP tools to preview and apply database schema changes (DDL)\nUses GraphJin DDL (db.ddl) format.",
 					"default": false
 				},
 				"allow_workflow_updates": {
 					"type": "boolean",
 					"title": "Allow Workflow Updates",
-					"description": "AllowWorkflowUpdates enables workflow writes through gj_workflow.\nSaved workflows are discoverable via workflow catalog items. Execution\nthrough gj_workflow_execution is controlled by normal read_only table/source\nconfiguration because it is an insert-shaped managed mutation.\nAuto-enabled in dev mode. Default: false",
-					"default": false
-				},
-				"allow_workflow_execution": {
-					"type": "boolean",
-					"title": "Allow Workflow Execution",
-					"description": "AllowWorkflowExecution keeps the legacy HTTP workflow execution surface\navailable when legacy discovery is enabled. MCP workflow execution uses\ncatalog discovery plus gj_workflow_execution.\nAuto-enabled in dev mode. Default: false",
+					"description": "AllowWorkflowUpdates enables workflow writes through gj_workflow.\nSaved workflows are discoverable via workflow catalog items. Execution\nthrough gj_workflow_execution is controlled by normal read_only table/source\nconfiguration because it is an insert-shaped managed mutation.",
 					"default": false
 				},
 				"allow_dev_tools": {
 					"type": "boolean",
 					"title": "Allow Dev Tools",
-					"description": "AllowDevTools enables advanced introspection MCP tools (explain_query, explore_relationships, audit_role_permissions).\nThese expose SQL, relationship graphs, and role permissions — useful for development/debugging.\nAuto-enabled in dev mode. Default: false",
+					"description": "AllowDevTools enables advanced introspection MCP tools (explain_query, explore_relationships, audit_role_permissions).\nThese expose SQL, relationship graphs, and role permissions — useful for development/debugging.",
 					"default": false
 				},
 				"default_db_allowed": {
@@ -1623,7 +945,7 @@
 				"enabled": {
 					"type": "boolean",
 					"title": "Enable Agent Memory",
-					"description": "Parsed dev and agentic configs default to enabled when artifacts are enabled"
+					"description": "Enabled when artifacts are enabled"
 				},
 				"recall_limit": {
 					"type": "integer",
@@ -1639,37 +961,6 @@
 			"additionalProperties": false,
 			"type": "object",
 			"description": "MemoryConfig configures agent memory: short personal or team facts stored as memory artifacts and recalled into each agent run."
-		},
-		"MetadataConfig": {
-			"properties": {
-				"enabled": {
-					"type": "boolean",
-					"title": "Enable Metadata Graph",
-					"description": "Enabled controls whether GraphJin exposes discovered metadata tables.\nWhen omitted, it defaults to enabled in dev and disabled in production."
-				},
-				"database": {
-					"type": "string",
-					"title": "Metadata Database",
-					"description": "Database is the virtual database name. Defaults to \"graphjin\".",
-					"default": "graphjin"
-				},
-				"auto_code_relations": {
-					"type": "boolean",
-					"title": "Auto Code Relations",
-					"description": "AutoCodeRelations controls automatic relationships from catalog items\nto CodeSQL's public gj_code projection. When omitted, it follows Enabled."
-				},
-				"code_databases": {
-					"items": {
-						"type": "string"
-					},
-					"type": "array",
-					"title": "CodeSQL Databases",
-					"description": "CodeDatabases optionally pins which CodeSQL database should be linked.\nEmpty means auto-detect, but only when exactly one CodeSQL DB exists."
-				}
-			},
-			"additionalProperties": false,
-			"type": "object",
-			"description": "MetadataConfig controls the managed metadata graph database."
 		},
 		"MetricPublisherConfig": {
 			"properties": {
@@ -1786,35 +1077,6 @@
 			"additionalProperties": false,
 			"type": "object",
 			"description": "PartitionConfig declares the partition key for a warehouse table."
-		},
-		"Query": {
-			"properties": {
-				"limit": {
-					"type": "integer"
-				},
-				"filters": {
-					"items": {
-						"type": "string"
-					},
-					"type": "array",
-					"description": "Use filters to enforce table wide things like { disabled: false } where you never want disabled users to be shown."
-				},
-				"columns": {
-					"items": {
-						"type": "string"
-					},
-					"type": "array"
-				},
-				"disable_functions": {
-					"type": "boolean"
-				},
-				"block": {
-					"type": "boolean"
-				}
-			},
-			"additionalProperties": false,
-			"type": "object",
-			"description": "Table configuration for querying a table with a role"
 		},
 		"RateLimitConfig": {
 			"properties": {
@@ -2031,54 +1293,11 @@
 						"other_table.id_column",
 						"users.id"
 					]
-				},
-				"tables": {
-					"items": {
-						"$ref": "#/$defs/RoleTable"
-					},
-					"type": "array",
-					"title": "Table Configuration for Role"
 				}
 			},
 			"additionalProperties": false,
 			"type": "object",
 			"description": "Configuration for user role"
-		},
-		"RoleTable": {
-			"properties": {
-				"name": {
-					"type": "string"
-				},
-				"schema": {
-					"type": "string"
-				},
-				"database": {
-					"type": "string",
-					"title": "Database"
-				},
-				"read_only": {
-					"type": "boolean",
-					"title": "Read Only"
-				},
-				"query": {
-					"$ref": "#/$defs/Query"
-				},
-				"insert": {
-					"$ref": "#/$defs/Insert"
-				},
-				"update": {
-					"$ref": "#/$defs/Update"
-				},
-				"upsert": {
-					"$ref": "#/$defs/Upsert"
-				},
-				"delete": {
-					"$ref": "#/$defs/Delete"
-				}
-			},
-			"additionalProperties": false,
-			"type": "object",
-			"description": "Table configuration for a specific role (user role)"
 		},
 		"RuntimeEventsConfig": {
 			"properties": {
@@ -2098,17 +1317,6 @@
 			"additionalProperties": false,
 			"type": "object",
 			"description": "RuntimeEventsConfig configures bounded agentic runtime observability rows."
-		},
-		"SecretsConfig": {
-			"properties": {
-				"keystore": {
-					"$ref": "#/$defs/KeystoreConfig",
-					"title": "Encrypted Keystore"
-				}
-			},
-			"additionalProperties": false,
-			"type": "object",
-			"description": "SecretsConfig configures secret storage for write-only config inputs."
 		},
 		"SelectionConfig": {
 			"properties": {
@@ -2455,14 +1663,14 @@
 					"type": "boolean",
 					"title": "MSSQL Trust Server Certificate"
 				},
-				"private_key_path": {
-					"type": "string",
-					"title": "Private Key File Path (Snowflake)",
-					"x-graphjin-sensitive": "secret_ref"
-				},
 				"private_key_pem": {
 					"type": "string",
 					"title": "Private Key PEM (Snowflake)",
+					"x-graphjin-sensitive": "key_material"
+				},
+				"credentials_json": {
+					"type": "string",
+					"title": "Service account JSON (BigQuery)",
 					"x-graphjin-sensitive": "key_material"
 				},
 				"key_passphrase": {
@@ -2473,12 +1681,6 @@
 				"read_only": {
 					"type": "boolean",
 					"title": "Read Only"
-				},
-				"analytics_mode": {
-					"type": "boolean",
-					"title": "Analytics Mode (deprecated)",
-					"description": "Ignored. The compiler recognizes aggregate and window selections automatically.",
-					"deprecated": true
 				},
 				"infer_db_refs": {
 					"type": "boolean",
@@ -2520,10 +1722,6 @@
 					"type": "integer",
 					"title": "Max List Page Size"
 				},
-				"specs_dir": {
-					"type": "string",
-					"title": "OpenAPI Specs Directory"
-				},
 				"specs": {
 					"additionalProperties": {
 						"$ref": "#/$defs/SpecConfig"
@@ -2551,7 +1749,7 @@
 			"properties": {
 				"base_url": {
 					"type": "string",
-					"description": "BaseURL overrides the spec's servers[0].url. Useful when the spec\nhard-codes a sandbox/prod URL that doesn't match the deployment, or\nwhen env-var interpolation is needed (e.g. https://${IS_ACCOUNT}...)."
+					"description": "BaseURL overrides the first URL in the supplied document."
 				},
 				"auth": {
 					"$ref": "#/$defs/AuthConfig",
@@ -2590,12 +1788,12 @@
 				"document": {
 					"type": "string",
 					"title": "OpenAPI Document",
-					"description": "Document holds the OpenAPI document itself, as YAML or JSON. It lets a\nremote client add an API source through gj_config without access to the\nserver's specs directory. It takes precedence over a file with the\nsame key in specs_dir."
+					"description": "Document holds the inline OpenAPI specification in YAML or JSON. External file references are disabled."
 				}
 			},
 			"additionalProperties": false,
 			"type": "object",
-			"description": "SpecConfig is the per-spec section a user adds to the GraphJin config (keyed by spec filename without extension)."
+			"description": "SpecConfig binds a document to its credentials, joins and operation overrides."
 		},
 		"SystemConfig": {
 			"properties": {
@@ -2636,12 +1834,7 @@
 				"source": {
 					"type": "string",
 					"title": "Source",
-					"description": "Source is required in sources used and points at one sources[].name."
-				},
-				"database": {
-					"type": "string",
-					"title": "Database",
-					"description": "Database name for multi-database support. References a key in Config.Databases.\nIf empty, uses the default database."
+					"description": "Source names the provider that owns this table."
 				},
 				"read_only": {
 					"type": "boolean",
@@ -2690,7 +1883,7 @@
 				"enabled": {
 					"type": "boolean",
 					"title": "Enable Tasks",
-					"description": "Enable durable owner-scoped declared-intent tasks; parsed dev and agentic configs default to enabled when artifacts are enabled"
+					"description": "Enable durable owner-scoped declared-intent tasks"
 				},
 				"max_per_owner": {
 					"type": "integer",
@@ -2726,7 +1919,7 @@
 				"enabled": {
 					"type": "boolean",
 					"title": "Enable Threads",
-					"description": "Enable persistent owner-scoped agent threads; parsed dev and agentic configs default to enabled when artifacts and the agent are enabled"
+					"description": "Enable persistent owner-scoped agent threads"
 				},
 				"history_turns": {
 					"type": "integer",
@@ -2810,34 +2003,6 @@
 			"type": "object",
 			"description": "TokenFromRequest selects a required incoming credential header."
 		},
-		"Update": {
-			"properties": {
-				"filters": {
-					"items": {
-						"type": "string"
-					},
-					"type": "array"
-				},
-				"columns": {
-					"items": {
-						"type": "string"
-					},
-					"type": "array"
-				},
-				"presets": {
-					"additionalProperties": {
-						"type": "string"
-					},
-					"type": "object"
-				},
-				"block": {
-					"type": "boolean"
-				}
-			},
-			"additionalProperties": false,
-			"type": "object",
-			"description": "Table configuration for updating a table with a role"
-		},
 		"UploadsConfig": {
 			"properties": {
 				"enabled": {
@@ -2863,7 +2028,7 @@
 				"storage": {
 					"type": "string",
 					"title": "Filesystem Table for Streaming",
-					"description": "Storage names a filesystems[].name to stream uploads into. When\nempty, the legacy inline-base64 mode is used. When set, files\nare written to the backend and the variable becomes the object\nmetadata instead of inlined data."
+					"description": "Storage names a file source to stream uploads into. When\nempty, uploads use inline base64. When set, files\nare written to the backend and the variable becomes the object\nmetadata instead of inlined data."
 				},
 				"storage_key_prefix": {
 					"type": "string",
@@ -2875,40 +2040,12 @@
 			"type": "object",
 			"description": "UploadsConfig configures the multipart-form upload endpoint following the graphql-multipart-request-spec (https://github.com/jaydenseric/graphql-multipart-request-spec)."
 		},
-		"Upsert": {
-			"properties": {
-				"filters": {
-					"items": {
-						"type": "string"
-					},
-					"type": "array"
-				},
-				"columns": {
-					"items": {
-						"type": "string"
-					},
-					"type": "array"
-				},
-				"presets": {
-					"additionalProperties": {
-						"type": "string"
-					},
-					"type": "object"
-				},
-				"block": {
-					"type": "boolean"
-				}
-			},
-			"additionalProperties": false,
-			"type": "object",
-			"description": "Table configuration for creating/updating (upsert) a table with a role"
-		},
 		"WatchesConfig": {
 			"properties": {
 				"enabled": {
 					"type": "boolean",
 					"title": "Enable Watches",
-					"description": "Enable durable owner-scoped watches; parsed dev and agentic configs default to enabled when artifacts are enabled"
+					"description": "Enable durable owner-scoped watches"
 				},
 				"max_per_owner": {
 					"type": "integer",
@@ -2941,7 +2078,7 @@
 						"off"
 					],
 					"title": "Watch Runner",
-					"description": "Which replicas evaluate watches; parsed dev and agentic configs default to all while literal and prod configs remain off"
+					"description": "Which replicas evaluate watches"
 				},
 				"webhook_allow": {
 					"items": {
@@ -2976,11 +2113,6 @@
 		},
 		"WorkflowsConfig": {
 			"properties": {
-				"path": {
-					"type": "string",
-					"title": "Workflow Path",
-					"default": "./workflows"
-				},
 				"capabilities": {
 					"additionalProperties": {
 						"type": "boolean"
@@ -3000,24 +2132,6 @@
 			"title": "Secret Key",
 			"description": "Is used to encrypt opaque values such as the cursor. Auto-generated when not set",
 			"x-graphjin-sensitive": "secret"
-		},
-		"disable_allow_list": {
-			"type": "boolean",
-			"title": "Disable Allow List",
-			"description": "When set to true it disables the allow list workflow",
-			"default": false
-		},
-		"enable_schema": {
-			"type": "boolean",
-			"title": "Enable Schema",
-			"description": "When set to true a database schema file will be generated in dev mode and\nused in production mode. Auto database discovery will be disabled\nin production mode.",
-			"default": false
-		},
-		"enable_introspection": {
-			"type": "boolean",
-			"title": "Generate introspection JSON",
-			"description": "When set to true an introspection json file will be generated in dev mode.\nThis file can be used with other GraphQL tooling to generate clients, enable\nautocomplete, etc",
-			"default": false
 		},
 		"set_user_id": {
 			"type": "boolean",
@@ -3061,7 +2175,7 @@
 			},
 			"type": "array",
 			"title": "Sources",
-			"description": "Sources is the canonical external graph provider config. When present, all\nSQL, CodeSQL, filesystem, and OpenAPI providers must be declared here."
+			"description": "Sources declares every external provider. All\nSQL, CodeSQL, filesystem, and OpenAPI providers must be declared here."
 		},
 		"system": {
 			"$ref": "#/$defs/SystemConfig",
@@ -3078,11 +2192,6 @@
 			"title": "Identity",
 			"description": "Identity declares the request-wide claims and optional enrichment query\nused by source-mode access generation."
 		},
-		"artifacts": {
-			"$ref": "#/$defs/ArtifactsConfig",
-			"title": "Artifacts",
-			"description": "Artifacts configures GraphJin-managed mutable agent artifacts exposed as\nthe gj_artifacts system root."
-		},
 		"watches": {
 			"$ref": "#/$defs/WatchesConfig",
 			"title": "Watches",
@@ -3097,20 +2206,6 @@
 			"$ref": "#/$defs/ThreadsConfig",
 			"title": "Threads",
 			"description": "Threads configures persistent agent conversations: threads, messages,\nruns and run events kept in the control-plane store."
-		},
-		"openapi_specs_dir": {
-			"type": "string",
-			"title": "OpenAPI Specs Directory",
-			"description": "OpenAPISpecsDir is the directory that GraphJin scans at startup for\nOpenAPI 3 specification files (*.yaml / *.yml). Each spec dropped in\nis parsed, classified, and exposed as remote-joinable fields and/or\ntop-level virtual tables. Defaults to \"./config/specs\" when empty.",
-			"default": "./config/specs"
-		},
-		"openapi": {
-			"additionalProperties": {
-				"$ref": "#/$defs/SpecConfig"
-			},
-			"type": "object",
-			"title": "Legacy OpenAPI Specifications",
-			"description": "OpenAPI carries per-spec configuration keyed by the spec filename\nwithout extension (e.g. \"interaction_studio\" matches\n\"config/specs/interaction_studio.yaml\"). Operations classifiable from\nthe spec are auto-exposed; entries here add credentials, base URL\noverrides, DB-to-API join wiring, and concurrency caps."
 		},
 		"tables": {
 			"items": {
@@ -3136,32 +2231,12 @@
 			"title": "Functions",
 			"description": "All function specific configuration such as return types"
 		},
-		"roles_query": {
-			"type": "string",
-			"title": "Roles Query",
-			"description": "An SQL query if set enables attribute based access control. This query is\nused to fetch the user attribute that then dynamically define the users role"
-		},
 		"roles": {
 			"items": {
 				"$ref": "#/$defs/Role"
 			},
 			"type": "array",
-			"description": "Roles contains the configuration for all the roles you want to support 'user' and\n'anon' are two default roles. The 'user' role is used when a user ID is available\nand 'anon' when it's not. Use the 'Roles Query' config to add more custom roles"
-		},
-		"db_type": {
-			"type": "string",
-			"enum": [
-				"postgres",
-				"mysql",
-				"mariadb",
-				"sqlite",
-				"oracle",
-				"mssql",
-				"snowflake",
-				"nanodb"
-			],
-			"title": "Database Type",
-			"description": "Database type name Defaults to 'postgres' (options: postgres, mysql, mariadb, sqlite, oracle, mssql, nanodb)"
+			"description": "Roles contains the configuration for all the roles you want to support 'user' and\n'anon' are two default roles. The 'user' role is used when a user ID is available\nand 'anon' when it's not. Use identity.query to resolve custom roles."
 		},
 		"debug": {
 			"type": "boolean",
@@ -3203,12 +2278,6 @@
 			"description": "Page size for row listings without an explicit or role limit.\nAggregate and window selections do not inherit this page size.",
 			"default": 20
 		},
-		"analytics_mode": {
-			"type": "boolean",
-			"title": "Analytics Mode (deprecated)",
-			"description": "Ignored. The compiler recognizes aggregate and window selections automatically.",
-			"deprecated": true
-		},
 		"disable_agg_functions": {
 			"type": "boolean",
 			"title": "Disable Aggregations",
@@ -3221,74 +2290,21 @@
 			"description": "Disable all functions like count, length,  etc",
 			"default": false
 		},
-		"mock_db": {
-			"type": "boolean",
-			"title": "Mock DB",
-			"description": "When set to true, GraphJin will not connect to a database and instead\nreturn mock data based on the query structure.",
-			"default": false
-		},
 		"enable_camelcase": {
 			"type": "boolean",
 			"title": "Enable Camel Case",
 			"description": "Enable automatic coversion of camel case in GraphQL to snake case in SQL",
 			"default": false
 		},
-		"production": {
-			"type": "boolean",
-			"title": "Production Mode",
-			"description": "Legacy production switch. Prefer top-level mode for new configs.",
-			"default": false
-		},
-		"mode": {
-			"type": "string",
-			"enum": [
-				"dev",
-				"prod",
-				"agentic"
-			],
-			"title": "Mode",
-			"description": "Mode selects the deployment-mode defaults. Empty derives from Production."
-		},
 		"db_schema_poll_duration": {
 			"type": "integer",
 			"title": "Schema Change Detection Polling Duration",
 			"description": "Duration for polling the database to detect schema changes"
 		},
-		"disable_production_security": {
-			"type": "boolean",
-			"title": "Disable Production Security",
-			"description": "When set to true it disables production security features like enforcing the allow list"
-		},
-		"databases": {
-			"additionalProperties": {
-				"$ref": "#/$defs/DatabaseConfig"
-			},
-			"type": "object",
-			"title": "Databases",
-			"description": "Multiple database configurations for multi-database support.\nWhen set, allows querying across multiple databases in a single GraphQL request.\nEach database gets its own connection pool, schema, and SQL compiler."
-		},
 		"federation": {
 			"$ref": "#/$defs/FederationConfig",
 			"title": "Apollo Federation v2",
 			"description": "Federation opts the engine into Apollo Federation v2 subgraph mode.\nWhen Federation.Enabled is true, `_service { sdl }` returns a\nfederation-flavoured SDL describing the schema's tables. See\nFederationConfig for the full surface."
-		},
-		"filesystems": {
-			"items": {
-				"$ref": "#/$defs/FilesystemConfig"
-			},
-			"type": "array",
-			"title": "Filesystem Tables",
-			"description": "Filesystems exposes object stores (local directories, S3, GCS) as\nvirtual tables in the GraphQL schema. Each entry materialises one\ntable with a fixed shape — key/size/content_type/etag/modified_at/url/data —\nand routes queries through a pluggable Backend."
-		},
-		"metadata": {
-			"$ref": "#/$defs/MetadataConfig",
-			"title": "Metadata Graph",
-			"description": "Metadata exposes GraphJin-discovered database metadata for legacy\ninternal helpers. Public GraphQL discovery should use gj_catalog\ncatalog items instead of separate table/column roots."
-		},
-		"catalog": {
-			"$ref": "#/$defs/CatalogConfig",
-			"title": "Catalog Graph",
-			"description": "Catalog exposes GraphJin's AI-first self-model as a managed read-only\ndatabase. It supersedes the older metadata-only graph."
 		},
 		"app_name": {
 			"type": "string",
@@ -3300,11 +2316,6 @@
 			"title": "Disable Catalog Column Value Sampling",
 			"description": "Stops the catalog from sampling the small value sets of enum-like columns\n(status, severity, plan, and similar). Those sets let an agent filter on a\nreal value instead of inventing one, so leaving this off is recommended;\nset it when even low-cardinality values must not appear in catalog cards.",
 			"default": false
-		},
-		"config_path": {
-			"type": "string",
-			"title": "Config Path",
-			"description": "The default path to find all configuration files and scripts"
 		},
 		"log_level": {
 			"type": "string",
@@ -3325,22 +2336,7 @@
 				"simple"
 			],
 			"title": "Logging Format",
-			"description": "Logging Format: \"auto\" (default, colored console in dev, JSON in production),\n\"json\" (always JSON), or \"simple\" (always colored console)"
-		},
-		"host_port": {
-			"type": "string",
-			"title": "Host and Port",
-			"description": "The host and port the service runs on. Example localhost:8080"
-		},
-		"host": {
-			"type": "string",
-			"title": "Host",
-			"description": "Host to run the service on"
-		},
-		"port": {
-			"type": "string",
-			"title": "Port",
-			"description": "Port to run the service on"
+			"description": "Use json for structured logs or auto for the console."
 		},
 		"http_compress": {
 			"type": "boolean",
@@ -3362,29 +2358,19 @@
 		"web_ui": {
 			"type": "boolean",
 			"title": "Enable Web UI",
-			"description": "Enable the web UI. Defaults on in dev and agentic modes, off in prod.",
+			"description": "Enable the web UI. Enabled by default.",
 			"default": false
 		},
 		"eval_state_dir": {
 			"type": "string",
 			"title": "Evaluation Report State Directory",
-			"description": "Evaluation report state directory for the non-production Trainer console.\nRelative paths resolve from config_path. Set to \"off\" to disable the API."
+			"description": "Evaluation report directory for the Trainer console.\nRelative paths resolve from the data directory. Set to \"off\" to disable the API."
 		},
 		"enable_tracing": {
 			"type": "boolean",
 			"title": "Enable Tracing",
 			"description": "Enable OpenTrace request tracing",
 			"default": true
-		},
-		"reload_on_config_change": {
-			"type": "boolean",
-			"title": "Reload Config",
-			"description": "Enables reloading the service on config changes. Disabled in production"
-		},
-		"auth_fail_block": {
-			"type": "boolean",
-			"title": "Block Request on Authorization Failure",
-			"description": "Enable blocking requests with a HTTP 401 on auth failure"
 		},
 		"cors_allowed_origins": {
 			"items": {
@@ -3411,16 +2397,6 @@
 			"type": "string",
 			"title": "Enable Cache-Control",
 			"description": "Sets the HTTP Cache-Control header"
-		},
-		"auth": {
-			"$ref": "#/$defs/Auth",
-			"title": "Authentication",
-			"description": "Sets the default authentication used by the service"
-		},
-		"database": {
-			"$ref": "#/$defs/Database",
-			"title": "Database",
-			"description": "Database configuration"
 		},
 		"mcp": {
 			"$ref": "#/$defs/MCPConfig",
@@ -3453,11 +2429,6 @@
 			"title": "Agent Memory",
 			"description": "Persistent agent memory recalled into every agent run"
 		},
-		"secrets": {
-			"$ref": "#/$defs/SecretsConfig",
-			"title": "Secrets",
-			"description": "Local encrypted secrets configuration"
-		},
 		"redis": {
 			"$ref": "#/$defs/RedisConfig",
 			"title": "Redis Configuration",
@@ -3466,7 +2437,7 @@
 		"discovery_cache": {
 			"$ref": "#/$defs/DiscoveryCacheConfig",
 			"title": "Discovery Cache Configuration",
-			"description": "Coordinated, filesystem-backed database discovery cache."
+			"description": "Coordinated database discovery cache in memory."
 		},
 		"catalog_search": {
 			"$ref": "#/$defs/CatalogSearchConfig",
@@ -3492,15 +2463,10 @@
 			"$ref": "#/$defs/AuthLogin",
 			"title": "Built-in Login (OIDC)",
 			"description": "Built-in OIDC login that mints local JWTs for the CLI / MCP client"
-		},
-		"inherits": {
-			"type": "string",
-			"title": "Inherit From Config File",
-			"description": "Name of another config file in the same directory to inherit and\noverride (one level only; the inherited file cannot itself inherit).\nExample: prod.yml sets `inherits: dev` to start from dev.yml values."
 		}
 	},
 	"additionalProperties": false,
 	"type": "object",
-	"title": "GraphJin Configuration",
-	"description": "Configuration for the GraphJin service and compiler core (dev.yml / prod.yml / agentic.yml)."
+	"title": "DeepORG Configuration",
+	"description": "Settings for an agentic DeepORG installation."
 }

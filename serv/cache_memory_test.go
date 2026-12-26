@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dosco/graphjin/core/v3"
+	"github.com/dosco/graphjin/core/v4"
 )
 
 func TestMemoryCache_BasicOperations(t *testing.T) {
@@ -24,7 +24,7 @@ func TestMemoryCache_BasicOperations(t *testing.T) {
 	ctx := context.Background()
 	key := "test-key"
 	data := []byte(`{"data": {"users": [{"id": 1}]}}`)
-	refs := []core.RowRef{{Table: "users", ID: "1"}}
+	refs := []core.RowRef{core.DBRowRef("", "users", "1")}
 
 	// Test Set
 	err = mc.Set(ctx, key, data, refs, time.Now())
@@ -82,7 +82,7 @@ func TestMemoryCache_InvalidateRows(t *testing.T) {
 	ctx := context.Background()
 	key := "test-key"
 	data := []byte(`{"data": {}}`)
-	refs := []core.RowRef{{Table: "users", ID: "1"}}
+	refs := []core.RowRef{core.DBRowRef("", "users", "1")}
 
 	// Set cache
 	err = mc.Set(ctx, key, data, refs, time.Now())
@@ -255,8 +255,8 @@ func TestMemoryCache_InvalidateTables(t *testing.T) {
 	key := "table-key"
 	data := []byte(`{"data": {}}`)
 	refs := []core.RowRef{
-		{Table: "users", ID: "1"},
-		{Table: "users", ID: "2"},
+		core.DBRowRef("", "users", "1"),
+		core.DBRowRef("", "users", "2"),
 	}
 
 	if err := mc.Set(ctx, key, data, refs, time.Now()); err != nil {
@@ -282,7 +282,7 @@ func TestMemoryCache_TableModificationSafety(t *testing.T) {
 	defer mc.Close() //nolint:errcheck
 
 	ctx := context.Background()
-	refs := []core.RowRef{{Table: "users", ID: "1"}}
+	refs := []core.RowRef{core.DBRowRef("", "users", "1")}
 	queryStarted := time.Now().Add(-time.Second)
 
 	if err := mc.InvalidateTables(ctx, []string{"users"}); err != nil {
@@ -308,8 +308,8 @@ func TestMemoryCache_ExcludeTables(t *testing.T) {
 	defer mc.Close() //nolint:errcheck
 
 	refs := []core.RowRef{
-		{Table: "users", ID: "1"},
-		{Table: "audit_logs", ID: "100"},
+		core.DBRowRef("", "users", "1"),
+		core.DBRowRef("", "audit_logs", "100"),
 	}
 
 	filtered := mc.filterExcludedTables(refs)
@@ -425,8 +425,8 @@ func TestMemoryCache_LRUEvictionPrunesIndexes(t *testing.T) {
 	defer mc.Close() //nolint:errcheck
 
 	ctx := context.Background()
-	ref := core.RowRef{Table: "users", ID: "1"}
-	tableRef := core.RowRef{Kind: core.CacheKindTable, Table: "users"}
+	ref := core.DBRowRef("", "users", "1")
+	tableRef := core.DBTableRef("", "users")
 	if err := mc.Set(ctx, "users-1", []byte(`{}`), []core.RowRef{ref}, time.Now()); err != nil {
 		t.Fatalf("set indexed entry: %v", err)
 	}
@@ -449,7 +449,7 @@ func TestMemoryCache_HardTTLExpiryPrunesIndexes(t *testing.T) {
 	defer mc.Close() //nolint:errcheck
 
 	ctx := context.Background()
-	ref := core.RowRef{Table: "users", ID: "1"}
+	ref := core.DBRowRef("", "users", "1")
 	if err := mc.SetWithOptions(ctx, "short", []byte(`{}`), []core.RowRef{ref}, time.Now(), core.CacheEntryOptions{
 		HardTTL: time.Second,
 	}); err != nil {
@@ -462,7 +462,7 @@ func TestMemoryCache_HardTTLExpiryPrunesIndexes(t *testing.T) {
 		t.Fatal("expected expired entry to miss")
 	}
 	assertMemoryCacheRowIndex(t, mc, ref, "short", false)
-	assertMemoryCacheTableIndex(t, mc, core.RowRef{Kind: core.CacheKindTable, Table: "users"}, "short", false)
+	assertMemoryCacheTableIndex(t, mc, core.DBTableRef("", "users"), "short", false)
 }
 
 func TestMemoryCache_ReplacePrunesOldIndexes(t *testing.T) {
@@ -474,8 +474,8 @@ func TestMemoryCache_ReplacePrunesOldIndexes(t *testing.T) {
 	defer mc.Close() //nolint:errcheck
 
 	ctx := context.Background()
-	oldRef := core.RowRef{Table: "users", ID: "1"}
-	newRef := core.RowRef{Table: "products", ID: "2"}
+	oldRef := core.DBRowRef("", "users", "1")
+	newRef := core.DBRowRef("", "products", "2")
 	if err := mc.Set(ctx, "same-key", []byte(`{"v":1}`), []core.RowRef{oldRef}, time.Now()); err != nil {
 		t.Fatalf("set old entry: %v", err)
 	}
@@ -484,9 +484,9 @@ func TestMemoryCache_ReplacePrunesOldIndexes(t *testing.T) {
 	}
 
 	assertMemoryCacheRowIndex(t, mc, oldRef, "same-key", false)
-	assertMemoryCacheTableIndex(t, mc, core.RowRef{Kind: core.CacheKindTable, Table: "users"}, "same-key", false)
+	assertMemoryCacheTableIndex(t, mc, core.DBTableRef("", "users"), "same-key", false)
 	assertMemoryCacheRowIndex(t, mc, newRef, "same-key", true)
-	assertMemoryCacheTableIndex(t, mc, core.RowRef{Kind: core.CacheKindTable, Table: "products"}, "same-key", true)
+	assertMemoryCacheTableIndex(t, mc, core.DBTableRef("", "products"), "same-key", true)
 }
 
 func TestMemoryCache_TableFallbackIndexesArePruned(t *testing.T) {
@@ -500,9 +500,9 @@ func TestMemoryCache_TableFallbackIndexesArePruned(t *testing.T) {
 	ctx := context.Background()
 	refs := make([]core.RowRef, rowLevelThreshold+1)
 	for i := range refs {
-		refs[i] = core.RowRef{Table: "events", ID: strconv.Itoa(i)}
+		refs[i] = core.DBRowRef("", "events", strconv.Itoa(i))
 	}
-	tableRef := core.RowRef{Kind: core.CacheKindTable, Table: "events"}
+	tableRef := core.DBTableRef("", "events")
 	if err := mc.Set(ctx, "bulk", []byte(`{}`), refs, time.Now()); err != nil {
 		t.Fatalf("set bulk entry: %v", err)
 	}
@@ -525,7 +525,7 @@ func TestMemoryCache_ClosePurgesIndexes(t *testing.T) {
 	}
 
 	ctx := context.Background()
-	if err := mc.Set(ctx, "users-1", []byte(`{}`), []core.RowRef{{Table: "users", ID: "1"}}, time.Now()); err != nil {
+	if err := mc.Set(ctx, "users-1", []byte(`{}`), []core.RowRef{core.DBRowRef("", "users", "1")}, time.Now()); err != nil {
 		t.Fatalf("set indexed entry: %v", err)
 	}
 	if err := mc.Close(); err != nil {

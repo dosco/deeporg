@@ -3,11 +3,11 @@
 package tests_test
 
 import (
+	"context"
 	_ "embed"
-	"os"
 	"testing"
 
-	"github.com/dosco/graphjin/core/v3"
+	"github.com/dosco/graphjin/core/v4"
 	"github.com/stretchr/testify/assert"
 )
 
@@ -45,20 +45,15 @@ import (
 
 func TestIntrospection(t *testing.T) {
 
-	dir, err := os.MkdirTemp("", "test")
-	if err != nil {
-		panic(err)
-	}
-	defer os.RemoveAll(dir) //nolint:errcheck
-	fs := core.NewOsFS(dir)
-
-	conf := newConfig(&core.Config{DBType: dbType, EnableIntrospection: true})
-	gj, err := core.NewGraphJin(conf, db, core.OptionSetFS(fs))
+	conf := newConfig(&core.Config{})
+	gj, err := core.NewGraphJin(conf, db)
 	if err != nil {
 		panic(err)
 	}
 	defer gj.Close()
-	b, err := fs.Get("intro.json")
+	result, err := gj.GraphQL(context.Background(), `query IntrospectionQuery { __schema { queryType { name } } }`, nil, nil)
 	assert.NoError(t, err)
-	assert.NotEmpty(t, b)
+	if err == nil {
+		assert.NotEmpty(t, result.Data)
+	}
 }

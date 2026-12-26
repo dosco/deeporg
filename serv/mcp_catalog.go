@@ -10,10 +10,10 @@ import (
 	"time"
 	"unicode"
 
-	gjagent "github.com/dosco/graphjin/agent/v3"
-	"github.com/dosco/graphjin/core/v3"
-	gjopenapi "github.com/dosco/graphjin/core/v3/openapi"
-	"github.com/dosco/graphjin/serv/v3/internal/mcpcompat/mcp"
+	gjagent "github.com/dosco/graphjin/agent/v4"
+	"github.com/dosco/graphjin/core/v4"
+	gjopenapi "github.com/dosco/graphjin/core/v4/openapi"
+	"github.com/dosco/graphjin/serv/v4/internal/mcpcompat/mcp"
 )
 
 type CatalogItem struct {
@@ -117,7 +117,7 @@ func (ms *mcpServer) registerCatalogTools() {
 	// startup caller may read the catalog would drop the tool for everyone as
 	// soon as the catalog needs a sign-in. Each call still runs as its caller,
 	// and the per-caller tool filter hides it from those who cannot use it.
-	if conf := ms.config(); conf != nil && conf.Core.IsSourcesUsed() && !systemRootActionEnabled(conf, "gj_catalog", systemActionRead) {
+	if conf := ms.config(); conf != nil && !systemRootActionEnabled(conf, "gj_catalog", systemActionRead) {
 		return
 	}
 
@@ -428,7 +428,7 @@ func graphQLHelpTopicRoutes() []HelpRoute {
 		{Need: "GraphJin query DSL, directives, aggregates, analytics, pagination", For: "query", FirstCall: `graphql_help(for: "query")`, DetailQuery: `query_catalog(id: "help:query")`},
 		{Need: "where operators and filter validation", For: "filters", FirstCall: `graphql_help(for: "filters")`, DetailQuery: `query_catalog(id: "help:filters")`},
 		{Need: "insert, update, upsert, delete, nested writes, preview/apply patterns", For: "mutations", FirstCall: `graphql_help(for: "mutations")`, DetailQuery: `query_catalog(id: "help:mutations")`},
-		{Need: "approved allow-list queries and variable contracts", For: "saved_queries", FirstCall: `graphql_help(for: "saved_queries")`, DetailQuery: `query_catalog(id: "help:saved_queries")`},
+		{Need: "saved queries and variable contracts", For: "saved_queries", FirstCall: `graphql_help(for: "saved_queries")`, DetailQuery: `query_catalog(id: "help:saved_queries")`},
 		{Need: "reusable GraphQL fragments", For: "fragments", FirstCall: `graphql_help(for: "fragments")`, DetailQuery: `query_catalog(id: "help:fragments")`},
 		{Need: "workflow discovery, variables, execution policy", For: "workflows", FirstCall: `graphql_help(for: "workflows")`, DetailQuery: `query_catalog(id: "help:workflows")`},
 		{Need: "JavaScript workflow runtime and callable GraphJin tool guidance", For: "workflow_runtime", FirstCall: `graphql_help(for: "workflow_runtime")`, DetailQuery: `query_catalog(id: "help:workflow_runtime")`},
@@ -604,7 +604,7 @@ func graphQLHelpSpecFor(topic string) (graphQLHelpSpec, bool) {
 		"query":            helpSpec("query", "Learn GraphJin query DSL syntax, query patterns, aggregations, analytics directives, and common mistakes.", "query syntax dsl aggregate analytics directive pattern distinct limit", []string{"help", "directive", "operator_set", "query_pattern", "deprecated_feature"}, `query_catalog(id: "help:query")`, []string{`query_catalog(where: { kind: { in: ["directive", "operator_set", "query_pattern"] } })`}),
 		"filters":          helpSpec("filters", "Learn typed where operators and validate filters against table and column metadata.", "where filter operators eq in ilike is_null validate", []string{"help", "operator_set", "column", "query_pattern"}, `query_catalog(id: "help:filters")`, []string{`validate_where_clause(table: "<table>", where: { id: { in: [1, 2, 3] } })`}),
 		"mutations":        helpSpec("mutations", "Learn insert, on_conflict: get, update, upsert, delete, nested mutation, and code-source preview/apply patterns.", "mutation insert on_conflict get existing update upsert delete code source preview apply", []string{"help", "mutation_pattern", "operator_set", "system_capability"}, `query_catalog(where: { kind: { eq: "mutation_pattern" } })`, []string{`query_catalog(id: "help:mutations")`, `query_catalog(id: "mutation.insert_conflict_get")`}),
-		"saved_queries":    helpSpec("saved_queries", "Find allow-listed saved queries, inspect variable contracts, then run execute_saved_query.", "saved query allow list variables execute_saved_query", []string{"help", "saved_query", "capability"}, `query_catalog(where: { kind: { eq: "saved_query" } })`, []string{`execute_saved_query(name: "<saved_query_name>", variables: {})`}),
+		"saved_queries":    helpSpec("saved_queries", "Find saved queries, inspect variable contracts, then run execute_saved_query.", "saved query variables execute_saved_query", []string{"help", "saved_query", "capability"}, `query_catalog(where: { kind: { eq: "saved_query" } })`, []string{`execute_saved_query(name: "<saved_query_name>", variables: {})`}),
 		"fragments":        helpSpec("fragments", "Discover reusable GraphQL fragments and import guidance before repeating field selections.", "fragments graphql reusable field selection import", []string{"help", "fragment", "table"}, `query_catalog(where: { kind: { eq: "fragment" } })`, []string{`query_catalog(id: "help:fragments")`}),
 		"workflows":        helpSpec("workflows", "Discover reusable workflows, variable schemas, execution policy, and workflow control-plane guidance.", "workflow reusable variables execution gj_workflow_execution", []string{"help", "workflow", "system_capability", "capability"}, `query_catalog(where: { kind: { eq: "workflow" } })`, []string{`mutation { gj_workflow_execution(insert: { workflow_name: "...", variables: {} }) { status result_json error duration_ms } }`}),
 		"workflow_runtime": helpSpec("workflow_runtime", "Learn JavaScript workflow runtime concepts, callable tool guidance, and safety constraints.", "javascript workflow runtime goja gj tools queryCatalog executeSavedQuery", []string{"help", "workflow", "capability", "system_capability"}, `query_catalog(id: "help:workflow_runtime")`, []string{`query_catalog(search: "workflow runtime goja tools")`}),

@@ -12,22 +12,20 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/dosco/graphjin/core/v3"
-	"github.com/dosco/graphjin/core/v3/sourcecap"
+	"github.com/dosco/graphjin/core/v4"
+	"github.com/dosco/graphjin/core/v4/sourcecap"
 	"go.uber.org/zap/zapcore"
 )
 
 func TestStoreBackedGJConfig_ApplyWithReadOnlyDefaultSource(t *testing.T) {
 	cases := []struct {
-		name        string
-		keystoreKey string
-		jwtSecret   string
+		name      string
+		jwtSecret string
 		// staleStore saves another change to the store after the server
 		// started, so the apply must not overwrite it.
 		staleStore bool
 	}{
 		{name: "without_keystore"},
-		{name: "with_keystore", keystoreKey: testKeystoreKey(3)},
 		{name: "with_local_accounts", jwtSecret: "test-local-accounts-jwt-secret-0123456789"},
 		{name: "store_changed_since_start", staleStore: true},
 	}
@@ -56,10 +54,6 @@ func TestStoreBackedGJConfig_ApplyWithReadOnlyDefaultSource(t *testing.T) {
 			}
 
 			extraYAML := ""
-			if tc.keystoreKey != "" {
-				extraYAML += fmt.Sprintf("\nsecrets:\n  keystore:\n    key: %q\n    path: %q\n",
-					tc.keystoreKey, filepath.Join(root, "secrets.enc.yml"))
-			}
 			if tc.jwtSecret != "" {
 				extraYAML += fmt.Sprintf("\nauth:\n  type: jwt\n  jwt:\n    provider: other\n    secret: %q\n", tc.jwtSecret)
 			}
@@ -68,12 +62,6 @@ func TestStoreBackedGJConfig_ApplyWithReadOnlyDefaultSource(t *testing.T) {
 host_port: 127.0.0.1:0
 discovery_cache:
   enabled: false
-system:
-  capabilities:
-    # Removed settings: a stored config from an older server still loads.
-    config.write: true
-mcp:
-  allow_config_updates: true
 sources: []%s
 `, extraYAML)
 
@@ -93,7 +81,7 @@ sources: []%s
 			if err != nil {
 				t.Fatalf("NewConfig: %v", err)
 			}
-			conf.Serv.ConfigPath = root
+			conf.Serv.DataDir = root
 			conf.SetStore(storePath, testSealKey)
 			conf.SetStoreVersion(initialVer)
 
@@ -158,6 +146,23 @@ sources: []%s
 				}) { valid applied catalog_revision change_summary_json errors_json }
 			}`, previewOut.GJConfig.PreviewID, rev)
 			applyRes, err := svc.gj().GraphQL(adminCtx, applyQuery, nil, &core.RequestConfig{})
+			if tc.staleStore {
+				if err == nil || !strings.Contains(err.Error(), "stored configuration changed") {
+					t.Fatalf("expected a version conflict, got %v", err)
+				}
+				if slices.Contains(svc.conf().Core.Blocklist, "new_item") {
+					t.Fatal("rejected configuration leaked into the running service")
+				}
+				savedDoc, err := ReadStoredConfig(ctx, storePath, testSealKey)
+				if err != nil {
+					t.Fatalf("ReadStoredConfig after apply: %v", err)
+				}
+				if strings.Contains(savedDoc, "new_item") || !strings.Contains(savedDoc, "other_copy") {
+					t.Fatalf("apply overwrote the other copy's change:\n%s", savedDoc)
+				}
+				return
+			}
+
 			if err != nil || len(applyRes.Errors) > 0 {
 				t.Fatalf("gj_config apply failed: err=%v errors=%+v data=%s", err, applyRes.Errors, string(applyRes.Data))
 			}
@@ -170,20 +175,6 @@ sources: []%s
 			}
 			if err := json.Unmarshal(applyRes.Data, &applyOut); err != nil || !applyOut.GJConfig.Applied {
 				t.Fatalf("expected applied=true, got err=%v data=%s", err, string(applyRes.Data))
-			}
-
-			if tc.staleStore {
-				if !strings.Contains(string(applyRes.Data), "config save warning") {
-					t.Fatalf("apply over a newer stored version did not warn: %s", string(applyRes.Data))
-				}
-				savedDoc, err := ReadStoredConfig(ctx, storePath, testSealKey)
-				if err != nil {
-					t.Fatalf("ReadStoredConfig after apply: %v", err)
-				}
-				if strings.Contains(savedDoc, "new_item") || !strings.Contains(savedDoc, "other_copy") {
-					t.Fatalf("apply overwrote the other copy's change:\n%s", savedDoc)
-				}
-				return
 			}
 
 			// Stored document must be updated, valid for store reload, and version bumped.
@@ -274,7 +265,7 @@ sources:
 	if err != nil {
 		t.Fatalf("NewConfig: %v", err)
 	}
-	conf.Serv.ConfigPath = t.TempDir()
+	conf.Serv.DataDir = t.TempDir()
 
 	hs, err := NewGraphJinService(conf, OptionSetLogOutput(zapcore.AddSync(io.Discard)))
 	if err != nil {
@@ -284,10 +275,8 @@ sources:
 
 	svc := hs.Load().(*graphjinService)
 	ms := &mcpServer{
-		service:         svc,
-		ctx:             context.Background(),
-		readOnlyDBs:     map[string]bool{"adventureworks": true},
-		readOnlySources: map[string]bool{"adventureworks": true},
+		service: svc,
+		ctx:     context.Background(),
 	}
 
 	// source_patches must not fail with artifacts.source "adventureworks" is read-only.
@@ -377,7 +366,7 @@ roles:
 	}
 }
 
-func storedConfigTestService(t *testing.T, withKeystore bool) (*graphjinService, string) {
+func storedConfigTestService(t *testing.T, _ bool) (*graphjinService, string) {
 	t.Helper()
 	ctx := context.Background()
 	root := t.TempDir()
@@ -401,12 +390,8 @@ identity:
 	if err != nil {
 		t.Fatal(err)
 	}
-	cfg.ConfigPath = root
+	cfg.DataDir = root
 	cfg.SetStore(store, testSealKey)
-	cfg.Secrets.Keystore.Path = filepath.Join(root, "keystore.yml")
-	if withKeystore {
-		cfg.Secrets.Keystore.Key = testKeystoreKey(2)
-	}
 	hs, err := NewGraphJinService(cfg, OptionSetLogOutput(zapcore.AddSync(io.Discard)))
 	if err != nil {
 		t.Fatal(err)
@@ -458,11 +443,14 @@ func previewAndApplyStoredPatch(t *testing.T, svc *graphjinService, store, patch
 }
 
 func TestStoreBackedGJConfigSecrets(t *testing.T) {
-	for _, withKey := range []bool{false, true} {
+	for _, withKey := range []bool{false} {
 		t.Run(fmt.Sprintf("keystore=%t", withKey), func(t *testing.T) {
 			svc, store := storedConfigTestService(t, withKey)
 			const password = "test-store-only-password"
 			previewAndApplyStoredPatch(t, svc, store, fmt.Sprintf(`update_sources: [{name: "shop", password: %q}]`, password), password)
+			if !isSecretRef(svc.conf().Sources[0].Password) || svc.runtimeCore().Resolved.Databases["shop"].Password != password {
+				t.Fatal("live configuration did not separate references from connector credentials")
+			}
 			// Reloading one source must keep the private store's table routes.
 			ctx := context.Background()
 			if err := svc.bumpArtifactRevision(ctx, "artifacts"); err != nil {
@@ -476,14 +464,17 @@ func TestStoreBackedGJConfigSecrets(t *testing.T) {
 				t.Fatalf("expected an encrypted configuration record: %v", err)
 			}
 			doc, err := ReadStoredConfig(ctx, store, testSealKey)
-			if err != nil || !strings.Contains(doc, password) || strings.Contains(doc, "gjsecret://") {
-				t.Fatalf("source password did not round-trip inside the sealed document: %v", err)
+			if err != nil || strings.Contains(doc, password) || !strings.Contains(doc, secretRefPrefix) {
+				t.Fatalf("source password was not stored by reference: %v", err)
 			}
-			if _, err := os.Stat(resolveLocalKeystorePath(svc.conf())); !os.IsNotExist(err) {
+			if _, err := os.Stat(filepath.Join(svc.conf().DataDir, "secrets.enc.yml")); !os.IsNotExist(err) {
 				t.Fatalf("unexpected keystore file: %v", err)
 			}
 			reloaded, err := NewConfig(doc, "yaml")
-			if err != nil || len(reloaded.Core.Sources) != 1 || reloaded.Core.Sources[0].Password != password {
+			if err != nil || len(reloaded.Core.Sources) != 1 || !isSecretRef(reloaded.Core.Sources[0].Password) {
+				t.Fatalf("stored reference was lost: %v", err)
+			}
+			if err := svc.hydrateCoreConfigSecrets(&reloaded.Core); err != nil || reloaded.Core.Sources[0].Password != password {
 				t.Fatalf("reloading the stored source lost its password: %v", err)
 			}
 		})
@@ -543,7 +534,7 @@ func TestStoreBackedGJConfigApprovalSecrets(t *testing.T) {
 		t.Fatalf("approval failed: %v %s", err, stringMapValue(settled, "error"))
 	}
 	doc, err := ReadStoredConfig(admin, store, testSealKey)
-	if err != nil || !strings.Contains(doc, password) {
+	if err != nil || strings.Contains(doc, password) || !strings.Contains(doc, secretRefPrefix) || svc.runtimeCore().Sources[0].Password != password {
 		t.Fatalf("approval did not apply the original credential: %v", err)
 	}
 }

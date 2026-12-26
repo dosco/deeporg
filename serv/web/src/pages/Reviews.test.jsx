@@ -6,7 +6,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter } from "react-router-dom";
 import { ChatReview, ReviewInbox } from "./Reviews";
 import { listReviews } from "../services/agent";
-import { readOperatorIdentity, writeOperatorIdentity } from "../services/identity";
+import { ConsoleProvider } from "../components/Layout/console-context";
 
 afterEach(() => {
   cleanup();
@@ -140,22 +140,23 @@ it("keeps private comparisons and notes out of the answer and requires confirmat
 
 it("clears private reviewer work when the operator changes on the same request", async () => {
   const user = userEvent.setup();
-  const before = readOperatorIdentity();
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const incoming = { ...row, actions: ["answer", "compare", "match"] };
+  const tree = (user_ref) => <QueryClientProvider client={client}><ConsoleProvider value={{ bootstrap: { identity: { user_ref } } }}><MemoryRouter><ReviewInbox query={{ data: [incoming] }} /></MemoryRouter></ConsoleProvider></QueryClientProvider>;
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ data: { gj_review: { detail: { text: "Private analysis" } } } })));
+  const view = render(tree("first"));
   try {
-    writeOperatorIdentity({ userId: "first", accountId: "org" });
-    const incoming = { ...row, actions: ["answer", "compare", "match"] };
-    show(<ReviewInbox query={{ data: [incoming] }} />, () => ({ detail: { text: "Private analysis" } }));
     await user.click(screen.getByRole("button", { name: "Ask DeepORG to compare" }));
     expect(await screen.findByText("Private analysis")).toBeVisible();
     await user.click(screen.getByText("Match my notes to a choice"));
     await user.type(screen.getByLabelText("Private notes"), "First reviewer's draft");
     await user.click(screen.getByRole("button", { name: "Deadline" }));
-    act(() => writeOperatorIdentity({ userId: "second", accountId: "org" }));
+    view.rerender(tree("second"));
     expect(screen.queryByText("Private analysis")).toBeNull();
     expect(screen.getByLabelText("Private notes")).toHaveValue("");
     expect(screen.getByRole("button", { name: "Send answer" })).toBeDisabled();
   } finally {
-    act(() => writeOperatorIdentity(before));
+    client.clear();
   }
 });
 

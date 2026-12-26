@@ -36,9 +36,7 @@ thread and manage [personal metrics](#personal-metrics).
 | `agent.lead.enabled: true` | The lead handles conversations, single questions and watch routines. Direct questions about personal metrics in a regular console thread can run the saved calculation without a model call. |
 | `agent.lead.enabled: false` | The worker, directly, for single self-contained questions. Conversations, memories, skills, and agent profiles are unavailable. |
 
-In `dev` and `agentic` modes the default follows `agent.enabled`, so the lead is
-on whenever the agent is. Production defaults it to `false`. Use the
-`GJ_AGENT_LEAD_ENABLED` environment variable for environment-only deployments.
+The lead runs by default whenever the agent is enabled. Use `agent.lead.enabled` to change that setting.
 
 With the lead off, DeepORG refuses any request that carries a conversation. A
 REST request with `history` or a `thread_id` returns `400` with the error

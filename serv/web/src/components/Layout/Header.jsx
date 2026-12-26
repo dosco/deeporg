@@ -7,11 +7,8 @@ import { availableWorkspaces, commandItems, visibleItems, workspaceDefinitions, 
 import { listNotifications, notificationCountKey } from "@/services/notifications";
 import { cn } from "@/lib/utils";
 import {
-  clearOperatorIdentity,
-  hasOperatorIdentity,
   operatorIdentityKey,
   useOperatorIdentity,
-  writeOperatorIdentity,
 } from "@/services/identity";
 import { Button } from "@/components/ui/button";
 import {
@@ -23,8 +20,6 @@ import {
   CommandList,
   CommandShortcut,
 } from "@/components/ui/command";
-import { Input } from "@/components/ui/input";
-import { Select } from "@/components/ui/select";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { useTheme } from "@/components/theme-provider";
@@ -86,7 +81,6 @@ const Header = () => {
   const [commandOpen, setCommandOpen] = React.useState(false);
   const [collapsed, setCollapsed] = React.useState(readRailCollapsed);
   const wide = useWideScreen();
-  const [draft, setDraft] = React.useState(identity);
   const workspaceID = workspaceIDFromPath(location.pathname);
   const workspace = workspaceDefinitions[workspaceID];
   const workspaces = availableWorkspaces(bootstrap);
@@ -121,12 +115,6 @@ const Header = () => {
   React.useEffect(() => {
     viewNavRef.current?.querySelector("[aria-current=page]")?.scrollIntoView?.({ block: "nearest", inline: "center" });
   }, [location.pathname]);
-
-  React.useEffect(() => {
-    if (!identityOpen) {
-      setDraft(identity);
-    }
-  }, [identity, identityOpen]);
 
   // A JWT-only server shows nothing until the console has a session, so ask
   // once instead of leaving every page to fail with 401.
@@ -174,26 +162,10 @@ const Header = () => {
     setCommandOpen(false);
   }
 
-  function saveIdentity(event) {
-    event.preventDefault();
-    if (!draft.userId.trim()) {
-      return;
-    }
-    writeOperatorIdentity(draft);
-    void queryClient.invalidateQueries();
-    setIdentityOpen(false);
-  }
-
   function sessionChanged() {
     // Every cached query belongs to the previous identity.
     queryClient.clear();
     window.location.reload();
-  }
-
-  function clearIdentity() {
-    clearOperatorIdentity();
-    void queryClient.invalidateQueries();
-    setIdentityOpen(false);
   }
 
   const identityLabel = session.required
@@ -377,7 +349,7 @@ const Header = () => {
               className={cn("group flex min-w-0 items-center gap-2.5 p-1 text-left [&:hover_.identity-name]:text-brand", collapsed ? "md:justify-center md:px-0" : "md:px-1.5")}
               aria-label={session.required
                 ? (session.signedIn ? `Signed in as ${session.name}` : "Sign in")
-                : (hasOperatorIdentity(identity) ? `Identity: ${identity.userId}` : "Set operator identity")}
+                : identityLabel}
             >
               <Avatar label={session.required && !session.signedIn ? "" : identityLabel} />
               <span className={cn("hidden min-w-0", !collapsed && "md:grid")}>
@@ -389,18 +361,9 @@ const Header = () => {
           <SheetContent side="right" className="grid w-[min(92vw,26rem)] grid-rows-[auto_1fr] sm:w-[26rem]">
             <SheetHeader className="pr-8">
               <SheetTitle>{session.required ? (session.signedIn ? "Session" : "Sign in") : "Identity"}</SheetTitle>
-              <SheetDescription className={session.required ? "sr-only" : undefined}>
-                {session.required
-                  ? "Your console session on this server."
-                  : "Sent as headers in development to scope your data."}
-              </SheetDescription>
+              <SheetDescription className="sr-only">Your console session on this server.</SheetDescription>
             </SheetHeader>
-            {session.required ? <SignInPanel state={session} onChange={sessionChanged} /> : <form className="grid content-start gap-4 overflow-y-auto py-5" onSubmit={saveIdentity}>
-              <label className="grid gap-1.5 text-sm"><span className="font-medium">User ID</span><Input value={draft.userId} onChange={(event) => setDraft((current) => ({ ...current, userId: event.target.value }))} placeholder="operator-1" autoComplete="off" /></label>
-              <label className="grid gap-1.5 text-sm"><span className="font-medium">Role</span><Select value={draft.role} onChange={(event) => setDraft((current) => ({ ...current, role: event.target.value }))}><option value="">Default role</option><option value="user">User</option><option value="operator">Operator</option><option value="admin">Admin</option></Select></label>
-              <label className="grid gap-1.5 text-sm"><span className="font-medium">Account ID</span><Input value={draft.accountId} onChange={(event) => setDraft((current) => ({ ...current, accountId: event.target.value }))} placeholder="account-1" autoComplete="off" /></label>
-              <div className="flex items-center justify-between gap-3"><Button type="button" variant="ghost" onClick={clearIdentity} disabled={!hasOperatorIdentity(identity)}>Clear</Button><Button type="submit" disabled={!draft.userId.trim()}>Use identity</Button></div>
-            </form>}
+            {session.required && <SignInPanel state={session} onChange={sessionChanged} />}
             {/* Phones have no rail, so the workspace switch and appearance live in the session sheet there. */}
             {workspaceTabs.length > 1 && (
               <div role="group" aria-label="Switch workspace" className="grid grid-cols-2 gap-2 self-end border-t pt-4 md:hidden">

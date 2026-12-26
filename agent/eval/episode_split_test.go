@@ -8,7 +8,7 @@ import (
 	"sync"
 	"testing"
 
-	gjagent "github.com/dosco/graphjin/agent/v3"
+	gjagent "github.com/dosco/graphjin/agent/v4"
 )
 
 // resettableStatic is a static instance that counts how often it was put back.

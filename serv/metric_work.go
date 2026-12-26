@@ -6,7 +6,7 @@ import (
 	"slices"
 	"strings"
 
-	gjagent "github.com/dosco/graphjin/agent/v3"
+	gjagent "github.com/dosco/graphjin/agent/v4"
 )
 
 // A job follows a particular publication, never the current chat preference.

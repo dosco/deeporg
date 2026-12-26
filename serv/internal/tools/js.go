@@ -1,8 +1,4 @@
-// Generates the JSON Schema for the GraphJin service configuration
-// (serv.Config). The schema powers editor autocomplete/validation via
-// yaml-language-server modelines, the dev-mode /api/v1/config/schema.json
-// endpoint, and `deeporg config schema`.
-//
+// Generates the JSON Schema for DeepORG database settings.
 // Run via `make config-schema` or `go generate` from the serv module root;
 // the emitted serv/config.schema.json is checked into the repo.
 package main
@@ -16,7 +12,7 @@ import (
 	"reflect"
 	"strings"
 
-	"github.com/dosco/graphjin/serv/v3"
+	"github.com/dosco/graphjin/serv/v4"
 	"github.com/invopop/jsonschema"
 )
 
@@ -27,13 +23,9 @@ func main() {
 	flag.Parse()
 
 	r := &jsonschema.Reflector{
-		// Config structs name their YAML keys with mapstructure tags (viper),
-		// not json tags.
+		// Match the settings decoder's mapstructure tags and lowercase defaults.
 		FieldNameTag: "mapstructure",
-		// Untagged fields (e.g. Production) are matched case-insensitively by
-		// viper, which lowercases keys; mirror that so the schema accepts the
-		// keys viper actually reads.
-		KeyNamer: strings.ToLower,
+		KeyNamer:     strings.ToLower,
 		// Config keys are optional unless explicitly tagged
 		// jsonschema:"required"; the default omitempty heuristic would mark
 		// nearly every key required and drown editors in warnings.
@@ -74,10 +66,10 @@ func main() {
 		panic(err)
 	}
 	for _, m := range []struct{ pkg, dir string }{
-		{"github.com/dosco/graphjin/core/v3", "../core"},
-		{"github.com/dosco/graphjin/serv/v3", "."},
-		{"github.com/dosco/graphjin/auth/v3", "../auth"},
-		{"github.com/dosco/graphjin/agent/v3", "../agent"},
+		{"github.com/dosco/graphjin/core/v4", "../core"},
+		{"github.com/dosco/graphjin/serv/v4", "."},
+		{"github.com/dosco/graphjin/auth/v4", "../auth"},
+		{"github.com/dosco/graphjin/agent/v4", "../agent"},
 	} {
 		if err := os.Chdir(filepath.Join(root, m.dir)); err != nil {
 			panic(err)
@@ -105,8 +97,26 @@ func main() {
 		}
 	}
 	s.ID = schemaID
-	s.Title = "GraphJin Configuration"
-	s.Description = "Configuration for the GraphJin service and compiler core (dev.yml / prod.yml / agentic.yml)."
+	s.Title = "DeepORG Configuration"
+	s.Description = "Settings for an agentic DeepORG installation."
+	// The standalone compiler and demo fixtures have additional settings.
+	for _, key := range []string{"config_path", "enable_schema", "enable_introspection", "production", "reload_on_config_change", "disable_production_security", "disable_allow_list", "allow_list", "inherits", "secrets", "auth", "auth_fail_block", "artifacts", "mode", "host_port", "host", "port", "database", "databases", "db_type", "filesystems", "openapi", "openapi_specs_dir", "metadata", "catalog", "roles_query"} {
+		s.Properties.Delete(key)
+	}
+	for def, key := range map[string]string{"Role": "tables", "Table": "database", "SourceConfig": "specs_dir", "WorkflowsConfig": "path"} {
+		if d, ok := s.Definitions[def]; ok {
+			d.Properties.Delete(key)
+		}
+	}
+
+	// These types are reachable only through the removed compiler options.
+	// Do not suggest legacy providers or per-role tables to schema clients.
+	for _, name := range []string{
+		"ArtifactsConfig", "Auth", "JWTConfig",
+		"DatabaseConfig", "FilesystemConfig", "RoleTable", "Query", "Insert", "Update", "Upsert", "Delete",
+	} {
+		delete(s.Definitions, name)
+	}
 
 	b, err := json.MarshalIndent(s, "", "\t")
 	if err != nil {
@@ -124,7 +134,7 @@ func main() {
 }
 
 // packageQualifiedName prefixes a type name with its owning package so it
-// cannot collide in $defs: github.com/dosco/graphjin/agent/v3.Config becomes
+// cannot collide in $defs: github.com/dosco/graphjin/agent/v4.Config becomes
 // AgentConfig. Trailing module version elements (v2, v3, …) are skipped.
 func packageQualifiedName(t reflect.Type, name string) string {
 	parts := strings.Split(t.PkgPath(), "/")

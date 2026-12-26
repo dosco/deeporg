@@ -7,14 +7,13 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
-	"github.com/dosco/graphjin/auth/v3"
-	"github.com/dosco/graphjin/core/v3"
-	"github.com/dosco/graphjin/core/v3/featurecap"
+	"github.com/dosco/graphjin/auth/v4"
+	"github.com/dosco/graphjin/core/v4"
+	"github.com/dosco/graphjin/core/v4/featurecap"
 	jwt "github.com/golang-jwt/jwt/v5"
 	_ "modernc.org/sqlite"
 )
@@ -482,10 +481,8 @@ func TestSourceModeConfigRootIsAdminOnlyAndClosedWhenOff(t *testing.T) {
 	}
 }
 
-// Exercise the JWT tutorial through the file loader and HTTP middleware.
-// An empty key in the file lets the loader apply GJ_AUTH_JWT_SECRET.
-func TestJWTConfigFileExample(t *testing.T) {
-	t.Setenv("GJ_AUTH_JWT_SECRET", sourceModeHTTPJWTSecret)
+// Exercise signed JWTs through the same in-memory parser and HTTP middleware.
+func TestJWTServiceExample(t *testing.T) {
 	config := fmt.Sprintf(`sources:
   - name: main
     kind: database
@@ -497,15 +494,11 @@ auth_fail_block: true
 auth:
   type: jwt
   jwt:
-    secret: ""
+    secret: %q
     issuer: https://login.example.com
     audience: orders-api
-`, createSourceModeHTTPDB(t))
-	path := filepath.Join(t.TempDir(), "dev.yml")
-	if err := os.WriteFile(path, []byte(config), 0600); err != nil {
-		t.Fatal(err)
-	}
-	cfg, err := ReadInConfig(path)
+`, createSourceModeHTTPDB(t), sourceModeHTTPJWTSecret)
+	cfg, err := NewConfig(config, "yaml")
 	if err != nil {
 		t.Fatal(err)
 	}

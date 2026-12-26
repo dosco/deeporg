@@ -10,9 +10,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dosco/graphjin/auth/v3"
-	"github.com/dosco/graphjin/auth/v3/issuer"
-	"github.com/dosco/graphjin/core/v3"
+	"github.com/dosco/graphjin/auth/v4"
+	"github.com/dosco/graphjin/auth/v4/issuer"
+	"github.com/dosco/graphjin/core/v4"
 	jwt "github.com/golang-jwt/jwt/v5"
 	_ "modernc.org/sqlite"
 )

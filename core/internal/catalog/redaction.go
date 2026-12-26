@@ -299,7 +299,7 @@ func sensitivityForName(path, field string) string {
 	switch {
 	case strings.Contains(name, "connection_string"), strings.Contains(name, "connstring"):
 		return "connection"
-	case strings.Contains(name, "private_key_pem"), strings.Contains(name, "client_key"):
+	case strings.Contains(name, "credentials_json"), strings.Contains(name, "private_key_pem"), strings.Contains(name, "client_key"):
 		return "key_material"
 	case strings.Contains(name, "private_key_path"):
 		return "secret_ref"

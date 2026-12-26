@@ -29,7 +29,7 @@ func TestSystemCursorCodecTolerance(t *testing.T) {
 		ok     bool
 	}{
 		{name: "prefixed", raw: "gj-65a8b3c0:" + encodeSystemCursor(2, []any{"x"}), wantID: 2, want: []any{"x"}, ok: true},
-		{name: "legacy", raw: "3,a,b", wantID: 3, want: []any{"a", "b"}, ok: true},
+		{name: "unversioned cursor", raw: "3,a,b"}, {name: "unknown version", raw: "3,m2:W10"},
 		{name: "junk", raw: "junk", ok: false},
 		{name: "bad version payload", raw: "3,m1:not-base64", ok: false},
 		{name: "bad id", raw: "x,m1:W10", ok: false},

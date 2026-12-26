@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"crypto/hmac"
 	"crypto/sha256"
 	"database/sql"
@@ -11,13 +12,14 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
-	"github.com/dosco/graphjin/serv/v3"
+	"github.com/dosco/graphjin/serv/v4"
 	"go.uber.org/zap/zapcore"
 )
 
@@ -41,14 +43,12 @@ func TestGeneratedAgenticConfigWorksOnFirstBoot(t *testing.T) {
 		configReadsOff bool
 	}{
 		{name: "as generated"},
-		// Older generated configs carry the flag. It must make no difference.
-		{name: "with the production flag set", extra: "\nproduction: true\n"},
 		// The gj_config table is mounted along with the catalog. With its
 		// feature off it had no access rules and any signed-in user read it.
 		{name: "with config reads switched off", extra: "\nsystem:\n  capabilities:\n    config.read: false\n", configReadsOff: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			base, secret, logs := bootGeneratedAgentic(t, tc.extra)
+			base, secret, logs := bootStoredAgentic(t, tc.extra)
 
 			admin := signFirstBootToken(t, secret, "ada", "admin")
 			member := signFirstBootToken(t, secret, "sam", "")
@@ -129,47 +129,22 @@ func TestGeneratedAgenticConfigWorksOnFirstBoot(t *testing.T) {
 	}
 }
 
-// bootGeneratedAgentic renders the agentic template the CLI generates, points
-// its one source at a seeded SQLite file, and serves it. extra is appended to
-// the config.
-func bootGeneratedAgentic(t *testing.T, extra string) (base, secret string, logs *lockedBuffer) {
+// bootStoredAgentic starts a fresh installation with a seeded SQLite source.
+func bootStoredAgentic(t *testing.T, extra string) (base, secret string, logs *lockedBuffer) {
 	t.Helper()
 	dir := t.TempDir()
 	appPath := filepath.Join(dir, "app.sqlite3")
 	seedFirstBootDatabase(t, appPath)
 
-	rendered, err := newTempl(map[string]any{
-		"AppName":     "First Boot",
-		"AppNameSlug": "first_boot",
-		"DBType":      "postgres",
-		"DBHost":      "db",
-		"DBPort":      "5432",
-		"DBUser":      "postgres",
-		"DBPass":      "postgres",
-		"DBName":      "first_boot",
-	}).get("agentic.yml")
+	sc := &startConfig{Store: filepath.Join(dir, "store.db"), SecretKey: strings.Repeat("s", 64), Listen: startDefaultListen}
+	doc := fmt.Sprintf("sources:\n  - name: default\n    kind: database\n    default: true\n    type: sqlite\n    path: %q\n", appPath) + extra
+	if err := serv.WriteStoredConfig(context.Background(), sc.Store, sc.sealKey(), doc); err != nil {
+		t.Fatal(err)
+	}
+	conf, err := loadStartFlowConfig(sc)
 	if err != nil {
-		t.Fatalf("render agentic.yml: %v", err)
+		t.Fatal(err)
 	}
-	config := string(rendered)
-	if strings.Contains(config, "\nproduction:") {
-		t.Fatal("the generated agentic config must not set production")
-	}
-
-	// Keep everything the template says about mode, sign-in and MCP,
-	// and point its one source at a local SQLite file so the test
-	// needs no database server.
-	head, _, found := strings.Cut(config, "\nsources:\n")
-	if !found {
-		t.Fatal("the generated agentic config has no sources block")
-	}
-	config = head + fmt.Sprintf("\nsources:\n  - name: default\n    kind: database\n    default: true\n    type: sqlite\n    path: %q\n", appPath) + extra
-
-	conf, err := serv.NewConfig(config, "yaml")
-	if err != nil {
-		t.Fatalf("load generated config: %v", err)
-	}
-	conf.Serv.ConfigPath = dir
 	secret = conf.Auth.JWT.Secret
 	if len(secret) < 32 {
 		t.Fatalf("the generated config needs its own signing secret, got %d characters", len(secret))
@@ -188,6 +163,9 @@ func bootGeneratedAgentic(t *testing.T, extra string) (base, secret string, logs
 	}
 	server := httptest.NewServer(mux)
 	t.Cleanup(server.Close)
+	if token := os.Getenv("DEEPORG_SETUP_TOKEN"); token != "" && !strings.Contains(hs.SetupLink(), "/setup?token="+token) {
+		t.Fatal("setup link missing the supplied setup token")
+	}
 	return server.URL, secret, logs
 }
 
@@ -211,7 +189,7 @@ sources:
 	if err != nil {
 		t.Fatalf("load config: %v", err)
 	}
-	conf.Serv.ConfigPath = t.TempDir()
+	conf.Serv.DataDir = t.TempDir()
 
 	logs := &lockedBuffer{}
 	hs, err := serv.NewGraphJinService(conf, serv.OptionSetLogOutput(zapcore.AddSync(logs)))

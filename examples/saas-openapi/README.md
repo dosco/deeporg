@@ -1,17 +1,18 @@
 # Salesforce and Zendesk
 
-Copy `specs/salesforce.yaml` and `specs/zendesk.yaml` into the same specs directory in your DeepORG project. Add these entries under the existing `sources` list. Use the Salesforce instance URL with your chosen REST API version and your Zendesk tenant URL. Supply the two OAuth access tokens through the environment. These examples use an integration account for each provider.
+Add these entries to the stored `sources` list. Replace each document placeholder with the contents of `specs/salesforce.yaml` or `specs/zendesk.yaml`, indented under `document`. Use the Salesforce instance URL with your chosen REST API version and your Zendesk tenant URL. Supply the two OAuth access tokens through the environment. These examples use an integration account for each provider.
 
 ```yaml
 sources:
   - name: salesforce_api
     kind: api
-    specs_dir: specs
     capabilities:
       api.read: true
       api.write: false
     specs:
       salesforce:
+        document: |-
+          # Paste the complete OpenAPI document here.
         base_url: ${SALESFORCE_REST_URL}
         auth:
           scheme: bearer
@@ -28,12 +29,13 @@ sources:
 
   - name: zendesk_api
     kind: api
-    specs_dir: specs
     capabilities:
       api.read: true
       api.write: false
     specs:
       zendesk:
+        document: |-
+          # Paste the complete OpenAPI document here.
         base_url: ${ZENDESK_URL}
         auth:
           scheme: bearer

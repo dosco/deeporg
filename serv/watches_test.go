@@ -19,9 +19,8 @@ import (
 	"time"
 
 	ax "github.com/ax-llm/ax/packages/go"
-	gjagent "github.com/dosco/graphjin/agent/v3"
-	"github.com/dosco/graphjin/core/v3"
-	"github.com/spf13/afero"
+	gjagent "github.com/dosco/graphjin/agent/v4"
+	"github.com/dosco/graphjin/core/v4"
 	_ "modernc.org/sqlite"
 )
 
@@ -965,7 +964,7 @@ func savedQueryArtifactNames(t *testing.T, db *sql.DB) []string {
 	return names
 }
 
-func TestDeleteWatchRemovesRegisteredSavedQueryArtifact(t *testing.T) {
+func TestInlineWatchNeverCreatesSavedQueryArtifact(t *testing.T) {
 	db, svc := newSQLiteWatchService(t, 20)
 	if err := svc.initArtifactsBeforeCore(); err != nil {
 		t.Fatalf("initArtifactsBeforeCore: %v", err)
@@ -985,8 +984,8 @@ func TestDeleteWatchRemovesRegisteredSavedQueryArtifact(t *testing.T) {
 	if err != nil {
 		t.Fatalf("insert first watch: %v", err)
 	}
-	if got := savedQueryArtifactNames(t, db); len(got) != 1 || got[0] != "shared_routes" {
-		t.Fatalf("watch creation should register the subscription saved query, got %v", got)
+	if got := savedQueryArtifactNames(t, db); len(got) != 0 {
+		t.Fatalf("watch creation saved an inline subscription, got %v", got)
 	}
 	second, err := cp.mutateRow(ctx, core.ManagedMutationRoot{
 		Table:     watchesRootTable,
@@ -1007,8 +1006,8 @@ func TestDeleteWatchRemovesRegisteredSavedQueryArtifact(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("delete first watch: %v", err)
 	}
-	if got := savedQueryArtifactNames(t, db); len(got) != 1 || got[0] != "shared_routes" {
-		t.Fatalf("artifact still referenced by second watch must survive, got %v", got)
+	if got := savedQueryArtifactNames(t, db); len(got) != 0 {
+		t.Fatalf("deleting one watch created a query artifact, got %v", got)
 	}
 
 	if _, err := cp.mutateRow(ctx, core.ManagedMutationRoot{
@@ -1019,7 +1018,7 @@ func TestDeleteWatchRemovesRegisteredSavedQueryArtifact(t *testing.T) {
 		t.Fatalf("delete second watch: %v", err)
 	}
 	if got := savedQueryArtifactNames(t, db); len(got) != 0 {
-		t.Fatalf("deleting the last referencing watch should remove the artifact, got %v", got)
+		t.Fatalf("watch deletion left artifacts, got %v", got)
 	}
 }
 
@@ -1029,9 +1028,6 @@ func TestDeleteWatchPreservesSavedQueryNameArtifact(t *testing.T) {
 		t.Fatalf("initArtifactsBeforeCore: %v", err)
 	}
 	const name = "user_owned_subscription"
-	if err := svc.fs.Put("/queries/"+name+".gql", []byte(cursorOrdersWatchQuery(name))); err != nil {
-		t.Fatalf("save global subscription fixture: %v", err)
-	}
 	startSQLiteWatchCore(t, svc, db)
 	cp := newWatchControlPlane(svc)
 	ctx := contextWithUserRole(artifactUserCtx("user_1"), "analyst")
@@ -1061,83 +1057,17 @@ func TestDeleteWatchPreservesSavedQueryNameArtifact(t *testing.T) {
 	if got := savedQueryArtifactNames(t, db); len(got) != 1 || got[0] != name {
 		t.Fatalf("saved_query_name artifact must survive watch deletion, got %v", got)
 	}
-	preview, err := svc.previewWatchCleanup(ctx, watchCleanupOptions{})
+	// A matching inline operation name must never grant a watch ownership
+	// of a deliberately saved subscription.
+	row, err := cp.mutateRow(ctx, core.ManagedMutationRoot{Table: watchesRootTable, Operation: "insert", Input: map[string]any{"name": "inline", "query": cursorOrdersWatchQuery(name)}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if preview.Counts[watchCleanupReasonOrphanedSavedQueries] != 0 {
-		t.Fatalf("user-owned subscription must not become an orphan candidate: %+v", preview.Candidates)
+	if _, err = cp.mutateRow(ctx, core.ManagedMutationRoot{Table: watchesRootTable, Operation: "delete", Where: map[string]any{"id": row["id"]}}); err != nil {
+		t.Fatal(err)
 	}
-}
-
-func TestWatchCleanupSweepsOrphanedSavedQueryArtifacts(t *testing.T) {
-	db, svc := newSQLiteWatchService(t, 20)
-	if err := svc.initArtifactsBeforeCore(); err != nil {
-		t.Fatalf("initArtifactsBeforeCore: %v", err)
-	}
-	startSQLiteWatchCore(t, svc, db)
-	cp := newWatchControlPlane(svc)
-	ctx := contextWithUserRole(artifactUserCtx("user_1"), "analyst")
-
-	if _, err := cp.mutateRow(ctx, core.ManagedMutationRoot{
-		Table:     watchesRootTable,
-		Operation: "insert",
-		Input: map[string]interface{}{
-			"name":  "live",
-			"query": cursorOrdersWatchQuery("live_routes"),
-		},
-	}); err != nil {
-		t.Fatalf("insert live watch: %v", err)
-	}
-	if _, err := svc.saveUserArtifact(ctx, artifactKindSavedQuery, "stale_routes",
-		`subscription stale_routes { orders(first: 25, after: $cursor) { id } orders_cursor }`,
-		map[string]any{"operation": "subscription", "watch_registered": true}); err != nil {
-		t.Fatalf("save orphan subscription artifact: %v", err)
-	}
-	if _, err := svc.saveUserArtifact(ctx, artifactKindSavedQuery, "user_subscription",
-		`subscription user_subscription { orders(first: 25, after: $cursor) { id } orders_cursor }`,
-		map[string]any{"operation": "subscription"}); err != nil {
-		t.Fatalf("save user subscription artifact: %v", err)
-	}
-	if _, err := svc.saveUserArtifact(ctx, artifactKindSavedQuery, "plain_query",
-		`query plain_query { orders { id } }`,
-		map[string]any{"operation": "query"}); err != nil {
-		t.Fatalf("save plain query artifact: %v", err)
-	}
-
-	preview, err := svc.previewWatchCleanup(ctx, watchCleanupOptions{})
-	if err != nil {
-		t.Fatalf("previewWatchCleanup: %v", err)
-	}
-	orphanID := artifactID("user_1", artifactKindSavedQuery, "stale_routes")
-	candidates := preview.Candidates[watchCleanupReasonOrphanedSavedQueries]
-	if preview.Counts[watchCleanupReasonOrphanedSavedQueries] != 1 || len(candidates) != 1 {
-		t.Fatalf("orphaned saved query candidates = %+v", preview.Candidates)
-	}
-	if candidates[0].ID != orphanID || candidates[0].Name != "stale_routes" ||
-		candidates[0].Kind != "saved_query" || candidates[0].Action != "delete_artifact" {
-		t.Fatalf("unexpected orphan candidate: %+v", candidates[0])
-	}
-
-	applied, err := svc.applyWatchCleanup(ctx, watchCleanupApplyRequest{
-		Token:   preview.Token,
-		Reasons: []string{watchCleanupReasonOrphanedSavedQueries},
-	})
-	if err != nil {
-		t.Fatalf("applyWatchCleanup: %v", err)
-	}
-	if len(applied.DeletedArtifactIDs) != 1 || applied.DeletedArtifactIDs[0] != orphanID {
-		t.Fatalf("deleted artifact ids = %+v", applied)
-	}
-	if got := savedQueryArtifactNames(t, db); len(got) != 3 || got[0] != "live_routes" || got[1] != "plain_query" || got[2] != "user_subscription" {
-		t.Fatalf("cleanup should only remove the orphaned subscription artifact, got %v", got)
-	}
-	preview, err = svc.previewWatchCleanup(ctx, watchCleanupOptions{})
-	if err != nil {
-		t.Fatalf("preview after apply: %v", err)
-	}
-	if preview.Counts[watchCleanupReasonOrphanedSavedQueries] != 0 {
-		t.Fatalf("orphan candidates should be gone after apply: %+v", preview.Candidates)
+	if got := savedQueryArtifactNames(t, db); len(got) != 1 || got[0] != name {
+		t.Fatalf("inline watch removed user subscription: %v", got)
 	}
 }
 
@@ -1439,7 +1369,7 @@ func TestWatchWebhookSecurityPolicyFlagsUnsafeAllowlist(t *testing.T) {
 
 func TestWatchDeliveryWorkflowRunsUnderOwnerContext(t *testing.T) {
 	db, svc := newSQLiteWatchService(t, 20)
-	svc.conf().MCP.AllowWorkflowExecution = true
+
 	if err := svc.fs.Put("/workflows/notify.js", []byte(`function main(input) {
   return { user: ctx.user_id, role: ctx.user_role, event: input.event.id };
 }`)); err != nil {
@@ -2440,11 +2370,11 @@ func newSQLiteWatchServiceWithDBAndOptions(
 		Sources: []core.SourceConfig{
 			{Name: "app", Kind: "database", Type: "sqlite", Path: dsn, Default: true, Access: core.SourceAccessConfig{Read: core.AccessModeAuthenticated}},
 		},
-		Artifacts: core.ArtifactsConfig{Enabled: true, Source: "app", GlobalsPath: "."},
+		Artifacts: core.ArtifactsConfig{Enabled: true, Source: "app"},
 		Watches:   core.WatchesConfig{Enabled: true, MaxPerOwner: maxPerOwner},
 		Roles:     []core.Role{{Name: "analyst"}},
 	}}
-	conf.ConfigPath = t.TempDir()
+	conf.DataDir = t.TempDir()
 	if configure != nil {
 		configure(conf)
 	}
@@ -2453,23 +2383,21 @@ func newSQLiteWatchServiceWithDBAndOptions(
 	}
 	return db, seedRuntime(&graphjinService{
 
-		fs: newAferoFS(afero.NewMemMapFs(), "/"),
+		fs: &fixtureAssets{},
 	}, runtimeSnapshot{conf: conf, dbs: map[string]*sql.DB{"app": db}})
 }
 
 func startSQLiteWatchCore(t *testing.T, svc *graphjinService, db *sql.DB) {
 	t.Helper()
 	svc.setMetadataDB("app")
-	svc.conf().Core.FS = svc.fs
 	svc.injectInternalStoreRole()
 	artifacts := newArtifactControlPlane(svc)
 	watches := newWatchControlPlane(svc)
 	tasks := newTaskControlPlane(svc)
 	revisions := revisionSignalHandler{service: svc}
 	opts := []core.Option{
-		core.OptionSetFS(svc.fs),
+		core.OptionSetSchemaCache(svc.fs),
 		core.OptionSetDatabases(svc.dbs()),
-		core.OptionSetSavedQuerySaveHook(svc.saveSavedQueryArtifactOrFallback),
 		core.OptionSetReservedRoleAuthorizer(svc.authorizeReservedRole),
 		core.OptionSetManagedQueryHandler("app", revisions),
 		core.OptionSetManagedQueryHandler("app", artifacts),

@@ -6,23 +6,13 @@ doc_kind: "reference"
 weight: 30
 ---
 
-## Auth providers
+## How people sign in
 
-DeepORG supports JWT/OIDC-style config, JWKS refresh, static public keys, and header authentication.
+The first person to complete setup becomes the installation administrator. Admins can invite people, reset passwords and assign memberships. After sign-in, a person can switch between the accounts they belong to. Removing membership stops access to that account.
 
-```yaml
-auth:
-  type: jwt
-  jwt:
-    jwks_url: https://issuer.example.com/.well-known/jwks.json
-    audience: graphjin
-```
+## How source permissions work
 
-{{< svg "auth-modes" "DeepORG authentication and authorization modes" >}}
-
-## Identity mapping in source mode
-
-Source mode centralizes common identity claims and then generates the lower-level filters and presets DeepORG already enforces in the compiler:
+DeepORG uses the verified user and account when it evaluates a query. You can map trusted identity claims to source permissions in the [stored settings](/configure/how-it-works/).
 
 ```yaml
 identity:
@@ -55,26 +45,7 @@ Roles can come from SQL or GraphQL role queries. GraphQL role queries return fie
 
 ## Table permissions
 
-Per-table role rules control query, insert, update, upsert, and delete operations. Rules can set limits, filters, column allow/block lists, presets, and operation blocks.
-
-```yaml
-roles:
-  - name: user
-    tables:
-      - name: products
-        query:
-          filters:
-            - "{ owner_id: { eq: $user_id } }"
-          columns: ["id", "name", "price"]
-        insert:
-          columns: ["name", "price"]
-          presets:
-            owner_id: "$user_id"
-        delete:
-          block: true
-```
-
-In source mode, do not mix user-written `roles[].tables` rules with `sources:`. Migrate repeated account filters to `sources[].access` and keep legacy role table rules for database-only legacy configs.
+Set access rules under `sources[].access`. Use grants to restrict which rows and columns a role can read. For instance, a support role may read customer names and ticket status without seeing payment details. DeepORG rejects the old `roles[].tables` format.
 
 ## Column and aggregate enforcement
 

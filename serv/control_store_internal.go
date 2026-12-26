@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/dosco/graphjin/core/v3"
+	"github.com/dosco/graphjin/core/v4"
 )
 
 const graphjinInternalStoreRole = "__graphjin_internal_store"
@@ -102,10 +102,7 @@ func (s *graphjinService) injectInternalStoreRoleInto(coreConf *core.Config) {
 	// prefix elsewhere), so every other role gets an explicit fail-closed
 	// block — otherwise a public/authenticated source access mode would let
 	// callers read the raw rows and bypass owner scoping.
-	blockRoles := []string{"anon", "user"}
-	if s.conf().Core.IsSourcesUsed() {
-		blockRoles = sourceModeSystemRoleNames(s.conf())
-	}
+	blockRoles := sourceModeSystemRoleNames(s.conf())
 	for _, role := range coreConf.Roles {
 		blockRoles = append(blockRoles, role.Name)
 	}
@@ -301,17 +298,22 @@ func (s *graphjinService) internalStoreGraphQL(ctx context.Context, query string
 // The statement must be safe to run again after a busy error, which every
 // single autocommit statement is: a busy statement wrote nothing.
 func (s *graphjinService) internalStoreExec(ctx context.Context, db *sql.DB, dbType, query string, args ...any) (sql.Result, error) {
-	attempts := 1
-	if dbType == "sqlite" {
-		attempts = internalStoreSQLiteBusyMaxAttempts
-	}
+	return storeWithBusyRetry(ctx, dbType, func() (sql.Result, error) {
+		return db.ExecContext(ctx, query, args...)
+	})
+}
+
+// storeWithBusyRetry is only for reads and writes safe to repeat in full.
+// Never retry a single statement in the middle of a transaction.
+func storeWithBusyRetry[T any](ctx context.Context, dbType string, run func() (T, error)) (T, error) {
 	for attempt := 0; ; attempt++ {
-		res, err := db.ExecContext(ctx, query, args...)
-		if err == nil || !isInternalStoreSQLiteBusyError(err) || attempt == attempts-1 {
-			return res, err
+		result, err := run()
+		if err == nil || (dbType != "sqlite" && dbType != "sqlite3") || attempt+1 == internalStoreSQLiteBusyMaxAttempts || !isInternalStoreSQLiteBusyError(err) {
+			return result, err
 		}
 		if err := waitInternalStoreSQLiteRetry(ctx, internalStoreSQLiteBusyDelay(attempt)); err != nil {
-			return nil, err
+			var zero T
+			return zero, err
 		}
 	}
 }

@@ -9,8 +9,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/dosco/graphjin/core/v3"
-	"github.com/dosco/graphjin/serv/v3"
+	"github.com/dosco/graphjin/core/v4"
+	"github.com/dosco/graphjin/serv/v4"
 )
 
 func TestOutputSQL_CreateTable(t *testing.T) {
@@ -35,7 +35,7 @@ func TestReadProjectSchemaDDLPrefersCanonicalDDL(t *testing.T) {
 	defer func() { cpath = oldCpath }()
 	cpath = t.TempDir()
 
-	if err := os.WriteFile(filepath.Join(cpath, core.LegacySchemaGraphQLFile), []byte("legacy"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(cpath, "db.graphql"), []byte("legacy"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(cpath, core.SchemaDDLFile), []byte("canonical"), 0o644); err != nil {
@@ -54,24 +54,15 @@ func TestReadProjectSchemaDDLPrefersCanonicalDDL(t *testing.T) {
 	}
 }
 
-func TestReadProjectSchemaDDLFallsBackToLegacyGraphQL(t *testing.T) {
-	oldCpath := cpath
-	defer func() { cpath = oldCpath }()
+func TestReadProjectSchemaDDLIgnoresLegacyGraphQL(t *testing.T) {
+	oldPath := cpath
 	cpath = t.TempDir()
-
-	if err := os.WriteFile(filepath.Join(cpath, core.LegacySchemaGraphQLFile), []byte("legacy"), 0o644); err != nil {
+	t.Cleanup(func() { cpath = oldPath })
+	if err := os.WriteFile(filepath.Join(cpath, "db.graphql"), []byte("legacy"), 0600); err != nil {
 		t.Fatal(err)
 	}
-
-	data, path, err := readProjectSchemaDDL()
-	if err != nil {
-		t.Fatalf("readProjectSchemaDDL: %v", err)
-	}
-	if string(data) != "legacy" {
-		t.Fatalf("data = %q, want legacy", data)
-	}
-	if filepath.Base(path) != core.LegacySchemaGraphQLFile {
-		t.Fatalf("path = %q, want %s", path, core.LegacySchemaGraphQLFile)
+	if _, _, err := readProjectSchemaDDL(); !os.IsNotExist(err) {
+		t.Fatalf("expected missing db.ddl, got %v", err)
 	}
 }
 
@@ -228,18 +219,18 @@ func TestIsMultiDBMode(t *testing.T) {
 	// isMultiDBMode should handle nil gracefully or we need to init conf
 	// For safety, let's initialize a minimal conf
 	conf = &serv.Config{}
-	conf.Databases = nil
+	conf.Resolved.Databases = nil
 
 	if isMultiDBMode() {
 		t.Error("expected false when Databases is nil")
 	}
 
-	conf.Databases = map[string]core.DatabaseConfig{}
+	conf.Resolved.Databases = map[string]core.DatabaseConfig{}
 	if isMultiDBMode() {
 		t.Error("expected false when Databases is empty")
 	}
 
-	conf.Databases = map[string]core.DatabaseConfig{
+	conf.Resolved.Databases = map[string]core.DatabaseConfig{
 		"primary": {Type: "postgres"},
 	}
 	if !isMultiDBMode() {

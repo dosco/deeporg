@@ -11,9 +11,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dosco/graphjin/core/v3"
-	"github.com/dosco/graphjin/serv/v3"
-	"github.com/dosco/graphjin/tests/v3/hostedemu"
+	"github.com/dosco/graphjin/core/v4"
+	"github.com/dosco/graphjin/serv/v4"
+	"github.com/dosco/graphjin/tests/v4/hostedemu"
 )
 
 func TestDiscoveryUsesBatchMetadataForLargeCatalog(t *testing.T) {
@@ -37,8 +37,7 @@ func TestDiscoveryUsesBatchMetadataForLargeCatalog(t *testing.T) {
 
 	start := time.Now()
 	gj, err := core.NewGraphJin(&core.Config{
-		DBType:               "snowflake",
-		DisableAllowList:     true,
+		Sources:              []core.SourceConfig{{Name: core.DefaultDBName, Kind: "database", Type: "snowflake", Access: core.SourceAccessConfig{Read: core.AccessModePublic}}},
 		DBSchemaPollDuration: -1,
 	}, db)
 	if err != nil {

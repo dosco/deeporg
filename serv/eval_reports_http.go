@@ -9,8 +9,8 @@ import (
 	"strings"
 	"time"
 
-	gjeval "github.com/dosco/graphjin/agent/v3/eval"
-	"github.com/dosco/graphjin/auth/v3"
+	gjeval "github.com/dosco/graphjin/agent/v4/eval"
+	"github.com/dosco/graphjin/auth/v4"
 )
 
 const evalReportsCapability = "eval.reports"
@@ -202,7 +202,7 @@ func evalReportsRequestRunID(requestPath string) (string, bool, bool) {
 }
 
 func evalReportsConfigured(conf *Config) bool {
-	if conf == nil || conf.Serv.Production || effectiveMode(conf) == modeProd {
+	if !conf.agenticSurfaceEnabled() {
 		return false
 	}
 	return !strings.EqualFold(strings.TrimSpace(conf.Serv.EvalStateDir), "off")
@@ -225,7 +225,10 @@ func resolveEvalReportsStateDir(conf *Config) (string, error) {
 	if conf != nil {
 		configured = strings.TrimSpace(conf.Serv.EvalStateDir)
 	}
-	base := securityConfigPath(conf)
+	base := "."
+	if conf != nil && conf.DataDir != "" {
+		base = conf.DataDir
+	}
 	path := configured
 	if path == "" {
 		path = gjeval.DefaultStateDir

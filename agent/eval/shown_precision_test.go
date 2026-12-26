@@ -3,7 +3,7 @@ package eval
 import (
 	"testing"
 
-	gjagent "github.com/dosco/graphjin/agent/v3"
+	gjagent "github.com/dosco/graphjin/agent/v4"
 )
 
 // The 2028.9 run failed every attempt at an average whose exact value is

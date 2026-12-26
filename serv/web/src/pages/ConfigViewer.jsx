@@ -6,13 +6,12 @@ import { DataErrorState, EmptyState, LoadingState, Metric, PageHeader, Panel } f
 
 const configQuery = `query ConfigViewer {
   current: gj_config(id: "current") {
-    id sources_used config_path active_database sources databases relationships tables roles blocklist functions resolvers mcp config_json redacted_paths updated_at catalog_revision
+    id active_database sources relationships tables roles blocklist functions resolvers mcp config_json redacted_paths updated_at catalog_revision
   }
 }`;
 
 const sections = [
   ["Sources", "sources"],
-  ["Databases", "databases"],
   ["Roles", "roles"],
   ["Tables", "tables"],
   ["Relationships", "relationships"],
@@ -38,7 +37,7 @@ const ConfigViewer = () => {
     <div className="grid max-w-6xl gap-6">
       <PageHeader
         title="Config"
-        description={row?.config_path ? `${row.config_path} · secrets redacted` : "Secrets are redacted."}
+        description="Settings are stored in the database. Secrets are redacted."
       />
 
       {isLoading ? (
@@ -53,7 +52,7 @@ const ConfigViewer = () => {
         <>
           <div className="grid grid-cols-2 gap-x-8 gap-y-2 xl:grid-cols-4">
             <Metric label="Active DB" value={row.active_database || "none"} />
-            <Metric label="Sources" value={row.sources_used ? "On" : "Off"} />
+            <Metric label="Sources" value={parseJSON(row.sources, []).length} />
             <Metric label="Catalog" value={row.catalog_revision ? "Ready" : "Pending"} detail={row.catalog_revision ? row.catalog_revision.slice(0, 12) : undefined} />
             <Metric label="Redacted" value={redactedPaths.length} detail={row.updated_at ? `updated ${relativeTime(row.updated_at)}` : undefined} />
           </div>

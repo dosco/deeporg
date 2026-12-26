@@ -1,5 +1,7 @@
 # GraphJin Core Design & Architecture
 
+See [Embedding the Go compiler](GO.md) for the version 4 setup and identity contract.
+
 GraphJin is an engine that automatically compiles GraphQL requests into highly optimized SQL queries. It avoids the N+1 problem by generating a single SQL query for complex, nested GraphQL requests, while respecting permissions and relationships.
 
 ## High-Level Architecture
@@ -7,9 +9,9 @@ GraphJin is an engine that automatically compiles GraphQL requests into highly o
 The core logic resides in the `core` package, which orchestrates the entire lifecycle of a request:
 
 1.  **API Layer (`core/api.go`)**: Entry point for the library.
-    -   `NewGraphJin(conf *Config, db *sql.DB)`: Initializes the engine, triggers schema discovery, and pre-calculates the allow list if in production.
-    -   `GraphJin.GraphQL(ctx, query, vars, rc)`: The main execution entry point. Handles APQ caching, parses the query, checks the allow-list, and delegates to the internal compilers.
-    -   `GraphJin.Reload()`: Re-runs schema discovery (useful in dev mode or after schema changes).
+    -   `NewGraphJin(conf *Config, db *sql.DB)` validates source declarations, discovers the schema and prepares per-source compilers.
+    -   `GraphJin.GraphQL(ctx, query, vars, rc)` compiles the supplied query text and evaluates it with the current request identity.
+    -   `GraphJin.Reload()` refreshes the schema after a database change.
 
 2.  **Engine (`core/core.go`)**: Manages the state, schema discovery, and compiler initialization. It holds the `graphjinEngine` struct which contains:
     -   `dbinfo`: Raw database metadata.
@@ -46,7 +48,7 @@ The core logic resides in the `core` package, which orchestrates the entire life
 ### 1. Core API (`core/api.go`)
 -   **GraphJin Struct**: The main handle for the library. Thread-safe and designed to be initialized once.
 -   **NewGraphJin**: Factory function that triggers schema discovery (`sdata`) and prepares the compilers.
--   **GraphQL**: The main execution method. It handles caching (APQ), allow-listing, and delegates the actual processing to the internal pipeline.
+-   **GraphQL** passes the operation text, variables and trusted request identity into the compiler.
 
 ### 2. Schema Metadata (`internal/sdata`)
 -   **DBInfo**: Raw metadata including table names, columns, and foreign keys.
@@ -100,7 +102,7 @@ Used for databases that do *not* support Writable CTEs.
 
 1.  **User calls `gj.GraphQL(query)`**.
 2.  **Fast Parse**: The query is quickly scanned to determine the operation name and type.
-3.  **Allow List Check**: In production, the query is checked against a pre-compiled allow list.
+3.  **Access checks** apply the source rules for the current role and bind trusted identity values to the query.
 4.  **QCode Compilation**:
     -   The query is parsed and validated against the `sdata` schema.
     -   A `QCode` object is produced, representing the query plan.
@@ -117,21 +119,7 @@ Used for databases that do *not* support Writable CTEs.
 
 ## Schema Management
 
-GraphJin offers a hybrid approach to database schema management:
-
-### 1. Runtime Discovery (Default)
-By default, GraphJin inspects the database at startup (`sdata.GetDBInfo`) to build its internal graph. This is zero-config but requires a database connection at init time.
-
-### 2. Schema Bootstrapping (`EnableSchema`)
-To improve startup time and remove the DB dependency during initialization (e.g., for serverless or testing):
--   **Generation (Dev)**: In development (`Production: false`), if `EnableSchema` is set, GraphJin discovers the schema and saves it to a `db.ddl` file.
--   **Bootstrapping (Prod)**: In production, it reads `db.ddl` (parsed by `qcode`) to hydrate the `DBInfo` struct, bypassing the expensive DB inspection. Legacy `db.graphql` remains a fallback when `db.ddl` is absent.
-
-### 3. Auto-Migration
-The `core/internal/migrate` package provides capabilities to:
--   Compare the "current" schema (from DB) against an "expected" schema (from `db.ddl`, `schema-ddl/<source>.ddl`, or code).
--   Generate SQL operations (`CREATE TABLE`, `ALTER TABLE`, etc.) to align the database with the expected state.
--   This enables a "code-first" or "schema-first" workflow where changes in the GraphJin schema definition can propagate to the database.
+The engine discovers schema metadata from connected sources. The service can supply a `SchemaCache` to reuse discovery snapshots. These snapshots contain schema metadata only. Source declarations and access rules come from the active configuration.
 
 ## Testing Architecture
 
@@ -156,33 +144,3 @@ Many tests use Go's `Example` function pattern.
 ### 4. Core Logic Tests
 -   **`core_test.go`**: Tests configuration, allow-listing, APQ, and error handling.
 -   **Internal Packages**: Some internal packages (like `qcode`) have their own unit tests, but the heavy lifting is done in the top-level integration tests.
-
-## 8. Offline Mock Testing
-
-The "Offline Mock Testing Driver" enables "Database-less Testing," allowing GraphJin to be initialized and queried without a running database instance. This is useful for CI/CD pipelines, instant unit tests, and client-side integration verification.
-
-### 1. Configuration
-A new boolean flag `MockDB` is added to the `Config` struct.
-- **Enabled (`true`)**: Signals GraphJin to skip database discovery and connection establishment effectively running in an "air-gapped" mode regarding data storage.
-
-### 2. Initialization
-- **Schema Loading**: Instead of introspecting a live database, GraphJin expects a `db.ddl` file (the same GraphJin DDL format used by `EnableSchema` for bootstrapping). It parses this file to build the internal `sdata.DBInfo` and `sdata.DBSchema` structures.
-- **Connection Bypass**: The validation logic permits the `sql.DB` handle to be `nil` when `MockDB` is set.
-
-### 3. Execution Interception
-The `compileAndExecute` method in `gstate.go` checks the `MockDB` flag.
-- **Normal Flow**: Compile to SQL -> Get DB Conn -> Execute SQL -> Return JSON.
-- **Mock Flow**: Compile to QCode -> **Call `executeMock`** -> Generate Mock Data -> Return JSON.
-
-### 4. Mock Data Generation (`core/mock.go`)
-The `executeMock` function requires no SQL generation. Instead, it performs a depth-first traversal of the compiled `QCode` tree:
-
-1.  **Select Traversal**: Iterates through the selected fields and relationships defined in the query.
-2.  **Type-Based Generation**: Generates deterministic or semi-random dummy data based on the column type defined in the schema:
-    -   `Integer`/`Float`: Returns numeric sequences (e.g., based on array index).
-    -   `String`: Returns pattern-based strings (e.g., `mock_<fieldname>_<index>`).
-    -   `Boolean`: Returns alternating values.
-    -   `Timestamp`: Returns the current time.
-3.  **Recursion**: Recursively generates data for nested objects and lists, respecting the structure of the request (e.g., returning arrays for one-to-many relationships).
-
-This approach ensures that the returned JSON strictly adheres to the requested shape and scalar types, allowing clients to validate their parsing logic without the overhead of a real database.

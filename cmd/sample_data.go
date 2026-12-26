@@ -61,13 +61,11 @@ func buildSampleData(dir string) (string, error) {
 		return "", fmt.Errorf("extract the sample project: %w", err)
 	}
 
-	// The demo project is a config directory in the legacy flow.
-	if err := os.Setenv("GO_ENV", "dev"); err != nil {
+	cpath = dir
+	conf, err = demoConfig(dir)
+	if err != nil {
 		return "", err
 	}
-	cpath = dir
-	conf = nil
-	setup(cpath)
 
 	ctx, cancel := context.WithTimeout(context.Background(), sampleDataTimeout)
 	defer cancel()

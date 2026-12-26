@@ -1,6 +1,6 @@
 package catalog
 
-import "github.com/dosco/graphjin/core/v3/whereop"
+import "github.com/dosco/graphjin/core/v4/whereop"
 
 type Feature struct {
 	ID             string

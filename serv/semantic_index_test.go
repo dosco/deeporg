@@ -14,8 +14,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dosco/graphjin/core/v3"
-	"github.com/spf13/afero"
+	"github.com/dosco/graphjin/core/v4"
 	"go.uber.org/zap/zaptest"
 	_ "modernc.org/sqlite"
 )
@@ -323,12 +322,15 @@ func TestSemanticIndexIncrementalReuseAndWarmLoad(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
+	// Keep both schema changes and discovery on one SQLite connection.
+	// A pooled connection may still have the schema from before ADD COLUMN.
+	db.SetMaxOpenConns(1)
 	if _, err := db.Exec(`CREATE TABLE metrics (id INTEGER PRIMARY KEY, revenue NUMERIC, recorded_at TIMESTAMP)`); err != nil {
 		t.Fatal(err)
 	}
-	fs := newAferoFS(afero.NewMemMapFs(), "/")
-	coreConf := &core.Config{DBType: "sqlite", DisableAllowList: true}
-	gj, err := core.NewGraphJin(coreConf, db, core.OptionSetFS(fs), core.OptionSetDBSchemaWatcherDisabled(true))
+	fs := &fixtureAssets{}
+	coreConf := &core.Config{Sources: []core.SourceConfig{{Name: "default", Kind: "database", Type: "sqlite", Access: core.SourceAccessConfig{Read: "public"}}}}
+	gj, err := core.NewGraphJin(coreConf, db, core.OptionSetSchemaCache(fs), core.OptionSetDBSchemaWatcherDisabled(true))
 	if err != nil {
 		t.Fatalf("new core: %v", err)
 	}

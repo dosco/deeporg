@@ -1,7 +1,6 @@
 package core
 
 import (
-	"context"
 	"database/sql"
 	"testing"
 
@@ -22,7 +21,7 @@ func TestNullLiteralWritesSQLNullSQLite(t *testing.T) {
 INSERT INTO notes VALUES (1, 'kept', 3);`); err != nil {
 		t.Fatal(err)
 	}
-	gj, err := NewGraphJin(&Config{DBType: "sqlite", DisableAllowList: true}, db)
+	gj, err := NewGraphJin(&Config{Sources: []SourceConfig{{Name: "default", Kind: "database", Type: "sqlite", Access: SourceAccessConfig{Read: "authenticated", Write: "authenticated"}}}}, db)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -38,7 +37,7 @@ INSERT INTO notes VALUES (1, 'kept', 3);`); err != nil {
 		`mutation { notes(where: { id: { eq: 1 } }, update: { body: null, score: null }) { id } }`,
 		`mutation { notes(insert: { id: 2, body: null, score: null }) { id } }`,
 	} {
-		if _, err := gj.GraphQL(context.Background(), q, nil, nil); err != nil {
+		if _, err := gj.GraphQL(mutationContext(t), q, nil, nil); err != nil {
 			t.Fatalf("%s: %v", q, err)
 		}
 	}
@@ -48,7 +47,7 @@ INSERT INTO notes VALUES (1, 'kept', 3);`); err != nil {
 		}
 	}
 	// A string that spells null is still a string.
-	if _, err := gj.GraphQL(context.Background(), `mutation { notes(where: { id: { eq: 1 } }, update: { body: "null" }) { id } }`, nil, nil); err != nil {
+	if _, err := gj.GraphQL(mutationContext(t), `mutation { notes(where: { id: { eq: 1 } }, update: { body: "null" }) { id } }`, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	if body, _ := stored(1); body != "'null'" {

@@ -1,33 +1,34 @@
 ---
-title: "Sources Mode"
+title: "Sources"
 description: "Configure named sources and capabilities for databases, files, APIs, code, and system surfaces."
 nav_group: "configure"
 doc_kind: "reference"
 weight: 10
 ---
 
-## Source shape
+## How to connect a source
+
+Open **Admin → Setup** to connect a database. DeepORG keeps the connection and its access rules in the installation database. A fresh installation has an empty list of sources.
+
+Here is one entry in the [stored settings](/configure/how-it-works/).
 
 ```yaml
 sources:
-  - name: primary
+  - name: orders
     kind: database
     type: postgres
-    database:
-      url: ${DATABASE_URL}
-    capabilities:
-      data.read: true
-      data.write: true
+    host: db.internal
+    dbname: orders
+    user: reports
+    read_only: true
+    access:
+      read: authenticated
 ```
 
-Sources mode is the configuration model for multi-source and agentic deployments. It keeps ownership, capabilities, read-only defaults, and reload behavior tied to the source that changed.
+Use `kind: code` for a code index, `kind: file` for documents, or `kind: api` for an API with an inline OpenAPI document. Each source has its own capabilities and access rules. You can [connect several databases](/integrations/multi-database/) in the same installation.
 
-## Capability registry
+## How access works
 
-New `sources[].capabilities` keys must come from the central registry in `core/sourcecap`. Catalog, security, MCP, and defaults should consume that registry rather than introducing one-off strings.
+DeepORG checks the signed-in person’s membership in the selected account. Use [source access rules](/configure/auth-rbac/) to limit the rows and columns they can read. Saving a query gives it a name. Access is checked again every time someone runs it.
 
-## Migration notes
-
-The deprecated top-level database spelling still works, but new source-aware deployments should use named sources.
-
-See the canonical migration reference in `docs/SOURCE-MODE-MIGRATION.md`.
+DeepORG 4 requires every provider to appear in `sources`. It rejects the older top-level `database` and `databases` settings.

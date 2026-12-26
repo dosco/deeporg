@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/dosco/graphjin/core/v3"
+	"github.com/dosco/graphjin/core/v4"
 )
 
 // A failed payments insert with created_at (real column: recorded_at) retried

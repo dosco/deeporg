@@ -12,8 +12,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/dosco/graphjin/auth/v3"
-	"github.com/dosco/graphjin/core/v3"
+	"github.com/dosco/graphjin/auth/v4"
+	"github.com/dosco/graphjin/core/v4"
 )
 
 const (
@@ -47,7 +47,7 @@ type routineAudienceRequest struct {
 
 func (s *graphjinService) canUseTeamReports(ctx context.Context) bool {
 	return s.storeBacked() && s.watchesEnabled() && s.notificationsEnabled() && isLocalAccountContext(ctx) &&
-		workAccountID(ctx) == "" && !isAgentCaller(ctx) &&
+		s.localHomeContext(ctx) && !isAgentCaller(ctx) &&
 		s.nativeSystemRootAccess(ctx, notificationsRootTable, systemActionRead)
 }
 
@@ -66,7 +66,7 @@ func (s1 *HttpService) routineTeamDelivery(ah auth.HandlerFunc) http.Handler {
 			return
 		}
 		routine, err := s.reviewedRoutine(ctx, id)
-		owner, _ := ctx.Value(localAccountKey{}).(string)
+		owner, _ := localWorkOwner(ctx)
 		if err != nil || routine.Owner != owner || !routine.owned(ctx) ||
 			!s.nativeSystemRootAccess(ctx, watchesRootTable, systemActionRead) {
 			writeJSONStatus(w, http.StatusNotFound, map[string]string{"error": "Routine delivery is unavailable."})
@@ -134,11 +134,11 @@ func (s *graphjinService) reviewedRoutine(ctx context.Context, id string) (*huma
 		return nil, err
 	}
 	if q == nil || q.RoutineSetup == nil || q.RoutineSetup.LocalOwnerCreated == 0 || q.Status != reviewDone ||
-		q.Account != "" || q.Namespace != "" || q.Answer != firstRoutineApprove || q.RoutineSetup.WatchID != id ||
+		q.Namespace != "" || q.Answer != firstRoutineApprove || q.RoutineSetup.WatchID != id ||
 		!matchesFirstRoutineWatch(watch, *q) || q.RoutineSetup.Plan.Query != stringMapValue(watch, "query") {
 		return nil, errReviewAccess
 	}
-	owner, err := s.accounts.current(ctx, q.Owner)
+	owner, err := s.localWorkLogin(ctx, q.Owner, q.Account)
 	if err != nil {
 		return nil, err
 	}
@@ -192,29 +192,31 @@ func (s *graphjinService) setRoutineAudience(ctx context.Context, routine *human
 		if !validAccountEmail(email) {
 			return nil, errors.New("Enter the account email for each teammate.")
 		}
-		id := accountID(email)
-		if seen[id] || id == routine.Owner {
+		if seen[email] {
 			return nil, errors.New("Choose each teammate once. Your own reports already appear in Inbox.")
 		}
-		seen[id] = true
-		if i := slices.IndexFunc(previous.Recipients, func(p routineRecipient) bool { return p.ID == id }); i >= 0 {
+		seen[email] = true
+		if i := slices.IndexFunc(previous.Recipients, func(p routineRecipient) bool { return p.Email == email }); i >= 0 {
 			// Keep the original grant. A recreated account needs an explicit
 			// removal and a new grant and cannot read old notifications.
 			next.Recipients = append(next.Recipients, previous.Recipients[i])
 			continue
 		}
-		person, err := s.accounts.current(ctx, id)
+		person, id, err := s.localRecipient(ctx, email)
+		if id != "" && id == routine.Owner {
+			return nil, errors.New("Your own reports already appear in Inbox.")
+		}
 		if err != nil || person == nil || person.Disabled {
 			return nil, errors.New("Each recipient needs an active account on this server.")
 		}
 		rt := s.runtime()
 		if ownerScope == "" {
-			ownerCtx, err := s.firstRoutineRunContext(ctx, routine.Owner, "", "", setup.LocalOwnerCreated, setup.LocalOwnerInstance)
+			ownerCtx, err := s.firstRoutineRunContext(ctx, routine.Owner, "", routine.Account, setup.LocalOwnerCreated, setup.LocalOwnerInstance)
 			if err == nil {
 				ownerScope = s.currentReportScope(ownerCtx, rt, setup.Plan.Query)
 			}
 		}
-		if !s.recipientCanReadReport(ctx, rt, person, setup.Plan.Query, ownerScope) {
+		if !s.recipientCanReadReport(ctx, rt, person, id, routine.Account, setup.Plan.Query, ownerScope) {
 			return nil, errors.New("Each new recipient needs access to the same calculation. Check their data access and try again.")
 		}
 		next.Recipients = append(next.Recipients, routineRecipient{
@@ -274,19 +276,19 @@ func (s *graphjinService) currentReportScope(ctx context.Context, rt *runtimeSna
 	return scope
 }
 
-func (s *graphjinService) recipientCanReadReport(ctx context.Context, rt *runtimeSnapshot, person *localAccount, query, scope string) bool {
+func (s *graphjinService) recipientCanReadReport(ctx context.Context, rt *runtimeSnapshot, person *localAccount, owner, account, query, scope string) bool {
 	if scope == "" || person == nil || person.Disabled {
 		return false
 	}
 	role := s.localAccountRole(person)
-	reader := s.ownerContext(ctx, person.ID, role, "")
-	return s.nativeSystemRootAccess(reader, notificationsRootTable, systemActionRead) &&
+	reader := s.ownerContext(ctx, owner, role, account)
+	return reader.Err() == nil && s.nativeSystemRootAccess(reader, notificationsRootTable, systemActionRead) &&
 		s.currentReportScope(reader, rt, query) == scope
 }
 
 func (s *graphjinService) routineReportTickAccess(ctx context.Context, def watchRuntimeDefinition, evidence map[string]any) *routineReportAccess {
 	id := stringMapValue(evidence, firstRoutineEvidence)
-	if id == "" || def.AccountID != "" || !s.storeBacked() || int64MapValue(evidence, "routine_setup_local_owner") == 0 {
+	if id == "" || !s.storeBacked() || int64MapValue(evidence, "routine_setup_local_owner") == 0 {
 		return nil
 	}
 	audience, _, err := s.loadRoutineAudience(ctx, id)
@@ -327,7 +329,7 @@ func (s *graphjinService) deliverTeamRoutineReport(ctx context.Context, row map[
 	if err != nil {
 		return err
 	}
-	if access.ReviewID != routine.ID || !matchesThreadOwner(row, routine.Owner, "") {
+	if access.ReviewID != routine.ID || !matchesThreadOwner(row, routine.Owner, routine.Account) {
 		return nil
 	}
 	audience, _, err := s.loadRoutineAudience(ctx, access.ReviewID)
@@ -338,7 +340,7 @@ func (s *graphjinService) deliverTeamRoutineReport(ctx context.Context, row map[
 	query := routine.RoutineSetup.Plan.Query
 	_, hasValue := mapFromAny(parseJSONValue(event.DataJSON))["value"]
 	if !hasValue {
-		s.notifyTeamReportIssue(ctx, event.OwnerID, event.WatchID, event.ID, "The scheduled reading could not be shared. Check the routine in Watches.")
+		s.notifyTeamReportIssue(ctx, event.OwnerID, event.AccountID, event.WatchID, event.ID, "The scheduled reading could not be shared. Check the routine in Watches.")
 		return nil
 	}
 	skipped := false
@@ -346,32 +348,32 @@ func (s *graphjinService) deliverTeamRoutineReport(ctx context.Context, row map[
 		if !slices.Contains(access.Grants, member.Grant) {
 			continue
 		}
-		person, err := s.accounts.current(ctx, member.ID)
+		person, err := s.localWorkLogin(ctx, member.ID, routine.Account)
 		if err != nil {
 			return err
 		}
-		if !person.matchesInstance(member.Created, member.InstanceID) || !s.recipientCanReadReport(ctx, rt, person, query, access.Scope) {
+		if !person.matchesInstance(member.Created, member.InstanceID) || !s.recipientCanReadReport(ctx, rt, person, member.ID, routine.Account, query, access.Scope) {
 			skipped = true
 			continue
 		}
 		key := teamReportNoticeKey(event.ID, member.Grant)
 		if err := s.storeNotification(ctx, notification{
-			OwnerID: member.ID, Kind: notificationTeamReport, RefKind: "watch_event", RefID: event.ID, DedupeKey: key,
+			OwnerID: member.ID, AccountID: routine.Account, Kind: notificationTeamReport, RefKind: "watch_event", RefID: event.ID, DedupeKey: key,
 			Title: "A team routine report is ready",
-			Link:  "/user/inbox?report=" + notificationID(member.ID, "", key),
+			Link:  "/user/inbox?report=" + notificationID(member.ID, routine.Account, key),
 		}, time.Now()); err != nil {
 			return err
 		}
 	}
 	if skipped {
-		s.notifyTeamReportIssue(ctx, event.OwnerID, event.WatchID, event.ID, "One or more recipients no longer have access to the report’s calculation. Check the recipient list.")
+		s.notifyTeamReportIssue(ctx, event.OwnerID, event.AccountID, event.WatchID, event.ID, "One or more recipients no longer have access to the report’s calculation. Check the recipient list.")
 	}
 	return nil
 }
 
-func (s *graphjinService) notifyTeamReportIssue(ctx context.Context, owner, watchID, eventID, body string) {
+func (s *graphjinService) notifyTeamReportIssue(ctx context.Context, owner, account, watchID, eventID, body string) {
 	s.notify(ctx, notification{
-		OwnerID: owner, Kind: notificationTeamReportIssue, Severity: notificationSeverityWarning,
+		OwnerID: owner, AccountID: account, Kind: notificationTeamReportIssue, Severity: notificationSeverityWarning,
 		Title: "Routine delivery needs attention", Body: body, RefKind: "watch", RefID: watchID,
 		Link: "/user/watches?watch_id=" + watchID, DedupeKey: "team_routine_issue:" + eventID,
 	})
@@ -381,8 +383,8 @@ func (s *graphjinService) openTeamRoutineReport(ctx context.Context, notice map[
 	if !s.canUseTeamReports(ctx) {
 		return nil, errReviewAccess
 	}
-	viewer, _ := ctx.Value(localAccountKey{}).(string)
-	if !matchesThreadOwner(notice, viewer, "") {
+	viewer, _ := localWorkOwner(ctx)
+	if !matchesThreadOwner(notice, viewer, workAccountID(ctx)) {
 		return nil, errReviewAccess
 	}
 	eventID := stringMapValue(notice, "ref_id")
@@ -395,7 +397,7 @@ func (s *graphjinService) openTeamRoutineReport(ctx context.Context, notice map[
 		return nil, err
 	}
 	access := reportEventAccess(row)
-	if access.ReviewID != routine.ID || !matchesThreadOwner(row, routine.Owner, "") {
+	if routine.Account != workAccountID(ctx) || access.ReviewID != routine.ID || !matchesThreadOwner(row, routine.Owner, routine.Account) {
 		return nil, errReviewAccess
 	}
 	audience, _, err := s.loadRoutineAudience(ctx, access.ReviewID)
@@ -407,19 +409,19 @@ func (s *graphjinService) openTeamRoutineReport(ctx context.Context, notice map[
 		return nil, errReviewAccess
 	}
 	member := audience.Recipients[i]
-	ids := notificationDedupeIDs(viewer, "", teamReportNoticeKey(eventID, member.Grant))
+	ids := notificationDedupeIDs(viewer, routine.Account, teamReportNoticeKey(eventID, member.Grant))
 	if localAccountInstance(ctx) != member.InstanceID || !slices.Contains(ids, stringMapValue(notice, "id")) || !slices.Contains(access.Grants, member.Grant) {
 		return nil, errReviewAccess
 	}
-	person, err := s.accounts.current(ctx, viewer)
+	person, err := s.localWorkLogin(ctx, viewer, routine.Account)
 	rt := s.runtime()
 	plan := routine.RoutineSetup.Plan
 	if err != nil || !person.matchesInstance(member.Created, member.InstanceID) ||
-		s.localAccountRole(person) != runtimeRoleClass(ctx) || !s.recipientCanReadReport(ctx, rt, person, plan.Query, access.Scope) {
+		s.localAccountRole(person) != runtimeRoleClass(ctx) || !s.recipientCanReadReport(ctx, rt, person, viewer, routine.Account, plan.Query, access.Scope) {
 		return nil, errReviewAccess
 	}
 	// The live read also checks the connected database's current permissions.
-	reader, err := s.firstRoutineRunContext(ctx, viewer, "", "", member.Created, member.InstanceID)
+	reader, err := s.firstRoutineRunContext(ctx, viewer, "", routine.Account, member.Created, member.InstanceID)
 	if err != nil {
 		return nil, errReviewAccess
 	}
@@ -446,7 +448,7 @@ func (s *graphjinService) openTeamRoutineReport(ctx context.Context, notice map[
 	if err != nil || !slices.Contains(current.Recipients, member) || s.runtime() != rt {
 		return nil, errReviewAccess
 	}
-	currentPerson, err := s.accounts.current(ctx, viewer)
+	currentPerson, err := s.localWorkLogin(ctx, viewer, routine.Account)
 	if err != nil || !currentPerson.matchesInstance(member.Created, member.InstanceID) || currentPerson.Role != person.Role {
 		return nil, errReviewAccess
 	}
@@ -462,15 +464,15 @@ func (s *graphjinService) previousTeamRoutineReport(ctx context.Context, viewer,
 		"id owner_id account_id data_json evidence_json", map[string]any{
 			"watch": routine.RoutineSetup.WatchID, "created": stringMapValue(row, "created_at"),
 		})
-	if err != nil || len(rows) != 1 || !matchesThreadOwner(rows[0], routine.Owner, "") {
+	if err != nil || len(rows) != 1 || !matchesThreadOwner(rows[0], routine.Owner, routine.Account) {
 		return nil
 	}
 	access := reportEventAccess(rows[0])
 	if access.ReviewID != current.ReviewID || access.Scope != current.Scope || !slices.Contains(access.Grants, grant) {
 		return nil
 	}
-	ids := notificationDedupeIDs(viewer, "", teamReportNoticeKey(stringMapValue(rows[0], "id"), grant))
-	notice, err := s.notificationForOwnerByIDs(ctx, ids, viewer, "")
+	ids := notificationDedupeIDs(viewer, routine.Account, teamReportNoticeKey(stringMapValue(rows[0], "id"), grant))
+	notice, err := s.notificationForOwnerByIDs(ctx, ids, viewer, routine.Account)
 	if err != nil || stringMapValue(notice, "kind") != notificationTeamReport {
 		return nil
 	}

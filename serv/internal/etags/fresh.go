@@ -4,41 +4,34 @@ import (
 	"net/http"
 	"strings"
 	"time"
-
-	"github.com/go-http-utils/headers"
 )
 
 // IsFresh check whether cache can be used in this HTTP request
 func IsFresh(reqHeader http.Header, resHeader http.Header) bool {
 	isEtagMatched, isModifiedMatched := false, false
-	// cacheControl := reqHeader.Get(headers.CacheControl)
 
-	etag := resHeader.Get(headers.ETag)
-	lastModified := resHeader.Get(headers.LastModified)
+	etag := resHeader.Get("ETag")
+	lastModified := resHeader.Get("Last-Modified")
 
-	// if strings.Contains(cacheControl, "no-cache") {
-	// 	return false
-	// }
-
-	ifNoneMatch := reqHeader.Get(headers.IfNoneMatch)
+	ifNoneMatch := reqHeader.Get("If-None-Match")
 
 	if etag != "" && ifNoneMatch != "" {
 		isEtagMatched = checkEtagNoneMatch(trimTags(strings.Split(ifNoneMatch, ",")), etag)
 	}
 
-	ifMatch := reqHeader.Get(headers.IfMatch)
+	ifMatch := reqHeader.Get("If-Match")
 
 	if etag != "" && ifMatch != "" && !isEtagMatched {
 		isEtagMatched = checkEtagMatch(trimTags(strings.Split(ifMatch, ",")), etag)
 	}
 
-	ifModifiedSince := reqHeader.Get(headers.IfModifiedSince)
+	ifModifiedSince := reqHeader.Get("If-Modified-Since")
 
 	if lastModified != "" && ifModifiedSince != "" {
 		isModifiedMatched = checkModifedMatch(lastModified, ifModifiedSince)
 	}
 
-	ifUnmodifiedSince := reqHeader.Get(headers.IfUnmodifiedSince)
+	ifUnmodifiedSince := reqHeader.Get("If-Unmodified-Since")
 
 	if lastModified != "" && ifUnmodifiedSince != "" && !isModifiedMatched {
 		isModifiedMatched = checkUnmodifedMatch(lastModified, ifUnmodifiedSince)

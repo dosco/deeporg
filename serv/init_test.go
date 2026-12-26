@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dosco/graphjin/core/v3"
+	"github.com/dosco/graphjin/core/v4"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/zap/zaptest"
@@ -27,18 +27,14 @@ func TestIsDatabaseConfigured(t *testing.T) {
 		{
 			name: "connection string provided",
 			conf: &Config{
-				Serv: Serv{
-					DB: Database{ConnString: "postgres://localhost/testdb"},
-				},
+				Core: core.Config{Resolved: core.ResolvedSources{Databases: map[string]core.DatabaseConfig{"main": {ConnString: "postgres://localhost/testdb"}}}},
 			},
 			expected: true,
 		},
 		{
 			name: "host and dbname provided",
 			conf: &Config{
-				Serv: Serv{
-					DB: Database{Host: "localhost", DBName: "testdb"},
-				},
+				Core: core.Config{Resolved: core.ResolvedSources{Databases: map[string]core.DatabaseConfig{"main": {Host: "localhost", DBName: "testdb"}}}},
 			},
 			expected: true,
 		},
@@ -63,10 +59,9 @@ func TestIsDatabaseConfigured(t *testing.T) {
 		{
 			name: "multi-database config provided",
 			conf: &Config{
-				Core: core.Config{
-					Databases: map[string]core.DatabaseConfig{
-						"main": {Type: "postgres", Host: "localhost"},
-					},
+				Core: core.Config{Resolved: core.ResolvedSources{Databases: map[string]core.DatabaseConfig{
+					"main": {Type: "postgres", Host: "localhost"},
+				}},
 				},
 			},
 			expected: true,
@@ -74,9 +69,7 @@ func TestIsDatabaseConfigured(t *testing.T) {
 		{
 			name: "empty multi-database config",
 			conf: &Config{
-				Core: core.Config{
-					Databases: map[string]core.DatabaseConfig{},
-				},
+				Core: core.Config{Resolved: core.ResolvedSources{Databases: map[string]core.DatabaseConfig{}}},
 			},
 			expected: false,
 		},
@@ -85,7 +78,7 @@ func TestIsDatabaseConfigured(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			s := seedRuntime(&graphjinService{}, runtimeSnapshot{conf: tt.conf})
-			result := s.isDatabaseConfigured()
+			result := s.hasDatabaseConfigs()
 			assert.Equal(t, tt.expected, result)
 		})
 	}
@@ -99,7 +92,7 @@ func TestInitDB_DevModeWithoutDatabase(t *testing.T) {
 		log:  logger.Sugar(),
 		zlog: logger,
 	}, runtimeSnapshot{conf: &Config{
-		Serv: Serv{Production: false}, // dev mode
+		Serv: Serv{}, // dev mode
 	}, dbs: make(map[string]*sql.DB)})
 
 	err := s.initDB()
@@ -117,7 +110,7 @@ func TestInitDB_ExistingDBNotReplaced(t *testing.T) {
 		log:  logger.Sugar(),
 		zlog: logger,
 	}, runtimeSnapshot{conf: &Config{
-		Serv: Serv{Production: false},
+		Serv: Serv{},
 	}, dbs: make(map[string]*sql.DB)})
 
 	// When dbs is empty but not configured, it should return nil without error in dev mode
@@ -141,14 +134,13 @@ func Handler() {}
 		log:  logger.Sugar(),
 		zlog: logger,
 	}, runtimeSnapshot{conf: &Config{
-		Core: core.Config{Databases: map[string]core.DatabaseConfig{
+		Core: core.Config{Resolved: core.ResolvedSources{Databases: map[string]core.DatabaseConfig{
 			"app":  {Type: "sqlite", Path: ":memory:"},
 			"code": {Type: "codesql", Path: codeRoot},
-		}},
+		}}},
 		Serv: Serv{
-			ConfigPath: t.TempDir(),
-			Production: false,
-			MCP:        MCPConfig{Disable: true},
+			DataDir: t.TempDir(),
+			MCP:     MCPConfig{Disable: true},
 		},
 	}, dbs: map[string]*sql.DB{"app": appDB}, managedDBs: make(map[string]managedDB)})
 	defer closeTestService(s)
@@ -157,8 +149,8 @@ func Handler() {}
 	require.NoError(t, err)
 	assert.Same(t, appDB, s.dbs()["app"])
 	require.NotNil(t, s.dbs()["code"])
-	assert.Equal(t, "sqlite", s.runtimeCore().Databases["code"].Type)
-	assert.Equal(t, "codesql", s.conf().Core.Databases["code"].Type)
+	assert.Equal(t, "sqlite", s.runtimeCore().Resolved.Databases["code"].Type)
+	assert.Equal(t, "codesql", s.conf().Core.Resolved.Databases["code"].Type)
 }
 
 // TestNewDBFromDatabaseConfigHonorsPostgresTLSValidation guards #564. The
@@ -168,7 +160,7 @@ func Handler() {}
 func TestNewDBFromDatabaseConfigHonorsPostgresTLSValidation(t *testing.T) {
 	s := seedRuntime(&graphjinService{
 
-		fs: core.NewOsFS(""),
+		fs: &fixtureAssets{},
 	}, runtimeSnapshot{conf: &Config{}, managedDBs: make(map[string]managedDB)})
 
 	base := core.DatabaseConfig{
@@ -198,20 +190,19 @@ func TestSyncDBFromDatabases_MSSQL(t *testing.T) {
 	boolTrue := true
 
 	conf := &Config{
-		Core: core.Config{
-			Databases: map[string]core.DatabaseConfig{
-				"mssql": {
-					Type:                   "mssql",
-					Host:                   "mssqlhost",
-					Port:                   1433,
-					DBName:                 "testdb",
-					User:                   "sa",
-					Password:               "secret",
-					Schema:                 "dbo",
-					Encrypt:                &boolFalse,
-					TrustServerCertificate: &boolTrue,
-				},
+		Core: core.Config{Resolved: core.ResolvedSources{Databases: map[string]core.DatabaseConfig{
+			"mssql": {
+				Type:                   "mssql",
+				Host:                   "mssqlhost",
+				Port:                   1433,
+				DBName:                 "testdb",
+				User:                   "sa",
+				Password:               "secret",
+				Schema:                 "dbo",
+				Encrypt:                &boolFalse,
+				TrustServerCertificate: &boolTrue,
 			},
+		}},
 		},
 	}
 
@@ -228,16 +219,15 @@ func TestSyncDBFromDatabases_MSSQL(t *testing.T) {
 	assert.False(t, *conf.DB.Encrypt)
 	assert.NotNil(t, conf.DB.TrustServerCertificate)
 	assert.True(t, *conf.DB.TrustServerCertificate)
-	assert.Equal(t, "mssql", conf.DBType)
+	assert.Equal(t, "mssql", conf.Resolved.DBType)
 }
 
 func TestSyncDBFromDatabases_DefaultDB(t *testing.T) {
 	conf := &Config{
-		Core: core.Config{
-			Databases: map[string]core.DatabaseConfig{
-				"primary":   {Type: "postgres", Host: "pghost"},
-				"secondary": {Type: "mssql", Host: "mssqlhost"},
-			},
+		Core: core.Config{Resolved: core.ResolvedSources{Databases: map[string]core.DatabaseConfig{
+			"primary":   {Type: "postgres", Host: "pghost"},
+			"secondary": {Type: "mssql", Host: "mssqlhost"},
+		}},
 		},
 	}
 
@@ -249,9 +239,7 @@ func TestSyncDBFromDatabases_DefaultDB(t *testing.T) {
 
 func TestSyncDBFromDatabases_EmptyMap(t *testing.T) {
 	conf := &Config{
-		Core: core.Config{
-			Databases: map[string]core.DatabaseConfig{},
-		},
+		Core: core.Config{Resolved: core.ResolvedSources{Databases: map[string]core.DatabaseConfig{}}},
 	}
 
 	ok := syncDBFromDatabases(conf)
@@ -267,32 +255,31 @@ func TestMultiDB_MSSQLViaDatabasesConfig_ConnString(t *testing.T) {
 	boolTrue := true
 
 	conf := &Config{
-		Core: core.Config{
-			Databases: map[string]core.DatabaseConfig{
-				"postgres": {
-					Type:     "postgres",
-					Host:     "pghost",
-					Port:     5432,
-					DBName:   "pgdb",
-					User:     "pguser",
-					Password: "pgpass",
-				},
-				"mssql": {
-					Type:                   "mssql",
-					Host:                   "mssqlhost",
-					Port:                   1433,
-					DBName:                 "testdb",
-					User:                   "sa",
-					Password:               "GraphJin!Passw0rd",
-					Encrypt:                &boolFalse,
-					TrustServerCertificate: &boolTrue,
-				},
+		Core: core.Config{Resolved: core.ResolvedSources{Databases: map[string]core.DatabaseConfig{
+			"postgres": {
+				Type:     "postgres",
+				Host:     "pghost",
+				Port:     5432,
+				DBName:   "pgdb",
+				User:     "pguser",
+				Password: "pgpass",
 			},
+			"mssql": {
+				Type:                   "mssql",
+				Host:                   "mssqlhost",
+				Port:                   1433,
+				DBName:                 "testdb",
+				User:                   "sa",
+				Password:               "GraphJin!Passw0rd",
+				Encrypt:                &boolFalse,
+				TrustServerCertificate: &boolTrue,
+			},
+		}},
 		},
 	}
 
 	// Simulate selecting the MSSQL database (as multi-DB init would)
-	mssqlConf := conf.Core.Databases["mssql"]
+	mssqlConf := conf.Core.Resolved.Databases["mssql"]
 
 	// Build a config as syncDBFromDatabases would for the MSSQL entry
 	mssqlServConf := &Config{}
@@ -306,7 +293,7 @@ func TestMultiDB_MSSQLViaDatabasesConfig_ConnString(t *testing.T) {
 	mssqlServConf.DB.TrustServerCertificate = mssqlConf.TrustServerCertificate
 
 	// Call initMssql to build the connection string
-	dc, err := initMssql(mssqlServConf, true, false, core.NewOsFS(""))
+	dc, err := initMssql(mssqlServConf, true, false)
 	require.NoError(t, err)
 
 	expected := "sqlserver://sa:GraphJin%21Passw0rd@mssqlhost:1433?database=testdb&encrypt=disable&trustservercertificate=true"

@@ -6,8 +6,8 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/dosco/graphjin/core/v3/internal/qcode"
-	"github.com/dosco/graphjin/core/v3/openapi"
+	"github.com/dosco/graphjin/core/v4/internal/qcode"
+	"github.com/dosco/graphjin/core/v4/openapi"
 )
 
 // A text/html version endpoint (dosco/graphjin#636) registers a closed
@@ -20,7 +20,7 @@ func TestOpenAPITextResponseRegistersAndResolvesValue(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	loaded, err := openapi.Load(openapi.LoaderOptions{SpecsDir: t.TempDir()}, map[string]openapi.SpecConfig{"magento": {
+	loaded, err := openapi.Load(map[string]openapi.SpecConfig{"magento": {SourceName: "upstream",
 		BaseURL: srv.URL,
 		Document: `openapi: 3.0.3
 info: {title: Magento, version: '1'}

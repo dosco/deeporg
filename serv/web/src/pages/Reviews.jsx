@@ -1,7 +1,7 @@
 import React from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import AccountLink from "@/components/Layout/AccountLink";
-import { inboxRows } from "@/services/accounts";
+import { inboxMemberships, inboxRows } from "@/services/accounts";
 import { Link } from "react-router-dom";
 import { ArrowUpRight, ArrowRightLeft, Sparkles, Users } from "lucide-react";
 import { ApprovalCard } from "../components/ApprovalCard";
@@ -27,7 +27,7 @@ const date = (time) => new Date(time).toLocaleString(undefined, { month: "short"
 
 export function useReviews(identity, thread = "", enabled = true, accounts) {
   return useQuery({
-    queryKey: ["reviews", identity, thread, accounts?.map((account) => account.id)],
+    queryKey: ["reviews", identity, thread, inboxMemberships(accounts)],
     queryFn: () => inboxRows(accounts, (account) => listReviews(thread, account)), enabled, retry: false, staleTime: 0, gcTime: 0,
     refetchOnWindowFocus: "always",
     refetchInterval: (query) => {

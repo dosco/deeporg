@@ -35,12 +35,12 @@ sources:
     kind: database
     type: postgres
     default: true
-    connection_string: ${DATABASE_URL}
+    connection_string: postgres://reader@db.example.com/app
 
   - name: warehouse
     kind: database
     type: snowflake
-    connection_string: ${SNOWFLAKE_DSN}
+    connection_string: reader@acme/analytics/public?warehouse=compute_wh&account=acme
 
 relationships:
   - from: app.orders.customer_id
@@ -60,13 +60,14 @@ MongoDB is not sent SQL. The same question is compiled into an aggregation pipel
 sources:
   - name: billing_api
     kind: api
-    specs_dir: config/specs
     specs:
       stripe:
+        document: |
+          # Paste the complete OpenAPI document here.
         base_url: "https://api.stripe.com"
         auth:
           scheme: bearer
-          token: ${STRIPE_TOKEN}
+          token: example-stripe-token
         joins:
           listInvoices:
             parent_table: customers

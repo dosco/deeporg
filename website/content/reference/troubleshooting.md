@@ -1,6 +1,6 @@
 ---
 title: "Troubleshooting"
-description: "Common DeepORG debugging paths for ordering, auth, production mode, MCP, OpenAPI, and dialect support."
+description: "Common DeepORG debugging paths for ordering, account access, MCP, OpenAPI, and dialect support."
 nav_group: "reference"
 doc_kind: "reference"
 weight: 40
@@ -19,11 +19,11 @@ query {
 }
 ```
 
-## A production query is rejected
+## DeepORG rejects a query
 
-Production mode expects reviewed saved queries unless production security is deliberately disabled. Confirm the operation is saved and the client calls the saved name with variables.
+Check which account you selected and whether your membership is active. A client can select the account with `/api/v1/accounts/{account_id}/graphql`. Include the query text in the request. DeepORG checks the source access rules, table permissions and row filters for that account each time.
 
-For MCP, search or list saved queries first, inspect the variable contract, then call `execute_saved_query`.
+If the question involves a write, check whether the source is read-only and whether you need approval.
 
 ## An agent cannot find a field
 

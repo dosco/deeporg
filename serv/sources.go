@@ -5,33 +5,14 @@ import (
 	"os"
 	"strings"
 
-	"github.com/dosco/graphjin/core/v3"
-	"github.com/dosco/graphjin/core/v3/featurecap"
-	"github.com/dosco/graphjin/core/v3/sourcecap"
+	"github.com/dosco/graphjin/core/v4"
+	"github.com/dosco/graphjin/core/v4/featurecap"
+	"github.com/dosco/graphjin/core/v4/sourcecap"
 )
 
-// agenticSurfaceEnabled reports whether the agentic surface — catalog, artifacts
-// persistence, workflows, code, the gj_* control-plane roots, the MCP server, and
-// the agent — may mount. prod is the only pre-agentic compatibility mode and never
-// mounts the agentic surface, regardless of individual enabled flags. This is the
-// fail-closed feature gate from the security model (see SECURITY.md); prod stays a
-// classic public REST/GraphQL API over compiled queries + roles/RLS.
+// Only validated DeepORG configurations may expose system roots.
 func (c *Config) agenticSurfaceEnabled() bool {
-	return c != nil && effectiveMode(c) != modeProd
-}
-
-func (c *Config) legacyMCPToolsEnabled() bool {
-	return c.legacyDiscoveryEnabled()
-}
-
-func (c *Config) legacyDiscoveryEnabled() bool {
-	if c == nil {
-		return false
-	}
-	if !c.Core.IsSourcesUsed() {
-		return true
-	}
-	return c.effectiveFeatureCapability(featurecap.KindSystem, featurecap.KeyLegacyDiscoveryRead)
+	return c != nil && (c.Core.Mode == "" || c.Core.Mode == modeAgentic)
 }
 
 func (c *Config) catalogToolsEnabled() bool {
@@ -42,12 +23,7 @@ func (c *Config) catalogToolsEnabled() bool {
 }
 
 func (c *Config) mcpDisabled() bool {
-	if c == nil || c.MCP.Disable {
-		return true
-	}
-	// The API service is an API and nothing else: the MCP server never
-	// mounts there, whatever the config asks for.
-	return effectiveMode(c) == modeProd
+	return !c.agenticSurfaceEnabled() || c.MCP.Disable
 }
 
 func (c *Config) systemControlPlaneEnabled() bool {
@@ -74,11 +50,6 @@ func (c *Config) runtimeRootRegistered() bool {
 	if c == nil {
 		return false
 	}
-	switch effectiveMode(c) {
-	case modeDev, modeAgentic:
-	default:
-		return false
-	}
 	return c.effectiveFeatureCapability(featurecap.KindSystem, featurecap.KeyRuntimeRead)
 }
 
@@ -91,7 +62,7 @@ func (c *Config) artifactSourceReadOnly() bool {
 }
 
 func (c *Config) needsSystemHostDB() bool {
-	if c == nil || !c.Core.IsSourcesUsed() {
+	if c == nil {
 		return false
 	}
 	if c.Core.Artifacts.Enabled {
@@ -109,7 +80,7 @@ func (c *Config) needsSystemHostDB() bool {
 	return false
 }
 
-func validateServiceIsSourcesUsedConfig(conf *Config) error {
+func validateServiceSources(conf *Config) error {
 	if conf == nil {
 		return nil
 	}
@@ -119,14 +90,11 @@ func validateServiceIsSourcesUsedConfig(conf *Config) error {
 	if err := validateServiceTasksConfig(conf); err != nil {
 		return err
 	}
-	if !conf.Core.IsSourcesUsed() {
-		if isCodeSQLType(conf.DB.Type) || isCodeSQLType(conf.DBType) {
-			return fmt.Errorf("database.type codesql is legacy config; move CodeSQL providers to sources with kind: code")
-		}
-		return validateCoreSourcesWithManagedArtifacts(conf)
+	if conf.DB.Type == "codesql" {
+		return fmt.Errorf("configure code sources with kind: code")
 	}
-	if hasUserSuppliedLegacyDatabase(conf) {
-		return fmt.Errorf("database is legacy database-only config; move SQL providers to sources")
+	if conf.DB.Host != "" || conf.DB.ConnString != "" || conf.DB.Path != "" || conf.DB.DBName != "" || conf.DB.Type != "" {
+		return fmt.Errorf("database is unsupported. Configure connections in sources")
 	}
 	return validateCoreSourcesWithManagedArtifacts(conf)
 }
@@ -172,11 +140,11 @@ func withManagedArtifactValidationBypass(managed bool, c *core.Config, fn func()
 	return err
 }
 
-func validateCoreIsSourcesUsedWithManagedArtifacts(managed bool, c *core.Config) error {
+func validateSourceConfig(managed bool, c *core.Config) error {
 	if c == nil {
 		return nil
 	}
-	return withManagedArtifactValidationBypass(managed, c, c.ValidateIsSourcesUsed)
+	return withManagedArtifactValidationBypass(managed, c, c.ValidateSources)
 }
 
 func renormalizeCoreSourcesWithManagedArtifacts(managed bool, c *core.Config) error {
@@ -190,36 +158,70 @@ func validateCoreSourcesWithManagedArtifacts(conf *Config) error {
 	if conf == nil {
 		return nil
 	}
-	return validateCoreIsSourcesUsedWithManagedArtifacts(conf.managedArtifactStore, &conf.Core)
+	return validateSourceConfig(conf.managedArtifactStore, &conf.Core)
 }
 
-// hasUserSuppliedLegacyDatabase reports whether the user has explicitly
-// configured a top-level legacy `database:` provider — either via the
-// YAML config file or via GJ_DATABASE_* / SJ_DATABASE_* / SG_DATABASE_*
-// environment variables. Defaults baked into the viper instance by
-// newViperWithDefaults are intentionally ignored: they are not user
-// intent and would otherwise cause every sources-used config to be
-// wrongly rejected.
-func hasUserSuppliedLegacyDatabase(conf *Config) bool {
-	if conf == nil {
-		return false
+// An empty list is a fresh installation. It must retain source access rules
+// through setup, configuration changes and restarts.
+var removedProviderKeys = []string{
+	"database", "databases", "db_type", "filesystems", "openapi", "openapi_specs_dir",
+	"metadata", "catalog", "roles_query", "analytics_mode",
+}
+
+// Reject obsolete nested fields before decoding. Otherwise an empty field
+// could silently disappear, or a generated runtime field could be mistaken
+// for a user-supplied access rule.
+func rejectLegacyBindings(root string, value any) error {
+	var obsolete string
+	switch root {
+	case "sources":
+		obsolete = "specs_dir"
+	case "tables":
+		obsolete = "database"
+	case "roles":
+		obsolete = "tables"
+	default:
+		return nil
 	}
-	if conf.viper != nil && conf.viper.InConfig("database") {
-		return true
-	}
-	for _, e := range os.Environ() {
-		if strings.HasPrefix(e, "GJ_DATABASE_") ||
-			strings.HasPrefix(e, "SJ_DATABASE_") ||
-			strings.HasPrefix(e, "SG_DATABASE_") {
-			return true
+	items, _ := value.([]any)
+	for i, item := range items {
+		entry, _ := item.(map[string]any)
+		for key := range entry {
+			if strings.EqualFold(key, obsolete) || (root == "sources" && (strings.EqualFold(key, "analytics_mode") || strings.EqualFold(key, "private_key_path"))) {
+				return legacyProviderError(fmt.Sprintf("%s[%d].%s", root, i, key))
+			}
 		}
 	}
-	return false
+	return nil
 }
 
-func normalizeServiceSources(conf *Config) error {
+func rejectLegacyEnvironment() error {
+	for _, key := range removedProviderKeys {
+		if removedSettingEnvPresent(strings.ToUpper(key)) {
+			return legacyProviderError(key)
+		}
+	}
+	for _, pair := range os.Environ() {
+		if strings.HasPrefix(pair, "GJ_DATABASE_") || strings.HasPrefix(pair, "GJ_DATABASES_") {
+			return legacyProviderError("database")
+		}
+	}
+	return nil
+}
+
+func legacyProviderError(key string) error {
+	return fmt.Errorf("%s is unsupported in DeepORG 4. Configure providers in sources, roles in identity and capabilities in system", key)
+}
+
+// NormalizeSources prepares connectors without assigning the installation
+// store to the first writable customer database. Demo seeding and service
+// startup must use the same settings.
+func (conf *Config) NormalizeSources() error {
 	if conf == nil {
 		return nil
+	}
+	if conf.Core.Sources == nil {
+		conf.Core.Sources = []core.SourceConfig{}
 	}
 	for i := range conf.Core.Sources {
 		source := &conf.Core.Sources[i]

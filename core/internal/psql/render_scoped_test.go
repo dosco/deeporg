@@ -4,7 +4,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/dosco/graphjin/core/v3/internal/qcode"
+	"github.com/dosco/graphjin/core/v4/internal/qcode"
 )
 
 // One compiler serves every request, so statements it compiles at the same

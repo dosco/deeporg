@@ -12,16 +12,13 @@ import (
 	"strings"
 	"time"
 
-	"github.com/dosco/graphjin/auth/v3"
-	"github.com/dosco/graphjin/core/v3"
+	"github.com/dosco/graphjin/auth/v4"
+	"github.com/dosco/graphjin/core/v4"
 	"gopkg.in/yaml.v3"
 )
 
 // The database step of setup. The admin gives a connection; the server tests
 // it, saves it in the stored configuration and comes back up connected.
-//
-// It exists only on an install that keeps its configuration in the store. An
-// install run from config files is changed by editing those files.
 
 const (
 	routeSetupDatabase = "/api/v1/setup/database"
@@ -169,11 +166,7 @@ func databaseTypeFromURL(raw string) (string, error) {
 func (s *graphjinService) testSetupDatabase(dbConf core.DatabaseConfig) error {
 	dbType := strings.ToLower(dbConf.Type)
 	conf := configuredDatabaseServiceConfig(dbType, dbConf)
-	fs := s.fs
-	if fs == nil {
-		fs = core.NewOsFS("")
-	}
-	driver, err := initDBDriver(conf, dbConf.ConnString == "", false, fs)
+	driver, err := initDBDriver(conf, dbConf.ConnString == "", false)
 	if err != nil {
 		return err
 	}
@@ -257,7 +250,7 @@ func (s *graphjinService) setupAdminContext(w http.ResponseWriter, r *http.Reque
 
 func (s *graphjinService) setupConnectDatabase(w http.ResponseWriter, r *http.Request, ah auth.HandlerFunc) {
 	if !s.storeBacked() {
-		writeJSONStatus(w, http.StatusNotFound, map[string]any{"error": "this server is set up through its config files"})
+		writeJSONStatus(w, http.StatusNotFound, map[string]any{"error": "database setup is unavailable for this server"})
 		return
 	}
 	ctx, ok := s.setupAdminContext(w, r, ah)

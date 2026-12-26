@@ -8,8 +8,8 @@ import (
 	"strings"
 	"time"
 
-	core "github.com/dosco/graphjin/core/v3"
-	corediscovery "github.com/dosco/graphjin/core/v3/discovery"
+	core "github.com/dosco/graphjin/core/v4"
+	corediscovery "github.com/dosco/graphjin/core/v4/discovery"
 )
 
 const tableSampleQueryTimeout = 10 * time.Second

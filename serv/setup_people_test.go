@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dosco/graphjin/auth/v3"
+	"github.com/dosco/graphjin/auth/v4"
 )
 
 const peopleTestPassword = "a long enough password"

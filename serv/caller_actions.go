@@ -5,9 +5,9 @@ import (
 	"sort"
 	"strings"
 
-	gjagent "github.com/dosco/graphjin/agent/v3"
-	gjopenapi "github.com/dosco/graphjin/core/v3/openapi"
-	"github.com/dosco/graphjin/core/v3/sourcecap"
+	gjagent "github.com/dosco/graphjin/agent/v4"
+	gjopenapi "github.com/dosco/graphjin/core/v4/openapi"
+	"github.com/dosco/graphjin/core/v4/sourcecap"
 )
 
 // callerAllowedActions is the bounded mutating half of the caller capability
@@ -23,42 +23,34 @@ func (ms *mcpServer) callerAllowedActions(ctx context.Context) []string {
 	authenticated := mcpContextAuthenticated(ctx, role)
 	actions := make(map[string]bool)
 
-	if !conf.Core.IsSourcesUsed() {
-		// Legacy mode has no bounded source access profile. Preserve its existing
-		// coarse write posture and leave concrete authorization to core.
-		actions[gjagent.CapabilityActionDataInsert] = true
-		actions[gjagent.CapabilityActionDataUpdate] = true
-		actions[gjagent.CapabilityActionDataDelete] = true
-	} else {
-		admins := conf.Core.EffectiveIdentityConfig().AdminRoles
-		for _, source := range conf.Core.Sources {
-			kind := source.CanonicalKind()
-			switch kind {
-			case sourcecap.KindDatabase:
-				writeEnabled, _ := conf.sourceCapabilityForSource(source, sourcecap.KeyDataWrite)
-				if !writeEnabled || source.ReadOnly {
-					continue
-				}
-				access := conf.Core.EffectiveSourceAccess(source)
-				if systemRootAccessAllowed(access.Write, role, admins, effectiveMode(conf), conf.DefaultBlock) {
-					actions[gjagent.CapabilityActionDataInsert] = true
-					actions[gjagent.CapabilityActionDataUpdate] = true
-				}
-				if systemRootAccessAllowed(access.Delete, role, admins, effectiveMode(conf), conf.DefaultBlock) {
-					actions[gjagent.CapabilityActionDataDelete] = true
-				}
-			case sourcecap.KindCode:
-				writeEnabled, _ := conf.sourceCapabilityForSource(source, sourcecap.KeyCodeWrite)
-				if writeEnabled && !source.ReadOnly && authenticated {
-					actions[gjagent.CapabilityActionCodeWrite] = true
-				}
-			case sourcecap.KindAPI:
-				// Concrete API operations are evaluated from the loaded registry below;
-				// source config alone does not reveal the operation's HTTP method.
+	admins := conf.Core.EffectiveIdentityConfig().AdminRoles
+	for _, source := range conf.Core.Sources {
+		kind := source.CanonicalKind()
+		switch kind {
+		case sourcecap.KindDatabase:
+			writeEnabled, _ := conf.sourceCapabilityForSource(source, sourcecap.KeyDataWrite)
+			if !writeEnabled || source.ReadOnly {
+				continue
 			}
+			access := conf.Core.EffectiveSourceAccess(source)
+			if systemRootAccessAllowed(access.Write, role, admins, effectiveMode(conf), conf.DefaultBlock) {
+				actions[gjagent.CapabilityActionDataInsert] = true
+				actions[gjagent.CapabilityActionDataUpdate] = true
+			}
+			if systemRootAccessAllowed(access.Delete, role, admins, effectiveMode(conf), conf.DefaultBlock) {
+				actions[gjagent.CapabilityActionDataDelete] = true
+			}
+		case sourcecap.KindCode:
+			writeEnabled, _ := conf.sourceCapabilityForSource(source, sourcecap.KeyCodeWrite)
+			if writeEnabled && !source.ReadOnly && authenticated {
+				actions[gjagent.CapabilityActionCodeWrite] = true
+			}
+		case sourcecap.KindAPI:
+			// Concrete API operations are evaluated from the loaded registry below;
+			// source config alone does not reveal the operation's HTTP method.
 		}
-		ms.addCallerAllowedAPIActions(ctx, conf, role, actions)
 	}
+	ms.addCallerAllowedAPIActions(ctx, conf, role, actions)
 
 	for _, root := range mcpGraphJinRoots {
 		for _, action := range []string{systemActionInsert, systemActionUpdate, systemActionDelete} {

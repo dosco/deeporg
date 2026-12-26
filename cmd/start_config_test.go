@@ -16,8 +16,8 @@ import (
 	"time"
 
 	ax "github.com/ax-llm/ax/packages/go"
-	gjagent "github.com/dosco/graphjin/agent/v3"
-	"github.com/dosco/graphjin/serv/v3"
+	gjagent "github.com/dosco/graphjin/agent/v4"
+	"github.com/dosco/graphjin/serv/v4"
 	"go.uber.org/zap"
 	"go.uber.org/zap/zapcore"
 )
@@ -60,131 +60,33 @@ func inEmptyDir(t *testing.T) (work, home string) {
 			}
 		}
 	}
+	t.Setenv(startSecretKeyEnv, strings.Repeat("k", 64))
 	return work, home
 }
 
-// Which flow `serve` takes must never change under an existing install.
-func TestStartConfigIsOnlyUsedByNewInstalls(t *testing.T) {
+func TestStoreBootstrapIgnoresLocalFiles(t *testing.T) {
 	_, home := inEmptyDir(t)
-
-	// Nothing here at all: the new flow, with the start config in the home.
-	file, ok := usesStartConfig(nil)
-	if !ok || file != filepath.Join(home, startConfigName) {
-		t.Fatalf("empty directory: file=%q ok=%v", file, ok)
-	}
-
-	// GO_ENV marks an existing install, whatever its value.
-	for _, env := range []string{"dev", "prod", "agentic"} {
-		t.Setenv("GO_ENV", env)
-		if _, ok := usesStartConfig(nil); ok {
-			t.Fatalf("GO_ENV=%s took the new flow", env)
+	for _, name := range []string{"dev.yml", "deeporg.yml", "agentic.yml"} {
+		if err := os.WriteFile(name, []byte("listen: attacker:1234"), 0600); err != nil {
+			t.Fatal(err)
 		}
 	}
-	t.Setenv("GO_ENV", "")
-
-	// So does a config directory.
-	if err := os.Mkdir("config", 0o755); err != nil {
-		t.Fatal(err)
+	sc, err := loadStartConfig()
+	if err != nil || sc.Listen != startDefaultListen || sc.Store != filepath.Join(home, "store.db") {
+		t.Fatalf("unexpected bootstrap: %v", err)
 	}
-	if _, ok := usesStartConfig(nil); ok {
-		t.Fatal("a directory with ./config took the new flow")
+	if _, err := os.Stat(home); !os.IsNotExist(err) {
+		t.Fatal("bootstrap wrote a local config")
 	}
-
-	// A start config in the directory wins over the config directory: the
-	// install has been moved to the new flow.
-	if err := os.WriteFile(startConfigName, []byte("secret_key: x\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if file, ok := usesStartConfig(nil); !ok || file != startConfigName {
-		t.Fatalf("./deeporg.yml: file=%q ok=%v", file, ok)
-	}
-
-	// And an explicit file wins over everything.
-	t.Setenv("GO_ENV", "dev")
-	t.Setenv(startConfigEnv, "/somewhere/else.yml")
-	if file, ok := usesStartConfig(nil); !ok || file != "/somewhere/else.yml" {
-		t.Fatalf("%s: file=%q ok=%v", startConfigEnv, file, ok)
+	for _, key := range []string{startConfigEnv, "GO_ENV", startSecretKeyEnv} {
+		t.Run(key, func(t *testing.T) {
+			t.Setenv(key, "bad")
+			if _, err := loadStartConfig(); err == nil {
+				t.Fatal("accepted invalid " + key)
+			}
+		})
 	}
 }
-
-func TestStartConfigIsCreatedOnceAndThenReadBack(t *testing.T) {
-	_, home := inEmptyDir(t)
-	file := filepath.Join(home, startConfigName)
-
-	first, err := loadStartConfig(file)
-	if err != nil {
-		t.Fatalf("first run: %v", err)
-	}
-	if !first.created || len(first.SecretKey) < 32 {
-		t.Fatalf("first run did not create a start config with a secret key: %+v", first)
-	}
-	if first.Store != filepath.Join(home, "store.db") {
-		t.Fatalf("store = %q, want it beside the start config", first.Store)
-	}
-	// A laptop install is reachable from this machine only.
-	if first.Listen != startDefaultListen {
-		t.Fatalf("listen = %q", first.Listen)
-	}
-	info, err := os.Stat(file)
-	if err != nil || info.Mode().Perm() != 0o600 {
-		t.Fatalf("start config mode = %v err=%v, want 0600", info.Mode().Perm(), err)
-	}
-
-	second, err := loadStartConfig(file)
-	if err != nil {
-		t.Fatalf("second run: %v", err)
-	}
-	if second.created || second.SecretKey != first.SecretKey || second.Store != first.Store {
-		t.Fatalf("second run did not read the first run's file: %+v", second)
-	}
-
-	// The environment overrides the file, for platforms with no files.
-	t.Setenv(startListenEnv, "0.0.0.0:9999")
-	t.Setenv(startStoreEnv, "other.db")
-	third, err := loadStartConfig(file)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if third.Listen != "0.0.0.0:9999" || third.Store != filepath.Join(home, "other.db") {
-		t.Fatalf("environment did not override the file: %+v", third)
-	}
-}
-
-func TestStartConfigProblemsSayWhatToDo(t *testing.T) {
-	_, home := inEmptyDir(t)
-	if err := os.MkdirAll(home, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	file := filepath.Join(home, startConfigName)
-
-	// No secret key: the message carries one ready to paste.
-	if err := os.WriteFile(file, []byte("store: store.db\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	_, err := loadStartConfig(file)
-	if err == nil || !strings.Contains(err.Error(), "secret_key: ") || !strings.Contains(err.Error(), startSecretKeyEnv) {
-		t.Fatalf("missing secret key: %v", err)
-	}
-
-	// A Postgres store is accepted as it is given. MySQL is not supported
-	// yet; say so plainly.
-	body := fmt.Sprintf("store: postgres://u:p@db/deeporg\nsecret_key: %s\n", newInstallSecret())
-	if err := os.WriteFile(file, []byte(body), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if sc, err := loadStartConfig(file); err != nil || sc.Store != "postgres://u:p@db/deeporg" {
-		t.Fatalf("a Postgres store was not taken as given: %+v %v", sc, err)
-	}
-	body = fmt.Sprintf("store: mysql://u:p@db/deeporg\nsecret_key: %s\n", newInstallSecret())
-	if err := os.WriteFile(file, []byte(body), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := loadStartConfig(file); err == nil || !strings.Contains(err.Error(), "not supported yet") {
-		t.Fatalf("postgres store: %v", err)
-	}
-}
-
-// asServerImage runs the test as the binary in the server image does.
 func asServerImage(t *testing.T) {
 	t.Helper()
 	previous := serverImage
@@ -204,145 +106,15 @@ func TestServerImageListensWhereAContainerCanBeReached(t *testing.T) {
 	}
 
 	_, home := inEmptyDir(t)
-	file := filepath.Join(home, startConfigName)
+	_ = home
 	asServerImage(t)
-
-	sc, err := loadStartConfig(file)
-	if err != nil {
-		t.Fatalf("first run in the image: %v", err)
+	sc, err := loadStartConfig()
+	if err != nil || sc.Listen != startImageListen || opensBrowser(sc) {
+		t.Fatalf("image bootstrap: %v", err)
 	}
-	if sc.Listen != "0.0.0.0:8080" {
-		t.Fatalf("listen = %q in the server image, want every address", sc.Listen)
-	}
-	raw, err := os.ReadFile(file)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(string(raw), "listen: 0.0.0.0:8080") || strings.Contains(string(raw), "this machine only") {
-		t.Fatalf("the start config written in the image does not say where it listens:\n%s", raw)
-	}
-	if opensBrowser(sc) {
-		t.Fatal("the server image tried to open a browser")
-	}
-	if advice := sc.unreachableListenAdvice(); advice != "" {
-		t.Fatalf("a reachable address was warned about: %s", advice)
-	}
-	// The environment still chooses the address.
 	t.Setenv(startListenEnv, "0.0.0.0:9999")
-	if sc, err = loadStartConfig(file); err != nil || sc.Listen != "0.0.0.0:9999" {
-		t.Fatalf("%s did not override the image's address: %+v %v", startListenEnv, sc, err)
-	}
-	t.Setenv(startListenEnv, "")
-
-	// A start config written by an older image holds the laptop's address.
-	// It is used as it is, since someone may have meant it, and the server
-	// says how to open it.
-	body := strings.Replace(string(raw), "listen: 0.0.0.0:8080", "listen: "+startDefaultListen, 1)
-	if err := os.WriteFile(file, []byte(body), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if sc, err = loadStartConfig(file); err != nil || sc.Listen != startDefaultListen {
-		t.Fatalf("an existing start config was not used as written: %+v %v", sc, err)
-	}
-	advice := sc.unreachableListenAdvice()
-	for _, want := range []string{startDefaultListen, "listen: 0.0.0.0:8080", file, startListenEnv} {
-		if !strings.Contains(advice, want) {
-			t.Fatalf("the advice does not say %q:\n%s", want, advice)
-		}
-	}
-	// On a laptop the same address is the right one, and nothing is said.
-	serverImage = false
-	if advice := sc.unreachableListenAdvice(); advice != "" {
-		t.Fatalf("a laptop was warned about listening on this machine only: %s", advice)
-	}
-}
-
-// A volume mounted anywhere but the image user's home belongs to root, and the
-// first run cannot write to it. The error names the folder and says what to
-// mount, where it used to be `open /data/deeporg.yml: permission denied`.
-func TestUnwritableHomeSaysWhichFolderAndWhatToMount(t *testing.T) {
-	if os.Getuid() == 0 {
-		t.Skip("root can write anywhere")
-	}
-	inEmptyDir(t)
-	userHome := t.TempDir()
-	t.Setenv("HOME", userHome)
-	locked := filepath.Join(t.TempDir(), "data")
-	if err := os.Mkdir(locked, 0o500); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { os.Chmod(locked, 0o700) }) //nolint:errcheck
-	t.Setenv(startConfigDirEnv, locked)
-	file, ok := usesStartConfig(nil)
-	if !ok || file != filepath.Join(locked, startConfigName) {
-		t.Fatalf("file=%q ok=%v", file, ok)
-	}
-	uid := fmt.Sprintf("user %d", os.Getuid())
-
-	// On a laptop: which folder, who has to be able to write it, and the
-	// setting that picks another folder.
-	_, err := loadStartConfig(file)
-	if err == nil {
-		t.Fatal("a start config was written to a folder that cannot be written")
-	}
-	for _, want := range []string{"cannot write to " + locked, "permission denied", uid, startConfigDirEnv} {
-		if !strings.Contains(err.Error(), want) {
-			t.Fatalf("the error does not say %q:\n%s", want, err)
-		}
-	}
-	if strings.Contains(err.Error(), "Mount the volume") {
-		t.Fatalf("a laptop was told to mount a volume:\n%s", err)
-	}
-
-	// In the server image: where to mount the volume.
-	asServerImage(t)
-	_, err = loadStartConfig(file)
-	if err == nil {
-		t.Fatal("a start config was written to a folder that cannot be written")
-	}
-	for _, want := range []string{"cannot write to " + locked, uid, "Mount the volume at " + userHome + " itself", "leave " + startConfigDirEnv + " unset"} {
-		if !strings.Contains(err.Error(), want) {
-			t.Fatalf("the error in the image does not say %q:\n%s", want, err)
-		}
-	}
-	// A folder inside one that cannot be written fails the same way.
-	nested := filepath.Join(locked, "deeporg")
-	if _, err = loadStartConfig(filepath.Join(nested, startConfigName)); err == nil || !strings.Contains(err.Error(), "cannot write to "+nested) {
-		t.Fatalf("a home that cannot be created: %v", err)
-	}
-
-	// A start config that is there, with its store somewhere that cannot be
-	// written: caught before the store is opened, and it names that folder.
-	good := filepath.Join(t.TempDir(), "good")
-	sc, err := loadStartConfig(filepath.Join(good, startConfigName))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := sc.storeWritable(); err != nil {
-		t.Fatalf("a writable home was refused: %v", err)
-	}
-	if entries, err := os.ReadDir(good); err != nil || len(entries) != 1 {
-		t.Fatalf("checking the folder left something behind: %v %v", entries, err)
-	}
-	t.Setenv(startStoreEnv, filepath.Join(locked, "store.db"))
-	if sc, err = loadStartConfig(filepath.Join(good, startConfigName)); err != nil {
-		t.Fatal(err)
-	}
-	if err := sc.storeWritable(); err == nil || !strings.Contains(err.Error(), "cannot write to "+locked) {
-		t.Fatalf("a store in a folder that cannot be written: %v", err)
-	}
-	// A start config that is there and cannot be read says so by name.
-	unreadable := filepath.Join(good, "unreadable.yml")
-	if err := os.WriteFile(unreadable, []byte("secret_key: x\n"), 0o000); err != nil {
-		t.Fatal(err)
-	}
-	if _, err = loadStartConfig(unreadable); err == nil || !strings.Contains(err.Error(), "cannot read "+unreadable) || !strings.Contains(err.Error(), uid) {
-		t.Fatalf("a start config that cannot be read: %v", err)
-	}
-	// Any other failure is passed on as it is.
-	other := fmt.Errorf("disk on fire")
-	if got := homeNotWritableError(locked, other); got != other {
-		t.Fatalf("an unrelated error was rewritten: %v", got)
+	if sc, err = loadStartConfig(); err != nil || sc.Listen != "0.0.0.0:9999" {
+		t.Fatalf("listen override: %v", err)
 	}
 }
 
@@ -356,11 +128,7 @@ func TestStartConfigInstallBootsFromTheStore(t *testing.T) {
 	const setupToken = "start-config-setup-token"
 	t.Setenv("DEEPORG_SETUP_TOKEN", setupToken)
 
-	file, ok := usesStartConfig(nil)
-	if !ok {
-		t.Fatal("an empty directory did not take the new flow")
-	}
-	sc, err := loadStartConfig(file)
+	sc, err := loadStartConfig()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -434,6 +202,19 @@ func TestStartConfigInstallBootsFromTheStore(t *testing.T) {
 		t.Fatalf("store the configuration: %v", err)
 	}
 
+	// Files in the process directory and beside the store must have no
+	// influence on either startup or a dynamic query's text.
+	for _, root := range []string{work, home} {
+		for _, name := range []string{"deeporg.yml", "config/agentic.yml", "queries/Fresh.gql"} {
+			p := filepath.Join(root, name)
+			if err := os.MkdirAll(filepath.Dir(p), 0700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(p, []byte("invalid: ["), 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
 	// Second start reads it: the same admin signs in and the data is there.
 	base, hs, stop = boot()
 	defer stop()
@@ -441,6 +222,20 @@ func TestStartConfigInstallBootsFromTheStore(t *testing.T) {
 		t.Fatal("setup was offered again after a restart")
 	}
 	healthy("with a database connected", "All's Well")
+	for _, field := range []string{"id", "total"} {
+		body := accountsGraphQL(t, base, cookie, "query Fresh { orders { "+field+" } }")
+		if !strings.Contains(body, "\""+field+"\":") {
+			t.Fatalf("dynamic query %s: %s", field, clip(body))
+		}
+	}
+	for _, root := range []string{work, home} {
+		dir := filepath.Join(root, "queries")
+		names, err := os.ReadDir(dir)
+		data, readErr := os.ReadFile(filepath.Join(dir, "Fresh.gql"))
+		if err != nil || readErr != nil || len(names) != 1 || string(data) != "invalid: [" {
+			t.Fatalf("query persisted in %s", dir)
+		}
+	}
 	// The session from before the restart is still good: its signing key
 	// comes from the start config's secret key, which did not change.
 	if body := accountsGraphQL(t, base, cookie, `query { orders(order_by: { id: asc }) { id total } }`); !strings.Contains(body, `"total"`) {
@@ -489,8 +284,7 @@ func TestSetupConnectsADatabaseAndSurvivesARestart(t *testing.T) {
 	const setupToken = "database-step-setup-token"
 	t.Setenv("DEEPORG_SETUP_TOKEN", setupToken)
 
-	file, _ := usesStartConfig(nil)
-	sc, err := loadStartConfig(file)
+	sc, err := loadStartConfig()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -673,8 +467,7 @@ func TestSetupChoosesAModelAndKeepsItsKeyEncrypted(t *testing.T) {
 	t.Setenv("OPENAI_API_KEY", "")
 	t.Setenv(serv.StoredModelKeyEnv, "")
 
-	file, _ := usesStartConfig(nil)
-	sc, err := loadStartConfig(file)
+	sc, err := loadStartConfig()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -830,7 +623,7 @@ func TestStartMovesToAFreePortOnALaptop(t *testing.T) {
 	_, port, _ := net.SplitHostPort(busy.Addr().String())
 	t.Setenv(startListenEnv, "")
 
-	sc := &startConfig{path: "/tmp/deeporg.yml", Listen: busy.Addr().String()}
+	sc := &startConfig{Listen: busy.Addr().String()}
 	if err := sc.findListen(); err != nil {
 		t.Fatalf("a laptop install did not move off a taken port: %v", err)
 	}
@@ -843,7 +636,7 @@ func TestStartMovesToAFreePortOnALaptop(t *testing.T) {
 	}
 
 	// Chosen through the environment: used as given, or not at all.
-	chosen := &startConfig{path: "/tmp/deeporg.yml", Listen: busy.Addr().String(), listenChosen: true}
+	chosen := &startConfig{Listen: busy.Addr().String(), listenChosen: true}
 	if err := chosen.findListen(); err == nil || !strings.Contains(err.Error(), "Port "+port+" is already in use") || !strings.Contains(err.Error(), startListenEnv) {
 		t.Fatalf("a chosen address that is taken should say what to change, got %v", err)
 	}
@@ -852,13 +645,13 @@ func TestStartMovesToAFreePortOnALaptop(t *testing.T) {
 	}
 
 	// A free port is left alone.
-	free := &startConfig{path: "/tmp/deeporg.yml", Listen: sc.Listen}
+	free := &startConfig{Listen: sc.Listen}
 	if err := free.findListen(); err != nil || free.portTaken != "" || free.Listen != sc.Listen {
 		t.Fatalf("a free port was not used as it is: %q, %q, %v", free.Listen, free.portTaken, err)
 	}
 
 	// An address that is not a host and port is explained, not guessed at.
-	if err := (&startConfig{path: "/tmp/deeporg.yml", Listen: "8080"}).findListen(); err == nil || !strings.Contains(err.Error(), "host and port") {
+	if err := (&startConfig{Listen: "8080"}).findListen(); err == nil || !strings.Contains(err.Error(), "host and port") {
 		t.Fatalf("a bad listen address gave %v", err)
 	}
 }
@@ -867,7 +660,7 @@ func TestStartMovesToAFreePortOnALaptop(t *testing.T) {
 // admin chose on the setup page. Before a model is chosen they still apply.
 func TestStoredModelChoiceBeatsStrayEnvironmentVariables(t *testing.T) {
 	t.Setenv("GJ_AGENT_PROVIDER", "anthropic")
-	t.Setenv("SG_AGENT_MODEL", "some-other-model")
+	t.Setenv("GJ_AGENT_MODEL", "some-other-model")
 	t.Setenv("GJ_AGENT_TIMEOUT_SECONDS", "90")
 
 	// Nothing chosen yet: the environment is left alone.
@@ -879,7 +672,7 @@ func TestStoredModelChoiceBeatsStrayEnvironmentVariables(t *testing.T) {
 	}
 
 	dropped := dropAgentChoiceFromEnv("agent:\n  provider: openai\n  api_key_env: DEEPORG_MODEL_KEY\n")
-	if len(dropped) != 2 || dropped[0] != "GJ_AGENT_PROVIDER" || dropped[1] != "SG_AGENT_MODEL" {
+	if len(dropped) != 2 || dropped[0] != "GJ_AGENT_PROVIDER" || dropped[1] != "GJ_AGENT_MODEL" {
 		t.Fatalf("removed %v, want the provider and the model", dropped)
 	}
 	if _, set := os.LookupEnv("GJ_AGENT_PROVIDER"); set {
@@ -895,26 +688,3 @@ func TestStoredModelChoiceBeatsStrayEnvironmentVariables(t *testing.T) {
 // folder. Started from inside it, those files are used. Before, the default
 // of ./config was not found there, so the new-install flow started instead
 // and the project's own files were ignored.
-func TestProjectConfigInTheCurrentFolderIsUsed(t *testing.T) {
-	inEmptyDir(t)
-	saved := cpath
-	t.Cleanup(func() { cpath = saved })
-	cpath = "./config"
-
-	if err := os.WriteFile("dev.yml", []byte("mode: api\nsources: []\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if file, ok := usesStartConfig(nil); ok || cpath != "." {
-		t.Fatalf("a project's own dev.yml was not used: start config %q (%t), config path %q", file, ok, cpath)
-	}
-
-	// With a ./config folder as well, that folder is the project's config,
-	// as it always was.
-	cpath = "./config"
-	if err := os.Mkdir("config", 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if _, ok := usesStartConfig(nil); ok || cpath != "./config" {
-		t.Fatalf("./config was not preferred over files beside it: config path %q", cpath)
-	}
-}

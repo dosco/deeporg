@@ -28,8 +28,10 @@ Ask your client which account is most at risk of churning. The demo is extracted
 
 {{< band id="connect" label="Connect" title="Point it at your own file." >}}
 
+Follow the [quick start](/start/quick-start/) to set the installation key and connect a database. This example shows the source in the [stored settings](/configure/how-it-works/).
+
 ```yaml
-# config/dev.yml
+# Source
 sources:
   - name: local
     kind: database
@@ -41,7 +43,7 @@ sources:
 ```
 
 ```bash
-claude mcp add deeporg -- deeporg mcp --path /absolute/path/to/config
+deeporg mcp add claude
 ```
 
 Use absolute paths in both places: your AI client starts the process from a folder of its choosing.

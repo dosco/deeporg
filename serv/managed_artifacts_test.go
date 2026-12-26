@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dosco/graphjin/core/v3"
+	"github.com/dosco/graphjin/core/v4"
 	_ "modernc.org/sqlite"
 )
 
@@ -87,18 +87,20 @@ func TestManagedArtifactStorePersistsAndIsolatesApplicationDatabase(t *testing.T
 
 	start := func() (*HttpService, *graphjinService) {
 		conf, err := NewConfig(fmt.Sprintf(`
-mode: dev
-disable_allow_list: true
+mode: agentic
 discovery_cache:
   enabled: false
-database:
-  type: sqlite
-  path: %q
+sources:
+  - name: default
+    kind: database
+    type: sqlite
+    default: true
+    path: %q
 `, appPath), "yaml")
 		if err != nil {
 			t.Fatalf("NewConfig: %v", err)
 		}
-		conf.ConfigPath = root
+		conf.DataDir = root
 		httpService, err := NewGraphJinService(conf)
 		if err != nil {
 			t.Fatalf("NewGraphJinService: %v", err)
@@ -118,10 +120,10 @@ database:
 	if svc.managedArtifactDB() == "" {
 		t.Fatal("managed runtime database name was not allocated")
 	}
-	if _, public := svc.conf().Core.Databases[svc.managedArtifactDB()]; public {
+	if _, public := svc.conf().Core.Resolved.Databases[svc.managedArtifactDB()]; public {
 		t.Fatal("managed store leaked into public database configuration")
 	}
-	if _, runtime := svc.runtimeCore().Databases[svc.managedArtifactDB()]; !runtime {
+	if _, runtime := svc.runtimeCore().Resolved.Databases[svc.managedArtifactDB()]; !runtime {
 		t.Fatal("managed store missing from runtime compiler graph")
 	}
 	managedDB, _, _, ok := svc.artifactDB()
@@ -158,7 +160,7 @@ database:
 	})
 	if err != nil {
 		t.Fatalf("insert managed artifact: %v runtime_databases=%+v active_databases=%v metadata=%q artifact=%q",
-			err, svc.runtimeCore().Databases, svc.dbs(), svc.metadataDB(), svc.managedArtifactDB())
+			err, svc.runtimeCore().Resolved.Databases, svc.dbs(), svc.metadataDB(), svc.managedArtifactDB())
 	}
 	watch, err := newWatchControlPlane(svc).mutateRow(ctx, core.ManagedMutationRoot{
 		Table: watchesRootTable, Operation: "insert",
@@ -214,17 +216,20 @@ func TestManagedArtifactStoreCreationFailureIsFatal(t *testing.T) {
 	}
 	appPath := filepath.Join(root, "app.sqlite3")
 	conf, err := NewConfig(fmt.Sprintf(`
-mode: dev
+mode: agentic
 discovery_cache:
   enabled: false
-database:
-  type: sqlite
-  path: %q
+sources:
+  - name: default
+    kind: database
+    type: sqlite
+    default: true
+    path: %q
 `, appPath), "yaml")
 	if err != nil {
 		t.Fatal(err)
 	}
-	conf.ConfigPath = root
+	conf.DataDir = root
 	_, err = NewGraphJinService(conf)
 	if err == nil || !strings.Contains(err.Error(), "managed artifact store") {
 		t.Fatalf("startup error = %v, want fatal managed artifact store error", err)

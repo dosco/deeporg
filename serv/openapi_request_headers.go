@@ -5,7 +5,7 @@ import (
 	"net"
 	"net/http"
 
-	"github.com/dosco/graphjin/core/v3/openapi"
+	"github.com/dosco/graphjin/core/v4/openapi"
 )
 
 // Capture only credential headers explicitly named by server configuration.
@@ -23,7 +23,7 @@ func (s *graphjinService) withOpenAPIRequestHeaders(w http.ResponseWriter, r *ht
 			}
 		}
 	}
-	collect(s.conf().Core.OpenAPI)
+	collect(s.conf().Core.Resolved.OpenAPI)
 	for _, source := range s.conf().Core.Sources {
 		collect(source.Specs)
 	}

@@ -6,7 +6,7 @@ import (
 	"maps"
 	"slices"
 
-	gjagent "github.com/dosco/graphjin/agent/v3"
+	gjagent "github.com/dosco/graphjin/agent/v4"
 )
 
 // A user or model cannot attach a trusted result through request JSON.

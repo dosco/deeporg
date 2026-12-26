@@ -1,6 +1,5 @@
 import { fetchJSON, graphqlRequest, RequestError } from "./graphql";
 import { accountURL } from "./accounts";
-import { operatorIdentityHeaders } from "./identity";
 
 export function agentStatus() {
   return fetchJSON("/api/v1/agent/status");
@@ -19,7 +18,6 @@ export async function askAgentStream({ instruction, history, task_id, thread_id,
       headers: {
         "Content-Type": "application/json",
         Accept: "text/event-stream",
-        ...operatorIdentityHeaders(),
       },
       body: JSON.stringify({ instruction, history, task_id, thread_id, metric_choice_revision }),
     });
@@ -247,7 +245,7 @@ export async function followRun(runID, { onAction, after = 0 } = {}) {
   try {
     response = await fetch(accountURL(`/api/v1/agent/runs/${encodeURIComponent(runID)}/events?after=${after}`), {
       credentials: "same-origin",
-      headers: { Accept: "text/event-stream", ...operatorIdentityHeaders() },
+      headers: { Accept: "text/event-stream" },
     });
   } catch (error) {
     throw new RequestError(`Service unavailable: ${error.message}`, { kind: "unavailable" });

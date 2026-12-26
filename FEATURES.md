@@ -42,7 +42,7 @@ GraphJin is a high-performance GraphQL to SQL compiler that automatically genera
   - [Row-Level Security](#row-level-security)
   - [Column Blocking](#column-blocking)
   - [Read-Only Databases](#read-only-databases)
-  - [Query Allow Lists](#query-allow-lists)
+  - [Query permissions](#query-permissions)
   - [Response Caching (SWR)](#response-caching-swr)
 - [Advanced Features](#advanced-features)
   - [Synthetic Tables](#synthetic-tables)
@@ -106,9 +106,9 @@ query getProducts {
 }
 ```
 
-### Production Security
+### Query permissions
 
-In production mode, queries are read from locally saved copies - clients cannot modify queries at runtime. This provides security equivalent to hand-written APIs.
+DeepORG compiles queries under the current user and account. Source permissions, role grants and row filters apply to every execution, including saved queries.
 
 ---
 
@@ -751,7 +751,7 @@ Drop an OpenAPI 3.0 or 3.1 spec into `config/specs/`, declare credentials and po
 **Row-join fields** — `GET /resource/{id}` declared in `joins:` shows up as a child field on a parent DB table:
 
 ```yaml
-# config/dev.yml
+
 sources:
   - name: app
     kind: database
@@ -761,9 +761,13 @@ sources:
 
   - name: upstream
     kind: api
-    specs_dir: ./config/specs
+
     specs:
       interaction_studio:
+        document: |-
+          openapi: 3.0.0
+          info: {title: Personalization, version: "1.0"}
+          paths: {} # Supply the API operations here.
         base_url: https://${IS_ACCOUNT}.personalization.salesforce.com/api
         auth:
           scheme: token_exchange
@@ -1677,7 +1681,7 @@ run under that task.
 ## MCP Connections for AI Clients
 
 GraphJin exposes a governed Model Context Protocol surface for AI clients. The
-MCP tools use the same compiler, roles, row filters, source access, allow-lists,
+MCP tools use the same compiler, roles, row filters, source access,
 workflow policy, and audit/runtime context as GraphQL and REST.
 
 For local development, use GraphJin's helper:
@@ -1791,8 +1795,9 @@ conf.AddRoleTable("anon", "products", core.Query{
 Mark a database as read-only to block all mutations (insert, update, delete) and DDL operations while still allowing queries:
 
 ```yaml
-databases:
-  analytics:
+sources:
+  - name: analytics
+    kind: database
     type: postgres
     host: analytics-db.example.com
     dbname: analytics
@@ -1801,17 +1806,9 @@ databases:
 
 Once set in config, `read_only` cannot be disabled at runtime — even by MCP tools or LLM-driven config updates. This tamper protection ensures reporting and replica databases are never accidentally modified.
 
-### Query Allow Lists
+### Dynamic queries
 
-In production mode, only pre-approved queries can run:
-
-```go
-conf := &core.Config{
-    Production: true,  // Enables allow list enforcement
-}
-```
-
-Queries are saved locally during development and locked in production.
+DeepORG compiles each request under the signed-in user's account permissions. Saving a query creates a reusable artifact in the database. It never grants permission to run it.
 
 ### Response Caching (SWR)
 
@@ -1970,16 +1967,20 @@ query {
 Configure the relationship in your config:
 
 ```yaml
-databases:
-  main:
+sources:
+  - name: main
+    kind: database
     type: postgres
     default: true
-  crm:
+  - name: crm
+    kind: database
     type: postgres
-    tables: [customers]
 
 tables:
+  - name: customers
+    source: crm
   - name: orders
+    source: main
     columns:
       - name: customer_id
         related_to: customers.id
@@ -1995,20 +1996,18 @@ Key configuration options:
 
 ```go
 conf := &core.Config{
-    // Database
-    DBType: "postgres",  // postgres, mysql, mongodb, etc.
-
-    // Security
-    SecretKey:        "encryption-key",  // For cursor encryption
-    DisableAllowList: false,             // Enforce allow list in production
-    Production:       true,              // Production mode
+    Sources: []core.SourceConfig{{
+        Name: "app", Kind: "database", Type: "postgres",
+        Access: core.SourceAccessConfig{Read: core.AccessModeAuthenticated},
+    }},
+    SecretKey: os.Getenv("DEEPORG_SECRET_KEY"),
 
     // Features
     EnableCamelcase:  true,              // camelCase to snake_case
     DefaultLimit:     20,                // Default query limit
 
     // Subscriptions
-    SubsPollDuration: 2,                 // Seconds between polls
+    SubsPollDuration: 2 * time.Second,                 // Seconds between polls
 
     // Variables
     Vars: map[string]string{

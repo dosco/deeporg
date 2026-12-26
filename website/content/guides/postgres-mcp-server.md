@@ -34,6 +34,7 @@ Install DeepORG and run it. A setup page opens in your browser:
 
 ```bash
 curl -fsSL https://deeporg.io/install.sh | bash
+# Set DEEPORG_SECRET_KEY from your secret manager first.
 deeporg
 ```
 
@@ -137,25 +138,13 @@ Paste their usual Postgres connection URL in setup.
 
 {{< endband >}}
 
-{{< band label="Without the setup page" title="Running it from a config file." >}}
+{{< band label="Access" title="Connect a client to the running server." >}}
 
-If you would rather keep everything in a file, or want your AI client's own model to do the reasoning with no model key in DeepORG, name the database in `config/dev.yml`:
-
-```yaml
-sources:
-  - name: app
-    kind: database
-    type: postgres
-    default: true
-    connection_string: ${DATABASE_URL}
-    read_only: true
-```
-
-Then run it over stdio from your AI client, pointed at that folder:
+Use the same account you created in Setup.
 
 ```bash
-claude mcp add deeporg -- deeporg mcp --path /absolute/path/to/config
-codex mcp add deeporg -- deeporg mcp --path /absolute/path/to/config
+deeporg mcp add claude
+deeporg mcp add codex
 ```
 
 `read_only: true` blocks every write to the source, whatever a role or the agent asks for. [Database config](/configure/database/) lists every option.

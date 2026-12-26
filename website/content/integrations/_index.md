@@ -16,4 +16,4 @@ Integrations explain how DeepORG exposes external systems as first-class graph s
 | [CodeSQL](/integrations/codesql/) | Source-code indexes for files, symbols, refs, docs, and guarded source edits. |
 | [Apollo Federation](/integrations/federation/) | Federation v2 SDL and entity resolution for database-backed subgraphs. |
 
-The shared rule is that each external surface becomes part of the same compiled graph. DeepORG still applies auth context, source capabilities, cache boundaries, and allow-list behavior before it calls the backend.
+The shared rule is that each external surface becomes part of the same compiled graph. DeepORG checks the caller’s access and the capabilities of each source before it calls the backend.

@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dosco/graphjin/core/v3"
+	"github.com/dosco/graphjin/core/v4"
 )
 
 func Example_query() {
@@ -35,7 +35,7 @@ func Example_query() {
 		}
 	}`
 
-	conf := newConfig(&core.Config{DBType: dbType, DisableAllowList: true})
+	conf := newConfig(&core.Config{})
 	gj, err := core.NewGraphJin(conf, db)
 	if err != nil {
 		panic(err)
@@ -66,7 +66,7 @@ func Example_queryInTransaction() {
 		}
 	}`
 
-	conf := newConfig(&core.Config{DBType: dbType, DisableAllowList: true})
+	conf := newConfig(&core.Config{})
 	gj, err := core.NewGraphJin(conf, db)
 	if err != nil {
 		panic(err)
@@ -110,7 +110,7 @@ func Example_queryJSONPathOperations() {
 		}
 	}`
 
-	conf := newConfig(&core.Config{DBType: dbType, DisableAllowList: true})
+	conf := newConfig(&core.Config{})
 	gj, err := core.NewGraphJin(conf, db)
 	if err != nil {
 		panic(err)
@@ -144,7 +144,7 @@ func Example_queryJSONPathOperationsAlternativeSyntax() {
 		}
 	}`
 
-	conf := newConfig(&core.Config{DBType: dbType, DisableAllowList: true})
+	conf := newConfig(&core.Config{})
 	gj, err := core.NewGraphJin(conf, db)
 	if err != nil {
 		panic(err)
@@ -171,7 +171,7 @@ func Example_queryWithUser() {
 		}
 	}`
 
-	conf := newConfig(&core.Config{DBType: dbType, DisableAllowList: true})
+	conf := newConfig(&core.Config{})
 	gj, err := core.NewGraphJin(conf, db)
 	if err != nil {
 		panic(err)
@@ -209,8 +209,7 @@ func Example_queryWithDynamicOrderBy() {
 	}`
 
 	conf := newConfig(&core.Config{
-		DBType:           dbType,
-		DisableAllowList: true,
+
 		Tables: []core.Table{{
 			Name: "products",
 			OrderBy: map[string][]string{
@@ -285,10 +284,7 @@ func Example_queryWithNestedOrderBy() {
 		}
 	}`
 
-	conf := newConfig(&core.Config{
-		DBType:           dbType,
-		DisableAllowList: true,
-	})
+	conf := newConfig(&core.Config{})
 
 	gj, err := core.NewGraphJin(conf, db)
 	if err != nil {
@@ -314,10 +310,7 @@ func Example_queryWithOrderByList() {
 		}
 	}`
 
-	conf := newConfig(&core.Config{
-		DBType:           dbType,
-		DisableAllowList: true,
-	})
+	conf := newConfig(&core.Config{})
 
 	gj, err := core.NewGraphJin(conf, db)
 	if err != nil {
@@ -358,7 +351,7 @@ func Example_queryWithLimitOffsetOrderByDistinctAndWhere() {
 		}
 	}`
 
-	conf := newConfig(&core.Config{DBType: dbType, DisableAllowList: true})
+	conf := newConfig(&core.Config{})
 	gj, err := core.NewGraphJin(conf, db)
 	if err != nil {
 		panic(err)
@@ -391,7 +384,7 @@ func Example_queryWithWhere1() {
 		"name": "Product 3"
 	}`)
 
-	conf := newConfig(&core.Config{DBType: dbType, DisableAllowList: true})
+	conf := newConfig(&core.Config{})
 
 	gj, err := core.NewGraphJin(conf, db)
 	if err != nil {
@@ -419,7 +412,7 @@ func Example_queryWithWhereIn() {
 		"list": [1,2,3]
 	}`)
 
-	conf := newConfig(&core.Config{DBType: dbType, DisableAllowList: true})
+	conf := newConfig(&core.Config{})
 	gj, err := core.NewGraphJin(conf, db)
 	if err != nil {
 		panic(err)
@@ -452,7 +445,7 @@ func Example_queryWithWhereNotIsNullAndGreaterThan() {
 		}
 	}`
 
-	conf := newConfig(&core.Config{DBType: dbType, DisableAllowList: true})
+	conf := newConfig(&core.Config{})
 	gj, err := core.NewGraphJin(conf, db)
 	if err != nil {
 		panic(err)
@@ -485,7 +478,7 @@ func Example_queryWithWhereGreaterThanOrLesserThan() {
 		}
 	}`
 
-	conf := newConfig(&core.Config{DBType: dbType, DisableAllowList: true})
+	conf := newConfig(&core.Config{})
 	gj, err := core.NewGraphJin(conf, db)
 	if err != nil {
 		panic(err)
@@ -512,7 +505,7 @@ func Example_queryWithWhereOnRelatedTable() {
 		}
 	}`
 
-	conf := newConfig(&core.Config{DBType: dbType, DisableAllowList: true})
+	conf := newConfig(&core.Config{})
 	gj, err := core.NewGraphJin(conf, db)
 	if err != nil {
 		panic(err)
@@ -537,7 +530,7 @@ func Example_queryWithSeveralConditionsOnRelatedTable() {
 		}
 	}`
 
-	conf := newConfig(&core.Config{DBType: dbType, DisableAllowList: true})
+	conf := newConfig(&core.Config{})
 	gj, err := core.NewGraphJin(conf, db)
 	if err != nil {
 		panic(err)
@@ -562,7 +555,7 @@ func Example_queryWithConditionOnRelatedRows() {
 		}
 	}`
 
-	conf := newConfig(&core.Config{DBType: dbType, DisableAllowList: true})
+	conf := newConfig(&core.Config{})
 	gj, err := core.NewGraphJin(conf, db)
 	if err != nil {
 		panic(err)
@@ -588,7 +581,7 @@ func Example_queryWithAlternateFieldNames() {
 		}
 	}`
 
-	conf := newConfig(&core.Config{DBType: dbType, DisableAllowList: true})
+	conf := newConfig(&core.Config{})
 	gj, err := core.NewGraphJin(conf, db)
 	if err != nil {
 		panic(err)
@@ -616,7 +609,7 @@ func Example_queryByID() {
 		"id": 2
 	}`)
 
-	conf := newConfig(&core.Config{DBType: dbType, DisableAllowList: true})
+	conf := newConfig(&core.Config{})
 	gj, err := core.NewGraphJin(conf, db)
 	if err != nil {
 		panic(err)
@@ -653,7 +646,7 @@ func Example_queryBySearch() {
 		"query": "Product 3"
 	}`)
 
-	conf := newConfig(&core.Config{DBType: dbType, DisableAllowList: true})
+	conf := newConfig(&core.Config{})
 	gj, err := core.NewGraphJin(conf, db)
 	if err != nil {
 		panic(err)
@@ -680,7 +673,7 @@ func Example_queryParentsWithChildren() {
 		}
 	}`
 
-	conf := newConfig(&core.Config{DBType: dbType, DisableAllowList: true})
+	conf := newConfig(&core.Config{})
 	gj, err := core.NewGraphJin(conf, db)
 	if err != nil {
 		panic(err)
@@ -707,7 +700,7 @@ func Example_queryChildrenWithParent() {
 		}
 	}`
 
-	conf := newConfig(&core.Config{DBType: dbType, DisableAllowList: true})
+	conf := newConfig(&core.Config{})
 	gj, err := core.NewGraphJin(conf, db)
 	if err != nil {
 		panic(err)
@@ -736,7 +729,7 @@ func Example_queryManyToManyViaJoinTable1() {
 		}
 	}`
 
-	conf := newConfig(&core.Config{DBType: dbType, DisableAllowList: true})
+	conf := newConfig(&core.Config{})
 	gj, err := core.NewGraphJin(conf, db)
 	if err != nil {
 		panic(err)
@@ -763,7 +756,7 @@ func Example_queryManyToManyViaJoinTable2() {
 		}
 	}`
 
-	conf := newConfig(&core.Config{DBType: dbType, DisableAllowList: true, DefaultLimit: 2})
+	conf := newConfig(&core.Config{DefaultLimit: 2})
 	gj, err := core.NewGraphJin(conf, db)
 	if err != nil {
 		panic(err)
@@ -799,7 +792,7 @@ func Example_queryManyToManyViaJoinTable3() {
 		}
 	}`
 
-	conf := newConfig(&core.Config{DBType: dbType, DisableAllowList: true, DefaultLimit: 2})
+	conf := newConfig(&core.Config{DefaultLimit: 2})
 	gj, err := core.NewGraphJin(conf, db)
 	if err != nil {
 		panic(err)
@@ -822,7 +815,7 @@ func Example_queryWithAggregation() {
 		}
 	}`
 
-	conf := newConfig(&core.Config{DBType: dbType, DisableAllowList: true})
+	conf := newConfig(&core.Config{})
 	gj, err := core.NewGraphJin(conf, db)
 	if err != nil {
 		panic(err)
@@ -860,7 +853,7 @@ func Example_queryWithHasuraCompatibleAggregation() {
 		}
 	}`
 
-	conf := newConfig(&core.Config{DBType: dbType, DisableAllowList: true})
+	conf := newConfig(&core.Config{})
 	gj, err := core.NewGraphJin(conf, db)
 	if err != nil {
 		panic(err)
@@ -900,7 +893,7 @@ func Example_queryWithAggregationOrderedByAggregate() {
 		}
 	}`
 
-	conf := newConfig(&core.Config{DBType: dbType, DisableAllowList: true})
+	conf := newConfig(&core.Config{})
 	gj, err := core.NewGraphJin(conf, db)
 	if err != nil {
 		panic(err)
@@ -923,8 +916,8 @@ func Example_queryWithAggregationBlockedColumn() {
 		}
 	}`
 
-	conf := newConfig(&core.Config{DBType: dbType, DisableAllowList: true})
-	err := conf.AddRoleTable("anon", "products", core.Query{
+	conf := newConfig(&core.Config{})
+	err := addCompilerRule(conf, "anon", "products", core.Query{
 		Columns: []string{"id", "name"},
 	})
 	if err != nil {
@@ -943,7 +936,7 @@ func Example_queryWithAggregationBlockedColumn() {
 	} else {
 		printJSON(res.Data)
 	}
-	// Output: db column blocked: price (role: 'anon')
+	// Output: unauthorized: db column blocked: price (role: 'anon')
 }
 
 func Example_queryWithFunctionsBlocked() {
@@ -953,8 +946,8 @@ func Example_queryWithFunctionsBlocked() {
 		}
 	}`
 
-	conf := newConfig(&core.Config{DBType: dbType, DisableAllowList: true})
-	err := conf.AddRoleTable("anon", "products", core.Query{
+	conf := newConfig(&core.Config{})
+	err := addCompilerRule(conf, "anon", "products", core.Query{
 		DisableFunctions: true,
 	})
 	if err != nil {
@@ -973,7 +966,7 @@ func Example_queryWithFunctionsBlocked() {
 	} else {
 		printJSON(res.Data)
 	}
-	// Output: all db functions blocked: sum (role: 'anon')
+	// Output: unauthorized: all db functions blocked: sum (role: 'anon')
 }
 
 func Example_queryWithFunctionsWithWhere() {
@@ -989,7 +982,7 @@ func Example_queryWithFunctionsWithWhere() {
 		}
 	}`
 
-	conf := newConfig(&core.Config{DBType: dbType, DisableAllowList: true})
+	conf := newConfig(&core.Config{})
 	gj, err := core.NewGraphJin(conf, db)
 	if err != nil {
 		panic(err)
@@ -1012,15 +1005,11 @@ func Example_queryWithSyntheticTables() {
 		}
 	}`
 
-	conf := newConfig(&core.Config{DBType: dbType, DisableAllowList: true})
-	conf.Tables = []core.Table{{Name: "me", Table: "users"}}
-	err := conf.AddRoleTable("user", "me", core.Query{
-		Filters: []string{`{ id: $user_id }`},
-		Limit:   1,
-	})
-	if err != nil {
-		panic(err)
-	}
+	conf := newConfig(&core.Config{})
+	conf.Tables = []core.Table{{Source: core.DefaultDBName, Name: "me", Table: "users"}}
+	conf.Sources[0].Access.Grants = []core.SourceAccessGrant{{
+		Role: "user", Tables: []core.SourceAccessGrantTable{{Name: "users", Filter: `{id: $user_id}`}},
+	}}
 
 	gj, err := core.NewGraphJin(conf, db)
 	if err != nil {
@@ -1048,7 +1037,7 @@ func Example_queryWithVariables() {
 
 	vars := json.RawMessage(`{ "product_id": 70 }`)
 
-	conf := newConfig(&core.Config{DBType: dbType, DisableAllowList: true})
+	conf := newConfig(&core.Config{})
 	conf.Vars = map[string]string{"product_price": "50"}
 
 	gj, err := core.NewGraphJin(conf, db)
@@ -1074,7 +1063,7 @@ func Example_queryWithVariablesDefaultValue() {
 		}
 	}`
 
-	conf := newConfig(&core.Config{DBType: dbType, DisableAllowList: true})
+	conf := newConfig(&core.Config{})
 	conf.Vars = map[string]string{"product_price": "50"}
 
 	gj, err := core.NewGraphJin(conf, db)
@@ -1112,7 +1101,7 @@ func Example_queryWithMultipleTopLevelTables() {
 
 	vars := json.RawMessage(`{ "id": 1 }`)
 
-	conf := newConfig(&core.Config{DBType: dbType, DisableAllowList: true})
+	conf := newConfig(&core.Config{})
 	gj, err := core.NewGraphJin(conf, db)
 	if err != nil {
 		panic(err)
@@ -1147,7 +1136,7 @@ func Example_queryWithFragments1() {
 		full_name
 	}`
 
-	conf := newConfig(&core.Config{DBType: dbType, DisableAllowList: true, DefaultLimit: 2})
+	conf := newConfig(&core.Config{DefaultLimit: 2})
 	gj, err := core.NewGraphJin(conf, db)
 	if err != nil {
 		panic(err)
@@ -1183,7 +1172,7 @@ func Example_queryWithFragments2() {
 		full_name
 	}`
 
-	conf := newConfig(&core.Config{DBType: dbType, DisableAllowList: true, DefaultLimit: 2})
+	conf := newConfig(&core.Config{DefaultLimit: 2})
 	gj, err := core.NewGraphJin(conf, db)
 	if err != nil {
 		panic(err)
@@ -1219,7 +1208,7 @@ func Example_queryWithFragments3() {
 		}
 	}`
 
-	conf := newConfig(&core.Config{DBType: dbType, DisableAllowList: true, DefaultLimit: 2})
+	conf := newConfig(&core.Config{DefaultLimit: 2})
 	gj, err := core.NewGraphJin(conf, db)
 	if err != nil {
 		panic(err)
@@ -1266,9 +1255,9 @@ func Example_queryWithUnionForPolymorphicRelationships() {
 		}
 	}`
 
-	conf := newConfig(&core.Config{DBType: dbType, DisableAllowList: true, DefaultLimit: 2})
+	conf := newConfig(&core.Config{DefaultLimit: 2})
 	conf.Tables = []core.Table{{
-		Name:    "subject",
+		Source: core.DefaultDBName, Name: "subject",
 		Type:    "polymorphic",
 		Columns: []core.Column{{Name: "subject_id", ForeignKey: "subject_type.id"}},
 	}}
@@ -1300,7 +1289,7 @@ func Example_queryWithSkipAndIncludeIfArg() {
 		}
 	}`
 
-	conf := newConfig(&core.Config{DBType: dbType, DisableAllowList: true})
+	conf := newConfig(&core.Config{})
 	gj, err := core.NewGraphJin(conf, db)
 	if err != nil {
 		panic(err)
@@ -1328,7 +1317,7 @@ func Example_queryWithSkipAndIncludeDirective1() {
 		}
 	}`
 
-	conf := newConfig(&core.Config{DBType: dbType, DisableAllowList: true})
+	conf := newConfig(&core.Config{})
 	gj, err := core.NewGraphJin(conf, db)
 	if err != nil {
 		panic(err)
@@ -1356,7 +1345,7 @@ func Example_queryWithSkipAndIncludeDirective2() {
 		}
 	}`
 
-	conf := newConfig(&core.Config{DBType: dbType, DisableAllowList: true})
+	conf := newConfig(&core.Config{})
 	gj, err := core.NewGraphJin(conf, db)
 	if err != nil {
 		panic(err)
@@ -1395,7 +1384,7 @@ func Example_queryWithSkipAndIncludeDirective3() {
 
 	vars := json.RawMessage(`{ "test": true }`)
 
-	conf := newConfig(&core.Config{DBType: dbType, DisableAllowList: true})
+	conf := newConfig(&core.Config{})
 	gj, err := core.NewGraphJin(conf, db)
 	if err != nil {
 		panic(err)
@@ -1425,7 +1414,7 @@ func Example_queryWithSkipAndIncludeDirective4() {
 
 	vars := json.RawMessage(`{ "test": true }`)
 
-	conf := newConfig(&core.Config{DBType: dbType, DisableAllowList: true})
+	conf := newConfig(&core.Config{})
 	gj, err := core.NewGraphJin(conf, db)
 	if err != nil {
 		panic(err)
@@ -1453,7 +1442,7 @@ func Example_queryWithAddAndRemoveDirective1() {
 		}
 	}`
 
-	conf := newConfig(&core.Config{DBType: dbType, DisableAllowList: true})
+	conf := newConfig(&core.Config{})
 	gj, err := core.NewGraphJin(conf, db)
 	if err != nil {
 		panic(err)
@@ -1481,7 +1470,7 @@ func Example_queryWithAddAndRemoveDirective2() {
 		}
 	}`
 
-	conf := newConfig(&core.Config{DBType: dbType, DisableAllowList: true})
+	conf := newConfig(&core.Config{})
 	gj, err := core.NewGraphJin(conf, db)
 	if err != nil {
 		panic(err)
@@ -1543,7 +1532,7 @@ func Example_queryWithRemoteAPIJoin() {
 		time.Sleep(50 * time.Millisecond)
 	}
 
-	conf := newConfig(&core.Config{DBType: dbType, DisableAllowList: true, DefaultLimit: 2})
+	conf := newConfig(&core.Config{DefaultLimit: 2})
 	conf.Resolvers = []core.ResolverConfig{{
 		Name:      "payments",
 		Type:      "remote_api",
@@ -1608,7 +1597,7 @@ func Example_queryWithRemoteAPIJoinAliases() {
 		time.Sleep(50 * time.Millisecond)
 	}
 
-	conf := newConfig(&core.Config{DBType: dbType, DisableAllowList: true, DefaultLimit: 2})
+	conf := newConfig(&core.Config{DefaultLimit: 2})
 	conf.Resolvers = []core.ResolverConfig{{
 		Name:      "payments",
 		Type:      "remote_api",
@@ -1648,9 +1637,8 @@ func Example_queryWithCursorPagination1() {
 	vars := json.RawMessage(`{"cursor": null}`)
 
 	conf := newConfig(&core.Config{
-		DBType:           dbType,
-		DisableAllowList: true,
-		SecretKey:        "not_a_real_secret",
+
+		SecretKey: "not_a_real_secret",
 	})
 	gj, err := core.NewGraphJin(conf, db)
 	if err != nil {
@@ -1732,9 +1720,8 @@ func Example_queryWithCursorPagination2() {
 	}`
 
 	conf := newConfig(&core.Config{
-		DBType:           dbType,
-		DisableAllowList: true,
-		SecretKey:        "not_a_real_secret",
+
+		SecretKey: "not_a_real_secret",
 	})
 	gj, err := core.NewGraphJin(conf, db)
 	if err != nil {
@@ -1813,9 +1800,8 @@ func Example_queryWithCursorShortLastPage() {
 	}`
 
 	conf := newConfig(&core.Config{
-		DBType:           dbType,
-		DisableAllowList: true,
-		SecretKey:        "not_a_real_secret",
+
+		SecretKey: "not_a_real_secret",
 	})
 	gj, err := core.NewGraphJin(conf, db)
 	if err != nil {
@@ -1878,10 +1864,10 @@ func TestQueryWithJsonColumn(t *testing.T) {
 		}
 	}`
 
-	conf := newConfig(&core.Config{DBType: dbType, DisableAllowList: true})
+	conf := newConfig(&core.Config{})
 	conf.Tables = []core.Table{
 		{
-			Name:  "category_counts",
+			Source: core.DefaultDBName, Name: "category_counts",
 			Table: "users",
 			Type:  "json",
 			Columns: []core.Column{
@@ -1923,7 +1909,7 @@ func Example_queryViewByID() {
 
 	vars := json.RawMessage(`{"id": 51}`)
 
-	conf := newConfig(&core.Config{DBType: dbType, DisableAllowList: true})
+	conf := newConfig(&core.Config{})
 
 	cols := []core.Column{
 		{Name: "product_id", Type: "int", ForeignKey: "products.id"},
@@ -1937,7 +1923,7 @@ func Example_queryViewByID() {
 
 	conf.Tables = []core.Table{
 		{
-			Name:    "hot_products",
+			Source: core.DefaultDBName, Name: "hot_products",
 			Columns: cols,
 		},
 	}
@@ -1973,10 +1959,10 @@ func Example_queryWithView() {
 		}
 	}`
 
-	conf := newConfig(&core.Config{DBType: dbType, DisableAllowList: true})
+	conf := newConfig(&core.Config{})
 	conf.Tables = []core.Table{
 		{
-			Name: "hot_products",
+			Source: core.DefaultDBName, Name: "hot_products",
 			Columns: []core.Column{
 				{Name: "product_id", Type: "int", ForeignKey: "products.id"},
 			},
@@ -2020,7 +2006,7 @@ func Example_queryWithRecursiveRelationship1() {
 
 	vars := json.RawMessage(`{"id": 50 }`)
 
-	conf := newConfig(&core.Config{DBType: dbType, DisableAllowList: true})
+	conf := newConfig(&core.Config{})
 	gj, err := core.NewGraphJin(conf, db)
 	if err != nil {
 		panic(err)
@@ -2052,7 +2038,7 @@ func Example_queryWithRecursiveRelationship2() {
 		}
 	}`
 
-	conf := newConfig(&core.Config{DBType: dbType, DisableAllowList: true})
+	conf := newConfig(&core.Config{})
 	gj, err := core.NewGraphJin(conf, db)
 	if err != nil {
 		panic(err)
@@ -2091,7 +2077,7 @@ func Example_queryWithRecursiveRelationshipAndAggregations() {
 		}
 	}`
 
-	conf := newConfig(&core.Config{DBType: dbType, DisableAllowList: true})
+	conf := newConfig(&core.Config{})
 	gj, err := core.NewGraphJin(conf, db)
 	if err != nil {
 		panic(err)
@@ -2120,7 +2106,7 @@ func Example_queryWithSkippingAuthRequiredSelectors() {
 		}
 	}`
 
-	conf := newConfig(&core.Config{DBType: dbType, DisableAllowList: true})
+	conf := newConfig(&core.Config{})
 	gj, err := core.NewGraphJin(conf, db)
 	if err != nil {
 		panic(err)
@@ -2151,14 +2137,13 @@ func Example_queryBlockWithRoles() {
 		}
 	}`
 
-	conf := newConfig(&core.Config{DBType: dbType, DisableAllowList: true})
-	conf.RolesQuery = `SELECT * FROM users WHERE id = $user_id`
+	conf := newConfig(&core.Config{})
+	conf.Identity.Query = `SELECT * FROM users WHERE id = $user_id`
 	conf.Roles = []core.Role{{Name: "disabled_user", Match: "disabled = true"}}
 
-	err := conf.AddRoleTable("disabled_user", "users", core.Query{Block: true})
-	if err != nil {
-		panic(err)
-	}
+	conf.Sources[0].Access.Grants = []core.SourceAccessGrant{{
+		Role: "disabled_user", Tables: []core.SourceAccessGrantTable{{Name: "users", Block: true}},
+	}}
 
 	gj, err := core.NewGraphJin(conf, db)
 	if err != nil {
@@ -2168,12 +2153,14 @@ func Example_queryBlockWithRoles() {
 
 	ctx := context.WithValue(context.Background(), core.UserIDKey, 50)
 	res, err := gj.GraphQL(ctx, gql, nil, nil)
-	if err != nil {
+	if err != nil && strings.Contains(err.Error(), "table not found:") && strings.Contains(err.Error(), "users") {
+		fmt.Println("users hidden")
+	} else if err != nil {
 		fmt.Println(err)
 	} else {
 		printJSON(res.Data)
 	}
-	// Output: {"users":null}
+	// Output: users hidden
 }
 
 func Example_queryBlockWithGraphQLRoles() {
@@ -2185,18 +2172,17 @@ func Example_queryBlockWithGraphQLRoles() {
 		}
 	}`
 
-	conf := newConfig(&core.Config{DBType: dbType, DisableAllowList: true})
-	conf.RolesQuery = `query {
+	conf := newConfig(&core.Config{})
+	conf.Identity.Query = `query {
 		users(id: $user_id) {
 			disabled
 		}
 	}`
 	conf.Roles = []core.Role{{Name: "disabled_user", Match: "disabled = true or disabled = 1"}}
 
-	err := conf.AddRoleTable("disabled_user", "users", core.Query{Block: true})
-	if err != nil {
-		panic(err)
-	}
+	conf.Sources[0].Access.Grants = []core.SourceAccessGrant{{
+		Role: "disabled_user", Tables: []core.SourceAccessGrantTable{{Name: "users", Block: true}},
+	}}
 
 	gj, err := core.NewGraphJin(conf, db)
 	if err != nil {
@@ -2206,12 +2192,14 @@ func Example_queryBlockWithGraphQLRoles() {
 
 	ctx := context.WithValue(context.Background(), core.UserIDKey, 50)
 	res, err := gj.GraphQL(ctx, gql, nil, nil)
-	if err != nil {
+	if err != nil && strings.Contains(err.Error(), "table not found:") && strings.Contains(err.Error(), "users") {
+		fmt.Println("users hidden")
+	} else if err != nil {
 		fmt.Println(err)
 	} else {
 		printJSON(res.Data)
 	}
-	// Output: {"users":null}
+	// Output: users hidden
 }
 
 func Example_queryWithCamelToSnakeCase() {
@@ -2231,10 +2219,10 @@ func Example_queryWithCamelToSnakeCase() {
 		}
 	}`
 
-	conf := newConfig(&core.Config{DBType: dbType, DisableAllowList: true, EnableCamelcase: true})
+	conf := newConfig(&core.Config{EnableCamelcase: true})
 	conf.Tables = []core.Table{
 		{
-			Name: "hot_products",
+			Source: core.DefaultDBName, Name: "hot_products",
 			Columns: []core.Column{
 				{Name: "product_id", Type: "int", ForeignKey: "products.id"},
 			},
@@ -2267,7 +2255,7 @@ func Example_queryWithWhereHasAnyKey() {
 	}
 }`
 
-	conf := newConfig(&core.Config{DBType: dbType, DisableAllowList: true})
+	conf := newConfig(&core.Config{})
 	gj, err := core.NewGraphJin(conf, db)
 	if err != nil {
 		panic(err)
@@ -2294,7 +2282,7 @@ func Example_queryWithTypename() {
 		}
 	  }`
 
-	conf := newConfig(&core.Config{DBType: dbType, DisableAllowList: true})
+	conf := newConfig(&core.Config{})
 	gj, err := core.NewGraphJin(conf, db)
 	if err != nil {
 		panic(err)
@@ -2318,7 +2306,7 @@ func Example_queryFunctionWithJsonbParam() {
 		}
 	}`
 
-	conf := newConfig(&core.Config{DBType: dbType, DisableAllowList: true})
+	conf := newConfig(&core.Config{})
 	gj, err := core.NewGraphJin(conf, db)
 	if err != nil {
 		panic(err)
@@ -2352,9 +2340,8 @@ func Example_queryWithNamedCursorPagination() {
 	vars := json.RawMessage(`{"products_cursor": null}`)
 
 	conf := newConfig(&core.Config{
-		DBType:           dbType,
-		DisableAllowList: true,
-		SecretKey:        "not_a_real_secret",
+
+		SecretKey: "not_a_real_secret",
 	})
 	gj, err := core.NewGraphJin(conf, db)
 	if err != nil {
@@ -2415,9 +2402,8 @@ func Example_queryWithNamedCursorPaginationMultiplePages() {
 	}`
 
 	conf := newConfig(&core.Config{
-		DBType:           dbType,
-		DisableAllowList: true,
-		SecretKey:        "not_a_real_secret",
+
+		SecretKey: "not_a_real_secret",
 	})
 	gj, err := core.NewGraphJin(conf, db)
 	if err != nil {
@@ -2470,10 +2456,7 @@ func Example_queryWithNamedCursorInvalidVariable() {
 		products_cursor
 	}`
 
-	conf := newConfig(&core.Config{
-		DBType:           dbType,
-		DisableAllowList: true,
-	})
+	conf := newConfig(&core.Config{})
 	gj, err := core.NewGraphJin(conf, db)
 	if err != nil {
 		panic(err)
@@ -2505,9 +2488,8 @@ func Example_queryWithBackwardCompatibleCursor() {
 	vars := json.RawMessage(`{"cursor": null}`)
 
 	conf := newConfig(&core.Config{
-		DBType:           dbType,
-		DisableAllowList: true,
-		SecretKey:        "not_a_real_secret",
+
+		SecretKey: "not_a_real_secret",
 	})
 	gj, err := core.NewGraphJin(conf, db)
 	if err != nil {
@@ -2568,10 +2550,7 @@ func Example_queryWithNestedIndependentCursors() {
 		users_cursor
 	}`
 
-	conf := newConfig(&core.Config{
-		DBType:           dbType,
-		DisableAllowList: true,
-	})
+	conf := newConfig(&core.Config{})
 	gj, err := core.NewGraphJin(conf, db)
 	if err != nil {
 		panic(err)
@@ -2657,7 +2636,7 @@ func Example_queryWithExprMul() {
 		}
 	}`
 
-	conf := newConfig(&core.Config{DBType: dbType, DisableAllowList: true})
+	conf := newConfig(&core.Config{})
 	gj, err := core.NewGraphJin(conf, db)
 	if err != nil {
 		panic(err)
@@ -2697,7 +2676,7 @@ func Example_queryWithExprBare() {
 		}
 	}`
 
-	conf := newConfig(&core.Config{DBType: dbType, DisableAllowList: true})
+	conf := newConfig(&core.Config{})
 	gj, err := core.NewGraphJin(conf, db)
 	if err != nil {
 		panic(err)
@@ -2722,7 +2701,7 @@ func Example_queryWithExprRelatedColumn() {
 		fmt.Println(`same total: true`)
 		return
 	}
-	conf := newConfig(&core.Config{DBType: dbType, DisableAllowList: true})
+	conf := newConfig(&core.Config{})
 	gj, err := core.NewGraphJin(conf, db)
 	if err != nil {
 		panic(err)
@@ -2747,7 +2726,7 @@ func Example_queryWithExprRelatedColumn() {
 // column: null keep the empty ones. neq: null used to be refused with an
 // error naming is_null: false.
 func Example_queryWithNullLiteralFilter() {
-	conf := newConfig(&core.Config{DBType: dbType, DisableAllowList: true})
+	conf := newConfig(&core.Config{})
 	gj, err := core.NewGraphJin(conf, db)
 	if err != nil {
 		panic(err)
@@ -2796,9 +2775,9 @@ func Example_queryWithExprRoleAllowlist() {
 		}
 	}`
 
-	conf := newConfig(&core.Config{DBType: dbType, DisableAllowList: true})
+	conf := newConfig(&core.Config{})
 	// anon role can read id and name but NOT price.
-	if err := conf.AddRoleTable("anon", "products", core.Query{
+	if err := addCompilerRule(conf, "anon", "products", core.Query{
 		Columns: []string{"id", "name"},
 	}); err != nil {
 		panic(err)
@@ -2840,7 +2819,7 @@ func Example_queryWithGlobalAggBrokenMdFix() {
 		}
 	}`
 
-	conf := newConfig(&core.Config{DBType: dbType, DisableAllowList: true})
+	conf := newConfig(&core.Config{})
 	gj, err := core.NewGraphJin(conf, db)
 	if err != nil {
 		panic(err)
@@ -2883,7 +2862,7 @@ func TestStage3_DistinctAggregateNestedJoinThroughNonDistinctColumn(t *testing.T
 		t.Skipf("skipping for %s", dbType)
 	}
 
-	conf := newConfig(&core.Config{DBType: dbType, DisableAllowList: true})
+	conf := newConfig(&core.Config{})
 	gj, err := core.NewGraphJin(conf, db)
 	if err != nil {
 		t.Fatal(err)
@@ -2942,7 +2921,7 @@ func TestStage3_DistinctAggregateNestedJoinThroughNonDistinctColumn(t *testing.T
 // row it points to; selecting the name, directly or through the
 // relationship, clears the report.
 func TestResultNamingGaps(t *testing.T) {
-	conf := newConfig(&core.Config{DBType: dbType, DisableAllowList: true})
+	conf := newConfig(&core.Config{})
 	gj, err := core.NewGraphJin(conf, db)
 	if err != nil {
 		t.Fatal(err)
@@ -3016,7 +2995,7 @@ func TestResultNamingGaps(t *testing.T) {
 // to end: a limit-clamped list flags, a pure aggregate (NoLimit) does not,
 // and a mixed dimension+aggregate selection keeps its limit and flags.
 func TestResultTruncatedRoots(t *testing.T) {
-	conf := newConfig(&core.Config{DBType: dbType, DisableAllowList: true})
+	conf := newConfig(&core.Config{})
 	gj, err := core.NewGraphJin(conf, db)
 	if err != nil {
 		t.Fatal(err)

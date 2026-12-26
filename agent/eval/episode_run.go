@@ -6,7 +6,7 @@ import (
 	"net/http"
 	"time"
 
-	gjagent "github.com/dosco/graphjin/agent/v3"
+	gjagent "github.com/dosco/graphjin/agent/v4"
 )
 
 // EpisodeOptions configures a single graded episode.

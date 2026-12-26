@@ -5,7 +5,7 @@ import (
 	"encoding/json"
 	"testing"
 
-	"github.com/dosco/graphjin/core/v3"
+	"github.com/dosco/graphjin/core/v4"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -17,7 +17,7 @@ func TestCompositePKLookup(t *testing.T) {
 		t.Skipf("skipping composite PK test for %s", dbType)
 	}
 
-	conf := newConfig(&core.Config{DBType: dbType, DisableAllowList: true})
+	conf := newConfig(&core.Config{})
 	gj, err := core.NewGraphJin(conf, db)
 	require.NoError(t, err)
 	defer gj.Close()
@@ -63,7 +63,7 @@ func TestCompositePKOrderBy(t *testing.T) {
 		t.Skipf("skipping composite PK test for %s", dbType)
 	}
 
-	conf := newConfig(&core.Config{DBType: dbType, DisableAllowList: true})
+	conf := newConfig(&core.Config{})
 	gj, err := core.NewGraphJin(conf, db)
 	require.NoError(t, err)
 	defer gj.Close()
@@ -103,7 +103,7 @@ func TestCompositePKFilterWhere(t *testing.T) {
 		t.Skipf("skipping composite PK test for %s", dbType)
 	}
 
-	conf := newConfig(&core.Config{DBType: dbType, DisableAllowList: true})
+	conf := newConfig(&core.Config{})
 	gj, err := core.NewGraphJin(conf, db)
 	require.NoError(t, err)
 	defer gj.Close()

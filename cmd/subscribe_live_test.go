@@ -16,8 +16,9 @@ import (
 
 	"go.uber.org/zap/zapcore"
 
-	"github.com/dosco/graphjin/auth/v3"
-	"github.com/dosco/graphjin/serv/v3"
+	"github.com/dosco/graphjin/auth/v4"
+	"github.com/dosco/graphjin/core/v4"
+	"github.com/dosco/graphjin/serv/v4"
 	_ "modernc.org/sqlite"
 )
 
@@ -50,15 +51,13 @@ func newLiveCLIServer(t *testing.T) (string, *sql.DB, func()) {
 	}
 
 	conf := &serv.Config{}
-	conf.Core.DBType = "sqlite"
-	conf.Core.DisableAllowList = true
+	conf.Core.Sources = []core.SourceConfig{{Name: "app", Kind: "database", Type: "sqlite", Access: core.SourceAccessConfig{Read: core.AccessModePublic}}}
 	conf.Core.SubsPollDuration = 200 * time.Millisecond
-	conf.Serv.Production = false
 	conf.Serv.MCP.Disable = true
-	conf.Serv.ConfigPath = dir // valid base for initFS
+	conf.Serv.DataDir = dir // valid base for initFS
 
 	hs, err := serv.NewGraphJinService(conf,
-		serv.OptionSetDB(db),
+		serv.OptionSetDatabases(map[string]*sql.DB{"app": db}),
 		serv.OptionSetLogOutput(zapcore.AddSync(io.Discard)),
 	)
 	if err != nil {

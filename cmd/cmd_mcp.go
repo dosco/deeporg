@@ -11,7 +11,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/dosco/graphjin/serv/v3"
+	"github.com/dosco/graphjin/serv/v4"
 	"github.com/spf13/cobra"
 )
 
@@ -90,7 +90,7 @@ func cmdMCP(cmd *cobra.Command, args []string) {
 	}
 
 	if mcpDemoMode {
-		pathSet := cmd.Flags().Changed("path") || cmd.Flags().Changed("config")
+		pathSet := cmd.Flags().Changed("path")
 		// Status goes to stderr: stdout carries the JSON-RPC stream.
 		dpath, err := resolveDemoPath(pathSet, os.Stderr)
 		if err != nil {
@@ -99,7 +99,14 @@ func cmdMCP(cmd *cobra.Command, args []string) {
 		cpath = dpath
 	}
 
-	setup(cpath)
+	if !mcpDemoMode {
+		log.Fatal("Sign in to a running DeepORG server with deeporg mcp setup or use --server")
+	}
+	var configErr error
+	conf, configErr = demoConfig(cpath)
+	if configErr != nil {
+		log.Fatal(configErr)
+	}
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -192,8 +199,10 @@ func cmdMCPInfo(cmd *cobra.Command, args []string) {
 		printMCPProxyConfig(cc.Server)
 		return
 	}
-	setup(cpath)
-	printMCPConfig(conf, mcpInfoDemoMode)
+	if !mcpInfoDemoMode {
+		log.Fatal("Connect to DeepORG with deeporg mcp setup")
+	}
+	printMCPConfig(&serv.Config{}, true)
 }
 
 // printMCPConfig outputs the Claude Desktop configuration JSON

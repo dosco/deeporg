@@ -12,11 +12,11 @@ import (
 	"sync"
 	"time"
 
-	"github.com/dosco/graphjin/core/v3/internal/graph"
-	"github.com/dosco/graphjin/core/v3/internal/jsn"
-	"github.com/dosco/graphjin/core/v3/internal/psql"
-	"github.com/dosco/graphjin/core/v3/internal/qcode"
-	"github.com/dosco/graphjin/core/v3/internal/sdata"
+	"github.com/dosco/graphjin/core/v4/internal/graph"
+	"github.com/dosco/graphjin/core/v4/internal/jsn"
+	"github.com/dosco/graphjin/core/v4/internal/psql"
+	"github.com/dosco/graphjin/core/v4/internal/qcode"
+	"github.com/dosco/graphjin/core/v4/internal/sdata"
 )
 
 // execDatabaseJoins fetches data from other databases for cross-database relationships.
@@ -854,7 +854,7 @@ func (s *gstate) planDatabaseRoots(dbName string, rootFields []string) (*databas
 
 	// Block mutations on read-only databases (absolute, independent of roles)
 	if s.r.operation == qcode.QTMutation {
-		if dbConf, ok := s.gj.conf.Databases[dbName]; ok && dbConf.ReadOnly {
+		if dbConf, ok := s.gj.conf.Resolved.Databases[dbName]; ok && dbConf.ReadOnly {
 			return nil, fmt.Errorf("mutations blocked: database %s is read-only", dbName)
 		}
 	}

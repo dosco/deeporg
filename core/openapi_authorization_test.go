@@ -4,8 +4,8 @@ import (
 	"context"
 	"testing"
 
-	"github.com/dosco/graphjin/core/v3/openapi"
-	"github.com/dosco/graphjin/core/v3/sourcecap"
+	"github.com/dosco/graphjin/core/v4/openapi"
+	"github.com/dosco/graphjin/core/v4/sourcecap"
 )
 
 func TestOpenAPIAuthorizationGateMatrix(t *testing.T) {
@@ -58,7 +58,7 @@ func TestOpenAPIAuthorizationGateMatrix(t *testing.T) {
 
 func TestOpenAPIAuthorizationSafeDefaults(t *testing.T) {
 	source := SourceConfig{Name: "external", Kind: sourcecap.KindAPI}
-	conf := Config{Mode: sourcecap.ModeProd, Sources: []SourceConfig{source}}
+	conf := Config{Mode: sourcecap.ModeAgentic, Sources: []SourceConfig{source}}
 	access := conf.EffectiveSourceAccess(source)
 	if access.Read != AccessModeAuthenticated || access.Write != AccessModeBlocked || access.Delete != AccessModeBlocked {
 		t.Fatalf("API access defaults = %+v", access)
@@ -72,18 +72,18 @@ func TestOpenAPIAuthorizationSafeDefaults(t *testing.T) {
 	}
 }
 
-func TestLegacyOpenAPICompatibilitySourceAllowsOnlyReads(t *testing.T) {
+func TestMissingAPISourceRejectsReadsAndWrites(t *testing.T) {
 	conf := Config{}
 	read := conf.authorizeOpenAPIOperation(context.Background(), &openapi.OpDescriptor{
-		SourceName: LegacyOpenAPISourceName, OperationID: "legacyGet", Method: "GET",
+		SourceName: "legacy_openapi", OperationID: "legacyGet", Method: "GET",
 	}, "anon")
-	if !read.Allowed {
-		t.Fatalf("legacy GET should preserve existing behavior: %+v", read)
+	if read.Allowed {
+		t.Fatalf("unknown source exposed a GET: %+v", read)
 	}
 	write := conf.authorizeOpenAPIOperation(context.Background(), &openapi.OpDescriptor{
-		SourceName: LegacyOpenAPISourceName, OperationID: "legacyPost", Method: "POST", AllowedRoles: []string{"admin"},
+		SourceName: "legacy_openapi", OperationID: "legacyPost", Method: "POST", AllowedRoles: []string{"admin"},
 	}, "admin")
-	if write.Allowed || write.Gate != "source.read_only" {
+	if write.Allowed {
 		t.Fatalf("legacy OpenAPI write should remain blocked: %+v", write)
 	}
 }
@@ -96,19 +96,19 @@ func TestOpenAPISourceProvenanceNormalizeCloneAndDuplicate(t *testing.T) {
 	if err := conf.NormalizeSources(); err != nil {
 		t.Fatalf("normalize: %v", err)
 	}
-	if conf.OpenAPI["crm_spec"].SourceName != "crm" || conf.OpenAPI["billing_spec"].SourceName != "billing" {
-		t.Fatalf("provenance lost: %+v", conf.OpenAPI)
+	if conf.Resolved.OpenAPI["crm_spec"].SourceName != "crm" || conf.Resolved.OpenAPI["billing_spec"].SourceName != "billing" {
+		t.Fatalf("provenance lost: %+v", conf.Resolved.OpenAPI)
 	}
 	cloned := conf.clone()
-	if cloned.OpenAPI["crm_spec"].SourceName != "crm" || cloned.Sources[0].Specs["crm_spec"].Operations["update"].AllowedRoles[0] != "operator" {
-		t.Fatalf("clone lost provenance: %+v", cloned.OpenAPI)
+	if cloned.Resolved.OpenAPI["crm_spec"].SourceName != "crm" || cloned.Sources[0].Specs["crm_spec"].Operations["update"].AllowedRoles[0] != "operator" {
+		t.Fatalf("clone lost provenance: %+v", cloned.Resolved.OpenAPI)
 	}
-	clonedSpec := cloned.OpenAPI["crm_spec"]
+	clonedSpec := cloned.Resolved.OpenAPI["crm_spec"]
 	clonedOverride := clonedSpec.Operations["update"]
 	clonedOverride.AllowedRoles[0] = "changed"
 	clonedSpec.Operations["update"] = clonedOverride
-	cloned.OpenAPI["crm_spec"] = clonedSpec
-	if conf.OpenAPI["crm_spec"].Operations["update"].AllowedRoles[0] != "operator" {
+	cloned.Resolved.OpenAPI["crm_spec"] = clonedSpec
+	if conf.Resolved.OpenAPI["crm_spec"].Operations["update"].AllowedRoles[0] != "operator" {
 		t.Fatal("clone shares mutable OpenAPI operation policy with original")
 	}
 
@@ -121,16 +121,16 @@ func TestOpenAPISourceProvenanceNormalizeCloneAndDuplicate(t *testing.T) {
 	}
 }
 
-func TestProductionOpenAPIMutationRequiresRoleAllowlist(t *testing.T) {
+func TestAgenticOpenAPIMutationRequiresRoleAllowlist(t *testing.T) {
 	for _, roles := range [][]string{nil, {}, {" ", "\t"}} {
-		conf := Config{Mode: sourcecap.ModeProd, Sources: []SourceConfig{{
+		conf := Config{Mode: sourcecap.ModeAgentic, Sources: []SourceConfig{{
 			Name: "external", Kind: sourcecap.KindAPI,
 			Specs: map[string]openapi.SpecConfig{"contract": {Operations: map[string]openapi.OperationOverride{
 				"create": {ExposeMutation: true, AllowedRoles: roles},
 			}}},
 		}}}
-		if err := conf.ValidateIsSourcesUsed(); err == nil {
-			t.Fatalf("expected production mutation with allowed_roles=%q to fail validation", roles)
+		if err := conf.ValidateSources(); err == nil {
+			t.Fatalf("expected agentic mutation with allowed_roles=%q to fail validation", roles)
 		}
 	}
 }

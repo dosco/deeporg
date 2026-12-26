@@ -14,7 +14,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dosco/graphjin/core/v3"
+	"github.com/dosco/graphjin/core/v4"
 	"github.com/dosco/graphjin/mongodriver"
 	"github.com/testcontainers/testcontainers-go"
 	"github.com/testcontainers/testcontainers-go/modules/mongodb"
@@ -84,9 +84,10 @@ type dbinfo struct {
 }
 
 var (
-	dbParam string
-	dbType  string
-	db      *sql.DB
+	dbParam     string
+	dbType      string
+	db          *sql.DB
+	servicePool func() (*sql.DB, error)
 
 	// Multi-DB mode variables
 	multiDBMode  bool
@@ -970,6 +971,7 @@ func TestMain(m *testing.M) {
 		var err error
 
 		// Use dbFunc if provided (for MongoDB), otherwise use standard startFunc + sql.Open
+		servicePool = nil
 		if v.dbFunc != nil {
 			cleanup, db, err = v.dbFunc(ctx)
 			if err != nil {
@@ -982,7 +984,8 @@ func TestMain(m *testing.M) {
 				panic(err)
 			}
 
-			db, err = sql.Open(v.driver, connStr)
+			servicePool = func() (*sql.DB, error) { return sql.Open(v.driver, connStr) }
+			db, err = servicePool()
 			if err != nil {
 				_ = cleanup(ctx)
 				panic(err)
@@ -1044,11 +1047,14 @@ func terminateFn(c testcontainers.Container) func(context.Context) error {
 
 func newConfig(c *core.Config) *core.Config {
 	c.DBSchemaPollDuration = -1
+	if len(c.Sources) == 0 {
+		c.Sources = []core.SourceConfig{{Name: core.DefaultDBName, Kind: "database", Type: dbType, Access: core.SourceAccessConfig{Read: "public", Write: "authenticated", Delete: "authenticated"}}}
+	}
 
 	// MongoDB needs explicit relationship configuration since it has no foreign keys
-	if c.DBType == "mongodb" {
+	if c.Sources[0].Type == "mongodb" {
 		sourceName := ""
-		if c.IsSourcesUsed() {
+		{
 			for _, source := range c.Sources {
 				kind := strings.TrimSpace(strings.ToLower(source.Kind))
 				if kind != "database" && kind != "code" {
@@ -1125,7 +1131,7 @@ func newConfig(c *core.Config) *core.Config {
 	// Cassandra has no foreign keys either — declare the webshop relationships in
 	// config (like MongoDB). allow_filtering is enabled on the small test tables so
 	// non-partition-key reads in the shared suite are servable.
-	if c.DBType == "cassandra" {
+	if c.Sources[0].Type == "cassandra" {
 		af := &core.CassandraConfig{AllowFiltering: true}
 		c.Tables = append(c.Tables,
 			core.Table{Name: "users", Cassandra: af},
@@ -1150,7 +1156,7 @@ func newConfig(c *core.Config) *core.Config {
 	// ClickHouse has no foreign keys either — declare the webshop relationships in
 	// config (like MongoDB / Cassandra). No servability config needed; ClickHouse
 	// serves arbitrary reads.
-	if c.DBType == "clickhouse" {
+	if c.Sources[0].Type == "clickhouse" {
 		c.Tables = append(c.Tables,
 			core.Table{Name: "products", Columns: []core.Column{
 				{Name: "owner_id", ForeignKey: "users.id"},
@@ -1167,6 +1173,11 @@ func newConfig(c *core.Config) *core.Config {
 		)
 	}
 
+	for i := range c.Tables {
+		if c.Tables[i].Source == "" {
+			c.Tables[i].Source = c.Sources[0].Name
+		}
+	}
 	return c
 }
 

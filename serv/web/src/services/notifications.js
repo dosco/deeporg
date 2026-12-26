@@ -4,7 +4,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { accountURL } from "./accounts";
 import { parseSSEFrame } from "./agent";
 import { fetchJSON } from "./graphql";
-import { operatorIdentityHeaders, operatorIdentityKey, useOperatorIdentity } from "./identity";
+import { operatorIdentityKey, useOperatorIdentity } from "./identity";
 
 // Notifications: what happened while you were away (a change waits for your
 // approval, a routine answered, a run stopped). The server streams new ones;
@@ -47,7 +47,7 @@ export async function followNotifications({ signal, onNotification, onCount }) {
   const response = await fetch(accountURL("/api/v1/notifications/stream"), {
     credentials: "same-origin",
     signal,
-    headers: { Accept: "text/event-stream", ...operatorIdentityHeaders() },
+    headers: { Accept: "text/event-stream" },
   });
   if (!response.ok || !response.body) {
     return response.status;

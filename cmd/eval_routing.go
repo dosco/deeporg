@@ -7,7 +7,7 @@ import (
 	"sync/atomic"
 
 	ax "github.com/ax-llm/ax/packages/go"
-	gjagent "github.com/dosco/graphjin/agent/v3"
+	gjagent "github.com/dosco/graphjin/agent/v4"
 )
 
 // Serving one agent run from two models.

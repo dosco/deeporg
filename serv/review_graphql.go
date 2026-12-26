@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/dosco/graphjin/core/v3"
+	"github.com/dosco/graphjin/core/v4"
 )
 
 // gj_review is a live, permission-filtered view. A native review has no
@@ -122,7 +122,7 @@ func (s *graphjinService) nativeReviewAccess(ctx context.Context, root, action s
 
 func (s *graphjinService) nativeReviews(ctx context.Context, ns, id string) ([]map[string]any, error) {
 	user, _ := artifactUserID(ctx)
-	account, _ := identityVarString(ctx, "account_id")
+	account := workAccountID(ctx)
 	var items []map[string]any
 	add := func(kind, key, version, title string, detail any, actions ...string) {
 		if id != "" && id != key {

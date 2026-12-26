@@ -12,8 +12,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dosco/graphjin/core/v3"
-	"github.com/dosco/graphjin/core/v3/featurecap"
+	"github.com/dosco/graphjin/core/v4"
+	"github.com/dosco/graphjin/core/v4/featurecap"
 	"github.com/redis/go-redis/v9"
 	"go.opentelemetry.io/otel"
 	"go.uber.org/zap/zaptest"
@@ -181,7 +181,7 @@ func TestRuntimeRedisFallbackUsesMemoryAndDegradedStatus(t *testing.T) {
 		log:    zaptest.NewLogger(t).Sugar(),
 		tracer: otel.Tracer("runtime-events-test"),
 	}, runtimeSnapshot{conf: conf})
-	if err := normalizeServiceSources(conf); err != nil {
+	if err := conf.NormalizeSources(); err != nil {
 		t.Fatalf("normalize sources: %v", err)
 	}
 	if err := svc.initRuntimeObservability(); err != nil {
@@ -225,7 +225,7 @@ func TestObservedAuthHandlerRecordsJWTFailure(t *testing.T) {
 		log:    zaptest.NewLogger(t).Sugar(),
 		tracer: otel.Tracer("runtime-events-test"),
 	}, runtimeSnapshot{conf: conf})
-	if err := normalizeServiceSources(conf); err != nil {
+	if err := conf.NormalizeSources(); err != nil {
 		t.Fatalf("normalize sources: %v", err)
 	}
 	if err := svc.initRuntimeObservability(); err != nil {

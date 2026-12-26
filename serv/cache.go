@@ -4,7 +4,7 @@ import (
 	"context"
 	"time"
 
-	"github.com/dosco/graphjin/core/v3"
+	"github.com/dosco/graphjin/core/v4"
 )
 
 // ResponseCache defines the interface for response caching backends.
@@ -42,7 +42,6 @@ func cacheIndexRefs(refs []core.RowRef, includeExact bool) []core.RowRef {
 	out := make([]core.RowRef, 0, len(refs)*2)
 	seen := make(map[string]struct{}, len(refs)*2)
 	add := func(ref core.RowRef) {
-		ref = ref.Normalize()
 		key := ref.DependencyKey()
 		if _, ok := seen[key]; ok {
 			return
@@ -91,7 +90,6 @@ func refExcludedByConfig(exclude map[string]bool, ref core.RowRef) bool {
 	if len(exclude) == 0 {
 		return false
 	}
-	ref = ref.Normalize()
 	if ref.Table != "" && exclude[ref.Table] {
 		return true
 	}

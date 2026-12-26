@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	core "github.com/dosco/graphjin/core/v3"
+	core "github.com/dosco/graphjin/core/v4"
 )
 
 // validate_where_clause is handed whatever name the catalog showed the model,

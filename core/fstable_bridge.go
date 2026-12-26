@@ -16,9 +16,9 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/dosco/graphjin/core/v3/fstable"
-	"github.com/dosco/graphjin/core/v3/internal/qcode"
-	"github.com/dosco/graphjin/core/v3/internal/sdata"
+	"github.com/dosco/graphjin/core/v4/fstable"
+	"github.com/dosco/graphjin/core/v4/internal/qcode"
+	"github.com/dosco/graphjin/core/v4/internal/sdata"
 )
 
 // FilesystemBackendFactory builds a filesystem Backend from one of the
@@ -103,7 +103,7 @@ func isFilesystemRemoteTable(t sdata.DBTable) bool {
 // pre-registers the synthetic DBTable entries, and appends matching
 // ResolverConfig entries so the existing resolver pipeline picks them up.
 func (gj *graphjinEngine) loadFilesystemIntegration() error {
-	if len(gj.conf.Filesystems) == 0 {
+	if len(gj.conf.Resolved.Filesystems) == 0 {
 		return nil
 	}
 
@@ -117,9 +117,9 @@ func (gj *graphjinEngine) loadFilesystemIntegration() error {
 		gj.fsBackends = make(map[string]fstable.Backend)
 	}
 
-	seen := make(map[string]struct{}, len(gj.conf.Filesystems))
-	for i := range gj.conf.Filesystems {
-		fc := gj.conf.Filesystems[i]
+	seen := make(map[string]struct{}, len(gj.conf.Resolved.Filesystems))
+	for i := range gj.conf.Resolved.Filesystems {
+		fc := gj.conf.Resolved.Filesystems[i]
 		if fc.Name == "" {
 			return fmt.Errorf("filesystems[%d]: name is required", i)
 		}
@@ -205,9 +205,9 @@ func (gj *graphjinEngine) newFilesystemResolverFn() ResolverFn {
 			return nil, fmt.Errorf("filesystem: backend for %q not initialised", name)
 		}
 		var conf FilesystemConfig
-		for i := range gj.conf.Filesystems {
-			if gj.conf.Filesystems[i].Name == name {
-				conf = gj.conf.Filesystems[i]
+		for i := range gj.conf.Resolved.Filesystems {
+			if gj.conf.Resolved.Filesystems[i].Name == name {
+				conf = gj.conf.Resolved.Filesystems[i]
 				break
 			}
 		}
@@ -1208,9 +1208,7 @@ func (gj *graphjinEngine) registerBuiltinFilesystemFactories() {
 		return
 	}
 	gj.fsFactories["local"] = func(conf FilesystemConfig) (fstable.Backend, error) {
-		// A relative root resolves against the config directory, not the
-		// process working directory, so `root: files` means the files/
-		// beside the config file wherever the server is launched from.
-		return fstable.NewLocal(fstable.LocalConfig{Root: gj.configRelPath(conf.Root)})
+		// Relative file sources use the explicitly supplied data directory.
+		return fstable.NewLocal(fstable.LocalConfig{Root: gj.dataPath(conf.Root)})
 	}
 }

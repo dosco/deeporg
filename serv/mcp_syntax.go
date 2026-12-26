@@ -1,12 +1,11 @@
 package serv
 
 import (
-	"github.com/dosco/graphjin/core/v3/whereop"
+	"github.com/dosco/graphjin/core/v4/whereop"
 )
 
 // QuerySyntaxReference contains the complete GraphJin query DSL reference
 type QuerySyntaxReference struct {
-	AnalyticsModeRules  []string                  `json:"analytics_mode_rules,omitempty"` // Deprecated: no longer populated.
 	Patterns            []QueryPattern            `json:"patterns,omitempty"`
 	FilterOperators     FilterOperators           `json:"filter_operators"`
 	LogicalOperators    []string                  `json:"logical_operators"`
@@ -111,15 +110,14 @@ type RecursiveSyntax struct {
 
 // MutationSyntaxReference contains the GraphJin mutation DSL reference
 type MutationSyntaxReference struct {
-	AnalyticsModeRules []string           `json:"analytics_mode_rules,omitempty"` // Deprecated: no longer populated.
-	Operations         MutationOperations `json:"operations"`
-	CodeSQL            CodeSQLMutationDSL `json:"codesql,omitempty"`
-	NestedMutations    NestedMutationInfo `json:"nested_mutations"`
-	ConnectDisconnect  ConnectDisconnect  `json:"connect_disconnect"`
-	Returning          ReturningInfo      `json:"returning"`
-	Validation         ValidationSyntax   `json:"validation"`
-	CommonMistakes     []MistakeExample   `json:"common_mistakes"`
-	Examples           []QueryExample     `json:"examples"`
+	Operations        MutationOperations `json:"operations"`
+	CodeSQL           CodeSQLMutationDSL `json:"codesql,omitempty"`
+	NestedMutations   NestedMutationInfo `json:"nested_mutations"`
+	ConnectDisconnect ConnectDisconnect  `json:"connect_disconnect"`
+	Returning         ReturningInfo      `json:"returning"`
+	Validation        ValidationSyntax   `json:"validation"`
+	CommonMistakes    []MistakeExample   `json:"common_mistakes"`
+	Examples          []QueryExample     `json:"examples"`
 }
 
 // CodeSQLMutationDSL describes the GraphQL-native CodeSQL edit workflow.

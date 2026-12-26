@@ -7,8 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/dosco/graphjin/core/v3"
-	"github.com/spf13/afero"
+	"github.com/dosco/graphjin/core/v4"
 	"go.opentelemetry.io/otel"
 	"go.uber.org/zap/zaptest"
 )
@@ -222,7 +221,6 @@ func TestCatalogCacheRevisionStableWhenRemovedSourceWorkflowFlagChanges(t *testi
 		t.Fatalf("first catalog snapshot: %v", err)
 	}
 
-	s.conf().MCP.AllowWorkflowExecution = true
 	updated, err := s.catalogSnapshot()
 	if err != nil {
 		t.Fatalf("updated catalog snapshot: %v", err)
@@ -344,20 +342,17 @@ function main(input) { return {}; }
 func workflowCatalogTestServer(t *testing.T, cfg MCPConfig, files map[string]string) *mcpServer {
 	t.Helper()
 
-	mem := afero.NewMemMapFs()
+	mem := &fixtureAssets{}
 	if len(files) != 0 {
-		if err := mem.MkdirAll("/workflows", 0o755); err != nil {
-			t.Fatal(err)
-		}
 		for name, src := range files {
-			if err := afero.WriteFile(mem, "/workflows/"+name, []byte(src), 0o644); err != nil {
+			if err := mem.Put("/workflows/"+name, []byte(src)); err != nil {
 				t.Fatal(err)
 			}
 		}
 	}
 
 	s := seedRuntime(&graphjinService{
-		fs:     newAferoFS(mem, "/"),
+		fs:     mem,
 		log:    zaptest.NewLogger(t).Sugar(),
 		tracer: otel.Tracer("graphjin-workflow-catalog-test"),
 	}, runtimeSnapshot{conf: &Config{
@@ -367,7 +362,7 @@ func workflowCatalogTestServer(t *testing.T, cfg MCPConfig, files map[string]str
 		},
 		Serv: Serv{MCP: cfg},
 	}})
-	if err := normalizeServiceSources(s.conf()); err != nil {
+	if err := s.conf().NormalizeSources(); err != nil {
 		t.Fatalf("normalize workflow catalog test sources: %v", err)
 	}
 	if err := s.normalStart(); err != nil {

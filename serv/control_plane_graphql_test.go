@@ -10,10 +10,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dosco/graphjin/core/v3"
-	"github.com/dosco/graphjin/core/v3/featurecap"
-	"github.com/dosco/graphjin/core/v3/sourcecap"
-	"github.com/spf13/afero"
+	"github.com/dosco/graphjin/core/v4"
+	"github.com/dosco/graphjin/core/v4/featurecap"
+	"github.com/dosco/graphjin/core/v4/sourcecap"
 	"go.opentelemetry.io/otel"
 	"go.uber.org/zap/zaptest"
 	_ "modernc.org/sqlite"
@@ -338,14 +337,13 @@ func TestGraphQLConfigUpdatePatchesCatalogRowsForChangedSource(t *testing.T) {
 }
 
 func TestCoreConfigSourceScopedCatalogChangeDetection(t *testing.T) {
-	oldCore := core.Config{
+	oldCore := core.Config{Resolved: core.ResolvedSources{Databases: map[string]core.DatabaseConfig{
+		"app": {Type: "sqlite", Path: "old.sqlite3"},
+	}},
 		Sources: []core.SourceConfig{{Name: "app", Kind: "database", Type: "sqlite"}},
-		Databases: map[string]core.DatabaseConfig{
-			"app": {Type: "sqlite", Path: "old.sqlite3"},
-		},
 	}
 	newCore := cloneCoreConfig(oldCore)
-	newCore.Databases["app"] = core.DatabaseConfig{Type: "sqlite", Path: "new.sqlite3"}
+	newCore.Resolved.Databases["app"] = core.DatabaseConfig{Type: "sqlite", Path: "new.sqlite3"}
 
 	changed := changedCatalogSources(oldCore, newCore)
 	if len(changed) != 1 {
@@ -722,7 +720,7 @@ func TestSystemNanoSnapshotIncludesSecurity(t *testing.T) {
 	for _, col := range table.Columns {
 		cols[col.Name] = true
 	}
-	for _, name := range []string{"id", "kind", "report", "scope", "config_id", "config_file", "config_active", "mode", "audience", "surface", "transport", "database_name", "source", "source_kind", "table_name", "role", "capability", "status", "severity", "summary_json", "evidence_json", "examples_json", "safety_json"} {
+	for _, name := range []string{"id", "kind", "report", "scope", "config_id", "config_active", "mode", "audience", "surface", "transport", "database_name", "source", "source_kind", "table_name", "role", "capability", "status", "severity", "summary_json", "evidence_json", "examples_json", "safety_json"} {
 		if !cols[name] {
 			t.Fatalf("expected gj_security.%s column", name)
 		}
@@ -883,110 +881,6 @@ func TestGraphQLControlPlaneSecurityReportsSourceAccessPolicy(t *testing.T) {
 	}
 }
 
-func TestGraphQLControlPlaneSecurityConfigScan(t *testing.T) {
-	dbPath := createSQLiteDBFile(t, "config-scan.sqlite3", true)
-	svc := newControlPlaneGraphQLTestService(t, MCPConfig{}, dbPath)
-	devConfig := fmt.Sprintf(`
-sources:
-  - name: main
-    kind: database
-    type: sqlite
-    path: %q
-    default: true
-`, dbPath)
-	prodConfig := `
-inherits: dev.yml
-production: true
-mode: prod
-mcp:
-  allow_raw_queries: true
-`
-	if err := svc.fs.Put("dev.yml", []byte(devConfig)); err != nil {
-		t.Fatalf("write dev config: %v", err)
-	}
-	if err := svc.fs.Put("prod.yml", []byte(prodConfig)); err != nil {
-		t.Fatalf("write prod config: %v", err)
-	}
-	if err := svc.refreshSystemNanoDB(); err != nil {
-		t.Fatalf("refresh system nanodb: %v", err)
-	}
-
-	res, err := svc.gj().GraphQL(sourceModeAdminTestContext(), `query {
-		summary: gj_security(id: "config:prod:summary") {
-			id
-			scope
-			config_id
-			mode
-			summary_json
-		}
-		findings: gj_security(
-			where: {
-				scope: { eq: "config" }
-				config_id: { eq: "prod" }
-				kind: { eq: "finding" }
-				status: { eq: "finding" }
-			}
-			order_by: { severity_rank: desc }
-		) {
-			id
-			scope
-			config_id
-			config_file
-			mode
-			status
-			severity
-			override_key
-			recommendation
-		}
-	}`, nil, &core.RequestConfig{})
-	if err != nil {
-		t.Fatalf("security config scan query error: %v", err)
-	}
-	var out struct {
-		Summary struct {
-			ID          string         `json:"id"`
-			Scope       string         `json:"scope"`
-			ConfigID    string         `json:"config_id"`
-			Mode        string         `json:"mode"`
-			SummaryJSON map[string]any `json:"summary_json"`
-		} `json:"summary"`
-		Findings []struct {
-			ConfigID    string `json:"config_id"`
-			ConfigFile  string `json:"config_file"`
-			Mode        string `json:"mode"`
-			Status      string `json:"status"`
-			Severity    string `json:"severity"`
-			OverrideKey string `json:"override_key"`
-		} `json:"findings"`
-	}
-	if err := json.Unmarshal(res.Data, &out); err != nil {
-		t.Fatalf("decode config scan query: %v\n%s", err, string(res.Data))
-	}
-	if out.Summary.ID != "config:prod:summary" || out.Summary.Scope != "config" || out.Summary.ConfigID != "prod" || out.Summary.Mode != "prod" {
-		t.Fatalf("unexpected prod config summary: %+v", out.Summary)
-	}
-	if out.Summary.SummaryJSON["config_inherits"] != "dev.yml" {
-		t.Fatalf("expected prod config inheritance evidence, got %+v", out.Summary.SummaryJSON)
-	}
-	// New security model: prod hard-gates the agentic surface, so the MCP server
-	// never mounts in source mode. mcp.allow_raw_queries: true is therefore inert
-	// in prod and must NOT produce a raw-query finding (flagging an unreachable
-	// surface would be a false positive). The scan still runs and still surfaces
-	// real prod findings (e.g. anonymous_access), just not MCP raw-query risk.
-	var sawRawQueryFinding bool
-	for _, finding := range out.Findings {
-		if finding.ConfigID != "prod" || finding.ConfigFile != "prod.yml" || finding.Mode != "prod" || finding.Status != "finding" {
-			t.Fatalf("unexpected config finding: %+v", finding)
-		}
-		if finding.OverrideKey == "mcp.allow_raw_queries" {
-			sawRawQueryFinding = true
-		}
-	}
-	if sawRawQueryFinding {
-		t.Fatalf("prod hard-gates MCP; mcp.allow_raw_queries must not be flagged as a finding, got %s", string(res.Data))
-	}
-}
-
 func TestGraphQLControlPlaneRejectsSecurityMutations(t *testing.T) {
 	svc := newControlPlaneGraphQLTestService(t, MCPConfig{}, createSQLiteDBFile(t, "app.sqlite3", true))
 
@@ -1093,30 +987,6 @@ func TestAssertArtifactNanoRoleDefaultsFailsClosed(t *testing.T) {
 }
 
 func TestSourceModeSystemRootAccessCoversAnonAndCustomRoles(t *testing.T) {
-	t.Run("dev anon can inspect graphjin roots by default", func(t *testing.T) {
-		svc := newControlPlaneGraphQLTestServiceWithConfig(t, MCPConfig{}, createSQLiteDBFile(t, "source-mode-dev-anon.sqlite3", true), func(conf *Config) {
-			conf.Core.Mode = "dev"
-			conf.Core.DefaultBlock = false
-		})
-
-		res, err := svc.gj().GraphQL(context.Background(), `query {
-			security: gj_security(id: "summary") { id }
-		}`, nil, &core.RequestConfig{})
-		if err != nil {
-			t.Fatalf("source-mode dev anon security query error: %v", err)
-		}
-		var out struct {
-			Security *struct {
-				ID string `json:"id"`
-			} `json:"security"`
-		}
-		if err := json.Unmarshal(res.Data, &out); err != nil {
-			t.Fatalf("decode anon source-mode response: %v\n%s", err, string(res.Data))
-		}
-		if out.Security == nil || out.Security.ID != "summary" {
-			t.Fatalf("expected source-mode dev anon to read gj_security, got %s", string(res.Data))
-		}
-	})
 
 	t.Run("configured non-admin role gets catalog but not security", func(t *testing.T) {
 		svc := newControlPlaneGraphQLTestServiceWithConfig(t, MCPConfig{}, createSQLiteDBFile(t, "source-mode-custom-role.sqlite3", true), func(conf *Config) {
@@ -1165,7 +1035,7 @@ func TestGraphQLControlPlaneAgenticSystemPermissions(t *testing.T) {
 		svc := newControlPlaneGraphQLTestServiceWithConfig(t, MCPConfig{}, createSQLiteDBFile(t, "agentic-perms.sqlite3", true), func(conf *Config) {
 			conf.Core.Mode = "agentic"
 		})
-		if err := svc.fs.Put(filepath.Join(svc.workflowBasePath(), "daily_report.js"), []byte(`function main(input) { return { ok: true }; }`)); err != nil {
+		if err := svc.fs.Put(filepath.Join(workflowsPath, "daily_report.js"), []byte(`function main(input) { return { ok: true }; }`)); err != nil {
 			t.Fatalf("write workflow: %v", err)
 		}
 		if err := svc.refreshSystemNanoDB(); err != nil {
@@ -1244,21 +1114,6 @@ func TestGraphQLControlPlaneAgenticSystemPermissions(t *testing.T) {
 		}
 	})
 
-	t.Run("prod has no catalog surface", func(t *testing.T) {
-		svc := newControlPlaneGraphQLTestServiceWithConfig(t, MCPConfig{}, createSQLiteDBFile(t, "prod-perms.sqlite3", true), func(conf *Config) {
-			conf.Core.Mode = "prod"
-		})
-
-		// New security model: prod hard-gates the agentic surface, so the system
-		// nanodb host is never mounted and gj_catalog does not exist. The catalog
-		// is NOT a public prod surface anymore.
-		_, err := svc.gj().GraphQL(userCtx, `query {
-			catalog: gj_catalog(limit: 1) { id }
-		}`, nil, &core.RequestConfig{})
-		if err == nil {
-			t.Fatal("expected gj_catalog to be unavailable in prod mode")
-		}
-	})
 }
 
 func TestGraphQLRuntimeRootAvailabilityAndPermissions(t *testing.T) {
@@ -1274,37 +1129,6 @@ func TestGraphQLRuntimeRootAvailabilityAndPermissions(t *testing.T) {
 			details_json
 		}
 	}`
-
-	t.Run("dev can read runtime root by default", func(t *testing.T) {
-		svc := newControlPlaneGraphQLTestServiceWithConfig(t, MCPConfig{}, createSQLiteDBFile(t, "runtime-dev.sqlite3", true), func(conf *Config) {
-			conf.Core.Mode = "dev"
-		})
-		res, err := svc.gj().GraphQL(context.Background(), query, nil, &core.RequestConfig{})
-		if err != nil {
-			t.Fatalf("dev runtime query error: %v", err)
-		}
-		var out struct {
-			Runtime []struct {
-				Kind string `json:"kind"`
-			} `json:"gj_runtime"`
-		}
-		if err := json.Unmarshal(res.Data, &out); err != nil {
-			t.Fatalf("decode dev runtime response: %v\n%s", err, string(res.Data))
-		}
-		if len(out.Runtime) == 0 {
-			t.Fatalf("expected dev runtime rows, got %s", string(res.Data))
-		}
-	})
-
-	t.Run("unavailable in prod mode", func(t *testing.T) {
-		svc := newControlPlaneGraphQLTestServiceWithConfig(t, MCPConfig{}, createSQLiteDBFile(t, "runtime-prod.sqlite3", true), func(conf *Config) {
-			conf.Core.Mode = "prod"
-		})
-		_, err := svc.gj().GraphQL(userCtx, query, nil, &core.RequestConfig{})
-		if err == nil {
-			t.Fatal("expected gj_runtime to be unavailable in prod mode")
-		}
-	})
 
 	t.Run("agentic admin can read bounded runtime rows", func(t *testing.T) {
 		svc := newControlPlaneGraphQLTestServiceWithConfig(t, MCPConfig{}, createSQLiteDBFile(t, "runtime-agentic.sqlite3", true), func(conf *Config) {
@@ -1386,7 +1210,7 @@ func TestGraphQLRuntimeRootAvailabilityAndPermissions(t *testing.T) {
 func TestGraphQLControlPlaneCatalogSecurityGuidance(t *testing.T) {
 	svc := newControlPlaneGraphQLTestService(t, MCPConfig{}, createSQLiteDBFile(t, "app.sqlite3", true))
 
-	res, err := svc.gj().GraphQL(sourceModeUserTestContext(), `query {
+	res, err := svc.gj().GraphQL(sourceModeAdminTestContext(), `query {
 		gj_catalog(where: { kind: { eq: "system_capability" }, name: { eq: "gj_security.query" } }, limit: 1) {
 			name
 			summary
@@ -1417,7 +1241,7 @@ func TestGraphQLControlPlaneCatalogSecurityGuidance(t *testing.T) {
 	}
 	item := out.Items[0]
 	if !strings.Contains(item.DetailsJSON, "gj_security") ||
-		!strings.Contains(item.ExamplesJSON, "high critical findings") ||
+		!strings.Contains(item.ExamplesJSON, "high and critical findings") ||
 		!strings.Contains(item.SafetyJSON, "read_only") ||
 		!strings.Contains(item.GraphQLQuery, "gj_security") {
 		t.Fatalf("security guidance missing LLM metadata: %+v", item)
@@ -1449,7 +1273,7 @@ func TestCatalogSaysWhetherTheSecurityReportIsServed(t *testing.T) {
 		return out.Items[0].Enabled
 	}
 
-	if enabled(t, func(conf *Config) { conf.Core.Mode = "agentic" }) {
+	if enabled(t, func(conf *Config) { conf.Core.System.Capabilities = nil }) {
 		t.Fatal("the catalog says the security report is served on an agent server that does not serve it")
 	}
 	if !enabled(t, func(conf *Config) {
@@ -1522,10 +1346,10 @@ func TestGraphQLControlPlaneCatalogConfigRecipeSearch(t *testing.T) {
 	}{
 		{search: "add role from jwt", want: "recipe.config.add_role"},
 		{search: "make audit_logs admin only", want: "recipe.config.table_classifications"},
-		{search: "roles tables filters presets", want: "recipe.config.migrate_legacy_roles_tables"},
+		{search: "source grants for roles and table filters", want: "recipe.config.source_role_grants"},
 	}
 	for _, tt := range tests {
-		res, err := svc.gj().GraphQL(sourceModeUserTestContext(), fmt.Sprintf(`query {
+		res, err := svc.gj().GraphQL(sourceModeAdminTestContext(), fmt.Sprintf(`query {
 			gj_catalog(search: %q, order_by: { search_rank: desc }, limit: 3) {
 				id
 				kind
@@ -1564,14 +1388,12 @@ func TestSecurityNanoRowsModes(t *testing.T) {
 			Tables:  []core.Table{{Name: "gj_workflow", ReadOnly: false}},
 		},
 		Serv: Serv{
-			Production: true,
 			MCP: MCPConfig{
 				Disable:              true,
 				AllowWorkflowUpdates: true,
 			},
 		},
 	}
-	conf.Core.Production = true
 	rows := securityNanoRows(seedRuntime(&graphjinService{}, runtimeSnapshot{conf: conf}))
 
 	var sawSummary, sawAgenticWorkflowPolicy bool
@@ -1597,9 +1419,8 @@ func TestSecurityNanoRowsFeatureCapabilities(t *testing.T) {
 			System:    core.SystemConfig{Capabilities: map[string]bool{featurecap.KeySecurityRead: true}},
 			Workflows: core.WorkflowsConfig{Capabilities: map[string]bool{featurecap.KeyWorkflowExecute: false}},
 		},
-		Serv: Serv{Production: true},
 	}
-	conf.Core.Production = true
+
 	rows := securityNanoRows(seedRuntime(&graphjinService{}, runtimeSnapshot{conf: conf}))
 
 	var sawSecurityRead, sawWorkflowExecute bool
@@ -1653,9 +1474,8 @@ func TestFileSourceCapabilitiesUseCoarseReadOnlyEnforcement(t *testing.T) {
 				},
 			},
 		},
-		Serv: Serv{Production: true},
+		Serv: Serv{},
 	}
-	conf.Core.Production = true
 	applySourceCapabilitySourceDefaults(conf)
 	if !conf.Core.Sources[0].ReadOnly {
 		t.Fatalf("file source should be read-only when either coarse mutating capability is disabled")
@@ -1692,7 +1512,7 @@ func TestSecurityNanoRowsCoverSourceCapabilityRegistry(t *testing.T) {
 				{Name: "upstream", Kind: sourcecap.KindAPI},
 			},
 		},
-		Serv: Serv{Production: true},
+		Serv: Serv{},
 	}
 	rows := securityNanoRows(seedRuntime(&graphjinService{}, runtimeSnapshot{conf: conf}))
 	seen := map[string]core.NanoRow{}
@@ -1735,23 +1555,6 @@ func TestSecurityNanoRowsCoverSourceCapabilityRegistry(t *testing.T) {
 }
 
 func TestGraphQLControlPlaneWorkflowExecutionReadOnlyMatrix(t *testing.T) {
-	t.Run("prod mode blocks execution because the surface is absent", func(t *testing.T) {
-		svc := newControlPlaneGraphQLTestServiceWithConfig(t, MCPConfig{}, createSQLiteDBFile(t, "prod.sqlite3", true), func(conf *Config) {
-			conf.Core.Mode = "prod"
-		})
-
-		ctx := context.WithValue(context.Background(), core.UserIDKey, "company-user")
-		// New security model: prod hard-gates the agentic surface, so the workflows
-		// source and gj_workflow_execution root are never mounted. Execution is
-		// blocked because the table does not exist at all (a stronger guarantee than
-		// the previous read-only table default).
-		_, err := svc.gj().GraphQL(ctx, `mutation {
-			gj_workflow_execution(insert: { workflow_name: "daily_report" }) { status error }
-		}`, nil, &core.RequestConfig{})
-		if err == nil || !strings.Contains(err.Error(), "not found") {
-			t.Fatalf("expected prod-mode workflow execution to be unavailable, got %v", err)
-		}
-	})
 
 	t.Run("agentic mode allows execution unless read-only is configured", func(t *testing.T) {
 		svc := newControlPlaneGraphQLTestServiceWithConfig(t, MCPConfig{}, createSQLiteDBFile(t, "agentic.sqlite3", true), func(conf *Config) {
@@ -1902,7 +1705,7 @@ func TestGraphQLControlPlaneConfigValidationAndRepair(t *testing.T) {
 		gj_config(id: "current", update: {
 			mode: "preview",
 			expected_catalog_revision: %q,
-			mcp: { allow_raw_queries: true, allow_workflow_execution: true }
+			mcp: { allow_raw_queries: true, allow_workflow_updates: true }
 		}) {
 			valid
 			scope
@@ -1939,7 +1742,7 @@ func TestGraphQLControlPlaneConfigValidationAndRepair(t *testing.T) {
 	if preview.Config.Scope != ConfigScopeServ || preview.Config.ReloadMode != servReloadHot || preview.Config.ReloadStrategy != "" {
 		t.Fatalf("unexpected config preview impact: %+v", preview.Config)
 	}
-	if svc.conf().MCP.AllowRawQueries || svc.conf().MCP.AllowWorkflowExecution {
+	if svc.conf().MCP.AllowRawQueries || svc.conf().MCP.AllowWorkflowUpdates {
 		t.Fatal("expected preview to leave live mcp settings unchanged")
 	}
 	if got := controlPlaneConfigRevision(t, svc); got != revision {
@@ -1951,7 +1754,7 @@ func TestGraphQLControlPlaneConfigValidationAndRepair(t *testing.T) {
 			mode: "apply",
 			preview_id: %q,
 			expected_catalog_revision: %q,
-			mcp: { allow_raw_queries: true, allow_workflow_execution: true }
+			mcp: { allow_raw_queries: true, allow_workflow_updates: true }
 		}) {
 			applied
 			scope
@@ -1990,14 +1793,14 @@ func TestGraphQLControlPlaneConfigValidationAndRepair(t *testing.T) {
 	if got, _ := patched.Config.MCP["allow_raw_queries"].(bool); !got {
 		t.Fatalf("expected returned mcp.allow_raw_queries=true, got %+v", patched.Config.MCP)
 	}
-	if got, _ := patched.Config.MCP["allow_workflow_execution"].(bool); !got {
-		t.Fatalf("expected returned mcp.allow_workflow_execution=true, got %+v", patched.Config.MCP)
+	if got, _ := patched.Config.MCP["allow_workflow_updates"].(bool); !got {
+		t.Fatalf("expected returned mcp.allow_workflow_updates=true, got %+v", patched.Config.MCP)
 	}
 	if !svc.conf().MCP.AllowRawQueries {
 		t.Fatal("expected config update to update mcp.allow_raw_queries")
 	}
-	if !svc.conf().MCP.AllowWorkflowExecution {
-		t.Fatal("expected config update to update mcp.allow_workflow_execution")
+	if !svc.conf().MCP.AllowWorkflowUpdates {
+		t.Fatal("expected config update to update mcp.allow_workflow_updates")
 	}
 
 	revision = controlPlaneConfigRevision(t, svc)
@@ -2015,7 +1818,7 @@ func TestGraphQLControlPlaneConfigValidationAndRepair(t *testing.T) {
 	}
 	// The refusal names the keys a change can carry, so an agent that guessed
 	// a key (mcp.allow_mutations) knows what it can send instead.
-	if !strings.Contains(err.Error(), "mcp.allow_raw_queries") || !strings.Contains(err.Error(), "config-file settings") {
+	if !strings.Contains(err.Error(), "mcp.allow_raw_queries") || !strings.Contains(err.Error(), "installation configuration update") {
 		t.Fatalf("unsupported mcp key error does not name the writable keys: %v", err)
 	}
 
@@ -2052,7 +1855,7 @@ func TestGraphQLConfigUpdateSourcesPatchPreservesSourcesAndRecordsCatalogEvent(t
 	if len(svc.conf().Core.Sources) != 1 {
 		t.Fatalf("update_sources should leave only external providers, got %+v", svc.conf().Core.Sources)
 	}
-	if got := svc.conf().Core.Databases["main"].Path; got != replacementPath {
+	if got := svc.conf().Core.Resolved.Databases["main"].Path; got != replacementPath {
 		t.Fatalf("renormalized database path = %q, want %q", got, replacementPath)
 	}
 	if svc.gj() != oldGJ {
@@ -2101,7 +1904,7 @@ func TestGraphQLConfigHasNoInternalSourceRows(t *testing.T) {
 	}
 }
 
-func TestGraphQLControlPlaneConfigRejectsPlaintextSecretWithoutKeystoreKey(t *testing.T) {
+func TestGraphQLControlPlaneConfigRejectsPlaintextSecretWithoutStore(t *testing.T) {
 	svc := newControlPlaneGraphQLTestService(t, MCPConfig{}, createSQLiteDBFile(t, "app.sqlite3", true))
 	revision := controlPlaneConfigRevision(t, svc)
 
@@ -2119,8 +1922,8 @@ func TestGraphQLControlPlaneConfigRejectsPlaintextSecretWithoutKeystoreKey(t *te
 			id
 		}
 	}`, revision), nil, &core.RequestConfig{})
-	if err == nil || !strings.Contains(err.Error(), "secrets.keystore.key") {
-		t.Fatalf("expected missing keystore key error, got %v", err)
+	if err == nil || !strings.Contains(err.Error(), "encrypted database store") {
+		t.Fatalf("expected missing database store error, got %v", err)
 	}
 }
 
@@ -2566,14 +2369,12 @@ func TestGraphQLControlPlaneAllowsAppGJPrefixWithBuiltInSystemTables(t *testing.
 
 	conf := &Config{
 		Core: core.Config{
-			DBType:           "sqlite",
-			Mode:             "dev",
-			DisableAllowList: true,
+			Mode: "agentic",
 			Sources: []core.SourceConfig{
 				{Name: "main", Kind: "database", Type: "sqlite", Path: dbPath, Default: true},
 			},
 		},
-		Serv: Serv{ConfigPath: filepath.Join(t.TempDir(), "config")},
+		Serv: Serv{DataDir: filepath.Join(t.TempDir(), "config")},
 	}
 	svc, err := newGraphJinService(conf, nil)
 	if err != nil {
@@ -2645,20 +2446,26 @@ func newControlPlaneGraphQLTestServiceWithConfig(t *testing.T, cfg MCPConfig, db
 	}
 	t.Cleanup(func() { db.Close() })
 
-	fs := newAferoFS(afero.NewMemMapFs(), "/")
+	fs := &fixtureAssets{}
 	conf := &Config{
 		Core: core.Config{
-			DBType:           "sqlite",
-			Production:       false,
-			DisableAllowList: true,
+
 			Sources: []core.SourceConfig{
 				{Name: "main", Kind: "database", Type: "sqlite", Path: dbPath, Default: true},
 			},
 		},
-		Serv: Serv{Production: false, MCP: cfg},
+		Serv: Serv{MCP: cfg},
+	}
+	conf.Core.System.Capabilities = map[string]bool{"security.read": true}
+	conf.Core.Sources[0].Access.Read = "account"
+	if cfg.AllowWorkflowUpdates {
+		conf.Core.Workflows.Capabilities = map[string]bool{"read": true, "write": true}
 	}
 	if configure != nil {
 		configure(conf)
+	}
+	if cfg.AllowWorkflowUpdates {
+		conf.Core.Artifacts = core.ArtifactsConfig{Enabled: true, Source: "main"}
 	}
 	applySourceCapabilitySourceDefaults(conf)
 	svc := seedRuntime(&graphjinService{
@@ -2667,7 +2474,7 @@ func newControlPlaneGraphQLTestServiceWithConfig(t *testing.T, cfg MCPConfig, db
 		log:    zaptest.NewLogger(t).Sugar(),
 		tracer: otel.Tracer("graphjin-control-plane-test"),
 	}, runtimeSnapshot{conf: conf, dbs: map[string]*sql.DB{"main": db}})
-	if err := normalizeServiceSources(conf); err != nil {
+	if err := conf.NormalizeSources(); err != nil {
 		t.Fatalf("normalize sources: %v", err)
 	}
 	applySourceCapabilityMCPDefaults(conf)
@@ -2676,6 +2483,12 @@ func newControlPlaneGraphQLTestServiceWithConfig(t *testing.T, cfg MCPConfig, db
 	if err := svc.initRuntimeObservability(); err != nil {
 		t.Fatalf("init runtime observability: %v", err)
 	}
+	if conf.Core.Artifacts.Enabled {
+		if err := svc.initArtifactsBeforeCore(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	svc.injectInternalStoreRole()
 	if err := svc.initSystemNanoDBBeforeCore(); err != nil {
 		t.Fatalf("init system nanodb: %v", err)
 	}

@@ -4,7 +4,7 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/dosco/graphjin/core/v3"
+	"github.com/dosco/graphjin/core/v4"
 )
 
 func Example_queryWithGeoFilter() {
@@ -27,7 +27,7 @@ func Example_queryWithGeoFilter() {
 		}
 	}`
 
-	conf := newConfig(&core.Config{DBType: dbType, DisableAllowList: true})
+	conf := newConfig(&core.Config{})
 	gj, err := core.NewGraphJin(conf, db)
 	if err != nil {
 		panic(err)
@@ -64,7 +64,7 @@ func Example_queryWithGeoContains() {
 		}
 	}`
 
-	conf := newConfig(&core.Config{DBType: dbType, DisableAllowList: true})
+	conf := newConfig(&core.Config{})
 	gj, err := core.NewGraphJin(conf, db)
 	if err != nil {
 		panic(err)

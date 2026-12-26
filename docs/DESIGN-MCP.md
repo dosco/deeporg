@@ -176,9 +176,7 @@ The current tool surface is catalog-first:
 - execution tools for saved queries/raw GraphQL when enabled
 - `ask_graphjin_agent` when the server-side agent is enabled
 
-Legacy discovery/syntax MCP tools have been removed. `mcp.legacy_discovery`
-remains a compatibility config key for non-MCP legacy helper surfaces, but it
-does not expand the MCP tool list.
+Use `gj_catalog` to discover operations and `gj_workflow_execution` to run a workflow. The old HTTP helpers and their compatibility switches have been removed.
 
 ## Resource Surface
 

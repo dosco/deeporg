@@ -13,9 +13,9 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/dosco/graphjin/core/v3/internal/graph"
-	"github.com/dosco/graphjin/core/v3/openapi"
-	"github.com/dosco/graphjin/core/v3/sourcecap"
+	"github.com/dosco/graphjin/core/v4/internal/graph"
+	"github.com/dosco/graphjin/core/v4/openapi"
+	"github.com/dosco/graphjin/core/v4/sourcecap"
 	_ "github.com/mattn/go-sqlite3"
 )
 
@@ -336,18 +336,15 @@ func newOpenAPIMutationTestEngine(t *testing.T, baseURL string, readOnly bool) *
 	}
 	t.Cleanup(func() { _ = db.Close() })
 	conf := &Config{
-		DBType:           "sqlite",
-		DisableAllowList: true,
-		Roles:            []Role{{Name: "api_executor"}},
+		Roles: []Role{{Name: "api_executor"}},
 		Sources: []SourceConfig{
 			{Name: "main", Kind: sourcecap.KindDatabase, Type: "sqlite", Default: true, Access: SourceAccessConfig{Read: AccessModeAuthenticated}},
 			{
 				Name: "upstream", Kind: sourcecap.KindAPI, ReadOnly: readOnly,
-				SpecsDir:     filepath.Join("openapi", "testdata"),
 				Capabilities: map[string]bool{sourcecap.KeyAPIRead: true, sourcecap.KeyAPIWrite: true, sourcecap.KeyAPIDelete: false},
 				Access:       SourceAccessConfig{Read: AccessModeAuthenticated, Write: AccessModeAuthenticated, Delete: AccessModeBlocked},
 				Specs: map[string]openapi.SpecConfig{
-					"generic_mutations": {
+					"generic_mutations": {Document: fixtureDocument(t, filepath.Join("openapi", "testdata", "generic_mutations.yaml")),
 						BaseURL: baseURL,
 						Auth:    openapi.AuthConfig{Scheme: "bearer", Token: "fixture-token"},
 						Operations: map[string]openapi.OperationOverride{

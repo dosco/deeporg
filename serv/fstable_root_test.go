@@ -5,7 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/dosco/graphjin/core/v3"
+	"github.com/dosco/graphjin/core/v4"
 )
 
 // A `kind: file` source with a relative `root:` names a directory beside
@@ -26,15 +26,15 @@ func TestFileSourceRelativeRootBootsFromAnyWorkingDirectory(t *testing.T) {
 
 	conf := &Config{
 		Core: Core{
-			Mode: "dev",
+			Mode: "agentic",
 			Sources: []core.SourceConfig{
 				{Name: "code", Kind: "code", Path: source},
 				{Name: "sla_policies", Kind: "file", Backend: "local", Root: "files", ReadOnly: true},
 			},
 		},
 		Serv: Serv{
-			ConfigPath: configRoot,
-			MCP:        MCPConfig{Disable: true},
+			DataDir: configRoot,
+			MCP:     MCPConfig{Disable: true},
 		},
 	}
 

@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/dosco/graphjin/core/v3"
+	"github.com/dosco/graphjin/core/v4"
 )
 
 // mutationGQLs returns the standard set of mutation queries used across
@@ -102,18 +102,14 @@ func assertQueryAllowed(t *testing.T, gj *core.GraphJin, ctx context.Context) {
 func TestReadOnlyDB_WithRolesAndTables(t *testing.T) {
 	skipCassandra(t, "fixture relies on serial-PK inserts CQL lacks")
 	conf := newConfig(&core.Config{
-		DBType:           dbType,
-		DisableAllowList: true,
-		Databases: map[string]core.DatabaseConfig{
-			"default": {Type: dbType, ReadOnly: true},
-		},
+
+		Sources: []core.SourceConfig{{Name: core.DefaultDBName, Kind: "database", Type: dbType, ReadOnly: true, Access: core.SourceAccessConfig{Read: "public", Write: "authenticated", Delete: "authenticated"}}},
 		Tables: []core.Table{
 			{Name: "users"},
 		},
 		Roles: []core.Role{
 			{
-				Name:   "user",
-				Tables: []core.RoleTable{{Name: "users"}},
+				Name: "user",
 			},
 		},
 	})
@@ -139,12 +135,9 @@ func TestReadOnlyDB_WithRolesAndTables(t *testing.T) {
 func TestReadOnlyDB_NoRolesNoTables(t *testing.T) {
 	skipClickHouse(t, "clickhouse rejects inline per-column mutations at compile time, before the runtime read-only gate; the block surfaces as a dialect error")
 	conf := newConfig(&core.Config{
-		DBType:           dbType,
-		DisableAllowList: true,
-		Databases: map[string]core.DatabaseConfig{
-			"default": {Type: dbType, ReadOnly: true},
-		},
-		// No Tables, no Roles — exactly what MCP's syncConfigToViper writes
+
+		Sources: []core.SourceConfig{{Name: core.DefaultDBName, Kind: "database", Type: dbType, ReadOnly: true, Access: core.SourceAccessConfig{Read: "public", Write: "authenticated", Delete: "authenticated"}}},
+		// No Tables, no Roles — matching a source-only MCP update
 	})
 
 	gj, err := core.NewGraphJin(conf, db)
@@ -168,15 +161,11 @@ func TestReadOnlyDB_RolesButNoTableConfig(t *testing.T) {
 	skipCassandra(t, "fixture relies on serial-PK inserts CQL lacks")
 	skipClickHouse(t, "clickhouse rejects inline per-column mutations at compile time, before the runtime read-only gate; the block surfaces as a dialect error")
 	conf := newConfig(&core.Config{
-		DBType:           dbType,
-		DisableAllowList: true,
-		Databases: map[string]core.DatabaseConfig{
-			"default": {Type: dbType, ReadOnly: true},
-		},
+
+		Sources: []core.SourceConfig{{Name: core.DefaultDBName, Kind: "database", Type: dbType, ReadOnly: true, Access: core.SourceAccessConfig{Read: "public", Write: "authenticated", Delete: "authenticated"}}},
 		Roles: []core.Role{
 			{
-				Name:   "user",
-				Tables: []core.RoleTable{{Name: "users"}},
+				Name: "user",
 			},
 		},
 		// Tables deliberately empty — propagation has no table→database mapping
@@ -201,11 +190,8 @@ func TestReadOnlyDB_RolesButNoTableConfig(t *testing.T) {
 func TestReadOnlyDB_AnonRole(t *testing.T) {
 	skipClickHouse(t, "clickhouse rejects inline per-column mutations at compile time, before the runtime read-only gate; the block surfaces as a dialect error")
 	conf := newConfig(&core.Config{
-		DBType:           dbType,
-		DisableAllowList: true,
-		Databases: map[string]core.DatabaseConfig{
-			"default": {Type: dbType, ReadOnly: true},
-		},
+
+		Sources: []core.SourceConfig{{Name: core.DefaultDBName, Kind: "database", Type: dbType, ReadOnly: true, Access: core.SourceAccessConfig{Read: "public", Write: "authenticated", Delete: "authenticated"}}},
 	})
 
 	gj, err := core.NewGraphJin(conf, db)
@@ -231,11 +217,8 @@ func TestWritableDB_MutationsAllowed(t *testing.T) {
 	skipClickHouse(t, "insert fixture uses the category_counts JSON virtual column not in the clickhouse fixture")
 
 	conf := newConfig(&core.Config{
-		DBType:           dbType,
-		DisableAllowList: true,
-		Databases: map[string]core.DatabaseConfig{
-			"default": {Type: dbType, ReadOnly: false},
-		},
+
+		Sources: []core.SourceConfig{{Name: core.DefaultDBName, Kind: "database", Type: dbType, ReadOnly: false, Access: core.SourceAccessConfig{Read: "public", Write: "authenticated", Delete: "authenticated"}}},
 	})
 
 	gj, err := core.NewGraphJin(conf, db)

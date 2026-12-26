@@ -6,9 +6,9 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/dosco/graphjin/tests/v3/bigquerylive"
-	"github.com/dosco/graphjin/tests/v3/hostedemu"
-	"github.com/dosco/graphjin/tests/v3/hostedemu/bigquery"
+	"github.com/dosco/graphjin/tests/v4/bigquerylive"
+	"github.com/dosco/graphjin/tests/v4/hostedemu"
+	"github.com/dosco/graphjin/tests/v4/hostedemu/bigquery"
 )
 
 const (

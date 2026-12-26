@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter } from "react-router-dom";
-import { writeOperatorIdentity } from "@/services/identity";
+import { setActiveAccount } from "@/services/accounts";
 import AgentChat, { AgentDisabledAlert, AgentInspector, AnswerFeedback, groupActionsByDelegate, groupThreadsByAgent, ResponseSummaryBadges, starterPrompts, ThinkingMessage, ThreadList } from "./AgentChat";
 import { ChatTeamChoices } from "./TeamMetrics";
 import { ChatMetricSuggestions } from "./MetricSuggestions";
@@ -383,36 +383,39 @@ it("requires an explicit send to file feedback and never undoes an unchanged rul
 it("drops personal answers and unsent corrections on an account change", async () => {
   const user = userEvent.setup();
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  const identity = { userId: "alice", role: "user", accountId: "finance" };
   const thread = { id: "th_1", channel: "web", owner_ref: "alice", title: "Revenue" };
   const message = { id: "a_1", role: "assistant", content: "Private MRR calculation", status: "answered" };
   vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
   vi.stubGlobal("IntersectionObserver", class { observe() {} unobserve() {} disconnect() {} });
   global.fetch = vi.fn(async (url, options) => {
-    if (url === "/api/v1/agent/status") {
+    if (url.endsWith("/agent/status")) {
       return Response.json({ ready: true, threads_enabled: true, personal_metrics_writable: true });
     }
-    const mine = options.headers["X-Account-ID"] === "finance";
+    expect(options.headers["X-Account-ID"]).toBeUndefined();
+    const mine = url.startsWith("/api/v1/accounts/1/");
     return Response.json({ data: { gj_thread: mine ? [thread] : [], gj_thread_message: mine ? [message] : [] } });
   });
   try {
-    writeOperatorIdentity(identity);
-    render(
+    const tree = (id) => (
       <QueryClientProvider client={client}>
-        <ConsoleProvider value={{ bootstrap: { identity: { user_ref: "alice" } } }}>
+        <ConsoleProvider value={{ bootstrap: { identity: { user_ref: "alice" }, account: { id } } }}>
           <MemoryRouter initialEntries={["/user/agent?thread=th_1"]}><AgentChat /></MemoryRouter>
         </ConsoleProvider>
-      </QueryClientProvider>,
+      </QueryClientProvider>
     );
+    setActiveAccount("1");
+    const view = render(tree("1"));
     expect(await screen.findByText(message.content)).toBeInTheDocument();
     await user.type(screen.getByPlaceholderText("Ask a question"), "For MRR, use only active subscriptions.");
-    act(() => writeOperatorIdentity({ ...identity, accountId: "sales" }));
+    setActiveAccount("2");
+    view.rerender(tree("2"));
     const composer = await screen.findByPlaceholderText("Ask a question");
     expect(screen.queryByText(message.content)).toBeNull();
     expect(composer).toHaveValue("");
   } finally {
     cleanup();
     client.clear();
+    setActiveAccount("");
     localStorage.clear();
     vi.unstubAllGlobals();
   }

@@ -11,8 +11,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dosco/graphjin/core/v3"
-	"github.com/dosco/graphjin/serv/v3"
+	"github.com/dosco/graphjin/core/v4"
+	"github.com/dosco/graphjin/serv/v4"
 )
 
 func TestCodeSQLServiceLiveIndexAndWatch(t *testing.T) {
@@ -31,15 +31,14 @@ func Handler() {
 
 	gjs, err := serv.NewGraphJinService(&serv.Config{
 		Core: core.Config{
-			Mode:             "dev",
-			DisableAllowList: true,
+			Mode: "agentic",
 			Sources: []core.SourceConfig{
-				{Name: "code", Kind: "code", Path: sourceRoot},
+				{Name: "code", Kind: "code", Capabilities: map[string]bool{"code.watch": true, "code.infer_db_refs": true}, Path: sourceRoot},
 			},
 		},
 		Serv: serv.Serv{
-			ConfigPath: configRoot,
-			MCP:        serv.MCPConfig{Disable: true},
+			DataDir: configRoot,
+			MCP:     serv.MCPConfig{Disable: true},
 		},
 	})
 	if err != nil {
@@ -80,18 +79,17 @@ func LookupUser() {
 
 	gjs, err := serv.NewGraphJinService(&serv.Config{
 		Core: core.Config{
-			Mode:             "dev",
-			DisableAllowList: true,
+			Mode: "agentic",
 			Sources: []core.SourceConfig{
 				{Name: "app", Kind: "database", Type: "sqlite", Path: appPath, Default: true, Access: core.SourceAccessConfig{
 					Read: core.AccessModeAuthenticated,
 				}},
-				{Name: "code", Kind: "code", Path: sourceRoot},
+				{Name: "code", Kind: "code", Capabilities: map[string]bool{"code.watch": true, "code.infer_db_refs": true}, Path: sourceRoot},
 			},
 		},
 		Serv: serv.Serv{
-			ConfigPath: configRoot,
-			MCP:        serv.MCPConfig{Disable: true},
+			DataDir: configRoot,
+			MCP:     serv.MCPConfig{Disable: true},
 		},
 	})
 	if err != nil {

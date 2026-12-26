@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dosco/graphjin/core/v3"
-	"github.com/dosco/graphjin/serv/v3"
+	"github.com/dosco/graphjin/core/v4"
+	"github.com/dosco/graphjin/serv/v4"
 	"go.uber.org/zap"
 )
 
@@ -76,7 +76,7 @@ INSERT INTO users (id, email, zip, created_at) VALUES
 	conf := &serv.Config{}
 	conf.DB.Type = "bigquery"
 	conf.DB.ConnString = fmt.Sprintf("bigquery://%s/%s", project, dataset)
-	db, err := serv.NewDB(conf, true, zap.NewNop().Sugar(), core.NewOsFS(t.TempDir()))
+	db, err := serv.NewDB(conf, true, zap.NewNop().Sugar())
 	if err != nil {
 		t.Fatalf("serv.NewDB: %v", err)
 	}
@@ -92,7 +92,7 @@ INSERT INTO users (id, email, zip, created_at) VALUES
 		t.Errorf("zip, created_at = %q, %s; want 02134, %s", zip, createdAt, want)
 	}
 
-	gj, err := core.NewGraphJin(&core.Config{DBType: "bigquery", DisableAllowList: true}, db)
+	gj, err := core.NewGraphJin(&core.Config{Sources: []core.SourceConfig{{Name: core.DefaultDBName, Kind: "database", Type: "bigquery", Access: core.SourceAccessConfig{Read: core.AccessModePublic}}}}, db)
 	if err != nil {
 		t.Fatalf("core.NewGraphJin (schema discovery): %v", err)
 	}

@@ -9,10 +9,10 @@ import (
 	"strings"
 	"time"
 
-	gjopenapi "github.com/dosco/graphjin/core/v3/openapi"
+	gjopenapi "github.com/dosco/graphjin/core/v4/openapi"
 
-	"github.com/dosco/graphjin/core/v3"
-	"github.com/dosco/graphjin/core/v3/sourcecap"
+	"github.com/dosco/graphjin/core/v4"
+	"github.com/dosco/graphjin/core/v4/sourcecap"
 )
 
 func (s *graphjinService) initSystemNanoDBBeforeCore() error {
@@ -37,10 +37,10 @@ func (s *graphjinService) initSystemNanoDBBeforeCore() error {
 		}
 		s.setSystemNanoDB(db)
 	}
-	if s.runtimeCore().Databases == nil {
-		s.runtimeCore().Databases = make(map[string]core.DatabaseConfig)
+	if s.runtimeCore().Resolved.Databases == nil {
+		s.runtimeCore().Resolved.Databases = make(map[string]core.DatabaseConfig)
 	}
-	s.runtimeCore().Databases[name] = core.DatabaseConfig{Type: "nanodb", ReadOnly: true}
+	s.runtimeCore().Resolved.Databases[name] = core.DatabaseConfig{Type: "nanodb", ReadOnly: true}
 	s.injectSystemNanoTables(name)
 	applySystemRoleQueryDefaults(s.conf(), s.runtimeCore(), name)
 	if err := assertArtifactNanoRoleDefaults(s.conf(), s.runtimeCore(), name); err != nil {
@@ -53,7 +53,7 @@ func (s *graphjinService) initSystemNanoDBBeforeCore() error {
 		return err
 	}
 	codeDB := ""
-	if s.conf().Core.MetadataAutoCodeRelationsEnabled() {
+	if s.conf().Core.CatalogEnabled() {
 		codeDBs := s.selectedCodeSQLDatabasesFor(&s.conf().Core, s.managedDBs())
 		if len(codeDBs) == 1 {
 			codeDB = codeDBs[0]
@@ -367,9 +367,7 @@ func securityNanoColumns() []core.NanoColumn {
 		{Name: "scope", Type: "text", Index: true},
 		{Name: "config_id", Type: "text", Index: true},
 		{Name: "config_name", Type: "text", Index: true},
-		{Name: "config_file", Type: "text", Index: true},
-		{Name: "config_path", Type: "text"},
-		{Name: "config_inherits", Type: "text", Index: true},
+
 		{Name: "config_active", Type: "boolean", Index: true},
 		{Name: "mode", Type: "text", Index: true},
 		{Name: "audience", Type: "text", Index: true},
@@ -454,7 +452,7 @@ func configNanoColumns() []core.NanoColumn {
 	return []core.NanoColumn{
 		{Name: "id", Type: "text", PrimaryKey: true, NotNull: true},
 		{Name: "sources_used", Type: "boolean"},
-		{Name: "config_path", Type: "text"},
+
 		{Name: "active_database", Type: "text"},
 		{Name: "sources", Type: "json"},
 		{Name: "identity", Type: "json"},
@@ -1304,19 +1302,19 @@ func changedCatalogSources(oldCore, newCore core.Config) map[string]struct{} {
 			changed[name] = struct{}{}
 		}
 	}
-	for name, oldDB := range oldCore.Databases {
+	for name, oldDB := range oldCore.Resolved.Databases {
 		if _, ok := sourceNames[name]; !ok {
 			continue
 		}
-		if newDB, ok := newCore.Databases[name]; !ok || !reflect.DeepEqual(oldDB, newDB) {
+		if newDB, ok := newCore.Resolved.Databases[name]; !ok || !reflect.DeepEqual(oldDB, newDB) {
 			changed[name] = struct{}{}
 		}
 	}
-	for name, newDB := range newCore.Databases {
+	for name, newDB := range newCore.Resolved.Databases {
 		if _, ok := sourceNames[name]; !ok {
 			continue
 		}
-		if oldDB, ok := oldCore.Databases[name]; !ok || !reflect.DeepEqual(oldDB, newDB) {
+		if oldDB, ok := oldCore.Resolved.Databases[name]; !ok || !reflect.DeepEqual(oldDB, newDB) {
 			changed[name] = struct{}{}
 		}
 	}
@@ -1348,11 +1346,14 @@ func coreConfigChangeScopedToSources(oldCore, newCore core.Config, sources map[s
 	oldCopy.Sources = filterSourcesOutsideSet(oldCopy.Sources, sources)
 	newCopy.Sources = filterSourcesOutsideSet(newCopy.Sources, sources)
 	for source := range sources {
-		delete(oldCopy.Databases, source)
-		delete(newCopy.Databases, source)
+		delete(oldCopy.Resolved.Databases, source)
+		delete(newCopy.Resolved.Databases, source)
 	}
-	oldCopy.OpenAPI = filterSpecsOutsideSet(oldCopy.OpenAPI, sources)
-	newCopy.OpenAPI = filterSpecsOutsideSet(newCopy.OpenAPI, sources)
+	oldCopy.Resolved.OpenAPI = filterSpecsOutsideSet(oldCopy.Resolved.OpenAPI, sources)
+	newCopy.Resolved.OpenAPI = filterSpecsOutsideSet(newCopy.Resolved.OpenAPI, sources)
+	// DBType is derived from the default source. A freshly normalized config
+	// and a published config can materialize it at different stages.
+	oldCopy.Resolved.DBType, newCopy.Resolved.DBType = "", ""
 	return reflect.DeepEqual(oldCopy, newCopy)
 }
 

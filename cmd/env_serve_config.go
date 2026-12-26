@@ -11,7 +11,7 @@ import (
 
 	"github.com/spf13/pflag"
 
-	gjagent "github.com/dosco/graphjin/agent/v3"
+	gjagent "github.com/dosco/graphjin/agent/v4"
 )
 
 // Configuring a served environment from a distance.

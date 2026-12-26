@@ -5,7 +5,7 @@ import (
 	"encoding/json"
 	"testing"
 
-	"github.com/dosco/graphjin/core/v3"
+	"github.com/dosco/graphjin/core/v4"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -27,7 +27,7 @@ func TestRowDefaultLimit(t *testing.T) {
 	if dbType != "postgres" {
 		t.Skip("gated to postgres")
 	}
-	conf := newConfig(&core.Config{DBType: dbType, DisableAllowList: true})
+	conf := newConfig(&core.Config{})
 	gj, err := core.NewGraphJin(conf, db)
 	require.NoError(t, err)
 	t.Cleanup(func() { gj.Close() })
@@ -35,23 +35,11 @@ func TestRowDefaultLimit(t *testing.T) {
 	assert.Equal(t, 20, runUsersQuery(t, gj), "OLTP default (unset) should cap at 20 rows")
 }
 
-func TestLegacyAnalyticsModeKeepsRowLimit(t *testing.T) {
-	if dbType != "postgres" {
-		t.Skip("gated to postgres")
-	}
-	conf := newConfig(&core.Config{DBType: dbType, DisableAllowList: true, AnalyticsMode: true})
-	gj, err := core.NewGraphJin(conf, db)
-	require.NoError(t, err)
-	t.Cleanup(func() { gj.Close() })
-
-	assert.Equal(t, 20, runUsersQuery(t, gj), "legacy analytics_mode must preserve row limits")
-}
-
 func TestRowCustomLimit(t *testing.T) {
 	if dbType != "postgres" {
 		t.Skip("gated to postgres")
 	}
-	conf := newConfig(&core.Config{DBType: dbType, DisableAllowList: true, DefaultLimit: 7})
+	conf := newConfig(&core.Config{DefaultLimit: 7})
 	gj, err := core.NewGraphJin(conf, db)
 	require.NoError(t, err)
 	t.Cleanup(func() { gj.Close() })
@@ -63,7 +51,7 @@ func TestNestedRowDefaultLimit(t *testing.T) {
 	if dbType != "postgres" {
 		t.Skip("gated to postgres")
 	}
-	conf := newConfig(&core.Config{DBType: dbType, DisableAllowList: true})
+	conf := newConfig(&core.Config{})
 	gj, err := core.NewGraphJin(conf, db)
 	require.NoError(t, err)
 	t.Cleanup(func() { gj.Close() })
@@ -92,9 +80,8 @@ func TestGroupedCountsUseAllMatchingRows(t *testing.T) {
 		t.Skip("gated to postgres")
 	}
 	conf := newConfig(&core.Config{
-		DBType:           dbType,
-		DisableAllowList: true,
-		DefaultLimit:     1,
+
+		DefaultLimit: 1,
 	})
 	gj, err := core.NewGraphJin(conf, db)
 	require.NoError(t, err)
@@ -120,43 +107,6 @@ func TestGroupedCountsUseAllMatchingRows(t *testing.T) {
 	assert.Equal(t, 100, total, "counts should sum to 100 seeded users (proves no default_limit truncation pre-group)")
 }
 
-func TestLegacyAnalyticsModeConfigAccessor(t *testing.T) {
-	if dbType != "postgres" {
-		t.Skip("gated to postgres")
-	}
-	defaultName := "default"
-	falseVal := false
-	conf := newConfig(&core.Config{
-		DBType:           dbType,
-		DisableAllowList: true,
-		AnalyticsMode:    true,
-		Databases: map[string]core.DatabaseConfig{
-			defaultName: {
-				Type:          dbType,
-				AnalyticsMode: &falseVal,
-			},
-		},
-	})
-	assert.False(t, conf.EffectiveAnalyticsMode(defaultName),
-		"per-DB override should beat server-level default")
-	assert.True(t, conf.EffectiveAnalyticsMode("nonexistent"),
-		"unknown DB should inherit server-level default")
-
-	trueVal := true
-	conf2 := newConfig(&core.Config{
-		DBType:           dbType,
-		DisableAllowList: true,
-		Databases: map[string]core.DatabaseConfig{
-			defaultName: {
-				Type:          dbType,
-				AnalyticsMode: &trueVal,
-			},
-		},
-	})
-	assert.True(t, conf2.EffectiveAnalyticsMode(defaultName),
-		"per-DB override true should win over server-level false")
-}
-
 // The same source serves web pages, agents and reports. Deliberately use a
 // tiny page and more groups than the built-in default of 20.
 func TestReportLimits(t *testing.T) {
@@ -165,7 +115,7 @@ func TestReportLimits(t *testing.T) {
 	default:
 		t.Skip("requires the SQL products fixture with window functions")
 	}
-	conf := newConfig(&core.Config{DBType: dbType, DisableAllowList: true, DefaultLimit: 3})
+	conf := newConfig(&core.Config{DefaultLimit: 3})
 	gj, err := core.NewGraphJin(conf, db)
 	require.NoError(t, err)
 	t.Cleanup(func() { gj.Close() })
@@ -209,8 +159,8 @@ func TestReportLimits(t *testing.T) {
 	}
 
 	t.Run("role caps reports", func(t *testing.T) {
-		conf := newConfig(&core.Config{DBType: dbType, DisableAllowList: true, DefaultLimit: 3})
-		require.NoError(t, conf.AddRoleTable("anon", "products", core.Query{Limit: 2}))
+		conf := newConfig(&core.Config{DefaultLimit: 3})
+		require.NoError(t, addCompilerRule(conf, "anon", "products", core.Query{Limit: 2}))
 		limited, err := core.NewGraphJin(conf, db)
 		require.NoError(t, err)
 		defer limited.Close()

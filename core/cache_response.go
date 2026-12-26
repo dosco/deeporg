@@ -8,8 +8,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/dosco/graphjin/core/v3/internal/jsn"
-	"github.com/dosco/graphjin/core/v3/internal/qcode"
+	"github.com/dosco/graphjin/core/v4/internal/jsn"
+	"github.com/dosco/graphjin/core/v4/internal/qcode"
 )
 
 const (
@@ -25,8 +25,7 @@ const (
 	CacheKindResolver = "resolver"
 )
 
-// RowRef represents a source-owned cache dependency. The legacy DB shape
-// ({Table, ID}) is still valid and normalizes to db/row or db/table refs.
+// RowRef identifies a cache dependency by source, scope and kind.
 type RowRef struct {
 	Source string
 	Scope  string
@@ -179,24 +178,8 @@ func normalizeFilesystemCacheID(id string) string {
 	return strings.TrimLeft(id, "/")
 }
 
-// Normalize returns the canonical source/kind form for this ref.
-func (r RowRef) Normalize() RowRef {
-	if r.Source == "" {
-		r.Source = CacheSourceDB
-	}
-	if r.Kind == "" {
-		if r.ID == "" {
-			r.Kind = CacheKindTable
-		} else {
-			r.Kind = CacheKindRow
-		}
-	}
-	return r
-}
-
 // DependencyKey returns the exact index key for this dependency ref.
 func (r RowRef) DependencyKey() string {
-	r = r.Normalize()
 	return strings.Join([]string{
 		escapeCachePart(r.Source),
 		escapeCachePart(r.Scope),
@@ -208,8 +191,7 @@ func (r RowRef) DependencyKey() string {
 
 // TableDependency returns a table-level dependency matching this ref's source.
 func (r RowRef) TableDependency() (RowRef, bool) {
-	r = r.Normalize()
-	if r.Table == "" {
+	if r.Table == "" || r.Source == "" || r.Kind == "" {
 		return RowRef{}, false
 	}
 	if r.Kind == CacheKindTable {
@@ -315,16 +297,10 @@ func (rp *ResponseProcessor) processObject(
 ) {
 	// Extract and remove __gj_id
 	if id, ok := obj["__gj_id"]; ok {
-		*refs = append(*refs, RowRef{
-			Table: tableName,
-			ID:    stringifyID(id),
-		})
+		*refs = append(*refs, DBRowRef("", tableName, stringifyID(id)))
 		delete(obj, "__gj_id")
 	} else if id, ok := primaryKeyValueFromObject(obj, sel); ok {
-		*refs = append(*refs, RowRef{
-			Table: tableName,
-			ID:    stringifyID(id),
-		})
+		*refs = append(*refs, DBRowRef("", tableName, stringifyID(id)))
 	}
 
 	// Process child selections
@@ -448,20 +424,20 @@ func extractIDsFromData(tableName, pkName string, data interface{}) []RowRef {
 	switch v := data.(type) {
 	case map[string]interface{}:
 		if id, ok := v[pkName]; ok {
-			refs = append(refs, RowRef{Table: tableName, ID: stringifyID(id)})
+			refs = append(refs, DBRowRef("", tableName, stringifyID(id)))
 		}
 		// Also check for __gj_id in case it was added
 		if id, ok := v["__gj_id"]; ok {
-			refs = append(refs, RowRef{Table: tableName, ID: stringifyID(id)})
+			refs = append(refs, DBRowRef("", tableName, stringifyID(id)))
 		}
 	case []interface{}:
 		for _, item := range v {
 			if obj, ok := item.(map[string]interface{}); ok {
 				if id, ok := obj[pkName]; ok {
-					refs = append(refs, RowRef{Table: tableName, ID: stringifyID(id)})
+					refs = append(refs, DBRowRef("", tableName, stringifyID(id)))
 				}
 				if id, ok := obj["__gj_id"]; ok {
-					refs = append(refs, RowRef{Table: tableName, ID: stringifyID(id)})
+					refs = append(refs, DBRowRef("", tableName, stringifyID(id)))
 				}
 			}
 		}

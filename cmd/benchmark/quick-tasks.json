@@ -1,5 +1,5 @@
 {
-  "suite": "DeepORG Public Benchmark 2028.10",
+  "suite": "DeepORG Public Benchmark 2028.11",
   "repeats": 1,
   "selection": "scripts/select-quick-tasks.py: per family, the tasks whose past pass rate best tracks a run's full-suite score",
   "tasks": [

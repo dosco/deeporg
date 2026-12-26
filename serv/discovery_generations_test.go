@@ -8,12 +8,11 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/dosco/graphjin/core/v3"
-	"github.com/spf13/afero"
+	"github.com/dosco/graphjin/core/v4"
 )
 
 func TestDiscoveryGenerationRejectsPartialAndCorruptFiles(t *testing.T) {
-	fs := newAferoFS(afero.NewMemMapFs(), "/")
+	fs := &fixtureAssets{}
 	service := seedRuntime(&graphjinService{fs: fs}, runtimeSnapshot{conf: &Config{Serv: Serv{DiscoveryCache: DiscoveryCacheConfig{Path: ".graphjin/discovery"}}}})
 	manager := &discoveryGenerationManager{service: service, base: ".graphjin/discovery", fingerprint: "fingerprint"}
 	id := "20260714T000000.000000000Z-valid"
@@ -52,7 +51,7 @@ func TestDiscoveryGenerationRejectsPartialAndCorruptFiles(t *testing.T) {
 
 func TestDiscoveryConfigFingerprintDoesNotPersistCredentials(t *testing.T) {
 	conf := &Config{
-		Core: core.Config{DBType: "postgres"},
+		Core: core.Config{Resolved: core.ResolvedSources{DBType: "postgres"}},
 		Serv: Serv{DB: Database{
 			Type: "postgres", ConnString: "postgres://secret-user:secret-password@db.example.com/app?sslmode=require",
 			Host: "db.example.com", DBName: "app", User: "secret-user", Password: "secret-password",
@@ -88,9 +87,9 @@ func TestDiscoveryConfigFingerprintDoesNotPersistCredentials(t *testing.T) {
 }
 
 func TestDiscoveryRedisScopeChangesWithSchemaFingerprint(t *testing.T) {
-	fs := newAferoFS(afero.NewMemMapFs(), "/")
+	fs := &fixtureAssets{}
 	confA := &Config{
-		Core: core.Config{DBType: "sqlite", Blocklist: []string{"audit_*"}},
+		Core: core.Config{Resolved: core.ResolvedSources{DBType: "sqlite"}, Blocklist: []string{"audit_*"}},
 		Serv: Serv{DiscoveryCache: DiscoveryCacheConfig{Path: ".graphjin/discovery"}},
 	}
 	confB := *confA

@@ -8,17 +8,15 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/dosco/graphjin/core/v3"
-	"github.com/dosco/graphjin/serv/v3/internal/mcpcompat/server"
-	"github.com/spf13/afero"
+	"github.com/dosco/graphjin/core/v4"
+	"github.com/dosco/graphjin/serv/v4/internal/mcpcompat/server"
 	"go.opentelemetry.io/otel"
 	"go.uber.org/zap/zaptest"
 	_ "modernc.org/sqlite"
 )
 
 func TestMCPToolSchemasMatchHandlerContracts(t *testing.T) {
-	ms := mockLegacyMcpServerWithConfig(MCPConfig{AllowWorkflowUpdates: true, LegacyDiscovery: true})
-	ms.service.conf().Serv.Production = false
+	ms := mockLegacyMcpServerWithConfig(MCPConfig{AllowWorkflowUpdates: true})
 	ms.srv = server.NewMCPServer("test", "0.0.0")
 	ms.registerTools()
 
@@ -254,8 +252,8 @@ func newSQLiteReadyMCPServer(t *testing.T, queries map[string]string, queryVars 
 		}
 	}
 
-	mem := afero.NewMemMapFs()
-	fs := newAferoFS(mem, "/")
+	mem := &fixtureAssets{}
+	fs := mem
 
 	for name, query := range queries {
 		if err := fs.Put("/queries/"+name+".gql", []byte(query)); err != nil {
@@ -277,10 +275,9 @@ func newSQLiteReadyMCPServer(t *testing.T, queries map[string]string, queryVars 
 
 	conf := &Config{
 		Core: core.Config{
-			DBType:     "sqlite",
-			Production: false,
+			Sources: []core.SourceConfig{{Name: "default", Kind: "database", Type: "sqlite", Access: core.SourceAccessConfig{Read: "public"}}},
 		},
-		Serv: Serv{Production: false},
+		Serv: Serv{},
 	}
 
 	svc := seedRuntime(&graphjinService{
@@ -290,7 +287,7 @@ func newSQLiteReadyMCPServer(t *testing.T, queries map[string]string, queryVars 
 		tracer: otel.Tracer("graphjin-serv-test"),
 	}, runtimeSnapshot{conf: conf, dbs: map[string]*sql.DB{core.DefaultDBName: db}})
 
-	gj, err := core.NewGraphJin(&conf.Core, db, core.OptionSetFS(fs), core.OptionSetDatabases(svc.dbs()))
+	gj, err := core.NewGraphJin(&conf.Core, db, core.OptionSetSchemaCache(fs), core.OptionSetDatabases(svc.dbs()))
 	if err != nil {
 		t.Fatalf("init graphjin: %v", err)
 	}

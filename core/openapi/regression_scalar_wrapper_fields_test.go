@@ -31,7 +31,7 @@ paths:
                   id: {type: integer}
                   %s: {type: string}
 `, name)
-			loaded, err := Load(LoaderOptions{SpecsDir: t.TempDir()}, map[string]SpecConfig{"record": {Document: document, BaseURL: srv.URL}}, nil)
+			loaded, err := loadTestSpecs(map[string]SpecConfig{"record": {Document: document, BaseURL: srv.URL}}, nil)
 			if err != nil {
 				t.Fatal(err)
 			}

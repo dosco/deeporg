@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/dosco/graphjin/core/v3/featurecap"
+	"github.com/dosco/graphjin/core/v4/featurecap"
 )
 
 func TestCatalogSnapshotIncludesSchemaAndLanguageCards(t *testing.T) {
@@ -155,15 +155,14 @@ func TestCatalogSnapshotHidesTablesForOneCallerWithTheSameRevision(t *testing.T)
 }
 
 func TestCatalogConfigRedactsSensitiveValues(t *testing.T) {
-	conf := &Config{
-		SecretKey: "super-secret",
-		Databases: map[string]DatabaseConfig{
-			"default": {
-				ConnString:    "postgres://user:pass@localhost/db",
-				Password:      "pass",
-				PrivateKeyPEM: "-----BEGIN PRIVATE KEY-----",
-			},
+	conf := &Config{Resolved: ResolvedSources{Databases: map[string]DatabaseConfig{
+		"default": {
+			ConnString:    "postgres://user:pass@localhost/db",
+			Password:      "pass",
+			PrivateKeyPEM: "-----BEGIN PRIVATE KEY-----",
 		},
+	}},
+		SecretKey: "super-secret",
 	}
 
 	snapshot := BuildCatalogSnapshot(&MetadataSnapshot{}, conf)
@@ -211,14 +210,7 @@ func TestCatalogConfigAutoMode(t *testing.T) {
 	if !conf.CatalogEnabled() {
 		t.Fatal("system catalog.read true should enable catalog")
 	}
-	if !conf.CatalogAutoCodeRelationsEnabled() {
-		t.Fatal("auto code relations should follow catalog enabled")
-	}
 
-	conf.System.Capabilities[featurecap.KeyCatalogRead] = false
-	if conf.CatalogAutoCodeRelationsEnabled() {
-		t.Fatal("auto code relations should follow disabled catalog")
-	}
 }
 
 func TestCatalogSearchRanksAnalyticsCards(t *testing.T) {
@@ -358,11 +350,10 @@ func TestCatalogOrderByScoreIsDeterministic(t *testing.T) {
 }
 
 func TestCatalogExplainDoesNotLeakSensitiveValues(t *testing.T) {
-	conf := &Config{
+	conf := &Config{Resolved: ResolvedSources{Databases: map[string]DatabaseConfig{
+		"default": {Password: "database-password"},
+	}},
 		SecretKey: "super-secret",
-		Databases: map[string]DatabaseConfig{
-			"default": {Password: "database-password"},
-		},
 	}
 	snapshot := BuildCatalogSnapshot(&MetadataSnapshot{}, conf)
 

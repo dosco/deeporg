@@ -6,8 +6,8 @@ import (
 	"encoding/json"
 	"testing"
 
-	"github.com/dosco/graphjin/core/v3"
-	"github.com/dosco/graphjin/tests/v3/redshiftemu"
+	"github.com/dosco/graphjin/core/v4"
+	"github.com/dosco/graphjin/tests/v4/redshiftemu"
 	"github.com/stretchr/testify/require"
 )
 
@@ -19,8 +19,7 @@ func TestRedshiftNativeSimulator(t *testing.T) {
 		Backend: redshiftemu.BackendDuckDB, Fallback: redshiftemu.FallbackStrict,
 	}))
 	t.Cleanup(func() { require.NoError(t, warehouse.Close()) })
-	engine, err := core.NewGraphJin(newConfig(&core.Config{
-		DBType: "redshift", DisableAllowList: true,
+	engine, err := core.NewGraphJin(newConfig(&core.Config{Sources: []core.SourceConfig{{Name: core.DefaultDBName, Kind: "database", Type: "redshift", Access: core.SourceAccessConfig{Read: "public", Write: "authenticated", Delete: "authenticated"}}},
 		Tables: []core.Table{
 			{Name: "organizations", Schema: "public", Columns: []core.Column{{Name: "id", Primary: true}}},
 			{Name: "users", Schema: "public", Columns: []core.Column{{Name: "id", Primary: true}, {Name: "org_id", ForeignKey: "organizations.id"}}},
@@ -101,8 +100,7 @@ func TestRedshiftNativeSimulator(t *testing.T) {
 
 	_, err = warehouse.Exec(`UPDATE events SET occurred_at = CURRENT_TIMESTAMP WHERE id = 1`)
 	require.NoError(t, err)
-	partitioned, err := core.NewGraphJin(newConfig(&core.Config{
-		DBType: "redshift", DisableAllowList: true,
+	partitioned, err := core.NewGraphJin(newConfig(&core.Config{Sources: []core.SourceConfig{{Name: core.DefaultDBName, Kind: "database", Type: "redshift", Access: core.SourceAccessConfig{Read: "public", Write: "authenticated", Delete: "authenticated"}}},
 		Tables: []core.Table{{Name: "events", Schema: "public", Partition: &core.PartitionConfig{
 			Column: "occurred_at", DefaultRangeDays: 30,
 		}}},

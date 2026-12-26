@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dosco/graphjin/core/v3"
+	"github.com/dosco/graphjin/core/v4"
 )
 
 func mustWatchMetric(t *testing.T, raw map[string]any) watchMetric {

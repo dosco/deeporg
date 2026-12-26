@@ -250,7 +250,7 @@ const MissionControl = ({ section }) => {
 
 function NoIdentityState() {
   return (
-    <p className="py-6 text-sm text-muted-foreground">Set an identity to see your tasks, watches and artifacts.</p>
+    <p className="py-6 text-sm text-muted-foreground">Sign in to see your tasks, watches and artifacts.</p>
   );
 }
 

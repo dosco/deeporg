@@ -11,9 +11,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/dosco/graphjin/core/v3/internal/graph"
-	"github.com/dosco/graphjin/core/v3/internal/jsn"
-	"github.com/dosco/graphjin/core/v3/internal/qcode"
+	"github.com/dosco/graphjin/core/v4/internal/graph"
+	"github.com/dosco/graphjin/core/v4/internal/jsn"
+	"github.com/dosco/graphjin/core/v4/internal/qcode"
 )
 
 // execRemoteJoin fetches remote data for the marked insertion points

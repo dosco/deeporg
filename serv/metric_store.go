@@ -9,7 +9,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/dosco/graphjin/core/v3"
+	"github.com/dosco/graphjin/core/v4"
 )
 
 // The active revision and its check are a single record. A check stores a
@@ -94,7 +94,7 @@ func (s *graphjinService) readMetricBook(ctx context.Context, namespace string) 
 		return b, errMetricDisabled
 	}
 	owner, _ := artifactUserID(ctx)
-	account, _ := identityVarString(ctx, "account_id")
+	account := workAccountID(ctx)
 	key, _ := json.Marshal([3]string{owner, account, namespace})
 	b.key = hashString(string(key))
 	rows, err := s.internalStoreRows(ctx, "personal_metrics", `where: { id: { eq: $id } }, limit: 1`, "version document", map[string]any{"id": b.key})

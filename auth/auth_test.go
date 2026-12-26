@@ -4,8 +4,8 @@ import (
 	"net/http"
 	"testing"
 
-	"github.com/dosco/graphjin/auth/v3"
-	"github.com/dosco/graphjin/core/v3"
+	"github.com/dosco/graphjin/auth/v4"
+	"github.com/dosco/graphjin/core/v4"
 	jwt "github.com/golang-jwt/jwt/v5"
 	"github.com/stretchr/testify/assert"
 )
@@ -44,17 +44,20 @@ func TestJWTTokenInAuthorizationHeader(t *testing.T) {
 	assert.Equal(t, "", auth.UserEmail(c))
 }
 
-func TestSimpleHandlerStripsReservedRoleHeader(t *testing.T) {
-	ah, err := auth.SimpleHandler(auth.Auth{})
+func TestUnverifiedHeadersCannotEstablishIdentity(t *testing.T) {
+	ah, err := auth.NewAuthHandlerFunc(auth.Auth{})
 	assert.NoError(t, err)
 
 	req, err := http.NewRequest(http.MethodGet, "https://test.com", nil)
 	assert.NoError(t, err)
 	req.Header.Set("X-User-ID", "user_1")
-	req.Header.Set("X-User-Role", "__graphjin_internal_store")
+	req.Header.Set("X-User-Role", "admin")
+	req.Header.Set("X-Account-ID", "451")
 
 	ctx, err := ah(nil, req)
 	assert.NoError(t, err)
+	assert.Nil(t, ctx.Value(core.UserIDKey))
+	assert.Nil(t, ctx.Value(core.IdentityVarsKey))
 	assert.Nil(t, ctx.Value(core.UserRoleKey))
 	assert.Nil(t, ctx.Value(core.IdentityRolesKey))
 }

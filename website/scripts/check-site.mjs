@@ -256,6 +256,10 @@ const requiredRenderedContent = [
   ['releases/index.html', 'What to change when you upgrade'],
   ['releases/index.html', 'Version 3.25'],
   ['releases/index.html', 'Version 3.27'],
+  ['releases/index.html', 'Version 4.0'],
+  ['start/deploy/index.html', 'Version 4 requires a fresh store'],
+  ['start/accounts/index.html', 'DeepORG 4 requires a fresh store'],
+  ['start/accounts/index.html', 'membership_id'],
   // A server with no disk keeps the store in Postgres.
   ['start/deploy/index.html', 'If the server has no disk'],
   ['start/deploy/index.html', 'Some hosting gives a program no disk that survives a restart'],
@@ -284,7 +288,7 @@ const requiredRenderedContent = [
   ['start/deploy/index.html', 'so publishing the port is enough'],
   ['start/deploy/index.html', 'it stops and says which folder to mount'],
   ['start/deploy/index.html', 'before setup is finished too'],
-  ['start/deploy/index.html', 'Back up DeepORG'],
+  ['start/deploy/index.html', 'Back up the database and its key'],
   ...['account', 'database', 'database-connected', 'model', 'agent-start', 'agent-answer', 'connect', 'admin']
     .map((shot) => ['start/deploy/index.html', `/assets/setup-${shot}.webp`]),
   // Moved off the homepage with its link grid.
@@ -387,7 +391,7 @@ const requiredRenderedContent = [
   ['agentic/evaluation/index.html', 'pooled, resettable worlds'],
   ['agentic/index.html', 'Use durable verified tasks'],
   ['agentic/index.html', 'Evaluate the agent'],
-  ['agentic/mcp/index.html', 'Configure DeepORG from your AI IDE'],
+  ['agentic/mcp/index.html', 'Review configuration changes'],
   ['agentic/mcp/index.html', 'deeporg mcp --demo'],
   ['start/install/index.html', 'deeporg mcp --demo'],
   ['agentic/watch-automation/index.html', 'Approval is per exact version, not per event.'],
@@ -472,7 +476,7 @@ const requiredRenderedContent = [
   ['why/complete-agent/index.html', 'It tries the change before making it'],
   ['why/complete-agent/index.html', 'It cannot touch your secrets'],
   ['why/complete-agent/index.html', 'Only while you are building'],
-  ['why/complete-agent/index.html', 'tried it first'],
+  ['why/complete-agent/index.html', 'An administrator reviewed and approved the change'],
   ['why/complete-agent/index.html', 'See the demo companies'],
   ['why/no-hand-built-tools/index.html', 'The agent loop'],
   ['why/no-hand-built-tools/index.html', 'Discover, check, validate, act.'],
@@ -490,7 +494,7 @@ const requiredRenderedContent = [
   ['agentic/server-agent/index.html', 'the agent does not see the configuration at all'],
   ['why/your-rules/index.html', 'the agent does not see the configuration at all'],
   ['agentic/mcp/index.html', 'an MCP client cannot change the configuration by itself'],
-  ['configure/how-it-works/index.html', 'aside for your approval, showing exactly what would change'],
+  ['configure/how-it-works/index.html', 'The server checks the administrator'],
   ['why/training-environment/index.html', 'The database checks the answer.'],
   ['why/training-environment/index.html', 'No rows are read.'],
   ['why/training-environment/index.html', 'Mining spends no model tokens.'],
@@ -505,13 +509,13 @@ const requiredRenderedContent = [
   ['compare/index.html', 'The other ways to connect an agent to your data.'],
   ['guides/postgres-mcp-server/index.html', 'Five questions to ask any Postgres MCP server.'],
   ['guides/postgres-mcp-server/index.html', 'Connect it in your browser.'],
-  ['guides/postgres-mcp-server/index.html', 'deeporg mcp --path /absolute/path/to/config'],
+  ['guides/postgres-mcp-server/index.html', 'deeporg mcp add codex'],
   ['guides/mysql-mcp-server/index.html', 'Tell it the joins your schema never declared.'],
   ['guides/sql-server-mcp-server/index.html', 'FOR JSON PATH'],
   ['guides/oracle-ai-agent/index.html', 'Declare the return type once'],
   ['guides/mongodb-mcp-server/index.html', 'A nested query becomes $lookup.'],
   ['guides/sqlite-mcp-server/index.html', 'deeporg mcp --demo'],
-  ['guides/snowflake-ai-agent/index.html', 'private_key_path'],
+  ['guides/snowflake-ai-agent/index.html', 'private_key_pem'],
   ['guides/bigquery-ai-agent/index.html', 'max_bytes_billed'],
   ['guides/cassandra-ai-agent/index.html', 'allow_filtering'],
   ['compare/deeporg-vs-hand-built-mcp-tools/index.html', 'Five ways a tool list fails.'],
@@ -2123,14 +2127,11 @@ for (const file of htmlFiles) {
   await walkContent(contentRoot);
 }
 
-// The quick start is the setup page, start to finish. Running from config
-// files is for the API service, so it is the page's last section and short,
-// not a second walkthrough ahead of the next steps.
-{
-  const quick = await readFile(path.join(contentRoot, 'start', 'quick-start.md'), 'utf8');
-  const headings = [...quick.matchAll(/^## (.+)$/gm)].map((m) => m[1]);
-  if (headings.at(-1) !== 'Running from config files instead') {
-    failures.push(`start/quick-start.md should end with "Running from config files instead"; it ends with "${headings.at(-1)}"`);
+// The entry pages must start an account-backed installation.
+for (const name of ['quick-start','install','deploy']) {
+  const source = await readFile(path.join(contentRoot, 'start', name + '.md'), 'utf8');
+  if (!source.includes('DEEPORG_SECRET_KEY') || /serve new|config files instead|as an API service/i.test(source)) {
+    failures.push('start/' + name + '.md should explain database-backed setup');
   }
 }
 

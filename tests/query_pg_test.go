@@ -9,7 +9,7 @@ import (
 	"math/rand"
 	"testing"
 
-	"github.com/dosco/graphjin/core/v3"
+	"github.com/dosco/graphjin/core/v4"
 	"github.com/stretchr/testify/assert"
 )
 
@@ -26,10 +26,10 @@ func Example_queryWithWhereInWithVariableArrayColumn() {
 		"list": ["Tag 1", "Tag 2"]
 	}`)
 
-	conf := newConfig(&core.Config{DBType: dbType, DisableAllowList: true})
+	conf := newConfig(&core.Config{})
 	// For databases without native array types (Oracle, MSSQL), configure tags as an array
 	conf.Tables = []core.Table{
-		{Name: "products", Columns: []core.Column{{Name: "tags", Array: true}}},
+		{Source: core.DefaultDBName, Name: "products", Columns: []core.Column{{Name: "tags", Array: true}}},
 	}
 	gj, err := core.NewGraphJin(conf, db)
 	if err != nil {
@@ -55,10 +55,10 @@ func Example_queryWithWhereInWithStaticArrayColumn() {
 		}
 	}`
 
-	conf := newConfig(&core.Config{DBType: dbType, DisableAllowList: true})
+	conf := newConfig(&core.Config{})
 	// For databases without native array types (Oracle, MSSQL), configure tags as an array
 	conf.Tables = []core.Table{
-		{Name: "products", Columns: []core.Column{{Name: "tags", Array: true}}},
+		{Source: core.DefaultDBName, Name: "products", Columns: []core.Column{{Name: "tags", Array: true}}},
 	}
 	gj, err := core.NewGraphJin(conf, db)
 	if err != nil {
@@ -88,10 +88,10 @@ func Example_queryWithWhereInWithVariableNumericArrayColumn() {
 		"list": [1, 2]
 	}`)
 
-	conf := newConfig(&core.Config{DBType: dbType, DisableAllowList: true})
+	conf := newConfig(&core.Config{})
 	// For databases without native array types (Oracle, MSSQL), configure category_ids as an array
 	conf.Tables = []core.Table{
-		{Name: "products", Columns: []core.Column{{Name: "category_ids", Array: true}}},
+		{Source: core.DefaultDBName, Name: "products", Columns: []core.Column{{Name: "category_ids", Array: true}}},
 	}
 	gj, err := core.NewGraphJin(conf, db)
 	if err != nil {
@@ -117,10 +117,10 @@ func Example_queryWithWhereInWithStaticNumericArrayColumn() {
 		}
 	}`
 
-	conf := newConfig(&core.Config{DBType: dbType, DisableAllowList: true})
+	conf := newConfig(&core.Config{})
 	// For databases without native array types (Oracle, MSSQL), configure category_ids as an array
 	conf.Tables = []core.Table{
-		{Name: "products", Columns: []core.Column{{Name: "category_ids", Array: true}}},
+		{Source: core.DefaultDBName, Name: "products", Columns: []core.Column{{Name: "category_ids", Array: true}}},
 	}
 	gj, err := core.NewGraphJin(conf, db)
 	if err != nil {
@@ -153,7 +153,7 @@ func Example_queryWithFunctionFields() {
 		}
 	}`
 
-	conf := newConfig(&core.Config{DBType: dbType, DisableAllowList: true})
+	conf := newConfig(&core.Config{})
 	// For Oracle, configure the function return type as boolean to get proper JSON boolean output
 	conf.Functions = []core.Function{{Name: "is_hot_product", ReturnType: "boolean"}}
 	gj, err := core.NewGraphJin(conf, db)
@@ -187,7 +187,7 @@ func Example_queryWithFunctionFieldsArgList() {
 		}
 	}`
 
-	conf := newConfig(&core.Config{DBType: dbType, DisableAllowList: true})
+	conf := newConfig(&core.Config{})
 	// For Oracle, configure the function return type as boolean to get proper JSON boolean output
 	conf.Functions = []core.Function{{Name: "is_hot_product", ReturnType: "boolean"}}
 	gj, err := core.NewGraphJin(conf, db)
@@ -219,7 +219,7 @@ func Example_queryWithFunctionReturingTables() {
 		}
 	}`
 
-	conf := newConfig(&core.Config{DBType: dbType, DisableAllowList: true})
+	conf := newConfig(&core.Config{})
 	gj, err := core.NewGraphJin(conf, db)
 	if err != nil {
 		panic(err)
@@ -250,7 +250,7 @@ func Example_queryWithFunctionReturingTablesWithArgs() {
 		}
 	}`
 
-	conf := newConfig(&core.Config{DBType: dbType, DisableAllowList: true})
+	conf := newConfig(&core.Config{})
 	gj, err := core.NewGraphJin(conf, db)
 	if err != nil {
 		panic(err)
@@ -282,7 +282,7 @@ func Example_queryWithFunctionReturingTablesWithNamedArgs() {
 		}
 	}`
 
-	conf := newConfig(&core.Config{DBType: dbType, DisableAllowList: true})
+	conf := newConfig(&core.Config{})
 	gj, err := core.NewGraphJin(conf, db)
 	if err != nil {
 		panic(err)
@@ -313,7 +313,7 @@ func Example_queryWithFunctionReturingUserDefinedTypes() {
 		}
 	}`
 
-	conf := newConfig(&core.Config{DBType: dbType, DisableAllowList: true})
+	conf := newConfig(&core.Config{})
 	gj, err := core.NewGraphJin(conf, db)
 	if err != nil {
 		panic(err)
@@ -344,7 +344,7 @@ func Example_queryWithFunctionReturningTableLike() {
 		}
 	}`
 
-	conf := newConfig(&core.Config{DBType: dbType, DisableAllowList: true})
+	conf := newConfig(&core.Config{})
 	gj, err := core.NewGraphJin(conf, db)
 	if err != nil {
 		panic(err)
@@ -375,7 +375,7 @@ func Example_queryWithFunctionReturningSetofTable() {
 		}
 	}`
 
-	conf := newConfig(&core.Config{DBType: dbType, DisableAllowList: true})
+	conf := newConfig(&core.Config{})
 	gj, err := core.NewGraphJin(conf, db)
 	if err != nil {
 		panic(err)
@@ -405,7 +405,7 @@ func Example_queryWithFunctionReturningTableRow() {
 		}
 	}`
 
-	conf := newConfig(&core.Config{DBType: dbType, DisableAllowList: true})
+	conf := newConfig(&core.Config{})
 	gj, err := core.NewGraphJin(conf, db)
 	if err != nil {
 		panic(err)
@@ -424,7 +424,7 @@ func Example_queryWithFunctionReturningTableRow() {
 func Example_queryWithFunctionReturningTableBlockedColumn() {
 	// `RETURNS TABLE (LIKE users)` is Postgres syntax
 	if dbType != "postgres" {
-		fmt.Println(`column: 'public.get_users_up_to.email' blocked`)
+		fmt.Println(`unauthorized: column: 'public.get_users_up_to.email' blocked`)
 		return
 	}
 
@@ -435,7 +435,7 @@ func Example_queryWithFunctionReturningTableBlockedColumn() {
 		}
 	}`
 
-	conf := newConfig(&core.Config{DBType: dbType, DisableAllowList: true, Blocklist: []string{"email"}})
+	conf := newConfig(&core.Config{Blocklist: []string{"email"}})
 	gj, err := core.NewGraphJin(conf, db)
 	if err != nil {
 		panic(err)
@@ -444,7 +444,7 @@ func Example_queryWithFunctionReturningTableBlockedColumn() {
 
 	_, err = gj.GraphQL(context.Background(), gql, nil, nil)
 	fmt.Println(err)
-	// Output: column: 'public.get_users_up_to.email' blocked
+	// Output: unauthorized: column: 'public.get_users_up_to.email' blocked
 }
 
 func Example_queryWithFunctionAndDirectives() {
@@ -463,7 +463,7 @@ func Example_queryWithFunctionAndDirectives() {
 		}
 	}`
 
-	conf := newConfig(&core.Config{DBType: dbType, DisableAllowList: true})
+	conf := newConfig(&core.Config{})
 	gj, err := core.NewGraphJin(conf, db)
 	if err != nil {
 		panic(err)
@@ -490,7 +490,7 @@ func Example_queryWithVariableLimit() {
 		"limit": 10
 	}`)
 
-	conf := newConfig(&core.Config{DBType: dbType, DisableAllowList: true})
+	conf := newConfig(&core.Config{})
 	gj, err := core.NewGraphJin(conf, db)
 	if err != nil {
 		panic(err)
@@ -522,7 +522,6 @@ func TestPostgresTypedFilters(t *testing.T) {
 	}
 	t.Cleanup(func() { _, _ = db.Exec("DROP TABLE filter_members") })
 	conf := newConfig(&core.Config{
-		DBType: dbType, DisableAllowList: true,
 		Vars: map[string]string{"my_org": "sql:SELECT org_key FROM filter_members WHERE id = $user_id:integer"},
 	})
 	gj, err := core.NewGraphJin(conf, db)
@@ -630,9 +629,9 @@ func TestMutiSchema(t *testing.T) {
 	tname := fmt.Sprintf(`test_schema_%d.test_table_%d_%d`, sn, sn, tn)
 	exp := fmt.Sprintf(`{"test_table_%d_%d":[]}`, sn, tn)
 
-	conf := newConfig(&core.Config{DBType: dbType, DisableAllowList: true})
+	conf := newConfig(&core.Config{})
 
-	err := conf.AddRoleTable("user", tname, core.Query{
+	err := addCompilerRule(conf, "user", tname, core.Query{
 		Filters: []string{`{ colUMN_12: { is_null: true } }`},
 		Limit:   1,
 	})
@@ -670,15 +669,14 @@ func TestPostgresTenantSchemas(t *testing.T) {
 		t.Cleanup(func() { _, _ = db.Exec("DROP SCHEMA " + tenant + " CASCADE") })
 	}
 	conf := newConfig(&core.Config{
-		DBType: dbType, DisableAllowList: true,
 		Tables: []core.Table{{
 			Name: "tenant_news", Schema: "*", Blocklist: []string{"hidden"},
 			Columns: []core.Column{{Name: "author_id", ForeignKey: "*.tenant_authors.id"}},
 		}},
-		Roles: []core.Role{{Name: "user", Tables: []core.RoleTable{{
-			Name: "tenant_news", Schema: "*", Query: &core.Query{Filters: []string{"{id: {eq: 1}}"}},
-		}}}},
 	})
+	conf.Sources[0].Access.Grants = []core.SourceAccessGrant{{
+		Role: "user", Tables: []core.SourceAccessGrantTable{{Name: "tenant_news", Filter: "{id: {eq: 1}}"}},
+	}}
 	gj, err := core.NewGraphJin(conf, db)
 	if err != nil {
 		t.Fatal(err)
@@ -718,7 +716,7 @@ func TestPostgresOrderGroupsBySum(t *testing.T) {
 		t.Skip("uses PostgreSQL purchase quantities")
 	}
 	gj, err := core.NewGraphJin(newConfig(&core.Config{
-		DBType: dbType, DisableAllowList: true, DefaultLimit: 1,
+		DefaultLimit: 1,
 	}), db)
 	if err != nil {
 		t.Fatal(err)

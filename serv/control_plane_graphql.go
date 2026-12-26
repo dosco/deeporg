@@ -5,16 +5,15 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
-	"path/filepath"
 	"slices"
 	"sort"
 	"strings"
 	"time"
 
-	"github.com/dosco/graphjin/core/v3"
-	"github.com/dosco/graphjin/core/v3/featurecap"
-	"github.com/dosco/graphjin/core/v3/sourcecap"
-	"github.com/dosco/graphjin/serv/v3/internal/mcpcompat/mcp"
+	"github.com/dosco/graphjin/core/v4"
+	"github.com/dosco/graphjin/core/v4/featurecap"
+	"github.com/dosco/graphjin/core/v4/sourcecap"
+	"github.com/dosco/graphjin/serv/v4/internal/mcpcompat/mcp"
 )
 
 type controlPlaneGraphQL struct {
@@ -49,7 +48,7 @@ func (h controlPlaneGraphQL) ManagedQueryTables() []core.ManagedTable {
 // its root had no rules and every signed-in caller could read it. A root that
 // is off is simply not there.
 func registeredManagedTables(s *graphjinService, tables []core.ManagedTable) []core.ManagedTable {
-	if s == nil || s.conf() == nil || !s.conf().Core.IsSourcesUsed() {
+	if s == nil || s.conf() == nil {
 		return tables
 	}
 	out := tables[:0:0]
@@ -88,14 +87,14 @@ func graphjinControlPlaneTables() []core.ManagedTable {
 			cpCol("created_at", "text", false), cpCol("updated_at", "text", false), cpCol("score", "float", false), cpCol("search_rank", "float", false), cpFullTextCol("search_vector"),
 		}),
 		managedTable("gj_config", []core.ManagedColumn{
-			cpCol("id", "text", true), cpCol("sources_used", "boolean", false), cpCol("config_path", "text", false), cpCol("active_database", "text", false),
+			cpCol("id", "text", true), cpCol("active_database", "text", false),
 			cpCol("identity", "json", false),
 			cpCol("sources", "json", false), cpCol("update_sources", "json", false), cpCol("remove_sources", "json", false),
-			cpCol("databases", "json", false), cpCol("relationships", "json", false), cpCol("tables", "json", false),
+			cpCol("relationships", "json", false), cpCol("tables", "json", false),
 			cpCol("roles", "json", false), cpCol("blocklist", "json", false), cpCol("functions", "json", false), cpCol("resolvers", "json", false),
 			cpCol("mcp", "json", false), cpCol("serv", "json", false), cpCol("config_json", "json", false), cpCol("redacted_paths", "json", false), cpCol("updated_at", "text", false), cpCol("catalog_revision", "text", false),
 			cpCol("mode", "text", false), cpCol("preview_id", "text", false), cpCol("expected_catalog_revision", "text", false), cpCol("source_patches", "json", false),
-			cpCol("update_saved_queries", "json", false), cpCol("remove_saved_queries", "json", false),
+
 			cpCol("valid", "boolean", false), cpCol("applied", "boolean", false), cpCol("expires_at", "text", false), cpCol("change_summary_json", "json", false), cpCol("findings_json", "json", false), cpCol("errors_json", "json", false),
 			cpCol("scope", "text", false), cpCol("reload_mode", "text", false), cpCol("reload_strategy", "text", false),
 		}),
@@ -411,28 +410,27 @@ func (h controlPlaneGraphQL) configRow() map[string]any {
 	conf := h.service.conf()
 	coreConf := &conf.Core
 	sources := redactedConfigValue(coreConf.Sources)
-	databases := redactedConfigValue(coreConf.Databases)
+
 	mcpConfig := mcpConfigMap(conf)
 	row := map[string]any{
-		"id":              "current",
-		"sources_used":    coreConf.IsSourcesUsed(),
-		"config_path":     conf.ConfigPath,
+		"id": "current",
+
 		"active_database": (&mcpServer{service: h.service}).getActiveDatabase(),
 		"sources":         sources,
 		"identity":        configIdentityLists(coreConf),
 		"system":          redactedConfigValue(coreConf.System),
 		"workflows":       redactedConfigValue(coreConf.Workflows),
-		"databases":       databases,
-		"relationships":   redactedConfigValue(coreConf.Relationships),
-		"tables":          redactedConfigValue(coreConf.Tables),
-		"roles":           redactedConfigValue(convertRolesToInfo(coreConf.Roles)),
-		"blocklist":       coreConf.Blocklist,
-		"functions":       redactedConfigValue(coreConf.Functions),
-		"resolvers":       redactedConfigValue(coreConf.Resolvers),
-		"mcp":             mcpConfig,
-		"serv":            servConfigMap(conf),
-		"redacted_paths":  []string{},
-		"updated_at":      time.Now().UTC().Format(time.RFC3339Nano),
+
+		"relationships":  redactedConfigValue(coreConf.Relationships),
+		"tables":         redactedConfigValue(durableSourceTables(coreConf.Tables)),
+		"roles":          redactedConfigValue(convertRolesToInfo(coreConf.Roles)),
+		"blocklist":      coreConf.Blocklist,
+		"functions":      redactedConfigValue(coreConf.Functions),
+		"resolvers":      redactedConfigValue(coreConf.Resolvers),
+		"mcp":            mcpConfig,
+		"serv":           servConfigMap(conf),
+		"redacted_paths": []string{},
+		"updated_at":     time.Now().UTC().Format(time.RFC3339Nano),
 	}
 	row["config_json"] = map[string]any{
 		"active_database": row["active_database"],
@@ -440,15 +438,15 @@ func (h controlPlaneGraphQL) configRow() map[string]any {
 		"identity":        row["identity"],
 		"system":          row["system"],
 		"workflows":       row["workflows"],
-		"databases":       row["databases"],
-		"relationships":   row["relationships"],
-		"tables":          row["tables"],
-		"roles":           row["roles"],
-		"blocklist":       row["blocklist"],
-		"functions":       row["functions"],
-		"resolvers":       row["resolvers"],
-		"mcp":             row["mcp"],
-		"serv":            row["serv"],
+
+		"relationships": row["relationships"],
+		"tables":        row["tables"],
+		"roles":         row["roles"],
+		"blocklist":     row["blocklist"],
+		"functions":     row["functions"],
+		"resolvers":     row["resolvers"],
+		"mcp":           row["mcp"],
+		"serv":          row["serv"],
 	}
 	if h.projectedCatalog != nil {
 		row["catalog_revision"] = h.projectedCatalog.Revision
@@ -471,30 +469,28 @@ func servConfigMap(conf *Config) map[string]any {
 	}
 	s := &conf.Serv
 	return map[string]any{
-		"app_name":                s.AppName,
-		"host_port":               s.HostPort,
-		"host":                    s.Host,
-		"port":                    s.Port,
-		"production":              s.Production,
-		"log_level":               s.LogLevel,
-		"log_format":              s.LogFormat,
-		"http_compress":           s.HTTPGZip,
-		"server_timing":           s.ServerTiming,
-		"web_ui":                  s.WebUI,
-		"reload_on_config_change": s.WatchAndReload,
-		"cors_allowed_origins":    s.AllowedOrigins,
-		"cors_allowed_headers":    s.AllowedHeaders,
-		"cors_debug":              s.DebugCORS,
-		"rate_limiter":            redactedConfigValue(s.RateLimiter),
-		"auth":                    redactedConfigValue(s.Auth),
-		"agent":                   redactedConfigValue(s.Agent),
-		"redis":                   redactedConfigValue(s.Redis),
-		"caching":                 redactedConfigValue(s.Caching),
-		"uploads":                 redactedConfigValue(s.Uploads),
-		"runtime_events":          redactedConfigValue(s.RuntimeEvents),
+		"app_name":  s.AppName,
+		"host_port": s.HostPort,
+		"host":      s.Host,
+		"port":      s.Port,
+
+		"log_level":            s.LogLevel,
+		"log_format":           s.LogFormat,
+		"http_compress":        s.HTTPGZip,
+		"server_timing":        s.ServerTiming,
+		"web_ui":               s.WebUI,
+		"cors_allowed_origins": s.AllowedOrigins,
+		"cors_allowed_headers": s.AllowedHeaders,
+		"cors_debug":           s.DebugCORS,
+		"rate_limiter":         redactedConfigValue(s.RateLimiter),
+		"auth":                 redactedConfigValue(s.Auth),
+		"agent":                redactedConfigValue(s.Agent),
+		"redis":                redactedConfigValue(s.Redis),
+		"caching":              redactedConfigValue(s.Caching),
+		"uploads":              redactedConfigValue(s.Uploads),
+		"runtime_events":       redactedConfigValue(s.RuntimeEvents),
 		// Clients check this before a config update that carries plaintext
 		// secrets; the key itself never leaves the server.
-		"secrets_keystore_configured": strings.TrimSpace(conf.Secrets.Keystore.Key) != "",
 	}
 }
 
@@ -504,31 +500,30 @@ func mcpConfigMap(conf *Config) map[string]any {
 		mcpConf = conf.MCP
 	}
 	return map[string]any{
-		"disable":                  mcpConf.Disable,
-		"allow_mutations":          mcpConf.AllowMutations,
-		"allow_raw_queries":        mcpConf.AllowRawQueries,
-		"allow_workflow_updates":   mcpConf.AllowWorkflowUpdates,
-		"allow_workflow_execution": mcpConf.AllowWorkflowExecution,
-		"allow_schema_reload":      mcpConf.AllowSchemaReload,
-		"allow_schema_updates":     mcpConf.AllowSchemaUpdates,
-		"allow_dev_tools":          mcpConf.AllowDevTools,
-		"legacy_discovery":         mcpConf.LegacyDiscovery,
-		"stdio_user_id":            mcpConf.StdioUserID,
-		"stdio_user_role":          mcpConf.StdioUserRole,
-		"only":                     mcpConf.Only,
-		"cursor_cache_ttl":         mcpConf.CursorCacheTTL,
-		"cursor_cache_size":        mcpConf.CursorCacheSize,
+		"disable":                mcpConf.Disable,
+		"allow_mutations":        mcpConf.AllowMutations,
+		"allow_raw_queries":      mcpConf.AllowRawQueries,
+		"allow_workflow_updates": mcpConf.AllowWorkflowUpdates,
+
+		"allow_schema_reload":  mcpConf.AllowSchemaReload,
+		"allow_schema_updates": mcpConf.AllowSchemaUpdates,
+		"allow_dev_tools":      mcpConf.AllowDevTools,
+		"stdio_user_id":        mcpConf.StdioUserID,
+		"stdio_user_role":      mcpConf.StdioUserRole,
+		"only":                 mcpConf.Only,
+		"cursor_cache_ttl":     mcpConf.CursorCacheTTL,
+		"cursor_cache_size":    mcpConf.CursorCacheSize,
 	}
 }
 
 func redactedConfigValue(v any) any {
 	data, err := json.Marshal(v)
 	if err != nil {
-		return v
+		return "[REDACTED]"
 	}
 	var out any
 	if err := json.Unmarshal(data, &out); err != nil {
-		return v
+		return "[REDACTED]"
 	}
 	return redactConfigJSON(out)
 }
@@ -543,7 +538,7 @@ func redactConfigJSON(v any) any {
 			}
 		}
 		for k, val := range x {
-			if isSensitiveConfigKey(k) {
+			if isSensitiveConfigKey(k) || strings.EqualFold(k, "headers") || strings.EqualFold(k, "body") {
 				x[k] = "[REDACTED]"
 				continue
 			}
@@ -563,10 +558,8 @@ func redactConfigJSON(v any) any {
 func isSensitiveConfigKey(key string) bool {
 	k := strings.ToLower(key)
 	k = strings.ReplaceAll(k, "-", "_")
-	// These name where a key lives — a variable name, a file path — and
-	// never hold the key, so sealing or redacting them protects nothing and
-	// blocks the gj_config writes that switch key sources at runtime.
-	if k == "api_key_env" || k == "api_key_file" {
+	// The variable name contains no credential.
+	if k == "api_key_env" {
 		return false
 	}
 	if strings.Contains(k, "password") ||
@@ -575,12 +568,13 @@ func isSensitiveConfigKey(key string) bool {
 		strings.Contains(k, "passphrase") ||
 		strings.Contains(k, "private_key") ||
 		strings.Contains(k, "client_key") ||
+		k == "server_cert" || k == "client_cert" ||
 		strings.Contains(k, "api_key") ||
 		strings.Contains(k, "apikey") ||
 		strings.Contains(k, "authorization") ||
 		strings.Contains(k, "cookie") ||
 		k == "connection_string" ||
-		k == "key_value" {
+		k == "credentials_json" || k == "credentialsjson" || k == "key_value" {
 		return true
 	}
 	return false
@@ -738,29 +732,28 @@ func (h controlPlaneGraphQL) systemCapabilityRows() []map[string]any {
 			"summary":       "Read GraphJin security posture, effective policy rows, config audits, runtime evidence, and findings from the read-only gj_security NanoDB table.",
 			"graphql_query": `gj_security(where: { kind: { eq: "finding" }, severity: { in: ["high", "critical"] } }) { id scope config_id mode severity title recommendation evidence_json }`,
 			"details_json": mustMarshalString(map[string]any{
-				"root":                "gj_security",
-				"kinds":               []string{"summary", "policy", "finding"},
-				"scopes":              []string{"runtime", "config"},
-				"modes":               []string{"dev", "prod", "agentic"},
-				"source_kinds":        sourcecap.Kinds(),
-				"severity_levels":     []string{"critical", "high", "medium", "low"},
-				"agentic_audience":    "ordinary company end users using an approved agentic deployment",
-				"filter_by":           []string{"kind", "report", "scope", "config_id", "config_active", "mode", "status", "severity", "severity_rank", "surface", "transport", "database_name", "source", "source_kind", "table_name", "column_name", "role", "audience", "capability", "action", "default_effective", "effective", "weakens_default", "read_only", "override_key", "override_explicit", "override_source"},
-				"json_fields":         []string{"summary_json", "evidence_json", "details_json", "examples_json", "safety_json"},
-				"read_shape":          `gj_security(where: { kind: { eq: "policy" } }) { id scope config_id mode surface role capability action default_effective effective weakens_default evidence_json }`,
-				"singleton_shape":     `gj_security(id: "summary") { id kind scope mode summary_json }`,
-				"per_config_ids":      []string{"config:prod:summary", "config:prod:policy:<surface>", "config:prod:finding:<severity>:<surface>"},
+				"root":             "gj_security",
+				"kinds":            []string{"summary", "policy", "finding"},
+				"scopes":           []string{"runtime", "config"},
+				"modes":            []string{"dev", "prod", "agentic"},
+				"source_kinds":     sourcecap.Kinds(),
+				"severity_levels":  []string{"critical", "high", "medium", "low"},
+				"agentic_audience": "ordinary company end users using an approved agentic deployment",
+				"filter_by":        []string{"kind", "report", "scope", "config_id", "config_active", "mode", "status", "severity", "severity_rank", "surface", "transport", "database_name", "source", "source_kind", "table_name", "column_name", "role", "audience", "capability", "action", "default_effective", "effective", "weakens_default", "read_only", "override_key", "override_explicit", "override_source"},
+				"json_fields":      []string{"summary_json", "evidence_json", "details_json", "examples_json", "safety_json"},
+				"read_shape":       `gj_security(where: { kind: { eq: "policy" } }) { id scope config_id mode surface role capability action default_effective effective weakens_default evidence_json }`,
+				"singleton_shape":  `gj_security(id: "summary") { id kind scope mode summary_json }`,
+
 				"source_capabilities": sourcecap.CapabilityMap(),
 				"mode_definitions": map[string]string{
-					"dev":     "developer audit mode with detailed security/config/workflow visibility",
-					"prod":    "strict production, system discovery/audit/control-plane reads blocked unless explicitly granted",
+
 					"agentic": "agentic deployment for authenticated company end users: gj_catalog and approved workflow execution are available; detailed audit/config/workflow-code surfaces require explicit authenticated grants",
 				},
 			}),
 			"examples_json": mustMarshalString([]map[string]string{
 				{"name": "active summary", "query": `query { gj_security(id: "summary") { id kind scope mode summary_json safety_json } }`},
-				{"name": "high critical findings across all configs", "query": `query { gj_security(where: { kind: { eq: "finding" }, severity: { in: ["high", "critical"] } }, order_by: { severity_rank: desc }) { id scope config_id mode severity title recommendation evidence_json } }`},
-				{"name": "prod config findings", "query": `query { gj_security(where: { scope: { eq: "config" }, mode: { eq: "prod" }, kind: { eq: "finding" } }) { id config_id config_file severity title recommendation } }`},
+				{"name": "high and critical findings", "query": `query { gj_security(where: { kind: { eq: "finding" }, severity: { in: ["high", "critical"] } }, order_by: { severity_rank: desc }) { id scope config_id mode severity title recommendation evidence_json } }`},
+
 				{"name": "agentic effective policy", "query": `query { gj_security(where: { kind: { eq: "policy" }, mode: { eq: "agentic" } }) { id scope config_id surface role capability action default_effective effective weakens_default } }`},
 				{"name": "system capability policy", "query": `query { gj_security(where: { kind: { eq: "policy" }, source_kind: { eq: "system" }, capability: { eq: "security.read" } }) { id source source_kind capability override_explicit default_effective effective evidence_json } }`},
 				{"name": "explicit override review", "query": `query { gj_security(where: { override_explicit: { eq: true } }) { id scope config_id mode override_key override_source default_effective effective weakens_default } }`},
@@ -898,12 +891,6 @@ func (h controlPlaneGraphQL) mutateWorkflow(ctx context.Context, root core.Manag
 			} else if ok {
 				existingMeta = workflowMetaFromArtifact(row)
 			}
-		} else {
-			path := filepath.Join(h.service.workflowBasePath(), name+workflowExt)
-			if src, err := h.service.fs.Get(path); err == nil {
-				existingMeta, _ = parseWorkflowMeta(string(src))
-				existingMeta = catalogWorkflowMeta(existingMeta)
-			}
 		}
 		createdAt := existingMeta.CreatedAt
 		if createdAt == "" {
@@ -931,30 +918,7 @@ func (h controlPlaneGraphQL) mutateWorkflow(ctx context.Context, root core.Manag
 			})
 			return h.workflowMutationRow(ctx, name, false), nil
 		}
-		if h.service.prod {
-			return nil, fmt.Errorf("workflow file writes are only allowed in dev fallback mode")
-		}
-		path := filepath.Join(h.service.workflowBasePath(), name+workflowExt)
-		createdAt, _ = h.service.workflowTimestamps(path, existingMeta, now)
-		meta.CreatedAt = createdAt
-		metaJSON, err := json.Marshal(meta)
-		if err != nil {
-			return nil, err
-		}
-		body := workflowMetaPrefix + string(metaJSON) + "\n" + code
-		if err := h.service.fs.Put(path, []byte(body)); err != nil {
-			return nil, err
-		}
-		h.service.markWorkflowChanged("workflow mutation")
-		h.service.recordRuntimeEvent(context.Background(), runtimeEvent{
-			Phase:      "workflow",
-			Status:     runtimeStatusReady,
-			Severity:   "info",
-			Summary:    "Workflow definition was saved through a guarded mutation.",
-			NextAction: "Query gj_catalog or gj_workflow before executing the updated workflow.",
-			Details:    map[string]any{"workflow_name": name, "operation": root.Operation},
-		})
-		return h.workflowMutationRow(ctx, name, false), nil
+		return nil, fmt.Errorf("workflow changes require an authenticated artifact owner")
 	case "delete":
 		name := stringFromWhere(root.Where, "name")
 		if name == "" {
@@ -981,26 +945,7 @@ func (h controlPlaneGraphQL) mutateWorkflow(ctx context.Context, root core.Manag
 			})
 			return h.workflowMutationRow(ctx, name, true), nil
 		}
-		if h.service.prod {
-			return nil, fmt.Errorf("workflow file deletes are only allowed in dev fallback mode")
-		}
-		fs, ok := h.service.fs.(deleteFS)
-		if !ok {
-			return nil, fmt.Errorf("workflow delete is not supported by this filesystem")
-		}
-		if err := fs.Delete(filepath.Join(h.service.workflowBasePath(), name+workflowExt)); err != nil {
-			return nil, err
-		}
-		h.service.markWorkflowChanged("workflow mutation")
-		h.service.recordRuntimeEvent(context.Background(), runtimeEvent{
-			Phase:      "workflow",
-			Status:     runtimeStatusReady,
-			Severity:   "info",
-			Summary:    "Workflow definition was deleted through a guarded mutation.",
-			NextAction: "Refresh catalog-guided planning before referencing the deleted workflow.",
-			Details:    map[string]any{"workflow_name": name, "operation": root.Operation},
-		})
-		return h.workflowMutationRow(ctx, name, true), nil
+		return nil, fmt.Errorf("workflow changes require an authenticated artifact owner")
 	default:
 		return nil, fmt.Errorf("unsupported gj_workflow operation: %s", root.Operation)
 	}

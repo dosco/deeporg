@@ -2,6 +2,7 @@ package core
 
 import (
 	"context"
+	"database/sql"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
@@ -12,9 +13,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dosco/graphjin/core/v3/fstable"
-	"github.com/dosco/graphjin/core/v3/internal/qcode"
-	"github.com/dosco/graphjin/core/v3/internal/sdata"
+	"github.com/dosco/graphjin/core/v4/fstable"
+	"github.com/dosco/graphjin/core/v4/internal/qcode"
+	"github.com/dosco/graphjin/core/v4/internal/sdata"
 )
 
 // fsTestEngine builds the smallest graphjinEngine that the filesystem
@@ -23,7 +24,7 @@ import (
 func fsTestEngine(t *testing.T, schema string, fs []FilesystemConfig) *graphjinEngine {
 	t.Helper()
 	gj := &graphjinEngine{
-		conf: &Config{Filesystems: fs},
+		conf: &Config{Resolved: ResolvedSources{Filesystems: fs}},
 	}
 	// Use the public constructor so the internal maps (colMap,
 	// tableMap) are initialised — AddTable panics otherwise.
@@ -265,27 +266,19 @@ func TestBridge_GraphJinQuerySurfaceEndToEnd(t *testing.T) {
 	mkfile(t, root, "a/3.txt", []byte("three"))
 	mkfile(t, root, "b/1.txt", []byte("nope"))
 
-	cfgRoot := t.TempDir()
-	schema := []byte(`# dbinfo:postgres,120005,public
-
-type users {
-  id: Bigint! @id @unique
-}
-`)
-	if err := os.WriteFile(filepath.Join(cfgRoot, "db.ddl"), schema, 0o644); err != nil {
+	db, err := sql.Open("sqlite3", filepath.Join(t.TempDir(), "db.sqlite"))
+	if err != nil {
 		t.Fatal(err)
 	}
-
-	gj, err := NewGraphJinWithFS(&Config{
-		MockDB:           true,
-		EnableSchema:     true,
-		DisableAllowList: true,
-		DBType:           "postgres",
-		Sources: []SourceConfig{
-			{Name: "app", Kind: "database", Type: "postgres", Default: true},
-			{Name: "avatars", Kind: "file", Backend: "local", Root: root, MaxListPageSize: 2},
-		},
-	}, nil, NewOsFS(cfgRoot))
+	defer db.Close()
+	if _, err = db.Exec("CREATE TABLE users(id INTEGER PRIMARY KEY)"); err != nil {
+		t.Fatal(err)
+	}
+	gj, err := NewGraphJin(&Config{Sources: []SourceConfig{
+		{Name: "app", Kind: "database", Type: "sqlite", Default: true},
+		{Name: "avatars", Kind: "file", Backend: "local", Root: root, MaxListPageSize: 2},
+	},
+	}, db)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -573,23 +566,19 @@ func TestBridge_TextColumnDecodesUTF8(t *testing.T) {
 	mkfile(t, root, "a/policy.md", []byte("Urgent tickets: resolve within 4 hours."))
 	mkfile(t, root, "a/blob.bin", []byte{0xff, 0xfe, 0x00, 0x91})
 
-	cfgRoot := t.TempDir()
-	schema := []byte(`# dbinfo:postgres,120005,public
-
-type users {
-  id: Bigint! @id @unique
-}
-`)
-	if err := os.WriteFile(filepath.Join(cfgRoot, "db.ddl"), schema, 0o644); err != nil {
+	db, err := sql.Open("sqlite3", filepath.Join(t.TempDir(), "db.sqlite"))
+	if err != nil {
 		t.Fatal(err)
 	}
-	gj, err := NewGraphJinWithFS(&Config{
-		MockDB: true, EnableSchema: true, DisableAllowList: true, DBType: "postgres",
-		Sources: []SourceConfig{
-			{Name: "app", Kind: "database", Type: "postgres", Default: true},
-			{Name: "policies", Kind: "file", Backend: "local", Root: root},
-		},
-	}, nil, NewOsFS(cfgRoot))
+	defer db.Close()
+	if _, err = db.Exec("CREATE TABLE users(id INTEGER PRIMARY KEY)"); err != nil {
+		t.Fatal(err)
+	}
+	gj, err := NewGraphJin(&Config{Sources: []SourceConfig{
+		{Name: "app", Kind: "database", Type: "sqlite", Default: true},
+		{Name: "policies", Kind: "file", Backend: "local", Root: root},
+	},
+	}, db)
 	if err != nil {
 		t.Fatal(err)
 	}

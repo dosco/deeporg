@@ -1,18 +1,14 @@
 {
   "name": "graphjin-js",
-  "version": "3.1.4",
+  "version": "4.0.0",
   "description": "GraphJin Node.js library - GraphQL to SQL compiler",
   "type": "module",
   "main": "./js/graphjin.js",
   "files": [
-    "./config",
     "./runtime",
     "./graphjin.wasm",
     "./js/*.js"
   ],
-  "scripts": {
-    "postinstall": "node ./js/install.js"
-  },
   "repository": {
     "type": "git",
     "url": "https://github.com/dosco/deeporg.git"
@@ -32,8 +28,5 @@
   "bugs": {
     "url": "https://github.com/dosco/deeporg/issues"
   },
-  "homepage": "https://deeporg.io",
-  "dependencies": {
-    "fs-extra": "^11.1.0"
-  }
+  "homepage": "https://deeporg.io"
 }

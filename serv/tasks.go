@@ -13,7 +13,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/dosco/graphjin/core/v3"
+	"github.com/dosco/graphjin/core/v4"
 )
 
 const (
@@ -362,7 +362,7 @@ func (h taskControlPlane) upsertTask(ctx context.Context, root core.ManagedMutat
 	}
 	nowTime := time.Now().UTC()
 	now := nowTime.Format(time.RFC3339Nano)
-	accountID, _ := identityVarString(ctx, "account_id")
+	accountID := workAccountID(ctx)
 	createdAt := now
 	lastEntryAt := ""
 	closedAt := ""

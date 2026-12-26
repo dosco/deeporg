@@ -7,12 +7,11 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
-	"os"
 	"strings"
 
-	"github.com/dosco/graphjin/core/v3/internal/qcode"
-	"github.com/dosco/graphjin/core/v3/internal/sdata"
-	"github.com/dosco/graphjin/core/v3/openapi"
+	"github.com/dosco/graphjin/core/v4/internal/qcode"
+	"github.com/dosco/graphjin/core/v4/internal/sdata"
+	"github.com/dosco/graphjin/core/v4/openapi"
 )
 
 type openapiBridge struct {
@@ -71,26 +70,7 @@ func (b *openapiBridge) callTopLevel(ctx context.Context, sel *qcode.Select) ([]
 }
 
 func (gj *graphjinEngine) loadOpenAPIIntegration() error {
-	defaultSource := LegacyOpenAPISourceName
-	apiSources := 0
-	for _, source := range gj.conf.Sources {
-		if source.CanonicalKind() == "api" {
-			apiSources++
-			defaultSource = source.Name
-		}
-	}
-	if gj.conf.IsSourcesUsed() && apiSources != 1 {
-		defaultSource = ""
-	}
-	res, err := openapi.Load(
-		openapi.LoaderOptions{
-			SpecsDir:          gj.configRelPath(gj.conf.OpenAPISpecsDir),
-			DefaultSourceName: defaultSource,
-			RequireSource:     true,
-		},
-		gj.conf.OpenAPI,
-		gj.log,
-	)
+	res, err := openapi.Load(gj.conf.Resolved.OpenAPI, gj.log)
 	if err != nil {
 		return fmt.Errorf("openapi load: %w", err)
 	}
@@ -345,15 +325,7 @@ func openAPISpecFingerprint(sp *openapi.Spec) string {
 		writeFingerprintJSON(h, sp.Concurrency)
 		writeFingerprintJSON(h, sp.Timeout)
 		writeFingerprintJSON(h, openAPIOperationFingerprintParts(sp.Operations))
-		if sp.SourceDocument != nil {
-			h.Write(sp.SourceDocument)
-		} else if sp.SourcePath != "" {
-			if b, err := os.ReadFile(sp.SourcePath); err == nil {
-				h.Write(b)
-			} else {
-				h.Write([]byte(sp.SourcePath))
-			}
-		}
+		h.Write(sp.SourceDocument)
 	}
 	return hex.EncodeToString(h.Sum(nil))
 }

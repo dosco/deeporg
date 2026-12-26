@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/dosco/graphjin/core/v3/internal/sdata"
+	"github.com/dosco/graphjin/core/v4/internal/sdata"
 )
 
 type ResolverFn func(v ResolverProps) (Resolver, error)
@@ -41,22 +41,13 @@ func (gj *graphjinEngine) newRTMap() map[string]ResolverFn {
 func (gj *graphjinEngine) initResolvers() error {
 	gj.rmap = make(map[string]resItem)
 
-	if gj.conf.IsSourcesUsed() {
-		// Load OpenAPI integration before the rtmap is built so the
-		// "openapi" factory in newRTMap can see gj.openapiRuntime, and
-		// before the resolver loop so any synthesised ResolverConfigs are
-		// processed in the same pass as user-declared ones.
-		if err := gj.loadOpenAPIIntegration(); err != nil {
-			return err
-		}
-
-		// Filesystem virtual tables: install the built-in "local" factory
-		// before the bridge loads so locally-declared filesystems work
-		// out-of-the-box; serv layer adds s3/gcs via OptionSetFilesystemBackend.
-		gj.registerBuiltinFilesystemFactories()
-		if err := gj.loadFilesystemIntegration(); err != nil {
-			return err
-		}
+	// Add source-backed virtual tables before initializing resolvers.
+	if err := gj.loadOpenAPIIntegration(); err != nil {
+		return err
+	}
+	gj.registerBuiltinFilesystemFactories()
+	if err := gj.loadFilesystemIntegration(); err != nil {
+		return err
 	}
 
 	if gj.rtmap == nil {

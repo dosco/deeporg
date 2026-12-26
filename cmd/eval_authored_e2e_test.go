@@ -10,8 +10,8 @@ import (
 	"testing"
 
 	ax "github.com/ax-llm/ax/packages/go"
-	gjagent "github.com/dosco/graphjin/agent/v3"
-	gjeval "github.com/dosco/graphjin/agent/v3/eval"
+	gjagent "github.com/dosco/graphjin/agent/v4"
+	gjeval "github.com/dosco/graphjin/agent/v4/eval"
 )
 
 // End-to-end checks for the two families v16 adds, against a real booted
@@ -36,7 +36,7 @@ func startAuthoredE2E(t *testing.T) (*authoredE2E, func()) {
 	if err := extractDefaultDemo(project); err != nil {
 		t.Fatal(err)
 	}
-	originalPath, originalConf, originalDB, originalOpened := cpath, conf, db, dbOpened
+	originalPath, originalConf, originalDB := cpath, conf, db
 	t.Setenv("GO_ENV", "dev")
 
 	client := &evalScriptClient{code: `await final({status:"blocked",answer:"not configured"});`}
@@ -48,7 +48,7 @@ func startAuthoredE2E(t *testing.T) (*authoredE2E, func()) {
 		Writable: true, Reactive: true, Resettable: true,
 	})
 	if err != nil {
-		cpath, conf, db, dbOpened = originalPath, originalConf, originalDB, originalOpened
+		cpath, conf, db = originalPath, originalConf, originalDB
 		t.Fatal(err)
 	}
 	verifier := &gjeval.Verifier{BaseURL: instance.BaseURL(), Headers: instance.Headers()}
@@ -56,7 +56,7 @@ func startAuthoredE2E(t *testing.T) (*authoredE2E, func()) {
 	snapshot, err := source.Snapshot(context.Background())
 	if err != nil {
 		_ = instance.Close()
-		cpath, conf, db, dbOpened = originalPath, originalConf, originalDB, originalOpened
+		cpath, conf, db = originalPath, originalConf, originalDB
 		t.Fatal(err)
 	}
 	return &authoredE2E{
@@ -65,7 +65,7 @@ func startAuthoredE2E(t *testing.T) (*authoredE2E, func()) {
 		census:    gjeval.BuildCensus(snapshot),
 	}, func() {
 		_ = instance.Close()
-		cpath, conf, db, dbOpened = originalPath, originalConf, originalDB, originalOpened
+		cpath, conf, db = originalPath, originalConf, originalDB
 	}
 }
 
@@ -244,9 +244,9 @@ func TestClonedFileSourceServesItsDocuments(t *testing.T) {
 	if err := writeWorld(world, inner); err != nil {
 		t.Fatal(err)
 	}
-	originalPath, originalConf, originalDB, originalOpened := cpath, conf, db, dbOpened
+	originalPath, originalConf, originalDB := cpath, conf, db
 	t.Setenv("GO_ENV", "dev")
-	defer func() { cpath, conf, db, dbOpened = originalPath, originalConf, originalDB, originalOpened }()
+	defer func() { cpath, conf, db = originalPath, originalConf, originalDB }()
 
 	instance, err := (evalEnvironment{}).Start(context.Background(), gjeval.EnvSpec{
 		Target: gjeval.TargetDemo, ConfigPath: inner, Seed: 3,

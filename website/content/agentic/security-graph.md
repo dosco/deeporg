@@ -6,10 +6,7 @@ doc_kind: "concept"
 weight: 30
 ---
 
-The authoritative source for the operating-modes (`dev`/`prod`/`agentic`),
-system-roots, and auth security model is `SECURITY.md` in the repository root.
-This page covers the `gj_security` graph; see `SECURITY.md` for the canonical
-mode and root policy.
+The `gj_security` graph shows the policy for the running installation. See `SECURITY.md` in the repository for the account and permission model.
 
 ## Policy before action
 
@@ -34,7 +31,7 @@ query {
 
 Security rows are also source-aware. In source mode, the graph can report capabilities from the central registry, access policy classifications, root permissions, config scan findings, and runtime denial events.
 
-For artifacts, treat config files as read-only globals and `gj_artifacts` as the user-scoped mutable overlay. The effective policy should allow `gj_artifacts` only for authenticated callers that provide trusted `user_id`; another user must not discover or execute someone else's saved queries, fragments, or workflows through catalog or MCP.
+Personal artifacts are scoped to the signed-in user and account. Running a query never saves it automatically.
 
 [Catalog annotations](/agentic/annotations/) add an explicit account-visible
 tier: observed notes remain owner-only, while approved notes are visible only

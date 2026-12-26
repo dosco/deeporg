@@ -3,9 +3,9 @@ package core
 import (
 	"encoding/json"
 
-	"github.com/dosco/graphjin/core/v3/internal/catalog"
-	"github.com/dosco/graphjin/core/v3/internal/qcode"
-	"github.com/dosco/graphjin/core/v3/internal/sdata"
+	"github.com/dosco/graphjin/core/v4/internal/catalog"
+	"github.com/dosco/graphjin/core/v4/internal/qcode"
+	"github.com/dosco/graphjin/core/v4/internal/sdata"
 )
 
 // NamingGapInfo reports rows a query result identifies only by key while the

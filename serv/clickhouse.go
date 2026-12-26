@@ -8,15 +8,14 @@ import (
 
 	clickhouse "github.com/ClickHouse/clickhouse-go/v2"
 	"github.com/dosco/graphjin/clickhousedriver"
-	"github.com/dosco/graphjin/core/v3"
 )
 
 // initClickhouse builds a clickhouse-go *sql.DB and wraps it in the
 // clickhousedriver connector (the same connector path MongoDB/Cassandra use).
 // ClickHouse has no FKs/transactions; GraphJin's source-mode access controls
 // handle request authorization, not the driver.
-func initClickhouse(conf *Config, openDB, useTelemetry bool, fs core.FS) (*dbConf, error) {
-	opts, err := newClickhouseOptions(&conf.DB, fs)
+func initClickhouse(conf *Config, openDB, useTelemetry bool) (*dbConf, error) {
+	opts, err := newClickhouseOptions(&conf.DB)
 	if err != nil {
 		return nil, err
 	}
@@ -32,7 +31,7 @@ func initClickhouse(conf *Config, openDB, useTelemetry bool, fs core.FS) (*dbCon
 
 // newClickhouseOptions builds clickhouse.Options from a clickhouse:// DSN or the
 // discrete host/port/db/user/password fields.
-func newClickhouseOptions(db *Database, fs core.FS) (*clickhouse.Options, error) {
+func newClickhouseOptions(db *Database) (*clickhouse.Options, error) {
 	var opts *clickhouse.Options
 	if cs := db.ConnString; cs != "" {
 		o, err := clickhouse.ParseDSN(cs)
@@ -60,7 +59,7 @@ func newClickhouseOptions(db *Database, fs core.FS) (*clickhouse.Options, error)
 		return nil, fmt.Errorf("clickhouse requires a database name")
 	}
 	if db.EnableTLS && opts.TLS == nil {
-		tlsCfg, err := clickhouseTLS(db, fs)
+		tlsCfg, err := clickhouseTLS(db)
 		if err != nil {
 			return nil, err
 		}
@@ -69,21 +68,13 @@ func newClickhouseOptions(db *Database, fs core.FS) (*clickhouse.Options, error)
 	return opts, nil
 }
 
-func clickhouseTLS(db *Database, fs core.FS) (*tls.Config, error) {
+func clickhouseTLS(db *Database) (*tls.Config, error) {
 	pool, err := x509.SystemCertPool()
 	if err != nil || pool == nil {
 		pool = x509.NewCertPool()
 	}
 	if db.ServerCert != "" {
-		var pem []byte
-		if strings.Contains(db.ServerCert, pemSig) {
-			pem = []byte(strings.ReplaceAll(db.ServerCert, `\n`, "\n"))
-		} else if fs != nil {
-			pem, err = fs.Get(db.ServerCert)
-			if err != nil {
-				return nil, fmt.Errorf("clickhouse tls: %w", err)
-			}
-		}
+		pem := []byte(strings.ReplaceAll(db.ServerCert, `\n`, "\n"))
 		if len(pem) > 0 && !pool.AppendCertsFromPEM(pem) {
 			return nil, fmt.Errorf("clickhouse tls: failed to append server_cert")
 		}

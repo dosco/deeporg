@@ -6,12 +6,14 @@ import (
 	"testing"
 	"time"
 
-	gjagent "github.com/dosco/graphjin/agent/v3"
-	"github.com/dosco/graphjin/core/v3"
+	gjagent "github.com/dosco/graphjin/agent/v4"
+	"github.com/dosco/graphjin/core/v4"
 )
 
 func TestWatchRoutineAnswersInTheWatchThreadOnce(t *testing.T) {
 	svc := newSQLiteThreadService(t)
+	// Without the approval queue, unattended runs must remain read-only.
+	svc.conf().Agent.WriteApproval = gjagent.WriteApprovalOff
 	db := svc.dbs()["app"]
 	runner := &scriptedAgentRunner{resp: gjagent.Response{Status: "answered", Answer: "3 orders are open; two came in this hour."}}
 	withScriptedAgentRunner(t, runner)

@@ -32,8 +32,10 @@ actions:
 curl -fsSL https://deeporg.io/install.sh | bash
 ```
 
+Follow the [quick start](/start/quick-start/) to set the installation key and connect a database. This example shows the source in the [stored settings](/configure/how-it-works/).
+
 ```yaml
-# config/dev.yml
+# Source
 sources:
   - name: analytics
     kind: database
@@ -42,11 +44,12 @@ sources:
     connection_string: bigquery://my-project/my_dataset?location=EU&max_bytes_billed=10000000000
 ```
 
-There is no host or password. Credentials come from Application Default Credentials: `GOOGLE_APPLICATION_CREDENTIALS`, the attached service account on Google Cloud, or `gcloud auth application-default login` on a workstation. Add `credentials_file=` to the connection string to use a service-account key instead.
+There is no host or password. Credentials come from Application Default Credentials: `GOOGLE_APPLICATION_CREDENTIALS`, the attached service account on Google Cloud, or `gcloud auth application-default login` on a workstation. You can also supply service account JSON as a string in the source’s `credentials_json` field through protected input. DeepORG encrypts it and keeps a reference in [stored settings](/configure/how-it-works/).
 
 The account needs to run query jobs in the project and read the dataset, for example the BigQuery Job User and BigQuery Data Viewer roles.
 
 ```bash
+# Start with the same DEEPORG_SECRET_KEY on every run.
 deeporg serve
 ```
 
@@ -55,8 +58,8 @@ deeporg serve
 {{< band label="Your AI client" title="Add it to Claude Code or Codex." >}}
 
 ```bash
-claude mcp add deeporg -- deeporg mcp --path /absolute/path/to/config
-codex mcp add deeporg -- deeporg mcp --path /absolute/path/to/config
+deeporg mcp add claude
+deeporg mcp add codex
 ```
 
 Your client's model plans the queries; BigQuery runs them; DeepORG checks each one against your rules first.

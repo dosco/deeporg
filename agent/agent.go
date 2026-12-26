@@ -13,8 +13,8 @@ import (
 
 	ax "github.com/ax-llm/ax/packages/go"
 	"github.com/ax-llm/ax/packages/go/train"
-	"github.com/dosco/graphjin/core/v3"
-	"github.com/dosco/graphjin/core/v3/whereop"
+	"github.com/dosco/graphjin/core/v4"
+	"github.com/dosco/graphjin/core/v4/whereop"
 )
 
 const (
@@ -52,15 +52,11 @@ var (
 )
 
 type Config struct {
-	Enabled   bool   `mapstructure:"enabled" jsonschema:"title=Enable GraphJin Agent,description=Parsed dev and agentic service configs default to enabled; prod and direct Go configs remain disabled"`
+	Enabled   bool   `mapstructure:"enabled" jsonschema:"title=Enable GraphJin Agent,description=The DeepORG service enables the agent by default"`
 	Provider  string `mapstructure:"provider" jsonschema:"title=Agent Provider,default=openai"`
 	Model     string `mapstructure:"model" jsonschema:"title=Agent Model"`
 	APIKeyEnv string `mapstructure:"api_key_env" jsonschema:"title=Agent API Key Environment Variable,default=OPENAI_API_KEY"`
-	// APIKeyFile is the path of a file holding the provider key. It is read
-	// each time a client is built, so rewriting the file rotates the key with
-	// no restart. Mutually exclusive with APIKeyEnv.
-	APIKeyFile string `mapstructure:"api_key_file" jsonschema:"title=Agent API Key File,description=Path of a file holding the provider key; read per request so rewriting it rotates the key without a restart. Mutually exclusive with api_key_env"`
-	BaseURL    string `mapstructure:"base_url" jsonschema:"title=Agent Provider Base URL"`
+	BaseURL   string `mapstructure:"base_url" jsonschema:"title=Agent Provider Base URL"`
 	// ServiceTier selects Ax's portable inference service tier. Auto delegates
 	// selection to the provider; explicit tiers are checked against the Ax
 	// deployment profile and model before a request is sent.
@@ -69,9 +65,6 @@ type Config struct {
 	// lets the deployment profile and its model rules choose the mechanism Ax
 	// has verified for that pairing; the explicit values are an override.
 	StructuredOutputMode string `mapstructure:"structured_output_mode" jsonschema:"title=Agent Structured Output Mode,default=auto,enum=auto,enum=native,enum=function,enum=json_object"`
-	// ResponseFormat is the deprecated predecessor of StructuredOutputMode:
-	// json_schema maps to native, json_object to json_object. Set only one.
-	ResponseFormat string `mapstructure:"response_format" jsonschema:"title=Agent Response Format (deprecated: use structured_output_mode),enum=json_schema,enum=json_object"`
 	// Reasoning selects the provider's thinking effort for models that have
 	// one. It is deliberately explicit: providers disagree on the default,
 	// and DeepSeek's adapter disables thinking outright unless a level is
@@ -569,7 +562,7 @@ func (a *Agent) Run(ctx context.Context, req Request) (resp Response, err error)
 	// it can never reach this prompt.
 	req.History, req.Memories, req.Profile = nil, nil, nil
 	cfg := a.config.withDefaults()
-	if err := ValidateStructuredOutputMode(cfg.StructuredOutputMode, cfg.ResponseFormat); err != nil {
+	if err := ValidateStructuredOutputMode(cfg.StructuredOutputMode); err != nil {
 		return Response{}, err
 	}
 	if err := ValidateServiceTier(cfg.ServiceTier); err != nil {
@@ -1095,10 +1088,10 @@ func (c Config) withDefaults() Config {
 	}
 	// A key file replaces the environment source; defaulting the variable
 	// as well would make the two sources conflict.
-	if c.APIKeyEnv == "" && strings.TrimSpace(c.APIKeyFile) == "" {
+	if c.APIKeyEnv == "" {
 		c.APIKeyEnv = defaultAPIKeyEnv
 	}
-	c.StructuredOutputMode = EffectiveStructuredOutputMode(c.StructuredOutputMode, c.ResponseFormat)
+	c.StructuredOutputMode = EffectiveStructuredOutputMode(c.StructuredOutputMode)
 	c.ServiceTier = EffectiveServiceTier(c.ServiceTier)
 	if c.MaxSteps <= 0 {
 		c.MaxSteps = defaultMaxSteps

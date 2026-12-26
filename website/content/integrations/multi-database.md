@@ -6,35 +6,32 @@ doc_kind: "guide"
 weight: 10
 ---
 
-## Database map
+## How to name each connection
 
-Configure multiple databases when a graph spans operational, analytics, or source-specific stores.
+Give each database a name in `sources`. Use that name in `tables` when you need to specify which connection owns a table. This example shows part of the [stored settings](/configure/how-it-works/).
 
 ```yaml
-databases:
-  primary:
+sources:
+  - name: primary
+    kind: database
     type: postgres
-    url: ${PRIMARY_DATABASE_URL}
-  analytics:
-    type: snowflake
-    url: ${ANALYTICS_DATABASE_URL}
-```
+    host: db.internal
+    dbname: operations
+    default: true
+  - name: analytics
+    kind: database
+    type: postgres
+    host: reports.internal
+    dbname: reports
+    read_only: true
 
-Tables can be assigned in the database config or on individual table entries.
-
-```yaml
 tables:
   - name: users
-    schema: public
-    database: primary
+    source: primary
   - name: audit_logs
-    schema: main
-    database: local
+    source: analytics
   - name: events
-    database: mongodb
-    columns:
-      - name: user_id
-        foreign_key: users.id
+    source: analytics
 ```
 
 {{< verified by="Example_multiDBTableMapping" file="tests/multidb_test.go" line="205" >}}
@@ -96,15 +93,15 @@ query {
 
 The exact availability of a nested cross-database path depends on discovered or configured relationship metadata.
 
-{{< verified by="TestBuildChildGraphQLQueryNestedDatabaseJoin" file="core/multidb_test.go" line="809" >}}
-{{< verified by="TestResolveDatabaseJoinsNullID" file="core/multidb_test.go" line="1045" >}}
+{{< verified by="TestBuildChildGraphQLQueryNestedDatabaseJoin" file="core/multidb_test.go" line="767" >}}
+{{< verified by="TestResolveDatabaseJoinsNullID" file="core/multidb_test.go" line="1004" >}}
 
 ## Cache isolation and compiler isolation
 
-Each database context has its own type, schema, QCode compiler, SQL/DSL compiler, and connection pool. Query cache keys include the database identity so the same operation name cannot accidentally reuse SQL from another dialect.
+Each database context has its own type, schema, QCode compiler, SQL/DSL compiler, and connection pool. DeepORG includes the database, caller and account in response cache keys. Each request supplies the query text, even when two requests use the same operation name.
 
 {{< verified by="Example_multiDBCacheKeyIsolation" file="tests/multidb_test.go" line="141" >}}
-{{< verified by="TestCacheKeyIncludesDatabase" file="core/multidb_test.go" line="14" >}}
+{{< verified by="TestBuildCacheKey_DatabaseScope" file="core/cache_key_test.go" line="293" >}}
 
 ## Operational advice
 

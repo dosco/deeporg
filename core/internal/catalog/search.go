@@ -1275,7 +1275,7 @@ func generatedSearchTags(card Card) []string {
 			"org", "workspace", "admin", "public", "blocked", "block", "deny", "hide", "readonly",
 			"read", "write", "delete", "access", "source", "sources", "root", "roots", "gj_catalog",
 			"gj_artifacts", "gj_watch", "gj_watch_event", "gj_task", "gj_task_entry", "gj_workflow", "gj_workflow_execution", "gj_runtime", "gj_security", "gj_config",
-			"artifact", "artifacts", "audit", "migration", "migrate", "legacy", "roles_tables")
+			"artifact", "artifacts", "audit")
 	case "capability":
 		tags = append(tags, "capability", "tool", "mcp", "action", "workflow", "validate", "execute", "repair")
 	case "workflow":
@@ -1283,7 +1283,7 @@ func generatedSearchTags(card Card) []string {
 	case "help":
 		tags = append(tags, "help", "guide", "bootstrap", "discovery", "graphql", "catalog", "mcp")
 	case "saved_query":
-		tags = append(tags, "saved", "query", "allowlist", "allow_list", "execute_saved_query", "variables")
+		tags = append(tags, "saved", "query", "execute_saved_query", "variables")
 	case "table":
 		tags = append(tags, "table", "dataset", "records", "rows", "schema", "sample", "profile", "columns")
 	case "column":

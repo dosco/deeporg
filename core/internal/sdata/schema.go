@@ -8,7 +8,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/dosco/graphjin/core/v3/internal/util"
+	"github.com/dosco/graphjin/core/v4/internal/util"
 )
 
 type edgeInfo struct {

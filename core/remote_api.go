@@ -8,7 +8,7 @@ import (
 	"net/http/httputil"
 	"strings"
 
-	"github.com/dosco/graphjin/core/v3/internal/jsn"
+	"github.com/dosco/graphjin/core/v4/internal/jsn"
 )
 
 // remoteAPI struct defines a remote API endpoint

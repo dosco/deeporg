@@ -109,7 +109,7 @@ Every DeepORG server includes a first-party console. Ask the agent, inspect sour
 
 {{< band id="mcp" label="Bring your own agent" title="Set it up by talking to it." >}}
 
-One command connects Claude Code or Codex to DeepORG. After that you can stop editing config files. Ask for a new database connection, or a role that only ever sees its own customers’ rows, and DeepORG makes the change. It tries the change against your real database first, so a bad idea fails in the chat instead of in production.
+One command connects Claude Code or Codex to DeepORG. An administrator reviews proposed changes in the console. Ask for a new database connection, or a role that only ever sees its own customers’ rows, and DeepORG makes the change. It tries the change against your real database first, so a bad idea fails in the chat instead of in production.
 
 {{< code-card filename="terminal" language="bash" >}}
 # One command. Nothing to start, no Docker, no config file.
@@ -127,21 +127,8 @@ deeporg mcp add claude http://localhost:8083
 <div class="assistant-row">
 <div class="assistant-avatar" aria-hidden="true">✣</div>
 <div class="chat-assistant">
-<div class="tool-call"><div class="tool-call-header"><span class="tool-caret" aria-hidden="true">⌄</span><span>get_current_config</span></div><code>no databases yet · roles: anon, user</code></div>
-<div class="tool-call"><div class="tool-call-header"><span class="tool-caret" aria-hidden="true">⌄</span><span>validate_config</span></div><code>tried it first -> staging connected · 34 tables found · no problems</code></div>
-<div class="tool-call"><div class="tool-call-header"><span class="tool-caret" aria-hidden="true">⌄</span><span>update_current_config</span></div><code>saved to dev.yml · running now, no restart</code></div>
-<details class="gen-sql"><summary><span aria-hidden="true">YAML</span> what it wrote to dev.yml</summary>{{< hl yaml >}}databases:
-  staging_pg:
-    type: postgres
-    host: ${PG_HOST}
-roles:
-  - name: support
-    tables:
-      - name: customers
-        query:
-          columns: [id, name, plan, created_at]
-          filters: ["{ account_id: { eq: $account_id } }"]{{< /hl >}}</details>
-<p class="done-line"><span aria-hidden="true">✓</span><span class="done-text"> Tried against the real database before anything changed</span></p>
+<div class="tool-call"><div class="tool-call-header"><span class="tool-caret" aria-hidden="true">⌄</span><span>Proposed change</span></div><code>Add the staging database and restrict the support role to its own account.</code></div>
+<p class="done-line"><span aria-hidden="true">✓</span><span class="done-text">An administrator reviewed and approved the change. DeepORG saved it in the database.</span></p>
 <p class="assistant-copy">Staging is connected. Support can read customers without the email column, and only their own account’s rows. I didn’t touch your login settings—those are off-limits to me, so the JWT secret is still yours to set.</p>
 </div>
 </div>
@@ -164,7 +151,7 @@ Over MCP your IDE's own model does the reasoning, so the first command needs no 
 
 {{< band label="Models" title="Bring the model you already pay for." >}}
 
-Put a key in `./.env` and the demo picks it up: `OPENAI_API_KEY`, `ANTHROPIC_API_KEY` or `GOOGLE_API_KEY`. Any OpenAI-compatible endpoint works too, so vLLM, Ollama, OpenRouter, Together, LM Studio and Groq are all options.
+The demo reads provider keys from your environment. Set `OPENAI_API_KEY`, `ANTHROPIC_API_KEY` or `GOOGLE_API_KEY`. Any OpenAI-compatible endpoint works too, so vLLM, Ollama, OpenRouter, Together, LM Studio and Groq are all options.
 
 The agent's actions are short programs it writes, so what matters is a model that writes code well. Native function calling is not required.
 

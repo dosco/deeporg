@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	gjagent "github.com/dosco/graphjin/agent/v3"
+	gjagent "github.com/dosco/graphjin/agent/v4"
 	"github.com/invopop/jsonschema"
 	schemavalidator "github.com/santhosh-tekuri/jsonschema/v6"
 )
@@ -85,8 +85,8 @@ func generateAgentOpenAPI(t *testing.T) []byte {
 	// walked from its own directory: "../agent" would key them under
 	// .../agent/agent and match nothing.
 	for _, m := range []struct{ pkg, dir string }{
-		{"github.com/dosco/graphjin/agent/v3", "../agent"},
-		{"github.com/dosco/graphjin/serv/v3", "../serv"},
+		{"github.com/dosco/graphjin/agent/v4", "../agent"},
+		{"github.com/dosco/graphjin/serv/v4", "../serv"},
 	} {
 		t.Chdir(m.dir)
 		if err := r.AddGoComments(m.pkg, "."); err != nil {

@@ -13,6 +13,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -20,7 +21,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/dosco/graphjin/core/v3"
+	"github.com/dosco/graphjin/core/v4"
 	"gopkg.in/yaml.v3"
 )
 
@@ -45,13 +46,16 @@ const (
 // belong to the start config, or describe the store the document is read
 // from, or are how the server decides who a caller is.
 var storedConfigRefusedKeys = []string{
-	"mode", "production", "host_port", "auth", "auth_fail_block", "secrets", "artifacts", "config_path",
+	"mode", "production", "host", "port", "host_port", "auth", "auth_fail_block", "secrets", "artifacts", "config_path",
+	"inherits", "enable_introspection", "enable_schema", "mock_db", "seed_file", "disable_allow_list", "allow_list", "disable_production_security", "reload_on_config_change",
 }
 
-// storedConfigRecord is the document as it is kept: encrypted, because it
-// carries database passwords.
+// storedConfigRecord atomically stores the encrypted document and its credentials.
 type storedConfigRecord struct {
 	Sealed string `json:"sealed"`
+	// The sealed document holds references. Its separately encrypted values
+	// travel with the same database version and compare-and-swap.
+	Credentials map[string]string `json:"credentials,omitempty"`
 }
 
 // SetStore names where a start-config install keeps its store, a file or a
@@ -110,12 +114,22 @@ func ValidateStoredConfig(doc string) error {
 	if err != nil {
 		return err
 	}
-	for _, key := range storedConfigRefusedKeys {
-		if _, ok := settings[key]; ok {
-			return fmt.Errorf("%q cannot be set in the stored configuration; it belongs to the start config or is fixed for this kind of install", key)
+	for key := range settings {
+		if refusedStoredKey(key) {
+			return fmt.Errorf("%q cannot be set in the stored configuration", key)
 		}
 	}
 	return nil
+}
+
+func refusedStoredKey(key string) bool {
+	root, _, _ := strings.Cut(strings.ToLower(key), ".")
+	for _, k := range storedConfigRefusedKeys {
+		if k == strings.TrimSpace(root) {
+			return true
+		}
+	}
+	return false
 }
 
 func parseStoredConfig(doc string) (map[string]any, error) {
@@ -123,8 +137,31 @@ func parseStoredConfig(doc string) (map[string]any, error) {
 	if strings.TrimSpace(doc) == "" {
 		return settings, nil
 	}
-	if err := yaml.Unmarshal([]byte(doc), &settings); err != nil {
+	decoder := yaml.NewDecoder(strings.NewReader(doc))
+	if err := decoder.Decode(&settings); err != nil && err != io.EOF {
 		return nil, fmt.Errorf("the stored configuration is not valid YAML: %w", err)
+	}
+	if err := decoder.Decode(new(any)); err != io.EOF {
+		return nil, fmt.Errorf("expected one configuration document")
+	}
+	for key := range settings {
+		root, _, _ := strings.Cut(strings.ToLower(strings.TrimSpace(key)), ".")
+		if root == "sources" {
+			if key != "sources" {
+				return nil, fmt.Errorf("expected a sources list")
+			}
+			if _, ok := settings[key].([]any); !ok {
+				return nil, fmt.Errorf("sources must be a list")
+			}
+		}
+		if err := rejectLegacyBindings(root, settings[key]); err != nil {
+			return nil, err
+		}
+		for _, removed := range removedProviderKeys {
+			if root == removed {
+				return nil, legacyProviderError(key)
+			}
+		}
 	}
 	return settings, nil
 }
@@ -142,12 +179,8 @@ func MergeStoredConfig(base, doc string) (merged string, ignored []string, err e
 	if err != nil {
 		return "", nil, err
 	}
-	refused := make(map[string]bool, len(storedConfigRefusedKeys))
-	for _, key := range storedConfigRefusedKeys {
-		refused[key] = true
-	}
 	for key, value := range stored {
-		if refused[key] {
+		if refusedStoredKey(key) {
 			ignored = append(ignored, key)
 			continue
 		}
@@ -202,11 +235,11 @@ func writeStoredConfig(ctx context.Context, st *sqlAuthStore, sealKey, doc strin
 	if err := ValidateStoredConfig(doc); err != nil {
 		return err
 	}
-	sealed, err := sealStoredConfig(sealKey, doc)
+	record, err := prepareStoredConfig(ctx, st, sealKey, doc, nil)
 	if err != nil {
 		return err
 	}
-	return st.upsert(ctx, storedConfigKind, storedConfigID, &storedConfigRecord{Sealed: sealed}, time.Time{})
+	return st.upsert(ctx, storedConfigKind, storedConfigID, record, time.Time{})
 }
 
 // storedSecretKind marks a single secret kept in the store, such as the model
@@ -271,7 +304,7 @@ const storeConnectTimeout = 10 * time.Second
 func openStorePostgres(store string) (*sql.DB, error) {
 	dbConf := core.DatabaseConfig{Type: "postgres", ConnString: strings.TrimSpace(store)}
 	conf := configuredDatabaseServiceConfig("postgres", dbConf)
-	driver, err := initDBDriver(conf, false, false, core.NewOsFS(""))
+	driver, err := initDBDriver(conf, false, false)
 	if err != nil {
 		return nil, err
 	}
@@ -398,6 +431,10 @@ func initSQLAuthStore(ctx context.Context, db *sql.DB, dbType, schema, where str
 		return nil, fmt.Errorf("store %s: %s", where, redactRuntimeError(err))
 	}
 	defer unlock()
+	dir := workspaceDirectory{db: db, dbType: dbType, schema: schema}
+	if err := dir.checkFormat(ctx); err != nil {
+		return nil, fmt.Errorf("store %s: %w", where, err)
+	}
 	if err := ensureStoreSchema(ctx, db, dbType, schema); err != nil {
 		return nil, fmt.Errorf("store %s: %s", where, redactRuntimeError(err))
 	}
@@ -474,13 +511,9 @@ func DeriveStoreSecret(secretKey, purpose string) string {
 	return hex.EncodeToString(mac.Sum(nil))
 }
 
-// saveConfigToStore writes an applied gj_config change to the stored
-// configuration. The caller holds the config lock, and the change is already
-// running here. The write names the stored version this server runs: if
-// another copy or `deeporg config import` saved a change since, this one is
-// refused instead of overwriting it, and this server's own check soon loads
-// the newer document.
-func (ms *mcpServer) saveConfigToStore(ctx context.Context, patchArgs, mcpPatch, servPatch map[string]any) error {
+// Persist the validated candidate with a version check before publishing it.
+// A losing writer must never expose an uncommitted configuration to requests.
+func (ms *mcpServer) saveConfigToStore(ctx context.Context, candidate *core.Config, patchArgs, mcpPatch, servPatch map[string]any) error {
 	s := ms.service
 	st := s.configStore()
 	if st == nil {
@@ -498,11 +531,35 @@ func (ms *mcpServer) saveConfigToStore(ctx context.Context, patchArgs, mcpPatch,
 	if s.storeSeenVersion != "" && version != s.storeSeenVersion {
 		return fmt.Errorf("another change was saved to the stored configuration since this server loaded it; apply this one again once the server has reloaded: %w", ErrStoredConfigChanged)
 	}
-	updated, err := storedConfigWithAppliedChanges(doc, &s.conf().Core, patchArgs, mcpPatch, servPatch)
+	updated, err := storedConfigWithAppliedChanges(doc, candidate, patchArgs, mcpPatch, servPatch)
 	if err != nil {
 		return err
 	}
-	newVersion, err := writeStoredConfigIfVersion(ctx, st, s.conf().storeSealKey, updated, version)
+	if err := ValidateStoredConfig(updated); err != nil {
+		return err
+	}
+	refs := map[string]string{}
+	rec, err := prepareStoredConfig(ctx, st, s.conf().storeSealKey, updated, refs)
+	if err != nil {
+		return err
+	}
+	// The live administrative snapshot must carry exactly the same
+	// references as the document. Only the staged connectors get values.
+	if len(refs) > 0 {
+		err = s.transformSources(candidate, func(scope string, path []string, value string) (string, error) {
+			if isSecretRef(value) {
+				return value, nil
+			}
+			if ref := refs[credentialSlot(scope, path)]; ref != "" {
+				return ref, nil
+			}
+			return "", fmt.Errorf("missing reference for source credential")
+		})
+		if err != nil {
+			return err
+		}
+	}
+	newVersion, err := commitStoredConfig(ctx, st, rec, version)
 	if err != nil {
 		if errors.Is(err, ErrStoredConfigChanged) {
 			return fmt.Errorf("another change was saved to the stored configuration at the same time; apply this one again once the server has reloaded: %w", err)
@@ -520,8 +577,6 @@ func (ms *mcpServer) saveConfigToStore(ctx context.Context, patchArgs, mcpPatch,
 // left as it is in the store.
 var storedConfigSections = map[string][]string{
 	"sources":       {"sources", "update_sources", "remove_sources", "source_patches"},
-	"databases":     {"databases", "remove_databases"},
-	"metadata":      {"metadata"},
 	"relationships": {"relationships"},
 	"identity":      {"identity"},
 	"system":        {"system"},
@@ -578,8 +633,10 @@ func storedConfigWithAppliedChanges(doc string, conf *core.Config, patchArgs, mc
 		}
 		settings[k] = v
 	}
-	for _, k := range storedConfigRefusedKeys {
-		delete(settings, k)
+	for k := range settings {
+		if refusedStoredKey(k) {
+			delete(settings, k)
+		}
 	}
 	out, err := yaml.Marshal(settings)
 	if err != nil {
@@ -589,37 +646,27 @@ func storedConfigWithAppliedChanges(doc string, conf *core.Config, patchArgs, mc
 }
 
 // storedConfigSectionValue is the running value of one section, as it is
-// kept: without what normalization derives. ok is false for a section this
-// kind of config does not keep (databases and metadata in sources mode,
-// sources without it), which is left alone.
+// kept, excluding settings derived by source normalization.
 func storedConfigSectionValue(conf *core.Config, section string) (value any, ok bool) {
-	sourcesMode := conf.IsSourcesUsed()
 	switch section {
 	case "sources":
-		return conf.Sources, sourcesMode
-	case "databases":
-		return conf.Databases, !sourcesMode
-	case "metadata":
-		return conf.Metadata, !sourcesMode
+		return conf.Sources, true
 	case "relationships":
 		return conf.Relationships, true
 	case "identity":
-		return conf.Identity, sourcesMode
+		return conf.Identity, true
 	case "system":
 		if len(conf.System.Capabilities) == 0 && len(conf.System.RootAccess) == 0 {
 			return nil, true
 		}
 		return conf.System, true
 	case "workflows":
-		if strings.TrimSpace(conf.Workflows.Path) == "" && len(conf.Workflows.Capabilities) == 0 {
+		if len(conf.Workflows.Capabilities) == 0 {
 			return nil, true
 		}
 		return conf.Workflows, true
 	case "tables":
-		if sourcesMode {
-			return durableSourceTables(conf.Tables), true
-		}
-		return conf.Tables, true
+		return durableSourceTables(conf.Tables), true
 	case "roles":
 		return durableSourceRoles(conf.Roles), true
 	case "blocklist":

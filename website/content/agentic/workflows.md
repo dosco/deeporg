@@ -14,7 +14,6 @@ When a workflow is attached to a standing watch, it becomes an autonomous action
 
 ```yaml
 workflows:
-  path: ./workflows
   capabilities:
     execute: true
     read: false
@@ -29,7 +28,7 @@ deeporg cli workflow run nightly-report --vars-file report-vars.json
 
 Workflows can call DeepORG tools and GraphQL when allowed by configuration. They respect declared variables, timeouts, context cancellation, and workflow execution policy.
 
-Files under `workflows/` are global workflow definitions. When artifacts are enabled (the `dev`/`agentic` default) and a request has `user_id`, `gj_artifacts` provides a caller-scoped workflow overlay. Execution resolves a user workflow artifact first, then falls back to the global file.
+Workflows live in the managed database. The server resolves each name for the verified user in the active account.
 
 {{< verified by="TestRunNamedWorkflow_CanCallGJTools" file="serv/workflows_test.go" line="109" >}}
 {{< verified by="TestRunNamedWorkflow_CanExecuteGraphQLWhenAllowed" file="serv/workflows_test.go" line="142" >}}
@@ -54,7 +53,7 @@ mutation RunWorkflow($vars: JSON!) {
 
 Workflow rows also appear in `gj_catalog`, so a model can inspect names, variable contracts, lifecycle metadata, and safety notes before execution.
 
-`gj_workflow` and `save_workflow` use the same write policy as saved queries: user artifact when `user_id` and the artifact store are present, global `workflows/*.js` only in dev fallback mode.
+A `gj_workflow` mutation saves a private workflow. The caller needs permission to write workflows. Execution checks the current permission to use every source.
 
 {{< verified by="TestQueryCatalogReturnsWorkflowCards" file="serv/mcp_catalog_workflow_test.go" line="15" >}}
 {{< verified by="TestGraphQLControlPlaneWorkflowLifecycle" file="serv/control_plane_graphql_test.go" line="307" >}}

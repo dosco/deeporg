@@ -2,11 +2,7 @@ package core
 
 import (
 	"context"
-	"errors"
-	"strings"
 	"time"
-
-	"github.com/snowflakedb/gosnowflake"
 )
 
 type retryPolicy struct {
@@ -86,27 +82,4 @@ func retryOperationWithPolicy(c context.Context, policy retryPolicy, fn func() e
 	}
 
 	return err
-}
-
-func isRetryableSnowflakeStatementError(err error) bool {
-	var sfErr *gosnowflake.SnowflakeError
-	if !errors.As(err, &sfErr) {
-		return false
-	}
-
-	msg := sfErr.Message
-	if msg == "" {
-		msg = err.Error()
-	}
-
-	return sfErr.Number == 1007 &&
-		strings.Contains(strings.ToLower(msg), "statement execution failed")
-}
-
-func snowflakeQueryID(err error) string {
-	var sfErr *gosnowflake.SnowflakeError
-	if errors.As(err, &sfErr) {
-		return sfErr.QueryID
-	}
-	return ""
 }

@@ -5,14 +5,14 @@ import (
 	"encoding/json"
 	"fmt"
 
-	"github.com/dosco/graphjin/core/v3"
+	"github.com/dosco/graphjin/core/v4"
 )
 
 // Example_queryWithWhereInTextVariable checks in and nin with a JSON array
 // variable on a text column. MySQL and MariaDB compare the column as a JSON
 // string, and nin must exclude the listed values.
 func Example_queryWithWhereInTextVariable() {
-	conf := newConfig(&core.Config{DBType: dbType, DisableAllowList: true})
+	conf := newConfig(&core.Config{})
 	gj, err := core.NewGraphJin(conf, db)
 	if err != nil {
 		panic(err)

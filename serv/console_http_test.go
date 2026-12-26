@@ -9,12 +9,12 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/dosco/graphjin/core/v3"
+	"github.com/dosco/graphjin/core/v4"
 )
 
-func TestConsoleBootstrapDevAdvertisesUserAndAdmin(t *testing.T) {
+func TestConsoleBootstrapNoAnonymousAdmin(t *testing.T) {
 	conf := &Config{Core: core.Config{
-		Mode:      "dev",
+		Mode:      "agentic",
 		Artifacts: core.ArtifactsConfig{Enabled: true},
 		Watches:   core.WatchesConfig{Enabled: true},
 		Tasks:     core.TasksConfig{Enabled: true},
@@ -35,8 +35,8 @@ func TestConsoleBootstrapDevAdvertisesUserAndAdmin(t *testing.T) {
 	if response.SchemaVersion != consoleBootstrapSchemaVersion {
 		t.Fatalf("schema version = %q, want %q", response.SchemaVersion, consoleBootstrapSchemaVersion)
 	}
-	if !hasConsoleWorkspace(response.Workspaces, "user") || !hasConsoleWorkspace(response.Workspaces, "admin") {
-		t.Fatalf("dev workspaces = %+v, want user and admin", response.Workspaces)
+	if !hasConsoleWorkspace(response.Workspaces, "user") || hasConsoleWorkspace(response.Workspaces, "admin") {
+		t.Fatalf("workspaces = %+v, want user only", response.Workspaces)
 	}
 	if hasConsoleWorkspace(response.Workspaces, "trainer") {
 		t.Fatalf("trainer must stay hidden without a backend capability: %+v", response.Workspaces)
@@ -77,11 +77,11 @@ func TestConsoleBootstrapAdvertisesTrainerWhenReportBackendExists(t *testing.T) 
 	if err := os.MkdirAll(stateDir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	conf := &Config{Core: core.Config{Mode: "dev"}, Serv: Serv{EvalStateDir: stateDir}}
+	conf := &Config{Core: core.Config{Mode: "agentic", Sources: []core.SourceConfig{{Name: "app", Kind: "database", Type: "sqlite"}}}, Serv: Serv{EvalStateDir: stateDir}}
 	hs := newAgentHTTPTestService(conf)
 	req := httptest.NewRequest(http.MethodGet, routeConsoleBootstrap, nil)
 	rec := httptest.NewRecorder()
-	hs.ConsoleBootstrap(nil).ServeHTTP(rec, req)
+	hs.ConsoleBootstrap(nil).ServeHTTP(rec, req.WithContext(configAdminCtx()))
 	response := decodeConsoleBootstrap(t, rec)
 	if !hasConsoleWorkspace(response.Workspaces, "trainer") {
 		t.Fatalf("trainer workspace missing: %+v", response.Workspaces)
@@ -94,7 +94,7 @@ func TestConsoleBootstrapAdvertisesTrainerWhenReportBackendExists(t *testing.T) 
 }
 
 func TestConsoleBootstrapNamespaceAndMethod(t *testing.T) {
-	hs := newAgentHTTPTestService(&Config{Core: core.Config{Mode: "dev"}})
+	hs := newAgentHTTPTestService(&Config{Core: core.Config{Mode: "agentic"}})
 	req := httptest.NewRequest(http.MethodGet, routeConsoleBootstrap, nil)
 	rec := httptest.NewRecorder()
 	hs.ConsoleBootstrapWithNS(nil, "tenant-a").ServeHTTP(rec, req)
@@ -127,64 +127,4 @@ func hasConsoleWorkspace(workspaces []consoleBootstrapWorkspace, id string) bool
 		}
 	}
 	return false
-}
-
-// The console adopts the suggested identity only where headers are actually
-// trusted, so the suggestion must never appear anywhere it could not work.
-func TestConsoleBootstrapSuggestsSeededOperatorInDevOnly(t *testing.T) {
-	newService := func(mutate func(*Config)) *HttpService {
-		conf := &Config{Core: core.Config{
-			Mode:      "dev",
-			Artifacts: core.ArtifactsConfig{Enabled: true},
-			Watches:   core.WatchesConfig{Enabled: true},
-		}}
-		conf.Auth.Development = true
-		if mutate != nil {
-			mutate(conf)
-		}
-		hs := newAgentHTTPTestService(conf)
-		hs.Load().(*graphjinService).operatorSeed = &OperatorSeed{UserID: "demo-operator"}
-		return hs
-	}
-	suggestionFor := func(hs *HttpService, ctx context.Context) *consoleSuggestedIdentity {
-		t.Helper()
-		req := httptest.NewRequest(http.MethodGet, routeConsoleBootstrap, nil)
-		if ctx != nil {
-			req = req.WithContext(ctx)
-		}
-		rec := httptest.NewRecorder()
-		hs.ConsoleBootstrap(nil).ServeHTTP(rec, req)
-		return decodeConsoleBootstrap(t, rec).Identity.Suggested
-	}
-
-	suggested := suggestionFor(newService(nil), nil)
-	if suggested == nil {
-		t.Fatal("dev mode with an operator seed should suggest an identity")
-	}
-	if suggested.UserID != "demo-operator" || suggested.Role != "user" {
-		t.Fatalf("suggestion = %+v, want demo-operator as user", suggested)
-	}
-
-	for name, tc := range map[string]struct {
-		mutate func(*Config)
-		ctx    context.Context
-	}{
-		"jwt auth":            {mutate: func(c *Config) { c.Auth.Development = false }},
-		"production":          {mutate: func(c *Config) { c.Serv.Production = true }},
-		"caller has identity": {ctx: context.WithValue(context.Background(), core.UserIDKey, "real-user")},
-	} {
-		t.Run(name, func(t *testing.T) {
-			if got := suggestionFor(newService(tc.mutate), tc.ctx); got != nil {
-				t.Fatalf("suggestion = %+v, want none", got)
-			}
-		})
-	}
-
-	t.Run("no seed", func(t *testing.T) {
-		conf := &Config{Core: core.Config{Mode: "dev"}}
-		conf.Auth.Development = true
-		if got := suggestionFor(newAgentHTTPTestService(conf), nil); got != nil {
-			t.Fatalf("suggestion = %+v, want none without an operator seed", got)
-		}
-	})
 }

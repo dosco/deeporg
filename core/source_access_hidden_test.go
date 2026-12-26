@@ -24,10 +24,8 @@ func hiddenTablesEngine(t *testing.T, ddl ...string) *GraphJin {
 		}
 	}
 	conf := &Config{
-		DBType:           "sqlite",
-		DisableAllowList: true,
-		Identity:         IdentityConfig{AdminRoles: []string{"admin"}},
-		Roles:            []Role{{Name: "admin"}},
+		Identity: IdentityConfig{AdminRoles: []string{"admin"}},
+		Roles:    []Role{{Name: "admin"}},
 		Sources: []SourceConfig{{
 			Name:    "main",
 			Kind:    "database",

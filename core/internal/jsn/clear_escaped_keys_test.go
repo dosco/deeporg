@@ -3,7 +3,7 @@ package jsn_test
 import (
 	"bytes"
 	"encoding/json"
-	"github.com/dosco/graphjin/core/v3/internal/jsn"
+	"github.com/dosco/graphjin/core/v4/internal/jsn"
 	"testing"
 )
 

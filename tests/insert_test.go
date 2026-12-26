@@ -4,12 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"os"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/dosco/graphjin/core/v3"
+	"github.com/dosco/graphjin/core/v4"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -36,7 +35,7 @@ func Example_insert() {
 		"categoryCounts": [{"category_id": 1, "count": 400},{"category_id": 2, "count": 600}]
 	}`)
 
-	conf := newConfig(&core.Config{DBType: dbType, DisableAllowList: true, Debug: true})
+	conf := newConfig(&core.Config{Debug: true})
 	gj, err := core.NewGraphJin(conf, db)
 	if err != nil {
 		panic(err)
@@ -88,7 +87,7 @@ func TestInsertOnConflictGetReturnsStoredRowUnchanged(t *testing.T) {
 			full_name
 		}
 	}`
-	conf := newConfig(&core.Config{DBType: dbType, DisableAllowList: true})
+	conf := newConfig(&core.Config{})
 	gj, err := core.NewGraphJin(conf, db)
 	require.NoError(t, err)
 	defer gj.Close()
@@ -96,7 +95,7 @@ func TestInsertOnConflictGetReturnsStoredRowUnchanged(t *testing.T) {
 	run := func(name string) map[string]any {
 		vars, err := json.Marshal(map[string]any{"data": map[string]any{"email": email, "full_name": name}})
 		require.NoError(t, err)
-		res, err := gj.GraphQL(context.Background(), gql, vars, nil)
+		res, err := gj.GraphQL(sourceModeIntegrationUserContext(), gql, vars, nil)
 		require.NoError(t, err, "SQL: %s", res.SQL())
 		var out map[string][]map[string]any
 		require.NoError(t, json.Unmarshal(res.Data, &out))
@@ -144,12 +143,12 @@ func TestInsertOnConflictGetPreservesUnrelatedConstraintErrors(t *testing.T) {
 	}`
 	vars, err := json.Marshal(map[string]any{"id": id, "name": name})
 	require.NoError(t, err)
-	conf := newConfig(&core.Config{DBType: dbType, DisableAllowList: true})
+	conf := newConfig(&core.Config{})
 	gj, err := core.NewGraphJin(conf, db)
 	require.NoError(t, err)
 	defer gj.Close()
 
-	_, err = gj.GraphQL(context.Background(), gql, vars, nil)
+	_, err = gj.GraphQL(sourceModeIntegrationUserContext(), gql, vars, nil)
 	require.Error(t, err)
 }
 
@@ -165,7 +164,7 @@ func TestInsertOnConflictGetRetriesPostgresStatementSnapshotRace(t *testing.T) {
 	_, err := db.Exec(`SELECT setval(pg_get_serial_sequence('users', 'id'), COALESCE(MAX(id), 0) + 1, false) FROM users`)
 	require.NoError(t, err)
 
-	conf := newConfig(&core.Config{DBType: dbType, DisableAllowList: true})
+	conf := newConfig(&core.Config{})
 	gj, err := core.NewGraphJin(conf, db)
 	require.NoError(t, err)
 	defer gj.Close()
@@ -182,7 +181,7 @@ func TestInsertOnConflictGetRetriesPostgresStatementSnapshotRace(t *testing.T) {
 		err  error
 	}
 	done := make(chan graphqlResult, 1)
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(sourceModeIntegrationUserContext(), 10*time.Second)
 	defer cancel()
 	go func() {
 		vars, marshalErr := json.Marshal(map[string]any{"email": email, "fullName": "Blocked Inserter"})
@@ -228,7 +227,7 @@ func TestInsertOnConflictGetHandlesConcurrentSQLiteWinner(t *testing.T) {
 	if dbType != "sqlite" {
 		t.Skip("SQLite-specific concurrent conflict test")
 	}
-	conf := newConfig(&core.Config{DBType: dbType, DisableAllowList: true})
+	conf := newConfig(&core.Config{})
 	gj, err := core.NewGraphJin(conf, db)
 	require.NoError(t, err)
 	defer gj.Close()
@@ -241,7 +240,7 @@ func TestInsertOnConflictGetHandlesConcurrentSQLiteWinner(t *testing.T) {
 	const workers = 6
 	start := make(chan struct{})
 	done := make(chan graphqlResult, workers)
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(sourceModeIntegrationUserContext(), 10*time.Second)
 	defer cancel()
 	for i := 0; i < workers; i++ {
 		go func(i int) {
@@ -301,7 +300,7 @@ func Example_insertWithTransaction() {
 		"categoryCounts": [{"category_id": 1, "count": 400},{"category_id": 2, "count": 600}]
 	}`)
 
-	conf := newConfig(&core.Config{DBType: dbType, DisableAllowList: true})
+	conf := newConfig(&core.Config{})
 	gj, err := core.NewGraphJin(conf, db)
 	if err != nil {
 		panic(err)
@@ -346,7 +345,7 @@ func Example_insertInlineWithValidation() {
 		"email": "not_an_email"
 	}`)
 
-	conf := newConfig(&core.Config{DBType: dbType, DisableAllowList: true})
+	conf := newConfig(&core.Config{})
 	gj, err := core.NewGraphJin(conf, db)
 	if err != nil {
 		panic(err)
@@ -390,7 +389,7 @@ func Example_insertInlineBulk() {
 		"full_name2": "John Two"
 	}`)
 
-	conf := newConfig(&core.Config{DBType: dbType, DisableAllowList: true})
+	conf := newConfig(&core.Config{})
 	gj, err := core.NewGraphJin(conf, db)
 	if err != nil {
 		panic(err)
@@ -430,8 +429,8 @@ func Example_insertWithPresets() {
 		}
 	}`)
 
-	conf := newConfig(&core.Config{DBType: dbType, DisableAllowList: true})
-	err := conf.AddRoleTable("user", "products", core.Insert{
+	conf := newConfig(&core.Config{})
+	err := addCompilerRule(conf, "user", "products", core.Insert{
 		Presets: map[string]string{"owner_id": "$user_id"},
 	})
 	if err != nil {
@@ -484,7 +483,7 @@ func Example_insertBulk() {
 		}]
 	}`)
 
-	conf := newConfig(&core.Config{DBType: dbType, DisableAllowList: true})
+	conf := newConfig(&core.Config{})
 	gj, err := core.NewGraphJin(conf, db)
 	if err != nil {
 		panic(err)
@@ -547,7 +546,7 @@ func Example_insertIntoMultipleRelatedTables() {
 		}
 	}`)
 
-	conf := newConfig(&core.Config{DBType: dbType, DisableAllowList: true})
+	conf := newConfig(&core.Config{})
 	gj, err := core.NewGraphJin(conf, db)
 	if err != nil {
 		panic(err)
@@ -609,7 +608,7 @@ func Example_insertIntoTableAndRelatedTable1() {
 		}
 	}`)
 
-	conf := newConfig(&core.Config{DBType: dbType, DisableAllowList: true})
+	conf := newConfig(&core.Config{})
 	gj, err := core.NewGraphJin(conf, db)
 	if err != nil {
 		panic(err)
@@ -662,7 +661,7 @@ func Example_insertIntoTableAndRelatedTable2() {
 		}
 	}`)
 
-	conf := newConfig(&core.Config{DBType: dbType, DisableAllowList: true})
+	conf := newConfig(&core.Config{})
 	gj, err := core.NewGraphJin(conf, db)
 	if err != nil {
 		panic(err)
@@ -732,7 +731,7 @@ func Example_insertIntoTableBulkInsertIntoRelatedTable() {
 		}
 	}`)
 
-	conf := newConfig(&core.Config{DBType: dbType, DisableAllowList: true})
+	conf := newConfig(&core.Config{})
 	gj, err := core.NewGraphJin(conf, db)
 	if err != nil {
 		panic(err)
@@ -781,7 +780,7 @@ func Example_insertIntoTableAndConnectToRelatedTables() {
 		}
 	}`)
 
-	conf := newConfig(&core.Config{DBType: dbType, DisableAllowList: true})
+	conf := newConfig(&core.Config{})
 	gj, err := core.NewGraphJin(conf, db)
 	if err != nil {
 		panic(err)
@@ -821,8 +820,8 @@ func Example_insertWithCamelToSnakeCase() {
 		}
 	}`)
 
-	conf := newConfig(&core.Config{DBType: dbType, DisableAllowList: true, EnableCamelcase: true})
-	err := conf.AddRoleTable("user", "products", core.Insert{
+	conf := newConfig(&core.Config{EnableCamelcase: true})
+	err := addCompilerRule(conf, "user", "products", core.Insert{
 		Presets: map[string]string{"ownerId": "$user_id"},
 	})
 	if err != nil {
@@ -872,7 +871,7 @@ func Example_insertIntoRecursiveRelationship() {
 		}
 	}`)
 
-	conf := newConfig(&core.Config{DBType: dbType, DisableAllowList: true})
+	conf := newConfig(&core.Config{})
 	gj, err := core.NewGraphJin(conf, db)
 	if err != nil {
 		panic(err)
@@ -913,7 +912,7 @@ func Example_insertIntoRecursiveRelationshipAndConnectTable1() {
 		}
 	}`)
 
-	conf := newConfig(&core.Config{DBType: dbType, DisableAllowList: true})
+	conf := newConfig(&core.Config{})
 	gj, err := core.NewGraphJin(conf, db)
 	if err != nil {
 		panic(err)
@@ -962,7 +961,7 @@ func Example_insertIntoRecursiveRelationshipAndConnectTable2() {
   	}
   }`
 
-	conf := newConfig(&core.Config{Debug: true, DBType: dbType, DisableAllowList: true})
+	conf := newConfig(&core.Config{Debug: true})
 
 	gj, err := core.NewGraphJin(conf, db)
 	if err != nil {
@@ -1000,83 +999,4 @@ func Example_insertIntoRecursiveRelationshipAndConnectTable2() {
 	_, _ = db.Exec(`DELETE FROM comments WHERE id = 5004`)
 
 	// Output: {"comments":{"commenter":{"id":3},"comments":[{"id":6}],"id":5004,"product":{"id":26}}}
-}
-
-func TestAllowListWithMutations(t *testing.T) {
-	skipBigQueryMutationsUnsupported(t)
-
-	gql := `
-	mutation getProducts {
-		users(insert: $data) {
-			id
-		}
-	}`
-
-	dir, err := os.MkdirTemp("", "test")
-	require.NoError(t, err)
-	defer os.RemoveAll(dir) //nolint:errcheck
-
-	fs := core.NewOsFS(dir)
-
-	conf1 := newConfig(&core.Config{DBType: dbType, DisableAllowList: false})
-	gj1, err := core.NewGraphJin(conf1, db, core.OptionSetFS(fs))
-	require.NoError(t, err)
-	defer gj1.Close()
-
-	baseID := int(time.Now().UnixNano()%1_000_000) + 90000
-	id1, id2, id3 := baseID+1, baseID+2, baseID+3
-
-	vars1 := json.RawMessage(fmt.Sprintf(`{
-		"data": {
-			"id": %d,
-			"email": "user%d@test.com",
-			"full_name": "User %d"
-		}
-	}`, id1, id1, id1))
-
-	exp1 := fmt.Sprintf(`{"users": [{"id": %d}]}`, id1)
-
-	res1, err := gj1.GraphQL(context.Background(), gql, vars1, nil)
-	require.NoError(t, err)
-	assert.JSONEq(t, exp1, string(res1.Data))
-
-	conf2 := newConfig(&core.Config{DBType: dbType, Production: true})
-	gj2, err := core.NewGraphJin(conf2, db, core.OptionSetFS(fs))
-	require.NoError(t, err)
-	defer gj2.Close()
-
-	vars2 := json.RawMessage(fmt.Sprintf(`{
-		"data": {
-			"id": %d,
-			"email": "user%d@test.com",
-			"full_name": "User %d"
-		}
-	}`, id2, id2, id2))
-
-	exp2 := fmt.Sprintf(`{"users": [{"id": %d}]}`, id2)
-
-	res2, err := gj2.GraphQL(context.Background(), gql, vars2, nil)
-	require.NoError(t, err)
-	assert.JSONEq(t, exp2, string(res2.Data))
-
-	vars3 := json.RawMessage(fmt.Sprintf(`{
-		"data": {
-			"id": %d,
-			"email": "user%d@test.com",
-			"full_name": "User %d",
-			"stripe_id": "payment_id_%d"
-		}
-	}`, id3, id3, id3, id3))
-
-	// The learned statement has no stripe_id parameter. Returning the ID
-	// used to report success even when the requested field was discarded.
-	_, err = gj2.GraphQL(context.Background(), gql, vars3, nil)
-	require.ErrorContains(t, err, "stripe_id")
-
-	// Retry with the saved fields and the same primary key to prove the
-	// rejected request didn't insert a partial row.
-	retry := json.RawMessage(fmt.Sprintf(`{"data":{"id":%d,"email":"user%d@test.com","full_name":"User %d"}}`, id3, id3, id3))
-	res3, err := gj2.GraphQLByName(context.Background(), "getProducts", retry, nil)
-	require.NoError(t, err)
-	assert.JSONEq(t, fmt.Sprintf(`{"users": [{"id": %d}]}`, id3), string(res3.Data))
 }

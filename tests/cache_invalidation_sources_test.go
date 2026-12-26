@@ -14,8 +14,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dosco/graphjin/core/v3"
-	"github.com/dosco/graphjin/serv/v3"
+	"github.com/dosco/graphjin/core/v4"
+	"github.com/dosco/graphjin/serv/v4"
 )
 
 func TestCombinedCacheInvalidationSources(t *testing.T) {
@@ -47,8 +47,7 @@ func WatchMe() int {
 
 	gjs, err := serv.NewGraphJinService(&serv.Config{
 		Core: core.Config{
-			Mode:                 "dev",
-			DisableAllowList:     true,
+			Mode:                 "agentic",
 			DBSchemaPollDuration: -1,
 			DefaultLimit:         10,
 			Sources: []core.SourceConfig{
@@ -56,8 +55,8 @@ func WatchMe() int {
 					Read:  core.AccessModeAuthenticated,
 					Write: core.AccessModeAuthenticated,
 				}},
-				{Name: "code", Kind: "code", Path: codeRoot},
-				{Name: "uploads", Kind: "file", Backend: "local", Root: fsRoot},
+				{Name: "code", Kind: "code", Capabilities: map[string]bool{"code.watch": true, "code.infer_db_refs": true}, Path: codeRoot},
+				{Name: "uploads", Kind: "file", Capabilities: map[string]bool{"files.watch": true, "files.write": true, "files.delete": true}, Backend: "local", Root: fsRoot},
 			},
 			Resolvers: []core.ResolverConfig{{
 				Name:      "payments",
@@ -69,9 +68,9 @@ func WatchMe() int {
 			}},
 		},
 		Serv: serv.Serv{
-			ConfigPath: configRoot,
-			MCP:        serv.MCPConfig{Disable: true},
-			Caching:    serv.CachingConfig{TTL: 3600, FreshTTL: 300},
+			DataDir: configRoot,
+			MCP:     serv.MCPConfig{Disable: true},
+			Caching: serv.CachingConfig{TTL: 3600, FreshTTL: 300},
 		},
 	})
 	if err != nil {

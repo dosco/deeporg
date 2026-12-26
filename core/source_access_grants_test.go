@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/dosco/graphjin/core/v3/internal/sdata"
+	"github.com/dosco/graphjin/core/v4/internal/sdata"
 )
 
 func grantsConfig(access SourceAccessConfig) *Config {
@@ -300,10 +300,8 @@ INSERT INTO orders (id, account_id, region, amount) VALUES
 	newEngine := func(t *testing.T, mode string) *GraphJin {
 		t.Helper()
 		conf := &Config{
-			DBType:           "sqlite",
-			DisableAllowList: true,
-			Identity:         IdentityConfig{RoleMode: mode},
-			Roles:            []Role{{Name: "finance"}, {Name: "sales"}},
+			Identity: IdentityConfig{RoleMode: mode},
+			Roles:    []Role{{Name: "finance"}, {Name: "sales"}},
 			Sources: []SourceConfig{{
 				Name:    "main",
 				Kind:    "database",

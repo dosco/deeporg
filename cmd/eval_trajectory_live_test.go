@@ -7,7 +7,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	gjeval "github.com/dosco/graphjin/agent/v3/eval"
+	gjeval "github.com/dosco/graphjin/agent/v4/eval"
 )
 
 // A trajectory built from a real episode has to carry what the model was

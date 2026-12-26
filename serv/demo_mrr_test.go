@@ -4,7 +4,7 @@ import (
 	"encoding/json"
 	"testing"
 
-	gjagent "github.com/dosco/graphjin/agent/v3"
+	gjagent "github.com/dosco/graphjin/agent/v4"
 )
 
 func TestMRRGuideLetsRequesterFillAnEmptyDraft(t *testing.T) {

@@ -1,7 +1,6 @@
 package serv
 
 import (
-	"context"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -13,7 +12,7 @@ import (
 func readRuntimeLikeARequest(s *graphjinService) int {
 	n := 0
 	if conf := s.conf(); conf != nil {
-		n += len(conf.Core.Databases) + len(conf.Core.Tables) + len(conf.DB.Path) + len(conf.DBType)
+		n += len(conf.Core.Resolved.Databases) + len(conf.Core.Tables) + len(conf.DB.Path) + len(conf.Resolved.DBType)
 		if conf.MCP.AllowRawQueries {
 			n++
 		}
@@ -28,7 +27,7 @@ func readRuntimeLikeARequest(s *graphjinService) int {
 	}
 	n += len(s.managedDBs()) + len(s.metadataDB()) + len(s.managedArtifactDB())
 	if rc := s.runtimeCore(); rc != nil {
-		n += len(rc.Databases)
+		n += len(rc.Resolved.Databases)
 	}
 	if s.systemNanoDB() != nil {
 		n++
@@ -67,21 +66,17 @@ func TestFullConfigApplyWhileRequestsRead(t *testing.T) {
 	before := ms.service.conf()
 
 	readWhileApplying(t, ms.service, func() {
-		res, err := ms.handleUpdateCurrentConfig(context.Background(), newToolRequest(map[string]any{
-			"databases": map[string]any{
-				"main": map[string]any{"type": "sqlite", "path": replacementPath},
-			},
-		}))
+		res, err := previewAndApply(t, ms, newToolRequest(replaceMainSource(replacementPath)))
 		if err != nil {
 			t.Fatalf("update config: %v", err)
 		}
 		assertToolSuccess(t, res)
 	})
 
-	if got := ms.service.conf().Core.Databases["main"].Path; got != replacementPath {
+	if got := ms.service.conf().Core.Resolved.Databases["main"].Path; got != replacementPath {
 		t.Fatalf("live config path = %q, want %q", got, replacementPath)
 	}
-	if got := before.Core.Databases["main"].Path; got != livePath {
+	if got := before.Core.Resolved.Databases["main"].Path; got != livePath {
 		t.Fatalf("the config a request already held changed under it: path = %q, want %q", got, livePath)
 	}
 }
@@ -102,7 +97,7 @@ func TestSourceScopedConfigApplyWhileRequestsRead(t *testing.T) {
 		assertSourceScopedConfigResult(t, out, "main")
 	})
 
-	if got := ms.service.conf().Core.Databases["main"].Path; got != replacementPath {
+	if got := ms.service.conf().Core.Resolved.Databases["main"].Path; got != replacementPath {
 		t.Fatalf("live config path = %q, want %q", got, replacementPath)
 	}
 }
@@ -113,7 +108,7 @@ func TestMCPSettingChangeWhileRequestsRead(t *testing.T) {
 	want := !ms.service.conf().MCP.AllowRawQueries
 
 	readWhileApplying(t, ms.service, func() {
-		res, err := ms.handleUpdateCurrentConfig(context.Background(), newToolRequest(map[string]any{
+		res, err := previewAndApply(t, ms, newToolRequest(map[string]any{
 			"mcp": map[string]any{"allow_raw_queries": want},
 		}))
 		if err != nil {

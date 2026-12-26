@@ -7,9 +7,9 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/dosco/graphjin/core/v3/internal/introspection"
-	"github.com/dosco/graphjin/core/v3/internal/qcode"
-	"github.com/dosco/graphjin/core/v3/internal/sdata"
+	"github.com/dosco/graphjin/core/v4/internal/introspection"
+	"github.com/dosco/graphjin/core/v4/internal/qcode"
+	"github.com/dosco/graphjin/core/v4/internal/sdata"
 )
 
 // DiffOptions controls what operations are included in the schema diff

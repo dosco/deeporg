@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/dosco/graphjin/core/v3"
+	"github.com/dosco/graphjin/core/v4"
 )
 
 // TestAttachExecuteTruncationFlagsLimitClampedLists covers the serv-side
@@ -14,7 +14,7 @@ import (
 // truncation marker; errors and nil results never do.
 func TestAttachExecuteTruncationFlagsLimitClampedLists(t *testing.T) {
 	svc := newArtifactOverlayTestServiceWithOptions(t, nil, core.ArtifactsConfig{
-		Enabled: true, Source: "main", GlobalsPath: ".",
+		Enabled: true, Source: "main",
 	}, nil)
 	ctx := artifactUserCtx("user_1")
 	cp := newArtifactControlPlane(svc)

@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dosco/graphjin/core/v3"
+	"github.com/dosco/graphjin/core/v4"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -28,9 +28,9 @@ func TestDatabricksSourceExecutesCompiledQueries(t *testing.T) {
 		ConnString: "databricks://warehouse.example/abc123?catalog=main&schema=analytics",
 		Password:   "test-token",
 	}}}
-	dbConfig, err := initDBDriver(servConf, false, false, nil)
+	dbConfig, err := initDBDriver(servConf, false, false)
 	require.NoError(t, err)
-	require.Equal(t, "databricks", servConf.DBType)
+	require.Equal(t, "databricks", servConf.Resolved.DBType)
 	connector := dbConfig.connector.(*databricksConnector)
 	connector.client.Transport = warehouseHTTPTransport(func(req *http.Request) (*http.Response, error) {
 		assert.Equal(t, "Bearer test-token", req.Header.Get("Authorization"))
@@ -87,7 +87,7 @@ func TestDatabricksSourceExecutesCompiledQueries(t *testing.T) {
 	defer cancel()
 	require.NoError(t, db.PingContext(ctx))
 
-	gj, err := core.NewGraphJin(&core.Config{DBType: "databricks", DisableAllowList: true}, db)
+	gj, err := core.NewGraphJin(&core.Config{Sources: []core.SourceConfig{{Name: "default", Kind: "database", Type: "databricks", Access: core.SourceAccessConfig{Read: "public"}}}}, db)
 	require.NoError(t, err)
 
 	res, err := gj.GraphQL(ctx, `query totals($floor: Float!) {
@@ -117,9 +117,9 @@ func TestRedshiftDriverSelection(t *testing.T) {
 		{"", "redshift://user:example@redshift.example/database"},
 	} {
 		conf := &Config{Serv: Serv{DB: Database{Type: tc.typ, ConnString: tc.dsn}}}
-		driver, err := initDBDriver(conf, false, false, nil)
+		driver, err := initDBDriver(conf, false, false)
 		require.NoError(t, err)
-		require.Equal(t, "redshift", conf.DBType)
+		require.Equal(t, "redshift", conf.Resolved.DBType)
 		require.Equal(t, "redshift", driver.driverName)
 		require.NotNil(t, driver.connector)
 	}
@@ -134,12 +134,12 @@ func TestLiveWarehouseRead(t *testing.T) {
 				t.Skipf("set %s_DSN and %s_GRAPHQL to run read-only discovery and a query", prefix, prefix)
 			}
 			conf := &Config{Serv: Serv{DB: Database{Type: dbType, ConnString: dsn}}}
-			driver, err := initDBDriver(conf, false, false, nil)
+			driver, err := initDBDriver(conf, false, false)
 			require.NoError(t, err)
 			db, err := connectConfiguredDatabase(driver, conf.DB, 30*time.Second)
 			require.NoError(t, err)
 			t.Cleanup(func() { require.NoError(t, db.Close()) })
-			gj, err := core.NewGraphJin(&core.Config{DBType: dbType, DisableAllowList: true}, db)
+			gj, err := core.NewGraphJin(&core.Config{Resolved: core.ResolvedSources{DBType: dbType}}, db)
 			require.NoError(t, err)
 			ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 			defer cancel()

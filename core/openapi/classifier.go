@@ -2,6 +2,7 @@ package openapi
 
 import (
 	"fmt"
+	"maps"
 	"sort"
 	"strings"
 
@@ -230,7 +231,7 @@ func classifyOne(
 		d.ExposeAs = d.Join.ExposeAs
 	}
 
-	d.Defaults = canonicalParameterDefaults(override.Defaults, d.PathParams, d.QueryParams)
+	d.Defaults = maps.Clone(override.Defaults)
 
 	return d
 }
@@ -301,33 +302,10 @@ func classifyMutation(d OpDescriptor, op *openapi3.Operation, pathItem *openapi3
 	d.ResponseSchema = responseSchema
 	d.AllowedRoles = canonicalRoles(override.AllowedRoles)
 	d.RetryOnAuthFailure = override.RetryOnAuthFailure
-	d.Defaults = canonicalParameterDefaults(override.Defaults, d.PathParams, d.QueryParams)
+	d.Defaults = maps.Clone(override.Defaults)
 	d.ExposeAs = exposeAs(d.SpecKey, d.OperationID, override)
 	d.Mode = OpModeMutation
 	return d
-}
-
-func canonicalParameterDefaults(defaults map[string]string, groups ...[]ParamSpec) map[string]string {
-	if len(defaults) == 0 {
-		return nil
-	}
-	// Viper lowercases YAML keys; restore the spec's parameter casing while
-	// keeping unknown keys intact for legacy compatibility.
-	canonical := make(map[string]string)
-	for _, specs := range groups {
-		for _, ps := range specs {
-			canonical[strings.ToLower(ps.Name)] = ps.Name
-		}
-	}
-	out := make(map[string]string, len(defaults))
-	for key, value := range defaults {
-		if name, ok := canonical[strings.ToLower(key)]; ok {
-			out[name] = value
-		} else {
-			out[key] = value
-		}
-	}
-	return out
 }
 
 func unsupportedMutationParameter(pathItem *openapi3.PathItem, op *openapi3.Operation) string {

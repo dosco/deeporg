@@ -9,7 +9,7 @@
 		"database/sql"
 		"fmt"
 		"time"
-		"github.com/dosco/graphjin/core/v3"
+		"github.com/dosco/graphjin/core/v4"
 		_ "github.com/jackc/pgx/v5/stdlib"
 	)
 
@@ -40,7 +40,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"os"
 	// "path/filepath"
 	"sort"
 	"strings"
@@ -48,12 +47,11 @@ import (
 	"sync/atomic"
 	"time"
 
-	gjagent "github.com/dosco/graphjin/agent/v3"
-	"github.com/dosco/graphjin/auth/v3"
-	"github.com/dosco/graphjin/core/v3"
-	"github.com/dosco/graphjin/core/v3/featurecap"
-	otelPlugin "github.com/dosco/graphjin/plugin/otel/v3"
-	"github.com/dosco/graphjin/serv/v3/internal/util"
+	gjagent "github.com/dosco/graphjin/agent/v4"
+	"github.com/dosco/graphjin/auth/v4"
+	"github.com/dosco/graphjin/core/v4"
+	otelPlugin "github.com/dosco/graphjin/plugin/otel/v4"
+	"github.com/dosco/graphjin/serv/v4/internal/util"
 
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/codes"
@@ -64,8 +62,7 @@ import (
 
 type HttpService struct {
 	atomic.Value
-	opt   []Option
-	cpath string
+	opt []Option
 }
 
 type servState int
@@ -98,9 +95,7 @@ type graphjinService struct {
 	columnValuesMu         sync.Mutex // guards the enum-value sampling attempt
 	columnValuesSampled    bool       // true once an attempt actually ran
 	columnValues           map[string][]string
-	startupReadOnlyDBs     map[string]bool
 	startupReadOnlySources map[string]bool
-	secretStore            *localKeystore
 	disc                   *DiscoveryManager
 	discovery              *discoveryGenerationManager
 	semantic               *semanticCatalogIndex
@@ -115,14 +110,13 @@ type graphjinService struct {
 	demoSignIn             *DemoSignIn
 	srv                    *http.Server
 	srvMu                  sync.Mutex // guards srv: written by startHTTP, read by Shutdown
-	fs                     core.FS
+	fs                     assetStore
 	coreOptions            []core.Option
 	// asec         [32]byte
 	closeFn func()
-	chash   string
 	state   servState
 	hook    HookFn
-	prod    bool
+
 	// deployActive bool
 	// adminCount   int32
 	namespace       *string
@@ -221,10 +215,9 @@ func (s *graphjinService) buildCoreOptionsFor(dbs map[string]*sql.DB, managedDBs
 	reviews := reviewControlPlane{service: live}
 	revisions := revisionSignalHandler{service: live}
 	opts := []core.Option{
-		core.OptionSetFS(s.fs),
+		core.OptionSetSchemaCache(s.fs), core.OptionSetDataDir(s.conf().DataDir),
 		core.OptionSetResolver("javascript", javascriptResolverFactory(s.fs)),
 		core.OptionSetTrace(otelPlugin.NewTracerFrom(s.tracer)),
-		core.OptionSetSavedQuerySaveHook(live.saveSavedQueryArtifactOrFallback),
 		core.OptionSetReservedRoleAuthorizer(live.authorizeReservedRole),
 	}
 	opts = append(opts, s.coreOptions...)
@@ -426,16 +419,8 @@ func NewGraphJinService(conf *Config, options ...Option) (*HttpService, error) {
 		return nil, err
 	}
 
-	s1 := &HttpService{opt: options, cpath: conf.ConfigPath}
+	s1 := &HttpService{opt: options}
 	s1.Store(s)
-
-	if s.conf().WatchAndReload {
-		initConfigWatcher(s1)
-	}
-
-	// if s.conf.HotDeploy {
-	// 	initHotDeployWatcher(s1)
-	// }
 
 	return s1, nil
 }
@@ -542,18 +527,6 @@ func (s *graphjinService) closeServResources() {
 	}
 }
 
-// OptionSetDB sets a new db client. The connection is stored under the
-// DefaultDBName key in the dbs map for backward compatibility.
-func OptionSetDB(db *sql.DB) Option {
-	return func(s *graphjinService) error {
-		if s.dbs() == nil {
-			s.setDBs(make(map[string]*sql.DB))
-		}
-		s.dbs()[core.DefaultDBName] = db
-		return nil
-	}
-}
-
 // OptionSetDatabases sets named database clients for multi-database embeddings.
 func OptionSetDatabases(dbs map[string]*sql.DB) Option {
 	return func(s *graphjinService) error {
@@ -584,14 +557,6 @@ func OptionSetHookFunc(fn HookFn) Option {
 func OptionSetNamespace(namespace string) Option {
 	return func(s *graphjinService) error {
 		s.namespace = &namespace
-		return nil
-	}
-}
-
-// OptionSetFS sets service filesystem
-func OptionSetFS(fs core.FS) Option {
-	return func(s *graphjinService) error {
-		s.fs = fs
 		return nil
 	}
 }
@@ -662,21 +627,6 @@ func OptionSetRuntimeSchemaDDLDir(dir string) Option {
 	}
 }
 
-// OptionDisableQueryLearning suppresses dev-mode named-query and fragment
-// auto-save for this embedded service instance. Existing saved queries remain
-// discoverable and executable. This is intended for deterministic evaluation
-// and other read-only harnesses whose catalog must not mutate while measured.
-func OptionDisableQueryLearning() Option {
-	return func(s *graphjinService) error {
-		s.coreOptions = append(s.coreOptions, core.OptionSetSavedQuerySaveHook(
-			func(context.Context, core.SavedQuerySaveRequest) (bool, error) {
-				return true, nil
-			},
-		))
-		return nil
-	}
-}
-
 // OptionSetZapLogger sets service structured logger
 func OptionSetZapLogger(zlog *zap.Logger) Option {
 	return func(s *graphjinService) error {
@@ -719,14 +669,6 @@ func OptionSetLogOutput(output zapcore.WriteSyncer) Option {
 	}
 }
 
-// OptionDeployActive caused the active config to be deployed on
-// func OptionDeployActive() Option {
-// 	return func(s *graphjinService) error {
-// 		s.deployActive = true
-// 		return nil
-// 	}
-// }
-
 // newGraphJinService creates a new service
 func newGraphJinService(conf *Config, dbs map[string]*sql.DB, options ...Option) (*graphjinService, error) {
 	var err error
@@ -738,7 +680,6 @@ func newGraphJinService(conf *Config, dbs map[string]*sql.DB, options ...Option)
 	}
 
 	zlog := util.NewLogger(conf.ShouldUseJSONLogs())
-	prod := conf.Serv.Production
 
 	s := seedRuntime(&graphjinService{
 
@@ -746,9 +687,8 @@ func newGraphJinService(conf *Config, dbs map[string]*sql.DB, options ...Option)
 		log:  zlog.Sugar(),
 
 		configPreviews: newConfigPreviewStore(),
-		chash:          conf.hash,
-		prod:           prod,
-		tracer:         otel.Tracer("graphjin.com/serv"),
+
+		tracer: otel.Tracer("graphjin.com/serv"),
 	}, runtimeSnapshot{conf: conf, dbs: dbs, managedDBs: make(map[string]managedDB)})
 	if s.dbs() == nil {
 		s.setDBs(make(map[string]*sql.DB))
@@ -759,68 +699,6 @@ func newGraphJinService(conf *Config, dbs map[string]*sql.DB, options ...Option)
 	}
 	s.captureStartupReadOnlyPolicy()
 
-	// Default raw MCP execution to true in dev mode when MCP is enabled.
-	if !s.conf().Serv.Production && !s.conf().mcpDisabled() {
-		if s.conf().viper != nil && !s.conf().viper.IsSet("mcp.allow_raw_queries") {
-			s.conf().MCP.AllowRawQueries = true
-			s.log.Info("MCP raw GraphQL execution enabled by default (dev mode)")
-		}
-		if s.conf().viper != nil && !s.conf().viper.IsSet("mcp.allow_mutations") {
-			s.conf().MCP.AllowMutations = true
-			s.log.Info("MCP raw GraphQL mutations enabled by default (dev mode)")
-		}
-	}
-
-	// Configuration writes are no longer switched: an admin may always change
-	// configuration, and an agent's change is held for approval. An older
-	// file that still sets the switch loads; the setting does nothing.
-	if s.conf().viper != nil && s.conf().viper.InConfig("mcp.allow_config_updates") {
-		s.log.Warn("mcp.allow_config_updates was removed and does nothing: an admin may always change configuration, and an agent's change is held for an admin's approval. Delete this setting")
-	}
-	if _, ok := s.conf().Core.System.Capabilities[featurecap.RetiredConfigWrite]; ok {
-		delete(s.conf().Core.System.Capabilities, featurecap.RetiredConfigWrite)
-		s.log.Warn("system.capabilities.config.write was removed and does nothing: an admin may always change configuration, and an agent's change is held for an admin's approval. Delete this setting")
-	}
-
-	// Default AllowSchemaReload to true in dev mode when MCP is enabled
-	if !s.conf().Serv.Production && !s.conf().mcpDisabled() {
-		if s.conf().viper != nil && !s.conf().viper.IsSet("mcp.allow_schema_reload") {
-			s.conf().MCP.AllowSchemaReload = true
-			s.log.Info("MCP schema reload enabled by default (dev mode)")
-		}
-	}
-
-	// Default AllowSchemaUpdates to true in dev mode when MCP is enabled
-	if !s.conf().Serv.Production && !s.conf().mcpDisabled() {
-		if s.conf().viper != nil && !s.conf().viper.IsSet("mcp.allow_schema_updates") {
-			s.conf().MCP.AllowSchemaUpdates = true
-			s.log.Info("MCP schema updates enabled by default (dev mode)")
-		}
-	}
-
-	// Default AllowWorkflowUpdates to true in dev mode when MCP is enabled
-	if !s.conf().Serv.Production && !s.conf().mcpDisabled() {
-		if s.conf().viper != nil && !s.conf().viper.IsSet("mcp.allow_workflow_updates") {
-			s.conf().MCP.AllowWorkflowUpdates = true
-			s.log.Info("MCP workflow updates enabled by default (dev mode)")
-		}
-	}
-
-	// Default legacy MCP workflow execution to true in dev mode when MCP is enabled.
-	if !s.conf().Serv.Production && !s.conf().mcpDisabled() {
-		if s.conf().viper != nil && !s.conf().viper.IsSet("mcp.allow_workflow_execution") {
-			s.conf().MCP.AllowWorkflowExecution = true
-			s.log.Info("MCP workflow execution enabled by default (dev mode)")
-		}
-	}
-
-	// Default AllowDevTools to true in dev mode when MCP is enabled
-	if !s.conf().Serv.Production && !s.conf().mcpDisabled() {
-		if s.conf().viper != nil && !s.conf().viper.IsSet("mcp.allow_dev_tools") {
-			s.conf().MCP.AllowDevTools = true
-			s.log.Info("MCP dev tools enabled by default (dev mode)")
-		}
-	}
 	applySourceCapabilityMCPDefaults(s.conf())
 
 	if err := s.initFS(); err != nil {
@@ -834,9 +712,6 @@ func newGraphJinService(conf *Config, dbs map[string]*sql.DB, options ...Option)
 	}
 
 	initLogLevel(s)
-	if err := validateConf(s); err != nil {
-		return nil, err
-	}
 
 	if err := s.initRuntimeObservability(); err != nil {
 		s.log.Warnf("runtime observability init error: %s", err)
@@ -869,6 +744,11 @@ func newGraphJinService(conf *Config, dbs map[string]*sql.DB, options ...Option)
 		s.log.Warnf("cursor cache init error: %s", err)
 	}
 
+	// Refuse incompatible stores before sign-in state or background work is initialized.
+	if err := s.initWorkspaceDirectory(context.Background()); err != nil {
+		return nil, fmt.Errorf("workspace directory: %w", err)
+	}
+
 	// Initialize built-in OIDC login (non-fatal if disabled)
 	if s.conf().AuthLogin.Enabled {
 		als, err := s.initAuthLogin(context.Background())
@@ -885,9 +765,6 @@ func newGraphJinService(conf *Config, dbs map[string]*sql.DB, options ...Option)
 		return nil, fmt.Errorf("accounts: %w", err)
 	}
 	s.accounts = accounts
-	if err := s.initWorkspaceDirectory(context.Background()); err != nil {
-		return nil, fmt.Errorf("workspace directory: %w", err)
-	}
 	if err := s.initConfigStore(context.Background()); err != nil {
 		return nil, fmt.Errorf("configuration store: %w", err)
 	}
@@ -901,12 +778,7 @@ func newGraphJinService(conf *Config, dbs map[string]*sql.DB, options ...Option)
 	s.accountOAuth = accountOAuth
 	s.conf().accountOAuth = accountOAuth != nil
 
-	// if s.deployActive {
-	// 	err = s.hotStart()
-	// } else {
 	err = s.normalStart()
-	// }
-
 	if err != nil {
 		s.recordRuntimeEvent(context.Background(), runtimeEvent{
 			Phase:      "graphjin_init",
@@ -920,19 +792,8 @@ func newGraphJinService(conf *Config, dbs map[string]*sql.DB, options ...Option)
 		if isNonRecoverableStartupError(err) {
 			return nil, err
 		}
-		if !s.conf().Serv.Production {
-			s.setGJ(nil) // Ensure gj is nil so checkGraphJinInitialized() works
-			// ERR, not WRN: the server comes up but every query and
-			// everything downstream of the engine (semantic catalog index,
-			// watches, projections) is silently skipped, which is a failed
-			// startup in every sense except the process exiting. It also
-			// matches the severity already recorded on the runtime event.
-			s.log.Errorf("GraphJin core initialization failed: %s", err)
-			s.log.Error("Server starting without query engine — queries will fail until the configuration is fixed (use MCP)")
-			// Continue with gj = nil, MCP tools still work
-		} else {
-			return nil, err
-		}
+		s.setGJ(nil)
+		s.log.Errorf("Query engine initialization failed: %s. Review the database settings in Setup.", err)
 	}
 	if err == nil {
 		s.recordRuntimeEvent(context.Background(), runtimeEvent{
@@ -981,13 +842,10 @@ func (s *graphjinService) normalStart() error {
 			return err
 		}
 	}
-	// Skip GraphJin core initialization if no database is configured (dev mode only)
-	if len(s.dbs()) == 0 && (s.systemNanoDB() == nil || !s.conf().Core.IsSourcesUsed()) {
-		if !s.conf().Serv.Production {
-			s.log.Info("GraphJin core not initialized - waiting for database configuration via MCP")
-			return nil
-		}
-		return fmt.Errorf("no database source configured")
+	// Setup is available before the first source has been connected.
+	if len(s.dbs()) == 0 && (s.systemNanoDB() == nil) {
+		s.log.Info("Waiting for a database connection")
+		return nil
 	}
 
 	coreConf := &s.conf().Core
@@ -1040,53 +898,6 @@ func (s *graphjinService) normalStart() error {
 	return nil
 }
 
-// hotStart starts the service in hot-deploy mode
-// func (s *graphjinService) hotStart() error {
-// 	ab, err := fetchActiveBundle(s.db)
-// 	if err != nil {
-// 		if strings.Contains(err.Error(), "_graphjin.") {
-// 			return fmt.Errorf("please run 'graphjin init' to setup database for hot-deploy")
-// 		}
-// 		return err
-// 	}
-//
-// 	if ab == nil {
-// 		return s.normalStart()
-// 	}
-//
-// 	cf := s.conf.viper.ConfigFileUsed()
-// 	cf = filepath.Base(strings.TrimSuffix(cf, filepath.Ext(cf)))
-// 	cf = filepath.Join("/", cf)
-//
-// 	bfs, err := bundle2Fs(ab.name, ab.hash, cf, ab.bundle)
-// 	if err != nil {
-// 		return err
-// 	}
-// 	s.conf = bfs.conf
-// 	s.chash = bfs.conf.hash
-//
-// 	if err := s.initConfig(); err != nil {
-// 		return err
-// 	}
-//
-// 	opts := []core.Option{
-// 		core.OptionSetFS(newAferoFS(bfs.fs, "/")),
-// 		core.OptionSetTrace(otelPlugin.NewTracerFrom(s.tracer)),
-// 	}
-//
-// 	if s.namespace != nil {
-// 		opts = append(opts,
-// 			core.OptionSetNamespace(*s.namespace))
-// 	}
-// 	// Add response cache if enabled
-// 	if s.cache != nil {
-// 		opts = append(opts, core.OptionSetResponseCache(s.cache))
-// 	}
-//
-// 	s.gj, err = core.NewGraphJin(&s.conf.Core, s.db, opts...)
-// 	return err
-// }
-
 // Deploy a new configuration
 func (s *HttpService) Deploy(conf *Config, options ...Option) error {
 	var err error
@@ -1136,7 +947,6 @@ func (s *HttpService) attach(mux Mux, ns *string) error {
 	s1 := s.Load().(*graphjinService)
 
 	ver := version
-	dep := s1.conf().name
 
 	if ver == "" {
 		ver = "not-set"
@@ -1145,19 +955,11 @@ func (s *HttpService) attach(mux Mux, ns *string) error {
 	fields := []zapcore.Field{
 		zap.String("version", ver),
 		zap.String("app-name", s1.conf().AppName),
-		zap.String("deployment-name", dep),
-		zap.String("env", os.Getenv("GO_ENV")),
-		// zap.Bool("hot-deploy", s1.conf.HotDeploy),
-		zap.Bool("production", s1.conf().Core.Production),
 	}
 
 	if s1.namespace != nil {
 		fields = append(fields, zap.String("namespace", *s1.namespace))
 	}
-
-	// if s1.conf.HotDeploy {
-	// 	fields = append(fields, zap.String("deployment-name", dep))
-	// }
 
 	s1.zlog.Info("GraphJin attached to router", fields...)
 	logSetupLink(s1)
@@ -1182,18 +984,6 @@ func (s *HttpService) REST(ah auth.HandlerFunc) http.Handler {
 // RESTWithNS is the http handler the namespaced REST endpoint
 func (s *HttpService) RESTWithNS(ah auth.HandlerFunc, ns string) http.Handler {
 	return s.apiHandler(&ns, ah, true)
-}
-
-// Workflows is the http handler for named JS workflows.
-func (s *HttpService) Workflows(ah auth.HandlerFunc) http.Handler {
-	h := s.apiV1Workflows(nil)
-	return apiV1Handler(s, nil, h, ah)
-}
-
-// WorkflowsWithNS is the namespaced http handler for named JS workflows.
-func (s *HttpService) WorkflowsWithNS(ah auth.HandlerFunc, ns string) http.Handler {
-	h := s.apiV1Workflows(&ns)
-	return apiV1Handler(s, &ns, h, ah)
 }
 
 // OpenAPI is the http handler for the OpenAPI specification endpoint

@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	gjagent "github.com/dosco/graphjin/agent/v3"
-	"github.com/dosco/graphjin/core/v3"
+	gjagent "github.com/dosco/graphjin/agent/v4"
+	"github.com/dosco/graphjin/core/v4"
 )
 
 func annotationAccountCtx(userID, accountID, role string) context.Context {
@@ -338,7 +338,7 @@ func TestAnnotationApprovalEmbedsOnlyTheNewDocument(t *testing.T) {
 
 func TestAnnotationTaskMustHaveSameOwner(t *testing.T) {
 	svc := newArtifactOverlayTestServiceWithOptions(t, nil, core.ArtifactsConfig{
-		Enabled: true, Source: "main", GlobalsPath: ".",
+		Enabled: true, Source: "main",
 	}, func(conf *Config) {
 		conf.Core.Tasks = core.TasksConfig{Enabled: true, MaxPerOwner: 20, MaxEntriesPerTask: 100, EntryRetentionHours: 168, SnapshotMaxBytes: 32768}
 	})

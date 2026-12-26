@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"embed"
 	"errors"
 	"fmt"
 	"io"
@@ -940,6 +941,10 @@ type evalSkillInstallResult struct {
 // Names are stable on purpose: writeEvalSkill writes by path and never prunes,
 // so renaming one would strand the old copy on every machine that has ever run
 // this command, still teaching whatever it said at the time.
+//
+//go:embed tmpl/skills
+var tmpl embed.FS
+
 var installedSkills = []string{"graphjin-eval", "graphjin-env"}
 
 func installGraphJinEvalSkills(opts mcpInstallOptions) []evalSkillInstallResult {

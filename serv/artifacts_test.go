@@ -8,8 +8,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/dosco/graphjin/core/v3"
-	"github.com/spf13/afero"
+	"github.com/dosco/graphjin/core/v4"
 	_ "modernc.org/sqlite"
 )
 
@@ -33,15 +32,15 @@ func TestArtifactControlPlaneInitializesAndScopesRowsByUser(t *testing.T) {
 		Sources: []core.SourceConfig{
 			{Name: "app", Kind: "database", Type: "sqlite", Path: dsn, Default: true},
 		},
-		Artifacts: core.ArtifactsConfig{Enabled: true, Source: "app", GlobalsPath: "."},
+		Artifacts: core.ArtifactsConfig{Enabled: true, Source: "app"},
 	}}
-	conf.ConfigPath = tmp
+	conf.DataDir = tmp
 	if err := conf.Core.NormalizeSources(); err != nil {
 		t.Fatalf("NormalizeSources: %v", err)
 	}
 	svc := seedRuntime(&graphjinService{
 
-		fs: newAferoFS(afero.NewMemMapFs(), "/"),
+		fs: &fixtureAssets{},
 	}, runtimeSnapshot{conf: conf, dbs: map[string]*sql.DB{"app": db}})
 	if err := svc.initArtifactsBeforeCore(); err != nil {
 		t.Fatalf("initArtifactsBeforeCore: %v", err)
@@ -98,8 +97,8 @@ func TestArtifactControlPlaneInitializesAndScopesRowsByUser(t *testing.T) {
 	if err != nil {
 		t.Fatalf("artifactRows other user: %v", err)
 	}
-	if len(rows) != 1 || rows[0]["source"] != "config" || rows[0]["read_only"] != true {
-		t.Fatalf("other user should see read-only global, got rows=%+v", rows)
+	if len(rows) != 0 {
+		t.Fatalf("other user should see no files, got rows=%+v", rows)
 	}
 
 	if _, err := cp.mutateRow(otherCtx, core.ManagedMutationRoot{
@@ -267,29 +266,27 @@ func newSQLiteArtifactService(t *testing.T, db *sql.DB, dsn string, locked []str
 		Sources: []core.SourceConfig{
 			{Name: "app", Kind: "database", Type: "sqlite", Path: dsn, Default: true},
 		},
-		Artifacts: core.ArtifactsConfig{Enabled: true, Source: "app", GlobalsPath: ".", Locked: locked},
+		Artifacts: core.ArtifactsConfig{Enabled: true, Source: "app", Locked: locked},
 	}}
-	conf.ConfigPath = t.TempDir()
+	conf.DataDir = t.TempDir()
 	if err := conf.Core.NormalizeSources(); err != nil {
 		t.Fatalf("NormalizeSources: %v", err)
 	}
 	return seedRuntime(&graphjinService{
 
-		fs: newAferoFS(afero.NewMemMapFs(), "/"),
+		fs: &fixtureAssets{},
 	}, runtimeSnapshot{conf: conf, dbs: map[string]*sql.DB{"app": db}})
 }
 
 func startSQLiteArtifactCore(t *testing.T, svc *graphjinService, db *sql.DB) {
 	t.Helper()
 	svc.setMetadataDB("app")
-	svc.conf().Core.FS = svc.fs
 	svc.injectInternalStoreRole()
 	artifacts := newArtifactControlPlane(svc)
 	revisions := revisionSignalHandler{service: svc}
 	opts := []core.Option{
-		core.OptionSetFS(svc.fs),
+		core.OptionSetSchemaCache(svc.fs),
 		core.OptionSetDatabases(svc.dbs()),
-		core.OptionSetSavedQuerySaveHook(svc.saveSavedQueryArtifactOrFallback),
 		core.OptionSetReservedRoleAuthorizer(svc.authorizeReservedRole),
 		core.OptionSetManagedQueryHandler("app", revisions),
 		core.OptionSetManagedQueryHandler("app", artifacts),

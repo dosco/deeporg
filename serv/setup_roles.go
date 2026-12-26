@@ -12,8 +12,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/dosco/graphjin/auth/v3"
-	"github.com/dosco/graphjin/core/v3"
+	"github.com/dosco/graphjin/auth/v4"
+	"github.com/dosco/graphjin/core/v4"
 	"gopkg.in/yaml.v3"
 )
 
@@ -513,7 +513,7 @@ func (s *graphjinService) roleHolders(ctx context.Context, role string) (int, er
 // setupRoles makes or changes a role (POST) or removes one (DELETE).
 func (s *graphjinService) setupRoles(w http.ResponseWriter, r *http.Request, ah auth.HandlerFunc) {
 	if !s.storeBacked() {
-		writeJSONStatus(w, http.StatusNotFound, map[string]any{"error": "this server is set up through its config files"})
+		writeJSONStatus(w, http.StatusNotFound, map[string]any{"error": "database setup is unavailable for this server"})
 		return
 	}
 	ctx, ok := s.setupAdminContext(w, r, ah)

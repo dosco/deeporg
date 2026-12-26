@@ -82,7 +82,7 @@ setup, or running DeepORG server.
 ### 1. Configure a model
 
 The evaluated agent uses the provider configured under `agent`. For the demo,
-put one supported key in `./.env`:
+export one supported key in your shell.
 
 ```dotenv
 OPENAI_API_KEY=...

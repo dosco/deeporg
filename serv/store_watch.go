@@ -12,7 +12,7 @@ import (
 // which then restarts itself to load it. The others have to load it too, so
 // every server looks at the stored configuration's version every few seconds
 // and restarts itself when it is not the one it started with. The same check
-// is what makes `deeporg config import` take effect on a running server.
+// is what makes `deeporg config apply` take effect on a running server.
 
 // storeConfigCheckEvery is how often a running server looks for a newer
 // stored configuration.

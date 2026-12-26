@@ -5,7 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 
-	"github.com/dosco/graphjin/core/v3"
+	"github.com/dosco/graphjin/core/v4"
 )
 
 // Issue #445: limit and offset can come from variables on every SQL dialect.
@@ -16,7 +16,7 @@ func Example_queryWithLimitOffsetVariables() {
 		}
 	}`
 
-	conf := newConfig(&core.Config{DBType: dbType, DisableAllowList: true})
+	conf := newConfig(&core.Config{})
 	gj, err := core.NewGraphJin(conf, db)
 	if err != nil {
 		panic(err)
@@ -47,7 +47,7 @@ func Example_queryWithLimitVariableCappedAtDefaultLimit() {
 		}
 	}`
 
-	conf := newConfig(&core.Config{DBType: dbType, DisableAllowList: true, DefaultLimit: 2})
+	conf := newConfig(&core.Config{DefaultLimit: 2})
 	gj, err := core.NewGraphJin(conf, db)
 	if err != nil {
 		panic(err)

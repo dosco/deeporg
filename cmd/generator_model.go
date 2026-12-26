@@ -5,7 +5,7 @@ import (
 	"os"
 	"strings"
 
-	gjagent "github.com/dosco/graphjin/agent/v3"
+	gjagent "github.com/dosco/graphjin/agent/v4"
 	"github.com/spf13/cobra"
 )
 
@@ -167,7 +167,7 @@ func resolveRoleModelConfig(role, envPrefix string, flags generatorFlags, inheri
 	if os.Getenv(cfg.APIKeyEnv) == "" {
 		return gjagent.Config{}, "", fmt.Errorf("%s credential %s is not set", role, cfg.APIKeyEnv)
 	}
-	if err := gjagent.ValidateStructuredOutputMode(cfg.StructuredOutputMode, cfg.ResponseFormat); err != nil {
+	if err := gjagent.ValidateStructuredOutputMode(cfg.StructuredOutputMode); err != nil {
 		return gjagent.Config{}, "", err
 	}
 	if err := gjagent.ValidateServiceTier(cfg.ServiceTier); err != nil {

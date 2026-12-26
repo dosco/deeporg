@@ -6,9 +6,9 @@ import (
 	"net/http"
 	"strings"
 
-	gjagent "github.com/dosco/graphjin/agent/v3"
-	gjeval "github.com/dosco/graphjin/agent/v3/eval"
-	"github.com/dosco/graphjin/auth/v3"
+	gjagent "github.com/dosco/graphjin/agent/v4"
+	gjeval "github.com/dosco/graphjin/agent/v4/eval"
+	"github.com/dosco/graphjin/auth/v4"
 )
 
 // The scoring endpoint exists so a trainer running its own rollout loop grades

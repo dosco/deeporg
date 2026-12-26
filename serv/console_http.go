@@ -7,9 +7,9 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/dosco/graphjin/auth/v3"
-	"github.com/dosco/graphjin/core/v3"
-	"github.com/dosco/graphjin/core/v3/featurecap"
+	"github.com/dosco/graphjin/auth/v4"
+	"github.com/dosco/graphjin/core/v4"
+	"github.com/dosco/graphjin/core/v4/featurecap"
 )
 
 const consoleBootstrapSchemaVersion = "1"
@@ -21,23 +21,12 @@ type consoleBootstrapIdentity struct {
 	UserRef       string `json:"user_ref,omitempty"`
 	Role          string `json:"role"`
 	Authenticated bool   `json:"authenticated"`
-	// Suggested is a development identity the console may adopt when the
-	// browser has none. Advisory only: every authorization decision is still
-	// made from the request's own credentials.
-	Suggested *consoleSuggestedIdentity `json:"suggested,omitempty"`
 	// SignIn lists how the console can start a session on a server that
 	// only trusts JWTs, offered while the caller has none.
 	SignIn *consoleSignIn `json:"sign_in,omitempty"`
 	// Session is true when the caller is signed in by the console session
 	// cookie, so the console can offer to sign out.
 	Session bool `json:"session,omitempty"`
-}
-
-type consoleSuggestedIdentity struct {
-	UserID    string `json:"user_id"`
-	Role      string `json:"role,omitempty"`
-	AccountID string `json:"account_id,omitempty"`
-	Reason    string `json:"reason,omitempty"`
 }
 
 type consoleBootstrapScope struct {
@@ -53,11 +42,8 @@ type consoleBootstrapWorkspace struct {
 }
 
 type consoleBootstrapResponse struct {
-	AccountDirectory bool   `json:"account_directory,omitempty"`
-	SchemaVersion    string `json:"schema_version"`
-	// Service is "api" on an API service, where the console is a place to
-	// try queries and nothing else. It is empty on an agent server.
-	Service             string                      `json:"service,omitempty"`
+	AccountDirectory    bool                        `json:"account_directory,omitempty"`
+	SchemaVersion       string                      `json:"schema_version"`
 	Identity            consoleBootstrapIdentity    `json:"identity"`
 	Scope               consoleBootstrapScope       `json:"scope"`
 	Workspaces          []consoleBootstrapWorkspace `json:"workspaces"`
@@ -149,18 +135,6 @@ func (s1 *HttpService) apiV1ConsoleBootstrap(ns *string) http.Handler {
 			})
 		}
 
-		service := ""
-		if s.conf().Core.IsAPIService() {
-			// No agent, catalog or control plane here: the console offers
-			// the Workbench and the API reference.
-			service = "api"
-			workspaces = []consoleBootstrapWorkspace{{
-				ID:           "admin",
-				DefaultPath:  "/admin/workbench",
-				Capabilities: []string{},
-			}}
-		}
-
 		identity := consoleBootstrapIdentity{
 			Role:          role,
 			Authenticated: ctx.Value(core.UserIDKey) != nil,
@@ -173,12 +147,12 @@ func (s1 *HttpService) apiV1ConsoleBootstrap(ns *string) http.Handler {
 			}
 			identity.Session = consoleSessionsEnabled(s.conf()) && usesConsoleSession(r)
 		} else {
-			identity.Suggested = s.consoleSuggestedIdentity()
 			identity.SignIn = s.consoleSignInMethods()
 		}
 		scope := consoleBootstrapScope{Environment: effectiveMode(s.conf())}
 		if account, ok := ctx.Value(workspaceContextKey{}).(workspaceMembership); ok {
 			scope.AccountID = account.ID
+			identity.UserRef = safeArtifactIdentity(account.owner(), false)
 		}
 		if ns != nil {
 			scope.Namespace = *ns
@@ -209,12 +183,11 @@ func (s1 *HttpService) apiV1ConsoleBootstrap(ns *string) http.Handler {
 		_ = json.NewEncoder(w).Encode(consoleBootstrapResponse{
 			SchemaVersion:       consoleBootstrapSchemaVersion,
 			AccountDirectory:    ns == nil && s.workspaceDirectory != nil,
-			Service:             service,
 			Identity:            identity,
 			Scope:               scope,
 			Workspaces:          workspaces,
 			Features:            features,
-			MRRGuide:            ns == nil && !managedWorkspaceScope(workAccountID(ctx)) && s.mrrGuideEnabled(),
+			MRRGuide:            ns == nil && !additionalWorkspace(ctx) && s.mrrGuideEnabled(),
 			FirstRoutine:        ns == nil && auth.IsAuth(ctx) && s.canSetUpFirstRoutine(ctx),
 			RoutineTeamDelivery: ns == nil && auth.IsAuth(ctx) && s.canUseTeamReports(ctx),
 			Setup:               setup,
@@ -222,29 +195,6 @@ func (s1 *HttpService) apiV1ConsoleBootstrap(ns *string) http.Handler {
 			Manage:              manage,
 		})
 	})
-}
-
-// consoleSuggestedIdentity offers the operator identity this service seeds work
-// under, so a zero-configuration console starts inside the owner scope that
-// already has content instead of an empty one.
-//
-// It is offered only where the console could actually use it: header-trusting
-// development auth. Under JWT or in production the headers would be ignored, so
-// suggesting an identity there would be advertising something that cannot work.
-func (s *graphjinService) consoleSuggestedIdentity() *consoleSuggestedIdentity {
-	seed := s.operatorSeed
-	if seed == nil || strings.TrimSpace(seed.UserID) == "" {
-		return nil
-	}
-	if s.conf() == nil || s.conf().Serv.Production || !s.conf().Auth.Development {
-		return nil
-	}
-	return &consoleSuggestedIdentity{
-		UserID:    seed.UserID,
-		Role:      seed.consoleSeedRole(),
-		AccountID: seed.AccountID,
-		Reason:    "development operator this service seeds standing questions under",
-	}
 }
 
 func consoleReadableRoots(conf *Config, role string) []string {

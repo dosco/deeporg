@@ -1,8 +1,6 @@
-// Package openapi consumes OpenAPI 3 specifications dropped into a config
-// directory and exposes GET operations as remote-joinable fields and top-level
-// virtual tables. Explicitly allowlisted non-GET operations are exposed as
-// GraphQL mutations. It is the upstream-API counterpart to GraphJin's existing
-// remote_api resolver.
+// Package openapi consumes inline OpenAPI 3 documents from API sources.
+// It exposes GET operations as remote joins or virtual tables and explicitly
+// enabled non-GET operations as GraphQL mutations.
 package openapi
 
 import "time"
@@ -13,23 +11,15 @@ import "time"
 // as a GraphQL error instead of expiring the response socket first.
 const DefaultTimeout = 8 * time.Second
 
-// SpecConfig is the per-spec section a user adds to the GraphJin config
-// (keyed by spec filename without extension). Everything that cannot be
-// derived from the OpenAPI document itself lives here: credentials, base
-// URL overrides, DB-to-API join wiring, concurrency caps.
-//
-// Fields are intentionally permissive at parse time; validation happens in
-// the loader after the spec has been parsed and operations classified, so
-// errors can be reported in terms of operationIds the user recognises.
+// SpecConfig binds a document to its credentials, joins and operation overrides.
+// The enclosing API source assigns the name used for authorization.
 type SpecConfig struct {
 	// SourceName is set internally while sources[] is normalized. It is not a
 	// user-configurable field: authorization must always use the owning source
 	// entry rather than data supplied inside a spec config.
 	SourceName string `mapstructure:"-" json:"-" yaml:"-"`
 
-	// BaseURL overrides the spec's servers[0].url. Useful when the spec
-	// hard-codes a sandbox/prod URL that doesn't match the deployment, or
-	// when env-var interpolation is needed (e.g. https://${IS_ACCOUNT}...).
+	// BaseURL overrides the first URL in the supplied document.
 	BaseURL string `mapstructure:"base_url" json:"base_url" yaml:"base_url"`
 
 	// Auth carries credentials and the auth flow shape. One AuthConfig per
@@ -62,23 +52,19 @@ type SpecConfig struct {
 	MaxRequestBytes  int64 `mapstructure:"max_request_bytes" json:"max_request_bytes" yaml:"max_request_bytes"`
 	MaxResponseBytes int64 `mapstructure:"max_response_bytes" json:"max_response_bytes" yaml:"max_response_bytes"`
 
-	// Document holds the OpenAPI document itself, as YAML or JSON. It lets a
-	// remote client add an API source through gj_config without access to the
-	// server's specs directory. It takes precedence over a file with the
-	// same key in specs_dir.
+	// Document holds the inline OpenAPI specification in YAML or JSON. External file references are disabled.
 	Document string `mapstructure:"document" json:"document,omitempty" yaml:"document,omitempty" jsonschema:"title=OpenAPI Document"`
 }
 
 // AuthConfig describes how outgoing requests to the upstream are authenticated.
 // Scheme selects which set of fields is meaningful — the others are ignored.
 //
-// All credential-bearing string fields support GraphJin's standard ${VAR}
-// env-var expansion at load time.
+// The service resolves stored credentials before building the registry.
 type AuthConfig struct {
 	// Scheme: bearer | basic | api_key | oauth2_client_credentials | token_exchange
 	Scheme string `mapstructure:"scheme" json:"scheme" yaml:"scheme"`
 
-	// Bearer: use either a static/env-supplied token or TokenFromRequest.
+	// Bearer: use either a supplied token or TokenFromRequest.
 	// GraphQL and HTTP MCP forward only explicitly configured credential headers.
 	Token            string            `mapstructure:"token" json:"token" yaml:"token" jsonschema_extras:"x-graphjin-sensitive=secret"`
 	TokenFromRequest *TokenFromRequest `mapstructure:"token_from_request" json:"token_from_request" yaml:"token_from_request"`
@@ -122,8 +108,6 @@ type TokenFromRequest struct {
 }
 
 // TokenExchangeRequest describes the POST shape used by token_exchange auth.
-// Body values participate in env-var expansion so credentials never appear
-// in the config file directly.
 type TokenExchangeRequest struct {
 	Method     string                 `mapstructure:"method" json:"method" yaml:"method"`                // default POST
 	BodyFormat string                 `mapstructure:"body_format" json:"body_format" yaml:"body_format"` // "json" | "form"
@@ -268,13 +252,4 @@ func cloneAuthValue(value interface{}) interface{} {
 type ConcurrencyConfig struct {
 	MaxConcurrent   int `mapstructure:"max_concurrent" json:"max_concurrent" yaml:"max_concurrent"`
 	RateLimitPerSec int `mapstructure:"rate_limit_per_second" json:"rate_limit_per_second" yaml:"rate_limit_per_second"`
-}
-
-// LoaderOptions controls discovery of spec files. SpecsDir defaults to
-// "./config/specs" when empty. The loader reads every *.yaml/*.yml file
-// in that directory non-recursively.
-type LoaderOptions struct {
-	SpecsDir          string
-	DefaultSourceName string
-	RequireSource     bool
 }

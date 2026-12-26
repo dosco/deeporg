@@ -38,7 +38,7 @@ paths:
 `, srv.URL)
 	for _, override := range []string{"", srv.URL + "/v1"} {
 		t.Run(override, func(t *testing.T) {
-			loaded, err := Load(LoaderOptions{SpecsDir: t.TempDir()}, map[string]SpecConfig{"widgets": {Document: document, BaseURL: override}}, nil)
+			loaded, err := loadTestSpecs(map[string]SpecConfig{"widgets": {Document: document, BaseURL: override}}, nil)
 			if err != nil {
 				t.Fatal(err)
 			}

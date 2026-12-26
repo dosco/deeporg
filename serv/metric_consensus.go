@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	gjagent "github.com/dosco/graphjin/agent/v3"
+	gjagent "github.com/dosco/graphjin/agent/v4"
 )
 
 // A policy lists the domain owners. It never authorizes an administrator
@@ -54,7 +54,7 @@ type metricConsensus struct {
 // A four-element key cannot collide with the three-element team scope,
 // even when the identity provider uses a team named "organization".
 func organizationScope(ctx context.Context, ns string) string {
-	account, _ := identityVarString(ctx, "account_id")
+	account := workAccountID(ctx)
 	return reviewKey("organization", account, ns, "metrics")
 }
 

@@ -25,7 +25,7 @@ deeporg serve --demo --path examples/pcb-fab
 Or from this repository checkout:
 
 ```bash
-GO_ENV=agentic go run ./cmd serve --demo --path examples/pcb-fab
+go run ./cmd serve --demo --path examples/pcb-fab
 ```
 
 Run the smoke suite:

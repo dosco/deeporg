@@ -14,7 +14,7 @@ sources:
     kind: database
     type: postgres
     default: true
-    connection_string: ${DATABASE_URL}
+    connection_string: postgres://reader@db.example.com/app
     schema: public
     max_open_conns: 25
     max_idle_conns: 5
@@ -31,21 +31,23 @@ CodeSQL is not a `kind: database` source. Declare source-code indexes with `kind
 
 ## Connection pools and TLS
 
-Use pool options to bound database concurrency and TLS options for secure connections. Prefer environment variables for secrets and connection strings.
+Use pool options to bound database concurrency and TLS options for secure connections. Supply the connection string and PEM text through protected input. DeepORG stores these values encrypted and uses a reference for each in the [settings](/configure/how-it-works/).
 
 ```yaml
 sources:
   - name: warehouse
     kind: database
     type: snowflake
-    connection_string: ${SNOWFLAKE_DSN}
-    private_key_path: ${SNOWFLAKE_KEY_PATH}
-    key_passphrase: ${SNOWFLAKE_KEY_PASSPHRASE}
+    connection_string: reader@acme/analytics/public?warehouse=compute_wh&account=acme
+    private_key_pem: |
+      -----BEGIN PRIVATE KEY-----
+      ...
+      -----END PRIVATE KEY-----
 
   - name: sqlserver
     kind: database
     type: mssql
-    connection_string: ${MSSQL_DSN}
+    connection_string: sqlserver://reader@db.example.com:1433?database=app
     encrypt: true
     trust_server_certificate: false
 ```
@@ -60,8 +62,8 @@ sources:
     kind: database
     type: redshift
     connection_string: redshift://warehouse.example.com:5439/analytics
-    user: ${REDSHIFT_USER}
-    password: ${REDSHIFT_PASSWORD}
+    user: example-redshift-user
+    password: example-redshift-password
     read_only: true
 ```
 
@@ -77,7 +79,7 @@ sources:
     kind: database
     type: databricks
     connection_string: databricks://workspace.cloud.databricks.com/WAREHOUSE_ID?catalog=main&schema=analytics
-    password: ${DATABRICKS_TOKEN}
+    password: example-databricks-token
     read_only: true
 ```
 
@@ -116,4 +118,4 @@ relationships:
 For multi-database mode, root fields can be merged from several databases in one response, while nested database joins extract parent keys and replace the child placeholder query with a source-specific child query.
 
 {{< verified by="TestMultiDBConfigInConfig" file="core/multidb_test.go" line="113" >}}
-{{< verified by="TestParseDBConfig_SnowflakeConnectionString" file="serv/mcp_test.go" line="1847" >}}
+{{< verified by="TestInitSnowflake_UsesConnectionString" file="serv/db_test.go" line="208" >}}

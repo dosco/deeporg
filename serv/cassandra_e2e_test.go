@@ -9,7 +9,7 @@ import (
 	"time"
 
 	"github.com/dosco/graphjin/cassandradriver"
-	"github.com/dosco/graphjin/core/v3"
+	"github.com/dosco/graphjin/core/v4"
 	"github.com/gocql/gocql"
 )
 
@@ -58,9 +58,8 @@ func TestCassandraEndToEnd(t *testing.T) {
 	defer db.Close()
 
 	conf := &core.Config{
-		DBType:           "cassandra",
-		DisableAllowList: true,
-		DefaultBlock:     false,
+		Sources:      []core.SourceConfig{{Name: "default", Kind: "database", Type: "cassandra", Access: core.SourceAccessConfig{Read: "public"}}},
+		DefaultBlock: false,
 		Tables: []core.Table{
 			{Name: "posts", Columns: []core.Column{{Name: "user_id", ForeignKey: "users.id"}}},
 		},

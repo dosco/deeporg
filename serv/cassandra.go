@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/dosco/graphjin/cassandradriver"
-	"github.com/dosco/graphjin/core/v3"
 	"github.com/gocql/gocql"
 )
 
@@ -17,8 +16,8 @@ import (
 // Connection auth is standard username/password (service-specific credentials for
 // Amazon Keyspaces); request authorization is handled by GraphJin's source-mode
 // access controls, not the driver.
-func initCassandra(conf *Config, openDB, useTelemetry bool, fs core.FS) (*dbConf, error) {
-	cluster, keyspace, err := newCassandraCluster(&conf.DB, fs)
+func initCassandra(conf *Config, openDB, useTelemetry bool) (*dbConf, error) {
+	cluster, keyspace, err := newCassandraCluster(&conf.DB)
 	if err != nil {
 		return nil, err
 	}
@@ -35,7 +34,7 @@ func initCassandra(conf *Config, openDB, useTelemetry bool, fs core.FS) (*dbConf
 
 // newCassandraCluster assembles a production-tuned gocql.ClusterConfig. Split out
 // so the TLS / auth / tuning path is unit-testable without a live cluster.
-func newCassandraCluster(db *Database, fs core.FS) (*gocql.ClusterConfig, string, error) {
+func newCassandraCluster(db *Database) (*gocql.ClusterConfig, string, error) {
 	hosts := cassandraHosts(db)
 	if len(hosts) == 0 {
 		return nil, "", fmt.Errorf("cassandra requires a host or connection string")
@@ -62,7 +61,7 @@ func newCassandraCluster(db *Database, fs core.FS) (*gocql.ClusterConfig, string
 
 	// TLS (Amazon Keyspaces requires it on port 9142 with the Amazon/Starfield CA).
 	if db.EnableTLS {
-		tlsCfg, err := cassandraTLS(db, fs)
+		tlsCfg, err := cassandraTLS(db)
 		if err != nil {
 			return nil, "", err
 		}
@@ -124,7 +123,7 @@ func cassandraConsistency(s string) gocql.Consistency {
 	}
 }
 
-func cassandraTLS(db *Database, fs core.FS) (*tls.Config, error) {
+func cassandraTLS(db *Database) (*tls.Config, error) {
 	// Start from system roots — the Amazon/Starfield CA that Keyspaces presents is
 	// already trusted there — and append a custom server_cert if provided.
 	pool, err := x509.SystemCertPool()
@@ -132,15 +131,7 @@ func cassandraTLS(db *Database, fs core.FS) (*tls.Config, error) {
 		pool = x509.NewCertPool()
 	}
 	if db.ServerCert != "" {
-		var pem []byte
-		if strings.Contains(db.ServerCert, pemSig) {
-			pem = []byte(strings.ReplaceAll(db.ServerCert, `\n`, "\n"))
-		} else if fs != nil {
-			pem, err = fs.Get(db.ServerCert)
-			if err != nil {
-				return nil, fmt.Errorf("cassandra tls: %w", err)
-			}
-		}
+		pem := []byte(strings.ReplaceAll(db.ServerCert, `\n`, "\n"))
 		if len(pem) > 0 && !pool.AppendCertsFromPEM(pem) {
 			return nil, fmt.Errorf("cassandra tls: failed to append server_cert")
 		}

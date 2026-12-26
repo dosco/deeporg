@@ -4,7 +4,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/dosco/graphjin/core/v3"
+	"github.com/dosco/graphjin/core/v4"
 )
 
 // First questions for the agent page, drawn from the tables that are

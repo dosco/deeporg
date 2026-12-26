@@ -10,8 +10,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/dosco/graphjin/auth/v3"
-	"github.com/dosco/graphjin/core/v3"
+	"github.com/dosco/graphjin/auth/v4"
+	"github.com/dosco/graphjin/core/v4"
 )
 
 // Answer feedback. A person marks an agent answer in a thread as helpful or
@@ -91,7 +91,7 @@ func (h artifactControlPlane) upsertFeedback(ctx context.Context, root core.Mana
 		return nil, err
 	}
 	now := time.Now().UTC().Format(time.RFC3339Nano)
-	accountID, _ := identityVarString(ctx, "account_id")
+	accountID := workAccountID(ctx)
 	input := map[string]any{
 		"id": id, "name": messageID, "kind": artifactKindFeedback, "path": "", "source": "database",
 		"visibility": "user", "read_only": false, "account_id": accountID, "owner_id": actorID,
@@ -131,7 +131,7 @@ func (s *graphjinService) feedbackAnswer(ctx context.Context, ownerID, messageID
 	if err != nil {
 		return nil, err
 	}
-	accountID, _ := identityVarString(ctx, "account_id")
+	accountID := workAccountID(ctx)
 	if len(rows) == 0 || !matchesThreadOwner(rows[0], ownerID, accountID) || stringMapValue(rows[0], "role") != "assistant" {
 		return nil, errFeedbackMessageNotFound
 	}
@@ -211,7 +211,7 @@ func (s *graphjinService) listFeedback(ctx context.Context) ([]map[string]any, e
 		return nil, nil
 	}
 	admin := s.identityRoleIsAdmin(ctx)
-	accountID, _ := identityVarString(ctx, "account_id")
+	accountID := workAccountID(ctx)
 	args := `where: { kind: { eq: "feedback" }, owner_id: { eq: $owner_id }, account_id: { eq: $thread_account } }`
 	vars := map[string]any{"owner_id": ownerID, "thread_account": accountID}
 	if admin {

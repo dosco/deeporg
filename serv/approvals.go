@@ -13,9 +13,9 @@ import (
 	"strings"
 	"time"
 
-	gjagent "github.com/dosco/graphjin/agent/v3"
-	"github.com/dosco/graphjin/auth/v3"
-	"github.com/dosco/graphjin/core/v3"
+	gjagent "github.com/dosco/graphjin/agent/v4"
+	"github.com/dosco/graphjin/auth/v4"
+	"github.com/dosco/graphjin/core/v4"
 )
 
 // Write approvals. With agent.write_approval required, the data agent never
@@ -254,7 +254,7 @@ func (r *serviceAgentRuntime) ProposeWrite(ctx context.Context, args map[string]
 
 	summary := approvalSummary(actions, table, preview)
 	role := runtimeRoleClass(ctx)
-	accountID, _ := identityVarString(ctx, "account_id")
+	accountID := workAccountID(ctx)
 	hash := approvalHash(query, varsJSON, namespace, ownerID, role)
 	ref := runThreadFrom(ctx)
 	now := time.Now().UTC()
@@ -449,9 +449,9 @@ func (s *graphjinService) approvalDryRunTarget(ctx context.Context, query, varsJ
 // dryRunDatabaseKind is a configured database's engine, or false for a
 // managed or unknown one.
 func (s *graphjinService) dryRunDatabaseKind(database string) (string, bool) {
-	dbConf, ok := s.conf().Core.Databases[database]
-	if !ok && len(s.conf().Core.Databases) == 0 {
-		dbConf = core.DatabaseConfig{Type: s.conf().Core.DBType}
+	dbConf, ok := s.conf().Core.Resolved.Databases[database]
+	if !ok && len(s.conf().Core.Resolved.Databases) == 0 {
+		dbConf = core.DatabaseConfig{Type: s.conf().Core.Resolved.DBType}
 		ok = true
 	}
 	if !ok || dbConf.ManagedType != "" {
@@ -702,7 +702,7 @@ func (s *graphjinService) decideApproval(ctx context.Context, id, decision, expe
 	// more than the agent could do itself.
 	execCtx := ctx
 	if runAs := stringMapValue(row, "run_as_id"); runAs != "" {
-		execCtx = s.ownerContext(ctx, runAs, stringMapValue(row, "run_as_role"), stringMapValue(row, "account_id"))
+		execCtx = s.runOwnerContext(ctx, stringMapValue(row, "owner_id"), stringMapValue(row, "run_as_role"), stringMapValue(row, "account_id"), runAs)
 	}
 	execCtx = withAgentCaller(execCtx)
 	if !configChange {
@@ -884,7 +884,7 @@ func (s *graphjinService) runApprovalTurn(ctx context.Context, row map[string]an
 		// service identity, as the run that proposed the write did.
 		ownerRole = "user"
 		runAs = func(c context.Context) context.Context {
-			return withRunOrigin(s.ownerContext(c, origin.RunAsID, origin.RunAsRole, accountID), origin)
+			return withRunOrigin(s.runOwnerContext(c, stringMapValue(row, "owner_id"), origin.RunAsRole, accountID, origin.RunAsID), origin)
 		}
 	}
 	ownerCtx := withRunOrigin(s.ownerContext(ctx, stringMapValue(row, "owner_id"), ownerRole, accountID), origin)

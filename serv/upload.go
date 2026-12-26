@@ -17,7 +17,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/dosco/graphjin/core/v3/fstable"
+	"github.com/dosco/graphjin/core/v4/fstable"
 )
 
 // defaultMaxUploadSize is the fallback total body limit for multipart

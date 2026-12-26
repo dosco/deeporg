@@ -14,7 +14,7 @@ Start with [Choosing Watches, Flows, and Workflows](/agentic/watch-automation/) 
 
 ## Defaults and overrides
 
-Watches persist through the [artifact store](/agentic/artifacts/). In `dev` and `agentic` modes both are enabled automatically, and the watch runner defaults to `all`; no application subscription starts until an active, approved watch exists.
+Watches live in the [managed store](/agentic/artifacts/). The runner starts when an active, approved watch needs it.
 
 Use configuration only to opt out or choose which replicas evaluate:
 
@@ -235,14 +235,14 @@ POST   /api/v1/watches/cleanup-preview
 POST   /api/v1/watches/cleanup-apply
 ```
 
-Cleanup preview groups candidates by `expired_ephemeral`, `disabled_stale`, `errored_stale`, `orphaned_events`, `retention_events`, and `orphaned_saved_queries`. Cleanup apply requires the dry-run token plus explicit IDs (`watch_ids`, `event_ids`, `artifact_ids`) or allowed reason filters. Broad durable watch deletion is refused unless the caller selects watch IDs explicitly.
+Cleanup preview shows expired watches, stale watches, orphaned events and events beyond their retention period. Check the list before applying the cleanup.
 
-Creating a watch in dev mode registers its named subscription as a `saved_query` artifact for catalog discovery. Deleting the watch removes that artifact again unless another watch still references the same query name, and `orphaned_saved_queries` sweeps up subscription saved queries that no longer match any watch (rows left behind by older releases included). Saved queries with `query` or `mutation` operations are never cleanup candidates.
+An inline subscription belongs to its watch and never creates a saved query. A watch can also reference a subscription that its owner saved in the database. Deleting the watch leaves that subscription intact.
 
 {{< verified by="TestWatchCleanupPreviewAndApplyScopesDurableDeletion" file="serv/watches_test.go" line="1142" >}}
 {{< verified by="TestWatchRESTWrappersCRUDAndUnseenEvents" file="serv/watches_test.go" line="1210" >}}
-{{< verified by="TestDeleteWatchRemovesRegisteredSavedQueryArtifact" file="serv/watches_test.go" line="965" >}}
-{{< verified by="TestWatchCleanupSweepsOrphanedSavedQueryArtifacts" file="serv/watches_test.go" line="1023" >}}
+{{< verified by="TestInlineWatchNeverCreatesSavedQueryArtifact" file="serv/watches_test.go" line="965" >}}
+{{< verified by="TestDeleteWatchPreservesSavedQueryNameArtifact" file="serv/watches_test.go" line="1023" >}}
 
 ## Delivery
 

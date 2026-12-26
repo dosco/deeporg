@@ -2,26 +2,21 @@ package serv
 
 import (
 	"context"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 
-	gjagent "github.com/dosco/graphjin/agent/v3"
+	gjagent "github.com/dosco/graphjin/agent/v4"
 )
 
 func TestAgentSelectionEnvironmentAndValidation(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "dev.yml")
-	if err := os.WriteFile(path, []byte("app_name: selection-test\nhost_port: 0.0.0.0:8080\nsources: []\n"), 0600); err != nil {
-		t.Fatal(err)
-	}
+	document := "app_name: selection-test\nhost_port: 0.0.0.0:8080\nsources: []\n"
 	t.Setenv("GJ_AGENT_SELECTION_ENABLED", "true")
 	t.Setenv("GJ_AGENT_SELECTION_PROVIDER", "typesafe")
 	t.Setenv("GJ_AGENT_SELECTION_MODEL", "jev-latest")
 	t.Setenv("GJ_AGENT_SELECTION_API_KEY_ENV", "JEV_API_KEY")
 	t.Setenv("GJ_AGENT_SELECTION_MODE", "catalog")
 	t.Setenv("GJ_AGENT_SELECTION_CONCURRENCY", "2")
-	conf, err := ReadInConfig(path)
+	conf, err := NewConfig(document, "yaml")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -31,24 +26,24 @@ func TestAgentSelectionEnvironmentAndValidation(t *testing.T) {
 	}
 	t.Setenv("GJ_AGENT_SELECTION_ENABLED", "false")
 	t.Setenv("GJ_AGENT_SELECTION_REVIEWS", "true")
-	conf, err = ReadInConfig(path)
+	conf, err = NewConfig(document, "yaml")
 	if err != nil || conf.Agent.Selection.Enabled || !conf.Agent.Selection.Reviews {
 		t.Fatal("review selection should be independent", err)
 	}
 	t.Setenv("GJ_AGENT_SELECTION_API_KEY_ENV", "")
-	if _, err := ReadInConfig(path); err == nil {
+	if _, err := NewConfig(document, "yaml"); err == nil {
 		t.Fatal("review selector inherited execution key")
 	}
 	t.Setenv("GJ_AGENT_SELECTION_API_KEY_ENV", "JEV_API_KEY")
 	t.Setenv("GJ_AGENT_SELECTION_ENABLED", "true")
 	t.Setenv("GJ_AGENT_SELECTION_REVIEWS", "false")
 	t.Setenv("GJ_AGENT_SELECTION_CONCURRENCY", "17")
-	if _, err := ReadInConfig(path); err == nil {
+	if _, err := NewConfig(document, "yaml"); err == nil {
 		t.Fatal("invalid concurrency accepted")
 	}
 	t.Setenv("GJ_AGENT_SELECTION_CONCURRENCY", "2")
 	t.Setenv("GJ_AGENT_SELECTION_PROVIDER", "")
-	if _, err := ReadInConfig(path); err == nil {
+	if _, err := NewConfig(document, "yaml"); err == nil {
 		t.Fatal("enabled selector inherited execution provider")
 	}
 }

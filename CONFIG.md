@@ -1,414 +1,77 @@
-# GraphJin Configuration Reference
-
-This document provides a comprehensive reference for all GraphJin configuration options. GraphJin uses YAML or JSON configuration files that can be customized for different environments.
+# DeepORG 4 configuration
 
 ## How configuration works
 
-This file is the exhaustive field reference. If you want the mental model first — what the config file is, how values are resolved across layers, and every way to change it without memorizing keys — read [How Configuration Works](https://deeporg.io/configure/how-it-works/). In short:
+DeepORG starts a multi-user agent server. Use an empty SQLite or PostgreSQL store for version 4. Keep version 3 and its database separate. There is no migration, file-based project loader, API-only mode or development mode.
 
-- **One file, two halves.** The file configures both the query **engine** (`sources`, `tables`, `roles`, …) and the **server** around it (`auth`, `rate_limiter`, `redis`, `caching`, `agent`, …). Engine changes reload in place; most server changes need a restart.
-- **Layered overrides** (later wins): built-in defaults → inherited parent (`inherits:`) → your file → `GJ_*`/`SJ_*` environment variables → dev-mode auto-enables.
-- **Many ways to change it**, not just editing YAML:
-  - Editor autocomplete via a `# yaml-language-server: $schema=./config.schema.json` modeline (scaffolded automatically).
-  - The `deeporg config` CLI — `get`, `set`, `unset`, `explain`, `validate`, `schema`, `docs` — offline and comment-preserving.
-  - The built-in agent, for an admin (natural-language config recipes): it proposes a change, held for the admin's approval. In dev, the API-only service, the `get_current_config` / `validate_config` / `update_current_config` MCP tools.
-  - The `gj_config` GraphQL control plane (reflects both halves, secrets redacted).
+See [Accounts](https://deeporg.io/start/accounts/) for what to recreate. Go applications that embed the compiler should use the [version 4 Go API](docs/GO.md).
 
-Run `deeporg config docs` (or `deeporg serve new`) for the annotated example templates that document every option inline.
+| Variable | What it does |
+| --- | --- |
+| `DEEPORG_SECRET_KEY` | Required. Supply the same secret of at least 32 characters on every start and every replica. |
+| `DEEPORG_STORE` | A SQLite database path or a PostgreSQL connection string. The default is `~/.deeporg/store.db`. Relative paths start in the process working directory. |
+| `DEEPORG_HOME` | Sets the directory for the default SQLite store when `DEEPORG_STORE` is unset. |
+| `DEEPORG_LISTEN` | The address and port. The local default is `127.0.0.1:8080`. The server image listens on all interfaces. |
+| `DEEPORG_LOG_LEVEL` | Sets the startup log level. The default is `warn`. |
+| `DEEPORG_NO_BROWSER` | Set this on a server to skip opening a browser. |
 
-## Table of Contents
+Generate a secret once with `openssl rand -hex 32`. Save the result in a secret manager and have it supply `DEEPORG_SECRET_KEY` to the process. Keep a backup of both the database and the key. Losing the key makes the encrypted settings unreadable.
 
-- [Introduction](#introduction)
-- [What Changed: Database vs Sources](#what-changed-database-vs-sources)
-- [Quick Start](#quick-start)
-- [Sources Mode](#sources-mode)
-- [Service Configuration](#service-configuration)
-- [Database Configuration](#database-configuration)
-- [Metadata Graph Configuration](#metadata-graph-configuration)
-- [Authentication Configuration](#authentication-configuration)
-- [Core Compiler Configuration](#core-compiler-configuration)
-- [Security & Admin Configuration](#security--admin-configuration)
-- [Rate Limiting](#rate-limiting)
-- [MCP Configuration](#mcp-configuration)
-- [Agent Configuration](#agent-configuration)
-- [Agent Environment Configuration](#agent-environment-configuration)
-- [Task Configuration](#task-configuration)
-- [Thread and Memory Configuration](#thread-and-memory-configuration)
-- [Redis Configuration](#redis-configuration)
-- [Discovery Cache and Semantic Catalog Search](#discovery-cache-and-semantic-catalog-search)
-- [Caching Configuration](#caching-configuration)
-- [Uploads Configuration](#uploads-configuration)
-- [Filesystems Configuration](#filesystems-configuration)
-- [Federation Configuration](#federation-configuration)
-- [Schema Configuration](#schema-configuration)
-- [OpenAPI Integration](#openapi-integration)
-- [Role-Based Access Control](#role-based-access-control)
-- [Multi-Database Configuration](#multi-database-configuration)
-- [Environment Variables Reference](#environment-variables-reference)
-- [Complete Examples](#complete-examples)
+## Run it on a server
 
----
-
-## Introduction
-
-### Config File Formats
-
-GraphJin supports both YAML and JSON configuration files:
-- `config/dev.yml` - Development configuration
-- `config/prod.yml` - Production configuration
-- `config/agentic.yml` - Agentic deployment configuration
-- `config/dev.json` - JSON format alternative
-
-### Environment-Based Config Selection
-
-GraphJin automatically selects the configuration file based on the `GO_ENV` environment variable:
-
-| GO_ENV Value | Config File |
-|-------------|-------------|
-| `development`, `dev`, or empty | `dev.yml` |
-| `production`, `prod` | `prod.yml` |
-| `agentic`, `agent` | `agentic.yml` |
-| `staging`, `stage` | `stage.yml` |
-| `testing`, `test` | `test.yml` |
-| Other values | `{value}.yml` |
-
-There are two servers. `mode: agentic` is the agent server. `mode: api` (also written `prod`) is the API service: GraphQL and REST over saved queries, with no agent, catalog or MCP server. In the API service, `production: false` saves each query you run under its name, replacing the earlier one, and `production: true` serves only the saved queries. `mode: dev` is an agent server with sign-in off, which the demos and tests use.
-
-Every config file must have a `sources:` block; a file without one is refused with the block to add.
-
-The selected config name also supplies the default `mode` when the file sets none: `dev.yml` defaults to `mode: dev`, `prod.yml` defaults to `mode: api`, and `agentic.yml` defaults to `mode: agentic`. A project made by `deeporg serve new` sets `mode: api` in `dev.yml` and `prod.yml`. `agentic.yml` is required for `GO_ENV=agentic`; use `inherits: prod` inside `agentic.yml` when an agentic deployment should reuse production settings.
-
-### Config Inheritance
-
-Use the `inherits` field to inherit configuration from another file, allowing you to override only specific values:
-
-```yaml
-# prod.yml - inherits all settings from dev.yml and overrides specific ones
-inherits: dev
-
-production: true
-log_level: "warn"
-web_ui: false
-```
-
-### Environment Variable Overrides
-
-Configuration values can be overridden using environment variables with the `GJ_` or `SJ_` prefix:
+With the secret supplied by your service manager, a single server can use a persistent SQLite volume.
 
 ```bash
-# Override database host
-export GJ_DATABASE_HOST=mydb.example.com
-
-# Override database port
-export GJ_DATABASE_PORT=5433
+export DEEPORG_STORE=/var/lib/deeporg/store.db
+export DEEPORG_LISTEN=127.0.0.1:8080
+deeporg serve
 ```
 
----
+For multiple servers, set `DEEPORG_STORE` to the same PostgreSQL address and supply the same secret to every instance. Put HTTPS in front of the service before inviting your team. Treat the first setup link as a password.
 
-## What Changed: Database vs Sources
+## Administration
 
-Use the legacy `database:` / `databases:` shape only for database-only configs that do not define `sources:`. Once `sources:` is present, every graph provider is declared as a source and tables point at `tables[].source` instead of `tables[].database`.
+Use **Admin → Setup** to connect sources, choose the model and manage people. The store holds the encrypted configuration, model credentials, local accounts and memberships. [Identity and access](docs/IDENTITY.md) covers verified source identities, account grants and revocation.
 
-**Old / legacy database-only config:**
+Run `deeporg config export` with the same environment as the server. It prints YAML with `gjsecret://` references for source credentials. Keep the output private. It can still contain internal addresses, access rules and other sensitive settings.
 
-```yaml
-databases:
-  app:
-    type: postgres
-    connection_string: ${APP_DATABASE_URL}
+To set a source credential, supply its value through a protected input to `deeporg config apply`. For TLS, provide PEM text in `server_cert`, `client_cert` and `client_key`. Snowflake takes `private_key_pem` and an optional `key_passphrase`. DeepORG encrypts each credential in the installation database and puts a reference in the settings. The connector receives the value when it opens the source.
 
-  analytics:
-    type: snowflake
-    connection_string: ${ANALYTICS_DSN}
+Keep references unchanged when editing other settings. To rotate a credential, replace its reference with the new value. Changing a source name, destination or connection string requires supplying the associated credentials again. Removed or replaced references stop working. Back up the database and keep `DEEPORG_SECRET_KEY` separately. An export alone cannot restore credentials.
 
-tables:
-  - name: users
-    database: app
+`deeporg config apply` reads a complete replacement from standard input, validates it and checks the store version before writing. If another administrator changes settings during the edit, export the current settings again before retrying. Restart the server to pick up a replacement made from the command line.
 
-  - name: events
-    database: analytics
-```
+A replacement cannot change the installation address, signing credentials, authentication policy or store location. Supplying a partial document can remove settings that you omit. For a single change, use Setup.
 
-**New / sources config, shown as `agentic.yml`:**
+## Queries and artifacts
 
-```yaml
-sources:
-  - name: app
-    kind: database
-    type: postgres
-    connection_string: ${APP_DATABASE_URL}
-    default: true
+Every installed query runs as a verified member. The account path is `/api/v1/accounts/{account_id}/graphql`. The unprefixed endpoint uses the login’s home account. The server compiles the text supplied on each request. A name neither saves the operation nor restricts what can run. Role permissions, source access, row rules and explicit approvals govern access.
 
-  - name: analytics
-    kind: database
-    type: snowflake
-    connection_string: ${ANALYTICS_DSN}
+Use `gj_artifacts` to explicitly save a personal query or fragment. Workflows, scheduled queries and verification checks use the same account and owner. Removing a membership stops the background work from continuing under that grant. File connectors still read their configured business data. DeepORG does not scan those files for configuration, scripts or query definitions.
 
-tables:
-  - name: users
-    source: app
+## Using this reference
 
-  - name: events
-    source: analytics
-```
+YAML examples show parts of the stored document. A `config apply` replaces the entire document. Set the installation key and address in the process environment. Do not put them in the document. Database connection details may contain secrets.
 
-Canonical source kinds are `database`, `code`, `file`, and `api`. System roots and workflows are built-in features, not sources. Old implementation names such as `sql`, `codesql`, `filesystem`, `openapi`, `graphjin`, `workflow`, and `workflows` are rejected with errors that name the replacement.
+## Sources
 
-Use `mode: agentic` or `GO_ENV=agentic` for deployments where authenticated company users interact with GraphJin through an approved agent. Agentic mode applies production-oriented source and control-plane defaults, enables safe discovery and approved workflow execution by default, and keeps detailed security/config/workflow-code surfaces blocked unless explicitly enabled with feature capabilities. Existing `production: true` configs still work and imply `mode: prod` when `mode` is omitted.
+DeepORG uses `sources` for every database, code index, file collection, and API. New installations start with `sources: []`. Setup adds a source when you connect your first database.
 
----
+DeepORG 4 rejects the former `database`, `databases`, `db_type`, `filesystems`, `openapi`, `metadata`, `catalog` and `roles_query` settings. Use `identity.query` for role lookups and `system.capabilities` for the catalog.
 
-## Quick Start
-
-### Minimal Development Configuration
-
-```yaml
-app_name: "My App Development"
-host_port: 0.0.0.0:8080
-web_ui: true
-production: false
-
-database:
-  type: postgres
-  host: localhost
-  port: 5432
-  dbname: myapp_development
-  user: postgres
-  password: ""
-```
-
-### Minimal Production Configuration
-
-```yaml
-inherits: dev
-
-app_name: "My App Production"
-mode: prod
-web_ui: false
-log_level: "warn"
-log_format: "json"
-auth_fail_block: true
-
-database:
-  dbname: myapp_production
-```
-
-### MCP Client Connection Quick Reference
-
-For local development, the GraphJin helper is the easiest way to add GraphJin to
-Codex or Claude. It normalizes the URL to `/api/v1/mcp`, probes the server, and
-uses the right native URL or local proxy config:
-
-```bash
-deeporg mcp add codex
-deeporg mcp add claude
-```
-
-Native MCP clients can also connect directly to GraphJin's Streamable HTTP
-endpoint:
-
-```bash
-codex mcp add graphjin --url http://localhost:8080/api/v1/mcp
-claude mcp add --transport http graphjin http://localhost:8080/api/v1/mcp
-```
-
-Hosted GraphJin should use HTTPS and can advertise MCP OAuth metadata when
-`mcp.oauth.enabled: true`:
-
-```bash
-codex mcp add graphjin --url https://graphjin.example.com/api/v1/mcp
-claude mcp add --transport http graphjin https://graphjin.example.com/api/v1/mcp
-```
-
-```yaml
-auth:
-  type: jwt
-  jwt:
-    secret: "" # Set GJ_AUTH_JWT_SECRET
-
-auth_login:
-  enabled: true
-  oidc:
-    issuer_url: https://accounts.google.com
-    client_id: "" # Set GJ_AUTH_LOGIN_OIDC_CLIENT_ID
-    client_secret: "" # Set GJ_AUTH_LOGIN_OIDC_CLIENT_SECRET
-
-mcp:
-  oauth:
-    enabled: true
-    mode: builtin
-    scopes: ["mcp"]
-```
-
-A server that holds its own accounts needs none of this. In agentic mode, with
-`auth.type: jwt`, a secret and the console on, people sign in with an email and
-a password, and MCP clients sign in with the same account: the server refuses
-a client that has not signed in, the client opens a browser on the console, and
-the person chooses Allow. The token a client gets works at the MCP endpoint
-only. This is off when `mcp.oauth` is set, when an `anon` role is defined, or
-when the console is off.
-
-With `auth_login` enabled, the web console also signs in through the same OIDC
-provider: `GET /api/v1/auth/console?next=/user/agent` starts the flow, and the
-callback keeps the minted token in an HttpOnly session cookie instead of handing
-it to a CLI. The provider must allow `<server>/api/v1/auth/callback` as a
-redirect URI. Without `auth_login` the console still accepts a pasted JWT; see
-the console sign-in section of `AGENTIC.md`.
-
-Claude's SSE transport is for legacy/custom MCP servers, not GraphJin's
-`/api/v1/mcp` endpoint:
-
-```bash
-claude mcp add --transport sse <name> <url>
-claude mcp add --transport sse private-api https://api.company.com/sse \
-  --header "X-API-Key: your-key-here"
-```
-
-### Authenticate The CLI
-
-Before `deeporg cli` can talk to a server, point it at one. There are no `--server` or `--token` flags — both come from a single saved config file (`~/.config/graphjin/client.json`, mode `0600`):
-
-```bash
-deeporg cli setup http://localhost:8080            # local dev, no auth needed
-deeporg cli setup https://graphjin.example.com     # signs in via the server's OIDC IdP
-```
-
-What `setup` does, depending on the server:
-
-- **No built-in login** (the server has `auth_login.enabled: false`): saves only the URL. CLI calls send no `Authorization` header.
-- **Built-in login enabled**: kicks off an [RFC 8628 device-code flow](https://www.rfc-editor.org/rfc/rfc8628). The CLI prints a verification URL + short code, opens your browser, you sign in with the configured identity provider (Google, Okta, Keycloak, Auth0-as-IdP, Azure AD — anything OIDC), and the server mints a 30-day JWT. Both URL and JWT are saved to `client.json`.
-
-After setup every `deeporg cli ...` command just works:
-
-```bash
-deeporg cli health
-deeporg cli query list
-deeporg cli schema tables
-deeporg cli setup show       # print the saved config (token redacted)
-deeporg cli setup logout     # delete client.json
-deeporg cli setup            # re-run sign-in against the same server (refresh token)
-```
-
-To turn on built-in login on the server, use the `auth_login` config shown in the MCP quick reference above.
-
----
-
-## Sources Mode
-
-`sources:` is the canonical config for external providers only: databases, code indexes, file/object-store tables, and OpenAPI-backed APIs.
-
-If `sources:` is absent, GraphJin runs in legacy database-only mode. Existing `database`, `databases`, and `tables[].database` SQL configs continue to work there. Legacy mode rejects CodeSQL, top-level `filesystems`, and top-level `openapi` / `openapi_specs_dir`; move external providers to `sources`. Replace old metadata/catalog overrides with `system.capabilities.catalog.read`.
-
-If `sources:` is present, source mode is active. In source mode:
-
-- Configure databases and code indexes through `sources`; do not use legacy `database` or `databases`.
-- Every `tables[]` entry must set `source`, not `database`.
+- Every `tables[]` entry must set `source`. DeepORG rejects `tables[].database`, `roles[].tables`, and the old top-level provider settings. Put each connection in `sources` and per-role permissions under `sources[].access.grants`.
 - System roots and workflows use mode defaults and require no source entries.
 - Use optional top-level `system:` and `workflows:` sections only to override those defaults.
 - Use `sources[].capabilities` to enable or block source surfaces; valid capability keys depend on the source kind.
 - `tables[].read_only` blocks normal and managed mutations for that root.
 - `relationships: [{ from, to, as? }]` adds graph edges; cardinality and reverse traversal are inferred.
-- Relative paths in a source resolve against the config directory — the one holding `dev.yml`/`prod.yml`, or whatever `--path` points at — not the working directory the server was launched from. This covers `path` on `kind: code`, `root` on `kind: file`, and `specs_dir` on `kind: api`. Absolute paths are used as written. The one exception is a sqlite `path:` on `kind: database`, which is handed to the driver as written and so stays relative to the working directory.
-- Legacy MCP discovery/action tools and legacy HTTP helper endpoints (`/api/v1/discovery*`, `/api/v1/workflows/*`) are disabled by default; set `mcp.legacy_discovery: true` as an escape hatch.
-
-Direct migration:
-
-```yaml
-# Old (rejected)
-sources:
-  - name: graphjin
-    kind: graphjin
-    capabilities:
-      catalog.read: true
-    access:
-      roots:
-        gj_catalog: public
-        gj_config: admin
-  - name: workflows
-    kind: workflow
-    path: ./workflows
-    runtime: javascript
-    capabilities:
-      workflow.execute: true
-
-# New
-system:
-  capabilities:
-    catalog.read: true
-  root_access:
-    gj_catalog: public
-    gj_config: admin
-workflows:
-  path: ./workflows
-  capabilities:
-    execute: true
-```
-
-Names are not reserved. An external application source may be named `graphjin`, `workflows`, or `__graphjin_artifacts` as long as its `kind` is one of the four external kinds.
-
-```yaml
-sources:
-  - name: app
-    kind: database
-    type: postgres
-    connection_string: ${APP_DATABASE_URL}
-    default: true
-
-  - name: code
-    kind: code
-    path: /srv/app
-    infer_db_refs: true
-
-  - name: avatars
-    kind: file
-    backend: s3
-    bucket: app-assets
-    prefix: avatars/
-
-  - name: upstream
-    kind: api
-    specs_dir: ./config/specs
-    specs:
-      interaction_studio:
-        base_url: https://${IS_ACCOUNT}.example.com/api
-        auth: {}
-
-tables:
-  - name: users
-    source: app
-
-  - name: gj_code
-    source: code
-    read_only: true
-
-  - name: avatars
-    source: avatars
-
-relationships:
-  - from: gj_catalog.code_refs_id
-    to: code:gj_code.db_object_id
-    as: gj_code
-
-system:
-  root_access:
-    gj_catalog: public
-    gj_config: admin
-
-workflows:
-  path: ./workflows
-```
+- Use absolute paths for local data sources. Relative paths use the installation data directory.
 
 ### Source Capabilities
 
 Each external source can define a `capabilities` map. A value of `true` enables the capability for authenticated default users, `false` disables it, and an omitted key uses the secure default for the active mode. Anonymous access is never granted by source capabilities. `read_only: true` still hard-blocks writes, deletes, and watches where applicable.
 
-Deployment modes:
-
-| Mode | Intended audience | Default posture |
-|------|-------------------|-----------------|
-| `dev` | Developers | Broad catalog, config, security, workflow-code, raw GraphQL, schema, and dev-tool access for local development |
-| `prod` | Production applications | Production protections and allow-list discipline; the agentic system surface does not mount |
-| `agentic` | Authenticated company end users using an approved agent | Production protections plus `catalog.read`, admin-only `config.read` and approved `workflow.execute`; detailed `security.read`, `workflow.read`, writes, raw GraphQL, schema writes, dev tools, and legacy discovery stay blocked unless explicitly enabled |
+DeepORG uses the agentic defaults for every source.
 
 | Source kind | Capability keys |
 |-------------|-----------------|
@@ -416,7 +79,7 @@ Deployment modes:
 | `code` | `code.search`, `code.read`, `code.write`, `code.watch`, `code.infer_db_refs` |
 | `file` | `files.list`, `files.read`, `files.write`, `files.delete`, `files.watch` |
 | `api` | `api.read`, `api.write`, `api.delete` |
-System capabilities live under `system.capabilities`: `catalog.read`, `security.read`, `config.read`, `runtime.read`, `raw_graphql.query`, `raw_graphql.mutate`, `schema.reload`, `schema.write`, `dev_tools.read`, and `legacy_discovery.read`.
+System capabilities live under `system.capabilities`: `catalog.read`, `security.read`, `config.read`, `runtime.read`, `raw_graphql.query`, `raw_graphql.mutate`, `schema.reload`, `schema.write`, and `dev_tools.read`.
 
 Workflow capabilities live under `workflows.capabilities`: `execute`, `read`, and `write`.
 
@@ -428,7 +91,6 @@ system:
     config.read: false
 
 workflows:
-  path: ./workflows
   capabilities:
     execute: true
     read: false
@@ -437,61 +99,13 @@ workflows:
 
 ---
 
-## Service Configuration
+## Service configuration
 
-| Option | Type | Default | Description |
-|--------|------|---------|-------------|
-| `app_name` | string | - | Application name used in logs and debug messages |
-| `host_port` | string | `0.0.0.0:8080` | Host and port the service runs on |
-| `host` | string | - | Host to run the service on (alternative to host_port) |
-| `port` | string | - | Port to run the service on (alternative to host_port) |
-| `production` | boolean | `false` | In the API service, serve only saved queries. Ignored by the agent server. |
-| `web_ui` | boolean | `false` | Enable the GraphJin web UI |
-| `log_level` | string | `info` | Logging level: `debug`, `error`, `warn`, `info` |
-| `log_format` | string | `auto` | Log format: `auto`, `json`, `simple` |
-| `http_compress` | boolean | `true` | Enable HTTP gzip compression |
-| `server_timing` | boolean | `true` | Enable Server-Timing HTTP header |
-| `enable_tracing` | boolean | `false` | Enable OpenTrace request tracing |
-| `auth_fail_block` | boolean | `false` | Return HTTP 401 on auth failure |
-| `reload_on_config_change` | boolean | - | Reload service on config file changes |
-| `cors_allowed_origins` | []string | - | CORS allowed origins (use `["*"]` for all) |
-| `cors_allowed_headers` | []string | - | CORS allowed headers |
-| `cors_debug` | boolean | `false` | Enable CORS debug logging |
-| `cache_control` | string | - | HTTP Cache-Control header value |
-
-### Log Format Behavior
-
-| log_format | Development Mode | Production Mode |
-|------------|------------------|-----------------|
-| `auto` | Colored console | JSON |
-| `json` | JSON | JSON |
-| `simple` | Colored console | Colored console |
-
-### Example
-
-```yaml
-app_name: "My GraphQL API"
-host_port: 0.0.0.0:8080
-production: false
-web_ui: true
-log_level: "debug"
-log_format: "auto"
-http_compress: true
-server_timing: true
-enable_tracing: true
-auth_fail_block: false
-reload_on_config_change: true
-
-cors_allowed_origins: ["https://myapp.com", "https://*.myapp.com"]
-cors_allowed_headers: ["Authorization", "Content-Type"]
-cors_debug: false
-
-cache_control: "public, max-age=300, s-maxage=600"
-```
-
----
+Set `DEEPORG_LISTEN` and `DEEPORG_LOG_LEVEL` in the process environment. The installation enables the console, requires authentication and rejects development identity headers. Setup and sign-in are available before the first source is connected.
 
 ## Database Configuration
+
+The following connection settings belong to individual entries in `sources`.
 
 ### Connection Options
 
@@ -522,70 +136,76 @@ cache_control: "public, max-age=300, s-maxage=600"
 |--------|------|---------|-------------|
 | `enable_tls` | boolean | `false` | Enable TLS encrypted connection |
 | `server_name` | string | - | TLS server name (e.g., GCP project:instance) |
-| `server_cert` | string | - | Server certificate (file path or PEM content) |
-| `client_cert` | string | - | Client certificate (file path or PEM content) |
-| `client_key` | string | - | Client key (file path or PEM content) |
+| `server_cert` | string | - | Server certificate in PEM format |
+| `client_cert` | string | - | Client certificate in PEM format |
+| `client_key` | string | - | Client key in PEM format |
 
 ### Supported Database Types
 
 | Type | Single DB | Multi-DB | Notes |
 |------|-----------|----------|-------|
-| `postgres` | Yes | Yes | Default database type |
+| `postgres` | Yes | Yes | PostgreSQL |
 | `mysql` | Yes | Yes | Use with MariaDB as well |
 | `mariadb` | Yes | Yes | Alias for MySQL driver |
-| `sqlite` | Yes | Yes | Set `host` to file path |
+| `sqlite` | Yes | Yes | Set `path` to the SQLite file |
 | `oracle` | Yes | Yes | Oracle Database |
 | `mssql` | No | Yes | Microsoft SQL Server |
 | `mongodb` | No | Yes | MongoDB (multi-db only) |
 | `snowflake` | Yes | Yes | Requires `connection_string` |
 | `clickhouse` | Yes | Yes | Columnar OLAP, reads-first. No foreign keys (declare relationships in config), async/best-effort mutations, single-table writes only |
 
-CodeSQL is not a `database.type`; configure repository/code indexes as `sources[].kind: code`.
+Configure repository/code indexes as `sources[].kind: code`.
 
 ### Database Configuration Examples
 
 #### PostgreSQL
 
 ```yaml
-database:
-  type: postgres
-  host: localhost
-  port: 5432
-  dbname: myapp
-  user: postgres
-  password: secret
-  schema: "public"
-  pool_size: 15
+sources:
+  - name: app
+    kind: database
+    type: postgres
+    host: localhost
+    port: 5432
+    dbname: myapp
+    user: postgres
+    password: secret
+    schema: "public"
+    pool_size: 15
 
-  # Or use connection string
-  # connection_string: postgres://user:password@localhost:5432/myapp?sslmode=disable
+    # Or use connection string
+    # connection_string: postgres://user:password@localhost:5432/myapp?sslmode=disable
 ```
 
 #### MySQL / MariaDB
 
 ```yaml
-database:
-  type: mysql
-  host: localhost
-  port: 3306
-  dbname: myapp
-  user: root
-  password: secret
+sources:
+  - name: app
+    kind: database
+    type: mysql
+    host: localhost
+    port: 3306
+    dbname: myapp
+    user: root
+    password: secret
 
-  # Or use connection string (recommended params included)
-  # connection_string: user:password@tcp(localhost:3306)/myapp?multiStatements=true&parseTime=true&interpolateParams=true
+    # Or use connection string (recommended params included)
+    # connection_string: user:password@tcp(localhost:3306)/myapp?multiStatements=true&parseTime=true&interpolateParams=true
 ```
 
 #### SQLite
 
 ```yaml
-database:
-  type: sqlite
-  # File-based database
-  host: /path/to/database.db
+sources:
+  - name: app
+    kind: database
+    type: sqlite
+    # File-based database
+    path: /path/to/database.db
 
-  # Or in-memory with shared cache
-  # connection_string: file:memdb?mode=memory&cache=shared&_busy_timeout=5000
+    # Or in-memory with shared cache
+    # connection_string: file:memdb?mode=memory&cache=shared&_busy_timeout=5000
 ```
 
 #### Code Source (CodeSQL)
@@ -630,51 +250,59 @@ At runtime GraphJin treats CodeSQL as `sqlite` with `read_only: true`. The publi
 #### Oracle
 
 ```yaml
-database:
-  type: oracle
-  host: localhost
-  port: 1521
-  dbname: FREEPDB1
-  user: myuser
-  password: secret
+sources:
+  - name: app
+    kind: database
+    type: oracle
+    host: localhost
+    port: 1521
+    dbname: FREEPDB1
+    user: myuser
+    password: secret
 
-  # Or use connection string
-  # connection_string: oracle://user:password@localhost:1521/FREEPDB1
+    # Or use connection string
+    # connection_string: oracle://user:password@localhost:1521/FREEPDB1
 ```
 
 #### MS SQL Server
 
 ```yaml
-database:
-  type: mssql
-  host: localhost
-  port: 1433
-  dbname: myapp
-  user: sa
-  password: YourStrong!Passw0rd
+sources:
+  - name: app
+    kind: database
+    type: mssql
+    host: localhost
+    port: 1433
+    dbname: myapp
+    user: sa
+    password: YourStrong!Passw0rd
 
-  # Or use connection string
-  # connection_string: sqlserver://sa:YourStrong!Passw0rd@localhost:1433?database=myapp
+    # Or use connection string
+    # connection_string: sqlserver://sa:YourStrong!Passw0rd@localhost:1433?database=myapp
 ```
 
 #### MongoDB
 
 ```yaml
-database:
-  type: mongodb
-  host: localhost
-  port: 27017
-  dbname: myapp
-  # Note: MongoDB has no foreign keys; relationships must be configured explicitly
+sources:
+  - name: app
+    kind: database
+    type: mongodb
+    host: localhost
+    port: 27017
+    dbname: myapp
+    # Note: MongoDB has no foreign keys; relationships must be configured explicitly
 ```
 
 #### Snowflake
 
 ```yaml
-database:
-  type: snowflake
-  # Snowflake requires a connection string (host/port fields are not used)
-  connection_string: user@myaccount/mydb/public?warehouse=compute_wh&account=myaccount
+sources:
+  - name: app
+    kind: database
+    type: snowflake
+    # Snowflake requires a connection string (host/port fields are not used)
+    connection_string: user@myaccount/mydb/public?warehouse=compute_wh&account=myaccount
 ```
 
 ##### Key Pair (JWT) Authentication
@@ -682,23 +310,23 @@ database:
 Snowflake supports key pair authentication using RSA-2048 private keys in PKCS#8 PEM format. The gosnowflake driver handles JWT generation, signing, and the 60-second token expiry internally.
 
 ```yaml
-database:
-  type: snowflake
-  connection_string: user@myaccount/mydb/public?warehouse=compute_wh&account=myaccount
+sources:
+  - name: app
+    kind: database
+    type: snowflake
+    connection_string: user@myaccount/mydb/public?warehouse=compute_wh&account=myaccount
 
-  # Path to PKCS#8 PEM-encoded RSA private key
-  private_key_path: /path/to/rsa_key.p8
-  # Or provide the PEM content inline
-  # private_key_pem: "-----BEGIN PRIVATE KEY-----\n..."
-
-  # Optional: passphrase if the key is encrypted
-  # key_passphrase: my-passphrase
+    private_key_pem: |
+      -----BEGIN PRIVATE KEY-----
+      ...
+      -----END PRIVATE KEY-----
+    # Optional: passphrase if the key is encrypted
+    # key_passphrase: my-passphrase
 ```
 
 | Option | Type | Default | Description |
 |--------|------|---------|-------------|
-| `private_key_path` | string | - | File path to PKCS#8 PEM private key |
-| `private_key_pem` | string | - | Inline PEM content (alternative to file path) |
+| `private_key_pem` | string | - | PKCS#8 private key in PEM format |
 | `key_passphrase` | string | - | Passphrase for encrypted private keys |
 
 **Setup steps:**
@@ -719,28 +347,33 @@ database:
 #### BigQuery
 
 ```yaml
-database:
-  type: bigquery
-  # BigQuery has no host, port or password. Name the project and the dataset.
-  connection_string: bigquery://my-project/my_dataset
+sources:
+  - name: app
+    kind: database
+    type: bigquery
+    # BigQuery has no host, port or password. Name the project and the dataset.
+    connection_string: bigquery://my-project/my_dataset
 ```
 
 BigQuery support is experimental and read-only: schema discovery and queries. Mutations and subscriptions are not supported.
 
 Credentials come from [Application Default Credentials](https://cloud.google.com/docs/authentication/provide-credentials-adc): the `GOOGLE_APPLICATION_CREDENTIALS` environment variable, the attached service account on Google Cloud, or `gcloud auth application-default login` on a workstation. The account needs to run query jobs in the project and read the dataset (for example the BigQuery Job User and BigQuery Data Viewer roles).
 
+To supply a service account directly, set `credentials_json` on the source to the JSON text as a string. DeepORG saves it as an encrypted credential. Connection strings cannot name a key file.
+
 Connection string options:
 
 | Option | Meaning |
 | --- | --- |
 | `location` | The dataset's location, such as `EU` or `us-central1`. Left out, it is read from the dataset. |
-| `credentials_file` | A service-account key file to use instead of Application Default Credentials. A relative path is read from the config folder. |
 | `max_bytes_billed` | Fail any query that would bill more than this many bytes. |
 
 ```yaml
-database:
-  type: bigquery
-  connection_string: bigquery://my-project/my_dataset?location=EU&max_bytes_billed=10000000000
+sources:
+  - name: app
+    kind: database
+    type: bigquery
+    connection_string: bigquery://my-project/my_dataset?location=EU&max_bytes_billed=10000000000
 ```
 
 BigQuery limits:
@@ -822,16 +455,18 @@ compiles GraphQL to a batched read plan executed over the native protocol (port 
 assembling nested JSON in Go (it does not use SQL `JOIN`/`LATERAL`).
 
 ```yaml
-database:
-  type: clickhouse
-  host: localhost
-  port: 9000
-  dbname: mydb
-  user: default
-  password: secret
+sources:
+  - name: app
+    kind: database
+    type: clickhouse
+    host: localhost
+    port: 9000
+    dbname: mydb
+    user: default
+    password: secret
 
-  # Or use a DSN
-  # connection_string: clickhouse://user:password@localhost:9000/mydb
+    # Or use a DSN
+    # connection_string: clickhouse://user:password@localhost:9000/mydb
 ```
 
 ClickHouse specifics to be aware of:
@@ -849,19 +484,30 @@ ClickHouse specifics to be aware of:
 #### TLS Connection Example
 
 ```yaml
-database:
-  type: postgres
-  host: mydb.example.com
-  port: 5432
-  dbname: myapp
-  user: dbuser
-  password: secret
+sources:
+  - name: app
+    kind: database
+    type: postgres
+    host: mydb.example.com
+    port: 5432
+    dbname: myapp
+    user: dbuser
+    password: secret
 
-  enable_tls: true
-  server_name: "myproject:cloud-sql-instance"
-  server_cert: ./certs/server-ca.pem
-  client_cert: ./certs/client-cert.pem
-  client_key: ./certs/client-key.pem
+    enable_tls: true
+    server_name: "myproject:cloud-sql-instance"
+    server_cert: |
+      -----BEGIN CERTIFICATE-----
+      ...
+      -----END CERTIFICATE-----
+    client_cert: |
+      -----BEGIN CERTIFICATE-----
+      ...
+      -----END CERTIFICATE-----
+    client_key: |
+      -----BEGIN PRIVATE KEY-----
+      ...
+      -----END PRIVATE KEY-----
 ```
 
 ---
@@ -921,188 +567,18 @@ query {
 
 ---
 
-## Authentication Configuration
+## Authentication configuration
 
-### Auth Options
-
-| Option | Type | Default | Description |
-|--------|------|---------|-------------|
-| `auth.type` | string | `none` | Auth type: `none`, `jwt`, `header` |
-| `auth.cookie` | string | - | Name of the cookie holding the auth token |
-| `auth.development` | boolean | `false` | Enable development mode (use headers for testing) |
-
-### JWT Configuration
-
-| Option | Type | Default | Description |
-|--------|------|---------|-------------|
-| `auth.jwt.provider` | string | - | JWT provider: `auth0`, `firebase`, `jwks`, `other` |
-| `auth.jwt.secret` | string | - | Secret key for HMAC signing |
-| `auth.jwt.public_key` | string | - | Public key for RSA/ECDSA verification |
-| `auth.jwt.public_key_type` | string | `ecdsa` | Public key type: `ecdsa`, `rsa` |
-| `auth.jwt.audience` | string | - | Expected audience claim value |
-| `auth.jwt.issuer` | string | - | Expected issuer claim value |
-| `auth.jwt.jwks_url` | string | - | JWKS endpoint URL |
-| `auth.jwt.jwks_refresh` | integer | - | JWKS refresh interval in minutes |
-| `auth.jwt.jwks_min_refresh` | integer | `60` | JWKS minimum refresh interval in minutes |
-
-#### Test a JWT from your application
-
-If your application issues HS256 tokens, give the server the same signing
-secret through the `GJ_AUTH_JWT_SECRET` environment variable. Keep the
-empty `secret` key in your configuration file so the file loader can match
-the variable to it. If your identity provider publishes public keys,
-use [JWKS](#jwt-with-jwks) instead.
-
-```yaml
-auth_fail_block: true
-auth:
-  type: jwt
-  jwt:
-    secret: ""
-    issuer: https://login.example.com
-    audience: orders-api
-```
-
-1. Add the settings above to `dev.yml` with a readable `users` table.
-   Replace the issuer and audience with the token's `iss` and `aud`. Set
-   `GJ_AUTH_JWT_SECRET` in the server's environment before starting it.
-   If you embed the service with `serv.NewConfig`, assign the secret to
-   `cfg.Auth.JWT.Secret` in Go before creating the service.
-2. Sign in through your application and put its short-lived access token in
-   `ACCESS_TOKEN`. The generic provider takes the user ID from a string
-   `sub` claim. With `"sub": "42"`, the query below looks up user 42.
-3. Send the token from the client. The server supplies `$user_id` from the
-   verified identity.
-
-```sh
-curl -i http://localhost:8080/api/v1/graphql \
-  -H "Authorization: Bearer $ACCESS_TOKEN" \
-  -H 'Content-Type: application/json' \
-  --data '{"query":"query Me { users(id: $user_id) { id } }"}'
-```
-
-Repeat without the Authorization header. With `auth_fail_block: true` the
-request should return HTTP 401. If both requests fail, check the expiry,
-issuer, audience and signing key. If you also configure `auth.cookie`, a
-nonempty cookie of that name takes precedence over the header and should
-contain the raw token. See [multiple roles](#callers-with-several-roles) for
-tokens that carry more than one role. In production, save the query first.
-
-### Header Authentication
-
-| Option | Type | Default | Description |
-|--------|------|---------|-------------|
-| `auth.header.name` | string | - | HTTP header name to check |
-| `auth.header.value` | string | - | Expected header value (optional) |
-| `auth.header.exists` | boolean | `false` | Only check if header exists |
-
-### Authentication Examples
-
-#### No Authentication
-
-```yaml
-auth:
-  type: none
-```
-
-#### JWT with Auth0
-
-```yaml
-auth:
-  type: jwt
-  cookie: _myapp_session
-
-  jwt:
-    provider: auth0
-    secret: "" # Set GJ_AUTH_JWT_SECRET
-    audience: https://api.myapp.com
-    issuer: https://myapp.auth0.com/
-```
-
-#### JWT with Public Key
-
-```yaml
-auth:
-  type: jwt
-
-  jwt:
-    provider: other
-    public_key_type: rsa
-    public_key: |
-      -----BEGIN PUBLIC KEY-----
-      MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA...
-      -----END PUBLIC KEY-----
-    audience: myapp
-    issuer: https://auth.myapp.com
-```
-
-#### JWT with JWKS
-
-```yaml
-auth:
-  type: jwt
-
-  jwt:
-    provider: jwks
-    jwks_url: https://myapp.auth0.com/.well-known/jwks.json
-    audience: https://api.myapp.com
-    issuer: https://myapp.auth0.com/
-    jwks_refresh: 60  # Refresh every 60 minutes
-```
-
-#### Header Authentication
-
-```yaml
-auth:
-  type: header
-
-  header:
-    name: X-API-Key
-    value: my-secret-api-key
-```
-
-#### Header Exists Check
-
-```yaml
-auth:
-  type: header
-
-  header:
-    name: X-Authenticated
-    exists: true
-```
-
-#### Development Mode (Testing)
-
-```yaml
-auth:
-  type: jwt
-  development: true  # Allows X-User-ID, X-User-Role headers for testing
-
-  jwt:
-    provider: auth0
-    secret: dev-secret
-```
-
-When `development: true`, you can set user context via headers:
-- `X-User-ID` - Sets the user ID
-- `X-User-Role` - Sets the user role
-- `X-User-ID-Provider` - Sets the user ID provider
-
----
+Supply the installation key through the process environment. DeepORG derives its session key from it. Manage invitations, password resets, account roles and removal in the console. See [identity and access](docs/IDENTITY.md).
 
 ## Core Compiler Configuration
 
 | Option | Type | Default | Description |
 |--------|------|---------|-------------|
 | `secret_key` | string | auto | Secret for encrypting cursors and opaque values |
-| `disable_allow_list` | boolean | `false` | Disable the allow list workflow |
-| `enable_schema` | boolean | `false` | Generate/use database schema file |
-| `enable_introspection` | boolean | `false` | Generate introspection JSON file |
 | `set_user_id` | boolean | `false` | Set database session variable `user.id` |
 | `default_block` | boolean | `true` | Block all tables for anonymous users |
 | `default_limit` | integer | `20` | Default page size for row listings. [Reports](#row-limits-and-reports) have no default page size. |
-| `mode` | string | derived from `production` | Deployment mode: `dev`, `prod`, or `agentic` |
 | `subs_poll_duration` | duration | `5s` | Subscription polling interval |
 | `db_schema_poll_duration` | duration | `10s` | Schema change detection interval |
 | `disable_agg_functions` | boolean | `false` | Disable aggregation functions |
@@ -1116,9 +592,6 @@ When `development: true`, you can set user context via headers:
 
 ```yaml
 secret_key: "your-32-char-secret-key-here!!"
-disable_allow_list: false
-enable_schema: false
-enable_introspection: true
 set_user_id: true
 default_block: true
 default_limit: 50
@@ -1175,23 +648,15 @@ paginate, including when exporting data.
 
 ---
 
-## Security & Admin Configuration
-
-| Option | Type | Default | Description |
-|--------|------|---------|-------------|
-| `disable_production_security` | boolean | `false` | Disable production security features |
-
----
-
 ## Rate Limiting
 
 | Option | Type | Default | Description |
 |--------|------|---------|-------------|
 | `rate_limiter.rate` | float | - | Number of events per second |
 | `rate_limiter.bucket` | integer | - | Maximum burst size |
-| `rate_limiter.ip_header` | string | - | Header containing client IP |
+| `rate_limiter.ip_header` | string | - | Optional client address header set by a trusted reverse proxy |
 
-Rate limiting uses the [token bucket algorithm](https://en.wikipedia.org/wiki/Token_bucket).
+The server limits requests by the address of the connecting peer. Set `ip_header` only when a trusted reverse proxy overwrites the header and clients cannot reach the server directly. The server uses the last address in that header only for loopback, private or link-local peers.
 
 ### Example
 
@@ -1199,7 +664,7 @@ Rate limiting uses the [token bucket algorithm](https://en.wikipedia.org/wiki/To
 rate_limiter:
   rate: 100      # 100 requests per second
   bucket: 20     # Allow bursts of up to 20 requests
-  ip_header: X-Forwarded-For
+  # ip_header: X-Forwarded-For
 ```
 
 ---
@@ -1211,18 +676,18 @@ Model Context Protocol (MCP) enables AI assistants to interact with GraphJin.
 | Option | Type | Default | Description |
 |--------|------|---------|-------------|
 | `mcp.disable` | boolean | `false` | Disable the MCP server |
-| `mcp.include_tools_with_agent` | boolean | dev/agentic: `true`; prod: `false` | Expose primitive tools alongside `ask_graphjin_agent`; set false for an agent-only surface |
+| `mcp.include_tools_with_agent` | boolean | `true` | Expose primitive tools alongside `ask_graphjin_agent`; set false for an agent-only surface |
 | `mcp.allow_mutations` | boolean | `true` | Allow mutation operations |
 | `mcp.allow_raw_queries` | boolean | `true` | Allow arbitrary GraphQL queries |
-| `mcp.legacy_discovery` | boolean | `false` | Re-enable legacy MCP discovery/action tools and legacy HTTP helper endpoints in source mode |
+
 | `mcp.stdio_user_id` | string | - | Default user ID for stdio transport |
 | `mcp.stdio_user_role` | string | - | Default user role for stdio transport |
-| `mcp.only` | boolean | `false` | MCP-only mode; legacy HTTP helpers remain only when `mcp.legacy_discovery` is true |
+| `mcp.only` | boolean | `false` | Expose MCP and health endpoints only |
 | `mcp.cursor_cache_ttl` | integer | `1800` | Cursor cache TTL in seconds (30 min) |
 | `mcp.cursor_cache_size` | integer | `10000` | Max in-memory cursor cache entries |
 | `mcp.config_update_timeout` | integer | `3600` | Seconds a `gj_config` mutation or `update_current_config` call may run. An update that changes an API source rediscovers every database source |
-| `mcp.allow_schema_reload` | boolean | `false` | Allow schema reload via MCP (auto-enabled in dev mode) |
-| `mcp.allow_workflow_execution` | boolean | `false` | Allow legacy `execute_workflow` MCP tool; GraphQL `gj_workflow_execution` is controlled by `read_only` table/source config |
+| `mcp.allow_schema_reload` | boolean | `false` | Allow schema reload via MCP |
+
 | `mcp.oauth.enabled` | boolean | `false` | Enable OAuth metadata and challenges for hosted MCP clients |
 | `mcp.oauth.mode` | string | `external` | `builtin` reuses `auth_login`; `external` advertises configured authorization servers |
 | `mcp.oauth.resource` | string | request URL | Expected MCP resource/audience; defaults to the public `/api/v1/mcp` URL |
@@ -1243,8 +708,8 @@ mcp:
   stdio_user_role: "admin"
   cursor_cache_ttl: 3600
   cursor_cache_size: 5000
-  allow_schema_reload: true  # Enabled by default in dev mode
-  allow_workflow_execution: false
+  allow_schema_reload: true
+
   oauth:
     enabled: false
     mode: external
@@ -1253,15 +718,9 @@ mcp:
 
 ### Updating a stored configuration through `gj_config`
 
-When a server loads its configuration from a SQLite or PostgreSQL store,
-`gj_config` uses the store's existing encryption key for new source credentials.
-You can supply a password in `update_sources` without setting
-`secrets.keystore.key`. The password stays inside the encrypted document even
-if a local keystore is configured. Existing `gjsecret://` references still need
-their original keystore. File-based configurations still require a keystore
-key to accept new secrets through `gj_config`.
+The server saves encrypted source credentials and their references in one database transaction. The confirmation step checks administrator permissions and the configuration version.
 
-In sources mode, an admin can also update `identity.role_claims`,
+An admin can also update `identity.role_claims`,
 `identity.group_claims` and `identity.admin_roles`. Each supplied list replaces
 the previous list. Supply at least one nonblank name per list. Keep an admin
 role you can sign in with. Other identity settings stay unchanged.
@@ -1289,36 +748,7 @@ include defaults or reorder entries. Untouched sections keep their values.
 The YAML is serialized again, so comments, formatting and key order can change
 throughout the document. The `mcp` and `serv` sections use merge patches.
 
-Hosts that also edit the document with `WriteStoredConfigIfVersion` should
-read the latest document and version before saving. If another writer saved
-first, `gj_config` leaves that version intact and reports a save warning in
-`change_summary_json`. The running server may already have applied its change
-in memory.
-
-### Saved queries through config updates
-
-A `gj_config` update can add, replace and remove saved queries in the config folder, so a remote client does not need access to the server's files. Saved queries go through the same preview and apply as the rest of the update.
-
-```graphql
-mutation {
-  gj_config(id: "current", update: {
-    mode: "preview"
-    expected_catalog_revision: "<from gj_config>"
-    update_saved_queries: [{ name: "forum_latest", query: "query forum_latest { forum_latest { title } }" }]
-    remove_saved_queries: ["old_report"]
-  }) { valid preview_id errors_json }
-}
-```
-
-Apply writes `queries/<name>.gql` and removes the named files. Names use letters, numbers, underscores and dashes. GraphJin compiles a saved query when it runs, because it often uses a source that the same update adds.
-
-### Reload scope and revision checks
-
-An update that adds, changes or removes database or API sources reloads only those sources. An API source change also rebuilds the default database schema, because API operations join it as tables. Other databases keep their connections and discovered schema.
-
-Apply compares the catalog with the state when the preview started. A schema change in a source that the update does not touch does not block the apply. A change to the config, to saved queries, to workflows or to a touched source makes the apply fail as stale. Run the preview again in that case.
-
----
+Concurrent changes use version checks. A stale write fails before the staged configuration becomes visible. Reload current settings and review the new proposal before applying it.
 
 ## Agent Configuration
 
@@ -1348,14 +778,12 @@ they inherit that deployment's capabilities rather than OpenAI's.
 
 | Option | Type | Default | Description |
 |--------|------|---------|-------------|
-| `agent.enabled` | boolean | dev/agentic: `true`; prod: `false` | Enable the REST endpoint and MCP tool |
+| `agent.enabled` | boolean | `true` | Enable the REST endpoint and MCP tool |
 | `agent.provider` | string | `openai` | Named Ax deployment profile. The profile owns the endpoint, authentication, capabilities, and model rules — any profile name Ax ships is valid (`openai`, `openai-compatible`, `google-gemini`, `vertex-ai`, `anthropic`, `groq`, `amazon-bedrock`, …) |
 | `agent.model` | string | - | Model within the selected deployment profile. Profiles carry per-model rules, so the pairing decides capabilities |
 | `agent.api_key_env` | string | `OPENAI_API_KEY` | Env var holding the provider API key; must be non-empty (use a dummy value for keyless local endpoints) |
-| `agent.api_key_file` | string | - | Path of a file holding the provider API key, read on every agent request, so rewriting the file rotates the key with no restart. A relative path resolves against the config directory. The file must hold one key; surrounding whitespace is trimmed. Mutually exclusive with `agent.api_key_env`: setting the file replaces the defaulted variable, and setting both explicitly is a config error. Env `GJ_AGENT_API_KEY_FILE` |
 | `agent.base_url` | string | - | OpenAI-compatible provider base URL (e.g. a local or self-hosted endpoint) |
 | `agent.structured_output_mode` | string | `auto` | How Ax requests structured output: `auto` lets the profile and model rule pick the verified mechanism; `native` (JSON Schema), `function`, and `json_object` force one. An explicit mode the deployment cannot serve fails before any request is sent |
-| `agent.response_format` | string | - | **Deprecated** alias of `agent.structured_output_mode`: `json_schema` maps to `native`, `json_object` to `json_object`. Set only one; the canonical key wins |
 | `agent.service_tier` | string | `auto` | Portable Ax inference tier: `auto` delegates to the provider; `standard`, `flex`, and `priority` request an explicit tier. Ax maps the value to the selected profile's wire dialect and rejects unsupported explicit tiers before transport |
 | `agent.reasoning` | string | - | Provider thinking effort for models that have one: `none`, `low`, `medium`, `high`, `xhigh`. Empty keeps the provider default, which providers disagree on — some adapters disable thinking outright unless a level is given |
 | `agent.show_thoughts` | boolean | `false` | Ask the provider to return the reasoning text it already produced, into the run's chat log (visible in the response trace when `agent.return_trace` is on, and recorded in eval episodes). These models think either way, so this changes what is observable and not what the model does — it is separate from `agent.reasoning` for that reason. Off by default: the text is billed output and every episode carries it |
@@ -1376,7 +804,7 @@ they inherit that deployment's capabilities rather than OpenAI's.
 | `agent.return_trace` | boolean | `false` | Include agent action/trace data in responses |
 | `agent.seed_limit` | integer | `40` | Initial `query_catalog(search: instruction)` seed row cap |
 | `agent.catalog_default_limit` | integer | `20` | Default row limit for model-issued catalog queries |
-| `agent.lead.enabled` | boolean | dev/agentic: `agent.enabled`; prod: `false` | Make the lead the agent: every `POST /api/v1/agent` and `ask_graphjin_agent` call runs it, and the data worker is reachable only through its questions. Off, the worker answers single questions directly and conversations, memories, skills and agent profiles are unavailable. Env `GJ_AGENT_LEAD_ENABLED` |
+| `agent.lead.enabled` | boolean | `agent.enabled` | Make the lead the agent: every `POST /api/v1/agent` and `ask_graphjin_agent` call runs it, and the data worker is reachable only through its questions. Off, the worker answers single questions directly and conversations, memories, skills and agent profiles are unavailable. Env `GJ_AGENT_LEAD_ENABLED` |
 | `agent.lead.provider` | string | `agent.provider` | Deployment profile for the lead agent. Unset runs the lead on the worker's model. Env `GJ_AGENT_LEAD_PROVIDER` |
 | `agent.lead.model` | string | `agent.model` | Lead model, typically stronger than the worker. Env `GJ_AGENT_LEAD_MODEL` |
 | `agent.lead.api_key_env` | string | `agent.api_key_env` | Env var holding the lead provider's key; required when `agent.lead.provider` differs from `agent.provider`. Env `GJ_AGENT_LEAD_API_KEY_ENV` |
@@ -1394,8 +822,7 @@ kept in one place, at
 [Training a policy](https://deeporg.io/environment/training/).
 
 `GJ_AGENT_SERVICE_TIER` overrides `agent.service_tier` for environment-only
-deployments. `SG_AGENT_SERVICE_TIER` and `SJ_AGENT_SERVICE_TIER` remain accepted
-as compatibility aliases.
+deployments.
 
 There are no per-request agent modes. The server-side agent's internal runtime
 always includes discovery, validation, and guarded GraphQL execution, and it
@@ -1406,12 +833,7 @@ source/table `read_only`, and protocol evidence gates decide what can run. The
 public MCP `execute_graphql` tool is separate and is listed only when
 `mcp.allow_raw_queries: true`.
 
-For each request, GraphJin uses the configured server provider. If the
-environment variable named by `agent.api_key_env` is empty, or the
-`agent.api_key_file` is missing, empty, or holds anything other than one key,
-MCP and REST fail closed with `model_credentials_required`. The removed `agent.sampling` and
-`mcp.http_stateful` settings are rejected with migration guidance; modern
-stateless and legacy stateful MCP routing is automatic.
+Set the provider key in Setup or name a provider environment variable through `agent.api_key_env`. Missing credentials block model execution.
 
 `agent.rate_limit` governs outbound model traffic and is separate from the
 top-level `rate_limiter`, which protects inbound GraphJin HTTP requests. Limits
@@ -1420,55 +842,13 @@ use the configured `agent` provider inside one GraphJin process. In a
 multi-replica deployment, divide the provider allowance across replicas.
 The matching environment overrides are
 `GJ_AGENT_RATE_LIMIT_REQUESTS_PER_MINUTE` and
-`GJ_AGENT_RATE_LIMIT_TOKENS_PER_MINUTE`; the existing `SG_` and `SJ_` prefixes
-remain accepted as compatibility aliases.
+`GJ_AGENT_RATE_LIMIT_TOKENS_PER_MINUTE`.
 Requests wait for rolling-window capacity and remain bounded by
 `agent.timeout_seconds`.
 
 ### Changing the key or provider without a restart
 
-The agent builds its model client on every request, so its model source is
-hot: no restart and no schema reload.
-
-- **Rotate a key**: point `agent.api_key_file` at a file and rewrite the
-  file. The next agent request reads the new key. Write the new key to a
-  temporary file and rename it over the old one, so no request reads a
-  half-written key.
-- **Switch provider, base URL, or key source**: patch `agent.provider`,
-  `agent.base_url`, `agent.api_key_env`, or `agent.api_key_file` through
-  `gj_config` (`serv: { agent: { ... } }`). The next agent request uses
-  the new values. Writing one key source clears the other.
-
-```graphql
-mutation {
-  gj_config(id: "current", update: {
-    mode: "apply",
-    serv: { agent: {
-      provider: "anthropic",
-      model: "claude-sonnet-5-5",
-      base_url: "https://api.anthropic.com/v1",
-      api_key_file: "anthropic.key"
-    } }
-  }) { applied reload_mode errors_json }
-}
-```
-
-A runtime write cannot widen which secrets the agent can send out, because
-together with `base_url` it could otherwise send any secret to a server
-the writer picks. Runtime writes have two limits:
-
-- `api_key_file` must be in the directory of the `agent.api_key_file` that
-  the config file names. A relative path resolves against that directory.
-  If the config file sets no key file, runtime writes to `api_key_file` are
-  refused.
-- `api_key_env` must name a variable that ends in `_API_KEY`.
-
-The config file itself can name any file or variable. A bad provider or a
-missing key fails the next request closed, as it does at startup.
-`GET /api/v1/agent/status` reads the key source on each call: it
-reports `api_key_file`, and `api_key_configured` shows whether that file
-holds a key now. `agent.enabled` stays structural, so changing it still
-needs a restart.
+The client reads its configured key for each request. Use Setup to store a new model key. A runtime `gj_config` patch that names an environment variable must use one ending in `_API_KEY`. `GET /api/v1/agent/status` reports whether credentials are configured.
 
 Token limiting is feedback-based: GraphJin charges normalized token usage
 reported by each completed provider call, then gates later calls. Ax does not
@@ -1492,7 +872,7 @@ mutation evidence guard.
 ## Agent Environment Configuration
 
 `deeporg env serve` is configured by flags and environment variables only,
-never by the config file — it serves a project rather than being part of one,
+never by the database settings — it serves a project rather than being part of one,
 so there is no YAML key table here.
 
 Every flag has one `GJ_ENV_` variable. Two rules matter more than the list: **a
@@ -1539,9 +919,8 @@ Full reference:
 
 Tasks are explicit, owner-scoped declared goals with a provenance-labeled trail.
 They use the artifact SQL store and are exposed as `gj_task` and
-`gj_task_entry`. Parsed `dev` and `agentic` configs enable tasks whenever
-artifacts are enabled; `prod` and directly constructed Go configs retain the
-literal disabled default.
+`gj_task_entry`. DeepORG enables tasks whenever
+artifacts are enabled.
 
 ```yaml
 tasks:
@@ -1554,7 +933,7 @@ tasks:
 
 | Option | Type | Default | Description |
 |--------|------|---------|-------------|
-| `tasks.enabled` | boolean | dev/agentic: artifact setting; prod: `false` | Enable `gj_task`, `gj_task_entry`, agent warm-start/journaling, and optional watch linkage |
+| `tasks.enabled` | boolean | artifact setting | Enable `gj_task`, `gj_task_entry`, agent warm-start/journaling, and optional watch linkage |
 | `tasks.max_per_owner` | integer | `20` | Maximum active (`open` or `verifying`) tasks per owner; closed tasks do not count |
 | `tasks.max_entries_per_task` | integer | `500` | Maximum retained trail entries per task; oldest entries are pruned on append |
 | `tasks.entry_retention_hours` | integer | `168` | Trail retention window in hours, enforced on append and in the nanoDB projection |
@@ -1581,7 +960,7 @@ conditions are not accepted.
 Threads keep agent conversations in the control-plane store, so any replica can
 continue, resume or cancel them. Each turn is a run: the user message, the
 streamed run events and the answer are written as they happen, and only one
-run is active per thread. Parsed `dev` and `agentic` configs enable threads and
+run is active per thread. DeepORG enables threads and
 memory whenever artifacts are enabled.
 
 ```yaml
@@ -1600,12 +979,12 @@ memory:
 
 | Option | Type | Default | Description |
 |--------|------|---------|-------------|
-| `threads.enabled` | boolean | dev/agentic: artifact setting; prod: `false` | Enable persistent threads, `thread_id` on `POST /api/v1/agent` and `ask_graphjin_agent`, the `gj_thread`, `gj_thread_message` and `gj_thread_run` roots, and the run endpoints. Requires `agent.lead.enabled` |
+| `threads.enabled` | boolean | artifact setting | Enable persistent threads, `thread_id` on `POST /api/v1/agent` and `ask_graphjin_agent`, the `gj_thread`, `gj_thread_message` and `gj_thread_run` roots, and the run endpoints. Requires `agent.lead.enabled` |
 | `threads.history_turns` | integer | `12` | Prior messages loaded from the thread into each run; the thread's history replaces any `history` the caller sends |
 | `threads.run_lease_seconds` | integer | `30` | How long a run stays claimed without a heartbeat before another replica marks it failed |
 | `threads.max_per_owner` | integer | `500` | Maximum open threads per owner; archived threads do not count |
 | `threads.response_max_bytes` | integer | `262144` | Cap on the agent response stored with each answer; larger responses drop `data` and `trace` |
-| `memory.enabled` | boolean | dev/agentic: artifact setting; prod: `false` | Enable memory artifacts and the lead's recall and `remember`. Requires `agent.lead.enabled` |
+| `memory.enabled` | boolean | artifact setting | Enable memory artifacts and the lead's recall and `remember`. Requires `agent.lead.enabled` |
 | `memory.recall_limit` | integer | `5` | Memories recalled into a run (also capped at 2 KB in total) |
 | `memory.max_per_owner` | integer | `200` | Maximum memories per owner |
 | `memory.metric_teams` | string list | `[]` | Eligible verified groups for metric suggestions. Empty allows all verified groups. Names match exactly. |
@@ -1613,7 +992,7 @@ memory:
 | `memory.organization_metrics` | list of names and teams | `[]` | Opt in to organization defaults for metrics that require agreement across two or more teams. |
 | `memory.metric_suggestion_threshold` | integer | `3` | Minimum distinct contributors per team and calculation. The minimum configurable threshold is 2. |
 
-In source mode, set `identity.group_claims` to the claims your identity
+Set `identity.group_claims` to the claims your identity
 provider uses for teams (default `[groups]`). For example, with
 `group_claims: [departments]` and `metric_teams: [Finance, Sales]`, a verified
 `departments: [Finance, Engineering]` claim gives access to Finance suggestions.
@@ -1742,7 +1121,7 @@ memory:
 Each named team must be eligible for metrics and have a publishing
 grant. Use distinct team names and unambiguous metric names, including
 initials. Omit `organization_metrics` to keep team definitions separate.
-The [SaaS demo](examples/saas-ops/agentic.yml) includes this policy.
+The [SaaS demo](cmd/demo_fixtures.go) includes this policy.
 
 The list defines who must agree and lets those teams' publishers see
 one another's participation. It does not set a formula. A Finance
@@ -1831,7 +1210,7 @@ sums by status use the database directly. The read-only data worker
 handles open-ended questions under the reviewer’s identity.
 
 A destination can optionally offer a fixed ranking question. The SaaS Ops
-[agentic config](examples/saas-ops/agentic.yml) pairs it with
+[agentic config](cmd/demo_fixtures.go) pairs it with
 [ticket_sla_context](examples/saas-ops/queries/ticket_sla_context.graphql).
 For example, add this block to the route above.
 
@@ -1863,19 +1242,23 @@ before sending and cannot redirect a fixed question.
 Owners can opt in separately for each sent question. Local accounts
 use the current account store. DeepORG checks the account directly
 before running and drops the grant if the account was disabled, removed,
-reset or assigned a different role. Local background reads require an
-account with no external account namespace.
+reset or assigned a different role. Local background reads use the
+local home account.
 
 For an external identity provider, the operator can supply an explicit
 binding at the top level of the server configuration.
 
 ```yaml
 review_delegations:
-  - user_id: "report-owner"
-    account_id: "north"
+  - user_id: "47"
+    account_id: "3"
     role: analyst
     namespace: "sales"
 ```
+
+On a server with the account switcher, use the DeepORG `user_id` and the
+account's `id` from `GET /api/v1/accounts`. The server checks the original
+membership again before resuming a review.
 
 The signed-in owner's user ID, account, role and server namespace must
 match exactly. An omitted account or namespace means the empty value.
@@ -2257,7 +1640,7 @@ tables:
 | `region` | string | - | S3 region |
 | `endpoint` | string | - | S3 endpoint override (MinIO, localstack, R2, etc.) — forces path-style addressing |
 | `prefix` | string | - | Prepended to every key (effective root for the table) |
-| `root` | string | - | Local filesystem root directory (required for `local`). Relative values resolve against the config directory, so `root: files` is the `files/` beside your config file regardless of where the server is started from |
+| `root` | string | - | Local filesystem root directory (required for `local`). Relative values resolve against the installation data directory, so `root: files` is the `files/` beside your config file regardless of where the server is started from |
 | `presign_ttl` | duration | `15m` | TTL for generated presigned URLs |
 | `public_base_url` | string | - | When set, replaces presigned URLs with `<base>/<key>` — useful for CDN fronting |
 | `max_list_page_size` | integer | `1000` | Caps `limit:` for list queries |
@@ -2552,8 +1935,7 @@ The `*` in `*.users.id` refers to the schema of the current `news` table.
 In YAML, quote `schema: "*"` and `related_to: "*.users.id"`. Discovery
 reapplies the templates when the schema refreshes. A wildcard cannot overlap
 an explicit definition of the same table in the same database or role. Use
-[source grants](#grants-in-sources-mode) for permissions in sources mode,
-where `roles[].tables` is unavailable.
+[source grants](#source-grants) for permissions.
 
 ### Tables Examples
 
@@ -2636,7 +2018,7 @@ resolvers:
       - name: Host
         value: payments-service
       - name: X-API-Key
-        value: ${PAYMENTS_API_KEY}
+        value: example-payments-api-key
 ```
 
 #### Add a JavaScript field in the service
@@ -2675,88 +2057,9 @@ The OpenAPI integration is the spec-driven counterpart to `remote_api` (above). 
 
 ### Quick Start
 
-1. Drop an OpenAPI 3 spec into `config/specs/<name>.yaml`:
-
-   ```
-   config/
-     dev.yml
-     specs/
-       interaction_studio.yaml    # vendor-supplied, untouched
-   ```
-
-2. Add an API source for OpenAPI specs to your environment config (`dev.yml`/`prod.yml`):
-
-   ```yaml
-   sources:
-     - name: app
-       kind: database
-       type: postgres
-       connection_string: ${APP_DATABASE_URL}
-       default: true
-
-     - name: upstream
-       kind: api
-       read_only: false
-       specs_dir: ./config/specs
-       capabilities:
-         api.read: true
-         api.write: true
-         api.delete: false
-       access:
-         read: authenticated
-         write: authenticated
-         delete: blocked
-       specs:
-         interaction_studio:
-           base_url: https://${IS_ACCOUNT}.personalization.salesforce.com/api
-           auth:
-             scheme: token_exchange
-             token_url: https://${IS_ACCOUNT}.personalization.salesforce.com/api/token
-             request:
-               body:
-                 apiKeyId: ${IS_API_KEY}
-                 apiKeySecret: ${IS_API_SECRET}
-             response:
-               token_field: access_token
-               expires_field: expires_in
-
-           joins:
-             getUserById:
-               parent_table: users
-               parent_column: email
-               param: userId
-               expose_as: is_profile
-
-   tables:
-     - name: users
-       source: app
-   ```
-
-3. Restart GraphJin. Boot logs report what was loaded:
-
-   ```
-   openapi: loaded interaction_studio.yaml (5 active, 12 skipped)
-   openapi: GET /exports/{jobId} — skipped: non-JSON response (application/octet-stream)
-   ```
-
-4. Query as a child field on the parent table:
-
-   ```graphql
-   query {
-     users(where: { id: { eq: 42 } }) {
-       id
-       email
-       is_profile {
-         lastSeenAt
-         segments { id name }
-       }
-     }
-   }
-   ```
-
 ### Inline Specs
 
-A spec can carry its OpenAPI document inline, under `document`, instead of a file in `specs_dir`. Use this when a client adds an API source through `gj_config` and cannot write to the server's config folder. The document is YAML or JSON text. It replaces a file with the same key, and an inline-only source needs no `specs_dir`, so it can sit beside another source that has one.
+Provide the complete OpenAPI document as YAML or JSON text in `document`. All specs are loaded from the stored settings.
 
 ```yaml
 sources:
@@ -2820,10 +2123,10 @@ sources:
       delete: blocked
     specs:
       example:
-        base_url: ${EXTERNAL_API_BASE_URL}
+        base_url: https://api.example.com
         auth:
           scheme: bearer
-          token: ${EXTERNAL_API_TOKEN}
+          token: example-external-api-token
         max_request_bytes: 65536
         max_response_bytes: 1048576
         operations:
@@ -2896,14 +2199,14 @@ sources:
 
 ### Authentication
 
-Configure auth per spec under the `auth:` block. All credential-bearing fields support `${VAR}` env-var expansion at load time.
+Configure auth per spec under the `auth:` block. Supply the values directly through protected input. The loader preserves the case of operation IDs and parameter names and does not expand environment variables.
 
 #### Bearer (static; pass-through configuration reserved)
 
 ```yaml
 auth:
   scheme: bearer
-  token: ${API_TOKEN}
+  token: example-api-token
   # Reserved for multi-tenant pass-through once inbound headers are plumbed:
   # token_from_request:
   #   header: X-User-Token
@@ -2918,8 +2221,8 @@ headers, so do not rely on pass-through authentication in this release.
 ```yaml
 auth:
   scheme: basic
-  username: ${API_USER}
-  password: ${API_PASS}
+  username: example-api-user
+  password: example-api-pass
 ```
 
 #### API Key (header or query)
@@ -2928,7 +2231,7 @@ auth:
 auth:
   scheme: api_key
   key_name: X-API-Key
-  key_value: ${API_KEY}
+  key_value: example-api-key
   key_in: header   # or "query"
 ```
 
@@ -2940,8 +2243,8 @@ GraphJin fetches an access token at startup and refreshes it before expiry.
 auth:
   scheme: oauth2_client_credentials
   token_url: https://auth.example.com/oauth/token
-  client_id: ${CLIENT_ID}
-  client_secret: ${CLIENT_SECRET}
+  client_id: example-client-id
+  client_secret: example-client-secret
   scopes: [read]
 ```
 
@@ -2957,8 +2260,8 @@ auth:
     method: POST           # default
     body_format: json      # or "form"
     body:
-      apiKeyId: ${API_KEY_ID}
-      apiKeySecret: ${API_SECRET}
+      apiKeyId: example-api-key-id
+      apiKeySecret: example-api-secret
     headers:
       X-Custom-Header: foo
   response:
@@ -3048,7 +2351,7 @@ sources:
           createResource:
             expose_mutation: true       # required for every non-GET operation
             expose_as: create_resource
-            allowed_roles: [operator]   # required in prod/agentic modes
+            allowed_roles: [operator]   # required
             retry_on_auth_failure: false
 ```
 
@@ -3074,7 +2377,7 @@ When the upstream wraps responses in `{data: [...]}`, `{items: [...]}`, `{result
 
 Auto-derived field names use `<spec_key>_<operationId_snake>`:
 
-- Spec file `interaction_studio.yaml` + operation `getUserById` → `interaction_studio_get_user_by_id`
+- Spec key `interaction_studio` + operation `getUserById` → `interaction_studio_get_user_by_id`
 
 Override per-operation via `expose_as:` (under `joins:` for row-joins, under `operations:` for everything else).
 
@@ -3102,7 +2405,7 @@ openapi: operation interaction_studio/exportUsers exposes as "users" which colli
 GraphJin reports the OpenAPI integration state at startup so you can verify what's loaded before queries arrive:
 
 ```
-openapi: loaded interaction_studio.yaml (5 active, 12 skipped)
+openapi: loaded interaction_studio (5 active, 12 skipped)
 openapi: GET /exports/{jobId} — skipped: non-JSON response (application/octet-stream)
 openapi: GET /jobs/{jobId}/status — skipped: async pattern (Location header on success response)
 openapi: POST /users — skipped: mutating verb requires expose_mutation: true
@@ -3114,231 +2417,25 @@ openapi: GET /api/dataset/{datasetId}/users.json — skipped: path parameter not
 - **JSON request/response contract** — exposed mutations support declared primitive path/query/header parameters, JSON or vendor `+json` request bodies, and concrete 200/201/202/204 success responses. When `application/json` is absent, an operation with multiple competing vendor `+json` request schemas is skipped as ambiguous. Form, multipart, binary, callback, and arbitrary URL calls are not supported.
 - **No distributed transaction** — one OpenAPI mutation root executes per GraphQL operation and cannot be mixed with SQL or managed mutation roots.
 - **Async/export endpoints** — out of scope. GraphJin is a query engine, not a data-replication system. Job-based or file-download endpoints are skipped at classification.
-- **Header pass-through** — multi-tenant header forwarding (`token_from_request`) is wired through the auth provider but the bridge layer to inbound HTTP headers isn't yet plumbed. Static `${ENV}` tokens work today.
+- **Header pass-through** — multi-tenant header forwarding (`token_from_request`) is wired through the auth provider but the bridge layer to inbound HTTP headers isn't yet plumbed. Use a stored token.
 - **Top-level args are scalar literals only** — quote numbers and booleans (`limit: "50"`). Nested object/array args are not supported in v1.
 
 ---
 
 ## Role-Based Access Control
 
-### Roles Query
+### Identity and table access
 
-Dynamically assign roles based on user attributes.
-
-Keep membership in a database table if it can change between requests.
-The role query reads the current assignment when resolving the caller's
-role. The permissions for each role still come from configuration. In
-sources mode, configure the identity lookup with `identity.query` and the
-permissions with source grants.
-
-```yaml
-# The query receives $user_id as a parameter
-# SQL mode: column names become context values for role matching
-roles_query: "SELECT role, org_id FROM user_roles WHERE user_id = $user_id:bigint"
-```
-
-`roles_query` can also be written as a GraphQL query. GraphQL mode is selected when
-the value starts with `{`, `query`, or `fragment`. The query must return zero rows
-or one object from a single root field; returning more than one row is treated as a
-configuration error. In GraphQL mode, `match` is evaluated against the returned
-object in role configuration order:
-
-```yaml
-roles_query: |
-  query {
-    users(id: $user_id) {
-      role
-      userid: id
-      account {
-        tier
-      }
-    }
-  }
-
-roles:
-  - name: admin
-    match: role = 'the_admin_dude' or userid < 10 or account.tier = 'enterprise'
-```
-
-GraphQL `match` supports a portable predicate subset: identifiers and dotted
-paths, string/number/boolean/null literals, `=`, `!=`, `<>`, `<`, `<=`, `>`,
-`>=`, `and`, `or`, `not`, parentheses, `is null`, and `is not null`. SQL
-functions and casts are available only with SQL `roles_query`.
-
-#### Change access without restarting the service
-
-Suppose each row of `role_assignments` has a unique user ID and two
-boolean columns, `finance` and `sales`. The following settings let the same
-person belong to either or both teams. Add the appropriate table rules
-for each role and configure the default `user` and `anon` roles as well.
+Use `identity.query` to resolve a role from the connected database. The verified login and the selected account determine the caller. Manage account membership in the console. Define access under `sources[].access` and set column or row limits in grants.
 
 ```yaml
 identity:
-  role_mode: union
-roles_query: "SELECT finance, sales FROM role_assignments WHERE id = $user_id"
-roles:
-  - name: finance
-    match: "finance = true"
-  - name: sales
-    match: "sales = true"
+  query: "SELECT role FROM user_roles WHERE user_id = $user_id:bigint"
 ```
-
-When the server uses this lookup, changing the row changes the roles on the
-next request. A role supplied by a trusted identity provider can take
-precedence over this lookup. See [how permissions combine](#callers-with-several-roles).
-
-#### Use the same transaction for several GraphQL operations
-
-In a Go application, start a transaction on the database used by the engine.
-Pass it to each call, check the result, and commit once. For example, this
-function runs two operations together. A failure rolls back the first one.
-
-```go
-func runPair(ctx context.Context, db *sql.DB, gj *core.GraphJin, first, second string) error {
-    tx, err := db.BeginTx(ctx, nil)
-    if err != nil {
-        return err
-    }
-    defer tx.Rollback()
-    for _, query := range []string{first, second} {
-        if _, err := gj.GraphQLTx(ctx, tx, query, nil, nil); err != nil {
-            return err
-        }
-    }
-    return tx.Commit()
-}
-```
-
-The role lookup runs in that same transaction, so it sees changes made
-earlier in the transaction. Use `GraphQLByNameTx` for saved operations.
-Each request in the transaction must use the same database as the transaction.
-The engine rejects requests that span databases, including nested joins,
-before executing the parent operation. The database cannot roll back
-external HTTP requests.
-
-### Role Configuration
-
-| Option | Type | Description |
-|--------|------|-------------|
-| `name` | string | Role name (e.g., `user`, `admin`, `anon`) |
-| `match` | string | Role predicate. SQL condition in SQL roles_query mode; portable predicate over returned fields in GraphQL roles_query mode. |
-| `comment` | string | Description of the role |
-| `tables` | []RoleTable | Per-table configurations |
-
-### Default Roles
-
-- `anon` - Anonymous users (no authentication)
-- `user` - Authenticated users (user ID present)
-
-### Per-Table Role Configuration
-
-| Operation | Options |
-|-----------|---------|
-| `query` | `limit`, `filters`, `columns`, `disable_functions`, `block` |
-| `insert` | `filters`, `columns`, `presets`, `block` |
-| `update` | `filters`, `columns`, `presets`, `block` |
-| `upsert` | `filters`, `columns`, `presets`, `block` |
-| `delete` | `filters`, `columns`, `block` |
-
-### Role Configuration Examples
-
-```yaml
-roles:
-  # Anonymous users - restricted access
-  - name: anon
-    tables:
-      - name: products
-        query:
-          limit: 10
-          columns: [id, name, description, price]
-
-      - name: categories
-        query:
-          limit: 50
-
-  # Authenticated users
-  - name: user
-    tables:
-      # Users can only query their own data
-      - name: me
-        query:
-          filters: ["{ id: { _eq: $user_id } }"]
-
-      - name: products
-        query:
-          limit: 50
-          filters: ["{ published: { _eq: true } }"]
-
-        insert:
-          columns: [name, description, price, category_id]
-          presets:
-            - user_id: "$user_id"
-            - created_at: "now"
-            - updated_at: "now"
-
-        update:
-          filters: ["{ user_id: { _eq: $user_id } }"]
-          columns: [name, description, price]
-          presets:
-            - updated_at: "now"
-
-        delete:
-          filters: ["{ user_id: { _eq: $user_id } }"]
-
-  # Admin role (matched via roles_query)
-  - name: admin
-    match: role = 'admin'
-    tables:
-      - name: users
-        query:
-          # No filters - admins can see all users
-          limit: 100
-
-        update:
-          columns: [name, email, role, active]
-
-        delete:
-          # Admins can delete any user
-          block: false
-
-  # Organization-specific role
-  - name: org_member
-    match: org_id IS NOT NULL
-    tables:
-      - name: projects
-        query:
-          filters: ["{ org_id: { _eq: $org_id } }"]
-
-        insert:
-          presets:
-            - org_id: "$org_id"
-            - created_by: "$user_id"
-```
-
-### Blocking Operations
-
-Use `block: true` to completely disable an operation for a role:
-
-```yaml
-roles:
-  - name: user
-    tables:
-      - name: audit_logs
-        query:
-          block: true  # Users cannot query audit logs
-        insert:
-          block: true  # Users cannot insert audit logs
-        update:
-          block: true
-        delete:
-          block: true
-```
-
----
 
 ### Callers with Several Roles
 
-A token can list several roles, and a GraphQL `roles_query` can match several roles. `identity.role_mode` sets what GraphJin does with them.
+A token can list several roles, and a GraphQL `identity.query` can match several roles. `identity.role_mode` sets what GraphJin does with them.
 
 ```yaml
 identity:
@@ -3373,7 +2470,7 @@ For example, `finance` reads `price` on EMEA rows only, and `sales` reads every 
 
 **Limits and functions:** the merged query limit is the largest limit, or no limit if one role has none. Functions stay disabled if one role disables them.
 
-**Sources mode:** `roles[].tables` is legacy config, and sources mode rejects it. In sources mode, `union` mode merges the rules that GraphJin generates from `sources[].access`, `sources[].access.grants` and `system.root_access`. For example, a caller with the roles `member` and `admin` keeps the admin access to `gj_security`.
+DeepORG rejects `roles[].tables`. The `union` setting merges the rules that DeepORG generates from `sources[].access`, `sources[].access.grants` and `system.root_access`. For example, a caller with the roles `member` and `admin` keeps the admin access to `gj_security`.
 
 **Rules for `union` mode:**
 
@@ -3382,9 +2479,9 @@ For example, `finance` reads `price` on EMEA rows only, and `sales` reads every 
 - A SQL or GraphQL `roles_query` returns every role whose `match` rule is true. If the query returns no row, the caller is `anon`. If no rule matches, the caller is `user`.
 - An exposed API operation allows the call if any merged role is in `allowed_roles`.
 
-### Grants in Sources Mode
+### Source grants
 
-A grant gives one role read access to tables of a database source. Use grants for per-role columns and row filters in sources mode.
+A grant gives one role read access to tables of a database source. Use grants for per-role columns and row filters.
 
 ```yaml
 roles:
@@ -3470,414 +2567,3 @@ roles:
 - `allowed_roles` on an exposed API operation also accepts group names.
 - When you embed GraphJin as a library, set the groups in the context: `context.WithValue(ctx, core.IdentityVarsKey, map[string]interface{}{core.UserGroupsVar: []string{"finance"}})`.
 - NanoDB binds single values only, so a filter on `$user_groups` matches no rows there.
-
-## Multi-Database Configuration
-
-GraphJin supports querying across multiple SQL databases in a single GraphQL request. `databases:` is the legacy database-only spelling and remains supported when `sources:` is absent. In source mode, declare these same databases as `sources[].kind: database`.
-
-### Database Map Structure
-
-```yaml
-databases:
-  primary:
-    type: postgres
-    host: localhost
-    port: 5432
-    dbname: myapp
-    user: postgres
-    password: secret
-    schema: public
-    max_open_conns: 25
-    max_idle_conns: 5
-
-  analytics:
-    type: postgres
-    host: analytics-db.example.com
-    port: 5432
-    dbname: analytics
-    user: readonly
-    password: secret
-    read_only: true  # Blocks all mutations and DDL against this database
-    tables:
-      - events
-      - metrics
-
-  legacy:
-    type: mysql
-    host: legacy-db.example.com
-    port: 3306
-    dbname: legacy_app
-    user: app_user
-    password: secret
-```
-
-CodeSQL is no longer configured under `databases:`. Move source-code indexes to `sources[].kind: code`.
-
-### Per-Database Read-Only Mode
-
-Set `read_only: true` on a database to block all mutations and DDL (schema changes) against it. This is useful for production/reporting databases that should never be modified by an LLM or application code.
-
-```yaml
-databases:
-  production_replica:
-    type: postgres
-    host: replica.example.com
-    dbname: myapp
-    read_only: true  # No mutations or DDL allowed
-```
-
-**Tamper protection:** Once `read_only: true` is set in the config file, MCP tools (including `update_current_config`) cannot change it to `false` at runtime. The value is snapshotted at startup and enforced immutably.
-
-When a database is read-only:
-- `apply_schema_changes` targeting that database returns an error
-- All tables in the database inherit `read_only: true` for role-level enforcement
-- `update_current_config` preserves the `read_only: true` flag even if the LLM tries to change it
-
-### Assigning Tables to Databases
-
-You can assign tables to databases in two ways:
-
-#### 1. In the database config
-
-```yaml
-databases:
-  analytics:
-    type: postgres
-    host: analytics-db.example.com
-    # ...
-    tables:
-      - events
-      - metrics
-      - user_activity
-```
-
-#### 2. In the table config
-
-```yaml
-tables:
-  - name: events
-    database: analytics
-
-  - name: legacy_users
-    table: users
-    database: legacy
-```
-
-### Cross-Database Relationships
-
-Tables in different databases can have foreign key relationships. GraphJin automatically detects cross-database relationships and handles them via result stitching (similar to remote API joins but for in-process database calls).
-
-Configure a cross-database foreign key using `related_to` in the table config:
-
-```yaml
-databases:
-  primary:
-    type: postgres
-  analytics:
-    type: sqlite
-    host: /data/analytics.db
-    tables:
-      - user_events
-
-tables:
-  - name: user_events
-    database: analytics
-    columns:
-      - name: user_id
-        related_to: users.id   # 'users' is in the primary database
-```
-
-Now queries that join across these databases work transparently:
-
-```graphql
-query {
-  users {
-    name
-    user_events {   # Fetched from analytics DB automatically
-      event_type
-      created_at
-    }
-  }
-}
-```
-
-**How it works:** GraphJin executes the parent query, extracts foreign key values from the result, builds a filtered query for the child table in the target database, executes it, and merges the child data into the parent response. Null foreign keys produce `null` child results gracefully.
-
-### Environment Variables for Multiple Databases
-
-Environment variables can override any nested config key using the `GJ_` prefix. Underscores are progressively converted to dots to match config paths.
-
-**Important:** The key must already exist in your config file for the environment variable to take effect.
-
-#### Example: Override multi-database settings
-
-Config file with placeholders:
-
-```yaml
-databases:
-  primary:
-    type: postgres
-    host: ""        # Overridden by GJ_DATABASES_PRIMARY_HOST
-    port: 5432      # Overridden by GJ_DATABASES_PRIMARY_PORT
-    dbname: myapp
-    user: ""        # Overridden by GJ_DATABASES_PRIMARY_USER
-    password: ""    # Overridden by GJ_DATABASES_PRIMARY_PASSWORD
-
-  analytics:
-    type: postgres
-    host: ""        # Overridden by GJ_DATABASES_ANALYTICS_HOST
-    dbname: analytics
-    user: ""        # Overridden by GJ_DATABASES_ANALYTICS_USER
-    password: ""    # Overridden by GJ_DATABASES_ANALYTICS_PASSWORD
-```
-
-Environment variables:
-
-```bash
-export GJ_DATABASES_PRIMARY_HOST=primary-db.example.com
-export GJ_DATABASES_PRIMARY_PORT=5432
-export GJ_DATABASES_PRIMARY_USER=app_user
-export GJ_DATABASES_PRIMARY_PASSWORD=secret123
-
-export GJ_DATABASES_ANALYTICS_HOST=analytics-db.example.com
-export GJ_DATABASES_ANALYTICS_USER=readonly_user
-export GJ_DATABASES_ANALYTICS_PASSWORD=analytics_secret
-```
-
-#### How the mapping works
-
-The `GJ_` prefix is stripped, then underscores are converted to dots until a matching config key is found:
-
-| Environment Variable | Config Path |
-|---------------------|-------------|
-| `GJ_DATABASES_PRIMARY_HOST` | `databases.primary.host` |
-| `GJ_DATABASES_PRIMARY_PORT` | `databases.primary.port` |
-| `GJ_DATABASES_ANALYTICS_PASSWORD` | `databases.analytics.password` |
-
----
-
-## Environment Variables Reference
-
-The `GJ_ENV_`, `GJ_SUPPORT_` and `GJ_GENERATOR_` families configure the agent
-environment rather than the server, and are documented under
-[Agent Environment Configuration](#agent-environment-configuration).
-
-### Database Variables
-
-| Variable | Maps To |
-|----------|---------|
-| `GJ_DATABASE_HOST` | `database.host` |
-| `GJ_DATABASE_PORT` | `database.port` |
-| `GJ_DATABASE_USER` | `database.user` |
-| `GJ_DATABASE_PASSWORD` | `database.password` |
-| `GJ_DATABASE_NAME` | `database.dbname` |
-| `GJ_DATABASE_SCHEMA` | `database.schema` |
-
-### Authentication Variables
-
-| Variable | Maps To |
-|----------|---------|
-| `GJ_AUTH_JWT_SECRET` | `auth.jwt.secret` |
-| `GJ_AUTH_JWT_PUBLIC_KEY_FILE` | `auth.jwt.public_key` (file path) |
-
-### Service Variables
-
-| Variable | Maps To |
-|----------|---------|
-| `GO_ENV` | Config file and default mode selection (`agentic` loads required `agentic.yml` with `mode: agentic`) |
-| `HOST` | `host` |
-| `PORT` | `port` |
-
----
-
-## Complete Examples
-
-### Development Configuration
-
-```yaml
-app_name: "My App Development"
-host_port: 0.0.0.0:8080
-web_ui: true
-production: false
-log_level: "debug"
-log_format: "plain"
-http_compress: true
-server_timing: true
-enable_tracing: true
-auth_fail_block: false
-reload_on_config_change: true
-debug: true
-
-secret_key: dev-secret-key-change-in-prod
-
-cors_allowed_origins: ["*"]
-cors_debug: false
-
-subs_poll_duration: 2s
-default_limit: 20
-default_block: false
-
-hot_deploy: false
-admin_secret_key: dev-admin-key
-
-auth:
-  type: none
-  development: true
-
-database:
-  type: postgres
-  host: localhost
-  port: 5432
-  dbname: myapp_development
-  user: postgres
-  password: postgres
-  pool_size: 10
-  ping_timeout: 1m
-
-variables:
-  admin_id: "sql:select id from users where admin = true limit 1"
-
-header_variables:
-  remote_ip: "X-Forwarded-For"
-
-blocklist:
-  - ar_internal_metadata
-  - schema_migrations
-  - password
-  - secret
-
-tables:
-  - name: me
-    table: users
-
-roles:
-  - name: user
-    tables:
-      - name: me
-        query:
-          filters: ["{ id: { _eq: $user_id } }"]
-```
-
-### Production Configuration
-
-```yaml
-inherits: dev
-
-app_name: "My App Production"
-host_port: 0.0.0.0:8080
-web_ui: false
-mode: prod
-log_level: "warn"
-log_format: "json"
-http_compress: true
-enable_tracing: false
-auth_fail_block: true
-reload_on_config_change: false
-
-hot_deploy: true
-# Use environment variable for admin secret
-# admin_secret_key: ${GJ_ADMIN_SECRET_KEY}
-
-auth:
-  type: jwt
-  cookie: _myapp_session
-  development: false
-
-  jwt:
-    provider: jwks
-    jwks_url: https://myapp.auth0.com/.well-known/jwks.json
-    audience: https://api.myapp.com
-    issuer: https://myapp.auth0.com/
-
-database:
-  type: postgres
-  host: ${GJ_DATABASE_HOST}
-  port: 5432
-  dbname: myapp_production
-  user: ${GJ_DATABASE_USER}
-  password: ${GJ_DATABASE_PASSWORD}
-  pool_size: 25
-  max_connections: 50
-  ping_timeout: 5m
-  enable_tls: true
-  server_cert: /etc/ssl/certs/db-ca.pem
-```
-
-### Multi-Database Configuration
-
-```yaml
-app_name: "Multi-DB App"
-host_port: 0.0.0.0:8080
-production: false
-
-database:
-  type: postgres
-  host: localhost
-  port: 5432
-  dbname: primary_db
-  user: postgres
-  password: postgres
-
-databases:
-  primary:
-    type: postgres
-    host: localhost
-    port: 5432
-    dbname: primary_db
-    user: postgres
-    password: postgres
-    max_open_conns: 25
-
-  analytics:
-    type: postgres
-    host: analytics.example.com
-    port: 5432
-    dbname: analytics_db
-    user: readonly
-    password: secret
-    tables:
-      - events
-      - page_views
-      - user_sessions
-
-  legacy:
-    type: mysql
-    host: legacy.example.com
-    port: 3306
-    dbname: legacy_app
-    user: app
-    password: secret
-
-tables:
-  - name: legacy_customers
-    table: customers
-    database: legacy
-    columns:
-      - name: user_id
-        related_to: users.id
-
-auth:
-  type: jwt
-  jwt:
-    provider: other
-    secret: "" # Set GJ_AUTH_JWT_SECRET
-```
-
----
-
-## Dev vs Production Recommendations
-
-| Setting | Development | Production |
-|---------|-------------|------------|
-| `mode` | `dev` | `prod` |
-| `web_ui` | `true` | `false` |
-| `log_level` | `debug` | `warn` or `info` |
-| `log_format` | `plain` | `json` |
-| `enable_tracing` | `true` | `false` |
-| `auth_fail_block` | `false` | `true` |
-| `reload_on_config_change` | `true` | `false` |
-| `debug` | `true` | `false` |
-| `hot_deploy` | `false` | `true` |
-| `auth.development` | `true` | `false` |
-| `cors_allowed_origins` | `["*"]` | Specific origins |
-| `disable_allow_list` | `true` | `false` |

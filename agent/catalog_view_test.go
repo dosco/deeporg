@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	core "github.com/dosco/graphjin/core/v3"
+	core "github.com/dosco/graphjin/core/v4"
 )
 
 func savedQueryCatalogFixture() *core.CatalogSnapshot {

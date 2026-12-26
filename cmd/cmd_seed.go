@@ -17,86 +17,15 @@ import (
 
 	"github.com/brianvoe/gofakeit/v6"
 	"github.com/dop251/goja"
-	"github.com/dosco/graphjin/core/v3"
+	"github.com/dosco/graphjin/core/v4"
 	"github.com/gosimple/slug"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/stdlib"
 	babel "github.com/jvatic/goja-babel"
-	"github.com/spf13/cobra"
 	"golang.org/x/crypto/bcrypt"
 )
 
 // cmdSeed is the cobra CLI for the seed subcommand
-func cmdDBSeed(cmd *cobra.Command, args []string) {
-	setup(cpath)
-	prepareSeedConfig()
-
-	if isMultiDBMode() {
-		connections, err := openMultiDBConnections()
-		if err != nil {
-			log.Fatalf("Failed to connect to databases: %s", err)
-		}
-		defer closeSeedConnections(connections)
-
-		if ran, err := runSourceSeedJSFiles(connections); err != nil {
-			log.Fatalf("Failed to execute source seed script: %s", err)
-		} else if ran {
-			log.Infof("Seed script completed")
-			return
-		}
-		if ran, err := runSourceSeedSQLFiles(connections); err != nil {
-			log.Fatalf("Failed to execute source seed SQL: %s", err)
-		} else if ran {
-			log.Infof("Seed SQL completed")
-			return
-		}
-
-		seed := filepath.Join(cpath, "seed.js")
-		if _, err := os.Stat(seed); os.IsNotExist(err) {
-			log.Fatalf("No seed.js or seed/<source>.js found")
-		}
-
-		log.Infof("Seed script started (please wait)")
-		if err := compileAndRunJSWithContext(seed, seedJSContext{
-			Databases:     connections,
-			ConfigPath:    cpath,
-			DefaultSource: seedDefaultSource(),
-		}); err != nil {
-			log.Fatalf("Failed to execute seed file %s: %s", seed, err)
-		}
-
-		log.Infof("Seed script completed")
-		return
-	}
-
-	initDB(true)
-
-	if ran, err := runSourceSeedJSFiles(nil); err != nil {
-		log.Fatalf("Failed to execute source seed script: %s", err)
-	} else if ran {
-		log.Infof("Seed script completed")
-		return
-	}
-	if ran, err := runSourceSeedSQLFiles(nil); err != nil {
-		log.Fatalf("Failed to execute source seed SQL: %s", err)
-	} else if ran {
-		log.Infof("Seed SQL completed")
-		return
-	}
-
-	if conf.DB.Type == "mysql" {
-		log.Fatalf("Seed scripts not support with MySQL")
-	}
-
-	seed := filepath.Join(cpath, "seed.js")
-	log.Infof("Seed script started (please wait)")
-	if err := compileAndRunJS(seed, db, cpath); err != nil {
-		log.Fatalf("Failed to execute seed file %s: %s", seed, err)
-	}
-
-	log.Infof("Seed script completed")
-}
-
 func closeSeedConnections(connections map[string]*sql.DB) {
 	for _, conn := range connections {
 		if conn != nil {
@@ -185,7 +114,7 @@ func sourceSeedFiles(ext string) ([]sourceSeedFile, error) {
 func seedConnectionForSource(connections map[string]*sql.DB, source string, singleFile bool) (*sql.DB, error) {
 	source = strings.TrimSpace(source)
 	if len(connections) != 0 {
-		dbConf, ok := conf.Databases[source]
+		dbConf, ok := conf.Resolved.Databases[source]
 		if !ok {
 			return nil, fmt.Errorf("seed source %q is not configured", source)
 		}
@@ -284,17 +213,13 @@ func compileAndRunJSWithContext(seed string, seedCtx seedJSContext) error {
 		return fmt.Errorf("failed to read seed file %s: %s", seed, err)
 	}
 
-	configPath := seedCtx.ConfigPath
-	if configPath == "" {
-		configPath = cpath
-	}
 	var gj *core.GraphJin
 	var gjErr error
 	getGraphJin := func() (*core.GraphJin, error) {
 		if gj != nil || gjErr != nil {
 			return gj, gjErr
 		}
-		var opts []core.Option
+		opts := []core.Option{core.OptionSetDataDir(seedCtx.ConfigPath)}
 		if len(seedCtx.Databases) != 0 {
 			opts = append(opts, core.OptionSetDatabases(seedCtx.Databases))
 		}
@@ -303,7 +228,7 @@ func compileAndRunJSWithContext(seed string, seedCtx seedJSContext) error {
 			primaryDB = nil
 		}
 		coreConf := seedCoreConfig(seedCtx)
-		gj, gjErr = core.NewGraphJinWithFS(&coreConf, primaryDB, core.NewOsFS(configPath), opts...)
+		gj, gjErr = core.NewGraphJin(&coreConf, primaryDB, opts...)
 		return gj, gjErr
 	}
 	defer func() {
@@ -513,7 +438,7 @@ func seedDBType(seedCtx seedJSContext, source string) string {
 	if source == "" {
 		return strings.ToLower(strings.TrimSpace(conf.DB.Type))
 	}
-	if dbConf, ok := conf.Databases[source]; ok {
+	if dbConf, ok := conf.Resolved.Databases[source]; ok {
 		return strings.ToLower(strings.TrimSpace(dbConf.Type))
 	}
 	return strings.ToLower(strings.TrimSpace(conf.DB.Type))
@@ -633,7 +558,7 @@ type csvSource struct {
 
 func seedCoreConfig(seedCtx seedJSContext) core.Config {
 	coreConf := conf.Core
-	if len(seedCtx.Databases) == 0 || len(coreConf.Databases) == 0 {
+	if len(seedCtx.Databases) == 0 || len(coreConf.Resolved.Databases) == 0 {
 		return coreConf
 	}
 
@@ -642,13 +567,13 @@ func seedCoreConfig(seedCtx seedJSContext) core.Config {
 		if conn == nil {
 			continue
 		}
-		dbConf, ok := coreConf.Databases[name]
+		dbConf, ok := coreConf.Resolved.Databases[name]
 		if !ok || strings.EqualFold(dbConf.Type, "codesql") {
 			continue
 		}
 		filtered[name] = dbConf
 	}
-	coreConf.Databases = filtered
+	coreConf.Resolved.Databases = filtered
 	return coreConf
 }
 

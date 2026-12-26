@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/dosco/graphjin/core/v3"
+	"github.com/dosco/graphjin/core/v4"
 )
 
 func TestParseSeedSnowflakeDDL(t *testing.T) {
@@ -104,8 +104,7 @@ func assertSnowflakeDiscovery(t *testing.T, db *sql.DB) {
 	t.Helper()
 
 	conf := &core.Config{
-		DBType:               "snowflake",
-		DisableAllowList:     true,
+		Sources:              []core.SourceConfig{{Name: core.DefaultDBName, Kind: "database", Type: "snowflake", Access: core.SourceAccessConfig{Read: core.AccessModePublic}}},
 		DBSchemaPollDuration: -1,
 	}
 	gj, err := core.NewGraphJin(conf, db)
@@ -154,8 +153,7 @@ func TestDuckDBBackendStrictExampleQuery(t *testing.T) {
 	defer db.Close()
 
 	conf := &core.Config{
-		DBType:               "snowflake",
-		DisableAllowList:     true,
+		Sources:              []core.SourceConfig{{Name: core.DefaultDBName, Kind: "database", Type: "snowflake", Access: core.SourceAccessConfig{Read: core.AccessModePublic}}},
 		DBSchemaPollDuration: -1,
 	}
 	gj, err := core.NewGraphJin(conf, db)

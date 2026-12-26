@@ -2,7 +2,6 @@ package main
 
 import (
 	"bytes"
-	"context"
 	"database/sql"
 	"os"
 	"path/filepath"
@@ -10,11 +9,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dosco/graphjin/core/v3"
+	"github.com/dosco/graphjin/core/v4"
 	"github.com/dosco/graphjin/hostedemu"
 	hostedbigquery "github.com/dosco/graphjin/hostedemu/bigquery"
 	hostedsnowflake "github.com/dosco/graphjin/hostedemu/snowflake"
-	"github.com/dosco/graphjin/serv/v3"
+	"github.com/dosco/graphjin/serv/v4"
 	"github.com/spf13/cobra"
 )
 
@@ -137,9 +136,9 @@ func TestDemoStateCreatesAndReusesManifest(t *testing.T) {
 	}()
 
 	cpath = t.TempDir()
-	conf = &serv.Config{Core: core.Config{Databases: map[string]core.DatabaseConfig{
+	conf = &serv.Config{Core: core.Config{Resolved: core.ResolvedSources{Databases: map[string]core.DatabaseConfig{
 		"ops": {Type: "postgres"},
-	}}}
+	}}}}
 
 	var out bytes.Buffer
 	state, err := initDemoState(demoStatus{out: &out})
@@ -209,7 +208,7 @@ func TestDemoHelpDoesNotExposePersistFlag(t *testing.T) {
 }
 
 func TestCoffeeRoasteryDemoConfigNormalizes(t *testing.T) {
-	cfg, err := serv.ReadInConfig("../examples/coffee-roastery/dev")
+	cfg, err := demoConfig("../examples/coffee-roastery")
 	if err != nil {
 		t.Fatalf("read coffee demo config: %v", err)
 	}
@@ -217,25 +216,25 @@ func TestCoffeeRoasteryDemoConfigNormalizes(t *testing.T) {
 		t.Fatalf("normalize coffee demo sources: %v", err)
 	}
 
-	if got := cfg.Databases["ops"].Type; got != "postgres" {
+	if got := cfg.Resolved.Databases["ops"].Type; got != "postgres" {
 		t.Fatalf("ops type = %q, want postgres", got)
 	}
-	if got := cfg.Databases["roast_warehouse"].Type; got != "bigquery" {
+	if got := cfg.Resolved.Databases["roast_warehouse"].Type; got != "bigquery" {
 		t.Fatalf("roast_warehouse type = %q, want bigquery", got)
 	}
-	if got := cfg.Databases["business_code"].Type; got != "codesql" {
+	if got := cfg.Resolved.Databases["business_code"].Type; got != "codesql" {
 		t.Fatalf("business_code type = %q, want codesql", got)
 	}
-	if !cfg.Databases["roast_warehouse"].ReadOnly {
+	if !cfg.Resolved.Databases["roast_warehouse"].ReadOnly {
 		t.Fatal("roast_warehouse should be read-only")
 	}
-	if got := cfg.Databases["roast_warehouse"].Path; got != "" {
+	if got := cfg.Resolved.Databases["roast_warehouse"].Path; got != "" {
 		t.Fatalf("roast_warehouse path = %q, want empty canonical DDL discovery", got)
 	}
 	rootAccess := cfg.Core.EffectiveSystemRootAccess()
 	for _, root := range []string{"gj_catalog", "gj_artifacts", "gj_workflow", "gj_workflow_execution", "gj_runtime", "gj_security"} {
-		if got := rootAccess[root]; got != core.AccessModePublic {
-			t.Fatalf("system %s root access = %q, want public in dev demo", root, got)
+		if got := rootAccess[root]; got == core.AccessModePublic {
+			t.Fatalf("system %s root access = %q, expected authentication", root, got)
 		}
 	}
 	// gj_config is deliberately admin-gated in the demo so the smoke suite can
@@ -246,7 +245,7 @@ func TestCoffeeRoasteryDemoConfigNormalizes(t *testing.T) {
 }
 
 func TestCoffeeRoasteryMinimalAgenticConfigResolvesRuntimeDefaults(t *testing.T) {
-	cfg, err := serv.ReadInConfig("../examples/coffee-roastery/agentic")
+	cfg, err := demoConfig("../examples/coffee-roastery")
 	if err != nil {
 		t.Fatalf("read coffee demo agentic config: %v", err)
 	}
@@ -278,7 +277,7 @@ func TestCoffeeRoasteryMinimalAgenticConfigResolvesRuntimeDefaults(t *testing.T)
 	if !cfg.Core.Artifacts.Enabled || cfg.Core.Artifacts.Source == "__graphjin_artifacts" || !cfg.Core.Watches.Enabled || cfg.Core.Watches.Runner != "all" {
 		t.Fatalf("artifact/watch runtime defaults missing: artifacts=%+v watches=%+v", cfg.Core.Artifacts, cfg.Core.Watches)
 	}
-	data, err := os.ReadFile("../examples/coffee-roastery/agentic.yml")
+	data, err := demoDocument("../examples/coffee-roastery")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -292,18 +291,7 @@ func TestCoffeeRoasteryMinimalAgenticConfigResolvesRuntimeDefaults(t *testing.T)
 func TestDemoConfigsKeepZeroConfigurationDefaultsMinimal(t *testing.T) {
 	for _, demo := range []string{"coffee-roastery", "saas-ops", "corrugated-plant", "pcb-fab"} {
 		t.Run(demo, func(t *testing.T) {
-			agenticPath := filepath.Join("..", "examples", demo, "agentic.yml")
-			agentic, err := os.ReadFile(agenticPath)
-			if err != nil {
-				t.Fatal(err)
-			}
-			for _, redundant := range []string{"\nagent:", "sampling:", "http_stateful:", "include_tools_with_agent:", "\nwatches:", "\nartifacts:"} {
-				if strings.Contains(string(agentic), redundant) {
-					t.Fatalf("agentic.yml contains redundant %q:\n%s", redundant, agentic)
-				}
-			}
-
-			dev, err := os.ReadFile(filepath.Join("..", "examples", demo, "dev.yml"))
+			dev, err := demoDocument(filepath.Join("..", "examples", demo))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -313,7 +301,7 @@ func TestDemoConfigsKeepZeroConfigurationDefaultsMinimal(t *testing.T) {
 				}
 			}
 
-			cfg, err := serv.ReadInConfig(filepath.Join("..", "examples", demo, "agentic"))
+			cfg, err := demoConfig(filepath.Join("..", "examples", demo))
 			if err != nil {
 				t.Fatalf("ReadInConfig: %v", err)
 			}
@@ -362,32 +350,6 @@ func TestCoffeeRoasterySmokeScriptCoversConnectedAgenticSurfaces(t *testing.T) {
 	}
 }
 
-func TestCoffeeRoasteryOpsDDLBootsMockDB(t *testing.T) {
-	data, err := os.ReadFile("../examples/coffee-roastery/schema-ddl/ops.ddl")
-	if err != nil {
-		t.Fatalf("read ops DDL: %v", err)
-	}
-	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, core.SchemaDDLFile), data, 0o644); err != nil {
-		t.Fatalf("write temp DDL: %v", err)
-	}
-
-	gj, err := core.NewGraphJinWithFS(&core.Config{
-		MockDB:           true,
-		EnableSchema:     true,
-		DisableAllowList: true,
-		DBType:           "postgres",
-	}, nil, core.NewOsFS(dir))
-	if err != nil {
-		t.Fatalf("NewGraphJinWithFS: %v", err)
-	}
-	defer gj.Close()
-
-	if _, err := gj.GraphQL(context.Background(), `query { customers { id name } }`, nil, nil); err != nil {
-		t.Fatalf("mock query against ops DDL: %v", err)
-	}
-}
-
 func TestComputeSchemaDiffMultiBigQueryUnsupportedLiveDDL(t *testing.T) {
 	oldCpath, oldConf := cpath, conf
 	defer func() {
@@ -396,9 +358,9 @@ func TestComputeSchemaDiffMultiBigQueryUnsupportedLiveDDL(t *testing.T) {
 	}()
 
 	cpath = t.TempDir()
-	conf = &serv.Config{Core: core.Config{Databases: map[string]core.DatabaseConfig{
+	conf = &serv.Config{Core: core.Config{Resolved: core.ResolvedSources{Databases: map[string]core.DatabaseConfig{
 		"roast_warehouse": {Type: "bigquery"},
-	}}}
+	}}}}
 	if err := os.MkdirAll(filepath.Join(cpath, core.SourceSchemaDDLDir), 0o755); err != nil {
 		t.Fatalf("mkdir schema-ddl: %v", err)
 	}
@@ -447,7 +409,7 @@ func TestCoffeeRoasteryBigQueryDDLAndSeedScript(t *testing.T) {
 		conf = oldConf
 	}()
 	cpath = filepath.Clean("../examples/coffee-roastery")
-	conf = &serv.Config{Core: core.Config{DisableAllowList: true}}
+	conf = &serv.Config{Core: core.Config{}}
 
 	seedPath := filepath.Join(cpath, "seed", "roast_warehouse.js")
 	if err := compileAndRunJSWithContext(seedPath, seedJSContext{
@@ -524,7 +486,7 @@ func runWarehouseSeedScript(t *testing.T, examplePath, source, dialect string, a
 		conf = oldConf
 	})
 	cpath = filepath.Clean(filepath.Join("..", examplePath))
-	conf = &serv.Config{Core: core.Config{DisableAllowList: true}}
+	conf = &serv.Config{Core: core.Config{}}
 
 	seedPath := filepath.Join(cpath, "seed", source+".js")
 	if err := compileAndRunJSWithContext(seedPath, seedJSContext{

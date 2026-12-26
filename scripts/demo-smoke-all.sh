@@ -266,7 +266,7 @@ run_demo() {
   started="$(date +%s)"
   load_env_file "examples/${demo}/.env"
 
-  if ! boot_demo "$demo" "$port" GO_ENV=agentic; then
+  if ! boot_demo "$demo" "$port" DEEPORG_LISTEN="127.0.0.1:$port"; then
     record "${demo} | BOOT FAILED | - | $(($(date +%s) - started))s"
     kill_server
     return 1
@@ -283,7 +283,7 @@ run_demo() {
   if [ -z "$SKIP_MODEL_CREDENTIALS" ] && [ "$demo" = "saas-ops" ] && [ -n "$ok" ]; then
     echo "==> rebooting ${demo} for missing model credentials"
     if boot_demo "$demo" "$port" \
-        GO_ENV=agentic \
+        DEEPORG_LISTEN="127.0.0.1:$port" \
         GJ_AGENT_API_KEY_ENV=GRAPHJIN_SMOKE_EMPTY_AGENT_KEY \
         GRAPHJIN_SMOKE_EMPTY_AGENT_KEY=; then
       local req_ok=1

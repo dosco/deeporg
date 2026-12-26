@@ -25,7 +25,7 @@ GraphJin is a compiler that turns GraphQL into database queries. For SQL databas
 | `serv/` | **HTTP Service** | Standalone server with REST, GraphQL, and WebSocket APIs. |
 | `auth/` | **Authentication** | Auth providers: JWT, Auth0, Firebase, Rails session. |
 | `cmd/` | **CLI Tool** | Command-line interface for migrations, deployment, and management. |
-| `conf/` | **Configuration** | YAML-based config loading and validation. |
+| `serv/store_settings.go` | **Stored settings** | Loads the encrypted configuration document from the installation database. |
 | `wasm/` | **WebAssembly** | WASM build for NodeJS integration. |
 | `mongodriver/` | **MongoDB Driver** | Custom database/sql-compatible driver for MongoDB. Translates JSON DSL to aggregation pipelines. |
 
@@ -84,12 +84,12 @@ If you need to change how GraphJin discovers tables or relationships:
 
 ### 6. Performance
 -   **Zero Allocation**: Strive for zero-allocation in the hot path (`GraphQL` execution).
--   **Pre-computation**: Do heavy lifting (schema analysis, allow-list preparation) at initialization time, not request time.
+-   **Pre-computation**: Do heavy lifting (schema analysis and compiler initialization) at initialization time, not request time.
 
 ### 7. Configuration
--   **YAML Config**: Use `dev.yml` for development, `prod.yml` for production, and `agentic.yml` for agentic deployments; `GO_ENV=agentic` requires `agentic.yml`, and agentic configs can use `inherits: prod` to reuse production settings.
--   **Production Mode**: In production, all queries must be pre-saved (no dynamic client queries). This is a security feature.
--   **Environment Variables**: Secrets and connection strings should come from environment variables, not config files.
+-   **Version 4** uses the installation database for service configuration. Use `deeporg config export` and `deeporg config apply` for versioned changes. The CLI accepts settings on standard input.
+-   **Source declarations** belong in `sources`. Go callers supply `core.Config.Sources`. The compiler derives `Resolved` from those declarations.
+-   **Dynamic queries** run with the caller’s current user, account and permissions. Explicitly saved artifacts belong to the installation database. See [Embedding the Go compiler](docs/GO.md).
 
 ## Testing Guidelines
 
@@ -394,7 +394,7 @@ For mutations:
 
 5. **Parameter Substitution**: Parameters are placeholders (`$1`, `$2`) in the JSON DSL. The driver's `SubstituteParams()` resolves them at runtime.
 
-6. **Mutations with Allowlist**: Use `raw_document` with parameter placeholder for runtime substitution, not compile-time embedding. This ensures cached queries work correctly with different request data.
+6. **Mutations with variables**: Use `raw_document` with parameter placeholder for runtime substitution, not compile-time embedding. This ensures cached queries work correctly with different request data.
 
 ### MongoDB Feature Support Status
 
@@ -405,7 +405,7 @@ For mutations:
 | Array column joins | ✅ Supported | Uses `$in` for matching |
 | Related-table filters | ✅ Supported | A filter on the referenced key reads the FK column; a filter on the related rows' own columns runs a `$lookup` before `$match` (queries only, one hop) |
 | JSON virtual tables | ✅ Supported | Uses `$unwind`/`$lookup`/`$group` pattern |
-| Mutations (insert/update/delete) | ✅ Supported | With `raw_document` for allowlist mode |
+| Mutations (insert/update/delete) | ✅ Supported | With `raw_document` for runtime binding |
 | Subscriptions | ✅ Supported | Uses polling (change streams possible future enhancement) |
 | Aggregation functions | ❌ Not yet | `count`, `sum`, `avg`, etc. |
 | `iregex` | ❌ Different | MongoDB uses `$regex`, needs mapping |

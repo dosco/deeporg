@@ -16,10 +16,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dosco/graphjin/auth/v3/oidc"
-	"github.com/dosco/graphjin/core/v3"
+	"github.com/dosco/graphjin/auth/v4/oidc"
+	"github.com/dosco/graphjin/core/v4"
 	"github.com/golang-jwt/jwt/v5"
-	"github.com/spf13/afero"
 )
 
 const authStoreTestSchema = "_graphjin"
@@ -467,14 +466,14 @@ func TestAuthStoreServiceInitCreatesBlockedTable(t *testing.T) {
 		Sources: []core.SourceConfig{
 			{Name: "app", Kind: "database", Type: "sqlite", Path: dsn, Default: true},
 		},
-		Artifacts: core.ArtifactsConfig{Enabled: true, Source: "app", GlobalsPath: "."},
+		Artifacts: core.ArtifactsConfig{Enabled: true, Source: "app"},
 	}}
 	conf.AuthLogin.Enabled = true
-	conf.ConfigPath = tmp
+	conf.DataDir = tmp
 	if err := conf.Core.NormalizeSources(); err != nil {
 		t.Fatal(err)
 	}
-	svc := seedRuntime(&graphjinService{fs: newAferoFS(afero.NewMemMapFs(), "/")}, runtimeSnapshot{conf: conf, dbs: map[string]*sql.DB{"app": db}})
+	svc := seedRuntime(&graphjinService{fs: &fixtureAssets{}}, runtimeSnapshot{conf: conf, dbs: map[string]*sql.DB{"app": db}})
 
 	store, err := svc.openAuthStateStore(context.Background())
 	if err != nil {

@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/dosco/graphjin/core/v3"
+	"github.com/dosco/graphjin/core/v4"
 )
 
 func threadGraphQL(t *testing.T, svc *graphjinService, ctx context.Context, query string) (map[string]json.RawMessage, string) {

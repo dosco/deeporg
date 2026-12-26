@@ -1,7 +1,7 @@
 package tests_test
 
 import (
-	"github.com/dosco/graphjin/core/v3"
+	"github.com/dosco/graphjin/core/v4"
 )
 
 // requireMultiDB returns true if running in multi-DB mode (for Example_ skip logic)
@@ -15,22 +15,11 @@ func newMultiDBConfig(conf *core.Config) *core.Config {
 		return newConfig(conf)
 	}
 
-	conf.DBType = "postgres" // Default/primary database
 	conf.DBSchemaPollDuration = -1
-
-	// Configure multi-DB
-	conf.Databases = map[string]core.DatabaseConfig{
-		"postgres": {
-			Type: "postgres",
-		},
-		"sqlite": {
-			Type: "sqlite",
-		},
-		"mongodb": {
-			Type: "mongodb",
-		},
+	conf.Sources = nil
+	for _, name := range []string{"postgres", "sqlite", "mongodb"} {
+		conf.Sources = append(conf.Sources, core.SourceConfig{Name: name, Kind: "database", Type: name, Default: name == "postgres", Access: core.SourceAccessConfig{Read: core.AccessModePublic}})
 	}
-
 	return conf
 }
 
@@ -38,18 +27,18 @@ func newMultiDBConfig(conf *core.Config) *core.Config {
 func multiDBTables() []core.Table {
 	return []core.Table{
 		// PostgreSQL tables (schema: public)
-		{Name: "users", Schema: "public", Database: "postgres"},
-		{Name: "categories", Schema: "public", Database: "postgres"},
-		{Name: "products", Schema: "public", Database: "postgres"},
+		{Name: "users", Schema: "public", Source: "postgres"},
+		{Name: "categories", Schema: "public", Source: "postgres"},
+		{Name: "products", Schema: "public", Source: "postgres"},
 
 		// SQLite tables (schema: main)
-		{Name: "audit_logs", Schema: "main", Database: "sqlite"},
-		{Name: "local_cache", Schema: "main", Database: "sqlite"},
+		{Name: "audit_logs", Schema: "main", Source: "sqlite"},
+		{Name: "local_cache", Schema: "main", Source: "sqlite"},
 
 		// MongoDB collections (no schema)
 		{
-			Name:     "events",
-			Database: "mongodb",
+			Name:   "events",
+			Source: "mongodb",
 			Columns: []core.Column{
 				{Name: "user_id", ForeignKey: "users.id"},
 			},

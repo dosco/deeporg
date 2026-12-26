@@ -4,7 +4,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dosco/graphjin/auth/v3/provider"
+	"github.com/dosco/graphjin/auth/v4/provider"
 	jwt "github.com/golang-jwt/jwt/v5"
 )
 

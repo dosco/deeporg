@@ -3,7 +3,7 @@ package catalog
 import (
 	"testing"
 
-	"github.com/dosco/graphjin/core/v3/sourcecap"
+	"github.com/dosco/graphjin/core/v4/sourcecap"
 )
 
 // Regression: ordering a catalog search by search_rank (the canonical rank

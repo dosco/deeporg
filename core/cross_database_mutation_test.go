@@ -38,13 +38,11 @@ INSERT INTO tickets VALUES (1, 'open'), (2, 'open');`)
 	ledger := open("ledger", `CREATE TABLE notes (id INTEGER PRIMARY KEY, body TEXT NOT NULL);
 INSERT INTO notes VALUES (1, 'first');`)
 
-	conf := &Config{
-		DisableAllowList: true,
-		Databases: map[string]DatabaseConfig{
-			"app":    {Type: "sqlite"},
-			"ledger": {Type: "sqlite"},
-		},
-	}
+	access := SourceAccessConfig{Read: "authenticated", Write: "authenticated", Delete: "authenticated"}
+	conf := &Config{Sources: []SourceConfig{
+		{Name: "app", Kind: "database", Type: "sqlite", Default: true, Access: access},
+		{Name: "ledger", Kind: "database", Type: "sqlite", Access: access},
+	}}
 	if configure != nil {
 		configure(conf)
 	}
@@ -82,10 +80,10 @@ const crossDatabaseWrite = `mutation {
 
 func TestCrossDatabaseTransaction(t *testing.T) {
 	e := newCrossDatabaseEngine(t, func(c *Config) {
-		c.Tables = []Table{{Name: "tickets", Database: "app",
+		c.Tables = []Table{{Name: "tickets", Source: "app",
 			Columns: []Column{{Name: "id", ForeignKey: "ledger:notes.id"}}}}
 	})
-	ctx := t.Context()
+	ctx := mutationContext(t)
 	tx, err := e.app.BeginTx(ctx, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -125,7 +123,7 @@ func TestCrossDatabaseTransaction(t *testing.T) {
 // both roots.
 func TestCrossDatabaseMutationWritesBothDatabases(t *testing.T) {
 	e := newCrossDatabaseEngine(t, nil)
-	res, err := e.gj.GraphQL(context.Background(), crossDatabaseWrite, nil, nil)
+	res, err := e.gj.GraphQL(mutationContext(t), crossDatabaseWrite, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -140,7 +138,7 @@ func TestCrossDatabaseMutationWritesBothDatabases(t *testing.T) {
 		t.Fatalf("the ledger has %d notes, want 2", n)
 	}
 	// The connections the scripts ran on are clean: the same write runs again.
-	if _, err := e.gj.GraphQL(context.Background(),
+	if _, err := e.gj.GraphQL(mutationContext(t),
 		`mutation { tickets(where: { id: { eq: 2 } }, update: { status: "resolved" }) { id status } }`, nil, nil); err != nil {
 		t.Fatalf("a write after the cross-database mutation failed: %v", err)
 	}
@@ -162,7 +160,7 @@ func TestCrossDatabaseMutationRefusedRunsNothing(t *testing.T) {
 		{
 			name: "read-only database",
 			configure: func(c *Config) {
-				c.Databases["ledger"] = DatabaseConfig{Type: "sqlite", ReadOnly: true}
+				c.Sources[1].ReadOnly = true
 			},
 			query:   crossDatabaseWrite,
 			wantErr: "database ledger is read-only",
@@ -170,7 +168,7 @@ func TestCrossDatabaseMutationRefusedRunsNothing(t *testing.T) {
 		{
 			name: "read-only table",
 			configure: func(c *Config) {
-				c.Tables = append(c.Tables, Table{Name: "notes", Database: "ledger", ReadOnly: true})
+				c.Tables = append(c.Tables, Table{Name: "notes", Source: "ledger", ReadOnly: true})
 			},
 			query:   crossDatabaseWrite,
 			wantErr: "notes is read-only",
@@ -187,7 +185,7 @@ func TestCrossDatabaseMutationRefusedRunsNothing(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			e := newCrossDatabaseEngine(t, tc.configure)
-			_, err := e.gj.GraphQL(context.Background(), tc.query, nil, nil)
+			_, err := e.gj.GraphQL(mutationContext(t), tc.query, nil, nil)
 			if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
 				t.Fatalf("want an error naming %q, got %v", tc.wantErr, err)
 			}
@@ -206,7 +204,7 @@ func TestCrossDatabaseMutationRefusedRunsNothing(t *testing.T) {
 func TestCrossDatabaseMutationSaysWhatWasApplied(t *testing.T) {
 	e := newCrossDatabaseEngine(t, nil)
 	// Note 1 exists, so the ledger half fails on its primary key when it runs.
-	_, err := e.gj.GraphQL(context.Background(), `mutation {
+	_, err := e.gj.GraphQL(mutationContext(t), `mutation {
 	notes(insert: { id: 1, body: "again" }) { id }
 	tickets(where: { id: { eq: 1 } }, update: { status: "resolved" }) { id status }
 }`, nil, nil)
@@ -248,10 +246,10 @@ func TestCrossDatabaseMutationWithSystemRootSaysToSplit(t *testing.T) {
 	writes := 0
 	e := newCrossDatabaseEngine(t, func(c *Config) {
 		// The control plane's database takes no SQL writes.
-		c.Databases["ledger"] = DatabaseConfig{Type: "sqlite", ReadOnly: true}
+		c.Sources[1].ReadOnly = true
 	}, OptionSetManagedMutationHandler("ledger", notesControlPlane{&writes}))
 
-	_, err := e.gj.GraphQL(context.Background(), crossDatabaseWrite, nil, nil)
+	_, err := e.gj.GraphQL(mutationContext(t), crossDatabaseWrite, nil, nil)
 	if err == nil {
 		t.Fatal("a system root and a database table were written in one mutation")
 	}
@@ -272,15 +270,20 @@ func TestCrossDatabaseMutationWithSystemRootSaysToSplit(t *testing.T) {
 	}
 
 	// Sent separately, as the refusal says to, both are accepted.
-	if _, err := e.gj.GraphQL(context.Background(),
+	if _, err := e.gj.GraphQL(mutationContext(t),
 		`mutation { notes(insert: { id: 2, body: "sorted out" }) { id } }`, nil, nil); err != nil || writes != 1 {
 		t.Fatalf("the system root on its own: err %v, %d writes", err, writes)
 	}
-	if _, err := e.gj.GraphQL(context.Background(),
+	if _, err := e.gj.GraphQL(mutationContext(t),
 		`mutation { tickets(where: { id: { eq: 1 } }, update: { status: "resolved" }) { id status } }`, nil, nil); err != nil {
 		t.Fatalf("the database table on its own: %v", err)
 	}
 	if status := e.ticketStatus(t, 1); status != "resolved" {
 		t.Fatalf("ticket 1 is %q, want resolved", status)
 	}
+}
+
+func mutationContext(t *testing.T) context.Context {
+	ctx := context.WithValue(t.Context(), UserIDKey, 1)
+	return context.WithValue(ctx, IdentityVarsKey, map[string]any{"account_id": 1})
 }

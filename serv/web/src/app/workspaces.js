@@ -58,9 +58,7 @@ export const workspaceDefinitions = {
       { path: "/admin/runtime", label: "Runtime", layout: "collection", icon: Gauge, tone: "teal" },
       // Shown only to an admin on a server that holds accounts.
       { path: "/admin/setup", label: "Setup", layout: "collection", icon: Settings2, tone: "amber", requiresManage: true },
-      // The two views an API service has: a place to try queries, and the
-      // reference for the endpoints it serves.
-      { path: "/admin/workbench", label: "Workbench", layout: "canvas", icon: SquareTerminal, tone: "warm", apiService: true },
+      { path: "/admin/workbench", label: "Workbench", layout: "canvas", icon: SquareTerminal, tone: "warm" },
       { path: "/admin/catalog", label: "Catalog", layout: "collection", icon: Library, tone: "blue" },
       { path: "/admin/workflows", label: "Workflows", layout: "collection", icon: Workflow, tone: "violet" },
       // Shown only when the server serves its security report. A new install
@@ -68,7 +66,7 @@ export const workspaceDefinitions = {
       { path: "/admin/security", label: "Security", layout: "collection", icon: ShieldCheck, tone: "warm", requiresCapability: "gj_security" },
       { path: "/admin/code", label: "Code", layout: "document", icon: Code2, tone: "blue" },
       { path: "/admin/config", label: "Config", layout: "document", icon: FileCog, tone: "amber" },
-      { path: "/admin/api", label: "API", layout: "document", icon: Braces, tone: "violet", apiService: true },
+      { path: "/admin/api", label: "API", layout: "document", icon: Braces, tone: "violet" },
     ],
   },
   trainer: {
@@ -86,17 +84,9 @@ export const workspaceDefinitions = {
 
 export const defaultWorkspaceAvailability = ["user", "admin"];
 
-// isAPIService reports whether the server is an API service and not an agent
-// server.
-export function isAPIService(bootstrap) {
-  return bootstrap?.service === "api";
-}
-
-// homePath is where the console opens: the agent, or on an API service the
-// Workbench.
 export function homePath(bootstrap) {
   if (bootstrap?.mrr_guide) return "/user/demo";
-  return isAPIService(bootstrap) ? "/admin/workbench" : "/user/agent";
+  return "/user/agent";
 }
 
 export function workspaceIDFromPath(pathname) {
@@ -128,11 +118,7 @@ export function visibleItems(workspace, bootstrap) {
   const served = (bootstrap?.workspaces || []).find((candidate) => candidate?.id === workspace?.id);
   const capabilities = new Set(served?.capabilities || []);
   const unifiedInbox = bootstrap?.directory?.accounts?.some((account) => account.inbox_notifications || account.inbox_reviews);
-  // An API service has no agent, catalog or control plane, so only the views
-  // that work without them are shown.
-  const apiService = isAPIService(bootstrap);
   return (workspace?.items || []).filter((item) =>
-    (!apiService || item.apiService) &&
     (!item.requiresCapability || capabilities.has(item.requiresCapability)) &&
     (!item.requiresAny || item.requiresAny.some((name) => capabilities.has(name)) || (item.count === "notifications" && unifiedInbox)) &&
     (!item.requiresConnect || Boolean(bootstrap?.connect?.mcp_url)) &&

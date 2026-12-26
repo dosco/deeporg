@@ -8,7 +8,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/dosco/graphjin/core/v3"
+	"github.com/dosco/graphjin/core/v4"
 )
 
 func TestConnectorSatisfiesRedshiftDiscovery(t *testing.T) {
@@ -56,8 +56,7 @@ func TestGraphJinRedshiftQuerySmoke(t *testing.T) {
 	defer db.Close()
 
 	gj, err := core.NewGraphJin(&core.Config{
-		DBType:               "redshift",
-		DisableAllowList:     true,
+		Sources:              []core.SourceConfig{{Name: core.DefaultDBName, Kind: "database", Type: "redshift", Access: core.SourceAccessConfig{Read: core.AccessModePublic}}},
 		DBSchemaPollDuration: -1,
 	}, db)
 	if err != nil {

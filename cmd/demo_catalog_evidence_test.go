@@ -12,8 +12,8 @@ import (
 	"testing"
 
 	ax "github.com/ax-llm/ax/packages/go"
-	gjagent "github.com/dosco/graphjin/agent/v3"
-	gjeval "github.com/dosco/graphjin/agent/v3/eval"
+	gjagent "github.com/dosco/graphjin/agent/v4"
+	gjeval "github.com/dosco/graphjin/agent/v4/eval"
 )
 
 // TestDemoCatalogServesJoinAndValueEvidence pins, against a fully booted demo
@@ -38,9 +38,9 @@ func TestDemoCatalogServesJoinAndValueEvidence(t *testing.T) {
 	if err := extractDefaultDemo(project); err != nil {
 		t.Fatal(err)
 	}
-	originalPath, originalConf, originalDB, originalOpened := cpath, conf, db, dbOpened
+	originalPath, originalConf, originalDB := cpath, conf, db
 	defer func() {
-		cpath, conf, db, dbOpened = originalPath, originalConf, originalDB, originalOpened
+		cpath, conf, db = originalPath, originalConf, originalDB
 	}()
 	t.Setenv("GO_ENV", "dev")
 	client := &evalScriptClient{code: `await final({status:"blocked",answer:"not configured"});`}
@@ -176,9 +176,9 @@ func TestDemoRemoteJoinRouteReturnsLiveRows(t *testing.T) {
 	if err := extractDefaultDemo(project); err != nil {
 		t.Fatal(err)
 	}
-	originalPath, originalConf, originalDB, originalOpened := cpath, conf, db, dbOpened
+	originalPath, originalConf, originalDB := cpath, conf, db
 	defer func() {
-		cpath, conf, db, dbOpened = originalPath, originalConf, originalDB, originalOpened
+		cpath, conf, db = originalPath, originalConf, originalDB
 	}()
 	t.Setenv("GO_ENV", "dev")
 	// Reading the table card is what registers the remote join, exactly as a live
@@ -288,9 +288,9 @@ func TestDemoRemoteJoinChildRejectsUnknownFields(t *testing.T) {
 	if err := extractDefaultDemo(project); err != nil {
 		t.Fatal(err)
 	}
-	originalPath, originalConf, originalDB, originalOpened := cpath, conf, db, dbOpened
+	originalPath, originalConf, originalDB := cpath, conf, db
 	defer func() {
-		cpath, conf, db, dbOpened = originalPath, originalConf, originalDB, originalOpened
+		cpath, conf, db = originalPath, originalConf, originalDB
 	}()
 	t.Setenv("GO_ENV", "dev")
 	client := &evalScriptClient{code: `await final({status:"blocked",answer:"not configured"});`}

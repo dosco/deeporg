@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/dosco/graphjin/core/v3/internal/assert"
-	"github.com/dosco/graphjin/core/v3/internal/sdata"
+	"github.com/dosco/graphjin/core/v4/internal/assert"
+	"github.com/dosco/graphjin/core/v4/internal/sdata"
 )
 
 func TestDWG_ColumnHintUsesFKSide(t *testing.T) {

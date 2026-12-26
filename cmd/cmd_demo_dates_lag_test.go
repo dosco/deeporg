@@ -11,8 +11,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dosco/graphjin/core/v3"
-	"github.com/dosco/graphjin/serv/v3"
+	"github.com/dosco/graphjin/core/v4"
+	"github.com/dosco/graphjin/serv/v4"
 )
 
 // reusedDemo writes a reused demo state anchored `lag` days ago over a sqlite
@@ -25,7 +25,7 @@ func reusedDemo(t *testing.T, lag int) (*sql.DB, string) {
 	oldCpath, oldConf := cpath, conf
 	t.Cleanup(func() { cpath, conf = oldCpath, oldConf })
 	cpath = t.TempDir()
-	conf = &serv.Config{Core: core.Config{Databases: map[string]core.DatabaseConfig{"app": {Type: "sqlite"}}}}
+	conf = &serv.Config{Core: core.Config{Resolved: core.ResolvedSources{Databases: map[string]core.DatabaseConfig{"app": {Type: "sqlite"}}}}}
 
 	ddl := filepath.Join(cpath, filepath.FromSlash(core.SourceSchemaDDLPath("app")))
 	if err := os.MkdirAll(filepath.Dir(ddl), 0o755); err != nil {

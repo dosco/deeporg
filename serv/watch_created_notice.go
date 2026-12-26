@@ -7,7 +7,7 @@ import (
 	"strings"
 	"sync"
 
-	gjagent "github.com/dosco/graphjin/agent/v3"
+	gjagent "github.com/dosco/graphjin/agent/v4"
 )
 
 // An agent run that creates a watch gets a watch_created notice naming what it

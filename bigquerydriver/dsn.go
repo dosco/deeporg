@@ -12,7 +12,7 @@ const Scheme = "bigquery://"
 
 // ParseDSN reads a connection string of the form
 //
-//	bigquery://project/dataset?location=EU&credentials_file=key.json&max_bytes_billed=1000000000
+//	bigquery://project/dataset?location=EU&max_bytes_billed=1000000000
 //
 // Only the project and dataset are required. An unknown option is an error,
 // so a misspelled one is not silently ignored.
@@ -36,8 +36,6 @@ func ParseDSN(dsn string) (Config, error) {
 		switch strings.ToLower(key) {
 		case "location":
 			conf.Location = val
-		case "credentials_file":
-			conf.CredentialsFile = val
 		case "max_bytes_billed":
 			n, err := strconv.ParseInt(val, 10, 64)
 			if err != nil {

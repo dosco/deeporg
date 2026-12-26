@@ -7,13 +7,12 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/dosco/graphjin/core/v3"
-	"github.com/dosco/graphjin/serv/v3/internal/mcpcompat/mcp"
+	"github.com/dosco/graphjin/core/v4"
+	"github.com/dosco/graphjin/serv/v4/internal/mcpcompat/mcp"
 )
 
 type MCPCapabilityProfile struct {
 	Mode                  string                 `json:"mode,omitempty"`
-	SourcesMode           bool                   `json:"sources_mode"`
 	RoleClass             string                 `json:"role_class"`
 	Authenticated         bool                   `json:"authenticated"`
 	CatalogRevision       string                 `json:"catalog_revision,omitempty"`
@@ -122,7 +121,6 @@ func (ms *mcpServer) callerCapabilityProfile(ctx context.Context, includeVisible
 	role := runtimeRoleClass(ctx)
 	profile := &MCPCapabilityProfile{
 		Mode:          effectiveMode(conf),
-		SourcesMode:   conf != nil && conf.Core.IsSourcesUsed(),
 		RoleClass:     role,
 		Authenticated: mcpContextAuthenticated(ctx, role),
 		SafetyNotes: []string{
@@ -139,11 +137,9 @@ func (ms *mcpServer) callerCapabilityProfile(ctx context.Context, includeVisible
 		}
 	}
 	sort.Strings(profile.AvailableTools)
-	if profile.SourcesMode {
-		profile.AvailableRoots, profile.BlockedRoots = ms.graphJinRootProfiles(ctx)
-		if !ms.rootVisibleForContext(ctx, "gj_catalog") {
-			profile.SafetyNotes = append(profile.SafetyNotes, "gj_catalog is not available to this caller; request authenticated/admin access instead of inventing schema.")
-		}
+	profile.AvailableRoots, profile.BlockedRoots = ms.graphJinRootProfiles(ctx)
+	if !ms.rootVisibleForContext(ctx, "gj_catalog") {
+		profile.SafetyNotes = append(profile.SafetyNotes, "gj_catalog is not available to this caller; request authenticated/admin access instead of inventing schema.")
 	}
 	profile.AllowedActions = ms.callerAllowedActions(ctx)
 	profile.RecommendedEntrypoint = ms.recommendedMCPEntrypoint(ctx)
@@ -172,7 +168,7 @@ func mcpContextAuthenticated(ctx context.Context, role string) bool {
 
 func (ms *mcpServer) graphJinRootProfiles(ctx context.Context) ([]MCPRootProfile, []MCPRootProfile) {
 	conf := ms.config()
-	if conf == nil || !conf.Core.IsSourcesUsed() {
+	if conf == nil {
 		return nil, nil
 	}
 	access := conf.Core.EffectiveSystemRootAccess()
@@ -222,7 +218,7 @@ func (ms *mcpServer) rootVisibleForContext(ctx context.Context, root string) boo
 		}
 	}
 	conf := ms.config()
-	if conf == nil || !conf.Core.IsSourcesUsed() {
+	if conf == nil {
 		return true
 	}
 	if strings.TrimSpace(root) == "" {
@@ -258,7 +254,7 @@ func mcpToolRootAction(tool string) string {
 
 func (ms *mcpServer) rootActionVisibleForContext(ctx context.Context, root, action string) bool {
 	conf := ms.config()
-	if conf == nil || !conf.Core.IsSourcesUsed() {
+	if conf == nil {
 		return true
 	}
 	ctx = ms.effectiveContext(ctx)

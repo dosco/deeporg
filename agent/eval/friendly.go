@@ -5,7 +5,7 @@ import (
 	"math"
 	"strings"
 
-	gjagent "github.com/dosco/graphjin/agent/v3"
+	gjagent "github.com/dosco/graphjin/agent/v4"
 )
 
 // FriendlySummary is the plain-language projection of a canonical evaluation

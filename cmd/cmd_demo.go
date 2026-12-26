@@ -16,12 +16,12 @@ import (
 	"strings"
 	"time"
 
-	"github.com/dosco/graphjin/core/v3"
+	"github.com/dosco/graphjin/core/v4"
 	"github.com/dosco/graphjin/hostedemu"
 	hostedbigquery "github.com/dosco/graphjin/hostedemu/bigquery"
 	hostedsnowflake "github.com/dosco/graphjin/hostedemu/snowflake"
 	"github.com/dosco/graphjin/mongodriver"
-	"github.com/dosco/graphjin/serv/v3"
+	"github.com/dosco/graphjin/serv/v4"
 	"github.com/testcontainers/testcontainers-go"
 	"github.com/testcontainers/testcontainers-go/modules/mongodb"
 	"github.com/testcontainers/testcontainers-go/modules/mysql"
@@ -114,7 +114,7 @@ type demoManifestItem struct {
 // StartDemo starts demo backing services, syncs schema, and seeds first-run data.
 func StartDemo(ctx context.Context, dbFlags []string, statusOut io.Writer) (*DemoRuntime, error) {
 	status := demoStatus{out: statusOut}
-	if err := conf.Core.NormalizeSources(); err != nil {
+	if err := conf.NormalizeSources(); err != nil {
 		return nil, err
 	}
 
@@ -133,7 +133,7 @@ func StartDemo(ctx context.Context, dbFlags []string, statusOut io.Writer) (*Dem
 	}
 
 	// Check if multi-database mode (conf.Core.Databases is populated)
-	if len(conf.Databases) > 0 {
+	if len(conf.Resolved.Databases) > 0 {
 		// Multi-database mode
 		cleanups, dbs, err := startMultiDBDemo(ctx, primaryType, dbOverrides, state)
 		if err != nil {
@@ -170,7 +170,6 @@ func StartDemo(ctx context.Context, dbFlags []string, statusOut io.Writer) (*Dem
 			return nil, err
 		}
 		db = conn
-		dbOpened = true
 		runtime.Databases[core.DefaultDBName] = conn
 	}
 
@@ -385,12 +384,8 @@ var demoPinnedDataAnchor string
 
 func demoConfigHash() string {
 	h := sha256.New()
-	for _, name := range []string{"agentic.yml", "dev.yml", "prod.yml"} {
-		if data, err := os.ReadFile(filepath.Join(cpath, name)); err == nil {
-			h.Write([]byte(name))
-			h.Write(data)
-		}
-	}
+	doc, _ := demoDocument(cpath)
+	h.Write([]byte(doc))
 	sum := h.Sum(nil)
 	return hex.EncodeToString(sum[:12])
 }
@@ -426,14 +421,14 @@ func (s *demoState) writeManifest(dbs map[string]*sql.DB) error {
 		}
 		return ""
 	}
-	for name, dbConf := range conf.Databases {
+	for name, dbConf := range conf.Resolved.Databases {
 		status := "verified"
 		if _, ok := dbs[name]; !ok {
 			status = "skipped"
 		}
 		s.Manifest.Sources[name] = demoManifestItem{Type: dbConf.Type, Status: status, DataAnchor: lagging(name)}
 	}
-	if len(conf.Databases) == 0 && conf.DB.Type != "" {
+	if len(conf.Resolved.Databases) == 0 && conf.DB.Type != "" {
 		s.Manifest.Sources[core.DefaultDBName] = demoManifestItem{Type: conf.DB.Type, Status: "verified", DataAnchor: lagging(core.DefaultDBName)}
 	}
 	if err := os.MkdirAll(s.Dir, 0o755); err != nil {
@@ -447,13 +442,7 @@ func (s *demoState) writeManifest(dbs map[string]*sql.DB) error {
 }
 
 func verifyDemoWorkflows(status demoStatus) error {
-	workflowPath := strings.TrimSpace(conf.Core.Workflows.Path)
-	if workflowPath == "" {
-		workflowPath = "workflows"
-	}
-	if !filepath.IsAbs(workflowPath) {
-		workflowPath = filepath.Join(cpath, workflowPath)
-	}
+	workflowPath := filepath.Join(cpath, "workflows")
 	entries, err := os.ReadDir(workflowPath)
 	if err != nil {
 		if os.IsNotExist(err) {
@@ -490,9 +479,9 @@ func writeDemoSchemaCache(dbs map[string]*sql.DB, state *demoState, status demoS
 	sort.Strings(names)
 	wrote := 0
 	for _, name := range names {
-		dbConf := conf.Databases[name]
+		dbConf := conf.Resolved.Databases[name]
 		dbType := dbConf.Type
-		if dbType == "" && len(conf.Databases) == 0 {
+		if dbType == "" && len(conf.Resolved.Databases) == 0 {
 			dbType = conf.DB.Type
 		}
 		if dbType == "" {
@@ -1215,13 +1204,13 @@ func startMultiDBDemo(ctx context.Context, primaryType string, overrides map[str
 	multiDBConns = make(map[string]*sql.DB)
 	dbs = make(map[string]*sql.DB)
 
-	names := make([]string, 0, len(conf.Databases))
-	for name := range conf.Databases {
+	names := make([]string, 0, len(conf.Resolved.Databases))
+	for name := range conf.Resolved.Databases {
 		names = append(names, name)
 	}
 	sort.Slice(names, func(i, j int) bool {
-		pi := demoSourcePriority(conf.Databases[names[i]].Type)
-		pj := demoSourcePriority(conf.Databases[names[j]].Type)
+		pi := demoSourcePriority(conf.Resolved.Databases[names[i]].Type)
+		pj := demoSourcePriority(conf.Resolved.Databases[names[j]].Type)
 		if pi != pj {
 			return pi < pj
 		}
@@ -1229,7 +1218,7 @@ func startMultiDBDemo(ctx context.Context, primaryType string, overrides map[str
 	})
 
 	for _, name := range names {
-		dbConf := conf.Databases[name]
+		dbConf := conf.Resolved.Databases[name]
 		dbType := dbConf.Type
 
 		// Check for override
@@ -1332,11 +1321,11 @@ func openDemoConnection(connInfo *DemoConnInfo) (*sql.DB, error) {
 
 // applyMultiDBContainerConfig updates a specific database in the Databases map
 func applyMultiDBContainerConfig(name string, connInfo *DemoConnInfo) {
-	if conf.Databases == nil {
-		conf.Databases = make(map[string]core.DatabaseConfig)
+	if conf.Resolved.Databases == nil {
+		conf.Resolved.Databases = make(map[string]core.DatabaseConfig)
 	}
 
-	existing := conf.Databases[name]
+	existing := conf.Resolved.Databases[name]
 	existing.Type = connInfo.Type
 	existing.Host = connInfo.Host
 	existing.Port = int(connInfo.Port)
@@ -1344,7 +1333,7 @@ func applyMultiDBContainerConfig(name string, connInfo *DemoConnInfo) {
 	existing.Password = connInfo.Password
 	existing.DBName = connInfo.DBName
 	existing.ConnString = connInfo.ConnStr
-	conf.Databases[name] = existing
+	conf.Resolved.Databases[name] = existing
 }
 
 // cleanupAll terminates all containers
@@ -1428,7 +1417,7 @@ func demoConnectionForSQLFile(dbName string, singleFile bool) *sql.DB {
 }
 
 func demoDBWritable(dbName string) bool {
-	dbConf, ok := conf.Databases[dbName]
+	dbConf, ok := conf.Resolved.Databases[dbName]
 	if !ok {
 		return true
 	}
@@ -1484,7 +1473,7 @@ func runDemoSourceSeedJS() bool {
 			}
 			continue
 		}
-		if len(conf.Databases) != 0 && !demoDBWritable(source) && !directSeed {
+		if len(conf.Resolved.Databases) != 0 && !demoDBWritable(source) && !directSeed {
 			if currentDemo != nil {
 				currentDemo.Status.Emit(source, "skipped", "seed JS has no writable database")
 			}
@@ -1536,7 +1525,7 @@ func demoConnectionForSeedJS(source string, singleFile bool) (*sql.DB, bool) {
 }
 
 func demoDBDirectSeed(source string) bool {
-	dbConf, ok := conf.Databases[source]
+	dbConf, ok := conf.Resolved.Databases[source]
 	if !ok || multiDBConns[source] == nil {
 		return false
 	}
@@ -1548,9 +1537,7 @@ func demoDBDirectSeed(source string) bool {
 }
 
 func prepareSeedConfig() {
-	conf.Serv.Production = false
 	conf.DefaultBlock = false
-	conf.DisableAllowList = true
 	conf.DBSchemaPollDuration = -1
 	conf.Blocklist = nil
 }
@@ -1561,7 +1548,7 @@ func runDemoMigrations() {
 		currentDemo.Status.Emit("schema", "skipped", "existing demo state verified")
 		return
 	}
-	if len(conf.Databases) > 0 && len(multiDBConns) > 0 {
+	if len(conf.Resolved.Databases) > 0 && len(multiDBConns) > 0 {
 		if runDemoMigrationsMultiDB() {
 			return
 		}
@@ -1649,7 +1636,7 @@ func runDemoMigrationsMultiDB() bool {
 
 	// Build dbTypes map from config
 	dbTypes := make(map[string]string)
-	for name, dbConf := range conf.Databases {
+	for name, dbConf := range conf.Resolved.Databases {
 		dbTypes[name] = dbConf.Type
 	}
 
@@ -1748,7 +1735,7 @@ func demoDBSimulatorDDL(source, dbType string) bool {
 	if !demoWarehouseSimType(dbType) {
 		return false
 	}
-	dbConf, ok := conf.Databases[source]
+	dbConf, ok := conf.Resolved.Databases[source]
 	return ok && dbConf.ReadOnly && multiDBConns[source] != nil
 }
 

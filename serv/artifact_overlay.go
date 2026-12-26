@@ -1,7 +1,6 @@
 package serv
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -14,7 +13,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/dosco/graphjin/core/v3"
+	"github.com/dosco/graphjin/core/v4"
 )
 
 const (
@@ -58,6 +57,9 @@ func artifactUserID(ctx context.Context) (string, bool) {
 	if ctx == nil {
 		return "", false
 	}
+	if m, ok := ctx.Value(workspaceContextKey{}).(workspaceMembership); ok {
+		return m.owner(), true
+	}
 	if v := ctx.Value(core.UserIDKey); v != nil {
 		s := strings.TrimSpace(fmt.Sprint(v))
 		if s != "" {
@@ -89,111 +91,6 @@ func splitQualifiedArtifactName(name string) (string, string) {
 		return name[:i], name[i+1:]
 	}
 	return "", name
-}
-
-func (s *graphjinService) saveSavedQueryArtifactOrFallback(ctx context.Context, req core.SavedQuerySaveRequest) (bool, error) {
-	if s == nil || !s.artifactStoreForUser(ctx) {
-		return false, nil
-	}
-	name := qualifyAllowListName(req.Namespace, req.Name)
-	if name == "" || len(bytes.TrimSpace(req.Query)) == 0 {
-		return false, nil
-	}
-
-	content := savedQueryArtifactContent(req)
-	meta := map[string]any{
-		"namespace": req.Namespace,
-		"operation": req.Operation,
-	}
-	if registered, _ := ctx.Value(watchSavedQueryRegistrationContextKey{}).(bool); registered {
-		meta["watch_registered"] = true
-	}
-	if len(req.ActionJSON) != 0 {
-		meta["variables"] = rawMessageMapToAny(req.ActionJSON)
-	}
-	if _, err := s.saveUserArtifact(ctx, artifactKindSavedQuery, name, string(content), meta); err != nil {
-		if s.handleArtifactLearningCap(ctx, err, artifactKindSavedQuery) {
-			return true, nil
-		}
-		return true, err
-	}
-
-	for _, fragment := range req.Fragments {
-		fragName := qualifyAllowListName(req.Namespace, fragment.Name)
-		if fragName == "" || len(bytes.TrimSpace(fragment.Value)) == 0 {
-			continue
-		}
-		fragMeta := map[string]any{"namespace": req.Namespace}
-		if _, err := s.saveUserArtifact(ctx, artifactKindFragment, fragName, string(bytes.TrimSpace(fragment.Value)), fragMeta); err != nil {
-			if s.handleArtifactLearningCap(ctx, err, artifactKindFragment) {
-				return true, nil
-			}
-			return true, err
-		}
-	}
-	s.markCatalogChanged("saved query artifact")
-	return true, nil
-}
-
-func (s *graphjinService) handleArtifactLearningCap(ctx context.Context, err error, kind string) bool {
-	var policyErr artifactPolicyError
-	if !errors.As(err, &policyErr) || policyErr.Code != "artifact_owner_cap_reached" {
-		return false
-	}
-	s.recordRuntimeEvent(ctx, runtimeEvent{
-		Phase:      "catalog",
-		Status:     runtimeStatusDegraded,
-		Severity:   "warn",
-		Summary:    "Allow-list learning stopped because the owner's catalog artifact budget is full.",
-		NextAction: "Delete obsolete saved queries, fragments, or workflows, or raise artifacts.max_per_owner after reviewing catalog hygiene.",
-		ErrorCode:  policyErr.Code,
-		Details: map[string]any{
-			"kind":  normalizeArtifactKind(kind),
-			"limit": policyErr.Limit,
-		},
-	})
-	return true
-}
-
-func savedQueryArtifactContent(req core.SavedQuerySaveRequest) []byte {
-	seen := make(map[string]struct{}, len(req.Fragments))
-	var buf bytes.Buffer
-	for _, fragment := range req.Fragments {
-		fragName := qualifyAllowListName(req.Namespace, fragment.Name)
-		if fragName == "" {
-			continue
-		}
-		if _, ok := seen[fragName]; ok {
-			continue
-		}
-		seen[fragName] = struct{}{}
-		buf.WriteString(`#import "./fragments/`)
-		buf.WriteString(fragName)
-		buf.WriteString(`"`)
-		buf.WriteByte('\n')
-	}
-	if buf.Len() != 0 {
-		buf.WriteByte('\n')
-	}
-	buf.Write(bytes.TrimSpace(req.Query))
-	return bytes.TrimSpace(buf.Bytes())
-}
-
-func rawMessageMapToAny(in map[string]json.RawMessage) map[string]any {
-	if len(in) == 0 {
-		return nil
-	}
-	out := make(map[string]any, len(in))
-	for k, raw := range in {
-		var v any
-		if err := json.Unmarshal(raw, &v); err == nil {
-			out[k] = v
-		}
-	}
-	if len(out) == 0 {
-		return nil
-	}
-	return out
 }
 
 func (s *graphjinService) saveUserArtifact(ctx context.Context, kind, name, content string, metadata map[string]any) (map[string]any, error) {
@@ -285,17 +182,14 @@ func (s *graphjinService) executeSavedQueryByName(ctx context.Context, name stri
 	qualified := strings.TrimSpace(name)
 	if rc != nil {
 		if ns, ok := rc.GetNamespace(); ok {
-			qualified = qualifyAllowListName(ns, qualified)
+			qualified = qualifyArtifactName(ns, qualified)
 		}
 	}
-	details, fromArtifact, err := s.getSavedQueryForContext(ctx, qualified)
+	details, _, err := s.getSavedQueryForContext(ctx, qualified)
 	if err != nil {
 		return nil, err
 	}
-	if fromArtifact {
-		return s.gj().GraphQLBySavedQuery(ctx, details, vars, rc)
-	}
-	return s.gj().GraphQLByName(ctx, qualified, vars, rc)
+	return s.gj().GraphQLBySavedQuery(ctx, details, vars, rc)
 }
 
 func (s *graphjinService) savedQueryIsMutation(ctx context.Context, name string, rc *core.RequestConfig) (bool, error) {
@@ -305,7 +199,7 @@ func (s *graphjinService) savedQueryIsMutation(ctx context.Context, name string,
 	qualified := strings.TrimSpace(name)
 	if rc != nil {
 		if ns, ok := rc.GetNamespace(); ok {
-			qualified = qualifyAllowListName(ns, qualified)
+			qualified = qualifyArtifactName(ns, qualified)
 		}
 	}
 	details, _, err := s.getSavedQueryForContext(ctx, qualified)
@@ -317,15 +211,17 @@ func (s *graphjinService) savedQueryIsMutation(ctx context.Context, name string,
 
 func (s *graphjinService) listSavedQueriesForContext(ctx context.Context) ([]core.SavedQueryInfo, error) {
 	ctx = s.applyIdentityContext(ctx)
-	global, err := s.gj().ListSavedQueries()
-	// The first saved query can live entirely in the artifact store, before
-	// the global queries directory exists.
-	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return nil, err
+	var global []core.SavedQueryInfo
+	if !s.hasConfigStore() {
+		var err error
+		global, err = s.demoQueries()
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return nil, err
+		}
 	}
 	byKey := make(map[string]core.SavedQueryInfo, len(global))
 	for _, q := range global {
-		qualified := qualifyAllowListName(q.Namespace, q.Name)
+		qualified := qualifyArtifactName(q.Namespace, q.Name)
 		byKey[artifactOverlayKey(artifactKindSavedQuery, qualified)] = q
 	}
 	rows, err := s.userArtifactRows(ctx)
@@ -368,7 +264,10 @@ func (s *graphjinService) getSavedQueryForContext(ctx context.Context, qualified
 	} else if ok {
 		return s.savedQueryDetailsFromArtifact(ctx, row)
 	}
-	details, err := s.gj().GetSavedQuery(qualifiedName)
+	if s.hasConfigStore() {
+		return nil, false, fmt.Errorf("saved query %q not found", qualifiedName)
+	}
+	details, err := s.demoQuery(qualifiedName)
 	return details, false, err
 }
 
@@ -379,7 +278,7 @@ func (s *graphjinService) savedQueryDetailsFromArtifact(ctx context.Context, row
 	if err != nil {
 		return nil, true, err
 	}
-	query, err := core.ResolveGraphQLFile(fs, path)
+	query, err := resolveArtifactQuery(fs, path)
 	if err != nil {
 		return nil, true, err
 	}
@@ -395,13 +294,17 @@ func (s *graphjinService) savedQueryDetailsFromArtifact(ctx context.Context, row
 
 func (s *graphjinService) listFragmentsForContext(ctx context.Context) ([]core.FragmentInfo, error) {
 	ctx = s.applyIdentityContext(ctx)
-	global, err := s.gj().ListFragments()
-	if err != nil {
-		return nil, err
+	var global []core.FragmentInfo
+	if !s.hasConfigStore() {
+		var err error
+		global, err = s.demoFragments()
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return nil, err
+		}
 	}
 	byKey := make(map[string]core.FragmentInfo, len(global))
 	for _, f := range global {
-		qualified := qualifyAllowListName(f.Namespace, f.Name)
+		qualified := qualifyArtifactName(f.Namespace, f.Name)
 		byKey[artifactOverlayKey(artifactKindFragment, qualified)] = f
 	}
 	rows, err := s.userArtifactRows(ctx)
@@ -448,7 +351,10 @@ func (s *graphjinService) getFragmentForContext(ctx context.Context, qualifiedNa
 			On:         fragmentOnType(def),
 		}, true, nil
 	}
-	details, err := s.gj().GetFragment(qualifiedName)
+	if s.hasConfigStore() {
+		return nil, false, fmt.Errorf("fragment %q not found", qualifiedName)
+	}
+	details, err := s.demoFragment(qualifiedName)
 	return details, false, err
 }
 
@@ -486,9 +392,7 @@ func (s *graphjinService) catalogSnapshotForContext(ctx context.Context) (*core.
 }
 
 func (s *graphjinService) callerCatalogSnapshot(ctx context.Context) (*core.CatalogSnapshot, error) {
-	legacyOpenAPI := s != nil && s.conf() != nil && !s.conf().Core.IsSourcesUsed() &&
-		(len(s.conf().Core.OpenAPI) != 0 || strings.TrimSpace(s.conf().Core.OpenAPISpecsDir) != "")
-	if !s.artifactStoreForUser(ctx) && !legacyOpenAPI && (s.gj() == nil || s.conf() == nil || !s.conf().Core.IsSourcesUsed()) {
+	if !s.artifactStoreForUser(ctx) && (s.gj() == nil || s.conf() == nil) {
 		return s.catalogSnapshot()
 	}
 	var md *core.MetadataSnapshot
@@ -517,7 +421,7 @@ func (s *graphjinService) catalogFragmentsForContext(ctx context.Context) ([]cor
 	}
 	out := make([]core.CatalogFragment, 0, len(fragments))
 	for _, fragment := range fragments {
-		details, _, err := s.getFragmentForContext(ctx, qualifyAllowListName(fragment.Namespace, fragment.Name))
+		details, _, err := s.getFragmentForContext(ctx, qualifyArtifactName(fragment.Namespace, fragment.Name))
 		if err != nil {
 			continue
 		}
@@ -539,7 +443,7 @@ func (s *graphjinService) catalogSavedQueriesForContext(ctx context.Context) ([]
 	}
 	out := make([]core.CatalogSavedQuery, 0, len(queries))
 	for _, query := range queries {
-		details, _, err := s.getSavedQueryForContext(ctx, qualifyAllowListName(query.Namespace, query.Name))
+		details, _, err := s.getSavedQueryForContext(ctx, qualifyArtifactName(query.Namespace, query.Name))
 		if err != nil {
 			continue
 		}
@@ -556,7 +460,10 @@ func (s *graphjinService) catalogSavedQueriesForContext(ctx context.Context) ([]
 }
 
 func (s *graphjinService) workflowSnapshotForContext(ctx context.Context, timeoutSeconds int) (workflowRegistrySnapshot, error) {
-	snap := s.workflowSnapshot(timeoutSeconds)
+	var snap workflowRegistrySnapshot
+	if !s.hasConfigStore() {
+		snap = s.workflowSnapshot(timeoutSeconds)
+	}
 	ctx = s.applyIdentityContext(ctx)
 	if !s.artifactStoreForUser(ctx) {
 		return snap, nil
@@ -626,6 +533,9 @@ func (s *graphjinService) resolveWorkflowForContext(ctx context.Context, name st
 	} else if ok {
 		wf, err := s.workflowFromArtifactRow(row, s.workflowTimeoutSeconds())
 		return wf, rowContent(row), true, err
+	}
+	if s.hasConfigStore() {
+		return core.CatalogWorkflow{}, "", false, s.workflowNotFound(ctx, name)
 	}
 	wf, ok := s.workflowByName(name, s.workflowTimeoutSeconds())
 	if !ok {
@@ -782,8 +692,10 @@ func hashString(s string) string {
 	return hex.EncodeToString(sum[:])
 }
 
+var errMissingAsset = fs.ErrNotExist
+
 type artifactGraphQLFS struct {
-	base core.FS
+	base assetStore
 	data map[string][]byte
 }
 
@@ -791,6 +703,9 @@ func (fs artifactGraphQLFS) Get(path string) ([]byte, error) {
 	key := artifactFSKey(path)
 	if b, ok := fs.data[key]; ok {
 		return append([]byte(nil), b...), nil
+	}
+	if fs.base == nil {
+		return nil, errMissingAsset
 	}
 	return fs.base.Get(path)
 }
@@ -803,6 +718,9 @@ func (fs artifactGraphQLFS) Exists(path string) (bool, error) {
 	key := artifactFSKey(path)
 	if _, ok := fs.data[key]; ok {
 		return true, nil
+	}
+	if fs.base == nil {
+		return false, nil
 	}
 	return fs.base.Exists(path)
 }
@@ -832,7 +750,7 @@ func (fs artifactGraphQLFS) List(path string) ([]string, error) {
 	return out, nil
 }
 
-func (s *graphjinService) savedQueryOverlayFS(ctx context.Context, row map[string]any) (core.FS, string, error) {
+func (s *graphjinService) savedQueryOverlayFS(ctx context.Context, row map[string]any) (assetStore, string, error) {
 	name, _ := row["name"].(string)
 	if name == "" {
 		return nil, "", fmt.Errorf("saved query artifact is missing name")
@@ -855,7 +773,7 @@ func (s *graphjinService) savedQueryOverlayFS(ctx context.Context, row map[strin
 			data[artifactFSKey(filepath.Join("/queries/fragments", rowName+".gql"))] = []byte(rowContent(r))
 		}
 	}
-	return artifactGraphQLFS{base: s.fs, data: data}, path, nil
+	return artifactGraphQLFS{data: data}, path, nil
 }
 
 func artifactFSKey(path string) string {

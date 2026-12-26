@@ -10,8 +10,8 @@ import (
 	"time"
 	"unicode"
 
-	gjagent "github.com/dosco/graphjin/agent/v3"
-	"github.com/dosco/graphjin/core/v3"
+	gjagent "github.com/dosco/graphjin/agent/v4"
+	"github.com/dosco/graphjin/core/v4"
 )
 
 // ReviewRoute maps a destination label to a verified group. The optional
@@ -126,7 +126,7 @@ func reviewKey(parts ...string) string {
 }
 func reviewID(ctx context.Context, ns, thread, run string) string {
 	owner, _ := artifactUserID(ctx)
-	account, _ := identityVarString(ctx, "account_id")
+	account := workAccountID(ctx)
 	return "question_" + reviewKey(account, ns, owner, thread, run)
 }
 
@@ -208,9 +208,9 @@ func (q *humanReview) addEvent(action, user, key string, now time.Time) {
 
 func (q humanReview) owned(ctx context.Context) bool {
 	user, ok := artifactUserID(ctx)
-	account, _ := identityVarString(ctx, "account_id")
+	account := workAccountID(ctx)
 	if q.RoutineSetup != nil && q.RoutineSetup.LocalOwnerCreated != 0 {
-		local, _ := ctx.Value(localAccountKey{}).(string)
+		local, _ := localWorkOwner(ctx)
 		return ok && local == user && user == q.Owner && q.Account == account && localAccountInstance(ctx) == q.RoutineSetup.LocalOwnerInstance
 	}
 	return ok && user == q.Owner && q.Account == account

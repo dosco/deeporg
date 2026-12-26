@@ -165,15 +165,9 @@ mutation DeleteProduct($id: ID!) {
 
 {{< verified by="TestMultiAliasDelete" file="tests/update_test.go" line="422" >}}
 
-## Read-only and production controls
+## Who can change data
 
-Mutations run through the same role, source, and production policy gates as queries:
-
-- read-only databases or sources reject writes,
-- table-level permissions can block insert/update/upsert/delete separately,
-- production mode should use saved operations,
-- source-mode capabilities should come from `core/sourcecap`,
-- and MCP mutation access should be explicit.
+DeepORG checks the account and permissions of the person making the request. A read-only source rejects writes. Table permissions can restrict inserts, updates, upserts and deletes separately. Check the source’s access rules and whether the agent needs approval to make the change.
 
 {{< verified by="TestReadOnlyDB_WithRolesAndTables" file="tests/readonly_test.go" line="102" >}}
 {{< verified by="TestSourceModeHTTPRuntimeDenialEventsAreRedacted" file="serv/source_mode_http_test.go" line="113" >}}

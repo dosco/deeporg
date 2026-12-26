@@ -3,7 +3,7 @@ package agent
 import (
 	"sync"
 
-	core "github.com/dosco/graphjin/core/v3"
+	core "github.com/dosco/graphjin/core/v4"
 )
 
 // The data agent authors every query itself, so it reads a catalog without
@@ -11,9 +11,8 @@ import (
 // name, and the agent adopted it whether or not it answered the question:
 // asked which account brings in the most MRR, it ran active_account_mrr and
 // reported that one total. Table cards teach the read, the name join and the
-// database total those definitions stood in for. MCP clients, REST and the
-// production allow-list still use saved queries; only the agent's view
-// leaves them out.
+// database total those definitions stood in for. MCP still exposes saved
+// queries to authorized callers.
 
 // SavedQueriesAbsentReason answers a data-agent catalog query for saved
 // queries, which its catalog does not list.

@@ -15,9 +15,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dosco/graphjin/auth/v3"
-	core "github.com/dosco/graphjin/core/v3"
-	"github.com/spf13/afero"
+	"github.com/dosco/graphjin/auth/v4"
+	core "github.com/dosco/graphjin/core/v4"
 	"go.opentelemetry.io/otel"
 	"go.uber.org/zap"
 	_ "modernc.org/sqlite"
@@ -52,16 +51,15 @@ func newLiveSSEHandler(t *testing.T) (http.Handler, *sql.DB) {
 	}
 
 	logger := zap.NewNop()
-	fs := newAferoFS(afero.NewMemMapFs(), "/")
+	fs := &fixtureAssets{}
 
 	coreConf := core.Config{
-		DBType:           "sqlite",
-		Production:       false,
-		DisableAllowList: true,
+		Sources: []core.SourceConfig{{Name: "default", Kind: "database", Type: "sqlite", Access: core.SourceAccessConfig{Read: "public"}}},
+
 		SubsPollDuration: 200 * time.Millisecond,
 	}
 	gj, err := core.NewGraphJin(&coreConf, db,
-		core.OptionSetFS(fs),
+		core.OptionSetSchemaCache(fs),
 		core.OptionSetDatabases(map[string]*sql.DB{core.DefaultDBName: db}))
 	if err != nil {
 		t.Fatalf("create test GraphJin: %v", err)

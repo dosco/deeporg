@@ -62,11 +62,10 @@ jobs:
           filters: |
             # Everything the tests/ module compiles in. Regenerate with:
             #   go list -deps -test -tags "mysql mariadb mssql sqlite fts5" ./tests | grep dosco/graphjin
-            # tests/ imports serv/v3, which pulls in agent, auth and codesql,
+            # tests/ imports serv/v4, which pulls in agent, auth and codesql,
             # so a change to any of them can break a database suite.
             db:
               - "core/**"
-              - "conf/**"
               - "serv/**"
               - "agent/**"
               - "auth/**"

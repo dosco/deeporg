@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/dosco/graphjin/serv/v3/internal/mcpcompat/mcp"
+	"github.com/dosco/graphjin/serv/v4/internal/mcpcompat/mcp"
 )
 
 const (
@@ -92,9 +92,7 @@ func (ms *mcpServer) subscribeWatchResource(ctx context.Context, uri string) err
 	if err != nil {
 		return err
 	}
-	accountID, _ := identityVarString(identityCtx, "account_id")
-	if row == nil || stringMapValue(row, "owner_id") != ownerID ||
-		strings.TrimSpace(stringMapValue(row, "account_id")) != strings.TrimSpace(accountID) {
+	if !matchesThreadOwner(row, ownerID, workAccountID(identityCtx)) {
 		return fmt.Errorf("watch subscription denied")
 	}
 	return nil

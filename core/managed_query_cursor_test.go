@@ -63,10 +63,8 @@ func newManagedCursorTestGraphJin(t *testing.T, handler ManagedQueryHandler) *Gr
 		t.Fatal(err)
 	}
 	conf := &Config{
-		DBType:           "nanodb",
-		DisableAllowList: true,
+		Sources:          []SourceConfig{{Name: DefaultDBName, Kind: "database", Type: "nanodb", Access: SourceAccessConfig{Read: "public"}}},
 		SubsPollDuration: minPollDuration,
-		Databases:        map[string]DatabaseConfig{DefaultDBName: {Type: "nanodb"}},
 	}
 	gj, err := NewGraphJin(conf, nil,
 		OptionSetNanoDatabases(map[string]*NanoDB{DefaultDBName: db}),

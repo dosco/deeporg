@@ -12,7 +12,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/dosco/graphjin/auth/v3/oidc"
+	"github.com/dosco/graphjin/auth/v4/oidc"
 	"github.com/redis/go-redis/v9"
 )
 

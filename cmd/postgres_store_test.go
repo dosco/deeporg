@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dosco/graphjin/serv/v3"
+	"github.com/dosco/graphjin/serv/v4"
 	_ "github.com/jackc/pgx/v5/stdlib"
 	"github.com/testcontainers/testcontainers-go"
 	"github.com/testcontainers/testcontainers-go/modules/postgres"
@@ -94,22 +94,19 @@ func TestStoreInPostgresNeedsNoDisk(t *testing.T) {
 	t.Setenv("DEEPORG_SETUP_TOKEN", setupToken)
 	t.Setenv(startStoreEnv, storeURL)
 
-	file, ok := usesStartConfig(nil)
-	if !ok {
-		t.Fatal("an empty directory did not take the new flow")
-	}
 	// Without a key the server stops and says to set one. It does not make
 	// one up and keep it on a disk that may not be there next time.
-	_, err := loadStartConfig(file)
-	if err == nil || !strings.Contains(err.Error(), startSecretKeyEnv) || !strings.Contains(err.Error(), "same key every time") {
+	t.Setenv(startSecretKeyEnv, "")
+	_, err := loadStartConfig()
+	if err == nil || !strings.Contains(err.Error(), startSecretKeyEnv) {
 		t.Fatalf("starting with no secret key: %v", err)
 	}
 	t.Setenv(startSecretKeyEnv, "postgres-store-test-secret-0123456789abcdef")
-	sc, err := loadStartConfig(file)
+	sc, err := loadStartConfig()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if sc.created || sc.Store != storeURL {
+	if sc.Store != storeURL {
 		t.Fatalf("the start config is %+v", sc)
 	}
 	if err := sc.storeWritable(); err != nil {
@@ -132,8 +129,8 @@ func TestStoreInPostgresNeedsNoDisk(t *testing.T) {
 		if err != nil {
 			t.Fatalf("load from the store: %v", err)
 		}
-		if conf.Serv.ConfigPath != sc.localDir() || !strings.HasPrefix(conf.Serv.ConfigPath, os.TempDir()) {
-			t.Fatalf("local files would go to %q, not the temporary folder", conf.Serv.ConfigPath)
+		if conf.Serv.DataDir != sc.localDir() || !strings.HasPrefix(conf.Serv.DataDir, os.TempDir()) {
+			t.Fatalf("local files would go to %q, not the temporary folder", conf.Serv.DataDir)
 		}
 		hs, err := serv.NewGraphJinService(conf, serv.OptionSetLogOutput(zapcore.AddSync(&lockedBuffer{})))
 		if err != nil {
@@ -208,7 +205,7 @@ func TestStoreInPostgresNeedsNoDisk(t *testing.T) {
 	if err != nil || !strings.Contains(stored, "admin_tables") || !strings.Contains(stored, "name: app") {
 		t.Fatalf("the stored configuration reads as (%v):\n%s", err, stored)
 	}
-	// Writing it back is what `deeporg config import` does.
+	// Writing it back is what `deeporg config apply` does.
 	if err := serv.WriteStoredConfig(context.Background(), sc.Store, sc.sealKey(), stored); err != nil {
 		t.Fatalf("the stored configuration could not be written back: %v", err)
 	}
@@ -263,11 +260,7 @@ func TestTwoCopiesShareAPostgresStore(t *testing.T) {
 	// No setup token is given, so each copy has to arrive at the same one.
 	t.Setenv("DEEPORG_SETUP_TOKEN", "")
 
-	file, ok := usesStartConfig(nil)
-	if !ok {
-		t.Fatal("an empty directory did not take the new flow")
-	}
-	sc, err := loadStartConfig(file)
+	sc, err := loadStartConfig()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -438,7 +431,7 @@ func TestTwoCopiesShareAPostgresStore(t *testing.T) {
 		t.Fatal("a table hidden through one copy can still be read through a copy")
 	}
 
-	// A change made from the command line, as `deeporg config import` makes
+	// A change made from the command line, as `deeporg config apply` makes
 	// it, reaches both without anyone restarting them.
 	stored, err := serv.ReadStoredConfig(context.Background(), sc.Store, sc.sealKey())
 	if err != nil {

@@ -14,10 +14,10 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/dosco/graphjin/auth/v3"
-	"github.com/dosco/graphjin/core/v3"
-	"github.com/dosco/graphjin/core/v3/fstable"
-	"github.com/dosco/graphjin/serv/v3/internal/etags"
+	"github.com/dosco/graphjin/auth/v4"
+	"github.com/dosco/graphjin/core/v4"
+	"github.com/dosco/graphjin/core/v4/fstable"
+	"github.com/dosco/graphjin/serv/v4/internal/etags"
 	"github.com/klauspost/compress/gzhttp"
 	"github.com/rs/cors"
 
@@ -47,20 +47,10 @@ func markResponsePrivate(ctx context.Context) {
 	}
 }
 
-type extensions struct {
-	Persisted apqExt `json:"persistedQuery"`
-}
-
-type apqExt struct {
-	Version    int    `json:"version"`
-	Sha256Hash string `json:"sha256Hash"`
-}
-
 type gqlReq struct {
 	OpName string          `json:"operationName"`
 	Query  string          `json:"query"`
 	Vars   json.RawMessage `json:"variables"`
-	Ext    extensions      `json:"extensions"`
 }
 
 type errorResp struct {
@@ -197,9 +187,6 @@ func (s1 *HttpService) apiV1GraphQL(ns *string, ah auth.HandlerFunc) http.Handle
 			req.OpName = q.Get("operationName")
 			req.Vars = json.RawMessage(q.Get("variables"))
 
-			if ext := q.Get("extensions"); ext != "" {
-				err = json.Unmarshal([]byte(ext), &req.Ext)
-			}
 		}
 
 		if err != nil {
@@ -210,8 +197,9 @@ func (s1 *HttpService) apiV1GraphQL(ns *string, ah auth.HandlerFunc) http.Handle
 
 		var rc core.RequestConfig
 
-		if req.apqEnabled() {
-			rc.APQKey = (req.OpName + req.Ext.Persisted.Sha256Hash)
+		if strings.TrimSpace(req.Query) == "" {
+			renderErr(w, errors.New("query text is required"))
+			return
 		}
 
 		if rc.Vars == nil && len(s.conf().HeaderVars) != 0 {
@@ -263,8 +251,7 @@ func (s1 *HttpService) apiV1GraphQL(ns *string, ah auth.HandlerFunc) http.Handle
 		if span.IsRecording() {
 			span.SetAttributes(
 				attribute.String("http.path", r.RequestURI),
-				attribute.String("http.method", r.Method),
-				attribute.Bool("query.apq", req.apqEnabled()))
+				attribute.String("http.method", r.Method))
 		}
 
 		if err != nil {
@@ -498,11 +485,6 @@ func (s *graphjinService) setHeaderVars(r *http.Request) map[string]interface{} 
 	return vars
 }
 
-// apqEnabled checks if the APQ is enabled
-func (r gqlReq) apqEnabled() bool {
-	return r.Ext.Persisted.Sha256Hash != ""
-}
-
 // renderErr renders the error response
 func renderErr(w http.ResponseWriter, err error) {
 	if err == errUnauthorized {
@@ -576,11 +558,7 @@ func (s1 *HttpService) openAPIHandler(ns *string) http.Handler {
 			return
 		}
 
-		// Generate OpenAPI specification
-		spec, err := s.gj().GetOpenAPISpec()
-		if err == nil {
-			spec, err = withAgentOpenAPI(spec, s.agentOpenAPIFeatures())
-		}
+		spec, err := withAgentOpenAPI([]byte(`{"openapi":"3.1.0","info":{"title":"DeepORG API","version":"4.0.0"},"paths":{}}`), s.agentOpenAPIFeatures())
 		if err != nil {
 			s.log.Error("Failed to generate OpenAPI spec", zap.Error(err))
 			http.Error(w, "Internal server error", http.StatusInternalServerError)

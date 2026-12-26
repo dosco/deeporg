@@ -9,9 +9,9 @@ import (
 	"strings"
 	"time"
 
-	gjagent "github.com/dosco/graphjin/agent/v3"
-	"github.com/dosco/graphjin/auth/v3"
-	"github.com/dosco/graphjin/core/v3"
+	gjagent "github.com/dosco/graphjin/agent/v4"
+	"github.com/dosco/graphjin/auth/v4"
+	"github.com/dosco/graphjin/core/v4"
 )
 
 // An agent profile is an artifact kind: a named agent with standing
@@ -131,7 +131,7 @@ func (h artifactControlPlane) upsertAgentProfile(ctx context.Context, root core.
 
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 	ownerID := actorID
-	accountID, _ := identityVarString(ctx, "account_id")
+	accountID := workAccountID(ctx)
 	id, createdAt, revision := "", now, int64(1)
 	approvedBy, approvedAt := "", ""
 	if existing != nil {
@@ -228,7 +228,7 @@ func (s *graphjinService) visibleProfileRow(ctx context.Context, id string) (map
 	if stringMapValue(row, "owner_id") == ownerID && s.workspaceRowAllowed(ctx, row) {
 		return row, nil
 	}
-	accountID, _ := identityVarString(ctx, "account_id")
+	accountID := workAccountID(ctx)
 	if accountID != "" && stringMapValue(row, "account_id") == accountID &&
 		normalizeAnnotationTier(stringMapValue(row, "tier")) == annotationTierApproved {
 		return row, nil

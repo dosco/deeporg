@@ -14,14 +14,11 @@ const f = fs.readFileSync(join(__dirname,"../graphjin.wasm"));
 const inst = await WebAssembly.instantiate(f, go.importObject);
 go.run(inst.instance);
 
-// TODO: Use NODE_ENV to set production mode
-
-export default async function(configPath, config, db) {
-    if (typeof config === 'string') {
-        const conf = {value: config, isFile: true}
-        return await createGraphJin(configPath, conf, db, fs)
-    } else {
-        const conf = {value: JSON.stringify(config), isFile: false}
-        return await createGraphJin(configPath, conf, db, fs) 
+export default async function(config, db) {
+    if (!config || typeof config !== "object" || Array.isArray(config)) {
+        throw new TypeError("Expected a sources configuration object")
     }
+    const engine = await createGraphJin(JSON.stringify(config), db)
+    if (engine instanceof Error) throw engine
+    return engine
 }

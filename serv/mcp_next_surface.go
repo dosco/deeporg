@@ -5,7 +5,7 @@ import (
 	"sort"
 	"strings"
 
-	gjagent "github.com/dosco/graphjin/agent/v3"
+	gjagent "github.com/dosco/graphjin/agent/v4"
 )
 
 func optionWithTemplate(opt NextOption, template map[string]any) NextOption {
@@ -613,7 +613,7 @@ func (ms *mcpServer) nextForExistingToolCall(tool string, args map[string]any, p
 				nextOption("write_query", 2, "Draft a starter query now that table names are known.", "Use guided query authoring for one table.", []string{"table"}, []string{"fields", "relationships", "filter_intent", "pagination", "database"}),
 				carryArgs(map[string]any{"table": "<table_name>", "fields": "id, name", "pagination": "limit"}, args, "database"),
 			),
-			nextOption("list_saved_queries", 3, "Check for reusable allow-listed queries before writing a new one.", "Prefer saved queries when they already cover the use case.", nil, []string{"namespace"}),
+			nextOption("list_saved_queries", 3, "Check for reusable saved queries before writing a new one.", "Prefer saved queries when they already cover the use case.", nil, []string{"namespace"}),
 		})
 
 	case "describe_table":
@@ -679,7 +679,7 @@ func (ms *mcpServer) nextForExistingToolCall(tool string, args map[string]any, p
 	case "get_workflow_guide":
 		return ms.newNextGuidance("workflow_guide_ready", []NextOption{
 			nextOption("list_tables", 1, "Begin schema discovery from the live database.", "This is the usual first step for new tasks.", nil, []string{"database"}),
-			nextOption("list_saved_queries", 2, "Check for a reusable saved query before drafting a new one.", "Prefer allow-listed queries when possible.", nil, []string{"namespace"}),
+			nextOption("list_saved_queries", 2, "Check for a reusable saved query before drafting a new one.", "Prefer saved queries when possible.", nil, []string{"namespace"}),
 			workflowCatalogOption(3, "Check for reusable JS workflows before authoring a new one.", "Useful for orchestration-heavy tasks."),
 		})
 
@@ -735,10 +735,10 @@ func (ms *mcpServer) nextForExistingToolCall(tool string, args map[string]any, p
 		if len(result.Errors) > 0 {
 			return ms.newNextGuidance("saved_query_execution_error", []NextOption{
 				optionWithTemplate(
-					nextOption("get_saved_query", 1, "Inspect the saved query text and variable contract that just failed.", "Check the allow-listed query definition.", []string{"name"}, []string{"namespace"}),
+					nextOption("get_saved_query", 1, "Inspect the saved query text and variable contract that just failed.", "Check the saved query definition.", []string{"name"}, []string{"namespace"}),
 					baseName,
 				),
-				nextOption("list_saved_queries", 2, "Search for a nearby saved query if this one is the wrong fit.", "Find alternate allow-listed queries.", nil, []string{"namespace"}),
+				nextOption("list_saved_queries", 2, "Search for a nearby saved query if this one is the wrong fit.", "Find alternate saved queries.", nil, []string{"namespace"}),
 			})
 		}
 		return ms.newNextGuidance("saved_query_execution_success", []NextOption{
@@ -792,7 +792,7 @@ func (ms *mcpServer) nextForExistingToolCall(tool string, args map[string]any, p
 				carryArgs(map[string]any{"name": "<saved_query_name>"}, args, "namespace"),
 			),
 			optionWithTemplate(
-				nextOption("execute_saved_query", 2, "Run one of the listed saved queries.", "Prefer allow-listed execution when a matching query exists.", []string{"name"}, []string{"variables", "namespace"}),
+				nextOption("execute_saved_query", 2, "Run one of the listed saved queries.", "The caller's current permissions still apply.", []string{"name"}, []string{"variables", "namespace"}),
 				carryArgs(map[string]any{"name": "<saved_query_name>"}, args, "namespace"),
 			),
 			optionWithTemplate(

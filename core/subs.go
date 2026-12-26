@@ -15,11 +15,10 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/dosco/graphjin/core/v3/internal/allow"
-	"github.com/dosco/graphjin/core/v3/internal/dialect"
-	"github.com/dosco/graphjin/core/v3/internal/graph"
-	"github.com/dosco/graphjin/core/v3/internal/qcode"
-	"github.com/dosco/graphjin/core/v3/internal/sdata"
+	"github.com/dosco/graphjin/core/v4/internal/dialect"
+	"github.com/dosco/graphjin/core/v4/internal/graph"
+	"github.com/dosco/graphjin/core/v4/internal/qcode"
+	"github.com/dosco/graphjin/core/v4/internal/sdata"
 )
 
 const (
@@ -214,9 +213,6 @@ func (m *Member) Done() <-chan struct{} {
 
 // Subscribe function is called on the GraphJin struct to subscribe to query.
 // Any database changes that apply to the query are streamed back in realtime.
-//
-// In developer mode all named queries are saved into the queries folder and in production mode only
-// queries from these saved queries can be used.
 func (g *GraphJin) Subscribe(
 	c context.Context,
 	query string,
@@ -237,56 +233,8 @@ func (g *GraphJin) Subscribe(
 	// create the request object
 	r := gj.newGraphqlReq(rc, "subscription", h.Name, nil, vars)
 
-	// Trusted service-internal roles may create private runtime subscriptions.
-	// They are authorized by the embedding service and must neither depend on
-	// nor write to the user-visible allow list.
-	// if production security enabled then get query and metadata
-	// from allow list
-	if gj.subscriptionRequiresAllowList(c) {
-		var item allow.Item
-		item, err = gj.allowList.GetByName(h.Name, true)
-		if err != nil {
-			return
-		}
-		r.Set(item)
-	} else {
-		r.query = []byte(query)
-	}
-
-	m, err = gj.subscribe(c, r)
-	return
-}
-
-func (gj *graphjinEngine) subscriptionRequiresAllowList(ctx context.Context) bool {
-	if gj == nil || !gj.prodSec {
-		return false
-	}
-	_, trustedReservedRole := gj.initialRequestRole(ctx)
-	return !trustedReservedRole
-}
-
-// SubscribeByName is similar to the Subscribe function except that queries saved
-// in the queries folder can directly be used by their filename.
-func (g *GraphJin) SubscribeByName(
-	c context.Context,
-	name string,
-	vars json.RawMessage,
-	rc *RequestConfig,
-) (m *Member, err error) {
-	gj, err := g.getEngine()
-	if err != nil {
-		return
-	}
-
-	item, err := gj.allowList.GetByName(name, gj.prod)
-	if err != nil {
-		return
-	}
-	r := gj.newGraphqlReq(rc, "subscription", name, nil, vars)
-	r.Set(item)
-
-	m, err = gj.subscribe(c, r)
-	return
+	r.query = []byte(query)
+	return gj.subscribe(c, r)
 }
 
 // subscribe function is called on the graphjin struct to subscribe to a query.
@@ -318,11 +266,16 @@ func (gj *graphjinEngine) subscribe(c context.Context, r GraphqlReq) (
 		}
 	}
 
-	k := s.key()
+	// The name is a label for a dynamic operation. Scope a shared poller
+	// to the actual query and caller, keeping cursor values per member.
+	k := BuildCacheKey(c, r.name, r.query, nil, s.role, r.namespace, s.database)
+	if k == "" {
+		return nil, errors.New("subscription: cannot determine request scope")
+	}
 	for {
 		v, _ := gj.subs.LoadOrStore(k, &sub{
 			k:     k,
-			s:     s,
+			s:     s.cloneForDatabaseRoot(s.database),
 			add:   make(chan *Member),
 			del:   make(chan *Member),
 			updt:  make(chan mmsg, 10),
@@ -516,13 +469,6 @@ func (gj *graphjinEngine) initSub(c context.Context, sub *sub) (err error) {
 		}
 	}
 	sub.kind = gj.subscriptionKind(&sub.s)
-
-	if gj.learn && !sub.s.trustedReservedRole {
-		err = gj.saveToAllowList(c, sub.s.cs.st.qc, sub.s.r.namespace)
-		if err != nil {
-			return
-		}
-	}
 
 	if sub.kind == subscriptionSystem {
 		go gj.subController(sub)

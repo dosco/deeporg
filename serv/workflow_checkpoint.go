@@ -10,8 +10,8 @@ import (
 	"strings"
 	"time"
 
-	gjagent "github.com/dosco/graphjin/agent/v3"
-	"github.com/dosco/graphjin/core/v3"
+	gjagent "github.com/dosco/graphjin/agent/v4"
+	"github.com/dosco/graphjin/core/v4"
 )
 
 const (
@@ -148,7 +148,7 @@ func (s *graphjinService) startWorkflowReview(ctx context.Context, wf core.Catal
 		return nil, errReviewAccess
 	}
 	owner, _ := artifactUserID(ctx)
-	account, _ := identityVarString(ctx, "account_id")
+	account := workAccountID(ctx)
 	ns := s.reviewNamespace(ctx)
 	id := reviewKey(account, ns, owner, start.watch, start.key)
 	route, _ := s.reviewRoute(d.Route)

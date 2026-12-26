@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dosco/graphjin/core/v3"
+	"github.com/dosco/graphjin/core/v4"
 	"golang.org/x/sync/errgroup"
 )
 
@@ -48,7 +48,7 @@ func Example_subscription() {
 
 	vars := json.RawMessage(`{ "id": 3 }`)
 
-	conf := newConfig(&core.Config{DBType: dbType, DisableAllowList: true, SubsPollDuration: 1})
+	conf := newConfig(&core.Config{SubsPollDuration: 1})
 	gj, err := core.NewGraphJin(conf, db)
 	if err != nil {
 		panic(err)
@@ -112,8 +112,7 @@ func Example_subscriptionWithCursor() {
 	}`
 
 	conf := newConfig(&core.Config{
-		DBType:           dbType,
-		DisableAllowList: true,
+
 		SubsPollDuration: 1,
 		SecretKey:        "not_a_real_secret",
 	})
@@ -237,7 +236,7 @@ func TestSubscription(t *testing.T) {
 		}
 	}`
 
-	conf := newConfig(&core.Config{DBType: dbType, DisableAllowList: true, SubsPollDuration: 1})
+	conf := newConfig(&core.Config{SubsPollDuration: 1})
 	gj, err := core.NewGraphJin(conf, db)
 	if err != nil {
 		panic(err)

@@ -10,9 +10,9 @@ import (
 	"testing"
 	"time"
 
-	gjagent "github.com/dosco/graphjin/agent/v3"
-	gjeval "github.com/dosco/graphjin/agent/v3/eval"
-	"github.com/dosco/graphjin/serv/v3"
+	gjagent "github.com/dosco/graphjin/agent/v4"
+	gjeval "github.com/dosco/graphjin/agent/v4/eval"
+	"github.com/dosco/graphjin/serv/v4"
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -24,7 +24,7 @@ func startExternalTestServer(t *testing.T) (*envServer, *externalServer, *httpte
 	if err := extractDefaultDemo(project); err != nil {
 		t.Fatal(err)
 	}
-	originalPath, originalConf, originalDB, originalOpened := cpath, conf, db, dbOpened
+	originalPath, originalConf, originalDB := cpath, conf, db
 	t.Setenv("GO_ENV", "dev")
 
 	recorder := newMCPToolRecorder()
@@ -34,7 +34,7 @@ func startExternalTestServer(t *testing.T) (*envServer, *externalServer, *httpte
 			Target: gjeval.TargetDemo, ConfigPath: project, Seed: 23, FreezeTime: "2026-08-01T12:00:00Z",
 		}, 1)
 	if err != nil {
-		cpath, conf, db, dbOpened = originalPath, originalConf, originalDB, originalOpened
+		cpath, conf, db = originalPath, originalConf, originalDB
 		t.Fatal(err)
 	}
 	server := &envServer{
@@ -55,7 +55,7 @@ func startExternalTestServer(t *testing.T) (*envServer, *externalServer, *httpte
 	return server, harness, front, func() {
 		front.Close()
 		_ = pool.Close()
-		cpath, conf, db, dbOpened = originalPath, originalConf, originalDB, originalOpened
+		cpath, conf, db = originalPath, originalConf, originalDB
 	}
 }
 
@@ -102,8 +102,14 @@ func submitExternalAnswer(t *testing.T, front *httptest.Server, id, answer strin
 func connectMCP(t *testing.T, start externalStartResponse) *sdk.ClientSession {
 	t.Helper()
 	transport := &sdk.StreamableClientTransport{
-		Endpoint:             start.MCPURL,
-		HTTPClient:           &http.Client{Timeout: 30 * time.Second},
+		Endpoint: start.MCPURL,
+		HTTPClient: &http.Client{Timeout: 30 * time.Second, Transport: evalRoundTripFunc(func(req *http.Request) (*http.Response, error) {
+			r := req.Clone(req.Context())
+			for k, v := range start.Headers {
+				r.Header.Set(k, v)
+			}
+			return http.DefaultTransport.RoundTrip(r)
+		})},
 		DisableStandaloneSSE: true,
 	}
 	client := sdk.NewClient(&sdk.Implementation{Name: "external-harness-test", Version: "0.0.0"}, nil)

@@ -11,7 +11,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/dosco/graphjin/core/v3"
+	"github.com/dosco/graphjin/core/v4"
 	"github.com/robfig/cron/v3"
 )
 
@@ -391,7 +391,7 @@ func (h watchControlPlane) putWatch(ctx context.Context, root core.ManagedMutati
 			return nil, errTaskNotFoundOrClosed
 		}
 	}
-	accountID, _ := identityVarString(ctx, "account_id")
+	accountID := workAccountID(ctx)
 	ownerRole := runtimeRoleClass(ctx)
 	description := stringInput(root.Input, "description", "")
 	conditionJS := stringInput(root.Input, "condition_js", "")
@@ -743,9 +743,6 @@ func (h watchControlPlane) deleteWatch(ctx context.Context, root core.ManagedMut
 			return nil, err
 		}
 	}
-	if err := s.cleanupWatchSavedQueryArtifacts(ctx, existing); err != nil {
-		return nil, err
-	}
 	s.markWatchChanged("watch delete")
 	s.publishWatchRunnerChanged(ctx)
 	return map[string]any{"id": id, "deleted": true}, nil
@@ -889,7 +886,7 @@ func (h watchControlPlane) validateWatchDefinition(
 	if h.service == nil || h.service.gj() == nil {
 		return nil, fmt.Errorf("gj_watch saved_query_name validation requires initialized GraphJin core")
 	}
-	details, err := h.service.gj().GetSavedQuery(savedQuery)
+	details, _, err := h.service.getSavedQueryForContext(ctx, savedQuery)
 	if err != nil {
 		return nil, err
 	}
@@ -901,7 +898,7 @@ func (h watchControlPlane) validateWatchDefinition(
 		return nil, fmt.Errorf("gj_watch saved_query_name must reference a subscription")
 	}
 	probeCtx, cancel := context.WithTimeout(ctx, watchValidationProbeTimeout)
-	member, err := h.service.gj().SubscribeByName(probeCtx, savedQuery, vars, nil)
+	member, err := h.service.gj().Subscribe(probeCtx, details.Query, vars, nil)
 	cursorVars := memberCursorVariableNames(member)
 	if member != nil {
 		member.Unsubscribe()

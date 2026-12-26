@@ -54,16 +54,9 @@ func TestResolveDemoPathExtractsBuiltinDemo(t *testing.T) {
 
 	// The extracted project must be a complete, bootable demo.
 	for _, name := range []string{
-		"dev.yml",
-		"agentic.yml",
 		"schema-ddl/app.ddl",
 		"seed/app.js",
-		"queries/churn_risk_context.graphql",
-		"queries/mrr_summary_context.graphql",
-		"queries/ticket_sla_context.graphql",
-		"workflows/sla_breach_check.js",
-		"workflows/dunning_retry_check.js",
-		".env.example",
+
 		"README.md",
 	} {
 		path := filepath.Join(demoDefaultPath, filepath.FromSlash(name))
@@ -81,19 +74,19 @@ func TestResolveDemoPathExtractsBuiltinDemo(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(demoDefaultPath, "scripts")); !os.IsNotExist(err) {
 		t.Errorf("scripts/ must not be extracted")
 	}
-	for _, generated := range []string{"demo", ".graphjin"} {
+	for _, generated := range []string{"demo", ".graphjin", ".env.example", "dev.yml", "agentic.yml", "queries", "workflows"} {
 		if _, err := os.Stat(filepath.Join(demoDefaultPath, generated)); !os.IsNotExist(err) {
 			t.Errorf("generated state %s/ must not be extracted", generated)
 		}
 	}
 
-	// The demo config must keep sources on SQLite so no containers start.
-	data, err := os.ReadFile(filepath.Join(demoDefaultPath, "dev.yml"))
-	if err != nil {
-		t.Fatalf("read dev.yml: %v", err)
+	if _, err := demoConfig(demoDefaultPath); err != nil {
+		t.Fatal(err)
 	}
-	if !strings.Contains(string(data), "type: sqlite") {
-		t.Errorf("extracted dev.yml lost its sqlite source")
+	for _, name := range []string{"dev.yml", "agentic.yml", "deeporg.yml"} {
+		if _, err := os.Stat(filepath.Join(demoDefaultPath, name)); !os.IsNotExist(err) {
+			t.Fatalf("extracted %s", name)
+		}
 	}
 }
 
@@ -105,7 +98,7 @@ func TestResolveDemoPathReusesExistingDir(t *testing.T) {
 	}
 
 	// User edits survive later boots: the extracted copy is never overwritten.
-	marker := filepath.Join(demoDefaultPath, "dev.yml")
+	marker := filepath.Join(demoDefaultPath, "README.md")
 	if err := os.WriteFile(marker, []byte("app_name: Edited\n"), 0o644); err != nil {
 		t.Fatalf("write marker: %v", err)
 	}
@@ -136,7 +129,7 @@ func TestResolveDemoPathExtractsIntoEmptyDir(t *testing.T) {
 	if _, err := resolveDemoPath(false, nil); err != nil {
 		t.Fatalf("resolveDemoPath: %v", err)
 	}
-	if _, err := os.Stat(filepath.Join(demoDefaultPath, "dev.yml")); err != nil {
+	if _, err := os.Stat(filepath.Join(demoDefaultPath, "README.md")); err != nil {
 		t.Errorf("expected extraction into empty dir: %v", err)
 	}
 }

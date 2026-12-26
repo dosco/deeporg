@@ -14,12 +14,16 @@ This page takes you from nothing to a first answer from your own data. It takes 
 
 ```bash
 curl -fsSL https://deeporg.io/install.sh | bash
+# Generate once. Save this value in your secret manager and reuse it on every start.
+export DEEPORG_SECRET_KEY="$(openssl rand -hex 32)"
 deeporg
 ```
 
+The first start needs a fresh store. If you used an earlier release, [choose a new store first](/start/accounts/). Keep the secret key for future restarts.
+
 DeepORG starts and opens a setup page in your browser. If it cannot open a browser, it prints the link for you to open.
 
-It keeps its own files in `~/.deeporg/`: a small start config and a database for its own data. Nothing is written to the directory you ran it in. If port 8080 is already in use on your computer, DeepORG uses the next free port and tells you which.
+DeepORG keeps settings, accounts and work in `~/.deeporg/store.db` by default. Nothing is written to the directory you ran it in. If port 8080 is already in use on your computer, DeepORG uses the next free port and tells you which.
 
 ## 2. Create your admin account
 
@@ -79,7 +83,3 @@ DeepORG keeps its own data in a local file, so the server needs a disk that surv
 - Plan a company-wide rollout with [Roll it out](/rollout/): who sees what, your company's terms, and recurring work for the agent.
 - Learn what the [built-in agent](/agentic/server-agent/) does with a question.
 - Choose who can read each table when you [invite your team](/start/deploy/#4-invite-your-team).
-
-## Running from config files instead
-
-You only need this if you run DeepORG as an API service for your own application, with [saved queries](/start/saved-queries/) and no agent. Before the setup page existed, DeepORG was configured with YAML files, and that still works. If the directory you start it in has a `config/` folder, DeepORG uses those files and shows no setup page. `deeporg serve new my-api` writes a project with one database in it, and [First Query](/start/first-query/) shows how to query it.

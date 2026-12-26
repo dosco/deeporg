@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dosco/graphjin/core/v3"
+	"github.com/dosco/graphjin/core/v4"
 )
 
 func TestRedshiftDiscoveryAndQuerySmoke(t *testing.T) {
@@ -16,10 +16,7 @@ func TestRedshiftDiscoveryAndQuerySmoke(t *testing.T) {
 		t.Skip("redshift-only test")
 	}
 
-	gj, err := core.NewGraphJin(newConfig(&core.Config{
-		DBType:           "redshift",
-		DisableAllowList: true,
-	}), db)
+	gj, err := core.NewGraphJin(newConfig(&core.Config{Sources: []core.SourceConfig{{Name: core.DefaultDBName, Kind: "database", Type: "redshift", Access: core.SourceAccessConfig{Read: "public", Write: "authenticated", Delete: "authenticated"}}}}), db)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -57,9 +54,8 @@ func TestRedshiftSubscriptionBatchedPollingUser(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	gj, err := core.NewGraphJin(newConfig(&core.Config{
-		DBType:           "redshift",
-		DisableAllowList: true,
+	gj, err := core.NewGraphJin(newConfig(&core.Config{Sources: []core.SourceConfig{{Name: core.DefaultDBName, Kind: "database", Type: "redshift", Access: core.SourceAccessConfig{Read: "public", Write: "authenticated", Delete: "authenticated"}}},
+
 		SubsPollDuration: 200 * time.Millisecond,
 	}), db)
 	if err != nil {
@@ -109,9 +105,8 @@ func TestRedshiftSubscriptionCursorBatchedPolling(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	gj, err := core.NewGraphJin(newConfig(&core.Config{
-		DBType:           "redshift",
-		DisableAllowList: true,
+	gj, err := core.NewGraphJin(newConfig(&core.Config{Sources: []core.SourceConfig{{Name: core.DefaultDBName, Kind: "database", Type: "redshift", Access: core.SourceAccessConfig{Read: "public", Write: "authenticated", Delete: "authenticated"}}},
+
 		SubsPollDuration: 200 * time.Millisecond,
 		SecretKey:        "not_a_real_secret",
 	}), db)
@@ -158,9 +153,8 @@ func TestRedshiftSubscriptionMultipleSubscribersBatched(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	gj, err := core.NewGraphJin(newConfig(&core.Config{
-		DBType:           "redshift",
-		DisableAllowList: true,
+	gj, err := core.NewGraphJin(newConfig(&core.Config{Sources: []core.SourceConfig{{Name: core.DefaultDBName, Kind: "database", Type: "redshift", Access: core.SourceAccessConfig{Read: "public", Write: "authenticated", Delete: "authenticated"}}},
+
 		SubsPollDuration: 200 * time.Millisecond,
 	}), db)
 	if err != nil {
@@ -233,10 +227,7 @@ func TestRedshiftMutationInsertWithSuppliedPK(t *testing.T) {
 		t.Skip("redshift-only test")
 	}
 
-	gj, err := core.NewGraphJin(newConfig(&core.Config{
-		DBType:           "redshift",
-		DisableAllowList: true,
-	}), db)
+	gj, err := core.NewGraphJin(newConfig(&core.Config{Sources: []core.SourceConfig{{Name: core.DefaultDBName, Kind: "database", Type: "redshift", Access: core.SourceAccessConfig{Read: "public", Write: "authenticated", Delete: "authenticated"}}}}), db)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -262,10 +253,7 @@ func TestRedshiftMutationUpdateByPK(t *testing.T) {
 		t.Skip("redshift-only test")
 	}
 
-	gj, err := core.NewGraphJin(newConfig(&core.Config{
-		DBType:           "redshift",
-		DisableAllowList: true,
-	}), db)
+	gj, err := core.NewGraphJin(newConfig(&core.Config{Sources: []core.SourceConfig{{Name: core.DefaultDBName, Kind: "database", Type: "redshift", Access: core.SourceAccessConfig{Read: "public", Write: "authenticated", Delete: "authenticated"}}}}), db)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -301,10 +289,7 @@ func TestRedshiftMutationDeleteReturnsPreDeleteRow(t *testing.T) {
 		t.Skip("redshift-only test")
 	}
 
-	gj, err := core.NewGraphJin(newConfig(&core.Config{
-		DBType:           "redshift",
-		DisableAllowList: true,
-	}), db)
+	gj, err := core.NewGraphJin(newConfig(&core.Config{Sources: []core.SourceConfig{{Name: core.DefaultDBName, Kind: "database", Type: "redshift", Access: core.SourceAccessConfig{Read: "public", Write: "authenticated", Delete: "authenticated"}}}}), db)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -354,9 +339,8 @@ func TestRedshiftLimitedSearch(t *testing.T) {
 		t.Skip("redshift-only test")
 	}
 
-	gj, err := core.NewGraphJin(newConfig(&core.Config{
-		DBType:           "redshift",
-		DisableAllowList: true,
+	gj, err := core.NewGraphJin(newConfig(&core.Config{Sources: []core.SourceConfig{{Name: core.DefaultDBName, Kind: "database", Type: "redshift", Access: core.SourceAccessConfig{Read: "public", Write: "authenticated", Delete: "authenticated"}}},
+
 		Tables: []core.Table{
 			{
 				Name: "users",
@@ -391,10 +375,7 @@ func TestRedshiftLimitedGIS(t *testing.T) {
 		t.Skip("redshift-only test")
 	}
 
-	gj, err := core.NewGraphJin(newConfig(&core.Config{
-		DBType:           "redshift",
-		DisableAllowList: true,
-	}), db)
+	gj, err := core.NewGraphJin(newConfig(&core.Config{Sources: []core.SourceConfig{{Name: core.DefaultDBName, Kind: "database", Type: "redshift", Access: core.SourceAccessConfig{Read: "public", Write: "authenticated", Delete: "authenticated"}}}}), db)
 	if err != nil {
 		t.Fatal(err)
 	}

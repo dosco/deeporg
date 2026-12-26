@@ -71,7 +71,7 @@ this customization belongs here rather than in the base image.
 ### The one trap
 
 Everything in a DeepORG config resolves against the **config directory** —
-`root:` on a file source, `specs_dir:` on an API source, `path:` on a code
+`root:` on a file source, `path:` on a code
 source. There is one exception: a SQLite `path:` is handed to the driver exactly
 as written, and so stays relative to the **working directory**.
 
@@ -79,9 +79,11 @@ In the image the working directory is `/tmp/graphjin-env`, not `/world`. Make it
 absolute:
 
 ```yaml
-database:
-  type: sqlite
-  path: /world/demo/app.sqlite3
+sources:
+  - name: app
+    kind: database
+    type: sqlite
+    path: /world/demo/app.sqlite3
 ```
 
 This catches everyone once. It is the only path in a DeepORG config that

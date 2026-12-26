@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/dosco/graphjin/core/v3"
+	"github.com/dosco/graphjin/core/v4"
 )
 
 func TestInternalStoreRoleCanQueryBlockedArtifactTable(t *testing.T) {
@@ -103,7 +103,7 @@ func graphQLError(res *core.Result) error {
 // not by an admin, not anonymously.
 func TestStoreTablesAreUnreadableAsPlainTables(t *testing.T) {
 	svc := newArtifactOverlayTestServiceWithOptions(t, nil, core.ArtifactsConfig{
-		Enabled: true, Source: "main", GlobalsPath: ".",
+		Enabled: true, Source: "main",
 	}, func(conf *Config) {
 		db, err := sql.Open("sqlite", conf.Core.Sources[0].Path)
 		if err != nil {

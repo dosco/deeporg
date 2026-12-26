@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"github.com/redis/go-redis/v9"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -12,9 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dosco/graphjin/core/v3"
-	"github.com/redis/go-redis/v9"
-	"github.com/spf13/afero"
+	"github.com/dosco/graphjin/core/v4"
 	"go.opentelemetry.io/otel"
 	"go.uber.org/zap/zaptest"
 	_ "modernc.org/sqlite"
@@ -65,9 +64,9 @@ func startRedisUnixForTest(t *testing.T) *redis.Client {
 	return client
 }
 
-func newCoordinationTestService(t *testing.T, fs core.FS, db *sql.DB) *graphjinService {
+func newCoordinationTestService(t *testing.T, fs assetStore, db *sql.DB) *graphjinService {
 	t.Helper()
-	conf := &Config{Core: core.Config{DBType: "sqlite", DisableAllowList: true}, Serv: Serv{
+	conf := &Config{Core: core.Config{Sources: []core.SourceConfig{{Name: "default", Kind: "database", Type: "sqlite", Access: core.SourceAccessConfig{Read: "public"}}}}, Serv: Serv{
 		DiscoveryCache: DiscoveryCacheConfig{Path: ".graphjin/discovery", StartupWait: 3 * time.Second, RetainGenerations: 2},
 	}}
 	return seedRuntime(&graphjinService{
@@ -101,13 +100,13 @@ func TestDiscoveryRedisCoordinatesColdBuilderWarmFollowersAndFencing(t *testing.
 	if _, err := db.Exec(`CREATE TABLE customers (id INTEGER PRIMARY KEY, email TEXT)`); err != nil {
 		t.Fatal(err)
 	}
-	fs := newAferoFS(afero.NewMemMapFs(), "/")
+	fs := &fixtureAssets{}
 	serviceA := newCoordinationTestService(t, fs, db)
 	serviceB := newCoordinationTestService(t, fs, db)
 	prefix := "gj:test:discovery:" + strings.ReplaceAll(t.Name(), "/", ":")
 	managerA := newCoordinationTestManager(t, serviceA, client, "node-a", prefix)
 	managerB := newCoordinationTestManager(t, serviceB, client, "node-b", prefix)
-	options := []core.Option{core.OptionSetFS(fs), core.OptionSetDBSchemaWatcherDisabled(true)}
+	options := []core.Option{core.OptionSetSchemaCache(fs), core.OptionSetDBSchemaWatcherDisabled(true)}
 
 	type result struct {
 		dir string
@@ -190,10 +189,10 @@ func TestDiscoveryRedisOutageUsesValidFilesystemGenerationAndRejectsColdStampede
 	if _, err := db.Exec(`CREATE TABLE customers (id INTEGER PRIMARY KEY)`); err != nil {
 		t.Fatal(err)
 	}
-	fs := newAferoFS(afero.NewMemMapFs(), "/")
+	fs := &fixtureAssets{}
 	service := newCoordinationTestService(t, fs, db)
 	local := newCoordinationTestManager(t, service, nil, "local", "gj:test:local")
-	options := []core.Option{core.OptionSetFS(fs), core.OptionSetDBSchemaWatcherDisabled(true)}
+	options := []core.Option{core.OptionSetSchemaCache(fs), core.OptionSetDBSchemaWatcherDisabled(true)}
 	dir, err := local.InitialGeneration(context.Background(), &service.conf().Core, options)
 	if err != nil {
 		t.Fatal(err)
@@ -209,12 +208,12 @@ func TestDiscoveryRedisOutageUsesValidFilesystemGenerationAndRejectsColdStampede
 		t.Fatalf("Redis outage refresh error = %v, want suspended coordinated rebuild", err)
 	}
 
-	emptyFS := newAferoFS(afero.NewMemMapFs(), "/")
+	emptyFS := &fixtureAssets{}
 	coldService := newCoordinationTestService(t, emptyFS, db)
 	coldService.conf().DiscoveryCache.StartupWait = time.Millisecond
 	cold := newCoordinationTestManager(t, coldService, nil, "cold", "gj:test:cold")
 	cold.redisErr = errors.New("redis unavailable")
-	if _, err := cold.InitialGeneration(context.Background(), &coldService.conf().Core, []core.Option{core.OptionSetFS(emptyFS)}); err == nil {
+	if _, err := cold.InitialGeneration(context.Background(), &coldService.conf().Core, []core.Option{core.OptionSetSchemaCache(emptyFS)}); err == nil {
 		t.Fatal("cold startup without Redis or a filesystem generation unexpectedly succeeded")
 	}
 }
@@ -228,7 +227,7 @@ func TestSingleNodeDiscoveryAndSemanticWorkWithoutRedis(t *testing.T) {
 	if _, err := db.Exec(`CREATE TABLE customers (id INTEGER PRIMARY KEY, email TEXT)`); err != nil {
 		t.Fatal(err)
 	}
-	fs := newAferoFS(afero.NewMemMapFs(), "/")
+	fs := &fixtureAssets{}
 	service := newCoordinationTestService(t, fs, db)
 	service.conf().CatalogSearch.Semantic = SemanticCatalogSearchConfig{
 		Enabled: true, Provider: "openai", EmbeddingModel: "fake", Dimensions: "tiny",
@@ -243,13 +242,13 @@ func TestSingleNodeDiscoveryAndSemanticWorkWithoutRedis(t *testing.T) {
 	if manager.redis != nil || manager.redisErr != nil {
 		t.Fatalf("single-node coordinator unexpectedly requires Redis: client=%v err=%v", manager.redis != nil, manager.redisErr)
 	}
-	options := []core.Option{core.OptionSetFS(fs), core.OptionSetDBSchemaWatcherDisabled(true)}
+	options := []core.Option{core.OptionSetSchemaCache(fs), core.OptionSetDBSchemaWatcherDisabled(true)}
 	dir, err := manager.InitialGeneration(context.Background(), &service.conf().Core, options)
 	if err != nil {
 		t.Fatal(err)
 	}
 	gj, err := core.NewGraphJin(&service.conf().Core, db,
-		core.OptionSetFS(fs),
+		core.OptionSetSchemaCache(fs),
 		core.OptionSetDBSchemaWatcherDisabled(true),
 		core.OptionSetRuntimeSchemaDDLDir(dir),
 		core.OptionSetRuntimeSchemaCacheFirst(true),
@@ -313,10 +312,10 @@ func TestDiscoveryUnchangedRefreshProducesNoNewGeneration(t *testing.T) {
 	if _, err := db.Exec(`CREATE TABLE customers (id INTEGER PRIMARY KEY)`); err != nil {
 		t.Fatal(err)
 	}
-	fs := newAferoFS(afero.NewMemMapFs(), "/")
+	fs := &fixtureAssets{}
 	service := newCoordinationTestService(t, fs, db)
 	manager := newCoordinationTestManager(t, service, nil, "local", "gj:test:unchanged")
-	options := []core.Option{core.OptionSetFS(fs), core.OptionSetDBSchemaWatcherDisabled(true)}
+	options := []core.Option{core.OptionSetSchemaCache(fs), core.OptionSetDBSchemaWatcherDisabled(true)}
 	dir, err := manager.InitialGeneration(context.Background(), &service.conf().Core, options)
 	if err != nil {
 		t.Fatal(err)
@@ -346,16 +345,16 @@ func TestDiscoveryConfigChangeRotatesCoordinatorAndActivatesGeneration(t *testin
 	if _, err := db.Exec(`CREATE TABLE customers (id INTEGER PRIMARY KEY)`); err != nil {
 		t.Fatal(err)
 	}
-	fs := newAferoFS(afero.NewMemMapFs(), "/")
+	fs := &fixtureAssets{}
 	service := newCoordinationTestService(t, fs, db)
 	manager := newCoordinationTestManager(t, service, nil, "local", "gj:test:config-change")
-	options := []core.Option{core.OptionSetFS(fs), core.OptionSetDBSchemaWatcherDisabled(true)}
+	options := []core.Option{core.OptionSetSchemaCache(fs), core.OptionSetDBSchemaWatcherDisabled(true)}
 	dir, err := manager.InitialGeneration(context.Background(), &service.conf().Core, options)
 	if err != nil {
 		t.Fatal(err)
 	}
 	gj, err := core.NewGraphJin(&service.conf().Core, db,
-		core.OptionSetFS(fs),
+		core.OptionSetSchemaCache(fs),
 		core.OptionSetDBSchemaWatcherDisabled(true),
 		core.OptionSetRuntimeSchemaDDLDir(dir),
 		core.OptionSetRuntimeSchemaCacheFirst(true),
@@ -370,7 +369,7 @@ func TestDiscoveryConfigChangeRotatesCoordinatorAndActivatesGeneration(t *testin
 	service.conf().Core.Blocklist = []string{"audit_.*"}
 	service.gj().Close()
 	gj, err = core.NewGraphJin(&service.conf().Core, db,
-		core.OptionSetFS(fs),
+		core.OptionSetSchemaCache(fs),
 		core.OptionSetDBSchemaWatcherDisabled(true),
 		core.OptionSetRuntimeSchemaDDLDir("staged-config-validation"),
 	)
@@ -416,7 +415,7 @@ func TestDiscoveryActiveGenerationMissingFromSharedFilesystemDoesNotRebuildLocal
 	if _, err := db.Exec(`CREATE TABLE customers (id INTEGER PRIMARY KEY)`); err != nil {
 		t.Fatal(err)
 	}
-	fs := newAferoFS(afero.NewMemMapFs(), "/")
+	fs := &fixtureAssets{}
 	service := newCoordinationTestService(t, fs, db)
 	service.conf().DiscoveryCache.StartupWait = 20 * time.Millisecond
 	prefix := "gj:test:missing-shared:" + strings.ReplaceAll(t.Name(), "/", ":")
@@ -424,7 +423,7 @@ func TestDiscoveryActiveGenerationMissingFromSharedFilesystemDoesNotRebuildLocal
 	if err := client.Set(context.Background(), prefix+":active", "remote-generation", 0).Err(); err != nil {
 		t.Fatal(err)
 	}
-	_, err = manager.InitialGeneration(context.Background(), &service.conf().Core, []core.Option{core.OptionSetFS(fs)})
+	_, err = manager.InitialGeneration(context.Background(), &service.conf().Core, []core.Option{core.OptionSetSchemaCache(fs)})
 	if err == nil || !strings.Contains(err.Error(), "not readable") {
 		t.Fatalf("missing shared generation error = %v", err)
 	}
@@ -443,9 +442,9 @@ func TestSemanticRedisGenerationHandoffBuildsDocumentsOnce(t *testing.T) {
 	if _, err := db.Exec(`CREATE TABLE metrics (id INTEGER PRIMARY KEY, revenue NUMERIC, recorded_at TIMESTAMP)`); err != nil {
 		t.Fatal(err)
 	}
-	fs := newAferoFS(afero.NewMemMapFs(), "/")
-	coreConf := core.Config{DBType: "sqlite", DisableAllowList: true}
-	gj, err := core.NewGraphJin(&coreConf, db, core.OptionSetFS(fs), core.OptionSetDBSchemaWatcherDisabled(true))
+	fs := &fixtureAssets{}
+	coreConf := core.Config{Sources: []core.SourceConfig{{Name: "default", Kind: "database", Type: "sqlite", Access: core.SourceAccessConfig{Read: "public"}}}}
+	gj, err := core.NewGraphJin(&coreConf, db, core.OptionSetSchemaCache(fs), core.OptionSetDBSchemaWatcherDisabled(true))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -501,10 +500,10 @@ func TestDiscoveryRefreshRecompilesChangedColumns(t *testing.T) {
 	if _, err = db.Exec(`CREATE TABLE customers (id INTEGER PRIMARY KEY, name TEXT); INSERT INTO customers VALUES (1, 'Ada')`); err != nil {
 		t.Fatal(err)
 	}
-	fs := newAferoFS(afero.NewMemMapFs(), "/")
+	fs := &fixtureAssets{}
 	service := newCoordinationTestService(t, fs, db)
 	manager := newCoordinationTestManager(t, service, nil, "local", "gj:test:columns")
-	options := []core.Option{core.OptionSetFS(fs), core.OptionSetDBSchemaWatcherDisabled(true)}
+	options := []core.Option{core.OptionSetSchemaCache(fs), core.OptionSetDBSchemaWatcherDisabled(true)}
 	dir, err := manager.InitialGeneration(context.Background(), &service.conf().Core, options)
 	if err != nil {
 		t.Fatal(err)

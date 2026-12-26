@@ -9,8 +9,8 @@ import (
 	"strings"
 	"time"
 
-	gjagent "github.com/dosco/graphjin/agent/v3"
-	"github.com/dosco/graphjin/auth/v3"
+	gjagent "github.com/dosco/graphjin/agent/v4"
+	"github.com/dosco/graphjin/auth/v4"
 	"gopkg.in/yaml.v3"
 )
 
@@ -40,7 +40,7 @@ type setupModelRequest struct {
 
 func (s *graphjinService) setupChooseModel(w http.ResponseWriter, r *http.Request, ah auth.HandlerFunc) {
 	if !s.storeBacked() {
-		writeJSONStatus(w, http.StatusNotFound, map[string]any{"error": "this server is set up through its config files"})
+		writeJSONStatus(w, http.StatusNotFound, map[string]any{"error": "database setup is unavailable for this server"})
 		return
 	}
 	ctx, ok := s.setupAdminContext(w, r, ah)
@@ -123,7 +123,6 @@ func storedConfigWithModel(doc, provider, model string) (string, error) {
 	}
 	agent["provider"] = provider
 	agent["api_key_env"] = StoredModelKeyEnv
-	delete(agent, "api_key_file")
 	if model != "" {
 		agent["model"] = model
 	} else {

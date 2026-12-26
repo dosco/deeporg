@@ -3,7 +3,7 @@ package qcode_test
 import (
 	"testing"
 
-	"github.com/dosco/graphjin/core/v3/internal/qcode"
+	"github.com/dosco/graphjin/core/v4/internal/qcode"
 )
 
 // A role filter that does not compile must stop the role from loading.

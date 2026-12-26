@@ -50,7 +50,7 @@ func TestStoredConfigRoundTripsThroughTheStoreFile(t *testing.T) {
 }
 
 func TestStoredConfigRefusesSettingsThatBelongToTheStartConfig(t *testing.T) {
-	for _, key := range storedConfigRefusedKeys {
+	for _, key := range append(storedConfigRefusedKeys, "Auth", "AUTH.jwt.secret", "Artifacts.source", "INHERITS") {
 		doc := key + ": anything\n"
 		if err := ValidateStoredConfig(doc); err == nil || !strings.Contains(err.Error(), key) {
 			t.Fatalf("%s was accepted in a stored configuration: %v", key, err)
@@ -72,7 +72,7 @@ func TestStoredConfigRefusesSettingsThatBelongToTheStartConfig(t *testing.T) {
 // identified, so those settings are dropped when it is loaded.
 func TestMergeStoredConfigKeepsTheBaseForRefusedSettings(t *testing.T) {
 	base := "mode: agentic\nauth:\n  type: jwt\nhost_port: 127.0.0.1:8080\nsources: []\n"
-	doc := "mode: dev\nauth:\n  type: none\nhost_port: 0.0.0.0:1\nartifacts:\n  source: elsewhere\nsources:\n  - name: shop\n    kind: database\n    type: sqlite\napp_name: Shop\n"
+	doc := "mode: agentic\nauth:\n  type: none\nhost_port: 0.0.0.0:1\nartifacts:\n  source: elsewhere\nsources:\n  - name: shop\n    kind: database\n    type: sqlite\napp_name: Shop\n"
 	merged, ignored, err := MergeStoredConfig(base, doc)
 	if err != nil {
 		t.Fatalf("merge: %v", err)

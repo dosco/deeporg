@@ -22,11 +22,9 @@ import (
 	"syscall"
 	"time"
 
-	gjagent "github.com/dosco/graphjin/agent/v3"
-	gjeval "github.com/dosco/graphjin/agent/v3/eval"
-	"github.com/dosco/graphjin/serv/v3"
+	gjagent "github.com/dosco/graphjin/agent/v4"
+	gjeval "github.com/dosco/graphjin/agent/v4/eval"
 	"github.com/spf13/cobra"
-	"gopkg.in/yaml.v3"
 )
 
 // Let the agent service enforce its own timeout and return a structured
@@ -1249,16 +1247,14 @@ func resolveEvalTarget(cmd *cobra.Command, opts *evalCLIOptions) (string, gjeval
 		target = gjeval.TargetRemote
 	} else if opts.Demo {
 		target = gjeval.TargetDemo
-		pathSet := flagChanged(cmd, "path") || flagChanged(cmd, "config")
+		pathSet := flagChanged(cmd, "path")
 		resolved, err := resolveDemoPath(pathSet, os.Stderr)
 		if err != nil {
 			return "", "", err
 		}
 		projectPath = resolved
 		cpath = resolved
-		if err := loadDemoEnv(projectPath, os.Stderr); err != nil {
-			return "", "", err
-		}
+		applyDemoAgentEnvDefaults(os.Stderr)
 	}
 	abs, err := filepath.Abs(projectPath)
 	return abs, target, err
@@ -1440,18 +1436,8 @@ func printEvalReportLocations(cmd *cobra.Command, opts *evalCLIOptions, report *
 }
 
 func evalConsoleReportURL(projectPath string, demo bool, runID string) string {
-	configName := serv.GetConfigName()
-	if demo {
-		configName = "dev"
-	}
-	data, err := os.ReadFile(filepath.Join(projectPath, configName+".yml"))
+	config, err := demoConfig(projectPath)
 	if err != nil {
-		return ""
-	}
-	var config struct {
-		HostPort string `yaml:"host_port"`
-	}
-	if err := yaml.Unmarshal(data, &config); err != nil {
 		return ""
 	}
 	hostPort := strings.TrimSpace(config.HostPort)
@@ -1622,7 +1608,6 @@ func evalProvenance(instance gjeval.Instance, seed int64, status gjeval.AgentSta
 		Provider:             status.Provider,
 		Model:                status.Model,
 		APIKeyEnv:            status.APIKeyEnv,
-		ResponseFormat:       status.ResponseFormat,
 		StructuredOutputMode: status.StructuredOutputMode,
 		ServiceTier:          status.ServiceTier,
 		ServerFingerprint:    status.EvalFingerprint,

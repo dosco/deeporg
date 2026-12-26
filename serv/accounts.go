@@ -17,9 +17,9 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/dosco/graphjin/auth/v3"
-	"github.com/dosco/graphjin/auth/v3/issuer"
-	"github.com/dosco/graphjin/core/v3"
+	"github.com/dosco/graphjin/auth/v4"
+	"github.com/dosco/graphjin/auth/v4/issuer"
+	"github.com/dosco/graphjin/core/v4"
 	jwt "github.com/golang-jwt/jwt/v5"
 	"golang.org/x/crypto/bcrypt"
 )
@@ -578,9 +578,18 @@ func (s *graphjinService) finishAccountSignIn(w http.ResponseWriter, r *http.Req
 		writeJSONStatus(w, http.StatusInternalServerError, map[string]any{"error": "could not start a session"})
 		return
 	}
+	userID := account.ID
+	if s.workspaceDirectory != nil {
+		p, err := s.workspaceDirectory.register(r.Context(), s.localPrincipal(account))
+		if err != nil {
+			workspaceError(w, http.StatusServiceUnavailable, "could not open the home account")
+			return
+		}
+		userID = fmt.Sprint(p.id)
+	}
 	setConsoleSessionCookie(w, r, token, exp)
 	writeJSONStatus(w, http.StatusOK, map[string]any{
-		"user_id":    account.ID,
+		"user_id":    userID,
 		"email":      account.Email,
 		"role":       account.Role,
 		"expires_at": exp.Unix(),
@@ -625,12 +634,16 @@ func (s *graphjinService) passwordSignIn(w http.ResponseWriter, r *http.Request,
 // from the client and is never believed. A request that arrives straight
 // from a public address is counted by that address, whatever its headers say.
 func clientAddress(r *http.Request) string {
+	return clientAddressWithHeader(r, "X-Forwarded-For")
+}
+
+func clientAddressWithHeader(r *http.Request, header string) string {
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
 		return "addr:" + r.RemoteAddr
 	}
-	if peer := net.ParseIP(host); peer != nil && (peer.IsLoopback() || peer.IsPrivate() || peer.IsLinkLocalUnicast()) {
-		forwarded := r.Header.Values("X-Forwarded-For")
+	if peer := net.ParseIP(host); header != "" && peer != nil && (peer.IsLoopback() || peer.IsPrivate() || peer.IsLinkLocalUnicast()) {
+		forwarded := r.Header.Values(header)
 		if len(forwarded) != 0 {
 			hops := strings.Split(forwarded[len(forwarded)-1], ",")
 			if last := net.ParseIP(strings.TrimSpace(hops[len(hops)-1])); last != nil {

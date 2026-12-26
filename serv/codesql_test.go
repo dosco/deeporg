@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dosco/graphjin/core/v3"
+	"github.com/dosco/graphjin/core/v4"
 )
 
 func TestCodeSQLMultiDBInitializesManagedSQLiteRuntime(t *testing.T) {
@@ -22,16 +22,14 @@ func Handler() {}
 
 	conf := &Config{
 		Core: Core{
-			// Live watcher (write-back) defaults on only in dev; the test asserts
-			// the development watcher behavior explicitly.
-			Mode: "dev",
+			Mode: "agentic",
 			Sources: []core.SourceConfig{
-				{Name: "code", Kind: "code", Path: source},
+				{Name: "code", Kind: "code", Path: source, Capabilities: map[string]bool{"code.write": true, "code.watch": true}},
 			},
 		},
 		Serv: Serv{
-			ConfigPath: filepath.Join(t.TempDir(), "config"),
-			MCP:        MCPConfig{Disable: true},
+			DataDir: filepath.Join(t.TempDir(), "config"),
+			MCP:     MCPConfig{Disable: true},
 		},
 	}
 
@@ -41,18 +39,15 @@ func Handler() {}
 	}
 	defer closeTestService(s)
 
-	if got := s.conf().Core.Databases["code"].Type; got != "codesql" {
+	if got := s.conf().Core.Resolved.Databases["code"].Type; got != "codesql" {
 		t.Fatalf("logical config type = %q, want codesql", got)
 	}
-	runtime := s.runtimeCore().Databases["code"]
+	runtime := s.runtimeCore().Resolved.Databases["code"]
 	if runtime.Type != "sqlite" {
 		t.Fatalf("runtime type = %q, want sqlite", runtime.Type)
 	}
 	if !runtime.ReadOnly {
 		t.Fatalf("runtime read_only = false, want true")
-	}
-	if runtime.AnalyticsMode != nil {
-		t.Fatalf("runtime added the retired analytics_mode setting: %v", runtime.AnalyticsMode)
 	}
 	if !strings.HasPrefix(filepath.Base(runtime.Path), "code-") {
 		t.Fatalf("cache filename = %q, want database-name prefix", filepath.Base(runtime.Path))
@@ -82,8 +77,8 @@ func Handler() {}
 			},
 		},
 		Serv: Serv{
-			ConfigPath: configRoot,
-			MCP:        MCPConfig{Disable: true},
+			DataDir: configRoot,
+			MCP:     MCPConfig{Disable: true},
 		},
 	}
 
@@ -112,15 +107,13 @@ func Handler() {}
 
 	conf := &Config{
 		Core: Core{
-			DisableAllowList: true,
 			Sources: []core.SourceConfig{
 				{Name: "code", Kind: "code", Path: source},
 			},
 		},
 		Serv: Serv{
-			Production: true,
-			ConfigPath: filepath.Join(t.TempDir(), "config"),
-			MCP:        MCPConfig{Disable: true},
+			DataDir: filepath.Join(t.TempDir(), "config"),
+			MCP:     MCPConfig{Disable: true},
 		},
 	}
 
@@ -145,15 +138,13 @@ func Handler() {}
 
 	conf := &Config{
 		Core: Core{
-			DisableAllowList: true,
 			Sources: []core.SourceConfig{
 				{Name: "code", Kind: "code", Path: source, Capabilities: map[string]bool{"code.watch": true}},
 			},
 		},
 		Serv: Serv{
-			Production: true,
-			ConfigPath: filepath.Join(t.TempDir(), "config"),
-			MCP:        MCPConfig{Disable: true},
+			DataDir: filepath.Join(t.TempDir(), "config"),
+			MCP:     MCPConfig{Disable: true},
 		},
 	}
 
@@ -178,15 +169,13 @@ func Handler() {}
 
 	conf := &Config{
 		Core: Core{
-			DisableAllowList: true,
 			Sources: []core.SourceConfig{
 				{Name: "code", Kind: "code", Path: source, ReadOnly: true},
 			},
 		},
 		Serv: Serv{
-			Production: true,
-			ConfigPath: filepath.Join(t.TempDir(), "config"),
-			MCP:        MCPConfig{Disable: true},
+			DataDir: filepath.Join(t.TempDir(), "config"),
+			MCP:     MCPConfig{Disable: true},
 		},
 	}
 
@@ -211,14 +200,13 @@ func Handler() {}
 
 	conf := &Config{
 		Core: Core{
-			DisableAllowList: true,
 			Sources: []core.SourceConfig{
 				{Name: "code", Kind: "code", Path: source, ReadOnly: true},
 			},
 		},
 		Serv: Serv{
-			ConfigPath: filepath.Join(t.TempDir(), "config"),
-			MCP:        MCPConfig{Disable: true},
+			DataDir: filepath.Join(t.TempDir(), "config"),
+			MCP:     MCPConfig{Disable: true},
 		},
 	}
 
@@ -251,9 +239,9 @@ func Legacy() {}
 
 	conf := &Config{
 		Serv: Serv{
-			ConfigPath: filepath.Join(t.TempDir(), "config"),
-			DB:         Database{Type: "codesql", Path: source},
-			MCP:        MCPConfig{Disable: true},
+			DataDir: filepath.Join(t.TempDir(), "config"),
+			DB:      Database{Type: "codesql", Path: source},
+			MCP:     MCPConfig{Disable: true},
 		},
 	}
 
@@ -278,14 +266,13 @@ func TestCodeSQLMarkdownFenceSource(t *testing.T) {
 
 	s, err := newGraphJinService(&Config{
 		Core: Core{
-			DisableAllowList: true,
 			Sources: []core.SourceConfig{
 				{Name: "code", Kind: "code", Path: source},
 			},
 		},
 		Serv: Serv{
-			ConfigPath: filepath.Join(t.TempDir(), "config"),
-			MCP:        MCPConfig{Disable: true},
+			DataDir: filepath.Join(t.TempDir(), "config"),
+			MCP:     MCPConfig{Disable: true},
 		},
 	}, nil)
 	if err != nil {
@@ -363,16 +350,14 @@ func LoadUser(id int64) int64 {
 
 	conf := &Config{
 		Core: Core{
-			// Code write-back (change_set apply, file edits) defaults on only in dev.
-			Mode:             "dev",
-			DisableAllowList: true,
+			Mode: "agentic",
 			Sources: []core.SourceConfig{
-				{Name: "code", Kind: "code", Path: source},
+				{Name: "code", Kind: "code", Path: source, Capabilities: map[string]bool{"code.write": true, "code.watch": true}},
 			},
 		},
 		Serv: Serv{
-			ConfigPath: filepath.Join(t.TempDir(), "config"),
-			MCP:        MCPConfig{Disable: true},
+			DataDir: filepath.Join(t.TempDir(), "config"),
+			MCP:     MCPConfig{Disable: true},
 		},
 	}
 
@@ -586,7 +571,6 @@ func TestCodeSQLGraphQLFileLifecycleMutations(t *testing.T) {
 
 	conf := &Config{
 		Core: Core{
-			DisableAllowList: true,
 			Sources: []core.SourceConfig{
 				{
 					Name: "code",
@@ -600,8 +584,8 @@ func TestCodeSQLGraphQLFileLifecycleMutations(t *testing.T) {
 			},
 		},
 		Serv: Serv{
-			ConfigPath: filepath.Join(t.TempDir(), "config"),
-			MCP:        MCPConfig{Disable: true},
+			DataDir: filepath.Join(t.TempDir(), "config"),
+			MCP:     MCPConfig{Disable: true},
 		},
 	}
 
@@ -752,14 +736,13 @@ func Blocked() {}
 
 	conf := &Config{
 		Core: Core{
-			DisableAllowList: true,
 			Sources: []core.SourceConfig{
 				{Name: "code", Kind: "code", Path: source},
 			},
 		},
 		Serv: Serv{
-			ConfigPath: filepath.Join(t.TempDir(), "config"),
-			MCP:        MCPConfig{Disable: true},
+			DataDir: filepath.Join(t.TempDir(), "config"),
+			MCP:     MCPConfig{Disable: true},
 		},
 	}
 	s, err := newGraphJinService(conf, nil)
@@ -788,16 +771,14 @@ func WatchMe() int {
 
 	conf := &Config{
 		Core: Core{
-			// The live file watcher (reindex + cache invalidation) defaults on only in dev.
-			Mode:             "dev",
-			DisableAllowList: true,
+			Mode: "agentic",
 			Sources: []core.SourceConfig{
-				{Name: "code", Kind: "code", Path: source},
+				{Name: "code", Kind: "code", Path: source, Capabilities: map[string]bool{"code.write": true, "code.watch": true}},
 			},
 		},
 		Serv: Serv{
-			ConfigPath: filepath.Join(t.TempDir(), "config"),
-			MCP:        MCPConfig{Disable: true},
+			DataDir: filepath.Join(t.TempDir(), "config"),
+			MCP:     MCPConfig{Disable: true},
 		},
 	}
 

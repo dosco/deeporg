@@ -8,18 +8,21 @@ weight: 60
 
 ## Basic spec
 
+Store the OpenAPI document directly under the spec’s `document` field as YAML or JSON. Setup can add a spec to the database. The server does not scan a directory. The snippets below show where to include the complete document.
+
 ```yaml
 sources:
   - name: upstream
     kind: api
-    specs_dir: config/specs
     specs:
       stripe:
+        document: |
+          # Paste the complete OpenAPI document here.
         base_url: https://api.stripe.com
         timeout: 5s
         auth:
           scheme: bearer
-          token: ${STRIPE_TOKEN}
+          token: example-stripe-token
         concurrency:
           max_concurrent: 8
           rate_limit_per_second: 20
@@ -48,9 +51,10 @@ Use a dedicated incoming header when each caller connects their own account:
 sources:
   - name: google_workspace
     kind: api
-    specs_dir: config/specs
     specs:
       gmail:
+        document: |
+          # Paste the complete OpenAPI document here.
         base_url: https://gmail.googleapis.com
         auth:
           scheme: bearer
@@ -88,12 +92,13 @@ Use operation overrides to rename fields, set result paths, disable operations, 
 sources:
   - name: upstream
     kind: api
-    specs_dir: config/specs
     specs:
       payments:
+        document: |
+          # Paste the complete OpenAPI document here.
         auth:
           scheme: bearer
-          token: ${PAYMENTS_TOKEN}
+          token: example-payments-token
         joins:
           getPaymentById:
             parent_table: users
@@ -109,7 +114,7 @@ sources:
 ```
 
 {{< verified by="Example_queryWithOpenAPIJoin" file="tests/openapi_test.go" line="31" >}}
-{{< verified by="TestExpandSpecConfigDefaultsEnv" file="core/openapi/loader_test.go" line="5" >}}
+{{< verified by="TestRequiredQueryArgumentsAreResolvedBeforeHTTP" file="core/openapi/regression_required_query_arguments_test.go" line="12" >}}
 
 Collision handling should fail hard when an OpenAPI field conflicts with a real table in the primary schema.
 

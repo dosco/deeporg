@@ -11,10 +11,10 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/dosco/graphjin/core/v3/internal/introspection"
-	"github.com/dosco/graphjin/core/v3/internal/psql"
-	"github.com/dosco/graphjin/core/v3/internal/qcode"
-	"github.com/dosco/graphjin/core/v3/internal/sdata"
+	"github.com/dosco/graphjin/core/v4/internal/introspection"
+	"github.com/dosco/graphjin/core/v4/internal/psql"
+	"github.com/dosco/graphjin/core/v4/internal/qcode"
+	"github.com/dosco/graphjin/core/v4/internal/sdata"
 	"golang.org/x/sync/errgroup"
 )
 
@@ -53,46 +53,9 @@ func (gj *graphjinEngine) discoverDatabase(ctx *dbContext) error {
 			ctx.dbinfo = cached
 			return nil
 		}
-		if legacy, legacyErr := gj.loadRuntimeSchemaDDL(ctx); legacyErr == nil {
-			ctx.dbinfo = legacy
-			return nil
-		}
 		if gj.runtimeSchemaCacheRequired {
 			return fmt.Errorf("database %s: required runtime schema cache is unavailable: %w", ctx.name, err)
 		}
-	}
-
-	isPrimary := (ctx.name == gj.defaultDB)
-
-	// For the primary DB: load schema from GraphJin DDL when in MockDB mode
-	// or when EnableSchema is on in production.
-	if isPrimary && ((gj.prod && gj.conf.EnableSchema) || gj.conf.MockDB) {
-		b, schemaPath, err := gj.loadSchemaDDL()
-		if err != nil {
-			if gj.conf.MockDB {
-				return fmt.Errorf("mock_db is enabled but %s not found: %w", SchemaDDLFile, err)
-			}
-			// EnableSchema in prod but file not found — fall through to live discovery
-		} else {
-			if schemaPath == LegacySchemaGraphQLFile && gj.log != nil {
-				gj.log.Printf("%s is deprecated; rename it to %s", LegacySchemaGraphQLFile, SchemaDDLFile)
-			}
-			ds, err := qcode.ParseSchema(b)
-			if err != nil {
-				return fmt.Errorf("failed to parse %s: %w", schemaPath, err)
-			}
-			ctx.dbinfo = sdata.NewDBInfo(ds.Type, ds.Version, ds.Schema, "",
-				ds.Columns, ds.Functions, gj.conf.Blocklist)
-		}
-	}
-
-	// dbinfo could already be set from the above block
-	if ctx.dbinfo != nil {
-		return nil
-	}
-
-	if gj.conf.MockDB {
-		return fmt.Errorf("mock_db is enabled but %s not found", SchemaDDLFile)
 	}
 
 	// No DB connection — nothing to discover
@@ -103,13 +66,10 @@ func (gj *graphjinEngine) discoverDatabase(ctx *dbContext) error {
 	dbinfo, err := introspection.GetDBInfo(context.Background(), ctx.db, ctx.dbtype, gj.conf.Blocklist)
 	if err != nil {
 		cached, cacheErr := gj.loadRuntimeSchemaSnapshot(ctx)
-		if cacheErr != nil {
-			cached, cacheErr = gj.loadRuntimeSchemaDDL(ctx)
-		}
 		if cacheErr == nil {
 			if gj.log != nil {
 				gj.log.Printf("database %s: live schema discovery failed, using cached %s: %v",
-					ctx.name, gj.runtimeSchemaDDLPath(ctx.name), err)
+					ctx.name, gj.runtimeSchemaSnapshotPath(ctx.name), err)
 			}
 			ctx.dbinfo = cached
 			return nil
@@ -120,33 +80,22 @@ func (gj *graphjinEngine) discoverDatabase(ctx *dbContext) error {
 	gj.writeRuntimeSchemaSnapshot(ctx) //nolint:errcheck // Cache write is best-effort.
 	gj.writeRuntimeSchemaDDL(ctx)      //nolint:errcheck // Cache write is best-effort.
 
-	// In dev mode with EnableSchema, write the schema out for future use
-	if isPrimary && !gj.prod && gj.conf.EnableSchema {
-		var buf bytes.Buffer
-		if err := writeSchema(ctx.dbinfo, &buf); err != nil {
-			return err
-		}
-		if err := gj.fs.Put(SchemaDDLFile, buf.Bytes()); err != nil {
-			return err
-		}
-	}
-
 	return nil
 }
 
 func (gj *graphjinEngine) loadRuntimeSchemaSnapshot(ctx *dbContext) (*sdata.DBInfo, error) {
-	if gj == nil || gj.fs == nil || ctx == nil {
+	if gj == nil || gj.schemaCache == nil || ctx == nil {
 		return nil, fmt.Errorf("schema snapshot cache is not available")
 	}
 	name := gj.runtimeSchemaSnapshotPath(ctx.name)
-	ok, err := gj.fs.Exists(name)
+	ok, err := gj.schemaCache.Exists(name)
 	if err != nil {
 		return nil, err
 	}
 	if !ok {
 		return nil, fmt.Errorf("%s not found", name)
 	}
-	b, err := gj.fs.Get(name)
+	b, err := gj.schemaCache.Get(name)
 	if err != nil {
 		return nil, err
 	}
@@ -154,14 +103,14 @@ func (gj *graphjinEngine) loadRuntimeSchemaSnapshot(ctx *dbContext) (*sdata.DBIn
 }
 
 func (gj *graphjinEngine) writeRuntimeSchemaSnapshot(ctx *dbContext) error {
-	if gj == nil || gj.fs == nil || ctx == nil || ctx.dbinfo == nil {
+	if gj == nil || gj.schemaCache == nil || ctx == nil || ctx.dbinfo == nil {
 		return nil
 	}
 	b, err := sdata.MarshalDBInfoSnapshot(ctx.dbinfo)
 	if err != nil {
 		return err
 	}
-	return gj.fs.Put(gj.runtimeSchemaSnapshotPath(ctx.name), b)
+	return gj.schemaCache.Put(gj.runtimeSchemaSnapshotPath(ctx.name), b)
 }
 
 func (gj *graphjinEngine) runtimeSchemaSnapshotPath(source string) string {
@@ -172,49 +121,15 @@ func (gj *graphjinEngine) runtimeSchemaSnapshotPath(source string) string {
 	return path.Join(dir, path.Base(RuntimeSchemaSnapshotPath(source)))
 }
 
-func (gj *graphjinEngine) loadRuntimeSchemaDDL(ctx *dbContext) (*sdata.DBInfo, error) {
-	if gj == nil || gj.fs == nil || ctx == nil {
-		return nil, fmt.Errorf("schema DDL cache is not available")
-	}
-	name := gj.runtimeSchemaDDLPath(ctx.name)
-	ok, err := gj.fs.Exists(name)
-	if err != nil {
-		return nil, err
-	}
-	if !ok {
-		return nil, fmt.Errorf("%s not found", name)
-	}
-	b, err := gj.fs.Get(name)
-	if err != nil {
-		return nil, err
-	}
-	ds, err := qcode.ParseSchema(b)
-	if err != nil {
-		return nil, err
-	}
-	dbType := strings.TrimSpace(ctx.dbtype)
-	if dbType == "" {
-		dbType = strings.TrimSpace(ds.Type)
-	}
-	if dbType == "" {
-		dbType = "postgres"
-	}
-	schema := ds.Schema
-	if schema == "" {
-		schema = defaultSchemaForDBType(dbType)
-	}
-	return sdata.NewDBInfo(dbType, ds.Version, schema, "", ds.Columns, ds.Functions, gj.conf.Blocklist), nil
-}
-
 func (gj *graphjinEngine) writeRuntimeSchemaDDL(ctx *dbContext) error {
-	if gj == nil || gj.fs == nil || ctx == nil || ctx.dbinfo == nil {
+	if gj == nil || gj.schemaCache == nil || ctx == nil || ctx.dbinfo == nil {
 		return nil
 	}
 	var buf bytes.Buffer
 	if err := writeSchema(ctx.dbinfo, &buf); err != nil {
 		return err
 	}
-	return gj.fs.Put(gj.runtimeSchemaDDLPath(ctx.name), buf.Bytes())
+	return gj.schemaCache.Put(gj.runtimeSchemaDDLPath(ctx.name), buf.Bytes())
 }
 
 func (gj *graphjinEngine) runtimeSchemaDDLPath(source string) string {
@@ -222,27 +137,6 @@ func (gj *graphjinEngine) runtimeSchemaDDLPath(source string) string {
 		return RuntimeSchemaDDLPath(source)
 	}
 	return path.Join(gj.runtimeSchemaDDLDir, sanitizeSchemaDDLName(source)+".ddl")
-}
-
-func (gj *graphjinEngine) loadSchemaDDL() ([]byte, string, error) {
-	if gj.fs == nil {
-		return nil, "", fmt.Errorf("filesystem is not configured")
-	}
-	for _, name := range []string{SchemaDDLFile, LegacySchemaGraphQLFile} {
-		ok, err := gj.fs.Exists(name)
-		if err != nil {
-			return nil, name, err
-		}
-		if !ok {
-			continue
-		}
-		b, err := gj.fs.Get(name)
-		if err != nil {
-			return nil, name, err
-		}
-		return b, name, nil
-	}
-	return nil, SchemaDDLFile, fmt.Errorf("%s or legacy %s not found", SchemaDDLFile, LegacySchemaGraphQLFile)
 }
 
 // finalizeAllDatabases runs Phase 3: schema + compiler creation for all databases.
@@ -352,7 +246,7 @@ func (gj *graphjinEngine) finalizeDatabaseSchema(ctx *dbContext) error {
 		return fmt.Errorf("database %s: source access failed: %w", ctx.name, err)
 	}
 
-	if dbConf, ok := gj.conf.Databases[ctx.name]; ok && dbConf.ManagedType == "codesql" {
+	if dbConf, ok := gj.conf.Resolved.Databases[ctx.name]; ok && dbConf.ManagedType == "codesql" {
 		addCodeSQLVirtualColumns(ctx.dbinfo)
 		hideRawCodeSQLTables(ctx.dbinfo)
 	}
@@ -375,7 +269,7 @@ func (gj *graphjinEngine) finalizeDatabaseSchema(ctx *dbContext) error {
 		EnableCacheTracking: gj.conf.CacheTrackingEnabled,
 		UnionRoles:          gj.conf.roleUnionEnabled(),
 		// Sources mode answers a table the caller may not read as missing.
-		HideUnreadableTables: gj.conf.IsSourcesUsed(),
+		HideUnreadableTables: true,
 	}
 
 	ctx.qcodeCompiler, err = qcode.NewCompiler(ctx.schema, qcc)
@@ -673,7 +567,7 @@ func OptionSetDatabases(connections map[string]*sql.DB) Option {
 		}
 
 		for name, db := range connections {
-			dbConf, ok := gj.conf.Databases[name]
+			dbConf, ok := gj.conf.Resolved.Databases[name]
 			if !ok {
 				return fmt.Errorf("database %s not found in config", name)
 			}

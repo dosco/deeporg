@@ -10,7 +10,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/dosco/graphjin/core/v3/internal/qcode"
+	"github.com/dosco/graphjin/core/v4/internal/qcode"
 )
 
 const (
@@ -29,7 +29,7 @@ func (s *gstate) fragmentCacheEnabled(qc *qcode.QCode) bool {
 	if s.r.operation != qcode.QTQuery || s.tx() != nil || s.skipCache {
 		return false
 	}
-	if !s.gj.cacheKeyBuilder.ShouldCache(s.r.name, s.getAPQKey()) {
+	if !s.gj.cacheKeyBuilder.ShouldCache(s.r.name) {
 		return false
 	}
 	return qc == nil || !s.hasOffsetPagination(qc)
@@ -44,7 +44,6 @@ func (s *gstate) buildFragmentCacheKey(ctx context.Context, kind string, parts m
 	}
 	parts["namespace"] = s.r.namespace
 	parts["query_name"] = s.r.name
-	parts["apq"] = s.getAPQKey()
 	return s.gj.cacheKeyBuilder.BuildFragment(ctx, kind, s.role, parts)
 }
 
@@ -130,7 +129,6 @@ func (s *gstate) scopeDBRefs(dbName string, refs []RowRef) []RowRef {
 	}
 	out := make([]RowRef, 0, len(refs))
 	for _, ref := range refs {
-		ref = ref.Normalize()
 		ref.Source = source
 		ref.Scope = dbName
 		out = append(out, ref)
@@ -142,7 +140,7 @@ func (s *gstate) isCodeSQLDatabase(dbName string) bool {
 	if s.gj == nil || s.gj.conf == nil {
 		return false
 	}
-	dbConf, ok := s.gj.conf.Databases[dbName]
+	dbConf, ok := s.gj.conf.Resolved.Databases[dbName]
 	return ok && dbConf.ManagedType == "codesql"
 }
 
@@ -173,7 +171,6 @@ func appendUniqueCacheRefs(refs []RowRef, more ...RowRef) []RowRef {
 	seen := make(map[string]struct{}, len(refs)+len(more))
 	out := make([]RowRef, 0, len(refs)+len(more))
 	for _, ref := range refs {
-		ref = ref.Normalize()
 		key := ref.DependencyKey()
 		if _, ok := seen[key]; ok {
 			continue
@@ -182,7 +179,6 @@ func appendUniqueCacheRefs(refs []RowRef, more ...RowRef) []RowRef {
 		out = append(out, ref)
 	}
 	for _, ref := range more {
-		ref = ref.Normalize()
 		key := ref.DependencyKey()
 		if _, ok := seen[key]; ok {
 			continue
@@ -255,8 +251,8 @@ func (s *gstate) remoteFragmentCacheOptions(source, scope string) CacheEntryOpti
 	if source != "filesystem" || s.gj == nil || s.gj.conf == nil {
 		return CacheEntryOptions{}
 	}
-	for i := range s.gj.conf.Filesystems {
-		fc := s.gj.conf.Filesystems[i]
+	for i := range s.gj.conf.Resolved.Filesystems {
+		fc := s.gj.conf.Resolved.Filesystems[i]
 		if fc.Name != scope {
 			continue
 		}

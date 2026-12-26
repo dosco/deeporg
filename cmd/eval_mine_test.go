@@ -5,7 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	gjeval "github.com/dosco/graphjin/agent/v3/eval"
+	gjeval "github.com/dosco/graphjin/agent/v4/eval"
 )
 
 // A saved experience response and a bare list of cases both read, and pages

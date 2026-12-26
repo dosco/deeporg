@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	gjeval "github.com/dosco/graphjin/agent/v3/eval"
+	gjeval "github.com/dosco/graphjin/agent/v4/eval"
 )
 
 // The side flag exists to keep held-out tasks out of a training loop. Compared

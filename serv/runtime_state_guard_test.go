@@ -19,14 +19,12 @@ import (
 // Adding a function here means checking that every caller runs during
 // construction.
 var runtimeConstructionWriters = map[string]bool{
-	"OptionSetDB":                  true,
-	"OptionSetDatabases":           true,
-	"newGraphJinService":           true,
-	"initAllDBs":                   true,
-	"initConfig":                   true,
-	"initLegacyDB":                 true,
+	"OptionSetDatabases": true,
+	"newGraphJinService": true,
+	"initAllDBs":         true,
+	"initConfig":         true,
+
 	"initResponseCache":            true,
-	"validateConf":                 true,
 	"initManagedArtifactStore":     true,
 	"initManagedPostgresStore":     true,
 	"ensureRuntimeDatabaseEntries": true,

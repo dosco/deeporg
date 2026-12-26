@@ -9,8 +9,8 @@ import (
 	"strings"
 	"testing"
 
-	gjagent "github.com/dosco/graphjin/agent/v3"
-	"github.com/dosco/graphjin/auth/v3"
+	gjagent "github.com/dosco/graphjin/agent/v4"
+	"github.com/dosco/graphjin/auth/v4"
 	jwt "github.com/golang-jwt/jwt/v5"
 )
 
@@ -22,9 +22,9 @@ func teamMetricConfig(c *Config) {
 func suggestForReview(t *testing.T, s *graphjinService, team, name, formula string) metricSuggestion {
 	t.Helper()
 	for _, suffix := range []string{"a", "b"} {
-		contributeMetric(t, s, metricMember(name+suffix, "org", team), team, formula)
+		contributeMetric(t, s, scopedMetricMember(t, s, name+suffix, "org", team), team, formula)
 	}
-	options, err := s.metricSuggestions(metricMember("reader", "org", team), "", metricBook{}, "")
+	options, err := s.metricSuggestions(scopedMetricMember(t, s, "reader", "org", team), "", metricBook{}, "")
 	if err != nil {
 		t.Fatal(err)
 	}

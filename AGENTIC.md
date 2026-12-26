@@ -8,10 +8,10 @@ front of agents, and authors of the models and clients that talk to it. For
 the why, read [`VISION.md`](VISION.md) first — it is shorter and human-paced.
 
 Agentic DeepORG is not a resolver framework and not a pile of tool wrappers.
-It is DeepORG running in sources mode for company end users who work through
+It is DeepORG for company end users who work through
 agents.
 
-> The authoritative source for the operating-modes (`dev`/`prod`/`agentic`),
+> The authoritative source for the installation settings,
 > system-roots, and auth security model is [`SECURITY.md`](SECURITY.md). Where
 > this document describes roots and access, treat `SECURITY.md` as canonical.
 
@@ -38,8 +38,8 @@ graph once, for both.
 The fastest way to see the story end to end is a demo vertical:
 
 ```bash
-# with OPENAI_API_KEY, ANTHROPIC_API_KEY, or GOOGLE_APIKEY in ./.env the demo
-# switches into agentic mode and enables the built-in agent automatically
+# with OPENAI_API_KEY, ANTHROPIC_API_KEY, or GOOGLE_APIKEY in the environment the demo
+# can answer questions using the built-in agent
 deeporg serve --demo --path examples/coffee-roastery
 ```
 
@@ -153,9 +153,7 @@ checked-in file falls behind the types or rejects a value the server sends.
 | Identity | caller | caller (the agent runs as the caller) |
 | Guardrails | client-side | Go protocol guards, server-side |
 
-It is enabled by default in parsed `dev` and `agentic` configs; production and
-directly constructed Go configs retain their literal off default. No feature
-block is needed in `agentic.yml` (loaded when `GO_ENV=agentic`). Configure only
+The agent is enabled by default. Use Setup to select a model or store
 provider overrides when required:
 
 ```yaml
@@ -178,7 +176,7 @@ that calls the same catalog tools as runtime globals (`query_catalog`,
 `graphql_help`, `validate_where_clause`, `execute_graphql`, `final`). It
 authors every query itself: its catalog leaves saved queries out, so it never
 adopts a definition picked by name in place of answering the question. MCP
-clients, REST and the production allow-list still use saved queries. The typed
+clients and REST can run explicitly saved database artifacts. The typed
 result is parsed from `key: value`
 output. There is no dependency on
 provider tool-calling, but Ax requests structured JSON for each typed stage.
@@ -205,8 +203,7 @@ and loaded on demand with `discover({skills})`. The fixed set is `data_discovery
 `admin_read`, and `admin_write`; `watch_write` carries the whole write side of
 watches, including flow enrichment and workflow/webhook delivery. `admin_write`
 only proposes configuration changes: the agent never applies one. Every request
-an agent makes (the lead, its data agents, routines, and MCP clients outside dev
-mode) is marked. A marked `gj_config` write from an admin's agent is checked,
+an agent makes (the lead, its data agents, routines, and MCP clients) is marked. A marked `gj_config` write from an admin's agent is checked,
 held as a `gj_approval` showing the redacted change, and applied only when an
 admin approves it in the console and the configuration has not changed since
 (otherwise the approval fails and the agent proposes again). Any other marked
@@ -302,7 +299,7 @@ question in, a database-computed, grounded answer out, with its fixed
 built-in skills for discovery, querying, writes, watches and tasks. It is meant
 to run on a small, fast model and keeps no state.
 
-With `agent.lead.enabled` (the default in dev and agentic modes) the **lead** is
+With `agent.lead.enabled` (the default) the **lead** is
 the agent: every `POST /api/v1/agent` and MCP `ask_graphjin_agent` call runs it —
 console chat, other thread turns, single questions and watch routines alike —
 and the worker is reachable only through the lead's questions. With it off the
@@ -1332,26 +1329,19 @@ runtime events record `delegated_by` and `run_as`.
 ### Server-Owned Model Resolution
 
 The built-in agent always uses the provider, model, and credential source
-configured under `agent`: an environment variable (`agent.api_key_env`) or a
-key file (`agent.api_key_file`), never both. MCP clients do not supply a model.
+set in Setup or through `agent.api_key_env`. MCP clients do not supply a model.
 If the key is missing, `ask_graphjin_agent` fails closed with
 `model_credentials_required`, REST reports the same missing-credentials state,
 and a watch flow delivers its raw event with that code in `enrichment_json`.
 
-The client is built on every request, so the model source is hot. Rewrite
-the key file to rotate the key. Patch `provider`, `base_url`,
-`api_key_env`, or `api_key_file` through `gj_config` to switch provider.
-Either way, the next request uses the new values with no restart and no
-schema reload. Runtime key-file writes must stay in the configured key
-file's directory, and runtime key variables must end in `_API_KEY`. See
-[CONFIG.md](CONFIG.md#changing-the-key-or-provider-without-a-restart).
+The client reads its provider key for every request. Runtime key variables must end in `_API_KEY`. See [CONFIG.md](CONFIG.md#changing-the-key-or-provider-without-a-restart).
 
 The removed `agent.sampling` setting and its environment aliases are rejected
 with guidance to configure DeepORG-owned model credentials.
 
 ## Graph Surfaces And Boundaries
 
-In agentic mode, sources mode is assumed. DeepORG composes several kinds of
+DeepORG composes several kinds of
 truth into one GraphQL/MCP operating loop. The boundaries matter because they
 tell an agent where facts come from and where actions are allowed.
 
@@ -1907,7 +1897,7 @@ A finding for an open `gj_config` root can look like this:
 ```
 
 DeepORG enforces through the actual guarded surfaces: production security,
-allow-lists, source/table `read_only`, and MCP/config permissions. `gj_security`
+source/table `read_only`, and MCP/config permissions. `gj_security`
 reports posture so the agent can plan safely; changing enforcement still happens
 through config, source permissions, workflow permissions, schema permissions, or
 CodeSQL/filesystem permissions.
@@ -2218,12 +2208,7 @@ query {
 ### `gj_artifacts`: One Owner-Scoped Store
 
 Saved queries, fragments, workflows, and notes live in one DeepORG-managed SQL
-store exposed through `gj_artifacts`. Two layers compose it:
-
-- **Config globals** (`artifacts.globals_path`, default `./config`): read-only
-  artifacts shipped with the deployment.
-- **Database rows**: mutable and owner-scoped — a user's row overrides a
-  same-name global for that user only.
+store exposed through `gj_artifacts`. Each personal artifact belongs to a membership in a single account. Queries are dynamic. Naming a query never persists it.
 
 ```graphql
 mutation {
@@ -2359,11 +2344,10 @@ Durability semantics:
   explicitly asks for a TTL, such as "watch this for 30 minutes." Expired
   ephemeral watches become `status: "expired"` and `enabled: false`; their
   events remain until retention cleanup.
-- **Evaluation is ready by default in parsed dev/agentic configs**:
+- **Evaluation is ready by default in DeepORG**:
   `watches.runner` resolves to `"all"`, but DeepORG starts no application
   subscription until an enabled, active, approved watch exists. Set the runner
-  to `"off"` to retain definitions without evaluating them. Production and
-  direct Go configs retain the literal off default.
+  to `"off"` to retain definitions without evaluating them. The embedded library follows the caller’s explicit settings.
 - **Retention is enforced**: events are kept `event_retention_hours` (default
   168), at most `max_events_per_watch` (default 500) per watch, event
   snapshots and user-supplied definition JSON are capped at
@@ -2536,9 +2520,7 @@ leases and regular retention deletes expired/orphaned events. Operators can
 inspect candidates with `POST /api/v1/watches/cleanup-preview` and then apply
 selected IDs or allowed reason filters with
 `POST /api/v1/watches/cleanup-apply`; durable watch deletion is always
-explicit. The runtime contract is `query_catalog(id: "help:watches")`. Parsed
-dev and agentic configs need no enablement change; in prod or after an explicit
-opt-out, use the `recipe.config.enable_watches` config recipe.
+explicit. The runtime contract is `query_catalog(id: "help:watches")`. Watches are enabled by default.
 
 ## Config And Security Change Playbook
 
@@ -2647,7 +2629,7 @@ explicitly asked to change them.
 
 ### 4. Build The Smallest Patch
 
-In source mode, table access belongs under `sources[].access`. Roles describe
+Table access belongs under `sources[].access`. Roles describe
 identity and matching. They do not carry per-table filters or mutation presets.
 
 | User intent | Configure | Do not configure |
@@ -2698,12 +2680,9 @@ system:
     gj_config: admin
 ```
 
-For V1, `identity.query` is the source-mode spelling for the existing
-`roles_query` enrichment path. It is not arbitrary enrichment for `user_id`,
-`account_id`, or trusted variables. Agents should not configure both names with
-different values.
+Use `identity.query` for role lookups. The caller's user ID, account ID and trusted variables come from verified identity and membership. DeepORG rejects the old `roles_query` key.
 
-Adding a JWT-backed role in source mode should look like role identity metadata:
+Adding a JWT-backed role should look like role identity metadata:
 
 ```yaml
 roles:
@@ -2715,7 +2694,7 @@ roles:
 It should not reintroduce legacy table rules:
 
 ```yaml
-# Rejected in source mode.
+# Rejected in DeepORG 4.
 roles:
   - name: user
     tables:
@@ -2725,19 +2704,8 @@ roles:
             - "{ account_id: { eq: $account_id } }"
 ```
 
-Mutable user artifacts use `gj_artifacts`. In parsed `dev` and `agentic`
-configs, artifacts, tasks, and watches require no feature toggles: DeepORG uses its
-private managed SQLite store and runs approved watches on the local replica.
-Only configure a source when the store must be shared across replicas:
+DeepORG keeps artifacts, tasks and watches in the same database as accounts. Use `DEEPORG_STORE` to configure PostgreSQL for multiple replicas.
 
-```yaml
-artifacts:
-  source: app
-```
-
-Config-folder fragments, saved queries, and workflows remain global,
-read-only artifacts. Database-backed artifacts are scoped by `owner_id = user_id`
-and can override same-name globals without changing config files.
 Annotation artifacts use the same store but a different lifecycle: observed
 notes are owner-only; approved notes are account-visible reviewed context tied
 to a catalog card ID.

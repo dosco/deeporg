@@ -13,7 +13,7 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/dosco/graphjin/core/v3"
+	"github.com/dosco/graphjin/core/v4"
 )
 
 // Memory is an artifact kind: a short fact a user wants the agent to keep
@@ -94,7 +94,7 @@ func (h artifactControlPlane) upsertMemory(ctx context.Context, root core.Manage
 
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 	ownerID := actorID
-	accountID, _ := identityVarString(ctx, "account_id")
+	accountID := workAccountID(ctx)
 	id, createdAt, revision := "", now, int64(1)
 	approvedBy, approvedAt := "", ""
 	if existing != nil {

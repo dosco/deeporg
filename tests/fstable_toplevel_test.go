@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/dosco/graphjin/core/v3"
+	"github.com/dosco/graphjin/core/v4"
 )
 
 // TestMixedRootDBPlusFilesystemContent pins, end to end against a real engine,
@@ -29,9 +29,8 @@ func TestMixedRootDBPlusFilesystemContent(t *testing.T) {
 	}
 
 	conf := newConfig(&core.Config{
-		DBType:           dbType,
-		DisableAllowList: true,
-		DefaultLimit:     10,
+
+		DefaultLimit: 10,
 		Sources: []core.SourceConfig{
 			{Name: core.DefaultDBName, Kind: "database", Type: dbType, Default: true, Access: core.SourceAccessConfig{
 				Read: core.AccessModeAuthenticated,
@@ -113,9 +112,8 @@ func TestFilesystemUnknownColumnErrors(t *testing.T) {
 	}
 
 	conf := newConfig(&core.Config{
-		DBType:           dbType,
-		DisableAllowList: true,
-		DefaultLimit:     10,
+
+		DefaultLimit: 10,
 		Sources: []core.SourceConfig{
 			{Name: core.DefaultDBName, Kind: "database", Type: dbType, Default: true, Access: core.SourceAccessConfig{
 				Read: core.AccessModeAuthenticated,
@@ -206,9 +204,8 @@ func TestFilesystemTableFieldAliases(t *testing.T) {
 	}
 
 	conf := newConfig(&core.Config{
-		DBType:           dbType,
-		DisableAllowList: true,
-		DefaultLimit:     10,
+
+		DefaultLimit: 10,
 		Sources: []core.SourceConfig{
 			{Name: core.DefaultDBName, Kind: "database", Type: dbType, Default: true, Access: core.SourceAccessConfig{
 				Read: core.AccessModeAuthenticated,

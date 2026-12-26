@@ -4,11 +4,11 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/dosco/graphjin/core/v3"
+	"github.com/dosco/graphjin/core/v4"
 )
 
 func Example_queryMultiOperatorRange() {
-	gj, err := core.NewGraphJin(newConfig(&core.Config{DBType: dbType, DisableAllowList: true}), db)
+	gj, err := core.NewGraphJin(newConfig(&core.Config{}), db)
 	if err != nil {
 		panic(err)
 	}

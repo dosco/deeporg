@@ -71,13 +71,13 @@ sources:
     kind: database
     type: postgres
     default: true
-    connection_string: ${DATABASE_URL}
+    connection_string: postgres://reader@db.example.com/app
     schema: public
 
   - name: warehouse
     kind: database
     type: snowflake
-    connection_string: ${SNOWFLAKE_DSN}
+    connection_string: reader@acme/analytics/public?warehouse=compute_wh&account=acme
 ```
 
 Once a source is connected, its tables, columns and relationships are on the map. There is no tool to write for it and none to update when a column is renamed. [Every system you run](/why/every-system/) covers APIs, files and source code.

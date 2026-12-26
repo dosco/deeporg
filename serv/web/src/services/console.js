@@ -3,27 +3,22 @@ import { fetchJSON } from "./graphql";
 
 export async function fetchConsoleBootstrap() {
   try {
-    const legacy = await fetchJSON("/api/v1/console/bootstrap", { account: "" });
-    if (!legacy.account_directory || !legacy.identity?.authenticated) {
+    const initial = await fetchJSON("/api/v1/console/bootstrap", { account: "" });
+    if (!initial.account_directory || !initial.identity?.authenticated) {
       setActiveAccount("");
-      return legacy;
+      return initial;
     }
     const directory = await fetchJSON("/api/v1/accounts");
     const accounts = directory.accounts || [];
     const preferred = preferredAccount();
-    if (!accounts.length) {
-      if (directory.user_id !== "0") return { ...legacy, directory, accountUnavailable: true };
-      setActiveAccount("");
-      return legacy;
-    }
     const selected = preferred ? accounts.find((item) => item.id === preferred) : accounts[0];
-    if (!selected) return { ...legacy, directory, accountUnavailable: true };
+    if (!selected) return { ...initial, directory, accountUnavailable: true };
     try {
       const scoped = await fetchJSON("/api/v1/console/bootstrap", { account: selected.id });
       setActiveAccount(selected.id);
       return { ...scoped, directory, account: selected };
     } catch (error) {
-      if (error.status === 403 || error.status === 404) return { ...legacy, directory, accountUnavailable: true };
+      if (error.status === 403 || error.status === 404) return { ...initial, directory, accountUnavailable: true };
       throw error;
     }
   } catch (error) {

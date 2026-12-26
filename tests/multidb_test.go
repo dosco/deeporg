@@ -5,7 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 
-	"github.com/dosco/graphjin/core/v3"
+	"github.com/dosco/graphjin/core/v4"
 )
 
 // Example_multiDBInit tests that multi-database initialization works correctly
@@ -17,7 +17,7 @@ func Example_multiDBInit() {
 		return
 	}
 
-	conf := newMultiDBConfig(&core.Config{DisableAllowList: true})
+	conf := newMultiDBConfig(&core.Config{})
 	conf.Tables = multiDBTables()
 
 	_, err := newMultiDBGraphJin(conf)
@@ -28,7 +28,7 @@ func Example_multiDBInit() {
 
 	// Verify multi-DB was initialized by checking the config
 	fmt.Println("multi-db initialized: true")
-	fmt.Printf("databases configured: %d\n", len(conf.Databases))
+	fmt.Printf("databases configured: %d\n", len(conf.Sources))
 
 	// Output:
 	// multi-db initialized: true
@@ -51,7 +51,7 @@ func Example_multiDBQueryPostgres() {
 		}
 	}`
 
-	conf := newMultiDBConfig(&core.Config{DisableAllowList: true})
+	conf := newMultiDBConfig(&core.Config{})
 	conf.Tables = multiDBTables()
 
 	gj, err := newMultiDBGraphJin(conf)
@@ -85,7 +85,7 @@ func Example_multiDBQuerySQLite() {
 		}
 	}`
 
-	conf := newMultiDBConfig(&core.Config{DisableAllowList: true})
+	conf := newMultiDBConfig(&core.Config{})
 	conf.Tables = multiDBTables()
 
 	gj, err := newMultiDBGraphJin(conf)
@@ -118,7 +118,7 @@ func Example_multiDBQueryMongoDB() {
 		}
 	}`
 
-	conf := newMultiDBConfig(&core.Config{DisableAllowList: true})
+	conf := newMultiDBConfig(&core.Config{})
 	conf.Tables = multiDBTables()
 
 	gj, err := newMultiDBGraphJin(conf)
@@ -159,7 +159,7 @@ func Example_multiDBCacheKeyIsolation() {
 		}
 	}`
 
-	conf := newMultiDBConfig(&core.Config{DisableAllowList: true})
+	conf := newMultiDBConfig(&core.Config{})
 	conf.Tables = multiDBTables()
 
 	gj, err := newMultiDBGraphJin(conf)
@@ -202,17 +202,11 @@ func Example_multiDBConfigValidation() {
 		return
 	}
 
-	conf := newMultiDBConfig(&core.Config{DisableAllowList: true})
+	conf := newMultiDBConfig(&core.Config{})
 
 	// Verify database configurations
-	if pg, ok := conf.Databases["postgres"]; ok {
-		fmt.Printf("postgres type: %s\n", pg.Type)
-	}
-	if sqlite, ok := conf.Databases["sqlite"]; ok {
-		fmt.Printf("sqlite type: %s\n", sqlite.Type)
-	}
-	if mongo, ok := conf.Databases["mongodb"]; ok {
-		fmt.Printf("mongodb type: %s\n", mongo.Type)
+	for _, source := range conf.Sources {
+		fmt.Printf("%s type: %s\n", source.Name, source.Type)
 	}
 
 	// Output:
@@ -236,11 +230,11 @@ func Example_multiDBTableMapping() {
 	for _, t := range tables {
 		switch t.Name {
 		case "users":
-			fmt.Printf("users -> %s\n", t.Database)
+			fmt.Printf("users -> %s\n", t.Source)
 		case "audit_logs":
-			fmt.Printf("audit_logs -> %s\n", t.Database)
+			fmt.Printf("audit_logs -> %s\n", t.Source)
 		case "events":
-			fmt.Printf("events -> %s\n", t.Database)
+			fmt.Printf("events -> %s\n", t.Source)
 		}
 	}
 
@@ -311,7 +305,7 @@ func Example_multiDBParallelQueryTwoDatabases() {
 		}
 	}`
 
-	conf := newMultiDBConfig(&core.Config{DisableAllowList: true})
+	conf := newMultiDBConfig(&core.Config{})
 	conf.Tables = multiDBTables()
 
 	gj, err := newMultiDBGraphJin(conf)
@@ -353,7 +347,7 @@ func Example_multiDBParallelQueryThreeDatabases() {
 		}
 	}`
 
-	conf := newMultiDBConfig(&core.Config{DisableAllowList: true})
+	conf := newMultiDBConfig(&core.Config{})
 	conf.Tables = multiDBTables()
 
 	gj, err := newMultiDBGraphJin(conf)
@@ -392,7 +386,7 @@ func Example_multiDBParallelQueryWithVariables() {
 
 	vars := json.RawMessage(`{"userLimit": 2, "logLimit": 1}`)
 
-	conf := newMultiDBConfig(&core.Config{DisableAllowList: true})
+	conf := newMultiDBConfig(&core.Config{})
 	conf.Tables = multiDBTables()
 
 	gj, err := newMultiDBGraphJin(conf)

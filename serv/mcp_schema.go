@@ -8,9 +8,9 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/dosco/graphjin/core/v3"
-	"github.com/dosco/graphjin/core/v3/whereop"
-	"github.com/dosco/graphjin/serv/v3/internal/mcpcompat/mcp"
+	"github.com/dosco/graphjin/core/v4"
+	"github.com/dosco/graphjin/core/v4/whereop"
+	"github.com/dosco/graphjin/serv/v4/internal/mcpcompat/mcp"
 )
 
 const errNoDB = "No databases have been configured yet. " +
@@ -189,12 +189,11 @@ func (ms *mcpServer) getNamespace() string {
 
 // WorkflowGuide contains the recommended workflow for using GraphJin MCP tools
 type WorkflowGuide struct {
-	QueryWorkflow      []string          `json:"query_workflow"`
-	MutationWorkflow   []string          `json:"mutation_workflow"`
-	Tips               []string          `json:"tips"`
-	AnalyticsModeRules []string          `json:"analytics_mode_rules,omitempty"` // Deprecated: no longer populated.
-	QueryPatterns      []QueryPattern    `json:"query_patterns,omitempty"`
-	ToolSequences      map[string]string `json:"tool_sequences"`
+	QueryWorkflow    []string          `json:"query_workflow"`
+	MutationWorkflow []string          `json:"mutation_workflow"`
+	Tips             []string          `json:"tips"`
+	QueryPatterns    []QueryPattern    `json:"query_patterns,omitempty"`
+	ToolSequences    map[string]string `json:"tool_sequences"`
 }
 
 // EnhancedError represents an error with recovery suggestions

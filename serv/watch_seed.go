@@ -6,7 +6,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/dosco/graphjin/core/v3"
+	"github.com/dosco/graphjin/core/v4"
 )
 
 // watchSeedTimeout bounds the whole seeding pass. Each definition is validated

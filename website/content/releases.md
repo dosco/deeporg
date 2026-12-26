@@ -6,6 +6,16 @@ description: "What changed in each DeepORG release, and what to do when you upgr
 
 This page says what changed in each release and what you need to do when you upgrade. The downloads for every version are on the [GitHub releases page](https://github.com/dosco/deeporg/releases).
 
+## Version 4.0
+
+DeepORG now assigns numeric IDs to users, accounts and memberships. One login can open several accounts. Each account has separate work, and Inbox shows notifications and reviews from all accounts you can open.
+
+**This release requires a fresh store for accounts and users.** Version 4 does not migrate existing installations. Keep the version 3 store and its key if you need the history. Set up a new store, reconnect the business databases, check permissions and invite the team again. [Accounts and membership]({{< relref "/start/accounts" >}}) explains the steps, how row rules use the new IDs and how clients select an account.
+
+Settings now live in the database. Every installation needs a persistent `DEEPORG_SECRET_KEY`. The server only runs in agentic mode. It checks each dynamic query against the signed-in user’s account permissions. Query files, project configuration files, API-only mode and development identity headers have been removed. See [deployment settings](/configure/environment-production/).
+
+Every connection now belongs in [`sources`](/configure/sources-mode/). A new installation starts with an empty list. Configure access on each source. DeepORG rejects the old `database` and `databases` sections and table permissions under `roles`.
+
 ## Version 3.27
 
 These notes cover releases 3.26.0 and 3.27.0.

@@ -45,10 +45,8 @@ INSERT INTO notes VALUES (1, 'a note')`); err != nil {
 func relatedRulesEngine(t *testing.T, db *sql.DB, grants ...SourceAccessGrant) *GraphJin {
 	t.Helper()
 	conf := &Config{
-		DBType:           "sqlite",
-		DisableAllowList: true,
-		Roles:            []Role{{Name: "enterprise_team"}, {Name: "admin"}},
-		Identity:         IdentityConfig{AdminRoles: []string{"admin"}},
+		Roles:    []Role{{Name: "enterprise_team"}, {Name: "admin"}},
+		Identity: IdentityConfig{AdminRoles: []string{"admin"}},
 		Sources: []SourceConfig{{
 			Name: "main", Kind: "database", Type: "sqlite", Default: true,
 			Access: SourceAccessConfig{Read: AccessModeAuthenticated, Grants: grants},

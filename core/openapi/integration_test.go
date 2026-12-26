@@ -2,6 +2,7 @@ package openapi
 
 import (
 	"context"
+	"log"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -161,7 +162,7 @@ paths:
 		},
 	}
 
-	res, err := Load(LoaderOptions{SpecsDir: dir}, configs, nil)
+	res, err := loadFixtureDocuments(t, dir, false, configs, nil)
 	if err != nil {
 		t.Fatalf("Load: %v", err)
 	}
@@ -228,7 +229,7 @@ paths:
 	}
 }
 
-func TestLoadCanonicalisesLowercaseOpKeys(t *testing.T) {
+func TestLoadPreservesExactOperationKeys(t *testing.T) {
 	dir := t.TempDir()
 	specYAML := `
 openapi: 3.0.0
@@ -254,17 +255,15 @@ paths:
 	if err := os.WriteFile(filepath.Join(dir, "is.yaml"), []byte(specYAML), 0o644); err != nil {
 		t.Fatal(err)
 	}
-
-	// Simulate viper's lowercasing — user wrote exportUsers, viper stored it as exportusers.
 	configs := map[string]SpecConfig{
 		"is": {
 			Operations: map[string]OperationOverride{
-				"exportusers": {ExposeTopLevel: true, ExposeAs: "is_users"},
+				"exportUsers": {ExposeTopLevel: true, ExposeAs: "is_users"},
 			},
 		},
 	}
 
-	res, err := Load(LoaderOptions{SpecsDir: dir}, configs, nil)
+	res, err := loadFixtureDocuments(t, dir, false, configs, nil)
 	if err != nil {
 		t.Fatalf("Load: %v", err)
 	}
@@ -273,20 +272,10 @@ paths:
 	}
 	op := res.Registry.Specs[0].Operations[0]
 	if op.Mode != OpModeList {
-		t.Errorf("Mode = %v, want OpModeList — case-folded override should still match", op.Mode)
+		t.Errorf("Mode = %v, want OpModeList — exact override should still match", op.Mode)
 	}
 	if op.ExposeAs != "is_users" {
 		t.Errorf("ExposeAs = %q, want is_users", op.ExposeAs)
-	}
-}
-
-func TestLoadMissingDirectoryIsBenign(t *testing.T) {
-	res, err := Load(LoaderOptions{SpecsDir: "/nonexistent/path/xyz"}, nil, nil)
-	if err != nil {
-		t.Errorf("missing dir should not error, got %v", err)
-	}
-	if res.Registry == nil {
-		t.Error("Registry should be non-nil even when no specs found")
 	}
 }
 
@@ -310,7 +299,7 @@ paths:
 		t.Fatal(err)
 	}
 
-	missing, err := Load(LoaderOptions{SpecsDir: dir, RequireSource: true}, map[string]SpecConfig{"external": {}}, nil)
+	missing, err := loadFixtureDocuments(t, dir, true, map[string]SpecConfig{"external": {}}, nil)
 	if err != nil {
 		t.Fatalf("load unowned spec: %v", err)
 	}
@@ -318,7 +307,7 @@ paths:
 		t.Fatalf("unowned source should be skipped with a warning: %+v", missing)
 	}
 
-	owned, err := Load(LoaderOptions{SpecsDir: dir, RequireSource: true}, map[string]SpecConfig{
+	owned, err := loadFixtureDocuments(t, dir, true, map[string]SpecConfig{
 		"external": {SourceName: "external_api"},
 	}, nil)
 	if err != nil {
@@ -335,7 +324,7 @@ func TestGenericMutationFixtureCoversVerbAndStatusMatrix(t *testing.T) {
 	for _, operationID := range []string{"createWidget", "replaceWidget", "patchWidget", "deleteWidget", "oversizedResponse"} {
 		overrides[operationID] = OperationOverride{ExposeMutation: true, AllowedRoles: []string{"operator"}}
 	}
-	res, err := Load(LoaderOptions{SpecsDir: "testdata", RequireSource: true}, map[string]SpecConfig{
+	res, err := loadFixtureDocuments(t, "testdata", true, map[string]SpecConfig{
 		"generic_mutations": {SourceName: "fixture_api", Operations: overrides},
 	}, nil)
 	if err != nil {
@@ -372,25 +361,6 @@ func TestGenericMutationFixtureCoversVerbAndStatusMatrix(t *testing.T) {
 	}
 }
 
-// TestLoadIgnoresNonYAMLFiles confirms the loader's filter — a stray
-// README.md or .json file in config/specs shouldn't trip the parser.
-func TestLoadIgnoresNonYAMLFiles(t *testing.T) {
-	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "README.md"), []byte("# notes"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(dir, "notes.txt"), []byte("ignore me"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	res, err := Load(LoaderOptions{SpecsDir: dir}, nil, nil)
-	if err != nil {
-		t.Fatalf("Load: %v", err)
-	}
-	if len(res.Registry.Specs) != 0 {
-		t.Errorf("expected 0 specs, got %d", len(res.Registry.Specs))
-	}
-}
-
 // TestLoadParseErrorIsWarning confirms a malformed spec produces a
 // warning rather than aborting load — other specs should still be
 // processed.
@@ -414,7 +384,7 @@ paths:
 		t.Fatal(err)
 	}
 
-	res, err := Load(LoaderOptions{SpecsDir: dir}, nil, nil)
+	res, err := loadFixtureDocuments(t, dir, false, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -424,11 +394,50 @@ paths:
 	}
 	var sawBadWarning bool
 	for _, w := range res.Warnings {
-		if contains(w, "bad.yaml") {
+		if contains(w, "bad (inline)") {
 			sawBadWarning = true
 		}
 	}
 	if !sawBadWarning {
-		t.Errorf("expected warning mentioning bad.yaml, got %v", res.Warnings)
+		t.Errorf("expected warning mentioning bad (inline), got %v", res.Warnings)
 	}
+}
+
+// Read fixture data here so the loader sees the same inline documents as an installation.
+func loadFixtureDocuments(t *testing.T, dir string, requireSource bool, cfg map[string]SpecConfig, logger *log.Logger) (*LoadResult, error) {
+	t.Helper()
+	if cfg == nil {
+		cfg = map[string]SpecConfig{}
+	}
+	items, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range items {
+		name := e.Name()
+		ext := filepath.Ext(name)
+		if ext != ".yml" && ext != ".yaml" {
+			continue
+		}
+		b, err := os.ReadFile(filepath.Join(dir, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		key := strings.TrimSuffix(name, ext)
+		c := cfg[key]
+		c.Document = string(b)
+		if !requireSource && c.SourceName == "" {
+			c.SourceName = "upstream"
+		}
+		cfg[key] = c
+	}
+	return Load(cfg, logger)
+}
+
+func loadTestSpecs(configs map[string]SpecConfig, logger *log.Logger) (*LoadResult, error) {
+	for k, c := range configs {
+		c.SourceName = "upstream"
+		configs[k] = c
+	}
+	return Load(configs, logger)
 }

@@ -10,7 +10,7 @@ import (
 	"strconv"
 	"strings"
 
-	gjagent "github.com/dosco/graphjin/agent/v3"
+	gjagent "github.com/dosco/graphjin/agent/v4"
 )
 
 // This is the private chat entry point only. Tasks, agent profiles, routine
@@ -26,7 +26,7 @@ type metricChat struct {
 // never answer with the administrator's own choices or learn from that history.
 func privateMetricThread(ctx context.Context, thread map[string]any) bool {
 	owner, ok := artifactUserID(ctx)
-	account, _ := identityVarString(ctx, "account_id")
+	account := workAccountID(ctx)
 	return ok && matchesThreadOwner(thread, owner, account) &&
 		stringMapValue(thread, "channel") == "web" && stringMapValue(thread, "profile") == ""
 }

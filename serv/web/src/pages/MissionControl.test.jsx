@@ -44,12 +44,12 @@ describe("mission control identity", () => {
   it("treats a signed-in console session as the owner, even with no tasks yet", async () => {
     renderTasks({ identity: { role: "admin", authenticated: true, session: true, display_name: "Ana Ruiz" } });
     expect(await screen.findByText("No tasks")).toBeInTheDocument();
-    expect(screen.queryByText(/Set an identity/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Sign in/)).not.toBeInTheDocument();
   });
 
-  it("asks for an identity when there is neither a session nor a dev identity", async () => {
+  it("asks for an identity when there is no verified session", async () => {
     renderTasks({ identity: { role: "anon", authenticated: false } });
-    expect(await screen.findByText(/Set an identity/)).toBeInTheDocument();
+    expect(await screen.findByText(/Sign in/)).toBeInTheDocument();
   });
 });
 

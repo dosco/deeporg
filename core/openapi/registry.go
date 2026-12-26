@@ -191,8 +191,7 @@ func (op *OpDescriptor) ResolveCallParams(args map[string]string) (CallParams, e
 type Spec struct {
 	Key              string
 	SourceName       string
-	SourcePath       string
-	SourceDocument   []byte // set for an inline document; SourcePath is then "inline:<key>"
+	SourceDocument   []byte
 	Doc              *openapi3.T
 	BaseURL          string
 	Auth             AuthConfig

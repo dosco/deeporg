@@ -9,7 +9,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/dosco/graphjin/auth/v3"
+	"github.com/dosco/graphjin/auth/v4"
 )
 
 // The console manages the signed-in person's definitions, independently

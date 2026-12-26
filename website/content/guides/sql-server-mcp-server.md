@@ -32,15 +32,17 @@ actions:
 curl -fsSL https://deeporg.io/install.sh | bash
 ```
 
+Follow the [quick start](/start/quick-start/) to set the installation key and connect a database. This example shows the source in the [stored settings](/configure/how-it-works/).
+
 ```yaml
-# config/dev.yml
+# Source
 sources:
   - name: erp
     kind: database
     type: mssql
     default: true
     # sqlserver://user:pass@host:1433?database=erp
-    connection_string: ${MSSQL_DSN}
+    connection_string: sqlserver://reader@db.example.com:1433?database=app
     encrypt: true
     trust_server_certificate: false
     read_only: true   # start read-only
@@ -49,6 +51,7 @@ sources:
 Keep `trust_server_certificate: false` outside a laptop: it is what makes the client check the server's certificate. For a first run, connect as a login that is a member of `db_datareader` only.
 
 ```bash
+# Start with the same DEEPORG_SECRET_KEY on every run.
 deeporg serve
 ```
 
@@ -57,8 +60,8 @@ deeporg serve
 {{< band label="Your AI client" title="Add it to Claude Code or Codex." >}}
 
 ```bash
-claude mcp add deeporg -- deeporg mcp --path /absolute/path/to/config
-codex mcp add deeporg -- deeporg mcp --path /absolute/path/to/config
+deeporg mcp add claude
+deeporg mcp add codex
 ```
 
 Your client's model does the reasoning; DeepORG supplies the catalog, the checks and the execution. With a server already running, `deeporg mcp add claude http://localhost:8080` registers it over HTTP.

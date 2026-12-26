@@ -24,7 +24,7 @@ import (
 //
 // cfg is a full agent Config, but only the model-selection fields are read:
 // Provider, Model, APIKeyEnv, BaseURL, Reasoning, ShowThoughts, ServiceTier,
-// StructuredOutputMode and ResponseFormat. A Config assembled in code has not
+// StructuredOutputMode. A Config assembled in code has not
 // been through the service's config normalization, so this validates the
 // portable controls itself rather than letting an unsupported value reach the
 // provider as a confusing transport error.
@@ -64,7 +64,7 @@ func OneShotWithClient(ctx context.Context, client ax.AIClient, cfg Config, sign
 // oneShotClient validates the config and builds the model client.
 func oneShotClient(cfg Config) (ax.AIClient, Config, error) {
 	cfg = cfg.withDefaults()
-	if err := ValidateStructuredOutputMode(cfg.StructuredOutputMode, cfg.ResponseFormat); err != nil {
+	if err := ValidateStructuredOutputMode(cfg.StructuredOutputMode); err != nil {
 		return nil, cfg, err
 	}
 	if err := ValidateServiceTier(cfg.ServiceTier); err != nil {

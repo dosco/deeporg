@@ -9,8 +9,8 @@ import (
 	"time"
 
 	"github.com/dosco/graphjin/codesql"
-	"github.com/dosco/graphjin/core/v3"
-	"github.com/dosco/graphjin/core/v3/sourcecap"
+	"github.com/dosco/graphjin/core/v4"
+	"github.com/dosco/graphjin/core/v4/sourcecap"
 )
 
 const dbTypeCodeSQL = core.DBTypeCodeSQL
@@ -33,7 +33,7 @@ func validateServiceDBType(dbType string) error {
 }
 
 func validateServiceMultiDBType(dbType string) error {
-	return core.ValidateMultiDBType(dbType)
+	return core.ValidateResolvedDBType(dbType)
 }
 
 func (s *graphjinService) openCodeSQLDatabase(name string, dbConf core.DatabaseConfig) (*sql.DB, core.DatabaseConfig, *codesql.Managed, *codesql.Stats, error) {
@@ -83,7 +83,7 @@ func (s *graphjinService) openCodeSQLDatabase(name string, dbConf core.DatabaseC
 func (s *graphjinService) codeSQLSourcePolicy(name string, dbConf core.DatabaseConfig) (readOnly, watch bool) {
 	readOnly = dbConf.ReadOnly
 	watch = !dbConf.ReadOnly
-	if s == nil || s.conf() == nil || !s.conf().Core.IsSourcesUsed() {
+	if s == nil || s.conf() == nil {
 		return readOnly, watch
 	}
 	source, ok := s.conf().Core.SourceByName(name)

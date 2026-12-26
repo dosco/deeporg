@@ -31,10 +31,7 @@ type Config struct {
 	// Location is the dataset's location (US, EU, us-central1, ...). Empty
 	// means read it from the dataset on first use.
 	Location string
-	// CredentialsFile is a service-account key file, and CredentialsJSON the
-	// contents of one; the JSON wins when both are set. With neither, the
-	// driver uses Application Default Credentials.
-	CredentialsFile string
+	// CredentialsJSON holds a service account. Leave it empty to use Application Default Credentials.
 	CredentialsJSON []byte
 	// MaxBytesBilled fails a query that would bill more than this many bytes.
 	// Zero leaves the project's own limits in charge.
@@ -61,7 +58,6 @@ func (c *Config) validate() error {
 	c.ProjectID = strings.TrimSpace(c.ProjectID)
 	c.DatasetID = strings.TrimSpace(c.DatasetID)
 	c.Location = strings.TrimSpace(c.Location)
-	c.CredentialsFile = strings.TrimSpace(c.CredentialsFile)
 
 	switch {
 	case c.ProjectID == "":
@@ -95,11 +91,9 @@ func NewConnector(ctx context.Context, conf Config) (driver.Connector, error) {
 	}
 	// Service-account keys only: the other credential file types can point
 	// the client at URLs of the file author's choosing.
-	switch {
-	case len(conf.CredentialsJSON) > 0:
+	if len(conf.CredentialsJSON) > 0 {
 		opts = append(opts, option.WithAuthCredentialsJSON(option.ServiceAccount, conf.CredentialsJSON))
-	case conf.CredentialsFile != "":
-		opts = append(opts, option.WithAuthCredentialsFile(option.ServiceAccount, conf.CredentialsFile))
+
 	}
 	opts = append(opts, conf.ClientOptions...)
 

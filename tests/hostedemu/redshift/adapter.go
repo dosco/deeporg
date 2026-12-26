@@ -6,7 +6,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/dosco/graphjin/tests/v3/hostedemu"
+	"github.com/dosco/graphjin/tests/v4/hostedemu"
 )
 
 type Adapter struct{ legacy bool }

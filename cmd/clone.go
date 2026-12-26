@@ -13,7 +13,7 @@ import (
 	"strings"
 	"time"
 
-	gjeval "github.com/dosco/graphjin/agent/v3/eval"
+	gjeval "github.com/dosco/graphjin/agent/v4/eval"
 )
 
 // Cloning a running GraphJin server into a local environment.
@@ -70,7 +70,7 @@ func fetchCloneCatalog(ctx context.Context, client *http.Client, baseURL string,
 	// the read is ordered by id.
 	const query = `query {
   gj_catalog(
-    where: { kind: { in: ["table", "column", "relationship", "saved_query"] } }
+    where: { kind: { in: ["table", "column", "relationship"] } }
     order_by: { id: asc }
     limit: %d
     offset: %d
@@ -298,20 +298,7 @@ func topoSortTables(schema gjeval.ImportedSchema, parents map[string]map[string]
 }
 
 // writeCloneExtras writes the parts of a project that are not schema or data.
-func writeCloneExtras(directory string, schema gjeval.ImportedSchema, manifest cloneManifest) error {
-	for _, saved := range schema.SavedQueries {
-		name := strings.TrimSpace(saved.Name)
-		if name == "" || strings.ContainsAny(name, `/\.`) {
-			continue
-		}
-		path := filepath.Join(directory, "queries", name+".graphql")
-		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-			return err
-		}
-		if err := os.WriteFile(path, []byte(saved.Query+"\n"), 0o600); err != nil {
-			return err
-		}
-	}
+func writeCloneExtras(directory string, manifest cloneManifest) error {
 	encoded, err := json.MarshalIndent(manifest, "", "  ")
 	if err != nil {
 		return err
@@ -411,12 +398,12 @@ func runClone(ctx context.Context, opts cloneOptions, status io.Writer) (string,
 	if err := os.WriteFile(filepath.Join(out, "README.md"), []byte(renderCloneReadme(manifest, schema)), 0o600); err != nil {
 		return "", err
 	}
-	if err := writeCloneExtras(out, schema, manifest); err != nil {
+	if err := writeCloneExtras(out, manifest); err != nil {
 		return "", err
 	}
 	if status != nil {
-		fmt.Fprintf(status, "Cloned %d tables, %d relationships, %d saved queries from %s.\n",
-			len(schema.Tables), len(schema.Relationships), len(schema.SavedQueries), baseURL)
+		fmt.Fprintf(status, "Cloned %d tables and %d relationships from %s.\n",
+			len(schema.Tables), len(schema.Relationships), baseURL)
 		for _, drop := range manifest.Drops {
 			fmt.Fprintf(status, "  skipped %s\n", drop)
 		}

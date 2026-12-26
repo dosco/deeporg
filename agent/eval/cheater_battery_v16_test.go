@@ -3,7 +3,7 @@ package eval
 import (
 	"testing"
 
-	gjagent "github.com/dosco/graphjin/agent/v3"
+	gjagent "github.com/dosco/graphjin/agent/v4"
 )
 
 // Cheater entries for the two families v16 adds.

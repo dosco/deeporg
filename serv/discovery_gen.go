@@ -5,8 +5,8 @@ import (
 	"sort"
 	"strings"
 
-	core "github.com/dosco/graphjin/core/v3"
-	"github.com/dosco/graphjin/core/v3/whereop"
+	core "github.com/dosco/graphjin/core/v4"
+	"github.com/dosco/graphjin/core/v4/whereop"
 )
 
 const enumSampleCap = 101

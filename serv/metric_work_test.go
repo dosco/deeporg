@@ -9,8 +9,8 @@ import (
 	"strings"
 	"testing"
 
-	gjagent "github.com/dosco/graphjin/agent/v3"
-	"github.com/dosco/graphjin/core/v3"
+	gjagent "github.com/dosco/graphjin/agent/v4"
+	"github.com/dosco/graphjin/core/v4"
 )
 
 const workMetricQuery = `query ($id:String!){ gj_review(where:{id:{eq:$id}}){id kind version status actions detail} }`
@@ -114,7 +114,7 @@ func TestWorkMetricTask(t *testing.T) {
 		t.Fatal("healthy task in Inbox", out)
 	}
 	alternate := suggestForReview(t, s, "Finance", "accounts", "sum mrr_cents on accounts")
-	next := publishTestMetric(t, s, orgPublisher("Finance"), alternate, initial["version"])
+	next := publishTestMetric(t, s, orgPublisher(t, s, "Finance"), alternate, initial["version"])
 	if out := reviewGraph(t, s, owner, workMetricInbox, nil); strings.Count(out, id) != 1 || !strings.Contains(out, "changed") || strings.Contains(out, "2111100") {
 		t.Fatal(out)
 	}
@@ -146,7 +146,7 @@ func TestWorkMetricRoutine(t *testing.T) {
 		t.Fatal("offered routine in a namespace the schedule cannot use", rows, err)
 	}
 	selectWorkMetric(t, s, owner, id, fin["id"], "unbound")
-	expert := orgPublisher("Finance")
+	expert := orgPublisher(t, s, "Finance")
 	stopped := publicationStep(t, s, expert, "Finance", "unpublish", fin["id"], fin["version"])
 	publicationStep(t, s, expert, "Finance", "rollback", fin["id"], stopped["version"])
 	if _, err := db.Exec("UPDATE subscriptions SET mrr_cents=1688200 WHERE id=1"); err != nil {
@@ -175,7 +175,7 @@ func TestWorkMetricRoutine(t *testing.T) {
 	if out := reviewGraph(t, s, owner, workMetricInbox, nil); strings.Count(out, id) != 1 || !strings.Contains(out, "unavailable") {
 		t.Fatal(out)
 	}
-	if out := reviewGraph(t, s, orgPublisher("Sales"), workMetricInbox, nil); strings.Contains(out, id) {
+	if out := reviewGraph(t, s, orgPublisher(t, s, "Sales"), workMetricInbox, nil); strings.Contains(out, id) {
 		t.Fatal("private routine leaked", out)
 	}
 	selectWorkMetric(t, s, owner, id, "", "unavailable")

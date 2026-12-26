@@ -26,8 +26,12 @@ brew install dosco/deeporg/deeporg
 ## Start it
 
 ```bash
+# Generate once. Save this value in your secret manager and reuse it on every start.
+export DEEPORG_SECRET_KEY="$(openssl rand -hex 32)"
 deeporg
 ```
+
+The first start needs a fresh store. If you used an earlier release, [choose a new store first](/start/accounts/). Keep the secret key for future restarts.
 
 DeepORG starts and opens a setup page in your browser. You create an admin account, connect a database or choose the sample data, and choose a model. There is no config file to write. The [quick start](/start/quick-start/) goes through the steps, and [Set Up And Deploy](/start/deploy/) shows each screen and how to put it on a server.
 
@@ -53,7 +57,7 @@ Claude Code then signs in as you in your browser, so there is no token to copy. 
 
 Most people never need these.
 
-**Try a demo company.** `deeporg serve --demo` extracts the built-in SaaS ops demo (SQLite, no Docker) to `./graphjin-demo` and starts it with data already filled in. With a model key in `./.env`, the built-in agent is on too. The other [demos](/start/demos/) run from a copy of the repository with `--path examples/<name>`.
+**Try a demo company.** `deeporg serve --demo` extracts the built-in SaaS ops demo (SQLite, no Docker) to `./graphjin-demo` and starts it with data already filled in. With a model key in the environment, the built-in agent is on too. The other [demos](/start/demos/) run from a copy of the repository with `--path examples/<name>`.
 
 **Try it in your AI client with nothing running.** This needs no server, no config file and no model key, because your AI client's own model does the reasoning:
 
@@ -61,21 +65,3 @@ Most people never need these.
 claude mcp add deeporg -- deeporg mcp --demo
 codex mcp add deeporg -- deeporg mcp --demo
 ```
-
-**Run it as an API service.** DeepORG can also run as an API over your database, with no agent. That path uses config files.
-
-```bash
-deeporg serve new my-api
-cd my-api
-deeporg serve
-```
-
-This makes an API service project: GraphQL and REST over your database, with no agent and no MCP server. `dev.yml` and `prod.yml` both set `mode: api` and declare the database under `sources:`.
-
-- With `dev.yml`, a query you run is saved under its name in the `queries` folder, and saved again when you change it.
-- With `prod.yml`, only those saved queries are served, exactly as they were saved.
-
-The scaffold also writes `agentic.yml`, a config-file version of the agent server. Most people do not need it, because running `deeporg` with no config starts the agent server and sets it up in the browser.
-
-{{< verified by="TestCmdNewWritesAgenticAndSourcesTemplates" file="cmd/cmd_new_test.go" line="14" >}}
-{{< verified by="TestTemplatesDecodeAsConfig" file="cmd/cmd_new_test.go" line="111" >}}

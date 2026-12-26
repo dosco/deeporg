@@ -32,23 +32,28 @@ actions:
 curl -fsSL https://deeporg.io/install.sh | bash
 ```
 
+Follow the [quick start](/start/quick-start/) to set the installation key and connect a database. This example shows the source in the [stored settings](/configure/how-it-works/).
+
 ```yaml
-# config/dev.yml
+# Source
 sources:
   - name: warehouse
     kind: database
     type: snowflake
     default: true
     # user@account/database/schema?warehouse=compute_wh&account=account
-    connection_string: ${SNOWFLAKE_DSN}
-    private_key_path: ${SNOWFLAKE_KEY_PATH}
-    key_passphrase: ${SNOWFLAKE_KEY_PASSPHRASE}
+    connection_string: reader@acme/analytics/public?warehouse=compute_wh&account=acme
+    private_key_pem: |
+      -----BEGIN PRIVATE KEY-----
+      ...
+      -----END PRIVATE KEY-----
     read_only: true   # start read-only
 ```
 
-Key-pair sign-in uses an RSA-2048 key in PKCS#8 form:
+Supply the PKCS#8 private key text through protected input. For a password-protected key, include `key_passphrase`. DeepORG encrypts both values in its database and keeps references in the settings. You can generate a key pair with OpenSSL.
 
 ```bash
+umask 077
 openssl genrsa 2048 | openssl pkcs8 -topk8 -inform PEM -out rsa_key.p8 -nocrypt
 openssl rsa -in rsa_key.p8 -pubout -out rsa_key.pub
 ```
@@ -56,6 +61,7 @@ openssl rsa -in rsa_key.p8 -pubout -out rsa_key.pub
 Register the public key with `ALTER USER my_user SET RSA_PUBLIC_KEY='…'`. Give that user a role that can read the schemas the agent should see and use one warehouse, sized for the questions you expect.
 
 ```bash
+# Start with the same DEEPORG_SECRET_KEY on every run.
 deeporg serve
 ```
 
@@ -64,8 +70,8 @@ deeporg serve
 {{< band label="Your AI client" title="Add it to Claude Code or Codex." >}}
 
 ```bash
-claude mcp add deeporg -- deeporg mcp --path /absolute/path/to/config
-codex mcp add deeporg -- deeporg mcp --path /absolute/path/to/config
+deeporg mcp add claude
+deeporg mcp add codex
 ```
 
 Your client's model does the reasoning. To give a team one agent with a chat console and standing questions instead, run `deeporg serve` with a model key and see [the built-in agent](/agentic/server-agent/).
@@ -79,12 +85,15 @@ sources:
   - name: app
     kind: database
     type: postgres
-    connection_string: ${DATABASE_URL}
+    connection_string: postgres://reader@db.example.com/app
   - name: warehouse
     kind: database
     type: snowflake
-    connection_string: ${SNOWFLAKE_DSN}
-    private_key_path: ${SNOWFLAKE_KEY_PATH}
+    connection_string: reader@acme/analytics/public?warehouse=compute_wh&account=acme
+    private_key_pem: |
+      -----BEGIN PRIVATE KEY-----
+      ...
+      -----END PRIVATE KEY-----
 
 relationships:
   - from: warehouse.account_revenue.account_id

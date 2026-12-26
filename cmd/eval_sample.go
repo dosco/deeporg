@@ -13,7 +13,7 @@ import (
 	"syscall"
 	"time"
 
-	gjeval "github.com/dosco/graphjin/agent/v3/eval"
+	gjeval "github.com/dosco/graphjin/agent/v4/eval"
 	"github.com/spf13/cobra"
 )
 

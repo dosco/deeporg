@@ -10,12 +10,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/dosco/graphjin/auth/v3"
+	"github.com/dosco/graphjin/auth/v4"
 )
 
 const (
 	routeAccounts             = "/api/v1/accounts"
-	routeWorkspacePreview     = "/api/v1/setup/identity-migration"
 	routeUnifiedNotifications = "/api/v1/inbox/notifications"
 )
 
@@ -46,11 +45,11 @@ func workspaceRoute(mux Mux) http.Handler {
 
 func workspaceAPI(path string) bool {
 	switch path {
-	case "graphql", "console/bootstrap", "agent", "agent/status", "agent/feedback", "agent/metrics",
+	case "graphql", "mcp", "mcp/message", "console/bootstrap", "agent", "agent/status", "agent/feedback", "agent/metrics",
 		"agent/experience", "agent/approvals", "agent/reliability", "watches", "watch-events", "notifications", "account-members":
 		return true
 	}
-	for _, prefix := range []string{"agent/approvals/", "agent/runs/", "agent/profiles/", "notifications/", "rest/", "watches/", "watch-events/", "routines/"} {
+	for _, prefix := range []string{"agent/approvals/", "agent/runs/", "agent/profiles/", "notifications/", "rest/", "workflows/", "watches/", "watch-events/", "routines/"} {
 		if strings.HasPrefix(path, prefix) {
 			return true
 		}
@@ -79,31 +78,41 @@ func (s *graphjinService) workspaceMemberships(ctx context.Context) (workspacePr
 
 // Called after the ordinary authentication middleware and before any handler
 // can use an account. Identity binding is done once, including for REST/SSE.
-func (s *graphjinService) reservedWorkspaceIdentity(ctx context.Context) bool {
-	owner, _ := artifactUserID(ctx)
-	return s.workspaceDirectory != nil && (managedWorkspaceScope(workAccountID(ctx)) || strings.HasPrefix(owner, "deeporg-user:"))
-}
-
 func (s *graphjinService) authorizeWorkspaceRequest(w http.ResponseWriter, r *http.Request) (*http.Request, bool) {
 	requested, _ := r.Context().Value(workspaceRequestedKey{}).(int64)
+	if s.hasConfigStore() && s.workspaceDirectory == nil {
+		workspaceError(w, http.StatusServiceUnavailable, "account directory unavailable")
+		return r, false
+	}
 	if s.workspaceDirectory == nil && requested == 0 {
 		return r, true
 	}
 	ctx := s.applyIdentityContext(r.Context())
-	if s.reservedWorkspaceIdentity(ctx) {
-		workspaceError(w, http.StatusForbidden, "this identity scope requires a DeepORG account path")
+	if s.hasConfigStore() && !auth.IsAuth(ctx) && (requested != 0 || (r.URL.Path != routeConsoleBootstrap && r.URL.Path != routeSetup && !strings.HasPrefix(r.URL.Path, routeSetup+"/") && r.URL.Path != routeAuthSession && r.URL.Path != routeMCPOAuthConsent)) {
+		workspaceError(w, http.StatusUnauthorized, "a verified login is required")
 		return r, false
 	}
-	if requested == 0 {
+	// Directory endpoints need the verified login to enumerate accounts.
+	// All other authenticated work, including unprefixed clients and MCP,
+	// runs under exactly one numeric grant.
+	if requested == 0 && (r.URL.Path == routeAccounts || r.URL.Path == routeUnifiedNotifications || !auth.IsAuth(ctx)) {
 		return r, true
+	}
+	if isWebSocketUpgrade(r) {
+		workspaceError(w, http.StatusBadRequest, "use SSE for account-scoped subscriptions")
+		return r, false
 	}
 	p, memberships, err := s.workspaceMemberships(ctx)
 	if err != nil {
 		workspaceError(w, http.StatusServiceUnavailable, "account membership could not be verified")
 		return r, false
 	}
+	if p.id == 0 && requested == 0 {
+		workspaceError(w, http.StatusUnauthorized, "a verified login is required")
+		return r, false
+	}
 	for _, m := range memberships {
-		if m.ID == requested {
+		if m.ID == requested || (requested == 0 && m.Home) {
 			w.Header().Set("Cache-Control", "private, no-store")
 			scoped := s.workspaceContext(ctx, p, m)
 			if r.URL.Path == routeNotifications || strings.HasPrefix(r.URL.Path, routeNotifications+"/") {
@@ -113,12 +122,12 @@ func (s *graphjinService) authorizeWorkspaceRequest(w http.ResponseWriter, r *ht
 				}
 			}
 			if isSSERequest(r) || strings.HasSuffix(r.URL.Path, "/stream") || strings.HasSuffix(r.URL.Path, "/events") {
-				// Legacy agent report turns check their source before emitting a
+				// Home-account report turns check their source before emitting a
 				// result and return a terminal error when access is removed.
 				// Preserve that response while policing role changes on managed
-				// streams and on legacy data and notification subscriptions.
+				// streams and on home-account data and notification subscriptions.
 				var localRole string
-				if !m.Legacy || r.URL.Path == routeGraphQL || r.URL.Path == routeNotifications+"/stream" {
+				if !m.Home || r.URL.Path == routeGraphQL || r.URL.Path == routeNotifications+"/stream" {
 					localRole = p.localRole
 				}
 				scoped = s.watchWorkspaceMembership(scoped, ctx, m, localRole)
@@ -144,6 +153,10 @@ func (s1 *HttpService) workspaceAccountsHTTP(ah auth.HandlerFunc) http.Handler {
 			workspaceError(w, http.StatusServiceUnavailable, "account membership could not be verified")
 			return
 		}
+		if p.id == 0 {
+			workspaceError(w, http.StatusUnauthorized, "sign in to view your accounts")
+			return
+		}
 		switch r.Method {
 		case http.MethodGet:
 			for i, m := range rows {
@@ -152,10 +165,10 @@ func (s1 *HttpService) workspaceAccountsHTTP(ah auth.HandlerFunc) http.Handler {
 				rows[i].InboxReviews = s.reviewAllowed(accountCtx, systemActionRead)
 			}
 			writeJSONStatus(w, http.StatusOK, map[string]any{
-				"accounts": rows, "user_id": strconv.FormatInt(p.id, 10), "can_create": p.id != 0 && s.callerIsAdmin(ctx),
+				"accounts": rows, "user_id": strconv.FormatInt(p.id, 10), "can_create": s.callerIsAdmin(ctx),
 			})
 		case http.MethodPost:
-			if p.id == 0 || !s.callerIsAdmin(ctx) || !consoleSameOrigin(r) {
+			if !s.callerIsAdmin(ctx) || !consoleSameOrigin(r) {
 				workspaceError(w, http.StatusForbidden, "an installation admin must create the account")
 				return
 			}
@@ -187,7 +200,7 @@ func (s1 *HttpService) workspaceMembersHTTP(ah auth.HandlerFunc) http.Handler {
 	return apiV1Handler(s1, nil, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		s := s1.Load().(*graphjinService)
 		m, ok := r.Context().Value(workspaceContextKey{}).(workspaceMembership)
-		if !ok || m.Legacy || m.Role != "admin" || !consoleSameOrigin(r) {
+		if !ok || m.Home || m.Role != "admin" || !consoleSameOrigin(r) {
 			workspaceError(w, http.StatusNotFound, "account membership management is unavailable")
 			return
 		}
@@ -315,7 +328,7 @@ func (s *graphjinService) watchWorkspaceMembership(scoped, original context.Cont
 				}
 				active := false
 				for _, row := range rows {
-					active = active || (row.ID == membership.ID && row.Version == membership.Version)
+					active = active || (row.ID == membership.ID && row.MembershipID == membership.MembershipID)
 				}
 				if !active {
 					return

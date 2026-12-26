@@ -6,7 +6,7 @@ import (
 	"strconv"
 	"strings"
 
-	gjeval "github.com/dosco/graphjin/agent/v3/eval"
+	gjeval "github.com/dosco/graphjin/agent/v4/eval"
 )
 
 // Choosing what a served environment asks, and what it asks it of.

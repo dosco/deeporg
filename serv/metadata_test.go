@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dosco/graphjin/core/v3"
+	"github.com/dosco/graphjin/core/v4"
 )
 
 func TestMetadataGraphPopulatesAndLinksCodeSQLRefs(t *testing.T) {
@@ -27,8 +27,7 @@ func LookupUser() {
 	conf := &Config{
 		Core: Core{
 			// Catalog mirror + code db-reference linking are agentic-surface features.
-			Mode:             "agentic",
-			DisableAllowList: true,
+			Mode: "agentic",
 			Sources: []core.SourceConfig{
 				{Name: "app", Kind: "database", Type: "sqlite", Path: appPath, Default: true},
 				{Name: "code", Kind: "code", Path: source},
@@ -36,8 +35,8 @@ func LookupUser() {
 			Workflows: core.WorkflowsConfig{Capabilities: map[string]bool{"read": true}},
 		},
 		Serv: Serv{
-			ConfigPath: filepath.Join(t.TempDir(), "config"),
-			MCP:        MCPConfig{Disable: true},
+			DataDir: filepath.Join(t.TempDir(), "config"),
+			MCP:     MCPConfig{Disable: true},
 		},
 	}
 
@@ -50,7 +49,7 @@ func LookupUser() {
 	if s.metadataDB() == "" || s.metadataDB() == "graphjin" {
 		t.Fatalf("metadata database = %q, want collision-free runtime-only name", s.metadataDB())
 	}
-	runtime := s.runtimeCore().Databases[s.metadataDB()]
+	runtime := s.runtimeCore().Resolved.Databases[s.metadataDB()]
 	if runtime.Type != "nanodb" || !runtime.ReadOnly {
 		t.Fatalf("metadata runtime = %+v, want read-only nanodb", runtime)
 	}
@@ -273,9 +272,8 @@ func TestMetadataCatalogMirrorRefreshesWorkflowRowsAfterMutation(t *testing.T) {
 	appPath := createMetadataAppDB(t)
 	conf := &Config{
 		Core: Core{
-			// Workflows + catalog mirror are agentic-surface features.
-			Mode:             "agentic",
-			DisableAllowList: true,
+			Artifacts: core.ArtifactsConfig{Enabled: true, Source: "app"},
+			Mode:      "agentic",
 			Sources: []core.SourceConfig{
 				{Name: "app", Kind: "database", Type: "sqlite", Path: appPath, Default: true},
 			},
@@ -284,8 +282,8 @@ func TestMetadataCatalogMirrorRefreshesWorkflowRowsAfterMutation(t *testing.T) {
 			Workflows: core.WorkflowsConfig{Capabilities: map[string]bool{"read": true, "write": true}},
 		},
 		Serv: Serv{
-			ConfigPath: filepath.Join(t.TempDir(), "config"),
-			MCP:        MCPConfig{AllowWorkflowUpdates: true},
+			DataDir: filepath.Join(t.TempDir(), "config"),
+			MCP:     MCPConfig{AllowWorkflowUpdates: true},
 		},
 	}
 
@@ -391,58 +389,16 @@ func TestEnsureMetadataCatalogCardColumnsMigratesExistingTable(t *testing.T) {
 	}
 }
 
-func TestLegacyMetadataConfigRejected(t *testing.T) {
-	enabled := true
-	conf := &Config{
-		Core: Core{
-			DisableAllowList: true,
-			Metadata: core.MetadataConfig{
-				Enabled: &enabled,
-			},
-		},
-		Serv: Serv{
-			ConfigPath: filepath.Join(t.TempDir(), "config"),
-			MCP:        MCPConfig{Disable: true},
-		},
-	}
-
-	s, err := newGraphJinService(conf, nil)
-	if err == nil {
-		closeTestService(s)
-		t.Fatal("expected legacy metadata config to be rejected")
-	}
-	if !strings.Contains(err.Error(), "system.capabilities.catalog.read") {
-		t.Fatalf("unexpected error: %v", err)
-	}
-}
-
-func TestMetadataGraphDisabledInProductionByDefault(t *testing.T) {
-	appPath := createMetadataAppDB(t)
-	conf := &Config{
-		Core: Core{
-			DisableAllowList: true,
-			Databases: map[string]core.DatabaseConfig{
-				"app": {Type: "sqlite", Path: appPath},
-			},
-		},
-		Serv: Serv{
-			Production: true,
-			ConfigPath: filepath.Join(t.TempDir(), "config"),
-			MCP:        MCPConfig{Disable: true},
-		},
-	}
-
-	s, err := newGraphJinService(conf, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer closeTestService(s)
-
-	if s.metadataDB() != "" {
-		t.Fatalf("metadata database = %q, want disabled", s.metadataDB())
-	}
-	if _, ok := s.runtimeCore().Databases["graphjin"]; ok {
-		t.Fatalf("metadata runtime database should not be created in production by default")
+func TestRemovedSettingsRejected(t *testing.T) {
+	for _, setting := range []string{
+		"metadata: {enabled: true}", "catalog: {enabled: true}", "analytics_mode: true",
+		"sources: [{name: supplier, kind: api, specs_dir: /tmp}]",
+		"sources: [{name: app, kind: database, analytics_mode: true}]",
+		"artifacts: {globals_path: /tmp}", "workflows: {path: /tmp}",
+	} {
+		if _, err := NewConfig(setting, "yaml"); err == nil {
+			t.Errorf("accepted %s", setting)
+		}
 	}
 }
 
@@ -450,15 +406,14 @@ func TestApplicationGraphJinSourceNameDoesNotCollideWithSystemDatabase(t *testin
 	appPath := createMetadataAppDB(t)
 	conf := &Config{
 		Core: Core{
-			Mode:             "dev",
-			DisableAllowList: true,
+			Mode: "agentic",
 			Sources: []core.SourceConfig{
 				{Name: "graphjin", Kind: "database", Type: "sqlite", Path: appPath, Default: true},
 			},
 		},
 		Serv: Serv{
-			ConfigPath: filepath.Join(t.TempDir(), "config"),
-			MCP:        MCPConfig{Disable: true},
+			DataDir: filepath.Join(t.TempDir(), "config"),
+			MCP:     MCPConfig{Disable: true},
 		},
 	}
 
@@ -498,7 +453,7 @@ func assertWorkflowCatalogRows(t *testing.T, s *graphjinService, name, summary s
 		where += `, summary: { eq: ` + strconv.Quote(summary) + ` }`
 	}
 	query := `query { gj_catalog(where: { ` + where + ` }) { id summary } }`
-	res, err := s.gj().GraphQL(sourceModeUserTestContext(), query, nil, nil)
+	res, err := s.gj().GraphQL(sourceModeAdminTestContext(), query, nil, nil)
 	if err != nil {
 		t.Fatalf("query workflow catalog row: %v", err)
 	}

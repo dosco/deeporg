@@ -9,16 +9,15 @@ import (
 	"testing"
 	"time"
 
-	gjagent "github.com/dosco/graphjin/agent/v3"
-	"github.com/dosco/graphjin/core/v3"
+	gjagent "github.com/dosco/graphjin/agent/v4"
+	"github.com/dosco/graphjin/core/v4"
 )
 
 func saveTaskVerificationQuery(t *testing.T, svc *graphjinService, ctx context.Context, name string) {
 	t.Helper()
 	query := fmt.Sprintf(`query %s { orders(where: { status: { eq: "late" } }, order_by: { id: asc }) { id status } }`, name)
-	res, err := svc.gj().GraphQL(ctx, query, nil, &core.RequestConfig{})
-	if err != nil || len(res.Errors) != 0 {
-		t.Fatalf("save verification query %s: err=%v errors=%+v", name, err, res.Errors)
+	if _, err := svc.saveUserArtifact(ctx, artifactKindSavedQuery, name, query, map[string]any{"operation": "query"}); err != nil {
+		t.Fatalf("save verification query %s: %v", name, err)
 	}
 	if _, ok, err := svc.userArtifactRow(ctx, artifactKindSavedQuery, name); err != nil || !ok {
 		t.Fatalf("saved verification query %s missing: ok=%v err=%v", name, ok, err)

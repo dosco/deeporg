@@ -23,7 +23,7 @@ deeporg serve --demo --path examples/corrugated-plant
 Or from this repository checkout:
 
 ```bash
-GO_ENV=agentic go run ./cmd serve --demo --path examples/corrugated-plant
+go run ./cmd serve --demo --path examples/corrugated-plant
 ```
 
 Then smoke it:
@@ -32,6 +32,6 @@ Then smoke it:
 examples/corrugated-plant/scripts/smoke.sh --url http://localhost:8081 --no-agent
 ```
 
-Use `--agent` or `--agent-eval` when a provider key is available in `.env`.
+Use `--agent` or `--agent-eval` when a provider key is available in the server environment.
 The smoke suite mints an HS256 JWT with `roles: ["warehouse_manager"]` and
 `account_id: "1"`; admin checks mint the same token with `roles: ["admin"]`.

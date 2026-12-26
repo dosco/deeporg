@@ -4,10 +4,12 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
-	"github.com/dosco/graphjin/core/v3/internal/sdata"
+	"github.com/dosco/graphjin/core/v4/internal/sdata"
 	_ "github.com/mattn/go-sqlite3"
 )
 
@@ -150,8 +152,6 @@ func TestSourceModeBlockedTableReadsAsMissing(t *testing.T) {
 	}
 
 	conf := &Config{
-		DBType:           "sqlite",
-		DisableAllowList: true,
 		Sources: []SourceConfig{{
 			Name:    "main",
 			Kind:    "database",
@@ -191,8 +191,6 @@ INSERT INTO users (id, account_id) VALUES (1, 'acct_1'), (2, 'acct_2')`); err !=
 	}
 
 	conf := &Config{
-		DBType:           "sqlite",
-		DisableAllowList: true,
 		Sources: []SourceConfig{{
 			Name:    "main",
 			Kind:    "database",
@@ -265,5 +263,78 @@ func TestStoreTablesAreBlockedInAnyDatabase(t *testing.T) {
 		if table.Blocked != store {
 			t.Errorf("%s.%s blocked=%v, want %v", table.Schema, table.Name, table.Blocked, store)
 		}
+	}
+}
+
+func TestDynamicQueriesRequireDeclaredSourcesAndUseCurrentIdentity(t *testing.T) {
+	t.Chdir(t.TempDir())
+	db, err := sql.Open("sqlite3", ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	db.SetMaxOpenConns(1)
+	if _, err := db.Exec(`CREATE TABLE orders (id INTEGER PRIMARY KEY, account_id INTEGER, total INTEGER, user_id INTEGER);
+	INSERT INTO orders VALUES(1,10,15,4294967305), (2,20,35,4294967305)`); err != nil {
+		t.Fatal(err)
+	}
+	for _, cfg := range []*Config{nil, {}, {Mode: "dev"}, {Mode: "prod"}} {
+		if engine, err := NewGraphJin(cfg, db); err == nil {
+			engine.Close()
+			t.Fatal("undeclared database was accepted")
+		}
+	}
+	if err := os.MkdirAll("config/queries", 0700); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join("config", "queries", "Orders.gql")
+	const stale = "query Orders { missing { id } }"
+	if err := os.WriteFile(path, []byte(stale), 0600); err != nil {
+		t.Fatal(err)
+	}
+	conf := &Config{Sources: []SourceConfig{{Name: "shop", Kind: "database", Type: "sqlite", Access: SourceAccessConfig{Read: AccessModeAccount}}}}
+	engine, err := NewGraphJin(conf, db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer engine.Close()
+	for _, tc := range []struct {
+		account     int64
+		query, want string
+	}{
+		{10, "query Orders { orders { id } }", `{"orders":[{"id":1}]}`},
+		{20, "query Orders { orders { id } }", `{"orders":[{"id":2}]}`},
+		{10, "query Orders { orders { total } }", `{"orders":[{"total":15}]}`},
+		{20, "query Another { orders(where:{user_id:{eq:$user_id}}) { total } }", `{"orders":[{"total":35}]}`},
+	} {
+		ctx := context.WithValue(context.Background(), UserIDKey, int64(4294967305))
+		ctx = context.WithValue(ctx, IdentityVarsKey, map[string]any{"account_id": tc.account})
+		result, err := engine.GraphQL(ctx, tc.query, nil, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(result.Data) != tc.want {
+			t.Fatalf("account %d got %s, want %s", tc.account, result.Data, tc.want)
+		}
+	}
+	if data, err := os.ReadFile(path); err != nil || string(data) != stale {
+		t.Fatalf("changed old query file: %v", err)
+	}
+	if files, err := os.ReadDir(filepath.Dir(path)); err != nil || len(files) != 1 {
+		t.Fatalf("unexpected query files: %v %v", files, err)
+	}
+}
+
+func TestEmptySourcesDoNotCreateAPrimaryDatabase(t *testing.T) {
+	gj, err := NewGraphJin(&Config{}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer gj.Close()
+	if gj.DefaultDatabase() != "" || len(gj.DatabaseNames()) != 0 {
+		t.Fatalf("implicit database: %v", gj.DatabaseNames())
+	}
+	if _, err := gj.Subscribe(context.Background(), "subscription { orders { id } }", nil, nil); err == nil {
+		t.Fatal("subscription without a source succeeded")
 	}
 }

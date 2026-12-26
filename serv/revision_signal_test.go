@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dosco/graphjin/core/v3"
-	"github.com/dosco/graphjin/core/v3/featurecap"
+	"github.com/dosco/graphjin/core/v4"
+	"github.com/dosco/graphjin/core/v4/featurecap"
 )
 
 func TestRevisionSignalIsPrivate(t *testing.T) {
@@ -141,7 +141,7 @@ func TestRevisionSignalSubscriptionMembersAreIsolated(t *testing.T) {
 		t.Fatalf("subscribe watches revision: %v", err)
 	}
 	defer watches.Unsubscribe()
-	if _, err := svc.gj().GetSavedQuery("graphjin_revision_signal"); err == nil {
+	if _, err := svc.demoQuery("graphjin_revision_signal"); err == nil {
 		t.Fatal("private revision subscription was persisted as a saved query")
 	}
 
@@ -217,7 +217,6 @@ func TestArtifactProjectionInitialSignalForcesExactlyOneRefresh(t *testing.T) {
 	svc := newArtifactOverlayTestServiceWithOptions(t, nil, core.ArtifactsConfig{
 		Enabled:     true,
 		Source:      "main",
-		GlobalsPath: ".",
 		PollSeconds: 1,
 	}, func(conf *Config) {
 		conf.SubsPollDuration = 100 * time.Millisecond
@@ -242,7 +241,6 @@ func TestArtifactProjectionRecoveryRefreshesWithoutRevisionBump(t *testing.T) {
 	svc := newArtifactOverlayTestServiceWithOptions(t, nil, core.ArtifactsConfig{
 		Enabled:     true,
 		Source:      "main",
-		GlobalsPath: ".",
 		PollSeconds: 1,
 	}, func(conf *Config) {
 		conf.SubsPollDuration = 100 * time.Millisecond
@@ -475,7 +473,6 @@ func assertNoRevisionResult(t *testing.T, results <-chan *core.Result, duration 
 // type that Postgres exposes so the old inferred partition rule would fire.
 func TestRevisionSignalWithTemporalStoreColumn(t *testing.T) {
 	db, svc := newSQLiteWatchService(t, 20)
-	svc.conf().Core.AnalyticsMode = true // Existing deployments still set this.
 	svc.conf().Core.DefaultLimit = 1
 	svc.conf().SubsPollDuration = 100 * time.Millisecond
 	if _, err := db.Exec(`CREATE TABLE _graphjin_revisions (

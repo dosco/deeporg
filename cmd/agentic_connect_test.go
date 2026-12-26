@@ -22,7 +22,7 @@ func TestAnAgentSignsInWithAnAccount(t *testing.T) {
 	}
 	const setupToken = "connect-setup-token"
 	t.Setenv("DEEPORG_SETUP_TOKEN", setupToken)
-	base, secret, _ := bootGeneratedAgentic(t, "")
+	base, secret, _ := bootStoredAgentic(t, "")
 	mcpURL := base + "/api/v1/mcp"
 
 	status, body, cookie := accountsPost(t, base+"/api/v1/setup/admin", "", map[string]any{"token": setupToken, "email": "ada@example.com", "password": "a long enough password"})

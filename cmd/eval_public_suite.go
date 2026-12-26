@@ -8,7 +8,7 @@ import (
 	"sort"
 	"strings"
 
-	gjeval "github.com/dosco/graphjin/agent/v3/eval"
+	gjeval "github.com/dosco/graphjin/agent/v4/eval"
 )
 
 const (

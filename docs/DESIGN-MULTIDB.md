@@ -1,5 +1,7 @@
 # Multi-Database Support Design
 
+> Historical design for version 3. DeepORG 4 starts with a new database and uses `sources` for every provider. See the [configuration reference](../CONFIG.md) for current instructions.
+
 This document describes the design for supporting multiple databases within a single GraphJin instance, enabling polyglot data architectures where data can be fetched from PostgreSQL, MySQL, SQLite, MongoDB, and other supported databases in a single GraphQL query.
 
 > **Implementation Note**: The recommended approach extends the existing remote join infrastructure for both root-level parallel queries and hierarchical cross-DB relationships. See [Critical Architecture Insights](#critical-architecture-insights) for details.

@@ -198,68 +198,6 @@ func createDatabaseOnServer(dbType, host string, port int, user, password, dbNam
 	}
 }
 
-// testDatabaseConnection tests connectivity to a database server using explicit params.
-// Returns the list of databases found on the server (if any) and any error.
-func testDatabaseConnection(dbType, host string, port int, user, password, dbName, connString string) ([]string, error) {
-	dbType = strings.ToLower(dbType)
-
-	// SQLite: just check the file exists (or will be created)
-	if dbType == "sqlite" {
-		return nil, nil
-	}
-
-	// If a connection string is provided, test using that directly.
-	if strings.TrimSpace(connString) != "" {
-		if dbType == "mongodb" {
-			names, err := probeMongoDB(connString)
-			return names, err
-		}
-
-		driverName := driverForType(dbType)
-		if dbType != "snowflake" && driverName == dbType {
-			driverName = ""
-		}
-		if driverName == "" {
-			return nil, fmt.Errorf("unsupported database type: %s", dbType)
-		}
-
-		sqlDB, err := tryConnect(driverName, connString, 10*time.Second)
-		if err != nil {
-			return nil, err
-		}
-		defer sqlDB.Close()
-
-		names, _ := listDatabaseNames(sqlDB, dbType)
-		return names, nil
-	}
-
-	// MongoDB: use native driver
-	if dbType == "mongodb" {
-		connString := fmt.Sprintf("mongodb://%s:%d/?timeoutMS=3000", host, port)
-		if user != "" {
-			connString = fmt.Sprintf("mongodb://%s:%s@%s:%d/?timeoutMS=3000",
-				user, password, host, port)
-		}
-		names, err := probeMongoDB(connString)
-		return names, err
-	}
-
-	// SQL databases
-	driverName, connString := buildProbeConnString(dbType, host, port, "", user, password, "tcp", dbName)
-	if connString == "" {
-		return nil, fmt.Errorf("unsupported database type: %s", dbType)
-	}
-
-	sqlDB, err := tryConnect(driverName, connString, 10*time.Second)
-	if err != nil {
-		return nil, err
-	}
-	defer sqlDB.Close()
-
-	names, _ := listDatabaseNames(sqlDB, dbType)
-	return names, nil
-}
-
 func createOracleDB(ctx context.Context, db *sql.DB, dbName string) error {
 	upperName := strings.ToUpper(dbName)
 	quoted := `"` + strings.ReplaceAll(upperName, `"`, `""`) + `"`

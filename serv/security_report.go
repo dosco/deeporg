@@ -1,24 +1,17 @@
 package serv
 
 import (
-	"bytes"
 	"fmt"
 	"net/url"
-	"os"
-	"path/filepath"
 	"sort"
 	"strings"
 
-	"github.com/dosco/graphjin/core/v3"
-	"github.com/dosco/graphjin/core/v3/featurecap"
-	"github.com/dosco/graphjin/core/v3/sourcecap"
-	"github.com/dosco/graphjin/serv/v3/internal/util"
-	"github.com/spf13/viper"
+	"github.com/dosco/graphjin/core/v4"
+	"github.com/dosco/graphjin/core/v4/featurecap"
+	"github.com/dosco/graphjin/core/v4/sourcecap"
 )
 
 const (
-	modeDev     = "dev"
-	modeProd    = "prod"
 	modeAgentic = "agentic"
 
 	securityKindSummary = "summary"
@@ -28,10 +21,9 @@ const (
 	securityScopeRuntime = "runtime"
 	securityScopeConfig  = "config"
 
-	securityStatusPass      = "pass"
-	securityStatusFinding   = "finding"
-	securityStatusInfo      = "info"
-	securityStatusLoadError = "load_error"
+	securityStatusPass    = "pass"
+	securityStatusFinding = "finding"
+	securityStatusInfo    = "info"
 
 	securityEffectiveAllow     = "allow"
 	securityEffectiveBlock     = "block"
@@ -40,13 +32,11 @@ const (
 )
 
 type securityPolicyEval struct {
-	ID               string
-	Scope            string
-	ConfigID         string
-	ConfigName       string
-	ConfigFile       string
-	ConfigPath       string
-	ConfigInherits   string
+	ID         string
+	Scope      string
+	ConfigID   string
+	ConfigName string
+
 	ConfigActive     bool
 	Layer            string
 	Source           string
@@ -84,20 +74,17 @@ type securityPolicyEval struct {
 }
 
 type securityReportContext struct {
-	Service        *graphjinService
-	Conf           *Config
-	Scope          string
-	ConfigID       string
-	ConfigName     string
-	ConfigFile     string
-	ConfigPath     string
-	ConfigInherits string
-	ConfigActive   bool
-	Mode           string
-	IDPrefix       string
-	SummaryID      string
-	Runtime        bool
-	LoadErr        error
+	Service    *graphjinService
+	Conf       *Config
+	Scope      string
+	ConfigID   string
+	ConfigName string
+
+	ConfigActive bool
+	Mode         string
+	IDPrefix     string
+	SummaryID    string
+	Runtime      bool
 }
 
 func securityNanoRows(s *graphjinService) []core.NanoRow {
@@ -106,10 +93,6 @@ func securityNanoRows(s *graphjinService) []core.NanoRow {
 
 	rows := make([]core.NanoRow, 0, len(contexts)*24)
 	for _, ctx := range contexts {
-		if ctx.LoadErr != nil {
-			rows = append(rows, securityConfigLoadErrorRow(ctx, now))
-			continue
-		}
 		policies := securityPolicyEvaluationsForContext(ctx)
 		policyRows := make([]core.NanoRow, 0, len(policies))
 		for _, policy := range policies {
@@ -137,7 +120,6 @@ func securityNanoRows(s *graphjinService) []core.NanoRow {
 
 func securityReportContexts(s *graphjinService, now string) []securityReportContext {
 	ctxs := []securityReportContext{securityRuntimeContext(s, now)}
-	ctxs = append(ctxs, securityConfigAuditContexts(s)...)
 	return ctxs
 }
 
@@ -148,260 +130,17 @@ func securityRuntimeContext(s *graphjinService, _ string) securityReportContext 
 	}
 	mode := effectiveMode(conf)
 	return securityReportContext{
-		Service:      s,
-		Conf:         conf,
-		Scope:        securityScopeRuntime,
-		ConfigID:     "active",
-		ConfigName:   securityConfigDisplayName(conf, "active"),
-		ConfigFile:   securityActiveConfigFile(conf),
-		ConfigPath:   securityConfigPath(conf),
+		Service:    s,
+		Conf:       conf,
+		Scope:      securityScopeRuntime,
+		ConfigID:   "active",
+		ConfigName: securityConfigDisplayName(conf, "active"),
+
 		ConfigActive: true,
 		Mode:         mode,
 		SummaryID:    "summary",
 		Runtime:      true,
 	}
-}
-
-func securityConfigAuditContexts(s *graphjinService) []securityReportContext {
-	if s == nil || s.conf() == nil {
-		return nil
-	}
-	configPath := securityConfigPath(s.conf())
-	files, err := securityConfigFileNames(s)
-	if err != nil {
-		return []securityReportContext{{
-			Scope:      securityScopeConfig,
-			ConfigID:   "config_scan",
-			ConfigName: "config scan",
-			ConfigPath: configPath,
-			Mode:       effectiveMode(s.conf()),
-			IDPrefix:   "config:config_scan:",
-			SummaryID:  "config:config_scan:summary",
-			LoadErr:    err,
-		}}
-	}
-	ctxs := make([]securityReportContext, 0, len(files))
-	activeFile := filepath.Base(securityActiveConfigFile(s.conf()))
-	for _, file := range files {
-		conf, inherited, err := readSecurityConfigFile(file, configPath, s.fs)
-		id := securityConfigID(file)
-		ctx := securityReportContext{
-			Conf:           conf,
-			Scope:          securityScopeConfig,
-			ConfigID:       id,
-			ConfigName:     securityConfigDisplayName(conf, id),
-			ConfigFile:     file,
-			ConfigPath:     configPath,
-			ConfigInherits: inherited,
-			ConfigActive:   activeFile != "" && strings.EqualFold(filepath.Base(file), activeFile),
-			Mode:           effectiveMode(conf),
-			IDPrefix:       "config:" + securityIDPart(id) + ":",
-			SummaryID:      "config:" + securityIDPart(id) + ":summary",
-			LoadErr:        err,
-		}
-		if err == nil {
-			ctx.Mode = effectiveMode(conf)
-			ctx.ConfigName = securityConfigDisplayName(conf, id)
-		}
-		ctxs = append(ctxs, ctx)
-	}
-	sort.SliceStable(ctxs, func(i, j int) bool {
-		return ctxs[i].ConfigID < ctxs[j].ConfigID
-	})
-	return ctxs
-}
-
-func securityConfigFileNames(s *graphjinService) ([]string, error) {
-	if s != nil && s.fs != nil {
-		files, err := s.fs.List(".")
-		if err != nil {
-			return nil, err
-		}
-		return filterSecurityConfigFiles(files), nil
-	}
-	configPath := "."
-	if s != nil && s.conf() != nil {
-		configPath = securityConfigPath(s.conf())
-	}
-	entries, err := os.ReadDir(configPath)
-	if err != nil {
-		return nil, err
-	}
-	files := make([]string, 0, len(entries))
-	for _, entry := range entries {
-		if !entry.IsDir() {
-			files = append(files, entry.Name())
-		}
-	}
-	return filterSecurityConfigFiles(files), nil
-}
-
-func filterSecurityConfigFiles(files []string) []string {
-	out := make([]string, 0, len(files))
-	for _, file := range files {
-		switch strings.ToLower(filepath.Ext(file)) {
-		case ".yml", ".yaml", ".json", ".toml":
-			out = append(out, file)
-		}
-	}
-	sort.Strings(out)
-	return out
-}
-
-func readSecurityConfigFile(file, configPath string, fs core.FS) (*Config, string, error) {
-	if fs == nil {
-		conf, err := ReadInConfig(filepath.Join(configPath, file))
-		if err != nil {
-			return nil, "", err
-		}
-		inherited := ""
-		if conf != nil && conf.viper != nil {
-			inherited = conf.viper.GetString("inherits")
-		}
-		if err := prepareSecurityAuditConfig(conf); err != nil {
-			return conf, inherited, err
-		}
-		return conf, inherited, nil
-	}
-
-	v, inherited, err := readSecurityViperFromFS(file, fs)
-	if err != nil {
-		return nil, inherited, err
-	}
-	for _, e := range os.Environ() {
-		if strings.HasPrefix(e, "GJ_") || strings.HasPrefix(e, "SJ_") {
-			kv := strings.SplitN(e, "=", 2)
-			util.SetKeyValue(v, kv[0], kv[1])
-		}
-	}
-	conf := &Config{viper: v}
-	conf.ConfigPath = configPath
-	if err := normalizeCatalogAutoBools(v); err != nil {
-		return conf, inherited, err
-	}
-	if err := v.Unmarshal(conf, capabilityMapDecodeOption()); err != nil {
-		return conf, inherited, fmt.Errorf("failed to decode config, %v", err)
-	}
-	conf.ConfigPath = configPath
-	if err := prepareSecurityAuditConfig(conf); err != nil {
-		return conf, inherited, err
-	}
-	return conf, inherited, nil
-}
-
-func readSecurityViperFromFS(file string, fs core.FS) (*viper.Viper, string, error) {
-	data, err := fs.Get(file)
-	if err != nil {
-		return nil, "", err
-	}
-	child := newViperWithDefaults()
-	child.SetConfigType(securityConfigType(file))
-	if err := child.ReadConfig(bytes.NewReader(data)); err != nil {
-		return nil, "", err
-	}
-	inherited := strings.TrimSpace(child.GetString("inherits"))
-	if inherited == "" {
-		return child, "", nil
-	}
-
-	parentFile, parentData, err := readInheritedConfigFile(inherited, fs)
-	if err != nil {
-		return nil, inherited, err
-	}
-	parent := newViperWithDefaults()
-	parent.SetConfigType(securityConfigType(parentFile))
-	if err := parent.ReadConfig(bytes.NewReader(parentData)); err != nil {
-		return nil, inherited, err
-	}
-	if parentInherited := strings.TrimSpace(parent.GetString("inherits")); parentInherited != "" {
-		return nil, inherited, fmt.Errorf("inherited config '%s' cannot itself inherit '%s'", inherited, parentInherited)
-	}
-	parent.SetConfigType(securityConfigType(file))
-	if err := parent.MergeConfig(bytes.NewReader(data)); err != nil {
-		return nil, inherited, err
-	}
-	return parent, inherited, nil
-}
-
-// readInheritedConfigFile reads the config an `inherits:` names. Like the
-// server's own loader, a name without an extension ("inherits: dev") means
-// the config file of that name with any supported extension.
-func readInheritedConfigFile(name string, fs core.FS) (string, []byte, error) {
-	if filepath.Ext(name) != "" {
-		data, err := fs.Get(name)
-		return name, data, err
-	}
-	var firstErr error
-	for _, ext := range []string{".yml", ".yaml", ".json", ".toml"} {
-		data, err := fs.Get(name + ext)
-		if err == nil {
-			return name + ext, data, nil
-		}
-		if firstErr == nil {
-			firstErr = err
-		}
-	}
-	return name, nil, fmt.Errorf("inherited config '%s' not found: %w", name, firstErr)
-}
-
-func securityConfigType(file string) string {
-	ext := strings.TrimPrefix(strings.ToLower(filepath.Ext(file)), ".")
-	if ext == "yml" {
-		return "yaml"
-	}
-	return ext
-}
-
-func prepareSecurityAuditConfig(conf *Config) error {
-	if conf == nil {
-		return nil
-	}
-	if err := validateServiceIsSourcesUsedConfig(conf); err != nil {
-		return err
-	}
-	applySourceCapabilitySourceDefaults(conf)
-	if err := normalizeServiceSources(conf); err != nil {
-		return err
-	}
-	if conf.DBType == "" {
-		conf.DBType = conf.DB.Type
-	}
-	if conf.Auth.Type == "" || conf.Auth.Type == "none" {
-		conf.DefaultBlock = false
-	}
-	conf.Core.Production = conf.Serv.Production
-	applySecurityDevMCPDefaults(conf)
-	applySourceCapabilityMCPDefaults(conf)
-	return nil
-}
-
-func applySecurityDevMCPDefaults(conf *Config) {
-	if conf == nil || conf.Serv.Production || conf.mcpDisabled() || conf.viper == nil {
-		return
-	}
-	defaults := map[string]*bool{
-		"mcp.allow_raw_queries":        &conf.MCP.AllowRawQueries,
-		"mcp.allow_mutations":          &conf.MCP.AllowMutations,
-		"mcp.allow_schema_reload":      &conf.MCP.AllowSchemaReload,
-		"mcp.allow_schema_updates":     &conf.MCP.AllowSchemaUpdates,
-		"mcp.allow_workflow_updates":   &conf.MCP.AllowWorkflowUpdates,
-		"mcp.allow_workflow_execution": &conf.MCP.AllowWorkflowExecution,
-		"mcp.allow_dev_tools":          &conf.MCP.AllowDevTools,
-	}
-	for key, target := range defaults {
-		if !conf.viper.IsSet(key) {
-			*target = true
-		}
-	}
-}
-
-func securityConfigID(file string) string {
-	base := strings.TrimSpace(filepath.Base(file))
-	ext := filepath.Ext(base)
-	if ext != "" {
-		base = strings.TrimSuffix(base, ext)
-	}
-	return securityIDPart(base)
 }
 
 func securityConfigDisplayName(conf *Config, fallback string) string {
@@ -414,45 +153,7 @@ func securityConfigDisplayName(conf *Config, fallback string) string {
 	return "active"
 }
 
-func securityConfigPath(conf *Config) string {
-	if conf == nil {
-		return "."
-	}
-	if strings.TrimSpace(conf.Serv.ConfigPath) != "" {
-		return strings.TrimSpace(conf.Serv.ConfigPath)
-	}
-	if strings.TrimSpace(conf.ConfigPath) != "" {
-		return strings.TrimSpace(conf.ConfigPath)
-	}
-	return "."
-}
-
-func securityActiveConfigFile(conf *Config) string {
-	if conf == nil || conf.viper == nil {
-		return ""
-	}
-	if file := strings.TrimSpace(conf.viper.ConfigFileUsed()); file != "" {
-		return file
-	}
-	return ""
-}
-
-func effectiveMode(conf *Config) string {
-	if conf != nil {
-		switch strings.ToLower(strings.TrimSpace(conf.Core.Mode)) {
-		case "dev", "development":
-			return modeDev
-		case "api", "prod", "production":
-			return modeProd
-		case "agent", "agentic":
-			return modeAgentic
-		}
-		if conf.Serv.Production || conf.Core.Production {
-			return modeProd
-		}
-	}
-	return modeDev
-}
+func effectiveMode(_ *Config) string { return modeAgentic }
 
 func securityPolicyEvaluationsForContext(ctx securityReportContext) []securityPolicyEval {
 	conf := ctx.Conf
@@ -460,8 +161,7 @@ func securityPolicyEvaluationsForContext(ctx securityReportContext) []securityPo
 	if mode == "" {
 		mode = effectiveMode(conf)
 	}
-	production := conf != nil && (conf.Serv.Production || conf.Core.Production)
-	prodSecurity := production && conf != nil && !conf.Core.DisableProdSecurity
+
 	mcpEnabled := conf != nil && !conf.mcpDisabled()
 	systemControlPlane := conf != nil && conf.systemControlPlaneEnabled()
 	workflowsEnabled := conf != nil && conf.workflowsEnabled()
@@ -477,48 +177,39 @@ func securityPolicyEvaluationsForContext(ctx securityReportContext) []securityPo
 	rows := []securityPolicyEval{
 		newSecurityPolicy(mode, "core.app_data", "core", "app", "database", "app_data", "query",
 			"Application data access",
-			"Application data remains governed by table roles, allow-list behavior, and data-source read_only settings.",
-			defaultAllow(mode, true, true, true), conf != nil,
-			"databases/sources/roles", securityConfiguredDatabaseSummary(conf),
+			"Application data remains governed by table roles, row filters, and data-source read_only settings.",
+			true, conf != nil,
+			"sources[].access", securityConfiguredDatabaseSummary(conf),
 			false, "medium",
-			"The app data plane is expected to stay available in all modes while production protections are enforced separately.",
+			"The account member's permissions determine which data a query can read or change.",
 			"Use table role filters/blocklists/read_only settings for app data restrictions."),
 		newSecurityPolicy(mode, "core.dynamic_graphql", "core", "system", featurecap.KindSystem, "dynamic_graphql", "query",
 			"Dynamic GraphQL queries",
-			"Controls whether raw client GraphQL can compile outside the allow-list.",
-			defaultAllow(mode, true, false, true), !prodSecurity,
-			"disable_production_security", fmt.Sprint(conf != nil && conf.Core.DisableProdSecurity),
-			configBoolExplicit(conf, "disable_production_security"), "critical",
-			"Production deployments should enforce the allow-list for app data. Agentic deployments run queries the agent writes, so the allow-list does not apply there; sign-in, roles and filters govern access.",
-			"Enable production mode and keep disable_production_security false."),
+			"Queries compile at execution time within the caller's account.",
+			true, true,
+			"", "", false, "critical",
+			"Authenticated members can run dynamic operations within their grants.",
+			"Restrict source access, roles and row filters."),
 		newSecurityPolicy(mode, "core.anonymous_access", "core", "system", featurecap.KindSystem, "anonymous_access", "query",
 			"Anonymous app access",
-			"Controls whether unauthenticated requests can use the anonymous role by default.",
-			defaultAllow(mode, true, false, false), conf != nil && !conf.DefaultBlock,
-			"default_block", fmt.Sprint(conf != nil && conf.DefaultBlock),
-			configBoolExplicit(conf, "default_block"), "high",
-			"Prod and agentic deployments are intended for authenticated users; anonymous access broadens every exposed surface.",
-			"Configure authentication and keep default_block true unless anonymous access is a deliberate public API requirement."),
-		newSecurityPolicy(mode, "core.introspection", "core", "system", featurecap.KindSystem, "introspection", "read",
-			"GraphQL introspection export",
-			"Controls whether GraphJin writes an introspection JSON file at startup.",
-			defaultAllow(mode, true, false, false), conf != nil && !production && conf.Core.EnableIntrospection,
-			"enable_introspection", fmt.Sprint(conf != nil && conf.Core.EnableIntrospection),
-			configBoolExplicit(conf, "enable_introspection"), "medium",
-			"Introspection metadata can reveal schema shape and should stay off outside development.",
-			"Keep enable_introspection disabled in prod and agentic modes."),
+			"Checks whether the server requires verified sign-in.",
+			false, conf != nil && !conf.AuthFailBlock && !conf.DefaultBlock,
+			"auth_fail_block", fmt.Sprint(conf != nil && conf.AuthFailBlock),
+			configBoolExplicit(conf, "auth_fail_block"), "high",
+			"Each request needs a verified user and an account.",
+			"Require authentication and account membership."),
 		newSecurityPolicy(mode, "serve.catalog_read", "serve", featurecap.KindSystem, featurecap.KindSystem, "catalog", "read",
 			"Catalog read access",
 			"Controls whether normal authenticated users can read gj_catalog for schema and workflow discovery.",
 			featureCapabilityDefault(mode, featurecap.KindSystem, featurecap.KeyCatalogRead), securitySystemReadAllowed(conf, "gj_catalog", mode, "user", catalogEnabled),
 			securitySourceCapabilityOverrideKey(conf, featurecap.KindSystem, featurecap.KeyCatalogRead, "roles[user].tables.gj_catalog.query.block"), securitySystemReadOverrideValue(conf, "user", "gj_catalog", featurecap.KindSystem, featurecap.KeyCatalogRead),
 			securitySystemReadExplicit(conf, "user", "gj_catalog", featurecap.KindSystem, featurecap.KeyCatalogRead), "medium",
-			"Catalog discovery is the read-only GraphJin discovery surface. Dev mode leaves it open; agentic mode gives it to signed-in users.",
+			"Signed-in members can discover the schema and capabilities available to them.",
 			"Restrict gj_catalog further only when some signed-in users must not see schema and capability discovery."),
 		newSecurityPolicy(mode, "serve.catalog_read_anon", "serve", "system", featurecap.KindSystem, "catalog", "read",
 			"Anonymous catalog read access",
 			"Controls whether unauthenticated users can read gj_catalog.",
-			defaultAllow(mode, true, false, false), securitySystemReadAllowed(conf, "gj_catalog", mode, "anon", catalogEnabled),
+			false, securitySystemReadAllowed(conf, "gj_catalog", mode, "anon", catalogEnabled),
 			"roles[anon].tables.gj_catalog.query.block", securityRoleQueryValue(conf, "anon", "gj_catalog"),
 			securityRoleTableExplicit(conf, "anon", "gj_catalog"), "high",
 			"Anonymous gj_catalog access exposes bounded schema, capability, and workflow-discovery metadata.",
@@ -550,7 +241,7 @@ func securityPolicyEvaluationsForContext(ctx securityReportContext) []securityPo
 		newSecurityPolicy(mode, "serve.runtime_read_anon", "serve", featurecap.KindSystem, featurecap.KindSystem, "runtime", "read",
 			"Anonymous runtime status read access",
 			"Controls whether unauthenticated users can read gj_runtime.",
-			mode == modeDev, securitySystemReadAllowed(conf, "gj_runtime", mode, "anon", runtimeRegistered),
+			false, securitySystemReadAllowed(conf, "gj_runtime", mode, "anon", runtimeRegistered),
 			"roles[anon].tables.gj_runtime.query.block", securityRoleQueryValue(conf, "anon", "gj_runtime"),
 			securityRoleTableExplicit(conf, "anon", "gj_runtime"), "high",
 			"Runtime state can reveal degraded infrastructure components.",
@@ -566,7 +257,7 @@ func securityPolicyEvaluationsForContext(ctx securityReportContext) []securityPo
 		newSecurityPolicy(mode, "serve.workflow_execution_read", "serve", "workflows", featurecap.KindWorkflows, "workflow_execution", "read",
 			"Workflow execution read access",
 			"Controls whether normal authenticated users can query gj_workflow_execution as a read root.",
-			defaultAllow(mode, false, false, false), securitySystemReadAllowed(conf, "gj_workflow_execution", mode, "user", workflowsEnabled),
+			false, securitySystemReadAllowed(conf, "gj_workflow_execution", mode, "user", workflowsEnabled),
 			"roles[user].tables.gj_workflow_execution.query.block", securityRoleQueryValue(conf, "user", "gj_workflow_execution"),
 			securityRoleTableExplicit(conf, "user", "gj_workflow_execution"), "medium",
 			"Workflow execution is an insert-shaped action and does not store durable run history.",
@@ -574,7 +265,7 @@ func securityPolicyEvaluationsForContext(ctx securityReportContext) []securityPo
 		newSecurityPolicy(mode, "serve.config_write", "serve", featurecap.KindSystem, featurecap.KindSystem, "config", "write",
 			"Config writes",
 			"An admin may change GraphJin configuration through gj_config; an agent or an MCP client on a deployed server only proposes a change, held for an admin's approval.",
-			defaultAllow(mode, true, false, true), systemControlPlane && !configReadOnly,
+			true, systemControlPlane && !configReadOnly,
 			"", "", false, "high",
 			"Config writes can alter databases, roles, and control-plane permissions.",
 			"Keep gj_config admin-only in system.root_access; review held configuration changes before approving them."),
@@ -597,19 +288,11 @@ func securityPolicyEvaluationsForContext(ctx securityReportContext) []securityPo
 		newSecurityPolicy(mode, "serve.workflow_execute_anon", "serve", "workflows", featurecap.KindWorkflows, "workflow", "execute",
 			"Anonymous workflow execution",
 			"Controls unauthenticated gj_workflow_execution insert mutations.",
-			defaultAllow(mode, true, false, false), securityWorkflowExecutionInsertAllowed(conf, mode, "anon", workflowsEnabled, workflowExecutionReadOnly),
+			false, securityWorkflowExecutionInsertAllowed(conf, mode, "anon", workflowsEnabled, workflowExecutionReadOnly),
 			"roles[anon].tables.gj_workflow_execution.insert.block", securityRoleMutationValue(conf, "anon", "gj_workflow_execution", "insert"),
 			securityRoleTableExplicit(conf, "anon", "gj_workflow_execution"), "critical",
 			"Approved agentic workflow execution is for authenticated company users; anonymous execution can run code without accountability.",
 			"Keep anon gj_workflow_execution insert blocked and authenticate agentic users."),
-		newSecurityPolicy(mode, "serve.legacy_execute_workflow_tool", "serve", "system", featurecap.KindSystem, "legacy_workflow_execution", "execute",
-			"Legacy workflow execution config",
-			"mcp.allow_workflow_execution is retained for compatibility; MCP no longer registers execute_workflow. GraphQL gj_workflow_execution is controlled by the workflow feature capability and root access policy.",
-			defaultAllow(mode, true, false, false), false,
-			"mcp.allow_workflow_execution", fmt.Sprint(conf != nil && conf.MCP.AllowWorkflowExecution),
-			mcpBoolExplicit(conf, "mcp.allow_workflow_execution", conf != nil && conf.MCP.AllowWorkflowExecution), "medium",
-			"Legacy MCP execution has been removed; use catalog-discovered GraphQL control-plane mutations.",
-			"Use gj_workflow_execution with authenticated users and read_only policy controls."),
 		newSecurityPolicy(mode, "serve.schema_reload", "serve", featurecap.KindSystem, featurecap.KindSystem, "schema", "reload",
 			"Schema reload",
 			"Controls MCP schema reload operations.",
@@ -640,8 +323,8 @@ func securityPolicyEvaluationsForContext(ctx securityReportContext) []securityPo
 			featureCapabilityDefault(mode, featurecap.KindSystem, featurecap.KeyRawGraphQLQuery), mcpEnabled && securitySourceCapabilityOrFallback(conf, featurecap.KindSystem, featurecap.KeyRawGraphQLQuery, conf != nil && conf.MCP.AllowRawQueries),
 			securitySourceCapabilityOverrideKey(conf, featurecap.KindSystem, featurecap.KeyRawGraphQLQuery, "mcp.allow_raw_queries"), securitySourceOrFallbackValue(conf, featurecap.KindSystem, featurecap.KeyRawGraphQLQuery, conf != nil && conf.MCP.AllowRawQueries),
 			securitySourceOrFallbackExplicit(conf, featurecap.KindSystem, featurecap.KeyRawGraphQLQuery, mcpBoolExplicit(conf, "mcp.allow_raw_queries", conf != nil && conf.MCP.AllowRawQueries)), "medium",
-			"Raw GraphQL should not bypass production allow-list expectations.",
-			"Prefer catalog-guided saved workflows or production allow-listed operations."),
+			"Raw GraphQL still requires source and role permissions.",
+			"Review the permissions granted to MCP clients."),
 		newSecurityPolicy(mode, "serve.raw_mutations", "serve", featurecap.KindSystem, featurecap.KindSystem, "raw_graphql", "mutate",
 			"MCP raw GraphQL mutations",
 			"Controls compatibility MCP tools that can submit arbitrary GraphQL mutations.",
@@ -649,35 +332,27 @@ func securityPolicyEvaluationsForContext(ctx securityReportContext) []securityPo
 			securitySourceCapabilityOverrideKey(conf, featurecap.KindSystem, featurecap.KeyRawGraphQLMutate, "mcp.allow_mutations"), securitySourceOrFallbackValue(conf, featurecap.KindSystem, featurecap.KeyRawGraphQLMutate, conf != nil && conf.MCP.AllowMutations),
 			securitySourceOrFallbackExplicit(conf, featurecap.KindSystem, featurecap.KeyRawGraphQLMutate, mcpBoolExplicit(conf, "mcp.allow_mutations", conf != nil && conf.MCP.AllowMutations)), "high",
 			"Raw mutations can bypass the intended workflow/catalog action path.",
-			"Disable raw MCP mutations outside dev; expose approved mutations as saved operations or workflows."),
-		newSecurityPolicy(mode, "serve.legacy_discovery", "serve", featurecap.KindSystem, featurecap.KindSystem, "legacy_discovery", "read",
-			"Legacy MCP discovery",
-			"Controls older MCP discovery tools and legacy helper endpoints.",
-			featureCapabilityDefault(mode, featurecap.KindSystem, featurecap.KeyLegacyDiscoveryRead), mcpEnabled && conf != nil && conf.legacyMCPToolsEnabled(),
-			securitySourceCapabilityOverrideKey(conf, featurecap.KindSystem, featurecap.KeyLegacyDiscoveryRead, "mcp.legacy_discovery"), securitySourceOrFallbackValue(conf, featurecap.KindSystem, featurecap.KeyLegacyDiscoveryRead, conf != nil && conf.MCP.LegacyDiscovery),
-			securitySourceOrFallbackExplicit(conf, featurecap.KindSystem, featurecap.KeyLegacyDiscoveryRead, mcpBoolExplicit(conf, "mcp.legacy_discovery", conf != nil && conf.MCP.LegacyDiscovery)), "medium",
-			"Legacy discovery can expose broader schema and helper surfaces than the catalog-first path.",
-			"Prefer gj_catalog for discovery and enable legacy discovery only for compatible clients."),
+			"Use approved workflows for changes that require review."),
 		newSecurityPolicy(mode, "serve.web_ui", "serve", "system", featurecap.KindSystem, "admin_ui", "read",
 			"Web UI",
 			"Controls the built-in GraphJin Console HTTP surface.",
-			defaultAllow(mode, true, false, true), conf != nil && conf.Serv.WebUI,
+			true, conf != nil && conf.Serv.WebUI,
 			"web_ui", fmt.Sprint(conf != nil && conf.Serv.WebUI),
 			configBoolExplicit(conf, "web_ui"), "medium",
-			"The console is expected in dev and governed agentic deployments; strict prod remains opt-in.",
+			"The console gives signed-in users access to their accounts.",
 			"Keep web_ui false in prod unless the console is intentionally exposed behind authentication."),
 		newSecurityPolicy(mode, "serve.cors_wildcard", "serve", "system", featurecap.KindSystem, "cors", "allow",
 			"Wildcard CORS origins",
 			"Controls whether HTTP CORS allows every origin.",
-			defaultAllow(mode, true, false, false), corsWildcard,
+			false, corsWildcard,
 			"cors_allowed_origins", strings.Join(confAllowedOrigins(conf), ","),
 			configBoolExplicit(conf, "cors_allowed_origins"), "medium",
 			"Wildcard CORS increases browser-origin exposure for authenticated APIs.",
-			"Set cors_allowed_origins to the exact application origins in prod and agentic deployments."),
+			"Set cors_allowed_origins to the exact origins of your applications."),
 		newSecurityPolicy(mode, "core.log_vars", "core", "system", featurecap.KindSystem, "request_variables", "log",
 			"Variable logging",
 			"Controls whether GraphQL variables are logged.",
-			defaultAllow(mode, true, false, false), conf != nil && conf.Core.LogVars,
+			false, conf != nil && conf.Core.LogVars,
 			"log_vars", fmt.Sprint(conf != nil && conf.Core.LogVars),
 			configBoolExplicit(conf, "log_vars"), "high",
 			"Variables can contain user data, tokens, or secrets.",
@@ -685,7 +360,7 @@ func securityPolicyEvaluationsForContext(ctx securityReportContext) []securityPo
 		newSecurityPolicy(mode, "serve.tracing", "serve", "system", featurecap.KindSystem, "tracing", "emit",
 			"Request tracing",
 			"Controls whether service request tracing is enabled.",
-			defaultAllow(mode, true, true, true), conf != nil && conf.Serv.EnableTracing,
+			true, conf != nil && conf.Serv.EnableTracing,
 			"enable_tracing", fmt.Sprint(conf != nil && conf.Serv.EnableTracing),
 			configBoolExplicit(conf, "enable_tracing"), "low",
 			"Tracing is acceptable when exporters and payloads are configured to avoid sensitive data.",
@@ -693,7 +368,7 @@ func securityPolicyEvaluationsForContext(ctx securityReportContext) []securityPo
 		newSecurityPolicy(mode, "serve.uploads", "serve", "system", featurecap.KindSystem, "uploads", "write",
 			"Multipart uploads",
 			"Controls multipart GraphQL upload support.",
-			defaultAllow(mode, true, false, false), uploadEnabled,
+			false, uploadEnabled,
 			"uploads.enabled", fmt.Sprint(uploadEnabled),
 			configBoolExplicit(conf, "uploads.enabled"), "medium",
 			"Uploads add file parsing, storage, and size-limit risk to the GraphQL endpoint.",
@@ -719,7 +394,7 @@ func securityPolicyEvaluationsForContext(ctx securityReportContext) []securityPo
 		if rows[i].Confidence == "" {
 			rows[i].Confidence = "high"
 		}
-		rows[i].Evidence = securityEvidence(rows[i], production, prodSecurity)
+		rows[i].Evidence = securityEvidence(rows[i])
 		rows[i].Details = securityPolicyDetails(rows[i])
 		rows[i].Safety = map[string]any{
 			"default_effective": rows[i].DefaultEffective,
@@ -908,7 +583,7 @@ func securitySourcePolicyEvaluations(conf *Config, mode string) []securityPolicy
 			name = kind
 		}
 		for _, def := range sourcecap.Definitions(kind) {
-			defaultAllowed := def.Default(mode)
+			defaultAllowed := def.DefaultAgentic
 			configuredAllowed, explicit := conf.sourceCapabilityForSource(source, def.Key)
 			effectiveAllowed := configuredAllowed
 			readOnlyBlocked := sourceCapabilityReadOnlyBlocked(source, def.Key)
@@ -941,47 +616,30 @@ func securitySourcePolicyEvaluations(conf *Config, mode string) []securityPolicy
 			rows = append(rows, policy)
 		}
 	}
-	if conf.Core.IsSourcesUsed() {
-		for _, kind := range featurecap.Kinds() {
-			for _, def := range featurecap.Definitions(kind) {
-				effective := conf.effectiveFeatureCapability(kind, def.Key)
-				value, explicit := conf.featureCapabilityConfigured(kind, def.Key)
-				if !explicit {
-					value = effective
-				}
-				policy := newSecurityPolicy(mode, "feature."+securityIDPart(kind)+"."+securityIDPart(def.Key), "core", kind, kind, def.Key, def.Action,
-					fmt.Sprintf("%s %s", kind, def.Key), def.Summary,
-					def.Default(mode), effective,
-					fmt.Sprintf("%s.capabilities.%s", kind, def.Key), fmt.Sprint(value),
-					explicit, def.Severity, def.Reason, def.Recommendation)
-				policy.Details = map[string]any{"provenance": "mode_default"}
-				if explicit {
-					policy.Details["provenance"] = "config_override"
-				}
-				rows = append(rows, policy)
+	for _, kind := range featurecap.Kinds() {
+		for _, def := range featurecap.Definitions(kind) {
+			effective := conf.effectiveFeatureCapability(kind, def.Key)
+			value, explicit := conf.featureCapabilityConfigured(kind, def.Key)
+			if !explicit {
+				value = effective
 			}
+			policy := newSecurityPolicy(mode, "feature."+securityIDPart(kind)+"."+securityIDPart(def.Key), "core", kind, kind, def.Key, def.Action,
+				fmt.Sprintf("%s %s", kind, def.Key), def.Summary,
+				def.DefaultAgentic, effective,
+				fmt.Sprintf("%s.capabilities.%s", kind, def.Key), fmt.Sprint(value),
+				explicit, def.Severity, def.Reason, def.Recommendation)
+			policy.Details = map[string]any{"provenance": "mode_default"}
+			if explicit {
+				policy.Details["provenance"] = "config_override"
+			}
+			rows = append(rows, policy)
 		}
-		return rows
-	}
-	for name, dbConf := range conf.Core.Databases {
-		if !strings.EqualFold(dbConf.Type, "codesql") {
-			continue
-		}
-		id := "database." + securityIDPart(name) + ".write"
-		rows = append(rows, newSecurityPolicy(mode, id, "core", name, sourcecap.KindCode, sourcecap.KeyCodeWrite, sourcecap.ActionWrite,
-			fmt.Sprintf("%s CodeSQL writes", name),
-			"Controls write/watch behavior for the CodeSQL database.",
-			defaultAllow(mode, true, false, false), !dbConf.ReadOnly,
-			"databases[].read_only", fmt.Sprint(dbConf.ReadOnly),
-			true, "high",
-			"CodeSQL indexes source code and should be read-only outside development unless a trusted agent is editing code.",
-			"Set read_only: true on production and agentic CodeSQL databases unless source mutation is explicitly needed."))
 	}
 	return rows
 }
 
 func securitySourceAccessPolicyEvaluations(conf *Config, mode string) []securityPolicyEval {
-	if conf == nil || !conf.Core.IsSourcesUsed() {
+	if conf == nil {
 		return nil
 	}
 	identity := conf.Core.EffectiveIdentityConfig()
@@ -1072,13 +730,13 @@ func securitySourceAccessPolicyEvaluations(conf *Config, mode string) []security
 			"artifacts", cfg.Source,
 			true, "high",
 			"gj_artifacts must be backed by a writable SQL database source; config-folder globals stay read-only.",
-			"Use a writable database source for artifacts and keep globals_path read-only through configuration review.")
+			"Use the managed database store for account artifacts.")
 		row.TableName = artifactsRootTable
 		row.Details = map[string]any{
-			"enabled":      cfg.Enabled,
-			"source":       cfg.Source,
-			"schema":       cfg.Schema,
-			"globals_path": cfg.GlobalsPath,
+			"enabled": cfg.Enabled,
+			"source":  cfg.Source,
+			"schema":  cfg.Schema,
+
 			"valid_source": validSource,
 		}
 		rows = append(rows, row)
@@ -1155,7 +813,7 @@ func sourceAccessClassificationPolicies(mode, source, kind string, access core.S
 }
 
 func securitySourceAccessSchemaFindings(ctx securityReportContext, mode string) []securityPolicyEval {
-	if !ctx.Runtime || ctx.Service == nil || ctx.Service.gj() == nil || ctx.Conf == nil || !ctx.Conf.Core.IsSourcesUsed() {
+	if !ctx.Runtime || ctx.Service == nil || ctx.Service.gj() == nil || ctx.Conf == nil {
 		return nil
 	}
 	snapshot, err := ctx.Service.gj().MetadataSnapshot(ctx.Service.metadataSnapshotExcludesFor(ctx.Service.metadataDB(), &ctx.Conf.Core, ctx.Service.managedDBs())...)
@@ -1318,8 +976,7 @@ func sourceWriteModeSafe(accessMode string) bool {
 }
 
 func sourceDeleteModeSafe(mode, accessMode string) bool {
-	return strings.EqualFold(strings.TrimSpace(accessMode), core.AccessModeBlocked) ||
-		(mode == modeDev && !strings.EqualFold(strings.TrimSpace(accessMode), core.AccessModePublic))
+	return strings.EqualFold(strings.TrimSpace(accessMode), core.AccessModeBlocked)
 }
 
 func sourceAccessRisk(action string) string {
@@ -1453,15 +1110,6 @@ func securityApplyReportContext(row *securityPolicyEval, ctx securityReportConte
 	if row.ConfigName == "" {
 		row.ConfigName = ctx.ConfigName
 	}
-	if row.ConfigFile == "" {
-		row.ConfigFile = ctx.ConfigFile
-	}
-	if row.ConfigPath == "" {
-		row.ConfigPath = ctx.ConfigPath
-	}
-	if row.ConfigInherits == "" {
-		row.ConfigInherits = ctx.ConfigInherits
-	}
 	row.ConfigActive = ctx.ConfigActive
 	if row.Mode == "" {
 		row.Mode = ctx.Mode
@@ -1509,14 +1157,7 @@ func securityAudienceFor(mode, role string) string {
 	if role == "anon" {
 		return "anonymous"
 	}
-	switch mode {
-	case modeAgentic:
-		return "company_end_user"
-	case modeProd:
-		return "authenticated_user"
-	default:
-		return "developer"
-	}
+	return "company_end_user"
 }
 
 func securitySurfaceFor(sourceKind, capability string) string {
@@ -1533,7 +1174,7 @@ func securitySurfaceFor(sourceKind, capability string) string {
 			return "http"
 		case "request_variables":
 			return "logging"
-		case "raw_graphql", "schema", "dev_tools", "legacy_discovery", "legacy_workflow_execution":
+		case "raw_graphql", "schema", "dev_tools":
 			return "mcp"
 		default:
 			return "control_plane"
@@ -1554,7 +1195,7 @@ func securityTransportFor(sourceKind, capability string) string {
 		return "source"
 	case "graphjin":
 		switch capability {
-		case "raw_graphql", "schema", "dev_tools", "legacy_discovery", "legacy_workflow_execution":
+		case "raw_graphql", "schema", "dev_tools":
 			return "mcp"
 		case "admin_ui", "cors", "uploads", "tracing", "anonymous_access":
 			return "http"
@@ -1588,17 +1229,6 @@ func securityTableFor(capability, action string) string {
 		return "gj_workflow_execution"
 	}
 	return ""
-}
-
-func defaultAllow(mode string, dev, prod, agentic bool) bool {
-	switch mode {
-	case modeProd:
-		return prod
-	case modeAgentic:
-		return agentic
-	default:
-		return dev
-	}
 }
 
 func mcpBoolExplicit(conf *Config, key string, value bool) bool {
@@ -1648,10 +1278,7 @@ func securitySourceCapabilityOrFallback(conf *Config, kind, capability string, f
 	if value, explicit := conf.featureCapabilityConfigured(kind, capability); explicit {
 		return value
 	}
-	if conf.Core.IsSourcesUsed() {
-		return conf.effectiveFeatureCapability(kind, capability)
-	}
-	return fallback
+	return conf.effectiveFeatureCapability(kind, capability)
 }
 
 func securitySourceOrFallbackValue(conf *Config, kind, capability string, fallback bool) string {
@@ -1759,16 +1386,7 @@ func securityConfiguredDatabaseSummary(conf *Config) string {
 	if conf == nil {
 		return "none"
 	}
-	if conf.Core.IsSourcesUsed() {
-		return fmt.Sprintf("%d sources", len(conf.Core.Sources))
-	}
-	if len(conf.Core.Databases) != 0 {
-		return fmt.Sprintf("%d databases", len(conf.Core.Databases))
-	}
-	if conf.DBType != "" || conf.DB.Type != "" {
-		return "legacy database"
-	}
-	return "none"
+	return fmt.Sprintf("%d sources", len(conf.Core.Sources))
 }
 
 func securityWeakensDefault(row securityPolicyEval) bool {
@@ -1778,31 +1396,28 @@ func securityWeakensDefault(row securityPolicyEval) bool {
 	return row.DefaultEffective == securityEffectiveReadOnly && row.Effective == securityEffectiveReadWrite
 }
 
-func securityEvidence(row securityPolicyEval, production, prodSecurity bool) map[string]any {
+func securityEvidence(row securityPolicyEval) map[string]any {
 	return map[string]any{
-		"scope":             row.Scope,
-		"config_id":         row.ConfigID,
-		"config_name":       row.ConfigName,
-		"config_file":       row.ConfigFile,
-		"config_path":       row.ConfigPath,
-		"config_inherits":   row.ConfigInherits,
-		"config_active":     row.ConfigActive,
-		"mode":              row.Mode,
-		"layer":             row.Layer,
-		"surface":           row.Surface,
-		"transport":         row.Transport,
-		"database_name":     row.DatabaseName,
-		"source":            row.Source,
-		"source_kind":       row.SourceKind,
-		"table_name":        row.TableName,
-		"column_name":       row.ColumnName,
-		"role":              row.Role,
-		"audience":          row.Audience,
-		"capability":        row.Capability,
-		"action":            row.Action,
-		"enforcement":       securityCapabilityEnforcement(row),
-		"production":        production,
-		"production_secure": prodSecurity,
+		"scope":       row.Scope,
+		"config_id":   row.ConfigID,
+		"config_name": row.ConfigName,
+
+		"config_active": row.ConfigActive,
+		"mode":          row.Mode,
+		"layer":         row.Layer,
+		"surface":       row.Surface,
+		"transport":     row.Transport,
+		"database_name": row.DatabaseName,
+		"source":        row.Source,
+		"source_kind":   row.SourceKind,
+		"table_name":    row.TableName,
+		"column_name":   row.ColumnName,
+		"role":          row.Role,
+		"audience":      row.Audience,
+		"capability":    row.Capability,
+		"action":        row.Action,
+		"enforcement":   securityCapabilityEnforcement(row),
+
 		"override_key":      row.OverrideKey,
 		"override_value":    row.OverrideValue,
 		"override_explicit": row.OverrideExplicit,
@@ -1858,28 +1473,19 @@ func securityCapabilityEnforcement(row securityPolicyEval) string {
 	}
 }
 
-func modeDefinition(mode string) string {
-	switch mode {
-	case modeProd:
-		return "Strict production: allow-list/security defaults are enforced and system discovery/control-plane surfaces are blocked unless explicitly granted."
-	case modeAgentic:
-		return "Agentic mode for ordinary company end users: production-oriented source and control-plane defaults apply; gj_catalog and approved workflow execution can be available, while detailed audit/config/workflow-code surfaces require explicit grants."
-	default:
-		return "Development: discovery and audit surfaces favor iteration for developers."
-	}
+func modeDefinition(_ string) string {
+	return "DeepORG runs dynamic queries for authenticated account members. Source access, roles and row filters apply to every query."
 }
 
 func securityPolicyNanoRow(policy securityPolicyEval, now string) core.NanoRow {
 	row := core.NanoRow{
-		"id":                policy.ID,
-		"kind":              securityKindPolicy,
-		"report":            securityKindPolicy,
-		"scope":             policy.Scope,
-		"config_id":         policy.ConfigID,
-		"config_name":       policy.ConfigName,
-		"config_file":       policy.ConfigFile,
-		"config_path":       policy.ConfigPath,
-		"config_inherits":   policy.ConfigInherits,
+		"id":          policy.ID,
+		"kind":        securityKindPolicy,
+		"report":      securityKindPolicy,
+		"scope":       policy.Scope,
+		"config_id":   policy.ConfigID,
+		"config_name": policy.ConfigName,
+
 		"config_active":     policy.ConfigActive,
 		"mode":              policy.Mode,
 		"layer":             policy.Layer,
@@ -1963,15 +1569,13 @@ func securityFindingID(policy securityPolicyEval, severity string) string {
 
 func securityFindingNanoRow(id, mode, severity, title, reason, recommendation string, policy securityPolicyEval, now string) core.NanoRow {
 	row := core.NanoRow{
-		"id":                id,
-		"kind":              securityKindFinding,
-		"report":            securityKindFinding,
-		"scope":             policy.Scope,
-		"config_id":         policy.ConfigID,
-		"config_name":       policy.ConfigName,
-		"config_file":       policy.ConfigFile,
-		"config_path":       policy.ConfigPath,
-		"config_inherits":   policy.ConfigInherits,
+		"id":          id,
+		"kind":        securityKindFinding,
+		"report":      securityKindFinding,
+		"scope":       policy.Scope,
+		"config_id":   policy.ConfigID,
+		"config_name": policy.ConfigName,
+
 		"config_active":     policy.ConfigActive,
 		"mode":              mode,
 		"layer":             policy.Layer,
@@ -2031,9 +1635,8 @@ func securitySummaryNanoRow(ctx securityReportContext, policyCount int, findings
 		}
 		counts[severity]++
 	}
-	conf := ctx.Conf
 	mode := ctx.Mode
-	production := conf != nil && (conf.Serv.Production || conf.Core.Production)
+
 	id := ctx.SummaryID
 	if id == "" {
 		id = "summary"
@@ -2043,39 +1646,35 @@ func securitySummaryNanoRow(ctx securityReportContext, policyCount int, findings
 		scope = securityScopeRuntime
 	}
 	row := core.NanoRow{
-		"id":              id,
-		"kind":            securityKindSummary,
-		"report":          securityKindSummary,
-		"scope":           scope,
-		"config_id":       ctx.ConfigID,
-		"config_name":     ctx.ConfigName,
-		"config_file":     ctx.ConfigFile,
-		"config_path":     ctx.ConfigPath,
-		"config_inherits": ctx.ConfigInherits,
-		"config_active":   ctx.ConfigActive,
-		"mode":            mode,
-		"layer":           "system",
-		"surface":         "security_audit",
-		"transport":       "graphql",
-		"source":          "system",
-		"source_kind":     featurecap.KindSystem,
-		"audience":        securityAudienceFor(mode, ""),
-		"capability":      "summary",
-		"action":          "read",
-		"title":           "GraphJin security summary",
-		"summary":         "Effective security posture for GraphJin core, service, and agent-facing control-plane surfaces.",
-		"status":          securityStatusInfo,
-		"confidence":      "high",
+		"id":          id,
+		"kind":        securityKindSummary,
+		"report":      securityKindSummary,
+		"scope":       scope,
+		"config_id":   ctx.ConfigID,
+		"config_name": ctx.ConfigName,
+
+		"config_active": ctx.ConfigActive,
+		"mode":          mode,
+		"layer":         "system",
+		"surface":       "security_audit",
+		"transport":     "graphql",
+		"source":        "system",
+		"source_kind":   featurecap.KindSystem,
+		"audience":      securityAudienceFor(mode, ""),
+		"capability":    "summary",
+		"action":        "read",
+		"title":         "GraphJin security summary",
+		"summary":       "Effective security posture for GraphJin core, service, and agent-facing control-plane surfaces.",
+		"status":        securityStatusInfo,
+		"confidence":    "high",
 		"summary_json": map[string]any{
-			"scope":             scope,
-			"config_id":         ctx.ConfigID,
-			"config_name":       ctx.ConfigName,
-			"config_file":       ctx.ConfigFile,
-			"config_path":       ctx.ConfigPath,
-			"config_inherits":   ctx.ConfigInherits,
-			"config_active":     ctx.ConfigActive,
-			"mode":              mode,
-			"production":        production,
+			"scope":       scope,
+			"config_id":   ctx.ConfigID,
+			"config_name": ctx.ConfigName,
+
+			"config_active": ctx.ConfigActive,
+			"mode":          mode,
+
 			"policy_rows":       policyCount,
 			"finding_rows":      len(findings),
 			"findings":          counts,
@@ -2087,7 +1686,7 @@ func securitySummaryNanoRow(ctx securityReportContext, policyCount int, findings
 		"examples_json": []map[string]string{
 			{"name": "summary", "query": `query { gj_security(id: "summary") { id kind mode summary_json } }`},
 			{"name": "high critical findings across configs", "query": `query { gj_security(where: { kind: { eq: "finding" }, severity: { in: ["high", "critical"] } }, order_by: { severity_rank: desc }) { id scope config_id mode severity title recommendation evidence_json } }`},
-			{"name": "prod config findings", "query": `query { gj_security(where: { scope: { eq: "config" }, mode: { eq: "prod" }, kind: { eq: "finding" } }) { id config_id severity title recommendation } }`},
+
 			{"name": "agentic effective policy", "query": `query { gj_security(where: { kind: { eq: "policy" }, mode: { eq: "agentic" } }) { id scope config_id capability action default_effective effective weakens_default } }`},
 			{"name": "explicit override review", "query": `query { gj_security(where: { override_explicit: { eq: true } }) { id scope config_id mode override_key default_effective effective weakens_default } }`},
 		},
@@ -2095,65 +1694,6 @@ func securitySummaryNanoRow(ctx securityReportContext, policyCount int, findings
 			"read_only": true,
 			"note":      "gj_security is evidence for audit and planning; change enforcement through normal config, source, and role/table permissions.",
 			"agentic":   "Normal agentic users should use gj_catalog and approved workflow execution; detailed gj_security, gj_config, and gj_workflow.code require an explicit authenticated grant.",
-		},
-		"created_at":  now,
-		"updated_at":  now,
-		"search_rank": 0,
-	}
-	row["search_vector"] = securitySearchVector(row)
-	return row
-}
-
-func securityConfigLoadErrorRow(ctx securityReportContext, now string) core.NanoRow {
-	message := ""
-	if ctx.LoadErr != nil {
-		message = ctx.LoadErr.Error()
-	}
-	id := ctx.IDPrefix + "finding:high:load_error"
-	if ctx.IDPrefix == "" {
-		id = "config:" + securityIDPart(ctx.ConfigID) + ":finding:high:load_error"
-	}
-	row := core.NanoRow{
-		"id":                id,
-		"kind":              securityKindFinding,
-		"report":            securityKindFinding,
-		"scope":             securityScopeConfig,
-		"config_id":         ctx.ConfigID,
-		"config_name":       ctx.ConfigName,
-		"config_file":       ctx.ConfigFile,
-		"config_path":       ctx.ConfigPath,
-		"config_inherits":   ctx.ConfigInherits,
-		"config_active":     ctx.ConfigActive,
-		"mode":              ctx.Mode,
-		"layer":             "config",
-		"surface":           "config",
-		"transport":         "filesystem",
-		"source":            "config",
-		"source_kind":       featurecap.KindSystem,
-		"capability":        "load",
-		"action":            "parse",
-		"title":             "Config could not be loaded",
-		"summary":           message,
-		"effective":         securityEffectiveBlock,
-		"default_effective": securityEffectiveAllow,
-		"weakens_default":   false,
-		"severity":          "high",
-		"severity_rank":     securitySeverityRank("high"),
-		"confidence":        "high",
-		"status":            securityStatusLoadError,
-		"reason":            "The security audit cannot evaluate a config file that fails parsing, inheritance, normalization, or validation.",
-		"recommendation":    "Fix the config load error, then rerun gj_security and review resulting policy/finding rows.",
-		"evidence_json": map[string]any{
-			"config_file": ctx.ConfigFile,
-			"config_path": ctx.ConfigPath,
-			"error":       message,
-		},
-		"details_json": map[string]any{
-			"load_error": message,
-		},
-		"safety_json": map[string]any{
-			"requires_review": true,
-			"read_only":       true,
 		},
 		"created_at":  now,
 		"updated_at":  now,
@@ -2171,14 +1711,13 @@ func securityRuntimeInfoRows(ctx securityReportContext, now string) []core.NanoR
 	var rows []core.NanoRow
 	add := func(idPart, title, capability string, evidence map[string]any) {
 		row := core.NanoRow{
-			"id":                "runtime:info:" + securityIDPart(idPart),
-			"kind":              securityKindPolicy,
-			"report":            "runtime",
-			"scope":             securityScopeRuntime,
-			"config_id":         ctx.ConfigID,
-			"config_name":       ctx.ConfigName,
-			"config_file":       ctx.ConfigFile,
-			"config_path":       ctx.ConfigPath,
+			"id":          "runtime:info:" + securityIDPart(idPart),
+			"kind":        securityKindPolicy,
+			"report":      "runtime",
+			"scope":       securityScopeRuntime,
+			"config_id":   ctx.ConfigID,
+			"config_name": ctx.ConfigName,
+
 			"config_active":     true,
 			"mode":              ctx.Mode,
 			"layer":             "runtime",
@@ -2289,8 +1828,8 @@ func securityRuntimeInfoRows(ctx securityReportContext, now string) []core.NanoR
 	}
 
 	if s.runtimeCore() != nil {
-		dbs := make(map[string]any, len(s.runtimeCore().Databases))
-		for name, dbConf := range s.runtimeCore().Databases {
+		dbs := make(map[string]any, len(s.runtimeCore().Resolved.Databases))
+		for name, dbConf := range s.runtimeCore().Resolved.Databases {
 			if name == s.managedArtifactDB() {
 				continue
 			}
@@ -2330,15 +1869,14 @@ func securityRuntimeInfoRows(ctx securityReportContext, now string) []core.NanoR
 func securitySummaryDetails() map[string]any {
 	return map[string]any{
 		"modes": map[string]string{
-			modeDev:     "Development defaults favor iteration and discovery.",
-			modeProd:    "Production defaults enforce allow-lists and block agent/system write surfaces unless explicitly opened.",
-			modeAgentic: "Governed agentic deployment for company users: production-oriented source and control-plane defaults apply while selected catalog/workflow execution surfaces can be available.",
+
+			modeAgentic: "Governed agentic deployment for company users: source and control-plane defaults apply while selected catalog/workflow execution surfaces can be available.",
 		},
 		"kinds": []string{securityKindSummary, securityKindPolicy, securityKindFinding},
 		"columns": map[string]string{
-			"scope":             "runtime rows describe the active process; config rows describe resolved config files after inheritance/env overlays.",
-			"config_id":         "Stable config identifier, usually the config filename without extension.",
-			"config_active":     "True when the config row corresponds to the active runtime config file.",
+			"scope":             "Runtime rows describe the active process. Configuration rows describe the stored settings.",
+			"config_id":         "Identifier of the active configuration.",
+			"config_active":     "True for the configuration in use.",
 			"surface":           "High-level surface such as app data, control_plane, mcp, http, auth, code, file, api, or database.",
 			"role":              "Role evaluated for role/table-controlled surfaces.",
 			"effective":         "The resolved current behavior.",
@@ -2372,7 +1910,7 @@ func securitySearchVector(row core.NanoRow) string {
 		fmt.Sprint(row["scope"]),
 		fmt.Sprint(row["config_id"]),
 		fmt.Sprint(row["config_name"]),
-		fmt.Sprint(row["config_file"]),
+
 		fmt.Sprint(row["status"]),
 		fmt.Sprint(row["mode"]),
 		fmt.Sprint(row["layer"]),

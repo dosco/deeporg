@@ -7,7 +7,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/dosco/graphjin/core/v3"
+	"github.com/dosco/graphjin/core/v4"
 )
 
 type schemaDDLFile struct {
@@ -20,29 +20,14 @@ func projectSchemaDDLPath() string {
 	return filepath.Join(cpath, core.SchemaDDLFile)
 }
 
-func legacySchemaGraphQLPath() string {
-	return filepath.Join(cpath, core.LegacySchemaGraphQLFile)
-}
-
 func sourceSchemaDDLDir() string {
 	return filepath.Join(cpath, core.SourceSchemaDDLDir)
 }
 
 func readProjectSchemaDDL() ([]byte, string, error) {
-	for _, path := range []string{projectSchemaDDLPath(), legacySchemaGraphQLPath()} {
-		data, err := os.ReadFile(path)
-		if err == nil {
-			if filepath.Base(path) == core.LegacySchemaGraphQLFile {
-				log.Warnf("%s is deprecated; rename it to %s", core.LegacySchemaGraphQLFile, core.SchemaDDLFile)
-			}
-			return data, path, nil
-		}
-		if !os.IsNotExist(err) {
-			return nil, path, err
-		}
-	}
-	return nil, projectSchemaDDLPath(), fmt.Errorf("%s not found (legacy %s also checked)",
-		core.SchemaDDLFile, core.LegacySchemaGraphQLFile)
+	path := projectSchemaDDLPath()
+	data, err := os.ReadFile(path)
+	return data, path, err
 }
 
 func sourceSchemaDDLFiles() ([]schemaDDLFile, error) {

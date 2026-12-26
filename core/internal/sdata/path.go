@@ -4,7 +4,7 @@ import (
 	"container/heap"
 	"strings"
 
-	"github.com/dosco/graphjin/core/v3/internal/util"
+	"github.com/dosco/graphjin/core/v4/internal/util"
 )
 
 type pathThroughKind uint8

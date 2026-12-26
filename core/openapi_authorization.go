@@ -5,15 +5,9 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/dosco/graphjin/core/v3/openapi"
-	"github.com/dosco/graphjin/core/v3/sourcecap"
+	"github.com/dosco/graphjin/core/v4/openapi"
+	"github.com/dosco/graphjin/core/v4/sourcecap"
 )
-
-// LegacyOpenAPISourceName is the server-owned provenance label used only for
-// pre-sources OpenAPI configuration. It preserves existing GET behavior while
-// keeping write/delete access blocked; source-mode operations always use their
-// actual sources[].name.
-const LegacyOpenAPISourceName = "legacy_openapi"
 
 // OpenAPIAuthorizationDecision is the precomputed explanation for an API
 // operation allow/deny result. Execution uses this decision directly and
@@ -33,7 +27,7 @@ func (c *Config) effectiveSourceCapability(source SourceConfig, key string) bool
 		return value
 	}
 	def, ok := sourcecap.Lookup(source.CanonicalKind(), key)
-	return ok && def.Default(c.modeForSourceDefaults())
+	return ok && def.DefaultAgentic
 }
 
 func (c *Config) authorizeOpenAPIOperation(ctx context.Context, op *openapi.OpDescriptor, role string) OpenAPIAuthorizationDecision {
@@ -100,22 +94,10 @@ func (c *Config) AuthorizeOpenAPIOperation(ctx context.Context, op *openapi.OpDe
 	return c.authorizeOpenAPIOperation(ctx, op, role)
 }
 
-// OpenAPISourceByName resolves a configured API source or the server-owned
-// compatibility source used by legacy top-level OpenAPI GET configuration.
+// OpenAPISourceByName resolves only explicitly declared API sources.
 func (c *Config) OpenAPISourceByName(name string) (SourceConfig, bool) {
-	if source, ok := c.SourceByName(name); ok {
-		return source, source.CanonicalKind() == sourcecap.KindAPI
-	}
-	if c != nil && !c.IsSourcesUsed() && name == LegacyOpenAPISourceName {
-		return SourceConfig{
-			Name:         LegacyOpenAPISourceName,
-			Kind:         sourcecap.KindAPI,
-			Capabilities: map[string]bool{sourcecap.KeyAPIRead: true, sourcecap.KeyAPIWrite: false, sourcecap.KeyAPIDelete: false},
-			Access:       SourceAccessConfig{Read: AccessModePublic, Write: AccessModeBlocked, Delete: AccessModeBlocked},
-			ReadOnly:     true,
-		}, true
-	}
-	return SourceConfig{}, false
+	s, ok := c.SourceByName(name)
+	return s, ok && s.CanonicalKind() == sourcecap.KindAPI
 }
 
 func sourcecapAction(capability string) string {

@@ -44,7 +44,7 @@ query {
 
 Catalog rows include JSON fields designed for model use: `details_json`, `evidence_json`, `examples_json`, `safety_json`, and `edges_json`. For goal-driven setup, search for `config_recipe` rows and inspect the exact recipe before applying config changes.
 
-Saved queries, fragments, and workflows in `gj_catalog` use the artifact overlay. A caller sees global config files plus their own `gj_artifacts` rows; another caller does not see those user artifacts.
+The catalog shows saved queries, fragments and workflows that belong to the current person and account. Execution loads the full content from the database.
 
 Approved [catalog annotations](/agentic/annotations/) are deliberately different:
 raw `gj_catalog` rows stay unchanged, while exact `query_catalog` detail merges

@@ -37,7 +37,6 @@ Examples:
 	c.AddCommand(mcpExplainCmd())
 	c.AddCommand(mcpAuditCmd())
 	c.AddCommand(mcpHealthCmd())
-	c.AddCommand(mcpConfigCmd())
 
 	// Tool-name parity: every MCP tool is a top-level subcommand.
 	for _, cmd := range mcpParityToolCmds() {

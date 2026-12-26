@@ -19,7 +19,7 @@ codex mcp add deeporg -- deeporg mcp --demo
 
 The catalog-first path is measured across models in [DeepORG](/benchmarks/deeporg/).
 
-The demo deliberately keeps its own configuration out of reach. It puts the `gj_config` root behind `admin`, so a stdio caller gets `validate_config` — enough to dry-run a change — but neither `get_current_config` nor `update_current_config`. To configure DeepORG from your IDE, scaffold your own project with `deeporg serve new my-api`; the generated `dev.yml` enables all three.
+The demo uses synthetic identities and built-in examples. Use a running installation to work with your own account.
 
 ## Connect to a running server
 
@@ -55,7 +55,7 @@ DeepORG's MCP surface starts with discovery:
 - Inspect `gj_security` before writes, workflows, config changes, file access, or code changes.
 - Execute through saved queries or validated GraphQL.
 
-`query_catalog` and `execute_saved_query` use the same artifact overlay as HTTP GraphQL. With a configured artifact store and `user_id`, the caller sees global config files plus their own `gj_artifacts` rows.
+`query_catalog` and `execute_saved_query` use the same database-backed artifacts as HTTP GraphQL. Your verified user and active account determine what you can see.
 
 Exact `query_catalog(id: ...)` and `query_catalog(ids: ...)` lookups also merge
 visible approved [catalog annotations](/agentic/annotations/) as explicitly
@@ -71,7 +71,7 @@ runs it as the stored owner and returns `verified`, `failed`, or `pending`
 state through the same GraphQL row. Agent responses also surface active and
 failed task notices. See [Declared Tasks](/agentic/tasks/).
 
-With `agent.lead.enabled` (the default in `dev` and `agentic` modes),
+With `agent.lead.enabled` (the default),
 `ask_graphjin_agent` runs the [lead agent](/agentic/lead-agent/), which accepts
 `history` or a `thread_id` and carries the caller's skills and memories. With
 the lead off, the tool answers single self-contained questions and refuses a
@@ -101,12 +101,11 @@ Do not hardcode `gj-`, `__gj-enc:`, or any cursor prefix in an MCP client. DeepO
 
 ## Production identity
 
-HTTP MCP endpoints can be protected by OAuth or the same JWT/OIDC context as the main API. Stdio mode is useful for local development.
+Sign in to the running server to use MCP. Requests use your home account by default. Use `/api/v1/accounts/{id}/mcp` to select a particular membership.
 
 ## Capability-aware tools
 
-The MCP tool list is catalog-first in both sources and non-sources configs. In
-`dev` and `agentic`, `graphql_help`, `query_catalog`, `execute_saved_query`,
+DeepORG offers `graphql_help`, `query_catalog`, `execute_saved_query`,
 `validate_where_clause`, and the [server-side agent](/agentic/server-agent/)
 are available without feature toggles, with the remaining policy-allowed
 primitive tools alongside them. Set `mcp.include_tools_with_agent: false` only
@@ -117,60 +116,22 @@ The same Streamable HTTP endpoint serves modern stateless MCP `2026-07-28`
 requests and legacy stateful clients automatically. The built-in agent always
 uses DeepORG-owned provider credentials and fails closed when they are absent.
 
-For local development, named query auto-save and workflow saves fall back to config files only when there is no `user_id` or no artifact store.
+Naming an operation never saves it. See [Artifacts](/agentic/artifacts/) for deliberate saves.
 
 {{< verified by="TestRegisterTools_SourcesUsedRawGraphQLCapabilityControlsTool" file="serv/mcp_registration_test.go" line="316" >}}
 {{< verified by="TestMCPCallerCapabilityProfileReflectsSourceRootAccess" file="serv/mcp_registration_test.go" line="551" >}}
 
-## Configure DeepORG from your AI IDE
+## Review configuration changes
 
-While you are building, you can stop editing config files by hand. Ask your IDE for a database connection or a role that only sees its own rows; DeepORG checks the change against your real databases, then applies it and writes it back to `dev.yml`.
-
-Three **dev-mode** tools do this. They are registered even when the built-in agent is the MCP front door, so an AI IDE keeps first-class config access:
-
-| Tool | What it does |
-| --- | --- |
-| `get_current_config` | Reads the running config with secrets redacted. Optional `section`: `sources`, `system`, `workflows`, `databases`, `relationships`, `tables`, `roles`, `blocklist`, `functions`, `resolvers`, `mcp`, or `all`. |
-| `validate_config` | A real dry run, not a lint. Runs the entire update pipeline — databases actually connected, schema actually discovered, reload impact classified — then discards the staged runtime. Returns `valid`, errors, a change summary, `scope`, `reload_mode`, and `reload_strategy`. Nothing is written, not even a preview. |
-| `update_current_config` | Applies the change and reloads. |
-
-### What these tools can change
-
-Databases, roles and RBAC in full (per-role, per-table `query`/`insert`/`update`/`upsert`/`delete` with `limit`, `filters`, `columns`, `presets`, and `block`), source access policy, tables, blocklist, functions, resolvers, relationships, workflows, and an allowlisted slice of `serv` — the agent's `model`, `max_steps`, `timeout_seconds`, `read_only`, `return_trace`, plus `log_level`, `log_format`, `web_ui`, `http_compress`, `server_timing`, and `rate_limiter`.
-
-Database changes are all-or-nothing: every new or changed connection is tested live, and if any one fails, no database change is applied.
-
-### What it can never change
-
-| Off-limits | Why |
-| --- | --- |
-| `auth`, `redis`, `uploads` | Secret-bearing server settings. Read-only on `gj_config` by design — edit the file and restart. |
-| `agent.enabled`, `provider`, `api_key_env`, `base_url` | Gate startup wiring or name secrets. Only agent tuning fields are writable. |
-| `read_only: true` databases | Snapshotted at startup. A runtime patch flipping one to `false` is forced back to `true` and logged. |
-| System database names | `postgres`, `mysql`, `information_schema`, `master` and friends are rejected unless explicitly allowed. |
-| Plaintext secrets | Rejected unless a local keystore key is configured. `gj_config` reports `serv.secrets_keystore_configured` so a client can check first. |
-
-Beyond dev, an MCP client cannot change the configuration by itself. In **agentic** and **production** mode these tools are not registered. A client connected to a running server acts for someone, so a `gj_config` change it sends through `execute_graphql` is treated like the built-in agent's. When the client is signed in as an admin, the change waits for that admin's approval: the tool replies `needs_approval` with the approval's id and what would change, and nothing changes until an admin approves it in the console. When the client is signed in as anyone else, the change is refused and nothing waits.
+You can ask for a database connection or a change to a role. Even when you sign in as an administrator, an MCP client cannot change the configuration by itself. A person with installation administrator access must review the proposal. The server checks the settings again before applying an approved change to the database.
 
 {{< verified by="TestMCPClientAsAdminConfigChangeIsHeld" file="serv/agent_config_guard_test.go" line="308" >}}
 
-Note that the source-mode `preview` → `apply` handshake is a consistency guard, not a human approval step: `apply` must carry the `preview_id` and the exact same payload, matched by catalog revision and payload hash.
-
-### Recipes an agent can follow
-
-The catalog ships 15 `config_recipe` rows, each with preflight checks, the apply mutation, verification, and stop conditions. Your IDE and the built-in agent find them through `query_catalog`. On a running server, a change made from a recipe waits for an admin's approval. The recipes cover adding a role, setting source access defaults, classifying tables, enabling artifacts, tasks or watches, rate limiting, agent tuning, JWT auth, Redis caching, uploads, and production hardening.
-
-See [How Configuration Works](/configure/how-it-works/) for every config interface, including the `deeporg config` CLI and `GJ_*` environment variables.
+See [How Configuration Works](/configure/how-it-works/) for settings and access.
 
 ## Tool inventory
 
-DeepORG deliberately exposes a small MCP surface. A scaffolded dev project has nine tools:
-
-`graphql_help`, `query_catalog`, `validate_where_clause`, `execute_saved_query`, `execute_graphql`, `get_current_config`, `validate_config`, `update_current_config`, and `ask_graphjin_agent`.
-
-The shipped demos have seven: they put the `gj_config` root behind `admin`, which hides `get_current_config` and `update_current_config` from a caller who is not an admin. Agentic and production deployments drop the config tools entirely, and `execute_graphql` stays gated behind `mcp.allow_raw_queries`.
-
-The tool list is filtered per caller, so what you see depends on your role as well as the mode. Tools that need a DeepORG system root — `query_catalog` and `ask_graphjin_agent` need `gj_catalog`, the config tools need `gj_config` — disappear for callers who cannot reach that root.
+The server lists tools for the signed-in member. Your role and source permissions determine what you see. For example, `query_catalog` and `ask_graphjin_agent` require catalog access. The `execute_graphql` tool also requires `mcp.allow_raw_queries`. The console handles administrator approval.
 
 ## Watch event resource
 

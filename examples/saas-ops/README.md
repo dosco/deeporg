@@ -14,9 +14,7 @@ deeporg serve --demo --path examples/saas-ops   # from a repo clone
 # MCP:     http://localhost:8083/api/v1/mcp
 ```
 
-Put a model key (`OPENAI_API_KEY` / `ANTHROPIC_API_KEY` / `GOOGLE_APIKEY`) in
-`./.env` and `--demo` auto-enables the agentic surface (server-side agent,
-watches, artifacts).
+Export a model key (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY` or `GOOGLE_APIKEY`) before starting the demo to ask the agent questions.
 
 ## Walk through a weekly revenue report
 
@@ -24,7 +22,7 @@ Start the built-in demo from a fresh directory with an OpenAI key in your
 environment, then open the **SaaS Ops walkthrough** in the console.
 
 ```sh
-GO_ENV=agentic GJ_AGENT_MODEL=gpt-6-luna deeporg serve --demo
+GJ_AGENT_MODEL=gpt-6-luna deeporg serve --demo
 ```
 
 The walkthrough signs you into a dedicated demo account with synthetic data.
@@ -66,8 +64,7 @@ with one Inbox item after Sales changes its calculation.
   (`specs/account-health.yaml`) joined to `accounts`, read as
   `accounts { account_health { health open_risk_count } }`. No real service
   stands behind it: `--demo` serves a four-account fixture itself on a free
-  local port and prints the address at startup. Change `base_url` in `dev.yml`
-  to point at your own server instead.
+  local port and prints the address at startup. For your own API, add an API source with an inline OpenAPI document in the stored settings.
 - **Saved queries**: `churn_risk_context`, `mrr_summary_context`,
   `ticket_sla_context` (also served as REST at `/api/v1/rest/<name>`).
 - **Workflows**: `sla_breach_check`, `dunning_retry_check`.

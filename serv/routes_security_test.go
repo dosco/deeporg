@@ -7,9 +7,8 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/dosco/graphjin/auth/v3"
-	core "github.com/dosco/graphjin/core/v3"
-	"github.com/spf13/afero"
+	"github.com/dosco/graphjin/auth/v4"
+	core "github.com/dosco/graphjin/core/v4"
 	"go.uber.org/zap"
 	_ "modernc.org/sqlite"
 )
@@ -38,17 +37,16 @@ func newSecuredTestHandler(t *testing.T) http.Handler {
 	}
 
 	logger := zap.NewNop()
-	fs := newAferoFS(afero.NewMemMapFs(), "/")
+	fs := &fixtureAssets{}
 	if err := fs.Put("/queries/listUsers.gql", []byte(`query listUsers { users { id name } }`)); err != nil {
 		t.Fatalf("write query file: %v", err)
 	}
 
 	coreConf := core.Config{
-		DBType:     "sqlite",
-		Production: false,
+		Sources: []core.SourceConfig{{Name: "default", Kind: "database", Type: "sqlite", Access: core.SourceAccessConfig{Read: "public"}}},
 	}
 	gj, err := core.NewGraphJin(&coreConf, db,
-		core.OptionSetFS(fs),
+		core.OptionSetSchemaCache(fs),
 		core.OptionSetDatabases(map[string]*sql.DB{core.DefaultDBName: db}))
 	if err != nil {
 		t.Fatalf("create test GraphJin: %v", err)

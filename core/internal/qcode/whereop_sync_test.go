@@ -7,7 +7,7 @@ import (
 	"strconv"
 	"testing"
 
-	"github.com/dosco/graphjin/core/v3/whereop"
+	"github.com/dosco/graphjin/core/v4/whereop"
 )
 
 // TestWhereOpAliasesMatchCompiler keeps core/whereop, which the agent and MCP

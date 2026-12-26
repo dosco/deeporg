@@ -22,32 +22,6 @@ const (
 	defaultHP  = "0.0.0.0:8080"
 )
 
-// Initialize the watcher for the graphjin config file
-func initConfigWatcher(s1 *HttpService) {
-	s := s1.Load().(*graphjinService)
-	if s.conf().Serv.Production {
-		return
-	}
-
-	go func() {
-		err := startConfigWatcher(s1)
-		if err != nil {
-			s.log.Fatalf("error in config file watcher: %s", err)
-		}
-	}()
-}
-
-// Initialize the hot deploy watcher
-// func initHotDeployWatcher(s1 *HttpService) {
-// 	s := s1.Load().(*graphjinService)
-// 	go func() {
-// 		err := startHotDeployWatcher(s1)
-// 		if err != nil {
-// 			s.log.Fatalf("error in hot deploy watcher: %s", err)
-// 		}
-// 	}()
-// }
-
 // Start the HTTP server
 func startHTTP(s1 *HttpService) {
 	s := s1.Load().(*graphjinService)
@@ -90,7 +64,6 @@ func startHTTP(s1 *HttpService) {
 	}()
 
 	ver := version
-	// dep := s.conf.name
 
 	if ver == "" {
 		ver = "not-set"
@@ -100,9 +73,8 @@ func startHTTP(s1 *HttpService) {
 		zap.String("version", ver),
 		zap.String("host-port", s.conf().hostPort),
 		zap.String("app-name", s.conf().AppName),
-		zap.String("env", os.Getenv("GO_ENV")),
 		// zap.Bool("hot-deploy", s.conf.HotDeploy),
-		zap.Bool("production", s.conf().Core.Production),
+
 		zap.String("mcp-mode", mcpMode(s)),
 	}
 
@@ -115,7 +87,7 @@ func startHTTP(s1 *HttpService) {
 	// }
 
 	s.zlog.Info("DeepORG started", fields...)
-	printDevModeInfo(s)
+	printServerInfo(s)
 	printMCPInfo(s)
 	logSetupLink(s)
 
@@ -146,11 +118,11 @@ func setServerHeader(h http.Handler) http.Handler {
 	return http.HandlerFunc(fn)
 }
 
-// printDevModeInfo prints useful development information on startup
-func printDevModeInfo(s *graphjinService) {
+// printServerInfo prints the server endpoints on startup
+func printServerInfo(s *graphjinService) {
 	// An install set up from the setup page is told one thing when it starts:
 	// where to go in a browser. The CLI prints that.
-	if s.conf().Serv.Production || s.conf().storePath != "" {
+	if s.hasConfigStore() {
 		return
 	}
 
@@ -162,13 +134,8 @@ func printDevModeInfo(s *graphjinService) {
 	}
 
 	fmt.Println()
-	if effectiveMode(s.conf()) == modeAgentic {
-		fmt.Println("Server URLs")
-		fmt.Println("───────────")
-	} else {
-		fmt.Println("Development Server URLs")
-		fmt.Println("───────────────────────")
-	}
+	fmt.Println("Server URLs")
+	fmt.Println("───────────")
 
 	if s.conf().WebUI && !s.conf().MCP.Only {
 		fmt.Printf("  Web UI:      http://%s/\n", displayHost)
@@ -176,9 +143,6 @@ func printDevModeInfo(s *graphjinService) {
 	if !s.conf().MCP.Only {
 		fmt.Printf("  GraphQL:     http://%s/api/v1/graphql\n", displayHost)
 		fmt.Printf("  REST API:    http://%s/api/v1/rest/<name>\n", displayHost)
-	}
-	if s.conf().legacyDiscoveryEnabled() {
-		fmt.Printf("  Workflows:   http://%s/api/v1/workflows/<name>\n", displayHost)
 	}
 	if !s.conf().mcpDisabled() {
 		fmt.Printf("  MCP:         http://%s/api/v1/mcp\n", displayHost)
@@ -240,11 +204,7 @@ func printMCPInfo(s *graphjinService) {
 		return
 	}
 
-	mode := "production"
-	if !s.conf().Serv.Production {
-		mode = "development"
-	}
-
+	mode := modeAgentic
 	tools := mcpToolList(s.conf())
 
 	var coreParts, devParts []string
@@ -270,7 +230,7 @@ func printMCPInfo(s *graphjinService) {
 // isConditionalTool returns true for tools that are conditionally registered
 func isConditionalTool(name string) bool {
 	switch name {
-	case "get_current_config", "update_current_config", "reload_schema",
+	case "reload_schema",
 		"preview_schema_changes", "apply_schema_changes",
 		"explain_query", "audit_role_permissions", "discover_databases":
 		return true

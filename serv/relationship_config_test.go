@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/dosco/graphjin/core/v3"
-	"github.com/dosco/graphjin/core/v3/sourcecap"
+	"github.com/dosco/graphjin/core/v4"
+	"github.com/dosco/graphjin/core/v4/sourcecap"
 )
 
 func relationshipTestDB(t *testing.T, name string, stmts ...string) string {
@@ -37,8 +37,7 @@ func TestConfiguredRelationshipsResolveWithSourcePrefixAndAlias(t *testing.T) {
 		`CREATE TABLE details (id INTEGER PRIMARY KEY, itemid INTEGER)`,
 		`INSERT INTO details VALUES (100, 1)`)
 	conf := &Config{Core: core.Config{
-		Mode:             modeAgentic,
-		DisableAllowList: true,
+		Mode: modeAgentic,
 		Sources: []core.SourceConfig{
 			{Name: "a", Kind: sourcecap.KindDatabase, Type: "sqlite", Path: a, Default: true, Access: core.SourceAccessConfig{Read: "public"}},
 			{Name: "b", Kind: sourcecap.KindDatabase, Type: "sqlite", Path: b, Access: core.SourceAccessConfig{Read: "public"}},

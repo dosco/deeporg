@@ -6,9 +6,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/dosco/graphjin/core/v3"
-	"github.com/spf13/afero"
 )
 
 func TestNormalizeWorkflowName(t *testing.T) {
@@ -46,17 +43,14 @@ func TestNormalizeWorkflowName(t *testing.T) {
 }
 
 func TestRunNamedWorkflow_LoadsFromWorkflowsDir(t *testing.T) {
-	mem := afero.NewMemMapFs()
-	if err := mem.MkdirAll("/workflows", 0o755); err != nil {
-		t.Fatalf("mkdir workflows: %v", err)
-	}
-	if err := afero.WriteFile(mem, "/workflows/hello.js", []byte(`function main(input) { return { ok: true, value: input.value }; }`), 0o644); err != nil {
+	mem := &fixtureAssets{}
+	if err := mem.Put("/workflows/hello.js", []byte(`function main(input) { return { ok: true, value: input.value }; }`)); err != nil {
 		t.Fatalf("write workflow: %v", err)
 	}
 
 	s := seedRuntime(&graphjinService{
-		fs: newAferoFS(mem, "/"),
-	}, runtimeSnapshot{conf: &Config{Serv: Serv{MCP: MCPConfig{AllowWorkflowExecution: true}}}})
+		fs: mem,
+	}, runtimeSnapshot{conf: &Config{Serv: Serv{MCP: MCPConfig{}}}})
 
 	out, err := s.runNamedWorkflow(context.Background(), "hello", map[string]any{"value": 7}, nil)
 	if err != nil {
@@ -76,48 +70,25 @@ func TestRunNamedWorkflow_LoadsFromWorkflowsDir(t *testing.T) {
 	}
 }
 
-func TestRunNamedWorkflow_UsesConfiguredWorkflowPath(t *testing.T) {
-	mem := afero.NewMemMapFs()
-	if err := mem.MkdirAll("/custom_flows", 0o755); err != nil {
-		t.Fatalf("mkdir workflows: %v", err)
-	}
-	if err := afero.WriteFile(mem, "/custom_flows/hello.js", []byte(`function main() { return { ok: true }; }`), 0o644); err != nil {
-		t.Fatalf("write workflow: %v", err)
-	}
-
-	s := seedRuntime(&graphjinService{
-		fs: newAferoFS(mem, "/"),
-	}, runtimeSnapshot{conf: &Config{Core: core.Config{Workflows: core.WorkflowsConfig{Path: "custom_flows"}}}})
-
-	out, err := s.runNamedWorkflow(context.Background(), "hello", map[string]any{}, nil)
-	if err != nil {
-		t.Fatalf("runNamedWorkflow error: %v", err)
-	}
-	res, ok := out.(map[string]any)
-	if !ok {
-		t.Fatalf("expected map result, got %T", out)
-	}
-	if okVal, _ := res["ok"].(bool); !okVal {
-		t.Fatalf("expected ok=true, got %#v", res["ok"])
+func TestWorkflowPathRejected(t *testing.T) {
+	if _, err := NewConfig("workflows:\n  path: custom_flows\n", "yaml"); err == nil {
+		t.Fatal("a workflow directory must not be accepted")
 	}
 }
 
 func TestRunNamedWorkflow_CanCallGJTools(t *testing.T) {
-	mem := afero.NewMemMapFs()
-	if err := mem.MkdirAll("/workflows", 0o755); err != nil {
-		t.Fatalf("mkdir workflows: %v", err)
-	}
-	if err := afero.WriteFile(mem, "/workflows/syntax.js", []byte(`
+	mem := &fixtureAssets{}
+	if err := mem.Put("/workflows/syntax.js", []byte(`
 function main() {
   return gj.tools.queryCatalog({ where: { kind: { eq: "help" } }, limit: 1 });
 }
-`), 0o644); err != nil {
+`)); err != nil {
 		t.Fatalf("write workflow: %v", err)
 	}
 
 	s := seedRuntime(&graphjinService{
-		fs: newAferoFS(mem, "/"),
-	}, runtimeSnapshot{conf: &Config{Serv: Serv{MCP: MCPConfig{AllowWorkflowExecution: true}}}})
+		fs: mem,
+	}, runtimeSnapshot{conf: &Config{Serv: Serv{MCP: MCPConfig{}}}})
 
 	out, err := s.runNamedWorkflow(context.Background(), "syntax", map[string]any{}, nil)
 	if err != nil {
@@ -192,17 +163,14 @@ function main() {
 }
 
 func TestRunNamedWorkflow_UsesConfiguredTimeout(t *testing.T) {
-	mem := afero.NewMemMapFs()
-	if err := mem.MkdirAll("/workflows", 0o755); err != nil {
-		t.Fatalf("mkdir workflows: %v", err)
-	}
+	mem := &fixtureAssets{}
 	// Workflow that spins forever — should be interrupted by the configured timeout
-	if err := afero.WriteFile(mem, "/workflows/spin.js", []byte(`function main() { while (true) {} }`), 0o644); err != nil {
+	if err := mem.Put("/workflows/spin.js", []byte(`function main() { while (true) {} }`)); err != nil {
 		t.Fatalf("write workflow: %v", err)
 	}
 
 	s := seedRuntime(&graphjinService{
-		fs: newAferoFS(mem, "/"),
+		fs: mem,
 		// 1 second
 	}, runtimeSnapshot{conf: &Config{Serv: Serv{MCP: MCPConfig{WorkflowTimeout: 1}}}})
 
@@ -223,16 +191,13 @@ func TestRunNamedWorkflow_UsesConfiguredTimeout(t *testing.T) {
 }
 
 func TestRunNamedWorkflow_DefaultTimeoutWhenNotConfigured(t *testing.T) {
-	mem := afero.NewMemMapFs()
-	if err := mem.MkdirAll("/workflows", 0o755); err != nil {
-		t.Fatalf("mkdir workflows: %v", err)
-	}
-	if err := afero.WriteFile(mem, "/workflows/spin.js", []byte(`function main() { while (true) {} }`), 0o644); err != nil {
+	mem := &fixtureAssets{}
+	if err := mem.Put("/workflows/spin.js", []byte(`function main() { while (true) {} }`)); err != nil {
 		t.Fatalf("write workflow: %v", err)
 	}
 
 	s := seedRuntime(&graphjinService{
-		fs: newAferoFS(mem, "/"),
+		fs: mem,
 		// WorkflowTimeout not set — should default to 5s
 	}, runtimeSnapshot{conf: &Config{}})
 
@@ -250,16 +215,13 @@ func TestRunNamedWorkflow_DefaultTimeoutWhenNotConfigured(t *testing.T) {
 }
 
 func TestRunNamedWorkflow_RespectsContextCancellation(t *testing.T) {
-	mem := afero.NewMemMapFs()
-	if err := mem.MkdirAll("/workflows", 0o755); err != nil {
-		t.Fatalf("mkdir workflows: %v", err)
-	}
-	if err := afero.WriteFile(mem, "/workflows/spin.js", []byte(`function main() { while (true) {} }`), 0o644); err != nil {
+	mem := &fixtureAssets{}
+	if err := mem.Put("/workflows/spin.js", []byte(`function main() { while (true) {} }`)); err != nil {
 		t.Fatalf("write workflow: %v", err)
 	}
 
 	s := seedRuntime(&graphjinService{
-		fs: newAferoFS(mem, "/"),
+		fs: mem,
 	}, runtimeSnapshot{conf: &Config{}})
 
 	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Millisecond)
@@ -276,20 +238,17 @@ func TestRunNamedWorkflow_RespectsContextCancellation(t *testing.T) {
 }
 
 func TestRunNamedWorkflow_BlocksExecuteWorkflowTool(t *testing.T) {
-	mem := afero.NewMemMapFs()
-	if err := mem.MkdirAll("/workflows", 0o755); err != nil {
-		t.Fatalf("mkdir workflows: %v", err)
-	}
-	if err := afero.WriteFile(mem, "/workflows/nested.js", []byte(`
+	mem := &fixtureAssets{}
+	if err := mem.Put("/workflows/nested.js", []byte(`
 function main() {
   return gj.tools.call("execute_workflow", { name: "nested" });
 }
-`), 0o644); err != nil {
+`)); err != nil {
 		t.Fatalf("write workflow: %v", err)
 	}
 
 	s := seedRuntime(&graphjinService{
-		fs: newAferoFS(mem, "/"),
+		fs: mem,
 	}, runtimeSnapshot{conf: &Config{}})
 
 	_, err := s.runNamedWorkflow(context.Background(), "nested", map[string]any{}, nil)
@@ -304,17 +263,14 @@ function main() {
 
 // A workflow that declares a required variable refuses to run without it.
 func TestRunNamedWorkflow_RequiresDeclaredVariables(t *testing.T) {
-	mem := afero.NewMemMapFs()
-	if err := mem.MkdirAll("/workflows", 0o755); err != nil {
-		t.Fatalf("mkdir workflows: %v", err)
-	}
+	mem := &fixtureAssets{}
 	src := `// @graphjin-workflow {"description":"Echo named input","variables":[{"name":"value","type":"number","required":true}]}
 function main(input) { return { seen: input.value }; }
 `
-	if err := afero.WriteFile(mem, "/workflows/echo.js", []byte(src), 0o644); err != nil {
+	if err := mem.Put("/workflows/echo.js", []byte(src)); err != nil {
 		t.Fatalf("write workflow: %v", err)
 	}
-	s := seedRuntime(&graphjinService{fs: newAferoFS(mem, "/")}, runtimeSnapshot{conf: &Config{}})
+	s := seedRuntime(&graphjinService{fs: mem}, runtimeSnapshot{conf: &Config{}})
 
 	_, err := s.runNamedWorkflow(context.Background(), "echo", map[string]any{}, nil)
 	if err == nil || !strings.Contains(err.Error(), "workflow requires variables") || !strings.Contains(err.Error(), "value") {
@@ -332,11 +288,8 @@ function main(input) { return { seen: input.value }; }
 }
 
 func TestRunNamedWorkflow_BlocksWorkflowMutationTools(t *testing.T) {
-	mem := afero.NewMemMapFs()
-	if err := mem.MkdirAll("/workflows", 0o755); err != nil {
-		t.Fatalf("mkdir workflows: %v", err)
-	}
-	if err := afero.WriteFile(mem, "/workflows/nope.js", []byte(`
+	mem := &fixtureAssets{}
+	if err := mem.Put("/workflows/nope.js", []byte(`
 function main() {
   return gj.tools.call("save_workflow", {
     name: "oops",
@@ -344,12 +297,12 @@ function main() {
     code: "function main(input) { return input; }"
   });
 }
-`), 0o644); err != nil {
+`)); err != nil {
 		t.Fatalf("write workflow: %v", err)
 	}
 
 	s := seedRuntime(&graphjinService{
-		fs: newAferoFS(mem, "/"),
+		fs: mem,
 	}, runtimeSnapshot{conf: &Config{}})
 
 	_, err := s.runNamedWorkflow(context.Background(), "nope", map[string]any{}, nil)
@@ -364,18 +317,15 @@ function main() {
 // A name that resolves to no workflow is answered with the ones the caller
 // can run, so a mistyped or invented name has a way forward.
 func TestRunNamedWorkflow_UnknownNameListsTheRealOnes(t *testing.T) {
-	mem := afero.NewMemMapFs()
-	if err := mem.MkdirAll("/workflows", 0o755); err != nil {
-		t.Fatalf("mkdir workflows: %v", err)
-	}
+	mem := &fixtureAssets{}
 	for _, name := range []string{"sla_breach_check", "dunning_retry_check"} {
-		if err := afero.WriteFile(mem, "/workflows/"+name+".js", []byte(`function main() { return { ok: true }; }`), 0o644); err != nil {
+		if err := mem.Put("/workflows/"+name+".js", []byte(`function main() { return { ok: true }; }`)); err != nil {
 			t.Fatalf("write workflow: %v", err)
 		}
 	}
 	s := seedRuntime(&graphjinService{
-		fs: newAferoFS(mem, "/"),
-	}, runtimeSnapshot{conf: &Config{Serv: Serv{MCP: MCPConfig{AllowWorkflowExecution: true}}}})
+		fs: mem,
+	}, runtimeSnapshot{conf: &Config{Serv: Serv{MCP: MCPConfig{}}}})
 
 	_, err := s.runNamedWorkflow(context.Background(), "sla_breaches", map[string]any{}, nil)
 	if err == nil {

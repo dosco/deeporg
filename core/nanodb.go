@@ -4,7 +4,7 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/dosco/graphjin/core/v3/internal/nanodb"
+	"github.com/dosco/graphjin/core/v4/internal/nanodb"
 )
 
 type NanoDB = nanodb.DB
@@ -66,11 +66,11 @@ func OptionSetNanoDatabases(databases map[string]*NanoDB) Option {
 				dbinfo: snap.DBInfo(name),
 				nano:   db,
 			}
-			if gj.conf.Databases == nil {
-				gj.conf.Databases = make(map[string]DatabaseConfig)
+			if gj.conf.Resolved.Databases == nil {
+				gj.conf.Resolved.Databases = make(map[string]DatabaseConfig)
 			}
-			if _, ok := gj.conf.Databases[name]; !ok {
-				gj.conf.Databases[name] = DatabaseConfig{Type: "nanodb", ReadOnly: true}
+			if _, ok := gj.conf.Resolved.Databases[name]; !ok {
+				gj.conf.Resolved.Databases[name] = DatabaseConfig{Type: "nanodb", ReadOnly: true}
 			}
 		}
 		return nil

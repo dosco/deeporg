@@ -9,7 +9,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/dosco/graphjin/serv/v3"
+	"github.com/dosco/graphjin/serv/v4"
 	"github.com/spf13/cobra"
 )
 
@@ -78,7 +78,7 @@ func servCmd() *cobra.Command {
 
 Demo mode (--demo):
   deeporg serve --demo                            # built-in demo (SQLite, no containers)
-  deeporg serve --demo --path examples/webshop
+
   deeporg serve --demo --path examples/coffee-roastery
 
 Without --path the built-in saas-ops demo is extracted to
@@ -91,12 +91,6 @@ folder to reset the data.`,
 	c.Flags().BoolVar(&servDemoMode, "demo", false, "Run a curated local demo (built-in example when --path is unset) with state under <path>/demo")
 	c.Flags().StringArrayVar(&servDBFlags, "db", nil, "Database type override(s) (requires --demo)")
 
-	// Server-side lifecycle subcommands. These used to live at the top level
-	// (the db, new, and test commands) but were moved under
-	// `serve` since they all operate on the same server-side config and DB.
-	c.AddCommand(newCmd())
-	c.AddCommand(dbCmd())
-	c.AddCommand(testCmd())
 	return c
 }
 
@@ -110,49 +104,41 @@ func cmdServ(cmd *cobra.Command, args []string) {
 	}
 
 	if servDemoMode {
-		pathSet := cmd.Flags().Changed("path") || cmd.Flags().Changed("config")
+		pathSet := cmd.Flags().Changed("path")
 		dpath, err := resolveDemoPath(pathSet, os.Stdout)
 		if err != nil {
 			log.Fatalf("Failed to prepare demo: %s", err)
 		}
 		cpath = dpath
-		if err := loadDemoEnv(cpath, os.Stdout); err != nil {
-			log.Fatalf("Failed to load demo .env: %s", err)
-		}
+		applyDemoAgentEnvDefaults(os.Stdout)
 	}
 
-	// A new install has no config directory: it starts from a start config
-	// and reads everything else from its store. setup() leaves conf alone
-	// once it is set, so the legacy flow below is untouched.
 	var start *startConfig
-	if !servDemoMode {
-		if file, ok := usesStartConfig(cmd); ok {
-			var err error
-			if start, err = loadStartConfig(file); err == nil {
-				err = start.storeWritable()
-			}
-			if err == nil {
-				err = start.findListen()
-			}
-			if err != nil {
-				// These messages tell the reader what to do next; print them
-				// as they are, without a log prefix.
-				fmt.Fprintln(os.Stderr, err)
-				os.Exit(1)
-			}
-			if conf, err = loadStartFlowConfig(start); err != nil {
-				log.Fatalf("%s", err)
-			}
-			if start.created {
-				fmt.Printf("Created %s\n\n", start.path)
-			}
-			if advice := start.unreachableListenAdvice(); advice != "" {
-				fmt.Fprintf(os.Stderr, "%s\n\n", advice)
-			}
+	var err error
+	if servDemoMode {
+		conf, err = demoConfig(cpath)
+		if listen := os.Getenv(startListenEnv); err == nil && listen != "" {
+			conf.HostPort = listen
+		}
+	} else {
+		if cmd.Flags().Changed("path") {
+			log.Fatal("--path is for demo data and evaluations only. Use DEEPORG_STORE")
+		}
+		start, err = loadStartConfig()
+		if err == nil {
+			err = start.storeWritable()
+		}
+		if err == nil {
+			err = start.findListen()
+		}
+		if err == nil {
+			conf, err = loadStartFlowConfig(start)
 		}
 	}
-
-	setup(cpath)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -169,6 +155,9 @@ func cmdServ(cmd *cobra.Command, args []string) {
 	}
 
 	var opt []serv.Option
+	if demo != nil {
+		opt = append(opt, demoAssets(conf))
+	}
 	if demo != nil && len(demo.Databases) != 0 {
 		opt = append(opt,
 			serv.OptionSetDatabases(demo.Databases),

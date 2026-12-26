@@ -59,7 +59,7 @@ func withAgentOpenAPI(spec []byte, features map[string]bool) ([]byte, error) {
 			continue
 		}
 		delete(item, "x-graphjin-feature")
-		item["servers"] = []any{map[string]any{"url": "/", "description": "GraphJin agent API"}}
+		item["servers"] = []any{map[string]any{"url": "/", "description": "DeepORG agent API"}}
 		paths[path] = item
 		added++
 	}
@@ -82,8 +82,8 @@ func withAgentOpenAPI(spec []byte, features map[string]bool) ([]byte, error) {
 	doc["components"] = components
 	doc["openapi"] = "3.1.0"
 	if info := mapFromAny(doc["info"]); info != nil {
-		info["title"] = "GraphJin API"
-		info["description"] = "The agent API, and REST endpoints generated from saved GraphQL queries (under /api/v1/rest)."
+		info["title"] = "DeepORG API"
+		info["description"] = "DeepORG agent endpoints for the authenticated account."
 	}
 	return json.MarshalIndent(doc, "", "  ")
 }

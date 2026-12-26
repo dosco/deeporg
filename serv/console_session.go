@@ -11,9 +11,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/dosco/graphjin/auth/v3"
-	"github.com/dosco/graphjin/auth/v3/issuer"
-	"github.com/dosco/graphjin/core/v3"
+	"github.com/dosco/graphjin/auth/v4"
+	"github.com/dosco/graphjin/auth/v4/issuer"
+	"github.com/dosco/graphjin/core/v4"
 	jwt "github.com/golang-jwt/jwt/v5"
 )
 
@@ -59,7 +59,7 @@ func OptionSetDemoSignIn(identity DemoSignIn) Option {
 // consoleSessionsEnabled reports whether this server needs console sessions:
 // it verifies JWTs and ignores the development identity headers.
 func consoleSessionsEnabled(conf *Config) bool {
-	return conf != nil && strings.EqualFold(conf.Auth.Type, "jwt") && !conf.Auth.Development
+	return conf != nil && strings.EqualFold(conf.Auth.Type, "jwt")
 }
 
 // withConsoleSession lets a console session cookie stand in for a missing
@@ -215,6 +215,14 @@ func (s *graphjinService) startConsoleSession(w http.ResponseWriter, r *http.Req
 	if userID == nil {
 		writeJSONStatus(w, http.StatusUnauthorized, map[string]any{"error": "token has no user id claim"})
 		return
+	}
+	if s.workspaceDirectory != nil {
+		p, _, err := s.workspaceMemberships(ctx)
+		if err != nil || p.id == 0 {
+			workspaceError(w, http.StatusUnauthorized, "the login could not be verified for a DeepORG account")
+			return
+		}
+		userID = p.id
 	}
 	if exp.IsZero() {
 		exp = consoleSessionExpiry(auth.UserClaims(ctx), time.Now())

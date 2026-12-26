@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	gjeval "github.com/dosco/graphjin/agent/v3/eval"
+	gjeval "github.com/dosco/graphjin/agent/v4/eval"
 )
 
 // The binary already carries the frozen public suite. Reaching it is what lets

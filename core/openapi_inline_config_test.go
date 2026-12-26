@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/dosco/graphjin/core/v3/openapi"
+	"github.com/dosco/graphjin/core/v4/openapi"
 )
 
 const inlineConfigSpec = `
@@ -22,18 +22,14 @@ paths:
               schema: { type: object }
 `
 
-func TestNormalizeSourcesAcceptsInlineSpecBesideSpecsDir(t *testing.T) {
+func TestNormalizeSourcesPreservesInlineSpecOwner(t *testing.T) {
 	conf := &Config{Sources: []SourceConfig{
-		{Name: "crm_api", Kind: "api", SpecsDir: "./specs", Specs: map[string]openapi.SpecConfig{"crm": {}}},
 		{Name: "forum_api", Kind: "api", Specs: map[string]openapi.SpecConfig{"forum": {Document: inlineConfigSpec}}},
 	}}
 	if err := conf.NormalizeSources(); err != nil {
 		t.Fatalf("normalize: %v", err)
 	}
-	if conf.OpenAPISpecsDir != "./specs" {
-		t.Fatalf("specs dir = %q, want ./specs", conf.OpenAPISpecsDir)
-	}
-	forum := conf.OpenAPI["forum"]
+	forum := conf.Resolved.OpenAPI["forum"]
 	if forum.SourceName != "forum_api" || forum.Document != inlineConfigSpec {
 		t.Fatalf("forum spec = source %q, document kept %v", forum.SourceName, forum.Document == inlineConfigSpec)
 	}

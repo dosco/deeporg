@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/dosco/graphjin/core/v3/internal/sdata"
+	"github.com/dosco/graphjin/core/v4/internal/sdata"
 )
 
 // The console's Workbench hands this introspection result to GraphiQL, which
@@ -85,7 +85,7 @@ func TestIntrospectionRolesEnumBuildsClientSchema(t *testing.T) {
 		t.Fatal(err)
 	}
 	gj := &graphjinEngine{
-		conf: &Config{DBType: "postgres"},
+		conf: &Config{Resolved: ResolvedSources{DBType: "postgres"}},
 		roles: map[string]*Role{
 			"user":                      {Name: "user"},
 			"anon":                      {Name: "anon"},
@@ -153,7 +153,7 @@ func introspectRaw(t *testing.T, di *sdata.DBInfo, visibleMutations map[string]b
 		t.Fatal(err)
 	}
 	gj := &graphjinEngine{
-		conf:      &Config{DBType: "postgres"},
+		conf:      &Config{Resolved: ResolvedSources{DBType: "postgres"}},
 		roles:     make(map[string]*Role),
 		defaultDB: "default",
 		databases: map[string]*dbContext{

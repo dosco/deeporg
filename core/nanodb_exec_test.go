@@ -104,12 +104,11 @@ func newNanoDBIdentityFilterTestGraphJin(t *testing.T, filter string, user1Ref, 
 		t.Fatal(err)
 	}
 	conf := &Config{
-		DBType:           "nanodb",
-		DisableAllowList: true,
-		Databases:        map[string]DatabaseConfig{DefaultDBName: {Type: "nanodb"}},
+		Sources: []SourceConfig{{Name: DefaultDBName, Kind: "database", Type: "nanodb", Access: SourceAccessConfig{Read: "public"}}},
+
 		Roles: []Role{{
 			Name: "user",
-			Tables: []RoleTable{{
+			Tables: []RoleTable{{Generated: true,
 				Name:     "docs",
 				Database: DefaultDBName,
 				Query: &Query{

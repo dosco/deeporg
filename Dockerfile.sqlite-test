@@ -1,7 +1,5 @@
-# syntax=docker/dockerfile:1.7
-
 # Dockerfile for running SQLite tests with SpatiaLite extension
-FROM golang:1.24rc1-bookworm
+FROM golang:1.25-bookworm
 
 # Install SpatiaLite and required dependencies
 RUN apt-get update && apt-get install -y \
@@ -20,7 +18,6 @@ COPY cassandradriver/go.mod cassandradriver/go.sum cassandradriver/
 COPY clickhousedriver/go.mod clickhousedriver/
 COPY cmd/go.mod cmd/go.sum cmd/
 COPY codesql/go.mod codesql/go.sum codesql/
-COPY conf/go.mod conf/go.sum conf/
 COPY core/go.mod core/go.sum core/
 COPY hostedemu/go.mod hostedemu/go.sum hostedemu/
 COPY mongodriver/go.mod mongodriver/go.sum mongodriver/

@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/dosco/graphjin/core/v3/internal/sdata"
+	"github.com/dosco/graphjin/core/v4/internal/sdata"
 )
 
 // fedTestEngine builds a graphjinEngine with the smallest scaffolding
@@ -104,9 +104,9 @@ func TestHandleFederationQuery_PassthroughForRegularQuery(t *testing.T) {
 
 	cases := []string{
 		`query { users { id } }`,
-		`query { _service_entries { id } }`,           // real field happens to contain `_service` substring
-		`query { my_service }`,                        // non-token match
-		`{ entities }`,                                // bare `entities` shouldn't trigger `_entities`
+		`query { _service_entries { id } }`, // real field happens to contain `_service` substring
+		`query { my_service }`,              // non-token match
+		`{ entities }`,                      // bare `entities` shouldn't trigger `_entities`
 		`mutation { upsertUser(input: $u) { id } }`,
 	}
 	for _, q := range cases {

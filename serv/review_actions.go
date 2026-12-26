@@ -36,7 +36,7 @@ func (s *graphjinService) sendReview(ctx context.Context, ns string, cmd reviewC
 		return nil, errReviewInput
 	}
 	owner, _ := artifactUserID(ctx)
-	account, _ := identityVarString(ctx, "account_id")
+	account := workAccountID(ctx)
 	answer, err := s.feedbackAnswer(ctx, owner, cmd.MessageID)
 	if err != nil {
 		return nil, errReviewAccess
@@ -339,7 +339,7 @@ func (s *graphjinService) reviewDecision(ctx context.Context, ns string, cmd rev
 	}
 	q, err := s.loadReview(ctx, cmd.ID)
 	user, _ := artifactUserID(ctx)
-	account, _ := identityVarString(ctx, "account_id")
+	account := workAccountID(ctx)
 	if err != nil || q == nil || q.Account != account || q.Namespace != ns || (!q.owned(ctx) && !s.reviewer(ctx, *q)) {
 		return nil, errReviewAccess
 	}
@@ -486,7 +486,7 @@ func (s *graphjinService) questionRows(ctx context.Context, ns, id, thread strin
 		return nil, nil
 	}
 	user, _ := artifactUserID(ctx)
-	account, _ := identityVarString(ctx, "account_id")
+	account := workAccountID(ctx)
 	args := `where: {requester:{eq:$requester},state:{in:["draft","needs_review","needs_context","queued","ready","running","failed"]}}`
 	vars := map[string]any{"requester": reviewKey(account, ns, user)}
 	var routes []string
@@ -495,7 +495,7 @@ func (s *graphjinService) questionRows(ctx context.Context, ns, id, thread strin
 			routes = append(routes, reviewKey(account, ns, r.Name, r.Group))
 		}
 	}
-	if local, _ := ctx.Value(localAccountKey{}).(string); local != "" && local == user {
+	if local, _ := localWorkOwner(ctx); local != "" && local == user {
 		routes = append(routes, firstRoutineAudience(account, ns, local))
 	}
 	if len(routes) > 0 {

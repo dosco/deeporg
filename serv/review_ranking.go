@@ -8,8 +8,8 @@ import (
 	"slices"
 	"strings"
 
-	gjagent "github.com/dosco/graphjin/agent/v3"
-	"github.com/dosco/graphjin/core/v3"
+	gjagent "github.com/dosco/graphjin/agent/v4"
+	"github.com/dosco/graphjin/core/v4"
 )
 
 // ReviewRanking binds a fixed question to a bounded, ordered saved read.
@@ -66,7 +66,7 @@ func (s *graphjinService) rankingRead(ns string, r *ReviewRanking) (*core.SavedQ
 	}
 	// Resolve the deployment's query directly. A personal saved query of
 	// the same name cannot substitute its contents for this reviewed read.
-	d, err := s.gj().GetSavedQuery(qualifyAllowListName(ns, r.SavedQuery))
+	d, err := s.demoQuery(qualifyArtifactName(ns, r.SavedQuery))
 	if err != nil || d == nil || d.Namespace != ns {
 		return nil, "", errReviewStale
 	}

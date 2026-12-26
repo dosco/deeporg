@@ -16,12 +16,11 @@ import (
 func renderWorldConfig(world worldSpec) string {
 	var out strings.Builder
 	fmt.Fprintf(&out, "app_name: %s\n", world.Name)
-	out.WriteString(`mode: dev
-host_port: 0.0.0.0:8084
+	out.WriteString(`mode: agentic
+host_port: 127.0.0.1:8084
 web_ui: true
 log_level: "info"
 log_format: "plain"
-production: false
 default_block: false
 default_limit: 50
 
@@ -30,8 +29,7 @@ identity:
   admin_roles: ["admin"]
 
 auth:
-  type: none
-  development: true
+  type: jwt
 
 mcp:
   allow_schema_updates: false
@@ -230,7 +228,6 @@ func writeWorld(world worldSpec, directory string) error {
 		return fmt.Errorf("%s is not empty; generated worlds are written to a fresh directory", directory)
 	}
 	files := map[string]string{
-		"dev.yml":            renderWorldConfig(world),
 		"schema-ddl/app.ddl": renderWorldDDL(world),
 		"seed/app.js":        renderWorldSeed(world),
 		"README.md":          renderWorldReadme(world),

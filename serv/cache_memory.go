@@ -6,7 +6,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/dosco/graphjin/core/v3"
+	"github.com/dosco/graphjin/core/v4"
 	lru "github.com/hashicorp/golang-lru/v2"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/metric"
@@ -302,7 +302,7 @@ func (mc *MemoryCache) InvalidateTables(ctx context.Context, tables []string) er
 	refs := make([]core.RowRef, 0, len(tables))
 	for _, table := range tables {
 		table = strings.TrimSpace(table)
-		ref := core.RowRef{Kind: core.CacheKindTable, Table: table}
+		ref := core.DBTableRef("", table)
 		if table == "" || refExcludedByConfig(mc.excludeTable, ref) {
 			continue
 		}
@@ -327,7 +327,6 @@ func (mc *MemoryCache) checkModificationSafety(refs []core.RowRef, queryStartTim
 
 func (mc *MemoryCache) addEntryIndexesLocked(key string, entry *memoryCacheEntry) {
 	for _, ref := range entry.indexRefs {
-		ref = ref.Normalize()
 		depKey := ref.DependencyKey()
 		if mc.rowIndex[depKey] == nil {
 			mc.rowIndex[depKey] = make(map[string]struct{})
@@ -353,7 +352,6 @@ func (mc *MemoryCache) removeEntryIndexes(key string, entry *memoryCacheEntry) {
 
 func (mc *MemoryCache) removeEntryIndexesLocked(key string, entry *memoryCacheEntry) {
 	for _, ref := range entry.indexRefs {
-		ref = ref.Normalize()
 		depKey := ref.DependencyKey()
 		if keys := mc.rowIndex[depKey]; keys != nil {
 			delete(keys, key)

@@ -13,10 +13,10 @@ import (
 	"testing"
 	"time"
 
-	gjagent "github.com/dosco/graphjin/agent/v3"
-	"github.com/dosco/graphjin/auth/v3"
-	"github.com/dosco/graphjin/core/v3"
-	"github.com/dosco/graphjin/core/v3/featurecap"
+	gjagent "github.com/dosco/graphjin/agent/v4"
+	"github.com/dosco/graphjin/auth/v4"
+	"github.com/dosco/graphjin/core/v4"
+	"github.com/dosco/graphjin/core/v4/featurecap"
 	jwt "github.com/golang-jwt/jwt/v5"
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -29,16 +29,14 @@ func configApprovalService(t *testing.T, opts ...func(*Config)) (*graphjinServic
 	dbPath := createSQLiteDBFile(t, "config-approval.sqlite3", true)
 	conf := &Config{
 		Core: core.Config{
-			DBType:           "sqlite",
-			DisableAllowList: true,
 			Sources: []core.SourceConfig{
 				{Name: "main", Kind: "database", Type: "sqlite", Path: dbPath, Default: true},
 			},
-			Artifacts: core.ArtifactsConfig{Enabled: true, Source: "main", GlobalsPath: "."},
+			Artifacts: core.ArtifactsConfig{Enabled: true, Source: "main"},
 		},
 		Serv: Serv{
-			ConfigPath: filepath.Join(t.TempDir(), "config"),
-			MCP:        MCPConfig{AllowRawQueries: true, AllowMutations: true, IncludeToolsWithAgent: true},
+			DataDir: filepath.Join(t.TempDir(), "config"),
+			MCP:     MCPConfig{AllowRawQueries: true, AllowMutations: true, IncludeToolsWithAgent: true},
 		},
 	}
 	allowAgenticGraphJinConfigWrite(conf)
@@ -450,11 +448,8 @@ func TestMCPClientAsAdminConfigChangeIsHeld(t *testing.T) {
 		}
 	}
 
-	if mcpCallerIsAgent(&Config{Core: core.Config{Mode: "dev"}}) {
-		t.Fatal("a dev-mode MCP client is treated as an agent")
-	}
-	if !mcpCallerIsAgent(&Config{Core: core.Config{Mode: "agentic"}}) || !mcpCallerIsAgent(&Config{Core: core.Config{Mode: "prod"}}) {
-		t.Fatal("a deployed server's MCP client is not treated as an agent")
+	if !isAgentCaller(mcpAgentRequest(httptest.NewRequest(http.MethodPost, routeMCP, nil)).Context()) {
+		t.Fatal("MCP requests must always go through the agent approval boundary")
 	}
 }
 
@@ -839,6 +834,9 @@ func TestAgentStatusShowsTheAdminProfileARunGets(t *testing.T) {
 	req.Header.Set("Authorization", "Bearer "+token)
 	rec := httptest.NewRecorder()
 	hs.AgentStatus(ah).ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("agent status returned %d: %s", rec.Code, rec.Body.String())
+	}
 	var status agentStatusResponse
 	if err := json.Unmarshal(rec.Body.Bytes(), &status); err != nil {
 		t.Fatalf("decode status: %v: %s", err, rec.Body.String())

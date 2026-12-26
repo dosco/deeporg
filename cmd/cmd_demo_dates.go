@@ -10,7 +10,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/dosco/graphjin/core/v3"
+	"github.com/dosco/graphjin/core/v4"
 )
 
 // Demo seed data is date-anchored to the day the seed scripts ran ("what
@@ -177,7 +177,7 @@ func presentTemporalColumns(ctx context.Context, conn *sql.DB, dbType string, ta
 // demoSourceDBType resolves the configured database type for a demo source,
 // covering both multi-database and single-database modes.
 func demoSourceDBType(name string) string {
-	if dbConf, ok := conf.Databases[name]; ok && dbConf.Type != "" {
+	if dbConf, ok := conf.Resolved.Databases[name]; ok && dbConf.Type != "" {
 		return dbConf.Type
 	}
 	return conf.DB.Type

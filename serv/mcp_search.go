@@ -4,7 +4,7 @@ import (
 	"strings"
 )
 
-func qualifyAllowListName(namespace, name string) string {
+func qualifyArtifactName(namespace, name string) string {
 	namespace = strings.TrimSpace(namespace)
 	name = strings.TrimSpace(name)
 

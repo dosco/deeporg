@@ -12,11 +12,11 @@ import (
 
 // demoDefaultPath is where the built-in demo project lives when --demo runs
 // without --path. Delete the directory to re-extract a fresh copy; delete
-// just <dir>/demo to reset demo data while keeping config edits.
+// just <dir>/demo to reset demo data while keeping the sample documents.
 const demoDefaultPath = "./graphjin-demo"
 
-// resolveDemoPath picks the config directory for demo mode. With an explicit
-// --path (or --config) the given directory is used as-is. Without one, the
+// resolveDemoPath picks the data directory for demo mode. With an explicit
+// --path the given directory is used as-is. Without one, the
 // built-in saas-ops demo is extracted to ./graphjin-demo (first run)
 // or reused from there, so a bare `deeporg serve --demo` boots a real,
 // seeded example instead of an empty scaffold.
@@ -43,7 +43,7 @@ func resolveDemoPath(pathSet bool, out io.Writer) (string, error) {
 		status.Emit("project", "failed", err.Error())
 		return "", fmt.Errorf("cannot use %s for the built-in demo: %w", shown, err)
 	case !hasDemoConfig(entries):
-		err := fmt.Errorf("%s exists but has no DeepORG config; delete it to re-extract the built-in demo, or pass --path", shown)
+		err := fmt.Errorf("%s does not contain demo data. Pass --path with a supported example directory", shown)
 		status.Emit("project", "failed", err.Error())
 		return "", err
 	default:
@@ -52,15 +52,9 @@ func resolveDemoPath(pathSet bool, out io.Writer) (string, error) {
 	return dir, nil
 }
 
-// hasDemoConfig reports whether a directory listing contains one of the
-// config files every extracted demo ships with.
 func hasDemoConfig(entries []os.DirEntry) bool {
 	for _, entry := range entries {
-		if entry.IsDir() {
-			continue
-		}
-		switch entry.Name() {
-		case "dev.yml", "prod.yml", "agentic.yml":
+		if entry.IsDir() && entry.Name() == "schema-ddl" {
 			return true
 		}
 	}

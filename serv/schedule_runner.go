@@ -358,7 +358,7 @@ func (s *graphjinService) fireWatchSchedule(
 			}
 			if claimed && evalErr != nil && reportAccess != nil {
 				eventID, _ := watchScheduleEventID(def.ID, due)
-				s.notifyTeamReportIssue(ctx, def.OwnerID, def.ID, eventID, "The scheduled calculation couldn’t run. Check the routine in Watches.")
+				s.notifyTeamReportIssue(ctx, def.OwnerID, def.AccountID, def.ID, eventID, "The scheduled calculation couldn’t run. Check the routine in Watches.")
 			}
 			return false, next, nil
 		}

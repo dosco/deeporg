@@ -222,13 +222,13 @@ func TestResolveMutationCallValidatesEnvelopeAndSchema(t *testing.T) {
 	}
 }
 
-func TestResolveMutationCallAppliesCanonicalOperationDefaults(t *testing.T) {
+func TestResolveMutationCallAppliesExactOperationDefaults(t *testing.T) {
 	op := mutationContractOperation(t, OperationOverride{
 		ExposeMutation: true,
 		AllowedRoles:   []string{"operator"},
 		Defaults: map[string]string{
-			"ID":      "7",
-			"DRY_RUN": "true",
+			"id":      "7",
+			"dry_run": "true",
 		},
 	})
 	p, err := op.ResolveMutationCall(map[string]interface{}{
@@ -242,7 +242,7 @@ func TestResolveMutationCallAppliesCanonicalOperationDefaults(t *testing.T) {
 		t.Fatalf("resolved defaults = path:%+v query:%+v", p.PathValues, p.QueryValues)
 	}
 	if _, ok := op.Defaults["ID"]; ok {
-		t.Fatalf("mutation defaults were not canonicalized: %+v", op.Defaults)
+		t.Fatalf("mutation defaults changed case: %+v", op.Defaults)
 	}
 }
 

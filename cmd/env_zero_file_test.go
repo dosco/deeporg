@@ -9,8 +9,8 @@ import (
 	"testing"
 
 	ax "github.com/ax-llm/ax/packages/go"
-	gjagent "github.com/dosco/graphjin/agent/v3"
-	gjeval "github.com/dosco/graphjin/agent/v3/eval"
+	gjagent "github.com/dosco/graphjin/agent/v4"
+	gjeval "github.com/dosco/graphjin/agent/v4/eval"
 )
 
 // An environment must be able to boot with nothing mounted.
@@ -50,9 +50,9 @@ func TestEnvServesTheEmbeddedSuiteWithNoFilesOnDisk(t *testing.T) {
 		t.Fatalf("the frozen suite should carry its full task set, got %d", len(suite.Tasks))
 	}
 
-	originalPath, originalConf, originalDB, originalOpened := cpath, conf, db, dbOpened
+	originalPath, originalConf, originalDB := cpath, conf, db
 	t.Setenv("GO_ENV", "dev")
-	defer func() { cpath, conf, db, dbOpened = originalPath, originalConf, originalDB, originalOpened }()
+	defer func() { cpath, conf, db = originalPath, originalConf, originalDB }()
 
 	// resolveDemoPath with no --path extracts the built-in demo here.
 	resolved, err := resolveDemoPath(false, os.Stderr)

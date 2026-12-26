@@ -6,68 +6,23 @@ package serv
 import (
 	"context"
 	"database/sql"
-	"os"
-	"path/filepath"
 	"time"
 
-	"github.com/dosco/graphjin/core/v3"
-	"github.com/spf13/afero"
+	"github.com/dosco/graphjin/core/v4"
 )
 
-type aferoFS struct {
-	fs afero.Fs
-}
+// Fixture assets may include demo queries and workflows, which are immutable
+// once the production service starts. Use the same lookup and listing code.
+type fixtureAssets struct{ runtimeAssets }
 
-// newAferoFS creates a new aferoFS instance
-func newAferoFS(fs afero.Fs, basePath string) *aferoFS {
-	return &aferoFS{fs: afero.NewBasePathFs(fs, basePath)}
-}
-
-// Get reads a file from the file system
-func (f *aferoFS) Get(path string) ([]byte, error) {
-	return afero.ReadFile(f.fs, path)
-}
-
-// Put writes a file to the file system
-func (f *aferoFS) Put(path string, data []byte) (err error) {
-	dir := filepath.Dir(path)
-	ok, err := f.Exists(dir)
-	if !ok {
-		err = f.fs.MkdirAll(dir, os.ModePerm)
+func (a *fixtureAssets) Put(name string, data []byte) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.values.data == nil {
+		a.values.data = make(map[string][]byte)
 	}
-	if err != nil {
-		return
-	}
-
-	return afero.WriteFile(f.fs, path, data, os.ModePerm)
-}
-
-func (f *aferoFS) Stat(path string) (os.FileInfo, error) {
-	return f.fs.Stat(path)
-}
-
-func (f *aferoFS) Delete(path string) error {
-	return f.fs.Remove(path)
-}
-
-// Exists checks if a file exists in the file system
-func (f *aferoFS) Exists(path string) (exists bool, err error) {
-	return afero.Exists(f.fs, path)
-}
-
-// List returns all files in the directory
-func (f *aferoFS) List(path string) (entries []string, err error) {
-	dirEntries, err := afero.ReadDir(f.fs, path)
-	if err != nil {
-		return nil, err
-	}
-
-	for _, entry := range dirEntries {
-		if !entry.IsDir() {
-			entries = append(entries, entry.Name())
-		}
-	}
-	return entries, nil
+	a.values.data[artifactFSKey(name)] = append([]byte(nil), data...)
+	return nil
 }
 
 func newAuthLoginService(ctx context.Context, conf *Config) (*authLoginService, error) {
@@ -99,12 +54,11 @@ func systemNanoSnapshot(_ string, codeDB string, rows map[string][]core.NanoRow)
 
 func securityPolicyEvaluations(conf *Config, mode string) []securityPolicyEval {
 	return securityPolicyEvaluationsForContext(securityReportContext{
-		Conf:         conf,
-		Scope:        securityScopeRuntime,
-		ConfigID:     "active",
-		ConfigName:   securityConfigDisplayName(conf, "active"),
-		ConfigFile:   securityActiveConfigFile(conf),
-		ConfigPath:   securityConfigPath(conf),
+		Conf:       conf,
+		Scope:      securityScopeRuntime,
+		ConfigID:   "active",
+		ConfigName: securityConfigDisplayName(conf, "active"),
+
 		ConfigActive: true,
 		Mode:         mode,
 		Runtime:      true,
@@ -121,4 +75,8 @@ func (s *graphjinService) projectionPollLoopWithRecovery(
 	recoveryInterval time.Duration,
 ) {
 	s.projectionPollLoopWithRecoveryForDomain(ctx, interval, recoveryInterval, "artifacts", s.refreshArtifactProjection)
+}
+
+func withFixtureAssets(fs assetStore) Option {
+	return func(s *graphjinService) error { s.fs = fs; return nil }
 }

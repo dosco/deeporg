@@ -1,7 +1,7 @@
 package serv
 
 import (
-	"github.com/dosco/graphjin/core/v3/whereop"
+	"github.com/dosco/graphjin/core/v4/whereop"
 )
 
 // normalizeColumnType maps a database-specific column type to the operator

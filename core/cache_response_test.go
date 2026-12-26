@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dosco/graphjin/core/v3/internal/qcode"
-	"github.com/dosco/graphjin/core/v3/internal/sdata"
+	"github.com/dosco/graphjin/core/v4/internal/qcode"
+	"github.com/dosco/graphjin/core/v4/internal/sdata"
 )
 
 func TestStringifyID(t *testing.T) {
@@ -125,9 +125,9 @@ func TestExtractMutationRefs_AcceptsInnerAndEnvelopedData(t *testing.T) {
 
 func TestScopeDBRefs_CodeSQLManagedDatabase(t *testing.T) {
 	refs := ExtractMutationRefs(mutationCacheTestQCode(), []byte(`{"users":{"id":1}}`))
-	s := &gstate{gj: &graphjinEngine{conf: &Config{Databases: map[string]DatabaseConfig{
+	s := &gstate{gj: &graphjinEngine{conf: &Config{Resolved: ResolvedSources{Databases: map[string]DatabaseConfig{
 		"repo": {ManagedType: "codesql"},
-	}}}}
+	}}}}}
 
 	scoped := s.scopeDBRefs("repo", refs)
 	if len(scoped) != 1 {
@@ -139,12 +139,12 @@ func TestScopeDBRefs_CodeSQLManagedDatabase(t *testing.T) {
 }
 
 func TestFilesystemFragmentCacheOptions(t *testing.T) {
-	s := &gstate{gj: &graphjinEngine{conf: &Config{Filesystems: []FilesystemConfig{
+	s := &gstate{gj: &graphjinEngine{conf: &Config{Resolved: ResolvedSources{Filesystems: []FilesystemConfig{
 		{Name: "s3_default", Backend: "s3"},
 		{Name: "gcs_public", Backend: "gcs", PublicBaseURL: "https://cdn.example.com"},
 		{Name: "s3_short", Backend: "s3", PresignTTL: 20 * time.Second},
 		{Name: "local", Backend: "local"},
-	}}}}
+	}}}}}
 
 	if got := s.remoteFragmentCacheOptions("filesystem", "s3_default").HardTTL; got != 14*time.Minute+30*time.Second {
 		t.Fatalf("default s3 hard ttl = %s, want 14m30s", got)
@@ -820,5 +820,21 @@ func TestStringifyID_EdgeCases(t *testing.T) {
 				t.Errorf("stringifyID(%v) = %q, want %q", tt.input, got, tt.want)
 			}
 		})
+	}
+}
+
+func TestCacheDependencyNeedsSourceAndKind(t *testing.T) {
+	row := DBRowRef("shop", "orders", "1")
+	for _, incomplete := range []RowRef{
+		{Table: "orders", ID: "1"},
+		{Scope: "shop", Kind: CacheKindRow, Table: "orders", ID: "1"},
+		{Source: CacheSourceDB, Scope: "shop", Table: "orders", ID: "1"},
+	} {
+		if incomplete.DependencyKey() == row.DependencyKey() {
+			t.Fatal("incomplete reference matched a database row")
+		}
+		if _, ok := incomplete.TableDependency(); ok {
+			t.Fatal("incomplete reference matched a table")
+		}
 	}
 }

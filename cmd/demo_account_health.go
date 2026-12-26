@@ -10,7 +10,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/dosco/graphjin/serv/v3"
+	"github.com/dosco/graphjin/serv/v4"
 )
 
 // The saas-ops demo joins its accounts table to an account-health API (source
@@ -27,8 +27,7 @@ const (
 	// still pointing at it is one nobody else serves. Any other value is the
 	// operator's own server and is left alone.
 	//
-	// The config file itself is not edited to say so: its hash is part of the
-	// demo manifest, which is part of a benchmark run's dataset fingerprint.
+	// The local address is assigned after loading the compiled fixture.
 	demoAccountHealthBaseURL = "http://127.0.0.1:18094"
 )
 
@@ -132,9 +131,9 @@ func setDemoAccountHealthBaseURL(config *serv.Config, baseURL string, shippedOnl
 			}
 			spec.BaseURL = baseURL
 			source.Specs[name] = spec
-			if derived, ok := config.Core.OpenAPI[name]; ok && derived.SourceName == source.Name {
+			if derived, ok := config.Core.Resolved.OpenAPI[name]; ok && derived.SourceName == source.Name {
 				derived.BaseURL = baseURL
-				config.Core.OpenAPI[name] = derived
+				config.Core.Resolved.OpenAPI[name] = derived
 			}
 		}
 	}

@@ -1,78 +1,41 @@
 ---
 title: "Environment And Production"
 nav_title: "Production Deploy"
-description: "Use environment-specific config files, inheritance, environment variables, and production defaults."
+description: "Run DeepORG with a local SQLite store or a shared PostgreSQL store."
 nav_group: "configure"
 doc_kind: "reference"
 weight: 70
 ---
 
-## Config selection
+## Choose a store
 
-DeepORG uses environment-specific files:
+DeepORG 4 needs an empty store for a new installation. Keep older installations separate. [Accounts](/start/accounts/) explains what to recreate.
 
-| Environment | File |
+| Variable | What it does |
 | --- | --- |
-| development | `dev.yml` |
-| production | `prod.yml` |
-| agentic | `agentic.yml` |
+| `DEEPORG_SECRET_KEY` | Required. Supply the same secret of at least 32 characters on every start and every replica. |
+| `DEEPORG_STORE` | A SQLite database path or a PostgreSQL connection string. The default is `~/.deeporg/store.db`. Relative paths start in the process working directory. |
+| `DEEPORG_HOME` | Sets the directory for the default SQLite store when `DEEPORG_STORE` is unset. |
+| `DEEPORG_LISTEN` | The address and port. The local default is `127.0.0.1:8080`. The server image listens on all interfaces. |
+| `DEEPORG_LOG_LEVEL` | Sets the startup log level. The default is `warn`. |
+| `DEEPORG_NO_BROWSER` | Set this on a server to skip opening a browser. |
 
-`GO_ENV=agentic` requires `agentic.yml`; agentic configs can inherit production settings.
+Generate a secret once with `openssl rand -hex 32`. Save the result in a secret manager and have it supply `DEEPORG_SECRET_KEY` to the process. Keep a backup of both the database and the key. Losing the key makes the encrypted settings unreadable.
 
-```yaml
-# config/agentic.yml
-inherits: prod
-mode: agentic
+## Run it on a server
 
-system:
-  root_access:
-    gj_catalog: authenticated
-    gj_security: admin
-    gj_runtime: admin
+With the secret supplied by your service manager, a single server can use a persistent SQLite volume.
+
+```bash
+export DEEPORG_STORE=/var/lib/deeporg/store.db
+export DEEPORG_LISTEN=127.0.0.1:8080
+deeporg serve
 ```
 
-{{< verified by="TestReadInConfigAgenticCanInheritProd" file="serv/serv_test.go" line="56" >}}
+For multiple servers, set `DEEPORG_STORE` to the same PostgreSQL address and supply the same secret to every instance. Put HTTPS in front of the service before inviting your team. Treat the first setup link as a password.
 
-## Production recommendations
+## Check access
 
-| Setting | Development | Production |
-| --- | --- | --- |
-| `mode` | `api` | `api` |
-| `production` | `false` | `true` |
-| `web_ui` | `true` | `false` |
-| `auth_fail_block` | `false` | `true` |
-| `disable_allow_list` | `true` | `false` |
-| `debug` | `true` | `false` |
+Sign in as a regular member and check which tables and rows the account can see. Check another account with narrower access. Remove a test member and verify that their old links stop working. [Set up and deploy](/start/deploy/) walks through the console.
 
-{{< verified by="TestNormalizeMode" file="core/validate_test.go" line="71" >}}
-{{< verified by="TestNewConfigCatalogEnabledAutoProduction" file="serv/config_test.go" line="26" >}}
-
-## Production query model
-
-These settings are for the API service. While you build, with `production: false`, a query you run is saved under its name and saved again when you change it. In production only the saved queries are served, and a client cannot change one.
-
-```yaml
-mode: api
-production: true
-```
-
-The API service has no agent and no MCP server, in development or in production.
-
-## Environment variables
-
-Secrets and connection strings should come from environment variables, not checked-in config.
-
-```yaml
-sources:
-  - name: app
-    kind: database
-    type: postgres
-    default: true
-    connection_string: ${DATABASE_URL}
-admin_secret_key: ${GJ_ADMIN_SECRET_KEY}
-```
-
-When updating config through the control plane, plaintext secret updates require keystore support; runtime events and errors should redact secrets before they reach the agent-facing graph.
-
-{{< verified by="TestHandleUpdateCurrentConfig_RejectsPlaintextSecretWithoutKeystoreKey" file="serv/mcp_config_transaction_test.go" line="186" >}}
-{{< verified by="TestGraphQLControlPlaneConfigRuntimeEventsAreRedacted" file="serv/control_plane_graphql_test.go" line="2234" >}}
+Version 4 runs only the agent server. Remove `DEEPORG_CONFIG`, old mode selectors, config directory mounts and query directories from the deployment. The [settings guide](/configure/how-it-works/) covers administration and backups.

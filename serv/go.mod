@@ -1,4 +1,4 @@
-module github.com/dosco/graphjin/serv/v3
+module github.com/dosco/graphjin/serv/v4
 
 go 1.25.5
 
@@ -8,36 +8,30 @@ require (
 	github.com/ax-llm/ax/packages/go v0.0.0-20261216195456-9425165766ef
 	github.com/coder/websocket v1.8.15
 	github.com/dop251/goja v0.0.0-20260219130522-0ba9a5494a59
-	github.com/dosco/graphjin/agent/v3 v3.28.66
-	github.com/dosco/graphjin/auth/v3 v3.28.66
+	github.com/dosco/graphjin/agent/v4 v4.0.0
+	github.com/dosco/graphjin/auth/v4 v4.0.0
 	github.com/dosco/graphjin/bigquerydriver v0.0.0
 	github.com/dosco/graphjin/cassandradriver v0.0.0
 	github.com/dosco/graphjin/clickhousedriver v0.0.0
 	github.com/dosco/graphjin/codesql v0.0.0
-	github.com/dosco/graphjin/core/v3 v3.28.66
+	github.com/dosco/graphjin/core/v4 v4.0.0
 	github.com/dosco/graphjin/mongodriver v0.0.0
-	github.com/dosco/graphjin/plugin/otel/v3 v3.28.66
+	github.com/dosco/graphjin/plugin/otel/v4 v4.0.0
 	github.com/fsnotify/fsnotify v1.9.0
-	github.com/go-http-utils/headers v0.0.0-20181008091004-fed159eddc2a
-	github.com/go-pkgz/expirable-cache v1.0.0
 	github.com/go-sql-driver/mysql v1.9.3
 	github.com/gocql/gocql v1.7.0
 	github.com/hashicorp/golang-lru/v2 v2.0.7
 	github.com/invopop/jsonschema v0.13.0
 	github.com/jackc/pgx/v5 v5.7.6
-	github.com/kardianos/osext v0.0.0-20190222173326-2bc1f35cddc0
 	github.com/klauspost/compress v1.18.3
 	github.com/lib/pq v1.12.3
 	github.com/microsoft/go-mssqldb v1.9.6
 	github.com/modelcontextprotocol/go-sdk v1.7.0
-	github.com/pkg/errors v0.9.1
 	github.com/redis/go-redis/v9 v9.17.2
 	github.com/robfig/cron/v3 v3.0.1
 	github.com/rs/cors v1.11.1
 	github.com/sijms/go-ora/v2 v2.9.0
 	github.com/snowflakedb/gosnowflake v1.19.0
-	github.com/spf13/afero v1.15.0
-	github.com/spf13/viper v1.21.0
 	github.com/stretchr/testify v1.11.1
 	github.com/thessem/zap-prettyconsole v0.6.0
 	go.mongodb.org/mongo-driver/v2 v2.5.0
@@ -53,16 +47,18 @@ require (
 	modernc.org/sqlite v1.44.3
 )
 
+require github.com/pkg/errors v0.9.1 // indirect
+
 replace (
-	github.com/dosco/graphjin/agent/v3 => ../agent
-	github.com/dosco/graphjin/auth/v3 => ../auth
+	github.com/dosco/graphjin/agent/v4 => ../agent
+	github.com/dosco/graphjin/auth/v4 => ../auth
 	github.com/dosco/graphjin/bigquerydriver => ../bigquerydriver
 	github.com/dosco/graphjin/cassandradriver => ../cassandradriver
 	github.com/dosco/graphjin/clickhousedriver => ../clickhousedriver
 	github.com/dosco/graphjin/codesql => ../codesql
-	github.com/dosco/graphjin/core/v3 => ../core
+	github.com/dosco/graphjin/core/v4 => ../core
 	github.com/dosco/graphjin/mongodriver => ../mongodriver
-	github.com/dosco/graphjin/plugin/otel/v3 => ../plugin/otel
+	github.com/dosco/graphjin/plugin/otel/v4 => ../plugin/otel
 )
 
 require (
@@ -128,10 +124,8 @@ require (
 	github.com/pierrec/lz4/v4 v4.1.25 // indirect
 	github.com/pkg/browser v0.0.0-20240102092130-5ac0b6a4141c // indirect
 	github.com/remyoudompheng/bigfft v0.0.0-20230129092748-24d4a6f8daec // indirect
-	github.com/sagikazarmark/locafero v0.11.0 // indirect
 	github.com/shopspring/decimal v1.4.0 // indirect
 	github.com/sirupsen/logrus v1.9.3 // indirect
-	github.com/sourcegraph/conc v0.3.1-0.20240121214520-5f936abd7ae8 // indirect
 	github.com/wk8/go-ordered-map/v2 v2.1.8 // indirect
 	github.com/xdg-go/pbkdf2 v1.0.0 // indirect
 	github.com/xdg-go/scram v1.2.0 // indirect
@@ -202,17 +196,13 @@ require (
 	github.com/oasdiff/yaml v0.0.9 // indirect
 	github.com/oasdiff/yaml3 v0.0.12 // indirect
 	github.com/paulmach/orb v0.12.0 // indirect
-	github.com/pelletier/go-toml/v2 v2.2.4 // indirect
 	github.com/perimeterx/marshmallow v1.1.5 // indirect
 	github.com/planetscale/vtprotobuf v0.6.1-0.20240319094008-0393e58bdf10 // indirect
 	github.com/pmezard/go-difflib v1.0.1-0.20181226105442-5d4384ee4fb2 // indirect
 	github.com/santhosh-tekuri/jsonschema/v6 v6.0.2
 	github.com/segmentio/asm v1.2.1 // indirect
 	github.com/segmentio/encoding v0.5.4 // indirect
-	github.com/spf13/cast v1.10.0 // indirect
-	github.com/spf13/pflag v1.0.10 // indirect
 	github.com/spiffe/go-spiffe/v2 v2.6.0 // indirect
-	github.com/subosito/gotenv v1.6.0 // indirect
 	github.com/tree-sitter/go-tree-sitter v0.25.0 // indirect
 	github.com/tree-sitter/tree-sitter-go v0.25.0 // indirect
 	github.com/tree-sitter/tree-sitter-java v0.23.5 // indirect

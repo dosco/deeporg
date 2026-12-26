@@ -4,7 +4,7 @@
 [![NPM Package](https://img.shields.io/npm/v/deeporg?style=for-the-badge)](https://www.npmjs.com/package/deeporg)
 [![Docker Pulls](https://img.shields.io/docker/pulls/dosco/graphjin?style=for-the-badge)](https://hub.docker.com/r/dosco/graphjin/tags)
 [![Discord Chat](https://img.shields.io/discord/628796009539043348.svg?style=for-the-badge&logo=discord)](https://discord.gg/6pSWCTZ)
-[![GoDoc](https://img.shields.io/badge/godoc-reference-5272B4.svg?style=for-the-badge&logo=go)](https://pkg.go.dev/github.com/dosco/graphjin/core/v3)
+[![GoDoc](https://img.shields.io/badge/godoc-reference-5272B4.svg?style=for-the-badge&logo=go)](https://pkg.go.dev/github.com/dosco/graphjin/core/v4)
 
 > **DeepORG was formerly GraphJin.** The Go module keeps the `graphjin` name for now. The npm package and the Docker images are published as `deeporg`, and under the old name as well.
 
@@ -39,8 +39,7 @@ learning, on your organization instead of a toy.
 [Agent environment](https://deeporg.io/environment/)
 
 Underneath is GraphJin, the open-source engine that compiles each query into a
-single database query. It is also a GraphQL API server and a Go library in its
-own right.
+single database query. The compiler is also available as a [Go library](docs/GO.md).
 
 ## Install
 
@@ -62,13 +61,20 @@ are on the same page, and Docker is `docker pull dosco/deeporg`.
 ## Try it
 
 ```bash
+# Generate once. Save this value in your secret manager and reuse it on every start.
+export DEEPORG_SECRET_KEY="$(openssl rand -hex 32)"
 deeporg
 ```
 
 This starts DeepORG and opens a setup page in your browser. You create an admin
 account, connect a database or choose the sample data, and pick a model. Then
-you ask a question. There is no config file to write: DeepORG keeps its own
-files in `~/.deeporg/`.
+you ask a question. DeepORG 4 requires a fresh SQLite or PostgreSQL store and the same
+`DEEPORG_SECRET_KEY` on every restart. The default is `~/.deeporg/store.db`.
+For an existing v3 installation, choose a new `DEEPORG_STORE` before starting.
+Keep the old database and key together. There is no automatic migration.
+
+DeepORG stores settings in the database and runs dynamic queries under a
+verified user and account. See [Configuration](CONFIG.md) for deployment details.
 
 The setup steps are in the [quick start](https://deeporg.io/start/quick-start/).
 For a larger demo company with routines and saved work already in it, run
@@ -97,7 +103,7 @@ in through an identity provider: [MCP OAuth](https://deeporg.io/agentic/oauth/).
 | The agent | [How it works](https://deeporg.io/agentic/server-agent/) · [Conversations](https://deeporg.io/agentic/lead-agent/) · [Watches](https://deeporg.io/agentic/watches/) · [Workflows](https://deeporg.io/agentic/workflows/) |
 | Connect your systems | [Databases](https://deeporg.io/reference/database-support/) · [APIs](https://deeporg.io/integrations/openapi/) · [Files](https://deeporg.io/integrations/filesystem-uploads/) · [Source code](https://deeporg.io/integrations/codesql/) |
 | Run it in production | [Production](https://deeporg.io/configure/environment-production/) · [Access rules](https://deeporg.io/configure/auth-rbac/) · [Config reference](CONFIG.md) |
-| GraphQL and Go | [Query language](https://deeporg.io/core/) · [Go examples](https://pkg.go.dev/github.com/dosco/graphjin/core#pkg-examples) |
+| GraphQL and Go | [Query language](https://deeporg.io/core/) · [Embedding the Go compiler](docs/GO.md) |
 | Measure agents | [Benchmark](https://deeporg.io/benchmarks/deeporg/) · [Agent environment](https://deeporg.io/environment/) |
 
 Works with PostgreSQL, MySQL, SQLite, MongoDB, Oracle, SQL Server, Snowflake,

@@ -6,8 +6,8 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/dosco/graphjin/core/v3"
-	"github.com/dosco/graphjin/serv/v3"
+	"github.com/dosco/graphjin/core/v4"
+	"github.com/dosco/graphjin/serv/v4"
 )
 
 func TestSourceSeedFilesSortedBySource(t *testing.T) {
@@ -41,24 +41,24 @@ func TestSeedCoreConfigFiltersToOpenSQLDatabases(t *testing.T) {
 	oldConf := conf
 	defer func() { conf = oldConf }()
 
-	conf = &serv.Config{Core: core.Config{Databases: map[string]core.DatabaseConfig{
+	conf = &serv.Config{Core: core.Config{Resolved: core.ResolvedSources{Databases: map[string]core.DatabaseConfig{
 		"ops":           {Type: "postgres"},
 		"business_code": {Type: "codesql"},
 		"missing":       {Type: "postgres"},
-	}}}
+	}}}}
 
 	coreConf := seedCoreConfig(seedJSContext{Databases: map[string]*sql.DB{
 		"ops":           new(sql.DB),
 		"business_code": new(sql.DB),
 	}})
 
-	if _, ok := coreConf.Databases["ops"]; !ok {
+	if _, ok := coreConf.Resolved.Databases["ops"]; !ok {
 		t.Fatal("ops source should remain available to seed GraphQL")
 	}
-	if _, ok := coreConf.Databases["business_code"]; ok {
+	if _, ok := coreConf.Resolved.Databases["business_code"]; ok {
 		t.Fatal("codesql source should not be passed to seed GraphQL initialization")
 	}
-	if _, ok := coreConf.Databases["missing"]; ok {
+	if _, ok := coreConf.Resolved.Databases["missing"]; ok {
 		t.Fatal("sources without open seed connections should not be passed to seed GraphQL initialization")
 	}
 }

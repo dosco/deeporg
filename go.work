@@ -8,7 +8,6 @@ use (
 	./clickhousedriver
 	./cmd
 	./codesql
-	./conf
 	./core
 	./examples
 	./examples/pcb-fab/mockapi

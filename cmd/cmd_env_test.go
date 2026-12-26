@@ -9,8 +9,8 @@ import (
 	"testing"
 
 	ax "github.com/ax-llm/ax/packages/go"
-	gjagent "github.com/dosco/graphjin/agent/v3"
-	gjeval "github.com/dosco/graphjin/agent/v3/eval"
+	gjagent "github.com/dosco/graphjin/agent/v4"
+	gjeval "github.com/dosco/graphjin/agent/v4/eval"
 )
 
 func envTestSuite(t *testing.T) gjeval.Suite {
@@ -46,7 +46,7 @@ func startEnvTestServer(t *testing.T, program string) (*envServer, func()) {
 	if err := extractDefaultDemo(project); err != nil {
 		t.Fatal(err)
 	}
-	originalPath, originalConf, originalDB, originalOpened := cpath, conf, db, dbOpened
+	originalPath, originalConf, originalDB := cpath, conf, db
 	t.Setenv("GO_ENV", "dev")
 	client := &evalScriptClient{code: program}
 	environment := evalEnvironment{ClientFactory: func(gjagent.Config) (ax.AIClient, error) { return client, nil }}
@@ -54,7 +54,7 @@ func startEnvTestServer(t *testing.T, program string) (*envServer, func()) {
 		Target: gjeval.TargetDemo, ConfigPath: project, Seed: 23, FreezeTime: "2026-08-01T12:00:00Z",
 	}, 1)
 	if err != nil {
-		cpath, conf, db, dbOpened = originalPath, originalConf, originalDB, originalOpened
+		cpath, conf, db = originalPath, originalConf, originalDB
 		t.Fatal(err)
 	}
 	// Through the real constructor, so a test server is configured the way a
@@ -66,7 +66,7 @@ func startEnvTestServer(t *testing.T, program string) (*envServer, func()) {
 	server.pool = pool
 	return server, func() {
 		_ = pool.Close()
-		cpath, conf, db, dbOpened = originalPath, originalConf, originalDB, originalOpened
+		cpath, conf, db = originalPath, originalConf, originalDB
 	}
 }
 

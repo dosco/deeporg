@@ -9,7 +9,7 @@ import (
 
 func TestNewCassandraCluster_Password(t *testing.T) {
 	db := &Database{Host: "127.0.0.1", DBName: "gjtest", Port: 9042, User: "cassandra", Password: "secret"}
-	cluster, ks, err := newCassandraCluster(db, nil)
+	cluster, ks, err := newCassandraCluster(db)
 	if err != nil {
 		t.Fatalf("cluster: %v", err)
 	}
@@ -42,7 +42,7 @@ func TestNewCassandraCluster_TLS(t *testing.T) {
 		User:       "keyspaces-user",
 		Password:   "keyspaces-pass",
 	}
-	cluster, _, err := newCassandraCluster(db, nil)
+	cluster, _, err := newCassandraCluster(db)
 	if err != nil {
 		t.Fatalf("cluster: %v", err)
 	}
@@ -62,7 +62,7 @@ func TestNewCassandraCluster_TLS(t *testing.T) {
 
 func TestNewCassandraCluster_NoAuthWithoutUser(t *testing.T) {
 	db := &Database{Host: "127.0.0.1", DBName: "gjtest"}
-	cluster, _, err := newCassandraCluster(db, nil)
+	cluster, _, err := newCassandraCluster(db)
 	if err != nil {
 		t.Fatalf("cluster: %v", err)
 	}
@@ -72,10 +72,10 @@ func TestNewCassandraCluster_NoAuthWithoutUser(t *testing.T) {
 }
 
 func TestNewCassandraCluster_RequiresKeyspaceAndHost(t *testing.T) {
-	if _, _, err := newCassandraCluster(&Database{Host: "h"}, nil); err == nil {
+	if _, _, err := newCassandraCluster(&Database{Host: "h"}); err == nil {
 		t.Fatal("missing keyspace should error")
 	}
-	if _, _, err := newCassandraCluster(&Database{DBName: "app"}, nil); err == nil {
+	if _, _, err := newCassandraCluster(&Database{DBName: "app"}); err == nil {
 		t.Fatal("missing host should error")
 	}
 }
@@ -113,7 +113,7 @@ func TestDetectCassandraURL(t *testing.T) {
 	conf := &Config{}
 	conf.DB.ConnString = "cassandra://127.0.0.1/app"
 	detectDBType(conf)
-	if conf.DBType != "cassandra" {
-		t.Fatalf("expected cassandra dbtype, got %q", conf.DBType)
+	if conf.Resolved.DBType != "cassandra" {
+		t.Fatalf("expected cassandra dbtype, got %q", conf.Resolved.DBType)
 	}
 }

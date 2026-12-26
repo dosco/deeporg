@@ -225,36 +225,10 @@ The scripted `--agent` run verifies GraphJin's orchestration and guards, not a
 model's judgment. Use the separately configured live agent suite below when you
 want to evaluate how a production model decides whether and how to expand.
 
-The live Ax agent checks are optional. Demo mode automatically loads `.env`
-from the current working directory, then `examples/coffee-roastery/.env`, without
-overriding existing environment variables. To enable the agent, copy the example
-env file and add your provider key:
+The live Ax agent checks are optional. Export your provider key before starting the demo. DeepORG uses the compiled example with its own signed demo identities.
 
 ```bash
-cp examples/coffee-roastery/.env.example examples/coffee-roastery/.env
-# edit examples/coffee-roastery/.env and set a provider key
 deeporg serve --demo --path examples/coffee-roastery
-# or, from this checkout:
-make demo
-```
-
-The checked-in `.env.example` sets `GO_ENV=agentic`, so the demo uses
-`agentic.yml` after you copy it. A top-level `.env` works too when you run
-`make demo` from this checkout. If demo mode finds `OPENAI_API_KEY`,
-`GOOGLE_APIKEY`, or `ANTHROPIC_API_KEY`, it selects the matching provider key
-and defaults the demo to agentic mode with
-`GJ_AGENT_MAX_STEPS=10` and `GJ_AGENT_TIMEOUT_SECONDS=300`. Set `GO_ENV`,
-`GJ_AGENT_API_KEY_ENV`, `GJ_AGENT_PROVIDER`,
-`GJ_AGENT_MODEL`, `GJ_AGENT_MAX_STEPS`, or `GJ_AGENT_TIMEOUT_SECONDS` yourself
-to override those defaults. Shell environment variables still win over values
-in `.env`. Plain dev mode keeps `auth.type: none` with trusted dev headers and
-public system roots for local inspection; `agentic.yml` switches to JWT
-identity (see above), gates `gj_config` to admins, locks the `runbook`
-artifact kind, and inherits the batteries-included agentic runtime defaults.
-You can also run the agentic config directly:
-
-```bash
-GO_ENV=agentic deeporg serve --demo --path examples/coffee-roastery
 ```
 
 Then run:

@@ -5,7 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"fmt"
+	"hash"
 	"sort"
 )
 
@@ -19,11 +19,10 @@ func NewCacheKeyBuilder() *CacheKeyBuilder {
 
 // Build creates a cache key from query parameters and context.
 // The key is a SHA256 hash of: query identifier + query text + variables +
-// database scope + user_id + role.
+// database scope + verified caller identity + role.
 func (b *CacheKeyBuilder) Build(
 	ctx context.Context,
 	opName string,
-	apqKey string,
 	query []byte,
 	vars json.RawMessage,
 	role string,
@@ -31,16 +30,11 @@ func (b *CacheKeyBuilder) Build(
 ) string {
 	h := sha256.New()
 
-	// Use APQ key if available, otherwise operation name
-	if apqKey != "" {
-		h.Write([]byte("apq:"))
-		h.Write([]byte(apqKey))
-	} else if opName != "" {
-		h.Write([]byte("op:"))
-		h.Write([]byte(opName))
-	} else {
-		return "" // Anonymous queries not cached
+	if opName == "" {
+		return ""
 	}
+	h.Write([]byte("op:"))
+	h.Write([]byte(opName))
 
 	// Include full query text
 	if len(query) > 0 {
@@ -68,12 +62,28 @@ func (b *CacheKeyBuilder) Build(
 		h.Write([]byte(database))
 	}
 
-	// Include user_id from context for user isolation
-	if userID := ctx.Value(UserIDKey); userID != nil {
-		fmt.Fprintf(h, ":uid:%v", userID) //nolint:errcheck
+	if !writeCacheIdentity(h, ctx) {
+		return ""
 	}
 
 	return hex.EncodeToString(h.Sum(nil))
+}
+
+// The same login may hold different grants in different accounts. Use
+// the trusted values used by source filters, including the membership
+// instance. An identity we cannot encode must never reuse a shared entry.
+func writeCacheIdentity(h hash.Hash, ctx context.Context) bool {
+	scope := [3]any{ctx.Value(UserIDKey), ctx.Value(IdentityVarsKey), ctx.Value(IdentityRolesKey)}
+	if scope[0] == nil && scope[1] == nil && scope[2] == nil {
+		return true
+	}
+	data, err := json.Marshal(scope)
+	if err != nil {
+		return false
+	}
+	h.Write([]byte(":identity:"))
+	h.Write(data)
+	return true
 }
 
 // BuildFragment creates a cache key for a source-owned execution fragment.
@@ -95,8 +105,8 @@ func (b *CacheKeyBuilder) BuildFragment(
 	h.Write([]byte(":role:"))
 	h.Write([]byte(role))
 
-	if userID := ctx.Value(UserIDKey); userID != nil {
-		fmt.Fprintf(h, ":uid:%v", userID) //nolint:errcheck
+	if !writeCacheIdentity(h, ctx) {
+		return ""
 	}
 
 	keys := make([]string, 0, len(parts))
@@ -123,25 +133,24 @@ func (b *CacheKeyBuilder) BuildFragment(
 }
 
 // ShouldCache determines if a query should be cached.
-// Only named queries and APQ queries are cached (skip anonymous).
-func (b *CacheKeyBuilder) ShouldCache(opName, apqKey string) bool {
-	return apqKey != "" || opName != ""
+// Only named queries are cached (skip anonymous).
+func (b *CacheKeyBuilder) ShouldCache(opName string) bool {
+	return opName != ""
 }
 
 // BuildCacheKey is a convenience function that builds a cache key
 func BuildCacheKey(
 	ctx context.Context,
 	opName string,
-	apqKey string,
 	query []byte,
 	vars json.RawMessage,
 	role string,
 	databases ...string,
 ) string {
-	return NewCacheKeyBuilder().Build(ctx, opName, apqKey, query, vars, role, databases...)
+	return NewCacheKeyBuilder().Build(ctx, opName, query, vars, role, databases...)
 }
 
 // ShouldCacheQuery is a convenience function that checks if query should be cached
-func ShouldCacheQuery(opName, apqKey string) bool {
-	return NewCacheKeyBuilder().ShouldCache(opName, apqKey)
+func ShouldCacheQuery(opName string) bool {
+	return NewCacheKeyBuilder().ShouldCache(opName)
 }

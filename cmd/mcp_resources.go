@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"os"
 
-	"github.com/dosco/graphjin/serv/v3"
+	"github.com/dosco/graphjin/serv/v4"
 	"github.com/spf13/cobra"
 )
 

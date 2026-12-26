@@ -4,19 +4,17 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 
-	"github.com/dosco/graphjin/core/v3"
-	"github.com/dosco/graphjin/core/v3/openapi"
+	"github.com/dosco/graphjin/core/v4"
+	"github.com/dosco/graphjin/core/v4/openapi"
 )
 
 // Example_queryWithOpenAPIJoin exercises the full OpenAPI integration
 // against a real GraphJin engine, end-to-end:
 //
-//   - A temp OpenAPI 3 spec is dropped in a tempdir.
+//   - An API source carries its OpenAPI 3 document inline.
 //   - The mock upstream verifies that bearer auth was applied — if the
 //     header is missing the server panics, failing the test loudly.
 //   - A GraphJin Config carries an openapi source with credentials and join wiring.
@@ -52,15 +50,7 @@ func Example_queryWithOpenAPIJoin() {
 	server := httptest.NewServer(mux)
 	defer server.Close()
 
-	// Drop a minimal OpenAPI spec into a tempdir. The loader scans this
-	// directory at NewGraphJin time and classifies the single GET as a
-	// row-join candidate (single trailing path param, JSON response).
-	specsDir, err := os.MkdirTemp("", "graphjin-openapi-test-*")
-	if err != nil {
-		panic(err)
-	}
-	defer os.RemoveAll(specsDir) //nolint:errcheck
-
+	// The single GET is a row-join candidate.
 	specYAML := fmt.Sprintf(`
 openapi: 3.0.0
 info: { title: Payments, version: '1.0' }
@@ -87,35 +77,20 @@ paths:
                       amount: { type: integer }
 `, server.URL)
 
-	specPath := filepath.Join(specsDir, "payments.yaml")
-	if err := os.WriteFile(specPath, []byte(specYAML), 0o644); err != nil {
-		panic(err)
-	}
-
 	conf := newConfig(&core.Config{
-		DBType:           dbType,
-		DisableAllowList: true,
-		DefaultLimit:     2,
+
+		DefaultLimit: 2,
 		Sources: []core.SourceConfig{
 			{Name: core.DefaultDBName, Kind: "database", Type: dbType, Default: true, Access: core.SourceAccessConfig{
 				Read: core.AccessModeAuthenticated,
 			}},
 			{
-				Name:     "upstream",
-				Kind:     "api",
-				SpecsDir: specsDir,
+				Name: "upstream",
+				Kind: "api",
 				Specs: map[string]openapi.SpecConfig{
-					// Spec key matches the filename without extension. The
-					// loader uses this to look up auth + joins.
-					"payments": {
-						Auth: openapi.AuthConfig{
-							Scheme: "bearer",
-							Token:  "test-tok",
-						},
+					"payments": {Document: specYAML,
+						Auth: openapi.AuthConfig{Scheme: "bearer", Token: "test-tok"},
 						Joins: map[string]openapi.JoinConfig{
-							// Wires GET /payments/{paymentId} onto users.stripe_id
-							// - the same join shape Example_queryWithRemoteAPIJoin
-							// exercises, but spec-driven instead of URL-templated.
 							"getPaymentById": {
 								ParentTable:  "users",
 								ParentColumn: "stripe_id",
@@ -175,12 +150,6 @@ func TestOpenAPIJoinTablePublishesItsColumns(t *testing.T) {
 	server := httptest.NewServer(mux)
 	defer server.Close()
 
-	specsDir, err := os.MkdirTemp("", "graphjin-openapi-columns-*")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer os.RemoveAll(specsDir) //nolint:errcheck
-
 	specYAML := fmt.Sprintf(`
 openapi: 3.0.0
 info: { title: Payments, version: '1.0' }
@@ -206,24 +175,19 @@ paths:
                       desc:   { type: string }
                       amount: { type: integer }
 `, server.URL)
-	if err := os.WriteFile(filepath.Join(specsDir, "payments.yaml"), []byte(specYAML), 0o644); err != nil {
-		t.Fatal(err)
-	}
 
 	conf := newConfig(&core.Config{
-		DBType:           dbType,
-		DisableAllowList: true,
-		DefaultLimit:     2,
+
+		DefaultLimit: 2,
 		Sources: []core.SourceConfig{
 			{Name: core.DefaultDBName, Kind: "database", Type: dbType, Default: true, Access: core.SourceAccessConfig{
 				Read: core.AccessModeAuthenticated,
 			}},
 			{
-				Name:     "upstream",
-				Kind:     "api",
-				SpecsDir: specsDir,
+				Name: "upstream",
+				Kind: "api",
 				Specs: map[string]openapi.SpecConfig{
-					"payments": {
+					"payments": {Document: specYAML,
 						Auth: openapi.AuthConfig{Scheme: "bearer", Token: "test-tok"},
 						Joins: map[string]openapi.JoinConfig{
 							"getPaymentById": {

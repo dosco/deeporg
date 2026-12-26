@@ -12,7 +12,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/dosco/graphjin/auth/v3"
+	"github.com/dosco/graphjin/auth/v4"
 )
 
 // What an admin does after first-run setup: see what is connected, connect

@@ -5,22 +5,18 @@ nav_group: "configure"
 weight: 5
 ---
 
-Configuration pages turn the reference files into decision-oriented guides. New
-to DeepORG config? Start with **[How Configuration Works](/configure/how-it-works/)** —
-it explains the one-file/two-halves model, how values are resolved, and every way
-to change config (editor, CLI, agent, MCP, GraphQL). The pages below go deep on
-each area.
+Start with [How Configuration Works](/configure/how-it-works/) to see how the server stores settings. Choose a guide below to change a connection or its permissions.
 
 | Page | What it covers |
 | --- | --- |
-| [How Configuration Works](/configure/how-it-works/) | The mental model plus every interface: editor autocomplete, the `deeporg config` CLI, the agent, MCP tools, and `gj_config`. |
-| [Sources Mode](/configure/sources-mode/) | Named providers for databases, files, APIs, CodeSQL, workflows, and DeepORG system roots. |
+| [How Configuration Works](/configure/how-it-works/) | Set up the database, review a proposed change or replace the stored settings. |
+| [Sources](/configure/sources-mode/) | Connect databases, files, APIs and code repositories. |
 | [Database Config](/configure/database/) | Single and multi-database connection settings, pools, TLS, table mapping, and relationships. |
 | [Auth And RBAC](/configure/auth-rbac/) | JWT/OIDC auth, identity claims, role queries, source access, table rules, and column controls. |
 | [Caching And Redis](/configure/caching-redis/) | Response cache keys, stale-while-revalidate, Redis sharing, and invalidation. |
 | [Discovery Cache And Semantic Search](/configure/discovery-semantic-search/) | Cache-first schema generations, single-node and horizontal coordination, Ax embeddings, dimensions, and hybrid catalog retrieval. |
 | [Uploads And Filesystems](/configure/uploads-filesystems/) | File sources, uploads, local/S3/GCS backends, presigned URLs, and read-only policy. |
 | [OpenAPI Config](/configure/openapi-config/) | API sources, spec discovery, auth, joins, result paths, and operation overrides. |
-| [Environment And Production](/configure/environment-production/) | `dev`, `prod`, and `agentic` modes, inheritance, environment variables, and production defaults. |
+| [Environment And Production](/configure/environment-production/) | Choose a store and keep the secret key safe. |
 
-New deployments should prefer `sources:` for all graph providers. Legacy top-level database-only config still exists for simple apps, but file, API, CodeSQL, workflow, catalog, and security surfaces are source-mode features.
+Use `sources` to describe the databases, APIs and other systems DeepORG can query.

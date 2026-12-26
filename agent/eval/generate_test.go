@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	gjagent "github.com/dosco/graphjin/agent/v3"
+	gjagent "github.com/dosco/graphjin/agent/v4"
 )
 
 type staticCatalogSource struct{ snapshot CatalogSnapshot }

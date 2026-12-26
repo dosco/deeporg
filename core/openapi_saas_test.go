@@ -6,13 +6,14 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
-	"github.com/dosco/graphjin/core/v3/openapi"
+	"github.com/dosco/graphjin/core/v4/openapi"
+	_ "github.com/mattn/go-sqlite3"
 	"github.com/stretchr/testify/require"
-	_ "modernc.org/sqlite"
 )
 
 type saasTransport func(*http.Request) (*http.Response, error)
@@ -27,7 +28,7 @@ type saasTracer struct {
 func (s saasTracer) NewHTTPClient() *http.Client { return s.client }
 
 func TestCuratedSaaSAccountJoin(t *testing.T) {
-	db, err := sql.Open("sqlite", "file:"+filepath.Join(t.TempDir(), "saas.db"))
+	db, err := sql.Open("sqlite3", "file:"+filepath.Join(t.TempDir(), "saas.db"))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, db.Close()) })
 	_, err = db.Exec(`CREATE TABLE accounts (id INTEGER PRIMARY KEY, salesforce_account_id TEXT, zendesk_organization_id INTEGER);
@@ -51,12 +52,11 @@ func TestCuratedSaaSAccountJoin(t *testing.T) {
 	specDir, err := filepath.Abs(filepath.Join("..", "examples", "saas-openapi", "specs"))
 	require.NoError(t, err)
 	conf := &Config{
-		DisableAllowList: true,
 		Sources: []SourceConfig{
 			{Name: DefaultDBName, Kind: "database", Type: "sqlite", Default: true, Access: SourceAccessConfig{Read: AccessModePublic}},
 			{
-				Name: "salesforce_api", Kind: "api", SpecsDir: specDir, Access: SourceAccessConfig{Read: AccessModePublic},
-				Specs: map[string]openapi.SpecConfig{"salesforce": {
+				Name: "salesforce_api", Kind: "api", Access: SourceAccessConfig{Read: AccessModePublic},
+				Specs: map[string]openapi.SpecConfig{"salesforce": {Document: fixtureDocument(t, filepath.Join(specDir, "salesforce.yaml")),
 					BaseURL: "https://crm.example/services/data/v65.0",
 					Joins: map[string]openapi.JoinConfig{"getSalesforceAccount": {
 						ParentTable: "accounts", ParentColumn: "salesforce_account_id", Param: "record_id", ExposeAs: "salesforce_account",
@@ -64,8 +64,8 @@ func TestCuratedSaaSAccountJoin(t *testing.T) {
 				}},
 			},
 			{
-				Name: "zendesk_api", Kind: "api", SpecsDir: specDir, Access: SourceAccessConfig{Read: AccessModePublic},
-				Specs: map[string]openapi.SpecConfig{"zendesk": {
+				Name: "zendesk_api", Kind: "api", Access: SourceAccessConfig{Read: AccessModePublic},
+				Specs: map[string]openapi.SpecConfig{"zendesk": {Document: fixtureDocument(t, filepath.Join(specDir, "zendesk.yaml")),
 					BaseURL: "https://support.example",
 					Joins: map[string]openapi.JoinConfig{"listZendeskOrganizationTickets": {
 						ParentTable: "accounts", ParentColumn: "zendesk_organization_id", Param: "organization_id", ExposeAs: "zendesk_tickets",
@@ -89,4 +89,11 @@ func TestCuratedSaaSAccountJoin(t *testing.T) {
 	require.NoError(t, err)
 	require.Empty(t, res.Errors)
 	require.JSONEq(t, `{"accounts":{"id":1,"salesforce_account":{"Id":"001A","Name":"Acme","OwnerId":"005A"},"zendesk_tickets":[{"id":16,"subject":"Blocked"}]}}`, string(res.Data))
+}
+
+func fixtureDocument(t *testing.T, name string) string {
+	t.Helper()
+	b, err := os.ReadFile(name)
+	require.NoError(t, err)
+	return string(b)
 }

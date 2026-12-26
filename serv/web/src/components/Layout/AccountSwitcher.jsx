@@ -33,12 +33,12 @@ export default function AccountSwitcher({ collapsed }) {
         <label className="grid gap-2 text-sm font-medium">Active account
           <Select value={account?.id || ""} onChange={(event) => openAccount(event.target.value)}>
             {!account && <option value="" disabled>Choose an account</option>}
-            {accounts.map((item) => <option key={item.id} value={item.id}>{item.name} · {item.role}</option>)}
+            {accounts.map((item) => <option key={item.id} value={item.id}>{item.name} · {item.role} · #{item.id}</option>)}
           </Select>
         </label>
         <p className="text-sm text-muted-foreground">Your DeepORG user ID is <code>{directory.user_id}</code>.</p>
-        {account?.role === "admin" && !account.legacy && open && <Members account={account.id} />}
-        {directory.can_create && open && <><CreateAccount /><MigrationPreview /></>}
+        {account?.role === "admin" && !account.home && open && <Members account={account.id} />}
+        {directory.can_create && open && <CreateAccount />}
       </div>
     </SheetContent>
   </Sheet>;
@@ -87,37 +87,5 @@ function Members({ account }) {
       <Button className="justify-self-start" size="sm" disabled={!/^[1-9][0-9]*$/.test(user) || update.isPending}>Add member</Button>
     </form>
     {(update.error || error) && <p role="alert" className="text-sm">{(update.error || error).message}</p>}
-  </section>;
-}
-
-function MigrationPreview() {
-  const result = useMutation({ mutationFn: () => fetchJSON("/api/v1/setup/identity-migration") });
-  return <section className="grid gap-3" aria-label="Identity migration">
-    <h3 className="text-sm font-semibold">Identity migration preview</h3>
-    <p className="text-sm text-muted-foreground">See which existing records could be linked to DeepORG IDs. The preview is read-only.</p>
-    <Button className="justify-self-start" variant="outline" disabled={result.isPending} onClick={() => result.mutate()}>
-      {result.isPending ? "Checking records…" : "Run preview"}
-    </Button>
-    {result.error && <p role="alert" className="text-sm">{result.error.message}</p>}
-    {result.data && <>
-      <dl className="grid grid-cols-3 gap-2 text-sm">
-        {Object.entries(result.data.totals).map(([status, count]) => <div key={status} className="rounded-md bg-muted p-2">
-          <dt className="capitalize">{status}</dt><dd>{count}</dd>
-        </div>)}
-      </dl>
-      {result.data.groups.length > 0 && <div className="max-h-72 overflow-auto">
-        <table className="w-full text-left text-xs">
-          <thead><tr><th>Resource</th><th>Status</th><th>Account / user</th><th>Records</th></tr></thead>
-          <tbody>{result.data.groups.map((row, index) => <tr key={index} className="border-t">
-            <td className="py-1.5" title={row.legacy_owner || row.legacy_account}>{row.resource}</td>
-            <td>{row.status}</td><td>{row.account_id || "—"} / {row.user_id || "—"}</td><td>{row.records}</td>
-          </tr>)}</tbody>
-        </table>
-      </div>}
-      {Object.entries(result.data.deferred || {}).some(([, count]) => count > 0) && <p className="text-xs text-muted-foreground">
-        Records with stored scope hashes need separate mapping: {Object.entries(result.data.deferred).filter(([, count]) => count > 0).map(([name, count]) => name + " (" + count + ")").join(", ")}.
-      </p>}
-      {result.data.truncated && <p className="text-xs text-muted-foreground">Showing the first 500 groups. Totals include every group.</p>}
-    </>}
   </section>;
 }

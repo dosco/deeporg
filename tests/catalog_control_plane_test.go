@@ -2,14 +2,15 @@ package tests_test
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"path/filepath"
 	"strings"
 	"testing"
 
-	"github.com/dosco/graphjin/core/v3"
-	"github.com/dosco/graphjin/serv/v3"
+	"github.com/dosco/graphjin/core/v4"
+	"github.com/dosco/graphjin/serv/v4"
 )
 
 func TestCatalogGraphQLDiscoveryIntegration(t *testing.T) {
@@ -337,10 +338,9 @@ func newCatalogControlPlaneService(t *testing.T, mcp serv.MCPConfig) *serv.HttpS
 
 	dir := t.TempDir()
 	coreConf := newConfig(&core.Config{
-		Mode:             "dev",
-		DBType:           dbType,
-		DisableAllowList: true,
-		Roles:            []core.Role{{Name: "admin"}},
+		Mode: "agentic",
+
+		Roles: []core.Role{{Name: "admin"}},
 		Sources: []core.SourceConfig{
 			{Name: core.DefaultDBName, Kind: "database", Type: dbType, Default: true, Access: core.SourceAccessConfig{
 				Read:  core.AccessModeAuthenticated,
@@ -348,23 +348,40 @@ func newCatalogControlPlaneService(t *testing.T, mcp serv.MCPConfig) *serv.HttpS
 			}},
 		},
 		System:    core.SystemConfig{Capabilities: map[string]bool{"security.read": true, "config.read": true}},
-		Workflows: core.WorkflowsConfig{Capabilities: map[string]bool{"execute": true, "read": true}},
+		Workflows: core.WorkflowsConfig{Capabilities: map[string]bool{"execute": true, "read": true, "write": mcp.AllowWorkflowUpdates}},
 	})
-	svcConf := &serv.Config{
-		Core: *coreConf,
-		Serv: serv.Serv{
-			ConfigPath: filepath.Join(dir, "config"),
-			MCP:        mcp,
-		},
+	svcConf, err := serv.NewConfig("sources: []", "yaml")
+	if err != nil {
+		t.Fatal(err)
 	}
+	coreConf.Artifacts.Enabled = mcp.AllowWorkflowUpdates
+	svcConf.Core = *coreConf
+	svcConf.Serv = serv.Serv{DataDir: filepath.Join(dir, "data"), MCP: mcp}
 
-	gjs, err := serv.NewGraphJinService(
-		svcConf,
-		serv.OptionSetDB(db),
-		serv.OptionSetFS(core.NewOsFS(dir)),
-	)
+	return integrationService(t, svcConf)
+}
+
+// Close owns the injected pool. Give each service its own connection pool
+// when the test driver accepts a DSN, keeping the suite's shared pool open.
+func integrationService(t *testing.T, conf *serv.Config) *serv.HttpService {
+	t.Helper()
+	pool := db
+	if servicePool != nil {
+		var err error
+		pool, err = servicePool()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	gjs, err := serv.NewGraphJinService(conf, serv.OptionSetDatabases(map[string]*sql.DB{core.DefaultDBName: pool}))
 	if err != nil {
 		t.Fatalf("new graphjin service: %v", err)
+	}
+	if servicePool != nil {
+		t.Cleanup(func() { _ = gjs.Close() })
+	}
+	if gjs.GetGraphJin() == nil {
+		t.Fatal("service failed to initialize query engine")
 	}
 	return gjs
 }

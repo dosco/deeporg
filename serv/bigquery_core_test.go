@@ -8,8 +8,8 @@ import (
 
 	"github.com/dosco/graphjin/bigquerydriver"
 	"github.com/dosco/graphjin/bigquerydriver/bqtest"
-	"github.com/dosco/graphjin/core/v3"
-	corediscovery "github.com/dosco/graphjin/core/v3/discovery"
+	"github.com/dosco/graphjin/core/v4"
+	corediscovery "github.com/dosco/graphjin/core/v4/discovery"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	bq "google.golang.org/api/bigquery/v2"
@@ -106,7 +106,7 @@ func TestCoreBigQuerySQLRunsThroughTheDriver(t *testing.T) {
 	// An empty folder of its own: core caches a discovered schema on disk and
 	// falls back to that cache when discovery fails, which would hide exactly
 	// the failure this test exists to catch.
-	gj, err := core.NewGraphJinWithFS(&core.Config{DBType: "bigquery", DisableAllowList: true}, db, core.NewOsFS(t.TempDir()))
+	gj, err := core.NewGraphJin(&core.Config{Sources: []core.SourceConfig{{Name: "default", Kind: "database", Type: "bigquery", Access: core.SourceAccessConfig{Read: "public"}}}}, db)
 	require.NoError(t, err, "schema discovery through the driver")
 	defer gj.Close()
 

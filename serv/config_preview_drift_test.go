@@ -2,7 +2,6 @@ package serv
 
 import (
 	"context"
-	"encoding/base64"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -10,9 +9,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/dosco/graphjin/core/v3"
-	"github.com/dosco/graphjin/core/v3/sourcecap"
-	"github.com/spf13/viper"
+	"github.com/dosco/graphjin/core/v4"
+	"github.com/dosco/graphjin/core/v4/sourcecap"
 )
 
 func TestCatalogDriftConflicts(t *testing.T) {
@@ -166,8 +164,11 @@ paths:
 
 func TestHandleUpdateCurrentConfig_SealedAPISecretKeepsNextPatchScoped(t *testing.T) {
 	ms := newSourceModeConfigMCPServer(t, map[string]string{"main": createSQLiteDBFile(t, "main.sqlite3", true)})
-	ms.service.conf().Secrets.Keystore.Key = base64.StdEncoding.EncodeToString(make([]byte, 32))
-	ms.service.conf().Secrets.Keystore.Path = filepath.Join(t.TempDir(), "secrets.enc.yml")
+	ms.service.conf().SetStore(filepath.Join(t.TempDir(), "settings.db"), testSealKey)
+	if err := ms.service.initConfigStore(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(ms.service.closeConfigStore)
 	api := func(name string) map[string]any {
 		return map[string]any{
 			"name": name, "kind": sourcecap.KindAPI, "access": map[string]any{"read": "public"},
@@ -182,16 +183,34 @@ paths:
       responses:
         "200": { description: ok, content: { application/json: { schema: { type: object } } } }
 `,
-				"auth":       map[string]any{"type": "api_key", "key_name": "Api-Key", "key_in": "header", "key_value": "secret-" + name},
+				"auth":       map[string]any{"scheme": "api_key", "key_name": "Api-Key", "key_in": "header", "key_value": "secret-" + name},
 				"operations": map[string]any{"listLatestTopics": map[string]any{"expose_top_level": true, "expose_as": name + "_latest"}},
 			}},
 		}
 	}
 	assertSourceScopedConfigResult(t, applySourceModeConfigUpdate(t, ms, map[string]any{"update_sources": []any{api("forum_a")}}), "forum_a")
 	assertSourceScopedConfigResult(t, applySourceModeConfigUpdate(t, ms, map[string]any{"update_sources": []any{api("forum_b")}}), "forum_b")
+
+	// A concurrent installation must win before the source-scoped reload
+	// swaps the compiler, the catalog or the active connections.
+	before := ms.service.gj()
+	if err := WriteStoredConfig(context.Background(), ms.service.conf().storePath, testSealKey, "sources: []\n"); err != nil {
+		t.Fatal(err)
+	}
+	res, err := previewAndApply(t, ms, newToolRequest(map[string]any{"update_sources": []any{api("forum_c")}}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := assertToolSuccess(t, res)
+	if !strings.Contains(body, "stored configuration changed") {
+		t.Fatalf("stale patch did not report a conflict: %s", body)
+	}
+	if _, ok := ms.service.conf().Core.SourceByName("forum_c"); ok || ms.service.gj() != before {
+		t.Fatal("the rejected source appeared in the running service")
+	}
 }
 
-func TestSyncConfigToViper_PersistsLoadableSourceTables(t *testing.T) {
+func TestStoredConfig_PersistsLoadableSourceTables(t *testing.T) {
 	ms := newSourceModeConfigMCPServer(t, map[string]string{"main": createSQLiteDBFile(t, "main.sqlite3", true)})
 	ms.service.conf().Core.Tables = []core.Table{{Name: "users", Source: "main"}}
 	out := applySourceModeConfigUpdate(t, ms, map[string]any{"update_sources": []any{map[string]any{
@@ -201,9 +220,11 @@ func TestSyncConfigToViper_PersistsLoadableSourceTables(t *testing.T) {
 		t.Fatalf("expected the source update to apply: %+v", out)
 	}
 
-	v := viper.New()
-	ms.syncConfigToViper(v)
-	data, err := json.Marshal(v.Get("tables"))
+	value, ok := storedConfigSectionValue(&ms.service.conf().Core, "tables")
+	if !ok {
+		t.Fatal("missing stored table section")
+	}
+	data, err := json.Marshal(value)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -212,7 +233,7 @@ func TestSyncConfigToViper_PersistsLoadableSourceTables(t *testing.T) {
 		t.Fatal(err)
 	}
 	reloaded := core.Config{Sources: ms.service.conf().Core.Sources, Tables: tables}
-	if err := reloaded.ValidateIsSourcesUsed(); err != nil {
+	if err := reloaded.ValidateSources(); err != nil {
 		t.Fatalf("persisted tables fail validation on the next start: %v", err)
 	}
 }

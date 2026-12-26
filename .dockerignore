@@ -21,3 +21,12 @@ tests/.snowflake-capture
 
 *.log
 *.tmp
+
+# Installation secrets and local state
+**/.env
+**/.env.*
+**/.graphjin
+**/.deeporg
+**/*.key
+**/*.p8
+**/store.db*

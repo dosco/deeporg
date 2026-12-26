@@ -19,7 +19,7 @@ func TestFirstAdminSetupAndPasswordSignIn(t *testing.T) {
 	const setupToken = "first-boot-setup-token"
 	t.Setenv("DEEPORG_SETUP_TOKEN", setupToken)
 
-	base, secret, logs := bootGeneratedAgentic(t, "")
+	base, secret, _ := bootStoredAgentic(t, "")
 
 	// Before setup the console is told a first-run step is waiting and that
 	// password sign-in exists.
@@ -30,11 +30,6 @@ func TestFirstAdminSetupAndPasswordSignIn(t *testing.T) {
 	if state := firstBootGet(t, base+"/api/v1/setup"); !strings.Contains(state, `"needs_admin":true`) {
 		t.Fatalf("setup state before the first admin: %s", state)
 	}
-	// The link is logged at a level the generated config shows, with the token.
-	if out := logs.String(); !strings.Contains(out, "/setup?token="+setupToken) {
-		t.Fatalf("the setup link was not logged:\n%s", clip(out))
-	}
-
 	const email, password = "Ada@Example.com", "a long enough password"
 
 	// Without the token from the setup link nobody can claim the server.
@@ -197,7 +192,7 @@ func TestAdminInvitesATeammate(t *testing.T) {
 	}
 	const setupToken = "invite-setup-token"
 	t.Setenv("DEEPORG_SETUP_TOKEN", setupToken)
-	base, _, _ := bootGeneratedAgentic(t, "")
+	base, _, _ := bootStoredAgentic(t, "")
 
 	status, body, admin := accountsPost(t, base+"/api/v1/setup/admin", "", map[string]any{"token": setupToken, "email": "ada@example.com", "password": "a long enough password"})
 	if status != http.StatusOK || admin == "" {

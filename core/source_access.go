@@ -4,12 +4,12 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/dosco/graphjin/core/v3/internal/sdata"
-	"github.com/dosco/graphjin/core/v3/sourcecap"
+	"github.com/dosco/graphjin/core/v4/internal/sdata"
+	"github.com/dosco/graphjin/core/v4/sourcecap"
 )
 
 func (gj *graphjinEngine) applySourceAccessRules(dbinfo *sdata.DBInfo, database string) error {
-	if gj == nil || gj.conf == nil || dbinfo == nil || !gj.conf.generatesSourceAccess() {
+	if gj == nil || gj.conf == nil || dbinfo == nil {
 		return nil
 	}
 	source, ok := gj.conf.SourceByName(database)
