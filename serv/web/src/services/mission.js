@@ -27,11 +27,11 @@ const taskEntriesQuery = `query MissionTaskEntries($task_id: String!) {
   }
 }`;
 
-const watchesQuery = `query MissionWatches {
+const watchesQuery = (includeOwner) => `query MissionWatches {
   gj_watch(order_by: { updated_at: desc }, limit: 100) {
     id name task_id description query lifecycle status approval enabled last_fired_at
     last_error failure_count delivery_json schedule next_fire_at metric metric_state
-    routine_thread_id created_at updated_at
+    routine_thread_id evidence_json created_at updated_at ${includeOwner ? "owner_ref" : ""}
   }
   gj_watch_event(
     where: { seen: { eq: false } }
@@ -71,8 +71,8 @@ export async function fetchMissionTaskEntries(taskID) {
   return dataRows(await graphqlRequest(taskEntriesQuery, { task_id: taskID }), "gj_task_entry");
 }
 
-export async function fetchMissionWatches() {
-  const payload = await graphqlRequest(watchesQuery);
+export async function fetchMissionWatches(includeOwner = false) {
+  const payload = await graphqlRequest(watchesQuery(includeOwner));
   return {
     watches: payload?.data?.gj_watch || [],
     events: payload?.data?.gj_watch_event || [],

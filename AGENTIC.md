@@ -2407,7 +2407,20 @@ Run `scripts/agent-first-routine-eval.sh` with `OPENAI_API_KEY` and
 normal setup flow to connect a separately seeded SQLite database and invite
 real test accounts. Luna drafts the calculation and Jev suggests a review
 answer. The evaluation checks the preview and two scheduled readings
-against SQLite, as well as who can approve and activate the routine.
+against SQLite, as well as who can approve, activate, receive and open the
+routine’s reports.
+
+**Team delivery** on an approved routine lets its owner select up to 12 named
+teammates with local accounts on a store-backed install. Delivery and opening
+require the same static database calculation and scope as the scheduled read.
+Queries with identity-dependent parameters, database session identities or
+runtime role lookups stay private. The report link rechecks current access and
+does a fresh database read before it shows the recorded value. Previous
+readings require a delivery to the same recipient grant with matching scope.
+Removing a recipient revokes their grant. A new grant, including one for a
+re-invited account, only applies to future readings.
+Changes to the stored configuration invalidate earlier links. The owner’s
+conversation remains governed by the existing thread permissions.
 
 #### Metric watches: thresholds on aggregates
 

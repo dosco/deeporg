@@ -474,6 +474,7 @@ func (h watchControlPlane) putWatch(ctx context.Context, root core.ManagedMutati
 	if first != nil {
 		evidenceMap[firstRoutineEvidence] = first.ReviewID
 		evidenceMap["routine_setup_local_owner"] = first.LocalOwnerCreated
+		evidenceMap["routine_setup_local_instance"] = first.LocalOwnerInstance
 	}
 	if scheduled {
 		// A watch converted from a subscription keeps no probe evidence: the

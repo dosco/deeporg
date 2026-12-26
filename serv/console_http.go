@@ -55,13 +55,14 @@ type consoleBootstrapResponse struct {
 	SchemaVersion string `json:"schema_version"`
 	// Service is "api" on an API service, where the console is a place to
 	// try queries and nothing else. It is empty on an agent server.
-	Service      string                      `json:"service,omitempty"`
-	Identity     consoleBootstrapIdentity    `json:"identity"`
-	Scope        consoleBootstrapScope       `json:"scope"`
-	Workspaces   []consoleBootstrapWorkspace `json:"workspaces"`
-	Features     []string                    `json:"features"`
-	MRRGuide     bool                        `json:"mrr_guide,omitempty"`
-	FirstRoutine bool                        `json:"first_routine,omitempty"`
+	Service             string                      `json:"service,omitempty"`
+	Identity            consoleBootstrapIdentity    `json:"identity"`
+	Scope               consoleBootstrapScope       `json:"scope"`
+	Workspaces          []consoleBootstrapWorkspace `json:"workspaces"`
+	Features            []string                    `json:"features"`
+	MRRGuide            bool                        `json:"mrr_guide,omitempty"`
+	FirstRoutine        bool                        `json:"first_routine,omitempty"`
+	RoutineTeamDelivery bool                        `json:"routine_team_delivery,omitempty"`
 	// Setup is present while a first-run step is still to be done, so the
 	// console can open on it.
 	Setup *consoleBootstrapSetup `json:"setup,omitempty"`
@@ -201,17 +202,18 @@ func (s1 *HttpService) apiV1ConsoleBootstrap(ns *string) http.Handler {
 		w.Header().Set("Content-Type", "application/json")
 		w.Header().Set("Cache-Control", "private, no-store")
 		_ = json.NewEncoder(w).Encode(consoleBootstrapResponse{
-			SchemaVersion: consoleBootstrapSchemaVersion,
-			Service:       service,
-			Identity:      identity,
-			Scope:         scope,
-			Workspaces:    workspaces,
-			Features:      features,
-			MRRGuide:      ns == nil && s.mrrGuideEnabled(),
-			FirstRoutine:  ns == nil && auth.IsAuth(ctx) && s.canSetUpFirstRoutine(ctx),
-			Setup:         setup,
-			Connect:       connect,
-			Manage:        manage,
+			SchemaVersion:       consoleBootstrapSchemaVersion,
+			Service:             service,
+			Identity:            identity,
+			Scope:               scope,
+			Workspaces:          workspaces,
+			Features:            features,
+			MRRGuide:            ns == nil && s.mrrGuideEnabled(),
+			FirstRoutine:        ns == nil && auth.IsAuth(ctx) && s.canSetUpFirstRoutine(ctx),
+			RoutineTeamDelivery: ns == nil && auth.IsAuth(ctx) && s.canUseTeamReports(ctx),
+			Setup:               setup,
+			Connect:             connect,
+			Manage:              manage,
 		})
 	})
 }

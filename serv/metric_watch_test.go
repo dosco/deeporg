@@ -399,7 +399,7 @@ func TestMetricWatchRecoversFromCrashBeforeStateSave(t *testing.T) {
 	if err != nil || len(crossings) != 1 {
 		t.Fatalf("crashed evaluate crossings=%v err=%v", crossings, err)
 	}
-	if inserted, err := crashed.insertWatchScheduleEvent(context.Background(), &def, watchActionProposal{}, sched, due, due.Add(time.Second), watchMetricEventPayload(m, state, crossings)); err != nil || !inserted {
+	if inserted, err := crashed.insertWatchScheduleEvent(context.Background(), &def, watchActionProposal{}, sched, due, due.Add(time.Second), watchMetricEventPayload(m, state, crossings), nil); err != nil || !inserted {
 		t.Fatalf("crashed insert=%v err=%v", inserted, err)
 	}
 

@@ -66,8 +66,8 @@ const MissionControl = ({ section }) => {
     refetchInterval: refreshInterval,
   });
   const watchesQuery = useQuery({
-    queryKey: ["mission", "watches", identityKey],
-    queryFn: fetchMissionWatches,
+    queryKey: ["mission", "watches", identityKey, Boolean(bootstrap?.manage)],
+    queryFn: () => fetchMissionWatches(Boolean(bootstrap?.manage)),
     refetchInterval: refreshInterval,
     enabled: !fixedSection || fixedSection === "watches",
   });

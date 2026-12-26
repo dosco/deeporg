@@ -1,11 +1,12 @@
 import React from "react";
 import { RuleQueue, useInboxRules } from "./DecisionMemory";
 import { ReviewInbox, useReviews } from "./Reviews";
+import { InboxRoutineReport } from "./RoutineTeamDelivery";
 import { workspaceServes } from "../app/workspaces";
 import { useConsole } from "../components/Layout/console-context";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useNavigate } from "react-router-dom";
-import { ArrowUpRight, Bot, CheckCheck, CircleX, Eye, EyeOff, Hand, PenLine, ShieldCheck, TriangleAlert } from "lucide-react";
+import { useNavigate, useSearchParams } from "react-router-dom";
+import { ArrowUpRight, Bot, CheckCheck, CircleX, Eye, EyeOff, Hand, PenLine, ShieldCheck, TriangleAlert, Users } from "lucide-react";
 
 import { DataErrorState, EmptyState, LoadingState, PageHeader } from "../components/ui";
 import { fetchApproval } from "../services/agent";
@@ -34,6 +35,8 @@ const Inbox = () => {
   const hasReviews = showReviews && (reviews.data?.length > 0 || rules.data.length > 0);
   const queryClient = useQueryClient();
   const navigate = useNavigate();
+  const [params, setParams] = useSearchParams();
+  const reportID = params.get("report");
   const query = useQuery({
     queryKey: [...notificationsKey, identityKey],
     queryFn: () => listNotifications({ limit: 100 }), enabled: showNotices,
@@ -55,6 +58,14 @@ const Inbox = () => {
     if (item.link) {
       navigate(item.link);
     }
+  }
+
+  function closeReport() {
+    setParams((current) => {
+      const next = new URLSearchParams(current);
+      next.delete("report");
+      return next;
+    }, { replace: true });
   }
 
   return (
@@ -85,6 +96,7 @@ const Inbox = () => {
           ))}
         </ol>
       )}
+      {reportID && <InboxRoutineReport id={reportID} viewer={bootstrap?.identity?.user_ref || identityKey} onClose={closeReport} />}
     </div>
   );
 };
@@ -94,6 +106,8 @@ const notificationLooks = {
   approval_pending: { icon: Hand, tone: "amber" },
   approval_decided: { icon: ShieldCheck, tone: "teal" },
   routine_answer: { icon: Bot, tone: "blue" },
+  team_routine_report: { icon: Users, tone: "teal" },
+  team_routine_report_issue: { icon: TriangleAlert, tone: "amber" },
   run_failed: { icon: CircleX, tone: "warm" },
   task_verify_failed: { icon: TriangleAlert, tone: "warm" },
   autonomous_write: { icon: PenLine, tone: "violet" },

@@ -149,7 +149,7 @@ func TestLocalAccountSessionReadsRoleAndStatusFromTheStore(t *testing.T) {
 	}
 	forged, err := iss.Mint(jwt.MapClaims{
 		"sub": member.ID, "exp": time.Now().Add(time.Hour).Unix(),
-		localAccountClaim: member.ID, "role": "admin", "roles": []string{"admin"},
+		localAccountClaim: member.ID, localAccountInstanceClaim: member.InstanceID, "role": "admin", "roles": []string{"admin"},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -184,6 +184,29 @@ func TestLocalAccountSessionReadsRoleAndStatusFromTheStore(t *testing.T) {
 	s.accounts.forget(member.ID)
 	if _, err := resolve(forged); !errors.Is(err, auth.Err401) {
 		t.Fatalf("a deleted account's session was not refused: %v", err)
+	}
+	replacement, err := s.accounts.create(ctx, member.Email, "a new account password", accountRoleUser)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The email and signup second can both match the old account.
+	replacement.CreatedAt = member.CreatedAt
+	if err := s.accounts.store.upsert(ctx, accountKind, replacement.ID, replacement, time.Time{}); err != nil {
+		t.Fatal(err)
+	}
+	s.accounts.forget(replacement.ID)
+	if replacement.ID != member.ID || replacement.matchesInstance(member.CreatedAt, member.InstanceID) {
+		t.Fatal("a recreated account matched the deleted account's grant")
+	}
+	if _, err := resolve(forged); !errors.Is(err, auth.Err401) {
+		t.Fatalf("recreating the account accepted its old session: %v", err)
+	}
+	freshToken, _, err := s.mintAccountSession(replacement)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := resolve(freshToken); err != nil || localAccountInstance(got) != replacement.InstanceID {
+		t.Fatalf("replacement account's session was not accepted: %v", err)
 	}
 }
 

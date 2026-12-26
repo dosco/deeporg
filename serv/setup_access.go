@@ -258,6 +258,11 @@ func (s *graphjinService) saveConfigChange(ctx context.Context, editDoc func(doc
 		return s.configApplier != nil, nil
 	}
 	// This server runs the version just written.
+	s.updateRuntime(func(rt *runtimeSnapshot) {
+		conf := *rt.conf
+		conf.SetStoreVersion(version)
+		rt.conf = &conf
+	})
 	s.storeSeenVersion = version
 	return false, nil
 }

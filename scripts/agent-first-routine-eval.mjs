@@ -11,17 +11,20 @@ const store = join(scratch, "store.db");
 const password = "isolated-eval-password-only";
 const newSession = () => ({ cookie: "" });
 const admin = newSession(), owner = newSession(), reviewer = newSession(), other = newSession();
+const recipient = newSession();
+const recipientEmail = "reports@example.test";
+const restrictedRole = "limited_receivables";
 const api = "routines/setup";
 const name = "Weekly overdue receivables";
 const goal = "Report the total amount in cents for overdue receivables. Include only rows with payment_state overdue.";
 const approve = "Approve this routine";
 const revise = "Request changes";
 
-async function call(session, route, body, expected = 200) {
+async function call(session, route, body, expected = 200, method = body === undefined ? "GET" : "POST") {
   let res;
   try {
     res = await fetch(base + "/api/v1/" + route, {
-      method: body === undefined ? "GET" : "POST",
+      method,
       headers: {
         Connection: "close",
         ...(session.cookie ? { Cookie: session.cookie } : {}),
@@ -37,7 +40,7 @@ async function call(session, route, body, expected = 200) {
   assert.equal(res.status, expected, `${route}: ${raw.slice(0, 250)}`);
   const cookie = res.headers.getSetCookie()[0];
   if (cookie) session.cookie = cookie.split(";")[0];
-  return JSON.parse(raw);
+  return res.headers.get("content-type")?.includes("application/json") ? JSON.parse(raw) : raw;
 }
 
 async function waitFor(read, acceptable, label) {
@@ -80,19 +83,27 @@ console.log("Connected the separately seeded SQLite database through Setup.");
 const modelSetup = await call(admin, "setup/model", { provider: "openai", model: "gpt-6-luna", api_key: process.env.OPENAI_API_KEY });
 await waitFor(() => call(admin, "setup"), (state) => state && state.boot !== modelSetup.boot && !state.needs_model, "model setup");
 
-async function invite(session, email) {
-  const result = await call(admin, "setup/invites", { email });
+const roleSetup = await call(admin, "setup/roles", { name: restrictedRole, rules: [
+  { database: "main", table: "receivables", access: "matching", column: "payment_state", equals: "value", value: "paid" },
+] });
+if (roleSetup.restarting) await waitFor(() => call(admin, "setup"),
+  (state) => state && state.boot !== roleSetup.boot, "restricted role setup");
+
+async function invite(session, email, role = "user") {
+  const result = await call(admin, "setup/invites", { email, role });
   const token = new URL(result.link).searchParams.get("token");
   assert(token);
   await call(session, "setup/invite", { token, password });
 }
 await invite(owner, "requester@example.test");
 await invite(reviewer, "finance@example.test");
-await invite(other, "unrelated@example.test");
+await invite(other, "unrelated@example.test", restrictedRole);
+await invite(recipient, recipientEmail);
 
 const bootstrap = await call(owner, "console/bootstrap");
 assert.equal(bootstrap.mrr_guide, undefined, "This must be a normal configured server.");
 assert.equal(bootstrap.first_routine, true);
+assert.equal(bootstrap.routine_team_delivery, true);
 assert.equal(bootstrap.identity.role, "user");
 const status = await call(owner, "agent/status");
 assert.equal(status.model, "gpt-6-luna");
@@ -143,6 +154,16 @@ await mutate(owner, ready, "schedule_routine");
 assert.equal((await watches(owner)).gj_watch.length, 1, "A retried activation must not duplicate a watch.");
 console.log("Jev suggested approval. Only the named reviewer could decide, and only the requester could schedule.");
 
+const delivery = "routines/delivery?watch=" + encodeURIComponent(watch.id);
+const audience = await call(owner, delivery);
+const putAudience = (session, version, recipients, status = 200) => call(session, delivery, { version, recipients }, status, "PUT");
+await call(reviewer, delivery, undefined, 404);
+await putAudience(reviewer, audience.version, [recipientEmail], 404);
+await putAudience(owner, audience.version, ["unrelated@example.test"], 422);
+const activeAudience = await putAudience(owner, audience.version, [recipientEmail]);
+assert.deepEqual(activeAudience.recipients, [recipientEmail]);
+await putAudience(owner, audience.version, [], 409);
+
 const rejected = await call(owner, api, { ...send, plan: { ...plan, name: "Second proposal" }, request_id: "rejected-report" });
 const secondIncoming = (await readReview(reviewer, rejected.id)).gj_review[0];
 await mutate(reviewer, secondIncoming, "answer", { value: revise });
@@ -163,6 +184,10 @@ const tick = async (offset) => {
   assert.match(table, /^[a-zA-Z_]+$/);
   const changed = execFileSync("sqlite3", [store, "-cmd", ".timeout 5000", `UPDATE "${table}" SET next_fire_at = '${due}' WHERE id = '${watch.id}'; SELECT changes();`], { encoding: "utf8" }).trim();
   assert.equal(changed, "1");
+  // An unchanged active watch preserves its clock and wakes the normal scheduler.
+  await gql(owner, `mutation ($id: String!) {
+    gj_watch(where: { id: { eq: $id } }, update: { enabled: true }) { id }
+  }`, { id: watch.id });
   const delivered = await waitFor(async () => {
     const data = await gql(owner,
       `query ($id: String!) { gj_watch_event(where:{watch_id:{eq:$id}}, limit:20) { receipt_json data_json delivery_status } }`, { id: watch.id });
@@ -182,7 +207,71 @@ const tick = async (offset) => {
   assert(messages[0].content.includes(`**${value}**`), messages[0].content);
   assert.deepEqual((await gql(reviewer, report, refs)).gj_thread_message, [], "The reviewer must not see the requester's report thread.");
 };
+const reportNotices = async (session) => (await call(session, "notifications")).notifications
+  .filter((notice) => notice.kind === "team_routine_report");
+const openReport = (session, notice, status = 200) =>
+  call(session, "notifications/" + encodeURIComponent(notice.id) + "/routine-report", undefined, status);
+
 await tick(10000);
+const [firstNotice] = await reportNotices(recipient);
+assert(firstNotice, "The separate recipient should have an Inbox report.");
+const firstReport = await openReport(recipient, firstNotice);
+assert.equal(firstReport.value, expected());
+assert.equal(firstReport.plan.query, plan.query);
+assert.equal(firstReport.previous, undefined);
+assert(!JSON.stringify(firstNotice).includes(firstReport.value), "The notification preview must not carry the value.");
+assert.deepEqual(await reportNotices(reviewer), []);
+assert.deepEqual(await reportNotices(other), []);
+await openReport(reviewer, firstNotice, 404);
+await openReport(other, firstNotice, 404);
 execFileSync("sqlite3", [source, "INSERT INTO receivables VALUES (6, 'overdue', 6500);"]);
 await tick(1000);
-console.log(`The same routine delivered the initial value and then the changed value (${expected()} cents) from fresh data.`);
+const notices = await reportNotices(recipient);
+assert.equal(notices.length, 2);
+const [secondNotice] = notices;
+const secondReport = await openReport(recipient, secondNotice);
+assert.equal(secondReport.value, expected());
+assert.equal(secondReport.previous.value, firstReport.value);
+await call(admin, "setup/people", { email: recipientEmail, role: restrictedRole });
+await openReport(recipient, secondNotice, 404);
+execFileSync("sqlite3", [source, "INSERT INTO receivables VALUES (7, 'overdue', 250);"]);
+await tick(1000);
+assert.equal((await reportNotices(recipient)).length, 2, "A recipient who changed roles must not get the next report.");
+const deliveryIssues = (await call(owner, "notifications")).notifications.filter((notice) => notice.kind === "team_routine_report_issue");
+assert.equal(deliveryIssues.length, 1);
+await call(admin, "setup/people", { email: recipientEmail, role: "user" });
+await openReport(recipient, secondNotice);
+const cleared = await putAudience(owner, activeAudience.version, []);
+await openReport(recipient, secondNotice, 404);
+execFileSync("sqlite3", [source, "INSERT INTO receivables VALUES (8, 'overdue', 125);"]);
+await tick(1000);
+assert.equal((await reportNotices(recipient)).length, 2, "Removing a recipient must stop future notices.");
+const grantedAgain = await putAudience(owner, cleared.version, [recipientEmail]);
+await openReport(recipient, secondNotice, 404);
+console.log("Inbox delivery exposed the current and previous scheduled readings only to the selected teammate. A narrower role blocked old links and the next report, with one owner notice.");
+console.log("Removing a recipient stopped future deliveries. Re-adding them left old links revoked.");
+
+execFileSync("sqlite3", [source, "INSERT INTO receivables VALUES (9, 'overdue', 75);"]);
+await tick(1000);
+const afterRegrant = await reportNotices(recipient);
+assert.equal(afterRegrant.length, 3);
+const [recentNotice] = afterRegrant;
+const recentReport = await openReport(recipient, recentNotice);
+assert.equal(recentReport.value, expected());
+assert.equal(recentReport.previous, undefined, "A new grant must start without the old grant's history.");
+
+const staleSession = { ...recipient };
+await call(admin, "setup/people", { email: recipientEmail, remove: true });
+await openReport({ ...staleSession }, recentNotice, 401);
+const replacement = newSession();
+await invite(replacement, recipientEmail);
+await openReport({ ...staleSession }, recentNotice, 401);
+await openReport(replacement, recentNotice, 404);
+const beforeOffboardedTick = (await reportNotices(replacement)).length;
+execFileSync("sqlite3", [source, "INSERT INTO receivables VALUES (10, 'overdue', 100);"]);
+await tick(1000);
+assert.equal((await reportNotices(replacement)).length, beforeOffboardedTick, "The new account must not inherit scheduled delivery.");
+const clearedOldAccount = await putAudience(owner, grantedAgain.version, []);
+await putAudience(owner, clearedOldAccount.version, [recipientEmail]);
+await openReport(replacement, recentNotice, 404);
+console.log("Offboarding invalidated the old session. Re-inviting the same email inherited neither old links nor future deliveries.");

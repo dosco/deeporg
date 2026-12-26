@@ -334,6 +334,7 @@ func (s *graphjinService) fireWatchSchedule(
 	next := sched.next(now)
 	var metricEvent map[string]any
 	var reading *watchMetricReading
+	var reportAccess *routineReportAccess
 	if metric, metered := parseWatchMetricJSON(jsonMapString(row, "metric_json")); metered {
 		// A metric watch fires only when its number crosses. The event still
 		// goes in before the state and the clock move, so a replica that dies
@@ -346,15 +347,21 @@ func (s *graphjinService) fireWatchSchedule(
 		// the state a second time.
 		state, crossings, evalErr := s.evaluateWatchMetricTick(ownerCtx, row, def, metric, sched, now)
 		reading = &watchMetricReading{State: state, Err: evalErr}
+		reportAccess = state.reportAccess
 		if evalErr != nil || len(crossings) == 0 {
-			if _, err := s.claimWatchScheduleTick(ctx, def.ID, raw, due, next, reading); err != nil {
+			claimed, err := s.claimWatchScheduleTick(ctx, def.ID, raw, due, next, reading)
+			if err != nil {
 				return false, time.Time{}, err
+			}
+			if claimed && evalErr != nil && reportAccess != nil {
+				eventID, _ := watchScheduleEventID(def.ID, due)
+				s.notifyTeamReportIssue(ctx, def.OwnerID, def.ID, eventID, "The scheduled calculation couldn’t run. Check the routine in Watches.")
 			}
 			return false, next, nil
 		}
 		metricEvent = watchMetricEventPayload(metric, state, crossings)
 	}
-	inserted, err := s.insertWatchScheduleEvent(ctx, &def, proposal, sched, due, now, metricEvent)
+	inserted, err := s.insertWatchScheduleEvent(ctx, &def, proposal, sched, due, now, metricEvent, reportAccess)
 	if err != nil {
 		// The clock has not moved: the tick stays due and the next sweep
 		// retries it. inserted is true when the event went in and only its
@@ -514,6 +521,7 @@ func (s *graphjinService) insertWatchScheduleEvent(
 	sched watchSchedule,
 	due, now time.Time,
 	metricEvent map[string]any,
+	reportAccess *routineReportAccess,
 ) (bool, error) {
 	eventID, dataHash := watchScheduleEventID(def.ID, due)
 	existing, err := s.internalWatchEventStoreRow(ctx, eventID)
@@ -552,6 +560,9 @@ func (s *graphjinService) insertWatchScheduleEvent(
 			"timezone":      sched.Timezone,
 			"scheduled_for": dueText,
 		},
+	}
+	if reportAccess != nil {
+		eventEvidence["team_report"] = reportAccess
 	}
 	if def.ActionRequired {
 		eventEvidence["action_hash"] = def.ActionHash

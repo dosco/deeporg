@@ -211,7 +211,7 @@ func (q humanReview) owned(ctx context.Context) bool {
 	account, _ := identityVarString(ctx, "account_id")
 	if q.RoutineSetup != nil && q.RoutineSetup.LocalOwnerCreated != 0 {
 		local, _ := ctx.Value(localAccountKey{}).(string)
-		return ok && local == user && user == q.Owner && q.Account == account
+		return ok && local == user && user == q.Owner && q.Account == account && localAccountInstance(ctx) == q.RoutineSetup.LocalOwnerInstance
 	}
 	return ok && user == q.Owner && q.Account == account
 }

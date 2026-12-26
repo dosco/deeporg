@@ -195,6 +195,16 @@ Open **Watches → Set up a routine** after connecting a database, choosing a mo
 
 Each run uses fresh data and the approved calculation. The requester owns the report and its conversation. To change the calculation or cadence, set up a new routine and request review for the new plan.
 
+#### Send reports to teammates
+
+On a server that holds your team’s accounts, open the approved routine in **Watches** and choose **Team delivery**. Enter the account emails of the teammates who should receive each report. Reviewers and recipients are chosen separately.
+
+Teammates receive a link in **Inbox**. Opening it shows the scheduled value and approved calculation. If they received the previous reading under the same data access, it appears alongside the new one.
+
+DeepORG checks that each recipient can read the same calculation when the report is sent and when they open it. A teammate with a narrower row filter needs a routine approved for that scope. Remove someone from **Team delivery** to revoke their report links. The routine owner gets an Inbox notice if a scheduled calculation fails or someone loses access.
+
+Removing a teammate’s account also revokes their report access. If you invite them again, the routine owner needs to remove their old recipient entry and add them back for future reports.
+
 ### 5. Look after the accounts
 
 The same page lists everyone who has an account. Next to each person you can do three things.

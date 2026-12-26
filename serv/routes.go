@@ -101,6 +101,7 @@ func routesHandler(s1 *HttpService, mux Mux, ns *string) (http.Handler, error) {
 			mux.Handle(routeGraphQL, s1.GraphQL(ah))
 			mux.Handle(routeConsoleBootstrap, s1.ConsoleBootstrap(ah))
 			mux.Handle(routeFirstRoutine, s1.firstRoutine(ah))
+			mux.Handle(routeRoutineTeamDelivery, s1.routineTeamDelivery(ah))
 			if s.mrrGuideEnabled() {
 				mux.Handle("/api/v1/demo/mrr", s1.demoMRRGuide(ah))
 			}

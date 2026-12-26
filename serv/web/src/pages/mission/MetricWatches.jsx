@@ -1,6 +1,8 @@
 import React from "react";
 import { WorkMetric } from "../WorkMetric";
 import { LinkedReviews } from "../Reviews";
+import { RoutineTeamDelivery } from "../RoutineTeamDelivery";
+import { useConsole } from "@/components/Layout/console-context";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import { Plus, Radar, TrendingDown, TrendingUp } from "lucide-react";
@@ -154,6 +156,7 @@ function trendOf(points) {
 }
 
 function MetricWatchCard({ reviews, watch, profiles, onEdit, onChanged }) {
+  const { bootstrap } = useConsole();
   const metric = metricOf(watch);
   const state = stateOf(watch);
   const schedule = scheduleOf(watch);
@@ -162,6 +165,12 @@ function MetricWatchCard({ reviews, watch, profiles, onEdit, onChanged }) {
   const remove = useMutation({ mutationFn: () => deleteWatch(watch.id), onSuccess: onChanged });
   const breached = Boolean(state.breached);
   const report = metric.op === "report";
+  const evidence = typeof watch.evidence_json === "string" ? parseJSON(watch.evidence_json) : watch.evidence_json;
+  const viewer = bootstrap?.identity?.user_ref;
+  // The normal watch list is owner-scoped. Admins can also see other
+  // people's watches, so their query includes the owner reference.
+  const teamDelivery = report && bootstrap?.routine_team_delivery && evidence?.routine_setup_review &&
+    (!bootstrap.manage || viewer === watch.owner_ref);
   const groups = state.groups ? Object.entries(state.groups) : [];
   const trend = groups.length ? null : trendOf(state.history);
   const TrendIcon = trend != null && trend < 0 ? TrendingDown : TrendingUp;
@@ -230,6 +239,7 @@ function MetricWatchCard({ reviews, watch, profiles, onEdit, onChanged }) {
       <footer className="mt-auto flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
         <span>{state.last_checked_at ? `Checked ${relativeTime(state.last_checked_at)}` : "Not checked yet"}</span>
         <div className="flex items-center gap-1">
+          {teamDelivery && <RoutineTeamDelivery watch={watch} viewer={viewer} />}
           {delivery.kind === "agent" && watch.last_fired_at && (
             <Button asChild type="button" size="sm" variant="ghost" title="Open the thread the agent answers in">
               <Link to={`/user/agent?thread=${encodeURIComponent(watch.routine_thread_id || delivery.thread_id || "")}`}>

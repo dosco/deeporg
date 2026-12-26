@@ -47,6 +47,7 @@ func (m watchMetric) grouped() bool { return m.Key != "" }
 func (m watchMetric) edgeTriggered() bool { return m.Fire != "every_tick" }
 
 type watchMetricState struct {
+	reportAccess  *routineReportAccess
 	LastValue     any                              `json:"last_value,omitempty"`
 	HasValue      bool                             `json:"has_value,omitempty"`
 	Breached      bool                             `json:"breached"`
@@ -512,22 +513,27 @@ func watchMetricTime(spec string, now time.Time, loc *time.Location) (time.Time,
 // runWatchMetricQuery runs the metric query once as the watch owner, with its
 // rolling variables resolved for now, and returns the decoded data.
 func (s *graphjinService) runWatchMetricQuery(ctx context.Context, query, variablesJSON string, now time.Time, loc *time.Location, exactNumbers bool) (any, error) {
-	if s.gj() == nil {
-		return nil, fmt.Errorf("GraphJin core is not initialized")
+	data, _, err := readWatchMetricQuery(ctx, s.gj(), query, variablesJSON, now, loc, exactNumbers)
+	return data, err
+}
+
+func readWatchMetricQuery(ctx context.Context, gj *core.GraphJin, query, variablesJSON string, now time.Time, loc *time.Location, exactNumbers bool) (any, *core.Result, error) {
+	if gj == nil {
+		return nil, nil, fmt.Errorf("GraphJin core is not initialized")
 	}
 	vars, err := resolveWatchMetricVariables(variablesJSON, now, loc)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	res, err := s.gj().GraphQL(ctx, query, vars, nil)
+	res, err := gj.GraphQL(ctx, query, vars, nil)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if res == nil {
-		return nil, fmt.Errorf("metric query returned no result")
+		return nil, nil, fmt.Errorf("metric query returned no result")
 	}
 	if len(res.Errors) > 0 {
-		return nil, fmt.Errorf("metric query: %s", res.Errors[0].Message)
+		return nil, nil, fmt.Errorf("metric query: %s", res.Errors[0].Message)
 	}
 	var data any
 	if len(res.Data) > 0 {
@@ -536,10 +542,10 @@ func (s *graphjinService) runWatchMetricQuery(ctx context.Context, query, variab
 			decode = decodeJSONUseNumber
 		}
 		if err := decode(res.Data, &data); err != nil {
-			return nil, fmt.Errorf("decode metric query result: %w", err)
+			return nil, nil, fmt.Errorf("decode metric query result: %w", err)
 		}
 	}
-	return data, nil
+	return data, res, nil
 }
 
 // watchMetricStateProjection is the read-side view of a metric watch's state:
@@ -628,15 +634,18 @@ func (s *graphjinService) evaluateWatchMetricTick(
 	}
 	if m.Op == watchMetricReport {
 		evidence := mapFromAny(parseJSONValue(jsonMapString(row, "evidence_json")))
+		prev.reportAccess = s.routineReportTickAccess(ctx, def, evidence)
 		if stringMapValue(evidence, firstRoutineEvidence) != "" {
 			var err error
-			ctx, err = s.firstRoutineRunContext(ctx, def.OwnerID, def.OwnerRole, def.AccountID, int64MapValue(evidence, "routine_setup_local_owner"))
+			ctx, err = s.firstRoutineRunContext(ctx, def.OwnerID, def.OwnerRole, def.AccountID,
+				int64MapValue(evidence, "routine_setup_local_owner"), stringMapValue(evidence, "routine_setup_local_instance"))
 			if err != nil {
 				return fail(err)
 			}
 		}
 	}
-	data, err := s.runWatchMetricQuery(ctx, def.Query, def.VariablesJSON, now, sched.location(), m.Op == watchMetricReport)
+	rt := s.runtime()
+	data, res, err := readWatchMetricQuery(ctx, rt.gj, def.Query, def.VariablesJSON, now, sched.location(), m.Op == watchMetricReport)
 	if err != nil {
 		return fail(err)
 	}
@@ -645,6 +654,12 @@ func (s *graphjinService) evaluateWatchMetricTick(
 		return fail(err)
 	}
 	state, crossings := m.evaluate(prev, obs, now)
+	state.reportAccess = prev.reportAccess
+	if access := state.reportAccess; access != nil {
+		if exp, scope := s.reportReadPlan(ctx, rt, def.Query); exp != nil && res.SQL() == exp.CompiledQuery && res.Role() == exp.Role {
+			access.Scope = scope
+		}
+	}
 	return state, crossings, nil
 }
 

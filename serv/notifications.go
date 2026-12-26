@@ -391,6 +391,14 @@ func (s1 *HttpService) Notifications(ah auth.HandlerFunc, ns *string) http.Handl
 			writeJSONStatus(w, http.StatusOK, map[string]any{"notifications": rows, "unseen_count": count})
 		case path == "stream" && r.Method == http.MethodGet:
 			s.streamNotifications(ctx, w, r)
+		case ns == nil && strings.HasSuffix(path, "/routine-report") && r.Method == http.MethodGet:
+			w.Header().Set("Cache-Control", "private, no-store")
+			report, err := s.openTeamRoutineReport(ctx, strings.TrimSuffix(path, "/routine-report"))
+			if err != nil {
+				writeJSONStatus(w, http.StatusNotFound, map[string]string{"error": "This routine report is no longer available to you."})
+				return
+			}
+			writeJSONStatus(w, http.StatusOK, report)
 		case path == "seen" && r.Method == http.MethodPost:
 			n, err := s.setNotificationsSeen(ctx, ownerID, nil, true)
 			if err != nil {

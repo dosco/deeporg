@@ -41,7 +41,8 @@ const (
 	accountKind = "account"
 	// localAccountClaim holds the account id in a session this server signed
 	// for a local account.
-	localAccountClaim = "gj_account"
+	localAccountClaim         = "gj_account"
+	localAccountInstanceClaim = "gj_account_instance"
 	// agentTokenClaim marks a token given to an agent that signed in through
 	// MCP, and names the client it was given to.
 	agentTokenClaim = "gj_agent"
@@ -69,6 +70,7 @@ type localAccount struct {
 	Role         string `json:"role"`
 	Disabled     bool   `json:"disabled,omitempty"`
 	CreatedAt    int64  `json:"created_at"`
+	InstanceID   string `json:"instance_id,omitempty"` // Changes when the same email is invited again.
 	// SessionsAfter is when the password was last changed, in Unix seconds.
 	// A session or agent token signed before it is refused, so choosing a
 	// new password signs the account out everywhere.
@@ -258,12 +260,17 @@ func (a *accountService) create(ctx context.Context, email, password, role strin
 	if err != nil {
 		return nil, err
 	}
+	instanceID, err := randomURLToken(24)
+	if err != nil {
+		return nil, err
+	}
 	account := &localAccount{
 		ID:           accountID(email),
 		Email:        normalizeEmail(email),
 		PasswordHash: string(hash),
 		Role:         role,
 		CreatedAt:    time.Now().Unix(),
+		InstanceID:   instanceID,
 	}
 	if existing, err := a.store.get(ctx, accountKind, account.ID); err != nil {
 		return nil, err
@@ -347,6 +354,9 @@ func localAccountClaims(account *localAccount, userIDClaim string) jwt.MapClaims
 	if userIDClaim != "" {
 		claims[userIDClaim] = account.ID
 	}
+	if account.InstanceID != "" {
+		claims[localAccountInstanceClaim] = account.InstanceID
+	}
 	return claims
 }
 
@@ -389,13 +399,15 @@ func (s *graphjinService) resolveLocalAccounts(ah auth.HandlerFunc, mcpEndpoint 
 		if err != nil {
 			return nil, fmt.Errorf("account lookup failed: %w", err)
 		}
-		if account == nil || account.Disabled || issuedBefore(claims, account.SessionsAfter) {
+		instance, _ := claims[localAccountInstanceClaim].(string)
+		if account == nil || account.Disabled || account.InstanceID != instance || issuedBefore(claims, account.SessionsAfter) {
 			return nil, auth.Err401
 		}
 		ctx = context.WithValue(ctx, core.IdentityRolesKey, []string{s.localAccountRole(account)})
 		// The address comes from the account, not from the token, so a row
 		// filter on $user_email holds for a connected agent's token too.
 		ctx = context.WithValue(ctx, localAccountEmailKey{}, account.Email)
+		ctx = context.WithValue(ctx, localAccountInstanceKey{}, account.InstanceID)
 		return context.WithValue(ctx, localAccountKey{}, account.ID), nil
 	}
 }
@@ -405,6 +417,17 @@ type localAccountKey struct{}
 
 // localAccountEmailKey carries the signed-in account's email.
 type localAccountEmailKey struct{}
+
+type localAccountInstanceKey struct{}
+
+func localAccountInstance(ctx context.Context) string {
+	instance, _ := ctx.Value(localAccountInstanceKey{}).(string)
+	return instance
+}
+
+func (a *localAccount) matchesInstance(created int64, instance string) bool {
+	return a != nil && !a.Disabled && a.CreatedAt == created && a.InstanceID == instance
+}
 
 func (s *graphjinService) localAccountRole(account *localAccount) string {
 	switch {

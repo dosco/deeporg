@@ -579,6 +579,11 @@ func (s *graphjinService) processWatchDeliveryRow(ctx context.Context, row map[s
 			"error":  "watch definition no longer exists",
 		})
 	}
+	if err := s.deliverTeamRoutineReport(ctx, row); err != nil {
+		// Leave the claim for the normal recovery sweep. Recipient notices
+		// deduplicate by event and grant, and the owner run has yet to start.
+		return err
+	}
 	def := watchRuntimeDefinition{
 		ID:             stringMapValue(watchRow, "id"),
 		Name:           stringMapValue(watchRow, "name"),
