@@ -3,6 +3,7 @@ package serv
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -205,29 +206,78 @@ func TestReviewDelegationConsent(t *testing.T) {
 }
 
 func TestReviewBackgroundLocalAccount(t *testing.T) {
-	s, _, r, _ := workFixture(t)
-	s.accounts = newAccountsTestService(t).accounts
-	acct, err := s.accounts.create(context.Background(), "owner@example.org", "test-password-long", "user")
-	if err != nil {
-		t.Fatal(err)
-	}
-	ctx := context.WithValue(metricMember(acct.ID, ""), localAccountKey{}, acct.ID)
-	th, p := workThread(t, s, ctx, workTask(t, s, ctx), workPrompt)
-	row, err := s.reviewDecision(ctx, "", workSend(p.ID, th))
-	if err != nil {
-		t.Fatal(err)
-	}
-	q := answerForBackground(t, s, allowBackground(t, s, ctx, row, "owner"))
-	if _, err := s.accounts.change(ctx, acct.Email, func(a *localAccount) error { a.Disabled = true; return nil }); err != nil {
-		t.Fatal(err)
-	}
-	s.accounts.cache[acct.ID] = cachedAccount{account: acct, at: time.Now()}
-	r.req = gjagent.Request{}
-	if err := s.continueQueuedReviews(context.Background(), time.Now()); err != nil {
-		t.Fatal(err)
-	}
-	if mustReview(t, s, q.ID).Status != reviewReady || r.req.Instruction != "" {
-		t.Fatal("used stale account cache")
+	for _, scenario := range []string{"disabled", "password reset", "replaced in the same second", "pre-upgrade consent"} {
+		t.Run(scenario, func(t *testing.T) {
+			s, _, r, _ := workFixture(t)
+			s.accounts = newAccountsTestService(t).accounts
+			acct, err := s.accounts.create(context.Background(), "owner@example.org", "test-password-long", "user")
+			if err != nil {
+				t.Fatal(err)
+			}
+			ctx := context.WithValue(metricMember(acct.ID, ""), localAccountKey{}, acct.ID)
+			ctx = context.WithValue(ctx, localAccountInstanceKey{}, acct.InstanceID)
+			th, p := workThread(t, s, ctx, workTask(t, s, ctx), workPrompt)
+			row, err := s.reviewDecision(ctx, "", workSend(p.ID, th))
+			if err != nil {
+				t.Fatal(err)
+			}
+			q := answerForBackground(t, s, allowBackground(t, s, ctx, row, "owner"))
+			if s.checkedReviewAuthority(*q) == nil {
+				t.Fatal("the current account's consent could not be used")
+			}
+			switch scenario {
+			case "disabled", "password reset":
+				if _, err := s.accounts.change(ctx, acct.Email, func(a *localAccount) error {
+					if scenario == "disabled" {
+						a.Disabled = true
+					} else {
+						a.SessionsAfter = time.Now().Unix()
+					}
+					return nil
+				}); err != nil {
+					t.Fatal(err)
+				}
+			case "replaced in the same second":
+				if _, err := s.accounts.store.del(ctx, accountKind, acct.ID); err != nil {
+					t.Fatal(err)
+				}
+				if s.checkedReviewAuthority(*q) != nil {
+					t.Fatal("removed account still authorized the review")
+				}
+				replacement, err := s.accounts.create(ctx, acct.Email, "other-test-password", "user")
+				if err != nil {
+					t.Fatal(err)
+				}
+				replacement.CreatedAt = acct.CreatedAt
+				if err := s.accounts.store.upsert(ctx, accountKind, replacement.ID, replacement, time.Time{}); err != nil {
+					t.Fatal(err)
+				}
+				waiting := *q
+				waiting.Status, waiting.Delegation = reviewWaiting, nil
+				if s.reviewOffer(ctx, waiting) != nil {
+					t.Fatal("stale session could grant consent for its replacement")
+				}
+				freshCtx := context.WithValue(ctx, localAccountInstanceKey{}, replacement.InstanceID)
+				if s.reviewOffer(freshCtx, waiting) == nil {
+					t.Fatal("the replacement account could not create its own consent")
+				}
+			case "pre-upgrade consent":
+				revision := fmt.Sprint(acct.CreatedAt, "/", acct.SessionsAfter, "/", acct.Email)
+				q.Delegation.Pin = reviewKey(q.ID, q.WorkPin, q.ServicePin, q.Ranking, q.Route, q.Group, q.Owner, q.Account, q.Namespace, acct.Role, revision)
+				if err := s.saveReview(ctx, q); err != nil {
+					t.Fatal(err)
+				}
+			}
+			s.accounts.cache[acct.ID] = cachedAccount{account: acct, at: time.Now()}
+			r.req = gjagent.Request{}
+			if err := s.continueQueuedReviews(context.Background(), time.Now()); err != nil {
+				t.Fatal(err)
+			}
+			cur := mustReview(t, s, q.ID)
+			if cur.Status != reviewReady || !cur.ManualOnly || cur.Answer != q.Answer || cur.Delegation != nil || r.req.Instruction != "" {
+				t.Fatalf("stale consent was not returned for manual continuation: %+v", cur)
+			}
+		})
 	}
 }
 

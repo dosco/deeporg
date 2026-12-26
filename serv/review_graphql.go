@@ -38,6 +38,7 @@ func (h reviewControlPlane) ManagedMutationTables() []string {
 }
 
 func (h reviewControlPlane) ExecuteManagedQuery(ctx context.Context, req core.ManagedQueryRequest) (json.RawMessage, error) {
+	markResponsePrivate(ctx)
 	s := h.service
 	if !s.reviewAllowed(ctx, systemActionRead) {
 		return nil, errReviewAccess

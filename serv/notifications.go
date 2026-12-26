@@ -18,10 +18,10 @@ import (
 // Notifications are how GraphJin reaches a person about something that
 // happened while they were not in the conversation: a change waits for their
 // approval, a routine posted an answer, a background run failed. Each one is
-// an owner-scoped row in the store, read and marked seen through the
+// a row scoped to the owner and account, read and marked seen through the
 // gj_notification root or /api/v1/notifications, and streamed live.
 //
-// Producers call notify. It is idempotent per owner and dedupe key, so a retried
+// Producers call notify. It is idempotent per owner, account and dedupe key, so a retried
 // producer never posts twice, and it fails open: a notification that cannot be
 // stored is logged and never fails the action that posted it.
 
@@ -67,7 +67,7 @@ type notification struct {
 	RefKind     string
 	RefID       string
 	Link        string
-	// DedupeKey makes the post idempotent: the same owner and key is one
+	// DedupeKey makes the post idempotent: the same owner, account and key is one
 	// notification however often it is posted.
 	DedupeKey string
 }
@@ -85,11 +85,17 @@ func notificationTime(t time.Time) string {
 	return t.UTC().Format(notificationTimeLayout)
 }
 
-func notificationID(ownerID, dedupeKey string) string {
-	return "ntf_" + hashString(ownerID + "\x00" + dedupeKey)[:24]
+func notificationID(ownerID, accountID, dedupeKey string) string {
+	return "ntf_" + hashString(mustMarshalString([]string{ownerID, accountID, dedupeKey}))[:24]
 }
 
-// notify stores a notification unless the owner already has one with its
+func notificationDedupeIDs(ownerID, accountID, dedupeKey string) []string {
+	// Older notifications used an ID without the account. Recognize it
+	// only within the same owner and account.
+	return []string{notificationID(ownerID, accountID, dedupeKey), "ntf_" + hashString(ownerID + "\x00" + dedupeKey)[:24]}
+}
+
+// notify stores a notification unless the recipient already has one with its
 // dedupe key. It never returns an error to the producer.
 func (s *graphjinService) notify(ctx context.Context, n notification) {
 	if !s.notificationsEnabled() || strings.TrimSpace(n.OwnerID) == "" {
@@ -110,14 +116,13 @@ func (s *graphjinService) storeNotification(ctx context.Context, n notification,
 	// The store context outlives the producer's request: a decision made over
 	// HTTP still records its notification after the response is written.
 	ctx = context.WithoutCancel(ctx)
-	id := notificationID(n.OwnerID, n.DedupeKey)
-	existing, err := s.internalStoreRows(ctx, "notifications", `where: { id: { eq: $id } }, limit: 1`, "id", map[string]any{"id": id})
-	if err != nil {
+	ids := notificationDedupeIDs(n.OwnerID, n.AccountID, n.DedupeKey)
+	if _, err := s.notificationForOwnerByIDs(ctx, ids, n.OwnerID, n.AccountID); err == nil {
+		return nil
+	} else if !errors.Is(err, errNotificationNotFound) {
 		return err
 	}
-	if len(existing) != 0 {
-		return nil
-	}
+	id := ids[0]
 	input := map[string]any{
 		"id": id, "owner_id": n.OwnerID, "account_id": n.AccountID, "delegated_by": n.DelegatedBy,
 		"kind": n.Kind, "severity": n.Severity, "title": truncateUTF8(n.Title, 200), "body": truncateUTF8(n.Body, 2000),
@@ -126,7 +131,7 @@ func (s *graphjinService) storeNotification(ctx context.Context, n notification,
 	}
 	if _, err := s.internalStoreMutationRows(ctx, "notifications", `insert: $input`, "id", map[string]any{"input": input}); err != nil {
 		// A concurrent producer inserted the same id first.
-		if again, rerr := s.internalStoreRows(ctx, "notifications", `where: { id: { eq: $id } }, limit: 1`, "id", map[string]any{"id": id}); rerr == nil && len(again) != 0 {
+		if _, rerr := s.notificationForOwner(ctx, id, n.OwnerID, n.AccountID); rerr == nil {
 			return nil
 		}
 		return err
@@ -137,12 +142,12 @@ func (s *graphjinService) storeNotification(ctx context.Context, n notification,
 // markNotificationSeenByKey marks the owner's notification with this dedupe
 // key seen, for a producer whose follow-up settles it (a decided approval
 // settles its "waiting for you" notification).
-func (s *graphjinService) markNotificationSeenByKey(ctx context.Context, ownerID, dedupeKey string) {
+func (s *graphjinService) markNotificationSeenByKey(ctx context.Context, ownerID, accountID, dedupeKey string) {
 	if !s.notificationsEnabled() || ownerID == "" {
 		return
 	}
 	ctx = context.WithoutCancel(ctx)
-	if _, err := s.setNotificationsSeen(ctx, ownerID, []string{notificationID(ownerID, dedupeKey)}, true); err != nil && s.log != nil {
+	if _, err := s.setNotificationsSeen(ctx, ownerID, accountID, notificationDedupeIDs(ownerID, accountID, dedupeKey), true); err != nil && s.log != nil {
 		s.log.Warnf("settle notification for %s: %v", ownerID, err)
 	}
 }
@@ -160,11 +165,19 @@ func notificationAPIRow(row map[string]any) map[string]any {
 // notificationForOwner returns the authoritative Inbox reference under its
 // recipient scope. Notification links and previews are display data.
 func (s *graphjinService) notificationForOwner(ctx context.Context, id, owner, account string) (map[string]any, error) {
-	if id == "" || len(id) > 80 || owner == "" {
+	if id == "" || len(id) > 80 {
 		return nil, errNotificationNotFound
 	}
-	rows, err := s.internalStoreRows(ctx, "notifications", `where:{id:{eq:$id},owner_id:{eq:$owner},account_id:{eq:$account}},limit:1`,
-		"id owner_id account_id kind ref_id", map[string]any{"id": id, "owner": owner, "account": account})
+	return s.notificationForOwnerByIDs(ctx, []string{id}, owner, account)
+}
+
+func (s *graphjinService) notificationForOwnerByIDs(ctx context.Context, ids []string, owner, account string) (map[string]any, error) {
+	if owner == "" || len(ids) == 0 {
+		return nil, errNotificationNotFound
+	}
+	rows, err := s.internalStoreRows(ctx, "notifications",
+		`where: { `+workOwnerConditions+`, id: { in: $ids } }, limit: 1`, notificationStoreFields,
+		map[string]any{"ids": ids, "owner_id": owner, "work_account": account})
 	if err != nil {
 		return nil, err
 	}
@@ -212,8 +225,9 @@ func (s *graphjinService) listNotifications(ctx context.Context, unseenOnly bool
 	if limit > notificationListMaxLimit {
 		limit = notificationListMaxLimit
 	}
-	where := `owner_id: { eq: $owner_id }`
-	vars := map[string]any{"owner_id": ownerID}
+	accountID := workAccountID(ctx)
+	where := workOwnerConditions
+	vars := map[string]any{"owner_id": ownerID, "work_account": accountID}
 	if unseenOnly {
 		where += `, seen: { eq: false }`
 	}
@@ -233,7 +247,7 @@ func (s *graphjinService) listNotifications(ctx context.Context, unseenOnly bool
 	}
 	out := make([]map[string]any, 0, len(rows))
 	for _, row := range rows {
-		if stringMapValue(row, "owner_id") == ownerID {
+		if matchesThreadOwner(row, ownerID, accountID) {
 			out = append(out, notificationAPIRow(row))
 		}
 	}
@@ -250,8 +264,9 @@ func (s *graphjinService) unseenNotificationCount(ctx context.Context) (int64, e
 	if !ok {
 		return 0, nil
 	}
-	field := internalStoreQueryField(root, schema, `where: { owner_id: { eq: $owner_id }, seen: { eq: false } }`)
-	out, err := s.internalStoreGraphQL(ctx, fmt.Sprintf("query { %s { count_id } }", field), map[string]any{"owner_id": ownerID})
+	field := internalStoreQueryField(root, schema, `where: { `+workOwnerConditions+`, seen: { eq: false } }`)
+	out, err := s.internalStoreGraphQL(ctx, fmt.Sprintf("query { %s { count_id } }", field),
+		map[string]any{"owner_id": ownerID, "work_account": workAccountID(ctx)})
 	if err != nil {
 		return 0, err
 	}
@@ -274,14 +289,14 @@ func countFromAggregate(raw json.RawMessage) int64 {
 
 // setNotificationsSeen marks the owner's notifications seen or unseen. With no
 // ids it marks every unseen one seen.
-func (s *graphjinService) setNotificationsSeen(ctx context.Context, ownerID string, ids []string, seen bool) (int, error) {
+func (s *graphjinService) setNotificationsSeen(ctx context.Context, ownerID, accountID string, ids []string, seen bool) (int, error) {
 	now := notificationTime(time.Now())
 	input := map[string]any{"seen": seen, "seen_at": nullableSeenAt(seen, now)}
 	if len(ids) == 0 {
 		// Collect the ids first: an update filtered on seen re-reads its rows
 		// after setting them seen and would report none.
-		unseen, err := s.internalStoreAllRows(ctx, "notifications", `where: { owner_id: { eq: $owner_id }, seen: { eq: false } }`, "id",
-			map[string]any{"owner_id": ownerID})
+		unseen, err := s.internalStoreAllRows(ctx, "notifications", `where: { `+workOwnerConditions+`, seen: { eq: false } }`, "id",
+			map[string]any{"owner_id": ownerID, "work_account": accountID})
 		if err != nil {
 			return 0, err
 		}
@@ -293,8 +308,8 @@ func (s *graphjinService) setNotificationsSeen(ctx context.Context, ownerID stri
 		}
 	}
 	rows, err := s.internalStoreMutationRows(ctx, "notifications",
-		`where: { owner_id: { eq: $owner_id }, id: { in: $ids } }, update: $input`, "id",
-		map[string]any{"owner_id": ownerID, "ids": ids, "input": input})
+		`where: { `+workOwnerConditions+`, id: { in: $ids } }, update: $input`, "id",
+		map[string]any{"owner_id": ownerID, "work_account": accountID, "ids": ids, "input": input})
 	if err != nil {
 		return 0, err
 	}
@@ -356,6 +371,7 @@ func (h notificationControlPlane) ExecuteManagedMutation(ctx context.Context, re
 	if !ok {
 		return nil, fmt.Errorf("notifications require user identity")
 	}
+	accountID := workAccountID(ctx)
 	out := make(map[string]any, len(req.Roots))
 	for _, root := range req.Roots {
 		if root.Operation != "update" {
@@ -370,23 +386,14 @@ func (h notificationControlPlane) ExecuteManagedMutation(ctx context.Context, re
 		if id == "" {
 			return nil, fmt.Errorf("gj_notification update needs where: { id: { eq: ... } }")
 		}
-		if _, err := h.service.setNotificationsSeen(ctx, ownerID, []string{id}, boolInput(root.Input, "seen", true)); err != nil {
+		if _, err := h.service.setNotificationsSeen(ctx, ownerID, accountID, []string{id}, boolInput(root.Input, "seen", true)); err != nil {
 			return nil, err
 		}
-		rows, err := h.service.listNotifications(ctx, false, notificationListMaxLimit, "")
+		row, err := h.service.notificationForOwner(ctx, id, ownerID, accountID)
 		if err != nil {
 			return nil, err
 		}
-		var found map[string]any
-		for _, row := range rows {
-			if stringMapValue(row, "id") == id {
-				found = row
-			}
-		}
-		if found == nil {
-			return nil, errNotificationNotFound
-		}
-		out[root.FieldName] = filterRow(found, root.Fields)
+		out[root.FieldName] = filterRow(notificationAPIRow(row), root.Fields)
 	}
 	return json.Marshal(out)
 }
@@ -452,7 +459,7 @@ func (s1 *HttpService) Notifications(ah auth.HandlerFunc, ns *string) http.Handl
 			thread, err := s.openNotificationThread(ctx, strings.TrimSuffix(path, "/thread"))
 			writeThreadResult(w, http.StatusOK, thread, err)
 		case path == "seen" && r.Method == http.MethodPost:
-			n, err := s.setNotificationsSeen(ctx, ownerID, nil, true)
+			n, err := s.setNotificationsSeen(ctx, ownerID, workAccountID(ctx), nil, true)
 			if err != nil {
 				writeJSONStatus(w, http.StatusInternalServerError, map[string]any{"error": err.Error()})
 				return
@@ -470,7 +477,7 @@ func (s1 *HttpService) Notifications(ah auth.HandlerFunc, ns *string) http.Handl
 				}
 			}
 			seen := body.Seen == nil || *body.Seen
-			n, err := s.setNotificationsSeen(ctx, ownerID, []string{id}, seen)
+			n, err := s.setNotificationsSeen(ctx, ownerID, workAccountID(ctx), []string{id}, seen)
 			if err != nil {
 				writeJSONStatus(w, http.StatusInternalServerError, map[string]any{"error": err.Error()})
 				return

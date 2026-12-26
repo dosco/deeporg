@@ -90,8 +90,8 @@ export function useNotificationStream(enabled = true) {
         try {
           status = await followNotifications({
             signal: controller.signal,
-            onCount: (count) => queryClient.setQueryData(notificationCountKey, count),
-            onNotification: () => queryClient.invalidateQueries({ queryKey: notificationsKey }),
+            onCount: (count) => queryClient.setQueryData([...notificationCountKey, identityKey], count),
+            onNotification: () => queryClient.invalidateQueries({ queryKey: [...notificationsKey, identityKey] }),
           });
         } catch {
           status = 0;

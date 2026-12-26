@@ -3,6 +3,7 @@ package serv
 import (
 	"bufio"
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -25,7 +26,7 @@ func newNotificationService(t *testing.T) *graphjinService {
 
 func TestNotifyIsIdempotentAndOwnerScoped(t *testing.T) {
 	svc := newNotificationService(t)
-	ctx := approvalUserCtx("user_1")
+	ctx := metricMember("user_1", "")
 	n := notification{OwnerID: "user_1", Kind: notificationRunFailed, Severity: notificationSeverityWarning, Title: "A run stopped", RefKind: "thread", RefID: "th_1", DedupeKey: "run_failed:r1"}
 	svc.notify(ctx, n)
 	svc.notify(ctx, n) // a retried producer
@@ -41,15 +42,15 @@ func TestNotifyIsIdempotentAndOwnerScoped(t *testing.T) {
 	if count, err := svc.unseenNotificationCount(ctx); err != nil || count != 1 {
 		t.Fatalf("unseen = %d, %v", count, err)
 	}
-	if theirs, _ := svc.listNotifications(approvalUserCtx("user_2"), false, 0, ""); len(theirs) != 1 || theirs[0]["title"] != "theirs" {
+	if theirs, _ := svc.listNotifications(metricMember("user_2", ""), false, 0, ""); len(theirs) != 1 || theirs[0]["title"] != "theirs" {
 		t.Fatalf("user_2 rows = %v", theirs)
 	}
 
 	// Another person cannot mark someone else's notification.
-	if n, err := svc.setNotificationsSeen(ctx, "user_2", []string{stringFromAny(rows[0]["id"])}, true); err != nil || n != 0 {
+	if n, err := svc.setNotificationsSeen(ctx, "user_2", "", []string{stringFromAny(rows[0]["id"])}, true); err != nil || n != 0 {
 		t.Fatalf("cross-owner mark = %d, %v", n, err)
 	}
-	if n, err := svc.setNotificationsSeen(ctx, "user_1", nil, true); err != nil || n != 1 {
+	if n, err := svc.setNotificationsSeen(ctx, "user_1", "", nil, true); err != nil || n != 1 {
 		t.Fatalf("mark all = %d, %v", n, err)
 	}
 	if count, _ := svc.unseenNotificationCount(ctx); count != 0 {
@@ -62,9 +63,84 @@ func TestNotifyIsIdempotentAndOwnerScoped(t *testing.T) {
 	}
 }
 
+func TestNotificationsAccountScopeAndLegacyDedupe(t *testing.T) {
+	svc := newNotificationService(t)
+	hs := &HttpService{}
+	hs.Store(svc)
+	owner, key := "shared-user", "same-dedupe-key"
+	accountA := metricMember(owner, "account-a")
+	accountB := metricMember(owner, "account-b")
+	accountless := metricMember(owner, "")
+	// A pre-upgrade row used an ID shared across accounts. It still belongs
+	// to its recorded account and can be retried and settled by key.
+	legacyID := notificationDedupeIDs(owner, "account-a", key)[1]
+	if _, err := svc.internalStoreMutationRows(accountA, "notifications", `insert: $input`, "id", map[string]any{"input": map[string]any{
+		"id": legacyID, "owner_id": owner, "account_id": "account-a", "dedupe_key": key,
+		"title": "legacy item", "created_at": notificationTime(time.Now()),
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	for _, n := range []notification{
+		{OwnerID: owner, AccountID: "account-a", DedupeKey: key, Title: "retried legacy item"},
+		{OwnerID: owner, AccountID: "account-b", DedupeKey: key, Title: "account-b item"},
+		{OwnerID: owner, DedupeKey: key, Title: "account-less item"},
+	} {
+		if err := svc.storeNotification(accountA, n, time.Now()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	request := func(ctx context.Context, method, path string, status int) map[string]any {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		hs.Notifications(nil, nil).ServeHTTP(rec, httptest.NewRequest(method, routeNotifications+path, nil).WithContext(ctx))
+		if rec.Code != status {
+			t.Fatalf("%s %s returned %d: %s", method, path, rec.Code, rec.Body.String())
+		}
+		var payload map[string]any
+		if err := json.Unmarshal(rec.Body.Bytes(), &payload); err != nil {
+			t.Fatal(err)
+		}
+		return payload
+	}
+	for _, item := range []struct {
+		ctx   context.Context
+		title string
+	}{
+		{accountA, "legacy item"}, {accountB, "account-b item"}, {accountless, "account-less item"},
+	} {
+		result := request(item.ctx, http.MethodGet, "", http.StatusOK)
+		rows := anySliceFrom(result["notifications"])
+		if len(rows) != 1 || stringMapValue(mapFromAny(rows[0]), "title") != item.title || int64MapValue(result, "unseen_count") != 1 {
+			t.Fatalf("wrong Inbox for %q: %+v", item.title, result)
+		}
+	}
+
+	request(accountB, http.MethodPost, "/"+legacyID+"/seen", http.StatusNotFound)
+	res, err := svc.gj().GraphQL(accountB, `query { gj_notification { id title } }`, nil, nil)
+	if err != nil || !strings.Contains(string(res.Data), "account-b item") || strings.Contains(string(res.Data), legacyID) {
+		t.Fatalf("wrong GraphQL Inbox: %v, %v", res, err)
+	}
+	if _, err := svc.gj().GraphQL(accountB, `mutation { gj_notification(where: { id: { eq: "`+legacyID+`" } }, update: { seen: true }) { id } }`, nil, nil); err == nil {
+		t.Fatal("GraphQL marked a different account's notification")
+	}
+	if marked := request(accountB, http.MethodPost, "/seen", http.StatusOK); int64MapValue(marked, "marked") != 1 {
+		t.Fatalf("mark all scope: %v", marked)
+	}
+	if count, err := svc.unseenNotificationCount(accountA); err != nil || count != 1 {
+		t.Fatalf("cross-account mark changed the legacy item: %d, %v", count, err)
+	}
+	svc.markNotificationSeenByKey(context.Background(), owner, "account-a", key)
+	if count, err := svc.unseenNotificationCount(accountA); err != nil || count != 0 {
+		t.Fatalf("settling the legacy item by key: %d, %v", count, err)
+	}
+	if count, err := svc.unseenNotificationCount(accountless); err != nil || count != 1 {
+		t.Fatalf("settling another account changed the account-less item: %d, %v", count, err)
+	}
+}
+
 func TestNotificationRootMarksSeenAndRefusesInserts(t *testing.T) {
 	svc := newNotificationService(t)
-	ctx := approvalUserCtx("user_1")
+	ctx := metricMember("user_1", "")
 	svc.notify(ctx, notification{OwnerID: "user_1", Kind: notificationRoutineAnswer, Title: "A watch fired", DedupeKey: "routine:e1"})
 	res, err := svc.gj().GraphQL(ctx, `query { gj_notification { id kind title seen } }`, nil, nil)
 	if err != nil {
@@ -90,7 +166,8 @@ func TestNotificationRootMarksSeenAndRefusesInserts(t *testing.T) {
 
 func TestHeldWriteNotifiesAndTheDecisionSettlesIt(t *testing.T) {
 	_, svc, rt := newApprovalService(t)
-	ctx := approvalUserCtx("user_1")
+	ctx := metricMember("user_1", "account-a")
+	other := metricMember("user_1", "account-b")
 	_, approval, err := rt.ProposeWrite(ctx, map[string]any{"query": approvalTestWrite})
 	if err != nil {
 		t.Fatal(err)
@@ -99,11 +176,15 @@ func TestHeldWriteNotifiesAndTheDecisionSettlesIt(t *testing.T) {
 	if len(rows) != 1 || rows[0]["kind"] != notificationApprovalPending || rows[0]["severity"] != notificationSeverityAction || rows[0]["ref_id"] != approval.ID {
 		t.Fatalf("pending notification = %v", rows)
 	}
+	svc.notify(other, notification{OwnerID: "user_1", AccountID: "account-b", DedupeKey: approvalPendingKey(approval.ID), Title: "Other account"})
 	if _, err := svc.decideApproval(ctx, approval.ID, "reject", approval.Hash); err != nil {
 		t.Fatal(err)
 	}
 	if count, _ := svc.unseenNotificationCount(ctx); count != 0 {
 		t.Fatalf("a decided approval still waits: %d unseen", count)
+	}
+	if count, err := svc.unseenNotificationCount(other); err != nil || count != 1 {
+		t.Fatalf("settling the approval changed another account's notice: %d, %v", count, err)
 	}
 }
 
@@ -112,7 +193,7 @@ func TestHeldWriteNotifiesAndTheDecisionSettlesIt(t *testing.T) {
 func TestNotificationStreamFollowsNewNotifications(t *testing.T) {
 	svc := newNotificationService(t)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		ctx := approvalUserCtx("user_1")
+		ctx := metricMember("user_1", "account-a")
 		ctx, cancel := context.WithCancel(ctx)
 		defer cancel()
 		go func() { <-r.Context().Done(); cancel() }()
@@ -152,7 +233,8 @@ func TestNotificationStreamFollowsNewNotifications(t *testing.T) {
 	if e := next(); !strings.HasPrefix(e, `count {"unseen_count":0}`) {
 		t.Fatalf("first event = %q", e)
 	}
-	svc.notify(approvalUserCtx("user_1"), notification{OwnerID: "user_1", Kind: notificationRunFailed, Title: "live one", DedupeKey: "live:1"})
+	svc.notify(metricMember("user_1", "account-b"), notification{OwnerID: "user_1", AccountID: "account-b", Kind: notificationRunFailed, Title: "other account", DedupeKey: "live:1"})
+	svc.notify(metricMember("user_1", "account-a"), notification{OwnerID: "user_1", AccountID: "account-a", Kind: notificationRunFailed, Title: "live one", DedupeKey: "live:1"})
 	if e := next(); !strings.HasPrefix(e, "notification ") || !strings.Contains(e, `"title":"live one"`) {
 		t.Fatalf("notification event = %q", e)
 	}

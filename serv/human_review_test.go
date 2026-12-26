@@ -4,6 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
 	"os"
 	"slices"
 	"strings"
@@ -131,6 +134,23 @@ func TestHumanReviewRoundTrip(t *testing.T) {
 	}
 	if current.Status != reviewDone || current.Attempt != 1 {
 		t.Fatalf("recovery: %+v", current)
+	}
+}
+
+func TestReviewReadUsesPrivateCachePolicy(t *testing.T) {
+	svc, _, _, q := openReview(t)
+	svc.conf().CacheControl = "public, max-age=180"
+	hs := &HttpService{}
+	hs.Store(svc)
+	reviewer := metricMember("sam", "org", "Support leads")
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/graphql?query="+url.QueryEscape(reviewListQuery), nil).WithContext(reviewer)
+	rec := httptest.NewRecorder()
+	hs.apiV1GraphQL(nil, nil).ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), q.ID) {
+		t.Fatalf("expected the reviewer to receive their question: %d: %s", rec.Code, rec.Body.String())
+	}
+	if cache := rec.Header().Get("Cache-Control"); cache != "private, no-store" || rec.Header().Get("ETag") != "" {
+		t.Fatalf("review response caching: Cache-Control=%q, ETag=%q", cache, rec.Header().Get("ETag"))
 	}
 }
 

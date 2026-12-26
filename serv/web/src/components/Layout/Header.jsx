@@ -9,6 +9,7 @@ import { cn } from "@/lib/utils";
 import {
   clearOperatorIdentity,
   hasOperatorIdentity,
+  operatorIdentityKey,
   useOperatorIdentity,
   writeOperatorIdentity,
 } from "@/services/identity";
@@ -99,7 +100,7 @@ const Header = () => {
   // The stream (useNotificationStream) keeps this current; the query only
   // seeds it on first load.
   const { data: unseenCount = 0 } = useQuery({
-    queryKey: notificationCountKey,
+    queryKey: [...notificationCountKey, operatorIdentityKey(identity)],
     queryFn: () => listNotifications({ unseen: true, limit: 1 }).then((payload) => payload?.unseen_count ?? 0),
     enabled: notificationsOn,
     staleTime: Infinity,

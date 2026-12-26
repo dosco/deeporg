@@ -358,7 +358,7 @@ func (s *graphjinService) deliverTeamRoutineReport(ctx context.Context, row map[
 		if err := s.storeNotification(ctx, notification{
 			OwnerID: member.ID, Kind: notificationTeamReport, RefKind: "watch_event", RefID: event.ID, DedupeKey: key,
 			Title: "A team routine report is ready",
-			Link:  "/user/inbox?report=" + notificationID(member.ID, key),
+			Link:  "/user/inbox?report=" + notificationID(member.ID, "", key),
 		}, time.Now()); err != nil {
 			return err
 		}
@@ -407,8 +407,8 @@ func (s *graphjinService) openTeamRoutineReport(ctx context.Context, notice map[
 		return nil, errReviewAccess
 	}
 	member := audience.Recipients[i]
-	if localAccountInstance(ctx) != member.InstanceID || stringMapValue(notice, "id") != notificationID(viewer, teamReportNoticeKey(eventID, member.Grant)) ||
-		!slices.Contains(access.Grants, member.Grant) {
+	ids := notificationDedupeIDs(viewer, "", teamReportNoticeKey(eventID, member.Grant))
+	if localAccountInstance(ctx) != member.InstanceID || !slices.Contains(ids, stringMapValue(notice, "id")) || !slices.Contains(access.Grants, member.Grant) {
 		return nil, errReviewAccess
 	}
 	person, err := s.accounts.current(ctx, viewer)
@@ -469,8 +469,9 @@ func (s *graphjinService) previousTeamRoutineReport(ctx context.Context, viewer,
 	if access.ReviewID != current.ReviewID || access.Scope != current.Scope || !slices.Contains(access.Grants, grant) {
 		return nil
 	}
-	id := notificationID(viewer, teamReportNoticeKey(stringMapValue(rows[0], "id"), grant))
-	if notice, err := s.notificationForOwner(ctx, id, viewer, ""); err != nil || stringMapValue(notice, "kind") != notificationTeamReport {
+	ids := notificationDedupeIDs(viewer, "", teamReportNoticeKey(stringMapValue(rows[0], "id"), grant))
+	notice, err := s.notificationForOwnerByIDs(ctx, ids, viewer, "")
+	if err != nil || stringMapValue(notice, "kind") != notificationTeamReport {
 		return nil
 	}
 	payload := mapFromAny(parseJSONValue(jsonMapString(rows[0], "data_json")))

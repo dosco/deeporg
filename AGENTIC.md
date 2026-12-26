@@ -644,7 +644,8 @@ an opaque requester reference and timing information. The review grants
 no access to the original thread, queries or results.
 
 Use the signed-in person's GraphQL endpoint. The same namespace must be
-used for the original turn, review and continuation.
+used for the original turn, review and continuation. Review reads return
+`Cache-Control: private, no-store`.
 
 ```graphql
 query Inbox {
@@ -837,6 +838,9 @@ claim. A busy thread defers it. The worker rechecks the identity, route,
 source and thread as it claims the work. Loss of authority or expiry
 leaves the answer available for manual continuation with current owner
 access, subject to the same source checks.
+For a local sign-in, consent follows the account instance and is invalidated
+when the account is replaced. Local consent recorded before this check
+requires manual continuation or a fresh grant.
 
 The thread records the result and Inbox links to it. Look for
 `background_owner` or `background_service` in the review history.
@@ -1290,7 +1294,8 @@ at most three pending follow-ups, at most 30 days ahead.
 
 ### Notifications
 
-`gj_notification` (owner-scoped) and `/api/v1/notifications` hold what a person
+`gj_notification` and `/api/v1/notifications` scope reads, unseen counts,
+and seen updates to the current user and account. They hold what a person
 needs to know while away: a change waiting for approval (`severity: action`;
 deciding it settles the notification), a routine's answer, a write an autonomy
 rule ran with `notify`, a run the server lost, a task check that passed or

@@ -75,7 +75,7 @@ func (s *graphjinService) reviewAuthority(q humanReview, local bool) *reviewAuth
 	if q.Owner == "" || q.Namespace != s.reviewNamespace(ctx) || !time.Now().Before(q.Expires) {
 		return nil
 	}
-	var role, revision, email string
+	var role, revision, email, instance string
 	if local {
 		if s.accounts == nil || q.Account != "" {
 			return nil
@@ -90,7 +90,8 @@ func (s *graphjinService) reviewAuthority(q humanReview, local bool) *reviewAuth
 		} else if role != accountRoleUser && !s.customRoleDefined(role) {
 			return nil
 		}
-		revision = fmt.Sprint(a.CreatedAt, "/", a.SessionsAfter, "/", email)
+		instance = a.InstanceID
+		revision = reviewKey(fmt.Sprint(a.CreatedAt), fmt.Sprint(a.SessionsAfter), email, instance)
 	} else {
 		for _, d := range s.conf().ReviewDelegations {
 			if d.UserID == q.Owner && d.AccountID == q.Account && d.Namespace == q.Namespace {
@@ -105,6 +106,7 @@ func (s *graphjinService) reviewAuthority(q humanReview, local bool) *reviewAuth
 	ctx = s.ownerContext(ctx, q.Owner, role, q.Account)
 	if local {
 		ctx.Value(core.IdentityVarsKey).(map[string]any)[core.UserEmailVar] = email
+		ctx = context.WithValue(ctx, localAccountInstanceKey{}, instance)
 	}
 	// In particular, a requester_group cannot be verified offline.
 	if !s.canResumeReview(ctx, q) || !s.reviewWorkCurrent(ctx, q) {
@@ -150,7 +152,7 @@ func (s *graphjinService) reviewAuthority(q humanReview, local bool) *reviewAuth
 	return a
 }
 
-// Consent requires an authenticated owner with the same current role.
+// Consent requires the authenticated owner's current role and account instance.
 func (s *graphjinService) reviewOffer(ctx context.Context, q humanReview) *reviewAuthority {
 	if q.Delegation != nil || q.Status != reviewWaiting || len(q.History) >= reviewCoordinationLimit || !q.owned(ctx) || !s.canResumeReview(ctx, q) {
 		return nil
@@ -160,7 +162,8 @@ func (s *graphjinService) reviewOffer(ctx context.Context, q humanReview) *revie
 		return nil
 	}
 	a := s.reviewAuthority(q, local)
-	if a == nil || runtimeRoleClass(a.owner) != runtimeRoleClass(ctx) {
+	if a == nil || runtimeRoleClass(a.owner) != runtimeRoleClass(ctx) ||
+		(local && localAccountInstance(a.owner) != localAccountInstance(ctx)) {
 		return nil
 	}
 	return a

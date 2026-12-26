@@ -806,7 +806,7 @@ func (s *graphjinService) settleApproval(ctx context.Context, id, status, result
 		return nil, errApprovalNotFound
 	}
 	// A decided or expired approval no longer waits for anyone.
-	s.markNotificationSeenByKey(ctx, stringMapValue(rows[0], "owner_id"), approvalPendingKey(id))
+	s.markNotificationSeenByKey(ctx, stringMapValue(rows[0], "owner_id"), stringMapValue(rows[0], "account_id"), approvalPendingKey(id))
 	return approvalAPIRow(rows[0], time.Now().UTC()), nil
 }
 
@@ -1108,6 +1108,7 @@ func (h approvalControlPlane) ManagedMutationTables() []string {
 }
 
 func (h approvalControlPlane) ExecuteManagedQuery(ctx context.Context, req core.ManagedQueryRequest) (json.RawMessage, error) {
+	markResponsePrivate(ctx)
 	out := make(map[string]any, len(req.Roots))
 	for _, root := range req.Roots {
 		rows, err := h.service.listApprovals(ctx)
@@ -1176,6 +1177,7 @@ func (s1 *HttpService) AgentApprovals(ah auth.HandlerFunc, ns *string) http.Hand
 	return apiV1Handler(s1, ns, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		s := s1.Load().(*graphjinService)
 		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Cache-Control", "private, no-store")
 		if !s.approvalsEnabled() {
 			writeJSONStatus(w, http.StatusNotFound, map[string]any{"error": "write approvals are disabled"})
 			return

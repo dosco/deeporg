@@ -66,7 +66,7 @@ func (s *graphjinService) canSetUpFirstRoutine(ctx context.Context) bool {
 func (s1 *HttpService) firstRoutine(ah auth.HandlerFunc) http.Handler {
 	return apiV1Handler(s1, nil, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		s := s1.Load().(*graphjinService)
-		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("Cache-Control", "private, no-store")
 		ctx := s.applyIdentityContext(r.Context())
 		if !auth.IsAuth(ctx) || !consoleSameOrigin(r) || !s.canSetUpFirstRoutine(ctx) {
 			writeJSONStatus(w, http.StatusForbidden, map[string]string{"error": "Sign in to a console with Reviews and Watches available."})
