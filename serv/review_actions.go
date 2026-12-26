@@ -138,6 +138,27 @@ func (s *graphjinService) reviewActionsForWork(ctx context.Context, q humanRevie
 		if !systemRootAllowed(s.conf(), threadsRootTable, systemActionRead, runtimeRoleClass(ctx)) {
 			return nil
 		}
+		if q.RoutineSetup != nil {
+			switch q.Status {
+			case reviewReady:
+				if s.firstRoutineCanSchedule(ctx, q, now) {
+					return []string{"schedule_routine", "cancel"}
+				}
+				return []string{"cancel"}
+			case reviewRunning:
+				if s.firstRoutineCanSchedule(ctx, q, now) {
+					return []string{"schedule_routine"}
+				}
+			case reviewContext:
+				if s.firstRoutineDestinationCurrent(ctx, q) && len(q.History) < reviewCoordinationLimit {
+					return []string{"context", "cancel"}
+				}
+				return []string{"cancel"}
+			case reviewWaiting:
+				return []string{"cancel"}
+			}
+			return nil
+		}
 		if q.Status == reviewDone {
 			return s.decisionActions(ctx, q)
 		}
@@ -190,7 +211,9 @@ func (s *graphjinService) reviewActionsForWork(ctx context.Context, q humanRevie
 	}
 	actions := []string{"answer"}
 	if s.conf().agentEnabled() {
-		actions = append(actions, "compare")
+		if q.RoutineSetup == nil {
+			actions = append(actions, "compare")
+		}
 		if len(q.Options) > 0 {
 			actions = append(actions, "match")
 		}
@@ -225,16 +248,22 @@ func (s *graphjinService) reviewView(ctx context.Context, q humanReview, now tim
 	detail := map[string]any{"route": q.Route, "question": q.Question, "options": q.Options, "context": q.Context, "requester_ref": safeArtifactIdentity(q.Owner, false)}
 	row := map[string]any{"id": q.ID, "kind": "question", "title": q.Question, "version": q.Version, "status": state, "direction": "incoming",
 		"actions": actions, "detail": detail, "created_at": notificationTime(q.Created), "expires_at": notificationTime(q.Expires)}
+	if p := q.RoutineSetup; p != nil {
+		detail["routine_setup"] = p.Plan
+		if mine {
+			detail["watch_id"] = p.WatchID
+		}
+	}
 	if q.Status == reviewWaiting && now.Before(q.ClaimUntil) {
 		detail["claimed_until"] = notificationTime(q.ClaimUntil)
 	}
-	if !mine && q.Status == reviewWaiting {
+	if !mine && q.Status == reviewWaiting && q.RoutineSetup == nil {
 		if guidance := s.publishedGuidance(ctx, q); guidance != "" {
 			detail["guidance"] = guidance
 		}
 	}
 	if mine {
-		if q.Status == reviewDone {
+		if q.Status == reviewDone && q.RoutineSetup == nil {
 			s.decisionDetails(ctx, q, detail)
 		}
 		row["direction"] = "outgoing"
@@ -288,6 +317,9 @@ func (s *graphjinService) reviewView(ctx context.Context, q humanReview, now tim
 		detail["history"] = history
 		r, ok := s.reviewRoute(q.Route)
 		detail["route_unavailable"] = q.Status != reviewDraft && (!ok || r.Group != q.Group)
+		if q.RoutineSetup != nil {
+			detail["route_unavailable"] = !s.firstRoutineDestinationCurrent(ctx, q)
+		}
 	}
 	return row
 }
@@ -374,7 +406,11 @@ func (s *graphjinService) reviewDecision(ctx context.Context, ns string, cmd rev
 		q.Status, q.Followup = reviewContext, cmd.Value
 	case "context":
 		r, ok := s.reviewRoute(q.Route)
-		if !ok || r.Group != q.Group || !validReviewText(cmd.Value, 600) {
+		destination := ok && r.Group == q.Group
+		if q.RoutineSetup != nil {
+			destination = s.firstRoutineDestinationCurrent(ctx, *q)
+		}
+		if !destination || !validReviewText(cmd.Value, 600) {
 			return nil, errReviewInput
 		}
 		q.Context, q.Followup, q.Status = cmd.Value, "", reviewWaiting
@@ -399,6 +435,8 @@ func (s *graphjinService) reviewDecision(ctx context.Context, ns string, cmd rev
 		q.Status, q.Delegation = reviewCancelled, nil
 	case "continue":
 		return s.resumeReview(ctx, q, key, nil)
+	case "schedule_routine":
+		return s.scheduleFirstRoutine(ctx, q, key, now)
 	default:
 		return nil, errReviewInput
 	}
@@ -432,6 +470,10 @@ func (s *graphjinService) reviewNotice(ctx context.Context, q humanReview) {
 		return
 	}
 	link := "/user/inbox"
+	if q.RoutineSetup != nil {
+		title = "Your routine has a review update"
+		link = "/user/routines/setup?review=" + q.ID
+	}
 	if q.Status == reviewDone {
 		link = "/user/agent?thread=" + q.Thread
 	}
@@ -452,6 +494,9 @@ func (s *graphjinService) questionRows(ctx context.Context, ns, id, thread strin
 		if reviewGroup(ctx, r.Group) {
 			routes = append(routes, reviewKey(account, ns, r.Name, r.Group))
 		}
+	}
+	if local, _ := ctx.Value(localAccountKey{}).(string); local != "" && local == user {
+		routes = append(routes, firstRoutineAudience(account, ns, local))
 	}
 	if len(routes) > 0 {
 		args = `where: {or:[{requester:{eq:$requester},state:{in:["draft","needs_review","needs_context","queued","ready","running","failed"]}},{audience:{in:$audiences},state:{eq:"needs_review"}}]}`

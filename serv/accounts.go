@@ -392,16 +392,7 @@ func (s *graphjinService) resolveLocalAccounts(ah auth.HandlerFunc, mcpEndpoint 
 		if account == nil || account.Disabled || issuedBefore(claims, account.SessionsAfter) {
 			return nil, auth.Err401
 		}
-		roles := []string{accountRoleUser}
-		switch {
-		case account.Role == accountRoleAdmin:
-			roles = []string{s.accountAdminRole()}
-		case account.Role != accountRoleUser && s.customRoleDefined(account.Role):
-			// A role the admin made. If it has since been removed, the
-			// person falls back to an ordinary user.
-			roles = []string{account.Role}
-		}
-		ctx = context.WithValue(ctx, core.IdentityRolesKey, roles)
+		ctx = context.WithValue(ctx, core.IdentityRolesKey, []string{s.localAccountRole(account)})
 		// The address comes from the account, not from the token, so a row
 		// filter on $user_email holds for a connected agent's token too.
 		ctx = context.WithValue(ctx, localAccountEmailKey{}, account.Email)
@@ -414,6 +405,17 @@ type localAccountKey struct{}
 
 // localAccountEmailKey carries the signed-in account's email.
 type localAccountEmailKey struct{}
+
+func (s *graphjinService) localAccountRole(account *localAccount) string {
+	switch {
+	case account.Role == accountRoleAdmin:
+		return s.accountAdminRole()
+	case account.Role != accountRoleUser && s.customRoleDefined(account.Role):
+		return account.Role
+	default:
+		return accountRoleUser
+	}
+}
 
 func isLocalAccountContext(ctx context.Context) bool {
 	_, ok := ctx.Value(localAccountKey{}).(string)

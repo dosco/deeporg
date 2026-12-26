@@ -279,6 +279,10 @@ func (h watchControlPlane) watchEventRowsWithScope(ctx context.Context, allOwner
 }
 
 func (h watchControlPlane) upsertWatch(ctx context.Context, root core.ManagedMutationRoot) (map[string]any, error) {
+	return h.putWatch(ctx, root, nil)
+}
+
+func (h watchControlPlane) putWatch(ctx context.Context, root core.ManagedMutationRoot, first *firstRoutineWatch) (map[string]any, error) {
 	s := h.service
 	if _, _, _, _, ok := s.watchDB(); !ok {
 		return nil, fmt.Errorf("watch store database is not configured")
@@ -365,6 +369,13 @@ func (h watchControlPlane) upsertWatch(ctx context.Context, root core.ManagedMut
 	}
 	if existing != nil && !admin && !matchesThreadOwner(existing, ownerID, workAccountID(ctx)) {
 		return nil, fmt.Errorf("gj_watch write denied")
+	}
+	if first != nil && existing != nil {
+		evidence := mapFromAny(parseJSONValue(jsonMapString(existing, "evidence_json")))
+		if stringMapValue(evidence, firstRoutineEvidence) == first.ReviewID && matchesThreadOwner(existing, ownerID, workAccountID(ctx)) {
+			return h.projectWatchRow(ctx, existing, admin), nil
+		}
+		return nil, errReviewStale
 	}
 	taskID := strings.TrimSpace(stringInput(root.Input, "task_id", ""))
 	_, taskIDSupplied := root.Input["task_id"]
@@ -460,6 +471,10 @@ func (h watchControlPlane) upsertWatch(ctx context.Context, root core.ManagedMut
 			evidenceMap = map[string]any{}
 		}
 	}
+	if first != nil {
+		evidenceMap[firstRoutineEvidence] = first.ReviewID
+		evidenceMap["routine_setup_local_owner"] = first.LocalOwnerCreated
+	}
 	if scheduled {
 		// A watch converted from a subscription keeps no probe evidence: the
 		// cycle check reads watched_watch_ids, and a schedule watches nothing.
@@ -513,6 +528,12 @@ func (h watchControlPlane) upsertWatch(ctx context.Context, root core.ManagedMut
 		flowChanged = flowRequired != existingFlowRequired ||
 			(flowRequired && (existingEnrichErr != nil || enrichCfg.FlowHash != existingEnrichCfg.FlowHash))
 		definitionChanged = definitionChanged || flowChanged
+		if stringMapValue(evidenceMap, firstRoutineEvidence) != "" &&
+			(definitionChanged || description != stringMapValue(existing, "description") || conditionJS != stringMapValue(existing, "condition_js") ||
+				deliveryJSON != jsonMapString(existing, "delivery_json") || enrichJSON != jsonMapString(existing, "enrich_json") ||
+				lifecycle != watchLifecycle(stringMapValue(existing, "lifecycle")) || taskID != stringMapValue(existing, "task_id")) {
+			return nil, fmt.Errorf("this routine was reviewed as a fixed report; set up a new routine to change its definition")
+		}
 		lastDataHash = stringMapValue(existing, "last_data_hash")
 		lastCursorJSON = jsonMapString(existing, "last_cursor_json")
 		lastFiredAt = stringMapValue(existing, "last_fired_at")

@@ -67,6 +67,7 @@ export function conditionLabel(metric) {
     return "";
   }
   const subject = metric.key ? `${metric.value} per ${metric.key}` : metric.path.split(".").pop();
+  if (metric.op === "report") return "Scheduled report";
   const op = OP_LABELS[metric.op] || metric.op;
   if (metric.op === "changed") {
     return `${subject} changes`;
@@ -160,6 +161,7 @@ function MetricWatchCard({ reviews, watch, profiles, onEdit, onChanged }) {
   const toggle = useMutation({ mutationFn: () => setWatchEnabled(watch.id, !watch.enabled), onSuccess: onChanged });
   const remove = useMutation({ mutationFn: () => deleteWatch(watch.id), onSuccess: onChanged });
   const breached = Boolean(state.breached);
+  const report = metric.op === "report";
   const groups = state.groups ? Object.entries(state.groups) : [];
   const trend = groups.length ? null : trendOf(state.history);
   const TrendIcon = trend != null && trend < 0 ? TrendingDown : TrendingUp;
@@ -170,6 +172,8 @@ function MetricWatchCard({ reviews, watch, profiles, onEdit, onChanged }) {
         <span aria-hidden="true" className="ring-icon size-11"><Radar className="size-[1.125rem]" strokeWidth={1.75} /></span>
         {!watch.enabled ? (
           <Badge variant="muted">Paused</Badge>
+        ) : report ? (
+          <Badge variant="success">Scheduled</Badge>
         ) : breached ? (
           <Badge variant="warning">Over threshold</Badge>
         ) : (
@@ -178,16 +182,20 @@ function MetricWatchCard({ reviews, watch, profiles, onEdit, onChanged }) {
       </header>
 
       <div className="min-w-0">
+        {report ? <h3 className="break-words font-display text-[1.375rem] leading-tight">{watch.name}</h3> :
         <button type="button" className="block max-w-full truncate text-left font-display text-[1.375rem] leading-tight hover:underline" onClick={() => onEdit(watch)}>
           {watch.name}
-        </button>
+        </button>}
         <p className="mt-1.5 hud-label text-[var(--tone)]">
-          {conditionLabel(metric)} · {cadenceLabel(schedule.cron)}
+          {conditionLabel(metric)} · {report ? schedule.timezone : cadenceLabel(schedule.cron)}
         </p>
+        {report && watch.enabled && watch.next_fire_at && <p className="mt-1 text-xs text-muted-foreground">
+          Next report <time dateTime={watch.next_fire_at}>{new Date(watch.next_fire_at).toLocaleString()}</time>
+        </p>}
       </div>
 
       <LinkedReviews reviews={reviews} watchID={watch.id} />
-      <WorkMetric watch={watch} reviews={reviews} />
+      {!report && <WorkMetric watch={watch} reviews={reviews} />}
       {groups.length ? (
         <div className="grid gap-1 text-sm">
           {groups.slice(0, 6).map(([key, value]) => (
@@ -202,7 +210,7 @@ function MetricWatchCard({ reviews, watch, profiles, onEdit, onChanged }) {
         <div className="flex items-center justify-between gap-3">
           <div className="flex items-center gap-3">
             <span className={cn("font-display text-[2.75rem] font-light leading-none tabular-nums", breached && "text-warning")}>{formatNumber(state.last_value)}</span>
-            {metric?.op !== "changed" && <span className="hud-label max-w-[7rem] leading-[1.35]">threshold {formatNumber(metric?.threshold)}</span>}
+            {!report && metric.op !== "changed" && <span className="hud-label max-w-[7rem] leading-[1.35]">threshold {formatNumber(metric.threshold)}</span>}
           </div>
           {trend != null && Number.isFinite(trend) && (
             <span className="flex items-center gap-1 font-mono text-xs text-[var(--tone)]">
@@ -225,7 +233,7 @@ function MetricWatchCard({ reviews, watch, profiles, onEdit, onChanged }) {
           {delivery.kind === "agent" && watch.last_fired_at && (
             <Button asChild type="button" size="sm" variant="ghost" title="Open the thread the agent answers in">
               <Link to={`/user/agent?thread=${encodeURIComponent(watch.routine_thread_id || delivery.thread_id || "")}`}>
-                {profiles.find((p) => p.id === delivery.profile)?.name || "Agent"}
+                {report ? "Open reports" : profiles.find((p) => p.id === delivery.profile)?.name || "Agent"}
               </Link>
             </Button>
           )}

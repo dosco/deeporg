@@ -166,6 +166,9 @@ const MissionControl = ({ section }) => {
             <div className="flex flex-wrap items-center gap-2">
               {tab === "tasks" && <Badge variant={openTasks ? "warning" : "muted"}>{openTasks} open</Badge>}
               {tab === "watches" && <Badge variant={events.length ? "warning" : "muted"}>{events.length} unseen</Badge>}
+              {tab === "watches" && bootstrap?.first_routine && <Button asChild size="sm">
+                <Link to="/user/routines/setup">Set up a routine</Link>
+              </Button>}
               {tab === "annotations" && <Badge variant={drafts.length ? "warning" : "muted"}>{drafts.length} drafts</Badge>}
             </div>
           ) : null

@@ -165,6 +165,9 @@ func (s *graphjinService) metricJob(ctx context.Context, owner, account, id stri
 		if !matchesThreadOwner(row, owner, account) {
 			return j, errReviewAccess
 		}
+		if metric, ok := parseWatchMetricJSON(jsonMapString(row, "metric_json")); ok && metric.Op == watchMetricReport {
+			return j, errReviewAccess
+		}
 		cfg, _, err := parseWatchDeliveryConfig(jsonMapString(row, "delivery_json"))
 		if err != nil || cfg.Kind != "agent" || cfg.Agent.Once {
 			return j, errReviewAccess

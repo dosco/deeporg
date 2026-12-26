@@ -184,6 +184,17 @@ A rule takes one value. People who each need a different set of rows that no col
 
 Each person can connect their own Claude Code from the **Connect** page. On a server, the command there holds the server's address.
 
+### Set up your first routine
+
+Open **Watches → Set up a routine** after connecting a database, choosing a model and inviting a teammate. Start with one number your team already checks, such as the total amount on overdue invoices.
+
+1. Name the routine and say what it should report. Choose **Draft with DeepORG** to propose a GraphQL calculation from your tables, or enter the calculation yourself.
+2. Choose a daily or weekly schedule and a time zone. Select **Preview calculation** to run the query and check the current value against your usual report.
+3. Enter the reviewer’s account email or choose a review team if your server has configured destinations. The reviewer sees the calculation and schedule in **Inbox**. The preview value stays with you.
+4. After they approve, return to the request and choose **Schedule routine**. Open the routine in **Watches** to see its recent readings and follow **Open reports** to its conversation after the first run.
+
+Each run uses fresh data and the approved calculation. The requester owns the report and its conversation. To change the calculation or cadence, set up a new routine and request review for the new plan.
+
 ### 5. Look after the accounts
 
 The same page lists everyone who has an account. Next to each person you can do three things.

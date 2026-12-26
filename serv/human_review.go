@@ -176,6 +176,7 @@ func (s *graphjinService) prepareReviewDraft(ctx context.Context, req gjagent.Re
 // durable continuation intent commit in the same conditional statement.
 // Only the explicit projection in reviewView can leave this store.
 type humanReview struct {
+	RoutineSetup                                         *firstRoutineReview `json:",omitempty"`
 	RuleShare                                            string              `json:",omitempty"`
 	CaseOnly                                             bool                `json:",omitempty"`
 	Workflow                                             *workflowCheckpoint `json:",omitempty"`
@@ -208,9 +209,16 @@ func (q *humanReview) addEvent(action, user, key string, now time.Time) {
 func (q humanReview) owned(ctx context.Context) bool {
 	user, ok := artifactUserID(ctx)
 	account, _ := identityVarString(ctx, "account_id")
+	if q.RoutineSetup != nil && q.RoutineSetup.LocalOwnerCreated != 0 {
+		local, _ := ctx.Value(localAccountKey{}).(string)
+		return ok && local == user && user == q.Owner && q.Account == account
+	}
 	return ok && user == q.Owner && q.Account == account
 }
 func (s *graphjinService) reviewer(ctx context.Context, q humanReview) bool {
+	if q.RoutineSetup != nil && q.RoutineSetup.Recipient != "" {
+		return s.firstRoutineReviewer(ctx, q)
+	}
 	r, ok := s.reviewRoute(q.Route)
 	return ok && !q.owned(ctx) && r.Group == q.Group && reviewGroup(ctx, r.Group)
 }
@@ -244,7 +252,7 @@ func (s *graphjinService) saveReview(ctx context.Context, q *humanReview) error 
 	if err != nil || len(doc) > 60*1024 {
 		return errReviewInput
 	}
-	audience := reviewKey(q.Account, q.Namespace, q.Route, q.Group)
+	audience := q.audienceKey()
 	if prev == "" {
 		query := fmt.Sprintf("INSERT INTO %s (id,thread_id,audience,requester,state,version,document) VALUES (%s,%s,%s,%s,%s,%s,%s)", table, arg(1), arg(2), arg(3), arg(4), arg(5), arg(6), arg(7))
 		_, err = s.internalStoreExec(ctx, db, kind, query, q.ID, q.Thread, audience, reviewKey(q.Account, q.Namespace, q.Owner), q.Status, q.Version, string(doc))

@@ -6,6 +6,7 @@ import { ApprovalCard } from "../components/ApprovalCard";
 import { Button } from "../components/ui/button";
 import { MarkdownContent } from "../components/ui/markdown-content";
 import { agentStatus, changeReview, listReviews } from "../services/agent";
+import { weekDays } from "../services/mission";
 import { operatorIdentityKey, useOperatorIdentity } from "../services/identity";
 import { WorkMetricForm } from "./WorkMetric";
 import { Review as MetricReview } from "./TeamMetrics";
@@ -257,6 +258,19 @@ function WorkflowReceipts({ workflow, status }) {
   </section>;
 }
 
+export function RoutinePlan({ plan }) {
+  const repeats = plan.cadence === "weekly" ? `Every ${weekDays[Number(plan.day)]}` : "Every day";
+  return <div className="grid min-w-0 gap-2 rounded-lg border border-border p-3 text-sm">
+    <p className="font-medium text-heading">{plan.name}</p>
+    <p className="break-words">{plan.goal}</p>
+    <p>{repeats} at {plan.time} ({plan.timezone})</p>
+    <details>
+      <summary className="cursor-pointer">View GraphQL calculation</summary>
+      <pre className="mt-2 overflow-x-auto whitespace-pre-wrap break-words rounded-md bg-muted p-3 text-xs"><code>{plan.query}</code></pre>
+    </details>
+  </div>;
+}
+
 function Question({ row, routes, pending, inbox }) {
   const { detail, actions, status, direction } = row;
   const [value, setValue] = React.useState("");
@@ -276,21 +290,23 @@ function Question({ row, routes, pending, inbox }) {
   const outgoing = direction === "outgoing";
   const writing = mode === "ask_context" || allowed("context");
   const options = detail.options || [];
+  const routine = detail.routine_setup;
   return <article className={card}>
     <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-medium text-muted-foreground">
       <span className="inline-flex items-center gap-1.5"><Users className="size-4" aria-hidden="true" />{detail.route}</span>
-      <span>{states[status]}</span>
+      <span>{routine && status === "ready" ? "Review answered" : routine && status === "running" ? "Scheduling" : states[status]}</span>
     </div>
     <h3 className="break-words font-semibold text-heading">{detail.question}</h3>
+    {routine && <RoutinePlan plan={routine} />}
     {outgoing && <WorkLinks work={detail} />}
     {outgoing && detail.workflow && <WorkflowReceipts workflow={detail.workflow} status={status} />}
-    {outgoing && !detail.source_unavailable && <BackgroundRead detail={detail} allowed={allowed} status={status} busy={busy} send={send} />}
-    {outgoing && detail.watch_id && !detail.workflow && !detail.source_unavailable && ["needs_review", "needs_context", "queued", "ready", "failed"].includes(status) &&
+    {outgoing && !routine && !detail.source_unavailable && <BackgroundRead detail={detail} allowed={allowed} status={status} busy={busy} send={send} />}
+    {outgoing && !routine && detail.watch_id && !detail.workflow && !detail.source_unavailable && ["needs_review", "needs_context", "queued", "ready", "failed"].includes(status) &&
       <p className={note}>Your watch keeps monitoring. This routine waits here until the review finishes, expires or is cancelled.</p>}
     {detail.context && <p>{detail.context}</p>}
     {detail.followup && <p>They asked “{detail.followup}”</p>}
     {detail.answer && <p>Answer from {detail.route} · <strong>{detail.answer}</strong></p>}
-    {outgoing && status === "completed" && <DecisionConsent row={row} busy={busy} send={send} />}
+    {outgoing && !routine && status === "completed" && <DecisionConsent row={row} busy={busy} send={send} />}
     {!outgoing && detail.guidance && <aside className="rounded-lg border border-border bg-muted/40 p-3">
       <p>Team guidance · <strong>{detail.guidance}</strong></p>
       <p className={note}>Choose the answer that fits this request. You can make a different decision.</p>
@@ -328,6 +344,7 @@ function Question({ row, routes, pending, inbox }) {
         {allowed("cancel") && <Button size="sm" variant="ghost" disabled={busy} onClick={() => send("cancel")}>{detail.workflow && status === "draft" ? "Dismiss draft" : "Cancel request"}</Button>}
       </>}
       {inbox && row.thread_id && <Link className="inline-flex items-center gap-1 text-xs underline" to={"/user/agent?thread=" + encodeURIComponent(row.thread_id)}>Open chat <ArrowUpRight className="size-3" /></Link>}
+      {outgoing && routine && <Link className="inline-flex items-center gap-1 text-xs underline" to={"/user/routines/setup?review=" + encodeURIComponent(row.id)}>Open routine setup <ArrowUpRight className="size-3" /></Link>}
     </div>
     {detail.history?.length > 0 && <details className={note}>
       <summary className="cursor-pointer">Review history</summary>

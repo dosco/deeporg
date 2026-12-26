@@ -102,7 +102,7 @@ func parseApprovalExpectation(raw any) (*approvalExpectation, error) {
 
 // measure runs the expectation's query as ctx's identity and reads its number.
 func (s *graphjinService) measureExpectation(ctx context.Context, exp *approvalExpectation) (float64, error) {
-	data, err := s.runWatchMetricQuery(ctx, exp.Query, "", time.Now().UTC(), time.UTC)
+	data, err := s.runWatchMetricQuery(ctx, exp.Query, "", time.Now().UTC(), time.UTC, false)
 	if err != nil {
 		return 0, err
 	}

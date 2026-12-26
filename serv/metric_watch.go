@@ -22,11 +22,12 @@ import (
 const (
 	watchMetricHistoryMax = 48
 	watchMetricGroupMax   = 100
+	watchMetricReport     = "report"
 )
 
 var watchMetricOps = map[string]bool{
 	"gt": true, "gte": true, "lt": true, "lte": true, "eq": true, "ne": true,
-	"changed": true, "change_pct": true,
+	"changed": true, "change_pct": true, watchMetricReport: true,
 }
 
 // watchMetric is the stored condition. Path addresses a scalar
@@ -119,7 +120,14 @@ func parseWatchMetricInput(raw any) (watchMetric, bool, error) {
 		return watchMetric{}, false, fmt.Errorf("metric.key and metric.value go together: path names the list of grouped rows, key the group column, value the number column")
 	}
 	if !watchMetricOps[m.Op] {
-		return watchMetric{}, false, fmt.Errorf("metric.op %q is not supported; use gt, gte, lt, lte, eq, ne, changed or change_pct", m.Op)
+		return watchMetric{}, false, fmt.Errorf("metric.op %q is not supported; use gt, gte, lt, lte, eq, ne, changed, change_pct or report", m.Op)
+	}
+	if m.Op == watchMetricReport {
+		if m.grouped() || m.Threshold != nil || (m.Fire != "" && m.Fire != "every_tick") {
+			return watchMetric{}, false, fmt.Errorf("metric.op report takes one scalar path, no threshold, and fires every tick")
+		}
+		m.Fire = "every_tick"
+		return m, true, nil
 	}
 	switch m.Fire {
 	case "":
@@ -253,10 +261,16 @@ func (m watchMetric) observe(data any) (watchMetricObservation, error) {
 	}
 	numeric := m.Op != "changed" && m.Op != "eq" && m.Op != "ne"
 	if !m.grouped() {
+		if m.Op == watchMetricReport && node == nil {
+			return watchMetricObservation{}, nil
+		}
 		if numeric {
 			if _, ok := watchMetricNumber(node); !ok {
 				return watchMetricObservation{}, fmt.Errorf("metric.path %q is %s, not a number", m.Path, watchMetricDescribe(node))
 			}
+		}
+		if m.Op == watchMetricReport {
+			node = fmt.Sprint(node)
 		}
 		return watchMetricObservation{Value: node}, nil
 	}
@@ -311,6 +325,8 @@ func watchMetricDescribe(v any) string {
 // reading. changed and change_pct never hold without a previous reading.
 func (m watchMetric) holds(value, prev any, hasPrev bool) bool {
 	switch m.Op {
+	case watchMetricReport:
+		return true
 	case "changed":
 		return hasPrev && !watchMetricEqual(value, prev)
 	case "change_pct":
@@ -384,7 +400,7 @@ func (m watchMetric) evaluate(prev watchMetricState, obs watchMetricObservation,
 			}
 			crossings = append(crossings, c)
 		}
-		next.LastValue, next.HasValue, next.Breached = obs.Value, true, holds
+		next.LastValue, next.HasValue, next.Breached = obs.Value, true, holds && m.Op != watchMetricReport
 		if f, ok := watchMetricNumber(obs.Value); ok {
 			next.History = append(next.History, watchMetricPoint{At: next.LastCheckedAt, Value: f})
 		}
@@ -495,7 +511,7 @@ func watchMetricTime(spec string, now time.Time, loc *time.Location) (time.Time,
 
 // runWatchMetricQuery runs the metric query once as the watch owner, with its
 // rolling variables resolved for now, and returns the decoded data.
-func (s *graphjinService) runWatchMetricQuery(ctx context.Context, query, variablesJSON string, now time.Time, loc *time.Location) (any, error) {
+func (s *graphjinService) runWatchMetricQuery(ctx context.Context, query, variablesJSON string, now time.Time, loc *time.Location, exactNumbers bool) (any, error) {
 	if s.gj() == nil {
 		return nil, fmt.Errorf("GraphJin core is not initialized")
 	}
@@ -515,7 +531,11 @@ func (s *graphjinService) runWatchMetricQuery(ctx context.Context, query, variab
 	}
 	var data any
 	if len(res.Data) > 0 {
-		if err := json.Unmarshal(res.Data, &data); err != nil {
+		decode := json.Unmarshal
+		if exactNumbers {
+			decode = decodeJSONUseNumber
+		}
+		if err := decode(res.Data, &data); err != nil {
 			return nil, fmt.Errorf("decode metric query result: %w", err)
 		}
 	}
@@ -569,7 +589,7 @@ func (h watchControlPlane) probeWatchMetric(ctx context.Context, query, variable
 	probeCtx, cancel := context.WithTimeout(ctx, watchValidationProbeTimeout)
 	defer cancel()
 	now := time.Now()
-	data, err := h.service.runWatchMetricQuery(probeCtx, query, variablesJSON, now, sched.location())
+	data, err := h.service.runWatchMetricQuery(probeCtx, query, variablesJSON, now, sched.location(), m.Op == watchMetricReport)
 	if err != nil {
 		return watchMetricState{}, fmt.Errorf("gj_watch metric probe failed: %w", err)
 	}
@@ -606,7 +626,17 @@ func (s *graphjinService) evaluateWatchMetricTick(
 		prev.LastError = err.Error()
 		return prev, nil, err
 	}
-	data, err := s.runWatchMetricQuery(ctx, def.Query, def.VariablesJSON, now, sched.location())
+	if m.Op == watchMetricReport {
+		evidence := mapFromAny(parseJSONValue(jsonMapString(row, "evidence_json")))
+		if stringMapValue(evidence, firstRoutineEvidence) != "" {
+			var err error
+			ctx, err = s.firstRoutineRunContext(ctx, def.OwnerID, def.OwnerRole, def.AccountID, int64MapValue(evidence, "routine_setup_local_owner"))
+			if err != nil {
+				return fail(err)
+			}
+		}
+	}
+	data, err := s.runWatchMetricQuery(ctx, def.Query, def.VariablesJSON, now, sched.location(), m.Op == watchMetricReport)
 	if err != nil {
 		return fail(err)
 	}

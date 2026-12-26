@@ -2383,6 +2383,32 @@ window at startup, so downtime or failover cannot mass-fire old silence. Real
 data re-arms a non-repeating absence episode; `repeat: true` intentionally
 creates a standing pager.
 
+#### Set up a team's first scheduled report
+
+After [connecting your database and inviting a teammate](https://deeporg.io/start/deploy/#set-up-your-first-routine),
+open **Watches → Set up a routine**. Describe one number, draft or enter
+one GraphQL aggregate, and preview it against the connected database. Choose
+a daily or weekly cadence and select an active local teammate by email or
+an eligible configured review team. The review shares the description, query
+and schedule. The preview value stays in the requester's session.
+
+An authorized reviewer answers the request in **Inbox**. If review assistance
+is configured, **Match my notes to a choice** uses the existing decision model
+to suggest a choice. The reviewer sends the answer, and the requester then
+schedules the exact approved plan. An edit requires a new review. The routine
+reads the value using the requester's data access and posts a report in its
+conversation. The database computes each result directly.
+The guide supports one native aggregate over one table with an optional
+filter. The requester can pause, resume or delete the scheduled report in
+**Watches**.
+
+Run `scripts/agent-first-routine-eval.sh` with `OPENAI_API_KEY` and
+`TYPESAFE_API_KEY` in the environment or repo-root `.env`. It uses the
+normal setup flow to connect a separately seeded SQLite database and invite
+real test accounts. Luna drafts the calculation and Jev suggests a review
+answer. The evaluation checks the preview and two scheduled readings
+against SQLite, as well as who can approve and activate the routine.
+
 #### Metric watches: thresholds on aggregates
 
 A row subscription cannot watch a number: aggregates and group-bys have no
@@ -2408,7 +2434,8 @@ mutation {
 }
 ```
 
-- `op` is `gt`, `gte`, `lt`, `lte`, `eq`, `ne`, `changed`, or `change_pct`
+- `op` is `gt`, `gte`, `lt`, `lte`, `eq`, `ne`, `changed`, `change_pct`, or `report`.
+  Use `report` with one scalar path and no threshold to publish every reading.
   (percent move between consecutive readings).
 - The default `fire: "crossing"` fires once when the condition starts holding
   and re-arms when it clears, so a breach that persists fires once and a value

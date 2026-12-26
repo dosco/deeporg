@@ -248,6 +248,8 @@ func (s *graphjinService) sweepReviews(ctx context.Context, now time.Time) error
 		switch {
 		case q.expired(now):
 			_, err = s.finishReview(ctx, q, reviewExpired)
+		case q.RoutineSetup != nil && q.Status == reviewRunning && !now.Before(q.RetryAt):
+			err = s.reconcileFirstRoutineSchedule(ctx, q)
 		case q.Status == reviewRunning && !now.Before(q.RetryAt):
 			_, err = s.reconcileReview(ctx, q)
 		default:

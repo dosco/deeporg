@@ -36,3 +36,22 @@ func TestMalformedQueryCannotProveAggregate(t *testing.T) {
 		t.Fatalf("facts = %v, err = %v", facts, err)
 	}
 }
+
+func TestScalarAggregatePathRejectsReportsThatCouldReadRows(t *testing.T) {
+	path, err := ScalarAggregatePath(`query { paid: invoices(where:{status:{eq:"paid"}}) { total: sum_cents } }`)
+	if err != nil || path != "paid.0.total" {
+		t.Fatalf("path = %q: %v", path, err)
+	}
+	for _, q := range []string{
+		`mutation { invoices { sum_cents } }`,
+		`query { invoices(limit: 1) { sum_cents } }`,
+		`query { invoices { status sum_cents } }`,
+		`query { invoices { id } }`,
+		`query { a: invoices { id } b: invoices { sum_cents } }`,
+		`query { gj_watch { count_id } }`,
+	} {
+		if _, err := ScalarAggregatePath(q); err == nil {
+			t.Errorf("accepted %s", q)
+		}
+	}
+}

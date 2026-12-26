@@ -3,10 +3,43 @@
 package queryshape
 
 import (
+	"errors"
 	"strings"
 
 	"github.com/dosco/graphjin/core/v3/internal/graph"
 )
+
+// ScalarAggregatePath accepts a read with one table and one native aggregate.
+// The path addresses the aggregate value in GraphJin's JSON result. A limited
+// or grouped row set is not a scalar report, even when it returns one row.
+func ScalarAggregatePath(query string) (string, error) {
+	invalid := errors.New("use one table and one database aggregate, with an optional where filter")
+	op, err := graph.Parse([]byte(query))
+	if err != nil || op.Type != graph.OpQuery || len(op.Fields) != 2 || len(op.Directives) != 0 || len(op.Frags) != 0 || len(op.VarDef) != 0 {
+		return "", invalid
+	}
+	table, field := op.Fields[0], op.Fields[1]
+	if table.ParentID != -1 || field.ParentID != table.ID || len(field.Children) != 0 || len(table.Directives)+len(field.Directives) != 0 ||
+		strings.HasPrefix(table.Name, "gj_") || strings.HasPrefix(table.Name, "_") {
+		return "", invalid
+	}
+	for _, arg := range table.Args {
+		if arg.Name != "where" {
+			return "", invalid
+		}
+	}
+	if fn, _, ok := aggregatePrefix(field.Name); !ok || !aggregateOp(fn) || len(field.Args) != 0 {
+		return "", invalid
+	}
+	root, leaf := table.Name, field.Name
+	if table.Alias != "" {
+		root = table.Alias
+	}
+	if field.Alias != "" {
+		leaf = field.Alias
+	}
+	return root + ".0." + leaf, nil
+}
 
 // Aggregate identifies a selected database aggregate, independently of aliases
 // and native versus Hasura-compatible spelling. An empty Column denotes the

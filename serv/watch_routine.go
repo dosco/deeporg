@@ -276,9 +276,11 @@ func (s *graphjinService) deliverWatchAgent(ctx context.Context, def watchRuntim
 		}
 	}
 
-	review, err := s.routineReview(ownerCtx, run, def, cfg, &req)
+	var review *humanReview
 	var runner graphjinAgentRunner
-	if err == nil {
+	if metric := mapFromAny(mapFromAny(data)["metric"]); stringMapValue(metric, "op") == watchMetricReport {
+		runner = watchReportRunner{value: mapFromAny(data)["value"]}
+	} else if review, err = s.routineReview(ownerCtx, run, def, cfg, &req); err == nil {
 		if review != nil && review.ID != "" {
 			runner = waitingRoutine{}
 		} else {
@@ -316,6 +318,16 @@ func (s *graphjinService) deliverWatchAgent(ctx context.Context, def watchRuntim
 		s.notifyRoutineAnswer(ownerCtx, def, event, threadID, resp)
 	}
 	return receipt, nil
+}
+
+type watchReportRunner struct{ value any }
+
+func (r watchReportRunner) Run(context.Context, gjagent.Request) (gjagent.Response, error) {
+	answer := "The calculation returned no value."
+	if r.value != nil {
+		answer = fmt.Sprintf("The report value is **%v**.", r.value)
+	}
+	return gjagent.Response{Status: gjagent.StatusAnswered, Answer: answer}, nil
 }
 
 // notifyRoutineAnswer tells the owner a routine answered, and marks the watch

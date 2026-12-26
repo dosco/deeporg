@@ -271,7 +271,7 @@ func (s *graphjinService) mineExperience(ctx context.Context, candidates []exper
 		defer cancel()
 		stop := context.AfterFunc(ctx, cancel)
 		defer stop()
-		return s.runWatchMetricQuery(queryCtx, query, "", time.Now().UTC(), time.UTC)
+		return s.runWatchMetricQuery(queryCtx, query, "", time.Now().UTC(), time.UTC, false)
 	})
 }
 
