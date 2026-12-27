@@ -1,19 +1,21 @@
 ---
 title: "Human in the loop"
 headline: "DeepORG can finish the work once your team decides."
-description: "See how DeepORG pauses for a team decision, keeps private data out of the question and continues the work in the original chat."
-lede: "Ask the people who know the work. When they answer, DeepORG can use their decision to pick up where it paused."
+description: "See how DeepORG asks your team for a decision and checks who can see data, review work and continue in the background."
+lede: "Ask the people who know the work. When they answer, DeepORG can pick up where it paused. Account permissions govern what each person and their agent can see and change."
 aliases: ["/human-in-the-loop/"]
 actions:
   - label: "Read the comic"
     href: "#mrr-comic"
-  - label: "Set up review groups"
-    href: "/agentic/server-agent/#set-up-human-reviews"
+  - label: "See who can access what"
+    href: "#access-comic"
 landing: true
 toc: false
 ---
 
 {{< mrr-comic >}}
+
+{{< access-comic >}}
 
 {{< band label="What you share" title="Finance sees the question you send." >}}
 
@@ -29,9 +31,9 @@ Check the team and the choices, then send the question or dismiss it. Finance ge
 
 {{< band label="Who decides" title="Someone who knows the work can answer." >}}
 
-An administrator connects each review group to a team in your identity system. For a question you ask in chat, DeepORG can suggest a team based on the subject, the workflows it maintains and earlier questions it answered for you. You choose where to send it. The billing workflow already names Finance.
+An account admin can choose reviewers for each team. You can also [set up review groups from your sign-in provider](/agentic/server-agent/#set-up-human-reviews). For a question you ask in chat, DeepORG can suggest a team based on the subject, the workflows it maintains and earlier questions it answered for you. You choose where to send it. The billing workflow already names Finance.
 
-A member of Finance can claim the question, ask for context or pass it to someone else in the group. They can ask DeepORG to compare the choices using the data they’re allowed to see. Their notes stay private. They pick the answer and confirm it.
+A Finance reviewer can claim the question, ask for context or pass it to another eligible reviewer. They can ask DeepORG to compare the choices using the data they’re allowed to see. Their notes stay private. They pick the answer and confirm it.
 
 {{< endband >}}
 

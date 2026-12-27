@@ -6865,7 +6865,7 @@ html[data-theme="dark"] .database-strip img.database-logo--lighten {
   font-size: 0.85rem;
 }
 
-/* The revenue comic uses a paper-and-ink palette in either site theme. */
+/* The comics use a paper-and-ink palette in either site theme. */
 .mrr-comic,
 .mrr-panel--teaser {
   filter: grayscale(1);
@@ -6893,6 +6893,7 @@ html[data-theme="dark"] .database-strip img.database-logo--lighten {
   line-height: 1.03;
   font-weight: 550;
   letter-spacing: -0.05em;
+  text-wrap: balance;
 }
 
 .mrr-comic-intro p {
@@ -6986,6 +6987,10 @@ html[data-theme="dark"] .database-strip img.database-logo--lighten {
   object-position: center 57%;
 }
 
+.access-panel-art img {
+  object-fit: contain;
+}
+
 .mrr-bubble {
   position: absolute;
   top: 0.5rem;
@@ -7044,6 +7049,10 @@ html[data-theme="dark"] .database-strip img.database-logo--lighten {
   color: #343434;
   font-size: 0.98rem;
   line-height: 1.5;
+}
+
+.mrr-panel-body > p a {
+  color: inherit;
 }
 
 .mrr-capture {
@@ -7142,6 +7151,19 @@ html[data-theme="dark"] .database-strip img.database-logo--lighten {
 }
 
 .mrr-replay:has([value="changed"]:checked) .mrr-replay-changed {
+  display: grid;
+}
+
+.access-replay .mrr-replay-choices label {
+  min-height: 44px;
+}
+
+.access-replay-finance,
+.access-replay:has([value="finance"]:checked) .access-replay-operations {
+  display: none;
+}
+
+.access-replay:has([value="finance"]:checked) .access-replay-finance {
   display: grid;
 }
 

@@ -1,0 +1,89 @@
+<section class="mrr-comic" id="access-comic" aria-labelledby="access-comic-title">
+  <header class="mrr-comic-intro">
+    <h2 id="access-comic-title">Who can see data and review work?</h2>
+    <p>Casey works in Finance and is joining Operations to help with the Monday report.</p>
+  </header>
+
+  <ol class="mrr-panel-list" role="list">
+    <li class="mrr-panel-wide">
+      <article class="mrr-panel mrr-panel--spread" aria-labelledby="access-panel-invite">
+        <div class="mrr-panel-art">
+          <img src="{{ "/images/mrr-comic/account-invite.webp" | relURL }}" alt="" width="1200" height="800" loading="lazy" decoding="async">
+        </div>
+        <div class="mrr-panel-body">
+          <header class="mrr-panel-heading">
+            <span class="mrr-panel-number" aria-hidden="true">1</span>
+            <h3 id="access-panel-invite">Casey joins by invitation.</h3>
+          </header>
+          <p>The Operations admin sends an invitation that works once. Casey accepts with the invited email and can now switch between Finance and Operations with one sign-in. Each account has its own membership and permissions.</p>
+        </div>
+      </article>
+    </li>
+
+    <li class="mrr-panel-wide">
+      <article class="mrr-panel mrr-panel--replay" aria-labelledby="access-panel-switch">
+        <div class="mrr-panel-body access-replay">
+          <header class="mrr-panel-heading">
+            <span class="mrr-panel-number" aria-hidden="true">2</span>
+            <h3 id="access-panel-switch">The account changes what DeepORG can do.</h3>
+          </header>
+          <p>The installation admin sets which data sources each account can read or write. The account admin assigns Casey an access label within those limits. Try Casey’s request, “Show me my open tickets,” in either account.</p>
+          <div class="mrr-replay-grid">
+            <fieldset class="mrr-replay-choices">
+              <legend>Choose Casey’s account</legend>
+              <label><input type="radio" name="access-account" value="operations" checked> Operations</label>
+              <label><input type="radio" name="access-account" value="finance"> Finance</label>
+            </fieldset>
+            <div aria-live="polite">
+              <div class="mrr-replay-state access-replay-operations">
+                <p class="mrr-replay-status">DeepORG shows Casey’s open tickets.</p>
+                <p>Casey’s label allows ticket updates. The data rules limit Casey to assigned tickets and allow changes to the status field.</p>
+              </div>
+              <div class="mrr-replay-state access-replay-finance">
+                <p class="mrr-replay-status">The ticket source is unavailable in Finance.</p>
+                <p>Casey’s Finance label gives DeepORG read-only access to Billing. The account’s source limits exclude the tickets, so DeepORG blocks ticket queries and updates here.</p>
+              </div>
+            </div>
+          </div>
+        </div>
+      </article>
+    </li>
+
+    <li>
+      <article class="mrr-panel" aria-labelledby="access-panel-review">
+        <div class="mrr-panel-art access-panel-art">
+          <img src="{{ "/images/mrr-comic/account-review.webp" | relURL }}" alt="" width="1200" height="800" loading="lazy" decoding="async">
+        </div>
+        <div class="mrr-panel-body">
+          <header class="mrr-panel-heading">
+            <span class="mrr-panel-number" aria-hidden="true">3</span>
+            <h3 id="access-panel-review">A designated reviewer makes the call.</h3>
+          </header>
+          <p>Casey sends the revenue question to the team that handles billing in Operations. Maya has permission to review for that team. She gets the question in Inbox and can check it using her own data access.</p>
+          <p>The account admin grants permission to publish team definitions separately. Changes to source data follow your <a href="{{ "/why/your-rules/" | relURL }}">write approval rules</a>.</p>
+        </div>
+      </article>
+    </li>
+
+    <li>
+      <article class="mrr-panel" aria-labelledby="access-panel-remove">
+        <div class="mrr-panel-art access-panel-art">
+          <img src="{{ "/images/mrr-comic/account-removal.webp" | relURL }}" alt="" width="1200" height="800" loading="lazy" decoding="async">
+        </div>
+        <div class="mrr-panel-body">
+          <header class="mrr-panel-heading">
+            <span class="mrr-panel-number" aria-hidden="true">4</span>
+            <h3 id="access-panel-remove">Leaving Operations ends Casey’s access.</h3>
+          </header>
+          <p>The Operations admin removes Casey while the report is waiting. DeepORG checks the membership before resuming and stops Casey’s pending work in Operations. Casey can still sign in and work in Finance.</p>
+          <p>The account admin can see who removed Casey and when in <strong>Access history</strong>.</p>
+        </div>
+      </article>
+    </li>
+  </ol>
+
+  <footer class="mrr-comic-footer">
+    <p>Open <strong>Account access and teams</strong> to manage these settings.</p>
+    <a class="button-primary" href="{{ "/start/accounts/" | relURL }}">Set up accounts and permissions</a>
+  </footer>
+</section>
