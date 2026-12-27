@@ -2,7 +2,7 @@ module github.com/dosco/graphjin/wasm/v4
 
 go 1.25.0
 
-require github.com/dosco/graphjin/core/v4 v4.0.3
+require github.com/dosco/graphjin/core/v4 v4.0.4
 
 replace github.com/dosco/graphjin/core/v4 => ../core
 
