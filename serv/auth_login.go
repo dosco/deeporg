@@ -65,6 +65,7 @@ type authLoginService struct {
 	mcpOAuth MCPOAuthConfig
 	provider *oidc.Provider
 	issuer   *issuer.Issuer
+	admit    func(context.Context, *oidc.Identity, bool) error
 
 	// accounts is set when people sign in with a local account and there is
 	// no outside identity provider; provider is then nil. userIDClaim is the
@@ -356,6 +357,9 @@ func (a *authLoginService) handleCallback(w http.ResponseWriter, r *http.Request
 
 	redirectURI := publicBaseURL(r) + routeAuthCallback
 	ident, err := a.provider.Exchange(r.Context(), code, redirectURI)
+	if err == nil && a.admit != nil {
+		err = a.admit(r.Context(), ident, false)
+	}
 	if err != nil {
 		_ = a.state().denyDevice(r.Context(), dc, state, err.Error())
 		w.WriteHeader(http.StatusForbidden)
@@ -409,15 +413,22 @@ func (a *authLoginService) handleConsoleLogin(w http.ResponseWriter, r *http.Req
 // finishConsoleLogin mints the same claims a CLI sign-in gets, holds the token
 // in the console session cookie, and returns the browser to the console.
 func (a *authLoginService) finishConsoleLogin(w http.ResponseWriter, r *http.Request, ident *oidc.Identity, next string) {
+	if a.admit != nil {
+		if err := a.admit(r.Context(), ident, next == consoleWorkspaceInvitePath); err != nil {
+			workspaceInviteError(w, err)
+			return
+		}
+	}
 	exp := time.Now().Add(consoleSessionTTL)
 	if ttl := a.tokenTTL(); ttl < consoleSessionTTL {
 		exp = time.Now().Add(ttl)
 	}
 	tok, err := a.issuer.Mint(map[string]any{
-		"sub":   ident.NamespacedSubject(),
-		"email": ident.Email,
-		"name":  ident.Name,
-		"exp":   exp.Unix(),
+		"sub":            ident.NamespacedSubject(),
+		"email":          ident.Email,
+		"email_verified": ident.EmailVerified,
+		"name":           ident.Name,
+		"exp":            exp.Unix(),
 	})
 	if err != nil {
 		http.Error(w, "failed to mint session", http.StatusInternalServerError)

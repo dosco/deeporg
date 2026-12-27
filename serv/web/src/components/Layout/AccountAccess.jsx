@@ -6,6 +6,7 @@ import { fetchJSON } from "@/services/graphql";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
+import AccountInvites from "./AccountInvites";
 
 const makeID = (name) => name.trim().toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "");
 const validID = /^[a-z][a-z0-9_]{0,47}$/;
@@ -169,6 +170,7 @@ export default function AccountAccess({ account }) {
 
   return <fieldset disabled={save.isPending} className="grid gap-4 border-t pt-4">
     <legend className="text-sm font-semibold">Account access and teams</legend>
+    <AccountInvites account={account} labels={data.policy.labels || []} teams={data.policy.teams || []} />
     <label className="grid gap-1 text-sm">Account description
       <textarea className="rounded-md border bg-background p-2" rows={2} maxLength={2000}
         value={policy.description || ""} onChange={(event) => edit({ description: event.target.value })} />

@@ -483,6 +483,9 @@ func (a *authLoginService) handleMCPOAuthCallback(w http.ResponseWriter, r *http
 		a.finishConsoleLogin(w, r, ident, req.ConsoleNext)
 		return true
 	}
+	if err == nil && a.admit != nil {
+		err = a.admit(r.Context(), ident, false)
+	}
 	if err != nil {
 		writeOAuthError(w, http.StatusForbidden, "access_denied", err.Error())
 		return true

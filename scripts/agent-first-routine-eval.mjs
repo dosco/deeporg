@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
+import { createHmac } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { setTimeout as pause } from "node:timers/promises";
@@ -7,7 +8,8 @@ import { accessPatch } from "../serv/web/src/app/accessPolicy.js";
 
 const [base, scratch] = process.argv.slice(2);
 const runInFinance = process.env.GJ_FIRST_ROUTINE_ACCOUNT === "finance";
-const accountAccessEval = process.env.GJ_ACCOUNT_ACCESS_EVAL === "1";
+const accountInviteEval = process.env.GJ_ACCOUNT_INVITE_EVAL === "1";
+const accountAccessEval = process.env.GJ_ACCOUNT_ACCESS_EVAL === "1" || accountInviteEval;
 assert(base && scratch, "Run the shell entry point against an isolated install.");
 const source = join(scratch, "customer.sqlite");
 const store = join(scratch, "store.db");
@@ -34,6 +36,7 @@ async function call(session, route, body, expected = 200, method = body === unde
       headers: {
         Connection: "close",
         ...(session.cookie ? { Cookie: session.cookie } : {}),
+        ...(session.bearer ? { Authorization: `Bearer ${session.bearer}` } : {}),
         ...(body === undefined ? {} : { "Content-Type": "application/json", Origin: base }),
       },
       body: body === undefined ? undefined : JSON.stringify(body),
@@ -158,6 +161,10 @@ async function provisionRoutineAccess(account) {
   }, 200, "Allow the test account to use the fixture sources");
 }
 await provisionRoutineAccess(initialAccount);
+if (accountInviteEval) {
+  await runAccountInviteEval();
+  process.exit(0);
+}
 const ownerID = await invite(owner, "requester@example.test");
 const reviewerID = await invite(reviewer, "finance@example.test");
 const otherID = await invite(other, "unrelated@example.test", restrictedRole);
@@ -368,18 +375,22 @@ await gql(owner, `mutation ($id: String!) {
 
 // Move only the due time of this watch in the test install. The production
 // scheduler still performs the read, event creation and thread delivery.
-const tick = async (offset) => {
-  assert.match(watch.id, /^watch:[a-f0-9]+$/);
-  const value = expected();
+async function forceRoutineDue(session, watchID, offset) {
+  assert.match(watchID, /^watch:[a-f0-9]+$/);
   const due = new Date(Date.now() - offset).toISOString();
   const table = execFileSync("sqlite3", [store, "SELECT name FROM sqlite_master WHERE type='table' AND name LIKE '%_watches';"], { encoding: "utf8" }).trim();
   assert.match(table, /^[a-zA-Z_]+$/);
-  const changed = execFileSync("sqlite3", [store, "-cmd", ".timeout 5000", `UPDATE "${table}" SET next_fire_at = '${due}' WHERE id = '${watch.id}'; SELECT changes();`], { encoding: "utf8" }).trim();
+  const changed = execFileSync("sqlite3", [store, "-cmd", ".timeout 5000", `UPDATE "${table}" SET next_fire_at = '${due}' WHERE id = '${watchID}'; SELECT changes();`], { encoding: "utf8" }).trim();
   assert.equal(changed, "1");
   // An unchanged active watch preserves its clock and wakes the normal scheduler.
-  await gql(owner, `mutation ($id: String!) {
+  await gql(session, `mutation ($id: String!) {
     gj_watch(where: { id: { eq: $id } }, update: { enabled: true }) { id }
-  }`, { id: watch.id });
+  }`, { id: watchID });
+}
+
+const tick = async (offset) => {
+  const value = expected();
+  await forceRoutineDue(owner, watch.id, offset);
   const delivered = await waitFor(async () => {
     const data = await gql(owner,
       `query ($id: String!) { gj_watch_event(where:{watch_id:{eq:$id}}, limit:20) { receipt_json data_json delivery_status } }`, { id: watch.id });
@@ -987,4 +998,188 @@ async function runAccountAccessEval() {
   assert.equal(JSON.stringify(await discovery(caseyFinance)), financeCatalog);
   assert.equal(JSON.stringify(await discovery(caseyInitial)), fullCatalog);
   console.log("Casey lost an active Ops write grant and retained Finance access. Rejoining did not revive the write grant. A removed admin kept their other membership and lost account administration.");
+}
+
+async function runAccountInviteEval() {
+  const email = "casey-invite@example.test";
+  const financeAdmin = newSession(), opsAdmin = newSession(), teamExpert = newSession(), casey = newSession();
+  const financeAdminID = await invite(financeAdmin, "finance-admin@example.test");
+  const opsAdminID = await invite(opsAdmin, "ops-admin@example.test");
+  const expertID = await invite(teamExpert, "review-expert@example.test");
+
+  async function account(name, source, manager, managerID) {
+    const { id } = await call(admin, "accounts", { name }, 201);
+    const access = `accounts/${id}/account-access`;
+    const roster = (await call(admin, access)).policy;
+    const label = { id: "report_reader", name: name + " report reader", role: "user", sources: { [source]: false } };
+    const grants = await editAccess(admin, access, roster, {
+      ...roster, source_ceiling: { [source]: false }, label_roles: ["user"], labels: [label],
+      teams: [{ id: "reporting", name: name + " reporting", subjects: [name + " report"] }],
+    }, 200, "Publish the " + name + " pilot label", [
+      { user_id: managerID, role: "admin", label_id: label.id },
+      { user_id: expertID, role: "member", label_id: label.id },
+    ]);
+    const members = (await call(admin, access)).members;
+    const expert = members.find(({ user_id }) => user_id === expertID).membership_id;
+    await editAccess(admin, access, grants, {
+      ...grants, teams: [{ ...grants.teams[0], members: { [expert]: { review: true } } }],
+    }, 200, "Give the pilot reviewer authority");
+    return { id, access, name, manager: scoped(manager, id), expert: scoped(teamExpert, id), invites: `accounts/${id}/account-invites` };
+  }
+
+  const finance = await account("Finance", "finance", financeAdmin, financeAdminID);
+  const ops = await account("Ops", "ops", opsAdmin, opsAdminID);
+  const create = (account, values = {}, session = account.manager, status = 201) => call(session, account.invites, {
+    email, role: "member", label_id: "report_reader", team_id: "reporting", comment: "Invite Casey to the " + account.name + " pilot", ...values,
+  }, status);
+  const tokenFor = (invitation) => {
+    const link = new URL(invitation.link);
+    assert.equal(link.pathname, "/invite/account");
+    assert.equal(link.search, "");
+    const secret = new URLSearchParams(link.hash.slice(1)).get("token");
+    assert.match(secret, /^[a-zA-Z0-9_-]{43}$/);
+    return secret;
+  };
+  const visit = (session, invitation, action, status = 200, password) =>
+    call(session, "account-invite", { action, token: tokenFor(invitation), password }, status);
+
+  // Only this fresh install's key is used to verify a fixture login without
+  // involving an external identity provider in the live model evaluation.
+  const fixtureKey = createHmac("sha256", process.env.DEEPORG_SECRET_KEY).update("deeporg/session/v1").digest("hex");
+  const encode = (value) => Buffer.from(JSON.stringify(value)).toString("base64url");
+  const claims = { sub: "casey-external-fixture", email, email_verified: true, exp: Math.floor(Date.now() / 1000) + 600 };
+  const signed = encode({ alg: "HS256", typ: "JWT" }) + "." + encode(claims);
+  const token = signed + "." + createHmac("sha256", fixtureKey).update(signed).digest("base64url");
+  async function checkExternalSignIn(expected) {
+    const session = newSession();
+    const body = await call(session, "auth/session", { token }, expected);
+    assert.equal(Boolean(session.cookie), expected === 200);
+    if (expected === 200) assert.equal(body.user_id, "", "Verifying identity must not enroll it.");
+    else assert.match(body.error, /ask an account admin to invite you/);
+    await checkNoExternalAccess(expected === 200 ? session : { bearer: token });
+    return session;
+  }
+  async function checkNoExternalAccess(session) {
+    await call(session, "accounts", undefined, 401);
+    for (const account of [finance, ops]) {
+      await call(scoped(session, account.id), "graphql", { query: "{ gj_catalog { id } }" }, 404);
+    }
+  }
+
+  await call(casey, "auth/session", { method: "password", email, password }, 401);
+  await checkExternalSignIn(403);
+  await create(finance, {}, ops.manager, 404);
+  await create(finance, { role: "installation_admin" }, finance.manager, 400);
+  const revoked = await create(finance);
+  const pending = await call(finance.manager, finance.invites);
+  assert.equal(pending.invites[0].email, email);
+  assert(!JSON.stringify(pending).includes(tokenFor(revoked)));
+  assert.equal((await visit(casey, revoked, "preview")).account_name, "Finance");
+  const pendingSession = await checkExternalSignIn(200);
+  await call(ops.manager, ops.invites + "?id=" + revoked.id, {}, 404, "DELETE");
+  await call(finance.manager, finance.invites + "?id=" + revoked.id,
+    { comment: "Withdraw the first Finance link" }, 204, "DELETE");
+  const revokeAudit = (await call(finance.manager, finance.access + "?history=1")).events[0];
+  assert.equal(revokeAudit.action, "account_invite_revoked");
+  assert.equal(revokeAudit.user_id, financeAdminID);
+  assert.equal(revokeAudit.comment, "Withdraw the first Finance link");
+  await visit(casey, revoked, "preview", 404);
+  await checkExternalSignIn(403);
+  await call(admin, accountMembers(finance.id, financeAdminID) + "&role=member", {}, 204);
+  await create(finance, {}, finance.manager, 404);
+  await call(admin, accountMembers(finance.id, financeAdminID) + "&role=admin", {}, 204);
+  await visit(casey, revoked, "accept", 404, password);
+  await checkExternalSignIn(403);
+  await checkNoExternalAccess(pendingSession);
+  await call(casey, "auth/session", { method: "password", email, password }, 401);
+
+  const first = await create(finance);
+  assert.equal((await visit(casey, first, "preview")).can_create_login, true);
+  const accepted = await visit(casey, first, "accept", 200, password);
+  assert.equal(accepted.account_id, finance.id);
+  const one = await call(casey, "accounts");
+  assert.equal(one.user_id, accepted.user_id);
+  assert.deepEqual(one.accounts.map(({ id }) => id), [finance.id]);
+  const firstAccess = await call(finance.manager, finance.access);
+  const financeMember = firstAccess.members.find(({ user_id }) => user_id === accepted.user_id).membership_id;
+  assert.equal(firstAccess.policy.assignments[financeMember], "report_reader");
+  assert.deepEqual(firstAccess.policy.teams[0].members[financeMember], {});
+
+  const second = await create(ops);
+  const anonymous = newSession();
+  assert.equal((await visit(anonymous, second, "preview")).can_create_login, false);
+  await visit(anonymous, second, "accept", 403, password);
+  await visit(finance.manager, second, "accept", 403);
+  assert.equal((await visit(casey, second, "accept")).user_id, accepted.user_id);
+  const cases = (await call(casey, "accounts")).accounts;
+  assert.deepEqual(cases.map(({ id }) => id).sort(), [finance.id, ops.id].sort());
+  const opsAccess = await call(ops.manager, ops.access);
+  const opsMember = opsAccess.members.find(({ user_id }) => user_id === accepted.user_id).membership_id;
+  assert.notEqual(opsMember, financeMember);
+  assert.deepEqual(opsAccess.policy.teams[0].members[opsMember], {});
+  const acceptedAudit = (await call(ops.manager, ops.access + "?history=1")).events[0];
+  assert.equal(acceptedAudit.action, "account_invite_accepted");
+  assert.equal(acceptedAudit.user_id, accepted.user_id);
+  await call(casey, ops.invites, undefined, 404);
+  await create(ops, {}, scoped(casey, ops.id), 404);
+  for (const [account, hidden] of [[finance, /tickets|source:ops/], [ops, /expenses|source:finance/]]) {
+    const context = scoped(casey, account.id);
+    const catalog = await gql(context, "{ gj_catalog { id } }");
+    assert.doesNotMatch(JSON.stringify(catalog), hidden);
+  }
+  console.log("Uninvited password and verified token logins were refused. Finance and Ops granted separate memberships, labels and team access. Restoring the Finance admin did not revive their revoked link.");
+
+  async function approveRoutine(account, instruction, field, oracle) {
+    const requester = account.manager;
+    assert.equal((await call(requester, "agent/status")).model, "gpt-6-luna");
+    assert.equal((await call(requester, "agent/status")).selection?.model, "jev-latest");
+    const { query } = await call(requester, api, { action: "draft", plan: { goal: instruction } });
+    assert.match(query, field);
+    const plan = { name: account.name + " weekly report", goal: instruction, query, cadence: "weekly", day: "1", time: "09:00", timezone: "UTC" };
+    assert.equal((await call(requester, api, { action: "preview", plan })).value, oracle);
+    const sent = await call(requester, api, { action: "send", plan, route: "team:reporting", request_id: account.name + "-pilot-report" });
+    const [incoming] = (await readReview(account.expert, sent.id)).gj_review;
+    assert(incoming?.actions.includes("answer"));
+    assert.deepEqual((await readReview(scoped(casey, account.id), sent.id)).gj_review, []);
+    const match = (await mutate(account.expert, incoming, "match", { value: "This matches our definition. Please put it on the schedule." })).gj_review;
+    assert.equal(match.detail.choice, approve);
+    assert.equal((await call(requester, api + "?review=" + sent.id)).status, "needs_review");
+    await mutate(account.expert, incoming, "answer", { value: approve });
+    const ready = await call(requester, api + "?review=" + sent.id);
+    const scheduled = (await mutate(requester, ready, "schedule_routine")).gj_review;
+    const watchID = scheduled.detail.watch_id;
+    const delivery = "routines/delivery?watch=" + encodeURIComponent(watchID);
+    const audience = await call(requester, delivery);
+    await call(requester, delivery, { version: audience.version, recipients: [email] }, 200, "PUT");
+    await forceRoutineDue(requester, watchID, 1000);
+    const recipient = scoped(casey, account.id);
+    const notice = await waitFor(async () => (await call(recipient, "notifications")).notifications
+      .find((notice) => notice.kind === "team_routine_report"), Boolean, account.name + " Inbox report", 150);
+    const path = "notifications/" + encodeURIComponent(notice.id) + "/routine-report";
+    assert.equal((await call(recipient, path)).value, oracle);
+    console.log(account.name + " used Luna to draft the verified calculation, Jev to suggest approval, and the existing Inbox to deliver its approved report.");
+    return path;
+  }
+
+  const sqlValue = (db, query) => execFileSync("sqlite3", [join(scratch, db), query], { encoding: "utf8" }).trim();
+  const [financeReport, opsReport] = await Promise.all([
+    approveRoutine(finance, "Report the total amount_cents across all expenses, in cents.", /sum_amount_cents/i,
+      sqlValue("finance.sqlite", "SELECT SUM(amount_cents) FROM expenses")),
+    approveRoutine(ops, "Report the number of closed tickets. Count only tickets with status closed.", /count_id/i,
+      sqlValue("ops.sqlite", "SELECT COUNT(*) FROM tickets WHERE status='closed'")),
+  ]);
+  const staleIssuer = await create(ops, { email: "lapsed-ops@example.test" });
+  await call(admin, accountMembers(ops.id, opsAdminID) + "&role=member", {}, 204);
+  await visit(newSession(), staleIssuer, "preview", 404);
+  await call(admin, accountMembers(ops.id, opsAdminID) + "&role=admin", {}, 204);
+  await visit(newSession(), staleIssuer, "accept", 404, password);
+  const renewed = await create(ops, { email: "lapsed-ops@example.test" });
+  const renewedPreview = await visit(newSession(), renewed, "preview");
+  assert.equal(renewedPreview.account_name, "Ops");
+  assert.equal(renewedPreview.can_create_login, true);
+  await call(admin, accountMembers(ops.id, accepted.user_id), {}, 204, "DELETE");
+  await call(scoped(casey, ops.id), opsReport, undefined, 404);
+  await call(scoped(casey, finance.id), financeReport);
+  assert.deepEqual((await call(casey, "accounts")).accounts.map(({ id }) => id), [finance.id]);
+  console.log("Demoting the Ops admin permanently invalidated their outstanding invitation. Removing Casey from Ops blocked its report and preserved their Finance login and report.");
 }

@@ -48,22 +48,20 @@ Setup has three steps. You create your admin account, paste your database's conn
 
 {{< band label="Step 2 · Access" title="Decide who may see what, once." >}}
 
-Invite people from **Admin → Setup**. Each person is either someone who can use DeepORG or an admin. Everyone who signs in can read every table in the databases you connected, and every query the agent writes is checked against your rules before it runs.
+Start with the accounts you want to pilot, such as Finance and Operations. The installation admin chooses which data sources each account can use. Within those limits, an account admin makes access labels for people who need the same kind of access.
 
-Before you invite people, decide which tables are not for everyone. In **Admin → Setup**, choose **Change** next to a database, and set each table to everyone, admins only, or nobody. The change takes effect as soon as you save it. The agent only uses tables that are open to everyone, and it is not told that the others exist. If some people should see only part of a table, such as the deals in their own region, make a role for them on the same page.
-
-This works a table at a time. Limiting rows to the person who asks, such as each sales rep seeing only their own accounts, needs your company's own sign-in. A server set up in the browser cannot use one yet, so that kind of rollout runs from [config files](/configure/auth-rbac/).
+In **Admin → Setup**, an installation admin can set each table to everyone, admins only, or nobody. A data role can narrow which rows and columns a person can see. For example, a sales rep can see only rows where the owner email matches their verified sign-in. An account admin can then use that role in an access label.
 
 {{< grid >}}
 
 - **Identity comes from the sign-in.** It never comes from anything the person or the model types. Claude Code signs in as the person too.
 - **The same rules apply everywhere.** A question from the console, from Claude Code or from a routine is checked as the person it is for.
 - **Changes wait for a person.** A change the agent proposes is first tried out in a transaction that is rolled back, then held in the Inbox until someone approves that exact version.
-- **Admins look after the accounts.** From the same page an admin can make someone an admin, send a new password link, or remove a person. Removing someone signs them out at once.
+- **Admins can remove access to one account.** A person who leaves Finance loses its work and data. They keep their login and can still use any other accounts they belong to.
 
 {{< endgrid >}}
 
-[Your rules, your approval](/why/your-rules/)
+[Accounts and membership](/start/accounts/) · [Your rules, your approval](/why/your-rules/)
 
 {{< endband >}}
 
@@ -109,7 +107,7 @@ Turning real questions into tests is done from the command line today. [Measure 
 
 {{< band label="Step 5 · Hand it over" title="Hand it to the people who ask." >}}
 
-Once you have checked the first answers, invite the people who ask. Each invite is a link you send them, and they choose their own password.
+Once you have checked the first answers, open **Accounts → Account access and teams → Invite to account**. Choose an access label and a team, then send the invitation link. A teammate can use their existing login or choose a password if this is their first time on a password-based installation. The link expires after seven days. You can revoke it before they join.
 
 {{< grid >}}
 
@@ -132,6 +130,8 @@ People come to trust the agent by asking it questions. The work that makes a rol
 > Every weekday at 9am, find open support tickets with no reply for three days and raise each one's priority to high.
 
 The agent sets the routine up, and it appears under **Watches**.
+
+For a first pilot, choose a recurring report each team already checks. Ask a teammate to review the calculation, deliver the approved report in **Inbox**, and see whether recipients return for the next run.
 
 {{< grid >}}
 

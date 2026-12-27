@@ -59,7 +59,7 @@ func workspaceRoute(mux Mux) http.Handler {
 func workspaceAPI(path string) bool {
 	switch path {
 	case "graphql", "mcp", "mcp/message", "console/bootstrap", "agent", "agent/status", "agent/feedback", "agent/metrics",
-		"agent/experience", "agent/approvals", "agent/reliability", "watches", "watch-events", "notifications", "account-members", "account-access":
+		"agent/experience", "agent/approvals", "agent/reliability", "watches", "watch-events", "notifications", "account-members", "account-access", "account-invites":
 		return true
 	}
 	for _, prefix := range []string{"agent/approvals/", "agent/runs/", "agent/profiles/", "notifications/", "rest/", "workflows/", "watches/", "watch-events/", "routines/"} {
@@ -80,7 +80,14 @@ func (s *graphjinService) workspaceMemberships(ctx context.Context) (workspacePr
 	if err != nil || !ok {
 		return p, nil, err
 	}
-	p, err = s.workspaceDirectory.register(ctx, p)
+	if s.hasConfigStore() && p.localID == "" && !s.workspaceInstallationAdmin(ctx, p) {
+		p.id, err = s.workspaceDirectory.admittedExternalUser(ctx, p.key)
+		if errors.Is(err, sql.ErrNoRows) {
+			return p, nil, nil
+		}
+	} else {
+		p, err = s.workspaceDirectory.register(ctx, p)
+	}
 	if err != nil {
 		return p, nil, err
 	}
@@ -121,6 +128,9 @@ func (s *graphjinService) authorizeWorkspaceRequest(w http.ResponseWriter, r *ht
 		return r, true
 	}
 	ctx := s.applyIdentityContext(r.Context())
+	if requested == 0 && r.URL.Path == routeWorkspaceInvite {
+		return r.WithContext(ctx), true
+	}
 	if s.hasConfigStore() && !auth.IsAuth(ctx) && (requested != 0 || (r.URL.Path != routeConsoleBootstrap && r.URL.Path != routeSetup && !strings.HasPrefix(r.URL.Path, routeSetup+"/") && r.URL.Path != routeAuthSession && r.URL.Path != routeMCPOAuthConsent)) {
 		workspaceError(w, http.StatusUnauthorized, "a verified login is required")
 		return r, false
@@ -145,12 +155,12 @@ func (s *graphjinService) authorizeWorkspaceRequest(w http.ResponseWriter, r *ht
 		workspaceError(w, http.StatusUnauthorized, "a verified login is required")
 		return r, false
 	}
-	management := r.URL.Path == routeAccountMembers || r.URL.Path == routeWorkspacePolicy
+	management := r.URL.Path == routeAccountMembers || r.URL.Path == routeWorkspacePolicy || r.URL.Path == routeWorkspaceInvites
 	if requested != 0 && management && s.workspaceInstallationAdmin(ctx, p) {
 		admin := workspaceAdministration{account: requested, user: p.id, installation: true}
 		return r.WithContext(context.WithValue(ctx, workspaceAdminKey{}, admin)), true
 	}
-	if requested == 0 && len(memberships) == 1 && r.URL.Path != routeAccountMembers && r.URL.Path != routeWorkspacePolicy {
+	if requested == 0 && len(memberships) == 1 && !management {
 		// A legacy unprefixed client must never be sent to a different
 		// account after the grant it used is withdrawn.
 		var other bool
@@ -188,7 +198,7 @@ func (s *graphjinService) authorizeWorkspaceRequest(w http.ResponseWriter, r *ht
 			return r.WithContext(scoped), true
 		}
 	}
-	if requested == 0 && len(memberships) > 0 && r.URL.Path != routeAccountMembers && r.URL.Path != routeWorkspacePolicy {
+	if requested == 0 && len(memberships) > 0 && !management {
 		workspaceError(w, http.StatusBadRequest, "choose an account using /api/v1/accounts/{id}/")
 	} else {
 		workspaceError(w, http.StatusNotFound, "account is unavailable")

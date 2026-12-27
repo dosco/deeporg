@@ -121,7 +121,17 @@ func (s *graphjinService) initAuthLogin(ctx context.Context) (*authLoginService,
 	if err != nil {
 		return nil, err
 	}
-	return newAuthLoginServiceWithStore(ctx, s.conf(), store)
+	login, err := newAuthLoginServiceWithStore(ctx, s.conf(), store)
+	if err == nil && login != nil && s.hasConfigStore() {
+		login.admit = func(ctx context.Context, identity *oidc.Identity, pending bool) error {
+			email := ""
+			if identity.EmailVerified {
+				email = identity.Email
+			}
+			return s.admitWorkspaceLogin(ctx, workspaceKey("oidc", identity.Issuer, identity.Subject), email, pending)
+		}
+	}
+	return login, err
 }
 
 func (s *graphjinService) openAuthStateStore(ctx context.Context) (authStateStore, error) {
@@ -396,7 +406,7 @@ func (st *sqlAuthStore) insert(ctx context.Context, kind, id, lookupKey string, 
 		return err
 	}
 	now := time.Now().UnixMilli()
-	_, err = st.db.ExecContext(ctx,
+	_, err = st.writeExec(ctx,
 		st.q(`INSERT INTO {t} (kind, id, lookup_key, state_key, data, version, expires_at, created_at, updated_at) VALUES (?, ?, ?, '', ?, 0, ?, ?, ?)`),
 		kind, id, lookupKey, string(data), unixMilli(expiresAt), now, now)
 	return err

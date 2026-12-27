@@ -204,6 +204,15 @@ func (d *workspaceDirectory) user(ctx context.Context, key string) (int64, error
 	return id, err
 }
 
+// Earlier installations registered verified external logins before admission.
+// A prior membership is proof of admission even when it has since been retired.
+func (d *workspaceDirectory) admittedExternalUser(ctx context.Context, key string) (int64, error) {
+	var id int64
+	err := d.db.QueryRowContext(ctx, d.bind(`SELECT u.id FROM {users} u WHERE u.credential_key=?
+		AND EXISTS (SELECT 1 FROM {members} m WHERE m.user_id=u.id)`), key).Scan(&id)
+	return id, err
+}
+
 // A verified login registers the person even when they have no accounts.
 func (d *workspaceDirectory) register(ctx context.Context, p workspacePrincipal) (workspacePrincipal, error) {
 	return storeWithBusyRetry(ctx, d.dbType, func() (workspacePrincipal, error) {
@@ -421,6 +430,11 @@ func (d *workspaceDirectory) changeMembership(ctx context.Context, tx *sql.Tx, a
 	}
 	if role == previousRole {
 		return membership, change, nil
+	}
+	if previousRole == "admin" {
+		if _, err := tx.ExecContext(ctx, d.bind(`DELETE FROM {invites} WHERE account_id=? AND issuer_membership_id=?`), account, membership); err != nil {
+			return 0, change, err
+		}
 	}
 	if role == "" {
 		if _, err := tx.ExecContext(ctx, d.bind(`UPDATE {members} SET active=NULL WHERE id=? AND account_id=?`), membership, account); err != nil {

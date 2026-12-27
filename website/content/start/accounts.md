@@ -21,11 +21,15 @@ Set up the first admin, reconnect your sources and check your roles and row rule
 
 An installation admin can create and manage accounts from **Accounts**. The person who creates an account joins it as an account admin.
 
-1. Have the teammate sign in to this DeepORG server. If you use password sign-in, send an invitation from **Admin → Setup** first. They can sign in while they wait for access.
-2. Ask them for the DeepORG user ID shown in **Accounts**.
-3. Open the account’s member list, enter the user ID, choose **Member** or **Account admin**, and save. The account appears in the teammate’s switcher.
+1. Open **Accounts → Account access and teams → Invite to account**. Enter the teammate’s email, choose **Member** or **Account admin**, and pick an access label and team if they need them.
+2. Select **Create invite link** and send it to the teammate. The link expires after seven days and works once. A new link for the same address in this account replaces the previous one.
+3. The teammate opens the link, signs in with the invited address and accepts. On a password-based installation, a new teammate can choose a password on that same page. With single sign-on, the provider must verify the invited email. DeepORG opens the account for them when they join.
 
 Account admins can manage members of their own account. Installation admins can manage membership in any account. They still need an active membership to open its work. The same rules apply to the first account created during setup.
+
+Use **Pending invitations** to revoke an unused link. Removing an inviter’s account-admin authority invalidates the outstanding links they issued through that membership. Issue a fresh invitation if its access label’s permissions change or the selected team is archived. An invite with no label grants no source access. A team invite adds an ordinary team member. Use the team settings to grant reviewer or publishing rights separately. Issuing, revoking, and accepting invitations appears in **Access history**.
+
+New people need an invitation or an admin-provisioned login. Existing teammates keep their login when they accept an invitation to another account. You can also add a person who already has a DeepORG user ID from the account’s member list.
 
 ## How account access works
 
@@ -76,6 +80,9 @@ Send the same session cookie or verified bearer token you already use. List the 
 | List members as account or installation admin | `GET /api/v1/accounts/{id}/account-members` |
 | Add or change membership | `POST /api/v1/accounts/{id}/account-members?user_id={user_id}&role=member` (or `role=admin`) |
 | Remove a member | `DELETE /api/v1/accounts/{id}/account-members?user_id={user_id}` |
+| Issue or list account invitations | `POST` or `GET /api/v1/accounts/{id}/account-invites` |
+| Revoke a pending invitation | `DELETE /api/v1/accounts/{id}/account-invites?id={invite-id}` |
+| Preview or accept an invitation | `POST /api/v1/account-invite` with `action` of `preview` or `accept` and the link’s `token` |
 | Read or save the account ceiling, labels, assignments and teams | `GET` or `PATCH /api/v1/accounts/{id}/account-access` |
 | Read access history | `GET /api/v1/accounts/{id}/account-access?history=1` |
 | Query or change work in an account | `POST /api/v1/accounts/{id}/graphql` |
@@ -86,6 +93,8 @@ Send the same session cookie or verified bearer token you already use. List the 
 | Open or mark an Inbox item | Use its `workspace_id` in `/api/v1/accounts/{id}/notifications/…` |
 
 To save access through the API, fetch the account-access view first. Submit a patch with its current `policy.version`, the changes to apply together, and an optional comment. Use `after_user` with the returned `next_after_user` to page through members. Installation admins control `source_ceiling` and `label_roles`. Use `{}` to block all sources. Set `default_label` to a label ID or clear it with an empty string. In a ceiling or label, a source value of `false` permits reads and `true` also permits eligible writes. Omit a source to exclude it. Assign labels and team permissions using each member’s `membership_id`. Saving with an outdated version returns a conflict so changes made in another tab are preserved.
+
+To issue an invitation, send `email`, `role` (`member` or `admin`), and optional `label_id`, `team_id`, and `comment`. Only the issue response includes the secret link. A revoke request can include a `comment`. An existing user accepts using their signed-in session. An invited new password user can send `password` with their acceptance and will receive a session on success.
 
 Authenticated GraphQL subscriptions on a server with accounts use server-sent events. Include the account ID in API and MCP requests so the request always targets the intended account. The unprefixed work endpoints are available when you have only ever belonged to one account and still have access. Opening an item from Inbox uses the account that sent it.
 

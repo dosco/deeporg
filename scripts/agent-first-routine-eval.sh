@@ -2,6 +2,7 @@
 # Runs the live lifecycle in the first account by default. Set
 # GJ_FIRST_ROUTINE_ACCOUNT=finance to run it in a separately created account.
 # GJ_ACCOUNT_ACCESS_EVAL=1 runs the account label and team lifecycle.
+# GJ_ACCOUNT_INVITE_EVAL=1 runs the Finance and Ops invitation and delivery pilot.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 repo="$(pwd)"
@@ -39,7 +40,7 @@ INSERT INTO receivables VALUES
   (1, 'overdue', 3100), (2, 'paid', 120000), (3, 'overdue', 7400),
   (4, 'pending', 20000), (5, 'overdue', 1250);
 SQL
-if [[ "${GJ_ACCOUNT_ACCESS_EVAL:-0}" == 1 ]]; then
+if [[ "${GJ_ACCOUNT_ACCESS_EVAL:-0}" == 1 || "${GJ_ACCOUNT_INVITE_EVAL:-0}" == 1 ]]; then
   sqlite3 "$scratch/customer.sqlite" 'CREATE TABLE billing_settings (id INTEGER PRIMARY KEY);'
   sqlite3 "$scratch/ops.sqlite" <<'SQL'
 CREATE TABLE tickets (id INTEGER PRIMARY KEY, status TEXT NOT NULL, internal_margin INTEGER NOT NULL);

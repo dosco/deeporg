@@ -88,14 +88,14 @@ func TestFirstAdminSetupAndPasswordSignIn(t *testing.T) {
 		t.Fatalf("the signed-in admin could not read a table: %s", clip(body))
 	}
 
-	// A token that claims to be this account but was not signed by the server
-	// is refused, and one signed by hand with no account behind it stays an
-	// ordinary user.
+	// Reject an unverifiable token and a verified token for an uninvited identity.
 	if body := firstBootGraphQL(t, base, signFirstBootToken(t, "not the server secret at all, sorry", "x", "admin"), readConfig); !strings.Contains(body, "errors") && !strings.Contains(body, "unauthorized") {
 		t.Fatalf("a token signed with another secret was accepted: %s", clip(body))
 	}
-	if body := firstBootGraphQL(t, base, signFirstBootToken(t, secret, "sam", ""), readConfig); !strings.Contains(body, "errors") && !strings.Contains(body, "account is unavailable") {
-		t.Fatalf("a non-admin token read the configuration: %s", clip(body))
+	response := firstBootRequest(t, base+"/api/v1/graphql", member, "", map[string]any{"query": readConfig})
+	response.Body.Close() //nolint:errcheck
+	if response.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("an uninvited identity reached GraphQL: HTTP %d", response.StatusCode)
 	}
 
 	// Guessing is limited: after a handful of failures the server stops

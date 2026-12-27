@@ -162,13 +162,9 @@ When you connect your production database, give DeepORG a database user that can
 
 ### 4. Invite your team
 
-Open **Admin**, then **Setup**. Enter a teammate's email and choose **Make an invite link**. DeepORG makes a link for you to send. It does not send the email for you. The link works once, for one week, and your teammate chooses their own password.
+Open **Accounts → Account access and teams → Invite to account**. Enter a teammate’s email and choose their account role, access label, and team. Send the link DeepORG creates. It works once, expires after one week, and can be revoked from the pending invitation list. Teammates use their existing login or choose a password on a password-based installation.
 
-{{< shot src="setup-admin.webp" alt="The Admin Setup page, listing the connected database, the model, the people who can sign in, and a form to invite a teammate." />}}
-
-Everyone who signs in can read every table in the databases you connected, and nobody can write to them. If some tables are not for everyone, hide them before you invite people.
-
-On the same page, under **Your data**, choose **Change** next to a database. Each table can be for everyone, for admins only, or for nobody. The change takes effect as soon as you save it, and nobody is signed out or cut off.
+To set table restrictions, open **Admin → Setup** and choose **Change** next to a database. Each table can be for everyone allowed by its access rules, for admins only, or for nobody. The change takes effect as soon as you save it.
 
 - **Admins only** means an admin can still query the table, for example in the Workbench. Nobody else can.
 - **Nobody** closes the table to admins too.
@@ -184,7 +180,7 @@ A role decides which rows a person can read and can restrict what they write. Un
 
 A rule that shows only some rows of a table also limits the tables linked to it. If a role sees only the enterprise accounts, it sees only the invoices, subscriptions and support tickets of those accounts, because each of those rows names its account. The form says under each table which links limit it. If a role should see every row of such a table anyway, choose **Every row** for it.
 
-Then give the role to people in the list below it, or to a teammate when you invite them. The limits apply to everything a person does, including what the agent looks up for them and the totals it counts. Admins still read every row.
+Then use that role in an account access label and select the label on the invitation. The limits apply to what the person can query, what the agent looks up for them, and the totals it counts.
 
 A rule takes one value. People who each need a different set of rows that no column describes, such as a list of 40 customers, need a role each for now.
 
@@ -192,7 +188,7 @@ Each person can connect their own Claude Code from the **Connect** page. On a se
 
 ### Work across accounts
 
-Open **Accounts** in the console to see the accounts available to your sign-in. An installation admin can create an account and add people by their DeepORG user ID. [Accounts and membership]({{< relref "/start/accounts" >}}) explains how to add a teammate, switch accounts, and use the account ID in an API request.
+Open **Accounts** in the console to see the accounts available to your sign-in. An installation admin can create an account and its account admins can invite people to join. [Accounts and membership]({{< relref "/start/accounts" >}}) explains how to invite a teammate, switch accounts, and use the account ID in an API request.
 
 ### Set up your first routine
 

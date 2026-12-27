@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"strings"
 	"sync"
@@ -387,17 +388,63 @@ func TestTwoCopiesShareAPostgresStore(t *testing.T) {
 		t.Fatal("the other copy cannot read the database connected through the first")
 	}
 
-	// A teammate is invited on one copy and joins on the other.
-	_, body, _ = accountsPost(t, first.base+"/api/v1/setup/invites", ada, map[string]any{"email": "sam@example.com"})
-	var invite struct {
-		Link string `json:"link"`
+	// The replicas share pending invitations, token consumption and grants.
+	var directory struct {
+		Accounts []struct {
+			ID string `json:"id"`
+		} `json:"accounts"`
 	}
-	connectJSON(t, body, &invite)
-	status, body, sam := accountsPost(t, second.base+"/api/v1/setup/invite", "", map[string]any{"token": invite.Link[strings.Index(invite.Link, "token=")+len("token="):], "password": "sam's long password"})
+	connectJSON(t, accountsGet(t, first.base+"/api/v1/accounts", ada), &directory)
+	if len(directory.Accounts) != 1 {
+		t.Fatalf("expected one fixture account: %+v", directory)
+	}
+	invitePath := "/api/v1/accounts/" + directory.Accounts[0].ID + "/account-invites"
+	issueInvite := func() (string, string) {
+		t.Helper()
+		status, body, _ := accountsPost(t, first.base+invitePath, ada, map[string]any{"email": "sam@example.com", "label_id": "fixture_access"})
+		if status != http.StatusCreated {
+			t.Fatalf("issuing an invitation answered %d: %s", status, body)
+		}
+		var invite struct{ ID, Link string }
+		connectJSON(t, body, &invite)
+		link, err := url.Parse(invite.Link)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return invite.ID, strings.TrimPrefix(link.Fragment, "token=")
+	}
+	withdrawn, stale := issueInvite()
+	req, err := http.NewRequest(http.MethodDelete, second.base+invitePath+"?id="+url.QueryEscape(withdrawn), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Cookie", ada)
+	res, err := firstBootClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close() //nolint:errcheck
+	if res.StatusCode != http.StatusNoContent {
+		t.Fatalf("revoking through the other copy answered %d", res.StatusCode)
+	}
+	accept := func(base, token string) (int, string, string) {
+		t.Helper()
+		return accountsPost(t, base+"/api/v1/account-invite", "", map[string]any{"action": "accept", "token": token, "password": "sam's long password"})
+	}
+	if status, _, _ := accept(first.base, stale); status != http.StatusNotFound {
+		t.Fatalf("the issuing copy accepted a revoked invitation (%d)", status)
+	}
+	_, active := issueInvite()
+	status, body, sam := accept(second.base, active)
 	if status != http.StatusOK || sam == "" {
 		t.Fatalf("joining through the other copy answered %d: %s", status, body)
 	}
-	grantFixtureAccount(t, second.base, ada, sam)
+	if status, _, _ := accept(first.base, active); status != http.StatusNotFound {
+		t.Fatalf("the issuing copy accepted a consumed invitation (%d)", status)
+	}
+	if !reads(first.base, sam, ordersQuery, `"total"`) {
+		t.Fatal("the invitation did not apply the fixture label on both copies")
+	}
 	// What one copy keeps, the other reads.
 	if body := accountsGraphQL(t, first.base, sam, `mutation { gj_task(insert: { goal: "seen by both" }) { id } }`); !strings.Contains(body, `"id"`) {
 		t.Fatalf("a task could not be kept: %s", clip(body))

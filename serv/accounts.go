@@ -250,27 +250,9 @@ func (a *accountService) forget(id string) {
 }
 
 func (a *accountService) create(ctx context.Context, email, password, role string) (*localAccount, error) {
-	if !validAccountEmail(email) {
-		return nil, errors.New("enter a valid email address")
-	}
-	if err := checkPasswordLength(password); err != nil {
-		return nil, err
-	}
-	hash, err := bcrypt.GenerateFromPassword(passwordBytes(password), bcrypt.DefaultCost)
+	account, err := newLocalAccount(email, password, role)
 	if err != nil {
 		return nil, err
-	}
-	instanceID, err := randomURLToken(24)
-	if err != nil {
-		return nil, err
-	}
-	account := &localAccount{
-		ID:           accountID(email),
-		Email:        normalizeEmail(email),
-		PasswordHash: string(hash),
-		Role:         role,
-		CreatedAt:    time.Now().Unix(),
-		InstanceID:   instanceID,
 	}
 	if existing, err := a.store.get(ctx, accountKind, account.ID); err != nil {
 		return nil, err
@@ -287,6 +269,31 @@ func (a *accountService) create(ctx context.Context, email, password, role strin
 		a.adminExists.Store(true)
 	}
 	return account, nil
+}
+
+func newLocalAccount(email, password, role string) (*localAccount, error) {
+	if !validAccountEmail(email) {
+		return nil, errors.New("enter a valid email address")
+	}
+	if err := checkPasswordLength(password); err != nil {
+		return nil, err
+	}
+	hash, err := bcrypt.GenerateFromPassword(passwordBytes(password), bcrypt.DefaultCost)
+	if err != nil {
+		return nil, err
+	}
+	instanceID, err := randomURLToken(24)
+	if err != nil {
+		return nil, err
+	}
+	return &localAccount{
+		ID:           accountID(email),
+		Email:        normalizeEmail(email),
+		PasswordHash: string(hash),
+		Role:         role,
+		CreatedAt:    time.Now().Unix(),
+		InstanceID:   instanceID,
+	}, nil
 }
 
 // passwordBytes hashes a long password down so bcrypt, which reads only the

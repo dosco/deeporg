@@ -268,7 +268,7 @@ const requiredRenderedContent = [
   ['releases/index.html', 'deeporg reset-password'],
   // Looking after accounts, and the way back in for a locked-out admin.
   ['start/deploy/index.html', 'Look after the accounts'],
-  ['start/deploy/index.html', 'for everyone, for admins only, or for nobody'],
+  ['start/deploy/index.html', 'can be revoked from the pending invitation list'],
   ['start/deploy/index.html', 'The change takes effect as soon as you save it'],
   ['start/deploy/index.html', 'Show some people only some rows'],
   ['start/deploy/index.html', 'A role decides which rows a person can read and can restrict what they write.'],
@@ -289,7 +289,7 @@ const requiredRenderedContent = [
   ['start/deploy/index.html', 'it stops and says which folder to mount'],
   ['start/deploy/index.html', 'before setup is finished too'],
   ['start/deploy/index.html', 'Back up the database and its key'],
-  ...['account', 'database', 'database-connected', 'model', 'agent-start', 'agent-answer', 'connect', 'admin']
+  ...['account', 'database', 'database-connected', 'model', 'agent-start', 'agent-answer', 'connect']
     .map((shot) => ['start/deploy/index.html', `/assets/setup-${shot}.webp`]),
   // Moved off the homepage with its link grid.
   ['core/filters/index.html', 'geo filters'],
@@ -438,6 +438,8 @@ const requiredRenderedContent = [
   ['rollout/index.html', 'What a rollout takes, step by step.'],
   ['rollout/index.html', 'Install it and connect your databases.'],
   ['rollout/index.html', 'set each table to everyone, admins only, or nobody'],
+  ['rollout/index.html', 'You can revoke it before they join.'],
+  ['start/accounts/index.html', 'Pending invitations'],
   ['rollout/index.html', 'Write down what your terms mean.'],
   ['rollout/index.html', 'Give it a recurring job.'],
   ['rollout/index.html', 'Know whether it is working.'],

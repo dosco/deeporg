@@ -21,6 +21,7 @@ var workspaceAccessTables = []struct{ key, name, columns string }{
 	{"teams", "workspace_teams", "account_id BIGINT NOT NULL REFERENCES {accounts}(id), team_id VARCHAR(48) NOT NULL, name VARCHAR(120) NOT NULL, description TEXT NOT NULL, archived INTEGER NOT NULL, PRIMARY KEY(account_id,team_id)"},
 	{"teamTopics", "workspace_team_topics", "account_id BIGINT NOT NULL, team_id VARCHAR(48) NOT NULL, position INTEGER NOT NULL, topic VARCHAR(160) NOT NULL, PRIMARY KEY(account_id,team_id,position), FOREIGN KEY(account_id,team_id) REFERENCES {teams}(account_id,team_id)"},
 	{"teamGrants", "workspace_team_grants", "account_id BIGINT NOT NULL, team_id VARCHAR(48) NOT NULL, membership_id BIGINT NOT NULL, can_review INTEGER NOT NULL, can_publish INTEGER NOT NULL, PRIMARY KEY(account_id,team_id,membership_id), FOREIGN KEY(account_id,team_id) REFERENCES {teams}(account_id,team_id), FOREIGN KEY(account_id,membership_id) REFERENCES {members}(account_id,id)"},
+	{"invites", "workspace_invites", "id VARCHAR(32) PRIMARY KEY, account_id BIGINT NOT NULL REFERENCES {accounts}(id), email VARCHAR(254) NOT NULL, token_hash VARCHAR(64) NOT NULL UNIQUE, issuer_membership_id BIGINT NOT NULL, expires_at BIGINT NOT NULL, data TEXT NOT NULL, UNIQUE(account_id,email)"},
 	{"accessAudit", "workspace_access_events", "id {serial}, account_id BIGINT NOT NULL REFERENCES {accounts}(id), version VARCHAR(40) NOT NULL, user_id BIGINT, membership_id BIGINT, action VARCHAR(48) NOT NULL, comment TEXT NOT NULL, change_count INTEGER NOT NULL, created_at VARCHAR(40) NOT NULL"},
 	{"auditChanges", "workspace_access_event_changes", "event_id BIGINT NOT NULL REFERENCES {accessAudit}(id), position INTEGER NOT NULL, resource VARCHAR(48) NOT NULL, resource_key VARCHAR(384) NOT NULL, before_value TEXT NOT NULL, after_value TEXT NOT NULL, PRIMARY KEY(event_id,position)"},
 }
@@ -37,7 +38,7 @@ func (d *workspaceDirectory) initAccessTables(ctx context.Context, serial string
 	if err := d.ensureAccessIndex(ctx, "workspace_access_events", "idx_workspace_events_account", "", "account_id,id"); err != nil {
 		return err
 	}
-	return nil
+	return d.ensureAccessIndex(ctx, "workspace_invites", "idx_workspace_invites_email", "", "email,expires_at")
 }
 
 func (d *workspaceDirectory) ensureAccessIndex(ctx context.Context, table, name, unique, columns string) error {

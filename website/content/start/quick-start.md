@@ -35,7 +35,7 @@ Paste your database's connection URL, such as `postgres://user:password@host:543
 
 If you have no database to hand, choose **Use sample data**. It connects a small sample company: accounts, users, subscriptions, invoices, payments, support tickets and usage events.
 
-By default everyone who signs in can read every table in the databases you connect, and nobody can write to them. Later, in **Admin → Setup**, you can make a table readable by admins only, or by nobody, and make roles that show some people only some rows.
+Account access controls which sources a teammate can use. In **Admin → Setup**, you can make a table readable by admins only or by nobody, and configure data roles that show only some rows.
 
 ## 4. Choose a model
 
@@ -61,9 +61,9 @@ Claude Code gets its answers by asking DeepORG's built-in agent, so choose a mod
 
 ## Invite your team
 
-Open **Admin → Setup**, enter a teammate's email, and send them the link it makes. They choose their own password. The same page is where you connect another database or change the model.
+Open **Accounts → Account access and teams → Invite to account**. Enter your teammate’s email, choose their access label and team, and send the link. They can sign in with an existing login or create a password if your installation uses passwords. You can revoke the link before they accept it.
 
-That page also lists everyone who has an account. You can make someone an admin, give them a link to choose a new password, or remove them. If you are the only admin and you lose your own password, run `deeporg reset-password you@example.com` on the machine DeepORG runs on.
+Installation admins can manage password resets in **Admin → Setup**. If you are the only admin and you lose your password, run `deeporg reset-password you@example.com` on the machine DeepORG runs on.
 
 ## Run it on a server
 

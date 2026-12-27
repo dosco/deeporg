@@ -3,7 +3,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useLocation, useNavigate } from "react-router-dom";
 
 import Header from "./Header";
-import { preferredAccount } from "@/services/accounts";
+import { openAccount, preferredAccount } from "@/services/accounts";
 import { ConsoleProvider } from "./console-context";
 import { RailSlotProvider } from "./rail-slot";
 import { routeDefinition } from "@/app/workspaces";
@@ -12,6 +12,7 @@ import { fetchConsoleBootstrap } from "@/services/console";
 import { useNotificationStream } from "@/services/notifications";
 import { SKIP_MODEL_KEY, setupState, signInState } from "@/services/session";
 import ConnectApprove from "@/pages/ConnectApprove";
+import AccountInvite from "@/pages/AccountInvite";
 import Invite from "@/pages/Invite";
 import Setup from "@/pages/Setup";
 import SetupDatabase from "@/pages/SetupDatabase";
@@ -68,6 +69,17 @@ const Layout = ({ children }) => {
   // An agent sends the browser to /connect to be allowed. That address has to
   // survive setup and sign-in, or the agent is left waiting for an answer.
   const connecting = location.pathname === "/connect";
+
+  if (location.pathname === "/invite/account") {
+    return (
+      <div className="relative min-h-dvh bg-background text-foreground">
+        <AccountInvite key={location.hash} hash={location.hash} onDone={(account) => {
+          queryClient.clear();
+          openAccount(account);
+        }} />
+      </div>
+    );
+  }
 
   // An invite link is for someone with no account yet, and a password link
   // for someone who cannot sign in. Either takes the whole screen, whoever

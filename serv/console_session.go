@@ -218,11 +218,19 @@ func (s *graphjinService) startConsoleSession(w http.ResponseWriter, r *http.Req
 	}
 	if s.workspaceDirectory != nil {
 		p, _, err := s.workspaceMemberships(ctx)
-		if err != nil || p.id == 0 {
-			workspaceError(w, http.StatusUnauthorized, "the login could not be verified for a DeepORG account")
+		if err != nil {
+			workspaceError(w, http.StatusServiceUnavailable, "the DeepORG login could not be checked")
 			return
 		}
-		userID = p.id
+		if p.id == 0 {
+			if err := s.admitWorkspaceLogin(ctx, p.key, verifiedWorkspaceEmail(ctx), true); err != nil {
+				workspaceInviteError(w, err)
+				return
+			}
+			userID = ""
+		} else {
+			userID = p.id
+		}
 	}
 	if exp.IsZero() {
 		exp = consoleSessionExpiry(auth.UserClaims(ctx), time.Now())

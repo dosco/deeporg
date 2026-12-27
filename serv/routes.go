@@ -90,6 +90,8 @@ func routesHandler(s1 *HttpService, mux Mux, ns *string) (http.Handler, error) {
 				mux.Handle(routeAccounts+"/", workspaceRoute(mux))
 				mux.Handle(routeAccountMembers, s1.workspaceMembersHTTP(ah))
 				mux.Handle(routeWorkspacePolicy, s1.workspacePolicyHTTP(ah))
+				mux.Handle(routeWorkspaceInvites, s1.workspaceInvitesHTTP(ah))
+				mux.Handle(routeWorkspaceInvite, s1.workspaceInviteHTTP(ah))
 				mux.Handle(routeUnifiedNotifications, s1.workspaceInboxHTTP(ah))
 			}
 			mux.Handle(routeFirstRoutine, s1.firstRoutine(ah))

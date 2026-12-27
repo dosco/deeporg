@@ -12,6 +12,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -51,7 +52,8 @@ func TestGeneratedAgenticConfigWorksOnFirstBoot(t *testing.T) {
 			base, secret, logs := bootStoredAgentic(t, tc.extra)
 
 			admin := signFirstBootToken(t, secret, "ada", "admin")
-			member := signFirstBootToken(t, secret, "sam", "")
+			const memberEmail = "sam@example.com"
+			member := signFirstBootToken(t, secret, "sam", "", memberEmail)
 
 			// Sign-in is required: with no token an MCP client is refused at
 			// the door, and told where it can sign in.
@@ -83,7 +85,7 @@ func TestGeneratedAgenticConfigWorksOnFirstBoot(t *testing.T) {
 				t.Fatalf("the console could not load its sign-in options: %s", clip(page))
 			}
 
-			// A verified identity can sign in before it gets a data grant.
+			// A verified identity without an invitation cannot enroll itself.
 			created := firstBootRequest(t, base+"/api/v1/accounts", admin, "", map[string]any{"name": "First boot"})
 			var account struct {
 				ID string `json:"id"`
@@ -102,22 +104,28 @@ func TestGeneratedAgenticConfigWorksOnFirstBoot(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			var person struct {
-				UserID   string `json:"user_id"`
-				Accounts []struct {
-					ID string `json:"id"`
-				} `json:"accounts"`
-			}
-			err = json.NewDecoder(directory.Body).Decode(&person)
 			directory.Body.Close() //nolint:errcheck
-			if err != nil || directory.StatusCode != http.StatusOK || person.UserID == "" || len(person.Accounts) != 0 {
-				t.Fatalf("standalone login: HTTP %d, %v", directory.StatusCode, err)
+			if directory.StatusCode != http.StatusUnauthorized {
+				t.Fatalf("uninvited identity reached the account directory: HTTP %d", directory.StatusCode)
 			}
 			grantFixtureData(t, base, admin)
-			grant := firstBootRequest(t, base+"/api/v1/accounts/"+account.ID+"/account-members?user_id="+person.UserID, admin, "", nil)
-			grant.Body.Close() //nolint:errcheck
-			if grant.StatusCode != http.StatusNoContent {
-				t.Fatalf("grant access to first account: HTTP %d", grant.StatusCode)
+			issued := firstBootRequest(t, base+"/api/v1/accounts/"+account.ID+"/account-invites", admin, "", map[string]any{"email": memberEmail, "label_id": "fixture_access"})
+			var invite struct{ Link string }
+			err = json.NewDecoder(issued.Body).Decode(&invite)
+			issued.Body.Close() //nolint:errcheck
+			if err != nil || issued.StatusCode != http.StatusCreated || invite.Link == "" {
+				t.Fatalf("issue the first account invitation: HTTP %d, %v", issued.StatusCode, err)
+			}
+			link, err := url.Parse(invite.Link)
+			if err != nil {
+				t.Fatal(err)
+			}
+			accepted := firstBootRequest(t, base+"/api/v1/account-invite", member, "", map[string]any{
+				"token": strings.TrimPrefix(link.Fragment, "token="), "action": "accept",
+			})
+			accepted.Body.Close() //nolint:errcheck
+			if accepted.StatusCode != http.StatusOK {
+				t.Fatalf("accept the first account invitation: HTTP %d", accepted.StatusCode)
 			}
 
 			// The catalog search is the first thing an MCP client calls.
@@ -266,11 +274,14 @@ func seedFirstBootDatabase(t *testing.T, path string) {
 
 // signFirstBootToken signs an HS256 token the way an install's own sign-in
 // would. An empty role leaves the claim out, which is an ordinary user.
-func signFirstBootToken(t *testing.T, secret, subject, role string) string {
+func signFirstBootToken(t *testing.T, secret, subject, role string, verifiedEmail ...string) string {
 	t.Helper()
 	claims := map[string]any{"sub": subject, "exp": time.Now().Add(time.Hour).Unix()}
 	if role != "" {
 		claims["role"] = role
+	}
+	if len(verifiedEmail) != 0 {
+		claims["email"], claims["email_verified"] = verifiedEmail[0], true
 	}
 	payload, err := json.Marshal(claims)
 	if err != nil {
