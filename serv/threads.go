@@ -132,7 +132,7 @@ func (s *graphjinService) createThread(ctx context.Context, spec threadSpec) (ma
 	input := map[string]any{
 		"id":    id,
 		"title": truncateUTF8(strings.TrimSpace(spec.Title), maxThreadTitleBytes),
-		// profile names an agent_profile artifact; empty means the default agent.
+		// profile names an agent_profile artifact; empty means a conversation without a bot.
 		"profile":       strings.TrimSpace(spec.Profile),
 		"status":        "open",
 		"channel":       channel,
@@ -246,8 +246,20 @@ func (s *graphjinService) updateThread(ctx context.Context, id string, input map
 	if v, ok := input["title"].(string); ok {
 		update["title"] = truncateUTF8(strings.TrimSpace(v), maxThreadTitleBytes)
 	}
-	if v, ok := input["profile"].(string); ok {
-		update["profile"] = strings.TrimSpace(v)
+	if v, ok := input["profile"].(string); ok && strings.TrimSpace(v) != stringMapValue(thread, "profile") {
+		if stringMapValue(thread, "active_run_id") != "" {
+			return nil, errThreadBusy
+		}
+		if strings.HasPrefix(id, "th_home_") || stringMapValue(thread, "channel") != "web" {
+			return nil, fmt.Errorf("this conversation has a fixed bot")
+		}
+		profile := strings.TrimSpace(v)
+		if profile != "" {
+			if err := s.selectableProfile(ctx, profile); err != nil {
+				return nil, err
+			}
+		}
+		update["profile"] = profile
 	}
 	if seen, ok := input["seen"].(bool); ok && seen {
 		update["last_seen_at"] = storeNow()
@@ -260,9 +272,18 @@ func (s *graphjinService) updateThread(ctx context.Context, id string, input map
 			return nil, fmt.Errorf("thread status must be open or archived")
 		}
 	}
-	if _, err := s.internalStoreMutationRows(ctx, "threads", `where: { id: { eq: $id } }, update: $input`, "id",
-		map[string]any{"id": id, "input": update}); err != nil {
+	where := `where: { id: { eq: $id } }`
+	_, changesBot := update["profile"]
+	if changesBot {
+		where = `where: { id: { eq: $id }, active_run_id: { eq: "" } }`
+	}
+	rows, err := s.internalStoreMutationRows(ctx, "threads", where+", update: $input", "id",
+		map[string]any{"id": id, "input": update})
+	if err != nil {
 		return nil, err
+	}
+	if changesBot && len(rows) == 0 {
+		return nil, errThreadBusy
 	}
 	return s.threadForCaller(ctx, id)
 }

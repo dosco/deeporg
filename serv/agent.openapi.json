@@ -176,7 +176,7 @@
             "description": "Rows from a dry run that was rolled back, or {available: false, reason}."
           },
           "profile": {
-            "description": "The saved agent the run used, if any.",
+            "description": "The bot the run used, if any.",
             "type": "string"
           },
           "query": {
@@ -221,6 +221,45 @@
           "status",
           "query"
         ],
+        "type": "object"
+      },
+      "AgentBotCheck": {
+        "additionalProperties": false,
+        "properties": {
+          "expected": {
+            "type": "string"
+          },
+          "question": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "AgentBotPublication": {
+        "additionalProperties": false,
+        "properties": {
+          "can_publish": {
+            "type": "boolean"
+          },
+          "published": {
+            "items": {
+              "$ref": "#/components/schemas/AgentPublicationRevision"
+            },
+            "type": "array"
+          },
+          "recommendations": {
+            "items": {
+              "$ref": "#/components/schemas/AgentPublicationRevision"
+            },
+            "type": "array"
+          },
+          "targets": {
+            "items": {
+              "$ref": "#/components/schemas/AgentPublicationAccount"
+            },
+            "type": "array"
+          }
+        },
         "type": "object"
       },
       "AgentDeltaEvent": {
@@ -1051,6 +1090,116 @@
         },
         "type": "object"
       },
+      "AgentPublicationAccount": {
+        "additionalProperties": false,
+        "properties": {
+          "access_revision": {
+            "type": "string"
+          },
+          "id": {
+            "description": "Account ID as a decimal string.",
+            "type": "string"
+          },
+          "labels": {
+            "items": {
+              "$ref": "#/components/schemas/AgentPublicationLabel"
+            },
+            "type": "array"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "AgentPublicationAudience": {
+        "additionalProperties": false,
+        "properties": {
+          "access_revision": {
+            "type": "string"
+          },
+          "account_id": {
+            "description": "Account ID as a decimal string.",
+            "type": "string"
+          },
+          "label_id": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "AgentPublicationLabel": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "AgentPublicationRevision": {
+        "additionalProperties": false,
+        "properties": {
+          "audiences": {
+            "items": {
+              "$ref": "#/components/schemas/AgentPublicationAudience"
+            },
+            "type": "array"
+          },
+          "catalog_revision": {
+            "type": "string"
+          },
+          "checks": {
+            "items": {
+              "$ref": "#/components/schemas/AgentBotCheck"
+            },
+            "type": "array"
+          },
+          "content": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "goals": {
+            "type": "string"
+          },
+          "icon": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "knowledge": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "revision": {
+            "type": "integer"
+          },
+          "skill_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "starters": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "target_ref": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
       "AgentRateLimitConfig": {
         "additionalProperties": false,
         "description": "RateLimitConfig sets process-local limits for model calls made with the server-owned agent provider.",
@@ -1140,6 +1289,10 @@
       "AgentRequest": {
         "additionalProperties": false,
         "properties": {
+          "bot_id": {
+            "description": "Use a visible bot on this turn only. Requires an ordinary web thread.",
+            "type": "string"
+          },
           "context": {
             "type": "object"
           },
@@ -1623,7 +1776,7 @@
             "type": "string"
           },
           "profile": {
-            "description": "The saved agent (agent_profile id) the thread talks to, if any.",
+            "description": "The bot (agent_profile id) the thread talks to, if any.",
             "type": "string"
           },
           "status": {
@@ -2554,9 +2707,398 @@
       },
       "x-graphjin-feature": "metrics"
     },
+    "/api/v1/agent/profiles/default": {
+      "get": {
+        "operationId": "getDefaultBot",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "profile": {
+                      "description": "The bot ID or an empty string for no bot.",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "profile"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Default for new chats."
+          }
+        },
+        "summary": "Read your default bot for this account",
+        "tags": [
+          "agent"
+        ]
+      },
+      "put": {
+        "operationId": "setDefaultBot",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "profile": {
+                    "description": "The bot ID or an empty string for no bot.",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "profile"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Preference saved."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "error": {
+                      "description": "What went wrong.",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The bot is unavailable."
+          }
+        },
+        "summary": "Set or clear the bot for new chats",
+        "tags": [
+          "agent"
+        ]
+      },
+      "x-graphjin-feature": "profiles"
+    },
+    "/api/v1/agent/profiles/publication": {
+      "get": {
+        "operationId": "getBotPublication",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentBotPublication"
+                }
+              }
+            },
+            "description": "Publication options for the caller."
+          }
+        },
+        "summary": "List bot recommendations and publishing audiences",
+        "tags": [
+          "agent"
+        ]
+      },
+      "post": {
+        "operationId": "changeBotPublication",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "action": {
+                    "enum": [
+                      "recommend",
+                      "withdraw",
+                      "publish",
+                      "decline",
+                      "unpublish"
+                    ],
+                    "type": "string"
+                  },
+                  "audiences": {
+                    "items": {
+                      "$ref": "#/components/schemas/AgentPublicationAudience"
+                    },
+                    "type": "array"
+                  },
+                  "id": {
+                    "description": "Bot or draft ID.",
+                    "type": "string"
+                  },
+                  "revision": {
+                    "description": "Exact revision being reviewed.",
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "action",
+                  "id",
+                  "revision"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Publication changed."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "error": {
+                      "description": "What went wrong.",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Revision or audience changed."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "error": {
+                      "description": "What went wrong.",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Invalid audience or missing pinned skill."
+          }
+        },
+        "summary": "Submit or review the specified bot revision",
+        "tags": [
+          "agent"
+        ]
+      },
+      "x-graphjin-feature": "profiles"
+    },
+    "/api/v1/agent/profiles/{profile_id}/memory": {
+      "get": {
+        "operationId": "listBotMemories",
+        "parameters": [
+          {
+            "description": "The agent_profile artifact ID.",
+            "in": "path",
+            "name": "profile_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "can_suggest": {
+                      "description": "Whether a note can be proposed as bot knowledge.",
+                      "type": "boolean"
+                    },
+                    "enabled": {
+                      "description": "Whether memory is enabled.",
+                      "type": "boolean"
+                    },
+                    "memories": {
+                      "items": {
+                        "properties": {
+                          "content": {
+                            "description": "Note.",
+                            "type": "string"
+                          },
+                          "id": {
+                            "description": "Note ID.",
+                            "type": "string"
+                          },
+                          "updated_at": {
+                            "description": "RFC 3339.",
+                            "type": "string"
+                          }
+                        },
+                        "type": "object"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "required": [
+                    "enabled"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Your notes."
+          }
+        },
+        "summary": "List your private notes for a bot",
+        "tags": [
+          "agent"
+        ]
+      },
+      "post": {
+        "operationId": "updateBotMemory",
+        "parameters": [
+          {
+            "description": "The agent_profile artifact ID.",
+            "in": "path",
+            "name": "profile_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "content": {
+                    "description": "New note.",
+                    "type": "string"
+                  },
+                  "forget": {
+                    "description": "ID of a note to remove.",
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Memory updated."
+          }
+        },
+        "summary": "Remember or forget a private note",
+        "tags": [
+          "agent"
+        ]
+      },
+      "x-graphjin-feature": "profiles"
+    },
+    "/api/v1/agent/profiles/{profile_id}/test": {
+      "post": {
+        "operationId": "testBot",
+        "parameters": [
+          {
+            "description": "The agent_profile artifact ID.",
+            "in": "path",
+            "name": "profile_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "question": {
+                    "description": "Test question.",
+                    "type": "string"
+                  },
+                  "revision": {
+                    "description": "Exact revision being reviewed.",
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "question",
+                  "revision"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "answer": {
+                      "description": "Reply.",
+                      "type": "string"
+                    },
+                    "status": {
+                      "description": "Reply status.",
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Read-only result."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "error": {
+                      "description": "What went wrong.",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "This version is unavailable."
+          }
+        },
+        "summary": "Test a bot revision without history or personal memory",
+        "tags": [
+          "agent"
+        ]
+      },
+      "x-graphjin-feature": "profiles"
+    },
     "/api/v1/agent/profiles/{profile_id}/thread": {
       "get": {
-        "description": "Finds or creates it. Profiles themselves are gj_artifacts rows of kind agent_profile.",
+        "description": "Finds or creates the thread. Bots are gj_artifacts rows of kind agent_profile.",
         "operationId": "getAgentProfileThread",
         "parameters": [
           {
@@ -2608,7 +3150,83 @@
             "description": "No such profile visible to the caller."
           }
         },
-        "summary": "The caller's home thread with a saved agent",
+        "summary": "The caller's home thread with a bot",
+        "tags": [
+          "agent"
+        ]
+      },
+      "x-graphjin-feature": "profiles"
+    },
+    "/api/v1/agent/profiles/{thread_id}/draft": {
+      "post": {
+        "operationId": "draftBotFromChat",
+        "parameters": [
+          {
+            "description": "Your web chat ID.",
+            "in": "path",
+            "name": "thread_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {},
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "description": {
+                      "description": "Summary.",
+                      "type": "string"
+                    },
+                    "goals": {
+                      "description": "Goals.",
+                      "type": "string"
+                    },
+                    "instructions": {
+                      "description": "Standing instructions.",
+                      "type": "string"
+                    },
+                    "name": {
+                      "description": "Bot name.",
+                      "type": "string"
+                    },
+                    "skill_ids": {
+                      "items": {
+                        "description": "Visible skill used in the chat.",
+                        "type": "string"
+                      },
+                      "type": "array"
+                    },
+                    "starters": {
+                      "items": {
+                        "description": "Example question.",
+                        "type": "string"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Editable draft. No bot has been saved."
+          }
+        },
+        "summary": "Draft a bot from your recent questions in a chat",
         "tags": [
           "agent"
         ]

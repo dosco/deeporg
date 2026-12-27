@@ -2,7 +2,7 @@ import React from "react";
 import { ChatReview, useReviews } from "./Reviews";
 import { workspaceServes } from "../app/workspaces";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Link, useSearchParams } from "react-router-dom";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { ArrowUp, Bot, ChevronDown, CornerDownLeft, Info, Loader2, MessageSquareText, MessagesSquare, Plus, Repeat, Sparkles, Square, ThumbsDown, ThumbsUp, Users } from "lucide-react";
 import { BrandBackdrop, BrandMark } from "@/components/brand-mark";
 import { Spinner } from "@/components/ui/spinner";
@@ -11,9 +11,9 @@ import { DataErrorState, LoadingState, StatusPill } from "../components/ui";
 import {
   agentStatus,
   askAgentStream,
+  botAction,
   cancelRun,
   changePersonalMetric,
-  createProfile,
   createThread,
   fetchThread,
   listFeedback,
@@ -22,7 +22,9 @@ import {
   listProfiles,
   listThreads,
   markThreadSeen,
+  profileDefault,
   profileHomeThread,
+  updateThread,
 } from "../services/agent";
 import { fetchMissionTask } from "../services/mission";
 import { operatorIdentityKey, useOperatorIdentity } from "../services/identity";
@@ -30,7 +32,6 @@ import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Bubble, BubbleContent } from "@/components/ui/bubble";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
 import { CopyButton, MarkdownContent } from "@/components/ui/markdown-content";
 import { Marker } from "@/components/ui/marker";
 import { Message, MessageContent } from "@/components/ui/message";
@@ -81,6 +82,7 @@ const AgentChat = () => {
 
 const OperatorChat = ({ identityKey }) => {
   const { bootstrap } = useConsole();
+  const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const linkedTaskID = searchParams.get("task_id") || "";
   const threadID = searchParams.get("thread") || "";
@@ -123,14 +125,46 @@ const OperatorChat = ({ identityKey }) => {
   });
   const profilesQuery = useQuery({
     queryKey: ["agent-profiles", identityKey],
-    queryFn: listProfiles,
+    queryFn: () => listProfiles(bootstrap?.identity?.user_ref),
     enabled: threadsEnabled,
   });
   const profiles = React.useMemo(() => profilesQuery.data || [], [profilesQuery.data]);
   const threads = React.useMemo(() => threadsQuery.data || [], [threadsQuery.data]);
-  const activeThread = threads.find((thread) => thread.id === threadID);
-  const activeProfile = profileForThread(activeThread, profiles);
-  const [newAgentOpen, setNewAgentOpen] = React.useState(false);
+  const defaults = useQuery({
+    queryKey: ["profile-default", identityKey],
+    queryFn: () => profileDefault(bootstrap?.account?.id || bootstrap?.scope?.account_id),
+    enabled: threadsEnabled && !threadID && !linkedTaskID,
+    retry: false,
+  });
+  const [openedThread, setOpenedThread] = React.useState(null);
+  const activeThread = openedThread?.id === threadID ? openedThread : threads.find((thread) => thread.id === threadID);
+  const draftProfile = searchParams.get("bot") ?? undefined;
+  const [mention, setMention] = React.useState(null);
+  const [showMentions, setShowMentions] = React.useState(false);
+  const composer = React.useRef(null);
+  const [startingThread, setStartingThread] = React.useState(false);
+  const startingThreadRef = React.useRef(false);
+  const [threadError, setThreadError] = React.useState("");
+  const activeProfile = profileForThread(threadID ? activeThread : { profile: draftProfile ?? defaults.data?.profile }, profiles);
+  const changeProfile = useMutation({
+    mutationFn: ({ id, profile }) => updateThread(id, { profile }),
+    onSuccess: (thread) => {
+      if (thread?.id === selectedThread.current) setOpenedThread(thread);
+      return queryClient.invalidateQueries({ queryKey: ["agent-threads", identityKey] });
+    },
+    onError: (error, { id }) => {
+      if (id === selectedThread.current) setThreadError(error.message);
+    },
+  });
+  const draftBot = useMutation({
+    mutationFn: (id) => botAction(bootstrap?.account?.id || bootstrap?.scope?.account_id, id, "draft", {}),
+    onSuccess: (draft, id) => {
+      if (selectedThread.current === id) navigate("/user/bots", { state: { draft, identityKey } });
+    },
+    onError: (error, id) => {
+      if (selectedThread.current === id) setThreadError(error.message);
+    },
+  });
   const [messages, setMessages] = React.useState(initialMessages);
   const [inboxThread, setInboxThread] = React.useState(null);
   const fromInbox = activeThread?.channel === "notification" || inboxThread?.id === threadID;
@@ -156,6 +190,7 @@ const OperatorChat = ({ identityKey }) => {
       hideInboxThread(thread.id);
       return;
     }
+    setOpenedThread(thread);
     const sourced = thread.channel === "notification";
     setInboxThread(sourced ? { id: thread.id, available: thread.source_available } : null);
     setMessages(messagesFromThread(thread));
@@ -278,7 +313,11 @@ const OperatorChat = ({ identityKey }) => {
   });
 
   const ready = status?.ready === true;
-  const pending = mutation.isPending || resuming;
+  const pending = mutation.isPending || resuming || startingThread;
+  const canChooseBot = threadsEnabled && !pinnedTaskID && !fromInbox && (!threadID || (
+    ownedThread && activeThread.channel === "web" && !threadID.startsWith("th_home_")
+  ));
+  const botChoice = threadID ? activeThread?.profile || "" : draftProfile ?? "__default";
 
   // A different tab can win the continuation, or its HTTP response can
   // be lost. Refresh from the saved thread when a result is missing here.
@@ -298,11 +337,26 @@ const OperatorChat = ({ identityKey }) => {
     return () => { cancelled = true; };
   }, [missingReviewRuns, pending, threadID, markSeen]);
 
-  const inputDisabled = !ready || pending || inboxUnavailable;
+  const canMention = threadsEnabled && !pinnedTaskID && !fromInbox && (!threadID || (ownedThread && activeThread.channel === "web"));
+  const suggestions = canMention && !mention && (showMentions || instruction.startsWith("@"))
+    ? profiles.filter((bot) => showMentions || bot.name.toLowerCase().startsWith(instruction.slice(1).toLowerCase())).slice(0, 6) : [];
+
+  function chooseMention(bot) {
+    setMention(bot);
+    setInstruction("@" + bot.name + " " + (showMentions ? instruction : ""));
+    setShowMentions(false);
+    composer.current?.focus();
+  }
+
+  const inputDisabled = !ready || pending || inboxUnavailable || changeProfile.isPending;
   const canSubmit = !inputDisabled && instruction.trim().length > 0;
 
   function selectThread(nextID) {
+    setThreadError("");
+    setMention(null);
+    setShowMentions(false);
     const next = new URLSearchParams(searchParams);
+    next.delete("bot");
     if (nextID) {
       next.set("thread", nextID);
     } else {
@@ -315,7 +369,7 @@ const OperatorChat = ({ identityKey }) => {
     }
   }
 
-  // Opening an agent opens its home thread, created on first use.
+  // Each bot has a home thread, created on first use.
   async function selectProfile(profile) {
     try {
       const thread = await profileHomeThread(profile.id);
@@ -325,15 +379,6 @@ const OperatorChat = ({ identityKey }) => {
       }
     } catch {
       // The thread list stays as it was; the agent can be opened again.
-    }
-  }
-
-  async function addAgent(input) {
-    const profile = await createProfile(input);
-    await queryClient.invalidateQueries({ queryKey: ["agent-profiles"] });
-    setNewAgentOpen(false);
-    if (profile?.id) {
-      await selectProfile(profile);
     }
   }
 
@@ -350,10 +395,23 @@ const OperatorChat = ({ identityKey }) => {
 
   async function submitInstruction(override, choiceRevision) {
     const text = (typeof override === "string" ? override : instruction).trim();
-    if (!text || !ready || mutation.isPending || inboxUnavailable) {
+    if (!text || inputDisabled || startingThreadRef.current) {
       return;
     }
 
+    let addressed;
+    let question = text;
+    if (canMention && text.startsWith("@") && !choiceRevision) {
+      const matches = profiles.filter((bot) => text.toLowerCase().startsWith("@" + bot.name.toLowerCase() + " "));
+      if (mention && text.startsWith("@" + mention.name + " ")) addressed = mention;
+      else if (matches.length === 1) addressed = matches[0];
+      if (!addressed) {
+        setThreadError("Choose one available bot and enter a question after its name.");
+        return;
+      }
+      question = text.slice(addressed.name.length + 1).trim();
+    }
+    setThreadError("");
     if (!choiceRevision) setInstruction("");
     // Prior turns become the request history so follow-ups and clarification
     // answers keep their conversation context (the agent still re-discovers
@@ -361,18 +419,27 @@ const OperatorChat = ({ identityKey }) => {
     const history = threadsEnabled ? [] : historyFromMessages(messages);
     let currentThreadID = threadID;
     if (threadsEnabled && !currentThreadID) {
+      startingThreadRef.current = true;
+      setStartingThread(true);
       try {
-        const thread = await createThread();
-        currentThreadID = thread?.id || "";
-        if (currentThreadID) {
-          // The new thread's messages are already on screen.
-          skipNextThreadLoad.current = true;
-          selectThread(currentThreadID);
-        }
-      } catch {
-        currentThreadID = "";
+        const thread = await createThread({ profile: pinnedTaskID ? "" : draftProfile });
+        if (!thread?.id) throw new Error("Couldn't start the chat.");
+        currentThreadID = thread.id;
+        // The new thread's messages are already on screen.
+        skipNextThreadLoad.current = true;
+        setOpenedThread(thread);
+        selectThread(currentThreadID);
+      } catch (error) {
+        setInstruction(text);
+        setThreadError(error.message || "Couldn't start the chat.");
+        return;
+      } finally {
+        startingThreadRef.current = false;
+        setStartingThread(false);
       }
     }
+    setMention(null);
+    setShowMentions(false);
     const userMessage = {
       id: messageID(),
       role: "user",
@@ -384,7 +451,8 @@ const OperatorChat = ({ identityKey }) => {
 
     try {
       const response = await mutation.mutateAsync({
-        instruction: text,
+        instruction: question,
+        bot_id: addressed?.id,
         history: history.length ? history : undefined,
         task_id: fromInbox ? undefined : pinnedTaskID || undefined,
         thread_id: currentThreadID || undefined,
@@ -447,6 +515,11 @@ const OperatorChat = ({ identityKey }) => {
     if (event.key !== "Enter" || event.nativeEvent?.isComposing) {
       return;
     }
+    if (!showMentions && suggestions.length === 1 && !event.shiftKey) {
+      event.preventDefault();
+      chooseMention(suggestions[0]);
+      return;
+    }
     if (event.metaKey || event.ctrlKey || !event.shiftKey) {
       event.preventDefault();
       void submitInstruction();
@@ -479,7 +552,7 @@ const OperatorChat = ({ identityKey }) => {
       activeID={threadID}
       onSelect={(id) => { selectThread(id); setChatsOpen(false); }}
       onSelectProfile={(profile) => { void selectProfile(profile); setChatsOpen(false); }}
-      onNewAgent={() => { setChatsOpen(false); setNewAgentOpen(true); }}
+      onNewBot={() => { setChatsOpen(false); navigate("/user/bots?new=1"); }}
       disabled={pending}
     />
   );
@@ -502,7 +575,7 @@ const OperatorChat = ({ identityKey }) => {
                 <MessageScrollerItem scrollAnchor>
                   {fromInbox
                     ? <p className="text-sm text-muted-foreground">Ask a question about the item you opened from Inbox.</p>
-                    : <EmptyAgentState ready={ready} starters={status?.starters} onSelectPrompt={(text) => void submitInstruction(text)} />}
+                    : <EmptyAgentState ready={ready} bot={activeProfile} starters={status?.starters} onSelectPrompt={(text) => void submitInstruction(text)} />}
                 </MessageScrollerItem>
               ) : (
                 messages.map((message, index) => (
@@ -529,13 +602,31 @@ const OperatorChat = ({ identityKey }) => {
       <form className="relative min-w-0 px-3 pb-4 pt-2 sm:px-6 sm:pb-6" onSubmit={handleSubmit}>
         <div className="mx-auto grid w-full min-w-0 max-w-3xl gap-2.5">
           {!ready && <AgentDisabledAlert status={status} />}
+          {threadError && <p role="alert" className="text-sm text-destructive">{threadError}</p>}
           {pinnedTaskID && !fromInbox && (
             <PinnedTask taskID={pinnedTaskID} task={pinnedTaskQuery.data} isLoading={pinnedTaskQuery.isLoading} onClear={clearPinnedTask} />
           )}
           <div className="min-w-0 overflow-hidden rounded-[1.75rem] bg-raised/90 shadow-[0_0_0_1px_var(--border),var(--soft-shadow)] backdrop-blur-xl transition-shadow focus-within:shadow-[0_0_0_1px_var(--glow-edge),0_10px_34px_-14px_var(--glow)]">
+            {suggestions.length > 0 && (
+              <div className="grid gap-1 border-b border-border px-4 py-2" aria-label="Mention a bot">
+                {suggestions.map((bot) => (
+                  <button type="button" key={bot.id} className="flex items-center gap-2 rounded-lg px-2 py-1.5 text-left text-sm hover:bg-accent"
+                    onClick={() => chooseMention(bot)}>
+                    <span>{bot.icon} @{bot.name}</span>
+                    <span className="truncate text-xs text-muted-foreground">{bot.description || (bot.mine ? "Mine" : "Shared")}</span>
+                  </button>
+                ))}
+              </div>
+            )}
             <Textarea
+              ref={composer}
               value={instruction}
-              onChange={(event) => setInstruction(event.target.value)}
+              onChange={(event) => {
+                const value = event.target.value;
+                if (mention && !value.startsWith("@" + mention.name + " ")) setMention(null);
+                setShowMentions(false);
+                setInstruction(value);
+              }}
               onKeyDown={handleInstructionKeyDown}
               placeholder={inboxUnavailable ? "Inbox item unavailable" : ready ? "Ask a question" : "The agent is off"}
               disabled={inputDisabled}
@@ -543,6 +634,22 @@ const OperatorChat = ({ identityKey }) => {
               className="min-h-20 resize-none border-0 bg-transparent px-5 py-4 text-[0.9375rem] shadow-none focus-visible:bg-transparent focus-visible:ring-0"
             />
             <div className="flex flex-wrap items-center justify-end gap-3 px-3 pb-3">
+              {canMention && (
+                <div className="mr-auto flex items-center gap-1">
+                  {profiles.length > 0 && <Button type="button" variant="ghost" size="sm" disabled={inputDisabled}
+                    aria-label="Mention a bot for this message" title="Ask a bot for this message only"
+                    onClick={() => {
+                      if (mention) setInstruction(instruction.slice(mention.name.length + 2));
+                      setMention(null);
+                      setShowMentions(!showMentions);
+                      composer.current?.focus();
+                    }}>@</Button>}
+                  {threadID && messages.length > 0 && (
+                    <Button type="button" size="sm" variant="ghost" disabled={pending || draftBot.isPending}
+                      onClick={() => draftBot.mutate(threadID)}>{draftBot.isPending ? "Drafting…" : "Save as bot"}</Button>
+                  )}
+                </div>
+              )}
               <div className="flex items-center gap-3">
               {!pending && <span aria-hidden="true" className="hidden items-center gap-1 font-mono text-[0.6875rem] text-muted-foreground sm:flex"><CornerDownLeft className="size-3" />send<span className="opacity-60">· ⇧↵ new line</span></span>}
               {pending && activeRunID ? (
@@ -572,10 +679,30 @@ const OperatorChat = ({ identityKey }) => {
         <div className="grid h-full min-h-0 min-w-0 grid-cols-[minmax(0,1fr)] grid-rows-[auto_minmax(0,1fr)]">
           <div className="flex min-h-16 items-center justify-between gap-4 px-4 py-2 sm:px-6">
             <div className="flex min-w-0 items-center gap-3">
-              <span aria-hidden="true" className="tone-tile">{activeProfile ? <Users className="size-[1.125rem]" /> : <Bot className="size-[1.125rem]" />}</span>
+              <span aria-hidden="true" className="tone-tile">{activeProfile?.icon || (activeProfile ? <Users className="size-[1.125rem]" /> : <Bot className="size-[1.125rem]" />)}</span>
               <div className="min-w-0 overflow-hidden"><div className="flex items-center gap-2"><h1 className="truncate text-[0.9375rem] font-bold tracking-tight">{activeProfile?.name || "Agent"}</h1><StatusPill status={ready ? "ready" : status?.status || "pending"} /></div></div>
             </div>
             <div className="flex shrink-0 items-center gap-2">
+              {canChooseBot && (
+                <select aria-label="Conversation bot" className="max-w-28 truncate rounded-md border border-border bg-background px-2 py-1.5 text-xs sm:max-w-44"
+                  value={botChoice} disabled={pending || changeProfile.isPending || Boolean(activeThread?.active_run_id) || profilesQuery.isPending}
+                  onChange={(event) => {
+                    const profile = event.target.value;
+                    setThreadError("");
+                    if (threadID) changeProfile.mutate({ id: threadID, profile });
+                    else {
+                      const next = new URLSearchParams(searchParams);
+                      if (profile === "__default") next.delete("bot");
+                      else next.set("bot", profile);
+                      setSearchParams(next, { replace: true });
+                    }
+                  }}>
+                  {!threadID && <option value="__default">{defaults.isSuccess && !defaults.data?.profile ? "Use my default (none set)" : "Use my default"}</option>}
+                  <option value="">No bot</option>
+                  {botChoice && botChoice !== "__default" && !activeProfile && <option value={botChoice}>Bot unavailable</option>}
+                  {profiles.map((profile) => <option key={profile.id} value={profile.id}>{profile.name}</option>)}
+                </select>
+              )}
               {threadsEnabled && !railSlot && (
                 <Sheet open={chatsOpen} onOpenChange={setChatsOpen}>
                   <SheetTrigger asChild>
@@ -612,7 +739,6 @@ const OperatorChat = ({ identityKey }) => {
                 <ResizablePanel defaultSize="35%" minSize="24%" maxSize="52%"><AgentInspector inspection={inspection} onClose={() => setInspection(null)} /></ResizablePanel>
               </ResizablePanelGroup>
             ) : chatSurface}
-            {threadsEnabled && <NewAgentDialog open={newAgentOpen} onOpenChange={setNewAgentOpen} onCreate={addAgent} />}
             {!desktop && <Sheet open={Boolean(inspection)} onOpenChange={(open) => !open && setInspection(null)}><SheetContent side="right" className="w-[min(96vw,42rem)] p-0 sm:w-[42rem]">{inspection && <AgentInspector inspection={inspection} onClose={() => setInspection(null)} compact />}</SheetContent></Sheet>}
           </div>
         </div>
@@ -650,7 +776,7 @@ function isRoutineThread(thread) {
 
 const ROUTINE_PREVIEW = 4;
 
-export function ThreadList({ threads, profiles = [], activeID, onSelect, onSelectProfile, onNewAgent, disabled }) {
+export function ThreadList({ threads, profiles = [], activeID, onSelect, onSelectProfile, onNewBot, disabled }) {
   const groups = groupThreadsByAgent(threads, profiles);
   const [chats, ...agents] = groups;
   const personal = chats.threads.filter((thread) => !isRoutineThread(thread));
@@ -688,11 +814,11 @@ export function ThreadList({ threads, profiles = [], activeID, onSelect, onSelec
           )}
         </section>
       )}
-      <section aria-label="Agents" className="grid grid-cols-[minmax(0,1fr)] gap-0.5">
+      <section aria-label="Bots" className="grid grid-cols-[minmax(0,1fr)] gap-0.5">
         <div className="flex items-center justify-between gap-2 pb-1 pl-2.5 pt-1">
-          <h2 className="hud-label">Agents</h2>
-          {onNewAgent && (
-            <Button type="button" variant="ghost" size="icon-xs" className="text-muted-foreground" onClick={onNewAgent} disabled={disabled} aria-label="New agent" title="New agent">
+          <h2 className="hud-label">Bots</h2>
+          {onNewBot && (
+            <Button type="button" variant="ghost" size="icon-xs" className="text-muted-foreground" onClick={onNewBot} disabled={disabled} aria-label="New bot" title="New bot">
               <Plus aria-hidden="true" />
             </Button>
           )}
@@ -710,13 +836,13 @@ export function ThreadList({ threads, profiles = [], activeID, onSelect, onSelec
                 group.threads.length === 1 && group.threads[0].id === activeID && "font-bold",
               )}
             >
-              <span aria-hidden="true" className="tone-tile w-4 text-xs font-bold">{group.profile.name.slice(0, 1).toUpperCase()}</span>
+              <span aria-hidden="true" className="tone-tile w-4 text-xs font-bold">{group.profile.icon || group.profile.name.slice(0, 1).toUpperCase()}</span>
               <span className="min-w-0 flex-1 truncate">{group.profile.name}</span>
               {!group.profile.mine && <span className="shrink-0 text-xs font-normal text-muted-foreground">team</span>}
               {group.unread && <UnreadDot />}
             </button>
-            {group.threads.length > 1 && (
-              <ThreadItems threads={group.threads} activeID={activeID} onSelect={onSelect} disabled={disabled} nested />
+            {group.threads.some((thread) => !thread.id.startsWith("th_home_")) && (
+              <ThreadItems threads={group.threads.filter((thread) => !thread.id.startsWith("th_home_"))} activeID={activeID} onSelect={onSelect} disabled={disabled} nested />
             )}
           </div>
         ))}
@@ -761,70 +887,6 @@ function threadLabel(thread, routine) {
 
 function UnreadDot() {
   return <span role="status" aria-label="Unread" className="size-2 shrink-0 rounded-full bg-brand shadow-[0_0_8px_var(--glow-edge)]" />;
-}
-
-function NewAgentDialog({ open, onOpenChange, onCreate }) {
-  const [name, setName] = React.useState("");
-  const [instructions, setInstructions] = React.useState("");
-  const [error, setError] = React.useState("");
-  const [saving, setSaving] = React.useState(false);
-
-  React.useEffect(() => {
-    if (open) {
-      setName("");
-      setInstructions("");
-      setError("");
-    }
-  }, [open]);
-
-  async function handleSubmit(event) {
-    event.preventDefault();
-    if (!name.trim() || saving) {
-      return;
-    }
-    setSaving(true);
-    setError("");
-    try {
-      await onCreate({ name: name.trim(), instructions: instructions.trim() });
-    } catch (err) {
-      setError(err?.message || "The agent could not be created.");
-    } finally {
-      setSaving(false);
-    }
-  }
-
-  return (
-    <Sheet open={open} onOpenChange={onOpenChange}>
-      <SheetContent side="right" className="grid w-[min(92vw,28rem)] content-start gap-5 sm:w-[28rem]">
-        <SheetHeader className="pr-8">
-          <SheetTitle>New agent</SheetTitle>
-          <SheetDescription>Keeps its own chat and follows your instructions. It sees only what you can see.</SheetDescription>
-        </SheetHeader>
-        <form className="grid gap-4" onSubmit={handleSubmit}>
-          <label className="grid gap-1.5 text-sm">
-            <span className="font-medium">Name</span>
-            <Input value={name} onChange={(event) => setName(event.target.value)} maxLength={80} placeholder="Finance" required />
-          </label>
-          <label className="grid gap-1.5 text-sm">
-            <span className="font-medium">Instructions</span>
-            <Textarea
-              value={instructions}
-              onChange={(event) => setInstructions(event.target.value)}
-              maxLength={2048}
-              rows={6}
-              placeholder="Focus on revenue and margin. Report amounts in EUR and compare against the prior month."
-            />
-            <span className="text-xs text-muted-foreground">{instructions.length} / 2048</span>
-          </label>
-          {error && <p className="text-sm text-destructive">{error}</p>}
-          <div className="flex justify-end gap-2">
-            <Button type="button" variant="ghost" onClick={() => onOpenChange(false)}>Cancel</Button>
-            <Button type="submit" disabled={!name.trim() || saving}>Create agent</Button>
-          </div>
-        </form>
-      </SheetContent>
-    </Sheet>
-  );
 }
 
 // messagesFromThread maps stored thread messages onto chat messages.
@@ -947,19 +1009,19 @@ export function starterPrompts(starters) {
   return fromTables.length > 0 ? fromTables.map((text) => ({ label: text, text })) : promptStarters;
 }
 
-function EmptyAgentState({ ready, starters, onSelectPrompt }) {
+function EmptyAgentState({ ready, bot, starters, onSelectPrompt }) {
   return (
     <div className="flex min-h-[18rem] items-center justify-center p-4 md:min-h-[28rem] md:p-6">
       <div className="grid w-full min-w-0 max-w-2xl grid-cols-[minmax(0,1fr)] justify-items-center gap-6 text-center md:gap-8">
         <div className="grid min-w-0 max-w-full justify-items-center gap-4">
-          <BrandMark large className="mb-3" />
+          {bot?.icon ? <span aria-hidden="true" className="text-5xl">{bot.icon}</span> : <BrandMark large className="mb-3" />}
           <h2 className="font-display text-[2rem] leading-tight md:text-[2.75rem]">
-            {ready ? "Ask about your data" : "The agent is off"}
+            {ready ? (bot ? "Ask " + bot.name : "Ask about your data") : "The agent is off"}
           </h2>
-          {ready && <p className="max-w-md text-[0.9375rem] leading-6 text-muted-foreground">It writes the query, your database runs it, and you get the answer with the work shown.</p>}
+          {ready && <p className="max-w-md text-[0.9375rem] leading-6 text-muted-foreground">{bot?.description || bot?.goals || "It writes the query, your database runs it, and you get the answer with the work shown."}</p>}
         </div>
         <div className="flex w-full flex-wrap justify-center gap-2.5 text-left">
-          {starterPrompts(starters).map((prompt, index) => {
+          {starterPrompts(bot?.starters?.length ? bot.starters : starters).map((prompt, index) => {
             const tones = ["warm", "blue", "amber", "teal"];
             return (
               <button

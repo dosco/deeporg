@@ -23,6 +23,7 @@ const MRRGuide = lazy(() => import("./pages/MRRGuide"));
 const FirstRoutine = lazy(() => import("./pages/FirstRoutine"));
 const MissionControl = lazy(() => import("./pages/MissionControl"));
 const Memory = lazy(() => import("./pages/Memory"));
+const Bots = lazy(() => import("./pages/Bots"));
 const Skills = lazy(() => import("./pages/Skills"));
 const Connect = lazy(() => import("./pages/Connect"));
 const AdminSetup = lazy(() => import("./pages/AdminSetup"));
@@ -62,6 +63,8 @@ const App = () => {
                   <Route path="/user/watches" element={<MissionControl section="watches" />} />
                   <Route path="/user/artifacts" element={<MissionControl section="annotations" />} />
                   <Route path="/user/memory" element={<Memory />} />
+                  <Route path="/user/bots" element={<Bots />} />
+                  <Route path="/user/personas" element={<NavigateWithSearch to="/user/bots" />} />
                   <Route path="/user/skills" element={<Skills />} />
                   <Route path="/user/connect" element={<Connect />} />
 

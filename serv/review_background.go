@@ -65,7 +65,14 @@ func (s *graphjinService) serviceReviewPin(profile string, instructions *gjagent
 	if !id.Configured() || instructions == nil || profile == "" {
 		return ""
 	}
-	return reviewKey(profile, instructions.Name, instructions.Instructions, id.UserID, id.Role)
+	parts := []string{profile, instructions.Name, instructions.Instructions, id.UserID, id.Role}
+	if instructions.Goals != "" || instructions.Knowledge != "" || len(instructions.Skills) != 0 {
+		parts = append(parts, instructions.Goals, instructions.Knowledge)
+		for _, skill := range instructions.Skills {
+			parts = append(parts, skill.ID, skill.Name, skill.Description, skill.Content)
+		}
+	}
+	return reviewKey(parts...)
 }
 
 func (s *graphjinService) delegatedReviewRole(ctx context.Context, q humanReview) string {

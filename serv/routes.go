@@ -108,7 +108,7 @@ func routesHandler(s1 *HttpService, mux Mux, ns *string) (http.Handler, error) {
 			if s.conf().agentEnabled() {
 				mux.Handle(routeAgent, s1.Agent(ah))
 				if s.skillsEnabled() {
-					mux.Handle(routeAgentSkills, s1.skillPublicationsHTTP(ah))
+					mux.Handle(routeAgentSkills, s1.artifactPublicationsHTTP(ah, artifactKindSkill))
 				}
 				if s.threadsEnabled() {
 					mux.Handle(routeAgentFeedback, s1.AgentFeedback(ah, nil))
@@ -116,6 +116,7 @@ func routesHandler(s1 *HttpService, mux Mux, ns *string) (http.Handler, error) {
 					mux.Handle(routeAgentExperience, s1.AgentExperience(ah, nil))
 					mux.Handle(routeAgentRuns, s1.AgentRuns(ah))
 					mux.Handle(routeAgentProfiles+"/", s1.AgentProfiles(ah))
+					mux.Handle(routeAgentProfiles+"/publication", s1.artifactPublicationsHTTP(ah, artifactKindAgentProfile))
 				}
 				if s.approvalsEnabled() {
 					mux.Handle(routeAgentApprovals, s1.AgentApprovals(ah, nil))

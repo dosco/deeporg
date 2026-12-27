@@ -55,7 +55,16 @@ func (st graphLeadStore) RecallMemories(ctx context.Context, query string, limit
 	if !st.s.memoryEnabled() {
 		return nil, nil
 	}
-	rows, err := st.artifacts(ctx, artifactKindMemory)
+	var rows []map[string]any
+	var err error
+	if botID, scoped := ctx.Value(botMemoryKey{}).(string); scoped {
+		if botID == "" {
+			return nil, nil
+		}
+		rows, err = st.s.botMemories(ctx, botID)
+	} else {
+		rows, err = st.artifacts(ctx, artifactKindMemory)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -75,6 +84,9 @@ func (st graphLeadStore) RecallMemories(ctx context.Context, query string, limit
 func (st graphLeadStore) Remember(ctx context.Context, content string) (gjagent.MemoryDoc, error) {
 	if !st.s.memoryEnabled() {
 		return gjagent.MemoryDoc{}, fmt.Errorf("agent memory is disabled: set memory.enabled")
+	}
+	if botID, scoped := ctx.Value(botMemoryKey{}).(string); scoped {
+		return st.s.saveBotMemory(ctx, botID, content)
 	}
 	var out struct {
 		Row json.RawMessage `json:"gj_artifacts"`

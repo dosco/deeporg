@@ -245,7 +245,7 @@ func (s *graphjinService) buildCoreOptionsFor(dbs map[string]*sql.DB, managedDBs
 		}
 		opts = append(opts, core.OptionSetManagedQueryHandler(targetDB, s.guardQuery(revisions)))
 		for _, dbName := range s.managedSystemRootDatabases(targetDB) {
-			if s.systemNanoDB() == nil || s.workspaceDirectory != nil && s.skillsEnabled() {
+			if s.systemNanoDB() == nil || s.workspaceDirectory != nil && (s.skillsEnabled() || s.profilesEnabled()) {
 				opts = append(opts, core.OptionSetManagedQueryHandler(dbName, s.guardQuery(artifacts)))
 			}
 			opts = append(opts, core.OptionSetManagedMutationHandler(dbName, artifacts))

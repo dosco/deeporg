@@ -21,6 +21,7 @@ const runEventPollInterval = 500 * time.Millisecond
 // These fields are handled only by the service. A UI choice is tied to
 // the revision the user saw and is never an instruction for a model.
 type agentThreadRef struct {
+	BotID                string `json:"bot_id,omitempty" jsonschema:"description=Use a visible bot on this turn only. Requires an ordinary web thread."`
 	ThreadID             string `json:"thread_id,omitempty" jsonschema:"description=Run the turn in this thread (create it with the gj_thread GraphQL root). Its stored history replaces any history in the body\\, and the turn is stored with its run."`
 	MetricChoiceRevision string `json:"metric_choice_revision,omitempty" jsonschema:"description=For a team choice button send the displayed metric_choices revision with thread_id and the corresponding team reply. A stale choice cannot run a different calculation."`
 }
@@ -93,9 +94,9 @@ func writeThreadResult(w http.ResponseWriter, status int, data any, err error) {
 
 func threadErrorStatus(err error) int {
 	switch {
-	case errors.Is(err, errThreadNotFound), errors.Is(err, errRunNotFound), errors.Is(err, errThreadSourceUnavailable):
+	case errors.Is(err, errThreadNotFound), errors.Is(err, errRunNotFound), errors.Is(err, errThreadSourceUnavailable), errors.Is(err, errProfileNotFound):
 		return http.StatusNotFound
-	case errors.Is(err, errThreadBusy):
+	case errors.Is(err, errThreadBusy), errors.Is(err, errProfileSkillUnavailable):
 		return http.StatusConflict
 	case errors.Is(err, errThreadLimit):
 		return http.StatusTooManyRequests
@@ -210,7 +211,7 @@ func (s *graphjinService) agentThreadTurn(ctx context.Context, w http.ResponseWr
 		return
 	}
 	runner = s.taskMetricRunner(ctx, req, runner)
-	run, err := s.prepareThreadRunFor(ctx, thread, &req, threadRunOptions{Interactive: true})
+	run, err := s.prepareThreadRunFor(ctx, thread, &req, threadRunOptions{Interactive: true, BotID: ref.BotID})
 	if err != nil {
 		writeThreadResult(w, http.StatusOK, nil, err)
 		return

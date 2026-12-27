@@ -11,7 +11,7 @@ DeepORG's [server-side agent](/agentic/server-agent/) is two agents. The
 runs a query, and returns a database-computed, grounded answer. It
 uses fixed built-in skills, keeps no state, and is meant to run on a small, fast
 model. The **lead** holds the conversation. It reads the thread's history, the
-agent profile's instructions, and the caller's memories and skills, then sends
+selected bot's instructions, and the caller's memories and skills, then sends
 the worker self-contained questions through its `ask_graphjin` function.
 
 None of the conversation reaches a worker. The lead resolves "that customer" or
@@ -19,9 +19,9 @@ None of the conversation reaches a worker. The lead resolves "that customer" or
 Questions it sends together run in parallel. The lead never computes aggregates
 itself; it asks a worker, and the worker computes them in the database.
 
-The console uses GraphQL to manage skills and memories in `gj_artifacts`
+The console uses GraphQL to manage bots, skills and memories in `gj_artifacts`
 and conversations in `gj_thread`, `gj_thread_message` and `gj_thread_run`.
-It uses REST to start a turn, follow or cancel a run, find an agent's home
+It uses REST to start a turn, follow or cancel a run, find a bot's home
 thread and manage [personal metrics](#personal-metrics).
 
 {{< verified by="TestLeadKeepsConversationStateOutOfWorkers" file="agent/lead_test.go" >}}
@@ -34,7 +34,7 @@ thread and manage [personal metrics](#personal-metrics).
 | Setting | What `POST /api/v1/agent` and `ask_graphjin_agent` run |
 |---------|--------------------------------------------------------|
 | `agent.lead.enabled: true` | The lead handles conversations, single questions and watch routines. Direct questions about personal metrics in a regular console thread can run the saved calculation without a model call. |
-| `agent.lead.enabled: false` | The worker, directly, for single self-contained questions. Conversations, memories, skills, and agent profiles are unavailable. |
+| `agent.lead.enabled: false` | The worker, directly, for single self-contained questions. Conversations, memories, skills, and bots are unavailable. |
 
 The lead runs by default whenever the agent is enabled. Use `agent.lead.enabled` to change that setting.
 
@@ -234,7 +234,7 @@ follows your rule. You decide whether the rule fits your business.
 Definitions belong to your user, account and namespace. A change in your
 permissions can limit the rows you see or block the calculation. The
 feature requires the agent, lead, threads, artifacts and memory. It applies
-to your own regular web chats. Agent profiles, pinned tasks, scheduled
+to your own regular web chats. Bots, pinned tasks, scheduled
 watches and MCP requests do not use these definitions.
 
 {{< verified by="TestPersonalMetricChatAndManagement" file="serv/metric_test.go" >}}
@@ -633,39 +633,88 @@ turn starts at `POST /api/v1/agent`.
 {{< verified by="TestThreadsAreGraphQLRoots" file="serv/threads_graphql_test.go" >}}
 {{< verified by="TestThreadTurnRunsTheLeadOverStatelessWorkers" file="serv/lead_runner_test.go" >}}
 
-## Agent profiles
+## Bots
 
-An agent profile is a named set of standing instructions, a `gj_artifacts` row
-with `kind: "agent_profile"`: a `name`, the instructions as `content` (at most
-2 KB), and an optional `icon`. Profiles follow the same tiers as skills and
-memories, and changing a shared profile's instructions makes it personal again.
-A thread whose `profile` names a profile the caller can see runs with those
-instructions. Profiles shape the lead's guidance only; they grant no access.
+A bot gives the lead agent a name, goals and standing instructions. Open
+**Bots** to create one or duplicate a bot you can see. You can also select
+**Save as bot** in one of your chats. DeepORG drafts a definition from your
+recent questions and suggests skills used in the chat. Review the draft and
+remove any private details before you share it.
+
+You can add an avatar, a description, business knowledge and up to four
+conversation starters. The lead reads up to eight pinned skills on every
+turn with the bot and can find other skills as needed. A bot runs with the
+access of the person asking the question.
+
+Choose a bot for a chat or pick **No bot**. You can set a personal default
+for new chats in each account. Changing the default leaves existing chats
+alone. With no default or selection, you get the regular lead agent. To ask
+a different bot one question, start the message with its name, such as
+`@Ops Which shipments are late?`.
+
+### Sharing and updating a bot
+
+A new bot is private. In a managed account, you can recommend it for sharing.
+An admin reviews the submitted version and chooses the accounts or access
+labels that can use it. Each pinned skill must already be available to that
+audience. The **Team** filter shows bots shared with your label and
+**Organization** shows bots shared across your account.
+
+Edits to a shared bot create a private draft. The published version keeps
+working until an admin approves the update. Editing a recommendation withdraws
+it from review. Submit the new revision when it is ready.
+
+Save up to five test questions with expected outcomes. You can run a question
+against the draft and the published bot and compare their answers yourself.
+Tests use your data access and start without conversation history or personal
+memory. The model never sees the expected outcome.
+
+When memory is enabled, open **Details** to add or forget private notes for
+a bot. Only your chats with that bot in this account use them. For a shared bot created
+in your account, you can propose a correction for other users. Choose **Suggest as bot knowledge** and review the
+text before you submit the draft. This copies the selected note into the
+proposed definition. Your other notes and your chats stay private.
+
+Bots are stored as `gj_artifacts` rows with `kind: "agent_profile"`.
+The `content` field holds the standing instructions.
 
 ```graphql
 mutation {
-  gj_artifacts(insert: { kind: "agent_profile", name: "Ops", content: "Focus on late shipments.", icon: "truck" }) {
+  gj_artifacts(insert: {
+    kind: "agent_profile"
+    name: "Ops"
+    goals: "Help the team resolve late shipments."
+    content: "Check for urgent shipments first."
+  }) {
     id name tier
   }
 }
 ```
 
-Every user gets one home thread per agent they can see, found or created on
-first use through REST (below). Watches that post to an agent post to that
-thread.
+A bot has a home thread for each person who can see it. Watches
+that post to a bot use that thread.
 
 {{< verified by="TestAgentProfilesThroughGraphQL" file="serv/agent_profiles_test.go" >}}
+{{< verified by="TestWorkspaceSkillPublication" file="serv/skill_publication_test.go" >}}
 
 ## REST actions
 
-Four REST actions remain. Each is an action, not a row write.
+Use these endpoints alongside the GraphQL resources.
 
 | Method and path | Purpose |
 |-----------------|---------|
-| `POST /api/v1/agent` | Start a turn. Send `instruction`, plus a `thread_id` to continue a thread. The thread's stored history replaces any `history` in the body. Add `Accept: text/event-stream` to stream the turn. |
+| `POST /api/v1/agent` | Start a turn. Send `instruction`, plus a `thread_id` to continue a thread. The thread's stored history replaces any `history` in the body. Include `bot_id` for a single turn in a regular web chat. Add `Accept: text/event-stream` to stream the turn. |
 | `GET /api/v1/agent/runs/{id}/events` | Replay and follow a run as server-sent events. Resume with `Last-Event-ID` or `?after=N`. |
 | `POST /api/v1/agent/runs/{id}/cancel` | Cancel a run, whichever replica is executing it. |
-| `GET /api/v1/agent/profiles/{id}/thread` | The caller's home thread for an agent profile, found or created. |
+| `GET /api/v1/agent/profiles/{id}/thread` | Find or create the caller's home thread for a bot. |
+| `POST /api/v1/agent/profiles/{thread_id}/draft` | Send `{}` to draft a bot from your chat. |
+| `POST /api/v1/agent/profiles/{id}/test` | Run a read-only test with `revision` and `question`. |
+| `GET /api/v1/agent/profiles/{id}/memory` | List your private notes for this bot. |
+| `POST /api/v1/agent/profiles/{id}/memory` | Send `content` to save a note or `forget` with a note ID to remove it. |
+| `GET /api/v1/agent/profiles/default` | Read the caller's default bot for this account. |
+| `PUT /api/v1/agent/profiles/default` | Set the caller's default. Send `{"profile":""}` to clear it. |
+| `GET /api/v1/agent/profiles/publication` | Get bot recommendations and publishing audiences. |
+| `POST /api/v1/agent/profiles/publication` | Recommend, approve, or change publication for a bot revision. |
 
 ```bash
 curl -sS http://localhost:8080/api/v1/agent \

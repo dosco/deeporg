@@ -65,9 +65,13 @@ func TestAgentProfileScopingOwnerTeammateOtherAccount(t *testing.T) {
 	}
 
 	existing, _ := svc.internalArtifactStoreRow(alice, id)
-	shared, err := cp.upsertAgentProfile(alice, core.ManagedMutationRoot{Operation: "update", Input: map[string]any{"tier": "approved"}}, existing)
-	if err != nil || shared["tier"] != "approved" {
-		t.Fatalf("share = %+v err=%v", shared, err)
+	if _, err := cp.upsertAgentProfile(alice, core.ManagedMutationRoot{Operation: "update", Input: map[string]any{"tier": "approved"}}, existing); err == nil {
+		t.Fatal("profile owner shared without approval")
+	}
+	// The account-wide shares stored before bot approvals remain readable.
+	if _, err := svc.internalStoreMutationRows(alice, "artifacts", `where: { id: { eq: $id } }, update: { tier: "approved", visibility: "account" }`, "id",
+		map[string]any{"id": id}); err != nil {
+		t.Fatalf("seed a legacy share: %v", err)
 	}
 	if !visible(alice) || !visible(bob) || visible(carol) {
 		t.Fatal("a shared profile must be visible to its account only")
@@ -108,8 +112,7 @@ func TestAgentProfileScopingOwnerTeammateOtherAccount(t *testing.T) {
 	}
 }
 
-// Profiles are managed entirely through gj_artifacts; only finding a
-// profile's home thread is a REST action.
+// Profile content is managed through gj_artifacts, with a REST action for its home thread.
 func TestAgentProfilesThroughGraphQL(t *testing.T) {
 	svc := newSQLiteThreadService(t)
 	hs := &HttpService{}

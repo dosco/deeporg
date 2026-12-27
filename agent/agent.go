@@ -201,7 +201,10 @@ type Request struct {
 // ProfileInstructions are an agent profile's standing instructions.
 type ProfileInstructions struct {
 	Name         string
+	Goals        string
+	Knowledge    string
 	Instructions string
+	Skills       []SkillDoc
 }
 
 // Turn is one prior conversation exchange, most recent last.

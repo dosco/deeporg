@@ -19,6 +19,7 @@ import {
   ShieldCheck,
   SquareTerminal,
   UserRound,
+  Users,
   Workflow,
 } from "lucide-react";
 
@@ -42,6 +43,7 @@ export const workspaceDefinitions = {
       { path: "/user/watches", label: "Watches", layout: "collection", icon: Radar, tone: "blue" },
       { path: "/user/artifacts", label: "Artifacts", layout: "collection", icon: FileCheck2, tone: "violet" },
       { path: "/user/memory", label: "Memory", layout: "collection", icon: Brain, tone: "amber" },
+      { path: "/user/bots", label: "Bots", layout: "collection", icon: Users, tone: "blue" },
       { path: "/user/skills", label: "Skills", layout: "collection", icon: BookOpenText, tone: "blue" },
       // Shown only when the server signs agents in with an account.
       { path: "/user/connect", label: "Connect", layout: "collection", icon: Plug, tone: "teal", requiresConnect: true },
