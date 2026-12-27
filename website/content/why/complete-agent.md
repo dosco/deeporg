@@ -70,6 +70,10 @@ The lead never computes a total itself. It asks, and the database answers.
 
 {{< endgrid >}}
 
+A bot gives the lead a name, a goal and skills for a particular job. You can pick a bot for the whole chat or ask a different one a single question.
+
+<div class="home-actions"><a class="button-secondary" href="/bots/">See how three bots answer the same question</a></div>
+
 {{< endband >}}
 
 {{< band label="It acts" title="It proposes a change and waits for you." >}}

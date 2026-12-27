@@ -1,0 +1,24 @@
+# Illustrative replies for the same order, shared by the homepage and /bots/.
+- name: Dash
+  role: Shipping
+  answer: Sam’s box missed the last truck by 12 minutes. It’s booked for pickup tomorrow at 8 am.
+  next: Ask the warehouse to put Sam’s box by the loading dock before the 8 am pickup.
+  goal: Find out where a package got held up and when it can move again.
+  skill: Check for a missed pickup
+  instructions: Compare the packing time with the last truck’s departure. If the box missed the truck, look up the next confirmed pickup.
+
+- name: Penny
+  role: Billing
+  answer: Sam paid $12 for next-day delivery. The delay qualifies for a full refund of that fee.
+  next: Offer to refund the $12 shipping fee. Sam’s bill shows no refund so far.
+  goal: Find charges we should give back when a delivery is late.
+  skill: Review delivery charges
+  instructions: Check the shipping fee against our refund policy. Look for an earlier refund before recommending one.
+
+- name: Echo
+  role: Support
+  answer: Sam called twice about the delay. The order is a birthday gift and Sam needs it by Friday.
+  next: Email Sam before 5 pm today. Sam asked for an update even if the box hasn’t moved.
+  goal: Help a teammate pick up the conversation where the customer left off.
+  skill: Read the last exchange
+  instructions: Check the customer’s latest calls and emails for a deadline, a preferred way to get in touch and any promise we made.

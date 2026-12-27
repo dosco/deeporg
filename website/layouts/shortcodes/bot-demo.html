@@ -1,0 +1,56 @@
+{{- $home := .Page.IsHome -}}
+<div class="bot-demo{{ if not $home }} bot-demo--full{{ end }}">
+  <div class="bot-stage">
+    <div class="bot-caption">Example <span>Order #1042</span></div>
+    {{ if $home }}
+      <p class="bot-question">What happened to Sam’s order?</p>
+    {{ else }}
+      <fieldset class="bot-questions">
+        <legend class="sr-only">Choose a question</legend>
+        <label><input type="radio" name="question" value="order" checked>What happened to Sam’s order?</label>
+        <label><input type="radio" name="question" value="next">What should I do next?</label>
+      </fieldset>
+    {{ end }}
+    <fieldset class="bot-choices">
+      <legend>Pick a bot</legend>
+      {{ range $i, $bot := hugo.Data.bots }}
+        <label class="bot-choice bot-{{ lower .name }}">
+          <input class="sr-only" type="radio" name="bot" value="{{ lower .name }}" {{ if not $i }}checked{{ end }}>
+          {{ partial "bot-pixel.html" . }}
+          <strong>{{ .name }}</strong>
+          <span>{{ .role }}</span>
+        </label>
+      {{ end }}
+    </fieldset>
+    <svg class="bot-wires" aria-hidden="true" viewBox="0 0 600 36" preserveAspectRatio="none">
+      <path class="bot-dash" d="M100 0V8Q100 18 110 18H300"/>
+      <path class="bot-penny" d="M300 0V18"/>
+      <path class="bot-echo" d="M500 0V8Q500 18 490 18H300"/>
+      <path class="bot-stem" d="M300 18V36"/>
+    </svg>
+    <div class="bot-replies" aria-live="polite" aria-atomic="true">
+      {{ range hugo.Data.bots }}
+        <div class="bot-result bot-{{ lower .name }}">
+          <strong>@{{ .name }} <span>· {{ .role }}</span></strong>
+          <p>{{ .answer }}</p>
+          {{ if not $home }}<p class="bot-next">{{ .next }}</p>{{ end }}
+        </div>
+      {{ end }}
+    </div>
+  </div>
+  {{ if not $home }}
+    <div class="bot-profiles">
+      {{ range hugo.Data.bots }}
+        <section class="bot-result bot-{{ lower .name }}">
+          <h2>How {{ .name }} is set up</h2>
+          <dl>
+            <dt>Goal</dt>
+            <dd>{{ .goal }}</dd>
+            <dt>Pinned skill</dt>
+            <dd><strong>{{ .skill }}</strong>{{ .instructions }}</dd>
+          </dl>
+        </section>
+      {{ end }}
+    </div>
+  {{ end }}
+</div>

@@ -32,6 +32,10 @@
     </script>
     {{ $assetVersion := partialCached "asset-version.html" . | strings.TrimSpace }}
     <link rel="stylesheet" href="{{ "css/site.css" | relURL }}?v={{ $assetVersion }}">
+    {{ if .HasShortcode "bot-demo" }}
+      {{ $bots := resources.Get "css/bots.css" | minify | fingerprint }}
+      <link rel="stylesheet" href="{{ $bots.RelPermalink }}">
+    {{ end }}
     <script src="{{ "js/site.js" | relURL }}?v={{ $assetVersion }}" defer></script>
     <link rel="icon" href="{{ "favicon.svg" | relURL }}?v={{ $assetVersion }}" type="image/svg+xml">
     <link rel="icon" href="{{ "favicon.ico" | relURL }}?v={{ $assetVersion }}" sizes="16x16 32x32 48x48">
