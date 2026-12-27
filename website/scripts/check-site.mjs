@@ -95,6 +95,7 @@ const requiredRoutes = [
   'agentic/watches/index.html',
   'agentic/watch-automation/index.html',
   'watch/index.html',
+  'bots/index.html',
   'benchmarks/index.html',
   'benchmarks/deeporg/index.html',
   'benchmarks/deeporg/methodology/index.html',
@@ -126,6 +127,7 @@ const requiredAnchors = [
   'problem',
   'loop',
   'agent',
+  'bots',
   'ai-queries',
   'proof',
   'benchmark',
@@ -143,6 +145,7 @@ const requiredAnchors = [
 ];
 
 const requiredContent = [
+  'bots/_index.md',
   'start/install.md',
   'start/quick-start.md',
   'start/deploy.md',
@@ -433,6 +436,15 @@ const requiredRenderedContent = [
   ['index.html', 'Every answer shows the queries behind it'],
   ['index.html', 'The agent writes a query. Your database runs it.'],
   ['index.html', 'How the parts fit together.'],
+  ['index.html', 'You can make a bot for each job.'],
+  ['why/complete-agent/index.html', '/bots/'],
+  ['bots/index.html', 'What should I do next?'],
+  ['bots/index.html', 'Pin that skill to Dash'],
+  ['bots/index.html', '@Penny Can we refund Sam’s shipping fee?'],
+  ['bots/index.html', 'personal default for new chats in each account'],
+  ['bots/index.html', 'people with selected access labels'],
+  ['bots/index.html', 'Only your chats with Dash in that account'],
+  ['bots/index.html', 'until an admin approves the update'],
   ['index.html', 'Training a model on them is optional.'],
   ['index.html', 'Why you can trust it with real data.'],
   // Why rollouts stall, and the guide for whoever does the rollout.
@@ -744,6 +756,7 @@ if (await exists(path.join(publicRoot, 'index.html'))) {
   }
   for (const href of [
     '/watch/',
+    '/bots/',
     '/why/',
     '/start/quick-start/',
     '/start/quick-start/#connect-claude-code',
@@ -1091,6 +1104,30 @@ if (await exists(path.join(publicRoot, 'index.html'))) {
   for (const required of ["'IntersectionObserver' in window", 'prefers-reduced-motion: no-preference', 'data-ascii-toggle']) {
     if (!asciiJS.includes(required)) {
       failures.push(`ASCII animation is missing a progressive enhancement guard: ${required}`);
+    }
+  }
+}
+
+// Both pickers need all three bots. Only the full page has follow-ups and setup details.
+for (const route of ['index.html', 'bots/index.html']) {
+  const file = path.join(publicRoot, route);
+  if (!(await exists(file))) continue;
+  const html = await readFile(file, 'utf8');
+  if (!html.includes('/css/bots.') || !html.includes('What happened to Sam’s order?')) {
+    failures.push(`${route} is missing the bot demo or its stylesheet`);
+  }
+  for (const [name, answer, followUp, skill] of [
+    ['Dash', 'missed the last truck by 12 minutes', 'by the loading dock', 'Check for a missed pickup'],
+    ['Penny', 'paid $12 for next-day delivery', 'Offer to refund the $12', 'Review delivery charges'],
+    ['Echo', 'called twice about the delay', 'Email Sam before 5 pm', 'Read the last exchange'],
+  ]) {
+    const choice = new RegExp(`<input[^>]+value=["']?${name.toLowerCase()}(?=["'\\s>])`);
+    if (!choice.test(html) || !html.includes(`@${name}`) || !html.includes(answer)) {
+      failures.push(`${route} is missing the picker or reply for ${name}`);
+    }
+    if (route === 'bots/index.html' &&
+        ![`How ${name} is set up`, followUp, skill].every(text => html.includes(text))) {
+      failures.push(`${route} is missing the follow-up or setup for ${name}`);
     }
   }
 }
