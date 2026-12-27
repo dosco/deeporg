@@ -70,6 +70,8 @@ func TestFirstAdminSetupAndPasswordSignIn(t *testing.T) {
 		t.Fatalf("a signed-in user read the account table: %s", clip(body))
 	}
 
+	grantFixtureData(t, base, cookie)
+
 	// Signing in again: a wrong password is refused, the right one works, and
 	// the email is not case sensitive.
 	if status, body, _ := accountsPost(t, base+"/api/v1/auth/session", "", map[string]any{"method": "password", "email": email, "password": "not the password"}); status != http.StatusUnauthorized {
@@ -115,6 +117,7 @@ func TestFirstAdminSetupAndPasswordSignIn(t *testing.T) {
 // status, the body and the session cookie the server set, if any.
 func grantFixtureAccount(t *testing.T, base, admin, teammate string) {
 	t.Helper()
+	grantFixtureData(t, base, admin)
 	var owner struct {
 		Accounts []struct {
 			ID string `json:"id"`
@@ -131,6 +134,88 @@ func grantFixtureAccount(t *testing.T, base, admin, teammate string) {
 	url := base + "/api/v1/accounts/" + owner.Accounts[0].ID + "/account-members?user_id=" + person.UserID
 	if status, body, _ := accountsPost(t, url, admin, nil); status != http.StatusNoContent {
 		t.Fatalf("grant access: HTTP %d %s", status, body)
+	}
+}
+
+// grantFixtureData explicitly enrolls the operator and future fixture members
+// in the test sources after installation setup or a fixture role change.
+func grantFixtureData(t *testing.T, base, admin string) {
+	t.Helper()
+	authenticate := func(req *http.Request) {
+		if strings.Contains(admin, "=") {
+			req.Header.Set("Cookie", admin)
+		} else {
+			req.Header.Set("Authorization", "Bearer "+admin)
+		}
+	}
+	get := func(path string, result any) {
+		t.Helper()
+		req, err := http.NewRequest(http.MethodGet, path, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		authenticate(req)
+		res, err := firstBootClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer res.Body.Close()
+		if err := json.NewDecoder(res.Body).Decode(result); res.StatusCode != http.StatusOK || err != nil {
+			t.Fatalf("read fixture access: HTTP %d, %v", res.StatusCode, err)
+		}
+	}
+	var accounts struct {
+		Accounts []struct {
+			ID         string `json:"id"`
+			Membership string `json:"membership_id"`
+		} `json:"accounts"`
+	}
+	get(base+"/api/v1/accounts", &accounts)
+	if len(accounts.Accounts) != 1 {
+		t.Fatalf("fixture must have one account: %+v", accounts)
+	}
+	account := accounts.Accounts[0]
+	path := base + "/api/v1/accounts/" + account.ID + "/account-access"
+	var access struct {
+		Policy  struct{ Version string } `json:"policy"`
+		Sources []struct {
+			Name     string `json:"name"`
+			ReadOnly bool   `json:"read_only"`
+			Retired  bool   `json:"retired"`
+		} `json:"sources"`
+		Roles []string `json:"roles"`
+	}
+	get(path, &access)
+	sources := map[string]bool{}
+	for _, source := range access.Sources {
+		if !source.Retired {
+			sources[source.Name] = !source.ReadOnly
+		}
+	}
+	const label = "fixture_access"
+	payload, err := json.Marshal(map[string]any{
+		"version": access.Policy.Version, "comment": "Assign fixture data access",
+		"ceiling":       map[string]any{"source_ceiling": sources, "label_roles": access.Roles},
+		"labels":        []map[string]any{{"id": label, "name": "Fixture access", "role": "@identity", "sources": sources}},
+		"default_label": label, "assignments": map[string]string{account.Membership: label},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	req, err := http.NewRequest(http.MethodPatch, path, bytes.NewReader(payload))
+	if err != nil {
+		t.Fatal(err)
+	}
+	authenticate(req)
+	req.Header.Set("Content-Type", "application/json")
+	res, err := firstBootClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusOK {
+		body, _ := io.ReadAll(res.Body)
+		t.Fatalf("grant fixture data: HTTP %d %s", res.StatusCode, body)
 	}
 }
 

@@ -87,7 +87,7 @@ func (c *compilerContext) renderUpdateStmt(m qcode.Mutate, embedded bool) {
 				c.colWithTable(("_x_" + rel.Right.Col.Table), rel.Right.Col.Name)
 				c.w.WriteString(`))`)
 
-				if m.Rel.Type == sdata.RelOneToOne {
+				if m.Where.Exp != nil {
 					c.w.WriteString(` AND `)
 					c.renderExpPath(m.Ti, m.Where.Exp, false, append(m.Path, "where"))
 				}

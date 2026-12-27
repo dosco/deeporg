@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -299,7 +300,7 @@ func TestAccountSourceAccessChecksEveryRootBeforeWriting(t *testing.T) {
 		`query { notes { body } }`,
 		`query { tickets(id: 1) { id notes { body } } }`,
 	} {
-		if _, err := e.gj.GraphQL(restricted, query, nil, nil); err == nil || !strings.Contains(err.Error(), "ledger") {
+		if _, err := e.gj.GraphQL(restricted, query, nil, nil); !errors.Is(err, errUnavailableSourceTable) {
 			t.Fatalf("expected source refusal for %s: %v", query, err)
 		}
 	}
@@ -321,5 +322,29 @@ func TestAccountSourceAccessChecksEveryRootBeforeWriting(t *testing.T) {
 	}
 	if e.ticketStatus(t, 1) != "resolved" || e.noteCount(t) != 1 {
 		t.Fatal("the source policy did not distinguish read and write")
+	}
+}
+
+func TestCrossDatabaseOperationsEnforceDelegatedIdentityRole(t *testing.T) {
+	e := newCrossDatabaseEngine(t, func(c *Config) {
+		c.Identity.Query = `query { tickets(id: $user_id) { status } }`
+		c.Roles = []Role{{Name: "operator", Match: "status = 'open'"}}
+	})
+	user := mutationContext(t)
+	sources := map[string]bool{"app": true, "ledger": true}
+	notDelegated := WithRequestAccess(user, RequestAccess{Sources: sources, AllowedRoles: []string{"user"}})
+	const query = `query { tickets { id } notes { id } }`
+	for _, operation := range []string{query, crossDatabaseWrite} {
+		if _, err := e.gj.GraphQL(notDelegated, operation, nil, nil); err == nil || !strings.Contains(err.Error(), "data role is unavailable") {
+			t.Fatalf("an undelegated role reached a cross-database operation: %v", err)
+		}
+	}
+	if e.ticketStatus(t, 1) != "open" || e.noteCount(t) != 1 {
+		t.Fatal("a write ran before the request was authorized")
+	}
+	delegated := WithRequestAccess(user, RequestAccess{Sources: sources, AllowedRoles: []string{"operator"}})
+	res, err := e.gj.GraphQL(delegated, query, nil, nil)
+	if err != nil || res.Role() != "operator" || !strings.Contains(string(res.Data), "notes") {
+		t.Fatalf("compiler denied a delegated cross-database read: %+v, %v", res, err)
 	}
 }

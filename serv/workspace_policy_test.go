@@ -19,11 +19,11 @@ func TestWorkspacePolicyDelegatesLabelsWithinCeiling(t *testing.T) {
 		t.Fatal(err)
 	}
 	dir := s.workspaceDirectory
-	finance, err := dir.create(ctx, p, "Finance", true)
+	finance, err := dir.create(ctx, p, "Finance")
 	if err != nil {
 		t.Fatal(err)
 	}
-	ops, err := dir.create(ctx, p, "Operations", false)
+	ops, err := dir.create(ctx, p, "Operations")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -82,7 +82,7 @@ func TestWorkspacePolicyDelegatesLabelsWithinCeiling(t *testing.T) {
 		t.Fatal("delegation must keep the service role and respect the owner's source scope")
 	}
 	other := s.workspaceContext(ctx, p, grants[1])
-	if core.HasSourceAccessRestriction(other) || reviewGroup(other, "team:finance") {
+	if core.SourceAccessAllowed(other, "billing", false) || reviewGroup(other, "team:finance") {
 		t.Fatal("the Finance label or team carried into Operations")
 	}
 	if _, err := dir.savePolicy(ctx, finance, managed.MembershipID, policy); !errors.Is(err, errWorkspacePolicyConflict) {
@@ -103,16 +103,8 @@ func TestWorkspacePolicyDelegatesLabelsWithinCeiling(t *testing.T) {
 	if err != nil || len(saved.Labels) != 0 || len(saved.Assignments) != 0 {
 		t.Fatalf("removing a delegated role did not retire its labels and assignments: %+v, %v", saved, err)
 	}
-	saved.Restricted = false
-	saved, err = dir.savePolicy(ctx, finance, 0, saved)
-	ceilingOnly := s.workspaceContext(ctx, p, managed)
-	if err != nil || !core.SourceAccessAllowed(ceilingOnly, "billing", true) || core.SourceAccessAllowed(ceilingOnly, "sales", false) {
-		t.Fatalf("disabling labels did not preserve the source ceiling: %+v, %v", saved, err)
-	}
-	saved.Restricted = true
-	saved, err = dir.savePolicy(ctx, finance, 0, saved)
-	if err != nil {
-		t.Fatal(err)
+	if core.SourceAccessAllowed(s.workspaceContext(ctx, p, managed), "billing", false) {
+		t.Fatal("a ceiling alone must not permit data access")
 	}
 	if allowed, err := dir.setMember(ctx, finance, p.id, "", 0); !allowed || err != nil {
 		t.Fatalf("revoke membership: %v", err)
@@ -159,7 +151,7 @@ func TestWorkspaceBatchMembershipLabelAndHistory(t *testing.T) {
 		t.Fatal(err)
 	}
 	d := s.workspaceDirectory
-	account, err := d.create(ctx, admin, "Finance", true)
+	account, err := d.create(ctx, admin, "Finance")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -172,8 +164,8 @@ func TestWorkspaceBatchMembershipLabelAndHistory(t *testing.T) {
 		t.Fatal(err)
 	}
 	label, desc := "reader", "Finance approvals"
-	patch := workspaceAccessPatch{Description: &desc, Memberships: []workspaceMembershipEdit{{User: strconv.FormatInt(casey.id, 10), Role: "member", Label: &label}},
-		Ceiling: &workspaceAccessCeiling{Restricted: true, SourceCeiling: map[string]bool{"billing": false}, LabelRoles: []string{"user"}},
+	patch := workspaceAccessPatch{Description: &desc, DefaultLabel: &label, Memberships: []workspaceMembershipEdit{{User: strconv.FormatInt(casey.id, 10), Role: "member"}},
+		Ceiling: &workspaceAccessCeiling{SourceCeiling: map[string]bool{"billing": false}, LabelRoles: []string{"user"}},
 		Labels:  []workspaceAccessLabel{{ID: label, Name: "Reader", Description: "Finance bills", Role: "user", Sources: map[string]bool{"billing": false}}}}
 	apply := func(tx *sql.Tx, current workspacePolicy) (workspacePolicy, []accessChange, error) {
 		next, err := patch.apply(current)
@@ -204,8 +196,8 @@ func TestWorkspaceBatchMembershipLabelAndHistory(t *testing.T) {
 	if err != nil || len(grants) != 1 {
 		t.Fatalf("membership was not committed: %+v %v", grants, err)
 	}
-	if !core.SourceAccessAllowed(s.workspaceContext(ctx, casey, grants[0]), "billing", false) {
-		t.Fatal("new member did not receive the staged label")
+	if saved.DefaultLabel != label || saved.Assignments[grants[0].owner()] != label || !core.SourceAccessAllowed(s.workspaceContext(ctx, casey, grants[0]), "billing", false) {
+		t.Fatal("new member did not receive an explicit assignment of the staged default label")
 	}
 	history, err = d.accessHistory(ctx, account, 0, 10)
 	if err != nil || len(history) != 2 || history[0].Version != saved.Version || history[0].Comment != actor.comment || history[0].UserID != strconv.FormatInt(admin.id, 10) {
@@ -221,11 +213,11 @@ func TestWorkspaceAccessAuditPagesAndAccountScope(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	account, err := d.create(ctx, p, "Account", false)
+	account, err := d.create(ctx, p, "Account")
 	if err != nil {
 		t.Fatal(err)
 	}
-	other, err := d.create(ctx, p, "Other", false)
+	other, err := d.create(ctx, p, "Other")
 	if err != nil {
 		t.Fatal(err)
 	}

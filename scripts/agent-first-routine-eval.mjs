@@ -57,8 +57,8 @@ async function editAccess(session, route, baseline, next, expected = 200, commen
   return policy;
 }
 
-async function waitFor(read, acceptable, label) {
-  for (let attempt = 0; attempt < 70; attempt++) {
+async function waitFor(read, acceptable, label, attempts = 70) {
+  for (let attempt = 0; attempt < attempts; attempt++) {
     let value;
     try {
       value = await read();
@@ -102,8 +102,11 @@ if (accountAccessEval) {
   // Connect writable fixtures so the label and compiler role must enforce the restrictions.
   const sources = [["main", source], ["finance", join(scratch, "finance.sqlite")], ["ops", join(scratch, "ops.sqlite")]]
     .map(([name, path]) => ({ name, path, kind: "database", type: "sqlite", access: { write: "authenticated", delete: "authenticated" } }));
+  sources.find(({ name }) => name === "ops").access.grants = [{ role: operationsRole, tables: [
+    { name: "tickets", columns: ["id", "status"], blocked_operations: ["insert", "upsert", "delete"] },
+  ] }];
   execFileSync(join(scratch, "deeporg"), ["config", "apply"], {
-    cwd: scratch, input: JSON.stringify({ sources }),
+    cwd: scratch, input: JSON.stringify({ sources, roles: [{ name: operationsRole }] }),
   });
 } else {
   await call(admin, "setup/database", { type: "sqlite", path: source });
@@ -121,7 +124,6 @@ if (roleSetup.restarting) await waitFor(() => call(admin, "setup"),
 
 if (accountAccessEval) {
   const saved = await call(admin, "setup/roles", { name: operationsRole, rules: [
-    { database: "ops", table: "tickets", access: "inherit", blocked_operations: ["insert", "upsert", "delete"] },
     { database: "ops", table: "ops_settings", access: "hidden" },
   ] });
   if (saved.restarting) await waitFor(() => call(admin, "setup"), (state) => state.boot !== saved.boot, "operations analyst role setup");
@@ -144,6 +146,18 @@ assert.match(initialAccount.id, /^[1-9][0-9]*$/);
 assert.equal(initialAccount.role, "admin");
 const accountMembers = (id, user) => `accounts/${id}/account-members?user_id=${user}`;
 const scoped = (session, account) => ({ ...session, account });
+async function provisionRoutineAccess(account) {
+  const route = `accounts/${account.id}/account-access`;
+  const { policy } = await call(admin, route);
+  const sources = accountAccessEval ? { main: true, finance: true, ops: true } : { main: true };
+  await editAccess(admin, route, policy, {
+    ...policy, source_ceiling: sources, label_roles: ["@identity", "user", restrictedRole],
+    labels: [{ id: "routine_member", name: "Routine member", role: "@identity", sources }],
+    default_label: "routine_member",
+    assignments: { [account.membership_id]: "routine_member" },
+  }, 200, "Allow the test account to use the fixture sources");
+}
+await provisionRoutineAccess(initialAccount);
 const ownerID = await invite(owner, "requester@example.test");
 const reviewerID = await invite(reviewer, "finance@example.test");
 const otherID = await invite(other, "unrelated@example.test", restrictedRole);
@@ -172,6 +186,9 @@ await call(owner, "accounts", { name: "Unauthorized" }, 403);
 
 const { id: finance } = await call(admin, "accounts", { name: "Finance sandbox" }, 201);
 const { id: operations } = await call(admin, "accounts", { name: "Operations sandbox" }, 201);
+for (const account of (await call(admin, "accounts")).accounts.filter((account) => [finance, operations].includes(account.id))) {
+  await provisionRoutineAccess(account);
+}
 
 const ownerFinance = scoped(owner, finance);
 const ownerOps = scoped(owner, operations);
@@ -630,7 +647,7 @@ console.log("Offboarding invalidated the old session. Re-inviting the same email
   };
   await answer(first.id);
   const completed = await waitFor(async () => (await readReview(owner, first.id)).gj_review[0],
-    (r) => r?.status === "completed", "Finance background continuation");
+    (r) => r?.status === "completed", "Finance background continuation", 190);
   const result = await gql(owner, 'query ($thread: String!, $run: String!) { gj_thread_message(where:{thread_id:{eq:$thread},run_id:{eq:$run},role:{eq:"assistant"}}) {content} }',
     { thread: first.thread, run: completed.detail.result_run_id });
   assert.equal(result.gj_thread_message.length, 1);
@@ -659,10 +676,9 @@ console.log("Offboarding invalidated the old session. Re-inviting the same email
 }
 
 async function runAccountAccessEval() {
-  const { id } = await call(admin, "accounts", { name: "Access pilot", restricted: true }, 201);
+  const { id } = await call(admin, "accounts", { name: "Access pilot" }, 201);
   const access = `accounts/${id}/account-access`;
   const initialData = await call(admin, access);
-  assert(initialData.policy.restricted);
   assert.deepEqual(initialData.policy.source_ceiling, {});
   assert.deepEqual(initialData.policy.labels, []);
   await call(owner, access, undefined, 404);
@@ -699,10 +715,39 @@ async function runAccountAccessEval() {
   await call(reviewer, `accounts/${initialAccount.id}/account-access`, undefined, 404);
   await call(reviewer, accountMembers(initialAccount.id, observer), {}, 404);
   await call(reviewer, "setup/roles", { name: "unauthorized_installation_role", rules: [] }, 403);
+  const setup = await call(admin, "setup/details");
+  assert(setup.access_revision, "Setup did not return its current revision");
+  const tableDraft = {
+    version: setup.access_revision,
+    comment: "Review the visibility of Billing and Finance tables together",
+    changes: [
+      { database: "main", tables: { billing_settings: "admins" } },
+      { database: "finance", tables: { expenses: "admins" } },
+    ],
+  };
+  await call(reviewer, "setup/access", tableDraft, 403, "PATCH");
+  await call(admin, "setup/access", {
+    ...tableDraft,
+    changes: [tableDraft.changes[1], { database: "main", tables: { receivables: "admins" } }],
+  }, 400, "PATCH");
+  assert.equal((await call(admin, "setup/details")).access_revision, setup.access_revision);
+  await call(admin, "setup/access", tableDraft, 200, "PATCH");
+  const applied = await call(admin, "setup/details");
+  assert.notEqual(applied.access_revision, setup.access_revision);
+  assert.equal(applied.access_history[0].comment, tableDraft.comment);
+  assert(applied.access_history[0].user_id, "The audit entry did not identify the administrator");
+  assert.deepEqual(applied.access_history[0].sources.slice().sort(), ["finance", "main"]);
+  await call(admin, "setup/access", tableDraft, 409, "PATCH");
+  assert.equal((await call(admin, "setup/details")).access_revision, applied.access_revision);
+  await call(admin, "setup/access", {
+    version: applied.access_revision,
+    comment: "Restore data visibility for the scoped access eval",
+    changes: tableDraft.changes.map(({ database }) => ({ database, tables: {} })),
+  }, 200, "PATCH");
+  console.log("One Setup batch applied edits across Billing and Finance, recorded the actor and comment, and rejected a stale revision.");
   await call(reviewer, "accounts", { name: "Unauthorized account" }, 403);
   await save(reviewer, { ...accessState.policy, source_ceiling: { main: true } }, 403);
   await save(reviewer, { ...accessState.policy, label_roles: [restrictedRole] }, 403);
-  await save(reviewer, { ...accessState.policy, restricted: false }, 403);
   const opsExcluded = await save(admin, { ...accessState.policy, source_ceiling: { main: false }, label_roles: ["user"] });
   const billingLabel = { id: "billing_reader", name: "Billing reader", role: "user", sources: { main: false } };
   const paidLabel = { id: "paid_billing", name: "Paid invoices only", role: restrictedRole, sources: { main: false } };
@@ -751,7 +796,7 @@ async function runAccountAccessEval() {
   await gql(casey, 'mutation { ops_settings(id:1, update:{value:"changed"}) { id } }', {}, /ops_settings.*(not found|does not exist)|blocked: ops_settings/);
   const ticketStatus = execFileSync("sqlite3", [join(scratch, "ops.sqlite"), "SELECT status FROM tickets WHERE id=501"], { encoding: "utf8" }).trim();
   assert.equal(ticketStatus, "triaged");
-  const financeAccount = await call(admin, "accounts", { name: "Finance only", restricted: true }, 201);
+  const financeAccount = await call(admin, "accounts", { name: "Finance only" }, 201);
   const financeAccess = `accounts/${financeAccount.id}/account-access`;
   const financePolicy = (await call(admin, financeAccess)).policy;
   await editAccess(admin, financeAccess, financePolicy, {
@@ -761,6 +806,75 @@ async function runAccountAccessEval() {
   const caseyFinance = scoped(recipient, financeAccount.id);
   assert.equal((await call(caseyFinance, "agent/status")).role_class, "user");
   assert.deepEqual((await gql(caseyFinance, "query { expenses(id:10) { id } }")).expenses, { id: 10 });
+  const discovery = (session) => gql(session, `query {
+    gj_catalog(where: {kind: {in: ["source", "table", "column", "relationship"]}}, limit: 100) {
+      id database_name table_name column_name owner_source evidence_json edges_json
+    }
+  }`);
+  const mcpCatalog = async (session, args = { search: "tickets", explain: true }, expected = 200) => {
+    const response = await fetch(`${base}/api/v1/accounts/${session.account}/mcp/message`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${session.cookie.slice(session.cookie.indexOf("=") + 1)}`,
+        Accept: "application/json, text/event-stream",
+        "Content-Type": "application/json",
+        "Mcp-Protocol-Version": "2026-07-28",
+        "Mcp-Method": "tools/call",
+        "Mcp-Name": "query_catalog",
+      },
+      body: JSON.stringify({
+        jsonrpc: "2.0", id: "access-catalog", method: "tools/call", params: {
+          name: "query_catalog", arguments: args,
+          _meta: {
+            "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+            "io.modelcontextprotocol/clientCapabilities": {},
+            "io.modelcontextprotocol/clientInfo": { name: "account-access-eval", version: "1" },
+          },
+        },
+      }),
+      signal: AbortSignal.timeout(15000),
+    });
+    const raw = await response.text();
+    assert.equal(response.status, expected, raw.slice(0, 250));
+    assert.match(response.headers.get("cache-control") || "", /private, no-store/);
+    if (expected !== 200) return;
+    const messages = response.headers.get("content-type")?.includes("text/event-stream")
+      ? raw.split(/\r?\n\r?\n/).map((event) =>
+        event.split(/\r?\n/).filter((line) => line.startsWith("data:")).map((line) => line.slice(5).trimStart()).join("\n"))
+        .filter(Boolean).map((data) => JSON.parse(data))
+      : [JSON.parse(raw)];
+    const reply = messages.find(({ id }) => id === "access-catalog");
+    assert(reply?.result?.structuredContent && !reply.result.isError, raw.slice(0, 500));
+    return reply.result.structuredContent.cards || [];
+  };
+  const opsCatalog = JSON.stringify(await discovery(casey));
+  assert.match(opsCatalog, /source:ops/);
+  assert.match(opsCatalog, /tickets/);
+  assert.doesNotMatch(opsCatalog, /ops_settings|internal_margin/);
+  await gql(casey, "query { tickets { internal_margin } }", {}, true);
+  const financeCatalog = JSON.stringify(await discovery(caseyFinance));
+  assert.match(financeCatalog, /source:finance/);
+  assert.match(financeCatalog, /expenses/);
+  assert.doesNotMatch(financeCatalog, /source:ops|tickets|ops_settings|internal_margin|receivables/);
+  await call(admin, accountMembers(initialAccount.id, recipientID), {}, 204);
+  const caseyInitial = scoped(recipient, initialAccount.id);
+  const fullCatalog = JSON.stringify(await discovery(caseyInitial));
+  assert.match(fullCatalog, /internal_margin/);
+  assert.match(fullCatalog, /ops_settings/);
+  assert.equal(JSON.stringify(await discovery(casey)), opsCatalog, "Switching accounts must not change another account's catalog view.");
+  assert.equal(JSON.stringify(await discovery(caseyFinance)), financeCatalog);
+  assert((await mcpCatalog(caseyInitial)).some((card) => card.id === "table:ops:main.tickets"));
+  const opsMCP = await mcpCatalog(casey);
+  assert(opsMCP.some((card) => card.id === "table:ops:main.tickets"));
+  assert.doesNotMatch(JSON.stringify(opsMCP), /ops_settings|internal_margin/);
+  assert(!(await mcpCatalog(caseyFinance)).some((card) => card.id.startsWith("table:ops:")));
+  const margin = { id: "column:ops:main.tickets.internal_margin", explain: true };
+  assert.equal((await mcpCatalog(caseyInitial, margin)).length, 1);
+  assert.deepEqual(await mcpCatalog(casey, margin), []);
+  assert.deepEqual(await mcpCatalog(casey, { id: "table:ops:main.ops_settings" }), []);
+  const opsRevision = (await call(casey, "console/bootstrap")).scope.access_revision;
+  const financeRevision = (await call(caseyFinance, "console/bootstrap")).scope.access_revision;
+  assert(opsRevision && financeRevision);
   await gql(caseyFinance, updateTicket, {}, true);
   const caseyMemberships = (await call(recipient, "accounts")).accounts;
   const financeMembership = caseyMemberships.find((account) => account.id === financeAccount.id).membership_id;
@@ -829,10 +943,16 @@ async function runAccountAccessEval() {
   const noReviewer = await save(admin, { ...assigned, teams: [{ ...assigned.teams[0], members: { [omid]: { review: true }, [emid]: {} } }] });
   assert(!(await latest(sent.id)).actions.includes("schedule_routine"), "A revoked reviewer's pending authority must not enable scheduling.");
   await mutate(owner, ready, "schedule_routine", {}, true);
+  const beforeNarrowing = (await call(casey, "console/bootstrap")).scope.access_revision;
   const noBilling = await save(admin, { ...noReviewer, source_ceiling: { ops: true } });
   assert(noBilling.labels.every((label) => !Object.hasOwn(label.sources, "main")));
   await gql(owner, "query { receivables { id } }", {}, true);
   await gql(casey, "query { expenses { id } }", {}, true);
+  const narrowedRevision = (await call(casey, "console/bootstrap")).scope.access_revision;
+  assert.notEqual(narrowedRevision, beforeNarrowing);
+  assert.equal((await call(casey, "agent/status")).role_class, operationsRole);
+  assert.doesNotMatch(JSON.stringify(await discovery(casey)), /source:main|source:finance|billing_settings|expenses|receivables|internal_margin/);
+  assert.equal((await call(caseyFinance, "console/bootstrap")).scope.access_revision, financeRevision);
   const allowBillingAgain = await save(admin, { ...noBilling, source_ceiling: { ops: true, main: false } });
   await gql(owner, "query { receivables { id } }", {}, true);
   const reassigned = await save(reviewer, { ...allowBillingAgain, labels: [billingLabel, paidLabel] });
@@ -856,9 +976,15 @@ async function runAccountAccessEval() {
   assert.equal((await gql(casey, updateTicket)).tickets.status, "triaged");
   await call(admin, accountMembers(id, recipientID), {}, 204, "DELETE");
   await call(casey, "graphql", { query: updateTicket }, 404);
+  await call(casey, "graphql", { query: "query { gj_catalog { id } }" }, 404);
+  await call(casey, "console/bootstrap", undefined, 404);
+  await mcpCatalog(casey, {}, 404);
   assert.deepEqual((await gql(caseyFinance, "query { expenses(id:10) { id } }")).expenses, { id: 10 });
   await grant(recipientID, "member");
   assert.notEqual((await call(recipient, "accounts")).accounts.find((account) => account.id === id).membership_id, caseyOpsGrant);
   await gql(casey, updateTicket, {}, true);
+  assert.doesNotMatch(JSON.stringify(await discovery(casey)), /source:ops|tickets|ops_settings/);
+  assert.equal(JSON.stringify(await discovery(caseyFinance)), financeCatalog);
+  assert.equal(JSON.stringify(await discovery(caseyInitial)), fullCatalog);
   console.log("Casey lost an active Ops write grant and retained Finance access. Rejoining did not revive the write grant. A removed admin kept their other membership and lost account administration.");
 }

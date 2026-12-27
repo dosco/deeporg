@@ -19,6 +19,18 @@ func (s *gstate) readOnlyMutationRoot() (string, bool) {
 
 // readOnlyRoot names the first root of qc that is a read-only table.
 func (gj *graphjinEngine) readOnlyRoot(dbName string, qc *qcode.QCode) (string, bool) {
+	for _, target := range qc.Mutates {
+		if !target.WritesTable {
+			continue
+		}
+		database := target.Ti.Database
+		if database == "" {
+			database = dbName
+		}
+		if gj.tableReadOnly(database, target.Ti.Schema, target.Ti.Name) {
+			return strings.TrimPrefix(database+"."+target.Ti.Name, "."), true
+		}
+	}
 	for _, rootID := range qc.Roots {
 		sel := qc.Selects[rootID]
 		table := sel.Ti.Name

@@ -832,7 +832,7 @@ func TestAgentStatusShowsTheAdminProfileARunGets(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := svc.workspaceDirectory.create(ctx, principal, "Account", false); err != nil {
+	if _, err := svc.workspaceDirectory.create(ctx, principal, "Account"); err != nil {
 		t.Fatal(err)
 	}
 	hs := &HttpService{}
@@ -849,7 +849,7 @@ func TestAgentStatusShowsTheAdminProfileARunGets(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &status); err != nil {
 		t.Fatalf("decode status: %v: %s", err, rec.Body.String())
 	}
-	if status.RoleClass != "admin" || !slices.Contains(status.AvailableSystemRoots, "gj_config") {
+	if status.RoleClass != "user" || !slices.Contains(status.AvailableSystemRoots, "gj_config") {
 		t.Fatalf("an admin's status shows role %q, roots %v", status.RoleClass, status.AvailableSystemRoots)
 	}
 }

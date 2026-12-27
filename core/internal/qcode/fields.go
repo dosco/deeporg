@@ -209,7 +209,14 @@ func (co *Compiler) compileChildColumns(
 			// Bare, this was the most common dead end in recorded runs — 44
 			// episodes in one — and it told the caller nothing to act on:
 			// `resolution` for `resolution_note`, `amount` for `amount_cents`.
-			return fmt.Errorf("field '%s' is not a column or a function%s", name, sel.Ti.ColumnHint(name))
+			table := sel.Ti
+			table.Columns = make([]sdata.DBColumn, 0, len(sel.Ti.Columns))
+			for _, col := range sel.Ti.Columns {
+				if !col.Blocked && tr.columnAllowed(qc, col.Name) {
+					table.Columns = append(table.Columns, col)
+				}
+			}
+			return fmt.Errorf("field '%s' is not a column or a function%s", name, table.ColumnHint(name))
 		}
 
 		if err := co.compileFieldDirectives(sel, &field, f.Directives, role); err != nil {

@@ -15,6 +15,7 @@ var workspaceAccessTables = []struct{ key, name, columns string }{
 	{"accountSources", "workspace_account_sources", "account_id BIGINT NOT NULL REFERENCES {accounts}(id), source_name VARCHAR(191) NOT NULL, can_write INTEGER NOT NULL, PRIMARY KEY(account_id,source_name)"},
 	{"labelRoles", "workspace_label_roles", "account_id BIGINT NOT NULL REFERENCES {accounts}(id), role_name VARCHAR(191) NOT NULL, PRIMARY KEY(account_id,role_name)"},
 	{"labels", "workspace_labels", "account_id BIGINT NOT NULL REFERENCES {accounts}(id), label_id VARCHAR(48) NOT NULL, name VARCHAR(120) NOT NULL, description TEXT NOT NULL, role_name VARCHAR(191) NOT NULL, PRIMARY KEY(account_id,label_id)"},
+	{"defaultLabel", "workspace_default_labels", "account_id BIGINT PRIMARY KEY REFERENCES {accounts}(id), label_id VARCHAR(48) NOT NULL, FOREIGN KEY(account_id,label_id) REFERENCES {labels}(account_id,label_id) ON DELETE CASCADE"},
 	{"labelSources", "workspace_label_sources", "account_id BIGINT NOT NULL, label_id VARCHAR(48) NOT NULL, source_name VARCHAR(191) NOT NULL, can_write INTEGER NOT NULL, PRIMARY KEY(account_id,label_id,source_name), FOREIGN KEY(account_id,label_id) REFERENCES {labels}(account_id,label_id) ON DELETE CASCADE"},
 	{"assign", "workspace_label_assignments", "account_id BIGINT NOT NULL, membership_id BIGINT NOT NULL, label_id VARCHAR(48) NOT NULL, PRIMARY KEY(account_id,membership_id), FOREIGN KEY(account_id,membership_id) REFERENCES {members}(account_id,id), FOREIGN KEY(account_id,label_id) REFERENCES {labels}(account_id,label_id) ON DELETE CASCADE"},
 	{"teams", "workspace_teams", "account_id BIGINT NOT NULL REFERENCES {accounts}(id), team_id VARCHAR(48) NOT NULL, name VARCHAR(120) NOT NULL, description TEXT NOT NULL, archived INTEGER NOT NULL, PRIMARY KEY(account_id,team_id)"},
@@ -88,14 +89,11 @@ func bit(value bool) int {
 	return 0
 }
 
-type accessHeader struct {
-	version            string
-	restricted, capped int
-}
+type accessHeader struct{ version string }
 
 func (d *workspaceDirectory) accessHeader(ctx context.Context, db accessQueryer, account int64) (accessHeader, error) {
 	h := accessHeader{version: "0"}
-	err := db.QueryRowContext(ctx, d.bind(`SELECT version, restricted, capped FROM {access} WHERE account_id=?`), account).Scan(&h.version, &h.restricted, &h.capped)
+	err := db.QueryRowContext(ctx, d.bind(`SELECT version FROM {access} WHERE account_id=?`), account).Scan(&h.version)
 	if errors.Is(err, sql.ErrNoRows) {
 		err = nil
 	}
@@ -136,19 +134,20 @@ func (d *workspaceDirectory) loadPolicyView(ctx context.Context, db accessQuerye
 	if err != nil {
 		return p, err
 	}
-	p.Version, p.Restricted = h.version, h.restricted != 0
+	p.Version = h.version
 	if err := db.QueryRowContext(ctx, d.bind(`SELECT COALESCE(description,'') FROM {accounts} WHERE id=?`), account).Scan(&p.Description); err != nil {
 		return p, err
 	}
 	if h.version == "0" {
 		return p, nil
 	}
-	if h.capped != 0 {
-		grants, err := accessRows(ctx, db, d.bind(`SELECT source_name,can_write FROM {accountSources} WHERE account_id=?`), scanAccountSource, account)
-		if err != nil {
-			return p, err
-		}
-		p.SourceCeiling = sourceMap(grants)
+	grants, err := accessRows(ctx, db, d.bind(`SELECT source_name,can_write FROM {accountSources} WHERE account_id=?`), scanAccountSource, account)
+	if err != nil {
+		return p, err
+	}
+	p.SourceCeiling = sourceMap(grants)
+	if err := db.QueryRowContext(ctx, d.bind(`SELECT label_id FROM {defaultLabel} WHERE account_id=?`), account).Scan(&p.DefaultLabel); err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return p, err
 	}
 	p.LabelRoles, err = accessRows(ctx, db, d.bind(`SELECT role_name FROM {labelRoles} WHERE account_id=? ORDER BY role_name`), scanAccessText, account)
 	if err != nil {
@@ -277,33 +276,24 @@ func (d *workspaceDirectory) accountTopics(ctx context.Context, db accessQueryer
 func (d *workspaceDirectory) currentRoleLabel(ctx context.Context, db accessQueryer, member workspaceMembership) (accessHeader, string, string, error) {
 	h := accessHeader{version: "0"}
 	var label, role string
-	err := db.QueryRowContext(ctx, d.bind(`SELECT COALESCE(p.version,'0'),COALESCE(p.restricted,0),COALESCE(p.capped,0),
+	err := db.QueryRowContext(ctx, d.bind(`SELECT COALESCE(p.version,'0'),
 		COALESCE(l.label_id,''),COALESCE(l.role_name,'')
 		FROM {members} m LEFT JOIN {access} p ON p.account_id=m.account_id
 		LEFT JOIN {assign} a ON a.account_id=m.account_id AND a.membership_id=m.id
-		LEFT JOIN {labels} l ON l.account_id=a.account_id AND l.label_id=a.label_id AND (p.capped=0 OR EXISTS
-			(SELECT 1 FROM {labelRoles} r WHERE r.account_id=l.account_id AND r.role_name=l.role_name))
+		LEFT JOIN {labels} l ON l.account_id=a.account_id AND l.label_id=a.label_id AND EXISTS
+			(SELECT 1 FROM {labelRoles} r WHERE r.account_id=l.account_id AND r.role_name=l.role_name)
 		WHERE m.id=? AND m.account_id=? AND m.active=1 AND m.role=?`), member.MembershipID, member.ID, member.Role).
-		Scan(&h.version, &h.restricted, &h.capped, &label, &role)
+		Scan(&h.version, &label, &role)
 	return h, label, role, err
 }
 
-func (d *workspaceDirectory) memberSources(ctx context.Context, member workspaceMembership, h accessHeader, label string) (map[string]bool, error) {
-	if h.restricted == 0 && h.capped == 0 {
-		return nil, nil
-	}
-	if h.restricted != 0 && label == "" {
+func (d *workspaceDirectory) memberSources(ctx context.Context, member workspaceMembership, label string) (map[string]bool, error) {
+	if label == "" {
 		return map[string]bool{}, nil
 	}
-	sqlQuery := `SELECT source_name, can_write FROM {accountSources} WHERE account_id=?`
-	args := []any{member.ID}
-	if h.restricted != 0 {
-		sqlQuery = `SELECT l.source_name, CASE WHEN l.can_write=1 AND (?=0 OR g.can_write=1) THEN 1 ELSE 0 END
-			FROM {labelSources} l LEFT JOIN {accountSources} g ON g.account_id=l.account_id AND g.source_name=l.source_name
-			WHERE l.account_id=? AND l.label_id=? AND (?=0 OR g.source_name IS NOT NULL)`
-		args = []any{h.capped, member.ID, label, h.capped}
-	}
-	rows, err := accessRows(ctx, d.db, d.bind(sqlQuery), scanAccountSource, args...)
+	rows, err := accessRows(ctx, d.db, d.bind(`SELECT l.source_name, CASE WHEN l.can_write=1 AND g.can_write=1 THEN 1 ELSE 0 END
+		FROM {labelSources} l JOIN {accountSources} g ON g.account_id=l.account_id AND g.source_name=l.source_name
+		WHERE l.account_id=? AND l.label_id=?`), scanAccountSource, member.ID, label)
 	if err != nil {
 		return nil, err
 	}
@@ -377,17 +367,15 @@ func (d *workspaceDirectory) loadLabelDraft(ctx context.Context, db accessQuerye
 	if err != nil {
 		return p, err
 	}
-	p.Version, p.Restricted = h.version, h.restricted != 0
-	if h.capped != 0 {
-		grants, err := accessRows(ctx, db, d.bind(`SELECT source_name,can_write FROM {accountSources} WHERE account_id=?`), scanAccountSource, account)
-		if err != nil {
-			return p, err
-		}
-		p.SourceCeiling = sourceMap(grants)
-		p.LabelRoles, err = accessRows(ctx, db, d.bind(`SELECT role_name FROM {labelRoles} WHERE account_id=? ORDER BY role_name`), scanAccessText, account)
-		if err != nil {
-			return p, err
-		}
+	p.Version = h.version
+	grants, err := accessRows(ctx, db, d.bind(`SELECT source_name,can_write FROM {accountSources} WHERE account_id=?`), scanAccountSource, account)
+	if err != nil {
+		return p, err
+	}
+	p.SourceCeiling = sourceMap(grants)
+	p.LabelRoles, err = accessRows(ctx, db, d.bind(`SELECT role_name FROM {labelRoles} WHERE account_id=? ORDER BY role_name`), scanAccessText, account)
+	if err != nil {
+		return p, err
 	}
 	seen := map[string]bool{}
 	for _, edit := range labels {

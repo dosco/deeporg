@@ -100,7 +100,7 @@ func (s *gstate) useManagedProjection(ctx context.Context, handler ManagedQueryH
 	var filters map[int32]func(NanoRow) bool
 	for i, root := range req.Roots {
 		sel := &qc.Selects[qc.Roots[i]]
-		if len(sel.Children) != 0 || nanoSearchTerm(sel, s.vmap) != "" {
+		if HasSourceAccessRestriction(ctx) && len(sel.Children) != 0 || nanoSearchTerm(sel, s.vmap) != "" {
 			return false
 		}
 		h := handler

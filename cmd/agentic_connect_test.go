@@ -30,6 +30,8 @@ func TestAnAgentSignsInWithAnAccount(t *testing.T) {
 		t.Fatalf("creating the admin answered %d: %s", status, body)
 	}
 
+	grantFixtureData(t, base, cookie)
+
 	// The console is told the address to hand to an agent.
 	if page := accountsGet(t, base+"/api/v1/console/bootstrap", cookie); !strings.Contains(page, `"mcp_url":"`+mcpURL+`"`) {
 		t.Fatalf("the console was not told how to connect an agent: %s", clip(page))
@@ -188,14 +190,14 @@ func TestAnAgentSignsInWithAnAccount(t *testing.T) {
 		t.Fatalf("exchanging the code answered %d: %v", status, out)
 	}
 
-	// The agent now acts as the admin through the MCP tools.
+	// The MCP connection uses the membership's data role.
 	got := firstBootMCPCall(t, base, access, "query_catalog", map[string]any{"search": "customers and their orders"})
 	if !strings.Contains(got, "cards") {
 		t.Fatalf("the signed-in agent could not search the catalog: %s", clip(got))
 	}
 	// The role comes from the account, not from anything the token says.
-	if role := regexp.MustCompile(`role_class\W+(\w+)`).FindStringSubmatch(got); len(role) != 2 || role[1] != "admin" {
-		t.Fatalf("the agent did not get its account's admin role: %v in %s", role, clip(got))
+	if role := regexp.MustCompile(`role_class\W+(\w+)`).FindStringSubmatch(got); len(role) != 2 || role[1] != "user" {
+		t.Fatalf("the agent did not get the membership's data role: %v in %s", role, clip(got))
 	}
 	// Its token is good at the MCP endpoint and nowhere else: what a
 	// connected agent can do is what the MCP tools let it do.

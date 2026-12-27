@@ -83,7 +83,7 @@ func TestWorkspaceKeepsNonAdminRoleCandidates(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	account, err := s.workspaceDirectory.create(ctx, p, "Account", false)
+	account, err := s.workspaceDirectory.create(ctx, p, "Account")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -94,6 +94,7 @@ func TestWorkspaceKeepsNonAdminRoleCandidates(t *testing.T) {
 	if err != nil || len(members) != 1 {
 		t.Fatalf("memberships: %v, %v", members, err)
 	}
+	grantFixtureWorkspaceLabel(t, s, members[0].ID, members[0].owner())
 	scoped := s.workspaceContext(ctx, p, members[0])
 	got, _ := scoped.Value(core.IdentityRolesKey).([]string)
 	if !slices.Equal(got, []string{"finance", "anon", "audit"}) {
@@ -180,7 +181,7 @@ func TestWorkspaceMembershipGenerationAndConcurrentEnrollment(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	account, err := dir.create(ctx, p, "Second account", false)
+	account, err := dir.create(ctx, p, "Second account")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -194,7 +195,7 @@ func TestWorkspaceMembershipGenerationAndConcurrentEnrollment(t *testing.T) {
 			t.Fatalf("membership update: %v %v", ok, err)
 		}
 	}
-	if _, err := dir.create(ctx, p, "First account", false); err != nil {
+	if _, err := dir.create(ctx, p, "First account"); err != nil {
 		t.Fatal(err)
 	}
 	set(true)
@@ -321,7 +322,7 @@ func TestWorkspaceLoginAndSourceIdentitiesAreIndependent(t *testing.T) {
 	}
 
 	dir := s.workspaceDirectory
-	account, err := dir.create(t.Context(), p, "East", false)
+	account, err := dir.create(t.Context(), p, "East")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -384,7 +385,7 @@ func TestWorkspaceLocalLoginLifetime(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	account, err := dir.create(ctx, admin, "Operations", false)
+	account, err := dir.create(ctx, admin, "Operations")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -458,7 +459,7 @@ func TestWorkspaceLocalWorkUsesTheCurrentGrantAndScopedRole(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	account, err := s.workspaceDirectory.create(ctx, registered, "Finance", false)
+	account, err := s.workspaceDirectory.create(ctx, registered, "Finance")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -506,11 +507,11 @@ func TestWorkspaceRevokingTheFirstAccountKeepsOtherGrants(t *testing.T) {
 		t.Fatal(err)
 	}
 	dir := s.workspaceDirectory
-	first, err := dir.create(ctx, p, "First", false)
+	first, err := dir.create(ctx, p, "First")
 	if err != nil {
 		t.Fatal(err)
 	}
-	second, err := dir.create(ctx, p, "Second", false)
+	second, err := dir.create(ctx, p, "Second")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -565,11 +566,11 @@ func TestWorkspaceVerifiedGroupsAreScopedToAnExplicitAccount(t *testing.T) {
 		t.Fatal(err)
 	}
 	dir := s.workspaceDirectory
-	first, err := dir.create(t.Context(), p, "First", false)
+	first, err := dir.create(t.Context(), p, "First")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := dir.create(t.Context(), p, "Second", false); err != nil {
+	if _, err := dir.create(t.Context(), p, "Second"); err != nil {
 		t.Fatal(err)
 	}
 	ctx := login(fmt.Sprint(first))

@@ -40,33 +40,66 @@ func LanguageFeatures() []CatalogFeature {
 // build leaves those tables out of the caller's catalog, as a query on one
 // already reads as a missing table.
 func (g *GraphJin) CatalogHiddenTablesFor(ctx context.Context) []string {
+	var opts CatalogBuildOptions
+	g.ApplyCatalogVisibility(ctx, &opts)
+	return opts.HiddenTables
+}
+
+// ApplyCatalogVisibility restricts the catalog build to the metadata visible
+// under the caller's source and compiler role policy.
+func (g *GraphJin) ApplyCatalogVisibility(ctx context.Context, opts *CatalogBuildOptions) {
 	gj, err := g.getEngine()
 	if err != nil {
-		return nil
+		return
 	}
-	role, _ := gj.initialRequestRole(ctx)
-	var out []string
+	v := gj.metadataVisibility(ctx)
+	opts.HideConfig = !v.allowed || HasSourceAccessRestriction(ctx) && requestSourceScope(ctx).managementRole == ""
+	hiddenSources := make(map[string]bool)
+	for _, source := range gj.conf.Sources {
+		if !v.allowed || !SourceAccessAllowed(ctx, source.Name, false) {
+			hiddenSources[strings.ToLower(source.Name)] = true
+		}
+	}
 	for _, dbName := range gj.sortedDatabaseNames() {
 		dbctx := gj.databases[dbName]
 		if dbctx == nil || dbctx.schema == nil || dbctx.qcodeCompiler == nil {
 			continue
 		}
+		if !v.allowed || !SourceAccessAllowed(ctx, dbName, false) {
+			hiddenSources[strings.ToLower(dbName)] = true
+			continue
+		}
+		var discovered, readable int
 		for _, t := range dbctx.schema.GetTables() {
-			// MetadataSnapshot excludes reserved roots. Access to them is
-			// handled separately from visibility of source tables.
-			if t.Type == "virtual" || t.Blocked || strings.HasPrefix(strings.ToLower(t.Name), "gj_") {
+			if t.Type == "virtual" || t.Type == "managed" || strings.HasPrefix(strings.ToLower(t.Name), "gj_") {
 				continue
 			}
-			// Admin-only and blocked tables are left out of every catalog
-			// already, so they are not repeated here: a role with nothing of
-			// its own hidden builds the same catalog as before.
-			if !SourceAccessAllowed(ctx, dbName, false) || dbctx.qcodeCompiler.TableHidden(role, t) && !catalogHiddenForEveryone(gj.conf, dbName, t.Schema, t.Name) {
-				out = append(out, catalogMetadataTableKey(dbName, t.Schema, t.Name))
+			discovered++
+			key := catalogMetadataTableKey(dbName, t.Schema, t.Name)
+			if !v.table(dbName, t) {
+				if !t.Blocked {
+					opts.HiddenTables = append(opts.HiddenTables, key)
+				}
+				continue
+			}
+			readable++
+			for _, col := range t.Columns {
+				if !v.column(dbName, t, col) {
+					opts.HiddenColumns = append(opts.HiddenColumns, catalogMetadataColumnKey(key, col.Name))
+				}
 			}
 		}
+		source, declared := gj.conf.SourceByName(dbName)
+		if HasSourceAccessRestriction(ctx) && declared && source.CanonicalKind() == sourcecap.KindDatabase && discovered > 0 && readable == 0 {
+			hiddenSources[strings.ToLower(dbName)] = true
+		}
 	}
-	sort.Strings(out)
-	return out
+	for source := range hiddenSources {
+		opts.HiddenSources = append(opts.HiddenSources, source)
+	}
+	sort.Strings(opts.HiddenSources)
+	sort.Strings(opts.HiddenTables)
+	sort.Strings(opts.HiddenColumns)
 }
 
 // CatalogSnapshot returns the AI-first self-catalog for this GraphJin engine.
@@ -88,11 +121,7 @@ func (g *GraphJin) CatalogSnapshot(exclude ...string) (*CatalogSnapshot, error) 
 	if catalogConf == nil {
 		catalogConf = gj.conf
 	}
-	opts := CatalogBuildOptions{}
-	opts = catalogBuildOptionsFromConfig(catalogConf, opts)
-	snap := catalog.BuildWithOptions(catalogMetadataSnapshot(md), catalogConf, opts)
-	out := CatalogSnapshot(*snap)
-	return &out, nil
+	return BuildCatalogSnapshot(md, catalogConf), nil
 }
 
 // BuildCatalogSnapshot builds a catalog from an existing metadata snapshot.
@@ -104,12 +133,9 @@ func BuildCatalogSnapshot(md *MetadataSnapshot, conf *Config) *CatalogSnapshot {
 
 func BuildCatalogSnapshotWithOptions(md *MetadataSnapshot, conf *Config, opts CatalogBuildOptions) *CatalogSnapshot {
 	opts = catalogBuildOptionsFromConfig(conf, opts)
-	snap := catalog.BuildWithOptions(catalogMetadataSnapshot(catalogVisibleMetadataSnapshot(md, conf, opts.HiddenTables)), conf, opts)
-	if len(opts.HiddenTables) != 0 {
-		// The revision says whether the catalog changed, and callers compare
-		// it across requests (stale-catalog guards, workflow revisions). It
-		// is the same for every caller, so tables hidden from this one caller
-		// leave it alone; only the cards they see are fewer.
+	snap := catalog.BuildWithOptions(catalogMetadataSnapshot(catalogVisibleMetadataSnapshot(md, conf, opts)), conf, opts)
+	if len(opts.HiddenTables) != 0 || len(opts.HiddenColumns) != 0 {
+		// Keep the schema revision shared across roles with the same source scope.
 		snap.SourceRevisions = CatalogSourceRevisions(md, conf, opts)
 		snap.Revision = catalog.RevisionFromSourceRevisions(snap.SourceRevisions)
 	}
@@ -117,18 +143,27 @@ func BuildCatalogSnapshotWithOptions(md *MetadataSnapshot, conf *Config, opts Ca
 	return &out
 }
 
-// CatalogSourceRevisions hashes the catalog's inputs per source. Tables hidden
-// from one caller (opts.HiddenTables) are not part of it: every caller gets
-// the same revisions for the same catalog.
+// CatalogSourceRevisions hashes the inputs visible in the catalog view.
 func CatalogSourceRevisions(md *MetadataSnapshot, conf *Config, opts CatalogBuildOptions) map[string]string {
 	opts = catalogBuildOptionsFromConfig(conf, opts)
 	opts.HiddenTables = nil
-	return catalog.SourceRevisions(catalogMetadataSnapshot(catalogVisibleMetadataSnapshot(md, conf, nil)), conf, opts)
+	opts.HiddenColumns = nil
+	return catalog.SourceRevisions(catalogMetadataSnapshot(catalogVisibleMetadataSnapshot(md, conf, opts)), conf, opts)
 }
 
 func catalogBuildOptionsFromConfig(conf *Config, opts CatalogBuildOptions) CatalogBuildOptions {
 	if conf != nil && len(opts.Sources) == 0 {
 		opts.Sources = catalogSourcesFromConfig(conf)
+	}
+	if len(opts.HiddenSources) != 0 {
+		visible := make([]CatalogSource, 0, len(opts.Sources))
+		hidden := stringSet(opts.HiddenSources)
+		for _, source := range opts.Sources {
+			if _, hidden := hidden[strings.ToLower(source.Name)]; !hidden {
+				visible = append(visible, source)
+			}
+		}
+		opts.Sources = visible
 	}
 	return opts
 }
@@ -166,21 +201,25 @@ func catalogSourcesFromConfig(conf *Config) []CatalogSource {
 	return out
 }
 
-func catalogVisibleMetadataSnapshot(md *MetadataSnapshot, conf *Config, hiddenForCaller []string) *MetadataSnapshot {
-	if md == nil || conf == nil {
+func catalogVisibleMetadataSnapshot(md *MetadataSnapshot, conf *Config, opts CatalogBuildOptions) *MetadataSnapshot {
+	if md == nil {
 		return md
 	}
-	hiddenTables := make(map[string]struct{})
-	for _, key := range hiddenForCaller {
-		hiddenTables[strings.ToLower(strings.TrimSpace(key))] = struct{}{}
-	}
-	for _, source := range conf.Sources {
-		if source.CanonicalKind() != sourcecap.KindDatabase {
-			continue
+	hiddenTables := stringSet(opts.HiddenTables)
+	if conf != nil {
+		bySource := make(map[string]SourceAccessConfig)
+		for _, source := range conf.Sources {
+			if source.CanonicalKind() != sourcecap.KindDatabase {
+				continue
+			}
+			access := conf.EffectiveSourceAccess(source)
+			if len(access.AdminTables) != 0 || len(access.BlockedTables) != 0 {
+				bySource[strings.ToLower(source.Name)] = access
+			}
 		}
-		access := conf.EffectiveSourceAccess(source)
 		for _, table := range md.Tables {
-			if !strings.EqualFold(table.DatabaseName, source.Name) {
+			access, ok := bySource[strings.ToLower(table.DatabaseName)]
+			if !ok {
 				continue
 			}
 			if catalogSourceAccessTableListed(access.AdminTables, table) ||
@@ -189,64 +228,79 @@ func catalogVisibleMetadataSnapshot(md *MetadataSnapshot, conf *Config, hiddenFo
 			}
 		}
 	}
-	if len(hiddenTables) == 0 {
+	if len(hiddenTables) == 0 && len(opts.HiddenSources) == 0 && len(opts.HiddenColumns) == 0 {
 		return md
 	}
-
+	hiddenSources := stringSet(opts.HiddenSources)
+	hiddenColumns := stringSet(opts.HiddenColumns)
+	sourceVisible := func(database string) bool {
+		_, hidden := hiddenSources[strings.ToLower(database)]
+		return !hidden
+	}
+	tableVisible := func(database, schema, table string) bool {
+		_, hidden := hiddenTables[catalogMetadataTableKey(database, schema, table)]
+		return !hidden && sourceVisible(database)
+	}
+	columnVisible := func(database, schema, table, column string) bool {
+		_, hidden := hiddenColumns[catalogMetadataColumnKey(catalogMetadataTableKey(database, schema, table), column)]
+		return !hidden && tableVisible(database, schema, table)
+	}
 	out := &MetadataSnapshot{}
-	out.Databases = append(out.Databases, md.Databases...)
-	for _, table := range md.Tables {
-		if _, hidden := hiddenTables[catalogMetadataTableKey(table.DatabaseName, table.SchemaName, table.TableName)]; !hidden {
-			out.Tables = append(out.Tables, table)
+	counts := make(map[string]int)
+	for _, col := range md.Columns {
+		if columnVisible(col.DatabaseName, col.SchemaName, col.TableName, col.ColumnName) {
+			out.Columns = append(out.Columns, col)
+		} else {
+			counts[catalogMetadataTableKey(col.DatabaseName, col.SchemaName, col.TableName)]++
 		}
 	}
-	for _, col := range md.Columns {
-		if _, hidden := hiddenTables[catalogMetadataTableKey(col.DatabaseName, col.SchemaName, col.TableName)]; !hidden {
-			out.Columns = append(out.Columns, col)
+	for _, db := range md.Databases {
+		if sourceVisible(db.Name) {
+			out.Databases = append(out.Databases, db)
 		}
+	}
+	for _, table := range md.Tables {
+		if !tableVisible(table.DatabaseName, table.SchemaName, table.TableName) {
+			continue
+		}
+		if count := counts[catalogMetadataTableKey(table.DatabaseName, table.SchemaName, table.TableName)]; count > 0 {
+			table.ColumnCount = max(0, table.ColumnCount-count)
+			var keys []string
+			for pk := range strings.SplitSeq(table.PrimaryKey, ",") {
+				if columnVisible(table.DatabaseName, table.SchemaName, table.TableName, pk) {
+					keys = append(keys, pk)
+				}
+			}
+			table.PrimaryKey = strings.Join(keys, ",")
+		}
+		out.Tables = append(out.Tables, table)
 	}
 	for _, rel := range md.Relationships {
-		fromHidden := catalogMetadataTableHidden(hiddenTables, rel.FromDatabaseName, rel.FromSchemaName, rel.FromTableName)
-		toHidden := catalogMetadataTableHidden(hiddenTables, rel.ToDatabaseName, rel.ToSchemaName, rel.ToTableName)
-		if !fromHidden && !toHidden {
+		if columnVisible(rel.FromDatabaseName, rel.FromSchemaName, rel.FromTableName, rel.FromColumnName) &&
+			columnVisible(rel.ToDatabaseName, rel.ToSchemaName, rel.ToTableName, rel.ToColumnName) {
 			out.Relationships = append(out.Relationships, rel)
 		}
 	}
 	for _, fn := range md.Functions {
-		if _, hidden := hiddenTables[catalogMetadataTableKey(fn.DatabaseName, fn.SchemaName, fn.Name)]; !hidden {
+		if tableVisible(fn.DatabaseName, fn.SchemaName, fn.Name) {
 			out.Functions = append(out.Functions, fn)
 		}
 	}
 	for _, idx := range md.Indexes {
-		if _, hidden := hiddenTables[catalogMetadataTableKey(idx.DatabaseName, idx.SchemaName, idx.TableName)]; !hidden {
+		if columnVisible(idx.DatabaseName, idx.SchemaName, idx.TableName, idx.ColumnName) {
 			out.Indexes = append(out.Indexes, idx)
+		}
+	}
+	for _, op := range md.APIOperations {
+		if sourceVisible(op.SourceName) {
+			out.APIOperations = append(out.APIOperations, op)
 		}
 	}
 	return out
 }
 
-// catalogHiddenForEveryone reports whether a source's admin_tables or
-// blocked_tables leave the table out of every caller's catalog.
-func catalogHiddenForEveryone(conf *Config, database, schema, table string) bool {
-	if conf == nil {
-		return false
-	}
-	md := MetadataTable{DatabaseName: database, SchemaName: schema, TableName: table}
-	for _, source := range conf.Sources {
-		if source.CanonicalKind() != sourcecap.KindDatabase || !strings.EqualFold(source.Name, database) {
-			continue
-		}
-		access := conf.EffectiveSourceAccess(source)
-		if catalogSourceAccessTableListed(access.AdminTables, md) || catalogSourceAccessTableListed(access.BlockedTables, md) {
-			return true
-		}
-	}
-	return false
-}
-
-func catalogMetadataTableHidden(hidden map[string]struct{}, database, schema, table string) bool {
-	_, ok := hidden[catalogMetadataTableKey(database, schema, table)]
-	return ok
+func catalogMetadataColumnKey(table, column string) string {
+	return table + ":" + strings.ToLower(strings.TrimSpace(column))
 }
 
 func catalogMetadataTableKey(database, schema, table string) string {

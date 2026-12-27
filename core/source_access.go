@@ -22,6 +22,8 @@ func (gj *graphjinEngine) applySourceAccessRules(dbinfo *sdata.DBInfo, database 
 	}
 
 	access := gj.conf.EffectiveSourceAccess(source)
+	readEnabled := gj.conf.effectiveSourceCapability(source, sourcecap.KeyDataRead)
+	writeEnabled := gj.conf.effectiveSourceCapability(source, sourcecap.KeyDataWrite)
 	roles := sourceAccessRoleNames(gj.conf)
 	adminRoles := stringSet(gj.conf.EffectiveIdentityConfig().AdminRoles)
 	grants := newSourceGrantIndex(source.Name, access)
@@ -91,6 +93,15 @@ func (gj *graphjinEngine) applySourceAccessRules(dbinfo *sdata.DBInfo, database 
 					}
 				}
 				tableGrants[role][i] = grant
+			}
+			if !readEnabled {
+				rt.Query.Block = true
+			}
+			if !writeEnabled {
+				rt.Insert.Block = true
+				rt.Update.Block = true
+				rt.Upsert.Block = true
+				rt.Delete.Block = true
 			}
 			tableRules[role][i] = rt
 		}

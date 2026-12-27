@@ -31,7 +31,9 @@ For multiple servers, set `DEEPORG_STORE` to the same PostgreSQL address and sup
 
 ## Administration
 
-Use **Admin → Setup** to connect sources, choose the model and manage people. The installation database holds the encrypted settings, individual source definitions and compiler permission rules, credentials, local accounts, and memberships. DeepORG assembles the running configuration from those records. [Identity and access](docs/IDENTITY.md) covers verified source identities, account grants and revocation.
+Use **Admin → Setup** to connect sources, choose the model and manage people. The installation database holds encrypted settings, source definitions, compiler rules, manual table and relationship overrides, credentials, local accounts, and memberships. DeepORG assembles the running configuration from those records. [Identity and access](docs/IDENTITY.md) covers verified source identities, account grants and revocation.
+
+In **Setup**, stage table-access changes across databases and select **Apply changes**. The installation settings revision and change comment are recorded with the admin in access history. In **Accounts**, assign labels to grant access to data. Accounts that previously inherited source access need explicit labels.
 
 Run `deeporg config export` with the same environment as the server. It prints YAML with `gjsecret://` references for source credentials. Keep the output private. It can still contain internal addresses, access rules and other sensitive settings.
 
@@ -45,7 +47,7 @@ A replacement cannot change the installation address, signing credentials, authe
 
 ## Queries and artifacts
 
-Every installed query runs as a verified member. The account path is `/api/v1/accounts/{account_id}/graphql`. The unprefixed endpoint uses the login’s home account. The server compiles the text supplied on each request. A name neither saves the operation nor restricts what can run. Role permissions, source access, row rules and explicit approvals govern access.
+Every installed query runs as a verified member. The account path is `/api/v1/accounts/{account_id}/graphql`. Use the explicit account path for queries. The server compiles the text supplied on each request. A name neither saves the operation nor restricts what can run. Role permissions, source access, row rules and explicit approvals govern access.
 
 Use `gj_artifacts` to explicitly save a personal query or fragment. Workflows, scheduled queries and verification checks use the same account and owner. Removing a membership stops the background work from continuing under that grant. File connectors still read their configured business data. DeepORG does not scan those files for configuration, scripts or query definitions.
 
@@ -1243,7 +1245,7 @@ Owners can opt in separately for each sent question. Local accounts
 use the current account store. DeepORG checks the account directly
 before running and drops the grant if the account was disabled, removed,
 reset or assigned a different role. Local background reads use the
-local home account.
+selected account membership.
 
 For an external identity provider, the operator can supply an explicit
 binding at the top level of the server configuration.

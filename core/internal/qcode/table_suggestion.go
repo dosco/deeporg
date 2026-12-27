@@ -78,6 +78,12 @@ func (co *Compiler) TableHidden(role string, t sdata.DBTable) bool {
 	return co.hiddenFromRole(role, t.Name, t, QTQuery)
 }
 
+// ReadColumnVisible reports whether a column can appear in read metadata.
+func (co *Compiler) ReadColumnVisible(role string, t sdata.DBTable, col sdata.DBColumn) bool {
+	rule := co.getRole(role, t.Schema, t.Name, t.Name)
+	return !col.Blocked && rule.columnAllowed(&QCode{SType: QTQuery}, col.Name)
+}
+
 // findReadable looks a table up the way a root does, and reports a table role
 // may not read as not found, with the same error a missing name gets.
 func (co *Compiler) findReadable(role, name string) (sdata.DBTable, error) {

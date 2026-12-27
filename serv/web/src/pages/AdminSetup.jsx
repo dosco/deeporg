@@ -51,7 +51,7 @@ const AdminSetup = () => {
     return <DataErrorState error={details.error} />;
   }
 
-  const { databases = [], model = {}, people = [], invites = [], roles = [] } = details.data || {};
+  const { databases = [], model = {}, people = [], invites = [], roles = [], access_revision, access_history = [] } = details.data || {};
   const roleNames = roles.map((role) => role.name);
   return (
     <div className="max-w-3xl">
@@ -60,21 +60,9 @@ const AdminSetup = () => {
       {storeBacked && (
         <section className="soft-card mt-6 p-5 sm:p-6" aria-labelledby="setup-data">
           <h2 id="setup-data" className="font-display text-[1.375rem] leading-tight">Your data</h2>
-          {databases.length === 0 ? (
-            <p className="mt-3 text-sm text-muted-foreground">No database is connected yet.</p>
-          ) : (
-            <ul className="mt-3 grid gap-1.5 text-sm">
-              {databases.map((database) => (
-                <li key={database.name}>
-                  <div className="flex flex-wrap items-baseline gap-x-3">
-                    <span className="font-mono">{database.name}</span>
-                    <span className="text-muted-foreground">{database.type}, {database.tables} {database.tables === 1 ? "table" : "tables"}</span>
-                  </div>
-                  <TableAccess database={database} onSaved={() => queryClient.invalidateQueries()} onRestarted={changed} />
-                </li>
-              ))}
-            </ul>
-          )}
+          <p className="mt-2 text-sm text-muted-foreground">After connecting a source, allow it in Accounts and assign access labels to the people who need it.</p>
+          <InstallationTableAccess databases={databases} revision={access_revision} history={access_history}
+            onSaved={() => queryClient.invalidateQueries()} onRestarted={changed} />
           <div className="mt-4">
             <Button type="button" variant="secondary" onClick={() => setEditing("database")}>
               {databases.length === 0 ? "Connect a database" : "Connect another database"}
@@ -100,7 +88,7 @@ const AdminSetup = () => {
       )}
 
       {storeBacked && databases.length > 0 && (
-        <Roles roles={roles} databases={databases} onSaved={() => queryClient.invalidateQueries()} onRestarted={changed} />
+        <Roles roles={roles} databases={databases} revision={access_revision} onSaved={() => queryClient.invalidateQueries()} onRestarted={changed} />
       )}
 
       <People people={people} invites={invites} roles={roleNames} onChange={() => details.refetch()} />
@@ -109,8 +97,8 @@ const AdminSetup = () => {
 };
 
 const ACCESS_CHOICES = [
-  { value: "everyone", label: "everyone" },
-  { value: "admins", label: "admins only" },
+  { value: "everyone", label: "permitted data roles" },
+  { value: "admins", label: "admin data roles only" },
   { value: "nobody", label: "nobody" },
 ];
 
@@ -119,105 +107,122 @@ function accessSummary(tables) {
   const admins = tables.filter((table) => table.access === "admins").length;
   const nobody = tables.filter((table) => table.access === "nobody").length;
   if (admins === 0 && nobody === 0) {
-    return "Everyone who signs in can read every table.";
+    return "All tables are open to permitted data roles.";
   }
   const parts = [];
   if (admins) {
-    parts.push(`${admins} for admins only`);
+    parts.push(`${admins} for admin data roles only`);
   }
   if (nobody) {
     parts.push(`${nobody} for nobody`);
   }
-  return `${parts.join(", ")}. Everyone can read the rest.`;
+  return `${parts.join(", ")}. Permitted data roles can read the rest.`;
 }
 
-// TableAccess lets the admin choose who can read each table of a database:
-// everyone who signs in, admins only, or nobody. The server enforces the
-// choice for every query. A table that is not for everyone is also left out
-// of the catalog the agent reads, so the agent does not use it for anyone.
-// The running server takes the change at once. If it could not, it restarts
-// to load it, and the page waits for it to come back.
-function TableAccess({ database, onSaved, onRestarted }) {
-  const tables = database.table_list || [];
-  const [open, setOpen] = React.useState(false);
-  const [choice, setChoice] = React.useState({});
+// Stage table visibility from every database against one settings revision.
+function InstallationTableAccess({ databases, revision, history, onSaved, onRestarted }) {
+  const [draft, setDraft] = React.useState({});
+  const [baseRevision, setBaseRevision] = React.useState();
+  const [comment, setComment] = React.useState("");
   const [pending, setPending] = React.useState(false);
   const [error, setError] = React.useState("");
+  const changes = Object.entries(draft).map(([database, tables]) => ({ database, tables }));
 
-  if (tables.length === 0) {
-    return null;
+  function stage(database, tables) {
+    if (!changes.length) setBaseRevision(revision);
+    setDraft((current) => {
+      const next = { ...current };
+      if (tables) next[database] = tables;
+      else delete next[database];
+      return next;
+    });
   }
-  const current = (table) => choice[table.name] ?? table.access;
-  const changedAny = tables.some((table) => current(table) !== table.access);
 
-  async function save(event) {
-    event.preventDefault();
-    if (pending || !changedAny) {
-      return;
-    }
+  async function apply() {
     setPending(true);
     setError("");
     try {
-      const hidden = {};
-      for (const table of tables) {
-        if (current(table) !== "everyone") {
-          hidden[table.name] = current(table);
-        }
-      }
-      const reply = await saveTableAccess(database.name, hidden);
+      const reply = await saveTableAccess(baseRevision || revision, changes, comment);
       if (reply.restarting) {
         await waitForRestart({ boot: reply.boot, restarting: true });
         onRestarted?.();
         return;
       }
-      setOpen(false);
-      setChoice({});
-      setPending(false);
+      setDraft({});
+      setBaseRevision(undefined);
+      setComment("");
       onSaved?.();
     } catch (err) {
-      setError(errorText(err, "The change could not be saved."));
+      setError(errorText(err, "The access changes could not be saved."));
+    } finally {
       setPending(false);
     }
   }
 
-  const quiet = "text-muted-foreground underline underline-offset-4 hover:text-foreground";
-  if (!open) {
-    return (
-      <p className="mt-1.5 flex flex-wrap items-baseline gap-x-3 text-muted-foreground">
-        <span>{accessSummary(tables)}</span>
-        <button type="button" className={quiet} aria-label={`Choose who can read each table of ${database.name}`} onClick={() => setOpen(true)}>
-          Change
-        </button>
-      </p>
-    );
-  }
-  return (
-    <form className="mt-3 grid max-w-md gap-3" onSubmit={save} aria-label={`Who can read each table of ${database.name}`}>
-      <p className="text-muted-foreground">Choose who can read each table. The agent only uses tables that are open to everyone.</p>
-      <ul className="grid gap-2">
-        {tables.map((table) => (
-          <li key={table.name} className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-4">
-            <span className="truncate font-mono">{table.name}</span>
-            <Select aria-label={`Who can read ${table.name}`} className="w-40" value={current(table)} disabled={pending} onChange={(event) => setChoice((previous) => ({ ...previous, [table.name]: event.target.value }))}>
-              {ACCESS_CHOICES.map((option) => (
-                <option key={option.value} value={option.value}>{option.label}</option>
-              ))}
-            </Select>
-          </li>
-        ))}
-      </ul>
-      {error && <p role="alert" className="text-destructive">{error}</p>}
-      <div className="flex flex-wrap items-center gap-4">
-        <Button type="submit" variant="secondary" disabled={!changedAny || pending}>
-          {pending ? "Saving…" : "Save"}
-        </Button>
-        <button type="button" className={quiet} disabled={pending} onClick={() => { setOpen(false); setChoice({}); setError(""); }}>
-          Cancel
-        </button>
-        <span className="text-xs text-muted-foreground">The change takes effect as soon as you save it.</span>
+  if (!databases.length) return <p className="mt-3 text-sm text-muted-foreground">No database is connected yet.</p>;
+  return <div className="mt-3 grid gap-3 text-sm">
+    <ul className="grid gap-2">
+      {databases.map((database) => <li key={database.name}>
+        <div className="flex flex-wrap items-baseline gap-x-3">
+          <span className="font-mono">{database.name}</span>
+          <span className="text-muted-foreground">{database.type}, {database.tables} {database.tables === 1 ? "table" : "tables"}</span>
+        </div>
+        <TableAccess database={database} draft={draft[database.name]} pending={pending}
+          onChange={(tables) => stage(database.name, tables)} />
+      </li>)}
+    </ul>
+    {changes.length > 0 && <div className="grid gap-2">
+      <label className="grid gap-1">Change comment
+        <Input value={comment} maxLength={1000} onChange={(event) => setComment(event.target.value)} />
+      </label>
+      <div className="flex gap-2">
+        <Button onClick={apply} disabled={pending}>{pending ? "Applying…" : "Apply changes"}</Button>
+        <Button variant="ghost" disabled={pending} onClick={() => { setDraft({}); setBaseRevision(undefined); setComment(""); setError(""); }}>Discard draft</Button>
       </div>
-    </form>
-  );
+    </div>}
+    {error && <p role="alert" className="text-destructive">{error}</p>}
+    {history.length > 0 && <details>
+      <summary>Installation access history</summary>
+      <ul className="space-y-1">
+        {history.map((event) => <li key={event.revision}>
+          {new Date(event.created_at).toLocaleString()} · User {event.user_id} · {event.role || event.sources?.join(", ")}
+          {event.comment && <p>{event.comment}</p>}
+        </li>)}
+      </ul>
+    </details>}
+  </div>;
+}
+
+function TableAccess({ database, draft, pending, onChange }) {
+  const tables = database.table_list || [];
+  const [open, setOpen] = React.useState(false);
+  if (!tables.length) return null;
+
+  function change(name, access) {
+    const next = Object.fromEntries(tables.map((table) => [
+      table.name, table.name === name ? access : (draft ? draft[table.name] || "everyone" : table.access),
+    ]));
+    const changed = tables.some((table) => next[table.name] !== table.access);
+    onChange(changed ? Object.fromEntries(Object.entries(next).filter(([, value]) => value !== "everyone")) : undefined);
+  }
+
+  return <div className="mt-1.5 grid gap-2">
+    <div className="flex flex-wrap gap-x-3 text-muted-foreground">
+      <span>{accessSummary(tables)}{draft && " Changes staged."}</span>
+      <button type="button" aria-label={`Choose who can read each table of ${database.name}`}
+        className="underline underline-offset-4" onClick={() => setOpen(!open)}>{open ? "Close" : "Change"}</button>
+    </div>
+    {open && <ul className="grid max-w-md gap-2">
+      {tables.map((table) => <li key={table.name} className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-4">
+        <span className="truncate font-mono">{table.name}</span>
+        <Select aria-label={`Who can read ${table.name}`} className="w-40" disabled={pending}
+          value={draft ? draft[table.name] || "everyone" : table.access}
+          onChange={(event) => change(table.name, event.target.value)}>
+          {ACCESS_CHOICES.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
+        </Select>
+      </li>)}
+    </ul>}
+  </div>;
 }
 
 // roleLabel says in words what a person's role lets them do.
@@ -320,7 +325,7 @@ function ruleSummary(rule) {
 // one. A role has a rule for each table everyone may read: all of it, only
 // the rows where a column has a value or the person's own email, or none of
 // it. Admins read everything whatever the roles say.
-function Roles({ roles, databases, onSaved, onRestarted }) {
+function Roles({ roles, databases, revision, onSaved, onRestarted }) {
   // editing is "" (the list), "new", or the name of the role being changed.
   const [editing, setEditing] = React.useState("");
   const [removing, setRemoving] = React.useState("");
@@ -351,6 +356,7 @@ function Roles({ roles, databases, onSaved, onRestarted }) {
         <RoleEditor
           role={role}
           databases={databases}
+          revision={revision}
           onCancel={() => setEditing("")}
           onSaved={() => { setEditing(""); onSaved?.(); }}
           onRestarted={onRestarted}
@@ -426,7 +432,9 @@ function Roles({ roles, databases, onSaved, onRestarted }) {
 
 // RoleEditor names a new role, or changes an existing one, and sets its rule
 // for each table everyone may read.
-function RoleEditor({ role, databases, onCancel, onSaved, onRestarted }) {
+function RoleEditor({ role, databases, revision, onCancel, onSaved, onRestarted }) {
+  const [version] = React.useState(revision);
+  const [comment, setComment] = React.useState("");
   const [name, setName] = React.useState(role?.name || "");
   const [rules, setRules] = React.useState(() => {
     const out = {};
@@ -475,7 +483,7 @@ function RoleEditor({ role, databases, onCancel, onSaved, onRestarted }) {
         ...(rule.access === "matching" && { column: rule.column, equals: rule.equals, value: rule.equals === "value" ? rule.value : "" }),
         ...(rule.access !== "hidden" && rule.blocked_operations?.length && { blocked_operations: rule.blocked_operations }),
       }));
-      const reply = await saveRole(name.trim(), list);
+      const reply = await saveRole(name.trim(), list, version, comment);
       if (reply.restarting) {
         await waitForRestart({ boot: reply.boot, restarting: true });
         onRestarted?.();
@@ -586,10 +594,13 @@ function RoleEditor({ role, databases, onCancel, onSaved, onRestarted }) {
         </div>
         );
       })}
+      <label className="grid max-w-xs gap-1.5">Change comment
+        <Input value={comment} maxLength={1000} onChange={(event) => setComment(event.target.value)} disabled={pending} />
+      </label>
       {error && <p role="alert" className="text-destructive">{error}</p>}
       <div className="flex flex-wrap items-center gap-4">
         <Button type="submit" variant="secondary" disabled={pending || !name.trim()}>
-          {pending ? "Saving…" : role ? "Save" : "Make the role"}
+          {pending ? "Saving…" : role ? "Apply changes" : "Make the role"}
         </Button>
         <button type="button" className={quiet} disabled={pending} onClick={onCancel}>
           Cancel

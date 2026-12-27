@@ -95,7 +95,12 @@ func BenchmarkCatalogRowsFromCards(b *testing.B) {
 }
 
 func TestGraphQLControlPlaneCatalogQuery(t *testing.T) {
-	svc := newControlPlaneGraphQLTestService(t, MCPConfig{}, createSQLiteDBFile(t, "app.sqlite3", true))
+	dbPath := createSQLiteDBFile(t, "app.sqlite3", true)
+	svc := newControlPlaneGraphQLTestServiceWithConfig(t, MCPConfig{}, dbPath, func(conf *Config) {
+		// This fixture has no account ID column. Exercise the success path
+		// with a source policy that makes it readable to the caller.
+		conf.Core.Sources[0].Access.Read = core.AccessModeAuthenticated
+	})
 
 	res, err := svc.gj().GraphQL(sourceModeUserTestContext(), `query {
 		gj_catalog(search: "users", where: { kind: { eq: "table" } }, order_by: { search_rank: desc }, limit: 5) {
@@ -133,6 +138,17 @@ func TestGraphQLControlPlaneCatalogQuery(t *testing.T) {
 	}
 	if out.Items[0].Score <= 0 {
 		t.Fatalf("expected positive search score, got %+v", out.Items[0])
+	}
+}
+
+func TestGraphQLControlPlaneCatalogSearchOmitsUnreadableTables(t *testing.T) {
+	svc := newControlPlaneGraphQLTestService(t, MCPConfig{}, createSQLiteDBFile(t, "app.sqlite3", true))
+	ctx := sourceModeUserTestContext()
+	res, err := svc.gj().GraphQL(ctx, `query {
+		gj_catalog(search: "users", where: {kind: {eq: "table"}}) { id }
+	}`, nil, nil)
+	if err != nil || string(res.Data) != `{"gj_catalog":[]}` {
+		t.Fatalf("search should not reveal a table excluded by the account row policy: %+v, %v", res, err)
 	}
 }
 

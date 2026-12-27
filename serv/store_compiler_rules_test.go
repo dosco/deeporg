@@ -34,6 +34,16 @@ sources:
 roles:
   - name: analysts
     comment: Reviews invoices
+tables:
+  - name: invoices
+    source: ops
+    read_only: true
+relationships:
+  - from: ops.invoices.customer_id
+    to: ops.customers.id
+functions:
+  - name: revenue
+    return_type: numeric
 `
 	version, err := writeStoredConfigIfVersion(ctx, st, testSealKey, doc, storedConfigNoVersion)
 	if err != nil {
@@ -58,8 +68,10 @@ roles:
 	if err != nil {
 		t.Fatal(err)
 	}
-	if config["roles"] != nil || config["sources"] != nil {
-		t.Fatal("source definitions or permissions were also stored in the general config document")
+	for _, section := range []string{"roles", "sources", "tables", "relationships", "functions"} {
+		if config[section] != nil {
+			t.Fatalf("%s was also stored in the general config document", section)
+		}
 	}
 	restored, got, err := readStoredConfigWithVersion(ctx, st, testSealKey)
 	if err != nil || got != version {
@@ -76,6 +88,9 @@ roles:
 	equal := func(a, b any) bool { return mustMarshalString(a) == mustMarshalString(b) }
 	if !equal(before.Core.Roles, after.Core.Roles) || !equal(before.Core.Sources[0].Access, after.Core.Sources[0].Access) {
 		t.Fatalf("compiler rules changed during reconstruction: %s", restored)
+	}
+	if !sameStoredSettings(doc, restored) {
+		t.Fatalf("the exported document lost compiler settings: %s", restored)
 	}
 	if _, err := writeStoredConfigIfVersion(ctx, st, testSealKey, `roles: []`, "999"); err != ErrStoredConfigChanged {
 		t.Fatalf("stale update should not touch policy rules: %v", err)

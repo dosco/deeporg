@@ -51,7 +51,7 @@ func BenchmarkWorkspaceAccess5000Tables(b *testing.B) {
 	}
 	members := make([]workspaceMembership, 0, accounts)
 	for i := range accounts {
-		account, err := d.create(ctx, principal, fmt.Sprintf("Account %03d", i), true)
+		account, err := d.create(ctx, principal, fmt.Sprintf("Account %03d", i))
 		if err != nil {
 			b.Fatal(err)
 		}

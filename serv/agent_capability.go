@@ -37,7 +37,7 @@ func (s *graphjinService) agentCapabilityProfile(ctx context.Context) *gjagent.C
 	}
 	return &gjagent.CapabilityProfile{
 		RoleClass:             mp.RoleClass,
-		Admin:                 s.callerIsAdmin(ctx),
+		Admin:                 s.installationAdmin(ctx),
 		Authenticated:         mp.Authenticated,
 		Mode:                  mp.Mode,
 		CatalogRevision:       mp.CatalogRevision,

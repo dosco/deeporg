@@ -59,6 +59,7 @@ type storedConfigRecord struct {
 	sources           []storedSourceDefinition
 	CompilerRuleCount int `json:"compiler_rule_count,omitempty"`
 	roles             []storedCompilerRule
+	accessAudit       *installationAccessAudit
 	// The sealed document holds references. Its separately encrypted values
 	// travel with the same database version and compare-and-swap.
 	Credentials map[string]string `json:"credentials,omitempty"`

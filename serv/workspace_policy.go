@@ -39,9 +39,9 @@ type workspaceTeam struct {
 type workspacePolicy struct {
 	Version       string                 `json:"version"`
 	Description   string                 `json:"description"`
-	Restricted    bool                   `json:"restricted"`
 	SourceCeiling map[string]bool        `json:"source_ceiling"`
 	LabelRoles    []string               `json:"label_roles"`
+	DefaultLabel  string                 `json:"default_label"`
 	Labels        []workspaceAccessLabel `json:"labels"`
 	Assignments   map[string]string      `json:"assignments"`
 	Teams         []workspaceTeam        `json:"teams"`
@@ -58,7 +58,7 @@ type workspacePolicyScope struct {
 
 func emptyWorkspacePolicy() workspacePolicy {
 	return workspacePolicy{
-		Version: "0", Labels: []workspaceAccessLabel{}, Assignments: map[string]string{}, Teams: []workspaceTeam{},
+		Version: "0", SourceCeiling: map[string]bool{}, Labels: []workspaceAccessLabel{}, Assignments: map[string]string{}, Teams: []workspaceTeam{},
 	}
 }
 
@@ -70,7 +70,7 @@ func (d *workspaceDirectory) currentPolicy(ctx context.Context, account int64) (
 
 var errWorkspacePolicyConflict = errors.New("account access changed; refresh and try again")
 var errWorkspaceTeamArchived = errors.New("archive a team to retire it; team IDs cannot be reused")
-var errWorkspacePolicyCeiling = errors.New("an installation admin must set the account source ceiling, label roles and enforcement")
+var errWorkspacePolicyCeiling = errors.New("an installation admin must set the account source ceiling and allowed data roles")
 var errWorkspaceLabelCeiling = errors.New("a label must stay within the account's allowed sources and data roles")
 
 func (d *workspaceDirectory) savePolicy(ctx context.Context, account, actor int64, p workspacePolicy) (workspacePolicy, error) {
@@ -103,9 +103,7 @@ func (d *workspaceDirectory) editAccessWith(ctx context.Context, account int64, 
 				return err
 			}
 			if actor.membershipID != 0 {
-				if candidate.Restricted != current.Restricted || (candidate.SourceCeiling == nil) != (current.SourceCeiling == nil) ||
-					!maps.Equal(candidate.SourceCeiling, current.SourceCeiling) || !slices.Equal(candidate.LabelRoles, current.LabelRoles) ||
-					(current.SourceCeiling == nil && mustMarshalString(candidate.Labels) != mustMarshalString(current.Labels)) {
+				if !maps.Equal(candidate.SourceCeiling, current.SourceCeiling) || !slices.Equal(candidate.LabelRoles, current.LabelRoles) {
 					return errWorkspacePolicyCeiling
 				}
 				for _, l := range candidate.Labels {
@@ -132,7 +130,7 @@ func (d *workspaceDirectory) editAccessWith(ctx context.Context, account int64, 
 			changes = append(membershipChanges, changes...)
 			if len(changes) == 0 {
 				// Preserve the revision and avoid adding history for a no-op.
-				if err := d.setAccessHeader(ctx, tx, account, current.Version, current.Restricted, current.SourceCeiling != nil); err != nil {
+				if err := d.setAccessHeader(ctx, tx, account, current.Version); err != nil {
 					return err
 				}
 				saved = current
@@ -149,6 +147,9 @@ func (d *workspaceDirectory) editAccessWith(ctx context.Context, account int64, 
 }
 
 func (s *graphjinService) validAccessRole(role string) bool {
+	if role == workspaceIdentityRole {
+		return true
+	}
 	if role == "user" {
 		return !s.configuredAdminRole(role)
 	}
@@ -189,6 +190,9 @@ func (s *graphjinService) validateWorkspacePolicy(p workspacePolicy, active []wo
 			return err
 		}
 	}
+	if p.DefaultLabel != "" && !labels[p.DefaultLabel] {
+		return errors.New("choose an existing default access label")
+	}
 	for id, label := range p.Assignments {
 		if !members[id] || !labels[label] {
 			return errors.New("assign an existing access label to an active member")
@@ -228,16 +232,10 @@ func (s *graphjinService) validateWorkspaceSources(sources map[string]bool) erro
 }
 
 func (p workspacePolicy) allowsLabel(label workspaceAccessLabel) bool {
-	if p.SourceCeiling == nil {
-		return true
-	}
 	return slices.Contains(p.LabelRoles, label.Role) && maps.Equal(label.Sources, p.labelSources(label))
 }
 
 func (p workspacePolicy) labelSources(label workspaceAccessLabel) map[string]bool {
-	if p.SourceCeiling == nil {
-		return label.Sources
-	}
 	out := make(map[string]bool, len(label.Sources))
 	for source, requestedWrite := range label.Sources {
 		if canWrite, ok := p.SourceCeiling[source]; ok {
@@ -250,9 +248,6 @@ func (p workspacePolicy) labelSources(label workspaceAccessLabel) map[string]boo
 // A narrower installation ceiling retires grants permanently. Expanding the
 // ceiling later shouldn't silently put removed grants back on an old label.
 func (p *workspacePolicy) clampLabels() {
-	if p.SourceCeiling == nil {
-		return
-	}
 	labels := make([]workspaceAccessLabel, 0, len(p.Labels))
 	kept := make(map[string]bool, len(p.Labels))
 	for _, label := range p.Labels {
@@ -263,6 +258,9 @@ func (p *workspacePolicy) clampLabels() {
 		}
 	}
 	p.Labels = labels
+	if !kept[p.DefaultLabel] {
+		p.DefaultLabel = ""
+	}
 	p.Assignments = maps.Clone(p.Assignments)
 	for membership, label := range p.Assignments {
 		if !kept[label] {
@@ -289,6 +287,10 @@ func (s *graphjinService) attachWorkspacePolicy(ctx context.Context, member work
 	return s.scopeWorkspacePolicy(ctx, member, false)
 }
 
+// A label can explicitly delegate to the compiler's existing identity role
+// selector. The account's delegated roles bound the result.
+const workspaceIdentityRole = "@identity"
+
 func (s *graphjinService) scopeWorkspacePolicy(ctx context.Context, member workspaceMembership, serviceIdentity bool) context.Context {
 	d := s.workspaceDirectory
 	if d == nil || member.ID == 0 {
@@ -296,21 +298,28 @@ func (s *graphjinService) scopeWorkspacePolicy(ctx context.Context, member works
 	}
 	h, label, role, err := d.currentRoleLabel(ctx, d.db, member)
 	if err != nil {
-		h = accessHeader{restricted: 1}
+		h = accessHeader{}
 	}
 	if label == "" || !s.validAccessRole(role) {
 		label, role = "", accountRoleUser
 	}
-	sources, err := d.memberSources(ctx, member, h, label)
+	sources, err := d.memberSources(ctx, member, label)
 	if err != nil {
 		h.version = ""
 		sources = map[string]bool{}
 	}
-	var fixedRole string
+	fixedRole := role
+	var allowedRoles []string
 	if serviceIdentity {
 		fixedRole, _ = ctx.Value(core.UserRoleKey).(string)
-	} else if h.restricted != 0 {
-		fixedRole = role
+	} else if role == workspaceIdentityRole {
+		fixedRole = ""
+		allowedRoles, err = accessRows(ctx, d.db, d.bind(`SELECT role_name FROM {labelRoles} WHERE account_id=?`), scanAccessText, member.ID)
+		if err != nil {
+			h.version = ""
+			sources = map[string]bool{}
+		}
+		allowedRoles = slices.DeleteFunc(allowedRoles, func(role string) bool { return role == workspaceIdentityRole || !s.validAccessRole(role) })
 	}
 	var once sync.Once
 	var teams []workspaceTeam
@@ -319,7 +328,12 @@ func (s *graphjinService) scopeWorkspacePolicy(ctx context.Context, member works
 		return teams
 	}}
 	ctx = context.WithValue(ctx, workspacePolicyKey{}, scope)
-	return core.WithRequestAccess(ctx, core.RequestAccess{Role: fixedRole, Sources: sources, Version: h.version, Current: func(check context.Context, revision string) bool {
+	configVersion := s.conf().storeVersion
+	managementRole, _ := ctx.Value(installationAuthorityKey{}).(string)
+	if serviceIdentity {
+		managementRole = ""
+	}
+	return core.WithRequestAccess(ctx, core.RequestAccess{Role: fixedRole, AllowedRoles: allowedRoles, ManagementRole: managementRole, Sources: sources, Version: h.version, Current: func(check context.Context, revision string) bool {
 		_, err := storeWithBusyRetry(check, d.dbType, func() (int, error) {
 			var active int
 			err := d.db.QueryRowContext(check, d.bind(`SELECT 1 FROM {members} m LEFT JOIN {access} p
@@ -327,7 +341,14 @@ func (s *graphjinService) scopeWorkspacePolicy(ctx context.Context, member works
     AND COALESCE(p.version,'0')=?`), member.MembershipID, member.ID, member.Role, revision).Scan(&active)
 			return active, err
 		})
-		return err == nil
+		if err != nil {
+			return false
+		}
+		if configVersion != "" && s.accounts != nil && s.accounts.store != nil {
+			currentVersion, err := storedConfigVersion(check, s.accounts.store)
+			return err == nil && currentVersion == configVersion
+		}
+		return true
 	}})
 }
 
@@ -347,10 +368,10 @@ func (s *graphjinService) configuredWorkspaceRole(ctx context.Context, member wo
 	if err != nil {
 		return "", true
 	}
-	if got.header.restricted == 0 {
-		return "", false
-	}
 	if got.label != "" && s.validAccessRole(got.role) {
+		if got.role == workspaceIdentityRole {
+			return "", false
+		}
 		return got.role, true
 	}
 	return accountRoleUser, true

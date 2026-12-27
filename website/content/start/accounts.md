@@ -41,17 +41,17 @@ Use the switcher to choose where a routine runs. Its reviewer and report recipie
 
 In **Accounts**, choose an account and open **Account access and teams**. An installation admin can set the account's source ceiling. Choose which sources the account can read and where it can also write. Then choose the data roles the account admin can use in access labels. The ceiling applies to everyone in the account, including its admins and background routines.
 
-An empty ceiling blocks all source access. An account without a ceiling uses the installation's source rules. DeepORG starts new accounts created in the console with an empty ceiling and requires access labels. You can set a ceiling for an existing account even if it does not require labels.
+A new account starts with an empty ceiling. After connecting a database, allow the source in the account and assign a label to the people who need it.
 
 ## Give members an access label
 
-After the installation admin sets the ceiling, an account admin can define labels and assign them to active members of that account. Each label uses one of the delegated data roles and can narrow the account's source access further. An account that inherits installation source rules uses labels defined by the installation admin.
+After the installation admin sets the ceiling, an account admin can define labels and assign them to active members of that account. Each label uses one of the delegated data roles and can narrow the account's source access further. If you use a role query or identity-provider roles, the installation admin can delegate **Verified identity roles**. DeepORG checks the resolved roles against the data roles already delegated to the account.
 
 For example, create an **Operations analyst** label with **Read** for Billing and Finance and **Read and write** for Ops. In **Setup → Roles**, open **Write restrictions for tickets** on the data role. Block insert, upsert, and delete to leave the ticket updates allowed by the Ops source. Hide any Ops tables Casey should have no access to, or block all four write operations on tables Casey should only read. Assign the label to Casey in this account. Casey can have a different label in another account.
 
-A label applies the selected data role together with the account and label source limits. Database rules still decide which tables, rows, columns, and operations are available. When labels are required, a member without a label can still use permitted account features such as Inbox and reviews. They have no source data access.
+A label applies the selected data role together with the account and label source limits. Database rules still decide which tables, rows, columns, and operations are available. Members without a label can still use permitted account features such as Inbox and reviews. Source data requires an assigned label.
 
-Each member has one label per account. Lowering the account's source ceiling removes excess grants from existing labels. Removing a delegated data role clears the labels that used it and their assignments. Increasing the ceiling later leaves those removed grants revoked. If you remove and re-add a member, assign the label again to their new membership.
+Each member has one label per account. Lowering the account's source ceiling removes excess grants from existing labels. Removing a delegated data role clears the labels that used it and their assignments. Increasing the ceiling later leaves those removed grants revoked. Set a default label to assign it automatically when someone joins. An explicit assignment can override it. Removing a member revokes their assigned label. Adding them again starts a new membership with the current default or the label you select.
 
 ## Create teams and choose reviewers
 
@@ -72,7 +72,7 @@ Send the same session cookie or verified bearer token you already use. List the 
 | Operation | Endpoint |
 | --- | --- |
 | List your accounts | `GET /api/v1/accounts` |
-| Create a restricted account as installation admin | `POST /api/v1/accounts` with `{"name":"Finance","restricted":true}` |
+| Create an account as installation admin | `POST /api/v1/accounts` with `{"name":"Finance"}` |
 | List members as account or installation admin | `GET /api/v1/accounts/{id}/account-members` |
 | Add or change membership | `POST /api/v1/accounts/{id}/account-members?user_id={user_id}&role=member` (or `role=admin`) |
 | Remove a member | `DELETE /api/v1/accounts/{id}/account-members?user_id={user_id}` |
@@ -85,7 +85,7 @@ Send the same session cookie or verified bearer token you already use. List the 
 | Read notices across accounts | `GET /api/v1/inbox/notifications` |
 | Open or mark an Inbox item | Use its `workspace_id` in `/api/v1/accounts/{id}/notifications/…` |
 
-To save access through the API, fetch the account-access view first. Submit a patch with its current `policy.version`, the changes to apply together, and an optional comment. Use `after_user` with the returned `next_after_user` to page through members. Installation admins control `source_ceiling`, `label_roles`, and `restricted`. Use `null` for an inherited ceiling or `{}` to block all sources. In a ceiling or label, a source value of `false` permits reads and `true` also permits eligible writes. Omit a source to exclude it. Assign labels and team permissions using each member’s `membership_id`. Saving with an outdated version returns a conflict so changes made in another tab are preserved.
+To save access through the API, fetch the account-access view first. Submit a patch with its current `policy.version`, the changes to apply together, and an optional comment. Use `after_user` with the returned `next_after_user` to page through members. Installation admins control `source_ceiling` and `label_roles`. Use `{}` to block all sources. Set `default_label` to a label ID or clear it with an empty string. In a ceiling or label, a source value of `false` permits reads and `true` also permits eligible writes. Omit a source to exclude it. Assign labels and team permissions using each member’s `membership_id`. Saving with an outdated version returns a conflict so changes made in another tab are preserved.
 
 Authenticated GraphQL subscriptions on a server with accounts use server-sent events. Include the account ID in API and MCP requests so the request always targets the intended account. The unprefixed work endpoints are available when you have only ever belonged to one account and still have access. Opening an item from Inbox uses the account that sent it.
 

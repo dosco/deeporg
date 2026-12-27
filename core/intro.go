@@ -202,6 +202,7 @@ type Introspection struct {
 	result                  IntroResult
 	visibleOpenAPIMutations map[string]bool
 	tableVisible            func(sdata.DBTable, string) bool
+	metadata                *metadataVisibility
 	database                string
 }
 
@@ -214,10 +215,10 @@ func (gj *graphjinEngine) introQuery() (result json.RawMessage, err error) {
 }
 
 func (gj *graphjinEngine) introQueryForContext(ctx context.Context) (json.RawMessage, error) {
-	if gj == nil || gj.openapiRuntime == nil && !HasSourceAccessRestriction(ctx) {
-		return gj.getIntroResult()
+	visibility := gj.metadataVisibility(ctx)
+	if !visibility.allowed {
+		return nil, fmt.Errorf("data role is unavailable in the selected account")
 	}
-	role, _ := gj.initialRequestRole(ctx)
 	visible := make(map[string]bool)
 	for _, runtime := range gj.openapiRuntime.AllSpecs() {
 		if runtime == nil || runtime.Spec() == nil {
@@ -226,41 +227,26 @@ func (gj *graphjinEngine) introQueryForContext(ctx context.Context) (json.RawMes
 		for i := range runtime.Spec().Operations {
 			op := &runtime.Spec().Operations[i]
 			if op.Mode == openapi.OpModeMutation {
-				visible[op.ExposeAs] = gj.conf.authorizeOpenAPIOperation(ctx, op, role).Allowed
+				visible[op.ExposeAs] = gj.conf.authorizeOpenAPIOperation(ctx, op, visibility.role).Allowed
 			}
 		}
 	}
-	return gj.introQueryScoped(ctx, visible)
+	return gj.introQueryScoped(ctx, visible, &visibility)
 }
 
 func (gj *graphjinEngine) introQueryWithVisibleOpenAPIMutations(visible map[string]bool) (json.RawMessage, error) {
-	return gj.introQueryScoped(context.Background(), visible)
+	return gj.introQueryScoped(context.Background(), visible, nil)
 }
 
-func (gj *graphjinEngine) introQueryScoped(ctx context.Context, visible map[string]bool) (result json.RawMessage, err error) {
+func (gj *graphjinEngine) introQueryScoped(ctx context.Context, visible map[string]bool, policy *metadataVisibility) (result json.RawMessage, err error) {
 	if !SourceAccessStillCurrent(ctx) {
 		return nil, fmt.Errorf("account source access changed; retry with current access")
 	}
-	role, _ := gj.initialRequestRole(ctx)
 	canSee := func(table sdata.DBTable, dbName string) bool {
-		if !HasSourceAccessRestriction(ctx) {
-			return true
-		}
 		if table.Type == "openapi_mutation" {
 			return visible[table.Name]
 		}
-
-		if table.Database != "" {
-			dbName = table.Database
-		}
-		if dbName == "" {
-			dbName = gj.defaultDB
-		}
-		db := gj.databases[dbName]
-		if db != nil && db.qcodeCompiler != nil && db.qcodeCompiler.TableHidden(role, table) {
-			return false
-		}
-		return gj.requestTableSourceVisible(ctx, dbName, table)
+		return policy == nil || policy.table(dbName, table)
 	}
 	// Initialize the introspection object
 	in := Introspection{
@@ -271,6 +257,7 @@ func (gj *graphjinEngine) introQueryScoped(ctx context.Context, visible map[stri
 		inputValues:             make(map[string]InputValue),
 		visibleOpenAPIMutations: visible,
 		tableVisible:            canSee,
+		metadata:                policy,
 	}
 
 	// Initialize the schema
@@ -372,6 +359,9 @@ func (gj *graphjinEngine) introQueryScoped(ctx context.Context, visible map[stri
 	}
 
 	result, err = json.Marshal(in.result)
+	if err == nil && !SourceAccessStillCurrent(ctx) {
+		return nil, fmt.Errorf("account source access changed during introspection")
+	}
 	return
 }
 
@@ -382,6 +372,15 @@ func (in *Introspection) addTable(table sdata.DBTable, alias string) (err error)
 	}
 	if table.Blocked {
 		return
+	}
+	if table.Type != "openapi_mutation" && in.metadata != nil {
+		visible := make([]sdata.DBColumn, 0, len(table.Columns))
+		for _, col := range table.Columns {
+			if in.metadata.column(in.database, table, col) {
+				visible = append(visible, col)
+			}
+		}
+		table.Columns = visible
 	}
 	if len(table.Columns) == 0 && len(table.Args) == 0 {
 		return

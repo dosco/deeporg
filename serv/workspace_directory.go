@@ -273,11 +273,11 @@ func (d *workspaceDirectory) accounts(ctx context.Context) ([]workspaceAccount, 
 	return out, rows.Err()
 }
 
-func (d *workspaceDirectory) create(ctx context.Context, p workspacePrincipal, name string, restricted bool) (int64, error) {
-	return d.createWithDetails(ctx, p, name, "", restricted, "")
+func (d *workspaceDirectory) create(ctx context.Context, p workspacePrincipal, name string) (int64, error) {
+	return d.createWithDetails(ctx, p, name, "", "")
 }
 
-func (d *workspaceDirectory) createWithDetails(ctx context.Context, p workspacePrincipal, name, description string, restricted bool, comment string) (int64, error) {
+func (d *workspaceDirectory) createWithDetails(ctx context.Context, p workspacePrincipal, name, description, comment string) (int64, error) {
 	key, err := randomURLToken(24)
 	if err != nil {
 		return 0, err
@@ -298,11 +298,11 @@ func (d *workspaceDirectory) createWithDetails(ctx context.Context, p workspaceP
 			if err != nil {
 				return err
 			}
-			if err := d.setAccessHeader(ctx, tx, id, version, restricted, restricted); err != nil {
+			if err := d.setAccessHeader(ctx, tx, id, version); err != nil {
 				return err
 			}
 			return d.appendAccessAudit(ctx, tx, id, version, "account_created", accessAuditActor{userID: p.id, comment: comment},
-				[]accessChange{{Resource: "account", After: map[string]any{"name": name, "description": description, "restricted": restricted}}})
+				[]accessChange{{Resource: "account", After: map[string]any{"name": name, "description": description}}})
 
 		})
 		return id, err
@@ -372,28 +372,36 @@ func (d *workspaceDirectory) setMemberAs(ctx context.Context, account, user int6
 			if err := d.lockMembershipChange(ctx, tx, account, actor.membershipID); err != nil {
 				return err
 			}
-			_, change, err := d.changeMembership(ctx, tx, account, user, role)
+			member, change, err := d.changeMembership(ctx, tx, account, user, role)
 			if err != nil || change.Resource == "" {
-				return err
-			}
-			h, err := d.accessHeader(ctx, tx, account)
-			if err != nil {
 				return err
 			}
 			version, err := randomURLToken(18)
 			if err != nil {
 				return err
 			}
-			if err := d.setAccessHeader(ctx, tx, account, version, h.restricted != 0, h.capped != 0); err != nil {
+			if err := d.setAccessHeader(ctx, tx, account, version); err != nil {
 				return err
 			}
 			action := "membership_changed"
+			changes := []accessChange{change}
 			if role == "" {
 				action = "membership_revoked"
 			} else if change.Before == nil {
 				action = "membership_added"
+				var label string
+				err := tx.QueryRowContext(ctx, d.bind(`SELECT label_id FROM {defaultLabel} WHERE account_id=?`), account).Scan(&label)
+				if err != nil && !errors.Is(err, sql.ErrNoRows) {
+					return err
+				}
+				if label != "" {
+					if _, err := tx.ExecContext(ctx, d.bind(`INSERT INTO {assign}(account_id,membership_id,label_id) VALUES (?,?,?)`), account, member, label); err != nil {
+						return err
+					}
+					changes = append(changes, accessChange{Resource: "label_assignment", Key: change.Key, After: map[string]any{"membership_id": change.Key, "label_id": label}})
+				}
 			}
-			return d.appendAccessAudit(ctx, tx, account, version, action, actor, []accessChange{change})
+			return d.appendAccessAudit(ctx, tx, account, version, action, actor, changes)
 		})
 		if errors.Is(err, sql.ErrNoRows) {
 			return false, nil
@@ -481,9 +489,6 @@ func (s *graphjinService) workspaceContext(ctx context.Context, p workspacePrinc
 	vars["user_ref"] = safeArtifactIdentity(m.owner(), false)
 	vars["account_ref"] = safeArtifactIdentity(m.account(), false)
 	ctx = context.WithValue(ctx, core.IdentityVarsKey, vars)
-	if m.Role == "admin" {
-		return s.attachWorkspacePolicy(ctx, m)
-	}
 	// Keep the verified role candidates in their original order so the engine
 	// still applies its configured role selection or union. Installation
 	// admin roles do not grant account data authority to an ordinary member.

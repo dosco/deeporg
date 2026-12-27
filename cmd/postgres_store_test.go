@@ -163,6 +163,7 @@ func TestStoreInPostgresNeedsNoDisk(t *testing.T) {
 	// A new process reads the store: the session still works, the data is
 	// there, and a teammate joins.
 	base, stop = boot()
+	grantFixtureData(t, base, ada)
 	if !reads(base, ada, ordersQuery, `"name":"Ada"`) {
 		t.Fatalf("the admin could not read the connected database: %s", clip(accountsGraphQL(t, base, ada, ordersQuery)))
 	}
@@ -187,8 +188,8 @@ func TestStoreInPostgresNeedsNoDisk(t *testing.T) {
 	stop()
 
 	base, stop = boot()
-	if reads(base, sam, ordersQuery, `"total"`) || !reads(base, ada, ordersQuery, `"total"`) {
-		t.Fatal("a table for admins only is not kept that way after a restart")
+	if reads(base, sam, ordersQuery, `"total"`) || reads(base, ada, ordersQuery, `"total"`) {
+		t.Fatal("a data role opened an admin-only table after a restart")
 	}
 	if !reads(base, sam, `query { gj_task(limit: 5) { goal } }`, `"goal":"check the store"`) {
 		t.Fatal("the task was not there after a restart")
@@ -237,7 +238,7 @@ func TestStoreInPostgresNeedsNoDisk(t *testing.T) {
 		t.Fatalf("the store's tables are listed as data: %s", clip(details))
 	}
 	// The data that was there is still readable beside it.
-	if !reads(base, ada, ordersQuery, `"name":"Ada"`) {
+	if !reads(base, ada, `query { customers(order_by: {id: asc}) {name} }`, `"name":"Ada"`) {
 		t.Fatal("the connected database stopped working beside the store's own")
 	}
 	// They sign in again with their password, which is in the store.
@@ -381,6 +382,7 @@ func TestTwoCopiesShareAPostgresStore(t *testing.T) {
 	first.stop()
 	second.stop()
 	first, second = boot(), boot()
+	grantFixtureData(t, first.base, ada)
 	if !reads(second.base, ada, ordersQuery, `"total"`) {
 		t.Fatal("the other copy cannot read the database connected through the first")
 	}

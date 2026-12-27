@@ -285,6 +285,9 @@ func (ms *mcpServer) handleQueryCatalog(ctx context.Context, req mcp.CallToolReq
 	if q.Explain && q.Search != "" {
 		result.Matches = catalogMatchesFromRows(rows)
 	}
+	if !core.SourceAccessStillCurrent(ctx) {
+		return mcp.NewToolResultError(errCatalogAccessChanged.Error()), nil
+	}
 	return ms.toolResultJSON("query_catalog", args, result)
 }
 
@@ -389,6 +392,9 @@ func (ms *mcpServer) handleGraphQLHelp(ctx context.Context, req mcp.CallToolRequ
 		Safety:                spec.Safety,
 		CapabilityProfile:     ms.callerCapabilityProfile(ctx, true),
 		Next:                  ms.graphQLHelpNext(ctx, spec),
+	}
+	if !core.SourceAccessStillCurrent(ctx) {
+		return mcp.NewToolResultError(errCatalogAccessChanged.Error()), nil
 	}
 	return ms.toolResultJSON("graphql_help", args, result)
 }
@@ -768,6 +774,15 @@ func (s *graphjinService) filterCatalogAPIOperationsForContext(ctx context.Conte
 	}
 	ctx = s.applyIdentityContext(ctx)
 	role := runtimeRoleClass(ctx)
+	if gj := s.gj(); gj != nil {
+		var allowed bool
+		role, allowed = gj.DiscoveryRole(ctx)
+		if !allowed {
+			out := *md
+			out.APIOperations = nil
+			return &out
+		}
+	}
 	admins := s.conf().Core.EffectiveIdentityConfig().AdminRoles
 	isAdmin := systemRootAccessAllowed(core.AccessModeAdmin, role, admins, effectiveMode(s.conf()), s.conf().DefaultBlock)
 	out := *md

@@ -5,11 +5,14 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
 	"github.com/dosco/graphjin/core/v4"
 	"github.com/dosco/graphjin/core/v4/openapi"
+	jwt "github.com/golang-jwt/jwt/v5"
 )
 
 var catalogProjectionQueries = []struct{ name, query string }{
@@ -160,6 +163,97 @@ func TestCatalogProjectionTracksCallerArtifacts(t *testing.T) {
 		t.Fatal(err)
 	}
 	check(owner, false)
+}
+
+func TestWorkspaceCatalogUsesActiveMembershipWithWarmCache(t *testing.T) {
+	svc := newArtifactOverlayTestServiceWithOptions(t, nil, core.ArtifactsConfig{}, func(conf *Config) {
+		conf.Core.Roles = []core.Role{{Name: "directory_reader"}}
+		conf.Core.Sources[0].Access.Grants = []core.SourceAccessGrant{{
+			Role: "directory_reader", Tables: []core.SourceAccessGrantTable{{Name: "users", Columns: []string{"id"}}},
+		}}
+	})
+	authService := testWorkspaceDirectory(t)
+	svc.workspaceDirectory = authService.workspaceDirectory
+	ctx := externalWorkspaceContext(t, authService, jwt.MapClaims{"iss": "https://id.example", "sub": "casey"})
+	principal, _, err := svc.workspaceMemberships(ctx)
+	if err != nil || principal.id == 0 {
+		t.Fatalf("verified identity: %+v, %v", principal, err)
+	}
+	directory := svc.workspaceDirectory
+	enroll := func(name, role string) int64 {
+		t.Helper()
+		id, err := directory.create(ctx, principal, name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		members, err := directory.memberships(ctx, principal)
+		if err != nil {
+			t.Fatal(err)
+		}
+		policy, err := directory.currentPolicy(ctx, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		policy.SourceCeiling = map[string]bool{"main": false}
+		policy.LabelRoles = []string{role}
+		policy.Labels = []workspaceAccessLabel{{ID: "reader", Name: "Reader", Role: role, Sources: map[string]bool{"main": false}}}
+		for _, member := range members {
+			if member.ID == id {
+				policy.Assignments[member.owner()] = "reader"
+			}
+		}
+		if _, err := directory.savePolicy(ctx, id, 0, policy); err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	limited, full := enroll("Directory", "directory_reader"), enroll("Operations", "user")
+	request := func(account int64) (*http.Request, int, bool) {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodPost, routeGraphQL, nil)
+		req = req.WithContext(context.WithValue(ctx, workspaceRequestedKey{}, account))
+		w := httptest.NewRecorder()
+		scoped, ok := svc.authorizeWorkspaceRequest(w, req)
+		return scoped, w.Code, ok
+	}
+	const query = `query { gj_catalog(where: {table_name: {eq: "users"}}, limit: 30) { id column_name } }`
+	check := func(account int64, hasTable, hasName bool) context.Context {
+		t.Helper()
+		req, status, ok := request(account)
+		if !ok {
+			t.Fatalf("account %d returned HTTP %d", account, status)
+		}
+		out := string(runCatalogProjectionQuery(t, svc, req.Context(), query))
+		if strings.Contains(out, "table:main") != hasTable || strings.Contains(out, `"column_name":"name"`) != hasName {
+			role, allowed := svc.gj().DiscoveryRole(req.Context())
+			var visibility core.CatalogBuildOptions
+			svc.gj().ApplyCatalogVisibility(req.Context(), &visibility)
+			t.Fatalf("unexpected catalog for account %d, role %q, allowed %t, hidden columns %v: %s", account, role, allowed, visibility.HiddenColumns, out)
+		}
+		return req.Context()
+	}
+	check(full, true, true)
+	stale := check(limited, true, false)
+	check(full, true, true)
+	if ok, err := directory.setMember(ctx, limited, principal.id, "", 0); !ok || err != nil {
+		t.Fatalf("revocation: %v", err)
+	}
+	if _, status, ok := request(limited); ok || status != http.StatusNotFound {
+		t.Fatalf("revoked account still reachable: HTTP %d", status)
+	}
+	if _, err := svc.gj().GraphQL(stale, query, nil, nil); err == nil {
+		t.Fatal("a request authorized before revocation could read the warm catalog")
+	}
+	ms := &mcpServer{service: svc}
+	if rows, err := ms.queryCatalogRows(stale, catalogGraphQLQuery{Explain: true}); err != errCatalogAccessChanged || len(rows) != 0 {
+		t.Fatalf("MCP discovery accepted a previously authorized request: %v, %v", rows, err)
+	}
+	check(full, true, true)
+	if ok, err := directory.setMember(ctx, limited, principal.id, "member", 0); !ok || err != nil {
+		t.Fatalf("re-enrollment: %v", err)
+	}
+	check(limited, false, false)
+	check(full, true, true)
 }
 
 func TestCatalogProjectionRespectsCallerVisibility(t *testing.T) {

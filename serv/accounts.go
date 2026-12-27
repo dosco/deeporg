@@ -571,7 +571,7 @@ func (s *graphjinService) setupCreateAdmin(w http.ResponseWriter, r *http.Reques
 	if s.workspaceDirectory != nil {
 		p, err := s.workspaceDirectory.register(r.Context(), s.localPrincipal(account))
 		if err == nil {
-			_, err = s.workspaceDirectory.create(r.Context(), p, "Default account", false)
+			_, err = s.workspaceDirectory.create(r.Context(), p, "Default account")
 		}
 		if err != nil {
 			workspaceError(w, http.StatusServiceUnavailable, "login created; sign in and create an account from the switcher")

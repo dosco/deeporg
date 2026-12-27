@@ -33,7 +33,9 @@ func BuildWithOptions(snapshot *MetadataSnapshot, conf any, opts BuildOptions) *
 	addAPIOperations(out, snapshot, opts)
 	addCodeSources(out, snapshot, opts)
 	addLanguage(out, opts)
-	addConfig(out, conf)
+	if !opts.HideConfig {
+		addConfig(out, conf)
+	}
 	addWorkflows(out, opts)
 	addFragments(out, snapshot, opts)
 	addSavedQueries(out, opts)

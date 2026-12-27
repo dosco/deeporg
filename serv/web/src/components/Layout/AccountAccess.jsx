@@ -9,6 +9,7 @@ import { Select } from "@/components/ui/select";
 
 const makeID = (name) => name.trim().toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "");
 const validID = /^[a-z][a-z0-9_]{0,47}$/;
+const roleName = (role) => role === "@identity" ? "Verified identity roles" : role;
 
 function SourceMode({ source, sources, onChange, scope }) {
   const value = sources?.[source.name] === true ? "write" : Object.hasOwn(sources || {}, source.name) ? "read" : "none";
@@ -130,9 +131,9 @@ export default function AccountAccess({ account }) {
   const selectedLabel = labels.find((item) => item.id === label);
   const selectedTeam = teams.find((item) => item.id === team);
   const newID = makeID(name);
-  const ceiling = policy.source_ceiling;
-  const labelRoles = (data.roles || []).filter((role) => ceiling == null || policy.label_roles?.includes(role));
-  const labelSources = (data.sources || []).filter((source) => ceiling == null || Object.hasOwn(ceiling, source.name));
+  const ceiling = policy.source_ceiling || {};
+  const labelRoles = (data.roles || []).filter((role) => policy.label_roles?.includes(role));
+  const labelSources = (data.sources || []).filter((source) => Object.hasOwn(ceiling, source.name));
 
   function edit(value) {
     if (!baseline) setBaseline(data.policy);
@@ -174,11 +175,6 @@ export default function AccountAccess({ account }) {
     </label>
     {data.can_manage_ceiling && <div className="grid gap-2">
       <h3 className="text-sm font-semibold">Account limits</h3>
-      <label className="flex gap-2 text-sm">
-        <input type="checkbox" checked={ceiling != null} onChange={(event) => edit({ source_ceiling: event.target.checked ? {} : null })} />
-        Set an account source ceiling
-      </label>
-      {ceiling != null && <>
         {(data.sources || []).map((source) => <SourceMode key={source.name} source={source} sources={ceiling}
           scope="Account source ceiling" onChange={(source_ceiling) => edit({ source_ceiling })} />)}
         <fieldset className="grid gap-1 text-sm">
@@ -188,16 +184,10 @@ export default function AccountAccess({ account }) {
               const roles = (policy.label_roles || []).filter((item) => item !== role);
               edit({ label_roles: event.target.checked ? [...roles, role].sort() : roles });
             }} />
-            {role}{data.roles?.includes(role) ? "" : " (removed)"}
+            {roleName(role)}{data.roles?.includes(role) ? "" : " (removed)"}
           </label>)}
         </fieldset>
         <p className="text-sm text-muted-foreground">Lowering source access reduces existing labels. Removing a data role deletes labels that use it and clears their assignments.</p>
-      </>}
-      <label className="flex gap-2 text-sm">
-        <input type="checkbox" checked={policy.restricted} onChange={(event) => edit({ restricted: event.target.checked })} />
-        Require access labels for source data
-      </label>
-      {!policy.restricted && <p className="text-sm text-muted-foreground">With labels optional, the account uses its existing identity and role rules within the source ceiling.</p>}
     </div>}
     <div className="grid gap-2 border-t pt-3">
       <h3 className="text-sm font-semibold">People and access</h3>
@@ -217,8 +207,8 @@ export default function AccountAccess({ account }) {
         </label>
         <label className="grid gap-1 text-sm">Data role
           <Select value={selectedLabel.role} onChange={(event) => changeLabel({ role: event.target.value })}>
-            {!labelRoles.includes(selectedLabel.role) && <option disabled>{selectedLabel.role}</option>}
-            {labelRoles.map((role) => <option key={role}>{role}</option>)}
+            {!labelRoles.includes(selectedLabel.role) && <option value={selectedLabel.role} disabled>{roleName(selectedLabel.role)}</option>}
+            {labelRoles.map((role) => <option value={role} key={role}>{roleName(role)}</option>)}
           </Select>
         </label>
         {labelSources.map((source) => <SourceMode key={source.name}
@@ -229,10 +219,17 @@ export default function AccountAccess({ account }) {
         </p>}
         <Button size="sm" variant="outline" className="justify-self-start" onClick={() => {
           const assignments = Object.fromEntries(Object.entries(policy.assignments || {}).filter(([, id]) => id !== label));
-          edit({ labels: labels.filter((item) => item.id !== label), assignments });
+          edit({ labels: labels.filter((item) => item.id !== label), assignments,
+            default_label: policy.default_label === label ? "" : policy.default_label });
           setLabel("");
         }}>Remove label</Button>
       </>}
+      <label className="grid gap-1 text-sm">Default label for new memberships
+        <Select value={policy.default_label || ""} onChange={(event) => edit({ default_label: event.target.value })}>
+          <option value="">No default</option>
+          {labels.map((item) => <option value={item.id} key={item.id}>{item.name}</option>)}
+        </Select>
+      </label>
       {roster.filter((member) => membershipEdits[member.user_id]?.role !== "").map((member) => <label key={member.membership_id} className="grid grid-cols-2 items-center gap-2 text-sm">
         {member.email || "User " + member.user_id}
         <Select aria-label={"Access label for user " + member.user_id} value={policy.assignments?.[member.membership_id] || ""} onChange={(event) => {
@@ -327,7 +324,11 @@ export default function AccountAccess({ account }) {
             </Select>
           </label>
           <label className="grid gap-1">Access label
-            <Select value={staged.label_id || ""} onChange={(event) => stageMember(user, { ...staged, label_id: event.target.value })}>
+            <Select value={staged.label_id ?? "@default"} onChange={(event) => {
+              if (event.target.value === "@default") stageMember(user, { role: staged.role });
+              else stageMember(user, { ...staged, label_id: event.target.value });
+            }}>
+              <option value="@default">Use account default</option>
               <option value="">No label</option>
               {labels.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
             </Select>

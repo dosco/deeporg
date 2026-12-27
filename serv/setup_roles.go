@@ -349,31 +349,6 @@ func setRoleGrants(grants []core.SourceAccessGrant, database, role string, table
 	return out
 }
 
-// dropGrantTables removes every role's grant for the named tables.
-func dropGrantTables(grants []core.SourceAccessGrant, names []string) []core.SourceAccessGrant {
-	if len(names) == 0 {
-		return grants
-	}
-	drop := map[string]bool{}
-	for _, name := range names {
-		drop[strings.ToLower(strings.TrimSpace(name))] = true
-	}
-	var out []core.SourceAccessGrant
-	for _, grant := range grants {
-		var tables []core.SourceAccessGrantTable
-		for _, table := range grant.Tables {
-			if !drop[strings.ToLower(strings.TrimSpace(table.Name))] {
-				tables = append(tables, table)
-			}
-		}
-		if len(tables) != 0 {
-			grant.Tables = tables
-			out = append(out, grant)
-		}
-	}
-	return out
-}
-
 // dropRoleGrants removes every grant of one role.
 func dropRoleGrants(grants []core.SourceAccessGrant, role string) []core.SourceAccessGrant {
 	var out []core.SourceAccessGrant
@@ -545,10 +520,16 @@ func (s *graphjinService) setupRoles(w http.ResponseWriter, r *http.Request, ah 
 
 func (s *graphjinService) saveRole(ctx context.Context, w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		Name  string     `json:"name"`
-		Rules []roleRule `json:"rules"`
+		Name    string     `json:"name"`
+		Rules   []roleRule `json:"rules"`
+		Version string     `json:"version"`
+		Comment string     `json:"comment"`
 	}
-	if !decodeSetupJSON(w, r, &req) {
+	if !decodeSetupJSONLimit(w, r, &req, installationAccessDraftBytes) {
+		return
+	}
+	if len(req.Comment) > 1000 {
+		writeJSONStatus(w, http.StatusBadRequest, map[string]any{"error": "a change comment can have up to 1000 bytes"})
 		return
 	}
 	name := strings.ToLower(strings.TrimSpace(req.Name))
@@ -564,6 +545,8 @@ func (s *graphjinService) saveRole(ctx context.Context, w http.ResponseWriter, r
 	// read, and the column is the table's.
 	grants := map[string][]core.SourceAccessGrantTable{}
 	seen := map[string]bool{}
+	type tableAccess struct{ name, access string }
+	sourceTables := map[string]map[string]tableAccess{}
 	for _, rule := range req.Rules {
 		rule.Database = strings.TrimSpace(rule.Database)
 		rule.Table = strings.TrimSpace(rule.Table)
@@ -574,14 +557,17 @@ func (s *graphjinService) saveRole(ctx context.Context, w http.ResponseWriter, r
 			writeJSONStatus(w, http.StatusNotFound, map[string]any{"error": fmt.Sprintf("no database named %s is connected", rule.Database)})
 			return
 		}
-		who := ""
-		for _, table := range s.databaseTables(*source) {
-			if strings.EqualFold(table["name"].(string), rule.Table) {
-				who = table["access"].(string)
-				rule.Table = table["name"].(string)
+		tables, loaded := sourceTables[source.Name]
+		if !loaded {
+			tables = map[string]tableAccess{}
+			for _, table := range s.databaseTables(*source) {
+				name := table["name"].(string)
+				tables[strings.ToLower(name)] = tableAccess{name: name, access: table["access"].(string)}
 			}
+			sourceTables[source.Name] = tables
 		}
-		switch who {
+		table := tables[strings.ToLower(rule.Table)]
+		switch table.access {
 		case "":
 			writeJSONStatus(w, http.StatusBadRequest, map[string]any{"error": fmt.Sprintf("the database %s has no table named %s", source.Name, rule.Table)})
 			return
@@ -589,6 +575,7 @@ func (s *graphjinService) saveRole(ctx context.Context, w http.ResponseWriter, r
 			writeJSONStatus(w, http.StatusBadRequest, map[string]any{"error": fmt.Sprintf("%s is not open to everyone, so a role's rule cannot change it", rule.Table)})
 			return
 		}
+		rule.Table = table.name
 		key := strings.ToLower(source.Name + "\x00" + rule.Table)
 		if seen[key] {
 			writeJSONStatus(w, http.StatusBadRequest, map[string]any{"error": fmt.Sprintf("%s has more than one rule", rule.Table)})
@@ -610,6 +597,11 @@ func (s *graphjinService) saveRole(ctx context.Context, w http.ResponseWriter, r
 		}
 	}
 
+	ctx, err := s.withInstallationAccessAudit(ctx, installationAccessAudit{Role: name, Comment: strings.TrimSpace(req.Comment), expected: req.Version})
+	if err != nil {
+		writeJSONStatus(w, http.StatusServiceUnavailable, map[string]any{"error": "could not verify the administrator"})
+		return
+	}
 	restarting, err := s.saveConfigChange(ctx,
 		func(doc string) (string, error) {
 			settings, err := parseStoredConfig(doc)
@@ -658,6 +650,11 @@ func (s *graphjinService) removeRole(ctx context.Context, w http.ResponseWriter,
 	}
 	if holders > 0 {
 		writeJSONStatus(w, http.StatusConflict, map[string]any{"error": fmt.Sprintf("%d people or invites have the role %s. Give them another role first.", holders, name)})
+		return
+	}
+	ctx, err = s.withInstallationAccessAudit(ctx, installationAccessAudit{Role: name})
+	if err != nil {
+		writeJSONStatus(w, http.StatusServiceUnavailable, map[string]any{"error": "could not verify the administrator"})
 		return
 	}
 	restarting, err := s.saveConfigChange(ctx,

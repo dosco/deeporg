@@ -119,6 +119,11 @@ func (d *workspaceDirectory) writeAccessRows(ctx context.Context, tx *sql.Tx, ac
 func (d *workspaceDirectory) diffAccessRows(ctx context.Context, tx *sql.Tx, account int64, previous, next workspacePolicy) ([]accessChange, error) {
 	old, current := workspaceAccessRecords(previous), workspaceAccessRecords(next)
 	changes := []accessChange{}
+	if previous.DefaultLabel != next.DefaultLabel {
+		if _, err := tx.ExecContext(ctx, d.bind(`DELETE FROM {defaultLabel} WHERE account_id=?`), account); err != nil {
+			return nil, err
+		}
+	}
 	for i := len(old) - 1; i >= 0; i-- {
 		s := old[i]
 		for _, key := range slices.Sorted(maps.Keys(s.rows)) {
@@ -163,21 +168,22 @@ func (d *workspaceDirectory) diffAccessRows(ctx context.Context, tx *sql.Tx, acc
 		}
 		changes = append(changes, accessChange{Resource: "account", Before: map[string]any{"description": previous.Description}, After: map[string]any{"description": next.Description}})
 	}
-	if previous.Restricted != next.Restricted || (previous.SourceCeiling == nil) != (next.SourceCeiling == nil) {
-		settings := func(p workspacePolicy) map[string]any {
-			return map[string]any{"restricted": p.Restricted, "capped": p.SourceCeiling != nil}
+	if previous.DefaultLabel != next.DefaultLabel {
+		if next.DefaultLabel != "" {
+			if _, err := tx.ExecContext(ctx, d.bind(`INSERT INTO {defaultLabel}(account_id,label_id) VALUES (?,?)`), account, next.DefaultLabel); err != nil {
+				return nil, err
+			}
 		}
-		changes = append(changes, accessChange{Resource: "account_access", Before: settings(previous), After: settings(next)})
+		changes = append(changes, accessChange{Resource: "default_label", Before: map[string]any{"label_id": previous.DefaultLabel}, After: map[string]any{"label_id": next.DefaultLabel}})
 	}
-	return changes, d.setAccessHeader(ctx, tx, account, next.Version, next.Restricted, next.SourceCeiling != nil)
+	return changes, d.setAccessHeader(ctx, tx, account, next.Version)
 }
 
-func (d *workspaceDirectory) setAccessHeader(ctx context.Context, tx *sql.Tx, account int64, version string, restricted, capped bool) error {
-	if err := d.insertOnce(ctx, tx, `INSERT INTO {access}(account_id,version,restricted,capped) VALUES (?,?,?,?)`, "account_id", account, version, bit(restricted), bit(capped)); err != nil {
+func (d *workspaceDirectory) setAccessHeader(ctx context.Context, tx *sql.Tx, account int64, version string) error {
+	if err := d.insertOnce(ctx, tx, `INSERT INTO {access}(account_id,version,restricted,capped) VALUES (?,?,1,1)`, "account_id", account, version); err != nil {
 		return err
 	}
-	_, err := tx.ExecContext(ctx, d.bind(`UPDATE {access} SET version=?, restricted=?, capped=? WHERE account_id=?`),
-		version, bit(restricted), bit(capped), account)
+	_, err := tx.ExecContext(ctx, d.bind(`UPDATE {access} SET version=?, restricted=1, capped=1 WHERE account_id=?`), version, account)
 	return err
 }
 

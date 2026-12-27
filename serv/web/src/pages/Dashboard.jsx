@@ -6,6 +6,7 @@ import { Activity, Blocks, Database, ShieldCheck } from "lucide-react";
 import { workspaceServes } from "../app/workspaces";
 import { useConsole } from "../components/Layout/console-context";
 import { compactNumber, graphqlRequest, relativeTime } from "../services/graphql";
+import { operatorIdentityKey, useOperatorIdentity } from "../services/identity";
 import { DataErrorState, EmptyState, LoadingState, Metric, PageHeader, Panel, StatusPill } from "../components/ui";
 
 const runtimeQuery = `query RuntimeDashboard {
@@ -45,20 +46,22 @@ const Dashboard = () => {
   // The security report is served only where security.read is on, which it is
   // not on a new install. Asking anyway showed "table not found" in the panel.
   const { bootstrap } = useConsole();
+  const operator = useOperatorIdentity();
+  const identity = operatorIdentityKey(operator);
   const securityServed = workspaceServes(bootstrap, "admin", "gj_security");
   const runtime = useQuery({
-    queryKey: ["runtime-dashboard"],
-    queryFn: () => graphqlRequest(runtimeQuery),
+    queryKey: ["runtime-dashboard", identity],
+    queryFn: () => graphqlRequest(runtimeQuery, {}, operator.accountId),
     refetchInterval: 10000,
   });
   const catalog = useQuery({
-    queryKey: ["dashboard-catalog"],
-    queryFn: () => graphqlRequest(catalogQuery),
+    queryKey: ["dashboard-catalog", identity],
+    queryFn: () => graphqlRequest(catalogQuery, {}, operator.accountId),
     staleTime: 60000,
   });
   const security = useQuery({
-    queryKey: ["dashboard-security"],
-    queryFn: () => graphqlRequest(securityQuery),
+    queryKey: ["dashboard-security", identity],
+    queryFn: () => graphqlRequest(securityQuery, {}, operator.accountId),
     staleTime: 30000,
     enabled: securityServed,
   });

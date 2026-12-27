@@ -11,6 +11,15 @@ import (
 	_ "github.com/mattn/go-sqlite3"
 )
 
+func TestIdentityAdminRolesRejectFallbacks(t *testing.T) {
+	for _, role := range []string{"", "user", " Anon ", "__internal"} {
+		conf := &core.Config{Identity: core.IdentityConfig{AdminRoles: []string{role}}}
+		if err := conf.ValidateSources(); err == nil || !strings.Contains(err.Error(), "identity.admin_roles") {
+			t.Errorf("admin role %q: got %v", role, err)
+		}
+	}
+}
+
 func TestGraphQLRoleQueryMatchesConfiguredRole(t *testing.T) {
 	db := newGraphQLRoleTestDB(t)
 	defer db.Close() //nolint:errcheck
@@ -51,6 +60,13 @@ func TestGraphQLRoleQueryUnderSourceCeiling(t *testing.T) {
 		if err != nil || res.Role() != tc.role {
 			t.Fatalf("fixed=%q: want %s role, got %+v, %v", tc.fixed, tc.role, res, err)
 		}
+	}
+	identity := core.WithRequestAccess(ctx, core.RequestAccess{Sources: map[string]bool{"default": false}, AllowedRoles: []string{"user"}})
+	if _, err := gj.GraphQL(identity, query, nil, nil); err == nil || !strings.Contains(err.Error(), "data role is unavailable") {
+		t.Fatalf("a role query granted an undelegated role: %v", err)
+	}
+	if _, err := gj.GraphQL(identity, `query IntrospectionQuery { __schema { types { name } } }`, nil, nil); err == nil || !strings.Contains(err.Error(), "data role is unavailable") {
+		t.Fatalf("introspection accepted an undelegated role: %v", err)
 	}
 }
 
@@ -159,6 +175,73 @@ func TestSubscriptionGraphQLRoleQueryWithNilRequestConfig(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer m.Unsubscribe()
+}
+
+func TestScopedRoleQueryIgnoresOperationVariables(t *testing.T) {
+	db := newGraphQLRoleTestDB(t)
+	defer db.Close()
+	conf := graphQLRoleTestConfig()
+	conf.Identity.Query = `query { users(where: {id: {eq: $lookup, lte: $user_id}}) { userid: id } }`
+	conf.Roles = []core.Role{{Name: "billing", Match: "userid = 1"}}
+
+	gj, err := core.NewGraphJin(conf, db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer gj.Close()
+	ctx := core.WithRequestAccess(context.WithValue(t.Context(), core.UserIDKey, 20), core.RequestAccess{
+		Sources: map[string]bool{"default": false}, AllowedRoles: []string{"billing"},
+	})
+	const query = `query { users(id: 1) {id} }`
+	if _, err := gj.GraphQL(ctx, query, []byte(`{"lookup":1}`), nil); err == nil || !strings.Contains(err.Error(), "lookup") {
+		t.Fatal("an operation variable chose the identity lookup row")
+	}
+	trusted := context.WithValue(ctx, core.IdentityVarsKey, map[string]any{"lookup": 1})
+	if result, err := gj.GraphQL(trusted, query, []byte(`{"lookup":20}`), nil); err != nil || result.Role() != "billing" {
+		t.Fatalf("trusted lookup failed: %+v, %v", result, err)
+	}
+}
+
+func TestScopedSubscriptionRechecksRoleQuery(t *testing.T) {
+	db := newGraphQLRoleTestDB(t)
+	defer db.Close()
+	conf := graphQLRoleTestConfig()
+	conf.SubsPollDuration = 200 * time.Millisecond
+	conf.Roles = []core.Role{{Name: "billing", Match: "role = 'the_admin_dude'"}}
+	gj, err := core.NewGraphJin(conf, db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer gj.Close()
+
+	ctx := core.WithRequestAccess(context.WithValue(t.Context(), core.UserIDKey, 1), core.RequestAccess{
+		Sources: map[string]bool{"default": false}, AllowedRoles: []string{"billing", "user"},
+	})
+	m, err := gj.Subscribe(ctx, `subscription { users(id: 20) { id email } }`, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer m.Unsubscribe()
+	select {
+	case result := <-m.Result:
+		if result.Role() != "billing" {
+			t.Fatalf("role = %q, want billing", result.Role())
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("the authorized subscription produced no result")
+	}
+	if _, err := db.Exec(`UPDATE users SET role = 'member' WHERE id = 1;
+		UPDATE users SET email = 'new@test.com' WHERE id = 20`); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-m.Result:
+		t.Fatal("the poll returned results using a role that the caller lost")
+	case <-time.After(2 * conf.SubsPollDuration):
+	}
+	if m.SourceAccessCurrent(ctx) {
+		t.Fatal("a buffered subscription result would be accepted after the role changed")
+	}
 }
 
 func graphQLRoleTestConfig() *core.Config {

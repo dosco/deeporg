@@ -66,11 +66,11 @@ export function waitForModel(options) {
 // a table's name to "admins" or "nobody"; a table left out is for everyone.
 // The running server takes the change at once. When the reply says it is
 // restarting instead, follow this with waitForRestart.
-export function saveTableAccess(database, tables) {
+export function saveTableAccess(version, changes, comment) {
   return fetchJSON("/api/v1/setup/access", {
-    method: "POST",
+    method: "PATCH",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ database, tables }),
+    body: JSON.stringify({ version, changes, comment }),
   });
 }
 
@@ -125,11 +125,11 @@ export function withdrawInvite(email) {
 // access: "matching" | "hidden", column, equals: "value" | "email", value }.
 // A table with no rule is read in full. Like saveTableAccess, the running
 // server takes it at once unless the reply says it is restarting.
-export function saveRole(name, rules) {
+export function saveRole(name, rules, version, comment) {
   return fetchJSON("/api/v1/setup/roles", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ name, rules }),
+    body: JSON.stringify({ name, rules, ...(version && { version }), ...(comment && { comment }) }),
   });
 }
 

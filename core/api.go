@@ -887,6 +887,16 @@ func (gj *graphjinEngine) query(c context.Context, r GraphqlReq) (
 		return
 	}
 	err = s.compileAndExecuteWrapper(c)
+	if errors.Is(err, errUnavailableSourceTable) {
+		// A nested or parallel plan can wrap the policy error with its
+		// target. Keep details about that target off the caller's response.
+		s.cs, s.data = nil, nil
+		err = errUnavailableSourceTable
+	}
+	if err == nil && !s.management && !s.trustedReservedRole && !SourceAccessStillCurrent(c) {
+		s.data = nil
+		err = errors.New("account source access changed during execution")
+	}
 
 	resp.qc = s.qcode()
 	resp.res.rootLimits = rootLimitInfoFromQCode(resp.qc, s.vmap)
@@ -1563,20 +1573,48 @@ func (g *GraphJin) GetTableSchemaFor(ctx context.Context, database, tableName st
 	if err != nil {
 		return nil, err
 	}
-	schema, err := gj.getTableSchema(database, tableName)
-	if err != nil {
-		return nil, err
+	v := gj.metadataVisibility(ctx)
+	if database != "" && !SourceAccessAllowed(ctx, database, false) {
+		return nil, fmt.Errorf("database not found: %s", database)
 	}
-	if gj.tableHiddenFrom(ctx, schema.Database, schema.Schema, schema.Name) {
-		return nil, gj.missingTableSchemaError(database, tableName)
+	candidates := append([]qualifiedTableName{{database: database, table: tableName}}, splitQualifiedTableName(database, tableName)...)
+	for _, cand := range candidates {
+		var matches []string
+		databases := []string{cand.database}
+		if cand.database == "" {
+			databases = gj.sortedDatabaseNames()
+		}
+		for _, name := range databases {
+			db := gj.databases[name]
+			if db == nil || db.schema == nil {
+				continue
+			}
+			table, err := db.schema.Find(cand.schema, cand.table)
+			if err == nil && v.table(name, table) {
+				matches = append(matches, name)
+			}
+		}
+		switch len(matches) {
+		case 1:
+			schema, err := gj.buildTableSchemaVisible(gj.databases[matches[0]].schema, matches[0], cand.schema, cand.table, &v)
+			if err == nil && !SourceAccessStillCurrent(ctx) {
+				return nil, fmt.Errorf("account source access changed during schema lookup")
+			}
+			return schema, err
+		case 0:
+			continue
+		default:
+			return nil, fmt.Errorf("table %q exists in multiple databases: %s; pass database to disambiguate",
+				tableName, strings.Join(matches, ", "))
+		}
 	}
-	return schema, nil
+	return nil, gj.missingTableSchemaError(database, tableName)
 }
 
 // readableTableNames lists the tables GetTables lists, less those the caller in
 // ctx may not read.
 func (gj *graphjinEngine) readableTableNames(ctx context.Context) []string {
-	role, _ := gj.initialRequestRole(ctx)
+	visibility := gj.metadataVisibility(ctx)
 	var names []string
 	for _, dbName := range gj.sortedDatabaseNames() {
 		dbctx := gj.databases[dbName]
@@ -1587,28 +1625,13 @@ func (gj *graphjinEngine) readableTableNames(ctx context.Context) []string {
 			if t.Type == "virtual" || t.Blocked {
 				continue
 			}
-			if !gj.requestTableSourceVisible(ctx, dbName, t) || dbctx.qcodeCompiler != nil && dbctx.qcodeCompiler.TableHidden(role, t) {
+			if !visibility.table(dbName, t) {
 				continue
 			}
 			names = append(names, t.Name)
 		}
 	}
 	return names
-}
-
-// tableHiddenFrom reports whether the caller in ctx must be told the table
-// does not exist.
-func (gj *graphjinEngine) tableHiddenFrom(ctx context.Context, database, schema, table string) bool {
-	dbctx, ok := gj.databases[database]
-	if !ok || dbctx == nil || dbctx.schema == nil || dbctx.qcodeCompiler == nil {
-		return false
-	}
-	t, err := dbctx.schema.Find(schema, table)
-	if err != nil {
-		return false
-	}
-	role, _ := gj.initialRequestRole(ctx)
-	return !gj.requestTableSourceVisible(ctx, database, t) || dbctx.qcodeCompiler.TableHidden(role, t)
 }
 
 // missingTableSchemaError is the error getTableSchema returns for a name that
@@ -1955,6 +1978,10 @@ func (gj *graphjinEngine) buildTableSchema(dbSchema *sdata.DBSchema, dbName, tab
 }
 
 func (gj *graphjinEngine) buildTableSchemaWithSchema(dbSchema *sdata.DBSchema, dbName, schemaName, tableName string) (*TableSchema, error) {
+	return gj.buildTableSchemaVisible(dbSchema, dbName, schemaName, tableName, nil)
+}
+
+func (gj *graphjinEngine) buildTableSchemaVisible(dbSchema *sdata.DBSchema, dbName, schemaName, tableName string, visibility *metadataVisibility) (*TableSchema, error) {
 	t, err := dbSchema.Find(schemaName, tableName)
 	if err != nil {
 		return nil, fmt.Errorf("table not found: %s", tableName)
@@ -1969,35 +1996,48 @@ func (gj *graphjinEngine) buildTableSchemaWithSchema(dbSchema *sdata.DBSchema, d
 		Blocked:  t.Blocked,
 	}
 
-	if t.PrimaryCol.Name != "" {
+	columnVisible := func(col sdata.DBColumn) bool {
+		return visibility == nil || visibility.column(dbName, t, col)
+	}
+	if t.PrimaryCol.Name != "" && columnVisible(t.PrimaryCol) {
 		schema.PrimaryKey = t.PrimaryCol.Name
 	}
 	if len(t.PrimaryCols) > 1 {
-		schema.PrimaryKeys = t.PKColNames()
-	}
-
-	schema.PartitionKey = t.PartitionKey
-
-	// FullText columns
-	for _, ft := range t.FullText {
-		schema.FullTextColumns = append(schema.FullTextColumns, ft.Name)
-	}
-
-	// Add columns
-	for _, col := range t.Columns {
-		ci := ColumnInfo{
-			Name:                col.Name,
-			Type:                col.Type,
-			Nullable:            !col.NotNull,
-			PrimaryKey:          col.PrimaryKey,
-			Array:               col.Array,
-			UniqueKey:           col.UniqueKey,
-			FullText:            col.FullText,
-			ForeignKeyDatabase:  col.FKeyDatabase,
-			ForeignKeyRecursive: col.FKRecursive,
+		var keys []string
+		for _, key := range t.PrimaryCols {
+			if columnVisible(key) {
+				keys = append(keys, key.Name)
+			}
 		}
-		if col.FKeyTable != "" {
+		if len(keys) == len(t.PrimaryCols) {
+			schema.PrimaryKeys = keys
+		}
+	}
+	if partition, err := t.GetColumn(t.PartitionKey); err == nil && columnVisible(partition) {
+		schema.PartitionKey = partition.Name
+	}
+	for _, ft := range t.FullText {
+		if columnVisible(ft) {
+			schema.FullTextColumns = append(schema.FullTextColumns, ft.Name)
+		}
+	}
+	for _, col := range t.Columns {
+		if !columnVisible(col) {
+			continue
+		}
+		ci := ColumnInfo{
+			Name:       col.Name,
+			Type:       col.Type,
+			Nullable:   !col.NotNull,
+			PrimaryKey: col.PrimaryKey,
+			Array:      col.Array,
+			UniqueKey:  col.UniqueKey,
+			FullText:   col.FullText,
+		}
+		if col.FKeyTable != "" && (visibility == nil || visibility.foreignKey(dbName, col)) {
 			ci.ForeignKey = fmt.Sprintf("%s.%s", col.FKeyTable, col.FKeyCol)
+			ci.ForeignKeyDatabase = col.FKeyDatabase
+			ci.ForeignKeyRecursive = col.FKRecursive
 		}
 		schema.Columns = append(schema.Columns, ci)
 	}
@@ -2009,6 +2049,9 @@ func (gj *graphjinEngine) buildTableSchemaWithSchema(dbSchema *sdata.DBSchema, d
 	}
 
 	for _, rel := range firstDegree {
+		if visibility != nil && !visibility.table(dbName, rel.Table) {
+			continue
+		}
 		ri := RelationInfo{
 			Name:  rel.Name,
 			Table: rel.Table.Name,

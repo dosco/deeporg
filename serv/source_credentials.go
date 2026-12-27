@@ -81,6 +81,7 @@ func prepareStoredConfig(ctx context.Context, st *sqlAuthStore, key, doc string,
 		return nil, err
 	}
 	record := &storedConfigRecord{Credentials: map[string]string{}}
+	record.accessAudit, _ = ctx.Value(installationAccessDraftKey{}).(*installationAccessAudit)
 	var previous map[string]string
 	changed := false
 	sources, _ := settings["sources"].([]any)

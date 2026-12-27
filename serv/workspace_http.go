@@ -25,6 +25,7 @@ const (
 
 type workspaceRequestedKey struct{}
 type workspaceAdminKey struct{}
+type installationAuthorityKey struct{}
 
 type workspaceAdministration struct {
 	account, user, membership int64
@@ -88,13 +89,24 @@ func (s *graphjinService) workspaceMemberships(ctx context.Context) (workspacePr
 }
 
 func (s *graphjinService) workspaceInstallationAdmin(ctx context.Context, p workspacePrincipal) bool {
-	if p.id == 0 {
+	if p.key == "" || !auth.IsAuth(ctx) {
 		return false
 	}
 	if p.localID != "" {
 		return p.installationAdmin
 	}
 	return s.callerIsAdmin(ctx)
+}
+
+func (s *graphjinService) installationAdmin(ctx context.Context) bool {
+	if s.workspaceDirectory == nil {
+		return s.callerIsAdmin(ctx)
+	}
+	if role, _ := ctx.Value(installationAuthorityKey{}).(string); role != "" {
+		return true
+	}
+	p, ok, err := s.workspacePrincipal(ctx)
+	return err == nil && ok && s.workspaceInstallationAdmin(ctx, p)
 }
 
 // Called after the ordinary authentication middleware and before any handler
@@ -156,6 +168,9 @@ func (s *graphjinService) authorizeWorkspaceRequest(w http.ResponseWriter, r *ht
 	for _, m := range memberships {
 		if m.ID == requested {
 			w.Header().Set("Cache-Control", "private, no-store")
+			if s.workspaceInstallationAdmin(ctx, p) {
+				ctx = context.WithValue(ctx, installationAuthorityKey{}, s.installationAdminRoleName())
+			}
 			scoped := s.workspaceContext(ctx, p, m)
 			if management && m.Role == "admin" {
 				admin := workspaceAdministration{account: m.ID, user: p.id, membership: m.MembershipID}
@@ -228,7 +243,6 @@ func (s1 *HttpService) workspaceAccountsHTTP(ah auth.HandlerFunc) http.Handler {
 				Name        string `json:"name"`
 				Description string `json:"description"`
 				Comment     string `json:"comment"`
-				Restricted  bool   `json:"restricted"`
 			}
 			if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&body); err != nil {
 				workspaceError(w, http.StatusBadRequest, "provide an account name")
@@ -243,7 +257,7 @@ func (s1 *HttpService) workspaceAccountsHTTP(ah auth.HandlerFunc) http.Handler {
 				workspaceError(w, http.StatusBadRequest, "account descriptions can have up to 2000 bytes and comments up to 1000 bytes")
 				return
 			}
-			id, err := s.workspaceDirectory.createWithDetails(ctx, p, name, body.Description, body.Restricted, body.Comment)
+			id, err := s.workspaceDirectory.createWithDetails(ctx, p, name, body.Description, body.Comment)
 			if err != nil {
 				workspaceError(w, http.StatusServiceUnavailable, "account could not be created")
 				return

@@ -170,6 +170,7 @@ func TestSetupConnectsSampleData(t *testing.T) {
 	if state := firstBootGet(t, base+"/api/v1/setup"); !strings.Contains(state, `"needs_database":false`) {
 		t.Fatalf("setup state after sample data: %s", state)
 	}
+	grantFixtureData(t, base, cookie)
 	if body := accountsGraphQL(t, base, cookie, `query { orders(order_by: { id: asc }) { id total } }`); !strings.Contains(body, `"total"`) {
 		t.Fatalf("the sample data could not be read: %s", clip(body))
 	}

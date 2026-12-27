@@ -293,7 +293,7 @@ func (s *graphjinService) proposeConfigChange(ctx context.Context, query string,
 // acting for themselves, whose agent may propose a configuration change.
 func (s *graphjinService) mayProposeConfigChange(ctx context.Context) bool {
 	_, ok := artifactUserID(ctx)
-	return ok && runOriginFrom(ctx).DelegatedBy == "" && s.callerIsAdmin(ctx)
+	return ok && runOriginFrom(ctx).DelegatedBy == "" && s.installationAdmin(ctx)
 }
 
 // configChangeAsCaller runs a configuration mutation as a caller who is not
@@ -373,7 +373,7 @@ func (s *graphjinService) checkConfigApproval(ctx context.Context, row map[strin
 	if isAgentCaller(ctx) {
 		return fmt.Errorf("an agent cannot approve a configuration change: an admin approves it in the console")
 	}
-	if !s.callerIsAdmin(ctx) {
+	if !s.installationAdmin(ctx) {
 		return fmt.Errorf("only an admin can approve a configuration change")
 	}
 	if s.conf().Agent.ReadOnly || controlPlaneTableReadOnly(s.conf(), s.metadataDB(), "gj_config") {

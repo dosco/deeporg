@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"io/fs"
 	"path/filepath"
-	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -366,7 +365,7 @@ func (s *graphjinService) catalogBuildOptionsForContext(ctx context.Context) cor
 	// list is part of the build options, so each role gets a cache entry of
 	// its own.
 	if s.gj() != nil {
-		opts.HiddenTables = s.gj().CatalogHiddenTablesFor(ctx)
+		s.gj().ApplyCatalogVisibility(ctx, &opts)
 	}
 	if !s.artifactStoreForUser(ctx) {
 		return opts
@@ -385,12 +384,21 @@ func (s *graphjinService) catalogBuildOptionsForContext(ctx context.Context) cor
 
 func (s *graphjinService) catalogSnapshotForContext(ctx context.Context) (*core.CatalogSnapshot, error) {
 	ctx = s.applyIdentityContext(ctx)
+	if !core.SourceAccessStillCurrent(ctx) {
+		return nil, errCatalogAccessChanged
+	}
 	snap, err := s.callerCatalogSnapshot(ctx)
 	if err != nil {
 		return snap, err
 	}
-	return s.catalogWithoutRoots(snap, s.hiddenServerRoots(ctx)), nil
+	view := s.catalogWithoutRoots(snap, s.hiddenServerRoots(ctx))
+	if !core.SourceAccessStillCurrent(ctx) {
+		return nil, errCatalogAccessChanged
+	}
+	return view, nil
 }
+
+var errCatalogAccessChanged = errors.New("account source access changed during catalog discovery")
 
 func (s *graphjinService) callerCatalogSnapshot(ctx context.Context) (*core.CatalogSnapshot, error) {
 	if !s.artifactStoreForUser(ctx) && (s.gj() == nil || s.conf() == nil) {
@@ -411,19 +419,6 @@ func (s *graphjinService) callerCatalogSnapshot(ctx context.Context) (*core.Cata
 	var conf *core.Config
 	if s.conf() != nil {
 		conf = &s.conf().Core
-	}
-	if core.HasSourceAccessRestriction(ctx) {
-		md = visibleWorkspaceMetadata(ctx, md)
-		if conf != nil {
-			trimmed := *conf
-			trimmed.Sources = nil
-			for _, source := range conf.Sources {
-				if core.SourceAccessAllowed(ctx, source.Name, false) {
-					trimmed.Sources = append(trimmed.Sources, source)
-				}
-			}
-			conf = &trimmed
-		}
 	}
 
 	return s.buildCatalogSnapshotCached(base, md, conf, s.catalogBuildOptionsForContext(ctx)), nil
@@ -823,18 +818,4 @@ func (s *graphjinService) workflowNotFound(ctx context.Context, name string) err
 		names = names[:workflowNotFoundListLimit]
 	}
 	return fmt.Errorf("workflow not found: %s; the workflows you can run are: %s%s", name, strings.Join(names, ", "), more)
-}
-
-func visibleWorkspaceMetadata(ctx context.Context, md *core.MetadataSnapshot) *core.MetadataSnapshot {
-	allowed := func(source string) bool { return core.SourceAccessAllowed(ctx, source, false) }
-	out := *md
-	out.Databases = slices.DeleteFunc(slices.Clone(md.Databases), func(d core.MetadataDatabase) bool { return !allowed(d.Name) })
-	out.Tables = slices.DeleteFunc(slices.Clone(md.Tables), func(t core.MetadataTable) bool { return !allowed(t.DatabaseName) })
-	out.Columns = slices.DeleteFunc(slices.Clone(md.Columns), func(c core.MetadataColumn) bool { return !allowed(c.DatabaseName) })
-	out.Functions = slices.DeleteFunc(slices.Clone(md.Functions), func(f core.MetadataFunction) bool { return !allowed(f.DatabaseName) })
-	out.Indexes = slices.DeleteFunc(slices.Clone(md.Indexes), func(i core.MetadataIndex) bool { return !allowed(i.DatabaseName) })
-	out.Relationships = slices.DeleteFunc(slices.Clone(md.Relationships), func(r core.MetadataRelationship) bool {
-		return !allowed(r.FromDatabaseName) || !allowed(r.ToDatabaseName)
-	})
-	return &out
 }

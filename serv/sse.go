@@ -88,7 +88,7 @@ func (s *graphjinService) apiV1SSE(
 	for {
 		select {
 		case v, ok := <-m.Result:
-			if !ok || !core.SourceAccessStillCurrent(ctx) {
+			if !ok || !m.SourceAccessCurrent(ctx) {
 				writeSSEComplete(w, flusher)
 				return
 			}
@@ -113,6 +113,10 @@ func (s *graphjinService) apiV1SSE(
 			flusher.Flush()
 
 		case <-pingTick.C:
+			if !m.SourceAccessCurrent(ctx) {
+				writeSSEComplete(w, flusher)
+				return
+			}
 			if _, err := w.Write([]byte(": ping\n\n")); err != nil {
 				return
 			}

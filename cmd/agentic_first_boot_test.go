@@ -113,6 +113,7 @@ func TestGeneratedAgenticConfigWorksOnFirstBoot(t *testing.T) {
 			if err != nil || directory.StatusCode != http.StatusOK || person.UserID == "" || len(person.Accounts) != 0 {
 				t.Fatalf("standalone login: HTTP %d, %v", directory.StatusCode, err)
 			}
+			grantFixtureData(t, base, admin)
 			grant := firstBootRequest(t, base+"/api/v1/accounts/"+account.ID+"/account-members?user_id="+person.UserID, admin, "", nil)
 			grant.Body.Close() //nolint:errcheck
 			if grant.StatusCode != http.StatusNoContent {

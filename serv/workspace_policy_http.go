@@ -147,15 +147,13 @@ func (s1 *HttpService) workspacePolicyHTTP(ah auth.HandlerFunc) http.Handler {
 			if s.validAccessRole("user") {
 				roles = append([]string{"user"}, roles...)
 			}
+			roles = append(roles, workspaceIdentityRole)
 			if scoped {
 				roles = slices.DeleteFunc(roles, func(role string) bool { return !slices.Contains(policy.LabelRoles, role) })
-				if policy.SourceCeiling == nil {
-					roles = nil
-				}
 			}
 			writeJSONStatus(w, http.StatusOK, map[string]any{
 				"policy": policy, "members": active, "can_manage_ceiling": !scoped,
-				"can_define_labels": !scoped || policy.SourceCeiling != nil, "sources": sources, "roles": roles, "next_after_user": nextAfter,
+				"can_define_labels": true, "sources": sources, "roles": roles, "next_after_user": nextAfter,
 			})
 		case http.MethodPatch:
 			var patch workspaceAccessPatch

@@ -519,9 +519,15 @@ auth:
 	if err != nil || principal.id == 0 {
 		t.Fatalf("verified login: %+v %v", principal, err)
 	}
-	if _, err := service.workspaceDirectory.create(ctx, principal, "Example account", false); err != nil {
+	account, err := service.workspaceDirectory.create(ctx, principal, "Example account")
+	if err != nil {
 		t.Fatal(err)
 	}
+	members, err := service.workspaceDirectory.memberships(ctx, principal)
+	if err != nil || len(members) != 1 {
+		t.Fatalf("fixture membership: %+v %v", members, err)
+	}
+	grantFixtureWorkspaceLabel(t, service, account, members[0].owner())
 	token := signSourceModeJWT(t, claims)
 	const query = `query Me { users(id: $user_id) { id } }`
 	resp := postGraphQLJWT(t, router, token, query, nil)

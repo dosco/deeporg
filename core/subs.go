@@ -110,8 +110,10 @@ const (
 )
 
 type subIdentity struct {
-	values []subIdentityValue
-	access *sourceAccessScope
+	values      []subIdentityValue
+	access      *sourceAccessScope
+	roleCurrent func(context.Context) bool
+	stale       atomic.Bool
 }
 
 type subIdentityValue struct {
@@ -144,7 +146,10 @@ func newSubIdentity(ctx context.Context) *subIdentity {
 }
 
 func (identity *subIdentity) context() context.Context {
-	ctx := context.Background()
+	return identity.withContext(context.Background())
+}
+
+func (identity *subIdentity) withContext(ctx context.Context) context.Context {
 	if identity == nil {
 		return ctx
 	}
@@ -155,6 +160,21 @@ func (identity *subIdentity) context() context.Context {
 		ctx = context.WithValue(ctx, item.key, cloneSubIdentityValue(item.value))
 	}
 	return ctx
+}
+
+func (identity *subIdentity) current(ctx context.Context) bool {
+	if identity == nil {
+		return true
+	}
+	if identity.stale.Load() {
+		return false
+	}
+	if (identity.access != nil && identity.access.current != nil && !identity.access.current(ctx)) ||
+		(identity.roleCurrent != nil && !identity.roleCurrent(identity.withContext(ctx))) {
+		identity.stale.Store(true)
+		return false
+	}
+	return !identity.stale.Load()
 }
 
 func cloneSubIdentityValue(value any) any {
@@ -221,10 +241,7 @@ func (m *Member) Done() <-chan struct{} {
 // SourceAccessCurrent checks whether a buffered subscription result is still
 // authorized before the consumer uses it.
 func (m *Member) SourceAccessCurrent(ctx context.Context) bool {
-	if m == nil {
-		return false
-	}
-	return m.ident == nil || m.ident.access == nil || m.ident.access.current == nil || m.ident.access.current(ctx)
+	return m != nil && m.ident.current(ctx)
 }
 
 // Subscribe function is called on the GraphJin struct to subscribe to query.
@@ -275,11 +292,18 @@ func (gj *graphjinEngine) subscribe(c context.Context, r GraphqlReq) (
 	if err != nil {
 		return
 	}
+	if !s.trustedReservedRole && !SourceAccessStillCurrent(c) {
+		return nil, errors.New("account source access changed; retry with current access")
+	}
 
-	if s.role == "user" && gj.abacEnabled && !sourceAccessFixesRole(c) {
+	resolveRole := s.role == "user" && gj.abacEnabled && !sourceAccessFixesRole(c)
+	if resolveRole {
 		if err = s.executeRoleQuery(c, nil); err != nil {
 			return
 		}
+	}
+	if !s.trustedReservedRole && !requestDataRoleAllowed(c, s.role) {
+		return nil, errors.New("data role is unavailable in the selected account")
 	}
 
 	// The name is a label for a dynamic operation. Scope a shared poller
@@ -328,6 +352,13 @@ func (gj *graphjinEngine) subscribe(c context.Context, r GraphqlReq) (
 			memberArgs.cnames = sub.systemCursorVariableNamesFromQCode()
 		}
 
+		identity := newSubIdentity(c)
+		if resolveRole && requestSourceScope(c).roles != nil {
+			identity.roleCurrent = func(ctx context.Context) bool {
+				role, _, err := gj.executeRoleQuery(ctx, nil, nil, nil)
+				return err == nil && role == s.role && requestDataRoleAllowed(ctx, role)
+			}
+		}
 		m = &Member{
 			ns:         r.namespace,
 			id:         atomic.AddUint64(&sub.idgen, 1),
@@ -339,13 +370,16 @@ func (gj *graphjinEngine) subscribe(c context.Context, r GraphqlReq) (
 			cnameByIdx: memberArgs.cnameByIdx,
 			cnames:     memberArgs.cnames,
 			vmap:       cloneRawMessageMap(s.vmap),
-			ident:      newSubIdentity(c),
+			ident:      identity,
 			roots:      subscriptionRootInfo(&sub.s, s.vmap),
 		}
 
 		m.mm, err = gj.subFirstQuery(sub, m)
 		if err != nil {
 			return nil, err
+		}
+		if !m.SourceAccessCurrent(c) {
+			return nil, errors.New("account source access changed; retry with current access")
 		}
 
 		select {
@@ -744,6 +778,23 @@ func (s *sub) fanOutJobs(gj *graphjinEngine) {
 	// handling add/remove/update events while polling is in progress.
 	go func(mv mval) {
 		defer s.endPollCycle()
+
+		// Reauthorize before including a member's parameters in a poll.
+		// This also applies to SQL polls that use a shared query.
+		n := 0
+		for i, mi := range mv.mi {
+			if mi.ident != nil && (mi.ident.access != nil || mi.ident.roleCurrent != nil) {
+				ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+				current := mi.ident.current(ctx)
+				cancel()
+				if !current {
+					continue
+				}
+			}
+			mv.mi[n], mv.ids[n], mv.params[n], mv.res[n] = mi, mv.ids[i], mv.params[i], mv.res[i]
+			n++
+		}
+		mv.mi, mv.ids, mv.params, mv.res = mv.mi[:n], mv.ids[:n], mv.params[:n], mv.res[:n]
 
 		// Process members in adaptive chunks within one poll cycle.
 		// Re-read the sizer between chunks so observations from the

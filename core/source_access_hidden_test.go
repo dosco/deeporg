@@ -3,9 +3,101 @@ package core
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"strings"
 	"testing"
 )
+
+func TestCatalogAndSchemaUseCallerPermissions(t *testing.T) {
+	e := newCrossDatabaseEngine(t, func(c *Config) {
+		c.Roles = []Role{{Name: "ticket_reader"}}
+		c.Sources[0].Access.Grants = []SourceAccessGrant{{
+			Role: "ticket_reader", Tables: []SourceAccessGrantTable{{Name: "tickets", Columns: []string{"id"}}},
+		}}
+		c.Tables = []Table{{Name: "tickets", Source: "app",
+			Columns: []Column{{Name: "id", ForeignKey: "ledger:notes.id"}}}}
+	})
+	user := context.WithValue(t.Context(), UserIDKey, "casey")
+	scoped := WithRequestAccess(user, RequestAccess{Role: "ticket_reader", Sources: map[string]bool{"app": false}})
+	full := WithRequestAccess(user, RequestAccess{Role: "user", Sources: map[string]bool{"app": false, "ledger": false}})
+	base, err := e.gj.MetadataSnapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	engine, err := e.gj.getEngine()
+	if err != nil {
+		t.Fatal(err)
+	}
+	encode := func(value any) string {
+		t.Helper()
+		data, err := json.Marshal(value)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(data)
+	}
+	for _, tc := range []struct {
+		name string
+		ctx  context.Context
+		hide bool
+	}{
+		{"full scope", full, false},
+		{"restricted scope", scoped, true},
+		{"full scope again", full, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var opts CatalogBuildOptions
+			e.gj.ApplyCatalogVisibility(tc.ctx, &opts)
+			catalog := BuildCatalogSnapshotWithOptions(base, engine.conf, opts)
+			if _, ok := catalog.Card("source:ledger"); ok == tc.hide {
+				t.Fatalf("unexpected ledger source visibility: %t", ok)
+			}
+			expectedColumns := 2
+			if tc.hide {
+				expectedColumns = 1
+			}
+			if count := len(catalog.Query(CatalogQuery{Kind: "column", Table: "tickets"})); count != expectedColumns {
+				t.Fatalf("unexpected ticket column count: %d", count)
+			}
+			schema, err := e.gj.GetTableSchemaFor(tc.ctx, "app", "tickets")
+			if err != nil {
+				t.Fatal(err)
+			}
+			intro, err := e.gj.GraphQL(tc.ctx, `query IntrospectionQuery { __schema { types { name } } }`, nil, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.hide {
+				var cards []CatalogCard
+				for _, card := range catalog.Cards {
+					switch card.Kind {
+					case "source", "table", "column", "relationship", "function", "index":
+						cards = append(cards, card)
+					}
+				}
+				for name, surface := range map[string]string{
+					"cards": encode(cards), "edges": encode(catalog.Edges), "source revisions": encode(catalog.SourceRevisions),
+					"table schema": encode(schema), "introspection": string(intro.Data),
+				} {
+					for _, hidden := range []string{"ledger", `"notes"`, `"status"`} {
+						if strings.Contains(surface, hidden) {
+							t.Errorf("%s exposed %s", name, hidden)
+						}
+					}
+				}
+				_, denied := e.gj.GetTableSchemaFor(tc.ctx, "ledger", "notes")
+				_, missing := e.gj.GetTableSchemaFor(tc.ctx, "missing", "notes")
+				if denied == nil || missing == nil || denied.Error() != strings.Replace(missing.Error(), "missing", "ledger", 1) {
+					t.Fatalf("denied source behaves differently from a missing source: %v vs %v", denied, missing)
+				}
+				miss := graphQLError(t, e.gj, tc.ctx, `query { tickets { statu } }`)
+				if strings.Contains(miss, `"status"`) {
+					t.Fatalf("the compiler suggested a restricted column: %s", miss)
+				}
+			}
+		})
+	}
+}
 
 // hiddenTablesEngine opens a sources-mode engine over a SQLite database built
 // from ddl. orders is in blocked_tables, customers is admin-only, and

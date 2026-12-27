@@ -10,7 +10,6 @@ import (
 )
 
 type workspaceAccessCeiling struct {
-	Restricted    bool            `json:"restricted"`
 	SourceCeiling map[string]bool `json:"source_ceiling"`
 	LabelRoles    []string        `json:"label_roles"`
 }
@@ -32,6 +31,7 @@ type workspaceAccessPatch struct {
 	Version      string                    `json:"version"`
 	Comment      string                    `json:"comment"`
 	Description  *string                   `json:"description,omitempty"`
+	DefaultLabel *string                   `json:"default_label,omitempty"`
 	Ceiling      *workspaceAccessCeiling   `json:"ceiling,omitempty"`
 	Labels       []workspaceAccessLabel    `json:"labels,omitempty"`
 	RemoveLabels []string                  `json:"remove_labels,omitempty"`
@@ -46,8 +46,8 @@ func (patch workspaceAccessPatch) apply(current workspacePolicy) (workspacePolic
 		next.Description = *patch.Description
 	}
 	if patch.Ceiling != nil {
-		next.SourceCeiling = patch.Ceiling.SourceCeiling
-		next.Restricted = patch.Ceiling.Restricted
+		next.SourceCeiling = map[string]bool{}
+		maps.Copy(next.SourceCeiling, patch.Ceiling.SourceCeiling)
 		next.LabelRoles = slices.Clone(patch.Ceiling.LabelRoles)
 		slices.Sort(next.LabelRoles)
 	}
@@ -59,6 +59,9 @@ func (patch workspaceAccessPatch) apply(current workspacePolicy) (workspacePolic
 			return next, errors.New("identify each changed label once")
 		}
 		labels[id] = true
+		if next.DefaultLabel == id {
+			next.DefaultLabel = ""
+		}
 		next.Labels = slices.DeleteFunc(next.Labels, func(l workspaceAccessLabel) bool { return l.ID == id })
 		for member, label := range next.Assignments {
 			if label == id {
@@ -84,6 +87,9 @@ func (patch workspaceAccessPatch) apply(current workspacePolicy) (workspacePolic
 		} else {
 			next.Assignments[member] = *label
 		}
+	}
+	if patch.DefaultLabel != nil {
+		next.DefaultLabel = *patch.DefaultLabel
 	}
 	next.Teams = slices.Clone(current.Teams)
 	teams := map[string]bool{}
@@ -158,13 +164,15 @@ func (patch workspaceAccessPatch) applyMembers(ctx context.Context, d *workspace
 			} else {
 				next.Assignments[ref] = *edit.Label
 			}
+		} else if change.Before == nil && change.After != nil && next.DefaultLabel != "" {
+			next.Assignments[ref] = next.DefaultLabel
 		}
 	}
 	return changes, nil
 }
 
 func (patch workspaceAccessPatch) labelOnly() bool {
-	return len(patch.Labels) > 0 && patch.Ceiling == nil && patch.Description == nil &&
+	return len(patch.Labels) > 0 && patch.Ceiling == nil && patch.Description == nil && patch.DefaultLabel == nil &&
 		len(patch.RemoveLabels) == 0 && len(patch.Assignments) == 0 && len(patch.Memberships) == 0 &&
 		len(patch.Teams) == 0 && len(patch.TeamMembers) == 0
 }

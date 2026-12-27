@@ -598,6 +598,12 @@ func appendRuntimeRoleTable(conf *core.Config, role string, table core.RoleTable
 // GraphQL path that enforces them.
 func (s *graphjinService) nativeSystemRootAccess(ctx context.Context, root, action string) bool {
 	conf, role := s.conf(), runtimeRoleClass(ctx)
+	if installationRole, _ := ctx.Value(installationAuthorityKey{}).(string); installationRole != "" {
+		switch root {
+		case "gj_config", "gj_security", "gj_runtime":
+			role = installationRole
+		}
+	}
 	if rt, ok := securityRoleTable(conf, role, root); ok && !rt.Generated {
 		switch action {
 		case systemActionRead:

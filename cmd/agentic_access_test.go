@@ -110,7 +110,7 @@ func TestAdminChoosesWhoCanReadEachTable(t *testing.T) {
 		body map[string]any
 		want int
 	}{
-		"a database that is not connected": {map[string]any{"database": "warehouse", "tables": map[string]string{"orders": "admins"}}, http.StatusNotFound},
+		"a database that is not connected": {map[string]any{"database": "warehouse", "tables": map[string]string{"orders": "admins"}}, http.StatusBadRequest},
 		"a table that does not exist":      {map[string]any{"database": "shop", "tables": map[string]string{"invoices": "admins"}}, http.StatusBadRequest},
 		"a choice that does not exist":     {map[string]any{"database": "shop", "tables": map[string]string{"orders": "managers"}}, http.StatusBadRequest},
 	} {
@@ -128,8 +128,8 @@ func TestAdminChoosesWhoCanReadEachTable(t *testing.T) {
 	if reads(base, sam, ordersQuery, `"total"`) {
 		t.Fatal("a teammate still reads a table that is for admins only, before any restart")
 	}
-	if !reads(base, ada, ordersQuery, `"total"`) {
-		t.Fatal("the admin cannot read a table that is for admins only, before any restart")
+	if reads(base, ada, ordersQuery, `"total"`) {
+		t.Fatal("installation authority bypassed the assigned data role")
 	}
 	if !reads(base, sam, customersQuery, `"name"`) {
 		t.Fatal("hiding one table hid another, before any restart")
@@ -163,8 +163,8 @@ func TestAdminChoosesWhoCanReadEachTable(t *testing.T) {
 	if reads(base, sam, ordersQuery, `"total"`) {
 		t.Fatal("a teammate still reads a table that is for admins only")
 	}
-	if !reads(base, ada, ordersQuery, `"total"`) {
-		t.Fatal("the admin cannot read a table that is for admins only")
+	if reads(base, ada, ordersQuery, `"total"`) {
+		t.Fatal("installation authority bypassed the assigned data role after restart")
 	}
 	if !reads(base, sam, customersQuery, `"name"`) {
 		t.Fatal("hiding one table hid another")

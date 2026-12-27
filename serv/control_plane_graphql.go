@@ -146,7 +146,12 @@ func (h controlPlaneGraphQL) NanoDBQueryFilter(ctx context.Context, table string
 			return nil, false
 		}
 	}
-	if core.HasSourceAccessRestriction(ctx) || len(s.gj().CatalogHiddenTablesFor(ctx)) != 0 {
+	if core.HasSourceAccessRestriction(ctx) {
+		return nil, false
+	}
+	var visibility core.CatalogBuildOptions
+	s.gj().ApplyCatalogVisibility(ctx, &visibility)
+	if len(visibility.HiddenTables) != 0 || len(visibility.HiddenColumns) != 0 || len(visibility.HiddenSources) != 0 {
 		return nil, false
 	}
 	md, err := s.gj().MetadataSnapshot(s.metadataSnapshotExcludes()...)

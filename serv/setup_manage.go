@@ -65,6 +65,30 @@ func (s *graphjinService) setupDetails(w http.ResponseWriter, r *http.Request, a
 		return
 	}
 	out := map[string]any{"store_backed": s.storeBacked()}
+	if s.storeBacked() {
+		out["access_revision"] = s.conf().storeVersion
+		rows, err := s.accounts.store.db.QueryContext(ctx, s.accounts.store.q(`SELECT data FROM {t} WHERE kind=? ORDER BY created_at DESC,id DESC LIMIT 25`), installationAccessAuditKind)
+		if err != nil {
+			writeJSONStatus(w, http.StatusServiceUnavailable, map[string]any{"error": "could not read installation access history"})
+			return
+		}
+		defer rows.Close() //nolint:errcheck
+		history := []installationAccessAudit{}
+		for rows.Next() {
+			var data string
+			var event installationAccessAudit
+			if err := rows.Scan(&data); err != nil || json.Unmarshal([]byte(data), &event) != nil {
+				writeJSONStatus(w, http.StatusServiceUnavailable, map[string]any{"error": "could not read installation access history"})
+				return
+			}
+			history = append(history, event)
+		}
+		if rows.Err() != nil {
+			writeJSONStatus(w, http.StatusServiceUnavailable, map[string]any{"error": "could not read installation access history"})
+			return
+		}
+		out["access_history"] = history
+	}
 
 	tables := map[string]int{}
 	for _, table := range s.connectedTables() {
@@ -366,11 +390,16 @@ func (s *graphjinService) setupResetPassword(w http.ResponseWriter, r *http.Requ
 // decodeSetupJSON reads a small JSON body, answering for itself when it
 // cannot.
 func decodeSetupJSON(w http.ResponseWriter, r *http.Request, into any) bool {
+	return decodeSetupJSONLimit(w, r, into, 16<<10)
+}
+
+func decodeSetupJSONLimit(w http.ResponseWriter, r *http.Request, into any, limit int64) bool {
 	if !strings.HasPrefix(r.Header.Get("Content-Type"), "application/json") {
 		writeJSONStatus(w, http.StatusUnsupportedMediaType, map[string]any{"error": "send a JSON body"})
 		return false
 	}
-	if err := json.NewDecoder(io.LimitReader(r.Body, 16<<10)).Decode(into); err != nil {
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, limit))
+	if dec.Decode(into) != nil || dec.Decode(new(any)) != io.EOF {
 		writeJSONStatus(w, http.StatusBadRequest, map[string]any{"error": "invalid JSON body"})
 		return false
 	}

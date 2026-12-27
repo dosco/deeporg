@@ -73,6 +73,7 @@ type Mutate struct {
 	ConflictAction ConflictAction
 	ConflictCols   []MColumn
 	Multi          bool
+	WritesTable    bool
 	children       []int32
 	render         bool
 }
@@ -297,7 +298,8 @@ func (co *Compiler) compileMutation(qc *QCode,
 // A mutation target can appear in the input without appearing in the result
 // selection, so the selector's role check cannot authorize the whole plan.
 func (co *Compiler) checkMutationPermissions(qc *QCode, role string) error {
-	for _, m := range qc.Mutates {
+	for i := range qc.Mutates {
+		m := &qc.Mutates[i]
 		var operation QType
 		switch m.Type {
 		case MTInsert:
@@ -310,7 +312,7 @@ func (co *Compiler) checkMutationPermissions(qc *QCode, role string) error {
 			operation = QTDelete
 		case MTConnect, MTDisconnect:
 			operation = QTQuery
-			if co.linkUpdatesTarget(qc, m) {
+			if co.linkUpdatesTarget(qc, *m) {
 				operation = QTUpdate
 			}
 		default:
@@ -319,6 +321,32 @@ func (co *Compiler) checkMutationPermissions(qc *QCode, role string) error {
 		tr := co.getRole(role, m.Ti.Schema, m.Ti.Name, m.Ti.Name)
 		if tr.isBlocked(operation) || (m.Ti.Blocked && !tr.allowsBlockedTable(operation)) {
 			return fmt.Errorf("%s blocked: %s (role: %s)", operation, m.Ti.Name, role)
+		}
+		m.WritesTable = operation != QTQuery
+		if m.Type == MTConnect || m.Type == MTDisconnect {
+			// Relationship operations use different statements across drivers.
+			// Reject a target with restrictions they cannot all preserve.
+			if filter, _ := tr.filter(operation); filter != nil && filter.Op != OpNop {
+				return fmt.Errorf("relationship change blocked: %s has a row policy for %s", m.Ti.Name, operation)
+			}
+			if operation == QTUpdate && len(tr.update.cols) > 0 {
+				return fmt.Errorf("relationship change blocked: %s has a column write policy", m.Ti.Name)
+			}
+			continue
+		}
+		writeQuery := QCode{SType: operation}
+		for _, col := range m.Cols {
+			if !col.Set && !tr.columnAllowed(&writeQuery, col.Col.Name) {
+				return fmt.Errorf("%s column blocked: %s.%s", operation, m.Ti.Name, col.Col.Name)
+			}
+		}
+		for _, col := range m.RCols {
+			if !tr.columnAllowed(&writeQuery, col.Col.Name) || tr.getPresets(m.Type)[col.Col.Name] != "" {
+				return fmt.Errorf("%s relationship column blocked: %s.%s", operation, m.Ti.Name, col.Col.Name)
+			}
+		}
+		if m.ParentID != -1 && addFilters(qc, &m.Where, tr) && tr.role == "anon" {
+			return errUserIDReq
 		}
 	}
 	return nil
@@ -680,7 +708,7 @@ func (co *Compiler) newMutate(ms *mState, m Mutate, role string) error {
 	trv := co.getRole(role, m.Ti.Schema, m.Ti.Name, m.Key)
 	data := m.Data
 
-	items, err := co.processNestedMutations(ms, &m, data, trv)
+	items, err := co.processNestedMutations(ms, &m, data, role)
 	if err != nil {
 		return err
 	}
@@ -738,7 +766,7 @@ func (co *Compiler) newMutate(ms *mState, m Mutate, role string) error {
 	return nil
 }
 
-func (co *Compiler) processNestedMutations(ms *mState, m *Mutate, data *graph.Node, trv trval) ([]Mutate, error) {
+func (co *Compiler) processNestedMutations(ms *mState, m *Mutate, data *graph.Node, role string) ([]Mutate, error) {
 	var ml []Mutate
 	var md mData
 	var err error
@@ -821,7 +849,7 @@ func (co *Compiler) processNestedMutations(ms *mState, m *Mutate, data *graph.No
 		if err = co.validateMutationRows(k, md); err != nil {
 			return nil, err
 		}
-		if err = co.processDirectives(ms, &ml[0], md.Data, trv); err != nil {
+		if err = co.processDirectives(&ml[0], md.Data, role, ms.mt); err != nil {
 			return nil, err
 		}
 
@@ -861,7 +889,7 @@ func (co *Compiler) processList(m Mutate) []Mutate {
 	return mList
 }
 
-func (co *Compiler) processDirectives(ms *mState, m *Mutate, data *graph.Node, trv trval) error {
+func (co *Compiler) processDirectives(m *Mutate, data *graph.Node, role string, operation MType) error {
 	var filterNode *graph.Node
 	var err error
 
@@ -899,10 +927,7 @@ func (co *Compiler) processDirectives(ms *mState, m *Mutate, data *graph.Node, t
 			m.IsJSON); err != nil {
 			return err
 		}
-		if nu && trv.role == "anon" {
-			return errUserIDReq
-		}
-		if nu = addFilters(ms.qc, &m.Where, trv); nu && trv.role == "anon" {
+		if nu && role == "anon" {
 			return errUserIDReq
 		}
 	}
@@ -911,7 +936,7 @@ func (co *Compiler) processDirectives(ms *mState, m *Mutate, data *graph.Node, t
 		var find string
 
 		if v1, ok := data.CMap["find"]; !ok {
-			if ms.mt == MTInsert {
+			if operation == MTInsert {
 				find = "child"
 			} else {
 				find = "parent"
@@ -925,7 +950,7 @@ func (co *Compiler) processDirectives(ms *mState, m *Mutate, data *graph.Node, t
 			m.Rel.Type = sdata.RelOneToOne
 
 		case "parent", "parents":
-			if ms.mt == MTInsert {
+			if operation == MTInsert {
 				return fmt.Errorf("a new '%s' cannot have a parent", m.Key)
 			}
 			m.Rel.Type = sdata.RelOneToMany

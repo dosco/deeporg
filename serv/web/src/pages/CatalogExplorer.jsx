@@ -48,14 +48,18 @@ const CatalogExplorer = ({ initialKind = "all", title = "Catalog", description }
   const fixed = initialKind !== "all";
   const [kind, setKind] = useState(initialKind);
   const [search, setSearch] = useState("");
-  const [selected, setSelected] = useState(null);
-  const identity = operatorIdentityKey(useOperatorIdentity());
+  const [selection, setSelection] = useState(null);
+  const operator = useOperatorIdentity();
+  const identity = operatorIdentityKey(operator);
   const { data, isLoading, error } = useQuery({
     queryKey: ["catalog-explorer", identity, initialKind],
-    queryFn: () => graphqlRequest(catalogQuery(initialKind === "workflow")),
+    queryFn: () => graphqlRequest(catalogQuery(initialKind === "workflow"), {}, operator.accountId),
     staleTime: 60000,
   });
-  const items = data?.data?.items || [];
+  const items = error ? [] : data?.data?.items || [];
+  const selected = selection?.identity === identity
+    ? items.find((item) => item.id === selection.id)
+    : null;
   const filtered = useMemo(() => {
     const term = search.trim().toLowerCase();
     return items.filter((item) => {
@@ -107,14 +111,14 @@ const CatalogExplorer = ({ initialKind = "all", title = "Catalog", description }
               {!fixed && <span>Kind</span>}<span>Name · {filtered.length} of {total}</span><span>Location</span><span>Status</span>
             </div>
             {filtered.map((item, index) => (
-              <CatalogRow key={`${item.kind}:${item.id || item.name || item.title || "row"}:${index}`} item={item} onOpen={setSelected} fixed={fixed} columns={columns} />
+              <CatalogRow key={`${item.kind}:${item.id || item.name || item.title || "row"}:${index}`} item={item} onOpen={(row) => setSelection({ id: row.id, identity })} fixed={fixed} columns={columns} />
             ))}
           </div>
         ) : (
           <EmptyState title="No matches" />
         )}
       </Panel>
-      <Sheet open={Boolean(selected)} onOpenChange={(open) => !open && setSelected(null)}>
+      <Sheet open={Boolean(selected)} onOpenChange={(open) => !open && setSelection(null)}>
         <SheetContent side="right" className="grid w-[min(96vw,44rem)] grid-rows-[auto_minmax(0,1fr)] p-0 sm:w-[44rem]">
           {selected && <CatalogInspector item={selected} />}
         </SheetContent>

@@ -61,7 +61,7 @@ func (c *Config) authorizeOpenAPIOperation(ctx context.Context, op *openapi.OpDe
 		return d
 	}
 
-	if !SourceAccessAllowed(ctx, source.Name, method != "GET") {
+	if !requestDataRoleAllowed(ctx, role) || !SourceAccessAllowed(ctx, source.Name, method != "GET") || !SourceAccessStillCurrent(ctx) {
 		d.Gate = "account_source"
 		d.Reason = "source is unavailable for this operation in the selected account"
 		return d

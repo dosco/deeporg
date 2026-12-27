@@ -83,6 +83,9 @@ func TestOrganizationMetricLifecycle(t *testing.T) {
 	peer := scopedMetricMember(t, s, "outsider", "org")
 	ask := func(ctx context.Context, ns string) gjagent.Response {
 		t.Helper()
+		if member, ok := ctx.Value(workspaceContextKey{}).(workspaceMembership); ok {
+			ctx = s.attachWorkspacePolicy(ctx, member)
+		}
 		r, _ := s.answerPersonalMetric(ctx, gjagent.Request{Namespace: ns, Instruction: "What's our MRR?"})
 		return r
 	}
@@ -168,6 +171,7 @@ func TestOrganizationMetricLifecycle(t *testing.T) {
 		t.Fatal(w.Code, w.Body.String())
 	}
 	rev := consensusFor(t, s, "Finance", "published").item.state.Published
+	peer = s.attachWorkspacePolicy(peer, peer.Value(workspaceContextKey{}).(workspaceMembership))
 	if v, err := s.metricCommand(peer, "", metricCommand{Action: "check_organization", ID: rev.ID}); err != nil || v.(map[string]string)["verdict"] != "passed" {
 		t.Fatal(v, err)
 	}

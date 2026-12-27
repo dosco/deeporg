@@ -247,7 +247,7 @@ func (s *graphjinService) setupAdminContext(w http.ResponseWriter, r *http.Reque
 		return nil, false
 	}
 	ctx = s.applyIdentityContext(ctx)
-	if !s.callerIsAdmin(ctx) {
+	if !s.installationAdmin(ctx) {
 		writeJSONStatus(w, http.StatusForbidden, map[string]any{"error": "only an admin can change this server's setup"})
 		return nil, false
 	}

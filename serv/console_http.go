@@ -30,9 +30,10 @@ type consoleBootstrapIdentity struct {
 }
 
 type consoleBootstrapScope struct {
-	AccountID   int64  `json:"account_id,string,omitempty"`
-	Environment string `json:"environment"`
-	Namespace   string `json:"namespace,omitempty"`
+	AccountID      int64  `json:"account_id,string,omitempty"`
+	AccessRevision string `json:"access_revision,omitempty"`
+	Environment    string `json:"environment"`
+	Namespace      string `json:"namespace,omitempty"`
 }
 
 type consoleBootstrapWorkspace struct {
@@ -154,6 +155,11 @@ func (s1 *HttpService) apiV1ConsoleBootstrap(ns *string) http.Handler {
 		if account, ok := ctx.Value(workspaceContextKey{}).(workspaceMembership); ok {
 			scope.AccountID = account.ID
 			identity.UserRef = safeArtifactIdentity(account.owner(), false)
+			dataRole := ""
+			if gj := s.gj(); gj != nil {
+				dataRole, _ = gj.DiscoveryRole(ctx)
+			}
+			scope.AccessRevision = hashString(workspaceScope(ctx).version + "\x00" + s.conf().storeVersion + "\x00" + dataRole)
 		}
 		if ns != nil {
 			scope.Namespace = *ns
@@ -179,6 +185,10 @@ func (s1 *HttpService) apiV1ConsoleBootstrap(ns *string) http.Handler {
 			}
 		}
 
+		if !core.SourceAccessStillCurrent(ctx) {
+			workspaceError(w, http.StatusConflict, "account access changed; reload the account")
+			return
+		}
 		w.Header().Set("Content-Type", "application/json")
 		w.Header().Set("Cache-Control", "private, no-store")
 		_ = json.NewEncoder(w).Encode(consoleBootstrapResponse{

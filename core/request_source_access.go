@@ -2,19 +2,25 @@ package core
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 
 	"github.com/dosco/graphjin/core/v4/internal/qcode"
 	"github.com/dosco/graphjin/core/v4/internal/sdata"
+	"github.com/dosco/graphjin/core/v4/queryshape"
 )
+
+var errUnavailableSourceTable = errors.New("table not found in the selected account")
 
 type sourceAccessKey struct{}
 
 type sourceAccessScope struct {
-	sources   map[string]bool
-	fixedRole bool
-	current   func(context.Context) bool
+	sources        map[string]bool
+	fixedRole      bool
+	roles          map[string]struct{}
+	managementRole string
+	current        func(context.Context) bool
 }
 
 // RequestAccess carries a verified account's current policy into the compiler.
@@ -24,10 +30,16 @@ type sourceAccessScope struct {
 // also enables writes permitted by the compiler. The current revision is checked
 // before query execution and before releasing buffered results.
 type RequestAccess struct {
-	Role    string
-	Sources map[string]bool
-	Version string
-	Current func(context.Context, string) bool
+	Role string
+	// AllowedRoles bounds identity claims and role-query results when role
+	// selection is delegated. A nil list leaves selection unchanged.
+	AllowedRoles []string
+	// ManagementRole is verified by the service and applies only to the
+	// compiler's installation configuration and health roots.
+	ManagementRole string
+	Sources        map[string]bool
+	Version        string
+	Current        func(context.Context, string) bool
 }
 
 func WithRequestAccess(ctx context.Context, access RequestAccess) context.Context {
@@ -46,7 +58,73 @@ func WithRequestAccess(ctx context.Context, access RequestAccess) context.Contex
 			allowed[strings.ToLower(source)] = write
 		}
 	}
-	return context.WithValue(ctx, sourceAccessKey{}, sourceAccessScope{allowed, access.Role != "", check})
+	var roles map[string]struct{}
+	if access.AllowedRoles != nil {
+		roles = make(map[string]struct{}, len(access.AllowedRoles))
+		for _, role := range access.AllowedRoles {
+			roles[strings.ToLower(role)] = struct{}{}
+		}
+	}
+	return context.WithValue(ctx, sourceAccessKey{}, sourceAccessScope{sources: allowed, fixedRole: access.Role != "", roles: roles, managementRole: access.ManagementRole, current: check})
+}
+
+func installationManagementRoot(name string) bool {
+	switch name {
+	case "gj_config", "gj_security", "gj_runtime":
+		return true
+	default:
+		return false
+	}
+}
+
+func requestManagementRole(ctx context.Context, query string) string {
+	role := requestSourceScope(ctx).managementRole
+	if role == "" {
+		return ""
+	}
+	shape, err := queryshape.Inspect(query)
+	if err != nil || len(shape.Roots) == 0 || shape.Operation == "subscription" {
+		return ""
+	}
+	for _, root := range shape.Roots {
+		if root.Nested || !installationManagementRoot(root.Name) {
+			return ""
+		}
+	}
+	return role
+}
+
+func requestDataRoleAllowed(ctx context.Context, role string) bool {
+	roles := requestSourceScope(ctx).roles
+	if roles == nil {
+		return true
+	}
+	for name := range strings.SplitSeq(role, "+") {
+		if _, allowed := roles[strings.ToLower(name)]; !allowed {
+			return false
+		}
+	}
+	return true
+}
+
+// Resolve the same verified role for metadata that source execution uses.
+// A scoped request cannot expose schema through an unauthorized identity role.
+func (gj *graphjinEngine) metadataRequestRole(ctx context.Context) (string, bool) {
+	role, trusted := gj.initialRequestRole(ctx)
+	if trusted {
+		return role, true
+	}
+	if !SourceAccessStillCurrent(ctx) {
+		return "", false
+	}
+	if requestSourceScope(ctx).roles != nil && role == "user" && gj.abacEnabled && !sourceAccessFixesRole(ctx) {
+		resolved, _, err := gj.executeRoleQuery(ctx, nil, nil, nil)
+		if err != nil {
+			return "", false
+		}
+		role = resolved
+	}
+	return role, requestDataRoleAllowed(ctx, role)
 }
 
 func sourceAccessFixesRole(ctx context.Context) bool {
@@ -130,7 +208,10 @@ func (gj *graphjinEngine) checkRequestSources(ctx context.Context, database stri
 				return nil
 			}
 		}
-		if !SourceAccessAllowed(ctx, source, write) {
+		if !SourceAccessAllowed(ctx, source, false) {
+			return errUnavailableSourceTable
+		}
+		if write && !SourceAccessAllowed(ctx, source, true) {
 			return fmt.Errorf("source %q is unavailable for this operation in the selected account", source)
 		}
 		return nil
@@ -184,7 +265,10 @@ func (gj *graphjinEngine) checkRequestSources(ctx context.Context, database stri
 				key += qc.Selects[sel.ParentID].Table
 			}
 			source, write := gj.remoteRequestSource(key)
-			if !SourceAccessAllowed(ctx, source, write) {
+			if !SourceAccessAllowed(ctx, source, false) {
+				return errUnavailableSourceTable
+			}
+			if write && !SourceAccessAllowed(ctx, source, true) {
 				return fmt.Errorf("external source is unavailable in the selected account")
 			}
 			continue
@@ -215,7 +299,7 @@ func (gj *graphjinEngine) checkRequestSources(ctx context.Context, database stri
 		}
 	}
 	for _, m := range qc.Mutates {
-		if err := check(m.Ti, true); err != nil {
+		if err := check(m.Ti, m.WritesTable); err != nil {
 			return err
 		}
 		if err := checkExpression(m.Where.Exp); err != nil {
@@ -243,7 +327,7 @@ func (gj *graphjinEngine) requestTableSourceVisible(ctx context.Context, databas
 		return true
 	}
 	if table.Type == "remote" {
-		source, write := gj.remoteRequestSource(table.Name)
+		source, write := gj.remoteRequestSource(table.Name + table.PrimaryCol.FKeyTable)
 		return SourceAccessAllowed(ctx, source, write)
 	}
 	if table.Database != "" {
@@ -256,4 +340,69 @@ func (gj *graphjinEngine) requestTableSourceVisible(ctx context.Context, databas
 		return !scopedMetadataOnly(table.Name)
 	}
 	return SourceAccessAllowed(ctx, database, false)
+}
+
+// A single resolved compiler role is used for a complete discovery response.
+type metadataVisibility struct {
+	gj      *graphjinEngine
+	ctx     context.Context
+	role    string
+	allowed bool
+}
+
+func (gj *graphjinEngine) metadataVisibility(ctx context.Context) metadataVisibility {
+	role, allowed := gj.metadataRequestRole(ctx)
+	return metadataVisibility{gj, ctx, role, allowed}
+}
+
+// DiscoveryRole returns the compiler's current data role for caller-facing
+// metadata, including a permitted result from the identity role query.
+func (g *GraphJin) DiscoveryRole(ctx context.Context) (string, bool) {
+	gj, err := g.getEngine()
+	if err != nil {
+		return "", false
+	}
+	return gj.metadataRequestRole(ctx)
+}
+
+func (v metadataVisibility) table(database string, table sdata.DBTable) bool {
+	if !v.allowed || table.Blocked || !v.gj.requestTableSourceVisible(v.ctx, database, table) {
+		return false
+	}
+	if table.Type == "remote" {
+		parent := table.PrimaryCol.FKeyTable
+		if parent != "" && !v.foreignKey(database, table.PrimaryCol) {
+			return false
+		}
+		if bridge, ok := v.gj.rmap[table.Name+parent].Fn.(*openapiBridge); ok {
+			return v.gj.conf.authorizeOpenAPIOperation(v.ctx, bridge.op, v.role).Allowed
+		}
+	}
+	db := v.gj.databases[database]
+	return db == nil || db.qcodeCompiler == nil || !db.qcodeCompiler.TableHidden(v.role, table)
+}
+
+func (v metadataVisibility) column(database string, table sdata.DBTable, column sdata.DBColumn) bool {
+	db := v.gj.databases[database]
+	return !column.Blocked && (db == nil || db.qcodeCompiler == nil || db.qcodeCompiler.ReadColumnVisible(v.role, table, column))
+}
+
+func (v metadataVisibility) foreignKey(database string, column sdata.DBColumn) bool {
+	if column.FKeyDatabase != "" {
+		database = column.FKeyDatabase
+	}
+	db := v.gj.databases[database]
+	if db == nil || db.schema == nil {
+		return false
+	}
+	schema := column.FKeySchema
+	if schema == "" && column.FKeyDatabase == "" {
+		schema = column.Schema
+	}
+	target, err := db.schema.Find(schema, column.FKeyTable)
+	if err != nil || !v.table(database, target) {
+		return false
+	}
+	col, err := target.GetColumn(column.FKeyCol)
+	return err == nil && v.column(database, target, col)
 }

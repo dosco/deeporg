@@ -21,8 +21,9 @@ function mapChanges(previous = {}, next = {}) {
 export function accessPatch(baseline, draft, comment = "", memberships = []) {
   const result = { version: baseline.version, comment };
   if ((baseline.description || "") !== (draft.description || "")) result.description = draft.description || "";
-  const ceiling = ({ restricted, source_ceiling, label_roles }) => ({
-    restricted, source_ceiling: source_ceiling ?? null, label_roles: label_roles || [],
+  if ((baseline.default_label || "") !== (draft.default_label || "")) result.default_label = draft.default_label || "";
+  const ceiling = ({ source_ceiling, label_roles }) => ({
+    source_ceiling: source_ceiling || {}, label_roles: label_roles || [],
   });
   if (!equal(ceiling(baseline), ceiling(draft))) result.ceiling = ceiling(draft);
   const byID = (items) => Object.fromEntries((items || []).map((item) => [item.id, item]));

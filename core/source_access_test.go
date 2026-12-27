@@ -233,6 +233,49 @@ INSERT INTO users (id, account_id) VALUES (1, 'acct_1'), (2, 'acct_2')`); err !=
 	}
 }
 
+func TestNestedSourceUpdateRespectsTargetAccount(t *testing.T) {
+	db, err := sql.Open("sqlite3", filepath.Join(t.TempDir(), "source.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Exec(`
+		CREATE TABLE projects (id INTEGER PRIMARY KEY, account_id TEXT, status TEXT);
+		CREATE TABLE tickets (id INTEGER PRIMARY KEY, project_id INTEGER REFERENCES projects(id), account_id TEXT, status TEXT);
+		INSERT INTO projects VALUES (1, 'acct_1', 'open');
+		INSERT INTO tickets VALUES (1, 1, 'acct_1', 'open'), (2, 1, 'acct_2', 'open');
+	`); err != nil {
+		t.Fatal(err)
+	}
+	gj, err := NewGraphJin(&Config{Sources: []SourceConfig{{
+		Name: "main", Kind: "database", Type: "sqlite", Default: true,
+		Access: SourceAccessConfig{Read: AccessModeAccount, Write: AccessModeAccount, NamespaceColumn: "account_id"},
+	}}}, db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer gj.Close()
+
+	ctx := context.WithValue(t.Context(), UserIDKey, "1")
+	ctx = context.WithValue(ctx, IdentityVarsKey, map[string]any{"account_id": "acct_1"})
+	ctx = WithRequestAccess(ctx, RequestAccess{Role: "user", Sources: map[string]bool{"main": true}})
+	const update = `mutation { projects(id: 1, update: { status: "triaged", tickets: {
+		where: {id: {gt: 0}}, status: "triaged", account_id: "acct_2"
+	}}) { id } }`
+	if _, err := gj.GraphQL(ctx, update, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	for i, want := range []struct{ status, account string }{{"triaged", "acct_1"}, {"open", "acct_2"}} {
+		var status, account string
+		if err := db.QueryRow(`SELECT status, account_id FROM tickets WHERE id = ?`, i+1).Scan(&status, &account); err != nil {
+			t.Fatal(err)
+		}
+		if status != want.status || account != want.account {
+			t.Fatalf("ticket %d is %s in %s, want %s in %s", i+1, status, account, want.status, want.account)
+		}
+	}
+}
+
 func TestStoreTablesAreBlockedInAnyDatabase(t *testing.T) {
 	// The store is a different source here and artifacts are off: tables it
 	// left in this database are still DeepORG's, so they are blocked.

@@ -23,6 +23,12 @@ const sourcePolicyHeader = -4
 
 var sourceTableLists = []string{"public_tables", "admin_tables", "blocked_tables"}
 
+// Negative section keys in the installation scope hold explicit compiler
+// overrides. Discovered tables never become settings rows.
+const schemaOverrideStart = -7
+
+var schemaOverrideLists = []string{"tables", "relationships", "functions"}
+
 type storedCompilerRule struct {
 	position     compilerRulePosition
 	blob, digest string
@@ -89,6 +95,29 @@ func splitCompilerRules(settings map[string]any, key string) ([]storedCompilerRu
 			return nil, false, err
 		}
 		delete(settings, "roles")
+		changed = true
+	}
+	for i, section := range schemaOverrideLists {
+		value, has := settings[section]
+		if !has || value == nil {
+			continue
+		}
+		entries, ok := value.([]any)
+		if !ok {
+			return nil, false, fmt.Errorf("%s must be a list", section)
+		}
+		if len(entries) == 0 {
+			continue
+		}
+		for j, entry := range entries {
+			if _, ok := entry.(map[string]any); !ok {
+				return nil, false, fmt.Errorf("%s entries must be objects", section)
+			}
+			if err := store(compilerRulePosition{"", schemaOverrideStart + i, j}, entry); err != nil {
+				return nil, false, err
+			}
+		}
+		delete(settings, section)
 		changed = true
 	}
 	sources, _ := settings["sources"].([]any)
@@ -217,6 +246,7 @@ func hydrateCompilerRoles(ctx context.Context, st *sqlAuthStore, key, doc string
 		roles  []map[string]any
 	}
 	bySource := map[string]*scopeRules{}
+	overrides := make(map[string][]any, len(schemaOverrideLists))
 	for _, rule := range rows {
 		clear, err := openStoredConfig(compilerRuleKey(key, rule.position), rule.blob)
 		if err != nil {
@@ -230,6 +260,17 @@ func hydrateCompilerRoles(ctx context.Context, st *sqlAuthStore, key, doc string
 		}
 		value = compilerRuleNumbers(value)
 		pos := rule.position
+		if pos.Source == "" && pos.Role >= schemaOverrideStart && pos.Role < schemaOverrideStart+len(schemaOverrideLists) {
+			section := schemaOverrideLists[pos.Role-schemaOverrideStart]
+			if _, exists := settings[section]; exists {
+				return "", fmt.Errorf("stored %s has two definitions", section)
+			}
+			if _, ok := value.(map[string]any); !ok || pos.Table != len(overrides[section]) {
+				return "", fmt.Errorf("stored %s order is invalid", section)
+			}
+			overrides[section] = append(overrides[section], value)
+			continue
+		}
 		rules := bySource[pos.Source]
 		if rules == nil {
 			rules = &scopeRules{}
@@ -269,6 +310,9 @@ func hydrateCompilerRoles(ctx context.Context, st *sqlAuthStore, key, doc string
 			}
 			role["tables"] = append(tables, value)
 		}
+	}
+	for section, value := range overrides {
+		settings[section] = value
 	}
 	if root := bySource[""]; root != nil {
 		settings["roles"] = root.roles

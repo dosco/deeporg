@@ -206,6 +206,10 @@ func (ms *mcpServer) graphJinRootProfiles(ctx context.Context) ([]MCPRootProfile
 
 func (ms *mcpServer) rootVisibleForContext(ctx context.Context, root string) bool {
 	switch strings.ToLower(strings.TrimSpace(root)) {
+	case "gj_config", "gj_security", "gj_runtime":
+		if role, _ := ctx.Value(installationAuthorityKey{}).(string); role != "" && ms != nil && ms.service != nil {
+			return ms.service.nativeSystemRootAccess(ctx, root, systemActionRead)
+		}
 	case "gj_watch", "gj_watch_event":
 		// Watches are config-gated; a disabled deployment never registers the
 		// roots as tables, so it must not advertise them either.

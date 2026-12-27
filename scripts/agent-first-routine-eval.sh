@@ -40,9 +40,10 @@ INSERT INTO receivables VALUES
   (4, 'pending', 20000), (5, 'overdue', 1250);
 SQL
 if [[ "${GJ_ACCOUNT_ACCESS_EVAL:-0}" == 1 ]]; then
+  sqlite3 "$scratch/customer.sqlite" 'CREATE TABLE billing_settings (id INTEGER PRIMARY KEY);'
   sqlite3 "$scratch/ops.sqlite" <<'SQL'
-CREATE TABLE tickets (id INTEGER PRIMARY KEY, status TEXT NOT NULL);
-INSERT INTO tickets VALUES (501, 'open'), (502, 'closed');
+CREATE TABLE tickets (id INTEGER PRIMARY KEY, status TEXT NOT NULL, internal_margin INTEGER NOT NULL);
+INSERT INTO tickets VALUES (501, 'open', 15), (502, 'closed', 42);
 CREATE TABLE ops_settings (id INTEGER PRIMARY KEY, value TEXT NOT NULL);
 INSERT INTO ops_settings VALUES (1, 'manual');
 SQL

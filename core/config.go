@@ -124,6 +124,12 @@ func (c *Config) ValidateSources() error {
 	if err := c.NormalizeMode(); err != nil {
 		return err
 	}
+	for _, role := range c.Identity.AdminRoles {
+		name := strings.ToLower(strings.TrimSpace(role))
+		if name == "" || name == "user" || name == "anon" || isReservedRoleName(name) {
+			return fmt.Errorf("identity.admin_roles: %q cannot be an administrator role", role)
+		}
+	}
 	if err := c.validateFeatureConfig(); err != nil {
 		return err
 	}

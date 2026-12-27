@@ -268,29 +268,29 @@ func TestAdminMakesRolesThatLimitRows(t *testing.T) {
 		t.Fatalf("an ordinary user reads deals %q after the role was removed", got)
 	}
 
-	// Closing a table to everyone but admins takes the roles' rules for it
-	// away: a role's rule would otherwise open it to that role.
-	if status, body, _ := accountsPost(t, base+"/api/v1/setup/access", ada, map[string]any{"database": "crm", "tables": map[string]string{"deals": "admins"}}); status != http.StatusOK {
-		t.Fatalf("making deals admin-only answered %d: %s", status, body)
+	// A standalone visibility edit must preserve the role's rules. Changing
+	// them together requires an explicit configuration change.
+	if status, body, _ := accountsPost(t, base+"/api/v1/setup/access", ada, map[string]any{"database": "crm", "tables": map[string]string{"deals": "admins"}}); status != http.StatusBadRequest || !strings.Contains(body, "has data-role rules") {
+		t.Fatalf("conflicting visibility edit answered %d: %s", status, body)
 	}
-	if got := dealIDs(base, kim); got != "" {
-		t.Fatalf("a rep still reads deals %q after the table became admin-only", got)
+	if got := dealIDs(base, kim); got != "2,4" {
+		t.Fatalf("the rejected edit changed the rep's access to deals: %q", got)
 	}
 	stop()
 	base, stop = boot()
 	defer stop()
-	if got := dealIDs(base, kim); got != "" {
-		t.Fatalf("after a restart a rep reads deals %q from an admin-only table", got)
+	if got := dealIDs(base, kim); got != "2,4" {
+		t.Fatalf("after a restart the rep reads deals %q", got)
 	}
 	stored, err := serv.ReadStoredConfig(context.Background(), sc.Store, sc.sealKey())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(stored, "emea_sales") || strings.Contains(stored, "owner_email") {
-		t.Fatalf("a removed role or a dropped rule was left in the stored configuration:\n%s", stored)
+	if strings.Contains(stored, "emea_sales") {
+		t.Fatalf("a removed role was left in the stored configuration:\n%s", stored)
 	}
-	if !strings.Contains(stored, "reps") {
-		t.Fatalf("the reps role was lost:\n%s", stored)
+	if !strings.Contains(stored, "reps") || !strings.Contains(stored, "owner_email") {
+		t.Fatalf("the reps role or its row rule was lost:\n%s", stored)
 	}
 }
 

@@ -228,11 +228,7 @@ func (s *graphjinService) buildCoreOptionsFor(dbs map[string]*sql.DB, managedDBs
 		}
 		for _, dbName := range s.managedSystemRootDatabases(targetDB) {
 			opts = append(opts, core.OptionSetManagedMutationHandler(dbName, controlPlane))
-		}
-		if s.conf().Core.Artifacts.Enabled {
-			for _, dbName := range s.managedSystemRootDatabases(targetDB) {
-				opts = append(opts, core.OptionSetManagedQueryHandler(dbName, s.guardQuery(controlPlane)))
-			}
+			opts = append(opts, core.OptionSetManagedQueryHandler(dbName, s.guardQuery(controlPlane)))
 		}
 	}
 	if s.conf() != nil && s.conf().runtimeRootRegistered() {

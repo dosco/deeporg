@@ -67,7 +67,7 @@ function CreateAccount() {
   const [comment, setComment] = React.useState("");
   const create = useMutation({
     mutationFn: () => fetchJSON("/api/v1/accounts", {
-      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name, description, comment, restricted: true }),
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name, description, comment }),
     }),
     onSuccess: (result) => openAccount(result.id),
   });

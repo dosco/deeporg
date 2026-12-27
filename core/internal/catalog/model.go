@@ -40,7 +40,10 @@ type BuildOptions struct {
 	// HiddenTables names tables left out of this build because the caller's
 	// role may not read them, as database:schema:table in lower case. A role
 	// an admin closed a table to must not find it in the catalog either.
-	HiddenTables []string `json:"hidden_tables,omitempty"`
+	HiddenTables  []string `json:"hidden_tables,omitempty"`
+	HiddenSources []string `json:"hidden_sources,omitempty"`
+	HiddenColumns []string `json:"hidden_columns,omitempty"`
+	HideConfig    bool     `json:"hide_config,omitempty"`
 }
 
 type Source struct {

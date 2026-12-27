@@ -82,7 +82,34 @@ func seedAccountMemberFixture(t *testing.T, s *graphjinService, ctx context.Cont
 	if err != nil {
 		t.Fatal(err)
 	}
+	var membership int64
+	if err := d.db.QueryRowContext(ctx, d.bind(`SELECT id FROM {members} WHERE user_id=? AND account_id=? AND active=1`), p.id, account).Scan(&membership); err != nil {
+		t.Fatal(err)
+	}
+	grantFixtureWorkspaceLabel(t, s, account, strconv.FormatInt(membership, 10))
 	return account
+}
+
+func grantFixtureWorkspaceLabel(t *testing.T, s *graphjinService, account int64, membership string) {
+	t.Helper()
+	ctx := t.Context()
+	d := s.workspaceDirectory
+	p, err := d.currentPolicy(ctx, account)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const label = "fixture_access"
+	if len(p.Labels) == 0 {
+		for _, source := range s.conf().Core.Sources {
+			p.SourceCeiling[source.Name] = !source.ReadOnly
+		}
+		p.LabelRoles = append([]string{"user", workspaceIdentityRole}, s.customRoles()...)
+		p.Labels = []workspaceAccessLabel{{ID: label, Name: "Fixture access", Role: workspaceIdentityRole, Sources: p.SourceCeiling}}
+	}
+	p.Assignments[membership] = label
+	if _, err := d.savePolicy(ctx, account, 0, p); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func contributeMetric(t *testing.T, s *graphjinService, ctx context.Context, team, formula string) metricRevision {

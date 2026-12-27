@@ -119,7 +119,15 @@ func commitCompilerConfig(ctx context.Context, st *sqlAuthStore, rec *storedConf
 			if err := persistCompilerRules(ctx, tx, st, rec.roles); err != nil {
 				return err
 			}
-			return persistStoredSources(ctx, tx, st, rec.sources)
+			if err := persistStoredSources(ctx, tx, st, rec.sources); err != nil {
+				return err
+			}
+			if rec.accessAudit != nil {
+				audit := *rec.accessAudit
+				audit.Revision = version
+				return writer.upsert(ctx, installationAccessAuditKind, version, audit, time.Time{})
+			}
+			return nil
 		})
 		return version, err
 	})

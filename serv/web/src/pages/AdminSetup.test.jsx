@@ -102,57 +102,69 @@ describe("admin setup", () => {
     expect(withdrawn[0]).toBe("/api/v1/setup/invites?email=sam%40example.com");
   });
 
-  it("lets the admin choose who can read each table, and saves only what changed from everyone", async () => {
+  it("applies a single visibility draft across databases", async () => {
     const tables = [
       { name: "accounts", access: "everyone" },
       { name: "invoices", access: "admins" },
       { name: "salaries", access: "everyone" },
     ];
     let saved = tables;
+    let expenses = { name: "expenses", access: "everyone" };
     const fetchMock = stubFetch((method, url, options) => {
-      if (method === "POST" && url === "/api/v1/setup/access") {
+      if (method === "PATCH" && url === "/api/v1/setup/access") {
         const body = JSON.parse(options.body);
-        saved = tables.map((table) => ({ ...table, access: body.tables[table.name] || "everyone" }));
+        const [sample, finance] = body.changes;
+        saved = tables.map((table) => ({ ...table, access: sample.tables[table.name] || "everyone" }));
+        expenses = { ...expenses, access: finance.tables.expenses };
         return { status: 200, body: { database: "sample", restarting: false, boot: "b1" } };
       }
       if (url === "/api/v1/setup") {
         return { status: 200, body: { boot: "b1" } };
       }
-      return { status: 200, body: { ...details, databases: [{ name: "sample", type: "sqlite", tables: 3, table_list: saved }] } };
+      return { status: 200, body: { ...details, access_revision: "4", databases: [
+        { name: "sample", type: "sqlite", tables: 3, table_list: saved },
+        { name: "finance", type: "sqlite", tables: 1, table_list: [expenses] },
+      ] } };
     });
     const reload = vi.fn();
     vi.stubGlobal("location", { ...window.location, reload });
     renderPage(admin);
 
-    expect(await screen.findByText("1 for admins only. Everyone can read the rest.")).toBeInTheDocument();
+    expect(await screen.findByText("1 for admin data roles only. Permitted data roles can read the rest.")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Choose who can read each table of sample" }));
     expect(screen.getByLabelText("Who can read invoices")).toHaveValue("admins");
     // Nothing to save until something changes.
-    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+    expect(screen.queryByRole("button", { name: "Apply changes" })).not.toBeInTheDocument();
 
     fireEvent.change(screen.getByLabelText("Who can read salaries"), { target: { value: "nobody" } });
     fireEvent.change(screen.getByLabelText("Who can read invoices"), { target: { value: "everyone" } });
-    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    fireEvent.click(screen.getByRole("button", { name: "Choose who can read each table of finance" }));
+    fireEvent.change(screen.getByLabelText("Who can read expenses"), { target: { value: "admins" } });
+    fireEvent.change(screen.getByLabelText("Change comment"), { target: { value: "Review sensitive tables" } });
+    fireEvent.click(screen.getByRole("button", { name: "Apply changes" }));
 
     // The server took it without a restart, so the page shows the new
     // choice without reloading.
-    expect(await screen.findByText("1 for nobody. Everyone can read the rest.")).toBeInTheDocument();
+    expect(await screen.findByText("1 for nobody. Permitted data roles can read the rest.")).toBeInTheDocument();
     expect(reload).not.toHaveBeenCalled();
-    const post = fetchMock.mock.calls.find(([url, options]) => url === "/api/v1/setup/access" && options?.method === "POST");
-    expect(JSON.parse(post[1].body)).toEqual({ database: "sample", tables: { salaries: "nobody" } });
+    const post = fetchMock.mock.calls.find(([url, options]) => url === "/api/v1/setup/access" && options?.method === "PATCH");
+    expect(JSON.parse(post[1].body)).toEqual({ version: "4", comment: "Review sensitive tables", changes: [
+      { database: "sample", tables: { salaries: "nobody" } },
+      { database: "finance", tables: { expenses: "admins" } },
+    ] });
   });
 
   it("waits for the server to come back when it had to restart to take a change", async () => {
     let boot = "b1";
     stubFetch((method, url) => {
-      if (method === "POST" && url === "/api/v1/setup/access") {
+      if (method === "PATCH" && url === "/api/v1/setup/access") {
         boot = "b2";
         return { status: 200, body: { database: "sample", restarting: true, boot: "b1" } };
       }
       if (url === "/api/v1/setup") {
         return { status: 200, body: { boot } };
       }
-      return { status: 200, body: { ...details, databases: [{ name: "sample", type: "sqlite", tables: 1, table_list: [{ name: "salaries", access: "everyone" }] }] } };
+      return { status: 200, body: { ...details, access_revision: "4", databases: [{ name: "sample", type: "sqlite", tables: 1, table_list: [{ name: "salaries", access: "everyone" }] }] } };
     });
     const reload = vi.fn();
     vi.stubGlobal("location", { ...window.location, reload });
@@ -160,27 +172,27 @@ describe("admin setup", () => {
 
     fireEvent.click(await screen.findByRole("button", { name: "Choose who can read each table of sample" }));
     fireEvent.change(screen.getByLabelText("Who can read salaries"), { target: { value: "admins" } });
-    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    fireEvent.click(screen.getByRole("button", { name: "Apply changes" }));
     await waitFor(() => expect(reload).toHaveBeenCalled(), { timeout: 3000 });
   });
 
   it("says every table is open when none is hidden, and why when a change is refused", async () => {
     stubFetch((method, url) => {
-      if (method === "POST" && url === "/api/v1/setup/access") {
+      if (method === "PATCH" && url === "/api/v1/setup/access") {
         return { status: 400, body: { error: "the database sample has no table named salaries" } };
       }
-      return { status: 200, body: { ...details, databases: [{ name: "sample", type: "sqlite", tables: 1, table_list: [{ name: "salaries", access: "everyone" }] }] } };
+      return { status: 200, body: { ...details, access_revision: "4", databases: [{ name: "sample", type: "sqlite", tables: 1, table_list: [{ name: "salaries", access: "everyone" }] }] } };
     });
     renderPage(admin);
 
-    expect(await screen.findByText("Everyone who signs in can read every table.")).toBeInTheDocument();
+    expect(await screen.findByText("All tables are open to permitted data roles.")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Choose who can read each table of sample" }));
     fireEvent.change(screen.getByLabelText("Who can read salaries"), { target: { value: "admins" } });
-    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    fireEvent.click(screen.getByRole("button", { name: "Apply changes" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("has no table named salaries");
     // Backing out puts the choice back.
-    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
-    expect(screen.getByText("Everyone who signs in can read every table.")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Discard draft" }));
+    expect(screen.getByText("All tables are open to permitted data roles.")).toBeInTheDocument();
   });
 
   it("makes a role that sees some rows of one table and none of another", async () => {

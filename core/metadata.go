@@ -413,6 +413,21 @@ func dedupeMetadataSnapshot(out *MetadataSnapshot) {
 	out.Tables = uniqueMetadataByID(out.Tables, func(v MetadataTable) string { return v.ID })
 	out.Columns = uniqueMetadataByID(out.Columns, func(v MetadataColumn) string { return v.ID })
 	out.Relationships = uniqueMetadataByID(out.Relationships, func(v MetadataRelationship) string { return v.ID })
+	// The base view already excludes blocked and internal tables. A foreign
+	// key on a public table cannot put an excluded table back into that view.
+	tables := make(map[string]struct{}, len(out.Tables))
+	for _, table := range out.Tables {
+		tables[table.ID] = struct{}{}
+	}
+	visible := out.Relationships[:0]
+	for _, rel := range out.Relationships {
+		_, from := tables[metadataTableID(rel.FromDatabaseName, rel.FromSchemaName, rel.FromTableName)]
+		_, to := tables[metadataTableID(rel.ToDatabaseName, rel.ToSchemaName, rel.ToTableName)]
+		if from && to {
+			visible = append(visible, rel)
+		}
+	}
+	out.Relationships = visible
 	out.Functions = uniqueMetadataByID(out.Functions, func(v MetadataFunction) string { return v.ID })
 	out.Indexes = uniqueMetadataByID(out.Indexes, func(v MetadataIndex) string { return v.ID })
 	out.APIOperations = uniqueMetadataByID(out.APIOperations, func(v MetadataAPIOperation) string { return v.ID })

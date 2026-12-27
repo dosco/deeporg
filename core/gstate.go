@@ -30,6 +30,7 @@ type gstate struct {
 	// trustedReservedRole is true only when a service-installed authorizer
 	// allowed a reserved role for this exact request context.
 	trustedReservedRole bool
+	management          bool
 	verrs               []qcode.ValidErr
 	// database is the target database name for multi-database support.
 	// Empty selects the default database source.
@@ -69,6 +70,9 @@ func newGState(c context.Context, gj *graphjinEngine, r GraphqlReq) (s gstate, e
 	s.r = r
 
 	s.role, s.trustedReservedRole = gj.initialRequestRole(c)
+	if role := requestManagementRole(c, string(r.query)); role != "" {
+		s.role, s.management = role, true
+	}
 
 	// convert variable json to a go map also decrypted encrypted values
 	if len(r.vars) != 0 {
@@ -588,13 +592,26 @@ func (s *gstate) readOnlyDatabaseMutationError(routed bool) error {
 
 var errCrossDatabaseTx = errors.New("a SQL transaction can only cover one database: split the cross-database request")
 
-func (s *gstate) compileAndExecute(c context.Context) (err error) {
+func (s *gstate) authorizeDataRole(c context.Context) error {
+	if !s.trustedReservedRole && !SourceAccessStillCurrent(c) {
+		return fmt.Errorf("account source access changed; retry with current access")
+	}
 	// Resolve permissions before compiling. The role query uses the caller's
 	// transaction when present, otherwise it borrows its own connection.
-	if s.role == "user" && s.gj.abacEnabled && !sourceAccessFixesRole(c) {
-		if err = s.executeRoleQuery(c, nil); err != nil {
-			return
+	if !s.management && s.role == "user" && s.gj.abacEnabled && !sourceAccessFixesRole(c) {
+		if err := s.executeRoleQuery(c, nil); err != nil {
+			return err
 		}
+	}
+	if !s.management && !s.trustedReservedRole && !requestDataRoleAllowed(c, s.role) {
+		return fmt.Errorf("data role is unavailable in the selected account")
+	}
+	return nil
+}
+
+func (s *gstate) compileAndExecute(c context.Context) (err error) {
+	if err = s.authorizeDataRole(c); err != nil {
+		return err
 	}
 
 	// Compile query for the role (this also determines target database for multi-DB)
@@ -615,6 +632,22 @@ func (s *gstate) compileAndExecute(c context.Context) (err error) {
 	}
 	if err = s.sourceModeBlockedRootError(); err != nil {
 		return
+	}
+	if s.management {
+		target := s.getTargetDBCtx()
+		if target == nil || (target.nano == nil && s.gj.managedQueryHandlers[s.database] == nil) {
+			return fmt.Errorf("installation authority applies only to installation management roots")
+		}
+		for _, sel := range s.qcode().Selects {
+			if sel.ParentID != -1 || len(sel.Joins) != 0 || !installationManagementRoot(sel.Ti.Name) {
+				return fmt.Errorf("installation authority applies only to installation management roots")
+			}
+		}
+		for _, target := range s.qcode().Mutates {
+			if target.ParentID != -1 || !installationManagementRoot(target.Ti.Name) {
+				return fmt.Errorf("installation authority applies only to installation management roots")
+			}
+		}
 	}
 	if err = s.gj.checkRequestSources(c, s.database, s.qcode()); err != nil {
 		return

@@ -344,7 +344,14 @@ func (ms *mcpServer) handleValidateWhereClause(ctx context.Context, req mcp.Call
 		columnTypes[col.Name] = col
 	}
 
-	compileResult := ms.validateWhereClauseByCompilation(table, database, rawWhere, schema, ms.service.gj().RequestRole(ctx))
+	role, allowed := ms.service.gj().DiscoveryRole(ctx)
+	if !allowed {
+		return mcp.NewToolResultError("table not found"), nil
+	}
+	if core.HasSourceAccessRestriction(ctx) {
+		table, database = schema.Name, schema.Database
+	}
+	compileResult := ms.validateWhereClauseByCompilation(table, database, rawWhere, schema, role)
 	whereData := compileResult.WhereData
 	err = compileResult.ParseErr
 	if err != nil {

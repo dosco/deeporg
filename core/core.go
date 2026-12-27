@@ -44,6 +44,14 @@ func (gj *graphjinEngine) executeRoleQuery(c context.Context,
 		role = "anon"
 		return
 	}
+	if requestSourceScope(c).roles != nil {
+		// A label that delegates role selection uses verified identity.
+		// Operation variables cannot choose the row used to assign a role.
+		vmap = nil
+		if rc != nil {
+			rc = &RequestConfig{Tx: rc.Tx}
+		}
+	}
 
 	pdb := gj.primaryDB()
 	if pdb == nil || pdb.db == nil || pdb.psqlCompiler == nil {
