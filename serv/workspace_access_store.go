@@ -18,6 +18,7 @@ var workspaceAccessTables = []struct{ key, name, columns string }{
 	{"defaultLabel", "workspace_default_labels", "account_id BIGINT PRIMARY KEY REFERENCES {accounts}(id), label_id VARCHAR(48) NOT NULL, FOREIGN KEY(account_id,label_id) REFERENCES {labels}(account_id,label_id) ON DELETE CASCADE"},
 	{"labelSources", "workspace_label_sources", "account_id BIGINT NOT NULL, label_id VARCHAR(48) NOT NULL, source_name VARCHAR(191) NOT NULL, can_write INTEGER NOT NULL, PRIMARY KEY(account_id,label_id,source_name), FOREIGN KEY(account_id,label_id) REFERENCES {labels}(account_id,label_id) ON DELETE CASCADE"},
 	{"assign", "workspace_label_assignments", "account_id BIGINT NOT NULL, membership_id BIGINT NOT NULL, label_id VARCHAR(48) NOT NULL, PRIMARY KEY(account_id,membership_id), FOREIGN KEY(account_id,membership_id) REFERENCES {members}(account_id,id), FOREIGN KEY(account_id,label_id) REFERENCES {labels}(account_id,label_id) ON DELETE CASCADE"},
+	{"skillAudiences", "workspace_skill_audiences", "account_id BIGINT NOT NULL REFERENCES {accounts}(id), label_id VARCHAR(48) NOT NULL, skill_id VARCHAR(191) NOT NULL, revision BIGINT NOT NULL, PRIMARY KEY(account_id,label_id,skill_id)"},
 	{"teams", "workspace_teams", "account_id BIGINT NOT NULL REFERENCES {accounts}(id), team_id VARCHAR(48) NOT NULL, name VARCHAR(120) NOT NULL, description TEXT NOT NULL, archived INTEGER NOT NULL, PRIMARY KEY(account_id,team_id)"},
 	{"teamTopics", "workspace_team_topics", "account_id BIGINT NOT NULL, team_id VARCHAR(48) NOT NULL, position INTEGER NOT NULL, topic VARCHAR(160) NOT NULL, PRIMARY KEY(account_id,team_id,position), FOREIGN KEY(account_id,team_id) REFERENCES {teams}(account_id,team_id)"},
 	{"teamGrants", "workspace_team_grants", "account_id BIGINT NOT NULL, team_id VARCHAR(48) NOT NULL, membership_id BIGINT NOT NULL, can_review INTEGER NOT NULL, can_publish INTEGER NOT NULL, PRIMARY KEY(account_id,team_id,membership_id), FOREIGN KEY(account_id,team_id) REFERENCES {teams}(account_id,team_id), FOREIGN KEY(account_id,membership_id) REFERENCES {members}(account_id,id)"},
@@ -36,6 +37,9 @@ func (d *workspaceDirectory) initAccessTables(ctx context.Context, serial string
 		}
 	}
 	if err := d.ensureAccessIndex(ctx, "workspace_access_events", "idx_workspace_events_account", "", "account_id,id"); err != nil {
+		return err
+	}
+	if err := d.ensureAccessIndex(ctx, "workspace_skill_audiences", "idx_workspace_skill_audiences_skill", "", "skill_id"); err != nil {
 		return err
 	}
 	return d.ensureAccessIndex(ctx, "workspace_invites", "idx_workspace_invites_email", "", "email,expires_at")

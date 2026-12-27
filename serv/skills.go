@@ -14,9 +14,8 @@ import (
 // A skill is an artifact kind: a named, reusable instruction a user writes
 // for the lead agent ("how we run the weekly churn review"). The lead sees
 // each visible skill's name and description and loads its content when a
-// request matches. Skills follow the memory tiers: an "observed" skill is
-// personal (owner-only); "approved" shares it with the owner's account. They
-// are read and written like any gj_artifacts row, so a GUI needs only GraphQL.
+// request matches. Account installations use a separate publishing operation
+// to approve a revision for one or more audiences.
 
 const (
 	artifactKindSkill = "skill"
@@ -28,6 +27,7 @@ const (
 )
 
 var errSkillNotFound = errors.New("skill_not_found")
+var errSkillChanged = errors.New("the skill or its audience changed; refresh and try again")
 
 // Skills are a lead feature: only the lead reads them.
 func (s *graphjinService) skillsEnabled() bool {
@@ -48,7 +48,7 @@ func (h artifactControlPlane) upsertSkill(ctx context.Context, root core.Managed
 	}
 	for field := range root.Input {
 		switch field {
-		case "kind", "name", "description", "content", "tier", "id":
+		case "kind", "name", "description", "content", "tier", "id", "revision":
 		default:
 			return nil, fmt.Errorf("skill %s is not writable", field)
 		}
@@ -57,7 +57,8 @@ func (h artifactControlPlane) upsertSkill(ctx context.Context, root core.Managed
 		if normalizeArtifactKind(stringMapValue(existing, "kind")) != artifactKindSkill {
 			return nil, fmt.Errorf("skill update target is not a skill")
 		}
-		if !s.identityRoleIsAdmin(ctx) && stringMapValue(existing, "owner_id") != actorID {
+		if !s.workspaceRowAllowed(ctx, existing) || (stringMapValue(existing, "owner_id") != actorID &&
+			(s.workspaceDirectory != nil || !s.identityRoleIsAdmin(ctx))) {
 			return nil, errSkillNotFound
 		}
 	} else if root.Operation == "update" {
@@ -68,33 +69,19 @@ func (h artifactControlPlane) upsertSkill(ctx context.Context, root core.Managed
 	if _, supplied := root.Input["name"]; supplied || existing == nil {
 		name = strings.Join(strings.Fields(stringInput(root.Input, "name", "")), " ")
 	}
-	if name == "" {
-		return nil, fmt.Errorf("skill name is required")
-	}
-	if len(name) > maxSkillNameBytes {
-		return nil, fmt.Errorf("skill name exceeds %d bytes", maxSkillNameBytes)
-	}
 	description := skillDescription(existing)
 	if _, supplied := root.Input["description"]; supplied {
 		description = strings.Join(strings.Fields(stringInput(root.Input, "description", "")), " ")
-	}
-	if description == "" {
-		return nil, fmt.Errorf("skill description is required: one line saying when to use it")
-	}
-	if len(description) > maxSkillDescriptionBytes {
-		return nil, fmt.Errorf("skill description exceeds %d bytes", maxSkillDescriptionBytes)
 	}
 	content := stringMapValue(existing, "content")
 	if _, supplied := root.Input["content"]; supplied {
 		content = strings.TrimSpace(stringInput(root.Input, "content", ""))
 	}
-	if content == "" {
-		return nil, fmt.Errorf("skill content is required")
-	}
-	if len(content) > maxSkillContentBytes {
-		return nil, fmt.Errorf("skill content exceeds %d bytes", maxSkillContentBytes)
+	if err := validateSkillText(name, description, content); err != nil {
+		return nil, err
 	}
 	tier := annotationTierObserved
+	changed := name != stringMapValue(existing, "name") || description != skillDescription(existing) || content != stringMapValue(existing, "content")
 	if existing != nil {
 		tier = normalizeAnnotationTier(stringMapValue(existing, "tier"))
 	}
@@ -103,9 +90,10 @@ func (h artifactControlPlane) upsertSkill(ctx context.Context, root core.Managed
 		if tier, err = parseAnnotationTier(stringInput(root.Input, "tier", "")); err != nil {
 			return nil, err
 		}
-	} else if existing != nil && (content != stringMapValue(existing, "content") || description != skillDescription(existing)) {
-		// Editing a shared skill takes it back to personal until republished,
-		// as with team memory and shared agent profiles.
+		if tier == annotationTierApproved && s.workspaceDirectory != nil {
+			return nil, fmt.Errorf("publishing requires approval through Skills")
+		}
+	} else if changed {
 		tier = annotationTierObserved
 	}
 
@@ -115,6 +103,12 @@ func (h artifactControlPlane) upsertSkill(ctx context.Context, root core.Managed
 	id, createdAt, revision := "", now, int64(1)
 	approvedBy, approvedAt := "", ""
 	if existing != nil {
+		if _, supplied := root.Input["revision"]; supplied && int64MapValue(root.Input, "revision") != int64MapValue(existing, "revision") {
+			return nil, errSkillChanged
+		}
+		if _, supplied := root.Input["tier"]; !supplied && !changed {
+			return artifactProjectionRow(existing, s.identityRoleIsAdmin(ctx)), nil
+		}
 		ownerID = stringMapValue(existing, "owner_id")
 		accountID = stringMapValue(existing, "account_id")
 		id = stringMapValue(existing, "id")
@@ -151,11 +145,7 @@ func (h artifactControlPlane) upsertSkill(ctx context.Context, root core.Managed
 	if existing == nil {
 		rows, err = s.internalStoreMutationRows(ctx, "artifacts", `insert: $input`, artifactStoreFields, map[string]any{"input": input})
 	} else {
-		update := cloneMap(input)
-		for _, field := range []string{"id", "account_id", "owner_id", "created_at"} {
-			delete(update, field)
-		}
-		rows, err = s.internalStoreMutationRows(ctx, "artifacts", `where: { id: { eq: $id } }, update: $input`, artifactStoreFields, map[string]any{"id": id, "input": update})
+		err = s.updateSkillRevision(ctx, input, revision-1)
 	}
 	if err != nil {
 		return nil, err
@@ -169,6 +159,51 @@ func (h artifactControlPlane) upsertSkill(ctx context.Context, root core.Managed
 		return artifactProjectionRow(rows[0], admin), nil
 	}
 	return artifactProjectionRow(input, admin), nil
+}
+
+func (s *graphjinService) updateSkillRevision(ctx context.Context, row map[string]any, expected int64) error {
+	db, dbType, table, ok := s.artifactDB()
+	if !ok {
+		return errSkillNotFound
+	}
+	query := `UPDATE ` + table + ` SET name=?,content=?,metadata_json=?,content_hash=?,visibility=?,status=?,tier=?,
+		approved_by=?,approved_at=?,revision=revision+1,updated_at=? WHERE id=? AND kind='skill' AND revision=?`
+	updatedAt := row["updated_at"]
+	if dbType == "postgres" || dbType == "" {
+		updatedAt, _ = time.Parse(time.RFC3339Nano, stringMapValue(row, "updated_at"))
+	}
+	result, err := s.internalStoreExec(ctx, db, dbType, (&sqlAuthStore{dbType: dbType}).q(query), row["name"], row["content"], row["metadata_json"],
+		row["content_hash"], row["visibility"], row["status"], row["tier"], row["approved_by"], row["approved_at"], updatedAt, row["id"], expected)
+	if err != nil {
+		return err
+	}
+	n, err := result.RowsAffected()
+	if err == nil && n != 1 {
+		return errSkillChanged
+	}
+	return err
+}
+
+func validateSkillText(name, description, content string) error {
+	if name == "" {
+		return fmt.Errorf("skill name is required")
+	}
+	if len(name) > maxSkillNameBytes {
+		return fmt.Errorf("skill name exceeds %d bytes", maxSkillNameBytes)
+	}
+	if description == "" {
+		return fmt.Errorf("skill description is required: one line saying when to use it")
+	}
+	if len(description) > maxSkillDescriptionBytes {
+		return fmt.Errorf("skill description exceeds %d bytes", maxSkillDescriptionBytes)
+	}
+	if content == "" {
+		return fmt.Errorf("skill content is required")
+	}
+	if len(content) > maxSkillContentBytes {
+		return fmt.Errorf("skill content exceeds %d bytes", maxSkillContentBytes)
+	}
+	return nil
 }
 
 // checkSkillOwnerRules keeps an owner's skill names unique, since the lead

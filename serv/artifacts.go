@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/dosco/graphjin/core/v4"
@@ -39,6 +40,32 @@ func (h artifactControlPlane) ManagedMutationTables() []string {
 		return nil
 	}
 	return []string{artifactsRootTable}
+}
+
+// Audience-specific publications are read from the store. Other artifact
+// queries can still use the existing NanoDB projection.
+func (h artifactControlPlane) NanoDBQueryFilter(ctx context.Context, _ string, _ []string) (func(core.NanoRow) bool, bool) {
+	s := h.service
+	ctx = restoreSkillReadScope(ctx)
+	visible, err := s.visibleSkillPublications(ctx)
+	if err != nil || len(visible) != 0 {
+		return nil, false
+	}
+	if _, scoped := ctx.Value(workspaceContextKey{}).(workspaceMembership); s.workspaceDirectory == nil || !scoped {
+		return nil, true
+	}
+	// Shares that predate the approval workflow still appear in the
+	// projection. Verify their revisions before serving a possibly stale row.
+	loadLegacy := sync.OnceValue(func() map[string]int64 {
+		return s.legacySkillRevisions(ctx)
+	})
+	return func(row core.NanoRow) bool {
+		if stringMapValue(row, "kind") != artifactKindSkill || stringMapValue(row, "visibility") != "account" {
+			return true
+		}
+		revision, ok := loadLegacy()[stringMapValue(row, "id")]
+		return ok && revision == int64MapValue(row, "revision")
+	}, true
 }
 
 func artifactColumns() []core.ManagedColumn {
@@ -144,6 +171,7 @@ func (h artifactControlPlane) dbArtifactRows(ctx context.Context) ([]map[string]
 	if _, _, _, ok := s.artifactDB(); !ok {
 		return nil, nil
 	}
+	ctx = restoreSkillReadScope(ctx)
 	userID, hasUser := artifactUserID(ctx)
 	if !hasUser {
 		return nil, nil
@@ -182,13 +210,16 @@ func (h artifactControlPlane) dbArtifactRows(ctx context.Context) ([]map[string]
 		visible := admin || ownsArtifactRow(row, userID, callerAccount) || (visibility == "account" && (accountID == "" || accountID == callerAccount))
 		if s.workspaceDirectory != nil {
 			visible = accountID == callerAccount && (admin || visibility == "account" || matchesThreadOwner(row, userID, callerAccount))
+			if stringMapValue(row, "kind") == artifactKindSkill {
+				visible = accountID == callerAccount && (visibility == "account" || matchesThreadOwner(row, userID, callerAccount))
+			}
 		}
 		if !visible {
 			continue
 		}
 		out = append(out, artifactProjectionRow(row, admin))
 	}
-	return out, nil
+	return s.appendSkillPublications(ctx, out)
 }
 
 func (h artifactControlPlane) allArtifactRowsForProjection(ctx context.Context) ([]map[string]any, error) {
@@ -374,6 +405,22 @@ func (h artifactControlPlane) deleteArtifact(ctx context.Context, root core.Mana
 	}
 	accountID := workAccountID(ctx)
 	if existing == nil || !s.workspaceRowAllowed(ctx, existing) || (!admin && !ownsArtifactRow(existing, ownerID, accountID)) {
+		return map[string]any{"id": id, "deleted": true}, nil
+	}
+	if s.workspaceDirectory != nil && stringMapValue(existing, "kind") == artifactKindSkill {
+		if !matchesThreadOwner(existing, ownerID, accountID) {
+			return map[string]any{"id": id, "deleted": true}, nil
+		}
+		if err := s.checkArtifactKindWritable(artifactKindSkill); err != nil {
+			return nil, err
+		}
+		if err := s.workspaceDirectory.deleteSkill(ctx, id, ownerID, accountID, int64MapValue(existing, "revision")); err != nil {
+			return nil, err
+		}
+		if err := s.bumpArtifactRevision(ctx, "artifacts"); err != nil {
+			return nil, err
+		}
+		s.markArtifactChanged("skill delete")
 		return map[string]any{"id": id, "deleted": true}, nil
 	}
 	kind := normalizeArtifactKind(stringInput(root.Input, "kind", stringWhere(root.Where, "kind")))
@@ -1121,36 +1168,37 @@ func artifactProjectionRow(row map[string]any, rawIDs bool) map[string]any {
 	ownerID := stringMapValue(row, "owner_id")
 	approvedBy := stringMapValue(row, "approved_by")
 	return map[string]any{
-		"id":               stringMapValue(row, "id"),
-		"name":             stringMapValue(row, "name"),
-		"kind":             stringMapValue(row, "kind"),
-		"path":             stringMapValue(row, "path"),
-		"source":           stringMapValue(row, "source"),
-		"visibility":       stringMapValue(row, "visibility"),
-		"read_only":        boolMapValue(row, "read_only"),
-		"account_id":       safeArtifactIdentity(accountID, rawIDs),
-		"owner_id":         safeArtifactIdentity(ownerID, rawIDs),
-		"content":          stringMapValue(row, "content"),
-		"content_json":     row["content_json"],
-		"metadata_json":    row["metadata_json"],
-		"description":      skillDescription(row),
-		"icon":             profileIcon(row),
-		"runs_as":          profileRunsAs(row),
-		"content_hash":     stringMapValue(row, "content_hash"),
-		"status":           artifactStatus(stringMapValue(row, "status")),
-		"target_ref":       stringMapValue(row, "target_ref"),
-		"tier":             stringMapValue(row, "tier"),
-		"catalog_revision": stringMapValue(row, "catalog_revision"),
-		"task_id":          stringMapValue(row, "task_id"),
-		"approved_by":      safeArtifactIdentity(approvedBy, rawIDs),
-		"approved_at":      stringMapValue(row, "approved_at"),
-		"revision":         int64MapValue(row, "revision"),
-		"account_ref":      safeArtifactIdentity(accountID, false),
-		"owner_ref":        safeArtifactIdentity(ownerID, false),
-		"author_ref":       safeArtifactIdentity(ownerID, false),
-		"approved_ref":     safeArtifactIdentity(approvedBy, false),
-		"created_at":       stringMapValue(row, "created_at"),
-		"updated_at":       stringMapValue(row, "updated_at"),
+		"id":                stringMapValue(row, "id"),
+		"name":              stringMapValue(row, "name"),
+		"kind":              stringMapValue(row, "kind"),
+		"path":              stringMapValue(row, "path"),
+		"source":            stringMapValue(row, "source"),
+		"visibility":        stringMapValue(row, "visibility"),
+		"read_only":         boolMapValue(row, "read_only"),
+		"account_id":        safeArtifactIdentity(accountID, rawIDs),
+		"owner_id":          safeArtifactIdentity(ownerID, rawIDs),
+		"content":           stringMapValue(row, "content"),
+		"content_truncated": false,
+		"content_json":      row["content_json"],
+		"metadata_json":     row["metadata_json"],
+		"description":       skillDescription(row),
+		"icon":              profileIcon(row),
+		"runs_as":           profileRunsAs(row),
+		"content_hash":      stringMapValue(row, "content_hash"),
+		"status":            artifactStatus(stringMapValue(row, "status")),
+		"target_ref":        stringMapValue(row, "target_ref"),
+		"tier":              stringMapValue(row, "tier"),
+		"catalog_revision":  stringMapValue(row, "catalog_revision"),
+		"task_id":           stringMapValue(row, "task_id"),
+		"approved_by":       safeArtifactIdentity(approvedBy, rawIDs),
+		"approved_at":       stringMapValue(row, "approved_at"),
+		"revision":          int64MapValue(row, "revision"),
+		"account_ref":       safeArtifactIdentity(accountID, false),
+		"owner_ref":         safeArtifactIdentity(ownerID, false),
+		"author_ref":        safeArtifactIdentity(ownerID, false),
+		"approved_ref":      safeArtifactIdentity(approvedBy, false),
+		"created_at":        stringMapValue(row, "created_at"),
+		"updated_at":        stringMapValue(row, "updated_at"),
 	}
 }
 

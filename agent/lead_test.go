@@ -363,6 +363,19 @@ func (s *fakeLeadStore) Remember(_ context.Context, content string) (MemoryDoc, 
 	return MemoryDoc{ID: fmt.Sprintf("memory-%d", len(s.remembered)), Content: content}, nil
 }
 
+func TestLeadResolvesSharedSkillsWithDuplicateNamesByID(t *testing.T) {
+	source := leadSkillSource{docs: []SkillDoc{
+		{ID: "skill:finance", Name: "Weekly review"},
+		{ID: "skill:ops", Name: "Weekly Review"},
+	}}
+	if _, found := source.find("weekly review"); found {
+		t.Fatal("the name is ambiguous")
+	}
+	if doc, found := source.find("skill:ops"); !found || doc.ID != "skill:ops" {
+		t.Fatalf("could not resolve the exact skill: %+v", doc)
+	}
+}
+
 // The lead sees its caller's skill catalog, loads a skill by name, and can
 // never load anything that is not in that catalog.
 func TestLeadLoadsOnlyCatalogSkills(t *testing.T) {

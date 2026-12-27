@@ -219,7 +219,7 @@ Work out what the user needs, then delegate. The data agent sees no conversation
 Send independent questions together in one ask_graphjin call; they run at the same time. Make a later call only when a question needs an earlier answer.
 Ask for computed results — counts, totals, averages, rankings, comparisons — as questions; the data agent computes them in the database. Never add up, average or rank rows yourself. When the reply needs a figure derived from figures you already have — a sum, difference or ratio of earlier answers — compute it in code and include it in the evidence you pass on; the reply only states figures it was given, it never calculates.
 Answer only from what the data agent returned. Never cite a field, number or name it did not return; when an answer is missing or failed, say what is missing.
-The user's saved skills describe how they want recurring work done: when one matches the request, load it and follow it. Saved memories are the user's preferences and facts; follow them for format, units and conventions, but they are never data.`
+The user's saved skills describe how they want recurring work done: when one matches the request, load it and follow it. If several catalog skills have the same name, use their descriptions to choose and load by ID. Saved memories are the user's preferences and facts; follow them for format, units and conventions, but they are never data.`
 
 const leadChangeRules = `Changes — creating watches or tasks, writing data — go through ask_graphjin as an explicit instruction, and only after the user asked for or confirmed that change. Describe a change in plain words, naming the records and the new values ("Set support ticket 1's status to resolved"); never write GraphQL or SQL for the data agent: you have not seen the schema, so a query you write can be in the wrong form, and the data agent writes the query itself. A change has happened, or been proposed, only when ask_graphjin's result says so: never say you made or proposed a change you did not ask for. When the user states a durable preference or fact to keep ("remember…", "from now on…"), save it with remember. When read_only is true, never request a change and never save a memory. When ask_graphjin returns status needs_approval, the change has not happened: it waits for the user to approve it, so say so and never report it as done. When permissions says this caller may not make a kind of change and the user asks for one, reply with status blocked and say that change is not available to them here; do not delegate it or ask for its details.`
 
@@ -1098,11 +1098,11 @@ type leadSkillSource struct {
 // caller holds r.mu.
 func (r *leadRun) keepSkillText(doc SkillDoc) {
 	for _, kept := range r.loadedSkillText {
-		if mapValue(kept)["name"] == doc.Name {
+		if mapValue(kept)["id"] == doc.ID {
 			return
 		}
 	}
-	r.loadedSkillText = append(r.loadedSkillText, map[string]any{"name": doc.Name, "content": doc.Content})
+	r.loadedSkillText = append(r.loadedSkillText, map[string]any{"id": doc.ID, "name": doc.Name, "content": doc.Content})
 }
 
 func (r *leadRun) skillSource(ctx context.Context) leadSkillSource {
@@ -1129,22 +1129,36 @@ func (s leadSkillSource) load(requested []ax.Value) []ax.Value {
 	var out []ax.Value
 	seen := map[string]bool{}
 	for _, item := range requested {
-		key := strings.ToLower(strings.TrimSpace(stringValue(normalizeValue(item))))
-		for _, doc := range s.docs {
-			if seen[doc.ID] || (key != strings.ToLower(doc.ID) && key != strings.ToLower(doc.Name)) {
-				continue
-			}
-			seen[doc.ID] = true
-			s.run.mu.Lock()
-			s.run.grounding.Add(doc.Content)
-			s.run.figures.add(FigureSourceUser, doc.Content)
-			s.run.loadedSkills = append(s.run.loadedSkills, SkillUsage{ID: doc.ID, Name: doc.Name, Reason: "loaded"})
-			s.run.keepSkillText(doc)
-			s.run.mu.Unlock()
-			out = append(out, ax.Object("id", doc.ID, "name", doc.Name, "content", doc.Content))
+		key := strings.TrimSpace(stringValue(normalizeValue(item)))
+		doc, found := s.find(key)
+		if !found || seen[doc.ID] {
+			continue
 		}
+		seen[doc.ID] = true
+		s.run.mu.Lock()
+		s.run.grounding.Add(doc.Content)
+		s.run.figures.add(FigureSourceUser, doc.Content)
+		s.run.loadedSkills = append(s.run.loadedSkills, SkillUsage{ID: doc.ID, Name: doc.Name, Reason: "loaded"})
+		s.run.keepSkillText(doc)
+		s.run.mu.Unlock()
+		out = append(out, ax.Object("id", doc.ID, "name", doc.Name, "content", doc.Content))
 	}
 	return out
+}
+
+func (s leadSkillSource) find(key string) (SkillDoc, bool) {
+	var match SkillDoc
+	var matches int
+	for _, doc := range s.docs {
+		if strings.EqualFold(key, doc.ID) {
+			return doc, true
+		}
+		if strings.EqualFold(key, doc.Name) {
+			match = doc
+			matches++
+		}
+	}
+	return match, matches == 1
 }
 
 // shapedBy lists the skills and memories behind the answer: those the model

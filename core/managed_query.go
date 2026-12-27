@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"sort"
 	"strconv"
 	"strings"
@@ -214,7 +215,6 @@ func (s *gstate) executeManagedQueryRaw(c context.Context, forSubscription bool)
 			FieldName: sel.FieldName,
 			Table:     sel.Ti.Name,
 			Fields:    managedSelectedFields(sel.Fields),
-			Where:     managedFilterToValueWithoutSeek(sel.Where.Exp, s.vmap),
 			OrderBy:   managedOrderBy(sel.OrderBy),
 			Limit:     int(sel.Paging.Limit),
 			Offset:    int(sel.Paging.Offset),
@@ -249,6 +249,10 @@ func (s *gstate) executeManagedQueryRaw(c context.Context, forSubscription bool)
 
 	if s.useManagedProjection(c, handler, req) {
 		return false, nil, nil
+	}
+	for i, rootID := range qc.Roots {
+		exp := qc.Selects[rootID].Where.Exp
+		req.Roots[i].Where = managedFilterToValueWithoutSeek(exp, s.managedFilterVars(c, exp))
 	}
 	data, err := handler.ExecuteManagedQuery(c, req)
 	if err != nil {
@@ -630,6 +634,37 @@ func managedFilterToValueWithoutSeek(ex *qcode.Exp, vars map[string]json.RawMess
 		return m
 	}
 	return map[string]interface{}{"expr": v}
+}
+
+// Managed fallback must apply the same trusted identity references as the
+// NanoDB projection. A caller's request variables cannot replace them.
+func (s *gstate) managedFilterVars(ctx context.Context, ex *qcode.Exp) map[string]json.RawMessage {
+	vars := s.vmap
+	copied := false
+	var bind func(*qcode.Exp)
+	bind = func(exp *qcode.Exp) {
+		if exp == nil {
+			return
+		}
+		if exp.Right.ValType == qcode.ValVar {
+			name := exp.Right.Val
+			if value, trusted := s.nanoTrustedVarValue(ctx, name); trusted {
+				if !copied {
+					vars = maps.Clone(vars)
+					if vars == nil {
+						vars = make(map[string]json.RawMessage)
+					}
+					copied = true
+				}
+				vars[name], _ = json.Marshal(value)
+			}
+		}
+		for _, child := range exp.Children {
+			bind(child)
+		}
+	}
+	bind(ex)
+	return vars
 }
 
 func managedExpToValueWithoutSeek(ex *qcode.Exp, vars map[string]json.RawMessage) interface{} {
