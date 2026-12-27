@@ -107,6 +107,9 @@ func routesHandler(s1 *HttpService, mux Mux, ns *string) (http.Handler, error) {
 			mux.Handle(routeAgentStatus, s1.AgentStatus(ah))
 			if s.conf().agentEnabled() {
 				mux.Handle(routeAgent, s1.Agent(ah))
+				if s.skillsEnabled() {
+					mux.Handle(routeAgentSkills, s1.skillPublicationsHTTP(ah))
+				}
 				if s.threadsEnabled() {
 					mux.Handle(routeAgentFeedback, s1.AgentFeedback(ah, nil))
 					mux.Handle(routeAgentMetrics, s1.AgentMetrics(ah, nil))

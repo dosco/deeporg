@@ -269,10 +269,23 @@ export function deleteMemory(id) {
   return deleteArtifact(id);
 }
 
-// Skills: named instructions the lead loads when a request matches their
-// description. Sharing one (tier approved) makes it available to the account.
-export function listSkills() {
-  return listArtifacts("skill");
+// Skills are named instructions the lead loads when a request matches.
+export async function listSkills(operatorRef) {
+  const rows = [];
+  const ref = operatorRef ?? await userRef();
+  let after = "";
+  for (;;) {
+    const data = await gql(`query ($after: String!) {
+      gj_artifacts(where: { kind: { eq: "skill" }, id: { gt: $after } }, order_by: { id: asc }, limit: 100) {
+        ${artifactFields} status revision
+      }
+    }`, { after });
+    const page = data.gj_artifacts || [];
+    rows.push(...page);
+    if (page.length < 100) break;
+    after = page.at(-1).id;
+  }
+  return rows.map((row) => scoped(row, ref)).sort((a, b) => a.name.localeCompare(b.name));
 }
 
 export function addSkill({ name, description, content }) {
@@ -285,6 +298,19 @@ export function updateSkill(id, patch) {
 
 export function deleteSkill(id) {
   return deleteArtifact(id);
+}
+
+export function skillManagement(account) {
+  return fetchJSON("/api/v1/agent/skills", { account });
+}
+
+export function changeSkillPublication(account, change) {
+  return fetchJSON("/api/v1/agent/skills", {
+    account,
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(change),
+  });
 }
 
 // Agent profiles: named agents with standing instructions. Each has one home

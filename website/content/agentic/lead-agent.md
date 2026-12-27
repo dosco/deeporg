@@ -72,15 +72,27 @@ every option and its environment variable.
 
 ## Skills
 
-A skill is a named, reusable instruction you write for the lead: "how we run
-the weekly churn review." It is a `gj_artifacts` row with `kind: "skill"`.
+A skill gives the lead instructions for recurring work, such as preparing a
+weekly churn review. Open **User → Skills** to write one or import a Markdown
+file. A `SKILL.md` file can supply its `name` and `description` in YAML front
+matter. Review the imported instructions in the editor before saving.
+
+In an account, members can recommend a personal skill for sharing. An
+account admin can approve the submitted version for everyone in that account
+or for people assigned to selected access labels. Installation admins can
+publish their own skills to multiple accounts. An edit to a recommended or
+published skill makes the new version personal. Administrators can unpublish
+a shared skill, and members can withdraw their own recommendations.
+
+The lead uses visible skills with the current caller’s data permissions.
+Skills are `gj_artifacts` rows with `kind: "skill"`.
 
 | Field | Rule |
 |-------|------|
 | `name` | Required. Unique per owner, case-insensitive. At most 64 bytes. |
 | `description` | Required. One line that says when to use the skill. At most 200 bytes. |
 | `content` | Required. The instructions. At most 8 KB. |
-| `tier` | `observed` (personal, the default) or `approved` (shared with the owner's account). |
+| `tier` | `observed` for a personal skill or `approved` for a published skill. |
 
 Each owner can keep up to 50 skills. The lead sees every visible skill's name
 and description. When a request matches one, it loads that skill's
@@ -107,9 +119,8 @@ query {
 }
 ```
 
-Share a skill with your account by setting its tier. Editing a shared skill's
-description or content takes it back to personal until you share it again, so a
-teammate never runs instructions nobody approved:
+On a server without the account directory, the owner shares a skill by
+setting its tier. Account installations use the publishing controls in Skills.
 
 ```graphql
 mutation {
@@ -123,11 +134,11 @@ mutation {
 }
 ```
 
-Only the owner (or an admin) can edit or delete a skill. Skills are separate
-from the worker's fixed built-in skills, which come from the caller's
-capability profile and never change.
+In an account, the owner edits and deletes the skill. The worker has its own
+built-in guides based on the caller's capabilities.
 
 {{< verified by="TestSkillsAreGraphQLArtifacts" file="serv/skills_test.go" >}}
+{{< verified by="TestWorkspaceSkillPublication" file="serv/skill_publication_test.go" >}}
 {{< verified by="TestLeadLoadsOnlyCatalogSkills" file="agent/lead_test.go" >}}
 
 ## Memories

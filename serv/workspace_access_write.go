@@ -131,6 +131,11 @@ func (d *workspaceDirectory) diffAccessRows(ctx context.Context, tx *sql.Tx, acc
 			if _, keep := current[i].rows[key]; keep {
 				continue
 			}
+			if s.table == "labels" {
+				if _, err := tx.ExecContext(ctx, d.bind(`DELETE FROM {skillAudiences} WHERE account_id=? AND label_id=?`), account, record.key[0]); err != nil {
+					return nil, err
+				}
+			}
 			if _, err := tx.ExecContext(ctx, d.bind("DELETE FROM {"+s.table+"} WHERE "+s.where()), append([]any{account}, record.key...)...); err != nil {
 				return nil, err
 			}

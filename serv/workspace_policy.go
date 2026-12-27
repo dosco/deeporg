@@ -52,6 +52,7 @@ type workspacePolicyKey struct{}
 type workspacePolicyScope struct {
 	version    string
 	membership string
+	label      string
 	sources    map[string]bool
 	teams      func(context.Context) []workspaceTeam
 }
@@ -323,11 +324,14 @@ func (s *graphjinService) scopeWorkspacePolicy(ctx context.Context, member works
 	}
 	var once sync.Once
 	var teams []workspaceTeam
-	scope := workspacePolicyScope{version: h.version, membership: member.owner(), sources: sources, teams: func(c context.Context) []workspaceTeam {
+	scope := workspacePolicyScope{version: h.version, membership: member.owner(), label: label, sources: sources, teams: func(c context.Context) []workspaceTeam {
 		once.Do(func() { teams, _ = d.callerTeams(c, member) })
 		return teams
 	}}
 	ctx = context.WithValue(ctx, workspacePolicyKey{}, scope)
+	if s.skillsEnabled() {
+		ctx = withSkillReadScope(ctx, member, scope)
+	}
 	configVersion := s.conf().storeVersion
 	managementRole, _ := ctx.Value(installationAuthorityKey{}).(string)
 	if serviceIdentity {
