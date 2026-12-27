@@ -250,7 +250,20 @@ func (h threadControlPlane) mutateRow(ctx context.Context, root core.ManagedMuta
 				return nil, fmt.Errorf("gj_thread %s is server-managed", field)
 			}
 		}
-		return s.createThread(ctx, threadSpec{Title: stringInput(root.Input, "title", ""), Profile: stringInput(root.Input, "profile", "")})
+		profile, chosen := root.Input["profile"]
+		profileID := stringFromAny(profile)
+		if !chosen {
+			var err error
+			profileID, err = s.profileDefault(ctx)
+			if err != nil {
+				return nil, err
+			}
+		} else if profileID != "" {
+			if err := s.selectableProfile(ctx, profileID); err != nil {
+				return nil, err
+			}
+		}
+		return s.createThread(ctx, threadSpec{Title: stringInput(root.Input, "title", ""), Profile: profileID})
 	case "update":
 		if id == "" {
 			return nil, fmt.Errorf("gj_thread update needs where: { id: { eq: ... } }")

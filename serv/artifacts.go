@@ -46,8 +46,8 @@ func (h artifactControlPlane) ManagedMutationTables() []string {
 // queries can still use the existing NanoDB projection.
 func (h artifactControlPlane) NanoDBQueryFilter(ctx context.Context, _ string, _ []string) (func(core.NanoRow) bool, bool) {
 	s := h.service
-	ctx = restoreSkillReadScope(ctx)
-	visible, err := s.visibleSkillPublications(ctx)
+	ctx = restorePublicationScope(ctx)
+	visible, err := s.visibleArtifactPublications(ctx)
 	if err != nil || len(visible) != 0 {
 		return nil, false
 	}
@@ -57,10 +57,10 @@ func (h artifactControlPlane) NanoDBQueryFilter(ctx context.Context, _ string, _
 	// Shares that predate the approval workflow still appear in the
 	// projection. Verify their revisions before serving a possibly stale row.
 	loadLegacy := sync.OnceValue(func() map[string]int64 {
-		return s.legacySkillRevisions(ctx)
+		return s.legacyPublicationRevisions(ctx)
 	})
 	return func(row core.NanoRow) bool {
-		if stringMapValue(row, "kind") != artifactKindSkill || stringMapValue(row, "visibility") != "account" {
+		if !isPublishableArtifact(stringMapValue(row, "kind")) || stringMapValue(row, "visibility") != "account" {
 			return true
 		}
 		revision, ok := loadLegacy()[stringMapValue(row, "id")]
@@ -87,6 +87,12 @@ func artifactColumns() []core.ManagedColumn {
 		cpCol("description", "text", false),
 		// icon is metadata_json.icon, an agent profile's console icon.
 		cpCol("icon", "text", false),
+		cpCol("goals", "text", false),
+		cpCol("skill_ids", "json", false),
+		cpCol("knowledge", "text", false),
+		cpCol("starters", "json", false),
+		cpCol("checks", "json", false),
+		cpCol("bot_scope", "text", false),
 		cpCol("runs_as", "text", false),
 		cpCol("content_hash", "text", false),
 		cpCol("status", "text", false),
@@ -171,7 +177,7 @@ func (h artifactControlPlane) dbArtifactRows(ctx context.Context) ([]map[string]
 	if _, _, _, ok := s.artifactDB(); !ok {
 		return nil, nil
 	}
-	ctx = restoreSkillReadScope(ctx)
+	ctx = restorePublicationScope(ctx)
 	userID, hasUser := artifactUserID(ctx)
 	if !hasUser {
 		return nil, nil
@@ -210,7 +216,7 @@ func (h artifactControlPlane) dbArtifactRows(ctx context.Context) ([]map[string]
 		visible := admin || ownsArtifactRow(row, userID, callerAccount) || (visibility == "account" && (accountID == "" || accountID == callerAccount))
 		if s.workspaceDirectory != nil {
 			visible = accountID == callerAccount && (admin || visibility == "account" || matchesThreadOwner(row, userID, callerAccount))
-			if stringMapValue(row, "kind") == artifactKindSkill {
+			if isPublishableArtifact(stringMapValue(row, "kind")) {
 				visible = accountID == callerAccount && (visibility == "account" || matchesThreadOwner(row, userID, callerAccount))
 			}
 		}
@@ -219,7 +225,7 @@ func (h artifactControlPlane) dbArtifactRows(ctx context.Context) ([]map[string]
 		}
 		out = append(out, artifactProjectionRow(row, admin))
 	}
-	return s.appendSkillPublications(ctx, out)
+	return s.appendArtifactPublications(ctx, out)
 }
 
 func (h artifactControlPlane) allArtifactRowsForProjection(ctx context.Context) ([]map[string]any, error) {
@@ -407,20 +413,21 @@ func (h artifactControlPlane) deleteArtifact(ctx context.Context, root core.Mana
 	if existing == nil || !s.workspaceRowAllowed(ctx, existing) || (!admin && !ownsArtifactRow(existing, ownerID, accountID)) {
 		return map[string]any{"id": id, "deleted": true}, nil
 	}
-	if s.workspaceDirectory != nil && stringMapValue(existing, "kind") == artifactKindSkill {
-		if !matchesThreadOwner(existing, ownerID, accountID) {
+	existingKind := stringMapValue(existing, "kind")
+	if existingKind == artifactKindAgentProfile || s.workspaceDirectory != nil && existingKind == artifactKindSkill {
+		if s.workspaceDirectory != nil && !matchesThreadOwner(existing, ownerID, accountID) {
 			return map[string]any{"id": id, "deleted": true}, nil
 		}
-		if err := s.checkArtifactKindWritable(artifactKindSkill); err != nil {
+		if err := s.checkArtifactKindWritable(existingKind); err != nil {
 			return nil, err
 		}
-		if err := s.workspaceDirectory.deleteSkill(ctx, id, ownerID, accountID, int64MapValue(existing, "revision")); err != nil {
+		if err := s.deletePublishedArtifact(ctx, existing); err != nil {
 			return nil, err
 		}
 		if err := s.bumpArtifactRevision(ctx, "artifacts"); err != nil {
 			return nil, err
 		}
-		s.markArtifactChanged("skill delete")
+		s.markArtifactChanged(existingKind + " delete")
 		return map[string]any{"id": id, "deleted": true}, nil
 	}
 	kind := normalizeArtifactKind(stringInput(root.Input, "kind", stringWhere(root.Where, "kind")))
@@ -507,6 +514,14 @@ func (s *graphjinService) ensureStoreTables() error {
 		if _, err := db.ExecContext(context.Background(), stmt); err != nil {
 			return err
 		}
+	}
+	if _, err := db.ExecContext(context.Background(), "CREATE TABLE IF NOT EXISTS "+artifactTableName(dbType, schema, profileDefaultsTable)+
+		" (id VARCHAR(64) PRIMARY KEY, profile_id VARCHAR(191) NOT NULL)"); err != nil {
+		return fmt.Errorf("create bot defaults: %w", err)
+	}
+	if _, err := db.ExecContext(context.Background(), "CREATE TABLE IF NOT EXISTS "+artifactTableName(dbType, schema, botMemoryTable)+
+		" (account_id VARCHAR(191) NOT NULL, owner_id VARCHAR(191) NOT NULL, bot_id VARCHAR(128) NOT NULL, id VARCHAR(64) NOT NULL, content TEXT NOT NULL, updated_at VARCHAR(40) NOT NULL, PRIMARY KEY (account_id,owner_id,bot_id,id))"); err != nil {
+		return fmt.Errorf("create bot memory: %w", err)
 	}
 	// A choice and its regression cases change in the same atomic row.
 	// Personal rules must never appear in the shared artifact projection.
@@ -1167,6 +1182,7 @@ func artifactProjectionRow(row map[string]any, rawIDs bool) map[string]any {
 	accountID := stringMapValue(row, "account_id")
 	ownerID := stringMapValue(row, "owner_id")
 	approvedBy := stringMapValue(row, "approved_by")
+	profile := readProfileMetadata(row)
 	return map[string]any{
 		"id":                stringMapValue(row, "id"),
 		"name":              stringMapValue(row, "name"),
@@ -1182,8 +1198,13 @@ func artifactProjectionRow(row map[string]any, rawIDs bool) map[string]any {
 		"content_json":      row["content_json"],
 		"metadata_json":     row["metadata_json"],
 		"description":       skillDescription(row),
-		"icon":              profileIcon(row),
-		"runs_as":           profileRunsAs(row),
+		"icon":              profile.Icon,
+		"goals":             profile.Goals,
+		"skill_ids":         profile.SkillIDs,
+		"knowledge":         profile.Knowledge,
+		"starters":          profile.Starters,
+		"checks":            profile.Checks,
+		"runs_as":           profile.RunsAs,
 		"content_hash":      stringMapValue(row, "content_hash"),
 		"status":            artifactStatus(stringMapValue(row, "status")),
 		"target_ref":        stringMapValue(row, "target_ref"),

@@ -10,7 +10,7 @@ export function agentStatus() {
 // parses the SSE frames the agent endpoint emits: one `action` event per
 // executed tool call, then a final `result` event with the agent response.
 // Falls back to the blocking JSON contract when the server answers with JSON.
-export async function askAgentStream({ instruction, history, task_id, thread_id, metric_choice_revision }, { onAction, onRun, onDelta } = {}) {
+export async function askAgentStream({ instruction, history, task_id, thread_id, bot_id, metric_choice_revision }, { onAction, onRun, onDelta } = {}) {
   let response;
   try {
     response = await fetch(accountURL("/api/v1/agent"), {
@@ -20,7 +20,7 @@ export async function askAgentStream({ instruction, history, task_id, thread_id,
         "Content-Type": "application/json",
         Accept: "text/event-stream",
       },
-      body: JSON.stringify({ instruction, history, task_id, thread_id, metric_choice_revision }),
+      body: JSON.stringify({ instruction, history, task_id, thread_id, bot_id, metric_choice_revision }),
     });
   } catch (error) {
     throw new RequestError(`Service unavailable: ${error.message}`, { kind: "unavailable" });
@@ -111,8 +111,9 @@ export async function listThreads() {
   return data.gj_thread || [];
 }
 
-export async function createThread({ title = "", profile = "" } = {}) {
-  const data = await gql(`mutation ($title: String!, $profile: String!) { gj_thread(insert: { title: $title, profile: $profile }) { ${threadFields} } }`, { title, profile });
+export async function createThread({ title = "", profile } = {}) {
+  const input = profile === undefined ? { title } : { title, profile };
+  const data = await gql(`mutation ($input: json!) { gj_thread(insert: $input) { ${threadFields} } }`, { input });
   return data.gj_thread;
 }
 
@@ -270,16 +271,20 @@ export function deleteMemory(id) {
 }
 
 // Skills are named instructions the lead loads when a request matches.
-export async function listSkills(operatorRef) {
+export function listSkills(operatorRef) {
+  return listInstructionArtifacts("skill", operatorRef);
+}
+
+async function listInstructionArtifacts(kind, operatorRef, fields = "") {
   const rows = [];
   const ref = operatorRef ?? await userRef();
   let after = "";
   for (;;) {
-    const data = await gql(`query ($after: String!) {
-      gj_artifacts(where: { kind: { eq: "skill" }, id: { gt: $after } }, order_by: { id: asc }, limit: 100) {
-        ${artifactFields} status revision
+    const data = await gql(`query ($kind: String!, $after: String!) {
+      gj_artifacts(where: { kind: { eq: $kind }, id: { gt: $after } }, order_by: { id: asc }, limit: 100) {
+        ${artifactFields} status revision ${fields}
       }
-    }`, { after });
+    }`, { kind, after });
     const page = data.gj_artifacts || [];
     rows.push(...page);
     if (page.length < 100) break;
@@ -313,19 +318,59 @@ export function changeSkillPublication(account, change) {
   });
 }
 
-// Agent profiles: named agents with standing instructions. Each has one home
-// thread per user, found or created on first open; sharing one (tier
-// approved) makes it available to the caller's account.
-function profileRow(row) {
-  return row && { ...row, instructions: row.content };
+// The stored kind and profile IDs are shared with older clients.
+export async function listBots(operatorRef) {
+  const rows = await listInstructionArtifacts("agent_profile", operatorRef,
+    "goals skill_ids knowledge starters checks target_ref catalog_revision bot_scope visibility");
+  return rows.map((row) => ({
+    ...row, instructions: row.content || "", goals: row.goals || "", skill_ids: row.skill_ids || [],
+    starters: row.starters || [], checks: row.checks || [], knowledge: row.knowledge || "",
+  }));
 }
 
-export async function listProfiles() {
-  return (await listArtifacts("agent_profile")).map(profileRow);
+export async function listProfiles(operatorRef) {
+  const rows = await listBots(typeof operatorRef === "string" ? operatorRef : undefined);
+  return rows.filter((row) => !row.target_ref);
 }
 
-export async function createProfile({ name, instructions = "", icon = "" }) {
-  return profileRow(await insertArtifact({ kind: "agent_profile", name, content: instructions, icon }));
+export function botAction(account, id, action, input) {
+  const url = "/api/v1/agent/profiles/" + encodeURIComponent(id) + "/" + action;
+  return fetchJSON(url, input === undefined ? { account } : {
+    account,
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(input),
+  });
+}
+
+export function createProfile({ instructions = "", ...profile }) {
+  return insertArtifact({ ...profile, kind: "agent_profile", content: instructions });
+}
+
+export function updateProfile(id, { instructions, ...profile }) {
+  return updateArtifact(id, { ...profile, kind: "agent_profile", content: instructions });
+}
+
+export function deleteProfile(id) {
+  return deleteArtifact(id);
+}
+
+export function profilePublication(account, command) {
+  return fetchJSON("/api/v1/agent/profiles/publication", command ? {
+    account,
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(command),
+  } : { account });
+}
+
+export function profileDefault(account, profile) {
+  return fetchJSON("/api/v1/agent/profiles/default", profile === undefined ? { account } : {
+    account,
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ profile }),
+  });
 }
 
 export function profileHomeThread(id) {

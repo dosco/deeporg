@@ -15,26 +15,30 @@ import (
 
 const routeAgentSkills = "/api/v1/agent/skills"
 
-func (s1 *HttpService) skillPublicationsHTTP(ah auth.HandlerFunc) http.Handler {
+func (s1 *HttpService) artifactPublicationsHTTP(ah auth.HandlerFunc, kind string) http.Handler {
 	return apiV1Handler(s1, nil, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		s := s1.Load().(*graphjinService)
 		ctx := s.applyIdentityContext(r.Context())
 		w.Header().Set("Cache-Control", "private, no-store")
-		if !s.skillsEnabled() || !auth.IsAuth(ctx) || !consoleSameOrigin(r) || isAgentCaller(ctx) ||
+		if !s.publicationEnabled(kind) || !auth.IsAuth(ctx) || !consoleSameOrigin(r) || isAgentCaller(ctx) ||
 			!s.nativeSystemRootAccess(ctx, artifactsRootTable, systemActionRead) {
-			workspaceError(w, http.StatusNotFound, "Skills are unavailable.")
+			workspaceError(w, http.StatusNotFound, "Publishing is unavailable.")
 			return
+		}
+		label := "Skill"
+		if kind == artifactKindAgentProfile {
+			label = "Bot"
 		}
 		member, scoped := ctx.Value(workspaceContextKey{}).(workspaceMembership)
 		switch r.Method {
 		case http.MethodGet:
 			if !scoped || s.workspaceDirectory == nil {
-				writeJSONStatus(w, http.StatusOK, skillManagementView{})
+				writeJSONStatus(w, http.StatusOK, publicationManagementView{})
 				return
 			}
-			view, err := s.skillManagement(ctx, member, s.installationAdmin(ctx))
+			view, err := s.publicationManagement(ctx, member, s.installationAdmin(ctx), kind)
 			if err != nil || !core.SourceAccessStillCurrent(ctx) {
-				workspaceError(w, http.StatusServiceUnavailable, "Could not load skill publishing.")
+				workspaceError(w, http.StatusServiceUnavailable, "Could not load publishing.")
 				return
 			}
 			writeJSONStatus(w, http.StatusOK, view)
@@ -44,10 +48,10 @@ func (s1 *HttpService) skillPublicationsHTTP(ah auth.HandlerFunc) http.Handler {
 			dec.DisallowUnknownFields()
 			var change skillPublicationChange
 			if media != "application/json" || dec.Decode(&change) != nil || dec.Decode(&struct{}{}) != io.EOF {
-				workspaceError(w, http.StatusBadRequest, "Invalid skill request.")
+				workspaceError(w, http.StatusBadRequest, "Invalid publication request.")
 				return
 			}
-			if change.Action == "import" {
+			if kind == artifactKindSkill && change.Action == "import" {
 				skill, err := parseSkillMarkdown(change.Markdown)
 				if err != nil {
 					workspaceError(w, http.StatusUnprocessableEntity, err.Error())
@@ -57,24 +61,26 @@ func (s1 *HttpService) skillPublicationsHTTP(ah auth.HandlerFunc) http.Handler {
 				return
 			}
 			if !scoped || !s.nativeSystemRootAccess(ctx, artifactsRootTable, systemActionUpdate) {
-				workspaceError(w, http.StatusForbidden, "Skill publishing is unavailable.")
+				workspaceError(w, http.StatusForbidden, label+" publishing is unavailable.")
 				return
 			}
-			err := s.changeSkillPublication(ctx, member, s.installationAdmin(ctx), change)
+			err := s.changeArtifactPublication(ctx, member, s.installationAdmin(ctx), kind, change)
 			var policy artifactPolicyError
 			switch {
 			case err == nil:
 				w.WriteHeader(http.StatusNoContent)
 			case errors.Is(err, errSkillNotFound):
-				workspaceError(w, http.StatusNotFound, "Skill is unavailable.")
+				workspaceError(w, http.StatusNotFound, label+" is unavailable.")
 			case errors.Is(err, errSkillChanged):
-				workspaceError(w, http.StatusConflict, err.Error())
-			case errors.Is(err, errSkillAudience):
+				workspaceError(w, http.StatusConflict, label+" or audience changed. Review the latest version and try again.")
+			case errors.Is(err, errSkillAudience), errors.Is(err, errProfileSkillAudience):
 				workspaceError(w, http.StatusUnprocessableEntity, err.Error())
-			case errors.Is(err, errSkillPublisher), errors.As(err, &policy):
+			case errors.Is(err, errSkillPublisher):
+				workspaceError(w, http.StatusForbidden, label+" publishing is unavailable for this caller.")
+			case errors.As(err, &policy):
 				workspaceError(w, http.StatusForbidden, err.Error())
 			default:
-				workspaceError(w, http.StatusInternalServerError, "Could not update skill publishing.")
+				workspaceError(w, http.StatusInternalServerError, "Could not update publishing.")
 			}
 		default:
 			w.Header().Set("Allow", "GET, POST")

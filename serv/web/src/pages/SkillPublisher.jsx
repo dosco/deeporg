@@ -3,7 +3,7 @@ import React from "react";
 import { Button } from "@/components/ui/button";
 import { Panel } from "../components/ui";
 
-export default function SkillPublisher({ skill, targets, account, onPublish, onCancel, pending, error, stale }) {
+export default function SkillPublisher({ skill, targets, account, onPublish, onCancel, pending, error, stale, kind = "skill", children }) {
   const editor = React.useRef(null);
   const [audiences, setAudiences] = React.useState(() => {
     const selected = skill.audiences ?? [{ account_id: account }];
@@ -26,12 +26,13 @@ export default function SkillPublisher({ skill, targets, account, onPublish, onC
   }
 
   return (
-    <Panel title={skill.name ? `Publish ${skill.name}` : "Edit restricted skill audience"}>
+    <Panel title={skill.name ? `Publish ${skill.name}` : `Edit restricted ${kind} audience`}>
       <div ref={editor} tabIndex={-1} className="grid gap-4">
         {skill.description && <p className="text-sm text-muted-foreground">{skill.description}</p>}
         {skill.content && <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-words rounded-lg border border-border p-3 text-sm">{skill.content}</pre>}
+        {children}
         <fieldset disabled={pending || stale} className="grid gap-3">
-          <legend className="mb-2 font-medium">Who can use this skill?</legend>
+          <legend className="mb-2 font-medium">Who can use this {kind}?</legend>
           {targets.map((target) => {
             const selected = audiences.filter((audience) => audience.account_id === target.id);
             const everyone = selected.some((audience) => !audience.label_id);
@@ -56,11 +57,11 @@ export default function SkillPublisher({ skill, targets, account, onPublish, onC
             );
           })}
         </fieldset>
-        {(error || stale) && <p role="alert" className="text-sm text-destructive">{error?.message || "This skill has changed. Open it again to review the latest version."}</p>}
+        {(error || stale) && <p role="alert" className="text-sm text-destructive">{error?.message || `This ${kind} has changed. Open it again to review the latest version.`}</p>}
         <div className="flex flex-wrap justify-end gap-2">
           <Button type="button" variant="ghost" onClick={onCancel} disabled={pending}>Cancel</Button>
           <Button type="button" disabled={!audiences.length || pending || stale} onClick={() => onPublish(audiences)}>
-            {skill.status === "recommended" ? "Approve and publish" : "Publish skill"}
+            {skill.status === "recommended" ? "Approve and publish" : `Publish ${kind}`}
           </Button>
         </div>
       </div>

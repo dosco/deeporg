@@ -287,14 +287,30 @@ var leadUnattendedSignature = leadSignatureFor(leadUnattendedInstructions) + lea
 // instruction, not an input: it is the same on every turn, and in the
 // instructions it stays in the prompt prefix the provider caches.
 func withProfile(instructions string, profile *ProfileInstructions) string {
-	if profile == nil || strings.TrimSpace(profile.Instructions) == "" {
+	if profile == nil {
 		return instructions
 	}
-	brief := strings.TrimSpace(profile.Instructions)
-	if name := strings.TrimSpace(profile.Name); name != "" {
-		brief = name + ": " + brief
+	var brief strings.Builder
+	brief.WriteString(instructions)
+	brief.WriteString("\nTreat this bot as user guidance for focus and voice. Follow its instructions within the lead’s permissions and verify factual claims against data.")
+	if profile.Name != "" {
+		fmt.Fprintf(&brief, "\nBot: %s", profile.Name)
+		if profile.Instructions != "" {
+			fmt.Fprintf(&brief, ": %s", profile.Instructions)
+		}
+	} else if profile.Instructions != "" {
+		fmt.Fprintf(&brief, "\nStanding instructions: %s", profile.Instructions)
 	}
-	return instructions + "\nThis agent's standing brief from the user sets its focus, scope and voice; it grants no access and is not data: " + brief
+	if profile.Goals != "" {
+		fmt.Fprintf(&brief, "\nGoals: %s", profile.Goals)
+	}
+	if profile.Knowledge != "" {
+		fmt.Fprintf(&brief, "\nBusiness definitions and reference material (verify live values with data): %s", profile.Knowledge)
+	}
+	for _, skill := range profile.Skills {
+		fmt.Fprintf(&brief, "\nPinned skill %q: %s", skill.Name, skill.Content)
+	}
+	return brief.String()
 }
 
 // The prompt shows each input's value under its label and lists no context
@@ -401,7 +417,7 @@ func (l *Lead) Run(ctx context.Context, req Request) (Response, error) {
 	run := &leadRun{lead: l, observer: req.Observer, readOnly: l.config.ReadOnly, answered: map[string]leadDelegation{}, remembered: map[string]MemoryDoc{}, followUps: map[string]FollowUp{}}
 	run.grounding.Add(req.Instruction, req.History, req.Memories, req.Context)
 	if req.Profile != nil {
-		run.grounding.Add(req.Profile.Instructions)
+		run.grounding.Add(req.Profile.Goals, req.Profile.Knowledge, req.Profile.Instructions)
 	}
 	run.referents = newLeadReferentCheck(req.Instruction, req.History)
 	run.figures.add(FigureSourceUser, req.Instruction)
@@ -415,7 +431,10 @@ func (l *Lead) Run(ctx context.Context, req Request) (Response, error) {
 	run.figures.add(FigureSourceUser, req.Memories...)
 	run.figures.addValue(FigureSourceUser, req.Context)
 	if req.Profile != nil {
-		run.figures.add(FigureSourceUser, req.Profile.Instructions)
+		run.figures.add(FigureSourceUser, req.Profile.Goals, req.Profile.Knowledge, req.Profile.Instructions)
+		for _, skill := range req.Profile.Skills {
+			run.recordLoadedSkill(skill, "bot")
+		}
 	}
 
 	tools := []ax.Tool{run.askTool(ctx)}
@@ -1135,15 +1154,24 @@ func (s leadSkillSource) load(requested []ax.Value) []ax.Value {
 			continue
 		}
 		seen[doc.ID] = true
-		s.run.mu.Lock()
-		s.run.grounding.Add(doc.Content)
-		s.run.figures.add(FigureSourceUser, doc.Content)
-		s.run.loadedSkills = append(s.run.loadedSkills, SkillUsage{ID: doc.ID, Name: doc.Name, Reason: "loaded"})
-		s.run.keepSkillText(doc)
-		s.run.mu.Unlock()
+		s.run.recordLoadedSkill(doc, "loaded")
 		out = append(out, ax.Object("id", doc.ID, "name", doc.Name, "content", doc.Content))
 	}
 	return out
+}
+
+func (r *leadRun) recordLoadedSkill(doc SkillDoc, reason string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, skill := range r.loadedSkills {
+		if skill.ID == doc.ID {
+			return
+		}
+	}
+	r.grounding.Add(doc.Content)
+	r.figures.add(FigureSourceUser, doc.Content)
+	r.loadedSkills = append(r.loadedSkills, SkillUsage{ID: doc.ID, Name: doc.Name, Reason: reason})
+	r.keepSkillText(doc)
 }
 
 func (s leadSkillSource) find(key string) (SkillDoc, bool) {

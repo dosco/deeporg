@@ -329,8 +329,8 @@ func (s *graphjinService) scopeWorkspacePolicy(ctx context.Context, member works
 		return teams
 	}}
 	ctx = context.WithValue(ctx, workspacePolicyKey{}, scope)
-	if s.skillsEnabled() {
-		ctx = withSkillReadScope(ctx, member, scope)
+	if s.skillsEnabled() || s.profilesEnabled() {
+		ctx = withPublicationScope(ctx, member, scope)
 	}
 	configVersion := s.conf().storeVersion
 	managementRole, _ := ctx.Value(installationAuthorityKey{}).(string)

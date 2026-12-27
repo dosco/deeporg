@@ -48,6 +48,12 @@ type agentRequestDoc struct {
 
 // Each schema name a reflected Go type gets in components.schemas.
 var agentOpenAPITypeNames = map[reflect.Type]string{
+	reflect.TypeOf(publicationManagementView{}): "AgentBotPublication",
+	reflect.TypeOf(managedPublication{}):        "AgentPublicationRevision",
+	reflect.TypeOf(skillAudience{}):             "AgentPublicationAudience",
+	reflect.TypeOf(skillTargetAccount{}):        "AgentPublicationAccount",
+	reflect.TypeOf(skillTargetLabel{}):          "AgentPublicationLabel",
+	reflect.TypeOf(botCheck{}):                  "AgentBotCheck",
 	reflect.TypeOf(agentRequestDoc{}):           "AgentRequest",
 	reflect.TypeOf(gjagent.Response{}):          "AgentResponse",
 	reflect.TypeOf(threadAgentResponse{}):       "AgentThreadResponse",
@@ -108,6 +114,10 @@ func generateAgentOpenAPI(t *testing.T) []byte {
 		for name, def := range mapFromAny(doc["$defs"]) {
 			schemas[name] = def
 		}
+	}
+	// Account IDs are encoded as decimal strings on the wire.
+	for name, field := range map[string]string{"AgentPublicationAudience": "account_id", "AgentPublicationAccount": "id"} {
+		mapFromAny(mapFromAny(schemas[name])["properties"])[field] = prop("string", "Account ID as a decimal string.")
 	}
 	// The reply contract's statuses (agent/reply.go).
 	statuses := []any{gjagent.StatusAnswered, gjagent.StatusNeedsClarification, gjagent.StatusNeedsApproval, gjagent.StatusBlocked, gjagent.StatusError}
@@ -186,6 +196,13 @@ const agentSSEDescription = "With `Accept: text/event-stream` the turn streams a
 // switch a path needs; the served spec keeps only the paths that are on.
 func agentOpenAPIPaths() map[string]any {
 	agentTag := []string{"agent"}
+	body := func(schema any) map[string]any {
+		return map[string]any{"required": true, "content": jsonContent(schema)}
+	}
+	text := func(description string) map[string]any { return prop("string", description) }
+	botID := []any{pathParam("profile_id", "The agent_profile artifact ID.")}
+	preference := objectOf(map[string]any{"profile": text("The bot ID or an empty string for no bot.")}, "profile")
+	revision := prop("integer", "Exact revision being reviewed.")
 	return map[string]any{
 		routeAgent: map[string]any{
 			"x-graphjin-feature": "agent",
@@ -248,13 +265,81 @@ func agentOpenAPIPaths() map[string]any {
 				},
 			},
 		},
+		routeAgentProfiles + "/default": map[string]any{
+			"x-graphjin-feature": "profiles",
+			"get": map[string]any{
+				"operationId": "getDefaultBot", "tags": agentTag, "summary": "Read your default bot for this account",
+				"responses": map[string]any{"200": jsonResponse("Default for new chats.", preference)},
+			},
+			"put": map[string]any{
+				"operationId": "setDefaultBot", "tags": agentTag, "summary": "Set or clear the bot for new chats",
+				"requestBody": body(preference),
+				"responses":   map[string]any{"204": map[string]any{"description": "Preference saved."}, "404": jsonResponse("The bot is unavailable.", errorBody())},
+			},
+		},
+		routeAgentProfiles + "/publication": map[string]any{
+			"x-graphjin-feature": "profiles",
+			"get": map[string]any{
+				"operationId": "getBotPublication", "tags": agentTag, "summary": "List bot recommendations and publishing audiences",
+				"responses": map[string]any{"200": jsonResponse("Publication options for the caller.", ref("AgentBotPublication"))},
+			},
+			"post": map[string]any{
+				"operationId": "changeBotPublication", "tags": agentTag, "summary": "Submit or review the specified bot revision",
+				"requestBody": body(objectOf(map[string]any{
+					"action": map[string]any{"type": "string", "enum": []string{"recommend", "withdraw", "publish", "decline", "unpublish"}},
+					"id":     text("Bot or draft ID."), "revision": revision, "audiences": arrayOf(ref("AgentPublicationAudience")),
+				}, "action", "id", "revision")),
+				"responses": map[string]any{
+					"204": map[string]any{"description": "Publication changed."},
+					"409": jsonResponse("Revision or audience changed.", errorBody()),
+					"422": jsonResponse("Invalid audience or missing pinned skill.", errorBody()),
+				},
+			},
+		},
+		routeAgentProfiles + "/{profile_id}/memory": map[string]any{
+			"x-graphjin-feature": "profiles",
+			"get": map[string]any{
+				"operationId": "listBotMemories", "tags": agentTag, "summary": "List your private notes for a bot", "parameters": botID,
+				"responses": map[string]any{"200": jsonResponse("Your notes.", objectOf(map[string]any{
+					"enabled": prop("boolean", "Whether memory is enabled."), "can_suggest": prop("boolean", "Whether a note can be proposed as bot knowledge."),
+					"memories": arrayOf(objectOf(map[string]any{"id": text("Note ID."), "content": text("Note."), "updated_at": text("RFC 3339.")})),
+				}, "enabled"))},
+			},
+			"post": map[string]any{
+				"operationId": "updateBotMemory", "tags": agentTag, "summary": "Remember or forget a private note", "parameters": botID,
+				"requestBody": body(objectOf(map[string]any{"content": text("New note."), "forget": text("ID of a note to remove.")})),
+				"responses":   map[string]any{"204": map[string]any{"description": "Memory updated."}},
+			},
+		},
+		routeAgentProfiles + "/{profile_id}/test": map[string]any{
+			"x-graphjin-feature": "profiles",
+			"post": map[string]any{
+				"operationId": "testBot", "tags": agentTag, "summary": "Test a bot revision without history or personal memory", "parameters": botID,
+				"requestBody": body(objectOf(map[string]any{"question": text("Test question."), "revision": revision}, "question", "revision")),
+				"responses": map[string]any{
+					"200": jsonResponse("Read-only result.", objectOf(map[string]any{"status": text("Reply status."), "answer": text("Reply.")})),
+					"409": jsonResponse("This version is unavailable.", errorBody()),
+				},
+			},
+		},
+		routeAgentProfiles + "/{thread_id}/draft": map[string]any{
+			"x-graphjin-feature": "profiles",
+			"post": map[string]any{
+				"operationId": "draftBotFromChat", "tags": agentTag, "summary": "Draft a bot from your recent questions in a chat",
+				"parameters": []any{pathParam("thread_id", "Your web chat ID.")}, "requestBody": body(objectOf(map[string]any{})),
+				"responses": map[string]any{"200": jsonResponse("Editable draft. No bot has been saved.", objectOf(map[string]any{
+					"name": text("Bot name."), "description": text("Summary."), "instructions": text("Standing instructions."), "goals": text("Goals."),
+					"starters": arrayOf(text("Example question.")), "skill_ids": arrayOf(text("Visible skill used in the chat.")),
+				}))},
+			},
+		},
 		routeAgentProfiles + "/{profile_id}/thread": map[string]any{
 			"x-graphjin-feature": "profiles",
 			"get": map[string]any{
 				"operationId": "getAgentProfileThread",
 				"tags":        agentTag,
-				"summary":     "The caller's home thread with a saved agent",
-				"description": "Finds or creates it. Profiles themselves are gj_artifacts rows of kind agent_profile.",
+				"summary":     "The caller's home thread with a bot",
+				"description": "Finds or creates the thread. Bots are gj_artifacts rows of kind agent_profile.",
 				"parameters":  []any{pathParam("profile_id", "The agent_profile artifact id.")},
 				"responses": map[string]any{
 					"200": jsonResponse("The home thread.", objectOf(map[string]any{"data": ref("AgentThread")}, "data")),
@@ -497,7 +582,7 @@ func agentOpenAPIRowSchemas() map[string]any {
 			"origin":       map[string]any{"type": "string", "enum": []any{"", approvalOriginChat, approvalOriginRoutine, approvalOriginContinuation}, "description": "What proposed it: a chat turn, a watch routine, or a continuation after an earlier decision."},
 			"watch_id":     str("The watch whose routine proposed it."),
 			"event_id":     str("The watch event that routine ran for."),
-			"profile":      str("The saved agent the run used, if any."),
+			"profile":      str("The bot the run used, if any."),
 			"decided_by":   str("Who or what decided it: the owner, or autonomy:<rule> when a configured rule let it run."),
 			"delegated_by": str("Whom a service-identity run acted for."),
 			"expect":       map[string]any{"description": "What the change should achieve, checked after it runs: {query, path, op, value, within_hours, baseline, text}. null when none was given."},
@@ -513,7 +598,7 @@ func agentOpenAPIRowSchemas() map[string]any {
 		"AgentThread": objectOf(map[string]any{
 			"id":              str("Thread id."),
 			"title":           str("Title."),
-			"profile":         str("The saved agent (agent_profile id) the thread talks to, if any."),
+			"profile":         str("The bot (agent_profile id) the thread talks to, if any."),
 			"status":          str("Thread status."),
 			"channel":         str("Where the thread lives."),
 			"active_run_id":   str("The running turn, if any."),

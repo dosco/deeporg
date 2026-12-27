@@ -192,6 +192,9 @@ func (s1 *HttpService) apiV1Agent(ns *string) http.Handler {
 		if err == nil && threadRef.ThreadID != "" && !s.threadsEnabled() {
 			err = errors.New("thread_id requires threads.enabled")
 		}
+		if err == nil && threadRef.BotID != "" && (threadRef.ThreadID == "" || req.TaskID != "" || threadRef.MetricChoiceRevision != "") {
+			err = errors.New("a bot mention requires a regular chat")
+		}
 		if err == nil && threadRef.MetricChoiceRevision != "" && threadRef.ThreadID == "" {
 			err = errors.New("metric_choice_revision requires thread_id")
 		}

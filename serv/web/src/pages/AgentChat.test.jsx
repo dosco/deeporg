@@ -41,19 +41,19 @@ describe("agent thread sidebar", () => {
   it("shows an unread dot on the agent and opens its home thread", async () => {
     const user = userEvent.setup();
     const onSelectProfile = vi.fn();
-    const onNewAgent = vi.fn();
+    const onNewBot = vi.fn();
     render(
-      <ThreadList threads={threads} profiles={profiles} activeID="" onSelect={vi.fn()} onSelectProfile={onSelectProfile} onNewAgent={onNewAgent} />,
+      <ThreadList threads={threads} profiles={profiles} activeID="" onSelect={vi.fn()} onSelectProfile={onSelectProfile} onNewBot={onNewBot} />,
     );
-    const agents = screen.getByRole("region", { name: "Agents" });
+    const agents = screen.getByRole("region", { name: "Bots" });
     const finance = within(agents).getByRole("button", { name: /Finance/ });
     expect(within(finance).getByLabelText("Unread")).toBeInTheDocument();
     expect(within(within(agents).getByRole("button", { name: /Ops/ })).queryByLabelText("Unread")).toBeNull();
 
     await user.click(finance);
     expect(onSelectProfile).toHaveBeenCalledWith(profiles[0]);
-    await user.click(within(agents).getByRole("button", { name: "New agent" }));
-    expect(onNewAgent).toHaveBeenCalled();
+    await user.click(within(agents).getByRole("button", { name: "New bot" }));
+    expect(onNewBot).toHaveBeenCalled();
 
     const chats = screen.getByRole("region", { name: "Chats" });
     expect(within(chats).getByText("Revenue question")).toBeInTheDocument();
@@ -378,6 +378,59 @@ it("requires an explicit send to file feedback and never undoes an unchanged rul
   await user.click(screen.getByRole("button", { name: "Wrong" }));
   await user.click(screen.getByRole("button", { name: "Send feedback" }));
   expect(onRate).toHaveBeenCalledWith("m1", "down", "");
+});
+
+it("can opt out of the default when starting a chat and choose another bot later", async () => {
+  const user = userEvent.setup();
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const thread = { id: "th_bot", profile: "", channel: "web", owner_ref: "alice" };
+  const changes = [];
+  const turns = [];
+  vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
+  vi.stubGlobal("IntersectionObserver", class { observe() {} unobserve() {} disconnect() {} });
+  global.fetch = vi.fn(async (url, options) => {
+    if (url.endsWith("/agent/status")) return Response.json({ ready: true, threads_enabled: true });
+    if (url.endsWith("/agent/profiles/default")) return Response.json({ profile: profiles[0].id });
+    if (url.endsWith("/agent/feedback")) return Response.json({ feedback: [] });
+    if (url.endsWith("/agent")) {
+      turns.push(JSON.parse(options.body));
+      return Response.json({ status: "answered", answer: turns.length === 1 ? "Here's the answer." : "Next answer." });
+    }
+    const { query, variables } = JSON.parse(options.body);
+    if (query.includes("gj_artifacts")) return Response.json({ data: { gj_artifacts: profiles } });
+    const input = variables.input;
+    if (input && Object.hasOwn(input, "profile")) {
+      changes.push(input.profile);
+      thread.profile = input.profile;
+      return Response.json({ data: { gj_thread: thread } });
+    }
+    return Response.json({ data: { gj_thread: [thread], gj_thread_message: [] } });
+  });
+  try {
+    render(
+      <QueryClientProvider client={client}>
+        <ConsoleProvider value={{ bootstrap: { identity: { user_ref: "alice" } } }}>
+          <MemoryRouter initialEntries={["/user/agent"]}><AgentChat /></MemoryRouter>
+        </ConsoleProvider>
+      </QueryClientProvider>,
+    );
+    expect(await screen.findByRole("heading", { name: "Finance" })).toBeInTheDocument();
+    const picker = screen.getByRole("combobox", { name: "Conversation bot" });
+    await user.selectOptions(picker, "");
+    await user.type(screen.getByPlaceholderText("Ask a question"), "How are sales?{Enter}");
+    expect(await screen.findByText("Here's the answer.")).toBeInTheDocument();
+    await user.selectOptions(screen.getByRole("combobox", { name: "Conversation bot" }), profiles[1].id);
+    expect(await screen.findByRole("heading", { name: "Ops" })).toBeInTheDocument();
+    await user.type(screen.getByPlaceholderText("Ask a question"), "@Finance How much?{Enter}");
+    expect(await screen.findByText("Next answer.")).toBeInTheDocument();
+    expect(turns[1]).toMatchObject({ bot_id: profiles[0].id, instruction: "How much?", thread_id: thread.id });
+    expect(screen.getByRole("combobox", { name: "Conversation bot" })).toHaveValue(profiles[1].id);
+    expect(changes).toEqual(["", profiles[1].id]);
+  } finally {
+    cleanup();
+    client.clear();
+    vi.unstubAllGlobals();
+  }
 });
 
 it("drops personal answers and unsent corrections on an account change", async () => {

@@ -65,9 +65,13 @@ func TestAgentProfileScopingOwnerTeammateOtherAccount(t *testing.T) {
 	}
 
 	existing, _ := svc.internalArtifactStoreRow(alice, id)
-	shared, err := cp.upsertAgentProfile(alice, core.ManagedMutationRoot{Operation: "update", Input: map[string]any{"tier": "approved"}}, existing)
-	if err != nil || shared["tier"] != "approved" {
-		t.Fatalf("share = %+v err=%v", shared, err)
+	if _, err := cp.upsertAgentProfile(alice, core.ManagedMutationRoot{Operation: "update", Input: map[string]any{"tier": "approved"}}, existing); err == nil {
+		t.Fatal("profile owner shared without approval")
+	}
+	// The account-wide shares stored before bot approvals remain readable.
+	if _, err := svc.internalStoreMutationRows(alice, "artifacts", `where: { id: { eq: $id } }, update: { tier: "approved", visibility: "account" }`, "id",
+		map[string]any{"id": id}); err != nil {
+		t.Fatalf("seed a legacy share: %v", err)
 	}
 	if !visible(alice) || !visible(bob) || visible(carol) {
 		t.Fatal("a shared profile must be visible to its account only")
@@ -108,8 +112,7 @@ func TestAgentProfileScopingOwnerTeammateOtherAccount(t *testing.T) {
 	}
 }
 
-// Profiles are managed entirely through gj_artifacts; only finding a
-// profile's home thread is a REST action.
+// Profile content is managed through gj_artifacts, with a REST action for its home thread.
 func TestAgentProfilesThroughGraphQL(t *testing.T) {
 	svc := newSQLiteThreadService(t)
 	hs := &HttpService{}
@@ -365,5 +368,37 @@ VALUES ('th_old', 'Old', 'user_1', '2026-01-02T03:04:05Z', '2026-01-01T00:00:00Z
 	}
 	if row, _ := svc.threadForCaller(ctx, "th_old"); row["unread"] != true {
 		t.Fatalf("migrated thread did not turn unread: %+v", row)
+	}
+}
+
+// SQLite captures the matching thread IDs before running the UPDATE. If
+// that UPDATE fails, the next turn may reuse the same pooled connection.
+func TestBotThreadClaimAfterInterruptedUpdate(t *testing.T) {
+	s := newSQLiteThreadService(t)
+	ctx := profileUserCtx("alice", "acct_1")
+	bot := addProfile(t, newArtifactControlPlane(s), ctx, "Dispatcher", "Check the queue.")
+	thread, err := s.profileHomeThread(ctx, stringMapValue(bot, "id"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := stringMapValue(thread, "id")
+	db, kind, _ := s.threadDB()
+	db.SetMaxOpenConns(1)
+	table := artifactTableName(kind, s.conf().Core.EffectiveArtifactsConfig().Schema, "threads")
+	if _, err := db.ExecContext(ctx, `CREATE TEMP TRIGGER interrupt_claim BEFORE UPDATE ON `+table+
+		` BEGIN SELECT RAISE(ABORT, 'interrupted bot claim'); END`); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.claimThreadRun(ctx, id, "first"); err == nil || !strings.Contains(err.Error(), "interrupted bot claim") {
+		t.Fatalf("expected an interrupted claim, got %v", err)
+	}
+	if _, err := db.ExecContext(ctx, "DROP TRIGGER interrupt_claim"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.claimThreadRun(ctx, id, "next"); err != nil {
+		t.Fatalf("a failed turn prevented the next bot turn: %v", err)
+	}
+	if err := s.claimThreadRun(ctx, id, "concurrent"); !errors.Is(err, errThreadBusy) {
+		t.Fatalf("a second run must still respect the active claim: %v", err)
 	}
 }

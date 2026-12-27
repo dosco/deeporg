@@ -206,6 +206,9 @@ func (d *SQLiteDialect) RenderOrderBy(ctx Context, sel *qcode.Select) {
 func (d *SQLiteDialect) RenderSetup(ctx Context) {
 	ctx.WriteString(`CREATE TEMP TABLE IF NOT EXISTS _gj_ids (k TEXT, id TEXT, PRIMARY KEY (k, id)); `)
 	ctx.WriteString(`CREATE TEMP TABLE IF NOT EXISTS _gj_conflicts (k TEXT PRIMARY KEY, v TEXT NOT NULL); `)
+	// An interrupted mutation can skip teardown. On a reused connection,
+	// prior IDs and conflicts must not affect this mutation or its result.
+	ctx.WriteString(`DELETE FROM temp._gj_ids; DELETE FROM temp._gj_conflicts; `)
 }
 
 func (d *SQLiteDialect) RenderBegin(ctx Context) {

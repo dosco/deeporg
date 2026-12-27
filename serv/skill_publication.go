@@ -41,13 +41,21 @@ type skillTargetLabel struct {
 	Name string `json:"name"`
 }
 
-type managedSkill struct {
+type managedPublication struct {
+	Icon        string          `json:"icon,omitempty"`
+	Knowledge   string          `json:"knowledge,omitempty"`
+	Starters    []string        `json:"starters,omitempty"`
+	Checks      []botCheck      `json:"checks,omitempty"`
+	Target      string          `json:"target_ref,omitempty"`
+	Base        string          `json:"catalog_revision,omitempty"`
 	ID          string          `json:"id"`
 	Name        string          `json:"name,omitempty"`
 	Description string          `json:"description,omitempty"`
 	Content     string          `json:"content,omitempty"`
 	Revision    int64           `json:"revision"`
 	Audiences   []skillAudience `json:"audiences"`
+	Goals       string          `json:"goals,omitempty"`
+	SkillIDs    []string        `json:"skill_ids,omitempty"`
 }
 
 type skillPublicationChange struct {
@@ -66,13 +74,13 @@ type skillReadScope struct {
 	version, label string
 }
 
-func withSkillReadScope(ctx context.Context, member workspaceMembership, scope workspacePolicyScope) context.Context {
+func withPublicationScope(ctx context.Context, member workspaceMembership, scope workspacePolicyScope) context.Context {
 	vars := identityVarsFromContext(ctx)
 	vars[skillReadScopeVar] = skillReadScope{member: member, version: scope.version, label: scope.label}
 	return context.WithValue(ctx, core.IdentityVarsKey, vars)
 }
 
-func restoreSkillReadScope(ctx context.Context) context.Context {
+func restorePublicationScope(ctx context.Context) context.Context {
 	if _, scoped := ctx.Value(workspaceContextKey{}).(workspaceMembership); scoped || !core.HasSourceAccessRestriction(ctx) {
 		return ctx
 	}
@@ -85,15 +93,20 @@ func restoreSkillReadScope(ctx context.Context) context.Context {
 	return context.WithValue(ctx, workspacePolicyKey{}, workspacePolicyScope{version: scope.version, membership: scope.member.owner(), label: scope.label})
 }
 
-func (s *graphjinService) visibleSkillPublications(ctx context.Context) (map[string]int64, error) {
+type publicationGrant struct {
+	revision int64
+	label    string
+}
+
+func (s *graphjinService) visibleArtifactPublications(ctx context.Context) (map[string]publicationGrant, error) {
 	d := s.workspaceDirectory
 	member, ok := ctx.Value(workspaceContextKey{}).(workspaceMembership)
-	if d == nil || !ok || !s.skillsEnabled() {
+	if d == nil || !ok || !s.skillsEnabled() && !s.profilesEnabled() {
 		return nil, nil
 	}
 	scope := workspaceScope(ctx)
-	return storeWithBusyRetry(ctx, d.dbType, func() (map[string]int64, error) {
-		rows, err := d.db.QueryContext(ctx, d.bind(`SELECT a.skill_id, a.revision FROM {skillAudiences} a
+	return storeWithBusyRetry(ctx, d.dbType, func() (map[string]publicationGrant, error) {
+		rows, err := d.db.QueryContext(ctx, d.bind(`SELECT a.skill_id, a.revision, a.label_id FROM {skillAudiences} a
 			JOIN {members} m ON m.account_id=a.account_id
 			LEFT JOIN {access} p ON p.account_id=a.account_id
 			WHERE m.id=? AND m.account_id=? AND m.active=1 AND m.role=? AND COALESCE(p.version,'0')=?
@@ -102,25 +115,25 @@ func (s *graphjinService) visibleSkillPublications(ctx context.Context) (map[str
 			return nil, err
 		}
 		defer rows.Close() //nolint:errcheck
-		var visible map[string]int64
+		var visible map[string]publicationGrant
 		for rows.Next() {
 			var id string
-			var revision int64
-			if err := rows.Scan(&id, &revision); err != nil {
+			var grant publicationGrant
+			if err := rows.Scan(&id, &grant.revision, &grant.label); err != nil {
 				return nil, err
 			}
 			if visible == nil {
-				visible = make(map[string]int64)
+				visible = make(map[string]publicationGrant)
 			}
-			visible[id] = revision
+			visible[id] = grant
 		}
 		return visible, rows.Err()
 	})
 }
 
-func (s *graphjinService) legacySkillRevisions(ctx context.Context) map[string]int64 {
+func (s *graphjinService) legacyPublicationRevisions(ctx context.Context) map[string]int64 {
 	rows, err := s.internalStoreAllRows(ctx, "artifacts",
-		`where: { kind: { eq: "skill" }, visibility: { eq: "account" }, account_id: { eq: $account } }`,
+		`where: { kind: { in: ["skill", "agent_profile"] }, visibility: { eq: "account" }, account_id: { eq: $account } }`,
 		"id revision", map[string]any{"account": workAccountID(ctx)})
 	if err != nil {
 		return nil
@@ -132,26 +145,31 @@ func (s *graphjinService) legacySkillRevisions(ctx context.Context) map[string]i
 	return out
 }
 
-func (s *graphjinService) appendSkillPublications(ctx context.Context, base []map[string]any) ([]map[string]any, error) {
-	visible, err := s.visibleSkillPublications(ctx)
+func (s *graphjinService) appendArtifactPublications(ctx context.Context, base []map[string]any) ([]map[string]any, error) {
+	visible, err := s.visibleArtifactPublications(ctx)
 	if err != nil || len(visible) == 0 {
 		return base, err
 	}
 	for _, row := range base {
-		delete(visible, stringMapValue(row, "id"))
+		id := stringMapValue(row, "id")
+		if grant, ok := visible[id]; ok && grant.revision == int64MapValue(row, "revision") {
+			setBotScope(row, grant)
+		}
+		delete(visible, id)
 	}
 	for ids := range slices.Chunk(slices.Sorted(maps.Keys(visible)), internalStorePageSize) {
 		rows, err := s.internalStoreAllRows(ctx, "artifacts",
-			`where: { kind: { eq: "skill" }, tier: { eq: "approved" }, id: { in: $ids } }`,
+			`where: { kind: { in: ["skill", "agent_profile"] }, tier: { eq: "approved" }, id: { in: $ids } }`,
 			artifactStoreFields, map[string]any{"ids": ids})
 		if err != nil {
 			return nil, err
 		}
 		for _, row := range rows {
-			if visible[stringMapValue(row, "id")] == int64MapValue(row, "revision") {
+			if grant, ok := visible[stringMapValue(row, "id")]; ok && grant.revision == int64MapValue(row, "revision") {
 				// The stored owner and account stay on the source skill. The
 				// reader gets an account-scoped projection of the approved revision.
 				projected := artifactProjectionRow(row, false)
+				setBotScope(projected, grant)
 				account := safeArtifactIdentity(workAccountID(ctx), false)
 				projected["visibility"], projected["account_id"], projected["account_ref"] = "account", account, account
 				base = append(base, projected)
@@ -202,15 +220,15 @@ func (d *workspaceDirectory) skillTargets(ctx context.Context, account int64, in
 	return targets, rows.Err()
 }
 
-type skillManagementView struct {
+type publicationManagementView struct {
 	CanPublish      bool                 `json:"can_publish"`
 	Targets         []skillTargetAccount `json:"targets"`
-	Recommendations []managedSkill       `json:"recommendations"`
-	Published       []managedSkill       `json:"published"`
+	Recommendations []managedPublication `json:"recommendations"`
+	Published       []managedPublication `json:"published"`
 }
 
-func (s *graphjinService) skillManagement(ctx context.Context, member workspaceMembership, installation bool) (skillManagementView, error) {
-	view := skillManagementView{CanPublish: installation || member.Role == "admin"}
+func (s *graphjinService) publicationManagement(ctx context.Context, member workspaceMembership, installation bool, kind string) (publicationManagementView, error) {
+	view := publicationManagementView{CanPublish: installation || member.Role == "admin"}
 	if !view.CanPublish {
 		return view, nil
 	}
@@ -220,21 +238,27 @@ func (s *graphjinService) skillManagement(ctx context.Context, member workspaceM
 		return view, err
 	}
 	view.Targets = targets
-	visible, err := s.visibleSkillPublications(ctx)
+	visible, err := s.visibleArtifactPublications(ctx)
 	if err != nil {
 		return view, err
 	}
 	rows, err := s.internalStoreAllRows(ctx, "artifacts",
-		`where: { kind: { eq: "skill" }, account_id: { eq: $account }, or: [{ status: { eq: "recommended" } }, { tier: { eq: "approved" } }] }`,
-		artifactStoreFields, map[string]any{"account": member.account()})
+		`where: { kind: { eq: $kind }, account_id: { eq: $account }, or: [{ status: { eq: "recommended" } }, { tier: { eq: "approved" } }] }`,
+		artifactStoreFields, map[string]any{"account": member.account(), "kind": kind})
 	if err != nil {
 		return view, err
 	}
-	view.Recommendations, view.Published = []managedSkill{}, []managedSkill{}
+	view.Recommendations, view.Published = []managedPublication{}, []managedPublication{}
 	for _, row := range rows {
-		skill := managedSkill{
+		skill := managedPublication{
 			ID: stringMapValue(row, "id"), Name: stringMapValue(row, "name"),
 			Description: skillDescription(row), Content: stringMapValue(row, "content"), Revision: int64MapValue(row, "revision"),
+		}
+		if kind == artifactKindAgentProfile {
+			meta := readProfileMetadata(row)
+			skill.Goals, skill.SkillIDs = meta.Goals, meta.SkillIDs
+			skill.Knowledge, skill.Starters, skill.Checks, skill.Icon = meta.Knowledge, meta.Starters, meta.Checks, meta.Icon
+			skill.Target, skill.Base = stringMapValue(row, "target_ref"), stringMapValue(row, "catalog_revision")
 		}
 		if stringMapValue(row, "status") == skillRecommended {
 			_, err := d.grant(ctx, stringMapValue(row, "owner_id"), member.account())
@@ -259,24 +283,24 @@ func (s *graphjinService) skillManagement(ctx context.Context, member workspaceM
 		}
 		// Reviewers can see a submitted draft. After publication, reviewing
 		// authority only grants audience management unless they can read the skill.
-		visibleRevision, inAudience := visible[skill.ID]
-		if stringMapValue(row, "owner_id") != member.owner() && stringMapValue(row, "visibility") != "account" && (!inAudience || visibleRevision != skill.Revision) {
-			skill.Name, skill.Description, skill.Content = "", "", ""
+		grant, inAudience := visible[skill.ID]
+		if stringMapValue(row, "owner_id") != member.owner() && stringMapValue(row, "visibility") != "account" && (!inAudience || grant.revision != skill.Revision) {
+			skill = managedPublication{ID: skill.ID, Revision: skill.Revision, Audiences: skill.Audiences}
 		}
 		view.Published = append(view.Published, skill)
 	}
 	return view, nil
 }
 
-func (s *graphjinService) changeSkillPublication(ctx context.Context, member workspaceMembership, installation bool, change skillPublicationChange) error {
+func (s *graphjinService) changeArtifactPublication(ctx context.Context, member workspaceMembership, installation bool, kind string, change skillPublicationChange) error {
 	d := s.workspaceDirectory
 	if d == nil || member.ID == 0 || member.MembershipID == 0 || change.ID == "" || change.Revision < 1 {
 		return errSkillNotFound
 	}
-	if !s.skillsEnabled() || !core.SourceAccessStillCurrent(ctx) || isAgentCaller(ctx) {
+	if !s.publicationEnabled(kind) || !core.SourceAccessStillCurrent(ctx) || isAgentCaller(ctx) {
 		return errSkillPublisher
 	}
-	if err := s.checkArtifactKindWritable(artifactKindSkill); err != nil {
+	if err := s.checkArtifactKindWritable(kind); err != nil {
 		return err
 	}
 	publisher := installation || member.Role == "admin"
@@ -321,21 +345,22 @@ func (s *graphjinService) changeSkillPublication(ctx context.Context, member wor
 			if header.version != workspaceScope(ctx).version {
 				return errSkillChanged
 			}
-			return d.setSkillPublication(ctx, tx, table, member, installation, publisher, change)
+			return d.setArtifactPublication(ctx, tx, table, member, installation, publisher, kind, change)
 		})
 	})
 	if err != nil {
 		return err
 	}
-	s.markArtifactChanged("skill publication")
+	s.markArtifactChanged(kind + " publication")
 	return nil
 }
 
-func (d *workspaceDirectory) setSkillPublication(ctx context.Context, tx *sql.Tx, table string, member workspaceMembership, installation, publisher bool, change skillPublicationChange) error {
-	var owner, status, tier string
+func (d *workspaceDirectory) setArtifactPublication(ctx context.Context, tx *sql.Tx, table string, member workspaceMembership, installation, publisher bool, kind string, change skillPublicationChange) error {
+	var owner, status, tier, target, base string
+	var metadata sql.NullString
 	var revision int64
-	err := tx.QueryRowContext(ctx, d.bind(`SELECT owner_id,status,tier,revision FROM `+table+
-		` WHERE id=? AND kind='skill' AND account_id=?`), change.ID, member.account()).Scan(&owner, &status, &tier, &revision)
+	err := tx.QueryRowContext(ctx, d.bind(`SELECT owner_id,status,tier,revision,metadata_json,target_ref,catalog_revision FROM `+table+
+		` WHERE id=? AND kind=? AND account_id=?`), change.ID, kind, member.account()).Scan(&owner, &status, &tier, &revision, &metadata, &target, &base)
 	if errors.Is(err, sql.ErrNoRows) {
 		return errSkillNotFound
 	}
@@ -379,6 +404,11 @@ func (d *workspaceDirectory) setSkillPublication(ctx context.Context, tx *sql.Tx
 		if err := d.checkSkillAudiences(ctx, tx, change.Audiences, member.ID, mine && installation); err != nil {
 			return err
 		}
+		if kind == artifactKindAgentProfile {
+			if err := d.checkProfileSkillCoverage(ctx, tx, table, metadata.String, change.Audiences); err != nil {
+				return err
+			}
+		}
 	}
 	now := time.Now().UTC()
 	approvedAt := ""
@@ -388,6 +418,9 @@ func (d *workspaceDirectory) setSkillPublication(ctx context.Context, tx *sql.Tx
 	var updatedAt any = now.Format(time.RFC3339Nano)
 	if d.dbType == "postgres" || d.dbType == "" {
 		updatedAt = now
+	}
+	if kind == artifactKindAgentProfile && target != "" && change.Action == "publish" {
+		return d.promoteBotDraft(ctx, tx, member, installation, change, target, base, updatedAt, approvedAt)
 	}
 	result, err := tx.ExecContext(ctx, d.bind(`UPDATE `+table+`
 		SET visibility='user',status=?,tier=?,approved_by=?,approved_at=?,revision=revision+1,updated_at=?
@@ -401,12 +434,16 @@ func (d *workspaceDirectory) setSkillPublication(ctx context.Context, tx *sql.Tx
 		}
 		return errSkillChanged
 	}
-	if _, err := tx.ExecContext(ctx, d.bind(`DELETE FROM {skillAudiences} WHERE skill_id=?`), change.ID); err != nil {
+	return d.replaceAudience(ctx, tx, change.ID, revision+1, change.Audiences, updatedAt)
+}
+
+func (d *workspaceDirectory) replaceAudience(ctx context.Context, tx *sql.Tx, id string, revision int64, audiences []skillAudience, updatedAt any) error {
+	if _, err := tx.ExecContext(ctx, d.bind(`DELETE FROM {skillAudiences} WHERE skill_id=?`), id); err != nil {
 		return err
 	}
-	for _, target := range change.Audiences {
+	for _, target := range audiences {
 		if _, err := tx.ExecContext(ctx, d.bind(`INSERT INTO {skillAudiences} (account_id,label_id,skill_id,revision) VALUES (?,?,?,?)`),
-			target.AccountID, target.LabelID, change.ID, revision+1); err != nil {
+			target.AccountID, target.LabelID, id, revision); err != nil {
 			return err
 		}
 	}
@@ -497,11 +534,18 @@ func (d *workspaceDirectory) checkSkillAudiences(ctx context.Context, tx *sql.Tx
 	return nil
 }
 
-func (d *workspaceDirectory) deleteSkill(ctx context.Context, id, owner, account string, expected int64) error {
-	_, err := storeWithBusyRetry(ctx, d.dbType, func() (struct{}, error) {
-		return struct{}{}, storeTransaction(ctx, d.db, d.dbType, func(tx *sql.Tx) error {
-			result, err := tx.ExecContext(ctx, d.bind(`DELETE FROM `+d.table("artifacts")+
-				` WHERE id=? AND kind='skill' AND owner_id=? AND account_id=? AND revision=?`), id, owner, account, expected)
+func (s *graphjinService) deletePublishedArtifact(ctx context.Context, row map[string]any) error {
+	db, dbType, table, ok := s.artifactDB()
+	if !ok {
+		return errSkillNotFound
+	}
+	id, kind := stringMapValue(row, "id"), stringMapValue(row, "kind")
+	schema := s.conf().Core.EffectiveArtifactsConfig().Schema
+	bind := (&sqlAuthStore{dbType: dbType}).q
+	_, err := storeWithBusyRetry(ctx, dbType, func() (struct{}, error) {
+		return struct{}{}, storeTransaction(ctx, db, dbType, func(tx *sql.Tx) error {
+			result, err := tx.ExecContext(ctx, bind(`DELETE FROM `+table+
+				` WHERE id=? AND kind=? AND owner_id=? AND account_id=? AND revision=?`), id, kind, row["owner_id"], row["account_id"], int64MapValue(row, "revision"))
 			if err != nil {
 				return err
 			}
@@ -512,9 +556,34 @@ func (d *workspaceDirectory) deleteSkill(ctx context.Context, id, owner, account
 			if n != 1 {
 				return errSkillChanged
 			}
-			_, err = tx.ExecContext(ctx, d.bind(`DELETE FROM {skillAudiences} WHERE skill_id=?`), id)
+			if d := s.workspaceDirectory; d != nil {
+				if _, err := tx.ExecContext(ctx, d.bind(`DELETE FROM {skillAudiences} WHERE skill_id=?`), id); err != nil {
+					return err
+				}
+			}
+			if kind == artifactKindAgentProfile {
+				if _, err := tx.ExecContext(ctx, bind("DELETE FROM "+artifactTableName(dbType, schema, botMemoryTable)+" WHERE bot_id=?"), id); err != nil {
+					return err
+				}
+				_, err = tx.ExecContext(ctx, bind("DELETE FROM "+artifactTableName(dbType, schema, profileDefaultsTable)+" WHERE profile_id=?"), id)
+			}
 			return err
 		})
 	})
 	return err
+}
+
+func isPublishableArtifact(kind string) bool {
+	return kind == artifactKindSkill || kind == artifactKindAgentProfile
+}
+
+func (s *graphjinService) publicationEnabled(kind string) bool {
+	switch kind {
+	case artifactKindSkill:
+		return s.skillsEnabled()
+	case artifactKindAgentProfile:
+		return s.profilesEnabled()
+	default:
+		return false
+	}
 }

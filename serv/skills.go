@@ -145,7 +145,7 @@ func (h artifactControlPlane) upsertSkill(ctx context.Context, root core.Managed
 	if existing == nil {
 		rows, err = s.internalStoreMutationRows(ctx, "artifacts", `insert: $input`, artifactStoreFields, map[string]any{"input": input})
 	} else {
-		err = s.updateSkillRevision(ctx, input, revision-1)
+		err = s.updatePublicationRevision(ctx, input, revision-1)
 	}
 	if err != nil {
 		return nil, err
@@ -161,19 +161,19 @@ func (h artifactControlPlane) upsertSkill(ctx context.Context, root core.Managed
 	return artifactProjectionRow(input, admin), nil
 }
 
-func (s *graphjinService) updateSkillRevision(ctx context.Context, row map[string]any, expected int64) error {
+func (s *graphjinService) updatePublicationRevision(ctx context.Context, row map[string]any, expected int64) error {
 	db, dbType, table, ok := s.artifactDB()
 	if !ok {
 		return errSkillNotFound
 	}
 	query := `UPDATE ` + table + ` SET name=?,content=?,metadata_json=?,content_hash=?,visibility=?,status=?,tier=?,
-		approved_by=?,approved_at=?,revision=revision+1,updated_at=? WHERE id=? AND kind='skill' AND revision=?`
+		approved_by=?,approved_at=?,revision=revision+1,updated_at=? WHERE id=? AND kind=? AND revision=?`
 	updatedAt := row["updated_at"]
 	if dbType == "postgres" || dbType == "" {
 		updatedAt, _ = time.Parse(time.RFC3339Nano, stringMapValue(row, "updated_at"))
 	}
 	result, err := s.internalStoreExec(ctx, db, dbType, (&sqlAuthStore{dbType: dbType}).q(query), row["name"], row["content"], row["metadata_json"],
-		row["content_hash"], row["visibility"], row["status"], row["tier"], row["approved_by"], row["approved_at"], updatedAt, row["id"], expected)
+		row["content_hash"], row["visibility"], row["status"], row["tier"], row["approved_by"], row["approved_at"], updatedAt, row["id"], row["kind"], expected)
 	if err != nil {
 		return err
 	}
