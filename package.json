@@ -1,6 +1,6 @@
 {
   "name": "deeporg",
-  "version": "4.0.0",
+  "version": "4.0.1",
   "description": "DeepORG: one AI agent for your whole organization, across your databases, APIs, files and code. Formerly GraphJin.",
   "bin": {
     "deeporg": "bin/deeporg.js",
