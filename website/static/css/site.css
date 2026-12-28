@@ -1976,54 +1976,10 @@ a.database-logo-item:focus-visible strong {
   font-size: 0.78rem;
 }
 
-.assistant-copy,
-.assistant-summary {
+.assistant-copy {
   color: rgba(255, 255, 255, 0.9) !important;
   font-size: clamp(1rem, 1.8vw, 1.18rem);
   line-height: 1.55;
-}
-
-.result-table {
-  overflow-x: auto;
-  margin: 1.25rem 0;
-}
-
-.result-table [role="row"] {
-  display: grid;
-  grid-template-columns: 0.55fr minmax(10rem, 1.25fr) minmax(14rem, 1.55fr) 0.65fr 0.55fr 0.95fr;
-  min-width: 58rem;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.14);
-  color: rgba(255, 255, 255, 0.78);
-  font-size: 0.96rem;
-}
-
-.result-table [role="row"]:first-child {
-  color: rgba(255, 255, 255, 0.62);
-  font-weight: 700;
-}
-
-.result-table span,
-.result-table strong {
-  min-width: 0;
-  overflow: hidden;
-  padding: 0.75rem 0.75rem 0.75rem 0;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.result-table strong {
-  color: #fff;
-}
-
-.result-table [role="row"] span:nth-child(n+4),
-.result-table [role="row"] strong:nth-child(n+4) {
-  text-align: right;
-}
-
-.result-table [role="row"] span:last-child,
-.result-table [role="row"] strong:last-child {
-  color: #fff;
-  font-family: var(--font-mono);
 }
 
 .codesql {
@@ -4152,10 +4108,6 @@ h3 {
   --art-link-radius: 4px;
 }
 
-.dx-agent-result {
-  --art-link-radius: var(--corner-panel);
-}
-
 .dx-value--flip > .dx-value-copy {
   order: 2;
 }
@@ -4180,51 +4132,6 @@ h3 {
 .dx-value-copy code {
   color: var(--ink);
   font-size: 0.9em;
-}
-
-.dx-points {
-  display: grid;
-  gap: 0.5rem;
-  max-width: 35rem;
-  margin: 1.25rem 0 0;
-  padding: 0;
-  list-style: none;
-}
-
-.dx-points li {
-  position: relative;
-  padding-left: 1.5rem;
-  color: var(--ink);
-}
-
-.dx-points li::before {
-  content: "+";
-  position: absolute;
-  left: 0;
-  color: var(--accent-readable);
-  font-family: var(--font-mono);
-}
-
-.dx-value .ai-window {
-  max-width: 38rem;
-}
-
-.dx-value .ai-conversation {
-  padding: clamp(1.1rem, 2.4vw, 1.8rem);
-}
-
-.dx-value .chat-user {
-  margin-bottom: 1.25rem;
-  font-size: 1.02rem;
-}
-
-.dx-value .assistant-row {
-  grid-template-columns: 2.4rem minmax(0, 1fr);
-  gap: 0.75rem;
-}
-
-.dx-value .tool-call {
-  padding: 0.75rem 1rem;
 }
 
 .dx-band {
@@ -5002,89 +4909,252 @@ html[data-theme="dark"] .database-strip img.database-logo--lighten {
   gap: 1.75rem clamp(1.5rem, 3vw, 2.75rem);
 }
 
-/* --- homepage: the agent window, kept to the answer ----------------------- */
-
-/* What the agent did, as one line; the calls themselves are one click away. */
-.tool-trail {
-  margin: 0 0 1.25rem;
+/* The tour reuses each capture for both the close-up and the full screen. */
+.tour {
+  scroll-margin-top: 1.5rem;
+  grid-template-columns: minmax(19rem, 1fr) minmax(0, 2fr);
+  gap: 0 clamp(1.5rem, 4vw, 3.5rem);
+  padding-top: 0;
 }
 
-.tool-trail > summary {
-  display: flex;
-  flex-wrap: wrap;
+.tour > :is(.dx-value-copy, .tour-step, .dx-links) {
+  grid-column: 1;
+}
+
+.tour .dx-value-copy {
+  margin-bottom: 1.5rem;
+}
+
+.tour-step {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 0.25rem 1rem;
   align-items: baseline;
-  gap: 0.25rem 0.75rem;
-  color: rgba(255, 255, 255, 0.72);
+  padding: 1rem;
+  border-left: 3px solid var(--line);
+  color: var(--muted);
   cursor: pointer;
-  font-family: var(--font-mono);
-  font-size: 0.72rem;
-  letter-spacing: 0.08em;
-  list-style: none;
-  text-transform: uppercase;
 }
 
-.tool-trail > summary::-webkit-details-marker {
+.tour-step > span:first-of-type {
+  font: 0.8rem var(--font-mono);
+}
+
+.tour-step strong {
+  font-size: 1.1rem;
+}
+
+.tour-description {
+  grid-column: 2;
+  line-height: 1.45;
+}
+
+.tour-step:hover,
+.tour-step:has(:checked) {
+  color: var(--heading);
+  background: var(--panel);
+}
+
+.tour-step:has(:checked) {
+  border-color: var(--brand);
+}
+
+.tour-step:has(:checked) :is(strong, b, span:first-of-type) {
+  color: var(--brand);
+}
+
+.tour-step:has(:focus-visible) {
+  outline: 2px solid var(--brand);
+  outline-offset: 2px;
+}
+
+.tour-step b,
+.tour-panel > p,
+.tour-step:not(:has(:checked)) + .tour-panel {
   display: none;
 }
 
-.tool-trail > summary span:not(:last-child)::after {
-  content: "/";
-  margin-left: 0.75rem;
-  opacity: 0.5;
-}
-
-.tool-trail > summary::after {
-  content: "+";
-  margin-left: auto;
-  color: #fff;
-}
-
-.tool-trail[open] > summary::after {
-  content: "-";
-}
-
-.tool-trail[open] > summary {
-  margin-bottom: 0.75rem;
-}
-
-.tool-trail .tool-call code {
-  overflow: visible;
-  overflow-wrap: anywhere;
-  white-space: pre-wrap;
-}
-
-.tool-trail-note {
-  margin: 0.75rem 0 0;
-  color: rgba(255, 255, 255, 0.72);
-  font-size: 0.88rem;
-}
-
-.result-table--compact {
-  overflow: visible;
-  margin-top: 0;
-}
-
-.result-table--compact [role="row"] {
-  grid-template-columns: 3.2rem minmax(0, 1fr) auto;
+.tour-panel {
+  grid-area: 1 / 2 / 6 / 3;
   min-width: 0;
 }
 
-/* Let a long name wrap instead of cutting it; the figure stays on one line. */
-.result-table--compact [role="row"] > * {
-  overflow: visible;
-  text-overflow: clip;
-  white-space: normal;
+.tour-stage {
+  position: relative;
+  display: grid;
+  place-items: center;
+  aspect-ratio: 1.48;
+  overflow: hidden;
+  border-radius: var(--corner-dialog);
+  background:
+    radial-gradient(circle, color-mix(in srgb, var(--brand) 18%, transparent) 0.8px, transparent 1px) 0 0 / 16px 16px,
+    radial-gradient(ellipse at top left, var(--haze-a), transparent 75%),
+    radial-gradient(ellipse at bottom right, var(--haze-b), transparent 80%),
+    var(--canvas);
+  cursor: zoom-in;
+  text-decoration: none;
 }
 
-.result-table--compact [role="row"] > :last-child {
-  padding-right: 0;
-  text-align: right;
-  white-space: nowrap;
+.tour-expand {
+  position: absolute;
+  bottom: 1rem;
+  right: 1rem;
+  padding: 0.375rem 0.875rem;
+  border-radius: var(--pill);
+  background: var(--panel);
+  color: var(--heading);
+  box-shadow: var(--panel-shadow);
+  font-size: 0.875rem;
+  font-weight: 600;
 }
 
-.result-table--compact [role="row"]:first-child > :last-child {
+.tour-stage:is(:hover, :focus-visible) .tour-expand {
+  background: var(--sea);
+  color: var(--on-sea);
+}
+
+/* The desktop detail starts at x=336 of a 1200 × 810 capture.
+   The approval card needs a tighter crop to clear its surrounding text. */
+.tour-crop,
+.tour-zoom {
+  display: block;
+  overflow: hidden;
+  border-radius: var(--corner-panel);
+  box-shadow: var(--shadow);
+  width: 92%;
+  aspect-ratio: 768 / 352;
+}
+
+.tour-stage img {
+  display: block;
+  max-width: none;
+  width: calc(100% * 1200 / 768);
+  height: auto;
+  transform: translate(-28%, calc(-100% * var(--top) / 810));
+}
+
+.tour-answer { --top: 64; }
+.tour-approval { --top: 219; }
+.tour-approval .tour-crop { aspect-ratio: 768 / 324; }
+
+.tour-inbox .tour-crop {
+  width: 31%;
+  margin-right: 49%;
+  aspect-ratio: 412 / 780;
+  border-radius: var(--corner-dialog);
+}
+
+.tour-inbox .tour-crop img {
+  width: 100%;
+  transform: none;
+}
+
+/* Enlarge the first notification alongside the phone. */
+.tour-zoom {
+  position: absolute;
+  width: 59%;
+  right: 5%;
+  aspect-ratio: 380 / 146;
+  box-shadow: 0 0 0 5px var(--accent), var(--shadow);
+}
+
+.tour-zoom img {
+  width: calc(100% * 412 / 380);
+  transform: translate(calc(-100% * 16 / 412), calc(-100% * 160 / 780));
+}
+
+.tour dialog {
+  border: 0;
+  border-radius: var(--corner-panel);
+  max-width: calc(100vw - 2 * var(--gutter));
+  max-height: 96dvh;
+  padding: 0;
+  background: var(--panel);
+  color: var(--heading);
+}
+
+.tour dialog::backdrop { background: rgb(2 12 16 / 85%); }
+html:has(.tour dialog[open]) { overflow: hidden; }
+
+.tour dialog header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0.5rem 1rem;
+}
+
+.tour dialog button {
+  background: var(--panel-soft);
   color: inherit;
-  font-family: inherit;
+  padding: 0 1rem;
+  font: inherit;
+  min-height: var(--target);
+  border: var(--rule);
+  border-radius: var(--pill);
+  cursor: pointer;
+}
+
+.tour dialog img {
+  display: block;
+  margin-inline: auto;
+  max-height: calc(96dvh - 4rem);
+}
+
+@media (max-width: 64rem) {
+  .dx-value.tour {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    row-gap: 1rem;
+    column-gap: 0;
+  }
+  .tour > :is(.dx-value-copy, .tour-panel, .dx-links) {
+    grid-column: 1 / -1;
+    grid-row: auto;
+    margin: 0;
+  }
+  .tour .tour-step {
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    min-height: var(--target);
+    grid-area: 2 / auto;
+    padding: 0.5rem 0;
+    border-left: none;
+    border-bottom: 3px solid var(--line);
+  }
+  .tour .tour-step:has(:checked) { border-color: var(--brand); }
+  .tour-step :is(.tour-description, span:first-of-type) { display: none; }
+  .tour-panel > p {
+    display: block;
+    min-height: 3em;
+    margin: 0 auto 1rem;
+    max-width: 38rem;
+    text-align: center;
+    line-height: 1.5;
+  }
+  .tour-stage { max-height: 34rem; margin: auto; }
+}
+
+@media (max-width: 42rem) {
+  .tour-step strong, .tour-zoom { display: none; }
+  .tour-step b { display: inline; }
+  .tour-stage { aspect-ratio: 1; padding-bottom: 2.5rem; }
+  .tour-expand { bottom: 0.5rem; right: 0.5rem; }
+  .tour-crop, .tour-inbox .tour-crop {
+    width: min(96%, 27rem);
+    aspect-ratio: 412 / 348;
+    margin: 0;
+  }
+  .tour-answer { --top: 128; }
+  .tour-approval { --top: 272; }
+  .tour-approval .tour-crop { aspect-ratio: 412 / 322; }
+  .tour-stage img {
+    width: 100%;
+    transform: translateY(calc(-100% * var(--top) / 844));
+  }
+  .tour-inbox .tour-crop img {
+    transform: translateY(calc(-100% * 55 / 780));
+  }
+  .tour-inbox .tour-crop { aspect-ratio: 412 / 258; }
 }
 
 /* --- homepage: the benchmark at a glance ---------------------------------- */
@@ -5341,14 +5411,8 @@ html[data-theme="dark"] .database-strip img.database-logo--lighten {
   }
 }
 
-.dx-value .tool-call code,
 .why-band-body .tool-call code {
   font-size: 0.84rem;
-}
-
-.dx-value .assistant-copy,
-.dx-value .assistant-summary {
-  font-size: 0.98rem;
 }
 
 .home-card,

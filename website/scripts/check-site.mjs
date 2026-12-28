@@ -65,6 +65,11 @@ const requiredRoutes = [
   'start/install/index.html',
   'start/quick-start/index.html',
   'start/deploy/index.html',
+  'assets/tour/answer-phone.jpg',
+  'assets/tour/answer.jpg',
+  'assets/tour/approval-phone.jpg',
+  'assets/tour/approval.jpg',
+  'assets/tour/inbox.jpg',
   'assets/setup-account.webp',
   'assets/setup-database.webp',
   'assets/setup-database-connected.webp',
@@ -118,7 +123,7 @@ const requiredRoutes = [
 ];
 
 // One anchor per homepage section or card, then the closing ones. #engine (how
-// the compiler replaces hand-built tools) sits under the hero and #loop
+// the compiler replaces hand-built tools) follows the tour and #loop
 // (connect, discover, do the work, verify, improve) follows; three more
 // reasons are cards. A short #problem section (why AI rollouts stall) comes
 // near the end, for a reader deciding whether to roll it out. The
@@ -949,9 +954,9 @@ if (await exists(path.join(publicRoot, 'index.html'))) {
   }
 }
 
-// The homepage's agent window answers a question about the default demo, so a
+// The homepage tour answers a question about the default demo, so a
 // visitor who runs `deeporg serve --demo` can ask it and get the same figures.
-// Check the rows and the share it quotes against the demo's seed.
+// Check the chart description against the demo seed.
 {
   const seed = await readFile(path.join(repoRoot, 'examples', 'saas-ops', 'seed', 'app.js'), 'utf8');
   const accounts = [];
@@ -961,28 +966,27 @@ if (await exists(path.join(publicRoot, 'index.html'))) {
   }
   accounts.sort((a, b) => b.dollars - a.dollars);
   const homeHTML = await readFile(path.join(publicRoot, 'index.html'), 'utf8');
-  const tableStart = homeHTML.indexOf('data-demo-accounts');
-  const table = tableStart >= 0 ? homeHTML.slice(tableStart, homeHTML.indexOf('assistant-summary', tableStart) + 400) : '';
-  const cell = '<(?:strong|span)>([^<]+)</(?:strong|span)>';
-  const rows = [...table.matchAll(new RegExp(`${cell}${cell}${cell}`, 'g'))]
-    .filter((match) => /^0\d$/.test(match[1]))
-    .map((match) => ({ name: match[2], dollars: Number(match[3].replace(/[$,]/g, '')) }));
+  const tour = homeHTML.match(/<section id=["']?agent\b[\s\S]*?<\/section>/)?.[0] ?? '';
+  const shots = ['answer', 'inbox', 'approval'];
+  for (const shot of shots) {
+    if (!tour.includes(`/assets/tour/${shot}.jpg`) || !tour.includes(`tour-${shot}`)) {
+      failures.push(`Missing ${shot} step in the homepage tour`);
+    }
+  }
+  for (const shot of ['answer', 'approval']) {
+    if (!tour.includes(`/assets/tour/${shot}-phone.jpg`)) {
+      failures.push(`Missing phone capture of ${shot} in the homepage tour`);
+    }
+  }
   if (accounts.length < 3) {
     failures.push('Could not read the accounts in examples/saas-ops/seed/app.js');
-  } else if (rows.length !== 3) {
-    failures.push(`Homepage agent window should rank three demo accounts; found ${rows.length}`);
   } else {
-    rows.forEach((row, index) => {
-      const expected = accounts[index];
-      if (row.name !== expected.name || row.dollars !== expected.dollars) {
-        failures.push(`Homepage agent window row ${index + 1} is ${row.name} $${row.dollars}; the demo seed says ${expected.name} $${expected.dollars}`);
-      }
-    });
-    const quoted = /bring in (\d+)% of monthly revenue/.exec(table)?.[1];
-    const total = accounts.reduce((sum, account) => sum + account.dollars, 0);
-    const share = Math.round((accounts.slice(0, 3).reduce((sum, account) => sum + account.dollars, 0) / total) * 100);
-    if (Number(quoted) !== share) {
-      failures.push(`Homepage agent window says the top three bring in ${quoted}% of revenue; the demo seed says ${share}%`);
+    const top = accounts.slice(0, 3);
+    const total = accounts.reduce((sum, row) => sum + row.dollars, 0);
+    const share = Math.round(top.reduce((sum, row) => sum + row.dollars, 0) / total * 100);
+    const ranked = top.map(row => `${row.name} pays $${row.dollars.toLocaleString('en-US')}`);
+    if (!tour.includes(`${ranked[0]}, ${ranked[1]} and ${ranked[2]}. Together they bring in ${share}% of monthly revenue.`)) {
+      failures.push('Refresh the tour chart and its description to match the top three SaaS demo accounts');
     }
   }
 }
@@ -1772,10 +1776,10 @@ if (await exists(benchmarkDataPath)) {
     // The hero quotes no benchmark counts (the board in #proof carries them and
     // is checked above). Its figure is one wide scene with a stacked one for
     // small screens; losing the second leaves a phone with an unreadable strip.
-    const heroEnd = home.search(/id=["']?engine\b/);
+    const heroEnd = home.search(/id=["']?agent\b/);
     const hero = heroEnd >= 0 ? home.slice(home.indexOf('dx-hero'), heroEnd) : '';
     if (!hero) {
-      failures.push('Homepage hero not found ahead of #engine');
+      failures.push('Homepage hero not found ahead of the product tour');
     } else {
       for (const [scene, variant] of [['orgwide', 'ascii--wide'], ['org', 'ascii--narrow']]) {
         const pre = new RegExp(`<pre[^>]*data-ascii=["']?${scene}["']?[\\s>][^>]*>|<pre[^>]*data-ascii=["']?${scene}["']?>`).exec(hero)?.[0] ?? '';
@@ -1783,7 +1787,7 @@ if (await exists(benchmarkDataPath)) {
           failures.push(`Homepage hero is missing its ${variant.replace('ascii--', '')} figure (${scene})`);
         }
       }
-      for (const cta of ['href=#quickstart', '/benchmark/']) {
+      for (const cta of ['href=#quickstart', 'href=#agent']) {
         if (!hero.replaceAll('"', '').includes(cta)) failures.push(`Homepage hero is missing its link to ${cta}`);
       }
     }

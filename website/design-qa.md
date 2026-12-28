@@ -52,3 +52,31 @@ Blocked for the same reason. The intended focused checks are the hero score spli
 ## Final result
 
 final result: blocked
+
+## Homepage product tour
+
+Review the tour at `/#agent`. The website displays the production console with
+sample responses based on the SaaS Ops demo. No live model or customer data is
+needed. The chart description is checked against the seed at build time.
+
+The original screenshots live in `static/assets/tour/`. The local review contains the following comparisons. All captures use one image pixel per CSS
+pixel. The site scales each crop to its container.
+
+| Screen and theme | Original | Rendered evidence |
+| --- | --- | --- |
+| Inbox, dark | `inbox.jpg` at 412 × 780 | `site-inbox-final.jpg` at 1280 × 840, with the first alert enlarged beside the full phone |
+| Ask, light | `answer-phone.jpg` at 412 × 844 | `site-phone-final.jpg` at 390 × 844, with the conversation and all three chart rows visible |
+| Review, light | `approval.jpg` at 1200 × 810 | `site-review-final.jpg` shows the 787 × 532 preview area at 1280 × 840 |
+
+The first phone capture stopped before the chart. Recapturing the full screen
+restored all three values. Hugo now checks dimensions before rendering. The
+desktop approval preview showed fragments of adjacent messages. Moving the crop
+to y=219 and reducing its height to 324px kept the trial result, query and both
+decisions visible without the fragments.
+
+All three steps opened and closed with focus restored at 12 widths from 320 to
+1440px. The hero link, arrow keys and Escape worked. No browser console errors
+appeared. Nine simulated swipe cases covered direction, thresholds and boundaries.
+Physical touchscreen behavior remains unverified.
+
+final result: passed

@@ -140,6 +140,45 @@ document.addEventListener('click', async (event) => {
   }, 1600);
 });
 
+// Radio buttons and image links work without JavaScript.
+const tour = document.querySelector('.tour');
+if (tour) {
+  const dialog = tour.querySelector('dialog');
+  const steps = [...tour.querySelectorAll('input[name="tour"]')];
+  const panels = tour.querySelectorAll('.tour-stage');
+  panels.forEach((panel, index) => {
+    const image = panel.querySelector('img');
+    panel.setAttribute('aria-haspopup', 'dialog');
+    panel.addEventListener('click', (event) => {
+      if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+      event.preventDefault();
+      const full = dialog.querySelector('img');
+      full.src = image.currentSrc || image.src;
+      full.alt = image.alt;
+      dialog.querySelector('strong').textContent = steps[index].labels[0].querySelector('strong').textContent;
+      dialog.showModal();
+    });
+
+    let start;
+    panel.addEventListener('touchstart', (event) => {
+      start = event.touches.length === 1 ? event.touches[0] : null;
+    }, { passive: true });
+    panel.addEventListener('touchend', (event) => {
+      if (!start) return;
+      const end = event.changedTouches[0];
+      const dx = end.clientX - start.clientX;
+      const dy = end.clientY - start.clientY;
+      if (Math.abs(dx) > Math.max(50, Math.abs(dy) * 2)) {
+        const next = steps[index - Math.sign(dx)];
+        if (next) next.checked = true;
+      }
+    }, { passive: true });
+  });
+  dialog.addEventListener('click', (event) => {
+    if (event.target === dialog) dialog.close();
+  });
+}
+
 const searchRoot = document.querySelector('[data-site-search]');
 const searchInput = searchRoot?.querySelector('[data-search-input]');
 const searchResults = searchRoot?.querySelector('[data-search-results]');
