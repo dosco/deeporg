@@ -379,7 +379,7 @@ func (l *Lead) Run(ctx context.Context, req Request) (Response, error) {
 	if err != nil {
 		return Response{}, err
 	}
-	client = wrapServiceTierAIClient(client, modelCfg.ServiceTier)
+	client = wrapServiceTierAIClient(journalClient(ctx, client), modelCfg.ServiceTier)
 	var rateLimiter ax.AxRateLimiter
 	if l.rateLimiter != nil && l.rateLimiter.Enabled() {
 		if l.customClient {
@@ -1006,7 +1006,7 @@ func (m leadMemorySource) recall(query string, limit int) []MemoryDoc {
 		}
 		return m.static
 	}
-	docs, err := m.store.RecallMemories(m.ctx, query, limit)
+	docs, err := Checkpoint(m.ctx, "memory.recall", []any{query, limit}, false, func() ([]MemoryDoc, error) { return m.store.RecallMemories(m.ctx, query, limit) })
 	if err != nil {
 		return nil
 	}
@@ -1104,7 +1104,7 @@ func (r *leadRun) skillSource(ctx context.Context) leadSkillSource {
 	if r.lead.Store == nil {
 		return src
 	}
-	docs, err := r.lead.Store.Skills(ctx)
+	docs, err := Checkpoint(ctx, "skills", nil, false, func() ([]SkillDoc, error) { return r.lead.Store.Skills(ctx) })
 	if err == nil {
 		src.docs = docs
 	}
@@ -1292,7 +1292,7 @@ func (r *leadRun) rememberTool(ctx context.Context) ax.Tool {
 			return map[string]any{"saved": true, "id": prior.ID, "already_saved": true}, nil
 		}
 		start := r.emit(ActionEvent{Source: "lead", Tool: toolRemember, Status: "running"})
-		doc, err := r.lead.Store.Remember(ctx, content)
+		doc, err := Checkpoint(ctx, "remember", content, true, func() (MemoryDoc, error) { return r.lead.Store.Remember(ctx, content) })
 		finish := ActionEvent{Source: "lead", Tool: toolRemember, Status: StatusAnswered, ElapsedMS: time.Since(start).Milliseconds()}
 		if err != nil {
 			finish.Status, finish.Error = StatusError, err.Error()

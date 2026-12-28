@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"sync/atomic"
 
 	gjagent "github.com/dosco/graphjin/agent/v4"
 	"github.com/dosco/graphjin/core/v4"
@@ -139,11 +140,16 @@ func (st graphLeadStore) artifacts(ctx context.Context, kind string) ([]map[stri
 	var out struct {
 		Rows []map[string]any `json:"gj_artifacts"`
 	}
+	// Only the lead's own fixed catalog probe can attest that no private
+	// document was returned. Keep the execution in the detailed audit.
+	empty := new(atomic.Bool)
+	ctx = context.WithValue(ctx, leadLookupKey{}, empty)
 	err := st.graphql(ctx, fmt.Sprintf(`query lead_artifacts($kind: String!) {
 		gj_artifacts(where: { kind: { eq: $kind } }, order_by: { name: asc }, limit: %d) {
 			id name kind description content tier updated_at
 		}
 	}`, maxLeadArtifactRows), map[string]any{"kind": kind}, &out)
+	empty.Store(err == nil && out.Rows != nil && len(out.Rows) == 0)
 	return out.Rows, err
 }
 

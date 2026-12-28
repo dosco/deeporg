@@ -35,3 +35,7 @@ func (d *workspaceDirectory) bind(query string) string {
 	binder := strings.NewReplacer(names...)
 	return (&sqlAuthStore{dbType: d.dbType}).q(binder.Replace(query))
 }
+
+func (j *chatJournal) table(name string) string {
+	return artifactTableName(j.st.dbType, j.st.schema, name)
+}

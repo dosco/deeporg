@@ -20,13 +20,15 @@ import (
 )
 
 type gstate struct {
-	gj    *graphjinEngine
-	r     GraphqlReq
-	cs    *cstate
-	vmap  map[string]json.RawMessage
-	data  []byte
-	dhash [sha256.Size]byte
-	role  string
+	journal operationJournal
+	gj      *graphjinEngine
+	r       GraphqlReq
+	cs      *cstate
+	audit   *ExecutionAudit
+	vmap    map[string]json.RawMessage
+	data    []byte
+	dhash   [sha256.Size]byte
+	role    string
 	// trustedReservedRole is true only when a service-installed authorizer
 	// allowed a reserved role for this exact request context.
 	trustedReservedRole bool
@@ -477,6 +479,24 @@ func (s *gstate) getTargetDB() *sql.DB {
 }
 
 func (s *gstate) compileAndExecuteWrapper(c context.Context) (err error) {
+	// Only the root operation may classify itself. A database read inside a
+	// workflow, remote selector or mixed plan cannot vouch for its parent.
+	observer, observing := c.Value(operationJournalKey{}).(operationJournal)
+	if observing {
+		c = context.WithValue(c, operationJournalKey{}, nil)
+	}
+	if record := s.startAudit(c); record != nil {
+		defer func() {
+			s.audit.Failed = err != nil
+			if len(s.audit.Fragments) == 0 && err == nil {
+				s.audit.Partial = true
+			}
+			if !s.audit.Failed && !s.audit.Partial && s.audit.Operation == "query" && sourceAccessFixesRole(c) {
+				s.gj.auditReadScopes(c, s.role, s.audit)
+			}
+			record(c, *s.audit)
+		}()
+	}
 	// Record query start time for cache race condition detection
 	s.queryStarted = time.Now()
 
@@ -486,6 +506,9 @@ func (s *gstate) compileAndExecuteWrapper(c context.Context) (err error) {
 	}
 
 	// Single database execution path (handles compilation internally)
+	if observing && observer.query == string(s.r.query) {
+		s.journal = observer
+	}
 	if err = s.compileAndExecute(c); err != nil {
 		return
 	}
@@ -638,6 +661,7 @@ func (s *gstate) compileAndExecute(c context.Context) (err error) {
 	if err = s.compileAndAuthorize(c); err != nil {
 		return err
 	}
+	markJournaledExecution(c)
 
 	// All-remote shortcut: skip SQL when every root is a remote select.
 	// qc.Remotes counts every remote in the tree (incl. row-join children),
@@ -692,6 +716,20 @@ func (s *gstate) compileAndExecute(c context.Context) (err error) {
 		return
 	}
 
+	if s.journal.read != nil && s.plainTableRead(c) {
+		if err := s.journal.read(); err != nil {
+			return err
+		}
+	}
+	if s.journal.mutation != nil {
+		if handled, err := s.journalMutation(c); handled || err != nil {
+			return err
+		}
+	}
+	return s.executeSQL(c)
+}
+
+func (s *gstate) executeSQL(c context.Context) (err error) {
 	var conn *sql.Conn
 
 	if s.tx() == nil {
@@ -850,7 +888,7 @@ func (s *gstate) execute(c context.Context, conn *sql.Conn) (err error) {
 			return nil, [sha256.Size]byte{}, err
 		}
 		if cs.st.qc.InsertConflictAction == qcode.ConflictGet && insertConflictGetResultEmpty(raw, cs.st.qc) {
-			if cs.st.qc.InsertConflictFallback {
+			if cs.st.qc.InsertConflictFallback && !singleAttemptExecution(ctx) {
 				raw, err = scanJSONRow(ctx, dbType, useConn, s.tx(), querySQL, queryArgs)
 				if err != nil {
 					return nil, [sha256.Size]byte{}, err
@@ -879,12 +917,14 @@ func (s *gstate) execute(c context.Context, conn *sql.Conn) (err error) {
 		cachedData, refs, err := s.processDBFragmentForCache(dbName, cs.st.qc, data)
 		return cachedData, refs, CacheEntryOptions{}, err
 	}); ok {
+		s.audit.plan(dbName, "database", cs.st.qc, true, nil)
 		s.data = cached
 		s.dhash = sha256.Sum256(cached)
 		err = nil
 	} else {
 		start := time.Now()
 		s.data, s.dhash, err = produce(c1, conn)
+		s.audit.plan(dbName, "database", cs.st.qc, false, err)
 		if err == nil {
 			cachedData, refs, perr := s.processDBFragmentForCache(dbName, cs.st.qc, s.data)
 			if perr == nil {
@@ -971,7 +1011,7 @@ func (s *gstate) executeScript(
 	defer span.End()
 
 	attempts := 1
-	if qc.InsertConflictFallback {
+	if qc.InsertConflictFallback && !singleAttemptExecution(c) {
 		attempts = 2
 	}
 	for attempt := 0; attempt < attempts; attempt++ {
@@ -997,6 +1037,9 @@ func (s *gstate) executeScript(
 				return data, err
 			}
 
+			if s.audit != nil && i == 0 && attempt == 0 {
+				defer func() { s.audit.plan(s.getTargetDBCtx().name, "database", qc, false, err) }()
+			}
 			upperStmt := strings.ToUpper(strings.TrimSpace(stmt))
 
 			isReturning := strings.Contains(upperStmt, "RETURNING")

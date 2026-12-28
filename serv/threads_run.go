@@ -18,12 +18,15 @@ import (
 // from the caller's connection, so a client that disconnects can resume the
 // stream from any replica and the answer still lands in the thread.
 type threadRun struct {
-	s        *graphjinService
-	thread   map[string]any
-	threadID string
-	runID    string
-	runAs    func(context.Context) context.Context
-	botID    string
+	s         *graphjinService
+	thread    map[string]any
+	threadID  string
+	runID     string
+	runAs     func(context.Context) context.Context
+	inputs    auditInputs
+	journal   *chatJournal
+	committed bool
+	botID     string
 
 	mu  sync.Mutex
 	seq int64
@@ -47,6 +50,8 @@ type threadRunOptions struct {
 	// A sourced thread uses its owner's live credentials in the console.
 	Interactive bool
 	BotID       string
+	Chat        *chatInput
+	Background  *backgroundTurn
 	// RunAs, when set, gives the agent a different identity than the
 	// thread's owner: a service-identity routine thinks and acts as the
 	// service, while the thread, its messages and its run stay the owner's.
@@ -87,7 +92,9 @@ func (s *graphjinService) prepareThreadRunFor(ctx context.Context, thread map[st
 	threadID := stringMapValue(thread, "id")
 	// The thread is the authoritative history; a caller-supplied history
 	// would let two clients of one thread disagree about what was said.
-	history, err := s.threadHistoryBefore(ctx, threadID, s.conf().Core.EffectiveThreadsConfig().HistoryTurns, opts.HistoryBefore, opts.Recurring)
+	var inputs auditInputs
+	inputs.ReviewedInputs = opts.RunID == "" && opts.RunAs == nil && !opts.Recurring && opts.HistoryBefore == 0 && opts.Display == "" && !threadHasSource(thread)
+	history, err := s.threadHistoryBefore(ctx, &inputs, threadID, s.conf().Core.EffectiveThreadsConfig().HistoryTurns, opts.HistoryBefore, opts.Recurring)
 	if err != nil {
 		return nil, err
 	}
@@ -97,14 +104,26 @@ func (s *graphjinService) prepareThreadRunFor(ctx context.Context, thread map[st
 	if runID == "" {
 		runID = "run_" + taskRandomHex()
 	}
-	run := &threadRun{s: s, thread: thread, threadID: threadID, runID: runID, runAs: opts.RunAs}
-	if err := s.claimThreadRun(ctx, threadID, run.runID); err != nil {
-		return nil, err
+	run := &threadRun{s: s, thread: thread, threadID: threadID, runID: runID, runAs: opts.RunAs, inputs: inputs}
+	if opts.Background != nil {
+		opts.Background.Origin = runOriginFrom(ctx)
+		opts.Background.Changed = req.ChangeAlreadyMade
+		opts.Chat = &chatInput{Background: opts.Background}
+		shown = opts.Display
 	}
-	release := func() { _ = s.releaseThreadRun(context.WithoutCancel(ctx), threadID, run.runID) }
+	// Durable runs claim the thread and record the selected bot atomically.
+	// Compare the original profile even when this turn overrides it.
+	storedProfile := stringMapValue(thread, "profile")
+	release := func() {}
+	if opts.Chat == nil {
+		if err := s.claimThreadRun(ctx, threadID, run.runID); err != nil {
+			return nil, err
+		}
+		release = func() { _ = s.releaseThreadRun(context.WithoutCancel(ctx), threadID, run.runID) }
+	}
 	if !threadHasSource(thread) {
 		// A bot may have changed before we claimed the thread.
-		if stringMapValue(thread, "channel") == "web" {
+		if opts.Chat == nil && stringMapValue(thread, "channel") == "web" {
 			current, err := s.ownedThreadStoreRow(ctx, threadID)
 			if err != nil {
 				release()
@@ -134,6 +153,28 @@ func (s *graphjinService) prepareThreadRunFor(ctx context.Context, thread map[st
 		if opts.Interactive {
 			run.botID = stringMapValue(thread, "profile")
 		}
+	}
+	if in := opts.Chat; in != nil {
+		if in.Background == nil {
+			run.runID = chatRunPrefix + taskRandomHex()
+		}
+		run.journal = s.chatJournal(run.runID)
+		if run.journal == nil {
+			return nil, errThreadNotFound
+		}
+		in.Request, in.Profile, in.Inputs, in.BotID = *req, req.Profile, inputs, run.botID
+		in.Owner, _ = artifactUserID(ctx)
+		in.Account, in.Role, in.Scope, in.Config, in.Namespace = workAccountID(ctx), runtimeRoleClass(ctx), chatScope(ctx), s.conf().storeVersion, s.reviewNamespace(ctx)
+		if owner, grant, err := s.chatOwner(*in); err == nil && localAccountInstance(ctx) == localAccountInstance(owner) && chatScope(owner) == in.Scope {
+			in.Grant = grant
+		}
+		if in.Background != nil {
+			if in.Grant == "" {
+				return nil, errChatAccess
+			}
+			run.journal.authorized = s.checkRunGrant(*in)
+		}
+		return run, run.journal.start(ctx, run, *in, shown, storedProfile)
 	}
 	if err := s.insertRun(ctx, thread, run.runID); err != nil {
 		release()
@@ -176,7 +217,17 @@ func (r *threadRun) nextSeq() int64 {
 func (r *threadRun) record(ctx context.Context, emit threadRunEmit, kind string, payload any) {
 	// Stored events are replayed to any client of the run, so they are
 	// sanitized before they are persisted, not just before they are streamed.
+	action, _ := payload.(gjagent.ActionEvent)
 	payload = gjagent.SanitizeValue(payload, configuredAgentSecret(agentConfigFromService(r.s.conf())))
+	if j := r.journal; j != nil {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		seq, err := j.action(ctx, action, payload)
+		if err == nil && seq != 0 && emit != nil {
+			emit(seq, kind, payload)
+		}
+		return
+	}
 	seq := r.nextSeq()
 	if err := r.s.appendRunEvent(ctx, r.runID, seq, kind, payload); err != nil && r.s.log != nil {
 		r.s.log.Warnf("run %s: persist %s event: %v", r.runID, kind, err)
@@ -206,8 +257,8 @@ func (r *threadRun) execute(ctx context.Context, runner graphjinAgentRunner, req
 	base = withRunThread(base, r.threadID, r.runID)
 	runCtx, cancel := context.WithCancel(base)
 	defer cancel()
-	localRuns.Store(r.runID, cancel)
-	defer localRuns.Delete(r.runID)
+	localRuns.Store(r.runID, &cancel)
+	defer localRuns.CompareAndDelete(r.runID, &cancel)
 
 	// stopReason is written by the monitor goroutine and read only after
 	// monitorDone closes.
@@ -245,7 +296,27 @@ func (r *threadRun) execute(ctx context.Context, runner graphjinAgentRunner, req
 	if r.runAs != nil {
 		agentCtx = r.runAs(runCtx)
 	}
-	resp, err := runner.Run(agentCtx, req)
+	var recorder *runAuditRecorder
+	if !s.conf().Core.Threads.DisableExecutionAudit {
+		inputs := r.inputs
+		inputs.Supplied = req.Profile != nil || len(req.Memories) != 0 || len(req.PrefetchCatalogIDs) != 0 || req.Namespace != "" || req.ObservedRows != nil || req.Context != nil || req.TaskID != "" || req.ChangeAlreadyMade || agentCtx.Value(reviewAnswerKey{}) != nil || agentCtx.Value(workMetricInputKey{}) != nil
+		recorder = newRunAudit(agentCtx, s.conf().storeVersion, inputs)
+		agentCtx = core.WithExecutionAudit(agentCtx, recorder.record)
+	}
+	if r.journal != nil {
+		r.journal.audit = recorder
+		agentCtx = r.journal.lane(agentCtx, "lead")
+	}
+	resp, err := gjagent.Checkpoint(agentCtx, "answer", nil, false, func() (gjagent.Response, error) { return runner.Run(agentCtx, req) })
+	if recorder != nil {
+		evidence, _ := resp.Evidence.(map[string]any)
+		if evidence["personal_metric"] != nil || evidence["team_metric"] != nil || evidence["metric_choices"] != nil || evidence["metric_suggestions"] != nil || resp.Review != nil || resp.Approval != nil || len(resp.Memories) > 0 || len(resp.Skills) > 0 || resp.Skill != "" {
+			recorder.mu.Lock()
+			recorder.audit.Inputs.Supplied = true
+			recorder.mu.Unlock()
+		}
+	}
+	audit := recorder.snapshot()
 	close(stopMonitor)
 	<-monitorDone
 	if !protected {
@@ -254,10 +325,13 @@ func (r *threadRun) execute(ctx context.Context, runner graphjinAgentRunner, req
 
 	// A cancel through this replica cancels runCtx without the monitor seeing
 	// it, so read the stored status once more before deciding.
-	if stopReason == "" && runCtx.Err() != nil {
+	if stopReason == "" && (runCtx.Err() != nil || r.journal != nil && errors.Is(r.journal.failure(), context.Canceled)) {
 		if row, _ := s.runStoreRow(base, r.runID); row != nil && stringMapValue(row, "status") == runStatusCancelRequested {
 			stopReason = runStatusCancelRequested
 		}
+	}
+	if r.journal != nil && (errors.Is(r.journal.failure(), errChatFenced) || stopReason == runStatusFailed) {
+		return gjagent.Response{}, errChatFenced
 	}
 	if stopReason == runStatusFailed {
 		// The sweep already failed this run and told the thread; writing an
@@ -281,7 +355,23 @@ func (r *threadRun) execute(ctx context.Context, runner graphjinAgentRunner, req
 	// Do not emit or persist data from a sourced turn if access changed
 	// while the agent was working. Sourced turns hold partial output until
 	// this check, and the read paths also check before replaying the result.
-	if status != runStatusCancelled {
+	journalErr := error(nil)
+	if r.journal != nil {
+		journalErr = r.journal.failure()
+	}
+	if r.journal != nil && (!core.SourceAccessStillCurrent(base) || r.journal.authorized != nil && !r.journal.authorized()) {
+		journalErr = errChatAccess
+	}
+	if journalErr != nil && status != runStatusCancelled && !errors.Is(journalErr, errChatUncertain) && !errors.Is(journalErr, errChatChanged) && !errors.Is(journalErr, errChatAccess) {
+		if s.log != nil {
+			s.log.Warnf("chat %s waiting for recovery: %v", r.runID, journalErr)
+		}
+		return gjagent.Response{}, errChatUnavailable
+	}
+	if journalErr != nil && (status != runStatusCancelled || errors.Is(journalErr, errChatUncertain)) {
+		status, err, errMsg = runStatusFailed, journalErr, journalErr.Error()
+		resp = gjagent.Response{Status: gjagent.StatusError, Answer: errMsg}
+	} else if status != runStatusCancelled {
 		resp, err = settle(base, resp, err)
 		if _, sourceErr := s.threadSource(base, r.thread); sourceErr != nil {
 			status, err, errMsg = runStatusFailed, sourceErr, sourceErr.Error()
@@ -291,6 +381,24 @@ func (r *threadRun) execute(ctx context.Context, runner graphjinAgentRunner, req
 		}
 	}
 
+	if j := r.journal; j != nil {
+		settled, e := j.finish(base, r, status, errMsg, resp, audit)
+		if e != nil {
+			return gjagent.Response{}, e
+		}
+		r.committed = true
+		if emit != nil {
+			emit(settled.resultSeq, "result", settled.result)
+			emit(settled.completeSeq, "complete", map[string]string{"status": settled.state})
+		}
+		resp = settled.response
+		if settled.state == runStatusCancelled {
+			err = nil
+		} else if resp.Answer == errChatUncertain.Error() && settled.state == runStatusFailed {
+			err = errChatUncertain
+		}
+		return resp, err
+	}
 	content := resp.Answer
 	if content == "" && len(resp.Errors) > 0 {
 		content = resp.Errors[0].Message
@@ -308,7 +416,7 @@ func (r *threadRun) execute(ctx context.Context, runner graphjinAgentRunner, req
 	}
 	r.record(base, emit, "result", resp)
 	r.record(base, emit, "complete", map[string]any{"status": status})
-	if ferr := s.finishRun(base, r.runID, status, errMsg, resp); ferr != nil && s.log != nil {
+	if ferr := s.finishRunWithAudit(base, r.runID, status, errMsg, resp, audit); ferr != nil && s.log != nil {
 		s.log.Warnf("run %s: finish: %v", r.runID, ferr)
 	}
 	if rerr := s.releaseThreadRun(base, r.threadID, r.runID); rerr != nil && s.log != nil {
@@ -334,16 +442,23 @@ func (r *threadRun) monitor(ctx context.Context, stop <-chan struct{}, onStop fu
 			return
 		case <-ticker.C:
 		}
-		if threadHasSource(r.thread) && !core.SourceAccessStillCurrent(ctx) {
+		if (r.journal != nil || threadHasSource(r.thread)) && !core.SourceAccessStillCurrent(ctx) {
 			onStop(runAccessChanged)
 			return
 		}
 		var status string
 		if time.Since(lastRenew) >= renewEvery {
-			status, _ = r.s.heartbeatRun(ctx, r.runID)
+			if r.journal != nil {
+				status, _ = r.journal.heartbeat(ctx)
+			} else {
+				status, _ = r.s.heartbeatRun(ctx, r.runID)
+			}
 			lastRenew = time.Now()
 		} else if row, err := r.s.runStoreRow(ctx, r.runID); err == nil && row != nil {
 			status = stringMapValue(row, "status")
+			if r.journal != nil && stringMapValue(row, "replica") != r.journal.token {
+				status = runStatusFailed
+			}
 		}
 		if status == runStatusCancelRequested {
 			onStop(runStatusCancelRequested)

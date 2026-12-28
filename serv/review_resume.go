@@ -86,20 +86,9 @@ func (s *graphjinService) resumeReview(ctx context.Context, q *humanReview, key 
 			opts.Display = q.Route + " answered the review. Continue once in the background with read-only service access."
 		}
 	}
-	conf := s.reviewAgentConfig()
-	var runner graphjinAgentRunner
-	if q.Workflow != nil {
-		runner = s.withBudgets(workflowResumeRunner{s, *q})
-	} else if q.Ranking != "" {
-		runner = s.withBudgets(reviewRankingRunner{s, *q})
-	} else {
-		runner, err = s.agentRunnerBeforeBudget(conf)
-		if err == nil {
-			if id := workMetricID(q.TaskID, q.WatchID); id != "" {
-				runner = workMetricRunner{s: s, next: runner, id: id, owner: q.Owner, account: q.Account, ns: q.Namespace, resuming: true}
-			}
-			runner = s.withBudgets(reviewResumeRunner{s, *q, runner})
-		}
+	runner, err := s.reviewContinuationRunner(q)
+	if authority != nil && s.queuedBackground() {
+		opts.Background = &backgroundTurn{ReviewID: q.ID}
 	}
 	if err != nil {
 		return s.finishReview(ctx, q, reviewFailed)
@@ -130,10 +119,34 @@ func (s *graphjinService) resumeReview(ctx context.Context, q *humanReview, key 
 	if err != nil {
 		return s.finishReview(ctx, q, reviewFailed)
 	}
+	return s.executeReviewRun(ctx, q, run, req, runner)
+}
+
+func (s *graphjinService) reviewContinuationRunner(q *humanReview) (graphjinAgentRunner, error) {
+	var err error
+	conf := s.reviewAgentConfig()
+	var runner graphjinAgentRunner
+	if q.Workflow != nil {
+		runner = s.withBudgets(workflowResumeRunner{s, *q})
+	} else if q.Ranking != "" {
+		runner = s.withBudgets(reviewRankingRunner{s, *q})
+	} else {
+		runner, err = s.agentRunnerBeforeBudget(conf)
+		if err == nil {
+			if id := workMetricID(q.TaskID, q.WatchID); id != "" {
+				runner = workMetricRunner{s: s, next: runner, id: id, owner: q.Owner, account: q.Account, ns: q.Namespace, resuming: true}
+			}
+			runner = s.withBudgets(reviewResumeRunner{s, *q, runner})
+		}
+	}
+	return runner, err
+}
+
+func (s *graphjinService) executeReviewRun(ctx context.Context, q *humanReview, run *threadRun, req gjagent.Request, runner graphjinAgentRunner) (map[string]any, error) {
 	if q.WatchID != "" {
 		req.History = nil
 		// A manual continuation never inherits a service profile.
-		if opts.RunAs == nil {
+		if run.runAs == nil {
 			req.Profile = nil
 		}
 	}
@@ -141,10 +154,10 @@ func (s *graphjinService) resumeReview(ctx context.Context, q *humanReview, key 
 	ctx = context.WithValue(ctx, reviewAnswerKey{}, reviewAnswer{q.Question, q.Answer})
 	_, _ = run.execute(ctx, runner, req, func(ctx context.Context, resp gjagent.Response, err error) (gjagent.Response, error) {
 		resp.Review = nil
-		if authority != nil && s.checkedReviewAuthority(*q) == nil {
+		if q.Delegation != nil && s.checkedReviewAuthority(*q) == nil {
 			return gjagent.Response{Status: gjagent.StatusError, Errors: []gjagent.ErrorInfo{{Message: "Background review access changed."}}}, errReviewAccess
 		}
-		if opts.RunAs != nil && err == nil && resp.Status == gjagent.StatusAnswered {
+		if run.runAs != nil && err == nil && resp.Status == gjagent.StatusAnswered {
 			resp.Answer = "This result covers only the data visible to the routine’s service account.\n\n" + resp.Answer
 		}
 		return s.settleAgentResponse(ctx, req, taskWarmStart{}, resp, err)

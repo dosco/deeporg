@@ -56,11 +56,13 @@ func (c metricChat) Run(ctx context.Context, req gjagent.Request) (gjagent.Respo
 		if name, _ := metricCorrection(correction); name == "" && metricSubject(question) == "" {
 			return c.next.Run(ctx, req)
 		}
-		m, value, err := c.s.saveMetric(ctx, req.Namespace, question, correction, revision, false)
-		if err != nil {
-			return metricFailure(err), nil
-		}
-		return metricAnswer(req, m, value, !value.Unchanged, metricOrigin{}), nil
+		return gjagent.Checkpoint(ctx, "metric.save", []string{req.Namespace, question, correction, revision}, true, func() (gjagent.Response, error) {
+			m, value, err := c.s.saveMetric(ctx, req.Namespace, question, correction, revision, false)
+			if err != nil {
+				return metricFailure(err), nil
+			}
+			return metricAnswer(req, m, value, !value.Unchanged, metricOrigin{}), nil
+		})
 	}
 	if resp, ok := c.s.answerPersonalMetric(ctx, req); ok {
 		return resp, nil

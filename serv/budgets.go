@@ -79,7 +79,10 @@ func (r budgetedRunner) Run(ctx context.Context, req gjagent.Request) (gjagent.R
 	}
 	resp, err := r.inner.Run(ctx, req)
 	if scope.person != "" {
-		s.recordUsage(ctx, scope, resp)
+		_, errUsage := gjagent.Checkpoint(ctx, "usage", nil, true, func() (bool, error) { s.recordUsage(ctx, scope, resp); return true, nil })
+		if errUsage != nil {
+			return gjagent.Response{}, errUsage
+		}
 	}
 	return resp, err
 }

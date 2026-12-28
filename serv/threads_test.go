@@ -15,7 +15,7 @@ import (
 	"github.com/dosco/graphjin/core/v4/gql"
 )
 
-func newSQLiteThreadService(t *testing.T) *graphjinService {
+func newSQLiteThreadService(t testing.TB) *graphjinService {
 	t.Helper()
 	_, svc := newSQLiteWatchServiceWithOptions(t, 10, func(conf *Config) {
 

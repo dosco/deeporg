@@ -45,6 +45,7 @@ type CallParams struct {
 	IncomingHeaders http.Header
 	BodyJSON        []byte
 	RequestID       string
+	SingleAttempt   bool // A durable caller has already reserved this operation.
 }
 
 // CallResult carries the normalized execution metadata used by the GraphQL
@@ -188,7 +189,7 @@ func (c *Caller) callURL(ctx context.Context, p CallParams, target string, mutat
 	if err != nil {
 		return result, mutationCallError(ctx, mutation, err)
 	}
-	retry := result.StatusCode == http.StatusUnauthorized && (!mutation || c.op.RetryOnAuthFailure)
+	retry := !p.SingleAttempt && result.StatusCode == http.StatusUnauthorized && (!mutation || c.op.RetryOnAuthFailure)
 	if retry {
 		if rerr := c.auth.OnUnauthorized(ctx); rerr != nil {
 			return result, fmt.Errorf("openapi: auth invalidate: %w", rerr)

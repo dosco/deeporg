@@ -69,6 +69,7 @@ func (s *gstate) resolveDatabaseJoins(
 
 	var cerr error
 	var cerrMutex sync.Mutex
+	audits := s.audit.joins(s.cs.st.qc)
 
 	for i, id := range from {
 		// Use the json key to find the related Select object
@@ -112,7 +113,7 @@ func (s *gstate) resolveDatabaseJoins(
 				)
 			}
 
-			b, err := s.executeDatabaseJoinQuery(ctx1, dbCtx, sel, idVal)
+			b, err := s.executeDatabaseJoinQuery(ctx1, dbCtx, sel, idVal, audits.slot(sel))
 			if err != nil {
 				cerrMutex.Lock()
 				cerr = fmt.Errorf("database join %s.%s: %w", dbCtx.name, sel.Table, err)
@@ -134,6 +135,7 @@ func (s *gstate) resolveDatabaseJoins(
 	}
 
 	wg.Wait()
+	audits.merge(s.audit)
 	return to, cerr
 }
 
@@ -145,6 +147,7 @@ func (s *gstate) executeDatabaseJoinQuery(
 	dbCtx *dbContext,
 	sel *qcode.Select,
 	parentID []byte,
+	audit *auditJoin,
 ) ([]byte, error) {
 	selects := s.cs.st.qc.Selects
 
@@ -164,6 +167,7 @@ func (s *gstate) executeDatabaseJoinQuery(
 
 	if dbCtx.nano != nil {
 		raw, err := s.renderNanoDBQuery(ctx, dbCtx, qc)
+		audit.database(s.cs.st.qc, qc, sel, dbCtx, false, err)
 		if err == nil && len(raw) == 0 {
 			if sel.Singular {
 				raw = []byte(`{"` + sel.Table + `": null}`)
@@ -231,11 +235,13 @@ func (s *gstate) executeDatabaseJoinQuery(
 		cachedData, refs, err := s.processDBFragmentForCache(dbCtx.name, qc, data)
 		return cachedData, refs, CacheEntryOptions{}, err
 	}); ok {
+		audit.database(s.cs.st.qc, qc, sel, dbCtx, true, nil)
 		return cached, nil
 	}
 
 	start := time.Now()
 	data, err = produce(ctx, conn)
+	audit.database(s.cs.st.qc, qc, sel, dbCtx, false, err)
 	if err != nil {
 		return nil, err
 	}
@@ -625,6 +631,9 @@ func (s *gstate) executeParallelRoots(c context.Context) error {
 	plans := make([]*databaseRoots, len(names))
 	for i, name := range names {
 		states[i] = s.cloneForDatabaseRoot(name)
+		if s.audit != nil {
+			states[i].audit = &ExecutionAudit{}
+		}
 	}
 
 	// A mutation is checked whole before any of it runs. The databases share
@@ -683,6 +692,13 @@ func (s *gstate) executeParallelRoots(c context.Context) error {
 	}
 
 	wg.Wait()
+	if s.audit != nil {
+		for i := range states {
+			a := states[i].audit
+			s.audit.Fragments = append(s.audit.Fragments, a.Fragments...)
+			s.audit.Partial = s.audit.Partial || a.Partial || (len(a.Fragments) == 0 && results[i].err == nil)
+		}
+	}
 	for _, result := range results {
 		if result.fragmentHits != 0 {
 			s.fragmentHits.Add(result.fragmentHits)
@@ -808,6 +824,7 @@ func (s *gstate) runDatabaseRoots(ctx context.Context, plan *databaseRoots) (jso
 
 	if dbCtx.nano != nil {
 		raw, err := s.renderNanoDBQuery(ctx, dbCtx, qc)
+		s.audit.plan(dbName, "nanodb", qc, false, err)
 		if err != nil {
 			return nil, fmt.Errorf("nanodb query failed for %s: %w", dbName, err)
 		}
@@ -892,11 +909,13 @@ func (s *gstate) runDatabaseRoots(ctx context.Context, plan *databaseRoots) (jso
 		cachedData, refs, err := s.processDBFragmentForCache(dbName, qc, data)
 		return cachedData, refs, CacheEntryOptions{}, err
 	}); ok {
+		s.audit.plan(dbName, "database", qc, true, nil)
 		return s.resolveDatabaseRootRemotes(ctx, dbName, qc, cached)
 	}
 
 	start := time.Now()
 	data, err = produce(ctx, conn)
+	s.audit.plan(dbName, "database", qc, false, err)
 	if err != nil {
 		return nil, err
 	}
@@ -918,6 +937,7 @@ func (s *gstate) resolveDatabaseRootRemotes(
 	}
 
 	sub := gstate{
+		audit:               s.audit,
 		gj:                  s.gj,
 		r:                   cloneGraphqlReq(s.r),
 		cs:                  &cstate{st: stmt{qc: qc}},

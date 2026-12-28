@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/dosco/graphjin/serv/v4/internal/taskqueue"
 	"github.com/redis/go-redis/v9"
 )
 
@@ -47,17 +48,16 @@ func (l watchLease) value() string {
 }
 
 type redisWatchCoordinator struct {
-	client *redis.Client
+	client redis.UniversalClient
 	prefix string
 	nodeID string
 }
 
 func newRedisWatchCoordinator(redisURL string, conf *Config, metadataDB string, namespace *string) (*redisWatchCoordinator, error) {
-	opts, err := redis.ParseURL(redisURL)
+	client, err := openRedisClient(redisURL)
 	if err != nil {
 		return nil, fmt.Errorf("invalid redis URL: %w", err)
 	}
-	client := redis.NewClient(opts)
 	ctx, cancel := context.WithTimeout(context.Background(), runtimeRedisTimeout)
 	defer cancel()
 	if err := client.Ping(ctx).Err(); err != nil {
@@ -67,7 +67,7 @@ func newRedisWatchCoordinator(redisURL string, conf *Config, metadataDB string, 
 	scope := runtimeScope(conf, metadataDB, namespace)
 	return &redisWatchCoordinator{
 		client: client,
-		prefix: "gj:watch:" + cleanRuntimeScope(scope),
+		prefix: redisCoordinationPrefix(client, "gj:watch:"+cleanRuntimeScope(scope)),
 		nodeID: defaultRuntimeNodeID(),
 	}, nil
 }
@@ -85,11 +85,9 @@ func (r *redisWatchCoordinator) Acquire(ctx context.Context, watchID, runtimeKey
 	if r == nil || r.client == nil || strings.TrimSpace(watchID) == "" {
 		return lease, false, nil
 	}
-	keys := []string{r.leaseKey(watchID), r.fenceKey(watchID)}
-	args := []any{lease.NodeID, runtimeKey, int64(ttl / time.Millisecond)}
 	qctx, cancel := watchRedisContext(ctx)
 	defer cancel()
-	val, err := r.client.Eval(qctx, redisWatchAcquireScript, keys, args...).Int64()
+	val, err := taskqueue.Acquire(qctx, r.client, r.leaseKey(watchID), r.fenceKey(watchID), lease.NodeID+"|"+runtimeKey, ttl)
 	if err != nil {
 		return lease, false, err
 	}
@@ -107,8 +105,7 @@ func (r *redisWatchCoordinator) Renew(ctx context.Context, lease watchLease, ttl
 	ttl = normalizeWatchLeaseTTL(ttl)
 	qctx, cancel := watchRedisContext(ctx)
 	defer cancel()
-	val, err := r.client.Eval(qctx, redisWatchRenewScript, []string{r.leaseKey(lease.WatchID)}, lease.value(), int64(ttl/time.Millisecond)).Int64()
-	return val == 1, err
+	return taskqueue.Renew(qctx, r.client, r.leaseKey(lease.WatchID), lease.value(), ttl)
 }
 
 func (r *redisWatchCoordinator) Release(ctx context.Context, lease watchLease) error {
@@ -117,8 +114,7 @@ func (r *redisWatchCoordinator) Release(ctx context.Context, lease watchLease) e
 	}
 	qctx, cancel := watchRedisContext(ctx)
 	defer cancel()
-	_, err := r.client.Eval(qctx, redisWatchReleaseScript, []string{r.leaseKey(lease.WatchID)}, lease.value()).Result()
-	return err
+	return taskqueue.Release(qctx, r.client, r.leaseKey(lease.WatchID), lease.value())
 }
 
 func (r *redisWatchCoordinator) Current(ctx context.Context, lease watchLease) (bool, error) {
@@ -279,7 +275,7 @@ func normalizeWatchEventTTL(ttl time.Duration) time.Duration {
 }
 
 func (s *graphjinService) ensureWatchCoordinator(ctx context.Context) watchCoordinator {
-	if s == nil || s.conf() == nil || strings.TrimSpace(s.conf().Redis.URL) == "" {
+	if s == nil || s.conf() == nil || strings.TrimSpace(coordinationURL(s.conf())) == "" {
 		return nil
 	}
 	s.watchCoordMu.Lock()
@@ -288,14 +284,18 @@ func (s *graphjinService) ensureWatchCoordinator(ctx context.Context) watchCoord
 		s.watchCoordMu.Unlock()
 		return coord
 	}
-	coord, err := newRedisWatchCoordinator(s.conf().Redis.URL, s.conf(), s.metadataDB(), s.namespace)
+	coord, err := newRedisWatchCoordinator(coordinationURL(s.conf()), s.conf(), s.metadataDB(), s.namespace)
 	if err != nil {
 		s.watchCoordMu.Unlock()
+		summary := "Redis watch coordination is unavailable. Watch runners use process-local behavior."
+		if s.queuedBackground() {
+			summary = "Watch subscriptions are paused until shared leases are available."
+		}
 		s.recordRuntimeEvent(context.Background(), runtimeEvent{
 			Phase:      "watch",
 			Status:     runtimeStatusDegraded,
 			Severity:   "warn",
-			Summary:    "Redis watch coordination is unavailable; watch runners use process-local behavior.",
+			Summary:    summary,
 			NextAction: "Check redis.url connectivity before relying on horizontally scaled watch efficiency.",
 			ErrorCode:  "watch_redis_unavailable",
 			Details:    map[string]any{"error": err.Error()},
@@ -381,28 +381,3 @@ func (s *graphjinService) watchUnseenFanoutLoop(ctx context.Context, coord watch
 		s.notifyWatchEventsResourceScope(scope, false)
 	}
 }
-
-const redisWatchAcquireScript = `
-local ok = redis.call("set", KEYS[1], ARGV[1] .. "|" .. ARGV[2] .. "|0", "NX", "PX", ARGV[3])
-if not ok then
-	return 0
-end
-local fence = redis.call("incr", KEYS[2])
-redis.call("set", KEYS[1], ARGV[1] .. "|" .. ARGV[2] .. "|" .. fence, "XX", "PX", ARGV[3])
-return fence
-`
-
-const redisWatchRenewScript = `
-if redis.call("get", KEYS[1]) == ARGV[1] then
-	redis.call("pexpire", KEYS[1], ARGV[2])
-	return 1
-end
-return 0
-`
-
-const redisWatchReleaseScript = `
-if redis.call("get", KEYS[1]) == ARGV[1] then
-	return redis.call("del", KEYS[1])
-end
-return 0
-`

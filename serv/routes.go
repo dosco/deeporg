@@ -48,6 +48,9 @@ func serviceRoutes(s1 *HttpService, mux Mux, ns *string, dataAgentEvaluation boo
 
 	// Healthcheck API
 	mux.Handle(healthRoute, healthCheckHandler(s1))
+	if ns == nil && s.dispatch != nil && len(s.dispatch.secret) > 0 {
+		mux.Handle(taskDispatchPath, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { s1.Load().(*graphjinService).taskDispatchHTTP(w, r) }))
+	}
 
 	// Skip GraphQL/REST/OpenAPI/WebUI in MCP-only mode.
 	if !s.conf().MCP.Only {

@@ -2340,7 +2340,7 @@ func newSQLiteWatchService(t *testing.T, maxPerOwner int) (*sql.DB, *graphjinSer
 }
 
 func newSQLiteWatchServiceWithOptions(
-	t *testing.T,
+	t testing.TB,
 	maxPerOwner int,
 	configure func(*Config),
 ) (*sql.DB, *graphjinService) {
@@ -2359,7 +2359,7 @@ func newSQLiteWatchServiceWithDB(t *testing.T, db *sql.DB, dsn string, maxPerOwn
 }
 
 func newSQLiteWatchServiceWithDBAndOptions(
-	t *testing.T,
+	t testing.TB,
 	db *sql.DB,
 	dsn string,
 	maxPerOwner int,
@@ -2390,7 +2390,7 @@ func newSQLiteWatchServiceWithDBAndOptions(
 	}, runtimeSnapshot{conf: conf, dbs: map[string]*sql.DB{"app": db}})
 }
 
-func startSQLiteWatchCore(t *testing.T, svc *graphjinService, db *sql.DB) {
+func startSQLiteWatchCore(t testing.TB, svc *graphjinService, db *sql.DB) {
 	t.Helper()
 	svc.setMetadataDB("app")
 	svc.injectInternalStoreRole()

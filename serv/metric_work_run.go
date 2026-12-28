@@ -72,7 +72,13 @@ func (r workMetricRunner) Run(ctx context.Context, req gjagent.Request) (gjagent
 		}
 		m.Failed = true
 		// A stale worker cannot overwrite the owner's updated choice.
-		if err := s.saveWorkMetric(ctx, scope, &m); err != nil && err != errReviewStale {
+		if _, err := gjagent.Checkpoint(ctx, "metric.fail", []string{scope, m.Pin}, true, func() (bool, error) {
+			err := s.saveWorkMetric(ctx, scope, &m)
+			if err == errReviewStale {
+				return false, nil
+			}
+			return err == nil, err
+		}); err != nil {
 			return gjagent.Response{}, err
 		}
 		return block()

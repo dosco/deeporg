@@ -476,6 +476,9 @@ func (h taskControlPlane) insertTaskVerificationEntry(ctx context.Context, task 
 }
 
 func (s *graphjinService) startTaskVerifier(parent context.Context) {
+	if s != nil && s.queuedBackground() {
+		return
+	}
 	if s == nil || s.gj() == nil || !s.tasksEnabled() {
 		return
 	}
@@ -529,7 +532,10 @@ func (s *graphjinService) sweepTaskVerifications(ctx context.Context, now time.T
 	if err != nil {
 		return 0, err
 	}
-	rows := append(pending, claimed...)
+	return s.verifyDueTasks(ctx, now, append(pending, claimed...), s.queuedBackground())
+}
+
+func (s *graphjinService) verifyDueTasks(ctx context.Context, now time.Time, rows []map[string]any, enqueue bool) (int, error) {
 	completed := 0
 	for _, row := range rows {
 		status := stringMapValue(row, "verify_status")
@@ -549,6 +555,12 @@ func (s *graphjinService) sweepTaskVerifications(ctx context.Context, now time.T
 		account := stringMapValue(row, "account_id")
 		role := stringMapValue(row, "owner_role")
 		if !s.backgroundWorkspaceMember(ctx, owner, account, role) {
+			continue
+		}
+		if enqueue {
+			if err := s.liveService().dispatch.enqueue(ctx, verificationRef(row), time.Time{}); err != nil {
+				return completed, err
+			}
 			continue
 		}
 		claimed, claimStatus, err := s.claimTaskVerification(ctx, row, now)

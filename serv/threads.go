@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
 	"strings"
 	"sync"
 	"time"
@@ -53,12 +52,7 @@ var (
 
 // localRuns holds the cancel functions of runs executing on this replica, so a
 // cancel that lands here stops the run at once instead of on the next poll.
-var localRuns sync.Map // run id -> context.CancelFunc
-
-var replicaName = func() string {
-	host, _ := os.Hostname()
-	return fmt.Sprintf("%s:%d", host, os.Getpid())
-}()
+var localRuns sync.Map // run id -> *context.CancelFunc
 
 func (s *graphjinService) threadsEnabled() bool {
 	return s != nil && configThreadsEnabled(s.conf())
@@ -371,7 +365,7 @@ func messageAPIRow(row map[string]any) map[string]any {
 
 // threadHistoryBefore loads the most recent messages preceding a turn.
 // A zero boundary includes the entire conversation up to the current turn.
-func (s *graphjinService) threadHistoryBefore(ctx context.Context, threadID string, turns, before int, recurring bool) ([]gjagent.Turn, error) {
+func (s *graphjinService) threadHistoryBefore(ctx context.Context, inputs *auditInputs, threadID string, turns, before int, recurring bool) ([]gjagent.Turn, error) {
 	if turns <= 0 {
 		return nil, nil
 	}
@@ -384,6 +378,7 @@ func (s *graphjinService) threadHistoryBefore(ctx context.Context, threadID stri
 		return nil, err
 	}
 	history := make([]gjagent.Turn, 0, len(rows))
+	auditHistory := !s.conf().Core.Threads.DisableExecutionAudit
 	for i := len(rows) - 1; i >= 0; i-- {
 		row := rows[i]
 		// Decisions resolve one case. Preserve ordinary history, but never
@@ -399,6 +394,9 @@ func (s *graphjinService) threadHistoryBefore(ctx context.Context, threadID stri
 		turn := gjagent.Turn{Role: role, Content: content}
 		if role == "assistant" {
 			turn.Status = stringMapValue(row, "status")
+		}
+		if auditHistory {
+			inputs.history(stringMapValue(row, "run_id"))
 		}
 		history = append(history, turn)
 	}
@@ -496,6 +494,10 @@ func (s *graphjinService) releaseThreadRun(ctx context.Context, threadID, runID 
 }
 
 func (s *graphjinService) insertRun(ctx context.Context, thread map[string]any, runID string) error {
+	return s.insertRunForReplica(ctx, thread, runID, defaultRuntimeNodeID())
+}
+
+func (s *graphjinService) insertRunForReplica(ctx context.Context, thread map[string]any, runID, replica string) error {
 	now := storeNow()
 	lease := time.Duration(s.conf().Core.EffectiveThreadsConfig().RunLeaseSeconds) * time.Second
 	input := map[string]any{
@@ -503,7 +505,7 @@ func (s *graphjinService) insertRun(ctx context.Context, thread map[string]any, 
 		"thread_id":      stringMapValue(thread, "id"),
 		"status":         runStatusRunning,
 		"lease_until_ms": time.Now().Add(lease).UnixMilli(),
-		"replica":        replicaName,
+		"replica":        replica,
 		"tokens_in":      int64(0),
 		"tokens_out":     int64(0),
 		"error":          "",
@@ -594,7 +596,7 @@ func (s *graphjinService) requestRunCancel(ctx context.Context, runID string) (m
 		return nil, err
 	}
 	if cancel, ok := localRuns.Load(runID); ok {
-		cancel.(context.CancelFunc)()
+		(*cancel.(*context.CancelFunc))()
 	}
 	row, err := s.runStoreRow(ctx, runID)
 	if err != nil || row == nil {
@@ -606,12 +608,19 @@ func (s *graphjinService) requestRunCancel(ctx context.Context, runID string) (m
 // finishRun records a run's final state unless another replica already
 // failed it (a lost lease).
 func (s *graphjinService) finishRun(ctx context.Context, runID, status, errMsg string, resp gjagent.Response) error {
+	return s.finishRunWithAudit(ctx, runID, status, errMsg, resp, "")
+}
+
+func (s *graphjinService) finishRunWithAudit(ctx context.Context, runID, status, errMsg string, resp gjagent.Response, audit string) error {
 	now := storeNow()
 	usage := gjagent.SummarizeUsage(resp.Usage)
 	input := map[string]any{
 		"status": status, "error": truncateUTF8(errMsg, 2048),
 		"tokens_in": usage.PromptTokens, "tokens_out": usage.CompletionTokens, "llm_calls": usage.LLMCalls,
 		"updated_at": now, "finished_at": now,
+	}
+	if audit != "" {
+		input["execution_audit"] = audit
 	}
 	if ids := usedSkillIDs(resp.Skills); len(ids) != 0 {
 		input["used_skills"] = jsonText(ids)
@@ -696,6 +705,14 @@ func (s *graphjinService) runEventsAfter(ctx context.Context, runID string, afte
 // --- lease sweep -------------------------------------------------------------
 
 func (s *graphjinService) startThreadSweeper(parent context.Context) {
+	if s != nil && s.gj() != nil && s.queuedBackground() {
+		// Also service watch-only and verification-only installations.
+		ctx, cancel := context.WithCancel(parent)
+		s.addCloseFn(cancel)
+		s.revisionConsumerWG.Add(1)
+		go s.runTaskQueue(ctx)
+		return
+	}
 	if s == nil || s.gj() == nil || !s.threadsEnabled() {
 		return
 	}
@@ -727,9 +744,10 @@ func (s *graphjinService) startThreadSweeper(parent context.Context) {
 }
 
 // sweepExpiredRuns settles runs whose replica stopped renewing their lease.
-// Guard each update with the old lease. Never re-execute a lost run.
+// Durable chats are dispatched by attempt token. Legacy runs settle against their old lease.
 func (s *graphjinService) sweepExpiredRuns(ctx context.Context, now time.Time) (int, error) {
-	rows, err := s.internalStoreAllRows(ctx, s.storeQuery("runs", runStoreFields).Where(gql.In("status", []string{"running", "cancel_requested"}), gql.Lt("lease_until_ms", now.UnixMilli())))
+	rows, err := s.internalStoreAllRows(ctx, s.storeQuery("runs", runStoreFields).
+		Where(gql.In("status", []string{"running", "cancel_requested"}), gql.Lt("lease_until_ms", now.UnixMilli())))
 	if err != nil {
 		return 0, err
 	}
@@ -738,6 +756,14 @@ func (s *graphjinService) sweepExpiredRuns(ctx context.Context, now time.Time) (
 		runID := stringMapValue(row, "id")
 		lease := int64MapValue(row, "lease_until_ms")
 		threadID := stringMapValue(row, "thread_id")
+		if strings.HasPrefix(runID, chatRunPrefix) || strings.HasPrefix(stringMapValue(row, "replica"), backgroundTokenPrefix) {
+			if d := s.liveService().dispatch; d != nil {
+				if err := d.enqueue(ctx, workRef{chatJob, runID, fmt.Sprintf("%s.%d", stringMapValue(row, "replica"), lease)}, time.Time{}); err != nil {
+					return failed, err
+				}
+			}
+			continue
+		}
 		status, reason := runStatusFailed, "run lost: the replica executing it stopped"
 		if strings.HasPrefix(runID, reviewRunPrefix) {
 			answered, err := s.hasReviewAnswer(ctx, threadID, runID)

@@ -56,7 +56,7 @@ func (r *leadRun) followUpTool(ctx context.Context) ax.Tool {
 		}
 		start := r.emit(ActionEvent{Source: "lead", Tool: toolFollowUp, Status: "running", Args: map[string]any{"in_hours": hours, "note": note}})
 		at := r.lead.now().UTC().Add(time.Duration(hours * float64(time.Hour)))
-		followUp, err := r.lead.FollowUps.ScheduleFollowUp(ctx, at, note)
+		followUp, err := Checkpoint(ctx, "followup", []any{hours, note}, true, func() (FollowUp, error) { return r.lead.FollowUps.ScheduleFollowUp(ctx, at, note) })
 		finish := ActionEvent{Source: "lead", Tool: toolFollowUp, Status: StatusAnswered, ElapsedMS: time.Since(start).Milliseconds()}
 		if err != nil {
 			finish.Status, finish.Error = StatusError, err.Error()

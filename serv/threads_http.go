@@ -158,7 +158,22 @@ func (s *graphjinService) streamRunEvents(ctx context.Context, w http.ResponseWr
 				return
 			}
 			if status := stringMapValue(row, "status"); runIsTerminal(status) {
-				// A lost run has no complete event: the sweep only fails it.
+				// Settlement can commit between the empty event read and the
+				// terminal status read. Deliver any newly committed answer.
+				events, e := s.runEventsAfter(ctx, runID, after)
+				if e != nil {
+					return
+				}
+				if _, e = s.threadSource(ctx, thread); e != nil {
+					return
+				}
+				for _, event := range events {
+					writeSSERaw(w, flusher, event.Seq, event.Kind, event.Payload)
+					if event.Kind == "complete" {
+						return
+					}
+				}
+				// Legacy lost runs have no persisted complete event.
 				writeSSE(w, flusher, 0, "complete", map[string]any{"status": status})
 				return
 			}
@@ -210,49 +225,16 @@ func (s *graphjinService) agentThreadTurn(ctx context.Context, w http.ResponseWr
 		writeJSONStatus(w, agentHTTPStatus(err), gjagent.Response{Status: gjagent.StatusError, Answer: publicErr.Error(), Errors: []gjagent.ErrorInfo{info}})
 		return
 	}
-	runner = s.taskMetricRunner(ctx, req, runner)
-	run, err := s.prepareThreadRunFor(ctx, thread, &req, threadRunOptions{Interactive: true, BotID: ref.BotID})
+	opts := threadRunOptions{Interactive: true, BotID: ref.BotID}
+	if s.dispatch != nil {
+		opts.Chat = &chatInput{TaskPin: taskWarm.reviewPin, TaskHistory: taskWarm.history, Choice: ref.MetricChoiceRevision, Stream: isSSERequest(r)}
+	}
+	run, err := s.prepareThreadRunFor(ctx, thread, &req, opts)
 	if err != nil {
 		writeThreadResult(w, http.StatusOK, nil, err)
 		return
 	}
-	// The thread replaces client history. Keep only the server's task prefix.
-	if req.TaskID != "" {
-		req.History = append(taskWarm.history, req.History...)
-	}
-	if (req.TaskID == "" || taskWarm.reviewPin != "") && len(req.Context) == 0 && privateMetricThread(ctx, run.thread) {
-		s.setReviewDestinations(ctx, &req)
-	}
-	if !protected {
-		runner = metricChat{s: s, next: runner, thread: run.thread, choiceRevision: ref.MetricChoiceRevision}
-	}
-	runner = s.withBudgets(runner)
-	settle := func(ctx context.Context, resp gjagent.Response, err error) (gjagent.Response, error) {
-		resp, err = s.settleAgentResponse(ctx, req, taskWarm, resp, err)
-		if err == nil && !protected {
-			s.prepareReviewDraft(ctx, req, &resp)
-			if resp.Review != nil && req.TaskID != "" {
-				resp.Review.TaskID = req.TaskID
-				resp.Review.ID = linkedReviewID(resp.Review.ID, taskWarm.reviewPin)
-			}
-		}
-		return resp, err
-	}
-	execute := func(emit threadRunEmit) (gjagent.Response, error) {
-		resp, runErr := run.execute(ctx, runner, req, settle, emit)
-		s.appendTaskTrailEntry(ctx, req, resp, time.Since(start), runErr)
-		audit := resp
-		auditErr := runErr
-		if protected {
-			// Runtime events have their own readers, outside thread permissions.
-			audit = gjagent.Response{Status: resp.Status, Usage: resp.Usage}
-			if auditErr != nil {
-				auditErr = errors.New("Inbox conversation failed")
-			}
-		}
-		recordAgentRuntimeEvent(s, ctx, req, audit, taskWarm, time.Since(start), auditErr)
-		return resp, runErr
-	}
+	execute := s.chatExecutor(ctx, run, req, taskWarm, runner, ref.MetricChoiceRevision, start)
 	var emit threadRunEmit
 	sse := isSSERequest(r)
 	if sse {
@@ -287,6 +269,51 @@ func (s *graphjinService) agentThreadTurn(ctx context.Context, w http.ResponseWr
 		status = agentHTTPStatus(runErr)
 	}
 	writeJSONStatus(w, status, threadAgentResponse{Response: resp, ThreadID: threadID, RunID: run.runID})
+}
+
+func (s *graphjinService) chatExecutor(ctx context.Context, run *threadRun, req gjagent.Request, taskWarm taskWarmStart, runner graphjinAgentRunner, choice string, start time.Time) func(threadRunEmit) (gjagent.Response, error) {
+	protected := threadHasSource(run.thread)
+	runner = s.taskMetricRunner(ctx, req, runner)
+	// The thread replaces client history. Keep only the server's task prefix.
+	if req.TaskID != "" {
+		req.History = append(taskWarm.history, req.History...)
+	}
+	if (req.TaskID == "" || taskWarm.reviewPin != "") && len(req.Context) == 0 && privateMetricThread(ctx, run.thread) {
+		s.setReviewDestinations(ctx, &req)
+	}
+	if !protected {
+		runner = metricChat{s: s, next: runner, thread: run.thread, choiceRevision: choice}
+	}
+	runner = s.withBudgets(runner)
+	settle := func(ctx context.Context, resp gjagent.Response, err error) (gjagent.Response, error) {
+		resp, err = s.settleAgentResponse(ctx, req, taskWarm, resp, err)
+		if err == nil && !protected {
+			s.prepareReviewDraft(ctx, req, &resp)
+			if resp.Review != nil && req.TaskID != "" {
+				resp.Review.TaskID = req.TaskID
+				resp.Review.ID = linkedReviewID(resp.Review.ID, taskWarm.reviewPin)
+			}
+		}
+		return resp, err
+	}
+	return func(emit threadRunEmit) (gjagent.Response, error) {
+		resp, runErr := run.execute(ctx, runner, req, settle, emit)
+		if errors.Is(runErr, errChatFenced) || (run.journal != nil && !run.committed) {
+			return resp, runErr
+		}
+		s.appendTaskTrailEntry(ctx, req, resp, time.Since(start), runErr)
+		audit := resp
+		auditErr := runErr
+		if protected {
+			// Runtime events have their own readers, outside thread permissions.
+			audit = gjagent.Response{Status: resp.Status, Usage: resp.Usage}
+			if auditErr != nil {
+				auditErr = errors.New("Inbox conversation failed")
+			}
+		}
+		recordAgentRuntimeEvent(s, ctx, req, audit, taskWarm, time.Since(start), auditErr)
+		return resp, runErr
+	}
 }
 
 // A sourced turn has no partial output. Closing its response on revoked

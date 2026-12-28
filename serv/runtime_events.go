@@ -178,8 +178,8 @@ func (s *graphjinService) initRuntimeObservabilityLocked() error {
 	if opts.NodeID == "" {
 		opts.NodeID = defaultRuntimeNodeID()
 	}
-	if s.conf().Redis.URL != "" {
-		store, err := newRedisRuntimeEventStore(s.conf().Redis.URL, opts)
+	if coordinationURL(s.conf()) != "" {
+		store, err := newRedisRuntimeEventStore(coordinationURL(s.conf()), opts)
 		if err == nil {
 			s.runtimeEvents = store
 			s.recordRuntimeEventLocked(context.Background(), runtimeEvent{
@@ -306,7 +306,7 @@ func (s *graphjinService) runtimeCurrentStatusLocked() runtimeStatus {
 	status.Mode = effectiveMode(s.conf())
 	status.DatabaseName = status.ActiveDatabase
 	status.Details = map[string]any{
-		"redis_configured": s.conf().Redis.URL != "",
+		"redis_configured": coordinationURL(s.conf()) != "",
 		"runtime_read":     s.runtimeObservabilityEnabled(),
 		"system_roots":     registeredSystemRoots(s.conf()),
 		"features": map[string]any{
@@ -829,13 +829,15 @@ func runtimeEventOptionsFromConfig(conf *Config, metadataDB string, namespace *s
 	return opts
 }
 
-func defaultRuntimeNodeID() string {
+// Containers can report the same hostname and PID. Keep a process-specific ID
+// stable across discovery leases, watch ownership and runtime status.
+var defaultRuntimeNodeID = sync.OnceValue(func() string {
 	host, err := os.Hostname()
 	if err != nil || strings.TrimSpace(host) == "" {
 		host = "node"
 	}
-	return cleanRuntimeKeyPart(host) + "-" + strconv.Itoa(os.Getpid())
-}
+	return cleanRuntimeKeyPart(host) + "-" + taskRandomHex()
+})
 
 func runtimeScope(conf *Config, metadataDB string, namespace *string) string {
 	app := "graphjin"
@@ -850,7 +852,11 @@ func runtimeScope(conf *Config, metadataDB string, namespace *string) string {
 	if db == "" {
 		db = featurecap.KindSystem
 	}
-	return strings.Join([]string{cleanRuntimeKeyPart(app), cleanRuntimeKeyPart(ns), cleanRuntimeKeyPart(db)}, ":")
+	scope := strings.Join([]string{cleanRuntimeKeyPart(app), cleanRuntimeKeyPart(ns), cleanRuntimeKeyPart(db)}, ":")
+	if queue := os.Getenv("DEEPORG_TASK_QUEUE"); queue != "" {
+		scope += ":" + hashString(queue)[:16]
+	}
+	return scope
 }
 
 func cleanRuntimeKeyPart(value string) string {
@@ -883,6 +889,10 @@ func cleanRuntimeKeyPart(value string) string {
 
 func runtimeKeys(scope string) runtimeRedisKeys {
 	prefix := "gj:runtime:" + cleanRuntimeScope(scope)
+	return runtimeKeysWithPrefix(prefix)
+}
+
+func runtimeKeysWithPrefix(prefix string) runtimeRedisKeys {
 	return runtimeRedisKeys{
 		Prefix:   prefix,
 		Events:   prefix + ":events",
@@ -1024,11 +1034,10 @@ func (m *memoryRuntimeEventStore) trimLocked(now time.Time) {
 }
 
 func newRedisRuntimeEventStore(redisURL string, opts runtimeEventOptions) (*redisRuntimeEventStore, error) {
-	redisOpts, err := redis.ParseURL(redisURL)
+	client, err := openRedisClient(redisURL)
 	if err != nil {
 		return nil, fmt.Errorf("invalid redis URL: %w", err)
 	}
-	client := redis.NewClient(redisOpts)
 	return newRedisRuntimeEventStoreWithClient(client, opts)
 }
 
@@ -1056,10 +1065,14 @@ func newRedisRuntimeEventStoreWithClient(client redisRuntimeClient, opts runtime
 	}
 	fallback := newMemoryRuntimeEventStore(opts)
 	fallback.storeName = "memory"
+	keys := runtimeKeys(opts.Scope)
+	if cluster, ok := client.(*redis.ClusterClient); ok {
+		keys = runtimeKeysWithPrefix(redisCoordinationPrefix(cluster, keys.Prefix))
+	}
 	return &redisRuntimeEventStore{
 		client:   client,
 		fallback: fallback,
-		keys:     runtimeKeys(opts.Scope),
+		keys:     keys,
 		max:      int64(opts.MaxEvents),
 		ttl:      opts.TTL,
 		now:      opts.Now,
@@ -1166,9 +1179,19 @@ func (r *redisRuntimeEventStore) writeStatus(ctx context.Context, current runtim
 func (r *redisRuntimeEventStore) readStatusRows(ctx context.Context) ([]map[string]any, error) {
 	var keys []string
 	err := r.withTimeout(ctx, func(qctx context.Context) error {
+		client := r.client
+		if cluster, ok := client.(*redis.ClusterClient); ok {
+			// SCAN has no routing key. The status prefix tags every row in
+			// this scope for the same primary, even on Redis 7.2.
+			primary, err := cluster.MasterForKey(qctx, r.keys.Statuses)
+			if err != nil {
+				return err
+			}
+			client = primary
+		}
 		var cursor uint64
 		for {
-			batch, next, err := r.client.Scan(qctx, cursor, r.keys.Statuses+"*", 100).Result()
+			batch, next, err := client.Scan(qctx, cursor, r.keys.Statuses+"*", 100).Result()
 			if err != nil {
 				return err
 			}

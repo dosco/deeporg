@@ -71,10 +71,21 @@ func (s *gstate) executeOpenAPIMutation(ctx context.Context) (bool, error) {
 		return true, err
 	}
 	params.RequestID = event.RequestID
+	params.SingleAttempt = singleAttemptExecution(ctx)
 	event.RequestBytes = int64(len(params.BodyJSON))
 	event.RequestSHA256 = hashOpenAPIBody(params.BodyJSON)
 	event.Gate = "upstream"
 	result, err := caller.CallMutation(ctx, params)
+	if s.audit != nil {
+		f, partial := remoteAuditFragment(qc, sel, op.SourceName, "write")
+		s.audit.Partial = s.audit.Partial || partial
+		f.Mount = s.getTargetDBCtx().name
+		f.Direct = 1
+		if err != nil {
+			f.Failed = 1
+		}
+		s.audit.Fragments = append(s.audit.Fragments, f)
+	}
 	event.StatusCode = result.StatusCode
 	event.ResponseBytes = result.ResponseBytes
 	event.ResponseSHA256 = hashOpenAPIBody(result.Body)

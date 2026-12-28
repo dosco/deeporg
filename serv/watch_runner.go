@@ -117,11 +117,18 @@ func (s *graphjinService) startWatchRunner(parent context.Context) {
 	ctx, cancel := context.WithCancel(ctx)
 	s.addCloseFn(cancel)
 	s.ensureWatchCoordinator(ctx)
-	s.revisionConsumerWG.Add(2)
+	if s.queuedBackground() && s.dispatch.workers == 0 {
+		return
+	}
+	s.revisionConsumerWG.Add(1)
 	go func() {
 		defer s.revisionConsumerWG.Done()
 		s.watchRunnerLoop(ctx)
 	}()
+	if s.queuedBackground() {
+		return
+	}
+	s.revisionConsumerWG.Add(1)
 	go func() {
 		defer s.revisionConsumerWG.Done()
 		s.watchDeliveryLoop(ctx)
@@ -198,7 +205,11 @@ func (s *graphjinService) watchRunnerLoopWithIntervals(
 }
 
 func (s *graphjinService) reconcileWatchRunner(ctx context.Context, active map[string]activeWatchRuntime) error {
-	if err := s.expireEphemeralWatches(ctx); err != nil {
+	if s.queuedBackground() {
+		if s.currentWatchCoordinator() == nil && s.ensureWatchCoordinator(ctx) == nil {
+			return errors.New("waiting for shared watch leases")
+		}
+	} else if err := s.expireEphemeralWatches(ctx); err != nil {
 		return err
 	}
 	defs, err := s.loadRunnableWatches(ctx)

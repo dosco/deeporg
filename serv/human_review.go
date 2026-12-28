@@ -280,7 +280,20 @@ func (s *graphjinService) reviewer(ctx context.Context, q humanReview) bool {
 }
 
 func (s *graphjinService) saveReview(ctx context.Context, q *humanReview) error {
+	if err := s.persistReview(ctx, q); err != nil {
+		return err
+	}
+	if q.Status == reviewQueued && s.liveService().dispatch != nil {
+		wake, cancel := context.WithTimeout(ctx, time.Second)
+		defer cancel()
+		if err := s.enqueueReview(wake, q); err != nil && s.log != nil {
+			s.log.Warnf("review delivery deferred to sweep: %v", err)
+		}
+	}
+	return nil
+}
 
+func (s *graphjinService) persistReview(ctx context.Context, q *humanReview) error {
 	db, kind, ok := s.threadDB()
 	if !ok || s.conf().artifactSourceReadOnly() {
 		return errReviewAccess

@@ -153,6 +153,18 @@ func approvalHash(query, variablesJSON, namespace, ownerID, ownerRole string) st
 // dry run goes through ExecuteGraphQL, so a write that would fail returns the
 // same failure the real write would have, and nothing is stored.
 func (r *serviceAgentRuntime) ProposeWrite(ctx context.Context, args map[string]any) (any, *gjagent.Approval, error) {
+	type proposal struct {
+		Result   any
+		Approval *gjagent.Approval
+	}
+	p, err := gjagent.Checkpoint(ctx, "propose", args, true, func() (proposal, error) {
+		result, approval, err := r.proposeWrite(gjagent.WithStepJournal(ctx, nil), args)
+		return proposal{result, approval}, err
+	})
+	return p.Result, p.Approval, err
+}
+
+func (r *serviceAgentRuntime) proposeWrite(ctx context.Context, args map[string]any) (any, *gjagent.Approval, error) {
 	s := r.service
 	// A configuration change is validated and held for an admin to approve,
 	// never dry-run as a data write (agent_config_guard.go).
@@ -472,7 +484,7 @@ func (r *serviceAgentRuntime) dryRunWrite(ctx context.Context, database string, 
 		return nil, nil, -1, fmt.Errorf("this write did NOT execute: its preview could not start: %w", err)
 	}
 	defer tx.Rollback() //nolint:errcheck
-	dryCtx := gjagent.WithDryRun(ctx, tx)
+	dryCtx := gjagent.WithDryRun(context.WithValue(ctx, auditDryRunKey{}, true), tx)
 	query := stringArg(args, "query")
 	// How many rows the write changes. An update or delete is counted before
 	// it runs, by its own where clause: its returned rows can undercount. An
@@ -791,6 +803,9 @@ func (s *graphjinService) approvalRow(ctx context.Context, id string) (map[strin
 
 func (s *graphjinService) settleApproval(ctx context.Context, id, status, resultJSON, errText string) (map[string]any, error) {
 	input := map[string]any{"status": status, "decided_at": storeNow()}
+	if s.queuedBackground() && s.threadsEnabled() && !approvalContinuationsInline && status != approvalStatusExpired {
+		input["continuation_pending"] = 1
+	}
 	if resultJSON != "" {
 		input["result_json"] = resultJSON
 	}
@@ -831,6 +846,10 @@ func (s *graphjinService) continueAfterDecision(ctx context.Context, approvalID 
 	}
 	if approvalContinuationsInline {
 		s.runApprovalContinuation(ctx, row)
+		return
+	}
+	if s.queuedBackground() {
+		_ = s.liveService().dispatch.enqueue(ctx, approvalRef(row), time.Time{})
 		return
 	}
 	go s.runApprovalContinuation(ctx, row)
@@ -904,6 +923,9 @@ func (s *graphjinService) runApprovalTurn(ctx context.Context, row map[string]an
 		ChangeAlreadyMade: stringMapValue(row, "status") == approvalStatusExecuted,
 	}
 	opts := threadRunOptions{RunID: turn.runID, Display: turn.display, RunAs: runAs}
+	if s.queuedBackground() {
+		opts.Background = &backgroundTurn{ApprovalID: approvalID, Fallback: turn.fallback, NotifyTitle: turn.notifyTitle, NotifyKey: turn.notifyKey, NotifyAlways: turn.notifyAlways}
+	}
 	run, err := s.prepareWatchRoutineRun(ownerCtx, threadID, &req, opts)
 	if err != nil {
 		if s.log != nil && !errors.Is(err, errThreadNotFound) {
@@ -911,6 +933,13 @@ func (s *graphjinService) runApprovalTurn(ctx context.Context, row map[string]an
 		}
 		return
 	}
+	s.executeApprovalRun(ownerCtx, agentCtx, row, turn, run, req)
+}
+
+func (s *graphjinService) executeApprovalRun(ownerCtx, agentCtx context.Context, row map[string]any, turn approvalTurn, run *threadRun, req gjagent.Request) {
+	origin := runOriginFrom(ownerCtx)
+	threadID := run.threadID
+	accountID := stringMapValue(row, "account_id")
 	conf := agentConfigFromService(s.conf())
 	if origin.WatchID != "" {
 		// A routine's follow-up is as unattended as the routine was.

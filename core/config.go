@@ -121,6 +121,18 @@ func (c *Config) ValidateSources() error {
 	if c == nil {
 		return nil
 	}
+	for _, key := range c.Threads.NoDisclosure {
+		if key == "*" {
+			continue
+		}
+		source, table, qualified := strings.Cut(key, ".")
+		if strings.TrimSpace(source) == "" || strings.TrimSpace(key) != key || (qualified && (strings.TrimSpace(table) == "" || table != strings.TrimSpace(table) || strings.ContainsAny(table, ".*"))) {
+			return fmt.Errorf("threads.no_disclosure: expected *, source or source.table, got %q", key)
+		}
+		if _, ok := c.SourceByName(source); !ok {
+			return fmt.Errorf("threads.no_disclosure: unknown source %q", source)
+		}
+	}
 	if err := c.NormalizeMode(); err != nil {
 		return err
 	}
@@ -768,7 +780,10 @@ func (c WatchesConfig) clone() WatchesConfig {
 
 func (c TasksConfig) clone() TasksConfig { return c }
 
-func (c ThreadsConfig) clone() ThreadsConfig { return c }
+func (c ThreadsConfig) clone() ThreadsConfig {
+	c.NoDisclosure = append([]string(nil), c.NoDisclosure...)
+	return c
+}
 
 func (c SourceAccessConfig) clone() SourceAccessConfig {
 	out := c
@@ -1439,11 +1454,13 @@ type TasksConfig struct {
 // replica reads and writes them through the control-plane store, so a run
 // started on one replica can be resumed or cancelled from another.
 type ThreadsConfig struct {
-	Enabled          bool `mapstructure:"enabled" json:"enabled" yaml:"enabled" jsonschema:"title=Enable Threads,description=Enable persistent owner-scoped agent threads"`
-	HistoryTurns     int  `mapstructure:"history_turns" json:"history_turns" yaml:"history_turns" jsonschema:"title=History Turns,default=12,description=Prior messages loaded from the thread into each agent run"`
-	RunLeaseSeconds  int  `mapstructure:"run_lease_seconds" json:"run_lease_seconds" yaml:"run_lease_seconds" jsonschema:"title=Run Lease Seconds,default=30,description=How long a running agent run stays claimed without a heartbeat before another replica marks it failed"`
-	MaxPerOwner      int  `mapstructure:"max_per_owner" json:"max_per_owner" yaml:"max_per_owner" jsonschema:"title=Max Threads Per Owner,default=500,description=Maximum open threads per owner"`
-	ResponseMaxBytes int  `mapstructure:"response_max_bytes" json:"response_max_bytes" yaml:"response_max_bytes" jsonschema:"title=Response Max Bytes,default=262144,description=Byte cap for the agent response stored with each assistant message; larger responses drop data and trace"`
+	NoDisclosure          []string `mapstructure:"no_disclosure" json:"no_disclosure,omitempty" yaml:"no_disclosure,omitempty" jsonschema:"title=Protected thread sources,description=Forbid exceptions for these sources or source.table names. Use * to forbid all exceptions."`
+	Enabled               bool     `mapstructure:"enabled" json:"enabled" yaml:"enabled" jsonschema:"title=Enable Threads,description=Enable persistent owner-scoped agent threads"`
+	HistoryTurns          int      `mapstructure:"history_turns" json:"history_turns" yaml:"history_turns" jsonschema:"title=History Turns,default=12,description=Prior messages loaded from the thread into each agent run"`
+	RunLeaseSeconds       int      `mapstructure:"run_lease_seconds" json:"run_lease_seconds" yaml:"run_lease_seconds" jsonschema:"title=Run Lease Seconds,default=30,description=How long a run stays claimed after its last heartbeat before another replica can recover it"`
+	MaxPerOwner           int      `mapstructure:"max_per_owner" json:"max_per_owner" yaml:"max_per_owner" jsonschema:"title=Max Threads Per Owner,default=500,description=Maximum open threads per owner"`
+	ResponseMaxBytes      int      `mapstructure:"response_max_bytes" json:"response_max_bytes" yaml:"response_max_bytes" jsonschema:"title=Response Max Bytes,default=262144,description=Byte cap for the agent response stored with each assistant message; larger responses drop data and trace"`
+	DisableExecutionAudit bool     `mapstructure:"disable_execution_audit" json:"disable_execution_audit,omitempty" yaml:"disable_execution_audit,omitempty" jsonschema:"title=Disable Execution Audit,description=Skip recording source usage for new thread runs"`
 }
 
 // SourceAccessConfig declares source-level access defaults plus table/root

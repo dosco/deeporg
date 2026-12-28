@@ -219,46 +219,14 @@ func (gj *graphjinEngine) checkRequestSources(ctx context.Context, database stri
 		}
 		return nil
 	}
-	checkRelation := func(rel sdata.DBRel) error {
+	checkRelation := func(rel *sdata.DBRel) error {
 		if err := check(rel.Left.Ti, false); err != nil {
 			return err
 		}
 		return check(rel.Right.Ti, false)
 	}
-	var checkExpression func(*qcode.Exp) error
-	checkExpression = func(exp *qcode.Exp) error {
-		if exp == nil {
-			return nil
-		}
-		for _, path := range [][]sdata.DBRel{exp.RelPath, exp.Right.RelPath} {
-			for _, rel := range path {
-				if err := checkRelation(rel); err != nil {
-					return err
-				}
-			}
-		}
-		for _, join := range exp.Joins {
-			if err := checkRelation(join.Rel); err != nil {
-				return err
-			}
-			if err := checkExpression(join.Filter); err != nil {
-				return err
-			}
-		}
-		for _, child := range exp.Children {
-			if err := checkExpression(child); err != nil {
-				return err
-			}
-		}
-		for _, arm := range exp.CaseArms {
-			if err := checkExpression(arm.When); err != nil {
-				return err
-			}
-			if err := checkExpression(arm.Then); err != nil {
-				return err
-			}
-		}
-		return checkExpression(exp.Else)
+	checkExpression := func(exp *qcode.Exp) error {
+		return walkSourceExpression(exp, checkRelation, nil)
 	}
 	for i := range qc.Selects {
 		sel := &qc.Selects[i]
@@ -283,7 +251,7 @@ func (gj *graphjinEngine) checkRequestSources(ctx context.Context, database stri
 			return err
 		}
 		for _, join := range sel.Joins {
-			if err := checkRelation(join.Rel); err != nil {
+			if err := checkRelation(&join.Rel); err != nil {
 				return err
 			}
 			if err := checkExpression(join.Filter); err != nil {
@@ -311,6 +279,47 @@ func (gj *graphjinEngine) checkRequestSources(ctx context.Context, database stri
 	}
 
 	return nil
+}
+
+// walkSourceExpression keeps authorization and execution auditing in sync for
+// relationships that appear only inside predicates or scalar expressions.
+func walkSourceExpression(exp *qcode.Exp, checkRelation func(*sdata.DBRel) error, visit func(*qcode.Exp)) error {
+	if exp == nil {
+		return nil
+	}
+	for _, path := range [][]sdata.DBRel{exp.RelPath, exp.Right.RelPath} {
+		for i := range path {
+			if err := checkRelation(&path[i]); err != nil {
+				return err
+			}
+		}
+	}
+	for i := range exp.Joins {
+		join := &exp.Joins[i]
+		if err := checkRelation(&join.Rel); err != nil {
+			return err
+		}
+		if err := walkSourceExpression(join.Filter, checkRelation, visit); err != nil {
+			return err
+		}
+	}
+	if visit != nil {
+		visit(exp)
+	}
+	for _, child := range exp.Children {
+		if err := walkSourceExpression(child, checkRelation, visit); err != nil {
+			return err
+		}
+	}
+	for _, arm := range exp.CaseArms {
+		if err := walkSourceExpression(arm.When, checkRelation, visit); err != nil {
+			return err
+		}
+		if err := walkSourceExpression(arm.Then, checkRelation, visit); err != nil {
+			return err
+		}
+	}
+	return walkSourceExpression(exp.Else, checkRelation, visit)
 }
 
 func (gj *graphjinEngine) remoteRequestSource(key string) (string, bool) {

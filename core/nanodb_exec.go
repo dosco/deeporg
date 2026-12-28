@@ -41,7 +41,9 @@ func (s *gstate) executeNanoDBRaw(
 	for name, value := range overlay {
 		s.vmap[name] = json.RawMessage(cloneBytes(value))
 	}
-	return s.renderNanoDBQuery(ctx, dbCtx, s.cs.st.qc)
+	raw, err := s.renderNanoDBQuery(ctx, dbCtx, s.cs.st.qc)
+	s.audit.plan(dbCtx.name, "nanodb", s.cs.st.qc, false, err)
+	return raw, err
 }
 
 func (s *gstate) renderNanoDBQuery(ctx context.Context, dbCtx *dbContext, qc *qcode.QCode) ([]byte, error) {

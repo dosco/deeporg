@@ -214,6 +214,9 @@ func (s *graphjinService) scheduleOutcomeCheck(ctx context.Context, approvalID s
 // --- the check -----------------------------------------------------------------
 
 func (s *graphjinService) startOutcomeChecker(parent context.Context) {
+	if s != nil && s.queuedBackground() {
+		return
+	}
 	if s == nil || s.gj() == nil || !s.approvalsEnabled() {
 		return
 	}
@@ -254,6 +257,12 @@ func (s *graphjinService) sweepOutcomeChecks(ctx context.Context, now time.Time)
 	due = append(due, stale...)
 	checked := 0
 	for _, row := range due {
+		if s.queuedBackground() {
+			if err := s.liveService().dispatch.enqueue(ctx, outcomeRef(row), time.Time{}); err != nil {
+				return checked, err
+			}
+			continue
+		}
 		claimed, ok := s.claimOutcomeCheck(ctx, row, now)
 		if !ok {
 			continue

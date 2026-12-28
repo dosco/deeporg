@@ -54,8 +54,9 @@ func testStoreCoordination(t *testing.T, db *sql.DB, kind string) {
 
 	// Only the lease holder can renew. A takeover must match the saved input.
 	write(1, testRows(t, insertColumns(colThreads.Table, colThreads.ID)), "thread")
-	write(1, privateClaimThread, "run", now, now, now, "title", "thread")
-	write(0, privateClaimThread, "other", now, now, now, "other", "thread")
+	write(0, privateClaimThread, "stale", now, now, now, "title", "thread", "changed-bot")
+	write(1, privateClaimThread, "run", now, now, now, "title", "thread", "")
+	write(0, privateClaimThread, "other", now, now, now, "other", "thread", "")
 	write(1, testRows(t, insertColumns(colRuns.Table, colRuns.ID, colRuns.ThreadID,
 		colRuns.AccountID, colRuns.OwnerID, colRuns.Replica, colRuns.Error, colRuns.ExecutionAudit)),
 		"run", "thread", "account", "owner", "first", "", "audit")

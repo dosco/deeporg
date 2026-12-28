@@ -255,6 +255,7 @@ func (s *gstate) executeManagedQueryRaw(c context.Context, forSubscription bool)
 		req.Roots[i].Where = managedFilterToValueWithoutSeek(exp, s.managedFilterVars(c, exp))
 	}
 	data, err := handler.ExecuteManagedQuery(c, req)
+	s.audit.plan(dbName, "managed", qc, false, err)
 	if err != nil {
 		return true, nil, err
 	}

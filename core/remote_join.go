@@ -78,6 +78,7 @@ func (s *gstate) resolveRemotes(
 	wg.Add(len(from))
 
 	resolveErrs := make([]error, len(from))
+	audits := s.audit.joins(s.cs.st.qc)
 
 	for i, id := range from {
 		// use the json key to find the related Select object
@@ -171,10 +172,14 @@ func (s *gstate) resolveRemotes(
 			if !cacheOpts.NoStore {
 				if cached, ok := s.fragmentCacheGet(ctx1, cacheKey, func() ([]byte, []RowRef, CacheEntryOptions, error) {
 					c, cancel := context.WithTimeout(parentCtx, swrRefreshTimeout)
+					if audits != nil {
+						c = WithExecutionAudit(c, nil)
+					}
 					defer cancel()
 					data, refs, _, err := produce(c)
 					return data, refs, cacheOpts, err
 				}); ok {
+					audits.slot(sel).remote(s, sel, rkey, true, nil)
 					to[n] = jsn.Field{Key: []byte(sel.FieldName), Value: cached}
 					return
 				}
@@ -182,6 +187,7 @@ func (s *gstate) resolveRemotes(
 
 			start := time.Now()
 			b, refs, cursor, err := produce(ctx1)
+			audits.slot(sel).remote(s, sel, rkey, false, err)
 			if err != nil {
 				spanErr := fmt.Errorf("remote field %s: %w", sel.FieldName, err)
 				resolveErrs[n] = spanErr
@@ -203,6 +209,7 @@ func (s *gstate) resolveRemotes(
 		}(i, rid, sel, r, rkey)
 	}
 	wg.Wait()
+	audits.merge(s.audit)
 	return to, extra, errors.Join(resolveErrs...)
 }
 

@@ -57,6 +57,7 @@ func (h threadControlPlane) ManagedQueryTables() []core.ManagedTable {
 			cpCol("id", "text", true), cpCol("thread_id", "text", false), cpCol("status", "text", false),
 			cpCol("tokens_in", "integer", false), cpCol("tokens_out", "integer", false), cpCol("llm_calls", "integer", false),
 			cpCol("used_skills", "json", false), cpCol("used_memories", "json", false), cpCol("unverified_figures", "json", false),
+			cpCol("execution_audit", "json", false),
 			cpCol("error", "text", false),
 			cpCol("created_at", "text", false), cpCol("updated_at", "text", false), cpCol("finished_at", "text", false),
 		}),
@@ -99,6 +100,9 @@ func (h threadControlPlane) queryRows(ctx context.Context, root core.ManagedQuer
 		filters = append(filters, workOwnerScope(ctx, ownerID))
 	}
 	threadID := stringWhere(root.Where, "thread_id")
+	var runID string
+	var before any
+	var messagePage bool
 	var (
 		table, fields, order string
 		shape                func(map[string]any) map[string]any
@@ -120,18 +124,42 @@ func (h threadControlPlane) queryRows(ctx context.Context, root core.ManagedQuer
 		}
 	case threadMessagesRootTable:
 		table, fields, order, shape = "messages", messageStoreFields, "seq", messageAPIRow
+		if id, cursor := privateMessagePage(root); id != "" {
+			threadID, before, messagePage = id, cursor, true
+		}
 	case threadRunsRootTable:
 		table, fields, shape = "runs", runStoreFields, runGraphRow
+		if slices.ContainsFunc(root.Fields, func(f core.ManagedMutationField) bool { return f.Column == "execution_audit" }) {
+			// Require both equalities before touching the large private column.
+			// The compiler groups a multi-column where under "and".
+			threadID = stringFromWhere(root.Where, "thread_id")
+			runID = stringFromWhere(root.Where, "id")
+			if threadID == "" || runID == "" {
+				return nil, fmt.Errorf("execution_audit requires equality on thread_id and id")
+			}
+			filters = append(filters, gql.Eq("id", runID))
+			fields += " execution_audit"
+			shape = func(row map[string]any) map[string]any {
+				view := runGraphRow(row)
+				view["execution_audit"] = s.threadAuditView(ctx, row)
+				return view
+			}
+		}
 	default:
 		return nil, fmt.Errorf("unsupported GraphJin thread root: %s", root.Table)
 	}
 	if threadID != "" && root.Table != threadsRootTable {
 		filters = append(filters, gql.Eq("thread_id", threadID))
 	}
+	if before != nil {
+		filters = append(filters, gql.Lt("seq", before))
+	}
 	query := s.storeQuery(table, fields).Where(filters...)
 	var rows []map[string]any
 	var err error
-	if order != "" {
+	if messagePage {
+		rows, err = s.internalStoreRows(ctx, query.OrderBy(gql.Desc("seq")).Limit(root.Limit))
+	} else if order != "" {
 		rows, err = s.internalStoreAllRowsOrdered(ctx, query, order)
 	} else {
 		rows, err = s.internalStoreAllRows(ctx, query)
@@ -176,37 +204,36 @@ func (h threadControlPlane) queryRows(ctx context.Context, root core.ManagedQuer
 	return applyManagedQuery(out, root), nil
 }
 
-// threadScopeArgs renders the store filter for a scope built from the
-// placeholders $owner_id, $thread_account and $thread_id.
-func threadScopeArgs(scope map[string]any, ownerID, accountID, threadID string) (string, map[string]any) {
-	if len(scope) == 0 {
+// Push down the console's exact message window. All rows in this window
+// share the same parent and access check. Any other filter or ordering has
+// to run before limiting, so leave those queries on the general path.
+func privateMessagePage(root core.ManagedQueryRoot) (id string, before any) {
+	if root.Limit <= 0 || root.Limit > internalStorePageSize || root.Offset != 0 ||
+		len(root.OrderBy) != 1 || root.OrderBy[0].Column != "seq" || root.OrderBy[0].Order != "DESC" {
 		return "", nil
 	}
-	args := "where: { "
-	first := true
-	for _, key := range []string{"id", "owner_id", "account_id", "thread_id"} {
-		cond, ok := scope[key].(map[string]any)
-		if !ok {
-			continue
+	where := root.Where
+	if len(where) == 1 && where["and"] != nil {
+		items := anySlice(where["and"])
+		if len(items) != 2 {
+			return "", nil
 		}
-		if !first {
-			args += ", "
+		first, _ := items[0].(map[string]any)
+		second, _ := items[1].(map[string]any)
+		if first["seq"] != nil {
+			first, second = second, first
 		}
-		first = false
-		args += fmt.Sprintf("%s: { eq: %s }", key, cond["eq"])
+		seq, _ := second["seq"].(map[string]any)
+		if len(second) != 1 || len(seq) != 1 || seq["lt"] == nil {
+			return "", nil
+		}
+		where, before = first, seq["lt"]
 	}
-	args += " }"
-	vars := map[string]any{}
-	if _, ok := scope["owner_id"]; ok {
-		vars["owner_id"] = ownerID
+	match, _ := where["thread_id"].(map[string]any)
+	if len(where) != 1 || len(match) != 1 {
+		return "", nil
 	}
-	if _, ok := scope["account_id"]; ok {
-		vars["thread_account"] = accountID
-	}
-	if threadID != "" {
-		vars["thread_id"] = threadID
-	}
-	return args, vars
+	return stringWhere(where, "thread_id"), before
 }
 
 func runGraphRow(row map[string]any) map[string]any {

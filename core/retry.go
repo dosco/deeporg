@@ -30,6 +30,12 @@ var snowflakeRetryPolicy = retryPolicy{
 }
 
 func retryOperationForDB(c context.Context, dbType string, fn func() error) error {
+	if singleAttemptExecution(c) {
+		if err := c.Err(); err != nil {
+			return err
+		}
+		return fn()
+	}
 	if dbType == "snowflake" {
 		return retryOperationWithPolicy(c, snowflakeRetryPolicy, fn)
 	}

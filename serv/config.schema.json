@@ -1876,6 +1876,14 @@
 		},
 		"ThreadsConfig": {
 			"properties": {
+				"no_disclosure": {
+					"items": {
+						"type": "string"
+					},
+					"type": "array",
+					"title": "Protected thread sources",
+					"description": "Forbid exceptions for these sources or source.table names. Use * to forbid all exceptions."
+				},
 				"enabled": {
 					"type": "boolean",
 					"title": "Enable Threads",
@@ -1890,7 +1898,7 @@
 				"run_lease_seconds": {
 					"type": "integer",
 					"title": "Run Lease Seconds",
-					"description": "How long a running agent run stays claimed without a heartbeat before another replica marks it failed",
+					"description": "How long a run stays claimed after its last heartbeat before another replica can recover it",
 					"default": 30
 				},
 				"max_per_owner": {
@@ -1904,6 +1912,11 @@
 					"title": "Response Max Bytes",
 					"description": "Byte cap for the agent response stored with each assistant message; larger responses drop data and trace",
 					"default": 262144
+				},
+				"disable_execution_audit": {
+					"type": "boolean",
+					"title": "Disable Execution Audit",
+					"description": "Skip recording source usage for new thread runs"
 				}
 			},
 			"additionalProperties": false,

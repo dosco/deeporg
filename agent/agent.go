@@ -612,7 +612,7 @@ func (a *Agent) Run(ctx context.Context, req Request) (resp Response, err error)
 	// Enforce explicit tiers at the provider boundary as well as in Ax forward
 	// options. Ax's runtime llmQuery primitive creates a nested AxGen call with
 	// fresh options, so the boundary is the only seam shared by every chat call.
-	client = wrapServiceTierAIClient(client, cfg.ServiceTier)
+	client = wrapServiceTierAIClient(journalClient(ctx, client), cfg.ServiceTier)
 	var rateLimiter ax.AxRateLimiter
 	if a.rateLimiter != nil && a.rateLimiter.Enabled() {
 		if a.customClient {
@@ -2507,6 +2507,11 @@ func (r *coreRuntime) ExecuteGraphQL(ctx context.Context, args map[string]any) (
 		rc.Tx = tx
 	}
 	res, err := r.gj.GraphQL(ctx, query, varsJSON, &rc)
+	if err != nil && core.JournaledExecutionStarted(ctx) {
+		// A driver or remote handler can report an error after committing.
+		// Let the journal resolve it before Ax can act on the tool result.
+		return nil, err
+	}
 	return executeResultFromCore(res, err), nil
 }
 

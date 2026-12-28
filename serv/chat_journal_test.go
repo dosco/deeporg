@@ -1,0 +1,306 @@
+package serv
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	gjagent "github.com/dosco/graphjin/agent/v4"
+	"github.com/dosco/graphjin/core/v4"
+)
+
+func newChatJournalService(t *testing.T, path string) *graphjinService {
+	t.Helper()
+	db, err := openManagedArtifactSQLite(t.Context(), path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.Close() })
+	_, s := newSQLiteWatchServiceWithDBAndOptions(t, db, path, 10, func(c *Config) {
+		c.Core.Threads = core.ThreadsConfig{Enabled: true, RunLeaseSeconds: 3}
+		c.ReviewDelegations = []ReviewDelegation{{UserID: "owner", Role: "analyst"}}
+	})
+	s.dispatch = &taskDispatch{}
+	if err := s.initArtifactsBeforeCore(); err != nil {
+		t.Fatal(err)
+	}
+	startSQLiteWatchCore(t, s, db)
+	return s
+}
+
+// Two deliveries race for an abandoned run while the old process is paused.
+// Releasing the paused process after settlement must never admit its late write.
+func TestChatTakeoverFencesLateWritesAndSettlement(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "installation.db")
+	s := newChatJournalService(t, path)
+	other := newChatJournalService(t, path)
+	st := s.chatJournal("setup").st
+	owner := s.ownerContext(t.Context(), "owner", "analyst", "")
+	row, err := s.createThread(owner, threadSpec{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := gjagent.Request{Instruction: "Show sales"}
+	run, err := s.prepareThreadRunFor(owner, row, &req, threadRunOptions{Chat: &chatInput{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	j := run.journal
+	// Complete one tool, then pause before the next reservation.
+	ctx := j.lane(owner, "test-worker")
+	var effects atomic.Int32
+	write := func() (int64, error) { effects.Add(1); return 9007199254740993, nil }
+	if _, err := gjagent.Checkpoint(ctx, "write", "first", true, write); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.db.Exec(st.q("UPDATE "+j.table("runs")+" SET lease_until_ms=1 WHERE id=?"), j.id); err != nil {
+		t.Fatal(err)
+	}
+	runner := &scriptedAgentRunner{resp: gjagent.Response{Status: "answered", Answer: "Complete."}}
+	withScriptedAgentRunner(t, runner)
+	ref := workRef{chatJob, j.id, j.token + ".1"}
+	var wg sync.WaitGroup
+	for _, replica := range []*graphjinService{s, other} {
+		wg.Go(func() {
+			if out := replica.executeChatDelivery(context.Background(), ref); out.Err != nil {
+				t.Errorf("takeover: %v", out.Err)
+			}
+		})
+	}
+	wg.Wait()
+	if _, err := gjagent.Checkpoint(ctx, "write", "late", true, write); !errors.Is(err, errChatFenced) {
+		t.Fatalf("late write: %v", err)
+	}
+	if _, err := j.finish(owner, run, runStatusDone, "", gjagent.Response{Status: "answered", Answer: "Late."}, ""); !errors.Is(err, errChatFenced) {
+		t.Fatalf("late settlement: %v", err)
+	}
+	var total int
+	var answer string
+	if err := st.db.QueryRow(st.q("SELECT count(*),max(CASE WHEN role='assistant' THEN content END) FROM "+j.table("messages")+" WHERE run_id=?"), run.runID).Scan(&total, &answer); err != nil || total != 2 || answer != "Complete." || effects.Load() != 1 {
+		t.Fatalf("messages %d answer %q effects %d err %v", total, answer, effects.Load(), err)
+	}
+	var count int
+	if err = st.db.QueryRow(st.q("SELECT count(*) FROM {t} WHERE (kind=? AND id=?) OR (kind IN (?,?) AND lookup_key=?)"), chatInputKind, j.id, chatStepKind, chatEventKind, j.id).Scan(&count); err != nil || count != 0 {
+		t.Fatalf("retained checkpoints: %d, %v", count, err)
+	}
+}
+
+func TestChatConfirmedWriteKeepsItsReceipt(t *testing.T) {
+	s := newChatJournalService(t, filepath.Join(t.TempDir(), "installation.db"))
+	j := s.chatJournal(chatRunPrefix + taskRandomHex())
+	user := threadUserCtx("owner")
+	row, err := s.createThread(user, threadSpec{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := &threadRun{s: s, thread: row, threadID: stringMapValue(row, "id"), runID: j.id}
+	if err := j.start(user, r, chatInput{}, "Write once"); err != nil {
+		t.Fatal(err)
+	}
+	var calls int
+	write := func() (any, error) { calls++; return int64(9007199254740993), nil }
+	call := func(lane string) (any, error) {
+		return gjagent.Checkpoint(j.lane(user, lane), "mutation", "same input", true, write)
+	}
+	if _, err = call("worker.1"); err != nil {
+		t.Fatal(err)
+	}
+	j.authorized = func() bool { return true }
+	got, err := call("worker.1")
+	if err != nil || got != json.Number("9007199254740993") {
+		t.Fatalf("saved result %v, %v", got, err)
+	}
+	if _, err = call("worker.2"); !errors.Is(err, errChatChanged) || calls != 1 {
+		t.Fatalf("diverging replay executed write %d times, err %v", calls, err)
+	}
+	if out := s.executeChatDelivery(user, workRef{chatJob, j.id, j.token + "." + strconv.FormatInt(time.Now().Add(time.Hour).UnixMilli(), 10)}); out.Err == nil || out.RetryAfter <= 0 {
+		t.Fatal("acknowledged an unexpired lease")
+	}
+}
+
+func TestChatReceiptProvisioning(t *testing.T) {
+	ctx := t.Context()
+	path := filepath.Join(t.TempDir(), "sales.db")
+	open := func() *sql.DB {
+		db, err := openManagedArtifactSQLite(ctx, path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { db.Close() })
+		return db
+	}
+	first, second := open(), open()
+	s := &graphjinService{dispatch: &taskDispatch{}}
+	if _, err := first.Exec("PRAGMA query_only=ON"); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := s.ensureChatReceiptTable(ctx, first, "sales", "sqlite"); err != nil || ok {
+		t.Fatalf("CREATE denied: ready=%v err=%v", ok, err)
+	}
+	if a, err := inspectChatReceiptTable(ctx, second, "sqlite"); err != nil || a.exists {
+		t.Fatalf("unexpected table after denied CREATE: %+v, %v", a, err)
+	}
+	if _, err := first.Exec("PRAGMA query_only=OFF"); err != nil {
+		t.Fatal(err)
+	}
+	// Different replicas may receive the first eligible writes together.
+	var wg sync.WaitGroup
+	for _, db := range []*sql.DB{first, second} {
+		wg.Go(func() {
+			replica := &graphjinService{dispatch: &taskDispatch{}}
+			if ok, err := replica.ensureChatReceiptTable(ctx, db, "sales", "sqlite"); err != nil || !ok {
+				t.Errorf("concurrent CREATE: ready=%v err=%v", ok, err)
+			}
+		})
+	}
+	wg.Wait()
+	if _, err := second.Exec("INSERT INTO _graphjin_chat_receipts VALUES ('step', 'digest', 'time')"); err != nil {
+		t.Fatal(err)
+	}
+	// The replica that saw a denial must pick up the new table immediately.
+	if ok, err := s.ensureChatReceiptTable(ctx, first, "sales", "sqlite"); err != nil || !ok {
+		t.Fatalf("existing table: ready=%v err=%v", ok, err)
+	}
+	var proof string
+	if err := first.QueryRow("SELECT proof FROM _graphjin_chat_receipts WHERE id='step'").Scan(&proof); err != nil || proof != "digest" {
+		t.Fatalf("existing proof %q, %v", proof, err)
+	}
+}
+
+func TestChatReceiptRecoveryRequiresExactID(t *testing.T) {
+	s := newChatJournalService(t, filepath.Join(t.TempDir(), "installation.db"))
+	s.conf().MCP.AllowMutations = true
+	ctx := s.ownerContext(t.Context(), "owner", "analyst", "")
+	row, err := s.createThread(ctx, threadSpec{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	run, err := s.prepareThreadRunFor(ctx, row, &gjagent.Request{Instruction: "Book one order"}, threadRunOptions{Chat: &chatInput{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	j := run.journal
+	m := chatMutation{j: j, step: j.id + ".effect", sig: "order"}
+	p := chatPreparedResult{Source: "app", Kind: "sqlite", Result: json.RawMessage(`{"orders":[{"id":1}]}`)}
+	data, err := json.Marshal(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := j.st.db.Exec(`INSERT INTO _graphjin_auth_sessions(kind,id,lookup_key,state_key,data) VALUES(?,?,?,?,?)`,
+		chatStepKind, m.step, j.id, "proof:"+m.sig, string(data)); err != nil {
+		t.Fatal(err)
+	}
+	db := s.dbs()[p.Source]
+	if _, err := db.Exec(`CREATE TABLE _graphjin_chat_receipts (id TEXT PRIMARY KEY COLLATE NOCASE, proof TEXT, created_at TEXT)`); err != nil {
+		t.Fatal(err)
+	}
+	id, proof := m.proof(p)
+	if _, err := db.Exec(`INSERT INTO _graphjin_chat_receipts VALUES (?, ?, 'today')`, strings.ToUpper(id), proof); err != nil {
+		t.Fatal(err)
+	}
+	if err := j.verifyReceipts(ctx); !errors.Is(err, errChatUncertain) {
+		t.Fatalf("wrong ID accepted: %v", err)
+	}
+	if _, err := db.Exec(`UPDATE _graphjin_chat_receipts SET id=?`, id); err != nil {
+		t.Fatal(err)
+	}
+	if err := j.verifyReceipts(ctx); err != nil {
+		t.Fatalf("correct receipt: %v", err)
+	}
+}
+
+func TestChatReceiptRequiresAuthorizedMutation(t *testing.T) {
+	s := newChatJournalService(t, filepath.Join(t.TempDir(), "installation.db"))
+	owner := s.ownerContext(t.Context(), "owner", "analyst", "")
+	ctx := core.WithRequestAccess(owner, core.RequestAccess{Sources: map[string]bool{"app": false}})
+	// Treat the target as a separate source so any call to the mutation
+	// journal would attempt to provision it.
+	m := chatMutation{j: &chatJournal{s: s, st: &sqlAuthStore{}}}
+	for _, query := range []string{`query { orders { id } }`, `mutation { orders(insert:{status:"booked"}) { id } }`} {
+		res, err := s.gj().GraphQL(core.WithOperationJournal(ctx, query, nil, m.execute), query, nil, nil)
+		rejected := err != nil || len(res.Errors) != 0
+		if rejected != strings.HasPrefix(query, "mutation") {
+			t.Fatalf("unexpected access result for %s: %v, %v", query, res, err)
+		}
+	}
+	if a, err := inspectChatReceiptTable(ctx, s.dbs()["app"], "sqlite"); err != nil || a.exists {
+		t.Fatalf("receipt table after read or denied mutation: %+v, %v", a, err)
+	}
+}
+
+// A rejected journal write must roll back both the application row and
+// the destination marker, even if the marker was inserted successfully.
+func TestChatMutationReceiptFailureRollsBack(t *testing.T) {
+	for _, layout := range []string{"same-store", "same-file", "separate-source"} {
+		t.Run(layout, func(t *testing.T) {
+			separate := layout == "separate-source"
+			dir := t.TempDir()
+			s := newChatJournalService(t, filepath.Join(dir, "installation.db"))
+			owner := s.ownerContext(t.Context(), "owner", "analyst", "")
+			row, err := s.createThread(owner, threadSpec{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			req := gjagent.Request{Instruction: "Book one order"}
+			run, err := s.prepareThreadRunFor(owner, row, &req, threadRunOptions{Chat: &chatInput{}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			j := run.journal
+			db := j.st.db
+			source := "app"
+			if layout != "same-store" {
+				path := filepath.Join(dir, "installation.db")
+				if separate {
+					path = filepath.Join(dir, "sales.db")
+				}
+				db, err = openManagedArtifactSQLite(t.Context(), path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer db.Close()
+				source = "sales"
+				s.dbs()[source] = db
+				if _, err = db.Exec("CREATE TABLE IF NOT EXISTS orders(id INTEGER PRIMARY KEY, status TEXT)"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if _, err = j.st.db.Exec("CREATE TRIGGER reject_result BEFORE UPDATE OF data ON _graphjin_auth_sessions WHEN OLD.kind='chat_step_v1' BEGIN SELECT RAISE(ABORT,'no room for result'); END"); err != nil {
+				t.Fatal(err)
+			}
+			step := j.id + ".effect"
+			if _, err = j.st.db.Exec(j.st.q("INSERT INTO {t}(kind,id,lookup_key,state_key,data) VALUES(?,?,?,'pending','')"), chatStepKind, step, j.id); err != nil {
+				t.Fatal(err)
+			}
+			m := chatMutation{j: j, step: step, sig: "test"}
+			handled, err := m.execute(owner, source, "sqlite", func(_ *sql.DB, tx *sql.Tx) (*core.Result, error) {
+				if _, err := tx.Exec("INSERT INTO orders(status) VALUES('booked')"); err != nil {
+					return nil, err
+				}
+				return &core.Result{Data: json.RawMessage(`{"orders":[{"id":1}]}`)}, nil
+			})
+			if !handled || err == nil || !strings.Contains(err.Error(), "no room for result") {
+				t.Fatalf("receipt failure: handled %v, err %v", handled, err)
+			}
+			var count int
+			if err := db.QueryRow("SELECT count(*) FROM orders").Scan(&count); err != nil || count != 0 {
+				t.Fatalf("orders after rollback = %d (%v)", count, err)
+			}
+			if separate {
+				if err := db.QueryRow("SELECT count(*) FROM _graphjin_chat_receipts").Scan(&count); err != nil || count != 0 {
+					t.Fatalf("receipts after rollback = %d (%v)", count, err)
+				}
+			} else if a, err := inspectChatReceiptTable(owner, db, "sqlite"); err != nil || a.exists {
+				t.Fatalf("unexpected receipt table in installation: %+v, %v", a, err)
+			}
+		})
+	}
+}

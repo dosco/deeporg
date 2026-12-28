@@ -499,6 +499,11 @@ func TestCallerMutationExplicitAuthRetryAndUpstreamFailureNoRetry(t *testing.T) 
 		if err != nil || result.RetryCount != 1 || !auth.invalidated || calls.Load() != 2 {
 			t.Fatalf("result=%+v invalidated=%v calls=%d err=%v", result, auth.invalidated, calls.Load(), err)
 		}
+		calls.Store(0)
+		result, err = buildCaller(t, op, srv.URL, auth).CallMutation(t.Context(), CallParams{SingleAttempt: true})
+		if err == nil || result.RetryCount != 0 || calls.Load() != 1 {
+			t.Fatalf("reserved mutation sent %d requests, result=%+v err=%v", calls.Load(), result, err)
+		}
 	})
 
 	for _, status := range []int{http.StatusTooManyRequests, http.StatusInternalServerError} {

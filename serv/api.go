@@ -76,6 +76,7 @@ type HookFn func(*core.Result)
 
 type graphjinService struct {
 	storeReads                  storeReadCache
+	dispatch                    *taskDispatch
 	artifactProjectionRefreshes atomic.Int64
 
 	log      *zap.SugaredLogger // logger
@@ -708,6 +709,19 @@ func newGraphJinService(conf *Config, dbs map[string]*sql.DB, options ...Option)
 		}
 	}
 
+	s.dispatch, err = configuredTaskDispatch(s.conf())
+	if err != nil {
+		return nil, err
+	}
+	if d := s.dispatch; d != nil {
+		s.addCloseFn(d.close)
+		defer func() {
+			if s.state != servStarted {
+				d.close()
+			}
+		}()
+	}
+
 	initLogLevel(s)
 
 	if err := s.initRuntimeObservability(); err != nil {
@@ -904,12 +918,17 @@ func (s *HttpService) Deploy(conf *Config, options ...Option) error {
 		return nil
 	}
 
+	// The existing namespace belongs to the deployment. Set it before any
+	// replacement dispatchers or discovery coordinators start reading it.
+	options = append(options, func(next *graphjinService) error {
+		next.namespace = os.namespace
+		return nil
+	})
 	s1, err := newGraphJinService(conf, os.dbs(), options...)
 	if err != nil {
 		return err
 	}
 	s1.srv = os.srv
-	s1.namespace = os.namespace
 	os.closeMCPHTTPTransport()
 	if os.closeFn != nil {
 		os.closeFn()

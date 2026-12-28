@@ -134,6 +134,7 @@ func (s *gstate) executeManagedMutation(c context.Context) (bool, error) {
 	}
 
 	data, err := handler.ExecuteManagedMutation(c, req)
+	s.audit.plan(dbName, "managed", qc, false, err)
 	if err != nil {
 		return true, err
 	}

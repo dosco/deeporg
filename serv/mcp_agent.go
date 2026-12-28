@@ -105,11 +105,11 @@ func (ms *mcpServer) handleAskGraphJinAgent(ctx context.Context, req mcp.CallToo
 		ms.service.appendTaskTrailEntry(ctx, agentReq, resp, time.Since(start), publicErr)
 		return ms.toolResultJSON(mcpToolAskGraphJinAgent, args, resp)
 	}
-	runner = ms.service.withBudgets(ms.service.taskMetricRunner(ctx, agentReq, runner))
 	threadID := strings.TrimSpace(stringArg(args, "thread_id"))
 	if threadID != "" {
 		return ms.askAgentInThread(ctx, args, threadID, agentReq, taskWarm, runner, start)
 	}
+	runner = ms.service.withBudgets(ms.service.taskMetricRunner(ctx, agentReq, runner))
 	resp, err = runner.Run(ctx, agentReq)
 	runErr := err
 	if err == nil {
@@ -145,23 +145,37 @@ func (ms *mcpServer) askAgentInThread(ctx context.Context, args map[string]any, 
 	if !s.threadsEnabled() {
 		return mcp.NewToolResultError("thread_id requires threads.enabled"), nil
 	}
-	run, err := s.prepareThreadRun(ctx, threadID, &agentReq)
+	opts := threadRunOptions{}
+	if s.dispatch != nil {
+		opts.Chat = &chatInput{TaskPin: taskWarm.reviewPin, TaskHistory: taskWarm.history, MCP: true}
+	}
+	run, err := s.prepareThreadRunWith(ctx, threadID, &agentReq, opts)
 	if err != nil {
 		return mcp.NewToolResultError(err.Error()), nil
 	}
-	settle := func(ctx context.Context, resp gjagent.Response, err error) (gjagent.Response, error) {
-		return s.settleAgentResponse(ctx, agentReq, taskWarm, resp, err)
+	resp, err := s.executeMCPThread(ctx, run, agentReq, taskWarm, runner, start)
+	if err != nil && run.journal != nil && !run.committed {
+		return mcp.NewToolResultError("The turn is awaiting recovery. Follow run " + run.runID + " in its thread."), nil
 	}
-	resp, err := run.execute(ctx, runner, agentReq, settle, nil)
-	agentConf := agentConfigFromService(s.conf())
-	recordAgentUsageObservability(s, trace.SpanFromContext(ctx), "mcp", agentConf, resp, time.Since(start))
-	recordAgentRuntimeEvent(s, ctx, agentReq, resp, taskWarm, time.Since(start), err)
-	s.appendTaskTrailEntry(ctx, agentReq, resp, time.Since(start), err)
 	resp.Notices = append(resp.Notices, gjagent.ResponseNotice{
 		Kind:    "thread_turn_recorded",
 		Message: fmt.Sprintf("Recorded in thread %s as run %s; pass the same thread_id to continue.", threadID, run.runID),
 	})
 	return ms.toolResultJSON(mcpToolAskGraphJinAgent, args, resp)
+}
+
+func (s *graphjinService) executeMCPThread(ctx context.Context, run *threadRun, req gjagent.Request, warm taskWarmStart, runner graphjinAgentRunner, start time.Time) (gjagent.Response, error) {
+	runner = s.withBudgets(s.taskMetricRunner(ctx, req, runner))
+	resp, err := run.execute(ctx, runner, req, func(ctx context.Context, resp gjagent.Response, err error) (gjagent.Response, error) {
+		return s.settleAgentResponse(ctx, req, warm, resp, err)
+	}, nil)
+	if run.journal == nil || run.committed {
+		elapsed := time.Since(start)
+		recordAgentUsageObservability(s, trace.SpanFromContext(ctx), "mcp", agentConfigFromService(s.conf()), resp, elapsed)
+		recordAgentRuntimeEvent(s, ctx, req, resp, warm, elapsed, err)
+		s.appendTaskTrailEntry(ctx, req, resp, elapsed, err)
+	}
+	return resp, err
 }
 
 func modelCredentialsRequiredToolResult(conf gjagent.Config) *mcp.CallToolResult {

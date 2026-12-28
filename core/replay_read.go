@@ -1,0 +1,133 @@
+package core
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"strings"
+	"sync/atomic"
+
+	"github.com/dosco/graphjin/core/v4/internal/qcode"
+)
+
+type operationJournalKey struct{}
+type singleAttemptExecutionKey struct{}
+
+type operationJournal struct {
+	query    string
+	read     func() error
+	mutation MutationJournal
+}
+
+// MutationJournal can run an authorized single-source SQL mutation and record
+// its result in the same transaction. Returning false without calling execute
+// keeps the normal execution path for sources without receipt support.
+type MutationJournal func(ctx context.Context, source, kind string, execute func(*sql.DB, *sql.Tx) (*Result, error)) (bool, error)
+
+// WithOperationJournal identifies the foreground operation for recovery.
+// A proven table read may be retried. The mutation callback can share the
+// transaction of an authorized SQL plan. Nested operations inherit the
+// single-attempt policy but cannot settle their parent's reservation.
+func WithOperationJournal(ctx context.Context, query string, read func() error, mutation MutationJournal) context.Context {
+	ctx = context.WithValue(ctx, singleAttemptExecutionKey{}, new(atomic.Bool))
+	return context.WithValue(ctx, operationJournalKey{}, operationJournal{query, read, mutation})
+}
+
+func (s *gstate) journalMutation(ctx context.Context) (bool, error) {
+	qc := s.qcode()
+	if s.r.operation != qcode.QTMutation || qc == nil || len(qc.Mutates) == 0 ||
+		s.tx() != nil || qc.Remotes != 0 || countDatabaseJoins(qc) != 0 ||
+		len(qc.HasuraMutations) != 0 || len(qc.HasuraAggregates) != 0 {
+		return false, nil
+	}
+	db := s.getTargetDBCtx()
+	if db == nil || db.db == nil {
+		return false, nil
+	}
+	// MySQL can mix transactional and non-transactional tables in one plan.
+	if db.dbtype == "mysql" || db.dbtype == "mariadb" {
+		for _, m := range qc.Mutates {
+			if !m.WritesTable {
+				continue
+			}
+			var engine string
+			err := db.db.QueryRowContext(ctx, "SELECT engine FROM information_schema.tables WHERE table_schema=? AND table_name=?", m.Ti.SQLSchema(), m.Ti.SQLName()).Scan(&engine)
+			if err != nil || !strings.EqualFold(engine, "InnoDB") {
+				return false, nil
+			}
+		}
+	}
+	called := false
+	handled, err := s.journal.mutation(ctx, db.name, db.dbtype, func(pool *sql.DB, tx *sql.Tx) (*Result, error) {
+		if called || pool != db.db || tx == nil {
+			return nil, errors.New("invalid journal transaction")
+		}
+		called = true
+		rc := cloneRequestConfig(s.r.requestconfig)
+		if rc == nil {
+			rc = &RequestConfig{}
+		}
+		rc.Tx = tx
+		s.r.requestconfig = rc
+		if err := s.executeSQL(ctx); err != nil {
+			return nil, err
+		}
+		// Match the fields used by the agent's tool result, including any
+		// truncation and naming guidance, before releasing the transaction.
+		data := s.data
+		if s.gj.conf.CacheTrackingEnabled {
+			data = stripGjIdFields(data)
+		}
+		return &Result{Data: data, qc: qc, rootLimits: rootLimitInfoFromQCode(qc, s.vmap),
+			namingGaps: namingGapsFromQCode(qc, s.gj.namingLookup)}, nil
+	})
+	if err != nil {
+		s.data = nil
+	}
+	return called || handled, err
+}
+
+func singleAttemptExecution(ctx context.Context) bool {
+	return ctx != nil && ctx.Value(singleAttemptExecutionKey{}) != nil
+}
+
+// JournaledExecutionStarted distinguishes a preflight rejection from a failure
+// after an authorized plan entered execution, including a nested subplan.
+func JournaledExecutionStarted(ctx context.Context) bool {
+	started, _ := ctx.Value(singleAttemptExecutionKey{}).(*atomic.Bool)
+	return started != nil && started.Load()
+}
+
+func markJournaledExecution(ctx context.Context) {
+	if started, _ := ctx.Value(singleAttemptExecutionKey{}).(*atomic.Bool); started != nil {
+		started.Store(true)
+	}
+}
+
+func (s *gstate) plainTableRead(ctx context.Context) bool {
+	qc := s.qcode()
+	if qc == nil || qc.Type != qcode.QTQuery || s.r.operation != qcode.QTQuery || qc.Remotes != 0 || countDatabaseJoins(qc) != 0 || s.tx() != nil || s.gj.abacEnabled || s.gj.conf.SetUserID {
+		return false
+	}
+	// Configured SQL variables can contain arbitrary expressions.
+	for _, v := range s.gj.conf.Vars {
+		if strings.HasPrefix(v, "sql:") {
+			return false
+		}
+	}
+	db := s.getTargetDBCtx()
+	if db == nil || db.schema == nil || db.nano != nil || db.db == nil {
+		return false
+	}
+	f, partial := describePlan(db.name, "database", qc, nil)
+	if partial || f.Opaque {
+		return false
+	}
+	for _, u := range f.Uses {
+		t, err := db.schema.Find(u.Schema, u.Table)
+		if err != nil || u.Mode != "read" || t.Type != "" || t.Func.Name != "" || strings.HasPrefix(t.Name, "gj_") || !db.baseRelation(ctx, t) {
+			return false
+		}
+	}
+	return true
+}

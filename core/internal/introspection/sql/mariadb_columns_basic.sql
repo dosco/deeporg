@@ -18,7 +18,9 @@ SELECT col.table_schema as "schema",
 			ELSE FALSE
 		END
 	) AS not_null,
-	false AS primary_key,
+	-- A table-level grant can expose the primary index while hiding
+	-- its row in information_schema.table_constraints.
+	COALESCE(stat.index_name = 'PRIMARY', FALSE) AS primary_key,
 	false AS unique_key,
 	(
 		CASE
@@ -39,7 +41,7 @@ FROM information_schema.columns col
 	LEFT JOIN information_schema.statistics stat ON col.table_schema = stat.table_schema
 	AND col.table_name = stat.table_name
 	AND col.column_name = stat.column_name
-	AND stat.index_type = 'FULLTEXT'
+	AND (stat.index_type = 'FULLTEXT' OR stat.index_name = 'PRIMARY')
 WHERE col.table_schema = DATABASE()
 	AND col.table_schema NOT IN (
 		'_graphjin',

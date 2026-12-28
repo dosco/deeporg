@@ -265,10 +265,21 @@ func (s *graphjinService) deliverWatchAgent(ctx context.Context, def watchRuntim
 		req.Instruction = cfg.Prompt
 		opts.Display = "Follow-up: " + cfg.Prompt
 	}
+	if s.queuedBackground() {
+		opts.Background = &backgroundTurn{Routine: true}
+	}
 	run, err := s.prepareWatchRoutineRun(ownerCtx, threadID, &req, opts)
 	if err != nil {
 		return receipt, err
 	}
+	return s.executeRoutineRun(ownerCtx, agentCtx, def, event, cfg, run, req)
+}
+
+func (s *graphjinService) executeRoutineRun(ownerCtx, agentCtx context.Context, def watchRuntimeDefinition, event watchDeliveryEvent, cfg watchAgentConfig, run *threadRun, req gjagent.Request) (map[string]any, error) {
+	var err error
+	data := parseJSONValue(event.DataJSON)
+	threadID := run.threadID
+	receipt := map[string]any{"kind": "agent", "status": "failed", "thread_id": threadID, "run_id": run.runID}
 	if !cfg.Once {
 		// The watch already knows what it is about: its query's tables. The
 		// lead's data agents start with that detail (leadRunner.Run).
@@ -307,6 +318,9 @@ func (s *graphjinService) deliverWatchAgent(ctx context.Context, def watchRuntim
 	resp, err := run.execute(ownerCtx, runner, req, func(ctx context.Context, resp gjagent.Response, err error) (gjagent.Response, error) {
 		return s.settleRoutineReview(ctx, req, review, resp, err)
 	}, nil)
+	if run.journal != nil && !run.committed {
+		return receipt, errChatUnavailable
+	}
 	if resp.Review != nil {
 		receipt["review_id"] = resp.Review.ID
 	}

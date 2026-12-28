@@ -214,9 +214,8 @@ func (s *graphjinService) requireManualReview(ctx context.Context, q *humanRevie
 	return nil
 }
 
-// Use a separate loop so a slow read cannot delay run-lease recovery.
-// The queued state is both the durable intent and the indexed work list.
-// Each replica runs at most one background continuation at a time.
+// In embedded mode a review runs in its own loop so a slow read cannot
+// delay recovery of other expired runs.
 func (s *graphjinService) runReviewQueue(ctx context.Context) {
 	defer s.revisionConsumerWG.Done()
 	ticker := time.NewTicker(threadSweepInterval)
@@ -250,15 +249,19 @@ func (s *graphjinService) continueQueuedReviews(ctx context.Context, now time.Ti
 		if q.Namespace != s.reviewNamespace(context.Background()) || now.Before(q.RetryAt) {
 			continue
 		}
-		a := s.checkedReviewAuthority(*q)
-		if a == nil || !now.Before(q.Expires) {
-			err = s.requireManualReview(ctx, q)
-		} else {
-			_, err = s.resumeReview(a.owner, q, "", a)
-		}
+		err = s.continueQueuedReview(ctx, q, now)
 		if err != nil && !errors.Is(err, errReviewStale) && first == nil {
 			first = err
 		}
 	}
 	return first
+}
+
+func (s *graphjinService) continueQueuedReview(ctx context.Context, q *humanReview, now time.Time) error {
+	a := s.checkedReviewAuthority(*q)
+	if a == nil || !now.Before(q.Expires) {
+		return s.requireManualReview(ctx, q)
+	}
+	_, err := s.resumeReview(a.owner, q, "", a)
+	return err
 }

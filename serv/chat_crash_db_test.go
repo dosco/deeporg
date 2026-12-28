@@ -3,11 +3,15 @@ package serv
 import (
 	"context"
 	"database/sql"
+	"database/sql/driver"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/dosco/graphjin/core/v4"
 )
 
 // The ordinary package suite uses SQLite. Remote tests start their own
@@ -43,7 +47,8 @@ func startTestStoreServer(t *testing.T) testStoreServer {
 	}
 	id := strings.TrimSpace(string(out))
 	t.Cleanup(func() {
-		if out, err := exec.Command("docker", "rm", "-f", id).CombinedOutput(); err != nil {
+		// Forced removal also needs -v to delete the image's anonymous data volume.
+		if out, err := exec.Command("docker", "rm", "-f", "-v", id).CombinedOutput(); err != nil {
 			t.Errorf("remove %s: %v: %s", image, err, out)
 		}
 	})
@@ -116,4 +121,105 @@ func (s testStoreServer) create(t *testing.T, name string) *sql.DB {
 		crashExec(t, s.admin, "CREATE DATABASE "+name)
 	}
 	return s.open(t, s.dsn(name, false))
+}
+
+// Parent and both child processes use the same pair of databases. Only
+// store-receipt puts the order in the installation transaction itself.
+type crashDatabases struct {
+	testStoreServer
+	store, sales string
+}
+
+func (s testStoreServer) databases(dir, window string) crashDatabases {
+	suffix := strings.ReplaceAll(window, "-", "_")
+	d := crashDatabases{s, "inst_" + suffix, "sales_" + suffix}
+	if s.kind == "sqlite" {
+		d.store, d.sales = filepath.Join(dir, "installation"), filepath.Join(dir, "sales")
+	}
+	if window == "store-receipt" {
+		d.sales = d.store
+	}
+	return d
+}
+
+func (d crashDatabases) provision(t *testing.T, window string) (*sql.DB, *sql.DB) {
+	t.Helper()
+	db := d.create(t, d.store)
+	sales := db
+	if d.sales != d.store {
+		sales = d.create(t, d.sales)
+	}
+	id := map[string]string{"sqlite": "INTEGER", "postgres": "SERIAL", "mysql": "INTEGER AUTO_INCREMENT", "mariadb": "INTEGER AUTO_INCREMENT"}[d.kind]
+	crashExec(t, sales, "CREATE TABLE sales_orders(id "+id+" PRIMARY KEY,status TEXT NOT NULL)")
+	if window == "unconfirmed-write" {
+		// The source permits the order but cannot provision a receipt.
+		switch d.kind {
+		case "sqlite":
+			crashExec(t, sales, "CREATE VIEW _graphjin_chat_receipts AS SELECT 1 AS unrelated")
+		case "postgres":
+			crashExec(t, sales, "CREATE ROLE sales_writer LOGIN PASSWORD 'crash-test'",
+				"GRANT SELECT,INSERT ON sales_orders TO sales_writer",
+				"GRANT USAGE,SELECT ON SEQUENCE sales_orders_id_seq TO sales_writer")
+		default:
+			crashExec(t, sales, "CREATE USER 'sales_writer'@'%' IDENTIFIED BY 'crash-test'",
+				"GRANT SELECT,INSERT ON "+d.sales+".sales_orders TO 'sales_writer'@'%'")
+		}
+	}
+	return db, sales
+}
+
+func (d crashDatabases) source(name, dsn string) core.SourceConfig {
+	src := core.SourceConfig{Name: name, Kind: "database", Type: d.kind, Access: core.SourceAccessConfig{Read: core.AccessModeAuthenticated, Write: core.AccessModeAuthenticated}}
+	if d.kind == "sqlite" {
+		src.Path = dsn
+	} else {
+		src.ConnString = dsn
+	}
+	return src
+}
+
+func (d crashDatabases) query(q string) string {
+	for _, name := range []string{"threads", "runs", "messages", "run_events", chatCleanupTable, "chat_receipts"} {
+		q = strings.ReplaceAll(q, "{"+name+"}", artifactTableName(d.kind, defaultStoreSchema, name))
+	}
+	return (&sqlAuthStore{dbType: d.kind}).q(q)
+}
+
+// A server can finish a statement even after its client dies. Pause before
+// handing the acknowledgement to the installation driver, after the source
+// DELETE has committed. The parent independently checks both databases.
+// Only the cleanup child uses this connector. SQLite uses a real trigger.
+type crashAckConnector struct {
+	base    driver.Driver
+	dsn     string
+	fixture crashFixture
+}
+
+func (c crashAckConnector) Driver() driver.Driver { return c.base }
+func (c crashAckConnector) Connect(_ context.Context) (driver.Conn, error) {
+	conn, err := c.base.Open(c.dsn)
+	if err != nil {
+		return nil, err
+	}
+	return crashAckConn{conn, c.fixture}, nil
+}
+
+type crashAckConn struct {
+	driver.Conn
+	fixture crashFixture
+}
+
+func (c crashAckConn) before(q string) {
+	if strings.Contains(q, chatCleanupTable) && strings.Contains(strings.ToUpper(q), "DELETE FROM") {
+		c.fixture.mark("ack", c.fixture.replica)
+		c.fixture.block("cleanup")
+	}
+}
+func (c crashAckConn) ExecContext(ctx context.Context, q string, args []driver.NamedValue) (driver.Result, error) {
+	c.before(q)
+	return c.Conn.(driver.ExecerContext).ExecContext(ctx, q, args)
+}
+func (c crashAckConn) QueryContext(ctx context.Context, q string, args []driver.NamedValue) (driver.Rows, error) {
+	c.before(q)
+	return c.Conn.(driver.QueryerContext).QueryContext(ctx, q, args)
 }

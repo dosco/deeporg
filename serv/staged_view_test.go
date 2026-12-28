@@ -63,6 +63,7 @@ var stagedViewFields = map[string]string{
 	"mcpHTTP":              "fresh",
 	"watchCoordMu":         "fresh",
 	"watchCoord":           "copy",
+	"dispatch":             "fresh", // Only the live service owns the workers and Redis client.
 	"watchSnoozeMu":        "fresh",
 	"watchSnoozeLastSweep": "fresh",
 	"discoveryBgMu":        "fresh",

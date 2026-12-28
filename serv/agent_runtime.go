@@ -200,14 +200,10 @@ func (r leadRunner) Run(ctx context.Context, req gjagent.Request) (gjagent.Respo
 			}
 			attached["published_metric"] = metric
 		}
-		return worker.Run(ctx, gjagent.Request{
-			Context:            attached,
-			Instruction:        d.Question,
-			Namespace:          req.Namespace,
-			Capabilities:       req.Capabilities,
-			Observer:           d.Observer,
-			PrefetchCatalogIDs: req.PrefetchCatalogIDs,
-			ObservedRows:       req.ObservedRows,
+		ctx = context.WithValue(ctx, auditDelegateKey{}, d.Index)
+		return checkpointWorker(ctx, d, worker, gjagent.Request{
+			Context: attached, Instruction: d.Question, Namespace: req.Namespace, Capabilities: req.Capabilities,
+			Observer: d.Observer, PrefetchCatalogIDs: req.PrefetchCatalogIDs, ObservedRows: req.ObservedRows,
 		})
 	}
 	lead, err := gjagent.NewLead(r.conf, delegate, r.opts...)
@@ -301,6 +297,10 @@ func (r *serviceAgentRuntime) agentCatalogSnapshot(ctx context.Context) (*core.C
 }
 
 func (r *serviceAgentRuntime) GraphQLHelp(ctx context.Context, args map[string]any) (any, error) {
+	return gjagent.Checkpoint(ctx, "GraphQLHelp", args, false, func() (any, error) { return r.graphQLHelp(ctx, args) })
+}
+
+func (r *serviceAgentRuntime) graphQLHelp(ctx context.Context, args map[string]any) (any, error) {
 	if err := r.requireCatalogAccess(ctx); err != nil {
 		return nil, err
 	}
@@ -343,6 +343,10 @@ func (r *serviceAgentRuntime) GraphQLHelp(ctx context.Context, args map[string]a
 }
 
 func (r *serviceAgentRuntime) QueryCatalog(ctx context.Context, args map[string]any) (any, error) {
+	return gjagent.Checkpoint(ctx, "QueryCatalog", args, false, func() (any, error) { return r.queryCatalog(ctx, args) })
+}
+
+func (r *serviceAgentRuntime) queryCatalog(ctx context.Context, args map[string]any) (any, error) {
 	if err := r.requireCatalogAccess(ctx); err != nil {
 		return nil, err
 	}
@@ -585,7 +589,7 @@ func agentCatalogDetailResult(snap *core.CatalogSnapshot, ids []string) agentCat
 }
 
 func (r *serviceAgentRuntime) ValidateWhereClause(ctx context.Context, args map[string]any) (any, error) {
-	return r.base.ValidateWhereClause(ctx, args)
+	return gjagent.Checkpoint(ctx, "validateWhere", args, false, func() (any, error) { return r.base.ValidateWhereClause(ctx, args) })
 }
 
 // ExecuteGraphQL runs through the service-level mutation kill switch before
@@ -599,7 +603,9 @@ func (r *serviceAgentRuntime) ExecuteGraphQL(ctx context.Context, args map[strin
 			return nil, fmt.Errorf("mutations are not allowed. Enable allow_mutations in config")
 		}
 	}
-	out, err := r.base.ExecuteGraphQL(ctx, args)
+	out, err := gjagent.CheckpointContext(ctx, "graphql", args, true, func(ctx context.Context) (any, error) {
+		return r.base.ExecuteGraphQL(ctx, args)
+	})
 	if err != nil {
 		return out, err
 	}

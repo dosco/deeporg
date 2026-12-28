@@ -170,7 +170,13 @@ func (s *graphjinService) processPendingWatchDeliveries(ctx context.Context) err
 			break
 		}
 		processed++
-		if err := s.processWatchDeliveryRow(ctx, row); err != nil {
+		var deliveryErr error
+		if s.queuedBackground() {
+			deliveryErr = s.liveService().dispatch.enqueue(ctx, watchDeliveryRef(row), time.Time{})
+		} else {
+			deliveryErr = s.processWatchDeliveryRow(ctx, row)
+		}
+		if err := deliveryErr; err != nil {
 			s.recordWatchRunnerError("deliver watch event", err, map[string]any{"event_id": stringMapValue(row, "id")})
 			if firstErr == nil {
 				firstErr = err
@@ -630,7 +636,23 @@ func (s *graphjinService) processWatchDeliveryRow(ctx context.Context, row map[s
 		def.ActionApproved = true
 		def.WorkflowSourceHash = proposal.WorkflowSourceHash
 	}
+	// After this point the destination may have accepted an external effect.
+	// A stale pre-dispatch claim is safe to retry. A stale send is ambiguous.
+	if eventAction && eventDelivery.Kind != "inbox" {
+		sending := "sending:" + taskRandomHex()[:24]
+		if _, err := s.internalStoreRows(ctx, s.storeQuery("watch_events", "id").Where(gql.Eq("id", event.ID), gql.Eq("delivery_status", event.claim)).Update(map[string]any{"delivery_status": sending, "updated_at": storeNow()})); err != nil {
+			return err
+		}
+		current, err := s.internalWatchEventStoreRow(ctx, event.ID)
+		if err != nil || stringMapValue(current, "delivery_status") != sending {
+			return err
+		}
+		event.claim = sending
+	}
 	receipt, attempts, err := s.deliverWatchEvent(ctx, def, event)
+	if errors.Is(err, errChatUnavailable) {
+		return err
+	}
 	if err != nil {
 		if receipt == nil {
 			receipt = map[string]any{}
@@ -707,7 +729,9 @@ func (s *graphjinService) deliverWatchEvent(ctx context.Context, def watchRuntim
 		if err == nil {
 			return receipt, attempts, nil
 		}
-		if attempt == watchDeliveryMaxAttempts {
+		// The HTTP peer or workflow may have committed before losing its
+		// response. A durable delivery must never resend that ambiguous effect.
+		if s.queuedBackground() || attempt == watchDeliveryMaxAttempts {
 			break
 		}
 		if err := sleepContext(ctx, time.Duration(attempt)*100*time.Millisecond); err != nil {
@@ -1289,4 +1313,54 @@ func sleepContext(ctx context.Context, d time.Duration) error {
 	case <-timer.C:
 		return nil
 	}
+}
+
+// Recover work lost after the SQL claim, even if Redis lost the delivery.
+// A late claimant cannot cross the send boundary after its claim is reset.
+// An interrupted webhook, workflow or routine needs destination verification.
+func (s *graphjinService) recoverWatchClaims(ctx context.Context, now time.Time) error {
+	for _, phase := range []string{"claimed:", "sending:"} {
+		stale := now.Add(-time.Minute)
+		if phase == "sending:" {
+			stale = now.Add(-max(15*time.Minute, time.Duration(agentConfigFromService(s.conf()).TurnSeconds())*time.Second+time.Minute))
+		}
+		rows, err := s.internalStoreRows(ctx, s.storeQuery("watch_events", watchEventStoreFields).Where(gql.Like("delivery_status", phase+"%"), gql.Lt("updated_at", stale.Format(time.RFC3339))).Limit(watchDeliveryBatchSize))
+		if err != nil {
+			return err
+		}
+		for _, row := range rows {
+			event := watchDeliveryEventFromRow(row)
+			event.claim = stringMapValue(row, "delivery_status")
+			if phase == "sending:" {
+				if delivery, ok, e := parseWatchDeliveryConfig(event.DeliveryJSON); e == nil && ok && delivery.Kind == "agent" && s.threadsEnabled() {
+					runID := watchRoutineRunID(event.ID)
+					run, e := s.runStoreRow(ctx, runID)
+					if e != nil {
+						return e
+					}
+					if run != nil && !runIsTerminal(stringMapValue(run, "status")) {
+						continue
+					}
+					if run != nil && stringMapValue(run, "status") == runStatusDone {
+						receipt := map[string]any{"kind": "agent", "status": "delivered", "thread_id": stringMapValue(run, "thread_id"), "run_id": runID}
+						if e := s.completeWatchDelivery(ctx, event, "delivered", 1, receipt); e != nil {
+							return e
+						}
+						if delivery.Agent.Once {
+							s.retireFollowUpWatch(ctx, event.WatchID)
+						}
+						continue
+					}
+				}
+				if err := s.completeWatchDelivery(ctx, event, "failed", 0, map[string]any{"status": "failed", "error": "Delivery was interrupted. Check the destination before retrying."}); err != nil {
+					return err
+				}
+			} else {
+				if _, err := s.internalStoreRows(ctx, s.storeQuery("watch_events", "id").Where(gql.Eq("id", event.ID), gql.Eq("delivery_status", event.claim)).Update(map[string]any{"delivery_status": "pending", "updated_at": now.Format(time.RFC3339)})); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	return nil
 }

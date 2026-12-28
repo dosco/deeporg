@@ -168,7 +168,9 @@ func newAuthLoginServiceWithStore(ctx context.Context, conf *Config, store authS
 		oauthCodes:         map[string]*mcpOAuthCode{},
 		oauthRefreshTokens: map[string]*mcpOAuthRefreshToken{},
 	}
-	go as.gc(ctx)
+	if _, shared := store.(*sqlAuthStore); !shared || taskQueueURL(conf) == "" {
+		go as.gc(ctx)
+	}
 	return as, nil
 }
 

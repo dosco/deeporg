@@ -340,3 +340,17 @@ func makeSet(list []string) map[string]struct{} {
 	}
 	return m
 }
+
+// SharedReadRule checks the effective query operation, even if the table is
+// visible in discovery. Only accept the exact generated account predicate.
+// Other filters can depend on the person, session, or live business data.
+func (co *Compiler) SharedReadRule(role, schema, table, accountFilter string, functions bool) (accountOnly, allowed bool) {
+	rule := co.getRole(role, schema, table, table)
+	if rule.isBlocked(QTQuery) || functions && rule.isFuncsBlocked() || rule.query.limit > 0 {
+		return false, false
+	}
+	if rule.query.fil == nil || rule.query.fil.Op == OpNop {
+		return false, rule.query.filKey == ""
+	}
+	return true, accountFilter != "" && rule.query.filKey == accountFilter
+}

@@ -516,7 +516,7 @@ func (s *graphjinService) ensureStoreTables() error {
 	if s.budgetsEnabled() {
 		groups = append(groups, "usage")
 	}
-	if s.keyedStoreInUse() {
+	if s.keyedStoreInUse() || s.threadsEnabled() && s.liveService().dispatch != nil {
 		groups = append(groups, "auth")
 	}
 	if s.threadsEnabled() {

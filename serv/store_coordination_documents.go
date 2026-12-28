@@ -59,7 +59,7 @@ var privateSaveStep = mustStoreRows(gql.Rows(authCols).
 var privateClaimThread = mustStoreRows(gql.Rows(colThreads).
 	Where(
 		gql.Match(colThreads.ID, "eq", gql.Param("v6")), gql.Match(colThreads.ActiveRunID, "eq", ""),
-		gql.Match(colThreads.Status, "eq", "open"),
+		gql.Match(colThreads.Status, "eq", "open"), gql.Match(colThreads.Profile, "eq", gql.Param("v7")),
 	).
 	Update(
 		rowParams(colThreads.ActiveRunID, colThreads.UpdatedAt, colThreads.LastSeenAt, colThreads.LastMessageAt)...,
