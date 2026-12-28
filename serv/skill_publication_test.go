@@ -26,7 +26,6 @@ func TestWorkspaceSkillPublication(t *testing.T) {
 		c.Core.Identity.RoleClaims = []string{"role"}
 		c.Core.Identity.AdminRoles = []string{"admin"}
 		c.Serv.Auth = Auth{Type: "jwt", JWT: JWTConfig{Secret: accountsTestSecret}}
-		c.Agent.Enabled, c.Agent.Lead.Enabled = true, true
 		c.Core.Threads = core.ThreadsConfig{Enabled: true, MaxPerOwner: 20}
 		c.Memory.Enabled = true
 	})

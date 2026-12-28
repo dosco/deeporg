@@ -163,17 +163,15 @@ func (h artifactControlPlane) upsertSkill(ctx context.Context, root core.Managed
 }
 
 func (s *graphjinService) updatePublicationRevision(ctx context.Context, row map[string]any, expected int64) error {
-	db, dbType, table, ok := s.artifactDB()
+	db, dbType, _, ok := s.artifactDB()
 	if !ok {
 		return errSkillNotFound
 	}
-	query := `UPDATE ` + table + ` SET name=?,content=?,metadata_json=?,content_hash=?,visibility=?,status=?,tier=?,
-		approved_by=?,approved_at=?,revision=revision+1,updated_at=? WHERE id=? AND kind=? AND revision=?`
 	updatedAt := row["updated_at"]
 	if dbType == "postgres" || dbType == "" {
 		updatedAt, _ = time.Parse(time.RFC3339Nano, stringMapValue(row, "updated_at"))
 	}
-	result, err := s.internalStoreExec(ctx, db, dbType, (&sqlAuthStore{dbType: dbType}).q(query), row["name"], row["content"], row["metadata_json"],
+	result, err := s.internalStoreExec(ctx, db, dbType, skillUpdate, row["name"], row["content"], row["metadata_json"],
 		row["content_hash"], row["visibility"], row["status"], row["tier"], row["approved_by"], row["approved_at"], updatedAt, row["id"], row["kind"], expected)
 	if err != nil {
 		return err

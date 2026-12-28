@@ -14,6 +14,7 @@ import (
 
 	gjagent "github.com/dosco/graphjin/agent/v4"
 	"github.com/dosco/graphjin/core/v4"
+	"github.com/dosco/graphjin/core/v4/gql"
 )
 
 const profileDefaultsTable = "agent_profile_defaults"
@@ -41,8 +42,8 @@ func (s *graphjinService) profileSkills(ctx context.Context, ids []string, publi
 	if !s.skillsEnabled() || !s.nativeSystemRootAccess(ctx, artifactsRootTable, systemActionRead) || !core.SourceAccessStillCurrent(ctx) {
 		return nil, errProfileSkillUnavailable
 	}
-	rows, err := s.internalStoreAllRows(ctx, "artifacts",
-		`where: { kind: { eq: "skill" }, id: { in: $ids } }`, artifactStoreFields, map[string]any{"ids": ids})
+	rows, err := s.internalStoreAllRows(ctx, s.storeQuery("artifacts", artifactStoreFields).
+		Where(gql.Eq("kind", artifactKindSkill), gql.In("id", ids)))
 	if err != nil {
 		return nil, err
 	}
@@ -85,7 +86,7 @@ func (s *graphjinService) profileSkills(ctx context.Context, ids []string, publi
 	return out, nil
 }
 
-func (d *workspaceDirectory) checkProfileSkillCoverage(ctx context.Context, tx *sql.Tx, table, raw string, targets []skillAudience) error {
+func (d *workspaceDirectory) checkProfileSkillCoverage(ctx context.Context, tx *sql.Tx, raw string, targets []skillAudience) error {
 	var meta profileMetadata
 	if raw != "" {
 		if err := json.Unmarshal([]byte(raw), &meta); err != nil {
@@ -98,8 +99,7 @@ func (d *workspaceDirectory) checkProfileSkillCoverage(ctx context.Context, tx *
 	for _, id := range meta.SkillIDs {
 		var revision int64
 		var visibility, account string
-		err := tx.QueryRowContext(ctx, d.bind(`SELECT revision,visibility,account_id FROM `+table+
-			` WHERE id=? AND kind='skill' AND tier='approved'`), id).Scan(&revision, &visibility, &account)
+		err := d.statement(pinnedSkill).Row(ctx, tx, id).Scan(&revision, &visibility, &account)
 		if errors.Is(err, sql.ErrNoRows) {
 			return errProfileSkillAudience
 		}
@@ -146,9 +146,9 @@ func (s *graphjinService) profileDefault(ctx context.Context) (string, error) {
 	if !s.profilesEnabled() || !ok {
 		return "", nil
 	}
-	table := artifactTableName(kind, s.conf().Core.EffectiveArtifactsConfig().Schema, profileDefaultsTable)
+	schema := s.conf().Core.EffectiveArtifactsConfig().Schema
 	var id string
-	err := db.QueryRowContext(ctx, (&sqlAuthStore{dbType: kind}).q("SELECT profile_id FROM "+table+" WHERE id=?"), profileDefaultKey(ctx)).Scan(&id)
+	err := storeStatement(kind, schema, getBotDefault).Row(ctx, db, profileDefaultKey(ctx)).Scan(&id)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", nil
 	}
@@ -172,17 +172,21 @@ func (s *graphjinService) storeProfileDefault(ctx context.Context, id string) er
 	if !ok || !core.SourceAccessStillCurrent(ctx) {
 		return errProfileNotFound
 	}
-	table := artifactTableName(kind, s.conf().Core.EffectiveArtifactsConfig().Schema, profileDefaultsTable)
-	bind := (&sqlAuthStore{dbType: kind}).q
+	key := profileDefaultKey(ctx)
 	if id == "" {
-		_, err := s.internalStoreExec(ctx, db, kind, bind("DELETE FROM "+table+" WHERE id=?"), profileDefaultKey(ctx))
+		_, err := s.internalStoreExec(ctx, db, kind, clearBotDefault, key)
 		return err
 	}
-	query := "INSERT INTO " + table + " (id,profile_id) VALUES (?,?) ON CONFLICT (id) DO UPDATE SET profile_id=excluded.profile_id"
-	if kind == "mysql" || kind == "mariadb" {
-		query = "INSERT INTO " + table + " (id,profile_id) VALUES (?,?) ON DUPLICATE KEY UPDATE profile_id=VALUES(profile_id)"
-	}
-	_, err := s.internalStoreExec(ctx, db, kind, bind(query), profileDefaultKey(ctx), id)
+	schema := s.conf().Core.EffectiveArtifactsConfig().Schema
+	_, err := storeWithBusyRetry(ctx, kind, func() (struct{}, error) {
+		return struct{}{}, storeTransaction(ctx, db, kind, func(tx *sql.Tx) error {
+			if _, err := storeStatement(kind, schema, insertBotDefault).Exec(ctx, tx, key, id); err != nil {
+				return err
+			}
+			_, err := storeStatement(kind, schema, updateBotDefault).Exec(ctx, tx, key, id)
+			return err
+		})
+	})
 	return err
 }
 
@@ -301,14 +305,12 @@ func (s *graphjinService) botMetadata(ctx context.Context, input map[string]any,
 // A proposed update has its own private row. Promote only the reviewed
 // revision and keep existing threads and defaults bound to the live ID.
 func (d *workspaceDirectory) promoteBotDraft(ctx context.Context, tx *sql.Tx, member workspaceMembership, installation bool, change skillPublicationChange, target, base string, updated any, approvedAt string) error {
-	table := d.table("artifacts")
 	version, err := strconv.ParseInt(base, 10, 64)
 	if err != nil || version < 1 {
 		return errSkillChanged
 	}
 	var owner, visibility, author, name, content, metadata, contentHash string
-	err = tx.QueryRowContext(ctx, d.bind(`SELECT owner_id,visibility FROM `+table+` WHERE id=? AND account_id=? AND kind='agent_profile' AND
-		tier='approved' AND revision=? AND target_ref=''`), target, member.account(), version).Scan(&owner, &visibility)
+	err = d.statement(publishedBot).Row(ctx, tx, target, member.account(), version).Scan(&owner, &visibility)
 	if errors.Is(err, sql.ErrNoRows) {
 		return errSkillChanged
 	}
@@ -326,8 +328,7 @@ func (d *workspaceDirectory) promoteBotDraft(ctx context.Context, tx *sql.Tx, me
 			}
 		}
 	}
-	err = tx.QueryRowContext(ctx, d.bind(`SELECT owner_id,name,content,metadata_json,content_hash FROM `+table+` WHERE id=? AND revision=? AND target_ref=?`),
-		change.ID, change.Revision, target).Scan(&author, &name, &content, &metadata, &contentHash)
+	err = d.statement(readBotDraft).Row(ctx, tx, change.ID, change.Revision, target).Scan(&author, &name, &content, &metadata, &contentHash)
 	if errors.Is(err, sql.ErrNoRows) {
 		return errSkillChanged
 	}
@@ -342,8 +343,7 @@ func (d *workspaceDirectory) promoteBotDraft(ctx context.Context, tx *sql.Tx, me
 			return errSkillNotFound
 		}
 		contributor := workspaceMembership{ID: member.ID, MembershipID: mid}
-		err := tx.QueryRowContext(ctx, d.bind(`SELECT role FROM {members} WHERE id=? AND account_id=? AND active=1`),
-			mid, member.ID).Scan(&contributor.Role)
+		err := d.statement(botContributorRole).Row(ctx, tx, mid, member.ID).Scan(&contributor.Role)
 		if errors.Is(err, sql.ErrNoRows) {
 			return errSkillNotFound
 		}
@@ -360,16 +360,14 @@ func (d *workspaceDirectory) promoteBotDraft(ctx context.Context, tx *sql.Tx, me
 			return errSkillNotFound
 		}
 	}
-	res, err := tx.ExecContext(ctx, d.bind(`UPDATE `+table+` SET name=?, content=?, metadata_json=?, content_hash=?,
-		visibility='user', approved_by=?, approved_at=?, updated_at=?, revision=revision+1
-		WHERE id=? AND revision=? AND tier='approved'`), name, content, metadata, contentHash, member.owner(), approvedAt, updated, target, version)
+	res, err := d.statement(publishBotDraft).Exec(ctx, tx, name, content, metadata, contentHash, member.owner(), approvedAt, updated, target, version)
 	if err != nil {
 		return err
 	}
 	if n, err := res.RowsAffected(); err != nil || n != 1 {
 		return errSkillChanged
 	}
-	res, err = tx.ExecContext(ctx, d.bind(`DELETE FROM `+table+` WHERE id=? AND revision=? AND target_ref=?`), change.ID, change.Revision, target)
+	res, err = d.statement(deleteBotDraft).Exec(ctx, tx, change.ID, change.Revision, target)
 	if err != nil {
 		return err
 	}

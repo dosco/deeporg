@@ -362,7 +362,7 @@ func (s *fakeLeadStore) Remember(_ context.Context, content string) (MemoryDoc, 
 }
 
 func TestLeadResolvesSharedSkillsWithDuplicateNamesByID(t *testing.T) {
-	source := leadSkillSource{docs: []SkillDoc{
+	source := leadSkillSource{run: &leadRun{}, docs: []SkillDoc{
 		{ID: "skill:finance", Name: "Weekly review"},
 		{ID: "skill:ops", Name: "Weekly Review"},
 	}}
@@ -371,6 +371,14 @@ func TestLeadResolvesSharedSkillsWithDuplicateNamesByID(t *testing.T) {
 	}
 	if doc, found := source.find("skill:ops"); !found || doc.ID != "skill:ops" {
 		t.Fatalf("could not resolve the exact skill: %+v", doc)
+	}
+	for range 2 {
+		if got := source.load([]ax.Value{"skill:ops", "skill:finance"}); len(got) != 2 {
+			t.Fatalf("expected both skills on each load, got %v", got)
+		}
+	}
+	if got := source.run.loadedSkills; len(got) != 2 || got[0].ID != "skill:ops" || got[1].ID != "skill:finance" {
+		t.Fatalf("expected one usage per skill ID, got %+v", got)
 	}
 }
 

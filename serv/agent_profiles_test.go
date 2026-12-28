@@ -14,6 +14,7 @@ import (
 
 	gjagent "github.com/dosco/graphjin/agent/v4"
 	"github.com/dosco/graphjin/core/v4"
+	"github.com/dosco/graphjin/core/v4/gql"
 )
 
 func profileUserCtx(userID, accountID string) context.Context {
@@ -69,8 +70,8 @@ func TestAgentProfileScopingOwnerTeammateOtherAccount(t *testing.T) {
 		t.Fatal("profile owner shared without approval")
 	}
 	// The account-wide shares stored before bot approvals remain readable.
-	if _, err := svc.internalStoreMutationRows(alice, "artifacts", `where: { id: { eq: $id } }, update: { tier: "approved", visibility: "account" }`, "id",
-		map[string]any{"id": id}); err != nil {
+	if _, err := svc.internalStoreRows(alice, svc.storeQuery("artifacts", "id").Where(gql.Eq("id", id)).
+		Update(map[string]any{"tier": "approved", "visibility": "account"})); err != nil {
 		t.Fatalf("seed a legacy share: %v", err)
 	}
 	if !visible(alice) || !visible(bob) || visible(carol) {

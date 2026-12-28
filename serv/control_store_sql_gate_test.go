@@ -116,7 +116,7 @@ func TestStoreGraphQLDocuments(t *testing.T) {
 			kinds = kinds[:1]
 		}
 		for _, kind := range kinds {
-			if kind == "sqlite" && doc == authGetLocked {
+			if kind == "sqlite" && (doc == authGetLocked || doc == lockBotForMemory) {
 				continue // SQLite locks the transaction instead.
 			}
 			if (kind == "mysql" || kind == "mariadb") && doc == wsAuditReturning {

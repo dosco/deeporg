@@ -17,8 +17,8 @@ const botMemoryTable = "bot_memories"
 type botMemoryKey struct{}
 
 type botMemoryScope struct {
-	db                               *sql.DB
-	kind, table, account, owner, bot string
+	db                                *sql.DB
+	kind, schema, account, owner, bot string
 }
 
 func (s *graphjinService) botMemoryScope(ctx context.Context, bot, action string) (botMemoryScope, error) {
@@ -36,8 +36,8 @@ func (s *graphjinService) botMemoryScope(ctx context.Context, bot, action string
 	if err := s.selectableProfile(ctx, bot); err != nil {
 		return botMemoryScope{}, err
 	}
-	table := artifactTableName(kind, s.conf().Core.EffectiveArtifactsConfig().Schema, botMemoryTable)
-	return botMemoryScope{db, kind, table, workAccountID(ctx), owner, bot}, nil
+	schema := s.conf().Core.EffectiveArtifactsConfig().Schema
+	return botMemoryScope{db, kind, schema, workAccountID(ctx), owner, bot}, nil
 }
 
 func (s *graphjinService) botMemories(ctx context.Context, bot string) ([]map[string]any, error) {
@@ -45,8 +45,7 @@ func (s *graphjinService) botMemories(ctx context.Context, bot string) ([]map[st
 	if err != nil {
 		return nil, err
 	}
-	query := "SELECT id,content,updated_at FROM " + scope.table + " WHERE account_id=? AND owner_id=? AND bot_id=? ORDER BY updated_at DESC LIMIT 100"
-	rows, err := scope.db.QueryContext(ctx, (&sqlAuthStore{dbType: scope.kind}).q(query), scope.account, scope.owner, scope.bot)
+	rows, err := storeStatement(scope.kind, scope.schema, listBotMemories).Query(ctx, scope.db, scope.account, scope.owner, scope.bot)
 	if err != nil {
 		return nil, err
 	}
@@ -72,15 +71,31 @@ func (s *graphjinService) saveBotMemory(ctx context.Context, bot, content string
 		return gjagent.MemoryDoc{}, err
 	}
 	doc := gjagent.MemoryDoc{ID: "bm_" + taskRandomHex(), Content: content}
-	query := "INSERT INTO " + scope.table + ` (account_id, owner_id, bot_id, id, content, updated_at)
-		SELECT ?,?,?,?,?,? WHERE (SELECT COUNT(*) FROM ` + scope.table + ` WHERE account_id=? AND owner_id=? AND bot_id=?) < 100`
-	result, err := s.internalStoreExec(ctx, scope.db, scope.kind, (&sqlAuthStore{dbType: scope.kind}).q(query),
-		scope.account, scope.owner, scope.bot, doc.ID, content, storeNow(), scope.account, scope.owner, scope.bot)
+	// Serialize the quota check with the insert. SQLite retries the entire
+	// transaction on a conflicting writer instead of taking a row lock.
+	_, err = storeWithBusyRetry(ctx, scope.kind, func() (struct{}, error) {
+		return struct{}{}, storeTransaction(ctx, scope.db, scope.kind, func(tx *sql.Tx) error {
+			lock := lockBotForMemory
+			if normalizeDBType(scope.kind) == "sqlite" {
+				lock = checkBotForMemory
+			}
+			var id string
+			if err := storeStatement(scope.kind, scope.schema, lock).Row(ctx, tx, scope.bot).Scan(&id); err != nil {
+				return err
+			}
+			var count int
+			if err := storeStatement(scope.kind, scope.schema, countBotMemories).Row(ctx, tx, scope.account, scope.owner, scope.bot).Scan(&count); err != nil {
+				return err
+			}
+			if count >= 100 {
+				return errors.New("remove an older bot memory before adding another")
+			}
+			_, err := storeStatement(scope.kind, scope.schema, insertBotMemory).Exec(ctx, tx, scope.account, scope.owner, scope.bot, doc.ID, content, storeNow())
+			return err
+		})
+	})
 	if err != nil {
 		return gjagent.MemoryDoc{}, err
-	}
-	if n, err := result.RowsAffected(); err != nil || n != 1 {
-		return gjagent.MemoryDoc{}, errors.New("remove an older bot memory before adding another")
 	}
 	return doc, nil
 }
@@ -90,8 +105,7 @@ func (s *graphjinService) forgetBotMemory(ctx context.Context, bot, id string) e
 	if err != nil {
 		return err
 	}
-	query := "DELETE FROM " + scope.table + " WHERE account_id=? AND owner_id=? AND bot_id=? AND id=?"
-	_, err = s.internalStoreExec(ctx, scope.db, scope.kind, (&sqlAuthStore{dbType: scope.kind}).q(query),
+	_, err = s.internalStoreExec(ctx, scope.db, scope.kind, deleteBotMemory,
 		scope.account, scope.owner, scope.bot, id)
 	return err
 }

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/dosco/graphjin/core/v4"
+	"github.com/dosco/graphjin/core/v4/gql"
 )
 
 const (
@@ -106,11 +107,7 @@ func (s *graphjinService) visibleArtifactPublications(ctx context.Context) (map[
 	}
 	scope := workspaceScope(ctx)
 	return storeWithBusyRetry(ctx, d.dbType, func() (map[string]publicationGrant, error) {
-		rows, err := d.db.QueryContext(ctx, d.bind(`SELECT a.skill_id, a.revision, a.label_id FROM {skillAudiences} a
-			JOIN {members} m ON m.account_id=a.account_id
-			LEFT JOIN {access} p ON p.account_id=a.account_id
-			WHERE m.id=? AND m.account_id=? AND m.active=1 AND m.role=? AND COALESCE(p.version,'0')=?
-			AND (a.label_id='' OR a.label_id=?)`), member.MembershipID, member.ID, member.Role, scope.version, scope.label)
+		rows, err := d.statement(privateVisibleSkills).Query(ctx, d.db, member.MembershipID, member.ID, member.Role, scope.version, scope.label)
 		if err != nil {
 			return nil, err
 		}
@@ -132,9 +129,8 @@ func (s *graphjinService) visibleArtifactPublications(ctx context.Context) (map[
 }
 
 func (s *graphjinService) legacyPublicationRevisions(ctx context.Context) map[string]int64 {
-	rows, err := s.internalStoreAllRows(ctx, "artifacts",
-		`where: { kind: { in: ["skill", "agent_profile"] }, visibility: { eq: "account" }, account_id: { eq: $account } }`,
-		"id revision", map[string]any{"account": workAccountID(ctx)})
+	rows, err := s.internalStoreAllRows(ctx, s.storeQuery("artifacts", "id revision").
+		Where(gql.In("kind", []string{artifactKindSkill, artifactKindAgentProfile}), gql.Eq("visibility", "account"), gql.Eq("account_id", workAccountID(ctx))))
 	if err != nil {
 		return nil
 	}
@@ -158,9 +154,8 @@ func (s *graphjinService) appendArtifactPublications(ctx context.Context, base [
 		delete(visible, id)
 	}
 	for ids := range slices.Chunk(slices.Sorted(maps.Keys(visible)), internalStorePageSize) {
-		rows, err := s.internalStoreAllRows(ctx, "artifacts",
-			`where: { kind: { in: ["skill", "agent_profile"] }, tier: { eq: "approved" }, id: { in: $ids } }`,
-			artifactStoreFields, map[string]any{"ids": ids})
+		rows, err := s.internalStoreAllRows(ctx, s.storeQuery("artifacts", artifactStoreFields).
+			Where(gql.In("kind", []string{artifactKindSkill, artifactKindAgentProfile}), gql.Eq("tier", "approved"), gql.In("id", ids)))
 		if err != nil {
 			return nil, err
 		}
@@ -180,8 +175,7 @@ func (s *graphjinService) appendArtifactPublications(ctx context.Context, base [
 }
 
 func (d *workspaceDirectory) skillAudiences(ctx context.Context, db accessQueryer, id string, revision int64) ([]skillAudience, error) {
-	return accessRows(ctx, db, d.bind(`SELECT account_id, label_id FROM {skillAudiences}
-		WHERE skill_id=? AND revision=? ORDER BY account_id,label_id`), func(row *sql.Rows) (skillAudience, error) {
+	return accessRows(ctx, db, d.statement(privateSkillAudience), func(row *sql.Rows) (skillAudience, error) {
 		var target skillAudience
 		err := row.Scan(&target.AccountID, &target.LabelID)
 		return target, err
@@ -189,14 +183,11 @@ func (d *workspaceDirectory) skillAudiences(ctx context.Context, db accessQuerye
 }
 
 func (d *workspaceDirectory) skillTargets(ctx context.Context, account int64, installation bool) ([]skillTargetAccount, error) {
-	where, args := " WHERE a.id=?", []any{account}
+	doc, args := privateAccountTargets, []any{account}
 	if installation {
-		where, args = "", nil
+		doc, args = privateAllTargets, nil
 	}
-	rows, err := d.db.QueryContext(ctx, d.bind(`SELECT a.id,a.name,COALESCE(p.version,'0'),
-		COALESCE(l.label_id,''),COALESCE(l.name,'') FROM {accounts} a
-		LEFT JOIN {access} p ON p.account_id=a.id
-		LEFT JOIN {labels} l ON l.account_id=a.id`+where+` ORDER BY a.name,a.id,l.name,l.label_id`), args...)
+	rows, err := d.statement(doc).Query(ctx, d.db, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -242,9 +233,8 @@ func (s *graphjinService) publicationManagement(ctx context.Context, member work
 	if err != nil {
 		return view, err
 	}
-	rows, err := s.internalStoreAllRows(ctx, "artifacts",
-		`where: { kind: { eq: $kind }, account_id: { eq: $account }, or: [{ status: { eq: "recommended" } }, { tier: { eq: "approved" } }] }`,
-		artifactStoreFields, map[string]any{"account": member.account(), "kind": kind})
+	rows, err := s.internalStoreAllRows(ctx, s.storeQuery("artifacts", artifactStoreFields).
+		Where(gql.Eq("kind", kind), gql.Eq("account_id", member.account()), gql.Or(gql.Eq("status", "recommended"), gql.Eq("tier", "approved"))))
 	if err != nil {
 		return view, err
 	}
@@ -327,7 +317,7 @@ func (s *graphjinService) changeArtifactPublication(ctx context.Context, member 
 	} else if len(change.Audiences) != 0 {
 		return errSkillAudience
 	}
-	table := d.table("artifacts")
+
 	_, err := storeWithBusyRetry(ctx, d.dbType, func() (struct{}, error) {
 		return struct{}{}, storeTransaction(ctx, d.db, d.dbType, func(tx *sql.Tx) error {
 			for _, id := range slices.Sorted(maps.Keys(accounts)) {
@@ -345,7 +335,7 @@ func (s *graphjinService) changeArtifactPublication(ctx context.Context, member 
 			if header.version != workspaceScope(ctx).version {
 				return errSkillChanged
 			}
-			return d.setArtifactPublication(ctx, tx, table, member, installation, publisher, kind, change)
+			return d.setArtifactPublication(ctx, tx, member, installation, publisher, kind, change)
 		})
 	})
 	if err != nil {
@@ -355,12 +345,11 @@ func (s *graphjinService) changeArtifactPublication(ctx context.Context, member 
 	return nil
 }
 
-func (d *workspaceDirectory) setArtifactPublication(ctx context.Context, tx *sql.Tx, table string, member workspaceMembership, installation, publisher bool, kind string, change skillPublicationChange) error {
+func (d *workspaceDirectory) setArtifactPublication(ctx context.Context, tx *sql.Tx, member workspaceMembership, installation, publisher bool, kind string, change skillPublicationChange) error {
 	var owner, status, tier, target, base string
 	var metadata sql.NullString
 	var revision int64
-	err := tx.QueryRowContext(ctx, d.bind(`SELECT owner_id,status,tier,revision,metadata_json,target_ref,catalog_revision FROM `+table+
-		` WHERE id=? AND kind=? AND account_id=?`), change.ID, kind, member.account()).Scan(&owner, &status, &tier, &revision, &metadata, &target, &base)
+	err := d.statement(privateSkillOwner).Row(ctx, tx, change.ID, kind, member.account()).Scan(&owner, &status, &tier, &revision, &metadata, &target, &base)
 	if errors.Is(err, sql.ErrNoRows) {
 		return errSkillNotFound
 	}
@@ -392,7 +381,7 @@ func (d *workspaceDirectory) setArtifactPublication(ctx context.Context, tx *sql
 			if !valid {
 				return errSkillNotFound
 			}
-			err := tx.QueryRowContext(ctx, d.bind(`SELECT active FROM {members} WHERE id=? AND account_id=? AND active=1`),
+			err := d.statement(privateCurrentAdmin).Row(ctx, tx,
 				ownerID, member.ID).Scan(&active)
 			if errors.Is(err, sql.ErrNoRows) {
 				return errSkillNotFound
@@ -405,7 +394,7 @@ func (d *workspaceDirectory) setArtifactPublication(ctx context.Context, tx *sql
 			return err
 		}
 		if kind == artifactKindAgentProfile {
-			if err := d.checkProfileSkillCoverage(ctx, tx, table, metadata.String, change.Audiences); err != nil {
+			if err := d.checkProfileSkillCoverage(ctx, tx, metadata.String, change.Audiences); err != nil {
 				return err
 			}
 		}
@@ -422,9 +411,7 @@ func (d *workspaceDirectory) setArtifactPublication(ctx context.Context, tx *sql
 	if kind == artifactKindAgentProfile && target != "" && change.Action == "publish" {
 		return d.promoteBotDraft(ctx, tx, member, installation, change, target, base, updatedAt, approvedAt)
 	}
-	result, err := tx.ExecContext(ctx, d.bind(`UPDATE `+table+`
-		SET visibility='user',status=?,tier=?,approved_by=?,approved_at=?,revision=revision+1,updated_at=?
-		WHERE id=? AND revision=?`), nextStatus, nextTier, approvedBy, approvedAt, updatedAt, change.ID, revision)
+	result, err := d.statement(privatePublishSkill).Exec(ctx, tx, nextStatus, nextTier, approvedBy, approvedAt, updatedAt, change.ID, revision)
 	if err != nil {
 		return err
 	}
@@ -438,11 +425,11 @@ func (d *workspaceDirectory) setArtifactPublication(ctx context.Context, tx *sql
 }
 
 func (d *workspaceDirectory) replaceAudience(ctx context.Context, tx *sql.Tx, id string, revision int64, audiences []skillAudience, updatedAt any) error {
-	if _, err := tx.ExecContext(ctx, d.bind(`DELETE FROM {skillAudiences} WHERE skill_id=?`), id); err != nil {
+	if _, err := d.statement(privateRemoveAudience).Exec(ctx, tx, id); err != nil {
 		return err
 	}
 	for _, target := range audiences {
-		if _, err := tx.ExecContext(ctx, d.bind(`INSERT INTO {skillAudiences} (account_id,label_id,skill_id,revision) VALUES (?,?,?,?)`),
+		if _, err := d.statement(privateInsertAudience).Exec(ctx, tx,
 			target.AccountID, target.LabelID, id, revision); err != nil {
 			return err
 		}
@@ -451,11 +438,10 @@ func (d *workspaceDirectory) replaceAudience(ctx context.Context, tx *sql.Tx, id
 }
 
 func (d *workspaceDirectory) bumpSkillStoreRevision(ctx context.Context, tx *sql.Tx, updatedAt any) error {
-	table := d.table("revisions")
-	if err := d.insertOnce(ctx, tx, `INSERT INTO `+table+` (domain,revision,updated_at) VALUES ('artifacts',0,?)`, "domain", updatedAt); err != nil {
+	if _, err := d.statement(privateInsertRevision).Exec(ctx, tx, updatedAt); err != nil {
 		return err
 	}
-	_, err := tx.ExecContext(ctx, d.bind(`UPDATE `+table+` SET revision=revision+1,updated_at=? WHERE domain='artifacts'`), updatedAt)
+	_, err := d.statement(privateBumpRevision).Exec(ctx, tx, updatedAt)
 	return err
 }
 
@@ -510,7 +496,7 @@ func (d *workspaceDirectory) checkSkillAudiences(ctx context.Context, tx *sql.Tx
 	for _, target := range targets {
 		var id int64
 		if target.LabelID == "" {
-			err := tx.QueryRowContext(ctx, d.bind(`SELECT id FROM {accounts} WHERE id=?`), target.AccountID).Scan(&id)
+			err := d.statement(wsAccountExists).Row(ctx, tx, target.AccountID).Scan(&id)
 			if errors.Is(err, sql.ErrNoRows) {
 				return errSkillAudience
 			}
@@ -522,8 +508,7 @@ func (d *workspaceDirectory) checkSkillAudiences(ctx context.Context, tx *sql.Tx
 		if allMembers[target.AccountID] {
 			return errSkillAudience
 		}
-		err := tx.QueryRowContext(ctx, d.bind(`SELECT l.account_id FROM {labels} l JOIN {access} p ON p.account_id=l.account_id
-			WHERE l.account_id=? AND l.label_id=? AND p.version=?`), target.AccountID, target.LabelID, target.Revision).Scan(&id)
+		err := d.statement(privateCheckLabel).Row(ctx, tx, target.AccountID, target.LabelID, target.Revision).Scan(&id)
 		if errors.Is(err, sql.ErrNoRows) {
 			return errSkillChanged
 		}
@@ -535,17 +520,15 @@ func (d *workspaceDirectory) checkSkillAudiences(ctx context.Context, tx *sql.Tx
 }
 
 func (s *graphjinService) deletePublishedArtifact(ctx context.Context, row map[string]any) error {
-	db, dbType, table, ok := s.artifactDB()
+	db, dbType, _, ok := s.artifactDB()
 	if !ok {
 		return errSkillNotFound
 	}
 	id, kind := stringMapValue(row, "id"), stringMapValue(row, "kind")
 	schema := s.conf().Core.EffectiveArtifactsConfig().Schema
-	bind := (&sqlAuthStore{dbType: dbType}).q
 	_, err := storeWithBusyRetry(ctx, dbType, func() (struct{}, error) {
 		return struct{}{}, storeTransaction(ctx, db, dbType, func(tx *sql.Tx) error {
-			result, err := tx.ExecContext(ctx, bind(`DELETE FROM `+table+
-				` WHERE id=? AND kind=? AND owner_id=? AND account_id=? AND revision=?`), id, kind, row["owner_id"], row["account_id"], int64MapValue(row, "revision"))
+			result, err := storeStatement(dbType, schema, privateDeleteSkill).Exec(ctx, tx, id, kind, row["owner_id"], row["account_id"], int64MapValue(row, "revision"))
 			if err != nil {
 				return err
 			}
@@ -557,15 +540,15 @@ func (s *graphjinService) deletePublishedArtifact(ctx context.Context, row map[s
 				return errSkillChanged
 			}
 			if d := s.workspaceDirectory; d != nil {
-				if _, err := tx.ExecContext(ctx, d.bind(`DELETE FROM {skillAudiences} WHERE skill_id=?`), id); err != nil {
+				if _, err := d.statement(privateRemoveAudience).Exec(ctx, tx, id); err != nil {
 					return err
 				}
 			}
 			if kind == artifactKindAgentProfile {
-				if _, err := tx.ExecContext(ctx, bind("DELETE FROM "+artifactTableName(dbType, schema, botMemoryTable)+" WHERE bot_id=?"), id); err != nil {
+				if _, err := storeStatement(dbType, schema, deleteBotMemories).Exec(ctx, tx, id); err != nil {
 					return err
 				}
-				_, err = tx.ExecContext(ctx, bind("DELETE FROM "+artifactTableName(dbType, schema, profileDefaultsTable)+" WHERE profile_id=?"), id)
+				_, err = storeStatement(dbType, schema, deleteBotDefaults).Exec(ctx, tx, id)
 			}
 			return err
 		})

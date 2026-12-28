@@ -10,6 +10,7 @@ import (
 
 	gjagent "github.com/dosco/graphjin/agent/v4"
 	"github.com/dosco/graphjin/core/v4"
+	"github.com/dosco/graphjin/core/v4/gql"
 )
 
 func (s *graphjinService) serveBotAction(ctx context.Context, w http.ResponseWriter, r *http.Request, id, action string) {
@@ -42,7 +43,7 @@ func (s *graphjinService) serveBotAction(ctx context.Context, w http.ResponseWri
 		w.WriteHeader(http.StatusMethodNotAllowed)
 		return
 	}
-	if action != "memory" && !s.conf().agentEnabled() {
+	if action != "memory" && !s.conf().agenticSurfaceEnabled() {
 		workspaceError(w, http.StatusNotFound, "The agent is disabled.")
 		return
 	}
@@ -194,8 +195,8 @@ func (s *graphjinService) draftBotFromChat(ctx context.Context, w http.ResponseW
 }
 
 func (s *graphjinService) chatSkillIDs(ctx context.Context, threadID string) []string {
-	rows, err := s.internalStoreRows(ctx, "runs", `where: { thread_id: { eq: $id }, status: { eq: "done" } }, order_by: { created_at: desc }, limit: 12`,
-		"used_skills", map[string]any{"id": threadID})
+	rows, err := s.internalStoreRows(ctx, s.storeQuery("runs", "used_skills").
+		Where(gql.Eq("thread_id", threadID), gql.Eq("status", "done")).OrderBy(gql.Desc("created_at")).Limit(12))
 	ids := []string{}
 	if err != nil {
 		return ids

@@ -193,12 +193,12 @@ var privateUpdateWorker = mustStoreRows(gql.Rows(authCols).
 	).
 	Update(gql.Set(authCols.UpdatedAt, gql.Param("v4"))))
 
-// Both editing and publication advance the revision of the stored skill.
+// Both editing and publication advance the revision of the skill or bot.
 var skillUpdate = mustStoreRows(gql.Rows(colArtifacts).
 	Where(
 		gql.Match(colArtifacts.ID, "eq", gql.Param("v11")),
-		gql.Match(colArtifacts.Kind, "eq", artifactKindSkill),
-		gql.Match(colArtifacts.Revision, "eq", gql.Param("v12")),
+		gql.Match(colArtifacts.Kind, "eq", gql.Param("v12")),
+		gql.Match(colArtifacts.Revision, "eq", gql.Param("v13")),
 	).
 	Update(rowParams(colArtifacts.Name, colArtifacts.Content, colArtifacts.MetadataJSON,
 		colArtifacts.ContentHash, colArtifacts.Visibility, colArtifacts.Status, colArtifacts.Tier,
@@ -225,7 +225,7 @@ var privateVisibleSkills = mustStoreRows(gql.Rows(colWSSkillAudiences).As("a").
 			gql.At("a", gql.Match(colWSSkillAudiences.LabelID, "eq", gql.Param("v5"))),
 		),
 	).
-	Select(rowField("a", colWSSkillAudiences.SkillID), rowField("a", colWSSkillAudiences.Revision)))
+	Select(rowField("a", colWSSkillAudiences.SkillID), rowField("a", colWSSkillAudiences.Revision), rowField("a", colWSSkillAudiences.LabelID)))
 
 var privateSkillAudience = mustStoreRows(gql.Rows(colWSSkillAudiences).
 	Where(
@@ -237,10 +237,11 @@ var privateSkillAudience = mustStoreRows(gql.Rows(colWSSkillAudiences).
 
 var privateSkillOwner = mustStoreRows(gql.Rows(colArtifacts).
 	Where(
-		gql.Match(colArtifacts.ID, "eq", gql.Param("v1")), gql.Match(colArtifacts.Kind, "eq", "skill"),
-		gql.Match(colArtifacts.AccountID, "eq", gql.Param("v2")),
+		gql.Match(colArtifacts.ID, "eq", gql.Param("v1")), gql.Match(colArtifacts.Kind, "eq", gql.Param("v2")),
+		gql.Match(colArtifacts.AccountID, "eq", gql.Param("v3")),
 	).
-	Select(colArtifacts.OwnerID, colArtifacts.Status, colArtifacts.Tier, colArtifacts.Revision))
+	Select(colArtifacts.OwnerID, colArtifacts.Status, colArtifacts.Tier, colArtifacts.Revision,
+		colArtifacts.MetadataJSON, colArtifacts.TargetRef, colArtifacts.CatalogRevision))
 
 var privateCurrentAdmin = mustStoreRows(gql.Rows(colWSMembers).
 	Where(
@@ -299,10 +300,10 @@ var privateCheckLabel = mustStoreRows(gql.Rows(colWSLabels).As("l").
 
 var privateDeleteSkill = mustStoreRows(gql.Rows(colArtifacts).
 	Where(
-		gql.Match(colArtifacts.ID, "eq", gql.Param("v1")), gql.Match(colArtifacts.Kind, "eq", "skill"),
-		gql.Match(colArtifacts.OwnerID, "eq", gql.Param("v2")),
-		gql.Match(colArtifacts.AccountID, "eq", gql.Param("v3")),
-		gql.Match(colArtifacts.Revision, "eq", gql.Param("v4")),
+		gql.Match(colArtifacts.ID, "eq", gql.Param("v1")), gql.Match(colArtifacts.Kind, "eq", gql.Param("v2")),
+		gql.Match(colArtifacts.OwnerID, "eq", gql.Param("v3")),
+		gql.Match(colArtifacts.AccountID, "eq", gql.Param("v4")),
+		gql.Match(colArtifacts.Revision, "eq", gql.Param("v5")),
 	).Delete())
 
 var privateSharedMessages = mustStoreRows(gql.Rows(colMessages).As("m").

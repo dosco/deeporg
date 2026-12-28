@@ -171,11 +171,11 @@ func testStoreCoordination(t *testing.T, db *sql.DB, kind string) {
 	write(1, testRows(t, insertColumns(colArtifacts.Table, colArtifacts.ID, colArtifacts.Name,
 		colArtifacts.Kind, colArtifacts.OwnerID, colArtifacts.AccountID, colArtifacts.Content)),
 		"skill-id", "draft", "skill", "owner", "account", "draft")
-	edit := []any{"edited", "body", "{}", "hash", "user", "draft", "observed", "", "", now, "skill-id", 1}
+	edit := []any{"edited", "body", "{}", "hash", "user", "draft", "observed", "", "", now, "skill-id", "skill", 1}
 	write(1, skillUpdate, edit...)
 	write(0, skillUpdate, edit...)
-	var owner, tier string
-	read(privateSkillOwner, []any{"skill-id", "account"}, &owner, &status, &tier, &revision)
+	var owner, tier, metadata, targetRef, baseRevision string
+	read(privateSkillOwner, []any{"skill-id", "skill", "account"}, &owner, &status, &tier, &revision, &metadata, &targetRef, &baseRevision)
 	if owner != "owner" || revision != 2 {
 		t.Fatalf("skill after edit: %q %d", owner, revision)
 	}
@@ -183,14 +183,14 @@ func testStoreCoordination(t *testing.T, db *sql.DB, kind string) {
 	write(1, privatePublishSkill, "approved", "approved", "admin", "", now, "skill-id", revision)
 	write(1, privateInsertAudience, account, "team", "skill-id", 3)
 	read(privateSkillAudience, []any{"skill-id", 3}, &target, &label)
-	read(privateVisibleSkills, []any{member, account, "admin", "v1", "team"}, &key, &revision)
+	read(privateVisibleSkills, []any{member, account, "admin", "v1", "team"}, &key, &revision, &label)
 	if key != "skill-id" || revision != 3 || target != account || label != "team" {
 		t.Fatalf("skill audience: %q %d %d %q", key, revision, target, label)
 	}
 	absent(privateVisibleSkills, member, account, "admin", "v1", "other")
 	absent(privateVisibleSkills, member, account, "admin", "stale", "team")
-	write(0, privateDeleteSkill, "skill-id", "other", "account", revision)
-	write(1, privateDeleteSkill, "skill-id", owner, "account", revision)
+	write(0, privateDeleteSkill, "skill-id", "skill", "other", "account", revision)
+	write(1, privateDeleteSkill, "skill-id", "skill", owner, "account", revision)
 	write(1, privateRemoveAudience, "skill-id")
 	if _, err := st.statement(privateInsertRevision).Exec(ctx, tx, now); err != nil {
 		t.Fatal(err)
