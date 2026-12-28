@@ -179,13 +179,9 @@ func (s *graphjinService) startWatchScheduleRunner(parent context.Context) {
 }
 
 func (s *graphjinService) watchScheduleLoop(ctx context.Context) {
-	interval := time.Duration(s.conf().Core.EffectiveArtifactsConfig().PollSeconds) * time.Second
-	if interval < watchRunnerMinInterval {
-		interval = watchRunnerMinInterval
-	}
 	// Both wake-ups only shorten the wait for a newly written schedule; the
 	// bounded sleep below is what correctness relies on.
-	revisionChanges := s.revisionSignals(ctx, "watches", false, interval)
+	revisionChanges := s.revisionSignals(ctx, "watches", false)
 	var runnerChanges <-chan struct{}
 	if coord := s.currentWatchCoordinator(); coord != nil {
 		runnerChanges = coord.SubscribeRunnerChanges(ctx)

@@ -1,6 +1,6 @@
 import { useConsole } from "@/components/Layout/console-context";
 import React from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@/lib/query";
 import AccountLink from "@/components/Layout/AccountLink";
 import { inboxMemberships, inboxRows } from "@/services/accounts";
 import { Link } from "@/app/router";
@@ -31,10 +31,6 @@ export function useReviews(identity, thread = "", enabled = true, accounts) {
     queryKey: ["reviews", identity, thread, inboxMemberships(accounts)],
     queryFn: () => inboxRows(accounts, (account) => listReviews(thread, account)), enabled, retry: false, staleTime: 0, gcTime: 0,
     refetchOnWindowFocus: "always",
-    refetchInterval: (query) => {
-      if (query.state.data?.some((item) => ["draft", "queued", "ready", "running", "needs_review", "needs_context"].includes(item.status))) return 5000;
-      return thread ? false : 30000;
-    },
   });
 }
 

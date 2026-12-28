@@ -35,6 +35,7 @@ type workspacePrincipal struct {
 }
 
 type workspaceDirectory struct {
+	console        *graphjinService
 	db             *sql.DB
 	dbType, schema string
 }
@@ -64,6 +65,7 @@ func (s *graphjinService) initWorkspaceDirectory(ctx context.Context) error {
 	// Synthetic operators use the demo's fixture identities. Still create the
 	// private tables so the compiler applies the same role blocks as a real installation.
 	if s.demoSignIn == nil {
+		dir.console = s.liveService()
 		s.workspaceDirectory = dir
 	}
 	return nil
@@ -249,6 +251,9 @@ func (d *workspaceDirectory) createWithDetails(ctx context.Context, p workspaceP
 				[]accessChange{{Resource: "account", After: map[string]any{"name": name, "description": description}}})
 
 		})
+		if err == nil {
+			d.accessChanged(ctx)
+		}
 		return id, err
 	})
 }
@@ -347,6 +352,9 @@ func (d *workspaceDirectory) setMemberAs(ctx context.Context, account, user int6
 		})
 		if errors.Is(err, sql.ErrNoRows) {
 			return false, nil
+		}
+		if err == nil {
+			d.accessChanged(ctx)
 		}
 		return err == nil, err
 	})

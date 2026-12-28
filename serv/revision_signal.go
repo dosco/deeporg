@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/dosco/graphjin/core/v4"
+	"github.com/dosco/graphjin/core/v4/gql"
 )
 
 const (
@@ -51,7 +52,7 @@ func (h revisionSignalHandler) ExecuteManagedQuery(
 		if root.Table != revisionSignalRootTable {
 			return nil, fmt.Errorf("unsupported GraphJin revision signal root: %s", root.Table)
 		}
-		rows, err := h.service.internalStoreAllRowsOrdered(ctx, h.service.storeQuery("revisions", revisionStoreFields), "domain")
+		rows, err := h.service.internalStoreAllRowsOrdered(ctx, h.service.storeQuery("revisions", revisionStoreFields).Where(gql.In("domain", []string{"artifacts", "watches", "watch_events", "tasks", "notifications"})), "domain")
 		if err != nil {
 			return nil, err
 		}
@@ -102,147 +103,42 @@ func (h revisionSignalHandler) revisionRows(stored []map[string]any) []map[strin
 	return rows
 }
 
-func (s *graphjinService) revisionSignals(
-	ctx context.Context,
-	domain string,
-	emitInitial bool,
-	retryInterval time.Duration,
-) <-chan revisionSignal {
+func (s *graphjinService) revisionSignals(ctx context.Context, domain string, emitInitial bool) <-chan revisionSignal {
 	out := make(chan revisionSignal, 1)
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	if retryInterval < watchRunnerMinInterval {
-		retryInterval = watchRunnerMinInterval
-	}
 	domain = strings.TrimSpace(domain)
-	if s == nil {
+	if s == nil || domain == "" || s.gj() == nil {
 		close(out)
 		return out
 	}
-	s.revisionSignalWG.Add(1)
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	s = s.liveService()
+	l := s.listenRevisions(map[string]string{domain: domain})
 	go func() {
-		defer s.revisionSignalWG.Done()
-		s.runRevisionSignals(ctx, domain, emitInitial, retryInterval, out)
+		defer close(out)
+		defer s.revisions.remove(l)
+		var last int64
+		initialized := false
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case _, ok := <-l.ready:
+				if !ok {
+					return
+				}
+				if v, ok := s.revisions.drain(l)[domain]; ok {
+					initialized = publishRevisionSignal(out, revisionSignal{Domain: domain, Revision: v}, emitInitial, initialized, &last)
+				}
+			}
+		}
 	}()
 	return out
 }
 
-func (s *graphjinService) runRevisionSignals(
-	ctx context.Context,
-	domain string,
-	emitInitial bool,
-	retryInterval time.Duration,
-	out chan<- revisionSignal,
-) {
-	defer close(out)
-	if s == nil || s.gj() == nil || domain == "" {
-		return
-	}
-
-	var lastRevision int64
-	initialized := false
-	for {
-		member, err := s.subscribeRevisionSignal(ctx, domain)
-		if err != nil {
-			s.logRevisionSignalError(domain, "subscribe", err)
-			current, readErr := s.artifactRevision(ctx, domain)
-			if readErr != nil {
-				s.logRevisionSignalError(domain, "fallback read", readErr)
-			} else {
-				initialized = publishRevisionSignal(
-					out,
-					revisionSignal{Domain: domain, Revision: current},
-					emitInitial,
-					initialized,
-					&lastRevision,
-				)
-			}
-			if !waitRevisionSignalRetry(ctx, retryInterval) {
-				return
-			}
-			continue
-		}
-
-		closed := false
-		for !closed {
-			select {
-			case <-ctx.Done():
-				member.Unsubscribe()
-				return
-			case <-member.Done():
-				closed = true
-			case result, ok := <-member.Result:
-				// Result is not closed today, but retain this guard so a future
-				// core change cannot turn a closed result channel into a hot loop.
-				if !ok {
-					closed = true
-					continue
-				}
-				signal, ok := decodeRevisionSignal(result, domain)
-				if !ok {
-					continue
-				}
-				initialized = publishRevisionSignal(
-					out,
-					signal,
-					emitInitial,
-					initialized,
-					&lastRevision,
-				)
-			}
-		}
-		member.Unsubscribe()
-		if !waitRevisionSignalRetry(ctx, retryInterval) {
-			return
-		}
-	}
-}
-
-func (s *graphjinService) subscribeRevisionSignal(
-	ctx context.Context,
-	domain string,
-) (*core.Member, error) {
-	vars, err := json.Marshal(map[string]any{"domain": domain})
-	if err != nil {
-		return nil, err
-	}
-	return s.gj().Subscribe(
-		s.internalStoreContext(ctx),
-		`subscription graphjin_revision_signal($domain: String!) {
-			gj_internal_revision(where: { domain: { eq: $domain } }) {
-				domain
-				revision
-				updated_at
-			}
-		}`,
-		vars,
-		nil,
-	)
-}
-
-func decodeRevisionSignal(result *core.Result, domain string) (revisionSignal, bool) {
-	if result == nil || len(result.Errors) != 0 || len(result.Data) == 0 {
-		return revisionSignal{}, false
-	}
-	var payload struct {
-		Rows []struct {
-			Domain   string `json:"domain"`
-			Revision int64  `json:"revision"`
-		} `json:"gj_internal_revision"`
-	}
-	if err := json.Unmarshal(result.Data, &payload); err != nil || len(payload.Rows) == 0 {
-		return revisionSignal{}, false
-	}
-	row := payload.Rows[0]
-	if row.Domain != domain {
-		return revisionSignal{}, false
-	}
-	return revisionSignal{Domain: row.Domain, Revision: row.Revision}, true
-}
-
 func publishRevisionSignal(
-	out chan<- revisionSignal,
+	out chan revisionSignal,
 	signal revisionSignal,
 	emitInitial bool,
 	initialized bool,
@@ -265,27 +161,14 @@ func publishRevisionSignal(
 		return true
 	}
 	*lastRevision = signal.Revision
+	// Replace a queued signal with the latest durable watermark.
+	select {
+	case <-out:
+	default:
+	}
 	select {
 	case out <- signal:
 	default:
 	}
 	return true
-}
-
-func waitRevisionSignalRetry(ctx context.Context, interval time.Duration) bool {
-	timer := time.NewTimer(interval)
-	defer timer.Stop()
-	select {
-	case <-ctx.Done():
-		return false
-	case <-timer.C:
-		return true
-	}
-}
-
-func (s *graphjinService) logRevisionSignalError(domain, action string, err error) {
-	if s == nil || err == nil || s.log == nil {
-		return
-	}
-	s.log.Warnf("revision signal %s: %s failed: %v", domain, action, err)
 }

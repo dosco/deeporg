@@ -139,7 +139,7 @@ func (s *graphjinService) authorizeWorkspaceRequest(w http.ResponseWriter, r *ht
 	// zero memberships can still sign in and use the account directory.
 	if requested == 0 {
 		switch r.URL.Path {
-		case routeAccounts, routeUnifiedNotifications, routeConsoleBootstrap, routeAuthSession, routeMCPOAuthConsent:
+		case routeAccounts, routeUnifiedNotifications, routeConsoleEvents, routeConsoleBootstrap, routeAuthSession, routeMCPOAuthConsent:
 			return r.WithContext(ctx), true
 		}
 		if !auth.IsAuth(ctx) || r.URL.Path == routeSetup || strings.HasPrefix(r.URL.Path, routeSetup+"/") {

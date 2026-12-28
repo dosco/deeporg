@@ -2,7 +2,7 @@ import React from "react";
 import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClient, QueryClientProvider } from "@/lib/query";
 import { MemoryRouter } from "@/test/MemoryRouter";
 import { ChatReview, ReviewInbox } from "./Reviews";
 import { listReviews } from "../services/agent";

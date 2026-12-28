@@ -2,7 +2,7 @@ import React from "react";
 import { WorkMetric } from "./WorkMetric";
 import { LinkedReviews, useReviews } from "./Reviews";
 import { workspaceServes } from "../app/workspaces";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@/lib/query";
 import { Link, useSearchParams } from "@/app/router";
 import { Bot, Check, CheckCheck, Radar, Undo2 } from "@/components/icons";
 import {
@@ -32,7 +32,6 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 
 const validTabs = new Set(["tasks", "watches", "annotations"]);
-const refreshInterval = 15000;
 const sectionMeta = {
   tasks: {
     title: "Tasks",
@@ -63,18 +62,15 @@ const MissionControl = ({ section }) => {
   const tasksQuery = useQuery({
     queryKey: ["mission", "tasks", identityKey],
     queryFn: fetchMissionTasks,
-    refetchInterval: refreshInterval,
   });
   const watchesQuery = useQuery({
     queryKey: ["mission", "watches", identityKey, Boolean(bootstrap?.manage)],
     queryFn: () => fetchMissionWatches(Boolean(bootstrap?.manage)),
-    refetchInterval: refreshInterval,
     enabled: !fixedSection || fixedSection === "watches",
   });
   const annotationsQuery = useQuery({
     queryKey: ["mission", "annotations", identityKey],
     queryFn: fetchMissionAnnotations,
-    refetchInterval: refreshInterval,
     enabled: !fixedSection || fixedSection === "annotations",
   });
 
@@ -320,7 +316,6 @@ function TaskDrawer({ reviews, task, identityKey, onClose }) {
     queryKey: ["mission", "task-entries", identityKey, task?.id],
     queryFn: () => fetchMissionTaskEntries(task.id),
     enabled: Boolean(task?.id),
-    refetchInterval: task?.id ? refreshInterval : false,
   });
   const entries = entriesQuery.data || [];
   return (

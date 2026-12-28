@@ -146,6 +146,7 @@ type graphjinService struct {
 	watchSnoozeLastSweep time.Time
 	discoveryBgMu        sync.Mutex
 	discoveryBgCancel    context.CancelFunc
+	revisions            revisionHub
 	revisionSignalWG     sync.WaitGroup
 	revisionConsumerWG   sync.WaitGroup
 	catalogMu            sync.Mutex
@@ -501,6 +502,7 @@ func (s *graphjinService) closeServResources() {
 	if s.closeFn != nil {
 		s.closeFn()
 	}
+	s.revisions.close()
 	s.revisionConsumerWG.Wait()
 	s.revisionSignalWG.Wait()
 	s.flushRetiredRuntimes()
@@ -819,8 +821,8 @@ func newGraphJinService(conf *Config, dbs map[string]*sql.DB, options ...Option)
 		if werr := s.startLocalFilesystemCacheWatchers(); werr != nil {
 			s.log.Warnf("filesystem cache watcher init error: %s", werr)
 		}
-		s.startProjectionPoller(context.Background())
 		s.startWatchCoordinator(context.Background())
+		s.startProjectionPoller(context.Background())
 		// Seed before the runner starts so its first reconcile already sees the
 		// project's standing questions.
 		s.seedOperatorWatches(context.Background())

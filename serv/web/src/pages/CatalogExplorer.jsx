@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery } from "@/lib/query";
 
 import { operatorIdentityKey, useOperatorIdentity } from "../services/identity";
 import { WorkflowLauncher } from "./WorkflowLauncher";

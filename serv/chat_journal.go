@@ -339,6 +339,9 @@ func (j *chatJournal) action(ctx context.Context, event gjagent.ActionEvent, pay
 		seq, err = j.event(ctx, tx, "action", payload)
 		return err
 	})
+	if err == nil && seq != 0 {
+		j.s.liveService().revisions.runChanged(j.id)
+	}
 	return seq, err
 }
 
@@ -422,5 +425,9 @@ func (j *chatJournal) finish(ctx context.Context, r *threadRun, state, reason st
 		settled.response, settled.result, settled.state = resp, safe, state
 		return err
 	})
+	if err == nil && settled.completeSeq != 0 {
+		j.s.liveService().revisions.runChanged(j.id)
+		j.s.consoleChanged(ctx, "runs", stringMapValue(r.thread, "account_id"), stringMapValue(r.thread, "owner_id"))
+	}
 	return settled, err
 }

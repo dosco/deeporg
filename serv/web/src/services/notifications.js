@@ -1,25 +1,15 @@
-import React from "react";
-import { useQueryClient } from "@tanstack/react-query";
-
-import { accountURL } from "./accounts";
-import { readEvents } from "./sse";
+import { inboxMemberships } from "./accounts";
 import { fetchJSON } from "./graphql";
-import { operatorIdentityKey, useOperatorIdentity } from "./identity";
-
-// Notifications: what happened while you were away (a change waits for your
-// approval, a routine answered, a run stopped). The server streams new ones;
-// the list and the unseen count live in react-query so the nav and the inbox
-// read the same data.
 
 export const notificationsKey = ["notifications"];
 export const notificationCountKey = ["notifications-count"];
 
-export function listNotifications({ unseen = false, limit = 100, unified = false } = {}) {
+export function listNotifications({ unseen = false, limit = 100, unified = false, signal } = {}) {
   const params = new URLSearchParams({ limit: String(limit) });
   if (unseen) {
     params.set("unseen", "1");
   }
-  return fetchJSON(`/api/v1/${unified ? "inbox/" : ""}notifications?${params}`);
+  return fetchJSON(`/api/v1/${unified ? "inbox/" : ""}notifications?${params}`, { signal });
 }
 
 export function markNotificationSeen(id, seen = true, account) {
@@ -40,63 +30,14 @@ export async function openNotificationThread(id, account) {
   return result.data;
 }
 
-// followNotifications reads the server's notification stream until signal
-// aborts. It returns the response status, so a caller can stop retrying a
-// server that has notifications off (404) or a signed-out viewer (401).
-export async function followNotifications({ signal, onNotification, onCount }) {
-  const response = await fetch(accountURL("/api/v1/notifications/stream"), {
-    credentials: "same-origin",
-    signal,
-    headers: { Accept: "text/event-stream" },
-  });
-  if (!response.ok || !response.body) {
-    return response.status;
-  }
-  for await (const frame of readEvents(response)) {
-    if (frame.event === "notification") {
-      onNotification?.(frame.data);
-    } else if (frame.event === "count") {
-      onCount?.(frame.data?.unseen_count ?? 0);
-    }
-  }
-  return response.status;
-}
-
-// useNotificationStream keeps the unseen count and the inbox list current for
-// the signed-in viewer. Mount it once, high in the tree.
-export function useNotificationStream(enabled = true, unified = false) {
-  const queryClient = useQueryClient();
-  const identityKey = operatorIdentityKey(useOperatorIdentity());
-  React.useEffect(() => {
-    if (!enabled || unified) {
-      return undefined;
-    }
-    const controller = new AbortController();
-    let stopped = false;
-    async function run() {
-      let delay = 2000;
-      while (!stopped) {
-        let status = 0;
-        try {
-          status = await followNotifications({
-            signal: controller.signal,
-            onCount: (count) => queryClient.setQueryData([...notificationCountKey, identityKey], count),
-            onNotification: () => queryClient.invalidateQueries({ queryKey: [...notificationsKey, identityKey] }),
-          });
-        } catch {
-          status = 0;
-        }
-        if (stopped || status === 401 || status === 403 || status === 404) {
-          return;
-        }
-        await new Promise((resolve) => setTimeout(resolve, delay));
-        delay = Math.min(delay * 2, 30000);
-      }
-    }
-    run();
-    return () => {
-      stopped = true;
-      controller.abort();
-    };
-  }, [queryClient, identityKey, enabled, unified]);
+// Share the page request with the navigation badge when the Inbox is open.
+export function notificationQuery(bootstrap, identity, enabled, list) {
+  const unified = Boolean(bootstrap?.directory);
+  const memberships = inboxMemberships(bootstrap?.directory?.accounts?.filter((item) => item.inbox_notifications));
+  return {
+    queryKey: [...(list ? notificationsKey : notificationCountKey), identity, unified, memberships],
+    queryFn: ({ signal }) => listNotifications({ unseen: !list, limit: list ? 100 : 1, unified, signal }),
+    enabled: Boolean(enabled),
+    staleTime: list ? 30000 : Infinity,
+  };
 }

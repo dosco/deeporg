@@ -1,5 +1,5 @@
 import React from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery } from "@/lib/query";
 import { Link } from "@/app/router";
 import { Check, History, Sparkles, Users } from "@/components/icons";
 import { Button } from "../components/ui/button";
@@ -16,7 +16,6 @@ function useMemoryRows(identityKey, kind, enabled = true, accounts) {
   return useQuery({
     queryKey: ["reviews", identityKey, "memory", kind, inboxMemberships(accounts)], queryFn: () => inboxRows(accounts, (account) => listDecisionMemory(kind, account)),
     enabled, retry: false, gcTime: 0, refetchOnWindowFocus: "always",
-    refetchInterval: (query) => kind === "consensus" && query.state.data?.length ? 30000 : false,
   });
 }
 

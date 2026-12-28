@@ -78,6 +78,7 @@ func (s *graphjinService) publishRuntime(next *runtimeSnapshot) {
 	s.rtWriteMu.Lock()
 	defer s.rtWriteMu.Unlock()
 	s.rt.Store(next)
+	s.revisions.runtimeChanged()
 }
 
 func (s *graphjinService) setConf(v *Config) {

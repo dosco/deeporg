@@ -1,5 +1,5 @@
 import React from "react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@/lib/query";
 import { useLocation, useNavigate } from "@/app/router";
 
 import Header from "./Header";
@@ -9,7 +9,7 @@ import { RailSlotProvider } from "./rail-slot";
 import { routeDefinition } from "@/app/workspaces";
 import { cn } from "@/lib/utils";
 import { fetchConsoleBootstrap } from "@/services/console";
-import { useNotificationStream } from "@/services/notifications";
+import { useConsoleEvents } from "@/services/console-events";
 import { SKIP_MODEL_KEY, setupState, signInState } from "@/services/session";
 import ConnectApprove from "@/pages/ConnectApprove";
 import AccountInvite from "@/pages/AccountInvite";
@@ -54,11 +54,9 @@ const Layout = ({ children }) => {
     queryKey: ["console-bootstrap", preferredAccount()],
     queryFn: fetchConsoleBootstrap,
     staleTime: 30000,
-    refetchInterval: (query) => query.state.data?.directory ? 10000 : false,
     retry: 1,
   });
-  const notificationsOn = (bootstrapQuery.data?.workspaces || []).some((workspace) => (workspace?.capabilities || []).includes("gj_notification"));
-  useNotificationStream(notificationsOn, Boolean(bootstrapQuery.data?.directory));
+  useConsoleEvents(bootstrapQuery.data);
   const route = routeDefinition(location.pathname);
   const consoleValue = React.useMemo(() => ({
     bootstrap: bootstrapQuery.data,

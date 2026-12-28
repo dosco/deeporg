@@ -1,6 +1,6 @@
 import { openAccount } from "@/services/accounts";
 import React from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@/lib/query";
 import { Users } from "@/components/icons";
 import { useNavigate } from "@/app/router";
 import { Button } from "@/components/ui/button";
@@ -81,7 +81,7 @@ export function InboxRoutineReport({ id, account, accessible = true, viewer, onC
   const report = useQuery({
     queryKey: ["inbox-routine-report", viewer, account, id],
     queryFn: () => fetchJSON("/api/v1/notifications/" + encodeURIComponent(id) + "/routine-report", { account }),
-    enabled: Boolean(id) && accessible, retry: false, gcTime: 0, refetchOnWindowFocus: "always", refetchInterval: 5000,
+    enabled: Boolean(id) && accessible, retry: false, gcTime: 0, refetchOnWindowFocus: "always",
   });
   const result = report.data;
   const date = (value) => new Date(value).toLocaleString();

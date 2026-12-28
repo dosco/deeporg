@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@/lib/query";
 import { Link } from "@/app/router";
 import { Button } from "../components/ui/button";
 import { graphqlRequest, parseJSON } from "../services/graphql";

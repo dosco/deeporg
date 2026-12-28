@@ -257,6 +257,7 @@ func (r *threadRun) execute(ctx context.Context, runner graphjinAgentRunner, req
 	base = withRunThread(base, r.threadID, r.runID)
 	runCtx, cancel := context.WithCancel(base)
 	defer cancel()
+	defer s.liveService().revisions.executing(r.runID)()
 	localRuns.Store(r.runID, &cancel)
 	defer localRuns.CompareAndDelete(r.runID, &cancel)
 

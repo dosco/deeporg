@@ -1,5 +1,5 @@
 import React from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@/lib/query";
 import { ArrowRight, CalendarClock, Check, Sparkles } from "@/components/icons";
 import { Link, useSearchParams } from "@/app/router";
 import { useConsole } from "@/components/Layout/console-context";
@@ -45,7 +45,6 @@ export default function FirstRoutine() {
     queryKey: ["routine-setup-review", account, id], enabled: enabled && Boolean(id), retry: false, staleTime: 0,
     queryFn: () => fetchJSON(endpoint + "?review=" + encodeURIComponent(id), { account: workspace }),
     refetchOnMount: "always",
-    refetchInterval: ({ state }) => ["needs_review", "needs_context", "running"].includes(state.data?.status) ? 5000 : false,
   });
 
   function opened(row) {

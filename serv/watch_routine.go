@@ -389,7 +389,7 @@ func (s *graphjinService) notifyRoutineAnswer(ctx context.Context, def watchRunt
 		}
 		return
 	}
-	_ = s.bumpArtifactRevision(context.WithoutCancel(ctx), "watch_events")
+	_ = s.bumpWorkRevision(context.WithoutCancel(ctx), "watch_events", def.AccountID, def.OwnerID)
 }
 
 // prepareWatchRoutineRun waits for a thread that is busy with another turn,

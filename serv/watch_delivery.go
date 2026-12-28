@@ -102,10 +102,6 @@ func (s *graphjinService) watchDeliveryLoopWithIntervals(
 	sweepInterval time.Duration,
 	digestInterval time.Duration,
 ) {
-	interval := time.Duration(s.conf().Core.EffectiveArtifactsConfig().PollSeconds) * time.Second
-	if interval < watchRunnerMinInterval {
-		interval = watchRunnerMinInterval
-	}
 	if sweepInterval <= 0 {
 		sweepInterval = watchEventSweepInterval
 	}
@@ -128,7 +124,7 @@ func (s *graphjinService) watchDeliveryLoopWithIntervals(
 	if _, err := s.sweepWatchEvents(ctx); err != nil {
 		s.recordWatchRunnerError("sweep watch events", err, nil)
 	}
-	revisionChanges := s.revisionSignals(ctx, "watch_events", true, interval)
+	revisionChanges := s.revisionSignals(ctx, "watch_events", true)
 	sweepTicker := time.NewTicker(sweepInterval)
 	defer sweepTicker.Stop()
 	digestTicker := time.NewTicker(digestInterval)

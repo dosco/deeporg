@@ -37,7 +37,6 @@ const (
 	notificationListDefaultLimit = 50
 	notificationListMaxLimit     = 200
 	notificationStreamPing       = 30 * time.Second
-	notificationStreamRetry      = 2 * time.Second
 
 	// notificationTimeLayout is fixed-width so text order is time order on
 	// every store dialect.
@@ -137,6 +136,7 @@ func (s *graphjinService) storeNotification(ctx context.Context, n notification,
 		}
 		return err
 	}
+	s.consoleChanged(ctx, "notifications", n.AccountID, n.OwnerID)
 	return s.bumpArtifactRevision(ctx, "notifications")
 }
 
@@ -315,6 +315,7 @@ func (s *graphjinService) setNotificationsSeen(ctx context.Context, ownerID, acc
 		return 0, err
 	}
 	if len(rows) != 0 {
+		s.consoleChanged(ctx, "notifications", accountID, ownerID)
 		if err := s.bumpArtifactRevision(ctx, "notifications"); err != nil {
 			return len(rows), err
 		}
@@ -517,7 +518,8 @@ func (s *graphjinService) streamNotifications(ctx context.Context, w http.Respon
 		cursor = notificationTime(time.Now())
 	}
 	startSSE(w)
-	signals := s.revisionSignals(ctx, "notifications", true, notificationStreamRetry)
+	owner, _ := artifactUserID(ctx)
+	signals := s.revisionSignals(ctx, consoleRevision("notifications", workAccountID(ctx), owner), true)
 	ping := time.NewTicker(notificationStreamPing)
 	defer ping.Stop()
 	lastCount := int64(-1)

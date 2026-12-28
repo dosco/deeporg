@@ -638,9 +638,13 @@ func (s *graphjinService) finishRunWithAudit(ctx context.Context, runID, status,
 	if ids := usedMemoryIDs(resp.Memories); len(ids) != 0 {
 		input["used_memories"] = jsonText(ids)
 	}
-	_, err := s.internalStoreRows(ctx, s.storeQuery("runs", "id").
+	rows, err := s.internalStoreRows(ctx, s.storeQuery("runs", "id account_id owner_id").
 		Where(gql.Eq("id", runID), gql.In("status", []string{"running", "cancel_requested"})).
 		Update(input))
+	if err == nil && len(rows) != 0 && ctx.Value(internalStoreTxKey{}) == nil {
+		s.liveService().revisions.runChanged(runID)
+		s.consoleChanged(ctx, "runs", stringMapValue(rows[0], "account_id"), stringMapValue(rows[0], "owner_id"))
+	}
 	return err
 }
 
@@ -681,6 +685,9 @@ func (s *graphjinService) appendRunEvent(ctx context.Context, runID string, seq 
 		"created_at": storeNow(),
 	}
 	_, err = s.internalStoreRows(ctx, s.storeQuery("run_events", "id").Insert(input))
+	if err == nil && ctx.Value(internalStoreTxKey{}) == nil {
+		s.liveService().revisions.runChanged(runID)
+	}
 	return err
 }
 
@@ -793,6 +800,8 @@ func (s *graphjinService) sweepExpiredRuns(ctx context.Context, now time.Time) (
 			int64MapValue(current, "lease_until_ms") != lease {
 			continue
 		}
+		s.liveService().revisions.runChanged(runID)
+		s.consoleChanged(ctx, "runs", stringMapValue(current, "account_id"), stringMapValue(current, "owner_id"))
 		if status == runStatusDone {
 			if err := s.releaseThreadRun(ctx, threadID, runID); err != nil {
 				return failed, err

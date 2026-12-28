@@ -664,7 +664,7 @@ func (s *graphjinService) completeTaskVerification(ctx context.Context, task map
 	if err := cp.pruneTaskEntries(ctx, stringMapValue(task, "id")); err != nil {
 		return err
 	}
-	if err := s.bumpArtifactRevision(ctx, "tasks"); err != nil {
+	if err := s.bumpWorkRevision(ctx, "tasks", stringMapValue(task, "account_id"), stringMapValue(task, "owner_id")); err != nil {
 		return err
 	}
 	s.markTaskChanged("task verification")

@@ -1,5 +1,5 @@
 import React from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@/lib/query";
 
 import { issueAccountInvite, listAccountInvites, revokeAccountInvite } from "@/services/accountInvites";
 import { Button } from "@/components/ui/button";
@@ -21,7 +21,6 @@ export default function AccountInvites({ account, labels, teams }) {
     queryFn: () => listAccountInvites(account),
     enabled: open,
     retry: false,
-    refetchInterval: open ? 10000 : false,
   });
   function refresh() {
     void client.invalidateQueries({ queryKey });

@@ -1,5 +1,5 @@
 import React from "react";
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery } from "@/lib/query";
 
 import SignInPanel from "@/components/Layout/SignInPanel";
 import { Button } from "@/components/ui/button";

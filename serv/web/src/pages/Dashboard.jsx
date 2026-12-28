@@ -1,5 +1,5 @@
 import React from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery } from "@/lib/query";
 import { Link } from "@/app/router";
 import { Activity, Blocks, Database, ShieldCheck } from "@/components/icons";
 

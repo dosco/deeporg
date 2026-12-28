@@ -1,6 +1,6 @@
 import React, { Suspense, lazy } from "react";
 import { BrowserRouter, useLocation, useNavigate } from "@/app/router";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClient, QueryClientProvider } from "@/lib/query";
 
 import Layout from "./components/Layout/Layout";
 import { ThemeProvider } from "./components/theme-provider";

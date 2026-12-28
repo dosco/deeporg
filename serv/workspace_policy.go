@@ -143,6 +143,9 @@ func (d *workspaceDirectory) editAccessWith(ctx context.Context, account int64, 
 			saved = candidate
 			return nil
 		})
+		if err == nil && saved.Version != version {
+			d.accessChanged(ctx)
+		}
 		return saved, err
 	})
 }

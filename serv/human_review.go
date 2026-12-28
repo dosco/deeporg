@@ -283,6 +283,7 @@ func (s *graphjinService) saveReview(ctx context.Context, q *humanReview) error 
 	if err := s.persistReview(ctx, q); err != nil {
 		return err
 	}
+	s.consoleChanged(ctx, "reviews", q.Account, "")
 	if q.Status == reviewQueued && s.liveService().dispatch != nil {
 		wake, cancel := context.WithTimeout(ctx, time.Second)
 		defer cancel()

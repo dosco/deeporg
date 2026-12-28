@@ -8,6 +8,7 @@ import (
 
 const (
 	routeGraphQL           = "/api/v1/graphql"
+	routeConsoleEvents     = "/api/v1/console/events"
 	routeCompletion        = "/api/v1/graphql/complete"
 	routeAgent             = "/api/v1/agent"
 	routeAgentStatus       = "/api/v1/agent/status"
@@ -93,6 +94,7 @@ func serviceRoutes(s1 *HttpService, mux Mux, ns *string, dataAgentEvaluation boo
 		if ns == nil {
 			mux.Handle(routeGraphQL, s1.GraphQL(ah))
 			mux.Handle(routeConsoleBootstrap, s1.ConsoleBootstrap(ah))
+			mux.Handle(routeConsoleEvents, s1.consoleEvents(ah))
 			if workspaceDirectoryEnabled(s.conf()) {
 				mux.Handle(routeAccounts, s1.workspaceAccountsHTTP(ah))
 				mux.Handle(routeAccounts+"/", workspaceRoute(mux))

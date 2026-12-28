@@ -675,13 +675,36 @@ func (s *graphjinService) bumpArtifactRevision(ctx context.Context, domain strin
 	if s == nil {
 		return nil
 	}
-	db, dbType, _, ok := s.artifactDB()
-	if !ok {
-		return nil
-	}
 	domain = strings.TrimSpace(domain)
 	if domain == "" {
 		domain = "artifacts"
+	}
+	owner, _ := artifactUserID(ctx)
+	return s.bumpWorkRevision(ctx, domain, workAccountID(ctx), owner)
+}
+
+// Background workers use the stored owner. Their execution context may be a
+// scheduler or an administrator instead of the person watching this work.
+func (s *graphjinService) bumpWorkRevision(ctx context.Context, domain, account, owner string) error {
+	if err := s.incrementRevision(ctx, domain); err != nil {
+		return err
+	}
+	s.liveService().revisionChanged(ctx, domain)
+	if owner != "" {
+		switch domain {
+		case "tasks", "watches", "artifacts":
+			s.consoleChanged(ctx, domain, account, owner)
+		case "watch_events":
+			s.consoleChanged(ctx, "watches", account, owner)
+		}
+	}
+	return nil
+}
+
+func (s *graphjinService) incrementRevision(ctx context.Context, domain string) error {
+	db, dbType, _, ok := s.artifactDB()
+	if !ok {
+		return nil
 	}
 	now := time.Now().UTC()
 	var updatedAt any = now.Format(time.RFC3339)

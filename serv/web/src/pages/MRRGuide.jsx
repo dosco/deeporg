@@ -1,5 +1,5 @@
 import React from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@/lib/query";
 import { ArrowRight, CircleCheck, CirclePause } from "@/components/icons";
 import { Link } from "@/app/router";
 import { useConsole } from "@/components/Layout/console-context";
@@ -58,7 +58,6 @@ export default function MRRGuide() {
     queryFn: () => fetchJSON(endpoint),
     enabled,
     retry: false,
-    refetchInterval: ({ state }) => ["waiting", "delivering"].includes(state.data?.step) ? 2000 : false,
     refetchOnMount: "always",
   });
   const [question, setQuestion] = React.useState(null);

@@ -1,5 +1,5 @@
 import React from "react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@/lib/query";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";

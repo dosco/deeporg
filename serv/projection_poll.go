@@ -64,7 +64,7 @@ func (s *graphjinService) projectionPollLoopWithRecoveryForDomain(
 	// closes the race between building the startup projection and subscribing
 	// to its revision; do not replace this sentinel with the current revision.
 	lastRevision := int64(-1)
-	signals := s.revisionSignals(ctx, domain, true, interval)
+	signals := s.revisionSignals(ctx, domain, true)
 	pendingRevision := lastRevision
 	var retryTimer *time.Timer
 	var retry <-chan time.Time

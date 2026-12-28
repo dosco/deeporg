@@ -68,6 +68,7 @@ var stagedViewFields = map[string]string{
 	"watchSnoozeLastSweep": "fresh",
 	"discoveryBgMu":        "fresh",
 	"discoveryBgCancel":    "fresh",
+	"revisions":            "fresh",
 	"revisionSignalWG":     "fresh",
 	"revisionConsumerWG":   "fresh",
 	"catalogMu":            "fresh",

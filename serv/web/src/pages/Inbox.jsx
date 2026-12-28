@@ -4,16 +4,16 @@ import { ReviewInbox, useReviews } from "./Reviews";
 import { InboxRoutineReport } from "./RoutineTeamDelivery";
 import { workspaceServes } from "../app/workspaces";
 import { useConsole } from "../components/Layout/console-context";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@/lib/query";
 import { useNavigate, useSearchParams } from "@/app/router";
 import { ArrowUpRight, Bot, CheckCheck, CircleX, Eye, EyeOff, Hand, PenLine, ShieldCheck, TriangleAlert, Users } from "@/components/icons";
 
 import { DataErrorState, EmptyState, LoadingState, PageHeader } from "../components/ui";
-import { inboxMemberships, openAccount } from "../services/accounts";
+import { openAccount } from "../services/accounts";
 import { fetchApproval } from "../services/agent";
 import { operatorIdentityKey, useOperatorIdentity } from "../services/identity";
 import {
-  listNotifications,
+  notificationQuery,
   markAllNotificationsSeen,
   markNotificationSeen,
   notificationCountKey,
@@ -25,7 +25,7 @@ import { cn } from "@/lib/utils";
 
 // Inbox lists what GraphJin needs you to know about: changes waiting for your
 // approval, answers routines posted, runs that stopped. New ones arrive live
-// (useNotificationStream refreshes this list).
+// (the console stream refreshes this list).
 const Inbox = () => {
   const identityKey = operatorIdentityKey(useOperatorIdentity());
   const { bootstrap } = useConsole();
@@ -44,11 +44,7 @@ const Inbox = () => {
   const reportID = params.get("report");
   const reportAccount = params.get("report-account");
   const reportAccessible = !unified || noticeAccounts?.some((account) => account.id === reportAccount);
-  const query = useQuery({
-    queryKey: [...notificationsKey, identityKey, unified, inboxMemberships(noticeAccounts)],
-    queryFn: () => listNotifications({ limit: 100, unified }), enabled: showNotices,
-    refetchInterval: unified ? 5000 : false,
-  });
+  const query = useQuery(notificationQuery(bootstrap, identityKey, showNotices, true));
   const refresh = () => Promise.all([
     queryClient.invalidateQueries({ queryKey: notificationsKey }),
     queryClient.invalidateQueries({ queryKey: notificationCountKey }),

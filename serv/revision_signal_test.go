@@ -174,7 +174,7 @@ func TestPublishRevisionSignalInitialAndCoalescing(t *testing.T) {
 	}
 	publishRevisionSignal(out, revisionSignal{Domain: "artifacts", Revision: 5}, false, initialized, &last)
 	publishRevisionSignal(out, revisionSignal{Domain: "artifacts", Revision: 6}, false, initialized, &last)
-	if len(out) != 1 || last != 6 {
+	if len(out) != 1 || last != 6 || (<-out).Revision != 6 {
 		t.Fatalf("revision signals should coalesce, queued:%d last:%d", len(out), last)
 	}
 }
@@ -184,7 +184,7 @@ func TestRevisionSignalsInitialPolicyAndChangeDelivery(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
-	watches := svc.revisionSignals(ctx, "watches", true, 100*time.Millisecond)
+	watches := svc.revisionSignals(ctx, "watches", true)
 	select {
 	case signal := <-watches:
 		if signal.Domain != "watches" || signal.Revision != 0 {
@@ -194,7 +194,7 @@ func TestRevisionSignalsInitialPolicyAndChangeDelivery(t *testing.T) {
 		t.Fatal("timed out waiting for initial watch signal")
 	}
 
-	artifacts := svc.revisionSignals(ctx, "artifacts", false, 100*time.Millisecond)
+	artifacts := svc.revisionSignals(ctx, "artifacts", false)
 	select {
 	case signal := <-artifacts:
 		t.Fatalf("artifact initial signal should be suppressed: %+v", signal)
@@ -499,4 +499,46 @@ func TestRevisionSignalWithTemporalStoreColumn(t *testing.T) {
 		t.Fatal(err)
 	}
 	assertRevisionResult(t, sub.Result, "artifacts", 2)
+}
+
+func (s *graphjinService) subscribeRevisionSignal(
+	ctx context.Context,
+	domain string,
+) (*core.Member, error) {
+	vars, err := json.Marshal(map[string]any{"domain": domain})
+	if err != nil {
+		return nil, err
+	}
+	return s.gj().Subscribe(
+		s.internalStoreContext(ctx),
+		`subscription graphjin_revision_signal($domain: String!) {
+			gj_internal_revision(where: { domain: { eq: $domain } }) {
+				domain
+				revision
+				updated_at
+			}
+		}`,
+		vars,
+		nil,
+	)
+}
+
+func decodeRevisionSignal(result *core.Result, domain string) (revisionSignal, bool) {
+	if result == nil || len(result.Errors) != 0 || len(result.Data) == 0 {
+		return revisionSignal{}, false
+	}
+	var payload struct {
+		Rows []struct {
+			Domain   string `json:"domain"`
+			Revision int64  `json:"revision"`
+		} `json:"gj_internal_revision"`
+	}
+	if err := json.Unmarshal(result.Data, &payload); err != nil || len(payload.Rows) == 0 {
+		return revisionSignal{}, false
+	}
+	row := payload.Rows[0]
+	if row.Domain != domain {
+		return revisionSignal{}, false
+	}
+	return revisionSignal{Domain: row.Domain, Revision: row.Revision}, true
 }

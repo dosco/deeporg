@@ -1,7 +1,7 @@
 import React from "react";
 import { ChatReview, useReviews } from "./Reviews";
 import { workspaceServes } from "../app/workspaces";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@/lib/query";
 import { Link, useNavigate, useSearchParams } from "@/app/router";
 import { ArrowUp, Bot, ChevronDown, CornerDownLeft, Info, MessageSquareText, MessagesSquare, Plus, Repeat, Sparkles, Square, ThumbsDown, ThumbsUp, Users } from "@/components/icons";
 import { BrandBackdrop, BrandMark } from "@/components/brand-mark";
@@ -86,7 +86,6 @@ const OperatorChat = ({ identityKey }) => {
   const statusQuery = useQuery({
     queryKey: ["agent-status", identityKey],
     queryFn: agentStatus,
-    refetchInterval: 30000,
   });
   const status = statusQuery.data;
   const threadsEnabled = status?.threads_enabled === true;

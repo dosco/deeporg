@@ -1,5 +1,5 @@
 import React from "react";
-import { useMutation } from "@tanstack/react-query";
+import { useMutation } from "@/lib/query";
 import { Building2 } from "@/components/icons";
 import { Link } from "@/app/router";
 

@@ -3,7 +3,7 @@ import { WorkMetric } from "../WorkMetric";
 import { LinkedReviews } from "../Reviews";
 import { RoutineTeamDelivery } from "../RoutineTeamDelivery";
 import { useConsole } from "@/components/Layout/console-context";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@/lib/query";
 import { Link } from "@/app/router";
 import { Plus, Radar, TrendingDown, TrendingUp } from "@/components/icons";
 

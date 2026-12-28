@@ -1,5 +1,5 @@
 import React from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery } from "@/lib/query";
 import { Calculator, ChevronDown } from "@/components/icons";
 import { Link } from "@/app/router";
 import { Button } from "../components/ui/button";

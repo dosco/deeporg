@@ -16,7 +16,8 @@ import (
 	"github.com/dosco/graphjin/core/v4"
 )
 
-const runEventPollInterval = 500 * time.Millisecond
+// A run can also be written by a different replica.
+const runEventRecoveryInterval = 3 * time.Second
 
 // These fields are handled only by the service. A UI choice is tied to
 // the revision the user saw and is never an instruction for a model.
@@ -131,8 +132,11 @@ func (s *graphjinService) streamRunEvents(ctx context.Context, w http.ResponseWr
 		after, _ = strconv.ParseInt(v, 10, 64)
 	}
 	startSSE(w)
-	ticker := time.NewTicker(runEventPollInterval)
-	defer ticker.Stop()
+	hub := &s.liveService().revisions
+	changed, unsubscribe := hub.followRun(runID)
+	defer unsubscribe()
+	recovery := time.NewTimer(runEventRecoveryInterval)
+	defer recovery.Stop()
 	for {
 		events, err := s.runEventsAfter(ctx, runID, after)
 		if err != nil {
@@ -178,10 +182,19 @@ func (s *graphjinService) streamRunEvents(ctx context.Context, w http.ResponseWr
 				return
 			}
 		}
+		var remote <-chan time.Time
+		if !hub.executingHere(runID) {
+			recovery.Reset(runEventRecoveryInterval)
+			remote = recovery.C
+		}
 		select {
 		case <-ctx.Done():
 			return
-		case <-ticker.C:
+		case _, ok := <-changed:
+			if !ok {
+				return
+			}
+		case <-remote:
 		}
 	}
 }

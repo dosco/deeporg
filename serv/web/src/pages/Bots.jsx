@@ -1,5 +1,5 @@
 import React from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@/lib/query";
 import { Link, useLocation, useNavigate, useSearchParams } from "@/app/router";
 import { MessageSquareText, Plus, Search } from "@/components/icons";
 import { useConsole } from "@/components/Layout/console-context";

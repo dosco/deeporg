@@ -14,8 +14,6 @@ import (
 	"github.com/dosco/graphjin/core/v4/gql"
 )
 
-const watchRunnerMinInterval = time.Second
-
 const (
 	watchRetryBaseBackoff     = time.Second
 	watchRetryMaxBackoff      = 5 * time.Minute
@@ -151,10 +149,6 @@ func (s *graphjinService) watchRunnerLoopWithIntervals(
 	recoveryInterval time.Duration,
 	absenceInterval time.Duration,
 ) {
-	interval := time.Duration(s.conf().Core.EffectiveArtifactsConfig().PollSeconds) * time.Second
-	if interval < watchRunnerMinInterval {
-		interval = watchRunnerMinInterval
-	}
 	if recoveryInterval <= 0 {
 		recoveryInterval = internalRecoveryInterval
 	}
@@ -172,7 +166,7 @@ func (s *graphjinService) watchRunnerLoopWithIntervals(
 			s.recordWatchRunnerError("reconcile watches", err, nil)
 		}
 	}
-	revisionChanges := s.revisionSignals(ctx, "watches", true, interval)
+	revisionChanges := s.revisionSignals(ctx, "watches", true)
 	var runnerChanges <-chan struct{}
 	if coord := s.currentWatchCoordinator(); coord != nil {
 		runnerChanges = coord.SubscribeRunnerChanges(ctx)
@@ -391,6 +385,7 @@ func (s *graphjinService) expireEphemeralWatches(ctx context.Context) error {
 		if _, err := s.internalStoreRows(ctx, s.storeQuery("watches", watchStoreFields).Where(gql.Eq("id", id)).Update(update)); err != nil {
 			return err
 		}
+		s.consoleChanged(ctx, "watches", stringMapValue(row, "account_id"), stringMapValue(row, "owner_id"))
 		changed = true
 	}
 	if !changed {
@@ -618,7 +613,7 @@ func (s *graphjinService) sweepWatchAbsence(
 	if len(rows) == 0 {
 		return inserted, nil
 	}
-	if err := s.bumpArtifactRevision(ctx, "watches"); err != nil {
+	if err := s.bumpWorkRevision(ctx, "watches", def.AccountID, def.OwnerID); err != nil {
 		return inserted, err
 	}
 	return inserted, nil
@@ -1148,7 +1143,7 @@ func (s *graphjinService) persistWatchResult(ctx context.Context, def *watchRunt
 	if inserted && notifyEvent {
 		s.notifyWatchEventsResourceScope(watchEventScope{OwnerID: def.OwnerID, AccountID: def.AccountID, WatchID: def.ID}, true)
 	}
-	if err := s.bumpArtifactRevision(ctx, "watches"); err != nil {
+	if err := s.bumpWorkRevision(ctx, "watches", def.AccountID, def.OwnerID); err != nil {
 		return "", inserted, err
 	}
 	s.markWatchChanged("watch runner event")
@@ -1231,7 +1226,7 @@ func (s *graphjinService) updateWatchRunnerError(ctx context.Context, id string,
 		s.recordWatchRunnerError("update watch error", execErr, map[string]any{"watch_id": id, "source_error": err.Error()})
 		return
 	}
-	_ = s.bumpArtifactRevision(ctx, "watches")
+	_ = s.bumpWorkRevision(ctx, "watches", stringMapValue(row, "account_id"), stringMapValue(row, "owner_id"))
 	s.markWatchChanged("watch runner error")
 	s.publishWatchRunnerChanged(ctx)
 	s.recordWatchRunnerError("subscribe or process watch", err, map[string]any{"watch_id": id})
@@ -1304,7 +1299,7 @@ func (s *graphjinService) updateWatchRunnerTransientError(
 	if len(rows) == 0 {
 		return backoff, false
 	}
-	if err := s.bumpArtifactRevision(ctx, "watches"); err != nil {
+	if err := s.bumpWorkRevision(ctx, "watches", def.AccountID, def.OwnerID); err != nil {
 		s.recordWatchRunnerError("bump watch retry revision", err, map[string]any{"watch_id": def.ID})
 	}
 	s.markWatchChanged("watch runner retry")
@@ -1490,7 +1485,7 @@ func (s *graphjinService) updateWatchCursorCheckpoint(ctx context.Context, id, c
 	if err != nil || len(rows) == 0 {
 		return err
 	}
-	if err := s.bumpArtifactRevision(ctx, "watches"); err != nil {
+	if err := s.bumpWorkRevision(ctx, "watches", stringMapValue(rows[0], "account_id"), stringMapValue(rows[0], "owner_id")); err != nil {
 		return err
 	}
 	s.markWatchChanged("watch cursor checkpoint")

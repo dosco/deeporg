@@ -252,6 +252,9 @@ func (s *graphjinService) issueWorkspaceInvite(ctx context.Context, admin worksp
 		})
 		return err == nil, err
 	})
+	if err == nil {
+		s.consoleChanged(ctx, "invites", fmt.Sprint(admin.account), "")
+	}
 	return invite, token, err
 }
 
@@ -283,6 +286,9 @@ func (d *workspaceDirectory) revokeWorkspaceInvite(ctx context.Context, admin wo
 		})
 		return err == nil, err
 	})
+	if err == nil {
+		d.console.consoleChanged(ctx, "invites", fmt.Sprint(admin.account), "")
+	}
 	return err
 }
 
@@ -438,6 +444,9 @@ func (s *graphjinService) acceptWorkspaceInvite(ctx context.Context, token strin
 			userID = fmt.Sprint(person.id)
 			return nil
 		})
+		if err == nil {
+			d.accessChanged(ctx)
+		}
 		return userID, err
 	})
 }

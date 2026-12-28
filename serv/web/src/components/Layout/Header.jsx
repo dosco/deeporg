@@ -1,10 +1,10 @@
 import React from "react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@/lib/query";
 import { Link, useLocation, useNavigate } from "@/app/router";
 import { LogIn, Monitor, Moon, PanelLeftClose, PanelLeftOpen, Search, Sun } from "@/components/icons";
 
 import { availableWorkspaces, commandItems, visibleItems, workspaceDefinitions, workspaceIDFromPath } from "@/app/workspaces";
-import { listNotifications, notificationCountKey } from "@/services/notifications";
+import { notificationQuery } from "@/services/notifications";
 import { cn } from "@/lib/utils";
 import {
   operatorIdentityKey,
@@ -78,15 +78,8 @@ const Header = () => {
   const notificationsOn = bootstrap?.directory
     ? bootstrap.directory.accounts?.some((account) => account.inbox_notifications)
     : navItems.some((item) => item.count === "notifications");
-  // The stream (useNotificationStream) keeps this current; the query only
-  // seeds it on first load.
-  const { data: unseenCount = 0 } = useQuery({
-    queryKey: [...notificationCountKey, operatorIdentityKey(identity)],
-    queryFn: () => listNotifications({ unseen: true, limit: 1, unified: Boolean(bootstrap?.directory) }).then((payload) => payload?.unseen_count ?? 0),
-    enabled: notificationsOn,
-    staleTime: Infinity,
-    refetchInterval: bootstrap?.directory ? 5000 : false,
-  });
+  const notices = useQuery(notificationQuery(bootstrap, operatorIdentityKey(identity), notificationsOn, location.pathname === "/user/inbox"));
+  const unseenCount = notices.data?.unseen_count ?? 0;
 
   React.useEffect(() => {
     if (workspaceDefinitions[workspaceID]) {

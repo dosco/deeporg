@@ -1,5 +1,5 @@
 import React from "react";
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery } from "@/lib/query";
 import { Calculator, CircleCheck, Pencil, Plus, RefreshCw, TriangleAlert } from "@/components/icons";
 
 import { DataErrorState, LoadingState, Panel } from "../components/ui";
