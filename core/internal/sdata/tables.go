@@ -291,6 +291,7 @@ type DBColumn struct {
 	Array          bool
 	NotNull        bool
 	PrimaryKey     bool
+	AutoIncrement  bool `json:",omitempty"`
 	UniqueKey      bool
 	FullText       bool
 	MergeOnUpdate  bool

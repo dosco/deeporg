@@ -685,27 +685,26 @@ func queryAndScanDiscoveredColumns(
 func scanDiscoveredColumnRows(rows *sql.Rows, dbtype string, blockList []string, cmap map[string]DBColumn) error {
 	defer rows.Close()
 
+	// Constraint queries and other dialects use the original twelve fields.
+	// A generated identifier is independent of nullability and key membership.
+	fields, err := rows.Columns()
+	if err != nil {
+		return err
+	}
+	var c DBColumn
+	dest := []any{&c.Schema, &c.Table, &c.Name, &c.Type, &c.NotNull, &c.PrimaryKey,
+		&c.UniqueKey, &c.Array, &c.FullText, &c.FKeySchema, &c.FKeyTable, &c.FKeyCol}
+	if len(fields) == len(dest)+1 && fields[len(dest)] == "is_auto_increment" {
+		dest = append(dest, &c.AutoIncrement)
+	}
+
 	i := len(cmap)
 	// we have to rescan and update columns to overcome
 	// weird bugs in mysql like joins with information_schema
 	// don't work in 8.0.22 etc.
 	for rows.Next() {
-		var c DBColumn
-		c.ID = int32(i)
-
-		err := rows.Scan(&c.Schema,
-			&c.Table,
-			&c.Name,
-			&c.Type,
-			&c.NotNull,
-			&c.PrimaryKey,
-			&c.UniqueKey,
-			&c.Array,
-			&c.FullText,
-			&c.FKeySchema,
-			&c.FKeyTable,
-			&c.FKeyCol)
-
+		c = DBColumn{ID: int32(i)}
+		err = rows.Scan(dest...)
 		if err != nil {
 			return err
 		}
@@ -745,6 +744,9 @@ func scanDiscoveredColumnRows(rows *sql.Rows, dbtype string, blockList []string,
 		}
 		if c.Type != "" {
 			v.Type = c.Type
+		}
+		if c.AutoIncrement {
+			v.AutoIncrement = true
 		}
 		if c.PrimaryKey {
 			v.PrimaryKey = true
@@ -794,6 +796,9 @@ func mergeDiscoveredColumnMaps(dst, src map[string]DBColumn) {
 		}
 		if c.Type != "" {
 			v.Type = c.Type
+		}
+		if c.AutoIncrement {
+			v.AutoIncrement = true
 		}
 		if c.PrimaryKey {
 			v.PrimaryKey = true

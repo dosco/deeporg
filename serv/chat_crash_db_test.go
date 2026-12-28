@@ -150,7 +150,12 @@ func (d crashDatabases) provision(t *testing.T, window string) (*sql.DB, *sql.DB
 		sales = d.create(t, d.sales)
 	}
 	id := map[string]string{"sqlite": "INTEGER", "postgres": "SERIAL", "mysql": "INTEGER AUTO_INCREMENT", "mariadb": "INTEGER AUTO_INCREMENT"}[d.kind]
-	crashExec(t, sales, "CREATE TABLE sales_orders(id "+id+" PRIMARY KEY,status TEXT NOT NULL)")
+	field := "status TEXT"
+	if window == liveLoadWindow {
+		// Distinct references are inputs, not new values of an enum-like status.
+		field = "order_ref INTEGER"
+	}
+	crashExec(t, sales, "CREATE TABLE sales_orders(id "+id+" PRIMARY KEY,"+field+" NOT NULL)")
 	if window == "unconfirmed-write" {
 		// The source permits the order but cannot provision a receipt.
 		switch d.kind {
@@ -179,7 +184,7 @@ func (d crashDatabases) source(name, dsn string) core.SourceConfig {
 }
 
 func (d crashDatabases) query(q string) string {
-	for _, name := range []string{"threads", "runs", "messages", "run_events", "agent_usage", chatCleanupTable, "chat_receipts"} {
+	for _, name := range []string{"threads", "runs", "messages", "run_events", "agent_usage", "auth_sessions", chatCleanupTable, "chat_receipts"} {
 		q = strings.ReplaceAll(q, "{"+name+"}", artifactTableName(d.kind, defaultStoreSchema, name))
 	}
 	return (&sqlAuthStore{dbType: d.kind}).q(q)

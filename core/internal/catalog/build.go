@@ -2094,6 +2094,9 @@ func columnSummary(c MetadataColumn, sensitive bool, sensitivity string) string 
 	if c.PrimaryKey {
 		parts = append(parts, "primary key")
 	}
+	if c.AutoIncrement {
+		parts = append(parts, "auto-increment (omit on insert)")
+	}
 	if c.UniqueKey {
 		parts = append(parts, "unique")
 	}

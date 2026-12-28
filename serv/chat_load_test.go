@@ -69,7 +69,7 @@ func (w loadChatWorker) Run(ctx context.Context, _ gjagent.Request) (gjagent.Res
 	return gjagent.Response{Status: "answered", Answer: "Booked one order."}, nil
 }
 
-func serveChatLoad(t *testing.T, s *graphjinService, f crashFixture) {
+func scriptChatLoad(s *graphjinService) {
 	s.agentClientFactory = func(gjagent.Config) (ax.AIClient, error) { return &loadChatModel{}, nil }
 	newGraphJinAgentRunner = func(s *graphjinService, c gjagent.Config, _ ...gjagent.Option) (graphjinAgentRunner, error) {
 		base, err := gjagent.NewCoreRuntime(s.gj(), c)
@@ -77,6 +77,12 @@ func serveChatLoad(t *testing.T, s *graphjinService, f crashFixture) {
 			return nil, err
 		}
 		return loadChatWorker{&serviceAgentRuntime{s, loadDestination{base}, c}}, nil
+	}
+}
+
+func serveChatLoad(t *testing.T, s *graphjinService, f crashFixture) {
+	if f.window != liveLoadWindow {
+		scriptChatLoad(s)
 	}
 	hs := &HttpService{}
 	hs.Store(s)
@@ -88,7 +94,11 @@ func serveChatLoad(t *testing.T, s *graphjinService, f crashFixture) {
 			http.Error(w, err.Error(), 500)
 			return
 		}
-		body := fmt.Sprintf(`{"instruction":"Book one order","thread_id":%q}`, stringMapValue(thread, "id"))
+		instruction := "Book one order"
+		if f.window == liveLoadWindow {
+			instruction = liveOrderPrompt(r.URL.Query().Get("case"))
+		}
+		body := jsonText(map[string]string{"instruction": instruction, "thread_id": stringMapValue(thread, "id")})
 		r.Body = io.NopCloser(strings.NewReader(body))
 		r.ContentLength = int64(len(body))
 		hs.Agent(nil).ServeHTTP(w, r.WithContext(owner))
@@ -129,7 +139,7 @@ func submitLoadChat(ctx context.Context, url string) (string, error) {
 }
 
 func TestChatRedisRecoveryLoad(t *testing.T) {
-	count, seed := 32, time.Now().UnixNano()
+	count := 32
 	if v := os.Getenv("GJ_TEST_CHAT_LOAD"); v != "" {
 		n, err := strconv.Atoi(v)
 		if err != nil || n < 32 || n > 500 {
@@ -137,6 +147,12 @@ func TestChatRedisRecoveryLoad(t *testing.T) {
 		}
 		count = n
 	}
+	runChatRecoveryLoad(t, "load", count)
+}
+
+func runChatRecoveryLoad(t *testing.T, window string, count int) {
+	live := window == liveLoadWindow
+	seed := time.Now().UnixNano()
 	if v := os.Getenv("GJ_TEST_CHAT_SEED"); v != "" {
 		n, err := strconv.ParseInt(v, 10, 64)
 		if err != nil {
@@ -145,12 +161,12 @@ func TestChatRedisRecoveryLoad(t *testing.T) {
 		seed = n
 	}
 	rng := rand.New(rand.NewSource(seed))
-	t.Logf("GJ_TEST_CHAT_SEED=%d GJ_TEST_CHAT_LOAD=%d", seed, count)
+	t.Logf("GJ_TEST_CHAT_SEED=%d chats=%d", seed, count)
 	server := startTestStoreServer(t)
-	rc := testredis.StartRestartableTCP(t, os.Getenv("GJ_TEST_CHAT_DB") != "")
+	rc := testredis.StartRestartableTCP(t, live || os.Getenv("GJ_TEST_CHAT_DB") != "")
 	dir := t.TempDir()
-	d := server.databases(dir, "load")
-	db, sales := d.provision(t, "load")
+	d := server.databases(dir, window)
+	db, sales := d.provision(t, window)
 	logPath := filepath.Join(dir, "load.log")
 	t.Cleanup(func() {
 		raw, _ := os.ReadFile(logPath)
@@ -174,7 +190,7 @@ func TestChatRedisRecoveryLoad(t *testing.T) {
 	var nodes []node
 	for i := range 6 {
 		name := strconv.Itoa(i)
-		cmd := startChatReplica(t, server, rc.Client, dir, logPath, "load", name, 2)
+		cmd := startChatReplica(t, server, rc.Client, dir, logPath, window, name, 2)
 		item, err := rc.BLPop(t.Context(), 30*time.Second, "test:ready-"+name).Result()
 		if err != nil {
 			t.Fatal(err)
@@ -183,20 +199,22 @@ func TestChatRedisRecoveryLoad(t *testing.T) {
 	}
 	start := time.Now()
 	accepted := make(map[string]string)
+	cases := make(map[string]string)
 	submit := func(n int) {
 		t.Helper()
 		type reply struct {
-			id, node string
-			err      error
+			id, node, label string
+			err             error
 		}
 		ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
 		defer cancel()
 		replies := make(chan reply, n)
 		for i := range n {
 			dest := nodes[i%len(nodes)]
+			label := fmt.Sprintf("%03d", len(accepted)+i+1)
 			go func() {
-				id, err := submitLoadChat(ctx, dest.url)
-				replies <- reply{id, dest.name, err}
+				id, err := submitLoadChat(ctx, dest.url+"?case="+label)
+				replies <- reply{id, dest.name, label, err}
 			}()
 		}
 		for range n {
@@ -208,6 +226,7 @@ func TestChatRedisRecoveryLoad(t *testing.T) {
 				t.Fatalf("duplicate admission %s", r.id)
 			}
 			accepted[r.id] = r.node
+			cases[r.id] = r.label
 		}
 	}
 	scalar := func(db *sql.DB, query string) int {
@@ -230,17 +249,36 @@ func TestChatRedisRecoveryLoad(t *testing.T) {
 	}
 	// Victims are chosen only after acknowledgements. Every process both
 	// serves chats and consumes work for the other replicas.
-	kill := func() {
-		time.Sleep(time.Duration(rng.Intn(250)) * time.Millisecond)
-		i := rng.Intn(len(nodes))
+	kill := func(i int) {
 		n := nodes[i]
 		killChatReplica(t, n.cmd)
 		nodes = append(nodes[:i], nodes[i+1:]...)
 		t.Logf("SIGKILL replica %s with %d accepted", n.name, len(accepted))
 	}
+	killRandom := func() {
+		time.Sleep(time.Duration(rng.Intn(250)) * time.Millisecond)
+		kill(rng.Intn(len(nodes)))
+	}
+	firstWrite, finish := 30*time.Second, 3*time.Minute
+	if live {
+		firstWrite, finish = 2*time.Minute, 6*time.Minute
+		t.Cleanup(func() {
+			if t.Failed() {
+				logLiveChatResults(t, d, db)
+			}
+		})
+	}
 	submit(count * 3 / 4)
-	wait("in-flight writes", 30*time.Second, func() bool { return scalar(sales, "SELECT count(*) FROM sales_orders") > 0 })
-	kill()
+	wait("in-flight writes", firstWrite, func() bool {
+		if scalar(sales, "SELECT count(*) FROM sales_orders") > 0 {
+			return true
+		}
+		if live && scalar(db, "SELECT count(*) FROM {runs} WHERE status='running'") == 0 {
+			t.Fatal("all initial runs ended without a write")
+		}
+		return false
+	})
+	killRandom()
 	inflight := scalar(db, "SELECT count(*) FROM {runs} WHERE status='running'")
 	if inflight == 0 {
 		t.Fatal("no in-flight chats at Redis restart")
@@ -254,7 +292,7 @@ func TestChatRedisRecoveryLoad(t *testing.T) {
 	}
 	t.Logf("cold restart with %d unfinished chats and %d outstanding delegates", inflight, queued)
 	rc.Kill(t)
-	kill()
+	killRandom()
 	submit(count - len(accepted))
 	time.Sleep(1500 * time.Millisecond)
 	rc.Start(t)
@@ -262,8 +300,25 @@ func TestChatRedisRecoveryLoad(t *testing.T) {
 		t.Fatalf("expected cold restart: %d %v", n, err)
 	}
 	t.Logf("Redis restarted empty, %d accepted", len(accepted))
-	kill()
-	wait("all chat completions", 3*time.Minute, func() bool {
+	var prior liveWorkerProof
+	if live {
+		// Choose the third victim from leads with a completed worker.
+		// A random idle victim would not exercise result reuse.
+		wait("a lead with a completed worker", firstWrite, func() bool {
+			ready := completedLiveWorkers(t, d, db, accepted)
+			for _, i := range rng.Perm(len(nodes)) {
+				if p, ok := ready[nodes[i].name]; ok {
+					prior = p
+					kill(i)
+					return true
+				}
+			}
+			return false
+		})
+	} else {
+		killRandom()
+	}
+	wait("all chat completions", finish, func() bool {
 		var id, status, reason string
 		err := db.QueryRow(d.query("SELECT id,status,error FROM {runs} WHERE status NOT IN ('done','running') LIMIT 1")).Scan(&id, &status, &reason)
 		if err != sql.ErrNoRows {
@@ -271,21 +326,33 @@ func TestChatRedisRecoveryLoad(t *testing.T) {
 		}
 		return scalar(db, "SELECT count(*) FROM {runs} WHERE status='done'") == count
 	})
+	if live {
+		checkLiveChatResults(t, d, db, sales, cases, prior)
+	}
 	wait("receipt cleanup", 45*time.Second, func() bool {
 		return scalar(db, "SELECT count(*) FROM {chat_receipt_cleanup}") == 0 && scalar(sales, "SELECT count(*) FROM {chat_receipts}") == 0
 	})
-	// The business table deliberately has no unique constraint on status.
+	// The business table deliberately has no unique constraint on the order label.
 	// Matching totals alone would miss a duplicate that masks a lost job.
-	for _, check := range []struct {
+	messageQuery := "SELECT run_id FROM {messages} WHERE role='assistant'"
+	if !live {
+		messageQuery += " AND content='Booked one order.'"
+	}
+	type checkIDs struct {
 		db    *sql.DB
 		query string
-	}{
+	}
+	checks := []checkIDs{
 		{db, "SELECT id FROM {runs} WHERE status='done'"},
-		{db, "SELECT run_id FROM {messages} WHERE role='assistant' AND content='Booked one order.'"},
+		{db, messageQuery},
+		{db, "SELECT run_id FROM {run_events} WHERE kind='result'"},
 		{db, "SELECT run_id FROM {run_events} WHERE kind='complete'"},
 		{db, "SELECT r.id FROM {runs} r JOIN {agent_usage} u ON u.ref=r.thread_id"},
-		{sales, "SELECT status FROM sales_orders"},
-	} {
+	}
+	if !live {
+		checks = append(checks, checkIDs{sales, "SELECT status FROM sales_orders"})
+	}
+	for _, check := range checks {
 		rows, err := check.db.Query(d.query(check.query))
 		if err != nil {
 			t.Fatal(err)

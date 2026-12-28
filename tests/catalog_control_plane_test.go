@@ -13,6 +13,53 @@ import (
 	"github.com/dosco/graphjin/serv/v4"
 )
 
+func TestCatalogAutoIncrement(t *testing.T) {
+	if dbType != "mysql" && dbType != "mariadb" {
+		t.Skip("MySQL and MariaDB expose AUTO_INCREMENT in column metadata")
+	}
+	conf := newConfig(&core.Config{})
+	gj, err := core.NewGraphJin(conf, db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer gj.Close()
+	md, err := gj.MetadataSnapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	catalog := core.BuildCatalogSnapshot(md, conf)
+	// The agent checks the table details before authoring an insert. Both
+	// fixtures have non-null integer primary keys. Only quotations generates it.
+	for table, want := range map[string]bool{"quotations": true, "users": false} {
+		found := false
+		for _, c := range md.Columns {
+			if c.TableName != table || c.ColumnName != "id" {
+				continue
+			}
+			if !c.PrimaryKey || !c.NotNull || c.AutoIncrement != want {
+				t.Fatalf("unexpected %s.id metadata: %+v", table, c)
+			}
+			for _, detail := range catalog.CardDetails("table:" + c.TableID) {
+				if detail.Section != "key_columns" {
+					continue
+				}
+				var data struct{ Columns []core.MetadataColumn }
+				if err := json.Unmarshal([]byte(detail.DataJSON), &data); err != nil {
+					t.Fatal(err)
+				}
+				for _, col := range data.Columns {
+					if col.ColumnName == "id" {
+						found = col.AutoIncrement == want
+					}
+				}
+			}
+		}
+		if !found {
+			t.Errorf("expected %s.id with AutoIncrement=%t in table details", table, want)
+		}
+	}
+}
+
 func TestCatalogGraphQLDiscoveryIntegration(t *testing.T) {
 	gjs := newCatalogControlPlaneService(t, serv.MCPConfig{})
 	gj := gjs.GetGraphJin()

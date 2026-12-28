@@ -24,7 +24,8 @@ SELECT col.table_schema as "schema",
 	) AS full_text,
 	'' AS foreignkey_schema,
 	'' AS foreignkey_table,
-	'' AS foreignkey_column
+	'' AS foreignkey_column,
+	LOCATE('auto_increment', LOWER(col.extra)) > 0 AS is_auto_increment
 FROM information_schema.columns col
 	LEFT JOIN information_schema.statistics stat ON col.table_schema = stat.table_schema
 	AND col.table_name = stat.table_name

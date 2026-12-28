@@ -58,6 +58,9 @@ type MetadataColumn struct {
 	Ordinal      int
 	TableKey     string
 	ColumnKey    string
+
+	// AUTO_INCREMENT is independent of a column's DEFAULT expression.
+	AutoIncrement bool `json:",omitempty"`
 }
 
 type MetadataRelationship struct {
@@ -233,6 +236,8 @@ func (gj *graphjinEngine) metadataSnapshot(skip map[string]struct{}) *MetadataSn
 					Ordinal:      i,
 					TableKey:     tableKey,
 					ColumnKey:    colKey,
+
+					AutoIncrement: c.AutoIncrement,
 				})
 				if c.Index || c.IndexName != "" || c.UniqueKey {
 					name := c.IndexName

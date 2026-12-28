@@ -108,3 +108,19 @@ The `remote-worker` and `worker-kill` scenarios run a producer with zero consume
 For one chat crash scenario, use `GJ_TEST_CHAT_DB=mysql go test -race -count=1 -v -run '^TestChatSIGKILL$/^cleanup$' ./serv`. An explicit backend requires the queue server. Without `GJ_TEST_CHAT_DB`, ordinary package tests use SQLite and skip the process tests if Redis and Valkey are both absent.
 
 The restart cases create isolated databases and a local queue. The test kills the first replica at a known point, inspects the committed rows, and starts a second replica. It checks that the order was written once, completed worker results survive, and the reconnecting client sees one terminal event. Missing or mismatched receipts must stop replay. The cleanup scenario kills the first replica after the source receipt is deleted and before the installation store acknowledges it. The replacement must finish cleanup without calling the model again.
+
+### Running recovery checks with a live model
+
+`TestChatRedisRecoveryLive` makes billable calls for the lead and both workers in each chat. It runs only when explicitly enabled. Export the provider key in your shell first. This example uses OpenAI for all three agents.
+
+```sh
+export GJ_AGENT_PROVIDER=openai GJ_AGENT_MODEL=gpt-6-luna GJ_AGENT_API_KEY_ENV=OPENAI_API_KEY
+for db in sqlite postgres mysql mariadb; do
+  GJ_TEST_CHAT_LIVE=1 GJ_TEST_CHAT_DB="$db" go test -race -count=1 -timeout 10m -v \
+    -run '^TestChatRedisRecoveryLive$' ./serv || exit 1
+done
+```
+
+The default is eight chats per database. Set `GJ_TEST_CHAT_LIVE_COUNT` to a value from 4 to 32 to change it. Only synthetic orders and a disposable installation are used. The fixture permits direct inserts without approval. Each chat requests two independent writes with different order references. The order references have no uniqueness constraint.
+
+The test kills two randomly selected replicas around a cold Redis restart. It admits the last quarter of the chats during the outage. After Redis restarts it chooses a third victim from the leads with a completed worker. The replacement must finish under a new lease and return the original worker's trace ID. The test checks each reference against the sales database and requires two distinct worker results, a successful mutation per worker, one reply, one usage entry and one completion per chat. Both receipt tables must drain. A model refusal or provider error can fail this test even when delivery succeeds. Interrupted model requests can incur additional provider charges.

@@ -255,6 +255,9 @@ type MetadataColumn struct {
 	Ordinal      int
 	TableKey     string
 	ColumnKey    string
+
+	// AUTO_INCREMENT is independent of a column's DEFAULT expression.
+	AutoIncrement bool `json:",omitempty"`
 }
 
 type MetadataRelationship struct {

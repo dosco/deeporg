@@ -20,6 +20,7 @@ import (
 	ax "github.com/ax-llm/ax/packages/go"
 	gjagent "github.com/dosco/graphjin/agent/v4"
 	"github.com/dosco/graphjin/core/v4"
+	"github.com/dosco/graphjin/core/v4/sourcecap"
 	"github.com/dosco/graphjin/serv/v4/internal/mcpcompat/mcp"
 	"github.com/dosco/graphjin/serv/v4/internal/testredis"
 	"github.com/redis/go-redis/v9"
@@ -176,7 +177,8 @@ func TestChatCrashReplica(t *testing.T) {
 			defer business.Close()
 		}
 	}
-	if f.window == "load" {
+	load := f.window == "load" || f.window == liveLoadWindow
+	if load {
 		db.SetMaxOpenConns(8)
 		db.SetMaxIdleConns(8)
 		business.SetMaxOpenConns(3)
@@ -186,12 +188,19 @@ func TestChatCrashReplica(t *testing.T) {
 		c.Core.Sources[0].Default = true
 		c.MCP.AllowMutations = true
 		c.Core.Threads = core.ThreadsConfig{Enabled: true, RunLeaseSeconds: 2}
-		if f.window == "load" {
+		if load {
 			c.Core.Threads.RunLeaseSeconds = 6
 		}
 		if business != db {
 			c.Core.Sources[0].Access.Write = ""
 			c.Core.Sources = append(c.Core.Sources, d.source("salesdb", businessDSN))
+		}
+		if f.window == liveLoadWindow {
+			c.Core.Mode = modeAgentic
+			c.MCP.AllowRawQueries = true
+			c.MCP.IncludeToolsWithAgent = true
+			c.Core.Sources[1].Capabilities = map[string]bool{sourcecap.KeyDataWrite: true}
+			c.Agent = liveLoadConfig(t)
 		}
 		c.ReviewDelegations = []ReviewDelegation{{UserID: "sales", Role: "analyst"}}
 	})
@@ -215,7 +224,7 @@ func TestChatCrashReplica(t *testing.T) {
 		s.dbs()["salesdb"] = business
 	}
 	startSQLiteWatchCore(t, s, db)
-	if f.window == "load" {
+	if load {
 		serveChatLoad(t, s, f)
 		return
 	}
