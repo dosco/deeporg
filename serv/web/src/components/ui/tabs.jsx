@@ -44,7 +44,7 @@ export function TabsTrigger({ value, className, ...props }) {
       tabIndex={selected ? 0 : -1}
       onClick={() => { if (!selected) select(value); }}
       className={cn(
-        "relative inline-flex items-center justify-center gap-1.5 whitespace-nowrap px-0 text-sm font-medium transition-colors outline-none hover:text-foreground focus-visible:ring-ring/40 focus-visible:ring-[3px] disabled:pointer-events-none disabled:opacity-50 aria-selected:font-bold aria-selected:text-foreground after:absolute after:inset-x-0 after:bottom-1 after:h-px after:bg-transparent after:transition-colors aria-selected:after:bg-brand",
+        "relative inline-flex min-h-(--control) cursor-pointer items-center justify-center gap-1.5 whitespace-nowrap px-0 text-sm font-medium transition-colors outline-none hover:text-foreground focus-visible:ring-ring focus-visible:ring-2 disabled:pointer-events-none disabled:opacity-50 aria-selected:font-bold aria-selected:text-foreground after:absolute after:inset-x-0 after:bottom-1 after:h-px after:bg-transparent after:transition-colors aria-selected:after:bg-brand",
         className
       )}
       {...props}

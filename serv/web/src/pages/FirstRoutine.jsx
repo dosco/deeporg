@@ -1,4 +1,5 @@
 import React from "react";
+import { Select } from "@/components/ui/select";
 import { useMutation, useQuery, useQueryClient } from "@/lib/query";
 import { ArrowRight, CalendarClock, Check, Sparkles } from "@/components/icons";
 import { Link, useSearchParams } from "@/app/router";
@@ -12,7 +13,6 @@ import { RoutinePlan, useDecision } from "./Reviews";
 import { weekDays } from "@/services/mission";
 
 const endpoint = "/api/v1/routines/setup";
-const field = "h-10 min-w-0 rounded-md border border-input bg-background px-3";
 const freshPlan = () => ({
   name: "", goal: "", query: "", cadence: "weekly", time: "09:00", day: "1",
   timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC",
@@ -53,9 +53,9 @@ export default function FirstRoutine() {
     setParams({ review: row.id });
   }
 
-  return <div className="mx-auto grid w-full max-w-4xl gap-5 pb-8">
+  return <div className="ui-stack max-w-4xl">
     <PageHeader title="Set up a routine" description="Choose one number to report from your data. Preview the calculation, ask for review and schedule it." />
-    {!enabled && !isLoading && <section className="soft-card grid gap-3 p-5">
+    {!enabled && !isLoading && <section className="ui-panel grid gap-3">
       <p>Open the guide on an agent server with a connected database, Reviews and Watches. Sign in with a local account or use a configured review team.</p>
       {bootstrap?.manage && <Link to="/admin/setup" className="text-primary underline">Open database and account setup</Link>}
       <Link to="/user/watches" className="text-primary underline">Back to Watches</Link>
@@ -109,7 +109,7 @@ function RoutineDraft({ workspace, initial, options, teamNames, invitedByAdmin, 
   }
 
   return <>
-    <section aria-labelledby="plan-heading" className="soft-card grid min-w-0 gap-5 p-5 sm:p-6">
+    <section aria-labelledby="plan-heading" className="ui-panel grid gap-5">
       <h2 id="plan-heading" className="text-xl font-semibold text-heading">1. Draft and preview the calculation</h2>
       <fieldset className="grid min-w-0 gap-4" disabled={busy}>
         <label className="grid gap-1.5 text-sm font-medium">Routine name
@@ -129,14 +129,14 @@ function RoutineDraft({ workspace, initial, options, teamNames, invitedByAdmin, 
         </label>
         <div className="grid min-w-0 grid-cols-2 gap-3 sm:grid-cols-4">
           <label className="grid gap-1.5 text-sm font-medium">Repeats
-            <select className={field} value={plan.cadence} onChange={(e) => edit("cadence", e.target.value)}>
+            <Select value={plan.cadence} onChange={(e) => edit("cadence", e.target.value)}>
               <option value="weekly">Weekly</option><option value="daily">Daily</option>
-            </select>
+            </Select>
           </label>
           {plan.cadence === "weekly" && <label className="grid gap-1.5 text-sm font-medium">Day
-            <select className={field} value={plan.day || "1"} onChange={(e) => edit("day", e.target.value)}>
+            <Select value={plan.day || "1"} onChange={(e) => edit("day", e.target.value)}>
               {weekDays.map((day, index) => <option key={day} value={index}>{day}</option>)}
-            </select>
+            </Select>
           </label>}
           <label className="grid gap-1.5 text-sm font-medium">Time
             <Input type="time" value={plan.time} onChange={(e) => edit("time", e.target.value)} />
@@ -157,21 +157,21 @@ function RoutineDraft({ workspace, initial, options, teamNames, invitedByAdmin, 
       </output>}
       {error && run.variables?.action !== "send" && <p role="alert" className="text-sm text-destructive">{error}</p>}
     </section>
-    <section aria-labelledby="review-heading" className="soft-card grid min-w-0 gap-4 p-5 sm:p-6">
+    <section aria-labelledby="review-heading" className="ui-panel grid gap-4">
       <h2 id="review-heading" className="text-xl font-semibold text-heading">2. Ask for review</h2>
       <p className="text-sm text-muted-foreground">Ask someone who owns the calculation. They’ll see the query and schedule in Inbox. The database preview stays with you.</p>
       <fieldset className="grid min-w-0 gap-3" disabled={busy}>
         {options.local_reviewers && teams.length > 0 && <label className="grid gap-1.5 text-sm font-medium">Review destination
-          <select className={field} value={destination} onChange={(e) => setDestination(e.target.value)}>
+          <Select value={destination} onChange={(e) => setDestination(e.target.value)}>
             <option value="person">Teammate</option><option value="team">Review team</option>
-          </select>
+          </Select>
         </label>}
         {destination === "person" ? <label className="grid gap-1.5 text-sm font-medium">Teammate’s email in this account
           <Input type="email" value={reviewer} onChange={(e) => setReviewer(e.target.value)} />
         </label> : <label className="grid gap-1.5 text-sm font-medium">Review team
-          <select className={field} value={route} onChange={(e) => setRoute(e.target.value)}>
+          <Select value={route} onChange={(e) => setRoute(e.target.value)}>
             <option value="">Choose a team</option>{teams.map((team) => <option key={team} value={team}>{teamNames?.[team] || team}</option>)}
-          </select>
+          </Select>
         </label>}
         {destination === "person" && invitedByAdmin && <Link to="/admin/setup" className="justify-self-start text-sm text-primary underline">Invite a teammate in Setup</Link>}
         <Button type="button" className="justify-self-start"
@@ -206,7 +206,7 @@ function ReviewProgress({ row, refresh, startAgain }) {
     }
   }
 
-  return <section className="soft-card grid min-w-0 gap-4 p-5 sm:p-6">
+  return <section className="ui-panel grid gap-4">
     <div className="flex items-center gap-2">
       {done ? <Check className="size-5 text-primary" aria-hidden="true" /> : <CalendarClock className="size-5 text-primary" aria-hidden="true" />}
       <h2 className="text-xl font-semibold text-heading">{done ? "Routine scheduled" : "3. Schedule the reviewed routine"}</h2>

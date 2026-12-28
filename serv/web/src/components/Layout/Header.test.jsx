@@ -1,7 +1,7 @@
 import React from "react";
 import axe from "axe-core";
 import { QueryClient, QueryClientProvider } from "@/lib/query";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { MemoryRouter } from "@/test/MemoryRouter";
 
@@ -31,6 +31,17 @@ function renderHeader(bootstrap, route = "/user/agent") {
 }
 
 describe("console header", () => {
+  it("keeps the current mobile view and only available destinations in More", () => {
+    renderHeader({ workspaces: [{ id: "admin" }] }, "/admin/config");
+    fireEvent.click(screen.getByRole("button", { name: "More" }));
+    const menu = within(screen.getByRole("navigation", { name: "All views" }));
+    expect(menu.getByRole("link", { name: "Config" })).toHaveAttribute("aria-current", "page");
+    expect(menu.queryByRole("link", { name: /Setup|Security/ })).toBeNull();
+    fireEvent.click(menu.getByRole("link", { name: "Workflows" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(localStorage.getItem("graphjin-console-last-route:admin")).toBe("/admin/workflows");
+  });
+
   it("renders only capability-advertised workspaces", () => {
     renderHeader({ scope: { environment: "agentic" }, identity: { role: "user" }, workspaces: [{ id: "user" }] });
     expect(screen.getByRole("button", { name: "User" })).toBeInTheDocument();

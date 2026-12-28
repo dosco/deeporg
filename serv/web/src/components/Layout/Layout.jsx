@@ -38,12 +38,6 @@ function rememberSkip(key) {
   }
 }
 
-const layoutClasses = {
-  canvas: "min-h-0 overflow-hidden",
-  collection: "w-full px-4 py-5 sm:px-6 lg:py-6",
-  document: "w-full px-4 py-5 sm:px-6 lg:py-6",
-};
-
 const Layout = ({ children }) => {
   const location = useLocation();
   const navigate = useNavigate();
@@ -85,8 +79,6 @@ const Layout = ({ children }) => {
   if (location.pathname === "/invite" || location.pathname === "/reset") {
     return (
       <div className="relative min-h-dvh bg-background text-foreground">
-        <div className="horizon" aria-hidden="true" />
-        <div className="grain" aria-hidden="true" />
         <Invite
           search={location.search}
           passwordLink={location.pathname === "/reset"}
@@ -105,8 +97,6 @@ const Layout = ({ children }) => {
   if (setupState(bootstrapQuery.data).needsAdmin) {
     return (
       <div className="relative min-h-dvh bg-background text-foreground">
-        <div className="horizon" aria-hidden="true" />
-        <div className="grain" aria-hidden="true" />
         <Setup
           search={location.search}
           onDone={() => {
@@ -126,8 +116,6 @@ const Layout = ({ children }) => {
   if (connecting && !bootstrapQuery.isLoading) {
     return (
       <div className="relative min-h-dvh bg-background text-foreground">
-        <div className="horizon" aria-hidden="true" />
-        <div className="grain" aria-hidden="true" />
         <ConnectApprove
           request={new URLSearchParams(location.search).get("request") || ""}
           session={signInState(bootstrapQuery.data)}
@@ -147,8 +135,6 @@ const Layout = ({ children }) => {
   if (setupState(bootstrapQuery.data).needsDatabase && signedInAdmin && !skippedDatabase) {
     return (
       <div className="relative min-h-dvh bg-background text-foreground">
-        <div className="horizon" aria-hidden="true" />
-        <div className="grain" aria-hidden="true" />
         <SetupDatabase
           step="Step 2 of 3"
           sampleData={setupState(bootstrapQuery.data).sampleData}
@@ -170,8 +156,6 @@ const Layout = ({ children }) => {
   if (setupState(bootstrapQuery.data).needsModel && signedInAdmin && !skippedModel) {
     return (
       <div className="relative min-h-dvh bg-background text-foreground">
-        <div className="horizon" aria-hidden="true" />
-        <div className="grain" aria-hidden="true" />
         <SetupModel
           step="Step 3 of 3"
           onDone={() => {
@@ -192,8 +176,6 @@ const Layout = ({ children }) => {
     <ConsoleProvider value={consoleValue}>
       <RailSlotProvider>
       <div className="relative min-h-dvh bg-background text-foreground">
-        <div className="horizon" aria-hidden="true" />
-        <div className="grain" aria-hidden="true" />
         <a href="#main-content" className="sr-only z-[100] rounded-md bg-foreground px-4 py-2 font-semibold text-background focus:not-sr-only focus:fixed focus:left-3 focus:top-3">
           Skip to content
         </a>
@@ -204,8 +186,8 @@ const Layout = ({ children }) => {
             data-layout={route.layout}
             data-tone={route.tone}
             className={cn(
-              "relative min-w-0 flex-1 pb-[var(--chrome-bottom)] md:pb-0",
-              layoutClasses[route.layout] || layoutClasses.collection
+              "relative min-w-0 flex-1",
+              route.layout === "canvas" ? "min-h-0 overflow-hidden pb-(--chrome-bottom)" : "ui-page"
             )}
           >
             {bootstrapQuery.data?.accountUnavailable && location.pathname !== "/user/inbox"

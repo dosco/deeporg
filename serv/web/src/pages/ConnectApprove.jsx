@@ -42,7 +42,7 @@ const ConnectApprove = ({ request, session, onSignedIn, leave = (url) => window.
   }
 
   const frame = (children) => (
-    <main id="main-content" className="relative mx-auto flex min-h-dvh w-full max-w-md flex-col justify-center px-6 py-12">
+    <main id="main-content" className="ui-standalone">
       <p className="hud-label">Connect</p>
       {children}
     </main>

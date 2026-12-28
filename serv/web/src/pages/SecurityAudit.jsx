@@ -45,7 +45,7 @@ const SecurityAudit = () => {
   const weakenedCount = policies.filter((policy) => policy.weakens_default).length;
 
   return (
-    <div className="grid max-w-6xl gap-6">
+    <div className="ui-stack max-w-6xl">
       <PageHeader
         title="Security"
       />
@@ -62,7 +62,7 @@ const SecurityAudit = () => {
         />
       ) : (
         <>
-          <div className="grid grid-cols-2 gap-x-8 gap-y-2 xl:grid-cols-4">
+          <div className="ui-metrics">
             <Metric label="Mode" value={summary?.mode || "unknown"} />
             <Metric label="Findings" value={findings.length} detail={`${highCount} high or critical`} tone={highCount ? "warn" : "good"} />
             <Metric label="Policies" value={policies.length} detail={`${weakenedCount} weaken defaults`} tone={weakenedCount ? "warn" : "good"} />
@@ -84,13 +84,13 @@ const SecurityAudit = () => {
             }
           >
             {visibleFindings.length ? (
-              <div className="grid gap-5">
+              <div className="ui-list">
                 {visibleFindings.map((finding) => (
                   <article className="min-w-0" key={finding.id}>
                     <div className="min-w-0">
                       <div className="flex flex-wrap items-center gap-2">
                         <StatusPill status={finding.severity} />
-                        <h3 className="min-w-0 truncate text-sm font-semibold">{finding.title}</h3>
+                        <h3 className="min-w-0 text-sm font-semibold [overflow-wrap:anywhere]">{finding.title}</h3>
                       </div>
                       <p className="mt-1.5 text-sm leading-6 text-muted-foreground">{finding.summary || finding.recommendation}</p>
                       <span className="mt-1 block font-mono text-[0.6875rem] text-muted-foreground">

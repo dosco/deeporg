@@ -804,7 +804,7 @@ func renderBenchmarkRunPage(benchmark benchmarkIdentity, benchmarkKey string, en
 	if rollups := renderBenchmarkRollupLine(entry); rollups != "" {
 		body += "\n\n## Capability rollup\n\n" + rollups
 	}
-	if chart := renderBenchmarkCategorySVG(entry); chart != "" {
+	if chart := renderBenchmarkCategoryChart(entry); chart != "" {
 		body += "\n\n## Results by task family\n\n" + chart
 	}
 	body += "\n\n---\n\n## Technical benchmark report\n\n" + technicalBody
@@ -816,7 +816,7 @@ func renderBenchmarkRunPage(benchmark benchmarkIdentity, benchmarkKey string, en
 // publish-time HTML with machine-readable values, so the site checker can
 // assert the rendered numbers against the row and the row against its
 // category scores. Numbers are computed in Go and baked into the page — the
-// same never-template-computed rule the category SVG follows.
+// same never-template-computed rule the category chart follows.
 func renderBenchmarkRollupLine(entry benchmarkEntry) string {
 	if len(entry.RollupRecall) == 0 {
 		return ""
@@ -849,7 +849,7 @@ func benchmarkRunAliases(benchmarkSlug, runSlug string) []string {
 	}
 }
 
-func renderBenchmarkCategorySVG(entry benchmarkEntry) string {
+func renderBenchmarkCategoryChart(entry benchmarkEntry) string {
 	if len(entry.CategoryRecall) == 0 {
 		return ""
 	}
@@ -858,19 +858,14 @@ func renderBenchmarkCategorySVG(entry benchmarkEntry) string {
 		names = append(names, name)
 	}
 	sort.Strings(names)
-	const width = 720
-	rowHeight := 42
-	height := 28 + rowHeight*len(names)
 	var b strings.Builder
-	fmt.Fprintf(&b, `<svg class="benchmark-category-chart" data-benchmark-category-chart="%s" viewBox="0 0 %d %d" role="img" aria-label="Full-pass recall by task family">`, entry.RunID, width, height)
-	b.WriteString(`<style>.track{fill:var(--benchmark-track,#e7e5e4)}.bar{fill:var(--benchmark-accent,#0f766e)}.label,.value{fill:currentColor;font:600 14px system-ui,sans-serif}.value{text-anchor:end}</style>`)
-	for index, name := range names {
+	fmt.Fprintf(&b, `<div class="benchmark-category-chart" data-benchmark-category-chart="%s" role="group" aria-label="Full-pass recall by task family">`, entry.RunID)
+	for _, name := range names {
 		value := entry.CategoryRecall[name]
-		y := 22 + index*rowHeight
-		barWidth := 440 * value
-		fmt.Fprintf(&b, `<g data-category="%s" data-recall="%.17g"><text class="label" x="0" y="%d">%s</text><rect class="track" x="170" y="%d" width="440" height="14" rx="7"/><rect class="bar" x="170" y="%d" width="%.2f" height="14" rx="7"/><text class="value" x="715" y="%d">%.1f%%</text></g>`, name, value, y, benchmarkCategoryLabel(name), y-12, y-12, barWidth, y, value*100)
+		fmt.Fprintf(&b, `<div data-category="%s" data-recall="%.17g"><span>%s</span><span aria-hidden="true" style="--score:%.4f%%"></span><span>%.1f%%</span></div>`,
+			name, value, benchmarkCategoryLabel(name), value*100, value*100)
 	}
-	b.WriteString(`</svg>`)
+	b.WriteString(`</div>`)
 	return b.String()
 }
 

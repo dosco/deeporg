@@ -4,7 +4,7 @@ import { Button } from "./button";
 
 // Each thread starts at the latest message. Keep following streamed content
 // and late layout changes only while the reader stays at the bottom.
-export function MessageScroller({ children, pending }) {
+export function MessageScroller({ children, pending, empty = false }) {
   const viewport = useRef(null);
   const content = useRef(null);
   const following = useRef(true);
@@ -37,6 +37,15 @@ export function MessageScroller({ children, pending }) {
 
   useLayoutEffect(() => {
     const view = viewport.current;
+    // The welcome prompts read from the top, even when they fill the viewport.
+    if (empty) {
+      view.scrollTop = 0;
+      following.current = true;
+      anchor.current = null;
+      lastWrite.current = null;
+      setShowLatest(false);
+      return;
+    }
     const list = content.current;
     let first;
     let offset;
@@ -66,14 +75,14 @@ export function MessageScroller({ children, pending }) {
     observer.observe(view);
     observer.observe(list);
     return () => observer.disconnect();
-  }, []);
+  }, [empty]);
 
   return (
     <div className="relative size-full min-h-0 overflow-hidden">
-      <div ref={viewport} role="region" aria-label="Messages" tabIndex={0} onScroll={onScroll}
+      <div ref={viewport} role="region" aria-label="Messages" tabIndex={0} onScroll={empty ? undefined : onScroll}
         data-slot="message-scroller-viewport"
         className="scrollbar-thin scrollbar-gutter-stable size-full overflow-y-auto overscroll-contain contain-content [overflow-anchor:none]">
-        <div ref={content} role="log" aria-relevant="additions" className="mx-auto flex min-h-full w-full max-w-3xl flex-col gap-7 px-4 py-8 sm:px-6">
+        <div ref={content} role="log" aria-relevant="additions" className="mx-auto flex min-h-full w-full max-w-3xl flex-col gap-6 p-(--gutter)">
           {children}
         </div>
       </div>

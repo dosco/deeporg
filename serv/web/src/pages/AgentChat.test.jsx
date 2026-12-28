@@ -351,6 +351,29 @@ describe("first questions", () => {
 
 describe("the agent is off", () => {
   const status = { enabled: true, api_key_configured: false, api_key_env: "DEEPORG_MODEL_KEY" };
+  it("shows setup once in an empty chat and removes unavailable actions", async () => {
+    const client = new QueryClient();
+    vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
+    vi.stubGlobal("IntersectionObserver", class { observe() {} unobserve() {} disconnect() {} });
+    global.fetch = vi.fn(async () => Response.json({ ...status, ready: false, starters: ["Show accounts"] }));
+    try {
+      render(
+        <QueryClientProvider client={client}>
+          <ConsoleProvider value={{ bootstrap: { identity: { role: "admin" }, setup: { needs_model: true } } }}>
+            <MemoryRouter initialEntries={["/user/agent"]}><AgentChat /></MemoryRouter>
+          </ConsoleProvider>
+        </QueryClientProvider>
+      );
+      expect(await screen.findByRole("button", { name: "Choose a model" })).toBeInTheDocument();
+      expect(screen.queryByRole("textbox", { name: "Ask a question" })).toBeNull();
+      expect(screen.queryByRole("button", { name: /Show accounts|Send message/ })).toBeNull();
+    } finally {
+      cleanup();
+      client.clear();
+      vi.unstubAllGlobals();
+    }
+  });
+
   const renderAlert = (bootstrap) => render(
     <ConsoleProvider value={{ bootstrap, isLoading: false, error: null }}>
       <AgentUnavailableAlert status={status} />

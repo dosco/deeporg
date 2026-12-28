@@ -21,7 +21,7 @@ export function ConsensusCard({ row }) {
   const button = (action, title, variant = "default") => can(action) && (
     <Button size="sm" variant={variant} disabled={decision.isPending} onClick={() => send(action)}>{title}</Button>
   );
-  return <article className="soft-card grid min-w-0 gap-3 p-4 text-sm leading-5 [overflow-wrap:anywhere] sm:p-5">
+  return <article className="ui-panel grid gap-3 text-sm leading-5 [overflow-wrap:anywhere]">
     <div className={"flex flex-wrap justify-between gap-2 " + note}>
       <span>You represent {team}</span>
       <span className="font-medium text-foreground">{labels[status]}</span>
@@ -31,7 +31,7 @@ export function ConsensusCard({ row }) {
     {status === "waiting" && <p>Waiting for a published team default from {detail.missing.join(", ")}.</p>}
     {status === "conflict" && <p>The teams use different calculations. Each team keeps its own definition. Experts can review their team defaults in Memory.</p>}
     {!calculation && !!row.actions?.length && <p>The calculation is unavailable with your current access. You can still {status === "published" ? "withdraw the default" : "retract your team’s endorsement"}.</p>}
-    {calculation && <div className="grid min-w-0 gap-1 rounded-lg border border-border p-3">
+    {calculation && <div className="grid min-w-0 gap-1 border-t pt-3">
       <p className="font-medium">{calculation}</p>
       <p className={note}>This applies to everyone with access who has no matching personal or team definition.</p>
     </div>}

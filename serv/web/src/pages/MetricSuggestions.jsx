@@ -1,4 +1,5 @@
 import React from "react";
+import { Select } from "@/components/ui/select";
 import { useMutation, useQuery } from "@/lib/query";
 import { Check, Eye, Users } from "@/components/icons";
 
@@ -102,9 +103,9 @@ export function MetricSharing({ item, teams, threshold, busy, onChange }) {
       {team && item.calculation && (choosing ? (
         <div className="grid gap-3 rounded-xl border border-border p-3">
           <label className="grid gap-1.5 font-medium">Team
-            <select className="w-full rounded-md border border-border bg-background px-2 py-1.5 font-normal" disabled={busy} value={team} onChange={(e) => setSelected(e.target.value)}>
+            <Select className="[&>select]:font-normal" disabled={busy} value={team} onChange={(e) => setSelected(e.target.value)}>
               {choices.map((name) => <option key={name}>{name}</option>)}
-            </select>
+            </Select>
           </label>
           <p className="text-xs leading-5 text-muted-foreground">After {threshold} people independently contribute this rule, eligible teammates can see its name, formula, filter values and contributor count. The suggestion hides your name, conversation and results. Editing the rule ends this contribution.</p>
           <div className="flex flex-wrap gap-2">

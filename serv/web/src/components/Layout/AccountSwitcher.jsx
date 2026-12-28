@@ -25,16 +25,16 @@ export default function AccountSwitcher({ collapsed }) {
     ? (managed || account?.id || managedAccounts[0]?.id)
     : (account?.role === "admin" ? account.id : undefined);
   return <Sheet open={open} onOpenChange={setOpen}>
-    <SheetTrigger as={Button} variant="ghost" size="sm" className="min-w-0 justify-start md:mt-3" aria-label="Switch account">
+    <SheetTrigger as={Button} variant="ghost" size="sm" className="min-w-0 justify-start px-2 md:mt-3" aria-label="Switch account">
       <Building2 aria-hidden="true" />
       <span className={collapsed ? "sr-only" : "max-w-32 truncate"}>{account?.name || "Choose account"}</span>
     </SheetTrigger>
-    <SheetContent className="overflow-y-auto sm:max-w-lg">
+    <SheetContent className="w-[min(32rem,100%)]">
       <SheetHeader>
         <SheetTitle>Accounts</SheetTitle>
         <SheetDescription>Choose the account you want to work in. Inbox shows items from all your accounts.</SheetDescription>
       </SheetHeader>
-      <div className="grid gap-5 px-5 pb-5">
+      <div className="mt-4 grid grid-cols-1 gap-5">
         <label className="grid gap-2 text-sm font-medium">Active account
           <Select value={account?.id || ""} disabled={!accounts.length} onChange={(event) => openAccount(event.target.value)}>
             {!account && <option value="" disabled>Choose an account</option>}

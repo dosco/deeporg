@@ -76,7 +76,7 @@ const CatalogExplorer = ({ initialKind = "all", title = "Catalog", description }
     });
   }, [items, kind, search]);
   const total = fixed ? items.filter((item) => item.kind === initialKind).length : items.length;
-  const columns = fixed ? "md:grid-cols-[minmax(0,1fr)_minmax(9rem,0.7fr)_7rem]" : "md:grid-cols-[10.5rem_minmax(0,1fr)_minmax(9rem,0.7fr)_7rem]";
+  const columns = fixed ? "lg:grid-cols-[minmax(0,1fr)_minmax(9rem,0.7fr)_7rem]" : "lg:grid-cols-[10.5rem_minmax(0,1fr)_minmax(9rem,0.7fr)_7rem]";
   const kindOptions = useMemo(() => {
     const counts = new Map();
     items.forEach((item) => counts.set(item.kind, (counts.get(item.kind) || 0) + 1));
@@ -86,7 +86,7 @@ const CatalogExplorer = ({ initialKind = "all", title = "Catalog", description }
   }, [items, kind]);
 
   return (
-    <div className="grid max-w-6xl gap-6">
+    <div className="ui-stack max-w-6xl">
       <PageHeader
         title={title}
         description={description}
@@ -97,7 +97,7 @@ const CatalogExplorer = ({ initialKind = "all", title = "Catalog", description }
         {!fixed && <FilterChips label="Catalog row kind" value={kind} options={kindOptions} onChange={setKind} />}
       </div>
 
-      <Panel contentClassName="p-0 sm:p-0">
+      <Panel>
         {isLoading ? (
           <LoadingState />
         ) : error ? (
@@ -107,8 +107,8 @@ const CatalogExplorer = ({ initialKind = "all", title = "Catalog", description }
             unavailableMessage="Couldn't load the catalog."
           />
         ) : filtered.length ? (
-          <div className="-mx-3 grid grid-cols-[minmax(0,1fr)] gap-0.5">
-            <div className={`hud-label hidden gap-4 px-3 pb-2 shadow-[inset_0_-1px_0_var(--border)] md:grid ${columns}`}>
+          <div className="grid grid-cols-1 divide-y">
+            <div className={`hud-label hidden gap-4 pb-2 lg:grid ${columns}`}>
               {!fixed && <span>Kind</span>}<span>Name · {filtered.length} of {total}</span><span>Location</span><span>Status</span>
             </div>
             {filtered.map((item, index) => (
@@ -120,7 +120,7 @@ const CatalogExplorer = ({ initialKind = "all", title = "Catalog", description }
         )}
       </Panel>
       <Sheet open={Boolean(selected)} onOpenChange={(open) => !open && setSelection(null)}>
-        <SheetContent side="right" className="grid w-[min(96vw,44rem)] grid-rows-[auto_minmax(0,1fr)] p-0 sm:w-[44rem]">
+        <SheetContent side="right" className="grid w-[44rem] grid-cols-1 grid-rows-[auto_minmax(0,1fr)]">
           {selected && <CatalogInspector item={selected} />}
         </SheetContent>
       </Sheet>
@@ -132,21 +132,21 @@ const CatalogRow = ({ item, onOpen, fixed, columns }) => {
   const details = parseJSON(item.details_json, {});
   const location = [item.database_name, item.schema_name, item.table_name, item.column_name].filter(Boolean).join(".");
   return (
-    <button type="button" onClick={() => onOpen(item)} className={`grid w-full grid-cols-[auto_minmax(0,1fr)] items-center gap-x-3 gap-y-1 rounded-xl px-3 py-2.5 text-left outline-none transition-colors hover:bg-accent focus-visible:bg-accent md:gap-4 ${columns}`}>
+    <button type="button" onClick={() => onOpen(item)} className={`grid w-full grid-cols-[auto_minmax(0,1fr)] items-center gap-x-3 gap-y-1 py-3 text-left transition-colors hover:bg-accent focus-visible:bg-accent lg:gap-4 ${columns}`}>
       {fixed ? (
-        <KindMark kind={item.kind} className="flex items-center text-xs text-muted-foreground md:hidden [&>span:last-child]:hidden" />
+        <KindMark kind={item.kind} className="flex items-center text-xs text-muted-foreground lg:hidden [&>span:last-child]:hidden" />
       ) : (
-        <KindMark kind={item.kind} className="flex items-center gap-2.5 text-xs text-muted-foreground [&>span:last-child]:hidden md:[&>span:last-child]:inline" />
+        <KindMark kind={item.kind} className="flex items-center gap-2.5 text-xs text-muted-foreground [&>span:last-child]:hidden lg:[&>span:last-child]:inline" />
       )}
       <div className="flex min-w-0 items-center gap-3">
-        {fixed && <KindMark kind={item.kind} className="hidden shrink-0 md:flex [&>span:last-child]:hidden" />}
+        {fixed && <KindMark kind={item.kind} className="hidden shrink-0 lg:flex [&>span:last-child]:hidden" />}
         <div className="min-w-0">
         <p className="truncate text-sm font-medium text-heading">{item.title || item.name || item.id}</p>
-        {item.summary && <p className="mt-0.5 line-clamp-1 text-xs text-muted-foreground">{item.summary}</p>}
+        {item.summary && <p className="mt-0.5 line-clamp-2 text-xs lg:line-clamp-1 text-muted-foreground">{item.summary}</p>}
         </div>
       </div>
-      <span className="hidden truncate font-mono text-[0.6875rem] text-muted-foreground md:block">{location || item.source || details?.root || ""}</span>
-      <span className="col-start-2 md:col-start-auto">{typeof item.enabled === "boolean" ? <StatusPill status={item.enabled ? "enabled" : "disabled"} /> : item.risk_level ? <StatusPill severity={item.risk_level} /> : null}</span>
+      <span className="hidden truncate font-mono text-[0.6875rem] text-muted-foreground lg:block">{location || item.source || details?.root || ""}</span>
+      <span className="col-start-2 empty:hidden lg:col-start-auto">{typeof item.enabled === "boolean" ? <StatusPill status={item.enabled ? "enabled" : "disabled"} /> : item.risk_level ? <StatusPill severity={item.risk_level} /> : null}</span>
     </button>
   );
 };
@@ -170,15 +170,15 @@ const CatalogInspector = ({ item }) => {
   ].filter(([, value]) => value != null && value !== "");
   return (
     <>
-      <SheetHeader className="px-5 py-5 pr-12 text-left">
+      <SheetHeader>
         <div className="flex flex-wrap items-center gap-2"><KindMark kind={item.kind} className="hud-label flex items-center gap-2" />{typeof item.enabled === "boolean" && <StatusPill status={item.enabled ? "enabled" : "disabled"} />}</div>
         <SheetTitle className="mt-2 text-xl">{heading}</SheetTitle>
         <SheetDescription className={item.summary ? undefined : "sr-only"}>{item.summary || "Catalog details"}</SheetDescription>
       </SheetHeader>
-      <div className="min-h-0 overflow-y-auto px-5 py-5">
+      <div className="min-h-0 overflow-y-auto border-t pt-4">
         {metadata.length > 0 && (
           <dl className="grid gap-2 text-sm">
-            {metadata.map(([label, value]) => <div key={label} className="grid grid-cols-[8rem_minmax(0,1fr)] gap-4"><dt className="text-muted-foreground">{label}</dt><dd className="min-w-0 break-words font-medium">{String(value)}</dd></div>)}
+            {metadata.map(([label, value]) => <div key={label} className="grid grid-cols-[min(8rem,40%)_minmax(0,1fr)] gap-3"><dt className="text-muted-foreground">{label}</dt><dd className="min-w-0 break-words font-medium">{String(value)}</dd></div>)}
           </dl>
         )}
         {item.kind === "workflow" && item.name && <WorkflowLauncher key={item.name} name={item.name} />}
@@ -192,13 +192,13 @@ const CatalogInspector = ({ item }) => {
 };
 
 const InspectorSection = ({ title, children }) => (
-  <section className="mt-8">
+  <section className="mt-(--gutter)">
     <h3 className="hud-label mb-3">{title}</h3>
     {children}
   </section>
 );
 
-const JSONBlock = ({ value }) => <pre className="overflow-auto whitespace-pre-wrap break-words rounded-2xl bg-card p-4 font-mono text-xs leading-5 shadow-[inset_0_0_0_1px_var(--border)]"><code>{JSON.stringify(value, null, 2)}</code></pre>;
+const JSONBlock = ({ value }) => <pre className="overflow-auto whitespace-pre-wrap break-words rounded-2xl bg-card p-4 font-mono text-xs leading-5 border"><code>{JSON.stringify(value, null, 2)}</code></pre>;
 
 function hasInspectorValue(value) {
   if (Array.isArray(value)) {

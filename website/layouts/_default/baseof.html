@@ -31,6 +31,8 @@
       })();
     </script>
     {{ $assetVersion := partialCached "asset-version.html" . | strings.TrimSpace }}
+    {{ $foundation := resources.Get "css/foundations.css" | minify | fingerprint }}
+    <link rel="stylesheet" href="{{ $foundation.RelPermalink }}">
     <link rel="stylesheet" href="{{ "css/site.css" | relURL }}?v={{ $assetVersion }}">
     {{ if .HasShortcode "bot-demo" }}
       {{ $bots := resources.Get "css/bots.css" | minify | fingerprint }}
@@ -54,7 +56,7 @@
     {{ $source := "" }}
     {{ with .File }}{{ $source = .Path }}{{ end }}
     {{ if not $source }}{{ $source = .RelPermalink }}{{ end }}
-    <div class="search-index-metadata" data-pagefind-ignore>
+    <div class="search-index-metadata" aria-hidden="true" data-pagefind-ignore>
       <span data-pagefind-meta="title">{{ if .IsHome }}{{ .Site.Title }}{{ else }}{{ .Title }}{{ end }}</span>
       <span data-pagefind-meta="description">{{ $description }}</span>
       <span data-pagefind-meta="section" data-pagefind-filter="section">{{ $section }}</span>
@@ -83,13 +85,19 @@
           <span class="brand-name">DeepORG</span>
         </a>
 
+        <nav class="section-nav" aria-label="Documentation sections">
+          {{ range $sectionLinks }}
+            <a href="{{ .href | relURL }}"{{ if .active }} class="active" aria-current="page"{{ end }}>{{ .label }}</a>
+          {{ end }}
+        </nav>
+
         <div class="site-search" data-site-search>
-          <label class="sr-only" for="site-search-input">Search documentation</label>
-          <div class="search-field">
-            <input id="site-search-input" class="search-input" type="search" placeholder="Search docs" autocomplete="off" aria-autocomplete="list" aria-controls="site-search-results" aria-expanded="false" aria-activedescendant="" data-search-input>
+          <label class="search-field" for="site-search-input">
+            <span class="sr-only">Search documentation</span>
+            <input id="site-search-input" class="search-input" type="search" role="combobox" placeholder="Search docs" autocomplete="off" aria-autocomplete="list" aria-controls="site-search-results" aria-expanded="false" data-search-input>
             <span class="search-shortcut" aria-hidden="true">/</span>
-          </div>
-          <div id="site-search-results" class="search-results" role="listbox" aria-label="Search results" data-search-results hidden></div>
+          </label>
+          <div id="site-search-results" class="search-results" role="listbox" tabindex="-1" aria-label="Search results" data-search-results hidden></div>
         </div>
 
         <div class="top-controls">
@@ -114,11 +122,6 @@
           </div>
         </details>
       </div>
-      <nav class="section-nav{{ if .IsHome }} section-nav-home{{ end }}" aria-label="Documentation sections">
-        {{ range $sectionLinks }}
-          <a href="{{ .href | relURL }}"{{ if .active }} class="active" aria-current="page"{{ end }}>{{ .label }}</a>
-        {{ end }}
-      </nav>
     </header>
 
     {{ if .IsHome }}

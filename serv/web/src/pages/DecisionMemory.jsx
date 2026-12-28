@@ -8,7 +8,7 @@ import { listDecisionMemory } from "../services/agent";
 import { DecisionConsent, useDecision } from "./Reviews";
 import { ConsensusCard } from "./OrganizationMetrics";
 
-const card = "soft-card grid min-w-0 gap-3 p-4 text-sm leading-5 [overflow-wrap:anywhere] sm:p-5";
+const card = "ui-panel grid gap-3 text-sm leading-5 [overflow-wrap:anywhere]";
 const note = "text-xs leading-5 text-muted-foreground";
 const date = (at) => new Date(at).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
 
@@ -96,7 +96,7 @@ function Draft({ row, decision, value, setValue }) {
   const tooLong = new TextEncoder().encode(value.trim()).length > 400;
   return <div className="grid gap-2">
     <label className="grid gap-1 text-xs font-medium">Note for experts, including possible exceptions
-      <textarea className="w-full rounded-lg border border-border bg-background p-2 text-sm" rows={2} maxLength={400}
+      <textarea className="ui-textarea" rows={2} maxLength={400}
         disabled={busy} value={value} placeholder="Optional. This note won’t change the rule." onChange={(e) => setValue(e.target.value)} />
     </label>
     {tooLong && <p role="alert">Shorten the note to 400 bytes.</p>}
@@ -150,7 +150,7 @@ export function Rule({ row }) {
     {status === "pending_definition" && <p className={note}>{can("replace_draft")
       ? "Another rule is being reviewed for this metric. Replacing it clears its draft and any endorsement. The published definition stays in place."
       : "Finish the pending team definition in Memory before drafting a rule for this metric."}</p>}
-    {d.answer && <div className="grid gap-1 rounded-lg border border-border p-3">
+    {d.answer && <div className="grid gap-1 border-t pt-3">
       {d.calculation ? <>
         <p className="font-medium">{d.metric} · {d.calculation}</p>
         {d.previous && status !== "published" && <p className={note}>Current team default · {d.previous}</p>}

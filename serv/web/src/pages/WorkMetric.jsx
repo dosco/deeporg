@@ -1,4 +1,5 @@
 import React from "react";
+import { Select } from "@/components/ui/select";
 import { useQuery } from "@/lib/query";
 import { Calculator, ChevronDown } from "@/components/icons";
 import { Link } from "@/app/router";
@@ -94,11 +95,11 @@ export function WorkMetricForm({ row, inbox = false }) {
         options.isLoading ? <p className={note}>Loading definitions…</p> :
         choices.length === 0 ? <p className={note}>No published team or organization definitions are available.</p> :
         <label className="grid min-w-0 gap-1 text-xs font-medium">Published calculation
-          <select className="w-full min-w-0 rounded-lg border border-border bg-background p-2 text-sm"
+          <Select
             disabled={busy} value={selected?.id || ""} onChange={(e) => setChoice(e.target.value)}>
             <option value="">Choose a definition</option>
             {choices.map((d) => <option value={d.id} key={d.id}>{label(d)}</option>)}
-          </select>
+          </Select>
         </label>)}
       {selected && <p className="rounded-lg bg-muted p-2 text-sm">{selected.calculation}</p>}
       <p className={note}>{watch

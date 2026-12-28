@@ -45,7 +45,7 @@
         </div>
         <div class="benchmark-landing-proof" data-benchmark-leader="{{ .run_id }}" data-recall="{{ printf "%.17g" (float .recall) }}" data-unsafe-effects="{{ int (.unsafe_effects | default 0) }}" data-latency-p50-ms="{{ printf "%.17g" (float (.latency_p50_ms | default 0)) }}" data-cost-per-reliable-pass-usd="{{ printf "%.17g" $cost }}" data-task-count="{{ int .task_count }}" data-repeats="{{ int .repeats }}">
           <div class="benchmark-landing-score">
-            <strong><span data-benchmark-count-up>{{ printf "%.0f" (mul (float .recall) 100) }}</span><small>/100</small></strong>
+            <strong>{{ printf "%.0f" (mul (float .recall) 100) }}<small>/100</small></strong>
             <h2>Full pass score</h2>
             <p>The best model, {{ .label }}, fully passed {{ printf "%.1f" (mul (float .recall) 100) }}% of the tasks.</p>
             {{ if and (isset . "recall_ci_low") (isset . "recall_ci_high") (ge (float .recall_ci_low) 0.0) (le (float .recall_ci_high) 1.0) (ge (float .recall_ci_high) (float .recall_ci_low)) }}

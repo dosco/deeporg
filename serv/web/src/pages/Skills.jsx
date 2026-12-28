@@ -116,11 +116,11 @@ function SkillLibrary({ identity, identityKey, managed }) {
   ].some((skill) => skill.id === publishing.id && skill.revision === publishing.revision);
 
   return (
-    <div className="grid max-w-3xl gap-6">
+    <div className="ui-stack max-w-3xl">
       <PageHeader title="Skills" description="Instructions the lead agent can use when a request matches." />
       <form className="compose-box grid p-2" onSubmit={handleSubmit}>
         <fieldset disabled={save.isPending || upload.isPending} className="grid">
-          <div className="grid border-b border-border sm:grid-cols-[minmax(0,15rem)_minmax(0,1fr)] sm:divide-x sm:divide-border">
+          <div className="grid border-b max-sm:divide-y sm:grid-cols-[minmax(0,15rem)_minmax(0,1fr)] sm:divide-x">
             <input value={draft.name} onChange={set("name")} placeholder="Name" maxLength={64} aria-label="Skill name" className="compose-field px-4 py-2.5 font-medium text-heading" />
             <input value={draft.description} onChange={set("description")} placeholder="When to use it" maxLength={200} aria-label="Skill description" className="compose-field px-4 py-2.5" />
           </div>

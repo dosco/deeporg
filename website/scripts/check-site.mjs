@@ -882,6 +882,10 @@ if (await exists(path.join(publicRoot, 'index.html'))) {
       failures.push(`${name} was not built`);
       continue;
     }
+    const foundation = html.match(/href=["']?\/(css\/foundations\.min\.[a-f0-9]+\.css)/);
+    if (!foundation || foundation.index > html.indexOf('/css/site.css') || !await read(foundation[1])) {
+      failures.push(`${name} must load the shared foundations before site.css`);
+    }
     const nav = html.match(/<nav class=["']?section-nav[\s\S]*?<\/nav>/)?.[0] ?? '';
     const navLinks = [...nav.matchAll(/href=["']?([^"'\s>]+)/g)].map((match) => match[1]);
     if (navLinks.join(' ') !== navTargets.join(' ')) {
@@ -1399,6 +1403,9 @@ if (await exists(benchmarkDataPath)) {
     if ((bestRuns.length < 2 && bestCellCount > 0) || (bestRuns.length > 1 && bestCellCount === 0)) {
       failures.push('Friendly DeepORG best-value highlighting does not match its model count');
     }
+    if (!landingHTML.includes(`<strong>${Math.round(Number(topBest.recall) * 100)}<small>/100</small></strong>`)) {
+      failures.push('The first visible score must match the best published run');
+    }
     if (!landingHTML.includes(`What ${Math.round(Number(topBest.recall) * 100)} actually means`)) {
       failures.push('Friendly DeepORG plain-English score heading does not match the leading result');
     }
@@ -1849,13 +1856,8 @@ if (await exists(path.join(siteRoot, 'static', 'js', 'site.js'))) {
       failures.push(`Watch story motion is missing progressive enhancement guard: ${required}`);
     }
   }
-  for (const required of [
-    "document.querySelector('[data-benchmark-count-up]')",
-    "document.querySelectorAll('[data-bench-reveal], [data-bench-demo]')",
-  ]) {
-    if (!siteJS.includes(required)) {
-      failures.push(`Benchmark landing motion is missing progressive enhancement guard: ${required}`);
-    }
+  if (!siteJS.includes("document.querySelectorAll('[data-bench-reveal], [data-bench-demo]')")) {
+    failures.push('Benchmark landing motion is missing its progressive enhancement guard');
   }
 }
 

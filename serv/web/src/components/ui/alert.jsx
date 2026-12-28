@@ -10,12 +10,12 @@ const variants = {
 };
 
 const Alert = React.forwardRef(({ className, variant = "default", ...props }, ref) => (
-  <div ref={ref} role="alert" className={cn("relative grid w-full gap-1 rounded-2xl border-0 px-4 py-3 text-sm [&>svg]:absolute [&>svg]:left-4 [&>svg]:top-4 [&>svg~*]:pl-7", variants[variant], className)} {...props} />
+  <div ref={ref} role="alert" className={cn("relative grid w-full min-w-0 grid-cols-1 gap-2 rounded-xl p-4 [overflow-wrap:anywhere] text-sm [&>svg]:absolute [&>svg]:left-4 [&>svg]:top-4 [&>svg~*]:pl-7", variants[variant], className)} {...props} />
 ));
 Alert.displayName = "Alert";
 
 const AlertTitle = React.forwardRef(({ className, ...props }, ref) => (
-  <strong ref={ref} className={cn("mb-1 font-bold leading-none tracking-tight", className)} {...props} />
+  <strong ref={ref} className={cn("font-bold leading-none tracking-tight", className)} {...props} />
 ));
 AlertTitle.displayName = "AlertTitle";
 

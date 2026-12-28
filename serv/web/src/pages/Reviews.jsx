@@ -1,4 +1,5 @@
 import { useConsole } from "@/components/Layout/console-context";
+import { Select } from "@/components/ui/select";
 import React from "react";
 import { useMutation, useQuery, useQueryClient } from "@/lib/query";
 import AccountLink from "@/components/Layout/AccountLink";
@@ -14,8 +15,7 @@ import { operatorIdentityKey, useOperatorIdentity } from "../services/identity";
 import { WorkMetricForm } from "./WorkMetric";
 import { Review as MetricReview } from "./TeamMetrics";
 
-const field = "w-full min-w-0 rounded-lg border border-border bg-background p-2 text-sm text-foreground";
-const card = "soft-card grid min-w-0 gap-3 p-4 text-sm leading-5 sm:p-5";
+const card = "ui-panel grid gap-3 text-sm leading-5";
 const note = "text-xs leading-5 text-muted-foreground";
 const byteLength = (text) => new TextEncoder().encode(text).length;
 const states = {
@@ -61,10 +61,10 @@ function RoutePicker({ names, route, setRoute, labels }) {
   const { bootstrap } = useConsole();
   const display = labels || bootstrap?.team_names;
   return <label className="grid gap-1.5">Send to
-    <select className={field} value={route} onChange={(e) => setRoute(e.target.value)}>
+    <Select value={route} onChange={(e) => setRoute(e.target.value)}>
       <option value="">Choose a team</option>
       {names.map((name) => <option key={name} value={name}>{display?.[name] || name}</option>)}
-    </select>
+    </Select>
   </label>;
 }
 
@@ -142,7 +142,7 @@ export function ChatReview({ proposal, messageID, routes, routeNames, rankings =
     {chooseMember && routes.length > 0 && !memberSelected &&
       <Button type="button" variant="ghost" size="sm" className="justify-self-start" onClick={() => { setRoute(""); setPreset(false); }}>Choose a teammate</Button>}
     {memberSelected && <label className="grid gap-1.5">Teammate’s email in this account
-      <input className={field} type="email" value={teammate} onChange={(e) => setTeammate(e.target.value)} required />
+      <input className="ui-input" type="email" value={teammate} onChange={(e) => setTeammate(e.target.value)} required />
     </label>}
     {!preset && <div className="grid gap-2">
       {hint?.reason && (!hint.route || suggested) && <div role="status" className="grid gap-1 rounded-lg bg-muted p-3">
@@ -168,8 +168,8 @@ export function ChatReview({ proposal, messageID, routes, routeNames, rankings =
       }} />
       <span>Use the saved ranking question<span className={"block " + note}>{ranking.question} DeepORG will read the current list and apply the chosen order.</span></span>
     </label>}
-    <label className="grid gap-1.5">Question<input className={field} readOnly={preset} value={question} maxLength={600} onChange={(e) => setQuestion(e.target.value)} /></label>
-    <label className="grid gap-1.5">Answer choices<textarea className={field} rows={2} readOnly={preset} value={choices} onChange={(e) => setChoices(e.target.value)} />
+    <label className="grid gap-1.5">Question<input className="ui-input" readOnly={preset} value={question} maxLength={600} onChange={(e) => setQuestion(e.target.value)} /></label>
+    <label className="grid gap-1.5">Answer choices<textarea className="ui-textarea" rows={2} readOnly={preset} value={choices} onChange={(e) => setChoices(e.target.value)} />
       {!preset && <span className={note}>Enter two to six choices, one per line. Leave blank for a short written answer.</span>}
     </label>
     <p className={note}>The answer applies only to this request. After sending, you can allow a single background read if your account is eligible.</p>
@@ -208,7 +208,7 @@ function ReviewerHelp({ row, disabled, onChoose }) {
       <summary className="cursor-pointer font-medium">Match my notes to a choice</summary>
       <div className="mt-2 grid gap-2">
         <label className="grid gap-1">Private notes
-          <input className={field} maxLength={600} value={draft} onChange={(e) => setDraft(e.target.value)} />
+          <input className="ui-input" maxLength={600} value={draft} onChange={(e) => setDraft(e.target.value)} />
         </label>
         <Button size="sm" variant="secondary" className="justify-self-start"
           disabled={disabled || match.isPending || !draft.trim() || byteLength(draft.trim()) > 600}
@@ -238,7 +238,7 @@ function BackgroundRead({ detail, allowed, status, busy, send }) {
       : "DeepORG will continue with your current access when you have chat or Inbox open."}</p>;
     return null;
   }
-  return <div className="grid gap-2 rounded-lg border border-border bg-muted/50 p-3">
+  return <div className="grid gap-2 rounded-lg bg-muted/50 p-3">
     <p className="flex flex-wrap items-center gap-2 font-medium text-heading">
       <span aria-hidden="true" className={"size-2 rounded-full " + (enabled ? "bg-primary" : "bg-muted-foreground")} />
       {enabled ? "Background read enabled" : "Finish while I’m away"}
@@ -256,7 +256,7 @@ function BackgroundRead({ detail, allowed, status, busy, send }) {
 function WorkflowReceipts({ workflow, status }) {
   const { name, next, receipts, receipts_unavailable } = workflow;
   const attempted = receipts?.some((receipt) => receipt.step === "resume");
-  return <section aria-label="Workflow steps" className="grid min-w-0 gap-2 rounded-lg border border-border p-3">
+  return <section aria-label="Workflow steps" className="grid min-w-0 gap-2 border-t pt-3">
     <p className="break-words font-medium">{name} <span aria-hidden="true">→</span> {next}</p>
     {status === "draft" && <p className={note}>Only the question and choices go to the team. Their choice determines the next step. It can’t approve a write.</p>}
     {receipts?.map((receipt) => <details key={receipt.id} className={note}>
@@ -275,7 +275,7 @@ function WorkflowReceipts({ workflow, status }) {
 
 export function RoutinePlan({ plan }) {
   const repeats = plan.cadence === "weekly" ? `Every ${weekDays[Number(plan.day)]}` : "Every day";
-  return <div className="grid min-w-0 gap-2 rounded-lg border border-border p-3 text-sm">
+  return <div className="grid min-w-0 gap-2 border-t pt-3 text-sm">
     <p className="font-medium text-heading">{plan.name}</p>
     <p className="break-words">{plan.goal}</p>
     <p>{repeats} at {plan.time} ({plan.timezone})</p>
@@ -322,7 +322,7 @@ function Question({ row, routes, pending, inbox }) {
     {detail.followup && <p>They asked “{detail.followup}”</p>}
     {detail.answer && <p>Answer from {detail.route_label || detail.route} · <strong>{detail.answer}</strong></p>}
     {outgoing && !routine && status === "completed" && <DecisionConsent row={row} busy={busy} send={send} />}
-    {!outgoing && detail.guidance && <aside className="rounded-lg border border-border bg-muted/40 p-3">
+    {!outgoing && detail.guidance && <aside className="rounded-lg bg-muted/40 p-3">
       <p>Team guidance · <strong>{detail.guidance}</strong></p>
       <p className={note}>Choose the answer that fits this request. You can make a different decision.</p>
     </aside>}
@@ -338,7 +338,7 @@ function Question({ row, routes, pending, inbox }) {
       <Button size="sm" disabled={busy || !route} onClick={() => send("redirect", { route })}>Send to new team</Button>
     </> : writing || (allowed("answer") && !options.length) ? <>
       <label className="grid gap-1.5">{writing ? (mode ? "What do you need to know?" : "Context to share with this team") : "Your answer"}
-        <input className={field} maxLength={allowed("context") ? 600 : 400} value={value} onChange={(e) => setValue(e.target.value)} />
+        <input className="ui-input" maxLength={allowed("context") ? 600 : 400} value={value} onChange={(e) => setValue(e.target.value)} />
       </label>
       <Button className="justify-self-start" size="sm" disabled={busy || !value.trim()} onClick={() => send(mode || (writing ? "context" : "answer"), { value: value.trim() })}>
         {mode ? "Send request" : writing ? "Share context" : "Send answer"}
@@ -407,7 +407,7 @@ function ExistingReview({ row }) {
     <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-all rounded-lg bg-muted p-3 text-xs">{d.query || d.saved_query_name}{"\n"}{JSON.stringify({ variables: d.variables, condition: d.condition || undefined, schedule: d.schedule, absence: d.absence, enrichment: d.enrichment, delivery: d.delivery }, null, 2)}</pre>
     {row.actions?.includes("preview") && <>
       <label className="grid gap-1">Sample events (optional)
-        <textarea className={field} rows={2} value={samples} onChange={(e) => setSamples(e.target.value)} placeholder="Leave blank to use previous watch events" />
+        <textarea className="ui-textarea" rows={2} value={samples} onChange={(e) => setSamples(e.target.value)} placeholder="Leave blank to use previous watch events" />
       </label>
       {error && <p role="alert">{error}</p>}
       {d.preview && <pre className="max-h-56 overflow-auto whitespace-pre-wrap break-all text-xs">{JSON.stringify(d.preview, null, 2)}</pre>}

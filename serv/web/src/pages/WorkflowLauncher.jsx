@@ -12,7 +12,6 @@ const startMutation = `mutation StartCheckpoint($input:JSON!) {
   gj_workflow_execution(insert:$input){id status result_json error}
 }`;
 
-const field = "mt-1 w-full rounded-lg border border-border bg-background p-2 font-mono text-xs";
 const newKey = () => "web-" + Array.from(crypto.getRandomValues(new Uint8Array(16)), (n) => n.toString(16).padStart(2, "0")).join("");
 
 export function WorkflowLauncher({ name }) {
@@ -81,11 +80,11 @@ function StartCheckpoint({ name, spec }) {
       if (valid && key.trim() && !start.isPending) start.mutate();
     }}>
       <label>Variables (JSON object)
-        <textarea className={field} rows={5} disabled={start.isPending} value={variables} onChange={(event) => setVariables(event.target.value)} />
+        <textarea className="ui-textarea mt-1 font-mono text-xs" rows={5} disabled={start.isPending} value={variables} onChange={(event) => setVariables(event.target.value)} />
       </label>
       {!valid && <p role="alert">Enter a JSON object.</p>}
-      <label>Task ID (optional)<input className={field} disabled={start.isPending} value={task} onChange={(event) => setTask(event.target.value)} /></label>
-      <label>Run key<input className={field} disabled={start.isPending} maxLength={160} required value={key} onChange={(event) => setKey(event.target.value)} /></label>
+      <label>Task ID (optional)<input className="ui-input mt-1 font-mono text-xs" disabled={start.isPending} value={task} onChange={(event) => setTask(event.target.value)} /></label>
+      <label>Run key<input className="ui-input mt-1 font-mono text-xs" disabled={start.isPending} maxLength={160} required value={key} onChange={(event) => setKey(event.target.value)} /></label>
       <p className="text-xs text-muted-foreground">Keep this key for retries. A new key starts separate work.</p>
       {start.error && <p role="alert" className="text-destructive">{start.error.message}</p>}
       <Button disabled={!valid || !key.trim() || start.isPending} type="submit">{start.isPending ? "Starting…" : "Create private draft"}</Button>

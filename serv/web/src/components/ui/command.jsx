@@ -61,7 +61,7 @@ export function CommandDialog({ items, onDismiss }) {
 
   return (
     <Modal onDismiss={onDismiss} aria-label="Command menu">
-      <div className="fixed left-1/2 top-[15vh] w-[min(92vw,38rem)] -translate-x-1/2 overflow-hidden rounded-[1.75rem] bg-popover text-popover-foreground shadow-float">
+      <div className="fixed left-1/2 top-[15vh] w-[min(92vw,38rem)] -translate-x-1/2 overflow-hidden rounded-3xl bg-popover text-popover-foreground shadow-float">
         <div className="flex h-14 items-center gap-3 border-b px-5">
           <Search aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
           <input role="combobox" aria-label="Search console views and actions" aria-expanded="true"
@@ -75,7 +75,7 @@ export function CommandDialog({ items, onDismiss }) {
             <React.Fragment key={group + label}>
               {group !== results[i - 1]?.group && <div aria-hidden="true" className="px-3 py-2 font-mono text-[0.6875rem] uppercase tracking-[0.08em] text-muted-foreground">{group}</div>}
               <div role="option" id={id + i} aria-selected={i === selected} ref={i === selected ? activeRef : null}
-                className="flex cursor-pointer select-none items-center gap-3 rounded-full px-3 py-2 text-[0.9375rem] font-medium text-foreground aria-selected:bg-accent aria-selected:text-accent-foreground"
+                className="flex cursor-pointer select-none items-center gap-3 rounded-xl px-3 py-2 text-[0.9375rem] font-medium text-foreground aria-selected:bg-accent aria-selected:text-accent-foreground"
                 onPointerMove={() => setIndex(i)} onMouseDown={event => event.preventDefault()} onClick={() => select(run)}>
                 <span data-tone={tone} className="tone-tile size-6"><Icon aria-hidden="true" className="size-3.5" /></span>
                 <span><span className="sr-only">{group} </span>{label}</span>

@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
+import { Select } from "@/components/ui/select";
 import { AlignLeft, Braces, ChevronDown, ChevronUp, ListFilter, Play, Square } from "@/components/icons";
 import { PageHeader } from "../components/ui";
 import { Button } from "@/components/ui/button";
@@ -40,8 +41,8 @@ export default function QueryEditor() {
   return <Workbench key={operatorIdentityKey(operator)} account={operator.accountId} />;
 }
 
-const panel = "grid min-h-0 min-w-0 overflow-hidden rounded-2xl bg-card shadow-soft";
-const bar = "flex min-h-12 min-w-0 items-center gap-1 border-b border-border px-3 text-sm";
+const panel = "grid min-h-0 min-w-0 overflow-hidden soft-card";
+const bar = "flex min-h-12 min-w-0 flex-wrap items-center gap-1 border-b border-border px-1 text-sm sm:px-3";
 
 function Workbench({ account }) {
   const editor = useRef(null);
@@ -113,11 +114,11 @@ function Workbench({ account }) {
   }
 
   return (
-    <div onKeyDownCapture={shortcut} className="grid h-[calc(100dvh-var(--chrome-top)-var(--chrome-bottom))] min-h-[40rem] grid-rows-[auto_minmax(0,1fr)] gap-4 p-4 sm:px-6 md:min-h-[32rem] md:py-6">
+    <div onKeyDownCapture={shortcut} className="grid grid-cols-1 h-[calc(100dvh-var(--chrome-top)-var(--chrome-bottom))] min-h-[40rem] grid-rows-[auto_minmax(0,1fr)] gap-(--gutter) p-(--gutter) md:min-h-[32rem]">
       <PageHeader title="Workbench" actions={
         <>
-          <select aria-label="Recent operations" value="" disabled={!recent.length || running}
-            className="h-9 min-w-0 max-w-40 truncate rounded-full bg-card px-3 text-sm text-foreground disabled:opacity-60"
+          <Select aria-label="Recent operations" value="" disabled={!recent.length || running}
+            className="w-40"
             onChange={(event) => {
               const entry = recent[Number(event.target.value)];
               setQuery(entry.query);
@@ -128,7 +129,7 @@ function Workbench({ account }) {
             }}>
             <option value="" disabled>Recent queries</option>
             {recent.map((item, index) => <option key={index} value={index}>{item.title}</option>)}
-          </select>
+          </Select>
           {running ? (
             <Button onClick={stop} variant="destructive"><Square fill="currentColor" />Stop</Button>
           ) : (
@@ -138,12 +139,12 @@ function Workbench({ account }) {
           )}
         </>
       } />
-      <div className="grid min-h-0 grid-rows-[3fr_2fr] gap-4 md:grid-cols-2 md:grid-rows-1">
+      <div className="grid min-h-0 grid-cols-1 grid-rows-[3fr_2fr] gap-4 lg:grid-cols-2 lg:grid-rows-1">
         <section aria-label="Request" className={cn(panel, "grid-rows-[auto_minmax(0,1fr)_auto]")}>
           <div className={bar}>
             <h2 className="mr-auto pl-1 font-medium">Query</h2>
-            <Button variant="ghost" size="sm" title="Suggestions (Ctrl+Space)" onClick={() => editor.current.suggest()}><ListFilter />Suggest</Button>
-            <Button variant="ghost" size="sm" onClick={() => editor.current.indent()}><AlignLeft />Indent</Button>
+            <Button variant="ghost" size="sm" className="px-1 sm:px-3" title="Suggestions (Ctrl+Space)" onClick={() => editor.current.suggest()}><ListFilter />Suggest</Button>
+            <Button variant="ghost" size="sm" className="px-1 sm:px-3" onClick={() => editor.current.indent()}><AlignLeft />Indent</Button>
             <CopyButton label="Copy query" text={query} />
           </div>
           <CodeEditor ref={editor} label="GraphQL query" account={account} value={query} onChange={setQuery} hint="Start typing a query or press Ctrl+Space" />
@@ -157,7 +158,7 @@ function Workbench({ account }) {
                   {drawer === name ? <ChevronDown /> : <ChevronUp />}
                 </Button>
               ))}
-              <span className="ml-auto hidden pr-2 text-xs text-muted-foreground lg:inline">Ctrl+Space for suggestions</span>
+              <span className="ml-auto hidden pr-2 text-xs text-muted-foreground xl:inline">Ctrl+Space for suggestions</span>
             </div>
             {drawer && <div className="h-24 bg-raised md:h-[clamp(6rem,18vh,14rem)]">
               <CodeEditor key={drawer} mode="json" label={drawer + " JSON"} value={drawer === "Variables" ? variables : headers}

@@ -4,7 +4,7 @@ import { workspaceServes } from "../app/workspaces";
 import { useMutation, useQuery, useQueryClient } from "@/lib/query";
 import { Link, useNavigate, useSearchParams } from "@/app/router";
 import { ArrowUp, Bot, ChevronDown, CornerDownLeft, Info, MessageSquareText, MessagesSquare, Plus, Repeat, Sparkles, Square, ThumbsDown, ThumbsUp, Users } from "@/components/icons";
-import { BrandBackdrop, BrandMark } from "@/components/brand-mark";
+import { BrandMark } from "@/components/brand-mark";
 import { Spinner } from "@/components/ui/spinner";
 
 import { DataErrorState, LoadingState, StatusPill } from "../components/ui";
@@ -555,20 +555,20 @@ const OperatorChat = ({ identityKey }) => {
   const providerLabel = [status?.provider, status?.model].filter(Boolean).join(" / ") || "provider pending";
   const desktop = useDesktopLayout();
 
+  const emptyChat = !messages.length && !pending && !inboxUnavailable;
   const chatSurface = (
     <div className="relative grid h-full min-h-0 min-w-0 grid-cols-[minmax(0,1fr)] grid-rows-[minmax(0,1fr)_auto] overflow-hidden">
-      {messages.length === 0 && !pending && <BrandBackdrop />}
-      <MessageScroller key={threadID} pending={pending}>
+      <MessageScroller key={threadID} pending={pending} empty={emptyChat}>
         {inboxUnavailable ? (
           <MessageScrollerItem>
             <p role="alert" className="text-sm">The source for this conversation is no longer available to you.</p>
           </MessageScrollerItem>
-        ) : messages.length === 0 ? (
-          <MessageScrollerItem>
-            {fromInbox
+        ) : emptyChat ? (
+          <div className="my-auto min-w-0">
+            {fromInbox && ready
               ? <p className="text-sm text-muted-foreground">Ask a question about the item you opened from Inbox.</p>
-              : <EmptyAgentState ready={ready} bot={activeProfile} starters={status?.starters} onSelectPrompt={(text) => void submitInstruction(text)} />}
-          </MessageScrollerItem>
+              : <EmptyAgentState status={status} bot={activeProfile} onSelectPrompt={(text) => void submitInstruction(text)} />}
+          </div>
         ) : (
           messages.map((message, index) => (
             <MessageScrollerItem key={message.id} id={message.id}>
@@ -587,14 +587,14 @@ const OperatorChat = ({ identityKey }) => {
         )}
       </MessageScroller>
 
-      <form className="relative min-w-0 px-3 pb-4 pt-2 sm:px-6 sm:pb-6" onSubmit={handleSubmit}>
-        <div className="mx-auto grid w-full min-w-0 max-w-3xl gap-2.5">
-          {!ready && <AgentUnavailableAlert status={status} />}
-          {threadError && <p role="alert" className="text-sm text-destructive">{threadError}</p>}
-          {pinnedTaskID && !fromInbox && (
-            <PinnedTask taskID={pinnedTaskID} task={pinnedTaskQuery.data} isLoading={pinnedTaskQuery.isLoading} onClear={clearPinnedTask} />
-          )}
-          <div className="min-w-0 overflow-hidden rounded-[1.75rem] bg-raised/90 shadow-[0_0_0_1px_var(--border),var(--soft-shadow)] backdrop-blur-xl transition-shadow focus-within:shadow-[0_0_0_1px_var(--glow-edge),0_10px_34px_-14px_var(--glow)]">
+      <form className="mx-auto w-full min-w-0 grid max-w-3xl grid-cols-1 gap-3 px-(--gutter) pb-(--gutter) pt-2 empty:hidden" onSubmit={handleSubmit}>
+        {!ready && !emptyChat && !inboxUnavailable && <AgentUnavailableAlert status={status} />}
+        {threadError && <p role="alert" className="text-sm text-destructive">{threadError}</p>}
+        {pinnedTaskID && !fromInbox && (
+          <PinnedTask taskID={pinnedTaskID} task={pinnedTaskQuery.data} isLoading={pinnedTaskQuery.isLoading} onClear={clearPinnedTask} />
+        )}
+        {(ready || pending) && !inboxUnavailable && (
+          <div className="compose-box min-w-0 overflow-hidden">
             {suggestions.length > 0 && (
               <div className="grid gap-1 border-b border-border px-4 py-2" aria-label="Mention a bot">
                 {suggestions.map((bot) => (
@@ -616,10 +616,11 @@ const OperatorChat = ({ identityKey }) => {
                 setInstruction(value);
               }}
               onKeyDown={handleInstructionKeyDown}
-              placeholder={inboxUnavailable ? "Inbox item unavailable" : ready ? "Ask a question" : "The agent is off"}
+              aria-label="Ask a question"
+              placeholder="Ask a question"
               disabled={inputDisabled}
               rows={2}
-              className="min-h-20 resize-none border-0 bg-transparent px-5 py-4 text-[0.9375rem] shadow-none focus-visible:bg-transparent focus-visible:ring-0"
+              className="min-h-16 resize-none border-0 bg-transparent px-4 py-3 text-[0.9375rem] focus-visible:outline-none"
             />
             <div className="flex flex-wrap items-center justify-end gap-3 px-3 pb-3">
               {canMention && (
@@ -649,26 +650,28 @@ const OperatorChat = ({ identityKey }) => {
                   <ArrowUp aria-hidden="true" className="!size-[1.125rem]" strokeWidth={2.5} />
                 </Button>
               )}
-              </div>
             </div>
           </div>
-        </div>
+        )}
       </form>
     </div>
   );
 
   return (
-    <div className="h-[calc(100dvh-var(--chrome-top)-var(--chrome-bottom))] min-h-[38rem] overflow-hidden">
+    <div className="h-[calc(100dvh-var(--chrome-top)-var(--chrome-bottom))] min-h-[20rem] overflow-hidden">
       {statusQuery.isPending && !statusQuery.error ? (
         <div className="p-6"><LoadingState /></div>
       ) : statusQuery.error || !status ? (
         <div className="p-6"><DataErrorState error={statusQuery.error || { kind: "unavailable" }} permissionMessage="Sign in to use the agent." unavailableMessage="Couldn't reach the agent." /></div>
       ) : (
         <div className="grid h-full min-h-0 min-w-0 grid-cols-[minmax(0,1fr)] grid-rows-[auto_minmax(0,1fr)]">
-          <div className="flex min-h-16 items-center justify-between gap-4 px-4 py-2 sm:px-6">
+          <div className="flex min-h-16 min-w-0 items-center justify-between gap-2 px-(--gutter) py-2">
             <div className="flex min-w-0 items-center gap-3">
               <span aria-hidden="true" className="tone-tile">{activeProfile?.icon || (activeProfile ? <Users className="size-[1.125rem]" /> : <Bot className="size-[1.125rem]" />)}</span>
-              <div className="min-w-0 overflow-hidden"><div className="flex items-center gap-2"><h1 className="truncate text-[0.9375rem] font-bold tracking-tight">{activeProfile?.name || "Agent"}</h1><StatusPill status={ready ? "ready" : status?.status || "pending"} /></div></div>
+              <div className="flex min-w-0 items-center gap-2">
+                <h1 className="truncate text-[0.9375rem] font-bold tracking-tight">{activeProfile?.name || "Agent"}</h1>
+                {(ready || !emptyChat) && <span className="max-sm:sr-only"><StatusPill status={ready ? "ready" : "off"} /></span>}
+              </div>
             </div>
             <div className="flex shrink-0 items-center gap-2">
               {canChooseBot && (
@@ -695,7 +698,7 @@ const OperatorChat = ({ identityKey }) => {
                 <Sheet open={chatsOpen} onOpenChange={setChatsOpen}>
                   <SheetTrigger as={Button} type="button" variant="ghost" size="sm" aria-label="Chats" title="Chats">
                     <MessagesSquare aria-hidden="true" />
-                    <span className="hidden sm:inline">Chats</span>
+                    <span className="hidden lg:inline">Chats</span>
                   </SheetTrigger>
                   <SheetContent side="left" className="grid w-[min(88vw,20rem)] grid-rows-[minmax(0,1fr)] p-5 sm:w-80">
                     <SheetHeader className="sr-only">
@@ -706,13 +709,13 @@ const OperatorChat = ({ identityKey }) => {
                   </SheetContent>
                 </Sheet>
               )}
-              {threadsEnabled && (
+              {threadsEnabled && (ready || threadID || !emptyChat) && (
                 <Button type="button" variant="ghost" size="sm" onClick={() => selectThread("")} disabled={pending} aria-label="New chat" title="New chat">
                   <Plus aria-hidden="true" />
-                  <span className="hidden sm:inline">New chat</span>
+                  <span className="hidden lg:inline">New chat</span>
                 </Button>
               )}
-              <span className="hidden max-w-56 truncate font-mono text-[0.6875rem] text-muted-foreground md:inline" title={providerLabel}>{providerLabel}</span>
+              <span className="hidden max-w-56 truncate font-mono text-[0.6875rem] text-muted-foreground xl:inline" title={providerLabel}>{providerLabel}</span>
               <AgentStatusAction status={status} />
             </div>
           </div>
@@ -1005,37 +1008,40 @@ export function starterPrompts(starters) {
   return fromTables.length > 0 ? fromTables.map((text) => ({ label: text, text })) : promptStarters;
 }
 
-function EmptyAgentState({ ready, bot, starters, onSelectPrompt }) {
+function EmptyAgentState({ status, bot, onSelectPrompt }) {
   return (
-    <div className="flex min-h-[18rem] items-center justify-center p-4 md:min-h-[28rem] md:p-6">
-      <div className="grid w-full min-w-0 max-w-2xl grid-cols-[minmax(0,1fr)] justify-items-center gap-6 text-center md:gap-8">
+    <div className="flex items-center justify-center py-6 md:py-12">
+      <div className="grid w-full min-w-0 max-w-2xl grid-cols-[minmax(0,1fr)] justify-items-center gap-6 text-center">
         <div className="grid min-w-0 max-w-full justify-items-center gap-4">
           {bot?.icon ? <span aria-hidden="true" className="text-5xl">{bot.icon}</span> : <BrandMark large className="mb-3" />}
           <h2 className="font-display text-[2rem] leading-tight md:text-[2.75rem]">
-            {ready ? (bot ? "Ask " + bot.name : "Ask about your data") : "The agent is off"}
+            {status.ready ? (bot ? "Ask " + bot.name : "Ask about your data") : "The agent is off"}
           </h2>
-          {ready && <p className="max-w-md text-[0.9375rem] leading-6 text-muted-foreground">{bot?.description || bot?.goals || "It writes the query, your database runs it, and you get the answer with the work shown."}</p>}
+          {status.ready && <p className="max-w-md text-[0.9375rem] leading-6 text-muted-foreground">{bot?.description || bot?.goals || "It writes the query, your database runs it, and you get the answer with the work shown."}</p>}
         </div>
-        <div className="flex w-full flex-wrap justify-center gap-2.5 text-left">
-          {starterPrompts(bot?.starters?.length ? bot.starters : starters).map((prompt, index) => {
-            const tones = ["warm", "blue", "amber", "teal"];
-            return (
-              <button
-                type="button"
-                key={prompt.label}
-                data-tone={tones[index % tones.length]}
-                disabled={!ready}
-                onClick={() => onSelectPrompt(prompt.text)}
-                className="group flex max-w-full items-center gap-2.5 rounded-full bg-raised/80 py-2 pl-2.5 pr-4 text-left text-[0.9375rem] text-foreground shadow-soft backdrop-blur-md transition-[transform,box-shadow,background-color] duration-200 hover:-translate-y-px hover:bg-raised hover:shadow-[var(--soft-shadow),0_10px_24px_-14px_var(--glow)] disabled:cursor-not-allowed disabled:opacity-50"
-              >
-                <span aria-hidden="true" className="tone-dot size-7">
-                  {index === 0 ? <Sparkles className="size-4" /> : <MessageSquareText className="size-4" />}
-                </span>
-                <span className="min-w-0 truncate">{prompt.text}</span>
-              </button>
-            );
-          })}
-        </div>
+        {!status.ready ? (
+          <div className="w-full max-w-md text-left"><AgentUnavailableAlert status={status} /></div>
+        ) : (
+          <div className="flex w-full flex-wrap justify-center gap-2 text-left">
+            {starterPrompts(bot?.starters?.length ? bot.starters : status.starters).map((prompt, index) => {
+              const tones = ["warm", "blue", "amber", "teal"];
+              return (
+                <button
+                  type="button"
+                  key={prompt.label}
+                  data-tone={tones[index % tones.length]}
+                  onClick={() => onSelectPrompt(prompt.text)}
+                  className="group flex min-h-(--target) w-full max-w-full cursor-pointer items-center gap-3 rounded-xl border border-input bg-raised px-3 py-2 text-left text-[0.9375rem] text-foreground transition-colors hover:border-brand hover:bg-card sm:w-auto"
+                >
+                  <span aria-hidden="true" className="tone-dot size-7">
+                    {index === 0 ? <Sparkles className="size-4" /> : <MessageSquareText className="size-4" />}
+                  </span>
+                  <span className="min-w-0 [overflow-wrap:anywhere]">{prompt.text}</span>
+                </button>
+              );
+            })}
+          </div>
+        )}
       </div>
     </div>
   );
@@ -1193,10 +1199,10 @@ function AgentStatusAction({ status }) {
       <Sheet>
         <SheetTrigger as={Button} type="button" variant="ghost" size="sm" aria-label="Details" title="Details">
           <Info aria-hidden="true" />
-          <span className="hidden sm:inline">Details</span>
+          <span className="hidden lg:inline">Details</span>
         </SheetTrigger>
         <SheetContent side="right" className="grid w-[min(92vw,28rem)] grid-rows-[auto_1fr] sm:w-[28rem]">
-          <SheetHeader className="pr-8">
+          <SheetHeader>
             <SheetTitle>Agent</SheetTitle>
             <SheetDescription>{status.message}</SheetDescription>
           </SheetHeader>

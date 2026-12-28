@@ -70,8 +70,9 @@ document.addEventListener('click', (event) => {
 
 document.addEventListener('keydown', (event) => {
   if (event.key !== 'Escape') return;
-  for (const menu of document.querySelectorAll('[data-site-menu]')) {
+  for (const menu of document.querySelectorAll('[data-site-menu][open]')) {
     menu.open = false;
+    menu.querySelector('summary')?.focus();
   }
 });
 
@@ -152,11 +153,6 @@ const sectionLabels = {
   reference: 'Reference',
   start: 'Start',
   why: 'Why DeepORG',
-};
-const kindLabels = {
-  concept: 'Concept',
-  guide: 'Guide',
-  reference: 'Reference',
 };
 const SEARCH_VARIANT_LIMIT = 6;
 const SEARCH_RESULT_POOL_LIMIT = 18;
@@ -279,10 +275,6 @@ function searchVariants(query) {
   return [...variants].slice(0, SEARCH_VARIANT_LIMIT);
 }
 
-function searchContext() {
-  return { options: {}, scopeLabel: 'GraphJin docs' };
-}
-
 function setSearchExpanded(expanded) {
   if (!searchInput || !searchResults) return;
   searchInput.setAttribute('aria-expanded', String(expanded));
@@ -293,6 +285,8 @@ function setSearchExpanded(expanded) {
 
 function hideSearchResults() {
   if (!searchResults) return;
+  window.clearTimeout(searchTimer);
+  searchRequestID += 1;
   searchResults.hidden = true;
   activeSearchIndex = -1;
   activeSearchItems = [];
@@ -302,6 +296,9 @@ function hideSearchResults() {
 
 function setSearchStatus(text) {
   if (!searchResults) return;
+  activeSearchItems = [];
+  activeSearchIndex = -1;
+  searchInput?.removeAttribute('aria-activedescendant');
   searchResults.hidden = false;
   searchResults.innerHTML = `<div class="search-status" role="status">${escapeHTML(text)}</div>`;
   setSearchExpanded(true);
@@ -365,18 +362,6 @@ function titleCase(value) {
 
 function formatSection(section) {
   return sectionLabels[section] || titleCase(section || 'Docs');
-}
-
-function formatKind(kind) {
-  return kindLabels[kind] || titleCase(kind || '');
-}
-
-function compactSource(source) {
-  const text = String(source ?? '').trim();
-  if (!text) return '';
-  const parts = text.split('/');
-  if (parts.length <= 2) return text;
-  return parts.slice(-2).join('/');
 }
 
 function sourceSymbol(source) {
@@ -506,9 +491,9 @@ function buildCandidates(data) {
   return [baseCandidate, ...subCandidates];
 }
 
-async function searchPagefind(pagefind, query, requestID, context) {
+async function searchPagefind(pagefind, query, requestID) {
   const variants = searchVariants(query);
-  const { options } = context;
+  const options = {};
   await Promise.allSettled(
     variants.map((variant) => pagefind.preload?.(variant, options))
   );
@@ -613,25 +598,14 @@ function resultPath(item) {
 function renderResultItem(item, index) {
   const title = escapeHTML(item.title || item.url);
   const url = escapeHTML(cleanResultURL(item.url));
-  const section = escapeHTML(formatSection(item.meta?.section));
-  const kind = escapeHTML(formatKind(item.meta?.kind || item.meta?.section));
-  const showKind = item.meta?.kind && item.meta.kind !== item.meta?.section;
-  const source = escapeHTML(compactSource(item.meta?.source));
   const path = escapeHTML(resultPath(item));
   const excerpt = item.excerpt
     ? sanitizePagefindHTML(item.excerpt)
     : escapeHTML(item.plainExcerpt || item.meta?.description || '');
 
   return `
-    <a id="site-search-result-${index}" class="search-result" role="option" aria-selected="false" href="${url}" data-search-result-index="${index}">
-      <span class="search-result-main">
-        <span class="search-result-title">${title}</span>
-        <span class="search-result-badges">
-          <span class="search-result-badge">${section}</span>
-          ${showKind ? `<span class="search-result-badge search-result-kind">${kind}</span>` : ''}
-          ${source ? `<span class="search-result-source" title="${escapeHTML(item.meta?.source)}">${source}</span>` : ''}
-        </span>
-      </span>
+    <a id="site-search-result-${index}" class="search-result" role="option" tabindex="-1" aria-selected="false" href="${url}" data-search-result-index="${index}">
+      <span class="search-result-title">${title}</span>
       ${path ? `<span class="search-result-path">${path}</span>` : ''}
       ${excerpt ? `<span class="search-result-excerpt">${excerpt}</span>` : ''}
     </a>
@@ -659,7 +633,7 @@ function updateActiveSearchItem(nextIndex) {
 
 function renderAnchorItem(anchor, index) {
   return `
-    <a id="site-search-result-${index}" class="search-result-anchor" role="option" aria-selected="false" href="${escapeHTML(cleanResultURL(anchor.url))}" data-search-result-index="${index}">
+    <a id="site-search-result-${index}" class="search-result-anchor" role="option" tabindex="-1" aria-selected="false" href="${escapeHTML(cleanResultURL(anchor.url))}" data-search-result-index="${index}">
       <span class="search-result-anchor-hash" aria-hidden="true">#</span>
       <span class="search-result-anchor-title">${escapeHTML(anchor.title)}</span>
     </a>
@@ -668,7 +642,7 @@ function renderAnchorItem(anchor, index) {
 
 function renderSearchResults(view, { restoreIndex = 0 } = {}) {
   if (!searchResults) return;
-  const { groups, query, context, expanded } = view;
+  const { groups, query, expanded } = view;
   const visible = expanded
     ? groups
     : groups.slice(0, SEARCH_RESULT_DISPLAY_LIMIT);
@@ -704,7 +678,7 @@ function renderSearchResults(view, { restoreIndex = 0 } = {}) {
     const index = entries.length;
     entries.push({ type: 'more' });
     chunks.push(
-      `<button type="button" id="site-search-result-${index}" class="search-more" role="option" aria-selected="false" data-search-more data-search-result-index="${index}">Show ${hiddenCount} more result${hiddenCount === 1 ? '' : 's'}</button>`
+      `<button type="button" id="site-search-result-${index}" class="search-more" role="option" tabindex="-1" aria-selected="false" data-search-more data-search-result-index="${index}">Show ${hiddenCount} more result${hiddenCount === 1 ? '' : 's'}</button>`
     );
   }
 
@@ -713,7 +687,6 @@ function renderSearchResults(view, { restoreIndex = 0 } = {}) {
   searchResults.innerHTML = `
     <div class="search-results-summary" role="presentation">
       <span>${groups.length} page${groups.length === 1 ? '' : 's'} for <strong>${escapeHTML(query)}</strong></span>
-      <span>${escapeHTML(context.scopeLabel)}</span>
     </div>
     ${chunks.join('')}
   `;
@@ -738,7 +711,7 @@ function renderSearchResults(view, { restoreIndex = 0 } = {}) {
 
 function expandSearchResults() {
   if (!searchView || searchView.expanded) return;
-  const restoreIndex = activeSearchIndex;
+  const restoreIndex = activeSearchItems.length - 1;
   searchView.expanded = true;
   renderSearchResults(searchView, { restoreIndex });
   searchInput?.focus();
@@ -754,15 +727,13 @@ async function renderSearch(query) {
   }
 
   const requestID = ++searchRequestID;
-  const context = searchContext();
-  setSearchStatus(`Searching ${context.scopeLabel}...`);
+  setSearchStatus('Searching docs…');
   try {
     const pagefind = await loadPagefind();
     const rawResults = await searchPagefind(
       pagefind,
       trimmed,
-      requestID,
-      context
+      requestID
     );
     if (requestID !== searchRequestID || rawResults === null) return;
     const results = await loadSearchItems(rawResults, trimmed, requestID);
@@ -776,13 +747,13 @@ async function renderSearch(query) {
     searchView = {
       groups: results,
       query: trimmed,
-      context,
       expanded: false,
     };
     renderSearchResults(searchView);
   } catch (error) {
+    if (requestID !== searchRequestID) return;
     console.error('website search failed', error);
-    setSearchStatus('Search index is generated by website:build.');
+    setSearchStatus('Search is unavailable. Try again in a moment.');
   }
 }
 
@@ -795,8 +766,7 @@ function queueSearch(query, { immediate = false } = {}) {
     if (searchResults) searchResults.innerHTML = '';
     return;
   }
-  const context = searchContext();
-  setSearchStatus(`Searching ${context.scopeLabel}...`);
+  setSearchStatus('Searching docs…');
   searchTimer = window.setTimeout(
     () => {
       renderSearch(query);
@@ -810,21 +780,32 @@ searchInput?.addEventListener('input', () => {
 });
 
 searchInput?.addEventListener('focus', () => {
+  const menu = document.querySelector('[data-site-menu][open]');
+  if (menu) menu.open = false;
   warmSearch();
-  if (searchInput.value.trim()) {
+  if (searchResults?.hidden && searchInput.value.trim()) {
     queueSearch(searchInput.value, { immediate: true });
   }
 });
 
-document.addEventListener('click', (event) => {
-  if (!searchRoot || searchRoot.contains(event.target)) return;
-  hideSearchResults();
+function dismissOutsideSearch(event) {
+  // Expanding results replaces the clicked button before the click bubbles.
+  if (!searchResults?.hidden && !event.composedPath().includes(searchRoot)) {
+    hideSearchResults();
+  }
+}
+
+document.addEventListener('click', dismissOutsideSearch);
+document.addEventListener('focusin', dismissOutsideSearch);
+searchResults?.addEventListener('click', (event) => {
+  if (event.target.closest('a[href]')) hideSearchResults();
 });
 
-searchInput?.addEventListener('keydown', (event) => {
-  if (event.key === 'Escape' && searchResults) {
+searchRoot?.addEventListener('keydown', (event) => {
+  if (event.key === 'Escape' && !searchResults.hidden) {
+    event.preventDefault();
+    searchInput.focus();
     hideSearchResults();
-    searchInput.blur();
     return;
   }
   if (event.key === 'ArrowDown' && activeSearchItems.length) {
@@ -844,6 +825,7 @@ searchInput?.addEventListener('keydown', (event) => {
       expandSearchResults();
       return;
     }
+    hideSearchResults();
     window.location.href = item.url;
   }
 });
@@ -1028,30 +1010,6 @@ if (
   watchStoryObserver.observe(watchStory);
 } else {
   watchStory?.classList.add('is-visible');
-}
-
-// Benchmark landing: count the hero score up to the server-rendered value.
-const benchCountUp = document.querySelector('[data-benchmark-count-up]');
-if (
-  benchCountUp &&
-  window.matchMedia('(prefers-reduced-motion: no-preference)').matches
-) {
-  const benchCountText = benchCountUp.textContent;
-  const benchCountTarget = Number.parseInt(benchCountText, 10);
-  if (Number.isFinite(benchCountTarget) && benchCountTarget > 0) {
-    const benchCountStart = performance.now();
-    const benchCountTick = (now) => {
-      const progress = Math.min((now - benchCountStart) / 1100, 1);
-      const eased = 1 - Math.pow(1 - progress, 3);
-      if (progress < 1) {
-        benchCountUp.textContent = String(Math.round(benchCountTarget * eased));
-        requestAnimationFrame(benchCountTick);
-      } else {
-        benchCountUp.textContent = benchCountText; // restore the exact rendered value
-      }
-    };
-    requestAnimationFrame(benchCountTick);
-  }
 }
 
 // Benchmark landing: reveal story bands and the demo conversation as they enter view.

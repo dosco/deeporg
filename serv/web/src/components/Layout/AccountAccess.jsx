@@ -172,7 +172,7 @@ export default function AccountAccess({ account }) {
     <legend className="text-sm font-semibold">Account access and teams</legend>
     <AccountInvites account={account} labels={data.policy.labels || []} teams={data.policy.teams || []} />
     <label className="grid gap-1 text-sm">Account description
-      <textarea className="rounded-md border bg-background p-2" rows={2} maxLength={2000}
+      <textarea className="ui-textarea" rows={2} maxLength={2000}
         value={policy.description || ""} onChange={(event) => edit({ description: event.target.value })} />
     </label>
     {data.can_manage_ceiling && <div className="grid gap-2">
@@ -204,7 +204,7 @@ export default function AccountAccess({ account }) {
           <Input maxLength={120} value={selectedLabel.name} onChange={(event) => changeLabel({ name: event.target.value })} />
         </label>
         <label className="grid gap-1 text-sm">Label description
-          <textarea className="rounded-md border bg-background p-2" rows={2} maxLength={2000}
+          <textarea className="ui-textarea" rows={2} maxLength={2000}
             value={selectedLabel.description || ""} onChange={(event) => changeLabel({ description: event.target.value })} />
         </label>
         <label className="grid gap-1 text-sm">Data role
@@ -257,11 +257,11 @@ export default function AccountAccess({ account }) {
           <Input maxLength={120} value={selectedTeam.name} onChange={(event) => changeTeam({ name: event.target.value })} />
         </label>
         <label className="grid gap-1 text-sm">Team description
-          <textarea className="rounded-md border bg-background p-2" rows={2} maxLength={2000}
+          <textarea className="ui-textarea" rows={2} maxLength={2000}
             value={selectedTeam.description || ""} onChange={(event) => changeTeam({ description: event.target.value })} />
         </label>
         <label className="grid gap-1 text-sm">Review topics (one per line)
-          <textarea className="rounded-md border bg-background p-2" rows={3} value={(selectedTeam.subjects || []).join("\n")}
+          <textarea className="ui-textarea" rows={3} value={(selectedTeam.subjects || []).join("\n")}
             onChange={(event) => changeTeam({ subjects: event.target.value.split("\n") })} />
         </label>
         {roster.filter((member) => membershipEdits[member.user_id]?.role !== "").map((member) => {
@@ -349,7 +349,7 @@ export default function AccountAccess({ account }) {
         onClick={() => { stageMember(newUser, { role: "member" }); setNewUser(""); }}>Add to draft</Button>
     </div>
     <label className="grid gap-1 border-t pt-3 text-sm">Change comment
-      <textarea className="rounded-md border bg-background p-2" rows={2} maxLength={1000} value={comment}
+      <textarea className="ui-textarea" rows={2} maxLength={1000} value={comment}
         onChange={(event) => setComment(event.target.value)} />
     </label>
     <div className="flex items-center gap-2">

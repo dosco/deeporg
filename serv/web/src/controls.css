@@ -1,39 +1,82 @@
 /* Callers can override component defaults with utilities, regardless of
    the order of tokens in className. */
 @layer components {
+  /* A page owns the outer gutter. Grids and panels own their internal spacing. */
+  .ui-page {
+    padding-inline: var(--gutter);
+    padding-block: var(--gutter) calc(var(--gutter) + var(--chrome-bottom));
+  }
+  .ui-standalone {
+    @apply relative mx-auto flex min-h-dvh w-full max-w-md flex-col justify-center;
+    padding: var(--section-space) var(--gutter);
+  }
+  .ui-stack { @apply grid min-w-0 grid-cols-1; gap: var(--gutter); }
+  .ui-panel { @apply soft-card min-w-0; padding: var(--panel-padding); }
+  .ui-metrics {
+    @apply grid grid-cols-2 gap-4 border-y py-4 xl:grid-cols-4;
+    column-gap: var(--gutter);
+  }
+  .ui-list { @apply grid grid-cols-1 divide-y; }
+  .ui-list > * { @apply py-3 first:pt-0 last:pb-0; }
+  .ui-list-compact > * { @apply py-2; }
+
+  :is(.ui-button, .ui-input, .ui-textarea, .ui-filter):focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
+  }
+
   .ui-button {
-    @apply inline-flex shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-full font-medium;
+    @apply inline-flex max-w-full cursor-pointer items-center justify-center gap-2 text-center break-words rounded-full font-medium;
     @apply transition-[background-color,color,box-shadow,border-color,filter,transform] duration-150;
-    @apply outline-none focus-visible:ring-ring/40 focus-visible:ring-[3px] disabled:pointer-events-none disabled:opacity-45;
+    @apply disabled:pointer-events-none disabled:opacity-50;
     @apply [&_svg]:pointer-events-none [&_svg]:size-4 [&_svg]:shrink-0;
   }
-  .ui-button[data-size="default"] { @apply h-9 px-4 py-2 text-sm; }
-  .ui-button[data-size="sm"] { @apply h-8 px-3.5 text-[0.8125rem]; }
-  .ui-button[data-size="lg"] { @apply h-11 px-7 text-[0.9375rem]; }
-  .ui-button[data-size="icon"] { @apply size-9 text-sm; }
-  .ui-button[data-size="icon-sm"] { @apply size-8 text-sm; }
-  .ui-button[data-size="icon-xs"] { @apply size-7 text-sm; }
+  .ui-button[data-size="default"] { @apply min-h-(--control) px-4 py-2 text-sm; }
+  .ui-button[data-size="sm"] { @apply min-h-(--control-compact) px-3 py-1 text-[0.8125rem]; }
+  .ui-button[data-size="lg"] { @apply min-h-(--target) px-5 py-2 text-[0.9375rem]; }
+  .ui-button[data-size="icon"] { @apply size-(--control) shrink-0 text-sm; }
+  .ui-button[data-size="icon-sm"] { @apply size-(--control-compact) shrink-0 text-sm; }
+  .ui-button[data-size="icon-xs"] { @apply size-7 shrink-0 text-sm; }
+  .ui-button[data-variant="default"] {
+    background: var(--action-fill);
+    box-shadow: var(--action-shadow);
+    color: var(--primary-foreground);
+  }
+  .ui-button[data-variant="default"]:hover {
+    box-shadow: inset 0 0 0 1px var(--brand);
+  }
   .ui-button[data-variant="ghost"] { @apply hover:bg-accent hover:text-accent-foreground; }
 
   .ui-input, .ui-textarea {
-    @apply flex w-full min-w-0 rounded-xl border border-border bg-raised px-3 text-sm transition-colors outline-none;
+    @apply block w-full min-w-0 rounded-xl border border-input bg-raised px-3 text-sm transition-colors;
     @apply placeholder:text-muted-foreground disabled:pointer-events-none disabled:opacity-50;
-    @apply focus-visible:border-brand/60 focus-visible:bg-raised focus-visible:ring-brand/15 focus-visible:ring-[3px];
+    @apply focus-visible:border-brand;
   }
-  .ui-input { @apply h-9 py-1; }
+  .ui-input { @apply h-(--control) py-1; }
   .ui-textarea { @apply min-h-20 py-2; }
 
+  .ui-filter {
+    @apply inline-flex min-h-(--control-compact) cursor-pointer items-center gap-1.5 rounded-full px-3 text-[0.8125rem] font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-heading;
+    @apply aria-pressed:bg-heading aria-pressed:text-background;
+  }
+  @media (pointer: coarse) {
+    .ui-button[data-size="icon-xs"] { @apply size-(--target); }
+  }
+
   .ui-badge { @apply inline-flex w-fit shrink-0 items-center justify-center gap-1 overflow-hidden rounded-full border-0 bg-[color-mix(in_srgb,currentColor_11%,transparent)] px-2 py-px font-mono text-[0.6875rem] font-medium leading-[1.125rem] whitespace-nowrap transition-colors [&_svg]:size-3; }
-  .ui-sheet { @apply fixed max-w-[calc(100%-1.5rem)] gap-4 overflow-hidden rounded-[1.75rem] bg-card p-6 shadow-float; }
+  .ui-sheet {
+    @apply fixed max-w-[calc(100%-1.5rem)] gap-4 overflow-y-auto overscroll-contain rounded-3xl bg-card shadow-float;
+    padding: var(--panel-padding);
+  }
   .ui-sheet-side { @apply w-72; }
   .ui-sheet-title { @apply font-display text-xl leading-tight text-foreground; }
   .ui-sheet-description { @apply text-sm text-muted-foreground; }
-  .ui-tabs-list { @apply inline-flex h-10 items-stretch justify-start gap-5 text-muted-foreground; }
+  .ui-tabs-list { @apply inline-flex max-w-full flex-wrap items-stretch justify-start gap-x-4 text-muted-foreground; }
   .ui-tab-panel { @apply mt-2 outline-none; }
   .ui-table-heading { @apply h-10 px-3 text-left align-middle font-mono text-[0.6875rem] font-medium uppercase tracking-[0.1em] text-muted-foreground; }
   .ui-spinner { @apply size-4 shrink-0 animate-[spin_2.4s_linear_infinite]; }
   .ui-markdown { @apply grid gap-3 break-words; }
-  .ui-bubble-content { @apply w-fit max-w-full min-w-0 overflow-hidden rounded-[1.25rem] border border-transparent px-4 py-2.5 text-[0.9375rem] leading-relaxed break-words; }
+  .ui-bubble-content { @apply w-fit max-w-full min-w-0 overflow-hidden rounded-2xl px-4 py-2.5 text-[0.9375rem] leading-relaxed break-words; }
   .ui-bubble { @apply w-fit max-w-full; }
   .ui-marker { @apply relative flex min-h-4 w-full items-center gap-2 text-left text-sm text-muted-foreground; }
 }

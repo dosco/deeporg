@@ -61,7 +61,7 @@ const Invite = ({ onDone, search = window.location.search, passwordLink = false 
   }
 
   return (
-    <main id="main-content" className="relative mx-auto flex min-h-dvh w-full max-w-md flex-col justify-center px-6 py-12">
+    <main id="main-content" className="ui-standalone">
       <p className="hud-label">{reset ? "Password" : "Invite"}</p>
       <h1 className="mt-2 text-2xl font-bold tracking-tight">{reset ? "Choose a new password" : "Join DeepORG"}</h1>
       {gone ? (

@@ -36,7 +36,7 @@ export function SheetContent({ side = "right", className, children, ...props }) 
     <Modal id={id} onDismiss={close} aria-labelledby={id + "-title"} aria-describedby={id + "-description"} {...props}>
       <div className={cn("ui-sheet", sides[side], className)}>
         {children}
-        <button type="button" onClick={close} className="absolute right-4 top-4 flex size-8 items-center justify-center rounded-full opacity-80 transition hover:bg-accent hover:opacity-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+        <button type="button" onClick={close} className="absolute right-3 top-3 flex size-10 items-center justify-center rounded-full opacity-80 transition hover:bg-accent hover:opacity-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-ring">
           <X className="size-4" />
           <span className="sr-only">Close</span>
         </button>
@@ -46,7 +46,7 @@ export function SheetContent({ side = "right", className, children, ...props }) 
 }
 
 export function SheetHeader({ className, ...props }) {
-  return <div className={cn("grid gap-1.5 text-left", className)} {...props} />;
+  return <div className={cn("grid min-w-0 gap-1.5 pr-10 text-left [overflow-wrap:anywhere]", className)} {...props} />;
 }
 
 export function SheetTitle({ className, ...props }) {

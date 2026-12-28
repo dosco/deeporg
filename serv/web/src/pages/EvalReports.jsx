@@ -34,7 +34,7 @@ const EvalReports = () => {
   };
 
   return (
-    <div className="grid max-w-6xl gap-6">
+    <div className="ui-stack max-w-6xl">
       <PageHeader
         title="Eval reports"
       />
@@ -54,7 +54,6 @@ const EvalReports = () => {
           <Panel
             title="Runs"
             description={`${reports.length}`}
-            contentClassName="p-0 sm:p-0"
           >
             <div className="grid gap-0.5">
               {reports.map((report) => (

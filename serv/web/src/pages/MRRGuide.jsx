@@ -94,7 +94,7 @@ export default function MRRGuide() {
   const index = steps.findIndex((step) => step.states.includes(guide?.step));
   const [button, description] = actions[guide?.step] || [];
   const busy = run.isPending;
-  return <div className="mx-auto grid max-w-6xl gap-6 pb-10">
+  return <div className="ui-stack max-w-6xl">
     <header className="flex flex-wrap items-start justify-between gap-4 border-b border-border pb-5">
       <div className="max-w-2xl">
         <p className="text-sm font-medium text-muted-foreground">SaaS Ops walkthrough</p>
@@ -105,7 +105,7 @@ export default function MRRGuide() {
     </header>
 
     {state.isLoading && <p role="status">Opening the walkthrough…</p>}
-    {state.error?.status === 401 && !guide && <section className="soft-card grid justify-items-start gap-4 p-5">
+    {state.error?.status === 401 && !guide && <section className="ui-panel grid justify-items-start gap-4">
       <p className="text-sm text-muted-foreground">Start with a dedicated demo account. During the walkthrough you’ll make decisions as the sample Finance and Sales publishers.</p>
       <Button disabled={busy} onClick={() => run.mutate("join")}>{busy ? "Opening…" : "Start walkthrough"}<ArrowRight aria-hidden="true" /></Button>
       <Link to="/user/agent" className="text-sm underline underline-offset-4">Open the regular console</Link>
@@ -122,11 +122,11 @@ export default function MRRGuide() {
         </ol>
       </nav>
 
-      <section className="soft-card grid min-w-0 gap-4 break-words p-5 sm:p-6" aria-label="Current walkthrough step">
+      <section className="ui-panel grid gap-4 break-words" aria-label="Current walkthrough step">
         <h2 className="text-xl font-semibold text-heading">{steps[index]?.title}</h2>
         {guide.finance && guide.sales && <dl className="grid gap-2 sm:grid-cols-2">
-          <div className="rounded-lg border border-border p-3"><dt>Finance MRR</dt><dd className="text-2xl font-semibold tabular-nums">{guide.finance}</dd><dd className="text-xs text-muted-foreground">Active subscriptions</dd></div>
-          <div className="rounded-lg border border-border p-3"><dt>Sales MRR</dt><dd className="text-2xl font-semibold tabular-nums">{guide.sales}</dd><dd className="text-xs text-muted-foreground">Includes past-due subscriptions</dd></div>
+          <div className="border-t pt-3"><dt>Finance MRR</dt><dd className="text-2xl font-semibold tabular-nums">{guide.finance}</dd><dd className="text-xs text-muted-foreground">Active subscriptions</dd></div>
+          <div className="border-t pt-3"><dt>Sales MRR</dt><dd className="text-2xl font-semibold tabular-nums">{guide.sales}</dd><dd className="text-xs text-muted-foreground">Includes past-due subscriptions</dd></div>
         </dl>}
         <p className="text-sm leading-6 text-muted-foreground">{description}</p>
         {["preview", "preview_change"].includes(guide.step) && guide.next &&
@@ -143,7 +143,7 @@ export default function MRRGuide() {
             <li>Active and past-due subscriptions</li>
           </ul>
         </div>}
-        {["authorize", "answer", "waiting", "retry"].includes(guide.step) && <div className="rounded-lg border border-border p-3 text-sm">
+        {["authorize", "answer", "waiting", "retry"].includes(guide.step) && <div className="border-t pt-3 text-sm">
           <p className="font-medium">Finance review request</p>
           <p className="mt-1">{guide.draft}</p>
           {guide.decision && <p className="mt-2">Finance chose {guide.decision.toLowerCase()}.</p>}
@@ -155,7 +155,7 @@ export default function MRRGuide() {
         </div>}
         {guide.answer && index < 3 && <div className="rounded-lg bg-muted p-3 text-sm"><h3 className="mb-2 font-medium">The continued report</h3><MarkdownContent value={guide.answer} /></div>}
         {guide.report && <div className="rounded-lg bg-muted p-3 text-sm"><h3 className="mb-2 font-medium">Weekly routine result</h3><MarkdownContent value={guide.report} /></div>}
-        {guide.pause && <div className="flex items-start gap-2 rounded-lg border border-border p-3 text-sm"><CirclePause className="mt-0.5 size-4 shrink-0" aria-hidden="true" />{guide.pause}</div>}
+        {guide.pause && <div className="flex items-start gap-2 border-t pt-3 text-sm"><CirclePause className="mt-0.5 size-4 shrink-0" aria-hidden="true" />{guide.pause}</div>}
         {busy && <p className="text-sm text-muted-foreground" role="status">DeepORG is working…</p>}
         <div className="flex flex-wrap items-center gap-3">
           {button && <Button type="button" disabled={busy || (guide.step === "send" && !editableQuestion.trim())} onClick={() => run.mutate(guide.step)}>{button}<ArrowRight aria-hidden="true" /></Button>}

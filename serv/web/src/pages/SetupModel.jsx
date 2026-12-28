@@ -55,7 +55,7 @@ const SetupModel = ({ onDone, onSkip, step = "", embedded = false }) => {
   const Frame = embedded ? "div" : "main";
   const frame = embedded
     ? { className: "w-full max-w-md" }
-    : { id: "main-content", className: "relative mx-auto flex min-h-dvh w-full max-w-md flex-col justify-center px-6 py-12" };
+    : { id: "main-content", className: "ui-standalone" };
   return (
     <Frame {...frame}>
       <p className="hud-label">{step ? `Setup · ${step}` : "Setup"}</p>

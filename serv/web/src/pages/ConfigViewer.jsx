@@ -34,7 +34,7 @@ const ConfigViewer = () => {
   const empty = sections.filter(([, key]) => entryCount(row?.[key]) === 0);
 
   return (
-    <div className="grid max-w-6xl gap-6">
+    <div className="ui-stack max-w-6xl">
       <PageHeader
         title="Config"
         description="Settings are stored in the database. Secrets are redacted."

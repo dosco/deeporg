@@ -152,7 +152,7 @@ const MissionControl = ({ section }) => {
 
   const openTasks = tasks.filter((task) => task.status === "open" || task.status === "verifying").length;
   return (
-    <div className="grid w-full min-w-0 max-w-6xl gap-6">
+    <div className="ui-stack max-w-6xl">
       <PageHeader
         eyebrow={meta.eyebrow}
         title={meta.title}
@@ -323,7 +323,7 @@ function TaskDrawer({ reviews, task, identityKey, onClose }) {
       <SheetContent side="right" className="grid w-[min(96vw,42rem)] grid-rows-[auto_minmax(0,1fr)] sm:w-[42rem]">
         {task && (
           <>
-            <SheetHeader className="pr-8">
+            <SheetHeader>
               <div className="flex flex-wrap items-center gap-2">
                 <StatusPill status={task.status} />
                 {task.verify_status && <StatusPill status={task.verify_status} />}
@@ -451,13 +451,13 @@ function WatchInboxPanel({ reviews, query, watches, events, identityKey, onOpenE
         ) : events.length === 0 ? (
           <EmptyState title="All caught up" message="New events from your watches show up here." icon={CheckCheck} tone="teal" />
         ) : (
-          <ul className="-mx-3 grid grid-cols-[minmax(0,1fr)] gap-0.5" data-tone="blue">
+          <ul className="grid grid-cols-1 divide-y" data-tone="blue">
             {visibleEvents.map((event) => {
               const watch = watchesByID.get(event.watch_id);
               const summary = metricEventSummary(parseJSON(event.data_json), watch);
               const threadID = parseJSON(event.receipt_json)?.thread_id;
               return (
-                <li key={event.id} className="flex items-center gap-3 rounded-xl px-3 py-2 transition-colors hover:bg-accent">
+                <li key={event.id} className="flex items-center gap-3 py-3">
                   <span aria-hidden="true" className="tone-dot size-8"><Radar className="size-4" strokeWidth={1.75} /></span>
                   <div className="min-w-0 flex-1">
                     <button type="button" className="block w-full text-left outline-none focus-visible:underline" onClick={() => onOpenEvent(event)}>
@@ -574,7 +574,7 @@ function WatchEventDrawer({ event, watches, identityKey, onClose }) {
       <SheetContent side="right" className="grid w-[min(96vw,38rem)] grid-rows-[auto_minmax(0,1fr)] sm:w-[38rem]">
         {event && (
           <>
-            <SheetHeader className="pr-8">
+            <SheetHeader>
               <SheetTitle>{watch?.name || event.watch_id}</SheetTitle>
               <SheetDescription className="font-mono text-xs">
                 {event.delivery_status || "inbox"} · {timeLabel(event.created_at)}

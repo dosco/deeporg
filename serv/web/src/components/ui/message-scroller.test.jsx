@@ -54,6 +54,16 @@ it("follows a growing reply until the reader scrolls away and resumes on request
   expect(disconnect).toHaveBeenCalledOnce();
 });
 
+it("starts welcome prompts at the top and resumes following the first reply", () => {
+  const { view, rerender } = setup();
+  rerender(<MessageScroller empty>Welcome</MessageScroller>);
+  expect(view.scrollTop).toBe(0);
+  fireEvent.scroll(view, { target: { scrollTop: 40 } });
+  expect(screen.queryByRole("button")).toBeNull();
+  rerender(transcript([1]));
+  expect(view.scrollTop).toBe(400);
+});
+
 it("keeps the same row in view when older history is prepended", () => {
   const { view, resize, rerender } = setup();
   const first = screen.getByText("Message 3");

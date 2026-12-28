@@ -28,7 +28,7 @@ export function RoleFilter({ table, rule, onApply, disabled }) {
       <Button type="button" size="sm" variant="ghost" disabled={disabled} onClick={() => setDraft(source)}>Edit filter</Button>
       <Sheet open={draft != null} onOpenChange={(open) => { if (!open) setDraft(null); }}>
         <SheetContent className="w-[min(30rem,92vw)] overflow-y-auto">
-          <SheetHeader className="pr-8">
+          <SheetHeader>
             <SheetTitle>Row filter for {table.name}</SheetTitle>
             <SheetDescription>Match one column with <code>eq</code>. Enter a value or use <code>$user_email</code> for the signed-in person's email. The server uses the column type when saving the value.</SheetDescription>
           </SheetHeader>

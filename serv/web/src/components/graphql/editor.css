@@ -1,5 +1,5 @@
 .code-editor, .code-response {
-  --gutter: 4.5ch;
+  --line-gutter: 4.5ch;
   position: relative;
   min-height: 0;
   flex: 1;
@@ -9,10 +9,10 @@
   color: var(--foreground);
   overflow: hidden;
 }
-.code-editor.compact { --gutter: 0ch; }
+.code-editor.compact { --line-gutter: 0ch; }
 .code-editor > pre, .code-editor > textarea, .code-response {
   margin: 0;
-  padding: 10px 12px 10px calc(var(--gutter) + 12px);
+  padding: 10px 12px 10px calc(var(--line-gutter) + 12px);
   white-space: pre-wrap;
   overflow-wrap: break-word;
   scrollbar-gutter: stable;
@@ -57,7 +57,7 @@
   position: absolute;
   z-index: 1;
   margin: 0;
-  padding: 3px;
+  padding: 4px;
   overflow: auto;
   overscroll-behavior: contain;
   width: max-content;
@@ -66,7 +66,7 @@
   color: var(--foreground);
   background: var(--popover);
   border: 1px solid var(--border);
-  border-radius: var(--radius-md);
+  border-radius: var(--corner-control);
   box-shadow: var(--float-shadow);
   font-size: 13px;
 }
@@ -76,7 +76,7 @@
   justify-content: space-between;
   padding: 2px 8px;
   cursor: pointer;
-  border-radius: calc(var(--radius-md) - 3px);
+  border-radius: var(--corner-small);
 }
 .code-options li span, .code-options small {
   overflow: hidden;
@@ -88,7 +88,7 @@
 .code-options li[aria-selected="true"] { background: var(--primary); color: var(--primary-foreground); }
 
 .code-response {
-  --gutter: 7ch;
+  --line-gutter: 7ch;
   height: 100%;
   overflow: auto;
   outline-offset: -2px;

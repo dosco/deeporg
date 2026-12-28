@@ -55,11 +55,11 @@ const AdminSetup = () => {
   const { databases = [], model = {}, people = [], invites = [], roles = [], access_revision, access_history = [] } = details.data || {};
   const roleNames = roles.map((role) => role.name);
   return (
-    <div className="max-w-3xl">
+    <div className="ui-stack max-w-3xl">
       <PageHeader title="Setup" description="What this server is connected to, and who can sign in to it." />
 
       {storeBacked && (
-        <section className="soft-card mt-6 p-5 sm:p-6" aria-labelledby="setup-data">
+        <section className="ui-panel" aria-labelledby="setup-data">
           <h2 id="setup-data" className="font-display text-[1.375rem] leading-tight">Your data</h2>
           <p className="mt-2 text-sm text-muted-foreground">After connecting a source, allow it in Accounts and assign access labels to the people who need it.</p>
           <InstallationTableAccess databases={databases} revision={access_revision} history={access_history}
@@ -73,7 +73,7 @@ const AdminSetup = () => {
       )}
 
       {storeBacked && (
-        <section className="soft-card mt-6 p-5 sm:p-6" aria-labelledby="setup-model">
+        <section className="ui-panel" aria-labelledby="setup-model">
           <h2 id="setup-model" className="font-display text-[1.375rem] leading-tight">Model</h2>
           <p className="mt-3 text-sm text-muted-foreground">
             {model.ready
@@ -352,7 +352,7 @@ function Roles({ roles, databases, revision, onSaved, onRestarted }) {
   if (editing) {
     const role = roles.find((item) => item.name === editing);
     return (
-      <section className="soft-card mt-6 p-5 sm:p-6" aria-labelledby="setup-roles">
+      <section className="ui-panel" aria-labelledby="setup-roles">
         <h2 id="setup-roles" className="font-display text-[1.375rem] leading-tight">{role ? `Change the role ${role.name}` : "Make a role"}</h2>
         <RoleEditor
           role={role}
@@ -366,7 +366,7 @@ function Roles({ roles, databases, revision, onSaved, onRestarted }) {
     );
   }
   return (
-    <section className="soft-card mt-6 p-5 sm:p-6" aria-labelledby="setup-roles">
+    <section className="ui-panel" aria-labelledby="setup-roles">
       <h2 id="setup-roles" className="font-display text-[1.375rem] leading-tight">Roles</h2>
       <p className="mt-3 text-sm text-muted-foreground">
         Use a role to filter rows, hide tables, or restrict writes. You can delegate these roles to account admins for use in access labels.
@@ -717,7 +717,7 @@ function People({ people, invites, roles = [], onChange }) {
 
   const quiet = "text-muted-foreground underline underline-offset-4 hover:text-foreground";
   return (
-    <section className="soft-card mt-6 p-5 sm:p-6" aria-labelledby="setup-people">
+    <section className="ui-panel" aria-labelledby="setup-people">
       <h2 id="setup-people" className="font-display text-[1.375rem] leading-tight">People</h2>
       <ul className="mt-3 grid gap-2.5 text-sm">
         {people.map((person) => (

@@ -176,7 +176,7 @@ function MetricWatchCard({ reviews, watch, profiles, onEdit, onChanged }) {
   const TrendIcon = trend != null && trend < 0 ? TrendingDown : TrendingUp;
 
   return (
-    <article id={"watch-" + watch.id} data-tone={breached ? "amber" : "blue"} className="soft-card flex min-w-0 flex-col gap-4 p-5 sm:p-6">
+    <article id={"watch-" + watch.id} data-tone={breached ? "amber" : "blue"} className="ui-panel flex flex-col gap-4">
       <header className="flex items-start justify-between gap-3">
         <span aria-hidden="true" className="ring-icon size-11"><Radar className="size-[1.125rem]" strokeWidth={1.75} /></span>
         {!watch.enabled ? (
@@ -268,7 +268,7 @@ function MetricWatchCard({ reviews, watch, profiles, onEdit, onChanged }) {
 // icon would be, and what a watch does.
 function NewWatchCard({ onNew }) {
   return (
-    <article data-tone="blue" className="soft-card flex min-w-0 flex-col gap-4 p-5 sm:p-6">
+    <article data-tone="blue" className="ui-panel flex flex-col gap-4">
       <span aria-hidden="true" className="dashed-ring size-11 text-[var(--tone)]"><Plus className="size-[1.125rem]" strokeWidth={1.75} /></span>
       <div>
         <h3 className="font-display text-[1.375rem] leading-tight">Watch a number</h3>

@@ -53,7 +53,7 @@ const CodeInsight = () => {
   }));
 
   return (
-    <div className="grid max-w-6xl gap-6">
+    <div className="ui-stack max-w-6xl">
       <PageHeader
         title="Code"
       />
@@ -77,8 +77,8 @@ const CodeInsight = () => {
             unavailableMessage="Couldn't load code."
           />
         ) : visible.length ? (
-          <div className="-mx-3 grid grid-cols-[minmax(0,1fr)] gap-0.5">
-            <p className="hud-label px-3 pb-2">{visible.length} of {rows.length}</p>
+          <div className="grid grid-cols-1 divide-y">
+            <p className="hud-label pb-2">{visible.length} of {rows.length}</p>
             {visible.map((row) => (
               <CodeRow key={row.id} row={row} />
             ))}
@@ -98,7 +98,7 @@ const CodeRow = ({ row }) => {
   const look = kindLooks[row.kind] || kindLooks.file;
   const Icon = look.icon;
   return (
-    <article data-tone={look.tone} className="grid min-w-0 grid-cols-[auto_minmax(0,1fr)] gap-x-3 rounded-xl px-3 py-3 transition-colors hover:bg-accent">
+    <article data-tone={look.tone} className="grid min-w-0 grid-cols-[auto_minmax(0,1fr)] gap-x-3 py-3">
       <span aria-hidden="true" title={look.label} className="tone-dot size-8"><Icon className="size-4" strokeWidth={1.75} /></span>
       <div className="min-w-0">
         <div className="flex min-h-8 flex-wrap items-center gap-x-2">
@@ -107,7 +107,7 @@ const CodeRow = ({ row }) => {
         </div>
         {row.summary && <p className="text-sm leading-6 text-muted-foreground">{row.summary}</p>}
         {row.signature && (
-          <pre className="mt-2 max-w-full overflow-auto rounded-xl bg-card p-3 font-mono text-xs leading-5 shadow-[inset_0_0_0_1px_var(--border)]">
+          <pre className="mt-2 max-w-full overflow-auto rounded-xl bg-card p-3 font-mono text-xs leading-5 border">
             <code>{row.signature}</code>
           </pre>
         )}

@@ -86,7 +86,7 @@ const Inbox = () => {
   }
 
   return (
-    <div className="grid max-w-3xl gap-6">
+    <div className="ui-stack max-w-3xl">
       <PageHeader
         title="Inbox"
         description={inboxSummary(unseen, notifications.length)}
@@ -151,7 +151,7 @@ export function NotificationItem({ queued, item, onOpen, onToggleSeen, onDecided
     <li
       data-tone={look.tone}
       className={cn(
-        "soft-card relative grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-2 p-4 sm:p-5",
+        "ui-panel relative grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-2",
         item.seen && "bg-card/60 shadow-none",
       )}
     >

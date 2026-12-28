@@ -1,0 +1,56 @@
+/* DeepORG foundations. Hugo fingerprints this file. Vite bundles it into the
+   console. Each surface sets color-scheme from its own appearance setting. */
+:root {
+  --gutter: 1rem;
+  --panel-padding: 1rem;
+  --section-space: clamp(2.5rem, 5vw, 4rem);
+  --frame-width: 80rem;
+
+  --control-compact: 2rem;
+  --control: 2.5rem;
+  --target: 2.75rem;
+  --corner-small: 0.5rem;
+  --corner-control: 0.75rem;
+  --corner-panel: 1rem;
+  --corner-dialog: 1.25rem;
+  --pill: 9999px;
+
+  --sea: #6fe3d1;
+  --on-sea: #062a27;
+  --brand: light-dark(#09665e, #8cecdc);
+  --paper: light-dark(#eef3f2, #0b1316);
+  --surface: light-dark(#f9fbfb, #141f23);
+  --inset: light-dark(#e2ebea, #1c292e);
+  --ink: light-dark(#17282e, #dbe9e7);
+  --heading: light-dark(#0a1a20, #f2faf9);
+  --subtle: light-dark(#495e65, #a5b7ba);
+  --quiet: light-dark(#556b70, #90a7ac);
+  --line: light-dark(#cfdbda, #2c3c40);
+  --line-strong: light-dark(#acbfbd, #466065);
+  --rule: 1px solid var(--line);
+  --warm: light-dark(#b1451a, #ff9d76);
+  --blue: light-dark(#1f6596, #7cc4f0);
+  --teal: light-dark(#087569, #6ddbc9);
+  --violet: light-dark(#5158cf, #b3b8ff);
+  --amber: light-dark(#885609, #f0c46f);
+  --red: light-dark(#aa3924, #ff9a83);
+
+  --action-fill: linear-gradient(color-mix(in srgb, var(--sea) 75%, white), var(--sea));
+  --action-shadow: 0 2px 4px rgb(6 42 39 / 10%);
+  --panel-shadow: 0 1px 3px light-dark(rgb(6 42 39 / 8%), rgb(0 0 0 / 25%));
+  --overlay-shadow: 0 12px 40px -8px light-dark(rgb(6 42 39 / 22%), rgb(0 0 0 / 60%));
+}
+
+@media (min-width: 40rem) {
+  :root {
+    --gutter: 1.5rem;
+    --panel-padding: 1.25rem;
+  }
+}
+
+@media (pointer: coarse) {
+  :root {
+    --control: var(--target);
+    --control-compact: var(--target);
+  }
+}

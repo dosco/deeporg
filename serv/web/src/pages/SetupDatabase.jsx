@@ -97,7 +97,7 @@ const SetupDatabase = ({ onDone, onSkip, sampleData = false, step = "", askName 
   const Frame = embedded ? "div" : "main";
   const frame = embedded
     ? { className: "w-full max-w-md" }
-    : { id: "main-content", className: "relative mx-auto flex min-h-dvh w-full max-w-md flex-col justify-center px-6 py-12" };
+    : { id: "main-content", className: "ui-standalone" };
   if (phase === "connected") {
     return (
       <Frame {...frame}>

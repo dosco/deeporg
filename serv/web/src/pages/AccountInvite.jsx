@@ -65,7 +65,7 @@ export default function AccountInvite({ hash, onDone }) {
     if (invitation.error?.status === 404 || accept.error?.status === 404) storedToken("");
   }, [invitation.error, accept.error]);
 
-  return <main id="main-content" className="mx-auto flex min-h-dvh w-full max-w-md flex-col justify-center gap-4 px-6 py-12">
+  return <main id="main-content" className="ui-standalone gap-4">
     <h1 className="text-2xl font-bold">{invite ? "Join " + invite.account_name : "Account invitation"}</h1>
     {token && (identity.error?.status === 401 || invitation.error?.status === 401) ? <>
       <p role="alert" className="text-sm">Your previous sign-in has expired. Sign out to continue with this invitation.</p>

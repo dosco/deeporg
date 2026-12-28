@@ -35,7 +35,7 @@ const Memory = () => {
 
   const memories = memoriesQuery.data || [];
   return (
-    <div className="grid max-w-3xl gap-6">
+    <div className="ui-stack max-w-3xl">
       <PageHeader
         title="Memory"
         description="Manage the calculations and preferences DeepORG uses in your chats."

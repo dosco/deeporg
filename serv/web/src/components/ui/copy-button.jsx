@@ -16,7 +16,7 @@ export function CopyButton({ text, label = "Copy", copiedLabel = "Copied", class
 
   return (
     <Tooltip label={copied ? copiedLabel : label}>
-      <Button type="button" variant="ghost" size="icon" className={cn("size-7 rounded-md", className)} onClick={handleCopy}>
+      <Button type="button" variant="ghost" size="icon-xs" className={cn("rounded-md", className)} onClick={handleCopy}>
         {copied ? <Check className="size-3.5" aria-hidden="true" /> : <Copy className="size-3.5" aria-hidden="true" />}
         <span className="sr-only">{copied ? copiedLabel : label}</span>
       </Button>

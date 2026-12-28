@@ -75,7 +75,7 @@ const Dashboard = () => {
   const degradedSources = sources.filter((source) => source.status !== "ready").length;
 
   return (
-    <div className="grid max-w-6xl gap-8">
+    <div className="ui-stack max-w-6xl">
       <PageHeader
         title="Runtime"
         description={runtime.isLoading || runtime.error ? undefined : status?.summary || "Status unavailable"}
@@ -91,19 +91,19 @@ const Dashboard = () => {
         />
       ) : (
         <>
-          <section className="grid grid-cols-2 gap-x-8 gap-y-5 lg:grid-cols-4" aria-label="Runtime summary">
+          <section className="ui-metrics" aria-label="Runtime summary">
             <Metric label="Status" value={capitalize(status?.status || "unknown")} detail={[status?.mode, status?.store].filter(Boolean).join(" · ")} tone={status?.status === "ready" ? "good" : "warn"} />
             <Metric label="Sources" value={compactNumber(sources.length)} detail={`${readySources} ready`} tone={degradedSources ? "warn" : "good"} />
             <Metric label="Tables" value={compactNumber(status?.table_count)} detail={status?.schema_ready ? "schema ready" : "schema pending"} />
             <Metric label="Catalog" value={status?.catalog_revision ? "Ready" : "Pending"} detail={status?.active_database || "no active database"} />
           </section>
 
-          <div className="grid gap-x-12 gap-y-8 xl:grid-cols-2">
+          <div className="grid min-w-0 grid-cols-1 gap-(--gutter) xl:grid-cols-2">
             <Panel title="Sources" icon={Database} tone="teal" kicker={sources.length ? `${readySources} of ${sources.length} ready` : undefined}>
               {sources.length ? (
-                <ul className="grid gap-3">
+                <ul className="ui-list">
                   {sources.map((source) => (
-                    <li className="flex items-baseline justify-between gap-4" key={source.id || source.source}>
+                    <li className="flex min-w-0 items-start justify-between gap-3" key={source.id || source.source}>
                       <div className="min-w-0">
                         <strong className="block truncate text-sm font-semibold">{source.source}</strong>
                         <span className="block truncate font-mono text-[0.6875rem] text-muted-foreground">
@@ -125,7 +125,7 @@ const Dashboard = () => {
               icon={ShieldCheck}
               tone="warm"
               kicker={findings.length ? severitySummary(findings) : undefined}
-              action={<Link to="/admin/security" className="text-xs font-medium text-muted-foreground hover:text-foreground">All findings</Link>}
+              action={<Link to="/admin/security" className="inline-flex min-h-(--control) items-center text-xs font-medium text-brand underline-offset-4 hover:underline">All findings</Link>}
             >
               {security.isLoading ? (
                 <LoadingState />
@@ -136,11 +136,11 @@ const Dashboard = () => {
                   unavailableMessage="Couldn't load security."
                 />
               ) : findings.length ? (
-                <ul className="grid gap-2.5">
+                <ul className="ui-list ui-list-compact">
                   {findings.map((finding) => (
                     <li className="flex items-center gap-3" key={finding.id}>
                       <StatusPill status={finding.severity} />
-                      <span className="min-w-0 truncate text-sm">{finding.title}</span>
+                      <span className="min-w-0 text-sm [overflow-wrap:anywhere]">{finding.title}</span>
                     </li>
                   ))}
                 </ul>
@@ -159,9 +159,9 @@ const Dashboard = () => {
                   unavailableMessage="Couldn't load the catalog."
                 />
               ) : capabilities.length ? (
-                <ul className="grid gap-x-6 gap-y-1.5 font-mono text-xs text-muted-foreground sm:grid-cols-2">
+                <ul className="grid grid-cols-1 content-start gap-x-4 gap-y-3 font-mono text-xs text-muted-foreground sm:grid-cols-2">
                   {capabilities.map((capability) => (
-                    <li className="truncate" key={capability.id || capability.name}>{capability.name}</li>
+                    <li className="[overflow-wrap:anywhere]" key={capability.id || capability.name}>{capability.name}</li>
                   ))}
                 </ul>
               ) : (
@@ -171,11 +171,11 @@ const Dashboard = () => {
 
             <Panel title="Recent events" icon={Activity} tone="blue" kicker={events[0]?.created_at ? `latest ${relativeTime(events[0].created_at)}` : undefined}>
               {events.length ? (
-                <ul className="grid gap-3">
+                <ul className="ui-list">
                   {events.map((event) => (
-                    <li className="flex items-baseline justify-between gap-4" key={event.id}>
+                    <li className="flex min-w-0 items-start justify-between gap-3" key={event.id}>
                       <div className="min-w-0">
-                        <strong className="block truncate text-sm font-medium">{event.summary}</strong>
+                        <strong className="block text-sm font-medium [overflow-wrap:anywhere]">{event.summary}</strong>
                         <span className="font-mono text-[0.6875rem] text-muted-foreground">{event.phase || "runtime"} · {relativeTime(event.created_at)}</span>
                       </div>
                       <StatusPill status={event.status} severity={event.severity} />

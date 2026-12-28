@@ -1,4 +1,5 @@
 @import "tailwindcss";
+@import "../../../website/assets/css/foundations.css";
 @import "./controls.css";
 /* The built console is committed, so keep Tailwind from reading class names
    out of the last build: they would carry into every build after it. */
@@ -35,14 +36,6 @@
   --color-success: var(--success);
   --color-warning: var(--warning);
   --color-info: var(--info);
-  --color-chart-1: var(--chart-1);
-  --color-chart-2: var(--chart-2);
-  --color-chart-3: var(--chart-3);
-  --color-chart-4: var(--chart-4);
-  --color-chart-5: var(--chart-5);
-  --color-ribbon: var(--ribbon);
-  --color-ribbon-foreground: var(--ribbon-foreground);
-
   /* The palette by name, for section colours and illustration. */
   --color-warm: var(--warm);
   --color-amber: var(--amber);
@@ -51,131 +44,56 @@
   --color-violet: var(--violet);
   --color-sea: var(--sea);
 
-  --radius-sm: 6px;
-  --radius-md: 10px;
-  --radius-lg: var(--radius);
-  --radius-xl: calc(var(--radius) + 4px);
-  --radius-2xl: calc(var(--radius) + 8px);
-  --radius-3xl: calc(var(--radius) + 14px);
+  --radius-sm: var(--corner-small);
+  --radius-md: var(--corner-small);
+  --radius-lg: var(--corner-control);
+  --radius-xl: var(--corner-control);
+  --radius-2xl: var(--corner-panel);
+  --radius-3xl: var(--corner-dialog);
 
-  --shadow-glow: 0 8px 24px -10px var(--glow);
-  --shadow-glow-lg: 0 12px 32px -8px var(--glow);
+  --shadow-glow: var(--action-shadow);
   --shadow-float: var(--float-shadow);
-  --shadow-raised: var(--raised-shadow);
   --shadow-soft: var(--soft-shadow);
 }
 
-/*
- * A soft, quiet canvas: pale cool grey with lighter rounded surfaces on it,
- * near-neutral ink, and DeepORG's sea glass (#6fe3d1) as the one accent. Blue,
- * teal, violet, amber and one warm point stay as section colours. Surfaces
- * are told apart by fill, not by outlines.
- */
+/* Keep both schemes in CSS. The production compiler derives light-dark()
+   fallbacks from these declarations before React mounts. */
+:root { color-scheme: light; }
+:root.dark { color-scheme: dark; }
+
+/* Map the console's component roles to the site palette. */
 :root {
-  color-scheme: light;
-  --radius: 12px;
-
-  --sea: #6fe3d1;
-  --warm: #c9562a;
-  --amber: #a5690d;
-  --blue: #2368a8;
-  --teal: #0b8a7b;
-  --violet: #5552d8;
-
-  --background: #e3e6e7;
-  --foreground: #20282c;
-  --heading: #0e1316;
-  --card: #f1f3f4;
-  --card-foreground: #20282c;
-  --raised: #fbfbfc;
-  --popover: #f8f9fa;
-  --popover-foreground: #20282c;
-  --primary: #6fe3d1;
-  --primary-foreground: #062a27;
-  --brand: #0b6b64;
-  --secondary: #dadfe0;
-  --secondary-foreground: #20282c;
-  --muted: #dce0e1;
-  --muted-foreground: #5b6569;
-  --accent: rgba(16, 26, 30, 0.05);
-  --accent-foreground: #0e1316;
-  --destructive: #b8452c;
-  --success: #0b8a7b;
-  --warning: #a5690d;
-  --info: #2368a8;
-  --border: #d2d7d9;
-  --input: #c3cacd;
-  --ring: rgba(11, 107, 100, 0.55);
-  --glow: rgba(11, 107, 100, 0.4);
-  --glow-edge: rgba(11, 107, 100, 0.3);
-  --highlight: rgba(255, 255, 255, 0.75);
-  --soft-shadow: inset 0 1px 0 var(--highlight), 0 1px 2px rgba(16, 26, 30, 0.04), 0 10px 30px -16px rgba(16, 26, 30, 0.14);
-  --float-shadow: 0 0 0 1px rgba(16, 26, 30, 0.05), 0 24px 64px -14px rgba(16, 26, 30, 0.24);
-  --raised-shadow: 0 18px 50px rgba(11, 40, 46, 0.1);
-  --chart-1: #0b8a7b;
-  --chart-2: #2368a8;
-  --chart-3: #5552d8;
-  --chart-4: #a5690d;
-  --chart-5: #c9562a;
-  /* Answer charts: teal, blue and violet hold apart for colour-blind readers. */
-  --viz-1: #0b8a7b;
-  --viz-2: #2368a8;
-  --viz-3: #5552d8;
-  --ribbon: #eef3f2;
-  --ribbon-foreground: #17282e;
+  --background: var(--paper);
+  --foreground: var(--ink);
+  --card: var(--surface);
+  --card-foreground: var(--ink);
+  --raised: light-dark(#fff, #1c2b30);
+  --popover: var(--surface);
+  --popover-foreground: var(--ink);
+  --primary: var(--sea);
+  --primary-foreground: var(--on-sea);
+  --secondary: var(--inset);
+  --secondary-foreground: var(--ink);
+  --muted: var(--inset);
+  --muted-foreground: var(--subtle);
+  --accent: color-mix(in srgb, var(--brand) 9%, transparent);
+  --accent-foreground: var(--heading);
+  --destructive: var(--red);
+  --success: var(--teal);
+  --warning: var(--amber);
+  --info: var(--blue);
+  --border: var(--line);
+  --input: var(--line-strong);
+  --ring: var(--brand);
+  --glow: color-mix(in srgb, var(--brand) 40%, transparent);
+  --glow-edge: color-mix(in srgb, var(--brand) 30%, transparent);
+  --soft-shadow: var(--panel-shadow);
+  --float-shadow: var(--overlay-shadow);
+  --viz-1: var(--teal);
+  --viz-2: var(--blue);
+  --viz-3: var(--violet);
   --chrome-top: 4rem;
-  --chrome-bottom: calc(5.25rem + env(safe-area-inset-bottom));
-}
-
-.dark {
-  color-scheme: dark;
-
-  --warm: #ff9d76;
-  --amber: #f0c46f;
-  --blue: #7cc4f0;
-  --teal: #6ddbc9;
-  --violet: #b3b8ff;
-
-  --background: #0b1113;
-  --foreground: #d6e0e0;
-  --heading: #f2f7f7;
-  --card: #131b1e;
-  --card-foreground: #d6e0e0;
-  --raised: #1a2427;
-  --popover: #172124;
-  --popover-foreground: #d6e0e0;
-  --primary: #6fe3d1;
-  --primary-foreground: #062a27;
-  --brand: #8cecdc;
-  --secondary: #1c2629;
-  --secondary-foreground: #d6e0e0;
-  --muted: #161f22;
-  --muted-foreground: #96a4a7;
-  --accent: rgba(176, 226, 222, 0.065);
-  --accent-foreground: #f1f8f7;
-  --destructive: #ff9a83;
-  --success: #6ddbc9;
-  --warning: #f0c46f;
-  --info: #7cc4f0;
-  --border: rgba(176, 226, 222, 0.11);
-  --input: rgba(176, 226, 222, 0.2);
-  --ring: rgba(140, 236, 220, 0.55);
-  --glow: rgba(111, 227, 209, 0.3);
-  --glow-edge: rgba(140, 236, 220, 0.3);
-  --highlight: rgba(255, 255, 255, 0.035);
-  --soft-shadow: inset 0 1px 0 var(--highlight), 0 10px 30px -16px rgba(0, 0, 0, 0.5);
-  --float-shadow: 0 0 0 1px rgba(176, 226, 222, 0.1), 0 22px 60px -10px rgba(0, 0, 0, 0.55);
-  --raised-shadow: 0 18px 52px rgba(0, 0, 0, 0.4);
-  --chart-1: #6ddbc9;
-  --chart-2: #7cc4f0;
-  --chart-3: #b3b8ff;
-  --chart-4: #f0c46f;
-  --chart-5: #ff9d76;
-  --viz-1: #6ddbc9;
-  --viz-2: #7cc4f0;
-  --viz-3: #b3b8ff;
-  --ribbon: #071317;
-  --ribbon-foreground: #dbe9e7;
+  --chrome-bottom: calc(4rem + env(safe-area-inset-bottom));
 }
 
 @media (min-width: 768px) {
@@ -218,6 +136,7 @@ body {
 
 html {
   scrollbar-gutter: stable;
+  scroll-padding-block: calc(var(--chrome-top) + 1rem) calc(var(--chrome-bottom) + 1rem);
 }
 
 html:has(dialog:modal) {
@@ -262,12 +181,6 @@ html {
   scrollbar-width: thin;
 }
 
-/* The site paints a flat canvas; these layers stay as hooks but draw nothing. */
-.grain,
-.horizon {
-  display: none;
-}
-
 /* Titles and figures: a light display face, large and tightly set. */
 @utility font-display {
   font-family: var(--font-display);
@@ -276,14 +189,9 @@ html {
   color: var(--heading);
 }
 
-/*
- * A soft surface: lighter than the canvas, large corners, no outline, a hairline
- * of light along the top edge. Used for things that are one unit (a section of
- * a dashboard, an answer, the question box), never inside another one.
- */
 @utility soft-card {
   background: var(--card);
-  border-radius: 1.5rem;
+  border-radius: var(--corner-panel);
   box-shadow: var(--soft-shadow);
 }
 
@@ -296,7 +204,7 @@ html {
   display: inline-grid;
   place-items: center;
   flex-shrink: 0;
-  border-radius: 9999px;
+  border-radius: var(--pill);
   color: var(--tone, var(--brand));
   background: color-mix(in srgb, var(--tone, var(--brand)) 7%, transparent);
 
@@ -323,7 +231,7 @@ html {
   display: inline-grid;
   place-items: center;
   flex-shrink: 0;
-  border-radius: 9999px;
+  border-radius: var(--pill);
   border: 2px dashed currentColor;
 }
 
@@ -335,7 +243,7 @@ html {
 .timeline {
   position: relative;
   display: grid;
-  gap: 0.45rem;
+  gap: 0.5rem;
   padding-left: 1.125rem;
   list-style: none;
 }
@@ -363,7 +271,7 @@ html {
   width: 0.5625rem;
   height: 0.5625rem;
   box-sizing: border-box;
-  border-radius: 9999px;
+  border-radius: var(--pill);
   border: 1.5px solid color-mix(in srgb, var(--muted-foreground) 60%, transparent);
   background: var(--card);
 }
@@ -382,7 +290,7 @@ html {
 
 .timeline-nested {
   margin-top: 0.15rem;
-  gap: 0.3rem;
+  gap: 0.25rem;
 }
 
 @keyframes timeline-pulse {
@@ -394,7 +302,7 @@ html {
   display: inline-flex;
   align-items: stretch;
   overflow: hidden;
-  border-radius: 9999px;
+  border-radius: var(--pill);
   background: var(--raised);
   box-shadow: 0 0 0 1px var(--border), var(--soft-shadow);
 }
@@ -402,8 +310,8 @@ html {
 .split-pill > button {
   display: inline-flex;
   align-items: center;
-  gap: 0.45rem;
-  padding: 0.5rem 1.15rem;
+  gap: 0.5rem;
+  padding: 0.5rem 1rem;
   font-size: 0.875rem;
   transition: background-color 150ms;
 }
@@ -424,18 +332,10 @@ html {
 @utility chip {
   display: inline-flex;
   align-items: center;
-  gap: 0.3rem;
-  border-radius: 9999px;
+  gap: 0.25rem;
+  border-radius: var(--pill);
   padding: 0.0625rem 0.5rem;
   background: color-mix(in srgb, currentColor 11%, transparent);
-}
-
-/* Frosted glass for chrome that floats over content. */
-@utility glass {
-  background: color-mix(in srgb, var(--card) 78%, transparent);
-  -webkit-backdrop-filter: blur(20px) saturate(1.4);
-  backdrop-filter: blur(20px) saturate(1.4);
-  box-shadow: var(--float-shadow);
 }
 
 /*
@@ -448,16 +348,18 @@ html {
 [data-tone="teal"] { --tone: var(--teal); }
 [data-tone="violet"] { --tone: var(--violet); }
 
-/* A section's icon in its colour. Open, with no box around it. */
 /* An add box: one raised surface holding bare fields and its own button. */
 @utility compose-box {
-  border-radius: 1.75rem;
+  border: 1px solid var(--input);
+  border-radius: var(--corner-dialog);
   background: var(--raised);
   box-shadow: var(--soft-shadow);
-  transition: box-shadow 150ms ease;
+  transition: border-color 150ms ease;
 
   &:focus-within {
-    box-shadow: var(--soft-shadow), 0 0 0 3px color-mix(in srgb, var(--brand) 22%, transparent);
+    border-color: var(--brand);
+    outline: 2px solid var(--brand);
+    outline-offset: 2px;
   }
 }
 
@@ -472,6 +374,8 @@ html {
   line-height: 1.5rem;
   color: var(--foreground);
 
+  &:focus-visible { background: var(--accent); }
+
   &::placeholder {
     color: var(--muted-foreground);
   }
@@ -482,7 +386,7 @@ html {
   display: inline-grid;
   place-items: center;
   flex-shrink: 0;
-  border-radius: 9999px;
+  border-radius: var(--pill);
   color: var(--tone, var(--brand));
   background: color-mix(in srgb, var(--tone, var(--brand)) 12%, transparent);
 }
@@ -502,10 +406,6 @@ html {
   letter-spacing: 0.1em;
   text-transform: uppercase;
   color: var(--muted-foreground);
-}
-
-@utility text-glow {
-  text-shadow: 0 0 18px var(--glow);
 }
 
 /* Fade the last few lines only while more of the conversation is below. */
@@ -535,197 +435,6 @@ html {
   &::-webkit-scrollbar {
     display: none;
   }
-}
-
-/*
- * The wordmark set huge behind a start screen, as Stitch Loop sets its name:
- * pale letters cut off by the bottom edge, with a sea-glass glow that rises
- * and settles slowly behind them.
- */
-.brand-backdrop {
-  position: absolute;
-  inset: 0;
-  overflow: hidden;
-  pointer-events: none;
-  user-select: none;
-  container-type: size;
-  --word-top: #fbfdfd;
-  --word-bottom: color-mix(in srgb, #fbfdfd 55%, transparent);
-  --word-glow: rgba(111, 227, 209, 0.55);
-}
-
-.dark .brand-backdrop {
-  --word-top: color-mix(in srgb, var(--sea) 34%, var(--raised));
-  --word-bottom: color-mix(in srgb, var(--sea) 8%, transparent);
-  --word-glow: rgba(111, 227, 209, 0.45);
-}
-
-.brand-backdrop-word {
-  position: absolute;
-  left: 50%;
-  bottom: calc(11.5rem - 0.2em);
-  display: flex;
-  align-items: baseline;
-  transform: translateX(-50%);
-  font-family: var(--font-display);
-  font-size: min(23cqw, 38cqh);
-  font-weight: 560;
-  letter-spacing: -0.06em;
-  line-height: 1;
-  white-space: nowrap;
-  animation: brand-word-in 1.2s cubic-bezier(0.2, 0.7, 0.2, 1) both;
-}
-
-.brand-backdrop-letters {
-  color: transparent;
-  background: linear-gradient(180deg, var(--word-top) 0%, var(--word-bottom) 78%);
-  -webkit-background-clip: text;
-  background-clip: text;
-  filter: drop-shadow(0 0 1.5rem var(--word-glow));
-}
-
-/* The O, drawn so the arc can follow its stroke exactly. */
-.brand-loop {
-  position: relative;
-  display: inline-block;
-  width: 0.74em;
-  height: 0.74em;
-  margin: 0 0.02em -0.012em 0.03em;
-}
-
-.brand-loop-ring {
-  position: absolute;
-  inset: 0;
-  overflow: visible;
-  filter: drop-shadow(0 0 1.5rem var(--word-glow));
-}
-
-.brand-loop-stop-top { stop-color: var(--word-top); }
-.brand-loop-stop-bottom { stop-color: var(--word-bottom); }
-.brand-loop-core-in { stop-color: color-mix(in srgb, var(--sea) 30%, transparent); }
-.brand-loop-core-out { stop-color: transparent; }
-
-.brand-loop-core {
-  animation: brand-core 8s ease-in-out infinite;
-}
-
-.brand-loop-node {
-  fill: color-mix(in srgb, var(--muted-foreground) 70%, transparent);
-  animation: brand-node 8s linear infinite;
-}
-
-/* The arc ends at three o'clock; turning the group moves its head. */
-.brand-loop-arc {
-  transform-box: view-box;
-  transform-origin: 50px 50px;
-  animation: brand-loop 8s cubic-bezier(0.65, 0, 0.35, 1) infinite;
-}
-
-.brand-loop-trail,
-.brand-loop-trail-glow {
-  fill: none;
-  stroke: var(--brand);
-  stroke-linecap: round;
-  stroke-dasharray: 24 76;
-  stroke-dashoffset: 24;
-}
-
-.brand-loop-trail { stroke-width: 1.1; }
-
-.brand-loop-trail-glow {
-  stroke: var(--sea);
-  stroke-width: 5;
-  opacity: 0.55;
-  filter: blur(2.5px);
-}
-
-.brand-loop-head { fill: var(--heading); }
-
-.brand-loop-head-halo {
-  fill: none;
-  stroke: var(--sea);
-  stroke-width: 1;
-  opacity: 0.9;
-}
-
-/* The step the arc has reached is named in the middle of the O. */
-.brand-loop-label {
-  position: absolute;
-  left: 50%;
-  top: 50%;
-  width: 62%;
-  transform: translate(-50%, -50%);
-  font-family: var(--font-mono);
-  font-size: clamp(0.5625rem, 1cqw, 0.75rem);
-  font-weight: 500;
-  letter-spacing: 0.12em;
-  line-height: 1.4;
-  text-align: center;
-  text-transform: uppercase;
-  white-space: normal;
-  color: var(--heading);
-  opacity: 0;
-  animation: brand-step 8s linear infinite;
-}
-
-/* Too small to read: keep the moving arc, drop the step names. */
-@container (max-width: 44rem) {
-  .brand-loop-label { display: none; }
-}
-
-.brand-backdrop-glow {
-  position: absolute;
-  left: 50%;
-  bottom: -18%;
-  width: min(70rem, 110%);
-  aspect-ratio: 2.4;
-  transform: translateX(-50%);
-  border-radius: 9999px;
-  background: radial-gradient(closest-side, color-mix(in srgb, var(--sea) 42%, transparent), color-mix(in srgb, var(--sea) 12%, transparent) 55%, transparent);
-  filter: blur(40px);
-  opacity: 0.75;
-  animation: brand-glow 7s ease-in-out infinite alternate;
-}
-
-@media (max-width: 767px) {
-  .brand-backdrop-word {
-    bottom: calc(11rem - 0.2em);
-  }
-}
-
-@keyframes brand-word-in {
-  from { opacity: 0; transform: translate(-50%, 0.12em); }
-  to { opacity: 1; transform: translate(-50%, 0); }
-}
-
-@keyframes brand-loop {
-  0%, 15% { transform: rotate(180deg); }
-  25%, 40% { transform: rotate(270deg); }
-  50%, 65% { transform: rotate(360deg); }
-  75%, 90% { transform: rotate(450deg); }
-  100% { transform: rotate(540deg); }
-}
-
-@keyframes brand-step {
-  0%, 18% { opacity: 1; }
-  23%, 97% { opacity: 0; }
-  100% { opacity: 1; }
-}
-
-@keyframes brand-node {
-  0%, 17% { fill: var(--brand); }
-  23%, 96% { fill: color-mix(in srgb, var(--muted-foreground) 70%, transparent); }
-  100% { fill: var(--brand); }
-}
-
-@keyframes brand-core {
-  0%, 100% { opacity: 0.7; }
-  50% { opacity: 1; }
-}
-
-@keyframes brand-glow {
-  from { opacity: 0.55; transform: translateX(-50%) scale(0.94); }
-  to { opacity: 0.9; transform: translateX(-50%) scale(1.04); }
 }
 
 @media (prefers-reduced-motion: reduce) {
