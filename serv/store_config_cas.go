@@ -9,6 +9,9 @@ import (
 	"net/http"
 	"strconv"
 	"time"
+
+	"github.com/dosco/graphjin/core/v4"
+	"github.com/dosco/graphjin/core/v4/gql"
 )
 
 const storedConfigCASAttempts = 8
@@ -47,6 +50,28 @@ func readStoredConfigWithVersion(ctx context.Context, st *sqlAuthStore, sealKey 
 		}
 	}
 	return "", "", ErrStoredConfigChanged
+}
+
+// Bind each projection to the requested config revision in one statement.
+// A stale revision returns no rows. An empty child table at the current
+// revision returns one row of NULLs from the left join.
+func configRowsAtVersion(table gql.Table, fields, orderBy []storeColumn) core.Document {
+	join := gql.Object(
+		gql.Arg("table", gql.Enum(table.TableName())),
+		gql.Arg("as", gql.Enum("entry")),
+		gql.Arg("kind", gql.Enum("left")),
+		gql.Arg("on", gql.Object(gql.Arg("always", true))),
+	)
+	q := authByKey.Where(authCols.Version.EqParam("v3")).
+		Arg("as", gql.Enum("cfg")).Arg("join", gql.List(join))
+	for _, col := range fields {
+		q = q.Select(gql.Field(col).Arg("from", gql.Enum("entry")))
+	}
+	order := make([]any, len(orderBy))
+	for i, col := range orderBy {
+		order[i] = gql.Object(gql.Arg("col", "entry."+col.ColumnName()), gql.Arg("dir", gql.Enum("asc")))
+	}
+	return mustStoreDocument(q.Arg("order_by", gql.List(order...)))
 }
 
 func readStoredConfigRevision(ctx context.Context, st *sqlAuthStore, sealKey string) (string, string, error) {

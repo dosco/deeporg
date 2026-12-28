@@ -246,15 +246,38 @@ var (
 	authRead   = authByKind.Select(authCols.ID, authCols.StateKey, authCols.Data, authCols.Version, authCols.ExpiresAt)
 	authLatest = authRead.OrderBy(authCols.CreatedAt.Desc()).Limit(1)
 
-	configGet       = mustStoreDocument(authByKey.Select(authCols.Data))
-	authGet         = mustStoreDocument(authRead.Where(authCols.ID.EqParam("v2")))
-	authList        = mustStoreDocument(authRead.OrderBy(authCols.CreatedAt.Asc(), authCols.ID.Asc()).Limit(gql.Param("v2")))
-	authGetByLookup = mustStoreDocument(authLatest.Where(authCols.LookupKey.EqParam("v2")))
-	authGetByState  = mustStoreDocument(authLatest.Where(authCols.StateKey.EqParam("v2")))
-	authInsert      = mustStoreDocument(gql.From(authCols).
-			Insert(storeBindings(authCols.Kind, authCols.ID, authCols.LookupKey, authCols.StateKey, authCols.Data,
-			authCols.Version, authCols.ExpiresAt, authCols.CreatedAt, authCols.UpdatedAt)).
-		Returning("affected_rows"))
+	configGet        = mustStoreDocument(authByKey.Select(authCols.Data))
+	configGetVersion = mustStoreDocument(authByKey.Select(authCols.Version))
+	authGet          = mustStoreDocument(authRead.Where(authCols.ID.EqParam("v2")))
+	authList         = mustStoreDocument(authRead.OrderBy(authCols.CreatedAt.Asc(), authCols.ID.Asc()).Limit(gql.Param("v2")))
+	authGetByLookup  = mustStoreDocument(authLatest.Where(authCols.LookupKey.EqParam("v2")))
+	authGetByState   = mustStoreDocument(authLatest.Where(authCols.StateKey.EqParam("v2")))
+
+	authInsertRow = gql.From(authCols).Insert(storeBindings(
+		authCols.Kind, authCols.ID, authCols.LookupKey, authCols.StateKey, authCols.Data,
+		authCols.Version, authCols.ExpiresAt, authCols.CreatedAt, authCols.UpdatedAt,
+	)).Returning("affected_rows")
+	authConflictKey      = gql.Arg("columns", gql.List(authCols.Kind, authCols.ID))
+	authIncrementVersion = gql.Object(gql.Arg(authCols.Version.ColumnName(),
+		gql.Object(gql.Arg("add", gql.List(authCols.Version, 1)))))
+	authInsert         = mustStoreDocument(authInsertRow)
+	authInsertIfAbsent = mustStoreDocument(authInsertRow.Arg("on_conflict", gql.Object(
+		authConflictKey, gql.Arg("action", gql.Enum("ignore")),
+	)))
+	authUpsert = mustStoreDocument(authInsertRow.Arg("on_conflict", gql.Object(
+		authConflictKey, gql.Arg("action", gql.Enum("update")),
+		gql.Arg("set", gql.List(authCols.Data, authCols.ExpiresAt, authCols.UpdatedAt)),
+		gql.Arg("update_expr", authIncrementVersion),
+	)))
+
+	// Both conditional updates bind three new values before the key and expected version.
+	authAtVersion = gql.From(authCols).
+			Where(authCols.Kind.EqParam("v4"), authCols.ID.EqParam("v5"), authCols.Version.EqParam("v6")).
+			Arg("update_expr", authIncrementVersion).Returning("affected_rows")
+	authUpdateIfVersion = mustStoreDocument(authAtVersion.Update(
+		storeBindings(authCols.Data, authCols.ExpiresAt, authCols.UpdatedAt)))
+	authCAS = mustStoreDocument(authAtVersion.Update(
+		storeBindings(authCols.Data, authCols.StateKey, authCols.UpdatedAt)))
 	authDelete = mustStoreDocument(authByKey.Delete().Returning("affected_rows"))
 	authSweep  = mustStoreDocument(gql.From(authCols).
 			Where(gql.Gt(authCols.ExpiresAt.ColumnName(), gql.Param("v1")), gql.Lte(authCols.ExpiresAt.ColumnName(), gql.Param("v2"))).
@@ -313,14 +336,18 @@ func (st *sqlAuthStore) scanRow(row interface{ Scan(...any) error }) (*authStore
 }
 
 func (st *sqlAuthStore) insert(ctx context.Context, kind, id, lookupKey string, v any, expiresAt time.Time) error {
+	_, err := st.insertAuthRow(ctx, authInsert, kind, id, lookupKey, v, expiresAt)
+	return err
+}
+
+func (st *sqlAuthStore) insertAuthRow(ctx context.Context, doc core.Document, kind, id, lookupKey string, v any, expiresAt time.Time) (sql.Result, error) {
 	data, err := json.Marshal(v)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	now := time.Now().UnixMilli()
-	_, err = st.writeExec(ctx, st.statement(authInsert),
+	return st.writeExec(ctx, st.statement(doc),
 		kind, id, lookupKey, "", string(data), 0, unixMilli(expiresAt), now, now)
-	return err
 }
 
 func (st *sqlAuthStore) writeExec(ctx context.Context, query core.StoreStatement, args ...any) (sql.Result, error) {
@@ -331,32 +358,14 @@ func (st *sqlAuthStore) writeExec(ctx context.Context, query core.StoreStatement
 }
 
 func (st *sqlAuthStore) upsert(ctx context.Context, kind, id string, v any, expiresAt time.Time) error {
-	data, err := json.Marshal(v)
-	if err != nil {
-		return err
-	}
-	now := time.Now().UnixMilli()
-	query := st.gql(`mutation { auth_sessions(
-    insert: {kind: $v1, id: $v2, lookup_key: "", state_key: "", data: $v3, version: 0, expires_at: $v4, created_at: $v5, updated_at: $v6},
-    on_conflict: {columns: [kind,id], action: update, set: [data, expires_at, updated_at], update_expr: {version: {add: [version, 1]}}}
-  ) { affected_rows } }`)
-	_, err = st.writeExec(ctx, query, kind, id, string(data), unixMilli(expiresAt), now, now)
+	_, err := st.insertAuthRow(ctx, authUpsert, kind, id, "", v, expiresAt)
 	return err
 }
 
 // insertIfAbsent inserts (kind, id) at version 0 only when no row exists yet.
 // It returns false without error if another caller already created the row.
 func (st *sqlAuthStore) insertIfAbsent(ctx context.Context, kind, id string, v any, expiresAt time.Time) (bool, error) {
-	data, err := json.Marshal(v)
-	if err != nil {
-		return false, err
-	}
-	now := time.Now().UnixMilli()
-	query := st.gql(`mutation { auth_sessions(
-    insert: {kind: $v1, id: $v2, lookup_key: "", state_key: "", data: $v3, version: 0, expires_at: $v4, created_at: $v5, updated_at: $v6},
-    on_conflict: {columns: [kind,id], action: ignore}
-  ) { affected_rows } }`)
-	res, err := st.writeExec(ctx, query, kind, id, string(data), unixMilli(expiresAt), now, now)
+	res, err := st.insertAuthRow(ctx, authInsertIfAbsent, kind, id, "", v, expiresAt)
 	if err != nil {
 		return false, err
 	}
@@ -371,12 +380,7 @@ func (st *sqlAuthStore) updateIfVersion(ctx context.Context, kind, id string, v 
 	if err != nil {
 		return false, err
 	}
-	res, err := st.writeExec(ctx,
-		st.gql(`mutation { auth_sessions(
-    where: {kind: {eq: $v4}, id: {eq: $v5}, version: {eq: $v6}},
-    update: {data: $v1, expires_at: $v2, updated_at: $v3},
-    update_expr: {version: {add: [version, 1]}}
-  ) { affected_rows } }`),
+	res, err := st.writeExec(ctx, st.statement(authUpdateIfVersion),
 		string(data), unixMilli(expiresAt), time.Now().UnixMilli(), kind, id, expectedVersion)
 	if err != nil {
 		return false, err
@@ -392,11 +396,7 @@ func (st *sqlAuthStore) cas(ctx context.Context, kind string, row *authStoreRow,
 	if err != nil {
 		return false, err
 	}
-	res, err := st.gql(`mutation { auth_sessions(
-    where: {kind: {eq: $v4}, id: {eq: $v5}, version: {eq: $v6}},
-    update: {data: $v1, state_key: $v2, updated_at: $v3},
-    update_expr: {version: {add: [version, 1]}}
-  ) { affected_rows } }`).Exec(ctx, st.db,
+	res, err := st.statement(authCAS).Exec(ctx, st.db,
 		string(data), stateKey, time.Now().UnixMilli(), kind, row.id, row.version)
 	if err != nil {
 		return false, err

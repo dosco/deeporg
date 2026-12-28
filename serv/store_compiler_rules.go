@@ -163,7 +163,10 @@ func compilerRuleKey(key string, position compilerRulePosition) string {
 }
 
 var (
-	ruleCols = storecols.CompilerPermissionRules
+	ruleCols       = storecols.CompilerPermissionRules
+	rulesAtVersion = configRowsAtVersion(ruleCols.Table,
+		[]storeColumn{ruleCols.SourceName, ruleCols.RolePosition, ruleCols.TablePosition, ruleCols.SealedRule},
+		[]storeColumn{ruleCols.SourceName, ruleCols.RolePosition, ruleCols.TablePosition})
 	ruleList = mustStoreDocument(gql.From(ruleCols).
 			Select(ruleCols.SourceName, ruleCols.RolePosition, ruleCols.TablePosition, ruleCols.Digest))
 	ruleUpdate = mustStoreDocument(gql.From(ruleCols).
@@ -215,14 +218,7 @@ func persistCompilerRules(ctx context.Context, tx *sql.Tx, st *sqlAuthStore, rul
 }
 
 func hydrateCompilerRoles(ctx context.Context, st *sqlAuthStore, key, doc string, version int64, count int, definitions []any, present bool) (string, error) {
-	// One statement binds the rule rows to the configuration revision. A
-	// concurrent replacement cannot combine old settings and new rules.
-	rows, err := accessRows(ctx, st.db, st.gql(`query { auth_sessions(
-    as: c,
-    join: [{table: compiler_permission_rules, as: r, kind: left, on: {always: true}}],
-    where: {c: {kind: {eq: $v1}, id: {eq: $v2}, version: {eq: $v3}}},
-    order_by: [{col: "r.source_name", dir: asc}, {col: "r.role_position", dir: asc}, {col: "r.table_position", dir: asc}]
-  ) { source_name(from: r) role_position(from: r) table_position(from: r) sealed_rule(from: r) } }`), func(row *sql.Rows) (storedCompilerRule, error) {
+	rows, err := accessRows(ctx, st.db, st.statement(rulesAtVersion), func(row *sql.Rows) (storedCompilerRule, error) {
 		var role, table sql.NullInt64
 		var blob, source sql.NullString
 		err := row.Scan(&source, &role, &table, &blob)

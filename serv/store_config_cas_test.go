@@ -10,6 +10,62 @@ import (
 	"testing"
 )
 
+// TestInstallationStoreMigrations runs this on each backend after an upgrade.
+func testStoreConfigRevisions(t *testing.T, st *sqlAuthStore) {
+	ctx := t.Context()
+	checkVersion := func(want string) {
+		t.Helper()
+		if got, err := storedConfigVersion(ctx, st); err != nil || got != want {
+			t.Fatalf("poll got %q, want %q, err=%v", got, want, err)
+		}
+	}
+	checkConfig := func(doc, version string) {
+		t.Helper()
+		checkVersion(version)
+		got, v, err := readStoredConfigWithVersion(ctx, st, testSealKey)
+		if err != nil || v != version || !sameStoredSettings(doc, got) {
+			t.Fatalf("failed to reconstruct revision %s, got version %s, err=%v", version, v, err)
+		}
+	}
+	// The declared source and table order differs from alphabetical order.
+	const populated = `
+sources:
+  - name: sales
+    kind: database
+    type: sqlite
+    access:
+      read: account
+      grants:
+        - role: analysts
+          tables: [{name: orders}, {name: customers}]
+  - name: inventory
+    kind: database
+    type: sqlite
+roles: [{name: analysts}]
+`
+	const empty = "sources: []\n"
+	checkVersion(storedConfigNoVersion)
+	if _, err := writeStoredConfigIfVersion(ctx, st, testSealKey, populated, storedConfigNoVersion); err != nil {
+		t.Fatal(err)
+	}
+	checkConfig(populated, "0")
+	if _, err := writeStoredConfigIfVersion(ctx, st, testSealKey, empty, "0"); err != nil {
+		t.Fatal(err)
+	}
+	checkConfig(empty, "1")
+	// An empty current revision must still reject both reads of the old revision.
+	if _, err := loadStoredSources(ctx, st, testSealKey, 0, 0); !errors.Is(err, ErrStoredConfigChanged) {
+		t.Fatalf("stale sources: %v", err)
+	}
+	if _, err := hydrateCompilerRoles(ctx, st, testSealKey, "{}", 0, 0, nil, false); !errors.Is(err, ErrStoredConfigChanged) {
+		t.Fatalf("stale rules: %v", err)
+	}
+	if err := writeStoredConfig(ctx, st, testSealKey, populated); err != nil {
+		t.Fatal(err)
+	}
+	checkConfig(populated, "2")
+}
+
 func TestWriteStoredConfigIfVersionChecksAndReturnsVersions(t *testing.T) {
 	ctx := context.Background()
 	path := filepath.Join(t.TempDir(), "store.db")

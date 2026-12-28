@@ -59,8 +59,10 @@ func mustStoreDocument(query gql.Query) core.Document {
 	return doc
 }
 
+type storeColumn interface{ ColumnName() string }
+
 // storeBindings assigns $v1, $v2, ... in the order of the Exec arguments.
-func storeBindings(cols ...interface{ ColumnName() string }) gql.Bindings {
+func storeBindings(cols ...storeColumn) gql.Bindings {
 	b := make(gql.Bindings, len(cols))
 	for i, c := range cols {
 		b[c.ColumnName()] = gql.Param(fmt.Sprintf("v%d", i+1))

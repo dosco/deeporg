@@ -55,7 +55,10 @@ func splitStoredSources(settings map[string]any, key string) ([]storedSourceDefi
 }
 
 var (
-	srcCols      = storecols.InstallationSources
+	srcCols          = storecols.InstallationSources
+	sourcesAtVersion = configRowsAtVersion(srcCols.Table,
+		[]storeColumn{srcCols.SourceName, srcCols.SealedSource},
+		[]storeColumn{srcCols.Position})
 	sourceList   = mustStoreDocument(gql.From(srcCols).Select(srcCols.SourceName, srcCols.Position, srcCols.Digest))
 	sourceUpdate = mustStoreDocument(gql.From(srcCols).
 			Where(srcCols.SourceName.EqParam("v4")).
@@ -105,12 +108,7 @@ func persistStoredSources(ctx context.Context, tx *sql.Tx, st *sqlAuthStore, sou
 }
 
 func loadStoredSources(ctx context.Context, st *sqlAuthStore, key string, version int64, count int) ([]any, error) {
-	rows, err := accessRows(ctx, st.db, st.gql(`query { auth_sessions(
-    as: c,
-    join: [{table: installation_sources, as: s, kind: left, on: {always: true}}],
-    where: {c: {kind: {eq: $v1}, id: {eq: $v2}, version: {eq: $v3}}},
-    order_by: [{col: "s.position", dir: asc}]
-  ) { source_name(from: s) sealed_source(from: s) } }`),
+	rows, err := accessRows(ctx, st.db, st.statement(sourcesAtVersion),
 		func(row *sql.Rows) ([2]string, error) {
 			var name, secret sql.NullString
 			err := row.Scan(&name, &secret)

@@ -147,6 +147,9 @@ func testInstallationStoreMigrations(t *testing.T, db *sql.DB, kind string) {
 	}
 
 	testStoreCommands(t, db, kind)
+	t.Run("config_revisions", func(t *testing.T) {
+		testStoreConfigRevisions(t, newSQLAuthStore(db, kind, schema))
+	})
 }
 
 // Run against a disposable database immediately after testing upgrades.
@@ -208,6 +211,16 @@ func testStoreCommands(t *testing.T, db *sql.DB, kind string) {
 	var proof string
 	if err := st.gql(`query { chat_receipts(where:{id:{eq:$v1}}) { proof } }`).Row(ctx, db, "one").Scan(&proof); err != sql.ErrNoRows {
 		t.Fatalf("rolled-back receipt: %v", err)
+	}
+	if won, err := st.cas(ctx, "ticket", row, "updated", "ready"); err != nil || !won {
+		t.Fatalf("state update: won=%v err=%v", won, err)
+	}
+	if won, err := st.cas(ctx, "ticket", row, "stale", "lost"); err != nil || won {
+		t.Fatalf("stale state update: won=%v err=%v", won, err)
+	}
+	updated, err := st.get(ctx, "ticket", "one")
+	if err != nil || updated == nil || updated.version != 3 || updated.stateKey != "ready" || string(updated.data) != `"updated"` {
+		t.Fatalf("unexpected state after competing updates: %#v, %v", updated, err)
 	}
 	d := workspaceDirectory{db: db, dbType: kind, schema: defaultStoreSchema}
 	for _, doc := range []string{

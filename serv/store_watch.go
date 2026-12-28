@@ -2,6 +2,8 @@ package serv
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 	"strconv"
 	"time"
 )
@@ -44,14 +46,15 @@ func StoredConfigVersion(ctx context.Context, store string) (string, error) {
 }
 
 func storedConfigVersion(ctx context.Context, st *sqlAuthStore) (string, error) {
-	row, err := st.get(ctx, storedConfigKind, storedConfigID)
+	var version int64
+	err := st.statement(configGetVersion).Row(ctx, st.db, storedConfigKind, storedConfigID).Scan(&version)
+	if errors.Is(err, sql.ErrNoRows) {
+		return storedConfigNoVersion, nil
+	}
 	if err != nil {
 		return "", err
 	}
-	if row == nil {
-		return storedConfigNoVersion, nil
-	}
-	return strconv.FormatInt(row.version, 10), nil
+	return strconv.FormatInt(version, 10), nil
 }
 
 // applyStoredConfig makes the stored configuration take effect if it is not

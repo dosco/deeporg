@@ -8,27 +8,34 @@ Start with the existing domain helper. For tables available to the reserved inte
 
 For [typed columns](GO.md#generating-typed-columns), use `s.storeTable(n.TableName()).Select(n.ID, n.Title)` with `n := storecols.Notifications`. This resolves the installation schema or table prefix before compilation. Regenerate bindings for all store tables with `go generate ./serv/store_graphql.go` from the repository root after changing the schema. Run `go test ./serv/internal/storecols` to check the generated file. The generator reads logical types, so a boolean stored as an integer still has a `gql.Column[bool]` binding.
 
-Use private row mode when an operation needs a typed scan, bootstrap before discovery, private identity tables, transaction-bound locks, or a database command result. It reuses GraphJin's parser, DDL column metadata, expression compiler, SQL renderer, parameter binding and dialects. The fluent table definitions supply the table names and keys.
+Use private row mode when an operation needs a typed scan, bootstrap before discovery, private identity tables, transaction-bound locks, or a database command result. It uses GraphJin's DDL column metadata, expression compiler, SQL renderer, parameter binding and dialects. The fluent table definitions supply the table names and keys.
 
-For fixed operations built with the Go builder, use `mustStoreDocument` at package initialization with `gql.Param("v1")` and pass the document to `st.statement`. Use `storeBindings` to assign mutation columns their positional arguments in `Exec` order. See `authGet` and `authInsert` in `serv/auth_store.go` and `sourceUpdate` in `serv/store_sources.go`. For operations such as expression updates, use a trusted GraphQL document as shown below.
+Build fixed config store operations once at package initialization with `mustStoreDocument`. Pass the resulting document to `st.statement` to compile the operation tree directly. Use `storeBindings` for the mutation values in `Exec` order and `EqParam` for the remaining positional arguments. Use [structured arguments](GO.md#directives-and-arguments) for `on_conflict`, `update_expr` and joins. Keep request data in bound parameters.
 
 **Only trusted service code can use row mode.** It has no request authorization or role filters. Resolve accounts, memberships and permissions before execution and put the appropriate scope in the document. Never accept a document, table name or expression from an API caller through this path.
 
+## Config revisions and polling
+
+The config watcher checks `configGetVersion` every five seconds. It selects only `version` for the config key. A missing row returns `none`. The watcher loads the full configuration when it detects a changed revision.
+
+In [auth_store.go](../serv/auth_store.go), the conditional writes share a version check and increment. The database checks the key and expected version in the same statement that updates the row. For example, the configuration write uses the following bindings.
+
 ```go
-stmt := st.gql(`mutation {
-  auth_sessions(
-    where: {kind: {eq: $v1}, id: {eq: $v2}, version: {eq: $v3}}
-    update: {data: $v4}
-    update_expr: {version: {add: [version, 1]}}
-  ) { affected_rows }
-}`)
-result, err := stmt.Exec(ctx, tx, kind, id, version, data)
+// At package initialization
+var authUpdateIfVersion = mustStoreDocument(authAtVersion.Update(
+    storeBindings(authCols.Data, authCols.ExpiresAt, authCols.UpdatedAt)))
+
+// Inside the caller's transaction
+result, err := st.statement(authUpdateIfVersion).Exec(ctx, tx,
+    string(data), unixMilli(expiresAt), time.Now().UnixMilli(), kind, id, expectedVersion)
 if err != nil {
     return false, err
 }
 n, err := result.RowsAffected()
 return n == 1, err
 ```
+
+`configRowsAtVersion` in [store_config_cas.go](../serv/store_config_cas.go) builds the source and compiler rule reads. Each statement checks the configuration key and version and left joins the requested table. A matching revision with no entries returns one row of NULLs. No rows means the revision changed, so the reader retries the full configuration. Keep the selected columns in scan order and specify the ordering used to reconstruct the original lists.
 
 The compiler caches SQL and variable positions per dialect, schema and document. Bind Go values in numeric order. The compiler orders placeholders for the target driver. `Row` and `Query` return columns in projection order. `Exec` runs one mutation on the supplied pool or transaction. A conditional update must change a value on success because MySQL reports changed rows by default. Use `s.internalStoreExec` for an independent command that should retry SQLite busy errors. Retry an entire transaction at its outer boundary.
 
@@ -63,5 +70,7 @@ for db in sqlite postgres mysql mariadb; do
     -run '^(TestInstallationStoreMigrations|TestStoreDefinitionComparison|TestStoreMigrationPlanning|TestStoreVersionedMigration|TestStoreMigrationSIGKILL)$' ./serv || exit 1
 done
 ```
+
+`TestInstallationStoreMigrations/config_revisions` checks version polling, source and rule ordering, empty lists, stale revisions and subsequent writes after an upgrade.
 
 The migration recovery test kills a child after adding a column, creating an index, updating the first batch of 260 legacy threads, and recording completion in four separate runs. It reopens each database and checks the committed state, two restarts, preserved indexes, unrelated data and a subsequent write by an older replica.
