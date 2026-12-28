@@ -1,0 +1,101 @@
+#!/usr/bin/python3 -I
+"""Hourly maintenance for this user's default Go build cache. Dry-run unless --apply."""
+import os
+from pathlib import Path
+import re
+import stat
+import subprocess
+import sys
+import time
+
+GIB = 1024**3
+LIMIT, TARGET = 20 * GIB, 15 * GIB
+CACHE = Path.home() / "Library/Caches/go-build"
+ENTRY = re.compile(r"[0-9a-f]{64}-[ad]")
+
+
+def idle():
+    # pgrep returns 1 for no matches. Errors also prevent deletion.
+    result = subprocess.run(
+        ["/usr/bin/pgrep", "-u", str(os.getuid()), "-x", "go|go[0-9].*|compile|link|cgo"],
+        stdout=subprocess.DEVNULL,
+    )
+    return result.returncode == 1
+
+
+def entries(root, cutoff):
+    # Go touches recently used entries at most once an hour. An executable
+    # entry is a -d directory containing exactly one binary.
+    for i in range(256):
+        bucket = root / f"{i:02x}"
+        if bucket.is_symlink() or not bucket.is_dir():
+            continue
+        for item in os.scandir(bucket):
+            if not item.name.startswith(bucket.name) or not ENTRY.fullmatch(item.name):
+                continue
+            try:
+                st = item.stat(follow_symlinks=False)
+                if st.st_mtime >= cutoff or st.st_uid != os.getuid():
+                    continue
+                size = st.st_blocks * 512
+                binary = None
+                if stat.S_ISDIR(st.st_mode) and item.name.endswith("-d"):
+                    children = os.listdir(item.path)
+                    if len(children) != 1:
+                        continue
+                    binary = os.path.join(item.path, children[0])
+                    b = os.lstat(binary)
+                    if not stat.S_ISREG(b.st_mode) or b.st_uid != os.getuid() or b.st_mtime >= cutoff:
+                        continue
+                    size += b.st_blocks * 512
+                elif not stat.S_ISREG(st.st_mode):
+                    continue
+                yield st.st_mtime_ns, item.path, st.st_ino, size, binary
+            except FileNotFoundError:
+                continue
+
+
+def trim(root, apply=False):
+    if not root.exists():
+        return 0
+    if root.resolve() != root or root.stat().st_uid != os.getuid():
+        raise SystemExit("Unexpected cache location or owner")
+    if not (root / "README").read_text().startswith("This directory holds cached build artifacts from the Go build system."):
+        raise SystemExit("Missing Go build cache marker")
+    if apply and not idle():
+        print("Skipped while Go is active or process status is unavailable")
+        return 0
+    used = int(subprocess.check_output(["/usr/bin/du", "-sk", str(root)]).split()[0]) * 1024
+    freed = 0
+    if used > LIMIT:
+        candidates = sorted(entries(root, time.time() - 2 * 3600))
+        next_check = 0
+        for mtime, path, inode, size, binary in candidates:
+            if used - freed <= TARGET:
+                break
+            if apply and time.monotonic() >= next_check:
+                if not idle():
+                    break
+                next_check = time.monotonic() + 1
+            try:
+                st = os.lstat(path)
+                if st.st_ino != inode or st.st_mtime_ns != mtime:
+                    continue
+                if apply:
+                    if binary:
+                        os.unlink(binary)
+                        os.rmdir(path)
+                    else:
+                        os.unlink(path)
+                freed += size
+            except FileNotFoundError:
+                continue
+    action = "removed" if apply else "would remove"
+    print(f"Go build cache: {used/GIB:.2f} GiB, limit {LIMIT/GIB:g} GiB, target {TARGET/GIB:g} GiB, {action} {freed/GIB:.2f} GiB")
+    return freed
+
+
+if __name__ == "__main__":
+    if sys.argv[1:] not in ([], ["--apply"]):
+        raise SystemExit("usage: go-cache-trim [--apply]")
+    trim(CACHE, apply=bool(sys.argv[1:]))
