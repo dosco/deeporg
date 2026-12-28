@@ -168,8 +168,8 @@ jobs:
       - name: Run cmd tests, shard ${{ matrix.shard }}
         run: make test-cmd-shard SHARD=${{ matrix.shard }} CMD_SHARDS=3
 
-  store-recovery:
-    name: Store migration recovery (${{ matrix.db }})
+  chat-recovery:
+    name: Chat recovery (${{ matrix.db }})
     needs: changes
     if: github.event_name == 'workflow_dispatch' || needs.changes.outputs.db == 'true'
     runs-on: ubuntu-latest
@@ -195,10 +195,24 @@ jobs:
           key: ${{ runner.os }}-go-pkg-race-${{ hashFiles('**/go.sum', 'go.work.sum') }}
           restore-keys: ${{ runner.os }}-go-pkg-race-
 
-      - name: Check store migrations and restart after interruption
+      - name: Install Redis for isolated worker queues
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y redis-server redis-tools
+          redis-server --version
+
+      - name: Check queue and replica coordination on Redis Cluster
+        if: matrix.db == 'sqlite'
+        run: ./scripts/test-task-cluster.sh
+
+      - name: Check independent caches and recurring tasks
+        if: matrix.db == 'sqlite'
+        run: go test -race -count=1 -run '^(TestRecurringFailoverAndIndependentDelegates|TestTaskDispatch.*|TestRedisCacheReplicaRefresh|TestDiscoveryUnchangedRefreshProducesNoNewGeneration|TestDiscoveryRedis.*|TestSemanticRedisGenerationHandoffBuildsDocumentsOnce)$' ./serv ./serv/internal/taskqueue
+
+      - name: Check store migrations and recover killed chat replicas
         env:
           GJ_TEST_CHAT_DB: ${{ matrix.db }}
-        run: go test -race -count=1 -parallel 3 -timeout 10m -v -run '^(TestInstallationStoreMigrations|TestStoreDefinitionComparison|TestStoreMigrationPlanning|TestStoreVersionedMigration|TestStoreMigrationSIGKILL)$' ./serv
+        run: go test -race -count=1 -parallel 3 -timeout 10m -v -run '^(TestChatSIGKILL|TestBackgroundTaskHandoff|TestInstallationStoreMigrations|TestStoreDefinitionComparison|TestStoreMigrationPlanning|TestStoreVersionedMigration|TestStoreMigrationSIGKILL)$' ./serv
 
   database:
     name: DB ${{ matrix.db }}${{ matrix.shard && format(' {0}/3', matrix.shard) || '' }}

@@ -20,6 +20,7 @@ import (
 
 	ax "github.com/ax-llm/ax/packages/go"
 	"github.com/dosco/graphjin/core/v4"
+	"github.com/dosco/graphjin/serv/v4/internal/taskqueue"
 	"github.com/redis/go-redis/v9"
 )
 
@@ -297,7 +298,7 @@ type semanticCatalogIndex struct {
 	fingerprint string
 	base        string
 	prefix      string
-	redis       *redis.Client
+	redis       redis.UniversalClient
 	redisErr    error
 	ownsRedis   bool
 
@@ -343,13 +344,14 @@ func newSemanticCatalogIndex(s *graphjinService) (*semanticCatalogIndex, error) 
 	// Semantic coordination owns its Redis client so discovery coordinator
 	// rotation after a config fingerprint change cannot invalidate PubSub or
 	// lease operations in an already-running semantic index.
-	if rawURL := strings.TrimSpace(s.conf().Redis.URL); rawURL != "" {
-		opts, err := redis.ParseURL(rawURL)
+	if rawURL := strings.TrimSpace(coordinationURL(s.conf())); rawURL != "" {
+		client, err := openRedisClient(rawURL)
 		if err != nil {
 			index.redisErr = fmt.Errorf("invalid redis URL: %w", err)
 			return index, nil
 		}
-		index.redis = redis.NewClient(opts)
+		index.redis = client
+		index.prefix = redisCoordinationPrefix(client, index.prefix)
 		index.ownsRedis = true
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		defer cancel()
@@ -422,7 +424,11 @@ func (i *semanticCatalogIndex) buildLoop(ctx context.Context) {
 			return
 		case <-i.dirty:
 			i.ensureCurrent(ctx)
-		case message := <-messages:
+		case message, ok := <-messages:
+			if !ok {
+				messages = nil
+				continue
+			}
 			if message == nil || message.Payload == "failed" {
 				continue
 			}
@@ -432,7 +438,7 @@ func (i *semanticCatalogIndex) buildLoop(ctx context.Context) {
 			if loaded, err := i.load(message.Payload); err == nil {
 				i.setActive(loaded)
 			} else {
-				i.warnFallback(fmt.Errorf("semantic generation %q is unavailable on the shared filesystem: %w", message.Payload, err))
+				i.warnFallback(fmt.Errorf("semantic generation %q is unavailable: %w", message.Payload, err))
 			}
 		}
 	}
@@ -453,20 +459,6 @@ func (i *semanticCatalogIndex) ensureCurrent(ctx context.Context) {
 	if i.redisErr != nil {
 		return
 	}
-	if i.redis != nil {
-		if activeID, err := i.redisActive(ctx); err == nil && activeID != "" {
-			loaded, loadErr := i.load(activeID)
-			if loadErr != nil {
-				i.warnFallback(fmt.Errorf("active semantic generation %q is unavailable on the shared filesystem: %w", activeID, loadErr))
-				return
-			}
-			i.setActive(loaded)
-			if loaded.manifest.CatalogRevision == revision {
-				return
-			}
-		}
-	}
-
 	if i.redis == nil {
 		localSemanticBuildMu.Lock()
 		defer localSemanticBuildMu.Unlock()
@@ -484,28 +476,44 @@ func (i *semanticCatalogIndex) ensureCurrent(ctx context.Context) {
 			return
 		}
 		i.setActive(built)
-		i.cleanupOldGenerations()
 		return
 	}
 
+	// A different builder may publish and release between our first read
+	// and the lease acquisition. Recheck before paying to embed the catalog.
+	var observed string
+	usePublished := func() bool {
+		id, err := i.redisActive(ctx)
+		if err != nil || id == "" || id == observed {
+			return false
+		}
+		observed = id
+		loaded, err := i.load(id)
+		if err != nil {
+			i.warnFallback(err)
+			return false
+		}
+		i.setActive(loaded)
+		return loaded.manifest.CatalogRevision == revision
+	}
+	if usePublished() {
+		return
+	}
 	lease, won, err := i.acquire(ctx, 60*time.Second)
 	if err != nil {
 		i.warnFallback(err)
 		return
 	}
 	if !won {
-		if activeID, err := i.redisActive(ctx); err == nil && activeID != "" {
-			if loaded, err := i.load(activeID); err == nil {
-				i.setActive(loaded)
-				if loaded.manifest.CatalogRevision != revision {
-					time.AfterFunc(time.Second, i.CatalogChanged)
-				}
-			}
+		if !usePublished() {
+			time.AfterFunc(time.Second, i.CatalogChanged)
 		}
-		time.AfterFunc(time.Second, i.CatalogChanged)
 		return
 	}
 	defer i.release(context.Background(), lease) //nolint:errcheck
+	if usePublished() {
+		return
+	}
 	buildCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	i.setBuilderStatus(buildCtx, lease, "building", map[string]any{"catalog_revision": snapshot.Revision})
@@ -530,7 +538,6 @@ func (i *semanticCatalogIndex) ensureCurrent(ctx context.Context) {
 		return
 	}
 	i.setActive(built)
-	i.cleanupOldGenerations()
 }
 
 func (i *semanticCatalogIndex) build(ctx context.Context, snapshot *core.CatalogSnapshot) (*semanticPersistedIndex, error) {
@@ -785,6 +792,31 @@ func isCancellation(err error) bool {
 }
 
 func (i *semanticCatalogIndex) load(id string) (*semanticPersistedIndex, error) {
+	if !generationNameOK(id) {
+		return nil, errors.New("invalid semantic generation ID")
+	}
+	idx, err := i.loadLocal(id)
+	if err == nil || i.redis == nil {
+		return idx, err
+	}
+	err = fetchGeneration(i.redis, i.prefix, id, i.service.fs, i.generationDir(id), func(raw []byte) ([]discoveryGenerationFile, error) {
+		var v semanticIndexManifest
+		if json.Unmarshal(raw, &v) != nil || v.GenerationID != id || v.FormatVersion != semanticIndexFormatVersion || v.DocumentFormatVersion != semanticDocumentFormatVersion || v.Fingerprint != i.fingerprint {
+			return nil, errors.New("incompatible semantic transfer")
+		}
+		return v.transferFiles(), nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	idx, err = i.loadLocal(id)
+	if err == nil {
+		err = i.writeReceipt(id, 0)
+	}
+	return idx, err
+}
+
+func (i *semanticCatalogIndex) loadLocal(id string) (*semanticPersistedIndex, error) {
 	dir := i.generationDir(id)
 	manifestData, err := i.service.fs.Get(path.Join(dir, "manifest.json"))
 	if err != nil {
@@ -903,7 +935,11 @@ func (i *semanticCatalogIndex) setActive(index *semanticPersistedIndex) {
 	i.active = index
 	i.forceFullRebuild = false
 	i.mu.Unlock()
-	if index == nil || i.service == nil || i.service.log == nil {
+	if index == nil || i.service == nil {
+		return
+	}
+	pruneLocalGenerations(i.service.fs, i.base, index.manifest.GenerationID, i.fingerprint, semanticIndexFormatVersion, i.service.conf().DiscoveryCache.RetainGenerations)
+	if i.service.log == nil {
 		return
 	}
 	i.logReady.Do(func() {
@@ -952,9 +988,7 @@ func (i *semanticCatalogIndex) acquire(ctx context.Context, ttl time.Duration) (
 	}
 	qctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
-	value, err := i.redis.Eval(qctx, discoveryAcquireScript,
-		[]string{i.prefix + ":lease", i.prefix + ":fence"},
-		defaultRuntimeNodeID(), int64(ttl/time.Millisecond)).Int64()
+	value, err := taskqueue.Acquire(qctx, i.redis, i.prefix+":lease", i.prefix+":fence", defaultRuntimeNodeID(), ttl)
 	if err != nil || value <= 0 {
 		return discoveryLease{}, false, err
 	}
@@ -967,7 +1001,7 @@ func (i *semanticCatalogIndex) release(ctx context.Context, lease discoveryLease
 	}
 	qctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
-	return i.redis.Eval(qctx, discoveryReleaseScript, []string{i.prefix + ":lease"}, lease.value).Err()
+	return taskqueue.Release(qctx, i.redis, i.prefix+":lease", lease.value)
 }
 
 func (i *semanticCatalogIndex) renewLease(ctx context.Context, cancelBuild context.CancelFunc, lease discoveryLease, ttl time.Duration, lost chan<- struct{}) {
@@ -982,9 +1016,9 @@ func (i *semanticCatalogIndex) renewLease(ctx context.Context, cancelBuild conte
 			return
 		case <-ticker.C:
 			qctx, cancel := context.WithTimeout(ctx, 2*time.Second)
-			value, err := i.redis.Eval(qctx, discoveryRenewScript, []string{i.prefix + ":lease"}, lease.value, int64(ttl/time.Millisecond)).Int64()
+			won, err := taskqueue.Renew(qctx, i.redis, i.prefix+":lease", lease.value, ttl)
 			cancel()
-			if err != nil || value != 1 {
+			if err != nil || !won {
 				select {
 				case lost <- struct{}{}:
 				default:
@@ -998,11 +1032,23 @@ func (i *semanticCatalogIndex) renewLease(ctx context.Context, cancelBuild conte
 
 func (i *semanticCatalogIndex) activate(ctx context.Context, lease discoveryLease, id string) error {
 	if i.redis != nil {
+		raw, err := i.service.fs.Get(path.Join(i.generationDir(id), "manifest.json"))
+		if err != nil {
+			return err
+		}
+		var manifest semanticIndexManifest
+		if err = json.Unmarshal(raw, &manifest); err != nil {
+			return err
+		}
+		stage, err := stageGeneration(ctx, i.redis, i.prefix, id, lease, raw, i.service.fs, i.generationDir(id), manifest.transferFiles())
+		if err != nil {
+			return err
+		}
 		status, _ := json.Marshal(map[string]any{"status": "active", "generation_id": id, "fence": lease.fence, "updated_at": time.Now().UTC()})
 		qctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 		defer cancel()
 		value, err := i.redis.Eval(qctx, discoveryActivateScript,
-			[]string{i.prefix + ":lease", i.prefix + ":active", i.prefix + ":status", i.prefix + ":events"},
+			[]string{i.prefix + ":lease", i.prefix + ":active", i.prefix + ":status", i.prefix + ":events", stage, i.prefix + ":bundle"},
 			lease.value, id, string(status)).Int64()
 		if err != nil {
 			return err
@@ -1059,52 +1105,6 @@ func (i *semanticCatalogIndex) publishFailure(ctx context.Context, cause error) 
 	defer cancel()
 	_ = i.redis.Set(qctx, i.prefix+":status", data, 0).Err()
 	_ = i.redis.Publish(qctx, i.prefix+":events", "failed").Err()
-}
-
-func (i *semanticCatalogIndex) cleanupOldGenerations() {
-	if i == nil || i.service == nil || i.service.fs == nil {
-		return
-	}
-	deleter, ok := i.service.fs.(interface{ Delete(string) error })
-	retain := i.service.conf().DiscoveryCache.RetainGenerations
-	if !ok || retain <= 0 {
-		return
-	}
-	entries, err := i.service.fs.List(path.Join(i.base, "activations"))
-	if err != nil {
-		return
-	}
-	var receipts []string
-	for _, name := range entries {
-		if !strings.HasSuffix(name, ".json") {
-			continue
-		}
-		data, err := i.service.fs.Get(path.Join(i.base, "activations", name))
-		if err != nil {
-			continue
-		}
-		var receipt discoveryActivationReceipt
-		if json.Unmarshal(data, &receipt) != nil ||
-			receipt.FormatVersion != semanticIndexFormatVersion ||
-			receipt.Fingerprint != i.fingerprint ||
-			receipt.GenerationID != strings.TrimSuffix(name, ".json") {
-			continue
-		}
-		if _, err := i.load(receipt.GenerationID); err == nil {
-			receipts = append(receipts, name)
-		}
-	}
-	sort.Sort(sort.Reverse(sort.StringSlice(receipts)))
-	if len(receipts) <= retain {
-		return
-	}
-	for _, name := range receipts[retain:] {
-		id := strings.TrimSuffix(name, ".json")
-		_ = deleter.Delete(path.Join(i.generationDir(id), "documents.json"))
-		_ = deleter.Delete(path.Join(i.generationDir(id), "vectors.f32"))
-		_ = deleter.Delete(path.Join(i.generationDir(id), "manifest.json"))
-		_ = deleter.Delete(path.Join(i.base, "activations", name))
-	}
 }
 
 func semanticEmbeddingFingerprint(conf SemanticCatalogSearchConfig) (string, error) {

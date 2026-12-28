@@ -7,11 +7,13 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"os"
 	"strings"
 	"sync/atomic"
 	"time"
 
 	"github.com/dosco/graphjin/core/v4"
+	"github.com/dosco/graphjin/serv/v4/internal/taskqueue"
 	"github.com/redis/go-redis/v9"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/metric"
@@ -48,7 +50,8 @@ type CacheEntry struct {
 
 // RedisCache provides Redis-based response caching with row-level invalidation
 type RedisCache struct {
-	client       *redis.Client
+	client       redis.UniversalClient
+	scope        string
 	conf         CachingConfig
 	workerPool   *SWRWorkerPool
 	metrics      *CacheMetrics
@@ -68,17 +71,16 @@ type RedisCache struct {
 
 // NewRedisCache creates a new Redis cache instance
 func NewRedisCache(redisURL string, conf CachingConfig) (*RedisCache, error) {
-	opts, err := redis.ParseURL(redisURL)
+	client, err := openRedisClient(redisURL)
 	if err != nil {
 		return nil, fmt.Errorf("invalid redis URL: %w", err)
 	}
-
-	client := redis.NewClient(opts)
 
 	ctx, cancel := context.WithTimeout(context.Background(), redisTimeout)
 	defer cancel()
 
 	if err := client.Ping(ctx).Err(); err != nil {
+		_ = client.Close()
 		return nil, fmt.Errorf("redis connection failed: %w", err)
 	}
 
@@ -87,6 +89,9 @@ func NewRedisCache(redisURL string, conf CachingConfig) (*RedisCache, error) {
 		conf:         conf,
 		metrics:      &CacheMetrics{},
 		excludeTable: make(map[string]bool),
+	}
+	if queue := os.Getenv("DEEPORG_TASK_QUEUE"); queue != "" {
+		rc.scope = hashString(queue)[:16] + ":"
 	}
 	rc.available.Store(true)
 
@@ -126,15 +131,51 @@ func NewRedisCache(redisURL string, conf CachingConfig) (*RedisCache, error) {
 
 // Key building methods
 func (c *RedisCache) respKey(hash string) string {
-	return cachePrefix + ":" + respKeyPrefix + hash
+	return cachePrefix + ":" + c.scope + respKeyPrefix + hash
 }
 
 func (c *RedisCache) depKey(ref core.RowRef) string {
-	return cachePrefix + ":" + rowKeyPrefix + ref.DependencyKey()
+	return cachePrefix + ":" + c.scope + rowKeyPrefix + ref.DependencyKey()
 }
 
 func (c *RedisCache) depModKey(ref core.RowRef) string {
-	return cachePrefix + ":" + modKeyPrefix + ref.DependencyKey()
+	return cachePrefix + ":" + c.scope + modKeyPrefix + ref.DependencyKey()
+}
+
+// The query closure stays with the requesting replica. Only the expiring
+// owner token is shared. A stale hit after a crash can claim a new refresh.
+// A per-response fence counter would outlive the cache entry indefinitely.
+func (c *RedisCache) claimRefresh(key string) (current func() bool, release func()) {
+	const ttl = time.Minute
+	lease, token := cachePrefix+":"+c.scope+"refresh:"+key, taskRandomHex()
+	ctx, cancel := context.WithTimeout(context.Background(), redisTimeout)
+	defer cancel()
+	if ok, err := c.client.SetNX(ctx, lease, token, ttl).Result(); err != nil || !ok {
+		return nil, nil
+	}
+	release = func() {
+		ctx, cancel := context.WithTimeout(context.Background(), redisTimeout)
+		defer cancel()
+		_ = taskqueue.Release(ctx, c.client, lease, token)
+	}
+	// Another replica could have refreshed or invalidated this response
+	// while the job waited for a worker slot.
+	raw, err := c.client.Get(ctx, c.respKey(key)).Bytes()
+	var times struct {
+		Fresh int64 `json:"f"`
+		Stale int64 `json:"s"`
+	}
+	now := time.Now().Unix()
+	if err != nil || json.Unmarshal(raw, &times) != nil || now < times.Fresh || now >= times.Stale {
+		release()
+		return nil, nil
+	}
+	return func() bool {
+		ctx, cancel := context.WithTimeout(context.Background(), redisTimeout)
+		defer cancel()
+		ok, err := taskqueue.Renew(ctx, c.client, lease, token, ttl)
+		return err == nil && ok
+	}, release
 }
 
 // Get retrieves a cached response

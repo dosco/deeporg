@@ -37,7 +37,7 @@ For multiple servers, point every instance at the same PostgreSQL, MySQL or Mari
 
 Create the database first. DeepORG creates and upgrades its own tables and indexes on startup. The database user needs permission to do this and to read and write the tables. PostgreSQL also needs the `_graphjin` schema or permission to create it. MySQL and MariaDB use InnoDB tables prefixed with `_graphjin_` and a database-specific named lock during startup. Use the scheme that matches the server. Both default to port 3306 and verified TLS. The only URL option for these two drivers is `tls=true` or `tls=false`. Use `tls=false` only for an isolated local test server. Percent-encode reserved characters in credentials.
 
-Put HTTPS in front of the service before inviting your team. Treat the first setup link as a password.
+Enable [background task delivery](#background-task-delivery) for chat takeover across replicas. Put HTTPS in front of the service before inviting your team. Treat the first setup link as a password.
 
 ## Administration
 
@@ -1327,12 +1327,7 @@ query { gj_thread(where: { status: { eq: "open" } }, order_by: { last_message_at
 mutation { gj_thread(where: { id: { eq: "th_..." } }, update: { title: "Churn review" }) { id title } }
 ```
 
-A run keeps going if the client disconnects. A run whose replica stops is
-marked `failed` by the lease sweep on any replica and is never re-executed,
-because it may already have written data. With the managed sqlite artifact
-store every replica has its own copy of these tables, so set
-`artifacts.source` to a shared Postgres or MySQL source before running more
-than one replica. DeepORG creates and migrates its own control-plane tables
+A saved thread turn keeps going when its browser disconnects. With [task delivery](#background-task-delivery) enabled, another replica can finish the turn under the same run ID after a server restart. Without task delivery, the lease sweep records the interrupted turn as failed. Each replica needs access to the same writable installation store. A local SQLite file on each instance creates separate installations. DeepORG creates and migrates its own control-plane tables
 (artifacts, watches, tasks, threads) each time it starts, so its database user
 needs permission to create tables in the store schema.
 
@@ -1387,9 +1382,10 @@ grant no access.
 
 `redis.url` is optional for a single GraphJin process. In a horizontal
 deployment it provides shared response-cache state and coordinates discovery
-and semantic-index builders. Discovery snapshots and vectors remain on the
-filesystem; Redis stores only leases, fencing tokens, active generation IDs,
-builder status, dirty counters, and PubSub notifications for those builders.
+and semantic-index builders. Redis carries the active schema snapshots, catalog
+documents and vectors so each instance can populate an empty local cache.
+Treat this endpoint as a store of private metadata. Restrict access to the
+installation and allow space for the active bundle and a staged replacement.
 
 | Option | Type | Default | Description |
 |--------|------|---------|-------------|
@@ -1402,15 +1398,77 @@ redis:
   url: redis://localhost:6379/0
 ```
 
+### Background task delivery
+
+Set `DEEPORG_TASK_QUEUE` to the same installation-specific name on every replica. The built-in dispatcher handles saved chat turns from the console, the HTTP API and the MCP tool `ask_graphjin_agent`, as well as answered human reviews. HTTP and MCP callers identify a saved chat with `thread_id`. All replicas connect to the same writable DeepORG installation database. Use PostgreSQL, MySQL or MariaDB for independent cloud instances. SQLite works for processes sharing a single database file. Independent SQLite files create independent installations. Redis or Valkey carries work references. The installation store keeps the original request, run lease, model decisions, worker results and write receipts.
+
+Each eligible worker can run on a different replica from its lead. The dispatcher also runs scheduled watch ticks, watch deliveries, approval follow-ups, outcome checks, task verification, review recovery, session expiry and receipt cleanup. It uses renewable leases for ongoing watch subscriptions and cache builders. Each replica still handles its own connections, local caches, configuration reloads and change notifications. A live user session that cannot be reconstructed offline keeps its workers on the original instance.
+
+With a remote installation database, chat recovery, scheduled work and discovery require no shared directory. Provide every replica with the same installation secret, model access and source connectivity. Local file sources and uploads refer to files on that instance. Use a shared object store such as S3 or GCS when all replicas need those files. The optional evaluation report viewer reads the CLI's local `eval_state_dir`. Reports are visible only on instances with those files. Set `eval_state_dir: off` to disable that viewer.
+
+After the run lease expires, a replica claims the same run and checks the original account membership, login or background delegation, data permissions and configuration. A completed worker supplies its saved result. An unfinished worker can rebuild its earlier steps and retry an interrupted ordinary table read. If the original permissions cannot be verified offline, the run stops. This includes session-only identity-provider claims. Closing a browser does not require a takeover. The console can reconnect using the original run ID.
+
+DeepORG reserves a step before sending a write. For a single-source SQL mutation through the installation store's connection pool, it saves the tool result in the same transaction as the business change. After a crash, a replacement can return the saved rows, including generated IDs, to the worker and finish the original run.
+
+For a separate writable PostgreSQL, SQLite, MySQL or MariaDB source, DeepORG creates a private receipt table on the first eligible chat mutation if the source credentials allow it. Reads, blocked writes and recovery checks never create a table. PostgreSQL also needs permission to create the `_graphjin` schema if it is missing. MySQL and MariaDB require InnoDB for the affected business tables and the receipt table.
+
+The destination commits the receipt and the business rows together. The receipt contains an opaque step ID, a digest and a timestamp. The actual result stays in the private installation store. A replacement checks the receipt against the saved step and result before continuing.
+
+If the database denies creation, DeepORG logs a warning and can still issue the authorized write once. It checks for a usable table on each eligible write and waits a minute between failed setup attempts per replica. If your application user cannot create tables, a database administrator can optionally create the table ahead of time and grant that user `SELECT`, `INSERT` and `DELETE` on it. Recovery needs `SELECT`, and automatic cleanup needs `DELETE`. For PostgreSQL, also grant `USAGE` on the schema.
+
+The optional PostgreSQL setup uses this schema.
+
+```sql
+CREATE SCHEMA IF NOT EXISTS _graphjin;
+CREATE TABLE _graphjin.chat_receipts (
+    id VARCHAR(64) PRIMARY KEY,
+    proof VARCHAR(64) NOT NULL,
+    created_at VARCHAR(40) NOT NULL
+);
+```
+
+The optional SQLite setup uses this table. On MySQL and MariaDB, add `ENGINE=InnoDB` after the closing parenthesis.
+
+```sql
+CREATE TABLE _graphjin_chat_receipts (
+    id VARCHAR(64) PRIMARY KEY,
+    proof VARCHAR(64) NOT NULL,
+    created_at VARCHAR(40) NOT NULL
+);
+```
+
+DeepORG removes private checkpoints and marks verified destination receipts for cleanup in the transaction that saves the final answer and terminal events. A replica deletes each matching step ID and digest, then acknowledges cleanup in the installation store. Replicas check for unfinished cleanup on startup and periodically. A crash between those two operations is safe. If the destination is unavailable or denies deletion, cleanup retries without running the chat again. Receipts from runs settled before this upgrade have no cleanup record and are left alone. Workflow receipts have a separate lifecycle.
+
+If a receipt is missing or mismatched, the run stops and asks the owner to check the destination. The same rule applies to an interrupted write without transaction support, including an external API call, a multi-source operation or a source without a receipt table. The SQL executor and OpenAPI mutation caller disable automatic retries for these runs. A new user-submitted turn is a new operation.
+
+| Setting | Default | Purpose |
+| --- | --- | --- |
+| `DEEPORG_TASK_QUEUE` | Disabled | Queue name unique to this installation and service namespace. Use 1–100 letters, digits, dots, underscores or hyphens. |
+| `DEEPORG_REDIS_CLUSTER` | `false` | Set to `true` for Redis Cluster or Valkey Cluster. All service Redis clients then route by slot. Use database zero and the provider's discovery endpoint. |
+| `DEEPORG_TASK_QUEUE_URL` | `redis.url` | Optional queue connection override. Use `rediss://` for TLS. |
+| `DEEPORG_TASK_QUEUE_WORKERS` | `1` | Concurrent deliveries per lane on this replica, from 0 to 64. The dispatcher reserves separate capacity for ordinary jobs, delegates and recurring scans. A value of 0 allows this replica to accept and produce work while other replicas dispatch it. |
+| `DEEPORG_TASK_QUEUE_TARGET` | Local execution | Optional HTTPS origin of a DeepORG service. The dispatcher sends signed requests to `/internal/deeporg/tasks` at this origin. |
+| `DEEPORG_TASK_QUEUE_HTTP_KEY` | Unset | Shared secret of at least 32 bytes on HTTP dispatchers and receivers. Supplying the key enables the internal receiver. |
+| `DEEPORG_TASK_QUEUE_OIDC_AUDIENCE` | Unset | Optional Google ID token audience for the receiver, normally its Cloud Run service URL. The dispatcher identity needs permission to invoke it. |
+
+For example, two replicas of the same installation can both run with `DEEPORG_TASK_QUEUE=production`, `DEEPORG_TASK_QUEUE_WORKERS=2` and the same `redis.url`. This gives four concurrent deliveries per lane. A lead waiting for its delegates leaves the delegate slots available. Enable persistent threads and configure the agent’s model on each replica. Configure instance-based billing and at least one minimum instance for a Cloud Run service that polls in the background. For a separate autoscaling HTTP receiver, point the dispatcher at the receiver and set the receiver's worker count to zero. Dispatcher slots limit the number of in-flight HTTP requests. Backlog in Redis by itself does not wake a service scaled to zero. Set the receiver's request timeout to cover the work. The dispatcher's HTTP timeout is 15 minutes. [Cloud Run billing settings](https://cloud.google.com/run/docs/configuring/billing-settings)
+
+Each lane uses a sorted set of ready and leased jobs in the installation's cluster slot. A regular job lease lasts one minute and renews every 20 seconds. Recurring scans renew a 12-second lease every four seconds and reschedule the same ID after each pass. They continue after repeated interruptions. Append `:delegates` or `:background` to a queue key to inspect those lanes. A replacement worker can claim an expired job. Settlement must present the token of the current, unexpired lease. Redis server time determines eligibility. Slow handlers can still receive overlapping HTTP deliveries after a timeout. Each handler must conditionally claim its durable operation in the installation store and check the caller's current authority. The review handler uses the review version, immutable work owner and existing continuation run ID.
+
+The dispatcher retries network failures, HTTP 408, HTTP 429 and server errors with jitter and honors `Retry-After`. A permanent failure or the eighth unsuccessful delivery enters the dead-letter stream. With queue name `production`, inspect recent failures using `XREVRANGE deeporg:tq:{production}:dead + - COUNT 20`. `ZCARD deeporg:tq:{production}:due` counts scheduled, ready and leased tasks. The dispatcher retains terminal delivery IDs for seven days and approximately 10,000 dead-letter entries. The queue never size-trims active work. Configure enough capacity and a non-evicting policy for coordination keys.
+
+Periodic scans restore expired runs, queued reviews, due watches, pending approvals and checks after missed enqueues or loss of Redis state. A watch delivery that stopped before sending can be reclaimed. An ambiguous external send is marked failed for verification. A new consumer does not automatically repeat it. For a provider change, stop the old dispatchers, switch all replicas to the new endpoint and let the scanner rebuild deliveries. Deployments need a single writable coordination region. Select a provider tier that supports Lua, sorted sets, hashes and streams. Redis authentication currently uses the credentials supplied in the URL. AWS MemoryDB Multi-Region lacks stream and TTL commands required by this configuration. [AWS command support](https://docs.aws.amazon.com/memorydb/latest/devguide/multi-Region.SupportedCommands.html)
+
+A task lease coordinates delivery. To add a handler that changes business data, commit its stable operation ID and result in the transaction that performs the write, or pass that ID to a destination with documented idempotency support. If the destination can commit a write and lose the response without a way to check the outcome, mark the step for reconciliation before trying it again.
+
 ---
 
 ## Discovery Cache and Semantic Catalog Search
 
-GraphJin Service enables cache-first schema discovery by default. It writes
-full-fidelity database metadata to immutable filesystem generations, validates
-their checksums and catalog revisions, and starts from the newest compatible
-activated generation on the next warm start. Direct users of the `core` Go
-package keep the existing live-first behavior.
+The service keeps validated schema snapshots in memory. With Redis or Valkey,
+a new instance can load the active generation from another instance's build.
+Without coordination, a fresh process discovers its sources on startup.
+Direct users of the `core` Go package keep the existing live-first behavior.
 
 Optional semantic search uses Ax embeddings as a recall layer over the catalog.
 It can find business concepts and likely table endpoints, but it never invents
@@ -1449,10 +1507,10 @@ catalog_search:
 | Option | Type | Default | Description |
 |--------|------|---------|-------------|
 | `discovery_cache.enabled` | boolean | `true` | Enable service-owned cache-first discovery and coordinated refresh. Set `false` for the previous service live-first path. |
-| `discovery_cache.path` | string | `.graphjin/discovery` | Filesystem root for immutable schema and semantic generations. |
+| `discovery_cache.path` | string | `.graphjin/discovery` | Logical prefix for schema and semantic generations in memory. |
 | `discovery_cache.refresh_interval` | duration | `5m` | Interval between background live-schema checks. |
 | `discovery_cache.startup_wait` | duration | `2m` | Maximum cold-start or explicit-refresh wait for a coordinated activation. |
-| `discovery_cache.retain_generations` | integer | `2` | Number of valid activated generations retained when the filesystem supports deletion. |
+| `discovery_cache.retain_generations` | integer | `2` | Number of activated generations retained in memory per configuration. |
 
 Each discovery generation contains per-source full schema snapshots, optional
 DDL, and a manifest with a secret-free config/source fingerprint, source and
@@ -1460,27 +1518,28 @@ catalog revisions, file sizes, and SHA-256 checksums. Data files are written
 before the manifest, and an activation receipt is written only after successful
 activation. Partial, corrupt, or incompatible generations are ignored.
 
-On a warm start GraphJin serves the filesystem generation immediately while a
+When a valid generation is available, DeepORG can use it while a
 background refresh checks the live sources. If source revisions are unchanged,
 no new generation is activated. Explicit schema reloads and schema-affecting
 configuration changes use the same generation path and wait for activation.
 The running `GraphJin` pointer remains stable while its engine is rebuilt from
 the new snapshots.
 
-For one GraphJin process, Redis is not required: discovery and semantic builds
-use in-process coordination. For multiple replicas, configure `redis.url` and
-mount `discovery_cache.path` as the same shared read-after-write filesystem on
-every replica. Redis coordinates one builder but never stores the schema or
-vectors.
+One process can coordinate discovery and semantic builds locally. With multiple
+replicas, set `redis.url` or the task queue connection on each instance. The service
+uses `discovery_cache.path` as a key prefix in memory. One builder stages checksummed files in Redis or Valkey in 1 MiB
+chunks. Activation checks its lease and publishes the new ID atomically.
+Followers validate the generation and load it into their local caches. These
+settings do not replicate a user-configured local file source.
 
 When Redis is configured but unavailable:
 
-- A valid filesystem generation starts stale/degraded and rebuilding is
-  suspended.
-- With no valid filesystem generation, startup fails after `startup_wait` so
-  every replica does not run discovery independently.
-- A replica that cannot read a Redis-activated shared generation keeps its
-  previous generation and logs degraded status.
+- A running replica can keep its last validated generation in memory.
+- A cold replica without a valid generation fails startup if it cannot
+  coordinate discovery.
+- A warm replica that cannot validate a new bundle keeps the last valid
+  generation. With Redis reachable, a cold replica can acquire the builder
+  lease to replace a missing bundle.
 
 ### Semantic catalog search options
 

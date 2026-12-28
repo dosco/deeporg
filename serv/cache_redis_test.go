@@ -478,3 +478,62 @@ func TestCompress_BinaryData(t *testing.T) {
 		t.Errorf("binary data roundtrip failed")
 	}
 }
+
+func TestRedisCacheReplicaRefresh(t *testing.T) {
+	ctx := t.Context()
+	rc := startRedisUnixForTest(t)
+	replica := func(queue string) *RedisCache {
+		t.Setenv("DEEPORG_TASK_QUEUE", queue)
+		c, err := NewRedisCache("unix://"+rc.Options().Addr, CachingConfig{TTL: 120, FreshTTL: 60})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = c.Close() })
+		return c
+	}
+	a, b, other := replica("sales"), replica("sales"), replica("different-installation")
+	const key = "sales-total"
+	stale := func() {
+		v := CacheEntry{Data: []byte("old"), FreshUntil: time.Now().Unix() - 1, StaleUntil: time.Now().Unix() + 60}
+		if err := rc.Set(ctx, a.respKey(key), mustMarshalString(v), time.Minute).Err(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	stale()
+	if _, _, found := other.Get(ctx, key); found {
+		t.Fatal("response leaked across installations")
+	}
+	run := func(c *RedisCache, fn func() string) {
+		t.Helper()
+		err := c.workerPool.refresh(swrJob{key: key, fn: func() ([]byte, []core.RowRef, core.CacheEntryOptions, error) {
+			return []byte(fn()), nil, core.CacheEntryOptions{}, nil
+		}})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	unexpected := func() string {
+		t.Fatal("duplicate refresh")
+		return ""
+	}
+	run(a, func() string {
+		run(b, unexpected)
+		return "new"
+	})
+	run(b, unexpected) // A queued refresh that arrived after the winner.
+	if data, stale, found := b.Get(ctx, key); !found || stale || string(data) != "new" {
+		t.Fatalf("shared response: %q stale=%t found=%t", data, stale, found)
+	}
+	stale()
+	run(a, func() string {
+		// Simulate lease loss while A is still querying.
+		if err := rc.Del(ctx, cachePrefix+":"+a.scope+"refresh:"+key).Err(); err != nil {
+			t.Fatal(err)
+		}
+		run(b, func() string { return "survivor" })
+		return "late"
+	})
+	if data, _, _ := a.Get(ctx, key); string(data) != "survivor" {
+		t.Fatalf("late result overwrote replacement: %q", data)
+	}
+}

@@ -4,9 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"github.com/redis/go-redis/v9"
-	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -14,6 +11,8 @@ import (
 	"time"
 
 	"github.com/dosco/graphjin/core/v4"
+	"github.com/dosco/graphjin/serv/v4/internal/testredis"
+	"github.com/redis/go-redis/v9"
 	"go.opentelemetry.io/otel"
 	"go.uber.org/zap/zaptest"
 	_ "modernc.org/sqlite"
@@ -21,47 +20,7 @@ import (
 
 func startRedisUnixForTest(t *testing.T) *redis.Client {
 	t.Helper()
-	binary, err := exec.LookPath("redis-server")
-	if err != nil {
-		t.Skip("redis-server is not installed")
-	}
-	dir, err := os.MkdirTemp("/tmp", "gjr-")
-	if err != nil {
-		t.Skipf("create short Redis socket directory: %v", err)
-	}
-	t.Cleanup(func() { _ = os.RemoveAll(dir) })
-	socket := filepath.Join(dir, "redis.sock")
-	cmd := exec.Command(binary,
-		"--port", "0",
-		"--unixsocket", socket,
-		"--unixsocketperm", "700",
-		"--save", "",
-		"--appendonly", "no",
-	)
-	if err := cmd.Start(); err != nil {
-		t.Skipf("start redis-server: %v", err)
-	}
-	t.Cleanup(func() {
-		_ = cmd.Process.Kill()
-		_ = cmd.Wait()
-	})
-	client := redis.NewClient(&redis.Options{Network: "unix", Addr: socket})
-	deadline := time.Now().Add(3 * time.Second)
-	for {
-		ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
-		err = client.Ping(ctx).Err()
-		cancel()
-		if err == nil {
-			break
-		}
-		if time.Now().After(deadline) {
-			client.Close() //nolint:errcheck
-			t.Skipf("redis-server did not become ready: %v", err)
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	t.Cleanup(func() { _ = client.Close() })
-	return client
+	return testredis.Start(t)
 }
 
 func newCoordinationTestService(t *testing.T, fs assetStore, db *sql.DB) *graphjinService {
@@ -77,7 +36,7 @@ func newCoordinationTestService(t *testing.T, fs assetStore, db *sql.DB) *graphj
 	}, runtimeSnapshot{conf: conf, dbs: map[string]*sql.DB{core.DefaultDBName: db}})
 }
 
-func newCoordinationTestManager(t *testing.T, service *graphjinService, client *redis.Client, node, prefix string) *discoveryGenerationManager {
+func newCoordinationTestManager(t *testing.T, service *graphjinService, client redis.UniversalClient, node, prefix string) *discoveryGenerationManager {
 	t.Helper()
 	fingerprint, err := discoveryConfigFingerprint(service.conf())
 	if err != nil {
@@ -102,11 +61,13 @@ func TestDiscoveryRedisCoordinatesColdBuilderWarmFollowersAndFencing(t *testing.
 	}
 	fs := &fixtureAssets{}
 	serviceA := newCoordinationTestService(t, fs, db)
-	serviceB := newCoordinationTestService(t, fs, db)
+	serviceB := newCoordinationTestService(t, &fixtureAssets{}, db)
 	prefix := "gj:test:discovery:" + strings.ReplaceAll(t.Name(), "/", ":")
 	managerA := newCoordinationTestManager(t, serviceA, client, "node-a", prefix)
 	managerB := newCoordinationTestManager(t, serviceB, client, "node-b", prefix)
-	options := []core.Option{core.OptionSetSchemaCache(fs), core.OptionSetDBSchemaWatcherDisabled(true)}
+	options := func(s *graphjinService) []core.Option {
+		return []core.Option{core.OptionSetSchemaCache(s.fs), core.OptionSetDBSchemaWatcherDisabled(true)}
+	}
 
 	type result struct {
 		dir string
@@ -124,7 +85,7 @@ func TestDiscoveryRedisCoordinatesColdBuilderWarmFollowersAndFencing(t *testing.
 			service *graphjinService
 		}) {
 			start.Wait()
-			dir, err := item.manager.InitialGeneration(context.Background(), &item.service.conf().Core, options)
+			dir, err := item.manager.InitialGeneration(context.Background(), &item.service.conf().Core, options(item.service))
 			results <- result{dir: dir, err: err}
 		}(item)
 	}
@@ -145,8 +106,8 @@ func TestDiscoveryRedisCoordinatesColdBuilderWarmFollowersAndFencing(t *testing.
 	}
 
 	warmStart := time.Now()
-	managerC := newCoordinationTestManager(t, newCoordinationTestService(t, fs, db), client, "node-c", prefix)
-	warmDir, err := managerC.InitialGeneration(context.Background(), &managerC.service.conf().Core, options)
+	managerC := newCoordinationTestManager(t, newCoordinationTestService(t, &fixtureAssets{}, db), client, "node-c", prefix)
+	warmDir, err := managerC.InitialGeneration(context.Background(), &managerC.service.conf().Core, options(managerC.service))
 	if err != nil || warmDir != first.dir {
 		t.Fatalf("warm follower: dir=%q err=%v", warmDir, err)
 	}
@@ -320,9 +281,13 @@ func TestDiscoveryUnchangedRefreshProducesNoNewGeneration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	before := len(fs.values.data)
 	candidate, err := manager.buildGeneration(context.Background(), &service.conf().Core, options)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if len(fs.values.data) != before {
+		t.Fatal("unchanged refresh leaked temporary snapshot files")
 	}
 	if !candidate.unchanged || manager.generationDir(candidate.GenerationID) != dir {
 		t.Fatalf("unchanged candidate created a new generation: %+v", candidate)
@@ -405,7 +370,7 @@ func tableNamedForService(tables []core.TableInfo, name string) bool {
 	return false
 }
 
-func TestDiscoveryActiveGenerationMissingFromSharedFilesystemDoesNotRebuildLocally(t *testing.T) {
+func TestDiscoveryRedisMissingBundleRebuildsUnderFence(t *testing.T) {
 	client := startRedisUnixForTest(t)
 	db, err := sql.Open("sqlite", filepath.Join(t.TempDir(), "missing-shared.sqlite3"))
 	if err != nil {
@@ -423,12 +388,16 @@ func TestDiscoveryActiveGenerationMissingFromSharedFilesystemDoesNotRebuildLocal
 	if err := client.Set(context.Background(), prefix+":active", "remote-generation", 0).Err(); err != nil {
 		t.Fatal(err)
 	}
-	_, err = manager.InitialGeneration(context.Background(), &service.conf().Core, []core.Option{core.OptionSetSchemaCache(fs)})
-	if err == nil || !strings.Contains(err.Error(), "not readable") {
-		t.Fatalf("missing shared generation error = %v", err)
+	dir, err := manager.InitialGeneration(context.Background(), &service.conf().Core, []core.Option{core.OptionSetSchemaCache(fs)})
+	if err != nil {
+		t.Fatal(err)
 	}
-	if entries, listErr := fs.List(filepath.Join(service.conf().DiscoveryCache.Path, "activations")); listErr == nil && len(entries) != 0 {
-		t.Fatalf("isolated replica activated local generations: %v", entries)
+	active, err := manager.redisActive(context.Background())
+	if err != nil || active == "remote-generation" || active == "" || dir != manager.generationDir(active) {
+		t.Fatalf("unrepaired active generation %q dir %q: %v", active, dir, err)
+	}
+	if _, err := client.HGet(context.Background(), prefix+":bundle", active+":manifest").Result(); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -457,7 +426,7 @@ func TestSemanticRedisGenerationHandoffBuildsDocumentsOnce(t *testing.T) {
 	}}
 	embedder := &deterministicEmbeddingClient{dimension: 128}
 	serviceA := seedRuntime(&graphjinService{fs: fs, log: zaptest.NewLogger(t).Sugar(), semanticEmbedder: embedder}, runtimeSnapshot{conf: conf, gj: gj, dbs: map[string]*sql.DB{core.DefaultDBName: db}})
-	serviceB := seedRuntime(&graphjinService{fs: fs, log: zaptest.NewLogger(t).Sugar(), semanticEmbedder: embedder}, runtimeSnapshot{conf: conf, gj: gj, dbs: map[string]*sql.DB{core.DefaultDBName: db}})
+	serviceB := seedRuntime(&graphjinService{fs: &fixtureAssets{}, log: zaptest.NewLogger(t).Sugar(), semanticEmbedder: embedder}, runtimeSnapshot{conf: conf, gj: gj, dbs: map[string]*sql.DB{core.DefaultDBName: db}})
 	indexA, err := newSemanticCatalogIndex(serviceA)
 	if err != nil {
 		t.Fatal(err)
@@ -538,5 +507,87 @@ func TestDiscoveryRefreshRecompilesChangedColumns(t *testing.T) {
 		if manager.currentDiscoveryID() != stable {
 			t.Fatal("unchanged schema activated another generation")
 		}
+	}
+}
+
+func TestDiscoveryRedisRejectsDamagedTransfer(t *testing.T) {
+	c := startRedisUnixForTest(t)
+	ctx := context.Background()
+	prefix := "test:bundle"
+	manager := func(node string) *discoveryGenerationManager {
+		return newCoordinationTestManager(t, newCoordinationTestService(t, &fixtureAssets{}, nil), c, node, prefix)
+	}
+	builder := manager("publisher")
+	const id = "generation"
+	payload := strings.Repeat("abc", generationPartSize/2)
+	file := discoveryGenerationFile{Name: "orders.schema.json", Size: len(payload), SHA256: hashString(payload)}
+	if err := builder.service.fs.Put(filepath.Join(builder.generationDir(id), file.Name), []byte(payload)); err != nil {
+		t.Fatal(err)
+	}
+	lease, won, err := builder.acquire(ctx, time.Minute)
+	if err != nil || !won {
+		t.Fatalf("acquire: %v %v", won, err)
+	}
+	manifest := discoveryGenerationManifest{FormatVersion: discoveryGenerationFormatVersion, GenerationID: id, Fingerprint: builder.fingerprint, Files: []discoveryGenerationFile{file}, SourceRevisions: map[string]string{"orders": file.SHA256}}
+	if err := builder.activate(ctx, lease, manifest); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := manager("follower").loadGeneration(id); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.HSet(ctx, prefix+":bundle", id+":"+file.Name+":1048576", "broken").Err(); err != nil {
+		t.Fatal(err)
+	}
+	fresh := manager("cold")
+	if _, err := fresh.loadGeneration(id); err == nil {
+		t.Fatal("loaded damaged chunk")
+	}
+	if ok, _ := fresh.service.fs.Exists(fresh.receiptPath(id)); ok {
+		t.Fatal("damaged generation received an activation receipt")
+	}
+}
+
+// A follower can receive every generation without ever running a build.
+// The last publisher can have an earlier clock, so retain the active ID
+// even when it sorts behind the older local generations.
+func TestDiscoveryRedisFollowerRetention(t *testing.T) {
+	ctx := t.Context()
+	c := startRedisUnixForTest(t)
+	manager := func(node string) *discoveryGenerationManager {
+		s := newCoordinationTestService(t, &runtimeAssets{}, nil)
+		return newCoordinationTestManager(t, s, c, node, "test:retention")
+	}
+	a, b := manager("publisher"), manager("follower")
+	lease, won, err := a.acquire(ctx, time.Minute)
+	if err != nil || !won {
+		t.Fatalf("acquire: %v %v", won, err)
+	}
+	for _, id := range []string{"03", "02", "01"} {
+		file := discoveryGenerationFile{Name: "orders.schema.json", Size: len(id), SHA256: hashString(id)}
+		if err := a.service.fs.Put(filepath.Join(a.generationDir(id), file.Name), []byte(id)); err != nil {
+			t.Fatal(err)
+		}
+		manifest := discoveryGenerationManifest{
+			FormatVersion: discoveryGenerationFormatVersion, GenerationID: id, Fingerprint: a.fingerprint,
+			Files: []discoveryGenerationFile{file}, SourceRevisions: map[string]string{"orders": file.SHA256},
+		}
+		if err := a.activate(ctx, lease, manifest); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := b.InitialGeneration(ctx, &b.service.conf().Core, nil); err != nil {
+			t.Fatal(err)
+		}
+		if b.currentDiscoveryID() != id {
+			t.Fatalf("follower did not activate %q", id)
+		}
+	}
+	if _, err := b.loadLocalGeneration("01"); err != nil {
+		t.Fatalf("active generation was evicted: %v", err)
+	}
+	if entries, _ := b.service.fs.List(filepath.Join(b.base, "activations")); len(entries) != 2 {
+		t.Fatalf("unexpected receipts %v", entries)
+	}
+	if files, _ := b.service.fs.List(b.generationDir("02")); len(files) != 0 {
+		t.Fatalf("retired generation still has files: %v", files)
 	}
 }

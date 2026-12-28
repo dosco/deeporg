@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/dosco/graphjin/core/v4"
+	"github.com/dosco/graphjin/serv/v4/internal/taskqueue"
 	"github.com/redis/go-redis/v9"
 )
 
@@ -59,7 +60,7 @@ type discoveryGenerationManager struct {
 	fingerprint string
 	prefix      string
 	nodeID      string
-	redis       *redis.Client
+	redis       redis.UniversalClient
 	redisErr    error
 
 	mu       sync.Mutex
@@ -86,13 +87,14 @@ func newDiscoveryGenerationManager(s *graphjinService) (*discoveryGenerationMana
 		prefix:      "gj:discovery:" + cleanRuntimeScope(runtimeScope(s.conf(), s.metadataDB(), s.namespace)) + ":" + fingerprint[:16],
 		nodeID:      defaultRuntimeNodeID(),
 	}
-	if rawURL := strings.TrimSpace(s.conf().Redis.URL); rawURL != "" {
-		opts, err := redis.ParseURL(rawURL)
+	if rawURL := strings.TrimSpace(coordinationURL(s.conf())); rawURL != "" {
+		client, err := openRedisClient(rawURL)
 		if err != nil {
 			m.redisErr = fmt.Errorf("invalid redis URL: %w", err)
 			return m, nil
 		}
-		m.redis = redis.NewClient(opts)
+		m.redis = client
+		m.prefix = redisCoordinationPrefix(client, m.prefix)
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		defer cancel()
 		if err := m.redis.Ping(ctx).Err(); err != nil {
@@ -113,14 +115,14 @@ func (m *discoveryGenerationManager) InitialGeneration(ctx context.Context, core
 	}
 
 	active, activeErr := m.redisActive(ctx)
-	activeUnavailable := false
+
 	if active != "" {
 		if _, err := m.loadGeneration(active); err == nil {
 			m.setDiscoveryState(active, false)
 			return m.generationDir(active), nil
 		} else {
 			activeErr = fmt.Errorf("active discovery generation %q is unavailable: %w", active, err)
-			activeUnavailable = true
+
 			m.reportDiscoveryDegraded(activeErr)
 		}
 	}
@@ -145,27 +147,6 @@ func (m *discoveryGenerationManager) InitialGeneration(ctx context.Context, core
 		}
 		return "", fmt.Errorf("discovery coordination unavailable and no valid filesystem generation exists: %w", m.redisErr)
 	}
-	if activeUnavailable {
-		deadline := time.Now().Add(m.conf.StartupWait)
-		for {
-			candidate, err := m.redisActive(ctx)
-			if err == nil && candidate != "" {
-				if _, loadErr := m.loadGeneration(candidate); loadErr == nil {
-					m.setDiscoveryState(candidate, false)
-					return m.generationDir(candidate), nil
-				}
-			}
-			if m.conf.StartupWait <= 0 || time.Now().After(deadline) {
-				return "", fmt.Errorf("active discovery generation is not readable from this replica's filesystem after %s: %w", m.conf.StartupWait, activeErr)
-			}
-			select {
-			case <-ctx.Done():
-				return "", ctx.Err()
-			case <-time.After(250 * time.Millisecond):
-			}
-		}
-	}
-
 	if m.redis == nil {
 		localDiscoveryBuildMu.Lock()
 		defer localDiscoveryBuildMu.Unlock()
@@ -182,7 +163,6 @@ func (m *discoveryGenerationManager) InitialGeneration(ctx context.Context, core
 			return "", err
 		}
 		m.setDiscoveryState(manifest.GenerationID, false)
-		m.cleanupOldGenerations()
 		return m.generationDir(manifest.GenerationID), nil
 	}
 
@@ -203,6 +183,12 @@ func (m *discoveryGenerationManager) InitialGeneration(ctx context.Context, core
 			return "", fmt.Errorf("acquire discovery lease: %w", err)
 		}
 		if won {
+			// A previous builder may have published after our lookup but
+			// before we acquired its lease. Try that generation first.
+			if next, e := m.redisActive(ctx); e == nil && next != "" && next != active {
+				_ = m.release(context.Background(), lease)
+				continue
+			}
 			m.setBuilderStatus(ctx, lease, "building", "cold_start")
 			manifest, err := m.buildWithRenewal(ctx, coreConf, opts, lease)
 			if err != nil {
@@ -217,7 +203,6 @@ func (m *discoveryGenerationManager) InitialGeneration(ctx context.Context, core
 			}
 			_ = m.release(context.Background(), lease)
 			m.setDiscoveryState(manifest.GenerationID, false)
-			m.cleanupOldGenerations()
 			return m.generationDir(manifest.GenerationID), nil
 		}
 
@@ -271,8 +256,12 @@ func (m *discoveryGenerationManager) refreshLoop(ctx context.Context) {
 			return
 		case <-ticker.C:
 			m.refreshOnce(ctx)
-		case msg := <-messages:
-			if msg != nil && msg.Payload != m.currentDiscoveryID() {
+		case msg, ok := <-messages:
+			if !ok {
+				messages = nil
+				continue
+			}
+			if msg != nil && msg.Payload != "failed" && msg.Payload != m.currentDiscoveryID() {
 				m.loadActivated(msg.Payload)
 			}
 		}
@@ -299,6 +288,10 @@ func (m *discoveryGenerationManager) refreshOnce(ctx context.Context) {
 		return
 	}
 	defer m.release(context.Background(), lease) //nolint:errcheck
+	if active, err := m.redisActive(ctx); err == nil && active != "" && active != m.currentDiscoveryID() {
+		m.loadActivated(active)
+		return
+	}
 	m.setBuilderStatus(ctx, lease, "building", "background_refresh")
 	coreConf := &m.service.conf().Core
 	if m.service.runtimeCore() != nil {
@@ -317,7 +310,6 @@ func (m *discoveryGenerationManager) refreshOnce(ctx context.Context) {
 		return
 	}
 	m.loadActivated(manifest.GenerationID)
-	m.cleanupOldGenerations()
 }
 
 // RefreshNow runs explicit schema reloads through the same fenced generation
@@ -354,7 +346,6 @@ func (m *discoveryGenerationManager) RefreshNow(ctx context.Context) error {
 			return err
 		}
 		m.loadActivated(manifest.GenerationID)
-		m.cleanupOldGenerations()
 		return nil
 	}
 
@@ -367,13 +358,17 @@ func (m *discoveryGenerationManager) RefreshNow(ctx context.Context) error {
 			if m.currentDiscoveryID() == active {
 				return nil
 			}
-			return fmt.Errorf("active discovery generation %q is not readable from this replica's shared filesystem", active)
+			return fmt.Errorf("active discovery generation %q is unavailable on this replica and in Redis", active)
 		}
 		lease, won, err := m.acquire(ctx, 30*time.Second)
 		if err != nil {
 			return err
 		}
 		if won {
+			if next, e := m.redisActive(ctx); e == nil && next != "" && next != previous {
+				_ = m.release(context.Background(), lease)
+				continue
+			}
 			m.setBuilderStatus(ctx, lease, "building", "explicit_refresh")
 			manifest, err := m.buildWithRenewal(ctx, coreConf, m.service.buildCoreOptions(), lease)
 			if err == nil {
@@ -384,7 +379,6 @@ func (m *discoveryGenerationManager) RefreshNow(ctx context.Context) error {
 				return err
 			}
 			m.loadActivated(manifest.GenerationID)
-			m.cleanupOldGenerations()
 			return nil
 		}
 		if m.conf.StartupWait <= 0 || time.Now().After(deadline) {
@@ -468,7 +462,7 @@ func (m *discoveryGenerationManager) loadActivated(id string) {
 		return
 	}
 	if _, err := m.loadGeneration(id); err != nil {
-		m.reportDiscoveryDegraded(fmt.Errorf("activated discovery generation %q is not readable from the shared filesystem: %w", id, err))
+		m.reportDiscoveryDegraded(fmt.Errorf("activated discovery generation %q is unavailable locally and in Redis: %w", id, err))
 		return
 	}
 	if err := m.service.gj().ReloadFromRuntimeSchemaCache(m.generationDir(id)); err != nil {
@@ -535,6 +529,7 @@ func (m *discoveryGenerationManager) setDiscoveryState(id string, degraded bool)
 	m.activeID = id
 	m.degraded = degraded
 	m.mu.Unlock()
+	pruneLocalGenerations(m.service.fs, m.base, id, m.fingerprint, discoveryGenerationFormatVersion, m.conf.RetainGenerations)
 }
 
 func (m *discoveryGenerationManager) setDiscoveryDegraded(degraded bool) {
@@ -693,6 +688,31 @@ func (m *discoveryGenerationManager) generationFile(dir, name string) (discovery
 }
 
 func (m *discoveryGenerationManager) loadGeneration(id string) (discoveryGenerationManifest, error) {
+	if !generationNameOK(id) {
+		return discoveryGenerationManifest{}, errors.New("invalid discovery generation ID")
+	}
+	manifest, err := m.loadLocalGeneration(id)
+	if err == nil || m.redis == nil {
+		return manifest, err
+	}
+	err = fetchGeneration(m.redis, m.prefix, id, m.service.fs, m.generationDir(id), func(raw []byte) ([]discoveryGenerationFile, error) {
+		var v discoveryGenerationManifest
+		if json.Unmarshal(raw, &v) != nil || v.GenerationID != id || v.FormatVersion != discoveryGenerationFormatVersion || v.Fingerprint != m.fingerprint {
+			return nil, errors.New("incompatible discovery transfer")
+		}
+		return v.Files, nil
+	})
+	if err != nil {
+		return manifest, err
+	}
+	manifest, err = m.loadLocalGeneration(id)
+	if err == nil {
+		err = m.writeReceipt(manifest, 0)
+	}
+	return manifest, err
+}
+
+func (m *discoveryGenerationManager) loadLocalGeneration(id string) (discoveryGenerationManifest, error) {
 	var manifest discoveryGenerationManifest
 	if strings.TrimSpace(id) == "" || strings.ContainsAny(id, `/\\`) {
 		return manifest, errors.New("invalid discovery generation ID")
@@ -710,7 +730,7 @@ func (m *discoveryGenerationManager) loadGeneration(id string) (discoveryGenerat
 	schemaRevisions := make(map[string]int, len(manifest.SourceRevisions))
 	seenFiles := make(map[string]struct{}, len(manifest.Files))
 	for _, file := range manifest.Files {
-		if file.Name == "" || path.Base(file.Name) != file.Name {
+		if !generationNameOK(file.Name) {
 			return manifest, fmt.Errorf("invalid discovery filename %q", file.Name)
 		}
 		if _, exists := seenFiles[file.Name]; exists {
@@ -818,9 +838,7 @@ func (m *discoveryGenerationManager) acquire(ctx context.Context, ttl time.Durat
 	}
 	qctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
-	value, err := m.redis.Eval(qctx, discoveryAcquireScript,
-		[]string{m.prefix + ":lease", m.prefix + ":fence"},
-		m.nodeID, int64(ttl/time.Millisecond)).Int64()
+	value, err := taskqueue.Acquire(qctx, m.redis, m.prefix+":lease", m.prefix+":fence", m.nodeID, ttl)
 	if err != nil || value <= 0 {
 		return discoveryLease{}, false, err
 	}
@@ -833,8 +851,8 @@ func (m *discoveryGenerationManager) renew(ctx context.Context, lease discoveryL
 	}
 	qctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
-	value, err := m.redis.Eval(qctx, discoveryRenewScript, []string{m.prefix + ":lease"}, lease.value, int64(ttl/time.Millisecond)).Int64()
-	return value == 1, err
+	won, err := taskqueue.Renew(qctx, m.redis, m.prefix+":lease", lease.value, ttl)
+	return won, err
 }
 
 func (m *discoveryGenerationManager) release(ctx context.Context, lease discoveryLease) error {
@@ -843,11 +861,19 @@ func (m *discoveryGenerationManager) release(ctx context.Context, lease discover
 	}
 	qctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
-	return m.redis.Eval(qctx, discoveryReleaseScript, []string{m.prefix + ":lease"}, lease.value).Err()
+	return taskqueue.Release(qctx, m.redis, m.prefix+":lease", lease.value)
 }
 
 func (m *discoveryGenerationManager) activate(ctx context.Context, lease discoveryLease, manifest discoveryGenerationManifest) error {
 	if m.redis != nil {
+		raw, err := json.Marshal(manifest)
+		if err != nil {
+			return err
+		}
+		stage, err := stageGeneration(ctx, m.redis, m.prefix, manifest.GenerationID, lease, raw, m.service.fs, m.generationDir(manifest.GenerationID), manifest.Files)
+		if err != nil {
+			return err
+		}
 		status, _ := json.Marshal(map[string]any{
 			"generation_id": manifest.GenerationID,
 			"fence":         lease.fence,
@@ -857,7 +883,7 @@ func (m *discoveryGenerationManager) activate(ctx context.Context, lease discove
 		qctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 		defer cancel()
 		value, err := m.redis.Eval(qctx, discoveryActivateScript,
-			[]string{m.prefix + ":lease", m.prefix + ":active", m.prefix + ":status", m.prefix + ":events"},
+			[]string{m.prefix + ":lease", m.prefix + ":active", m.prefix + ":status", m.prefix + ":events", stage, m.prefix + ":bundle"},
 			lease.value, manifest.GenerationID, string(status)).Int64()
 		if err != nil {
 			return err
@@ -902,54 +928,50 @@ func (m *discoveryGenerationManager) setBuilderStatus(ctx context.Context, lease
 	_ = m.redis.Set(qctx, m.prefix+":status", value, 0).Err()
 }
 
-func (m *discoveryGenerationManager) cleanupOldGenerations() {
-	deleter, ok := m.service.fs.(interface{ Delete(string) error })
-	if !ok || m.conf.RetainGenerations <= 0 {
+// Both discovery and semantic generations have a flat directory and an
+// activation receipt. Bound each replica's cache, including followers that
+// never build. Inspect receipts only: pruning must not fetch data from Redis
+// or deserialize entire vector indexes. Pin the active ID even if builder
+// clocks differ.
+func pruneLocalGenerations(fs assetStore, base, active, fingerprint string, format, retain int) {
+	deleter, ok := fs.(interface{ Delete(string) error })
+	if !ok || retain <= 0 || active == "" {
 		return
 	}
-	entries, err := m.service.fs.List(path.Join(m.base, "activations"))
-	if err != nil {
+	dir := path.Join(base, "activations")
+	entries, err := fs.List(dir)
+	if err != nil || len(entries) <= retain {
 		return
 	}
-	var receipts []string
+	sort.Sort(sort.Reverse(sort.StringSlice(entries)))
+	remaining := retain - 1
 	for _, name := range entries {
-		if !strings.HasSuffix(name, ".json") {
+		id, ok := strings.CutSuffix(name, ".json")
+		if !ok || !generationNameOK(id) || id == active {
 			continue
 		}
-		data, err := m.service.fs.Get(path.Join(m.base, "activations", name))
+		data, err := fs.Get(path.Join(dir, name))
+		var r discoveryActivationReceipt
+		if err != nil || json.Unmarshal(data, &r) != nil || r.FormatVersion != format ||
+			r.Fingerprint != fingerprint || r.GenerationID != id {
+			continue
+		}
+		if remaining > 0 {
+			remaining--
+			continue
+		}
+		generation := path.Join(base, "generations", id)
+		files, err := fs.List(generation)
 		if err != nil {
 			continue
 		}
-		var receipt discoveryActivationReceipt
-		if json.Unmarshal(data, &receipt) != nil ||
-			receipt.FormatVersion != discoveryGenerationFormatVersion ||
-			receipt.Fingerprint != m.fingerprint ||
-			receipt.GenerationID != strings.TrimSuffix(name, ".json") {
-			continue
-		}
-		if _, err := m.loadGeneration(receipt.GenerationID); err == nil {
-			receipts = append(receipts, name)
-		}
-	}
-	sort.Sort(sort.Reverse(sort.StringSlice(receipts)))
-	for _, name := range receipts[m.minRetained(len(receipts)):] {
-		id := strings.TrimSuffix(name, ".json")
-		manifest, err := m.loadGeneration(id)
-		if err == nil {
-			for _, file := range manifest.Files {
-				_ = deleter.Delete(path.Join(m.generationDir(id), file.Name))
+		for _, file := range files {
+			if generationNameOK(file) {
+				_ = deleter.Delete(path.Join(generation, file))
 			}
 		}
-		_ = deleter.Delete(m.manifestPath(id))
-		_ = deleter.Delete(path.Join(m.base, "activations", name))
+		_ = deleter.Delete(path.Join(dir, name))
 	}
-}
-
-func (m *discoveryGenerationManager) minRetained(count int) int {
-	if count < m.conf.RetainGenerations {
-		return count
-	}
-	return m.conf.RetainGenerations
 }
 
 func newDiscoveryGenerationID() (string, error) {
@@ -1037,31 +1059,11 @@ func redactedConnectionIdentity(raw string) string {
 	return u.String()
 }
 
-const discoveryAcquireScript = `
-local fence = redis.call("incr", KEYS[2])
-local value = ARGV[1] .. "|" .. fence
-local ok = redis.call("set", KEYS[1], value, "NX", "PX", ARGV[2])
-if not ok then return 0 end
-return fence
-`
-
-const discoveryRenewScript = `
-if redis.call("get", KEYS[1]) == ARGV[1] then
-	redis.call("pexpire", KEYS[1], ARGV[2])
-	return 1
-end
-return 0
-`
-
-const discoveryReleaseScript = `
-if redis.call("get", KEYS[1]) == ARGV[1] then
-	return redis.call("del", KEYS[1])
-end
-return 0
-`
-
 const discoveryActivateScript = `
 if redis.call("get", KEYS[1]) ~= ARGV[1] then return 0 end
+if redis.call("hexists",KEYS[5],ARGV[2]..":manifest") == 0 then return 0 end
+redis.call("rename",KEYS[5],KEYS[6])
+redis.call("persist",KEYS[6])
 redis.call("set", KEYS[2], ARGV[2])
 redis.call("set", KEYS[3], ARGV[3])
 redis.call("publish", KEYS[4], ARGV[2])

@@ -28,6 +28,7 @@ type SWRWorkerPool struct {
 	wg           sync.WaitGroup
 	singleFlight singleflight.Group
 	shutdown     atomic.Bool
+	submitMu     sync.RWMutex
 }
 
 type swrJob struct {
@@ -59,15 +60,33 @@ func (p *SWRWorkerPool) worker() {
 		}
 		// Single-flight: only one refresh per key at a time across the pool.
 		_, _, _ = p.singleFlight.Do(job.key, func() (interface{}, error) {
-			ctx := context.Background()
-			data, refs, opts, err := job.fn()
-			if err == nil && len(data) > 0 {
-				_ = p.target.SetWithOptions(ctx, job.key, data, refs, time.Now(), opts)
-				p.target.recordSWRRefresh(ctx)
-			}
-			return nil, err
+			return nil, p.refresh(job)
 		})
 	}
+}
+
+func (p *SWRWorkerPool) refresh(job swrJob) error {
+	ctx := context.Background()
+	var current func() bool
+	if shared, ok := p.target.(*RedisCache); ok {
+		var release func()
+		current, release = shared.claimRefresh(job.key)
+		if release == nil {
+			return nil
+		}
+		defer release()
+	}
+	// Invalidation must cover modifications during the query itself.
+	start := time.Now()
+	data, refs, opts, err := job.fn()
+	if err != nil || len(data) == 0 || opts.NoStore || (current != nil && !current()) {
+		return err
+	}
+	if err := p.target.SetWithOptions(ctx, job.key, data, refs, start, opts); err != nil {
+		return err
+	}
+	p.target.recordSWRRefresh(ctx)
+	return nil
 }
 
 // TrySubmit enqueues a refresh job. Returns false if the pool is full or
@@ -84,6 +103,8 @@ func (p *SWRWorkerPool) TrySubmit(key string, fn core.RefreshFn) bool {
 
 // TrySubmitWithOptions enqueues a refresh job with per-entry cache options.
 func (p *SWRWorkerPool) TrySubmitWithOptions(key string, fn core.RefreshFnWithOptions) bool {
+	p.submitMu.RLock()
+	defer p.submitMu.RUnlock()
 	if p.shutdown.Load() || fn == nil || key == "" {
 		return false
 	}
@@ -100,6 +121,8 @@ func (p *SWRWorkerPool) Shutdown() {
 	if p.shutdown.Swap(true) {
 		return
 	}
+	p.submitMu.Lock()
 	close(p.jobs)
+	p.submitMu.Unlock()
 	p.wg.Wait()
 }

@@ -123,7 +123,7 @@ func (s testStoreServer) create(t *testing.T, name string) *sql.DB {
 	return s.open(t, s.dsn(name, false))
 }
 
-// Parent and both child processes use the same pair of databases. Only
+// Parent and child processes use the same pair of databases. Only
 // store-receipt puts the order in the installation transaction itself.
 type crashDatabases struct {
 	testStoreServer
@@ -211,8 +211,7 @@ type crashAckConn struct {
 
 func (c crashAckConn) before(q string) {
 	if strings.Contains(q, chatCleanupTable) && strings.Contains(strings.ToUpper(q), "DELETE FROM") {
-		c.fixture.mark("ack", c.fixture.replica)
-		c.fixture.block("cleanup")
+		c.fixture.beforeCleanupAck()
 	}
 }
 func (c crashAckConn) ExecContext(ctx context.Context, q string, args []driver.NamedValue) (driver.Result, error) {

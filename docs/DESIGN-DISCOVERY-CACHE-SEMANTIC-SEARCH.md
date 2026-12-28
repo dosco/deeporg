@@ -10,7 +10,7 @@
 - Start GraphJin Service from a complete, validated schema snapshot instead of
   repeating large database discovery on every warm start.
 - Coordinate discovery and document embedding once across horizontally scaled
-  replicas without putting schema metadata or vectors in Redis.
+  replicas using validated bundles in Redis or Valkey.
 - Improve catalog recall for business-language searches while keeping exact
   identifiers, visibility policy, filters, and real metadata relationships
   authoritative.
@@ -23,14 +23,14 @@
 
 - Vector database or approximate-nearest-neighbor graph.
 - One vector per column.
-- Redis vector or schema storage.
+- Running vector search in Redis.
 - Persisted query embeddings.
 - Vector-inferred joins.
 - A behavior change for direct embedded users of `core.NewGraphJin`.
 
 ## Ownership boundary
 
-The service owns Ax, Redis coordination, filesystem generations, and query
+The service owns Ax, Redis coordination, in-memory generations, and query
 embedding calls. Core owns schema reconstruction, catalog visibility and
 filtering, lexical postings, generic candidate fusion, sorting, and pagination.
 
@@ -38,9 +38,9 @@ The service sends `CatalogCandidateHint` values to
 `CatalogSnapshot.QueryResultWithHints`. Core does not import Ax and the existing
 `CatalogSnapshot.QueryResult` API remains unchanged.
 
-## Filesystem layout
+## Runtime cache layout
 
-The configured `discovery_cache.path` contains immutable data:
+The configured `discovery_cache.path` names a prefix in the service’s in-memory asset store. It has this layout.
 
 ```text
 .graphjin/discovery/
@@ -65,8 +65,7 @@ fallback; it is not the full-fidelity cache format.
 Files are written before their manifest. Loaders verify format version,
 generation identity, fingerprint, size, SHA-256 checksum, source-to-snapshot
 coverage, vector count, and vector offsets. Activation receipts are written
-only for successfully activated generations. A filesystem implementation that
-does not support deletion safely retains older immutable generations.
+only for successfully activated generations. Builders and followers prune retired generations from memory after activation.
 
 ## Discovery generation lifecycle
 
@@ -80,7 +79,7 @@ does not support deletion safely retains older immutable generations.
 5. Require the cache-loaded catalog revision to equal the live catalog
    revision.
 6. Write the discovery manifest last.
-7. Activate under a local lock or fenced Redis lease, then write the durable
+7. Activate under a local lock or fenced Redis lease, then write the local
    activation receipt.
 8. Atomically reload the stable service `GraphJin` pointer from the activated
    snapshot directory and notify semantic indexing of the catalog change.
@@ -92,14 +91,13 @@ activated as a new generation.
 
 ### Single process
 
-An absent `redis.url` is a supported operating mode. Process-local discovery
+The service can run without a Redis or queue endpoint. Process-local discovery
 and semantic mutexes ensure only one builder runs inside the service process.
-Durable generations still live on the configured filesystem, so warm startup
-and incremental semantic reuse work normally.
+A running instance can reuse snapshots and embeddings. A fresh process without Redis starts with an empty cache.
 
 ### Horizontal deployment
 
-Multiple replicas require Redis plus a shared read-after-write filesystem.
+Multiple replicas share Redis or Valkey and use separate in-memory caches.
 Discovery and semantic scopes have separate leases, fencing counters, active
 generation keys, status, dirty counters, and PubSub event channels. The
 discovery Redis prefix also includes the config fingerprint, preventing
@@ -109,9 +107,13 @@ Leases are renewed during long builds. Activation is a Redis script that
 requires the current lease value, advances the active ID, stores status, and
 publishes the generation. A stale writer whose lease was lost cannot activate.
 
-Redis contains coordination state only. Followers load the activated generation
-from the shared filesystem and never receive schema or vector payloads over
-PubSub.
+Each active generation occupies one Redis hash per configuration. The builder
+writes files in 1 MiB chunks under a staging key with a five-minute expiry.
+Fenced activation atomically renames the staged hash, removes its expiry and
+publishes the generation ID. Readers include the ID in every field name, check
+the configuration fingerprint, lengths and hashes, and save the manifest
+last. PubSub carries the ID. The prior valid local generation remains usable
+if a transfer fails.
 
 ## Startup and failure matrix
 
@@ -121,9 +123,9 @@ PubSub.
 | No Redis configured, valid cache | Start cache-first; local background refresh is enabled. |
 | Redis available, no cache | One fenced builder discovers; followers subscribe and poll up to `startup_wait`. |
 | Redis available, valid cache | Start immediately; one lease holder refreshes in the background. |
-| Redis unavailable, valid cache | Start stale/degraded from filesystem and suspend coordinated rebuilding. |
+| Redis unavailable, valid cache | Continue using the last validated in-memory generation. |
 | Redis unavailable, no cache | Fail after `startup_wait` to prevent a discovery stampede. |
-| Redis active ID missing on one replica | Keep the prior generation, report degraded status, and do not rebuild locally. |
+| Redis active ID missing on one replica | Fetch the active bundle, or retain the prior valid generation on error. A cold builder can replace a missing bundle under the lease. |
 | Corrupt or partial generation | Ignore it; only a checksum-valid activated generation can load. |
 
 Explicit reload and schema-affecting config changes use the same coordinated
@@ -256,7 +258,7 @@ The main regression suites are:
 
 They cover full snapshot round trips, cache-first reloads, lexical candidate
 postings, no-Redis single-node operation, cold and warm Redis coordination,
-fencing, Redis outages, missing shared files, corrupt generations, semantic
+fencing, Redis outages, missing Redis bundles, corrupt generations, semantic
 handoff, dimension validation, batch bounds and cancellation, incremental
 reuse, stale-document removal, query LRU behavior, visibility-safe relationship
 paths, hybrid retrieval fixtures, and lexical fallback.
@@ -277,8 +279,7 @@ examples/coffee-roastery/scripts/semantic-smoke.sh
 It starts the real coffee-roastery service and MCP transport first with lexical
 search and then with semantic search, compares ranks for business-language
 queries, checks a real foreign-key path, checks an unrelated-query control,
-and restarts from the same isolated filesystem generation to prove warm
-startup performs no document embeddings. The default deterministic Ax-
+and checks warm reuse. Cross-process reuse requires a Redis or Valkey endpoint. The default deterministic Ax-
 compatible endpoint makes this repeatable in CI. It also runs the deterministic
 agent-only service-runtime coverage assertion. Add `--agent` to drive the real
 REST agent and Ax/Goja runtime through one private three-phrase coverage call,

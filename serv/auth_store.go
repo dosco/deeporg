@@ -167,12 +167,11 @@ func (s *graphjinService) openAuthStateStore(ctx context.Context) (authStateStor
 	return st, nil
 }
 
-func newAuthStoreRedis(ctx context.Context, url string) (*redis.Client, error) {
-	opts, err := redis.ParseURL(url)
+func newAuthStoreRedis(ctx context.Context, url string) (redis.UniversalClient, error) {
+	client, err := openRedisClient(url)
 	if err != nil {
 		return nil, err
 	}
-	client := redis.NewClient(opts)
 	pingCtx, cancel := context.WithTimeout(ctx, time.Second)
 	defer cancel()
 	if err := client.Ping(pingCtx).Err(); err != nil {
@@ -218,7 +217,7 @@ type sqlAuthStore struct {
 	// cache optionally fronts reads of records that never change after they
 	// are written (OAuth clients, refresh tokens). The store stays the source
 	// of truth; single-use records are never cached.
-	cache *redis.Client
+	cache redis.UniversalClient
 }
 
 type authStoreRow struct {

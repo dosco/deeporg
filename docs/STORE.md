@@ -1,6 +1,6 @@
 # Installation store operations
 
-DeepORG uses one installation database. See [startup settings](../CONFIG.md) for SQLite, PostgreSQL, MySQL and MariaDB.
+DeepORG uses one installation database. See [startup settings](../CONFIG.md) for SQLite, PostgreSQL, MySQL and MariaDB. Redis or Valkey coordinates background delivery when enabled. Run checkpoints and pending receipt cleanup live in the installation database.
 
 ## Picking a GraphQL entry point
 
@@ -60,9 +60,11 @@ var revisionIncrement = mustStoreRows(gql.Rows(revisionCols).
 - Use `Join`, `At` and `Ref` for comparisons between aliases, `Exists` for correlated predicates and `InsertFrom` for a write from a selection. See [workspace documents](../serv/store_workspace_documents.go).
 - `LockForUpdate` requires a transaction and a database with row locks. On SQLite acquire a write lock inside the transaction before reading shared state.
 
+- For a separate business database, insert the receipt in the same transaction as the authorized mutation. Use `exact` on both the verified step ID and proof during cleanup, even on case-insensitive tables. Pair it with `eq` on the ID so the database can use the existing index. See `chatMutation.execute` and `deleteChatReceipt`.
+
 ## Changing the schema
 
-Define tables with `ddl.Table` in `serv/internal/storeschema`. Register new groups in `schema.go` and list referenced tables before their dependents. The migration planner, the private GraphQL compiler and the typed-column generator all read this registry. `ddl.MigrationHistory()` provides the shared history table definition. Use `storeMigration` in `serv/store_ddl.go` to assemble the [fluent migration](GO.md#planning-database-migrations) and `migrateStore` to apply it.
+Define tables with `ddl.Table` in `serv/internal/storeschema`. Register new groups in `schema.go` and list referenced tables before their dependents. The migration planner, the private GraphQL compiler and the typed-column generator all read this registry. `ddl.MigrationHistory()` provides the shared history table definition. Use `storeMigration` in `serv/store_ddl.go` to assemble the [fluent migration](GO.md#planning-database-migrations) and `migrateStore` to apply it. Receipt provisioning uses only the receipt table's creation plan so a conflicting object in a business database stays untouched.
 
 [Backfills](../core/ddl/backfill.go) select batches in primary key order, then build a filtered `UpdateExpr` with one predicate group per key. The update checks the target for NULL again. Full batches reuse one compiled statement and the final partial batch binds only its own keys.
 
@@ -72,21 +74,31 @@ The planner inspects only the named tables. It checks physical types, defaults, 
 
 SQLite takes an immediate write transaction. PostgreSQL takes a transaction-scoped advisory lock. A crash before commit rolls back both schema and data changes on those backends. MySQL and MariaDB hold a session lock while applying the plan. Their DDL and completed batches can persist after interruption. Restart with the same definitions and migration IDs. Startup inspects the live schema, retries remaining NULL rows and verifies the result before marking completion. The lock serializes migrators. Application traffic can still conflict with a new constraint, so coordinate incompatible changes with writers and keep a tested backup.
 
-Run `go test ./cmd -run '^TestInstallationStoreBackends$' -count=1 -v` with Docker for all four backends. Run `go test ./core ./serv -run '^TestStoreGraphQL|^TestFluentStoreBoundary|^TestControlStore|^TestInstallationStore|^TestStoreMigrationSIGKILL' -count=1` for compiler, migration, concurrency and process recovery checks.
+Run `go test ./cmd -run '^TestInstallationStoreBackends$' -count=1 -v` with Docker for all four backends. Run `go test ./core ./serv -run '^TestStoreGraphQL|^TestFluentStoreBoundary|^TestControlStore|^TestInstallationStore|^TestStoreMigrationSIGKILL|^TestChatSIGKILL' -count=1` for compiler, migration, concurrency and process recovery checks.
 
 `TestStoreGraphQLDocuments` compiles fixed statements for the applicable databases. `TestFluentStoreBoundary` checks the private compiler entry points. These checks complement the upgrade and recovery tests below.
 
 ## Reproducing migration recovery checks
 
-The Build workflow runs the same migration and process recovery tests on SQLite, PostgreSQL 15, MySQL 8.0 and MariaDB 10.11. The three server backends also need local Docker. From the repository root, run
+The Build workflow runs the same migration and process recovery tests on SQLite, PostgreSQL 15, MySQL 8.0 and MariaDB 10.11. Install `redis-server` or `valkey-server` on your path. The three server backends also need local Docker. From the repository root, run
 
 ```sh
 for db in sqlite postgres mysql mariadb; do
   GJ_TEST_CHAT_DB="$db" go test -race -count=1 -parallel 3 -timeout 10m -v \
-    -run '^(TestInstallationStoreMigrations|TestStoreDefinitionComparison|TestStoreMigrationPlanning|TestStoreVersionedMigration|TestStoreMigrationSIGKILL)$' ./serv || exit 1
+    -run '^(TestChatSIGKILL|TestBackgroundTaskHandoff|TestInstallationStoreMigrations|TestStoreDefinitionComparison|TestStoreMigrationPlanning|TestStoreVersionedMigration|TestStoreMigrationSIGKILL)$' ./serv || exit 1
 done
 ```
 
 `TestInstallationStoreMigrations/config_revisions` checks version polling, source and rule ordering, empty lists, stale revisions and subsequent writes after an upgrade.
 
 The migration recovery test kills a child after adding a column, creating an index, updating the first batch of 260 legacy threads, and recording completion in four separate runs. It reopens each database and checks the committed state, two restarts, preserved indexes, unrelated data and a subsequent write by an older replica.
+
+## Chat recovery checks
+
+The `live-lead`, `live-worker` and `live-cleanup` cases start three service processes before submitting the HTTP request. The processes have separate working directories and runtime caches. Redis uses TCP. Only the SQLite case shares database files. The harness scripts model decisions and records progress separately from the queue. It kills the lead after a worker finishes, the worker after the source commits, or the cleanup consumer between the destination delete and its acknowledgement. No process starts after the kill. Both survivors must replay the same answer, with one order, one assistant message and one completion event. To run these cases alone, use `GJ_TEST_CHAT_DB=postgres go test -race -count=1 -v -run '^TestChatSIGKILL$/^live-' ./serv`.
+
+The `remote-worker` and `worker-kill` scenarios run a producer with zero consumers, a separate worker and a replacement process. They kill the producer after a completed delegate or kill the delegate after the source transaction commits. `TestBackgroundTaskHandoff` also exercises watch scheduling, stale claim recovery, late settlement, approval reconciliation and a routine takeover between services with separate caches.
+
+For one chat crash scenario, use `GJ_TEST_CHAT_DB=mysql go test -race -count=1 -v -run '^TestChatSIGKILL$/^cleanup$' ./serv`. An explicit backend requires the queue server. Without `GJ_TEST_CHAT_DB`, ordinary package tests use SQLite and skip the process tests if Redis and Valkey are both absent.
+
+The restart cases create isolated databases and a local queue. The test kills the first replica at a known point, inspects the committed rows, and starts a second replica. It checks that the order was written once, completed worker results survive, and the reconnecting client sees one terminal event. Missing or mismatched receipts must stop replay. The cleanup scenario kills the first replica after the source receipt is deleted and before the installation store acknowledges it. The replacement must finish cleanup without calling the model again.

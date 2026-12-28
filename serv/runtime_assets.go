@@ -37,13 +37,25 @@ func (a *runtimeAssets) List(name string) ([]string, error) {
 	defer a.mu.RUnlock()
 	return a.values.List(name)
 }
+func (a *runtimeAssets) Delete(name string) error {
+	return a.store(name, nil, true)
+}
+
 func (a *runtimeAssets) Put(name string, data []byte) error {
+	return a.store(name, data, false)
+}
+
+func (a *runtimeAssets) store(name string, data []byte, remove bool) error {
 	key := artifactFSKey(name)
 	if strings.HasPrefix(key, "/queries/") || strings.HasPrefix(key, "/workflows/") || strings.HasPrefix(key, "/specs/") {
 		return fs.ErrPermission
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	if remove {
+		delete(a.values.data, key)
+		return nil
+	}
 	if a.values.data == nil {
 		a.values.data = map[string][]byte{}
 	}

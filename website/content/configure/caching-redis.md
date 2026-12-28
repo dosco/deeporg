@@ -36,17 +36,17 @@ redis:
 
 Redis is useful when multiple DeepORG instances need shared cache state.
 
-`redis.url` has two distinct jobs when the related features are enabled:
+Replicas can use the same Redis or Valkey endpoint for cached responses,
+background tasks and discovery. One instance publishes the active schema and
+semantic search index. Each replica checks the snapshot and keeps a copy
+in memory. A new replica can start without a shared directory.
 
-- It can store shared response-cache entries and invalidation state.
-- It coordinates discovery and semantic builders with leases, fencing tokens,
-  active generation IDs, progress, and PubSub notifications.
+When several replicas see the same stale response, one gets a short lease
+to refresh it. If that replica stops, a later request can trigger a fresh
+lookup after the lease expires. The query runs on the replica that received
+the request.
 
-Discovery snapshots and semantic vectors are never stored in Redis. They stay
-under `discovery_cache.path`. A horizontally scaled deployment therefore needs
-both Redis and a shared read-after-write filesystem. A single DeepORG process
-does not need Redis for discovery or semantic search; it uses in-process
-coordination.
+A single DeepORG process can run discovery and semantic search without Redis.
 
 See [Discovery Cache And Semantic Search](/configure/discovery-semantic-search/)
 for cold and warm startup behavior and the Redis outage matrix.

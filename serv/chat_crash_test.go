@@ -22,29 +22,36 @@ import (
 	"github.com/dosco/graphjin/core/v4"
 	"github.com/dosco/graphjin/serv/v4/internal/mcpcompat/mcp"
 	"github.com/dosco/graphjin/serv/v4/internal/testredis"
+	"github.com/redis/go-redis/v9"
 	"modernc.org/sqlite"
 )
 
 // The child uses the HTTP chat handler, Ax lead, service GraphQL runtime and
 // background dispatch loops. Only the model decisions and crash timing are scripted.
 type crashFixture struct {
-	t                    *testing.T
-	dir, replica, window string
+	t               *testing.T
+	events          redis.UniversalClient
+	replica, window string
 }
 
-func (f crashFixture) mark(name, value string) {
+// The parent observes boundaries over TCP. No child reads another process's
+// files or uses the test signals to recover work.
+func (f crashFixture) mark(name, value string) int64 {
 	f.t.Helper()
-	fp, err := os.OpenFile(filepath.Join(f.dir, name), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0600)
+	n, err := f.events.RPush(context.Background(), "test:"+name, value).Result()
 	if err != nil {
-		f.t.Fatal(err)
+		f.t.Errorf("record %s: %v", name, err)
 	}
-	if _, err = fmt.Fprintln(fp, value); err != nil {
-		f.t.Fatal(err)
-	}
-	if err = fp.Close(); err != nil {
-		f.t.Fatal(err)
+	return n
+}
+
+func (f crashFixture) beforeCleanupAck() {
+	if f.mark("ack", f.replica) == 1 {
+		f.mark("kill", f.window)
+		select {}
 	}
 }
+
 func (f crashFixture) block(window string) {
 	if f.replica == "A" && strings.TrimPrefix(f.window, "mcp-") == window {
 		f.mark("kill", f.window)
@@ -63,6 +70,7 @@ func (m *crashModel) Chat(ctx context.Context, req, opts map[string]ax.Value) (a
 	if m.calls == 2 {
 		m.block("completed-worker")
 		m.block("remote-worker")
+		m.block("live-lead")
 	}
 	m.mark("model", m.replica)
 	return m.leadModelClient.Chat(ctx, req, opts)
@@ -90,7 +98,7 @@ func (d crashDestination) ExecuteGraphQL(ctx context.Context, args map[string]an
 		// hasn't returned to the checkpoint writer yet.
 		raw, _ := json.Marshal(result)
 		d.mark("original", string(raw))
-		if d.replica == "W" && d.window == "worker-kill" {
+		if d.window == "live-worker" || (d.replica == "W" && d.window == "worker-kill") {
 			d.mark("kill", d.window)
 			select {}
 		}
@@ -124,7 +132,7 @@ func (w crashWorker) Run(ctx context.Context, req gjagent.Request) (gjagent.Resp
 	if !strings.Contains(string(raw), "booked") {
 		return gjagent.Response{}, fmt.Errorf("write returned %s", raw)
 	}
-	if w.replica == "B" {
+	if w.replica == "B" || w.window == "live-worker" {
 		w.mark("recovered", string(raw))
 	}
 	w.block("completed-write")
@@ -133,24 +141,29 @@ func (w crashWorker) Run(ctx context.Context, req gjagent.Request) (gjagent.Resp
 
 func TestChatCrashReplica(t *testing.T) {
 	dir := os.Getenv("GJ_TEST_CHAT_DIR")
-	if dir == "" {
+	if os.Getenv("GJ_TEST_CHAT_REPLICA") == "" {
 		t.Skip("subprocess of TestChatSIGKILL")
 	}
-	f := crashFixture{t, dir, os.Getenv("GJ_TEST_CHAT_REPLICA"), os.Getenv("GJ_TEST_CHAT_WINDOW")}
+	events, err := openRedisClient(os.Getenv("DEEPORG_TASK_QUEUE_URL"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer events.Close()
+	f := crashFixture{t, events, os.Getenv("GJ_TEST_CHAT_REPLICA"), os.Getenv("GJ_TEST_CHAT_WINDOW")}
 	server := testStoreServer{kind: os.Getenv("GJ_TEST_CHAT_DB"), addr: os.Getenv("GJ_TEST_CHAT_ADDR")}
 	d := server.databases(dir, f.window)
-	if f.window == "cleanup" && d.kind == "sqlite" {
+	cleanup := f.window == "cleanup" || f.window == "live-cleanup"
+	if cleanup && d.kind == "sqlite" {
 		// Pause the acknowledgement inside SQLite. The destination delete
 		// has committed and this transaction will roll back on SIGKILL.
 		sqlite.MustRegisterScalarFunction("cleanup_boundary", 0, func(*sqlite.FunctionContext, []driver.Value) (driver.Value, error) {
-			f.mark("ack", f.replica)
-			f.block("cleanup")
+			f.beforeCleanupAck()
 			return int64(1), nil
 		})
 	}
 	dsn := d.dsn(d.store, false)
 	db := d.open(t, dsn)
-	if f.window == "cleanup" && d.kind != "sqlite" {
+	if cleanup && d.kind != "sqlite" {
 		db = sql.OpenDB(crashAckConnector{db.Driver(), dsn, f})
 		defer db.Close()
 	}
@@ -170,7 +183,9 @@ func TestChatCrashReplica(t *testing.T) {
 		}
 		c.ReviewDelegations = []ReviewDelegation{{UserID: "sales", Role: "analyst"}}
 	})
-	var err error
+	if err := s.initFS(); err != nil {
+		t.Fatal(err)
+	}
 	s.dispatch, err = configuredTaskDispatch(s.conf())
 	if err != nil {
 		t.Fatal(err)
@@ -179,7 +194,7 @@ func TestChatCrashReplica(t *testing.T) {
 	if err := s.initArtifactsBeforeCore(); err != nil {
 		t.Fatal(err)
 	}
-	if f.window == "cleanup" && f.replica == "A" && d.kind == "sqlite" {
+	if cleanup && f.replica == "A" && d.kind == "sqlite" {
 		if _, err := db.Exec("CREATE TRIGGER pause_ack BEFORE DELETE ON _graphjin_chat_receipt_cleanup BEGIN SELECT cleanup_boundary(); END"); err != nil {
 			t.Fatal(err)
 		}
@@ -250,33 +265,38 @@ func TestChatCrashReplica(t *testing.T) {
 	if f.replica == "W" {
 		f.mark("worker-ready", "W")
 	}
-	if f.replica == "B" {
+	if f.replica == "B" || strings.HasPrefix(f.window, "live-") {
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { hs.AgentRuns(nil).ServeHTTP(w, r.WithContext(owner)) }))
 		defer server.Close()
-		f.mark("ready", server.URL)
+		f.mark("ready-"+f.replica, server.URL)
 	}
 	select {}
 }
 
 func TestChatSIGKILL(t *testing.T) {
 	server := startTestStoreServer(t)
-	startQueue := testredis.Start
-	if os.Getenv("GJ_TEST_CHAT_DB") != "" {
-		startQueue = testredis.Require
-	}
-	for _, window := range []string{"remote-worker", "worker-kill", "completed-worker", "completed-write", "unconfirmed-write", "interrupted-read", "mcp-completed-worker", "source-receipt", "store-receipt", "wrong-receipt", "missing-receipt", "cleanup"} {
+	for _, window := range []string{"live-lead", "live-worker", "live-cleanup", "remote-worker", "worker-kill", "completed-worker", "completed-write", "unconfirmed-write", "interrupted-read", "mcp-completed-worker", "source-receipt", "store-receipt", "wrong-receipt", "missing-receipt", "cleanup"} {
 		t.Run(window, func(t *testing.T) {
 			t.Parallel()
-			rc := startQueue(t)
+			rc := testredis.StartTCP(t, os.Getenv("GJ_TEST_CHAT_DB") != "")
+			live := strings.HasPrefix(window, "live-")
+			cleanup := window == "cleanup" || window == "live-cleanup"
 			dir := t.TempDir()
 			d := server.databases(dir, window)
 			db, business := d.provision(t, window)
 			logPath := filepath.Join(dir, "replicas.log")
 			read := func(name string) string {
-				b, _ := os.ReadFile(filepath.Join(dir, name))
-				return strings.TrimSpace(string(b))
+				if name == "replicas.log" {
+					b, _ := os.ReadFile(logPath)
+					return string(b)
+				}
+				items, err := rc.LRange(t.Context(), "test:"+name, 0, -1).Result()
+				if err != nil {
+					t.Fatal(err)
+				}
+				return strings.Join(items, "\n")
 			}
-			// Both test binaries are killed before their race detector can
+			// Test binaries are killed before their race detector can
 			// set an exit status. Check their output after reaping them.
 			t.Cleanup(func() {
 				if log := read("replicas.log"); strings.Contains(log, "WARNING: DATA RACE") {
@@ -285,7 +305,7 @@ func TestChatSIGKILL(t *testing.T) {
 			})
 			wait := func(what string, done func() bool) {
 				t.Helper()
-				limit := time.Now().Add(35 * time.Second)
+				limit := time.Now().Add(50 * time.Second)
 				for !done() {
 					if time.Now().After(limit) {
 						t.Fatalf("timed out awaiting %s\n%s", what, read("replicas.log"))
@@ -301,14 +321,21 @@ func TestChatSIGKILL(t *testing.T) {
 					t.Fatal(err)
 				}
 				cmd := exec.Command(os.Args[0], "-test.run=^TestChatCrashReplica$", "-test.v")
+				cmd.Dir = t.TempDir()
+				dbDir := ""
+				if server.kind == "sqlite" {
+					dbDir = dir // Only SQLite needs the database files themselves.
+				}
 				cmd.Env = append(os.Environ(),
 					"GJ_TEST_CHAT_DB="+server.kind, "GJ_TEST_CHAT_ADDR="+server.addr,
-					"GJ_TEST_CHAT_DIR="+dir, "GJ_TEST_CHAT_REPLICA="+replica, "GJ_TEST_CHAT_WINDOW="+window,
-					"DEEPORG_TASK_QUEUE=crash", "DEEPORG_TASK_QUEUE_URL=unix://"+rc.Options().Addr,
+					"GJ_TEST_CHAT_DIR="+dbDir, "GJ_TEST_CHAT_REPLICA="+replica, "GJ_TEST_CHAT_WINDOW="+window,
+					"DEEPORG_TASK_QUEUE=crash", "DEEPORG_TASK_QUEUE_URL=redis://:"+rc.Options().Password+"@"+rc.Options().Addr,
 					"DEEPORG_TASK_QUEUE_TARGET=", "DEEPORG_TASK_QUEUE_WORKERS=1",
 					"DEEPORG_TASK_QUEUE_HTTP_KEY=", "DEEPORG_REDIS_CLUSTER=false",
 				)
-				if remote && replica == "A" {
+				// In the live-worker case the lead must survive the worker
+				// crash. Both B and C compete for the delegate.
+				if (remote || window == "live-worker") && replica == "A" {
 					cmd.Env = append(cmd.Env, "DEEPORG_TASK_QUEUE_WORKERS=0")
 				}
 				cmd.Stdout, cmd.Stderr = log, log
@@ -327,6 +354,17 @@ func TestChatSIGKILL(t *testing.T) {
 			a := start("A")
 			wait("first replica", func() bool { return len(strings.Fields(read("endpoint"))) == 2 })
 			var w *exec.Cmd
+			replicas := map[string]*exec.Cmd{"A": a}
+			if live {
+				// Never start a process after the kill. Both surviving peers
+				// must be able to replay the final result from the store.
+				for _, name := range []string{"B", "C"} {
+					replicas[name] = start(name)
+				}
+				wait("three active replicas", func() bool {
+					return read("ready-A") != "" && read("ready-B") != "" && read("ready-C") != ""
+				})
+			}
 			if remote {
 				w = start("W")
 				wait("separate worker", func() bool { return read("worker-ready") == "W" })
@@ -365,7 +403,7 @@ func TestChatSIGKILL(t *testing.T) {
 			wait("crash boundary", func() bool {
 				select {
 				case got := <-reply:
-					if window == "cleanup" && strings.Contains(got, "Booked one order.") {
+					if cleanup && strings.Contains(got, "Booked one order.") {
 						return read("kill") == window
 					}
 					t.Fatalf("turn returned before crash: %.1800s\n%s", got, read("replicas.log"))
@@ -382,15 +420,25 @@ func TestChatSIGKILL(t *testing.T) {
 					t.Fatal("replica survived SIGKILL")
 				}
 			}
+			victim := "A"
+			if window == "live-worker" {
+				victim = read("destination")
+			} else if window == "live-cleanup" {
+				victim = read("ack")
+			}
+			if replicas[victim] == nil || (window == "live-worker" && victim == "A") {
+				t.Fatalf("expected one writer, got %q", victim)
+			}
 			if window != "worker-kill" {
-				kill(a)
+				kill(replicas[victim])
+				delete(replicas, victim)
 			}
 			if remote {
 				kill(w)
 			}
 			var runID string
 			var orders int
-			if window == "cleanup" {
+			if cleanup {
 				var ready, remaining int
 				if err := db.QueryRow(d.query("SELECT run_id,ready FROM {chat_receipt_cleanup}")).Scan(&runID, &ready); err != nil || ready != 1 {
 					t.Fatalf("cleanup intent at kill: ready=%d error=%v", ready, err)
@@ -408,7 +456,7 @@ func TestChatSIGKILL(t *testing.T) {
 			if err := business.QueryRow("SELECT count(*) FROM sales_orders WHERE status='booked'").Scan(&orders); err != nil || orders != 1 {
 				t.Fatalf("committed orders at kill = %d (%v)", orders, err)
 			}
-			if window == "source-receipt" || window == "wrong-receipt" || window == "missing-receipt" {
+			if window == "source-receipt" || window == "wrong-receipt" || window == "missing-receipt" || (live && !cleanup) {
 				var receipts int
 				if err := business.QueryRow(d.query("SELECT count(*) FROM {chat_receipts}")).Scan(&receipts); err != nil || receipts != 1 {
 					t.Fatalf("destination receipts at kill = %d (%v)", receipts, err)
@@ -424,8 +472,10 @@ func TestChatSIGKILL(t *testing.T) {
 					}
 				}
 			}
-			start("B")
-			wait("replacement HTTP endpoint", func() bool { return read("ready") != "" })
+			if !live {
+				replicas = map[string]*exec.Cmd{"B": start("B")}
+				wait("replacement HTTP endpoint", func() bool { return read("ready-B") != "" })
+			}
 			var status, reason string
 			wait("second replica to settle "+runID, func() bool {
 				err := db.QueryRow(d.query("SELECT status,error FROM {runs} WHERE id=?"), runID).Scan(&status, &reason)
@@ -438,15 +488,29 @@ func TestChatSIGKILL(t *testing.T) {
 			if remote {
 				writer = "W"
 			}
+			if live {
+				writer = read("destination")
+				if writer != "A" && writer != "B" && writer != "C" {
+					t.Fatalf("expected one destination call, got %q", writer)
+				}
+				t.Logf("killed %s, writer %s, workers %q, lead model %q", victim, writer, read("worker"), read("model"))
+				if window == "live-lead" && !strings.ContainsAny(read("model"), "BC") {
+					t.Error("no survivor resumed the lead")
+				}
+			}
 			wantWorker := writer
-			if window == "cleanup" || window == "source-receipt" || window == "completed-write" {
+			if window == "cleanup" || window == "source-receipt" || window == "completed-write" || live {
 				wait("receipt cleanup", func() bool {
 					var count int
 					return db.QueryRow(d.query("SELECT count(*) FROM {chat_receipt_cleanup}")).Scan(&count) == nil && count == 0 &&
 						business.QueryRow(d.query("SELECT count(*) FROM {chat_receipts}")).Scan(&count) == nil && count == 0
 				})
-				if window == "cleanup" && (read("ack") != "A\nB" || strings.Contains(read("model"), "B")) {
-					t.Fatalf("cleanup attempts %q model %q", read("ack"), read("model"))
+				if cleanup {
+					first, retry, ok := strings.Cut(read("ack"), "\n")
+					if !ok || first != victim || replicas[retry] == nil || strings.ContainsAny(read("model"), "BC") {
+						t.Fatalf("cleanup attempts %q model %q", read("ack"), read("model"))
+					}
+					t.Logf("cleanup resumed on %s after killing %s during acknowledgement", retry, first)
 				}
 			}
 			if window == "wrong-receipt" {
@@ -455,8 +519,15 @@ func TestChatSIGKILL(t *testing.T) {
 					t.Fatalf("mismatched receipt changed: %q (%v)", proof, err)
 				}
 			}
-			if window == "completed-write" || window == "store-receipt" || window == "source-receipt" || window == "worker-kill" {
+			if window == "completed-write" || window == "store-receipt" || window == "source-receipt" || window == "worker-kill" || window == "live-worker" {
 				wantWorker = writer + "\nB"
+				if live {
+					_, retry, ok := strings.Cut(read("worker"), "\n")
+					if !ok || replicas[retry] == nil {
+						t.Fatalf("expected one surviving worker to recover, got %q", read("worker"))
+					}
+					wantWorker = writer + "\n" + retry
+				}
 				if read("original") == "" || read("original") != read("recovered") {
 					t.Errorf("original result %q, recovered %q", read("original"), read("recovered"))
 				}
@@ -490,14 +561,16 @@ func TestChatSIGKILL(t *testing.T) {
 				t.Errorf("settled state %q reason %q; model calls %q\n%s", status, reason, read("model"), read("replicas.log"))
 			}
 			client := http.Client{Timeout: 4 * time.Second}
-			res, err := client.Get(read("ready") + routeAgentRuns + runID + "/events")
-			if err != nil {
-				t.Fatal(err)
-			}
-			events, readErr := io.ReadAll(res.Body)
-			_ = res.Body.Close()
-			if res.StatusCode != http.StatusOK || readErr != nil || strings.Count(string(events), "event: complete") != 1 || !strings.Contains(string(events), wantAnswer) {
-				t.Errorf("reconnected stream: %d %.700s %v", res.StatusCode, events, readErr)
+			for name := range replicas {
+				res, err := client.Get(read("ready-"+name) + routeAgentRuns + runID + "/events")
+				if err != nil {
+					t.Fatal(err)
+				}
+				events, readErr := io.ReadAll(res.Body)
+				_ = res.Body.Close()
+				if res.StatusCode != http.StatusOK || readErr != nil || strings.Count(string(events), "event: complete") != 1 || !strings.Contains(string(events), wantAnswer) {
+					t.Errorf("reconnected stream: %d %.700s %v", res.StatusCode, events, readErr)
+				}
 			}
 			var total, assistants, completed int
 			var answer string

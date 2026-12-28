@@ -3,6 +3,9 @@ package testredis
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -14,17 +17,25 @@ import (
 
 func Start(t *testing.T) *redis.Client {
 	t.Helper()
-	return start(t, false)
+	return start(t, false, false)
 }
 
 // Require starts an isolated server and fails if no local binary is installed.
 // Use it for dedicated integration runs where skipping would hide a setup error.
 func Require(t *testing.T) *redis.Client {
 	t.Helper()
-	return start(t, true)
+	return start(t, true, false)
 }
 
-func start(t *testing.T, required bool) *redis.Client {
+// StartTCP lets replicas use separate working directories without a shared
+// socket. A unique credential also prevents using an unrelated Redis if
+// another process grabs the chosen port before our server starts.
+func StartTCP(t *testing.T, required bool) *redis.Client {
+	t.Helper()
+	return start(t, required, true)
+}
+
+func start(t *testing.T, required, tcp bool) *redis.Client {
 	t.Helper()
 	binary, err := exec.LookPath("redis-server")
 	if err != nil {
@@ -42,13 +53,22 @@ func start(t *testing.T, required bool) *redis.Client {
 	}
 	t.Cleanup(func() { _ = os.RemoveAll(dir) })
 	socket := filepath.Join(dir, "redis.sock")
-	cmd := exec.Command(binary,
-		"--port", "0",
-		"--unixsocket", socket,
-		"--unixsocketperm", "700",
-		"--save", "",
-		"--appendonly", "no",
-	)
+	opts := &redis.Options{Network: "unix", Addr: socket}
+	listen := []string{"--port", "0", "--unixsocket", socket, "--unixsocketperm", "700"}
+	if tcp {
+		reserved, err := net.Listen("tcp4", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		opts.Network, opts.Addr = "tcp", reserved.Addr().String()
+		_, port, _ := net.SplitHostPort(opts.Addr)
+		var key [24]byte
+		rand.Read(key[:])
+		opts.Password = hex.EncodeToString(key[:])
+		listen = []string{"--bind", "127.0.0.1", "--port", port, "--requirepass", opts.Password}
+		_ = reserved.Close()
+	}
+	cmd := exec.Command(binary, append(listen, "--dir", dir, "--save", "", "--appendonly", "no")...)
 	if err := cmd.Start(); err != nil {
 		t.Fatalf("start Redis: %v", err)
 	}
@@ -56,7 +76,7 @@ func start(t *testing.T, required bool) *redis.Client {
 		_ = cmd.Process.Kill()
 		_ = cmd.Wait()
 	})
-	client := redis.NewClient(&redis.Options{Network: "unix", Addr: socket})
+	client := redis.NewClient(opts)
 	deadline := time.Now().Add(3 * time.Second)
 	for {
 		ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)

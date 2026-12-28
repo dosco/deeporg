@@ -1,14 +1,13 @@
 ---
 title: "Discovery Cache And Semantic Search"
-description: "Start from durable schema generations, coordinate refreshes across replicas, and add Ax-backed semantic recall to catalog search."
+description: "Learn how DeepORG instances share schema updates and reuse embeddings for catalog search."
 nav_group: "configure"
 doc_kind: "reference"
 weight: 45
 ---
 
-DeepORG Service can persist database discovery as immutable filesystem
-generations and use an optional Ax embedding index to improve catalog recall.
-The two features are related but independent:
+DeepORG keeps a snapshot of your database schema in memory. You can also
+enable a search index that helps people find tables using everyday language.
 
 - The discovery cache is enabled by default and shortens warm startup.
 - Semantic search is opt-in and augments the existing lexical catalog search.
@@ -46,10 +45,10 @@ discovery cache, semantic index, manifest, or Redis.
 | Field | Default | Meaning |
 | --- | --- | --- |
 | `enabled` | `true` | Use service-owned cache-first discovery. Set `false` to retain the previous service live-first behavior. |
-| `path` | `.graphjin/discovery` | Filesystem location for immutable discovery and semantic generations. |
+| `path` | `.graphjin/discovery` | This prefix groups snapshots and indexes in memory. |
 | `refresh_interval` | `5m` | How often the service checks for a changed live schema in the background. |
 | `startup_wait` | `2m` | Maximum cold-start or explicit-refresh wait for another replica's activation. |
-| `retain_generations` | `2` | Number of valid activated generations to retain when the filesystem supports deletion. |
+| `retain_generations` | `2` | Each instance keeps this many generations in memory per configuration. |
 
 ### Semantic fields
 
@@ -70,10 +69,10 @@ silently storing larger vectors.
 
 | Situation | Behavior |
 | --- | --- |
-| Single process, no cache | The process discovers the live databases, validates the result, activates the first filesystem generation, and starts. Redis is not required. |
-| Single process, warm cache | DeepORG loads the filesystem generation immediately and refreshes it in the background using in-process coordination. |
-| Multiple replicas, no cache | Redis grants one fenced discovery lease. Followers subscribe and poll until that builder activates the shared-filesystem generation or `startup_wait` expires. |
-| Multiple replicas, warm cache | Every replica starts from the shared filesystem immediately. One lease holder checks for changes in the background. |
+| Single process, no cache | The process discovers the live databases, validates the schema and keeps a snapshot in memory. Redis is not required. |
+| Single process, warm cache | A running process can reuse its snapshot and refresh it in the background. |
+| Multiple replicas, no cache | Redis grants one fenced discovery lease. Followers subscribe and poll until that builder publishes the new generation in Redis or `startup_wait` expires. |
+| Multiple replicas, warm cache | New replicas can load the validated snapshot from Redis. One lease holder checks for changes in the background. |
 | Explicit schema reload | The reload uses the same coordinated generation path and waits for activation. |
 | Schema-affecting config change | Coordination moves to a secret-free config fingerprint and replicas converge on its validated generation. |
 
@@ -90,29 +89,21 @@ but redacts credentials and raw connection secrets.
 
 ## Single process versus horizontal deployment
 
-Redis is optional for one DeepORG process. Discovery and semantic builders use
-process-local locks, while all durable data still goes to
-`discovery_cache.path`.
+One DeepORG process can discover your schema and build the index without
+Redis. When you restart that process, it starts with an empty cache.
 
-Horizontal deployments require both:
+For multiple replicas, configure the same Redis or Valkey endpoint on each
+instance. One instance builds a snapshot and publishes it to Redis along with
+the search index when enabled. A new instance checks the file sizes and
+checksums before using its copy in memory. You can leave
+`discovery_cache.path` at its default. You do not need a shared directory.
 
-1. `redis.url`, for leases, fencing tokens, active IDs, progress, and PubSub.
-2. A shared read-after-write filesystem mounted at the same
-   `discovery_cache.path` on every replica.
+### What happens if Redis is unavailable
 
-Redis does not store schema metadata, document maps, or vectors. A replica that
-receives an active generation ID it cannot read keeps its previous generation,
-logs degraded status, and does not independently rebuild around the missing
-shared file.
-
-### Redis outage behavior
-
-- With a valid filesystem generation, DeepORG starts from it in degraded mode
-  and suspends coordinated rebuilding until Redis is available again.
-- Without a valid generation, startup fails after `startup_wait`. This prevents
-  every replica from independently discovering the same large database.
-- If Redis is not configured at all, DeepORG treats the deployment as
-  single-process and uses local coordination normally; that is not an outage.
+A running instance can keep using its last validated snapshot. A new instance
+needs Redis to coordinate discovery when you have configured it. If it cannot
+acquire a lease or load a snapshot, startup fails. This prevents all instances
+from querying the same database for its schema at once.
 
 ## What the semantic index stores
 
@@ -130,7 +121,7 @@ documents from the shared catalog:
 Caller-owned artifacts, query/workflow bodies, evidence payloads, examples
 containing values, configuration values, and secrets remain lexical-only.
 
-The persisted index contains normalized float32 vectors and a compact document
+The index contains normalized float32 vectors and a compact document
 map with hashes, kinds, target card IDs, member columns, and vector offsets. It
 does not need to retain the original document text.
 
@@ -138,7 +129,7 @@ For a catalog with 1,000 tables and 300 columns per table, the upper bound is
 about twelve documents per table: roughly 12,000 vectors instead of 300,000.
 At `tiny`, the raw vectors are approximately 6 MB. The initial build is about
 188 batches of 64 documents, with at most two embedding requests in flight.
-Warm startup makes no document-embedding calls.
+An instance that loads a matching index can reuse its embeddings.
 
 ## Incremental indexing and model changes
 
@@ -260,9 +251,9 @@ examples/coffee-roastery/scripts/semantic-smoke.sh --agent
 
 The default run uses a deterministic OpenAI-compatible fixture, so it needs no
 provider key. It proves the Ax request path, strict `tiny` dimensions,
-filesystem generation handoff, hybrid rank fusion, relationship BFS,
+schema discovery, hybrid rank fusion, relationship searches,
 explanations, exact-identifier bypass, low-confidence fallback, bounded cold
-build batches, zero embedding calls on warm startup, and the agent-only service
+build batches and the agent-only service
 runtime coverage path (three phrases in one embedding request). With `--agent`,
 it also proves the REST agent uses one adaptive coverage call, batches only
 uncached query phrases, inspects returned card ids, and accepts only catalog
@@ -293,9 +284,9 @@ use the live model agent suite to evaluate a production model's judgment.
   cost are acceptable for the deployment.
 - Use `tiny` first unless retrieval tests demonstrate that more dimensions are
   needed.
-- Mount a shared read-after-write cache path before scaling beyond one replica.
-- Configure Redis before scaling; it is collaboration state, not vector
-  storage.
+- Give each instance enough memory for its own cache.
+- Limit Redis access to trusted instances and allow room for the active
+  generation and its replacement.
 - Preserve at least two generations so a previously activated valid snapshot
   remains available during refreshes.
 - Investigate `discovery cache degraded` and semantic fallback warnings in the

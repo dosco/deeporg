@@ -79,14 +79,10 @@ MCP clients should prefer `query_catalog(search: "...")` for goal-driven discove
 
 ## Coordinated discovery and semantic recall
 
-The service starts from an immutable filesystem discovery generation. On a warm
-start it serves that generation immediately while one replica refreshes schema
-metadata in the background. In a horizontal deployment, mount
-`discovery_cache.path` on a shared read-after-write filesystem and configure
-Redis. Redis holds only leases, fencing tokens, active generation IDs, status,
-and notifications; schema snapshots and catalog indexes remain files.
-For a single DeepORG process Redis is optional: discovery and semantic builds
-use in-process coordination while retaining the same filesystem generations.
+DeepORG keeps a copy of the database schema in memory. When you run
+several instances, one refreshes the schema and search index in the background.
+It publishes the result to Redis or Valkey so new instances can load it
+without a shared directory. A single instance can do this work locally without Redis.
 
 ```yaml
 discovery_cache:

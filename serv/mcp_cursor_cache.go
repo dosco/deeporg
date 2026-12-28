@@ -36,23 +36,22 @@ const (
 
 // RedisCursorCache uses Redis for distributed cursor caching
 type RedisCursorCache struct {
-	client *redis.Client
+	client redis.UniversalClient
 	ttl    time.Duration
 }
 
 // NewRedisCursorCache creates a new Redis cursor cache
 func NewRedisCursorCache(redisURL string, ttl time.Duration) (*RedisCursorCache, error) {
-	opts, err := redis.ParseURL(redisURL)
+	client, err := openRedisClient(redisURL)
 	if err != nil {
 		return nil, fmt.Errorf("invalid redis URL: %w", err)
 	}
-
-	client := redis.NewClient(opts)
 
 	ctx, cancel := context.WithTimeout(context.Background(), cursorRedisTimeout)
 	defer cancel()
 
 	if err := client.Ping(ctx).Err(); err != nil {
+		_ = client.Close()
 		return nil, fmt.Errorf("redis connection failed: %w", err)
 	}
 
