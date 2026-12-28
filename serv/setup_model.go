@@ -29,7 +29,7 @@ var setupProviderRe = regexp.MustCompile(`^[a-z][a-z0-9-]{0,39}$`)
 
 // setupNeedsModel reports whether the built-in agent has no key to run with.
 func (s *graphjinService) setupNeedsModel() bool {
-	return s.storeBacked() && s.conf().agentEnabled() && !s.conf().Agent.APIKeyConfigured()
+	return s.storeBacked() && !s.conf().Agent.APIKeyConfigured()
 }
 
 type setupModelRequest struct {

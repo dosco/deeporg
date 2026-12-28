@@ -13,7 +13,7 @@ func newSQLiteMemoryService(t *testing.T) (*graphjinService, artifactControlPlan
 	t.Helper()
 	svc := newSQLiteThreadService(t)
 	svc.conf().Memory = MemoryConfig{Enabled: true, RecallLimit: 2, MaxPerOwner: 3}
-	svc.conf().Agent.Lead.Enabled = true
+
 	return svc, newArtifactControlPlane(svc)
 }
 

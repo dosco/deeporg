@@ -268,7 +268,7 @@ func TestReviewNativeConfig(t *testing.T) {
 
 func TestReviewNativeWatch(t *testing.T) {
 	db, s := newSQLiteWatchService(t, 2)
-	s.conf().Agent.Enabled = true
+
 	if err := s.fs.Put("/workflows/notify.js", []byte(`function main(input) { return {event: input.event.id}; }`)); err != nil {
 		t.Fatal(err)
 	}
@@ -277,7 +277,7 @@ func TestReviewNativeWatch(t *testing.T) {
 	}
 	startSQLiteWatchCore(t, s, db)
 	client := &watchFlowTestClient{content: `{"verdict":"notify","severity":"critical","summary":"Act on this roast."}`}
-	s.conf().Agent = AgentConfig{Enabled: true, Provider: "openai", APIKeyEnv: "IGNORED", TimeoutSeconds: 5}
+	s.conf().Agent = AgentConfig{Provider: "openai", APIKeyEnv: "IGNORED", TimeoutSeconds: 5}
 	s.agentClientFactory = func(gjagent.Config) (ax.AIClient, error) { return client, nil }
 	ctx := approvalUserCtx("owner")
 	w := insertFlowReviewWatch(t, newWatchControlPlane(s), ctx, "combined_review", "notify")
@@ -323,8 +323,7 @@ func TestHumanReviewFreshRanking(t *testing.T) {
 		{Label: "Deadline first", Field: "sla_due_at"},
 	}}
 	db, s := newSQLiteWatchServiceWithOptions(t, 20, func(c *Config) {
-		c.Agent.Enabled = true
-		c.Agent.Lead.Enabled = true
+
 		c.Core.Threads.Enabled = true
 		c.ReviewRoutes = []ReviewRoute{{Name: "Support", Group: "Support leads", Ranking: r}}
 	})

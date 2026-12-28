@@ -20,7 +20,42 @@ import (
 	gjeval "github.com/dosco/graphjin/agent/v4/eval"
 	"github.com/dosco/graphjin/serv/v4"
 	"github.com/golang-jwt/jwt/v5"
+	"github.com/spf13/cobra"
 )
+
+// evalDataAgentServerCmd exposes an evaluation world on loopback for the
+// shell data-accuracy harness. Production serving has its own entry point.
+func evalDataAgentServerCmd() *cobra.Command {
+	var path string
+	var port int
+	cmd := &cobra.Command{
+		Use:    "serve-data-agent",
+		Short:  "Serve the data agent in a local evaluation world",
+		Hidden: true,
+		Args:   cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			if port < 1 || port > 65535 {
+				return errors.New("port must be between 1 and 65535")
+			}
+			applyDemoAgentEnvDefaults(os.Stderr)
+			handler := &evalSwappableHandler{}
+			instance, err := (evalEnvironment{Local: handler, StatusOut: os.Stderr}).Start(cmd.Context(), gjeval.EnvSpec{
+				Target: gjeval.TargetDemo, ConfigPath: path, Writable: true,
+			})
+			if err != nil {
+				return err
+			}
+			defer instance.Close() //nolint:errcheck
+			server := &http.Server{
+				Addr: fmt.Sprintf("127.0.0.1:%d", port), Handler: handler, ReadHeaderTimeout: 15 * time.Second,
+			}
+			return serveEnvironment(cmd.Context(), server, nil)
+		},
+	}
+	cmd.Flags().StringVar(&path, "path", "examples/saas-ops", "path to the demo")
+	cmd.Flags().IntVar(&port, "port", 8083, "loopback port")
+	return cmd
+}
 
 type evalEnvironment struct {
 	Local         *evalSwappableHandler
@@ -199,7 +234,7 @@ func (e evalEnvironment) startEmbedded(ctx context.Context, spec gjeval.EnvSpec)
 			return createErr
 		}
 		mux := http.NewServeMux()
-		if attachErr := created.Attach(mux); attachErr != nil {
+		if attachErr := created.AttachForDataAgentEvaluation(mux); attachErr != nil {
 			_ = created.Close()
 			return attachErr
 		}
@@ -361,16 +396,6 @@ func (e evalEnvironment) startEmbedded(ctx context.Context, spec gjeval.EnvSpec)
 }
 
 func configureEvalInstance(config *serv.Config, spec gjeval.EnvSpec) {
-	config.Agent.Enabled = true
-	// The environment grades the data agent itself: every published board row
-	// measures the worker answering one question. With the lead on, the agent
-	// endpoint would run the lead instead and change what the board measures.
-	// The lead is scored separately (scripts/agent-data-eval.sh --corpus lead).
-	// The data agent holds no conversation, so the server refuses history here
-	// and a suite run on this instance must send none: the runner checks
-	// (gjeval.AssertConversationsRunnable) and the embedded suites are held to
-	// it by TestEmbeddedSuitesSendNoHistoryToAnInstanceThatRefusesIt.
-	config.Agent.Lead.Enabled = false
 	config.Agent.ReadOnly = !spec.Writable
 	// Episodes grade the agent's writes as it makes them; nobody is there to
 	// approve them.

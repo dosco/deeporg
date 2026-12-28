@@ -36,25 +36,15 @@ const (
 )
 
 var (
-	lookPathFn                = exec.LookPath
-	commandContextFn          = exec.CommandContext
-	resolveGraphJinPathForMCP = resolveGraphJinBinaryPath
-	mcpProbeHTTPClient        = &http.Client{Timeout: 5 * time.Second}
-	startDeviceFlowFn         = startDeviceFlow
-	pollDeviceTokenFn         = pollDeviceToken
-	saveClientConfigFn        = SaveClientConfig
+	lookPathFn         = exec.LookPath
+	commandContextFn   = exec.CommandContext
+	mcpProbeHTTPClient = &http.Client{Timeout: 5 * time.Second}
 )
 
 type mcpInstallOptions struct {
-	Client      string
-	Scope       string
-	Server      string
-	BaseServer  string
-	Mode        string
-	Yes         bool
-	NoBrowser   bool
-	ConfigPath  string
-	DeviceStart *deviceStartResp
+	Client string
+	Scope  string
+	Server string
 	// SignIn is true when the server asked the client to sign in for itself.
 	SignIn bool
 }
@@ -67,10 +57,7 @@ type mcpInstallResolveInput struct {
 	Server      string
 	ServerSet   bool
 	Global      bool
-	Yes         bool
-	NoBrowser   bool
 	Interactive bool
-	ForceClient string
 	PromptFn    func(kind, prompt string, options []string, defaultValue string) (string, error)
 }
 
@@ -81,44 +68,14 @@ type codexInstallPlan struct {
 	ScopeSupported bool
 }
 
-type codexServerConfig struct {
-	Command string   `toml:"command,omitempty"`
-	Args    []string `toml:"args,omitempty"`
-	URL     string   `toml:"url,omitempty"`
-}
-
-const (
-	mcpInstallModeDirect = "direct"
-	mcpInstallModeProxy  = "proxy"
-)
-
-type mcpProbeKind string
-
-const (
-	mcpProbeNoAuth      mcpProbeKind = "no_auth"
-	mcpProbeOAuth       mcpProbeKind = "oauth"
-	mcpProbeAuthLogin   mcpProbeKind = "auth_login"
-	mcpProbeUnsupported mcpProbeKind = "unsupported_auth"
-)
-
-type mcpProbeResult struct {
-	Kind        mcpProbeKind
-	DeviceStart *deviceStartResp
-	Reason      string
-}
-
-type mcpInstallCommandConfig struct {
-	Use        string
-	Short      string
-	Long       string
-	Deprecated string
-
-	ForceClient string
-	HideClient  bool
-}
-
 func mcpAddCmd() *cobra.Command {
-	return newMCPInstallCommand(mcpInstallCommandConfig{
+	var client string
+	var scope string
+	var server string
+	var global bool
+	var yes bool
+
+	c := &cobra.Command{
 		Use:   "add [client] [server-url]",
 		Short: "Add DeepORG to Claude Code or OpenAI Codex",
 		Long: `Add DeepORG to an MCP-capable AI client.
@@ -134,45 +91,10 @@ Examples:
   deeporg mcp add all https://graphjin.example.com
   deeporg mcp add codex http://localhost:8080 --global
 
-The server URL is normalized to /api/v1/mcp. If the server exposes standards
-OAuth, the native MCP client handles login. If the server uses DeepORG's
-legacy auth_login flow, this command signs in once and installs a credential-free
-local proxy config.`,
-	})
-}
-
-func mcpInstallCmd() *cobra.Command {
-	return newMCPInstallCommand(mcpInstallCommandConfig{
-		Use:        "install [client] [server-url]",
-		Short:      "Alias for `deeporg mcp add`",
-		Deprecated: "use `deeporg mcp add` instead",
-		Long: `Backward-compatible alias for adding DeepORG to Claude Code, OpenAI Codex, or all supported clients.
-
-Equivalent to:
-  deeporg mcp add [client] [server-url]`,
-	})
-}
-
-func newMCPInstallCommand(cfg mcpInstallCommandConfig) *cobra.Command {
-	var client string
-	var scope string
-	var server string
-	var global bool
-	var yes bool
-	var noBrowser bool
-
-	c := &cobra.Command{
-		Use:        cfg.Use,
-		Short:      cfg.Short,
-		Long:       cfg.Long,
-		Deprecated: cfg.Deprecated,
-		Args:       cobra.MaximumNArgs(2),
+The server URL is normalized to /api/v1/mcp. When the server offers OAuth,
+the MCP client handles sign-in.`,
+		Args: cobra.MaximumNArgs(2),
 		Run: func(cmd *cobra.Command, args []string) {
-			absConfigPath, err := filepath.Abs(cpath)
-			if err != nil {
-				log.Fatalf("failed to get absolute config path: %s", err)
-			}
-
 			posClient, posServer := splitMCPAddArgs(args)
 			if posClient != "" && !cmd.Flags().Changed("client") {
 				client = posClient
@@ -199,24 +121,15 @@ func newMCPInstallCommand(cfg mcpInstallCommandConfig) *cobra.Command {
 				Server:      server,
 				ServerSet:   serverSet,
 				Global:      global,
-				Yes:         yes,
-				NoBrowser:   noBrowser,
 				Interactive: interactive,
-				ForceClient: cfg.ForceClient,
 				PromptFn:    promptFn,
 			})
 			if err != nil {
 				log.Fatalf("%s", err)
 			}
 
-			opts.ConfigPath = absConfigPath
-
-			ctx := cmd.Context()
-			probe, err := probeMCPServer(ctx, opts.Server, opts.BaseServer)
+			opts.SignIn, err = probeMCPServer(cmd.Context(), opts.Server)
 			if err != nil {
-				log.Fatalf("%s", err)
-			}
-			if err := applyMCPProbeResult(ctx, cmd, &opts, probe); err != nil {
 				log.Fatalf("%s", err)
 			}
 
@@ -267,24 +180,15 @@ func newMCPInstallCommand(cfg mcpInstallCommandConfig) *cobra.Command {
 	c.Flags().StringVar(&server, "server", "", "DeepORG server URL (default http://localhost:8080)")
 	c.Flags().BoolVar(&global, "global", false, "Install globally (shortcut for --scope global)")
 	c.Flags().BoolVar(&yes, "yes", false, "Skip interactive prompts and confirmation")
-	c.Flags().BoolVar(&noBrowser, "no-browser", false, "Do not attempt to open the verification URL during legacy auth_login")
-
-	if cfg.HideClient {
-		c.Flags().MarkHidden("client") //nolint:errcheck
-	}
 
 	return c
 }
 
 func resolveInstallOptions(in mcpInstallResolveInput) (mcpInstallOptions, error) {
 	var opts mcpInstallOptions
-	opts.Yes = in.Yes
-	opts.NoBrowser = in.NoBrowser
 
 	clientValue := in.Client
-	if in.ForceClient != "" {
-		clientValue = in.ForceClient
-	} else if !in.ClientSet {
+	if !in.ClientSet {
 		if in.Interactive && in.PromptFn != nil {
 			v, err := in.PromptFn(
 				"client",
@@ -345,16 +249,9 @@ func resolveInstallOptions(in mcpInstallResolveInput) (mcpInstallOptions, error)
 	if err != nil {
 		return opts, fmt.Errorf("invalid server URL %q: %w", serverValue, err)
 	}
-	baseURL, err := baseServerURLForMCP(mcpURL)
-	if err != nil {
-		return opts, err
-	}
-
 	opts.Client = client
 	opts.Scope = scope
 	opts.Server = mcpURL
-	opts.BaseServer = baseURL
-	opts.Mode = mcpInstallModeDirect
 
 	return opts, nil
 }
@@ -412,8 +309,6 @@ func normalizeMCPAddURL(input string) (string, error) {
 		u.Path = routeMCPPath
 	case path == "/api/v1":
 		u.Path = routeMCPPath
-	case path == routeMCPMessagePath:
-		u.Path = routeMCPPath
 	case path == routeMCPPath:
 		u.Path = routeMCPPath
 	default:
@@ -422,166 +317,38 @@ func normalizeMCPAddURL(input string) (string, error) {
 	return u.String(), nil
 }
 
-const (
-	routeMCPPath        = "/api/v1/mcp"
-	routeMCPMessagePath = "/api/v1/mcp/message"
-)
+const routeMCPPath = "/api/v1/mcp"
 
-func baseServerURLForMCP(mcpURL string) (string, error) {
-	u, err := url.Parse(mcpURL)
-	if err != nil {
-		return "", err
-	}
-	path := strings.TrimRight(u.EscapedPath(), "/")
-	switch path {
-	case routeMCPPath:
-		u.Path = strings.TrimSuffix(path, routeMCPPath)
-	case routeMCPMessagePath:
-		u.Path = strings.TrimSuffix(path, routeMCPMessagePath)
-	default:
-		u.Path = ""
-	}
-	u.RawQuery = ""
-	u.Fragment = ""
-	return strings.TrimRight(u.String(), "/"), nil
-}
-
-func probeMCPServer(ctx context.Context, mcpURL, baseServer string) (mcpProbeResult, error) {
+func probeMCPServer(ctx context.Context, mcpURL string) (signIn bool, err error) {
 	reqBody := []byte(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"graphjin-cli","version":"0.0.0"}}}`)
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, mcpURL, bytes.NewReader(reqBody))
 	if err != nil {
-		return mcpProbeResult{}, err
+		return false, err
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json, text/event-stream")
 
 	resp, err := mcpProbeHTTPClient.Do(req)
 	if err != nil {
-		return mcpProbeResult{}, fmt.Errorf("could not reach %s: %w\nstart DeepORG and re-run `deeporg mcp add`, or pass the hosted server URL", mcpURL, err)
+		return false, fmt.Errorf("could not reach %s: %w\nstart DeepORG and re-run `deeporg mcp add`, or pass the hosted server URL", mcpURL, err)
 	}
 	defer resp.Body.Close()
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
 
 	if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
-		if hasStandardsOAuthChallenge(resp.Header.Get("WWW-Authenticate")) {
-			return mcpProbeResult{Kind: mcpProbeOAuth}, nil
+		if strings.Contains(strings.ToLower(resp.Header.Get("WWW-Authenticate")), "resource_metadata=") {
+			return true, nil
 		}
-		ds, hasAuth, err := startDeviceFlowFn(ctx, baseServer)
-		if err != nil {
-			return mcpProbeResult{}, fmt.Errorf("MCP endpoint requires auth, but DeepORG auth_login probe failed: %w", err)
-		}
-		if hasAuth {
-			return mcpProbeResult{Kind: mcpProbeAuthLogin, DeviceStart: ds}, nil
-		}
-		return mcpProbeResult{
-			Kind:   mcpProbeUnsupported,
-			Reason: strings.TrimSpace(string(body)),
-		}, nil
+		return false, errors.New("MCP endpoint requires authentication. Enable MCP OAuth on the server or configure the required authorization header in your MCP client.")
 	}
 
 	if resp.StatusCode == http.StatusNotFound {
-		return mcpProbeResult{}, fmt.Errorf("MCP endpoint not found at %s; DeepORG expects /api/v1/mcp", mcpURL)
+		return false, fmt.Errorf("MCP endpoint not found at %s; DeepORG expects /api/v1/mcp", mcpURL)
 	}
-	if resp.StatusCode >= 500 {
-		return mcpProbeResult{}, fmt.Errorf("MCP endpoint returned HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(body)))
+	if resp.StatusCode >= 400 {
+		return false, fmt.Errorf("MCP endpoint returned HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(body)))
 	}
-	return mcpProbeResult{Kind: mcpProbeNoAuth}, nil
-}
-
-func hasStandardsOAuthChallenge(v string) bool {
-	v = strings.ToLower(v)
-	return strings.Contains(v, "resource_metadata=") || strings.Contains(v, "resource_metadata=\"")
-}
-
-func applyMCPProbeResult(ctx context.Context, cmd *cobra.Command, opts *mcpInstallOptions, probe mcpProbeResult) error {
-	opts.DeviceStart = probe.DeviceStart
-	switch probe.Kind {
-	case mcpProbeNoAuth, mcpProbeOAuth:
-		opts.Mode = mcpInstallModeDirect
-		opts.SignIn = probe.Kind == mcpProbeOAuth
-		return nil
-	case mcpProbeAuthLogin:
-		opts.Mode = mcpInstallModeProxy
-		return completeMCPDeviceLogin(ctx, cmd, opts)
-	case mcpProbeUnsupported:
-		msg := "MCP endpoint requires authentication, but it did not advertise OAuth and DeepORG auth_login is not enabled."
-		if probe.Reason != "" {
-			msg += " Server said: " + probe.Reason
-		}
-		return errors.New(msg + "\nEnable mcp.oauth for hosted OAuth, enable auth_login for the DeepORG helper, or configure the AI client manually with the required headers.")
-	default:
-		return fmt.Errorf("unknown MCP probe result %q", probe.Kind)
-	}
-}
-
-func completeMCPDeviceLogin(ctx context.Context, cmd *cobra.Command, opts *mcpInstallOptions) error {
-	ds := opts.DeviceStart
-	if ds == nil {
-		var hasAuth bool
-		var err error
-		ds, hasAuth, err = startDeviceFlowFn(ctx, opts.BaseServer)
-		if err != nil {
-			return fmt.Errorf("start device login: %w", err)
-		}
-		if !hasAuth {
-			return errors.New("auth_login disappeared while starting device login")
-		}
-	}
-
-	completeURL := ds.VerificationURIComplete
-	if completeURL == "" {
-		completeURL = ds.VerificationURI
-	}
-	out := cmd.OutOrStdout()
-	fmt.Fprintln(out)
-	fmt.Fprintln(out, "DeepORG requires sign-in for this MCP endpoint.")
-	fmt.Fprintln(out, "Open this URL in your browser and confirm the code below:")
-	fmt.Fprintf(out, "  URL:  %s\n", completeURL)
-	fmt.Fprintf(out, "  Code: %s\n", ds.UserCode)
-	fmt.Fprintln(out)
-
-	if !opts.NoBrowser {
-		_ = tryOpenBrowser(completeURL)
-	}
-
-	interval := time.Duration(ds.Interval) * time.Second
-	if interval <= 0 {
-		interval = 5 * time.Second
-	}
-	expiresAt := time.Now().Add(time.Duration(ds.ExpiresIn) * time.Second)
-	if ds.ExpiresIn <= 0 {
-		expiresAt = time.Now().Add(10 * time.Minute)
-	}
-
-	for {
-		if time.Now().After(expiresAt) {
-			return errors.New("device code expired; re-run `deeporg mcp add`")
-		}
-		time.Sleep(interval)
-		tr, done, err := pollDeviceTokenFn(ctx, opts.BaseServer, ds.DeviceCode)
-		if err != nil {
-			return err
-		}
-		if !done {
-			continue
-		}
-
-		cc := &ClientConfig{
-			Server:    opts.BaseServer,
-			Token:     tr.Token,
-			ExpiresAt: time.Unix(tr.ExpiresAt, 0),
-			Issuer:    tr.Issuer,
-			Email:     tr.Email,
-		}
-		if err := saveClientConfigFn(cc); err != nil {
-			return fmt.Errorf("save client config: %w", err)
-		}
-		if tr.Email != "" {
-			fmt.Fprintf(out, "Signed in as %s\n", tr.Email)
-		}
-		fmt.Fprintf(out, "Saved %s for token refresh.\n", mustPath())
-		return nil
-	}
+	return false, nil
 }
 
 func normalizeInstallClient(v string) (string, error) {
@@ -669,12 +436,7 @@ func buildCodexAddArgs(opts mcpInstallOptions, includeScope bool) []string {
 		args = append(args, "--scope", codexScopeValue(opts.Scope))
 	}
 
-	if opts.Mode == mcpInstallModeProxy {
-		args = append(args, "--", graphjinCommandForMCP(), "mcp")
-	} else {
-		args = append(args, "--url", opts.Server)
-	}
-	return args
+	return append(args, "--url", opts.Server)
 }
 
 func buildCodexRemoveArgs(opts mcpInstallOptions, includeScope bool) []string {
@@ -714,30 +476,9 @@ func codexConfigTargetPath(scope, wd string) (string, error) {
 }
 
 func runClaudeInstall(cmd *cobra.Command, opts mcpInstallOptions) error {
-	if opts.Mode == mcpInstallModeDirect {
-		return runClaudeMCPAddURLInstall(cmd, opts)
-	}
-	return runClaudeMCPAddProxyInstall(cmd, opts)
-}
-
-func runClaudeMCPAddURLInstall(cmd *cobra.Command, opts mcpInstallOptions) error {
 	claudeScope := normalizeClaudeScope(opts.Scope)
 	removeClaudeMCPEntries(cmd, claudeScope)
 	return runExternalCommand(cmd, "claude", "mcp", "add", "--transport", "http", "--scope", claudeScope, claudeMCPServerName, opts.Server)
-}
-
-func runClaudeMCPAddProxyInstall(cmd *cobra.Command, opts mcpInstallOptions) error {
-	graphjinPath, err := resolveGraphJinPathForMCP()
-	if err != nil {
-		return err
-	}
-
-	claudeScope := normalizeClaudeScope(opts.Scope)
-	removeClaudeMCPEntries(cmd, claudeScope)
-
-	addArgs := []string{"mcp", "add", "--scope", claudeScope, claudeMCPServerName, "--", graphjinPath}
-	addArgs = append(addArgs, buildClaudeMCPServerArgs(opts)...)
-	return runExternalCommand(cmd, "claude", addArgs...)
 }
 
 // removeClaudeMCPEntries removes this server's entry from Claude Code, under
@@ -747,39 +488,6 @@ func removeClaudeMCPEntries(cmd *cobra.Command, claudeScope string) {
 	for _, name := range []string{legacyClaudeMCPName, claudeMCPServerName} {
 		_ = runExternalCommand(cmd, "claude", "mcp", "remove", "--scope", claudeScope, name)
 	}
-}
-
-// cliCommandNames are the names this binary is installed under, newest first.
-// `deeporg` is the command; `graphjin` is the alias every install channel still
-// puts on the PATH, and the only name an install older than the rename has.
-var cliCommandNames = []string{"deeporg", "graphjin"}
-
-// resolveGraphJinBinaryPath finds the command an MCP client should spawn. It
-// prefers the new name so freshly written client configs point at `deeporg`;
-// configs written before the rename keep pointing at `graphjin`, which still
-// resolves to the same binary.
-func resolveGraphJinBinaryPath() (string, error) {
-	for _, name := range cliCommandNames {
-		if p, err := lookPathFn(name); err == nil {
-			return p, nil
-		}
-	}
-
-	p, err := os.Executable()
-	if err != nil {
-		return "", fmt.Errorf("failed to locate %s executable: %w", cliCommandNames[0], err)
-	}
-	return p, nil
-}
-
-// buildClaudeMCPServerArgs returns the args Claude should use to spawn
-// `deeporg mcp`. The server URL is intentionally NOT included — `deeporg
-// mcp` reads it from ~/.config/graphjin/client.json, so the MCP client
-// config we write here stays credential-free and survives token rotation
-// (re-running `deeporg mcp setup` is enough; no MCP-client edits needed).
-func buildClaudeMCPServerArgs(opts mcpInstallOptions) []string {
-	_ = opts
-	return []string{"mcp"}
 }
 
 func normalizeClaudeScope(scope string) string {
@@ -799,26 +507,10 @@ func runCodexInstall(cmd *cobra.Command, opts mcpInstallOptions, plan codexInsta
 		return runExternalCommand(cmd, "codex", plan.AddArgs...)
 	}
 
-	entry := codexServerConfigFromOptions(opts)
-	return writeCodexConfig(plan.ConfigPath, graphjinMCPName, entry)
+	return writeCodexConfig(plan.ConfigPath, graphjinMCPName, opts.Server)
 }
 
-func codexServerConfigFromOptions(opts mcpInstallOptions) codexServerConfig {
-	if opts.Mode == mcpInstallModeProxy {
-		return codexServerConfig{Command: graphjinCommandForMCP(), Args: []string{"mcp"}}
-	}
-	return codexServerConfig{URL: opts.Server}
-}
-
-func graphjinCommandForMCP() string {
-	p, err := resolveGraphJinPathForMCP()
-	if err != nil || p == "" {
-		return cliCommandNames[0]
-	}
-	return p
-}
-
-func writeCodexConfig(path, serverName string, cfg codexServerConfig) error {
+func writeCodexConfig(path, serverName, serverURL string) error {
 	var current []byte
 	if b, err := os.ReadFile(path); err == nil {
 		current = b
@@ -826,7 +518,7 @@ func writeCodexConfig(path, serverName string, cfg codexServerConfig) error {
 		return err
 	}
 
-	updated, err := upsertCodexConfig(current, serverName, cfg)
+	updated, err := upsertCodexConfig(current, serverName, serverURL)
 	if err != nil {
 		return err
 	}
@@ -837,7 +529,7 @@ func writeCodexConfig(path, serverName string, cfg codexServerConfig) error {
 	return os.WriteFile(path, updated, 0o600)
 }
 
-func upsertCodexConfig(data []byte, serverName string, cfg codexServerConfig) ([]byte, error) {
+func upsertCodexConfig(data []byte, serverName, serverURL string) ([]byte, error) {
 	root := map[string]any{}
 	if len(bytes.TrimSpace(data)) > 0 {
 		if err := toml.Unmarshal(data, &root); err != nil {
@@ -850,22 +542,12 @@ func upsertCodexConfig(data []byte, serverName string, cfg codexServerConfig) ([
 		mcpServers = map[string]any{}
 	}
 
-	server := map[string]any{}
-	if cfg.Command != "" {
-		server["command"] = cfg.Command
-	}
-	if len(cfg.Args) != 0 {
-		server["args"] = cfg.Args
-	}
-	if cfg.URL != "" {
-		server["url"] = cfg.URL
-	}
 	// The entry an earlier version wrote under the old name is replaced, not
 	// left beside the new one.
 	if serverName == graphjinMCPName {
 		delete(mcpServers, legacyCodexMCPName)
 	}
-	mcpServers[serverName] = server
+	mcpServers[serverName] = map[string]any{"url": serverURL}
 	root["mcp_servers"] = mcpServers
 
 	return toml.Marshal(root)
@@ -893,11 +575,6 @@ func printInstallPreview(w io.Writer, opts mcpInstallOptions) {
 	fmt.Fprintf(w, "Install target: %s\n", opts.Client)
 	fmt.Fprintf(w, "Scope: %s\n", opts.Scope)
 	fmt.Fprintf(w, "Server: %s\n\n", opts.Server)
-	if opts.Mode == mcpInstallModeProxy {
-		fmt.Fprintf(w, "Mode: local DeepORG proxy (legacy auth_login token)\n\n")
-	} else {
-		fmt.Fprintf(w, "Mode: native MCP URL\n\n")
-	}
 }
 
 func printPostInstallGuide(w io.Writer, opts mcpInstallOptions, codexPlan codexInstallPlan) {
@@ -936,7 +613,7 @@ type evalSkillInstallResult struct {
 	Err       error
 }
 
-// installedSkills are the skills `deeporg mcp install` writes onto a machine.
+// installedSkills are the skills `deeporg mcp add` writes onto a machine.
 //
 // Names are stable on purpose: writeEvalSkill writes by path and never prunes,
 // so renaming one would strand the old copy on every machine that has ever run

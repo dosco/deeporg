@@ -823,7 +823,7 @@ async function runAccountAccessEval() {
     }
   }`);
   const mcpCatalog = async (session, args = { search: "tickets", explain: true }, expected = 200) => {
-    const response = await fetch(`${base}/api/v1/accounts/${session.account}/mcp/message`, {
+    const response = await fetch(`${base}/api/v1/accounts/${session.account}/mcp`, {
       method: "POST",
       headers: {
         Authorization: `Bearer ${session.cookie.slice(session.cookie.indexOf("=") + 1)}`,

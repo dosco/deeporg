@@ -22,15 +22,13 @@ import (
 )
 
 const (
-	defaultAgentProvider       = "openai"
-	defaultAgentAPIKeyEnv      = "OPENAI_API_KEY"
-	defaultAgentMaxSteps       = 8
-	defaultAgentTimeoutSeconds = 50
+	defaultAgentProvider  = "openai"
+	defaultAgentAPIKeyEnv = "OPENAI_API_KEY"
+	defaultAgentMaxSteps  = 8
 )
 
 type agentStatusResponse struct {
 	Status           string `json:"status"`
-	Enabled          bool   `json:"enabled"`
 	Ready            bool   `json:"ready"`
 	RESTReady        bool   `json:"rest_ready"`
 	ServerModelReady bool   `json:"server_model_ready"`
@@ -66,38 +64,36 @@ type agentStatusResponse struct {
 	ReviewRankings          []gjagent.ReviewProposal `json:"review_rankings,omitempty"`
 	ReviewRoutes            []string                 `json:"review_routes,omitempty"`
 	PersonalMetricsWritable bool                     `json:"personal_metrics_writable"`
-	// LeadEnabled says whether this endpoint holds a conversation. Without the
-	// lead a request carrying history or a thread is refused, so a client that
-	// means to send either can find out here first.
-	LeadEnabled bool   `json:"lead_enabled"`
-	Message     string `json:"message"`
+	// AcceptsHistory is false on the isolated data-agent evaluation endpoint.
+	AcceptsHistory bool   `json:"accepts_history"`
+	Message        string `json:"message"`
 }
 
 // Agent is the HTTP handler for the server-side GraphJin agent endpoint.
 func (s *HttpService) Agent(ah auth.HandlerFunc) http.Handler {
-	h := s.apiV1Agent(nil)
+	h := s.apiV1Agent(nil, false)
 	return apiV1Handler(s, nil, h, ah)
 }
 
 // AgentWithNS is the namespaced HTTP handler for the server-side GraphJin agent endpoint.
 func (s *HttpService) AgentWithNS(ah auth.HandlerFunc, ns string) http.Handler {
-	h := s.apiV1Agent(&ns)
+	h := s.apiV1Agent(&ns, false)
 	return apiV1Handler(s, &ns, h, ah)
 }
 
 // AgentStatus is the HTTP handler for the server-side GraphJin agent readiness endpoint.
 func (s *HttpService) AgentStatus(ah auth.HandlerFunc) http.Handler {
-	h := s.apiV1AgentStatus(nil)
+	h := s.apiV1AgentStatus(nil, false)
 	return apiV1Handler(s, nil, h, ah)
 }
 
 // AgentStatusWithNS is the namespaced HTTP handler for the server-side GraphJin agent readiness endpoint.
 func (s *HttpService) AgentStatusWithNS(ah auth.HandlerFunc, ns string) http.Handler {
-	h := s.apiV1AgentStatus(&ns)
+	h := s.apiV1AgentStatus(&ns, false)
 	return apiV1Handler(s, &ns, h, ah)
 }
 
-func (s1 *HttpService) apiV1AgentStatus(ns *string) http.Handler {
+func (s1 *HttpService) apiV1AgentStatus(ns *string, dataAgentEvaluation bool) http.Handler {
 	h := func(w http.ResponseWriter, r *http.Request) {
 		s := s1.Load().(*graphjinService)
 		w.Header().Set("Content-Type", "application/json")
@@ -109,6 +105,10 @@ func (s1 *HttpService) apiV1AgentStatus(ns *string) http.Handler {
 		}
 
 		status := agentStatusFromConfig(agentConfigFromService(s.conf()), ns, s.agentClientFactory != nil)
+		status.AcceptsHistory = !dataAgentEvaluation
+		if !s.conf().mcpDisabled() {
+			status.MCPTool = mcpToolAskGraphJinAgent
+		}
 		status.ThreadsEnabled = s.threadsEnabled()
 		status.MemoryEnabled = s.memoryEnabled()
 		ctx := s.applyIdentityContext(r.Context())
@@ -119,7 +119,7 @@ func (s1 *HttpService) apiV1AgentStatus(ns *string) http.Handler {
 				status.ReviewRankings = append(status.ReviewRankings, gjagent.ReviewProposal{Route: name, Question: r.Ranking.Question, Options: r.Ranking.options()})
 			}
 		}
-		status.PersonalMetricsWritable = s.conf().agentEnabled() && s.canChangeMetric(ctx, systemActionInsert)
+		status.PersonalMetricsWritable = s.canChangeMetric(ctx, systemActionInsert)
 		// The same identity a run gets (see apiV1Agent): without it a signed-in
 		// admin's token reads here as role "user" with no admin roots.
 		if profile := s.agentCapabilityProfile(ctx); profile != nil {
@@ -139,7 +139,7 @@ func (s1 *HttpService) apiV1AgentStatus(ns *string) http.Handler {
 	return http.HandlerFunc(h)
 }
 
-func (s1 *HttpService) apiV1Agent(ns *string) http.Handler {
+func (s1 *HttpService) apiV1Agent(ns *string, dataAgentEvaluation bool) http.Handler {
 	dtrace := otel.GetTextMapPropagator()
 
 	h := func(w http.ResponseWriter, r *http.Request) {
@@ -165,8 +165,8 @@ func (s1 *HttpService) apiV1Agent(ns *string) http.Handler {
 		ctx, span := s.spanStart(ctx, "Agent Request", opts...)
 		defer span.End()
 
-		if !s.conf().agentEnabled() {
-			writeAgentError(w, http.StatusNotFound, "GraphJin agent is disabled")
+		if !s.conf().agenticSurfaceEnabled() {
+			writeAgentError(w, http.StatusNotFound, "Agent route unavailable")
 			return
 		}
 		if r.Method != http.MethodPost {
@@ -186,8 +186,8 @@ func (s1 *HttpService) apiV1Agent(ns *string) http.Handler {
 		if err == nil {
 			err = json.Unmarshal(body, &threadRef)
 		}
-		if err == nil && !s.conf().Agent.Lead.Enabled && (threadRef.ThreadID != "" || len(req.History) != 0) {
-			err = errConversationNeedsLead
+		if err == nil && dataAgentEvaluation && (threadRef.ThreadID != "" || len(req.History) != 0) {
+			err = errors.New("the data agent evaluation accepts only self-contained questions")
 		}
 		if err == nil && threadRef.ThreadID != "" && !s.threadsEnabled() {
 			err = errors.New("thread_id requires threads.enabled")
@@ -226,7 +226,12 @@ func (s1 *HttpService) apiV1Agent(ns *string) http.Handler {
 		}
 		var runner graphjinAgentRunner
 		if err == nil {
-			runner, err = s.agentRunnerBeforeBudget(agentConfigFromService(s.conf()))
+			conf := agentConfigFromService(s.conf())
+			if dataAgentEvaluation {
+				runner, err = newGraphJinAgentRunner(s, conf)
+			} else {
+				runner, err = s.agentRunnerBeforeBudget(conf)
+			}
 			if err == nil {
 				runner = s.taskMetricRunner(ctx, req, runner)
 			}
@@ -313,24 +318,17 @@ func agentStatusFromConfig(conf gjagent.Config, ns *string, injectedServerClient
 	serverModelReady := apiKeyConfigured || (len(injectedServerClient) != 0 && injectedServerClient[0])
 	status := "ready"
 	message := "GraphJin agent is ready."
-	ready := conf.Enabled && serverModelReady
-	switch {
-	case !conf.Enabled:
-		status = "disabled"
-		message = "Enable agent.enabled and configure GraphJin-owned model credentials in " + keySource + "."
-	case !serverModelReady:
+	if !serverModelReady {
 		status = "missing_key"
-		message = "GraphJin agent is enabled but " + keySource + " does not hold a key."
+		message = "The agent needs model credentials in " + keySource + "."
 	}
 
 	resp := agentStatusResponse{
 		Status:           status,
-		Enabled:          conf.Enabled,
-		Ready:            ready,
-		RESTReady:        conf.Enabled && serverModelReady,
+		Ready:            serverModelReady,
+		RESTReady:        serverModelReady,
 		ServerModelReady: serverModelReady,
 		Endpoint:         routeAgent,
-		MCPTool:          mcpToolAskGraphJinAgent,
 		Provider:         provider,
 		Model:            strings.TrimSpace(conf.Model),
 		APIKeyEnv:        apiKeyEnv,
@@ -347,7 +345,6 @@ func agentStatusFromConfig(conf gjagent.Config, ns *string, injectedServerClient
 		TimeoutSeconds:       timeoutSeconds,
 		ReadOnly:             conf.ReadOnly,
 		ReturnTrace:          conf.ReturnTrace,
-		LeadEnabled:          conf.Lead.Enabled,
 		Message:              message,
 	}
 	if ns != nil {
@@ -420,17 +417,14 @@ func extendDeadlineForAgent(w http.ResponseWriter, conf *Config) {
 	_ = rc.SetReadDeadline(deadline)
 }
 
-// agentRequestDeadline is how long a request that is not streamed keeps its
-// connection: the longest a turn may run, and half a minute to write the
-// answer. With the lead on, that is the lead's limit, not the data agent's;
-// sized from the data agent's alone, the connection closed while the lead was
-// still working and the answer was never delivered.
+// agentRequestDeadline covers the lead's full turn, including its workers,
+// plus half a minute to write the response.
 func agentRequestDeadline(conf *Config) time.Duration {
-	seconds := defaultAgentTimeoutSeconds
+	var agentConf gjagent.Config
 	if conf != nil {
-		seconds = conf.Agent.TurnSeconds()
+		agentConf = conf.Agent
 	}
-	return time.Duration(seconds+30) * time.Second
+	return time.Duration(agentConf.TurnSeconds()+30) * time.Second
 }
 
 // agentSignInMessage is what a caller with no identity is told. The agent

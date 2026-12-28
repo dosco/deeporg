@@ -754,7 +754,6 @@ func configRecipes() []configRecipe {
 			Apply:     `mutation { gj_config(id: "current", update: { mode: "preview", expected_catalog_revision: "<catalog_revision>", serv: { agent: { <setting>: <value> } } }) { valid scope reload_mode reload_strategy preview_id change_summary_json errors_json } }`,
 			Verify:    commonVerify,
 			StopConditions: append([]string{
-				"agent.enabled is structural and is not writable at runtime; change the stored settings and restart",
 				"An api_key_env variable must end in _API_KEY.",
 			}, commonStops...),
 			ForbiddenPatterns: append([]string{

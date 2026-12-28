@@ -297,8 +297,7 @@ func TestLeadModelFallsBackToTheWorker(t *testing.T) {
 }
 
 // Questions past the turn's budget are not asked, and the model is told; the
-// ones asked run at most leadMaxParallel at a time. A limit set in the old
-// agent.lead config fields changes neither.
+// ones asked run at most leadMaxParallel at a time.
 func TestLeadCapsQuestionsPerTurn(t *testing.T) {
 	questions := make([]string, leadMaxQuestions+2)
 	for i := range questions {
@@ -309,8 +308,7 @@ func TestLeadCapsQuestionsPerTurn(t *testing.T) {
 		leadReply(StatusAnswered, "Done."),
 	}}
 	var asked, inFlight, peak int32
-	old := LeadConfig{MaxQuestions: 2, MaxParallel: 1}
-	lead := newTestLead(t, Config{Lead: old}, client, func(context.Context, DelegateRequest) (Response, error) {
+	lead := newTestLead(t, Config{}, client, func(context.Context, DelegateRequest) (Response, error) {
 		atomic.AddInt32(&asked, 1)
 		n := atomic.AddInt32(&inFlight, 1)
 		for p := atomic.LoadInt32(&peak); n > p && !atomic.CompareAndSwapInt32(&peak, p, n); p = atomic.LoadInt32(&peak) {
@@ -1468,12 +1466,8 @@ func TestTurnSecondsIsTheLongestARequestMayRun(t *testing.T) {
 		conf Config
 		want int
 	}{
-		{"the data agent alone", Config{}, defaultTimeoutSeconds},
-		{"the data agent with its own limit", Config{TimeoutSeconds: 90}, 90},
-		{"the lead", Config{Lead: LeadConfig{Enabled: true}}, leadTimeoutSeconds},
-		{"the lead with the old lead limit set, which is ignored", Config{Lead: LeadConfig{Enabled: true, TimeoutSeconds: 45}}, leadTimeoutSeconds},
-		{"a data agent given longer than the lead", Config{TimeoutSeconds: 600, Lead: LeadConfig{Enabled: true}}, 600},
-		{"a lead limit that is set and the lead off", Config{Lead: LeadConfig{TimeoutSeconds: 900}}, defaultTimeoutSeconds},
+		{"the lead", Config{}, leadTimeoutSeconds},
+		{"a data agent given longer than the lead", Config{TimeoutSeconds: 600}, 600},
 	} {
 		if got := tc.conf.TurnSeconds(); got != tc.want {
 			t.Errorf("%s: a turn may run %d seconds, want %d", tc.name, got, tc.want)

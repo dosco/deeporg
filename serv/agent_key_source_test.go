@@ -52,7 +52,7 @@ func TestGJConfigSwitchesAgentModelSourceWithoutReload(t *testing.T) {
 	t.Setenv("NEW_API_KEY", "sk-new")
 	dbPath := createSQLiteDBFile(t, "agent-key.sqlite3", true)
 	ms := newTransactionalConfigMCPServer(t, dbPath)
-	ms.service.conf().Agent = AgentConfig{Enabled: true, Provider: "anthropic", Model: "gpt-4.1-mini", BaseURL: oldSrv.URL, APIKeyEnv: "OLD_API_KEY"}
+	ms.service.conf().Agent = AgentConfig{Provider: "anthropic", Model: "gpt-4.1-mini", BaseURL: oldSrv.URL, APIKeyEnv: "OLD_API_KEY"}
 
 	// Every client the agent builds is recorded, then probed with one chat
 	// call so the test sees where that client sends requests and with what key.
@@ -124,7 +124,7 @@ func TestGJConfigBadModelSourceFailsRequestClosed(t *testing.T) {
 	t.Setenv("ABSENT_API_KEY", "")
 	dbPath := createSQLiteDBFile(t, "agent-bad.sqlite3", true)
 	ms := newTransactionalConfigMCPServer(t, dbPath)
-	ms.service.conf().Agent = AgentConfig{Enabled: true, Provider: "openai", APIKeyEnv: "LIVE_API_KEY"}
+	ms.service.conf().Agent = AgentConfig{Provider: "openai", APIKeyEnv: "LIVE_API_KEY"}
 
 	apply := func(agent map[string]any) {
 		t.Helper()

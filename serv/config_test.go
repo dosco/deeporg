@@ -177,7 +177,7 @@ agent:
 	if err != nil {
 		t.Fatalf("NewConfig: %v", err)
 	}
-	if !conf.Agent.Enabled || conf.Agent.Provider != "openai-compatible" || conf.Agent.Model != "local-model" {
+	if conf.Agent.Provider != "openai-compatible" || conf.Agent.Model != "local-model" {
 		t.Fatalf("agent provider config drift: %+v", conf.Agent)
 	}
 	if conf.Agent.APIKeyEnv != "GRAPHJIN_AGENT_KEY" || conf.Agent.BaseURL != "http://127.0.0.1:11434/v1" || conf.Agent.StructuredOutputMode != "json_object" {
@@ -197,7 +197,7 @@ agent:
 	if err != nil {
 		t.Fatalf("NewConfig defaults: %v", err)
 	}
-	if !defaults.Agent.Enabled || defaults.Agent.Provider != "openai" || defaults.Agent.APIKeyEnv != "OPENAI_API_KEY" {
+	if defaults.Agent.Provider != "openai" || defaults.Agent.APIKeyEnv != "OPENAI_API_KEY" {
 		t.Fatalf("unexpected agent defaults: %+v", defaults.Agent)
 	}
 	if defaults.Agent.StructuredOutputMode != "auto" {
@@ -278,7 +278,7 @@ func TestParsedAgenticRuntimeDefaults(t *testing.T) {
 			if !conf.Core.Tasks.Enabled {
 				t.Fatalf("task defaults = %+v", conf.Core.Tasks)
 			}
-			if !conf.Agent.Enabled || !conf.MCP.IncludeToolsWithAgent {
+			if !conf.MCP.IncludeToolsWithAgent {
 				t.Fatalf("service defaults: agent=%+v mcp=%+v", conf.Agent, conf.MCP)
 			}
 			listed := strings.Join(mcpToolList(conf), ",")
@@ -297,7 +297,7 @@ func TestDirectConfigKeepsLiteralDefaults(t *testing.T) {
 		t.Fatal(err)
 	}
 	applyRuntimeModeDefaults(direct)
-	if direct.Core.Artifacts.Enabled || direct.Core.Watches.Enabled || direct.Core.Tasks.Enabled || direct.Agent.Enabled || direct.MCP.IncludeToolsWithAgent {
+	if direct.Core.Artifacts.Enabled || direct.Core.Watches.Enabled || direct.Core.Tasks.Enabled || direct.MCP.IncludeToolsWithAgent {
 		t.Fatalf("direct Go config received parsed defaults: %+v", direct)
 	}
 }
@@ -317,7 +317,7 @@ mcp:
 	if err != nil {
 		t.Fatalf("NewConfig: %v", err)
 	}
-	if conf.Core.Artifacts.Enabled || conf.Core.Watches.Enabled || conf.Core.Tasks.Enabled || conf.Agent.Enabled || conf.MCP.IncludeToolsWithAgent {
+	if conf.Core.Artifacts.Enabled || conf.Core.Watches.Enabled || conf.Core.Tasks.Enabled || conf.MCP.IncludeToolsWithAgent {
 		t.Fatalf("explicit opt-outs not preserved: artifacts=%+v watches=%+v tasks=%+v agent=%+v mcp=%+v", conf.Core.Artifacts, conf.Core.Watches, conf.Core.Tasks, conf.Agent, conf.MCP)
 	}
 	if conf.Core.Watches.Runner != "all" {
@@ -379,7 +379,7 @@ func TestParsedRuntimeDefaultsRespectEnvironmentOverrides(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewConfig: %v", err)
 	}
-	if conf.Core.Artifacts.Enabled || conf.Core.Watches.Enabled || conf.Core.Tasks.Enabled || conf.Agent.Enabled || conf.MCP.IncludeToolsWithAgent {
+	if conf.Core.Artifacts.Enabled || conf.Core.Watches.Enabled || conf.Core.Tasks.Enabled || conf.MCP.IncludeToolsWithAgent {
 		t.Fatalf("environment opt-outs not preserved: artifacts=%+v watches=%+v tasks=%+v agent=%+v mcp=%+v", conf.Core.Artifacts, conf.Core.Watches, conf.Core.Tasks, conf.Agent, conf.MCP)
 	}
 }
@@ -583,27 +583,33 @@ func clearLegacyDatabaseEnv(t *testing.T) {
 	}
 }
 
-// The lead fronts the agent by default where the agent is on by default, and
-// conversations cannot be switched on without it.
-func TestLeadEnabledDefaultsAndDependencies(t *testing.T) {
-	for _, mode := range []string{"", "agentic"} {
-		conf, err := NewConfig("mode: "+mode+"\n", "yaml")
-		if err != nil {
-			t.Fatalf("%s: %v", mode, err)
-		}
-		if !conf.Agent.Lead.Enabled {
-			t.Fatalf("%s: agent.lead.enabled defaulted off", mode)
-		}
-	}
-	off, err := NewConfig("mode: agentic\nagent:\n  lead:\n    enabled: false\n", "yaml")
+func TestRemovedAgentSettingsDoNotAffectTheLead(t *testing.T) {
+	t.Setenv("GJ_AGENT_ENABLED", "false")
+	t.Setenv("GJ_AGENT_LEAD_ENABLED", "false")
+	conf, err := NewConfig(`
+agent:
+  enabled: false
+  max_steps: 10
+  timeout_seconds: 360
+  lead:
+    enabled: false
+    max_steps: 1
+    max_parallel: 1
+    max_questions: 1
+    timeout_seconds: 800
+    model: lead-test
+`, "yaml")
 	if err != nil {
-		t.Fatalf("lead off: %v", err)
+		t.Fatal(err)
 	}
-	if off.Agent.Lead.Enabled {
-		t.Fatal("an explicit agent.lead.enabled: false was overridden")
+	if !conf.Core.Threads.Enabled || !conf.Memory.Enabled || conf.Agent.Lead.Model != "lead-test" {
+		t.Fatalf("lead settings or conversation storage were lost: %+v", conf.Agent.Lead)
 	}
-	if _, err := NewConfig("mode: agentic\nagent:\n  lead:\n    enabled: false\nthreads:\n  enabled: true\n", "yaml"); err == nil || !strings.Contains(err.Error(), "agent.lead.enabled") {
-		t.Fatalf("threads without the lead = %v, want refused", err)
+	if !strings.Contains(strings.Join(mcpToolList(conf), ","), mcpToolAskGraphJinAgent) {
+		t.Fatal("the old switches removed the lead from MCP")
+	}
+	if conf.Agent.MaxSteps != 10 || conf.Agent.TurnSeconds() != 360 {
+		t.Fatalf("worker limits were lost: steps=%d turn_seconds=%d", conf.Agent.MaxSteps, conf.Agent.TurnSeconds())
 	}
 }
 

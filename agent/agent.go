@@ -52,7 +52,6 @@ var (
 )
 
 type Config struct {
-	Enabled   bool   `mapstructure:"enabled" jsonschema:"title=Enable GraphJin Agent,description=The DeepORG service enables the agent by default"`
 	Provider  string `mapstructure:"provider" jsonschema:"title=Agent Provider,default=openai"`
 	Model     string `mapstructure:"model" jsonschema:"title=Agent Model"`
 	APIKeyEnv string `mapstructure:"api_key_env" jsonschema:"title=Agent API Key Environment Variable,default=OPENAI_API_KEY"`

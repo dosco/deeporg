@@ -84,7 +84,7 @@ func (s *graphjinService) dispatchWorkflow(ctx context.Context, wf core.CatalogW
 	if start.watch == "" && (start.key != "" || start.task != "") {
 		return nil, errors.New("this workflow has no review checkpoint")
 	}
-	return s.newMCPServerWithContext(ctx).runWorkflowScript(ctx, wf.Name, src, input, ns)
+	return s.runWorkflowScript(ctx, wf.Name, src, input, ns)
 }
 
 func (s *graphjinService) canStartWorkflowReview(ctx context.Context, route string) bool {
@@ -256,7 +256,7 @@ func (s *graphjinService) startWorkflowReview(ctx context.Context, wf core.Catal
 
 func (s *graphjinService) executeWorkflowStep(ctx context.Context, name, src string, input any, ns string) (json.RawMessage, error) {
 	ctx = context.WithValue(ctx, workflowStepKey{}, true)
-	out, err := s.newMCPServerWithContext(ctx).runWorkflowScript(ctx, name, src, input, &ns)
+	out, err := s.runWorkflowScript(ctx, name, src, input, &ns)
 	if err != nil {
 		// A script may include its private input in an exception. This
 		// message can also reach watch delivery and runtime diagnostics.

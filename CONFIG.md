@@ -678,12 +678,10 @@ Model Context Protocol (MCP) enables AI assistants to interact with GraphJin.
 | Option | Type | Default | Description |
 |--------|------|---------|-------------|
 | `mcp.disable` | boolean | `false` | Disable the MCP server |
-| `mcp.include_tools_with_agent` | boolean | `true` | Expose primitive tools alongside `ask_graphjin_agent`; set false for an agent-only surface |
+| `mcp.include_tools_with_agent` | boolean | `true` | Expose primitive tools alongside the lead agent. Set false to show only `ask_graphjin_agent` |
 | `mcp.allow_mutations` | boolean | `true` | Allow mutation operations |
 | `mcp.allow_raw_queries` | boolean | `true` | Allow arbitrary GraphQL queries |
 
-| `mcp.stdio_user_id` | string | - | Default user ID for stdio transport |
-| `mcp.stdio_user_role` | string | - | Default user role for stdio transport |
 | `mcp.only` | boolean | `false` | Expose MCP and health endpoints only |
 | `mcp.cursor_cache_ttl` | integer | `1800` | Cursor cache TTL in seconds (30 min) |
 | `mcp.cursor_cache_size` | integer | `10000` | Max in-memory cursor cache entries |
@@ -706,8 +704,6 @@ mcp:
   disable: false
   allow_mutations: true
   allow_raw_queries: false  # Only allow saved queries
-  stdio_user_id: "system"
-  stdio_user_role: "admin"
   cursor_cache_ttl: 3600
   cursor_cache_size: 5000
   allow_schema_reload: true
@@ -754,10 +750,10 @@ Concurrent changes use version checks. A stale write fails before the staged con
 
 ## Agent Configuration
 
-The server-side GraphJin agent runs the catalog-first discovery loop
-inside GraphJin and returns a typed, evidence-backed answer. When enabled it is
-available at `POST /api/v1/agent` and as the MCP tool `ask_graphjin_agent`. The
-Dev and agentic modes enable it automatically. See
+The server-side GraphJin agent runs the catalog-first discovery loop and returns
+a typed, evidence-backed answer. It is available at `POST /api/v1/agent` and
+through the MCP tool `ask_graphjin_agent`.
+Both call the lead. See
 [AGENTIC.md](AGENTIC.md#server-side-agent) for behavior.
 
 It is an RLM (reasoning-with-code) loop built on Ax: the model writes JavaScript
@@ -780,7 +776,6 @@ they inherit that deployment's capabilities rather than OpenAI's.
 
 | Option | Type | Default | Description |
 |--------|------|---------|-------------|
-| `agent.enabled` | boolean | `true` | Enable the REST endpoint and MCP tool |
 | `agent.provider` | string | `openai` | Named Ax deployment profile. The profile owns the endpoint, authentication, capabilities, and model rules — any profile name Ax ships is valid (`openai`, `openai-compatible`, `google-gemini`, `vertex-ai`, `anthropic`, `groq`, `amazon-bedrock`, …) |
 | `agent.model` | string | - | Model within the selected deployment profile. Profiles carry per-model rules, so the pairing decides capabilities |
 | `agent.api_key_env` | string | `OPENAI_API_KEY` | Env var holding the provider API key; must be non-empty (use a dummy value for keyless local endpoints) |
@@ -806,14 +801,13 @@ they inherit that deployment's capabilities rather than OpenAI's.
 | `agent.return_trace` | boolean | `false` | Include agent action/trace data in responses |
 | `agent.seed_limit` | integer | `40` | Initial `query_catalog(search: instruction)` seed row cap |
 | `agent.catalog_default_limit` | integer | `20` | Default row limit for model-issued catalog queries |
-| `agent.lead.enabled` | boolean | `agent.enabled` | Make the lead the agent: every `POST /api/v1/agent` and `ask_graphjin_agent` call runs it, and the data worker is reachable only through its questions. Off, the worker answers single questions directly and conversations, memories, skills and agent profiles are unavailable. Env `GJ_AGENT_LEAD_ENABLED` |
 | `agent.lead.provider` | string | `agent.provider` | Deployment profile for the lead agent. Unset runs the lead on the worker's model. Env `GJ_AGENT_LEAD_PROVIDER` |
 | `agent.lead.model` | string | `agent.model` | Lead model, typically stronger than the worker. Env `GJ_AGENT_LEAD_MODEL` |
 | `agent.lead.api_key_env` | string | `agent.api_key_env` | Env var holding the lead provider's key; required when `agent.lead.provider` differs from `agent.provider`. Env `GJ_AGENT_LEAD_API_KEY_ENV` |
 | `agent.lead.base_url` | string | - | Lead provider base URL. Env `GJ_AGENT_LEAD_BASE_URL` |
 | `agent.lead.reasoning` | string | `agent.reasoning` | Lead thinking effort. Env `GJ_AGENT_LEAD_REASONING` |
 
-DeepORG sets the lead's own limits: a turn makes up to 6 model calls and asks up to 8 questions, 4 at a time, within five minutes, or within `agent.timeout_seconds` when that is longer. The old `agent.lead.max_steps`, `max_parallel`, `max_questions` and `timeout_seconds` keys are ignored.
+DeepORG sets the lead's own limits. A turn makes up to 6 model calls and asks up to 8 questions, 4 at a time, within five minutes, or within `agent.timeout_seconds` when that is longer.
 
 What a provider actually does with a temperature varies more than the key
 suggests: some adaptive models never receive it, some manage sampling
@@ -981,12 +975,12 @@ memory:
 
 | Option | Type | Default | Description |
 |--------|------|---------|-------------|
-| `threads.enabled` | boolean | artifact setting | Enable persistent threads, `thread_id` on `POST /api/v1/agent` and `ask_graphjin_agent`, the `gj_thread`, `gj_thread_message` and `gj_thread_run` roots, and the run endpoints. Requires `agent.lead.enabled` |
+| `threads.enabled` | boolean | artifact setting | Enable persistent threads, `thread_id` on `POST /api/v1/agent` and `ask_graphjin_agent`, the `gj_thread`, `gj_thread_message` and `gj_thread_run` roots, and the run endpoints |
 | `threads.history_turns` | integer | `12` | Prior messages loaded from the thread into each run; the thread's history replaces any `history` the caller sends |
-| `threads.run_lease_seconds` | integer | `30` | How long a run stays claimed without a heartbeat before another replica marks it failed |
+| `threads.run_lease_seconds` | integer | `30` | How long a run stays claimed after its last heartbeat. Expiry makes a durable chat eligible for takeover. |
 | `threads.max_per_owner` | integer | `500` | Maximum open threads per owner; archived threads do not count |
 | `threads.response_max_bytes` | integer | `262144` | Cap on the agent response stored with each answer; larger responses drop `data` and `trace` |
-| `memory.enabled` | boolean | artifact setting | Enable memory artifacts and the lead's recall and `remember`. Requires `agent.lead.enabled` |
+| `memory.enabled` | boolean | artifact setting | Enable memory artifacts and the lead's recall and `remember` |
 | `memory.recall_limit` | integer | `5` | Memories recalled into a run (also capped at 2 KB in total) |
 | `memory.max_per_owner` | integer | `200` | Maximum memories per owner |
 | `memory.metric_teams` | string list | `[]` | Eligible verified groups for metric suggestions. Empty allows all verified groups. Names match exactly. |

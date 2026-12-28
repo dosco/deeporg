@@ -4,11 +4,6 @@
 	"$defs": {
 		"AgentConfig": {
 			"properties": {
-				"enabled": {
-					"type": "boolean",
-					"title": "Enable GraphJin Agent",
-					"description": "The DeepORG service enables the agent by default"
-				},
 				"provider": {
 					"type": "string",
 					"title": "Agent Provider",
@@ -270,7 +265,7 @@
 			},
 			"additionalProperties": false,
 			"type": "object",
-			"description": "AuthLogin configures the built-in OIDC sign-in flow that issues local JWTs for `deeporg cli` / `deeporg mcp` clients."
+			"description": "AuthLogin configures the built-in OIDC sign-in flow that issues local JWTs for `deeporg cli` clients."
 		},
 		"AuthLoginOIDC": {
 			"properties": {
@@ -683,11 +678,6 @@
 		},
 		"LeadConfig": {
 			"properties": {
-				"enabled": {
-					"type": "boolean",
-					"title": "Enable Lead Agent",
-					"description": "Defaults to agent.enabled"
-				},
 				"provider": {
 					"type": "string",
 					"title": "Lead Provider",
@@ -711,26 +701,6 @@
 					"type": "string",
 					"title": "Lead Reasoning Effort",
 					"description": "none low medium high xhigh; empty inherits agent.reasoning"
-				},
-				"max_steps": {
-					"type": "integer",
-					"title": "Lead Max Steps (deprecated",
-					"description": "Deprecated: ignored. GraphJin sets the lead's limits; these fields\nstay so existing configs and callers still load and compile."
-				},
-				"max_parallel": {
-					"type": "integer",
-					"title": "Lead Max Parallel Questions (deprecated",
-					"description": "Deprecated: ignored, as MaxSteps."
-				},
-				"max_questions": {
-					"type": "integer",
-					"title": "Lead Max Questions Per Turn (deprecated",
-					"description": "Deprecated: ignored, as MaxSteps."
-				},
-				"timeout_seconds": {
-					"type": "integer",
-					"title": "Lead Timeout Seconds (deprecated",
-					"description": "Deprecated: ignored. The lead's turn runs five minutes, or\nagent.timeout_seconds when that is longer."
 				}
 			},
 			"additionalProperties": false,
@@ -766,16 +736,6 @@
 					"type": "boolean",
 					"title": "Include MCP Tools With Agent",
 					"description": "DeepORG includes tools by default"
-				},
-				"stdio_user_id": {
-					"type": "string",
-					"title": "Stdio User ID",
-					"description": "Default user ID for stdio transport (CLI). Can be overridden by GRAPHJIN_USER_ID env var."
-				},
-				"stdio_user_role": {
-					"type": "string",
-					"title": "Stdio User Role",
-					"description": "Default user role for stdio transport (CLI). Can be overridden by GRAPHJIN_USER_ROLE env var."
 				},
 				"only": {
 					"type": "boolean",
@@ -840,7 +800,7 @@
 			},
 			"additionalProperties": false,
 			"type": "object",
-			"description": "MCPConfig configures the Model Context Protocol (MCP) server MCP enables AI assistants to interact with GraphJin via function calling"
+			"description": "MCPConfig configures the Streamable HTTP MCP server at /api/v1/mcp."
 		},
 		"MCPOAuthConfig": {
 			"properties": {

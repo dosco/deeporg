@@ -364,7 +364,7 @@ func (ms *mcpServer) handleGraphQLHelp(ctx context.Context, req mcp.CallToolRequ
 	}
 	q := spec.catalogQuery()
 	query := ""
-	var rows []CatalogItem
+	rows := []CatalogItem{}
 	if ms.rootVisibleForContext(ctx, "gj_catalog") {
 		var err error
 		query, err = buildCatalogGraphQLQuery(q)

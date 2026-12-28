@@ -513,8 +513,6 @@ func mcpConfigMap(conf *Config) map[string]any {
 		"allow_schema_reload":  mcpConf.AllowSchemaReload,
 		"allow_schema_updates": mcpConf.AllowSchemaUpdates,
 		"allow_dev_tools":      mcpConf.AllowDevTools,
-		"stdio_user_id":        mcpConf.StdioUserID,
-		"stdio_user_role":      mcpConf.StdioUserRole,
 		"only":                 mcpConf.Only,
 		"cursor_cache_ttl":     mcpConf.CursorCacheTTL,
 		"cursor_cache_size":    mcpConf.CursorCacheSize,

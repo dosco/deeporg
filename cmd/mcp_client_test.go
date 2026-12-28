@@ -14,6 +14,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/dosco/graphjin/serv/v4"
 	"github.com/spf13/cobra"
 )
 
@@ -124,13 +125,61 @@ func newEmptyCobraCmd() *cobra.Command {
 	return &cobra.Command{Use: "test"}
 }
 
+func TestDirectCLIUsesStreamableHTTP(t *testing.T) {
+	conf, err := serv.NewConfig("artifacts:\n  enabled: false\n", "yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	conf.DataDir = t.TempDir()
+	service, err := serv.NewGraphJinService(conf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = service.Close() })
+	mux := http.NewServeMux()
+	if err := service.Attach(mux); err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	resetMCPClientFlags(srv.URL)
+	t.Cleanup(func() { resetMCPClientFlags("") })
+
+	result, err := callMCPMethod(t.Context(), newEmptyCobraCmd(), "tools/list", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var response struct {
+		Tools []json.RawMessage `json:"tools"`
+	}
+	if err := json.Unmarshal(result, &response); err != nil || response.Tools == nil {
+		t.Fatalf("expected a tool list, got %s (%v)", result, err)
+	}
+	result, err = callTool(t.Context(), newEmptyCobraCmd(), "graphql_help", map[string]any{"for": "discovery"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var help serv.GraphQLHelpResult
+	if err := json.Unmarshal(result, &help); err != nil || help.For != "discovery" || help.CatalogRows == nil {
+		t.Fatalf("expected discovery help with a catalog row array, got %s (%v)", result, err)
+	}
+}
+
 func TestCallTool_ReturnsStructuredContent(t *testing.T) {
-	srv := newTestMCPServer(t, func(req *jsonRPCRequest, _ *http.Request) (any, *jsonRPCError, int) {
+	srv := newTestMCPServer(t, func(req *jsonRPCRequest, r *http.Request) (any, *jsonRPCError, int) {
 		if req.Method != "tools/call" {
 			t.Fatalf("method = %q, want tools/call", req.Method)
 		}
 		if req.Params["name"] != "list_tables" {
 			t.Fatalf("tool name = %v, want list_tables", req.Params["name"])
+		}
+		if r.URL.Path != routeMCPPath || r.Header.Get("Mcp-Method") != req.Method ||
+			r.Header.Get("Mcp-Name") != "list_tables" || r.Header.Get("Mcp-Protocol-Version") != mcpClientProtocol {
+			t.Error("direct CLI request did not use the canonical MCP route and protocol headers")
+		}
+		meta, _ := req.Params["_meta"].(map[string]any)
+		if meta["io.modelcontextprotocol/protocolVersion"] != mcpClientProtocol {
+			t.Error("direct CLI request did not include stateless MCP metadata")
 		}
 		return mcpToolResult{
 			StructuredContent: json.RawMessage(`[{"name":"users"},{"name":"orders"}]`),
@@ -378,10 +427,16 @@ func TestCallTool_HandlesSSEResponse(t *testing.T) {
 }
 
 func TestResolveMCPServerURL_FromClientJSON(t *testing.T) {
-	resetMCPClientFlags("http://saved.example:9000/")
-	got := resolveMCPServerURL(newEmptyCobraCmd())
-	if !strings.Contains(got, "saved.example") {
-		t.Fatalf("client.json URL not honored: %s", got)
+	for _, tc := range []struct{ saved, want string }{
+		{"http://saved.example:9000/", "http://saved.example:9000/api/v1/mcp"},
+		{"http://saved.example/api/v1/mcp", "http://saved.example/api/v1/mcp"},
+		{"http://saved.example/api/v1/accounts/42/mcp", "http://saved.example/api/v1/accounts/42/mcp"},
+		{"http://saved.example/custom/mcp?tenant=42", "http://saved.example/custom/mcp?tenant=42"},
+	} {
+		resetMCPClientFlags(tc.saved)
+		if got := resolveMCPServerURL(newEmptyCobraCmd()); got != tc.want {
+			t.Errorf("saved URL %q resolved to %q, want %q", tc.saved, got, tc.want)
+		}
 	}
 
 	// No client.json → empty (forces callers to surface "run setup" hint).

@@ -238,13 +238,11 @@ func (s *graphjinService) reviewActionsForWork(ctx context.Context, q humanRevie
 		return nil
 	}
 	actions := []string{"answer"}
-	if s.conf().agentEnabled() {
-		if q.RoutineSetup == nil {
-			actions = append(actions, "compare")
-		}
-		if len(q.Options) > 0 {
-			actions = append(actions, "match")
-		}
+	if q.RoutineSetup == nil {
+		actions = append(actions, "compare")
+	}
+	if len(q.Options) > 0 {
+		actions = append(actions, "match")
 	}
 	if len(q.History)+2 <= reviewCoordinationLimit {
 		actions = append(actions, "ask_context")

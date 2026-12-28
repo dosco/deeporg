@@ -8,9 +8,9 @@ weight: 5
 
 DeepORG's built-in agent - the server-side agent - runs the catalog-first discovery loop **inside DeepORG** and exposes it as a single MCP tool, `ask_graphjin_agent`, and a single REST endpoint, `POST /api/v1/agent`. Instead of your client chaining `query_catalog` → `query_catalog(id)` → `validate_where_clause` → `execute_saved_query` itself, you send one instruction and DeepORG discovers, validates, executes, and returns a typed, evidence-backed answer.
 
-With `agent.lead.enabled` on (the default), the [lead agent](/agentic/lead-agent/) holds the conversation, your skills and your memories. It sends this loop self-contained questions. In a regular console thread, a direct question about a [personal metric](/agentic/lead-agent/#personal-metrics) can run its calculation without calling a model. This page describes the data worker behind it.
+The [lead agent](/agentic/lead-agent/) holds the conversation, your skills and your memories. It sends this loop self-contained questions. In a regular console thread, a direct question about a [personal metric](/agentic/lead-agent/#personal-metrics) can run its calculation without calling a model. This page describes the data worker behind it.
 
-The built-in agent is enabled by default. It can look up the schema and run a query with your permissions in one request. You can also use the [MCP tools](/agentic/mcp/) to run each step yourself.
+The built-in agent can look up the schema and run a query with your permissions in one request. You can also use the [MCP tools](/agentic/mcp/) to run each step yourself.
 
 ## Try it in five minutes
 

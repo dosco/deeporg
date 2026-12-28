@@ -271,8 +271,7 @@ func fireRoutine(t *testing.T, svc *graphjinService, ctx context.Context, delive
 // the watch event leaves the watch inbox.
 func TestWatchRoutineMayProposeWritesForApproval(t *testing.T) {
 	_, svc := newSQLiteWatchServiceWithOptions(t, 10, func(conf *Config) {
-		conf.Agent.Enabled = true
-		conf.Agent.Lead.Enabled = true
+
 		conf.Agent.WriteApproval = gjagent.WriteApprovalRequired
 		conf.Core.Threads = core.ThreadsConfig{Enabled: true, HistoryTurns: 12, RunLeaseSeconds: 3, MaxPerOwner: 3}
 	})
@@ -285,10 +284,6 @@ func TestWatchRoutineMayProposeWritesForApproval(t *testing.T) {
 	ctx := threadUserCtx("user_1")
 	watchID := fireOpenOrdersRoutine(t, svc, ctx)
 
-	// A routine runs on the lead, like chat.
-	if !runner.conf.Lead.Enabled {
-		t.Fatal("a routine must run on the lead")
-	}
 	if runner.conf.ReadOnly || !runner.conf.HeldWritesOnly || runner.conf.WriteApproval != gjagent.WriteApprovalRequired {
 		t.Fatalf("routine config: read_only=%v held_writes_only=%v write_approval=%q", runner.conf.ReadOnly, runner.conf.HeldWritesOnly, runner.conf.WriteApproval)
 	}
@@ -322,7 +317,7 @@ func TestWatchRoutineMayProposeWritesForApproval(t *testing.T) {
 
 func TestWatchRoutineConfigFollowsApprovals(t *testing.T) {
 	conf := &Config{}
-	conf.Agent.Enabled = true
+
 	if c := watchRoutineAgentConfig(conf); !c.ReadOnly || c.HeldWritesOnly {
 		t.Fatalf("without approvals a routine is read-only: %+v", c)
 	}

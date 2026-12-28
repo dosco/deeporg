@@ -21,7 +21,7 @@ func notificationThreadID(ctx context.Context, owner, account, role, notificatio
 }
 
 func (s *graphjinService) canOpenNotificationThread(ctx context.Context) bool {
-	return s.threadsEnabled() && s.conf().agentEnabled() &&
+	return s.threadsEnabled() &&
 		s.nativeSystemRootAccess(ctx, threadsRootTable, systemActionInsert) && s.canReadThreadSource(ctx)
 }
 

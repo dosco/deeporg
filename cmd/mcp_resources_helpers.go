@@ -7,12 +7,16 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
 	"github.com/spf13/cobra"
 )
+
+const mcpClientProtocol = "2026-07-28"
 
 func callMCPMethod(ctx context.Context, cmd *cobra.Command, method string, params map[string]any) (json.RawMessage, error) {
 	serverURL := resolveMCPServerURL(cmd)
@@ -20,6 +24,21 @@ func callMCPMethod(ctx context.Context, cmd *cobra.Command, method string, param
 		return nil, errors.New("no DeepORG server configured — run `deeporg cli setup <server-url>` first")
 	}
 
+	endpoint, err := url.Parse(serverURL)
+	if err != nil {
+		return nil, err
+	}
+	stateless := deepORGMCPPath(strings.TrimRight(endpoint.Path, "/"))
+	if stateless {
+		clientParams := make(map[string]any, len(params)+1)
+		maps.Copy(clientParams, params)
+		clientParams["_meta"] = map[string]any{
+			"io.modelcontextprotocol/protocolVersion":    mcpClientProtocol,
+			"io.modelcontextprotocol/clientCapabilities": map[string]any{},
+			"io.modelcontextprotocol/clientInfo":         map[string]string{"name": "deeporg-cli", "version": version},
+		}
+		params = clientParams
+	}
 	reqID := mcpClientReqID.Add(1)
 	rpc := jsonRPCRequest{JSONRPC: "2.0", ID: reqID, Method: method, Params: params}
 	body, err := json.Marshal(rpc)
@@ -39,6 +58,17 @@ func callMCPMethod(ctx context.Context, cmd *cobra.Command, method string, param
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json, text/event-stream")
+	if stateless {
+		req.Header.Set("Mcp-Protocol-Version", mcpClientProtocol)
+		req.Header.Set("Mcp-Method", method)
+		nameKey := "name"
+		if method == "resources/read" {
+			nameKey = "uri"
+		}
+		if name, ok := params[nameKey].(string); ok {
+			req.Header.Set("Mcp-Name", name)
+		}
+	}
 	if auth := resolveMCPAuth(); auth != "" {
 		req.Header.Set("Authorization", auth)
 	}

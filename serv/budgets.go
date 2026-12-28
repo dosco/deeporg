@@ -28,7 +28,7 @@ const (
 )
 
 func configBudgetsEnabled(conf *Config) bool {
-	if conf == nil || !conf.Agent.Enabled || !conf.Core.Artifacts.Enabled {
+	if conf == nil || !conf.Core.Artifacts.Enabled {
 		return false
 	}
 	if conf.Agent.Budgets.Enabled != nil {

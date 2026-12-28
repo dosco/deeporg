@@ -764,7 +764,7 @@ func TestAgentOpenAPISchemasAcceptWhatTheServerSends(t *testing.T) {
 	validate("AgentResponse", resp)
 	validate("AgentThreadResponse", threadAgentResponse{Response: resp, ThreadID: "th_1", RunID: "run_1"})
 	validate("AgentRequest", map[string]any{"instruction": "hi", "thread_id": "th_1", "history": []any{map[string]any{"role": "user", "content": "x"}}, "max_steps": 4, "return_trace": true})
-	validate("AgentStatus", agentStatusResponse{Status: "ready", Enabled: true, Selection: &gjagent.SelectionConfig{}})
+	validate("AgentStatus", agentStatusResponse{Status: "ready", AcceptsHistory: true, Selection: &gjagent.SelectionConfig{}})
 	validate("AgentActionEvent", gjagent.ActionEvent{Index: 1, Tool: "execute_graphql", Args: map[string]any{"query": "{}"}, Status: "ok", Delegate: 1})
 	// Store rows hold strings: every approval column is NOT NULL DEFAULT ''.
 	approvalRow := map[string]any{"variables_json": `{"id":1}`, "summary_json": `{"table":"t"}`, "preview_json": `{"available":false}`, "result_json": ""}

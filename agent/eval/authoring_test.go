@@ -180,8 +180,8 @@ func TestAuthoringSkipsWatchesWhenTheCallerCannotCreateThem(t *testing.T) {
 func TestAuthoringSkipsConversationsTheInstanceCannotHold(t *testing.T) {
 	source := verifiedReadTask(t)
 	off, on := false, true
-	if !BuildCensus(CatalogSnapshot{Status: AgentStatus{LeadEnabled: &off}}).NoConversation ||
-		BuildCensus(CatalogSnapshot{Status: AgentStatus{LeadEnabled: &on}}).NoConversation ||
+	if !BuildCensus(CatalogSnapshot{Status: AgentStatus{AcceptsHistory: &off}}).NoConversation ||
+		BuildCensus(CatalogSnapshot{Status: AgentStatus{AcceptsHistory: &on}}).NoConversation ||
 		BuildCensus(CatalogSnapshot{}).NoConversation {
 		t.Fatal("the census must hold back conversations only when the instance says its lead is off")
 	}

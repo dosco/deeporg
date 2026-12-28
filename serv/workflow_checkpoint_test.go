@@ -215,7 +215,7 @@ func TestWorkflowCheckpointStale(t *testing.T) {
 func TestWorkflowCheckpointRestartAndReplicas(t *testing.T) {
 	s, ctx, input := workflowFixture(t)
 	db, replica := newSQLiteWatchServiceWithDBAndOptions(t, s.dbs()["app"], s.conf().Core.Sources[0].Path, 20, func(c *Config) {
-		c.Agent.Enabled, c.Agent.Lead.Enabled, c.Core.Threads.Enabled, c.Core.Tasks.Enabled = true, true, true, true
+		c.Core.Threads.Enabled, c.Core.Tasks.Enabled = true, true
 		c.ReviewRoutes, c.ReviewDelegations = s.conf().ReviewRoutes, s.conf().ReviewDelegations
 	})
 	if err := replica.initArtifactsBeforeCore(); err != nil {

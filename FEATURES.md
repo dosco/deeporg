@@ -1686,9 +1686,8 @@ deeporg mcp add codex
 deeporg mcp add claude
 ```
 
-The helper normalizes the server to `http://localhost:8080/api/v1/mcp`, probes
-authentication, and installs either a native URL connection or the local proxy
-needed for older `auth_login` deployments.
+The helper probes `http://localhost:8080/api/v1/mcp` and configures the client
+to connect to it directly. For hosted deployments, pass the server URL.
 
 Native MCP clients can also connect directly:
 
@@ -1697,14 +1696,7 @@ codex mcp add graphjin --url http://localhost:8080/api/v1/mcp
 claude mcp add --transport http graphjin http://localhost:8080/api/v1/mcp
 ```
 
-GraphJin's `/api/v1/mcp` endpoint is Streamable HTTP. Use Claude's
-`--transport http` for GraphJin; reserve SSE for legacy/custom servers:
-
-```bash
-claude mcp add --transport sse <name> <url>
-claude mcp add --transport sse private-api https://api.company.com/sse \
-  --header "X-API-Key: your-key-here"
-```
+GraphJin's `/api/v1/mcp` endpoint uses Streamable HTTP.
 
 Hosted GraphJin can advertise standards-compatible MCP OAuth so clients handle
 login through protected-resource metadata, authorization-server metadata,
@@ -1724,12 +1716,6 @@ mcp:
     enabled: true
     mode: builtin # or external
     scopes: ["mcp"]
-```
-
-Codex can also add non-URL stdio MCP servers with:
-
-```bash
-codex mcp add <server-name> -- <command> [args...]
 ```
 
 ---

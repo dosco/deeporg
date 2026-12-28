@@ -33,24 +33,23 @@ parallel collection and trainer-facing drive modes all ship.
 ## What an episode grades
 
 The environment grades the data agent answering one self-contained question.
-`configureEvalInstance` pins `agent.lead.enabled` off, because with the lead on
-the agent endpoint would run the lead and every number would measure something
-else. The data agent holds no conversation, and a server exposing it alone
-refuses a request that carries history: HTTP 400, before any agent runs.
+The isolated evaluation server attaches the data agent directly to its REST
+endpoint so the scores measure the worker. It returns HTTP 400 for requests
+with history. The public REST and MCP agent entry points use the lead.
 
 So a task with earlier turns (`turns`) cannot run here. The task shape still
 loads, because older suites and stored episodes carry it, and it still runs
-against a server whose lead is enabled. Four things keep it away from an
+against the lead. Four things keep it away from an
 instance that would refuse it:
 
 - No generated family writes one (generator v20 on).
 - `eval author` skips its `confirmation` and `history` kinds when the instance
-  reports `lead_enabled: false`, before the model call that would write them.
+  reports `accepts_history: false`, before the model call that would write them.
 - `Generate` leaves out any curated or already-authored candidate that sends
   earlier turns on such an instance, and says how many.
 - `Runner.Prepare` and `env serve` ask the instance's status and refuse to
   start, naming the tasks, rather than let each one be rejected and scored as
-  the model failing. A server that does not report `lead_enabled` predates the
+  the model failing. A server that does not report `accepts_history` predates the
   field and is let through.
 
 Conversations are scored on the lead, in `agent/testdata/lead_eval_cases.json`

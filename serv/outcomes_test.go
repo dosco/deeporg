@@ -125,8 +125,7 @@ func TestApprovedChangeIsCheckedAgainstItsExpectation(t *testing.T) {
 // thread, and the ledger counts it.
 func TestMissedExpectationStartsAFollowUpTurn(t *testing.T) {
 	db, svc := newSQLiteWatchServiceWithOptions(t, 20, func(c *Config) {
-		c.Agent.Enabled = true
-		c.Agent.Lead.Enabled = true
+
 		c.Agent.WriteApproval = gjagent.WriteApprovalRequired
 		c.MCP.AllowMutations = true
 		c.MCP.IncludeToolsWithAgent = true

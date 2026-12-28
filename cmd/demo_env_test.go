@@ -38,14 +38,11 @@ func loadDemoEnvFile(envPath string, out io.Writer) error {
 }
 
 func TestLoadDemoEnvInfersAgentFromOpenAIKey(t *testing.T) {
-	unsetEnv(t, "GO_ENV", "GOOGLE_APIKEY", "GOOGLE_API_KEY", "GEMINI_API_KEY", "OPENAI_API_KEY", "ANTHROPIC_API_KEY", "GJ_AGENT_ENABLED", "GJ_AGENT_API_KEY_ENV", "GJ_AGENT_PROVIDER", "GJ_AGENT_MAX_STEPS", "GJ_AGENT_TIMEOUT_SECONDS")
+	unsetEnv(t, "GO_ENV", "GOOGLE_APIKEY", "GOOGLE_API_KEY", "GEMINI_API_KEY", "OPENAI_API_KEY", "ANTHROPIC_API_KEY", "GJ_AGENT_API_KEY_ENV", "GJ_AGENT_PROVIDER", "GJ_AGENT_MAX_STEPS", "GJ_AGENT_TIMEOUT_SECONDS")
 	t.Setenv("OPENAI_API_KEY", "from-openai")
 
 	var out bytes.Buffer
 	applyDemoAgentEnvDefaults(&out)
-	if _, ok := os.LookupEnv("GJ_AGENT_ENABLED"); ok {
-		t.Fatalf("GJ_AGENT_ENABLED should be omitted; mode defaults enable the agent")
-	}
 	if got := os.Getenv("GJ_AGENT_API_KEY_ENV"); got != "OPENAI_API_KEY" {
 		t.Fatalf("GJ_AGENT_API_KEY_ENV = %q, want OPENAI_API_KEY", got)
 	}
@@ -67,19 +64,15 @@ func TestLoadDemoEnvInfersAgentFromOpenAIKey(t *testing.T) {
 }
 
 func TestLoadDemoEnvDoesNotOverrideExplicitAgentEnv(t *testing.T) {
-	unsetEnv(t, "GO_ENV", "GOOGLE_APIKEY", "GOOGLE_API_KEY", "GEMINI_API_KEY", "OPENAI_API_KEY", "ANTHROPIC_API_KEY", "GJ_AGENT_ENABLED", "GJ_AGENT_API_KEY_ENV", "GJ_AGENT_PROVIDER", "GJ_AGENT_MAX_STEPS", "GJ_AGENT_TIMEOUT_SECONDS")
+	unsetEnv(t, "GO_ENV", "GOOGLE_APIKEY", "GOOGLE_API_KEY", "GEMINI_API_KEY", "OPENAI_API_KEY", "ANTHROPIC_API_KEY", "GJ_AGENT_API_KEY_ENV", "GJ_AGENT_PROVIDER", "GJ_AGENT_MAX_STEPS", "GJ_AGENT_TIMEOUT_SECONDS")
 	t.Setenv("GO_ENV", "agentic")
 	t.Setenv("OPENAI_API_KEY", "from-openai")
-	t.Setenv("GJ_AGENT_ENABLED", "false")
 	t.Setenv("GJ_AGENT_API_KEY_ENV", "CUSTOM_AGENT_KEY")
 	t.Setenv("GJ_AGENT_PROVIDER", "custom")
 	t.Setenv("GJ_AGENT_MAX_STEPS", "4")
 	t.Setenv("GJ_AGENT_TIMEOUT_SECONDS", "45")
 
 	applyDemoAgentEnvDefaults(nil)
-	if got := os.Getenv("GJ_AGENT_ENABLED"); got != "false" {
-		t.Fatalf("GJ_AGENT_ENABLED = %q, want false", got)
-	}
 	if got := os.Getenv("GJ_AGENT_API_KEY_ENV"); got != "CUSTOM_AGENT_KEY" {
 		t.Fatalf("GJ_AGENT_API_KEY_ENV = %q, want CUSTOM_AGENT_KEY", got)
 	}
@@ -98,7 +91,7 @@ func TestLoadDemoEnvDoesNotOverrideExplicitAgentEnv(t *testing.T) {
 }
 
 func TestLoadDemoEnvPinnedProviderSelectsItsOwnKey(t *testing.T) {
-	unsetEnv(t, "GO_ENV", "GOOGLE_APIKEY", "GOOGLE_API_KEY", "GEMINI_API_KEY", "OPENAI_API_KEY", "ANTHROPIC_API_KEY", "GJ_AGENT_ENABLED", "GJ_AGENT_API_KEY_ENV", "GJ_AGENT_MAX_STEPS", "GJ_AGENT_TIMEOUT_SECONDS")
+	unsetEnv(t, "GO_ENV", "GOOGLE_APIKEY", "GOOGLE_API_KEY", "GEMINI_API_KEY", "OPENAI_API_KEY", "ANTHROPIC_API_KEY", "GJ_AGENT_API_KEY_ENV", "GJ_AGENT_MAX_STEPS", "GJ_AGENT_TIMEOUT_SECONDS")
 	t.Setenv("OPENAI_API_KEY", "from-openai")
 	t.Setenv("GOOGLE_API_KEY", "from-google")
 	t.Setenv("GJ_AGENT_PROVIDER", "gemini")
@@ -117,7 +110,7 @@ func TestLoadDemoEnvPinnedProviderSelectsItsOwnKey(t *testing.T) {
 }
 
 func TestLoadDemoEnvPinnedProviderResolvesUnlistedKey(t *testing.T) {
-	unsetEnv(t, "GO_ENV", "GOOGLE_APIKEY", "GOOGLE_API_KEY", "GEMINI_API_KEY", "OPENAI_API_KEY", "ANTHROPIC_API_KEY", "DEEPSEEK_API_KEY", "GJ_AGENT_ENABLED", "GJ_AGENT_API_KEY_ENV", "GJ_AGENT_MAX_STEPS", "GJ_AGENT_TIMEOUT_SECONDS")
+	unsetEnv(t, "GO_ENV", "GOOGLE_APIKEY", "GOOGLE_API_KEY", "GEMINI_API_KEY", "OPENAI_API_KEY", "ANTHROPIC_API_KEY", "DEEPSEEK_API_KEY", "GJ_AGENT_API_KEY_ENV", "GJ_AGENT_MAX_STEPS", "GJ_AGENT_TIMEOUT_SECONDS")
 	t.Setenv("DEEPSEEK_API_KEY", "from-deepseek")
 	t.Setenv("GJ_AGENT_PROVIDER", "deepseek")
 
@@ -131,7 +124,7 @@ func TestLoadDemoEnvPinnedProviderResolvesUnlistedKey(t *testing.T) {
 }
 
 func TestLoadDemoEnvPinnedProviderWithoutKeyWarns(t *testing.T) {
-	unsetEnv(t, "GO_ENV", "GOOGLE_APIKEY", "GOOGLE_API_KEY", "GEMINI_API_KEY", "OPENAI_API_KEY", "ANTHROPIC_API_KEY", "GJ_AGENT_ENABLED", "GJ_AGENT_API_KEY_ENV", "GJ_AGENT_MAX_STEPS", "GJ_AGENT_TIMEOUT_SECONDS")
+	unsetEnv(t, "GO_ENV", "GOOGLE_APIKEY", "GOOGLE_API_KEY", "GEMINI_API_KEY", "OPENAI_API_KEY", "ANTHROPIC_API_KEY", "GJ_AGENT_API_KEY_ENV", "GJ_AGENT_MAX_STEPS", "GJ_AGENT_TIMEOUT_SECONDS")
 	t.Setenv("OPENAI_API_KEY", "from-openai")
 	t.Setenv("GJ_AGENT_PROVIDER", "gemini")
 

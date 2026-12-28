@@ -169,7 +169,7 @@ func conversationDoer(t *testing.T, status string, agentRequests *int) doerFunc 
 // answer, and is sent them too: it may well accept them.
 func TestRunnerPassesDeclaredConversationHistory(t *testing.T) {
 	for name, status := range map[string]string{
-		"lead on":             `{"enabled":true,"ready":true,"lead_enabled":true}`,
+		"lead on":             `{"enabled":true,"ready":true,"accepts_history":true}`,
 		"status says nothing": `{"enabled":true,"ready":true}`,
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -195,13 +195,13 @@ func TestRunnerRefusesConversationsTheInstanceWouldReject(t *testing.T) {
 	agentRequests := 0
 	store := NewStore(t.TempDir())
 	instance := &StaticInstance{URL: "http://graphjin.test", TargetLabel: "test"}
-	runner := Runner{Client: conversationDoer(t, `{"enabled":true,"ready":true,"lead_enabled":false}`, &agentRequests)}
+	runner := Runner{Client: conversationDoer(t, `{"enabled":true,"ready":true,"accepts_history":false}`, &agentRequests)}
 	suite := conversationSuite(t)
 	report, err := runner.Run(context.Background(), suite, instance, RunOptions{Repeats: 3, Store: store})
 	if err == nil {
 		t.Fatalf("a suite the instance would reject ran anyway: %+v", report)
 	}
-	for _, want := range []string{"1 task(s) send earlier turns", suite.Tasks[0].Slug, "agent.lead.enabled", "deeporg eval rm"} {
+	for _, want := range []string{"1 task(s) send earlier turns", suite.Tasks[0].Slug, "lead agent", "deeporg eval rm"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("refusal does not say %q: %v", want, err)
 		}

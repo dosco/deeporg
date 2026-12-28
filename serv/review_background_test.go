@@ -390,7 +390,7 @@ func TestReviewBackgroundRestart(t *testing.T) {
 
 			// Build a second independent engine over the same durable store.
 			db, replica := newSQLiteWatchServiceWithDBAndOptions(t, s.dbs()["app"], s.conf().Core.Sources[0].Path, 20, func(c *Config) {
-				c.Agent.Enabled, c.Agent.Lead.Enabled, c.Core.Threads.Enabled, c.Core.Tasks.Enabled = true, true, true, true
+				c.Core.Threads.Enabled, c.Core.Tasks.Enabled = true, true
 				c.ReviewRoutes = s.conf().ReviewRoutes
 				c.ReviewDelegations = s.conf().ReviewDelegations
 			})

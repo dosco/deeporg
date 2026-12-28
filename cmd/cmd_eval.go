@@ -123,6 +123,7 @@ func evalCmd() *cobra.Command {
 	cmd.AddCommand(evalPublishCmd(opts))
 	cmd.AddCommand(evalFreezeSuiteCmd(opts))
 	cmd.AddCommand(evalImportCmd())
+	cmd.AddCommand(evalDataAgentServerCmd())
 	return cmd
 }
 
@@ -1516,7 +1517,7 @@ func ensureEvalAgentReady(ctx context.Context, client *http.Client, instance gje
 	if err := json.NewDecoder(io.LimitReader(response.Body, 1<<20)).Decode(&status); err != nil {
 		return gjeval.AgentStatus{}, fmt.Errorf("decode agent status: %w", err)
 	}
-	if !status.Enabled || !status.Ready {
+	if !status.Ready {
 		message := strings.TrimSpace(status.Message)
 		if message == "" {
 			message = "agent is disabled or its model credentials are unavailable"

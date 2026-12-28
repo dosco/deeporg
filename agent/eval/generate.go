@@ -35,7 +35,6 @@ type CatalogRow struct {
 }
 
 type AgentStatus struct {
-	Enabled              bool                    `json:"enabled"`
 	Ready                bool                    `json:"ready"`
 	ReadOnly             bool                    `json:"read_only"`
 	Provider             string                  `json:"provider,omitempty"`
@@ -55,18 +54,15 @@ type AgentStatus struct {
 	AllowedActions       []string                `json:"allowed_actions,omitempty"`
 	AvailableSystemRoots []string                `json:"available_system_roots,omitempty"`
 	BlockedSystemRoots   []string                `json:"blocked_system_roots,omitempty"`
-	// LeadEnabled says whether the endpoint holds a conversation. It is a
-	// pointer because a server built before the status carried it says nothing,
-	// which is not the same as saying no.
-	LeadEnabled *bool  `json:"lead_enabled,omitempty"`
-	Message     string `json:"message,omitempty"`
+	AcceptsHistory       *bool                   `json:"accepts_history,omitempty"`
+	Message              string                  `json:"message,omitempty"`
 }
 
 // RefusesConversations reports whether the endpoint has said it answers with
 // the data agent alone. Such an endpoint rejects a request that carries earlier
 // turns before any agent runs.
 func (s AgentStatus) RefusesConversations() bool {
-	return s.LeadEnabled != nil && !*s.LeadEnabled
+	return s.AcceptsHistory != nil && !*s.AcceptsHistory
 }
 
 type CatalogSnapshot struct {

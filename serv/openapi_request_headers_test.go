@@ -44,7 +44,7 @@ func TestOpenAPIRequestCredentialsHTTP(t *testing.T) {
 	}
 	spec = bytes.ReplaceAll(spec, []byte("/widgets/{id}"), []byte("/widgets/{widgetId}"))
 	spec = bytes.ReplaceAll(spec, []byte("name: id, in: path"), []byte("name: widgetId, in: path"))
-	svc := newControlPlaneGraphQLTestServiceWithConfig(t, MCPConfig{AllowRawQueries: true, AllowMutations: true}, createSourceModeHTTPDB(t), func(conf *Config) {
+	svc := newControlPlaneGraphQLTestServiceWithConfig(t, MCPConfig{AllowRawQueries: true, AllowMutations: true, IncludeToolsWithAgent: true}, createSourceModeHTTPDB(t), func(conf *Config) {
 		conf.Core.Mode = "agentic"
 		conf.Core.Roles = []core.Role{{Name: "member"}}
 		authConfig := openapi.AuthConfig{Scheme: "bearer", TokenFromRequest: &openapi.TokenFromRequest{Header: "X-Workspace-Token"}}
@@ -93,14 +93,11 @@ func TestOpenAPIRequestCredentialsHTTP(t *testing.T) {
 	}
 	const query = `query Personal { personal_widget(widgetId: "1") { id name } users(id: 1) { id personal_profile { id name } } }`
 	const mutation = `mutation PersonalWrite($call: JSON!) { create_personal_widget(call: $call) { ok response_json } }`
-	for _, transport := range []string{"graphql", "mcp", "mcp-message"} {
+	for _, transport := range []string{"graphql", "mcp"} {
 		t.Run(transport, func(t *testing.T) {
 			handler := hs.GraphQL(ah)
 			if transport == "mcp" {
 				handler = hs.MCPHandlerWithAuth(ah)
-			}
-			if transport == "mcp-message" {
-				handler = hs.MCPMessageHandlerWithAuth(ah)
 			}
 			send := func(user, credential, gql string, vars map[string]any) string {
 				payload := map[string]any{"query": gql, "variables": vars}

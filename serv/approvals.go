@@ -69,7 +69,7 @@ func resolvedWriteApproval(conf *Config) string {
 }
 
 func configApprovalsEnabled(conf *Config) bool {
-	return conf != nil && conf.Agent.Enabled && conf.Core.Artifacts.Enabled &&
+	return conf != nil && conf.Core.Artifacts.Enabled &&
 		resolvedWriteApproval(conf) == gjagent.WriteApprovalRequired
 }
 

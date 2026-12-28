@@ -25,8 +25,13 @@ func webuiHandler(routePrefix string, gqlEndpoint string) http.Handler {
 			return
 		}
 
-		// Try to open the requested file
 		path := strings.TrimPrefix(r.URL.Path, "/")
+		if routePrefix == "/" && (path == "api/v1" || strings.HasPrefix(path, "api/v1/")) {
+			http.NotFound(w, r)
+			return
+		}
+
+		// Try to open the requested file
 		if path == "" {
 			path = "index.html"
 		}

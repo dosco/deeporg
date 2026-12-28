@@ -105,8 +105,7 @@ func (s *graphjinService) compareReview(ctx context.Context, q humanReview) (str
 	// The reviewer needs one fresh investigation. Go straight to the data
 	// worker so a second model cannot lose filters or figures in a summary.
 	conf := s.reviewAgentConfig()
-	conf.Lead.Enabled = false
-	runner, err := s.agentEntryRunner(conf)
+	runner, err := s.dataAgentEntryRunner(conf)
 	if err != nil {
 		return "", errReviewComparison
 	}

@@ -13,8 +13,7 @@ import (
 func newFeedbackService(t *testing.T) (*graphjinService, string) {
 	t.Helper()
 	db, svc := newSQLiteWatchServiceWithOptions(t, 20, func(c *Config) {
-		c.Agent.Enabled = true
-		c.Agent.Lead.Enabled = true
+
 		c.Core.Threads.Enabled = true
 	})
 	if err := svc.initArtifactsBeforeCore(); err != nil {

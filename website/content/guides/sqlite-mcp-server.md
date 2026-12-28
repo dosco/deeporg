@@ -1,10 +1,10 @@
 ---
 title: "MCP server for SQLite: give an AI agent a local database file"
 nav_title: "SQLite"
-summary: "A database file, no server, no Docker. The quickest way to see the whole thing work, and a real option for embedded and local data."
-headline: "An MCP server for SQLite that runs in the same process."
-description: "Connect Claude, Codex or any MCP client to a SQLite database file with DeepORG. No server and no Docker: schema discovery, a searchable catalog, one SQLite statement per question built with json_object and json_group_array, FTS5 search, and access rules enforced by the engine."
-lede: "SQLite needs no server, so neither does this. Point DeepORG at a database file and your AI client can search its tables and ask questions of it, with each question compiled into one SQLite statement. The built-in demo runs this way."
+summary: "Give your AI client access to a local SQLite database through DeepORG."
+headline: "Connect a SQLite file to your AI client."
+description: "Connect Claude, Codex or any HTTP MCP client to a SQLite database file with DeepORG. Search the catalog, ask questions compiled into SQLite statements, and enforce access rules."
+lede: "DeepORG opens your SQLite file directly and serves it to your AI client over HTTP. Each question compiles into one SQLite statement. The built-in demo runs this way."
 weight: 60
 actions:
   - label: "Connect a file"
@@ -13,13 +13,19 @@ actions:
     href: "#demo"
 ---
 
-{{< band id="demo" label="Try it first" title="One command, no setup." >}}
+{{< band id="demo" label="Try it first" title="Start the SQLite demo." >}}
 
-The built-in demo is a SaaS company on SQLite: accounts, subscriptions, invoices and support tickets, with saved queries and workflows. It runs inside the MCP process, with nothing else to start:
+The built-in demo has accounts, subscriptions, invoices and support tickets, along with saved queries and workflows. Start it on your computer.
 
 ```bash
 curl -fsSL https://deeporg.io/install.sh | bash
-claude mcp add deeporg -- deeporg mcp --demo
+deeporg serve --demo
+```
+
+Connect from another terminal while the demo is running.
+
+```bash
+deeporg mcp add claude http://localhost:8083
 ```
 
 Ask your client which account is most at risk of churning. The demo is extracted to `./graphjin-demo`; delete that folder to reset it.
@@ -46,7 +52,7 @@ sources:
 deeporg mcp add claude
 ```
 
-Use absolute paths in both places: your AI client starts the process from a folder of its choosing.
+Run this once your installation is running on port 8080. Pass its URL if it listens on another address.
 
 {{< endband >}}
 

@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter } from "react-router-dom";
 import { setActiveAccount } from "@/services/accounts";
-import AgentChat, { AgentDisabledAlert, AgentInspector, AnswerFeedback, groupActionsByDelegate, groupThreadsByAgent, ResponseSummaryBadges, starterPrompts, ThinkingMessage, ThreadList } from "./AgentChat";
+import AgentChat, { AgentUnavailableAlert, AgentInspector, AnswerFeedback, groupActionsByDelegate, groupThreadsByAgent, ResponseSummaryBadges, starterPrompts, ThinkingMessage, ThreadList } from "./AgentChat";
 import { ChatTeamChoices } from "./TeamMetrics";
 import { ChatMetricSuggestions } from "./MetricSuggestions";
 import { ApprovalCard } from "@/components/ApprovalCard";
@@ -310,7 +310,7 @@ describe("the agent is off", () => {
   const status = { enabled: true, api_key_configured: false, api_key_env: "DEEPORG_MODEL_KEY" };
   const renderAlert = (bootstrap) => render(
     <ConsoleProvider value={{ bootstrap, isLoading: false, error: null }}>
-      <AgentDisabledAlert status={status} />
+      <AgentUnavailableAlert status={status} />
     </ConsoleProvider>
   );
 

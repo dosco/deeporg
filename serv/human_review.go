@@ -88,7 +88,7 @@ func (s *graphjinService) reviewAllowed(ctx context.Context, action string) bool
 
 func (s *graphjinService) canAskReview(ctx context.Context) bool {
 	role := runtimeRoleClass(ctx)
-	return s.threadsEnabled() && s.conf().agentEnabled() && !s.conf().Agent.ReadOnly && s.reviewAllowed(ctx, systemActionRead) && s.reviewAllowed(ctx, systemActionUpdate) &&
+	return s.threadsEnabled() && !s.conf().Agent.ReadOnly && s.reviewAllowed(ctx, systemActionRead) && s.reviewAllowed(ctx, systemActionUpdate) &&
 		systemRootAllowed(s.conf(), threadsRootTable, systemActionRead, role) && systemRootAllowed(s.conf(), threadMessagesRootTable, systemActionRead, role)
 }
 

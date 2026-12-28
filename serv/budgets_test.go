@@ -10,7 +10,7 @@ func newBudgetService(t *testing.T) *graphjinService {
 	t.Helper()
 	on := true
 	db, svc := newSQLiteWatchServiceWithOptions(t, 10, func(conf *Config) {
-		conf.Agent.Enabled = true
+
 		conf.Agent.Budgets = gjagent.BudgetConfig{Enabled: &on, UserDailyTokens: 1000, RoutineDailyTokens: 300}
 	})
 	if err := svc.initArtifactsBeforeCore(); err != nil {
@@ -87,7 +87,7 @@ func TestBudgetCapsEachRoutine(t *testing.T) {
 
 func TestBudgetsFollowTheMode(t *testing.T) {
 	conf := &Config{}
-	conf.Agent.Enabled = true
+
 	conf.Core.Artifacts.Enabled = true
 	if !configBudgetsEnabled(conf) {
 		t.Fatal("budgets are on in agentic mode by default")

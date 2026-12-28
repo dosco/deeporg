@@ -269,7 +269,7 @@ func TestRegisterTools_CatalogDefaultHidesLegacyDiscovery(t *testing.T) {
 	ms.registerTools()
 
 	tools := ms.srv.ListTools()
-	if listed := mcpToolList(ms.service.conf()); strings.Join(listed, ",") != "graphql_help,query_catalog,execute_saved_query,validate_where_clause" {
+	if listed := mcpToolList(ms.service.conf()); strings.Join(listed, ",") != "graphql_help,query_catalog,execute_saved_query,validate_where_clause,ask_graphjin_agent" {
 		t.Fatalf("unexpected mcpToolList: %v", listed)
 	}
 	for _, name := range []string{"graphql_help", "query_catalog", "execute_saved_query", "validate_where_clause"} {
@@ -277,8 +277,8 @@ func TestRegisterTools_CatalogDefaultHidesLegacyDiscovery(t *testing.T) {
 			t.Fatalf("%s should be registered by default", name)
 		}
 	}
-	if len(tools) != 4 {
-		t.Fatalf("default tools should be exactly 4, got %v", toolNamesFromServer(tools))
+	if len(tools) != 5 {
+		t.Fatalf("default tools should be exactly 5, got %v", toolNamesFromServer(tools))
 	}
 	for _, name := range []string{"get_catalog_card", "get_catalog_entrypoints", "get_catalog_capabilities", "list_tables", "describe_table", "find_path", "get_table_sample", "get_query_syntax", "get_mutation_syntax", "get_workflow_guide", "list_workflows", "write_query", "write_mutation", "fix_query_error", "get_config_docs"} {
 		if _, exists := tools[name]; exists {
@@ -287,21 +287,19 @@ func TestRegisterTools_CatalogDefaultHidesLegacyDiscovery(t *testing.T) {
 	}
 }
 
-func TestRegisterTools_AgentToolOptIn(t *testing.T) {
-	// Default: when the agent tool is enabled it is the single front door, and the
-	// low-level primitives it orchestrates are hidden to keep the surface minimal.
+func TestRegisterTools_LeadAndPrimitiveTools(t *testing.T) {
 	ms := mockMcpServerWithConfig(MCPConfig{})
-	ms.service.conf().Agent.Enabled = true
+	ms.service.conf().MCP.IncludeToolsWithAgent = false
 	ms.service.conf().Agent.Provider = "openai"
 	ms.srv = server.NewMCPServer("test", "0.0.0")
 	ms.registerTools()
 
 	tools := ms.srv.ListTools()
 	if _, exists := tools[mcpToolAskGraphJinAgent]; !exists {
-		t.Fatalf("%s should be registered when agent.enabled=true", mcpToolAskGraphJinAgent)
+		t.Fatalf("%s should be registered on the MCP surface", mcpToolAskGraphJinAgent)
 	}
 	if listed := mcpToolList(ms.service.conf()); strings.Join(listed, ",") != "ask_graphjin_agent" {
-		t.Fatalf("with the agent enabled, only the agent tool should be exposed by default, got: %v", listed)
+		t.Fatalf("with primitives hidden, only the lead should be exposed, got: %v", listed)
 	}
 	for _, name := range []string{"graphql_help", "query_catalog", "execute_saved_query", "validate_where_clause"} {
 		if _, exists := tools[name]; exists {
@@ -311,7 +309,7 @@ func TestRegisterTools_AgentToolOptIn(t *testing.T) {
 
 	// Opt-in: mcp.include_tools_with_agent re-exposes the primitives alongside the agent.
 	ms2 := mockMcpServerWithConfig(MCPConfig{IncludeToolsWithAgent: true})
-	ms2.service.conf().Agent.Enabled = true
+
 	ms2.service.conf().Agent.Provider = "openai"
 	ms2.srv = server.NewMCPServer("test", "0.0.0")
 	ms2.registerTools()
@@ -321,12 +319,13 @@ func TestRegisterTools_AgentToolOptIn(t *testing.T) {
 	if _, exists := ms2.srv.ListTools()["query_catalog"]; !exists {
 		t.Fatal("query_catalog should be registered when include_tools_with_agent=true")
 	}
+
 }
 
 func TestAgentConfigFromServiceMapsReadOnly(t *testing.T) {
 	// Raw GraphQL is always available to the agent now; the only agent-level write
 	// gate is read_only, which must propagate from serv config to the agent config.
-	conf := &Config{Serv: Serv{Agent: AgentConfig{Enabled: true}}}
+	conf := &Config{Serv: Serv{Agent: AgentConfig{}}}
 	if got := agentConfigFromService(conf); got.ReadOnly {
 		t.Fatal("agent read_only should default to false")
 	}
@@ -338,7 +337,7 @@ func TestAgentConfigFromServiceMapsReadOnly(t *testing.T) {
 
 func TestHandleAskGraphJinAgentRequiresInstruction(t *testing.T) {
 	ms := mockMcpServerWithConfig(MCPConfig{})
-	ms.service.conf().Agent.Enabled = true
+
 	ms.service.setGJ(&core.GraphJin{})
 	res, err := ms.handleAskGraphJinAgent(signedInAgentContext(), newToolRequest(map[string]any{}))
 	if err != nil {
@@ -357,8 +356,8 @@ func TestRegisterTools_LegacyDiscoveryDoesNotExpandMCPTools(t *testing.T) {
 		// Sources mock runs in agentic mode, so the dev-only config tools stay
 		// hidden; the legacy (non-sources) mock defaults to dev mode, where
 		// get_current_config/validate_config/update_current_config are exposed.
-		{name: "sources", ms: mockMcpServerWithConfig(MCPConfig{AllowRawQueries: true}), wantList: "graphql_help,query_catalog,execute_saved_query,validate_where_clause,execute_graphql", wantLen: 5},
-		{name: "non_sources", ms: mockLegacyMcpServerWithConfig(MCPConfig{AllowRawQueries: true}), wantList: "graphql_help,query_catalog,execute_saved_query,validate_where_clause,execute_graphql", wantLen: 5},
+		{name: "sources", ms: mockMcpServerWithConfig(MCPConfig{AllowRawQueries: true}), wantList: "graphql_help,query_catalog,execute_saved_query,validate_where_clause,execute_graphql,ask_graphjin_agent", wantLen: 6},
+		{name: "non_sources", ms: mockLegacyMcpServerWithConfig(MCPConfig{AllowRawQueries: true}), wantList: "graphql_help,query_catalog,execute_saved_query,validate_where_clause,execute_graphql,ask_graphjin_agent", wantLen: 6},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ms := tc.ms
@@ -399,7 +398,7 @@ func TestRegisterTools_SourcesUsedRawGraphQLCapabilityControlsTool(t *testing.T)
 			capability:   true,
 			wantFlag:     true,
 			wantTool:     true,
-			wantToolList: "graphql_help,query_catalog,execute_saved_query,validate_where_clause,execute_graphql",
+			wantToolList: "graphql_help,query_catalog,execute_saved_query,validate_where_clause,execute_graphql,ask_graphjin_agent",
 		},
 		{
 			name:         "capability suppresses mcp flag",
@@ -407,7 +406,7 @@ func TestRegisterTools_SourcesUsedRawGraphQLCapabilityControlsTool(t *testing.T)
 			capability:   false,
 			wantFlag:     false,
 			wantTool:     false,
-			wantToolList: "graphql_help,query_catalog,execute_saved_query,validate_where_clause",
+			wantToolList: "graphql_help,query_catalog,execute_saved_query,validate_where_clause,ask_graphjin_agent",
 		},
 	}
 
@@ -442,7 +441,7 @@ func TestRegisterTools_CatalogToolsAreBuiltIn(t *testing.T) {
 	ms.registerTools()
 
 	tools := ms.srv.ListTools()
-	if listed := strings.Join(mcpToolList(ms.service.conf()), ","); listed != "graphql_help,query_catalog,execute_saved_query,validate_where_clause" {
+	if listed := strings.Join(mcpToolList(ms.service.conf()), ","); listed != "graphql_help,query_catalog,execute_saved_query,validate_where_clause,ask_graphjin_agent" {
 		t.Fatalf("unexpected built-in catalog tool list: %s", listed)
 	}
 	if _, exists := tools["query_catalog"]; !exists {
@@ -482,7 +481,7 @@ func TestRegisterTools_NonSourcesUsesCatalogFirstSurface(t *testing.T) {
 	ms.registerTools()
 
 	tools := ms.srv.ListTools()
-	if listed := strings.Join(mcpToolList(ms.service.conf()), ","); listed != "graphql_help,query_catalog,execute_saved_query,validate_where_clause" {
+	if listed := strings.Join(mcpToolList(ms.service.conf()), ","); listed != "graphql_help,query_catalog,execute_saved_query,validate_where_clause,ask_graphjin_agent" {
 		t.Fatalf("unexpected non-sources tool list: %s", listed)
 	}
 	for _, name := range []string{"graphql_help", "query_catalog", "execute_saved_query", "validate_where_clause"} {
@@ -658,16 +657,16 @@ func TestHandleQueryCatalog_ConfigRecipeNextGuidance(t *testing.T) {
 }
 
 func TestMCPEffectiveContextMergesStoredAndPerCallIdentity(t *testing.T) {
-	stored := context.WithValue(context.Background(), core.UserIDKey, "stdio-user")
-	stored = context.WithValue(stored, core.UserRoleKey, "stdio-role")
-	stored = context.WithValue(stored, core.IdentityVarsKey, map[string]interface{}{"account_id": "stdio-account"})
+	stored := context.WithValue(context.Background(), core.UserIDKey, "stored-user")
+	stored = context.WithValue(stored, core.UserRoleKey, "stored-role")
+	stored = context.WithValue(stored, core.IdentityVarsKey, map[string]interface{}{"account_id": "stored-account"})
 	ms := &mcpServer{ctx: stored}
 
 	merged := ms.effectiveContext(context.Background())
-	if got := merged.Value(core.UserIDKey); got != "stdio-user" {
+	if got := merged.Value(core.UserIDKey); got != "stored-user" {
 		t.Fatalf("expected stored user_id, got %v", got)
 	}
-	if got := merged.Value(core.UserRoleKey); got != "stdio-role" {
+	if got := merged.Value(core.UserRoleKey); got != "stored-role" {
 		t.Fatalf("expected stored role, got %v", got)
 	}
 
@@ -681,7 +680,7 @@ func TestMCPEffectiveContextMergesStoredAndPerCallIdentity(t *testing.T) {
 	if got := vars["account_id"]; got != "http-account" {
 		t.Fatalf("per-call identity vars should win, got %v", vars)
 	}
-	if got := merged.Value(core.UserRoleKey); got != "stdio-role" {
+	if got := merged.Value(core.UserRoleKey); got != "stored-role" {
 		t.Fatalf("missing per-call role should be filled from stored context, got %v", got)
 	}
 }
@@ -1150,6 +1149,7 @@ func TestMCPToolListMatchesRegisteredTools(t *testing.T) {
 				Core: core.Config{Mode: mode, Sources: []core.SourceConfig{{Name: "graphjin", Kind: "database", Type: "sqlite"}}},
 				Serv: Serv{MCP: tc.cfg},
 			}
+			conf.MCP.IncludeToolsWithAgent = true
 			expected := mcpToolList(conf)
 			if expected == nil {
 				// prod hard-gates MCP: mcpToolList returns nil, the server yields an

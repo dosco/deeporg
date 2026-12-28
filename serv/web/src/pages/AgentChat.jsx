@@ -601,7 +601,7 @@ const OperatorChat = ({ identityKey }) => {
 
       <form className="relative min-w-0 px-3 pb-4 pt-2 sm:px-6 sm:pb-6" onSubmit={handleSubmit}>
         <div className="mx-auto grid w-full min-w-0 max-w-3xl gap-2.5">
-          {!ready && <AgentDisabledAlert status={status} />}
+          {!ready && <AgentUnavailableAlert status={status} />}
           {threadError && <p role="alert" className="text-sm text-destructive">{threadError}</p>}
           {pinnedTaskID && !fromInbox && (
             <PinnedTask taskID={pinnedTaskID} task={pinnedTaskQuery.data} isLoading={pinnedTaskQuery.isLoading} onClear={clearPinnedTask} />
@@ -1217,11 +1217,10 @@ function AgentStatusDetails({ status }) {
   return (
     <div className="grid content-start gap-5 overflow-y-auto py-5">
       <dl className="grid gap-2.5 text-sm">
-        <StatusRow label="Enabled" value={status.enabled ? "yes" : "no"} />
         <StatusRow label="API key" value={status.api_key_configured ? `set · ${status.api_key_env || "OPENAI_API_KEY"}` : `missing · ${status.api_key_env || "OPENAI_API_KEY"}`} />
         <StatusRow label="Model" value={[status.provider, status.model].filter(Boolean).join(" / ") || "openai"} />
         <StatusRow label="Endpoint" value={status.endpoint || "/api/v1/agent"} />
-        <StatusRow label="MCP tool" value={status.mcp_tool || "ask_graphjin_agent"} />
+        {status.mcp_tool && <StatusRow label="MCP tool" value={status.mcp_tool} />}
         <StatusRow label="Timeout" value={`${status.timeout_seconds || 50}s`} />
         <StatusRow label="Max steps" value={status.max_steps} />
         <StatusRow label="Read-only" value={status.read_only ? "on" : "off"} />
@@ -1240,12 +1239,10 @@ function StatusRow({ label, value }) {
   );
 }
 
-// AgentDisabledAlert says why the agent is off and what to do about it. On a
-// server set up from the setup page the fix is the model step, so it offers
-// that, and never tells a newcomer to go and set an environment variable.
-export function AgentDisabledAlert({ status }) {
+// AgentUnavailableAlert guides users to the model setup step when available.
+export function AgentUnavailableAlert({ status }) {
   const { bootstrap } = useConsole();
-  const missingKey = status?.enabled && !status?.api_key_configured;
+  const missingKey = status?.api_key_configured === false;
   if (missingKey && setupState(bootstrap).needsModel) {
     const isAdmin = bootstrap?.identity?.role === "admin";
     return (
@@ -1266,12 +1263,12 @@ export function AgentDisabledAlert({ status }) {
   }
   return (
     <Alert variant="warning">
-      <AlertTitle>{missingKey ? "Agent key is missing" : "Agent is not enabled"}</AlertTitle>
+      <AlertTitle>{missingKey ? "Agent key is missing" : "Agent status unavailable"}</AlertTitle>
       <AlertDescription>
         {missingKey ? (
           <>Set <code>{status?.api_key_env || "OPENAI_API_KEY"}</code> in the environment DeepORG runs in.</>
         ) : (
-          <>Enable <code>agent.enabled: true</code> and configure <code>agent.api_key_env</code> for DeepORG.</>
+          <>Check the connection to DeepORG and try again.</>
         )}
       </AlertDescription>
     </Alert>

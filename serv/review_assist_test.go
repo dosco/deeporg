@@ -121,7 +121,7 @@ func TestReviewPrivateAssistance(t *testing.T) {
 		t.Fatal(got)
 	}
 	who, _ := artifactUserID(runner.ctx)
-	if who != "sam" || !runner.conf.ReadOnly || runner.conf.Lead.Enabled || runner.conf.HeldWritesOnly || runner.conf.WriteApproval != gjagent.WriteApprovalOff || len(runner.req.History) > 0 || runner.req.Context["question"] != q.Question || len(runner.req.ReviewRoutes) != 0 || strings.Contains(mustMarshalString(runner.req), "private customer") {
+	if who != "sam" || !runner.conf.ReadOnly || runner.conf.HeldWritesOnly || runner.conf.WriteApproval != gjagent.WriteApprovalOff || len(runner.req.History) > 0 || runner.req.Context["question"] != q.Question || len(runner.req.ReviewRoutes) != 0 || strings.Contains(mustMarshalString(runner.req), "private customer") {
 		t.Fatalf("wrong assistance context %+v", runner.req)
 	}
 	if info := runThreadFrom(runner.ctx); info.threadID != "" {

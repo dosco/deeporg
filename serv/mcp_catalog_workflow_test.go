@@ -341,6 +341,7 @@ function main(input) { return {}; }
 
 func workflowCatalogTestServer(t *testing.T, cfg MCPConfig, files map[string]string) *mcpServer {
 	t.Helper()
+	cfg.IncludeToolsWithAgent = true
 
 	mem := &fixtureAssets{}
 	if len(files) != 0 {

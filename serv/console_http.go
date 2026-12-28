@@ -178,7 +178,7 @@ func (s1 *HttpService) apiV1ConsoleBootstrap(ns *string) http.Handler {
 		if s.accountOAuth != nil && identity.Authenticated {
 			connect = &consoleBootstrapConnect{MCPURL: s.conf().mcpOAuthResource(r)}
 			switch {
-			case s.conf().agentEnabled() && s.conf().Agent.APIKeyConfigured():
+			case s.conf().Agent.APIKeyConfigured():
 				connect.Answers = "agent"
 			case s.conf().MCP.AllowRawQueries:
 				connect.Answers = "queries"

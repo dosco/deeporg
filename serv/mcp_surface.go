@@ -49,6 +49,7 @@ func MCPAllToolNames() []string {
 	conf.MCP.AllowSchemaUpdates = true
 	conf.MCP.AllowDevTools = true
 	conf.MCP.AllowRawQueries = true
+	conf.MCP.IncludeToolsWithAgent = true
 
 	out := mcpToolList(conf)
 	// graphql_help and query_catalog are the catalog-first discovery tools the

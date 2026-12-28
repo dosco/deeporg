@@ -12,8 +12,7 @@ import (
 func newServiceIdentityService(t *testing.T) *graphjinService {
 	t.Helper()
 	db, svc := newSQLiteWatchServiceWithOptions(t, 10, func(conf *Config) {
-		conf.Agent.Enabled = true
-		conf.Agent.Lead.Enabled = true
+
 		conf.Agent.ServiceIdentity = gjagent.ServiceIdentityConfig{UserID: "svc_ops", Role: "ops_agent"}
 		conf.Core.Roles = append(conf.Core.Roles, core.Role{Name: "ops_agent"})
 		conf.Core.Threads = core.ThreadsConfig{Enabled: true, HistoryTurns: 12, RunLeaseSeconds: 3, MaxPerOwner: 5}

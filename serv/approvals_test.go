@@ -22,7 +22,7 @@ const approvalTestWrite = `mutation { orders(where: { id: { eq: 1 } }, update: {
 func newApprovalService(t *testing.T) (*sql.DB, *graphjinService, *serviceAgentRuntime) {
 	t.Helper()
 	db, svc := newSQLiteWatchServiceWithOptions(t, 20, func(c *Config) {
-		c.Agent.Enabled = true
+
 		c.Agent.WriteApproval = gjagent.WriteApprovalRequired
 		c.MCP.AllowMutations = true
 		// The agent's capability profile, which the decision re-checks, grants
@@ -225,8 +225,7 @@ func TestApprovalOutcomeLandsInItsThread(t *testing.T) {
 	approvalContinuationsInline = true
 	t.Cleanup(func() { approvalContinuationsInline = false })
 	db, svc := newSQLiteWatchServiceWithOptions(t, 20, func(c *Config) {
-		c.Agent.Enabled = true
-		c.Agent.Lead.Enabled = true
+
 		c.Agent.WriteApproval = gjagent.WriteApprovalRequired
 		c.MCP.AllowMutations = true
 		c.MCP.IncludeToolsWithAgent = true
@@ -284,7 +283,7 @@ func TestApprovalOutcomeLandsInItsThread(t *testing.T) {
 // failed to start ("add roles failed: table not found: ..._graphjin_approvals").
 func TestDiscoveryFingerprintCoversTheApprovalsTable(t *testing.T) {
 	conf := &Config{Core: core.Config{Artifacts: core.ArtifactsConfig{Enabled: true}}}
-	conf.Agent.Enabled = true
+
 	conf.Agent.WriteApproval = "off"
 	before, err := discoveryConfigFingerprint(conf)
 	if err != nil {
@@ -362,8 +361,7 @@ func TestApprovedRoutineWriteContinuesWithTheModel(t *testing.T) {
 	approvalContinuationsInline = true
 	t.Cleanup(func() { approvalContinuationsInline = false })
 	db, svc := newSQLiteWatchServiceWithOptions(t, 20, func(c *Config) {
-		c.Agent.Enabled = true
-		c.Agent.Lead.Enabled = true
+
 		c.Agent.WriteApproval = gjagent.WriteApprovalRequired
 		c.MCP.AllowMutations = true
 		c.MCP.IncludeToolsWithAgent = true
@@ -503,7 +501,7 @@ func TestServiceRunApprovalBelongsToTheDelegator(t *testing.T) {
 func TestLeadReadOnlyQuestionsRunOnAReadOnlyWorker(t *testing.T) {
 	_, svc, _ := newApprovalService(t)
 	conf := agentConfigFromService(svc.conf())
-	conf.Lead.Enabled = true
+
 	realLead := newGraphJinLeadRunner
 	runner := &scriptedAgentRunner{}
 	withScriptedAgentRunner(t, runner)

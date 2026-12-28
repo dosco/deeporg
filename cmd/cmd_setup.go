@@ -23,19 +23,14 @@ var (
 	setupForce     bool
 )
 
-// setupCmd returns a fresh `setup` cobra.Command tree. Called once for
-// `deeporg cli setup` and once for `deeporg mcp setup` so each subcommand
-// has an independent parent — cobra requires a Command instance to have a
-// single parent.
+// setupCmd configures direct HTTP access for DeepORG CLI commands.
 func setupCmd() *cobra.Command {
 	c := &cobra.Command{
 		Use:   "setup [server-url]",
 		Short: "Sign in and save server + token to ~/.config/graphjin/client.json",
 		Long: `Point this CLI at a DeepORG server and (if the server has built-in login
 enabled) sign in via OIDC. The resulting JWT and the server URL are persisted
-to ~/.config/graphjin/client.json. Every subsequent ` + "`deeporg cli ...`" + ` and
-` + "`deeporg mcp ...`" + ` invocation reads from this file — there is no --server
-or --token flag anywhere else.
+to ~/.config/graphjin/client.json. Direct CLI commands read this file.
 
 If the server has no built-in login (auth_login disabled), only the URL is
 saved and an empty token is stored — useful for local development and for
@@ -48,8 +43,7 @@ is reused.
 Examples:
   deeporg cli setup http://localhost:8080
   deeporg cli setup https://graphjin.example.com
-  deeporg cli setup                                 # refresh token, same server
-  deeporg mcp setup https://graphjin.example.com    # alias for cli setup`,
+  deeporg cli setup                                 # refresh token, same server`,
 		Args: cobra.MaximumNArgs(1),
 		Run:  runSetup,
 	}

@@ -90,42 +90,17 @@ type LeadStore interface {
 // worker's, so a deployment with no lead section runs the lead on the
 // worker's model.
 type LeadConfig struct {
-	// Enabled makes the lead the agent: every agent request runs it, and the
-	// worker is reachable only through its questions. Conversations, memories,
-	// custom skills and profiles are lead features and need it on.
-	Enabled   bool   `mapstructure:"enabled" json:"enabled,omitempty" jsonschema:"title=Enable Lead Agent,description=Defaults to agent.enabled"`
 	Provider  string `mapstructure:"provider" json:"provider,omitempty" jsonschema:"title=Lead Provider,description=Defaults to agent.provider"`
 	Model     string `mapstructure:"model" json:"model,omitempty" jsonschema:"title=Lead Model,description=Defaults to agent.model"`
 	APIKeyEnv string `mapstructure:"api_key_env" json:"api_key_env,omitempty" jsonschema:"title=Lead API Key Environment Variable,description=Required when the lead provider differs from agent.provider"`
 	BaseURL   string `mapstructure:"base_url" json:"base_url,omitempty" jsonschema:"title=Lead Provider Base URL"`
 	Reasoning string `mapstructure:"reasoning" json:"reasoning,omitempty" jsonschema:"title=Lead Reasoning Effort,description=none low medium high xhigh; empty inherits agent.reasoning"`
-
-	// Deprecated: ignored. GraphJin sets the lead's limits; these fields
-	// stay so existing configs and callers still load and compile.
-	MaxSteps int `mapstructure:"max_steps" json:"max_steps,omitempty" jsonschema:"title=Lead Max Steps (deprecated, ignored)"`
-	// Deprecated: ignored, as MaxSteps.
-	MaxParallel int `mapstructure:"max_parallel" json:"max_parallel,omitempty" jsonschema:"title=Lead Max Parallel Questions (deprecated, ignored)"`
-	// Deprecated: ignored, as MaxSteps.
-	MaxQuestions int `mapstructure:"max_questions" json:"max_questions,omitempty" jsonschema:"title=Lead Max Questions Per Turn (deprecated, ignored)"`
-	// Deprecated: ignored. The lead's turn runs five minutes, or
-	// agent.timeout_seconds when that is longer.
-	TimeoutSeconds int `mapstructure:"timeout_seconds" json:"timeout_seconds,omitempty" jsonschema:"title=Lead Timeout Seconds (deprecated, ignored)"`
 }
 
-// leadTurnSeconds is how long one lead turn may run: five minutes, or the
-// data agent's own limit when that is longer.
-func (c Config) leadTurnSeconds() int {
-	return max(EffectiveTimeoutSeconds(c.TimeoutSeconds), leadTimeoutSeconds)
-}
-
-// TurnSeconds is the longest one request may run: the lead's whole-turn limit
-// when the lead answers, the data agent's own limit otherwise. Whatever holds
-// a connection or a thread for a turn sizes its wait from this.
+// TurnSeconds is the lead's whole-turn limit: five minutes, or the data
+// agent's own limit when that is longer.
 func (c Config) TurnSeconds() int {
-	if c.Lead.Enabled {
-		return c.leadTurnSeconds()
-	}
-	return EffectiveTimeoutSeconds(c.TimeoutSeconds)
+	return max(EffectiveTimeoutSeconds(c.TimeoutSeconds), leadTimeoutSeconds)
 }
 
 // ValidateLead checks the lead section against the worker it falls back to.
@@ -395,7 +370,7 @@ func (l *Lead) Run(ctx context.Context, req Request) (Response, error) {
 	if strings.TrimSpace(req.Instruction) == "" {
 		return Response{}, ErrMissingInstruction
 	}
-	turnSeconds := l.config.leadTurnSeconds()
+	turnSeconds := l.config.TurnSeconds()
 	modelCfg := l.config.LeadModelConfig()
 	ctx, cancel := context.WithTimeout(ctx, time.Duration(turnSeconds)*time.Second)
 	defer cancel()

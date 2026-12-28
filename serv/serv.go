@@ -239,7 +239,7 @@ func isConditionalTool(name string) bool {
 }
 
 // printMCPConnectHint prints the commands that register this server with an
-// MCP client. They are the supported path; the stdio proxy has no --server flag.
+// MCP client over HTTP.
 func printMCPConnectHint(displayHost string) {
 	serverURL := fmt.Sprintf("http://%s", displayHost)
 	fmt.Printf("  deeporg mcp add claude %s\n", serverURL)

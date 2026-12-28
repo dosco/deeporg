@@ -81,49 +81,15 @@ func newAgentHTTPTestService(conf *Config) *HttpService {
 	return hs
 }
 
-func TestAgentStatusDisabledMissingKeyAndReady(t *testing.T) {
-	t.Setenv("GRAPHJIN_DISABLED_AGENT_KEY", "")
-	disabled := newAgentHTTPTestService(&Config{
+func TestAgentStatusMissingKeyAndReady(t *testing.T) {
+	t.Setenv("GRAPHJIN_MISSING_AGENT_KEY", "")
+	missingKey := newAgentHTTPTestService(&Config{
 		Serv: Serv{Agent: AgentConfig{
-			APIKeyEnv: "GRAPHJIN_DISABLED_AGENT_KEY",
+			APIKeyEnv: "GRAPHJIN_MISSING_AGENT_KEY",
 		}},
 	})
 	req := httptest.NewRequest(http.MethodGet, routeAgentStatus, nil)
 	rec := httptest.NewRecorder()
-	disabled.AgentStatus(nil).ServeHTTP(rec, req)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("expected disabled status 200, got %d: %s", rec.Code, rec.Body.String())
-	}
-	var disabledStatus agentStatusResponse
-	if err := json.Unmarshal(rec.Body.Bytes(), &disabledStatus); err != nil {
-		t.Fatalf("decode disabled status: %v", err)
-	}
-	if disabledStatus.Enabled || disabledStatus.Ready || disabledStatus.Status != "disabled" {
-		t.Fatalf("unexpected disabled status: %+v", disabledStatus)
-	}
-	if disabledStatus.Endpoint != routeAgent || disabledStatus.MCPTool != mcpToolAskGraphJinAgent {
-		t.Fatalf("unexpected endpoints in disabled status: %+v", disabledStatus)
-	}
-	if !strings.Contains(disabledStatus.Message, "agent.enabled") {
-		t.Fatalf("disabled status should guide configuration, got %q", disabledStatus.Message)
-	}
-	// show_thoughts is deliberately not omitempty. The operator question it
-	// answers is "is it actually on?", and a key that vanishes when the answer
-	// is no cannot answer it — which is the shape of the bug that left the flag
-	// settable and inert.
-	if !strings.Contains(rec.Body.String(), `"show_thoughts":false`) {
-		t.Fatalf("status must report show_thoughts even when off: %s", rec.Body.String())
-	}
-
-	t.Setenv("GRAPHJIN_MISSING_AGENT_KEY", "")
-	missingKey := newAgentHTTPTestService(&Config{
-		Serv: Serv{Agent: AgentConfig{
-			Enabled:   true,
-			APIKeyEnv: "GRAPHJIN_MISSING_AGENT_KEY",
-		}},
-	})
-	req = httptest.NewRequest(http.MethodGet, routeAgentStatus, nil)
-	rec = httptest.NewRecorder()
 	missingKey.AgentStatus(nil).ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("expected missing-key status 200, got %d: %s", rec.Code, rec.Body.String())
@@ -132,8 +98,11 @@ func TestAgentStatusDisabledMissingKeyAndReady(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &missingStatus); err != nil {
 		t.Fatalf("decode missing-key status: %v", err)
 	}
-	if !missingStatus.Enabled || missingStatus.Ready || missingStatus.RESTReady || missingStatus.Status != "missing_key" || missingStatus.APIKeyConfigured || missingStatus.ServerModelReady {
+	if missingStatus.Ready || missingStatus.RESTReady || missingStatus.Status != "missing_key" || missingStatus.APIKeyConfigured || missingStatus.ServerModelReady {
 		t.Fatalf("unexpected missing-key status: %+v", missingStatus)
+	}
+	if !strings.Contains(rec.Body.String(), `"show_thoughts":false`) {
+		t.Fatalf("status must report show_thoughts even when off: %s", rec.Body.String())
 	}
 	if !strings.Contains(missingStatus.Message, "GRAPHJIN_MISSING_AGENT_KEY") {
 		t.Fatalf("missing-key status should name env var, got %q", missingStatus.Message)
@@ -145,7 +114,6 @@ func TestAgentStatusDisabledMissingKeyAndReady(t *testing.T) {
 			Auth: Auth{},
 			MCP:  MCPConfig{AllowRawQueries: true, AllowMutations: true},
 			Agent: AgentConfig{
-				Enabled:              true,
 				Provider:             "anthropic",
 				Model:                "test-model",
 				APIKeyEnv:            "GRAPHJIN_READY_AGENT_KEY",
@@ -173,7 +141,7 @@ func TestAgentStatusDisabledMissingKeyAndReady(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &readyStatus); err != nil {
 		t.Fatalf("decode ready status: %v", err)
 	}
-	if !readyStatus.Enabled || !readyStatus.Ready || !readyStatus.RESTReady || readyStatus.Status != "ready" || !readyStatus.APIKeyConfigured || !readyStatus.ServerModelReady {
+	if !readyStatus.Ready || !readyStatus.RESTReady || readyStatus.Status != "ready" || !readyStatus.APIKeyConfigured || !readyStatus.ServerModelReady {
 		t.Fatalf("unexpected ready status: %+v", readyStatus)
 	}
 	// The status surface reports the canonical mode; the deprecated alias it was
@@ -329,7 +297,7 @@ func TestAgentShowThoughtsReachesTheRunner(t *testing.T) {
 	withScriptedAgentRunner(t, runner)
 
 	hs := newAgentHTTPTestService(&Config{
-		Serv: Serv{Agent: AgentConfig{Enabled: true, ShowThoughts: true}},
+		Serv: Serv{Agent: AgentConfig{ShowThoughts: true}},
 	})
 	req := httptest.NewRequest(http.MethodPost, routeAgent, strings.NewReader(`{"instruction":"how many customers?"}`))
 	rec := httptest.NewRecorder()
@@ -365,18 +333,24 @@ func TestProviderAgentRateLimiterIsSharedAndHotUpdated(t *testing.T) {
 	}
 }
 
-// A client that sends history is refused when the lead is off, so the status
-// has to say which it is before the request is made. The key is always
-// present: a client telling "off" from "this server does not say" depends on it.
-func TestAgentStatusReportsWhetherItHoldsAConversation(t *testing.T) {
-	for _, lead := range []bool{false, true} {
-		conf := &Config{Serv: Serv{Agent: AgentConfig{Enabled: true}}}
-		conf.Agent.Lead.Enabled = lead
+func TestAgentStatusReportsConversationSupport(t *testing.T) {
+	for _, disabledMCP := range []bool{false, true} {
+		conf := &Config{Serv: Serv{MCP: MCPConfig{Disable: disabledMCP}}}
 		rec := httptest.NewRecorder()
 		newAgentHTTPTestService(conf).AgentStatus(nil).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, routeAgentStatus, nil))
-		want := fmt.Sprintf(`"lead_enabled":%t`, lead)
-		if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), want) {
-			t.Fatalf("lead %t: status %d must report %s: %s", lead, rec.Code, want, rec.Body.String())
+		var status agentStatusResponse
+		if err := json.Unmarshal(rec.Body.Bytes(), &status); err != nil {
+			t.Fatal(err)
+		}
+		if rec.Code != http.StatusOK || !status.AcceptsHistory {
+			t.Fatalf("public agent status = %d, %+v", rec.Code, status)
+		}
+		wantTool := mcpToolAskGraphJinAgent
+		if disabledMCP {
+			wantTool = ""
+		}
+		if status.MCPTool != wantTool {
+			t.Fatalf("MCP tool = %q, want %q", status.MCPTool, wantTool)
 		}
 	}
 }
@@ -414,7 +388,7 @@ func TestAgentRESTScriptedResponseAndAuthContext(t *testing.T) {
 		zlog: logger,
 	}, runtimeSnapshot{conf: &Config{
 		Core: core.Config{Sources: []core.SourceConfig{{Name: "graphjin", Kind: "database", Type: "sqlite"}}},
-		Serv: Serv{Agent: AgentConfig{Enabled: true}},
+		Serv: Serv{Agent: AgentConfig{}},
 	}})
 	hs := &HttpService{}
 	hs.Store(svc)
@@ -473,8 +447,9 @@ func TestAgentRefusesAnonymousCallersInEveryMode(t *testing.T) {
 			withScriptedAgentRunner(t, runner)
 			conf := &Config{
 				Core: core.Config{Sources: []core.SourceConfig{{Name: "graphjin", Kind: "database", Type: "sqlite"}}},
-				Serv: Serv{Auth: tc.auth, Agent: AgentConfig{Enabled: true}},
+				Serv: Serv{Auth: tc.auth, Agent: AgentConfig{}},
 			}
+
 			ah, err := auth.NewAuthHandlerFunc(conf.Auth)
 			if err != nil {
 				t.Fatalf("new auth handler: %v", err)
@@ -516,7 +491,7 @@ func TestAgenticServerAsksAnonymousCallersToSignIn(t *testing.T) {
 		},
 		Serv: Serv{
 			Auth:  Auth{Type: "jwt", JWT: JWTConfig{Secret: sourceModeHTTPJWTSecret}},
-			Agent: AgentConfig{Enabled: true},
+			Agent: AgentConfig{},
 		},
 	}
 	ah, err := auth.NewAuthHandlerFunc(conf.Auth)
@@ -555,7 +530,7 @@ func TestAgentRESTDoesNotTrustUnverifiedIdentityHeaders(t *testing.T) {
 		Core: core.Config{Sources: []core.SourceConfig{{Name: "graphjin", Kind: "database", Type: "sqlite"}}},
 		Serv: Serv{
 			Auth:  Auth{},
-			Agent: AgentConfig{Enabled: true},
+			Agent: AgentConfig{},
 		},
 	}
 	ah, err := auth.NewAuthHandlerFunc(conf.Auth)
@@ -590,11 +565,10 @@ func TestAskGraphJinAgentMCPStructuredResponse(t *testing.T) {
 	withScriptedAgentRunner(t, runner)
 
 	ms := mockMcpServerWithConfig(MCPConfig{})
-	ms.service.conf().Agent.Enabled = true
+
 	ms.service.conf().Agent.TimeoutSeconds = 12
 	res, err := ms.handleAskGraphJinAgent(signedInAgentContext(), newToolRequest(map[string]any{
 		"instruction": "run approved query",
-		"max_steps":   float64(2),
 	}))
 	if err != nil {
 		t.Fatalf("handleAskGraphJinAgent: %v", err)
@@ -612,7 +586,7 @@ func TestAskGraphJinAgentMCPStructuredResponse(t *testing.T) {
 	if structured["actions"] == nil || structured["evidence"] == nil {
 		t.Fatalf("structured protocol metadata missing: %+v", structured)
 	}
-	if runner.req.Instruction != "run approved query" || runner.req.MaxSteps != 2 {
+	if runner.req.Instruction != "run approved query" {
 		t.Fatalf("unexpected agent request: %+v", runner.req)
 	}
 	if runner.conf.TimeoutSeconds != 50 {
@@ -644,7 +618,7 @@ func TestAskGraphJinAgentMCPRefusalAndNotices(t *testing.T) {
 	withScriptedAgentRunner(t, runner)
 
 	ms := mockMcpServerWithConfig(MCPConfig{})
-	ms.service.conf().Agent.Enabled = true
+
 	res, err := ms.handleAskGraphJinAgent(signedInAgentContext(), newToolRequest(map[string]any{
 		"instruction": "run approved query",
 	}))
@@ -673,7 +647,7 @@ func TestAskGraphJinAgentMCPRefusalAndNotices(t *testing.T) {
 
 func TestAskGraphJinAgentMCPSchema(t *testing.T) {
 	ms := mockMcpServerWithConfig(MCPConfig{})
-	ms.service.conf().Agent.Enabled = true
+
 	ms.srv = server.NewMCPServer("test", "0.0.0")
 	ms.registerTools()
 
@@ -691,7 +665,7 @@ func TestAskGraphJinAgentMCPSchema(t *testing.T) {
 	}
 	input := payload["inputSchema"].(map[string]any)
 	props := input["properties"].(map[string]any)
-	for _, name := range []string{"instruction", "context", "namespace", "task_id", "max_steps", "return_trace"} {
+	for _, name := range []string{"instruction", "context", "namespace", "task_id", "history", "thread_id"} {
 		if _, ok := props[name]; !ok {
 			t.Fatalf("input schema missing %s: %+v", name, props)
 		}
@@ -708,20 +682,10 @@ func TestAskGraphJinAgentMCPSchema(t *testing.T) {
 		t.Fatalf("output schema missing notice task_ids: err=%v schema=%s", err, outputJSON)
 	}
 
-	// The lead sets its own steps and returns no trace, so it offers neither.
-	lead := mockMcpServerWithConfig(MCPConfig{})
-	lead.service.conf().Agent.Enabled = true
-	lead.service.conf().Agent.Lead.Enabled = true
-	lead.srv = server.NewMCPServer("test", "0.0.0")
-	lead.registerTools()
-	leadProps := lead.srv.ListTools()[mcpToolAskGraphJinAgent].Tool.InputSchema.Properties
 	for _, name := range []string{"max_steps", "return_trace"} {
-		if _, ok := leadProps[name]; ok {
+		if _, ok := props[name]; ok {
 			t.Fatalf("the lead's tool offers %s, which it ignores", name)
 		}
-	}
-	if _, ok := leadProps["thread_id"]; !ok {
-		t.Fatalf("the lead's tool lost thread_id: %+v", leadProps)
 	}
 }
 
@@ -729,7 +693,7 @@ func TestAskGraphJinAgentRequiresServerModelCredentials(t *testing.T) {
 	const keyEnv = "GRAPHJIN_TEST_MCP_AGENT_MISSING_KEY"
 	t.Setenv(keyEnv, "")
 	ms := mockMcpServerWithConfig(MCPConfig{})
-	ms.service.conf().Agent.Enabled = true
+
 	ms.service.conf().Agent.APIKeyEnv = keyEnv
 	ms.service.setGJ(&core.GraphJin{})
 
@@ -759,7 +723,7 @@ func TestAgentRESTInjectsCapabilityProfileNotSpoofable(t *testing.T) {
 		zlog: logger,
 	}, runtimeSnapshot{conf: &Config{
 		Core: core.Config{Sources: []core.SourceConfig{{Name: "graphjin", Kind: "database", Type: "sqlite"}}},
-		Serv: Serv{Agent: AgentConfig{Enabled: true}},
+		Serv: Serv{Agent: AgentConfig{}},
 	}})
 	hs := &HttpService{}
 	hs.Store(svc)
@@ -793,7 +757,6 @@ func TestAskGraphJinAgentMCPInjectsCapabilityProfile(t *testing.T) {
 	withScriptedAgentRunner(t, runner)
 
 	ms := mockMcpServerWithConfig(MCPConfig{})
-	ms.service.conf().Agent.Enabled = true
 
 	ctx := context.WithValue(signedInAgentContext(), core.UserRoleKey, "admin")
 	res, err := ms.handleAskGraphJinAgent(ctx, newToolRequest(map[string]any{
@@ -835,7 +798,7 @@ func TestAgentRESTNamespaceRouteWins(t *testing.T) {
 		zlog: logger,
 	}, runtimeSnapshot{conf: &Config{
 		Core: core.Config{Sources: []core.SourceConfig{{Name: "graphjin", Kind: "database", Type: "sqlite"}}},
-		Serv: Serv{Agent: AgentConfig{Enabled: true}},
+		Serv: Serv{Agent: AgentConfig{}},
 	}})
 	hs := &HttpService{}
 	hs.Store(svc)
@@ -867,7 +830,7 @@ func TestAgentProviderFailureRedactedAcrossRESTSSEAndMCP(t *testing.T) {
 		}
 		withScriptedAgentRunner(t, runner)
 		hs := newAgentHTTPTestService(&Config{Serv: Serv{Agent: AgentConfig{
-			Enabled: true, Provider: "google-gemini", Model: "gemini-test", APIKeyEnv: keyEnv,
+			Provider: "google-gemini", Model: "gemini-test", APIKeyEnv: keyEnv,
 		}}})
 		return hs, runner
 	}
@@ -890,7 +853,7 @@ func TestAgentProviderFailureRedactedAcrossRESTSSEAndMCP(t *testing.T) {
 	}
 
 	ms := mockMcpServerWithConfig(MCPConfig{})
-	ms.service.conf().Agent.Enabled = true
+
 	ms.service.conf().Agent.Provider = "google-gemini"
 	ms.service.conf().Agent.Model = "gemini-test"
 	ms.service.conf().Agent.APIKeyEnv = keyEnv
@@ -923,7 +886,7 @@ func TestAgentRESTSSEStreamsActionsAndResult(t *testing.T) {
 		zlog: logger,
 	}, runtimeSnapshot{conf: &Config{
 		Core: core.Config{Sources: []core.SourceConfig{{Name: "graphjin", Kind: "database", Type: "sqlite"}}},
-		Serv: Serv{Agent: AgentConfig{Enabled: true}},
+		Serv: Serv{Agent: AgentConfig{}},
 	}})
 	hs := &HttpService{}
 	hs.Store(svc)
@@ -1049,29 +1012,21 @@ func TestAskGraphJinAgentMCPHistoryArg(t *testing.T) {
 			map[string]any{"role": "assistant", "content": "3 products", "status": "answered"},
 		},
 	}
-	req := agentRequestFromArgs(args)
+	runner := &scriptedAgentRunner{resp: gjagent.Response{Status: gjagent.StatusAnswered, Answer: "ok"}}
+	withScriptedAgentRunner(t, runner)
+	ms := mockMcpServerWithConfig(MCPConfig{})
+
+	result, err := ms.handleAskGraphJinAgent(signedInAgentContext(), newToolRequest(args))
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertToolSuccess(t, result)
+	req := runner.req
 	if len(req.History) != 2 {
 		t.Fatalf("history turns = %d, want 2", len(req.History))
 	}
 	if req.History[1].Role != "assistant" || req.History[1].Status != "answered" {
 		t.Fatalf("assistant turn malformed: %+v", req.History[1])
-	}
-
-	// With only the worker exposed, a conversation is refused, never silently
-	// answered without its history.
-	runner := &scriptedAgentRunner{resp: gjagent.Response{Status: gjagent.StatusAnswered, Answer: "ok"}}
-	withScriptedAgentRunner(t, runner)
-	ms := mockMcpServerWithConfig(MCPConfig{})
-	ms.service.conf().Agent.Enabled = true
-	res, err := ms.handleAskGraphJinAgent(signedInAgentContext(), newToolRequest(args))
-	if err != nil {
-		t.Fatalf("handleAskGraphJinAgent: %v", err)
-	}
-	if !res.IsError || !strings.Contains(fmt.Sprint(res.Content), "agent.lead.enabled") {
-		t.Fatalf("history without the lead = %+v, want the lead-required error", res.Content)
-	}
-	if runner.req.Instruction != "" {
-		t.Fatalf("worker ran for a refused conversation: %+v", runner.req)
 	}
 }
 
@@ -1080,7 +1035,7 @@ func TestAskGraphJinAgentMCPProgressTokenSetsObserver(t *testing.T) {
 	withScriptedAgentRunner(t, runner)
 
 	ms := mockMcpServerWithConfig(MCPConfig{})
-	ms.service.conf().Agent.Enabled = true
+
 	ms.srv = server.NewMCPServer("test", "0.0.0")
 
 	req := newToolRequest(map[string]any{"instruction": "with progress"})
@@ -1164,10 +1119,6 @@ func TestRecordAgentUsageObservabilityLogsStableTokenFields(t *testing.T) {
 // from the data agent's limit, 80 seconds, under a lead allowed 120.
 func TestANonStreamedAgentRequestWaitsForTheLead(t *testing.T) {
 	conf := &Config{}
-	if got, want := agentRequestDeadline(conf), 80*time.Second; got != want {
-		t.Fatalf("with the data agent alone the connection is kept %s, want %s", got, want)
-	}
-	conf.Agent.Lead.Enabled = true
 	lead := time.Duration(conf.Agent.TurnSeconds()) * time.Second
 	if lead != 300*time.Second {
 		t.Fatalf("the lead may work %s, want 5m0s", lead)
@@ -1179,7 +1130,7 @@ func TestANonStreamedAgentRequestWaitsForTheLead(t *testing.T) {
 	if got, want := agentRequestDeadline(conf), 630*time.Second; got != want {
 		t.Fatalf("with a ten-minute data agent the lead's connection is kept %s, want %s", got, want)
 	}
-	if got, want := agentRequestDeadline(nil), 80*time.Second; got != want {
+	if got, want := agentRequestDeadline(nil), 330*time.Second; got != want {
 		t.Fatalf("with no configuration the connection is kept %s, want %s", got, want)
 	}
 }

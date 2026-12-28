@@ -84,7 +84,7 @@ func TestShutdownUnblocksStart(t *testing.T) {
 }
 
 // TestShutdownBeforeStart verifies Shutdown is a safe no-op when the HTTP
-// server was never started (mirrors MCP stdio mode, where srv is nil).
+// server was never started.
 func TestShutdownBeforeStart(t *testing.T) {
 	conf, err := serv.NewConfig("host_port: 127.0.0.1:0\n", "yaml")
 	if err != nil {

@@ -28,8 +28,7 @@ func openMetricStore(t *testing.T, dsn string, setup string) (*graphjinService, 
 		}
 	}
 	_, s := newSQLiteWatchServiceWithDBAndOptions(t, db, dsn, 20, func(c *Config) {
-		c.Agent.Enabled = true
-		c.Agent.Lead.Enabled = true
+
 		c.Core.Threads.Enabled = true
 		c.Memory.Enabled = true
 	})

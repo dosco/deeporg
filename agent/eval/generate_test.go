@@ -674,7 +674,7 @@ func TestGenerateLeavesOutConversationsTheInstanceRefuses(t *testing.T) {
 	}{
 		"lead off": {&off, 2}, "lead on": {&on, 3}, "status says nothing": {nil, 3},
 	} {
-		source := staticCatalogSource{snapshot: CatalogSnapshot{Fingerprint: "catalog", Status: AgentStatus{LeadEnabled: tc.lead}}}
+		source := staticCatalogSource{snapshot: CatalogSnapshot{Fingerprint: "catalog", Status: AgentStatus{AcceptsHistory: tc.lead}}}
 		suite, err := (Generator{Source: source}).Generate(context.Background(),
 			GeneratorOptions{Seed: 23, Scale: 10, Curated: append([]Task(nil), candidates...)})
 		if err != nil {

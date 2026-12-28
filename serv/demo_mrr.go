@@ -30,7 +30,7 @@ var demoMRROptions = []string{"Only active subscriptions", "Active and past_due 
 
 func (s *graphjinService) mrrGuideEnabled() bool {
 	if !s.demoSignInAvailable() || !s.demoSignIn.MRRGuide || !consoleSessionsEnabled(s.conf()) ||
-		!s.conf().agentEnabled() || !s.threadsEnabled() || !s.memoryEnabled() || !s.watchesEnabled() || !s.notificationsEnabled() {
+		!s.threadsEnabled() || !s.memoryEnabled() || !s.watchesEnabled() || !s.notificationsEnabled() {
 		return false
 	}
 	return slices.Contains(s.conf().ReviewDelegations, ReviewDelegation{UserID: demoMRROwner, AccountID: demoMRRAccount, Role: "user"})

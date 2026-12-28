@@ -63,7 +63,7 @@ func TestTaskAgentHTTPFlowWarmStartsAndJournals(t *testing.T) {
 	svc, cp := newSQLiteTaskService(t, 5, 20)
 	logger := zap.NewNop()
 	svc.log, svc.zlog = logger.Sugar(), logger
-	svc.conf().Agent.Enabled = true
+
 	ctx := contextWithUserRole(artifactUserCtx("flow_owner"), "analyst")
 	task := insertTaskForTest(t, cp, ctx, "Summarize and monitor overdue orders")
 	taskID := fmt.Sprint(task["id"])
@@ -153,7 +153,7 @@ func TestTaskAgentMCPFlowWarmStartsAndJournals(t *testing.T) {
 	svc, cp := newSQLiteTaskService(t, 5, 20)
 	logger := zap.NewNop()
 	svc.log, svc.zlog = logger.Sugar(), logger
-	svc.conf().Agent.Enabled = true
+
 	ctx := contextWithUserRole(artifactUserCtx("mcp_task_owner"), "analyst")
 	task := insertTaskForTest(t, cp, ctx, "Continue the MCP investigation")
 	taskID := fmt.Sprint(task["id"])

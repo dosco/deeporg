@@ -13,6 +13,7 @@ import (
 	"github.com/dop251/goja"
 	"github.com/dosco/graphjin/core/v4"
 	"github.com/dosco/graphjin/serv/v4/internal/mcpcompat/mcp"
+	"github.com/dosco/graphjin/serv/v4/internal/mcpcompat/server"
 )
 
 const (
@@ -122,6 +123,16 @@ func normalizeWorkflowName(name string) (string, error) {
 	}
 
 	return name, nil
+}
+
+func (s *graphjinService) runWorkflowScript(ctx context.Context, workflowName, script string, input any, ns *string) (any, error) {
+	// Scripts reuse the tool handlers in-process. Hiding the primitives from
+	// external MCP clients does not change what a workflow can call.
+	ms := &mcpServer{srv: server.NewMCPServer("graphjin", version), service: s, ctx: ctx}
+	if !s.conf().mcpDisabled() {
+		ms.registerPrimitiveTools()
+	}
+	return ms.runWorkflowScript(ctx, workflowName, script, input, ns)
 }
 
 func (ms *mcpServer) runWorkflowScript(ctx context.Context, workflowName, script string, input any, ns *string) (any, error) {

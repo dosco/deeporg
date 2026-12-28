@@ -14,20 +14,6 @@ import (
 
 const modelCredentialsRequiredCode = "model_credentials_required"
 
-func (c *Config) agentEnabled() bool {
-	return c != nil && c.Agent.Enabled && c.agenticSurfaceEnabled()
-}
-
-// agentOnlyMCP reports whether the MCP surface should expose only the
-// ask_graphjin_agent tool. When the agent is enabled it is the single front door
-// that orchestrates the low-level tools (catalog, execution, schema) internally,
-// so those primitives are hidden to keep the surface minimal — unless
-// mcp.include_tools_with_agent opts them back in for a client that must drive them
-// directly.
-func (c *Config) agentOnlyMCP() bool {
-	return c != nil && c.agentEnabled() && !c.MCP.IncludeToolsWithAgent
-}
-
 // agentConfigFromService bridges the service config to the agent config every
 // server-owned entrypoint runs on: REST, MCP, watch flows, tasks, and the
 // embedded service the eval harness drives.
@@ -114,13 +100,7 @@ func (s *graphjinService) agentModelOptions(conf gjagent.Config) ([]gjagent.Opti
 	return opts, nil
 }
 
-// errConversationNeedsLead refuses a conversation when only the worker is
-// exposed: the worker answers one self-contained question and keeps no state.
-var errConversationNeedsLead = errors.New("conversations (thread_id, history) require agent.lead.enabled")
-
-// agentEntryRunner is what every agent request runs. With the lead enabled it
-// is the lead over the worker, so the worker is reachable only through the
-// lead's questions; without it the worker is exposed directly.
+// agentEntryRunner runs the lead within the caller's budget.
 func (s *graphjinService) agentEntryRunner(conf gjagent.Config) (graphjinAgentRunner, error) {
 	runner, err := s.agentRunnerBeforeBudget(conf)
 	return s.withBudgets(runner), err
@@ -137,17 +117,17 @@ func readOnlyAgentConfig(conf gjagent.Config) gjagent.Config {
 // budget boundary once the thread's owner and channel are known.
 func (s *graphjinService) agentRunnerBeforeBudget(conf gjagent.Config) (graphjinAgentRunner, error) {
 	worker, err := newGraphJinAgentRunner(s, conf)
-	if err != nil || !conf.Lead.Enabled {
-		return worker, err
+	if err != nil {
+		return nil, err
 	}
-	return s.threadAgentRunner(conf, worker)
+	return newGraphJinLeadRunner(s, conf, worker)
 }
 
-// threadAgentRunner is what a thread turn runs: the lead, holding the
-// conversation and the caller's memories, over the given worker. The worker
-// itself stays stateless; it only ever sees the lead's questions.
-func (s *graphjinService) threadAgentRunner(conf gjagent.Config, worker graphjinAgentRunner) (graphjinAgentRunner, error) {
-	return newGraphJinLeadRunner(s, conf, worker)
+// dataAgentEntryRunner runs the worker directly for an internal step whose
+// result is used by the service, such as drafting a routine calculation.
+func (s *graphjinService) dataAgentEntryRunner(conf gjagent.Config) (graphjinAgentRunner, error) {
+	runner, err := newGraphJinAgentRunner(s, conf)
+	return s.withBudgets(runner), err
 }
 
 var newGraphJinLeadRunner = func(s *graphjinService, conf gjagent.Config, worker graphjinAgentRunner) (graphjinAgentRunner, error) {

@@ -98,9 +98,8 @@ func TestAgentRouteRegistration(t *testing.T) {
 	handler := newLegacySurfaceRouteHandler(t, &Config{
 		Core: core.Config{Mode: "agentic", Sources: []core.SourceConfig{{Name: "graphjin", Kind: "database", Type: "sqlite"}}},
 		Serv: Serv{
-			MCP:   MCPConfig{Disable: true},
-			Agent: AgentConfig{Enabled: true},
-			Auth:  Auth{Type: "jwt", JWT: JWTConfig{Secret: sourceModeHTTPJWTSecret}},
+			MCP:  MCPConfig{Disable: true},
+			Auth: Auth{Type: "jwt", JWT: JWTConfig{Secret: sourceModeHTTPJWTSecret}},
 		},
 	})
 
@@ -110,7 +109,7 @@ func TestAgentRouteRegistration(t *testing.T) {
 	rec := httptest.NewRecorder()
 	handler.ServeHTTP(rec, req)
 	if rec.Code == http.StatusNotFound {
-		t.Fatalf("expected agent route to be registered when agent.enabled=true")
+		t.Fatalf("expected agent route to be registered")
 	}
 	if rec.Code != http.StatusServiceUnavailable {
 		t.Fatalf("expected missing agent key to return 503, got %d: %s", rec.Code, rec.Body.String())
@@ -120,7 +119,7 @@ func TestAgentRouteRegistration(t *testing.T) {
 	rec = httptest.NewRecorder()
 	handler.ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK {
-		t.Fatalf("expected agent status route to be registered when agent.enabled=true, got %d: %s", rec.Code, rec.Body.String())
+		t.Fatalf("expected agent status route to be registered, got %d: %s", rec.Code, rec.Body.String())
 	}
 
 	req = httptest.NewRequest(http.MethodPost, routeAgent, strings.NewReader(`{}`))
@@ -131,27 +130,9 @@ func TestAgentRouteRegistration(t *testing.T) {
 		t.Fatalf("expected empty instruction to return 400, got %d: %s", rec.Code, rec.Body.String())
 	}
 
-	disabled := newLegacySurfaceRouteHandler(t, &Config{
-		Core: core.Config{Mode: "agentic", Sources: []core.SourceConfig{{Name: "graphjin", Kind: "database", Type: "sqlite"}}},
-		Serv: Serv{MCP: MCPConfig{Disable: true}},
-	})
-	req = httptest.NewRequest(http.MethodPost, routeAgent, strings.NewReader(`{"instruction":"find customers"}`))
-	rec = httptest.NewRecorder()
-	disabled.ServeHTTP(rec, req)
-	if rec.Code != http.StatusNotFound {
-		t.Fatalf("expected disabled agent route to be 404, got %d: %s", rec.Code, rec.Body.String())
-	}
-
-	req = httptest.NewRequest(http.MethodGet, routeAgentStatus, nil)
-	rec = httptest.NewRecorder()
-	disabled.ServeHTTP(rec, req)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("expected status route to stay available when agent.enabled=false, got %d: %s", rec.Code, rec.Body.String())
-	}
-
 	mcpOnly := newLegacySurfaceRouteHandler(t, &Config{
 		Core: core.Config{Mode: "agentic", Sources: []core.SourceConfig{{Name: "graphjin", Kind: "database", Type: "sqlite"}}},
-		Serv: Serv{MCP: MCPConfig{Only: true, Disable: true}, Agent: AgentConfig{Enabled: true}},
+		Serv: Serv{MCP: MCPConfig{Only: true, Disable: true}},
 	})
 	req = httptest.NewRequest(http.MethodPost, routeAgent, strings.NewReader(`{"instruction":"find customers"}`))
 	rec = httptest.NewRecorder()
@@ -212,5 +193,28 @@ func TestLegacyProductionHidesMCPRoutesByDefault(t *testing.T) {
 				t.Fatalf("expected 404 for disabled legacy production MCP route %s, got %d: %s", tc.path, rec.Code, rec.Body.String())
 			}
 		})
+	}
+}
+
+func TestRemovedMCPMessageRouteReturnsNotFound(t *testing.T) {
+	handler := newLegacySurfaceRouteHandler(t, &Config{
+		Core: core.Config{Mode: "agentic"},
+		Serv: Serv{WebUI: true},
+	})
+	for _, path := range []string{"/api/v1/mcp/message", "/api/v1/accounts/1/mcp/message"} {
+		for _, method := range []string{http.MethodGet, http.MethodPost} {
+			req := httptest.NewRequest(method, path, nil)
+			req.Header.Set("DeepORG-MCP-Proxy", "1")
+			rec := httptest.NewRecorder()
+			handler.ServeHTTP(rec, req)
+			if rec.Code != http.StatusNotFound {
+				t.Errorf("retired MCP route %s %s returned %d", method, path, rec.Code)
+			}
+		}
+	}
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/inbox", nil))
+	if rec.Code != http.StatusOK || !strings.HasPrefix(rec.Header().Get("Content-Type"), "text/html") {
+		t.Fatalf("expected the console at /inbox, got %d", rec.Code)
 	}
 }

@@ -113,13 +113,12 @@ Every DeepORG server includes a first-party console. Ask the agent, inspect sour
 
 {{< band id="mcp" label="Bring your own agent" title="Set it up by talking to it." >}}
 
-One command connects Claude Code or Codex to DeepORG. An administrator reviews proposed changes in the console. Ask for a new database connection, or a role that only ever sees its own customers’ rows, and DeepORG makes the change. It tries the change against your real database first, so a bad idea fails in the chat instead of in production.
+Connect Claude Code or Codex to a running DeepORG server. An administrator reviews proposed changes in the console. Ask for a new database connection, or a role that only ever sees its own customers’ rows, and DeepORG makes the change. It tries the change against your real database first, so a bad idea fails in the chat instead of in production.
 
 {{< code-card filename="terminal" language="bash" >}}
-# One command. Nothing to start, no Docker, no config file.
-claude mcp add deeporg -- deeporg mcp --demo
-
-# Already running DeepORG? Point at it instead.
+# Start the SQLite demo in one terminal.
+deeporg serve --demo
+# Connect Claude Code from another terminal.
 deeporg mcp add claude http://localhost:8083
 {{< /code-card >}}
 

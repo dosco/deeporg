@@ -17,7 +17,7 @@ import (
 	"time"
 )
 
-// resolveGraphQLURL turns the saved MCP URL (.../api/v1/mcp/message) into the
+// resolveGraphQLURL turns the saved MCP URL (.../api/v1/mcp) into the
 // GraphQL endpoint (.../api/v1/graphql) that serves SSE subscriptions. Both
 // hang off the same `serv` HTTP service.
 func resolveGraphQLURL(mcpURL string) (string, error) {

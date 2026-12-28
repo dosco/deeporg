@@ -59,9 +59,9 @@ Most people never need these.
 
 **Try a demo company.** `deeporg serve --demo` extracts the built-in SaaS ops demo (SQLite, no Docker) to `./graphjin-demo` and starts it with data already filled in. With a model key in the environment, the built-in agent is on too. The other [demos](/start/demos/) run from a copy of the repository with `--path examples/<name>`.
 
-**Try it in your AI client with nothing running.** This needs no server, no config file and no model key, because your AI client's own model does the reasoning:
+**Connect your AI client to the demo.** Leave the demo running and use the command for your client in a second terminal.
 
 ```bash
-claude mcp add deeporg -- deeporg mcp --demo
-codex mcp add deeporg -- deeporg mcp --demo
+deeporg mcp add claude http://localhost:8083
+deeporg mcp add codex http://localhost:8083
 ```

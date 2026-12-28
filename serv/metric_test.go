@@ -22,8 +22,7 @@ func newMetricService(t *testing.T) (*graphjinService, *sql.DB, context.Context)
 func newMetricServiceWithConfig(t *testing.T, configure func(*Config)) (*graphjinService, *sql.DB, context.Context) {
 	t.Helper()
 	db, svc := newSQLiteWatchServiceWithOptions(t, 20, func(c *Config) {
-		c.Agent.Enabled = true
-		c.Agent.Lead.Enabled = true
+
 		c.Core.Threads.Enabled = true
 		c.Memory.Enabled = true
 		c.Core.Roles = append(c.Core.Roles, core.Role{Name: "limited"})

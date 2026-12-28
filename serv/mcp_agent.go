@@ -17,20 +17,9 @@ import (
 const mcpToolAskGraphJinAgent = "ask_graphjin_agent"
 
 func (ms *mcpServer) registerAgentTools() {
-	if ms == nil || ms.service == nil || ms.service.conf() == nil || !ms.service.conf().agentEnabled() {
-		return
-	}
-	// With the lead on, this tool is the lead: it plans, delegates questions to
-	// data workers, and keeps conversations, memories and the caller's skills.
-	// With it off, the data worker answers one self-contained question.
-	about := "Ask GraphJin's server-side Ax agent to do catalog-first discovery, author and run governed GraphQL, and return a typed answer/result. Use this when the caller wants GraphJin to orchestrate discovery instead of manually chaining MCP tools. Send a _meta.progressToken to receive notifications/progress events per agent action. Each call answers one self-contained question; conversations need agent.lead.enabled."
-	historyAbout := "Not supported: conversations need agent.lead.enabled."
-	if ms.service.conf().Agent.Lead.Enabled {
-		about = "Ask GraphJin's lead agent. It plans the request, sends self-contained questions to data agents that discover, query and change data through the governed graph, applies the caller's saved memories and skills, and returns a typed answer/result. Send a _meta.progressToken to receive notifications/progress events per agent action; pass thread_id or prior turns in history to continue a conversation."
-		historyAbout = "Prior conversation turns, most recent last: {role:'user'|'assistant', content, status?}. The lead resolves follow-ups against them."
-	}
-	opts := []mcp.ToolOption{
-		mcp.WithDescription(about + " Blocked responses include a structured refusal (code, because, unblock steps, policy_final/retryable): run the unblock steps and retry only when retryable. Responses may also carry notices: watch_events_unseen lists watch_ids to review, task_open_unlinked lists open task_ids that were not attached to the run, task_context_loaded confirms retained task context, and annotations_unshared lists owner-only annotation drafts awaiting review. The agent always uses GraphJin-owned provider credentials. Caller identity and permissions are unchanged."),
+	about := "Ask GraphJin's lead agent. It plans the request, sends self-contained questions to data agents that discover, query and change data through the governed graph, applies the caller's saved memories and skills, and returns a typed answer/result. Send a _meta.progressToken to receive notifications/progress events per agent action; pass thread_id or prior turns in history to continue a conversation."
+	ms.srv.AddTool(mcp.NewTool(mcpToolAskGraphJinAgent,
+		mcp.WithDescription(about+" Blocked responses include a structured refusal (code, because, unblock steps, policy_final/retryable): run the unblock steps and retry only when retryable. Responses may also carry notices: watch_events_unseen lists watch_ids to review, task_open_unlinked lists open task_ids that were not attached to the run, task_context_loaded confirms retained task context, and annotations_unshared lists owner-only annotation drafts awaiting review. The agent always uses GraphJin-owned provider credentials. Caller identity and permissions are unchanged."),
 		mcp.WithString("instruction",
 			mcp.Required(),
 			mcp.Description("The user's goal or question for GraphJin."),
@@ -45,7 +34,7 @@ func (ms *mcpServer) registerAgentTools() {
 			mcp.Description("Optional retained gj_task id. It loads owner-scoped declared context and journals this run; it never grants access or satisfies discovery guards."),
 		),
 		mcp.WithArray("history",
-			mcp.Description(historyAbout),
+			mcp.Description("Prior conversation turns, most recent last: {role:'user'|'assistant', content, status?}. The lead resolves follow-ups against them."),
 			mcp.Items(map[string]any{
 				"type": "object",
 				"properties": map[string]any{
@@ -60,29 +49,16 @@ func (ms *mcpServer) registerAgentTools() {
 			mcp.Description("Persistent thread to continue. The thread's stored messages replace history, and this turn is recorded in it so any GraphJin replica or the console can show it."),
 		),
 		mcp.WithOutputSchema[gjagent.Response](),
-	}
-	// The lead sets its own step limit and returns no trace, so these are
-	// offered only when the data agent answers directly.
-	if !ms.service.conf().Agent.Lead.Enabled {
-		opts = append(opts,
-			mcp.WithNumber("max_steps",
-				mcp.Description("Optional agent step cap for this request. Capped by agent.max_steps."),
-				mcp.Min(1),
-			),
-			mcp.WithBoolean("return_trace",
-				mcp.Description("Include Ax action/trace data in the response for debugging."),
-			),
-		)
-	}
-	ms.srv.AddTool(mcp.NewTool(mcpToolAskGraphJinAgent, opts...), ms.handleAskGraphJinAgent)
+	), ms.handleAskGraphJinAgent)
 }
 
 func (ms *mcpServer) handleAskGraphJinAgent(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-	if ms == nil || ms.service == nil || ms.service.conf() == nil || !ms.service.conf().agentEnabled() {
-		return mcp.NewToolResultError("GraphJin agent is disabled"), nil
+	conf := ms.config()
+	if conf.mcpDisabled() {
+		return mcp.NewToolResultError("MCP is disabled"), nil
 	}
 	start := time.Now()
-	agentConf := agentConfigFromService(ms.service.conf())
+	agentConf := agentConfigFromService(conf)
 	ctx = ms.effectiveContext(ctx)
 	ctx = withWatchCreatedRecorder(ms.service.applyIdentityContext(ctx))
 	if !auth.IsAuth(ctx) {
@@ -92,9 +68,6 @@ func (ms *mcpServer) handleAskGraphJinAgent(ctx context.Context, req mcp.CallToo
 	agentReq := agentRequestFromArgs(args)
 	if strings.TrimSpace(agentReq.Instruction) == "" {
 		return mcp.NewToolResultError(gjagent.ErrMissingInstruction.Error()), nil
-	}
-	if !agentConf.Lead.Enabled && (strings.TrimSpace(stringArg(args, "thread_id")) != "" || len(agentReq.History) != 0) {
-		return mcp.NewToolResultError(errConversationNeedsLead.Error()), nil
 	}
 	// Capabilities is server-derived and json:"-"; it is never taken from tool args.
 	agentReq.Capabilities = ms.service.agentCapabilityProfile(ctx)
@@ -217,13 +190,9 @@ func agentRequestFromArgs(args map[string]any) gjagent.Request {
 		Instruction: stringArg(args, "instruction"),
 		Namespace:   stringArg(args, "namespace"),
 		TaskID:      stringArg(args, "task_id"),
-		MaxSteps:    catalogIntArg(args, "max_steps"),
 	}
 	if ctx, ok := args["context"].(map[string]any); ok {
 		req.Context = ctx
-	}
-	if value, ok := args["return_trace"].(bool); ok {
-		req.ReturnTrace = &value
 	}
 	if history, ok := args["history"]; ok && history != nil {
 		if data, err := json.Marshal(history); err == nil {

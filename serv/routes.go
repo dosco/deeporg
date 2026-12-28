@@ -28,7 +28,6 @@ const (
 	routeWatchEvents = "/api/v1/watch-events"
 	routeOpenAPI     = "/api/v1/openapi.json"
 	routeMCP         = "/api/v1/mcp"
-	routeMCPMsg      = "/api/v1/mcp/message"
 
 	healthRoute = "/health"
 )
@@ -40,6 +39,10 @@ type Mux interface {
 
 // routesHandler is the main handler for all routes
 func routesHandler(s1 *HttpService, mux Mux, ns *string) (http.Handler, error) {
+	return serviceRoutes(s1, mux, ns, false)
+}
+
+func serviceRoutes(s1 *HttpService, mux Mux, ns *string, dataAgentEvaluation bool) (http.Handler, error) {
 	s := s1.Load().(*graphjinService)
 
 	// Healthcheck API
@@ -104,9 +107,9 @@ func routesHandler(s1 *HttpService, mux Mux, ns *string) (http.Handler, error) {
 				mux.Handle(routeEvalReports, s1.EvalReports(ah))
 				mux.Handle(routeEvalReportsPrefix, s1.EvalReports(ah))
 			}
-			mux.Handle(routeAgentStatus, s1.AgentStatus(ah))
-			if s.conf().agentEnabled() {
-				mux.Handle(routeAgent, s1.Agent(ah))
+			mux.Handle(routeAgentStatus, apiV1Handler(s1, nil, s1.apiV1AgentStatus(nil, dataAgentEvaluation), ah))
+			if s.conf().agenticSurfaceEnabled() {
+				mux.Handle(routeAgent, apiV1Handler(s1, nil, s1.apiV1Agent(nil, dataAgentEvaluation), ah))
 				if s.skillsEnabled() {
 					mux.Handle(routeAgentSkills, s1.artifactPublicationsHTTP(ah, artifactKindSkill))
 				}
@@ -145,7 +148,7 @@ func routesHandler(s1 *HttpService, mux Mux, ns *string) (http.Handler, error) {
 				mux.Handle(routeEvalReportsPrefix, s1.EvalReportsWithNS(ah, *ns))
 			}
 			mux.Handle(routeAgentStatus, s1.AgentStatusWithNS(ah, *ns))
-			if s.conf().agentEnabled() {
+			if s.conf().agenticSurfaceEnabled() {
 				mux.Handle(routeAgent, s1.AgentWithNS(ah, *ns))
 				if s.threadsEnabled() {
 					mux.Handle(routeAgentFeedback, s1.AgentFeedback(ah, ns))
@@ -176,7 +179,6 @@ func routesHandler(s1 *HttpService, mux Mux, ns *string) (http.Handler, error) {
 	}
 
 	// MCP (Model Context Protocol) API
-	// Transport is implicit: HTTP service uses SSE/HTTP, CLI uses stdio via RunMCPStdio()
 	// Auth: Uses same auth middleware as GraphQL/REST endpoints
 	if !s.conf().mcpDisabled() {
 		s.registerMCPOAuthMetadataRoutes(mux)
@@ -185,10 +187,7 @@ func routesHandler(s1 *HttpService, mux Mux, ns *string) (http.Handler, error) {
 			s.log.Fatalf("api: error initializing MCP auth handler: %s", err)
 		}
 		mcpAuth = s.withAccountOAuthChallenge(s.withLocalAccountsForMCP(mcpAuth))
-		// SSE transport for web-based integrations (with auth)
 		mux.Handle(routeMCP, s1.MCPHandlerWithAuth(mcpAuth))
-		// HTTP transport for stateless API integrations (with auth)
-		mux.Handle(routeMCPMsg, s1.MCPMessageHandlerWithAuth(mcpAuth))
 	}
 
 	// Built-in OIDC login endpoints (only if auth_login.enabled)

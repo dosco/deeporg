@@ -27,26 +27,15 @@ thread and manage [personal metrics](#personal-metrics).
 {{< verified by="TestLeadKeepsConversationStateOutOfWorkers" file="agent/lead_test.go" >}}
 {{< verified by="TestLeadFansOutQuestionsInParallel" file="agent/lead_test.go" >}}
 
-## Turn the lead on or off
+## How to talk to the lead
 
-`agent.lead.enabled` decides which agent the outside world talks to.
+The console, REST endpoint and MCP agent tool all call the lead. Use
+`history` to send earlier turns or `thread_id` to continue a saved
+conversation. The lead also handles watch routines. In a regular console
+thread, a direct question about a personal metric can run the saved
+calculation without a model call.
 
-| Setting | What `POST /api/v1/agent` and `ask_graphjin_agent` run |
-|---------|--------------------------------------------------------|
-| `agent.lead.enabled: true` | The lead handles conversations, single questions and watch routines. Direct questions about personal metrics in a regular console thread can run the saved calculation without a model call. |
-| `agent.lead.enabled: false` | The worker, directly, for single self-contained questions. Conversations, memories, skills, and bots are unavailable. |
-
-The lead runs by default whenever the agent is enabled. Use `agent.lead.enabled` to change that setting.
-
-With the lead off, DeepORG refuses any request that carries a conversation. A
-REST request with `history` or a `thread_id` returns `400` with the error
-`conversations (thread_id, history) require agent.lead.enabled`, and the MCP
-tool returns the same message as a tool error. Writing a skill fails with
-`skills are disabled: set agent.lead.enabled`. Setting `threads.enabled` or
-`memory.enabled` to `true` explicitly while the lead is off fails configuration
-validation at startup.
-
-{{< verified by="TestAgentRequestsRunTheLeadWhenEnabled" file="serv/lead_runner_test.go" >}}
+{{< verified by="TestAgentRequestsRunTheLead" file="serv/lead_runner_test.go" >}}
 
 ### Pick the lead's model
 
@@ -59,7 +48,6 @@ agent:
   model: gemini-3.5-flash
   api_key_env: GOOGLE_API_KEY
   lead:
-    enabled: true
     model: gemini-3.5-pro
 ```
 

@@ -6,20 +6,22 @@ doc_kind: "guide"
 weight: 10
 ---
 
-## Try it with no setup at all
+## Try the demo in Claude Code or Codex
 
-Nothing to start, no Docker, no config file, no model key:
+Start the built-in SaaS ops demo. It uses SQLite and keeps its data in `./graphjin-demo`.
 
 ```bash
-claude mcp add deeporg -- deeporg mcp --demo
-codex mcp add deeporg -- deeporg mcp --demo
+deeporg serve --demo
 ```
 
-`deeporg mcp --demo` extracts the built-in SaaS ops demo to `./graphjin-demo` — SQLite, in-process, no containers — and serves MCP over stdio. Your IDE's own model does the reasoning, so no provider key is needed. Delete `./graphjin-demo` to reset. Point at another [demo vertical](/start/demos/) from a repo clone with `--path examples/<name>`.
+In another terminal, run the command for your client. The demo listens on port 8083.
 
-The catalog-first path is measured across models in [DeepORG](/benchmarks/deeporg/).
+```bash
+deeporg mcp add claude http://localhost:8083
+deeporg mcp add codex http://localhost:8083
+```
 
-The demo uses synthetic identities and built-in examples. Use a running installation to work with your own account.
+Your client can use the demo's query tools with its own model. See the other [demo companies](/start/demos/) and the [catalog benchmarks](/benchmarks/deeporg/).
 
 ## Connect to a running server
 
@@ -28,14 +30,7 @@ deeporg mcp add codex
 deeporg mcp add claude
 ```
 
-Defaults are client `codex`, server `http://localhost:8080`, and project scope; the URL is normalized to `/api/v1/mcp`. Use `--global` to make the connection available outside the current project.
-
-This path is HTTP-only and **requires DeepORG to already be running** — the command sends a real MCP `initialize` probe and stops if nothing answers. Start the server first:
-
-```bash
-deeporg serve --demo                           # terminal 1: the demo listens on 8083
-deeporg mcp add codex http://localhost:8083    # terminal 2
-```
+The default server is `http://localhost:8080`. The command checks `/api/v1/mcp` on the running server, then adds the connection to the current project. Use `--global` to make it available outside the project.
 
 For hosted DeepORG:
 
@@ -71,11 +66,9 @@ runs it as the stored owner and returns `verified`, `failed`, or `pending`
 state through the same GraphQL row. Agent responses also surface active and
 failed task notices. See [Declared Tasks](/agentic/tasks/).
 
-With `agent.lead.enabled` (the default),
-`ask_graphjin_agent` runs the [lead agent](/agentic/lead-agent/), which accepts
-`history` or a `thread_id` and carries the caller's skills and memories. With
-the lead off, the tool answers single self-contained questions and refuses a
-conversation.
+The `ask_graphjin_agent` tool calls the [lead agent](/agentic/lead-agent/).
+Pass `history` or a `thread_id` to continue a conversation. The lead can use
+your saved skills and memories.
 
 {{< verified by="TestMCPCLIParity" file="cmd/mcp_parity_test.go" line="18" >}}
 {{< verified by="TestProcessCursorsForMCP" file="serv/mcp_cursor_test.go" line="20" >}}
@@ -105,12 +98,10 @@ Sign in to the running server to use MCP. Use a verified bearer token with `/api
 
 ## Capability-aware tools
 
-DeepORG offers `graphql_help`, `query_catalog`, `execute_saved_query`,
-`validate_where_clause`, and the [server-side agent](/agentic/server-agent/)
-are available without feature toggles, with the remaining policy-allowed
-primitive tools alongside them. Set `mcp.include_tools_with_agent: false` only
-when the agent should be the single front door. Raw GraphQL remains separately
-gated by `mcp.allow_raw_queries`.
+DeepORG offers `graphql_help`, `query_catalog`, `execute_saved_query` and
+`validate_where_clause` alongside `ask_graphjin_agent` by default. Set
+`mcp.include_tools_with_agent: false` to show only the lead agent.
+`mcp.allow_raw_queries` controls raw GraphQL access.
 
 The same Streamable HTTP endpoint serves modern stateless MCP `2026-07-28`
 requests and legacy stateful clients automatically. The built-in agent always

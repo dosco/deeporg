@@ -122,7 +122,6 @@ func TestTaskContextLoadedNoticeReportsWarmStart(t *testing.T) {
 
 func TestTaskCreationNextGuidance(t *testing.T) {
 	ms := mockMcpServerWithConfig(MCPConfig{AllowRawQueries: true, IncludeToolsWithAgent: true})
-	ms.service.conf().Agent.Enabled = true
 
 	taskQuery := `mutation {
 		gj_task (

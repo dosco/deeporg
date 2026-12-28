@@ -7,12 +7,10 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"os"
 	"strings"
 	"time"
 
 	"github.com/dosco/graphjin/auth/v4"
-	"github.com/dosco/graphjin/core/v4"
 	"github.com/dosco/graphjin/serv/v4/internal/mcpcompat/mcp"
 	"github.com/dosco/graphjin/serv/v4/internal/mcpcompat/server"
 )
@@ -102,11 +100,12 @@ func mcpToolList(conf *Config) []string {
 			tools = append(tools, "execute_graphql")
 		}
 	}
-	if conf.agentEnabled() {
-		tools = append(tools, "ask_graphjin_agent")
-	}
+	return append(tools, mcpToolAskGraphJinAgent)
+}
 
-	return tools
+// agentOnlyMCP narrows the tool list to the lead.
+func (c *Config) agentOnlyMCP() bool {
+	return !c.MCP.IncludeToolsWithAgent
 }
 
 // mcpServer wraps the MCP server instance
@@ -210,7 +209,7 @@ func (s *graphjinService) closeMCPHTTPTransport() {
 	_ = cached.handler.Shutdown(ctx)
 }
 
-func (s *graphjinService) mcpHTTPTransport(ctx context.Context) *server.StreamableHTTPServer {
+func (s *graphjinService) mcpHTTPTransport() *server.StreamableHTTPServer {
 	s.mcpHTTPMu.Lock()
 	defer s.mcpHTTPMu.Unlock()
 
@@ -230,54 +229,16 @@ func (ms *mcpServer) registerTools() {
 		return
 	}
 
-	// When the agent tool is the front door, the primitives it orchestrates are
-	// Explicit mcp.include_tools_with_agent=false can hide primitives.
 	if !ms.service.conf().agentOnlyMCP() {
-		ms.registerCatalogTools()
-		ms.registerExecutionTools()
-		ms.registerSchemaTools()
+		ms.registerPrimitiveTools()
 	}
 	ms.registerAgentTools()
 }
 
-// RunMCPStdio runs the MCP server using stdio transport (for CLI/Claude Desktop)
-// Auth credentials can be provided via environment variables:
-// - GRAPHJIN_USER_ID: User ID for the session
-// - GRAPHJIN_USER_ROLE: User role for the session
-func (s *HttpService) RunMCPStdio(ctx context.Context) error {
-	s1 := s.Load().(*graphjinService)
-
-	if s1.conf().mcpDisabled() {
-		s1.log.Warn("MCP is disabled in configuration")
-	}
-
-	// Build auth context from environment variables or config
-	authCtx := ctx
-
-	// Try environment variables first
-	userID := os.Getenv("GRAPHJIN_USER_ID")
-	userRole := os.Getenv("GRAPHJIN_USER_ROLE")
-
-	// Fall back to config values if env vars not set
-	if userID == "" && s1.conf().MCP.StdioUserID != "" {
-		userID = s1.conf().MCP.StdioUserID
-	}
-	if userRole == "" && s1.conf().MCP.StdioUserRole != "" {
-		userRole = s1.conf().MCP.StdioUserRole
-	}
-
-	// Set context values if provided
-	if userID != "" {
-		authCtx = context.WithValue(authCtx, core.UserIDKey, userID)
-	}
-	if userRole != "" && !core.IsReservedRoleName(userRole) {
-		authCtx = context.WithValue(authCtx, core.UserRoleKey, userRole)
-	}
-
-	ctx = withAgentCaller(ctx)
-	authCtx = withAgentCaller(authCtx)
-	mcpSrv := s1.newMCPServerWithContext(authCtx)
-	return server.ServeStdio(ctx, mcpSrv.srv)
+func (ms *mcpServer) registerPrimitiveTools() {
+	ms.registerCatalogTools()
+	ms.registerExecutionTools()
+	ms.registerSchemaTools()
 }
 
 // mcpAgentRequest marks an MCP request as an agent's on a deployed server
@@ -304,7 +265,7 @@ func (s *HttpService) MCPHandler() http.Handler {
 
 		w, r = s1.withOpenAPIRequestHeaders(w, r)
 		r = mcpAgentRequest(r)
-		s1.mcpHTTPTransport(r.Context()).ServeHTTP(w, r)
+		s1.mcpHTTPTransport().ServeHTTP(w, r)
 	})
 }
 
@@ -312,31 +273,6 @@ func (s *HttpService) MCPHandler() http.Handler {
 // This wraps the MCP handler with the same auth middleware as GraphQL/REST endpoints
 func (s *HttpService) MCPHandlerWithAuth(ah auth.HandlerFunc) http.Handler {
 	return apiV1Handler(s, nil, s.MCPHandler(), ah)
-}
-
-// MCPMessageHandler returns an HTTP handler for MCP HTTP transport
-// This uses StreamableHTTPServer which handles POST requests directly without SSE
-func (s *HttpService) MCPMessageHandler() http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		s1 := s.Load().(*graphjinService)
-
-		if s1.conf().mcpDisabled() {
-			http.Error(w, "MCP is disabled", http.StatusNotFound)
-			return
-		}
-
-		// See MCPHandler — same WriteTimeout extension applies here.
-		extendDeadlineForMCPRequest(w, r, s1.conf())
-
-		w, r = s1.withOpenAPIRequestHeaders(w, r)
-		r = mcpAgentRequest(r)
-		s1.mcpHTTPTransport(r.Context()).ServeHTTP(w, r)
-	})
-}
-
-// MCPMessageHandlerWithAuth returns an HTTP handler for MCP HTTP transport with authentication
-func (s *HttpService) MCPMessageHandlerWithAuth(ah auth.HandlerFunc) http.Handler {
-	return apiV1Handler(s, nil, s.MCPMessageHandler(), ah)
 }
 
 // extendDeadlineForMCPRequest lifts per-request deadlines for long-running MCP
@@ -353,7 +289,7 @@ func extendDeadlineForMCPRequest(w http.ResponseWriter, r *http.Request, conf *C
 	}
 
 	extendDeadlineForWorkflow(w, conf)
-	if conf != nil && conf.agentEnabled() && mcpRequestCallsTool(r, mcpToolAskGraphJinAgent) {
+	if !conf.mcpDisabled() && mcpRequestCallsTool(r, mcpToolAskGraphJinAgent) {
 		extendDeadlineForAgent(w, conf)
 	}
 	if mcpRequestCallsTool(r, "update_current_config") {

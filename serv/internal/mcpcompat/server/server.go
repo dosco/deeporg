@@ -446,7 +446,3 @@ func isModernRequest(r *http.Request) bool {
 	version, _ := message.Params.Meta["io.modelcontextprotocol/protocolVersion"].(string)
 	return version == "2026-07-28"
 }
-
-func ServeStdio(ctx context.Context, server *MCPServer) error {
-	return server.sdk.Run(ctx, &sdk.StdioTransport{})
-}

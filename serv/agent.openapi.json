@@ -1613,6 +1613,9 @@
       "AgentStatus": {
         "additionalProperties": false,
         "properties": {
+          "accepts_history": {
+            "type": "boolean"
+          },
           "allowed_actions": {
             "items": {
               "type": "string"
@@ -1637,17 +1640,11 @@
             },
             "type": "array"
           },
-          "enabled": {
-            "type": "boolean"
-          },
           "endpoint": {
             "type": "string"
           },
           "eval_fingerprint": {
             "type": "string"
-          },
-          "lead_enabled": {
-            "type": "boolean"
           },
           "max_steps": {
             "type": "integer"

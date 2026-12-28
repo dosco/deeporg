@@ -40,9 +40,9 @@ func (w *queryingWorker) Run(_ context.Context, req gjagent.Request) (gjagent.Re
 // admin can read the result.
 func TestExperienceMinesPastQuestionsAsTheirAsker(t *testing.T) {
 	_, svc := newSQLiteWatchServiceWithOptions(t, 10, func(conf *Config) {
-		conf.Agent.Enabled = true
+
 		conf.Core.Threads = core.ThreadsConfig{Enabled: true, HistoryTurns: 12, RunLeaseSeconds: 3, MaxPerOwner: 3}
-		conf.Agent.Lead.Enabled = true
+
 		// The asker sees only open orders; an admin sees them all.
 		conf.Core.Sources[0].Access.Grants = []core.SourceAccessGrant{{Role: "analyst", Tables: []core.SourceAccessGrantTable{{
 			Name: "orders", Columns: []string{"id", "status", "updated_at"}, Filter: `{ status: { eq: "open" } }`,

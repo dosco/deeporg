@@ -635,7 +635,7 @@ func TestBuildIncludesConfigRecipes(t *testing.T) {
 	}
 	// The model source is hot (#655): provider, base_url and key source change
 	// through gj_config with no restart; only enabled stays structural.
-	for _, want := range []string{"api_key_env", "base_url", "no schema reload", "agent.enabled is structural"} {
+	for _, want := range []string{"api_key_env", "base_url", "no schema reload"} {
 		if !strings.Contains(agentRecipe.Summary+agentRecipe.ExamplesJSON+agentRecipe.SafetyJSON, want) {
 			t.Fatalf("agent tuning recipe lacks hot model-source guidance %q: %+v", want, agentRecipe)
 		}

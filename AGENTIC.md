@@ -126,8 +126,8 @@ roots, capabilities, safety checks, and next actions.
 
 The loop above can be driven by an external model over MCP, one tool call at
 a time — see [MCP Discovery And Usage](#mcp-discovery-and-usage). DeepORG
-can also run that exact loop *server-side* and expose it as one
-tool, `ask_graphjin_agent`, and one endpoint, `POST /api/v1/agent`. The caller
+can also run that loop server-side through `POST /api/v1/agent` or the MCP
+tool `ask_graphjin_agent`. Both call the lead. The caller
 sends a single instruction; DeepORG discovers, validates, executes approved
 operations, and returns a typed, evidence-backed answer.
 
@@ -291,12 +291,9 @@ question in, a database-computed, grounded answer out, with its fixed
 built-in skills for discovery, querying, writes, watches and tasks. It is meant
 to run on a small, fast model and keeps no state.
 
-With `agent.lead.enabled` (the default) the **lead** is
-the agent: every `POST /api/v1/agent` and MCP `ask_graphjin_agent` call runs it —
-console chat, other thread turns, single questions and watch routines alike —
-and the worker is reachable only through the lead's questions. With it off the
-worker is exposed directly for single questions, and conversations, memories,
-skills and agent profiles are unavailable.
+The **lead** handles console chat, thread turns, single questions and watch
+routines. Both `POST /api/v1/agent` and the MCP tool `ask_graphjin_agent` start
+with the lead, which sends self-contained questions to workers in-process.
 
 The lead holds the conversation — thread history, the agent profile's
 instructions, the caller's memories and skills — and none of that reaches a
@@ -1628,8 +1625,8 @@ evidence-backed answer out. See [Server-Side Agent](#server-side-agent).
 
 ### Caller-Aware MCP Guidance
 
-DeepORG builds MCP servers from the current request or configured stdio
-identity. The model-visible MCP surface is therefore caller-aware: `tools/list`,
+DeepORG builds the MCP surface from the identity on the current request.
+`tools/list`,
 `graphql_help`, and `query_catalog` reflect the caller's effective role, source
 mode status, visible tools, visible `gj_*` roots, blocked roots, catalog
 revision, visible capability rows, recommended entrypoint, and safety notes.

@@ -282,7 +282,7 @@ const requiredRenderedContent = [
   ['releases/index.html', 'Who can read each table'],
   ['start/deploy/index.html', 'deeporg reset-password you@example.com'],
   ['start/install/index.html', 'deeporg reset-password you@example.com'],
-  ['start/install/index.html', 'claude mcp add deeporg -- deeporg mcp --demo'],
+  ['start/install/index.html', 'deeporg mcp add claude http://localhost:8083'],
   ['releases/index.html', 'Every config file needs a'],
   ['releases/index.html', 'The API service no longer writes access rules for you.'],
   // The walkthrough: both halves, and every screen it shows.
@@ -333,7 +333,7 @@ const requiredRenderedContent = [
   ['agentic/tasks/index.html', 'saved_query_name'],
   ['agentic/tasks/index.html', 'TestTaskVerificationClaimIsSingleWinnerAcrossReplicas'],
   ['agentic/server-agent/index.html', 'Task and watch notices'],
-  ['agentic/lead-agent/index.html', 'Turn the lead on or off'],
+  ['agentic/lead-agent/index.html', 'How to talk to the lead'],
   ['agentic/lead-agent/index.html', 'gj_thread_message'],
   ['agentic/lead-agent/index.html', 'Needs my input'],
   ['agentic/lead-agent/index.html', 'My requests'],
@@ -370,7 +370,7 @@ const requiredRenderedContent = [
   ['agentic/lead-agent/index.html', 'Publish for Finance'],
   ['agentic/lead-agent/index.html', 'TestTeamMetricThreadSelection'],
   ['agentic/server-agent/index.html', '/api/v1/agent/metrics'],
-  ['agentic/lead-agent/index.html', 'require agent.lead.enabled'],
+  ['agentic/lead-agent/index.html', 'to continue a saved'],
   ['agentic/evaluation/index.html', 'Your first evaluation in ten minutes'],
   ['agentic/evaluation/index.html', 'right number for the wrong reason'],
   ['agentic/evaluation/index.html', 'remove it through the CLI'],
@@ -400,8 +400,8 @@ const requiredRenderedContent = [
   ['agentic/index.html', 'Use durable verified tasks'],
   ['agentic/index.html', 'Evaluate the agent'],
   ['agentic/mcp/index.html', 'Review configuration changes'],
-  ['agentic/mcp/index.html', 'deeporg mcp --demo'],
-  ['start/install/index.html', 'deeporg mcp --demo'],
+  ['agentic/mcp/index.html', 'deeporg mcp add codex http://localhost:8083'],
+  ['start/install/index.html', 'deeporg mcp add codex http://localhost:8083'],
   ['agentic/watch-automation/index.html', 'Approval is per exact version, not per event.'],
   ['agentic/watch-automation/index.html', 'What makes DeepORG highly reactive'],
   ['agentic/watch-automation/index.html', 'Absence watch'],
@@ -497,8 +497,8 @@ const requiredRenderedContent = [
   ['why/complete-agent/index.html', 'Use DeepORG as the agent.'],
   ['why/complete-agent/index.html', 'needs_approval'],
   ['why/complete-agent/index.html', 'Set it up by talking to it.'],
-  ['why/complete-agent/index.html', 'deeporg mcp --demo'],
-  ['why/complete-agent/index.html', 'no Docker, no config file'],
+  ['why/complete-agent/index.html', 'deeporg serve --demo'],
+  ['why/complete-agent/index.html', 'deeporg mcp add claude http://localhost:8083'],
   ['why/complete-agent/index.html', 'It tries the change before making it'],
   ['why/complete-agent/index.html', 'It cannot touch your secrets'],
   ['why/complete-agent/index.html', 'Only while you are building'],
@@ -540,7 +540,7 @@ const requiredRenderedContent = [
   ['guides/sql-server-mcp-server/index.html', 'FOR JSON PATH'],
   ['guides/oracle-ai-agent/index.html', 'Declare the return type once'],
   ['guides/mongodb-mcp-server/index.html', 'A nested query becomes $lookup.'],
-  ['guides/sqlite-mcp-server/index.html', 'deeporg mcp --demo'],
+  ['guides/sqlite-mcp-server/index.html', 'deeporg mcp add claude http://localhost:8083'],
   ['guides/snowflake-ai-agent/index.html', 'private_key_pem'],
   ['guides/bigquery-ai-agent/index.html', 'max_bytes_billed'],
   ['guides/cassandra-ai-agent/index.html', 'allow_filtering'],
@@ -1942,7 +1942,7 @@ for (const file of htmlFiles) {
   }
   // The command has been `deeporg` since v3.21.22; `graphjin` is an alias kept
   // for people who already have it. A page that shows `graphjin serve` teaches
-  // the old name. `claude mcp add graphjin -- deeporg mcp` passes: there
+  // the old name. `codex mcp add graphjin --url` passes: there
   // `graphjin` is the label of the MCP server, not the command.
   const oldCommand = html.match(/(?<![\w./-])graphjin (?:serve|mcp|eval|env|config|cli|version)\b/);
   if (oldCommand) {

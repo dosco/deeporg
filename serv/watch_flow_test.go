@@ -65,7 +65,7 @@ func TestNormalizeWatchEnrichmentJSONCanonicalizesInlineFlow(t *testing.T) {
 
 func TestRunWatchFlowReturnsFixedVerdict(t *testing.T) {
 	client := &watchFlowTestClient{content: `{"verdict":"digest","severity":"warn","summary":"Roast is drifting slowly."}`}
-	conf := &Config{Serv: Serv{Agent: AgentConfig{Enabled: true, Provider: "openai", APIKeyEnv: "IGNORED", TimeoutSeconds: 5, ServiceTier: gjagent.ServiceTierStandard}}}
+	conf := &Config{Serv: Serv{Agent: AgentConfig{Provider: "openai", APIKeyEnv: "IGNORED", TimeoutSeconds: 5, ServiceTier: gjagent.ServiceTierStandard}}}
 	svc := seedRuntime(&graphjinService{
 
 		agentClientFactory: func(gjagent.Config) (ax.AIClient, error) { return client, nil },
@@ -96,7 +96,7 @@ func TestRunWatchFlowReturnsFixedVerdict(t *testing.T) {
 func TestRunWatchFlowUsesSharedProviderRateLimiterForInjectedClient(t *testing.T) {
 	client := &watchFlowTestClient{content: `{"verdict":"digest","severity":"warn","summary":"Roast is drifting slowly."}`}
 	conf := &Config{Serv: Serv{Agent: AgentConfig{
-		Enabled: true, Provider: "openai", APIKeyEnv: "IGNORED", TimeoutSeconds: 5,
+		Provider: "openai", APIKeyEnv: "IGNORED", TimeoutSeconds: 5,
 		RateLimit: gjagent.RateLimitConfig{RequestsPerMinute: 1},
 	}}}
 	svc := seedRuntime(&graphjinService{
@@ -190,7 +190,7 @@ func TestWatchFlowReviewApprovesCurrentInlineFlow(t *testing.T) {
 	}
 	startSQLiteWatchCore(t, svc, db)
 	client := &watchFlowTestClient{content: `{"verdict":"notify","severity":"critical","summary":"Roast temperature crossed the safe limit."}`}
-	svc.conf().Agent = AgentConfig{Enabled: true, Provider: "openai", APIKeyEnv: "IGNORED", TimeoutSeconds: 5}
+	svc.conf().Agent = AgentConfig{Provider: "openai", APIKeyEnv: "IGNORED", TimeoutSeconds: 5}
 	svc.agentClientFactory = func(gjagent.Config) (ax.AIClient, error) { return client, nil }
 
 	cp := newWatchControlPlane(svc)

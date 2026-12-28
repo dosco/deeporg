@@ -217,10 +217,9 @@ func TestThreadTurnRunsTheLeadOverStatelessWorkers(t *testing.T) {
 	}
 }
 
-// With the lead enabled every agent request runs it, a plain question
-// included, and its workers never see the conversation. With it off the
-// worker is exposed directly and a conversation is refused.
-func TestAgentRequestsRunTheLeadWhenEnabled(t *testing.T) {
+// REST and MCP use the lead when enabled. Its workers never see the
+// conversation.
+func TestAgentRequestsRunTheLead(t *testing.T) {
 	worker := &statelessWorker{answers: map[string]string{
 		"How many orders does Harbor Cafe have?": "Harbor Cafe has 3 orders",
 		"How many customers are there?":          "There are 4 customers",
@@ -248,8 +247,10 @@ func TestAgentRequestsRunTheLeadWhenEnabled(t *testing.T) {
 		leadAnswers("There are 4 customers."),
 		leadAsks("How many orders does Harbor Cafe have?"),
 		leadAnswers("Harbor Cafe has 3 orders."),
+		leadAsks("How many customers are there?"),
+		leadAnswers("There are 4 customers."),
 	}}
-	on := newAgentHTTPTestService(&Config{Serv: Serv{Agent: AgentConfig{Enabled: true, Lead: gjagent.LeadConfig{Enabled: true}}}})
+	on := newAgentHTTPTestService(&Config{Serv: Serv{Agent: AgentConfig{}}})
 	on.Load().(*graphjinService).agentClientFactory = func(gjagent.Config) (ax.AIClient, error) { return model, nil }
 
 	plain := post(on, `{"instruction":"how many customers?"}`, http.StatusOK)
@@ -272,16 +273,21 @@ func TestAgentRequestsRunTheLeadWhenEnabled(t *testing.T) {
 		t.Fatalf("worker request = %+v, want the lead's self-contained question and no history", last)
 	}
 
-	off := newAgentHTTPTestService(&Config{Serv: Serv{Agent: AgentConfig{Enabled: true}}})
-	seen := len(worker.requests)
-	direct := post(off, `{"instruction":"how many customers?"}`, http.StatusOK)
-	if direct["answer"] != "There are 4 customers" || worker.requests[seen].Instruction != "how many customers?" {
-		t.Fatalf("lead off = %v, want the worker answering directly", direct)
+	ms := &mcpServer{service: on.Load().(*graphjinService)}
+	res, err := ms.handleAskGraphJinAgent(signedInAgentContext(), newToolRequest(map[string]any{
+		"instruction": "how many customers?",
+	}))
+	if err != nil {
+		t.Fatal(err)
 	}
-	refused := post(off, `{"instruction":"and orders?","history":[{"role":"user","content":"hi"}]}`, http.StatusBadRequest)
-	if !strings.Contains(fmt.Sprint(refused), "agent.lead.enabled") {
-		t.Fatalf("history with the lead off = %v, want the lead-required error", refused)
+	var mcpResp gjagent.Response
+	if err := json.Unmarshal([]byte(assertToolSuccess(t, res)), &mcpResp); err != nil || mcpResp.Answer != "There are 4 customers." {
+		t.Fatalf("MCP lead response = %+v, %v", mcpResp, err)
 	}
+	if last := worker.requests[len(worker.requests)-1]; last.Instruction != "How many customers are there?" {
+		t.Fatalf("MCP worker request = %+v, want the lead's question", last)
+	}
+
 }
 
 // A routine's lead sends its data agents questions with nothing from the
@@ -296,7 +302,7 @@ func TestLeadWorkersStartWithWhatTheServerHandedTheTurn(t *testing.T) {
 	}}
 	svc.agentClientFactory = func(gjagent.Config) (ax.AIClient, error) { return model, nil }
 	conf := agentConfigFromService(svc.conf())
-	conf.Lead.Enabled = true
+
 	lead, err := newGraphJinLeadRunner(svc, conf, worker)
 	if err != nil {
 		t.Fatal(err)

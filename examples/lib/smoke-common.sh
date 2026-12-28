@@ -1350,15 +1350,6 @@ lead_graphql() {
   graphql_as_identity "$SMOKE_LEAD_USER" user "$ACCOUNT_ID" "$@"
 }
 
-# lead_enabled succeeds when the server exposes the thread roots, which exist
-# only while agent.lead.enabled is on.
-lead_enabled() {
-  local out="$TMP_DIR/lead-probe.json"
-  post_json_as_identity "$SMOKE_LEAD_USER" user "$ACCOUNT_ID" "${BASE_URL%/}/api/v1/graphql" \
-    '{"query":"{ gj_thread(limit: 1) { id } }"}' "$out" >/dev/null 2>&1 || true
-  jq -e '((.errors // []) | length) == 0' "$out" >/dev/null 2>&1
-}
-
 lead_cleanup() {
   local id
   for id in "${SMOKE_LEAD_THREAD_IDS[@]-}"; do
@@ -1374,26 +1365,16 @@ lead_cleanup() {
 }
 
 # Capability: LEAD-GRAPH
-# Contract: With agent.lead.enabled on, a user's skills, memories and threads
+# Contract: A user's skills, memories and threads
 # are GraphQL rows a GUI can manage: a skill is a gj_artifacts row that stays
 # personal until shared with the account, skill names are unique per owner,
 # threads are created, renamed and deleted through gj_thread, and messages are
-# written only by agent turns. With the lead off, the thread roots are absent
-# and conversation requests are refused with a pointer to agent.lead.enabled.
+# written only by agent turns.
 # Deeper coverage: TestSkillsAreGraphQLArtifacts, TestThreadsAreGraphQLRoots,
-# TestLeadEnabledDefaultsAndDependencies, TestAgentRequestsRunTheLeadWhenEnabled.
+# TestAgentRequestsRunTheLead.
 run_lead_graph_suite() {
   local name="smoke_skill_$(date +%s)_$$"
   local out id peer_out thread_id
-  if ! lead_enabled; then
-    log "checking conversation refusal with the lead off"
-    out="$TMP_DIR/lead-off-history.json"
-    post_json "${BASE_URL%/}/api/v1/agent" \
-      '{"instruction":"and last month?","history":[{"role":"user","content":"hi"},{"role":"assistant","content":"hello"}]}' "$out" >/dev/null 2>&1 || true
-    assert_jq "$out" '([.errors[]?.message] | join(" ")) | test("agent.lead.enabled")' "[LEAD-GRAPH] conversation is refused with the lead off"
-    return 0
-  fi
-
   log "checking skills, memories and threads through GraphQL"
   out="$(lead_graphql lead-skill-create "mutation { gj_artifacts(insert: { kind: \"skill\", name: \"${name}\", description: \"Smoke check skill\", content: \"Smoke check instructions.\" }) { id kind name description tier } }" LEAD-GRAPH)"
   id="$(jq -r '[.data.gj_artifacts] | flatten | .[0].id // empty' "$out")"
@@ -1449,10 +1430,6 @@ run_lead_skill_turn_suite() {
   local stamp="$(date +%s)_$$"
   local name="smoke pulse ${stamp}"
   local out skill_id thread_id attempt=1 used=""
-  if ! lead_enabled; then
-    log "skipping the lead skill turn because agent.lead.enabled is off"
-    return 0
-  fi
   log "checking that a lead turn loads a user skill"
   out="$(lead_graphql lead-turn-skill "mutation { gj_artifacts(insert: { kind: \"skill\", name: \"${name}\", description: \"How to run the smoke pulse check\", content: \"Count the rows in the ${table} table and report the number.\" }) { id } }" LEAD-SKILL-TURN)"
   skill_id="$(jq -r '[.data.gj_artifacts] | flatten | .[0].id // empty' "$out")"

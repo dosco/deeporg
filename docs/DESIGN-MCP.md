@@ -13,20 +13,19 @@ Current public connection paths:
 # Hosted GraphJin with standards MCP OAuth
 codex mcp add graphjin --url https://graphjin.example.com/api/v1/mcp
 
-# Local/dev or legacy auth_login helper
+# Local development against a running server
 deeporg mcp add codex http://localhost:8080
 deeporg mcp add claude http://localhost:8080
 ```
 
-`deeporg mcp setup` remains for CLI token refresh and older automation. New
-onboarding should use `deeporg mcp add`.
+Use `deeporg cli setup` to sign the DeepORG CLI into a remote server.
 
 ## Architecture
 
 ```
 MCP client
   |
-  | JSON-RPC over stdio or Streamable HTTP
+  | JSON-RPC over Streamable HTTP
   v
 GraphJin MCP transport
   |
@@ -45,30 +44,11 @@ workflow policy, and audit/runtime events stay consistent with the HTTP API.
 
 ## Transport
 
-### Stdio
-
-`deeporg mcp` runs a local stdio MCP server when no saved client config exists.
-This is used for local projects and demos. Identity can come from:
-
-- `--user-id` / `--user-role`
-- `GRAPHJIN_USER_ID` / `GRAPHJIN_USER_ROLE`
-- `mcp.stdio_user_id` / `mcp.stdio_user_role`
-
-When `~/.config/graphjin/client.json` exists, `deeporg mcp` switches to proxy
-mode and forwards stdio JSON-RPC to the saved remote GraphJin server with the
-saved bearer token.
-
-### Streamable HTTP
-
-The primary remote MCP endpoint is:
+MCP clients connect directly to the Streamable HTTP endpoint:
 
 ```text
 /api/v1/mcp
 ```
-
-It uses the streamable HTTP MCP server in stateless mode. The older
-`/api/v1/mcp/message` route remains for compatibility with the local proxy and
-older clients, but public docs should point clients at `/api/v1/mcp`.
 
 ## CLI Add Flow
 
@@ -78,18 +58,15 @@ older clients, but public docs should point clients at `/api/v1/mcp`.
 - `server=http://localhost:8080`
 - project scope
 
-It normalizes the server URL to `/api/v1/mcp`, probes the endpoint, then chooses:
+For a base server URL, it adds `/api/v1/mcp` before probing the endpoint.
 
 | Probe result | Installed config |
 | --- | --- |
 | No auth | Native MCP URL |
 | Standards OAuth challenge with `resource_metadata` | Native MCP URL |
-| GraphJin `auth_login` device endpoint | Device-code login, save `client.json`, install local proxy |
-| Other auth | Short actionable error |
+| Other auth | Configure the required authorization header in the client |
 
 `--global` is the simple global-scope shortcut. `--scope` remains for scripts.
-`install` is a compatibility alias for `add`; `plugin install` is a deprecated
-Claude alias.
 
 ## OAuth
 
@@ -174,7 +151,7 @@ The current tool surface is catalog-first:
 - `graphql_help`
 - `validate_where_clause`
 - execution tools for saved queries/raw GraphQL when enabled
-- `ask_graphjin_agent` when the server-side agent is enabled
+- `ask_graphjin_agent` for the server-side lead agent
 
 Use `gj_catalog` to discover operations and `gj_workflow_execution` to run a workflow. The old HTTP helpers and their compatibility switches have been removed.
 
@@ -236,9 +213,9 @@ control; rollup watches correlate events across watch IDs.
 
 | File | Responsibility |
 | --- | --- |
-| `cmd/mcp_install.go` | `mcp add`, compatibility aliases, probing, client config writes |
-| `cmd/mcp_proxy.go` | local stdio-to-HTTP proxy for saved `auth_login` tokens |
-| `serv/mcp.go` | MCP server creation and stdio/HTTP handlers |
+| `cmd/mcp_install.go` | `mcp add`, endpoint probing, client config writes |
+| `cmd/mcp_client.go` | HTTP requests from the DeepORG CLI |
+| `serv/mcp.go` | MCP server creation and HTTP handler |
 | `serv/mcp_watch_resources.go` | caller-scoped watch-events resource subscriptions and notifications |
 | `serv/watch_flow.go` | inline AxFlow validation, preview approval, bounded execution, and dispositions |
 | `serv/mcp_oauth.go` | OAuth metadata, DCR, CIMD, PKCE token flow, MCP audience checks |

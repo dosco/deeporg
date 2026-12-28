@@ -3,11 +3,9 @@ package main
 import (
 	"bytes"
 	"context"
-	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"os/exec"
 	"strings"
 	"testing"
 )
@@ -89,9 +87,6 @@ func TestResolveInstallOptions_DefaultsNonInteractive(t *testing.T) {
 	if opts.Server != "http://localhost:8080/api/v1/mcp" {
 		t.Fatalf("server = %q, want normalized local MCP endpoint", opts.Server)
 	}
-	if opts.BaseServer != defaultMCPServerURL {
-		t.Fatalf("base server = %q, want %q", opts.BaseServer, defaultMCPServerURL)
-	}
 }
 
 func TestResolveInstallOptions_ExplicitFlagsOverridePrompts(t *testing.T) {
@@ -171,7 +166,6 @@ func TestNormalizeMCPAddURL(t *testing.T) {
 		{in: "localhost:8080", want: "http://localhost:8080/api/v1/mcp"},
 		{in: "http://localhost:8080", want: "http://localhost:8080/api/v1/mcp"},
 		{in: "http://localhost:8080/api/v1", want: "http://localhost:8080/api/v1/mcp"},
-		{in: "http://localhost:8080/api/v1/mcp/message", want: "http://localhost:8080/api/v1/mcp"},
 	}
 	for _, tt := range tests {
 		got, err := normalizeMCPAddURL(tt.in)
@@ -195,12 +189,12 @@ func TestProbeMCPServerNoAuth(t *testing.T) {
 	mcpProbeHTTPClient = ts.Client()
 	defer func() { mcpProbeHTTPClient = origClient }()
 
-	probe, err := probeMCPServer(context.Background(), ts.URL, ts.URL)
+	signIn, err := probeMCPServer(context.Background(), ts.URL)
 	if err != nil {
 		t.Fatalf("probeMCPServer: %s", err)
 	}
-	if probe.Kind != mcpProbeNoAuth {
-		t.Fatalf("probe kind = %s, want %s", probe.Kind, mcpProbeNoAuth)
+	if signIn {
+		t.Fatal("public endpoint prompted for sign-in")
 	}
 }
 
@@ -215,12 +209,28 @@ func TestProbeMCPServerOAuthChallenge(t *testing.T) {
 	mcpProbeHTTPClient = ts.Client()
 	defer func() { mcpProbeHTTPClient = origClient }()
 
-	probe, err := probeMCPServer(context.Background(), ts.URL, ts.URL)
+	signIn, err := probeMCPServer(context.Background(), ts.URL)
 	if err != nil {
 		t.Fatalf("probeMCPServer: %s", err)
 	}
-	if probe.Kind != mcpProbeOAuth {
-		t.Fatalf("probe kind = %s, want %s", probe.Kind, mcpProbeOAuth)
+	if !signIn {
+		t.Fatal("OAuth endpoint did not prompt for sign-in")
+	}
+}
+
+func TestProbeMCPServerRequiresNativeAuthentication(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost || r.URL.Path != routeMCPPath {
+			t.Errorf("unexpected probe request %s %s", r.Method, r.URL.Path)
+		}
+		w.Header().Set("WWW-Authenticate", "Bearer")
+		w.WriteHeader(http.StatusUnauthorized)
+	}))
+	defer ts.Close()
+
+	signIn, err := probeMCPServer(t.Context(), ts.URL+routeMCPPath)
+	if signIn || err == nil || !strings.Contains(err.Error(), "Enable MCP OAuth") {
+		t.Fatalf("expected native authentication guidance, got signIn=%t, err=%v", signIn, err)
 	}
 }
 
@@ -280,61 +290,6 @@ func TestBuildCodexRemoveArgs_WithoutScope(t *testing.T) {
 	want := []string{"mcp", "remove", "deeporg"}
 	if strings.Join(args, "|") != strings.Join(want, "|") {
 		t.Fatalf("args = %v, want %v", args, want)
-	}
-}
-
-func TestGraphjinCommandForMCP(t *testing.T) {
-	orig := resolveGraphJinPathForMCP
-	defer func() { resolveGraphJinPathForMCP = orig }()
-
-	resolveGraphJinPathForMCP = func() (string, error) {
-		return "/opt/bin/deeporg", nil
-	}
-	if got := graphjinCommandForMCP(); got != "/opt/bin/deeporg" {
-		t.Fatalf("graphjinCommandForMCP() = %q, want /opt/bin/deeporg", got)
-	}
-
-	resolveGraphJinPathForMCP = func() (string, error) {
-		return "", errors.New("missing")
-	}
-	if got := graphjinCommandForMCP(); got != "deeporg" {
-		t.Fatalf("graphjinCommandForMCP() fallback = %q, want deeporg", got)
-	}
-}
-
-// The command written into an MCP client config is the new name when it is
-// installed, and the old name only on a machine that has nothing else: an
-// install from before the rename must still produce a config that starts.
-func TestResolveBinaryPathPrefersDeeporgThenGraphjin(t *testing.T) {
-	orig := lookPathFn
-	defer func() { lookPathFn = orig }()
-
-	onPath := func(found map[string]string) func(string) (string, error) {
-		return func(name string) (string, error) {
-			if p, ok := found[name]; ok {
-				return p, nil
-			}
-			return "", exec.ErrNotFound
-		}
-	}
-
-	lookPathFn = onPath(map[string]string{"deeporg": "/opt/bin/deeporg", "graphjin": "/opt/bin/graphjin"})
-	if got, err := resolveGraphJinBinaryPath(); err != nil || got != "/opt/bin/deeporg" {
-		t.Fatalf("both installed: got %q, %v; want /opt/bin/deeporg", got, err)
-	}
-
-	lookPathFn = onPath(map[string]string{"graphjin": "/opt/bin/graphjin"})
-	if got, err := resolveGraphJinBinaryPath(); err != nil || got != "/opt/bin/graphjin" {
-		t.Fatalf("old install only: got %q, %v; want /opt/bin/graphjin", got, err)
-	}
-
-	lookPathFn = onPath(nil)
-	self, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got, err := resolveGraphJinBinaryPath(); err != nil || got != self {
-		t.Fatalf("neither on PATH: got %q, %v; want the running binary %q", got, err, self)
 	}
 }
 
@@ -399,7 +354,7 @@ func TestUpsertCodexConfig_PreservesUnrelated(t *testing.T) {
 approval_policy = "on-request"
 `)
 
-	out, err := upsertCodexConfig(input, "graphjin", codexServerConfig{URL: "http://localhost:8080/"})
+	out, err := upsertCodexConfig(input, "graphjin", "http://localhost:8080/")
 	if err != nil {
 		t.Fatalf("unexpected error: %s", err)
 	}
@@ -416,11 +371,18 @@ approval_policy = "on-request"
 	}
 }
 
-// An upgrade writes the server under today's name and takes the entry an
-// earlier version wrote under the old name away, so there is one and not two.
-func TestUpsertCodexConfigReplacesTheOldName(t *testing.T) {
-	input := []byte("[mcp_servers.graphjin]\nurl = \"http://localhost:8080/\"\n\n[mcp_servers.other]\nurl = \"http://localhost:1/\"\n")
-	out, err := upsertCodexConfig(input, graphjinMCPName, codexServerConfig{URL: "http://localhost:9090/"})
+func TestUpsertCodexConfigReplacesOldDeepORGEntries(t *testing.T) {
+	input := []byte(`[mcp_servers.graphjin]
+url = "http://localhost:8080/"
+
+[mcp_servers.deeporg]
+command = "deeporg"
+args = ["mcp"]
+
+[mcp_servers.other]
+url = "http://localhost:1/"
+`)
+	out, err := upsertCodexConfig(input, graphjinMCPName, "http://localhost:9090/")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -428,21 +390,11 @@ func TestUpsertCodexConfigReplacesTheOldName(t *testing.T) {
 	if strings.Contains(s, "mcp_servers.graphjin") || !strings.Contains(s, "[mcp_servers.deeporg]") || !strings.Contains(s, "http://localhost:9090/") {
 		t.Fatalf("the old entry was not replaced:\n%s", s)
 	}
+	if strings.Contains(s, "command =") || strings.Contains(s, "args =") {
+		t.Fatalf("the old process configuration was not removed:\n%s", s)
+	}
 	if !strings.Contains(s, "[mcp_servers.other]") {
 		t.Fatalf("another server's entry was lost:\n%s", s)
-	}
-}
-
-func TestBuildClaudeMCPServerArgs(t *testing.T) {
-	// The generated MCP-client config no longer embeds --server: `deeporg
-	// mcp` reads the server URL from ~/.config/graphjin/client.json, so the
-	// args list is simply ["mcp"]. This keeps the MCP client config
-	// credential-free and lets `deeporg mcp setup` rotate tokens without
-	// any MCP-client edits.
-	got := buildClaudeMCPServerArgs(mcpInstallOptions{Server: "http://localhost:8080/"})
-	want := []string{"mcp"}
-	if strings.Join(got, "|") != strings.Join(want, "|") {
-		t.Fatalf("buildClaudeMCPServerArgs() = %v, want %v", got, want)
 	}
 }
 

@@ -14,6 +14,7 @@ import (
 
 // mockMcpServerWithConfig creates a mock with custom MCP config
 func mockMcpServerWithConfig(cfg MCPConfig) *mcpServer {
+	cfg.IncludeToolsWithAgent = true
 	svc := seedRuntime(&graphjinService{
 		cursorCache: NewMemoryCursorCache(100, time.Hour),
 	}, runtimeSnapshot{conf: &Config{
@@ -33,6 +34,7 @@ func mockMcpServerWithConfig(cfg MCPConfig) *mcpServer {
 }
 
 func mockLegacyMcpServerWithConfig(cfg MCPConfig) *mcpServer {
+	cfg.IncludeToolsWithAgent = true
 	svc := seedRuntime(&graphjinService{
 		cursorCache: NewMemoryCursorCache(100, time.Hour),
 	}, runtimeSnapshot{conf: &Config{

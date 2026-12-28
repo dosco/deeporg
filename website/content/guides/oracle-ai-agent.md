@@ -62,7 +62,7 @@ deeporg mcp add claude
 deeporg mcp add codex
 ```
 
-DeepORG runs over stdio with your config, and your client's model does the reasoning. Against a running server, `deeporg mcp add claude http://localhost:8080` registers it over HTTP.
+Your client connects to the running DeepORG server over HTTP and uses its own model to query Oracle.
 
 {{< endband >}}
 

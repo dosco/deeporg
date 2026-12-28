@@ -87,7 +87,7 @@ func TestRunSubscribeStream_LivePath(t *testing.T) {
 	url, db, cleanup := newLiveCLIServer(t)
 	defer cleanup()
 
-	gqlURL, err := resolveGraphQLURL(url + "/api/v1/mcp/message")
+	gqlURL, err := resolveGraphQLURL(url + "/api/v1/mcp")
 	if err != nil {
 		t.Fatalf("resolveGraphQLURL: %v", err)
 	}

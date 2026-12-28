@@ -18,8 +18,8 @@ func TestResolveGraphQLURL(t *testing.T) {
 	cases := []struct {
 		in, want, wantErr string
 	}{
-		{"http://localhost:8080/api/v1/mcp/message", "http://localhost:8080/api/v1/graphql", ""},
-		{"https://api.example.com/api/v1/mcp/message", "https://api.example.com/api/v1/graphql", ""},
+		{"http://localhost:8080/api/v1/mcp", "http://localhost:8080/api/v1/graphql", ""},
+		{"https://api.example.com/api/v1/mcp", "https://api.example.com/api/v1/graphql", ""},
 		{"http://10.0.0.5", "http://10.0.0.5/api/v1/graphql", ""},
 		{"", "", "no DeepORG server"},
 	}

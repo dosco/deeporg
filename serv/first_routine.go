@@ -131,9 +131,7 @@ func (s *graphjinService) draftFirstRoutine(ctx context.Context, goal string) (m
 	if !validReviewText(goal, 400) {
 		return nil, errors.New("Describe one number you want the routine to report.")
 	}
-	conf := s.reviewAgentConfig()
-	conf.Lead.Enabled = false
-	runner, err := s.agentEntryRunner(conf)
+	runner, err := s.dataAgentEntryRunner(s.reviewAgentConfig())
 	if err != nil {
 		return nil, errors.New("The agent is unavailable. Check the model settings or enter your own query.")
 	}

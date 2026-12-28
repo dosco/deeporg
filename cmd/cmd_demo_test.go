@@ -170,9 +170,6 @@ func TestCoffeeRoasteryMinimalAgenticConfigResolvesRuntimeDefaults(t *testing.T)
 		t.Fatalf("normalize coffee demo sources: %v", err)
 	}
 
-	if !cfg.Agent.Enabled {
-		t.Fatal("demo agentic config should enable the agent")
-	}
 	if got := cfg.Agent.Provider; got != "openai" {
 		t.Fatalf("agent provider = %q, want openai", got)
 	}
@@ -222,7 +219,7 @@ func TestDemoConfigsKeepZeroConfigurationDefaultsMinimal(t *testing.T) {
 			if err != nil {
 				t.Fatalf("ReadInConfig: %v", err)
 			}
-			if !cfg.Agent.Enabled || !cfg.MCP.IncludeToolsWithAgent || !cfg.Core.Artifacts.Enabled || !cfg.Core.Watches.Enabled || cfg.Core.Watches.Runner != "all" {
+			if !cfg.MCP.IncludeToolsWithAgent || !cfg.Core.Artifacts.Enabled || !cfg.Core.Watches.Enabled || cfg.Core.Watches.Runner != "all" {
 				t.Fatalf("minimal config did not resolve complete runtime: agent=%+v mcp=%+v artifacts=%+v watches=%+v", cfg.Agent, cfg.MCP, cfg.Core.Artifacts, cfg.Core.Watches)
 			}
 		})

@@ -75,8 +75,7 @@ The result lands in `eval/authored.yml` and is picked up by the next
 Two kinds, `confirmation` and `history`, write tasks whose question depends on
 an earlier turn. The environment built here grades the data agent, which
 answers one self-contained question and holds no conversation, so `eval author`
-skips both and says so. They are written only against a server whose
-`agent.lead.enabled` is on.
+skips both and says so. They are written for evaluation against the lead agent.
 
 ## Serve it
 

@@ -161,7 +161,7 @@ type Serv struct {
 }
 
 // AuthLogin configures the built-in OIDC sign-in flow that issues local JWTs
-// for `deeporg cli` / `deeporg mcp` clients. When Enabled, the service
+// for `deeporg cli` clients. When Enabled, the service
 // registers /api/v1/auth/* endpoints implementing RFC 8628 device-code flow
 // against a generic OIDC identity provider.
 type AuthLogin struct {
@@ -280,16 +280,7 @@ type RateLimiter struct {
 	IPHeader string `mapstructure:"ip_header" jsonschema:"title=IP From HTTP Header,example=X-Forwarded-For"`
 }
 
-// MCPConfig configures the Model Context Protocol (MCP) server
-// MCP enables AI assistants to interact with GraphJin via function calling
-//
-// Transport is implicit based on context:
-// - CLI (`deeporg mcp`) uses stdio transport for Claude Desktop and CLI clients
-// - HTTP service uses SSE/HTTP transport at /api/v1/mcp endpoint
-//
-// Authentication:
-// - HTTP transport uses the same auth as GraphQL/REST (JWT, headers, etc.)
-// - Stdio transport uses env vars (GRAPHJIN_USER_ID, GRAPHJIN_USER_ROLE) or config values
+// MCPConfig configures the Streamable HTTP MCP server at /api/v1/mcp.
 type MCPConfig struct {
 	// Disable the MCP server.
 	Disable bool `mapstructure:"disable" jsonschema:"title=Disable MCP Server,default=false"`
@@ -308,12 +299,6 @@ type MCPConfig struct {
 	// schema tools) registered even when the ask_graphjin_agent tool is enabled.
 	// Set false to make the agent the only front-door tool.
 	IncludeToolsWithAgent bool `mapstructure:"include_tools_with_agent" jsonschema:"title=Include MCP Tools With Agent,description=DeepORG includes tools by default"`
-
-	// Default user ID for stdio transport (CLI). Can be overridden by GRAPHJIN_USER_ID env var.
-	StdioUserID string `mapstructure:"stdio_user_id" jsonschema:"title=Stdio User ID"`
-
-	// Default user role for stdio transport (CLI). Can be overridden by GRAPHJIN_USER_ROLE env var.
-	StdioUserRole string `mapstructure:"stdio_user_role" jsonschema:"title=Stdio User Role"`
 
 	// Run in MCP-only mode - disables GraphQL, REST saved-query API, WebUI, and OpenAPI endpoints.
 	// Health check and MCP endpoints remain available.
@@ -757,7 +742,7 @@ func (c *Config) UsesManagedArtifactStore() bool {
 	return c.managedArtifactStore && c.Core.Artifacts.Enabled && c.Core.Artifacts.Source == ""
 }
 
-// Parsed DeepORG configs enable the agent and its store unless explicitly disabled.
+// Parsed DeepORG configs enable the artifact store unless explicitly disabled.
 // Directly constructed Go configs retain literal feature settings.
 func applyRuntimeModeDefaults(c *Config) {
 	if c == nil || !c.parsedConfig {
@@ -785,12 +770,6 @@ func applyRuntimeModeDefaults(c *Config) {
 		c.Memory.Enabled = c.Core.Artifacts.Enabled
 	}
 
-	if !c.settingExplicit("agent.enabled") {
-		c.Agent.Enabled = true
-	}
-	if !c.settingExplicit("agent.lead.enabled") {
-		c.Agent.Lead.Enabled = c.Agent.Enabled
-	}
 	if !c.settingExplicit("mcp.include_tools_with_agent") {
 		c.MCP.IncludeToolsWithAgent = true
 	}
@@ -881,17 +860,8 @@ func normalizeAgentConfig(c *Config) error {
 			return fmt.Errorf("agent.write_approval_ttl must be a positive duration such as 24h, got %q", ttl)
 		}
 	}
-	if strings.TrimSpace(c.Agent.WriteApproval) == gjagent.WriteApprovalRequired && c.Agent.Enabled && !c.Core.Artifacts.Enabled {
+	if strings.TrimSpace(c.Agent.WriteApproval) == gjagent.WriteApprovalRequired && !c.Core.Artifacts.Enabled {
 		return fmt.Errorf("agent.write_approval: required needs the artifact store (artifacts.enabled) to hold proposals")
-	}
-	// Conversations and what they carry are lead features: with the lead off
-	// the worker answers single questions and nothing else.
-	if !c.Agent.Lead.Enabled {
-		for _, key := range []string{"threads.enabled", "memory.enabled"} {
-			if c.settingExplicit(key) && ((key == "threads.enabled" && c.Core.Threads.Enabled) || (key == "memory.enabled" && c.Memory.Enabled)) {
-				return fmt.Errorf("%s requires agent.lead.enabled", key)
-			}
-		}
 	}
 	c.Agent.StructuredOutputMode = gjagent.EffectiveStructuredOutputMode(c.Agent.StructuredOutputMode)
 	c.Agent.ServiceTier = gjagent.EffectiveServiceTier(c.Agent.ServiceTier)
@@ -925,10 +895,8 @@ func (c *Config) applyDefaults() {
 var configEnvKeys = []string{
 	"agent.api_key_env",
 	"agent.base_url",
-	"agent.enabled",
 	"agent.lead.api_key_env",
 	"agent.lead.base_url",
-	"agent.lead.enabled",
 	"agent.lead.model",
 	"agent.lead.provider",
 	"agent.lead.reasoning",

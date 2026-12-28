@@ -170,6 +170,19 @@ func parseStoredConfig(doc string) (map[string]any, error) {
 			}
 		}
 	}
+	// Discard obsolete settings when reading an older installation.
+	if agent, ok := settings["agent"].(map[string]any); ok {
+		delete(agent, "enabled")
+		if lead, ok := agent["lead"].(map[string]any); ok {
+			for _, key := range []string{"enabled", "max_steps", "max_parallel", "max_questions", "timeout_seconds"} {
+				delete(lead, key)
+			}
+		}
+	}
+	if mcp, ok := settings["mcp"].(map[string]any); ok {
+		delete(mcp, "stdio_user_id")
+		delete(mcp, "stdio_user_role")
+	}
 	return settings, nil
 }
 

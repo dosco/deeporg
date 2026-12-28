@@ -31,13 +31,13 @@ var errSkillChanged = errors.New("the skill or its audience changed; refresh and
 
 // Skills are a lead feature: only the lead reads them.
 func (s *graphjinService) skillsEnabled() bool {
-	return s != nil && s.conf() != nil && s.conf().Core.Artifacts.Enabled && s.conf().Agent.Lead.Enabled
+	return s != nil && s.conf() != nil && s.conf().Core.Artifacts.Enabled
 }
 
 func (h artifactControlPlane) upsertSkill(ctx context.Context, root core.ManagedMutationRoot, existing map[string]any) (map[string]any, error) {
 	s := h.service
 	if !s.skillsEnabled() {
-		return nil, fmt.Errorf("skills are disabled: set agent.lead.enabled")
+		return nil, fmt.Errorf("skills require the artifact store (artifacts.enabled)")
 	}
 	actorID, ok := artifactUserID(ctx)
 	if !ok {

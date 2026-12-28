@@ -655,7 +655,7 @@ func OptionSetMinLogLevel(level string) Option {
 	}
 }
 
-// OptionSetLogOutput sets the log output writer (e.g., os.Stderr for MCP stdio mode)
+// OptionSetLogOutput sets the service log output writer.
 func OptionSetLogOutput(output zapcore.WriteSyncer) Option {
 	return func(s *graphjinService) error {
 		zlog := util.NewLoggerWithOutput(s.conf().ShouldUseJSONLogs(), output)
@@ -932,6 +932,14 @@ func (s *HttpService) Attach(mux Mux) error {
 // AttachWithNS a namespaced route to the internal http service
 func (s *HttpService) AttachWithNS(mux Mux, namespace string) error {
 	return s.attach(mux, &namespace)
+}
+
+// AttachForDataAgentEvaluation mounts an isolated evaluation world. Its REST
+// agent endpoint measures the stateless data agent directly. Normal service
+// routes and MCP always use the lead.
+func (s *HttpService) AttachForDataAgentEvaluation(mux Mux) error {
+	_, err := serviceRoutes(s, mux, nil, true)
+	return err
 }
 
 // attach attaches the service to the router

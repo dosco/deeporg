@@ -11,7 +11,6 @@ import (
 	"time"
 
 	gjeval "github.com/dosco/graphjin/agent/v4/eval"
-	"github.com/dosco/graphjin/serv/v4"
 )
 
 // embeddedEvalSuites are the suites this binary carries and runs on an
@@ -36,12 +35,6 @@ func embeddedEvalSuites(t *testing.T) map[string]*gjeval.Suite {
 // the instance is configured that way, no embedded suite may send earlier
 // turns.
 func TestEmbeddedSuitesSendNoHistoryToAnInstanceThatRefusesIt(t *testing.T) {
-	var config serv.Config
-	config.Agent.Lead.Enabled = true
-	configureEvalInstance(&config, gjeval.EnvSpec{})
-	if config.Agent.Lead.Enabled {
-		t.Skip("the eval instance now runs the lead, which holds a conversation")
-	}
 	for name, suite := range embeddedEvalSuites(t) {
 		for _, task := range gjeval.ConversationTasks(suite.Tasks) {
 			t.Errorf("%s suite: %s sends %d earlier turn(s), which the eval instance refuses with HTTP 400",
@@ -96,7 +89,7 @@ func TestEvalInstanceRefusesHistoryAndSaysSo(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if status.LeadEnabled == nil {
+	if status.AcceptsHistory == nil {
 		t.Fatal("the eval instance does not say whether it holds a conversation")
 	}
 
@@ -132,7 +125,7 @@ func TestEvalInstanceRefusesHistoryAndSaysSo(t *testing.T) {
 	}
 	raw, _ := io.ReadAll(refused.Body)
 	refused.Body.Close() //nolint:errcheck
-	if refused.StatusCode != http.StatusBadRequest || !strings.Contains(string(raw), "agent.lead.enabled") {
+	if refused.StatusCode != http.StatusBadRequest || !strings.Contains(string(raw), "self-contained questions") {
 		t.Fatalf("the instance says it refuses history, but answered HTTP %d: %s", refused.StatusCode, raw)
 	}
 

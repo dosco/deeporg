@@ -7,7 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net/http"
+	"net/url"
 	"os"
 	"strings"
 	"sync/atomic"
@@ -16,14 +16,8 @@ import (
 	"github.com/spf13/cobra"
 )
 
-// MCP HTTP-client persistent flags. Attached to the `cli` and `mcp` parents
-// so every client-mode subcommand inherits them.
-//
-// Important: there is intentionally no --server or --token flag. Both come
-// from `~/.config/graphjin/client.json`, written by `deeporg cli setup` /
-// `deeporg mcp setup`. Having a single source of truth avoids the "which
-// server am I actually talking to?" confusion and means MCP integrations
-// (Claude Desktop, Codex) don't need to embed credentials in their configs.
+// MCP HTTP client settings shared by the `cli` subcommands. The server URL
+// and token come from the configuration written by `deeporg cli setup`.
 var (
 	mcpClientHeaders []string
 	mcpClientTimeout time.Duration
@@ -57,6 +51,25 @@ func resolveMCPServerURL(_ *cobra.Command) string {
 		return ""
 	}
 	return normalizeMCPServerURL(cc.Server)
+}
+
+func normalizeMCPServerURL(input string) string {
+	if !strings.Contains(input, "://") {
+		input = "http://" + input
+	}
+	u, err := url.Parse(input)
+	if err != nil {
+		return input
+	}
+	if strings.TrimRight(u.Path, "/") == "" {
+		u.Path = routeMCPPath
+	}
+	return u.String()
+}
+
+func deepORGMCPPath(path string) bool {
+	return strings.HasSuffix(path, routeMCPPath) ||
+		strings.Contains(path, "/api/v1/accounts/") && strings.HasSuffix(path, "/mcp")
 }
 
 // resolveMCPAuth returns the Authorization header value (Bearer <token>) to
@@ -112,100 +125,22 @@ type mcpContent struct {
 // the tool's payload as raw JSON (structured if present, otherwise the text
 // content parsed as JSON, otherwise the raw text wrapped in a JSON string).
 func callTool(ctx context.Context, cmd *cobra.Command, toolName string, args map[string]any) (json.RawMessage, error) {
-	serverURL := resolveMCPServerURL(cmd)
-	if serverURL == "" {
-		return nil, errors.New("no DeepORG server configured — run `deeporg cli setup <server-url>` first")
-	}
-
-	reqID := mcpClientReqID.Add(1)
 	params := map[string]any{"name": toolName}
 	if args != nil {
 		params["arguments"] = args
 	}
-	rpc := jsonRPCRequest{
-		JSONRPC: "2.0",
-		ID:      reqID,
-		Method:  "tools/call",
-		Params:  params,
-	}
-	body, err := json.Marshal(rpc)
-	if err != nil {
-		return nil, fmt.Errorf("marshal request: %w", err)
-	}
-
-	timeout := mcpClientTimeout
-	if timeout <= 0 {
-		timeout = 60 * time.Second
-	}
-	httpClient := &http.Client{Timeout: timeout}
-
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, serverURL, bytes.NewReader(body))
+	payload, err := callMCPMethod(ctx, cmd, "tools/call", params)
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("Content-Type", "application/json")
-	// StreamableHTTPServer may choose text/event-stream when it wants to
-	// stream; accepting both lets the server pick. The mcp-go server returns
-	// application/json for short responses in stateless mode.
-	req.Header.Set("Accept", "application/json, text/event-stream")
-
-	if auth := resolveMCPAuth(); auth != "" {
-		req.Header.Set("Authorization", auth)
-	}
-	for _, h := range mcpClientHeaders {
-		idx := strings.Index(h, ":")
-		if idx <= 0 {
-			return nil, fmt.Errorf("invalid --header %q (want 'Key: Value')", h)
-		}
-		key := strings.TrimSpace(h[:idx])
-		val := strings.TrimSpace(h[idx+1:])
-		if key == "" {
-			return nil, fmt.Errorf("invalid --header %q (empty key)", h)
-		}
-		req.Header.Set(key, val)
-	}
-
-	resp, err := httpClient.Do(req)
-	if err != nil {
-		return nil, fmt.Errorf("http request: %w", err)
-	}
-	defer resp.Body.Close()
-
-	respBody, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return nil, fmt.Errorf("read response: %w", err)
-	}
-
-	if resp.StatusCode >= 400 {
-		hint := ""
-		if resp.StatusCode == 401 || resp.StatusCode == 403 {
-			hint = " (token expired or invalid — re-run `deeporg cli setup`)"
-		}
-		return nil, fmt.Errorf("server returned HTTP %d%s: %s", resp.StatusCode, hint, strings.TrimSpace(string(respBody)))
-	}
-
-	// The streamable HTTP transport may respond with an SSE stream or a plain
-	// JSON envelope. Detect and extract the data payload for both.
-	payload, err := extractJSONRPCPayload(respBody, resp.Header.Get("Content-Type"))
-	if err != nil {
-		return nil, err
-	}
-
-	var envelope jsonRPCResponse
-	if err := json.Unmarshal(payload, &envelope); err != nil {
-		return nil, fmt.Errorf("decode JSON-RPC response: %w (body: %s)", err, string(payload))
-	}
-	if envelope.Error != nil {
-		return nil, fmt.Errorf("MCP error %d: %s", envelope.Error.Code, envelope.Error.Message)
-	}
-	if len(envelope.Result) == 0 {
+	if len(payload) == 0 {
 		return nil, errors.New("empty MCP response")
 	}
 
 	var result mcpToolResult
-	if err := json.Unmarshal(envelope.Result, &result); err != nil {
+	if err := json.Unmarshal(payload, &result); err != nil {
 		// Not a CallToolResult envelope — return raw result.
-		return envelope.Result, nil
+		return payload, nil
 	}
 
 	if result.IsError {

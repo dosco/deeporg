@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	gjagent "github.com/dosco/graphjin/agent/v4"
 	"github.com/dosco/graphjin/core/v4"
 )
 
@@ -105,6 +106,9 @@ func TestStoreTablesAreUnreadableAsPlainTables(t *testing.T) {
 	svc := newArtifactOverlayTestServiceWithOptions(t, nil, core.ArtifactsConfig{
 		Enabled: true, Source: "main",
 	}, func(conf *Config) {
+		// This fixture represents a leftover notifications table with its
+		// producers turned off, including approval notifications.
+		conf.Agent.WriteApproval = gjagent.WriteApprovalOff
 		db, err := sql.Open("sqlite", conf.Core.Sources[0].Path)
 		if err != nil {
 			t.Fatalf("open sqlite: %v", err)

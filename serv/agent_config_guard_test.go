@@ -40,7 +40,7 @@ func configApprovalService(t *testing.T, opts ...func(*Config)) (*graphjinServic
 		},
 	}
 	allowAgenticGraphJinConfigWrite(conf)
-	conf.Agent.Enabled = true
+
 	conf.Agent.WriteApproval = gjagent.WriteApprovalRequired
 	for _, opt := range opts {
 		opt(conf)
