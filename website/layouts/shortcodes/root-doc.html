@@ -10,6 +10,7 @@
 {{- $content = replace $content "(VISION.md)" "(/story/vision/)" -}}
 {{- $content = replace $content "(CONFIG.md)" "(/reference/config-reference/)" -}}
 {{- $content = replace $content "(docs/IDENTITY.md)" "(/start/accounts/)" -}}
+{{- $content = replace $content "(docs/proposals/shared-thread-access.md)" "(/agentic/sharing/)" -}}
 {{ $content | safeHTML }}
 {{- else -}}
 {{- errorf "root-doc shortcode: missing resource %q" $path -}}

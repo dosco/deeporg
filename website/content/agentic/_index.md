@@ -50,6 +50,8 @@ skills, and their memories, and asks a stateless data worker the questions.
 Its threads, skills, and memories are GraphQL rows, so a GUI can manage them
 without a REST client.
 
+To [share a saved chat](/agentic/sharing/), choose a teammate and preview the replies they can read. You can also see why the next reply is private.
+
 [Mission Control](/agentic/mission-control/) is the human view over the same
 state: task trails, unseen watch events, and observed annotation drafts live in
 one caller-scoped console page, while Agent chat turns response notices into

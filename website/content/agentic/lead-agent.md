@@ -530,8 +530,9 @@ Remove the link to stop that use.
 
 A thread is a persistent conversation. Threads, their messages, and their runs
 are three GraphQL roots, enabled with `threads.enabled`. You can read your
-own conversations and feedback in the current account. An admin can read
-conversations and feedback across accounts. Switching the console identity
+own conversations in the current account. [Sharing a chat](/agentic/sharing/)
+gives a teammate a separate read-only view. It does not give them access
+to your conversation through these GraphQL roots. Switching the console identity
 clears the open chat and unsent draft.
 
 {{< verified by="TestPersonalMetricThreadAccountIsolation" file="serv/metric_integrity_test.go" >}}
@@ -540,12 +541,17 @@ clears the open chat and unsent draft.
 |------|--------|--------|
 | `gj_thread` | `id title profile status channel active_run_id unread owner_ref last_message_at last_seen_at created_at updated_at` | `insert` of `title` and `profile`; `update` of `title`, `profile`, `status` (`open` or `archived`), or `last_seen_at`; `delete: true` |
 | `gj_thread_message` | `id thread_id seq role content status run_id response created_at` | Read-only. Turns write messages. |
-| `gj_thread_run` | `id thread_id status tokens_in tokens_out llm_calls used_skills used_memories error created_at updated_at finished_at` | Read-only. Turns write runs. |
+| `gj_thread_run` | `id thread_id status tokens_in tokens_out llm_calls used_skills used_memories execution_audit error created_at updated_at finished_at` | Read-only. Turns write runs. |
 
 These roots have no nested relationships, so filter messages and runs by
 `thread_id`. They are served live from the thread store rather than the system
 NanoDB mirror, so query them in their own request, not alongside `gj_artifacts`
 or other mirrored roots.
+
+Open **Sources queried** on a saved answer to see which tables and fields
+the agent used, including aliases and cache hits. To request `execution_audit`,
+filter the run by both `thread_id` and `id`. The result can be missing or
+partial. [How sharing uses this record](/agentic/sharing/#how-the-access-check-works).
 
 ### A GUI's thread queries
 

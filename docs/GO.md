@@ -255,6 +255,24 @@ Build a fresh context from trusted identity information after checking membershi
 
 A caller can use the same operation name with different query text. The engine takes the text on every call and evaluates it under current permissions. A saved query is an explicit database artifact. The application must check ownership and visibility before handing its text to the compiler.
 
+## Recording query dependencies
+
+Use `core.WithExecutionAudit` on a verified request context to receive metadata about a foreground execution. Ordinary calls leave collection off. This example uses the `List` function above.
+
+```go
+var audit core.ExecutionAudit
+ctx = core.WithExecutionAudit(ctx, func(_ context.Context, record core.ExecutionAudit) {
+    audit = record
+})
+result, err := List(ctx, engine, userID, accountID)
+```
+
+The callback runs synchronously once for each GraphQL call reaching the execution pipeline. Use a concurrency-safe collector when several workers share a context. Calls rejected before entering that pipeline, trusted store operations, introspection and subscription polling are outside its scope.
+
+Each fragment identifies a source, the tables and columns referenced by its compiled plan, response paths and aliases, and the number of direct calls, cache hits and failures. Failed attempts count toward direct calls. A skipped child lookup contributes no child fragment. `Partial` signals incomplete coverage. Database internals such as reads in triggers and views remain opaque. A write records an execution attempt even if its enclosing transaction rolls back.
+
+Keep these records private. Before displaying them, check the viewer's ownership and current scope. `engine.AuditVisibility(ctx)` returns a predicate that checks fragment metadata under the current discovery role. Suppress queries with hidden dependencies, apply application-specific permissions, and recheck `core.SourceAccessStillCurrent(ctx)` before releasing results. Visibility of metadata cannot authorize disclosure of result values.
+
 ## What changed
 
 Version 4 removes the standalone file configuration module, development and production switches, disk query lists, persisted-query lookups, by-name execution and mock-database startup. Use `Sources` to declare database, code, file and API providers. The engine populates `Config.Resolved` during normalization. It is runtime state and cannot be used as input configuration. File sources expose data subject to source permissions. They cannot provide engine configuration or query definitions.

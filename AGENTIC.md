@@ -133,7 +133,7 @@ operations, and returns a typed, evidence-backed answer.
 
 `GET /api/v1/openapi.json` describes the agent endpoints that are switched on
 (ask, status, run events and cancel, profile home threads, approvals,
-feedback) next to the saved-query REST endpoints, as OpenAPI 3.1. The agent
+feedback and thread sharing) next to the saved-query REST endpoints, as OpenAPI 3.1. The agent
 schemas are generated from the Go types and their doc comments into
 `serv/agent.openapi.json` (`make agent-openapi`), and a test fails when the
 checked-in file falls behind the types or rejects a value the server sends.
@@ -1327,6 +1327,23 @@ The client reads its provider key for every request. Runtime key variables must 
 
 The removed `agent.sampling` setting and its environment aliases are rejected
 with guidance to configure DeepORG-owned model credentials.
+
+### Sharing a saved chat
+
+In a saved web chat, choose **Share**, select the last reply and enter a
+teammate’s email or membership ID. **Check access** shows how far they can
+read and explains the first restriction. You can share up to that point,
+add a summary of the rest, or explicitly include the remaining text when
+policy allows. Write the summary yourself or ask the configured model to
+draft next steps. A separate call to the same model checks each AI draft
+against the conversation. It can miss details, and manual edits are
+unchecked. Review the questions, answers and any summary in
+**Preview as recipient** before confirming.
+
+The recipient gets a read-only link in Inbox. Data permissions stay unchanged
+and future replies stay private. You can update or remove each link and check
+the sharing history. See [thread sharing](docs/proposals/shared-thread-access.md)
+for eligibility, access changes and the HTTP API.
 
 ## Graph Surfaces And Boundaries
 

@@ -77,6 +77,16 @@ The agent has no sign-in mode of its own. Every query it writes passes through t
 
 {{< endband >}}
 
+{{< band label="Sharing a chat" title="See where a teammate’s access stops." >}}
+
+You ask when a truck leaves, then look up a private contract rate. Someone on the loading dock may be able to read only the first answer. DeepORG checks the data each reply used and shows you the questions and answers that person can read.
+
+If your organization allows it, you can approve a summary or the rest of the text for that person. Their database permissions stay the same.
+
+[Try the example with two teammates](/agentic/sharing/)
+
+{{< endband >}}
+
 {{< band label="Changes" title="A change is tried out, held for you, then run once." >}}
 
 With write approval required, which is the default where the agent runs, it never changes application data or calls a write API itself.

@@ -38,6 +38,10 @@
       {{ $bots := resources.Get "css/bots.css" | minify | fingerprint }}
       <link rel="stylesheet" href="{{ $bots.RelPermalink }}">
     {{ end }}
+    {{ if .HasShortcode "share-preview" }}
+      {{ $sharing := resources.Get "css/share-preview.css" | minify | fingerprint }}
+      <link rel="stylesheet" href="{{ $sharing.RelPermalink }}">
+    {{ end }}
     <script src="{{ "js/site.js" | relURL }}?v={{ $assetVersion }}" defer></script>
     <link rel="icon" href="{{ "favicon.svg" | relURL }}?v={{ $assetVersion }}" type="image/svg+xml">
     <link rel="icon" href="{{ "favicon.ico" | relURL }}?v={{ $assetVersion }}" sizes="16x16 32x32 48x48">

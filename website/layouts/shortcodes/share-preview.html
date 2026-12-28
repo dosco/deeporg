@@ -1,0 +1,42 @@
+{{- /* This is a fictional example. Native form controls keep the preview usable offline. */ -}}
+<div class="share-example" data-pagefind-ignore>
+  <fieldset>
+    <legend>Choose a teammate to preview their link</legend>
+    <div class="share-people">
+      <label><input type="radio" name="share-person" value="dispatch" checked>Jo · Dispatch</label>
+      <label><input type="radio" name="share-person" value="finance">Mina · Finance</label>
+    </div>
+  </fieldset>
+  <div class="share-decision" aria-live="polite">
+    <div class="for-jo">
+      <strong>Jo can read 1 of 3 replies.</strong>
+      Reply 2 uses a contract Jo can’t read. Reply 3 could give away the rate.
+    </div>
+    <div class="for-mina">
+      <strong>Mina can read all 3 replies.</strong>
+      Mina has access to both the dispatch schedule and the contract.
+    </div>
+  </div>
+  <label class="share-add for-jo"><input type="checkbox">Add a summary for Jo</label>
+  <div class="share-paper" aria-live="polite" aria-atomic="true">
+    <div class="share-caption">Read-only preview <span class="for-jo">for Jo</span><span class="for-mina">for Mina</span></div>
+    <div class="share-turn">
+      <b>When does the truck leave?</b>
+      At 9:20 tomorrow morning from Bay C.
+    </div>
+    <div class="for-mina">
+      <div class="share-turn">
+        <b>What does a second truck cost?</b>
+        Our contract sets the rate at $840.
+      </div>
+      <div class="share-turn">
+        <b>Can I book one now?</b>
+        Wait for Finance to approve the $840 before booking.
+      </div>
+    </div>
+    <div class="share-note for-jo">
+      <b>Summary from the sender</b>
+      Keep the morning pickup. Wait for Finance to approve a second truck before booking it.
+    </div>
+  </div>
+</div>

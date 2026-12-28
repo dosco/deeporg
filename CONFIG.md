@@ -812,7 +812,7 @@ they inherit that deployment's capabilities rather than OpenAI's.
 | `agent.seed_limit` | integer | `40` | Initial `query_catalog(search: instruction)` seed row cap |
 | `agent.catalog_default_limit` | integer | `20` | Default row limit for model-issued catalog queries |
 | `agent.lead.provider` | string | `agent.provider` | Deployment profile for the lead agent. Unset runs the lead on the worker's model. Env `GJ_AGENT_LEAD_PROVIDER` |
-| `agent.lead.model` | string | `agent.model` | Lead model, typically stronger than the worker. Env `GJ_AGENT_LEAD_MODEL` |
+| `agent.lead.model` | string | `agent.model` | Lead model, typically stronger than the worker. Also drafts and reviews shared-thread summaries. Env `GJ_AGENT_LEAD_MODEL` |
 | `agent.lead.api_key_env` | string | `agent.api_key_env` | Env var holding the lead provider's key; required when `agent.lead.provider` differs from `agent.provider`. Env `GJ_AGENT_LEAD_API_KEY_ENV` |
 | `agent.lead.base_url` | string | - | Lead provider base URL. Env `GJ_AGENT_LEAD_BASE_URL` |
 | `agent.lead.reasoning` | string | `agent.reasoning` | Lead thinking effort. Env `GJ_AGENT_LEAD_REASONING` |
@@ -976,6 +976,8 @@ threads:
   run_lease_seconds: 30
   max_per_owner: 500
   response_max_bytes: 262144
+  disable_execution_audit: false
+  no_disclosure: []
 
 memory:
   enabled: true
@@ -990,6 +992,8 @@ memory:
 | `threads.run_lease_seconds` | integer | `30` | How long a run stays claimed after its last heartbeat. Expiry makes a durable chat eligible for takeover. |
 | `threads.max_per_owner` | integer | `500` | Maximum open threads per owner; archived threads do not count |
 | `threads.response_max_bytes` | integer | `262144` | Cap on the agent response stored with each answer; larger responses drop `data` and `trace` |
+| `threads.disable_execution_audit` | boolean | `false` | Set to `true` to skip [source usage collection](docs/proposals/thread-execution-audit.md) for new runs. By default each run saves up to 32 KiB of execution metadata without query text, variable values or results. Runs without complete audits cannot be included in [shared threads](docs/proposals/shared-thread-access.md). |
+| `threads.no_disclosure` | string list | `[]` | Prevent a creator from approving restricted text or summaries for any selected range that uses a listed source or table. For example, `["payroll", "sales.commissions"]` protects all payroll data and the commissions table in every schema of sales. Use the canonical source and table names. `["*"]` disables all exceptions. Recipients with the required data access can still read normally shared replies. |
 | `memory.enabled` | boolean | artifact setting | Enable memory artifacts and the lead's recall and `remember` |
 | `memory.recall_limit` | integer | `5` | Memories recalled into a run (also capped at 2 KB in total) |
 | `memory.max_per_owner` | integer | `200` | Maximum memories per owner |

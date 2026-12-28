@@ -1,0 +1,110 @@
+.share-example {
+  max-width: 39rem;
+  margin: 1rem auto;
+  padding: var(--panel-padding);
+  border: var(--rule);
+  border-radius: var(--corner-panel);
+  color: var(--ink);
+  background: var(--inset);
+  font-size: 1rem;
+  line-height: 1.45;
+  box-shadow: var(--panel-shadow);
+}
+
+.share-example fieldset {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.share-example legend {
+  padding: 0;
+  font-weight: 600;
+}
+
+.share-people {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr));
+  gap: .5rem;
+  margin-top: .75rem;
+}
+
+.share-example label {
+  display: flex;
+  align-items: center;
+  gap: .55rem;
+  min-height: var(--target);
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.share-example input {
+  margin: 0;
+  width: 1.1rem;
+  height: 1.1rem;
+  accent-color: var(--brand);
+}
+
+.share-people label {
+  padding: .5rem .75rem;
+  background: var(--surface);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--corner-control);
+}
+
+.share-people label:has(:checked) {
+  color: var(--accent-strong);
+  background: var(--accent-soft);
+  border-color: var(--brand);
+}
+
+.share-example label:has(:focus-visible) {
+  outline: 2px solid var(--brand);
+  outline-offset: 3px;
+}
+
+.share-decision {
+  margin-top: 1rem;
+  color: var(--subtle);
+}
+
+.share-decision strong, .share-turn b, .share-note b {
+  display: block;
+  margin-bottom: .2rem;
+  color: var(--heading);
+  font-weight: 600;
+}
+
+.share-paper {
+  margin-top: .75rem;
+  padding: var(--panel-padding);
+  border: var(--rule);
+  border-radius: var(--corner-control);
+  background: var(--surface);
+}
+
+.share-caption {
+  color: var(--brand);
+  font-family: var(--font-mono);
+  font-size: .8rem;
+}
+
+.share-turn, .share-note {
+  margin-top: .9rem;
+  padding-top: .9rem;
+  border-top: var(--rule);
+}
+
+.share-note {
+  padding: .85rem;
+  border: 0;
+  border-left: 3px solid var(--brand);
+  background: var(--accent-soft);
+}
+
+.share-example:has([value="finance"]:checked) .for-jo,
+.share-example:has([value="dispatch"]:checked) .for-mina,
+.share-example:not(:has([type="checkbox"]:checked)) .share-note {
+  display: none;
+}

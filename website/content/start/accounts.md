@@ -35,6 +35,8 @@ New people need an invitation or an admin-provisioned login. Existing teammates 
 
 Removing a member stops their access to that account, including open streams and pending background work. Their login and other memberships stay active. Adding them again starts a new membership. The new membership cannot reopen private work from the old one.
 
+A [shared conversation](/agentic/sharing/) belongs to the specific membership you shared it with. If someone leaves and rejoins, share again to issue a new link with their current permissions. The old link stays closed.
+
 A password reset keeps the same DeepORG user ID. Removing the login itself and inviting the same email address again creates a new user. For external sign-in, DeepORG uses the verified provider and subject ID to identify the person. Account access comes from an active membership. Verified group claims apply to the account named by the provider’s account claim.
 
 If several teams share a database, configure row rules for the data each team can see. Database rules use DeepORG’s numeric IDs for `$user_id` and `$account_id`. A verified external provider still handles sign-in and can supply account-scoped groups.

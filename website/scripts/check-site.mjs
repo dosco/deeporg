@@ -90,6 +90,7 @@ const requiredRoutes = [
   'agentic/mcp/index.html',
   'agentic/server-agent/index.html',
   'agentic/lead-agent/index.html',
+  'agentic/sharing/index.html',
   'agentic/evaluation/index.html',
   'agentic/tasks/index.html',
   'agentic/watches/index.html',
@@ -128,6 +129,7 @@ const requiredAnchors = [
   'loop',
   'agent',
   'bots',
+  'sharing',
   'ai-queries',
   'proof',
   'benchmark',
@@ -172,6 +174,7 @@ const requiredContent = [
   'agentic/mcp.md',
   'agentic/server-agent.md',
   'agentic/lead-agent.md',
+  'agentic/sharing.md',
   'agentic/evaluation.md',
   'agentic/tasks.md',
   'agentic/watches.md',
@@ -333,6 +336,14 @@ const requiredRenderedContent = [
   ['agentic/tasks/index.html', 'saved_query_name'],
   ['agentic/tasks/index.html', 'TestTaskVerificationClaimIsSingleWinnerAcrossReplicas'],
   ['agentic/server-agent/index.html', 'Task and watch notices'],
+  ['index.html', 'What will my teammate see?'],
+  ['index.html', '/agentic/sharing/'],
+  ['start/accounts/index.html', '/agentic/sharing/'],
+  ['why/your-rules/index.html', '/agentic/sharing/'],
+  ['agentic/lead-agent/index.html', 'execution_audit'],
+  ['agentic/sharing/index.html', 'Preview as recipient'],
+  ['agentic/sharing/index.html', 'Their old link stays closed'],
+  ['agentic/sharing/index.html', 'threads.no_disclosure'],
   ['agentic/lead-agent/index.html', 'How to talk to the lead'],
   ['agentic/lead-agent/index.html', 'gj_thread_message'],
   ['agentic/lead-agent/index.html', 'Needs my input'],
@@ -1133,6 +1144,17 @@ for (const route of ['index.html', 'bots/index.html']) {
         ![`How ${name} is set up`, followUp, skill].every(text => html.includes(text))) {
       failures.push(`${route} is missing the follow-up or setup for ${name}`);
     }
+  }
+}
+
+// Both examples must show the permission boundary and a usable next step.
+for (const route of ['index.html', 'agentic/sharing/index.html']) {
+  const file = path.join(publicRoot, route);
+  if (!(await exists(file))) continue;
+  const html = await readFile(file, 'utf8');
+  for (const part of ['/css/share-preview.', 'Jo can read 1 of 3 replies.', 'Mina can read all 3 replies.',
+    'Add a summary for Jo', 'Wait for Finance to approve a second truck before booking it.']) {
+    if (!html.includes(part)) failures.push(`${route} is missing part of the sharing example: ${part}`);
   }
 }
 
