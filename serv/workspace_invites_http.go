@@ -44,14 +44,11 @@ func (s1 *HttpService) workspaceInvitesHTTP(ah auth.HandlerFunc) http.Handler {
 		switch r.Method {
 		case http.MethodGet:
 			var account int64
-			if err := d.gql(`query { workspace_accounts(where: {id: {eq: $v1}}) { id } }`).Row(ctx, d.db, admin.account).Scan(&account); err != nil {
+			if err := d.statement(wsAccountExists).Row(ctx, d.db, admin.account).Scan(&account); err != nil {
 				workspaceInviteError(w, err)
 				return
 			}
-			invites, err := accessRows(ctx, d.db, d.gql(`query { workspace_invites(
-    where: {account_id: {eq: $v1}, expires_at: {gt: $v2}},
-    order_by: [{col: "expires_at", dir: desc}, {col: "id", dir: asc}]
-  ) { data } }`),
+			invites, err := accessRows(ctx, d.db, d.statement(wsListInvites),
 				func(row *sql.Rows) (workspaceInvite, error) {
 					var raw string
 					var invite workspaceInvite
@@ -193,7 +190,7 @@ func (s1 *HttpService) workspaceInviteHTTP(ah auth.HandlerFunc) http.Handler {
 		}
 		if input.Action == "preview" {
 			var name string
-			if err := d.gql(`query { workspace_accounts(where: {id: {eq: $v1}}) { name } }`).Row(ctx, d.db, invite.Account).Scan(&name); err != nil {
+			if err := d.statement(wsAccountName).Row(ctx, d.db, invite.Account).Scan(&name); err != nil {
 				workspaceInviteError(w, err)
 				return
 			}

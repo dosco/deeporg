@@ -6,7 +6,6 @@ import (
 	"go/token"
 	"path/filepath"
 	"regexp"
-	"strconv"
 	"strings"
 	"testing"
 )
@@ -103,61 +102,81 @@ func TestControlStoreDirectSQLIsNarrowlyGated(t *testing.T) {
 	}
 }
 
-// Compile every literal private document even when the service path that
-// executes it (e.g. an invite on another replica) isn't exercised in a test.
+// Compile even the fixed statements used only by another replica or during
+// recovery. Metadata lives in a separate, unqualified SQLite database.
 func TestStoreGraphQLDocuments(t *testing.T) {
-	files, err := filepath.Glob("*.go")
-	if err != nil {
-		t.Fatal(err)
+	if len(fixedStoreDocuments) == 0 {
+		t.Fatal("no fixed store documents registered")
 	}
-	for _, name := range files {
-		if strings.HasSuffix(name, "_test.go") {
-			continue
+	for _, doc := range fixedStoreDocuments {
+		schema := defaultStoreSchema
+		kinds := []string{"sqlite", "postgres", "mysql", "mariadb"}
+		if strings.HasPrefix(doc.String(), "mutation { gj_") {
+			schema = ""
+			kinds = kinds[:1]
 		}
-		fset := token.NewFileSet()
-		f, err := parser.ParseFile(fset, name, nil, 0)
-		if err != nil {
-			t.Fatal(err)
+		for _, kind := range kinds {
+			if kind == "sqlite" && doc == authGetLocked {
+				continue // SQLite locks the transaction instead.
+			}
+			if (kind == "mysql" || kind == "mariadb") && doc == wsAuditReturning {
+				continue // Access audits use LastInsertId here.
+			}
+			if err := storeStatement(kind, schema, doc).Err(); err != nil {
+				t.Errorf("%s: %s: %v", kind, doc, err)
+			}
 		}
-		ast.Inspect(f, func(n ast.Node) bool {
-			call, ok := n.(*ast.CallExpr)
-			if !ok {
-				return true
+	}
+}
+
+// Keep the private compiler on the document path. Public requests and saved
+// GraphQL continue to use the normal engine with the caller's permissions.
+func TestFluentStoreBoundary(t *testing.T) {
+	for _, pattern := range []string{"*.go", "../core/ddl/*.go"} {
+		files, err := filepath.Glob(pattern)
+		if err != nil || len(files) == 0 {
+			t.Fatalf("store sources %s: %v", pattern, err)
+		}
+		for _, name := range files {
+			if strings.HasSuffix(name, "_test.go") {
+				continue
 			}
-			var doc ast.Expr
-			switch fn := call.Fun.(type) {
-			case *ast.SelectorExpr:
-				if fn.Sel.Name == "gql" && len(call.Args) == 1 {
-					doc = call.Args[0]
-				}
-				if fn.Sel.Name == "internalStoreExec" && len(call.Args) > 3 {
-					doc = call.Args[3]
-				}
-			case *ast.Ident:
-				if fn.Name == "storeGraphQL" && len(call.Args) == 3 {
-					doc = call.Args[2]
-				}
-			}
-			lit, ok := doc.(*ast.BasicLit)
-			if !ok || lit.Kind != token.STRING {
-				return true
-			}
-			text, err := strconv.Unquote(lit.Value)
+			fset := token.NewFileSet()
+			file, err := parser.ParseFile(fset, name, nil, 0)
 			if err != nil {
 				t.Fatal(err)
 			}
-			schema := defaultStoreSchema
-			kinds := []string{"sqlite", "postgres", "mysql", "mariadb"}
-			if name == "metadata.go" {
-				schema = ""
-				kinds = kinds[:1]
-			}
-			for _, kind := range kinds {
-				if err := storeGraphQL(kind, schema, text).Err(); err != nil {
-					t.Errorf("%s (%s): %v", fset.Position(lit.Pos()), kind, err)
+			ast.Inspect(file, func(n ast.Node) bool {
+				call, ok := n.(*ast.CallExpr)
+				if !ok {
+					return true
 				}
-			}
-			return true
-		})
+				switch fn := call.Fun.(type) {
+				case *ast.Ident:
+					if fn.Name == "storeCompilerFor" && name != "store_graphql.go" {
+						t.Errorf("%s: pass a document to storeStatement", fset.Position(call.Pos()))
+					}
+					if fn.Name == "storeGraphQL" || fn.Name == "storeObject" || fn.Name == "storeBatchInsert" {
+						t.Errorf("%s: build a fluent store document", fset.Position(call.Pos()))
+					}
+				case *ast.SelectorExpr:
+					switch fn.Sel.Name {
+					case "NewStoreCompiler":
+						if name != "store_graphql.go" && name != "../core/ddl/history.go" {
+							t.Errorf("%s: use the existing store compiler", fset.Position(call.Pos()))
+						}
+					case "Prepare", "ParseDocument":
+						// Other service code can parse public queries or prepare engine reads.
+						if !strings.HasPrefix(name, "../core/ddl/") && !strings.HasPrefix(name, "store_") {
+							return true
+						}
+						fallthrough
+					case "gql":
+						t.Errorf("%s: use fluent store documents and PrepareDocument", fset.Position(call.Pos()))
+					}
+				}
+				return true
+			})
+		}
 	}
 }

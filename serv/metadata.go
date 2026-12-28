@@ -177,16 +177,6 @@ type metadataExecer interface {
 	ExecContext(context.Context, string, ...any) (sql.Result, error)
 }
 
-var metadataCatalogTables = []string{
-	"gj_capabilities",
-	"gj_entrypoints",
-	"gj_edges",
-	"gj_nodes",
-	"gj_catalog_card_details",
-	"gj_catalog_meta",
-	"gj_catalog_cards",
-}
-
 func (s *graphjinService) refreshMetadataCatalogMirror() error {
 	if s == nil || s.gj() == nil || s.conf() == nil || !s.conf().Core.CatalogEnabled() || s.metadataDB() == "" {
 		return nil
@@ -220,53 +210,43 @@ func populateMetadataDB(ctx context.Context, db *sql.DB, snapshot *core.Metadata
 	}
 
 	return storeTransaction(ctx, db, "sqlite", func(tx *sql.Tx) error {
-		for _, table := range []string{"gj_indexes", "gj_functions", "gj_relationships", "gj_columns", "gj_tables", "gj_databases"} {
-			if _, err := storeGraphQL("sqlite", "", `mutation { `+table+`(all:true, delete:true) { affected_rows } }`).Exec(ctx, tx); err != nil {
+		for _, doc := range metadataSchemaClears {
+			if _, err := storeStatement("sqlite", "", doc).Exec(ctx, tx); err != nil {
 				return err
 			}
 		}
 		for _, d := range snapshot.Databases {
-			if _, err := storeGraphQL("sqlite", "", `mutation { gj_databases(insert: {id: $v1, name: $v2, type: $v3, is_default: $v4, read_only: $v5}) { affected_rows } }`).Exec(ctx, tx, d.ID, d.Name, d.Type, d.IsDefault, d.ReadOnly); err != nil {
+			if _, err := storeStatement("sqlite", "", metaDatabaseInsert).Exec(ctx, tx, d.ID, d.Name, d.Type, d.IsDefault, d.ReadOnly); err != nil {
 				return err
 			}
 		}
 		for _, t := range snapshot.Tables {
-			if _, err := storeGraphQL("sqlite", "", `mutation { gj_tables(
-    insert: {id: $v1, database_name: $v2, schema_name: $v3, table_name: $v4, type: $v5, comment: $v6, primary_key: $v7, column_count: $v8, table_key: $v9, code_db_refs_id: $v10}
-  ) { affected_rows } }`).Exec(ctx, tx,
+			if _, err := storeStatement("sqlite", "", metaTableInsert).Exec(ctx, tx,
 				t.ID, t.DatabaseName, t.SchemaName, t.TableName, t.Type, t.Comment, t.PrimaryKey, t.ColumnCount, t.TableKey, t.TableKey); err != nil {
 				return err
 			}
 		}
 		for _, c := range snapshot.Columns {
-			if _, err := storeGraphQL("sqlite", "", `mutation { gj_columns(
-    insert: {id: $v1, table_id: $v2, database_name: $v3, schema_name: $v4, table_name: $v5, column_name: $v6, type: $v7, array: $v8, not_null: $v9, primary_key: $v10, unique_key: $v11, indexed: $v12, index_name: $v13, default_value: $v14, comment: $v15, ordinal: $v16, table_key: $v17, column_key: $v18, code_db_refs_id: $v19}
-  ) { affected_rows } }`).Exec(ctx, tx,
+			if _, err := storeStatement("sqlite", "", metaColumnInsert).Exec(ctx, tx,
 				c.ID, c.TableID, c.DatabaseName, c.SchemaName, c.TableName, c.ColumnName, c.Type, c.Array, c.NotNull,
 				c.PrimaryKey, c.UniqueKey, c.Indexed, c.IndexName, c.DefaultValue, c.Comment, c.Ordinal, c.TableKey, c.ColumnKey, c.ColumnKey); err != nil {
 				return err
 			}
 		}
 		for _, r := range snapshot.Relationships {
-			if _, err := storeGraphQL("sqlite", "", `mutation { gj_relationships(
-    insert: {id: $v1, from_database_name: $v2, from_schema_name: $v3, from_table_name: $v4, from_column_name: $v5, from_column_id: $v6, to_database_name: $v7, to_schema_name: $v8, to_table_name: $v9, to_column_name: $v10, to_column_id: $v11, rel_type: $v12, is_cross_database: $v13, source: $v14}
-  ) { affected_rows } }`).Exec(ctx, tx,
+			if _, err := storeStatement("sqlite", "", metaRelationshipInsert).Exec(ctx, tx,
 				r.ID, r.FromDatabaseName, r.FromSchemaName, r.FromTableName, r.FromColumnName, r.FromColumnID,
 				r.ToDatabaseName, r.ToSchemaName, r.ToTableName, r.ToColumnName, r.ToColumnID, r.RelType, r.IsCrossDatabase, r.Source); err != nil {
 				return err
 			}
 		}
 		for _, f := range snapshot.Functions {
-			if _, err := storeGraphQL("sqlite", "", `mutation { gj_functions(
-    insert: {id: $v1, database_name: $v2, schema_name: $v3, name: $v4, return_type: $v5, aggregate: $v6, comment: $v7}
-  ) { affected_rows } }`).Exec(ctx, tx, f.ID, f.DatabaseName, f.SchemaName, f.Name, f.ReturnType, f.Aggregate, f.Comment); err != nil {
+			if _, err := storeStatement("sqlite", "", metaFunctionInsert).Exec(ctx, tx, f.ID, f.DatabaseName, f.SchemaName, f.Name, f.ReturnType, f.Aggregate, f.Comment); err != nil {
 				return err
 			}
 		}
 		for _, idx := range snapshot.Indexes {
-			if _, err := storeGraphQL("sqlite", "", `mutation { gj_indexes(
-    insert: {id: $v1, database_name: $v2, schema_name: $v3, table_name: $v4, column_name: $v5, name: $v6, unique_index: $v7}
-  ) { affected_rows } }`).Exec(ctx, tx, idx.ID, idx.DatabaseName, idx.SchemaName, idx.TableName, idx.ColumnName, idx.Name, idx.Unique); err != nil {
+			if _, err := storeStatement("sqlite", "", metaIndexInsert).Exec(ctx, tx, idx.ID, idx.DatabaseName, idx.SchemaName, idx.TableName, idx.ColumnName, idx.Name, idx.Unique); err != nil {
 				return err
 			}
 		}
@@ -287,51 +267,47 @@ func populateMetadataCatalogDB(ctx context.Context, db *sql.DB, catalogSnapshot 
 }
 
 func replaceMetadataCatalogTables(ctx context.Context, exec metadataExecer, catalogSnapshot *core.CatalogSnapshot) error {
-	for _, table := range metadataCatalogTables {
-		if _, err := storeGraphQL("sqlite", "", `mutation { `+table+`(all:true, delete:true) { affected_rows } }`).Exec(ctx, exec); err != nil {
+	for _, doc := range metadataCatalogClears {
+		if _, err := storeStatement("sqlite", "", doc).Exec(ctx, exec); err != nil {
 			return err
 		}
 	}
 	for _, card := range catalogSnapshot.Cards {
-		if _, err := storeGraphQL("sqlite", "", `mutation { gj_catalog_cards(
-    insert: {id: $v1, kind: $v2, title: $v3, summary: $v4, database_name: $v5, schema_name: $v6, table_name: $v7, column_name: $v8, source: $v9, owner_source: $v10, owner_sources_json: $v11, risk_level: $v12, confidence: $v13, sensitive: $v14, sensitivity: $v15, evidence_json: $v16, examples_json: $v17, suggested_next_json: $v18, detail_ref: $v19, created_at: $v20, updated_at: $v21}
-  ) { affected_rows } }`).Exec(ctx, exec,
+		if _, err := storeStatement("sqlite", "", metaCardInsert).Exec(ctx, exec,
 			card.ID, card.Kind, card.Title, card.Summary, card.DatabaseName, card.SchemaName, card.TableName, card.ColumnName,
 			card.Source, card.OwnerSource, card.OwnerSourcesJSON, card.RiskLevel, card.Confidence, card.Sensitive, card.Sensitivity, card.EvidenceJSON, card.ExamplesJSON, card.SuggestedNext, card.DetailRef,
 			card.CreatedAt, card.UpdatedAt); err != nil {
 			return err
 		}
 	}
-	if _, err := storeGraphQL("sqlite", "", `mutation { gj_catalog_meta(insert: {key: $v1, value: $v2}) { affected_rows } }`).Exec(ctx, exec, "revision", catalogSnapshot.Revision); err != nil {
+	if _, err := storeStatement("sqlite", "", metaCatalogMetaInsert).Exec(ctx, exec, "revision", catalogSnapshot.Revision); err != nil {
 		return err
 	}
-	if _, err := storeGraphQL("sqlite", "", `mutation { gj_catalog_meta(insert: {key: $v1, value: $v2}) { affected_rows } }`).Exec(ctx, exec, "source_revisions", mustMarshalString(catalogSnapshot.SourceRevisions)); err != nil {
+	if _, err := storeStatement("sqlite", "", metaCatalogMetaInsert).Exec(ctx, exec, "source_revisions", mustMarshalString(catalogSnapshot.SourceRevisions)); err != nil {
 		return err
 	}
 	for _, detail := range catalogSnapshot.Details {
-		if _, err := storeGraphQL("sqlite", "", `mutation { gj_catalog_card_details(insert: {id: $v1, card_id: $v2, section: $v3, content: $v4, data_json: $v5}) { affected_rows } }`).Exec(ctx, exec, detail.ID, detail.CardID, detail.Section, detail.Content, detail.DataJSON); err != nil {
+		if _, err := storeStatement("sqlite", "", metaDetailInsert).Exec(ctx, exec, detail.ID, detail.CardID, detail.Section, detail.Content, detail.DataJSON); err != nil {
 			return err
 		}
 	}
 	for _, node := range catalogSnapshot.Nodes {
-		if _, err := storeGraphQL("sqlite", "", `mutation { gj_nodes(insert: {id: $v1, kind: $v2, name: $v3, summary: $v4, card_id: $v5}) { affected_rows } }`).Exec(ctx, exec, node.ID, node.Kind, node.Name, node.Summary, node.CardID); err != nil {
+		if _, err := storeStatement("sqlite", "", metaNodeInsert).Exec(ctx, exec, node.ID, node.Kind, node.Name, node.Summary, node.CardID); err != nil {
 			return err
 		}
 	}
 	for _, edge := range catalogSnapshot.Edges {
-		if _, err := storeGraphQL("sqlite", "", `mutation { gj_edges(insert: {id: $v1, from_id: $v2, to_id: $v3, kind: $v4, summary: $v5}) { affected_rows } }`).Exec(ctx, exec, edge.ID, edge.FromID, edge.ToID, edge.Kind, edge.Summary); err != nil {
+		if _, err := storeStatement("sqlite", "", metaEdgeInsert).Exec(ctx, exec, edge.ID, edge.FromID, edge.ToID, edge.Kind, edge.Summary); err != nil {
 			return err
 		}
 	}
 	for _, ep := range catalogSnapshot.EntryPoints {
-		if _, err := storeGraphQL("sqlite", "", `mutation { gj_entrypoints(insert: {id: $v1, name: $v2, summary: $v3, query_json: $v4, suggested_next_json: $v5}) { affected_rows } }`).Exec(ctx, exec, ep.ID, ep.Name, ep.Summary, ep.QueryJSON, ep.SuggestedNext); err != nil {
+		if _, err := storeStatement("sqlite", "", metaEntrypointInsert).Exec(ctx, exec, ep.ID, ep.Name, ep.Summary, ep.QueryJSON, ep.SuggestedNext); err != nil {
 			return err
 		}
 	}
 	for _, cap := range catalogSnapshot.Capabilities {
-		if _, err := storeGraphQL("sqlite", "", `mutation { gj_capabilities(
-    insert: {id: $v1, name: $v2, kind: $v3, summary: $v4, input_schema_json: $v5, output_schema_json: $v6, safety_json: $v7}
-  ) { affected_rows } }`).Exec(ctx, exec, cap.ID, cap.Name, cap.Kind, cap.Summary, cap.InputSchemaJSON, cap.OutputSchemaJSON, cap.SafetyJSON); err != nil {
+		if _, err := storeStatement("sqlite", "", metaCapabilityInsert).Exec(ctx, exec, cap.ID, cap.Name, cap.Kind, cap.Summary, cap.InputSchemaJSON, cap.OutputSchemaJSON, cap.SafetyJSON); err != nil {
 			return err
 		}
 	}

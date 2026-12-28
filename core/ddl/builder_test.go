@@ -89,6 +89,34 @@ func TestBatchBackfill(t *testing.T) {
 	}
 }
 
+func TestCompositeBackfillCoalesce(t *testing.T) {
+	db := open(t)
+	ctx := t.Context()
+	items := ddl.Table("items").
+		Column("account", ddl.Integer().NotNull()).
+		Column("id", ddl.Integer().NotNull()).
+		Column("preferred", ddl.Integer()).
+		Column("fallback", ddl.Integer()).
+		Column("result", ddl.Integer()).
+		PrimaryKey("account", "id")
+	base := ddl.Migrate(db, "sqlite").Tables(items)
+	if err := base.Apply(ctx); err != nil {
+		t.Fatal(err)
+	}
+	// Two accounts share an ID. Preserve a value from a previous run.
+	exec(t, db, "INSERT INTO items VALUES (1,1,9,1,NULL),(2,1,NULL,7,NULL),(1,2,4,5,3)")
+	fill := base.With(ddl.Migration("fill_result").Table("items").Backfill("result", ddl.Coalesce("preferred", "fallback")))
+	if err := fill.Apply(ctx); err != nil {
+		t.Fatal(err)
+	}
+	for _, row := range [][3]int{{1, 1, 9}, {2, 1, 7}, {1, 2, 3}} {
+		var result int
+		if err := db.QueryRow("SELECT result FROM items WHERE account=? AND id=?", row[0], row[1]).Scan(&result); err != nil || result != row[2] {
+			t.Fatalf("account %d, item %d: got %d, want %d: %v", row[0], row[1], result, row[2], err)
+		}
+	}
+}
+
 func TestStorageOverrides(t *testing.T) {
 	text := ddl.Text().NotNull()
 	items := ddl.Table("items").

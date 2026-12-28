@@ -727,10 +727,7 @@ func (s *graphjinService) completeWatchDelivery(ctx context.Context, event watch
 	if !ok {
 		return errors.New("watch store unavailable")
 	}
-	res, err := s.internalStoreExec(ctx, db, kind, `mutation {watch_events(
- where: {id:{eq:$v5},delivery_status:{eq:$v6}},
- update: {delivery_status:$v1,delivery_attempts:$v2,receipt_json:$v3,updated_at:$v4}
- ){affected_rows}}`, watchDeliveryStatus(status), event.DeliveryAttempts+attempts, mustMarshalString(receipt), now, event.ID, event.claim)
+	res, err := s.internalStoreExec(ctx, db, kind, eventDeliveryUpdate, watchDeliveryStatus(status), event.DeliveryAttempts+attempts, mustMarshalString(receipt), now, event.ID, event.claim)
 	if err != nil {
 		return err
 	}

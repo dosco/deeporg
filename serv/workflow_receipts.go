@@ -53,11 +53,7 @@ func (s *graphjinService) finishWorkflowStep(parent context.Context, review, ste
 	if success {
 		status, digest = "completed", hashString(string(result))
 	}
-	sql := `mutation { workflow_receipts(
-    where: {id: {eq: $v4}, state: {eq: "running"}},
-    update: {state: $v1, finished_at: $v2, result_hash: $v3}
-  ) { affected_rows } }`
-	r, err := s.internalStoreExec(ctx, db, kind, sql, status, storeNow(), digest, reviewKey(review, step))
+	r, err := s.internalStoreExec(ctx, db, kind, receiptFinish, status, storeNow(), digest, reviewKey(review, step), "running")
 	if err != nil {
 		return fmt.Errorf("finish workflow step: %w", err)
 	}

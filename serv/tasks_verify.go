@@ -595,11 +595,7 @@ func (s *graphjinService) claimTaskVerification(ctx context.Context, row map[str
 	nowText := now.Format(time.RFC3339Nano)
 	// The claim must match one row in the same statement that changes its status.
 	args := []any{claimStatus, nowText, id, previous}
-	query := `mutation { tasks(
-    where: {id: {eq: $v3}, verify_status: {eq: $v4}},
-    update: {verify_status: $v1, updated_at: $v2}
-  ) { affected_rows } }`
-	res, err := s.internalStoreExec(ctx, db, dbType, query, args...)
+	res, err := s.internalStoreExec(ctx, db, dbType, verificationClaim, args...)
 	if err != nil {
 		return nil, "", err
 	}
@@ -642,11 +638,7 @@ func (s *graphjinService) completeTaskVerification(ctx context.Context, task map
 	if !ok {
 		return nil
 	}
-	query := `mutation { tasks(
-    where: {id: {eq: $v7}, verify_status: {eq: $v8}},
-    update: {status: $v1, outcome: $v2, verify_status: $v3, verify_after: null, last_entry_at: $v4, updated_at: $v5, closed_at: $v6}
-  ) { affected_rows } }`
-	res, err := s.internalStoreExec(ctx, db, dbType, query, status, outcome, verifyStatus, nowText, nowText, closedAt, stringMapValue(task, "id"), claimStatus)
+	res, err := s.internalStoreExec(ctx, db, dbType, verificationComplete, status, outcome, verifyStatus, nowText, nowText, closedAt, nil, stringMapValue(task, "id"), claimStatus)
 	if err != nil {
 		return err
 	}

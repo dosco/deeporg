@@ -131,8 +131,7 @@ func (s *graphjinService) writePublication(ctx context.Context, scope string, p 
 			return "", fmt.Errorf("insert team definition: %w", err)
 		}
 	} else {
-		query := `mutation { metric_publications(where: {id: {eq: $v3}, version: {eq: $v4}}, update: {version: $v1, document: $v2}) { affected_rows } }`
-		res, err := s.internalStoreExec(ctx, db, kind, query, version, string(doc), key, p.version)
+		res, err := s.internalStoreExec(ctx, db, kind, publicationUpdate, version, string(doc), key, p.version)
 		if err != nil {
 			return "", fmt.Errorf("update team definition: %w", err)
 		}

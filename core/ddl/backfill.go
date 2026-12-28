@@ -13,10 +13,10 @@ import (
 type fill struct {
 	table string
 	step
-	keys     []string
-	batch    int
-	read     core.StoreStatement
-	compiler *core.StoreCompiler
+	keys       []string
+	batch      int
+	read, full core.StoreStatement
+	compiler   *core.StoreCompiler
 }
 
 func (src *prepared) compileFill(table core.StoreTableDDL, s step) (fill, error) {
@@ -34,27 +34,38 @@ func (src *prepared) compileFill(table core.StoreTableDDL, s step) (fill, error)
 	if err != nil {
 		return f, err
 	}
-	return f, f.write(f.batch).Err()
+	// Reuse the full-width write for every complete batch.
+	f.full, err = f.write(f.batch)
+	return f, err
 }
 
-// The private compiler owns update_expr. All identifiers came from the
-// validated schema. Keys and literal values are bound separately.
-func (f fill) write(n int) core.StoreStatement {
-	var groups []string
+func (f fill) write(n int) (core.StoreStatement, error) {
+	groups := make([]gql.Argument, n)
+	terms := make([]gql.Argument, len(f.keys))
 	param := 0
-	for range n {
-		var terms []string
-		for _, key := range f.keys {
+	for i := range groups {
+		for j, key := range f.keys {
 			param++
-			terms = append(terms, fmt.Sprintf("%s:{eq:$v%d}", key, param))
+			terms[j] = gql.Match(key, "eq", gql.Param(fmt.Sprintf("v%d", param)))
 		}
-		groups = append(groups, "{"+strings.Join(terms, ",")+"}")
+		groups[i] = gql.AllOf(terms...)
 	}
-	expr := fmt.Sprintf("$v%d", param+1)
+	var expr any = gql.Param(fmt.Sprintf("v%d", param+1))
 	if len(f.Sources) != 0 {
-		expr = "{coalesce:[" + strings.Join(f.Sources, ",") + "]}"
+		columns := make([]any, len(f.Sources))
+		for i, src := range f.Sources {
+			columns[i] = gql.Enum(src)
+		}
+		expr = gql.Object(gql.Arg("coalesce", gql.List(columns...)))
 	}
-	return f.compiler.Prepare(fmt.Sprintf("mutation { %s(where:{%s:{is_null:true},or:[%s]},update_expr:{%s:%s}) { affected_rows } }", f.table, f.Column, strings.Join(groups, ","), f.Column, expr))
+	doc, err := gql.Rows(f.table).
+		Where(gql.Match(f.Column, "is_null", true), gql.AnyOf(groups...)).
+		UpdateExpr(gql.Set(f.Column, expr)).Build()
+	if err != nil {
+		return core.StoreStatement{}, err
+	}
+	stmt := f.compiler.PrepareDocument(doc)
+	return stmt, stmt.Err()
 }
 
 func (f fill) readKeys(rows *sql.Rows) ([]any, error) {
@@ -88,7 +99,13 @@ func (f fill) run(ctx context.Context, db runner, after func() error) error {
 		if err != nil || len(args) == 0 {
 			return err
 		}
-		stmt := f.write(len(args) / len(f.keys))
+		stmt := f.full
+		if count := len(args) / len(f.keys); count != f.batch {
+			stmt, err = f.write(count)
+			if err != nil {
+				return err
+			}
+		}
 		if f.Value != nil {
 			args = append(args, f.Value)
 		}

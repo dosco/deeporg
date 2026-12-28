@@ -437,12 +437,8 @@ func (s *graphjinService) claimWatchScheduleTick(ctx context.Context, id, raw st
 		return false, nil
 	}
 	// The old clock value fences a concurrent claim, even for identical readings.
-	var args []any
-	bind := func(value any) string {
-		args = append(args, value)
-		return fmt.Sprintf("$v%d", len(args))
-	}
-	set := "next_fire_at: " + bind(watchScheduleSQLTime(dbType, next))
+	claims := scheduleClaims
+	args := []any{watchScheduleSQLTime(dbType, next)}
 	if reading != nil {
 		lastError := ""
 		if reading.Err != nil {
@@ -453,11 +449,11 @@ func (s *graphjinService) claimWatchScheduleTick(ctx context.Context, id, raw st
 		if dbType == "postgres" || dbType == "" {
 			updatedAt = now
 		}
-		set += ", metric_state_json: " + bind(mustMarshalString(reading.State))
-		set += ", last_error: " + bind(lastError)
-		set += ", updated_at: " + bind(updatedAt)
+		claims = metricScheduleClaims
+		args = append(args, mustMarshalString(reading.State), lastError, updatedAt)
 	}
-	where := "id: {eq: " + bind(id) + "}"
+	args = append(args, id)
+	query := claims.first
 	if !prev.IsZero() || raw != "" {
 		// Text dialects compare against the stored text exactly as read;
 		// Postgres compares instants.
@@ -465,11 +461,9 @@ func (s *graphjinService) claimWatchScheduleTick(ctx context.Context, id, raw st
 		if dbType == "postgres" || dbType == "" {
 			prevArg = prev.UTC()
 		}
-		where += ", next_fire_at: {eq: " + bind(prevArg) + "}"
-	} else {
-		where += ", next_fire_at: {is_null: true}"
+		query = claims.next
+		args = append(args, prevArg)
 	}
-	query := fmt.Sprintf(`mutation { watches(update: {%s}, where: {%s}) { affected_rows } }`, set, where)
 	res, err := s.internalStoreExec(ctx, db, dbType, query, args...)
 	if err != nil {
 		return false, err

@@ -308,10 +308,7 @@ func (s *graphjinService) checkOutcome(ctx context.Context, row map[string]any, 
 	if !ok {
 		return
 	}
-	res, err := s.internalStoreExec(ctx, db, kind, `mutation { approvals(
-   where: {id: {eq:$v4}, outcome_status: {eq:$v5}, outcome_checked_at: {eq:$v6}},
-   update: {outcome_status:$v1, outcome_value:$v2, outcome_checked_at:$v3}
- ) { affected_rows } }`, status, observedText, notificationTime(now), id, outcomeChecking, stringMapValue(row, "outcome_checked_at"))
+	res, err := s.internalStoreExec(ctx, db, kind, approvalOutcomeUpdate, status, observedText, notificationTime(now), id, outcomeChecking, stringMapValue(row, "outcome_checked_at"))
 	if err != nil {
 		if s.log != nil {
 			s.log.Warnf("approval %s: record outcome: %v", id, err)

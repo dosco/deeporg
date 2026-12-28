@@ -320,9 +320,9 @@ func (s *graphjinService) internalStoreResult(ctx context.Context, query gql.Que
 }
 
 // Retry a single autocommit GraphQL command only on SQLite busy.
-func (s *graphjinService) internalStoreExec(ctx context.Context, db *sql.DB, dbType, query string, args ...any) (sql.Result, error) {
+func (s *graphjinService) internalStoreExec(ctx context.Context, db *sql.DB, dbType string, query core.Document, args ...any) (sql.Result, error) {
 	return storeWithBusyRetry(ctx, dbType, func() (sql.Result, error) {
-		return storeGraphQL(dbType, s.conf().Core.EffectiveArtifactsConfig().Schema, query).Exec(ctx, db, args...)
+		return storeStatement(dbType, s.conf().Core.EffectiveArtifactsConfig().Schema, query).Exec(ctx, db, args...)
 	})
 }
 

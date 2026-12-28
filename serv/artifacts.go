@@ -690,7 +690,7 @@ func (s *graphjinService) bumpArtifactRevision(ctx context.Context, domain strin
 	}
 	increment := func() (bool, error) {
 		res, err := s.internalStoreExec(ctx, db, dbType,
-			`mutation { revisions(where:{domain:{eq:$v2}}, update_expr:{revision:{add:[revision,1]}}, update:{updated_at:$v1}) { affected_rows } }`,
+			revisionIncrement,
 			updatedAt, domain)
 		if err != nil {
 			return false, err

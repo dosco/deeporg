@@ -68,6 +68,8 @@ func (b *builder) literal(value any, depth int, defaults bool) *graph.Node {
 	}
 	n := &graph.Node{}
 	switch v := value.(type) {
+	case invalidRowArgument:
+		b.err = v.err
 	case Param, operand:
 		if defaults {
 			b.err = fmt.Errorf("variable defaults must be literals")

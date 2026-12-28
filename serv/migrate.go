@@ -11,6 +11,6 @@ func InitAdmin(db *sql.DB, dbtype string) error {
 	if err := migrateStore(ctx, db, dbtype, defaultStoreSchema, "admin"); err != nil {
 		return err
 	}
-	_, err := storeGraphQL(dbtype, defaultStoreSchema, `mutation { params(insert:{key:"admin.version", value:"1"}, on_conflict:{columns:[key],action:ignore}) { affected_rows } }`).Exec(ctx, db)
+	_, err := storeStatement(dbtype, defaultStoreSchema, adminVersionInsert).Exec(ctx, db, "admin.version", "1")
 	return err
 }

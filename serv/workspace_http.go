@@ -165,7 +165,7 @@ func (s *graphjinService) authorizeWorkspaceRequest(w http.ResponseWriter, r *ht
 		// account after the grant it used is withdrawn.
 		var other bool
 		dir := s.workspaceDirectory
-		err := dir.gql(`query { workspace_members(where: {user_id: {eq: $v1}, account_id: {neq: $v2}},limit: 1) { present(expr: 1) } }`).Row(ctx, dir.db, p.id, memberships[0].ID).Scan(&other)
+		err := dir.statement(wsOtherAccounts).Row(ctx, dir.db, p.id, memberships[0].ID).Scan(&other)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			workspaceError(w, http.StatusServiceUnavailable, "account membership could not be verified")
 			return r, false
@@ -289,7 +289,7 @@ func (s1 *HttpService) workspaceMembersHTTP(ah auth.HandlerFunc) http.Handler {
 		}
 		dir := s.workspaceDirectory
 		var accountID int64
-		if err := dir.gql(`query { workspace_accounts(where: {id: {eq: $v1}}) { id } }`).Row(ctx, dir.db, admin.account).Scan(&accountID); err != nil {
+		if err := dir.statement(wsAccountExists).Row(ctx, dir.db, admin.account).Scan(&accountID); err != nil {
 			if errors.Is(err, sql.ErrNoRows) {
 				workspaceError(w, http.StatusNotFound, "account is unavailable")
 			} else {

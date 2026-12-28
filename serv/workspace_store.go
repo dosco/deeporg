@@ -99,19 +99,12 @@ func (d *workspaceDirectory) checkFormat(ctx context.Context, db ddl.Inspector) 
 	}
 
 	// Allow retries after interrupted DDL on an empty store only.
-	for _, name := range []string{workspaceUsers, workspaceAccounts, authStoreTable, "artifacts", "threads", "messages",
-		"runs", "run_events", "tasks", "task_entries", "watches", "watch_events", "notifications", "approvals",
-		"agent_usage", "human_reviews", "personal_metrics", "metric_contributions", "metric_publications",
-		"workflow_receipts", "review_rules", "work_metrics"} {
-		if !tables[name] {
+	for _, probe := range workspaceFormatProbes {
+		if !tables[probe.name] {
 			continue
 		}
-		filter := ""
-		if name == authStoreTable {
-			filter = `,where:{or:[{kind:{eq:"account"}},{kind:{eq:"invite"}},{kind:{eq:"password_reset"}},{kind:{eq:"routine_audience"}}]}`
-		}
 		var used int
-		err := d.gql(`query { `+name+`(limit:1`+filter+`) { present(expr:1) } }`).Row(ctx, db).Scan(&used)
+		err := d.statement(probe.doc).Row(ctx, db).Scan(&used)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return err
 		}

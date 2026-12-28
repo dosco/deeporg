@@ -278,6 +278,11 @@ var (
 		storeBindings(authCols.Data, authCols.ExpiresAt, authCols.UpdatedAt)))
 	authCAS = mustStoreDocument(authAtVersion.Update(
 		storeBindings(authCols.Data, authCols.StateKey, authCols.UpdatedAt)))
+	authReplace = mustStoreDocument(authAtVersion.Update(
+		storeBindings(authCols.Data, authCols.LookupKey, authCols.UpdatedAt)))
+	authGetLocked    = mustStoreDocument(authRead.Where(authCols.ID.EqParam("v2")).Arg("lock", gql.Enum("update")))
+	authAuditHistory = mustStoreDocument(authByKind.Select(authCols.Data).
+				OrderBy(authCols.CreatedAt.Desc(), authCols.ID.Desc()).Limit(25))
 	authDelete = mustStoreDocument(authByKey.Delete().Returning("affected_rows"))
 	authSweep  = mustStoreDocument(gql.From(authCols).
 			Where(gql.Gt(authCols.ExpiresAt.ColumnName(), gql.Param("v1")), gql.Lte(authCols.ExpiresAt.ColumnName(), gql.Param("v2"))).

@@ -306,11 +306,7 @@ func (s *graphjinService) saveReview(ctx context.Context, q *humanReview) error 
 		}
 		return nil
 	}
-	query := `mutation { human_reviews(
-    where: {id: {eq: $v5}, version: {eq: $v6}},
-    update: {audience: $v1, state: $v2, version: $v3, document: $v4}
-  ) { affected_rows } }`
-	result, err := s.internalStoreExec(ctx, db, kind, query, audience, q.Status, q.Version, string(doc), q.ID, prev)
+	result, err := s.internalStoreExec(ctx, db, kind, reviewUpdate, audience, q.Status, q.Version, string(doc), q.ID, prev)
 	if err != nil {
 		return fmt.Errorf("update review: %w", err)
 	}

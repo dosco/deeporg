@@ -2,7 +2,6 @@ package serv
 
 import (
 	"fmt"
-	"strings"
 	"sync"
 
 	"github.com/dosco/graphjin/core/v4"
@@ -42,9 +41,17 @@ func storeCompilerFor(kind, schema string) *core.StoreCompiler {
 	return v.(func() *core.StoreCompiler)()
 }
 
-func storeGraphQL(kind, schema, doc string) core.StoreStatement {
-	return storeCompilerFor(kind, schema).Prepare(doc)
+func storeStatement(kind, schema string, doc core.Document) core.StoreStatement {
+	return storeCompilerFor(kind, schema).PrepareDocument(doc)
 }
+
+func (d *workspaceDirectory) statement(doc core.Document) core.StoreStatement {
+	return storeStatement(d.dbType, d.schema, doc)
+}
+
+// Collected only during package initialization so every fixed statement can
+// be compiled for each supported database in TestStoreGraphQLDocuments.
+var fixedStoreDocuments []core.Document
 
 // Only use at package initialization for fixed, service-owned statements.
 // The caller passes all row data to Row, Query or Exec at execution time.
@@ -56,6 +63,7 @@ func mustStoreDocument(query gql.Query) core.Document {
 	if len(values) != 0 {
 		panic("store documents require positional parameters")
 	}
+	fixedStoreDocuments = append(fixedStoreDocuments, doc)
 	return doc
 }
 
@@ -71,31 +79,44 @@ func storeBindings(cols ...storeColumn) gql.Bindings {
 }
 
 func (st *sqlAuthStore) statement(doc core.Document) core.StoreStatement {
-	return storeCompilerFor(st.dbType, st.schema).PrepareDocument(doc)
+	return storeStatement(st.dbType, st.schema, doc)
 }
 
-func (d *workspaceDirectory) gql(doc string) core.StoreStatement {
-	return storeGraphQL(d.dbType, d.schema, doc)
-}
-
-func (st *sqlAuthStore) gql(doc string) core.StoreStatement {
-	return storeGraphQL(st.dbType, st.schema, doc)
-}
-
-// Columns and table names here are trusted schema constants. Row values are
-// always bound separately, including when batching audit or metadata rows.
-func storeObject(columns []string, start int) string {
-	fields := make([]string, len(columns))
-	for i, col := range columns {
-		fields[i] = fmt.Sprintf("%s: $v%d", col, start+i)
+// Fixed row operations are built once from trusted schema identifiers.
+func mustStoreRows(q gql.RowQuery) core.Document {
+	doc, err := q.Build()
+	if err != nil {
+		panic(err)
 	}
-	return "{" + strings.Join(fields, ", ") + "}"
+	fixedStoreDocuments = append(fixedStoreDocuments, doc)
+	return doc
 }
 
-func storeBatchInsert(table string, columns []string, count int) string {
-	rows := make([]string, count)
-	for i := range rows {
-		rows[i] = storeObject(columns, 1+i*len(columns))
+func rowParams(cols ...storeColumn) []gql.Argument {
+	args := make([]gql.Argument, len(cols))
+	for i, c := range cols {
+		args[i] = gql.Set(c, gql.Param(fmt.Sprintf("v%d", i+1)))
 	}
-	return "mutation { " + table + "(insert: [" + strings.Join(rows, ", ") + "]) { affected_rows } }"
+	return args
+}
+
+func rowField(alias string, col storeColumn) gql.FieldBuilder {
+	return gql.Field(col).Arg("from", gql.Enum(alias))
+}
+
+func rowExpression(name string, expr any) gql.FieldBuilder {
+	return gql.Field(name).Arg("expr", expr)
+}
+
+func rowCase(yes, no any, when ...gql.Argument) any {
+	return gql.Object(gql.Arg("case", gql.Object(
+		gql.Arg("when", gql.Object(when...)), gql.Arg("then", yes), gql.Arg("else", no))))
+}
+
+func insertColumns(table gql.Table, cols ...storeColumn) gql.RowQuery {
+	return gql.Rows(table).Insert(rowParams(cols...)...)
+}
+
+func rowCoalesce(values ...any) any {
+	return gql.Object(gql.Arg("coalesce", gql.List(values...)))
 }

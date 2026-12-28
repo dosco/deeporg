@@ -315,7 +315,7 @@ func (s *graphjinService) scopeWorkspacePolicy(ctx context.Context, member works
 		fixedRole, _ = ctx.Value(core.UserRoleKey).(string)
 	} else if role == workspaceIdentityRole {
 		fixedRole = ""
-		allowedRoles, err = accessRows(ctx, d.db, d.gql(`query { workspace_label_roles(where: {account_id: {eq: $v1}}) { role_name } }`), scanAccessText, member.ID)
+		allowedRoles, err = accessRows(ctx, d.db, d.statement(wsAllowedRoles), scanAccessText, member.ID)
 		if err != nil {
 			h.version = ""
 			sources = map[string]bool{}
@@ -340,11 +340,7 @@ func (s *graphjinService) scopeWorkspacePolicy(ctx context.Context, member works
 	return core.WithRequestAccess(ctx, core.RequestAccess{Role: fixedRole, AllowedRoles: allowedRoles, ManagementRole: managementRole, Sources: sources, Version: h.version, Current: func(check context.Context, revision string) bool {
 		_, err := storeWithBusyRetry(check, d.dbType, func() (int, error) {
 			var active int
-			err := d.gql(`query { workspace_members(
-    as: m,
-    join: [{table: workspace_access, as: p, kind: left, on: {p: {account_id: {eq: {col: "m.account_id"}}}}}],
-    where: {m: {id: {eq: $v1}, account_id: {eq: $v2}, active: {eq: 1}, role: {eq: $v3}}, p: {version: {coalesce_eq: ["0", $v4]}}}
-  ) { value0(expr: 1) } }`).Row(check, d.db, member.MembershipID, member.ID, member.Role, revision).Scan(&active)
+			err := d.statement(wsActiveRole).Row(check, d.db, member.MembershipID, member.ID, member.Role, revision).Scan(&active)
 			return active, err
 		})
 		if err != nil {

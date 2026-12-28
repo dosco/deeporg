@@ -9,6 +9,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/dosco/graphjin/core/v4"
+	"github.com/dosco/graphjin/core/v4/gql"
+	"github.com/dosco/graphjin/serv/v4/internal/storecols"
 	"github.com/dosco/graphjin/serv/v4/internal/storeschema"
 )
 
@@ -153,6 +156,15 @@ func testInstallationStoreMigrations(t *testing.T, db *sql.DB, kind string) {
 }
 
 // Run against a disposable database immediately after testing upgrades.
+func testRows(t testing.TB, q gql.RowQuery) core.Document {
+	t.Helper()
+	doc, err := q.Build()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return doc
+}
+
 func testStoreCommands(t *testing.T, db *sql.DB, kind string) {
 	t.Helper()
 	ctx := t.Context()
@@ -198,18 +210,24 @@ func testStoreCommands(t *testing.T, db *sql.DB, kind string) {
 	defer tx.Rollback()
 	if kind != "sqlite" {
 		var version int
-		if err := st.gql(`query { auth_sessions(where:{kind:{eq:$v1}, id:{eq:$v2}}, lock:update) { version } }`).Row(ctx, tx, "ticket", "one").Scan(&version); err != nil || version != 2 {
+		lock := testRows(t, gql.Rows(authCols).
+			Where(gql.Match(authCols.Kind, "eq", gql.Param("v1")), gql.Match(authCols.ID, "eq", gql.Param("v2"))).
+			Select(authCols.Version).LockForUpdate())
+		if err := st.statement(lock).Row(ctx, tx, "ticket", "one").Scan(&version); err != nil || version != 2 {
 			t.Fatalf("lock: %d, %v", version, err)
 		}
 	}
-	if _, err := st.gql(`mutation { chat_receipts(insert:{id:$v1,proof:$v2,created_at:$v3}) { affected_rows } }`).Exec(ctx, tx, "one", "proof", storeNow()); err != nil {
+	receipts := storecols.ChatReceipts
+	insert := testRows(t, insertColumns(receipts.Table, receipts.ID, receipts.Proof, receipts.CreatedAt))
+	if _, err := st.statement(insert).Exec(ctx, tx, "one", "proof", storeNow()); err != nil {
 		t.Fatal(err)
 	}
 	if err := tx.Rollback(); err != nil {
 		t.Fatal(err)
 	}
 	var proof string
-	if err := st.gql(`query { chat_receipts(where:{id:{eq:$v1}}) { proof } }`).Row(ctx, db, "one").Scan(&proof); err != sql.ErrNoRows {
+	lookup := testRows(t, gql.Rows(receipts).Where(gql.Match(receipts.ID, "eq", gql.Param("v1"))).Select(receipts.Proof))
+	if err := st.statement(lookup).Row(ctx, db, "one").Scan(&proof); err != sql.ErrNoRows {
 		t.Fatalf("rolled-back receipt: %v", err)
 	}
 	if won, err := st.cas(ctx, "ticket", row, "updated", "ready"); err != nil || !won {
@@ -223,19 +241,17 @@ func testStoreCommands(t *testing.T, db *sql.DB, kind string) {
 		t.Fatalf("unexpected state after competing updates: %#v, %v", updated, err)
 	}
 	d := workspaceDirectory{db: db, dbType: kind, schema: defaultStoreSchema}
-	for _, doc := range []string{
-		`mutation { workspace_users(insert:{credential_key:"key",local_id:"local"}) { affected_rows } }`,
-		`mutation { workspace_accounts(insert:{account_key:"key",name:"Team",description:""}) { affected_rows } }`,
-	} {
-		if _, err := d.gql(doc).Exec(ctx, db); err != nil {
-			t.Fatal(err)
-		}
-	}
-	var user, account int64
-	if err := d.gql(`query { workspace_users(where:{credential_key:{eq:"key"}}) { id } }`).Row(ctx, db).Scan(&user); err != nil {
+	if _, err := d.statement(wsRegisterUser).Exec(ctx, db, "key", "local"); err != nil {
 		t.Fatal(err)
 	}
-	if err := d.gql(`query { workspace_accounts(where:{account_key:{eq:"key"}}) { id } }`).Row(ctx, db).Scan(&account); err != nil {
+	if _, err := d.statement(wsInsertAccount).Exec(ctx, db, "key", "Team", ""); err != nil {
+		t.Fatal(err)
+	}
+	var user, account int64
+	if err := d.statement(wsUserID).Row(ctx, db, "key").Scan(&user); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.statement(wsAccountKey).Row(ctx, db, "key").Scan(&account); err != nil {
 		t.Fatal(err)
 	}
 	var old string

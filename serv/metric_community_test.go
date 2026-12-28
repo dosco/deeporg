@@ -69,27 +69,25 @@ func seedAccountMemberFixture(t *testing.T, s *graphjinService, ctx context.Cont
 	d := s.workspaceDirectory
 	var account int64
 	key := workspaceKey("fixture-account", p.sourceNamespace)
+	addAccount := testRows(t, insertColumns(colWSAccounts.Table, colWSAccounts.AccountKey, colWSAccounts.Name, colWSAccounts.Description).
+		IgnoreConflict(colWSAccounts.AccountKey))
+	addMember := testRows(t, insertColumns(colWSMembers.Table, colWSMembers.UserID, colWSMembers.AccountID, colWSMembers.Role, colWSMembers.Active).
+		IgnoreConflict(colWSMembers.UserID, colWSMembers.AccountID, colWSMembers.Active))
 	err = storeTransaction(ctx, d.db, d.dbType, func(tx *sql.Tx) error {
-		if _, err := d.gql(`mutation { workspace_accounts(
-    insert: {account_key: $v1, name: $v2, description: ""},
-    on_conflict: {columns: [account_key], action: ignore}
-  ) { affected_rows } }`).Exec(ctx, tx, key, p.sourceNamespace); err != nil {
+		if _, err := d.statement(addAccount).Exec(ctx, tx, key, p.sourceNamespace, ""); err != nil {
 			return err
 		}
-		if err := d.gql(`query { workspace_accounts(where: {account_key: {eq: $v1}}) { id } }`).Row(ctx, tx, key).Scan(&account); err != nil {
+		if err := d.statement(wsAccountKey).Row(ctx, tx, key).Scan(&account); err != nil {
 			return err
 		}
-		_, err := d.gql(`mutation { workspace_members(
-    insert: {user_id: $v1, account_id: $v2, role: "member", active: 1},
-    on_conflict: {columns: [user_id,account_id,active], action: ignore}
-  ) { affected_rows } }`).Exec(ctx, tx, p.id, account)
+		_, err := d.statement(addMember).Exec(ctx, tx, p.id, account, "member", 1)
 		return err
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	var membership int64
-	if err := d.gql(`query { workspace_members(where: {user_id: {eq: $v1}, account_id: {eq: $v2}, active: {eq: 1}}) { id } }`).Row(ctx, d.db, p.id, account).Scan(&membership); err != nil {
+	if err := d.statement(wsMemberID).Row(ctx, d.db, p.id, account).Scan(&membership); err != nil {
 		t.Fatal(err)
 	}
 	grantFixtureWorkspaceLabel(t, s, account, strconv.FormatInt(membership, 10))

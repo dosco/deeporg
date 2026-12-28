@@ -55,7 +55,7 @@ func (d *workspaceDirectory) loadWorkspaceInvite(ctx context.Context, db accessQ
 		return invite, errWorkspaceInvite
 	}
 	var raw string
-	err := d.gql(`query { workspace_invites(where: {token_hash: {eq: $v1}, expires_at: {gt: $v2}}) { data } }`).Row(ctx, db,
+	err := d.statement(wsInvitePayload).Row(ctx, db,
 		authStoreKey(token), time.Now().Unix()).Scan(&raw)
 	if errors.Is(err, sql.ErrNoRows) {
 		return invite, errWorkspaceInvite
@@ -72,11 +72,11 @@ func (s *graphjinService) workspaceInviteLogin(ctx context.Context, db accessQue
 		return nil, 0, nil
 	}
 	store := s.accounts.store
-	lock := ""
+	doc := authGet
 	if _, locked := db.(*sql.Tx); locked && store.dbType != "sqlite" && store.dbType != "sqlite3" {
-		lock = ", lock: update"
+		doc = authGetLocked
 	}
-	row, err := store.scanRow(store.gql(`query { auth_sessions(where: {kind: {eq: $v1}, id: {eq: $v2}}`+lock+`) { id state_key data version expires_at } }`).Row(ctx, db, accountKind, id))
+	row, err := store.scanRow(store.statement(doc).Row(ctx, db, accountKind, id))
 	if err != nil || row == nil {
 		return nil, 0, err
 	}
@@ -92,11 +92,7 @@ func (s *graphjinService) workspaceInviteIssuer(ctx context.Context, db accessQu
 	var key, local string
 	var role string
 	if invite.IssuerMember != 0 {
-		err := d.gql(`query { workspace_users(
-    as: u,
-    join: [{table: workspace_members, as: m, kind: inner, on: {m: {user_id: {eq: {col: "u.id"}}}}}],
-    where: {m: {id: {eq: $v1}, account_id: {eq: $v2}, user_id: {eq: $v3}, active: {eq: 1}}}
-  ) { credential_key(from: u) local_id(from: u) role(from: m) } }`).Row(ctx, db,
+		err := d.statement(wsInviteIssuer).Row(ctx, db,
 			invite.IssuerMember, invite.Account, invite.Issuer).Scan(&key, &local, &role)
 		if errors.Is(err, sql.ErrNoRows) || err == nil && role != "admin" {
 			return 0, errWorkspaceAdmin
@@ -104,7 +100,7 @@ func (s *graphjinService) workspaceInviteIssuer(ctx context.Context, db accessQu
 		if err != nil || local == "" {
 			return -1, err
 		}
-	} else if err := d.gql(`query { workspace_users(where: {id: {eq: $v1}}) { credential_key local_id } }`).Row(ctx, db, invite.Issuer).Scan(&key, &local); err != nil {
+	} else if err := d.statement(wsIssuerLogin).Row(ctx, db, invite.Issuer).Scan(&key, &local); err != nil {
 		return 0, err
 	}
 	if local == "" {
@@ -141,7 +137,7 @@ func (s *graphjinService) workspaceInviteChoices(ctx context.Context, db accessQ
 	}
 	if invite.Team != "" {
 		var active int
-		err := d.gql(`query { workspace_teams(where: {account_id: {eq: $v1}, team_id: {eq: $v2}, archived: {eq: 0}}) { value0(expr: 1) } }`).Row(ctx, db,
+		err := d.statement(wsActiveTeam).Row(ctx, db,
 			invite.Account, invite.Team).Scan(&active)
 		if errors.Is(err, sql.ErrNoRows) {
 			return "", errInviteChoices
@@ -192,7 +188,7 @@ func (s *graphjinService) issueWorkspaceInvite(ctx context.Context, admin worksp
 			record := storedWorkspaceInvite{workspaceInvite: invite, Account: admin.account, Issuer: admin.user, IssuerMember: admin.membership}
 			if admin.installation {
 				// Prefer persisted account authority where available, including for SSO admins.
-				err := d.gql(`query { workspace_members(where: {user_id: {eq: $v1}, account_id: {eq: $v2}, active: {eq: 1}, role: {eq: "admin"}}) { id } }`).Row(ctx, tx,
+				err := d.statement(wsInviteAdmin).Row(ctx, tx,
 					admin.user, admin.account).Scan(&record.IssuerMember)
 				if err != nil && !errors.Is(err, sql.ErrNoRows) {
 					return err
@@ -214,11 +210,7 @@ func (s *graphjinService) issueWorkspaceInvite(ctx context.Context, admin worksp
 			if target != nil {
 				record.TargetKey = s.localPrincipal(target).key
 				var member int
-				err := d.gql(`query { workspace_members(
-    as: m,
-    join: [{table: workspace_users, as: u, kind: inner, on: {u: {id: {eq: {col: "m.user_id"}}}}}],
-    where: {m: {account_id: {eq: $v1}, active: {eq: 1}}, u: {credential_key: {eq: $v2}}}
-  ) { value0(expr: 1) } }`).Row(ctx, tx, admin.account, record.TargetKey).Scan(&member)
+				err := d.statement(wsInvitedMember).Row(ctx, tx, admin.account, record.TargetKey).Scan(&member)
 				if err == nil {
 					return errInviteMember
 				}
@@ -226,24 +218,17 @@ func (s *graphjinService) issueWorkspaceInvite(ctx context.Context, admin worksp
 					return err
 				}
 			}
-			if err := d.gql(`query { workspace_accounts(
-    as: a,
-    join: [{table: workspace_members, as: m, kind: left, on: {m: {account_id: {eq: {col: "a.id"}}}}}],
-    where: {a: {id: {eq: $v1}}},
-    group_by: ["a.id"]
-  ) { value0(expr: {coalesce: [{max: "m.id"}, 0]}) } }`).Row(ctx, tx,
+			if err := d.statement(wsLatestMember).Row(ctx, tx,
 				admin.account).Scan(&record.MemberThrough); err != nil {
 				return err
 			}
 			var replaced string
-			err = d.gql(`query { workspace_invites(where: {account_id: {eq: $v1}, email: {eq: $v2}, expires_at: {gt: $v3}}) { id } }`).Row(ctx, tx,
+			err = d.statement(wsInviteByEmail).Row(ctx, tx,
 				admin.account, invite.Email, time.Now().Unix()).Scan(&replaced)
 			if err != nil && !errors.Is(err, sql.ErrNoRows) {
 				return err
 			}
-			if _, err := d.gql(`mutation { workspace_invites(
-    where: {account_id: {eq: $v1}, or: [{email: {eq: $v2}}, {expires_at: {lte: $v3}}]}, delete: true
-  ) { affected_rows } }`).Exec(ctx, tx,
+			if _, err := d.statement(wsPruneInvites).Exec(ctx, tx,
 				admin.account, invite.Email, time.Now().Unix()); err != nil {
 				return err
 			}
@@ -251,9 +236,7 @@ func (s *graphjinService) issueWorkspaceInvite(ctx context.Context, admin worksp
 			if err != nil {
 				return err
 			}
-			if _, err := d.gql(`mutation { workspace_invites(
-    insert: {id: $v1, account_id: $v2, email: $v3, token_hash: $v4, issuer_membership_id: $v5, expires_at: $v6, data: $v7}
-  ) { affected_rows } }`).Exec(ctx, tx, invite.ID, admin.account, invite.Email, authStoreKey(token), record.IssuerMember, invite.ExpiresAt, string(raw)); err != nil {
+			if _, err := d.statement(wsInsertInvite).Exec(ctx, tx, invite.ID, admin.account, invite.Email, authStoreKey(token), record.IssuerMember, invite.ExpiresAt, string(raw)); err != nil {
 				return err
 			}
 			h, err := d.accessHeader(ctx, tx, admin.account)
@@ -279,7 +262,7 @@ func (d *workspaceDirectory) revokeWorkspaceInvite(ctx context.Context, admin wo
 				return err
 			}
 			var email string
-			err := d.gql(`query { workspace_invites(where: {account_id: {eq: $v1}, id: {eq: $v2}, expires_at: {gt: $v3}}) { email } }`).Row(ctx, tx,
+			err := d.statement(wsInviteEmail).Row(ctx, tx,
 				admin.account, id, time.Now().Unix()).Scan(&email)
 			if errors.Is(err, sql.ErrNoRows) {
 				return errWorkspaceInvite
@@ -287,7 +270,7 @@ func (d *workspaceDirectory) revokeWorkspaceInvite(ctx context.Context, admin wo
 			if err != nil {
 				return err
 			}
-			if _, err := d.gql(`mutation { workspace_invites(where: {account_id: {eq: $v1}, id: {eq: $v2}}, delete: true) { affected_rows } }`).Exec(ctx, tx, admin.account, id); err != nil {
+			if _, err := d.statement(wsDeleteInvite).Exec(ctx, tx, admin.account, id); err != nil {
 				return err
 			}
 			h, err := d.accessHeader(ctx, tx, admin.account)
@@ -342,7 +325,7 @@ func (s *graphjinService) admitWorkspaceLogin(ctx context.Context, key, email st
 	if !allowPending || !validAccountEmail(email) {
 		return errInviteRequired
 	}
-	invites, err := accessRows(ctx, d.db, d.gql(`query { workspace_invites(where: {email: {eq: $v1}, expires_at: {gt: $v2}}) { data } }`),
+	invites, err := accessRows(ctx, d.db, d.statement(wsPendingInvites),
 		func(row *sql.Rows) (storedWorkspaceInvite, error) {
 			var invite storedWorkspaceInvite
 			var raw string
@@ -408,20 +391,14 @@ func (s *graphjinService) acceptWorkspaceInvite(ctx context.Context, token strin
 					return errInviteSignIn
 				}
 			}
-			if _, err := d.gql(`mutation { workspace_users(
-    insert: {credential_key: $v1, local_id: $v2},
-    on_conflict: {columns: [credential_key], action: ignore}
-  ) { affected_rows } }`).Exec(ctx, tx, person.key, person.localID); err != nil {
+			if _, err := d.statement(wsRegisterUser).Exec(ctx, tx, person.key, person.localID); err != nil {
 				return err
 			}
-			if err := d.gql(`query { workspace_users(where: {credential_key: {eq: $v1}}) { id } }`).Row(ctx, tx, person.key).Scan(&person.id); err != nil {
+			if err := d.statement(wsUserID).Row(ctx, tx, person.key).Scan(&person.id); err != nil {
 				return err
 			}
 			var active int
-			err = d.gql(`query { workspace_members(
-    where: {account_id: {eq: $v1}, user_id: {eq: $v2}, or: [{active: {eq: 1}}, {id: {gt: $v3}}]},
-    limit: 1
-  ) { value0(expr: 1) } }`).Row(ctx, tx,
+			err = d.statement(wsExistingMember).Row(ctx, tx,
 				record.Account, person.id, record.MemberThrough).Scan(&active)
 			if err == nil {
 				return errInviteMember
@@ -451,7 +428,7 @@ func (s *graphjinService) acceptWorkspaceInvite(ctx context.Context, token strin
 			if err != nil {
 				return err
 			}
-			if _, err := d.gql(`mutation { workspace_invites(where: {account_id: {eq: $v1}, id: {eq: $v2}}, delete: true) { affected_rows } }`).Exec(ctx, tx, record.Account, record.ID); err != nil {
+			if _, err := d.statement(wsDeleteInvite).Exec(ctx, tx, record.Account, record.ID); err != nil {
 				return err
 			}
 			if err := d.appendAccessAudit(ctx, tx, record.Account, next.Version, "account_invite_accepted",

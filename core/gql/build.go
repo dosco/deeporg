@@ -38,6 +38,11 @@ func (q Query) Build(vars ...Vars) (core.Document, json.RawMessage, error) {
 }
 
 func (q Query) build() (core.Document, map[string]json.RawMessage, error) {
+	return q.buildOperation(false)
+}
+
+// Row mutations carry structured arguments in place of a JSON input variable.
+func (q Query) buildOperation(rowMutation bool) (core.Document, map[string]json.RawMessage, error) {
 	b := builder{op: graph.NewOperation(1 + len(q.fields) + len(q.children)), text: new(bytes.Buffer)}
 	op := q.operation()
 	q.op = nil
@@ -47,7 +52,7 @@ func (q Query) build() (core.Document, map[string]json.RawMessage, error) {
 	case op.subscription:
 		b.op.Type = graph.OpSub
 		b.text.WriteString("subscription")
-	case q.action != "":
+	case q.action != "" || rowMutation:
 		b.op.Type = graph.OpMutate
 		b.text.WriteString("mutation")
 	default:

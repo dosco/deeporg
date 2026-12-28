@@ -79,11 +79,7 @@ func (s *graphjinService) saveGuidance(ctx context.Context, ns, team string, r *
 		r.version = version
 		return nil
 	}
-	q := `mutation { review_rules(
-    where: {id: {eq: $v3}, team_scope: {eq: $v4}, version: {eq: $v5}},
-    update: {version: $v1, document: $v2}
-  ) { affected_rows } }`
-	res, err := s.internalStoreExec(ctx, db, kind, q, version, string(doc), r.Key, scope, r.version)
+	res, err := s.internalStoreExec(ctx, db, kind, reviewRuleUpdate, version, string(doc), r.Key, scope, r.version)
 	if err != nil {
 		return err
 	}

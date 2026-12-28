@@ -10,7 +10,9 @@ For [typed columns](GO.md#generating-typed-columns), use `s.storeTable(n.TableNa
 
 Use private row mode when an operation needs a typed scan, bootstrap before discovery, private identity tables, transaction-bound locks, or a database command result. It uses GraphJin's DDL column metadata, expression compiler, SQL renderer, parameter binding and dialects. The fluent table definitions supply the table names and keys.
 
-Build fixed config store operations once at package initialization with `mustStoreDocument`. Pass the resulting document to `st.statement` to compile the operation tree directly. Use `storeBindings` for the mutation values in `Exec` order and `EqParam` for the remaining positional arguments. Use [structured arguments](GO.md#directives-and-arguments) for `on_conflict`, `update_expr` and joins. Keep request data in bound parameters.
+Build fixed statements once at package initialization using generated columns. Wrap `gql.From` queries in `mustStoreDocument` and `gql.Rows` statements in `mustStoreRows`. Both return an immutable `core.Document`. The private compiler takes its operation tree directly through `PrepareDocument`. Keep row data out of the document and pass it separately at execution time.
+
+Use `st.statement` for the auth store, `d.statement` for the workspace directory and `storeStatement` when supplying the database kind and schema directly. For a standalone write that needs SQLite busy retries, pass the document to `s.internalStoreExec`. Inside a transaction, execute on the existing transaction and retry the whole transaction at its outer boundary.
 
 **Only trusted service code can use row mode.** It has no request authorization or role filters. Resolve accounts, memberships and permissions before execution and put the appropriate scope in the document. Never accept a document, table name or expression from an API caller through this path.
 
@@ -37,20 +39,32 @@ return n == 1, err
 
 `configRowsAtVersion` in [store_config_cas.go](../serv/store_config_cas.go) builds the source and compiler rule reads. Each statement checks the configuration key and version and left joins the requested table. A matching revision with no entries returns one row of NULLs. No rows means the revision changed, so the reader retries the full configuration. Keep the selected columns in scan order and specify the ordering used to reconstruct the original lists.
 
-The compiler caches SQL and variable positions per dialect, schema and document. Bind Go values in numeric order. The compiler orders placeholders for the target driver. `Row` and `Query` return columns in projection order. `Exec` runs one mutation on the supplied pool or transaction. A conditional update must change a value on success because MySQL reports changed rows by default. Use `s.internalStoreExec` for an independent command that should retry SQLite busy errors. Retry an entire transaction at its outer boundary.
+The compiler caches SQL and variable positions per dialect, schema and document. Bind Go values in numeric order. The compiler orders placeholders for the target driver. `Row` and `Query` return columns in projection order. `Exec` runs one mutation on the supplied pool or transaction. A conditional update must change a value on success because MySQL reports changed rows by default.
 
-## Private GraphQL syntax
+## Fluent row operations
 
-These forms are restricted to the service. HTTP, MCP and user queries retain their normal permissions and syntax.
+Use `gql.Rows` when a command needs a row lock, a join, a batch or an expression. For example, the [revision update](../serv/store_commands.go) assigns the timestamp and increments the stored revision in a single statement. The arguments to `Exec` are the timestamp followed by the domain.
 
-- Each operation has one root. Supply a nonempty `where` for updates and deletes. Use `all: true` for intentional whole-table operations such as replacing the metadata mirror.
-- `insert` accepts an object or a list of objects with the same fields in order. `on_conflict: {columns: [kind,id], action: ignore}` names a declared key. For an upsert, use `action: update`, `set` for incoming fields and `update_expr` for calculations using the stored row. MySQL and MariaDB cannot select among multiple matching unique keys.
-- `lock: update` requires a transaction and an engine supporting row locks. On SQLite acquire a write lock inside the transaction before reading shared state.
-- Use `join` and `on` for composite joins, `{col: "alias.column"}` for column comparisons and `exists` for a correlated predicate. Select an aliased column with `field(from: alias)`. A mutation with `from` maps selected values into the target in one statement. See `workspaceDirectory.changeMembership` and `currentRoleLabel`.
+```go
+var revisionCols = storecols.Revisions
+var revisionIncrement = mustStoreRows(gql.Rows(revisionCols).
+    Where(gql.Match(revisionCols.Domain, "eq", gql.Param("v2"))).
+    Update(gql.Set(revisionCols.UpdatedAt, gql.Param("v1"))).
+    UpdateExpr(gql.Set(revisionCols.Revision,
+        gql.Object(gql.Arg("add", gql.List(revisionCols.Revision, 1))))))
+```
+
+- Use `Where` with `Match`, `AllOf` and `AnyOf`. Updates and deletes require a filter. Only the [SQLite metadata mirror](../serv/store_metadata_documents.go) uses `DeleteAll` to clear a table before repopulating it.
+- `insertColumns` assigns positional parameters in column order. `IgnoreConflict` takes a declared key. MySQL and MariaDB can match any unique key on a table. For an upsert with calculated fields, see `authUpsert` in [auth_store.go](../serv/auth_store.go).
+- For a variable number of rows, call `InsertBatch(count, columns...).Build()` and handle the error. Pass values for the first row in column order, then the second row, and so on. See [access audit writes](../serv/workspace_access_write.go).
+- Use `Join`, `At` and `Ref` for comparisons between aliases, `Exists` for correlated predicates and `InsertFrom` for a write from a selection. See [workspace documents](../serv/store_workspace_documents.go).
+- `LockForUpdate` requires a transaction and a database with row locks. On SQLite acquire a write lock inside the transaction before reading shared state.
 
 ## Changing the schema
 
 Define tables with `ddl.Table` in `serv/internal/storeschema`. Register new groups in `schema.go` and list referenced tables before their dependents. The migration planner, the private GraphQL compiler and the typed-column generator all read this registry. `ddl.MigrationHistory()` provides the shared history table definition. Use `storeMigration` in `serv/store_ddl.go` to assemble the [fluent migration](GO.md#planning-database-migrations) and `migrateStore` to apply it.
+
+[Backfills](../core/ddl/backfill.go) select batches in primary key order, then build a filtered `UpdateExpr` with one predicate group per key. The update checks the target for NULL again. Full batches reuse one compiled statement and the final partial batch binds only its own keys.
 
 The planner inspects only the named tables. It checks physical types, defaults, nullability, generated keys, foreign keys and ordered index columns before writing. A conflicting index, duplicate data for a new unique index, or an incompatible existing column stops the group. Resolve the reported conflict before restarting. Extra objects survive so an older replica can share a store with a newer one.
 
@@ -58,7 +72,9 @@ The planner inspects only the named tables. It checks physical types, defaults, 
 
 SQLite takes an immediate write transaction. PostgreSQL takes a transaction-scoped advisory lock. A crash before commit rolls back both schema and data changes on those backends. MySQL and MariaDB hold a session lock while applying the plan. Their DDL and completed batches can persist after interruption. Restart with the same definitions and migration IDs. Startup inspects the live schema, retries remaining NULL rows and verifies the result before marking completion. The lock serializes migrators. Application traffic can still conflict with a new constraint, so coordinate incompatible changes with writers and keep a tested backup.
 
-Run `go test ./cmd -run '^TestInstallationStoreBackends$' -count=1 -v` with Docker for all four backends. Run `go test ./core ./serv -run '^TestStoreGraphQL|^TestControlStore|^TestInstallationStore|^TestStoreMigrationSIGKILL' -count=1` for compiler, migration, concurrency and process recovery checks.
+Run `go test ./cmd -run '^TestInstallationStoreBackends$' -count=1 -v` with Docker for all four backends. Run `go test ./core ./serv -run '^TestStoreGraphQL|^TestFluentStoreBoundary|^TestControlStore|^TestInstallationStore|^TestStoreMigrationSIGKILL' -count=1` for compiler, migration, concurrency and process recovery checks.
+
+`TestStoreGraphQLDocuments` compiles fixed statements for the applicable databases. `TestFluentStoreBoundary` checks the private compiler entry points. These checks complement the upgrade and recovery tests below.
 
 ## Reproducing migration recovery checks
 

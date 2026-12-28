@@ -160,8 +160,7 @@ func (s *graphjinService) commitMetricBook(ctx context.Context, db *sql.DB, dbTy
 				return fmt.Errorf("insert personal definitions: %w", err)
 			}
 		} else {
-			query := `mutation { personal_metrics(where: {id: {eq: $v3}, version: {eq: $v4}}, update: {version: $v1, document: $v2}) { affected_rows } }`
-			res, err := storeGraphQL(dbType, schema, query).Exec(ctx, tx, version, doc, b.key, b.version)
+			res, err := storeStatement(dbType, schema, personalMetricUpdate).Exec(ctx, tx, version, doc, b.key, b.version)
 			if err != nil {
 				return fmt.Errorf("update personal definitions: %w", err)
 			}

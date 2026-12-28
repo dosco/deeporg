@@ -56,22 +56,19 @@ func readStoredConfigWithVersion(ctx context.Context, st *sqlAuthStore, sealKey 
 // A stale revision returns no rows. An empty child table at the current
 // revision returns one row of NULLs from the left join.
 func configRowsAtVersion(table gql.Table, fields, orderBy []storeColumn) core.Document {
-	join := gql.Object(
-		gql.Arg("table", gql.Enum(table.TableName())),
-		gql.Arg("as", gql.Enum("entry")),
-		gql.Arg("kind", gql.Enum("left")),
-		gql.Arg("on", gql.Object(gql.Arg("always", true))),
-	)
-	q := authByKey.Where(authCols.Version.EqParam("v3")).
-		Arg("as", gql.Enum("cfg")).Arg("join", gql.List(join))
+	q := gql.Rows(authCols).As("cfg").
+		Join("left", table, "entry", gql.Arg("always", true)).
+		Where(gql.Match(authCols.Kind, "eq", gql.Param("v1")),
+			gql.Match(authCols.ID, "eq", gql.Param("v2")),
+			gql.Match(authCols.Version, "eq", gql.Param("v3")))
 	for _, col := range fields {
-		q = q.Select(gql.Field(col).Arg("from", gql.Enum("entry")))
+		q = q.Select(rowField("entry", col))
 	}
-	order := make([]any, len(orderBy))
+	order := make([]gql.Order, len(orderBy))
 	for i, col := range orderBy {
-		order[i] = gql.Object(gql.Arg("col", "entry."+col.ColumnName()), gql.Arg("dir", gql.Enum("asc")))
+		order[i] = gql.Asc("entry." + col.ColumnName())
 	}
-	return mustStoreDocument(q.Arg("order_by", gql.List(order...)))
+	return mustStoreRows(q.OrderBy(order...))
 }
 
 func readStoredConfigRevision(ctx context.Context, st *sqlAuthStore, sealKey string) (string, string, error) {

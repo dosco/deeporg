@@ -172,6 +172,28 @@ for {
 
 Use `Last` and `Before` to page backwards. `Cursor` requests the sibling cursor field. To build once and subscribe later, call `q.Subscription().Build()` and pass the document and variables to `engine.SubscribeDocument`. Existing text queries continue to work with `engine.GraphQL`, `gql.Prepare` for reads and `engine.Subscribe` for subscriptions.
 
+### Trusted store operations
+
+Use `gql.Rows` only with a trusted `core.StoreCompiler` and a known store schema. It builds a single flat row operation for a typed scan or a database command. `Build()` returns a document and an error. Pass the document to `compiler.PrepareDocument` and supply positional values to `Row`, `Query` or `Exec` on the caller’s connection or transaction.
+
+```go
+doc, err := gql.Rows("jobs").
+    Where(gql.Match("id", "eq", gql.Param("v1")),
+        gql.Match("state", "eq", gql.Param("v2"))).
+    Update(gql.Set("state", gql.Param("v3"))).Build()
+if err != nil {
+    return false, err
+}
+result, err := compiler.PrepareDocument(doc).Exec(ctx, tx, id, "pending", "running")
+if err != nil {
+    return false, err
+}
+n, err := result.RowsAffected()
+return n == 1, err
+```
+
+The store compiler has no request authorization or role filters. Keep user queries on the regular engine. See [fluent row operations](STORE.md#fluent-row-operations) for joins, batches, expression updates and the guard against unfiltered writes.
+
 ### Generating typed columns
 
 For fluent definitions, pass your `ddl.TableBuilder` values directly to `generate.FromTables("tables", orders, customers)` in `github.com/dosco/graphjin/core/v4/gql/generate`. It returns formatted Go source using the columns’ logical types before database-specific storage overrides.

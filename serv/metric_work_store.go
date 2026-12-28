@@ -99,11 +99,7 @@ func (s *graphjinService) saveWorkMetric(ctx context.Context, scope string, m *w
 			return err
 		}
 	} else {
-		q := `mutation { work_metrics(
-    where: {id: {eq: $v3}, owner_scope: {eq: $v4}, version: {eq: $v5}},
-    update: {version: $v1, document: $v2}
-  ) { affected_rows } }`
-		res, err := s.internalStoreExec(ctx, db, kind, q, version, string(doc), key, scope, m.version)
+		res, err := s.internalStoreExec(ctx, db, kind, workMetricUpdate, version, string(doc), key, scope, m.version)
 		if err != nil {
 			return err
 		}
