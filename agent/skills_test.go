@@ -333,9 +333,10 @@ func TestSkillsExposeEnforcedDiscoveryPrerequisites(t *testing.T) {
 			fragments: []string{"source:<name>", "exact catalog IDs", "joined field"},
 		},
 		{
-			name:      "data writes",
-			guidance:  dataWriteInstruction,
-			fragments: []string{"exact catalog IDs", "mutation_pattern", "table details", "table-root mutation syntax", "never invent Hasura"},
+			name:     "data writes",
+			guidance: dataWriteInstruction,
+			fragments: []string{"exact catalog IDs", "mutation_pattern", "table details", "table-root mutation syntax", "never invent Hasura",
+				"execute_graphql before final()", "Omit generated IDs", "Never repeat an uncertain write"},
 		},
 		{
 			name:      "watch reads",

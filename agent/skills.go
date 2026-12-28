@@ -470,9 +470,9 @@ const dataAggregationInstruction = `Skill: data_aggregation. The model plans, th
 	`max_<date_col> is latest. Group by selecting dimension plus aggregate; no group_by argument. For top-N, order_by aggregate desc, limit N: { products(order_by:{sum_price:desc},limit:1){category sum_price} }. Anchor relative windows on inputs.current_date (UTC), query max_<date_col>, and state the window. Next, upcoming or soonest means from current_date on: filter the date column {gte: current_date} before order_by asc. On result.truncation, re-author with aggregates.`
 
 const dataWriteInstruction = `Skill: data_write. ` +
-	`Before a mutation, inspect the target table details (or a mutation_pattern) by exact catalog IDs so the write names real columns, then run it with execute_graphql and report the returned rows. ` +
+	`Inspect table details or a mutation_pattern by exact catalog IDs. Discovery alone returns no inserted rows. For a clear, permitted write, call execute_graphql before final() and report its result. Omit generated IDs on insert. Never repeat an uncertain write. ` +
 	`Use GraphJin table-root mutation syntax: mutation { support_tickets(where:{id:{eq:2}},update:{status:"resolved"}){id status} }; never invent Hasura update_<table>_by_pk, pk_columns, or _set. ` +
-	`Core enforces role/RLS; if a write is unavailable, return blocked with the missing capability. ` +
+	`Core enforces role/RLS. If unavailable, return blocked with the missing capability. ` +
 	`Asked to propose, suggest or queue a change, run its mutation: where writes need approval GraphJin holds it for the user and nothing changes until they approve. A change only described in the answer is not proposed; never write a proposal row yourself.`
 
 const codeReadInstruction = `Skill: code_read (gj_code / CodeSQL source). ` +
