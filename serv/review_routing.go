@@ -10,6 +10,8 @@ import (
 	"unicode"
 
 	gjagent "github.com/dosco/graphjin/agent/v4"
+
+	"github.com/dosco/graphjin/core/v4/gql"
 )
 
 // The model only scores facts. The service maps slots to eligible groups
@@ -44,8 +46,10 @@ func (s *graphjinService) reviewRecommendation(ctx context.Context, ns string, c
 func (s *graphjinService) previousReviewRoutes(ctx context.Context, ns string, p *gjagent.ReviewProposal) []string {
 	owner, _ := artifactUserID(ctx)
 	account := workAccountID(ctx)
-	rows, err := s.internalStoreRows(ctx, "human_reviews", `where:{requester:{eq:$owner},state:{eq:"completed"}},order_by:{id:asc},limit:64`, "document",
-		map[string]any{"owner": reviewKey(account, ns, owner)})
+	rows, err := s.internalStoreRows(ctx, s.storeQuery("human_reviews", "document").
+		Where(gql.Eq("requester", reviewKey(account, ns, owner)), gql.Eq("state", "completed")).
+		OrderBy(gql.Asc("id")).
+		Limit(64))
 	if err != nil {
 		return nil
 	}

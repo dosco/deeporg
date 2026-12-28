@@ -12,6 +12,7 @@ import (
 
 	gjagent "github.com/dosco/graphjin/agent/v4"
 	"github.com/dosco/graphjin/core/v4"
+	"github.com/dosco/graphjin/core/v4/gql"
 )
 
 // ReviewRoute maps a destination label to a verified group. The optional
@@ -278,29 +279,12 @@ func (s *graphjinService) reviewer(ctx context.Context, q humanReview) bool {
 	return ok && !q.owned(ctx) && r.Group == q.Group && reviewGroup(ctx, r.Group)
 }
 
-func humanReviewDDL(kind, schema string) []string {
-	table := artifactTableName(kind, schema, "human_reviews")
-	ddl := "CREATE TABLE IF NOT EXISTS " + table + ` (
- id VARCHAR(80) PRIMARY KEY, thread_id VARCHAR(128) NOT NULL,
- audience VARCHAR(64) NOT NULL, requester VARCHAR(64) NOT NULL,
- state VARCHAR(32) NOT NULL, version VARCHAR(64) NOT NULL, document TEXT NOT NULL`
-	if kind == "mysql" || kind == "mariadb" {
-		return []string{ddl + ", INDEX (requester), INDEX (audience,state), INDEX (thread_id), INDEX (state))"}
-	}
-	return []string{ddl + ")",
-		"CREATE INDEX IF NOT EXISTS idx_review_owner ON " + table + " (requester)",
-		"CREATE INDEX IF NOT EXISTS idx_review_team ON " + table + " (audience,state)",
-		"CREATE INDEX IF NOT EXISTS idx_review_thread ON " + table + " (thread_id)",
-		"CREATE INDEX IF NOT EXISTS idx_review_state ON " + table + " (state)"}
-}
-
 func (s *graphjinService) saveReview(ctx context.Context, q *humanReview) error {
+
 	db, kind, ok := s.threadDB()
 	if !ok || s.conf().artifactSourceReadOnly() {
 		return errReviewAccess
 	}
-	table := artifactTableName(kind, s.conf().Core.EffectiveArtifactsConfig().Schema, "human_reviews")
-	arg := func(i int) string { return taskVerifySQLPlaceholder(kind, i) }
 	prev := q.Version
 	q.Version = taskRandomHex()
 	doc, err := json.Marshal(q)
@@ -309,8 +293,11 @@ func (s *graphjinService) saveReview(ctx context.Context, q *humanReview) error 
 	}
 	audience := q.audienceKey()
 	if prev == "" {
-		query := fmt.Sprintf("INSERT INTO %s (id,thread_id,audience,requester,state,version,document) VALUES (%s,%s,%s,%s,%s,%s,%s)", table, arg(1), arg(2), arg(3), arg(4), arg(5), arg(6), arg(7))
-		_, err = s.internalStoreExec(ctx, db, kind, query, q.ID, q.Thread, audience, reviewKey(q.Account, q.Namespace, q.Owner), q.Status, q.Version, string(doc))
+		err = s.insertStoreRow(ctx, "human_reviews", map[string]any{
+			"id": q.ID, "thread_id": q.Thread, "audience": audience,
+			"requester": reviewKey(q.Account, q.Namespace, q.Owner),
+			"state":     q.Status, "version": q.Version, "document": string(doc),
+		})
 		if err != nil {
 			if old, _ := s.loadReview(ctx, q.ID); old != nil {
 				return errReviewStale
@@ -319,7 +306,10 @@ func (s *graphjinService) saveReview(ctx context.Context, q *humanReview) error 
 		}
 		return nil
 	}
-	query := fmt.Sprintf("UPDATE %s SET audience=%s,state=%s,version=%s,document=%s WHERE id=%s AND version=%s", table, arg(1), arg(2), arg(3), arg(4), arg(5), arg(6))
+	query := `mutation { human_reviews(
+    where: {id: {eq: $v5}, version: {eq: $v6}},
+    update: {audience: $v1, state: $v2, version: $v3, document: $v4}
+  ) { affected_rows } }`
 	result, err := s.internalStoreExec(ctx, db, kind, query, audience, q.Status, q.Version, string(doc), q.ID, prev)
 	if err != nil {
 		return fmt.Errorf("update review: %w", err)
@@ -330,8 +320,8 @@ func (s *graphjinService) saveReview(ctx context.Context, q *humanReview) error 
 	return nil
 }
 
-func (s *graphjinService) readReviews(ctx context.Context, args string, vars map[string]any) ([]humanReview, error) {
-	rows, err := s.internalStoreAllRows(ctx, "human_reviews", args, "id thread_id version state document", vars)
+func (s *graphjinService) readReviews(ctx context.Context, filter gql.Predicate) ([]humanReview, error) {
+	rows, err := s.internalStoreAllRows(ctx, s.storeQuery("human_reviews", "id thread_id version state document").Where(filter))
 	if err != nil {
 		return nil, err
 	}
@@ -347,7 +337,7 @@ func (s *graphjinService) readReviews(ctx context.Context, args string, vars map
 }
 
 func (s *graphjinService) loadReview(ctx context.Context, id string) (*humanReview, error) {
-	rows, err := s.readReviews(ctx, `where: {id: {eq: $id}}`, map[string]any{"id": id})
+	rows, err := s.readReviews(ctx, gql.Eq("id", id))
 	if err != nil || len(rows) == 0 {
 		return nil, err
 	}

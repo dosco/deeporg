@@ -3,8 +3,9 @@ package serv
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"strings"
+
+	"github.com/dosco/graphjin/core/v4/gql"
 )
 
 // One current choice per task or recurring agent delivery. Keep the
@@ -37,25 +38,12 @@ func workMetricScope(owner, account, ns string) string {
 	return reviewKey("work_metric", owner, account, ns)
 }
 
-func workMetricDDL(kind, schema string) []string {
-	table := artifactTableName(kind, schema, "work_metrics")
-	ddl := "CREATE TABLE IF NOT EXISTS " + table + ` (
-		id VARCHAR(64) PRIMARY KEY, owner_scope VARCHAR(64) NOT NULL,
-		version VARCHAR(64) NOT NULL, document TEXT NOT NULL`
-	if kind == "mysql" || kind == "mariadb" {
-		return []string{ddl + ", INDEX (owner_scope))"}
-	}
-	return []string{ddl + ")", "CREATE INDEX IF NOT EXISTS idx_work_metric_owner ON " + table + " (owner_scope)"}
-}
-
 func (s *graphjinService) workMetrics(ctx context.Context, scope, id string) ([]workMetric, error) {
-	vars := map[string]any{"scope": scope}
-	args := `where:{owner_scope:{eq:$scope}}`
+	filter := gql.Eq("owner_scope", scope)
 	if id != "" {
-		args = `where:{id:{eq:$id}}`
-		vars = map[string]any{"id": reviewKey(id)}
+		filter = gql.Eq("id", reviewKey(id))
 	}
-	rows, err := s.internalStoreAllRows(ctx, "work_metrics", args, "id owner_scope version document", vars)
+	rows, err := s.internalStoreAllRows(ctx, s.storeQuery("work_metrics", "id owner_scope version document").Where(filter))
 	if err != nil {
 		return nil, err
 	}
@@ -96,23 +84,25 @@ func (s *graphjinService) saveWorkMetric(ctx context.Context, scope string, m *w
 	if !ok || s.conf().artifactSourceReadOnly() {
 		return errReviewAccess
 	}
-	table := artifactTableName(kind, s.conf().Core.EffectiveArtifactsConfig().Schema, "work_metrics")
-	arg := func(i int) string { return taskVerifySQLPlaceholder(kind, i) }
 	doc, err := json.Marshal(m)
 	if err != nil {
 		return err
 	}
 	key, version := reviewKey(m.ID), taskRandomHex()
 	if m.version == "" {
-		q := fmt.Sprintf("INSERT INTO %s (id,owner_scope,version,document) VALUES (%s,%s,%s,%s)", table, arg(1), arg(2), arg(3), arg(4))
-		if _, err = s.internalStoreExec(ctx, db, kind, q, key, scope, version, string(doc)); err != nil {
+		if err = s.insertStoreRow(ctx, "work_metrics", map[string]any{
+			"id": key, "owner_scope": scope, "version": version, "document": string(doc),
+		}); err != nil {
 			if current, e := s.workMetric(ctx, scope, m.ID); e == nil && current.version != "" {
 				return errReviewStale
 			}
 			return err
 		}
 	} else {
-		q := fmt.Sprintf("UPDATE %s SET version=%s, document=%s WHERE id=%s AND owner_scope=%s AND version=%s", table, arg(1), arg(2), arg(3), arg(4), arg(5))
+		q := `mutation { work_metrics(
+    where: {id: {eq: $v3}, owner_scope: {eq: $v4}, version: {eq: $v5}},
+    update: {version: $v1, document: $v2}
+  ) { affected_rows } }`
 		res, err := s.internalStoreExec(ctx, db, kind, q, version, string(doc), key, scope, m.version)
 		if err != nil {
 			return err

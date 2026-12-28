@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/dosco/graphjin/core/v4"
+	"github.com/dosco/graphjin/core/v4/gql"
 )
 
 // gj_review is a live, permission-filtered view. A native review has no
@@ -139,7 +140,8 @@ func (s *graphjinService) nativeReviews(ctx context.Context, ns, id string) ([]m
 		items = append(items, rows...)
 	}
 	if s.approvalsEnabled() && (id == "" || strings.HasPrefix(id, "approval_")) && s.nativeReviewAccess(ctx, approvalsRootTable, systemActionRead) && s.nativeReviewAccess(ctx, approvalsRootTable, systemActionUpdate) {
-		rows, err := s.internalStoreAllRows(ctx, "approvals", `where: {owner_id:{eq:$owner}, status:{eq:"pending"}}`, approvalStoreFields, map[string]any{"owner": user})
+		rows, err := s.internalStoreAllRows(ctx, s.storeQuery("approvals", approvalStoreFields).
+			Where(gql.Eq("owner_id", user), gql.Eq("status", "pending")))
 		if err != nil {
 			return nil, err
 		}
@@ -194,14 +196,12 @@ func (s *graphjinService) nativeReviews(ctx context.Context, ns, id string) ([]m
 	// Watches have no route namespace. Only show them in the default namespace.
 	if s.watchesEnabled() && ns == "" && (id == "" || strings.HasPrefix(id, "watch_")) && s.nativeReviewAccess(ctx, "gj_watch", systemActionRead) && s.nativeReviewAccess(ctx, "gj_watch", systemActionUpdate) {
 		watches := newWatchControlPlane(s)
-		args := `where: {account_id:{eq:$account}}`
-		vars := map[string]any{"account": account}
+		query := s.storeQuery("watches", watchStoreFields).Where(gql.Eq("account_id", account))
 		admin := s.workspaceDirectory == nil && s.identityRoleIsAdmin(ctx)
 		if !admin {
-			args = `where: {owner_id:{eq:$owner}, account_id:{eq:$account}}`
-			vars["owner"] = user
+			query = query.Where(gql.Eq("owner_id", user))
 		}
-		rows, err := s.internalStoreAllRows(ctx, "watches", args, watchStoreFields, vars)
+		rows, err := s.internalStoreAllRows(ctx, query)
 		if err != nil {
 			return nil, err
 		}

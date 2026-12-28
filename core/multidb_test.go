@@ -13,6 +13,33 @@ import (
 	"github.com/dosco/graphjin/core/v4/internal/sdata"
 )
 
+func TestRouteOperationPreservesDocument(t *testing.T) {
+	s := gstate{r: GraphqlReq{query: []byte(`query Read {
+		users { id }
+		result: orders(where: {id: {eq: $order}}) @schema(name: "app") {
+			id items { sku }
+		}
+	}`)}}
+	roots := s.extractAllRootFields()
+	doc := s.r.document
+	if !reflect.DeepEqual(roots, []string{"users", "orders"}) || doc == nil {
+		t.Fatalf("roots %v, parse error %v", roots, s.r.parseErr)
+	}
+	part, err := s.databaseOperation([]string{"orders"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.r.document != doc || len(doc.Fields) != 6 || doc.Fields[2].Children[0] != 3 {
+		t.Fatal("routing replaced or modified the original document")
+	}
+	root := part.Fields[0]
+	if len(part.Fields) != 4 || root.Alias != "result" || root.Directives[0].Name != "schema" ||
+		root.Args[0].Val.Children[0].Children[0].Val != "order" ||
+		!reflect.DeepEqual(root.Children, []int32{1, 2}) || part.Fields[3].ParentID != 2 {
+		t.Fatalf("routed fields %+v", part.Fields)
+	}
+}
+
 // TestDatabaseConfigParsing verifies that DatabaseConfig fields are properly defined.
 func TestDatabaseConfigParsing(t *testing.T) {
 	conf := DatabaseConfig{

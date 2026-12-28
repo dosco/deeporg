@@ -4,6 +4,8 @@ import (
 	"context"
 	"strings"
 	"time"
+
+	"github.com/dosco/graphjin/core/v4/gql"
 )
 
 func (s *graphjinService) startProjectionPoller(parent context.Context) {
@@ -145,7 +147,7 @@ func (s *graphjinService) artifactRevision(ctx context.Context, domain string) (
 	if domain == "" {
 		domain = "artifacts"
 	}
-	rows, err := s.internalStoreRows(ctx, "revisions", `where: { domain: { eq: $domain } }`, revisionStoreFields, map[string]any{"domain": domain})
+	rows, err := s.internalStoreRows(ctx, s.storeQuery("revisions", revisionStoreFields).Where(gql.Eq("domain", domain)))
 	if err != nil || len(rows) == 0 {
 		return 0, err
 	}

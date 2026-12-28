@@ -12,6 +12,7 @@ import (
 
 	"github.com/dosco/graphjin/auth/v4"
 	"github.com/dosco/graphjin/core/v4"
+	"github.com/dosco/graphjin/core/v4/gql"
 )
 
 // Answer feedback. A person marks an agent answer in a thread as helpful or
@@ -102,14 +103,14 @@ func (h artifactControlPlane) upsertFeedback(ctx context.Context, root core.Mana
 	}
 	var rows []map[string]any
 	if existing == nil {
-		rows, err = s.internalStoreMutationRows(ctx, "artifacts", `insert: $input`, artifactStoreFields, map[string]any{"input": input})
+		rows, err = s.internalStoreRows(ctx, s.storeQuery("artifacts", artifactStoreFields).Insert(input))
 	} else {
 		update := cloneMap(input)
 		for _, field := range []string{"id", "account_id", "owner_id", "created_at"} {
 			delete(update, field)
 		}
 		update["revision"] = int64MapValue(existing, "revision") + 1
-		rows, err = s.internalStoreMutationRows(ctx, "artifacts", `where: { id: { eq: $id } }, update: $input`, artifactStoreFields, map[string]any{"id": id, "input": update})
+		rows, err = s.internalStoreRows(ctx, s.storeQuery("artifacts", artifactStoreFields).Where(gql.Eq("id", id)).Update(update))
 	}
 	if err != nil {
 		return nil, err
@@ -127,7 +128,7 @@ func (h artifactControlPlane) upsertFeedback(ctx context.Context, root core.Mana
 // Both operator feedback and private corrections start with an answer
 // written by the service in the caller's own thread.
 func (s *graphjinService) feedbackAnswer(ctx context.Context, ownerID, messageID string) (map[string]any, error) {
-	rows, err := s.internalStoreRows(ctx, "messages", `where: { id: { eq: $id } }, limit: 1`, messageStoreFields, map[string]any{"id": messageID})
+	rows, err := s.internalStoreRows(ctx, s.storeQuery("messages", messageStoreFields).Where(gql.Eq("id", messageID)).Limit(1))
 	if err != nil {
 		return nil, err
 	}
@@ -157,8 +158,8 @@ func (s *graphjinService) feedbackReport(ctx context.Context, ownerID, messageID
 	threadID := stringMapValue(answer, "thread_id")
 	accountID := stringMapValue(answer, "account_id")
 	seq := int64MapValue(answer, "seq")
-	earlier, err := s.internalStoreAllRowsOrdered(ctx, "messages", `where: { thread_id: { eq: $thread_id } }`, messageStoreFields, "seq",
-		map[string]any{"thread_id": threadID})
+	earlier, err := s.internalStoreAllRowsOrdered(ctx, s.storeQuery("messages", messageStoreFields).
+		Where(gql.Eq("thread_id", threadID)), "seq")
 	if err != nil {
 		return nil, err
 	}
@@ -212,12 +213,11 @@ func (s *graphjinService) listFeedback(ctx context.Context) ([]map[string]any, e
 	}
 	admin := s.identityRoleIsAdmin(ctx)
 	accountID := workAccountID(ctx)
-	args := `where: { kind: { eq: "feedback" }, owner_id: { eq: $owner_id }, account_id: { eq: $thread_account } }`
-	vars := map[string]any{"owner_id": ownerID, "thread_account": accountID}
-	if admin {
-		args, vars = `where: { kind: { eq: "feedback" } }`, nil
+	query := s.storeQuery("artifacts", artifactStoreFields).Where(gql.Eq("kind", "feedback"))
+	if !admin {
+		query = query.Where(workOwnerScope(ctx, ownerID))
 	}
-	rows, err := s.internalStoreAllRows(ctx, "artifacts", args, artifactStoreFields, vars)
+	rows, err := s.internalStoreAllRows(ctx, query)
 	if err != nil {
 		return nil, err
 	}

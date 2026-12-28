@@ -41,7 +41,7 @@ type Config struct {
 	// that construct Config values directly in Go.
 	parsedConfig         bool
 	managedArtifactStore bool
-	// storePath identifies the SQLite or PostgreSQL installation store.
+	// storePath identifies the installation database.
 	storePath string
 	// storeVersion is the version of the stored configuration this config
 	// was built from, so a running server can tell when it is out of date.

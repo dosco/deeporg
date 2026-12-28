@@ -5,6 +5,8 @@ import (
 	"time"
 
 	gjagent "github.com/dosco/graphjin/agent/v4"
+
+	"github.com/dosco/graphjin/core/v4/gql"
 )
 
 // Called with the routine's thread claimed. The same watch definition has
@@ -37,8 +39,7 @@ func (s *graphjinService) routineReview(ctx context.Context, run *threadRun, def
 	if cfg.Profile != "" && cfg.ThreadID == "" {
 		sourceThread = profileHomeThreadID(q.Owner, cfg.Profile)
 	}
-	rows, err := s.readReviews(ctx, `where:{thread_id:{eq:$thread},requester:{eq:$owner},state:{in:["draft","needs_review","needs_context","queued","ready","running","failed"]}}`,
-		map[string]any{"thread": sourceThread, "owner": reviewKey(q.Account, q.Namespace, q.Owner)})
+	rows, err := s.readReviews(ctx, gql.And(gql.Eq("thread_id", sourceThread), gql.Eq("requester", reviewKey(q.Account, q.Namespace, q.Owner)), gql.In("state", []string{"draft", "needs_review", "needs_context", "queued", "ready", "running", "failed"})))
 	if err != nil {
 		return nil, err
 	}

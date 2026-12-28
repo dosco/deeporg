@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/dosco/graphjin/core/v4"
+	"github.com/dosco/graphjin/core/v4/gql"
 )
 
 const (
@@ -98,7 +99,9 @@ func (s *graphjinService) sendReview(ctx context.Context, ns string, cmd reviewC
 	if cmd.Action == "recommend" {
 		return s.reviewRecommendation(ctx, ns, cmd, work)
 	}
-	turns, err := s.internalStoreRows(ctx, "messages", `where: { thread_id: { eq: $thread }, run_id: { eq: $run }, role: { eq: "user" } }, limit: 1`, "seq content", map[string]any{"thread": thread, "run": run})
+	turns, err := s.internalStoreRows(ctx, s.storeQuery("messages", "seq content").
+		Where(gql.Eq("thread_id", thread), gql.Eq("run_id", run), gql.Eq("role", "user")).
+		Limit(1))
 	if err != nil || len(turns) != 1 {
 		return nil, errReviewAccess
 	}
@@ -318,7 +321,9 @@ func (s *graphjinService) reviewView(ctx context.Context, q humanReview, now tim
 			detail["workflow"] = s.workflowReviewDetail(ctx, q)
 		} else if state == reviewDraft && current && s.canAskReview(ctx) {
 			// The original assistant message is required for both chat and Inbox.
-			messages, err := s.internalStoreRows(ctx, "messages", `where:{thread_id:{eq:$thread},run_id:{eq:$run},role:{eq:"assistant"}},limit:1`, "id response_json", map[string]any{"thread": q.Thread, "run": q.Run})
+			messages, err := s.internalStoreRows(ctx, s.storeQuery("messages", "id response_json").
+				Where(gql.Eq("thread_id", q.Thread), gql.Eq("run_id", q.Run), gql.Eq("role", "assistant")).
+				Limit(1))
 			if err == nil && len(messages) == 1 {
 				answer := mapFromAny(parseJSONValue(jsonMapString(messages[0], "response_json")))
 				if p := mapFromAny(answer["review"]); stringMapValue(p, "id") == q.ID {
@@ -529,8 +534,8 @@ func (s *graphjinService) questionRows(ctx context.Context, ns, id, thread strin
 	}
 	user, _ := artifactUserID(ctx)
 	account := workAccountID(ctx)
-	args := `where: {requester:{eq:$requester},state:{in:["draft","needs_review","needs_context","queued","ready","running","failed"]}}`
-	vars := map[string]any{"requester": reviewKey(account, ns, user)}
+	requester := gql.Eq("requester", reviewKey(account, ns, user))
+	filter := gql.And(requester, gql.In("state", []string{"draft", "needs_review", "needs_context", "queued", "ready", "running", "failed"}))
 	var routes []string
 	for _, r := range s.reviewRoutesFor(ctx) {
 		if reviewGroup(ctx, r.Group) {
@@ -541,18 +546,15 @@ func (s *graphjinService) questionRows(ctx context.Context, ns, id, thread strin
 		routes = append(routes, memberReviewAudience(account, ns, local))
 	}
 	if len(routes) > 0 {
-		args = `where: {or:[{requester:{eq:$requester},state:{in:["draft","needs_review","needs_context","queued","ready","running","failed"]}},{audience:{in:$audiences},state:{eq:"needs_review"}}]}`
-		vars["audiences"] = routes
+		filter = gql.Or(filter, gql.And(gql.In("audience", routes), gql.Eq("state", "needs_review")))
 	}
 	if thread != "" {
-		args = `where: {requester:{eq:$requester},thread_id:{eq:$thread}}`
-		vars = map[string]any{"requester": reviewKey(account, ns, user), "thread": thread}
+		filter = gql.And(requester, gql.Eq("thread_id", thread))
 	}
 	if id != "" {
-		args = `where: {id:{eq:$id}}`
-		vars = map[string]any{"id": id}
+		filter = gql.Eq("id", id)
 	}
-	rows, err := s.readReviews(ctx, args, vars)
+	rows, err := s.readReviews(ctx, filter)
 	if err != nil {
 		return nil, err
 	}

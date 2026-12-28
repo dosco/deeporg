@@ -19,8 +19,8 @@ func (s *graphjinService) initManagedArtifactStore() error {
 	}
 	name := allocateRuntimeDatabaseName(internalArtifactDatabaseBase, &s.conf().Core, s.runtimeCore(), s.dbs())
 
-	if StoreIsPostgres(s.conf().storePath) {
-		return s.initManagedPostgresStore(name)
+	if StoreIsRemote(s.conf().storePath) {
+		return s.initManagedRemoteStore(name)
 	}
 
 	base, err := s.basePath()
@@ -65,18 +65,18 @@ func (s *graphjinService) initManagedArtifactStore() error {
 	if s.conf().Core.Mode == "agentic" && s.threadsEnabled() && s.conf().storePath == "" {
 		// Threads, runs and watches are shared state; a private sqlite file
 		// gives every replica its own copy of them.
-		s.log.Warn("The managed artifact store is a local sqlite file, so agent threads are not shared between replicas. Set DEEPORG_STORE to a shared PostgreSQL database before running more than one replica.")
+		s.log.Warn("The managed artifact store is a local sqlite file, so agent threads are not shared between replicas. Set DEEPORG_STORE to a shared PostgreSQL, MySQL or MariaDB database before running more than one replica.")
 	}
 	return nil
 }
 
-// initManagedPostgresStore registers the Postgres database a start config
+// initManagedRemoteStore registers the remote database a start config
 // names as the store. It is one of the server's databases under a private
 // name: DeepORG keeps its own tables there and it is never offered to anyone
 // as data.
-func (s *graphjinService) initManagedPostgresStore(name string) error {
+func (s *graphjinService) initManagedRemoteStore(name string) error {
 	store := s.conf().storePath
-	db, err := openStorePostgres(store)
+	db, err := openRemoteStore(store)
 	if err != nil {
 		return fmt.Errorf("could not connect to %s: %s", storeAddressForError(store), redactRuntimeError(err))
 	}
@@ -87,7 +87,7 @@ func (s *graphjinService) initManagedPostgresStore(name string) error {
 	if s.runtimeCore().Resolved.Databases == nil {
 		s.runtimeCore().Resolved.Databases = make(map[string]core.DatabaseConfig)
 	}
-	s.runtimeCore().Resolved.Databases[name] = core.DatabaseConfig{Type: "postgres", ConnString: store}
+	s.runtimeCore().Resolved.Databases[name] = core.DatabaseConfig{Type: storeDialect(store), ConnString: store}
 	s.runtimeCore().Artifacts.Source = name
 	s.dbs()[name] = db
 	s.setManagedArtifactDB(name)

@@ -262,12 +262,8 @@ func TestArtifactProjectionRecoveryRefreshesWithoutRevisionBump(t *testing.T) {
 	}
 	content := `query orphan_projection { orders { id } }`
 	now := time.Now().UTC().Format(time.RFC3339)
-	if _, err := svc.internalStoreMutationRows(
-		svc.internalStoreContext(ctx),
-		"artifacts",
-		`insert: $input`,
-		artifactStoreFields,
-		map[string]any{"input": map[string]any{
+	if _, err := svc.internalStoreRows(svc.internalStoreContext(ctx), svc.storeQuery("artifacts", artifactStoreFields).
+		Insert(map[string]any{
 			"id":            artifactID("user_1", artifactKindSavedQuery, "orphan_projection"),
 			"name":          "orphan_projection",
 			"kind":          artifactKindSavedQuery,
@@ -285,8 +281,7 @@ func TestArtifactProjectionRecoveryRefreshesWithoutRevisionBump(t *testing.T) {
 			"revision":      1,
 			"created_at":    now,
 			"updated_at":    now,
-		}},
-	); err != nil {
+		})); err != nil {
 		t.Fatalf("insert orphan artifact without revision bump: %v", err)
 	}
 	if revision, err := svc.artifactRevision(ctx, "artifacts"); err != nil || revision != 0 {

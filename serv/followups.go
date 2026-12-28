@@ -9,6 +9,7 @@ import (
 
 	gjagent "github.com/dosco/graphjin/agent/v4"
 	"github.com/dosco/graphjin/core/v4"
+	"github.com/dosco/graphjin/core/v4/gql"
 )
 
 // Follow-ups are check-backs the lead schedules in the conversation it is in
@@ -67,8 +68,8 @@ func (f followUpScheduler) ScheduleFollowUp(ctx context.Context, at time.Time, n
 	if at.After(now.Add(time.Duration(gjagent.FollowUpMaxHours) * time.Hour)) {
 		return gjagent.FollowUp{}, fmt.Errorf("a follow-up can be at most %d days ahead", int(gjagent.FollowUpMaxHours/24))
 	}
-	pending, err := s.internalStoreAllRows(ctx, "watches", `where: { owner_id: { eq: $owner_id }, name: { like: $prefix } }`, "id",
-		map[string]any{"owner_id": ownerID, "prefix": followUpWatchPrefix + threadID + "_%"})
+	pending, err := s.internalStoreAllRows(ctx, s.storeQuery("watches", "id").
+		Where(gql.Eq("owner_id", ownerID), gql.Like("name", followUpWatchPrefix+threadID+"_%")))
 	if err != nil {
 		return gjagent.FollowUp{}, err
 	}
@@ -96,7 +97,7 @@ func (f followUpScheduler) ScheduleFollowUp(ctx context.Context, at time.Time, n
 // delivered. Its event stays, delivered and seen.
 func (s *graphjinService) retireFollowUpWatch(ctx context.Context, watchID string) {
 	ctx = context.WithoutCancel(ctx)
-	if _, err := s.internalStoreMutationRows(ctx, "watches", `where: { id: { eq: $id } }, delete: true`, "id", map[string]any{"id": watchID}); err != nil {
+	if _, err := s.internalStoreRows(ctx, s.storeQuery("watches", "id").Where(gql.Eq("id", watchID)).Delete()); err != nil {
 		if s.log != nil {
 			s.log.Warnf("follow-up watch %s: delete after delivery: %v", watchID, err)
 		}

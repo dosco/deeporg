@@ -9,6 +9,7 @@ import (
 
 	gjagent "github.com/dosco/graphjin/agent/v4"
 	"github.com/dosco/graphjin/core/v4"
+	"github.com/dosco/graphjin/core/v4/gql"
 )
 
 func TestInternalStoreRoleCanQueryBlockedArtifactTable(t *testing.T) {
@@ -50,6 +51,35 @@ func TestExternalReservedInternalStoreRoleCannotQueryBlockedArtifactTable(t *tes
 	}
 }
 
+func TestInternalStorePreparedRoleIsRequestScoped(t *testing.T) {
+	svc := newArtifactOverlayTestService(t, nil)
+	external := artifactUserCtx("user_1")
+	internal := svc.internalStoreContext(external)
+	doc, vars, err := svc.storeQuery("artifacts", "id").Where(gql.Eq("owner_id", "user_1")).Build()
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan, err := svc.storeReads.plan(internal, svc.gj(), doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = plan.Run(internal, vars, nil); err != nil {
+		t.Fatal(err)
+	}
+	forged := context.WithValue(external, core.IdentityRolesKey, []string{graphjinInternalStoreRole})
+	if _, err = plan.Run(forged, vars, nil); err == nil || !strings.Contains(err.Error(), "table not found") {
+		t.Fatalf("cached store access should require the service context, got %v", err)
+	}
+	next, _, err := svc.storeQuery("artifacts", "id").Where(gql.Eq("owner_id", "user_2")).Build()
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := svc.storeReads.plan(svc.internalStoreContext(artifactUserCtx("user_2")), svc.gj(), next)
+	if err != nil || other != plan {
+		t.Fatalf("expected the same parameterized plan: %v", err)
+	}
+}
+
 func TestExtractClaimRolesStripsReservedRoles(t *testing.T) {
 	roles := extractClaimRoles(map[string]interface{}{
 		"roles": []interface{}{graphjinInternalStoreRole, "analyst", "__other_reserved", "analyst"},
@@ -62,7 +92,7 @@ func TestExtractClaimRolesStripsReservedRoles(t *testing.T) {
 func TestSQLiteInternalStoreMutationSupportsTextPrimaryKeys(t *testing.T) {
 	svc := newArtifactOverlayTestService(t, nil)
 	ctx := svc.internalStoreContext(artifactUserCtx("user_1"))
-	vars := map[string]any{"input": map[string]any{
+	input := gql.Values{
 		"id":           "artifact:text-key",
 		"name":         "text_key",
 		"kind":         "artifact",
@@ -75,18 +105,18 @@ func TestSQLiteInternalStoreMutationSupportsTextPrimaryKeys(t *testing.T) {
 		"content":      "hello",
 		"content_hash": "hash",
 		"status":       "approved",
-	}}
-	res, err := svc.internalStoreGraphQL(ctx, `mutation { _graphjin_artifacts(insert: $input) { id name owner_id } }`, vars)
+	}
+	res, err := svc.internalStoreResult(ctx, svc.storeQuery("artifacts", "id name owner_id").Insert(input))
 	if err != nil {
 		t.Fatalf("insert text-key artifact: %v", err)
 	}
-	if !strings.Contains(string(res["_graphjin_artifacts"]), "artifact:text-key") {
-		t.Fatalf("insert response missing text key: %s", res["_graphjin_artifacts"])
+	if !strings.Contains(string(res), "artifact:text-key") {
+		t.Fatalf("insert response missing text key: %s", res)
 	}
-	if _, err := svc.internalStoreGraphQL(ctx, `mutation { _graphjin_artifacts(where: { id: { eq: "artifact:text-key" } }, update: { content: "updated" }) { id content } }`, nil); err != nil {
+	if _, err := svc.internalStoreResult(ctx, svc.storeQuery("artifacts", "id content").Where(gql.Eq("id", "artifact:text-key")).Update(gql.Values{"content": "updated"})); err != nil {
 		t.Fatalf("update text-key artifact: %v", err)
 	}
-	if _, err := svc.internalStoreGraphQL(ctx, `mutation { _graphjin_artifacts(where: { id: { eq: "artifact:text-key" } }, delete: true) { id } }`, nil); err != nil {
+	if _, err := svc.internalStoreResult(ctx, svc.storeQuery("artifacts", "id").Where(gql.Eq("id", "artifact:text-key")).Delete()); err != nil {
 		t.Fatalf("delete text-key artifact: %v", err)
 	}
 }
@@ -116,8 +146,12 @@ func TestStoreTablesAreUnreadableAsPlainTables(t *testing.T) {
 		defer db.Close() //nolint:errcheck
 		for _, stmt := range []string{
 			`CREATE TABLE _graphjin_notifications (id TEXT PRIMARY KEY, body TEXT)`,
+			`CREATE TABLE _graphjin_schema_migrations (id VARCHAR(191) PRIMARY KEY, checksum VARCHAR(64) NOT NULL, applied_at VARCHAR(64))`,
+			`CREATE TABLE _graphjin_chat_receipt_cleanup (id TEXT PRIMARY KEY, proof TEXT)`,
+			`CREATE TABLE _graphjin_chat_receipts (id TEXT PRIMARY KEY, proof TEXT, created_at TEXT)`,
 			`INSERT INTO _graphjin_notifications (id, body) VALUES ('n1', 'left over')`,
 			`CREATE TABLE _graphjin_auth_sessions (kind TEXT NOT NULL, id TEXT NOT NULL, data TEXT NOT NULL, PRIMARY KEY (kind, id))`,
+			`INSERT INTO _graphjin_auth_sessions (kind, id, data) VALUES ('chat_step_v1', 'worker-step', '{"answer":"private sales total"}')`,
 			`INSERT INTO _graphjin_auth_sessions (kind, id, data) VALUES ('account', 'a1', '{"password_hash":"$2a$10$secret"}')`,
 		} {
 			if _, err := db.Exec(stmt); err != nil {
@@ -134,6 +168,9 @@ func TestStoreTablesAreUnreadableAsPlainTables(t *testing.T) {
 	queries := []string{
 		`query { _graphjin_artifacts { id } }`,
 		`query { _graphjin_notifications { id body } }`,
+		`query { _graphjin_schema_migrations { id checksum } }`,
+		`query { _graphjin_chat_receipts { id proof } }`,
+		`query { _graphjin_chat_receipt_cleanup { id proof } }`,
 		`query { _graphjin_auth_sessions { id data } }`,
 	}
 	for who, ctx := range identities {

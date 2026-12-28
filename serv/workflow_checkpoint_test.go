@@ -12,6 +12,7 @@ import (
 
 	gjagent "github.com/dosco/graphjin/agent/v4"
 	"github.com/dosco/graphjin/core/v4"
+	"github.com/dosco/graphjin/core/v4/gql"
 )
 
 const startCheckpointMutation = `mutation StartCheckpoint($input:JSON!){ gj_workflow_execution(insert:$input) {id status result_json error} }`
@@ -95,7 +96,9 @@ func TestWorkflowCheckpointRoundTrip(t *testing.T) {
 	if q.Status != reviewDone {
 		t.Fatalf("continuation %+v", q)
 	}
-	msgs, err := s.internalStoreRows(ctx, "messages", `where:{thread_id:{eq:$id},role:{eq:"assistant"}},order_by:{seq:asc}`, "content", map[string]any{"id": q.Thread})
+	msgs, err := s.internalStoreRows(ctx, s.storeQuery("messages", "content").
+		Where(gql.Eq("thread_id", q.Thread), gql.Eq("role", "assistant")).
+		OrderBy(gql.Asc("seq")))
 	if err != nil || len(msgs) != 2 {
 		t.Fatalf("messages %v %v", msgs, err)
 	}
@@ -272,7 +275,8 @@ func TestWorkflowCheckpointWatch(t *testing.T) {
 		t.Fatal(err)
 	}
 	eventID := watchEventID(def.ID, dataHash)
-	events, err := s.internalStoreRows(ctx, "watch_events", `where:{id:{eq:$id}}`, "delivery_status receipt_json", map[string]any{"id": eventID})
+	events, err := s.internalStoreRows(ctx, s.storeQuery("watch_events", "delivery_status receipt_json").
+		Where(gql.Eq("id", eventID)))
 	if err != nil || len(events) != 1 || stringMapValue(events[0], "delivery_status") != "delivered" || strings.Contains(jsonMapString(events[0], "receipt_json"), "private") {
 		t.Fatalf("events %v %v", events, err)
 	}
@@ -281,7 +285,9 @@ func TestWorkflowCheckpointWatch(t *testing.T) {
 		t.Fatalf("wrong watch link %v", q)
 	}
 	// A second queue pass rebuilds the delivery from persisted data.
-	if _, err = s.internalStoreMutationRows(ctx, "watch_events", `where:{id:{eq:$id}},update:$input`, "id", map[string]any{"id": eventID, "input": map[string]any{"delivery_status": "pending"}}); err != nil {
+	if _, err = s.internalStoreRows(ctx, s.storeQuery("watch_events", "id").
+		Where(gql.Eq("id", eventID)).
+		Update(map[string]any{"delivery_status": "pending"})); err != nil {
 		t.Fatal(err)
 	}
 	if err = s.processPendingWatchDeliveries(context.Background()); err != nil {
@@ -317,7 +323,7 @@ func TestWorkflowCheckpointFailedPreparation(t *testing.T) {
 			t.Fatal(out)
 		}
 	}
-	if rows, err := s.internalStoreAllRows(ctx, workflowReceipts, "", "id state result_hash", nil); err != nil || len(rows) != 1 || stringMapValue(rows[0], "state") != "failed" || stringMapValue(rows[0], "result_hash") != "" {
+	if rows, err := s.internalStoreAllRows(ctx, s.storeQuery(workflowReceipts, "id state result_hash")); err != nil || len(rows) != 1 || stringMapValue(rows[0], "state") != "failed" || stringMapValue(rows[0], "result_hash") != "" {
 		t.Fatalf("failed receipt: %v %v", rows, err)
 	}
 	if q, err := s.loadReview(ctx, id); q != nil || err != nil {

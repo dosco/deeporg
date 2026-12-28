@@ -5,15 +5,16 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"slices"
 	"strings"
+
+	"github.com/dosco/graphjin/core/v4/ddl"
 )
 
 // Check before provisioning a directory. A v3 owner might itself be a decimal
 // string. Treating that store as empty could give its work to the first login.
 var errWorkspaceFormat = errors.New("DeepORG requires a fresh installation store for this access format. Keep the old store with its original binary and configure a new store")
 
-func (d *workspaceDirectory) workspaceTables(ctx context.Context) (map[string]bool, error) {
+func (d *workspaceDirectory) workspaceTables(ctx context.Context, db ddl.Inspector) (map[string]bool, error) {
 	var query string
 	var args []any
 	prefix := d.schema + "_"
@@ -27,7 +28,7 @@ func (d *workspaceDirectory) workspaceTables(ctx context.Context) (map[string]bo
 		query = "SELECT table_name FROM information_schema.tables WHERE table_schema=$1"
 		args = []any{d.schema}
 	}
-	rows, err := d.db.QueryContext(ctx, query, args...)
+	rows, err := db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -49,8 +50,8 @@ func (d *workspaceDirectory) workspaceTables(ctx context.Context) (map[string]bo
 	return tables, nil
 }
 
-func (d *workspaceDirectory) checkFormat(ctx context.Context) error {
-	tables, err := d.workspaceTables(ctx)
+func (d *workspaceDirectory) checkFormat(ctx context.Context, db ddl.Inspector) error {
+	tables, err := d.workspaceTables(ctx, db)
 	if err != nil {
 		return err
 	}
@@ -61,7 +62,7 @@ func (d *workspaceDirectory) checkFormat(ctx context.Context) error {
 	if tables[authStoreTable] {
 		store := newSQLAuthStore(d.db, d.dbType, d.schema)
 		var raw string
-		err := d.db.QueryRowContext(ctx, store.q(`SELECT data FROM {t} WHERE kind=? AND id=?`), storedConfigKind, storedConfigID).Scan(&raw)
+		err := store.statement(configGet).Row(ctx, db, storedConfigKind, storedConfigID).Scan(&raw)
 		if err == nil {
 			var record struct{ Format int }
 			if err := json.Unmarshal([]byte(raw), &record); err != nil || record.Format != storedConfigurationFormat {
@@ -72,38 +73,29 @@ func (d *workspaceDirectory) checkFormat(ctx context.Context) error {
 		}
 	}
 	if tables[workspaceUsers] {
-		rows, err := d.db.QueryContext(ctx, d.bind(`SELECT credential_key FROM {users} WHERE 1=0`))
-		if err != nil {
+		columns, err := storeColumns(ctx, db, d.table(workspaceUsers))
+		if err != nil || !columns["credential_key"] {
 			return errors.Join(errWorkspaceFormat, err)
-		}
-		if err := rows.Close(); err != nil {
-			return err
 		}
 	}
 	if tables[workspaceAccounts] {
-		rows, err := d.db.QueryContext(ctx, d.bind(`SELECT * FROM {accounts} WHERE 1=0`))
+		columns, err := storeColumns(ctx, db, d.table(workspaceAccounts))
 		if err != nil {
 			return err
 		}
-		columns, err := rows.Columns()
-		if closeErr := rows.Close(); err == nil {
-			err = closeErr
-		}
-		if err != nil {
-			return err
-		}
-		if !slices.Contains(columns, "account_key") || !slices.Contains(columns, "description") ||
-			slices.Contains(columns, "home") || slices.Contains(columns, "source_namespace") {
+		if !columns["account_key"] || !columns["description"] || columns["home"] || columns["source_namespace"] {
 			return errWorkspaceFormat
 		}
 	}
 	if tables[workspaceMembers] {
-		check, err := d.db.QueryContext(ctx, d.bind(`SELECT m.id,a.account_key,u.credential_key
-   FROM {members} m JOIN {accounts} a ON a.id=m.account_id JOIN {users} u ON u.id=m.user_id WHERE 1=0`))
-		if err != nil {
+		if !tables[workspaceAccounts] || !tables[workspaceUsers] {
+			return errWorkspaceFormat
+		}
+		columns, err := storeColumns(ctx, db, d.table(workspaceMembers))
+		if err != nil || !columns["id"] || !columns["user_id"] || !columns["account_id"] {
 			return errors.Join(errWorkspaceFormat, err)
 		}
-		return check.Close()
+		return nil
 	}
 
 	// Allow retries after interrupted DDL on an empty store only.
@@ -114,15 +106,16 @@ func (d *workspaceDirectory) checkFormat(ctx context.Context) error {
 		if !tables[name] {
 			continue
 		}
-		stmt := "SELECT EXISTS (SELECT 1 FROM " + d.table(name)
+		filter := ""
 		if name == authStoreTable {
-			stmt += " WHERE kind IN ('account','invite','password_reset','routine_audience')"
+			filter = `,where:{or:[{kind:{eq:"account"}},{kind:{eq:"invite"}},{kind:{eq:"password_reset"}},{kind:{eq:"routine_audience"}}]}`
 		}
-		var used bool
-		if err := d.db.QueryRowContext(ctx, stmt+")").Scan(&used); err != nil {
+		var used int
+		err := d.gql(`query { `+name+`(limit:1`+filter+`) { present(expr:1) } }`).Row(ctx, db).Scan(&used)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return err
 		}
-		if used {
+		if used != 0 {
 			return errWorkspaceFormat
 		}
 	}

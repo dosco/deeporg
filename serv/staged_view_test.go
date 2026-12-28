@@ -4,6 +4,8 @@ import (
 	"reflect"
 	"sort"
 	"testing"
+
+	"github.com/dosco/graphjin/core/v4"
 )
 
 // stagedViewFields says how stagedView gets each field of graphjinService:
@@ -80,6 +82,7 @@ var stagedViewFields = map[string]string{
 	"accountOAuth":         "copy",
 	"configApplier":        "copy",
 	"storeApplyMu":         "fresh",
+	"storeReads":           "fresh", // Prepared queries belong to one engine.
 	"storeSeenVersion":     "fresh",
 	"storeWatchStop":       "fresh",
 	"configSettings":       "fresh",
@@ -124,6 +127,7 @@ func TestStagedViewCopiesSettingsAndStartsCachesEmpty(t *testing.T) {
 		columnValuesSampled: true,
 		columnValues:        map[string][]string{"main.deals.region": {"EMEA"}},
 		storeSeenVersion:    "v9",
+		storeReads:          storeReadCache{engine: &core.GraphJin{}},
 		catalogCache:        &catalogCacheEntry{revision: "r1"},
 	}, runtimeSnapshot{conf: conf, metadataDB: "main"})
 	view := live.stagedView()
@@ -134,7 +138,7 @@ func TestStagedViewCopiesSettingsAndStartsCachesEmpty(t *testing.T) {
 	if live.metadataDB() != "main" {
 		t.Fatal("changing the view's runtime changed the live service's")
 	}
-	if view.catalogCache != nil || view.storeSeenVersion != "" {
+	if view.catalogCache != nil || view.storeSeenVersion != "" || view.storeReads.engine != nil || view.storeReads.cache != nil {
 		t.Fatal("view must start its caches and the store apply state empty")
 	}
 	if view.liveService() != live || view.configLocker() != &live.configMu {

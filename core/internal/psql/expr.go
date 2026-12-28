@@ -50,6 +50,10 @@ func (c *compilerContext) renderScalarExp(sel *qcode.Select, ex *qcode.Exp) erro
 		return nil
 
 	case qcode.OpLiteral:
+		if ex.Lit.ValType == qcode.ValVar {
+			c.renderParam(Param{Name: ex.Lit.Val})
+			return nil
+		}
 		c.dialect.RenderLiteral(c, ex.Lit.Val, ex.Lit.ValType)
 		return nil
 

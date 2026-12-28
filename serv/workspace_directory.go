@@ -9,7 +9,6 @@ import (
 	"errors"
 	"strconv"
 	"strings"
-	"sync"
 
 	"github.com/dosco/graphjin/auth/v4"
 	"github.com/dosco/graphjin/core/v4"
@@ -38,8 +37,6 @@ type workspacePrincipal struct {
 type workspaceDirectory struct {
 	db             *sql.DB
 	dbType, schema string
-	bindOnce       sync.Once
-	tableBinder    *strings.Replacer
 }
 
 const (
@@ -76,53 +73,8 @@ func (d *workspaceDirectory) table(name string) string {
 	return artifactTableName(d.dbType, d.schema, name)
 }
 
-func (d *workspaceDirectory) bind(query string) string {
-	d.bindOnce.Do(func() {
-		names := []string{"{users}", d.table(workspaceUsers), "{accounts}", d.table(workspaceAccounts),
-			"{members}", d.table(workspaceMembers)}
-		for _, table := range workspaceAccessTables {
-			names = append(names, "{"+table.key+"}", d.table(table.name))
-		}
-		d.tableBinder = strings.NewReplacer(names...)
-	})
-	return (&sqlAuthStore{dbType: d.dbType}).q(d.tableBinder.Replace(query))
-}
-
 func (d *workspaceDirectory) init(ctx context.Context) error {
-	unlock, err := lockStoreTables(ctx, d.db, d.dbType)
-	if err != nil {
-		return err
-	}
-	defer unlock()
-	if err := d.checkFormat(ctx); err != nil {
-		return err
-	}
-	if err := ensureStoreSchema(ctx, d.db, d.dbType, d.schema); err != nil {
-		return err
-	}
-	id := "BIGSERIAL PRIMARY KEY"
-	switch d.dbType {
-	case "sqlite", "sqlite3":
-		id = "INTEGER PRIMARY KEY AUTOINCREMENT"
-	case "mysql", "mariadb":
-		id = "BIGINT AUTO_INCREMENT PRIMARY KEY"
-	}
-	// One immutable membership id per grant. Setting active to NULL retires
-	// the grant without losing the owner of historical work. All supported
-	// stores allow multiple NULLs but only one live (1) grant in this index.
-	for _, ddl := range []string{
-		"CREATE TABLE IF NOT EXISTS {users} (id " + id + ", credential_key VARCHAR(64) NOT NULL UNIQUE, local_id VARCHAR(191) NOT NULL)",
-		"CREATE TABLE IF NOT EXISTS {accounts} (id " + id + ", account_key VARCHAR(64) NOT NULL UNIQUE, name VARCHAR(120) NOT NULL, description TEXT NOT NULL)",
-		"CREATE TABLE IF NOT EXISTS {members} (id " + id + `,
-			user_id BIGINT NOT NULL REFERENCES {users}(id), account_id BIGINT NOT NULL REFERENCES {accounts}(id),
-			role VARCHAR(16) NOT NULL, active INTEGER,
-			UNIQUE (user_id, account_id, active))`,
-	} {
-		if _, err := d.db.ExecContext(ctx, d.bind(ddl)); err != nil {
-			return err
-		}
-	}
-	return d.initAccessTables(ctx, id)
+	return migrateStore(ctx, d.db, d.dbType, d.schema, "workspace")
 }
 
 func workspaceKey(parts ...string) string {
@@ -187,20 +139,9 @@ func (s *graphjinService) localPrincipal(account *localAccount) workspacePrincip
 	}
 }
 
-func (d *workspaceDirectory) insertOnce(ctx context.Context, tx *sql.Tx, query, conflict string, args ...any) error {
-	if d.dbType == "mysql" || d.dbType == "mariadb" {
-		field := strings.Split(conflict, ",")[0]
-		query += " ON DUPLICATE KEY UPDATE " + field + " = VALUES(" + field + ")"
-	} else {
-		query += " ON CONFLICT (" + conflict + ") DO NOTHING"
-	}
-	_, err := tx.ExecContext(ctx, d.bind(query), args...)
-	return err
-}
-
 func (d *workspaceDirectory) user(ctx context.Context, key string) (int64, error) {
 	var id int64
-	err := d.db.QueryRowContext(ctx, d.bind(`SELECT id FROM {users} WHERE credential_key = ?`), key).Scan(&id)
+	err := d.gql(`query { workspace_users(where: {credential_key: {eq: $v1}}) { id } }`).Row(ctx, d.db, key).Scan(&id)
 	return id, err
 }
 
@@ -208,8 +149,11 @@ func (d *workspaceDirectory) user(ctx context.Context, key string) (int64, error
 // A prior membership is proof of admission even when it has since been retired.
 func (d *workspaceDirectory) admittedExternalUser(ctx context.Context, key string) (int64, error) {
 	var id int64
-	err := d.db.QueryRowContext(ctx, d.bind(`SELECT u.id FROM {users} u WHERE u.credential_key=?
-		AND EXISTS (SELECT 1 FROM {members} m WHERE m.user_id=u.id)`), key).Scan(&id)
+	err := d.gql(`query { workspace_users(
+    as: u,
+    where: {u: {credential_key: {eq: $v1}}, exists: {table: workspace_members, as: m,
+    where: {m: {user_id: {eq: {col: "u.id"}}}}}}
+  ) { id(from: u) } }`).Row(ctx, d.db, key).Scan(&id)
 	return id, err
 }
 
@@ -227,22 +171,25 @@ func (d *workspaceDirectory) registerOnce(ctx context.Context, p workspacePrinci
 		return p, err
 	}
 	err = storeTransaction(ctx, d.db, d.dbType, func(tx *sql.Tx) error {
-		if err := d.insertOnce(ctx, tx, `INSERT INTO {users}(credential_key, local_id) VALUES (?, ?)`,
-			"credential_key", p.key, p.localID); err != nil {
+		if _, err := d.gql(`mutation { workspace_users(
+    insert: {credential_key: $v1, local_id: $v2},
+    on_conflict: {columns: [credential_key], action: ignore}
+  ) { affected_rows } }`).Exec(ctx, tx, p.key, p.localID); err != nil {
 			return err
 		}
-		return tx.QueryRowContext(ctx, d.bind(`SELECT id FROM {users} WHERE credential_key=?`), p.key).Scan(&p.id)
+		return d.gql(`query { workspace_users(where: {credential_key: {eq: $v1}}) { id } }`).Row(ctx, tx, p.key).Scan(&p.id)
 	})
 	return p, err
 }
 
 func (d *workspaceDirectory) memberships(ctx context.Context, p workspacePrincipal) ([]workspaceMembership, error) {
 	return storeWithBusyRetry(ctx, d.dbType, func() ([]workspaceMembership, error) {
-		rows, err := d.db.QueryContext(ctx, d.bind(`
-			SELECT a.id, a.name, m.role, m.id
-			FROM {accounts} a JOIN {members} m ON a.id=m.account_id
-			WHERE m.user_id=? AND m.active=1
-			ORDER BY a.id`), p.id)
+		rows, err := d.gql(`query { workspace_accounts(
+    as: a,
+    join: [{table: workspace_members, as: m, kind: inner, on: {a: {id: {eq: {col: "m.account_id"}}}}}],
+    where: {m: {user_id: {eq: $v1}, active: {eq: 1}}},
+    order_by: [{col: "a.id", dir: asc}]
+  ) { id(from: a) name(from: a) role(from: m) id(from: m) } }`).Query(ctx, d.db, p.id)
 		if err != nil {
 			return nil, err
 		}
@@ -266,7 +213,7 @@ type workspaceAccount struct {
 }
 
 func (d *workspaceDirectory) accounts(ctx context.Context) ([]workspaceAccount, error) {
-	rows, err := d.db.QueryContext(ctx, d.bind(`SELECT id, name, COALESCE(description,'') FROM {accounts} ORDER BY id`))
+	rows, err := d.gql(`query { workspace_accounts(order_by: [{col: "id", dir: asc}]) { id name value2(expr: {coalesce: [description, ""]}) } }`).Query(ctx, d.db)
 	if err != nil {
 		return nil, err
 	}
@@ -294,13 +241,13 @@ func (d *workspaceDirectory) createWithDetails(ctx context.Context, p workspaceP
 	return storeWithBusyRetry(ctx, d.dbType, func() (int64, error) {
 		var id int64
 		err := storeTransaction(ctx, d.db, d.dbType, func(tx *sql.Tx) error {
-			if _, err := tx.ExecContext(ctx, d.bind(`INSERT INTO {accounts}(account_key, name, description) VALUES (?, ?, ?)`), key, name, description); err != nil {
+			if _, err := d.gql(`mutation { workspace_accounts(insert: {account_key: $v1, name: $v2, description: $v3}) { affected_rows } }`).Exec(ctx, tx, key, name, description); err != nil {
 				return err
 			}
-			if err := tx.QueryRowContext(ctx, d.bind(`SELECT id FROM {accounts} WHERE account_key=?`), key).Scan(&id); err != nil {
+			if err := d.gql(`query { workspace_accounts(where: {account_key: {eq: $v1}}) { id } }`).Row(ctx, tx, key).Scan(&id); err != nil {
 				return err
 			}
-			if _, err := tx.ExecContext(ctx, d.bind(`INSERT INTO {members}(user_id, account_id, role, active) VALUES (?, ?, 'admin', 1)`), p.id, id); err != nil {
+			if _, err := d.gql(`mutation { workspace_members(insert: {user_id: $v1, account_id: $v2, role: "admin", active: 1}) { affected_rows } }`).Exec(ctx, tx, p.id, id); err != nil {
 				return err
 			}
 			version, err := randomURLToken(18)
@@ -336,14 +283,13 @@ func (d *workspaceDirectory) membersFrom(ctx context.Context, db accessQueryer, 
 }
 
 func (d *workspaceDirectory) membersPage(ctx context.Context, db accessQueryer, account, after int64, limit int) ([]workspaceMember, error) {
-	query := `SELECT m.user_id,m.role,m.id,u.local_id,u.credential_key FROM {members} m
-  JOIN {users} u ON u.id=m.user_id WHERE m.account_id=? AND m.active=1 AND m.user_id>? ORDER BY m.user_id`
+	limitArg := ""
 	args := []any{account, after}
 	if limit != 0 {
-		query += " LIMIT ?"
+		limitArg = ", limit: $v3"
 		args = append(args, limit)
 	}
-	return accessRows(ctx, db, d.bind(query), func(row *sql.Rows) (workspaceMember, error) {
+	return accessRows(ctx, db, d.gql(`query { workspace_members(as: m, join: [{table: workspace_users, as: u, on: {u: {id: {eq: {col: "m.user_id"}}}}}], where: {account_id: {eq: $v1}, active: {eq: 1}, user_id: {gt: $v2}}, order_by: {user_id: asc}`+limitArg+`) { user_id role id local_id(from:u) credential_key(from:u) } }`), func(row *sql.Rows) (workspaceMember, error) {
 		var m workspaceMember
 		err := row.Scan(&m.UserID, &m.Role, &m.ID, &m.localID, &m.credentialKey)
 		return m, err
@@ -352,15 +298,14 @@ func (d *workspaceDirectory) membersPage(ctx context.Context, db accessQueryer, 
 
 // Serialize policy and membership changes on the same account row.
 func (d *workspaceDirectory) lockMembershipChange(ctx context.Context, tx *sql.Tx, account, actor int64) error {
-	if _, err := tx.ExecContext(ctx, d.bind(`UPDATE {accounts} SET name=name WHERE id=?`), account); err != nil {
+	if _, err := d.gql(`mutation { workspace_accounts(where: {id: {eq: $v1}}, update_expr: {name: name}) { affected_rows } }`).Exec(ctx, tx, account); err != nil {
 		return err
 	}
 	if actor == 0 {
 		return nil
 	}
 	var active int
-	err := tx.QueryRowContext(ctx, d.bind(`SELECT active FROM {members}
-		WHERE id=? AND account_id=? AND active=1 AND role='admin'`), actor, account).Scan(&active)
+	err := d.gql(`query { workspace_members(where: {id: {eq: $v1}, account_id: {eq: $v2}, active: {eq: 1}, role: {eq: "admin"}}) { active } }`).Row(ctx, tx, actor, account).Scan(&active)
 	if errors.Is(err, sql.ErrNoRows) {
 		return errWorkspaceAdmin
 	}
@@ -399,12 +344,12 @@ func (d *workspaceDirectory) setMemberAs(ctx context.Context, account, user int6
 			} else if change.Before == nil {
 				action = "membership_added"
 				var label string
-				err := tx.QueryRowContext(ctx, d.bind(`SELECT label_id FROM {defaultLabel} WHERE account_id=?`), account).Scan(&label)
+				err := d.gql(`query { workspace_default_labels(where: {account_id: {eq: $v1}}) { label_id } }`).Row(ctx, tx, account).Scan(&label)
 				if err != nil && !errors.Is(err, sql.ErrNoRows) {
 					return err
 				}
 				if label != "" {
-					if _, err := tx.ExecContext(ctx, d.bind(`INSERT INTO {assign}(account_id,membership_id,label_id) VALUES (?,?,?)`), account, member, label); err != nil {
+					if _, err := d.gql(`mutation { workspace_label_assignments(insert: {account_id: $v1, membership_id: $v2, label_id: $v3}) { affected_rows } }`).Exec(ctx, tx, account, member, label); err != nil {
 						return err
 					}
 					changes = append(changes, accessChange{Resource: "label_assignment", Key: change.Key, After: map[string]any{"membership_id": change.Key, "label_id": label}})
@@ -423,7 +368,7 @@ func (d *workspaceDirectory) changeMembership(ctx context.Context, tx *sql.Tx, a
 	var change accessChange
 	var previousRole string
 	var membership int64
-	err := tx.QueryRowContext(ctx, d.bind(`SELECT id,role FROM {members} WHERE user_id=? AND account_id=? AND active=1`),
+	err := d.gql(`query { workspace_members(where: {user_id: {eq: $v1}, account_id: {eq: $v2}, active: {eq: 1}}) { id role } }`).Row(ctx, tx,
 		user, account).Scan(&membership, &previousRole)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return 0, change, err
@@ -432,29 +377,34 @@ func (d *workspaceDirectory) changeMembership(ctx context.Context, tx *sql.Tx, a
 		return membership, change, nil
 	}
 	if previousRole == "admin" {
-		if _, err := tx.ExecContext(ctx, d.bind(`DELETE FROM {invites} WHERE account_id=? AND issuer_membership_id=?`), account, membership); err != nil {
+		if _, err := d.gql(`mutation { workspace_invites(where: {account_id: {eq: $v1}, issuer_membership_id: {eq: $v2}}, delete: true) { affected_rows } }`).Exec(ctx, tx, account, membership); err != nil {
 			return 0, change, err
 		}
 	}
 	if role == "" {
-		if _, err := tx.ExecContext(ctx, d.bind(`UPDATE {members} SET active=NULL WHERE id=? AND account_id=?`), membership, account); err != nil {
+		if _, err := d.gql(`mutation { workspace_members(where: {id: {eq: $v1}, account_id: {eq: $v2}}, update: {active: null}) { affected_rows } }`).Exec(ctx, tx, membership, account); err != nil {
 			return 0, change, err
 		}
-		for _, table := range []string{"assign", "teamGrants"} {
-			if _, err := tx.ExecContext(ctx, d.bind("DELETE FROM {"+table+"} WHERE account_id=? AND membership_id=?"), account, membership); err != nil {
+		for _, table := range []string{"workspace_label_assignments", "workspace_team_grants"} {
+			if _, err := d.gql(`mutation { `+table+`(where: {account_id: {eq: $v1}, membership_id: {eq: $v2}}, delete: true) { affected_rows } }`).Exec(ctx, tx, account, membership); err != nil {
 				return 0, change, err
 			}
 		}
 	} else if membership != 0 {
-		if _, err := tx.ExecContext(ctx, d.bind(`UPDATE {members} SET role=? WHERE id=? AND account_id=?`), role, membership, account); err != nil {
+		if _, err := d.gql(`mutation { workspace_members(where: {id: {eq: $v2}, account_id: {eq: $v3}}, update: {role: $v1}) { affected_rows } }`).Exec(ctx, tx, role, membership, account); err != nil {
 			return 0, change, err
 		}
 	} else {
-		if err := d.insertOnce(ctx, tx, `INSERT INTO {members}(user_id, account_id, role, active)
-   SELECT u.id, a.id, ?, 1 FROM {users} u CROSS JOIN {accounts} a WHERE u.id=? AND a.id=?`, "user_id,account_id,active", role, user, account); err != nil {
+		if _, err := d.gql(`mutation { workspace_members(
+    insert: {user_id: {col: "u.id"}, account_id: {col: "a.id"}, role: $v1, active: 1},
+    from: {table: workspace_users, as: u,
+    join: [{table: workspace_accounts, as: a, kind: cross}],
+    where: {u: {id: {eq: $v2}}, a: {id: {eq: $v3}}}},
+    on_conflict: {columns: [user_id,account_id,active], action: ignore}
+  ) { affected_rows } }`).Exec(ctx, tx, role, user, account); err != nil {
 			return 0, change, err
 		}
-		if err := tx.QueryRowContext(ctx, d.bind(`SELECT id FROM {members} WHERE user_id=? AND account_id=? AND active=1`), user, account).Scan(&membership); err != nil {
+		if err := d.gql(`query { workspace_members(where: {user_id: {eq: $v1}, account_id: {eq: $v2}, active: {eq: 1}}) { id } }`).Row(ctx, tx, user, account).Scan(&membership); err != nil {
 			return 0, change, err
 		}
 	}
@@ -557,10 +507,11 @@ func (d *workspaceDirectory) grant(ctx context.Context, owner, account string) (
 		return g, sql.ErrNoRows
 	}
 	g.member.ID, g.member.MembershipID = aid, mid
-	err := d.db.QueryRowContext(ctx, d.bind(`
-		SELECT u.id, u.credential_key, u.local_id, m.role
-		FROM {members} m JOIN {users} u ON m.user_id=u.id
-		WHERE m.id=? AND m.account_id=? AND m.active=1`), mid, aid).Scan(
+	err := d.gql(`query { workspace_members(
+    as: m,
+    join: [{table: workspace_users, as: u, kind: inner, on: {m: {user_id: {eq: {col: "u.id"}}}}}],
+    where: {m: {id: {eq: $v1}, account_id: {eq: $v2}, active: {eq: 1}}}
+  ) { id(from: u) credential_key(from: u) local_id(from: u) role(from: m) } }`).Row(ctx, d.db, mid, aid).Scan(
 		&g.principal.id, &g.principal.key, &g.principal.localID, &g.member.Role)
 	return g, err
 }
@@ -621,9 +572,11 @@ func (s *graphjinService) localRecipient(ctx context.Context, email string) (*lo
 	p := s.localPrincipal(person)
 	var member workspaceMembership
 	member.ID, _ = positiveWorkspaceID(workAccountID(ctx))
-	err = s.workspaceDirectory.db.QueryRowContext(ctx, s.workspaceDirectory.bind(`SELECT m.id, m.role
-		FROM {members} m JOIN {users} u ON u.id=m.user_id
-		WHERE u.credential_key=? AND m.account_id=? AND m.active=1`),
+	err = s.workspaceDirectory.gql(`query { workspace_members(
+    as: m,
+    join: [{table: workspace_users, as: u, kind: inner, on: {u: {id: {eq: {col: "m.user_id"}}}}}],
+    where: {u: {credential_key: {eq: $v1}}, m: {account_id: {eq: $v2}, active: {eq: 1}}}
+  ) { id(from: m) role(from: m) } }`).Row(ctx, s.workspaceDirectory.db,
 		p.key, workAccountID(ctx)).Scan(&member.MembershipID, &member.Role)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, "", "", nil

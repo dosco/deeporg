@@ -13,9 +13,13 @@ import (
 var errEOT = errors.New("end of tokens")
 
 const (
-	maxFields        = 1200
+	MaxFields        = 1200
 	maxArgs          = 25
 	maxFragmentDepth = 100
+
+	// The parser reserves the last argument slot for the closing token.
+	MaxArguments     = maxArgs - 1
+	MaxFragmentDepth = maxFragmentDepth
 )
 
 type ParserType int8
@@ -472,8 +476,8 @@ func (p *Parser) parseFields(fields []Field) ([]Field, error) {
 			}
 		}
 
-		if len(fields) >= maxFields {
-			return nil, fmt.Errorf("too many fields (max %d)", maxFields)
+		if len(fields) >= MaxFields {
+			return nil, fmt.Errorf("too many fields (max %d)", MaxFields)
 		}
 
 		isFrag := false
@@ -567,48 +571,7 @@ func (p *Parser) parseFragmentFields(st *Stack, fields []Field) ([]Field, error)
 			return nil, err
 		}
 
-		ff := fr.Fields
-
-		n := int32(len(fields))
-		if len(fields)+len(ff) > maxFields {
-			return nil, fmt.Errorf("too many fields (max %d)", maxFields)
-		}
-		fields = append(fields, ff...)
-
-		for i := 0; i < len(ff); i++ {
-			k := (n + int32(i))
-			f := &fields[k]
-			f.ID = int32(k)
-
-			// Nothing to do here if fields was originally empty
-			if n != 0 {
-				// If this is the top-level, point the parent to the parent of the
-				// previous field.
-				if f.ParentID == -1 {
-					if pid != -1 {
-						f.ParentID = pid
-						fields[pid].Children = append(fields[pid].Children, f.ID)
-					}
-
-					// Update all the other parents id's by our new place in this new array
-				} else {
-					f.ParentID += n
-				}
-			}
-
-			// Copy over children since fields append is not a deep copy
-			f.Children = make([]int32, len(f.Children))
-			copy(f.Children, ff[i].Children)
-
-			// Copy over args since args append is not a deep copy
-			f.Args = make([]Arg, len(f.Args))
-			copy(f.Args, ff[i].Args)
-
-			// Update all the children which is needed.
-			for j := range f.Children {
-				f.Children[j] += n
-			}
-		}
+		return AppendFragment(fields, pid, fr)
 	}
 
 	return fields, nil

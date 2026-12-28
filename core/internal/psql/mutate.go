@@ -325,7 +325,14 @@ func (c *compilerContext) compileLinearMutation() {
 		}
 
 		switch m.Type {
-		case qcode.MTInsert:
+		case qcode.MTInsert, qcode.MTUpsert:
+			if m.Type == qcode.MTUpsert {
+				d, ok := c.dialect.(dialect.LinearUpsertDialect)
+				if !ok || !d.SupportsLinearUpsert() {
+					c.SetError(fmt.Errorf("upsert is not supported by the %s mutation compiler", c.dialect.Name()))
+					return
+				}
+			}
 			c.dialect.RenderLinearInsert(c, &m, c.qc, vName, renderColVal)
 		case qcode.MTUpdate:
 			renderWhere := func() {

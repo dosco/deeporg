@@ -16,6 +16,7 @@ import (
 	ax "github.com/ax-llm/ax/packages/go"
 	gjagent "github.com/dosco/graphjin/agent/v4"
 	"github.com/dosco/graphjin/core/v4"
+	"github.com/dosco/graphjin/core/v4/gql"
 )
 
 const reviewListQuery = `query {gj_review { id title direction kind status actions detail version thread_id created_at expires_at }}`
@@ -386,7 +387,8 @@ func TestHumanReviewFreshRanking(t *testing.T) {
 		t.Fatal(err)
 	}
 	q, _ = s.loadReview(ctx, cmd.ID)
-	messages, err := s.internalStoreRows(ctx, "messages", `where:{run_id:{eq:$run},role:{eq:"assistant"}}`, "status content response_json", map[string]any{"run": q.resumeRun()})
+	messages, err := s.internalStoreRows(ctx, s.storeQuery("messages", "status content response_json").
+		Where(gql.Eq("run_id", q.resumeRun()), gql.Eq("role", "assistant")))
 	if err != nil || len(messages) != 1 || q.Status != reviewDone {
 		t.Fatalf("%+v %+v %v", q, messages, err)
 	}
@@ -592,7 +594,7 @@ func TestHumanReviewInterruptedContinuation(t *testing.T) {
 				t.Fatalf("claim %q, status %q, lost runs %d; want claim %q, status %q, no lost runs", got, q.Status, n, wantClaim, wantState)
 			}
 			if wantState == reviewDone {
-				messages, err := s.internalStoreRows(ctx, "messages", `where:{run_id:{eq:$run}}`, "status", map[string]any{"run": run})
+				messages, err := s.internalStoreRows(ctx, s.storeQuery("messages", "status").Where(gql.Eq("run_id", run)))
 				if err != nil || len(messages) != 1 || stringMapValue(messages[0], "status") != gjagent.StatusAnswered {
 					t.Fatalf("unexpected messages %v: %v", messages, err)
 				}
@@ -662,7 +664,8 @@ func TestHumanReviewConcurrentContinue(t *testing.T) {
 	if err != nil || q.Status != reviewDone || q.Attempt != 1 {
 		t.Fatalf("continuation: %+v, %v", q, err)
 	}
-	rows, err := s.internalStoreRows(owner, "messages", `where:{thread_id:{eq:$thread},role:{eq:"assistant"},status:{eq:"answered"}}`, "run_id content", map[string]any{"thread": q.Thread})
+	rows, err := s.internalStoreRows(owner, s.storeQuery("messages", "run_id content").
+		Where(gql.Eq("thread_id", q.Thread), gql.Eq("role", "assistant"), gql.Eq("status", "answered")))
 	if err != nil || len(rows) != 1 || stringMapValue(rows[0], "run_id") != q.resumeRun() || stringMapValue(rows[0], "content") != runner.resp.Answer {
 		t.Fatalf("expected exactly one stored answer, got %v, %v", rows, err)
 	}

@@ -10,6 +10,8 @@ import (
 	"time"
 
 	gjagent "github.com/dosco/graphjin/agent/v4"
+
+	"github.com/dosco/graphjin/core/v4/gql"
 )
 
 // One compare-and-set per team and normalized metric. Endorsements point
@@ -63,32 +65,18 @@ type metricReview struct {
 
 var errPublicationChanged = errors.New("The definition or its support changed. Refresh before deciding")
 
-func metricPublicationDDL(dbType, schema string) []string {
-	table := artifactTableName(dbType, schema, "metric_publications")
-	create := "CREATE TABLE IF NOT EXISTS " + table + ` (
-		id VARCHAR(64) PRIMARY KEY, team_scope VARCHAR(64) NOT NULL,
-		term VARCHAR(64) NOT NULL, initials VARCHAR(64) NOT NULL,
-		version VARCHAR(64) NOT NULL, document TEXT NOT NULL`
-	if dbType == "mysql" || dbType == "mariadb" {
-		return []string{create + ", INDEX (team_scope, term), INDEX (team_scope, initials))"}
-	}
-	return []string{create + ")",
-		"CREATE INDEX IF NOT EXISTS idx_publication_term ON " + table + " (team_scope, term)",
-		"CREATE INDEX IF NOT EXISTS idx_publication_initials ON " + table + " (team_scope, initials)"}
-}
-
 func publicationKey(scope, name string) string { return hashString(scope + metricKey(name)) }
 
 func (s *graphjinService) metricPublications(ctx context.Context, ns string, teams []string, subject string) ([]metricPublication, error) {
 	if len(teams) == 0 {
 		return nil, nil
 	}
-	byScope, args, vars := metricScopeFilter(ctx, ns, teams, subject)
-	return s.readPublications(ctx, byScope, args, vars)
+	byScope, filter := metricScopeFilter(ctx, ns, teams, subject)
+	return s.readPublications(ctx, byScope, filter)
 }
 
-func (s *graphjinService) readPublications(ctx context.Context, byScope map[string]string, args string, vars map[string]any) ([]metricPublication, error) {
-	rows, err := s.internalStoreAllRows(ctx, "metric_publications", args, "id team_scope version document", vars)
+func (s *graphjinService) readPublications(ctx context.Context, byScope map[string]string, filter gql.Predicate) ([]metricPublication, error) {
+	rows, err := s.internalStoreAllRows(ctx, s.storeQuery("metric_publications", "id team_scope version document").Where(filter))
 	if err != nil {
 		return nil, fmt.Errorf("read team definitions: %w", err)
 	}
@@ -125,25 +113,25 @@ func (s *graphjinService) writePublication(ctx context.Context, scope string, p 
 	if !ok {
 		return "", errMetricDisabled
 	}
-	table := artifactTableName(kind, s.conf().Core.EffectiveArtifactsConfig().Schema, "metric_publications")
-	arg := func(i int) string { return taskVerifySQLPlaceholder(kind, i) }
 	key, version := publicationKey(scope, p.Name), taskRandomHex()
 	doc, err := json.Marshal(p)
 	if err != nil {
 		return "", err
 	}
 	if p.version == "" {
-		query := fmt.Sprintf("INSERT INTO %s (id,team_scope,term,initials,version,document) VALUES (%s,%s,%s,%s,%s,%s)", table, arg(1), arg(2), arg(3), arg(4), arg(5), arg(6))
-		_, err = s.internalStoreExec(ctx, db, kind, query, key, scope, metricKey(p.Name), metricDefinition{Name: p.Name}.initials(), version, string(doc))
+		err = s.insertStoreRow(ctx, "metric_publications", map[string]any{
+			"id": key, "team_scope": scope, "term": metricKey(p.Name),
+			"initials": metricDefinition{Name: p.Name}.initials(), "version": version, "document": string(doc),
+		})
 		if err != nil {
-			rows, readErr := s.internalStoreRows(ctx, "metric_publications", `where: {id: {eq: $id}}, limit: 1`, "id", map[string]any{"id": key})
+			rows, readErr := s.internalStoreRows(ctx, s.storeQuery("metric_publications", "id").Where(gql.Eq("id", key)).Limit(1))
 			if readErr == nil && len(rows) != 0 {
 				return "", errPublicationChanged
 			}
 			return "", fmt.Errorf("insert team definition: %w", err)
 		}
 	} else {
-		query := fmt.Sprintf("UPDATE %s SET version=%s, document=%s WHERE id=%s AND version=%s", table, arg(1), arg(2), arg(3), arg(4))
+		query := `mutation { metric_publications(where: {id: {eq: $v3}, version: {eq: $v4}}, update: {version: $v1, document: $v2}) { affected_rows } }`
 		res, err := s.internalStoreExec(ctx, db, kind, query, version, string(doc), key, p.version)
 		if err != nil {
 			return "", fmt.Errorf("update team definition: %w", err)

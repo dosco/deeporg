@@ -14,6 +14,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -22,6 +23,7 @@ import (
 	"time"
 
 	"github.com/dosco/graphjin/core/v4"
+	"github.com/go-sql-driver/mysql"
 	"gopkg.in/yaml.v3"
 )
 
@@ -30,8 +32,7 @@ import (
 // document read from the store says everything else.
 //
 // The document sits in the store's keyed table beside the accounts. That
-// table is read with plain SQL, before there is a config to start the engine
-// from, and is never reachable through GraphQL.
+// table is private and must be available before loading any user configuration.
 
 const (
 	storedConfigKind = "config"
@@ -66,7 +67,7 @@ type storedConfigRecord struct {
 }
 
 // SetStore names where a start-config install keeps its store, a file or a
-// Postgres address, and the key its stored configuration is encrypted with.
+// database URL, and the key its stored configuration is encrypted with.
 func (c *Config) SetStore(path, sealKey string) {
 	if c != nil {
 		c.storePath = strings.TrimSpace(path)
@@ -313,44 +314,73 @@ func StoreIsPostgres(store string) bool {
 // server, so a wrong address is reported and not waited on.
 const storeConnectTimeout = 10 * time.Second
 
-// openStorePostgres connects to the Postgres database a store is kept in.
-func openStorePostgres(store string) (*sql.DB, error) {
-	dbConf := core.DatabaseConfig{Type: "postgres", ConnString: strings.TrimSpace(store)}
-	conf := configuredDatabaseServiceConfig("postgres", dbConf)
+// StoreIsRemote distinguishes server URLs from local SQLite paths.
+func StoreIsRemote(store string) bool { return storeDialect(store) != "sqlite" }
+
+func storeDialect(store string) string {
+	if StoreIsPostgres(store) {
+		return "postgres"
+	}
+	scheme, _, ok := strings.Cut(strings.ToLower(strings.TrimSpace(store)), "://")
+	if ok && (scheme == "mysql" || scheme == "mariadb") {
+		return scheme
+	}
+	return "sqlite"
+}
+
+// Construct a connector instead of concatenating decoded credentials into a DSN.
+// Only accept installation options we understand. No driver session SQL or
+// multi-statement settings can enter through the URL.
+func mysqlStoreConfig(store string) (*mysql.Config, error) {
+	u, err := url.Parse(strings.TrimSpace(store))
+	if err != nil || u.Hostname() == "" || u.User.Username() == "" || u.Fragment != "" || len(u.Path) < 2 || strings.Contains(u.Path[1:], "/") {
+		return nil, errors.New("expected a MySQL or MariaDB store URL with username, host and database")
+	}
+	port := u.Port()
+	if port == "" {
+		port = "3306"
+	}
+	m := mysql.NewConfig()
+	m.User = u.User.Username()
+	m.Passwd, _ = u.User.Password()
+	m.Net = "tcp"
+	m.Addr = net.JoinHostPort(u.Hostname(), port)
+	m.DBName = u.Path[1:]
+	m.Timeout = storeConnectTimeout
+	m.TLSConfig = "true"
+	opts, err := url.ParseQuery(u.RawQuery)
+	if err != nil {
+		return nil, errors.New("invalid installation store options")
+	}
+	for key, vals := range opts {
+		if key != "tls" || len(vals) != 1 || (vals[0] != "true" && vals[0] != "false") {
+			return nil, errors.New("supported MySQL and MariaDB store options are tls=true or tls=false")
+		}
+		m.TLSConfig = vals[0]
+	}
+	return m, nil
+}
+
+func openRemoteStore(store string) (*sql.DB, error) {
+	kind := storeDialect(store)
+	settings := core.DatabaseConfig{Type: kind, ConnString: strings.TrimSpace(store), PoolSize: 4}
+	conf := configuredDatabaseServiceConfig(kind, settings)
+	if kind == "mysql" || kind == "mariadb" {
+		cfg, err := mysqlStoreConfig(store)
+		if err != nil {
+			return nil, err
+		}
+		connector, err := mysql.NewConnector(cfg)
+		if err != nil {
+			return nil, err
+		}
+		return connectConfiguredDatabase(&dbConf{connector: connector}, conf.DB, storeConnectTimeout)
+	}
 	driver, err := initDBDriver(conf, false, false)
 	if err != nil {
 		return nil, err
 	}
 	return connectConfiguredDatabase(driver, conf.DB, storeConnectTimeout)
-}
-
-// storeTablesLockKey names the lock copies take while they create or change
-// the store's tables. Any number will do as long as every copy uses it.
-const storeTablesLockKey = 0x64656570_6f7267 // "deeporg"
-
-// lockStoreTables makes copies of a server take turns creating the store's
-// tables. Postgres does not let two sessions create the same schema or table
-// at the same moment, even with IF NOT EXISTS: the one that loses fails, and
-// a copy starting beside another on an empty store would stop there. The lock
-// is held on a connection of its own until unlock is called. A file store has
-// one process and needs no lock.
-func lockStoreTables(ctx context.Context, db *sql.DB, dbType string) (unlock func(), err error) {
-	if dbType != "postgres" {
-		return func() {}, nil
-	}
-	conn, err := db.Conn(ctx)
-	if err != nil {
-		return nil, err
-	}
-	if _, err := conn.ExecContext(ctx, `SELECT pg_advisory_lock($1)`, int64(storeTablesLockKey)); err != nil {
-		conn.Close() //nolint:errcheck
-		return nil, err
-	}
-	return func() {
-		// Closing the connection would release it too; say so plainly.
-		conn.ExecContext(context.Background(), `SELECT pg_advisory_unlock($1)`, int64(storeTablesLockKey)) //nolint:errcheck
-		conn.Close()                                                                                       //nolint:errcheck
-	}, nil
 }
 
 // ensureStoreSchema avoids CREATE SCHEMA IF NOT EXISTS on every startup.
@@ -370,26 +400,26 @@ func ensureStoreSchema(ctx context.Context, db *sql.DB, dbType, schema string) e
 	if exists {
 		return nil
 	}
-	_, err := db.ExecContext(ctx, fmt.Sprintf(`CREATE SCHEMA IF NOT EXISTS %s`, quotePGIdent(schema)))
+	_, err := db.ExecContext(ctx, core.StoreSchemaDDL(schema))
 	return err
 }
 
 // storeAddressForError is a store setting with any password taken out, for a
 // message someone will read.
 func storeAddressForError(store string) string {
-	if !StoreIsPostgres(store) {
+	if !StoreIsRemote(store) {
 		return store
 	}
 	u, err := url.Parse(strings.TrimSpace(store))
 	if err != nil || u.Host == "" {
-		return "the Postgres store"
+		return "the installation store"
 	}
-	return "the Postgres store at " + u.Host + u.Path
+	return "the " + storeDialect(store) + " store at " + u.Host + u.Path
 }
 
 // openStoreSettings opens the store directly, for the short reads and writes
 // that happen before the server starts and for the commands that work on a
-// store. store is a file path or a Postgres address. A file store allows one
+// store. store is a file path or a database URL. A file store allows one
 // connection, so the caller must call done before the server opens it.
 func openStoreSettings(ctx context.Context, store string) (*sqlAuthStore, func(), error) {
 	store = strings.TrimSpace(store)
@@ -401,13 +431,16 @@ func openStoreSettings(ctx context.Context, store string) (*sqlAuthStore, func()
 	const schema = defaultStoreSchema
 	dbType := "sqlite"
 	var db *sql.DB
-	if StoreIsPostgres(store) {
-		dbType = "postgres"
+	if StoreIsRemote(store) {
+		dbType = storeDialect(store)
 		var err error
-		if db, err = openStorePostgres(store); err != nil {
+		if db, err = openRemoteStore(store); err != nil {
 			return nil, nil, fmt.Errorf("could not connect to %s: %s", storeAddressForError(store), redactRuntimeError(err))
 		}
 	} else {
+		if strings.Contains(store, "://") {
+			return nil, nil, errors.New("unsupported installation store scheme")
+		}
 		path := store
 		if !filepath.IsAbs(path) {
 			abs, err := filepath.Abs(path)
@@ -439,31 +472,11 @@ func openStoreSettings(ctx context.Context, store string) (*sqlAuthStore, func()
 }
 
 func initSQLAuthStore(ctx context.Context, db *sql.DB, dbType, schema, where string) (*sqlAuthStore, error) {
-	unlock, err := lockStoreTables(ctx, db, dbType)
-	if err != nil {
-		return nil, fmt.Errorf("store %s: %s", where, redactRuntimeError(err))
-	}
-	defer unlock()
-	dir := workspaceDirectory{db: db, dbType: dbType, schema: schema}
-	if err := dir.checkFormat(ctx); err != nil {
-		return nil, fmt.Errorf("store %s: %w", where, err)
-	}
-	if err := ensureStoreSchema(ctx, db, dbType, schema); err != nil {
-		return nil, fmt.Errorf("store %s: %s", where, redactRuntimeError(err))
-	}
-	for _, stmt := range authStoreDDL(dbType, schema) {
-		if _, err := db.ExecContext(ctx, stmt); err != nil {
-			return nil, fmt.Errorf("store %s: %s", where, redactRuntimeError(err))
+	if err := migrateStore(ctx, db, dbType, schema, "auth", "config"); err != nil {
+		if errors.Is(err, errWorkspaceFormat) {
+			return nil, fmt.Errorf("store %s: %w", where, errWorkspaceFormat)
 		}
-	}
-	if err := migrateAuthStoreSchema(ctx, db, dbType, schema); err != nil {
 		return nil, fmt.Errorf("store %s: %s", where, redactRuntimeError(err))
-	}
-	if err := createCompilerRules(ctx, db, dbType, schema); err != nil {
-		return nil, err
-	}
-	if err := createStoredSources(ctx, db, dbType, schema); err != nil {
-		return nil, err
 	}
 	return newSQLAuthStore(db, dbType, schema), nil
 }

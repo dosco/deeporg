@@ -12,6 +12,7 @@ import (
 
 	gjagent "github.com/dosco/graphjin/agent/v4"
 	"github.com/dosco/graphjin/core/v4"
+	"github.com/dosco/graphjin/core/v4/gql"
 	"github.com/dosco/graphjin/core/v4/sourcecap"
 )
 
@@ -148,8 +149,9 @@ func TestRejectedOrExpiredApprovalChangesNothing(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := svc.internalStoreMutationRows(ctx, "approvals", `where: { id: { eq: $id } }, update: $input`, "id",
-		map[string]any{"id": expired.ID, "input": map[string]any{"expires_at": "2000-01-01T00:00:00Z"}}); err != nil {
+	if _, err := svc.internalStoreRows(ctx, svc.storeQuery("approvals", "id").
+		Where(gql.Eq("id", expired.ID)).
+		Update(map[string]any{"expires_at": "2000-01-01T00:00:00Z"})); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := svc.decideApproval(ctx, expired.ID, "approve", expired.Hash); err == nil || !strings.Contains(err.Error(), "expired") {

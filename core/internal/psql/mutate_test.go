@@ -165,3 +165,17 @@ func TestSQLInsertRequiresColumns(t *testing.T) {
 		}
 	}
 }
+
+// An unsupported upsert must never compile into just the result SELECT.
+func TestLinearUpsertRequiresRenderer(t *testing.T) {
+	qc, err := qcompile.Compile([]byte(`mutation { products(upsert: {id: 3,name: "new"},where:{id:{eq:3}}){id} }`), nil, "admin", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, db := range []string{"mysql", "mariadb", "oracle", "mssql", "snowflake"} {
+		_, _, err := psql.NewCompiler(psql.Config{DBType: db}).CompileEx(qc)
+		if err == nil || !strings.Contains(err.Error(), "upsert") {
+			t.Errorf("%s: expected explicit upsert error, got %v", db, err)
+		}
+	}
+}

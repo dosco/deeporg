@@ -8,6 +8,8 @@ import (
 	"time"
 
 	gjagent "github.com/dosco/graphjin/agent/v4"
+
+	"github.com/dosco/graphjin/core/v4/gql"
 )
 
 type reviewAnswerKey struct{}
@@ -206,9 +208,9 @@ func (s *graphjinService) finishReview(ctx context.Context, q *humanReview, stat
 // The assistant message commits before the run and review finish. Treat that
 // message as authoritative even if the replica stopped between those writes.
 func (s *graphjinService) hasReviewAnswer(ctx context.Context, threadID, runID string) (bool, error) {
-	rows, err := s.internalStoreRows(ctx, "messages",
-		`where:{thread_id:{eq:$thread},run_id:{eq:$run},role:{eq:"assistant"},status:{eq:$status}},limit:1`,
-		"id", map[string]any{"thread": threadID, "run": runID, "status": gjagent.StatusAnswered})
+	rows, err := s.internalStoreRows(ctx, s.storeQuery("messages", "id").
+		Where(gql.Eq("thread_id", threadID), gql.Eq("run_id", runID), gql.Eq("role", "assistant"), gql.Eq("status", gjagent.StatusAnswered)).
+		Limit(1))
 	return len(rows) != 0, err
 }
 
@@ -248,7 +250,7 @@ func (s *graphjinService) sweepReviews(ctx context.Context, now time.Time) error
 	if s.conf().artifactSourceReadOnly() {
 		return nil
 	}
-	rows, err := s.readReviews(ctx, `where:{state:{in:["draft","needs_review","needs_context","running"]}}`, nil)
+	rows, err := s.readReviews(ctx, gql.In("state", []string{"draft", "needs_review", "needs_context", "running"}))
 	if err != nil {
 		return err
 	}

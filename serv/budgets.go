@@ -4,11 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"strings"
 	"sync/atomic"
 	"time"
 
 	gjagent "github.com/dosco/graphjin/agent/v4"
+
+	"github.com/dosco/graphjin/core/v4/gql"
 )
 
 // Budgets cap model usage over a rolling 24 hours: per person (their own runs
@@ -112,14 +113,12 @@ func (s *graphjinService) usageScope(ctx context.Context) usageScope {
 func (s *graphjinService) checkBudget(ctx context.Context, scope usageScope) (gjagent.Response, bool) {
 	userCap, routineCap := s.budgetCaps()
 	since := notificationTime(time.Now().Add(-budgetWindow))
-	used, err := s.usageSince(ctx, `or: [{ owner_id: { eq: $person } }, { delegated_by: { eq: $person } }], created_at: { gt: $since }`,
-		map[string]any{"person": scope.person, "since": since})
+	used, err := s.usageSince(ctx, gql.Or(gql.Eq("owner_id", scope.person), gql.Eq("delegated_by", scope.person)), gql.Gt("created_at", since))
 	if err == nil && used >= userCap {
 		return s.budgetRefusal(ctx, scope, "user", used, userCap), true
 	}
 	if runOriginFrom(ctx).WatchID != "" {
-		used, err := s.usageSince(ctx, `ref: { eq: $ref }, kind: { in: ["routine", "continuation"] }, created_at: { gt: $since }`,
-			map[string]any{"ref": scope.ref, "since": since})
+		used, err := s.usageSince(ctx, gql.Eq("ref", scope.ref), gql.In("kind", []string{"routine", "continuation"}), gql.Gt("created_at", since))
 		if err == nil && used >= routineCap {
 			return s.budgetRefusal(ctx, scope, "routine", used, routineCap), true
 		}
@@ -130,17 +129,16 @@ func (s *graphjinService) checkBudget(ctx context.Context, scope usageScope) (gj
 }
 
 // usageSince sums tokens in the ledger in the store, not in Go.
-func (s *graphjinService) usageSince(ctx context.Context, where string, vars map[string]any) (int64, error) {
-	root, schema, ok := s.internalStoreRoot("agent_usage")
-	if !ok {
+func (s *graphjinService) usageSince(ctx context.Context, filters ...gql.Predicate) (int64, error) {
+	query := s.storeQuery("agent_usage", "sum_tokens_in sum_tokens_out").Where(filters...)
+	if query.TableName() == "" {
 		return 0, fmt.Errorf("agent usage ledger is not available")
 	}
-	field := internalStoreQueryField(root, schema, "where: { "+where+" }")
-	out, err := s.internalStoreGraphQL(ctx, fmt.Sprintf("query { %s { sum_tokens_in sum_tokens_out } }", field), vars)
+	out, err := s.internalStoreResult(ctx, query)
 	if err != nil {
 		return 0, err
 	}
-	return aggregateSum(out[root], "sum_tokens_in") + aggregateSum(out[root], "sum_tokens_out"), nil
+	return aggregateSum(out, "sum_tokens_in") + aggregateSum(out, "sum_tokens_out"), nil
 }
 
 func aggregateSum(raw json.RawMessage, field string) int64 {
@@ -199,45 +197,12 @@ func (s *graphjinService) recordUsage(ctx context.Context, scope usageScope, res
 	if scope.delegatedBy != "" {
 		input["run_as_id"] = scope.identity
 	}
-	if _, err := s.internalStoreMutationRows(ctx, "agent_usage", `insert: $input`, "id", map[string]any{"input": input}); err != nil && s.log != nil {
+	if _, err := s.internalStoreRows(ctx, s.storeQuery("agent_usage", "id").Insert(input)); err != nil && s.log != nil {
 		s.log.Warnf("agent usage ledger: %v", err)
 	}
 	if last := lastUsagePrune.Load(); now.Unix()-last >= 60 && lastUsagePrune.CompareAndSwap(last, now.Unix()) {
-		_, _ = s.internalStoreMutationRows(ctx, "agent_usage", `where: { created_at: { lt: $cutoff } }, delete: true`, "id",
-			map[string]any{"cutoff": notificationTime(now.Add(-usageRetention))})
+		_, _ = s.internalStoreRows(ctx, s.storeQuery("agent_usage", "id").
+			Where(gql.Lt("created_at", notificationTime(now.Add(-usageRetention)))).
+			Delete())
 	}
-}
-
-func usageDDL(dbType, schema string) []string {
-	table := artifactTableName(dbType, schema, "agent_usage")
-	counter := "BIGINT NOT NULL DEFAULT 0"
-	text := "TEXT NOT NULL DEFAULT ''"
-	switch dbType {
-	case "sqlite":
-		counter = "INTEGER NOT NULL DEFAULT 0"
-	case "mysql", "mariadb":
-		text = "VARCHAR(191) NOT NULL DEFAULT ''"
-	}
-	id := "TEXT PRIMARY KEY"
-	if dbType == "mysql" || dbType == "mariadb" {
-		id = "VARCHAR(191) PRIMARY KEY"
-	}
-	cols := []string{
-		"id " + id, "owner_id " + text, "account_id " + text, "delegated_by " + text, "run_as_id " + text,
-		"kind " + text, "ref " + text, "tokens_in " + counter, "tokens_out " + counter, "llm_calls " + counter, "created_at " + text,
-	}
-	quote := quoteSQLIdent
-	if dbType == "postgres" || dbType == "" {
-		quote = quotePGIdent
-	}
-	stmts := []string{fmt.Sprintf("CREATE TABLE IF NOT EXISTS %s (\n%s\n)", table, strings.Join(cols, ",\n"))}
-	if dbType == "mysql" || dbType == "mariadb" {
-		return []string{fmt.Sprintf("CREATE TABLE IF NOT EXISTS %s (\n%s,\nKEY idx_graphjin_agent_usage_owner (owner_id, created_at),\nKEY idx_graphjin_agent_usage_ref (ref, created_at)\n) DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci", table, strings.Join(cols, ",\n"))}
-	}
-	stmts = append(stmts,
-		fmt.Sprintf(`CREATE INDEX IF NOT EXISTS %s ON %s (owner_id, created_at)`, quote("idx_graphjin_agent_usage_owner"), table),
-		fmt.Sprintf(`CREATE INDEX IF NOT EXISTS %s ON %s (delegated_by, created_at)`, quote("idx_graphjin_agent_usage_delegated"), table),
-		fmt.Sprintf(`CREATE INDEX IF NOT EXISTS %s ON %s (ref, created_at)`, quote("idx_graphjin_agent_usage_ref"), table),
-	)
-	return stmts
 }

@@ -7,6 +7,7 @@ import (
 	"slices"
 
 	"github.com/dosco/graphjin/core/v4"
+	"github.com/dosco/graphjin/core/v4/gql"
 )
 
 // Threads, their messages and their runs are GraphQL roots, so a console or
@@ -93,12 +94,9 @@ func (h threadControlPlane) queryRows(ctx context.Context, root core.ManagedQuer
 	accountID := workAccountID(ctx)
 	// Scope in the store: the caller's rows, narrowed to one thread when the
 	// query names it, so reading a thread never loads every message.
-	scope := map[string]any{}
+	var filters []gql.Predicate
 	if !admin {
-		scope["owner_id"] = map[string]any{"eq": "$owner_id"}
-	}
-	if !admin {
-		scope["account_id"] = map[string]any{"eq": "$thread_account"}
+		filters = append(filters, workOwnerScope(ctx, ownerID))
 	}
 	threadID := stringWhere(root.Where, "thread_id")
 	var (
@@ -118,7 +116,7 @@ func (h threadControlPlane) queryRows(ctx context.Context, root core.ManagedQuer
 		}
 		if id := stringWhere(root.Where, "id"); id != "" {
 			threadID = id
-			scope["id"] = map[string]any{"eq": "$thread_id"}
+			filters = append(filters, gql.Eq("id", id))
 		}
 	case threadMessagesRootTable:
 		table, fields, order, shape = "messages", messageStoreFields, "seq", messageAPIRow
@@ -128,15 +126,15 @@ func (h threadControlPlane) queryRows(ctx context.Context, root core.ManagedQuer
 		return nil, fmt.Errorf("unsupported GraphJin thread root: %s", root.Table)
 	}
 	if threadID != "" && root.Table != threadsRootTable {
-		scope["thread_id"] = map[string]any{"eq": "$thread_id"}
+		filters = append(filters, gql.Eq("thread_id", threadID))
 	}
-	args, vars := threadScopeArgs(scope, ownerID, accountID, threadID)
+	query := s.storeQuery(table, fields).Where(filters...)
 	var rows []map[string]any
 	var err error
 	if order != "" {
-		rows, err = s.internalStoreAllRowsOrdered(ctx, table, args, fields, order, vars)
+		rows, err = s.internalStoreAllRowsOrdered(ctx, query, order)
 	} else {
-		rows, err = s.internalStoreAllRows(ctx, table, args, fields, vars)
+		rows, err = s.internalStoreAllRows(ctx, query)
 	}
 	if err != nil {
 		return nil, err
@@ -152,8 +150,8 @@ func (h threadControlPlane) queryRows(ctx context.Context, root core.ManagedQuer
 			}
 			sources[threadID] = thread
 		} else {
-			protected, err := s.internalStoreAllRows(ctx, "threads", `where:{channel:{eq:$channel}}`, threadStoreFields,
-				map[string]any{"channel": threadChannelNotification})
+			protected, err := s.internalStoreAllRows(ctx, s.storeQuery("threads", threadStoreFields).
+				Where(gql.Eq("channel", threadChannelNotification)))
 			if err != nil {
 				return nil, err
 			}

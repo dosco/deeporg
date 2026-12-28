@@ -67,7 +67,11 @@ func (s *graphjinService) setupDetails(w http.ResponseWriter, r *http.Request, a
 	out := map[string]any{"store_backed": s.storeBacked()}
 	if s.storeBacked() {
 		out["access_revision"] = s.conf().storeVersion
-		rows, err := s.accounts.store.db.QueryContext(ctx, s.accounts.store.q(`SELECT data FROM {t} WHERE kind=? ORDER BY created_at DESC,id DESC LIMIT 25`), installationAccessAuditKind)
+		rows, err := s.accounts.store.gql(`query { auth_sessions(
+    where: {kind: {eq: $v1}},
+    order_by: [{col: "created_at", dir: desc}, {col: "id", dir: desc}],
+    limit: 25
+  ) { data } }`).Query(ctx, s.accounts.store.db, installationAccessAuditKind)
 		if err != nil {
 			writeJSONStatus(w, http.StatusServiceUnavailable, map[string]any{"error": "could not read installation access history"})
 			return

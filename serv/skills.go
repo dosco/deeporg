@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/dosco/graphjin/core/v4"
+	"github.com/dosco/graphjin/core/v4/gql"
 )
 
 // A skill is an artifact kind: a named, reusable instruction a user writes
@@ -143,7 +144,7 @@ func (h artifactControlPlane) upsertSkill(ctx context.Context, root core.Managed
 	var rows []map[string]any
 	var err error
 	if existing == nil {
-		rows, err = s.internalStoreMutationRows(ctx, "artifacts", `insert: $input`, artifactStoreFields, map[string]any{"input": input})
+		rows, err = s.internalStoreRows(ctx, s.storeQuery("artifacts", artifactStoreFields).Insert(input))
 	} else {
 		err = s.updatePublicationRevision(ctx, input, revision-1)
 	}
@@ -209,8 +210,8 @@ func validateSkillText(name, description, content string) error {
 // checkSkillOwnerRules keeps an owner's skill names unique, since the lead
 // loads a skill by name, and caps how many one owner keeps.
 func (s *graphjinService) checkSkillOwnerRules(ctx context.Context, ownerID, id, name string, creating bool) error {
-	rows, err := s.internalStoreAllRows(ctx, "artifacts", `where: { kind: { eq: "skill" }, owner_id: { eq: $owner_id } }`,
-		"id name", map[string]any{"owner_id": ownerID})
+	rows, err := s.internalStoreAllRows(ctx, s.storeQuery("artifacts", "id name").
+		Where(gql.Eq("kind", "skill"), gql.Eq("owner_id", ownerID)))
 	if err != nil {
 		return err
 	}

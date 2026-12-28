@@ -14,6 +14,7 @@ import (
 	gjagent "github.com/dosco/graphjin/agent/v4"
 	"github.com/dosco/graphjin/auth/v4"
 	"github.com/dosco/graphjin/core/v4"
+	"github.com/dosco/graphjin/core/v4/gql"
 )
 
 const (
@@ -144,8 +145,8 @@ func (g mrrGuide) view() (mrrGuideView, error) {
 	}
 	v.Thread = demoMRRThread
 	v.Step = "draft"
-	messages, err := g.s.internalStoreAllRowsOrdered(g.ctx, "messages",
-		`where:{thread_id:{eq:$id}}`, "id run_id role content response_json", "id", map[string]any{"id": demoMRRThread})
+	messages, err := g.s.internalStoreAllRowsOrdered(g.ctx, g.s.storeQuery("messages", "id run_id role content response_json").
+		Where(gql.Eq("thread_id", demoMRRThread)), "id")
 	if err != nil {
 		return v, err
 	}
@@ -245,7 +246,8 @@ func (g mrrGuide) afterReview(v mrrGuideView) (mrrGuideView, error) {
 			return v, errReviewAccess
 		}
 		v.Watch, v.Next = id, stringMapValue(watch, "next_fire_at")
-		receipts, err := g.s.internalStoreAllRowsOrdered(g.ctx, "watch_events", `where:{watch_id:{eq:$id}}`, "id receipt_json created_at delivery_status", "created_at", map[string]any{"id": id})
+		receipts, err := g.s.internalStoreAllRowsOrdered(g.ctx, g.s.storeQuery("watch_events", "id receipt_json created_at delivery_status").
+			Where(gql.Eq("watch_id", id)), "created_at")
 		if err != nil {
 			return v, err
 		}
@@ -258,9 +260,8 @@ func (g mrrGuide) afterReview(v mrrGuideView) (mrrGuideView, error) {
 			switch stringMapValue(receipt, "answer_status") {
 			case gjagent.StatusAnswered:
 				v.ReportThread = stringMapValue(receipt, "thread_id")
-				msg, err := g.s.internalStoreRows(g.ctx, "messages",
-					`where:{thread_id:{eq:$thread},run_id:{eq:$run},role:{eq:"assistant"}}`,
-					"content", map[string]any{"thread": v.ReportThread, "run": receipt["run_id"]})
+				msg, err := g.s.internalStoreRows(g.ctx, g.s.storeQuery("messages", "content").
+					Where(gql.Eq("thread_id", v.ReportThread), gql.Eq("run_id", receipt["run_id"]), gql.Eq("role", "assistant")))
 				if err != nil {
 					return v, err
 				}

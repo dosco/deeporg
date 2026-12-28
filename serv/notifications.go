@@ -13,6 +13,8 @@ import (
 
 	"github.com/dosco/graphjin/auth/v4"
 	"github.com/dosco/graphjin/core/v4"
+	"github.com/dosco/graphjin/core/v4/gql"
+	"github.com/dosco/graphjin/serv/v4/internal/storecols"
 )
 
 // Notifications are how GraphJin reaches a person about something that
@@ -26,8 +28,7 @@ import (
 // stored is logged and never fails the action that posted it.
 
 const (
-	notificationsRootTable  = "gj_notification"
-	notificationStoreFields = `id owner_id account_id delegated_by kind severity title body ref_kind ref_id link dedupe_key seen seen_at created_at`
+	notificationsRootTable = "gj_notification"
 
 	notificationSeverityInfo    = "info"
 	notificationSeverityAction  = "action"
@@ -129,7 +130,7 @@ func (s *graphjinService) storeNotification(ctx context.Context, n notification,
 		"ref_kind": n.RefKind, "ref_id": n.RefID, "link": n.Link, "dedupe_key": n.DedupeKey,
 		"seen": false, "created_at": notificationTime(now),
 	}
-	if _, err := s.internalStoreMutationRows(ctx, "notifications", `insert: $input`, "id", map[string]any{"input": input}); err != nil {
+	if _, err := s.internalStoreRows(ctx, s.storeTable(storecols.Notifications.TableName()).Insert(input).Returning(storecols.Notifications.ID)); err != nil {
 		// A concurrent producer inserted the same id first.
 		if _, rerr := s.notificationForOwner(ctx, id, n.OwnerID, n.AccountID); rerr == nil {
 			return nil
@@ -164,6 +165,12 @@ func notificationAPIRow(row map[string]any) map[string]any {
 
 // notificationForOwner returns the authoritative Inbox reference under its
 // recipient scope. Notification links and previews are display data.
+func (s *graphjinService) notificationQuery() gql.Query {
+	n := storecols.Notifications
+	return s.storeTable(n.TableName()).Select(n.ID, n.OwnerID, n.AccountID, n.DelegatedBy, n.Kind, n.Severity,
+		n.Title, n.Body, n.RefKind, n.RefID, n.Link, n.DedupeKey, n.Seen, n.SeenAt, n.CreatedAt)
+}
+
 func (s *graphjinService) notificationForOwner(ctx context.Context, id, owner, account string) (map[string]any, error) {
 	if id == "" || len(id) > 80 {
 		return nil, errNotificationNotFound
@@ -175,9 +182,10 @@ func (s *graphjinService) notificationForOwnerByIDs(ctx context.Context, ids []s
 	if owner == "" || len(ids) == 0 {
 		return nil, errNotificationNotFound
 	}
-	rows, err := s.internalStoreRows(ctx, "notifications",
-		`where: { `+workOwnerConditions+`, id: { in: $ids } }, limit: 1`, notificationStoreFields,
-		map[string]any{"ids": ids, "owner_id": owner, "work_account": account})
+	n := storecols.Notifications
+	rows, err := s.internalStoreRows(ctx, s.notificationQuery().
+		Where(n.OwnerID.Eq(owner), n.AccountID.Eq(account), n.ID.In(ids)).
+		Limit(1))
 	if err != nil {
 		return nil, err
 	}
@@ -226,22 +234,18 @@ func (s *graphjinService) listNotifications(ctx context.Context, unseenOnly bool
 		limit = notificationListMaxLimit
 	}
 	accountID := workAccountID(ctx)
-	where := workOwnerConditions
-	vars := map[string]any{"owner_id": ownerID, "work_account": accountID}
+	n := storecols.Notifications
+	query := s.notificationQuery().Where(workOwnerScope(ctx, ownerID))
 	if unseenOnly {
-		where += `, seen: { eq: false }`
+		query = query.Where(n.Seen.Eq(false))
 	}
-	if after != "" {
-		where += `, created_at: { gt: $after }`
-		vars["after"] = after
-	}
-	order := "desc"
+	order := n.CreatedAt.Desc()
 	if after != "" {
 		// A stream reads forward from its cursor.
-		order = "asc"
+		query = query.Where(n.CreatedAt.Gt(after))
+		order = n.CreatedAt.Asc()
 	}
-	rows, err := s.internalStoreRows(ctx, "notifications",
-		fmt.Sprintf(`where: { %s }, order_by: { created_at: %s }, limit: %d`, where, order, limit), notificationStoreFields, vars)
+	rows, err := s.internalStoreRows(ctx, query.OrderBy(order).Limit(limit))
 	if err != nil {
 		return nil, err
 	}
@@ -260,17 +264,13 @@ func (s *graphjinService) unseenNotificationCount(ctx context.Context) (int64, e
 	if !ok {
 		return 0, nil
 	}
-	root, schema, ok := s.internalStoreRoot("notifications")
-	if !ok {
-		return 0, nil
-	}
-	field := internalStoreQueryField(root, schema, `where: { `+workOwnerConditions+`, seen: { eq: false } }`)
-	out, err := s.internalStoreGraphQL(ctx, fmt.Sprintf("query { %s { count_id } }", field),
-		map[string]any{"owner_id": ownerID, "work_account": workAccountID(ctx)})
+	n := storecols.Notifications
+	query := s.storeTable(n.TableName()).Select("count_id").Where(workOwnerScope(ctx, ownerID), n.Seen.Eq(false))
+	out, err := s.internalStoreResult(ctx, query)
 	if err != nil {
 		return 0, err
 	}
-	return countFromAggregate(out[root]), nil
+	return countFromAggregate(out), nil
 }
 
 // countFromAggregate reads count_id from an aggregate root, which GraphJin
@@ -291,12 +291,13 @@ func countFromAggregate(raw json.RawMessage) int64 {
 // ids it marks every unseen one seen.
 func (s *graphjinService) setNotificationsSeen(ctx context.Context, ownerID, accountID string, ids []string, seen bool) (int, error) {
 	now := notificationTime(time.Now())
+	n := storecols.Notifications
 	input := map[string]any{"seen": seen, "seen_at": nullableSeenAt(seen, now)}
 	if len(ids) == 0 {
 		// Collect the ids first: an update filtered on seen re-reads its rows
 		// after setting them seen and would report none.
-		unseen, err := s.internalStoreAllRows(ctx, "notifications", `where: { `+workOwnerConditions+`, seen: { eq: false } }`, "id",
-			map[string]any{"owner_id": ownerID, "work_account": accountID})
+		unseen, err := s.internalStoreAllRows(ctx, s.storeTable(n.TableName()).Select(n.ID).
+			Where(n.OwnerID.Eq(ownerID), n.AccountID.Eq(accountID), n.Seen.Eq(false)))
 		if err != nil {
 			return 0, err
 		}
@@ -307,9 +308,9 @@ func (s *graphjinService) setNotificationsSeen(ctx context.Context, ownerID, acc
 			return 0, nil
 		}
 	}
-	rows, err := s.internalStoreMutationRows(ctx, "notifications",
-		`where: { `+workOwnerConditions+`, id: { in: $ids } }, update: $input`, "id",
-		map[string]any{"owner_id": ownerID, "work_account": accountID, "ids": ids, "input": input})
+	rows, err := s.internalStoreRows(ctx, s.storeTable(n.TableName()).Select(n.ID).
+		Where(n.OwnerID.Eq(ownerID), n.AccountID.Eq(accountID), n.ID.In(ids)).
+		Update(input))
 	if err != nil {
 		return 0, err
 	}
@@ -566,73 +567,4 @@ func notificationCursor(v string) string {
 		return ""
 	}
 	return notificationTime(time.UnixMicro(micros))
-}
-
-// --- storage ------------------------------------------------------------------
-
-func notificationDDL(dbType, schema string) []string {
-	table := artifactTableName(dbType, schema, "notifications")
-	switch dbType {
-	case "postgres", "":
-		return []string{
-			fmt.Sprintf(`CREATE TABLE IF NOT EXISTS %s (
-id TEXT PRIMARY KEY,
-owner_id TEXT NOT NULL DEFAULT '',
-account_id TEXT NOT NULL DEFAULT '',
-delegated_by TEXT NOT NULL DEFAULT '',
-kind TEXT NOT NULL DEFAULT '',
-severity TEXT NOT NULL DEFAULT 'info',
-title TEXT NOT NULL DEFAULT '',
-body TEXT NOT NULL DEFAULT '',
-ref_kind TEXT NOT NULL DEFAULT '',
-ref_id TEXT NOT NULL DEFAULT '',
-link TEXT NOT NULL DEFAULT '',
-dedupe_key TEXT NOT NULL DEFAULT '',
-seen BOOLEAN NOT NULL DEFAULT FALSE,
-seen_at TEXT,
-created_at TEXT NOT NULL DEFAULT ''
-)`, table),
-			fmt.Sprintf(`CREATE INDEX IF NOT EXISTS %s ON %s (owner_id, seen, created_at)`, quotePGIdent("idx_graphjin_notifications_owner"), table),
-		}
-	case "mysql", "mariadb":
-		return []string{fmt.Sprintf(`CREATE TABLE IF NOT EXISTS %s (
-id VARCHAR(191) PRIMARY KEY,
-owner_id VARCHAR(191) NOT NULL DEFAULT '',
-account_id VARCHAR(191) NOT NULL DEFAULT '',
-delegated_by VARCHAR(191) NOT NULL DEFAULT '',
-kind VARCHAR(64) NOT NULL DEFAULT '',
-severity VARCHAR(16) NOT NULL DEFAULT 'info',
-title VARCHAR(255) NOT NULL DEFAULT '',
-body TEXT NOT NULL,
-ref_kind VARCHAR(64) NOT NULL DEFAULT '',
-ref_id VARCHAR(191) NOT NULL DEFAULT '',
-link VARCHAR(512) NOT NULL DEFAULT '',
-dedupe_key VARCHAR(512) NOT NULL DEFAULT '',
-seen BOOLEAN NOT NULL DEFAULT FALSE,
-seen_at VARCHAR(64),
-created_at VARCHAR(64) NOT NULL DEFAULT '',
-KEY idx_graphjin_notifications_owner (owner_id, seen, created_at)
-) DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci`, table)}
-	default:
-		return []string{
-			fmt.Sprintf(`CREATE TABLE IF NOT EXISTS %s (
-id TEXT PRIMARY KEY,
-owner_id TEXT NOT NULL DEFAULT '',
-account_id TEXT NOT NULL DEFAULT '',
-delegated_by TEXT NOT NULL DEFAULT '',
-kind TEXT NOT NULL DEFAULT '',
-severity TEXT NOT NULL DEFAULT 'info',
-title TEXT NOT NULL DEFAULT '',
-body TEXT NOT NULL DEFAULT '',
-ref_kind TEXT NOT NULL DEFAULT '',
-ref_id TEXT NOT NULL DEFAULT '',
-link TEXT NOT NULL DEFAULT '',
-dedupe_key TEXT NOT NULL DEFAULT '',
-seen INTEGER NOT NULL DEFAULT 0,
-seen_at TEXT,
-created_at TEXT NOT NULL DEFAULT ''
-)`, table),
-			fmt.Sprintf(`CREATE INDEX IF NOT EXISTS %s ON %s (owner_id, seen, created_at)`, quoteSQLIdent("idx_graphjin_notifications_owner"), table),
-		}
-	}
 }

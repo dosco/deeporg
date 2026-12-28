@@ -13,6 +13,7 @@ import (
 
 	gjagent "github.com/dosco/graphjin/agent/v4"
 	"github.com/dosco/graphjin/core/v4"
+	"github.com/dosco/graphjin/core/v4/gql"
 )
 
 func newSQLiteTaskService(t *testing.T, maxPerOwner, maxEntries int) (*graphjinService, taskControlPlane) {
@@ -112,7 +113,8 @@ func TestTaskControlPlaneLifecycleScopeAndTrail(t *testing.T) {
 	if stored, err := svc.internalTaskStoreRow(ctx, taskID); err != nil || stored != nil {
 		t.Fatalf("task remained after delete: row=%+v err=%v", stored, err)
 	}
-	entries, err := svc.internalStoreAllRows(ctx, "task_entries", `where: { task_id: { eq: $task_id } }`, taskEntryStoreFields, map[string]any{"task_id": taskID})
+	entries, err := svc.internalStoreAllRows(ctx, svc.storeQuery("task_entries", taskEntryStoreFields).
+		Where(gql.Eq("task_id", taskID)))
 	if err != nil || len(entries) != 0 {
 		t.Fatalf("task entries remained after cascade: %+v err=%v", entries, err)
 	}
@@ -142,13 +144,15 @@ func TestTaskAgentTrailDedupesAndWarmStarts(t *testing.T) {
 	}
 	svc.appendTaskTrailEntry(ctx, gjagent.Request{TaskID: taskID}, resp, 125*time.Millisecond, nil)
 	svc.appendTaskTrailEntry(ctx, gjagent.Request{TaskID: taskID}, resp, 125*time.Millisecond, nil)
-	rows, err := svc.internalStoreAllRows(ctx, "task_entries", `where: { task_id: { eq: $task_id }, trace_id: { eq: $trace_id } }`, taskEntryStoreFields, map[string]any{"task_id": taskID, "trace_id": resp.TraceID})
+	rows, err := svc.internalStoreAllRows(ctx, svc.storeQuery("task_entries", taskEntryStoreFields).
+		Where(gql.Eq("task_id", taskID), gql.Eq("trace_id", resp.TraceID)))
 	if err != nil || len(rows) != 1 {
 		t.Fatalf("agent trail trace dedupe rows=%d err=%v: %+v", len(rows), err, rows)
 	}
 	leaky := gjagent.Response{Status: gjagent.StatusError, TraceID: "trace-secret", Errors: []gjagent.ErrorInfo{{Message: "Authorization: Bearer " + secret, Extensions: map[string]any{"code": gjagent.ErrorCodeProviderTimeout, "retryable": true}}}, Actions: []any{map[string]any{"error": "https://provider.test/generate?key=" + secret}}}
 	svc.appendTaskTrailEntry(ctx, gjagent.Request{TaskID: taskID}, leaky, time.Millisecond, fmt.Errorf("provider request failed with %s", secret))
-	secretRows, err := svc.internalStoreAllRows(ctx, "task_entries", `where: { task_id: { eq: $task_id }, trace_id: { eq: $trace_id } }`, taskEntryStoreFields, map[string]any{"task_id": taskID, "trace_id": leaky.TraceID})
+	secretRows, err := svc.internalStoreAllRows(ctx, svc.storeQuery("task_entries", taskEntryStoreFields).
+		Where(gql.Eq("task_id", taskID), gql.Eq("trace_id", leaky.TraceID)))
 	if err != nil || len(secretRows) != 1 {
 		t.Fatalf("secret trail rows=%d err=%v", len(secretRows), err)
 	}
@@ -208,7 +212,8 @@ func TestTaskWatchLinkJournalsAndDeleteUnlinks(t *testing.T) {
 	if watch["task_id"] != taskID {
 		t.Fatalf("watch task_id = %v, want %s: %+v", watch["task_id"], taskID, watch)
 	}
-	entries, err := svc.internalStoreAllRows(ctx, "task_entries", `where: { task_id: { eq: $task_id }, watch_id: { eq: $watch_id } }`, taskEntryStoreFields, map[string]any{"task_id": taskID, "watch_id": watchID})
+	entries, err := svc.internalStoreAllRows(ctx, svc.storeQuery("task_entries", taskEntryStoreFields).
+		Where(gql.Eq("task_id", taskID), gql.Eq("watch_id", watchID)))
 	if err != nil || len(entries) != 1 || stringMapValue(entries[0], "origin") != "watch_created" {
 		t.Fatalf("watch-created trail = %+v err=%v", entries, err)
 	}
@@ -294,7 +299,7 @@ func TestTaskSchemaMigrationAddsTrailColumns(t *testing.T) {
 	if _, err := db.Exec(`CREATE TABLE "_graphjin_task_entries" (id TEXT PRIMARY KEY)`); err != nil {
 		t.Fatal(err)
 	}
-	if err := (&graphjinService{}).migrateTaskSchema(context.Background(), db, "sqlite", "_graphjin"); err != nil {
+	if err := migrateStore(context.Background(), db, "sqlite", "_graphjin", "tasks"); err != nil {
 		t.Fatalf("migrate task schema: %v", err)
 	}
 	for table, columns := range map[string][]string{

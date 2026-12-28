@@ -14,6 +14,7 @@ import (
 	"unicode"
 
 	"github.com/dosco/graphjin/core/v4"
+	"github.com/dosco/graphjin/core/v4/gql"
 )
 
 // Memory is an artifact kind: a short fact a user wants the agent to keep
@@ -131,13 +132,13 @@ func (h artifactControlPlane) upsertMemory(ctx context.Context, root core.Manage
 	var rows []map[string]any
 	var err error
 	if existing == nil {
-		rows, err = s.internalStoreMutationRows(ctx, "artifacts", `insert: $input`, artifactStoreFields, map[string]any{"input": input})
+		rows, err = s.internalStoreRows(ctx, s.storeQuery("artifacts", artifactStoreFields).Insert(input))
 	} else {
 		update := cloneMap(input)
 		for _, field := range []string{"id", "account_id", "owner_id", "created_at"} {
 			delete(update, field)
 		}
-		rows, err = s.internalStoreMutationRows(ctx, "artifacts", `where: { id: { eq: $id } }, update: $input`, artifactStoreFields, map[string]any{"id": id, "input": update})
+		rows, err = s.internalStoreRows(ctx, s.storeQuery("artifacts", artifactStoreFields).Where(gql.Eq("id", id)).Update(update))
 	}
 	if err != nil {
 		return nil, err
@@ -154,9 +155,9 @@ func (h artifactControlPlane) upsertMemory(ctx context.Context, root core.Manage
 
 func (s *graphjinService) enforceMemoryLimit(ctx context.Context, ownerID string) error {
 	limit := s.conf().Memory.effectiveMaxPerOwner()
-	rows, err := s.internalStoreRows(ctx, "artifacts",
-		fmt.Sprintf(`where: { kind: { eq: "memory" }, owner_id: { eq: $owner_id } }, limit: %d`, limit),
-		"id", map[string]any{"owner_id": ownerID})
+	rows, err := s.internalStoreRows(ctx, s.storeQuery("artifacts", "id").
+		Where(gql.Eq("kind", "memory"), gql.Eq("owner_id", ownerID)).
+		Limit(limit))
 	if err != nil {
 		return err
 	}

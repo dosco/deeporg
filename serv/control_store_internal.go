@@ -7,9 +7,13 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/dosco/graphjin/core/v4"
+	"github.com/dosco/graphjin/core/v4/ddl"
+	"github.com/dosco/graphjin/core/v4/gql"
+	lru "github.com/hashicorp/golang-lru/v2"
 )
 
 const graphjinInternalStoreRole = "__graphjin_internal_store"
@@ -25,6 +29,18 @@ const (
 var internalStorePageSize = 500
 
 type internalStoreContextKey struct{}
+type internalStoreTxKey struct{}
+
+// Only the store helpers consume this value. A nested user query must never
+// borrow the installation transaction or its private role.
+func withStoreTx(ctx context.Context, tx *sql.Tx) context.Context {
+	return context.WithValue(ctx, internalStoreTxKey{}, tx)
+}
+
+func (s *graphjinService) insertStoreRow(ctx context.Context, table string, input map[string]any) error {
+	_, err := s.internalStoreRows(ctx, s.storeQuery(table, "id").Insert(input))
+	return err
+}
 
 func (s *graphjinService) internalStoreRoot(table string) (string, string, bool) {
 	if s == nil || s.conf() == nil {
@@ -45,20 +61,18 @@ func (s *graphjinService) internalStoreRoot(table string) (string, string, bool)
 	return prefix + "_" + table, "", true
 }
 
-func internalStoreQueryField(root, schema, args string) string {
-	var b strings.Builder
-	b.WriteString(root)
-	if args != "" {
-		b.WriteString("(")
-		b.WriteString(args)
-		b.WriteString(")")
+// Resolve the private namespace before building an operation. Only the store
+// execution helpers grant the reserved role and join a store transaction.
+func (s *graphjinService) storeQuery(table, fields string) gql.Query {
+	return s.storeTable(table).Select(strings.Fields(fields))
+}
+
+func (s *graphjinService) storeTable(table string) gql.Query {
+	root, schema, ok := s.internalStoreRoot(table)
+	if !ok {
+		return gql.Query{}
 	}
-	if schema != "" {
-		b.WriteString(` @schema(name: `)
-		b.WriteString(strconvQuote(schema))
-		b.WriteString(`)`)
-	}
-	return b.String()
+	return gql.From(root).Schema(schema)
 }
 
 func strconvQuote(s string) string {
@@ -160,7 +174,7 @@ func (s *graphjinService) injectInternalStoreRoleInto(coreConf *core.Config) {
 		}
 	}
 	// The keyed table holds sign-in state and, with local accounts, password
-	// hashes. GraphJin reads it with raw SQL only, so it is blocked for every
+	// hashes. Only the private store compiler can read it, so it is blocked for every
 	// role including the internal one.
 	blockAll := func(table, schema string) {
 		for _, role := range append([]string{graphjinInternalStoreRole}, blockRoles...) {
@@ -191,10 +205,8 @@ func (s *graphjinService) injectInternalStoreRoleInto(coreConf *core.Config) {
 	}
 	if db, kind, _, ok := s.artifactDB(); ok {
 		directory := workspaceDirectory{db: db, dbType: kind, schema: cfg.Schema}
-		for _, private := range []string{storedCompilerRulesTable, storedSourcesTable} {
-			rows, err := db.QueryContext(context.Background(), "SELECT 1 FROM "+directory.table(private)+" WHERE 1=0")
-			if err == nil {
-				_ = rows.Close()
+		for _, private := range []string{storedCompilerRulesTable, storedSourcesTable, ddl.HistoryTable} {
+			if _, err := storeColumns(context.Background(), db, directory.table(private)); err == nil {
 				privateTables = append(privateTables, private)
 			}
 		}
@@ -276,20 +288,19 @@ func (s *graphjinService) authorizeReservedRole(ctx context.Context, role string
 	return role == graphjinInternalStoreRole && ctx != nil && ctx.Value(internalStoreContextKey{}) == true
 }
 
-func (s *graphjinService) internalStoreGraphQL(ctx context.Context, query string, vars any) (map[string]json.RawMessage, error) {
+func (s *graphjinService) internalStoreResult(ctx context.Context, query gql.Query, vars ...gql.Vars) (json.RawMessage, error) {
+	if query.TableName() == "" {
+		return nil, nil
+	}
 	if s == nil || s.gj() == nil {
 		return nil, fmt.Errorf("GraphJin core is not initialized")
 	}
-	var raw json.RawMessage
-	if vars != nil {
-		data, err := json.Marshal(vars)
-		if err != nil {
-			return nil, err
-		}
-		raw = data
+	doc, raw, err := query.Build(vars...)
+	if err != nil {
+		return nil, err
 	}
 	attempts := 1
-	if _, dbType, _, ok := s.artifactDB(); ok && dbType == "sqlite" {
+	if _, dbType, _, ok := s.artifactDB(); ok && dbType == "sqlite" && (ctx == nil || ctx.Value(internalStoreTxKey{}) == nil) {
 		// Projection and revision consumers can briefly contend with task or
 		// artifact writes when the control store shares an application SQLite
 		// database. Retry only SQLite's explicit busy errors; each store mutation
@@ -297,9 +308,9 @@ func (s *graphjinService) internalStoreGraphQL(ctx context.Context, query string
 		attempts = internalStoreSQLiteBusyMaxAttempts
 	}
 	for attempt := 0; attempt < attempts; attempt++ {
-		out, err := s.internalStoreGraphQLOnce(ctx, query, raw)
+		out, err := s.internalStoreGraphQLOnce(ctx, doc, raw)
 		if err == nil || !isInternalStoreSQLiteBusyError(err) || attempt == attempts-1 {
-			return out, err
+			return out[query.TableName()], err
 		}
 		if err := waitInternalStoreSQLiteRetry(ctx, internalStoreSQLiteBusyDelay(attempt)); err != nil {
 			return nil, err
@@ -308,15 +319,10 @@ func (s *graphjinService) internalStoreGraphQL(ctx context.Context, query string
 	return nil, fmt.Errorf("internal store SQLite retry exhausted")
 }
 
-// internalStoreExec runs one direct SQL statement against the control store
-// with the SQLite busy retry internalStoreGraphQL applies, so a statement that
-// needs direct SQL (an atomic increment, an affected-row count) is no more
-// likely to fail under write contention than the GraphQL write it replaces.
-// The statement must be safe to run again after a busy error, which every
-// single autocommit statement is: a busy statement wrote nothing.
+// Retry a single autocommit GraphQL command only on SQLite busy.
 func (s *graphjinService) internalStoreExec(ctx context.Context, db *sql.DB, dbType, query string, args ...any) (sql.Result, error) {
 	return storeWithBusyRetry(ctx, dbType, func() (sql.Result, error) {
-		return db.ExecContext(ctx, query, args...)
+		return storeGraphQL(dbType, s.conf().Core.EffectiveArtifactsConfig().Schema, query).Exec(ctx, db, args...)
 	})
 }
 
@@ -362,8 +368,53 @@ func storeWithBusyRetry[T any](ctx context.Context, dbType string, run func() (T
 	}
 }
 
-func (s *graphjinService) internalStoreGraphQLOnce(ctx context.Context, query string, raw json.RawMessage) (map[string]json.RawMessage, error) {
-	res, err := s.gj().GraphQL(s.internalStoreContext(ctx), query, raw, nil)
+// Keep a bounded set of parameterized reads for the active service engine.
+// The same document can serve different owners. Only its variable references
+// and structural literals appear in the key, never the JSON arguments.
+type storeReadCache struct {
+	mu     sync.Mutex
+	engine *core.GraphJin
+	cache  *lru.Cache[string, *core.PreparedQuery]
+}
+
+func (c *storeReadCache) plan(ctx context.Context, engine *core.GraphJin, doc core.Document) (*core.PreparedQuery, error) {
+	c.mu.Lock()
+	if c.engine != engine || c.cache == nil {
+		c.engine = engine
+		c.cache, _ = lru.New[string, *core.PreparedQuery](256)
+	}
+	cache := c.cache
+	c.mu.Unlock()
+	key := doc.String()
+	if p, ok := cache.Get(key); ok {
+		return p, nil
+	}
+	p, err := engine.Prepare(ctx, doc)
+	if err != nil {
+		return nil, err
+	}
+	cache.Add(key, p)
+	return p, nil
+}
+
+func (s *graphjinService) internalStoreGraphQLOnce(ctx context.Context, doc core.Document, raw json.RawMessage) (map[string]json.RawMessage, error) {
+	ctx = s.internalStoreContext(ctx)
+	var rc *core.RequestConfig
+	if tx, ok := ctx.Value(internalStoreTxKey{}).(*sql.Tx); ok {
+		rc = &core.RequestConfig{Tx: tx}
+	}
+	engine := s.gj()
+	var res *core.Result
+	var err error
+	if doc.IsQuery() {
+		plan, planErr := s.storeReads.plan(ctx, engine, doc)
+		if planErr != nil {
+			return nil, planErr
+		}
+		res, err = plan.Run(ctx, raw, rc)
+	} else {
+		res, err = engine.Execute(ctx, doc, raw, rc)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -412,51 +463,30 @@ func waitInternalStoreSQLiteRetry(ctx context.Context, delay time.Duration) erro
 	}
 }
 
-// internalStoreRows returns a single GraphJin result page and therefore
-// inherits core default_limit when args do not specify a smaller limit. Use it
-// only for exact or intentionally bounded reads; completeness-dependent reads
-// must use internalStoreAllRows.
-func (s *graphjinService) internalStoreRows(ctx context.Context, table, args, fields string, vars any) ([]map[string]any, error) {
-	root, schema, ok := s.internalStoreRoot(table)
-	if !ok {
-		return nil, nil
-	}
-	field := internalStoreQueryField(root, schema, args)
-	query := fmt.Sprintf("query { %s { %s } }", field, fields)
-	out, err := s.internalStoreGraphQL(ctx, query, vars)
+// internalStoreRows executes a mutation or returns one page of a bounded read.
+// Reads requiring every row use internalStoreAllRows to avoid the default limit.
+func (s *graphjinService) internalStoreRows(ctx context.Context, query gql.Query) ([]map[string]any, error) {
+	raw, err := s.internalStoreResult(ctx, query)
 	if err != nil {
 		return nil, err
 	}
-	return decodeInternalStoreRows(out[root])
+	return decodeInternalStoreRows(raw)
 }
 
-// internalStoreAllRows reads every matching physical store row in deterministic
-// pages. args may contain filters, but must not contain order_by, limit, or
-// offset because this helper owns pagination.
-func (s *graphjinService) internalStoreAllRows(ctx context.Context, table, args, fields string, vars any) ([]map[string]any, error) {
-	return s.internalStoreAllRowsOrdered(ctx, table, args, fields, "id", vars)
+func (s *graphjinService) internalStoreAllRows(ctx context.Context, query gql.Query) ([]map[string]any, error) {
+	return s.internalStoreAllRowsOrdered(ctx, query, "id")
 }
 
-// internalStoreAllRowsOrdered supports the internal tables whose stable key is
-// not id. orderField must be a trusted schema field supplied by GraphJin.
-func (s *graphjinService) internalStoreAllRowsOrdered(ctx context.Context, table, args, fields, orderField string, vars any) ([]map[string]any, error) {
-	args = strings.TrimSpace(args)
-	orderField = strings.TrimSpace(orderField)
-	if orderField == "" || strings.ContainsAny(orderField, " \t\r\n,{}()") {
-		return nil, fmt.Errorf("invalid internal store order field %q", orderField)
-	}
+// This helper owns pagination. Callers supply a stable ordering key.
+func (s *graphjinService) internalStoreAllRowsOrdered(ctx context.Context, query gql.Query, orderField string) ([]map[string]any, error) {
+	page := query.OrderBy(gql.Asc(orderField)).Limit(internalStorePageSize).Offset(gql.Param("pageOffset"))
 	var out []map[string]any
 	for offset := 0; ; offset += internalStorePageSize {
-		pageArgs := fmt.Sprintf(
-			"order_by: { %s: asc }, limit: %d, offset: %d",
-			orderField,
-			internalStorePageSize,
-			offset,
-		)
-		if args != "" {
-			pageArgs = args + ", " + pageArgs
+		raw, err := s.internalStoreResult(ctx, page, gql.Vars{"pageOffset": offset})
+		if err != nil {
+			return nil, err
 		}
-		rows, err := s.internalStoreRows(ctx, table, pageArgs, fields, vars)
+		rows, err := decodeInternalStoreRows(raw)
 		if err != nil {
 			return nil, err
 		}
@@ -465,20 +495,6 @@ func (s *graphjinService) internalStoreAllRowsOrdered(ctx context.Context, table
 			return out, nil
 		}
 	}
-}
-
-func (s *graphjinService) internalStoreMutationRows(ctx context.Context, table, opArgs, fields string, vars any) ([]map[string]any, error) {
-	root, schema, ok := s.internalStoreRoot(table)
-	if !ok {
-		return nil, nil
-	}
-	field := internalStoreQueryField(root, schema, opArgs)
-	query := fmt.Sprintf("mutation { %s { %s } }", field, fields)
-	out, err := s.internalStoreGraphQL(ctx, query, vars)
-	if err != nil {
-		return nil, err
-	}
-	return decodeInternalStoreRows(out[root])
 }
 
 func decodeInternalStoreRows(raw json.RawMessage) ([]map[string]any, error) {

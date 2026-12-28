@@ -735,7 +735,7 @@ func (g *GraphJin) GraphQL(c context.Context,
 	if err != nil {
 		return
 	}
-	r := gj.newGraphqlReq(rc, h.Operation, h.Name, queryBytes, vars)
+	r := gj.newGraphqlReq(rc, qcode.GetQTypeByName(h.Operation), h.Name, queryBytes, vars)
 
 	return gj.queryWithResult(c1, r)
 }
@@ -785,7 +785,7 @@ func (g *GraphJin) GraphQLBySavedQuery(c context.Context,
 	if err != nil {
 		return nil, err
 	}
-	r := gj.newGraphqlReq(rc, h.Operation, details.Name, []byte(details.Query), vars)
+	r := gj.newGraphqlReq(rc, qcode.GetQTypeByName(h.Operation), details.Name, []byte(details.Query), vars)
 	r.namespace = details.Namespace
 	r.aschema = savedQueryVariablesToRaw(details.Variables)
 	res, err = gj.queryWithResult(c1, r)
@@ -793,6 +793,9 @@ func (g *GraphJin) GraphQLBySavedQuery(c context.Context,
 }
 
 type GraphqlReq struct {
+	document      *graph.Operation
+	prepared      *PreparedQuery
+	parseErr      error
 	namespace     string
 	operation     qcode.QType
 	name          string
@@ -809,13 +812,13 @@ type GraphqlResponse struct {
 
 // newGraphqlReq creates a new GraphQL request
 func (gj *graphjinEngine) newGraphqlReq(rc *RequestConfig,
-	op string,
+	op qcode.QType,
 	name string,
 	query []byte,
 	vars json.RawMessage,
 ) (r GraphqlReq) {
 	r = GraphqlReq{
-		operation: qcode.GetQTypeByName(op),
+		operation: op,
 		name:      name,
 		query:     query,
 		vars:      vars,
@@ -2338,7 +2341,7 @@ func (gj *graphjinEngine) explainQuery(query string, vars json.RawMessage, role 
 		}, nil
 	}
 
-	r := gj.newGraphqlReq(nil, h.Operation, h.Name, queryBytes, vars)
+	r := gj.newGraphqlReq(nil, qcode.GetQTypeByName(h.Operation), h.Name, queryBytes, vars)
 
 	s, err := newGState(context.Background(), gj, r)
 	if err != nil {
@@ -2453,7 +2456,7 @@ func (gj *graphjinEngine) explainQueryForDatabase(database, query string, vars j
 		}, nil
 	}
 
-	r := gj.newGraphqlReq(nil, h.Operation, h.Name, queryBytes, vars)
+	r := gj.newGraphqlReq(nil, qcode.GetQTypeByName(h.Operation), h.Name, queryBytes, vars)
 	s, err := newGState(context.Background(), gj, r)
 	if err != nil {
 		return &QueryExplanation{
@@ -2565,7 +2568,7 @@ func (gj *graphjinEngine) explainForDatabase(s *gstate, dbName string, rootField
 	psqlCompiler := dbCtx.psqlCompiler
 
 	// Build a sub-query with only this database's root fields
-	subQuery, err := s.buildDatabaseQuery(rootFields)
+	subQuery, err := s.databaseOperation(rootFields)
 	if err != nil {
 		return &QueryExplanation{
 			Database: dbName,
@@ -2582,7 +2585,7 @@ func (gj *graphjinEngine) explainForDatabase(s *gstate, dbName string, rootField
 	}
 
 	// Compile QCode
-	qc, err := qcodeCompiler.Compile(subQuery, vars, s.role, s.r.namespace)
+	qc, err := qcodeCompiler.CompileOperation(subQuery, vars, s.role, s.r.namespace)
 	if err != nil {
 		return &QueryExplanation{
 			Database: dbName,

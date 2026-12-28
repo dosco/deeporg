@@ -194,3 +194,34 @@ func TestHasuraMutationRefusesUnsupportedShapes(t *testing.T) {
 		})
 	}
 }
+
+func TestCompileOperationReusesMutationAndBooleanInputs(t *testing.T) {
+	compiler, err := qcode.NewCompiler(dbs, qcode.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, text := range []string{
+		`mutation { update_products(where: { id: { _eq: 1 } }, _set: { name: "a" }) { returning { id name } affected_rows } }`,
+		`query { products(where: { id: { or: [{eq: 1}, {eq: 2}] } }) { id } }`,
+	} {
+		op, err := qcode.ParseOperation([]byte(text))
+		if err != nil {
+			t.Fatal(err)
+		}
+		// Every goroutine must see the original root and boolean children.
+		for range 4 {
+			t.Run("reuse", func(t *testing.T) {
+				t.Parallel()
+				for range 3 {
+					qc, err := compiler.CompileOperation(op, nil, "user", "")
+					if err != nil {
+						t.Fatal(err)
+					}
+					if strings.HasPrefix(text, "mutation") && len(qc.HasuraMutations) != 1 {
+						t.Fatal("mutation rewrite leaked into the operation")
+					}
+				}
+			})
+		}
+	}
+}

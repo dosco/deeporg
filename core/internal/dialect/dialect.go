@@ -261,6 +261,12 @@ type FullMutationCompiler interface {
 	CompileFullMutation(ctx Context, qc *qcode.QCode) bool
 }
 
+// LinearUpsertDialect can render MTUpsert through RenderLinearInsert,
+// including the conflict filter and the normal mutation result capture.
+type LinearUpsertDialect interface {
+	SupportsLinearUpsert() bool
+}
+
 // EmptyInsertDialect can render an insert with no supplied columns.
 type EmptyInsertDialect interface {
 	SupportsEmptyInsert(m *qcode.Mutate) bool

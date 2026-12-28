@@ -123,20 +123,7 @@ func (s *graphjinService) initAccounts(ctx context.Context) (*accountService, er
 		return nil, nil
 	}
 	schema := s.conf().Core.EffectiveArtifactsConfig().Schema
-	unlock, err := lockStoreTables(ctx, db, dbType)
-	if err != nil {
-		return nil, fmt.Errorf("create account store: %w", err)
-	}
-	defer unlock()
-	if err := ensureStoreSchema(ctx, db, dbType, schema); err != nil {
-		return nil, fmt.Errorf("create account store schema: %w", err)
-	}
-	for _, stmt := range authStoreDDL(dbType, schema) {
-		if _, err := db.ExecContext(ctx, stmt); err != nil {
-			return nil, fmt.Errorf("create account store: %w", err)
-		}
-	}
-	if err := migrateAuthStoreSchema(ctx, db, dbType, schema); err != nil {
+	if err := migrateStore(ctx, db, dbType, schema, "auth"); err != nil {
 		return nil, fmt.Errorf("migrate account store: %w", err)
 	}
 	svc := &accountService{

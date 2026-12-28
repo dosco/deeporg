@@ -8,6 +8,8 @@ import (
 	"time"
 
 	gjagent "github.com/dosco/graphjin/agent/v4"
+
+	"github.com/dosco/graphjin/core/v4/gql"
 )
 
 // A policy lists the domain owners. It never authorizes an administrator
@@ -217,7 +219,7 @@ func (s *graphjinService) consensusItems(ctx context.Context, ns, subject string
 	if len(policies) == 0 {
 		return nil, nil
 	}
-	states, err := s.readPublications(ctx, scopes, `where: {id: {in: $ids}}`, map[string]any{"ids": ids})
+	states, err := s.readPublications(ctx, scopes, gql.In("id", ids))
 	if err != nil {
 		return nil, err
 	}

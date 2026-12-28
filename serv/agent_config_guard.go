@@ -276,7 +276,7 @@ func (s *graphjinService) proposeConfigChange(ctx context.Context, query string,
 		"decided_by": "", "delegated_by": "", "run_as_id": "", "run_as_role": "",
 		"expect_json": "", "outcome_status": "", "outcome_value": "", "outcome_due_at": "", "outcome_checked_at": "",
 	}
-	if _, err := s.internalStoreMutationRows(ctx, "approvals", `insert: $input`, approvalStoreFields, map[string]any{"input": input}); err != nil {
+	if _, err := s.internalStoreRows(ctx, s.storeQuery("approvals", approvalStoreFields).Insert(input)); err != nil {
 		return nil, nil, fmt.Errorf("this change did NOT run: storing it for approval failed: %w", err)
 	}
 	s.notify(ctx, approvalPendingNotification(input, summary))

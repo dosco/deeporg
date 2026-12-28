@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/dosco/graphjin/core/v4"
+	"github.com/dosco/graphjin/core/v4/gql"
 	"github.com/robfig/cron/v3"
 )
 
@@ -211,14 +212,11 @@ func (h watchControlPlane) watchRowsWithScope(ctx context.Context, allOwners boo
 	if !allOwners && !hasUser {
 		return nil, nil
 	}
-	args := ""
-	var vars any
+	query := s.storeQuery("watches", watchStoreFields)
 	if !allOwners && !admin {
-		args, vars = workOwnerScope(ctx, ownerID)
+		query = query.Where(workOwnerScope(ctx, ownerID))
 	}
-	var rows []map[string]any
-	var err error
-	rows, err = s.internalStoreAllRows(ctx, "watches", args, watchStoreFields, vars)
+	rows, err := s.internalStoreAllRows(ctx, query)
 	if err != nil {
 		return nil, err
 	}
@@ -257,14 +255,11 @@ func (h watchControlPlane) watchEventRowsWithScope(ctx context.Context, allOwner
 	if !allOwners && !hasUser {
 		return nil, nil
 	}
-	args := ""
-	var vars any
+	query := s.storeQuery("watch_events", watchEventStoreFields)
 	if !allOwners && !admin {
-		args, vars = workOwnerScope(ctx, ownerID)
+		query = query.Where(workOwnerScope(ctx, ownerID))
 	}
-	var rows []map[string]any
-	var err error
-	rows, err = s.internalStoreAllRows(ctx, "watch_events", args, watchEventStoreFields, vars)
+	rows, err := s.internalStoreAllRows(ctx, query)
 	if err != nil {
 		return nil, err
 	}
@@ -603,7 +598,7 @@ func (h watchControlPlane) putWatch(ctx context.Context, root core.ManagedMutati
 	}
 	var rows []map[string]any
 	if existing == nil {
-		rows, err = s.internalStoreMutationRows(ctx, "watches", `insert: $input`, watchStoreFields, map[string]any{"input": input})
+		rows, err = s.internalStoreRows(ctx, s.storeQuery("watches", watchStoreFields).Insert(input))
 	} else {
 		update := cloneMap(input)
 		delete(update, "id")
@@ -625,7 +620,7 @@ func (h watchControlPlane) putWatch(ctx context.Context, root core.ManagedMutati
 			// The schedule runner owns the state between definition changes.
 			delete(update, "metric_state_json")
 		}
-		rows, err = s.internalStoreMutationRows(ctx, "watches", `where: { id: { eq: $id } }, update: $input`, watchStoreFields, map[string]any{"id": id, "input": update})
+		rows, err = s.internalStoreRows(ctx, s.storeQuery("watches", watchStoreFields).Where(gql.Eq("id", id)).Update(update))
 	}
 	if err != nil {
 		return nil, err
@@ -728,7 +723,7 @@ func (h watchControlPlane) deleteWatch(ctx context.Context, root core.ManagedMut
 	if !s.workOwnerAllowed(ctx, existing, ownerID) {
 		return map[string]any{"id": id, "deleted": true}, nil
 	}
-	if _, err := s.internalStoreMutationRows(ctx, "watches", `where: { id: { eq: $id } }, delete: true`, `id`, map[string]any{"id": id}); err != nil {
+	if _, err := s.internalStoreRows(ctx, s.storeQuery("watches", "id").Where(gql.Eq("id", id)).Delete()); err != nil {
 		return nil, err
 	}
 	if err := s.bumpArtifactRevision(ctx, "watches"); err != nil {
@@ -806,7 +801,9 @@ func (h watchControlPlane) updateWatchEvent(ctx context.Context, root core.Manag
 		}
 		update["snoozed_until"] = nullableJSONString(snoozedUntil)
 	}
-	if _, err := s.internalStoreMutationRows(ctx, "watch_events", `where: { id: { eq: $id } }, update: $input`, watchEventStoreFields, map[string]any{"id": id, "input": update}); err != nil {
+	if _, err := s.internalStoreRows(ctx, s.storeQuery("watch_events", watchEventStoreFields).
+		Where(gql.Eq("id", id)).
+		Update(update)); err != nil {
 		return nil, err
 	}
 	if err := s.bumpArtifactRevision(ctx, "watch_events"); err != nil {
@@ -1068,7 +1065,7 @@ func (h watchControlPlane) validateWatchCycle(
 	enabled bool,
 	candidateEdges []string,
 ) error {
-	rows, err := h.service.internalStoreAllRows(ctx, "watches", "", watchStoreFields, nil)
+	rows, err := h.service.internalStoreAllRows(ctx, h.service.storeQuery("watches", watchStoreFields))
 	if err != nil {
 		return err
 	}
@@ -1141,7 +1138,7 @@ func memberCursorVariableNames(member *core.Member) []string {
 }
 
 func (s *graphjinService) internalWatchStoreRow(ctx context.Context, id string) (map[string]any, error) {
-	rows, err := s.internalStoreRows(ctx, "watches", `where: { id: { eq: $id } }`, watchStoreFields, map[string]any{"id": id})
+	rows, err := s.internalStoreRows(ctx, s.storeQuery("watches", watchStoreFields).Where(gql.Eq("id", id)))
 	if err != nil || len(rows) == 0 {
 		return nil, err
 	}
@@ -1149,7 +1146,7 @@ func (s *graphjinService) internalWatchStoreRow(ctx context.Context, id string) 
 }
 
 func (s *graphjinService) internalWatchEventStoreRow(ctx context.Context, id string) (map[string]any, error) {
-	rows, err := s.internalStoreRows(ctx, "watch_events", `where: { id: { eq: $id } }`, watchEventStoreFields, map[string]any{"id": id})
+	rows, err := s.internalStoreRows(ctx, s.storeQuery("watch_events", watchEventStoreFields).Where(gql.Eq("id", id)))
 	if err != nil || len(rows) == 0 {
 		return nil, err
 	}
@@ -1160,18 +1157,13 @@ func (s *graphjinService) deleteWatchEvents(ctx context.Context, watchID string)
 	if strings.TrimSpace(watchID) == "" {
 		return 0, nil
 	}
-	rows, err := s.internalStoreAllRows(ctx, "watch_events",
-		`where: { watch_id: { eq: $watch_id } }`,
-		`id watch_id owner_id account_id`,
-		map[string]any{"watch_id": watchID})
+	rows, err := s.internalStoreAllRows(ctx, s.storeQuery("watch_events", "id watch_id owner_id account_id").
+		Where(gql.Eq("watch_id", watchID)))
 	if err != nil || len(rows) == 0 {
 		return 0, err
 	}
 	scopes := watchEventScopesFromRows(rows)
-	if _, err := s.internalStoreMutationRows(ctx, "watch_events",
-		`where: { watch_id: { eq: $watch_id } }, delete: true`,
-		`id`,
-		map[string]any{"watch_id": watchID}); err != nil {
+	if _, err := s.internalStoreRows(ctx, s.storeQuery("watch_events", "id").Where(gql.Eq("watch_id", watchID)).Delete()); err != nil {
 		return 0, err
 	}
 	s.notifyWatchEventScopes(scopes)
@@ -1182,18 +1174,13 @@ func (s *graphjinService) deleteWatchEventByID(ctx context.Context, id string) (
 	if strings.TrimSpace(id) == "" {
 		return 0, nil
 	}
-	rows, err := s.internalStoreRows(ctx, "watch_events",
-		`where: { id: { eq: $id } }`,
-		`id watch_id owner_id account_id`,
-		map[string]any{"id": id})
+	rows, err := s.internalStoreRows(ctx, s.storeQuery("watch_events", "id watch_id owner_id account_id").
+		Where(gql.Eq("id", id)))
 	if err != nil || len(rows) == 0 {
 		return 0, err
 	}
 	scopes := watchEventScopesFromRows(rows)
-	if _, err := s.internalStoreMutationRows(ctx, "watch_events",
-		`where: { id: { eq: $id } }, delete: true`,
-		`id`,
-		map[string]any{"id": id}); err != nil {
+	if _, err := s.internalStoreRows(ctx, s.storeQuery("watch_events", "id").Where(gql.Eq("id", id)).Delete()); err != nil {
 		return 0, err
 	}
 	s.notifyWatchEventScopes(scopes)
@@ -1208,7 +1195,7 @@ func (h watchControlPlane) enforceWatchLimit(ctx context.Context, ownerID, id st
 	if max <= 0 {
 		return nil
 	}
-	rows, err := h.service.internalStoreAllRows(ctx, "watches", `where: { owner_id: { eq: $owner_id } }`, `id`, map[string]any{"owner_id": ownerID})
+	rows, err := h.service.internalStoreAllRows(ctx, h.service.storeQuery("watches", "id").Where(gql.Eq("owner_id", ownerID)))
 	if err != nil {
 		return err
 	}
@@ -1245,317 +1232,6 @@ func (s *graphjinService) watchDB() (*sql.DB, string, string, string, bool) {
 	}
 	schema := s.conf().Core.EffectiveArtifactsConfig().Schema
 	return db, dbType, artifactTableName(dbType, schema, "watches"), artifactTableName(dbType, schema, "watch_events"), true
-}
-
-func watchDDL(dbType, schema string) []string {
-	watches := artifactTableName(dbType, schema, "watches")
-	events := artifactTableName(dbType, schema, "watch_events")
-	switch dbType {
-	case "postgres", "":
-		return []string{
-			fmt.Sprintf(`CREATE TABLE IF NOT EXISTS %s (
-id TEXT PRIMARY KEY,
-name TEXT NOT NULL,
-task_id TEXT NOT NULL DEFAULT '',
-description TEXT NOT NULL DEFAULT '',
-query TEXT NOT NULL DEFAULT '',
-saved_query_name TEXT NOT NULL DEFAULT '',
-variables_json JSONB,
-condition_js TEXT NOT NULL DEFAULT '',
-delivery_json JSONB,
-enrich_json JSONB,
-absence_json JSONB,
-schedule_cron TEXT NOT NULL DEFAULT '',
-schedule_tz TEXT NOT NULL DEFAULT '',
-next_fire_at TIMESTAMPTZ,
-metric_json JSONB,
-metric_state_json JSONB,
-evidence_json JSONB,
-lifecycle TEXT NOT NULL DEFAULT 'durable',
-lease_expires_at TIMESTAMPTZ,
-lease_owner_id TEXT NOT NULL DEFAULT '',
-status TEXT NOT NULL DEFAULT 'active',
-approval TEXT NOT NULL DEFAULT 'approved',
-enabled BOOLEAN NOT NULL DEFAULT TRUE,
-account_id TEXT NOT NULL DEFAULT '',
-owner_id TEXT NOT NULL DEFAULT '',
-owner_role TEXT NOT NULL DEFAULT 'user',
-last_data_hash TEXT NOT NULL DEFAULT '',
-last_cursor_json JSONB,
-last_fired_at TIMESTAMPTZ,
-last_error TEXT NOT NULL DEFAULT '',
-failure_count BIGINT NOT NULL DEFAULT 0,
-created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-)`, watches),
-			fmt.Sprintf(`CREATE INDEX IF NOT EXISTS %s ON %s (owner_id)`, quotePGIdent("idx_graphjin_watches_owner"), watches),
-			fmt.Sprintf(`CREATE INDEX IF NOT EXISTS %s ON %s (enabled, status)`, quotePGIdent("idx_graphjin_watches_enabled"), watches),
-			fmt.Sprintf(`CREATE TABLE IF NOT EXISTS %s (
-id TEXT PRIMARY KEY,
-watch_id TEXT NOT NULL,
-data_hash TEXT NOT NULL DEFAULT '',
-data_json JSONB,
-data_truncated BOOLEAN NOT NULL DEFAULT FALSE,
-evidence_json JSONB,
-delivery_status TEXT NOT NULL DEFAULT 'pending',
-delivery_attempts BIGINT NOT NULL DEFAULT 0,
-delivery_json JSONB,
-receipt_json JSONB,
-enrichment_json JSONB,
-seen BOOLEAN NOT NULL DEFAULT FALSE,
-seen_at TIMESTAMPTZ,
-snoozed_until TIMESTAMPTZ,
-account_id TEXT NOT NULL DEFAULT '',
-owner_id TEXT NOT NULL DEFAULT '',
-created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-)`, events),
-			fmt.Sprintf(`CREATE INDEX IF NOT EXISTS %s ON %s (watch_id, data_hash)`, quotePGIdent("idx_graphjin_watch_events_dedup"), events),
-			fmt.Sprintf(`CREATE INDEX IF NOT EXISTS %s ON %s (owner_id, seen, created_at)`, quotePGIdent("idx_graphjin_watch_events_owner_seen"), events),
-			fmt.Sprintf(`CREATE INDEX IF NOT EXISTS %s ON %s (delivery_status, created_at)`, quotePGIdent("idx_graphjin_watch_events_delivery"), events),
-		}
-	case "mysql", "mariadb":
-		return []string{
-			fmt.Sprintf(`CREATE TABLE IF NOT EXISTS %s (
-id VARCHAR(191) PRIMARY KEY,
-name VARCHAR(255) NOT NULL,
-task_id VARCHAR(191) NOT NULL DEFAULT '',
-description LONGTEXT NOT NULL,
-query LONGTEXT NOT NULL,
-saved_query_name VARCHAR(255) NOT NULL DEFAULT '',
-variables_json LONGTEXT,
-condition_js LONGTEXT NOT NULL,
-delivery_json LONGTEXT,
-enrich_json LONGTEXT,
-absence_json LONGTEXT,
-schedule_cron VARCHAR(255) NOT NULL DEFAULT '',
-schedule_tz VARCHAR(64) NOT NULL DEFAULT '',
-next_fire_at VARCHAR(64),
-metric_json LONGTEXT,
-metric_state_json LONGTEXT,
-evidence_json LONGTEXT,
-lifecycle VARCHAR(32) NOT NULL DEFAULT 'durable',
-lease_expires_at VARCHAR(64),
-lease_owner_id VARCHAR(191) NOT NULL DEFAULT '',
-status VARCHAR(32) NOT NULL DEFAULT 'active',
-approval VARCHAR(32) NOT NULL DEFAULT 'approved',
-enabled BOOLEAN NOT NULL DEFAULT TRUE,
-account_id VARCHAR(191) NOT NULL DEFAULT '',
-owner_id VARCHAR(191) NOT NULL DEFAULT '',
-owner_role VARCHAR(64) NOT NULL DEFAULT 'user',
-last_data_hash VARCHAR(128) NOT NULL DEFAULT '',
-last_cursor_json LONGTEXT,
-last_fired_at VARCHAR(64),
-last_error LONGTEXT NOT NULL,
-failure_count BIGINT NOT NULL DEFAULT 0,
-created_at VARCHAR(64) NOT NULL DEFAULT '',
-updated_at VARCHAR(64) NOT NULL DEFAULT ''
-) DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci`, watches),
-			fmt.Sprintf(`CREATE TABLE IF NOT EXISTS %s (
-id VARCHAR(191) PRIMARY KEY,
-watch_id VARCHAR(191) NOT NULL,
-data_hash VARCHAR(128) NOT NULL DEFAULT '',
-data_json LONGTEXT,
-data_truncated BOOLEAN NOT NULL DEFAULT FALSE,
-evidence_json LONGTEXT,
-delivery_status VARCHAR(32) NOT NULL DEFAULT 'pending',
-delivery_attempts BIGINT NOT NULL DEFAULT 0,
-delivery_json LONGTEXT,
-receipt_json LONGTEXT,
-enrichment_json LONGTEXT,
-seen BOOLEAN NOT NULL DEFAULT FALSE,
-seen_at VARCHAR(64),
-snoozed_until VARCHAR(64),
-account_id VARCHAR(191) NOT NULL DEFAULT '',
-owner_id VARCHAR(191) NOT NULL DEFAULT '',
-created_at VARCHAR(64) NOT NULL DEFAULT '',
-updated_at VARCHAR(64) NOT NULL DEFAULT ''
-) DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci`, events),
-		}
-	default:
-		return []string{
-			fmt.Sprintf(`CREATE TABLE IF NOT EXISTS %s (
-id TEXT PRIMARY KEY,
-name TEXT NOT NULL,
-task_id TEXT NOT NULL DEFAULT '',
-description TEXT NOT NULL DEFAULT '',
-query TEXT NOT NULL DEFAULT '',
-saved_query_name TEXT NOT NULL DEFAULT '',
-variables_json TEXT,
-condition_js TEXT NOT NULL DEFAULT '',
-delivery_json TEXT,
-enrich_json TEXT,
-absence_json TEXT,
-schedule_cron TEXT NOT NULL DEFAULT '',
-schedule_tz TEXT NOT NULL DEFAULT '',
-next_fire_at TEXT,
-metric_json TEXT,
-metric_state_json TEXT,
-evidence_json TEXT,
-lifecycle TEXT NOT NULL DEFAULT 'durable',
-lease_expires_at TEXT,
-lease_owner_id TEXT NOT NULL DEFAULT '',
-status TEXT NOT NULL DEFAULT 'active',
-approval TEXT NOT NULL DEFAULT 'approved',
-enabled INTEGER NOT NULL DEFAULT 1,
-account_id TEXT NOT NULL DEFAULT '',
-owner_id TEXT NOT NULL DEFAULT '',
-owner_role TEXT NOT NULL DEFAULT 'user',
-last_data_hash TEXT NOT NULL DEFAULT '',
-last_cursor_json TEXT,
-last_fired_at TEXT,
-last_error TEXT NOT NULL DEFAULT '',
-failure_count INTEGER NOT NULL DEFAULT 0,
-created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-)`, watches),
-			fmt.Sprintf(`CREATE INDEX IF NOT EXISTS %s ON %s (owner_id)`, quoteSQLIdent("idx_graphjin_watches_owner"), watches),
-			fmt.Sprintf(`CREATE INDEX IF NOT EXISTS %s ON %s (enabled, status)`, quoteSQLIdent("idx_graphjin_watches_enabled"), watches),
-			fmt.Sprintf(`CREATE TABLE IF NOT EXISTS %s (
-id TEXT PRIMARY KEY,
-watch_id TEXT NOT NULL,
-data_hash TEXT NOT NULL DEFAULT '',
-data_json TEXT,
-data_truncated INTEGER NOT NULL DEFAULT 0,
-evidence_json TEXT,
-delivery_status TEXT NOT NULL DEFAULT 'pending',
-delivery_attempts INTEGER NOT NULL DEFAULT 0,
-delivery_json TEXT,
-receipt_json TEXT,
-enrichment_json TEXT,
-seen INTEGER NOT NULL DEFAULT 0,
-seen_at TEXT,
-snoozed_until TEXT,
-account_id TEXT NOT NULL DEFAULT '',
-owner_id TEXT NOT NULL DEFAULT '',
-created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-)`, events),
-			fmt.Sprintf(`CREATE INDEX IF NOT EXISTS %s ON %s (watch_id, data_hash)`, quoteSQLIdent("idx_graphjin_watch_events_dedup"), events),
-			fmt.Sprintf(`CREATE INDEX IF NOT EXISTS %s ON %s (owner_id, seen, created_at)`, quoteSQLIdent("idx_graphjin_watch_events_owner_seen"), events),
-			fmt.Sprintf(`CREATE INDEX IF NOT EXISTS %s ON %s (delivery_status, created_at)`, quoteSQLIdent("idx_graphjin_watch_events_delivery"), events),
-		}
-	}
-}
-
-func watchMigrationDDL(dbType, schema string) []string {
-	if dbType != "postgres" && dbType != "" {
-		return nil
-	}
-	watches := artifactTableName(dbType, schema, "watches")
-	events := artifactTableName(dbType, schema, "watch_events")
-	return []string{
-		fmt.Sprintf(`ALTER TABLE %s ADD COLUMN IF NOT EXISTS owner_role TEXT NOT NULL DEFAULT 'user'`, watches),
-		fmt.Sprintf(`ALTER TABLE %s ADD COLUMN IF NOT EXISTS task_id TEXT NOT NULL DEFAULT ''`, watches),
-		fmt.Sprintf(`ALTER TABLE %s ADD COLUMN IF NOT EXISTS last_cursor_json JSONB`, watches),
-		fmt.Sprintf(`ALTER TABLE %s ADD COLUMN IF NOT EXISTS lifecycle TEXT NOT NULL DEFAULT 'durable'`, watches),
-		fmt.Sprintf(`ALTER TABLE %s ADD COLUMN IF NOT EXISTS lease_expires_at TIMESTAMPTZ`, watches),
-		fmt.Sprintf(`ALTER TABLE %s ADD COLUMN IF NOT EXISTS lease_owner_id TEXT NOT NULL DEFAULT ''`, watches),
-		fmt.Sprintf(`ALTER TABLE %s ADD COLUMN IF NOT EXISTS absence_json JSONB`, watches),
-		fmt.Sprintf(`ALTER TABLE %s ADD COLUMN IF NOT EXISTS schedule_cron TEXT NOT NULL DEFAULT ''`, watches),
-		fmt.Sprintf(`ALTER TABLE %s ADD COLUMN IF NOT EXISTS schedule_tz TEXT NOT NULL DEFAULT ''`, watches),
-		fmt.Sprintf(`ALTER TABLE %s ADD COLUMN IF NOT EXISTS next_fire_at TIMESTAMPTZ`, watches),
-		fmt.Sprintf(`ALTER TABLE %s ADD COLUMN IF NOT EXISTS metric_json JSONB`, watches),
-		fmt.Sprintf(`ALTER TABLE %s ADD COLUMN IF NOT EXISTS metric_state_json JSONB`, watches),
-		fmt.Sprintf(`ALTER TABLE %s ADD COLUMN IF NOT EXISTS data_truncated BOOLEAN NOT NULL DEFAULT FALSE`, events),
-		fmt.Sprintf(`ALTER TABLE %s ADD COLUMN IF NOT EXISTS snoozed_until TIMESTAMPTZ`, events),
-	}
-}
-
-func (s *graphjinService) migrateWatchSchema(ctx context.Context, db *sql.DB, dbType, schema string) error {
-	for _, stmt := range watchMigrationDDL(dbType, schema) {
-		if _, err := db.ExecContext(ctx, stmt); err != nil {
-			return err
-		}
-	}
-	if dbType == "postgres" || dbType == "" {
-		return nil
-	}
-	watches := artifactTableName(dbType, schema, "watches")
-	ownerRoleDef := "TEXT NOT NULL DEFAULT 'user'"
-	if dbType == "mysql" || dbType == "mariadb" {
-		ownerRoleDef = "VARCHAR(64) NOT NULL DEFAULT 'user'"
-	}
-	if err := ensureSQLColumn(ctx, db, dbType, watches, "owner_role", ownerRoleDef); err != nil {
-		return err
-	}
-	taskIDDef := "TEXT NOT NULL DEFAULT ''"
-	if dbType == "mysql" || dbType == "mariadb" {
-		taskIDDef = "VARCHAR(191) NOT NULL DEFAULT ''"
-	}
-	if err := ensureSQLColumn(ctx, db, dbType, watches, "task_id", taskIDDef); err != nil {
-		return err
-	}
-	lastCursorDef := "TEXT"
-	if dbType == "mysql" || dbType == "mariadb" {
-		lastCursorDef = "LONGTEXT"
-	}
-	if err := ensureSQLColumn(ctx, db, dbType, watches, "last_cursor_json", lastCursorDef); err != nil {
-		return err
-	}
-	lifecycleDef := "TEXT NOT NULL DEFAULT 'durable'"
-	leaseExpiresDef := "TEXT"
-	leaseOwnerDef := "TEXT NOT NULL DEFAULT ''"
-	if dbType == "mysql" || dbType == "mariadb" {
-		lifecycleDef = "VARCHAR(32) NOT NULL DEFAULT 'durable'"
-		leaseExpiresDef = "VARCHAR(64)"
-		leaseOwnerDef = "VARCHAR(191) NOT NULL DEFAULT ''"
-	}
-	if err := ensureSQLColumn(ctx, db, dbType, watches, "lifecycle", lifecycleDef); err != nil {
-		return err
-	}
-	if err := ensureSQLColumn(ctx, db, dbType, watches, "lease_expires_at", leaseExpiresDef); err != nil {
-		return err
-	}
-	if err := ensureSQLColumn(ctx, db, dbType, watches, "lease_owner_id", leaseOwnerDef); err != nil {
-		return err
-	}
-	absenceDef := "TEXT"
-	if dbType == "mysql" || dbType == "mariadb" {
-		absenceDef = "LONGTEXT"
-	}
-	if err := ensureSQLColumn(ctx, db, dbType, watches, "absence_json", absenceDef); err != nil {
-		return err
-	}
-	scheduleCronDef := "TEXT NOT NULL DEFAULT ''"
-	scheduleTZDef := "TEXT NOT NULL DEFAULT ''"
-	nextFireDef := "TEXT"
-	if dbType == "mysql" || dbType == "mariadb" {
-		scheduleCronDef = "VARCHAR(255) NOT NULL DEFAULT ''"
-		scheduleTZDef = "VARCHAR(64) NOT NULL DEFAULT ''"
-		nextFireDef = "VARCHAR(64)"
-	}
-	if err := ensureSQLColumn(ctx, db, dbType, watches, "schedule_cron", scheduleCronDef); err != nil {
-		return err
-	}
-	if err := ensureSQLColumn(ctx, db, dbType, watches, "schedule_tz", scheduleTZDef); err != nil {
-		return err
-	}
-	if err := ensureSQLColumn(ctx, db, dbType, watches, "next_fire_at", nextFireDef); err != nil {
-		return err
-	}
-	metricDef := "TEXT"
-	if dbType == "mysql" || dbType == "mariadb" {
-		metricDef = "LONGTEXT"
-	}
-	for _, column := range []string{"metric_json", "metric_state_json"} {
-		if err := ensureSQLColumn(ctx, db, dbType, watches, column, metricDef); err != nil {
-			return err
-		}
-	}
-	events := artifactTableName(dbType, schema, "watch_events")
-	dataTruncatedDef := "INTEGER NOT NULL DEFAULT 0"
-	if dbType == "mysql" || dbType == "mariadb" {
-		dataTruncatedDef = "BOOLEAN NOT NULL DEFAULT FALSE"
-	}
-	if err := ensureSQLColumn(ctx, db, dbType, events, "data_truncated", dataTruncatedDef); err != nil {
-		return err
-	}
-	snoozedUntilDef := "TEXT"
-	if dbType == "mysql" || dbType == "mariadb" {
-		snoozedUntilDef = "VARCHAR(64)"
-	}
-	return ensureSQLColumn(ctx, db, dbType, events, "snoozed_until", snoozedUntilDef)
 }
 
 // watchSchedule is the time trigger of a schedule watch. Cron is a standard

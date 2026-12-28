@@ -12,6 +12,7 @@ import (
 
 	gjagent "github.com/dosco/graphjin/agent/v4"
 	"github.com/dosco/graphjin/core/v4"
+	"github.com/dosco/graphjin/core/v4/gql"
 )
 
 func newSQLiteThreadService(t *testing.T) *graphjinService {
@@ -201,8 +202,9 @@ func TestThreadRunCancelFromAnotherReplica(t *testing.T) {
 
 	// Another replica only has the store: it flips the status, and the
 	// executing replica's monitor must notice without a local cancel.
-	if _, err := svc.internalStoreMutationRows(ctx, "runs", `where: { id: { eq: $id } }, update: $input`, "id",
-		map[string]any{"id": run.runID, "input": map[string]any{"status": runStatusCancelRequested}}); err != nil {
+	if _, err := svc.internalStoreRows(ctx, svc.storeQuery("runs", "id").
+		Where(gql.Eq("id", run.runID)).
+		Update(map[string]any{"status": runStatusCancelRequested})); err != nil {
 		t.Fatal(err)
 	}
 	select {
@@ -236,8 +238,9 @@ func TestThreadSweepFailsRunsWithExpiredLeaseOnce(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := svc.internalStoreMutationRows(ctx, "runs", `where: { id: { eq: $id } }, update: $input`, "id",
-		map[string]any{"id": run.runID, "input": map[string]any{"lease_until_ms": int64(1)}}); err != nil {
+	if _, err := svc.internalStoreRows(ctx, svc.storeQuery("runs", "id").
+		Where(gql.Eq("id", run.runID)).
+		Update(map[string]any{"lease_until_ms": int64(1)})); err != nil {
 		t.Fatal(err)
 	}
 	failed, err := svc.sweepExpiredRuns(ctx, time.Now())
@@ -266,7 +269,7 @@ func TestThreadSweepFailsRunsWithExpiredLeaseOnce(t *testing.T) {
 	if err := svc.deleteThread(ctx, id); err != nil {
 		t.Fatalf("delete thread: %v", err)
 	}
-	if rows, _ := svc.internalStoreAllRows(ctx, "messages", `where: { thread_id: { eq: $thread_id } }`, "id", map[string]any{"thread_id": id}); len(rows) != 0 {
+	if rows, _ := svc.internalStoreAllRows(ctx, svc.storeQuery("messages", "id").Where(gql.Eq("thread_id", id))); len(rows) != 0 {
 		t.Fatalf("deleted thread left %d messages", len(rows))
 	}
 	if events, _ := svc.runEventsAfter(ctx, run.runID, 0); len(events) != 0 {

@@ -100,6 +100,16 @@ Read the [identity and permissions implementation guide](docs/IDENTITY.md) befor
 -   **Access edits** use one account revision and one transaction for the batch and its audit comment. Keep the permission tables private. Load account and membership grants by ID and assemble compiler policy from the versioned rule rows.
 -   **Shared and background work** must revalidate the relevant grants at use. Use the existing Inbox, thread, recipient, review and owner-context infrastructure. Test cross-account access and removal followed by re-enrollment.
 
+### 9. Installation store migrations and queries
+
+-   **Define installation tables with the fluent Go builder** in `serv/internal/storeschema`. Register each group in `schema.go`. Use `core/ddl` for columns, keys, indexes and dialect overrides. Migrations, private GraphQL compilation and typed columns share these definitions. Keep file-based `.ddl` support for external applications and demos.
+-   **Apply installation changes through `migrateStore`** in `serv/store_ddl.go`. Register versioned backfills in `storeMigration` with a new migration ID. Preserve existing IDs and checksums. Keep upgrades additive and scoped to the named store tables. Preserve existing rows and indexes. Never run a destructive diff over a shared source or maintain parallel handwritten dialect DDL.
+-   **Regenerate typed columns** with `go generate ./serv/store_graphql.go` after a schema change. Include `serv/internal/storecols/columns_gen.go` with the change and check it with `go test ./serv/internal/storecols`.
+-   **Use internal GraphQL for store reads and writes.** Start with the existing domain helpers, `storeQuery`, `internalStoreRows` and `insertStoreRow`. Use `withStoreTx` to join an existing transaction. Keep private tables out of public discovery and preserve account, membership and owner checks.
+-   **Use the private GraphQL compiler** for pre-engine operations, private tables, typed scans, conditional mutations and transactional receipts. Use `storeGraphQL` or the directory and auth store `gql` methods with trusted service documents. Bind values separately as `$v1`, `$v2` and so on. Pass the caller’s connection or transaction explicitly. Request `affected_rows` and check the driver result for atomic claims. Never send user documents through this compiler. See [store operations](docs/STORE.md).
+-   **Limit driver SQL to infrastructure** such as schema inspection, compiler-generated DDL, connection setup, advisory locks and transaction recovery. Extend the compiler for new data operations. Keep the boundary covered in `serv/control_store_sql_gate_test.go`.
+-   **Test fresh installs and upgrades** with existing data and repeated startup. Run the [upgrade and recovery matrix](docs/STORE.md#reproducing-migration-recovery-checks) on SQLite, PostgreSQL, MySQL and MariaDB when changing shared DDL. Exercise rollback and restart recovery for transactional work.
+
 ## Testing Guidelines
 
 ### 1. Running Tests

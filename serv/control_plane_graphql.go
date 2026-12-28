@@ -141,7 +141,7 @@ func (h controlPlaneGraphQL) NanoDBQueryFilter(ctx context.Context, table string
 	if s.artifactStoreForUser(ctx) {
 		// Probe the store, not a cached empty flag. The first write must be
 		// visible even when it came from another service between polls.
-		rows, err := s.internalStoreRows(ctx, "artifacts", "limit: 1", "id", nil)
+		rows, err := s.internalStoreRows(ctx, s.storeQuery("artifacts", "id").Limit(1))
 		if err != nil || len(rows) != 0 {
 			return nil, false
 		}

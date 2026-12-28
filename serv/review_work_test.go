@@ -9,6 +9,7 @@ import (
 
 	gjagent "github.com/dosco/graphjin/agent/v4"
 	"github.com/dosco/graphjin/core/v4"
+	"github.com/dosco/graphjin/core/v4/gql"
 )
 
 const workGoal = "Prepare the confidential month-end recurring revenue report."
@@ -71,7 +72,8 @@ func workTick(t *testing.T, s *graphjinService, ctx context.Context, watch strin
 		t.Fatal(err)
 	}
 	eventID, _ := watchScheduleEventID(watch, due)
-	events, err := s.internalStoreRows(ctx, "watch_events", `where:{id:{eq:$id}}`, "delivery_status receipt_json", map[string]any{"id": eventID})
+	events, err := s.internalStoreRows(ctx, s.storeQuery("watch_events", "delivery_status receipt_json").
+		Where(gql.Eq("id", eventID)))
 	if err != nil || len(events) != 1 || stringMapValue(events[0], "delivery_status") != "delivered" {
 		t.Fatalf("events %+v %v", events, err)
 	}
@@ -132,7 +134,8 @@ func TestReviewTaskLifecycle(t *testing.T) {
 
 func checkWorkTrail(t *testing.T, s *graphjinService, ctx context.Context, task string, count int) {
 	t.Helper()
-	rows, err := s.internalStoreAllRows(ctx, "task_entries", `where:{task_id:{eq:$id},origin:{eq:"review"}}`, "status body detail_json", map[string]any{"id": task})
+	rows, err := s.internalStoreAllRows(ctx, s.storeQuery("task_entries", "status body detail_json").
+		Where(gql.Eq("task_id", task), gql.Eq("origin", "review")))
 	if err != nil || len(rows) != count || !strings.Contains(mustMarshalString(rows), "completed") {
 		t.Fatalf("trail %+v %v", rows, err)
 	}

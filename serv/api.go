@@ -75,6 +75,7 @@ const (
 type HookFn func(*core.Result)
 
 type graphjinService struct {
+	storeReads                  storeReadCache
 	artifactProjectionRefreshes atomic.Int64
 
 	log      *zap.SugaredLogger // logger

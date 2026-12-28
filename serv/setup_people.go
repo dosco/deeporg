@@ -56,8 +56,11 @@ func (st *sqlAuthStore) replace(ctx context.Context, kind string, row *authStore
 	if err != nil {
 		return false, err
 	}
-	res, err := st.db.ExecContext(ctx,
-		st.q(`UPDATE {t} SET data = ?, lookup_key = ?, version = version + 1, updated_at = ? WHERE kind = ? AND id = ? AND version = ?`),
+	res, err := st.gql(`mutation { auth_sessions(
+    where: {kind: {eq: $v4}, id: {eq: $v5}, version: {eq: $v6}},
+    update: {data: $v1, lookup_key: $v2, updated_at: $v3},
+    update_expr: {version: {add: [version, 1]}}
+  ) { affected_rows } }`).Exec(ctx, st.db,
 		string(data), lookupKey, time.Now().UnixMilli(), kind, row.id, row.version)
 	if err != nil {
 		return false, err

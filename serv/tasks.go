@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/dosco/graphjin/core/v4"
+	"github.com/dosco/graphjin/core/v4/gql"
 )
 
 const (
@@ -183,12 +184,11 @@ func (h taskControlPlane) taskRowsWithScope(ctx context.Context, allOwners bool)
 	if !allOwners && !hasUser {
 		return nil, nil
 	}
-	args := ""
-	var vars any
+	query := s.storeQuery("tasks", taskStoreFields)
 	if !allOwners && !admin {
-		args, vars = workOwnerScope(ctx, ownerID)
+		query = query.Where(workOwnerScope(ctx, ownerID))
 	}
-	rows, err := s.internalStoreAllRows(ctx, "tasks", args, taskStoreFields, vars)
+	rows, err := s.internalStoreAllRows(ctx, query)
 	if err != nil {
 		return nil, err
 	}
@@ -212,12 +212,11 @@ func (h taskControlPlane) taskEntryRowsWithScope(ctx context.Context, allOwners 
 	if !allOwners && !hasUser {
 		return nil, nil
 	}
-	args := ""
-	var vars any
+	query := s.storeQuery("task_entries", taskEntryStoreFields)
 	if !allOwners && !admin {
-		args, vars = workOwnerScope(ctx, ownerID)
+		query = query.Where(workOwnerScope(ctx, ownerID))
 	}
-	rows, err := s.internalStoreAllRows(ctx, "task_entries", args, taskEntryStoreFields, vars)
+	rows, err := s.internalStoreAllRows(ctx, query)
 	if err != nil {
 		return nil, err
 	}
@@ -451,7 +450,7 @@ func (h taskControlPlane) upsertTask(ctx context.Context, root core.ManagedMutat
 	}
 	var rows []map[string]any
 	if existing == nil {
-		rows, err = s.internalStoreMutationRows(ctx, "tasks", `insert: $input`, taskStoreFields, map[string]any{"input": input})
+		rows, err = s.internalStoreRows(ctx, s.storeQuery("tasks", taskStoreFields).Insert(input))
 	} else {
 		update := cloneMap(input)
 		for _, field := range []string{"id", "account_id", "owner_id", "owner_role", "created_at"} {
@@ -460,7 +459,7 @@ func (h taskControlPlane) upsertTask(ctx context.Context, root core.ManagedMutat
 		if immediateResult == nil {
 			delete(update, "last_entry_at")
 		}
-		rows, err = s.internalStoreMutationRows(ctx, "tasks", `where: { id: { eq: $id } }, update: $input`, taskStoreFields, map[string]any{"id": id, "input": update})
+		rows, err = s.internalStoreRows(ctx, s.storeQuery("tasks", taskStoreFields).Where(gql.Eq("id", id)).Update(update))
 	}
 	if err != nil {
 		return nil, err
@@ -503,11 +502,13 @@ func (h taskControlPlane) deleteTask(ctx context.Context, root core.ManagedMutat
 	if !s.workOwnerAllowed(ctx, existing, ownerID) {
 		return map[string]any{"id": id, "deleted": true}, nil
 	}
-	if _, err := s.internalStoreMutationRows(ctx, "task_entries", `where: { task_id: { eq: $task_id } }, delete: true`, `id`, map[string]any{"task_id": id}); err != nil {
+	if _, err := s.internalStoreRows(ctx, s.storeQuery("task_entries", "id").Where(gql.Eq("task_id", id)).Delete()); err != nil {
 		return nil, err
 	}
 	if s.watchesEnabled() {
-		rows, unlinkErr := s.internalStoreMutationRows(ctx, "watches", `where: { task_id: { eq: $task_id } }, update: $input`, watchStoreFields, map[string]any{"task_id": id, "input": map[string]any{"task_id": "", "updated_at": time.Now().UTC().Format(time.RFC3339Nano)}})
+		rows, unlinkErr := s.internalStoreRows(ctx, s.storeQuery("watches", watchStoreFields).
+			Where(gql.Eq("task_id", id)).
+			Update(map[string]any{"task_id": "", "updated_at": time.Now().UTC().Format(time.RFC3339Nano)}))
 		if unlinkErr != nil {
 			return nil, unlinkErr
 		}
@@ -519,7 +520,7 @@ func (h taskControlPlane) deleteTask(ctx context.Context, root core.ManagedMutat
 			s.publishWatchRunnerChanged(ctx)
 		}
 	}
-	if _, err := s.internalStoreMutationRows(ctx, "tasks", `where: { id: { eq: $id } }, delete: true`, `id`, map[string]any{"id": id}); err != nil {
+	if _, err := s.internalStoreRows(ctx, s.storeQuery("tasks", "id").Where(gql.Eq("id", id)).Delete()); err != nil {
 		return nil, err
 	}
 	if err := s.bumpArtifactRevision(ctx, "tasks"); err != nil {
@@ -595,7 +596,7 @@ func (h taskControlPlane) appendTaskEntry(ctx context.Context, spec taskEntrySpe
 		"account_id": stringMapValue(task, "account_id"), "owner_id": stringMapValue(task, "owner_id"),
 		"created_at": now, "updated_at": now,
 	}
-	rows, err := s.internalStoreMutationRows(ctx, "task_entries", `insert: $input`, taskEntryStoreFields, map[string]any{"input": input})
+	rows, err := s.internalStoreRows(ctx, s.storeQuery("task_entries", taskEntryStoreFields).Insert(input))
 	if err != nil {
 		// Deterministic server-written entry IDs make cross-replica duplicate
 		// attempts benign. Re-read before surfacing the insert race.
@@ -604,10 +605,9 @@ func (h taskControlPlane) appendTaskEntry(ctx context.Context, spec taskEntrySpe
 		}
 		return nil, false, err
 	}
-	if _, err := s.internalStoreMutationRows(ctx, "tasks", `where: { id: { eq: $id } }, update: $input`, taskStoreFields, map[string]any{
-		"id":    spec.TaskID,
-		"input": map[string]any{"last_entry_at": now, "updated_at": now},
-	}); err != nil {
+	if _, err := s.internalStoreRows(ctx, s.storeQuery("tasks", taskStoreFields).
+		Where(gql.Eq("id", spec.TaskID)).
+		Update(map[string]any{"last_entry_at": now, "updated_at": now})); err != nil {
 		return nil, false, err
 	}
 	if err := h.pruneTaskEntries(ctx, spec.TaskID); err != nil {
@@ -624,7 +624,8 @@ func (h taskControlPlane) appendTaskEntry(ctx context.Context, spec taskEntrySpe
 }
 
 func (h taskControlPlane) pruneTaskEntries(ctx context.Context, taskID string) error {
-	rows, err := h.service.internalStoreAllRows(ctx, "task_entries", `where: { task_id: { eq: $task_id } }`, taskEntryStoreFields, map[string]any{"task_id": taskID})
+	rows, err := h.service.internalStoreAllRows(ctx, h.service.storeQuery("task_entries", taskEntryStoreFields).
+		Where(gql.Eq("task_id", taskID)))
 	if err != nil || len(rows) == 0 {
 		return err
 	}
@@ -646,7 +647,9 @@ func (h taskControlPlane) pruneTaskEntries(ctx context.Context, taskID string) e
 		if !remove {
 			continue
 		}
-		if _, err := h.service.internalStoreMutationRows(ctx, "task_entries", `where: { id: { eq: $id } }, delete: true`, `id`, map[string]any{"id": stringMapValue(row, "id")}); err != nil {
+		if _, err := h.service.internalStoreRows(ctx, h.service.storeQuery("task_entries", "id").
+			Where(gql.Eq("id", stringMapValue(row, "id"))).
+			Delete()); err != nil {
 			return err
 		}
 	}
@@ -663,7 +666,8 @@ func (h taskControlPlane) enforceTaskLimit(ctx context.Context, ownerID, id stri
 	}
 	// This deliberately mirrors the watch cap's read-then-write behavior. A
 	// shared store can briefly exceed the cap under a cross-replica race.
-	rows, err := h.service.internalStoreAllRows(ctx, "tasks", `where: { owner_id: { eq: $owner_id }, status: { in: ["open", "verifying"] } }`, `id status`, map[string]any{"owner_id": ownerID})
+	rows, err := h.service.internalStoreAllRows(ctx, h.service.storeQuery("tasks", "id status").
+		Where(gql.Eq("owner_id", ownerID), gql.In("status", []string{"open", "verifying"})))
 	if err != nil {
 		return err
 	}
@@ -680,7 +684,7 @@ func (h taskControlPlane) enforceTaskLimit(ctx context.Context, ownerID, id stri
 }
 
 func (s *graphjinService) internalTaskStoreRow(ctx context.Context, id string) (map[string]any, error) {
-	rows, err := s.internalStoreRows(ctx, "tasks", `where: { id: { eq: $id } }`, taskStoreFields, map[string]any{"id": id})
+	rows, err := s.internalStoreRows(ctx, s.storeQuery("tasks", taskStoreFields).Where(gql.Eq("id", id)))
 	if err != nil || len(rows) == 0 {
 		return nil, err
 	}
@@ -688,7 +692,7 @@ func (s *graphjinService) internalTaskStoreRow(ctx context.Context, id string) (
 }
 
 func (s *graphjinService) internalTaskEntryStoreRow(ctx context.Context, id string) (map[string]any, error) {
-	rows, err := s.internalStoreRows(ctx, "task_entries", `where: { id: { eq: $id } }`, taskEntryStoreFields, map[string]any{"id": id})
+	rows, err := s.internalStoreRows(ctx, s.storeQuery("task_entries", taskEntryStoreFields).Where(gql.Eq("id", id)))
 	if err != nil || len(rows) == 0 {
 		return nil, err
 	}
@@ -867,199 +871,4 @@ func (s *graphjinService) taskDB() (*sql.DB, string, string, string, bool) {
 	}
 	schema := s.conf().Core.EffectiveArtifactsConfig().Schema
 	return db, dbType, artifactTableName(dbType, schema, "tasks"), artifactTableName(dbType, schema, "task_entries"), true
-}
-
-func taskDDL(dbType, schema string) []string {
-	tasks := artifactTableName(dbType, schema, "tasks")
-	entries := artifactTableName(dbType, schema, "task_entries")
-	switch dbType {
-	case "postgres", "":
-		return []string{
-			fmt.Sprintf(`CREATE TABLE IF NOT EXISTS %s (
-id TEXT PRIMARY KEY,
-goal TEXT NOT NULL,
-status TEXT NOT NULL DEFAULT 'open',
-outcome TEXT NOT NULL DEFAULT '',
-snapshot_json JSONB,
-verify_json JSONB,
-verify_status TEXT NOT NULL DEFAULT '',
-verify_after TIMESTAMPTZ,
-verify_attempts BIGINT NOT NULL DEFAULT 0,
-account_id TEXT NOT NULL DEFAULT '',
-owner_id TEXT NOT NULL DEFAULT '',
-owner_role TEXT NOT NULL DEFAULT 'user',
-last_entry_at TIMESTAMPTZ,
-created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-closed_at TIMESTAMPTZ
-)`, tasks),
-			fmt.Sprintf(`CREATE INDEX IF NOT EXISTS %s ON %s (owner_id)`, quotePGIdent("idx_graphjin_tasks_owner"), tasks),
-			fmt.Sprintf(`CREATE INDEX IF NOT EXISTS %s ON %s (status, updated_at)`, quotePGIdent("idx_graphjin_tasks_status_updated"), tasks),
-			fmt.Sprintf(`CREATE TABLE IF NOT EXISTS %s (
-id TEXT PRIMARY KEY,
-task_id TEXT NOT NULL,
-origin TEXT NOT NULL DEFAULT 'caller',
-body TEXT NOT NULL DEFAULT '',
-detail_json JSONB,
-status TEXT NOT NULL DEFAULT '',
-trace_id TEXT NOT NULL DEFAULT '',
-watch_id TEXT NOT NULL DEFAULT '',
-account_id TEXT NOT NULL DEFAULT '',
-owner_id TEXT NOT NULL DEFAULT '',
-created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-)`, entries),
-			fmt.Sprintf(`CREATE INDEX IF NOT EXISTS %s ON %s (task_id, created_at)`, quotePGIdent("idx_graphjin_task_entries_task_created"), entries),
-			fmt.Sprintf(`CREATE INDEX IF NOT EXISTS %s ON %s (owner_id)`, quotePGIdent("idx_graphjin_task_entries_owner"), entries),
-			fmt.Sprintf(`CREATE INDEX IF NOT EXISTS %s ON %s (task_id, trace_id)`, quotePGIdent("idx_graphjin_task_entries_trace"), entries),
-		}
-	case "mysql", "mariadb":
-		return []string{
-			fmt.Sprintf(`CREATE TABLE IF NOT EXISTS %s (
-id VARCHAR(191) PRIMARY KEY,
-goal LONGTEXT NOT NULL,
-status VARCHAR(32) NOT NULL DEFAULT 'open',
-outcome LONGTEXT NOT NULL,
-snapshot_json LONGTEXT,
-verify_json LONGTEXT,
-verify_status VARCHAR(191) NOT NULL DEFAULT '',
-verify_after VARCHAR(64),
-verify_attempts BIGINT NOT NULL DEFAULT 0,
-account_id VARCHAR(191) NOT NULL DEFAULT '',
-owner_id VARCHAR(191) NOT NULL DEFAULT '',
-owner_role VARCHAR(64) NOT NULL DEFAULT 'user',
-last_entry_at VARCHAR(64),
-created_at VARCHAR(64) NOT NULL DEFAULT '',
-updated_at VARCHAR(64) NOT NULL DEFAULT '',
-closed_at VARCHAR(64),
-KEY idx_graphjin_tasks_owner (owner_id),
-KEY idx_graphjin_tasks_status_updated (status, updated_at)
-) DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci`, tasks),
-			fmt.Sprintf(`CREATE TABLE IF NOT EXISTS %s (
-id VARCHAR(191) PRIMARY KEY,
-task_id VARCHAR(191) NOT NULL,
-origin VARCHAR(32) NOT NULL DEFAULT 'caller',
-body LONGTEXT NOT NULL,
-detail_json LONGTEXT,
-status VARCHAR(32) NOT NULL DEFAULT '',
-trace_id VARCHAR(191) NOT NULL DEFAULT '',
-watch_id VARCHAR(191) NOT NULL DEFAULT '',
-account_id VARCHAR(191) NOT NULL DEFAULT '',
-owner_id VARCHAR(191) NOT NULL DEFAULT '',
-created_at VARCHAR(64) NOT NULL DEFAULT '',
-updated_at VARCHAR(64) NOT NULL DEFAULT '',
-KEY idx_graphjin_task_entries_task_created (task_id, created_at),
-KEY idx_graphjin_task_entries_owner (owner_id),
-KEY idx_graphjin_task_entries_trace (task_id, trace_id)
-) DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci`, entries),
-		}
-	default:
-		return []string{
-			fmt.Sprintf(`CREATE TABLE IF NOT EXISTS %s (
-id TEXT PRIMARY KEY,
-goal TEXT NOT NULL,
-status TEXT NOT NULL DEFAULT 'open',
-outcome TEXT NOT NULL DEFAULT '',
-snapshot_json TEXT,
-verify_json TEXT,
-verify_status TEXT NOT NULL DEFAULT '',
-verify_after TEXT,
-verify_attempts INTEGER NOT NULL DEFAULT 0,
-account_id TEXT NOT NULL DEFAULT '',
-owner_id TEXT NOT NULL DEFAULT '',
-owner_role TEXT NOT NULL DEFAULT 'user',
-last_entry_at TEXT,
-created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-closed_at TEXT
-)`, tasks),
-			fmt.Sprintf(`CREATE INDEX IF NOT EXISTS %s ON %s (owner_id)`, quoteSQLIdent("idx_graphjin_tasks_owner"), tasks),
-			fmt.Sprintf(`CREATE INDEX IF NOT EXISTS %s ON %s (status, updated_at)`, quoteSQLIdent("idx_graphjin_tasks_status_updated"), tasks),
-			fmt.Sprintf(`CREATE TABLE IF NOT EXISTS %s (
-id TEXT PRIMARY KEY,
-task_id TEXT NOT NULL,
-origin TEXT NOT NULL DEFAULT 'caller',
-body TEXT NOT NULL DEFAULT '',
-detail_json TEXT,
-status TEXT NOT NULL DEFAULT '',
-trace_id TEXT NOT NULL DEFAULT '',
-watch_id TEXT NOT NULL DEFAULT '',
-account_id TEXT NOT NULL DEFAULT '',
-owner_id TEXT NOT NULL DEFAULT '',
-created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-)`, entries),
-			fmt.Sprintf(`CREATE INDEX IF NOT EXISTS %s ON %s (task_id, created_at)`, quoteSQLIdent("idx_graphjin_task_entries_task_created"), entries),
-			fmt.Sprintf(`CREATE INDEX IF NOT EXISTS %s ON %s (owner_id)`, quoteSQLIdent("idx_graphjin_task_entries_owner"), entries),
-			fmt.Sprintf(`CREATE INDEX IF NOT EXISTS %s ON %s (task_id, trace_id)`, quoteSQLIdent("idx_graphjin_task_entries_trace"), entries),
-		}
-	}
-}
-
-func (s *graphjinService) migrateTaskSchema(ctx context.Context, db *sql.DB, dbType, schema string) error {
-	tasks := artifactTableName(dbType, schema, "tasks")
-	entries := artifactTableName(dbType, schema, "task_entries")
-	taskColumns := []struct{ name, definition string }{
-		{"outcome", "TEXT NOT NULL DEFAULT ''"},
-		{"owner_role", "TEXT NOT NULL DEFAULT 'user'"},
-		{"last_entry_at", "TEXT"},
-		{"closed_at", "TEXT"},
-		{"verify_json", "TEXT"},
-		{"verify_status", "TEXT NOT NULL DEFAULT ''"},
-		{"verify_after", "TEXT"},
-		{"verify_attempts", "INTEGER NOT NULL DEFAULT 0"},
-	}
-	entryColumns := []struct{ name, definition string }{
-		{"detail_json", "TEXT"},
-		{"status", "TEXT NOT NULL DEFAULT ''"},
-		{"trace_id", "TEXT NOT NULL DEFAULT ''"},
-		{"watch_id", "TEXT NOT NULL DEFAULT ''"},
-	}
-	switch dbType {
-	case "postgres", "":
-		taskColumns[2].definition = "TIMESTAMPTZ"
-		taskColumns[3].definition = "TIMESTAMPTZ"
-		taskColumns[4].definition = "JSONB"
-		taskColumns[6].definition = "TIMESTAMPTZ"
-		taskColumns[7].definition = "BIGINT NOT NULL DEFAULT 0"
-		entryColumns[0].definition = "JSONB"
-	case "mysql", "mariadb":
-		taskColumns[0].definition = "LONGTEXT NOT NULL"
-		taskColumns[1].definition = "VARCHAR(64) NOT NULL DEFAULT 'user'"
-		taskColumns[2].definition = "VARCHAR(64)"
-		taskColumns[3].definition = "VARCHAR(64)"
-		taskColumns[4].definition = "LONGTEXT"
-		taskColumns[5].definition = "VARCHAR(191) NOT NULL DEFAULT ''"
-		taskColumns[6].definition = "VARCHAR(64)"
-		taskColumns[7].definition = "BIGINT NOT NULL DEFAULT 0"
-		entryColumns[0].definition = "LONGTEXT"
-		entryColumns[1].definition = "VARCHAR(32) NOT NULL DEFAULT ''"
-		entryColumns[2].definition = "VARCHAR(191) NOT NULL DEFAULT ''"
-		entryColumns[3].definition = "VARCHAR(191) NOT NULL DEFAULT ''"
-	}
-	for _, column := range taskColumns {
-		if err := ensureSQLColumn(ctx, db, dbType, tasks, column.name, column.definition); err != nil {
-			return err
-		}
-	}
-	for _, column := range entryColumns {
-		if err := ensureSQLColumn(ctx, db, dbType, entries, column.name, column.definition); err != nil {
-			return err
-		}
-	}
-	indexName := "idx_graphjin_tasks_verify_due"
-	if dbType == "mysql" || dbType == "mariadb" {
-		rows, err := db.QueryContext(ctx, fmt.Sprintf("SHOW INDEX FROM %s WHERE Key_name = '%s'", tasks, indexName))
-		if err == nil {
-			exists := rows.Next()
-			_ = rows.Close()
-			if exists {
-				return nil
-			}
-		}
-		_, err = db.ExecContext(ctx, fmt.Sprintf("CREATE INDEX %s ON %s (verify_status, verify_after)", quoteStoreIdent(dbType, indexName), tasks))
-		return err
-	}
-	_, err := db.ExecContext(ctx, fmt.Sprintf("CREATE INDEX IF NOT EXISTS %s ON %s (verify_status, verify_after)", quoteStoreIdent(dbType, indexName), tasks))
-	return err
 }

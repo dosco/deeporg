@@ -7,6 +7,8 @@ import (
 	"testing"
 
 	gjagent "github.com/dosco/graphjin/agent/v4"
+
+	"github.com/dosco/graphjin/core/v4/gql"
 )
 
 func TestTaskOpenUnlinkedNoticeIsBoundedAndOwnerScoped(t *testing.T) {
@@ -20,9 +22,9 @@ func TestTaskOpenUnlinkedNoticeIsBoundedAndOwnerScoped(t *testing.T) {
 		ids = append(ids, fmt.Sprint(row["id"]))
 	}
 	foreign := insertTaskForTest(t, cp, other, "Foreign open task")
-	if _, err := svc.internalStoreMutationRows(ctx, "tasks", `where: { id: { eq: $id } }, update: $input`, taskStoreFields, map[string]any{
-		"id": ids[6], "input": map[string]any{"status": "verifying", "verify_status": "pending", "verify_after": "2099-01-01T00:00:00Z"},
-	}); err != nil {
+	if _, err := svc.internalStoreRows(ctx, svc.storeQuery("tasks", taskStoreFields).
+		Where(gql.Eq("id", ids[6])).
+		Update(map[string]any{"status": "verifying", "verify_status": "pending", "verify_after": "2099-01-01T00:00:00Z"})); err != nil {
 		t.Fatalf("mark task verifying: %v", err)
 	}
 	if _, _, err := cp.appendTaskEntry(ctx, taskEntrySpec{
@@ -158,6 +160,7 @@ func TestTaskCreationNextGuidance(t *testing.T) {
 	if failed == nil || failed.StateCode != "graphql_execution_error" {
 		t.Fatalf("failed task insert should retain execution error guidance: %+v", failed)
 	}
+
 }
 
 func taskNoticeForKind(resp gjagent.Response, kind string) (gjagent.ResponseNotice, bool) {

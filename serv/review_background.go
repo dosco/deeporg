@@ -9,6 +9,7 @@ import (
 
 	gjagent "github.com/dosco/graphjin/agent/v4"
 	"github.com/dosco/graphjin/core/v4"
+	"github.com/dosco/graphjin/core/v4/gql"
 )
 
 // ReviewDelegation is an operator's current binding for an external identity.
@@ -236,7 +237,7 @@ func (s *graphjinService) continueQueuedReviews(ctx context.Context, now time.Ti
 	if s.conf().artifactSourceReadOnly() || ctx.Err() != nil {
 		return nil
 	}
-	rows, err := s.readReviews(ctx, `where:{state:{eq:"queued"}}`, nil)
+	rows, err := s.readReviews(ctx, gql.Eq("state", "queued"))
 	if err != nil {
 		return err
 	}

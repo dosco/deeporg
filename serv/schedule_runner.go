@@ -10,6 +10,8 @@ import (
 	// Every replica must resolve a schedule's zone the same way, including
 	// minimal container images that ship without a system zoneinfo database.
 	_ "time/tzdata"
+
+	"github.com/dosco/graphjin/core/v4/gql"
 )
 
 const (
@@ -18,7 +20,6 @@ const (
 	// picked up even when no revision signal or Redis wake-up arrives.
 	watchScheduleMaxSleep = 30 * time.Second
 	watchScheduleMinSleep = 250 * time.Millisecond
-	watchScheduleScanArgs = `where: { schedule_cron: { neq: "" } }`
 
 	// cronStarBit is robfig/cron's (unexported) marker for a field written as
 	// "*". The fall-back DST rule below keys off it for the hour field.
@@ -238,7 +239,7 @@ func (s *graphjinService) sweepWatchSchedules(ctx context.Context, now time.Time
 	if _, _, _, _, ok := s.watchDB(); !ok {
 		return out, nil
 	}
-	rows, err := s.internalStoreAllRows(ctx, "watches", watchScheduleScanArgs, watchStoreFields, nil)
+	rows, err := s.internalStoreAllRows(ctx, s.storeQuery("watches", watchStoreFields).Where(gql.Neq("schedule_cron", "")))
 	if err != nil {
 		return out, err
 	}
@@ -399,10 +400,9 @@ func (s *graphjinService) fireWatchSchedule(
 		}
 	}
 	nowText := now.Format(time.RFC3339Nano)
-	if _, err := s.internalStoreMutationRows(ctx, "watches", `where: { id: { eq: $id } }, update: $input`, watchStoreFields, map[string]any{
-		"id":    def.ID,
-		"input": map[string]any{"last_fired_at": nowText, "last_error": "", "failure_count": 0, "updated_at": nowText},
-	}); err != nil {
+	if _, err := s.internalStoreRows(ctx, s.storeQuery("watches", watchStoreFields).
+		Where(gql.Eq("id", def.ID)).
+		Update(map[string]any{"last_fired_at": nowText, "last_error": "", "failure_count": 0, "updated_at": nowText})); err != nil {
 		return inserted, next, err
 	}
 	if err := s.bumpArtifactRevision(ctx, "watches"); err != nil {
@@ -432,23 +432,17 @@ type watchMetricReading struct {
 // whose reading is kept, and no replica can read the new state with the tick
 // still due.
 func (s *graphjinService) claimWatchScheduleTick(ctx context.Context, id, raw string, prev, next time.Time, reading *watchMetricReading) (bool, error) {
-	db, dbType, watches, _, ok := s.watchDB()
+	db, dbType, _, _, ok := s.watchDB()
 	if !ok {
 		return false, nil
 	}
-	// Direct SQL for the same reason as claimTaskVerification: the internal
-	// GraphQL mutation API cannot report the affected-row count, and a
-	// read-back cannot tell two replicas apart when both would write the same
-	// next fire time. A plain conditional UPDATE is enough: the database
-	// re-checks the WHERE against the committed row, so a second writer
-	// matches nothing once the first has moved the clock.
-	nextFire := quoteStoreIdent(dbType, "next_fire_at")
+	// The old clock value fences a concurrent claim, even for identical readings.
 	var args []any
 	bind := func(value any) string {
 		args = append(args, value)
-		return taskVerifySQLPlaceholder(dbType, len(args))
+		return fmt.Sprintf("$v%d", len(args))
 	}
-	set := nextFire + " = " + bind(watchScheduleSQLTime(dbType, next))
+	set := "next_fire_at: " + bind(watchScheduleSQLTime(dbType, next))
 	if reading != nil {
 		lastError := ""
 		if reading.Err != nil {
@@ -459,11 +453,11 @@ func (s *graphjinService) claimWatchScheduleTick(ctx context.Context, id, raw st
 		if dbType == "postgres" || dbType == "" {
 			updatedAt = now
 		}
-		set += ", " + quoteStoreIdent(dbType, "metric_state_json") + " = " + bind(mustMarshalString(reading.State))
-		set += ", " + quoteStoreIdent(dbType, "last_error") + " = " + bind(lastError)
-		set += ", " + quoteStoreIdent(dbType, "updated_at") + " = " + bind(updatedAt)
+		set += ", metric_state_json: " + bind(mustMarshalString(reading.State))
+		set += ", last_error: " + bind(lastError)
+		set += ", updated_at: " + bind(updatedAt)
 	}
-	where := quoteStoreIdent(dbType, "id") + " = " + bind(id)
+	where := "id: {eq: " + bind(id) + "}"
 	if !prev.IsZero() || raw != "" {
 		// Text dialects compare against the stored text exactly as read;
 		// Postgres compares instants.
@@ -471,11 +465,11 @@ func (s *graphjinService) claimWatchScheduleTick(ctx context.Context, id, raw st
 		if dbType == "postgres" || dbType == "" {
 			prevArg = prev.UTC()
 		}
-		where += " AND " + nextFire + " = " + bind(prevArg)
+		where += ", next_fire_at: {eq: " + bind(prevArg) + "}"
 	} else {
-		where += " AND " + nextFire + " IS NULL"
+		where += ", next_fire_at: {is_null: true}"
 	}
-	query := fmt.Sprintf("UPDATE %s SET %s WHERE %s", watches, set, where)
+	query := fmt.Sprintf(`mutation { watches(update: {%s}, where: {%s}) { affected_rows } }`, set, where)
 	res, err := s.internalStoreExec(ctx, db, dbType, query, args...)
 	if err != nil {
 		return false, err
@@ -593,7 +587,7 @@ func (s *graphjinService) insertWatchScheduleEvent(
 		"account_id": def.AccountID, "owner_id": def.OwnerID,
 		"created_at": nowText, "updated_at": nowText,
 	}
-	if _, err := s.internalStoreMutationRows(ctx, "watch_events", `insert: $input`, watchEventStoreFields, map[string]any{"input": input}); err != nil {
+	if _, err := s.internalStoreRows(ctx, s.storeQuery("watch_events", watchEventStoreFields).Insert(input)); err != nil {
 		existing, loadErr := s.internalWatchEventStoreRow(ctx, eventID)
 		if loadErr != nil {
 			return false, loadErr

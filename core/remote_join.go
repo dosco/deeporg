@@ -207,7 +207,7 @@ func (s *gstate) resolveRemotes(
 }
 
 func (s *gstate) requestedRootCursorFields() map[string]struct{} {
-	op, err := graph.Parse(s.r.query)
+	op, err := s.parsedOperation()
 	if err != nil {
 		return nil
 	}

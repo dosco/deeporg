@@ -70,20 +70,26 @@ func seedAccountMemberFixture(t *testing.T, s *graphjinService, ctx context.Cont
 	var account int64
 	key := workspaceKey("fixture-account", p.sourceNamespace)
 	err = storeTransaction(ctx, d.db, d.dbType, func(tx *sql.Tx) error {
-		if err := d.insertOnce(ctx, tx, `INSERT INTO {accounts}(account_key,name,description) VALUES (?,?,'')`, "account_key", key, p.sourceNamespace); err != nil {
+		if _, err := d.gql(`mutation { workspace_accounts(
+    insert: {account_key: $v1, name: $v2, description: ""},
+    on_conflict: {columns: [account_key], action: ignore}
+  ) { affected_rows } }`).Exec(ctx, tx, key, p.sourceNamespace); err != nil {
 			return err
 		}
-		if err := tx.QueryRowContext(ctx, d.bind(`SELECT id FROM {accounts} WHERE account_key=?`), key).Scan(&account); err != nil {
+		if err := d.gql(`query { workspace_accounts(where: {account_key: {eq: $v1}}) { id } }`).Row(ctx, tx, key).Scan(&account); err != nil {
 			return err
 		}
-		return d.insertOnce(ctx, tx, `INSERT INTO {members}(user_id,account_id,role,active) VALUES (?,?,'member',1)`,
-			"user_id,account_id,active", p.id, account)
+		_, err := d.gql(`mutation { workspace_members(
+    insert: {user_id: $v1, account_id: $v2, role: "member", active: 1},
+    on_conflict: {columns: [user_id,account_id,active], action: ignore}
+  ) { affected_rows } }`).Exec(ctx, tx, p.id, account)
+		return err
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	var membership int64
-	if err := d.db.QueryRowContext(ctx, d.bind(`SELECT id FROM {members} WHERE user_id=? AND account_id=? AND active=1`), p.id, account).Scan(&membership); err != nil {
+	if err := d.gql(`query { workspace_members(where: {user_id: {eq: $v1}, account_id: {eq: $v2}, active: {eq: 1}}) { id } }`).Row(ctx, d.db, p.id, account).Scan(&membership); err != nil {
 		t.Fatal(err)
 	}
 	grantFixtureWorkspaceLabel(t, s, account, strconv.FormatInt(membership, 10))

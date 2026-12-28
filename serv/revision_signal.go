@@ -51,7 +51,7 @@ func (h revisionSignalHandler) ExecuteManagedQuery(
 		if root.Table != revisionSignalRootTable {
 			return nil, fmt.Errorf("unsupported GraphJin revision signal root: %s", root.Table)
 		}
-		rows, err := h.service.internalStoreAllRowsOrdered(ctx, "revisions", "", revisionStoreFields, "domain", nil)
+		rows, err := h.service.internalStoreAllRowsOrdered(ctx, h.service.storeQuery("revisions", revisionStoreFields), "domain")
 		if err != nil {
 			return nil, err
 		}

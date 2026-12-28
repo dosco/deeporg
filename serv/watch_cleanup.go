@@ -9,6 +9,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/dosco/graphjin/core/v4/gql"
 )
 
 const (
@@ -95,7 +97,7 @@ func (s *graphjinService) previewWatchCleanup(ctx context.Context, opts watchCle
 		retentionCutoff = time.Now().UTC().Add(-time.Duration(hours) * time.Hour)
 	}
 
-	watchRows, err := s.internalStoreAllRows(ctx, "watches", "", watchStoreFields, nil)
+	watchRows, err := s.internalStoreAllRows(ctx, s.storeQuery("watches", watchStoreFields))
 	if err != nil {
 		return out, err
 	}
@@ -113,7 +115,7 @@ func (s *graphjinService) previewWatchCleanup(ctx context.Context, opts watchCle
 		}
 	}
 
-	eventRows, err := s.internalStoreAllRows(ctx, "watch_events", "", watchEventStoreFields, nil)
+	eventRows, err := s.internalStoreAllRows(ctx, s.storeQuery("watch_events", watchEventStoreFields))
 	if err != nil {
 		return out, err
 	}
@@ -301,14 +303,13 @@ func (s *graphjinService) expireWatchByID(ctx context.Context, id string) error 
 	if strings.TrimSpace(id) == "" {
 		return nil
 	}
-	_, err := s.internalStoreMutationRows(ctx, "watches", `where: { id: { eq: $id } }, update: $input`, watchStoreFields, map[string]any{
-		"id": id,
-		"input": map[string]any{
+	_, err := s.internalStoreRows(ctx, s.storeQuery("watches", watchStoreFields).
+		Where(gql.Eq("id", id)).
+		Update(map[string]any{
 			"status":     "expired",
 			"enabled":    false,
 			"updated_at": time.Now().UTC().Format(time.RFC3339),
-		},
-	})
+		}))
 	return err
 }
 
@@ -316,7 +317,7 @@ func (s *graphjinService) deleteWatchByID(ctx context.Context, id string) error 
 	if strings.TrimSpace(id) == "" {
 		return nil
 	}
-	if _, err := s.internalStoreMutationRows(ctx, "watches", `where: { id: { eq: $id } }, delete: true`, `id`, map[string]any{"id": id}); err != nil {
+	if _, err := s.internalStoreRows(ctx, s.storeQuery("watches", "id").Where(gql.Eq("id", id)).Delete()); err != nil {
 		return err
 	}
 	if _, err := s.deleteWatchEvents(ctx, id); err != nil {

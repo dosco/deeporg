@@ -811,6 +811,44 @@ func (d *SQLiteDialect) getVarName(m qcode.Mutate) string {
 	return m.Ti.Name + "_" + fmt.Sprintf("%d", m.ID)
 }
 
+func (d *SQLiteDialect) SupportsLinearUpsert() bool { return true }
+
+// Use the declared primary key for conflicts. A separate unique constraint
+// must never turn an insert into an update of a different row.
+func (d *SQLiteDialect) renderLinearConflictUpdate(ctx Context, m *qcode.Mutate, qc *qcode.QCode) {
+	if len(m.Ti.PrimaryCols) == 0 || len(m.Cols) == 0 || m.ParentID != -1 {
+		ctx.SetError(fmt.Errorf("SQLite upsert requires a root table with a primary key and input columns"))
+		return
+	}
+	where := qc.Selects[m.SelID].Where.Exp
+	if where == nil {
+		ctx.SetError(fmt.Errorf("SQLite upsert requires a filter"))
+		return
+	}
+	if m.IsJSON {
+		// Resolve SQLite's ambiguity between SELECT ... JOIN ON and ON CONFLICT.
+		ctx.WriteString(" WHERE true")
+	}
+	ctx.WriteString(" ON CONFLICT (")
+	for i, pk := range m.Ti.PrimaryCols {
+		if i != 0 {
+			ctx.WriteString(", ")
+		}
+		ctx.Quote(pk.Name)
+	}
+	ctx.WriteString(") DO UPDATE SET ")
+	for i, col := range m.Cols {
+		if i != 0 {
+			ctx.WriteString(", ")
+		}
+		ctx.Quote(col.Col.Name)
+		ctx.WriteString(" = excluded.")
+		ctx.Quote(col.Col.Name)
+	}
+	ctx.WriteString(" WHERE ")
+	ctx.RenderExp(m.Ti, where)
+}
+
 func (d *SQLiteDialect) RenderLinearInsert(ctx Context, m *qcode.Mutate, qc *qcode.QCode, varName string, renderColVal func(qcode.MColumn)) {
 	// Capture all inserted IDs using a temporary trigger (if not capturing via simple RETURNING)
 	// But SQLite now supports RETURNING so we use that at end.
@@ -875,7 +913,9 @@ func (d *SQLiteDialect) RenderLinearInsert(ctx Context, m *qcode.Mutate, qc *qco
 	} else {
 		ctx.WriteString(")")
 	}
-	if m.ConflictAction == qcode.ConflictGet {
+	if m.Type == qcode.MTUpsert {
+		d.renderLinearConflictUpdate(ctx, m, qc)
+	} else if m.ConflictAction == qcode.ConflictGet {
 		if m.IsJSON {
 			// Disambiguate SQLite's INSERT ... SELECT grammar before UPSERT.
 			ctx.WriteString(` WHERE true`)

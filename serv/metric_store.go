@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/dosco/graphjin/core/v4"
+	"github.com/dosco/graphjin/core/v4/gql"
 )
 
 // The active revision and its check are a single record. A check stores a
@@ -97,7 +98,9 @@ func (s *graphjinService) readMetricBook(ctx context.Context, namespace string) 
 	account := workAccountID(ctx)
 	key, _ := json.Marshal([3]string{owner, account, namespace})
 	b.key = hashString(string(key))
-	rows, err := s.internalStoreRows(ctx, "personal_metrics", `where: { id: { eq: $id } }, limit: 1`, "version document", map[string]any{"id": b.key})
+	rows, err := s.internalStoreRows(ctx, s.storeQuery("personal_metrics", "version document").
+		Where(gql.Eq("id", b.key)).
+		Limit(1))
 	if err != nil {
 		return b, fmt.Errorf("read personal definitions: %w", err)
 	}
@@ -150,16 +153,15 @@ func (s *graphjinService) writeMetricBook(ctx context.Context, ns string, b metr
 func (s *graphjinService) commitMetricBook(ctx context.Context, db *sql.DB, dbType, ns string, b metricBook, version, doc string) error {
 	return storeTransaction(ctx, db, dbType, func(tx *sql.Tx) error {
 		schema := s.conf().Core.EffectiveArtifactsConfig().Schema
-		table := artifactTableName(dbType, schema, "personal_metrics")
-		arg := func(i int) string { return taskVerifySQLPlaceholder(dbType, i) }
 		if b.version == "" {
-			query := fmt.Sprintf("INSERT INTO %s (id, version, document) VALUES (%s, %s, %s)", table, arg(1), arg(2), arg(3))
-			if _, err := tx.ExecContext(ctx, query, b.key, version, doc); err != nil {
+			if err := s.insertStoreRow(withStoreTx(ctx, tx), "personal_metrics", map[string]any{
+				"id": b.key, "version": version, "document": doc,
+			}); err != nil {
 				return fmt.Errorf("insert personal definitions: %w", err)
 			}
 		} else {
-			query := fmt.Sprintf("UPDATE %s SET version = %s, document = %s WHERE id = %s AND version = %s", table, arg(1), arg(2), arg(3), arg(4))
-			res, err := tx.ExecContext(ctx, query, version, doc, b.key, b.version)
+			query := `mutation { personal_metrics(where: {id: {eq: $v3}, version: {eq: $v4}}, update: {version: $v1, document: $v2}) { affected_rows } }`
+			res, err := storeGraphQL(dbType, schema, query).Exec(ctx, tx, version, doc, b.key, b.version)
 			if err != nil {
 				return fmt.Errorf("update personal definitions: %w", err)
 			}
@@ -171,7 +173,7 @@ func (s *graphjinService) commitMetricBook(ctx context.Context, db *sql.DB, dbTy
 				return errMetricConflict
 			}
 		}
-		if err := replaceMetricContributions(ctx, tx, dbType, schema, ns, b); err != nil {
+		if err := s.replaceMetricContributions(withStoreTx(ctx, tx), ns, b); err != nil {
 			return fmt.Errorf("update metric contributions: %w", err)
 		}
 		return nil

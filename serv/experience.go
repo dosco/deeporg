@@ -12,6 +12,8 @@ import (
 	gjagent "github.com/dosco/graphjin/agent/v4"
 	gjeval "github.com/dosco/graphjin/agent/v4/eval"
 	"github.com/dosco/graphjin/auth/v4"
+
+	"github.com/dosco/graphjin/core/v4/gql"
 )
 
 // Experience is the agent's past work, read back as tests.
@@ -64,15 +66,14 @@ func experienceRunOrigin(runID, channel string) string {
 // one candidate per question each asked the data agent, plus how many runs it
 // read.
 func (s *graphjinService) experienceCandidates(ctx context.Context, f experienceFilter) ([]experienceCandidate, int, int, error) {
-	where := []string{`status: { eq: $status }`}
-	vars := map[string]any{"status": runStatusDone}
+	query := s.storeQuery("runs", runStoreFields).Where(gql.Eq("status", runStatusDone))
 	if f.Since != "" {
-		where, vars["since"] = append(where, `created_at: { gte: $since }`), f.Since
+		query = query.Where(gql.Gte("created_at", f.Since))
 	}
 	if f.Until != "" {
-		where, vars["until"] = append(where, `created_at: { lte: $until }`), f.Until
+		query = query.Where(gql.Lte("created_at", f.Until))
 	}
-	runs, err := s.internalStoreAllRowsOrdered(ctx, "runs", `where: { `+strings.Join(where, ", ")+` }`, runStoreFields, "created_at", vars)
+	runs, err := s.internalStoreAllRowsOrdered(ctx, query, "created_at")
 	if err != nil {
 		return nil, 0, -1, err
 	}
@@ -149,8 +150,9 @@ func (s *graphjinService) experienceCandidates(ctx context.Context, f experience
 // The event is stored whole, so unlike the message's response_json it is not
 // trimmed when large.
 func (s *graphjinService) experienceRunResponse(ctx context.Context, runID string) (*gjagent.Response, error) {
-	rows, err := s.internalStoreRows(ctx, "run_events", `where: { run_id: { eq: $run_id }, kind: { eq: "result" } }, limit: 1`,
-		runEventStoreFields, map[string]any{"run_id": runID})
+	rows, err := s.internalStoreRows(ctx, s.storeQuery("run_events", runEventStoreFields).
+		Where(gql.Eq("run_id", runID), gql.Eq("kind", "result")).
+		Limit(1))
 	if err != nil || len(rows) == 0 {
 		return nil, err
 	}
@@ -162,8 +164,9 @@ func (s *graphjinService) experienceRunResponse(ctx context.Context, runID strin
 }
 
 func (s *graphjinService) experienceUserPrompt(ctx context.Context, runID string) (string, error) {
-	rows, err := s.internalStoreRows(ctx, "messages", `where: { run_id: { eq: $run_id }, role: { eq: "user" } }, limit: 1`,
-		messageStoreFields, map[string]any{"run_id": runID})
+	rows, err := s.internalStoreRows(ctx, s.storeQuery("messages", messageStoreFields).
+		Where(gql.Eq("run_id", runID), gql.Eq("role", "user")).
+		Limit(1))
 	if err != nil || len(rows) == 0 {
 		return "", err
 	}

@@ -44,11 +44,14 @@ func (s1 *HttpService) workspaceInvitesHTTP(ah auth.HandlerFunc) http.Handler {
 		switch r.Method {
 		case http.MethodGet:
 			var account int64
-			if err := d.db.QueryRowContext(ctx, d.bind(`SELECT id FROM {accounts} WHERE id=?`), admin.account).Scan(&account); err != nil {
+			if err := d.gql(`query { workspace_accounts(where: {id: {eq: $v1}}) { id } }`).Row(ctx, d.db, admin.account).Scan(&account); err != nil {
 				workspaceInviteError(w, err)
 				return
 			}
-			invites, err := accessRows(ctx, d.db, d.bind(`SELECT data FROM {invites} WHERE account_id=? AND expires_at>? ORDER BY expires_at DESC,id`),
+			invites, err := accessRows(ctx, d.db, d.gql(`query { workspace_invites(
+    where: {account_id: {eq: $v1}, expires_at: {gt: $v2}},
+    order_by: [{col: "expires_at", dir: desc}, {col: "id", dir: asc}]
+  ) { data } }`),
 				func(row *sql.Rows) (workspaceInvite, error) {
 					var raw string
 					var invite workspaceInvite
@@ -190,7 +193,7 @@ func (s1 *HttpService) workspaceInviteHTTP(ah auth.HandlerFunc) http.Handler {
 		}
 		if input.Action == "preview" {
 			var name string
-			if err := d.db.QueryRowContext(ctx, d.bind(`SELECT name FROM {accounts} WHERE id=?`), invite.Account).Scan(&name); err != nil {
+			if err := d.gql(`query { workspace_accounts(where: {id: {eq: $v1}}) { name } }`).Row(ctx, d.db, invite.Account).Scan(&name); err != nil {
 				workspaceInviteError(w, err)
 				return
 			}

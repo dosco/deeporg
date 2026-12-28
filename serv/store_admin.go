@@ -30,7 +30,7 @@ func configStoreTableNames(conf *Config) []string {
 		names = append(names, "tasks", "task_entries")
 	}
 	if configThreadsEnabled(conf) {
-		names = append(names, "threads", "messages", "runs", "run_events")
+		names = append(names, "threads", "messages", "runs", "run_events", "chat_receipt_cleanup")
 	}
 	if configApprovalsEnabled(conf) {
 		names = append(names, "approvals")

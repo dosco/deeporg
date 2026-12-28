@@ -66,7 +66,7 @@ func ParseSchema(b []byte) (ds Schema, err error) {
 
 		} else {
 			var cols []sdata.DBColumn
-			cols, err = parseTFieldsColumns(ti.Schema, t.Name, ti.Database, t.Fields)
+			cols, err = ParseSchemaColumns(ti.Schema, t.Name, ti.Database, t.Fields)
 			if err != nil {
 				break
 			}
@@ -88,7 +88,8 @@ func ParseSchema(b []byte) (ds Schema, err error) {
 	return
 }
 
-func parseTFieldsColumns(tableSchema, tableName, tableDatabase string, fields []graph.TField) (
+// ParseSchemaColumns lowers DDL fields for both source and installation schemas.
+func ParseSchemaColumns(tableSchema, tableName, tableDatabase string, fields []graph.TField) (
 	cols []sdata.DBColumn, err error,
 ) {
 	var dir tfieldInfo

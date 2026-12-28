@@ -368,10 +368,10 @@ func TestWatchScheduleMigratesStoreWithoutScheduleColumns(t *testing.T) {
 	t.Cleanup(func() { db.Close() })
 	// Today's store minus the schedule columns: what every existing
 	// deployment has on disk before this change.
-	for _, stmt := range watchDDL("sqlite", "_graphjin") {
+	for _, stmt := range testStoreDDL(t, "watches", "_graphjin") {
 		var kept []string
 		for _, line := range strings.Split(stmt, "\n") {
-			if strings.HasPrefix(line, "schedule_cron ") || strings.HasPrefix(line, "schedule_tz ") || strings.HasPrefix(line, "next_fire_at ") {
+			if strings.HasPrefix(line, "\"schedule_cron\" ") || strings.HasPrefix(line, "\"schedule_tz\" ") || strings.HasPrefix(line, "\"next_fire_at\" ") {
 				continue
 			}
 			kept = append(kept, line)
@@ -399,7 +399,7 @@ func TestWatchScheduleMigratesStoreWithoutScheduleColumns(t *testing.T) {
 		}
 	}
 	// Running the migration again is a no-op.
-	if err := svc.migrateWatchSchema(context.Background(), db, "sqlite", "_graphjin"); err != nil {
+	if err := migrateStore(context.Background(), db, "sqlite", "_graphjin", "watches"); err != nil {
 		t.Fatalf("second migrateWatchSchema: %v", err)
 	}
 	var cronExpr, tz string

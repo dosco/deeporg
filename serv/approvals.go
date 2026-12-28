@@ -3,7 +3,6 @@ package serv
 import (
 	"context"
 	"crypto/sha256"
-	"database/sql"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -16,6 +15,7 @@ import (
 	gjagent "github.com/dosco/graphjin/agent/v4"
 	"github.com/dosco/graphjin/auth/v4"
 	"github.com/dosco/graphjin/core/v4"
+	"github.com/dosco/graphjin/core/v4/gql"
 )
 
 // Write approvals. With agent.write_approval required, the data agent never
@@ -27,7 +27,7 @@ import (
 
 const (
 	approvalsRootTable  = "gj_approval"
-	approvalStoreFields = `id thread_id run_id query variables_json namespace actions summary_json preview_json hash status result_json error account_id owner_id owner_role created_at expires_at decided_at origin watch_id event_id profile decided_by delegated_by run_as_id run_as_role expect_json outcome_status outcome_value outcome_due_at outcome_checked_at`
+	approvalStoreFields = `id thread_id run_id query variables_json namespace actions summary_json preview_json hash status result_json error account_id owner_id owner_role created_at expires_at decided_at continuation_pending origin watch_id event_id profile decided_by delegated_by run_as_id run_as_role expect_json outcome_status outcome_value outcome_due_at outcome_checked_at`
 
 	approvalStatusPending  = "pending"
 	approvalStatusRejected = "rejected"
@@ -300,7 +300,7 @@ func (r *serviceAgentRuntime) ProposeWrite(ctx context.Context, args map[string]
 		}
 	}
 
-	if _, err := s.internalStoreMutationRows(ctx, "approvals", `insert: $input`, approvalStoreFields, map[string]any{"input": input}); err != nil {
+	if _, err := s.internalStoreRows(ctx, s.storeQuery("approvals", approvalStoreFields).Insert(input)); err != nil {
 		return nil, nil, fmt.Errorf("this write did NOT execute: storing it for approval failed: %w", err)
 	}
 	s.notify(ctx, approvalPendingNotification(input, summary))
@@ -366,7 +366,7 @@ func (r *serviceAgentRuntime) runAutonomousWrite(ctx context.Context, input map[
 			input[k] = v
 		}
 	}
-	if _, err := s.internalStoreMutationRows(ctx, "approvals", `insert: $input`, approvalStoreFields, map[string]any{"input": input}); err != nil && s.log != nil {
+	if _, err := s.internalStoreRows(ctx, s.storeQuery("approvals", approvalStoreFields).Insert(input)); err != nil && s.log != nil {
 		// The write ran; losing its record must not report it as not run.
 		s.log.Warnf("autonomous write %s ran but its record failed: %v", input["id"], err)
 	}
@@ -714,9 +714,9 @@ func (s *graphjinService) decideApproval(ctx context.Context, id, decision, expe
 	// the update only applies while the row is pending, and the claim's own
 	// timestamp reading back proves this decision won.
 	token := storeNow()
-	if _, err := s.internalStoreMutationRows(ctx, "approvals",
-		`where: { id: { eq: $id }, status: { eq: "pending" } }, update: $input`, "id",
-		map[string]any{"id": id, "input": map[string]any{"status": "approved", "decided_at": token}}); err != nil {
+	if _, err := s.internalStoreRows(ctx, s.storeQuery("approvals", "id").
+		Where(gql.Eq("id", id), gql.Eq("status", "pending")).
+		Update(map[string]any{"status": "approved", "decided_at": token})); err != nil {
 		return nil, err
 	}
 	if claimed, err := s.approvalRow(ctx, id); err != nil {
@@ -782,7 +782,7 @@ func (s *graphjinService) approvalStillPermitted(ctx context.Context, row map[st
 }
 
 func (s *graphjinService) approvalRow(ctx context.Context, id string) (map[string]any, error) {
-	rows, err := s.internalStoreRows(ctx, "approvals", `where: { id: { eq: $id } }, limit: 1`, approvalStoreFields, map[string]any{"id": id})
+	rows, err := s.internalStoreRows(ctx, s.storeQuery("approvals", approvalStoreFields).Where(gql.Eq("id", id)).Limit(1))
 	if err != nil || len(rows) == 0 {
 		return nil, err
 	}
@@ -797,8 +797,7 @@ func (s *graphjinService) settleApproval(ctx context.Context, id, status, result
 	if errText != "" {
 		input["error"] = truncateUTF8(errText, 4096)
 	}
-	rows, err := s.internalStoreMutationRows(ctx, "approvals", `where: { id: { eq: $id } }, update: $input`, approvalStoreFields,
-		map[string]any{"id": id, "input": input})
+	rows, err := s.internalStoreRows(ctx, s.storeQuery("approvals", approvalStoreFields).Where(gql.Eq("id", id)).Update(input))
 	if err != nil {
 		return nil, err
 	}
@@ -1127,12 +1126,11 @@ func (s *graphjinService) listApprovals(ctx context.Context) ([]map[string]any, 
 	if !ok {
 		return nil, nil
 	}
-	args := `where: { owner_id: { eq: $owner_id } }`
-	vars := map[string]any{"owner_id": ownerID}
+	filter := gql.Eq("owner_id", ownerID)
 	if s.workspaceDirectory != nil {
-		args, vars = workOwnerScope(ctx, ownerID)
+		filter = workOwnerScope(ctx, ownerID)
 	}
-	rows, err := s.internalStoreAllRowsOrdered(ctx, "approvals", args, approvalStoreFields, "id", vars)
+	rows, err := s.internalStoreAllRows(ctx, s.storeQuery("approvals", approvalStoreFields).Where(filter))
 	if err != nil {
 		return nil, err
 	}
@@ -1237,105 +1235,4 @@ func writeApprovalResult(w http.ResponseWriter, data any, err error) {
 	default:
 		writeJSONStatus(w, http.StatusUnprocessableEntity, map[string]any{"error": err.Error()})
 	}
-}
-
-// --- storage ------------------------------------------------------------------
-
-func approvalDDL(dbType, schema string) []string {
-	table := artifactTableName(dbType, schema, "approvals")
-	switch dbType {
-	case "postgres", "":
-		return []string{
-			fmt.Sprintf(`CREATE TABLE IF NOT EXISTS %s (
-id TEXT PRIMARY KEY,
-thread_id TEXT NOT NULL DEFAULT '',
-run_id TEXT NOT NULL DEFAULT '',
-query TEXT NOT NULL,
-variables_json TEXT NOT NULL DEFAULT '',
-namespace TEXT NOT NULL DEFAULT '',
-actions TEXT NOT NULL DEFAULT '',
-summary_json TEXT NOT NULL DEFAULT '',
-preview_json TEXT NOT NULL DEFAULT '',
-hash TEXT NOT NULL,
-status TEXT NOT NULL DEFAULT 'pending',
-result_json TEXT NOT NULL DEFAULT '',
-error TEXT NOT NULL DEFAULT '',
-account_id TEXT NOT NULL DEFAULT '',
-owner_id TEXT NOT NULL DEFAULT '',
-owner_role TEXT NOT NULL DEFAULT '',
-created_at TEXT NOT NULL DEFAULT '',
-expires_at TEXT NOT NULL DEFAULT '',
-decided_at TEXT NOT NULL DEFAULT ''
-)`, table),
-			fmt.Sprintf(`CREATE INDEX IF NOT EXISTS %s ON %s (owner_id, status)`, quotePGIdent("idx_graphjin_approvals_owner"), table),
-		}
-	case "mysql", "mariadb":
-		return []string{fmt.Sprintf(`CREATE TABLE IF NOT EXISTS %s (
-id VARCHAR(191) PRIMARY KEY,
-thread_id VARCHAR(191) NOT NULL DEFAULT '',
-run_id VARCHAR(191) NOT NULL DEFAULT '',
-query LONGTEXT NOT NULL,
-variables_json LONGTEXT NOT NULL,
-namespace VARCHAR(191) NOT NULL DEFAULT '',
-actions TEXT NOT NULL,
-summary_json LONGTEXT NOT NULL,
-preview_json LONGTEXT NOT NULL,
-hash VARCHAR(64) NOT NULL,
-status VARCHAR(32) NOT NULL DEFAULT 'pending',
-result_json LONGTEXT NOT NULL,
-error TEXT NOT NULL,
-account_id VARCHAR(191) NOT NULL DEFAULT '',
-owner_id VARCHAR(191) NOT NULL DEFAULT '',
-owner_role VARCHAR(191) NOT NULL DEFAULT '',
-created_at VARCHAR(64) NOT NULL DEFAULT '',
-expires_at VARCHAR(64) NOT NULL DEFAULT '',
-decided_at VARCHAR(64) NOT NULL DEFAULT '',
-KEY idx_graphjin_approvals_owner (owner_id, status)
-) DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci`, table)}
-	default:
-		return []string{
-			fmt.Sprintf(`CREATE TABLE IF NOT EXISTS %s (
-id TEXT PRIMARY KEY,
-thread_id TEXT NOT NULL DEFAULT '',
-run_id TEXT NOT NULL DEFAULT '',
-query TEXT NOT NULL,
-variables_json TEXT NOT NULL DEFAULT '',
-namespace TEXT NOT NULL DEFAULT '',
-actions TEXT NOT NULL DEFAULT '',
-summary_json TEXT NOT NULL DEFAULT '',
-preview_json TEXT NOT NULL DEFAULT '',
-hash TEXT NOT NULL,
-status TEXT NOT NULL DEFAULT 'pending',
-result_json TEXT NOT NULL DEFAULT '',
-error TEXT NOT NULL DEFAULT '',
-account_id TEXT NOT NULL DEFAULT '',
-owner_id TEXT NOT NULL DEFAULT '',
-owner_role TEXT NOT NULL DEFAULT '',
-created_at TEXT NOT NULL DEFAULT '',
-expires_at TEXT NOT NULL DEFAULT '',
-decided_at TEXT NOT NULL DEFAULT ''
-)`, table),
-			fmt.Sprintf(`CREATE INDEX IF NOT EXISTS %s ON %s (owner_id, status)`, quoteSQLIdent("idx_graphjin_approvals_owner"), table),
-		}
-	}
-}
-
-// migrateApprovalSchema adds the columns that trace a held write to what
-// proposed it (a chat, a routine, a continuation), who decided it, and whom a
-// service-identity run acted for.
-func migrateApprovalSchema(ctx context.Context, db *sql.DB, dbType, schema string) error {
-	table := artifactTableName(dbType, schema, "approvals")
-	definition := "TEXT NOT NULL DEFAULT ''"
-	if dbType == "mysql" || dbType == "mariadb" {
-		definition = "VARCHAR(191) NOT NULL DEFAULT ''"
-	}
-	// expect_json and outcome_*: what a change should achieve and whether,
-	// when checked, it did (outcomes.go).
-	for _, col := range []string{"origin", "watch_id", "event_id", "profile", "decided_by", "delegated_by", "run_as_id", "run_as_role",
-		"expect_json", "outcome_status", "outcome_value", "outcome_due_at", "outcome_checked_at"} {
-		if err := ensureSQLColumn(ctx, db, dbType, table, col, definition); err != nil {
-			return err
-		}
-	}
-	return nil
 }

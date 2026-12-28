@@ -10,6 +10,7 @@ import (
 
 	gjagent "github.com/dosco/graphjin/agent/v4"
 	"github.com/dosco/graphjin/core/v4"
+	"github.com/dosco/graphjin/core/v4/gql"
 )
 
 // threadRun is one agent turn on a persistent thread. prepareThreadRun claims
@@ -150,8 +151,9 @@ func (s *graphjinService) prepareThreadRunFor(ctx context.Context, thread map[st
 		return nil, err
 	}
 	if stringMapValue(thread, "title") == "" {
-		_, _ = s.internalStoreMutationRows(ctx, "threads", `where: { id: { eq: $id } }, update: $input`, "id",
-			map[string]any{"id": threadID, "input": map[string]any{"title": threadTitleFrom(shown)}})
+		_, _ = s.internalStoreRows(ctx, s.storeQuery("threads", "id").
+			Where(gql.Eq("id", threadID)).
+			Update(map[string]any{"title": threadTitleFrom(shown)}))
 	}
 	return run, nil
 }

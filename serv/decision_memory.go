@@ -3,6 +3,8 @@ package serv
 import (
 	"context"
 	"slices"
+
+	"github.com/dosco/graphjin/core/v4/gql"
 )
 
 // Only explicit contributions count. A completed review remains the source
@@ -72,7 +74,7 @@ func (s *graphjinService) decisionRows(ctx context.Context, ns, kind, id string)
 	}
 	owner, _ := artifactUserID(ctx)
 	account := workAccountID(ctx)
-	cases, err := s.readReviews(ctx, `where:{requester:{eq:$owner},state:{eq:"completed"}}`, map[string]any{"owner": reviewKey(account, ns, owner)})
+	cases, err := s.readReviews(ctx, gql.And(gql.Eq("requester", reviewKey(account, ns, owner)), gql.Eq("state", "completed")))
 	if err != nil {
 		return nil, err
 	}
@@ -162,8 +164,7 @@ type ruleEvidence struct {
 
 func (s *graphjinService) ruleEvidence(ctx context.Context, ns string, r ReviewRoute) (map[string]*ruleEvidence, error) {
 	account := workAccountID(ctx)
-	rows, err := s.readReviews(ctx, `where:{audience:{eq:$audience},state:{eq:"completed"}}`,
-		map[string]any{"audience": reviewKey(account, ns, r.Name, r.Group)})
+	rows, err := s.readReviews(ctx, gql.And(gql.Eq("audience", reviewKey(account, ns, r.Name, r.Group)), gql.Eq("state", "completed")))
 	if err != nil {
 		return nil, err
 	}

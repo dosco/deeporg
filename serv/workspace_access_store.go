@@ -4,65 +4,27 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"github.com/dosco/graphjin/core/v4"
 	"strconv"
-	"strings"
 )
 
 const workspaceAccessTable = "workspace_access"
 
-var workspaceAccessTables = []struct{ key, name, columns string }{
-	{"access", workspaceAccessTable, "account_id BIGINT PRIMARY KEY REFERENCES {accounts}(id), version VARCHAR(40) NOT NULL, restricted INTEGER NOT NULL, capped INTEGER NOT NULL"},
-	{"accountSources", "workspace_account_sources", "account_id BIGINT NOT NULL REFERENCES {accounts}(id), source_name VARCHAR(191) NOT NULL, can_write INTEGER NOT NULL, PRIMARY KEY(account_id,source_name)"},
-	{"labelRoles", "workspace_label_roles", "account_id BIGINT NOT NULL REFERENCES {accounts}(id), role_name VARCHAR(191) NOT NULL, PRIMARY KEY(account_id,role_name)"},
-	{"labels", "workspace_labels", "account_id BIGINT NOT NULL REFERENCES {accounts}(id), label_id VARCHAR(48) NOT NULL, name VARCHAR(120) NOT NULL, description TEXT NOT NULL, role_name VARCHAR(191) NOT NULL, PRIMARY KEY(account_id,label_id)"},
-	{"defaultLabel", "workspace_default_labels", "account_id BIGINT PRIMARY KEY REFERENCES {accounts}(id), label_id VARCHAR(48) NOT NULL, FOREIGN KEY(account_id,label_id) REFERENCES {labels}(account_id,label_id) ON DELETE CASCADE"},
-	{"labelSources", "workspace_label_sources", "account_id BIGINT NOT NULL, label_id VARCHAR(48) NOT NULL, source_name VARCHAR(191) NOT NULL, can_write INTEGER NOT NULL, PRIMARY KEY(account_id,label_id,source_name), FOREIGN KEY(account_id,label_id) REFERENCES {labels}(account_id,label_id) ON DELETE CASCADE"},
-	{"assign", "workspace_label_assignments", "account_id BIGINT NOT NULL, membership_id BIGINT NOT NULL, label_id VARCHAR(48) NOT NULL, PRIMARY KEY(account_id,membership_id), FOREIGN KEY(account_id,membership_id) REFERENCES {members}(account_id,id), FOREIGN KEY(account_id,label_id) REFERENCES {labels}(account_id,label_id) ON DELETE CASCADE"},
-	{"skillAudiences", "workspace_skill_audiences", "account_id BIGINT NOT NULL REFERENCES {accounts}(id), label_id VARCHAR(48) NOT NULL, skill_id VARCHAR(191) NOT NULL, revision BIGINT NOT NULL, PRIMARY KEY(account_id,label_id,skill_id)"},
-	{"teams", "workspace_teams", "account_id BIGINT NOT NULL REFERENCES {accounts}(id), team_id VARCHAR(48) NOT NULL, name VARCHAR(120) NOT NULL, description TEXT NOT NULL, archived INTEGER NOT NULL, PRIMARY KEY(account_id,team_id)"},
-	{"teamTopics", "workspace_team_topics", "account_id BIGINT NOT NULL, team_id VARCHAR(48) NOT NULL, position INTEGER NOT NULL, topic VARCHAR(160) NOT NULL, PRIMARY KEY(account_id,team_id,position), FOREIGN KEY(account_id,team_id) REFERENCES {teams}(account_id,team_id)"},
-	{"teamGrants", "workspace_team_grants", "account_id BIGINT NOT NULL, team_id VARCHAR(48) NOT NULL, membership_id BIGINT NOT NULL, can_review INTEGER NOT NULL, can_publish INTEGER NOT NULL, PRIMARY KEY(account_id,team_id,membership_id), FOREIGN KEY(account_id,team_id) REFERENCES {teams}(account_id,team_id), FOREIGN KEY(account_id,membership_id) REFERENCES {members}(account_id,id)"},
-	{"invites", "workspace_invites", "id VARCHAR(32) PRIMARY KEY, account_id BIGINT NOT NULL REFERENCES {accounts}(id), email VARCHAR(254) NOT NULL, token_hash VARCHAR(64) NOT NULL UNIQUE, issuer_membership_id BIGINT NOT NULL, expires_at BIGINT NOT NULL, data TEXT NOT NULL, UNIQUE(account_id,email)"},
-	{"accessAudit", "workspace_access_events", "id {serial}, account_id BIGINT NOT NULL REFERENCES {accounts}(id), version VARCHAR(40) NOT NULL, user_id BIGINT, membership_id BIGINT, action VARCHAR(48) NOT NULL, comment TEXT NOT NULL, change_count INTEGER NOT NULL, created_at VARCHAR(40) NOT NULL"},
-	{"auditChanges", "workspace_access_event_changes", "event_id BIGINT NOT NULL REFERENCES {accessAudit}(id), position INTEGER NOT NULL, resource VARCHAR(48) NOT NULL, resource_key VARCHAR(384) NOT NULL, before_value TEXT NOT NULL, after_value TEXT NOT NULL, PRIMARY KEY(event_id,position)"},
-}
-
-func (d *workspaceDirectory) initAccessTables(ctx context.Context, serial string) error {
-	if err := d.ensureAccessIndex(ctx, workspaceMembers, "idx_workspace_members_account_id", "UNIQUE ", "account_id,id"); err != nil {
-		return err
-	}
-	for _, table := range workspaceAccessTables {
-		if _, err := d.db.ExecContext(ctx, d.bind("CREATE TABLE IF NOT EXISTS {"+table.key+"} ("+strings.ReplaceAll(table.columns, "{serial}", serial)+")")); err != nil {
-			return err
-		}
-	}
-	if err := d.ensureAccessIndex(ctx, "workspace_access_events", "idx_workspace_events_account", "", "account_id,id"); err != nil {
-		return err
-	}
-	if err := d.ensureAccessIndex(ctx, "workspace_skill_audiences", "idx_workspace_skill_audiences_skill", "", "skill_id"); err != nil {
-		return err
-	}
-	return d.ensureAccessIndex(ctx, "workspace_invites", "idx_workspace_invites_email", "", "email,expires_at")
-}
-
-func (d *workspaceDirectory) ensureAccessIndex(ctx context.Context, table, name, unique, columns string) error {
-	clause := " IF NOT EXISTS"
-	if d.dbType == "mysql" || d.dbType == "mariadb" {
-		rows, err := d.db.QueryContext(ctx, "SHOW INDEX FROM "+d.table(table)+" WHERE Key_name = '"+name+"'")
-		if err != nil {
-			return err
-		}
-		exists := rows.Next()
-		if err := rows.Close(); err != nil {
-			return err
-		}
-		if exists {
-			return nil
-		}
-		clause = ""
-	}
-	_, err := d.db.ExecContext(ctx, "CREATE "+unique+"INDEX"+clause+" "+quoteStoreIdent(d.dbType, name)+" ON "+d.table(table)+" ("+columns+")")
-	return err
+var workspaceAccessTables = []struct{ key, name string }{
+	{"access", workspaceAccessTable},
+	{"accountSources", "workspace_account_sources"},
+	{"labelRoles", "workspace_label_roles"},
+	{"labels", "workspace_labels"},
+	{"defaultLabel", "workspace_default_labels"},
+	{"labelSources", "workspace_label_sources"},
+	{"assign", "workspace_label_assignments"},
+	{"skillAudiences", "workspace_skill_audiences"},
+	{"teams", "workspace_teams"},
+	{"teamTopics", "workspace_team_topics"},
+	{"teamGrants", "workspace_team_grants"},
+	{"invites", "workspace_invites"},
+	{"accessAudit", "workspace_access_events"},
+	{"auditChanges", "workspace_access_event_changes"},
 }
 
 type accessQueryer interface {
@@ -70,8 +32,8 @@ type accessQueryer interface {
 	QueryRowContext(context.Context, string, ...any) *sql.Row
 }
 
-func accessRows[T any](ctx context.Context, db accessQueryer, query string, scan func(*sql.Rows) (T, error), args ...any) ([]T, error) {
-	rows, err := db.QueryContext(ctx, query, args...)
+func accessRows[T any](ctx context.Context, db accessQueryer, query core.StoreStatement, scan func(*sql.Rows) (T, error), args ...any) ([]T, error) {
+	rows, err := query.Query(ctx, db, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -98,7 +60,7 @@ type accessHeader struct{ version string }
 
 func (d *workspaceDirectory) accessHeader(ctx context.Context, db accessQueryer, account int64) (accessHeader, error) {
 	h := accessHeader{version: "0"}
-	err := db.QueryRowContext(ctx, d.bind(`SELECT version FROM {access} WHERE account_id=?`), account).Scan(&h.version)
+	err := d.gql(`query { workspace_access(where: {account_id: {eq: $v1}}) { version } }`).Row(ctx, db, account).Scan(&h.version)
 	if errors.Is(err, sql.ErrNoRows) {
 		err = nil
 	}
@@ -140,25 +102,25 @@ func (d *workspaceDirectory) loadPolicyView(ctx context.Context, db accessQuerye
 		return p, err
 	}
 	p.Version = h.version
-	if err := db.QueryRowContext(ctx, d.bind(`SELECT COALESCE(description,'') FROM {accounts} WHERE id=?`), account).Scan(&p.Description); err != nil {
+	if err := d.gql(`query { workspace_accounts(where: {id: {eq: $v1}}) { value0(expr: {coalesce: [description, ""]}) } }`).Row(ctx, db, account).Scan(&p.Description); err != nil {
 		return p, err
 	}
 	if h.version == "0" {
 		return p, nil
 	}
-	grants, err := accessRows(ctx, db, d.bind(`SELECT source_name,can_write FROM {accountSources} WHERE account_id=?`), scanAccountSource, account)
+	grants, err := accessRows(ctx, db, d.gql(`query { workspace_account_sources(where: {account_id: {eq: $v1}}) { source_name can_write } }`), scanAccountSource, account)
 	if err != nil {
 		return p, err
 	}
 	p.SourceCeiling = sourceMap(grants)
-	if err := db.QueryRowContext(ctx, d.bind(`SELECT label_id FROM {defaultLabel} WHERE account_id=?`), account).Scan(&p.DefaultLabel); err != nil && !errors.Is(err, sql.ErrNoRows) {
+	if err := d.gql(`query { workspace_default_labels(where: {account_id: {eq: $v1}}) { label_id } }`).Row(ctx, db, account).Scan(&p.DefaultLabel); err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return p, err
 	}
-	p.LabelRoles, err = accessRows(ctx, db, d.bind(`SELECT role_name FROM {labelRoles} WHERE account_id=? ORDER BY role_name`), scanAccessText, account)
+	p.LabelRoles, err = accessRows(ctx, db, d.gql(`query { workspace_label_roles(where: {account_id: {eq: $v1}}, order_by: [{col: "role_name", dir: asc}]) { role_name } }`), scanAccessText, account)
 	if err != nil {
 		return p, err
 	}
-	p.Labels, err = accessRows(ctx, db, d.bind(`SELECT label_id,name,description,role_name FROM {labels} WHERE account_id=? ORDER BY label_id`), func(row *sql.Rows) (workspaceAccessLabel, error) {
+	p.Labels, err = accessRows(ctx, db, d.gql(`query { workspace_labels(where: {account_id: {eq: $v1}}, order_by: [{col: "label_id", dir: asc}]) { label_id name description role_name } }`), func(row *sql.Rows) (workspaceAccessLabel, error) {
 		v := workspaceAccessLabel{Sources: map[string]bool{}}
 		err := row.Scan(&v.ID, &v.Name, &v.Description, &v.Role)
 		return v, err
@@ -170,7 +132,7 @@ func (d *workspaceDirectory) loadPolicyView(ctx context.Context, db accessQuerye
 	for i := range p.Labels {
 		labels[p.Labels[i].ID] = &p.Labels[i]
 	}
-	labelSources, err := accessRows(ctx, db, d.bind(`SELECT label_id,source_name,can_write FROM {labelSources} WHERE account_id=?`), func(row *sql.Rows) (workspaceSourceRow, error) {
+	labelSources, err := accessRows(ctx, db, d.gql(`query { workspace_label_sources(where: {account_id: {eq: $v1}}) { label_id source_name can_write } }`), func(row *sql.Rows) (workspaceSourceRow, error) {
 		var v workspaceSourceRow
 		var wr int
 		err := row.Scan(&v.parent, &v.name, &wr)
@@ -186,8 +148,11 @@ func (d *workspaceDirectory) loadPolicyView(ctx context.Context, db accessQuerye
 		}
 	}
 	where, args := memberRange(window, account)
-	assignments, err := accessRows(ctx, db, d.bind(`SELECT a.membership_id,a.label_id FROM {assign} a
-   JOIN {members} m ON m.id=a.membership_id AND m.account_id=a.account_id WHERE a.account_id=? AND m.active=1`+where), scanAccessPair, args...)
+	assignments, err := accessRows(ctx, db, d.gql(`query { workspace_label_assignments(
+    as: a,
+    join: [{table: workspace_members, as: m, kind: inner, on: {m: {id: {eq: {col: "a.membership_id"}}, account_id: {eq: {col: "a.account_id"}}}}}],
+    where: {a: {account_id: {eq: $v1}}, m: {active: {eq: 1}`+where+`}}
+  ) { membership_id(from: a) label_id(from: a) } }`), scanAccessPair, args...)
 	if err != nil {
 		return p, err
 	}
@@ -202,7 +167,7 @@ func memberRange(window *memberWindow, account int64) (string, []any) {
 	if window == nil {
 		return "", []any{account}
 	}
-	return " AND m.user_id>? AND m.user_id<=?", []any{account, window.after, window.through}
+	return ", user_id: {gt: $v2, lte: $v3}", []any{account, window.after, window.through}
 }
 
 func scanAccessText(row *sql.Rows) (string, error) {
@@ -218,7 +183,7 @@ func scanAccessPair(row *sql.Rows) ([2]string, error) {
 }
 
 func (d *workspaceDirectory) loadAccountTeams(ctx context.Context, db accessQueryer, account int64, window *memberWindow) ([]workspaceTeam, error) {
-	teams, err := accessRows(ctx, db, d.bind(`SELECT team_id,name,description,archived FROM {teams} WHERE account_id=? ORDER BY team_id`),
+	teams, err := accessRows(ctx, db, d.gql(`query { workspace_teams(where: {account_id: {eq: $v1}}, order_by: [{col: "team_id", dir: asc}]) { team_id name description archived } }`),
 		func(row *sql.Rows) (workspaceTeam, error) {
 			v := workspaceTeam{Members: map[string]workspaceTeamRights{}}
 			var archived int
@@ -240,8 +205,11 @@ func (d *workspaceDirectory) loadAccountTeams(ctx context.Context, db accessQuer
 		byID[t.ID] = t
 	}
 	where, args := memberRange(window, account)
-	grants, err := accessRows(ctx, db, d.bind(`SELECT g.team_id,g.membership_id,g.can_review,g.can_publish FROM {teamGrants} g
-		JOIN {members} m ON m.id=g.membership_id AND m.account_id=g.account_id WHERE g.account_id=? AND m.active=1`+where),
+	grants, err := accessRows(ctx, db, d.gql(`query { workspace_team_grants(
+    as: g,
+    join: [{table: workspace_members, as: m, kind: inner, on: {m: {id: {eq: {col: "g.membership_id"}}, account_id: {eq: {col: "g.account_id"}}}}}],
+    where: {g: {account_id: {eq: $v1}}, m: {active: {eq: 1}`+where+`}}
+  ) { team_id(from: g) membership_id(from: g) can_review(from: g) can_publish(from: g) } }`),
 		func(row *sql.Rows) (struct {
 			team, member string
 			role         workspaceTeamRights
@@ -267,7 +235,10 @@ func (d *workspaceDirectory) loadAccountTeams(ctx context.Context, db accessQuer
 }
 
 func (d *workspaceDirectory) accountTopics(ctx context.Context, db accessQueryer, account int64) (map[string][]string, error) {
-	rows, err := accessRows(ctx, db, d.bind(`SELECT team_id,topic FROM {teamTopics} WHERE account_id=? ORDER BY team_id,position`), scanAccessPair, account)
+	rows, err := accessRows(ctx, db, d.gql(`query { workspace_team_topics(
+    where: {account_id: {eq: $v1}},
+    order_by: [{col: "team_id", dir: asc}, {col: "position", dir: asc}]
+  ) { team_id topic } }`), scanAccessPair, account)
 	if err != nil {
 		return nil, err
 	}
@@ -281,13 +252,14 @@ func (d *workspaceDirectory) accountTopics(ctx context.Context, db accessQueryer
 func (d *workspaceDirectory) currentRoleLabel(ctx context.Context, db accessQueryer, member workspaceMembership) (accessHeader, string, string, error) {
 	h := accessHeader{version: "0"}
 	var label, role string
-	err := db.QueryRowContext(ctx, d.bind(`SELECT COALESCE(p.version,'0'),
-		COALESCE(l.label_id,''),COALESCE(l.role_name,'')
-		FROM {members} m LEFT JOIN {access} p ON p.account_id=m.account_id
-		LEFT JOIN {assign} a ON a.account_id=m.account_id AND a.membership_id=m.id
-		LEFT JOIN {labels} l ON l.account_id=a.account_id AND l.label_id=a.label_id AND EXISTS
-			(SELECT 1 FROM {labelRoles} r WHERE r.account_id=l.account_id AND r.role_name=l.role_name)
-		WHERE m.id=? AND m.account_id=? AND m.active=1 AND m.role=?`), member.MembershipID, member.ID, member.Role).
+	err := d.gql(`query { workspace_members(
+    as: m,
+    join: [{table: workspace_access, as: p, kind: left, on: {p: {account_id: {eq: {col: "m.account_id"}}}}},
+    {table: workspace_label_assignments, as: a, kind: left, on: {a: {account_id: {eq: {col: "m.account_id"}}, membership_id: {eq: {col: "m.id"}}}}},
+    {table: workspace_labels, as: l, kind: left, on: {l: {account_id: {eq: {col: "a.account_id"}}, label_id: {eq: {col: "a.label_id"}}}, exists: {table: workspace_label_roles, as: r,
+    where: {r: {account_id: {eq: {col: "l.account_id"}}, role_name: {eq: {col: "l.role_name"}}}}}}}],
+    where: {m: {id: {eq: $v1}, account_id: {eq: $v2}, active: {eq: 1}, role: {eq: $v3}}}
+  ) { value0(expr: {coalesce: [{col: "p.version"}, "0"]}) value1(expr: {coalesce: [{col: "l.label_id"}, ""]}) value2(expr: {coalesce: [{col: "l.role_name"}, ""]}) } }`).Row(ctx, db, member.MembershipID, member.ID, member.Role).
 		Scan(&h.version, &label, &role)
 	return h, label, role, err
 }
@@ -296,9 +268,11 @@ func (d *workspaceDirectory) memberSources(ctx context.Context, member workspace
 	if label == "" {
 		return map[string]bool{}, nil
 	}
-	rows, err := accessRows(ctx, d.db, d.bind(`SELECT l.source_name, CASE WHEN l.can_write=1 AND g.can_write=1 THEN 1 ELSE 0 END
-		FROM {labelSources} l JOIN {accountSources} g ON g.account_id=l.account_id AND g.source_name=l.source_name
-		WHERE l.account_id=? AND l.label_id=?`), scanAccountSource, member.ID, label)
+	rows, err := accessRows(ctx, d.db, d.gql(`query { workspace_label_sources(
+    as: l,
+    join: [{table: workspace_account_sources, as: g, kind: inner, on: {g: {account_id: {eq: {col: "l.account_id"}}, source_name: {eq: {col: "l.source_name"}}}}}],
+    where: {l: {account_id: {eq: $v1}, label_id: {eq: $v2}}}
+  ) { source_name(from: l) value1(expr: {case: {when: {l: {can_write: {eq: 1}}, g: {can_write: {eq: 1}}}, then: 1, else: 0}}) } }`), scanAccountSource, member.ID, label)
 	if err != nil {
 		return nil, err
 	}
@@ -306,14 +280,12 @@ func (d *workspaceDirectory) memberSources(ctx context.Context, member workspace
 }
 
 func (d *workspaceDirectory) callerTeams(ctx context.Context, member workspaceMembership) ([]workspaceTeam, error) {
-	teams, err := accessRows(ctx, d.db, d.bind(`SELECT t.team_id,t.name,
-		CASE WHEN g.membership_id IS NULL THEN 0 ELSE 1 END, COALESCE(g.can_review,0), COALESCE(g.can_publish,0),
-		CASE WHEN EXISTS (SELECT 1 FROM {teamGrants} r JOIN {members} m ON m.id=r.membership_id AND m.active=1
-			WHERE r.account_id=t.account_id AND r.team_id=t.team_id AND r.can_review=1) THEN 1 ELSE 0 END,
-		CASE WHEN EXISTS (SELECT 1 FROM {teamGrants} r JOIN {members} m ON m.id=r.membership_id AND m.active=1
-			WHERE r.account_id=t.account_id AND r.team_id=t.team_id AND r.can_publish=1) THEN 1 ELSE 0 END
-		FROM {teams} t LEFT JOIN {teamGrants} g ON g.account_id=t.account_id AND g.team_id=t.team_id AND g.membership_id=?
-		WHERE t.account_id=? AND t.archived=0 ORDER BY t.team_id`), func(row *sql.Rows) (workspaceTeam, error) {
+	teams, err := accessRows(ctx, d.db, d.gql(`query { workspace_teams(
+    as: t,
+    join: [{table: workspace_team_grants, as: g, kind: left, on: {g: {account_id: {eq: {col: "t.account_id"}}, team_id: {eq: {col: "t.team_id"}}, membership_id: {eq: $v1}}}}],
+    where: {t: {account_id: {eq: $v2}, archived: {eq: 0}}},
+    order_by: [{col: "t.team_id", dir: asc}]
+  ) { team_id(from: t) name(from: t) value2(expr: {case: {when: {g: {membership_id: {is_null: true}}}, then: 0, else: 1}}) value3(expr: {coalesce: [{col: "g.can_review"}, 0]}) value4(expr: {coalesce: [{col: "g.can_publish"}, 0]}) value5(expr: {case: {when: {exists: {table: workspace_team_grants, as: r, join: [{table: workspace_members, as: m, kind: inner, on: {m: {id: {eq: {col: "r.membership_id"}}, active: {eq: 1}}}}], where: {r: {account_id: {eq: {col: "t.account_id"}}, team_id: {eq: {col: "t.team_id"}}, can_review: {eq: 1}}}}}, then: 1, else: 0}}) value6(expr: {case: {when: {exists: {table: workspace_team_grants, as: r, join: [{table: workspace_members, as: m, kind: inner, on: {m: {id: {eq: {col: "r.membership_id"}}, active: {eq: 1}}}}], where: {r: {account_id: {eq: {col: "t.account_id"}}, team_id: {eq: {col: "t.team_id"}}, can_publish: {eq: 1}}}}}, then: 1, else: 0}}) } }`), func(row *sql.Rows) (workspaceTeam, error) {
 		var v workspaceTeam
 		var assigned, review, publish, hasReview, hasPublish int
 		err := row.Scan(&v.ID, &v.Name, &assigned, &review, &publish, &hasReview, &hasPublish)
@@ -343,10 +315,12 @@ func (d *workspaceDirectory) teamReviewer(ctx context.Context, account, membersh
 		return false
 	}
 	var reviewed int
-	err := d.db.QueryRowContext(ctx, d.bind(`SELECT g.can_review FROM {teamGrants} g
-		JOIN {members} m ON m.id=g.membership_id AND m.account_id=g.account_id AND m.active=1
-		JOIN {teams} t ON t.account_id=g.account_id AND t.team_id=g.team_id AND t.archived=0
-		WHERE g.account_id=? AND g.membership_id=? AND g.team_id=?`), aid, mid, team).Scan(&reviewed)
+	err := d.gql(`query { workspace_team_grants(
+    as: g,
+    join: [{table: workspace_members, as: m, kind: inner, on: {m: {id: {eq: {col: "g.membership_id"}}, account_id: {eq: {col: "g.account_id"}}, active: {eq: 1}}}},
+    {table: workspace_teams, as: t, kind: inner, on: {t: {account_id: {eq: {col: "g.account_id"}}, team_id: {eq: {col: "g.team_id"}}, archived: {eq: 0}}}}],
+    where: {g: {account_id: {eq: $v1}, membership_id: {eq: $v2}, team_id: {eq: $v3}}}
+  ) { can_review(from: g) } }`).Row(ctx, d.db, aid, mid, team).Scan(&reviewed)
 	return err == nil && reviewed != 0
 }
 
@@ -373,12 +347,12 @@ func (d *workspaceDirectory) loadLabelDraft(ctx context.Context, db accessQuerye
 		return p, err
 	}
 	p.Version = h.version
-	grants, err := accessRows(ctx, db, d.bind(`SELECT source_name,can_write FROM {accountSources} WHERE account_id=?`), scanAccountSource, account)
+	grants, err := accessRows(ctx, db, d.gql(`query { workspace_account_sources(where: {account_id: {eq: $v1}}) { source_name can_write } }`), scanAccountSource, account)
 	if err != nil {
 		return p, err
 	}
 	p.SourceCeiling = sourceMap(grants)
-	p.LabelRoles, err = accessRows(ctx, db, d.bind(`SELECT role_name FROM {labelRoles} WHERE account_id=? ORDER BY role_name`), scanAccessText, account)
+	p.LabelRoles, err = accessRows(ctx, db, d.gql(`query { workspace_label_roles(where: {account_id: {eq: $v1}}, order_by: [{col: "role_name", dir: asc}]) { role_name } }`), scanAccessText, account)
 	if err != nil {
 		return p, err
 	}
@@ -389,7 +363,7 @@ func (d *workspaceDirectory) loadLabelDraft(ctx context.Context, db accessQuerye
 		}
 		seen[edit.ID] = true
 		l := workspaceAccessLabel{ID: edit.ID}
-		err := db.QueryRowContext(ctx, d.bind(`SELECT name, description, role_name FROM {labels} WHERE account_id=? AND label_id=?`), account, edit.ID).
+		err := d.gql(`query { workspace_labels(where: {account_id: {eq: $v1}, label_id: {eq: $v2}}) { name description role_name } }`).Row(ctx, db, account, edit.ID).
 			Scan(&l.Name, &l.Description, &l.Role)
 		if errors.Is(err, sql.ErrNoRows) {
 			continue
@@ -397,7 +371,7 @@ func (d *workspaceDirectory) loadLabelDraft(ctx context.Context, db accessQuerye
 		if err != nil {
 			return p, err
 		}
-		rows, err := accessRows(ctx, db, d.bind(`SELECT source_name,can_write FROM {labelSources} WHERE account_id=? AND label_id=?`), scanAccountSource, account, l.ID)
+		rows, err := accessRows(ctx, db, d.gql(`query { workspace_label_sources(where: {account_id: {eq: $v1}, label_id: {eq: $v2}}) { source_name can_write } }`), scanAccountSource, account, l.ID)
 		if err != nil {
 			return p, err
 		}

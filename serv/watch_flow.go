@@ -14,6 +14,8 @@ import (
 
 	ax "github.com/ax-llm/ax/packages/go"
 	gjagent "github.com/dosco/graphjin/agent/v4"
+
+	"github.com/dosco/graphjin/core/v4/gql"
 )
 
 const (
@@ -358,11 +360,9 @@ func (h watchControlPlane) watchFlowReviewSamples(ctx context.Context, input map
 	if limit <= 0 || limit > defaultWatchFlowSamples {
 		limit = defaultWatchFlowSamples
 	}
-	args := fmt.Sprintf(
-		`where: { watch_id: { eq: $watch_id } }, order_by: { created_at: desc }, limit: %d`,
-		limit,
-	)
-	rows, err := h.service.internalStoreRows(ctx, "watch_events", args, `id data_json created_at`, map[string]any{"watch_id": watchID})
+	query := h.service.storeQuery("watch_events", "id data_json created_at").
+		Where(gql.Eq("watch_id", watchID)).OrderBy(gql.Desc("created_at")).Limit(limit)
+	rows, err := h.service.internalStoreRows(ctx, query)
 	if err != nil {
 		return nil, err
 	}

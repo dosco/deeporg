@@ -13,6 +13,8 @@ import (
 
 	gjagent "github.com/dosco/graphjin/agent/v4"
 	"github.com/dosco/graphjin/auth/v4"
+
+	"github.com/dosco/graphjin/core/v4/gql"
 )
 
 // Outcomes close the loop on what the agent does. A change it proposes may
@@ -202,8 +204,9 @@ func (s *graphjinService) scheduleOutcomeCheck(ctx context.Context, approvalID s
 	if input == nil {
 		return
 	}
-	if _, err := s.internalStoreMutationRows(context.WithoutCancel(ctx), "approvals", `where: { id: { eq: $id } }, update: $input`, "id",
-		map[string]any{"id": approvalID, "input": input}); err != nil && s.log != nil {
+	if _, err := s.internalStoreRows(context.WithoutCancel(ctx), s.storeQuery("approvals", "id").
+		Where(gql.Eq("id", approvalID)).
+		Update(input)); err != nil && s.log != nil {
 		s.log.Warnf("approval %s: schedule outcome check: %v", approvalID, err)
 	}
 }
@@ -237,16 +240,14 @@ func (s *graphjinService) startOutcomeChecker(parent context.Context) {
 // sweepOutcomeChecks checks every change whose window has passed. Each check
 // is claimed first, so two replicas never check one change twice.
 func (s *graphjinService) sweepOutcomeChecks(ctx context.Context, now time.Time) (int, error) {
-	due, err := s.internalStoreAllRows(ctx, "approvals",
-		`where: { outcome_status: { eq: "pending" }, outcome_due_at: { lte: $now } }`,
-		approvalStoreFields, map[string]any{"now": notificationTime(now)})
+	due, err := s.internalStoreAllRows(ctx, s.storeQuery("approvals", approvalStoreFields).
+		Where(gql.Eq("outcome_status", "pending"), gql.Lte("outcome_due_at", notificationTime(now))))
 	if err != nil {
 		return 0, err
 	}
 	// A claim whose replica went away is taken over.
-	stale, err := s.internalStoreAllRows(ctx, "approvals",
-		`where: { outcome_status: { eq: "checking" }, outcome_checked_at: { lt: $stale } }`,
-		approvalStoreFields, map[string]any{"stale": notificationTime(now.Add(-outcomeClaimStale))})
+	stale, err := s.internalStoreAllRows(ctx, s.storeQuery("approvals", approvalStoreFields).
+		Where(gql.Eq("outcome_status", "checking"), gql.Lt("outcome_checked_at", notificationTime(now.Add(-outcomeClaimStale)))))
 	if err != nil {
 		return 0, err
 	}
@@ -267,9 +268,9 @@ func (s *graphjinService) claimOutcomeCheck(ctx context.Context, row map[string]
 	id := stringMapValue(row, "id")
 	token := notificationTime(now) + "#" + taskRandomHex()[:8]
 	prev := stringMapValue(row, "outcome_status")
-	if _, err := s.internalStoreMutationRows(ctx, "approvals",
-		`where: { id: { eq: $id }, outcome_status: { eq: $prev } }, update: $input`, "id",
-		map[string]any{"id": id, "prev": prev, "input": map[string]any{"outcome_status": outcomeChecking, "outcome_checked_at": token}}); err != nil {
+	if _, err := s.internalStoreRows(ctx, s.storeQuery("approvals", "id").
+		Where(gql.Eq("id", id), gql.Eq("outcome_status", prev), gql.Eq("outcome_checked_at", stringMapValue(row, "outcome_checked_at"))).
+		Update(map[string]any{"outcome_status": outcomeChecking, "outcome_checked_at": token})); err != nil {
 		return nil, false
 	}
 	current, err := s.approvalRow(ctx, id)
@@ -303,11 +304,21 @@ func (s *graphjinService) checkOutcome(ctx context.Context, row map[string]any, 
 			status = outcomeHit
 		}
 	}
-	if _, err := s.internalStoreMutationRows(ctx, "approvals", `where: { id: { eq: $id } }, update: $input`, "id",
-		map[string]any{"id": id, "input": map[string]any{"outcome_status": status, "outcome_value": observedText, "outcome_checked_at": notificationTime(now)}}); err != nil {
+	db, kind, _, ok := s.artifactDB()
+	if !ok {
+		return
+	}
+	res, err := s.internalStoreExec(ctx, db, kind, `mutation { approvals(
+   where: {id: {eq:$v4}, outcome_status: {eq:$v5}, outcome_checked_at: {eq:$v6}},
+   update: {outcome_status:$v1, outcome_value:$v2, outcome_checked_at:$v3}
+ ) { affected_rows } }`, status, observedText, notificationTime(now), id, outcomeChecking, stringMapValue(row, "outcome_checked_at"))
+	if err != nil {
 		if s.log != nil {
 			s.log.Warnf("approval %s: record outcome: %v", id, err)
 		}
+		return
+	}
+	if n, e := res.RowsAffected(); e != nil || n != 1 {
 		return
 	}
 	s.reportOutcome(checkCtx, row, exp, status, observed, observedText)
@@ -386,9 +397,8 @@ func (s *graphjinService) reliabilityLedger(ctx context.Context) (map[string]any
 	if !ok {
 		return nil, errors.New("reliability requires a signed-in user")
 	}
-	rows, err := s.internalStoreAllRows(ctx, "approvals",
-		`where: { owner_id: { eq: $owner_id }, outcome_status: { in: ["hit", "miss"] } }`, approvalStoreFields,
-		map[string]any{"owner_id": ownerID})
+	rows, err := s.internalStoreAllRows(ctx, s.storeQuery("approvals", approvalStoreFields).
+		Where(gql.Eq("owner_id", ownerID), gql.In("outcome_status", []string{"hit", "miss"})))
 	if err != nil {
 		return nil, err
 	}

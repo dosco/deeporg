@@ -326,8 +326,8 @@ func TestThreadMigrationAddsLastSeenAt(t *testing.T) {
 	})
 	schema := svc.conf().Core.EffectiveArtifactsConfig().Schema
 	// The thread table as an older build created it, with one answered thread.
-	for _, stmt := range threadDDL("sqlite", schema) {
-		if _, err := db.Exec(strings.Replace(stmt, "last_seen_at TEXT,\n", "", 1)); err != nil {
+	for _, stmt := range testStoreDDL(t, "threads", schema) {
+		if _, err := db.Exec(strings.Replace(stmt, "\"last_seen_at\" TEXT,\n", "", 1)); err != nil {
 			t.Fatal(err)
 		}
 	}

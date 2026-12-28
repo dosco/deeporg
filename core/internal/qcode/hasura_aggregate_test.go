@@ -8,6 +8,23 @@ import (
 	"github.com/dosco/graphjin/core/v4/internal/sdata"
 )
 
+func TestCompileOperationKeepsOriginalFields(t *testing.T) {
+	compiler, err := qcode.NewCompiler(dbs, qcode.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	op, err := qcode.ParseOperation([]byte(`{ products_aggregate { aggregate { count } } }`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		compiled, err := compiler.CompileOperation(op, nil, "user", "")
+		if err != nil || len(compiled.HasuraAggregates) != 1 || op.Fields[0].Name != "products_aggregate" {
+			t.Fatalf("recompiling aggregate: %v, root %q", err, op.Fields[0].Name)
+		}
+	}
+}
+
 func TestHasuraAggregateRewrite(t *testing.T) {
 	compiler, err := qcode.NewCompiler(dbs, qcode.Config{})
 	if err != nil {

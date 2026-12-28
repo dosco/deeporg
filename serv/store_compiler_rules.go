@@ -9,6 +9,9 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/dosco/graphjin/core/v4/gql"
+	"github.com/dosco/graphjin/serv/v4/internal/storecols"
+
 	"gopkg.in/yaml.v3"
 )
 
@@ -32,12 +35,6 @@ var schemaOverrideLists = []string{"tables", "relationships", "functions"}
 type storedCompilerRule struct {
 	position     compilerRulePosition
 	blob, digest string
-}
-
-func createCompilerRules(ctx context.Context, db *sql.DB, dbType, schema string) error {
-	_, err := db.ExecContext(ctx, "CREATE TABLE IF NOT EXISTS "+artifactTableName(dbType, schema, storedCompilerRulesTable)+
-		" (source_name VARCHAR(191) NOT NULL, role_position INTEGER NOT NULL, table_position INTEGER NOT NULL, digest VARCHAR(128) NOT NULL, sealed_rule TEXT NOT NULL, PRIMARY KEY(source_name, role_position, table_position))")
-	return err
 }
 
 // Keep role and table order because the existing role matcher can use order
@@ -165,9 +162,23 @@ func compilerRuleKey(key string, position compilerRulePosition) string {
 	return DeriveStoreSecret(key, "compiler-rule/"+strconv.Quote(position.Source)+"/"+strconv.Itoa(position.Role)+"/"+strconv.Itoa(position.Table))
 }
 
+var (
+	ruleCols = storecols.CompilerPermissionRules
+	ruleList = mustStoreDocument(gql.From(ruleCols).
+			Select(ruleCols.SourceName, ruleCols.RolePosition, ruleCols.TablePosition, ruleCols.Digest))
+	ruleUpdate = mustStoreDocument(gql.From(ruleCols).
+			Where(ruleCols.SourceName.EqParam("v3"), ruleCols.RolePosition.EqParam("v4"), ruleCols.TablePosition.EqParam("v5")).
+			Update(storeBindings(ruleCols.Digest, ruleCols.SealedRule)).Returning("affected_rows"))
+	ruleInsert = mustStoreDocument(gql.From(ruleCols).
+			Insert(storeBindings(ruleCols.SourceName, ruleCols.RolePosition, ruleCols.TablePosition, ruleCols.Digest, ruleCols.SealedRule)).
+			Returning("affected_rows"))
+	ruleDelete = mustStoreDocument(gql.From(ruleCols).
+			Where(ruleCols.SourceName.EqParam("v1"), ruleCols.RolePosition.EqParam("v2"), ruleCols.TablePosition.EqParam("v3")).
+			Delete().Returning("affected_rows"))
+)
+
 func persistCompilerRules(ctx context.Context, tx *sql.Tx, st *sqlAuthStore, rules []storedCompilerRule) error {
-	table := artifactTableName(st.dbType, st.schema, storedCompilerRulesTable)
-	previous, err := accessRows(ctx, tx, "SELECT source_name, role_position, table_position, digest FROM "+table, func(row *sql.Rows) (storedCompilerRule, error) {
+	previous, err := accessRows(ctx, tx, st.statement(ruleList), func(row *sql.Rows) (storedCompilerRule, error) {
 		var r storedCompilerRule
 		err := row.Scan(&r.position.Source, &r.position.Role, &r.position.Table, &r.digest)
 		return r, err
@@ -186,9 +197,9 @@ func persistCompilerRules(ctx context.Context, tx *sql.Tx, st *sqlAuthStore, rul
 			continue
 		}
 		if exists {
-			_, err = tx.ExecContext(ctx, st.q("UPDATE "+table+" SET digest=?,sealed_rule=? WHERE source_name=? AND role_position=? AND table_position=?"), rule.digest, rule.blob, rule.position.Source, rule.position.Role, rule.position.Table)
+			_, err = st.statement(ruleUpdate).Exec(ctx, tx, rule.digest, rule.blob, rule.position.Source, rule.position.Role, rule.position.Table)
 		} else {
-			_, err = tx.ExecContext(ctx, st.q("INSERT INTO "+table+"(source_name,role_position,table_position,digest,sealed_rule) VALUES (?,?,?,?,?)"),
+			_, err = st.statement(ruleInsert).Exec(ctx, tx,
 				rule.position.Source, rule.position.Role, rule.position.Table, rule.digest, rule.blob)
 		}
 		if err != nil {
@@ -196,7 +207,7 @@ func persistCompilerRules(ctx context.Context, tx *sql.Tx, st *sqlAuthStore, rul
 		}
 	}
 	for k := range known {
-		if _, err := tx.ExecContext(ctx, st.q("DELETE FROM "+table+" WHERE source_name=? AND role_position=? AND table_position=?"), k.Source, k.Role, k.Table); err != nil {
+		if _, err := st.statement(ruleDelete).Exec(ctx, tx, k.Source, k.Role, k.Table); err != nil {
 			return err
 		}
 	}
@@ -204,12 +215,14 @@ func persistCompilerRules(ctx context.Context, tx *sql.Tx, st *sqlAuthStore, rul
 }
 
 func hydrateCompilerRoles(ctx context.Context, st *sqlAuthStore, key, doc string, version int64, count int, definitions []any, present bool) (string, error) {
-	table := artifactTableName(st.dbType, st.schema, storedCompilerRulesTable)
 	// One statement binds the rule rows to the configuration revision. A
 	// concurrent replacement cannot combine old settings and new rules.
-	rows, err := accessRows(ctx, st.db, st.q(`SELECT r.source_name,r.role_position,r.table_position,r.sealed_rule
-		FROM {t} c LEFT JOIN `+table+` r ON 1=1 WHERE c.kind=? AND c.id=? AND c.version=?
-		ORDER BY r.source_name,r.role_position,r.table_position`), func(row *sql.Rows) (storedCompilerRule, error) {
+	rows, err := accessRows(ctx, st.db, st.gql(`query { auth_sessions(
+    as: c,
+    join: [{table: compiler_permission_rules, as: r, kind: left, on: {always: true}}],
+    where: {c: {kind: {eq: $v1}, id: {eq: $v2}, version: {eq: $v3}}},
+    order_by: [{col: "r.source_name", dir: asc}, {col: "r.role_position", dir: asc}, {col: "r.table_position", dir: asc}]
+  ) { source_name(from: r) role_position(from: r) table_position(from: r) sealed_rule(from: r) } }`), func(row *sql.Rows) (storedCompilerRule, error) {
 		var role, table sql.NullInt64
 		var blob, source sql.NullString
 		err := row.Scan(&source, &role, &table, &blob)

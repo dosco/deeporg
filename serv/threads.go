@@ -13,6 +13,8 @@ import (
 	"unicode/utf8"
 
 	gjagent "github.com/dosco/graphjin/agent/v4"
+
+	"github.com/dosco/graphjin/core/v4/gql"
 )
 
 // Threads persist agent conversations in the control-plane store so every
@@ -147,7 +149,7 @@ func (s *graphjinService) createThread(ctx context.Context, spec threadSpec) (ma
 		"created_at":   now,
 		"updated_at":   now,
 	}
-	rows, err := s.internalStoreMutationRows(ctx, "threads", `insert: $input`, threadStoreFields, map[string]any{"input": input})
+	rows, err := s.internalStoreRows(ctx, s.storeQuery("threads", threadStoreFields).Insert(input))
 	if err != nil {
 		return nil, err
 	}
@@ -162,9 +164,9 @@ func (s *graphjinService) enforceThreadLimit(ctx context.Context, ownerID string
 	if limit <= 0 {
 		return nil
 	}
-	rows, err := s.internalStoreRows(ctx, "threads",
-		fmt.Sprintf(`where: { owner_id: { eq: $owner_id }, status: { eq: "open" } }, limit: %d`, limit),
-		"id", map[string]any{"owner_id": ownerID})
+	rows, err := s.internalStoreRows(ctx, s.storeQuery("threads", "id").
+		Where(gql.Eq("owner_id", ownerID), gql.Eq("status", "open")).
+		Limit(limit))
 	if err != nil {
 		return err
 	}
@@ -176,7 +178,7 @@ func (s *graphjinService) enforceThreadLimit(ctx context.Context, ownerID string
 
 // threadStoreRow reads one raw thread row with no owner check.
 func (s *graphjinService) threadStoreRow(ctx context.Context, id string) (map[string]any, error) {
-	rows, err := s.internalStoreRows(ctx, "threads", `where: { id: { eq: $id } }`, threadStoreFields, map[string]any{"id": id})
+	rows, err := s.internalStoreRows(ctx, s.storeQuery("threads", threadStoreFields).Where(gql.Eq("id", id)))
 	if err != nil || len(rows) == 0 {
 		return nil, err
 	}
@@ -272,13 +274,12 @@ func (s *graphjinService) updateThread(ctx context.Context, id string, input map
 			return nil, fmt.Errorf("thread status must be open or archived")
 		}
 	}
-	where := `where: { id: { eq: $id } }`
+	query := s.storeQuery("threads", "id").Where(gql.Eq("id", id))
 	_, changesBot := update["profile"]
 	if changesBot {
-		where = `where: { id: { eq: $id }, active_run_id: { eq: "" } }`
+		query = query.Where(gql.Eq("active_run_id", ""))
 	}
-	rows, err := s.internalStoreMutationRows(ctx, "threads", where+", update: $input", "id",
-		map[string]any{"id": id, "input": update})
+	rows, err := s.internalStoreRows(ctx, query.Update(update))
 	if err != nil {
 		return nil, err
 	}
@@ -298,23 +299,23 @@ func (s *graphjinService) deleteThread(ctx context.Context, id string) error {
 	if stringMapValue(thread, "active_run_id") != "" {
 		return errThreadBusy
 	}
-	runs, err := s.internalStoreAllRows(ctx, "runs", `where: { thread_id: { eq: $thread_id } }`, "id", map[string]any{"thread_id": id})
+	runs, err := s.internalStoreAllRows(ctx, s.storeQuery("runs", "id").Where(gql.Eq("thread_id", id)))
 	if err != nil {
 		return err
 	}
 	for _, run := range runs {
-		if _, err := s.internalStoreMutationRows(ctx, "run_events", `delete: true, where: { run_id: { eq: $run_id } }`, "id",
-			map[string]any{"run_id": stringMapValue(run, "id")}); err != nil {
+		if _, err := s.internalStoreRows(ctx, s.storeQuery("run_events", "id").
+			Where(gql.Eq("run_id", stringMapValue(run, "id"))).
+			Delete()); err != nil {
 			return err
 		}
 	}
 	for _, table := range []string{"human_reviews", "runs", "messages"} {
-		if _, err := s.internalStoreMutationRows(ctx, table, `delete: true, where: { thread_id: { eq: $thread_id } }`, "id",
-			map[string]any{"thread_id": id}); err != nil {
+		if _, err := s.internalStoreRows(ctx, s.storeQuery(table, "id").Where(gql.Eq("thread_id", id)).Delete()); err != nil {
 			return err
 		}
 	}
-	_, err = s.internalStoreMutationRows(ctx, "threads", `delete: true, where: { id: { eq: $id } }`, "id", map[string]any{"id": id})
+	_, err = s.internalStoreRows(ctx, s.storeQuery("threads", "id").Where(gql.Eq("id", id)).Delete())
 	return err
 }
 
@@ -374,13 +375,11 @@ func (s *graphjinService) threadHistoryBefore(ctx context.Context, threadID stri
 	if turns <= 0 {
 		return nil, nil
 	}
-	scope := "thread_id: { eq: $thread_id }"
-	vars := map[string]any{"thread_id": threadID}
+	query := s.storeQuery("messages", "role content status run_id").Where(gql.Eq("thread_id", threadID))
 	if before > 0 {
-		scope += ", seq: { lt: $before }"
-		vars["before"] = before
+		query = query.Where(gql.Lt("seq", before))
 	}
-	rows, err := s.internalStoreRows(ctx, "messages", fmt.Sprintf(`where: { %s }, order_by: { seq: desc }, limit: %d`, scope, turns), `role content status run_id`, vars)
+	rows, err := s.internalStoreRows(ctx, query.OrderBy(gql.Desc("seq")).Limit(turns))
 	if err != nil {
 		return nil, err
 	}
@@ -421,9 +420,10 @@ type messageSpec struct {
 // thread's active run, so they are its only writer; the seq-derived primary
 // key still rejects a duplicate if that invariant is ever broken.
 func (s *graphjinService) appendMessage(ctx context.Context, spec messageSpec) (map[string]any, error) {
-	last, err := s.internalStoreRows(ctx, "messages",
-		`where: { thread_id: { eq: $thread_id } }, order_by: { seq: desc }, limit: 1`, "seq",
-		map[string]any{"thread_id": spec.ThreadID})
+	last, err := s.internalStoreRows(ctx, s.storeQuery("messages", "seq").
+		Where(gql.Eq("thread_id", spec.ThreadID)).
+		OrderBy(gql.Desc("seq")).
+		Limit(1))
 	if err != nil {
 		return nil, err
 	}
@@ -448,7 +448,7 @@ func (s *graphjinService) appendMessage(ctx context.Context, spec messageSpec) (
 		"owner_id":      spec.OwnerID,
 		"created_at":    now,
 	}
-	rows, err := s.internalStoreMutationRows(ctx, "messages", `insert: $input`, messageStoreFields, map[string]any{"input": input})
+	rows, err := s.internalStoreRows(ctx, s.storeQuery("messages", messageStoreFields).Insert(input))
 	if err != nil {
 		return nil, err
 	}
@@ -456,8 +456,7 @@ func (s *graphjinService) appendMessage(ctx context.Context, spec messageSpec) (
 	if spec.Role == "user" {
 		threadUpdate["last_seen_at"] = now
 	}
-	if _, err := s.internalStoreMutationRows(ctx, "threads", `where: { id: { eq: $id } }, update: $input`, "id",
-		map[string]any{"id": spec.ThreadID, "input": threadUpdate}); err != nil {
+	if _, err := s.internalStoreRows(ctx, s.storeQuery("threads", "id").Where(gql.Eq("id", spec.ThreadID)).Update(threadUpdate)); err != nil {
 		return nil, err
 	}
 	if len(rows) == 0 {
@@ -470,9 +469,9 @@ func (s *graphjinService) appendMessage(ctx context.Context, spec messageSpec) (
 
 // claimThreadRun makes runID the thread's active run, or reports errThreadBusy.
 func (s *graphjinService) claimThreadRun(ctx context.Context, threadID, runID string) error {
-	if _, err := s.internalStoreMutationRows(ctx, "threads",
-		`where: { id: { eq: $id }, active_run_id: { eq: "" } }, update: $input`, "id",
-		map[string]any{"id": threadID, "input": map[string]any{"active_run_id": runID, "updated_at": storeNow()}}); err != nil {
+	if _, err := s.internalStoreRows(ctx, s.storeQuery("threads", "id").
+		Where(gql.Eq("id", threadID), gql.Eq("active_run_id", "")).
+		Update(map[string]any{"active_run_id": runID, "updated_at": storeNow()})); err != nil {
 		return err
 	}
 	row, err := s.threadStoreRow(ctx, threadID)
@@ -490,9 +489,9 @@ func (s *graphjinService) claimThreadRun(ctx context.Context, threadID, runID st
 
 // releaseThreadRun clears the thread's active run if it is still runID.
 func (s *graphjinService) releaseThreadRun(ctx context.Context, threadID, runID string) error {
-	_, err := s.internalStoreMutationRows(ctx, "threads",
-		`where: { id: { eq: $id }, active_run_id: { eq: $run_id } }, update: $input`, "id",
-		map[string]any{"id": threadID, "run_id": runID, "input": map[string]any{"active_run_id": "", "updated_at": storeNow()}})
+	_, err := s.internalStoreRows(ctx, s.storeQuery("threads", "id").
+		Where(gql.Eq("id", threadID), gql.Eq("active_run_id", runID)).
+		Update(map[string]any{"active_run_id": "", "updated_at": storeNow()}))
 	return err
 }
 
@@ -516,12 +515,12 @@ func (s *graphjinService) insertRun(ctx context.Context, thread map[string]any, 
 	if origin := runOriginFrom(ctx); origin.DelegatedBy != "" {
 		input["delegated_by"], input["run_as_id"] = origin.DelegatedBy, origin.RunAsID
 	}
-	_, err := s.internalStoreMutationRows(ctx, "runs", `insert: $input`, "id", map[string]any{"input": input})
+	_, err := s.internalStoreRows(ctx, s.storeQuery("runs", "id").Insert(input))
 	return err
 }
 
 func (s *graphjinService) runStoreRow(ctx context.Context, runID string) (map[string]any, error) {
-	rows, err := s.internalStoreRows(ctx, "runs", `where: { id: { eq: $id } }`, runStoreFields, map[string]any{"id": runID})
+	rows, err := s.internalStoreRows(ctx, s.storeQuery("runs", runStoreFields).Where(gql.Eq("id", runID)))
 	if err != nil || len(rows) == 0 {
 		return nil, err
 	}
@@ -571,9 +570,9 @@ func runAPIRow(row map[string]any) map[string]any {
 // executing replica notices a cancel requested through any other replica.
 func (s *graphjinService) heartbeatRun(ctx context.Context, runID string) (string, error) {
 	lease := time.Duration(s.conf().Core.EffectiveThreadsConfig().RunLeaseSeconds) * time.Second
-	if _, err := s.internalStoreMutationRows(ctx, "runs",
-		`where: { id: { eq: $id }, status: { in: ["running", "cancel_requested"] } }, update: $input`, "id",
-		map[string]any{"id": runID, "input": map[string]any{"lease_until_ms": time.Now().Add(lease).UnixMilli()}}); err != nil {
+	if _, err := s.internalStoreRows(ctx, s.storeQuery("runs", "id").
+		Where(gql.Eq("id", runID), gql.In("status", []string{"running", "cancel_requested"})).
+		Update(map[string]any{"lease_until_ms": time.Now().Add(lease).UnixMilli()})); err != nil {
 		return "", err
 	}
 	row, err := s.runStoreRow(ctx, runID)
@@ -589,9 +588,9 @@ func (s *graphjinService) requestRunCancel(ctx context.Context, runID string) (m
 	if _, err := s.runForCaller(ctx, runID); err != nil {
 		return nil, err
 	}
-	if _, err := s.internalStoreMutationRows(ctx, "runs",
-		`where: { id: { eq: $id }, status: { eq: "running" } }, update: $input`, "id",
-		map[string]any{"id": runID, "input": map[string]any{"status": runStatusCancelRequested, "updated_at": storeNow()}}); err != nil {
+	if _, err := s.internalStoreRows(ctx, s.storeQuery("runs", "id").
+		Where(gql.Eq("id", runID), gql.Eq("status", "running")).
+		Update(map[string]any{"status": runStatusCancelRequested, "updated_at": storeNow()})); err != nil {
 		return nil, err
 	}
 	if cancel, ok := localRuns.Load(runID); ok {
@@ -625,9 +624,9 @@ func (s *graphjinService) finishRun(ctx context.Context, runID, status, errMsg s
 	if ids := usedMemoryIDs(resp.Memories); len(ids) != 0 {
 		input["used_memories"] = jsonText(ids)
 	}
-	_, err := s.internalStoreMutationRows(ctx, "runs",
-		`where: { id: { eq: $id }, status: { in: ["running", "cancel_requested"] } }, update: $input`, "id",
-		map[string]any{"id": runID, "input": input})
+	_, err := s.internalStoreRows(ctx, s.storeQuery("runs", "id").
+		Where(gql.Eq("id", runID), gql.In("status", []string{"running", "cancel_requested"})).
+		Update(input))
 	return err
 }
 
@@ -667,7 +666,7 @@ func (s *graphjinService) appendRunEvent(ctx context.Context, runID string, seq 
 		"payload":    string(raw),
 		"created_at": storeNow(),
 	}
-	_, err = s.internalStoreMutationRows(ctx, "run_events", `insert: $input`, "id", map[string]any{"input": input})
+	_, err = s.internalStoreRows(ctx, s.storeQuery("run_events", "id").Insert(input))
 	return err
 }
 
@@ -678,9 +677,8 @@ type runEvent struct {
 }
 
 func (s *graphjinService) runEventsAfter(ctx context.Context, runID string, after int64) ([]runEvent, error) {
-	rows, err := s.internalStoreAllRowsOrdered(ctx, "run_events",
-		`where: { run_id: { eq: $run_id }, seq: { gt: $after } }`, runEventStoreFields, "seq",
-		map[string]any{"run_id": runID, "after": after})
+	rows, err := s.internalStoreAllRowsOrdered(ctx, s.storeQuery("run_events", runEventStoreFields).
+		Where(gql.Eq("run_id", runID), gql.Gt("seq", after)), "seq")
 	if err != nil {
 		return nil, err
 	}
@@ -731,9 +729,7 @@ func (s *graphjinService) startThreadSweeper(parent context.Context) {
 // sweepExpiredRuns settles runs whose replica stopped renewing their lease.
 // Guard each update with the old lease. Never re-execute a lost run.
 func (s *graphjinService) sweepExpiredRuns(ctx context.Context, now time.Time) (int, error) {
-	rows, err := s.internalStoreAllRows(ctx, "runs",
-		`where: { status: { in: ["running", "cancel_requested"] }, lease_until_ms: { lt: $now } }`,
-		runStoreFields, map[string]any{"now": now.UnixMilli()})
+	rows, err := s.internalStoreAllRows(ctx, s.storeQuery("runs", runStoreFields).Where(gql.In("status", []string{"running", "cancel_requested"}), gql.Lt("lease_until_ms", now.UnixMilli())))
 	if err != nil {
 		return 0, err
 	}
@@ -753,12 +749,12 @@ func (s *graphjinService) sweepExpiredRuns(ctx context.Context, now time.Time) (
 			}
 		}
 		ts := storeNow()
-		if _, err := s.internalStoreMutationRows(ctx, "runs",
-			`where: { id: { eq: $id }, lease_until_ms: { eq: $lease }, status: { in: ["running", "cancel_requested"] } }, update: $input`, "id",
-			map[string]any{"id": runID, "lease": lease, "input": map[string]any{
+		if _, err := s.internalStoreRows(ctx, s.storeQuery("runs", "id").
+			Where(gql.Eq("id", runID), gql.Eq("lease_until_ms", lease), gql.In("status", []string{"running", "cancel_requested"})).
+			Update(map[string]any{
 				"status": status, "error": reason,
 				"updated_at": ts, "finished_at": ts,
-			}}); err != nil {
+			})); err != nil {
 			return failed, err
 		}
 		current, err := s.runStoreRow(ctx, runID)
@@ -792,253 +788,4 @@ func (s *graphjinService) sweepExpiredRuns(ctx context.Context, now time.Time) (
 		}
 	}
 	return failed, nil
-}
-
-// --- DDL ---------------------------------------------------------------------
-
-func threadDDL(dbType, schema string) []string {
-	threads := artifactTableName(dbType, schema, "threads")
-	messages := artifactTableName(dbType, schema, "messages")
-	runs := artifactTableName(dbType, schema, "runs")
-	events := artifactTableName(dbType, schema, "run_events")
-	switch dbType {
-	case "postgres", "":
-		idx := func(name, table, cols string) string {
-			return fmt.Sprintf(`CREATE INDEX IF NOT EXISTS %s ON %s (%s)`, quotePGIdent(name), table, cols)
-		}
-		return []string{
-			fmt.Sprintf(`CREATE TABLE IF NOT EXISTS %s (
-id TEXT PRIMARY KEY,
-title TEXT NOT NULL DEFAULT '',
-profile TEXT NOT NULL DEFAULT '',
-status TEXT NOT NULL DEFAULT 'open',
-channel TEXT NOT NULL DEFAULT 'web',
-channel_ref TEXT NOT NULL DEFAULT '',
-active_run_id TEXT NOT NULL DEFAULT '',
-account_id TEXT NOT NULL DEFAULT '',
-owner_id TEXT NOT NULL DEFAULT '',
-owner_role TEXT NOT NULL DEFAULT 'user',
-last_message_at TIMESTAMPTZ,
-last_seen_at TIMESTAMPTZ,
-created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-)`, threads),
-			idx("idx_graphjin_threads_owner", threads, "owner_id, status"),
-			idx("idx_graphjin_threads_channel", threads, "channel, channel_ref"),
-			fmt.Sprintf(`CREATE TABLE IF NOT EXISTS %s (
-id TEXT PRIMARY KEY,
-thread_id TEXT NOT NULL,
-seq BIGINT NOT NULL,
-role TEXT NOT NULL,
-content TEXT NOT NULL DEFAULT '',
-status TEXT NOT NULL DEFAULT '',
-run_id TEXT NOT NULL DEFAULT '',
-catalog_ids TEXT NOT NULL DEFAULT '',
-response_json TEXT NOT NULL DEFAULT '',
-account_id TEXT NOT NULL DEFAULT '',
-owner_id TEXT NOT NULL DEFAULT '',
-created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-)`, messages),
-			idx("idx_graphjin_messages_thread_seq", messages, "thread_id, seq"),
-			fmt.Sprintf(`CREATE TABLE IF NOT EXISTS %s (
-id TEXT PRIMARY KEY,
-thread_id TEXT NOT NULL,
-status TEXT NOT NULL DEFAULT 'running',
-lease_until_ms BIGINT NOT NULL DEFAULT 0,
-replica TEXT NOT NULL DEFAULT '',
-tokens_in BIGINT NOT NULL DEFAULT 0,
-tokens_out BIGINT NOT NULL DEFAULT 0,
-llm_calls BIGINT NOT NULL DEFAULT 0,
-used_skills TEXT,
-used_memories TEXT,
-unverified_figures TEXT,
-error TEXT NOT NULL DEFAULT '',
-account_id TEXT NOT NULL DEFAULT '',
-owner_id TEXT NOT NULL DEFAULT '',
-created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-finished_at TIMESTAMPTZ
-)`, runs),
-			idx("idx_graphjin_runs_thread", runs, "thread_id"),
-			idx("idx_graphjin_runs_status_lease", runs, "status, lease_until_ms"),
-			fmt.Sprintf(`CREATE TABLE IF NOT EXISTS %s (
-id TEXT PRIMARY KEY,
-run_id TEXT NOT NULL,
-seq BIGINT NOT NULL,
-kind TEXT NOT NULL,
-payload TEXT NOT NULL DEFAULT '',
-created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-)`, events),
-			idx("idx_graphjin_run_events_run_seq", events, "run_id, seq"),
-		}
-	case "mysql", "mariadb":
-		return []string{
-			fmt.Sprintf(`CREATE TABLE IF NOT EXISTS %s (
-id VARCHAR(191) PRIMARY KEY,
-title VARCHAR(255) NOT NULL DEFAULT '',
-profile VARCHAR(191) NOT NULL DEFAULT '',
-status VARCHAR(32) NOT NULL DEFAULT 'open',
-channel VARCHAR(32) NOT NULL DEFAULT 'web',
-channel_ref VARCHAR(191) NOT NULL DEFAULT '',
-active_run_id VARCHAR(191) NOT NULL DEFAULT '',
-account_id VARCHAR(191) NOT NULL DEFAULT '',
-owner_id VARCHAR(191) NOT NULL DEFAULT '',
-owner_role VARCHAR(64) NOT NULL DEFAULT 'user',
-last_message_at VARCHAR(64),
-last_seen_at VARCHAR(64),
-created_at VARCHAR(64) NOT NULL DEFAULT '',
-updated_at VARCHAR(64) NOT NULL DEFAULT '',
-KEY idx_graphjin_threads_owner (owner_id, status),
-KEY idx_graphjin_threads_channel (channel, channel_ref)
-) DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci`, threads),
-			fmt.Sprintf(`CREATE TABLE IF NOT EXISTS %s (
-id VARCHAR(191) PRIMARY KEY,
-thread_id VARCHAR(191) NOT NULL,
-seq BIGINT NOT NULL,
-role VARCHAR(32) NOT NULL,
-content LONGTEXT NOT NULL,
-status VARCHAR(64) NOT NULL DEFAULT '',
-run_id VARCHAR(191) NOT NULL DEFAULT '',
-catalog_ids LONGTEXT NOT NULL,
-response_json LONGTEXT NOT NULL,
-account_id VARCHAR(191) NOT NULL DEFAULT '',
-owner_id VARCHAR(191) NOT NULL DEFAULT '',
-created_at VARCHAR(64) NOT NULL DEFAULT '',
-KEY idx_graphjin_messages_thread_seq (thread_id, seq)
-) DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci`, messages),
-			fmt.Sprintf(`CREATE TABLE IF NOT EXISTS %s (
-id VARCHAR(191) PRIMARY KEY,
-thread_id VARCHAR(191) NOT NULL,
-status VARCHAR(32) NOT NULL DEFAULT 'running',
-lease_until_ms BIGINT NOT NULL DEFAULT 0,
-replica VARCHAR(191) NOT NULL DEFAULT '',
-tokens_in BIGINT NOT NULL DEFAULT 0,
-tokens_out BIGINT NOT NULL DEFAULT 0,
-llm_calls BIGINT NOT NULL DEFAULT 0,
-used_skills TEXT,
-used_memories TEXT,
-unverified_figures TEXT,
-error LONGTEXT NOT NULL,
-account_id VARCHAR(191) NOT NULL DEFAULT '',
-owner_id VARCHAR(191) NOT NULL DEFAULT '',
-created_at VARCHAR(64) NOT NULL DEFAULT '',
-updated_at VARCHAR(64) NOT NULL DEFAULT '',
-finished_at VARCHAR(64),
-KEY idx_graphjin_runs_thread (thread_id),
-KEY idx_graphjin_runs_status_lease (status, lease_until_ms)
-) DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci`, runs),
-			fmt.Sprintf(`CREATE TABLE IF NOT EXISTS %s (
-id VARCHAR(191) PRIMARY KEY,
-run_id VARCHAR(191) NOT NULL,
-seq BIGINT NOT NULL,
-kind VARCHAR(32) NOT NULL,
-payload LONGTEXT NOT NULL,
-created_at VARCHAR(64) NOT NULL DEFAULT '',
-KEY idx_graphjin_run_events_run_seq (run_id, seq)
-) DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci`, events),
-		}
-	default:
-		idx := func(name, table, cols string) string {
-			return fmt.Sprintf(`CREATE INDEX IF NOT EXISTS %s ON %s (%s)`, quoteSQLIdent(name), table, cols)
-		}
-		return []string{
-			fmt.Sprintf(`CREATE TABLE IF NOT EXISTS %s (
-id TEXT PRIMARY KEY,
-title TEXT NOT NULL DEFAULT '',
-profile TEXT NOT NULL DEFAULT '',
-status TEXT NOT NULL DEFAULT 'open',
-channel TEXT NOT NULL DEFAULT 'web',
-channel_ref TEXT NOT NULL DEFAULT '',
-active_run_id TEXT NOT NULL DEFAULT '',
-account_id TEXT NOT NULL DEFAULT '',
-owner_id TEXT NOT NULL DEFAULT '',
-owner_role TEXT NOT NULL DEFAULT 'user',
-last_message_at TEXT,
-last_seen_at TEXT,
-created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-)`, threads),
-			idx("idx_graphjin_threads_owner", threads, "owner_id, status"),
-			idx("idx_graphjin_threads_channel", threads, "channel, channel_ref"),
-			fmt.Sprintf(`CREATE TABLE IF NOT EXISTS %s (
-id TEXT PRIMARY KEY,
-thread_id TEXT NOT NULL,
-seq INTEGER NOT NULL,
-role TEXT NOT NULL,
-content TEXT NOT NULL DEFAULT '',
-status TEXT NOT NULL DEFAULT '',
-run_id TEXT NOT NULL DEFAULT '',
-catalog_ids TEXT NOT NULL DEFAULT '',
-response_json TEXT NOT NULL DEFAULT '',
-account_id TEXT NOT NULL DEFAULT '',
-owner_id TEXT NOT NULL DEFAULT '',
-created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-)`, messages),
-			idx("idx_graphjin_messages_thread_seq", messages, "thread_id, seq"),
-			fmt.Sprintf(`CREATE TABLE IF NOT EXISTS %s (
-id TEXT PRIMARY KEY,
-thread_id TEXT NOT NULL,
-status TEXT NOT NULL DEFAULT 'running',
-lease_until_ms INTEGER NOT NULL DEFAULT 0,
-replica TEXT NOT NULL DEFAULT '',
-tokens_in INTEGER NOT NULL DEFAULT 0,
-tokens_out INTEGER NOT NULL DEFAULT 0,
-llm_calls INTEGER NOT NULL DEFAULT 0,
-used_skills TEXT,
-used_memories TEXT,
-unverified_figures TEXT,
-error TEXT NOT NULL DEFAULT '',
-account_id TEXT NOT NULL DEFAULT '',
-owner_id TEXT NOT NULL DEFAULT '',
-created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-finished_at TEXT
-)`, runs),
-			idx("idx_graphjin_runs_thread", runs, "thread_id"),
-			idx("idx_graphjin_runs_status_lease", runs, "status, lease_until_ms"),
-			fmt.Sprintf(`CREATE TABLE IF NOT EXISTS %s (
-id TEXT PRIMARY KEY,
-run_id TEXT NOT NULL,
-seq INTEGER NOT NULL,
-kind TEXT NOT NULL,
-payload TEXT NOT NULL DEFAULT '',
-created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-)`, events),
-			idx("idx_graphjin_run_events_run_seq", events, "run_id, seq"),
-		}
-	}
-}
-
-// migrateThreadSchema brings a thread store created by an older build up to
-// date. Threads from before last_seen_at count as seen up to their last
-// message; new threads always write last_seen_at, so the backfill touches
-// only those old rows however often it runs.
-func migrateThreadSchema(ctx context.Context, db *sql.DB, dbType, schema string) error {
-	threads := artifactTableName(dbType, schema, "threads")
-	definition := "TEXT"
-	switch dbType {
-	case "postgres", "":
-		definition = "TIMESTAMPTZ"
-	case "mysql", "mariadb":
-		definition = "VARCHAR(64)"
-	}
-	if err := ensureSQLColumn(ctx, db, dbType, threads, "last_seen_at", definition); err != nil {
-		return err
-	}
-	// Runs record how many model calls a turn took and which of the caller's
-	// skills and memories shaped it.
-	runs := artifactTableName(dbType, schema, "runs")
-	counter := "BIGINT NOT NULL DEFAULT 0"
-	if dbType == "sqlite" {
-		counter = "INTEGER NOT NULL DEFAULT 0"
-	}
-	// delegated_by and run_as_id say whom a service-identity run acted for and
-	// as.
-	for _, col := range [][2]string{{"llm_calls", counter}, {"used_skills", "TEXT"}, {"used_memories", "TEXT"}, {"unverified_figures", "TEXT"}, {"delegated_by", "TEXT"}, {"run_as_id", "TEXT"}} {
-		if err := ensureSQLColumn(ctx, db, dbType, runs, col[0], col[1]); err != nil {
-			return err
-		}
-	}
-	_, err := db.ExecContext(ctx, fmt.Sprintf("UPDATE %s SET last_seen_at = COALESCE(last_message_at, created_at) WHERE last_seen_at IS NULL", threads))
-	return err
 }

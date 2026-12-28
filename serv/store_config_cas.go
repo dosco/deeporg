@@ -98,7 +98,7 @@ func commitCompilerConfig(ctx context.Context, st *sqlAuthStore, rec *storedConf
 		var version string
 		err := storeTransaction(ctx, st.db, st.dbType, func(tx *sql.Tx) error {
 			var data string
-			err := tx.QueryRowContext(ctx, st.q(`SELECT data FROM {t} WHERE kind=? AND id=?`), storedConfigKind, storedConfigID).Scan(&data)
+			err := st.statement(configGet).Row(ctx, tx, storedConfigKind, storedConfigID).Scan(&data)
 			if err == nil {
 				var existing storedConfigRecord
 				if err = json.Unmarshal([]byte(data), &existing); err != nil {

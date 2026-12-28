@@ -303,9 +303,10 @@ func (ast *aexpst) processBoolOps(av aexp, ex *Exp, node, anode *graph.Node) (bo
 	// insert attach nodes between the current node and its children
 	if anode != nil {
 		n := *node
+		n.Children = make([]*graph.Node, len(node.Children))
 		for i := range n.Children {
 			an := *anode
-			v := n.Children[i]
+			v := node.Children[i]
 			if v.Name == "" && len(v.Children) != 0 {
 				an.Children = []*graph.Node{v.Children[0]}
 			} else {

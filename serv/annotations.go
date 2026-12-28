@@ -12,6 +12,7 @@ import (
 
 	gjagent "github.com/dosco/graphjin/agent/v4"
 	"github.com/dosco/graphjin/core/v4"
+	"github.com/dosco/graphjin/core/v4/gql"
 )
 
 const (
@@ -203,13 +204,13 @@ func (h artifactControlPlane) upsertAnnotation(ctx context.Context, root core.Ma
 	var rows []map[string]any
 	var err error
 	if existing == nil {
-		rows, err = s.internalStoreMutationRows(ctx, "artifacts", `insert: $input`, artifactStoreFields, map[string]any{"input": input})
+		rows, err = s.internalStoreRows(ctx, s.storeQuery("artifacts", artifactStoreFields).Insert(input))
 	} else {
 		update := cloneMap(input)
 		for _, field := range []string{"id", "account_id", "owner_id", "created_at"} {
 			delete(update, field)
 		}
-		rows, err = s.internalStoreMutationRows(ctx, "artifacts", `where: { id: { eq: $id } }, update: $input`, artifactStoreFields, map[string]any{"id": id, "input": update})
+		rows, err = s.internalStoreRows(ctx, s.storeQuery("artifacts", artifactStoreFields).Where(gql.Eq("id", id)).Update(update))
 	}
 	if err != nil {
 		return nil, err
@@ -277,7 +278,8 @@ func (h artifactControlPlane) enforceAnnotationLimits(ctx context.Context, owner
 	if strings.TrimSpace(ownerID) == "" {
 		return fmt.Errorf("gj_artifacts annotation owner is required")
 	}
-	rows, err := h.service.internalStoreAllRows(ctx, "artifacts", `where: { kind: { eq: "annotation" }, owner_id: { eq: $owner_id } }`, artifactStoreFields, map[string]any{"owner_id": ownerID})
+	rows, err := h.service.internalStoreAllRows(ctx, h.service.storeQuery("artifacts", artifactStoreFields).
+		Where(gql.Eq("kind", "annotation"), gql.Eq("owner_id", ownerID)))
 	if err != nil {
 		return err
 	}
@@ -342,7 +344,8 @@ func (s *graphjinService) appendAnnotationNotices(ctx context.Context, resp *gja
 	if !ok {
 		return
 	}
-	rows, err := s.internalStoreAllRows(ctx, "artifacts", `where: { kind: { eq: "annotation" }, tier: { eq: "observed" }, owner_id: { eq: $owner_id } }`, artifactStoreFields, map[string]any{"owner_id": ownerID})
+	rows, err := s.internalStoreAllRows(ctx, s.storeQuery("artifacts", artifactStoreFields).
+		Where(gql.Eq("kind", "annotation"), gql.Eq("tier", "observed"), gql.Eq("owner_id", ownerID)))
 	if err != nil || len(rows) == 0 {
 		return
 	}
@@ -371,7 +374,8 @@ func (s *graphjinService) approvedAnnotationSemanticDocuments(ctx context.Contex
 	if _, _, _, ok := s.artifactDB(); !ok {
 		return nil, nil
 	}
-	rows, err := s.internalStoreAllRows(ctx, "artifacts", `where: { kind: { eq: "annotation" }, tier: { eq: "approved" } }`, artifactStoreFields, nil)
+	rows, err := s.internalStoreAllRows(ctx, s.storeQuery("artifacts", artifactStoreFields).
+		Where(gql.Eq("kind", "annotation"), gql.Eq("tier", "approved")))
 	if err != nil {
 		return nil, err
 	}

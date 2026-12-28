@@ -26,7 +26,7 @@ func newAccountsTestService(t *testing.T) *graphjinService {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { db.Close() }) //nolint:errcheck
-	for _, stmt := range authStoreDDL("sqlite", "_graphjin") {
+	for _, stmt := range testStoreDDL(t, "auth", "_graphjin") {
 		if _, err := db.Exec(stmt); err != nil {
 			t.Fatalf("create store: %v", err)
 		}

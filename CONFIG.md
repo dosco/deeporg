@@ -2,14 +2,14 @@
 
 ## How configuration works
 
-DeepORG starts a multi-user agent server. Use an empty SQLite or PostgreSQL store for version 4. Keep version 3 and its database separate. There is no migration, file-based project loader, API-only mode or development mode.
+DeepORG starts a multi-user agent server. Start version 4 with an empty SQLite, PostgreSQL, MySQL or MariaDB database. Keep version 3 and its database separate. There is no migration, file-based project loader, API-only mode or development mode.
 
 See [Accounts](https://deeporg.io/start/accounts/) for what to recreate. Go applications that embed the compiler should use the [version 4 Go API](docs/GO.md).
 
 | Variable | What it does |
 | --- | --- |
 | `DEEPORG_SECRET_KEY` | Required. Supply the same secret of at least 32 characters on every start and every replica. |
-| `DEEPORG_STORE` | A SQLite database path or a PostgreSQL connection string. The default is `~/.deeporg/store.db`. Relative paths start in the process working directory. |
+| `DEEPORG_STORE` | A SQLite path or a PostgreSQL, MySQL or MariaDB URL. The default is `~/.deeporg/store.db`. Relative paths start in the process working directory. |
 | `DEEPORG_HOME` | Sets the directory for the default SQLite store when `DEEPORG_STORE` is unset. |
 | `DEEPORG_LISTEN` | The address and port. The local default is `127.0.0.1:8080`. The server image listens on all interfaces. |
 | `DEEPORG_LOG_LEVEL` | Sets the startup log level. The default is `warn`. |
@@ -27,7 +27,17 @@ export DEEPORG_LISTEN=127.0.0.1:8080
 deeporg serve
 ```
 
-For multiple servers, set `DEEPORG_STORE` to the same PostgreSQL address and supply the same secret to every instance. Put HTTPS in front of the service before inviting your team. Treat the first setup link as a password.
+For multiple servers, point every instance at the same PostgreSQL, MySQL or MariaDB database and supply the same `DEEPORG_SECRET_KEY`. Use one of the following URL formats in your secret manager.
+
+| Database | Example value for `DEEPORG_STORE` |
+| --- | --- |
+| PostgreSQL | `postgresql://deeporg:password@db.example.com:5432/installation?sslmode=verify-full` |
+| MySQL | `mysql://deeporg:password@db.example.com:3306/installation` |
+| MariaDB | `mariadb://deeporg:password@db.example.com:3306/installation` |
+
+Create the database first. DeepORG creates and upgrades its own tables and indexes on startup. The database user needs permission to do this and to read and write the tables. PostgreSQL also needs the `_graphjin` schema or permission to create it. MySQL and MariaDB use InnoDB tables prefixed with `_graphjin_` and a database-specific named lock during startup. Use the scheme that matches the server. Both default to port 3306 and verified TLS. The only URL option for these two drivers is `tls=true` or `tls=false`. Use `tls=false` only for an isolated local test server. Percent-encode reserved characters in credentials.
+
+Put HTTPS in front of the service before inviting your team. Treat the first setup link as a password.
 
 ## Administration
 

@@ -11,173 +11,9 @@ import (
 
 	"github.com/dosco/graphjin/codesql"
 	"github.com/dosco/graphjin/core/v4"
+	"github.com/dosco/graphjin/core/v4/ddl"
+	"github.com/dosco/graphjin/serv/v4/internal/storeschema"
 )
-
-const metadataSchemaSQL = `
-PRAGMA foreign_keys=ON;
-PRAGMA busy_timeout=5000;
-
-CREATE TABLE IF NOT EXISTS gj_databases (
-  id TEXT PRIMARY KEY,
-  name TEXT NOT NULL UNIQUE,
-  type TEXT NOT NULL,
-  is_default BOOLEAN NOT NULL DEFAULT 0,
-  read_only BOOLEAN NOT NULL DEFAULT 0
-);
-
-CREATE TABLE IF NOT EXISTS gj_tables (
-  id TEXT PRIMARY KEY,
-  database_name TEXT NOT NULL,
-  schema_name TEXT NOT NULL,
-  table_name TEXT NOT NULL,
-  type TEXT NOT NULL DEFAULT '',
-  comment TEXT NOT NULL DEFAULT '',
-  primary_key TEXT NOT NULL DEFAULT '',
-  column_count INTEGER NOT NULL DEFAULT 0,
-  table_key TEXT NOT NULL,
-  code_db_refs_id TEXT NOT NULL,
-  FOREIGN KEY(database_name) REFERENCES gj_databases(name) ON DELETE CASCADE
-);
-
-CREATE INDEX IF NOT EXISTS idx_gj_tables_name ON gj_tables(database_name, schema_name, table_name);
-CREATE INDEX IF NOT EXISTS idx_gj_tables_code_refs ON gj_tables(code_db_refs_id);
-
-CREATE TABLE IF NOT EXISTS gj_columns (
-  id TEXT PRIMARY KEY,
-  table_id TEXT NOT NULL REFERENCES gj_tables(id) ON DELETE CASCADE,
-  database_name TEXT NOT NULL,
-  schema_name TEXT NOT NULL,
-  table_name TEXT NOT NULL,
-  column_name TEXT NOT NULL,
-  type TEXT NOT NULL DEFAULT '',
-  array BOOLEAN NOT NULL DEFAULT 0,
-  not_null BOOLEAN NOT NULL DEFAULT 0,
-  primary_key BOOLEAN NOT NULL DEFAULT 0,
-  unique_key BOOLEAN NOT NULL DEFAULT 0,
-  indexed BOOLEAN NOT NULL DEFAULT 0,
-  index_name TEXT NOT NULL DEFAULT '',
-  default_value TEXT NOT NULL DEFAULT '',
-  comment TEXT NOT NULL DEFAULT '',
-  ordinal INTEGER NOT NULL DEFAULT 0,
-  table_key TEXT NOT NULL,
-  column_key TEXT NOT NULL,
-  code_db_refs_id TEXT NOT NULL
-);
-
-CREATE INDEX IF NOT EXISTS idx_gj_columns_name ON gj_columns(database_name, schema_name, table_name, column_name);
-CREATE INDEX IF NOT EXISTS idx_gj_columns_code_refs ON gj_columns(code_db_refs_id);
-
-CREATE TABLE IF NOT EXISTS gj_relationships (
-  id TEXT PRIMARY KEY,
-  from_database_name TEXT NOT NULL,
-  from_schema_name TEXT NOT NULL,
-  from_table_name TEXT NOT NULL,
-  from_column_name TEXT NOT NULL,
-  from_column_id TEXT NOT NULL,
-  to_database_name TEXT NOT NULL,
-  to_schema_name TEXT NOT NULL,
-  to_table_name TEXT NOT NULL,
-  to_column_name TEXT NOT NULL,
-  to_column_id TEXT NOT NULL,
-  rel_type TEXT NOT NULL,
-  is_cross_database BOOLEAN NOT NULL DEFAULT 0,
-  source TEXT NOT NULL DEFAULT ''
-);
-
-CREATE TABLE IF NOT EXISTS gj_functions (
-  id TEXT PRIMARY KEY,
-  database_name TEXT NOT NULL,
-  schema_name TEXT NOT NULL,
-  name TEXT NOT NULL,
-  return_type TEXT NOT NULL DEFAULT '',
-  aggregate BOOLEAN NOT NULL DEFAULT 0,
-  comment TEXT NOT NULL DEFAULT ''
-);
-
-CREATE TABLE IF NOT EXISTS gj_indexes (
-  id TEXT PRIMARY KEY,
-  database_name TEXT NOT NULL,
-  schema_name TEXT NOT NULL,
-  table_name TEXT NOT NULL,
-  column_name TEXT NOT NULL,
-  name TEXT NOT NULL,
-  unique_index BOOLEAN NOT NULL DEFAULT 0
-);
-
-CREATE TABLE IF NOT EXISTS gj_catalog_cards (
-  id TEXT PRIMARY KEY,
-  kind TEXT NOT NULL,
-  title TEXT NOT NULL,
-  summary TEXT NOT NULL DEFAULT '',
-  database_name TEXT NOT NULL DEFAULT '',
-  schema_name TEXT NOT NULL DEFAULT '',
-  table_name TEXT NOT NULL DEFAULT '',
-  column_name TEXT NOT NULL DEFAULT '',
-  source TEXT NOT NULL DEFAULT '',
-  owner_source TEXT NOT NULL DEFAULT '',
-  owner_sources_json TEXT NOT NULL DEFAULT '',
-  risk_level TEXT NOT NULL DEFAULT '',
-  confidence TEXT NOT NULL DEFAULT '',
-  sensitive BOOLEAN NOT NULL DEFAULT 0,
-  sensitivity TEXT NOT NULL DEFAULT '',
-  evidence_json TEXT NOT NULL DEFAULT '',
-  examples_json TEXT NOT NULL DEFAULT '',
-  suggested_next_json TEXT NOT NULL DEFAULT '',
-  detail_ref TEXT NOT NULL DEFAULT '',
-  created_at TEXT NOT NULL DEFAULT '',
-  updated_at TEXT NOT NULL DEFAULT ''
-);
-
-CREATE INDEX IF NOT EXISTS idx_gj_catalog_cards_kind ON gj_catalog_cards(kind);
-CREATE INDEX IF NOT EXISTS idx_gj_catalog_cards_target ON gj_catalog_cards(database_name, schema_name, table_name, column_name);
-
-CREATE TABLE IF NOT EXISTS gj_catalog_meta (
-  key TEXT PRIMARY KEY,
-  value TEXT NOT NULL DEFAULT ''
-);
-
-CREATE TABLE IF NOT EXISTS gj_catalog_card_details (
-  id TEXT PRIMARY KEY,
-  card_id TEXT NOT NULL REFERENCES gj_catalog_cards(id) ON DELETE CASCADE,
-  section TEXT NOT NULL,
-  content TEXT NOT NULL DEFAULT '',
-  data_json TEXT NOT NULL DEFAULT ''
-);
-
-CREATE TABLE IF NOT EXISTS gj_nodes (
-  id TEXT PRIMARY KEY,
-  kind TEXT NOT NULL,
-  name TEXT NOT NULL,
-  summary TEXT NOT NULL DEFAULT '',
-  card_id TEXT NOT NULL DEFAULT ''
-);
-
-CREATE TABLE IF NOT EXISTS gj_edges (
-  id TEXT PRIMARY KEY,
-  from_id TEXT NOT NULL,
-  to_id TEXT NOT NULL,
-  kind TEXT NOT NULL,
-  summary TEXT NOT NULL DEFAULT ''
-);
-
-CREATE TABLE IF NOT EXISTS gj_entrypoints (
-  id TEXT PRIMARY KEY,
-  name TEXT NOT NULL,
-  summary TEXT NOT NULL DEFAULT '',
-  query_json TEXT NOT NULL DEFAULT '',
-  suggested_next_json TEXT NOT NULL DEFAULT ''
-);
-
-CREATE TABLE IF NOT EXISTS gj_capabilities (
-  id TEXT PRIMARY KEY,
-  name TEXT NOT NULL,
-  kind TEXT NOT NULL,
-  summary TEXT NOT NULL DEFAULT '',
-  input_schema_json TEXT NOT NULL DEFAULT '',
-  output_schema_json TEXT NOT NULL DEFAULT '',
-  safety_json TEXT NOT NULL DEFAULT ''
-);
-`
 
 func (s *graphjinService) initMetadataGraphBeforeCore() error {
 	if !s.metadataGraphEnabledForCore(&s.conf().Core) {
@@ -218,7 +54,7 @@ func (s *graphjinService) ensureSystemHostDBBeforeCore() error {
 	}
 	db.SetMaxOpenConns(1)
 	db.SetMaxIdleConns(1)
-	if _, err := db.Exec(`CREATE TABLE IF NOT EXISTS graphjin_system_anchor (id TEXT PRIMARY KEY)`); err != nil {
+	if err := migrateStore(context.Background(), db, "sqlite", "", "anchor"); err != nil {
 		db.Close() //nolint:errcheck
 		return err
 	}
@@ -256,35 +92,7 @@ func isNonRecoverableStartupError(err error) bool {
 }
 
 func ensureMetadataCatalogCardColumns(ctx context.Context, db *sql.DB) error {
-	cols := make(map[string]struct{})
-	rows, err := db.QueryContext(ctx, `PRAGMA table_info(gj_catalog_cards)`)
-	if err != nil {
-		return err
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var cid int
-		var name, typ string
-		var notNull int
-		var defaultValue any
-		var pk int
-		if err := rows.Scan(&cid, &name, &typ, &notNull, &defaultValue, &pk); err != nil {
-			return err
-		}
-		cols[name] = struct{}{}
-	}
-	if err := rows.Err(); err != nil {
-		return err
-	}
-	for _, col := range []string{"created_at", "updated_at", "owner_source", "owner_sources_json"} {
-		if _, ok := cols[col]; ok {
-			continue
-		}
-		if _, err := db.ExecContext(ctx, "ALTER TABLE gj_catalog_cards ADD COLUMN "+col+" TEXT NOT NULL DEFAULT ''"); err != nil {
-			return err
-		}
-	}
-	return nil
+	return ddl.Migrate(db, "sqlite").Tables(storeschema.CatalogCards()).AdditiveOnly().Apply(ctx)
 }
 
 func (s *graphjinService) ensureRuntimeDatabaseEntries() {
@@ -413,50 +221,52 @@ func populateMetadataDB(ctx context.Context, db *sql.DB, snapshot *core.Metadata
 
 	return storeTransaction(ctx, db, "sqlite", func(tx *sql.Tx) error {
 		for _, table := range []string{"gj_indexes", "gj_functions", "gj_relationships", "gj_columns", "gj_tables", "gj_databases"} {
-			if _, err := tx.ExecContext(ctx, "DELETE FROM "+table); err != nil {
+			if _, err := storeGraphQL("sqlite", "", `mutation { `+table+`(all:true, delete:true) { affected_rows } }`).Exec(ctx, tx); err != nil {
 				return err
 			}
 		}
 		for _, d := range snapshot.Databases {
-			if _, err := tx.ExecContext(ctx, `INSERT INTO gj_databases(id, name, type, is_default, read_only)
-		  VALUES (?, ?, ?, ?, ?)`, d.ID, d.Name, d.Type, d.IsDefault, d.ReadOnly); err != nil {
+			if _, err := storeGraphQL("sqlite", "", `mutation { gj_databases(insert: {id: $v1, name: $v2, type: $v3, is_default: $v4, read_only: $v5}) { affected_rows } }`).Exec(ctx, tx, d.ID, d.Name, d.Type, d.IsDefault, d.ReadOnly); err != nil {
 				return err
 			}
 		}
 		for _, t := range snapshot.Tables {
-			if _, err := tx.ExecContext(ctx, `INSERT INTO gj_tables(id, database_name, schema_name, table_name, type, comment, primary_key, column_count, table_key, code_db_refs_id)
-		  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			if _, err := storeGraphQL("sqlite", "", `mutation { gj_tables(
+    insert: {id: $v1, database_name: $v2, schema_name: $v3, table_name: $v4, type: $v5, comment: $v6, primary_key: $v7, column_count: $v8, table_key: $v9, code_db_refs_id: $v10}
+  ) { affected_rows } }`).Exec(ctx, tx,
 				t.ID, t.DatabaseName, t.SchemaName, t.TableName, t.Type, t.Comment, t.PrimaryKey, t.ColumnCount, t.TableKey, t.TableKey); err != nil {
 				return err
 			}
 		}
 		for _, c := range snapshot.Columns {
-			if _, err := tx.ExecContext(ctx, `INSERT INTO gj_columns(id, table_id, database_name, schema_name, table_name, column_name, type, array, not_null,
-		  primary_key, unique_key, indexed, index_name, default_value, comment, ordinal, table_key, column_key, code_db_refs_id)
-		  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			if _, err := storeGraphQL("sqlite", "", `mutation { gj_columns(
+    insert: {id: $v1, table_id: $v2, database_name: $v3, schema_name: $v4, table_name: $v5, column_name: $v6, type: $v7, array: $v8, not_null: $v9, primary_key: $v10, unique_key: $v11, indexed: $v12, index_name: $v13, default_value: $v14, comment: $v15, ordinal: $v16, table_key: $v17, column_key: $v18, code_db_refs_id: $v19}
+  ) { affected_rows } }`).Exec(ctx, tx,
 				c.ID, c.TableID, c.DatabaseName, c.SchemaName, c.TableName, c.ColumnName, c.Type, c.Array, c.NotNull,
 				c.PrimaryKey, c.UniqueKey, c.Indexed, c.IndexName, c.DefaultValue, c.Comment, c.Ordinal, c.TableKey, c.ColumnKey, c.ColumnKey); err != nil {
 				return err
 			}
 		}
 		for _, r := range snapshot.Relationships {
-			if _, err := tx.ExecContext(ctx, `INSERT INTO gj_relationships(id, from_database_name, from_schema_name, from_table_name, from_column_name,
-		  from_column_id, to_database_name, to_schema_name, to_table_name, to_column_name, to_column_id, rel_type, is_cross_database, source)
-		  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			if _, err := storeGraphQL("sqlite", "", `mutation { gj_relationships(
+    insert: {id: $v1, from_database_name: $v2, from_schema_name: $v3, from_table_name: $v4, from_column_name: $v5, from_column_id: $v6, to_database_name: $v7, to_schema_name: $v8, to_table_name: $v9, to_column_name: $v10, to_column_id: $v11, rel_type: $v12, is_cross_database: $v13, source: $v14}
+  ) { affected_rows } }`).Exec(ctx, tx,
 				r.ID, r.FromDatabaseName, r.FromSchemaName, r.FromTableName, r.FromColumnName, r.FromColumnID,
 				r.ToDatabaseName, r.ToSchemaName, r.ToTableName, r.ToColumnName, r.ToColumnID, r.RelType, r.IsCrossDatabase, r.Source); err != nil {
 				return err
 			}
 		}
 		for _, f := range snapshot.Functions {
-			if _, err := tx.ExecContext(ctx, `INSERT INTO gj_functions(id, database_name, schema_name, name, return_type, aggregate, comment)
-		  VALUES (?, ?, ?, ?, ?, ?, ?)`, f.ID, f.DatabaseName, f.SchemaName, f.Name, f.ReturnType, f.Aggregate, f.Comment); err != nil {
+			if _, err := storeGraphQL("sqlite", "", `mutation { gj_functions(
+    insert: {id: $v1, database_name: $v2, schema_name: $v3, name: $v4, return_type: $v5, aggregate: $v6, comment: $v7}
+  ) { affected_rows } }`).Exec(ctx, tx, f.ID, f.DatabaseName, f.SchemaName, f.Name, f.ReturnType, f.Aggregate, f.Comment); err != nil {
 				return err
 			}
 		}
 		for _, idx := range snapshot.Indexes {
-			if _, err := tx.ExecContext(ctx, `INSERT INTO gj_indexes(id, database_name, schema_name, table_name, column_name, name, unique_index)
-		  VALUES (?, ?, ?, ?, ?, ?, ?)`, idx.ID, idx.DatabaseName, idx.SchemaName, idx.TableName, idx.ColumnName, idx.Name, idx.Unique); err != nil {
+			if _, err := storeGraphQL("sqlite", "", `mutation { gj_indexes(
+    insert: {id: $v1, database_name: $v2, schema_name: $v3, table_name: $v4, column_name: $v5, name: $v6, unique_index: $v7}
+  ) { affected_rows } }`).Exec(ctx, tx, idx.ID, idx.DatabaseName, idx.SchemaName, idx.TableName, idx.ColumnName, idx.Name, idx.Unique); err != nil {
 				return err
 			}
 		}
@@ -478,53 +288,50 @@ func populateMetadataCatalogDB(ctx context.Context, db *sql.DB, catalogSnapshot 
 
 func replaceMetadataCatalogTables(ctx context.Context, exec metadataExecer, catalogSnapshot *core.CatalogSnapshot) error {
 	for _, table := range metadataCatalogTables {
-		if _, err := exec.ExecContext(ctx, "DELETE FROM "+table); err != nil {
+		if _, err := storeGraphQL("sqlite", "", `mutation { `+table+`(all:true, delete:true) { affected_rows } }`).Exec(ctx, exec); err != nil {
 			return err
 		}
 	}
 	for _, card := range catalogSnapshot.Cards {
-		if _, err := exec.ExecContext(ctx, `INSERT INTO gj_catalog_cards(id, kind, title, summary, database_name, schema_name, table_name, column_name,
-		  source, owner_source, owner_sources_json, risk_level, confidence, sensitive, sensitivity, evidence_json, examples_json, suggested_next_json, detail_ref, created_at, updated_at)
-		  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		if _, err := storeGraphQL("sqlite", "", `mutation { gj_catalog_cards(
+    insert: {id: $v1, kind: $v2, title: $v3, summary: $v4, database_name: $v5, schema_name: $v6, table_name: $v7, column_name: $v8, source: $v9, owner_source: $v10, owner_sources_json: $v11, risk_level: $v12, confidence: $v13, sensitive: $v14, sensitivity: $v15, evidence_json: $v16, examples_json: $v17, suggested_next_json: $v18, detail_ref: $v19, created_at: $v20, updated_at: $v21}
+  ) { affected_rows } }`).Exec(ctx, exec,
 			card.ID, card.Kind, card.Title, card.Summary, card.DatabaseName, card.SchemaName, card.TableName, card.ColumnName,
 			card.Source, card.OwnerSource, card.OwnerSourcesJSON, card.RiskLevel, card.Confidence, card.Sensitive, card.Sensitivity, card.EvidenceJSON, card.ExamplesJSON, card.SuggestedNext, card.DetailRef,
 			card.CreatedAt, card.UpdatedAt); err != nil {
 			return err
 		}
 	}
-	if _, err := exec.ExecContext(ctx, `INSERT INTO gj_catalog_meta(key, value) VALUES (?, ?)`, "revision", catalogSnapshot.Revision); err != nil {
+	if _, err := storeGraphQL("sqlite", "", `mutation { gj_catalog_meta(insert: {key: $v1, value: $v2}) { affected_rows } }`).Exec(ctx, exec, "revision", catalogSnapshot.Revision); err != nil {
 		return err
 	}
-	if _, err := exec.ExecContext(ctx, `INSERT INTO gj_catalog_meta(key, value) VALUES (?, ?)`, "source_revisions", mustMarshalString(catalogSnapshot.SourceRevisions)); err != nil {
+	if _, err := storeGraphQL("sqlite", "", `mutation { gj_catalog_meta(insert: {key: $v1, value: $v2}) { affected_rows } }`).Exec(ctx, exec, "source_revisions", mustMarshalString(catalogSnapshot.SourceRevisions)); err != nil {
 		return err
 	}
 	for _, detail := range catalogSnapshot.Details {
-		if _, err := exec.ExecContext(ctx, `INSERT INTO gj_catalog_card_details(id, card_id, section, content, data_json)
-		  VALUES (?, ?, ?, ?, ?)`, detail.ID, detail.CardID, detail.Section, detail.Content, detail.DataJSON); err != nil {
+		if _, err := storeGraphQL("sqlite", "", `mutation { gj_catalog_card_details(insert: {id: $v1, card_id: $v2, section: $v3, content: $v4, data_json: $v5}) { affected_rows } }`).Exec(ctx, exec, detail.ID, detail.CardID, detail.Section, detail.Content, detail.DataJSON); err != nil {
 			return err
 		}
 	}
 	for _, node := range catalogSnapshot.Nodes {
-		if _, err := exec.ExecContext(ctx, `INSERT INTO gj_nodes(id, kind, name, summary, card_id)
-		  VALUES (?, ?, ?, ?, ?)`, node.ID, node.Kind, node.Name, node.Summary, node.CardID); err != nil {
+		if _, err := storeGraphQL("sqlite", "", `mutation { gj_nodes(insert: {id: $v1, kind: $v2, name: $v3, summary: $v4, card_id: $v5}) { affected_rows } }`).Exec(ctx, exec, node.ID, node.Kind, node.Name, node.Summary, node.CardID); err != nil {
 			return err
 		}
 	}
 	for _, edge := range catalogSnapshot.Edges {
-		if _, err := exec.ExecContext(ctx, `INSERT INTO gj_edges(id, from_id, to_id, kind, summary)
-		  VALUES (?, ?, ?, ?, ?)`, edge.ID, edge.FromID, edge.ToID, edge.Kind, edge.Summary); err != nil {
+		if _, err := storeGraphQL("sqlite", "", `mutation { gj_edges(insert: {id: $v1, from_id: $v2, to_id: $v3, kind: $v4, summary: $v5}) { affected_rows } }`).Exec(ctx, exec, edge.ID, edge.FromID, edge.ToID, edge.Kind, edge.Summary); err != nil {
 			return err
 		}
 	}
 	for _, ep := range catalogSnapshot.EntryPoints {
-		if _, err := exec.ExecContext(ctx, `INSERT INTO gj_entrypoints(id, name, summary, query_json, suggested_next_json)
-		  VALUES (?, ?, ?, ?, ?)`, ep.ID, ep.Name, ep.Summary, ep.QueryJSON, ep.SuggestedNext); err != nil {
+		if _, err := storeGraphQL("sqlite", "", `mutation { gj_entrypoints(insert: {id: $v1, name: $v2, summary: $v3, query_json: $v4, suggested_next_json: $v5}) { affected_rows } }`).Exec(ctx, exec, ep.ID, ep.Name, ep.Summary, ep.QueryJSON, ep.SuggestedNext); err != nil {
 			return err
 		}
 	}
 	for _, cap := range catalogSnapshot.Capabilities {
-		if _, err := exec.ExecContext(ctx, `INSERT INTO gj_capabilities(id, name, kind, summary, input_schema_json, output_schema_json, safety_json)
-		  VALUES (?, ?, ?, ?, ?, ?, ?)`, cap.ID, cap.Name, cap.Kind, cap.Summary, cap.InputSchemaJSON, cap.OutputSchemaJSON, cap.SafetyJSON); err != nil {
+		if _, err := storeGraphQL("sqlite", "", `mutation { gj_capabilities(
+    insert: {id: $v1, name: $v2, kind: $v3, summary: $v4, input_schema_json: $v5, output_schema_json: $v6, safety_json: $v7}
+  ) { affected_rows } }`).Exec(ctx, exec, cap.ID, cap.Name, cap.Kind, cap.Summary, cap.InputSchemaJSON, cap.OutputSchemaJSON, cap.SafetyJSON); err != nil {
 			return err
 		}
 	}

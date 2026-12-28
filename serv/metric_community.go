@@ -2,7 +2,7 @@ package serv
 
 import (
 	"context"
-	"database/sql"
+
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/dosco/graphjin/core/v4"
+	"github.com/dosco/graphjin/core/v4/gql"
 )
 
 func validMetricGroup(name string) bool {
@@ -96,35 +97,12 @@ func (s *graphjinService) metricPublishingTeams(ctx context.Context) []string {
 	return teams
 }
 
-// The index contains only opted-in calculations, never questions, checks,
-// results or user names. The book key is opaque and scoped to one account
-// and namespace. The table is private to the control store.
-func metricContributionDDL(dbType, schema string) []string {
-	table := artifactTableName(dbType, schema, "metric_contributions")
-	create := "CREATE TABLE IF NOT EXISTS " + table + ` (
-		id VARCHAR(64) PRIMARY KEY, team_scope VARCHAR(64) NOT NULL,
-		book_id VARCHAR(64) NOT NULL,
-		term VARCHAR(64) NOT NULL, initials VARCHAR(64) NOT NULL,
-		calculation TEXT NOT NULL`
-	if dbType == "mysql" || dbType == "mariadb" {
-		return []string{create + ", INDEX (team_scope, term), INDEX (team_scope, initials), INDEX (book_id))"}
-	}
-	return []string{create + ")",
-		"CREATE INDEX IF NOT EXISTS idx_metric_term ON " + table + " (team_scope, term)",
-		"CREATE INDEX IF NOT EXISTS idx_metric_initials ON " + table + " (team_scope, initials)",
-		"CREATE INDEX IF NOT EXISTS idx_metric_book ON " + table + " (book_id)"}
-}
-
-func replaceMetricContributions(ctx context.Context, tx *sql.Tx, dbType, schema, ns string, b metricBook) error {
-	table := artifactTableName(dbType, schema, "metric_contributions")
-	arg := func(i int) string { return taskVerifySQLPlaceholder(dbType, i) }
+func (s *graphjinService) replaceMetricContributions(ctx context.Context, ns string, b metricBook) error {
 	if b.hadShares {
-		if _, err := tx.ExecContext(ctx, "DELETE FROM "+table+" WHERE book_id = "+arg(1), b.key); err != nil {
+		if _, err := s.internalStoreRows(ctx, s.storeQuery("metric_contributions", "id").Where(gql.Eq("book_id", b.key)).Delete()); err != nil {
 			return err
 		}
 	}
-	query := fmt.Sprintf("INSERT INTO %s (id, team_scope, book_id, term, initials, calculation) VALUES (%s, %s, %s, %s, %s, %s)",
-		table, arg(1), arg(2), arg(3), arg(4), arg(5), arg(6))
 	for _, m := range b.Active {
 		if m.Adopted || len(m.Shared) == 0 {
 			continue
@@ -134,8 +112,10 @@ func replaceMetricContributions(ctx context.Context, tx *sql.Tx, dbType, schema,
 			return err
 		}
 		for _, team := range m.Shared {
-			_, err := tx.ExecContext(ctx, query, taskRandomHex(), metricTeamScope(ctx, ns, team), b.key,
-				metricKey(m.Rule.Name), m.Rule.initials(), string(rule))
+			err := s.insertStoreRow(ctx, "metric_contributions", map[string]any{
+				"id": taskRandomHex(), "team_scope": metricTeamScope(ctx, ns, team), "book_id": b.key,
+				"term": metricKey(m.Rule.Name), "initials": m.Rule.initials(), "calculation": string(rule),
+			})
 			if err != nil {
 				return err
 			}
@@ -176,7 +156,7 @@ func conflictsWithPersonalMetric(active []metricRevision, d metricDefinition) bo
 }
 
 // Both shared stores use the same team audience and metric lookup keys.
-func metricScopeFilter(ctx context.Context, ns string, teams []string, subject string) (map[string]string, string, map[string]any) {
+func metricScopeFilter(ctx context.Context, ns string, teams []string, subject string) (map[string]string, gql.Predicate) {
 	byScope := map[string]string{}
 	scopes := make([]string, 0, len(teams))
 	for _, team := range teams {
@@ -184,13 +164,12 @@ func metricScopeFilter(ctx context.Context, ns string, teams []string, subject s
 		scopes = append(scopes, scope)
 		byScope[scope] = team
 	}
-	args := `where: { team_scope: { in: $scopes } }`
-	vars := map[string]any{"scopes": scopes}
+	filter := gql.In("team_scope", scopes)
 	if subject != "" {
-		args = `where: { team_scope: { in: $scopes }, or: [{ term: { eq: $term } }, { initials: { eq: $term } }] }`
-		vars["term"] = metricKey(subject)
+		term := metricKey(subject)
+		filter = gql.And(filter, gql.Or(gql.Eq("term", term), gql.Eq("initials", term)))
 	}
-	return byScope, args, vars
+	return byScope, filter
 }
 
 func (s *graphjinService) metricSuggestions(ctx context.Context, ns string, b metricBook, subject string) ([]metricSuggestion, error) {
@@ -199,8 +178,8 @@ func (s *graphjinService) metricSuggestions(ctx context.Context, ns string, b me
 	if len(teams) == 0 {
 		return out, nil
 	}
-	byScope, args, vars := metricScopeFilter(ctx, ns, teams, subject)
-	rows, err := s.internalStoreAllRows(ctx, "metric_contributions", args, "team_scope book_id calculation", vars)
+	byScope, filter := metricScopeFilter(ctx, ns, teams, subject)
+	rows, err := s.internalStoreAllRows(ctx, s.storeQuery("metric_contributions", "team_scope book_id calculation").Where(filter))
 	if err != nil {
 		return nil, fmt.Errorf("list metric contributions: %w", err)
 	}

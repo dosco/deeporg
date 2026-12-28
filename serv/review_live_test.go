@@ -10,6 +10,8 @@ import (
 	"time"
 
 	gjagent "github.com/dosco/graphjin/agent/v4"
+
+	"github.com/dosco/graphjin/core/v4/gql"
 )
 
 func liveReviewConfig(c *Config) {
@@ -169,7 +171,8 @@ func TestLiveReviewHandoff(t *testing.T) {
 		t.Fatal(err)
 	}
 	q, _ = s.loadReview(owner, q.ID)
-	results, err := s.internalStoreRows(owner, "messages", `where:{run_id:{eq:$run},role:{eq:"assistant"}}`, "status content response_json", map[string]any{"run": q.resumeRun()})
+	results, err := s.internalStoreRows(owner, s.storeQuery("messages", "status content response_json").
+		Where(gql.Eq("run_id", q.resumeRun()), gql.Eq("role", "assistant")))
 	if err != nil || len(results) != 1 || q.Status != reviewDone {
 		t.Fatalf("resume: %v, status %s, result %s", err, q.Status, truncateUTF8(mustMarshalString(results), 3500))
 	}
@@ -340,7 +343,8 @@ func TestLiveReviewLongWork(t *testing.T) {
 					t.Fatalf("missing delegation: %+v %v", run, err)
 				}
 			}
-			messages, err := s.internalStoreRows(ctx, "messages", `where:{run_id:{eq:$run},role:{eq:"assistant"}}`, "content", map[string]any{"run": q.resumeRun()})
+			messages, err := s.internalStoreRows(ctx, s.storeQuery("messages", "content").
+				Where(gql.Eq("run_id", q.resumeRun()), gql.Eq("role", "assistant")))
 			if err != nil || len(messages) != 1 || q.Status != reviewDone || q.Attempt != 1 {
 				t.Fatalf("resume: %v %s %+v", err, q.Status, messages)
 			}
@@ -414,7 +418,8 @@ func TestLiveReviewWorkflowCheckpoint(t *testing.T) {
 		t.Fatal(err)
 	}
 	q = mustReview(t, s, q.ID)
-	rows, err := s.internalStoreRows(ctx, "messages", `where:{run_id:{eq:$id},role:{eq:"assistant"}}`, "content", map[string]any{"id": q.resumeRun()})
+	rows, err := s.internalStoreRows(ctx, s.storeQuery("messages", "content").
+		Where(gql.Eq("run_id", q.resumeRun()), gql.Eq("role", "assistant")))
 	if err != nil || q.Status != reviewDone || len(rows) != 1 || !strings.Contains(stringMapValue(rows[0], "content"), "\"finance_hold\": [\n    \"inv-private\"") {
 		t.Fatalf("wrong decision outcome %v %v", rows, err)
 	}

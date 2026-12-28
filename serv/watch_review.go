@@ -9,6 +9,7 @@ import (
 
 	ax "github.com/ax-llm/ax/packages/go"
 	"github.com/dosco/graphjin/core/v4"
+	"github.com/dosco/graphjin/core/v4/gql"
 )
 
 const (
@@ -449,14 +450,9 @@ func (h watchControlPlane) reviewWatchAtVersion(ctx context.Context, root core.M
 	if next, ok := watchScheduleResumeNextFire(watchRow, approval == watchReviewApproved && status == "active" && enabled); ok {
 		input["next_fire_at"] = next
 	}
-	rows, err := h.service.internalStoreMutationRows(ctx, "watches",
-		`where: { id: { eq: $id }, updated_at: { eq: $expected_updated_at } }, update: $input`,
-		watchStoreFields,
-		map[string]any{
-			"id":                  watchID,
-			"expected_updated_at": previousUpdatedAt,
-			"input":               input,
-		})
+	rows, err := h.service.internalStoreRows(ctx, h.service.storeQuery("watches", watchStoreFields).
+		Where(gql.Eq("id", watchID), gql.Eq("updated_at", previousUpdatedAt)).
+		Update(input))
 	if err != nil {
 		return nil, err
 	}
@@ -691,20 +687,15 @@ func (s *graphjinService) pauseWatchForReview(ctx context.Context, row map[strin
 		evidence[watchReviewResumeKey] = watchStatus(stringMapValue(row, "status")) == "active" && boolMapValue(row, "enabled")
 	}
 	now := time.Now().UTC().Format(time.RFC3339Nano)
-	rows, err := s.internalStoreMutationRows(ctx, "watches",
-		`where: { id: { eq: $id }, updated_at: { eq: $expected_updated_at } }, update: $input`,
-		watchStoreFields,
-		map[string]any{
-			"id":                  stringMapValue(row, "id"),
-			"expected_updated_at": stringMapValue(row, "updated_at"),
-			"input": map[string]any{
-				"evidence_json": nullableJSONString(mustMarshalString(evidence)),
-				"approval":      approval,
-				"status":        "paused",
-				"enabled":       false,
-				"updated_at":    now,
-			},
-		})
+	rows, err := s.internalStoreRows(ctx, s.storeQuery("watches", watchStoreFields).
+		Where(gql.Eq("id", stringMapValue(row, "id")), gql.Eq("updated_at", stringMapValue(row, "updated_at"))).
+		Update(map[string]any{
+			"evidence_json": nullableJSONString(mustMarshalString(evidence)),
+			"approval":      approval,
+			"status":        "paused",
+			"enabled":       false,
+			"updated_at":    now,
+		}))
 	if err != nil {
 		return err
 	}

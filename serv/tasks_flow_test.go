@@ -10,6 +10,7 @@ import (
 
 	gjagent "github.com/dosco/graphjin/agent/v4"
 	"github.com/dosco/graphjin/core/v4"
+	"github.com/dosco/graphjin/core/v4/gql"
 	"go.uber.org/zap"
 )
 
@@ -133,7 +134,8 @@ func TestTaskAgentHTTPFlowWarmStartsAndJournals(t *testing.T) {
 	if len(runner.req.History) < 2 || !strings.Contains(runner.req.History[len(runner.req.History)-1].Content, "Three overdue orders") {
 		t.Fatalf("second run did not receive task trail: %+v", runner.req.History)
 	}
-	rows, err := svc.internalStoreAllRows(ctx, "task_entries", `where: { task_id: { eq: $task_id }, trace_id: { eq: $trace_id } }`, taskEntryStoreFields, map[string]any{"task_id": taskID, "trace_id": "trace-flow-1"})
+	rows, err := svc.internalStoreAllRows(ctx, svc.storeQuery("task_entries", taskEntryStoreFields).
+		Where(gql.Eq("task_id", taskID), gql.Eq("trace_id", "trace-flow-1")))
 	if err != nil || len(rows) != 1 {
 		t.Fatalf("HTTP task trail dedupe rows=%d err=%v: %+v", len(rows), err, rows)
 	}
@@ -194,9 +196,8 @@ func TestTaskAgentMCPFlowWarmStartsAndJournals(t *testing.T) {
 	if runner.req.TaskID != taskID || len(runner.req.History) != 1 || !strings.Contains(runner.req.History[0].Content, "Continue the MCP investigation") {
 		t.Fatalf("MCP task warm start = %+v", runner.req)
 	}
-	rows, err := svc.internalStoreAllRows(ctx, "task_entries", `where: { task_id: { eq: $task_id }, trace_id: { eq: $trace_id } }`, taskEntryStoreFields, map[string]any{
-		"task_id": taskID, "trace_id": "trace-mcp-task-1",
-	})
+	rows, err := svc.internalStoreAllRows(ctx, svc.storeQuery("task_entries", taskEntryStoreFields).
+		Where(gql.Eq("task_id", taskID), gql.Eq("trace_id", "trace-mcp-task-1")))
 	if err != nil || len(rows) != 1 || stringMapValue(rows[0], "origin") != "agent_run" {
 		t.Fatalf("MCP task trail = %+v err=%v", rows, err)
 	}

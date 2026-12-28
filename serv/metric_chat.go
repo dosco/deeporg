@@ -11,6 +11,8 @@ import (
 	"strings"
 
 	gjagent "github.com/dosco/graphjin/agent/v4"
+
+	"github.com/dosco/graphjin/core/v4/gql"
 )
 
 // This is the private chat entry point only. Tasks, agent profiles, routine
@@ -74,9 +76,10 @@ func storedMetricEvidence(answer map[string]any) map[string]any {
 // The thread is locked for this run. Only corrections and replies to a
 // clarification need the preceding answer's server-side evidence.
 func (c metricChat) previousEvidence(ctx context.Context) (map[string]any, error) {
-	rows, err := c.s.internalStoreRows(ctx, "messages",
-		`where: { thread_id: { eq: $thread }, role: { eq: "assistant" } }, order_by: { seq: desc }, limit: 1`,
-		"response_json", map[string]any{"thread": stringMapValue(c.thread, "id")})
+	rows, err := c.s.internalStoreRows(ctx, c.s.storeQuery("messages", "response_json").
+		Where(gql.Eq("thread_id", stringMapValue(c.thread, "id")), gql.Eq("role", "assistant")).
+		OrderBy(gql.Desc("seq")).
+		Limit(1))
 	if err != nil || len(rows) == 0 {
 		return nil, errMetricUnavailable
 	}

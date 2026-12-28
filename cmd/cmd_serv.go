@@ -176,7 +176,7 @@ func cmdServ(cmd *cobra.Command, args []string) {
 		opt = append(opt, serv.OptionSetConfigApplier(restartInPlace))
 		// The sample company is a file on this machine. With the store in a
 		// database there may be no disk to keep it on, so it is not offered.
-		if !serv.StoreIsPostgres(start.Store) {
+		if !serv.StoreIsRemote(start.Store) {
 			opt = append(opt, serv.OptionSetSampleData(sampleDataBuilder(start)))
 		}
 		// A new install says only what its owner has to act on. The start

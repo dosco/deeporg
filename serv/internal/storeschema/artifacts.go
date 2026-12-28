@@ -1,0 +1,110 @@
+package storeschema
+
+import "github.com/dosco/graphjin/core/v4/ddl"
+
+var artifacts = []ddl.TableBuilder{
+	ddl.Table("artifacts").
+		Column("id", textID).
+		Column("name", ddl.Text().NotNull().MySQLVarchar(255)).
+		Column("kind", ddl.Text().NotNull().MySQLVarchar(64)).
+		Column("path", ddl.Text().NotNull().MySQLVarchar(1024).Default("")).
+		Column("source", ddl.Text().NotNull().MySQLVarchar(64).Default("database")).
+		Column("visibility", ddl.Text().NotNull().MySQLVarchar(32).Default("user")).
+		Column("read_only", ddl.Boolean().NotNull().Default(false)).
+		Column("account_id", emptyText191).
+		Column("owner_id", emptyText191).
+		Column("content", emptyLongText).
+		Column("content_json", ddl.JSONB()).
+		Column("metadata_json", ddl.JSONB()).
+		Column("content_hash", ddl.Text().NotNull().MySQLVarchar(128).Default("")).
+		Column("status", ddl.Text().NotNull().MySQLVarchar(32).Default("approved")).
+		Column("target_ref", ddl.Text().NotNull().MySQLVarchar(1024).Default("")).
+		Column("tier", ddl.Text().NotNull().MySQLVarchar(32).Default("")).
+		Column("catalog_revision", emptyText191).
+		Column("task_id", emptyText191).
+		Column("approved_by", emptyText191).
+		Column("approved_at", ddl.Text().NotNull().MySQLVarchar(64).Default("")).
+		Column("revision", ddl.Bigint().NotNull().Default(1)).
+		Column("created_at", timestampNow).
+		Column("updated_at", timestampNow).
+		IndexWithMySQLPrefix("idx_graphjin_artifacts_annotation_target", "target_ref", "kind", "target_ref", "tier").
+		Index("idx_graphjin_artifacts_annotation_owner", "owner_id", "kind", "tier"),
+
+	ddl.Table("revisions").
+		Column("domain", ddl.Text().PrimaryKey().MySQLVarchar(64)).
+		Column("revision", ddl.Bigint().NotNull().Default(0)).
+		Column("updated_at", timestampNow),
+
+	ddl.Table("metric_contributions").
+		Column("id", ddl.Varchar(64).PrimaryKey()).
+		Column("team_scope", ddl.Varchar(64).NotNull()).
+		Column("book_id", ddl.Varchar(64).NotNull()).
+		Column("term", ddl.Varchar(64).NotNull()).
+		Column("initials", ddl.Varchar(64).NotNull()).
+		Column("calculation", ddl.Text().NotNull()).
+		Index("idx_metric_term", "team_scope", "term").
+		Index("idx_metric_initials", "team_scope", "initials").
+		Index("idx_metric_book", "book_id"),
+
+	ddl.Table("human_reviews").
+		Column("id", ddl.Varchar(80).PrimaryKey()).
+		Column("thread_id", ddl.Varchar(128).NotNull()).
+		Column("audience", ddl.Varchar(64).NotNull()).
+		Column("requester", ddl.Varchar(64).NotNull()).
+		Column("state", ddl.Varchar(32).NotNull()).
+		Column("version", ddl.Varchar(64).NotNull()).
+		Column("document", ddl.Text().NotNull()).
+		Index("idx_review_owner", "requester").
+		Index("idx_review_team", "audience", "state").
+		Index("idx_review_thread", "thread_id").
+		Index("idx_review_state", "state"),
+
+	ddl.Table("work_metrics").
+		Column("id", ddl.Varchar(64).PrimaryKey()).
+		Column("owner_scope", ddl.Varchar(64).NotNull()).
+		Column("version", ddl.Varchar(64).NotNull()).
+		Column("document", ddl.Text().NotNull()).
+		Index("idx_work_metric_owner", "owner_scope"),
+
+	ddl.Table("metric_publications").
+		Column("id", ddl.Varchar(64).PrimaryKey()).
+		Column("team_scope", ddl.Varchar(64).NotNull()).
+		Column("term", ddl.Varchar(64).NotNull()).
+		Column("initials", ddl.Varchar(64).NotNull()).
+		Column("version", ddl.Varchar(64).NotNull()).
+		Column("document", ddl.Text().NotNull()).
+		Index("idx_publication_term", "team_scope", "term").
+		Index("idx_publication_initials", "team_scope", "initials"),
+
+	ddl.Table("agent_profile_defaults").
+		Column("id", ddl.Varchar(64).PrimaryKey()).
+		Column("profile_id", ddl.Varchar(191).NotNull()),
+
+	ddl.Table("bot_memories").
+		Column("account_id", ddl.Varchar(191).NotNull()).
+		Column("owner_id", ddl.Varchar(191).NotNull()).
+		Column("bot_id", ddl.Varchar(128).NotNull()).
+		Column("id", ddl.Varchar(64).NotNull()).
+		Column("content", ddl.Text().NotNull()).
+		Column("updated_at", ddl.Varchar(40).NotNull()).
+		PrimaryKey("account_id", "owner_id", "bot_id", "id"),
+
+	ddl.Table("personal_metrics").
+		Column("id", ddl.Varchar(64).PrimaryKey()).
+		Column("version", ddl.Varchar(64).NotNull()).
+		Column("document", ddl.Text().NotNull()),
+
+	ddl.Table("workflow_receipts").
+		Column("id", ddl.Varchar(64).PrimaryKey()).
+		Column("fingerprint", ddl.Varchar(64).NotNull()).
+		Column("state", ddl.Varchar(16).NotNull()).
+		Column("started_at", ddl.Varchar(40).NotNull()).
+		Column("finished_at", ddl.Varchar(40)).
+		Column("result_hash", ddl.Varchar(64)),
+
+	ddl.Table("review_rules").
+		Column("id", ddl.Varchar(64).PrimaryKey()).
+		Column("team_scope", ddl.Varchar(64).NotNull()).
+		Column("version", ddl.Varchar(64).NotNull()).
+		Column("document", ddl.Text().NotNull()),
+}

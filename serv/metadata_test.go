@@ -165,7 +165,7 @@ func TestPopulateMetadataDBDedupesSnapshotRows(t *testing.T) {
 	}
 	defer db.Close()
 
-	if _, err := db.Exec(metadataSchemaSQL); err != nil {
+	if _, err := db.Exec("PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000;" + strings.Join(testStoreDDL(t, "metadata", ""), ";")); err != nil {
 		t.Fatal(err)
 	}
 
@@ -235,7 +235,7 @@ func TestMetadataCatalogCardsLifecycleColumns(t *testing.T) {
 	}
 	defer db.Close()
 
-	if _, err := db.Exec(metadataSchemaSQL); err != nil {
+	if _, err := db.Exec("PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000;" + strings.Join(testStoreDDL(t, "metadata", ""), ";")); err != nil {
 		t.Fatal(err)
 	}
 	for _, col := range []string{"created_at", "updated_at", "owner_source", "owner_sources_json"} {

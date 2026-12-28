@@ -267,7 +267,7 @@ func mutationDraftFromArgs(args map[string]any) string {
 		}
 		return fmt.Sprintf("mutation {\n  %s(id: $id, update: {\n    /* fields */\n  }) {\n    id\n  }\n}", table)
 	case "upsert":
-		return fmt.Sprintf("mutation {\n  %s(upsert: {\n    id: $id\n    /* fields */\n  }) {\n    id\n  }\n}", table)
+		return fmt.Sprintf("mutation {\n  %s(where: {id: {eq: $id}}, upsert: {\n    id: $id\n    /* fields */\n  }) {\n    id\n  }\n}", table)
 	case "delete":
 		return fmt.Sprintf("mutation {\n  %s(delete: true, where: { id: { eq: $id } }) {\n    id\n  }\n}", table)
 	default:

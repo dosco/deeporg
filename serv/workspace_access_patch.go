@@ -199,7 +199,7 @@ func (s *graphjinService) applyAccessPatch(ctx context.Context, account int64, a
 				}
 			}
 			var count int
-			if err := tx.QueryRowContext(ctx, d.bind(`SELECT COUNT(*) FROM {labels} WHERE account_id=?`), account).Scan(&count); err != nil {
+			if err := d.gql(`query { workspace_labels(where: {account_id: {eq: $v1}}) { value0(expr: {count: "*"}) } }`).Row(ctx, tx, account).Scan(&count); err != nil {
 				return next, nil, err
 			}
 			if count+len(next.Labels)-len(current.Labels) > 100 {

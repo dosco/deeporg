@@ -264,7 +264,7 @@ func (g *GraphJin) Subscribe(
 	}
 
 	// create the request object
-	r := gj.newGraphqlReq(rc, "subscription", h.Name, nil, vars)
+	r := gj.newGraphqlReq(rc, qcode.QTSubscription, h.Name, nil, vars)
 
 	r.query = []byte(query)
 	return gj.subscribe(c, r)
@@ -339,6 +339,8 @@ func (gj *graphjinEngine) subscribe(c context.Context, r GraphqlReq) (
 			return nil, err
 		}
 
+		// Each member supplies its own variables, even on a shared controller.
+		s.applyDefaultVars(sub.s.qcode().Vars)
 		var memberArgs args
 		if sub.kind == subscriptionSQL {
 			// Don't use the vmap in the sub gstate; use the one created for

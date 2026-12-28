@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"github.com/dosco/graphjin/serv/v4/internal/mcpcompat/mcp"
+
+	"github.com/dosco/graphjin/core/v4/gql"
 )
 
 const (
@@ -157,12 +159,11 @@ func (s *graphjinService) unseenWatchEventsPayload(ctx context.Context, watchIDs
 	if !ok {
 		return payload, nil
 	}
-	where, vars := workOwnerScope(ctx, ownerID)
+	query := s.storeQuery("watch_events", watchEventStoreFields).Where(workOwnerScope(ctx, ownerID))
 	if len(watchIDs) != 0 && strings.TrimSpace(watchIDs[0]) != "" {
-		where = `where: { ` + workOwnerConditions + `, watch_id: { eq: $watch_id } }`
-		vars["watch_id"] = strings.TrimSpace(watchIDs[0])
+		query = query.Where(gql.Eq("watch_id", strings.TrimSpace(watchIDs[0])))
 	}
-	rows, err := s.internalStoreAllRows(ctx, "watch_events", where, watchEventStoreFields, vars)
+	rows, err := s.internalStoreAllRows(ctx, query)
 	if err != nil {
 		return payload, err
 	}

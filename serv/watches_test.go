@@ -21,6 +21,7 @@ import (
 	ax "github.com/ax-llm/ax/packages/go"
 	gjagent "github.com/dosco/graphjin/agent/v4"
 	"github.com/dosco/graphjin/core/v4"
+	"github.com/dosco/graphjin/core/v4/gql"
 	_ "modernc.org/sqlite"
 )
 
@@ -277,7 +278,7 @@ func TestInternalStoreAllRowsReturnsEveryPage(t *testing.T) {
 	startSQLiteWatchCore(t, svc, db)
 	wantIDs := insertSortableWatchFixtures(t, svc, 8)
 
-	allRows, err := svc.internalStoreAllRows(context.Background(), "watches", "", `id`, nil)
+	allRows, err := svc.internalStoreAllRows(context.Background(), svc.storeQuery("watches", "id"))
 	if err != nil {
 		t.Fatalf("internalStoreAllRows: %v", err)
 	}
@@ -289,7 +290,7 @@ func TestInternalStoreAllRowsReturnsEveryPage(t *testing.T) {
 		t.Fatalf("all-row ids = %v, want %v across three pages", allIDs, wantIDs)
 	}
 
-	firstPage, err := svc.internalStoreRows(context.Background(), "watches", "", `id`, nil)
+	firstPage, err := svc.internalStoreRows(context.Background(), svc.storeQuery("watches", "id"))
 	if err != nil {
 		t.Fatalf("internalStoreRows: %v", err)
 	}
@@ -1499,8 +1500,9 @@ func TestStoredAgentEnrichmentDeliversTheRawEvent(t *testing.T) {
 	// Updates carry the stored definition forward. The removed block must not
 	// make pausing the watch fail, over GraphQL or REST.
 	watchID := row["id"].(string)
-	if _, err := svc.internalStoreMutationRows(ctx, "watches", `where: { id: { eq: $id } }, update: $input`, watchStoreFields,
-		map[string]any{"id": watchID, "input": map[string]any{"enrich_json": nullableJSONString(legacy)}}); err != nil {
+	if _, err := svc.internalStoreRows(ctx, svc.storeQuery("watches", watchStoreFields).
+		Where(gql.Eq("id", watchID)).
+		Update(map[string]any{"enrich_json": nullableJSONString(legacy)})); err != nil {
 		t.Fatalf("store legacy enrich_json: %v", err)
 	}
 	merged, err := mergeWatchRESTInput(ctx, svc, watchID, map[string]interface{}{"enabled": false})
@@ -1592,24 +1594,25 @@ func TestWatchFlowDailyCapSkipStillDelivers(t *testing.T) {
 	ctx := contextWithUserRole(artifactUserCtx("user_1"), "analyst")
 	watchID, enrichJSON := insertFlowWatch(t, svc, ctx, "cap_orders", map[string]interface{}{"delivery_json": map[string]any{"kind": "inbox"}})
 	now := time.Now().UTC().Format(time.RFC3339)
-	if _, err := svc.internalStoreMutationRows(ctx, "watch_events", `insert: $input`, watchEventStoreFields, map[string]any{"input": map[string]any{
-		"id":                "seed_enriched_event",
-		"watch_id":          watchID,
-		"data_hash":         "seed_hash",
-		"data_json":         nullableJSONString(`{"seed":true}`),
-		"data_truncated":    false,
-		"evidence_json":     nullableJSONString(`{}`),
-		"delivery_status":   "delivered",
-		"delivery_attempts": 0,
-		"delivery_json":     nullableJSONString(`{"kind":"inbox"}`),
-		"receipt_json":      nullableJSONString(`{"status":"delivered"}`),
-		"enrichment_json":   nullableJSONString(`{"status":"ok"}`),
-		"seen":              false,
-		"account_id":        "acct_1",
-		"owner_id":          "user_1",
-		"created_at":        now,
-		"updated_at":        now,
-	}}); err != nil {
+	if _, err := svc.internalStoreRows(ctx, svc.storeQuery("watch_events", watchEventStoreFields).
+		Insert(map[string]any{
+			"id":                "seed_enriched_event",
+			"watch_id":          watchID,
+			"data_hash":         "seed_hash",
+			"data_json":         nullableJSONString(`{"seed":true}`),
+			"data_truncated":    false,
+			"evidence_json":     nullableJSONString(`{}`),
+			"delivery_status":   "delivered",
+			"delivery_attempts": 0,
+			"delivery_json":     nullableJSONString(`{"kind":"inbox"}`),
+			"receipt_json":      nullableJSONString(`{"status":"delivered"}`),
+			"enrichment_json":   nullableJSONString(`{"status":"ok"}`),
+			"seen":              false,
+			"account_id":        "acct_1",
+			"owner_id":          "user_1",
+			"created_at":        now,
+			"updated_at":        now,
+		})); err != nil {
 		t.Fatalf("seed enriched event: %v", err)
 	}
 	data := `{"data":{"orders":[{"id":4}]}}`
@@ -2479,24 +2482,25 @@ func approveWatchActionForTest(
 
 func insertWatchEventFixture(t *testing.T, svc *graphjinService, ctx context.Context, id, watchID, createdAt string) {
 	t.Helper()
-	if _, err := svc.internalStoreMutationRows(ctx, "watch_events", `insert: $input`, watchEventStoreFields, map[string]any{"input": map[string]any{
-		"id":                id,
-		"watch_id":          watchID,
-		"data_hash":         id + "_hash",
-		"data_json":         nullableJSONString(`{"fixture":true}`),
-		"data_truncated":    false,
-		"evidence_json":     nullableJSONString(`{}`),
-		"delivery_status":   "pending",
-		"delivery_attempts": 0,
-		"delivery_json":     nullableJSONString(`{"kind":"inbox"}`),
-		"receipt_json":      nil,
-		"enrichment_json":   nil,
-		"seen":              false,
-		"account_id":        "acct_1",
-		"owner_id":          "user_1",
-		"created_at":        createdAt,
-		"updated_at":        createdAt,
-	}}); err != nil {
+	if _, err := svc.internalStoreRows(ctx, svc.storeQuery("watch_events", watchEventStoreFields).
+		Insert(map[string]any{
+			"id":                id,
+			"watch_id":          watchID,
+			"data_hash":         id + "_hash",
+			"data_json":         nullableJSONString(`{"fixture":true}`),
+			"data_truncated":    false,
+			"evidence_json":     nullableJSONString(`{}`),
+			"delivery_status":   "pending",
+			"delivery_attempts": 0,
+			"delivery_json":     nullableJSONString(`{"kind":"inbox"}`),
+			"receipt_json":      nil,
+			"enrichment_json":   nil,
+			"seen":              false,
+			"account_id":        "acct_1",
+			"owner_id":          "user_1",
+			"created_at":        createdAt,
+			"updated_at":        createdAt,
+		})); err != nil {
 		t.Fatalf("insert watch event fixture %s: %v", id, err)
 	}
 }

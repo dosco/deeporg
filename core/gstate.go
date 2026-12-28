@@ -70,7 +70,7 @@ func newGState(c context.Context, gj *graphjinEngine, r GraphqlReq) (s gstate, e
 	s.r = r
 
 	s.role, s.trustedReservedRole = gj.initialRequestRole(c)
-	if role := requestManagementRole(c, string(r.query)); role != "" {
+	if role := s.requestManagementRole(c); role != "" {
 		s.role, s.management = role, true
 	}
 
@@ -325,38 +325,18 @@ func (s *gstate) compileQueryForRole() (err error) {
 		vars = s.vmap
 	}
 
-	// Multi-DB mode: check if query spans multiple databases
-	if s.gj.isMultiDB() {
-		roots := s.extractAllRootFields()
-		if len(roots) > 0 {
-			byDB := s.groupRootsByDatabase(roots)
-
-			// Multiple databases - mark for parallel execution
-			if len(byDB) > 1 {
-				s.multiDB = true
-				s.dbGroups = byDB
-				// Store role info for parallel execution
-				if s.cs == nil {
-					s.cs = &cstate{st: st}
-				} else {
-					s.cs.st = st
-				}
-				// Compilation will be done per-database in executeParallelRoots
-				return nil
-			}
-
-			// Single database - use that database's compilers
-			for db := range byDB {
-				if db != s.gj.defaultDB {
-					dbCtx, found := s.gj.GetDatabase(db)
-					if !found {
-						err = fmt.Errorf("database not found: %s", db)
-						return
-					}
-					return s.compileForDatabase(st, vars, dbCtx)
-				}
-			}
+	s.routeOperation()
+	if s.multiDB {
+		// Execution and Explain compile the selected roots per database.
+		s.cs = &cstate{st: st}
+		return nil
+	}
+	if s.database != "" && s.database != s.gj.defaultDB {
+		db, found := s.gj.GetDatabase(s.database)
+		if !found {
+			return fmt.Errorf("database not found: %s", s.database)
 		}
+		return s.compileForDatabase(st, vars, db)
 	}
 
 	// Default path: compile with default (primary) database's compilers
@@ -378,56 +358,52 @@ func (s *gstate) compileWithCompilers(st stmt, vars map[string]json.RawMessage, 
 	if qcc == nil || pc == nil {
 		return errors.New("database source has no initialized schema")
 	}
-	if st.qc, err = qcc.Compile(
-		s.r.query,
-		vars,
-		s.role,
-		s.r.namespace); err != nil {
-		return
-	}
-	if st.qc.SType == qcode.QTOpenAPICall {
-		st.sql = ""
-		s.database = dbName
-		if s.cs == nil {
-			s.cs = &cstate{st: st}
-		} else {
-			s.cs.st = st
+	if s.r.prepared != nil {
+		if cached, ok := s.preparedRead(dbName, qcc, pc); ok {
+			s.database = dbName
+			s.cs = &cstate{st: cached}
+			return nil
 		}
-		return nil
 	}
-
-	if dbCtx, ok := s.gj.GetDatabase(dbName); ok && dbCtx.nano != nil {
-		st.sql = ""
-		s.database = dbName
-		if s.cs == nil {
-			s.cs = &cstate{st: st}
-		} else {
-			s.cs.st = st
+	op, err := s.parsedOperation()
+	if err != nil {
+		return err
+	}
+	st.qc, err = qcc.CompileOperation(op, vars, s.role, s.r.namespace)
+	if err != nil {
+		return err
+	}
+	dbCtx, _ := s.gj.GetDatabase(dbName)
+	if st.qc.SType != qcode.QTOpenAPICall && (dbCtx == nil || dbCtx.nano == nil) {
+		var w bytes.Buffer
+		if st.md, err = pc.Compile(&w, st.qc); err != nil {
+			return err
 		}
-		return nil
+		st.sql = w.String()
 	}
-
-	var w bytes.Buffer
-	if st.md, err = pc.Compile(&w, st.qc); err != nil {
-		return
+	if s.r.prepared != nil {
+		s.rememberRead(dbName, qcc, pc, st)
 	}
-
-	st.sql = w.String()
 	s.database = dbName
-
 	if s.cs == nil {
 		s.cs = &cstate{st: st}
 	} else {
 		s.cs.st = st
 	}
-
-	return
+	return nil
 }
 
-// extractAllRootFields parses the GraphQL query to extract all root field names
-// without performing schema validation. Uses the graph parser for robust parsing.
+// The request owns one immutable operation, including when routing splits it
+// across databases or a saved mutation needs a second compilation.
+func (s *gstate) parsedOperation() (*graph.Operation, error) {
+	if s.r.document == nil && s.r.parseErr == nil {
+		s.r.document, s.r.parseErr = qcode.ParseOperation(s.r.query)
+	}
+	return s.r.document, s.r.parseErr
+}
+
 func (s *gstate) extractAllRootFields() []string {
-	op, err := graph.Parse(s.r.query)
+	op, err := s.parsedOperation()
 	if err != nil {
 		return nil
 	}
@@ -440,6 +416,19 @@ func (s *gstate) extractAllRootFields() []string {
 		}
 	}
 	return roots
+}
+
+func (s *gstate) routeOperation() {
+	if !s.gj.isMultiDB() || s.dbGroups != nil {
+		return
+	}
+	s.dbGroups = s.groupRootsByDatabase(s.extractAllRootFields())
+	s.multiDB = len(s.dbGroups) > 1
+	if len(s.dbGroups) == 1 {
+		for name := range s.dbGroups {
+			s.database = name
+		}
+	}
 }
 
 // groupRootsByDatabase maps root field names to their target databases.
@@ -491,24 +480,9 @@ func (s *gstate) compileAndExecuteWrapper(c context.Context) (err error) {
 	// Record query start time for cache race condition detection
 	s.queryStarted = time.Now()
 
-	// Check for multi-database queries BEFORE compilation
-	// This is done by parsing root fields without schema validation
-	if s.gj.isMultiDB() {
-		roots := s.extractAllRootFields()
-		if len(roots) > 0 {
-			byDB := s.groupRootsByDatabase(roots)
-			if len(byDB) > 1 {
-				// Multi-database parallel execution path
-				s.multiDB = true
-				s.dbGroups = byDB
-				return s.executeParallelRoots(c)
-			}
-			// Cached statements skip compileForDatabase. Keep the route on
-			// each request, including a retry after invalid mutation input.
-			for name := range byDB {
-				s.database = name
-			}
-		}
+	s.routeOperation()
+	if s.multiDB {
+		return s.executeParallelRoots(c)
 	}
 
 	// Single database execution path (handles compilation internally)
@@ -609,7 +583,7 @@ func (s *gstate) authorizeDataRole(c context.Context) error {
 	return nil
 }
 
-func (s *gstate) compileAndExecute(c context.Context) (err error) {
+func (s *gstate) compileAndAuthorize(c context.Context) (err error) {
 	if err = s.authorizeDataRole(c); err != nil {
 		return err
 	}
@@ -656,6 +630,13 @@ func (s *gstate) compileAndExecute(c context.Context) (err error) {
 	// compiled selection before executing even the parent mutation.
 	if qc := s.qcode(); s.tx() != nil && qc != nil && countDatabaseJoins(qc) != 0 {
 		return errCrossDatabaseTx
+	}
+	return nil
+}
+
+func (s *gstate) compileAndExecute(c context.Context) (err error) {
+	if err = s.compileAndAuthorize(c); err != nil {
+		return err
 	}
 
 	// All-remote shortcut: skip SQL when every root is a remote select.
@@ -792,12 +773,18 @@ func (s *gstate) sourceModeBlockedRootError() error {
 }
 
 func (s *gstate) setDefaultVars() {
-	if vlen := len(s.cs.st.qc.Vars); vlen != 0 && s.vmap == nil {
-		s.vmap = make(map[string]json.RawMessage, vlen)
-	}
+	s.applyDefaultVars(s.cs.st.qc.Vars)
+}
 
-	for _, v := range s.cs.st.qc.Vars {
-		s.vmap[v.Name] = v.Val
+// Defaults fill missing inputs. Explicit values, including null, take precedence.
+func (s *gstate) applyDefaultVars(defaults []qcode.Var) {
+	if len(defaults) != 0 && s.vmap == nil {
+		s.vmap = make(map[string]json.RawMessage, len(defaults))
+	}
+	for _, v := range defaults {
+		if _, provided := s.vmap[v.Name]; !provided {
+			s.vmap[v.Name] = v.Val
+		}
 	}
 }
 
@@ -1392,19 +1379,12 @@ func (s *gstate) runForRefresh(c context.Context) ([]byte, []RowRef, error) {
 	s.skipCache = true
 	s.queryStarted = time.Now()
 
-	if s.gj.isMultiDB() {
-		roots := s.extractAllRootFields()
-		if len(roots) > 0 {
-			byDB := s.groupRootsByDatabase(roots)
-			if len(byDB) > 1 {
-				s.multiDB = true
-				s.dbGroups = byDB
-				if err := s.executeParallelRoots(c); err != nil {
-					return nil, nil, err
-				}
-				return s.processRefreshResult()
-			}
+	s.routeOperation()
+	if s.multiDB {
+		if err := s.executeParallelRoots(c); err != nil {
+			return nil, nil, err
 		}
+		return s.processRefreshResult()
 	}
 
 	if err := s.compileAndExecute(c); err != nil {

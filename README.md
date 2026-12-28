@@ -68,7 +68,7 @@ deeporg
 
 This starts DeepORG and opens a setup page in your browser. You create an admin
 account, connect a database or choose the sample data, and pick a model. Then
-you ask a question. DeepORG 4 requires a fresh SQLite or PostgreSQL store and the same
+you ask a question. DeepORG 4 requires a fresh SQLite, PostgreSQL, MySQL or MariaDB store and the same
 `DEEPORG_SECRET_KEY` on every restart. The default is `~/.deeporg/store.db`.
 For an existing v3 installation, choose a new `DEEPORG_STORE` before starting.
 Keep the old database and key together. There is no automatic migration.

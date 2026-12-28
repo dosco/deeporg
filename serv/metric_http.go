@@ -10,6 +10,8 @@ import (
 	"strings"
 
 	"github.com/dosco/graphjin/auth/v4"
+
+	"github.com/dosco/graphjin/core/v4/gql"
 )
 
 // The console manages the signed-in person's definitions, independently
@@ -53,9 +55,9 @@ func (s *graphjinService) metricSource(ctx context.Context, messageID string) (q
 	if err != nil || runID == "" || !privateMetricThread(ctx, thread) {
 		return "", "", errFeedbackMessageNotFound
 	}
-	turns, err := s.internalStoreRows(ctx, "messages",
-		`where: { thread_id: { eq: $thread }, run_id: { eq: $run }, role: { eq: "user" } }, limit: 1`,
-		"content", map[string]any{"thread": threadID, "run": runID})
+	turns, err := s.internalStoreRows(ctx, s.storeQuery("messages", "content").
+		Where(gql.Eq("thread_id", threadID), gql.Eq("run_id", runID), gql.Eq("role", "user")).
+		Limit(1))
 	if err != nil || len(turns) == 0 {
 		return "", "", errFeedbackMessageNotFound
 	}

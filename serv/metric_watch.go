@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/dosco/graphjin/core/v4"
+	"github.com/dosco/graphjin/core/v4/gql"
 )
 
 // A metric watch is a schedule watch that also runs a query on every tick and
@@ -672,14 +673,13 @@ func (s *graphjinService) saveWatchMetricState(ctx context.Context, id string, s
 	if evalErr != nil {
 		lastError = "metric: " + evalErr.Error()
 	}
-	_, err := s.internalStoreMutationRows(ctx, "watches", `where: { id: { eq: $id } }, update: $input`, "id", map[string]any{
-		"id": id,
-		"input": map[string]any{
+	_, err := s.internalStoreRows(ctx, s.storeQuery("watches", "id").
+		Where(gql.Eq("id", id)).
+		Update(map[string]any{
 			"metric_state_json": mustMarshalString(state),
 			"last_error":        lastError,
 			"updated_at":        time.Now().UTC().Format(time.RFC3339Nano),
-		},
-	})
+		}))
 	return err
 }
 

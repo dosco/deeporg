@@ -6,9 +6,9 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/dosco/graphjin/core/v4/internal/graph"
 	"github.com/dosco/graphjin/core/v4/internal/qcode"
 	"github.com/dosco/graphjin/core/v4/internal/sdata"
-	"github.com/dosco/graphjin/core/v4/queryshape"
 )
 
 var errUnavailableSourceTable = errors.New("table not found in the selected account")
@@ -77,17 +77,20 @@ func installationManagementRoot(name string) bool {
 	}
 }
 
-func requestManagementRole(ctx context.Context, query string) string {
+func (s *gstate) requestManagementRole(ctx context.Context) string {
 	role := requestSourceScope(ctx).managementRole
 	if role == "" {
 		return ""
 	}
-	shape, err := queryshape.Inspect(query)
-	if err != nil || len(shape.Roots) == 0 || shape.Operation == "subscription" {
+	op, err := s.parsedOperation()
+	if err != nil || len(op.Fields) == 0 || op.Type == graph.OpSub {
 		return ""
 	}
-	for _, root := range shape.Roots {
-		if root.Nested || !installationManagementRoot(root.Name) {
+	for _, field := range op.Fields {
+		if field.ParentID == -1 && !installationManagementRoot(field.Name) {
+			return ""
+		}
+		if field.ParentID != -1 && len(field.Children) != 0 {
 			return ""
 		}
 	}

@@ -11,6 +11,7 @@ import (
 
 	gjagent "github.com/dosco/graphjin/agent/v4"
 	"github.com/dosco/graphjin/core/v4"
+	"github.com/dosco/graphjin/core/v4/gql"
 )
 
 func saveTaskVerificationQuery(t *testing.T, svc *graphjinService, ctx context.Context, name string) {
@@ -159,9 +160,9 @@ func TestTaskDelayedVerificationSweepAndReopenCancellation(t *testing.T) {
 	if _, _, err := cp.appendTaskEntry(ctx, taskEntrySpec{TaskID: taskID, Origin: "caller", Body: "Still monitoring."}); err != nil {
 		t.Fatalf("append while verifying: %v", err)
 	}
-	if _, err := svc.internalStoreMutationRows(ctx, "tasks", `where: { id: { eq: $id } }, update: $input`, taskStoreFields, map[string]any{
-		"id": taskID, "input": map[string]any{"verify_after": time.Now().UTC().Add(-time.Minute).Format(time.RFC3339Nano)},
-	}); err != nil {
+	if _, err := svc.internalStoreRows(ctx, svc.storeQuery("tasks", taskStoreFields).
+		Where(gql.Eq("id", taskID)).
+		Update(map[string]any{"verify_after": time.Now().UTC().Add(-time.Minute).Format(time.RFC3339Nano)})); err != nil {
 		t.Fatalf("force verification due: %v", err)
 	}
 	completed, err := svc.sweepTaskVerifications(context.Background(), time.Now().UTC())
@@ -207,9 +208,9 @@ func TestTaskDelayedVerificationSweepAndReopenCancellation(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("schedule failing verification: %v", err)
 	}
-	if _, err := svc.internalStoreMutationRows(ctx, "tasks", `where: { id: { eq: $id } }, update: $input`, taskStoreFields, map[string]any{
-		"id": failedID, "input": map[string]any{"verify_after": time.Now().UTC().Add(-time.Minute).Format(time.RFC3339Nano)},
-	}); err != nil {
+	if _, err := svc.internalStoreRows(ctx, svc.storeQuery("tasks", taskStoreFields).
+		Where(gql.Eq("id", failedID)).
+		Update(map[string]any{"verify_after": time.Now().UTC().Add(-time.Minute).Format(time.RFC3339Nano)})); err != nil {
 		t.Fatalf("force failing verification due: %v", err)
 	}
 	if completed, err := svc.sweepTaskVerifications(context.Background(), time.Now().UTC()); err != nil || completed != 1 {
@@ -270,9 +271,9 @@ func TestTaskVerificationClaimIsSingleWinnerAcrossReplicas(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("schedule replica verification: %v", err)
 	}
-	if _, err := first.internalStoreMutationRows(ctx, "tasks", `where: { id: { eq: $id } }, update: $input`, taskStoreFields, map[string]any{
-		"id": taskID, "input": map[string]any{"verify_after": time.Now().UTC().Add(-time.Minute).Format(time.RFC3339Nano)},
-	}); err != nil {
+	if _, err := first.internalStoreRows(ctx, first.storeQuery("tasks", taskStoreFields).
+		Where(gql.Eq("id", taskID)).
+		Update(map[string]any{"verify_after": time.Now().UTC().Add(-time.Minute).Format(time.RFC3339Nano)})); err != nil {
 		t.Fatalf("force replica verification due: %v", err)
 	}
 
@@ -324,12 +325,11 @@ func TestTaskVerificationReclaimsStuckClaim(t *testing.T) {
 		t.Fatalf("schedule verification: %v", err)
 	}
 	stale := time.Now().UTC().Add(-taskVerifyClaimTimeout - time.Minute)
-	if _, err := svc.internalStoreMutationRows(ctx, "tasks", `where: { id: { eq: $id } }, update: $input`, taskStoreFields, map[string]any{
-		"id": taskID,
-		"input": map[string]any{
+	if _, err := svc.internalStoreRows(ctx, svc.storeQuery("tasks", taskStoreFields).
+		Where(gql.Eq("id", taskID)).
+		Update(map[string]any{
 			"verify_status": "claimed:crashed-replica", "verify_after": stale.Format(time.RFC3339Nano), "updated_at": stale.Format(time.RFC3339Nano),
-		},
-	}); err != nil {
+		})); err != nil {
 		t.Fatalf("seed stuck claim: %v", err)
 	}
 	completed, err := svc.sweepTaskVerifications(context.Background(), time.Now().UTC())
@@ -409,7 +409,8 @@ func TestTaskVerificationCapabilityRows(t *testing.T) {
 
 func assertTaskVerificationEntries(t *testing.T, svc *graphjinService, ctx context.Context, taskID string, want int, status string) {
 	t.Helper()
-	rows, err := svc.internalStoreAllRows(ctx, "task_entries", `where: { task_id: { eq: $task_id }, origin: { eq: "verification" } }`, taskEntryStoreFields, map[string]any{"task_id": taskID})
+	rows, err := svc.internalStoreAllRows(ctx, svc.storeQuery("task_entries", taskEntryStoreFields).
+		Where(gql.Eq("task_id", taskID), gql.Eq("origin", "verification")))
 	if err != nil || len(rows) != want {
 		t.Fatalf("verification entries for %s = %+v err=%v", taskID, rows, err)
 	}

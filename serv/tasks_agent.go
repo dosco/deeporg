@@ -9,6 +9,8 @@ import (
 	"time"
 
 	gjagent "github.com/dosco/graphjin/agent/v4"
+
+	"github.com/dosco/graphjin/core/v4/gql"
 )
 
 const maxTaskWarmEntryTurns = 5
@@ -42,7 +44,8 @@ func (s *graphjinService) resolveAgentTaskContext(ctx context.Context, req *gjag
 	if task == nil || !taskStatusActive(stringMapValue(task, "status")) || stringMapValue(task, "account_id") != workAccountID(ctx) || (!admin && stringMapValue(task, "owner_id") != ownerID) {
 		return taskWarmStart{}, errTaskNotFoundOrClosed
 	}
-	rows, err := s.internalStoreAllRows(ctx, "task_entries", `where: { task_id: { eq: $task_id } }`, taskEntryStoreFields, map[string]any{"task_id": req.TaskID})
+	rows, err := s.internalStoreAllRows(ctx, s.storeQuery("task_entries", taskEntryStoreFields).
+		Where(gql.Eq("task_id", req.TaskID)))
 	if err != nil {
 		return taskWarmStart{}, err
 	}
@@ -95,7 +98,8 @@ func (s *graphjinService) appendTaskNotices(ctx context.Context, req gjagent.Req
 	if !ok {
 		return
 	}
-	rows, err := s.internalStoreAllRows(ctx, "tasks", `where: { owner_id: { eq: $owner_id }, status: { in: ["open", "verifying"] } }`, taskStoreFields, map[string]any{"owner_id": ownerID})
+	rows, err := s.internalStoreAllRows(ctx, s.storeQuery("tasks", taskStoreFields).
+		Where(gql.Eq("owner_id", ownerID), gql.In("status", []string{"open", "verifying"})))
 	if err != nil || len(rows) == 0 {
 		return
 	}

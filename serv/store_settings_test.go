@@ -126,3 +126,27 @@ func sameStoredSettings(a, b string) bool {
 	right, rightErr := parseStoredConfig(b)
 	return leftErr == nil && rightErr == nil && reflect.DeepEqual(left, right)
 }
+
+func TestRemoteInstallationStoreURL(t *testing.T) {
+	for _, kind := range []string{"mysql", "mariadb"} {
+		addr := kind + "://writer:p%40ss%3Aword@[::1]/installation"
+		if !StoreIsRemote(addr) || storeDialect(addr) != kind {
+			t.Fatal("misidentified store URL")
+		}
+		cfg, err := mysqlStoreConfig(addr)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if cfg.TLSConfig != "true" || cfg.Addr != "[::1]:3306" || cfg.User != "writer" || cfg.Passwd != "p@ss:word" || cfg.DBName != "installation" || cfg.MultiStatements || cfg.ClientFoundRows {
+			t.Fatal("wrong connection options")
+		}
+		if got := storeAddressForError(addr + "?tls=false"); got != "the "+kind+" store at [::1]/installation" {
+			t.Error("unexpected address or credential disclosure")
+		}
+		for _, bad := range []string{addr + "?tls=skip-verify", addr + "?tls=false&tls=true", addr + "?multiStatements=true", addr + "/extra", kind + "://user:pass@localhost", kind + "://localhost/install"} {
+			if _, err := mysqlStoreConfig(bad); err == nil {
+				t.Fatal("accepted unsupported store URL")
+			}
+		}
+	}
+}

@@ -10,6 +10,7 @@ import (
 
 	gjagent "github.com/dosco/graphjin/agent/v4"
 	"github.com/dosco/graphjin/core/v4"
+	"github.com/dosco/graphjin/core/v4/gql"
 )
 
 // A routine is a watch whose delivery is an agent turn: when the watch fires,
@@ -366,8 +367,9 @@ func (s *graphjinService) notifyRoutineAnswer(ctx context.Context, def watchRunt
 		DedupeKey: "routine:" + event.ID,
 	})
 	now := time.Now().UTC().Format(time.RFC3339Nano)
-	if _, err := s.internalStoreMutationRows(context.WithoutCancel(ctx), "watch_events", `where: { id: { eq: $id }, seen: { eq: false } }, update: $input`, "id",
-		map[string]any{"id": event.ID, "input": map[string]any{"seen": true, "seen_at": now, "updated_at": now}}); err != nil {
+	if _, err := s.internalStoreRows(context.WithoutCancel(ctx), s.storeQuery("watch_events", "id").
+		Where(gql.Eq("id", event.ID), gql.Eq("seen", false)).
+		Update(map[string]any{"seen": true, "seen_at": now, "updated_at": now})); err != nil {
 		if s.log != nil {
 			s.log.Warnf("watch event %s: mark seen after routine: %v", event.ID, err)
 		}
@@ -456,9 +458,9 @@ func (s *graphjinService) autonomousChangesInRun(ctx context.Context, runID stri
 	if runID == "" || !s.approvalsEnabled() {
 		return nil
 	}
-	rows, err := s.internalStoreRows(context.WithoutCancel(ctx), "approvals",
-		`where: { run_id: { eq: $run_id }, status: { eq: "executed" }, decided_by: { like: "autonomy:%" } }, limit: 20`,
-		"summary_json", map[string]any{"run_id": runID})
+	rows, err := s.internalStoreRows(context.WithoutCancel(ctx), s.storeQuery("approvals", "summary_json").
+		Where(gql.Eq("run_id", runID), gql.Eq("status", "executed"), gql.Like("decided_by", "autonomy:%")).
+		Limit(20))
 	if err != nil {
 		return nil
 	}

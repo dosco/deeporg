@@ -8,11 +8,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"strconv"
-	"strings"
 	"time"
 
 	"github.com/dosco/graphjin/auth/v4/oidc"
+	"github.com/dosco/graphjin/core/v4"
+	"github.com/dosco/graphjin/core/v4/gql"
+	"github.com/dosco/graphjin/serv/v4/internal/storecols"
 	"github.com/redis/go-redis/v9"
 )
 
@@ -149,15 +150,7 @@ func (s *graphjinService) openAuthStateStore(ctx context.Context) (authStateStor
 		return nil, nil
 	}
 	schema := s.conf().Core.EffectiveArtifactsConfig().Schema
-	if err := ensureStoreSchema(ctx, db, dbType, schema); err != nil {
-		return nil, fmt.Errorf("auth_login: create auth store schema: %w", err)
-	}
-	for _, stmt := range authStoreDDL(dbType, schema) {
-		if _, err := db.ExecContext(ctx, stmt); err != nil {
-			return nil, fmt.Errorf("auth_login: create auth store: %w", err)
-		}
-	}
-	if err := migrateAuthStoreSchema(ctx, db, dbType, schema); err != nil {
+	if err := migrateStore(ctx, db, dbType, schema, "auth"); err != nil {
 		return nil, fmt.Errorf("auth_login: migrate auth store: %w", err)
 	}
 	st := newSQLAuthStore(db, dbType, schema)
@@ -187,94 +180,6 @@ func newAuthStoreRedis(ctx context.Context, url string) (*redis.Client, error) {
 		return nil, err
 	}
 	return client, nil
-}
-
-func authStoreDDL(dbType, schema string) []string {
-	table := artifactTableName(dbType, schema, authStoreTable)
-	switch dbType {
-	case "postgres", "":
-		return []string{
-			fmt.Sprintf(`CREATE TABLE IF NOT EXISTS %s (
-kind TEXT NOT NULL,
-id TEXT NOT NULL,
-lookup_key TEXT NOT NULL DEFAULT '',
-state_key TEXT NOT NULL DEFAULT '',
-data TEXT NOT NULL,
-version BIGINT NOT NULL DEFAULT 0,
-expires_at BIGINT NOT NULL DEFAULT 0,
-created_at BIGINT NOT NULL DEFAULT 0,
-updated_at BIGINT NOT NULL DEFAULT 0,
-PRIMARY KEY (kind, id)
-)`, table),
-			fmt.Sprintf(`CREATE INDEX IF NOT EXISTS %s ON %s (kind, lookup_key)`, quotePGIdent("idx_graphjin_auth_sessions_lookup"), table),
-			fmt.Sprintf(`CREATE INDEX IF NOT EXISTS %s ON %s (kind, state_key)`, quotePGIdent("idx_graphjin_auth_sessions_state"), table),
-			fmt.Sprintf(`CREATE INDEX IF NOT EXISTS %s ON %s (expires_at)`, quotePGIdent("idx_graphjin_auth_sessions_expires"), table),
-		}
-	case "mysql", "mariadb":
-		return []string{
-			fmt.Sprintf(`CREATE TABLE IF NOT EXISTS %s (
-kind VARCHAR(32) NOT NULL,
-id VARCHAR(191) NOT NULL,
-lookup_key VARCHAR(191) NOT NULL DEFAULT '',
-state_key VARCHAR(191) NOT NULL DEFAULT '',
-data LONGTEXT NOT NULL,
-version BIGINT NOT NULL DEFAULT 0,
-expires_at BIGINT NOT NULL DEFAULT 0,
-created_at BIGINT NOT NULL DEFAULT 0,
-updated_at BIGINT NOT NULL DEFAULT 0,
-PRIMARY KEY (kind, id),
-KEY idx_graphjin_auth_sessions_lookup (kind, lookup_key),
-KEY idx_graphjin_auth_sessions_state (kind, state_key),
-KEY idx_graphjin_auth_sessions_expires (expires_at)
-) DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci`, table),
-		}
-	default:
-		return []string{
-			fmt.Sprintf(`CREATE TABLE IF NOT EXISTS %s (
-kind TEXT NOT NULL,
-id TEXT NOT NULL,
-lookup_key TEXT NOT NULL DEFAULT '',
-state_key TEXT NOT NULL DEFAULT '',
-data TEXT NOT NULL,
-version INTEGER NOT NULL DEFAULT 0,
-expires_at INTEGER NOT NULL DEFAULT 0,
-created_at INTEGER NOT NULL DEFAULT 0,
-updated_at INTEGER NOT NULL DEFAULT 0,
-PRIMARY KEY (kind, id)
-)`, table),
-			fmt.Sprintf(`CREATE INDEX IF NOT EXISTS %s ON %s (kind, lookup_key)`, quoteSQLIdent("idx_graphjin_auth_sessions_lookup"), table),
-			fmt.Sprintf(`CREATE INDEX IF NOT EXISTS %s ON %s (kind, state_key)`, quoteSQLIdent("idx_graphjin_auth_sessions_state"), table),
-			fmt.Sprintf(`CREATE INDEX IF NOT EXISTS %s ON %s (expires_at)`, quoteSQLIdent("idx_graphjin_auth_sessions_expires"), table),
-		}
-	}
-}
-
-// migrateAuthStoreSchema adds columns introduced after the table's first
-// release. New columns go here as well as in authStoreDDL.
-func migrateAuthStoreSchema(ctx context.Context, db *sql.DB, dbType, schema string) error {
-	table := artifactTableName(dbType, schema, authStoreTable)
-	columns := []struct{ name, definition string }{
-		{"lookup_key", "TEXT NOT NULL DEFAULT ''"},
-		{"state_key", "TEXT NOT NULL DEFAULT ''"},
-		{"version", "INTEGER NOT NULL DEFAULT 0"},
-		{"updated_at", "INTEGER NOT NULL DEFAULT 0"},
-	}
-	switch dbType {
-	case "postgres", "":
-		columns[2].definition = "BIGINT NOT NULL DEFAULT 0"
-		columns[3].definition = "BIGINT NOT NULL DEFAULT 0"
-	case "mysql", "mariadb":
-		columns[0].definition = "VARCHAR(191) NOT NULL DEFAULT ''"
-		columns[1].definition = "VARCHAR(191) NOT NULL DEFAULT ''"
-		columns[2].definition = "BIGINT NOT NULL DEFAULT 0"
-		columns[3].definition = "BIGINT NOT NULL DEFAULT 0"
-	}
-	for _, column := range columns {
-		if err := ensureSQLColumn(ctx, db, dbType, table, column.name, column.definition); err != nil {
-			return err
-		}
-	}
-	return nil
 }
 
 // authStoreKey hashes a bearer secret (device code, state, authorization
@@ -308,7 +213,6 @@ func unixMilli(t time.Time) int64 {
 type sqlAuthStore struct {
 	db     *sql.DB
 	dbType string
-	table  string
 	schema string
 	tx     *sql.Tx
 	// cache optionally fronts reads of records that never change after they
@@ -330,37 +234,40 @@ func (r *authStoreRow) expired(now time.Time) bool {
 }
 
 func newSQLAuthStore(db *sql.DB, dbType, schema string) *sqlAuthStore {
-	return &sqlAuthStore{db: db, dbType: dbType, schema: schema, table: artifactTableName(dbType, schema, authStoreTable)}
+	return &sqlAuthStore{db: db, dbType: dbType, schema: schema}
 }
 
-// q expands {t} to the table name and rebinds ? placeholders for postgres.
-func (st *sqlAuthStore) q(query string) string {
-	query = strings.ReplaceAll(query, "{t}", st.table)
-	if st.dbType != "postgres" && st.dbType != "" {
-		return query
-	}
-	var b strings.Builder
-	n := 0
-	for _, c := range query {
-		if c == '?' {
-			n++
-			b.WriteString("$" + strconv.Itoa(n))
-			continue
-		}
-		b.WriteRune(c)
-	}
-	return b.String()
-}
+// These immutable documents share a projection with scanRow. Only the
+// positional arguments of each call contain session or configuration data.
+var (
+	authCols   = storecols.AuthSessions
+	authByKind = gql.From(authCols).Where(authCols.Kind.EqParam("v1"))
+	authByKey  = authByKind.Where(authCols.ID.EqParam("v2"))
+	authRead   = authByKind.Select(authCols.ID, authCols.StateKey, authCols.Data, authCols.Version, authCols.ExpiresAt)
+	authLatest = authRead.OrderBy(authCols.CreatedAt.Desc()).Limit(1)
+
+	configGet       = mustStoreDocument(authByKey.Select(authCols.Data))
+	authGet         = mustStoreDocument(authRead.Where(authCols.ID.EqParam("v2")))
+	authList        = mustStoreDocument(authRead.OrderBy(authCols.CreatedAt.Asc(), authCols.ID.Asc()).Limit(gql.Param("v2")))
+	authGetByLookup = mustStoreDocument(authLatest.Where(authCols.LookupKey.EqParam("v2")))
+	authGetByState  = mustStoreDocument(authLatest.Where(authCols.StateKey.EqParam("v2")))
+	authInsert      = mustStoreDocument(gql.From(authCols).
+			Insert(storeBindings(authCols.Kind, authCols.ID, authCols.LookupKey, authCols.StateKey, authCols.Data,
+			authCols.Version, authCols.ExpiresAt, authCols.CreatedAt, authCols.UpdatedAt)).
+		Returning("affected_rows"))
+	authDelete = mustStoreDocument(authByKey.Delete().Returning("affected_rows"))
+	authSweep  = mustStoreDocument(gql.From(authCols).
+			Where(gql.Gt(authCols.ExpiresAt.ColumnName(), gql.Param("v1")), gql.Lte(authCols.ExpiresAt.ColumnName(), gql.Param("v2"))).
+			Delete().Returning("affected_rows"))
+)
 
 func (st *sqlAuthStore) get(ctx context.Context, kind, id string) (*authStoreRow, error) {
-	return st.scanRow(st.db.QueryRowContext(ctx,
-		st.q(`SELECT id, state_key, data, version, expires_at FROM {t} WHERE kind = ? AND id = ?`), kind, id))
+	return st.scanRow(st.statement(authGet).Row(ctx, st.db, kind, id))
 }
 
 // list returns up to limit rows of a kind, oldest first.
 func (st *sqlAuthStore) list(ctx context.Context, kind string, limit int) ([]authStoreRow, error) {
-	rows, err := st.db.QueryContext(ctx,
-		st.q(`SELECT id, state_key, data, version, expires_at FROM {t} WHERE kind = ? ORDER BY created_at, id LIMIT `+strconv.Itoa(limit)), kind)
+	rows, err := st.statement(authList).Query(ctx, st.db, kind, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -380,14 +287,19 @@ func (st *sqlAuthStore) list(ctx context.Context, kind string, limit int) ([]aut
 
 // getBy looks a row up by one of the secondary key columns.
 func (st *sqlAuthStore) getBy(ctx context.Context, kind, column, value string) (*authStoreRow, error) {
-	if column != "lookup_key" && column != "state_key" {
+	var doc core.Document
+	switch column {
+	case authCols.LookupKey.ColumnName():
+		doc = authGetByLookup
+	case authCols.StateKey.ColumnName():
+		doc = authGetByState
+	default:
 		return nil, fmt.Errorf("auth store: unsupported lookup column %q", column)
 	}
-	return st.scanRow(st.db.QueryRowContext(ctx,
-		st.q(`SELECT id, state_key, data, version, expires_at FROM {t} WHERE kind = ? AND `+column+` = ? ORDER BY created_at DESC LIMIT 1`), kind, value))
+	return st.scanRow(st.statement(doc).Row(ctx, st.db, kind, value))
 }
 
-func (st *sqlAuthStore) scanRow(row *sql.Row) (*authStoreRow, error) {
+func (st *sqlAuthStore) scanRow(row interface{ Scan(...any) error }) (*authStoreRow, error) {
 	var r authStoreRow
 	var data string
 	if err := row.Scan(&r.id, &r.stateKey, &data, &r.version, &r.expiresAt); err != nil {
@@ -406,17 +318,16 @@ func (st *sqlAuthStore) insert(ctx context.Context, kind, id, lookupKey string, 
 		return err
 	}
 	now := time.Now().UnixMilli()
-	_, err = st.writeExec(ctx,
-		st.q(`INSERT INTO {t} (kind, id, lookup_key, state_key, data, version, expires_at, created_at, updated_at) VALUES (?, ?, ?, '', ?, 0, ?, ?, ?)`),
-		kind, id, lookupKey, string(data), unixMilli(expiresAt), now, now)
+	_, err = st.writeExec(ctx, st.statement(authInsert),
+		kind, id, lookupKey, "", string(data), 0, unixMilli(expiresAt), now, now)
 	return err
 }
 
-func (st *sqlAuthStore) writeExec(ctx context.Context, query string, args ...any) (sql.Result, error) {
+func (st *sqlAuthStore) writeExec(ctx context.Context, query core.StoreStatement, args ...any) (sql.Result, error) {
 	if st.tx != nil {
-		return st.tx.ExecContext(ctx, query, args...)
+		return query.Exec(ctx, st.tx, args...)
 	}
-	return st.db.ExecContext(ctx, query, args...)
+	return query.Exec(ctx, st.db, args...)
 }
 
 func (st *sqlAuthStore) upsert(ctx context.Context, kind, id string, v any, expiresAt time.Time) error {
@@ -425,14 +336,11 @@ func (st *sqlAuthStore) upsert(ctx context.Context, kind, id string, v any, expi
 		return err
 	}
 	now := time.Now().UnixMilli()
-	query := `INSERT INTO {t} (kind, id, lookup_key, state_key, data, version, expires_at, created_at, updated_at) VALUES (?, ?, '', '', ?, 0, ?, ?, ?) `
-	switch st.dbType {
-	case "mysql", "mariadb":
-		query += `ON DUPLICATE KEY UPDATE data = VALUES(data), expires_at = VALUES(expires_at), updated_at = VALUES(updated_at), version = version + 1`
-	default:
-		query += `ON CONFLICT (kind, id) DO UPDATE SET data = excluded.data, expires_at = excluded.expires_at, updated_at = excluded.updated_at, version = {t}.version + 1`
-	}
-	_, err = st.writeExec(ctx, st.q(query), kind, id, string(data), unixMilli(expiresAt), now, now)
+	query := st.gql(`mutation { auth_sessions(
+    insert: {kind: $v1, id: $v2, lookup_key: "", state_key: "", data: $v3, version: 0, expires_at: $v4, created_at: $v5, updated_at: $v6},
+    on_conflict: {columns: [kind,id], action: update, set: [data, expires_at, updated_at], update_expr: {version: {add: [version, 1]}}}
+  ) { affected_rows } }`)
+	_, err = st.writeExec(ctx, query, kind, id, string(data), unixMilli(expiresAt), now, now)
 	return err
 }
 
@@ -444,14 +352,11 @@ func (st *sqlAuthStore) insertIfAbsent(ctx context.Context, kind, id string, v a
 		return false, err
 	}
 	now := time.Now().UnixMilli()
-	query := `INSERT INTO {t} (kind, id, lookup_key, state_key, data, version, expires_at, created_at, updated_at) VALUES (?, ?, '', '', ?, 0, ?, ?, ?) `
-	switch st.dbType {
-	case "mysql", "mariadb":
-		query = `INSERT IGNORE INTO {t} (kind, id, lookup_key, state_key, data, version, expires_at, created_at, updated_at) VALUES (?, ?, '', '', ?, 0, ?, ?, ?)`
-	default:
-		query += `ON CONFLICT (kind, id) DO NOTHING`
-	}
-	res, err := st.writeExec(ctx, st.q(query), kind, id, string(data), unixMilli(expiresAt), now, now)
+	query := st.gql(`mutation { auth_sessions(
+    insert: {kind: $v1, id: $v2, lookup_key: "", state_key: "", data: $v3, version: 0, expires_at: $v4, created_at: $v5, updated_at: $v6},
+    on_conflict: {columns: [kind,id], action: ignore}
+  ) { affected_rows } }`)
+	res, err := st.writeExec(ctx, query, kind, id, string(data), unixMilli(expiresAt), now, now)
 	if err != nil {
 		return false, err
 	}
@@ -467,7 +372,11 @@ func (st *sqlAuthStore) updateIfVersion(ctx context.Context, kind, id string, v 
 		return false, err
 	}
 	res, err := st.writeExec(ctx,
-		st.q(`UPDATE {t} SET data = ?, expires_at = ?, updated_at = ?, version = version + 1 WHERE kind = ? AND id = ? AND version = ?`),
+		st.gql(`mutation { auth_sessions(
+    where: {kind: {eq: $v4}, id: {eq: $v5}, version: {eq: $v6}},
+    update: {data: $v1, expires_at: $v2, updated_at: $v3},
+    update_expr: {version: {add: [version, 1]}}
+  ) { affected_rows } }`),
 		string(data), unixMilli(expiresAt), time.Now().UnixMilli(), kind, id, expectedVersion)
 	if err != nil {
 		return false, err
@@ -483,8 +392,11 @@ func (st *sqlAuthStore) cas(ctx context.Context, kind string, row *authStoreRow,
 	if err != nil {
 		return false, err
 	}
-	res, err := st.db.ExecContext(ctx,
-		st.q(`UPDATE {t} SET data = ?, state_key = ?, version = version + 1, updated_at = ? WHERE kind = ? AND id = ? AND version = ?`),
+	res, err := st.gql(`mutation { auth_sessions(
+    where: {kind: {eq: $v4}, id: {eq: $v5}, version: {eq: $v6}},
+    update: {data: $v1, state_key: $v2, updated_at: $v3},
+    update_expr: {version: {add: [version, 1]}}
+  ) { affected_rows } }`).Exec(ctx, st.db,
 		string(data), stateKey, time.Now().UnixMilli(), kind, row.id, row.version)
 	if err != nil {
 		return false, err
@@ -496,7 +408,7 @@ func (st *sqlAuthStore) cas(ctx context.Context, kind string, row *authStoreRow,
 // del reports whether this call removed the row, which is what makes take*
 // single-use across replicas.
 func (st *sqlAuthStore) del(ctx context.Context, kind, id string) (bool, error) {
-	res, err := st.db.ExecContext(ctx, st.q(`DELETE FROM {t} WHERE kind = ? AND id = ?`), kind, id)
+	res, err := st.statement(authDelete).Exec(ctx, st.db, kind, id)
 	if err != nil {
 		return false, err
 	}
@@ -737,7 +649,7 @@ func (st *sqlAuthStore) getRefreshToken(ctx context.Context, token string, now t
 }
 
 func (st *sqlAuthStore) sweep(ctx context.Context, now time.Time) error {
-	_, err := st.db.ExecContext(ctx, st.q(`DELETE FROM {t} WHERE expires_at > 0 AND expires_at <= ?`), now.UnixMilli())
+	_, err := st.statement(authSweep).Exec(ctx, st.db, 0, now.UnixMilli())
 	return err
 }
 

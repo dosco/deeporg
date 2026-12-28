@@ -570,25 +570,51 @@ func (co *Compiler) Compile(
 	vmap map[string]json.RawMessage,
 	role, namespace string,
 ) (qc *QCode, err error) {
-	var op graph.Operation
-	op, err = graph.Parse(query)
+	op, err := ParseOperation(query)
 	if err != nil {
-		err = qualifiedGraphQLRootError(query, err)
-		return
+		return nil, err
 	}
-	// A dotted root (public.users) parses as one name; say what to write
-	// instead of reporting an unknown table.
-	if qualifiedErr := qualifiedGraphQLRootError(query, nil); qualifiedErr != nil {
-		return nil, qualifiedErr
+	return co.CompileOperation(op, vmap, role, namespace)
+}
+
+// ParseOperation applies the text-specific diagnostics once, before routing.
+func ParseOperation(query []byte) (*graph.Operation, error) {
+	op, err := graph.Parse(query)
+	if err = qualifiedGraphQLRootError(query, err); err != nil {
+		return nil, err
+	}
+	return &op, nil
+}
+
+// CompileOperation resolves a parsed or built operation against this schema
+// and role. Only compatibility rewrites need a private copy of the fields.
+func (co *Compiler) CompileOperation(op *graph.Operation, vmap map[string]json.RawMessage,
+	role, namespace string,
+) (qc *QCode, err error) {
+	for i := range op.Fields {
+		root := &op.Fields[i]
+		if root.ParentID != -1 {
+			continue
+		}
+		var mutation bool
+		if op.Type == graph.OpMutate {
+			_, _, mutation = splitHasuraMutationRoot(root.Name)
+		}
+		if strings.HasSuffix(root.Name, hasuraAggregateSuffix) || mutation {
+			local := *op
+			local.Fields = append([]graph.Field(nil), op.Fields...)
+			op = &local
+			break
+		}
 	}
 
 	var hasuraAggregates []HasuraAggregateRoot
-	if hasuraAggregates, err = co.rewriteHasuraAggregates(&op, role); err != nil {
+	if hasuraAggregates, err = co.rewriteHasuraAggregates(op, role); err != nil {
 		return nil, err
 	}
 
 	var hasuraMutations []HasuraMutationRoot
-	if hasuraMutations, err = co.rewriteHasuraMutations(&op, role); err != nil {
+	if hasuraMutations, err = co.rewriteHasuraMutations(op, role); err != nil {
 		return nil, err
 	}
 
@@ -617,7 +643,7 @@ func (co *Compiler) Compile(
 	qc.Roots = qc.rootsA[:0]
 	qc.Type = GetQType(op.Type)
 
-	if err = co.compileQuery(qc, &op, role); err != nil {
+	if err = co.compileQuery(qc, op, role); err != nil {
 		return
 	}
 

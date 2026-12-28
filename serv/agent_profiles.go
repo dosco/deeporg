@@ -13,6 +13,7 @@ import (
 	gjagent "github.com/dosco/graphjin/agent/v4"
 	"github.com/dosco/graphjin/auth/v4"
 	"github.com/dosco/graphjin/core/v4"
+	"github.com/dosco/graphjin/core/v4/gql"
 )
 
 // Agent profiles store the lead bot selected for a conversation.
@@ -198,7 +199,7 @@ func (h artifactControlPlane) upsertAgentProfile(ctx context.Context, root core.
 	}
 	var rows []map[string]any
 	if existing == nil {
-		rows, err = s.internalStoreMutationRows(ctx, "artifacts", `insert: $input`, artifactStoreFields, map[string]any{"input": input})
+		rows, err = s.internalStoreRows(ctx, s.storeQuery("artifacts", artifactStoreFields).Insert(input))
 	} else {
 		err = s.updatePublicationRevision(ctx, input, revision-1)
 		if errors.Is(err, errSkillChanged) {
@@ -219,9 +220,9 @@ func (h artifactControlPlane) upsertAgentProfile(ctx context.Context, root core.
 }
 
 func (s *graphjinService) enforceProfileLimit(ctx context.Context, ownerID string) error {
-	rows, err := s.internalStoreRows(ctx, "artifacts",
-		fmt.Sprintf(`where: { kind: { eq: "agent_profile" }, owner_id: { eq: $owner_id } }, limit: %d`, maxProfilesPerOwner),
-		"id", map[string]any{"owner_id": ownerID})
+	rows, err := s.internalStoreRows(ctx, s.storeQuery("artifacts", "id").
+		Where(gql.Eq("kind", "agent_profile"), gql.Eq("owner_id", ownerID)).
+		Limit(maxProfilesPerOwner))
 	if err != nil {
 		return err
 	}

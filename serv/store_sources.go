@@ -6,6 +6,9 @@ import (
 	"encoding/json"
 	"errors"
 	"strings"
+
+	"github.com/dosco/graphjin/core/v4/gql"
+	"github.com/dosco/graphjin/serv/v4/internal/storecols"
 )
 
 const storedSourcesTable = "installation_sources"
@@ -15,12 +18,6 @@ type storedSourceDefinition struct {
 	name           string
 	position       int
 	sealed, digest string
-}
-
-func createStoredSources(ctx context.Context, db *sql.DB, dbType, schema string) error {
-	_, err := db.ExecContext(ctx, "CREATE TABLE IF NOT EXISTS "+artifactTableName(dbType, schema, storedSourcesTable)+
-		" (source_name VARCHAR(191) PRIMARY KEY, position INTEGER NOT NULL, digest VARCHAR(128) NOT NULL, sealed_source TEXT NOT NULL)")
-	return err
 }
 
 func sourceDefinitionKey(key, name string) string {
@@ -57,9 +54,20 @@ func splitStoredSources(settings map[string]any, key string) ([]storedSourceDefi
 	return sources, true, nil
 }
 
+var (
+	srcCols      = storecols.InstallationSources
+	sourceList   = mustStoreDocument(gql.From(srcCols).Select(srcCols.SourceName, srcCols.Position, srcCols.Digest))
+	sourceUpdate = mustStoreDocument(gql.From(srcCols).
+			Where(srcCols.SourceName.EqParam("v4")).
+			Update(storeBindings(srcCols.Position, srcCols.Digest, srcCols.SealedSource)).Returning("affected_rows"))
+	sourceInsert = mustStoreDocument(gql.From(srcCols).
+			Insert(storeBindings(srcCols.SourceName, srcCols.Position, srcCols.Digest, srcCols.SealedSource)).Returning("affected_rows"))
+	sourceDelete = mustStoreDocument(gql.From(srcCols).
+			Where(srcCols.SourceName.EqParam("v1")).Delete().Returning("affected_rows"))
+)
+
 func persistStoredSources(ctx context.Context, tx *sql.Tx, st *sqlAuthStore, sources []storedSourceDefinition) error {
-	table := artifactTableName(st.dbType, st.schema, storedSourcesTable)
-	old, err := accessRows(ctx, tx, "SELECT source_name,position,digest FROM "+table, func(row *sql.Rows) (storedSourceDefinition, error) {
+	old, err := accessRows(ctx, tx, st.statement(sourceList), func(row *sql.Rows) (storedSourceDefinition, error) {
 		var v storedSourceDefinition
 		err := row.Scan(&v.name, &v.position, &v.digest)
 		return v, err
@@ -78,10 +86,10 @@ func persistStoredSources(ctx context.Context, tx *sql.Tx, st *sqlAuthStore, sou
 			if previous.digest == source.digest && previous.position == source.position {
 				continue
 			}
-			_, err = tx.ExecContext(ctx, st.q("UPDATE "+table+" SET position=?,digest=?,sealed_source=? WHERE source_name=?"),
+			_, err = st.statement(sourceUpdate).Exec(ctx, tx,
 				source.position, source.digest, source.sealed, source.name)
 		} else {
-			_, err = tx.ExecContext(ctx, st.q("INSERT INTO "+table+"(source_name,position,digest,sealed_source) VALUES (?,?,?,?)"),
+			_, err = st.statement(sourceInsert).Exec(ctx, tx,
 				source.name, source.position, source.digest, source.sealed)
 		}
 		if err != nil {
@@ -89,7 +97,7 @@ func persistStoredSources(ctx context.Context, tx *sql.Tx, st *sqlAuthStore, sou
 		}
 	}
 	for name := range byName {
-		if _, err := tx.ExecContext(ctx, st.q("DELETE FROM "+table+" WHERE source_name=?"), name); err != nil {
+		if _, err := st.statement(sourceDelete).Exec(ctx, tx, name); err != nil {
 			return err
 		}
 	}
@@ -97,9 +105,12 @@ func persistStoredSources(ctx context.Context, tx *sql.Tx, st *sqlAuthStore, sou
 }
 
 func loadStoredSources(ctx context.Context, st *sqlAuthStore, key string, version int64, count int) ([]any, error) {
-	table := artifactTableName(st.dbType, st.schema, storedSourcesTable)
-	rows, err := accessRows(ctx, st.db, st.q(`SELECT s.source_name,s.sealed_source FROM {t} c
-		LEFT JOIN `+table+` s ON 1=1 WHERE c.kind=? AND c.id=? AND c.version=? ORDER BY s.position`),
+	rows, err := accessRows(ctx, st.db, st.gql(`query { auth_sessions(
+    as: c,
+    join: [{table: installation_sources, as: s, kind: left, on: {always: true}}],
+    where: {c: {kind: {eq: $v1}, id: {eq: $v2}, version: {eq: $v3}}},
+    order_by: [{col: "s.position", dir: asc}]
+  ) { source_name(from: s) sealed_source(from: s) } }`),
 		func(row *sql.Rows) ([2]string, error) {
 			var name, secret sql.NullString
 			err := row.Scan(&name, &secret)

@@ -32,12 +32,12 @@ func openAuthStoreReplica(t *testing.T, path string) (*authLoginService, *sql.DB
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { db.Close() }) //nolint:errcheck
-	for _, stmt := range authStoreDDL("sqlite", authStoreTestSchema) {
+	for _, stmt := range testStoreDDL(t, "auth", authStoreTestSchema) {
 		if _, err := db.Exec(stmt); err != nil {
 			t.Fatalf("ddl: %v", err)
 		}
 	}
-	if err := migrateAuthStoreSchema(context.Background(), db, "sqlite", authStoreTestSchema); err != nil {
+	if err := migrateStore(context.Background(), db, "sqlite", authStoreTestSchema, "auth"); err != nil {
 		t.Fatalf("migrate: %v", err)
 	}
 	a := newStubAuthLogin(t)

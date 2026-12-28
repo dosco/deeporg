@@ -3,8 +3,9 @@ package serv
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"slices"
+
+	"github.com/dosco/graphjin/core/v4/gql"
 )
 
 // General advice has no executable payload. Calculations instead use the
@@ -32,13 +33,11 @@ type decisionRule struct {
 
 func (s *graphjinService) readGuidance(ctx context.Context, ns, team, key string) (map[string]decisionRule, error) {
 	scope := metricTeamScope(ctx, ns, team)
-	vars := map[string]any{"scope": scope}
-	args := `where:{team_scope:{eq:$scope}}`
+	query := s.storeQuery("review_rules", "id team_scope version document").Where(gql.Eq("team_scope", scope))
 	if key != "" {
-		args = `where:{team_scope:{eq:$scope},id:{eq:$key}}`
-		vars["key"] = key
+		query = query.Where(gql.Eq("id", key))
 	}
-	rows, err := s.internalStoreAllRows(ctx, "review_rules", args, "id team_scope version document", vars)
+	rows, err := s.internalStoreAllRows(ctx, query)
 	if err != nil {
 		return nil, err
 	}
@@ -62,8 +61,6 @@ func (s *graphjinService) saveGuidance(ctx context.Context, ns, team string, r *
 	if !ok || !slices.Contains(s.metricPublishingTeams(ctx), team) {
 		return errReviewAccess
 	}
-	table := artifactTableName(kind, s.conf().Core.EffectiveArtifactsConfig().Schema, "review_rules")
-	arg := func(i int) string { return taskVerifySQLPlaceholder(kind, i) }
 	scope := metricTeamScope(ctx, ns, team)
 	doc, err := json.Marshal(r)
 	if err != nil {
@@ -71,8 +68,9 @@ func (s *graphjinService) saveGuidance(ctx context.Context, ns, team string, r *
 	}
 	version := taskRandomHex()
 	if r.version == "" {
-		q := fmt.Sprintf("INSERT INTO %s (id,team_scope,version,document) VALUES (%s,%s,%s,%s)", table, arg(1), arg(2), arg(3), arg(4))
-		if _, err = s.internalStoreExec(ctx, db, kind, q, r.Key, scope, version, string(doc)); err != nil {
+		if err = s.insertStoreRow(ctx, "review_rules", map[string]any{
+			"id": r.Key, "team_scope": scope, "version": version, "document": string(doc),
+		}); err != nil {
 			if existing, e := s.readGuidance(ctx, ns, team, r.Key); e == nil && len(existing) > 0 {
 				return errReviewStale
 			}
@@ -81,7 +79,10 @@ func (s *graphjinService) saveGuidance(ctx context.Context, ns, team string, r *
 		r.version = version
 		return nil
 	}
-	q := fmt.Sprintf("UPDATE %s SET version=%s, document=%s WHERE id=%s AND team_scope=%s AND version=%s", table, arg(1), arg(2), arg(3), arg(4), arg(5))
+	q := `mutation { review_rules(
+    where: {id: {eq: $v3}, team_scope: {eq: $v4}, version: {eq: $v5}},
+    update: {version: $v1, document: $v2}
+  ) { affected_rows } }`
 	res, err := s.internalStoreExec(ctx, db, kind, q, version, string(doc), r.Key, scope, r.version)
 	if err != nil {
 		return err

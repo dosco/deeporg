@@ -17,6 +17,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/dosco/graphjin/core/v4"
+	"github.com/dosco/graphjin/core/v4/gql"
 )
 
 const (
@@ -465,7 +466,7 @@ func (h taskControlPlane) insertTaskVerificationEntry(ctx context.Context, task 
 		"account_id": stringMapValue(task, "account_id"), "owner_id": stringMapValue(task, "owner_id"),
 		"created_at": now, "updated_at": now,
 	}
-	if _, err := h.service.internalStoreMutationRows(ctx, "task_entries", `insert: $input`, taskEntryStoreFields, map[string]any{"input": input}); err != nil {
+	if _, err := h.service.internalStoreRows(ctx, h.service.storeQuery("task_entries", taskEntryStoreFields).Insert(input)); err != nil {
 		if existing, readErr := h.service.internalTaskEntryStoreRow(ctx, id); readErr == nil && existing != nil {
 			return false, nil
 		}
@@ -519,11 +520,12 @@ func (s *graphjinService) sweepTaskVerifications(ctx context.Context, now time.T
 	if _, _, _, _, ok := s.taskDB(); !ok {
 		return 0, nil
 	}
-	pending, err := s.internalStoreAllRows(ctx, "tasks", `where: { verify_status: { eq: "pending" } }`, taskStoreFields, nil)
+	pending, err := s.internalStoreAllRows(ctx, s.storeQuery("tasks", taskStoreFields).Where(gql.Eq("verify_status", "pending")))
 	if err != nil {
 		return 0, err
 	}
-	claimed, err := s.internalStoreAllRows(ctx, "tasks", `where: { verify_status: { like: "claimed:%" } }`, taskStoreFields, nil)
+	claimed, err := s.internalStoreAllRows(ctx, s.storeQuery("tasks", taskStoreFields).
+		Where(gql.Like("verify_status", "claimed:%")))
 	if err != nil {
 		return 0, err
 	}
@@ -583,7 +585,7 @@ func (s *graphjinService) sweepTaskVerifications(ctx context.Context, now time.T
 }
 
 func (s *graphjinService) claimTaskVerification(ctx context.Context, row map[string]any, now time.Time) (map[string]any, string, error) {
-	db, dbType, tasks, _, ok := s.taskDB()
+	db, dbType, _, _, ok := s.taskDB()
 	if !ok {
 		return nil, "", nil
 	}
@@ -591,18 +593,13 @@ func (s *graphjinService) claimTaskVerification(ctx context.Context, row map[str
 	previous := stringMapValue(row, "verify_status")
 	claimStatus := "claimed:" + hashString(fmt.Sprintf("%s:%d", id, time.Now().UnixNano()))
 	nowText := now.Format(time.RFC3339Nano)
-	// This is the deliberately narrow runtime direct-SQL exception for the
-	// task store. The internal GraphQL mutation API cannot expose affected-row
-	// count atomically, and a read-back-only nonce can be overwritten by a
-	// concurrent SQLite writer after both replicas believe they won.
+	// The claim must match one row in the same statement that changes its status.
 	args := []any{claimStatus, nowText, id, previous}
-	query := fmt.Sprintf("UPDATE %s SET %s = %s, %s = %s WHERE %s = %s AND %s = %s",
-		tasks,
-		quoteStoreIdent(dbType, "verify_status"), taskVerifySQLPlaceholder(dbType, 1),
-		quoteStoreIdent(dbType, "updated_at"), taskVerifySQLPlaceholder(dbType, 2),
-		quoteStoreIdent(dbType, "id"), taskVerifySQLPlaceholder(dbType, 3),
-		quoteStoreIdent(dbType, "verify_status"), taskVerifySQLPlaceholder(dbType, 4))
-	res, err := db.ExecContext(ctx, query, args...)
+	query := `mutation { tasks(
+    where: {id: {eq: $v3}, verify_status: {eq: $v4}},
+    update: {verify_status: $v1, updated_at: $v2}
+  ) { affected_rows } }`
+	res, err := s.internalStoreExec(ctx, db, dbType, query, args...)
 	if err != nil {
 		return nil, "", err
 	}
@@ -641,22 +638,15 @@ func (s *graphjinService) completeTaskVerification(ctx context.Context, task map
 		closedAt = nowText
 		outcome = stringMapValue(task, "outcome")
 	}
-	db, dbType, tasks, _, ok := s.taskDB()
+	db, dbType, _, _, ok := s.taskDB()
 	if !ok {
 		return nil
 	}
-	query := fmt.Sprintf("UPDATE %s SET %s = %s, %s = %s, %s = %s, %s = NULL, %s = %s, %s = %s, %s = %s WHERE %s = %s AND %s = %s",
-		tasks,
-		quoteStoreIdent(dbType, "status"), taskVerifySQLPlaceholder(dbType, 1),
-		quoteStoreIdent(dbType, "outcome"), taskVerifySQLPlaceholder(dbType, 2),
-		quoteStoreIdent(dbType, "verify_status"), taskVerifySQLPlaceholder(dbType, 3),
-		quoteStoreIdent(dbType, "verify_after"),
-		quoteStoreIdent(dbType, "last_entry_at"), taskVerifySQLPlaceholder(dbType, 4),
-		quoteStoreIdent(dbType, "updated_at"), taskVerifySQLPlaceholder(dbType, 5),
-		quoteStoreIdent(dbType, "closed_at"), taskVerifySQLPlaceholder(dbType, 6),
-		quoteStoreIdent(dbType, "id"), taskVerifySQLPlaceholder(dbType, 7),
-		quoteStoreIdent(dbType, "verify_status"), taskVerifySQLPlaceholder(dbType, 8))
-	res, err := db.ExecContext(ctx, query, status, outcome, verifyStatus, nowText, nowText, closedAt, stringMapValue(task, "id"), claimStatus)
+	query := `mutation { tasks(
+    where: {id: {eq: $v7}, verify_status: {eq: $v8}},
+    update: {status: $v1, outcome: $v2, verify_status: $v3, verify_after: null, last_entry_at: $v4, updated_at: $v5, closed_at: $v6}
+  ) { affected_rows } }`
+	res, err := s.internalStoreExec(ctx, db, dbType, query, status, outcome, verifyStatus, nowText, nowText, closedAt, stringMapValue(task, "id"), claimStatus)
 	if err != nil {
 		return err
 	}
@@ -695,11 +685,4 @@ func (s *graphjinService) notifyTaskVerification(ctx context.Context, task map[s
 	}
 	n.Body = truncateUTF8(goal, 600)
 	s.notify(ctx, n)
-}
-
-func taskVerifySQLPlaceholder(dbType string, position int) string {
-	if dbType == "postgres" || dbType == "" {
-		return "$" + strconv.Itoa(position)
-	}
-	return "?"
 }

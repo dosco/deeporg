@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/dosco/graphjin/core/v4"
+	"github.com/dosco/graphjin/core/v4/gql"
 )
 
 const artifactsRootTable = "gj_artifacts"
@@ -183,25 +184,22 @@ func (h artifactControlPlane) dbArtifactRows(ctx context.Context) ([]map[string]
 		return nil, nil
 	}
 	admin := s.identityRoleIsAdmin(ctx)
-	where := `where: { owner_id: { eq: $owner_id } }`
-	vars := map[string]any{"owner_id": userID}
+	query := s.storeQuery("artifacts", artifactStoreFields)
+	owner := gql.Eq("owner_id", userID)
+	shared := gql.Eq("visibility", "account")
 	if s.workspaceDirectory != nil {
-		where = `where: { account_id: { eq: $work_account } }`
-		vars = map[string]any{"work_account": workAccountID(ctx)}
+		query = query.Where(gql.Eq("account_id", workAccountID(ctx)))
 		if !admin {
-			where = `where: { account_id: { eq: $work_account }, or: [{ owner_id: { eq: $owner_id } }, { visibility: { eq: "account" } }] }`
-			vars["owner_id"] = userID
+			query = query.Where(gql.Or(owner, shared))
 		}
-	} else if admin {
-		where = ""
-		vars = nil
-	} else if accountID := workAccountID(ctx); accountID != "" {
-		where = `where: { or: [{ owner_id: { eq: $owner_id } }, { and: [{ visibility: { eq: "account" } }, { account_id: { eq: $account_id } }] }, { and: [{ visibility: { eq: "account" } }, { account_id: { eq: "" } }] }] }`
-		vars["account_id"] = accountID
-	} else {
-		where = `where: { or: [{ owner_id: { eq: $owner_id } }, { and: [{ visibility: { eq: "account" } }, { account_id: { eq: "" } }] }] }`
+	} else if !admin {
+		account := gql.Eq("account_id", "")
+		if id := workAccountID(ctx); id != "" {
+			account = gql.Or(account, gql.Eq("account_id", id))
+		}
+		query = query.Where(gql.Or(owner, gql.And(shared, account)))
 	}
-	rows, err := s.internalStoreAllRows(ctx, "artifacts", where, artifactStoreFields, vars)
+	rows, err := s.internalStoreAllRows(ctx, query)
 	if err != nil {
 		return nil, err
 	}
@@ -237,7 +235,7 @@ func (h artifactControlPlane) dbArtifactRowsForProjection(ctx context.Context) (
 	if _, _, _, ok := s.artifactDB(); !ok {
 		return nil, nil
 	}
-	rows, err := s.internalStoreAllRows(ctx, "artifacts", "", artifactStoreFields, nil)
+	rows, err := s.internalStoreAllRows(ctx, s.storeQuery("artifacts", artifactStoreFields))
 	if err != nil {
 		return nil, err
 	}
@@ -368,12 +366,12 @@ func (h artifactControlPlane) upsertArtifact(ctx context.Context, root core.Mana
 	}
 	var rows []map[string]any
 	if existing == nil {
-		rows, err = s.internalStoreMutationRows(ctx, "artifacts", `insert: $input`, artifactStoreFields, map[string]any{"input": input})
+		rows, err = s.internalStoreRows(ctx, s.storeQuery("artifacts", artifactStoreFields).Insert(input))
 	} else {
 		update := cloneMap(input)
 		delete(update, "id")
 		delete(update, "created_at")
-		rows, err = s.internalStoreMutationRows(ctx, "artifacts", `where: { id: { eq: $id } }, update: $input`, artifactStoreFields, map[string]any{"id": id, "input": update})
+		rows, err = s.internalStoreRows(ctx, s.storeQuery("artifacts", artifactStoreFields).Where(gql.Eq("id", id)).Update(update))
 	}
 	if err != nil {
 		return nil, err
@@ -446,7 +444,7 @@ func (h artifactControlPlane) deleteArtifact(ctx context.Context, root core.Mana
 		})
 		return nil, err
 	}
-	if _, err := s.internalStoreMutationRows(ctx, "artifacts", `where: { id: { eq: $id } }, delete: true`, `id`, map[string]any{"id": id}); err != nil {
+	if _, err := s.internalStoreRows(ctx, s.storeQuery("artifacts", "id").Where(gql.Eq("id", id)).Delete()); err != nil {
 		return nil, err
 	}
 	if err := s.bumpArtifactRevision(ctx, "artifacts"); err != nil {
@@ -457,7 +455,7 @@ func (h artifactControlPlane) deleteArtifact(ctx context.Context, root core.Mana
 }
 
 func (s *graphjinService) internalArtifactStoreRow(ctx context.Context, id string) (map[string]any, error) {
-	rows, err := s.internalStoreRows(ctx, "artifacts", `where: { id: { eq: $id } }`, artifactStoreFields, map[string]any{"id": id})
+	rows, err := s.internalStoreRows(ctx, s.storeQuery("artifacts", artifactStoreFields).Where(gql.Eq("id", id)))
 	if err != nil || len(rows) == 0 {
 		return nil, err
 	}
@@ -500,131 +498,31 @@ func (s *graphjinService) ensureStoreTables() error {
 	if !ok {
 		return fmt.Errorf("artifact store database is not configured")
 	}
-	// Another copy may be starting on the same store at this moment.
-	unlock, err := lockStoreTables(context.Background(), db, dbType)
-	if err != nil {
-		return err
-	}
-	defer unlock()
 	schema := s.conf().Core.EffectiveArtifactsConfig().Schema
-	if err := ensureStoreSchema(context.Background(), db, dbType, schema); err != nil {
-		return fmt.Errorf("create artifact store schema: %w", err)
-	}
-	for _, stmt := range artifactDDL(dbType, schema) {
-		if _, err := db.ExecContext(context.Background(), stmt); err != nil {
-			return err
-		}
-	}
-	if _, err := db.ExecContext(context.Background(), "CREATE TABLE IF NOT EXISTS "+artifactTableName(dbType, schema, profileDefaultsTable)+
-		" (id VARCHAR(64) PRIMARY KEY, profile_id VARCHAR(191) NOT NULL)"); err != nil {
-		return fmt.Errorf("create bot defaults: %w", err)
-	}
-	if _, err := db.ExecContext(context.Background(), "CREATE TABLE IF NOT EXISTS "+artifactTableName(dbType, schema, botMemoryTable)+
-		" (account_id VARCHAR(191) NOT NULL, owner_id VARCHAR(191) NOT NULL, bot_id VARCHAR(128) NOT NULL, id VARCHAR(64) NOT NULL, content TEXT NOT NULL, updated_at VARCHAR(40) NOT NULL, PRIMARY KEY (account_id,owner_id,bot_id,id))"); err != nil {
-		return fmt.Errorf("create bot memory: %w", err)
-	}
-	// A choice and its regression cases change in the same atomic row.
-	// Personal rules must never appear in the shared artifact projection.
-	metrics := artifactTableName(dbType, schema, "personal_metrics")
-	if _, err := db.ExecContext(context.Background(), "CREATE TABLE IF NOT EXISTS "+metrics+
-		" (id VARCHAR(64) PRIMARY KEY, version VARCHAR(64) NOT NULL, document TEXT NOT NULL)"); err != nil {
-		return fmt.Errorf("create personal metrics: %w", err)
-	}
-	for _, stmt := range metricContributionDDL(dbType, schema) {
-		if _, err := db.ExecContext(context.Background(), stmt); err != nil {
-			return fmt.Errorf("create metric contributions: %w", err)
-		}
-	}
-	// Receipts deliberately survive thread deletion. They hold only hashes and
-	// timestamps so a repeated delivery cannot replay a forgotten checkpoint.
-	if _, err := db.ExecContext(context.Background(), "CREATE TABLE IF NOT EXISTS "+artifactTableName(dbType, schema, "workflow_receipts")+
-		" (id VARCHAR(64) PRIMARY KEY, fingerprint VARCHAR(64) NOT NULL, state VARCHAR(16) NOT NULL, started_at VARCHAR(40) NOT NULL, finished_at VARCHAR(40), result_hash VARCHAR(64))"); err != nil {
-		return fmt.Errorf("create workflow receipts: %w", err)
-	}
-	if _, err := db.ExecContext(context.Background(), "CREATE TABLE IF NOT EXISTS "+artifactTableName(dbType, schema, "review_rules")+
-		" (id VARCHAR(64) PRIMARY KEY, team_scope VARCHAR(64) NOT NULL, version VARCHAR(64) NOT NULL, document TEXT NOT NULL)"); err != nil {
-		return fmt.Errorf("create review rules: %w", err)
-	}
-	for _, stmt := range workMetricDDL(dbType, schema) {
-		if _, err := db.ExecContext(context.Background(), stmt); err != nil {
-			return fmt.Errorf("create work metric links: %w", err)
-		}
-	}
-	for _, stmt := range humanReviewDDL(dbType, schema) {
-		if _, err := db.ExecContext(context.Background(), stmt); err != nil {
-			return fmt.Errorf("create human reviews: %w", err)
-		}
-	}
-	for _, stmt := range metricPublicationDDL(dbType, schema) {
-		if _, err := db.ExecContext(context.Background(), stmt); err != nil {
-			return fmt.Errorf("create team metric publications: %w", err)
-		}
-	}
+	ctx := context.Background()
+	groups := []string{"artifacts"}
 	if s.watchesEnabled() {
-		for _, stmt := range watchDDL(dbType, s.conf().Core.EffectiveArtifactsConfig().Schema) {
-			if _, err := db.ExecContext(context.Background(), stmt); err != nil {
-				return err
-			}
-		}
-		if err := s.migrateWatchSchema(context.Background(), db, dbType, s.conf().Core.EffectiveArtifactsConfig().Schema); err != nil {
-			return err
-		}
+		groups = append(groups, "watches")
 	}
 	if s.tasksEnabled() {
-		for _, stmt := range taskDDL(dbType, s.conf().Core.EffectiveArtifactsConfig().Schema) {
-			if _, err := db.ExecContext(context.Background(), stmt); err != nil {
-				return err
-			}
-		}
-		if err := s.migrateTaskSchema(context.Background(), db, dbType, s.conf().Core.EffectiveArtifactsConfig().Schema); err != nil {
-			return err
-		}
-	}
-	if s.threadsEnabled() {
-		for _, stmt := range threadDDL(dbType, s.conf().Core.EffectiveArtifactsConfig().Schema) {
-			if _, err := db.ExecContext(context.Background(), stmt); err != nil {
-				return err
-			}
-		}
-		if err := migrateThreadSchema(context.Background(), db, dbType, s.conf().Core.EffectiveArtifactsConfig().Schema); err != nil {
-			return err
-		}
+		groups = append(groups, "tasks")
 	}
 	if s.approvalsEnabled() {
-		for _, stmt := range approvalDDL(dbType, s.conf().Core.EffectiveArtifactsConfig().Schema) {
-			if _, err := db.ExecContext(context.Background(), stmt); err != nil {
-				return err
-			}
-		}
-		if err := migrateApprovalSchema(context.Background(), db, dbType, s.conf().Core.EffectiveArtifactsConfig().Schema); err != nil {
-			return err
-		}
+		groups = append(groups, "approvals")
 	}
 	if s.notificationsEnabled() {
-		for _, stmt := range notificationDDL(dbType, s.conf().Core.EffectiveArtifactsConfig().Schema) {
-			if _, err := db.ExecContext(context.Background(), stmt); err != nil {
-				return err
-			}
-		}
+		groups = append(groups, "notifications")
 	}
 	if s.budgetsEnabled() {
-		for _, stmt := range usageDDL(dbType, s.conf().Core.EffectiveArtifactsConfig().Schema) {
-			if _, err := db.ExecContext(context.Background(), stmt); err != nil {
-				return err
-			}
-		}
+		groups = append(groups, "usage")
 	}
 	if s.keyedStoreInUse() {
-		for _, stmt := range authStoreDDL(dbType, s.conf().Core.EffectiveArtifactsConfig().Schema) {
-			if _, err := db.ExecContext(context.Background(), stmt); err != nil {
-				return err
-			}
-		}
-		if err := migrateAuthStoreSchema(context.Background(), db, dbType, s.conf().Core.EffectiveArtifactsConfig().Schema); err != nil {
-			return err
-		}
+		groups = append(groups, "auth")
 	}
-	return s.migrateArtifactSchema(context.Background(), db, dbType, s.conf().Core.EffectiveArtifactsConfig().Schema)
+	if s.threadsEnabled() {
+		groups = append(groups, "threads")
+	}
+	return migrateStore(ctx, db, dbType, schema, groups...)
 }
 
 func (s *graphjinService) artifactDB() (*sql.DB, string, string, bool) {
@@ -650,249 +548,6 @@ func (s *graphjinService) artifactDB() (*sql.DB, string, string, bool) {
 		dbType = "postgres"
 	}
 	return db, dbType, artifactTableName(dbType, cfg.Schema, "artifacts"), true
-}
-
-func artifactDDL(dbType, schema string) []string {
-	table := artifactTableName(dbType, schema, "artifacts")
-	revisions := artifactTableName(dbType, schema, "revisions")
-	switch dbType {
-	case "postgres", "":
-		return []string{
-			fmt.Sprintf(`CREATE TABLE IF NOT EXISTS %s (
-id TEXT PRIMARY KEY,
-name TEXT NOT NULL,
-kind TEXT NOT NULL,
-path TEXT NOT NULL DEFAULT '',
-source TEXT NOT NULL DEFAULT 'database',
-visibility TEXT NOT NULL DEFAULT 'user',
-read_only BOOLEAN NOT NULL DEFAULT FALSE,
-account_id TEXT NOT NULL DEFAULT '',
-owner_id TEXT NOT NULL DEFAULT '',
-content TEXT NOT NULL DEFAULT '',
-content_json JSONB,
-metadata_json JSONB,
-content_hash TEXT NOT NULL DEFAULT '',
-status TEXT NOT NULL DEFAULT 'approved',
-target_ref TEXT NOT NULL DEFAULT '',
-tier TEXT NOT NULL DEFAULT '',
-catalog_revision TEXT NOT NULL DEFAULT '',
-task_id TEXT NOT NULL DEFAULT '',
-approved_by TEXT NOT NULL DEFAULT '',
-approved_at TEXT NOT NULL DEFAULT '',
-revision BIGINT NOT NULL DEFAULT 1,
-created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-)`, table),
-			fmt.Sprintf(`CREATE TABLE IF NOT EXISTS %s (
-domain TEXT PRIMARY KEY,
-revision BIGINT NOT NULL DEFAULT 0,
-updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-)`, revisions),
-		}
-	case "mysql", "mariadb":
-		return []string{
-			fmt.Sprintf(`CREATE TABLE IF NOT EXISTS %s (
-id VARCHAR(191) PRIMARY KEY,
-name VARCHAR(255) NOT NULL,
-kind VARCHAR(64) NOT NULL,
-path VARCHAR(1024) NOT NULL DEFAULT '',
-source VARCHAR(64) NOT NULL DEFAULT 'database',
-visibility VARCHAR(32) NOT NULL DEFAULT 'user',
-read_only BOOLEAN NOT NULL DEFAULT FALSE,
-account_id VARCHAR(191) NOT NULL DEFAULT '',
-owner_id VARCHAR(191) NOT NULL DEFAULT '',
-content LONGTEXT NOT NULL,
-content_json LONGTEXT,
-metadata_json LONGTEXT,
-content_hash VARCHAR(128) NOT NULL DEFAULT '',
-status VARCHAR(32) NOT NULL DEFAULT 'approved',
-target_ref VARCHAR(1024) NOT NULL DEFAULT '',
-tier VARCHAR(32) NOT NULL DEFAULT '',
-catalog_revision VARCHAR(191) NOT NULL DEFAULT '',
-task_id VARCHAR(191) NOT NULL DEFAULT '',
-approved_by VARCHAR(191) NOT NULL DEFAULT '',
-approved_at VARCHAR(64) NOT NULL DEFAULT '',
-revision BIGINT NOT NULL DEFAULT 1,
-created_at VARCHAR(64) NOT NULL DEFAULT '',
-updated_at VARCHAR(64) NOT NULL DEFAULT '',
-KEY idx_graphjin_artifacts_annotation_target (kind, target_ref(191), tier),
-KEY idx_graphjin_artifacts_annotation_owner (owner_id, kind, tier)
-) DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci`, table),
-			fmt.Sprintf(`CREATE TABLE IF NOT EXISTS %s (
-domain VARCHAR(64) PRIMARY KEY,
-revision BIGINT NOT NULL DEFAULT 0,
-updated_at VARCHAR(64) NOT NULL DEFAULT ''
-) DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci`, revisions),
-		}
-	default:
-		return []string{
-			fmt.Sprintf(`CREATE TABLE IF NOT EXISTS %s (
-id TEXT PRIMARY KEY,
-name TEXT NOT NULL,
-kind TEXT NOT NULL,
-path TEXT NOT NULL DEFAULT '',
-source TEXT NOT NULL DEFAULT 'database',
-visibility TEXT NOT NULL DEFAULT 'user',
-read_only BOOLEAN NOT NULL DEFAULT 0,
-account_id TEXT NOT NULL DEFAULT '',
-owner_id TEXT NOT NULL DEFAULT '',
-content TEXT NOT NULL DEFAULT '',
-content_json TEXT,
-metadata_json TEXT,
-content_hash TEXT NOT NULL DEFAULT '',
-status TEXT NOT NULL DEFAULT 'approved',
-target_ref TEXT NOT NULL DEFAULT '',
-tier TEXT NOT NULL DEFAULT '',
-catalog_revision TEXT NOT NULL DEFAULT '',
-task_id TEXT NOT NULL DEFAULT '',
-approved_by TEXT NOT NULL DEFAULT '',
-approved_at TEXT NOT NULL DEFAULT '',
-revision INTEGER NOT NULL DEFAULT 1,
-created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-)`, table),
-			fmt.Sprintf(`CREATE TABLE IF NOT EXISTS %s (
-domain TEXT PRIMARY KEY,
-revision INTEGER NOT NULL DEFAULT 0,
-updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-)`, revisions),
-		}
-	}
-}
-
-func artifactMigrationDDL(dbType, schema string) []string {
-	if dbType != "postgres" && dbType != "" {
-		return nil
-	}
-	table := artifactTableName(dbType, schema, "artifacts")
-	return []string{
-		fmt.Sprintf(`ALTER TABLE %s ADD COLUMN IF NOT EXISTS content_hash TEXT NOT NULL DEFAULT ''`, table),
-		fmt.Sprintf(`ALTER TABLE %s ADD COLUMN IF NOT EXISTS status TEXT NOT NULL DEFAULT 'approved'`, table),
-		fmt.Sprintf(`ALTER TABLE %s ADD COLUMN IF NOT EXISTS target_ref TEXT NOT NULL DEFAULT ''`, table),
-		fmt.Sprintf(`ALTER TABLE %s ADD COLUMN IF NOT EXISTS tier TEXT NOT NULL DEFAULT ''`, table),
-		fmt.Sprintf(`ALTER TABLE %s ADD COLUMN IF NOT EXISTS catalog_revision TEXT NOT NULL DEFAULT ''`, table),
-		fmt.Sprintf(`ALTER TABLE %s ADD COLUMN IF NOT EXISTS task_id TEXT NOT NULL DEFAULT ''`, table),
-		fmt.Sprintf(`ALTER TABLE %s ADD COLUMN IF NOT EXISTS approved_by TEXT NOT NULL DEFAULT ''`, table),
-		fmt.Sprintf(`ALTER TABLE %s ADD COLUMN IF NOT EXISTS approved_at TEXT NOT NULL DEFAULT ''`, table),
-		fmt.Sprintf(`CREATE INDEX IF NOT EXISTS %s ON %s (kind, target_ref, tier)`, quotePGIdent("idx_graphjin_artifacts_annotation_target"), table),
-		fmt.Sprintf(`CREATE INDEX IF NOT EXISTS %s ON %s (owner_id, kind, tier)`, quotePGIdent("idx_graphjin_artifacts_annotation_owner"), table),
-	}
-}
-
-func (s *graphjinService) migrateArtifactSchema(ctx context.Context, db *sql.DB, dbType, schema string) error {
-	for _, stmt := range artifactMigrationDDL(dbType, schema) {
-		if _, err := db.ExecContext(ctx, stmt); err != nil {
-			return err
-		}
-	}
-	if dbType == "postgres" || dbType == "" {
-		return nil
-	}
-	table := artifactTableName(dbType, schema, "artifacts")
-	columns := []struct{ name, definition string }{
-		{"content_hash", "TEXT NOT NULL DEFAULT ''"},
-		{"status", "TEXT NOT NULL DEFAULT 'approved'"},
-		{"target_ref", "TEXT NOT NULL DEFAULT ''"},
-		{"tier", "TEXT NOT NULL DEFAULT ''"},
-		{"catalog_revision", "TEXT NOT NULL DEFAULT ''"},
-		{"task_id", "TEXT NOT NULL DEFAULT ''"},
-		{"approved_by", "TEXT NOT NULL DEFAULT ''"},
-		{"approved_at", "TEXT NOT NULL DEFAULT ''"},
-	}
-	if dbType == "mysql" || dbType == "mariadb" {
-		columns = []struct{ name, definition string }{
-			{"content_hash", "VARCHAR(128) NOT NULL DEFAULT ''"},
-			{"status", "VARCHAR(32) NOT NULL DEFAULT 'approved'"},
-			{"target_ref", "VARCHAR(1024) NOT NULL DEFAULT ''"},
-			{"tier", "VARCHAR(32) NOT NULL DEFAULT ''"},
-			{"catalog_revision", "VARCHAR(191) NOT NULL DEFAULT ''"},
-			{"task_id", "VARCHAR(191) NOT NULL DEFAULT ''"},
-			{"approved_by", "VARCHAR(191) NOT NULL DEFAULT ''"},
-			{"approved_at", "VARCHAR(64) NOT NULL DEFAULT ''"},
-		}
-	}
-	for _, column := range columns {
-		if err := ensureSQLColumn(ctx, db, dbType, table, column.name, column.definition); err != nil {
-			return err
-		}
-	}
-	return ensureArtifactAnnotationIndexes(ctx, db, dbType, table)
-}
-
-func ensureArtifactAnnotationIndexes(ctx context.Context, db *sql.DB, dbType, table string) error {
-	indexes := []struct {
-		name    string
-		columns string
-	}{
-		{"idx_graphjin_artifacts_annotation_target", "kind, target_ref, tier"},
-		{"idx_graphjin_artifacts_annotation_owner", "owner_id, kind, tier"},
-	}
-	for _, index := range indexes {
-		if dbType == "mysql" || dbType == "mariadb" {
-			rows, err := db.QueryContext(ctx, fmt.Sprintf("SHOW INDEX FROM %s WHERE Key_name = '%s'", table, index.name))
-			if err == nil {
-				exists := rows.Next()
-				_ = rows.Close()
-				if exists {
-					continue
-				}
-			}
-			columns := index.columns
-			if strings.Contains(columns, "target_ref") {
-				columns = "kind, target_ref(191), tier"
-			}
-			if _, err := db.ExecContext(ctx, fmt.Sprintf("CREATE INDEX %s ON %s (%s)", quoteStoreIdent(dbType, index.name), table, columns)); err != nil {
-				return err
-			}
-			continue
-		}
-		if _, err := db.ExecContext(ctx, fmt.Sprintf("CREATE INDEX IF NOT EXISTS %s ON %s (%s)", quoteStoreIdent(dbType, index.name), table, index.columns)); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-func ensureSQLColumn(ctx context.Context, db *sql.DB, dbType, table, column, definition string) error {
-	if dbType == "sqlite" {
-		exists, err := sqliteColumnExists(ctx, db, table, column)
-		if err != nil {
-			return err
-		}
-		if exists {
-			return nil
-		}
-	} else {
-		q := fmt.Sprintf("SELECT %s FROM %s WHERE 1 = 0", quoteStoreIdent(dbType, column), table)
-		rows, err := db.QueryContext(ctx, q)
-		if err == nil {
-			rows.Close() // nolint:errcheck
-			return nil
-		}
-	}
-	_, err := db.ExecContext(ctx, fmt.Sprintf("ALTER TABLE %s ADD COLUMN %s %s", table, quoteStoreIdent(dbType, column), definition))
-	return err
-}
-
-func sqliteColumnExists(ctx context.Context, db *sql.DB, table, column string) (bool, error) {
-	rows, err := db.QueryContext(ctx, fmt.Sprintf("PRAGMA table_info(%s)", table))
-	if err != nil {
-		return false, err
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var cid int
-		var name, typ string
-		var notNull, pk int
-		var defaultValue sql.NullString
-		if err := rows.Scan(&cid, &name, &typ, &notNull, &defaultValue, &pk); err != nil {
-			return false, err
-		}
-		if strings.EqualFold(name, column) {
-			return true, nil
-		}
-	}
-	return false, rows.Err()
 }
 
 func artifactTableName(dbType, schema, table string) string {
@@ -955,13 +610,8 @@ func (h artifactControlPlane) enforceArtifactOwnerLimit(ctx context.Context, own
 		return nil
 	}
 	kinds := []any{artifactKindSavedQuery, artifactKindFragment, artifactKindWorkflow}
-	rows, err := h.service.internalStoreAllRows(
-		ctx,
-		"artifacts",
-		`where: { kind: { in: $kinds }, owner_id: { eq: $owner_id } }`,
-		`id`,
-		map[string]any{"kinds": kinds, "owner_id": ownerID},
-	)
+	rows, err := h.service.internalStoreAllRows(ctx, h.service.storeQuery("artifacts", "id").
+		Where(gql.In("kind", kinds), gql.Eq("owner_id", ownerID)))
 	if err != nil {
 		return err
 	}
@@ -1017,9 +667,7 @@ func artifactStatus(status string) string {
 // bumpArtifactRevision moves a domain's revision on by one.
 //
 // Several replicas bump the same domain at the same moment, so the increment
-// is one statement that the database applies atomically. Direct SQL for the
-// same reason as claimTaskVerification: the internal GraphQL mutation API
-// cannot add to a column or report the affected-row count. Reading the
+// is one statement that the database applies atomically. Reading the
 // revision and writing it back let two replicas both insert a domain's first
 // row, and the second failed on the primary key; it also let a slow replica
 // write an older number over a newer one.
@@ -1035,10 +683,6 @@ func (s *graphjinService) bumpArtifactRevision(ctx context.Context, domain strin
 	if domain == "" {
 		domain = "artifacts"
 	}
-	revisions := artifactTableName(dbType, s.conf().Core.EffectiveArtifactsConfig().Schema, "revisions")
-	domainCol := quoteStoreIdent(dbType, "domain")
-	revisionCol := quoteStoreIdent(dbType, "revision")
-	updatedAtCol := quoteStoreIdent(dbType, "updated_at")
 	now := time.Now().UTC()
 	var updatedAt any = now.Format(time.RFC3339)
 	if dbType == "postgres" || dbType == "" {
@@ -1046,10 +690,7 @@ func (s *graphjinService) bumpArtifactRevision(ctx context.Context, domain strin
 	}
 	increment := func() (bool, error) {
 		res, err := s.internalStoreExec(ctx, db, dbType,
-			fmt.Sprintf("UPDATE %s SET %s = %s + 1, %s = %s WHERE %s = %s",
-				revisions, revisionCol, revisionCol,
-				updatedAtCol, taskVerifySQLPlaceholder(dbType, 1),
-				domainCol, taskVerifySQLPlaceholder(dbType, 2)),
+			`mutation { revisions(where:{domain:{eq:$v2}}, update_expr:{revision:{add:[revision,1]}}, update:{updated_at:$v1}) { affected_rows } }`,
 			updatedAt, domain)
 		if err != nil {
 			return false, err
@@ -1062,11 +703,8 @@ func (s *graphjinService) bumpArtifactRevision(ctx context.Context, domain strin
 	}
 	// The domain has no row yet. If another replica inserts it first, this
 	// insert fails on the primary key and the increment applies after all.
-	_, insertErr := s.internalStoreExec(ctx, db, dbType,
-		fmt.Sprintf("INSERT INTO %s (%s, %s, %s) VALUES (%s, 1, %s)",
-			revisions, domainCol, revisionCol, updatedAtCol,
-			taskVerifySQLPlaceholder(dbType, 1), taskVerifySQLPlaceholder(dbType, 2)),
-		domain, updatedAt)
+	_, insertErr := s.internalStoreRows(ctx, s.storeQuery("revisions", "domain").
+		Insert(map[string]any{"domain": domain, "revision": 1, "updated_at": updatedAt}))
 	if insertErr == nil {
 		return nil
 	}

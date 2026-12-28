@@ -89,7 +89,7 @@ func loadStartConfig() (*startConfig, error) {
 		}
 		sc.Store = filepath.Join(home, "store.db")
 	}
-	if !serv.StoreIsPostgres(sc.Store) {
+	if !serv.StoreIsRemote(sc.Store) {
 		dir, err := os.Getwd()
 		if err != nil {
 			return nil, err
@@ -99,7 +99,7 @@ func loadStartConfig() (*startConfig, error) {
 			return nil, err
 		}
 		if sc.Store == dir {
-			return nil, errors.New("DEEPORG_STORE must name a SQLite database or PostgreSQL address")
+			return nil, errors.New("DEEPORG_STORE must name a SQLite file or a PostgreSQL, MySQL or MariaDB URL")
 		}
 	}
 	return sc, nil
@@ -109,7 +109,7 @@ func loadStartConfig() (*startConfig, error) {
 // server opens the store. A store that cannot be written fails there with a
 // database error that says nothing about folders.
 func (sc *startConfig) storeWritable() error {
-	if serv.StoreIsPostgres(sc.Store) {
+	if serv.StoreIsRemote(sc.Store) {
 		// Nothing of the store is on this machine. A database that cannot
 		// be reached or written is reported when it is opened.
 		return nil
@@ -230,22 +230,22 @@ func loopbackHost(host string) bool {
 // store in a database there is no such folder, so the system's temporary
 // folder is used and whatever is kept there is rebuilt when it is missing.
 func (sc *startConfig) localDir() string {
-	if serv.StoreIsPostgres(sc.Store) {
+	if serv.StoreIsRemote(sc.Store) {
 		return filepath.Join(os.TempDir(), "deeporg")
 	}
 	return filepath.Dir(sc.Store)
 }
 
 // startStorePath resolves the store setting. It is a local SQLite file, or
-// the address of a Postgres database, which is returned as it was given.
+// the address of a remote database, which is returned as it was given.
 func startStorePath(store, dir string) (string, error) {
 	store = strings.TrimSpace(store)
 	lower := strings.ToLower(store)
-	if serv.StoreIsPostgres(store) {
+	if serv.StoreIsRemote(store) {
 		return store, nil
 	}
-	if strings.HasPrefix(lower, "mysql://") {
-		return "", errors.New("the store is a local file or a Postgres database; a MySQL store is not supported yet")
+	if strings.Contains(lower, "://") && !strings.HasPrefix(lower, "sqlite://") {
+		return "", errors.New("unsupported installation store scheme")
 	}
 	for _, prefix := range []string{"sqlite://", "sqlite:"} {
 		if strings.HasPrefix(lower, prefix) {
@@ -479,7 +479,7 @@ func existingStartConfig(cmd *cobra.Command) (*startConfig, error) {
 	if err != nil {
 		return nil, err
 	}
-	if !serv.StoreIsPostgres(sc.Store) {
+	if !serv.StoreIsRemote(sc.Store) {
 		if _, err := os.Stat(sc.Store); err != nil {
 			return nil, fmt.Errorf("open DeepORG store: %w", err)
 		}

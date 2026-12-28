@@ -29,7 +29,7 @@ func (s1 *HttpService) workspacePolicyHTTP(ah auth.HandlerFunc) http.Handler {
 		account, scoped := admin.account, !admin.installation
 		dir := s.workspaceDirectory
 		var id int64
-		if err := dir.db.QueryRowContext(ctx, dir.bind(`SELECT id FROM {accounts} WHERE id=?`), account).Scan(&id); err != nil {
+		if err := dir.gql(`query { workspace_accounts(where: {id: {eq: $v1}}) { id } }`).Row(ctx, dir.db, account).Scan(&id); err != nil {
 			workspaceError(w, http.StatusNotFound, "account is unavailable")
 			return
 		}

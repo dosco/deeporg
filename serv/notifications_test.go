@@ -74,10 +74,11 @@ func TestNotificationsAccountScopeAndLegacyDedupe(t *testing.T) {
 	// A pre-upgrade row used an ID shared across accounts. It still belongs
 	// to its recorded account and can be retried and settled by key.
 	legacyID := notificationDedupeIDs(owner, "account-a", key)[1]
-	if _, err := svc.internalStoreMutationRows(accountA, "notifications", `insert: $input`, "id", map[string]any{"input": map[string]any{
-		"id": legacyID, "owner_id": owner, "account_id": "account-a", "dedupe_key": key,
-		"title": "legacy item", "created_at": notificationTime(time.Now()),
-	}}); err != nil {
+	if _, err := svc.internalStoreRows(accountA, svc.storeQuery("notifications", "id").
+		Insert(map[string]any{
+			"id": legacyID, "owner_id": owner, "account_id": "account-a", "dedupe_key": key,
+			"title": "legacy item", "created_at": notificationTime(time.Now()),
+		})); err != nil {
 		t.Fatal(err)
 	}
 	for _, n := range []notification{

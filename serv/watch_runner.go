@@ -11,6 +11,7 @@ import (
 
 	gjagent "github.com/dosco/graphjin/agent/v4"
 	"github.com/dosco/graphjin/core/v4"
+	"github.com/dosco/graphjin/core/v4/gql"
 )
 
 const watchRunnerMinInterval = time.Second
@@ -262,7 +263,7 @@ func (s *graphjinService) loadRunnableWatches(ctx context.Context) ([]watchRunti
 	if _, _, _, _, ok := s.watchDB(); !ok {
 		return nil, nil
 	}
-	rows, err := s.internalStoreAllRows(ctx, "watches", "", watchStoreFields, nil)
+	rows, err := s.internalStoreAllRows(ctx, s.storeQuery("watches", watchStoreFields))
 	if err != nil {
 		return nil, err
 	}
@@ -349,7 +350,7 @@ func (s *graphjinService) expireEphemeralWatches(ctx context.Context) error {
 	if _, _, _, _, ok := s.watchDB(); !ok {
 		return nil
 	}
-	rows, err := s.internalStoreAllRows(ctx, "watches", "", watchStoreFields, nil)
+	rows, err := s.internalStoreAllRows(ctx, s.storeQuery("watches", watchStoreFields))
 	if err != nil {
 		return err
 	}
@@ -376,7 +377,7 @@ func (s *graphjinService) expireEphemeralWatches(ctx context.Context) error {
 			"enabled":    false,
 			"updated_at": nowText,
 		}
-		if _, err := s.internalStoreMutationRows(ctx, "watches", `where: { id: { eq: $id } }, update: $input`, watchStoreFields, map[string]any{"id": id, "input": update}); err != nil {
+		if _, err := s.internalStoreRows(ctx, s.storeQuery("watches", watchStoreFields).Where(gql.Eq("id", id)).Update(update)); err != nil {
 			return err
 		}
 		changed = true
@@ -594,17 +595,12 @@ func (s *graphjinService) sweepWatchAbsence(
 		"count":     fireCount,
 	}
 	evidence["absence"] = absenceState
-	rows, err := s.internalStoreMutationRows(ctx, "watches",
-		`where: { id: { eq: $id }, updated_at: { eq: $expected_updated_at } }, update: $input`,
-		watchStoreFields,
-		map[string]any{
-			"id":                  def.ID,
-			"expected_updated_at": stringMapValue(row, "updated_at"),
-			"input": map[string]any{
-				"evidence_json": nullableJSONString(mustMarshalString(evidence)),
-				"updated_at":    detectedAt,
-			},
-		})
+	rows, err := s.internalStoreRows(ctx, s.storeQuery("watches", watchStoreFields).
+		Where(gql.Eq("id", def.ID), gql.Eq("updated_at", stringMapValue(row, "updated_at"))).
+		Update(map[string]any{
+			"evidence_json": nullableJSONString(mustMarshalString(evidence)),
+			"updated_at":    detectedAt,
+		}))
 	if err != nil {
 		return inserted, err
 	}
@@ -647,7 +643,7 @@ func (s *graphjinService) insertSyntheticWatchEvent(
 	if !s.watchLeaseCurrent(ctx, def) {
 		return false, nil
 	}
-	if _, err := s.internalStoreMutationRows(ctx, "watch_events", `insert: $input`, watchEventStoreFields, map[string]any{"input": input}); err != nil {
+	if _, err := s.internalStoreRows(ctx, s.storeQuery("watch_events", watchEventStoreFields).Insert(input)); err != nil {
 		existing, loadErr := s.internalWatchEventStoreRow(ctx, eventID)
 		if loadErr != nil {
 			return false, loadErr
@@ -1087,7 +1083,7 @@ func (s *graphjinService) persistWatchResult(ctx context.Context, def *watchRunt
 			"receipt_json": nil, "enrichment_json": nil, "seen": false, "account_id": def.AccountID, "owner_id": def.OwnerID,
 			"created_at": now, "updated_at": now,
 		}
-		if _, err := s.internalStoreMutationRows(ctx, "watch_events", `insert: $input`, watchEventStoreFields, map[string]any{"input": input}); err != nil {
+		if _, err := s.internalStoreRows(ctx, s.storeQuery("watch_events", watchEventStoreFields).Insert(input)); err != nil {
 			existing, loadErr := s.internalWatchEventStoreRow(ctx, eventID)
 			if loadErr != nil {
 				return "", false, loadErr
@@ -1113,10 +1109,7 @@ func (s *graphjinService) persistWatchResult(ctx context.Context, def *watchRunt
 	if !s.watchLeaseCurrent(ctx, def) {
 		return dataHash, inserted, nil
 	}
-	watchRows, err := s.internalStoreMutationRows(ctx, "watches", `where: { id: { eq: $id } }, update: $input`, watchStoreFields, map[string]any{
-		"id":    def.ID,
-		"input": update,
-	})
+	watchRows, err := s.internalStoreRows(ctx, s.storeQuery("watches", watchStoreFields).Where(gql.Eq("id", def.ID)).Update(update))
 	if err != nil {
 		return "", inserted, err
 	}
@@ -1221,10 +1214,9 @@ func (s *graphjinService) updateWatchRunnerError(ctx context.Context, id string,
 	if row != nil {
 		failureCount = int64MapValue(row, "failure_count") + 1
 	}
-	if _, execErr := s.internalStoreMutationRows(ctx, "watches", `where: { id: { eq: $id } }, update: $input`, watchStoreFields, map[string]any{
-		"id":    id,
-		"input": map[string]any{"status": "error", "last_error": err.Error(), "failure_count": failureCount, "updated_at": now},
-	}); execErr != nil {
+	if _, execErr := s.internalStoreRows(ctx, s.storeQuery("watches", watchStoreFields).
+		Where(gql.Eq("id", id)).
+		Update(map[string]any{"status": "error", "last_error": err.Error(), "failure_count": failureCount, "updated_at": now})); execErr != nil {
 		s.recordWatchRunnerError("update watch error", execErr, map[string]any{"watch_id": id, "source_error": err.Error()})
 		return
 	}
@@ -1285,20 +1277,15 @@ func (s *graphjinService) updateWatchRunnerTransientError(
 		"next_retry_at": nowTime.Add(backoff).Format(time.RFC3339Nano),
 		"backoff_ms":    backoff.Milliseconds(),
 	}
-	rows, err := s.internalStoreMutationRows(ctx, "watches",
-		`where: { id: { eq: $id }, updated_at: { eq: $expected_updated_at } }, update: $input`,
-		watchStoreFields,
-		map[string]any{
-			"id":                  def.ID,
-			"expected_updated_at": stringMapValue(row, "updated_at"),
-			"input": map[string]any{
-				"status":        "active",
-				"last_error":    runErr.Error(),
-				"failure_count": failureCount,
-				"evidence_json": nullableJSONString(mustMarshalString(evidence)),
-				"updated_at":    now,
-			},
-		})
+	rows, err := s.internalStoreRows(ctx, s.storeQuery("watches", watchStoreFields).
+		Where(gql.Eq("id", def.ID), gql.Eq("updated_at", stringMapValue(row, "updated_at"))).
+		Update(map[string]any{
+			"status":        "active",
+			"last_error":    runErr.Error(),
+			"failure_count": failureCount,
+			"evidence_json": nullableJSONString(mustMarshalString(evidence)),
+			"updated_at":    now,
+		}))
 	if err != nil {
 		s.recordWatchRunnerError("update watch retry", err, map[string]any{"watch_id": def.ID, "source_error": runErr.Error()})
 		return backoff, false
@@ -1350,7 +1337,8 @@ func (s *graphjinService) pruneWatchEvents(ctx context.Context, def *watchRuntim
 		return nil
 	}
 	cfg := s.conf().Core.EffectiveWatchesConfig()
-	rows, err := s.internalStoreAllRows(ctx, "watch_events", `where: { watch_id: { eq: $watch_id } }`, `id watch_id created_at`, map[string]any{"watch_id": def.ID})
+	rows, err := s.internalStoreAllRows(ctx, s.storeQuery("watch_events", "id watch_id created_at").
+		Where(gql.Eq("watch_id", def.ID)))
 	if err != nil {
 		return err
 	}
@@ -1480,15 +1468,14 @@ func (s *graphjinService) updateWatchCursorCheckpoint(ctx context.Context, id, c
 		return fmt.Errorf("watch store database is not configured")
 	}
 	now := time.Now().UTC().Format(time.RFC3339)
-	rows, err := s.internalStoreMutationRows(ctx, "watches", `where: { id: { eq: $id } }, update: $input`, watchStoreFields, map[string]any{
-		"id": id,
-		"input": map[string]any{
+	rows, err := s.internalStoreRows(ctx, s.storeQuery("watches", watchStoreFields).
+		Where(gql.Eq("id", id)).
+		Update(map[string]any{
 			"last_cursor_json": nullableJSONString(cursorJSON),
 			"last_error":       "",
 			"failure_count":    0,
 			"updated_at":       now,
-		},
-	})
+		}))
 	if err != nil || len(rows) == 0 {
 		return err
 	}
@@ -1549,8 +1536,8 @@ func (s *graphjinService) unseenWatchEventSummary(ctx context.Context, watchIDs 
 	if !ok {
 		return 0, "", nil, nil
 	}
-	where, vars := workOwnerScope(ctx, ownerID)
-	rows, err := s.internalStoreAllRows(ctx, "watch_events", where, `id watch_id seen snoozed_until created_at owner_id account_id`, vars)
+	query := s.storeQuery("watch_events", "id watch_id seen snoozed_until created_at owner_id account_id")
+	rows, err := s.internalStoreAllRows(ctx, query.Where(workOwnerScope(ctx, ownerID)))
 	if err != nil {
 		return 0, "", nil, err
 	}

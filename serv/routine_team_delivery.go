@@ -14,6 +14,7 @@ import (
 
 	"github.com/dosco/graphjin/auth/v4"
 	"github.com/dosco/graphjin/core/v4"
+	"github.com/dosco/graphjin/core/v4/gql"
 )
 
 const (
@@ -458,11 +459,10 @@ func (s *graphjinService) openTeamRoutineReport(ctx context.Context, notice map[
 }
 
 func (s *graphjinService) previousTeamRoutineReport(ctx context.Context, viewer, grant string, routine *humanReview, row map[string]any, current routineReportAccess) map[string]any {
-	rows, err := s.internalStoreRows(ctx, "watch_events",
-		`where:{watch_id:{eq:$watch},created_at:{lt:$created}},order_by:{created_at:desc},limit:1`,
-		"id owner_id account_id data_json evidence_json", map[string]any{
-			"watch": routine.RoutineSetup.WatchID, "created": stringMapValue(row, "created_at"),
-		})
+	rows, err := s.internalStoreRows(ctx, s.storeQuery("watch_events", "id owner_id account_id data_json evidence_json").
+		Where(gql.Eq("watch_id", routine.RoutineSetup.WatchID), gql.Lt("created_at", stringMapValue(row, "created_at"))).
+		OrderBy(gql.Desc("created_at")).
+		Limit(1))
 	if err != nil || len(rows) != 1 || !matchesThreadOwner(rows[0], routine.Owner, routine.Account) {
 		return nil
 	}

@@ -26,7 +26,7 @@ var runtimeConstructionWriters = map[string]bool{
 
 	"initResponseCache":            true,
 	"initManagedArtifactStore":     true,
-	"initManagedPostgresStore":     true,
+	"initManagedRemoteStore":       true,
 	"ensureRuntimeDatabaseEntries": true,
 	"ensureSystemHostDBBeforeCore": true,
 	"initSystemNanoDBBeforeCore":   true,

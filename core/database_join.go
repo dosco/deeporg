@@ -541,178 +541,41 @@ func (gj *graphjinEngine) isMultiDB() bool {
 	return len(gj.databases) > 1
 }
 
-// buildDatabaseQuery creates a new GraphQL query containing only the specified root fields.
-// It parses the original query, filters to include only the given fields, and reconstructs
-// a valid GraphQL query string.
-func (s *gstate) buildDatabaseQuery(rootFields []string) ([]byte, error) {
-	op, err := graph.Parse(s.r.query)
+// databaseOperation keeps directives, variables and expanded fragments intact.
+// Fields arrive parent first. Rebuild the indices for each database without
+// serializing the tree or modifying the request shared by parallel readers.
+func (s *gstate) databaseOperation(roots []string) (*graph.Operation, error) {
+	op, err := s.parsedOperation()
 	if err != nil {
-		return nil, fmt.Errorf("failed to parse query: %w", err)
+		return nil, err
 	}
-
-	// Build a set of allowed root field names
-	allowed := make(map[string]bool, len(rootFields))
-	for _, f := range rootFields {
-		allowed[f] = true
+	allowed := make(map[string]bool, len(roots))
+	for _, root := range roots {
+		allowed[root] = true
 	}
-
-	// Find the root field IDs we want to keep
-	keepFieldIDs := make(map[int32]bool)
-	for _, f := range op.Fields {
-		if f.ParentID == -1 && allowed[f.Name] {
-			keepFieldIDs[f.ID] = true
-			// Also mark all descendants
-			markDescendants(op.Fields, f.ID, keepFieldIDs)
-		}
-	}
-
-	// Reconstruct query with only the selected fields
-	var buf bytes.Buffer
-
-	// Write operation type and name
-	switch op.Type {
-	case graph.OpQuery:
-		buf.WriteString("query")
-	case graph.OpMutate:
-		buf.WriteString("mutation")
-	case graph.OpSub:
-		buf.WriteString("subscription")
-	}
-
-	if op.Name != "" {
-		buf.WriteString(" ")
-		buf.WriteString(op.Name)
-	}
-
-	// Write variable definitions if any
-	if len(op.VarDef) > 0 {
-		buf.WriteString("(")
-		for i, v := range op.VarDef {
-			if i > 0 {
-				buf.WriteString(", ")
+	part := *op
+	part.Fields = nil
+	ids := make([]int32, len(op.Fields))
+	for i, field := range op.Fields {
+		ids[i] = -1
+		if field.ParentID == -1 {
+			if !allowed[field.Name] {
+				continue
 			}
-			buf.WriteString("$")
-			buf.WriteString(v.Name)
-			// We don't have type info, so we'll rely on the compiler to infer
-		}
-		buf.WriteString(")")
-	}
-
-	buf.WriteString(" { ")
-
-	// Write the selected root fields
-	writeFieldsRecursive(&buf, op.Fields, -1, keepFieldIDs)
-
-	buf.WriteString(" }")
-
-	return buf.Bytes(), nil
-}
-
-// markDescendants recursively marks all child field IDs
-func markDescendants(fields []graph.Field, parentID int32, keep map[int32]bool) {
-	for _, f := range fields {
-		if f.ParentID == parentID {
-			keep[f.ID] = true
-			markDescendants(fields, f.ID, keep)
-		}
-	}
-}
-
-// writeFieldsRecursive writes fields that match the keepFieldIDs set
-func writeFieldsRecursive(buf *bytes.Buffer, fields []graph.Field, parentID int32, keepFieldIDs map[int32]bool) {
-	first := true
-	for _, f := range fields {
-		if f.ParentID != parentID || !keepFieldIDs[f.ID] {
-			continue
-		}
-
-		if !first {
-			buf.WriteString(" ")
-		}
-		first = false
-
-		// Write alias if present
-		if f.Alias != "" {
-			buf.WriteString(f.Alias)
-			buf.WriteString(": ")
-		}
-
-		// Write field name
-		buf.WriteString(f.Name)
-
-		// Write arguments if present
-		if len(f.Args) > 0 {
-			buf.WriteString("(")
-			for i, arg := range f.Args {
-				if i > 0 {
-					buf.WriteString(", ")
-				}
-				buf.WriteString(arg.Name)
-				buf.WriteString(": ")
-				writeNode(buf, arg.Val)
+		} else {
+			field.ParentID = ids[field.ParentID]
+			if field.ParentID == -1 {
+				continue
 			}
-			buf.WriteString(")")
+			parent := &part.Fields[field.ParentID]
+			parent.Children = append(parent.Children, int32(len(part.Fields)))
 		}
-
-		// Check if this field has children
-		hasChildren := false
-		for _, child := range fields {
-			if child.ParentID == f.ID && keepFieldIDs[child.ID] {
-				hasChildren = true
-				break
-			}
-		}
-
-		if hasChildren {
-			buf.WriteString(" { ")
-			writeFieldsRecursive(buf, fields, f.ID, keepFieldIDs)
-			buf.WriteString(" }")
-		}
+		field.ID = int32(len(part.Fields))
+		field.Children = nil
+		ids[i] = field.ID
+		part.Fields = append(part.Fields, field)
 	}
-}
-
-// writeNode writes a Node value to the buffer
-func writeNode(buf *bytes.Buffer, n *graph.Node) {
-	if n == nil {
-		buf.WriteString("null")
-		return
-	}
-
-	switch n.Type {
-	case graph.NodeStr:
-		buf.WriteString("\"")
-		buf.WriteString(strings.ReplaceAll(n.Val, "\"", "\\\""))
-		buf.WriteString("\"")
-	case graph.NodeNum, graph.NodeBool:
-		buf.WriteString(n.Val)
-	case graph.NodeVar:
-		buf.WriteString("$")
-		buf.WriteString(n.Val)
-	case graph.NodeLabel:
-		buf.WriteString(n.Val)
-	case graph.NodeList:
-		buf.WriteString("[")
-		for i, child := range n.Children {
-			if i > 0 {
-				buf.WriteString(", ")
-			}
-			writeNode(buf, child)
-		}
-		buf.WriteString("]")
-	case graph.NodeObj:
-		buf.WriteString("{")
-		for i, child := range n.Children {
-			if i > 0 {
-				buf.WriteString(", ")
-			}
-			buf.WriteString(child.Name)
-			buf.WriteString(": ")
-			writeNode(buf, child)
-		}
-		buf.WriteString("}")
-	default:
-		buf.WriteString(n.Val)
-	}
+	return &part, nil
 }
 
 // databaseRoots is one database's share of a request that names several: its
@@ -726,10 +589,7 @@ type databaseRoots struct {
 	md     psql.Metadata
 }
 
-// executeParallelRoots executes root-level queries to different databases in parallel
-// and merges the results. This is called when a single GraphQL query references
-// tables from multiple databases.
-func (s *gstate) executeParallelRoots(c context.Context) error {
+func (s *gstate) authorizeParallelRoots(c context.Context) error {
 	if s.management {
 		return fmt.Errorf("installation authority applies only to installation management roots")
 	}
@@ -745,6 +605,15 @@ func (s *gstate) executeParallelRoots(c context.Context) error {
 		return fmt.Errorf("executeParallelRoots called without multi-DB configuration")
 	}
 
+	return nil
+}
+
+// executeParallelRoots executes root-level queries to different databases in parallel
+// and merges the results.
+func (s *gstate) executeParallelRoots(c context.Context) error {
+	if err := s.authorizeParallelRoots(c); err != nil {
+		return err
+	}
 	// A fixed order, so the same request always reports the same error.
 	names := make([]string, 0, len(s.dbGroups))
 	for name := range s.dbGroups {
@@ -869,8 +738,16 @@ func (s *gstate) planDatabaseRoots(ctx context.Context, dbName string, rootField
 		}
 	}
 
+	if s.r.prepared != nil {
+		if st, ok := s.preparedRead(dbName, dbCtx.qcodeCompiler, dbCtx.psqlCompiler); ok {
+			if err := s.gj.checkRequestSources(ctx, dbName, st.qc); err != nil {
+				return nil, err
+			}
+			return &databaseRoots{dbName: dbName, dbCtx: dbCtx, qc: st.qc, md: st.md, sql: st.sql, vars: s.vmap}, nil
+		}
+	}
 	// Build a sub-query with only this database's root fields
-	subQuery, err := s.buildDatabaseQuery(rootFields)
+	subQuery, err := s.databaseOperation(rootFields)
 	if err != nil {
 		return nil, fmt.Errorf("failed to build sub-query for %s: %w", dbName, err)
 	}
@@ -883,7 +760,7 @@ func (s *gstate) planDatabaseRoots(ctx context.Context, dbName string, rootField
 		vars = s.vmap
 	}
 
-	qc, err := dbCtx.qcodeCompiler.Compile(subQuery, vars, s.role, s.r.namespace)
+	qc, err := dbCtx.qcodeCompiler.CompileOperation(subQuery, vars, s.role, s.r.namespace)
 	if err != nil {
 		return nil, fmt.Errorf("qcode compile failed for %s: %w", dbName, err)
 	}
@@ -902,7 +779,7 @@ func (s *gstate) planDatabaseRoots(ctx context.Context, dbName string, rootField
 		return nil, err
 	}
 	if qc.InlineMutationVariables && len(s.r.aschema) != 0 {
-		qc, err = dbCtx.qcodeCompiler.Compile(subQuery, s.vmap, s.role, s.r.namespace)
+		qc, err = dbCtx.qcodeCompiler.CompileOperation(subQuery, s.vmap, s.role, s.r.namespace)
 		if err != nil {
 			return nil, fmt.Errorf("qcode compile failed for %s: %w", dbName, err)
 		}
@@ -911,16 +788,16 @@ func (s *gstate) planDatabaseRoots(ctx context.Context, dbName string, rootField
 		return nil, err
 	}
 	plan := &databaseRoots{dbName: dbName, dbCtx: dbCtx, qc: qc, vars: s.vmap}
-	if dbCtx.nano != nil {
-		return plan, nil
+	if dbCtx.nano == nil {
+		var sqlBuf bytes.Buffer
+		if plan.md, err = dbCtx.psqlCompiler.Compile(&sqlBuf, qc); err != nil {
+			return nil, fmt.Errorf("sql compile failed for %s: %w", dbName, err)
+		}
+		plan.sql = sqlBuf.String()
 	}
-
-	// Compile SQL
-	var sqlBuf bytes.Buffer
-	if plan.md, err = dbCtx.psqlCompiler.Compile(&sqlBuf, qc); err != nil {
-		return nil, fmt.Errorf("sql compile failed for %s: %w", dbName, err)
+	if s.r.prepared != nil {
+		s.rememberRead(dbName, dbCtx.qcodeCompiler, dbCtx.psqlCompiler, stmt{role: s.role, qc: qc, md: plan.md, sql: plan.sql})
 	}
-	plan.sql = sqlBuf.String()
 	return plan, nil
 }
 
