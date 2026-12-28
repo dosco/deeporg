@@ -4,7 +4,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { DataErrorState, EmptyState, LoadingState, PageHeader, Panel } from "../components/ui";
 import { addMemory, deleteMemory, listMemories, updateMemory } from "../services/agent";
 import { operatorIdentityKey, useOperatorIdentity } from "../services/identity";
-import { Lock, Plus, Trash2, Users } from "lucide-react";
+import { Lock, Plus, Trash2, Users } from "@/components/icons";
 import { DecisionMemory } from "./DecisionMemory";
 import { workspaceServes } from "../app/workspaces";
 import { useConsole } from "../components/Layout/console-context";

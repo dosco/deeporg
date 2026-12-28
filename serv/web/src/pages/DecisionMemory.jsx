@@ -1,7 +1,7 @@
 import React from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
-import { Check, History, Sparkles, Users } from "lucide-react";
+import { Check, History, Sparkles, Users } from "@/components/icons";
 import { Button } from "../components/ui/button";
 import { inboxMemberships, inboxRows } from "@/services/accounts";
 import { listDecisionMemory } from "../services/agent";

@@ -1,6 +1,6 @@
 import React from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { Check, Eye, Users } from "lucide-react";
+import { Check, Eye, Users } from "@/components/icons";
 
 import { Button } from "../components/ui/button";
 import { changePersonalMetric, listPersonalMetrics } from "../services/agent";

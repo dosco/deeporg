@@ -3,7 +3,7 @@ import { ChatReview, useReviews } from "./Reviews";
 import { workspaceServes } from "../app/workspaces";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
-import { ArrowUp, Bot, ChevronDown, CornerDownLeft, Info, Loader2, MessageSquareText, MessagesSquare, Plus, Repeat, Sparkles, Square, ThumbsDown, ThumbsUp, Users } from "lucide-react";
+import { ArrowUp, Bot, ChevronDown, CornerDownLeft, Info, MessageSquareText, MessagesSquare, Plus, Repeat, Sparkles, Square, ThumbsDown, ThumbsUp, Users } from "@/components/icons";
 import { BrandBackdrop, BrandMark } from "@/components/brand-mark";
 import { Spinner } from "@/components/ui/spinner";
 
@@ -32,18 +32,14 @@ import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Bubble, BubbleContent } from "@/components/ui/bubble";
 import { Button } from "@/components/ui/button";
-import { CopyButton, MarkdownContent } from "@/components/ui/markdown-content";
+import { Input } from "@/components/ui/input";
+import { CopyButton } from "@/components/ui/copy-button";
+import { MarkdownContent } from "@/components/ui/markdown-content";
+import { GraphQLBlock } from "@/components/graphql/GraphQLBlock";
 import { Marker } from "@/components/ui/marker";
 import { Message, MessageContent } from "@/components/ui/message";
-import {
-  MessageScroller,
-  MessageScrollerButton,
-  MessageScrollerContent,
-  MessageScrollerItem,
-  MessageScrollerProvider,
-  MessageScrollerViewport,
-} from "@/components/ui/message-scroller";
-import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "@/components/ui/resizable";
+import { MessageScroller, MessageScrollerItem } from "@/components/ui/message-scroller";
+import { InspectorSplit } from "@/components/ui/resizable";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
@@ -563,41 +559,34 @@ const OperatorChat = ({ identityKey }) => {
   const chatSurface = (
     <div className="relative grid h-full min-h-0 min-w-0 grid-cols-[minmax(0,1fr)] grid-rows-[minmax(0,1fr)_auto] overflow-hidden">
       {messages.length === 0 && !pending && <BrandBackdrop />}
-      <MessageScrollerProvider>
-        <MessageScroller className="relative min-h-0">
-          <MessageScrollerViewport>
-            <MessageScrollerContent className="mx-auto w-full max-w-3xl px-4 py-8 sm:px-6">
-              {inboxUnavailable ? (
-                <MessageScrollerItem scrollAnchor>
-                  <p role="alert" className="text-sm">The source for this conversation is no longer available to you.</p>
-                </MessageScrollerItem>
-              ) : messages.length === 0 ? (
-                <MessageScrollerItem scrollAnchor>
-                  {fromInbox
-                    ? <p className="text-sm text-muted-foreground">Ask a question about the item you opened from Inbox.</p>
-                    : <EmptyAgentState ready={ready} bot={activeProfile} starters={status?.starters} onSelectPrompt={(text) => void submitInstruction(text)} />}
-                </MessageScrollerItem>
-              ) : (
-                messages.map((message, index) => (
-                  <MessageScrollerItem key={message.id} scrollAnchor={index === messages.length - 1 && !pending}>
-                    <ChatMessage message={message} reviewQuery={canReview ? reviewQuery : null} reviewRoutes={status?.review_routes || []} rankings={status?.review_rankings || []} pending={pending} onPinTask={pinTask} onInspect={setInspection} onApprovalDecided={reloadThread}
-                      onMetric={canRememberMetric ? changeMetric : undefined}
-                      onChooseTeam={index === messages.length - 1 && !pending && ready && privateMetricThread
-                        ? (team, revision) => void submitInstruction("Use " + team, revision) : undefined}
-                      rating={message.serverID ? ratings[message.serverID] : undefined} onRate={threadsEnabled && !fromInbox ? rateAnswer : undefined} />
-                  </MessageScrollerItem>
-                ))
-              )}
-              {pending && (
-                <MessageScrollerItem scrollAnchor>
-                  <ThinkingMessage actions={pendingActions} text={streamingText} />
-                </MessageScrollerItem>
-              )}
-            </MessageScrollerContent>
-          </MessageScrollerViewport>
-          <MessageScrollerButton />
-        </MessageScroller>
-      </MessageScrollerProvider>
+      <MessageScroller key={threadID} pending={pending}>
+        {inboxUnavailable ? (
+          <MessageScrollerItem>
+            <p role="alert" className="text-sm">The source for this conversation is no longer available to you.</p>
+          </MessageScrollerItem>
+        ) : messages.length === 0 ? (
+          <MessageScrollerItem>
+            {fromInbox
+              ? <p className="text-sm text-muted-foreground">Ask a question about the item you opened from Inbox.</p>
+              : <EmptyAgentState ready={ready} bot={activeProfile} starters={status?.starters} onSelectPrompt={(text) => void submitInstruction(text)} />}
+          </MessageScrollerItem>
+        ) : (
+          messages.map((message, index) => (
+            <MessageScrollerItem key={message.id} id={message.id}>
+              <ChatMessage message={message} reviewQuery={canReview ? reviewQuery : null} reviewRoutes={status?.review_routes || []} rankings={status?.review_rankings || []} pending={pending} onPinTask={pinTask} onInspect={setInspection} onApprovalDecided={reloadThread}
+                onMetric={canRememberMetric ? changeMetric : undefined}
+                onChooseTeam={index === messages.length - 1 && !pending && ready && privateMetricThread
+                  ? (team, revision) => void submitInstruction("Use " + team, revision) : undefined}
+                rating={message.serverID ? ratings[message.serverID] : undefined} onRate={threadsEnabled && !fromInbox ? rateAnswer : undefined} />
+            </MessageScrollerItem>
+          ))
+        )}
+        {pending && (
+          <MessageScrollerItem>
+            <ThinkingMessage actions={pendingActions} text={streamingText} />
+          </MessageScrollerItem>
+        )}
+      </MessageScroller>
 
       <form className="relative min-w-0 px-3 pb-4 pt-2 sm:px-6 sm:pb-6" onSubmit={handleSubmit}>
         <div className="mx-auto grid w-full min-w-0 max-w-3xl gap-2.5">
@@ -651,7 +640,7 @@ const OperatorChat = ({ identityKey }) => {
                 </div>
               )}
               <div className="flex items-center gap-3">
-              {!pending && <span aria-hidden="true" className="hidden items-center gap-1 font-mono text-[0.6875rem] text-muted-foreground sm:flex"><CornerDownLeft className="size-3" />send<span className="opacity-60">· ⇧↵ new line</span></span>}
+              {!pending && <span aria-hidden="true" className="hidden items-center gap-1 font-mono text-[0.6875rem] text-muted-foreground sm:flex"><CornerDownLeft className="size-3" />send<span>· ⇧↵ new line</span></span>}
               {pending && activeRunID ? (
                 <Button type="button" size="icon" variant="secondary" className="rounded-full" onClick={() => void stopRun()} aria-label="Stop the run">
                   <Square aria-hidden="true" />
@@ -705,11 +694,9 @@ const OperatorChat = ({ identityKey }) => {
               )}
               {threadsEnabled && !railSlot && (
                 <Sheet open={chatsOpen} onOpenChange={setChatsOpen}>
-                  <SheetTrigger asChild>
-                    <Button type="button" variant="ghost" size="sm" aria-label="Chats" title="Chats">
-                      <MessagesSquare aria-hidden="true" />
-                      <span className="hidden sm:inline">Chats</span>
-                    </Button>
+                  <SheetTrigger as={Button} type="button" variant="ghost" size="sm" aria-label="Chats" title="Chats">
+                    <MessagesSquare aria-hidden="true" />
+                    <span className="hidden sm:inline">Chats</span>
                   </SheetTrigger>
                   <SheetContent side="left" className="grid w-[min(88vw,20rem)] grid-rows-[minmax(0,1fr)] p-5 sm:w-80">
                     <SheetHeader className="sr-only">
@@ -732,14 +719,19 @@ const OperatorChat = ({ identityKey }) => {
           </div>
           <div className="min-h-0 min-w-0 overflow-hidden">
             {threadsEnabled && railSlot && <InRail>{threadList}</InRail>}
-            {inspection && desktop ? (
-              <ResizablePanelGroup orientation="horizontal" className="h-full">
-                <ResizablePanel defaultSize="65%" minSize="42%">{chatSurface}</ResizablePanel>
-                <ResizableHandle withHandle />
-                <ResizablePanel defaultSize="35%" minSize="24%" maxSize="52%"><AgentInspector inspection={inspection} onClose={() => setInspection(null)} /></ResizablePanel>
-              </ResizablePanelGroup>
-            ) : chatSurface}
-            {!desktop && <Sheet open={Boolean(inspection)} onOpenChange={(open) => !open && setInspection(null)}><SheetContent side="right" className="w-[min(96vw,42rem)] p-0 sm:w-[42rem]">{inspection && <AgentInspector inspection={inspection} onClose={() => setInspection(null)} compact />}</SheetContent></Sheet>}
+            <InspectorSplit inspector={inspection && desktop &&
+              <AgentInspector inspection={inspection} onClose={() => setInspection(null)} />}>
+              {chatSurface}
+            </InspectorSplit>
+            {!desktop && <Sheet open={Boolean(inspection)} onOpenChange={(open) => !open && setInspection(null)}>
+              <SheetContent side="right" className="w-[min(96vw,42rem)] p-0 sm:w-[42rem]">
+                <SheetHeader className="sr-only">
+                  <SheetTitle>Agent result inspector</SheetTitle>
+                  <SheetDescription>Explore the data and actions behind this answer.</SheetDescription>
+                </SheetHeader>
+                <AgentInspector inspection={inspection} onClose={() => setInspection(null)} compact />
+              </SheetContent>
+            </Sheet>}
           </div>
         </div>
       )}
@@ -832,8 +824,8 @@ export function ThreadList({ threads, profiles = [], activeID, onSelect, onSelec
               aria-current={group.threads.some((thread) => thread.id === activeID) ? "true" : undefined}
               data-tone={["blue", "teal", "amber", "violet"][index % 4]}
               className={cn(
-                "flex w-full items-center gap-2.5 rounded-full px-2.5 py-1.5 text-left text-sm font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground disabled:opacity-60 aria-[current=true]:text-heading",
-                group.threads.length === 1 && group.threads[0].id === activeID && "font-bold",
+                "flex w-full items-center gap-2.5 rounded-full px-2.5 py-1.5 text-left text-sm text-muted-foreground transition-colors hover:bg-accent hover:text-foreground disabled:opacity-60 aria-[current=true]:text-heading",
+                group.threads.length === 1 && group.threads[0].id === activeID ? "font-bold" : "font-medium",
               )}
             >
               <span aria-hidden="true" className="tone-tile w-4 text-xs font-bold">{group.profile.icon || group.profile.name.slice(0, 1).toUpperCase()}</span>
@@ -863,8 +855,8 @@ function ThreadItems({ threads, activeID, onSelect, disabled, nested = false, ro
             aria-current={thread.id === activeID ? "page" : undefined}
             title={thread.title || undefined}
             className={cn(
-              "flex w-full items-center gap-2 rounded-full px-2.5 py-1.5 text-left text-sm text-muted-foreground transition-colors hover:bg-accent hover:text-foreground disabled:opacity-60",
-              thread.id === activeID && "bg-accent font-medium text-heading",
+              "flex w-full items-center gap-2 rounded-full px-2.5 py-1.5 text-left text-sm transition-colors hover:bg-accent hover:text-foreground disabled:opacity-60",
+              thread.id === activeID ? "bg-accent font-medium text-heading" : "text-muted-foreground",
               thread.unread && "text-foreground",
             )}
           >
@@ -941,7 +933,7 @@ export function AgentInspector({ inspection, onClose, compact = false }) {
       </div>
       {payloads.length > 0 && (
         <Tabs value={tab} onValueChange={setTab} className="px-3 pb-2">
-          <TabsList className="scrollbar-none h-auto max-w-full justify-start overflow-x-auto border-0 bg-transparent p-0 shadow-none">
+          <TabsList aria-label="Result details" className="scrollbar-none h-auto max-w-full justify-start overflow-x-auto border-0 bg-transparent p-0 shadow-none">
             {payloads.map((item) => <TabsTrigger key={item.id} value={item.id} className="shrink-0">{item.label}<span className="font-mono text-[0.625rem] font-normal text-muted-foreground">{payloadSummary(item.value)}</span></TabsTrigger>)}
           </TabsList>
         </Tabs>
@@ -983,10 +975,15 @@ export function AgentInspector({ inspection, onClose, compact = false }) {
 }
 
 function InspectorAction({ action, index, className }) {
+  const showQuery = typeof action?.args?.query === "string" && action.args.query.trim() &&
+    (action.tool === "execute_graphql" || /^(?:query\b|mutation\b|subscription\b|\{)/.test(action.args.query.trim()));
+  const { query, ...otherArgs } = action?.args || {};
+  const details = showQuery ? (Object.keys(otherArgs).length ? otherArgs : null) : action?.args;
   return (
     <li className={cn("grid gap-1", className)}>
       <div className="flex items-center justify-between gap-3"><span className="font-mono text-sm font-medium">{action?.tool || `Action ${index + 1}`}</span><StatusPill status={action?.status || "completed"} /></div>
-      {action?.args && <pre className="overflow-auto whitespace-pre-wrap break-words rounded-md bg-accent p-3 text-xs leading-5"><code>{JSON.stringify(action.args, null, 2)}</code></pre>}
+      {showQuery && <GraphQLBlock value={query} editable />}
+      {details && <pre className="overflow-auto whitespace-pre-wrap break-words rounded-md bg-accent p-3 text-xs leading-5"><code>{JSON.stringify(details, null, 2)}</code></pre>}
     </li>
   );
 }
@@ -1195,11 +1192,9 @@ function AgentStatusAction({ status }) {
   return (
     <>
       <Sheet>
-        <SheetTrigger asChild>
-          <Button type="button" variant="ghost" size="sm" aria-label="Details" title="Details">
-            <Info aria-hidden="true" />
-            <span className="hidden sm:inline">Details</span>
-          </Button>
+        <SheetTrigger as={Button} type="button" variant="ghost" size="sm" aria-label="Details" title="Details">
+          <Info aria-hidden="true" />
+          <span className="hidden sm:inline">Details</span>
         </SheetTrigger>
         <SheetContent side="right" className="grid w-[min(92vw,28rem)] grid-rows-[auto_1fr] sm:w-[28rem]">
           <SheetHeader className="pr-8">
@@ -1282,7 +1277,7 @@ function ChatMessage({ message, reviewQuery, reviewRoutes, rankings, pending, on
     <Message role={message.role}>
       <MessageContent className={cn(isUser && "items-end")}>
         {response && (
-          <div className={cn("flex flex-wrap items-center justify-between gap-2", isUser && "justify-end")}>
+          <div className={cn("flex flex-wrap items-center gap-2", isUser ? "justify-end" : "justify-between")}>
             <div className="flex flex-wrap items-center gap-2">
               <Marker status={response.status || message.status || "answered"} />
               <ResponseSummaryBadges response={response} onInspect={onInspect} />
@@ -1290,8 +1285,8 @@ function ChatMessage({ message, reviewQuery, reviewRoutes, rankings, pending, on
             {!isUser && <CopyButton text={message.content} label="Copy answer" copiedLabel="Copied answer" />}
           </div>
         )}
-        <Bubble variant={isUser ? "secondary" : "ghost"} align={isUser ? "end" : "start"} className="max-w-full overflow-hidden">
-          <BubbleContent>
+        <Bubble variant={isUser ? "secondary" : "ghost"} align={isUser ? "end" : "start"} className={cn("max-w-full overflow-hidden", !isUser && "w-full")}>
+          <BubbleContent className={!isUser ? "w-full" : undefined}>
             {isUser ? <div className="whitespace-pre-wrap break-words">{message.content}</div> : <MarkdownContent value={message.content} />}
           </BubbleContent>
         </Bubble>
@@ -1352,9 +1347,7 @@ function PinnedTask({ taskID, task, isLoading, onClear }) {
         </p>
       </div>
       <div className="flex items-center gap-1">
-        <Button asChild type="button" variant="ghost" size="sm">
-          <Link to={`/user/tasks?task_id=${encodeURIComponent(taskID)}`}>Open trail</Link>
-        </Button>
+        <Button as={Link} variant="ghost" size="sm" to={`/user/tasks?task_id=${encodeURIComponent(taskID)}`}>Open trail</Button>
         <Button type="button" variant="ghost" size="sm" onClick={onClear} aria-label="Unpin task">
           Unpin
         </Button>
@@ -1383,18 +1376,14 @@ function AgentNotice({ notice, onPinTask }) {
   if (kind === "watch_created") {
     return (
       <NoticeFrame title="Watch created" message={notice.message}>
-        <Button asChild variant="link" size="sm" className="h-auto p-0">
-          <Link to="/user/watches">Open watches</Link>
-        </Button>
+        <Button as={Link} variant="link" size="sm" className="h-auto p-0" to="/user/watches">Open watches</Button>
       </NoticeFrame>
     );
   }
   if (kind === "watch_events_unseen") {
     return (
       <NoticeFrame title={`${notice.count || "New"} unseen watch ${notice.count === 1 ? "event" : "events"}`}>
-        <Button asChild variant="link" size="sm" className="h-auto p-0">
-          <Link to="/user/watches">Open watch inbox</Link>
-        </Button>
+        <Button as={Link} variant="link" size="sm" className="h-auto p-0" to="/user/watches">Open watch inbox</Button>
       </NoticeFrame>
     );
   }
@@ -1415,9 +1404,7 @@ function AgentNotice({ notice, onPinTask }) {
     return (
       <NoticeFrame title="Task context loaded" message={notice.message} variant="success">
         {taskIDs[0] && (
-          <Button asChild variant="link" size="sm" className="h-auto p-0">
-            <Link to={`/user/tasks?task_id=${encodeURIComponent(taskIDs[0])}`}>View trail</Link>
-          </Button>
+          <Button as={Link} variant="link" size="sm" className="h-auto p-0" to={`/user/tasks?task_id=${encodeURIComponent(taskIDs[0])}`}>View trail</Button>
         )}
       </NoticeFrame>
     );
@@ -1427,9 +1414,7 @@ function AgentNotice({ notice, onPinTask }) {
       <NoticeFrame title="Task verification failed" message={notice.message} variant="destructive">
         <div className="flex flex-wrap gap-2">
           {taskIDs.map((taskID) => (
-            <Button key={taskID} asChild variant="link" size="sm" className="h-auto p-0">
-              <Link to={`/user/tasks?task_id=${encodeURIComponent(taskID)}`}>Inspect {shortID(taskID)}</Link>
-            </Button>
+            <Button as={Link} key={taskID} variant="link" size="sm" className="h-auto p-0" to={`/user/tasks?task_id=${encodeURIComponent(taskID)}`}>Inspect {shortID(taskID)}</Button>
           ))}
         </div>
       </NoticeFrame>
@@ -1438,9 +1423,7 @@ function AgentNotice({ notice, onPinTask }) {
   if (kind === "annotations_unshared") {
     return (
       <NoticeFrame title={`${notice.count || "Annotation"} ${notice.count === 1 ? "draft" : "drafts"} awaiting review`} message={notice.message}>
-        <Button asChild variant="link" size="sm" className="h-auto p-0">
-          <Link to="/user/artifacts">Review</Link>
-        </Button>
+        <Button as={Link} variant="link" size="sm" className="h-auto p-0" to="/user/artifacts">Review</Button>
       </NoticeFrame>
     );
   }

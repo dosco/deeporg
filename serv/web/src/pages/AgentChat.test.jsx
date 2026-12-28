@@ -1,5 +1,5 @@
 import React from "react";
-import { act, cleanup, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -10,6 +10,7 @@ import AgentChat, { AgentUnavailableAlert, AgentInspector, AnswerFeedback, group
 import { ChatTeamChoices } from "./TeamMetrics";
 import { ChatMetricSuggestions } from "./MetricSuggestions";
 import { ApprovalCard } from "@/components/ApprovalCard";
+import { MarkdownContent } from "@/components/ui/markdown-content";
 import { ConsoleProvider } from "@/components/Layout/console-context";
 
 afterEach(() => {
@@ -180,6 +181,47 @@ describe("delegated questions", () => {
     expect(within(groups[2]).getByText("error")).toBeInTheDocument();
   });
 
+  it("makes only GraphQL fences in an answer editable as local copies", async () => {
+    const { container } = render(<MarkdownContent value={'~~~graphql\n{ orders { id } }\n~~~\n\n~~~json\n{}\n~~~'} />);
+    expect(await screen.findAllByRole("button", { name: "Edit copy" })).toHaveLength(1);
+    expect(container.querySelector("code.query-code").textContent.trim()).toBe("{ orders { id } }");
+    expect(screen.getByRole("button", { name: "Copy code" })).toBeInTheDocument();
+  });
+
+  it("keeps a local edit through a streaming answer but clears it when access changes", async () => {
+    const user = userEvent.setup();
+    const answer = (revision, tail = "") => (
+      <ConsoleProvider value={{ bootstrap: { account: { id: "71" }, scope: { access_revision: revision } } }}>
+        <MarkdownContent value={"~~~graphql\n{ orders { id } }\n~~~\n" + tail} />
+      </ConsoleProvider>
+    );
+    const { rerender } = render(answer("one"));
+    await user.click(await screen.findByRole("button", { name: "Edit copy" }));
+    const field = await screen.findByLabelText("GraphQL copy");
+    fireEvent.change(field, { target: { value: "# draft\n" + field.value } });
+    rerender(answer("one", "Next sentence."));
+    expect(screen.getByLabelText("GraphQL copy").value).toContain("# draft");
+    rerender(answer("two", "Next sentence."));
+    expect(screen.queryByLabelText("GraphQL copy")).toBeNull();
+    expect(screen.getByRole("button", { name: "Edit copy" })).toBeInTheDocument();
+  });
+
+  it("shows GraphQL separately from variables and edits only a disposable copy", async () => {
+    const user = userEvent.setup();
+    const query = "query Read { orders { id } }";
+    const args = { query, variables: { limit: 12 } };
+    const response = { actions: [{ tool: "execute_graphql", args }] };
+    global.fetch = vi.fn();
+    const { container } = render(<AgentInspector inspection={{ response, tab: "actions" }} onClose={vi.fn()} />);
+    expect(container.querySelector("code.query-code").textContent).toBe(query);
+    expect(screen.getByText(/"limit": 12/)).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Edit copy" }));
+    expect(await screen.findByLabelText("GraphQL copy")).toHaveValue(query);
+    await user.click(screen.getByRole("button", { name: "Discard copy" }));
+    expect(container.querySelector("code.query-code").textContent).toBe(query);
+    expect(global.fetch).not.toHaveBeenCalled();
+  });
+
   it("keeps a response without delegations unchanged", async () => {
     const user = userEvent.setup();
     const onInspect = vi.fn();
@@ -224,7 +266,8 @@ describe("approval card", () => {
     const card = screen.getByRole("region", { name: "Change awaiting approval" });
     expect(within(card).getByText("update 1 row in support_tickets")).toBeInTheDocument();
     expect(within(card).getByText("A trial run found 1 row this would change.")).toBeInTheDocument();
-    expect(within(card).getByText(heldWrite.query)).toBeInTheDocument();
+    expect(card.querySelector("code").textContent).toBe(heldWrite.query);
+    expect(within(card).queryByRole("button", { name: "Edit copy" })).toBeNull();
 
     await user.click(within(card).getByRole("button", { name: "Approve" }));
     const decision = calls.find((call) => call.method === "POST");

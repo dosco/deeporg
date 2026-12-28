@@ -1,7 +1,8 @@
 import React from "react";
-import { Check, X } from "lucide-react";
+import { Check, X } from "@/components/icons";
 import { cn } from "@/lib/utils";
 import { decideApproval, fetchApproval } from "@/services/agent";
+import { GraphQLBlock } from "@/components/graphql/GraphQLBlock";
 
 // ApprovalCard is a write the agent held for the user. The exact query runs
 // only on Approve, once; the card reads the approval's current state, so a
@@ -71,7 +72,7 @@ export function ApprovalCard({ approval, account, onDecided, onDecision }) {
           ))}
         </div>
       )}
-      <pre className="max-h-40 overflow-auto whitespace-pre-wrap break-words font-mono text-[0.6875rem] leading-5 text-muted-foreground">{approval.query}</pre>
+      <GraphQLBlock value={approval.query} />
       {pending ? (
         <div className="flex flex-wrap items-center gap-3">
           <div className="split-pill">

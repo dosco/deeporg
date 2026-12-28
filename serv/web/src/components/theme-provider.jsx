@@ -29,8 +29,6 @@ function applyTheme(theme) {
   root.classList.add(resolved);
   root.style.colorScheme = resolved;
   document.querySelector('meta[name="theme-color"]')?.setAttribute("content", resolved === "dark" ? "#000000" : "#ffffff");
-  document.body.classList.toggle("graphiql-dark", resolved === "dark");
-  document.body.classList.toggle("graphiql-light", resolved !== "dark");
 }
 
 export function ThemeProvider({ children, defaultTheme = "dark" }) {

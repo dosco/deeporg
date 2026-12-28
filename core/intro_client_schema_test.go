@@ -11,10 +11,8 @@ import (
 	"github.com/dosco/graphjin/core/v4/internal/sdata"
 )
 
-// The console's Workbench hands this introspection result to GraphiQL, which
-// calls graphql-js buildClientSchema. That call refuses the whole schema if a
-// single field, argument or input field names a type the result never
-// defines, so one dangling name blanks the editor for every table.
+// External GraphQL clients using buildClientSchema reject the entire schema
+// if a field, argument or input field references an undefined type.
 
 func TestIntrospectionBuildsClientSchema(t *testing.T) {
 	result := introspectRaw(t, sdata.GetTestDBInfo(), nil)

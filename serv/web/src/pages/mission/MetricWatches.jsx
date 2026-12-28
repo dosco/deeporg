@@ -5,7 +5,7 @@ import { RoutineTeamDelivery } from "../RoutineTeamDelivery";
 import { useConsole } from "@/components/Layout/console-context";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
-import { Plus, Radar, TrendingDown, TrendingUp } from "lucide-react";
+import { Plus, Radar, TrendingDown, TrendingUp } from "@/components/icons";
 
 import { listProfiles } from "../../services/agent";
 import { deleteWatch, previewQuery, saveMetricWatch, setWatchEnabled } from "../../services/mission";
@@ -241,10 +241,8 @@ function MetricWatchCard({ reviews, watch, profiles, onEdit, onChanged }) {
         <div className="flex items-center gap-1">
           {teamDelivery && <RoutineTeamDelivery watch={watch} viewer={viewer} account={bootstrap?.account?.id} />}
           {delivery.kind === "agent" && watch.last_fired_at && (
-            <Button asChild type="button" size="sm" variant="ghost" title="Open the thread the agent answers in">
-              <Link to={`/user/agent?thread=${encodeURIComponent(watch.routine_thread_id || delivery.thread_id || "")}`}>
-                {report ? "Open reports" : profiles.find((p) => p.id === delivery.profile)?.name || "Agent"}
-              </Link>
+            <Button as={Link} size="sm" variant="ghost" title="Open the thread the agent answers in" to={`/user/agent?thread=${encodeURIComponent(watch.routine_thread_id || delivery.thread_id || "")}`}>
+              {report ? "Open reports" : profiles.find((p) => p.id === delivery.profile)?.name || "Agent"}
             </Button>
           )}
           <Button type="button" size="sm" variant="ghost" disabled={toggle.isPending} onClick={() => toggle.mutate()}>

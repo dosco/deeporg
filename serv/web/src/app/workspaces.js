@@ -1,7 +1,6 @@
 import {
   Bot,
   BookOpenText,
-  Braces,
   Brain,
   Code2,
   FileCheck2,
@@ -21,7 +20,7 @@ import {
   UserRound,
   Users,
   Workflow,
-} from "lucide-react";
+} from "@/components/icons";
 
 // Every view carries an icon and one of the palette's five section tones
 // (warm, amber, blue, teal, violet), taken from the deeporg.io palette. The rail, the search palette and the
@@ -68,7 +67,6 @@ export const workspaceDefinitions = {
       { path: "/admin/security", label: "Security", layout: "collection", icon: ShieldCheck, tone: "warm", requiresCapability: "gj_security" },
       { path: "/admin/code", label: "Code", layout: "document", icon: Code2, tone: "blue" },
       { path: "/admin/config", label: "Config", layout: "document", icon: FileCog, tone: "amber" },
-      { path: "/admin/api", label: "API", layout: "document", icon: Braces, tone: "violet" },
     ],
   },
   trainer: {

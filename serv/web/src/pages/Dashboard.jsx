@@ -1,7 +1,7 @@
 import React from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
-import { Activity, Blocks, Database, ShieldCheck } from "lucide-react";
+import { Activity, Blocks, Database, ShieldCheck } from "@/components/icons";
 
 import { workspaceServes } from "../app/workspaces";
 import { useConsole } from "../components/Layout/console-context";

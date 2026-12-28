@@ -1,7 +1,7 @@
 import React from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useLocation, useNavigate } from "react-router-dom";
-import { LogIn, Monitor, Moon, PanelLeftClose, PanelLeftOpen, Search, Sun } from "lucide-react";
+import { LogIn, Monitor, Moon, PanelLeftClose, PanelLeftOpen, Search, Sun } from "@/components/icons";
 
 import { availableWorkspaces, commandItems, visibleItems, workspaceDefinitions, workspaceIDFromPath } from "@/app/workspaces";
 import { listNotifications, notificationCountKey } from "@/services/notifications";
@@ -11,17 +11,9 @@ import {
   useOperatorIdentity,
 } from "@/services/identity";
 import { Button } from "@/components/ui/button";
-import {
-  CommandDialog,
-  CommandEmpty,
-  CommandGroup,
-  CommandInput,
-  CommandItem,
-  CommandList,
-  CommandShortcut,
-} from "@/components/ui/command";
+import { CommandDialog } from "@/components/ui/command";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
-import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
+import { Tooltip } from "@/components/ui/tooltip";
 import { useTheme } from "@/components/theme-provider";
 import { signInState } from "@/services/session";
 import { useConsole } from "./console-context";
@@ -45,15 +37,7 @@ function readRailCollapsed() {
 
 // RailTip names an icon when the rail is folded and its label is hidden.
 function RailTip({ collapsed, label, children }) {
-  if (!collapsed) {
-    return children;
-  }
-  return (
-    <Tooltip>
-      <TooltipTrigger asChild>{children}</TooltipTrigger>
-      <TooltipContent side="right" sideOffset={10} className="hidden md:block">{label}</TooltipContent>
-    </Tooltip>
-  );
+  return <Tooltip side="right" label={collapsed ? label : null}>{children}</Tooltip>;
 }
 
 // The menu is a side rail from the md breakpoint up; below it, a bottom bar.
@@ -154,12 +138,12 @@ const Header = () => {
 
   function switchWorkspace(target) {
     const stored = localStorage.getItem(lastRouteKey(target.id));
-    navigate(stored?.startsWith(`/${target.id}/`) ? stored : target.defaultPath);
-  }
-
-  function selectCommand(path) {
-    navigate(path);
-    setCommandOpen(false);
+    // A saved destination may have disappeared after an upgrade or access change.
+    const path = stored?.split(/[?#]/, 1)[0];
+    const valid = target.id === "admin"
+      ? visibleItems(target, bootstrap).some(item => item.path === path)
+      : path?.startsWith(`/${target.id}/`);
+    navigate(valid ? stored : target.defaultPath);
   }
 
   function sessionChanged() {
@@ -193,7 +177,6 @@ const Header = () => {
   const hideWhenFolded = collapsed ? "md:sr-only" : "";
 
   return (
-    <TooltipProvider delayDuration={150}>
     <header
       data-collapsed={collapsed ? "true" : undefined}
       className={cn(
@@ -231,8 +214,8 @@ const Header = () => {
                 onClick={() => switchWorkspace(item)}
                 className={cn(
                   "relative flex items-center gap-1.5 py-1 text-xs font-semibold transition-colors",
-                  "after:absolute after:inset-x-0 after:-bottom-0.5 after:h-px after:bg-transparent",
-                  current ? "text-foreground after:bg-brand" : "text-muted-foreground hover:text-foreground"
+                  "after:absolute after:inset-x-0 after:-bottom-0.5 after:h-px",
+                  current ? "text-foreground after:bg-brand" : "text-muted-foreground hover:text-foreground after:bg-transparent"
                 )}
               >
                 {Icon && <Icon aria-hidden="true" className={cn("size-3.5", current && "text-[var(--tone)]")} />}
@@ -252,16 +235,16 @@ const Header = () => {
           const Icon = item.icon;
           const showCount = item.count === "notifications" && unseenCount > 0;
           return (
-            <RailTip key={item.path} collapsed={collapsed} label={showCount ? `${item.label} · ${unseenCount} unseen` : item.label}>
+            <RailTip key={item.path} collapsed={collapsed && wide} label={showCount ? `${item.label} · ${unseenCount} unseen` : item.label}>
             <Link
               to={item.path}
               data-tone={item.tone}
               aria-current={active ? "page" : undefined}
               className={cn(
-                "group relative flex min-w-16 flex-1 shrink-0 flex-col items-center justify-center gap-0.5 rounded-full px-2 text-[0.6875rem] font-medium text-muted-foreground transition-colors hover:text-foreground",
-                "md:min-w-0 md:flex-none md:flex-row md:justify-start md:gap-3 md:px-2.5 md:py-2 md:text-[0.9375rem] md:hover:bg-accent",
-                collapsed && "md:mx-auto md:size-10 md:justify-center md:px-0",
-                active && "text-heading md:bg-[color-mix(in_srgb,var(--tone)_14%,transparent)] md:hover:bg-[color-mix(in_srgb,var(--tone)_14%,transparent)]"
+                "group relative flex min-w-16 grow shrink-0 flex-col items-center justify-center gap-0.5 rounded-full px-2 text-[0.6875rem] font-medium transition-colors hover:text-foreground",
+                "md:min-w-0 md:flex-none md:flex-row md:gap-3 md:py-2 md:text-[0.9375rem]",
+                collapsed ? "md:mx-auto md:size-10 md:justify-center md:px-0" : "md:justify-start md:px-2.5",
+                active ? "text-heading md:bg-[color-mix(in_srgb,var(--tone)_14%,transparent)] md:hover:bg-[color-mix(in_srgb,var(--tone)_14%,transparent)]" : "text-muted-foreground md:hover:bg-accent"
               )}
             >
               <span
@@ -287,20 +270,20 @@ const Header = () => {
       {!collapsed && wide && <RailSlot className="-mr-2 mb-5 mt-7 hidden min-h-0 flex-1 overflow-y-auto pr-2 md:block" />}
 
       <div className={cn("ml-auto flex items-center gap-1 md:ml-0 md:mt-auto md:flex-col md:gap-3", collapsed ? "md:items-center" : "md:items-stretch")}>
-        <RailTip collapsed={collapsed} label="Search · ⌘K">
+        <RailTip collapsed={collapsed && wide} label="Search · ⌘K">
         <button
           type="button"
           onClick={() => setCommandOpen(true)}
           className={cn("flex items-center gap-2 p-2 text-sm text-muted-foreground transition-colors hover:text-foreground md:py-1", collapsed ? "md:px-1" : "md:px-1.5")}
-          aria-label="Search console"
+          aria-label="Search console" aria-haspopup="dialog" aria-expanded={commandOpen}
         >
           <Search className="size-4" aria-hidden="true" />
-          <span className={cn("hidden md:inline", collapsed && "md:hidden")}>Search</span>
-          <kbd aria-hidden="true" className={cn("ml-auto hidden font-mono text-[0.6875rem] md:inline", collapsed && "md:hidden")}>⌘K</kbd>
+          <span className={cn("hidden", !collapsed && "md:inline")}>Search</span>
+          <kbd aria-hidden="true" className={cn("ml-auto hidden font-mono text-[0.6875rem]", !collapsed && "md:inline")}>⌘K</kbd>
         </button>
         </RailTip>
 
-        <RailTip collapsed={collapsed} label={collapsed ? "Expand menu · ⌘\\" : ""}>
+        <RailTip collapsed={collapsed && wide} label={collapsed ? "Expand menu · ⌘\\" : ""}>
         <button
           type="button"
           onClick={toggleRail}
@@ -343,20 +326,18 @@ const Header = () => {
         </div>
 
         <Sheet open={identityOpen} onOpenChange={setIdentityOpen}>
-          <SheetTrigger asChild>
-            <button
-              type="button"
-              className={cn("group flex min-w-0 items-center gap-2.5 p-1 text-left [&:hover_.identity-name]:text-brand", collapsed ? "md:justify-center md:px-0" : "md:px-1.5")}
-              aria-label={session.required
-                ? (session.signedIn ? `Signed in as ${session.name}` : "Sign in")
-                : identityLabel}
-            >
-              <Avatar label={session.required && !session.signedIn ? "" : identityLabel} />
-              <span className={cn("hidden min-w-0", !collapsed && "md:grid")}>
-                <span className="identity-name truncate text-sm font-bold transition-colors">{identityLabel}</span>
-                <span className="truncate font-mono text-[0.6875rem] text-muted-foreground">{identityDetail}</span>
-              </span>
-            </button>
+          <SheetTrigger
+            type="button"
+            className={cn("group flex min-w-0 items-center gap-2.5 p-1 text-left [&:hover_.identity-name]:text-brand", collapsed ? "md:justify-center md:px-0" : "md:px-1.5")}
+            aria-label={session.required
+              ? (session.signedIn ? `Signed in as ${session.name}` : "Sign in")
+              : identityLabel}
+          >
+            <Avatar label={session.required && !session.signedIn ? "" : identityLabel} />
+            <span className={cn("hidden min-w-0", !collapsed && "md:grid")}>
+              <span className="identity-name truncate text-sm font-bold transition-colors">{identityLabel}</span>
+              <span className="truncate font-mono text-[0.6875rem] text-muted-foreground">{identityDetail}</span>
+            </span>
           </SheetTrigger>
           <SheetContent side="right" className="grid w-[min(92vw,26rem)] grid-rows-[auto_1fr] sm:w-[26rem]">
             <SheetHeader className="pr-8">
@@ -401,45 +382,25 @@ const Header = () => {
         </Sheet>
       </div>
 
-      <CommandDialog open={commandOpen} onOpenChange={setCommandOpen}>
-        <CommandInput placeholder="Go to a view or run an action" autoFocus />
-        <CommandList>
-          <CommandEmpty>No matches</CommandEmpty>
-          {workspaces.map((item) => (
-            <CommandGroup key={item.id} heading={item.label}>
-              {commandItems(bootstrap).filter((command) => command.workspace.id === item.id).map((command) => {
-                const Icon = command.icon;
-                return (
-                  <CommandItem key={command.path} value={`${item.label} ${command.label}`} onSelect={() => selectCommand(command.path)}>
-                    {Icon && <span data-tone={command.tone} className="tone-tile size-6"><Icon aria-hidden="true" className="size-3.5" /></span>}
-                    <span>{command.label}</span>
-                    {location.pathname.startsWith(command.path) && <span className="ml-auto font-mono text-[0.6875rem] text-brand">current</span>}
-                  </CommandItem>
-                );
-              })}
-            </CommandGroup>
-          ))}
-          <CommandGroup heading="Actions">
-            <CommandItem onSelect={() => { setCommandOpen(false); setIdentityOpen(true); }}>
-              <span className="tone-tile size-6" data-tone="warm"><LogIn aria-hidden="true" className="size-3.5" /></span>
-              {session.required ? "Session" : "Identity"}
-              <CommandShortcut>Settings</CommandShortcut>
-            </CommandItem>
-            <CommandItem onSelect={() => { toggleRail(); setCommandOpen(false); }}>
-              <span className="tone-tile size-6" data-tone="violet">{collapsed ? <PanelLeftOpen aria-hidden="true" className="size-3.5" /> : <PanelLeftClose aria-hidden="true" className="size-3.5" />}</span>
-              {collapsed ? "Expand menu" : "Collapse menu"}
-              <CommandShortcut>{"⌘\\"}</CommandShortcut>
-            </CommandItem>
-            <CommandItem onSelect={() => { setTheme(theme === "dark" ? "light" : "dark"); setCommandOpen(false); }}>
-              <span className="tone-tile size-6" data-tone="amber">{theme === "dark" ? <Sun aria-hidden="true" className="size-3.5" /> : <Moon aria-hidden="true" className="size-3.5" />}</span>
-              Toggle theme
-              <CommandShortcut>{theme}</CommandShortcut>
-            </CommandItem>
-          </CommandGroup>
-        </CommandList>
-      </CommandDialog>
+      {commandOpen && <CommandDialog onDismiss={() => setCommandOpen(false)} items={[
+        ...commandItems(bootstrap).map(item => ({
+          group: item.workspace.label, label: item.label, icon: item.icon, tone: item.tone,
+          current: location.pathname.startsWith(item.path), run: () => navigate(item.path),
+        })),
+        {
+          group: "Actions", label: session.required ? "Session" : "Identity", hint: "Settings",
+          icon: LogIn, tone: "warm", run: () => setIdentityOpen(true),
+        },
+        {
+          group: "Actions", label: collapsed ? "Expand menu" : "Collapse menu", hint: "⌘\\",
+          icon: collapsed ? PanelLeftOpen : PanelLeftClose, tone: "violet", run: toggleRail,
+        },
+        {
+          group: "Actions", label: "Toggle theme", hint: theme, icon: theme === "dark" ? Sun : Moon,
+          tone: "amber", run: () => setTheme(theme === "dark" ? "light" : "dark"),
+        },
+      ]} />}
     </header>
-    </TooltipProvider>
   );
 };
 

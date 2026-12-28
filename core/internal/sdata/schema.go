@@ -4,6 +4,7 @@ package sdata
 
 import (
 	"fmt"
+	"iter"
 	"sort"
 	"strings"
 	"sync"
@@ -500,6 +501,25 @@ type RelNode struct {
 	Name  string
 	Type  RelType
 	Table DBTable
+}
+
+// DirectEdges visits named relationships without materializing a list of
+// tables. The caller can check both join columns and stop on the first hit.
+func (s *DBSchema) DirectEdges(t DBTable) iter.Seq2[string, TEdge] {
+	return func(yield func(string, TEdge) bool) {
+		node, ok := s.tindex[t.Schema+":"+t.Name]
+		if !ok {
+			return
+		}
+		for _, from := range s.relationshipGraph.Connections(node.nodeID) {
+			for _, link := range s.relationshipGraph.GetEdges(from, node.nodeID) {
+				edge := s.allEdges[link.ID]
+				if edge.name != "" && !yield(edge.name, edge) {
+					return
+				}
+			}
+		}
+	}
 }
 
 // GetFirstDegree returns the first degree relationships of a table

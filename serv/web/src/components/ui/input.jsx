@@ -6,10 +6,7 @@ const Input = React.forwardRef(({ className, type, ...props }, ref) => (
   <input
     type={type}
     ref={ref}
-    className={cn(
-      "flex h-9 w-full min-w-0 rounded-xl border border-border bg-raised px-3 py-1 text-sm transition-colors outline-none placeholder:text-muted-foreground focus-visible:border-brand/60 focus-visible:bg-raised focus-visible:ring-brand/15 focus-visible:ring-[3px] disabled:cursor-not-allowed disabled:opacity-50",
-      className
-    )}
+    className={cn("ui-input", className)}
     {...props}
   />
 ));

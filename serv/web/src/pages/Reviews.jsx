@@ -4,7 +4,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import AccountLink from "@/components/Layout/AccountLink";
 import { inboxMemberships, inboxRows } from "@/services/accounts";
 import { Link } from "react-router-dom";
-import { ArrowUpRight, ArrowRightLeft, Sparkles, Users } from "lucide-react";
+import { ArrowUpRight, ArrowRightLeft, Sparkles, Users } from "@/components/icons";
 import { ApprovalCard } from "../components/ApprovalCard";
 import { Button } from "../components/ui/button";
 import { MarkdownContent } from "../components/ui/markdown-content";

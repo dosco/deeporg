@@ -1,6 +1,6 @@
 import React from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowRight, CalendarClock, Check, Sparkles } from "lucide-react";
+import { ArrowRight, CalendarClock, Check, Sparkles } from "@/components/icons";
 import { Link, useSearchParams } from "react-router-dom";
 import { useConsole } from "@/components/Layout/console-context";
 import { Button } from "@/components/ui/button";
@@ -231,10 +231,10 @@ function ReviewProgress({ row, refresh, startAgain }) {
     <div className="flex flex-wrap gap-2">
       {can("schedule_routine") && <Button type="button" disabled={decision.isPending}
         onClick={() => perform("schedule_routine")}>{decision.isPending ? "Scheduling…" : status === "running" ? "Finish scheduling" : "Schedule routine"}</Button>}
-      {done && <Button asChild><Link to={"/user/watches?watch_id=" + encodeURIComponent(detail.watch_id)}>Open routine</Link></Button>}
+      {done && <Button as={Link} to={"/user/watches?watch_id=" + encodeURIComponent(detail.watch_id)}>Open routine</Button>}
       {can("cancel") && <Button variant="ghost" disabled={decision.isPending} onClick={() => perform("cancel")}>Cancel request</Button>}
       {restart && <Button variant="outline" onClick={() => startAgain(plan)}>Revise the plan</Button>}
-      {!done && <Button variant="ghost" asChild><Link to="/user/inbox">Open Inbox</Link></Button>}
+      {!done && <Button as={Link} variant="ghost" to="/user/inbox">Open Inbox</Button>}
     </div>
   </section>;
 }

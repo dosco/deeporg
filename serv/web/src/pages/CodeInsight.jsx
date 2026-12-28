@@ -2,7 +2,7 @@ import React, { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 
 import { errorText, graphqlRequest, parseJSON } from "../services/graphql";
-import { ArrowRightLeft, Database, FileCode2, SquareFunction } from "lucide-react";
+import { ArrowRightLeft, Database, FileCode2, SquareFunction } from "@/components/icons";
 
 import { DataErrorState, EmptyState, FilterChips, LoadingState, PageHeader, Panel, SearchField } from "../components/ui";
 

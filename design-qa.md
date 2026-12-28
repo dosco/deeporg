@@ -12,17 +12,17 @@
 
 - Layout and spacing: removed the persistent left sidebar and nested agent container; the workspace ribbon, route navigation, main canvas, and agent composer now use the full viewport. Dense admin pages use open summaries, tables, and dividers instead of repeated cards.
 - Typography: retained a system UI stack with a compact, consistent hierarchy for workspace, page, section, metadata, and body text.
-- Color and theming: semantic light/dark tokens drive the shell, shadcn controls, agent surfaces, and GraphiQL theme.
-- Components and assets: uses real Lucide icons and shadcn primitives, including chat/message-scroller, command, dropdown, button-group, resizable panels, and sheets. No raster artwork, CSS drawings, text-symbol icons, or placeholder imagery is required for this console UI.
-- Content: User routes are task-oriented; Admin routes expose runtime, workbench, catalog, workflows, security, code, config, and API surfaces. Trainer remains registered as a future workspace but is not advertised without a real server capability.
+- The shell, form controls, chat, and Workbench share the same light and dark theme colors.
+- The console bundles the Lucide icons it uses. Dialogs use the browser’s native dialog element. Chat follows streaming replies until the reader scrolls up.
+- Content: User routes are task-oriented; Admin routes expose runtime, workbench, catalog, workflows, security, code, and config. Trainer remains registered as a future workspace but is not advertised without a real server capability.
 
 ## Interaction and accessibility verification
 
-- Verified User/Admin switching, last-route restoration per workspace, Cmd/Ctrl+K navigation, light/dark/system themes, operator identity sheet, Catalog detail inspector, GraphQL Workbench execution, API docs, and legacy route/query redirects.
+- Verified User/Admin switching, last-route restoration per workspace, Cmd/Ctrl+K navigation, light/dark/system themes, operator identity sheet, Catalog detail inspector, GraphQL Workbench execution, and legacy route/query redirects.
 - Verified production direct-entry routing at `/user/agent` after changing Vite's asset base to `/`.
 - Verified responsive Agent layout at 390x844: document width 390px; composer right edge 377px; send button right edge 367px; no horizontal overflow.
 - Automated shell accessibility check reports no axe-core violations. The mobile identity control has an explicit accessible label.
-- Production browser console was clean across Agent, Runtime, Catalog, API, and Workbench flows.
+- Production browser console was clean across Agent, Runtime, Catalog, and Workbench flows.
 
 ## Defect and correction history
 
@@ -34,8 +34,7 @@
 
 ## Residual notes
 
-- GraphiQL, Monaco, and Swagger remain intentionally lazy-loaded but produce large build-chunk warnings. This is a P3 performance follow-up, not a correctness or visual blocker.
-- The existing GraphiQL schema introspection can report an unknown `JSONListExpression` type before a query is run; an actual Workbench query completes successfully. This behavior predates and is outside the shell redesign.
+- The Workbench uses the same text editor as thread copies and role filters. Opening it makes no GraphQL requests. Typing a table or column prefix requests a short list of suggestions for the current account. The [service guide](docs/DESIGN-SERVICE.md#workbench-completion) describes the request.
 
 ## Homepage Console showcase QA
 

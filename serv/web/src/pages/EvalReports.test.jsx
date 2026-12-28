@@ -41,7 +41,7 @@ describe("evaluation report views", () => {
 
     await user.click(screen.getByRole("tab", { name: "Technical benchmark" }));
     expect(screen.getByRole("heading", { name: "Technical benchmark report" })).toBeInTheDocument();
-    expect(screen.getByText("Recall")).toBeInTheDocument();
+    expect(await screen.findByRole("columnheader", { name: "Recall" })).toBeInTheDocument();
   });
 
   it("shows saved attempt progress without invented scores for partial runs", () => {

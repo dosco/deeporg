@@ -48,6 +48,45 @@ describe("console header", () => {
     expect(result.violations).toEqual([]);
   });
 
+  it("searches just the available commands and navigates by keyboard", async () => {
+    renderHeader({ workspaces: [{ id: "user" }, { id: "admin" }] });
+    fireEvent.keyDown(window, { key: "k", ctrlKey: true });
+    const menu = screen.getByRole("dialog", { name: "Command menu" });
+    const search = screen.getByRole("combobox", { name: /Search console/ });
+    const selected = () => document.getElementById(search.getAttribute("aria-activedescendant"));
+    expect(screen.queryByRole("option", { name: /Security|Setup|Trainer/ })).toBeNull();
+    expect(selected()).toHaveTextContent("Agent");
+    fireEvent.keyDown(search, { key: "ArrowDown" });
+    expect(selected()).toBe(screen.getAllByRole("option")[1]);
+    expect(selected()).toHaveAttribute("aria-selected", "true");
+    expect((await axe.run(menu)).violations).toEqual([]);
+    fireEvent.change(search, { target: { value: "does not exist" } });
+    expect(search).not.toHaveAttribute("aria-activedescendant");
+    expect(screen.getByText("No matches")).toBeVisible();
+    fireEvent.keyDown(search, { key: "Enter" });
+    fireEvent.change(search, { target: { value: "wkb" } });
+    expect(selected()).toHaveTextContent("Workbench");
+    fireEvent.keyDown(search, { key: "Enter", isComposing: true });
+    expect(menu).toBeInTheDocument();
+    fireEvent.keyDown(search, { key: "Enter" });
+    expect(menu).not.toBeInTheDocument();
+    expect(localStorage.getItem("graphjin-console-last-route:admin")).toBe("/admin/workbench");
+  });
+
+  it("opens a sheet from a search action and clears the query after dismissal", () => {
+    renderHeader({ workspaces: [{ id: "user" }] });
+    const search = screen.getByRole("button", { name: "Search console" });
+    fireEvent.click(search);
+    fireEvent.change(screen.getByRole("combobox"), { target: { value: "settings" } });
+    fireEvent.click(screen.getByRole("option", { name: /Identity/ }));
+    const sheet = screen.getByRole("dialog", { name: "Identity" });
+    expect(sheet).toHaveAccessibleDescription("Your console session on this server.");
+    fireEvent(sheet, new Event("cancel", { cancelable: true }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    fireEvent.click(search);
+    expect(screen.getByRole("combobox")).toHaveValue("");
+  });
+
   it("asks a JWT-only server's visitor to sign in instead of offering dev headers", async () => {
     const fetchMock = vi.fn(async () => new Response(JSON.stringify({ user_id: "demo-operator" }), { status: 200 }));
     vi.stubGlobal("fetch", fetchMock);
@@ -91,6 +130,14 @@ describe("console header", () => {
     fireEvent.click(screen.getByRole("button", { name: "Signed in as Ana Ruiz" }));
     expect(screen.getByRole("button", { name: /Sign out/ })).toBeInTheDocument();
     expect(screen.getByText("admin")).toBeInTheDocument();
+  });
+
+  it("falls back to Runtime if the saved admin page was removed", () => {
+    const key = "graphjin-console-last-route:admin";
+    localStorage.setItem(key, "/admin/removed");
+    renderHeader({ identity: { role: "admin" }, workspaces: [{ id: "user" }, { id: "admin" }] });
+    fireEvent.click(screen.getByRole("button", { name: "Admin" }));
+    expect(localStorage.getItem(key)).toBe("/admin/runtime");
   });
 
   it("folds the rail to icons and remembers it", () => {

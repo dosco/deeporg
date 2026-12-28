@@ -1,6 +1,6 @@
 import React from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { BookOpenText, Pencil, Plus, Save, Trash2, Upload } from "lucide-react";
+import { BookOpenText, Pencil, Plus, Save, Trash2, Upload } from "@/components/icons";
 
 import { DataErrorState, EmptyState, LoadingState, PageHeader, Panel } from "../components/ui";
 import { addSkill, changeSkillPublication, deleteSkill, listSkills, skillManagement, updateSkill } from "../services/agent";

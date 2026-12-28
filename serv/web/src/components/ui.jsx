@@ -1,6 +1,6 @@
 import React from "react";
 import { useInRouterContext, useLocation } from "react-router-dom";
-import { CircleAlert, CircleCheck, CircleDashed, CircleX, Search, Sparkle, TriangleAlert } from "lucide-react";
+import { CircleAlert, CircleCheck, CircleDashed, CircleX, Search, Sparkle, TriangleAlert } from "@/components/icons";
 
 import { routeDefinition } from "@/app/workspaces";
 import { cn } from "@/lib/utils";
@@ -72,7 +72,7 @@ export function Panel({ title, description, kicker, children, action, className,
           </div>
         </header>
       )}
-      <div className={cx("py-3", !(title || action) && "py-4", contentClassName)}>{children}</div>
+      <div className={contentClassName ?? (title || action ? "py-3" : "py-4")}>{children}</div>
     </section>
   );
 }
@@ -94,7 +94,7 @@ export function Metric({ label, value, detail, tone = "neutral", icon, className
   return (
     <div data-tone={look.tone} className={cx("flex min-w-0 flex-col gap-2 py-3", className)}>
       <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1.5">
-        <strong className={cx("min-w-0 break-words font-display font-light leading-none tabular-nums", long ? "text-[1.625rem] sm:text-[1.875rem]" : "text-[2.25rem] sm:text-[2.75rem]")}>{value ?? 0}</strong>
+        <strong className={cx("min-w-0 break-words font-display font-light tabular-nums", long ? "text-[1.625rem] sm:text-[1.875rem]" : "text-[2.25rem] sm:text-[2.75rem]")}>{value ?? 0}</strong>
         <span className={cx("hud-label grid max-w-[9rem] gap-1 leading-[1.35]", look.text)}>
           {Icon && <Icon aria-hidden="true" className="size-3.5 shrink-0 text-[var(--tone)]" />}
           {label}

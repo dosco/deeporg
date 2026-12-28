@@ -1,5 +1,5 @@
 import React from "react";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -235,6 +235,38 @@ describe("admin setup", () => {
         { database: "sample", table: "salaries", access: "hidden" },
       ],
     });
+  });
+
+  it("edits a role filter locally and submits only the validated structured rule", async () => {
+    const table_list = [{ name: "deals", access: "everyone", columns: ["region", "owner"] }];
+    const calls = stubFetch(() => ({ status: 200, body: { ...details, databases: [{ name: "sample", table_list }], roles: [] } }));
+    renderPage(admin);
+    fireEvent.click(await screen.findByRole("button", { name: "Make a role" }));
+    fireEvent.change(screen.getByLabelText(/^Name/), { target: { value: "reps" } });
+    fireEvent.change(screen.getByLabelText("What the role sees of deals"), { target: { value: "some" } });
+    fireEvent.click(screen.getByRole("button", { name: "Edit filter" }));
+    const field = await screen.findByLabelText("Row filter");
+    const edit = value => fireEvent.change(field, { target: { value } });
+    field.select();
+    fireEvent.keyDown(field, { key: "{" });
+    expect(field).toHaveValue("{}");
+    fireEvent.keyDown(field, { key: " ", ctrlKey: true });
+    const suggestions = await screen.findByRole("listbox", { name: "Suggestions" });
+    expect(within(suggestions).getByRole("option", { name: "owner" })).toBeVisible();
+    fireEvent.keyDown(field, { key: "Escape" });
+    expect(screen.queryByRole("listbox")).toBeNull();
+    expect(field).toBeVisible();
+    edit("{ secret: { eq: 1 } }");
+    expect(screen.getByRole("button", { name: "Use filter" })).toBeDisabled();
+    edit("{ owner: { eq: $user_email } }");
+    fireEvent.click(screen.getByRole("button", { name: "Use filter" }));
+    expect(screen.getByLabelText("What deals.owner must be")).toHaveValue("email");
+    expect(calls).toHaveBeenCalledOnce();
+    fireEvent.click(screen.getByRole("button", { name: "Make the role" }));
+    const [, options] = calls.mock.calls.find(([url]) => url === "/api/v1/setup/roles");
+    expect(JSON.parse(options.body).rules).toEqual([
+      { database: "sample", table: "deals", access: "matching", column: "owner", equals: "email", value: "" },
+    ]);
   });
 
   it("saves table write restrictions with the source's read rules", async () => {

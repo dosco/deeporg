@@ -1,6 +1,6 @@
 import React from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { Calculator, CheckCircle2, Pencil, Plus, RefreshCw, TriangleAlert } from "lucide-react";
+import { Calculator, CircleCheck, Pencil, Plus, RefreshCw, TriangleAlert } from "@/components/icons";
 
 import { DataErrorState, LoadingState, Panel } from "../components/ui";
 import { Button } from "../components/ui/button";
@@ -114,7 +114,7 @@ export function PersonalMetrics({ identityKey }) {
           {metrics.map((item) => {
             const checking = busy && mutation.variables?.action === "check" && mutation.variables.id === item.id;
             const verdict = item.calculation ? verdicts[item.id] : "blocked";
-            const VerdictIcon = verdict === "passed" ? CheckCircle2 : TriangleAlert;
+            const VerdictIcon = verdict === "passed" ? CircleCheck : TriangleAlert;
             return <li className="flex min-w-0 gap-3 py-4 first:pt-1 last:pb-1" key={item.id}>
               <span aria-hidden="true" data-tone="teal" className="tone-dot mt-0.5 size-8 shrink-0"><Calculator className="size-4" /></span>
               <div className="grid min-w-0 flex-1 gap-2 break-words">

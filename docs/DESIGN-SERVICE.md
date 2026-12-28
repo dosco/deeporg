@@ -97,6 +97,7 @@ Configuration loading via Viper supports YAML/TOML/JSON with environment variabl
 |-------|---------|---------|
 | `/health` | `healthCheckHandler` | Database connectivity check |
 | `/api/v1/graphql` | `apiV1GraphQL` | GraphQL endpoint |
+| `/api/v1/graphql/complete` | `apiV1Completion` | Cursor suggestions for the current caller |
 | `/api/v1/rest/*` | `apiV1Rest` | REST endpoint (operation in path) |
 | `/api/v1/openapi.json` | `openAPIHandler` | OpenAPI 3.0 specification |
 | `/api/v1/deploy` | `adminDeployHandler` | Hot deployment (admin) |
@@ -123,7 +124,42 @@ Request flow:
 5. Call `s.gj.GraphQL(ctx, query, vars, &rc)`
 6. Process response with caching headers and logging
 
-Subscription operations over HTTP return 400 error (must use WebSocket).
+The Workbench sends subscriptions with `Accept: text/event-stream` and closes
+the stream when the user presses Stop or switches accounts.
+
+#### Workbench completion
+
+The editor sends a POST to `/api/v1/accounts/{id}/graphql/complete` with the
+selected account's session. For example, at `{ orders { pri` it sends
+
+```json
+{"operation":"query","path":["orders"],"scope":"field","prefix":"pri"}
+```
+
+The path uses field names before aliasing. The editor derives this context
+locally and leaves the query, variables, and values out of the request.
+Scopes include `field`, `argument`, `where`, `order_by`, `directive`, `insert`,
+`update`, and `upsert`. The server accepts up to 8 KiB and 16 path segments.
+It returns up to 40 matching names with a kind and optional detail. Type a
+longer prefix to narrow the matches.
+
+The compiler indexes root names once per schema. For tables with more than
+64 columns, the first column prefix lookup builds a sorted index for that
+table. Aggregate suggestions reuse the same index. Each request checks the
+current caller's access, including the columns on both sides of a relationship.
+
+Responses are private and sent with `Cache-Control: private, no-store`. While
+the menu is open, the editor can narrow fewer than 40 matches locally. A full
+page triggers another lookup as the prefix changes. Switching accounts or
+refreshing access closes the old editor and cancels its requests.
+
+Opening the Workbench does not trigger schema introspection. The setup role
+editor uses the columns already supplied by setup and submits the same
+structured equality rule as the form.
+
+Run `go test ./core -run '^$' -bench '^BenchmarkCompletion' -benchmem` to
+measure warm lookups across 5,000 tables and within a wide table. These
+benchmarks exclude HTTP, authentication, and the initial index build.
 
 ### 6. REST Handler (`http.go:apiV1Rest`)
 

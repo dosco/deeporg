@@ -119,7 +119,7 @@ function EvalReportDetail({ report }) {
       )}
 
       <Tabs defaultValue="summary" className="grid min-w-0 gap-4">
-        <TabsList className="w-fit">
+        <TabsList aria-label="Evaluation report" className="w-fit">
           <TabsTrigger value="summary">Plain-language summary</TabsTrigger>
           <TabsTrigger value="technical">Technical benchmark</TabsTrigger>
         </TabsList>

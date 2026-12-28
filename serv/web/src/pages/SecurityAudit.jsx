@@ -73,7 +73,7 @@ const SecurityAudit = () => {
             title="Findings"
             action={
               <Tabs value={severity} onValueChange={setSeverity}>
-                <TabsList>
+                <TabsList aria-label="Finding severity">
                   {filters.map((filter) => (
                     <TabsTrigger key={filter} value={filter} className="capitalize">
                       {filter}

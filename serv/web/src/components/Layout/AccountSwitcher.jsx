@@ -1,6 +1,6 @@
 import React from "react";
 import { useMutation } from "@tanstack/react-query";
-import { Building2 } from "lucide-react";
+import { Building2 } from "@/components/icons";
 import { Link } from "react-router-dom";
 
 import AccountAccess from "./AccountAccess";
@@ -25,11 +25,9 @@ export default function AccountSwitcher({ collapsed }) {
     ? (managed || account?.id || managedAccounts[0]?.id)
     : (account?.role === "admin" ? account.id : undefined);
   return <Sheet open={open} onOpenChange={setOpen}>
-    <SheetTrigger asChild>
-      <Button variant="ghost" size="sm" className="min-w-0 justify-start md:mt-3" aria-label="Switch account">
-        <Building2 aria-hidden="true" />
-        <span className={collapsed ? "sr-only" : "max-w-32 truncate"}>{account?.name || "Choose account"}</span>
-      </Button>
+    <SheetTrigger as={Button} variant="ghost" size="sm" className="min-w-0 justify-start md:mt-3" aria-label="Switch account">
+      <Building2 aria-hidden="true" />
+      <span className={collapsed ? "sr-only" : "max-w-32 truncate"}>{account?.name || "Choose account"}</span>
     </SheetTrigger>
     <SheetContent className="overflow-y-auto sm:max-w-lg">
       <SheetHeader>

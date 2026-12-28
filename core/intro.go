@@ -792,11 +792,15 @@ func (in *Introspection) addRolesEnumType(roles map[string]*Role) {
 // the name grammar [_A-Za-z][_0-9A-Za-z]*, no reserved "__" prefix, and not
 // true, false or null.
 func isIntroEnumValueName(name string) bool {
-	if name == "" || strings.HasPrefix(name, "__") {
-		return false
-	}
 	switch name {
 	case "true", "false", "null":
+		return false
+	}
+	return isPublicGraphQLName(name)
+}
+
+func isPublicGraphQLName(name string) bool {
+	if name == "" || strings.HasPrefix(name, "__") {
 		return false
 	}
 	for i, r := range name {
@@ -1110,13 +1114,17 @@ func (in *Introspection) getAggregateField(table sdata.DBTable, col sdata.DBColu
 }
 
 func aggregateFieldType(fn string, col sdata.DBColumn) *TypeRef {
+	return newTypeRef("", aggregateTypeName(fn, col), nil)
+}
+
+func aggregateTypeName(fn string, col sdata.DBColumn) string {
 	switch fn {
 	case "count":
-		return newTypeRef("", TYPE_INT, nil)
+		return TYPE_INT
 	case "avg":
-		return newTypeRef("", TYPE_FLOAT, nil)
+		return TYPE_FLOAT
 	default:
-		return newTypeRef("", introNumericType(col.Type), nil)
+		return introNumericType(col.Type)
 	}
 }
 

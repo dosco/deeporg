@@ -3,8 +3,9 @@ import { useQuery } from "@tanstack/react-query";
 
 import { operatorIdentityKey, useOperatorIdentity } from "../services/identity";
 import { WorkflowLauncher } from "./WorkflowLauncher";
+import { GraphQLBlock } from "@/components/graphql/GraphQLBlock";
 import { graphqlRequest, parseJSON, relativeTime } from "../services/graphql";
-import { Blocks, Braces, Columns3, Database, LifeBuoy, ShieldCheck, Table2, Waypoints, Workflow, Wrench } from "lucide-react";
+import { Blocks, Braces, Columns3, Database, LifeBuoy, ShieldCheck, Table2, Waypoints, Workflow, Wrench } from "@/components/icons";
 
 import { DataErrorState, EmptyState, FilterChips, LoadingState, PageHeader, Panel, SearchField, StatusPill } from "../components/ui";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
@@ -172,7 +173,7 @@ const CatalogInspector = ({ item }) => {
       <SheetHeader className="px-5 py-5 pr-12 text-left">
         <div className="flex flex-wrap items-center gap-2"><KindMark kind={item.kind} className="hud-label flex items-center gap-2" />{typeof item.enabled === "boolean" && <StatusPill status={item.enabled ? "enabled" : "disabled"} />}</div>
         <SheetTitle className="mt-2 text-xl">{heading}</SheetTitle>
-        {item.summary && <SheetDescription>{item.summary}</SheetDescription>}
+        <SheetDescription className={item.summary ? undefined : "sr-only"}>{item.summary || "Catalog details"}</SheetDescription>
       </SheetHeader>
       <div className="min-h-0 overflow-y-auto px-5 py-5">
         {metadata.length > 0 && (
@@ -181,7 +182,7 @@ const CatalogInspector = ({ item }) => {
           </dl>
         )}
         {item.kind === "workflow" && item.name && <WorkflowLauncher key={item.name} name={item.name} />}
-        {query && <InspectorSection title="GraphQL"><pre className="overflow-auto whitespace-pre-wrap break-words rounded-2xl bg-card p-4 font-mono text-xs leading-5 shadow-[inset_0_0_0_1px_var(--border)]"><code>{query}</code></pre></InspectorSection>}
+        {query && <div className="mt-6"><GraphQLBlock value={query} editable /></div>}
         {Object.keys(details || {}).length > 0 && <InspectorSection title="Details"><JSONBlock value={details} /></InspectorSection>}
         {hasInspectorValue(evidence) && <InspectorSection title="Evidence"><JSONBlock value={evidence} /></InspectorSection>}
         {hasInspectorValue(safety) && <InspectorSection title="Safety"><JSONBlock value={safety} /></InspectorSection>}

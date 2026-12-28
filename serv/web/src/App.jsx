@@ -10,13 +10,12 @@ import { useConsole } from "./components/Layout/console-context";
 import { homePath } from "./app/workspaces";
 
 import Dashboard from "./pages/Dashboard";
-import CatalogExplorer from "./pages/CatalogExplorer";
 import SecurityAudit from "./pages/SecurityAudit";
 import CodeInsight from "./pages/CodeInsight";
 import ConfigViewer from "./pages/ConfigViewer";
 
 const QueryEditor = lazy(() => import("./pages/QueryEditor"));
-const ApiDocs = lazy(() => import("./pages/ApiDocs"));
+const CatalogExplorer = lazy(() => import("./pages/CatalogExplorer"));
 const Inbox = lazy(() => import("./pages/Inbox"));
 const AgentChat = lazy(() => import("./pages/AgentChat"));
 const MRRGuide = lazy(() => import("./pages/MRRGuide"));
@@ -76,7 +75,6 @@ const App = () => {
                   <Route path="/admin/security" element={<SecurityAudit />} />
                   <Route path="/admin/code" element={<CodeInsight />} />
                   <Route path="/admin/config" element={<ConfigViewer />} />
-                  <Route path="/admin/api" element={<ApiDocs />} />
                   <Route path="/trainer/reports" element={<EvalReports />} />
 
                   <Route path="/agent" element={<NavigateWithSearch to="/user/agent" />} />
@@ -89,7 +87,6 @@ const App = () => {
                   <Route path="/code" element={<NavigateWithSearch to="/admin/code" />} />
                   <Route path="/config" element={<NavigateWithSearch to="/admin/config" />} />
                   <Route path="/databases" element={<NavigateWithSearch to="/admin/runtime" />} />
-                  <Route path="/api-docs" element={<NavigateWithSearch to="/admin/api" />} />
                   <Route path="*" element={<Home />} />
                 </Routes>
               </Suspense>

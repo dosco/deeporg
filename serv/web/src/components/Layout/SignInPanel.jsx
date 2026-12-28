@@ -56,9 +56,7 @@ const SignInPanel = ({ state, onChange, intro = "Sign in to see your agents, thr
     <div className="grid content-start gap-4 overflow-y-auto py-5">
       {intro && <p className="text-sm text-muted-foreground">{intro}</p>}
       {has("oidc") && state.loginURL && (
-        <Button asChild>
-          <a href={consoleLoginURL(state.loginURL)}>Sign in with single sign-on</a>
-        </Button>
+        <Button as="a" href={consoleLoginURL(state.loginURL)}>Sign in with single sign-on</Button>
       )}
       {has("demo") && (
         <Button type="button" variant={has("oidc") ? "outline" : "default"} disabled={pending !== ""} onClick={() => run("demo", signInAsDemo)}>

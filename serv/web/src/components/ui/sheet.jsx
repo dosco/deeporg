@@ -1,78 +1,60 @@
-import * as React from "react";
-import * as SheetPrimitive from "@radix-ui/react-dialog";
-import { X } from "lucide-react";
-import { cva } from "class-variance-authority";
-
+import React, { createContext, useContext, useId, useState } from "react";
+import { X } from "@/components/icons";
 import { cn } from "@/lib/utils";
+import { Modal } from "./modal";
 
-const Sheet = SheetPrimitive.Root;
-const SheetTrigger = SheetPrimitive.Trigger;
-const SheetClose = SheetPrimitive.Close;
-const SheetPortal = SheetPrimitive.Portal;
+const SheetContext = createContext(null);
 
-const SheetOverlay = React.forwardRef(({ className, ...props }, ref) => (
-  <SheetPrimitive.Overlay
-    className={cn("fixed inset-0 z-50 bg-black/35 backdrop-blur-[3px] data-[state=open]:animate-in data-[state=closed]:animate-out", className)}
-    {...props}
-    ref={ref}
-  />
-));
-SheetOverlay.displayName = SheetPrimitive.Overlay.displayName;
-
-const sheetVariants = cva(
-  "fixed z-50 gap-4 overflow-hidden bg-card p-6 shadow-float transition ease-in-out data-[state=closed]:duration-300 data-[state=open]:duration-500",
-  {
-    variants: {
-      side: {
-        top: "inset-x-3 top-3 rounded-[1.75rem]",
-        bottom: "inset-x-3 bottom-3 rounded-[1.75rem]",
-        left: "inset-y-3 left-3 w-72 rounded-[1.75rem]",
-        right: "inset-y-3 right-3 w-72 rounded-[1.75rem]",
-      },
-    },
-    defaultVariants: {
-      side: "right",
-    },
-  }
-);
-
-const SheetContent = React.forwardRef(({ side = "right", className, children, ...props }, ref) => (
-  <SheetPortal>
-    <SheetOverlay />
-    <SheetPrimitive.Content ref={ref} className={cn(sheetVariants({ side }), className)} {...props}>
+export function Sheet({ open, onOpenChange, children }) {
+  const id = useId();
+  const [local, setLocal] = useState(false);
+  return (
+    <SheetContext.Provider value={{ id, open: open ?? local, setOpen: onOpenChange ?? setLocal }}>
       {children}
-      <SheetPrimitive.Close className="absolute right-4 top-4 flex size-8 items-center justify-center rounded-full opacity-80 transition hover:bg-accent hover:opacity-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none">
-        <X className="size-4" />
-        <span className="sr-only">Close</span>
-      </SheetPrimitive.Close>
-    </SheetPrimitive.Content>
-  </SheetPortal>
-));
-SheetContent.displayName = SheetPrimitive.Content.displayName;
+    </SheetContext.Provider>
+  );
+}
 
-const SheetHeader = ({ className, ...props }) => (
-  <div className={cn("grid gap-1.5 text-left", className)} {...props} />
-);
-SheetHeader.displayName = "SheetHeader";
+export function SheetTrigger({ as: Component = "button", ...props }) {
+  const { id, open, setOpen } = useContext(SheetContext);
+  return <Component type="button" aria-haspopup="dialog" aria-expanded={open} aria-controls={open ? id : undefined}
+    onClick={() => setOpen(true)} {...props} />;
+}
 
-const SheetTitle = React.forwardRef(({ className, ...props }, ref) => (
-  <SheetPrimitive.Title ref={ref} className={cn("font-display text-xl leading-tight text-foreground", className)} {...props} />
-));
-SheetTitle.displayName = SheetPrimitive.Title.displayName;
-
-const SheetDescription = React.forwardRef(({ className, ...props }, ref) => (
-  <SheetPrimitive.Description ref={ref} className={cn("text-sm text-muted-foreground", className)} {...props} />
-));
-SheetDescription.displayName = SheetPrimitive.Description.displayName;
-
-export {
-  Sheet,
-  SheetPortal,
-  SheetOverlay,
-  SheetTrigger,
-  SheetClose,
-  SheetContent,
-  SheetHeader,
-  SheetTitle,
-  SheetDescription,
+const sides = {
+  top: "inset-x-3 top-3",
+  bottom: "inset-x-3 bottom-3",
+  left: "inset-y-3 left-3 ui-sheet-side",
+  right: "inset-y-3 right-3 ui-sheet-side",
 };
+
+export function SheetContent({ side = "right", className, children, ...props }) {
+  const { id, open, setOpen } = useContext(SheetContext);
+  if (!open) return null;
+  const close = () => setOpen(false);
+  return (
+    <Modal id={id} onDismiss={close} aria-labelledby={id + "-title"} aria-describedby={id + "-description"} {...props}>
+      <div className={cn("ui-sheet", sides[side], className)}>
+        {children}
+        <button type="button" onClick={close} className="absolute right-4 top-4 flex size-8 items-center justify-center rounded-full opacity-80 transition hover:bg-accent hover:opacity-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+          <X className="size-4" />
+          <span className="sr-only">Close</span>
+        </button>
+      </div>
+    </Modal>
+  );
+}
+
+export function SheetHeader({ className, ...props }) {
+  return <div className={cn("grid gap-1.5 text-left", className)} {...props} />;
+}
+
+export function SheetTitle({ className, ...props }) {
+  const { id } = useContext(SheetContext);
+  return <h2 id={id + "-title"} className={cn("ui-sheet-title", className)} {...props} />;
+}
+
+export function SheetDescription({ className, ...props }) {
+  const { id } = useContext(SheetContext);
+  return <p id={id + "-description"} className={cn("ui-sheet-description", className)} {...props} />;
+}

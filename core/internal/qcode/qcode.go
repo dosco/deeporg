@@ -547,6 +547,9 @@ type Compiler struct {
 	// union caches merged rules for union role keys by role, schema, table
 	// and field.
 	union sync.Map
+
+	completionRoots   func() completionIndex[sdata.DBTable]
+	completionColumns sync.Map // first column of an immutable table -> lazy name index
 }
 
 func NewCompiler(s *sdata.DBSchema, c Config) (*Compiler, error) {
@@ -562,7 +565,9 @@ func NewCompiler(s *sdata.DBSchema, c Config) (*Compiler, error) {
 	c.defTrv.upsert.block = c.DefaultBlock
 	c.defTrv.delete.block = c.DefaultBlock
 
-	return &Compiler{c: c, s: s, tr: make(map[string]trval)}, nil
+	co := &Compiler{c: c, s: s, tr: make(map[string]trval)}
+	co.completionRoots = sync.OnceValue(co.indexCompletionRoots)
+	return co, nil
 }
 
 func (co *Compiler) Compile(

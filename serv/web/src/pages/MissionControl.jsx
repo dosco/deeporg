@@ -4,7 +4,7 @@ import { LinkedReviews, useReviews } from "./Reviews";
 import { workspaceServes } from "../app/workspaces";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useSearchParams } from "react-router-dom";
-import { Bot, Check, CheckCheck, Radar, Undo2 } from "lucide-react";
+import { Bot, Check, CheckCheck, Radar, Undo2 } from "@/components/icons";
 import {
   approveAnnotation,
   demoteAnnotation,
@@ -166,9 +166,7 @@ const MissionControl = ({ section }) => {
             <div className="flex flex-wrap items-center gap-2">
               {tab === "tasks" && <Badge variant={openTasks ? "warning" : "muted"}>{openTasks} open</Badge>}
               {tab === "watches" && <Badge variant={events.length ? "warning" : "muted"}>{events.length} unseen</Badge>}
-              {tab === "watches" && bootstrap?.first_routine && <Button asChild size="sm">
-                <Link to="/user/routines/setup">Set up a routine</Link>
-              </Button>}
+              {tab === "watches" && bootstrap?.first_routine && <Button as={Link} size="sm" to="/user/routines/setup">Set up a routine</Button>}
               {tab === "annotations" && <Badge variant={drafts.length ? "warning" : "muted"}>{drafts.length} drafts</Badge>}
             </div>
           ) : null
@@ -190,7 +188,7 @@ const MissionControl = ({ section }) => {
           ) : (
             <div className="grid gap-4">
               {!fixedSection && <Tabs value={tab} onValueChange={changeTab}>
-                <TabsList className="h-auto max-w-full flex-wrap justify-start">
+                <TabsList aria-label="Work" className="h-auto max-w-full flex-wrap justify-start">
                   {!unavailable.tasks && (
                     <TabsTrigger value="tasks">
                       Tasks
@@ -281,7 +279,7 @@ function TasksPanel({ reviews, query, tasks, onOpenTask }) {
         />
       ) : tasks.length === 0 ? (
         <EmptyState title="No tasks" message="Ask the agent to create one, for example: “make a task to follow up on overdue invoices”.">
-          <Button asChild size="sm" variant="secondary"><Link to="/user/agent"><Bot aria-hidden="true" />Open the agent</Link></Button>
+          <Button as={Link} size="sm" variant="secondary" to="/user/agent"><Bot aria-hidden="true" />Open the agent</Button>
         </EmptyState>
       ) : (
         <Table>
@@ -349,9 +347,7 @@ function TaskDrawer({ reviews, task, identityKey, onClose }) {
               <LinkedReviews reviews={reviews} taskID={task.id} />
               <WorkMetric task={task} reviews={reviews} />
               {task.verify_json && <JSONBlock title="Verification contract" value={task.verify_json} />}
-              <Button asChild variant="secondary" size="sm" className="justify-self-start">
-                <Link to={`/user/agent?task_id=${encodeURIComponent(task.id)}`}>Continue in Agent</Link>
-              </Button>
+              <Button as={Link} variant="secondary" size="sm" className="justify-self-start" to={`/user/agent?task_id=${encodeURIComponent(task.id)}`}>Continue in Agent</Button>
 
               <section className="grid gap-3">
                 <h3 className="hud-label">History</h3>

@@ -1,7 +1,7 @@
 import React from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useLocation, useNavigate, useSearchParams } from "react-router-dom";
-import { MessageSquare, Plus, Search } from "lucide-react";
+import { MessageSquareText, Plus, Search } from "@/components/icons";
 import { useConsole } from "@/components/Layout/console-context";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -26,7 +26,7 @@ function audience(bot) {
 function ChatLink({ bot }) {
   return (
     <Button size="sm" asChild>
-      <Link to={"/user/agent?bot=" + encodeURIComponent(bot.id)}><MessageSquare />Start chat</Link>
+      <Link to={"/user/agent?bot=" + encodeURIComponent(bot.id)}><MessageSquareText />Start chat</Link>
     </Button>
   );
 }

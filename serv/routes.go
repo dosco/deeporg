@@ -8,6 +8,7 @@ import (
 
 const (
 	routeGraphQL           = "/api/v1/graphql"
+	routeCompletion        = "/api/v1/graphql/complete"
 	routeAgent             = "/api/v1/agent"
 	routeAgentStatus       = "/api/v1/agent/status"
 	routeAgentRuns         = "/api/v1/agent/runs/"
@@ -85,6 +86,7 @@ func serviceRoutes(s1 *HttpService, mux Mux, ns *string, dataAgentEvaluation boo
 		}
 
 		// GraphQL / REST API
+		mux.Handle(routeCompletion, apiV1Handler(s1, ns, s1.apiV1Completion(), ah))
 		if ns == nil {
 			mux.Handle(routeGraphQL, s1.GraphQL(ah))
 			mux.Handle(routeConsoleBootstrap, s1.ConsoleBootstrap(ah))

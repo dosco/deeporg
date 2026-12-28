@@ -1,6 +1,6 @@
 import React from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowRight, CheckCircle2, CirclePause } from "lucide-react";
+import { ArrowRight, CircleCheck, CirclePause } from "@/components/icons";
 import { Link } from "react-router-dom";
 import { useConsole } from "@/components/Layout/console-context";
 import { Button } from "@/components/ui/button";
@@ -117,7 +117,7 @@ export default function MRRGuide() {
       <nav aria-label="Walkthrough progress" className="self-start">
         <ol className="grid gap-1">
           {steps.map((step, i) => <li key={step.title} aria-current={i === index ? "step" : undefined} className={i === index ? "flex items-start gap-2 rounded-lg bg-muted p-2.5 text-sm font-semibold" : "flex items-start gap-2 p-2.5 text-sm text-muted-foreground"}>
-            {i < index || guide.step === "done" ? <CheckCircle2 className="mt-0.5 size-4 shrink-0 text-teal-600 dark:text-teal-400" aria-label="Complete" /> : <span aria-hidden="true" className="mt-1 size-3 shrink-0 rounded-full border border-current" />}
+            {i < index || guide.step === "done" ? <CircleCheck className="mt-0.5 size-4 shrink-0 text-teal-600 dark:text-teal-400" aria-label="Complete" /> : <span aria-hidden="true" className="mt-1 size-3 shrink-0 rounded-full border border-current" />}
             {step.title}
           </li>)}
         </ol>
@@ -160,7 +160,7 @@ export default function MRRGuide() {
         {busy && <p className="text-sm text-muted-foreground" role="status">DeepORG is working…</p>}
         <div className="flex flex-wrap items-center gap-3">
           {button && <Button type="button" disabled={busy || (guide.step === "send" && !editableQuestion.trim())} onClick={() => run.mutate(guide.step)}>{button}<ArrowRight aria-hidden="true" /></Button>}
-          {guide.step === "done" && <Button asChild><Link to="/user/inbox">Review in Inbox <ArrowRight aria-hidden="true" /></Link></Button>}
+          {guide.step === "done" && <Button as={Link} to="/user/inbox">Review in Inbox <ArrowRight aria-hidden="true" /></Button>}
           {!button && guide.step !== "done" && <Button type="button" variant="outline" onClick={() => state.refetch()}>Check progress</Button>}
           {guide.thread && <Link className="text-sm underline underline-offset-4" to={"/user/agent?thread=" + encodeURIComponent(guide.thread)}>Open conversation</Link>}
           {guide.watch && <Link className="text-sm underline underline-offset-4" to={"/user/watches?watch_id=" + encodeURIComponent(guide.watch)}>Open routine</Link>}

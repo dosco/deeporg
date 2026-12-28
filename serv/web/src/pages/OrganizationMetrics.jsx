@@ -1,5 +1,5 @@
 import React from "react";
-import { Check, Sparkles } from "lucide-react";
+import { Check, Sparkles } from "@/components/icons";
 import { Button } from "../components/ui/button";
 import { useDecision } from "./Reviews";
 

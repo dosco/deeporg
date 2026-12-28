@@ -1,5 +1,5 @@
 import * as React from "react";
-import { CircleCheck, CircleHelp, CircleX, Hand } from "lucide-react";
+import { CircleCheck, CircleHelp, CircleX, Hand } from "@/components/icons";
 
 import { cn } from "@/lib/utils";
 import { Spinner } from "@/components/ui/spinner";
@@ -13,7 +13,7 @@ function Marker({ className, variant = "default", status, label, children, ...pr
       data-variant={variant}
       role={status ? "status" : undefined}
       className={cn(
-        "group/marker relative flex min-h-4 w-full items-center gap-2 text-left text-sm text-muted-foreground",
+        "group/marker ui-marker",
         variant === "separator" && "before:mr-1 before:h-px before:min-w-0 before:flex-1 before:bg-border after:ml-1 after:h-px after:min-w-0 after:flex-1 after:bg-border",
         variant === "border" && "border-b pb-2",
         status && "w-fit gap-1.5 font-mono text-[0.6875rem]",

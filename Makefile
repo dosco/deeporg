@@ -109,8 +109,8 @@ download-tools:
 	@go install golang.org/x/tools/cmd/stringer@latest
 
 $(WEB_BUILD_DIR):
-	@echo "First install Yarn and create a build of the web UI then re-run make install"
-	@echo "Run this command: yarn --cwd serv/web/ build"
+	@echo "Build the web UI from the npm lockfile, then re-run make install."
+	@echo "cd serv/web && npm ci && npm run build"
 	@exit 1
 
 lint: download-tools

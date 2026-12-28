@@ -1,13 +1,9 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { parse } from "graphql";
-import { fetcherReturnToPromise } from "@graphiql/toolkit";
-import { workbenchFetcher } from "./workbench";
+import { completeQuery, runOperation } from "./workbench";
 
-const query = "subscription Changes { orders { id } }";
+const query = '# query Read { ok }\n subscription Changes { orders { id } }';
 const params = { query, operationName: "Changes" };
-const options = { documentAST: parse(query) };
-const observer = () => ({ next: vi.fn(), complete: vi.fn(), error: vi.fn() });
-
+const options = () => ({ signal: new AbortController().signal, onResult: vi.fn() });
 afterEach(() => vi.unstubAllGlobals());
 
 it("streams signed-in subscriptions for the active account and stops at complete", async () => {
@@ -19,63 +15,59 @@ it("streams signed-in subscriptions for the active account and stops at complete
     },
     cancel,
   }), { headers: { "Content-Type": "text/event-stream" } })));
-  const sink = observer();
-  workbenchFetcher("71")(params, options).subscribe(sink);
-  await vi.waitFor(() => expect(sink.complete).toHaveBeenCalledOnce());
+  const sink = options();
+  await runOperation("71", params, sink);
   const [url, request] = fetch.mock.calls[0];
-  expect(url).toBe(window.location.origin + "/api/v1/accounts/71/graphql");
+  expect(url).toBe("/api/v1/accounts/71/graphql");
   expect(request.method).toBe("POST");
   expect(request.credentials).toBe("same-origin");
   expect(request.headers.get("Accept")).toBe("text/event-stream");
   expect(JSON.parse(request.body)).toEqual(params);
-  expect(sink.next).toHaveBeenCalledWith({ data: { city: "Zürich" } });
-  expect(sink.error).not.toHaveBeenCalled();
+  expect(sink.onResult).toHaveBeenCalledWith({ data: { city: "Zürich" } });
   expect(cancel).toHaveBeenCalledOnce();
 });
 
-it("aborts an idle subscription on stop or account switch", async () => {
-  vi.stubGlobal("fetch", vi.fn((_, { signal }) => new Promise((_, reject) => {
-    signal.addEventListener("abort", () => reject(signal.reason));
-  })));
-  const account = workbenchFetcher("31");
-  const sink = observer();
-  const first = account(params, options).subscribe(sink);
-  first.unsubscribe();
-  account(params, options).subscribe(sink);
-  account.stop();
-  expect(fetch.mock.calls.map(([, req]) => req.signal.aborted)).toEqual([true, true]);
-  await Promise.resolve();
-  expect(sink.next).not.toHaveBeenCalled();
-  expect(sink.error).not.toHaveBeenCalled();
-});
-
-it("selects the current transport even before the editor refreshes its parsed query", async () => {
-  vi.stubGlobal("fetch", vi.fn(async () => new Response('{"data":{"ok":true}}', { headers: { "Content-Type": "application/json" } })));
-  const editor = workbenchFetcher("31");
-  const previous = "query Read { ok }";
-  const subscription = editor({ query, operationName: "Read" }, { documentAST: parse(previous) });
-  expect(subscription.subscribe).toBeTypeOf("function");
-  const response = await fetcherReturnToPromise(editor({ query: previous, operationName: "Changes" }, options));
-  expect(response.data.ok).toBe(true);
-  expect(fetch).toHaveBeenCalledOnce();
+it("drops a late response after cancellation", async () => {
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ data: { secret: 42 } })));
+  const controller = new AbortController();
+  const onResult = vi.fn();
+  const running = runOperation("31", { query: "{ orders { id } }" }, { signal: controller.signal, onResult });
+  controller.abort();
+  await running;
+  expect(fetch.mock.calls[0][1].signal.aborted).toBe(true);
+  expect(onResult).not.toHaveBeenCalled();
 });
 
 it("reports revocation without retrying in another account", async () => {
   vi.stubGlobal("fetch", vi.fn(async () => new Response("", { status: 403 })));
-  const sink = observer();
-  workbenchFetcher("18")(params, options).subscribe(sink);
-  await vi.waitFor(() => expect(sink.error).toHaveBeenCalledWith(expect.objectContaining({ status: 403 })));
+  const sink = options();
+  await expect(runOperation("18", params, sink)).rejects.toMatchObject({ status: 403 });
   expect(fetch).toHaveBeenCalledOnce();
-  expect(sink.next).not.toHaveBeenCalled();
+  expect(sink.onResult).not.toHaveBeenCalled();
 });
 
-it("keeps named queries and schema introspection on normal HTTP", async () => {
-  vi.stubGlobal("fetch", vi.fn(async () => new Response('{"data":{"ok":true}}', { headers: { "Content-Type": "application/json" } })));
-  const editor = workbenchFetcher("9");
-  for (const operationName of ["Read", "IntrospectionQuery"]) {
-    const doc = "query " + operationName + " { ok }";
-    const result = await fetcherReturnToPromise(editor({ query: doc, operationName }, { documentAST: parse(doc) }));
-    expect(result).toEqual({ data: { ok: true } });
+it("uses the current text to send queries and mutations with variables and headers over HTTP", async () => {
+  const payload = { data: { ok: true }, errors: [{ message: "partial" }] };
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json(payload)));
+  for (const query of ['query Read { ok }', 'mutation Write { ok }', '{ orders { id } }']) {
+    const sink = options();
+    const body = { query, variables: { limit: 2 }, operationName: "Changes" };
+    await runOperation("9", body, { ...sink, headers: { "X-Request-ID": "a", Accept: "text/event-stream" } });
+    const [url, request] = fetch.mock.lastCall;
+    expect(url).toBe("/api/v1/accounts/9/graphql");
+    expect(request.headers.get("Accept")).toBe("application/json");
+    expect(request.headers.get("X-Request-ID")).toBe("a");
+    expect(JSON.parse(request.body)).toEqual(body);
+    expect(sink.onResult).toHaveBeenCalledWith(payload);
   }
-  expect(fetch).toHaveBeenCalledTimes(2);
+});
+
+it("scopes completion to the exact account with its own abort signal", async () => {
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json([{ label: "price" }])));
+  const { signal } = new AbortController();
+  const cursor = { operation: "query", path: ["orders"], scope: "field", prefix: "pr" };
+  expect(await completeQuery("9007199254740993", cursor, signal)).toEqual([{ label: "price" }]);
+  expect(fetch).toHaveBeenCalledWith("/api/v1/accounts/9007199254740993/graphql/complete", expect.objectContaining({
+    method: "POST", credentials: "same-origin", signal, body: JSON.stringify(cursor),
+  }));
 });

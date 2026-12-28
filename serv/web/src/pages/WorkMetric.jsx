@@ -1,6 +1,6 @@
 import React from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Calculator, ChevronDown } from "lucide-react";
+import { Calculator, ChevronDown } from "@/components/icons";
 import { Link } from "react-router-dom";
 import { Button } from "../components/ui/button";
 import { useConsole } from "../components/Layout/console-context";

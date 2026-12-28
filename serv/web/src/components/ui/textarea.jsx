@@ -5,10 +5,7 @@ import { cn } from "@/lib/utils";
 const Textarea = React.forwardRef(({ className, ...props }, ref) => (
   <textarea
     ref={ref}
-    className={cn(
-      "flex min-h-20 w-full min-w-0 rounded-xl border border-border bg-raised px-3 py-2 text-sm transition-colors outline-none placeholder:text-muted-foreground focus-visible:border-brand/60 focus-visible:bg-raised focus-visible:ring-brand/15 focus-visible:ring-[3px] disabled:cursor-not-allowed disabled:opacity-50",
-      className
-    )}
+    className={cn("ui-textarea", className)}
     {...props}
   />
 ));

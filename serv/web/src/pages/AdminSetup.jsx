@@ -4,6 +4,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
+import { RoleFilter } from "@/components/graphql/RoleFilter";
 import { DataErrorState, LoadingState, PageHeader } from "@/components/ui";
 import { useConsole } from "@/components/Layout/console-context";
 import { errorText } from "@/services/graphql";
@@ -570,6 +571,9 @@ function RoleEditor({ role, databases, revision, onCancel, onSaved, onRestarted 
                         <Input aria-label={`Value of ${table.name}.${rule.column}`} className="w-40" value={rule.value} disabled={pending} onChange={(event) => setRule(database.name, table, { value: event.target.value })} />
                       )}
                     </div>
+                  )}
+                  {choice === "some" && (
+                    <RoleFilter table={table} rule={rule} disabled={pending} onApply={(change) => setRule(database.name, table, change)} />
                   )}
                   {choice !== "none" && (
                     <details className="pl-4" open={blocked.length > 0 || undefined}>

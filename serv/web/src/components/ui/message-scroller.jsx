@@ -1,79 +1,91 @@
-import * as React from "react";
-import {
-  MessageScroller as MessageScrollerPrimitive,
-  useMessageScroller,
-  useMessageScrollerScrollable,
-  useMessageScrollerVisibility,
-} from "@shadcn/react/message-scroller";
-import { ArrowDown } from "lucide-react";
-
-import { cn } from "@/lib/utils";
+import React, { useLayoutEffect, useRef, useState } from "react";
+import { ArrowDown } from "@/components/icons";
 import { Button } from "./button";
 
-function MessageScrollerProvider(props) {
-  return <MessageScrollerPrimitive.Provider {...props} />;
-}
+// Each thread starts at the latest message. Keep following streamed content
+// and late layout changes only while the reader stays at the bottom.
+export function MessageScroller({ children, pending }) {
+  const viewport = useRef(null);
+  const content = useRef(null);
+  const following = useRef(true);
+  const anchor = useRef(null);
+  const lastWrite = useRef(null);
+  const [showLatest, setShowLatest] = useState(false);
 
-function MessageScroller({ className, ...props }) {
+  function scrollToLatest() {
+    const view = viewport.current;
+    anchor.current = null;
+    following.current = true;
+    view.scrollTop = view.scrollHeight;
+    lastWrite.current = view.scrollTop;
+    setShowLatest(false);
+  }
+
+  function onScroll() {
+    const view = viewport.current;
+    // A programmatic scroll can arrive after the next chunk has grown.
+    if (view.scrollTop === lastWrite.current) return;
+    lastWrite.current = null;
+    anchor.current = null;
+    following.current = view.scrollHeight - view.scrollTop - view.clientHeight <= 8;
+    setShowLatest(!following.current);
+  }
+
+  useLayoutEffect(() => {
+    if (pending) scrollToLatest();
+  }, [pending]);
+
+  useLayoutEffect(() => {
+    const view = viewport.current;
+    const list = content.current;
+    let first;
+    let offset;
+    function resize() {
+      const next = list.querySelector("[data-message-id]");
+      if (first && first !== next && list.contains(first)) {
+        // Keep the same row under the reader as older messages are mounted
+        // and their estimated heights are replaced with measured heights.
+        anchor.current = { row: first, top: offset - view.scrollTop };
+      }
+      const saved = anchor.current;
+      if (saved && list.contains(saved.row)) {
+        view.scrollTop = saved.row.offsetTop - saved.top;
+        lastWrite.current = view.scrollTop;
+        following.current = view.scrollHeight - view.scrollTop - view.clientHeight <= 8;
+        setShowLatest(!following.current);
+      } else if (following.current) {
+        scrollToLatest();
+      } else {
+        onScroll();
+      }
+      first = next;
+      offset = first?.offsetTop;
+    }
+    resize();
+    const observer = new ResizeObserver(resize);
+    observer.observe(view);
+    observer.observe(list);
+    return () => observer.disconnect();
+  }, []);
+
   return (
-    <MessageScrollerPrimitive.Root
-      data-slot="message-scroller"
-      className={cn("group/message-scroller relative flex size-full min-h-0 flex-col overflow-hidden", className)}
-      {...props}
-    />
+    <div className="relative size-full min-h-0 overflow-hidden">
+      <div ref={viewport} role="region" aria-label="Messages" tabIndex={0} onScroll={onScroll}
+        data-slot="message-scroller-viewport"
+        className="scrollbar-thin scrollbar-gutter-stable size-full overflow-y-auto overscroll-contain contain-content [overflow-anchor:none]">
+        <div ref={content} role="log" aria-relevant="additions" className="mx-auto flex min-h-full w-full max-w-3xl flex-col gap-7 px-4 py-8 sm:px-6">
+          {children}
+        </div>
+      </div>
+      {showLatest && <Button type="button" variant="secondary" size="icon-sm" aria-label="Scroll to latest message"
+        className="absolute bottom-4 left-1/2 z-20 -translate-x-1/2 border bg-background text-foreground shadow-lg"
+        onClick={scrollToLatest}>
+        <ArrowDown />
+      </Button>}
+    </div>
   );
 }
 
-function MessageScrollerViewport({ className, ...props }) {
-  return (
-    <MessageScrollerPrimitive.Viewport
-      data-slot="message-scroller-viewport"
-      className={cn("scroll-fade-b scrollbar-thin scrollbar-gutter-stable size-full min-h-0 min-w-0 overflow-y-auto overscroll-contain contain-content data-autoscrolling:scrollbar-none", className)}
-      {...props}
-    />
-  );
+export function MessageScrollerItem({ id, children }) {
+  return <div data-message-id={id} className="min-w-0 shrink-0 [contain-intrinsic-size:auto_10rem] [content-visibility:auto]">{children}</div>;
 }
-
-function MessageScrollerContent({ className, ...props }) {
-  return <MessageScrollerPrimitive.Content data-slot="message-scroller-content" className={cn("flex h-max min-h-full flex-col gap-7", className)} {...props} />;
-}
-
-function MessageScrollerItem({ className, scrollAnchor = false, ...props }) {
-  return (
-    <MessageScrollerPrimitive.Item
-      data-slot="message-scroller-item"
-      scrollAnchor={scrollAnchor}
-      className={cn("min-w-0 shrink-0 [contain-intrinsic-size:auto_10rem] [content-visibility:auto]", className)}
-      {...props}
-    />
-  );
-}
-
-function MessageScrollerButton({ direction = "end", className, children, ...props }) {
-  return (
-    <MessageScrollerPrimitive.Button
-      data-slot="message-scroller-button"
-      direction={direction}
-      render={<Button variant="secondary" size="icon-sm" />}
-      className={cn(
-        "absolute inset-s-1/2 z-20 -translate-x-1/2 border bg-background text-foreground shadow-lg transition-[translate,scale,opacity] data-[active=false]:pointer-events-none data-[active=false]:scale-95 data-[active=false]:opacity-0 data-[active=true]:scale-100 data-[active=true]:opacity-100 data-[direction=end]:bottom-4 data-[direction=start]:top-4 rtl:translate-x-1/2",
-        className
-      )}
-      {...props}
-    >
-      {children ?? <><ArrowDown /><span className="sr-only">{direction === "end" ? "Scroll to latest message" : "Scroll to first message"}</span></>}
-    </MessageScrollerPrimitive.Button>
-  );
-}
-
-export {
-  MessageScrollerProvider,
-  MessageScroller,
-  MessageScrollerViewport,
-  MessageScrollerContent,
-  MessageScrollerItem,
-  MessageScrollerButton,
-  useMessageScroller,
-  useMessageScrollerScrollable,
-  useMessageScrollerVisibility,
-};

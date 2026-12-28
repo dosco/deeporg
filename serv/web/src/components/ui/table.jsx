@@ -25,7 +25,7 @@ const TableRow = React.forwardRef(({ className, ...props }, ref) => (
 TableRow.displayName = "TableRow";
 
 const TableHead = React.forwardRef(({ className, ...props }, ref) => (
-  <th ref={ref} className={cn("h-10 px-3 text-left align-middle font-mono text-[0.6875rem] font-medium uppercase tracking-[0.1em] text-muted-foreground", className)} {...props} />
+  <th ref={ref} className={cn("ui-table-heading", className)} {...props} />
 ));
 TableHead.displayName = "TableHead";
 

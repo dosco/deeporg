@@ -1,6 +1,4 @@
-import { clsx } from "clsx";
-import { twMerge } from "tailwind-merge";
-
-export function cn(...inputs) {
-  return twMerge(clsx(inputs));
+// Component defaults live below Tailwind utilities in the CSS cascade.
+export function cn(...classes) {
+  return classes.filter(Boolean).join(" ");
 }

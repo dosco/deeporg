@@ -1,6 +1,6 @@
 import React from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { BadgeCheck, Eye, RefreshCw, Users } from "lucide-react";
+import { BadgeCheck, Eye, RefreshCw, Users } from "@/components/icons";
 
 import { Panel } from "../components/ui";
 import { Button } from "../components/ui/button";

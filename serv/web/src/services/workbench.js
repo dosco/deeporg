@@ -1,54 +1,39 @@
-import { createGraphiQLFetcher } from "@graphiql/toolkit";
-import { getOperationAST, parse } from "graphql";
 import { accountURL } from "./accounts";
-import { RequestError } from "./graphql";
+import { fetchJSON, RequestError } from "./graphql";
 import { readEvents } from "./sse";
+import { operationKind } from "@/components/graphql/syntax";
 
 const endpoint = import.meta.env.VITE_DEFAULT_ENDPOINT || "/api/v1/graphql";
 
-// GraphiQL expects an observable for subscriptions. Use the same scoped POST
-// as a query so the server authenticates the session and watches membership.
-export function workbenchFetcher(account) {
-  const url = window.location.origin + accountURL(endpoint, account);
-  const query = createGraphiQLFetcher({ url });
-  let active;
-  function fetcher(params, options = {}) {
-    // Running immediately after an edit can leave GraphiQL's cached AST and
-    // operation name one edit behind. Choose the transport from the sent text.
-    const doc = parse(params.query);
-    const operation = getOperationAST(doc, params.operationName) ?? getOperationAST(doc);
-    if (operation?.operation !== "subscription") return query(params, { ...options, documentAST: doc });
+export function completeQuery(account, context, signal) {
+  return fetchJSON("/api/v1/graphql/complete", {
+    account, signal, method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(context),
+  });
+}
 
-    return {
-      subscribe(observer) {
-        active?.abort();
-        const controller = new AbortController();
-        active = controller;
-        const { signal } = controller;
-        const headers = new Headers(options.headers);
-        headers.set("Content-Type", "application/json");
-        headers.set("Accept", "text/event-stream");
-        async function stream() {
-          const response = await fetch(url, {
-            method: "POST", credentials: "same-origin", headers, signal,
-            body: JSON.stringify(params),
-          });
-          if (!response.ok || !response.body || !response.headers.get("Content-Type")?.includes("text/event-stream")) {
-            throw new RequestError(`Subscription failed (${response.status})`, { status: response.status });
-          }
-          for await (const frame of readEvents(response)) {
-            if (signal.aborted) return;
-            if (frame.event === "next") observer.next(frame.data);
-          }
-          if (!signal.aborted) observer.complete();
-        }
-        stream().catch((error) => {
-          if (!signal.aborted) observer.error(error);
-        });
-        return { unsubscribe: () => controller.abort() };
-      },
-    };
+// Use the text being sent to choose the transport, even immediately after an
+// edit. Never retry an interrupted stream under a different membership.
+export async function runOperation(account, params, { signal, headers, onResult }) {
+  const stream = operationKind(params.query) === "subscription";
+  const requestHeaders = new Headers(headers);
+  requestHeaders.set("Content-Type", "application/json");
+  requestHeaders.set("Accept", stream ? "text/event-stream" : "application/json");
+  const response = await fetch(accountURL(endpoint, account), {
+    method: "POST", credentials: "same-origin", headers: requestHeaders, signal,
+    body: JSON.stringify(params),
+  });
+  if (stream && response.ok && response.body && response.headers.get("Content-Type")?.includes("text/event-stream")) {
+    for await (const frame of readEvents(response)) {
+      if (signal.aborted) return;
+      if (frame.event === "next" || frame.event === "error") onResult(frame.data);
+    }
+    return;
   }
-  fetcher.stop = () => active?.abort();
-  return fetcher;
+  const payload = await response.json().catch(() => null);
+  if (!response.ok || !payload || (stream && !payload.errors)) {
+    throw new RequestError(payload?.errors?.[0]?.message || payload?.error || `Request failed (${response.status})`, { status: response.status });
+  }
+  if (!signal.aborted) onResult(payload);
 }
