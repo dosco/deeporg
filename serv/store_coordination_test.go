@@ -190,9 +190,62 @@ func testStoreCoordination(t *testing.T, db *sql.DB, kind string) {
 	}
 	absent(privateVisibleSkills, member, account, "admin", "v1", "other")
 	absent(privateVisibleSkills, member, account, "admin", "stale", "team")
+	var visibility, origin string
+	read(pinnedSkill, []any{"skill-id"}, &revision, &visibility, &origin)
+	if revision != 3 || origin != "account" {
+		t.Fatalf("pinned skill: %d %q", revision, origin)
+	}
 	write(0, privateDeleteSkill, "skill-id", "skill", "other", "account", revision)
 	write(1, privateDeleteSkill, "skill-id", "skill", owner, "account", revision)
 	write(1, privateRemoveAudience, "skill-id")
+	absent(pinnedSkill, "skill-id")
+
+	// A draft replaces one approved version, preserving the live bot ID.
+	read(botContributorRole, []any{member, account}, &role)
+	absent(botContributorRole, member, account+1)
+	addBot := testRows(t, insertColumns(colArtifacts.Table, colArtifacts.ID, colArtifacts.Name,
+		colArtifacts.Kind, colArtifacts.OwnerID, colArtifacts.AccountID, colArtifacts.Content,
+		colArtifacts.Tier, colArtifacts.TargetRef, colArtifacts.MetadataJSON))
+	write(1, addBot, "bot", "Sales", artifactKindAgentProfile, "owner", "account", "v1", "approved", "", "{}")
+	write(1, addBot, "draft", "Sales", artifactKindAgentProfile, "author", "account", "v2", "observed", "bot", "{}")
+	absent(publishedBot, "bot", "other", 1)
+	read(publishedBot, []any{"bot", "account", 1}, &owner, &visibility)
+	var author, hash string
+	read(readBotDraft, []any{"draft", 1, "bot"}, &author, &name, &content, &metadata, &hash)
+	if role != "admin" || owner != "owner" || author != "author" || content != "v2" {
+		t.Fatalf("bot publication: %q %q %q %q", role, owner, author, content)
+	}
+	promote := []any{name, content, metadata, hash, "admin", storeNow(), now, "bot", 1}
+	write(1, publishBotDraft, promote...)
+	write(0, publishBotDraft, promote...)
+	absent(publishedBot, "bot", "account", 1)
+	read(publishedBot, []any{"bot", "account", 2}, &owner, &visibility)
+	write(0, deleteBotDraft, "draft", 1, "other")
+	write(1, deleteBotDraft, "draft", 1, "bot")
+
+	// A shared bot must not mix the personal notes of its users.
+	write(1, insertBotDefault, "key", "previous")
+	write(1, updateBotDefault, "key", "bot")
+	read(getBotDefault, []any{"key"}, &key)
+	lock := lockBotForMemory
+	if kind == "sqlite" {
+		lock = checkBotForMemory
+	}
+	read(lock, []any{"bot"}, &targetRef)
+	write(1, insertBotMemory, "account", "alice", "bot", "note", "private", storeNow())
+	absent(listBotMemories, "other", "alice", "bot")
+	absent(listBotMemories, "account", "bob", "bot")
+	write(0, deleteBotMemory, "account", "bob", "bot", "note")
+	read(countBotMemories, []any{"account", "alice", "bot"}, &count)
+	var note, memoryTime string
+	read(listBotMemories, []any{"account", "alice", "bot"}, &note, &content, &memoryTime)
+	if key != "bot" || targetRef != "bot" || count != 1 || note != "note" || content != "private" {
+		t.Fatalf("bot default and private memory: %q %q %d %q %q", key, targetRef, count, note, content)
+	}
+	write(1, deleteBotMemories, "bot")
+	write(1, deleteBotDefaults, "bot")
+	absent(getBotDefault, "key")
+	absent(listBotMemories, "account", "alice", "bot")
 	if _, err := st.statement(privateInsertRevision).Exec(ctx, tx, now); err != nil {
 		t.Fatal(err)
 	}

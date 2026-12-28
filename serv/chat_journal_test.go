@@ -360,10 +360,16 @@ func TestChatUsageCheckpointCommitsWithLedger(t *testing.T) {
 }
 
 func TestChatTakeoverRetainsTurnBot(t *testing.T) {
+	t.Run("unchanged", func(t *testing.T) { testChatTurnBot(t, false) })
+	t.Run("edited_before_takeover", func(t *testing.T) { testChatTurnBot(t, true) })
+}
+
+func testChatTurnBot(t *testing.T, edit bool) {
 	path := filepath.Join(t.TempDir(), "installation.db")
 	s := newChatJournalService(t, path)
 	owner := s.ownerContext(t.Context(), "owner", "analyst", "")
-	bot := addProfile(t, newArtifactControlPlane(s), owner, "Sales", "Check order totals.")
+	cp := newArtifactControlPlane(s)
+	bot := addProfile(t, cp, owner, "Sales", "Check order totals.")
 	botID := stringMapValue(bot, "id")
 	row, err := s.createThread(owner, threadSpec{})
 	if err != nil {
@@ -378,13 +384,30 @@ func TestChatTakeoverRetainsTurnBot(t *testing.T) {
 	if _, err := j.st.db.Exec(j.st.q("UPDATE "+j.table("runs")+" SET lease_until_ms=1 WHERE id=?"), j.id); err != nil {
 		t.Fatal(err)
 	}
+	if edit {
+		existing, err := s.internalArtifactStoreRow(owner, botID)
+		if err != nil || existing == nil {
+			t.Fatalf("read bot: %v", err)
+		}
+		_, err = cp.upsertAgentProfile(owner, core.ManagedMutationRoot{
+			Operation: "update", Input: map[string]any{"instructions": "Use a new definition of sales."},
+		}, existing)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
 	other := newChatJournalService(t, path)
 	runner := &scriptedAgentRunner{resp: gjagent.Response{Status: "answered", Answer: "Complete."}}
 	withScriptedAgentRunner(t, runner)
 	if out := other.executeChatDelivery(t.Context(), workRef{chatJob, j.id, j.token + ".1"}); out.Err != nil {
 		t.Fatal(out.Err)
 	}
-	if runner.req.Profile == nil || runner.req.Profile.Name != "Sales" || runner.ctx.Value(botMemoryKey{}) != botID || runThreadProfile(runner.ctx) != botID {
+	if edit {
+		result, err := other.runStoreRow(owner, run.runID)
+		if err != nil || runner.ctx != nil || stringMapValue(result, "status") != runStatusFailed || stringMapValue(result, "error") != errChatAccess.Error() {
+			t.Fatalf("takeover should stop before invoking an edited bot: %v %v", result, err)
+		}
+	} else if runner.req.Profile == nil || runner.req.Profile.Name != "Sales" || runner.ctx.Value(botMemoryKey{}) != botID || runThreadProfile(runner.ctx) != botID {
 		t.Fatalf("takeover lost the selected bot or its private memory scope: %+v", runner.req.Profile)
 	}
 	after, err := other.threadStoreRow(owner, run.threadID)
