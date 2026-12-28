@@ -11,7 +11,6 @@ import (
 
 	"github.com/dosco/graphjin/core/v4"
 	"github.com/dosco/graphjin/core/v4/gql"
-	"github.com/dosco/graphjin/serv/v4/internal/storecols"
 	"github.com/dosco/graphjin/serv/v4/internal/storeschema"
 )
 
@@ -150,6 +149,9 @@ func testInstallationStoreMigrations(t *testing.T, db *sql.DB, kind string) {
 	}
 
 	testStoreCommands(t, db, kind)
+	t.Run("coordination", func(t *testing.T) {
+		testStoreCoordination(t, db, kind)
+	})
 	t.Run("config_revisions", func(t *testing.T) {
 		testStoreConfigRevisions(t, newSQLAuthStore(db, kind, schema))
 	})
@@ -217,17 +219,14 @@ func testStoreCommands(t *testing.T, db *sql.DB, kind string) {
 			t.Fatalf("lock: %d, %v", version, err)
 		}
 	}
-	receipts := storecols.ChatReceipts
-	insert := testRows(t, insertColumns(receipts.Table, receipts.ID, receipts.Proof, receipts.CreatedAt))
-	if _, err := st.statement(insert).Exec(ctx, tx, "one", "proof", storeNow()); err != nil {
+	if _, err := st.statement(privateWriteReceipt).Exec(ctx, tx, "one", "proof", storeNow()); err != nil {
 		t.Fatal(err)
 	}
 	if err := tx.Rollback(); err != nil {
 		t.Fatal(err)
 	}
-	var proof string
-	lookup := testRows(t, gql.Rows(receipts).Where(gql.Match(receipts.ID, "eq", gql.Param("v1"))).Select(receipts.Proof))
-	if err := st.statement(lookup).Row(ctx, db, "one").Scan(&proof); err != sql.ErrNoRows {
+	var id, proof string
+	if err := st.statement(privateReadReceipt).Row(ctx, db, "one").Scan(&id, &proof); err != sql.ErrNoRows {
 		t.Fatalf("rolled-back receipt: %v", err)
 	}
 	if won, err := st.cas(ctx, "ticket", row, "updated", "ready"); err != nil || !won {
