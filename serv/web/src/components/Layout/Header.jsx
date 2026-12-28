@@ -1,6 +1,6 @@
 import React from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Link, useLocation, useNavigate } from "react-router-dom";
+import { Link, useLocation, useNavigate } from "@/app/router";
 import { LogIn, Monitor, Moon, PanelLeftClose, PanelLeftOpen, Search, Sun } from "@/components/icons";
 
 import { availableWorkspaces, commandItems, visibleItems, workspaceDefinitions, workspaceIDFromPath } from "@/app/workspaces";

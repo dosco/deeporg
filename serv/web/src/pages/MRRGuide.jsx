@@ -1,7 +1,7 @@
 import React from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowRight, CircleCheck, CirclePause } from "@/components/icons";
-import { Link } from "react-router-dom";
+import { Link } from "@/app/router";
 import { useConsole } from "@/components/Layout/console-context";
 import { Button } from "@/components/ui/button";
 import { MarkdownContent } from "@/components/ui/markdown-content";

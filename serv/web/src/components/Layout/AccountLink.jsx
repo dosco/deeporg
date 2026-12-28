@@ -1,12 +1,9 @@
 import React from "react";
-import { Link } from "react-router-dom";
-import { accountPage, openAccount } from "@/services/accounts";
+import { Link } from "@/app/router";
+import { accountPage } from "@/services/accounts";
 
 export default function AccountLink({ account, to, children, ...props }) {
-  return <Link {...props} to={accountPage(account, to)} onClick={(event) => {
-    if (account && !event.defaultPrevented && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) {
-      event.preventDefault();
-      openAccount(account, to);
-    }
-  }}>{children}</Link>;
+  // A different account needs a fresh bootstrap, even when opening a new tab.
+  if (account) return <a {...props} href={accountPage(account, to)}>{children}</a>;
+  return <Link {...props} to={to}>{children}</Link>;
 }

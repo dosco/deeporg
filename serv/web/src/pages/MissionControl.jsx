@@ -3,7 +3,7 @@ import { WorkMetric } from "./WorkMetric";
 import { LinkedReviews, useReviews } from "./Reviews";
 import { workspaceServes } from "../app/workspaces";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Link, useSearchParams } from "react-router-dom";
+import { Link, useSearchParams } from "@/app/router";
 import { Bot, Check, CheckCheck, Radar, Undo2 } from "@/components/icons";
 import {
   approveAnnotation,

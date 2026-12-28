@@ -1,6 +1,6 @@
 import React from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Link } from "react-router-dom";
+import { Link } from "@/app/router";
 import { Activity, Blocks, Database, ShieldCheck } from "@/components/icons";
 
 import { workspaceServes } from "../app/workspaces";

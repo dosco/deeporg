@@ -5,7 +5,7 @@ import { InboxRoutineReport } from "./RoutineTeamDelivery";
 import { workspaceServes } from "../app/workspaces";
 import { useConsole } from "../components/Layout/console-context";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useNavigate, useSearchParams } from "react-router-dom";
+import { useNavigate, useSearchParams } from "@/app/router";
 import { ArrowUpRight, Bot, CheckCheck, CircleX, Eye, EyeOff, Hand, PenLine, ShieldCheck, TriangleAlert, Users } from "@/components/icons";
 
 import { DataErrorState, EmptyState, LoadingState, PageHeader } from "../components/ui";

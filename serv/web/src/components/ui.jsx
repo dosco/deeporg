@@ -1,5 +1,5 @@
 import React from "react";
-import { useInRouterContext, useLocation } from "react-router-dom";
+import { useLocation } from "@/app/router";
 import { CircleAlert, CircleCheck, CircleDashed, CircleX, Search, Sparkle, TriangleAlert } from "@/components/icons";
 
 import { routeDefinition } from "@/app/workspaces";
@@ -15,20 +15,10 @@ export const cx = cn;
 // so it matches the rail without each page repeating them. Pages rendered
 // alone (in tests) have no router and get a plain header.
 export function PageHeader({ eyebrow, title, description, actions, icon, tone }) {
-  const inRouter = useInRouterContext();
-  return inRouter
-    ? <RoutedPageHeader eyebrow={eyebrow} title={title} description={description} actions={actions} icon={icon} tone={tone} />
-    : <PageHeaderView eyebrow={eyebrow} title={title} description={description} actions={actions} icon={icon} tone={tone} />;
-}
-
-function RoutedPageHeader(props) {
-  const route = routeDefinition(useLocation().pathname);
-  return <PageHeaderView {...props} icon={props.icon || route?.icon} tone={props.tone || route?.tone} />;
-}
-
-function PageHeaderView({ eyebrow, title, description, actions, icon: Icon, tone }) {
+  const route = routeDefinition(useLocation()?.pathname || "");
+  const Icon = icon || route.icon;
   return (
-    <div data-tone={tone} className="flex flex-col gap-4 md:flex-row md:items-end md:justify-between">
+    <div data-tone={tone || route.tone} className="flex flex-col gap-4 md:flex-row md:items-end md:justify-between">
       <div className="flex min-w-0 items-center gap-4 md:gap-5">
         {Icon && (
           <span aria-hidden="true" className="ring-icon size-12 md:size-14">
@@ -140,23 +130,14 @@ export function LoadingState({ label = "Loading" }) {
 
 // EmptyState says there is nothing here and, when there is one, what to do
 // next. Its icon defaults to the view's own.
-export function EmptyState(props) {
-  const inRouter = useInRouterContext();
-  return inRouter && !props.icon ? <RoutedEmptyState {...props} /> : <EmptyStateView {...props} />;
-}
-
-function RoutedEmptyState(props) {
-  const route = routeDefinition(useLocation().pathname);
-  return <EmptyStateView {...props} icon={route?.icon} tone={props.tone || route?.tone} />;
-}
-
-// The dashed ring is the console's mark for "nothing yet".
-function EmptyStateView({ title = "Nothing here", message, children, icon, tone }) {
+export function EmptyState({ title = "Nothing here", message, children, icon, tone }) {
+  const route = routeDefinition(useLocation()?.pathname || "");
+  const Icon = icon || route.icon || Sparkle;
   return (
-    <div data-tone={tone} className="flex flex-col items-center gap-3 px-4 py-10 text-center text-sm">
+    <div data-tone={tone || (icon ? undefined : route.tone)} className="flex flex-col items-center gap-3 px-4 py-10 text-center text-sm">
       <span aria-hidden="true" className="relative grid size-14 place-items-center text-[var(--tone,var(--brand))]">
         <span className="dashed-ring absolute inset-0 border-[1.5px] opacity-60" />
-        {React.createElement(icon || Sparkle, { className: "size-5", strokeWidth: 1.6 })}
+        <Icon className="size-5" strokeWidth={1.6} />
       </span>
       <div className="grid max-w-md gap-1">
         <strong className="font-display text-lg font-normal text-heading">{title}</strong>

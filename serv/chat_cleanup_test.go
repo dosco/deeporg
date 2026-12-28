@@ -52,7 +52,7 @@ func TestChatReceiptCleanupSettlementAndRetry(t *testing.T) {
 		t.Fatal(err)
 	}
 	r := &threadRun{s: s, thread: row, threadID: stringMapValue(row, "id"), runID: j.id}
-	if err := j.start(user, r, chatInput{}, "Write once"); err != nil {
+	if err := j.start(user, r, chatInput{}, "Write once", ""); err != nil {
 		t.Fatal(err)
 	}
 

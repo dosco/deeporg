@@ -1,3 +1,5 @@
+import { navigate } from "@/app/history";
+
 // This preference belongs to this tab. The server authorizes the numeric
 // account in every request, including when an old link or tab is reopened.
 const preferenceKey = "deeporg.v4.account";
@@ -26,7 +28,7 @@ export function setActiveAccount(id, { preservePreference = false } = {}) {
     sessionStorage.setItem(preferenceKey, activeAccount);
     if (url.searchParams.get("account") === activeAccount) {
       url.searchParams.delete("account");
-      window.history.replaceState(window.history.state, "", url);
+      navigate(url, { replace: true });
     }
   } catch { /* Keep the selection in memory when tab storage is disabled. */ }
 }

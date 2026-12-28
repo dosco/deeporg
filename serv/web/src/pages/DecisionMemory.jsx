@@ -1,6 +1,6 @@
 import React from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Link } from "react-router-dom";
+import { Link } from "@/app/router";
 import { Check, History, Sparkles, Users } from "@/components/icons";
 import { Button } from "../components/ui/button";
 import { inboxMemberships, inboxRows } from "@/services/accounts";

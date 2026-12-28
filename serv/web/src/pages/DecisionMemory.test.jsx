@@ -3,7 +3,7 @@ import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { MemoryRouter } from "react-router-dom";
+import { MemoryRouter } from "@/test/MemoryRouter";
 import { DecisionMemory, RuleQueue, useInboxRules } from "./DecisionMemory";
 import { ReviewInbox } from "./Reviews";
 import Inbox from "./Inbox";

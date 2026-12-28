@@ -1,7 +1,7 @@
 import React from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowRight, CalendarClock, Check, Sparkles } from "@/components/icons";
-import { Link, useSearchParams } from "react-router-dom";
+import { Link, useSearchParams } from "@/app/router";
 import { useConsole } from "@/components/Layout/console-context";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";

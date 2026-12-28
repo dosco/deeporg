@@ -1,6 +1,6 @@
 import React from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useLocation, useNavigate } from "react-router-dom";
+import { useLocation, useNavigate } from "@/app/router";
 
 import Header from "./Header";
 import { openAccount, preferredAccount } from "@/services/accounts";

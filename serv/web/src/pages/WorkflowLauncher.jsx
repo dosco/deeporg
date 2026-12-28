@@ -1,6 +1,6 @@
 import React, { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Link } from "react-router-dom";
+import { Link } from "@/app/router";
 import { Button } from "../components/ui/button";
 import { graphqlRequest, parseJSON } from "../services/graphql";
 import { operatorIdentityKey, useOperatorIdentity } from "../services/identity";

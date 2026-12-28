@@ -1,6 +1,6 @@
 import React from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Link, useLocation, useNavigate, useSearchParams } from "react-router-dom";
+import { Link, useLocation, useNavigate, useSearchParams } from "@/app/router";
 import { MessageSquareText, Plus, Search } from "@/components/icons";
 import { useConsole } from "@/components/Layout/console-context";
 import { Button } from "@/components/ui/button";
@@ -64,7 +64,7 @@ function BotDirectory({ account, identityKey, userId, managed }) {
 
   function close() {
     setPanel(null);
-    if (params.has("new") || location.state?.draft) navigate("/user/bots", { replace: true });
+    if (params.has("new") || location.state?.draft) navigate("/user/bots", { replace: true, state: null });
   }
 
   async function saved() {

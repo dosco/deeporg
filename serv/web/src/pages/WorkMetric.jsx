@@ -1,7 +1,7 @@
 import React from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Calculator, ChevronDown } from "@/components/icons";
-import { Link } from "react-router-dom";
+import { Link } from "@/app/router";
 import { Button } from "../components/ui/button";
 import { useConsole } from "../components/Layout/console-context";
 import { workspaceServes } from "../app/workspaces";

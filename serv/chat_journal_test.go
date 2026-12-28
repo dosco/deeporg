@@ -102,7 +102,7 @@ func TestChatConfirmedWriteKeepsItsReceipt(t *testing.T) {
 		t.Fatal(err)
 	}
 	r := &threadRun{s: s, thread: row, threadID: stringMapValue(row, "id"), runID: j.id}
-	if err := j.start(user, r, chatInput{}, "Write once"); err != nil {
+	if err := j.start(user, r, chatInput{}, "Write once", ""); err != nil {
 		t.Fatal(err)
 	}
 	var calls int
@@ -302,5 +302,39 @@ func TestChatMutationReceiptFailureRollsBack(t *testing.T) {
 				t.Fatalf("unexpected receipt table in installation: %+v, %v", a, err)
 			}
 		})
+	}
+}
+
+func TestChatTakeoverRetainsTurnBot(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "installation.db")
+	s := newChatJournalService(t, path)
+	owner := s.ownerContext(t.Context(), "owner", "analyst", "")
+	bot := addProfile(t, newArtifactControlPlane(s), owner, "Sales", "Check order totals.")
+	botID := stringMapValue(bot, "id")
+	row, err := s.createThread(owner, threadSpec{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := gjagent.Request{Instruction: "Show sales"}
+	run, err := s.prepareThreadRunFor(owner, row, &req, threadRunOptions{Interactive: true, BotID: botID, Chat: &chatInput{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	j := run.journal
+	if _, err := j.st.db.Exec(j.st.q("UPDATE "+j.table("runs")+" SET lease_until_ms=1 WHERE id=?"), j.id); err != nil {
+		t.Fatal(err)
+	}
+	other := newChatJournalService(t, path)
+	runner := &scriptedAgentRunner{resp: gjagent.Response{Status: "answered", Answer: "Complete."}}
+	withScriptedAgentRunner(t, runner)
+	if out := other.executeChatDelivery(t.Context(), workRef{chatJob, j.id, j.token + ".1"}); out.Err != nil {
+		t.Fatal(out.Err)
+	}
+	if runner.req.Profile == nil || runner.req.Profile.Name != "Sales" || runner.ctx.Value(botMemoryKey{}) != botID || runThreadProfile(runner.ctx) != botID {
+		t.Fatalf("takeover lost the selected bot or its private memory scope: %+v", runner.req.Profile)
+	}
+	after, err := other.threadStoreRow(owner, run.threadID)
+	if err != nil || after == nil || stringMapValue(after, "profile") != "" || stringMapValue(after, "active_run_id") != "" {
+		t.Fatalf("turn-only bot changed the saved thread: %v %v", after, err)
 	}
 }

@@ -1,7 +1,7 @@
 import React from "react";
 import { useMutation } from "@tanstack/react-query";
 import { Building2 } from "@/components/icons";
-import { Link } from "react-router-dom";
+import { Link } from "@/app/router";
 
 import AccountAccess from "./AccountAccess";
 import { useConsole } from "./console-context";
