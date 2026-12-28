@@ -56,6 +56,25 @@ describe("graph-backed agent services", () => {
     expect(skill.mine).toBe(true);
   });
 
+  it("opens the latest page in conversation order and uses a sequence cursor for older replies", async () => {
+    const calls = respond([
+      [isGraphQL("gj_thread_message"), ({ variables }) => ({
+        data: {
+          gj_thread: [{ id: "th_1" }],
+          gj_thread_message: (variables.before ? [2, 1] : [4, 3]).map((seq) => ({ seq })),
+        },
+      })],
+    ]);
+    const { fetchThread } = await import("./agent");
+    const latest = await fetchThread("th_1");
+    expect(latest.messages.map((m) => m.seq)).toEqual([3, 4]);
+    expect(calls[0].body.query).toContain("order_by: { seq: desc }, limit: 50");
+    const earlier = await fetchThread("th_1", latest.messages[0].seq);
+    expect(earlier.messages.map((m) => m.seq)).toEqual([1, 2]);
+    expect(calls[1].body.query).toContain("seq: { lt: $before }");
+    expect(calls[1].body.variables).toEqual({ id: "th_1", before: 3 });
+  });
+
   it("reads a thread with its messages and marks it read through gj_thread", async () => {
     const calls = respond([
       [isGraphQL("gj_thread_message"), () => ({

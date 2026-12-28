@@ -13,6 +13,7 @@ import (
 
 	gjagent "github.com/dosco/graphjin/agent/v4"
 	"github.com/dosco/graphjin/core/v4"
+	"github.com/dosco/graphjin/core/v4/gql"
 	jwt "github.com/golang-jwt/jwt/v5"
 )
 
@@ -299,6 +300,14 @@ func TestSharedThreadRevocation(t *testing.T) {
 	if err != nil || len(inbox) != 1 || stringMapValue(inbox[0], "kind") != "thread_shared" || strings.Contains(jsonText(inbox), "orders") {
 		t.Fatalf("notice %+v %v", inbox, err)
 	}
+	checkReview := func(want bool) {
+		t.Helper()
+		audience := f.action(t, threadShareChange{}, 200)
+		r := audience["recipients"].([]any)[0].(map[string]any)
+		if r["needs_review"] != want {
+			t.Fatalf("needs_review = %v, want %v", r["needs_review"], want)
+		}
+	}
 	for _, m := range []workspaceMembership{f.member, f.owner} {
 		policy, err := d.currentPolicy(ctx, m.ID)
 		if err != nil {
@@ -310,11 +319,13 @@ func TestSharedThreadRevocation(t *testing.T) {
 			t.Fatal(err)
 		}
 		read(404)
+		checkReview(true)
 		policy.Assignments[m.owner()] = "read"
 		if _, err = d.savePolicy(ctx, m.ID, 0, policy); err != nil {
 			t.Fatal(err)
 		}
 		read(200)
+		checkReview(false)
 	}
 	other, err := d.create(ctx, f.target, "Another")
 	if err != nil {
@@ -329,6 +340,41 @@ func TestSharedThreadRevocation(t *testing.T) {
 			t.Fatal(err)
 		}
 		read(404)
+		audience := f.action(t, threadShareChange{}, 200)
+		if recipients := audience["recipients"].([]any); len(recipients) != 0 {
+			t.Fatalf("retired membership is still listed: %v", recipients)
+		}
+		history := audience["history"].([]any)
+		if len(history) != 1 || history[0].(map[string]any)["member"] != f.member.owner() {
+			t.Fatalf("original share missing from history: %v", history)
+		}
+	}
+	memberships, err := d.memberships(ctx, f.target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var newMember workspaceMembership
+	for _, m := range memberships {
+		if m.ID == f.owner.ID {
+			newMember = m
+		}
+	}
+	if newMember.MembershipID == 0 || newMember.MembershipID == f.member.MembershipID {
+		t.Fatalf("expected a new membership, got %+v", newMember)
+	}
+	f.member = newMember
+	fresh := f.invite(t, 2)
+	if fresh == path || shareRequest(f.api, f.reader, fresh, "").Code != 200 {
+		t.Fatal("new membership did not receive a working new link")
+	}
+	read(404)
+	audience := f.action(t, threadShareChange{}, 200)
+	recipients := audience["recipients"].([]any)
+	if len(recipients) != 1 || recipients[0].(map[string]any)["member"] != newMember.owner() {
+		t.Fatalf("expected only the new membership: %v", recipients)
+	}
+	if history := audience["history"].([]any); len(history) != 2 {
+		t.Fatalf("expected both sharing events: %v", history)
 	}
 }
 
@@ -403,6 +449,43 @@ func TestSharedThreadCoverage(t *testing.T) {
 	}
 }
 
+func TestSharedThreadEmptyLeadLookup(t *testing.T) {
+	artifact := core.AuditFragment{
+		Kind: "nanodb", Source: internalSystemDatabaseBase, Direct: 1,
+		Uses: []core.AuditTable{{Table: "gj_artifacts", Mode: "read"}},
+	}
+	other := artifact
+	other.Uses = []core.AuditTable{{Table: "gj_task", Mode: "read"}}
+	for _, tc := range []struct {
+		name      string
+		empty     bool
+		fragments []core.AuditFragment
+		want      error
+	}{
+		{"verified empty artifact lookup", true, []core.AuditFragment{artifact}, nil},
+		{"unverified artifact lookup", false, []core.AuditFragment{artifact}, errSharePrivate},
+		{"other system root", true, []core.AuditFragment{other}, errSharePrivate},
+		{"extra system dependency", true, []core.AuditFragment{artifact, other}, errSharePrivate},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			audit := threadAudit{
+				Version: 1, Coverage: "complete", Inputs: auditInputs{ReviewedInputs: true},
+				Queries: []threadQueryAudit{{
+					ExecutionAudit: core.ExecutionAudit{Operation: "query", Fragments: tc.fragments},
+					EmptyLookup:    tc.empty,
+				}},
+			}
+			var requirements shareRequirements
+			if got := requirements.fold(jsonText(audit), "", nil); got != tc.want {
+				t.Fatalf("fold error = %v, want %v", got, tc.want)
+			}
+			if len(requirements.fragments) != 0 {
+				t.Fatal("system dependency entered the share")
+			}
+		})
+	}
+}
+
 func TestSharedThreadPages(t *testing.T) {
 	f := newShareFixture(t)
 	for i := range 27 {
@@ -442,6 +525,22 @@ func TestSharedThreadPages(t *testing.T) {
 	f.invite(t, 54)
 	if w = shareRequest(f.api, f.reader, cursor, ""); w.Code != 404 {
 		t.Fatal("continued an old cursor")
+	}
+}
+
+func TestSharedThreadOnlyDeliversPreviewedText(t *testing.T) {
+	f := newShareFixture(t)
+	f.turn(t, "question")
+	path := f.invite(t, 2)
+	// Simulate a change to stored text after the owner approved this page.
+	s := f.svc
+	if _, err := s.internalStoreRows(t.Context(), s.storeQuery("messages", "id").
+		Where(gql.Eq("thread_id", f.tid), gql.Eq("seq", 2)).
+		Update(map[string]any{"content": "replacement text"})); err != nil {
+		t.Fatal(err)
+	}
+	if w := shareRequest(f.api, f.reader, path, ""); w.Code != 404 || strings.Contains(w.Body.String(), "replacement text") {
+		t.Fatalf("changed text returned from ordinary share: %d %s", w.Code, w.Body.String())
 	}
 }
 

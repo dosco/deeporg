@@ -1,4 +1,5 @@
 import React from "react";
+import { ShareThread, SharedThread } from "./SharedThread";
 import { ChatReview, useReviews } from "./Reviews";
 import { workspaceServes } from "../app/workspaces";
 import { useMutation, useQuery, useQueryClient } from "@/lib/query";
@@ -16,6 +17,7 @@ import {
   changePersonalMetric,
   createThread,
   fetchThread,
+  fetchRunAudit,
   listFeedback,
   sendFeedback,
   followRun,
@@ -73,6 +75,10 @@ const promptStarters = [
 // Give each operator a fresh chat even when the URL has not changed.
 const AgentChat = () => {
   const identityKey = operatorIdentityKey(useOperatorIdentity());
+  const [params] = useSearchParams();
+  if (params.has("shared")) {
+    return <SharedThread key={JSON.stringify([identityKey, params.get("shared"), params.get("grant")])} thread={params.get("shared")} grant={params.get("grant")} />;
+  }
   return <OperatorChat key={identityKey} identityKey={identityKey} />;
 };
 
@@ -332,6 +338,16 @@ const OperatorChat = ({ identityKey }) => {
     return () => { cancelled = true; };
   }, [missingReviewRuns, pending, threadID, markSeen]);
 
+  const older = useMutation({
+    mutationFn: ({ id, before }) => fetchThread(id, before),
+    onSuccess(thread, { id, before }) {
+      if (selectedThread.current !== id || !thread) return;
+      if (thread.source_available === false) return hideInboxThread(id);
+      setMessages((current) => current[0]?.threadID === id && current[0]?.seq === before
+        ? [...messagesFromThread(thread), ...current] : current);
+    },
+  });
+
   const canMention = threadsEnabled && !pinnedTaskID && !fromInbox && (!threadID || (ownedThread && activeThread.channel === "web"));
   const suggestions = canMention && !mention && (showMentions || instruction.startsWith("@"))
     ? profiles.filter((bot) => showMentions || bot.name.toLowerCase().startsWith(instruction.slice(1).toLowerCase())).slice(0, 6) : [];
@@ -559,6 +575,14 @@ const OperatorChat = ({ identityKey }) => {
   const chatSurface = (
     <div className="relative grid h-full min-h-0 min-w-0 grid-cols-[minmax(0,1fr)] grid-rows-[minmax(0,1fr)_auto] overflow-hidden">
       <MessageScroller key={threadID} pending={pending} empty={emptyChat}>
+        {messages[0]?.threadID === threadID && messages[0]?.seq > 1 && (
+          <MessageScrollerItem>
+            <Button variant="outline" size="sm" disabled={pending || older.isPending}
+              onClick={() => older.mutate({ id: threadID, before: messages[0].seq })}>
+              {older.isError ? "Retry earlier messages" : "Show earlier messages"}
+            </Button>
+          </MessageScrollerItem>
+        )}
         {inboxUnavailable ? (
           <MessageScrollerItem>
             <p role="alert" className="text-sm">The source for this conversation is no longer available to you.</p>
@@ -639,7 +663,6 @@ const OperatorChat = ({ identityKey }) => {
                   )}
                 </div>
               )}
-              <div className="flex items-center gap-3">
               {!pending && <span aria-hidden="true" className="hidden items-center gap-1 font-mono text-[0.6875rem] text-muted-foreground sm:flex"><CornerDownLeft className="size-3" />send<span>· ⇧↵ new line</span></span>}
               {pending && activeRunID ? (
                 <Button type="button" size="icon" variant="secondary" className="rounded-full" onClick={() => void stopRun()} aria-label="Stop the run">
@@ -708,6 +731,9 @@ const OperatorChat = ({ identityKey }) => {
                     {threadList}
                   </SheetContent>
                 </Sheet>
+              )}
+              {status?.thread_sharing_enabled && threadID && activeThread?.channel === "web" && !activeThread.profile && (
+                <ShareThread key={threadID} thread={threadID} messages={messages} pending={pending} />
               )}
               {threadsEnabled && (ready || threadID || !emptyChat) && (
                 <Button type="button" variant="ghost" size="sm" onClick={() => selectThread("")} disabled={pending} aria-label="New chat" title="New chat">
@@ -889,7 +915,9 @@ function messagesFromThread(thread) {
     id: message.id,
     // Only stored messages can be rated: feedback names the server's id.
     serverID: message.id,
+    seq: message.seq,
     runID: message.run_id,
+    threadID: thread.id,
     role: message.role,
     content: message.role === "assistant" && message.response ? displayAnswer(message.response) || message.content : message.content,
     status: message.status || undefined,
@@ -897,10 +925,76 @@ function messagesFromThread(thread) {
   }));
 }
 
+function RunSources({ threadID, runID }) {
+  const identityKey = operatorIdentityKey(useOperatorIdentity());
+  const { data, isPending, isError, refetch } = useQuery({
+    queryKey: ["thread-run-audit", identityKey, threadID, runID],
+    queryFn: () => fetchRunAudit(threadID, runID),
+    gcTime: 0,
+    retry: false,
+  });
+  // The stream can complete a moment before the terminal store update.
+  const waiting = ["running", "cancel_requested"].includes(data?.status);
+  React.useEffect(() => {
+    if (!waiting) return;
+    const timer = setTimeout(refetch, 750);
+    return () => clearTimeout(timer);
+  }, [waiting, data, refetch]);
+  if (isPending) return <p role="status">Loading sources…</p>;
+  if (isError) return <div role="alert">Couldn’t load sources. <Button variant="outline" size="sm" onClick={() => refetch()}>Try again</Button></div>;
+  if (waiting) return <p role="status">Waiting for the run to finish…</p>;
+  const audit = data?.execution_audit;
+  if (!audit) return <p className="text-sm text-muted-foreground">No execution audit is available for this reply.</p>;
+  const history = audit.inputs?.prior_runs?.length || audit.inputs?.other_history;
+  return (
+    <div className="grid gap-4 text-sm">
+      {audit.coverage === "partial" && <p role="status" className="text-muted-foreground">Some source details are unavailable.</p>}
+      {audit.coverage === "complete" && audit.queries.length === 0 && <p>No new queries ran during this turn.</p>}
+      {history && <p className="text-muted-foreground">The agent received earlier messages from this thread.</p>}
+      {audit.inputs?.supplied && <p className="text-muted-foreground">The agent received additional context for this turn.</p>}
+      {audit.queries.map((query, index) => (
+        <section key={index} className="grid min-w-0 gap-2">
+          <h3 className="font-medium">{query.op === "mutation" ? "Mutation" : "Query"} {index + 1}
+            {query.dry_run && " · Preview"}{query.failed && " · Failed"}
+          </h3>
+          {query.failed && !query.fragments?.length && !query.partial && <p className="text-muted-foreground">No source request was recorded.</p>}
+          {query.fragments?.map((fragment, i) => (
+            <div className="grid gap-2 border-l-2 pl-3" key={i}>
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="break-all font-mono font-medium">{fragment.source}</span>
+                {fragment.direct > 0 && <Badge variant="outline">{fragment.direct} direct</Badge>}
+                {fragment.cached > 0 && <Badge variant="outline">{fragment.cached} cached</Badge>}
+                {fragment.failed > 0 && <Badge variant="outline">{fragment.failed} failed</Badge>}
+              </div>
+              {fragment.uses?.map((use, j) => (
+                <div key={j} className="grid gap-1 break-words">
+                  <div><code>{[use.schema, use.table].filter(Boolean).join(".")}</code>
+                    {use.path && use.path.join(".") !== use.table && <span> as <code>{use.path.join(".")}</code></span>}
+                    {use.mode === "write" && <Badge className="ml-2" variant="outline">Write</Badge>}
+                  </div>
+                  <ul className="text-xs text-muted-foreground">
+                    {use.columns?.map((col, k) => (
+                      <li key={k} className="break-all font-mono">
+                        {col.aggregate ? `${col.aggregate}(${col.name})` : col.name}
+                        {col.as && ` as ${col.as}`}{col.via && <span className="font-sans"> · {col.via}</span>}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              ))}
+            </div>
+          ))}
+        </section>
+      ))}
+    </div>
+  );
+}
+
 export function AgentInspector({ inspection, onClose, compact = false }) {
   const response = inspection?.response || {};
   const delegations = responseDelegations(response);
   const payloads = React.useMemo(() => [
+    { id: "sources", label: "Sources", value: inspection?.runID && inspection?.threadID },
     { id: "data", label: "Data", value: response.data },
     { id: "display", label: "Display", value: response.display },
     { id: "questions", label: "Questions", value: delegations },
@@ -915,7 +1009,7 @@ export function AgentInspector({ inspection, onClose, compact = false }) {
     { id: "usage", label: "Usage", value: response.usage },
     { id: "trace", label: "Trace", value: response.trace },
     { id: "errors", label: "Errors", value: response.errors },
-  ].filter((item) => hasValue(item.value)), [response, delegations]);
+  ].filter((item) => hasValue(item.value)), [response, delegations, inspection?.threadID, inspection?.runID]);
   const preferred = payloads.some((item) => item.id === inspection?.tab) ? inspection.tab : payloads[0]?.id;
   const [tab, setTab] = React.useState(preferred || "data");
 
@@ -936,13 +1030,15 @@ export function AgentInspector({ inspection, onClose, compact = false }) {
       {payloads.length > 0 && (
         <Tabs value={tab} onValueChange={setTab} className="px-3 pb-2">
           <TabsList aria-label="Result details" className="scrollbar-none h-auto max-w-full justify-start overflow-x-auto border-0 bg-transparent p-0 shadow-none">
-            {payloads.map((item) => <TabsTrigger key={item.id} value={item.id} className="shrink-0">{item.label}<span className="font-mono text-[0.625rem] font-normal text-muted-foreground">{payloadSummary(item.value)}</span></TabsTrigger>)}
+            {payloads.map((item) => <TabsTrigger key={item.id} value={item.id} className="shrink-0">{item.label}{item.id !== "sources" && <span className="font-mono text-[0.625rem] font-normal text-muted-foreground">{payloadSummary(item.value)}</span>}</TabsTrigger>)}
           </TabsList>
         </Tabs>
       )}
       <div className="min-h-0 overflow-auto p-4">
         {selected ? (
-          selected.id === "actions" && Array.isArray(selected.value) ? (
+          selected.id === "sources" ? (
+            <RunSources threadID={inspection.threadID} runID={inspection.runID} />
+          ) : selected.id === "actions" && Array.isArray(selected.value) ? (
             <ol className="grid gap-4">
               {groupActionsByDelegate(selected.value, delegations).map((entry, index) => entry.kind === "question" ? (
                 <li key={`question-${entry.delegate}`} className="grid gap-2">
@@ -1278,14 +1374,17 @@ export function AgentUnavailableAlert({ status }) {
 function ChatMessage({ message, reviewQuery, reviewRoutes, rankings, pending, onPinTask, onInspect, onApprovalDecided, rating, onRate, onMetric, onChooseTeam }) {
   const isUser = message.role === "user";
   const response = message.response;
+  const hasRun = !isUser && message.runID && message.threadID;
+  const inspect = (item) => onInspect({ ...item, runID: message.runID, threadID: message.threadID });
   return (
     <Message role={message.role}>
       <MessageContent className={cn(isUser && "items-end")}>
-        {response && (
+        {(response || hasRun) && (
           <div className={cn("flex flex-wrap items-center gap-2", isUser ? "justify-end" : "justify-between")}>
             <div className="flex flex-wrap items-center gap-2">
-              <Marker status={response.status || message.status || "answered"} />
-              <ResponseSummaryBadges response={response} onInspect={onInspect} />
+              <Marker status={response?.status || message.status || "answered"} />
+              {hasRun && <Button type="button" variant="ghost" size="sm" onClick={() => inspect({ response, tab: "sources", title: "Run details" })}>Sources queried</Button>}
+              {response && <ResponseSummaryBadges response={response} onInspect={inspect} />}
             </div>
             {!isUser && <CopyButton text={message.content} label="Copy answer" copiedLabel="Copied answer" />}
           </div>

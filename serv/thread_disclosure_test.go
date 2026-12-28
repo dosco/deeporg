@@ -4,9 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 
 	ax "github.com/ax-llm/ax/packages/go"
 	gjagent "github.com/dosco/graphjin/agent/v4"
@@ -279,6 +282,49 @@ func TestSharedThreadDraft(t *testing.T) {
 	}
 	if f.action(t, threadShareChange{}, 200)["version"] != "new" {
 		t.Fatal("draft published")
+	}
+}
+
+func TestSharedThreadDraftOutlivesServerWriteTimeout(t *testing.T) {
+	f := newShareFixture(t)
+	f.turn(t, "check orders")
+	f.removeSource(t, f.member)
+	const writeTimeout = 200 * time.Millisecond
+	model := &draftClient{
+		responses: []string{`{"summary":"Check demand before ordering."}`, approvedShareReview},
+		afterCall: func(i int) {
+			if i == 2 {
+				time.Sleep(2 * writeTimeout)
+			}
+		},
+	}
+	f.svc.agentClientFactory = func(gjagent.Config) (ax.AIClient, error) { return model, nil }
+	c := threadShareChange{Action: "analyze", Recipient: f.member.owner(), Version: "new", Through: 2, Mode: shareSummary}
+	c.Analysis = f.action(t, c, 200)["analysis"].(string)
+	c.Action = "draft"
+
+	done := make(chan struct{})
+	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		defer close(done)
+		f.api.ServeHTTP(w, r.WithContext(f.manager))
+	}))
+	server.Config.WriteTimeout = writeTimeout
+	server.Start()
+	t.Cleanup(server.Close)
+	client := server.Client()
+	client.Timeout = 5 * time.Second
+	r, err := client.Post(server.URL+f.path(), "application/json", strings.NewReader(jsonText(c)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Body.Close()
+	<-done
+	var result struct{ Summary string }
+	if err := json.NewDecoder(r.Body).Decode(&result); err != nil {
+		t.Fatal(err)
+	}
+	if r.StatusCode != 200 || result.Summary != "Check demand before ordering." || len(model.calls) != 2 {
+		t.Fatalf("draft response = %d %+v, model calls = %d", r.StatusCode, result, len(model.calls))
 	}
 }
 

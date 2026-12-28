@@ -726,3 +726,41 @@ it.each([["web", ""], ["web", "&task_id=pinned"], ["watch", ""]])("loads a compl
     vi.unstubAllGlobals();
   }
 });
+
+it("loads execution metadata only on opening Sources and discards it on close", async () => {
+  const user = userEvent.setup();
+  const client = new QueryClient();
+  const inspection = { response: { data: [{ id: 1 }] }, tab: "data", threadID: "th_1", runID: "run_1" };
+  const audit = {
+    coverage: "complete", inputs: { prior_runs: ["run_0"] },
+    queries: [{ op: "query", fragments: [{ source: "app", cached: 1,
+      uses: [{ schema: "main", table: "accounts", path: ["customers"], columns: [{ name: "mrr", aggregate: "sum", as: "revenue" }] }],
+    }] }],
+  };
+  global.fetch = vi.fn()
+    .mockResolvedValueOnce(Response.json({ data: { gj_thread_run: [{ status: "running" }] } }))
+    .mockResolvedValueOnce(Response.json({ data: { gj_thread_run: [{ status: "done", execution_audit: audit }] } }))
+    .mockResolvedValueOnce(Response.json({ data: { gj_thread_run: [{ status: "done", execution_audit: null }] } }));
+  const tree = (
+    <QueryClientProvider client={client}>
+      <ConsoleProvider value={{ bootstrap: { identity: { user_ref: "alice" } } }}>
+        <AgentInspector inspection={inspection} onClose={vi.fn()} />
+      </ConsoleProvider>
+    </QueryClientProvider>
+  );
+  const view = render(tree);
+  expect(global.fetch).not.toHaveBeenCalled();
+  await user.click(screen.getByRole("tab", { name: "Sources" }));
+  expect(await screen.findByText("Waiting for the run to finish…")).toBeVisible();
+  expect(await screen.findByText("main.accounts", {}, { timeout: 3000 })).toBeInTheDocument();
+  expect(screen.getByText("customers")).toBeInTheDocument();
+  expect(screen.getByText("1 cached")).toBeInTheDocument();
+  expect(screen.getByText("sum(mrr) as revenue")).toBeInTheDocument();
+  expect(screen.getByText(/earlier messages/)).toBeInTheDocument();
+  expect(JSON.parse(global.fetch.mock.calls[0][1].body).variables).toEqual({ thread: "th_1", run: "run_1" });
+  view.unmount();
+  render(tree);
+  await user.click(screen.getByRole("tab", { name: "Sources" }));
+  expect(await screen.findByText(/No execution audit/)).toBeInTheDocument();
+  expect(screen.queryByText("main.accounts")).toBeNull();
+});

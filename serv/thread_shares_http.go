@@ -81,6 +81,11 @@ func (s1 *HttpService) threadSharesHTTP(ah auth.HandlerFunc) http.Handler {
 			w.WriteHeader(405)
 			return
 		}
+		if change.Action == "draft" {
+			// The draft and review share the model timeout. Keep the HTTP
+			// response writable even when they outlast the server default.
+			extendDeadlineForAgent(w, s.conf())
+		}
 		result, err := s.manageThreadShares(ctx, id, change)
 		switch err {
 		case nil:
@@ -122,7 +127,15 @@ func (s *graphjinService) manageThreadShares(ctx context.Context, id string, c t
 		return nil, errThreadNotFound
 	}
 	if c.Action == "list" {
-		return map[string]any{"recipients": a.listRecipients(workspaceScope(ctx).version, s.conf().storeVersion), "version": version, "history": a.History}, nil
+		a.Recipients, err = s.activeThreadRecipients(ctx, a)
+		if err != nil {
+			return nil, err
+		}
+		recipients := s.listThreadRecipients(ctx, a)
+		if !core.SourceAccessStillCurrent(ctx) {
+			return nil, errShareChanged
+		}
+		return map[string]any{"recipients": recipients, "version": version, "history": a.History}, nil
 	}
 	if c.Version != version {
 		return nil, errShareChanged
@@ -159,6 +172,14 @@ func (s *graphjinService) manageThreadShares(ctx context.Context, id string, c t
 	}
 	if member == a.Owner {
 		return nil, errShareRecipient
+	}
+	// A new publication also drops retired grants from the stored audience.
+	// Their sharing events stay in History.
+	if c.Action == "share" || len(a.Recipients) >= maxRoutineRecipients {
+		a.Recipients, err = s.activeThreadRecipients(ctx, a)
+		if err != nil {
+			return nil, err
+		}
 	}
 	i := slices.IndexFunc(a.Recipients, func(r threadRecipient) bool { return r.Member == member })
 	if i < 0 && len(a.Recipients) >= maxRoutineRecipients {

@@ -117,16 +117,19 @@ export async function createThread({ title = "", profile } = {}) {
   return data.gj_thread;
 }
 
-export async function fetchThread(threadID) {
+// The default query limit can hide the latest answer. Read backwards from
+// the latest reply, then present each page in conversation order.
+export async function fetchThread(threadID, before) {
   const data = await gql(
-    `query ($id: String!) {
+    `query ($id: String!${before ? ", $before: Int!" : ""}) {
       gj_thread(where: { id: { eq: $id } }) { ${threadFields} source_available }
-      gj_thread_message(where: { thread_id: { eq: $id } }, order_by: { seq: asc }) { id thread_id seq role content status run_id response created_at }
+      gj_thread_message(where: { thread_id: { eq: $id } ${before ? "seq: { lt: $before }" : ""} }, order_by: { seq: desc }, limit: 50) { id thread_id seq role content status run_id response created_at }
     }`,
-    { id: threadID },
+    { id: threadID, before },
   );
   const thread = (data.gj_thread || [])[0];
-  return thread ? { ...thread, messages: data.gj_thread_message || [] } : undefined;
+  const messages = (data.gj_thread_message || []).slice().sort((a, b) => a.seq - b.seq);
+  return thread ? { ...thread, messages } : undefined;
 }
 
 export async function updateThread(threadID, patch) {
@@ -143,6 +146,35 @@ export async function updateThread(threadID, patch) {
 // assistant message landed after the owner last looked).
 export function markThreadSeen(threadID) {
   return updateThread(threadID, { seen: true });
+}
+
+export function threadShares(thread, change, signal) {
+  const url = "/api/v1/agent/shares?" + new URLSearchParams({ thread });
+  return fetchJSON(url, change ? {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(change),
+  } : { signal });
+}
+
+export function openSharedThread(thread, grant, page, signal) {
+  const params = new URLSearchParams({ thread, grant });
+  if (page) {
+    params.set("after", String(page.after));
+    params.set("version", page.version);
+  }
+  return fetchJSON("/api/v1/agent/shares?" + params, { signal });
+}
+
+// Fetch private source metadata only when a reply's inspector is open.
+export async function fetchRunAudit(threadID, runID) {
+  const data = await gql(
+    `query RunSources($thread: String!, $run: String!) {
+      gj_thread_run(where: { thread_id: { eq: $thread }, id: { eq: $run } }) { id status execution_audit }
+    }`,
+    { thread: threadID, run: runID },
+  );
+  return data.gj_thread_run?.[0] ?? null;
 }
 
 // runsForThread lists a thread's runs with their cost and the skills and

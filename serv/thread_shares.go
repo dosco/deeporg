@@ -51,6 +51,8 @@ type sharedEdition struct {
 	Config       string
 	Requirements []core.AuditFragment
 	Digest       string
+	// A one-page conversation already has its page fingerprint in Digest.
+	Pages []string `json:",omitempty"`
 }
 
 type sharedMessage struct {
@@ -90,6 +92,21 @@ func (s *graphjinService) loadThreadShares(ctx context.Context, id string) (thre
 func (a *threadShares) matches(parent map[string]any) bool {
 	return a.Owner != "" && a.Account != "" && a.Created != "" && matchesThreadOwner(parent, a.Owner, a.Account) &&
 		stringMapValue(parent, "created_at") == a.Created && stringMapValue(parent, "channel") == "web" && stringMapValue(parent, "profile") == ""
+}
+
+func (s *graphjinService) activeThreadRecipients(ctx context.Context, a threadShares) ([]threadRecipient, error) {
+	var active []threadRecipient
+	for _, recipient := range a.Recipients {
+		_, err := s.workspaceDirectory.grant(ctx, recipient.Member, a.Account)
+		if errors.Is(err, sql.ErrNoRows) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		active = append(active, recipient)
+	}
+	return active, nil
 }
 
 func (s *graphjinService) saveThreadShares(ctx context.Context, id string, a threadShares, version string) error {
@@ -200,7 +217,10 @@ func (p *shareRequirements) fold(raw, config string, prior map[string]bool) erro
 			return errSharePrivate
 		}
 		for _, f := range q.Fragments {
-			if q.EmptyLookup && f.Kind == "managed" && len(f.Uses) == 1 && f.Uses[0].Table == "gj_artifacts" && f.Uses[0].Mode == "read" {
+			// The lead attests that its fixed artifact lookup returned no rows.
+			// The system NanoDB now serves this lookup on store-backed installs.
+			if q.EmptyLookup && len(q.Fragments) == 1 && (f.Kind == "managed" || f.Kind == "nanodb") &&
+				len(f.Uses) == 1 && f.Uses[0].Table == "gj_artifacts" && f.Uses[0].Mode == "read" {
 				continue
 			}
 			if f.Direct+f.Cached == 0 {
@@ -316,6 +336,13 @@ func (s *graphjinService) scanShare(ctx context.Context, id string, a threadShar
 	}
 	ed.Requirements = p.fragments
 	ed.Digest = hashString(jsonText(messages))
+	if old, ok := a.Editions[through]; ok && old.Digest != ed.Digest {
+		// A new recipient must not change what another recipient sees.
+		return nil, ed, errShareChanged
+	}
+	if len(messages) > sharePageSize {
+		ed.Pages = sharePageDigests(messages)
+	}
 	return messages, ed, nil
 }
 
@@ -345,6 +372,41 @@ func (s *graphjinService) sharedMessages(ctx context.Context, id string, a threa
 	return out, nil
 }
 
+func sharePageDigests(messages []sharedMessage) []string {
+	var pages []string
+	for page := range slices.Chunk(messages, sharePageSize) {
+		pages = append(pages, hashString(jsonText(page)))
+	}
+	return pages
+}
+
+// The sender's Copy button and the recipient's read use the same permission
+// checks. Neither needs to load earlier runs or the rest of the transcript.
+func (s *graphjinService) sharedView(owner, viewer context.Context, rec threadRecipient, ed sharedEdition) (through int64, pages []string, ok bool) {
+	if owner.Err() != nil || viewer.Err() != nil || rec.Through <= 0 || ed.Digest == "" || ed.Config != s.conf().storeVersion ||
+		!s.shareManagerAllowed(owner) || !s.canReadThreadSource(viewer) {
+		return 0, nil, false
+	}
+	gj := s.gj()
+	if !gj.CanReadSharedAudit(owner, ed.Requirements, false) {
+		return 0, nil, false
+	}
+	through, pages = rec.Through, ed.Pages
+	required := ed.Requirements
+	if release := rec.Release; release != nil {
+		if !release.valid(s, viewer, owner, rec, ed) {
+			return 0, nil, false
+		}
+		required, pages = release.Prefix, release.Pages
+		if release.Mode == shareSummary {
+			through = release.Readable
+		}
+	} else if through <= sharePageSize {
+		pages = []string{ed.Digest}
+	}
+	return through, pages, int64(len(pages)) == (through+sharePageSize-1)/sharePageSize && gj.CanReadSharedAudit(viewer, required, false)
+}
+
 // Re-read the version after buffering. Every grant or boundary change is a CAS,
 // so an old page can never continue a replacement share.
 func (s *graphjinService) sharedPage(ctx context.Context, id, grant, version string, after int64) ([]byte, error) {
@@ -358,52 +420,25 @@ func (s *graphjinService) sharedPage(ctx context.Context, id, grant, version str
 		return nil, errThreadNotFound
 	}
 	rec := a.Recipients[i]
-	through := rec.Through
-	ed, ok := a.Editions[through]
-	if !ok || ed.Config != s.conf().storeVersion || ed.Digest == "" || through <= 0 {
-		return nil, errThreadNotFound
-	}
 	parent, err := s.threadStoreRow(ctx, id)
 	if err != nil || !a.matches(parent) {
 		return nil, errThreadNotFound
 	}
 	owner := s.ownerContext(ctx, a.Owner, accountRoleUser, a.Account)
-	gj := s.gj()
-	if owner.Err() != nil || !s.shareManagerAllowed(owner) || !s.canReadThreadSource(ctx) ||
-		!gj.CanReadSharedAudit(owner, ed.Requirements, false) {
-		return nil, errThreadNotFound
-	}
-	required := ed.Requirements
-	if release := rec.Release; release != nil {
-		if !release.valid(s, ctx, owner, rec, ed) || after%sharePageSize != 0 {
-			return nil, errThreadNotFound
-		}
-		required = release.Prefix
-		if release.Mode == shareSummary {
-			through = release.Readable
-		}
-	}
-	if (through == 0 && after != 0) || (through > 0 && after >= through) || !gj.CanReadSharedAudit(ctx, required, false) {
+	through, pages, ok := s.sharedView(owner, ctx, rec, a.Editions[rec.Through])
+	if !ok || after%sharePageSize != 0 || (after > 0 && after >= through) {
 		return nil, errThreadNotFound
 	}
 	page := []sharedMessage{}
 	if through > 0 {
 		page, err = s.sharedMessages(ctx, id, a, after, through)
-		if err != nil {
-			return nil, err
+		if err != nil || pages[after/sharePageSize] != hashString(jsonText(page)) {
+			return nil, errThreadNotFound
 		}
 	}
 	result := map[string]any{"version": rev, "through": through, "messages": page}
-	if release := rec.Release; release != nil {
-		if len(page) != 0 {
-			index := after / sharePageSize
-			if int64(len(release.Pages)) <= index || release.Pages[index] != hashString(jsonText(page)) {
-				return nil, errThreadNotFound
-			}
-		}
-		if release.Mode == shareSummary && after+int64(len(page)) == through {
-			result["summary"] = release.Summary
-		}
+	if release := rec.Release; release != nil && release.Mode == shareSummary && after+int64(len(page)) == through {
+		result["summary"] = release.Summary
 	}
 	body, err := json.Marshal(result)
 	if err != nil {

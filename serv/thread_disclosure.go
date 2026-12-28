@@ -62,16 +62,16 @@ func (a *threadShares) recordChange(rec threadRecipient, action, policy string) 
 	}
 }
 
-func (a *threadShares) listRecipients(policy, config string) []map[string]any {
+func (s *graphjinService) listThreadRecipients(ctx context.Context, a threadShares) []map[string]any {
 	out := make([]map[string]any, 0, len(a.Recipients))
 	for _, r := range a.Recipients {
-		stale := a.Editions[r.Through].Config != config
+		viewer := s.ownerContext(ctx, r.Member, accountRoleUser, a.Account)
+		_, _, available := s.sharedView(ctx, viewer, r, a.Editions[r.Through])
 		info := map[string]any{"grant": r.Grant, "member": r.Member, "label": r.Label, "through": r.Through, "mode": "prefix"}
 		if rel := r.Release; rel != nil {
 			info["mode"], info["readable_through"] = rel.Mode, rel.Readable
-			stale = stale || rel.Policy != policy
 		}
-		info["needs_review"] = stale
+		info["needs_review"] = !available || !shareScopesCurrent(ctx, viewer)
 		out = append(out, info)
 	}
 	return out
@@ -216,9 +216,7 @@ func (plan *shareAnalysis) release(c threadShareChange, policy string) (*threadR
 	default:
 		return nil, nil, errShareConfirm
 	}
-	for page := range slices.Chunk(shown, sharePageSize) {
-		r.Pages = append(r.Pages, hashString(jsonText(page)))
-	}
+	r.Pages = sharePageDigests(shown)
 	return r, shown, nil
 }
 
