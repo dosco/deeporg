@@ -205,9 +205,9 @@ jobs:
         if: matrix.db == 'sqlite'
         run: ./scripts/test-task-cluster.sh
 
-      - name: Check independent caches and recurring tasks
+      - name: Check chat takeover, independent caches and recurring tasks
         if: matrix.db == 'sqlite'
-        run: go test -race -count=1 -run '^(TestSameOwnerAfterColdRestart|TestRecurringFailoverAndIndependentDelegates|TestTaskDispatch.*|TestRedisCacheReplicaRefresh|TestDiscoveryUnchangedRefreshProducesNoNewGeneration|TestDiscoveryRedis.*|TestSemanticRedisGenerationHandoffBuildsDocumentsOnce)$' ./serv ./serv/internal/taskqueue
+        run: go test -race -count=1 -run '^(TestChatTakeover.*|TestSameOwnerAfterColdRestart|TestRecurringFailoverAndIndependentDelegates|TestTaskDispatch.*|TestRedisCacheReplicaRefresh|TestDiscoveryUnchangedRefreshProducesNoNewGeneration|TestDiscoveryRedis.*|TestSemanticRedisGenerationHandoffBuildsDocumentsOnce)$' ./serv ./serv/internal/taskqueue
 
       - name: Check store migrations and recover killed chat replicas
         env:
