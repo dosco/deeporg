@@ -988,11 +988,11 @@ func (i *semanticCatalogIndex) acquire(ctx context.Context, ttl time.Duration) (
 	}
 	qctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
-	value, err := taskqueue.Acquire(qctx, i.redis, i.prefix+":lease", i.prefix+":fence", defaultRuntimeNodeID(), ttl)
+	token, value, err := taskqueue.Acquire(qctx, i.redis, i.prefix+":lease", i.prefix+":fence", defaultRuntimeNodeID(), ttl)
 	if err != nil || value <= 0 {
 		return discoveryLease{}, false, err
 	}
-	return discoveryLease{fence: value, value: defaultRuntimeNodeID() + "|" + fmt.Sprint(value)}, true, nil
+	return discoveryLease{fence: value, value: token}, true, nil
 }
 
 func (i *semanticCatalogIndex) release(ctx context.Context, lease discoveryLease) error {

@@ -1,6 +1,7 @@
 package core
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"io"
@@ -32,5 +33,33 @@ func TestJournaledSQLLostResponseDoesNotResend(t *testing.T) {
 	}
 	if err := db.QueryRow("SELECT count(*) FROM orders").Scan(&orders); err != nil || orders != 1 {
 		t.Fatalf("committed orders: %d, %v", orders, err)
+	}
+}
+
+// An ineligible plan must cross the same reservation barrier, including
+// cross-database writes that split before the single-database SQL path.
+func TestJournalFallbackFencesUnprotectedMutations(t *testing.T) {
+	e := newCrossDatabaseEngine(t, nil)
+	single := `mutation { tickets(id: 1, update:{status:"changed"}) { id } }`
+	for _, tc := range []struct{ name, query, expected string }{
+		{"declined transaction", single, single},
+		{"different document", single, "unrelated"},
+		{"multiple databases", crossDatabaseWrite, crossDatabaseWrite},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			calls := 0
+			ctx := WithGuardedOperationJournal(mutationContext(t), tc.expected, nil, func(context.Context, string, string, func(*sql.DB, *sql.Tx) (*Result, error)) (bool, error) {
+				return false, nil
+			}, func() error {
+				calls++
+				return errors.New("lost reservation")
+			})
+			if _, err := e.gj.GraphQL(ctx, tc.query, nil, nil); err == nil || calls != 1 {
+				t.Fatalf("reservations=%d err=%v", calls, err)
+			}
+			if e.ticketStatus(t, 1) != "open" || e.noteCount(t) != 1 {
+				t.Fatal("effect escaped the reservation")
+			}
+		})
 	}
 }

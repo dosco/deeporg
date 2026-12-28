@@ -207,12 +207,12 @@ jobs:
 
       - name: Check independent caches and recurring tasks
         if: matrix.db == 'sqlite'
-        run: go test -race -count=1 -run '^(TestRecurringFailoverAndIndependentDelegates|TestTaskDispatch.*|TestRedisCacheReplicaRefresh|TestDiscoveryUnchangedRefreshProducesNoNewGeneration|TestDiscoveryRedis.*|TestSemanticRedisGenerationHandoffBuildsDocumentsOnce)$' ./serv ./serv/internal/taskqueue
+        run: go test -race -count=1 -run '^(TestSameOwnerAfterColdRestart|TestRecurringFailoverAndIndependentDelegates|TestTaskDispatch.*|TestRedisCacheReplicaRefresh|TestDiscoveryUnchangedRefreshProducesNoNewGeneration|TestDiscoveryRedis.*|TestSemanticRedisGenerationHandoffBuildsDocumentsOnce)$' ./serv ./serv/internal/taskqueue
 
       - name: Check store migrations and recover killed chat replicas
         env:
           GJ_TEST_CHAT_DB: ${{ matrix.db }}
-        run: go test -race -count=1 -parallel 3 -timeout 10m -v -run '^(TestChatSIGKILL|TestBackgroundTaskHandoff|TestInstallationStoreMigrations|TestStoreDefinitionComparison|TestStoreMigrationPlanning|TestStoreVersionedMigration|TestStoreMigrationSIGKILL)$' ./serv
+        run: go test -race -count=1 -parallel 3 -timeout 10m -v -run '^(TestChatSIGKILL|TestChatRedisRecoveryLoad|TestChatUsageCheckpointCommitsWithLedger|TestBackgroundTaskHandoff|TestInstallationStoreMigrations|TestStoreDefinitionComparison|TestStoreMigrationPlanning|TestStoreVersionedMigration|TestStoreMigrationSIGKILL)$' ./serv
 
   database:
     name: DB ${{ matrix.db }}${{ matrix.shard && format(' {0}/3', matrix.shard) || '' }}

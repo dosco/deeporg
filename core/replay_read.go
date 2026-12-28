@@ -17,6 +17,7 @@ type operationJournal struct {
 	query    string
 	read     func() error
 	mutation MutationJournal
+	fallback func() error
 }
 
 // MutationJournal can run an authorized single-source SQL mutation and record
@@ -29,8 +30,24 @@ type MutationJournal func(ctx context.Context, source, kind string, execute func
 // transaction of an authorized SQL plan. Nested operations inherit the
 // single-attempt policy but cannot settle their parent's reservation.
 func WithOperationJournal(ctx context.Context, query string, read func() error, mutation MutationJournal) context.Context {
+	return WithGuardedOperationJournal(ctx, query, read, mutation, nil)
+}
+
+// WithGuardedOperationJournal lets the caller defer an irreversible reservation
+// until the compiler knows that the operation cannot use a journal transaction.
+// The fallback must succeed before any unjournaled effect is attempted.
+func WithGuardedOperationJournal(ctx context.Context, query string, read func() error, mutation MutationJournal, fallback func() error) context.Context {
 	ctx = context.WithValue(ctx, singleAttemptExecutionKey{}, new(atomic.Bool))
-	return context.WithValue(ctx, operationJournalKey{}, operationJournal{query, read, mutation})
+	return context.WithValue(ctx, operationJournalKey{}, operationJournal{query, read, mutation, fallback})
+}
+
+func (j *operationJournal) reserve() error {
+	if j.fallback == nil {
+		return nil
+	}
+	f := j.fallback
+	j.fallback = nil
+	return f()
 }
 
 func (s *gstate) journalMutation(ctx context.Context) (bool, error) {

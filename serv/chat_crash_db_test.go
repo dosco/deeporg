@@ -179,7 +179,7 @@ func (d crashDatabases) source(name, dsn string) core.SourceConfig {
 }
 
 func (d crashDatabases) query(q string) string {
-	for _, name := range []string{"threads", "runs", "messages", "run_events", chatCleanupTable, "chat_receipts"} {
+	for _, name := range []string{"threads", "runs", "messages", "run_events", "agent_usage", chatCleanupTable, "chat_receipts"} {
 		q = strings.ReplaceAll(q, "{"+name+"}", artifactTableName(d.kind, defaultStoreSchema, name))
 	}
 	return (&sqlAuthStore{dbType: d.kind}).q(q)
@@ -221,4 +221,25 @@ func (c crashAckConn) ExecContext(ctx context.Context, q string, args []driver.N
 func (c crashAckConn) QueryContext(ctx context.Context, q string, args []driver.NamedValue) (driver.Rows, error) {
 	c.before(q)
 	return c.Conn.(driver.QueryerContext).QueryContext(ctx, q, args)
+}
+
+// Interrupt the source after the installation database stages the exact
+// response, before the driver receives COMMIT. The server rolls back both
+// the order and the receipt transition on disconnect.
+type crashSourceTx struct {
+	driver.Tx
+	fixture crashFixture
+}
+
+func (c crashAckConn) Begin() (driver.Tx, error) {
+	tx, err := c.Conn.Begin()
+	if err != nil || c.fixture.window != "before-commit" {
+		return tx, err
+	}
+	return crashSourceTx{tx, c.fixture}, nil
+}
+
+func (tx crashSourceTx) Commit() error {
+	tx.fixture.block("before-commit")
+	return tx.Tx.Commit()
 }

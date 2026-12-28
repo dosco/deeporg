@@ -501,6 +501,11 @@ func (s *gstate) compileAndExecuteWrapper(c context.Context) (err error) {
 	s.queryStarted = time.Now()
 
 	s.routeOperation()
+	if observing && (s.multiDB || observer.query != string(s.r.query)) {
+		if err := observer.reserve(); err != nil {
+			return err
+		}
+	}
 	if s.multiDB {
 		return s.executeParallelRoots(c)
 	}
@@ -663,6 +668,18 @@ func (s *gstate) compileAndExecute(c context.Context) (err error) {
 	}
 	markJournaledExecution(c)
 
+	// Only a direct mutation can reach journalMutation. Reserve before
+	// remote, managed query, OpenAPI or NanoDB execution. Managed writes
+	// reserve at their handler boundary, after table ownership is known.
+	if s.journal.fallback != nil {
+		qc, db := s.qcode(), s.getTargetDBCtx()
+		if s.r.operation != qcode.QTMutation || qc == nil || qc.Remotes != 0 || qc.SType == qcode.QTOpenAPICall || db == nil || db.nano != nil {
+			if err := s.journal.reserve(); err != nil {
+				return err
+			}
+		}
+	}
+
 	// All-remote shortcut: skip SQL when every root is a remote select.
 	// qc.Remotes counts every remote in the tree (incl. row-join children),
 	// so we check root selects specifically.
@@ -725,6 +742,9 @@ func (s *gstate) compileAndExecute(c context.Context) (err error) {
 		if handled, err := s.journalMutation(c); handled || err != nil {
 			return err
 		}
+	}
+	if err := s.journal.reserve(); err != nil {
+		return err
 	}
 	return s.executeSQL(c)
 }

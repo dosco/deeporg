@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"strconv"
 	"strings"
 	"time"
 
@@ -36,15 +35,12 @@ type watchLease struct {
 	RuntimeKey string
 	NodeID     string
 	Fence      int64
+	token      string
 	TTL        time.Duration
 }
 
 func (l watchLease) valid() bool {
 	return strings.TrimSpace(l.WatchID) != "" && strings.TrimSpace(l.NodeID) != "" && l.Fence > 0
-}
-
-func (l watchLease) value() string {
-	return strings.Join([]string{l.NodeID, l.RuntimeKey, strconv.FormatInt(l.Fence, 10)}, "|")
 }
 
 type redisWatchCoordinator struct {
@@ -87,14 +83,14 @@ func (r *redisWatchCoordinator) Acquire(ctx context.Context, watchID, runtimeKey
 	}
 	qctx, cancel := watchRedisContext(ctx)
 	defer cancel()
-	val, err := taskqueue.Acquire(qctx, r.client, r.leaseKey(watchID), r.fenceKey(watchID), lease.NodeID+"|"+runtimeKey, ttl)
+	token, val, err := taskqueue.Acquire(qctx, r.client, r.leaseKey(watchID), r.fenceKey(watchID), lease.NodeID+"|"+runtimeKey, ttl)
 	if err != nil {
 		return lease, false, err
 	}
 	if val <= 0 {
 		return lease, false, nil
 	}
-	lease.Fence = val
+	lease.Fence, lease.token = val, token
 	return lease, true, nil
 }
 
@@ -105,7 +101,7 @@ func (r *redisWatchCoordinator) Renew(ctx context.Context, lease watchLease, ttl
 	ttl = normalizeWatchLeaseTTL(ttl)
 	qctx, cancel := watchRedisContext(ctx)
 	defer cancel()
-	return taskqueue.Renew(qctx, r.client, r.leaseKey(lease.WatchID), lease.value(), ttl)
+	return taskqueue.Renew(qctx, r.client, r.leaseKey(lease.WatchID), lease.token, ttl)
 }
 
 func (r *redisWatchCoordinator) Release(ctx context.Context, lease watchLease) error {
@@ -114,7 +110,7 @@ func (r *redisWatchCoordinator) Release(ctx context.Context, lease watchLease) e
 	}
 	qctx, cancel := watchRedisContext(ctx)
 	defer cancel()
-	return taskqueue.Release(qctx, r.client, r.leaseKey(lease.WatchID), lease.value())
+	return taskqueue.Release(qctx, r.client, r.leaseKey(lease.WatchID), lease.token)
 }
 
 func (r *redisWatchCoordinator) Current(ctx context.Context, lease watchLease) (bool, error) {
@@ -130,7 +126,7 @@ func (r *redisWatchCoordinator) Current(ctx context.Context, lease watchLease) (
 	if err != nil {
 		return false, err
 	}
-	return value == lease.value(), nil
+	return value == lease.token, nil
 }
 
 func (r *redisWatchCoordinator) ClaimEvent(ctx context.Context, eventID string, ttl time.Duration) (bool, error) {

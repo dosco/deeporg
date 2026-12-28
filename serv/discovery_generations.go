@@ -11,7 +11,6 @@ import (
 	"net/url"
 	"path"
 	"sort"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -838,11 +837,11 @@ func (m *discoveryGenerationManager) acquire(ctx context.Context, ttl time.Durat
 	}
 	qctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
-	value, err := taskqueue.Acquire(qctx, m.redis, m.prefix+":lease", m.prefix+":fence", m.nodeID, ttl)
+	token, value, err := taskqueue.Acquire(qctx, m.redis, m.prefix+":lease", m.prefix+":fence", m.nodeID, ttl)
 	if err != nil || value <= 0 {
 		return discoveryLease{}, false, err
 	}
-	return discoveryLease{fence: value, value: m.nodeID + "|" + strconv.FormatInt(value, 10)}, true, nil
+	return discoveryLease{fence: value, value: token}, true, nil
 }
 
 func (m *discoveryGenerationManager) renew(ctx context.Context, lease discoveryLease, ttl time.Duration) (bool, error) {

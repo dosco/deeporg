@@ -171,12 +171,24 @@ func TestChatCrashReplica(t *testing.T) {
 	business := db
 	if d.sales != d.store {
 		business = d.open(t, businessDSN)
+		if f.window == "before-commit" && f.replica == "A" {
+			business = sql.OpenDB(crashAckConnector{business.Driver(), businessDSN, f})
+			defer business.Close()
+		}
+	}
+	if f.window == "load" {
+		db.SetMaxOpenConns(8)
+		db.SetMaxIdleConns(8)
+		business.SetMaxOpenConns(3)
 	}
 	_, s := newSQLiteWatchServiceWithDBAndOptions(t, db, dsn, 10, func(c *Config) {
 		c.Core.Sources[0] = d.source("app", dsn)
 		c.Core.Sources[0].Default = true
 		c.MCP.AllowMutations = true
 		c.Core.Threads = core.ThreadsConfig{Enabled: true, RunLeaseSeconds: 2}
+		if f.window == "load" {
+			c.Core.Threads.RunLeaseSeconds = 6
+		}
 		if business != db {
 			c.Core.Sources[0].Access.Write = ""
 			c.Core.Sources = append(c.Core.Sources, d.source("salesdb", businessDSN))
@@ -203,6 +215,10 @@ func TestChatCrashReplica(t *testing.T) {
 		s.dbs()["salesdb"] = business
 	}
 	startSQLiteWatchCore(t, s, db)
+	if f.window == "load" {
+		serveChatLoad(t, s, f)
+		return
+	}
 	model := &crashModel{crashFixture: f, leadModelClient: &leadModelClient{}}
 	if f.replica == "A" {
 		model.responses = []ax.Value{leadAsks("Book one order"), leadAnswers("Booked one order.")}
@@ -275,7 +291,7 @@ func TestChatCrashReplica(t *testing.T) {
 
 func TestChatSIGKILL(t *testing.T) {
 	server := startTestStoreServer(t)
-	for _, window := range []string{"live-lead", "live-worker", "live-cleanup", "remote-worker", "worker-kill", "completed-worker", "completed-write", "unconfirmed-write", "interrupted-read", "mcp-completed-worker", "source-receipt", "store-receipt", "wrong-receipt", "missing-receipt", "cleanup"} {
+	for _, window := range []string{"live-lead", "live-worker", "live-cleanup", "remote-worker", "worker-kill", "completed-worker", "completed-write", "before-commit", "unconfirmed-write", "interrupted-read", "mcp-completed-worker", "source-receipt", "store-receipt", "wrong-receipt", "missing-receipt", "cleanup"} {
 		t.Run(window, func(t *testing.T) {
 			t.Parallel()
 			rc := testredis.StartTCP(t, os.Getenv("GJ_TEST_CHAT_DB") != "")
@@ -315,41 +331,11 @@ func TestChatSIGKILL(t *testing.T) {
 			}
 			remote := window == "remote-worker" || window == "worker-kill"
 			start := func(replica string) *exec.Cmd {
-				t.Helper()
-				log, err := os.OpenFile(logPath, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0600)
-				if err != nil {
-					t.Fatal(err)
-				}
-				cmd := exec.Command(os.Args[0], "-test.run=^TestChatCrashReplica$", "-test.v")
-				cmd.Dir = t.TempDir()
-				dbDir := ""
-				if server.kind == "sqlite" {
-					dbDir = dir // Only SQLite needs the database files themselves.
-				}
-				cmd.Env = append(os.Environ(),
-					"GJ_TEST_CHAT_DB="+server.kind, "GJ_TEST_CHAT_ADDR="+server.addr,
-					"GJ_TEST_CHAT_DIR="+dbDir, "GJ_TEST_CHAT_REPLICA="+replica, "GJ_TEST_CHAT_WINDOW="+window,
-					"DEEPORG_TASK_QUEUE=crash", "DEEPORG_TASK_QUEUE_URL=redis://:"+rc.Options().Password+"@"+rc.Options().Addr,
-					"DEEPORG_TASK_QUEUE_TARGET=", "DEEPORG_TASK_QUEUE_WORKERS=1",
-					"DEEPORG_TASK_QUEUE_HTTP_KEY=", "DEEPORG_REDIS_CLUSTER=false",
-				)
-				// In the live-worker case the lead must survive the worker
-				// crash. Both B and C compete for the delegate.
+				workers := 1
 				if (remote || window == "live-worker") && replica == "A" {
-					cmd.Env = append(cmd.Env, "DEEPORG_TASK_QUEUE_WORKERS=0")
+					workers = 0
 				}
-				cmd.Stdout, cmd.Stderr = log, log
-				if err = cmd.Start(); err != nil {
-					t.Fatal(err)
-				}
-				_ = log.Close()
-				t.Cleanup(func() {
-					if cmd.ProcessState == nil {
-						_ = cmd.Process.Kill()
-						_ = cmd.Wait()
-					}
-				})
-				return cmd
+				return startChatReplica(t, server, rc, dir, logPath, window, replica, workers)
 			}
 			a := start("A")
 			wait("first replica", func() bool { return len(strings.Fields(read("endpoint"))) == 2 })
@@ -411,15 +397,6 @@ func TestChatSIGKILL(t *testing.T) {
 				}
 				return read("kill") == window
 			})
-			kill := func(a *exec.Cmd) {
-				t.Helper()
-				if err := a.Process.Kill(); err != nil {
-					t.Fatal(err)
-				}
-				if err := a.Wait(); err == nil || a.ProcessState.Success() {
-					t.Fatal("replica survived SIGKILL")
-				}
-			}
 			victim := "A"
 			if window == "live-worker" {
 				victim = read("destination")
@@ -430,11 +407,11 @@ func TestChatSIGKILL(t *testing.T) {
 				t.Fatalf("expected one writer, got %q", victim)
 			}
 			if window != "worker-kill" {
-				kill(replicas[victim])
+				killChatReplica(t, replicas[victim])
 				delete(replicas, victim)
 			}
 			if remote {
-				kill(w)
+				killChatReplica(t, w)
 			}
 			var runID string
 			var orders int
@@ -453,10 +430,14 @@ func TestChatSIGKILL(t *testing.T) {
 			} else if err := db.QueryRow(d.query("SELECT active_run_id FROM {threads} WHERE id=?"), endpoint[1]).Scan(&runID); err != nil {
 				t.Fatal(err)
 			}
-			if err := business.QueryRow("SELECT count(*) FROM sales_orders WHERE status='booked'").Scan(&orders); err != nil || orders != 1 {
+			atKill := 1
+			if window == "before-commit" {
+				atKill = 0
+			}
+			if err := business.QueryRow("SELECT count(*) FROM sales_orders WHERE status='booked'").Scan(&orders); err != nil || orders != atKill {
 				t.Fatalf("committed orders at kill = %d (%v)", orders, err)
 			}
-			if window == "source-receipt" || window == "wrong-receipt" || window == "missing-receipt" || (live && !cleanup) {
+			if window == "before-commit" || window == "source-receipt" || window == "wrong-receipt" || window == "missing-receipt" || (live && !cleanup) {
 				var receipts int
 				if err := business.QueryRow(d.query("SELECT count(*) FROM {chat_receipts}")).Scan(&receipts); err != nil || receipts != 1 {
 					t.Fatalf("destination receipts at kill = %d (%v)", receipts, err)
@@ -499,7 +480,11 @@ func TestChatSIGKILL(t *testing.T) {
 				}
 			}
 			wantWorker := writer
-			if window == "cleanup" || window == "source-receipt" || window == "completed-write" || live {
+			if window == "before-commit" {
+				writer += "\nB"
+				wantWorker = writer
+			}
+			if window == "before-commit" || window == "cleanup" || window == "source-receipt" || window == "completed-write" || live {
 				wait("receipt cleanup", func() bool {
 					var count int
 					return db.QueryRow(d.query("SELECT count(*) FROM {chat_receipt_cleanup}")).Scan(&count) == nil && count == 0 &&
@@ -635,5 +620,48 @@ func TestChatResumeChecksOriginalMembership(t *testing.T) {
 	set("member")
 	if _, _, err = s.chatOwner(in); err == nil {
 		t.Fatal("re-enrollment restored the old chat grant")
+	}
+}
+
+func startChatReplica(t *testing.T, server testStoreServer, rc *redis.Client, dir, logPath, window, replica string, workers int) *exec.Cmd {
+	t.Helper()
+	log, err := os.OpenFile(logPath, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(os.Args[0], "-test.run=^TestChatCrashReplica$", "-test.v")
+	cmd.Dir = t.TempDir()
+	dbDir := ""
+	if server.kind == "sqlite" {
+		dbDir = dir // Only SQLite needs the database files themselves.
+	}
+	cmd.Env = append(os.Environ(),
+		"GJ_TEST_CHAT_DB="+server.kind, "GJ_TEST_CHAT_ADDR="+server.addr,
+		"GJ_TEST_CHAT_DIR="+dbDir, "GJ_TEST_CHAT_REPLICA="+replica, "GJ_TEST_CHAT_WINDOW="+window,
+		"DEEPORG_TASK_QUEUE=crash", "DEEPORG_TASK_QUEUE_URL=redis://:"+rc.Options().Password+"@"+rc.Options().Addr,
+		"DEEPORG_TASK_QUEUE_TARGET=", fmt.Sprintf("DEEPORG_TASK_QUEUE_WORKERS=%d", workers),
+		"DEEPORG_TASK_QUEUE_HTTP_KEY=", "DEEPORG_REDIS_CLUSTER=false",
+	)
+	cmd.Stdout, cmd.Stderr = log, log
+	if err = cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	_ = log.Close()
+	t.Cleanup(func() {
+		if cmd.ProcessState == nil {
+			_ = cmd.Process.Kill()
+			_ = cmd.Wait()
+		}
+	})
+	return cmd
+}
+
+func killChatReplica(t *testing.T, a *exec.Cmd) {
+	t.Helper()
+	if err := a.Process.Kill(); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Wait(); err == nil || a.ProcessState.Success() {
+		t.Fatal("replica survived SIGKILL")
 	}
 }

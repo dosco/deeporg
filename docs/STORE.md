@@ -60,7 +60,7 @@ var revisionIncrement = mustStoreRows(gql.Rows(revisionCols).
 - Use `Join`, `At` and `Ref` for comparisons between aliases, `Exists` for correlated predicates and `InsertFrom` for a write from a selection. See [workspace documents](../serv/store_workspace_documents.go).
 - `LockForUpdate` requires a transaction and a database with row locks. On SQLite acquire a write lock inside the transaction before reading shared state.
 
-- For a separate business database, insert the receipt in the same transaction as the authorized mutation. Use `exact` on both the verified step ID and proof during cleanup, even on case-insensitive tables. Pair it with `eq` on the ID so the database can use the existing index. See `chatMutation.execute` and `deleteChatReceipt`.
+- For a separate business database, commit the final receipt proof in the same transaction as the authorized mutation. When the source grants UPDATE on the proof column, claim the previously committed random marker before issuing the mutation. Only a conditional write that locks the original marker can prove a prepared transaction rolled back. Use `exact` on both the verified step ID and proof during cleanup, even on case-insensitive tables. Pair it with `eq` on the ID so the database can use the existing index. See `chatMutation.execute` and `deleteChatReceipt`.
 
 ## Changing the schema
 
@@ -85,7 +85,7 @@ The Build workflow runs the same migration and process recovery tests on SQLite,
 ```sh
 for db in sqlite postgres mysql mariadb; do
   GJ_TEST_CHAT_DB="$db" go test -race -count=1 -parallel 3 -timeout 10m -v \
-    -run '^(TestChatSIGKILL|TestBackgroundTaskHandoff|TestInstallationStoreMigrations|TestStoreDefinitionComparison|TestStoreMigrationPlanning|TestStoreVersionedMigration|TestStoreMigrationSIGKILL)$' ./serv || exit 1
+    -run '^(TestChatSIGKILL|TestChatRedisRecoveryLoad|TestChatUsageCheckpointCommitsWithLedger|TestBackgroundTaskHandoff|TestInstallationStoreMigrations|TestStoreDefinitionComparison|TestStoreMigrationPlanning|TestStoreVersionedMigration|TestStoreMigrationSIGKILL)$' ./serv || exit 1
 done
 ```
 
@@ -95,9 +95,15 @@ The migration recovery test kills a child after adding a column, creating an ind
 
 ## Chat recovery checks
 
+The `TestChatRedisRecoveryLoad` test starts six service processes and distributes HTTP chats across them. Each client disconnects after receiving its run ID. The parent kills three randomly selected processes, one before, one during and one after a Redis outage. Redis restarts on the same address with persistence disabled. The last quarter of the chats start while Redis is unavailable. No client resubmits a turn. The three survivors must finish every chat, leaving one order, one usage entry, one assistant reply and one completion event per accepted run. The order table allows duplicates so the test can detect them. Both receipt tables must drain.
+
+CI runs 32 chats per backend. For a larger run set `GJ_TEST_CHAT_LOAD=200` (32 to 500) before running the loop above. Set `GJ_TEST_CHAT_SEED` to the logged value to repeat the selection of victims and timing offsets. Concurrent execution order can vary. The model decisions and worker delay are scripted. The databases, dispatcher, client disconnects and process kills are real. SQLite processes use the same database files. The server databases use separate installation and sales databases with no shared directory.
+
+The `before-commit` case stops the worker after the installation store records the proposed result, immediately before the source driver receives COMMIT. The parent checks that the sale rolled back. Recovery must prove that the original marker is intact, make the sale once, and clean up the final proof. A missing or altered proof still stops the run.
+
 The `live-lead`, `live-worker` and `live-cleanup` cases start three service processes before submitting the HTTP request. The processes have separate working directories and runtime caches. Redis uses TCP. Only the SQLite case shares database files. The harness scripts model decisions and records progress separately from the queue. It kills the lead after a worker finishes, the worker after the source commits, or the cleanup consumer between the destination delete and its acknowledgement. No process starts after the kill. Both survivors must replay the same answer, with one order, one assistant message and one completion event. To run these cases alone, use `GJ_TEST_CHAT_DB=postgres go test -race -count=1 -v -run '^TestChatSIGKILL$/^live-' ./serv`.
 
-The `remote-worker` and `worker-kill` scenarios run a producer with zero consumers, a separate worker and a replacement process. They kill the producer after a completed delegate or kill the delegate after the source transaction commits. `TestBackgroundTaskHandoff` also exercises watch scheduling, stale claim recovery, late settlement, approval reconciliation and a routine takeover between services with separate caches.
+The `remote-worker` and `worker-kill` scenarios run a producer with zero consumers, a separate worker and a replacement process. They kill the producer after a completed delegate or kill the delegate after the source transaction commits. `TestBackgroundTaskHandoff` restarts Redis after enqueue and before delivery for watch schedules, watch delivery, approvals, routines, verification and outcome checks. The second service reconstructs each delivery from the installation store.
 
 For one chat crash scenario, use `GJ_TEST_CHAT_DB=mysql go test -race -count=1 -v -run '^TestChatSIGKILL$/^cleanup$' ./serv`. An explicit backend requires the queue server. Without `GJ_TEST_CHAT_DB`, ordinary package tests use SQLite and skip the process tests if Redis and Valkey are both absent.
 

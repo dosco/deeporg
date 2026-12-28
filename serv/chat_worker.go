@@ -82,7 +82,7 @@ func (j *chatJournal) delegate(ctx context.Context, d *taskDispatch, question gj
 	}
 	tick := time.NewTicker(150 * time.Millisecond)
 	defer tick.Stop()
-	var last time.Time
+	var last, outage time.Time
 	for {
 		var state string
 		var updated int64
@@ -128,7 +128,16 @@ func (j *chatJournal) delegate(ctx context.Context, d *taskDispatch, question gj
 			// pass the conditional claim, even after an uncertain enqueue.
 			if time.Since(last) > 2*time.Second {
 				if e := d.enqueue(ctx, ref, time.Time{}); e != nil {
-					return empty, j.fail(errChatUnavailable)
+					// The input already committed. Keep this lead and its
+					// existing checkpoints through a brief Redis outage.
+					if outage.IsZero() {
+						outage = time.Now()
+					}
+					if time.Since(outage) > 5*workerHeartbeat {
+						return empty, j.fail(errChatUnavailable)
+					}
+				} else {
+					outage = time.Time{}
 				}
 				last = time.Now()
 			}

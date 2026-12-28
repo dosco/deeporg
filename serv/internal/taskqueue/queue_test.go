@@ -261,7 +261,7 @@ func TestRecurringFailoverAndIndependentDelegates(t *testing.T) {
 	for attempt := 2; attempt <= maxAttempts+2; attempt++ {
 		crash()
 		d := mustClaim(t, other, attempt)
-		if err := sweep.Enqueue(ctx, "tick", "tick", 0); err != nil {
+		if err := sweep.RegisterRecurring(ctx, map[string]string{"tick": "tick"}); err != nil {
 			t.Fatal(err)
 		}
 		if got, err := sweep.claim(ctx); err != nil || got != nil {
@@ -273,7 +273,7 @@ func TestRecurringFailoverAndIndependentDelegates(t *testing.T) {
 			}
 		}
 	}
-	if err := sweep.Enqueue(ctx, "tick", "tick", 0); err != nil {
+	if err := sweep.RegisterRecurring(ctx, map[string]string{"tick": "tick"}); err != nil {
 		t.Fatal(err)
 	}
 	if got, err := sweep.claim(ctx); err != nil || got != nil {
@@ -281,4 +281,38 @@ func TestRecurringFailoverAndIndependentDelegates(t *testing.T) {
 	}
 	crash()
 	mustClaim(t, sweep, 1)
+}
+
+func TestQueueReconcileDurableRowAfterRetryLimit(t *testing.T) {
+	q, c := testQueue(t)
+	ctx := t.Context()
+	if err := q.Reconcile(ctx, "job", "version", 0); err != nil {
+		t.Fatal(err)
+	}
+	old := mustClaim(t, q, 1)
+	if err := q.transition(ctx, old, "dead", "unavailable"); err != nil {
+		t.Fatal(err)
+	}
+	if err := q.Reconcile(ctx, "job", "version", 0); err != nil {
+		t.Fatal(err)
+	}
+	if job, err := q.claim(ctx); job != nil || err != nil {
+		t.Fatalf("ignored cooldown: %v %v", job, err)
+	}
+	if err := c.ZIncrBy(ctx, q.keys[4], -120000, "job").Err(); err != nil {
+		t.Fatal(err)
+	}
+	if err := q.Enqueue(ctx, "job", "version", 0); err != nil {
+		t.Fatal(err)
+	}
+	if job, err := q.claim(ctx); job != nil || err != nil {
+		t.Fatalf("ignored deduplication: %v %v", job, err)
+	}
+	if err := q.Reconcile(ctx, "job", "version", 0); err != nil {
+		t.Fatal(err)
+	}
+	mustClaim(t, q, 1)
+	if err := q.transition(ctx, old, "done", ""); !errors.Is(err, ErrLeaseLost) {
+		t.Fatalf("late acknowledgement: %v", err)
+	}
 }

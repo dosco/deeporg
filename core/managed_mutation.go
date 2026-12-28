@@ -133,6 +133,9 @@ func (s *gstate) executeManagedMutation(c context.Context) (bool, error) {
 		req.Roots = append(req.Roots, root)
 	}
 
+	if err := s.journal.reserve(); err != nil {
+		return true, err
+	}
 	data, err := handler.ExecuteManagedMutation(c, req)
 	s.audit.plan(dbName, "managed", qc, false, err)
 	if err != nil {

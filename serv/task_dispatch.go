@@ -163,7 +163,7 @@ func (d *taskDispatch) enqueue(ctx context.Context, ref workRef, runAt time.Time
 	if ref.Kind == workerJob {
 		queue = d.delegates
 	}
-	return queue.Enqueue(ctx, ref.taskID(), string(b), max(time.Until(runAt), 0))
+	return queue.Reconcile(ctx, ref.taskID(), string(b), max(time.Until(runAt), 0))
 }
 
 // Rebuild delivery from committed work after an enqueue error or Redis data

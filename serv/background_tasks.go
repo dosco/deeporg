@@ -2,6 +2,7 @@ package serv
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"strings"
 	"time"
@@ -76,16 +77,19 @@ func (s *graphjinService) sweepEnabled(name string) bool {
 // Registration is idempotent. A replica joining or restoring Redis does not
 // move a scheduled time forward or disturb a live consumer's lease.
 func (d *taskDispatch) registerBackground(ctx context.Context, s *graphjinService) {
-	tick := time.NewTicker(threadSweepInterval)
+	tick := time.NewTicker(2 * time.Second)
 	defer tick.Stop()
 	for {
+		jobs := make(map[string]string, len(backgroundIntervals))
 		for name := range backgroundIntervals {
-			if !s.sweepEnabled(name) {
-				continue
+			if s.sweepEnabled(name) {
+				ref := sweepRef(name)
+				b, _ := json.Marshal(ref) // workRef only contains strings
+				jobs[ref.taskID()] = string(b)
 			}
-			if err := d.enqueue(ctx, sweepRef(name), time.Time{}); err != nil && ctx.Err() == nil && s.log != nil {
-				s.log.Warnf("schedule %s: %v", name, err)
-			}
+		}
+		if err := d.background.RegisterRecurring(ctx, jobs); err != nil && ctx.Err() == nil && s.log != nil {
+			s.log.Warnf("register background tasks: %v", err)
 		}
 		select {
 		case <-ctx.Done():

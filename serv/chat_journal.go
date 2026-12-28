@@ -136,6 +136,11 @@ func (l *chatLane) step(ctx context.Context, name string, input any, effect bool
 		return nil, j.fail(err)
 	}
 	sig := reviewKey(name, string(inputJSON))
+	guarded := effect && name == "graphql"
+	mutation := chatMutation{j: j, step: step, sig: sig, expected: "pending"}
+	if guarded {
+		mutation.expected = "plan:" + sig
+	}
 	var saved []byte
 	var exists bool
 	err = j.txn(ctx, func(tx *sql.Tx) error {
@@ -151,10 +156,14 @@ func (l *chatLane) step(ctx context.Context, name string, input any, effect bool
 			if !effect && state == "started:"+sig {
 				return nil
 			}
-			if effect && state == "read:"+sig {
-				// Reserve again before compiling the replacement attempt's plan.
-				_, err = j.st.statement(privateMarkPending).Exec(ctx, tx, chatStepKind, step)
-				return err
+			if guarded && state == "read:"+sig {
+				return mutation.save(ctx, tx, state, mutation.expected, nil)
+			}
+			if guarded && state == mutation.expected {
+				if len(saved) != 0 && (json.Unmarshal(saved, &mutation.prepared) != nil || mutation.prepared.Marker == "") {
+					return errChatChanged
+				}
+				return nil
 			}
 			if state != sig && state != "written:"+sig {
 				return errChatChanged
@@ -179,9 +188,18 @@ func (l *chatLane) step(ctx context.Context, name string, input any, effect bool
 		}
 		state = "started:" + sig
 		if effect {
-			state = "pending"
+			state = mutation.expected
 		}
-		_, err = j.st.statement(privateInsertStep).Exec(ctx, tx, chatStepKind, step, j.id, state, "")
+		// Usage is entirely in this store. Keep it in the same transaction
+		// as its checkpoint so no crash leaves a paid run ambiguous.
+		if effect && name == usageCheckpoint {
+			saved, err = call(withStoreTx(ctx, tx))
+			if err != nil {
+				return err
+			}
+			state, exists = "written:"+sig, true
+		}
+		_, err = j.st.statement(privateInsertStep).Exec(ctx, tx, chatStepKind, step, j.id, state, string(saved))
 		return err
 	})
 	if err != nil {
@@ -191,11 +209,11 @@ func (l *chatLane) step(ctx context.Context, name string, input any, effect bool
 		return saved, nil
 	}
 	confirmedWrite := effect
-	mutation := chatMutation{j: j, step: step, sig: sig}
-	if effect && name == "graphql" {
+	callCtx := ctx
+	if guarded {
 		parent := ctx
 		args, _ := input.(map[string]any)
-		ctx = core.WithOperationJournal(ctx, stringArg(args, "query"), func() error {
+		callCtx = core.WithGuardedOperationJournal(ctx, stringArg(args, "query"), func() error {
 			err := j.txn(parent, func(tx *sql.Tx) error {
 				if _, err := j.lock(parent, tx, false); err != nil {
 					return err
@@ -208,9 +226,31 @@ func (l *chatLane) step(ctx context.Context, name string, input any, effect bool
 			}
 			confirmedWrite = false
 			return nil
-		}, mutation.execute)
+		}, mutation.execute, func() error {
+			if mutation.prepared.Marker != "" {
+				return j.fail(errChatChanged)
+			}
+			err := j.txn(parent, func(tx *sql.Tx) error {
+				if _, err := j.lock(parent, tx, false); err != nil {
+					return err
+				}
+				_, err := j.st.statement(privateMarkPending).Exec(parent, tx, chatStepKind, step)
+				return err
+			})
+			if err != nil {
+				return j.fail(err)
+			}
+			return nil
+		})
 	}
-	out, err := call(ctx)
+	// The operation guard belongs only to the tool call. The store queries
+	// used to settle it must never consume the same reservation.
+	out, err := call(callCtx)
+	// A model may turn a failed delegation into a plausible answer. Never
+	// checkpoint it over a retryable failure from a nested journal step.
+	if failure := j.failure(); failure != nil {
+		return nil, failure
+	}
 	if err != nil {
 		if confirmedWrite {
 			return nil, j.fail(errChatUncertain)
@@ -231,7 +271,7 @@ func (l *chatLane) step(ctx context.Context, name string, input any, effect bool
 		}
 		_, err := j.st.statement(privateSaveStep).Exec(ctx, tx, state, string(out), chatStepKind, step)
 		if err == nil && mutation.receipt != nil {
-			return j.recordReceipt(ctx, tx, *mutation.receipt)
+			return mutation.confirm(ctx, tx, *mutation.receipt)
 		}
 		return err
 	})

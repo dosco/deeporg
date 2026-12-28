@@ -20,6 +20,7 @@ import (
 // budget_exceeded refusal, and its owner gets a notification once a day.
 
 const (
+	usageCheckpoint           = "usage"
 	defaultUserDailyTokens    = 20_000_000
 	defaultRoutineDailyTokens = 2_000_000
 	budgetWindow              = 24 * time.Hour
@@ -79,10 +80,18 @@ func (r budgetedRunner) Run(ctx context.Context, req gjagent.Request) (gjagent.R
 	}
 	resp, err := r.inner.Run(ctx, req)
 	if scope.person != "" {
-		_, errUsage := gjagent.Checkpoint(ctx, "usage", nil, true, func() (bool, error) { s.recordUsage(ctx, scope, resp); return true, nil })
+		_, errUsage := gjagent.CheckpointContext(ctx, usageCheckpoint, nil, true, func(step context.Context) (bool, error) {
+			err := s.insertUsage(step, scope, resp)
+			if step.Value(internalStoreTxKey{}) == nil {
+				s.logUsageError(err)
+				return true, nil
+			}
+			return true, err
+		})
 		if errUsage != nil {
 			return gjagent.Response{}, errUsage
 		}
+		s.pruneUsage(ctx)
 	}
 	return resp, err
 }
@@ -185,9 +194,20 @@ var lastUsagePrune atomic.Int64
 // recordUsage writes the run's usage to the ledger and, at most once a
 // minute, drops rows older than the window needs.
 func (s *graphjinService) recordUsage(ctx context.Context, scope usageScope, resp gjagent.Response) {
+	s.logUsageError(s.insertUsage(ctx, scope, resp))
+	s.pruneUsage(ctx)
+}
+
+func (s *graphjinService) logUsageError(err error) {
+	if err != nil && s.log != nil {
+		s.log.Warnf("agent usage ledger: %v", err)
+	}
+}
+
+func (s *graphjinService) insertUsage(ctx context.Context, scope usageScope, resp gjagent.Response) error {
 	usage := gjagent.SummarizeUsage(resp.Usage)
 	if usage.PromptTokens == 0 && usage.CompletionTokens == 0 && usage.LLMCalls == 0 {
-		return
+		return nil
 	}
 	ctx = context.WithoutCancel(ctx)
 	now := time.Now()
@@ -200,11 +220,16 @@ func (s *graphjinService) recordUsage(ctx context.Context, scope usageScope, res
 	if scope.delegatedBy != "" {
 		input["run_as_id"] = scope.identity
 	}
-	if _, err := s.internalStoreRows(ctx, s.storeQuery("agent_usage", "id").Insert(input)); err != nil && s.log != nil {
-		s.log.Warnf("agent usage ledger: %v", err)
-	}
+	return s.insertStoreRow(ctx, "agent_usage", input)
+}
+
+// Pruning is best effort and deliberately outside the checkpoint. An
+// InnoDB deadlock can roll back the entire transaction even if the caller
+// ignores the error from a single DELETE.
+func (s *graphjinService) pruneUsage(ctx context.Context) {
+	now := time.Now()
 	if last := lastUsagePrune.Load(); now.Unix()-last >= 60 && lastUsagePrune.CompareAndSwap(last, now.Unix()) {
-		_, _ = s.internalStoreRows(ctx, s.storeQuery("agent_usage", "id").
+		_, _ = s.internalStoreRows(context.WithoutCancel(ctx), s.storeQuery("agent_usage", "id").
 			Where(gql.Lt("created_at", notificationTime(now.Add(-usageRetention)))).
 			Delete())
 	}

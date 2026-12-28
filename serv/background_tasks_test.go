@@ -20,13 +20,9 @@ func TestBackgroundTaskHandoff(t *testing.T) {
 	d := server.databases(t.TempDir(), "background")
 	db := d.create(t, d.store)
 	dsn := d.dsn(d.store, false)
-	start := testredis.Start
-	if os.Getenv("GJ_TEST_CHAT_DB") != "" {
-		start = testredis.Require
-	}
-	client := start(t)
+	client := testredis.StartRestartableTCP(t, os.Getenv("GJ_TEST_CHAT_DB") != "")
 	t.Setenv("DEEPORG_TASK_QUEUE", "handoff")
-	t.Setenv("DEEPORG_TASK_QUEUE_URL", "unix://"+client.Options().Addr)
+	t.Setenv("DEEPORG_TASK_QUEUE_URL", "redis://:"+client.Options().Password+"@"+client.Options().Addr)
 	t.Setenv("DEEPORG_TASK_QUEUE_TARGET", "")
 	t.Setenv("DEEPORG_TASK_QUEUE_HTTP_KEY", "")
 	t.Setenv("DEEPORG_REDIS_CLUSTER", "false")
@@ -91,6 +87,13 @@ func TestBackgroundTaskHandoff(t *testing.T) {
 	sweep := func(name string) {
 		t.Helper()
 		if out := a.executeSweep(ctx, sweepRef(name)); out.Err != nil {
+			t.Fatal(out.Err)
+		}
+		// Lose every Redis key after enqueue and before consumption.
+		// Only the second replica reconstructs the committed work.
+		client.Kill(t)
+		client.Start(t)
+		if out := b.executeSweep(ctx, sweepRef(name)); out.Err != nil {
 			t.Fatal(out.Err)
 		}
 	}

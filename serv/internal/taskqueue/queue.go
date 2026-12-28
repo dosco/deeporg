@@ -75,10 +75,41 @@ func (q *Queue) Recurring(periods map[string]time.Duration) *Queue {
 }
 
 func (q *Queue) Enqueue(ctx context.Context, id, body string, delay time.Duration) error {
+	return q.enqueue(ctx, id, body, delay, false)
+}
+
+// Reconcile is for a versioned, still-pending installation row whose handler
+// claims it conditionally. The store can supersede a stale Redis tombstone
+// after a cooldown. Ordinary Enqueue retains its full deduplication window.
+func (q *Queue) Reconcile(ctx context.Context, id, body string, delay time.Duration) error {
+	return q.enqueue(ctx, id, body, delay, true)
+}
+
+func (q *Queue) enqueue(ctx context.Context, id, body string, delay time.Duration, reconcile bool) error {
 	if id == "" || len(id) > 256 || len(body) > 64*1024 || delay < 0 || delay > maxDelay {
 		return errors.New("invalid task ID, body or delay")
 	}
-	return script.Run(ctx, q.client, q.keys, "enqueue", id, body, delay.Milliseconds()).Err()
+	return script.Run(ctx, q.client, q.keys, "enqueue", id, body, delay.Milliseconds(), reconcile).Err()
+}
+
+// RegisterRecurring restores the small, fixed set of sweep jobs in one
+// round trip, without resetting the next tick or stealing an active lease.
+func (q *Queue) RegisterRecurring(ctx context.Context, bodies map[string]string) error {
+	if len(bodies) == 0 {
+		return nil
+	}
+	if len(bodies) > 64 {
+		return errors.New("too many recurring tasks")
+	}
+	args := make([]any, 1, 1+2*len(bodies))
+	args[0] = "register"
+	for id, body := range bodies {
+		if q.periods[id] <= 0 || len(id) > 256 || len(body) > 1024 {
+			return errors.New("invalid recurring task")
+		}
+		args = append(args, id, body)
+	}
+	return script.Run(ctx, q.client, q.keys, args...).Err()
 }
 
 func (q *Queue) claim(ctx context.Context) (*Delivery, error) {

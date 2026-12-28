@@ -4,6 +4,7 @@ local due, bodies, attempts, owners, terminal, dead = unpack(KEYS)
 local clock = redis.call('TIME')
 local now = tonumber(clock[1]) * 1000 + math.floor(tonumber(clock[2]) / 1000)
 local op, id = ARGV[1], ARGV[2]
+local retention = 604800000
 
 local function finish(id, reason)
     if reason then
@@ -13,7 +14,7 @@ local function finish(id, reason)
     end
     redis.call('ZREM', due, id)
     redis.call('HDEL', owners, id)
-    redis.call('ZADD', terminal, now + 604800000, id)
+    redis.call('ZADD', terminal, now + retention, id)
 end
 
 if op == 'enqueue' or op == 'claim' then
@@ -24,13 +25,29 @@ if op == 'enqueue' or op == 'claim' then
     end
 end
 
+if op == 'register' then
+    for i = 2, #ARGV, 2 do
+        redis.call('HSETNX', bodies, ARGV[i], ARGV[i+1])
+        redis.call('ZADD', due, 'NX', now, ARGV[i])
+    end
+    return 1
+end
+
 if op == 'enqueue' then
     local previous = redis.call('HGET', bodies, id)
     if previous then
         if previous ~= ARGV[3] then return redis.error_reply('task ID reused with different body') end
         -- A committed outbox row can restore its eligibility index after
         -- an interrupted write. Never shorten a current lease or retry.
-        if not redis.call('ZSCORE', terminal, id) then
+        local expires = redis.call('ZSCORE', terminal, id)
+        -- A surviving installation row can outlive the retry limit or a
+        -- restored snapshot. Limit re-offers to one per minute per version.
+        if expires and ARGV[5] == '1' and tonumber(expires) <= now + retention - 60000 then
+            redis.call('ZREM', terminal, id)
+            redis.call('HDEL', attempts, id)
+            expires = false
+        end
+        if not expires then
             redis.call('ZADD', due, 'NX', now + tonumber(ARGV[4]), id)
         end
         return 0

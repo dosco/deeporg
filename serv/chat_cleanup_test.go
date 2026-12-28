@@ -42,7 +42,7 @@ func TestChatReceiptCleanupSettlementAndRetry(t *testing.T) {
 	ctx := t.Context()
 	s := newChatJournalService(t, filepath.Join(t.TempDir(), "installation.db"))
 	db := s.dbs()["app"]
-	if ok, err := s.ensureChatReceiptTable(ctx, db, "app", "sqlite"); err != nil || !ok {
+	if ok, err := s.ensureChatReceiptTable(ctx, db, "app", "sqlite"); err != nil || !ok.writable {
 		t.Fatalf("provision: %v, %v", ok, err)
 	}
 	j := s.chatJournal(chatRunPrefix + taskRandomHex())

@@ -18,6 +18,8 @@ import (
 type chatMutation struct {
 	j         *chatJournal
 	step, sig string
+	expected  string
+	prepared  chatPreparedResult
 	saved     bool
 	receipt   *chatReceiptRef
 }
@@ -29,10 +31,13 @@ type chatPreparedResult struct {
 	Source string
 	Kind   string
 	Result json.RawMessage
+	Marker string `json:",omitempty"`
 }
 
+func (m chatMutation) receiptID() string { return reviewKey("chat-receipt-v1", m.step) }
+
 func (m chatMutation) proof(p chatPreparedResult) (string, string) {
-	return reviewKey("chat-receipt-v1", m.step), reviewKey(m.step, m.sig, p.Source, p.Kind, hashString(string(p.Result)))
+	return m.receiptID(), reviewKey(m.step, m.sig, p.Source, p.Kind, hashString(string(p.Result)))
 }
 
 func chatReceiptTable(kind string) string {
@@ -48,7 +53,7 @@ func chatReceiptTable(kind string) string {
 }
 
 type chatReceiptAccess struct {
-	exists, readable, writable bool
+	exists, readable, writable, updatable bool
 }
 
 // Inspect without DDL, including on takeover. A name collision with a view,
@@ -62,16 +67,19 @@ func inspectChatReceiptTable(ctx context.Context, db *sql.DB, kind string) (chat
 			AND has_schema_privilege(n.oid,'USAGE') AND has_table_privilege(c.oid,'SELECT')
 			AND (SELECT count(*) FROM pg_catalog.pg_attribute a WHERE a.attrelid=c.oid
 				AND a.attname IN ('id','proof','created_at') AND NOT a.attisdropped)=3,
-			has_table_privilege(c.oid,'INSERT')
+			has_table_privilege(c.oid,'INSERT'),
+			EXISTS (SELECT 1 FROM pg_catalog.pg_attribute a WHERE a.attrelid=c.oid
+				AND a.attname='proof' AND NOT a.attisdropped AND has_column_privilege(c.oid,a.attnum,'UPDATE'))
 			FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
 			WHERE n.nspname='_graphjin' AND c.relname='chat_receipts'`
 	case "sqlite", "sqlite3":
 		query = `SELECT type='table' AND (SELECT count(*) FROM pragma_table_info('_graphjin_chat_receipts','main')
-			WHERE name IN ('id','proof','created_at'))=3, 1
+			WHERE name IN ('id','proof','created_at'))=3, 1, 1
 			FROM pragma_table_list WHERE schema='main' AND name='_graphjin_chat_receipts'`
 	case "mysql", "mariadb":
 		query = `SELECT COALESCE(t.engine='InnoDB',0) AND count(CASE WHEN FIND_IN_SET('select',c.privileges)>0 THEN 1 END)=3,
-			count(CASE WHEN FIND_IN_SET('insert',c.privileges)>0 THEN 1 END)=3
+			count(CASE WHEN FIND_IN_SET('insert',c.privileges)>0 THEN 1 END)=3,
+			count(CASE WHEN c.column_name='proof' AND FIND_IN_SET('update',c.privileges)>0 THEN 1 END)=1
 			FROM information_schema.tables t LEFT JOIN information_schema.columns c
 				ON c.table_schema=t.table_schema AND c.table_name=t.table_name AND c.column_name IN ('id','proof','created_at')
 			WHERE t.table_schema=DATABASE() AND t.table_name='_graphjin_chat_receipts' GROUP BY t.engine`
@@ -79,7 +87,7 @@ func inspectChatReceiptTable(ctx context.Context, db *sql.DB, kind string) (chat
 		return chatReceiptAccess{}, nil
 	}
 	var a chatReceiptAccess
-	err := db.QueryRowContext(ctx, query).Scan(&a.readable, &a.writable)
+	err := db.QueryRowContext(ctx, query).Scan(&a.readable, &a.writable, &a.updatable)
 	if errors.Is(err, sql.ErrNoRows) {
 		return chatReceiptAccess{}, nil
 	}
@@ -92,21 +100,21 @@ func inspectChatReceiptTable(ctx context.Context, db *sql.DB, kind string) (chat
 // Keep DDL outside the business transaction (MySQL implicitly commits it).
 // Racing replicas can lose CREATE even with IF NOT EXISTS on PostgreSQL, so
 // the final catalog check decides whether the table can be used.
-func (s *graphjinService) ensureChatReceiptTable(ctx context.Context, db *sql.DB, source, kind string) (bool, error) {
+func (s *graphjinService) ensureChatReceiptTable(ctx context.Context, db *sql.DB, source, kind string) (chatReceiptAccess, error) {
 	table := chatReceiptTable(kind)
 	if table == "" {
-		return false, nil
+		return chatReceiptAccess{}, nil
 	}
 	a, err := inspectChatReceiptTable(ctx, db, kind)
 	if err != nil || a.writable {
-		return a.writable, err
+		return a, err
 	}
 	d := s.liveService().dispatch
 	if d != nil {
 		// Don't issue denied DDL on every turn. A table provisioned by
 		// someone else is detected immediately by the check above.
 		if retry, ok := d.receiptRetry.Load(source); ok && time.Now().Before(retry.(time.Time)) {
-			return false, nil
+			return chatReceiptAccess{}, nil
 		}
 	}
 	var setupErr error
@@ -118,13 +126,13 @@ func (s *graphjinService) ensureChatReceiptTable(ctx context.Context, db *sql.DB
 		}
 		plans, err := storePlans(kind, defaultStoreSchema, "receipt")
 		if err != nil {
-			return false, err
+			return chatReceiptAccess{}, err
 		}
 		createErr := createStoreTable(ctx, db, kind, plans[0])
 		setupErr = errors.Join(setupErr, createErr)
 		a, err = inspectChatReceiptTable(ctx, db, kind)
 		if err != nil || a.writable {
-			return a.writable, err
+			return a, err
 		}
 	}
 	if d != nil {
@@ -134,7 +142,7 @@ func (s *graphjinService) ensureChatReceiptTable(ctx context.Context, db *sql.DB
 		s.log.Warnw("Chat writes cannot be verified after a crash. Check receipt table permissions and schema.",
 			"source", source, "table", table, "error", setupErr)
 	}
-	return false, nil
+	return chatReceiptAccess{}, nil
 }
 
 // SQLite permits one writer per file. Staging through a second pool for
@@ -156,6 +164,71 @@ func (m chatMutation) save(ctx context.Context, tx *sql.Tx, expected, state stri
 		return err
 	}
 	r, err := m.j.st.statement(privateChangeReceipt).Exec(ctx, tx, state, string(data), chatStepKind, m.step, m.j.id, expected)
+	if err != nil {
+		return err
+	}
+	if n, err := r.RowsAffected(); err != nil || n != 1 {
+		return errChatFenced
+	}
+	return nil
+}
+
+// Register a random rollback marker before the destination transaction.
+// The cleanup intent is durable before writing the marker, even if the
+// user cancels the chat before the transaction begins.
+func (m *chatMutation) prepare(ctx context.Context, db *sql.DB, source, kind string) error {
+	j := m.j
+	id := m.receiptID()
+	if m.prepared.Marker == "" {
+		m.prepared = chatPreparedResult{Source: source, Kind: kind, Marker: taskRandomHex()}
+		data, err := json.Marshal(m.prepared)
+		if err != nil {
+			return err
+		}
+		if err := j.txn(ctx, func(tx *sql.Tx) error {
+			if err := m.save(ctx, tx, m.expected, m.expected, data); err != nil {
+				return err
+			}
+			return j.recordReceipt(ctx, tx, chatReceiptRef{id, m.prepared.Marker, source, kind})
+		}); err != nil {
+			return err
+		}
+	} else if m.prepared.Source != source || m.prepared.Kind != kind {
+		return errChatChanged
+	}
+	_, err := storeStatement(kind, defaultStoreSchema, privateWriteReceipt).Exec(ctx, db, id, m.prepared.Marker, storeNow())
+	if err == nil {
+		return nil
+	}
+	// A previous attempt may already have installed this exact marker.
+	var gotID, got string
+	if e := storeStatement(kind, defaultStoreSchema, privateReadReceipt).Row(ctx, db, id).Scan(&gotID, &got); e != nil {
+		return err
+	}
+	if gotID != id || got != m.prepared.Marker {
+		return errChatUncertain
+	}
+	return nil
+}
+
+// A conditional write takes the destination row lock. A snapshot read alone
+// can still see the old marker while the original COMMIT is in progress.
+func advanceChatReceipt(ctx context.Context, tx *sql.Tx, kind, id, from, to string) error {
+	r, err := storeStatement(kind, defaultStoreSchema, privateAdvanceReceipt).Exec(ctx, tx, to, id, from)
+	if err != nil {
+		return err
+	}
+	if n, err := r.RowsAffected(); err != nil || n != 1 {
+		return errChatUnavailable
+	}
+	return nil
+}
+
+func (m chatMutation) confirm(ctx context.Context, tx *sql.Tx, ref chatReceiptRef) error {
+	if m.prepared.Marker == "" {
+		return m.j.recordReceipt(ctx, tx, ref)
+	}
+	r, err := m.j.st.statement(privateConfirmCleanup).Exec(ctx, tx, ref.proof, ref.id, m.j.id, m.prepared.Marker)
 	if err != nil {
 		return err
 	}
@@ -187,18 +260,35 @@ func (m *chatMutation) execute(ctx context.Context, source, kind string, execute
 		}
 	}
 	if !local {
-		ok, err := j.s.ensureChatReceiptTable(ctx, db, source, kind)
+		access, err := j.s.ensureChatReceiptTable(ctx, db, source, kind)
 		if !core.SourceAccessStillCurrent(ctx) {
 			return false, j.fail(errChatAccess)
 		}
-		if !ok || err != nil {
+		if !access.writable || err != nil {
 			return false, err
 		}
+		if access.updatable && m.expected == "plan:"+m.sig {
+			if err := m.prepare(ctx, db, source, kind); err != nil {
+				return true, j.fail(err)
+			}
+		} else if m.prepared.Marker != "" {
+			return true, j.fail(errChatAccess)
+		}
+	} else if m.prepared.Marker != "" {
+		return true, j.fail(errChatChanged)
 	}
 	// The destination transaction is never inside a busy-retry loop.
 	// Only the fenced, installation-side staging update can be retried.
 	var ready bool
 	err := storeTransaction(ctx, db, kind, func(tx *sql.Tx) error {
+		var claimed string
+		if m.prepared.Marker != "" {
+			id := m.receiptID()
+			claimed = taskRandomHex()
+			if err := advanceChatReceipt(ctx, tx, kind, id, m.prepared.Marker, claimed); err != nil {
+				return j.fail(err)
+			}
+		}
 		result, err := execute(db, tx)
 		if err != nil {
 			return err
@@ -208,20 +298,25 @@ func (m *chatMutation) execute(ctx context.Context, source, kind string, execute
 			return err
 		}
 		if local {
-			err = m.save(ctx, tx, "pending", "written:"+m.sig, raw)
+			err = m.save(ctx, tx, m.expected, "written:"+m.sig, raw)
 		} else {
-			p := chatPreparedResult{Source: source, Kind: kind, Result: raw}
+			p := chatPreparedResult{Source: source, Kind: kind, Result: raw, Marker: m.prepared.Marker}
 			id, proof := m.proof(p)
 			staged, err := json.Marshal(p)
 			if err != nil {
 				return err
 			}
-			if _, err := storeStatement(kind, defaultStoreSchema, privateWriteReceipt).Exec(ctx, tx, id, proof, storeNow()); err != nil {
+			if claimed != "" {
+				err = advanceChatReceipt(ctx, tx, kind, id, claimed, proof)
+			} else {
+				_, err = storeStatement(kind, defaultStoreSchema, privateWriteReceipt).Exec(ctx, tx, id, proof, storeNow())
+			}
+			if err != nil {
 				return err
 			}
 			m.receipt = &chatReceiptRef{id, proof, source, kind}
 			if err := j.txn(ctx, func(store *sql.Tx) error {
-				return m.save(ctx, store, "pending", "proof:"+m.sig, staged)
+				return m.save(ctx, store, m.expected, "proof:"+m.sig, staged)
 			}); err != nil {
 				return err
 			}
@@ -280,12 +375,40 @@ func (j *chatJournal) verifyReceipts(ctx context.Context) error {
 		if !access.readable {
 			return errChatUncertain
 		}
-		m := chatMutation{j: j, step: s.step, sig: strings.TrimPrefix(s.state, "proof:")}
+		m := chatMutation{j: j, step: s.step, sig: strings.TrimPrefix(s.state, "proof:"), prepared: p}
 		id, want := m.proof(p)
 		// Keep the indexed lookup and verify both values byte for byte.
 		// Existing source tables can have a case-insensitive collation.
 		var gotID, got string
 		err = storeStatement(p.Kind, defaultStoreSchema, privateReadReceipt).Row(ctx, db, id).Scan(&gotID, &got)
+		if err == nil && gotID == id && p.Marker != "" && got == p.Marker && got != want {
+			// Prove rollback by obtaining the marker exclusively, then
+			// leave it intact. A late commit changes it and forces a new
+			// verification pass. Missing evidence never authorizes replay.
+			if !access.updatable {
+				return errChatAccess
+			}
+			probe, err := db.BeginTx(ctx, nil)
+			if err != nil {
+				return err
+			}
+			err = advanceChatReceipt(ctx, probe, p.Kind, id, p.Marker, taskRandomHex())
+			if rollback := probe.Rollback(); rollback != nil {
+				return rollback
+			}
+			if err != nil {
+				return err
+			}
+			p.Result = nil
+			data, err := json.Marshal(p)
+			if err != nil {
+				return err
+			}
+			if err := j.txn(ctx, func(tx *sql.Tx) error { return m.save(ctx, tx, s.state, "plan:"+m.sig, data) }); err != nil {
+				return err
+			}
+			continue
+		}
 		if errors.Is(err, sql.ErrNoRows) || err == nil && (gotID != id || got != want) {
 			return errChatUncertain
 		}
@@ -296,7 +419,7 @@ func (j *chatJournal) verifyReceipts(ctx context.Context) error {
 			if err := m.save(ctx, tx, s.state, "written:"+m.sig, p.Result); err != nil {
 				return err
 			}
-			return j.recordReceipt(ctx, tx, chatReceiptRef{id, want, p.Source, p.Kind})
+			return m.confirm(ctx, tx, chatReceiptRef{id, want, p.Source, p.Kind})
 		}); err != nil {
 			return err
 		}

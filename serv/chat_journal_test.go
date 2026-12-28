@@ -142,7 +142,7 @@ func TestChatReceiptProvisioning(t *testing.T) {
 	if _, err := first.Exec("PRAGMA query_only=ON"); err != nil {
 		t.Fatal(err)
 	}
-	if ok, err := s.ensureChatReceiptTable(ctx, first, "sales", "sqlite"); err != nil || ok {
+	if ok, err := s.ensureChatReceiptTable(ctx, first, "sales", "sqlite"); err != nil || ok.writable {
 		t.Fatalf("CREATE denied: ready=%v err=%v", ok, err)
 	}
 	if a, err := inspectChatReceiptTable(ctx, second, "sqlite"); err != nil || a.exists {
@@ -156,7 +156,7 @@ func TestChatReceiptProvisioning(t *testing.T) {
 	for _, db := range []*sql.DB{first, second} {
 		wg.Go(func() {
 			replica := &graphjinService{dispatch: &taskDispatch{}}
-			if ok, err := replica.ensureChatReceiptTable(ctx, db, "sales", "sqlite"); err != nil || !ok {
+			if ok, err := replica.ensureChatReceiptTable(ctx, db, "sales", "sqlite"); err != nil || !ok.writable {
 				t.Errorf("concurrent CREATE: ready=%v err=%v", ok, err)
 			}
 		})
@@ -166,7 +166,7 @@ func TestChatReceiptProvisioning(t *testing.T) {
 		t.Fatal(err)
 	}
 	// The replica that saw a denial must pick up the new table immediately.
-	if ok, err := s.ensureChatReceiptTable(ctx, first, "sales", "sqlite"); err != nil || !ok {
+	if ok, err := s.ensureChatReceiptTable(ctx, first, "sales", "sqlite"); err != nil || !ok.writable {
 		t.Fatalf("existing table: ready=%v err=%v", ok, err)
 	}
 	var proof string
@@ -280,7 +280,7 @@ func TestChatMutationReceiptFailureRollsBack(t *testing.T) {
 			if _, err = j.st.db.Exec(j.st.q("INSERT INTO {t}(kind,id,lookup_key,state_key,data) VALUES(?,?,?,'pending','')"), chatStepKind, step, j.id); err != nil {
 				t.Fatal(err)
 			}
-			m := chatMutation{j: j, step: step, sig: "test"}
+			m := chatMutation{j: j, step: step, sig: "test", expected: "pending"}
 			handled, err := m.execute(owner, source, "sqlite", func(_ *sql.DB, tx *sql.Tx) (*core.Result, error) {
 				if _, err := tx.Exec("INSERT INTO orders(status) VALUES('booked')"); err != nil {
 					return nil, err
@@ -302,6 +302,60 @@ func TestChatMutationReceiptFailureRollsBack(t *testing.T) {
 				t.Fatalf("unexpected receipt table in installation: %+v, %v", a, err)
 			}
 		})
+	}
+}
+
+func TestChatUsageCheckpointCommitsWithLedger(t *testing.T) {
+	s := newChatJournalService(t, filepath.Join(t.TempDir(), "installation.db"))
+	owner := s.ownerContext(t.Context(), "owner", "analyst", "")
+	row, err := s.createThread(owner, threadSpec{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := gjagent.Request{Instruction: "Show sales"}
+	run, err := s.prepareThreadRunFor(owner, row, &req, threadRunOptions{Chat: &chatInput{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	j := run.journal
+	db := j.st.db
+	runner := budgetedRunner{service: s, inner: &scriptedAgentRunner{resp: gjagent.Response{
+		Status: gjagent.StatusAnswered, Answer: "OK", Usage: map[string]any{"prompt_tokens": 7, "llm_calls": 1},
+	}}}
+	record := func() error {
+		attempt := s.chatJournal(j.id)
+		attempt.token = j.token
+		_, err := runner.Run(attempt.lane(withRunThread(owner, run.threadID, j.id), "lead"), req)
+		return err
+	}
+	// Fail after the usage insert, just before its checkpoint commits.
+	crashExec(t, db, `CREATE TRIGGER fail_checkpoint BEFORE INSERT ON _graphjin_auth_sessions
+        WHEN NEW.kind='chat_step_v1' AND NEW.state_key LIKE 'written:%'
+        BEGIN SELECT RAISE(ABORT, 'checkpoint interrupted'); END`)
+	if err := record(); err == nil || !strings.Contains(err.Error(), "checkpoint interrupted") {
+		t.Fatalf("fault: %v", err)
+	}
+	count := func(want int) {
+		t.Helper()
+		var n int
+		if err := db.QueryRow("SELECT count(*) FROM _graphjin_agent_usage WHERE ref=?", run.threadID).Scan(&n); err != nil || n != want {
+			t.Fatalf("ledger entries=%d, want %d (%v)", n, want, err)
+		}
+	}
+	count(0)
+	// A failure that rolls back the whole pruning transaction cannot
+	// remove the new ledger entry or leave a checkpoint without it.
+	crashExec(t, db, "DROP TRIGGER fail_checkpoint",
+		"INSERT INTO _graphjin_agent_usage (id,created_at) VALUES ('expired','2000-01-01')",
+		`CREATE TRIGGER fail_prune BEFORE DELETE ON _graphjin_agent_usage
+            WHEN OLD.id='expired' BEGIN SELECT RAISE(ROLLBACK,'prune interrupted'); END`)
+	previous := lastUsagePrune.Swap(0)
+	defer lastUsagePrune.Store(previous)
+	for range 2 {
+		if err := record(); err != nil {
+			t.Fatal(err)
+		}
+		count(1)
 	}
 }
 

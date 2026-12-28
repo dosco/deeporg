@@ -6,11 +6,12 @@ import (
 )
 
 var (
-	colArtifacts    = storecols.Artifacts
-	colChatReceipts = storecols.ChatReceipts
-	colMessages     = storecols.Messages
-	colRuns         = storecols.Runs
-	colThreads      = storecols.Threads
+	colArtifacts      = storecols.Artifacts
+	colChatReceipts   = storecols.ChatReceipts
+	colReceiptCleanup = storecols.ChatReceiptCleanup
+	colMessages       = storecols.Messages
+	colRuns           = storecols.Runs
+	colThreads        = storecols.Threads
 )
 
 // The receipt and the run journal can live in different databases. Execute
@@ -120,6 +121,20 @@ var privateChangeReceipt = mustStoreRows(gql.Rows(authCols).
 	Update(rowParams(authCols.StateKey, authCols.Data)...))
 
 var privateWriteReceipt = mustStoreRows(insertColumns(colChatReceipts.Table, colChatReceipts.ID, colChatReceipts.Proof, colChatReceipts.CreatedAt))
+
+var privateAdvanceReceipt = mustStoreRows(gql.Rows(colChatReceipts).
+	Where(
+		gql.Set(colChatReceipts.ID, gql.Object(gql.Arg("eq", gql.Param("v2")), gql.Arg("exact", gql.Param("v2")))),
+		gql.Match(colChatReceipts.Proof, "exact", gql.Param("v3")),
+	).Update(rowParams(colChatReceipts.Proof)...))
+
+var privateConfirmCleanup = mustStoreRows(gql.Rows(colReceiptCleanup).
+	Where(
+		gql.Match(colReceiptCleanup.ID, "eq", gql.Param("v2")),
+		gql.Match(colReceiptCleanup.RunID, "eq", gql.Param("v3")),
+		gql.Match(colReceiptCleanup.Proof, "eq", gql.Param("v4")),
+		gql.Match(colReceiptCleanup.Ready, "eq", 0),
+	).Update(rowParams(colReceiptCleanup.Proof)...))
 
 var privateWrittenReceipts = mustStoreRows(gql.Rows(authCols).
 	Where(

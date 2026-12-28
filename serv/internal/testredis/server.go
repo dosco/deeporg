@@ -17,14 +17,14 @@ import (
 
 func Start(t *testing.T) *redis.Client {
 	t.Helper()
-	return start(t, false, false)
+	return start(t, false, false).Client
 }
 
 // Require starts an isolated server and fails if no local binary is installed.
 // Use it for dedicated integration runs where skipping would hide a setup error.
 func Require(t *testing.T) *redis.Client {
 	t.Helper()
-	return start(t, true, false)
+	return start(t, true, false).Client
 }
 
 // StartTCP lets replicas use separate working directories without a shared
@@ -32,10 +32,24 @@ func Require(t *testing.T) *redis.Client {
 // another process grabs the chosen port before our server starts.
 func StartTCP(t *testing.T, required bool) *redis.Client {
 	t.Helper()
+	return StartRestartableTCP(t, required).Client
+}
+
+// Server keeps its address, credentials and client across cold restarts.
+// Both RDB and AOF are disabled. No keys survive a kill.
+type Server struct {
+	*redis.Client
+	binary string
+	args   []string
+	cmd    *exec.Cmd
+}
+
+func StartRestartableTCP(t *testing.T, required bool) *Server {
+	t.Helper()
 	return start(t, required, true)
 }
 
-func start(t *testing.T, required, tcp bool) *redis.Client {
+func start(t *testing.T, required, tcp bool) *Server {
 	t.Helper()
 	binary, err := exec.LookPath("redis-server")
 	if err != nil {
@@ -68,29 +82,47 @@ func start(t *testing.T, required, tcp bool) *redis.Client {
 		listen = []string{"--bind", "127.0.0.1", "--port", port, "--requirepass", opts.Password}
 		_ = reserved.Close()
 	}
-	cmd := exec.Command(binary, append(listen, "--dir", dir, "--save", "", "--appendonly", "no")...)
+	s := &Server{Client: redis.NewClient(opts), binary: binary, args: append(listen, "--dir", dir, "--save", "", "--appendonly", "no")}
+	t.Cleanup(func() {
+		_ = s.Close()
+		if s.cmd != nil {
+			s.Kill(t)
+		}
+	})
+	s.Start(t)
+	return s
+}
+
+func (s *Server) Kill(t *testing.T) {
+	t.Helper()
+	if err := s.cmd.Process.Kill(); err != nil {
+		t.Errorf("kill Redis: %v", err)
+	}
+	_ = s.cmd.Wait()
+	s.cmd = nil
+}
+
+func (s *Server) Start(t *testing.T) {
+	t.Helper()
+	if s.cmd != nil {
+		t.Fatal("Redis already started")
+	}
+	cmd := exec.Command(s.binary, s.args...)
 	if err := cmd.Start(); err != nil {
 		t.Fatalf("start Redis: %v", err)
 	}
-	t.Cleanup(func() {
-		_ = cmd.Process.Kill()
-		_ = cmd.Wait()
-	})
-	client := redis.NewClient(opts)
-	deadline := time.Now().Add(3 * time.Second)
+	s.cmd = cmd
+	deadline := time.Now().Add(5 * time.Second)
 	for {
-		ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
-		err = client.Ping(ctx).Err()
+		ctx, cancel := context.WithTimeout(context.Background(), 250*time.Millisecond)
+		err := s.Ping(ctx).Err()
 		cancel()
 		if err == nil {
-			break
+			return
 		}
 		if time.Now().After(deadline) {
-			client.Close() //nolint:errcheck
 			t.Fatalf("Redis did not become ready: %v", err)
 		}
-		time.Sleep(10 * time.Millisecond)
+		time.Sleep(20 * time.Millisecond)
 	}
-	t.Cleanup(func() { _ = client.Close() })
-	return client
 }
