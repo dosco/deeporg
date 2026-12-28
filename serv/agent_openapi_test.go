@@ -203,6 +203,16 @@ func agentOpenAPIPaths() map[string]any {
 	botID := []any{pathParam("profile_id", "The agent_profile artifact ID.")}
 	preference := objectOf(map[string]any{"profile": text("The bot ID or an empty string for no bot.")}, "profile")
 	revision := prop("integer", "Exact revision being reviewed.")
+	shareThread := map[string]any{"name": "thread", "in": "query", "required": true, "schema": prop("string", "The thread ID.")}
+	shareMode := map[string]any{"enum": []string{"prefix", "summary", "full"}}
+	shareIssue := objectOf(map[string]any{
+		"kind": prop("string", "Missing source, table, column or read rule, private context, or unverifiable audit."), "source": prop("string", "Source name."), "schema": prop("string", "Schema name."), "table": prop("string", "Table name."), "column": prop("string", "Column name."),
+	}, "kind")
+	shareStep := objectOf(map[string]any{"through": prop("integer", "Reply sequence."), "sources": arrayOf(prop("string", "Table used by the reply.")), "issue": shareIssue}, "through")
+	shareEvent := objectOf(map[string]any{
+		"at": prop("string", "Decision time."), "action": prop("string", "Share, replace or revoke."), "actor": prop("string", "Creator membership."), "member": prop("string", "Recipient membership."), "label": prop("string", "Recipient label."), "mode": shareMode, "through": prop("integer", "Approved cutoff."), "readable_through": prop("integer", "Normal access cutoff."), "digest": prop("string", "Content fingerprint."), "policy": prop("string", "Access revision."),
+	})
+	shareMessages := arrayOf(objectOf(map[string]any{"seq": prop("integer", "Message sequence."), "role": prop("string", "The author role."), "content": prop("string", "Plain text.")}, "seq", "role", "content"))
 	return map[string]any{
 		routeAgent: map[string]any{
 			"x-graphjin-feature": "agent",
@@ -232,6 +242,41 @@ func agentOpenAPIPaths() map[string]any {
 				"tags":        agentTag,
 				"summary":     "Agent readiness and what the caller may do",
 				"responses":   map[string]any{"200": jsonResponse("Readiness, model settings and the caller's capability profile.", ref("AgentStatus"))},
+			},
+		},
+		routeThreadShares: map[string]any{
+			"x-graphjin-feature": "thread_shares",
+			"get": map[string]any{
+				"operationId": "readThreadShare", "tags": agentTag, "summary": "List recipients as the owner or open a read-only page as a recipient",
+				"parameters": []any{shareThread,
+					map[string]any{"name": "grant", "in": "query", "schema": prop("string", "Use the recipient link grant to read a shared page.")},
+					map[string]any{"name": "after", "in": "query", "schema": prop("integer", "Last sequence on the previous page.")},
+					map[string]any{"name": "version", "in": "query", "schema": prop("string", "Required with a nonzero after value.")}},
+				"responses": map[string]any{
+					"200": jsonResponse("The owner list or one page of up to 50 messages.", objectOf(map[string]any{
+						"version": prop("string", "Audience revision."), "through": prop("integer", "Last approved sequence."), "messages": shareMessages, "summary": prop("string", "Creator-approved summary, on the final page only."), "history": map[string]any{"type": []string{"array", "null"}, "items": shareEvent},
+						"recipients": map[string]any{"type": []string{"array", "null"}, "items": objectOf(map[string]any{
+							"member": prop("string", "Membership ID."), "label": prop("string", "Recipient label."), "grant": prop("string", "Grant ID."), "through": prop("integer", "Last approved sequence."), "mode": shareMode, "readable_through": prop("integer", "Normal access cutoff for an exception."), "needs_review": prop("boolean", "Recheck this grant before it can be opened.")})},
+					}, "version")),
+					"404": jsonResponse("The share is unavailable.", errorBody()),
+				},
+			},
+			"post": map[string]any{
+				"operationId": "manageThreadShares", "tags": agentTag, "summary": "Check access, draft, preview, grant or revoke as the creator", "parameters": []any{shareThread},
+				"requestBody": map[string]any{"required": true, "content": jsonContent(objectOf(map[string]any{
+					"action": map[string]any{"enum": []string{"analyze", "draft", "preview", "share", "revoke"}}, "version": prop("string", "Version from the owner list."),
+					"recipient": prop("string", "Local email address or membership ID."), "through": prop("integer", "Last assistant message sequence."),
+					"mode": shareMode, "member": prop("string", "Recipient membership returned by analysis."), "summary": prop("string", "Draft or exact reviewed summary."), "approved": prop("boolean", "Required on share for full text or a summary outside normal access."), "instruction": prop("string", "Optional editing guidance for draft."),
+					"analysis": prop("string", "Token from the matching access check. Required for draft."), "preview": prop("string", "Confirmation from the matching preview."), "grant": prop("string", "Grant ID to revoke."),
+				}, "action", "version"))},
+				"responses": map[string]any{
+					"200": jsonResponse("Access analysis, summary, preview, recipient link or removal confirmation.", objectOf(map[string]any{
+						"mode": shareMode, "summary": prop("string", "Draft or proposed summary."), "readable_through": prop("integer", "Last reply sequence within normal access."), "can_release": prop("boolean", "The creator may approve an exception."), "steps": arrayOf(shareStep), "stop": prop("string", "Reason an exception is unavailable."),
+						"analysis": prop("string", "Access check token for the proposed exception."), "preview": prop("string", "Pass this value back with the share action."), "messages": shareMessages, "member": prop("string", "Membership ID."), "through": prop("integer", "Last sequence."), "link": prop("string", "Account-relative link."), "revoked": prop("boolean", "The recipient lost access."),
+					})),
+					"409": jsonResponse("Preview again after changes or settlement.", errorBody()),
+					"422": jsonResponse("Ineligible conversation or recipient.", errorBody()),
+				},
 			},
 		},
 		routeAgentRuns + "{run_id}/events": map[string]any{

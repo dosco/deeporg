@@ -293,6 +293,11 @@ func (s *graphjinService) deleteThread(ctx context.Context, id string) error {
 	if stringMapValue(thread, "active_run_id") != "" {
 		return errThreadBusy
 	}
+	if s.accounts != nil && s.accounts.store != nil && s.workspaceDirectory != nil {
+		if _, err := s.accounts.store.del(ctx, threadShareKind, id); err != nil {
+			return err
+		}
+	}
 	runs, err := s.internalStoreAllRows(ctx, s.storeQuery("runs", "id").Where(gql.Eq("thread_id", id)))
 	if err != nil {
 		return err

@@ -1730,6 +1730,9 @@
           "temperature": {
             "type": "number"
           },
+          "thread_sharing_enabled": {
+            "type": "boolean"
+          },
           "threads_enabled": {
             "type": "boolean"
           },
@@ -3429,6 +3432,484 @@
         ]
       },
       "x-graphjin-feature": "threads"
+    },
+    "/api/v1/agent/shares": {
+      "get": {
+        "operationId": "readThreadShare",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "thread",
+            "required": true,
+            "schema": {
+              "description": "The thread ID.",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "grant",
+            "schema": {
+              "description": "Use the recipient link grant to read a shared page.",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "after",
+            "schema": {
+              "description": "Last sequence on the previous page.",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "version",
+            "schema": {
+              "description": "Required with a nonzero after value.",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "history": {
+                      "items": {
+                        "properties": {
+                          "action": {
+                            "description": "Share, replace or revoke.",
+                            "type": "string"
+                          },
+                          "actor": {
+                            "description": "Creator membership.",
+                            "type": "string"
+                          },
+                          "at": {
+                            "description": "Decision time.",
+                            "type": "string"
+                          },
+                          "digest": {
+                            "description": "Content fingerprint.",
+                            "type": "string"
+                          },
+                          "label": {
+                            "description": "Recipient label.",
+                            "type": "string"
+                          },
+                          "member": {
+                            "description": "Recipient membership.",
+                            "type": "string"
+                          },
+                          "mode": {
+                            "enum": [
+                              "prefix",
+                              "summary",
+                              "full"
+                            ]
+                          },
+                          "policy": {
+                            "description": "Access revision.",
+                            "type": "string"
+                          },
+                          "readable_through": {
+                            "description": "Normal access cutoff.",
+                            "type": "integer"
+                          },
+                          "through": {
+                            "description": "Approved cutoff.",
+                            "type": "integer"
+                          }
+                        },
+                        "type": "object"
+                      },
+                      "type": [
+                        "array",
+                        "null"
+                      ]
+                    },
+                    "messages": {
+                      "items": {
+                        "properties": {
+                          "content": {
+                            "description": "Plain text.",
+                            "type": "string"
+                          },
+                          "role": {
+                            "description": "The author role.",
+                            "type": "string"
+                          },
+                          "seq": {
+                            "description": "Message sequence.",
+                            "type": "integer"
+                          }
+                        },
+                        "required": [
+                          "seq",
+                          "role",
+                          "content"
+                        ],
+                        "type": "object"
+                      },
+                      "type": "array"
+                    },
+                    "recipients": {
+                      "items": {
+                        "properties": {
+                          "grant": {
+                            "description": "Grant ID.",
+                            "type": "string"
+                          },
+                          "label": {
+                            "description": "Recipient label.",
+                            "type": "string"
+                          },
+                          "member": {
+                            "description": "Membership ID.",
+                            "type": "string"
+                          },
+                          "mode": {
+                            "enum": [
+                              "prefix",
+                              "summary",
+                              "full"
+                            ]
+                          },
+                          "needs_review": {
+                            "description": "Recheck this grant before it can be opened.",
+                            "type": "boolean"
+                          },
+                          "readable_through": {
+                            "description": "Normal access cutoff for an exception.",
+                            "type": "integer"
+                          },
+                          "through": {
+                            "description": "Last approved sequence.",
+                            "type": "integer"
+                          }
+                        },
+                        "type": "object"
+                      },
+                      "type": [
+                        "array",
+                        "null"
+                      ]
+                    },
+                    "summary": {
+                      "description": "Creator-approved summary, on the final page only.",
+                      "type": "string"
+                    },
+                    "through": {
+                      "description": "Last approved sequence.",
+                      "type": "integer"
+                    },
+                    "version": {
+                      "description": "Audience revision.",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "version"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The owner list or one page of up to 50 messages."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "error": {
+                      "description": "What went wrong.",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The share is unavailable."
+          }
+        },
+        "summary": "List recipients as the owner or open a read-only page as a recipient",
+        "tags": [
+          "agent"
+        ]
+      },
+      "post": {
+        "operationId": "manageThreadShares",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "thread",
+            "required": true,
+            "schema": {
+              "description": "The thread ID.",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "action": {
+                    "enum": [
+                      "analyze",
+                      "draft",
+                      "preview",
+                      "share",
+                      "revoke"
+                    ]
+                  },
+                  "analysis": {
+                    "description": "Token from the matching access check. Required for draft.",
+                    "type": "string"
+                  },
+                  "approved": {
+                    "description": "Required on share for full text or a summary outside normal access.",
+                    "type": "boolean"
+                  },
+                  "grant": {
+                    "description": "Grant ID to revoke.",
+                    "type": "string"
+                  },
+                  "instruction": {
+                    "description": "Optional editing guidance for draft.",
+                    "type": "string"
+                  },
+                  "member": {
+                    "description": "Recipient membership returned by analysis.",
+                    "type": "string"
+                  },
+                  "mode": {
+                    "enum": [
+                      "prefix",
+                      "summary",
+                      "full"
+                    ]
+                  },
+                  "preview": {
+                    "description": "Confirmation from the matching preview.",
+                    "type": "string"
+                  },
+                  "recipient": {
+                    "description": "Local email address or membership ID.",
+                    "type": "string"
+                  },
+                  "summary": {
+                    "description": "Draft or exact reviewed summary.",
+                    "type": "string"
+                  },
+                  "through": {
+                    "description": "Last assistant message sequence.",
+                    "type": "integer"
+                  },
+                  "version": {
+                    "description": "Version from the owner list.",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "action",
+                  "version"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "analysis": {
+                      "description": "Access check token for the proposed exception.",
+                      "type": "string"
+                    },
+                    "can_release": {
+                      "description": "The creator may approve an exception.",
+                      "type": "boolean"
+                    },
+                    "link": {
+                      "description": "Account-relative link.",
+                      "type": "string"
+                    },
+                    "member": {
+                      "description": "Membership ID.",
+                      "type": "string"
+                    },
+                    "messages": {
+                      "items": {
+                        "properties": {
+                          "content": {
+                            "description": "Plain text.",
+                            "type": "string"
+                          },
+                          "role": {
+                            "description": "The author role.",
+                            "type": "string"
+                          },
+                          "seq": {
+                            "description": "Message sequence.",
+                            "type": "integer"
+                          }
+                        },
+                        "required": [
+                          "seq",
+                          "role",
+                          "content"
+                        ],
+                        "type": "object"
+                      },
+                      "type": "array"
+                    },
+                    "mode": {
+                      "enum": [
+                        "prefix",
+                        "summary",
+                        "full"
+                      ]
+                    },
+                    "preview": {
+                      "description": "Pass this value back with the share action.",
+                      "type": "string"
+                    },
+                    "readable_through": {
+                      "description": "Last reply sequence within normal access.",
+                      "type": "integer"
+                    },
+                    "revoked": {
+                      "description": "The recipient lost access.",
+                      "type": "boolean"
+                    },
+                    "steps": {
+                      "items": {
+                        "properties": {
+                          "issue": {
+                            "properties": {
+                              "column": {
+                                "description": "Column name.",
+                                "type": "string"
+                              },
+                              "kind": {
+                                "description": "Missing source, table, column or read rule, private context, or unverifiable audit.",
+                                "type": "string"
+                              },
+                              "schema": {
+                                "description": "Schema name.",
+                                "type": "string"
+                              },
+                              "source": {
+                                "description": "Source name.",
+                                "type": "string"
+                              },
+                              "table": {
+                                "description": "Table name.",
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "kind"
+                            ],
+                            "type": "object"
+                          },
+                          "sources": {
+                            "items": {
+                              "description": "Table used by the reply.",
+                              "type": "string"
+                            },
+                            "type": "array"
+                          },
+                          "through": {
+                            "description": "Reply sequence.",
+                            "type": "integer"
+                          }
+                        },
+                        "required": [
+                          "through"
+                        ],
+                        "type": "object"
+                      },
+                      "type": "array"
+                    },
+                    "stop": {
+                      "description": "Reason an exception is unavailable.",
+                      "type": "string"
+                    },
+                    "summary": {
+                      "description": "Draft or proposed summary.",
+                      "type": "string"
+                    },
+                    "through": {
+                      "description": "Last sequence.",
+                      "type": "integer"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Access analysis, summary, preview, recipient link or removal confirmation."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "error": {
+                      "description": "What went wrong.",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Preview again after changes or settlement."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "error": {
+                      "description": "What went wrong.",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Ineligible conversation or recipient."
+          }
+        },
+        "summary": "Check access, draft, preview, grant or revoke as the creator",
+        "tags": [
+          "agent"
+        ]
+      },
+      "x-graphjin-feature": "thread_shares"
     },
     "/api/v1/agent/status": {
       "get": {

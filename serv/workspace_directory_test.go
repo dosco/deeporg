@@ -28,7 +28,7 @@ func testWorkspaceDirectory(t *testing.T) *graphjinService {
 	return s
 }
 
-func externalWorkspaceContext(t *testing.T, s *graphjinService, claims jwt.MapClaims) context.Context {
+func externalWorkspaceContext(t testing.TB, s *graphjinService, claims jwt.MapClaims) context.Context {
 	t.Helper()
 	ah, err := auth.NewAuthHandlerFunc(s.conf().Auth)
 	if err != nil {

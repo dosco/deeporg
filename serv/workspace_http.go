@@ -59,7 +59,7 @@ func workspaceRoute(mux Mux) http.Handler {
 func workspaceAPI(path string) bool {
 	switch path {
 	case "graphql", "graphql/complete", "mcp", "console/bootstrap", "agent", "agent/status", "agent/feedback", "agent/metrics", "agent/skills",
-		"agent/experience", "agent/approvals", "agent/reliability", "watches", "watch-events", "notifications", "account-members", "account-access", "account-invites":
+		"agent/experience", "agent/shares", "agent/approvals", "agent/reliability", "watches", "watch-events", "notifications", "account-members", "account-access", "account-invites":
 		return true
 	}
 	for _, prefix := range []string{"agent/approvals/", "agent/runs/", "agent/profiles/", "notifications/", "rest/", "workflows/", "watches/", "watch-events/", "routines/"} {

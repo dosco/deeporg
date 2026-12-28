@@ -60,6 +60,7 @@ type agentStatusResponse struct {
 	EvalFingerprint         string                   `json:"eval_fingerprint,omitempty"`
 	Selection               *gjagent.SelectionConfig `json:"selection,omitempty"`
 	ThreadsEnabled          bool                     `json:"threads_enabled"`
+	SharingEnabled          bool                     `json:"thread_sharing_enabled,omitempty"`
 	MemoryEnabled           bool                     `json:"memory_enabled"`
 	ReviewRankings          []gjagent.ReviewProposal `json:"review_rankings,omitempty"`
 	ReviewRoutes            []string                 `json:"review_routes,omitempty"`
@@ -112,6 +113,7 @@ func (s1 *HttpService) apiV1AgentStatus(ns *string, dataAgentEvaluation bool) ht
 		status.ThreadsEnabled = s.threadsEnabled()
 		status.MemoryEnabled = s.memoryEnabled()
 		ctx := s.applyIdentityContext(r.Context())
+		status.SharingEnabled = ns == nil && s.shareManagerAllowed(ctx)
 		status.ReviewRoutes = s.reviewRouteNames(ctx)
 		for _, name := range status.ReviewRoutes {
 			r, _ := s.reviewRouteFor(ctx, name)
