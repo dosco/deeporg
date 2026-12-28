@@ -26,8 +26,10 @@ invalidation status even when it is not selected for the public board.
 
 ## Frozen suite, live verification
 
-Version `2028.11` keeps all 113 questions from `2028.10`. It records the change
-to the source catalog in DeepORG 4. It uses generator contract
+Version `2028.12` keeps all 113 questions. The demo database catalog now
+identifies which SQLite primary keys get IDs automatically. Version
+`2028.11` kept the same questions and recorded the move to the source
+catalog in DeepORG 4. The suite uses generator contract
 `graphjin.eval.generator/v24` and a committed, deterministic 113-task suite
 built from the bundled SaaS Ops demo at seed `23`. 108 of its tasks are
 unchanged from `2028.9`, 96 from `2028.8`, 95 from `2028.7`, 90 from
