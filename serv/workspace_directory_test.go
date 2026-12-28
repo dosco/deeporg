@@ -16,7 +16,7 @@ import (
 	jwt "github.com/golang-jwt/jwt/v5"
 )
 
-func testWorkspaceDirectory(t *testing.T) *graphjinService {
+func testWorkspaceDirectory(t testing.TB) *graphjinService {
 	t.Helper()
 	s := newAccountsTestService(t)
 	db := s.accounts.store.db

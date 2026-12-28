@@ -145,8 +145,7 @@ checked-in file falls behind the types or rejects a value the server sends.
 | Identity | caller | caller (the agent runs as the caller) |
 | Guardrails | client-side | Go protocol guards, server-side |
 
-The agent is enabled by default. Use Setup to select a model or store
-provider overrides when required:
+Use Setup to select a model. Store provider overrides when required.
 
 ```yaml
 agent:

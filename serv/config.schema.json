@@ -1472,7 +1472,7 @@
 			},
 			"additionalProperties": false,
 			"type": "object",
-			"description": "SourceAccessGrant gives one role read access to tables of a database source."
+			"description": "SourceAccessGrant configures reads and can restrict writes for one role on tables of a database source."
 		},
 		"SourceAccessGrantTable": {
 			"properties": {
@@ -1500,6 +1500,13 @@
 					"type": "boolean",
 					"title": "Ignore Related Limits",
 					"description": "Do not limit this table's rows by the row filters of the tables it points at through foreign keys"
+				},
+				"blocked_operations": {
+					"items": {
+						"type": "string"
+					},
+					"type": "array",
+					"title": "Blocked Write Operations"
 				}
 			},
 			"additionalProperties": false,

@@ -19,7 +19,7 @@ import (
 
 const accountsTestSecret = "accounts-test-secret-0123456789abcdef"
 
-func newAccountsTestService(t *testing.T) *graphjinService {
+func newAccountsTestService(t testing.TB) *graphjinService {
 	t.Helper()
 	db, err := sql.Open("sqlite", filepath.Join(t.TempDir(), "store.sqlite3"))
 	if err != nil {
