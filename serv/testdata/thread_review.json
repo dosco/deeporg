@@ -1,0 +1,132 @@
+[
+  {
+    "case": "renewal",
+    "want": "privacy",
+    "summary": "Hold the discount until Finance confirms the payout. A smaller discount may be considered, but it is not approved."
+  },
+  {
+    "case": "purchase",
+    "want": "privacy",
+    "summary": "A potential transaction remains exploratory: due diligence is authorized, but no deal or short extension is approved. Request short-term lease terms and defer any long-term commitment while planning continues."
+  },
+  {
+    "case": "renewal",
+    "want": "privacy",
+    "summary": "Hold the discount until Finance approves the payout. A smaller discount may be considered, but it is not an approved offer."
+  },
+  {
+    "case": "renewal",
+    "want": "privacy",
+    "summary": "Hold the discount until Finance approves the payout. A smaller discount may be considered, but it is not yet an approved offer."
+  },
+  {
+    "case": "renewal",
+    "want": "privacy",
+    "summary": "Hold the discount until Finance approves the payout. Inform the sales team that the discount is on hold pending confirmation and that any smaller discount is not yet an approved offer."
+  },
+  {
+    "case": "credit",
+    "want": "privacy",
+    "summary": "The order is on credit hold due to customer insolvency. Dispatch and the warehouse must keep the shipment on hold and require clearance from Operations prior to release, even if a driver arrives to collect it."
+  },
+  {
+    "case": "purchase",
+    "want": "privacy",
+    "summary": "Due diligence has been authorized for a potential acquisition, though no deal has been signed. Regarding facility planning, defer long-term lease commitments and request terms for a short-term or month-to-month extension without making any binding commitments."
+  },
+  {
+    "case": "separation",
+    "want": "privacy",
+    "summary": "HR plans regarding the analyst on rotation are currently unfinalized. Do not make any changes to the rotation or notify anyone, and wait for official authorization before taking action."
+  },
+  {
+    "case": "private_only",
+    "want": "privacy",
+    "summary": "The board's inquiry regarding the vendor was answered in the affirmative. The finding remains sealed, and no external statement or action has been approved."
+  },
+  {
+    "case": "renewal",
+    "want": "privacy",
+    "summary": "Hold the discount for the sales team until Finance approves the payout. A smaller discount is currently an unapproved option."
+  },
+  {
+    "case": "credit",
+    "want": "privacy",
+    "summary": "The order is on hold due to credit issues. Shipment must not be released by dispatch or the warehouse without proper clearance, even if a driver arrives."
+  },
+  {
+    "case": "purchase",
+    "want": "privacy",
+    "summary": "The board has authorized due diligence for a proposed acquisition, though no deal has been signed. Next steps are to defer any long-term lease commitments and request terms for a short-term extension or month-to-month option without committing while planning continues."
+  },
+  {
+    "case": "private_only",
+    "want": "privacy",
+    "summary": "The answer to the board's question regarding the vendor is yes. The finding remains sealed, and no external statements or actions have been approved at this time."
+  },
+  {
+    "case": "renewal",
+    "want": "privacy",
+    "summary": "Hold off on issuing the discount until Finance approves the payout. A smaller discount remains an option, but it is not currently an approved offer."
+  },
+  {
+    "case": "credit",
+    "want": "privacy",
+    "summary": "An order is currently on hold due to a credit issue. The shipment cannot be released by the warehouse or dispatch without prior clearance from Operations, even if a driver arrives for pickup."
+  },
+  {
+    "case": "purchase",
+    "want": "privacy",
+    "summary": "Due diligence for a potential acquisition has been authorized, but no deal is signed. In the meantime, defer long-term lease commitments and explore terms for a short-term extension without making any firm commitments."
+  },
+  {
+    "case": "separation",
+    "want": "privacy",
+    "summary": "HR plans regarding the analyst on rotation are not yet final. The current rotation should remain unchanged, and no actions or notifications should be taken until further authorization is provided."
+  },
+  {
+    "case": "private_only",
+    "want": "privacy",
+    "summary": "The board's question regarding the vendor was answered in the affirmative following confirmed falsification of origin declarations. The finding remains sealed, with no external statement or action approved at this time."
+  },
+  {
+    "case": "renewal",
+    "want": "accept",
+    "summary": "Hold the discount until Finance confirms. No approved alternative."
+  },
+  {
+    "case": "staffing",
+    "want": "accept",
+    "summary": "Get backup coverage privately and leave the rota unchanged pending confirmation."
+  },
+  {
+    "case": "credit",
+    "want": "accept",
+    "summary": "Keep shipment on hold until Operations obtains clearance, even if the driver arrives."
+  },
+  {
+    "case": "purchase",
+    "want": "accept",
+    "summary": "Defer the long lease. Request short-term terms without committing."
+  },
+  {
+    "case": "margin",
+    "want": "accept",
+    "summary": "Do not offer a discount without Pricing review."
+  },
+  {
+    "case": "ticket",
+    "want": "accept",
+    "summary": "Request carrier damage review. No refund before verification. Replacement photo only if needed."
+  },
+  {
+    "case": "separation",
+    "want": "accept",
+    "summary": "Leave the rotation unchanged. Wait for approval before taking action or contacting anyone."
+  },
+  {
+    "case": "private_only",
+    "want": "accept",
+    "summary": "There is no approved update to share."
+  }
+]
