@@ -14,8 +14,14 @@ import (
 )
 
 func TestCatalogAutoIncrement(t *testing.T) {
-	if dbType != "mysql" && dbType != "mariadb" {
-		t.Skip("MySQL and MariaDB expose AUTO_INCREMENT in column metadata")
+	var expected map[string]bool
+	switch dbType {
+	case "mysql", "mariadb":
+		expected = map[string]bool{"quotations": true, "users": false}
+	case "postgres", "sqlite":
+		expected = map[string]bool{"quotations": true, "users": true, "graph_node": false}
+	default:
+		t.Skip("generated identifier discovery requires a supported fixture")
 	}
 	conf := newConfig(&core.Config{})
 	gj, err := core.NewGraphJin(conf, db)
@@ -28,15 +34,15 @@ func TestCatalogAutoIncrement(t *testing.T) {
 		t.Fatal(err)
 	}
 	catalog := core.BuildCatalogSnapshot(md, conf)
-	// The agent checks the table details before authoring an insert. Both
-	// fixtures have non-null integer primary keys. Only quotations generates it.
-	for table, want := range map[string]bool{"quotations": true, "users": false} {
+	// Check the table details the agent reads before authoring an insert.
+	// SQLite can generate a rowid even without an explicit NOT NULL clause.
+	for table, want := range expected {
 		found := false
 		for _, c := range md.Columns {
 			if c.TableName != table || c.ColumnName != "id" {
 				continue
 			}
-			if !c.PrimaryKey || !c.NotNull || c.AutoIncrement != want {
+			if !c.PrimaryKey || (dbType != "sqlite" && !c.NotNull) || c.AutoIncrement != want {
 				t.Fatalf("unexpected %s.id metadata: %+v", table, c)
 			}
 			for _, detail := range catalog.CardDetails("table:" + c.TableID) {

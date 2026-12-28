@@ -30,7 +30,12 @@ SELECT
   ) as full_text,
   'main' as foreignkey_schema,
   COALESCE(fk."table", '') as foreignkey_table,
-  COALESCE(fk."to", '') as foreignkey_column
+  COALESCE(fk."to", '') as foreignkey_column,
+  -- INTEGER PRIMARY KEY aliases the rowid unless SQLite built a separate
+  -- primary key index (composite, WITHOUT ROWID or inline DESC).
+  CASE WHEN p.pk = 1 AND lower(p.type) = 'integer' THEN
+    NOT EXISTS (SELECT 1 FROM pragma_index_list(m.name) pk WHERE pk.origin = 'pk')
+  ELSE 0 END as is_auto_increment
 FROM sqlite_master m
 JOIN pragma_table_info(m.name) p
 LEFT JOIN pragma_foreign_key_list(m.name) fk ON fk."from" = p.name

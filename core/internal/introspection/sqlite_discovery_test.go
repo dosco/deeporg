@@ -10,6 +10,37 @@ import (
 	_ "github.com/mattn/go-sqlite3"
 )
 
+func TestSQLiteDiscoveryGeneratedRowID(t *testing.T) {
+	db, err := sql.Open("sqlite3", filepath.Join(t.TempDir(), "keys.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	_, err = db.Exec(`
+		CREATE TABLE implicit_id (id INTEGER PRIMARY KEY);
+		CREATE TABLE explicit_id (id INTEGER PRIMARY KEY AUTOINCREMENT);
+		CREATE TABLE other_type (id INT PRIMARY KEY);
+		CREATE TABLE descending_id (id INTEGER PRIMARY KEY DESC);
+		CREATE TABLE no_rowid (id INTEGER PRIMARY KEY) WITHOUT ROWID;
+		CREATE TABLE composite_id (id INTEGER, tenant INTEGER, PRIMARY KEY (id, tenant));`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cols, err := DiscoverColumns(t.Context(), db, "sqlite", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cols) != 7 {
+		t.Fatalf("discovered %d columns, want 7", len(cols))
+	}
+	for _, col := range cols {
+		want := col.Table == "implicit_id" || col.Table == "explicit_id"
+		if col.AutoIncrement != want {
+			t.Errorf("%s.%s generated = %v, want %v", col.Table, col.Name, col.AutoIncrement, want)
+		}
+	}
+}
+
 func TestSQLiteDiscoveryExternalContentFTS(t *testing.T) {
 	db, err := sql.Open("sqlite3", filepath.Join(t.TempDir(), "fts.db"))
 	if err != nil {

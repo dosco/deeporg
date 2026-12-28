@@ -23,10 +23,13 @@ SELECT n.nspname as "schema",
 	) AS full_text,
 	''::text AS foreignkey_schema,
 	''::text AS foreignkey_table,
-	''::text AS foreignkey_column
+	''::text AS foreignkey_column,
+	-- Identity columns and SERIAL defaults both generate values on insert.
+	(f.attidentity <> '' OR COALESCE(pg_catalog.pg_get_expr(d.adbin, d.adrelid) LIKE 'nextval(%', false)) AS is_auto_increment
 FROM pg_attribute f
 	JOIN pg_class c ON c.oid = f.attrelid
 	JOIN pg_namespace n ON n.oid = c.relnamespace
+	LEFT JOIN pg_catalog.pg_attrdef d ON d.adrelid = f.attrelid AND d.adnum = f.attnum
 WHERE c.relkind IN ('r', 'v', 'm', 'f', 'p')
 	AND n.nspname NOT IN ('information_schema', 'pg_catalog')
 	AND n.nspname NOT LIKE 'pg_toast%'
