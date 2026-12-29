@@ -764,3 +764,50 @@ it("loads execution metadata only on opening Sources and discards it on close", 
   expect(await screen.findByText(/No execution audit/)).toBeInTheDocument();
   expect(screen.queryByText("main.accounts")).toBeNull();
 });
+
+it("attaches coordinates to the open thread, retains questions and consumes edit mode once", async()=>{
+  const user=userEvent.setup();
+  const client=new QueryClient({defaultOptions:{queries:{retry:false}}});
+  const thread={id:"th_1",channel:"web",owner_ref:"alice",title:"Orders",profile:""};
+  const ref={id:"dispatch",revision:2};
+  const view={document:{...ref,title:"Dispatch",blocks:[{kind:"markdown",id:"note",title:"Handoff",text:"📦 Count.\r\nCount."}]},
+    head:2,access:{role:"editor",grant:"current"},snapshot:{mode:"live",results:{}}};
+  const sent=[];
+  vi.stubGlobal("ResizeObserver",class {observe(){} unobserve(){} disconnect(){}});
+  vi.stubGlobal("IntersectionObserver",class {observe(){} unobserve(){} disconnect(){}});
+  global.fetch=vi.fn(async(url,opts)=>{
+    const body=JSON.parse(opts?.body || "{}");
+    if(url==="/api/v1/agent/status") return Response.json({ready:true,threads_enabled:true,documents_enabled:true,documents_writable:true});
+    if(url==="/api/v1/agent/documents") return Response.json(body.action==="history"?{head:2}:view);
+    if(url==="/api/v1/agent"){sent.push(body);return Response.json({status:"answered",answer:"Understood."});}
+    return Response.json({data:{gj_thread:[thread],gj_thread_message:[{id:"m",role:"assistant",content:"Saved.",response:{status:"answered",answer:"Saved.",document:ref}}]}});
+  });
+  try{
+    render(<QueryClientProvider client={client}><ConsoleProvider value={{bootstrap:{identity:{user_ref:"alice"}}}}>
+      <MemoryRouter initialEntries={["/user/agent?thread=th_1"]}><AgentChat/></MemoryRouter>
+    </ConsoleProvider></QueryClientProvider>);
+    const open=async()=>user.click(await screen.findByText(/Open document · Revision 2/));
+    const send=async(text)=>{
+      const input=await screen.findByPlaceholderText("Ask a question");
+      await user.type(input,text);
+      await user.click(screen.getByLabelText("Send message"));
+    };
+    await open();
+    await user.click(await screen.findByText("Select text"));
+    const note=screen.getByLabelText("Handoff text selection");
+    note.setSelectionRange(10,16);
+    fireEvent.select(note);
+    await user.click(screen.getByText("Ask about text"));
+    await send("What does this mean?");
+    expect(sent[0]).toEqual({instruction:"What does this mean?",thread_id:"th_1",document_selection:{...ref,block:"note",start:9,end:15,edit:false,grant:"current"}});
+    await send("Can you explain again?");
+    expect(sent[1].document_selection).toEqual(sent[0].document_selection);
+    await user.click(screen.getByText("Remove"));
+    await open();
+    await user.click(await screen.findByText("Edit in chat"));
+    await send("Rename this to Shipping");
+    expect(sent[2].document_selection).toEqual({...ref,block:"note",edit:true,grant:"current"});
+    await send("Thanks");
+    expect(sent[3]).not.toHaveProperty("document_selection");
+  }finally{cleanup();client.clear();vi.unstubAllGlobals();}
+});

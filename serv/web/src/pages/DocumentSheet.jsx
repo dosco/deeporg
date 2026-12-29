@@ -1,0 +1,469 @@
+import React from "react";
+
+import { Button } from "@/components/ui/button";
+import { MarkdownContent } from "@/components/ui/markdown-content";
+import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetDescription } from "@/components/ui/sheet";
+import { GraphQLBlock } from "@/components/graphql/GraphQLBlock";
+import { requestDocument, watchDocument } from "../services/agent";
+import { LiveStatus, LiveNote, useLiveDocument } from "./DocumentLive";
+import { DocumentSharing, accessLabel } from "./DocumentSharing";
+import { SelectNoteText } from "./DocumentSelection";
+import { DocumentAction, DocumentTable } from "./DocumentActions";
+import { AnswerDisplay, DisplayTable, chartPlan } from "./AnswerDisplay";
+
+const Spreadsheet = React.lazy(() => import("./Spreadsheet"));
+const fieldStyle = "rounded-md border border-border bg-background px-2 py-1.5 text-sm";
+const stamp = (value) => new Date(value).toLocaleString();
+
+function Block({ block, result }) {
+  if (block.kind === "markdown") return <MarkdownContent value={block.text} />;
+  if (!result?.rows?.length) return <p>No matching records.</p>;
+  if (block.kind === "metric") {
+    const value = result.rows[0][block.field];
+    return <p className="text-3xl font-semibold tracking-tight tabular-nums">{value == null ? "No data" : String(value)}</p>;
+  }
+  const field = (name) => result.columns.find((column) => column.name === name);
+  if (block.kind === "table") {
+    return <DisplayTable includeKeys hint={{ ...result, columns: block.fields.map(field) }} />;
+  }
+  const columns = [{ ...field(block.x), role: block.mark === "bar" ? "text" : "time" }, field(block.y)];
+  const hint = { ...result, columns, kind: block.mark };
+  // Keep a single point, missing value or unsupported chart visible as data.
+  return chartPlan(hint).chart ? <AnswerDisplay hint={hint} /> : <DisplayTable includeKeys hint={hint} />;
+}
+
+function Control({ block, value, onChange }) {
+  const { type, options } = block.control;
+  if (!onChange) return <p className="break-words text-sm">{typeof value === "boolean" ? (value ? "Yes" : "No") : String(value)}</p>;
+  const field = { "aria-label": block.title, className: fieldStyle + " min-w-0 w-full max-w-sm" };
+  if (type === "select") {
+    return <select {...field} value={value} onChange={(e) => onChange(e.target.value)}>
+      {options.map((option) => <option key={option} value={option}>{option}</option>)}
+    </select>;
+  }
+  if (type === "checkbox") {
+    return <input aria-label={block.title} className="size-5 accent-primary" type="checkbox" checked={value} onChange={(e) => onChange(e.target.checked)} />;
+  }
+  if (type === "text") {
+    return <input {...field} type="text" maxLength={256} value={value} onChange={(e) => onChange(e.target.value)} />;
+  }
+  return <input {...field} type="number" step={type === "integer" ? 1 : "any"} value={value}
+    onChange={(e) => onChange(e.target.value === "" ? "" : e.target.valueAsNumber)} />;
+}
+
+function invalidInputs(doc, period, inputs) {
+  if (period) {
+    const days = (Date.parse(period.to) - Date.parse(period.from)) / 86400000;
+    if (!(days >= 1 && days <= 31)) return "Choose a date range of 1 to 31 days.";
+  }
+  for (const { title, control } of doc.blocks) {
+    if (!control) continue;
+    const value = inputs[control.variable];
+    if (control.type === "integer" && (!Number.isInteger(value) || value < -2147483648 || value > 2147483647)) {
+      return `Enter a whole number from −2147483648 to 2147483647 for “${title}”.`;
+    }
+    if (control.type === "number" && !Number.isFinite(value)) return `Enter a number for “${title}”.`;
+    if (control.type === "text" && new TextEncoder().encode(value).length > 256) return `Shorten the text for “${title}”.`;
+  }
+  return "";
+}
+
+function Results({ view, live, target, onSelect, onRevise, inputs = view.snapshot.inputs, onInput, patches, onSheet, onApplied, onFailure, canPage }) {
+  const { document: doc, snapshot } = view;
+  const focus = target?.id===doc.id && target.revision===doc.revision ? target : null;
+  const [selecting, setSelecting] = React.useState(() => focus?.end ? focus.block : "");
+  const anchor = React.useRef(null);
+  React.useLayoutEffect(() => {
+    anchor.current?.scrollIntoView?.({block:"center"});
+  }, [focus]);
+  return (
+    <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-6">
+      <p className="text-xs text-muted-foreground">
+        {snapshot.mode === "frozen" ? "Frozen report" : "Live results"} · Revision {doc.revision} · {stamp(snapshot.finished_at)}
+        {snapshot.period && <span> · {snapshot.period.from} to {snapshot.period.to} (exclusive)</span>}
+      </p>
+      {doc.blocks.map((block) => {
+        const result = snapshot.results[block.source];
+        const attach = onSelect && ((location={}, edit=false) => onSelect({
+          id:doc.id, revision:doc.revision, block:block.id, ...location, edit,
+          grant:view.access?.grant, inputs:snapshot.inputs, period:snapshot.period,
+        }, doc.title+" · "+(block.title || block.id)));
+        const peers = live?.cursors.filter(peer => peer.block === block.id) || [];
+        return (
+          <section key={block.id} ref={focus?.block===block.id ? anchor : null}
+            className={"grid min-w-0 grid-cols-[minmax(0,1fr)] gap-2" + (focus?.block===block.id ? " rounded-md ring-2 ring-brand/40 ring-inset p-2" : "")}>
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="font-semibold">{block.title || (block.kind !== "markdown" && (block.field || block.id))}</h3>
+              <div className="flex flex-wrap justify-end gap-1">
+              {onRevise && live && block.kind === "markdown" && <Button size="sm" variant="outline" disabled={!live.session}
+                onClick={() => live.begin(block.id)}>Edit live</Button>}
+              {onRevise && <Button size="sm" variant="ghost" onClick={() => onRevise(block)}>{block.kind === "markdown" && !live ? "Edit text" : "Rename"}</Button>}
+              {attach && <>
+                <Button size="sm" variant="ghost" onClick={()=>attach()}>Ask in chat</Button>
+                {onRevise && <Button size="sm" variant="ghost" onClick={()=>attach({},true)}>Edit in chat</Button>}
+                {block.kind==="markdown" && <Button size="sm" variant="ghost" onClick={()=>setSelecting(block.id)}>Select text</Button>}
+              </>}
+              </div>
+            </div>
+            {selecting===block.id && block.kind==="markdown" && !live?.active ? (
+              <SelectNoteText initial={focus?.block===block.id ? focus : null} key={doc.revision} block={block} attach={attach} canEdit={!!onRevise} close={()=>setSelecting("")}/>
+            ) : live && block.kind === "markdown" && (live.active === block.id || peers.length) ? (
+              <LiveNote block={block} live={live} peers={peers} />
+            ) : block.form ? (
+              <DocumentAction key={JSON.stringify(block.form)} block={block} doc={doc} disabled={!onApplied} onApplied={onApplied} onFailure={onFailure} />
+            ) : block.page_size && result?.rows?.length && !view.capture && onFailure ? (
+              <DocumentTable key={snapshot.execution_id} block={block} view={view} result={result} onFailure={onFailure} disabled={!canPage} />
+            ) : block.sheet ? (
+              <React.Suspense fallback={<p role="status">Opening spreadsheet…</p>}>
+                <Spreadsheet block={block} initialCell={focus?.block===block.id ? focus.cell : undefined} onSelect={attach} peers={peers} live={live} rows={result?.rows} saved={snapshot.sheets?.[block.id]}
+                  patch={patches?.[block.id]} onChange={onSheet && ((patch) => onSheet(block.id, patch))} />
+              </React.Suspense>
+            ) : block.control ? (
+              <Control block={block} value={inputs[block.control.variable]}
+                onChange={onInput && ((value) => onInput(block.control.variable, value))} />
+            ) : <Block block={block} result={result} />}
+            {snapshot.cached_at?.[block.source] && <p className="text-xs text-muted-foreground">Cached from {stamp(snapshot.cached_at[block.source])}</p>}
+            {result?.at_limit && (!block.page_size || view.capture || !onFailure) && <p className="text-xs">Query limit reached. Showing {result.limit} rows.</p>}
+          </section>
+        );
+      })}
+      <details className="min-w-0 text-xs text-muted-foreground">
+        <summary className="cursor-pointer">Execution details and queries</summary>
+        {view.origin && <p className="mt-3 break-words">Revision saved {stamp(view.origin.created_at)} by member {view.origin.author}{view.origin.run && ` · Chat run ${view.origin.run}`}</p>}
+        <p className="mt-3 break-all font-mono">{snapshot.execution_id}</p>
+        <p>Started {stamp(snapshot.started_at)} · Finished {stamp(snapshot.finished_at)}</p>
+        {doc.definitions?.map(({ id, query }) => (
+          <div key={id} className="my-3 grid gap-1">
+            <p>{snapshot.results[id].source} · {id} · {snapshot.results[id].rows.length} rows</p>
+            <GraphQLBlock value={query} />
+          </div>
+        ))}
+      </details>
+    </div>
+  );
+}
+
+// Keep result bodies local to this open sheet. A selection supersedes any
+// in-flight read. Neither an identity change nor a late completion can
+// repopulate another operator's view.
+export function DocumentSheet({ target, onClose, onSelect, writable }) {
+  const [list, setList] = React.useState([]);
+  const [view, setView] = React.useState(null);
+  const [comparison, setComparison] = React.useState(null);
+  const [reports, setReports] = React.useState([]);
+  const [period, setPeriod] = React.useState(null);
+  const [inputs, setInputs] = React.useState();
+  const [patches, setPatches] = React.useState({});
+  const [editing, setEditing] = React.useState(null);
+  const staged = Boolean(editing) || Object.keys(patches).length > 0;
+  const [pending, setPending] = React.useState("");
+  const busy = Boolean(pending);
+  const changing = pending === "change";
+  const debounce = React.useRef(null);
+  const [error, setError] = React.useState("");
+  const active = React.useRef(null);
+
+  const clearAccess = React.useCallback((e) => {
+    if (![401,403,404].includes(e.status)) return;
+    active.current?.abort();
+    clearTimeout(debounce.current);
+    setPending("");
+    setView(null);
+    setComparison(null);
+    setList([]);
+    setReports([]);
+    setPatches({});
+    setEditing(null);
+    setInputs(undefined);
+    setPeriod(null);
+    setError("Document unavailable");
+  }, []);
+  const load = React.useCallback(async (command, { compare = false, overrides } = {}) => {
+    clearTimeout(debounce.current);
+    active.current?.abort();
+    const controller = new AbortController();
+    active.current = controller;
+    const { signal } = controller;
+    setPending(command?.action || "list");
+    setError("");
+    try {
+      let response = await requestDocument(command, signal);
+      if (signal.aborted) return;
+      if (command?.action === "edit") {
+        // The revision has committed. Do not resubmit if reloading fails.
+        setPatches({});
+        setEditing(null);
+        setView(response);
+        setPeriod(response.snapshot.period);
+        setInputs(response.snapshot.inputs);
+        if (overrides) {
+          response = await requestDocument({ action: "live", id: command.id, revision: response.document.revision, ...overrides }, signal);
+        }
+      }
+      if (signal.aborted) return;
+      if (!command) {
+        setList(response);
+        setView(null);
+      } else if (compare) {
+        setComparison(response);
+      } else {
+        // A peer can commit between a successful read or save and history.
+        // Keep following the room unless this tab chose an older revision.
+        const keepFollowing = prev => command.action === "edit" || !command.revision ||
+          (prev?.access?.collaborative && prev.document.id === command.id &&
+            prev.document.revision === command.revision && (prev.following || prev.head === command.revision));
+        if (command.action !== "change") {
+          const history = await requestDocument({ action: "history", id: response.document.id, revision: response.document.revision }, signal);
+          if (signal.aborted) return;
+          setReports(history.captures || []);
+          setView(prev => ({ ...response, head: history.head, following: keepFollowing(prev) }));
+        } else {
+          setView(prev => ({ ...response, following: keepFollowing(prev) }));
+        }
+        setPeriod(response.snapshot.period);
+        setInputs(response.snapshot.inputs);
+        setComparison(null);
+      }
+    } catch (e) {
+      if (signal.aborted) return;
+      clearAccess(e);
+      if (command?.action === "edit" && e.status === 409) {
+        setError(e.message + " Your draft is still here. Copy any changes you want to keep before opening the latest revision.");
+        try {
+          const status = await requestDocument({action:"status", id:command.id, revision:command.revision}, signal);
+          if (!signal.aborted) setView(prev => prev && status.head > prev.head ? {...prev, head:status.head} : prev);
+        } catch (checkError) { if (!signal.aborted) clearAccess(checkError); }
+      } else setError(e.message);
+    } finally {
+      if (!signal.aborted) setPending("");
+    }
+  }, [clearAccess]);
+
+  React.useEffect(() => {
+    setPatches({});
+    setEditing(null);
+    void load(target.id ? { action: "live", id: target.id, revision: target.revision, inputs:target.inputs, period:target.period } : null);
+    return () => {
+      clearTimeout(debounce.current);
+      active.current?.abort();
+    };
+  }, [load, target.id, target.revision, target.inputs, target.period]);
+
+  // Refresh shared titles when returning to the list. A list holds no
+  // grant of its own and a single row can be revoked independently.
+  React.useEffect(() => {
+    if (view || busy || !list.some(item => item.role && item.role !== "owner")) return;
+    const update = () => { setList([]); void load(null); };
+    window.addEventListener("focus", update);
+    return () => window.removeEventListener("focus", update);
+  }, [view, list, busy, load]);
+
+  const doc = view?.document;
+  const frozen = Boolean(view?.capture);
+  const ref = { id: doc?.id, revision: doc?.revision };
+  const role = view?.access?.role || "owner";
+  const owner = role === "owner";
+  const canWrite = writable && (owner || role === "editor");
+  const [updateError, setUpdateError] = React.useState(false);
+  const invalid = doc && invalidInputs(doc, period, inputs);
+  const applyLive = React.useCallback((next) => {
+    setView({ ...next, following: true });
+    setInputs(next.snapshot.inputs);
+    setPeriod(next.snapshot.period);
+    setComparison(null);
+  }, []);
+  const live = useLiveDocument({ view, setView: applyLive, paused: busy || staged || Boolean(invalid), inputs, period, onFailure: clearAccess });
+  const dirty = staged || Boolean(live?.dirty);
+  const writing = Boolean(live?.active);
+  // Check version and authorization without polling business data. Never
+  // replace a collaborator's draft, even when a newer head is available.
+  React.useEffect(() => {
+    setUpdateError(false);
+    if (!doc || !view.access) return;
+    const controller = new AbortController();
+    let checking = false;
+    const check = async () => {
+      if (checking || controller.signal.aborted) return;
+      checking = true;
+      try {
+        const status = await requestDocument({action:"status", id:doc.id, revision:doc.revision}, controller.signal);
+        if (controller.signal.aborted) return;
+        if (status.access?.role !== role || status.access?.grant !== view.access.grant) {
+          clearAccess({status:403});
+          return;
+        }
+        setUpdateError(false);
+        setView(prev => prev && prev.document.id === doc.id && prev.document.revision === doc.revision && !prev.access?.collaborative
+          ? {...prev, access:status.access, head:Math.max(status.head, prev.head)} : prev);
+      } catch (e) {
+        if (!controller.signal.aborted) { clearAccess(e); setUpdateError(true); }
+      } finally { checking = false; }
+    };
+    const timer = window.setInterval(check, 10000);
+    window.addEventListener("focus", check);
+    return () => {
+      controller.abort();
+      window.clearInterval(timer);
+      window.removeEventListener("focus", check);
+    };
+  }, [doc?.id, doc?.revision, view?.access?.grant, role, clearAccess]);
+  const change = (nextPeriod, nextInputs) => {
+    clearTimeout(debounce.current);
+    active.current?.abort();
+    setInputs(nextInputs);
+    setPeriod(nextPeriod);
+    setError("");
+    const same = nextPeriod?.from === view.snapshot.period?.from && nextPeriod?.to === view.snapshot.period?.to &&
+      Object.entries(nextInputs || {}).every(([name, value]) => value === view.snapshot.inputs[name]);
+    if (same || invalidInputs(doc, nextPeriod, nextInputs)) {
+      setPending("");
+      return;
+    }
+    setPending("change");
+    debounce.current = setTimeout(() => {
+      void load({ ...ref, action: "change", period: nextPeriod, inputs: nextInputs });
+    }, 250);
+  };
+  const locked = (busy && !changing) || writing;
+  const current = !busy && !frozen && doc?.revision === view?.head;
+  const follow = !frozen && doc && view.head === doc.revision && doc.blocks.some(b => b.subscribe);
+  const liveKey = follow ? JSON.stringify({ ...ref, period:view.snapshot.period, inputs:view.snapshot.inputs }) : "";
+  const [streamError, setStreamError] = React.useState(false);
+  const [retry, setRetry] = React.useState(0);
+  const [changed, setChanged] = React.useState(false);
+  React.useEffect(() => {
+    setChanged(false);
+    setStreamError(false);
+    if (!liveKey) return;
+    const controller = new AbortController();
+    const ended = e => {
+      if (controller.signal.aborted) return;
+      if (e) clearAccess(e);
+      setStreamError(true);
+      // A closed stream can mean a revoked grant. Recheck through a scoped read.
+      setChanged(true);
+    };
+    watchDocument(JSON.parse(liveKey), controller.signal, () => {
+      if (!controller.signal.aborted) setChanged(true);
+    }).then(() => ended(), ended);
+    return () => controller.abort();
+  }, [liveKey, retry, clearAccess]);
+  React.useEffect(() => {
+    if (!liveKey || busy || invalid || !changed || writing || dirty || live?.cellFocused) return;
+    const timeout = setTimeout(() => {
+      setChanged(false);
+      void load({action:"live", ...JSON.parse(liveKey)});
+    }, 250);
+    return () => clearTimeout(timeout);
+  }, [liveKey, busy, changed, invalid, load, writing, dirty, live?.cellFocused]);
+  const refresh = () => load({ action:"live", ...ref, period, inputs });
+  const canRevise = canWrite && !writing && current && !dirty && !error && !invalid;
+  const chat = !frozen && !writing && !dirty && !busy && !invalid && !error && onSelect;
+  const changeSheet = (id, patch) => {
+    setPatches((prev) => {
+      const next = { ...prev };
+      if (patch) next[id] = patch;
+      else delete next[id];
+      return next;
+    });
+    setError("");
+  };
+  const saveBlock = () => {
+    const {block, title, text} = editing;
+    const patch = block.kind === "markdown" && !live
+      ? {put:[{...block, title, text}]}
+      : {rename:{[block.id]:title}};
+    void load({action:"edit", ...ref, patch}, {overrides:inputs || period ? {inputs,period} : undefined});
+  };
+  const saveSheets = () => {
+    const overrides = inputs || period ? { period, inputs } : undefined;
+    const sheets = Object.entries(patches).map(([id, patch]) => ({ id, ...patch }));
+    void load({ action: "edit", ...ref, session: live?.session, patch: { sheets } }, { overrides });
+  };
+  // A cell is committed by Enter, paste, format, fill or blur. Coalesce
+  // adjacent changes and retain the patch if the server reports a conflict.
+  React.useEffect(() => {
+    if (!live?.session || !staged || editing || busy || invalid || error || live.cellFocused) return;
+    const timer = setTimeout(saveSheets, 200);
+    return () => clearTimeout(timer);
+  }, [live?.session, live?.cellFocused, staged, editing, busy, invalid, error, patches, inputs, period, doc?.revision]);
+  return (
+    <Sheet open onOpenChange={(open) => { if (!open && (!dirty || window.confirm("Discard unsaved changes?"))) onClose(); }}>
+      <SheetContent className="grid w-[min(95vw,50rem)] grid-rows-[auto_minmax(0,1fr)] gap-4 sm:w-[min(95vw,50rem)]">
+        <SheetHeader>
+          <SheetTitle>{doc?.title || "Documents"}</SheetTitle>
+          <SheetDescription>{doc ? owner ? "Your document" : "Shared with you · " + accessLabel[role] : "Your documents and shared work"}</SheetDescription>
+        </SheetHeader>
+        <div className="grid min-w-0 content-start gap-5 overflow-auto pr-1" aria-busy={busy}>
+          {busy && <p role="status">{changing ? "Updating filters. Previous results are still visible." : "Loading…"}</p>}
+          {(invalid || error) && <p role="alert" className="text-sm text-destructive">{invalid || error}</p>}
+          {!doc && !busy && !error && (list.length ? list.map((entry) => (
+            <button key={entry.id} type="button" className="flex items-center justify-between gap-4 rounded-lg border p-4 text-left hover:bg-accent"
+              onClick={() => load(entry.capture ? { action:"frozen", id:entry.id, revision:entry.revision, capture:entry.capture } : {action:"live", id:entry.id})}>
+              <span className="font-medium">{entry.title}</span>
+              <span className="shrink-0 text-xs text-muted-foreground">{entry.role && accessLabel[entry.role] + " · "}Revision {entry.revision}</span>
+            </button>
+          )) : <p>Ask the agent to create a document in a private chat.</p>)}
+          {doc && <>
+            {owner && writable && (frozen || doc.revision === view.head) &&
+              <DocumentSharing key={doc.id+"-"+doc.revision+"-"+(view.capture||"")} doc={doc} capture={view.capture} disabled={busy || dirty || writing || Boolean(error)} onFailure={clearAccess}
+                onLive={() => setView(prev => prev && ({...prev, access:{...prev.access, collaborative:true}}))} />}
+            {live && <LiveStatus live={live} />}
+            {updateError && <p role="status">Could not check for newer revisions. Reconnecting…</p>}
+            {!frozen && view.head > doc.revision && <p role="status">Revision {view.head} is available. {dirty && "Saving will check for overlapping changes."}</p>}
+            <fieldset disabled={locked} className="flex min-w-0 flex-wrap items-center gap-2 border-b pb-4">
+              <Button size="sm" variant="ghost" disabled={dirty} onClick={() => load(null)}>All documents</Button>
+              <Button size="sm" variant="outline" disabled={dirty || doc.revision <= (view.access?.from_revision || 1)} onClick={() => load({ action: "live", ...ref, revision: doc.revision - 1 })}>Previous</Button>
+              {doc.revision < view.head && <Button size="sm" variant="outline" disabled={dirty} onClick={() => load({ action: "live", id: doc.id })}>Latest · {view.head}</Button>}
+              {reports.length > 0 && (
+                <select disabled={dirty} aria-label="Saved reports" className={fieldStyle} value={view.capture || ""} onChange={(e) => {
+                  const report = reports.find((item) => item.id === e.target.value);
+                  void load(report ? { action: "frozen", id: doc.id, capture: report.id, revision: report.revision } : { ...ref, action: "live" });
+                }}>
+                  <option value="">Live results</option>
+                  {reports.map((item) => <option key={item.id} value={item.id}>Revision {item.revision} · {stamp(item.created_at)}</option>)}
+                </select>
+              )}
+              {!frozen && period && <div className="flex w-full flex-wrap gap-3">
+                {["from", "to"].map((key) => <label key={key} className="grid gap-1 text-xs">{key === "from" ? "Start" : "End (exclusive)"}
+                  <input className={fieldStyle} type="date" value={period[key]} onChange={(e) => change({ ...period, [key]: e.target.value }, inputs)} />
+                </label>)}
+              </div>}
+              {frozen ? owner && <Button size="sm" onClick={() => load({ ...ref, action: "live", period, inputs }, { compare: true })}>Compare with current data</Button> : <>
+                <Button size="sm" variant="outline" disabled={Boolean(invalid)} onClick={() => load({ ...ref, action: "live", period, inputs })}>Refresh</Button>
+                {owner && writable && <Button size="sm" disabled={dirty || busy || Boolean(invalid || error)} onClick={() => load({ ...ref, action: "capture", period, inputs, digest: view.snapshot.digest })}>Save report</Button>}
+              </>}
+            </fieldset>
+            {follow && <div className="flex items-center gap-3 text-xs text-muted-foreground">
+              {streamError ? <>Live updates stopped. <button className="underline" onClick={() => setRetry(n => n+1)}>Reconnect</button></> : "Watching for changes"}
+            </div>}
+            {editing && <section className="grid gap-3 rounded-lg border border-border p-4 text-sm" aria-label="Edit block">
+              <label className="grid gap-1">Block title<input disabled={busy} className={fieldStyle} value={editing.title}
+                onChange={e => setEditing({...editing, title:e.target.value})} /></label>
+              {editing.block.kind === "markdown" && !live && <label className="grid gap-1">Markdown text
+                <textarea disabled={busy} className={fieldStyle} rows={5} value={editing.text} onChange={e => setEditing({...editing, text:e.target.value})} />
+              </label>}
+              <div className="flex gap-2">
+                <Button size="sm" disabled={busy || Boolean(invalid) || !(editing.block.kind === "markdown" && !live ? editing.text : editing.title).trim()} onClick={saveBlock}>Save revision</Button>
+                <Button size="sm" variant="outline" disabled={busy} onClick={() => { setEditing(null); setError(""); }}>Discard changes</Button>
+              </div>
+            </section>}
+            {staged && !editing && <div className="flex flex-wrap items-center gap-2 rounded-md border border-border bg-muted p-3">
+              <span className="mr-auto text-sm">Unsaved spreadsheet changes</span>
+              <Button size="sm" variant="outline" disabled={busy} onClick={() => { setPatches({}); setError(""); }}>Discard changes</Button>
+              <Button size="sm" disabled={!canWrite || busy || frozen || Boolean(invalid)} onClick={saveSheets}>Save revision</Button>
+            </div>}
+            {(error || invalid) && <p className="text-sm">Showing the last successful results.</p>}
+            <Results target={target} key={live ? doc.id : `${doc.id}-${doc.revision}`} view={view} live={live} onSelect={chat} inputs={inputs}
+              onRevise={canRevise && (block => setEditing({block, title:block.title || "", text:block.text || ""}))}
+              patches={patches} onSheet={!writing && !editing && (current || dirty && !busy) && canWrite && changeSheet}
+              canPage={current && !invalid && !error} onFailure={clearAccess}
+              onApplied={!writing && current && canWrite && !dirty && !invalid && !error && refresh}
+              onInput={!frozen && !locked && ((name, value) => change(period, { ...inputs, [name]: value }))} />
+            {comparison && <div className="grid gap-4 border-t pt-4"><h3 className="font-semibold">Current data</h3><Results view={comparison} /></div>}
+          </>}
+        </div>
+      </SheetContent>
+    </Sheet>
+  );
+}

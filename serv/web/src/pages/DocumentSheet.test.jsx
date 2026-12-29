@@ -1,0 +1,206 @@
+import React from "react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, expect, it, vi } from "vitest";
+import { DocumentSheet } from "./DocumentSheet";
+
+const target = { id: "private", revision: 2 };
+const period = { from: "2026-05-01", to: "2026-06-01" };
+const doc = {
+  ...target, title: "Southwest sales",
+  blocks: [
+    { id: "intro", kind: "markdown", text: "## Regional overview" },
+    { id: "amount", kind: "metric", source: "total", field: "amount" },
+    { id: "trend", kind: "chart", source: "daily", x: "day", y: "sales", mark: "line" },
+    { id: "detail", kind: "table", source: "daily", fields: ["day", "sales"] },
+  ],
+};
+function view(amount, frozen = false) {
+  return {
+    head: 2, document: doc, capture: frozen ? "report" : undefined,
+    snapshot: {
+      period, digest: "reviewed", execution_id: "run-" + amount, mode: frozen ? "frozen" : "live",
+      started_at: "2026-06-01T06:00:00Z", finished_at: "2026-06-01T06:00:01Z",
+      results: {
+        total: { rows: [{ amount }] },
+        daily: { columns: [{ name: "day", role: "time" }, { name: "sales", role: "measure" }], rows: [{ day: "2026-05-07", sales: 379 }, { day: "2026-05-30", sales: 120 }] },
+      },
+    },
+  };
+}
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
+
+it("renders all four blocks, freezes only reviewed results, and compares without replacing the report", async () => {
+  const user = userEvent.setup();
+  const requests = [];
+  vi.stubGlobal("fetch", vi.fn(async (url, options) => {
+    expect(url).toBe("/api/v1/agent/documents");
+    const request = JSON.parse(options.body);
+    requests.push(request);
+    if (request.action === "history") return Response.json({ head: 2, captures: [{ id: "report", revision: 2, created_at: "2026-06-01T06:00:01Z" }] });
+    if (request.action === "capture") return Response.json(view(499, true));
+    return Response.json(view(requests.length > 1 ? 624 : 499));
+  }));
+  const edit = vi.fn();
+  render(<DocumentSheet target={target} onClose={vi.fn()} onSelect={edit} writable />);
+  expect(await screen.findByText("499")).toBeInTheDocument();
+  expect(await screen.findByText("Regional overview")).toBeInTheDocument();
+  expect(screen.getByRole("table")).toBeInTheDocument();
+  expect(screen.getByRole("figure")).toBeInTheDocument();
+  await user.click(screen.getAllByText("Edit in chat")[2]);
+  expect(edit).toHaveBeenCalledWith(expect.objectContaining({...target,block:"trend",edit:true,period}),expect.stringContaining("Southwest sales"));
+  const start = screen.getByLabelText("Start");
+  fireEvent.change(start, { target: { value: "2026-05-15" } });
+  expect(screen.getByText("Save report")).toBeDisabled();
+  fireEvent.change(start, { target: { value: period.from } });
+  await user.click(screen.getByText("Save report"));
+  expect(requests[2]).toEqual({ ...target, action: "capture", period, digest: "reviewed" });
+  await user.click(await screen.findByText("Compare with current data"));
+  expect(await screen.findByText("624")).toBeInTheDocument();
+  expect(screen.getByText("499")).toBeInTheDocument();
+  expect(requests.at(-1)).toEqual({ ...target, action: "live", period });
+  expect(screen.queryByText("Edit in chat")).toBeNull();
+});
+
+it("clears private results after an access denial", async () => {
+  const user = userEvent.setup();
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(Response.json(view(499)))
+    .mockResolvedValueOnce(Response.json({ head: 2 })).mockResolvedValueOnce(Response.json({ error: "Unavailable" }, { status: 404 })));
+  render(<DocumentSheet target={target} onClose={vi.fn()} />);
+  await user.click(await screen.findByText("Refresh"));
+  expect(await screen.findByRole("alert")).toHaveTextContent("Unavailable");
+  expect(screen.queryByText("499")).toBeNull();
+  expect(screen.queryByText(doc.title)).toBeNull();
+});
+
+const defaults = { filter_region: "East", filter_name: "", filter_paid: false, filter_units: 1, filter_price: 1.25 };
+function interactive(amount, inputs = defaults, frozen = false) {
+  const data = view(amount, frozen);
+  const control = (title, variable, type, options) => ({
+    id: variable, kind: "control", title, control: { variable, type, options, default: defaults[variable] },
+  });
+  data.document = { ...doc, blocks: [
+    control("Region", "filter_region", "select", ["East", "West"]),
+    control("Customer", "filter_name", "text"),
+    control("Paid", "filter_paid", "checkbox"),
+    control("Minimum units", "filter_units", "integer"),
+    control("Minimum price", "filter_price", "number"),
+    ...doc.blocks,
+  ] };
+  data.snapshot.inputs = inputs;
+  return data;
+}
+
+it("coalesces changes, labels cached views, and freezes and compares the exact inputs", async () => {
+  const user = userEvent.setup();
+  const requests = [];
+  vi.stubGlobal("fetch", vi.fn(async (_, options) => {
+    const cmd = JSON.parse(options.body);
+    requests.push(cmd);
+    if (cmd.action === "history") return Response.json({ head: 2, captures: [{ id: "report", revision: 2 }] });
+    const data = interactive(cmd.inputs ? 501 : 499, cmd.inputs, cmd.action === "capture");
+    if (cmd.action === "change") data.snapshot.cached_at = { daily: data.snapshot.started_at };
+    if (cmd.period) data.snapshot.period = cmd.period;
+    return Response.json(data);
+  }));
+  render(<DocumentSheet target={target} onClose={vi.fn()} writable />);
+  await screen.findByText("499");
+  const input = screen.getByLabelText("Customer");
+  fireEvent.change(screen.getByLabelText("Region"), { target: { value: "West" } });
+  fireEvent.click(screen.getByLabelText("Paid"));
+  fireEvent.change(screen.getByLabelText("Minimum units"), { target: { value: "3" } });
+  fireEvent.change(screen.getByLabelText("Minimum price"), { target: { value: "0.75" } });
+  fireEvent.change(screen.getByLabelText("Start"), { target: { value: "2026-05-15" } });
+  input.focus();
+  fireEvent.change(input, { target: { value: "Acme" } });
+  expect(screen.getByText("Save report")).toBeDisabled();
+  expect(await screen.findByText("501")).toBeInTheDocument();
+  expect(input).toHaveFocus();
+  expect(screen.getAllByText(/Cached from/)).toHaveLength(2);
+  const params = { ...target, period: { ...period, from: "2026-05-15" },
+    inputs: { filter_region: "West", filter_name: "Acme", filter_paid: true, filter_units: 3, filter_price: 0.75 } };
+  expect(requests).toHaveLength(3);
+  expect(requests[2]).toEqual({ action: "change", ...params });
+  await user.click(screen.getByText("Save report"));
+  const compare = await screen.findByText("Compare with current data");
+  expect(requests[3]).toEqual({ action: "capture", ...params, digest: "reviewed" });
+  expect(screen.getByText("West")).toBeInTheDocument();
+  expect(screen.queryByRole("checkbox")).toBeNull();
+  await user.click(compare);
+  await screen.findByText("Current data");
+  expect(requests.at(-1)).toEqual({ action: "live", ...params });
+});
+
+it("aborts superseded reads and keeps invalid or failed filters from saving stale results", async () => {
+  let late, firstSignal;
+  const requests = [];
+  vi.stubGlobal("fetch", vi.fn(async (_, options) => {
+    const cmd = JSON.parse(options.body);
+    requests.push(cmd);
+    if (cmd.action === "history") return Response.json({ head: 2 });
+    if (cmd.inputs?.filter_name === "A") {
+      firstSignal = options.signal;
+      return new Promise((resolve) => { late = resolve; });
+    }
+    if (cmd.inputs?.filter_name === "ERROR") return Response.json({ error: "Read failed" }, { status: 422 });
+    return Response.json(interactive(cmd.inputs ? 502 : 499, cmd.inputs));
+  }));
+  render(<DocumentSheet target={target} onClose={vi.fn()} writable />);
+  await screen.findByText("499");
+  const number = screen.getByLabelText("Minimum units");
+  fireEvent.change(number, { target: { value: "1.5" } });
+  expect(screen.getByRole("alert")).toHaveTextContent("whole number");
+  expect(screen.getByText("Refresh")).toBeDisabled();
+  fireEvent.change(number, { target: { value: "1" } });
+  fireEvent.change(screen.getByLabelText("Start"), { target: { value: "2026-06-02" } });
+  expect(screen.getByRole("alert")).toHaveTextContent("1 to 31 days");
+  fireEvent.change(screen.getByLabelText("Start"), { target: { value: period.from } });
+  const customer = screen.getByLabelText("Customer");
+  fireEvent.change(customer, { target: { value: "A" } });
+  await waitFor(() => expect(firstSignal).toBeDefined());
+  expect(requests).toHaveLength(3);
+  fireEvent.change(customer, { target: { value: "AB" } });
+  expect(firstSignal.aborted).toBe(true);
+  await screen.findByText("502");
+  await act(async () => late(Response.json(interactive(999))));
+  expect(screen.queryByText("999")).toBeNull();
+  fireEvent.change(customer, { target: { value: "ERROR" } });
+  expect(await screen.findByRole("alert")).toHaveTextContent("Read failed");
+  expect(screen.getByText("502")).toBeInTheDocument();
+  expect(screen.getByText("Save report")).toBeDisabled();
+  expect(screen.getByText(/last successful results/)).toBeInTheDocument();
+});
+
+it("lets a viewer ask about the active cell without sending worksheet contents",async()=>{
+  const select=vi.fn(),user=userEvent.setup();
+  const initial=view(499);
+  initial.access={role:"viewer",grant:"current"};
+  initial.document={...doc,blocks:[{kind:"spreadsheet",id:"grid",title:"Plan",sheet:{cells:{A1:2,B2:"=A1*2"}}}]};
+  initial.snapshot.sheets={grid:{values:{A1:2,B2:4}}};
+  vi.stubGlobal("fetch",vi.fn(async(_,opts)=>Response.json(JSON.parse(opts.body).action==="history"?{head:2}:initial)));
+  render(<DocumentSheet target={target} onClose={vi.fn()} onSelect={select} writable/>);
+  await user.click(await screen.findByRole("button",{name:"B2"}));
+  expect(screen.queryByText("Edit B2 in chat")).toBeNull();
+  await user.click(screen.getByText("Ask about B2"));
+  expect(select).toHaveBeenCalledWith({...target,block:"grid",cell:"B2",grant:"current",period,edit:false},"Southwest sales · Plan");
+});
+
+it("opens the original passage using Unicode offsets even after a line break",async()=>{
+  const initial=view(499), calls=[];
+  initial.document={...doc,blocks:[{kind:"markdown",title:"Shift",id:"note",text:"📦 Count.\r\nCount."}]};
+  vi.stubGlobal("fetch",vi.fn(async(_,opts)=>{
+    const cmd=JSON.parse(opts.body);
+    calls.push(cmd);
+    return Response.json(cmd.action==="history"?{head:3}:initial);
+  }));
+  render(<DocumentSheet target={{...target,period,block:"note",start:9,end:15,binding:"pin"}} onClose={vi.fn()} onSelect={vi.fn()} writable/>);
+  const note=await screen.findByLabelText("Shift text selection");
+  expect([note.selectionStart,note.selectionEnd]).toEqual([10,16]);
+  expect(calls[0]).toEqual({...target,period,action:"live"});
+  expect(screen.getByText("Ask about text")).toBeEnabled();
+  expect(screen.queryByText("Edit selection")).toBeNull();
+});
