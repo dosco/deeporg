@@ -8,6 +8,20 @@ Open **Bots → Effective access** to see what you can use in a new web chat. Ch
 
 For example, an account admin can add a support handbook skill for all custom bots, then add a ticket search connector for selected bots. In the bot editor, select the connector for the support bot. Each support agent connects their own ticket account and chooses the read tools to allow. The handbook is available to other custom bots. Ticket search stays with the selected bots.
 
+## In chat
+
+Open **Capabilities** beside the message box to see what the current bot can use. An @mention changes the preview for that message. The list separates setup steps from available tools and unavailable items. A capability outside your access label stays hidden even if you administer it elsewhere.
+
+When a request needs a connection, the lead can offer a card for a connector already allowed on that bot. Review the provider address and permissions. OAuth returns to the same conversation for tool selection. **Continue in composer** puts the question back for you to edit and send. It never retries a call automatically. The return record contains identifiers and a sealed continuation. It doesn’t save your unsent draft.
+
+Expand **This turn** under an answer to see loaded skills, instructions and references supplied as context, and tool outcomes. A proposed write still needs approval.
+
+## Connection issues
+
+A failed read, approved write or connection check can create an Inbox warning. A personal connection alerts its user. For shared credentials, DeepORG prefers the admin who connected the provider if they still have the role. Otherwise it selects another current admin at the same level. Setup delivery requires a current local setup admin with an Inbox. The Setup page also flags unhealthy installation connections, including when nobody has an eligible Inbox.
+
+Warnings link to the affected connector. They omit chat content, arguments, provider responses and credentials. The same issue on the same connection generates at most one warning per recipient per UTC day. Reconnecting starts a new connection. Opening a preview or cancelling a chat doesn’t send a warning.
+
 ## What you can add
 
 | Type | What it provides |

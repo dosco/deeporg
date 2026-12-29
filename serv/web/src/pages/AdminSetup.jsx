@@ -10,10 +10,20 @@ import { useConsole } from "@/components/Layout/console-context";
 import { errorText } from "@/services/graphql";
 import { changeRole, inviteTeammate, makePasswordLink, manageState, removePerson, removeRole, saveRole, saveTableAccess, setupDetails, waitForRestart, withdrawInvite } from "@/services/session";
 import { useLocation } from "@/app/router";
-import LeadExtensions from "./LeadExtensions";
+import LeadExtensions, { useExtensions } from "./LeadExtensions";
 import OperatingContext from "./OperatingContext";
 import SetupDatabase from "./SetupDatabase";
 import SetupModel from "./SetupModel";
+
+function SetupConnectionAlert() {
+  const query = useExtensions(true);
+  const issues = query.data?.extensions?.filter(item => item.credential_scope === "installation" &&
+    item.health && !["healthy", "unchecked"].includes(item.health.status));
+  if (query.error || !issues?.length) return null;
+  return <p role="status" className="mb-3 text-sm text-warning">
+    {issues.length === 1 ? issues[0].name + " needs attention." : issues.length + " shared connections need attention."} Check Connections in Capabilities.
+  </p>;
+}
 
 // AdminSetup is where an admin comes back to what first-run setup did: the
 // databases that are connected, the model the agent uses, the roles that
@@ -26,7 +36,7 @@ const AdminSetup = () => {
   const search = useLocation()?.search;
   const [editing, setEditing] = React.useState(() => {
     const params = new URLSearchParams(search);
-    return params.has("state") && (params.has("code") || params.has("error")) ? "extensions" : "";
+    return params.has("extensions") || params.has("state") && (params.has("code") || params.has("error")) ? "extensions" : "";
   });
   const details = useQuery({ queryKey: ["setup-details"], queryFn: setupDetails, enabled: canManage, staleTime: 0 });
 
@@ -81,6 +91,7 @@ const AdminSetup = () => {
       <section className="ui-panel">
         <h2 className="font-display text-[1.375rem] leading-tight">Capabilities</h2>
         <p className="my-2 text-sm text-muted-foreground">Share specialists and set access for primary bots and specialists across accounts.</p>
+        <SetupConnectionAlert />
         <Button variant="secondary" onClick={() => setEditing("extensions")}>Manage capabilities</Button>
       </section>
 

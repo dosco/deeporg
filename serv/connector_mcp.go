@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -93,6 +94,7 @@ type connectorRPC struct {
 	ctx          context.Context
 	http         *http.Client
 	unauthorized atomic.Bool
+	timedOut     atomic.Bool
 	called       atomic.Bool
 }
 
@@ -156,9 +158,15 @@ func (t *connectorRPC) SendWithContext(_ context.Context, m map[string]any, h ma
 	}
 	res, err := t.http.Do(req)
 	if err != nil {
+		if connectorTimedOut(err) {
+			t.timedOut.Store(true)
+		}
 		return nil, err
 	}
 	defer res.Body.Close()
+	if res.StatusCode == http.StatusRequestTimeout || res.StatusCode == http.StatusGatewayTimeout {
+		t.timedOut.Store(true)
+	}
 	if res.StatusCode == http.StatusUnauthorized {
 		t.unauthorized.Store(true)
 	}
@@ -176,6 +184,9 @@ func (t *connectorRPC) SendWithContext(_ context.Context, m map[string]any, h ma
 		out, err = connectorSSE(res.Body, m["id"])
 	} else {
 		err = json.NewDecoder(res.Body).Decode(&out)
+	}
+	if connectorTimedOut(err) {
+		t.timedOut.Store(true)
 	}
 	if err != nil || fmt.Sprint(out["id"]) != fmt.Sprint(m["id"]) {
 		return nil, errConnector
@@ -211,12 +222,41 @@ func connectorSSE(body io.Reader, id any) (map[string]any, error) {
 		}
 		data.Reset()
 	}
+	if connectorTimedOut(scan.Err()) {
+		return nil, context.DeadlineExceeded
+	}
 	return nil, errConnector
+}
+
+func connectorTimedOut(err error) bool {
+	if err == nil {
+		return false
+	}
+	var networkErr net.Error
+	return errors.Is(err, context.DeadlineExceeded) || errors.As(err, &networkErr) && networkErr.Timeout()
 }
 
 var connectorToolName = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,100}$`)
 
-func openConnector(ctx context.Context, httpClient *http.Client, v extensionView, g connectorGrant) (*ax.AxMCPClient, []connectorTool, error) {
+type connectorClient struct {
+	*ax.AxMCPClient
+	rpc *connectorRPC
+}
+
+func (c *connectorClient) failure(ctx context.Context) error {
+	if c.rpc.timedOut.Load() {
+		return context.DeadlineExceeded
+	}
+	if c.rpc.unauthorized.Load() {
+		return errSignInRequired
+	}
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	return errConnector
+}
+
+func openConnector(ctx context.Context, httpClient *http.Client, v extensionView, g connectorGrant) (*connectorClient, []connectorTool, error) {
 	opts := map[string]any{}
 	if v.Auth != "none" {
 		if !g.Token.Valid() {
@@ -232,13 +272,10 @@ func openConnector(ctx context.Context, httpClient *http.Client, v extensionView
 		return nil, nil, errConnector
 	}
 	rpc := &connectorRPC{AxMCPStreamableHTTPTransport: transport, ctx: ctx, http: httpClient}
-	client := ax.NewAxMCPClient(rpc, map[string]any{"maxPaginationPages": 8, "maxTaskPolls": 4})
+	client := &connectorClient{ax.NewAxMCPClient(rpc, map[string]any{"maxPaginationPages": 8, "maxTaskPolls": 4}), rpc}
 	if err := client.Init(); err != nil {
 		client.Close()
-		if rpc.unauthorized.Load() {
-			return nil, nil, errSignInRequired
-		}
-		return nil, nil, errConnector
+		return nil, nil, client.failure(ctx)
 	}
 	var catalog []connectorTool
 	seen := map[string]bool{}
@@ -294,8 +331,11 @@ func callConnector(ctx context.Context, httpClient *http.Client, v extensionView
 		return nil, errSkillChanged
 	}
 	out, err := client.CallToolWithContext(ctx, tool.Name, args)
-	if err != nil || out["isError"] == true || !current() {
-		return nil, errConnector
+	if !current() {
+		return nil, errSkillChanged
+	}
+	if err != nil || out["isError"] == true {
+		return nil, client.failure(ctx)
 	}
 	value := out["structuredContent"]
 	if value == nil {

@@ -3,6 +3,7 @@ package serv
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/url"
 	"slices"
@@ -137,6 +138,27 @@ func (st extensionStore) refresh(ctx context.Context, c *http.Client, v *extensi
 	}
 	ctx = context.WithValue(ctx, oauth2.HTTPClient, c)
 	token, err := g.OAuth.TokenSource(ctx, g.Token).Token()
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	if connectorTimedOut(err) {
+		return context.DeadlineExceeded
+	}
+	// A temporary failure at the token endpoint needs no new consent.
+	var provider *oauth2.RetrieveError
+	var transport *url.Error
+	switch {
+	case errors.As(err, &transport):
+		return errConnector
+	case errors.As(err, &provider) && provider.Response != nil:
+		status := provider.Response.StatusCode
+		if status == http.StatusRequestTimeout || status == http.StatusGatewayTimeout {
+			return context.DeadlineExceeded
+		}
+		if status == http.StatusTooManyRequests || status >= 500 || provider.ErrorCode == "temporarily_unavailable" || provider.ErrorCode == "server_error" {
+			return errConnector
+		}
+	}
 	if err != nil || !token.Valid() || token.Type() != "Bearer" {
 		return errSignInRequired
 	}

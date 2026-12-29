@@ -262,7 +262,9 @@ describe("admin setup", () => {
     edit("{ owner: { eq: $user_email } }");
     fireEvent.click(screen.getByRole("button", { name: "Use filter" }));
     expect(screen.getByLabelText("What deals.owner must be")).toHaveValue("email");
-    expect(calls).toHaveBeenCalledOnce();
+    expect(calls.mock.calls.map(([url, options]) => [url, options?.method || "GET"])).toEqual([
+      ["/api/v1/setup/details", "GET"], ["/api/v1/setup/extensions", "GET"],
+    ]);
     fireEvent.click(screen.getByRole("button", { name: "Make the role" }));
     const [, options] = calls.mock.calls.find(([url]) => url === "/api/v1/setup/roles");
     expect(JSON.parse(options.body).rules).toEqual([
@@ -552,4 +554,15 @@ it("makes the installation impact clear before changing server policy or suspend
   expect(changes).toHaveLength(1);
   fireEvent.click(screen.getByText("Confirm suspend"));
   await waitFor(() => expect(changes[1]).toMatchObject({ action: "suspend", id: "docs", rule_version: "r2" }));
+});
+
+it("flags an unhealthy installation connection on Setup without requiring an Inbox", async () => {
+  stubFetch((_method, url) => url.endsWith("/extensions")
+    ? { status: 200, body: { editable: ["installation"], extensions: [{
+      id: "company", name: "Handbook", scope: "installation", credential_scope: "installation",
+      kind: "mcp", auth: "oauth", version: "9", revision: "r5", target: "all", health: { status: "sign_in" },
+    }] } }
+    : { status: 200, body: details });
+  renderPage(admin);
+  expect(await screen.findByText(/Handbook needs attention/)).toBeVisible();
 });

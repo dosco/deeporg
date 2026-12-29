@@ -186,30 +186,49 @@ function Disconnect({ item, act }) {
   return <Button size="sm" variant="outline" onClick={() => item.credential_scope ? setConfirming(true) : act("disconnect")}>Disconnect</Button>;
 }
 
-function Connect({ item, act }) {
+export function beginConnectorSignIn(reply, input, accountId, setup, chat) {
+  sessionStorage.setItem("mcp-" + reply.state, JSON.stringify({ setup, accountId, id: input.id, version: input.version, revision: input.revision, continuation: reply.continuation, chat }));
+  window.location.assign(reply.authorize);
+}
+
+export function postExtension(body, account, setup = false) {
+  return fetchJSON(setup ? setupEndpoint : endpoint, {
+    account, method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+  });
+}
+
+export function Connect({ item, act, chat = false }) {
   const [tools, setTools] = React.useState(item.tools || []);
-  if (!item.revision) return <form className="flex flex-wrap gap-2" onSubmit={(e) => {
+  const [replace, setReplace] = React.useState(false);
+  const expired = ["sign_in", "tools_changed"].includes(item.health?.status);
+  if (!item.revision || replace) return <form className="flex flex-wrap gap-2" onSubmit={(e) => {
     e.preventDefault();
+    e.stopPropagation();
     const form = e.currentTarget;
     act(item.auth === "oauth" ? "authorize" : "connect", Object.fromEntries(new FormData(form)));
     form.reset();
   }}>
+    {replace && <p className="w-full">Reconnecting replaces this sign-in. You’ll need to select tools again.</p>}
     {item.auth === "bearer" && <Input required autoComplete="off" name="token" aria-label="Bearer token" type="password" placeholder="Your bearer token" />}
     <Button size="sm" type="submit">{item.auth === "oauth" ? "Sign in with OAuth" : "Connect"}</Button>
+    {replace && <Button type="button" variant="ghost" size="sm" onClick={() => setReplace(false)}>Cancel</Button>}
   </form>;
   return <div className="grid gap-2">
     <Health item={item} act={act} />
-    <p>Choose up to eight tools. Read tools send arguments to the server and return results to the model. {item.write_mode === "approval" && "Write tools require approval every time. Test chats cannot send writes."}</p>
-    <div className="grid max-h-44 gap-2 overflow-auto">
-      {item.available?.map((name) => <label key={name} className="flex items-center gap-2 break-all">
-        <input type="checkbox" checked={tools.includes(name)} disabled={item.blocked_tools?.includes(name) || (tools.length >= 8 && !tools.includes(name))}
-          onChange={() => setTools(tools.includes(name) ? tools.filter((t) => t !== name) : [...tools, name])} />{name}{item.write_tools?.includes(name) && <span className="text-xs text-warning">Write · approval required</span>}{item.blocked_tools?.includes(name) && <span className="ml-auto text-xs text-muted-foreground">Blocked by admin</span>}
-      </label>)}
-    </div>
-    <div className="flex flex-wrap gap-2">
-      <Button size="sm" disabled={JSON.stringify(tools) === JSON.stringify(item.tools || [])} onClick={() => act("select", { tools })}>Save tools</Button>
-      <Disconnect item={item} act={act} />
-    </div>
+    {(expired || (chat && item.connected)) && <Button size="sm" type="button" variant="secondary" onClick={() => setReplace(true)}>Reconnect</Button>}
+    {!expired && <>
+      <p>Choose up to eight tools. Read tools send arguments to the server and return results to the model. {item.write_mode === "approval" && "Write tools require approval every time. Test chats cannot send writes."}</p>
+      <div className="grid max-h-44 gap-2 overflow-auto">
+        {item.available?.map((name) => <label key={name} className="flex items-center gap-2 break-all">
+          <input type="checkbox" checked={tools.includes(name)} disabled={item.blocked_tools?.includes(name) || (tools.length >= 8 && !tools.includes(name))}
+            onChange={() => setTools(tools.includes(name) ? tools.filter((t) => t !== name) : [...tools, name])} />{name}{item.write_tools?.includes(name) && <span className="text-xs text-warning">Write · approval required</span>}{item.blocked_tools?.includes(name) && <span className="ml-auto text-xs text-muted-foreground">Blocked by admin</span>}
+        </label>)}
+      </div>
+      <div className="flex flex-wrap gap-2">
+        <Button size="sm" disabled={JSON.stringify(tools) === JSON.stringify(item.tools || [])} onClick={() => act("select", { tools })}>Save tools</Button>
+      </div>
+    </>}
+    {!chat && <Disconnect item={item} act={act} />}
   </div>;
 }
 
@@ -353,20 +372,20 @@ export default function LeadExtensions({ setup = false, bots = [], onReviewBot }
   const navigate = useNavigate();
   const { search } = useLocation();
   const handledState = React.useRef("");
+  const [returning, setReturning] = React.useState(false);
   const identity = useOperatorIdentity();
   const accountId = setup ? "" : identity.accountId;
   const client = useQueryClient();
   const [page, setPage] = React.useState("library");
   const [template, setTemplate] = React.useState(null);
-  const [expanded, setExpanded] = React.useState("");
+  const initialConnector = new URLSearchParams(search).get("connector") || "";
+  const [expanded, setExpanded] = React.useState(initialConnector);
   const [filter, setFilter] = React.useState("");
-  const [recent, setRecent] = React.useState("");
+  const [recent, setRecent] = React.useState(initialConnector);
   const top = React.useRef(null);
   const [notice, setNotice] = React.useState("");
   const change = useMutation({
-    mutationFn: (body) => fetchJSON(setup ? setupEndpoint : endpoint, {
-      account: accountId, method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
-    }),
+    mutationFn: (body) => postExtension(body, accountId, setup),
     onError: (error) => {
       top.current?.scrollIntoView?.({ block: "start" });
       if (error.status === 409 || error.status === 404) client.invalidateQueries({ queryKey: ["lead-extensions"] });
@@ -379,8 +398,7 @@ export default function LeadExtensions({ setup = false, bots = [], onReviewBot }
     },
     onSuccess: async (reply, input) => {
       if (input.action === "authorize") {
-        sessionStorage.setItem("mcp-" + reply.state, JSON.stringify({ setup, accountId, id: input.id, version: input.version, revision: input.revision, continuation: reply.continuation }));
-        window.location.assign(reply.authorize);
+        beginConnectorSignIn(reply, input, accountId, setup);
         return;
       }
       const notices = {
@@ -421,13 +439,27 @@ export default function LeadExtensions({ setup = false, bots = [], onReviewBot }
       setNotice("Sign-in expired. Start again in this tab.");
       return;
     }
-    if (params.has("error") || !params.get("code") || !!pending.setup !== setup || pending.accountId !== accountId) {
+    const chat = pending.chat;
+    if (!!pending.setup !== setup || pending.accountId !== accountId || (chat && (setup || chat.identity !== operatorIdentityKey(identity)))) {
       setNotice("Sign-in cancelled or account changed. Try again.");
       return;
     }
+    const back = (failed) => {
+      const query = new URLSearchParams(chat.thread ? { thread: chat.thread } : { bot: chat.bot || "" });
+      navigate("/user/agent?" + query, { replace: true, state: {
+        connectorReturn: { ...chat, id: pending.id, version: pending.version, failed },
+      } });
+    };
+    if (params.has("error") || !params.get("code")) {
+      if (chat) return back(true);
+      setNotice("Sign-in cancelled or account changed. Try again.");
+      return;
+    }
+    if (chat) setReturning(true);
     change.mutate({ action: "exchange", id: pending.id, version: pending.version, revision: pending.revision, continuation: pending.continuation,
-      code: params.get("code"), state, issuer: params.get("iss") || "" });
+      code: params.get("code"), state, issuer: params.get("iss") || "" }, chat ? { onSettled: (_, error) => back(!!error) } : {});
   }, [setup, accountId, search, navigate]);
+  if (returning) return <p role="status">Finishing sign-in and returning to chat…</p>;
   if (query.error) return <p role="alert">{query.error.message}</p>;
   if (!query.data) return <p>Loading capabilities…</p>;
   const { editable, extensions, reviews = [], label_options: options, defaults, kinds, catalog = [], writes_enabled: writesEnabled } = query.data;

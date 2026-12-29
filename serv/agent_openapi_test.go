@@ -115,6 +115,8 @@ var agentOpenAPITypeNames = map[reflect.Type]string{
 	reflect.TypeOf(metricDefaultView{}):         "AgentMetricDefault",
 	reflect.TypeOf(metricEndorsement{}):         "AgentMetricEndorsement",
 	reflect.TypeOf(metricCommand{}):             "AgentMetricCommand",
+	reflect.TypeOf(gjagent.CapabilityUse{}):     "AgentCapabilityUse",
+	reflect.TypeOf(gjagent.ConnectionRequest{}): "AgentConnectionRequest",
 	reflect.TypeOf(gjagent.ActionEvent{}):       "AgentActionEvent",
 	reflect.TypeOf(experienceResponse{}):        "AgentExperience",
 	reflect.TypeOf(experienceSummaryResponse{}): "AgentExperienceSummary",
@@ -451,7 +453,8 @@ func agentOpenAPIPaths() map[string]any {
 		routeAgentProfiles + "/{profile_id}/access": map[string]any{
 			"x-graphjin-feature": "profiles",
 			"get": map[string]any{
-				"operationId": "getBotAccess", "tags": agentTag, "summary": "Preview your skills and connections in a web chat. Use default for the primary bot.", "parameters": botID,
+				"operationId": "getBotAccess", "tags": agentTag, "summary": "Preview your skills and connections in a web chat. Use default for the primary bot.",
+				"parameters": append(botID, map[string]any{"name": "chat", "in": "query", "schema": text("Set to 1 for the chat view with available built-ins and connector IDs. Omits items outside your access label.")}),
 				"responses": map[string]any{
 					"200": jsonResponse("Effective access for the current member.", ref("AgentEffectiveAccess")),
 					"403": jsonResponse("Access unavailable.", errorBody()),

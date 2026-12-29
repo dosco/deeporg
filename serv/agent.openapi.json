@@ -16,8 +16,14 @@
           "health": {
             "type": "string"
           },
+          "id": {
+            "type": "string"
+          },
           "kind": {
             "type": "string"
+          },
+          "manage": {
+            "type": "boolean"
           },
           "name": {
             "type": "string"
@@ -33,6 +39,9 @@
           },
           "tool_count": {
             "type": "integer"
+          },
+          "version": {
+            "type": "string"
           },
           "write_count": {
             "type": "integer"
@@ -565,6 +574,46 @@
             "type": "string"
           },
           "write_mode": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "AgentCapabilityUse": {
+        "additionalProperties": false,
+        "description": "CapabilityUse records only display metadata.",
+        "properties": {
+          "credential_scope": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "scope": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "tool": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "AgentConnectionRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "bot": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "version": {
             "type": "string"
           }
         },
@@ -3352,6 +3401,15 @@
             "$ref": "#/components/schemas/AgentApproval",
             "description": "Approval is the held write a needs_approval reply asks the user to\napprove or reject."
           },
+          "capability_usage": {
+            "items": {
+              "$ref": "#/components/schemas/AgentCapabilityUse"
+            },
+            "type": "array"
+          },
+          "connection_request": {
+            "$ref": "#/components/schemas/AgentConnectionRequest"
+          },
           "connector_context": {
             "type": "boolean"
           },
@@ -3903,6 +3961,15 @@
           "approval": {
             "$ref": "#/components/schemas/AgentApproval",
             "description": "Approval is the held write a needs_approval reply asks the user to\napprove or reject."
+          },
+          "capability_usage": {
+            "items": {
+              "$ref": "#/components/schemas/AgentCapabilityUse"
+            },
+            "type": "array"
+          },
+          "connection_request": {
+            "$ref": "#/components/schemas/AgentConnectionRequest"
           },
           "connector_context": {
             "type": "boolean"
@@ -6461,6 +6528,14 @@
             "name": "profile_id",
             "required": true,
             "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "chat",
+            "schema": {
+              "description": "Set to 1 for the chat view with available built-ins and connector IDs. Omits items outside your access label.",
               "type": "string"
             }
           }

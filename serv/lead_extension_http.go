@@ -499,6 +499,19 @@ func (s *graphjinService) serveConnection(ctx context.Context, st extensionStore
 		}
 		g.Catalog = tools
 		g.Instance = taskRandomHex()
+		if v.CredentialScope == "installation" {
+			if p, ok, err := s.workspacePrincipal(ctx); err == nil && ok {
+				g.Contact = p.key
+			} else if s.workspaceDirectory == nil && s.accounts != nil {
+				if local, ok := ctx.Value(localAccountKey{}).(string); ok {
+					if person, err := s.accounts.current(ctx, local); err == nil && person != nil && person.InstanceID == localAccountInstance(ctx) {
+						g.Contact = s.localPrincipal(person).key
+					}
+				}
+			}
+		} else if v.CredentialScope == "account" {
+			g.Contact, _ = artifactUserID(ctx)
+		}
 	case "select":
 		if v.Revision == "" || len(in.Tools) > 8 {
 			workspaceError(w, 400, "Connect first and choose up to eight tools.")

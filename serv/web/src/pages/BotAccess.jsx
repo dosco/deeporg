@@ -4,12 +4,13 @@ import { BookOpenText, Lock, Plug } from "@/components/icons";
 import { Button } from "@/components/ui/button";
 import { LoadingState } from "../components/ui";
 import { botAction } from "../services/agent";
-import { capabilityTitle, kindName, healthLabels, restrictions, connectionName, owners, scopes, targets } from "./extensionAccess";
+import { capabilityTitle, kindName, accessHealth, restrictions, connectionName, owners, scopes, targets } from "./extensionAccess";
 
 const origins = { ...scopes, library: "Skills library" };
 const appliesTo = { ...targets, on_demand: "On demand", pinned: "Pinned to this bot" };
 
 const reasons = {
+  memory_off: "Memory is off for this bot.",
   ...restrictions,
   missing_pin: "The bot owner selected an item that was removed or is outside your access.",
   shadowed_installation: "A setup admin already manages this name or server.",
@@ -25,9 +26,9 @@ const reasons = {
   unavailable: "Unavailable with the current settings.",
 };
 
-function AccessRow({ item }) {
+export function AccessRow({ item, children, compact }) {
   const connector = item.kind === "mcp";
-  const Icon = connector ? Plug : item.kind === "skill" ? BookOpenText : Lock;
+  const Icon = connector ? Plug : item.reason ? Lock : BookOpenText;
   const shared = item.credential_scope && owners[item.credential_scope];
   const tools = item.tool_count ? item.tool_count + (item.tool_count === 1 ? " tool" : " tools") : "";
   return (
@@ -36,12 +37,13 @@ function AccessRow({ item }) {
       <div className="min-w-0 space-y-1 break-words">
         <p className="font-medium">{capabilityTitle(item) || "Unavailable selection"}</p>
         {item.kind && <p className="text-xs text-muted-foreground">
-          {[connector ? "MCP" : kindName(item), origins[item.scope], item.audience === "labels" && "Limited by access label", appliesTo[item.target]].filter(Boolean).join(" · ")}
+          {[connector ? "MCP" : kindName(item), origins[item.scope], item.audience === "labels" && "Limited by access label", compact && item.target === "all" ? "All bots" : appliesTo[item.target]].filter(Boolean).join(" · ")}
         </p>}
         {connector && <p className="text-xs text-muted-foreground">
-          {[shared, connectionName(item), tools, item.write_count && (item.write_count + (item.write_count === 1 ? " write requires approval" : " writes require approval")), healthLabels[item.health]].filter(Boolean).join(" · ")}
+          {[shared, connectionName(item), tools, item.write_count && (item.write_count + (item.write_count === 1 ? " write requires approval" : " writes require approval")), accessHealth(item)].filter(Boolean).join(" · ")}
         </p>}
-        {item.reason && <p>{reasons[item.reason] || reasons.unavailable}</p>}
+        {item.reason && !(children && ["connect", "choose_tools"].includes(item.reason)) && <p>{reasons[item.reason] || reasons.unavailable}</p>}
+        {children}
       </div>
     </li>
   );

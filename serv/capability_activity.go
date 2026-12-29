@@ -87,6 +87,8 @@ func healthOutcome(err error) string {
 		return "tools_changed"
 	case errors.Is(err, errSignInRequired):
 		return "sign_in"
+	case errors.Is(err, context.Canceled):
+		return "cancelled"
 	case errors.Is(err, context.DeadlineExceeded):
 		return "timeout"
 	case errors.Is(err, errSkillChanged):
@@ -99,10 +101,21 @@ func healthOutcome(err error) string {
 // Only actual provider requests reach this point. A replay of a checkpoint
 // cannot create a second usage entry. Persist a bounded outcome on cancellation.
 func (st extensionStore) observe(ctx context.Context, v extensionView, action, tool string, start time.Time, err error) error {
+	// A timed-out request can also fail its final access check. Preserve
+	// the actual cause, including a caller cancellation.
+	if err != nil && ctx.Err() != nil {
+		err = ctx.Err()
+	}
 	event := capabilityEvent{ID: v.ID, Scope: v.Scope, Action: action, Bot: st.botID, Tool: tool, Elapsed: time.Since(start).Milliseconds(), Outcome: healthOutcome(err), connection: connectionKey(v.ID, v.grantOwner(ctx, st), v.instance)}
 	logCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
 	defer cancel()
-	return st.recordActivity(logCtx, st.db, event)
+	if recordErr := st.recordActivity(logCtx, st.db, event); recordErr != nil {
+		return recordErr
+	}
+	if err != nil && !errors.Is(err, context.Canceled) && !errors.Is(err, errSkillChanged) {
+		st.notifyConnectionOwner(logCtx, v, event)
+	}
+	return nil
 }
 
 func (st extensionStore) health(ctx context.Context, v extensionView, g connectorGrant) (*connectorHealth, error) {
@@ -123,6 +136,9 @@ func (st extensionStore) health(ctx context.Context, v extensionView, g connecto
 	}
 	h := &connectorHealth{Status: "unchecked"}
 	for _, e := range events {
+		if e.Outcome == "cancelled" {
+			continue
+		}
 		if e.Action != "call" && e.Action != "write" && e.Action != "check" && e.Action != "connect" && e.Action != "exchange" {
 			continue
 		}
