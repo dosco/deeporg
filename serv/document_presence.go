@@ -15,6 +15,7 @@ import (
 	gjagent "github.com/dosco/graphjin/agent/v4"
 	"github.com/dosco/graphjin/auth/v4"
 	"github.com/dosco/graphjin/core/v4"
+	"github.com/dosco/graphjin/core/v4/gql"
 )
 
 // Cursor offsets count Unicode code points in the committed note. Positions
@@ -31,6 +32,8 @@ type documentCursor struct {
 	documentPosition
 }
 type documentPresence struct {
+	Agent   string           `json:"agent,omitempty"`
+	Latest  string           `json:"latest,omitempty"`
 	Session string           `json:"session"`
 	Head    int64            `json:"head"`
 	Cursors []documentCursor `json:"cursors"`
@@ -68,9 +71,10 @@ type documentPeer struct {
 	until                 time.Time
 }
 type documentHub struct {
-	mu    sync.Mutex
-	rooms map[documentRoomKey]map[string]*documentPeer
-	count int
+	working map[documentRoomKey]map[string]string
+	mu      sync.Mutex
+	rooms   map[documentRoomKey]map[string]*documentPeer
+	count   int
 }
 
 const documentCursorTTL = 9 * time.Second
@@ -114,6 +118,31 @@ func notifyDocumentPeers(room map[string]*documentPeer, except string) {
 		}
 	}
 }
+
+// Activity is ephemeral and contains only a server-selected phase. Never
+// stream drafts, model output, or private report data to a room.
+func (h *documentHub) activity(key documentRoomKey, stage string) func() {
+	token := taskRandomHex()
+	h.mu.Lock()
+	if h.working == nil {
+		h.working = make(map[documentRoomKey]map[string]string)
+	}
+	if h.working[key] == nil {
+		h.working[key] = make(map[string]string)
+	}
+	h.working[key][token] = stage
+	notifyDocumentPeers(h.rooms[key], "")
+	h.mu.Unlock()
+	return func() {
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		delete(h.working[key], token)
+		if len(h.working[key]) == 0 {
+			delete(h.working, key)
+		}
+		notifyDocumentPeers(h.rooms[key], "")
+	}
+}
 func (h *documentHub) changed(key documentRoomKey) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -138,7 +167,12 @@ func (h *documentHub) snapshot(key documentRoomKey, token string, v documentView
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	room := h.rooms[key]
-	out := documentPresence{token, v.Head, []documentCursor{}}
+	out := documentPresence{Session: token, Head: v.Head, Cursors: []documentCursor{}}
+	if v.Access.Role == docOwner {
+		for _, stage := range h.working[key] {
+			out.Agent = max(out.Agent, stage)
+		}
+	}
 	for id, other := range room {
 		if id == token || other.position.Block == "" || other.revision != v.Head || other.policy != room[token].policy ||
 			other.audience != v.Access.version || !now.Before(other.until) {
@@ -213,7 +247,17 @@ func (s *graphjinService) collaborateDocument(ctx context.Context, ns string, w 
 			writeSSE(w, flusher, 0, "access", nil)
 			return nil
 		}
-		body, err := json.Marshal(s.documentRooms.snapshot(key, token, v, now))
+		frame := s.documentRooms.snapshot(key, token, v, now)
+		if v.Access.Role == docOwner {
+			rows, e := s.internalStoreRows(ctx, s.storeQuery("document_captures", "id").Where(gql.Eq("document_id", c.ID)).OrderBy(gql.Desc("created_at"), gql.Desc("id")).Limit(1))
+			if e != nil {
+				return e
+			}
+			if len(rows) > 0 {
+				frame.Latest = stringMapValue(rows[0], "id")
+			}
+		}
+		body, err := json.Marshal(frame)
 		// Pin both the membership grant and the audience, so a cursor cannot
 		// outlive removal while the response is being encoded.
 		a, head, check := s.documentAccessFor(ctx, ns, c.ID)

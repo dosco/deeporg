@@ -603,3 +603,33 @@ it("hides the maintenance policy from a shared editor", async () => {
   expect(screen.queryByText("Agent maintenance")).toBeNull();
   expect(screen.queryByLabelText("Checkpoint label")).toBeNull();
 });
+
+it("scopes scheduled maintenance to one unprotected note and excludes live investigation and recipients",async()=>{
+  const user=userEvent.setup();
+  let input;
+  vi.stubGlobal("fetch",vi.fn(async (_,options)=>{
+    const cmd=JSON.parse(options.body);
+    if (cmd.action==="history") return Response.json({head:2,can_schedule:true,captures:[],
+      maintenance:{purpose:"Dispatch",refresh:"scheduled",edits:"review",protected:["signed"]}});
+    if (cmd.action==="frozen") {
+      const saved=view(499,true);
+      saved.document={...doc,blocks:[...doc.blocks,{id:"signed",kind:"markdown",title:"Signed decision",text:"Keep this"}]};
+      return Response.json(saved);
+    }
+    input=cmd.variables.input;
+    return Response.json({data:{gj_watch:{id:"w1",enabled:true}}});
+  }));
+  render(<DocumentSheet target={{...target,capture:"report"}} onClose={vi.fn()} writable />);
+  await user.click(await screen.findByText("Schedule this report"));
+  await user.selectOptions(screen.getByLabelText("Notify me"),"amount");
+  await user.click(screen.getByLabelText(/Ask the agent to investigate/));
+  await user.click(screen.getByLabelText(/check current data/));
+  expect(screen.queryByText("Update note · Signed decision")).not.toBeInTheDocument();
+  await user.selectOptions(screen.getByLabelText("When the condition is met"),"intro");
+  expect(screen.queryByLabelText(/check current data/)).not.toBeInTheDocument();
+  expect(screen.getByLabelText("Teammate emails or membership IDs")).toBeDisabled();
+  await user.click(screen.getByText("Save schedule"));
+  await screen.findByText(/Schedule saved/);
+  expect(input.delivery_json.report).toEqual({...target,capture:"report",
+    rule:{metric:"amount",operator:"changed",investigate:true,maintain:"intro"}});
+});

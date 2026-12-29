@@ -110,7 +110,7 @@ function Frame({point,id,cell,onCell,label}) {
   </article>;
 }
 
-export default function DocumentHistory({view,reportPage,onExit,onFailure,onRestore}) {
+export default function DocumentHistory({view,onPoint,startRevision,reportPage,onExit,onFailure,onRestore}) {
   const [head]=React.useState(view.head);
   const [confirm,setConfirm]=React.useState(false);
   const [point,setPoint]=React.useState(()=>view.capture ? view : definition(view));
@@ -173,6 +173,10 @@ export default function DocumentHistory({view,reportPage,onExit,onFailure,onRest
     } finally { if (!controller.signal.aborted) setBusy(false); }
   }
 
+  React.useEffect(()=>{
+    if (startRevision && (view.capture || startRevision!==view.document.revision)) void seek(startRevision,false);
+  },[startRevision]);
+  React.useLayoutEffect(()=>{onPoint?.({revision:point.document.revision,title:point.document.title,capture:point.capture});},[point,onPoint]);
   const before=pin || previous;
   const blocks=React.useMemo(()=>{
     const ids=new Set([...point.document.blocks,...(before?.document.blocks || [])].map(b=>b.id));

@@ -449,3 +449,68 @@ func TestLiveDocumentMaintenance(t *testing.T) {
 		}
 	}
 }
+
+// Exercise the real lead with frozen comparisons, a named save, then a
+// scheduled edit and owner approval on a single disposable report.
+func TestLiveDocumentWorkspace(t *testing.T) {
+	if os.Getenv("GJ_DOCUMENT_LIVE") != "1" {
+		t.Skip("run scripts/agent-document-eval.sh")
+	}
+	for _, author := range []string{gjagent.DocumentAuthorGen, gjagent.DocumentAuthorAgent} {
+		for _, jev := range []bool{false, true} {
+			if jev && (os.Getenv("GJ_DOCUMENT_JEV") == "off" || os.Getenv("TYPESAFE_API_KEY") == "") {
+				continue
+			}
+			t.Run(fmt.Sprintf("%s/jev=%t", author, jev), func(t *testing.T) {
+				t.Parallel()
+				f, ctx := formFixture(t, gjagent.WriteApprovalRequired)
+				s := f.svc
+				cfg := s.conf().Agent
+				cfg.DocumentAuthor, cfg.Provider, cfg.Model, cfg.APIKeyEnv, cfg.TimeoutSeconds = author, "openai", os.Getenv("GJ_DOCUMENT_MODEL"), "OPENAI_API_KEY", 120
+				cfg.Selection = gjagent.SelectionConfig{Documents: jev, Provider: "typesafe", Model: os.Getenv("GJ_DOCUMENT_SELECTOR"), APIKeyEnv: "TYPESAFE_API_KEY"}
+				s.conf().Agent = cfg
+				v := maintenanceFixture(t, f, ctx, "review", "scheduled")
+				pin := captureOrders(t, s, ctx, v.Document.DocumentRef)
+				runner, err := s.agentRunnerBeforeBudget(cfg)
+				if err != nil {
+					t.Fatal(err)
+				}
+				turn := func(instruction string) gjagent.Response {
+					t.Helper()
+					req := gjagent.Request{Instruction: instruction, Capabilities: s.agentCapabilityProfile(ctx), Observer: func(e gjagent.ActionEvent) { t.Log(e.Tool, e.Status, e.Error) }}
+					run, e := s.prepareThreadRun(ctx, f.tid, &req)
+					if e != nil {
+						t.Fatal(e)
+					}
+					resp, e := run.execute(ctx, runner, req, func(_ context.Context, r gjagent.Response, err error) (gjagent.Response, error) { return r, err }, nil)
+					t.Log(resp.Status, resp.Answer, gjagent.SummarizeUsage(resp.Usage))
+					if e != nil || resp.Status != gjagent.StatusAnswered || resp.Document == nil || *resp.Document != v.Document.DocumentRef {
+						t.Errorf("lead response %v %v", e, resp.Errors)
+					}
+					return resp
+				}
+				db := s.dbs()["app"]
+				if _, err = db.Exec("INSERT INTO orders(id,status,updated_at) VALUES(1,'pending','2026-05-15'),(2,'open','2026-05-10'),(3,'open','2026-05-10')"); err != nil {
+					t.Fatal(err)
+				}
+				turn("Save a named checkpoint called Dispatch review on my existing Orders document using its saved dates and filters. Leave its layout alone.")
+				saved, err := s.latestDocumentCapture(ctx, v)
+				if err != nil || saved.Capture == pin.Capture || saved.Snapshot.Checkpoint == nil || saved.Snapshot.Checkpoint.Label != "Dispatch review" {
+					t.Errorf("missing named checkpoint %v %v", err, saved.Snapshot.Checkpoint)
+				}
+				if _, err = db.Exec("DELETE FROM orders WHERE id<=3"); err != nil {
+					t.Fatal(err)
+				}
+				answer := turn("Compare the original saved report with Dispatch review in Orders. How did the order count change? Use only those two historical points, even if the live data has changed.").Answer
+				if !regexp.MustCompile(`(?i)\b(0|zero)\b`).MatchString(answer) || !regexp.MustCompile(`(?i)\b(3|three)\b`).MatchString(answer) {
+					t.Error("did not use frozen order counts")
+				}
+				report := scheduledDocumentReport{DocumentRef: v.Document.DocumentRef, Capture: pin.Capture, Rule: &reportRule{Metric: "metric", Operator: "changed", Investigate: true, Maintain: "intro"}}
+				workspaceRun(t, ctx, s, report, "review", true)
+				if docs, e := s.listDocuments(ctx, ""); e != nil || len(docs) != 1 {
+					t.Error("duplicate document", e)
+				}
+			})
+		}
+	}
+}

@@ -4,6 +4,14 @@ In a saved web chat without a bot, ask “Create a document called Order status.
 
 **Save as document** on the latest answer requests a fresh check in the same conversation. The figures may have changed since the previous answer. To preserve reviewed figures, open the document and choose **Save report**. Markdown stays as written when live data changes. Keep changing figures in metrics, charts and tables.
 
+## Find a document and follow changes
+
+Open **Documents** in the user workspace. Search recent titles or document types, sort by title and filter by ownership or the presence of a maintenance policy. The directory includes up to 50 recent documents you own and up to 50 shared entries. A shared report opens only the granted capture. **New document** starts a private Markdown note. **Ask the agent** opens a private chat where you can request a report, spreadsheet or form.
+
+Open a live document to follow the latest revision. Owners can see when the agent is editing or running a report. The version history shows the source of each save, its time, label and affected blocks. Choose an edit to inspect its definition, or a report to open its frozen results. **Time travel** lets you pin one point while stepping through others. **Back to live** returns to the current document. Incoming saves leave a pinned view or unsaved draft in place.
+
+In private chat, try “Save a checkpoint called Dispatch review on Orders using its saved dates,” then “Compare the original Orders report with Dispatch review.” An explicit named save always records a point, even for unchanged results. The lead can compare revisions or compare two frozen reports. The service checks the document, sources, filters and data blocks before comparing saved figures. Different date windows are shown explicitly. A change in wording alone does not prevent a comparison.
+
 ## Keep one weekly report
 
 Create a dated document once. Then ask in a private chat, “Update my weekly Orders report for the last completed week.” The lead finds the existing report and uses its saved queries and default filters. A follow-up like “Refresh that same report for the latest completed week” can use the previous reply’s document reference. The service checks ownership and the current revision on every refresh. Use the document panel to save or schedule a specific set of filter overrides.
@@ -92,7 +100,7 @@ In a private chat, ask “When does my Orders report run?” or “Move my saved
 
 For a weekly decline alert, set **Reporting period** to **Last week**, repeat every Monday and select a time zone. Choose the revenue metric under **Notify me**, then **Down by more than (%)** and enter `10`. Each run compares the last full week with the preceding week, using the scheduled instant in that time zone even if delivery is delayed. A decline of exactly 10% stays quiet. The threshold uses the unrounded decimal comparison. **Up by more than (%)** checks the opposite direction. Both require a nonnegative threshold. A zero baseline yields an unavailable check and a notification. The agent investigates only if enabled and the condition matches.
 
-Only the owner can schedule a report. The next run pauses the schedule if the document revision changes or the owner loses document access. Review the new revision and save a new report to schedule it. Removing the owner’s account membership stops delivery. A later membership cannot take over the schedule.
+Only the owner can schedule a report. The next run pauses the schedule if someone changes the document or the owner loses access. A routine can continue through its own authorized note updates. Review the new revision and save a new report to schedule it. Removing the owner’s account membership stops delivery. A later membership cannot take over the schedule.
 
 ### Follow up on a decision
 
@@ -101,6 +109,16 @@ Record the decision as a Markdown note in the document before saving the baselin
 By default the engine saves every run. An owner can choose to reuse unchanged checkpoints. A metric rule sends an Inbox notification on a match or an unavailable check. **Above** and **Below** are strict comparisons against the threshold each time. **Differs from this report** compares against the original baseline every time. For rolling dates, **Differs from preceding period** uses the previous window of that run. These are repeating checks. A continuing match alerts again.
 
 **Ask the agent to investigate when the condition is met** is optional. It uses the existing lead and model budget only on a match. The lead gets the selected metric, any linked decision text, and up to three changed chart or table samples from those two executions. By default it uses only the reports. Enable **Let the agent check current data I can access for a breakdown** to allow a fresh read under your current permissions. The finding stays private to you and is hidden if your access or installation configuration changes. If the agent is unavailable, the owner can still open the report and see the computed outcome. The private findings section belongs to that saved run. It never changes the shared document, submits a form or changes who can see a report. **Compare with baseline** opens the exact pair. The owner can use private chat for deeper investigation.
+
+### Keep a report note current
+
+1. On a private document, create a Markdown note for the weekly update. Keep any signed decision in another block. In **Agent maintenance**, allow scheduled refreshes and choose approval or direct edits. Leave the update note unprotected.
+2. Save a report. In **Schedule this report**, choose a metric and a condition, then enable investigation. Choose **Update note** for the target and leave the recipients empty. Confirm the schedule.
+3. When the condition matches, the lead gets the saved comparison and the selected note. It calls the document agent for a short explanation. The service adds the actual values, signed difference, percentage when defined and any date windows. For approval, review the proposal before the revision is saved. For direct edits, the report and revision commit together.
+
+The existing routine runs under the owner’s grant and budget. It may change only the selected note’s text. Its report retains the approved template and frozen inputs, and each resulting revision links back to its evidence. The original baseline remains available for managing the schedule. The service rechecks the schedule, permissions, audience, policy, revision and latest evidence before applying an approval. Pausing the schedule or saving a newer report makes an earlier proposal stale.
+
+Note updates use frozen comparisons only. Keep live investigations in private findings. Sharing the document or making a separate edit stops automatic note updates on the next run. If the model cannot produce a valid note, the owner can still open the saved report. With `on_change` a repeated successful check skips both models, while a failed draft may be retried on the next run.
 
 ## Sharing and collaboration
 
@@ -118,7 +136,7 @@ Review the whole document, including notes, cells, form defaults and query text,
 
 ### Real-time editing and live cursors
 
-Have two members of the same account open the shared document. On its latest revision, **Live** indicates a connected editing session. The owner or an editor can choose **Edit live** beside a Markdown note. Teammates see a colored caret and selection in the note. A spreadsheet selection highlights the cell and shows its address by the member label. Viewers can follow along. Earlier revisions, the owner's saved reports and report-only recipients do not join a session.
+Have two members of the same account open the shared document. On its latest revision, **Live** indicates a connected editing session. The owner or an editor can choose **Edit live** beside a Markdown note. Teammates see a colored caret and selection in the note. A spreadsheet selection highlights the cell and shows its address by the member label. Viewers can follow along. An owner viewing history can still see incoming activity. The historical view stays pinned. Report-only recipients do not join a session.
 
 The console saves a note 280 ms after typing pauses, waits for text composition to finish and queues typing that continues during a save. A note must contain some text. Use **Done editing** to return to the formatted view. Live spreadsheets send the changed cells and formats after entry, paste, formatting or fill. Review the live indicator before editing. Once the owner shares a document, the latest revision keeps live mode even if recipients are later removed. Form inputs stay local when a peer edits another block. A new revision requires a fresh review before submission. Changing the form definition clears its draft.
 
@@ -128,7 +146,7 @@ Human and agent changes use the same [merge rules](../agent/document_merge.go). 
 - Changes to different cells on the same sheet merge. A cell and its number format belong together. Rebinding a source, making conflicting changes to the same form or changing dependent views can block a merge. The server recalculates formulas on the merged sheet.
 - Concurrent structural changes, or a gap of more than 32 revisions, require a fresh edit. After a conflict, copy the local draft before discarding it and reapplying the changes against the latest version. An unconfirmed write is never replayed automatically. Loss of access clears the open view.
 
-The [presence stream](../serv/document_presence.go) sends a revision number, the receiving tab's session token and current positions with membership IDs. It never sends note contents, selected text, cell values or queries. The client fetches each changed document through an authorized live read with that tab's filters. Autosaves use normal document previews and can rerun bound business queries. Each saved burst creates a retained revision. This version has no history compaction.
+The [presence stream](../serv/document_presence.go) sends a revision number, the receiving tab's session token and current positions with membership IDs. Owners also receive the latest capture ID and any active agent phase on this service instance. It never sends note contents, selected text, cell values or queries. The client fetches each changed document through an authorized live read with that tab's filters. Autosaves use normal document previews and can rerun bound business queries. Each saved burst creates a retained revision. This version has no history compaction.
 
 Positions live in the serving process and expire after nine seconds without a refresh. Sessions close with the stream. A room permits four tabs per membership and 48 connections per document, with 1,024 connections per service instance. Route participants in the same document and their cursor requests to one instance for shared cursors. The server also rechecks the durable head every two seconds for changes from other instances. A disconnected tab reconnects and fetches any newer head. There is no durable offline editing queue.
 
@@ -353,6 +371,7 @@ Use the active account's route for `/api/v1/agent/documents`. GET lists authoriz
 - `revision` takes an ID and revision number and returns the document definition without executing it. `restore` takes an ID, the expected head in `revision` and the older number in `restore_revision`. Both require ownership. Restore checks update access and returns HTTP 409 on a concurrent edit.
 - `maintenance` requires the current `id` and `revision` plus a `maintenance` object such as `{"purpose":"Weekly orders","refresh":"scheduled","edits":"review","checkpoints":"on_change","protected":["decision"]}`. Use actual block IDs. The purpose is limited to 512 bytes. Owner history includes `maintenance` when configured and `can_review_edits`. A manual `capture` accepts a `label` of up to 160 bytes.
 - `proposal` takes an owner’s `id`, `revision` and `approval_id` for a pending edit. It returns `before`, `after`, `checkpoint` and the approval `hash`. Use the existing approval decision endpoint with this hash. Checkpoint metadata is available on `origin.checkpoint` for revisions and `snapshot.checkpoint` for captures.
+- `timeline` takes the document ID and returns up to five revision labels and five report labels after checking access to the underlying content. For older revisions pass `before_revision` as the numeric part of `next_revision`. For older reports pass `before_capture` with `next_capture`. The lead uses `document_history` to page through points, `compare_document` to inspect a pair and `checkpoint_document` for a named save.
 - `history` returns the head, up to 100 capture references in descending order and the IDs of date-bound metrics in `dated_metrics`. Use `has_older` and `has_newer` to navigate. Pass the oldest visible ID as `before_capture` or the newest as `after_capture`. Each ID must belong to this document. `frozen` takes the ID, revision and `capture`. The server rechecks each parent revision before returning its contents.
 - `status` takes an ID and optional revision. It returns the authorized head number and access information without reading live business rows. `access` returns the owner's current audience and `version`. For a first grant, send `{"action":"share","id":"…","revision":2,"sharing":{"version":"","recipient":"42","mode":"editor"}}`. For a replacement use the latest returned version. Modes are `viewer`, `editor` and `report`. A report requires the matching top-level `capture` and revision. To revoke, send `{"action":"revoke","id":"…","sharing":{"version":"…","grant":"…"}}`. Reload the audience after HTTP 409.
 - The account directory, versioned installation, saved threads and the `gj_document` owner policy are required. This policy governs REST and agent operations. There is no public GraphQL document table. A chat link grants no access. Shares bind a membership in that account and the installation configuration version. A configuration change can require the owner to grant access again. Removing and re-enrolling a member does not transfer ownership or restore shares. Pending form approvals require the original editor grant to remain valid.
@@ -374,6 +393,7 @@ GJ_DOCUMENT_GROUP=conversation GJ_DOCUMENT_REPEATS=3 GJ_DOCUMENT_WORKERS=4 scrip
 GJ_DOCUMENT_GROUP=investigation GJ_DOCUMENT_REPEATS=2 GJ_DOCUMENT_WORKERS=4 scripts/agent-document-eval.sh
 GJ_DOCUMENT_GROUP=rolling GJ_DOCUMENT_REPEATS=2 GJ_DOCUMENT_WORKERS=4 scripts/agent-document-eval.sh
 GJ_DOCUMENT_GROUP=maintenance GJ_DOCUMENT_REPEATS=2 GJ_DOCUMENT_WORKERS=4 scripts/agent-document-eval.sh
+GJ_DOCUMENT_GROUP=workspace GJ_DOCUMENT_REPEATS=2 GJ_DOCUMENT_WORKERS=4 scripts/agent-document-eval.sh
 ```
 
 The Southwest demonstration requires no provider keys. The fixture starts with $499 in May sales. After a $125 sale arrives, refresh returns $624, May 31 alone returns $125 and the frozen report still shows $499. All reads stay on revision 1.
@@ -401,6 +421,21 @@ The script saves per-trial results under `.graphjin-evals/documents/` or `GJ_DOC
 A [separate chat test](../serv/document_live_test.go) runs both authors with the real lead and data agent in disposable accounts. It checks that a direct question creates nothing, that the saved report shows one closed and two open orders, and that renaming a selected chart preserves everything else. It also asks for a separate document with an interactive dropdown and checks the stored metric changes from two open orders to one closed order. The chat test then appends a forecast to the saved chart and table, changes one assumption and checks the new projection and all preserved views. The four-way comparison measures drafting in isolation and excludes data discovery, database reads, persistence and UI rendering.
 
 See the [design proposal](proposals/universal-document.md) for the later phases.
+
+### Workspace comparison on December 29, 2026
+
+The [workspace cases](../agent/document_workspace_test.go) cover four creations, six broad edits and two selected note replacements. They combine regional controls, audit formulas, restatements, protected decisions and historical findings. The four configurations used the same 12 synthetic tasks twice with `gpt-6-luna`. Only the six broad edits per repeat are eligible for `jev-latest`.
+
+| Author | Jev enabled | Correct | First attempt | Median | 95th percentile | Author tokens | Selector tokens |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| AxGen | No | 24/24 | 23 | 2.42 s | 4.56 s | 55,370 | 0 |
+| AxGen | Yes | 24/24 | 23 | 2.87 s | 4.78 s | 47,000 | 57,228 |
+| AxAgent | No | 24/24 | 23 | 7.21 s | 11.52 s | 171,578 | 0 |
+| AxAgent | Yes | 24/24 | 23 | 7.57 s | 14.63 s | 143,766 | 57,228 |
+
+The first run passed 94 of 96 trials. Both misses involved creating a unit cost audit with AxAgent. A follow-up isolated a malformed nested spreadsheet block and a grouped source selected for a standalone total. After clarifying the spreadsheet example and source metadata, 95 of 96 passed. One note lost its requested title. The author now checks both common ways of specifying a quoted title and exact body. The table shows the full rerun following those changes. All four configurations needed one repair. Selection reduced author tokens, added latency and used a separate model. The median selection times were 189 ms with AxGen and 205 ms with AxAgent. AxGen stays the default and selection remains optional.
+
+The [end-to-end evaluation](../serv/document_live_test.go) separately exercises the lead, a named checkpoint, a historical comparison after the source changes, a scheduled edit and owner approval. Early runs sometimes stopped at checkpoint labels or failed to draft the note. The lead now receives the selected note and up to eight verified metric changes for the newest compatible pair on a history page. These changes come from the two reports already loaded. Older pairs can be compared with `compare_document`. All eight runs passed in the final two repeats across the four configurations. The [routine tests](../serv/document_workspace_test.go) cover consecutive updates, stale proposals, unchanged runs, sharing restrictions and manual edits.
 
 ### Maintenance comparison on December 28, 2026
 

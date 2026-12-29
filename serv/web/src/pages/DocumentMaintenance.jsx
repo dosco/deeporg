@@ -33,7 +33,7 @@ export function DocumentMaintenance({doc, initial, canReview, disabled, onSave})
       <label className="grid gap-1">Agent edits
         <select className={field} value={policy.edits} onChange={e => set({edits:e.target.value})}>
           <option value="disabled">Off</option>
-          <option value="review" disabled={!canReview}>Only at my request, with my approval</option>
+          <option value="review" disabled={!canReview}>Require my approval before saving</option>
           <option value="direct">Apply directly for members who can edit</option>
         </select>
       </label>
@@ -68,7 +68,7 @@ export function SaveCheckpoint({disabled,onSave}) {
   const [label,setLabel]=React.useState("");
   const tooLong=bytes(label.trim())>160;
   return <>
-    <input className={field} aria-label="Checkpoint label" placeholder="Checkpoint label (optional)"
+    <input className={field} aria-label="Checkpoint label" placeholder="Checkpoint label"
       value={label} maxLength={160} onChange={e=>setLabel(e.target.value)} />
     <Button size="sm" disabled={disabled || tooLong} onClick={()=>onSave(label.trim())}>Save report</Button>
     {tooLong && <span role="alert">Shorten the label to 160 bytes.</span>}

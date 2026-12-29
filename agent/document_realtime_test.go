@@ -103,7 +103,7 @@ func TestDocumentNoteTransform(t *testing.T) {
 
 func TestDocumentVerbatimNotes(t *testing.T) {
 	d := WorkDocument{Blocks: []DocumentBlock{{Kind: "markdown", Title: "Dock", Text: "Count. Check."}}}
-	for _, goal := range []string{`Create a note titled "Dock" saying exactly "Count. Check. Sign."`, `Add a Markdown section named “Dock” with exact text “Count. Check. Sign.”`} {
+	for _, goal := range []string{`Add an "Inventory" note saying exactly "Count. Check."`, `Create a note titled "Dock" saying exactly "Count. Check. Sign."`, `Add a Markdown section named “Dock” with exact text “Count. Check. Sign.”`} {
 		if checkQuotedNotes(goal, d) == nil {
 			t.Fatal("accepted a missing sentence")
 		}

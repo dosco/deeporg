@@ -49,7 +49,7 @@ func (s *graphjinService) reportSchedule(ctx context.Context, ref gjagent.Docume
 func reportScheduleSummary(row map[string]any, r *scheduledDocumentReport) map[string]any {
 	zone := stringMapValue(row, "schedule_tz")
 	summary := map[string]any{
-		"capture": r.Capture, "cron": stringMapValue(row, "schedule_cron"), "timezone": zone,
+		"revision": r.Revision, "capture": r.Capture, "cron": stringMapValue(row, "schedule_cron"), "timezone": zone,
 		"enabled": watchRowRunnable(row), "status": stringMapValue(row, "status"),
 		"rolling": r.Rolling, "rule": r.Rule, "recipient_count": len(r.Recipients),
 	}
@@ -88,7 +88,7 @@ func (t *documentTools) reportScheduleTool(ctx context.Context, req gjagent.Docu
 		}
 		schedules := []any{}
 		for _, row := range rows {
-			if r := watchDocumentReport(row); r != nil && r.DocumentRef == ref && stringMapValue(row, "id") == reportWatchID(owner, r.Capture) {
+			if r := watchDocumentReport(row); r != nil && r.ID == ref.ID && (r.DocumentRef == ref || r.note() != "" && v.checkpoint != nil && r.lineage(v) == v.checkpoint.Routine) && stringMapValue(row, "id") == reportWatchID(owner, r.Capture) {
 				schedules = append(schedules, reportScheduleSummary(row, r))
 			}
 		}
@@ -100,6 +100,15 @@ func (t *documentTools) reportScheduleTool(ctx context.Context, req gjagent.Docu
 	}
 	if !s.threadsEnabled() || !s.nativeSystemRootAccess(ctx, watchesRootTable, systemActionInsert) || !s.documentAllowed(ctx, systemActionInsert) {
 		return reply, errDocumentAccess
+	}
+	if row, e := s.internalWatchStoreRow(ctx, reportWatchID(owner, req.Capture)); e == nil && row != nil && matchesThreadOwner(row, owner, workAccountID(ctx)) {
+		if r := watchDocumentReport(row); r != nil && r.ID == ref.ID && r.Capture == req.Capture && r.note() != "" && v.checkpoint != nil && v.checkpoint.Routine == r.lineage(v) {
+			v, err = s.loadDocument(ctx, t.ns, r.DocumentRef)
+			if err != nil || v.Access.Role != docOwner {
+				return reply, errDocumentAccess
+			}
+			ref = r.DocumentRef
+		}
 	}
 	if _, err = s.openCapture(ctx, v, req.Capture); err != nil {
 		return reply, errDocumentAccess

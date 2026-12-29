@@ -52,8 +52,13 @@ func (s *graphjinService) scheduledDocument(ctx context.Context, report schedule
 		return documentView{}, errDocumentAccess
 	}
 	v, err := s.loadDocument(ctx, s.reviewNamespace(ctx), report.DocumentRef)
-	if err != nil || v.Access.Role != docOwner || v.Head != report.Revision || !v.allowsRefresh(true) {
+	if err != nil || v.Access.Role != docOwner || v.Head != report.Revision && report.note() == "" || !v.allowsRefresh(true) {
 		return documentView{}, errDocumentAccess
+	}
+	if report.note() != "" {
+		if _, err := s.maintenanceHead(ctx, report, v); err != nil {
+			return documentView{}, err
+		}
 	}
 	if report.Rule != nil && !report.Rule.valid(v.Document) {
 		return documentView{}, errDocumentAccess
@@ -113,13 +118,22 @@ func (r documentReportRunner) Run(ctx context.Context, req gjagent.Request) (gja
 	// A replica can take over after the report committed but before the
 	// thread checkpoint. The same event always points to the same capture.
 	baseline, id := r.captureIDs()
-	if _, err := r.s.openCapture(ctx, v, id); err == nil {
-		return reportReceipt(r.report.DocumentRef, id), r.deliverCopies(ctx, v)
+	if saved, err := r.s.openCapture(ctx, v, id); err == nil {
+		return r.noteReceipt(ctx, reportReceipt(r.report.DocumentRef, id), saved), r.deliverCopies(ctx, v)
 	} else if !errors.Is(err, errDocumentAccess) {
 		return empty, err
 	}
 	ns := r.s.reviewNamespace(ctx)
+	defer r.s.documentRooms.activity(documentRoomKey{workAccountID(ctx), ns, r.report.ID}, "Running scheduled report")()
 	template := v
+	base := template
+	var draft gjagent.WorkDocument
+	if r.report.note() != "" && template.Head != r.report.Revision {
+		base, err = r.s.loadDocument(ctx, ns, gjagent.DocumentRef{ID: r.report.ID, Revision: template.Head})
+		if err != nil || base.Head != template.Head || base.Access.Role != docOwner || base.Access.version != template.Access.version {
+			return empty, errDocumentConflict
+		}
+	}
 	var live documentView
 	if r.report.Rolling != "" {
 		schedule := mapFromAny(mapFromAny(parseJSONValue(r.event.EvidenceJSON))["schedule"])
@@ -151,7 +165,12 @@ func (r documentReportRunner) Run(ctx context.Context, req gjagent.Request) (gja
 			if e != nil {
 				return empty, errDocumentRead
 			}
-			if last.Capture != "" && last.Snapshot.Review.Finding != "" {
+			if r.report.note() != "" {
+				if last.Capture == "" {
+					live.Snapshot.Review.NoteStatus = "failed"
+					draft, usage = r.draftNote(ctx, base, v, live)
+				}
+			} else if last.Capture != "" && last.Snapshot.Review.Finding != "" {
 				live.Snapshot.Review.Finding = last.Snapshot.Review.Finding
 				if rule.Live {
 					live.Snapshot.Review.Binding = r.s.reportFindingBinding(ctx, v)
@@ -168,6 +187,9 @@ func (r documentReportRunner) Run(ctx context.Context, req gjagent.Request) (gja
 			return "", errDocumentAccess
 		}
 		live.Snapshot.Checkpoint = dataCheckpoint("schedule", live)
+		if r.report.note() != "" {
+			return r.saveNote(ctx, ns, v, live, base, draft, id)
+		}
 		saved, err := r.s.commitReport(ctx, ns, v, live, id)
 		return saved.Capture, err
 	})
@@ -181,5 +203,12 @@ func (r documentReportRunner) Run(ctx context.Context, req gjagent.Request) (gja
 		return done, nil
 	}
 	done.Usage = usage
+	if r.report.note() != "" {
+		saved, e := r.s.openCapture(ctx, template, receipt)
+		if e != nil {
+			return empty, e
+		}
+		done = r.noteReceipt(ctx, done, saved)
+	}
 	return done, r.deliverCopies(ctx, template)
 }

@@ -99,7 +99,8 @@ func (s *DocumentSheet) validate(fields map[string]bool, bound bool) error {
 var spreadsheetRequest = regexp.MustCompile(`(?i)spreadsheet|workbook|worksheet|grid|sheet|formula|cell|[a-z][0-9]+:[a-z][0-9]+`)
 
 const spreadsheetContract = `A spreadsheet is a titled block with kind spreadsheet and a nested sheet. Create example:
-{"title":"Review","put":[{"id":"plan","kind":"spreadsheet","title":"Plan","source":"s1","sheet":{"ranges":{"Sales":"sum_amount"},"cells":{"A1":"Rate","B1":0.1,"B2":"=SUM(Sales)*(1+B1)"},"formats":{"B1":"percent","B2":"currency"}}}]}
+{"title":"Review","put":[{"id":"plan","kind":"spreadsheet","title":"Plan","source":"s1","sheet":{"ranges":{"Sales":"sum_amount"},"cells":{"A1":"Rate","B1":0.1,"B2":"=SUM(Sales)*(1+B1)"},"formats":{"B1":"percent","B2":"currency"}}},{"id":"note","kind":"markdown","text":"Review the forecast."}]}
+Close the formats, sheet and block objects before the next block. Only include a note if requested.
 source is on the block. sheet.ranges maps each alphabetic name to its exact source field. Read-only columns are external to A1:Z100, referenced by name. Omit source and ranges on local-only sheets. Put only requested local text, numbers, booleans or Excel-style formulas starting with = into cells. Use A1 references and ranges. Format individual addresses only with percent, currency, number, date or integer. Supported functions include SUM, COUNT, AVERAGE, MIN, MAX, SUMIF, COUNTIF, AVERAGEIF, SUMPRODUCT, IF, IFERROR, ROUND, ROUNDUP, ROUNDDOWN, DATE and ABS. Use SUMIF for named conditional totals. Never copy query data into cells.
 Check each reference against the input's position and units. A projected value includes the base plus its change. COUNTIF counts matching rows, whereas SUMIF totals their values, including pre-aggregated counts. Guard ratios when a denominator can be zero.
 Edit example for an existing sheet with id plan:

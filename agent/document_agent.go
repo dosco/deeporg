@@ -148,6 +148,11 @@ func DraftDocument(ctx context.Context, cfg Config, g DocumentGoal, opts ...Opti
 			keys = append(keys, f.Key)
 		}
 		source := map[string]any{"root": root.Name, "fields": keys, "dated": bindings.Dated(), "ordered_by": root.OrderBy}
+		if grouped[handle] {
+			source["aggregation"] = "grouped rows, never a standalone metric"
+		} else if len(aggs) > 0 {
+			source["aggregation"] = "ungrouped totals"
+		}
 		delete(bindings, "from")
 		delete(bindings, "to")
 		if len(bindings) > 0 {
@@ -424,12 +429,19 @@ func documentCandidates(blocks []DocumentBlock) []documentCandidate {
 
 // A literal Markdown body specified alongside its title is a verifiable
 // constraint on creation. Keep partial prose edits and paraphrases freeform.
-var quotedNote = regexp.MustCompile(`(?i)\b(?:markdown\s+)?(?:note|block|section)\s+(?:titled|named|called)\s+["“]([^"”\\]+)["”]\s+(?:saying exactly|containing exactly|with (?:the )?exact text)\s+["“]([^"”\\]+)["”]`)
+const literalNoteBody = `\s+(?:saying exactly|containing exactly|with (?:the )?exact text|with exactly)\s+["“]([^"”\\]+)["”]`
+
+var quotedNotes = []*regexp.Regexp{
+	regexp.MustCompile(`(?i)\b(?:markdown\s+)?(?:note|block|section)\s+(?:titled|named|called)\s+["“]([^"”\\]+)["”]` + literalNoteBody),
+	regexp.MustCompile(`(?i)["“]([^"”\\]+)["”]\s+(?:markdown\s+)?note` + literalNoteBody),
+}
 
 func checkQuotedNotes(instruction string, doc WorkDocument) error {
-	for _, m := range quotedNote.FindAllStringSubmatch(instruction, -1) {
-		if !slices.ContainsFunc(doc.Blocks, func(b DocumentBlock) bool { return b.Kind == "markdown" && b.Title == m[1] && b.Text == m[2] }) {
-			return fmt.Errorf("include the entire quoted Markdown note titled %q, verbatim through the last sentence", m[1])
+	for _, pattern := range quotedNotes {
+		for _, m := range pattern.FindAllStringSubmatch(instruction, -1) {
+			if !slices.ContainsFunc(doc.Blocks, func(b DocumentBlock) bool { return b.Kind == "markdown" && b.Title == m[1] && b.Text == m[2] }) {
+				return fmt.Errorf("include the entire quoted Markdown note titled %q, verbatim through the last sentence", m[1])
+			}
 		}
 	}
 	return nil
