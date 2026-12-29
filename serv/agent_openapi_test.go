@@ -50,6 +50,7 @@ type agentRequestDoc struct {
 var agentOpenAPITypeNames = map[reflect.Type]string{
 	reflect.TypeOf(operatingEdit{}):         "AgentOperatingEdit",
 	reflect.TypeOf(operatingView{}):         "AgentOperatingView",
+	reflect.TypeOf(extensionDefinition{}):   "AgentCapabilityTemplate",
 	reflect.TypeOf(capabilityKind{}):        "AgentCapabilityKind",
 	reflect.TypeOf(capabilityRule{}):        "AgentCapabilityRule",
 	reflect.TypeOf(connectorHealth{}):       "AgentConnectorHealth",
@@ -260,7 +261,7 @@ func agentOpenAPIPaths() map[string]any {
 					map[string]any{"name": "before", "in": "query", "schema": text("Next activity cursor")},
 				},
 				"responses": map[string]any{"200": jsonResponse("Current directory or requested page", map[string]any{"oneOf": []any{ref("AgentExtensionDirectory"), ref("AgentCapabilityActivity"), ref("AgentCapabilityConnections")}})}},
-			"post": map[string]any{"operationId": "change" + name, "tags": agentTag, "summary": "Manage lead extensions, recommendations and personal or shared connections", "requestBody": body(ref("AgentExtensionCommand")), "responses": map[string]any{"200": jsonResponse("OAuth redirect or check result", map[string]any{"oneOf": []any{ref("AgentConnectorSignIn"), objectOf(map[string]any{"status": text("Connection health")}, "status")}}), "201": jsonResponse("Created", objectOf(map[string]any{"id": text("Extension ID")}, "id")), "204": map[string]any{"description": "Saved"}, "409": jsonResponse("Definition or access changed", errorBody())}},
+			"post": map[string]any{"operationId": "change" + name, "tags": agentTag, "summary": "Manage lead extensions, recommendations and personal or shared connections", "description": "Only installation and account managers may enable MCP write tools on their definitions using write_mode approval. Use read to restore read-only access. Each write requires the chat owner's approval.", "requestBody": body(ref("AgentExtensionCommand")), "responses": map[string]any{"200": jsonResponse("OAuth redirect or check result", map[string]any{"oneOf": []any{ref("AgentConnectorSignIn"), objectOf(map[string]any{"status": text("Connection health")}, "status")}}), "201": jsonResponse("Created", objectOf(map[string]any{"id": text("Extension ID")}, "id")), "204": map[string]any{"description": "Saved"}, "409": jsonResponse("Definition or access changed", errorBody())}},
 		}
 	}
 	return map[string]any{

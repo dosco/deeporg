@@ -22,6 +22,7 @@ import (
 // A definition chooses who supplies credentials. Secrets and tool selections
 // stay in a separate grant bound to the designated owner.
 type extensionDefinition struct {
+	WriteMode       string `json:"write_mode,omitempty"`
 	CredentialScope string `json:"credential_scope,omitempty" jsonschema:"enum=personal,enum=account,enum=installation"`
 	Audience        string `json:"audience,omitempty" jsonschema:"enum=all,enum=labels"`
 	Kind            string `json:"kind,omitempty"`
@@ -36,6 +37,8 @@ type extensionDefinition struct {
 }
 
 type connectorTool struct {
+	WriteSpec   string         `json:"write_spec,omitempty"`
+	Write       bool           `json:"write,omitempty"`
 	Name        string         `json:"name"`
 	Description string         `json:"description,omitempty"`
 	Input       map[string]any `json:"input"`
@@ -51,7 +54,10 @@ type connectorGrant struct {
 }
 
 type extensionView struct {
-	instance string
+	WriteCount     int      `json:"write_count,omitempty"`
+	WriteTools     []string `json:"write_tools,omitempty"`
+	writesDisabled bool
+	instance       string
 	capabilityRestrictions
 	Health           *connectorHealth `json:"health,omitempty"`
 	ToolsBlocked     bool             `json:"tools_blocked,omitempty"`
@@ -144,6 +150,7 @@ var (
 )
 
 type extensionStore struct {
+	service                  *graphjinService
 	defaults                 *capabilityRule
 	audit                    *capabilityEvent
 	botID                    string
@@ -160,7 +167,7 @@ func (s *graphjinService) extensionStore(ctx context.Context) (extensionStore, e
 		!s.nativeSystemRootAccess(ctx, artifactsRootTable, systemActionRead) || !core.SourceAccessStillCurrent(ctx) {
 		return extensionStore{}, errConnector
 	}
-	return extensionStore{db: db, directory: s.workspaceDirectory, kind: kind, schema: s.conf().Core.EffectiveArtifactsConfig().Schema,
+	return extensionStore{service: s, db: db, directory: s.workspaceDirectory, kind: kind, schema: s.conf().Core.EffectiveArtifactsConfig().Schema,
 		key: s.conf().storeSealKey, owner: profileDefaultKey(ctx)}, nil
 }
 func (st extensionStore) stmt(doc core.Document) core.StoreStatement {
@@ -276,11 +283,22 @@ func (st extensionStore) grant(ctx context.Context, v *extensionView) (connector
 	}
 	v.instance = g.Instance
 	v.Available = nil
+	v.WriteTools = nil
+	v.writesDisabled = st.service == nil || !st.service.connectorWritesEnabled(ctx)
 	for _, t := range g.Catalog {
+		if t.Write {
+			v.WriteTools = append(v.WriteTools, t.Name)
+		}
 		v.Available = append(v.Available, t.Name)
 	}
 	v.Tools = v.selectedTools(g)
 	v.ToolCount = len(v.Tools)
+	v.WriteCount = 0
+	for _, name := range v.Tools {
+		if slices.Contains(v.WriteTools, name) {
+			v.WriteCount++
+		}
+	}
 	v.ToolsBlocked = v.Blocked == "" && len(g.Tools) > 0 && len(v.Tools) == 0
 	v.BlockedTools = nil
 	for _, name := range v.Available {

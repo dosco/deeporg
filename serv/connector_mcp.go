@@ -64,6 +64,27 @@ func (t connectorTransport) RoundTrip(req *http.Request) (*http.Response, error)
 	return resp, nil
 }
 
+// An approved external write must survive SDK serialization unchanged.
+type approvedConnectorCall struct {
+	tool, arguments string
+}
+
+func (c approvedConnectorCall) matches(wire string) bool {
+	var request struct {
+		Params struct {
+			Name      string
+			Arguments map[string]any
+		}
+	}
+	dec := json.NewDecoder(strings.NewReader(wire))
+	dec.UseNumber()
+	if dec.Decode(&request) != nil || request.Params.Name != c.tool {
+		return false
+	}
+	raw, err := json.Marshal(request.Params.Arguments)
+	return err == nil && string(raw) == c.arguments
+}
+
 // Ax owns MCP negotiation, session headers, discovery, pagination and calls.
 // Its built-in transport has a private HTTP client. Route every request through
 // the same bounded client as OAuth and keep sessions local to a single call.
@@ -72,6 +93,7 @@ type connectorRPC struct {
 	ctx          context.Context
 	http         *http.Client
 	unauthorized atomic.Bool
+	called       atomic.Bool
 }
 
 // A stateful MCP session lasts for one discovery or lookup. Ax closes
@@ -110,8 +132,16 @@ func (t *connectorRPC) SendWithHeaders(m map[string]any, h map[string]string) (m
 }
 func (t *connectorRPC) SendWithContext(_ context.Context, m map[string]any, h map[string]string) (map[string]any, error) {
 	method, _ := m["method"].(string)
+	// A session is opened for one operation. Never retry an ambiguous effect.
+	if method == "tools/call" && !t.called.CompareAndSwap(false, true) {
+		return nil, errConnector
+	}
 	// The Ax wire encoder removes the runtime's internal key ordering metadata.
-	req, err := http.NewRequestWithContext(t.ctx, http.MethodPost, t.Endpoint, strings.NewReader(ax.AxMCPStdioEncode(m)))
+	wire := ax.AxMCPStdioEncode(m)
+	if approved, ok := t.ctx.Value(approvedConnectorCall{}).(approvedConnectorCall); ok && method == "tools/call" && !approved.matches(wire) {
+		return nil, errConnector
+	}
+	req, err := http.NewRequestWithContext(t.ctx, http.MethodPost, t.Endpoint, strings.NewReader(wire))
 	if err != nil {
 		return nil, err
 	}
@@ -222,10 +252,18 @@ func openConnector(ctx context.Context, httpClient *http.Client, v extensionView
 		annotations, _ := spec["annotations"].(map[string]any)
 		schema, _ := spec["inputSchema"].(map[string]any)
 		desc, _ := spec["description"].(string)
-		if annotations["readOnlyHint"] != true || annotations["destructiveHint"] == true || !connectorToolName.MatchString(name) || schema["type"] != "object" {
+		write := annotations["readOnlyHint"] != true || annotations["destructiveHint"] == true
+		if write && v.WriteMode != "approval" || !connectorToolName.MatchString(name) || schema["type"] != "object" {
 			continue
 		}
-		tool := connectorTool{name, truncateUTF8(desc, 512), schema}
+		tool := connectorTool{Write: write, Name: name, Description: truncateUTF8(desc, 512), Input: schema}
+		if write {
+			full, err := json.Marshal(spec)
+			if err != nil {
+				continue
+			}
+			tool.WriteSpec = hashString(string(full))
+		}
 		raw, err := json.Marshal(tool)
 		if err != nil || len(raw) > 16<<10 || g.Token != nil && strings.Contains(string(raw), g.Token.AccessToken) {
 			continue
@@ -241,7 +279,7 @@ func openConnector(ctx context.Context, httpClient *http.Client, v extensionView
 // Re-discover on use. A changed schema, description or read-only hint needs
 // fresh consent. Do not pass server instructions or resource links to the lead.
 func callConnector(ctx context.Context, httpClient *http.Client, v extensionView, g connectorGrant, tool connectorTool, args map[string]any, current func() bool) (any, error) {
-	if !v.permitsTool(tool.Name) || !slices.Contains(g.Tools, tool.Name) {
+	if tool.Write || !v.permitsTool(tool.Name) || !slices.Contains(g.Tools, tool.Name) {
 		return nil, errConnector
 	}
 	client, catalog, err := openConnector(ctx, httpClient, v, g)

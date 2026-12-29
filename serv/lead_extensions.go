@@ -63,10 +63,12 @@ func botTestContext(ctx context.Context, row map[string]any) context.Context {
 }
 
 type leadCapabilities struct {
-	skills     extensionSkills
-	pinned     []gjagent.SkillDoc
-	connectors []extensionView
-	versions   []string
+	instructions, knowledge []string
+	builtins                map[string]bool
+	skills                  extensionSkills
+	pinned                  []gjagent.SkillDoc
+	connectors              []extensionView
+	versions                []string
 }
 
 func (c *leadCapabilities) skill(v extensionView, enabled bool) {
@@ -97,14 +99,12 @@ func (r leadRunner) attachExtensions(ctx context.Context, lead *gjagent.Lead, re
 	}
 	st, err := s.extensionStore(ctx)
 	if err != nil {
+		lead.DisabledBuiltins = map[string]bool{"remember": true, "follow_up": true}
 		return nil
 	}
 	defs, err := st.definitions(ctx)
 	if err != nil {
 		return err
-	}
-	if len(defs) == 0 {
-		return nil
 	}
 	var pins []string
 	if req.Profile != nil {
@@ -112,11 +112,24 @@ func (r leadRunner) attachExtensions(ctx context.Context, lead *gjagent.Lead, re
 		req.Profile = &cp
 		pins = cp.ExtensionIDs
 	}
-	caps := leadCapabilities{skills: extensionSkills{LeadStore: lead.Store, reserved: reservedSkillNames(defs)}}
+	custom := req.Profile != nil
+	caps := leadCapabilities{builtins: map[string]bool{}, skills: extensionSkills{LeadStore: lead.Store, reserved: reservedSkillNames(defs)}}
 	for _, v := range defs {
 		if kind := capabilityType(v.Kind); kind != nil {
 			kind.resolve(&caps, v, v.exclusion(workspaceScope(ctx).label, req.Profile != nil, pins) == "")
 		}
+	}
+	lead.DisabledBuiltins = map[string]bool{}
+	for name, allowed := range caps.builtins {
+		lead.DisabledBuiltins[name] = !allowed
+	}
+	lead.CheckBuiltin = func(callCtx context.Context, name string) bool { return st.builtinAllowed(callCtx, name, custom, pins) }
+	caps.applyGuidance(req)
+	// A matching definition can supply private context even on the default lead.
+	if rec, _ := ctx.Value(contextInspectorKey{}).(*runAuditRecorder); rec != nil && len(caps.instructions)+len(caps.knowledge) != 0 {
+		rec.mu.Lock()
+		rec.audit.Inputs.Supplied = true
+		rec.mu.Unlock()
 	}
 	if req.Profile != nil {
 		req.Profile.Skills = slices.DeleteFunc(slices.Clone(req.Profile.Skills), caps.skills.hidden)
@@ -143,7 +156,7 @@ func (r leadRunner) attachExtensions(ctx context.Context, lead *gjagent.Lead, re
 		thread, err := s.ownedThreadStoreRow(ctx, ref.threadID)
 		owner, _ := artifactUserID(ctx)
 		st.botID = stringMapValue(thread, "profile")
-		if err != nil || !matchesThreadOwner(thread, owner, workAccountID(ctx)) || threadHasSource(thread) || stringMapValue(thread, "channel") != "web" || req.Profile == nil && stringMapValue(thread, "profile") != "" {
+		if err != nil || !matchesThreadOwner(thread, owner, workAccountID(ctx)) || threadHasSource(thread) || stringMapValue(thread, "channel") != "web" || !custom && stringMapValue(thread, "profile") != "" {
 			return nil
 		}
 	}
@@ -151,6 +164,9 @@ func (r leadRunner) attachExtensions(ctx context.Context, lead *gjagent.Lead, re
 		g, err := st.grant(ctx, &v)
 		if err != nil || len(v.Tools) == 0 {
 			continue
+		}
+		if access != connectorWebChat || r.conf.ReadOnly {
+			v.writesDisabled = true
 		}
 		lead.Connectors = append(lead.Connectors, st.tools(connectorHTTP, v, g)...)
 	}
@@ -170,6 +186,18 @@ func (st extensionStore) tools(c *http.Client, v extensionView, g connectorGrant
 		// Opaque IDs prevent remote names from colliding with built-ins or
 		// becoming executable JS. Keep readable names in the tool description.
 		name := fmt.Sprintf("mcp_%s_%d", hashString(v.ID)[:12], i)
+		if t.Write {
+			if v.WriteMode != "approval" || v.writesDisabled {
+				continue
+			}
+			tools = append(tools, gjagent.ConnectorTool{Name: name, Description: fmt.Sprintf("PROPOSE WRITE for human approval only. %s / %s — %s", v.Name, t.Name, t.Description), Parameters: t.Input,
+				Propose: func(ctx context.Context, args map[string]any) (*gjagent.Approval, error) {
+					mu.Lock()
+					defer mu.Unlock()
+					return st.proposeConnector(ctx, v, g, t, args)
+				}})
+			continue
+		}
 		tools = append(tools, gjagent.ConnectorTool{Name: name, Description: fmt.Sprintf("%s / %s — %s", v.Name, t.Name, t.Description), Parameters: t.Input,
 			Call: func(ctx context.Context, args map[string]any) (any, error) {
 				mu.Lock()

@@ -343,11 +343,13 @@ from the graph as the caller:
 The console manages library skills, memories and agent profiles through
 `gj_artifacts`. Conversations use `gj_thread`, `gj_thread_message` and
 `gj_thread_run`. [Bot capabilities](docs/LEAD-EXTENSIONS.md) let setup admins,
-account admins and individual members choose where a skill or MCP connector
-is available. Members can recommend a definition for account approval.
+account admins and individual members choose which bots receive skills,
+instructions, reference material, built-in tools and MCP connectors. Members can recommend a definition for account approval.
 Account admins can limit access by label. Each user connects by default.
 A definition can instead require an account or setup admin to supply a
-shared connection and choose the permitted read tools. Setup admins can
+shared connection and choose the permitted tools. Connectors start read-only.
+Admins can enable write proposals. The chat owner reviews the destination,
+connection and exact arguments before each external write. Setup admins can
 require approved servers or shared connections. Account admins can narrow
 tool permissions for their account. The console shows effective access,
 connection health and activity for each role.

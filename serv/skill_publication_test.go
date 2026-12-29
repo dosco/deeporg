@@ -17,12 +17,15 @@ import (
 
 	gjagent "github.com/dosco/graphjin/agent/v4"
 	"github.com/dosco/graphjin/core/v4"
+	"github.com/dosco/graphjin/core/v4/featurecap"
 )
 
 func TestWorkspaceSkillPublication(t *testing.T) {
 	_, s := newSQLiteWatchServiceWithOptions(t, 20, func(c *Config) {
 		c.Core.Mode = modeAgentic
 		c.storeSealKey = "extension-test-key"
+		c.Core.System.Capabilities = map[string]bool{featurecap.KeyConnectorWrite: true}
+		c.Agent.WriteApproval = "required"
 		c.Core.SubsPollDuration = 100 * time.Millisecond
 		c.Core.Identity.RoleClaims = []string{"role"}
 		c.Core.Identity.AdminRoles = []string{"admin"}

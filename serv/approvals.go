@@ -680,7 +680,7 @@ func (s *graphjinService) decideApproval(ctx context.Context, id, decision, expe
 	if err != nil {
 		return nil, err
 	}
-	if row == nil || stringMapValue(row, "owner_id") != ownerID || !s.workspaceRowAllowed(ctx, row) {
+	if row == nil || stringMapValue(row, "id") != id || stringMapValue(row, "owner_id") != ownerID || !s.workspaceRowAllowed(ctx, row) {
 		return nil, errApprovalNotFound
 	}
 	if status := approvalStatus(row, time.Now().UTC()); status != approvalStatusPending {
@@ -693,6 +693,9 @@ func (s *graphjinService) decideApproval(ctx context.Context, id, decision, expe
 		approvalHash(stringMapValue(row, "query"), stringMapValue(row, "variables_json"), stringMapValue(row, "namespace"),
 			stringMapValue(row, "owner_id"), stringMapValue(row, "owner_role")) != expectedHash {
 		return nil, errApprovalStale
+	}
+	if strings.HasPrefix(id, connectorApprovalPrefix) {
+		return s.decideConnector(ctx, row, decision)
 	}
 	if decision == "reject" {
 		settled, err := s.settleApproval(ctx, id, approvalStatusRejected, "", "")
@@ -803,7 +806,8 @@ func (s *graphjinService) approvalRow(ctx context.Context, id string) (map[strin
 
 func (s *graphjinService) settleApproval(ctx context.Context, id, status, resultJSON, errText string) (map[string]any, error) {
 	input := map[string]any{"status": status, "decided_at": storeNow()}
-	if s.queuedBackground() && s.threadsEnabled() && !approvalContinuationsInline && status != approvalStatusExpired {
+	bound := strings.HasPrefix(id, connectorApprovalPrefix)
+	if !bound && s.queuedBackground() && s.threadsEnabled() && !approvalContinuationsInline && status != approvalStatusExpired {
 		input["continuation_pending"] = 1
 	}
 	if resultJSON != "" {
@@ -812,9 +816,28 @@ func (s *graphjinService) settleApproval(ctx context.Context, id, status, result
 	if errText != "" {
 		input["error"] = truncateUTF8(errText, 4096)
 	}
-	rows, err := s.internalStoreRows(ctx, s.storeQuery("approvals", approvalStoreFields).Where(gql.Eq("id", id)).Update(input))
+	terms := []gql.Predicate{gql.Eq("id", id)}
+	if bound {
+		prev := "approved"
+		if status == approvalStatusRejected || status == approvalStatusExpired {
+			prev = approvalStatusPending
+		}
+		terms = append(terms, gql.Eq("status", prev))
+	}
+	rows, err := s.internalStoreRows(ctx, s.storeQuery("approvals", approvalStoreFields).Where(terms...).Update(input))
 	if err != nil {
 		return nil, err
+	}
+	// A backend can reselect with the original status predicate after
+	// updating it. Check the settlement token rather than assuming a miss.
+	if len(rows) == 0 && bound {
+		row, err := s.approvalRow(ctx, id)
+		if err != nil {
+			return nil, err
+		}
+		if row != nil && stringMapValue(row, "status") == status && stringMapValue(row, "decided_at") == input["decided_at"] {
+			rows = append(rows, row)
+		}
 	}
 	if len(rows) == 0 {
 		return nil, errApprovalNotFound

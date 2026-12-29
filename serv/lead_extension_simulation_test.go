@@ -39,6 +39,15 @@ func simulateLeadConnector(t *testing.T, s *graphjinService, ctx context.Context
 			calls.Add(1)
 			return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: result}}}, nil, nil
 		})
+	var writes atomic.Int32
+	mcp.AddTool(sdk, &mcp.Tool{Name: "update_case", Description: "Update the queue for a ticket"},
+		func(_ context.Context, _ *mcp.CallToolRequest, in lookup) (*mcp.CallToolResult, any, error) {
+			if in.Queue != "incident" {
+				t.Errorf("unexpected write %q", in.Queue)
+			}
+			writes.Add(1)
+			return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: "Ticket updated."}}}, nil, nil
+		})
 	handler := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return sdk }, nil)
 	var challenge atomic.Value
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -116,9 +125,9 @@ func simulateLeadConnector(t *testing.T, s *graphjinService, ctx context.Context
 	v := list(member).Extensions[0]
 	send(member, extensionCommand{Action: "recommend", ID: v.ID, Version: v.Version}, 204)
 	proposal := list(admin).Reviews[0]
-	send(admin, extensionCommand{Action: "publish", ID: proposal.ID, Version: proposal.Version, Limited: true, Tools: []string{"count_cases"}, LabelIDs: []string{"ops"}, AccessRevision: revision, extensionDefinition: extensionDefinition{Audience: "labels", CredentialScope: "account"}}, 204)
+	send(admin, extensionCommand{Action: "publish", ID: proposal.ID, Version: proposal.Version, Limited: true, Tools: []string{"count_cases", "update_case"}, LabelIDs: []string{"ops"}, AccessRevision: revision, extensionDefinition: extensionDefinition{Audience: "labels", CredentialScope: "account", WriteMode: "approval"}}, 204)
 	v = list(admin).Extensions[0]
-	if v.Rule == nil || !v.Rule.Limited || !slices.Equal(v.Rule.Allowed, []string{"count_cases"}) {
+	if v.Rule == nil || !v.Rule.Limited || !slices.Equal(v.Rule.Allowed, []string{"count_cases", "update_case"}) {
 		t.Fatal("approval lost the tool limit")
 	}
 	if !v.Restricted || v.ConnectionLocked || len(list("member").Extensions) != 0 {
@@ -232,6 +241,43 @@ func simulateLeadConnector(t *testing.T, s *graphjinService, ctx context.Context
 		}
 	}
 	turn(v, true)
+	// The account admin approved the definition. Only the eligible chat owner
+	// can approve an actual call under that shared provider identity.
+	index := slices.Index(v.Available, "update_case")
+	if index < 0 {
+		t.Fatal("write tool missing", v.Available)
+	}
+	send(admin, extensionCommand{Action: "select", ID: v.ID, Version: v.Version, Revision: v.Revision, Tools: []string{"count_cases", "update_case"}}, 204)
+	for _, candidate := range list(admin).Extensions {
+		if candidate.ID == v.ID {
+			v = candidate
+		}
+	}
+	if v.WriteCount != 1 {
+		t.Fatal("write unavailable to connection owner")
+	}
+	tool := fmt.Sprintf("mcp_%s_%d", hashString(v.ID)[:12], index)
+	model := &leadModelClient{responses: []ax.Value{
+		leadCode("console.log(await " + tool + `({queue:"incident"}))`), leadCode(`final("Prepared update")`), leadAnswers("The update is awaiting approval."),
+	}}
+	s.agentClientFactory = func(gjagent.Config) (ax.AIClient, error) { return model, nil }
+	wWrite := post(member, account, "agent", "POST", map[string]string{"thread_id": stringMapValue(thread, "id"), "instruction": "Update the ticket queue to incident."}, 200)
+	var held gjagent.Response
+	if json.Unmarshal(wWrite.Body.Bytes(), &held) != nil || held.Approval == nil || held.Status != gjagent.StatusNeedsApproval || held.Approval.Preview["connection"] != "account" || writes.Load() != 0 || strings.Contains(wWrite.Body.String(), providerToken) {
+		t.Fatalf("expected a pending shared write, got %s %q, calls=%d", held.Status, held.Answer, writes.Load())
+	}
+	approvalPath := "agent/approvals/" + held.Approval.ID
+	choice := map[string]string{"decision": "approve", "hash": held.Approval.Hash}
+	post(admin, account, approvalPath, "POST", choice, 404)
+	post(member, other, approvalPath, "POST", choice, 404)
+	if writes.Load() != 0 {
+		t.Fatal("unauthorized shared write")
+	}
+	decided := post(member, account, approvalPath, "POST", choice, 200)
+	var receipt map[string]any
+	if json.Unmarshal(decided.Body.Bytes(), &receipt) != nil || receipt["status"] != "executed" || writes.Load() != 1 {
+		t.Fatal("shared write failed", decided.Body, writes.Load())
+	}
 	disconnect := extensionCommand{Action: "disconnect", ID: v.ID, Version: v.Version, Revision: v.Revision}
 	send(member, disconnect, 403)
 	send(admin, disconnect, 204)

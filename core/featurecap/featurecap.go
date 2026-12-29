@@ -47,6 +47,7 @@ const (
 	KeyRawGraphQLMutate = "raw_graphql.mutate"
 	KeySchemaReload     = "schema.reload"
 	KeySchemaWrite      = "schema.write"
+	KeyConnectorWrite   = "connector.write"
 	KeyDevToolsRead     = "dev_tools.read"
 
 	KeyWorkflowExecute = "execute"
@@ -87,6 +88,7 @@ var definitions = []Definition{
 	def(KindSystem, KeyRawGraphQLMutate, ActionMutate, false, "critical", true, "Execute raw GraphQL mutations through MCP.", mcp(MCPAllowMutations)),
 	def(KindSystem, KeySchemaReload, ActionReload, false, "high", true, "Reload GraphJin schema metadata.", mcp(MCPAllowSchemaReload)),
 	def(KindSystem, KeySchemaWrite, ActionWrite, false, "critical", true, "Write schema changes through GraphJin tools.", mcp(MCPAllowSchemaUpdates)),
+	def(KindSystem, KeyConnectorWrite, ActionExecute, false, "critical", true, "Allow admin-enabled MCP writes after individual human approval."),
 	def(KindSystem, KeyDevToolsRead, ActionRead, false, "medium", false, "Read development and diagnostic tool output.", mcp(MCPAllowDevTools)),
 
 	def(KindWorkflows, KeyWorkflowExecute, ActionExecute, true, "critical", true, "Execute approved workflows."),

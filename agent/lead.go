@@ -155,8 +155,10 @@ type Lead struct {
 	Store LeadStore
 	// FollowUps schedules check-backs in the conversation; nil offers no
 	// follow_up tool.
-	FollowUps  FollowUpScheduler
-	Connectors []ConnectorTool
+	FollowUps        FollowUpScheduler
+	Connectors       []ConnectorTool
+	DisabledBuiltins map[string]bool
+	CheckBuiltin     func(context.Context, string) bool
 
 	config       Config
 	delegate     DelegateFunc
@@ -426,10 +428,10 @@ func (l *Lead) Run(ctx context.Context, req Request) (Response, error) {
 		run.grounding.Add(values...)
 	})...)
 	tools = append(tools, run.connectorTools(ctx)...)
-	if l.Store != nil && !l.config.ReadOnly && !l.config.HeldWritesOnly {
+	if l.Store != nil && !l.config.ReadOnly && !l.config.HeldWritesOnly && !l.DisabledBuiltins[toolRemember] {
 		tools = append(tools, run.rememberTool(ctx))
 	}
-	if l.FollowUps != nil && !l.config.ReadOnly {
+	if l.FollowUps != nil && !l.config.ReadOnly && !l.DisabledBuiltins[toolFollowUp] {
 		tools = append(tools, run.followUpTool(ctx))
 	}
 	gojaRuntime := axgoja.NewRuntime(codeBlockPolicy(turnSeconds))
@@ -583,7 +585,9 @@ func (l *Lead) Run(ctx context.Context, req Request) (Response, error) {
 			Count:   1,
 		})
 	}
-	if approval != nil && resp.Status != StatusBlocked {
+	if approval != nil && approval.Preview["kind"] == "mcp" {
+		resp.Answer = approvalAnswer(approval)
+	} else if approval != nil && resp.Status != StatusBlocked {
 		// The lead's words give the context; the engine's sentence states that
 		// nothing has changed yet, so it is always part of the reply.
 		if sentence := approvalAnswer(approval); !strings.Contains(resp.Answer, sentence) {
@@ -939,6 +943,12 @@ func (r *leadRun) delegatedRefusal(resp Response) *Refusal {
 // user's approval. A reply carries one; any other held write stays pending in
 // the approvals list.
 func (r *leadRun) delegatedApproval() *Approval {
+	r.mu.Lock()
+	pending := r.connectorApproval
+	r.mu.Unlock()
+	if pending != nil {
+		return pending
+	}
 	delegations := r.results()
 	for i := len(delegations) - 1; i >= 0; i-- {
 		if d := delegations[i]; d.err == nil && d.resp.Approval != nil {
@@ -1267,12 +1277,14 @@ type leadRun struct {
 	// loadedSkillText is each loaded skill as the code stages read it. The
 	// reply stage is not given loaded skills by Ax, so a turn whose reply
 	// decides a change hands it these (turnRecord).
-	loadedSkillText   []any
-	connectorEvidence []string
-	actionIndex       int
-	delegations       []leadDelegation
-	grounding         GroundingCorpus
-	figures           figureLedger
+	loadedSkillText    []any
+	connectorEvidence  []string
+	connectorApproval  *Approval
+	proposingConnector bool
+	actionIndex        int
+	delegations        []leadDelegation
+	grounding          GroundingCorpus
+	figures            figureLedger
 	// referents holds back, once per turn, a follow-up question that takes
 	// nothing from the conversation the user points at (lead_referents.go).
 	referents      *leadReferentCheck
@@ -1305,6 +1317,9 @@ func (r *leadRun) askTool(ctx context.Context) ax.Tool {
 // store, as the caller. It is not offered on read-only turns.
 func (r *leadRun) rememberTool(ctx context.Context) ax.Tool {
 	tool := ax.Fn(toolRemember).WithHandler(func(args map[string]ax.Value) (ax.Value, error) {
+		if r.lead.CheckBuiltin != nil && !r.lead.CheckBuiltin(ctx, toolRemember) {
+			return nil, errors.New("memory access changed")
+		}
 		content := strings.TrimSpace(stringValue(normalizeValue(args["content"])))
 		if content == "" {
 			return nil, errors.New("content must state the preference or fact to keep")

@@ -31,3 +31,27 @@ func TestLeadConnectorEvidence(t *testing.T) {
 		t.Fatalf("got %+v err %v calls %d requests %d", resp, err, calls, len(client.requests))
 	}
 }
+
+func TestLeadConnectorWriteIsHeld(t *testing.T) {
+	client := &scriptedLeadClient{responses: []ax.Value{
+		leadCode(`console.log(await mcp_create({title:"Printer"}))`),
+		leadCode(`final("waiting on approval")`),
+		leadReply(StatusAnswered, "I created your ticket."),
+	}}
+	lead := newTestLead(t, Config{}, client, func(context.Context, DelegateRequest) (Response, error) {
+		t.Error("unexpected worker")
+		return Response{}, nil
+	})
+	calls := 0
+	lead.Connectors = []ConnectorTool{{Name: "mcp_create", Description: "PROPOSE WRITE", Parameters: map[string]any{"type": "object", "properties": map[string]any{"title": map[string]any{"type": "string"}}}, Propose: func(ctx context.Context, args map[string]any) (*Approval, error) {
+		calls++
+		if args["title"] != "Printer" {
+			t.Error(args)
+		}
+		return &Approval{ID: "apr_mcp_one", Hash: "pin", Summary: "Create ticket", Preview: map[string]any{"kind": "mcp"}}, nil
+	}}}
+	resp, err := lead.Run(context.Background(), Request{Instruction: "Create a ticket titled Printer."})
+	if err != nil || resp.Status != StatusNeedsApproval || resp.Approval == nil || resp.Approval.ID != "apr_mcp_one" || resp.Answer != approvalAnswer(resp.Approval) || calls != 1 || !resp.ConnectorContext {
+		t.Fatalf("reply %+v %v", resp, err)
+	}
+}
