@@ -25,6 +25,7 @@ type accessItem struct {
 	CredentialScope string `json:"credential_scope,omitempty"`
 	Reason          string `json:"reason,omitempty"`
 	Health          string `json:"health,omitempty"`
+	WriteCount      int    `json:"write_count,omitempty"`
 	ToolCount       int    `json:"tool_count,omitempty"`
 }
 
@@ -112,7 +113,7 @@ func (s *graphjinService) serveEffectiveAccess(ctx context.Context, w http.Respo
 			Reason: v.exclusion(label, custom, profile.ExtensionIDs),
 		}
 		if item.Reason == "" && v.Kind == "mcp" {
-			item.ToolCount, item.Reason, item.Health = st.connectionAccess(ctx, v, editable, s.conf().Agent.HeldWritesOnly)
+			item.ToolCount, item.WriteCount, item.Reason, item.Health = st.connectionAccess(ctx, v, editable, s.conf().Agent.HeldWritesOnly)
 		}
 		preview.Items = append(preview.Items, item)
 	}
@@ -150,28 +151,28 @@ func (s *graphjinService) serveEffectiveAccess(ctx context.Context, w http.Respo
 	writeJSONStatus(w, 200, preview)
 }
 
-func (st extensionStore) connectionAccess(ctx context.Context, v extensionView, editable []string, heldWritesOnly bool) (int, string, string) {
+func (st extensionStore) connectionAccess(ctx context.Context, v extensionView, editable []string, heldWritesOnly bool) (int, int, string, string) {
 	if st.key == "" || heldWritesOnly {
-		return 0, "unavailable", ""
+		return 0, 0, "unavailable", ""
 	}
 	g, err := st.grant(ctx, &v)
 	switch {
 	case err != nil:
-		return 0, "unavailable", ""
+		return 0, 0, "unavailable", ""
 	case len(v.Tools) > 0:
 		if v.CredentialScope != "installation" {
 			if h, err := st.health(ctx, v, g); err == nil && h != nil {
-				return len(v.Tools), "", h.Status
+				return v.ToolCount, v.WriteCount, "", h.Status
 			}
 		}
-		return len(v.Tools), "", ""
+		return v.ToolCount, v.WriteCount, "", ""
 	case len(g.Tools) > 0:
-		return 0, "tools_blocked", ""
+		return 0, 0, "tools_blocked", ""
 	case !v.canConnect(ctx, st, editable):
-		return 0, "waiting_admin", ""
+		return 0, 0, "waiting_admin", ""
 	case v.Revision == "":
-		return 0, "connect", ""
+		return 0, 0, "connect", ""
 	default:
-		return 0, "choose_tools", ""
+		return 0, 0, "choose_tools", ""
 	}
 }

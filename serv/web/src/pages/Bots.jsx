@@ -215,7 +215,7 @@ function BotDirectory({ account, identityKey, userId, managed }) {
         {panel && <SheetContent className="w-[min(94vw,37rem)] overflow-y-auto px-5 pb-0 sm:px-7">
           <SheetHeader className="mb-6 pr-10">
             <SheetTitle>{panel.mode === "access" ? "Effective access" : panel.mode === "extensions" ? "Capabilities" : titles[panel.mode] || active?.name || "Bot"}</SheetTitle>
-            {panel.mode === "access" ? <SheetDescription className="sr-only">Check which skills and connectors you can use with a bot.</SheetDescription> : <SheetDescription className={active?.id ? "" : "sr-only"}>
+            {panel.mode === "access" ? <SheetDescription className="sr-only">Check which capabilities you can use with a bot.</SheetDescription> : <SheetDescription className={active?.id ? "" : "sr-only"}>
               {active?.id ? (panel.mode === "details" && active.description ? active.description + " · " : "") + "Revision " + active.revision : panel.mode === "extensions" ? "Check access, manage connections and review recommendations." : "Configure this bot"}
             </SheetDescription>}
           </SheetHeader>

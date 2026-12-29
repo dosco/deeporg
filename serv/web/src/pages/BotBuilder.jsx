@@ -1,5 +1,5 @@
 import React from "react";
-import { botExtensionSummary } from "./extensionAccess";
+import { botExtensionSummary, capabilityTitle } from "./extensionAccess";
 import { useMutation } from "@/lib/query";
 import { Plus, X } from "@/components/icons";
 import { Button } from "@/components/ui/button";
@@ -107,18 +107,18 @@ export default function BotBuilder({ bot, extensions = [], mode, correction, ski
           <legend className="mb-2 font-medium">Capabilities for this bot</legend>
           {!!automatic.length && <div className="grid gap-1 text-muted-foreground">
             <p>Included automatically for eligible users</p>
-            {automatic.map((item) => <p key={item.id}>{item.name} · {botExtensionSummary(item)}</p>)}
+            {automatic.map((item) => <p key={item.id}>{capabilityTitle(item)} · {botExtensionSummary(item)}</p>)}
           </div>}
           {choices.map((item) => <label key={item.id} className="flex items-center gap-2">
             <input type="checkbox" checked={draft.extension_ids.includes(item.id)}
               disabled={draft.extension_ids.length >= 8 && !draft.extension_ids.includes(item.id)}
               onChange={(event) => update("extension_ids", event.target.checked ? [...draft.extension_ids, item.id] : draft.extension_ids.filter((id) => id !== item.id))} />
-            <span>{item.name} · {botExtensionSummary(item)}</span>
+            <span>{capabilityTitle(item)} · {botExtensionSummary(item)}</span>
           </label>)}
           {unavailable.map((id) => {
             const item = extensions.find((entry) => entry.id === id && !entry.restricted && entry.blocked);
             return <div key={id} className="grid gap-1">
-              {item && <p className="text-warning">{item.name} · {botExtensionSummary(item)}</p>}
+              {item && <p className="text-warning">{capabilityTitle(item)} · {botExtensionSummary(item)}</p>}
               <Button type="button" variant="outline" onClick={() => update("extension_ids", draft.extension_ids.filter((entry) => id !== entry))}>Remove unavailable capability</Button>
             </div>;
           })}

@@ -75,6 +75,15 @@ func (st extensionStore) readAudience(ctx context.Context, db accessQueryer, acc
 // Only an account manager chooses labels, including when accepting a
 // member's recommendation. Updates that omit the audience preserve it.
 func (v *extensionView) setPolicy(in extensionCommand) error {
+	if in.WriteMode != "" {
+		if v.Kind != "mcp" || v.Scope == "personal" || (in.WriteMode != "approval" && in.WriteMode != "read") {
+			return errSkillAudience
+		}
+		v.WriteMode = in.WriteMode
+		if v.WriteMode == "read" {
+			v.WriteMode = ""
+		}
+	}
 	if in.CredentialScope != "" {
 		v.CredentialScope = in.CredentialScope
 	}

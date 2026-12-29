@@ -258,7 +258,11 @@ func (s *graphjinService) nativeReviewDecision(ctx context.Context, ns string, c
 		if e != nil {
 			return nil, e
 		}
-		result = map[string]any{"status": row["status"], "outcome": row["outcome"]}
+		out := map[string]any{"status": row["status"], "outcome": row["outcome"]}
+		if strings.HasPrefix(stringMapValue(row, "id"), connectorApprovalPrefix) {
+			out["error"] = row["error"]
+		}
+		result = out
 	case "metric":
 		review := r["detail"].(metricReview)
 		if cmd.Action == "preview_review" || cmd.Action == "endorse" {

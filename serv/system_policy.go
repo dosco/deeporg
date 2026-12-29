@@ -7,10 +7,11 @@ import (
 )
 
 const (
-	systemActionRead   = "read"
-	systemActionInsert = "insert"
-	systemActionUpdate = "update"
-	systemActionDelete = "delete"
+	systemActionConnectorWrite = "connector_write"
+	systemActionRead           = "read"
+	systemActionInsert         = "insert"
+	systemActionUpdate         = "update"
+	systemActionDelete         = "delete"
 )
 
 // systemRootActionEnabled is the single feature gate for every built-in root.
@@ -77,6 +78,11 @@ func systemRootActionEnabled(conf *Config, root, action string) bool {
 		// Written only by agent turns.
 		return action == systemActionRead && configThreadsEnabled(conf)
 	case approvalsRootTable:
+		if action == systemActionConnectorWrite {
+			// Outbound writes are independent of incoming raw GraphQL mutations.
+			return system(featurecap.KeyConnectorWrite) && !conf.Agent.ReadOnly && !conf.Agent.HeldWritesOnly &&
+				configApprovalsEnabled(conf) && !conf.artifactSourceReadOnly()
+		}
 		// Created only by the agent; a person reads and decides them.
 		if !configApprovalsEnabled(conf) {
 			return false

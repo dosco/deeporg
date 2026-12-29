@@ -41,6 +41,8 @@ export function ApprovalCard({ approval, account, onDecided, onDecision }) {
 
   const pending = state.status === "pending";
   const preview = approval.preview || {};
+  const external = preview.kind === "mcp";
+  const identity = { installation: "Shared across all accounts", account: "Shared in this account", personal: "Your own connection" }[preview.connection];
   const sample = Array.isArray(preview.sample) ? preview.sample.slice(0, 3) : [];
   const configChanges = preview.kind === "config" && Array.isArray(preview.change_summary)
     ? preview.change_summary.filter((change) => typeof change === "string")
@@ -50,7 +52,7 @@ export function ApprovalCard({ approval, account, onDecided, onDecision }) {
       <div className="min-w-0">
         <p className="font-semibold first-letter:uppercase">{approval.summary || "Change awaiting approval"}</p>
         <p className="mt-1 text-xs leading-5 text-muted-foreground">
-          {preview.kind === "config"
+          {external ? "This sends a write to an external service. Check the destination, identity and arguments. The change may be irreversible." : preview.kind === "config"
             ? "A configuration change, checked but not applied. Only an admin can approve it."
             : preview.available
               ? `A trial run found ${preview.rows ?? 0} ${preview.rows === 1 ? "row" : "rows"} this would change.`
@@ -72,13 +74,21 @@ export function ApprovalCard({ approval, account, onDecided, onDecision }) {
           ))}
         </div>
       )}
-      <GraphQLBlock value={approval.query} />
+      {external ? <div className="grid min-w-0 gap-2 break-words">
+        <dl className="grid grid-cols-[6rem_minmax(0,1fr)] gap-2">
+          <dt>Server</dt><dd className="break-all">{preview.server}</dd>
+          <dt>Connection</dt><dd>{identity}</dd>
+          <dt>Tool</dt><dd className="font-mono">{preview.tool}</dd>
+        </dl>
+        <p className="font-medium">Exact arguments</p>
+        <pre dir="ltr" className="max-h-72 overflow-auto whitespace-pre-wrap break-all rounded-lg bg-muted p-3">{preview.arguments?.replace(/[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, (char) => "\\u" + char.charCodeAt(0).toString(16).padStart(4, "0"))}</pre>
+      </div> : <GraphQLBlock value={approval.query} />}
       {pending ? (
         <div className="flex flex-wrap items-center gap-3">
           <div className="split-pill">
             <button type="button" className="font-semibold text-brand" disabled={Boolean(deciding)} onClick={() => decide("approve")}>
               <Check aria-hidden="true" className="size-4" />
-              {deciding === "approve" ? "Applying…" : "Approve"}
+              {deciding === "approve" ? "Applying…" : external ? "Approve and send" : "Approve"}
             </button>
             <button type="button" disabled={Boolean(deciding)} onClick={() => decide("reject")}>
               <X aria-hidden="true" className="size-4" />
@@ -89,7 +99,7 @@ export function ApprovalCard({ approval, account, onDecided, onDecision }) {
         </div>
       ) : (
         <p className={cn("text-xs", state.status === "executed" ? "text-success" : state.status === "failed" ? "text-destructive" : "text-muted-foreground")}>
-          {approvalOutcome(state)}
+          {external && state.status === "failed" ? state.error || "Check the provider before retrying." : external && state.status === "approved" ? "Approved. Check the provider if the result is unknown." : approvalOutcome(state)}
         </p>
       )}
       {pending && state.error && <p className="text-xs text-destructive">{state.error}</p>}

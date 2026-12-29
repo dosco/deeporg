@@ -123,7 +123,7 @@ func (st extensionStore) health(ctx context.Context, v extensionView, g connecto
 	}
 	h := &connectorHealth{Status: "unchecked"}
 	for _, e := range events {
-		if e.Action != "call" && e.Action != "check" && e.Action != "connect" && e.Action != "exchange" {
+		if e.Action != "call" && e.Action != "write" && e.Action != "check" && e.Action != "connect" && e.Action != "exchange" {
 			continue
 		}
 		if h.Checked == "" {
@@ -132,7 +132,7 @@ func (st extensionStore) health(ctx context.Context, v extensionView, g connecto
 				h.Status = "healthy"
 			}
 		}
-		if e.Action == "call" && e.Outcome == "healthy" {
+		if (e.Action == "call" || e.Action == "write") && e.Outcome == "healthy" {
 			h.LastSuccess = e.At
 			break
 		}

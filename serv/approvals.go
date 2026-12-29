@@ -743,6 +743,9 @@ func (s *graphjinService) decideApproval(ctx context.Context, id, decision, expe
 			stringMapValue(row, "owner_id"), stringMapValue(row, "owner_role")) != expectedHash {
 		return nil, errApprovalStale
 	}
+	if strings.HasPrefix(id, connectorApprovalPrefix) {
+		return s.decideConnector(ctx, row, decision)
+	}
 	if strings.HasPrefix(id, documentApprovalPrefix) && (!s.approvalsEnabled() || isAgentCaller(ctx) || !s.nativeSystemRootAccess(ctx, approvalsRootTable, systemActionUpdate)) {
 		return nil, errApprovalNotFound
 	}
@@ -862,7 +865,8 @@ func (s *graphjinService) approvalRow(ctx context.Context, id string) (map[strin
 
 func (s *graphjinService) settleApproval(ctx context.Context, id, status, resultJSON, errText string) (map[string]any, error) {
 	input := map[string]any{"status": status, "decided_at": storeNow()}
-	if !strings.HasPrefix(id, documentApprovalPrefix) && s.queuedBackground() && s.threadsEnabled() && !approvalContinuationsInline && status != approvalStatusExpired {
+	bound := strings.HasPrefix(id, documentApprovalPrefix) || strings.HasPrefix(id, connectorApprovalPrefix)
+	if !bound && s.queuedBackground() && s.threadsEnabled() && !approvalContinuationsInline && status != approvalStatusExpired {
 		input["continuation_pending"] = 1
 	}
 	if resultJSON != "" {
@@ -872,7 +876,7 @@ func (s *graphjinService) settleApproval(ctx context.Context, id, status, result
 		input["error"] = truncateUTF8(errText, 4096)
 	}
 	terms := []gql.Predicate{gql.Eq("id", id)}
-	if strings.HasPrefix(id, documentApprovalPrefix) {
+	if bound {
 		prev := "approved"
 		if status == approvalStatusRejected || status == approvalStatusExpired {
 			prev = approvalStatusPending
@@ -885,7 +889,7 @@ func (s *graphjinService) settleApproval(ctx context.Context, id, status, result
 	}
 	// A backend can reselect with the original status predicate after
 	// updating it. Check the settlement token rather than assuming a miss.
-	if len(rows) == 0 && strings.HasPrefix(id, documentApprovalPrefix) {
+	if len(rows) == 0 && bound {
 		row, err := s.approvalRow(ctx, id)
 		if err != nil {
 			return nil, err
