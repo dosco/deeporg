@@ -1,4 +1,5 @@
 import React from "react";
+import { Select } from "@/components/ui/select";
 import { botExtensionSummary, capabilityTitle } from "./extensionAccess";
 import { useMutation, useQuery } from "@/lib/query";
 import { Button } from "@/components/ui/button";
@@ -91,10 +92,10 @@ function MemorySettings({ account, identityKey, bot, settings, save }) {
   return (
     <fieldset className="grid gap-2" disabled={save.isPending}>
       <label className="grid gap-2 font-medium">Memory for my chats with {bot.name}
-        <select className="w-full min-w-0 rounded-lg border border-border bg-background p-2 font-normal"
+        <Select className="w-full"
           value={mode} onChange={(event) => setMode(event.target.value)}>
           {Object.entries(memoryModes).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-        </select>
+        </Select>
       </label>
       <p className="text-muted-foreground">{mode === "off" ? "Stops recall and saving. Existing notes and chat history remain." :
         "Only you control this setting. New notes stay private to this bot. Personal memories are read-only in chat and stay out of routines."}</p>

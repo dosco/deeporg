@@ -34,7 +34,7 @@ export const workspaceDefinitions = {
     tone: "warm",
     defaultPath: "/user/agent",
     items: [
-      { path: "/user/agent", label: "Agent", layout: "canvas", icon: Bot, tone: "warm" },
+      { path: "/user/agent", label: "Agent", section: "Workspace", layout: "canvas", icon: Bot, tone: "warm" },
       { path: "/user/documents", label: "Documents", layout: "canvas", icon: BookOpenText, tone: "teal" },
       { path: "/user/demo", label: "SaaS Ops walkthrough", layout: "collection", icon: GraduationCap, tone: "teal", requiresMRRGuide: true },
       // Shown only when the server offers notifications to this viewer.
@@ -42,7 +42,7 @@ export const workspaceDefinitions = {
       { path: "/user/tasks", label: "Tasks", layout: "collection", icon: ListTodo, tone: "teal" },
       { path: "/user/watches", label: "Watches", layout: "collection", icon: Radar, tone: "blue" },
       { path: "/user/artifacts", label: "Artifacts", layout: "collection", icon: FileCheck2, tone: "violet" },
-      { path: "/user/context", label: "Operating context", layout: "collection", icon: Settings2, tone: "teal" },
+      { path: "/user/context", label: "Operating context", section: "Agent tools", layout: "collection", icon: Settings2, tone: "teal" },
       { path: "/user/memory", label: "Memory", layout: "collection", icon: Brain, tone: "amber" },
       { path: "/user/bots", label: "Bots", layout: "collection", icon: Users, tone: "blue" },
       { path: "/user/skills", label: "Skills", layout: "collection", icon: BookOpenText, tone: "blue" },

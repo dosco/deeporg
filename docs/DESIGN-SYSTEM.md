@@ -25,6 +25,47 @@ inset. Open lists can sit directly under search. Use `ui-list` inside a panel, a
 `ui-metrics` for a strip of related figures. Standalone forms use `ui-standalone`.
 Chat and Workbench own their scroll areas and reserve space for the mobile bars.
 
+## Console navigation
+
+The [console header](../serv/web/src/components/Layout/Header.jsx) becomes a full-height
+sidebar on desktop. Leave most of its height for destinations and the current page's
+list. The account switcher and collapse button share the logo row. Search sits
+directly below. The theme button shares the profile row, and the profile panel
+offers direct access to all three themes.
+
+- Keep destination names visible in the expanded sidebar. Use icons for familiar
+  utility actions. Give each one an accessible name and a tooltip that also works
+  on keyboard focus. Make the current account and theme available without relying on hover.
+- Group related links under short headings. Hide the workspace switch when only
+  one workspace is available. Use [the workspace registry](../serv/web/src/app/workspaces.js)
+  for labels, icons, tones and visibility so search and navigation agree.
+- Use a subtle neutral fill and stronger text for the current destination. Keep
+  hover lighter and keyboard focus distinct. Keep the middle list scrollable so
+  the profile remains reachable on short screens.
+- On phones, keep the main destinations stable and put the rest in More. Verify
+  that a saved desktop collapse preference leaves the mobile controls usable.
+
+## Dropdowns
+
+Use [Select](../serv/web/src/components/ui/select.jsx) for single-choice dropdowns.
+It keeps the native keyboard and touch picker. The shared component hides the
+browser arrow, reserves 36px at the end of the field and places a 16px chevron
+12px from the edge. The icon lets clicks pass through to the field.
+
+```jsx
+import { Select } from "@/components/ui/select";
+
+<Select aria-label="Sort documents" value={sort} onChange={event => setSort(event.target.value)}>
+  <option value="Recent">Recent</option>
+  <option value="Title">Title A–Z</option>
+</Select>
+```
+
+Use `compact` in dense toolbars. Put layout classes such as `w-full` or `max-w-sm`
+on the wrapper through `className`. Leave arrow positioning and end padding to
+the component. Check the longest option at a narrow width, including focus and
+disabled states. Keep the chevron visible when the text truncates.
+
 ## Make the next action clear
 
 - Put the current destination and the action that applies to it together. Mark the

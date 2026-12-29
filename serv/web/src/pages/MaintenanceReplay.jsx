@@ -1,4 +1,5 @@
 import React from "react";
+import { Select } from "@/components/ui/select";
 import { History } from "@/components/icons";
 import { Button } from "@/components/ui/button";
 import { requestDocument } from "../services/agent";
@@ -155,13 +156,13 @@ export function MaintenanceReplay({report, page, rule, expected, rolling, timezo
       <p className="text-xs text-muted-foreground">Test the rule against saved data. Each example starts at revision {page.head}. Replay leaves your document, schedule and approvals unchanged.</p>
       {rolling ? <p className="text-xs">Each report uses its recorded preceding period in {timezone}.</p> : base &&
         <label className="grid min-w-0 gap-1 text-xs">Replay baseline
-          <select className="w-full min-w-0 rounded border border-border bg-background px-2 py-1.5" value={base.id} onChange={e=>{
+          <Select compact className="w-full" value={base.id} onChange={e=>{
             const baseline=options.find(r=>r.id===e.target.value);
             setBase(baseline);
             setChosen(reports.filter(r=>later(r,baseline)).slice(0,8));
           }}>
             {options.map(r=><option key={r.id} value={r.id}>{label(r)}{r.id===report.capture ? " · This report" : ""}</option>)}
-          </select>
+          </Select>
         </label>}
       {base && base.id!==report.capture && <p className="text-xs text-muted-foreground">This baseline is for replay only. The schedule uses the report you opened.</p>}
       <div className="grid gap-1">

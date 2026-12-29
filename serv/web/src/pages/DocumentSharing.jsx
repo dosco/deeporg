@@ -1,4 +1,5 @@
 import React from "react";
+import { Select } from "@/components/ui/select";
 import { Share2 } from "@/components/icons";
 import { Button } from "@/components/ui/button";
 import { requestDocument } from "../services/agent";
@@ -65,9 +66,9 @@ export function DocumentSharing({ doc, capture, onFailure, disabled, onLive, wor
           <input className={field} value={recipient} maxLength={254} required onChange={event => setRecipient(event.target.value)} />
         </label>
         {!capture && <label className="grid gap-1">Access
-          <select className={field} value={role} onChange={event => setRole(event.target.value)}>
+          <Select compact value={role} onChange={event => setRole(event.target.value)}>
             <option value="viewer">Viewer</option><option value="editor">Editor</option>
-          </select>
+          </Select>
         </label>}
         <Button type="submit" size="sm" disabled={!recipient.trim()}>Grant access</Button>
       </fieldset>

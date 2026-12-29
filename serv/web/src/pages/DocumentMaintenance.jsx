@@ -1,4 +1,5 @@
 import React from "react";
+import { Select } from "@/components/ui/select";
 import { Bot, Save } from "@/components/icons";
 import { Button } from "@/components/ui/button";
 
@@ -25,25 +26,25 @@ export function DocumentMaintenance({workspace, doc, initial, canReview, disable
       {bytes(policy.purpose.trim())>512 && <p role="alert">Shorten the purpose to 512 bytes.</p>}
       <p className="text-xs text-muted-foreground">The purpose guides the agent. The settings below determine what it can change.</p>
       <label className="grid gap-1">Refresh reports
-        <select className={field} value={policy.refresh} onChange={e => set({refresh:e.target.value})}>
+        <Select compact value={policy.refresh} onChange={e => set({refresh:e.target.value})}>
           <option value="manual">Manually only</option>
           <option value="chat">Manually or in chat</option>
           <option value="scheduled">Also allow confirmed schedules</option>
-        </select>
+        </Select>
       </label>
       <label className="grid gap-1">Agent edits
-        <select className={field} value={policy.edits} onChange={e => set({edits:e.target.value})}>
+        <Select compact value={policy.edits} onChange={e => set({edits:e.target.value})}>
           <option value="disabled">Off</option>
           <option value="review" disabled={!canReview}>Require my approval before saving</option>
           <option value="direct">Apply directly for members who can edit</option>
-        </select>
+        </Select>
       </label>
       {!canReview && <p className="text-xs text-muted-foreground">Approval requires access to write approvals on this account.</p>}
       <label className="grid gap-1">Automatic checkpoints
-        <select className={field} value={policy.checkpoints} onChange={e => set({checkpoints:e.target.value})}>
+        <Select compact value={policy.checkpoints} onChange={e => set({checkpoints:e.target.value})}>
           <option value="on_change">When results, periods or checks change</option>
           <option value="always">Every refresh</option>
-        </select>
+        </Select>
       </label>
       {policy.checkpoints==="on_change" && <p className="text-xs text-muted-foreground">Unchanged scheduled reports skip alerts and recipient copies. You can always save a report manually.</p>}
       <fieldset className="grid min-w-0 gap-2">

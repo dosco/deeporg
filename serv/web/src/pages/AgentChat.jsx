@@ -1,4 +1,5 @@
 import React from "react";
+import { Select } from "@/components/ui/select";
 import { ChatCapabilities, ConnectionCard, CapabilitySummary, connectorLabel, useChatConnection } from "./ChatCapabilities";
 import { ShareThread, SharedThread } from "./SharedThread";
 import { ChatReview, useReviews } from "./Reviews";
@@ -776,7 +777,7 @@ const OperatorChat = ({ identityKey }) => {
             <div className="flex shrink-0 items-center gap-2">
               {status?.documents_enabled && <Button type="button" variant="ghost" size="sm" onClick={() => setDocumentRef({})}>Documents</Button>}
               {canChooseBot && (
-                <select aria-label="Conversation bot" className="max-w-28 truncate rounded-md border border-border bg-background px-2 py-1.5 text-xs sm:max-w-44"
+                <Select aria-label="Conversation bot" compact className="max-w-28 sm:max-w-44 [&>select]:text-xs"
                   value={botChoice} disabled={pending || changeProfile.isPending || Boolean(activeThread?.active_run_id) || profilesQuery.isPending}
                   onChange={(event) => {
                     const profile = event.target.value;
@@ -792,7 +793,7 @@ const OperatorChat = ({ identityKey }) => {
                   <option value="">Primary bot</option>
                   {botChoice && !activeProfile && <option value={botChoice}>Bot unavailable</option>}
                   {profiles.map((profile) => <option key={profile.id} value={profile.id}>{profile.name}</option>)}
-                </select>
+                </Select>
               )}
               {threadsEnabled && !railSlot && (
                 <Sheet open={chatsOpen} onOpenChange={setChatsOpen}>

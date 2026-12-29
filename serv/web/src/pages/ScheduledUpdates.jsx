@@ -1,4 +1,5 @@
 import React from "react";
+import { Select } from "@/components/ui/select";
 import { Button } from "@/components/ui/button";
 
 const field = "min-w-0 rounded-md border border-border bg-background px-2 py-1.5 text-sm";
@@ -52,18 +53,18 @@ export function ScheduledUpdates({updates,blocks,policy,decision,disabled,onChan
       const current = blocks.find(b=>b.id===block)?.sheet?.cells?.[cell];
       return <div key={i} className="flex min-w-0 flex-wrap items-end gap-2 border-t border-border pt-2">
         <label className="grid min-w-0 grow basis-36 gap-1">Spreadsheet
-          <select className={field} value={block} onChange={e=>change(i,{block:e.target.value})}>
+          <Select compact value={block} onChange={e=>change(i,{block:e.target.value})}>
             {sheets.map(b=><option key={b.id} value={b.id}>{b.title || b.id}</option>)}
-          </select>
+          </Select>
         </label>
         <label className="grid gap-1">Cell
           <input className={field+" w-20 uppercase"} placeholder="A1" autoComplete="off" maxLength={4} value={cell}
             onChange={e=>change(i,{cell:e.target.value.trim().toUpperCase()})}/>
         </label>
         <label className="grid min-w-0 gap-1">Write
-          <select className={field} value={value} onChange={e=>change(i,{value:e.target.value})}>
+          <Select compact value={value} onChange={e=>change(i,{value:e.target.value})}>
             {Object.entries(values).map(([key,name])=><option key={key} value={key}>{name}</option>)}
-          </select>
+          </Select>
         </label>
         <Button type="button" variant="ghost" size="sm" aria-label={"Remove cell "+cell}
           onClick={()=>onChange(updates.filter((_,index)=>index!==i))}>Remove</Button>

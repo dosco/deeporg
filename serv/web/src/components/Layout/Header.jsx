@@ -10,7 +10,6 @@ import {
   operatorIdentityKey,
   useOperatorIdentity,
 } from "@/services/identity";
-import { Button } from "@/components/ui/button";
 import { CommandDialog } from "@/components/ui/command";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
 import { Tooltip } from "@/components/ui/tooltip";
@@ -164,11 +163,9 @@ const Header = () => {
   // One rail serves every width: a top bar with a bottom tab bar on phones,
   // and a labelled rail from md up. Each view keeps its own icon and colour,
   // so the rail, the search palette and the page header agree.
-  const cycleTheme = () => {
-    const order = themeOptions.map((option) => option.value);
-    setTheme(order[(order.indexOf(theme) + 1) % order.length]);
-  };
   const currentTheme = themeOptions.find((option) => option.value === theme) || themeOptions[0];
+  const nextTheme = themeOptions[(themeOptions.indexOf(currentTheme) + 1) % themeOptions.length];
+  const themeHint = `${currentTheme.label} theme · Switch to ${nextTheme.label.toLowerCase()}`;
   const hideWhenFolded = collapsed ? "md:sr-only" : "";
 
   return (
@@ -176,52 +173,76 @@ const Header = () => {
       data-collapsed={collapsed ? "true" : undefined}
       className={cn(
         "sticky top-0 z-40 flex h-16 min-w-0 shrink-0 items-center gap-2 bg-card px-(--gutter) transition-[width] duration-200 max-md:border-b",
-        "md:flex-col md:items-stretch md:gap-0 md:self-start md:overflow-y-auto md:overscroll-contain md:py-4",
-        location.pathname === "/user/documents" ? "md:h-dvh" : "md:top-4 md:my-4 md:ml-4 md:h-[calc(100dvh-2rem)] md:soft-card",
-        collapsed ? "md:w-16 md:px-3" : "md:w-56 md:px-3 xl:w-60"
+        "md:h-dvh md:flex-col md:items-stretch md:gap-0 md:self-start md:overflow-y-auto md:overscroll-contain md:border-r md:border-foreground/8 md:bg-[#f8f8f7] md:px-2 md:py-2 md:dark:bg-card motion-reduce:transition-none",
+        collapsed ? "md:w-14" : "md:w-56 xl:w-60"
       )}
     >
-      <Link
-        to={workspace?.defaultPath || "/user/agent"}
-        className={cn("group flex h-10 shrink-0 items-center gap-2.5", collapsed ? "md:justify-center" : "md:px-2.5")}
-        aria-label="DeepORG console home"
-      >
-        <BrandMark />
-        <span className={cn("font-display text-[1.18rem] font-bold leading-none tracking-[-0.035em]", collapsed && "md:hidden")}>DeepORG</span>
-      </Link>
+      <div className={cn("flex shrink-0 items-center gap-2 md:gap-0", collapsed && "md:flex-col")}>
+        <Link
+          to={workspace?.defaultPath || "/user/agent"}
+          className={cn("flex h-10 shrink-0 items-center gap-2.5 md:px-3.5", !collapsed && "md:mr-auto")}
+          aria-label="DeepORG console home"
+        >
+          <BrandMark />
+          <span className={cn("font-display text-[1.18rem] font-bold leading-none tracking-[-0.035em] md:text-[1.0625rem]", collapsed && "md:hidden")}>DeepORG</span>
+        </Link>
+        <AccountSwitcher />
+        <Tooltip side="right" label={collapsed ? "Expand menu · ⌘\\" : "Collapse menu · ⌘\\"}>
+          <button
+            type="button"
+            onClick={toggleRail}
+            aria-label={collapsed ? "Expand menu" : "Collapse menu"}
+            aria-expanded={!collapsed}
+            className="hidden size-8 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-foreground/5 hover:text-foreground md:flex"
+          >
+            {collapsed ? <PanelLeftOpen className="size-4" /> : <PanelLeftClose className="size-4" />}
+          </button>
+        </Tooltip>
+      </div>
 
-      <AccountSwitcher collapsed={collapsed} />
+      <RailTip collapsed={collapsed && wide} label="Search · ⌘K">
+        <button
+          type="button"
+          onClick={() => setCommandOpen(true)}
+          className={cn(
+            "ml-auto flex min-h-10 shrink-0 items-center gap-2.5 rounded-md p-2 text-sm text-muted-foreground transition-colors hover:bg-foreground/5 hover:text-foreground md:ml-0 md:min-h-8 md:px-2.5 md:py-1",
+            collapsed && "md:justify-center"
+          )}
+          aria-label="Search console" aria-haspopup="dialog" aria-expanded={commandOpen}
+        >
+          <Search className="size-4" aria-hidden="true" />
+          <span className={cn("hidden", !collapsed && "md:inline")}>Search</span>
+          <kbd aria-hidden="true" className={cn("ml-auto hidden font-sans text-xs", !collapsed && "md:inline")}>⌘K</kbd>
+        </button>
+      </RailTip>
 
-      {/* The switch lives in the expanded rail only. Phones and a folded rail
-          leave it out; on a phone it is in the account sheet instead. */}
-      <div role="group" aria-label="Workspace" className={cn("hidden items-center gap-4 md:mt-4 md:shrink-0 md:px-2.5", !collapsed && "md:flex")}>
+      {/* On phones the switch lives in the session sheet. */}
+      {workspaceTabs.length > 1 && !collapsed && (
+        <div role="group" aria-label="Workspace" className="mt-3 hidden shrink-0 gap-0.5 rounded-md bg-foreground/5 p-0.5 md:flex">
           {workspaceTabs.map((item) => {
             const current = item.id === workspaceID;
-            const Icon = item.icon;
             return (
               <button
                 key={item.id}
                 type="button"
-                data-tone={item.tone}
                 aria-current={current ? "page" : undefined}
                 title={item.description}
                 onClick={() => switchWorkspace(item)}
                 className={cn(
-                  "relative flex items-center gap-1.5 py-2 text-xs font-semibold transition-colors",
-                  "after:absolute after:inset-x-0 after:bottom-0 after:h-0.5",
-                  current ? "text-foreground after:bg-brand" : "text-muted-foreground hover:text-foreground after:bg-transparent"
+                  "min-h-7 flex-1 rounded-[6px] text-xs font-medium transition-colors",
+                  current ? "bg-raised text-heading shadow-xs" : "text-muted-foreground hover:text-foreground"
                 )}
               >
-                {Icon && <Icon aria-hidden="true" className={cn("size-3.5", current && "text-[var(--tone)]")} />}
-                <span>{item.label}</span>
+                {item.label}
               </button>
             );
           })}
-      </div>
+        </div>
+      )}
 
       <div className="contents md:-mx-1 md:my-2 md:flex md:min-h-12 md:flex-1 md:flex-col md:overflow-y-auto md:overscroll-contain md:p-1">
         <nav
-          className="fixed inset-x-0 bottom-0 z-40 flex h-(--chrome-bottom) shrink-0 items-stretch gap-1 bg-card p-2 pb-[calc(0.5rem+env(safe-area-inset-bottom))] max-md:border-t md:static md:h-auto md:flex-col md:p-0 md:[@media(max-height:48rem)]:gap-0.5"
+          className="fixed inset-x-0 bottom-0 z-40 flex h-(--chrome-bottom) shrink-0 items-stretch gap-1 bg-card p-2 pb-[calc(0.5rem+env(safe-area-inset-bottom))] max-md:border-t md:static md:h-auto md:flex-col md:gap-0.5 md:bg-transparent md:p-0 md:[@media(max-height:40rem)]:gap-0"
           aria-label={`${workspace?.label || "Console"} workspace`}
         >
           {primaryItems.map((item) => {
@@ -229,36 +250,43 @@ const Header = () => {
             const Icon = item.icon;
             const showCount = item.count === "notifications" && unseenCount > 0;
             return (
-              <RailTip key={item.path} collapsed={collapsed && wide} label={showCount ? `${item.label} · ${unseenCount} unseen` : item.label}>
-              <Link
-                to={item.path}
-                data-tone={item.tone}
-                aria-current={active ? "page" : undefined}
-                className={cn(
-                  "group relative flex min-w-0 flex-1 flex-col items-center justify-center gap-0.5 rounded-xl text-[0.6875rem] font-medium transition-colors hover:text-foreground",
-                  "md:flex-none md:flex-row md:gap-3 md:py-2 md:[@media(max-height:48rem)]:py-1.5 md:text-[0.9375rem]",
-                  collapsed ? "md:mx-auto md:size-10 md:justify-center md:px-0" : "md:justify-start md:px-2.5",
-                  active ? "text-heading bg-[color-mix(in_srgb,var(--tone)_14%,transparent)]" : "text-muted-foreground md:hover:bg-accent"
+              <React.Fragment key={item.path}>
+                {item.section && !collapsed && (
+                  <h2 className="mt-4 mb-1 hidden px-2.5 text-xs font-medium text-[var(--quiet)] first:mt-1 md:block">{item.section}</h2>
                 )}
-              >
-                <span
-                  aria-hidden="true"
-                  className={cn(
-                    "relative grid h-6 w-10 shrink-0 place-items-center rounded-full text-[var(--tone)] transition-[opacity,background-color] md:w-6",
-                    !active && "opacity-80 group-hover:opacity-100"
-                  )}
-                >
-                  {Icon && <Icon className="size-[1.0625rem]" strokeWidth={1.9} />}
-                  {showCount && <span className={cn("absolute -right-1 -top-1 size-2 rounded-full bg-brand ring-2 ring-background", !collapsed && "md:hidden")} />}
-                </span>
-                <span className={cn("max-w-full truncate", hideWhenFolded)}>
-                  {!wide && item.path === "/user/demo" ? <><span aria-hidden="true">Demo</span><span className="sr-only">{item.label}</span></> : item.label}
-                </span>
-                {showCount && (
-                  <span className={cn("ml-auto hidden min-w-5 rounded-full bg-accent px-1.5 text-center font-mono text-[0.6875rem] font-semibold leading-5 text-foreground", collapsed ? "sr-only" : "md:inline")} aria-label={`${unseenCount} unseen`}>{unseenCount}</span>
-                )}
-              </Link>
-              </RailTip>
+                <RailTip collapsed={collapsed && wide} label={showCount ? `${item.label} · ${unseenCount} unseen` : item.label}>
+                  <Link
+                    to={item.path}
+                    data-tone={item.tone}
+                    aria-current={active ? "page" : undefined}
+                    className={cn(
+                      "group relative flex min-w-0 flex-1 flex-col items-center justify-center gap-0.5 rounded-xl text-[0.6875rem] font-medium transition-colors hover:text-foreground",
+                      "md:h-[clamp(1.75rem,4.5dvh,2rem)] md:flex-none md:flex-row md:gap-2.5 md:rounded-[6px] md:text-sm md:pointer-coarse:min-h-11",
+                      collapsed ? "md:mx-auto md:w-10 md:justify-center md:px-0" : "md:justify-start md:px-2.5",
+                      active
+                        ? "text-heading max-md:bg-[color-mix(in_srgb,var(--tone)_14%,transparent)] md:bg-foreground/7 md:font-[550] md:dark:bg-foreground/10"
+                        : "text-muted-foreground md:font-[450] md:text-[light-dark(#5e6061,var(--muted-foreground))] md:hover:bg-foreground/3 md:hover:text-heading"
+                    )}
+                  >
+                    <span
+                      aria-hidden="true"
+                      className={cn(
+                        "relative flex h-6 w-10 shrink-0 items-center justify-center rounded-full text-[var(--tone)] transition-[opacity,background-color] md:size-4",
+                        !active && "opacity-80 group-hover:opacity-100"
+                      )}
+                    >
+                      {Icon && <Icon className="size-[1.0625rem] shrink-0" strokeWidth={1.9} />}
+                      {showCount && <span className={cn("absolute -right-1 -top-1 size-2 rounded-full bg-brand ring-2 ring-background", !collapsed && "md:hidden")} />}
+                    </span>
+                    <span className={cn("max-w-full truncate", hideWhenFolded)}>
+                      {!wide && item.path === "/user/demo" ? <><span aria-hidden="true">Demo</span><span className="sr-only">{item.label}</span></> : item.label}
+                    </span>
+                    {showCount && (
+                      <span className={cn("ml-auto hidden min-w-5 rounded-full bg-accent px-1.5 text-center font-mono text-[0.6875rem] font-semibold leading-5 text-foreground", collapsed ? "sr-only" : "md:inline")} aria-label={`${unseenCount} unseen`}>{unseenCount}</span>
+                    )}
+                  </Link>
+                </RailTip>
+              </React.Fragment>
             );
           })}
           {hasMore && (
@@ -294,74 +322,20 @@ const Header = () => {
         {!collapsed && wide && tall && <RailSlot className="mt-4 hidden shrink-0 border-t pt-3 md:block md:empty:hidden" />}
       </div>
 
-      <div className={cn("ml-auto flex items-center gap-1 shrink-0 md:ml-0 md:mt-auto md:flex-col md:gap-1 md:border-t md:pt-2", collapsed ? "md:items-center" : "md:items-stretch")}>
-        <RailTip collapsed={collapsed && wide} label="Search · ⌘K">
-        <button
-          type="button"
-          onClick={() => setCommandOpen(true)}
-          className={cn("flex min-h-10 items-center gap-3 rounded-xl p-2 text-sm text-muted-foreground transition-colors hover:bg-accent hover:text-foreground", collapsed ? "md:justify-center md:px-3" : "md:px-3.5")}
-          aria-label="Search console" aria-haspopup="dialog" aria-expanded={commandOpen}
-        >
-          <Search className="size-4" aria-hidden="true" />
-          <span className={cn("hidden", !collapsed && "md:inline")}>Search</span>
-          <kbd aria-hidden="true" className={cn("ml-auto hidden font-mono text-[0.6875rem]", !collapsed && "md:inline")}>⌘K</kbd>
-        </button>
-        </RailTip>
-
-        <RailTip collapsed={collapsed && wide} label={collapsed ? "Expand menu · ⌘\\" : ""}>
-        <button
-          type="button"
-          onClick={toggleRail}
-          aria-label={collapsed ? "Expand menu" : "Collapse menu"}
-          aria-expanded={!collapsed}
-          className={cn("hidden min-h-10 items-center gap-3 rounded-xl text-sm text-muted-foreground transition-colors hover:bg-accent hover:text-foreground md:flex", collapsed ? "md:justify-center md:px-3" : "md:px-3.5")}
-        >
-          {collapsed ? <PanelLeftOpen aria-hidden="true" className="size-4" /> : <PanelLeftClose aria-hidden="true" className="size-4" />}
-          <span className={cn(collapsed && "md:hidden")}>Collapse</span>
-          <kbd aria-hidden="true" className={cn("ml-auto font-mono text-[0.6875rem]", collapsed && "md:hidden")}>{"⌘\\"}</kbd>
-        </button>
-        </RailTip>
-
-        {collapsed && (
-          <RailTip collapsed label={`${currentTheme.label} theme`}>
-            <button type="button" onClick={cycleTheme} aria-label={`Theme: ${currentTheme.label}. Change theme`} className="hidden size-10 items-center justify-center rounded-xl text-brand transition-colors hover:bg-accent hover:text-foreground md:flex">
-              <currentTheme.icon aria-hidden="true" className="size-4" />
-            </button>
-          </RailTip>
-        )}
-
-        <div role="radiogroup" aria-label="Appearance" className={cn("hidden items-center gap-1 md:px-1", !collapsed && "md:flex")}>
-          {themeOptions.map(({ value, label, icon: Icon }) => (
-            <button
-              key={value}
-              type="button"
-              role="radio"
-              aria-checked={theme === value}
-              aria-label={`${label} theme`}
-              title={`${label} theme`}
-              onClick={() => setTheme(value)}
-              className={cn(
-                "flex size-9 items-center justify-center rounded-xl transition-colors hover:bg-accent",
-                theme === value ? "bg-accent text-brand" : "text-muted-foreground hover:text-foreground"
-              )}
-            >
-              <Icon aria-hidden="true" className="size-3.5" />
-            </button>
-          ))}
-        </div>
-
+      <div className={cn("flex shrink-0 items-center gap-1 md:mt-auto md:border-t md:border-foreground/10 md:pt-1", collapsed && "md:flex-col-reverse")}>
         <Sheet open={identityOpen} onOpenChange={setIdentityOpen}>
           <SheetTrigger
             type="button"
-            className={cn("group flex min-w-0 items-center gap-2.5 p-1 text-left [&:hover_.identity-name]:text-brand", collapsed ? "md:justify-center md:px-0" : "md:px-1.5")}
+            title={identityLabel}
+            className={cn("flex min-w-0 items-center gap-2 rounded-md p-1 text-left hover:bg-foreground/5", collapsed ? "md:justify-center" : "md:flex-1")}
             aria-label={session.required
               ? (session.signedIn ? `Signed in as ${session.name}` : "Sign in")
               : identityLabel}
           >
             <Avatar label={session.required && !session.signedIn ? "" : identityLabel} />
             <span className={cn("hidden min-w-0", !collapsed && "md:grid")}>
-              <span className="identity-name truncate text-sm font-bold transition-colors">{identityLabel}</span>
-              <span className="truncate font-mono text-[0.6875rem] text-muted-foreground">{identityDetail}</span>
+              <span className="truncate text-xs font-medium">{identityLabel}</span>
+              <span className="truncate text-xs text-muted-foreground">{identityDetail}</span>
             </span>
           </SheetTrigger>
           <SheetContent side="right" className="grid w-[min(92vw,26rem)] grid-cols-1 grid-rows-[auto_1fr] sm:w-[26rem]">
@@ -370,7 +344,7 @@ const Header = () => {
               <SheetDescription className="sr-only">Your console session on this server.</SheetDescription>
             </SheetHeader>
             {session.required && <SignInPanel state={session} onChange={sessionChanged} />}
-            {/* Phones have no rail, so the workspace switch and appearance live in the session sheet there. */}
+            {/* Phones keep the workspace switch in the session sheet. */}
             {workspaceTabs.length > 1 && (
               <div role="group" aria-label="Switch workspace" className="grid grid-cols-2 gap-2 self-end border-t pt-4 md:hidden">
                 {workspaceTabs.map((item) => {
@@ -395,7 +369,7 @@ const Header = () => {
                 })}
               </div>
             )}
-            <div role="radiogroup" aria-label="Appearance" className="flex flex-wrap items-center gap-1 self-end border-t pt-4 md:hidden">
+            <div role="radiogroup" aria-label="Appearance" className="flex flex-wrap items-center gap-1 self-end border-t pt-4">
               {themeOptions.map(({ value, label, icon: Icon }) => (
                 <button key={value} type="button" role="radio" aria-checked={theme === value} onClick={() => setTheme(value)} className={cn("flex min-h-11 items-center gap-1.5 px-2 text-xs font-medium", theme === value ? "text-foreground underline decoration-brand underline-offset-4" : "text-muted-foreground")}>
                   <Icon aria-hidden="true" className="size-3.5" />
@@ -405,6 +379,16 @@ const Header = () => {
             </div>
           </SheetContent>
         </Sheet>
+        <Tooltip label={themeHint}>
+          <button
+            type="button"
+            aria-label={themeHint}
+            onClick={() => setTheme(nextTheme.value)}
+            className="hidden size-8 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-foreground/5 hover:text-foreground md:flex"
+          >
+            <currentTheme.icon aria-hidden="true" className="size-4" />
+          </button>
+        </Tooltip>
       </div>
 
       {commandOpen && <CommandDialog onDismiss={() => setCommandOpen(false)} items={[

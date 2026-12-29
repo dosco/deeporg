@@ -5,6 +5,7 @@ import { Link } from "@/app/router";
 
 import AccountAccess from "./AccountAccess";
 import { useConsole } from "./console-context";
+import { Tooltip } from "@/components/ui/tooltip";
 import { openAccount } from "@/services/accounts";
 import { fetchJSON } from "@/services/graphql";
 import { Button } from "@/components/ui/button";
@@ -12,7 +13,7 @@ import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
 
-export default function AccountSwitcher({ collapsed }) {
+export default function AccountSwitcher() {
   const { bootstrap } = useConsole();
   const [open, setOpen] = React.useState(false);
   const [managed, setManaged] = React.useState("");
@@ -25,10 +26,15 @@ export default function AccountSwitcher({ collapsed }) {
     ? (managed || account?.id || managedAccounts[0]?.id)
     : (account?.role === "admin" ? account.id : undefined);
   return <Sheet open={open} onOpenChange={setOpen}>
-    <SheetTrigger as={Button} variant="ghost" size="sm" className="min-w-0 justify-start px-2 md:mt-3" aria-label="Switch account">
-      <Building2 aria-hidden="true" />
-      <span className={collapsed ? "sr-only" : "max-w-32 truncate"}>{account?.name || "Choose account"}</span>
-    </SheetTrigger>
+    <Tooltip label={account?.name ? `Switch account · ${account.name}` : "Choose account"}>
+      <SheetTrigger
+        aria-label="Switch account"
+        aria-description={account?.name}
+        className="flex size-10 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-foreground/5 hover:text-foreground md:size-8"
+      >
+        <Building2 className="size-4" aria-hidden="true" />
+      </SheetTrigger>
+    </Tooltip>
     <SheetContent className="w-[min(32rem,100%)]">
       <SheetHeader>
         <SheetTitle>Accounts</SheetTitle>

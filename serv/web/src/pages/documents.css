@@ -16,13 +16,14 @@
 .doc-compose,.doc-list,.doc-empty {background:var(--doc-plane);border:1px solid var(--border);border-radius:14px;box-shadow:0 2px 5px #112b3310}
 .doc-compose {display:grid;gap:14px;margin-top:24px;padding:20px}
 .doc-compose label {display:grid;gap:5px;font-weight:550;font-size:13px}
-.doc-compose :is(input,textarea),.doc-search,.doc-sort {border:1px solid var(--border);border-radius:8px;background:var(--doc-plane);padding:8px 11px;font-size:14px;font-weight:400;min-width:0}
+.doc-compose :is(input,textarea),.doc-search {border:1px solid var(--border);border-radius:8px;background:var(--doc-plane);padding:8px 11px;font-size:14px;font-weight:400;min-width:0}
 .doc-filters {margin-top:34px;margin-bottom:16px;flex-wrap:wrap;gap:8px}
 .doc-tabs {display:flex;align-items:center;gap:3px;margin-right:auto;max-width:100%;overflow-x:auto}
 .doc-tabs button {font-size:13px;white-space:nowrap;padding:7px 12px;color:var(--subtle);border-radius:8px;cursor:pointer;font-weight:510}
 .doc-tabs button:hover {background:var(--muted)}
 .doc-tabs button[aria-pressed=true],.doc-running {background:var(--doc-wash,var(--muted));color:var(--brand)}
-.doc-search {display:flex;gap:8px;align-items:center;color:var(--subtle)}
+.doc-search {display:flex;gap:8px;align-items:center;min-height:var(--control);color:var(--subtle)}
+.doc-sort select {border-color:var(--border);border-radius:8px;background:var(--doc-plane);font-weight:400}
 .doc-search input {min-width:0;outline:none;background:transparent;width:100%}
 .doc-search:focus-within {outline:2px solid var(--brand)}
 .doc-list {overflow:hidden}
@@ -214,7 +215,7 @@ a.doc-row:hover,a.doc-row:focus-visible {background:var(--surface);color:var(--b
   box-shadow:0 8px 20px #181b2220;
 }
 .doc-block-menu>div button {justify-content:flex-start;white-space:nowrap}
-.doc-cell-menu>div select {margin:4px}
+.doc-cell-menu>div .ui-select {margin:4px}
 .doc-paper .doc-block-actions {opacity:0;pointer-events:none}
 .doc-paper .doc-results>section:is(:focus-within,[data-block-active=true]) .doc-block-actions,
 .doc-paper .doc-block-actions:has(details[open]) {opacity:1;pointer-events:auto}
@@ -337,8 +338,8 @@ a.doc-row:hover,a.doc-row:focus-visible {background:var(--surface);color:var(--b
 .doc-history-sources h4 {font-size:14px;font-weight:600}
 .doc-section-title {display:flex;align-items:baseline;flex-wrap:wrap;gap:8px}
 .doc-section-title>span {font-size:12px;color:var(--brand)}
-.doc-section-title>label {margin-left:auto}
-.doc-section-title select {margin-left:4px;font-size:13px}
+.doc-section-title>label {display:flex;align-items:center;gap:4px;margin-left:auto}
+.doc-section-title select {font-size:13px}
 .doc-workspace button:disabled {cursor:default;opacity:.5}
 .doc-running {width:fit-content;padding:5px 8px;border-radius:4px;font-size:13px;font-weight:550;margin-bottom:14px}
 @container history (width < 530px) {

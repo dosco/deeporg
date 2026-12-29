@@ -1,4 +1,5 @@
 import React from "react";
+import { Select } from "@/components/ui/select";
 import { useQuery } from "@/lib/query";
 import { BookOpenText, Lock, Plug } from "@/components/icons";
 import { Button } from "@/components/ui/button";
@@ -67,12 +68,12 @@ export default function BotAccess({ account, identityKey, bots, initialBot, onMa
     <div className="grid gap-5 pb-7 text-sm">
       <label className="grid min-w-0 gap-2 font-medium">
         Preview access for
-        <select className="w-full truncate rounded-lg border border-border bg-background p-2 font-normal"
+        <Select className="w-full"
           value={id} onChange={(event) => setId(event.target.value)}>
           <option value="default">Primary bot</option>
           {missing && <option value={id} disabled>Bot unavailable</option>}
           {options.map((bot) => <option key={bot.id} value={bot.id}>{bot.name}</option>)}
-        </select>
+        </Select>
       </label>
       <p className="text-muted-foreground">This shows what you can use in a new web chat with your current access label. It checks saved settings without contacting providers.</p>
       <div aria-live="polite">

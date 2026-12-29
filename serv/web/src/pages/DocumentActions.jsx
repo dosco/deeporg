@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
+import { Select } from "@/components/ui/select";
 import { Button } from "@/components/ui/button";
 import { ApprovalCard } from "@/components/ApprovalCard";
 import { requestDocument } from "../services/agent";
@@ -11,7 +12,6 @@ function initialValues(fields) {
 function FormField({ field, value, change }) {
   const { type, label, optional, min, max, options } = field;
   const props = {
-    className: "w-full min-w-0 rounded-md border border-border bg-background px-2 py-1.5",
     "aria-label": label, value, required: !optional, onChange: e => change(e.target.value),
   };
   if (type === "checkbox" && !optional) {
@@ -23,12 +23,12 @@ function FormField({ field, value, change }) {
   return <label className="grid gap-1 text-sm">
     <span>{label}{optional && <span className="text-xs text-muted-foreground"> (optional)</span>}</span>
     {type === "select" || type === "checkbox" ? (
-      <select {...props}>
+      <Select compact {...props}>
         <option value="">Choose…</option>
         {type === "checkbox" ? <><option value="true">Yes</option><option value="false">No</option></>
           : options.map(opt => <option key={opt} value={opt}>{opt}</option>)}
-      </select>
-    ) : <input {...props} type={numeric ? "number" : type} step={numeric ? type === "number" ? "any" : 1 : undefined}
+      </Select>
+    ) : <input {...props} className="w-full min-w-0 rounded-md border border-border bg-background px-2 py-1.5" type={numeric ? "number" : type} step={numeric ? type === "number" ? "any" : 1 : undefined}
       min={min} max={max} maxLength={type === "text" ? 256 : undefined} />}
   </label>;
 }

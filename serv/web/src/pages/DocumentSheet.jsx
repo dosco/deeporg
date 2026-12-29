@@ -1,4 +1,5 @@
 import React from "react";
+import { Select } from "@/components/ui/select";
 import { ScheduledUpdates, initialUpdates, updateProblem } from "./ScheduledUpdates";
 import { MaintenanceReplay } from "./MaintenanceReplay";
 import { historyTime } from "./DocumentHistoryTrack";
@@ -30,9 +31,9 @@ function Control({ block, value, onChange }) {
   if (!onChange) return <p className="break-words text-sm">{typeof value === "boolean" ? (value ? "Yes" : "No") : String(value)}</p>;
   const field = { "aria-label": block.title, className: fieldStyle + " min-w-0 w-full max-w-sm" };
   if (type === "select") {
-    return <select {...field} value={value} onChange={(e) => onChange(e.target.value)}>
+    return <Select compact aria-label={block.title} className="w-full max-w-sm" value={value} onChange={(e) => onChange(e.target.value)}>
       {options.map((option) => <option key={option} value={option}>{option}</option>)}
-    </select>;
+    </Select>;
   }
   if (type === "checkbox") {
     return <input aria-label={block.title} className="size-5 accent-primary" type="checkbox" checked={value} onChange={(e) => onChange(e.target.checked)} />;
@@ -497,14 +498,14 @@ export function DocumentSheet({ target, onClose, onSelect, writable, workspace =
       {(!workspace || !owner) && doc.revision < view.head && <Button size="sm" variant="outline" disabled={dirty} onClick={() => load({ action: "live", id: doc.id })}>Latest · {view.head}</Button>}
       {owner && !workspace && <Button size="sm" variant="outline" disabled={dirty || busy} onClick={()=>setReplaying(true)}>Time travel</Button>}
       {reports.length > 0 && !workspace && (
-        <select disabled={dirty} aria-label="Saved reports" className={fieldStyle} value={view.capture || ""} onChange={(e) => {
+        <Select compact disabled={dirty} aria-label="Saved reports" value={view.capture || ""} onChange={(e) => {
           const report = reports.find((item) => item.id === e.target.value);
           void load(report ? { action: "frozen", id: doc.id, capture: report.id, revision: report.revision } : { ...ref, action: "live" });
         }}>
           <option value="">Live results</option>
           {frozen && !reports.some(r=>r.id===view.capture) && <option value={view.capture}>Revision {doc.revision} · {stamp(view.snapshot.finished_at)}</option>}
           {reports.map((item) => <option key={item.id} value={item.id}>Revision {item.revision} · {stamp(item.created_at)}</option>)}
-        </select>
+        </Select>
       )}
       {!frozen && period && <div className="doc-dates flex flex-wrap gap-3">
         {["from", "to"].map((key) => <label key={key} className="grid gap-1 text-xs">{key === "from" ? "Start" : "End (exclusive)"}
@@ -517,11 +518,11 @@ export function DocumentSheet({ target, onClose, onSelect, writable, workspace =
           onSave={label=>load({ ...ref, action: "capture", period, inputs, digest: view.snapshot.digest, ...(label ? {label} : {}) })} />}
       </>}
       {frozen && owner && alternatives.length > 0 &&
-        <select className={fieldStyle} aria-label="Compare with another saved report" value={comparison?.capture || ""}
+        <Select compact aria-label="Compare with another saved report" value={comparison?.capture || ""}
           onChange={e => e.target.value ? compareReport({...ref,capture:e.target.value}) : setComparison(null)}>
           <option value="">Compare with another saved report</option>
           {alternatives.map(r => <option key={r.id} value={r.id}>{stamp(r.created_at)}</option>)}
-        </select>}
+        </Select>}
     </fieldset>
   );
   const reportOptions = doc && (
@@ -628,7 +629,7 @@ function RollingReport({disabled,onSave}) {
     <summary className="cursor-pointer font-medium"><Repeat className="doc-menu-icon" size={16}/>Compare completed periods</summary>
     <p className="my-2">Save two private reports using the reporting calendar and these filters. Each period is compared with the one before it.</p>
     <fieldset className="flex flex-wrap items-center gap-2" disabled={disabled}>
-      <select className={fieldStyle} aria-label="Completed period" value={rolling} onChange={e=>setRolling(e.target.value)}><PeriodOptions /></select>
+      <Select compact aria-label="Completed period" value={rolling} onChange={e=>setRolling(e.target.value)}><PeriodOptions /></Select>
       <Button size="sm" onClick={()=>onSave(rolling)}>Save both periods</Button>
     </fieldset>
   </details>;
@@ -714,50 +715,50 @@ function ReportSchedule({ page, policy, report, blocks, disabled, onFailure, ini
     <fieldset disabled={disabled || saving || stale || (initial && !current)} className="grid gap-3">
       <fieldset disabled={toggle} className="flex flex-wrap items-end gap-2">
       {dated && <label className="grid gap-1">Reporting period
-        <select className={fieldStyle} value={rolling} onChange={e=>{
+        <Select compact value={rolling} onChange={e=>{
           setRolling(e.target.value);
           if (e.target.value && !datedMetrics.includes(metric)) setMetric("");
         }}>
           <option value="">Saved dates</option>
           <PeriodOptions />
-        </select>
+        </Select>
       </label>}
       <label className="grid gap-1">Repeat
-        <select className={fieldStyle} value={day} onChange={e => setDay(e.target.value)}>
+        <Select compact value={day} onChange={e => setDay(e.target.value)}>
           <option value="*">Every day</option>
           <option value="1-5">Weekdays</option>
           <option value="monthly">First of every month</option>
           <option value="custom">Custom</option>
           {weekDays.map((name, i) => <option key={name} value={i}>Every {name}</option>)}
-        </select>
+        </Select>
       </label>
       {day === "custom" ? <label className="grid gap-1">Cron expression<input className={fieldStyle} value={custom} onChange={e => setCustom(e.target.value)} /></label>
         : <label className="grid gap-1">Time<input type="time" className={fieldStyle} value={time} onChange={e => setTime(e.target.value)} /></label>}
       <label className="grid gap-1">Time zone<input className={fieldStyle} value={zone} onChange={e => setZone(e.target.value)} /></label>
       {metrics.length > 0 && <label className="grid gap-1">Notify me
-        <select className={fieldStyle} value={metric} onChange={e=>setMetric(e.target.value)}>
+        <Select compact value={metric} onChange={e=>setMetric(e.target.value)}>
           <option value="">Every report</option>
           {metrics.map(b=><option key={b.id} value={b.id}>Check {b.title || b.field || b.id}</option>)}
-        </select>
+        </Select>
       </label>}
       {metric && <>
         <label className="grid gap-1">Condition
-          <select className={fieldStyle} value={operator} onChange={e=>setOperator(e.target.value)}>
+          <Select compact value={operator} onChange={e=>setOperator(e.target.value)}>
             <option value="changed">{rolling ? "Differs from preceding period" : "Differs from this report"}</option>
             <option value="decrease_pct">Down by more than (%)</option>
             <option value="increase_pct">Up by more than (%)</option>
             <option value="below">Below</option>
             <option value="above">Above</option>
-          </select>
+          </Select>
         </label>
         {operator!=="changed" && <label className="grid gap-1">Threshold
           <input type="number" step="any" min={operator.endsWith("_pct") ? 0 : undefined} className={fieldStyle} value={threshold} onChange={e=>setThreshold(e.target.value)}/>
         </label>}
         {notes.length>0 && <label className="grid gap-1">Decision to review
-          <select className={fieldStyle} value={decision} onChange={e=>{setDecision(e.target.value);setUpdates(updates.filter(t=>t.block!==e.target.value));}}>
+          <Select compact value={decision} onChange={e=>{setDecision(e.target.value);setUpdates(updates.filter(t=>t.block!==e.target.value));}}>
             <option value="">No decision linked</option>
             {notes.map(b=><option key={b.id} value={b.id}>{b.title || b.id}</option>)}
-          </select>
+          </Select>
         </label>}
         <label className="flex w-full items-center gap-2">
           <input type="checkbox" checked={investigate} onChange={e=>setInvestigate(e.target.checked)}/>

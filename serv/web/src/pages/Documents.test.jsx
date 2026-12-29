@@ -21,6 +21,12 @@ it("filters the directory and creates one private note through the document endp
   }));
   render(<BrowserRouter><DocumentDirectory writable onOpen={open}/></BrowserRouter>);
   expect(await screen.findByText("Forecast")).toBeInTheDocument();
+  const sort = screen.getByRole("combobox", {name:"Sort documents"});
+  expect(sort).toHaveValue("Recent");
+  await user.selectOptions(sort, "Title");
+  expect(screen.getAllByRole("link", {name:/Board report|Forecast/})[0]).toHaveTextContent("Board report");
+  await user.selectOptions(sort, "Recent");
+  expect(screen.getAllByRole("link", {name:/Board report|Forecast/})[0]).toHaveTextContent("Forecast");
   await user.click(screen.getByText("Shared with me"));
   expect(screen.queryByText("Forecast")).not.toBeInTheDocument();
   expect(screen.getByRole("link",{name:/Board report/})).toHaveAttribute("href","/user/documents?id=other&revision=3&capture=abc");

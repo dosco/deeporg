@@ -42,11 +42,45 @@ describe("console header", () => {
     expect(localStorage.getItem("graphjin-console-last-route:admin")).toBe("/admin/workflows");
   });
 
-  it("renders only capability-advertised workspaces", () => {
+  it("omits the switch when only one workspace is available", () => {
     renderHeader({ scope: { environment: "agentic" }, identity: { role: "user" }, workspaces: [{ id: "user" }] });
-    expect(screen.getByRole("button", { name: "User" })).toBeInTheDocument();
+    expect(screen.queryByRole("group", { name: "Workspace" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Admin" })).not.toBeInTheDocument();
     expect(screen.getByRole("navigation", { name: "User workspace" })).toBeInTheDocument();
+  });
+
+  it("groups desktop links and keeps the current page accessible when folded", () => {
+    vi.stubGlobal("matchMedia", () => ({ matches: true, addEventListener() {}, removeEventListener() {} }));
+    renderHeader({ workspaces: [{ id: "user" }, { id: "admin" }] }, "/user/documents");
+    const tabs = within(screen.getByRole("group", { name: "Workspace" }));
+    expect(tabs.getByRole("button", { name: "User" })).toHaveAttribute("aria-current", "page");
+    expect(tabs.getByRole("button", { name: "Admin" })).toBeInTheDocument();
+    expect(tabs.queryByRole("button", { name: "Trainer" })).toBeNull();
+    const nav = within(screen.getByRole("navigation", { name: "User workspace" }));
+    expect(nav.getAllByRole("heading").map(node => node.textContent)).toEqual(["Workspace", "Agent tools"]);
+    fireEvent.click(screen.getByRole("button", { name: "Collapse menu" }));
+    expect(nav.queryByRole("heading")).toBeNull();
+    expect(nav.getByRole("link", { name: "Documents" })).toHaveAttribute("aria-current", "page");
+  });
+
+  it("keeps account and appearance choices accessible from the compact controls", () => {
+    const account = { id: "7", name: "Default account", role: "user" };
+    renderHeader({ account, directory: { accounts: [account] }, workspaces: [{ id: "user" }] });
+    const switcher = screen.getByRole("button", { name: "Switch account" });
+    expect(switcher).toHaveAccessibleDescription(account.name);
+    expect(switcher.textContent).toBe("");
+    fireEvent.click(switcher);
+    expect(screen.getByRole("combobox", { name: "Active account" })).toHaveValue("7");
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+
+    expect(screen.queryByRole("radiogroup", { name: "Appearance" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /Light theme .* Switch to system/ }));
+    fireEvent.click(screen.getByRole("button", { name: /System theme .* Switch to dark/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Identity" }));
+    expect(screen.getByRole("radio", { name: "Dark" })).toHaveAttribute("aria-checked", "true");
+    fireEvent.click(screen.getByRole("radio", { name: "Light" }));
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    expect(screen.getByRole("button", { name: /Light theme/ })).toBeInTheDocument();
   });
 
   it("has no detectable accessibility violations in the default shell", async () => {

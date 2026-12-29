@@ -1,4 +1,5 @@
 import React from "react";
+import { Select } from "@/components/ui/select";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -13,10 +14,10 @@ export function CapabilityCatalog({ catalog, installed, defaults, editable, choo
     <p>Start with a template. Review its contents, audience and bots before saving. Connections are set up separately.</p>
     <div className="flex flex-wrap gap-2">
       <Input className="min-w-0 flex-1" type="search" aria-label="Search catalog" placeholder="Search bots, tools, skills and services" value={filter} onChange={(e) => setFilter(e.target.value)} />
-      <select aria-label="Filter by type" className="rounded-lg border border-border bg-background px-2" value={type} onChange={(e) => setType(e.target.value)}>
+      <Select aria-label="Filter by type" value={type} onChange={(e) => setType(e.target.value)}>
         <option value="">All types</option>
         {[...new Set(catalog.map((c) => c.kind))].map((kind) => <option key={kind} value={kind}>{kindName({ kind })}</option>)}
-      </select>
+      </Select>
     </div>
     {!results.length && <p>No matching templates.</p>}
     {results.map((item) => {

@@ -1,4 +1,5 @@
 import React from "react";
+import { Select } from "@/components/ui/select";
 import { createPortal } from "react-dom";
 import { Button } from "@/components/ui/button";
 import { requestDocument } from "../services/agent";
@@ -169,9 +170,9 @@ function HistorySection({first,second,id}) {
       {title && !renamed && <h3>{title}</h3>}
       {change && <span>{change}</span>}
       {keys.length>0 && <label>Cell
-        <select value={cell} onChange={e=>setAddress(e.target.value)}>
+        <Select compact value={cell} onChange={e=>setAddress(e.target.value)}>
           {keys.map(key=><option key={key}>{key}</option>)}
-        </select>
+        </Select>
       </label>}
       {changedCells.length>0 && <details className="doc-changed-cells">
         <summary>{changedCells.length} changed {changedCells.length===1 ? "cell" : "cells"}</summary>

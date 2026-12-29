@@ -1,4 +1,5 @@
 import React from "react";
+import { Select } from "@/components/ui/select";
 import { useMutation, useQuery, useQueryClient } from "@/lib/query";
 import { useLocation, useNavigate } from "@/app/router";
 import { BookOpenText, Plug, Lock, Plus, ChevronUp, ChevronDown } from "@/components/icons";
@@ -12,7 +13,6 @@ import { Textarea } from "@/components/ui/textarea";
 import { fetchJSON } from "../services/graphql";
 import { operatorIdentityKey, useOperatorIdentity } from "../services/identity";
 
-const select = "mt-1 w-full rounded-lg border border-border bg-background p-2";
 const endpoint = "/api/v1/agent/profiles/extensions";
 const setupEndpoint = "/api/v1/setup/extensions";
 
@@ -44,10 +44,10 @@ function ExtensionPolicy({ policy, scope, kind, options, initial, writesEnabled 
   }
   return <>
     {scope === "account" && options && <>
-      <label>Who can use it<select className={select} value={audience} onChange={(e) => setAudience(e.target.value)}>
+      <label>Who can use it<Select className="mt-1 w-full" value={audience} onChange={(e) => setAudience(e.target.value)}>
         <option value="all">Everyone in this account</option>
         <option value="labels" disabled={!options.labels.length}>Selected access labels</option>
-      </select></label>
+      </Select></label>
       {audience === "labels" && <fieldset className="grid gap-1">
         <legend>Choose at least one access label</legend>
         {options.labels.map(({ id, name }) => <label key={id} className="flex items-center gap-2">
@@ -82,10 +82,10 @@ function ExtensionPolicy({ policy, scope, kind, options, initial, writesEnabled 
           <p className="text-muted-foreground">An empty list blocks every tool. You can change permissions later.</p>
         </>}
       </>}
-      <label>Who connects<select className={select} value={credential} onChange={(e) => setFields({ ...fields, credential_scope: e.target.value })}>
+      <label>Who connects<Select className="mt-1 w-full" value={credential} onChange={(e) => setFields({ ...fields, credential_scope: e.target.value })}>
         {Object.entries(owners).filter(([key]) => key !== "installation" || scope === "installation")
           .map(([key, name]) => <option key={key} value={key}>{name}</option>)}
-      </select></label>
+      </Select></label>
       <p className="text-muted-foreground">{credential === "personal" ? "Each user connects and chooses their own tools." :
         credential === "installation" ? "Eligible users across all accounts will use one provider identity and the tools the setup admin selects." :
         "An admin connects once per account. Everyone with access shares that provider account and its selected tools."}</p>
@@ -116,13 +116,13 @@ function AddExtension({ extensions, editable, send, pending, options, kinds, def
     send({ action: "create", ...fields, ...policy.fields, ...(kind === "bot" && pins.length && { bot: { extension_ids: pins } }) });
   }}>
     <div className="grid gap-3 sm:grid-cols-2">
-      <label>Type<select className={select} name="kind" value={kind} onChange={(e) => { setKind(e.target.value); setPins([]); policy.setFields({}); }}>
+      <label>Type<Select className="mt-1 w-full" name="kind" value={kind} onChange={(e) => { setKind(e.target.value); setPins([]); policy.setFields({}); }}>
         {(kinds || [{ name: "skill", label: "Skill" }, { name: "mcp", label: "MCP connector" }]).map((entry) =>
           <option key={entry.name} value={entry.name}>{entry.label}</option>)}
-      </select></label>
-      <label>Scope<select className={select} name="scope" value={scope} onChange={(e) => { setScope(e.target.value); setPins([]); policy.setFields({}); }}>
+      </Select></label>
+      <label>Scope<Select className="mt-1 w-full" name="scope" value={scope} onChange={(e) => { setScope(e.target.value); setPins([]); policy.setFields({}); }}>
         {editable.map((key) => <option key={key} value={key}>{scopes[key]}</option>)}
-      </select></label>
+      </Select></label>
     </div>
     <p className="text-muted-foreground">{scope === "personal" ? (kind === "mcp" && defaults?.personal_mode === "managed" ? "Only you can see this proposal until you recommend it." :
       kind === "builtin" ? "This rule applies only to your chats. You can recommend it to an account admin later." :
@@ -130,14 +130,14 @@ function AddExtension({ extensions, editable, send, pending, options, kinds, def
       scope === "installation" ? "Setup admins manage this for all accounts. Account admins and users cannot override these settings." :
       "Account admins manage this for " + (options?.name || "this account") + ". Users cannot override these settings."}</p>
     {kind === "builtin" ? <>
-      <label>Built-in tool<select className={select} name="name" defaultValue={seed.name}>
+      <label>Built-in tool<Select className="mt-1 w-full" name="name" defaultValue={seed.name}>
         {builtins.map((item) => <option key={item.name} value={item.name}>{capabilityTitle(item)}</option>)}
-      </select></label>
+      </Select></label>
       <p>These tools are normally available on eligible bots. Adding a rule limits the tool to the audience and bots you select. Removing the rule restores inherited access.</p>
     </> : <label>Capability name<Input key={kind} name="name" defaultValue={seed.name} required maxLength={64} /></label>}
-    <label>{kind === "bot" ? "Distribution" : "Where it runs"}<select className={select} name="target" defaultValue={seed.target || (kind === "bot" ? "default" : kind === "mcp" ? "selected" : "all")} key={kind}>
+    <label>{kind === "bot" ? "Distribution" : "Where it runs"}<Select className="mt-1 w-full" name="target" defaultValue={seed.target || (kind === "bot" ? "default" : kind === "mcp" ? "selected" : "all")} key={kind}>
       {Object.entries(kind === "bot" ? botTargets : targets).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
-    </select></label>
+    </Select></label>
     <ExtensionPolicy writesEnabled={writesEnabled} initial policy={policy} scope={scope} kind={kind} options={options} />
     {kind === "bot" ? <>
       <p>People choose this specialist for a chat. Their primary bot stays fixed. Required bots cannot be removed from the picker.</p>
@@ -159,9 +159,9 @@ function AddExtension({ extensions, editable, send, pending, options, kinds, def
       <label>Instructions<Textarea name="content" defaultValue={seed.content} required rows={4} maxLength={8192} /></label>
     </> : <>
       <label>MCP server URL<Input name="url" defaultValue={seed.url} required type="url" placeholder="https://example.com/mcp" /></label>
-      <label>Sign-in method<select className={select} name="auth" value={auth} onChange={(e) => setAuth(e.target.value)}>
+      <label>Sign-in method<Select className="mt-1 w-full" name="auth" value={auth} onChange={(e) => setAuth(e.target.value)}>
         <option value="oauth">OAuth</option><option value="bearer">Bearer token</option><option value="none">Public server</option>
-      </select></label>
+      </Select></label>
       {auth === "oauth" && <>
         <label>Public client ID<Input name="client_id" placeholder="Leave blank for dynamic registration" /></label>
         <label>OAuth scopes<Input name="scopes" placeholder="Optional, separated by spaces" /></label>
@@ -337,9 +337,9 @@ function ExtensionRow({ extensions, item, send, editable, review, setup, account
         {item.profile_backed && <p>Use the bot’s details in Bots to edit its definition, recommend it or review its audience.</p>}
         {manager && !item.inactive && !waiting && !(item.profile_backed && personal) && <section className="grid gap-3 border-t border-border pt-3">
           <h4 className="font-semibold">{scopes[item.scope]} settings</h4>
-          <label>{bot ? "Distribution" : "Where it runs"}<select aria-label={"Target for " + capabilityTitle(item)} className={select} value={target} onChange={(event) => setTarget(event.target.value)}>
+          <label>{bot ? "Distribution" : "Where it runs"}<Select aria-label={"Target for " + capabilityTitle(item)} className="mt-1 w-full" value={target} onChange={(event) => setTarget(event.target.value)}>
             {Object.entries(destinations).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
-          </select></label>
+          </Select></label>
           {!item.profile_backed && <ExtensionPolicy writesEnabled={writesEnabled} policy={policy} scope={item.scope} kind={item.kind} options={options} />}
           {dirty && <>
             {needsShared && <p>Setup requires an admin connection.</p>}

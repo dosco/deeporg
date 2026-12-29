@@ -1,4 +1,5 @@
 import React from "react";
+import { Select } from "@/components/ui/select";
 import { Columns3 } from "@/components/icons";
 import { requestDocument } from "../services/agent";
 import { Button } from "@/components/ui/button";
@@ -52,7 +53,6 @@ export function OtherReport({ view, compare, disabled, onFailure }) {
   const active = React.useRef(null);
   const metrics = v => v.document.blocks.filter(b => b.kind === "metric");
   const options = v => metrics(v).map(m => <option key={m.id} value={m.id}>{m.title || m.field || m.id}</option>);
-  const selectStyle = "max-w-full rounded-md border border-border bg-background px-2 py-1.5 text-sm";
   React.useEffect(() => () => active.current?.abort(), []);
   if (!metrics(view).length) return null;
 
@@ -90,8 +90,8 @@ export function OtherReport({ view, compare, disabled, onFailure }) {
       compare({id:doc, revision:other.document.revision,capture:other.capture,baseline_block:data.get("baseline"),block:data.get("block")});
     }}>
       <fieldset disabled={disabled} className="flex flex-wrap items-center gap-2">
-        <select className={selectStyle} name="baseline" aria-label="Baseline metric">{options(view)}</select>
-        <select className={selectStyle} aria-label="Other document" value={doc} onChange={e => {
+        <Select compact name="baseline" aria-label="Baseline metric">{options(view)}</Select>
+        <Select compact aria-label="Other document" value={doc} onChange={e => {
           const id=e.target.value;
           setDoc(id); setReports([]); setOther(null); active.current?.abort();
           if (id) read({action:"history",id}, response=>{
@@ -101,17 +101,17 @@ export function OtherReport({ view, compare, disabled, onFailure }) {
         }}>
           <option value="">Choose another document</option>
           {choices.map(d => <option key={d.id} value={d.id}>{d.title}</option>)}
-        </select>
-        {reports.length>0 && <select className={selectStyle} aria-label="Other report" value={other?.capture || ""} onChange={e => {
+        </Select>
+        {reports.length>0 && <Select compact aria-label="Other report" value={other?.capture || ""} onChange={e => {
           const report=reports.find(r=>r.id===e.target.value);
           active.current?.abort(); setOther(null);
           if (report) read({action:"frozen",id:doc,revision:report.revision,capture:report.id},setOther);
         }}>
           <option value="">Choose a report</option>
           {reports.map(r => <option key={r.id} value={r.id}>Revision {r.revision} · {new Date(r.created_at).toLocaleString()}</option>)}
-        </select>}
+        </Select>}
         {other && (metrics(other).length ? <>
-          <select className={selectStyle} name="block" aria-label="Other metric">{options(other)}</select>
+          <Select compact name="block" aria-label="Other metric">{options(other)}</Select>
           <Button size="sm" type="submit">Compare metrics</Button>
         </> : <p>This report has no metrics.</p>)}
       </fieldset>

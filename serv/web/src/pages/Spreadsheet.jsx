@@ -1,4 +1,5 @@
 import React, { useMemo, useRef, useState } from "react";
+import { Select } from "@/components/ui/select";
 import { cursorColor } from "./DocumentLive";
 import { Button } from "@/components/ui/button";
 import { addressOf, cellInput, coords, displayCell, mergeEdits, pasteCells, withEdits } from "@/lib/document-sheet";
@@ -110,10 +111,10 @@ export default function Spreadsheet({ block, rows, saved, patch, onChange, initi
     });
   }
   const formatControls = onChange && <>
-    <select aria-label="Cell format" className={input} value={sheet.formats[active] || "general"}
+    <Select compact aria-label="Cell format" value={sheet.formats[active] || "general"}
       onChange={e => change(() => ({ formats: { [active]: e.target.value } }))}>
       {["General","Number","Percent","Currency","Integer","Date"].map(name => <option key={name} value={name.toLowerCase()}>{name}</option>)}
-    </select>
+    </Select>
     <Button size="sm" variant={workspace ? "ghost" : "outline"} disabled={row === 100 || !raw} onClick={fill}>Fill down</Button>
   </>;
   const selectionControls = onSelect && <>

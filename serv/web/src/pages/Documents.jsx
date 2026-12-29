@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from "react";
+import { Select } from "@/components/ui/select";
 import { Link, useNavigate, useSearchParams } from "@/app/router";
 import { BookOpenText, Bot, ChevronRight, FileCheck2, Gauge, Plus, RefreshCw, Search, Sparkles, Table2 } from "@/components/icons";
 import { Button } from "@/components/ui/button";
@@ -87,8 +88,11 @@ export function DocumentDirectory({writable,onOpen}) {
     <div className="doc-filters">
       <div className="doc-tabs" role="group" aria-label="Filter documents">{["All","Mine","Shared with me","With policy"].map(name=>
         <button key={name} aria-pressed={filter===name} onClick={()=>setFilter(name)}>{name}</button>)}</div>
-      <label className="doc-search"><Search size={16}/><input type="search" placeholder="Search documents" aria-label="Search recent documents" value={query} onChange={e=>setQuery(e.target.value)}/></label>
-      <select className="doc-sort" value={sort} onChange={e=>setSort(e.target.value)} aria-label="Sort documents"><option value="Recent">Recent</option><option value="Title">Title A–Z</option></select>
+      <label className="doc-search"><Search size={16}/><input type="search" placeholder="Search" aria-label="Search recent documents" value={query} onChange={e=>setQuery(e.target.value)}/></label>
+      <Select className="doc-sort" value={sort} onChange={e=>setSort(e.target.value)} aria-label="Sort documents">
+        <option value="Recent">Recent</option>
+        <option value="Title">Title A–Z</option>
+      </Select>
       <Button size="sm" variant="ghost" aria-label="Reload documents" onClick={()=>setRefresh(n=>n+1)}><RefreshCw size={16}/></Button>
     </div>
     {error && <p role="alert">{error}</p>}
