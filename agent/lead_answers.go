@@ -72,7 +72,7 @@ func (r leadNamesRuntime) UsageInstructions() string {
 // control before the lead finishes, so a report can use the resolved bounds
 // in its delegated question even when the first block called final().
 func leadResultPolicy(function string) string {
-	if function == toolAskGraphJin || function == toolResolvePeriod || function == toolOrganization || strings.HasPrefix(function, "mcp_") {
+	if function == "find_documents" || function == "report_schedules" || function == toolAskGraphJin || function == toolResolvePeriod || function == toolOrganization || strings.HasPrefix(function, "mcp_") {
 		return "inspect"
 	}
 	return "data"

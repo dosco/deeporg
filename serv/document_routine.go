@@ -14,8 +14,11 @@ import (
 // the dates and control inputs, never the results for a subsequent run.
 type scheduledDocumentReport struct {
 	gjagent.DocumentRef
-	Capture string      `json:"capture"`
-	Rule    *reportRule `json:"rule,omitempty"`
+	Expected   string            `json:"expected,omitempty"`
+	Recipients []string          `json:"recipients,omitempty"`
+	Grants     map[string]string `json:"recipient_grants,omitempty"`
+	Capture    string            `json:"capture"`
+	Rule       *reportRule       `json:"rule,omitempty"`
 }
 
 func parseScheduledDocumentReport(raw string) (*scheduledDocumentReport, error) {
@@ -96,11 +99,11 @@ func (r documentReportRunner) Run(ctx context.Context, _ gjagent.Request) (gjage
 	}
 	// A replica can take over after the report committed but before the
 	// thread checkpoint. The same event always points to the same capture.
-	id := documentHash("scheduled", r.event.ID, r.report)[:32]
+	id := r.captureID()
 	target := v
 	target.Snapshot = documentSnapshot{}
 	if _, err := r.s.openCapture(ctx, target, id); err == nil {
-		return reportReceipt(r.report.DocumentRef, id), nil
+		return reportReceipt(r.report.DocumentRef, id), r.deliverCopies(ctx, v)
 	} else if !errors.Is(err, errDocumentAccess) {
 		return empty, err
 	}
@@ -142,5 +145,5 @@ func (r documentReportRunner) Run(ctx context.Context, _ gjagent.Request) (gjage
 	}
 	done := reportReceipt(r.report.DocumentRef, id)
 	done.Usage = usage
-	return done, nil
+	return done, r.deliverCopies(ctx, v)
 }

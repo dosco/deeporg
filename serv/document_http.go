@@ -119,9 +119,17 @@ func (s *graphjinService) documentCommand(ctx context.Context, ns string, c docu
 		if err != nil {
 			return nil, err
 		}
-		return map[string]any{"head": v.Head, "captures": reports,
-			"can_schedule": v.Document.Revision == v.Head && s.watchesEnabled() &&
-				s.nativeSystemRootAccess(ctx, watchesRootTable, systemActionInsert) && s.documentAllowed(ctx, systemActionInsert)}, nil
+		canSchedule := v.Document.Revision == v.Head && s.watchesEnabled() && s.threadsEnabled() &&
+			s.nativeSystemRootAccess(ctx, watchesRootTable, systemActionInsert) && s.nativeSystemRootAccess(ctx, watchesRootTable, systemActionRead) && s.documentAllowed(ctx, systemActionInsert)
+		result := map[string]any{"head": v.Head, "captures": reports, "can_schedule": canSchedule}
+		if canSchedule && c.Capture != "" {
+			state, err := s.reportSchedule(ctx, v.Document.DocumentRef, c.Capture)
+			if err != nil {
+				return nil, err
+			}
+			result["schedule"] = state
+		}
+		return result, nil
 	case "compare":
 		return s.compareDocument(ctx, ns, v, c)
 	case "frozen":

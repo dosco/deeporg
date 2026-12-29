@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"slices"
-	"strings"
 
 	"github.com/dosco/graphjin/core/v4"
 	"github.com/dosco/graphjin/core/v4/gql"
@@ -205,24 +204,10 @@ func (s *graphjinService) manageDocumentShares(ctx context.Context, ns string, c
 				return empty, errDocumentAccess
 			}
 		}
-		member = strings.TrimSpace(ch.Recipient)
-		if _, ok := positiveWorkspaceID(member); !ok {
-			email := normalizeEmail(member)
-			if !validAccountEmail(email) {
-				return empty, errShareRecipient
-			}
-			_, member, _, err = s.localRecipient(ctx, email)
-			if err != nil {
-				return empty, errShareRecipient
-			}
+		member, viewer, err = s.documentRecipient(ctx, ch.Recipient, a.owner)
+		if err != nil {
+			return empty, err
 		}
-		if member == a.owner || member == "" {
-			return empty, errShareRecipient
-		}
-		if _, err = s.workspaceDirectory.grant(ctx, member, workAccountID(ctx)); err != nil {
-			return empty, errShareRecipient
-		}
-		viewer = s.ownerContext(ctx, member, accountRoleUser, workAccountID(ctx))
 		if !s.documentShareAllowed(ctx, viewer, ns, v, true) || ch.Mode == docEditor && !s.documentAllowed(viewer, systemActionUpdate) {
 			return empty, errShareRecipient
 		}

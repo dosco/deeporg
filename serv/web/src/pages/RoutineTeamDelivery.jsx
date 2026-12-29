@@ -1,3 +1,4 @@
+import { Results } from "./DocumentSheet";
 import { openAccount } from "@/services/accounts";
 import React from "react";
 import { useMutation, useQuery, useQueryClient } from "@/lib/query";
@@ -83,18 +84,20 @@ export function InboxRoutineReport({ id, account, accessible = true, viewer, onC
     queryFn: () => fetchJSON("/api/v1/notifications/" + encodeURIComponent(id) + "/routine-report", { account }),
     enabled: Boolean(id) && accessible, retry: false, gcTime: 0, refetchOnWindowFocus: "always",
   });
-  const result = report.data;
+  const result = accessible && !report.error && !report.isFetching ? report.data : null;
+  const frozen = result?.document_report;
   const date = (value) => new Date(value).toLocaleString();
   return <Sheet open={Boolean(id)} onOpenChange={(open) => { if (!open) onClose(); }}>
-    <SheetContent className="flex w-full flex-col overflow-y-auto sm:max-w-lg">
+    <SheetContent className={"flex w-full flex-col overflow-y-auto " + (frozen ? "sm:max-w-4xl" : "sm:max-w-lg")}>
       <SheetHeader>
-        <SheetTitle>Team routine report</SheetTitle>
-        <SheetDescription>The approved calculation and its scheduled database reading.</SheetDescription>
+        <SheetTitle>{frozen ? frozen.document.title : "Team routine report"}</SheetTitle>
+        <SheetDescription>{frozen ? "This saved report is read-only." : "The approved calculation and its scheduled database reading."}</SheetDescription>
       </SheetHeader>
       <div className="grid min-w-0 gap-4 px-5 pb-5">
         {!accessible ? <p role="alert">This routine report is no longer available to you.</p>
-          : report.isPending ? <p role="status">Checking report access…</p>
+          : report.isPending || report.isFetching ? <p role="status">Checking report access…</p>
           : report.error ? <p role="alert">{errorText(report.error, "This routine report is unavailable.")}</p>
+          : frozen ? <Results view={frozen} />
           : result && <>
             <dl className="grid grid-cols-2 gap-4 rounded-lg bg-muted p-4">
               <div className="min-w-0">

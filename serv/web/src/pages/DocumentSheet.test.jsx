@@ -347,3 +347,39 @@ it("opens the baseline and its scheduled outcome together",async()=>{
   await screen.findByText("What changed");
   expect(commands.at(-1)).toEqual({action:"compare",...target,capture:"baseline",compare:{...target,capture:"report"}});
 });
+
+it("reviews the proposed cadence with the existing alert and handles new recipients", async () => {
+  const user = userEvent.setup();
+  const plan = {...target,capture:"report",version:"v1",action:"change",cron:"15 10 * * 1-5",timezone:"America/Vancouver"};
+  const rule = {metric:"amount",operator:"above",threshold:"37",investigate:true};
+  let input;
+  vi.stubGlobal("fetch", vi.fn(async (_, opts) => {
+    const cmd = JSON.parse(opts.body);
+    if (cmd.action === "history") return Response.json({head:2,can_schedule:true,schedule:{
+      version:input ? "v2" : "v1",cron:"0 9 * * 1",timezone:"UTC",enabled:true,recipients:["9007199254740993"],rule,
+    }});
+    if (cmd.action === "frozen") return Response.json(view(499,true));
+    input = cmd.variables.input;
+    return Response.json({data:{gj_watch:{id:"w1",enabled:true}}});
+  }));
+  render(<DocumentSheet target={{...plan,schedulePlan:plan}} onClose={vi.fn()} writable/>);
+  const button = await screen.findByRole("button",{name:"Confirm change"});
+  expect(input).toBeUndefined();
+  expect(screen.getByLabelText("Time")).toHaveValue("10:15");
+  const member = screen.getByLabelText(/Teammate emails/);
+  expect(member).toHaveValue("9007199254740993");
+  await user.type(member,", person@example.com");
+  await user.click(button);
+  expect(await screen.findByText(/Schedule saved/)).toBeInTheDocument();
+  expect(input.schedule).toEqual({cron:plan.cron,timezone:plan.timezone});
+  expect(input.delivery_json.report).toEqual({...target,capture:"report",expected:"v1",recipients:["9007199254740993","person@example.com"],rule});
+});
+
+it("blocks a stale pause proposal", async () => {
+  const plan = {...target,capture:"report",version:"v1",action:"pause"};
+  vi.stubGlobal("fetch", vi.fn(async (_, opts) => Response.json(JSON.parse(opts.body).action === "history"
+    ? {head:2,can_schedule:true,schedule:{version:"v2",enabled:true}} : view(499,true))));
+  render(<DocumentSheet target={{...plan,schedulePlan:plan}} onClose={vi.fn()} writable/>);
+  expect(await screen.findByText(/proposal is out of date/)).toBeVisible();
+  expect(screen.getByText("Save schedule")).toBeDisabled();
+});

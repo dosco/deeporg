@@ -15,17 +15,27 @@ import (
 type DocumentTools interface {
 	DocumentTool(context.Context, DocumentRequest) (DocumentReply, error)
 }
+type ReportSchedulePlan struct {
+	DocumentRef
+	Capture  string `json:"capture"`
+	Action   string `json:"action"`
+	Cron     string `json:"cron"`
+	Timezone string `json:"timezone"`
+	Version  string `json:"version"`
+}
 type DocumentRequest struct {
-	Selection *DocumentSelection
+	Capture, Action, Cron, Timezone string
+	Selection                       *DocumentSelection
 	DocumentRef
 	Tool        string
 	Instruction string
 	Selected    string
 }
 type DocumentReply struct {
-	Ref   *DocumentRef
-	Value any
-	Stats DocumentStats
+	Schedule *ReportSchedulePlan
+	Ref      *DocumentRef
+	Value    any
+	Stats    DocumentStats
 }
 
 // The lead may repeat a tool call when recovering an unobserved result.
@@ -54,6 +64,7 @@ func (r *leadRun) settleDocumentEdit(resp *Response) {
 }
 
 const documentLeadInstructions = `
+For saved report schedules first call find_documents({}). This gives only document ids, never capture ids. Immediately call report_schedules({id: documentId}) to retrieve the saved capture ids and schedules. Do not stop after find_documents. Explain existing schedules from those results. For an explicit request to create, change, pause or resume one, call plan_report_schedule with the exact saved capture id. Ask if the target or time zone is ambiguous. Never substitute a check-back or data watch. The owner must confirm in the console and selects recipients there. Never claim the schedule was applied.
 Use the document tools for private documents and documents shared with this member. Only owners and editors can edit. Sharing is an explicit owner action in the Documents panel. Never promise a share or change a grant. If asked to share, tell the owner to open Share and choose a teammate and access level. Only create or change one when the user asks. A question alone never calls for saving. A request to create or edit a form or action designs a document only. Never execute or propose a mutation for it. Call create_document or edit_document with the full form request including table, operation, field labels, constraints and submit text. The author gets permitted schema names automatically. Only the person submitting the saved form can initiate the action. Do not delegate a form design to the data agent. For a live or scrolling table, delegate only the underlying row question. Example: "List id and status from orders sorted by id ascending, using a normal query without a limit or offset." Omit all references to subscriptions, watching, scrolling, page size and forms from that question. Keep those instructions for the document author. The document service handles scrolling and subscription delivery. For a document that also displays data, delegate only the read. To create a data document, first ask_graphjin for fresh data this turn, one question per result. Ask for a separate single aggregate for each metric, and a single flat grouping with explicit order_by for each chart with its table. Sorting the answer after the query is insufficient. When the user supplies the document id and revision and asks for an edit, call edit_document directly with that id, revision and complete instruction. An outline alone does not perform an edit. For an appended spreadsheet reusing an existing chart or table, the author already has the source and fields. Use an empty selected id for an addition. Only ask for a new flat ordered read if the spreadsheet needs new business data. Give the author the user’s exact cell addresses, formulas and requested names. Local spreadsheets with user-provided inputs, formula edits and assumption changes need no data delegation. Save these directly with the document tools. A date control requires from and to date variables (exclusive end, at most 31 days). For an interactive filter ask for the business result at the starting value, followed by a short parameter instruction. For example, "How many orders are open? Use a where filter with a declared $filter_status:String! variable and pass open in variables." The data agent only needs the calculation and variable requirement. Leave the document and UI details to the author. Every filter name must start with filter_ and use lowercase letters, digits or underscores. Use String for text or dropdowns, Boolean for checkboxes, Int or Float for numeric filters. Reuse variable names across results. A literal value cannot power a control. One successful parameterized read at the initial value is sufficient for all choices. The document author receives that read automatically. When you have the requested results, call the document tool immediately. The save receipt lists which views each control filters. The document agent can bind the successful reads directly. For an explicit request to create a new document, call create_document({instruction: inputs.instruction}) once the required reads succeed. Inspect the returned value before final(). If an ordered or parameterized read is missing, repeat the data question once with the required ordering or variable and retry the requested document operation. Documents are a separate capability from data changes. Use edit_document({id,revision,selected,instruction}) for changes. For a revision use edit_document with the exact id and current revision. Use find_documents then open_document if needed. Preserve the selected block id. Ask before choosing between ambiguous documents. Delegate new data needs before editing. Only report success when the document tool returns a saved revision. The console displays the link automatically.`
 
 // For explicit document creation, preserve the exact wording of the layout,
@@ -91,7 +102,9 @@ func (r *leadRun) documentTools(ctx context.Context, target *DocumentRequest, in
 		name, desc string
 		args       []string
 	}{
-		{"find_documents", "List authorized document titles, roles and references.", nil},
+		{"find_documents", "List authorized document titles, roles and references. For scheduling always follow with report_schedules({id}).", nil},
+		{"report_schedules", "List recent saved reports and their schedules for a document you own. Use the document id.", []string{"id"}},
+		{"plan_report_schedule", "Prepare a saved report schedule for owner confirmation. Use document id, capture id, action create/change/pause/resume, five-field cron and IANA timezone. For pause/resume pass empty cron and timezone.", []string{"id", "capture", "action", "cron", "timezone"}},
 		{"open_document", "Open an authorized live document and return its current block outline.", []string{"id"}},
 		{"create_document", "Compose and save a new private document from this turn's reads and layout instruction.", []string{"instruction"}},
 		{"edit_document", "Save one revision. Supply selected block id or an empty string for a document-wide change.", []string{"id", "revision", "selected", "instruction"}},
@@ -106,7 +119,7 @@ func (r *leadRun) documentTools(ctx context.Context, target *DocumentRequest, in
 			write := spec.name == "create_document" || spec.name == "edit_document"
 			arg := func(k string) string { return stringValue(normalizeValue(args[k])) }
 			rev, _ := strconv.ParseInt(fmt.Sprint(args["revision"]), 10, 64)
-			request := DocumentRequest{Tool: spec.name, Instruction: arg("instruction"), Selected: arg("selected"), DocumentRef: DocumentRef{ID: arg("id"), Revision: rev}}
+			request := DocumentRequest{Tool: spec.name, Capture: arg("capture"), Action: arg("action"), Cron: arg("cron"), Timezone: arg("timezone"), Instruction: arg("instruction"), Selected: arg("selected"), DocumentRef: DocumentRef{ID: arg("id"), Revision: rev}}
 			if target != nil && target.Selection != nil {
 				// The service already resolved the target. Model arguments cannot change it.
 				request = *target
@@ -135,6 +148,12 @@ func (r *leadRun) documentTools(ctx context.Context, target *DocumentRequest, in
 			r.docUsage = mergedUsage(r.docUsage, usageTotalsMap(result.Stats.Usage))
 			if err != nil {
 				return map[string]any{"error": err.Error()}, nil
+			}
+			if result.Schedule != nil {
+				if r.docSchedule != nil && *r.docSchedule != *result.Schedule {
+					return map[string]any{"error": "Only one schedule can be reviewed per turn."}, nil
+				}
+				r.docSchedule = result.Schedule
 			}
 			if result.Ref != nil && r.docSave == nil {
 				r.docRef = result.Ref

@@ -1451,6 +1451,11 @@ function ChatMessage({ message, onDocument, onSelection, onSaveDocument, reviewQ
           </BubbleContent>
         </Bubble>
         {!isUser && response?.display?.length > 0 && <AnswerDisplays hints={response.display} />}
+        {!isUser && onDocument && response?.report_schedule && (
+          <Button type="button" variant="outline" onClick={() => onDocument({
+            ...response.report_schedule, schedulePlan: response.report_schedule,
+          })}>Review schedule</Button>
+        )}
         {!isUser && onDocument && response?.document && (
           <Button type="button" variant="outline" onClick={() => onDocument(response.evidence?.document_capture
             ? { ...response.document, capture: response.evidence.document_capture }

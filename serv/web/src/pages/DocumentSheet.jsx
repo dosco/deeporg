@@ -70,7 +70,7 @@ function invalidInputs(doc, period, inputs) {
   return "";
 }
 
-function Results({ view, live, target, onSelect, onRevise, inputs = view.snapshot.inputs, onInput, patches, onSheet, onApplied, onFailure, canPage }) {
+export function Results({ view, live, target, onSelect, onRevise, inputs = view.snapshot.inputs, onInput, patches, onSheet, onApplied, onFailure, canPage }) {
   const { document: doc, snapshot } = view;
   const focus = target?.id===doc.id && target.revision===doc.revision ? target : null;
   const [selecting, setSelecting] = React.useState(() => focus?.end ? focus.block : "");
@@ -216,10 +216,10 @@ export function DocumentSheet({ target, onClose, onSelect, writable }) {
           (prev?.access?.collaborative && prev.document.id === command.id &&
             prev.document.revision === command.revision && (prev.following || prev.head === command.revision));
         if (command.action !== "change") {
-          const history = await requestDocument({ action: "history", id: response.document.id, revision: response.document.revision }, signal);
+          const history = await requestDocument({ action: "history", id: response.document.id, revision: response.document.revision, capture: response.capture }, signal);
           if (signal.aborted) return;
           setReports(history.captures || []);
-          setView(prev => ({ ...response, head: history.head, canSchedule: history.can_schedule, following: keepFollowing(prev) }));
+          setView(prev => ({ ...response, head: history.head, canSchedule: history.can_schedule, schedule: history.schedule, following: keepFollowing(prev) }));
         } else {
           setView(prev => ({ ...response, following: keepFollowing(prev) }));
         }
@@ -475,7 +475,8 @@ export function DocumentSheet({ target, onClose, onSelect, writable }) {
             {comparison && <DocumentComparison before={view} after={comparison} disabled={busy || Boolean(error)}
               onAsk={onSelect && (comparison.capture || writable) && askChange} />}
             {owner && writable && frozen && view.canSchedule && doc.revision === view.head &&
-              <ReportSchedule blocks={doc.blocks} key={view.capture} report={{...ref, capture: view.capture}} disabled={busy || Boolean(error)} onFailure={clearAccess} />}
+              <ReportSchedule blocks={doc.blocks} key={view.capture + ":" + view.schedule?.version}
+                initial={view.schedule} plan={target.schedulePlan?.capture === view.capture ? target.schedulePlan : null} report={{...ref, capture: view.capture}} disabled={busy || Boolean(error)} onFailure={clearAccess} />}
             {follow && <div className="flex items-center gap-3 text-xs text-muted-foreground">
               {streamError ? <>Live updates stopped. <button className="underline" onClick={() => setRetry(n => n+1)}>Reconnect</button></> : "Watching for changes"}
             </div>}
@@ -510,17 +511,28 @@ export function DocumentSheet({ target, onClose, onSelect, writable }) {
   );
 }
 
-function ReportSchedule({ report, blocks, disabled, onFailure }) {
+function ReportSchedule({ report, blocks, disabled, onFailure, initial, plan }) {
   const metrics = blocks.filter(b => b.kind === "metric");
   const notes = blocks.filter(b => b.kind === "markdown");
-  const [metric,setMetric] = React.useState("");
-  const [operator,setOperator] = React.useState("changed");
-  const [threshold,setThreshold] = React.useState("");
-  const [decision,setDecision] = React.useState("");
-  const [investigate,setInvestigate] = React.useState(false);
-  const [day, setDay] = React.useState("*");
-  const [time, setTime] = React.useState("09:00");
-  const [zone, setZone] = React.useState(() => Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC");
+  const [current, setCurrent] = React.useState(initial);
+  const [confirmed, setConfirmed] = React.useState(false);
+  const stale = plan && !confirmed && plan.version !== current?.version;
+  const proposal = stale || confirmed ? null : plan;
+  const action = proposal?.action;
+  const toggle = action === "pause" || action === "resume";
+  const rule = initial?.rule;
+  const [metric,setMetric] = React.useState(rule?.metric || "");
+  const [operator,setOperator] = React.useState(rule?.operator || "changed");
+  const [threshold,setThreshold] = React.useState(rule?.threshold || "");
+  const [decision,setDecision] = React.useState(rule?.decision || "");
+  const [investigate,setInvestigate] = React.useState(Boolean(rule?.investigate));
+  const [recipients, setRecipients] = React.useState((initial?.recipients || []).join(", "));
+  const cron = proposal?.cron || initial?.cron || "0 9 * * *";
+  const simple = /^(\d{1,2}) (\d{1,2}) \* \* (\*|1-5|[0-6])$/.exec(cron);
+  const [custom, setCustom] = React.useState(cron);
+  const [day, setDay] = React.useState(simple?.[3] || "custom");
+  const [time, setTime] = React.useState(simple ? simple[2].padStart(2,"0")+":"+simple[1].padStart(2,"0") : "09:00");
+  const [zone, setZone] = React.useState(() => proposal?.timezone || initial?.timezone || Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC");
   const [saving, setSaving] = React.useState(false);
   const [message, setMessage] = React.useState("");
   const [error, setError] = React.useState("");
@@ -532,10 +544,20 @@ function ReportSchedule({ report, blocks, disabled, onFailure }) {
     try {
       const rule = metric ? {metric, operator, threshold:operator==="changed" ? undefined : threshold,
         decision:decision || undefined, investigate} : undefined;
-      const watch = await scheduleDocumentReport({...report,rule}, { cron: `${minute} ${hour} * * ${day}`, timezone: zone.trim() });
+      const members = recipients.split(/[,;\n]/).map(value => value.trim()).filter(Boolean);
+      const watch = await scheduleDocumentReport({
+        ...report, rule, expected: current?.version, recipients: members.length ? members : undefined,
+      }, { cron: day === "custom" ? custom.trim() : `${minute} ${hour} * * ${day}`, timezone: zone.trim() }, action);
       if (!watch?.id) throw new Error("Could not save this schedule.");
+      setConfirmed(true);
+      if (current?.version) {
+        setCurrent(null);
+        const history = await requestDocument({ ...report, action: "history" });
+        setCurrent(history.schedule);
+        setRecipients((history.schedule?.recipients || []).join(", "));
+      }
       if (watch.enabled === false || watch.status === "paused") {
-        setMessage("Schedule saved. It’s still paused. Resume it in Watches.");
+        setMessage(action === "pause" ? "Schedule paused." : "Schedule saved. It’s still paused. Resume it in Watches.");
       } else {
         setMessage(watch.next_fire_at ? `Next report on ${stamp(watch.next_fire_at)}. Manage it in Watches.` : "Schedule saved. Check its status in Watches.");
       }
@@ -546,18 +568,24 @@ function ReportSchedule({ report, blocks, disabled, onFailure }) {
       setSaving(false);
     }
   }
-  return <details className="rounded-lg border border-border p-3 text-sm">
+  return <details open={plan ? true : undefined} className="rounded-lg border border-border p-3 text-sm">
     <summary className="cursor-pointer font-medium">Schedule this report</summary>
-    <p className="my-2">Each run saves a new private report using these dates and filters. If the document changes, the next run pauses the schedule. Saving again replaces this report’s schedule.</p>
-    <fieldset disabled={disabled || saving} className="flex flex-wrap items-end gap-2">
+    <p className="my-2">Each run saves a report using these dates and filters. If the document changes, the next run pauses the schedule. Saving again replaces this report’s schedule.</p>
+    {stale && <p role="alert">This proposal is out of date. Reopen the report from Documents to review the current schedule.</p>}
+    {current?.cron && <p className="mb-2">{current.enabled ? "Active" : "Paused"} · {current.cron} · {current.timezone}</p>}
+    {proposal && <p className="mb-2 font-medium">Proposed action — {action} schedule</p>}
+    <fieldset disabled={disabled || saving || stale || (initial && !current)} className="grid gap-3">
+      <fieldset disabled={toggle} className="flex flex-wrap items-end gap-2">
       <label className="grid gap-1">Repeat
         <select className={fieldStyle} value={day} onChange={e => setDay(e.target.value)}>
           <option value="*">Every day</option>
           <option value="1-5">Weekdays</option>
+          <option value="custom">Custom</option>
           {weekDays.map((name, i) => <option key={name} value={i}>Every {name}</option>)}
         </select>
       </label>
-      <label className="grid gap-1">Time<input type="time" className={fieldStyle} value={time} onChange={e => setTime(e.target.value)} /></label>
+      {day === "custom" ? <label className="grid gap-1">Cron expression<input className={fieldStyle} value={custom} onChange={e => setCustom(e.target.value)} /></label>
+        : <label className="grid gap-1">Time<input type="time" className={fieldStyle} value={time} onChange={e => setTime(e.target.value)} /></label>}
       <label className="grid gap-1">Time zone<input className={fieldStyle} value={zone} onChange={e => setZone(e.target.value)} /></label>
       {metrics.length > 0 && <label className="grid gap-1">Notify me
         <select className={fieldStyle} value={metric} onChange={e=>setMetric(e.target.value)}>
@@ -588,7 +616,12 @@ function ReportSchedule({ report, blocks, disabled, onFailure }) {
         </label>
         <p className="w-full text-xs text-muted-foreground">The report is saved every time. You’ll be notified when the condition is met or the check fails. If enabled, the agent uses the figures, related views and linked decision to write a private finding.</p>
       </>}
-      <Button type="button" size="sm" disabled={!time || !zone.trim() || Boolean(metric && operator!=="changed" && !threshold)} onClick={schedule}>{saving ? "Saving…" : "Save schedule"}</Button>
+      <label className="grid w-full gap-1">Teammate emails or membership IDs
+        <input className={fieldStyle} value={recipients} placeholder="Separate with commas" onChange={e => setRecipients(e.target.value)} />
+      </label>
+      <p className="text-xs text-muted-foreground">Each teammate gets every saved report in Inbox while they have access. Your alerts and investigations stay private. Removing a teammate also closes earlier Inbox links. Leave blank to keep reports private.</p>
+      </fieldset>
+      <Button type="button" className="justify-self-start" size="sm" disabled={!(day === "custom" ? custom.trim() : time) || !zone.trim() || Boolean(metric && operator!=="changed" && !threshold)} onClick={schedule}>{saving ? "Saving…" : action ? "Confirm " + action : "Save schedule"}</Button>
     </fieldset>
     {message && <p role="status" className="mt-2">{message}</p>}
     {error && <p role="alert" className="mt-2 text-destructive">{error}</p>}

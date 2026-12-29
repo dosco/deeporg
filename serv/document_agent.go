@@ -171,6 +171,8 @@ func (t *documentTools) runDocumentTool(ctx context.Context, req gjagent.Documen
 		return reply, errDocumentAccess
 	}
 	switch req.Tool {
+	case "report_schedules", "plan_report_schedule":
+		return t.reportScheduleTool(ctx, req)
 	case "find_documents":
 		rows, err := s.listDocuments(ctx, t.ns)
 		if err != nil {

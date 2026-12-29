@@ -2804,6 +2804,33 @@
         },
         "type": "object"
       },
+      "AgentReportSchedulePlan": {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "type": "string"
+          },
+          "capture": {
+            "type": "string"
+          },
+          "cron": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "revision": {
+            "type": "integer"
+          },
+          "timezone": {
+            "type": "string"
+          },
+          "version": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
       "AgentRequest": {
         "additionalProperties": false,
         "properties": {
@@ -2916,6 +2943,9 @@
           },
           "refusal": {
             "$ref": "#/components/schemas/AgentRefusal"
+          },
+          "report_schedule": {
+            "$ref": "#/components/schemas/AgentReportSchedulePlan"
           },
           "review": {
             "$ref": "#/components/schemas/AgentReviewProposal"
@@ -3456,6 +3486,9 @@
           },
           "refusal": {
             "$ref": "#/components/schemas/AgentRefusal"
+          },
+          "report_schedule": {
+            "$ref": "#/components/schemas/AgentReportSchedulePlan"
           },
           "review": {
             "$ref": "#/components/schemas/AgentReviewProposal"

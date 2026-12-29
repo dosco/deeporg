@@ -144,11 +144,13 @@ export async function saveMetricWatch({ id, name, query, schedule, metric, promp
   return saveWatch(id, { name, query, schedule, metric, delivery_json: delivery });
 }
 
-export function scheduleDocumentReport(report, schedule) {
+export function scheduleDocumentReport(report, schedule, action) {
   // A watch is upserted by name. Keep one schedule per saved report and
   // leave private titles, filter values and queries in the document store.
   return saveWatch(null, {
     name: "Report " + report.capture,
+    ...(action === "pause" && { enabled: false, status: "paused" }),
+    ...(action === "resume" && { enabled: true, status: "active" }),
     schedule,
     delivery_json: { kind: "document", report },
   });

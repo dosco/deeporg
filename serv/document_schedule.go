@@ -1,0 +1,133 @@
+package serv
+
+import (
+	"context"
+	"errors"
+	"time"
+
+	gjagent "github.com/dosco/graphjin/agent/v4"
+	"github.com/dosco/graphjin/core/v4/gql"
+)
+
+// The console names a watch by its baseline, never by a private title.
+func reportWatchID(owner, capture string) string {
+	return watchID(owner, "Report "+capture)
+}
+
+func reportScheduleVersion(row map[string]any) string {
+	if row == nil {
+		return "new"
+	}
+	return documentHash(stringMapValue(row, "id"), stringMapValue(row, "created_at"), watchDocumentReport(row),
+		stringMapValue(row, "schedule_cron"), stringMapValue(row, "schedule_tz"), boolMapValue(row, "enabled"), stringMapValue(row, "status"), stringMapValue(row, "approval"))
+}
+
+var errScheduleChanged = errors.New("this schedule changed. Reopen the saved report to review it")
+
+func (s *graphjinService) reportSchedule(ctx context.Context, ref gjagent.DocumentRef, capture string) (map[string]any, error) {
+	owner, ok := artifactUserID(ctx)
+	if !ok || !s.nativeSystemRootAccess(ctx, watchesRootTable, systemActionRead) {
+		return nil, errDocumentAccess
+	}
+	row, err := s.internalWatchStoreRow(ctx, reportWatchID(owner, capture))
+	if err != nil {
+		return nil, err
+	}
+	if row == nil {
+		return map[string]any{"version": "new"}, nil
+	}
+	r := watchDocumentReport(row)
+	if !matchesThreadOwner(row, owner, workAccountID(ctx)) || r == nil || r.DocumentRef != ref || r.Capture != capture {
+		return nil, errScheduleChanged
+	}
+	state := reportScheduleSummary(row, r)
+	state["version"] = reportScheduleVersion(row)
+	state["recipients"] = r.Recipients
+	return state, nil
+}
+
+func reportScheduleSummary(row map[string]any, r *scheduledDocumentReport) map[string]any {
+	zone := stringMapValue(row, "schedule_tz")
+	summary := map[string]any{
+		"capture": r.Capture, "cron": stringMapValue(row, "schedule_cron"), "timezone": zone,
+		"enabled": watchRowRunnable(row), "status": stringMapValue(row, "status"),
+		"rule": r.Rule, "recipient_count": len(r.Recipients),
+	}
+	// Use the same zone database as the scheduler. The lead should never
+	// infer a UTC offset from the name of a city.
+	if next, ok := parseWatchTime(stringMapValue(row, "next_fire_at")); ok && watchRowRunnable(row) {
+		if loc, err := time.LoadLocation(zone); err == nil {
+			summary["next_run_local"] = next.In(loc).Format("Monday 2006-01-02 15:04")
+		}
+	}
+	return summary
+}
+
+// These tools have no write path. The owner confirms through the same
+// version-checked watch mutation as the document sheet.
+func (t *documentTools) reportScheduleTool(ctx context.Context, req gjagent.DocumentRequest) (gjagent.DocumentReply, error) {
+	s := t.s
+	var reply gjagent.DocumentReply
+	owner, ok := artifactUserID(ctx)
+	if !ok || !s.watchesEnabled() || !s.nativeSystemRootAccess(ctx, watchesRootTable, systemActionRead) {
+		return reply, errDocumentAccess
+	}
+	v, err := s.loadDocument(ctx, t.ns, gjagent.DocumentRef{ID: req.ID})
+	if err != nil || v.Access.Role != docOwner {
+		return reply, errDocumentAccess
+	}
+	ref := v.Document.DocumentRef
+	if req.Tool == "report_schedules" {
+		captures, err := s.internalStoreRows(ctx, s.storeQuery("document_captures", "id created_at").Where(gql.Eq("document_id", req.ID), gql.Eq("revision", ref.Revision)).OrderBy(gql.Desc("created_at"), gql.Desc("id")).Limit(20))
+		if err != nil {
+			return reply, errDocumentAccess
+		}
+		rows, err := s.internalStoreAllRows(ctx, s.storeQuery("watches", "id delivery_json schedule_cron schedule_tz enabled approval status next_fire_at").Where(workOwnerScope(ctx, owner)))
+		if err != nil {
+			return reply, errDocumentAccess
+		}
+		schedules := []any{}
+		for _, row := range rows {
+			if r := watchDocumentReport(row); r != nil && r.DocumentRef == ref && stringMapValue(row, "id") == reportWatchID(owner, r.Capture) {
+				schedules = append(schedules, reportScheduleSummary(row, r))
+			}
+		}
+		reply.Value = map[string]any{"title": v.Document.Title, "revision": ref.Revision, "recent_saved_reports": captures, "schedules": schedules}
+		return reply, nil
+	}
+	if !s.threadsEnabled() || !s.nativeSystemRootAccess(ctx, watchesRootTable, systemActionInsert) || !s.documentAllowed(ctx, systemActionInsert) {
+		return reply, errDocumentAccess
+	}
+	if _, err = s.openCapture(ctx, v, req.Capture); err != nil {
+		return reply, errDocumentAccess
+	}
+	state, err := s.reportSchedule(ctx, ref, req.Capture)
+	if err != nil {
+		return reply, err
+	}
+	plan := &gjagent.ReportSchedulePlan{DocumentRef: ref, Capture: req.Capture, Action: req.Action, Version: stringMapValue(state, "version")}
+	if (req.Action == "create") != (plan.Version == "new") {
+		return reply, errScheduleChanged
+	}
+	switch req.Action {
+	case "create", "change":
+		if req.Timezone == "" {
+			return reply, errors.New("ask for the time zone")
+		}
+		sch, err := parseWatchSchedule(req.Cron, req.Timezone)
+		if err != nil {
+			return reply, errors.New("use a valid five-field cron schedule and IANA time zone")
+		}
+		plan.Cron, plan.Timezone = sch.Cron, sch.Timezone
+	case "pause", "resume":
+		if boolMapValue(state, "enabled") != (req.Action == "pause") {
+			return reply, errors.New("the schedule is already in that state")
+		}
+		plan.Cron, plan.Timezone = stringMapValue(state, "cron"), stringMapValue(state, "timezone")
+	default:
+		return reply, errDocumentAccess
+	}
+	reply.Schedule = plan
+	reply.Value = map[string]any{"status": "awaiting_owner_confirmation", "action": plan.Action, "cron": plan.Cron, "timezone": plan.Timezone}
+	return reply, nil
+}

@@ -291,14 +291,15 @@ const (
 )
 
 type Response struct {
-	ConnectorContext  bool               `json:"connector_context,omitempty"`
-	DocumentSelection *DocumentSelection `json:"document_selection,omitempty"`
-	Document          *DocumentRef       `json:"document,omitempty"`
-	DocumentContext   bool               `json:"document_context,omitempty"`
-	Review            *ReviewProposal    `json:"review,omitempty"`
-	Status            string             `json:"status"`
-	Answer            string             `json:"answer,omitempty"`
-	Skills            []SkillUsage       `json:"skills,omitempty"`
+	ConnectorContext  bool                `json:"connector_context,omitempty"`
+	DocumentSelection *DocumentSelection  `json:"document_selection,omitempty"`
+	ReportSchedule    *ReportSchedulePlan `json:"report_schedule,omitempty"`
+	Document          *DocumentRef        `json:"document,omitempty"`
+	DocumentContext   bool                `json:"document_context,omitempty"`
+	Review            *ReviewProposal     `json:"review,omitempty"`
+	Status            string              `json:"status"`
+	Answer            string              `json:"answer,omitempty"`
+	Skills            []SkillUsage        `json:"skills,omitempty"`
 	// Memories names the saved memories that shaped a lead's answer.
 	Memories []MemoryUsage `json:"memories,omitempty"`
 	// Figures names where each figure in a lead's answer came from; a figure

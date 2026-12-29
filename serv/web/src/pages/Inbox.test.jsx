@@ -1,4 +1,7 @@
 import React from "react";
+import { QueryClient, QueryClientProvider } from "@/lib/query";
+import { MemoryRouter } from "@/test/MemoryRouter";
+import { InboxRoutineReport } from "./RoutineTeamDelivery";
 import { cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -47,4 +50,21 @@ describe("inbox", () => {
     expect(relativeTime("2026-11-09T11:59:40Z", now)).toBe("just now");
     expect(relativeTime("2026-11-09T09:00:00Z", now)).toMatch(/3 hours ago/);
   });
+});
+
+it("opens only the read-only report behind a scheduled Inbox notice", async () => {
+  const client = new QueryClient({defaultOptions:{queries:{retry:false}}});
+  vi.stubGlobal("fetch",vi.fn(async url => {
+    expect(url).toBe("/api/v1/notifications/n1/routine-report");
+    return Response.json({document_report:{
+      document:{id:"orders",revision:2,title:"Monday orders",blocks:[{id:"n",kind:"metric",field:"count",source:"q"}]},
+      capture:"frozen",snapshot:{mode:"frozen",finished_at:"2026-12-07T17:00:00Z",results:{q:{rows:[{count:745}]}}},
+    }});
+  }));
+  try {
+    render(<QueryClientProvider client={client}><MemoryRouter><InboxRoutineReport id="n1" viewer="bob" onClose={vi.fn()}/></MemoryRouter></QueryClientProvider>);
+    expect(await screen.findByText("Monday orders")).toBeVisible();
+    expect(screen.getByText("745")).toBeVisible();
+    expect(screen.queryByText(/Ask about|Schedule this report|Edit text/)).toBeNull();
+  } finally { cleanup(); client.clear(); vi.unstubAllGlobals(); }
 });

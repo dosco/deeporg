@@ -207,7 +207,7 @@ function MetricWatchCard({ reviews, watch, profiles, onEdit, onChanged }) {
       <LinkedReviews reviews={reviews} watchID={watch.id} />
       {!report && <WorkMetric watch={watch} reviews={reviews} />}
       {documentReport ? (
-        <p className="text-sm">Revision {delivery.report.revision} · Each run saves a private copy with the original dates and filters.</p>
+        <p className="text-sm">Revision {delivery.report.revision} · Each run saves a report with the original dates and filters. Manage recipients on the saved report.</p>
       ) : groups.length ? (
         <div className="grid gap-1 text-sm">
           {groups.slice(0, 6).map(([key, value]) => (

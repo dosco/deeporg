@@ -67,7 +67,7 @@ const Inbox = () => {
 
   function openLink(item) {
     if (!item.link) return;
-    if (item.kind === "team_routine_report" && item.workspace_id) {
+    if ((item.kind === "team_routine_report" || item.kind === "scheduled_document_report") && item.workspace_id) {
       setParams({ report: item.id, "report-account": item.workspace_id });
     } else if (item.workspace_id && item.workspace_id !== bootstrap?.account?.id) {
       openAccount(item.workspace_id, item.link);
@@ -124,6 +124,7 @@ const notificationLooks = {
   approval_pending: { icon: Hand, tone: "amber" },
   approval_decided: { icon: ShieldCheck, tone: "teal" },
   routine_answer: { icon: Bot, tone: "blue" },
+  scheduled_document_report: { icon: Users, tone: "teal" },
   team_routine_report: { icon: Users, tone: "teal" },
   team_routine_report_issue: { icon: TriangleAlert, tone: "amber" },
   run_failed: { icon: CircleX, tone: "warm" },

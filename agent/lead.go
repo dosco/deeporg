@@ -1293,6 +1293,7 @@ func (c *memoryUsageCollector) snapshot() []MemoryUsage {
 // its questions run on their own goroutines, so everything shared is locked.
 type leadRun struct {
 	docMu          sync.Mutex
+	docSchedule    *ReportSchedulePlan
 	docRef         *DocumentRef
 	docSave        *documentSave
 	docUsed        bool
@@ -1620,6 +1621,10 @@ func (r *leadRun) finish(resp Response, usage any) Response {
 	resp.ConnectorContext = r.lead != nil && len(r.lead.Connectors) > 0
 	r.docMu.Lock()
 	resp.Document, resp.DocumentContext = r.docRef, r.docUsed
+	if r.docSchedule != nil && resp.Status == StatusAnswered {
+		resp.ReportSchedule = r.docSchedule
+		resp.Answer = "Review the proposed schedule and recipients before confirming. Nothing has changed yet."
+	}
 	usage = mergedUsage(usage, r.docUsage)
 	r.docMu.Unlock()
 	delegations := r.results()

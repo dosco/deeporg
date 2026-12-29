@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -414,6 +415,26 @@ func (h watchControlPlane) putWatch(ctx context.Context, root core.ManagedMutati
 	if err != nil {
 		return nil, fmt.Errorf("gj_watch %w", err)
 	}
+	guardedReport := false
+	if report := delivery.Agent.Report; report != nil {
+		if existing != nil && !matchesThreadOwner(existing, ownerID, workAccountID(ctx)) {
+			return nil, errDocumentAccess
+		}
+		guardedReport = report.Expected != ""
+		if guardedReport && (id != reportWatchID(ownerID, report.Capture) || report.Expected != reportScheduleVersion(existing)) {
+			return nil, errScheduleChanged
+		}
+		report.Expected = ""
+		// A pause cannot grant access. Preserve the exact stored grant set even
+		// when a teammate has since left and would fail new delivery checks.
+		prior := watchDocumentReport(existing)
+		if prior != nil && !boolInput(root.Input, "enabled", true) && prior.DocumentRef == report.DocumentRef && prior.Capture == report.Capture && slices.Equal(prior.Recipients, report.Recipients) {
+			report.Grants = prior.Grants
+		} else if err := s.bindReportRecipients(ctx, report, existing); err != nil {
+			return nil, err
+		}
+		deliveryJSON = mustMarshalString(map[string]any{"kind": "document", "report": report})
+	}
 	var absenceEnabled bool
 	absenceJSON, _, absenceEnabled, err = normalizeWatchAbsenceJSON(absenceJSON)
 	if err != nil {
@@ -639,7 +660,23 @@ func (h watchControlPlane) putWatch(ctx context.Context, root core.ManagedMutati
 			// The schedule runner owns the state between definition changes.
 			delete(update, "metric_state_json")
 		}
-		rows, err = s.internalStoreRows(ctx, s.storeQuery("watches", watchStoreFields).Where(gql.Eq("id", id)).Update(update))
+		where := []gql.Predicate{gql.Eq("id", id)}
+		if guardedReport {
+			where = append(where, gql.Eq("updated_at", stringMapValue(existing, "updated_at")))
+		}
+		rows, err = s.internalStoreRows(ctx, s.storeQuery("watches", watchStoreFields).Where(where...).Update(update))
+		if guardedReport && err == nil && len(rows) == 0 {
+			// Some stores reselect the updated row with the old timestamp
+			// predicate. Verify the persisted configuration before acknowledging.
+			latest, readErr := s.internalWatchStoreRow(ctx, id)
+			if readErr != nil {
+				return nil, readErr
+			}
+			if !matchesThreadOwner(latest, ownerID, accountID) || reportScheduleVersion(latest) != reportScheduleVersion(input) {
+				return nil, errScheduleChanged
+			}
+			rows = []map[string]any{latest}
+		}
 	}
 	if err != nil {
 		return nil, err
@@ -1446,7 +1483,7 @@ func watchStoreRow(row map[string]any, rawIDs bool) map[string]any {
 		"saved_query_name":  stringMapValue(row, "saved_query_name"),
 		"variables_json":    row["variables_json"],
 		"condition_js":      stringMapValue(row, "condition_js"),
-		"delivery_json":     row["delivery_json"],
+		"delivery_json":     watchDeliveryProjection(row),
 		"enrich_json":       row["enrich_json"],
 		"absence_json":      row["absence_json"],
 		"schedule":          watchScheduleProjection(row),
@@ -1504,7 +1541,7 @@ func watchEventStoreRow(row map[string]any, rawIDs bool) map[string]any {
 		"evidence_json":     row["evidence_json"],
 		"delivery_status":   watchDeliveryStatus(stringMapValue(row, "delivery_status")),
 		"delivery_attempts": int64MapValue(row, "delivery_attempts"),
-		"delivery_json":     row["delivery_json"],
+		"delivery_json":     watchDeliveryProjection(row),
 		"receipt_json":      row["receipt_json"],
 		"enrichment_json":   row["enrichment_json"],
 		"seen":              boolMapValue(row, "seen"),

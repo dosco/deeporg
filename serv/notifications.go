@@ -446,7 +446,18 @@ func (s1 *HttpService) Notifications(ah auth.HandlerFunc, ns *string) http.Handl
 		case path == "stream" && r.Method == http.MethodGet:
 			s.streamNotifications(ctx, w, r)
 		case ns == nil && strings.HasSuffix(path, "/routine-report") && r.Method == http.MethodGet:
-			content, err := s.openNotificationContent(ctx, strings.TrimSuffix(path, "/routine-report"))
+			id := strings.TrimSuffix(path, "/routine-report")
+			notice, err := s.notificationForOwner(ctx, id, ownerID, workAccountID(ctx))
+			if err == nil && stringMapValue(notice, "kind") == notificationScheduledDocument {
+				view, err := s.openScheduledDocument(ctx, notice)
+				if err != nil {
+					writeJSONStatus(w, http.StatusNotFound, map[string]string{"error": "This saved report is no longer available to you."})
+					return
+				}
+				writeJSONStatus(w, http.StatusOK, map[string]any{"document_report": view})
+				return
+			}
+			content, err := s.openNotificationContent(ctx, id)
 			if err != nil || content.Kind != notificationTeamReport {
 				writeJSONStatus(w, http.StatusNotFound, map[string]string{"error": "This routine report is no longer available to you."})
 				return

@@ -37,7 +37,11 @@ From a personal web chat, choose **Ask about change** on one block and ask a que
 
 Open a saved report from the current revision. Choose **Schedule this report**, select a day, time and time zone, then choose **Save schedule**. Use **Watches** to pause, resume or delete the schedule. Saving again updates the schedule for that saved report.
 
-Each run uses the saved dates and filters. For example, a May report still covers May in June, including corrections entered since the last run. The engine runs the reads together under your current membership and saves a separate private report. Open it from the routine thread or **Saved reports**. The refresh requires no model calls. The original report and its recipients stay unchanged. To share a new copy, open it and choose **Share report**.
+Each run uses the saved dates and filters. For example, a May report still covers May in June, including corrections entered since the last run. The engine runs the reads together under your current membership and saves a separate private report. Open it from the routine thread or **Saved reports**. The refresh requires no model calls. Sharing the original report once leaves future runs private.
+
+To send every new report to teammates, enter their account emails or membership IDs in **Schedule this report**. Each teammate gets a read-only copy in **Inbox**, even when your alert condition is quiet. Access is checked at setup, delivery and opening. The owner keeps the private investigation, thread and alerts. Removing a recipient or deleting the schedule closes earlier Inbox links. Pausing stops future runs. Separate document shares remain in place.
+
+In a private chat, ask “When does my Orders report run?” or “Move my saved Orders report to weekdays at 9 am Vancouver time.” You can also ask to create, pause or resume a schedule. Choose **Review schedule** to check the saved report, time zone, conditions and recipients before confirming. If someone has changed the schedule since the proposal, reopen the report and review the latest settings.
 
 Only the owner can schedule a report. The next run pauses the schedule if the document revision changes or the owner loses document access. Review the new revision and save a new report to schedule it. Removing the owner’s account membership stops delivery. A later membership cannot take over the schedule.
 
