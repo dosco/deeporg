@@ -208,6 +208,7 @@ type ProfileInstructions struct {
 	Knowledge    string
 	Instructions string
 	Skills       []SkillDoc
+	ExtensionIDs []string
 }
 
 // Turn is one prior conversation exchange, most recent last.
@@ -287,10 +288,11 @@ const (
 )
 
 type Response struct {
-	Review *ReviewProposal `json:"review,omitempty"`
-	Status string          `json:"status"`
-	Answer string          `json:"answer,omitempty"`
-	Skills []SkillUsage    `json:"skills,omitempty"`
+	ConnectorContext bool            `json:"connector_context,omitempty"`
+	Review           *ReviewProposal `json:"review,omitempty"`
+	Status           string          `json:"status"`
+	Answer           string          `json:"answer,omitempty"`
+	Skills           []SkillUsage    `json:"skills,omitempty"`
 	// Memories names the saved memories that shaped a lead's answer.
 	Memories []MemoryUsage `json:"memories,omitempty"`
 	// Figures names where each figure in a lead's answer came from; a figure

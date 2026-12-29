@@ -20,7 +20,7 @@ import (
 const profileDefaultsTable = "agent_profile_defaults"
 
 var errProfileSkillUnavailable = errors.New("a pinned skill is unavailable")
-var errProfileSkillAudience = errors.New("publish every pinned skill to this audience before publishing the bot")
+var errProfileSkillAudience = errors.New("make every pinned skill and connector available to this audience before publishing the bot")
 
 func (s *graphjinService) canReadPublishedArtifact(ctx context.Context, row map[string]any) (bool, error) {
 	if normalizeAnnotationTier(stringMapValue(row, "tier")) != annotationTierApproved {
@@ -95,6 +95,24 @@ func (d *workspaceDirectory) checkProfileSkillCoverage(ctx context.Context, tx *
 	}
 	if meta.RunsAs == profileRunsAsService {
 		return errSkillPublisher
+	}
+	if len(meta.ExtensionIDs) > 0 {
+		st := extensionStore{kind: d.dbType, schema: d.schema, directory: d}
+		checked := map[int64][]extensionView{}
+		for _, target := range targets {
+			defs, ok := checked[target.AccountID]
+			if !ok {
+				var err error
+				defs, err = st.readDefinitions(ctx, tx, strconv.FormatInt(target.AccountID, 10), "")
+				if err != nil {
+					return err
+				}
+				checked[target.AccountID] = defs
+			}
+			if checkExtensionPins(defs, meta.ExtensionIDs, target.LabelID) != nil {
+				return errProfileSkillAudience
+			}
+		}
 	}
 	for _, id := range meta.SkillIDs {
 		var revision int64
@@ -252,6 +270,9 @@ func (s *graphjinService) botMetadata(ctx context.Context, input map[string]any,
 	}
 	// Decoding a slice reuses its backing array. Preserve the previous
 	// metadata for the edit comparison and approval check.
+	if _, ok := input["extension_ids"]; ok {
+		meta.ExtensionIDs = nil
+	}
 	if _, ok := input["skill_ids"]; ok {
 		meta.SkillIDs = nil
 	}
@@ -265,7 +286,7 @@ func (s *graphjinService) botMetadata(ctx context.Context, input map[string]any,
 		name string
 		dest any
 	}{
-		{"skill_ids", &meta.SkillIDs}, {"starters", &meta.Starters}, {"checks", &meta.Checks},
+		{"extension_ids", &meta.ExtensionIDs}, {"skill_ids", &meta.SkillIDs}, {"starters", &meta.Starters}, {"checks", &meta.Checks},
 	} {
 		if value, ok := input[field.name]; ok {
 			raw, err := json.Marshal(value)
@@ -297,6 +318,9 @@ func (s *graphjinService) botMetadata(ctx context.Context, input map[string]any,
 			return meta, errors.New("choose unique, available skills")
 		}
 		seen[id] = true
+	}
+	if err := s.validateExtensionPins(ctx, meta.ExtensionIDs); err != nil {
+		return meta, err
 	}
 	_, err := s.profileSkills(ctx, meta.SkillIDs, false)
 	return meta, err

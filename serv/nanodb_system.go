@@ -514,6 +514,7 @@ func artifactNanoColumns() []core.NanoColumn {
 		{Name: "icon", Type: "text"},
 		{Name: "goals", Type: "text"},
 		{Name: "skill_ids", Type: "json"},
+		{Name: "extension_ids", Type: "json"},
 		{Name: "knowledge", Type: "text"},
 		{Name: "starters", Type: "json"},
 		{Name: "checks", Type: "json"},

@@ -1,0 +1,167 @@
+package serv
+
+import (
+	"context"
+	"net/http"
+	"slices"
+
+	gjagent "github.com/dosco/graphjin/agent/v4"
+	"github.com/dosco/graphjin/core/v4"
+)
+
+// A preview never contacts the provider. Only return information the caller
+// can see, even when a shared bot references an extension they cannot read.
+type effectiveAccess struct {
+	Items []accessItem `json:"items"`
+}
+
+type accessItem struct {
+	Name            string `json:"name,omitempty"`
+	Kind            string `json:"kind,omitempty"`
+	Scope           string `json:"scope,omitempty"`
+	Target          string `json:"target,omitempty"`
+	Audience        string `json:"audience,omitempty"`
+	Auth            string `json:"auth,omitempty"`
+	CredentialScope string `json:"credential_scope,omitempty"`
+	Reason          string `json:"reason,omitempty"`
+	ToolCount       int    `json:"tool_count,omitempty"`
+}
+
+func reservedSkillNames(defs []extensionView) map[string]bool {
+	reserved := map[string]bool{}
+	for _, v := range defs {
+		if v.Kind == "skill" && v.Scope != "personal" {
+			reserved[v.key()] = true
+		}
+	}
+	return reserved
+}
+
+// Both the chat runtime and the preview resolve inheritance before applying
+// the viewer's label, the bot target and the bot's explicit selections.
+func (v extensionView) exclusion(label string, custom bool, pins []string) string {
+	switch {
+	case v.Inactive != "":
+		return "shadowed_" + v.Inactive
+	case !v.allows(label):
+		return "label"
+	case v.Target == "all":
+		return ""
+	case v.Target == "default":
+		if custom {
+			return "default_only"
+		}
+	case v.Target == "custom":
+		if !custom {
+			return "custom_only"
+		}
+	case v.Target == "selected":
+		if !custom {
+			return "custom_only"
+		}
+		if !slices.Contains(pins, v.ID) {
+			return "not_selected"
+		}
+	default:
+		return "unavailable"
+	}
+	return ""
+}
+
+func (s *graphjinService) serveEffectiveAccess(ctx context.Context, w http.ResponseWriter, r *http.Request, id string) {
+	st, err := s.extensionStore(ctx)
+	if err != nil || isAgentCaller(ctx) || !consoleSameOrigin(r) {
+		workspaceError(w, 403, "Access preview unavailable.")
+		return
+	}
+	custom := id != "default"
+	var profile gjagent.ProfileInstructions
+	if custom {
+		row, err := s.visibleProfileRow(ctx, id)
+		if err != nil || row == nil || stringMapValue(row, "target_ref") != "" {
+			workspaceError(w, 404, "Bot unavailable.")
+			return
+		}
+		instructions := s.botInstructions(ctx, row)
+		if instructions == nil {
+			workspaceError(w, 409, "This bot has a pinned skill you cannot use. Ask its owner to update it.")
+			return
+		}
+		profile = *instructions
+	}
+	defs, err := st.definitions(ctx)
+	if err != nil {
+		workspaceError(w, 503, "Could not load extensions.")
+		return
+	}
+	preview := effectiveAccess{Items: []accessItem{}}
+	editable := s.extensionScopes(ctx)
+	label := workspaceScope(ctx).label
+	seen := map[string]bool{}
+	for _, v := range defs {
+		if !v.allows(label) && !slices.Contains(editable, v.Scope) {
+			continue
+		}
+		seen[v.ID] = true
+		item := accessItem{
+			Name: v.Name, Kind: v.Kind, Scope: v.Scope, Target: v.Target, Audience: v.Audience,
+			Auth: v.Auth, CredentialScope: v.CredentialScope,
+			Reason: v.exclusion(label, custom, profile.ExtensionIDs),
+		}
+		if item.Reason == "" && v.Kind == "mcp" {
+			item.ToolCount, item.Reason = st.connectionAccess(ctx, v, editable, s.conf().Agent.HeldWritesOnly)
+		}
+		preview.Items = append(preview.Items, item)
+	}
+	for _, pin := range profile.ExtensionIDs {
+		if !seen[pin] {
+			preview.Items = append(preview.Items, accessItem{Reason: "missing_pin"})
+		}
+	}
+	if store := s.leadStore(); store != nil {
+		docs, err := store.Skills(ctx)
+		if err != nil {
+			workspaceError(w, 503, "Could not load the skill library.")
+			return
+		}
+		reserved := extensionSkills{reserved: reservedSkillNames(defs)}
+		for i, doc := range append(profile.Skills, docs...) {
+			if seen[doc.ID] {
+				continue
+			}
+			seen[doc.ID] = true
+			item := accessItem{Name: doc.Name, Kind: "skill", Scope: "library", Target: "on_demand"}
+			if i < len(profile.Skills) {
+				item.Target = "pinned"
+			}
+			if reserved.hidden(doc) {
+				item.Reason = "reserved_name"
+			}
+			preview.Items = append(preview.Items, item)
+		}
+	}
+	if !core.SourceAccessStillCurrent(ctx) {
+		workspaceError(w, 403, "Access changed.")
+		return
+	}
+	writeJSONStatus(w, 200, preview)
+}
+
+func (st extensionStore) connectionAccess(ctx context.Context, v extensionView, editable []string, heldWritesOnly bool) (int, string) {
+	if st.key == "" || heldWritesOnly {
+		return 0, "unavailable"
+	}
+	g, err := st.grant(ctx, &v)
+	switch {
+	case err != nil:
+		return 0, "unavailable"
+	case len(g.Tools) > 0:
+		return len(g.Tools), ""
+	case !v.canConnect(ctx, st, editable):
+		return 0, "waiting_admin"
+	case v.Revision == "":
+		return 0, "connect"
+	default:
+		return 0, "choose_tools"
+	}
+}

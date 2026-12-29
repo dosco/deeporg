@@ -47,7 +47,9 @@ func (a *consoleAudience) add(topic, account, owner string) {
 }
 
 func (a *consoleAudience) work(account, owner string) {
-	for _, topic := range []string{"tasks", "watches", "artifacts", "runs"} {
+	a.add("extensions", "", "")
+	a.add("extensions", account, "")
+	for _, topic := range []string{"tasks", "watches", "artifacts", "runs", "extensions"} {
 		a.add(topic, account, owner)
 	}
 }
@@ -74,6 +76,9 @@ func (s *graphjinService) consoleAudience(ctx context.Context, selected string) 
 		return a, errors.New("missing console membership")
 	}
 	a.principal = p
+	if selected == "" && s.workspaceInstallationAdmin(ctx, p) {
+		a.add("extensions", "", "")
+	}
 	selectedOK := selected == ""
 	for _, m := range rows {
 		scoped := s.workspaceContext(ctx, p, m)
@@ -90,6 +95,9 @@ func (s *graphjinService) consoleAudience(ctx context.Context, selected string) 
 		}
 		if m.Role == "admin" || s.workspaceInstallationAdmin(ctx, p) {
 			a.add("invites", m.account(), "")
+			if selected == m.account() {
+				a.keys[consoleRevision("extension-reviews", m.account(), "")] = "extensions"
+			}
 		}
 		if selected == m.account() {
 			selectedOK = true

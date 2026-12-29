@@ -72,3 +72,10 @@ it("detects a stalled stream, falls back and cancels pending retries on unmount"
   await vi.advanceTimersByTimeAsync(65000);
   expect(fetch).toHaveBeenCalledTimes(2);
 });
+
+it("refreshes extension settings and pending recommendations from one scoped hint", async () => {
+  const { client, send } = start();
+  send("invalidate", ["extensions", "extensions"]);
+  await vi.advanceTimersByTimeAsync(100);
+  expect(client.invalidateQueries.mock.calls).toEqual([[{ queryKey: ["lead-extensions"], coalesce: true }]]);
+});

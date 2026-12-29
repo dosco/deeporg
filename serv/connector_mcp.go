@@ -1,0 +1,270 @@
+package serv
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/url"
+	"reflect"
+	"regexp"
+	"slices"
+	"strings"
+	"time"
+
+	ax "github.com/ax-llm/ax/packages/go"
+)
+
+const maxConnectorResponse = 1 << 20
+
+func connectorURL(raw string) bool {
+	if _, err := ax.AxMCPValidateEndpoint(raw, nil); err != nil {
+		return false
+	}
+	u, err := url.Parse(raw)
+	return err == nil && u.User == nil && u.Fragment == "" && !strings.Contains(u.Host, "%") && len(raw) <= 2048
+}
+
+// Validate the address again at dial time, including OAuth discovery and
+// token requests. Never follow redirects or forward incoming console headers.
+var connectorHTTP = &http.Client{
+	Timeout:       15 * time.Second,
+	CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	Transport: connectorTransport{&http.Transport{
+		MaxResponseHeaderBytes: 64 << 10, IdleConnTimeout: 30 * time.Second,
+		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+			host, port, err := net.SplitHostPort(addr)
+			if err != nil {
+				return nil, err
+			}
+			ip, err := resolveWebhookDialIP(ctx, host, nil)
+			if err != nil || validatePublicIP(ip, "connector") != nil {
+				return nil, errConnector
+			}
+			return (&net.Dialer{Timeout: 5 * time.Second}).DialContext(ctx, network, net.JoinHostPort(ip.String(), port))
+		},
+	}},
+}
+
+type connectorTransport struct{ http.RoundTripper }
+
+func (t connectorTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	if !connectorURL(req.URL.String()) {
+		return nil, errConnector
+	}
+	resp, err := t.RoundTripper.RoundTrip(req)
+	if err != nil {
+		return nil, err
+	}
+	resp.Body = http.MaxBytesReader(nil, resp.Body, maxConnectorResponse)
+	return resp, nil
+}
+
+// Ax owns MCP negotiation, session headers, discovery, pagination and calls.
+// Its built-in transport has a private HTTP client. Route every request through
+// the same bounded client as OAuth and keep sessions local to a single call.
+type connectorRPC struct {
+	*ax.AxMCPStreamableHTTPTransport
+	ctx  context.Context
+	http *http.Client
+}
+
+// A stateful MCP session lasts for one discovery or lookup. Ax closes
+// its local streams, and this transport also releases the server session.
+func (t *connectorRPC) Close() error {
+	defer t.AxMCPStreamableHTTPTransport.Close()
+	if t.SessionID == "" || t.Era == "modern" {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(t.ctx, time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodDelete, t.Endpoint, nil)
+	if err != nil {
+		return err
+	}
+	for k, v := range t.BuildHeaders(nil, true) {
+		req.Header.Set(k, v)
+	}
+	t.SessionID = ""
+	res, err := t.http.Do(req)
+	if err != nil {
+		return err
+	}
+	return res.Body.Close()
+}
+
+func (t *connectorRPC) StartListening() error                   { return nil }
+func (t *connectorRPC) EraCacheKey() string                     { return "" }
+func (t *connectorRPC) SendNotification(m map[string]any) error { _, err := t.Send(m); return err }
+func (t *connectorRPC) SendResponse(m map[string]any) error     { return t.SendNotification(m) }
+func (t *connectorRPC) Send(m map[string]any) (map[string]any, error) {
+	return t.SendWithHeaders(m, nil)
+}
+func (t *connectorRPC) SendWithHeaders(m map[string]any, h map[string]string) (map[string]any, error) {
+	return t.SendWithContext(t.ctx, m, h)
+}
+func (t *connectorRPC) SendWithContext(_ context.Context, m map[string]any, h map[string]string) (map[string]any, error) {
+	method, _ := m["method"].(string)
+	// The Ax wire encoder removes the runtime's internal key ordering metadata.
+	req, err := http.NewRequestWithContext(t.ctx, http.MethodPost, t.Endpoint, strings.NewReader(ax.AxMCPStdioEncode(m)))
+	if err != nil {
+		return nil, err
+	}
+	extra := map[string]any{}
+	for k, v := range h {
+		if strings.HasPrefix(strings.ToLower(k), "mcp-param-") {
+			extra[k] = v
+		}
+	}
+	for k, v := range t.BuildHeaders(map[string]string{"Content-Type": "application/json", "Accept": "application/json, text/event-stream"}, method != "initialize", method, m["params"], extra) {
+		req.Header.Set(k, v)
+	}
+	res, err := t.http.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer res.Body.Close()
+	if res.StatusCode < 200 || res.StatusCode >= 300 {
+		return nil, errConnector
+	}
+	if id := res.Header.Get("Mcp-Session-Id"); id != "" && method == "initialize" && t.Era != "modern" {
+		t.SessionID = id
+	}
+	if m["id"] == nil {
+		return map[string]any{}, nil
+	}
+	var out map[string]any
+	if strings.HasPrefix(res.Header.Get("Content-Type"), "text/event-stream") {
+		out, err = connectorSSE(res.Body, m["id"])
+	} else {
+		err = json.NewDecoder(res.Body).Decode(&out)
+	}
+	if err != nil || fmt.Sprint(out["id"]) != fmt.Sprint(m["id"]) {
+		return nil, errConnector
+	}
+	// Stateful servers can answer discovery while advertising only the
+	// initialize-based protocol. Let Ax take its legacy negotiation path
+	// before sending any catalog requests with an unsupported version.
+	if method == "server/discover" {
+		result, _ := out["result"].(map[string]any)
+		if versions, ok := result["supportedVersions"].([]any); ok && !slices.Contains(versions, any(t.ProtocolVersion)) {
+			return nil, errConnector
+		}
+	}
+	return out, nil
+}
+
+func connectorSSE(body io.Reader, id any) (map[string]any, error) {
+	scan := bufio.NewScanner(body)
+	scan.Buffer(nil, maxConnectorResponse)
+	var data strings.Builder
+	for scan.Scan() {
+		line := scan.Text()
+		if v, ok := strings.CutPrefix(line, "data:"); ok {
+			data.WriteString(strings.TrimPrefix(v, " "))
+			data.WriteByte('\n')
+		}
+		if line != "" || data.Len() == 0 {
+			continue
+		}
+		var out map[string]any
+		if json.Unmarshal([]byte(data.String()), &out) == nil && fmt.Sprint(out["id"]) == fmt.Sprint(id) {
+			return out, nil
+		}
+		data.Reset()
+	}
+	return nil, errConnector
+}
+
+var connectorToolName = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,100}$`)
+
+func openConnector(ctx context.Context, httpClient *http.Client, v extensionView, g connectorGrant) (*ax.AxMCPClient, []connectorTool, error) {
+	opts := map[string]any{}
+	if v.Auth != "none" {
+		if !g.Token.Valid() {
+			return nil, nil, errConnector
+		}
+		opts["authorization"] = "Bearer " + g.Token.AccessToken
+	}
+	if !connectorURL(v.URL) {
+		return nil, nil, errConnector
+	}
+	transport, err := ax.NewAxMCPStreamableHTTPTransport(v.URL, opts)
+	if err != nil {
+		return nil, nil, errConnector
+	}
+	client := ax.NewAxMCPClient(&connectorRPC{transport, ctx, httpClient}, map[string]any{"maxPaginationPages": 8, "maxTaskPolls": 4})
+	if err := client.Init(); err != nil {
+		client.Close()
+		return nil, nil, errConnector
+	}
+	var catalog []connectorTool
+	seen := map[string]bool{}
+	for _, spec := range client.Tools() {
+		name, _ := spec["name"].(string)
+		if seen[name] {
+			client.Close()
+			return nil, nil, errConnector
+		}
+		seen[name] = true
+		annotations, _ := spec["annotations"].(map[string]any)
+		schema, _ := spec["inputSchema"].(map[string]any)
+		desc, _ := spec["description"].(string)
+		if annotations["readOnlyHint"] != true || annotations["destructiveHint"] == true || !connectorToolName.MatchString(name) || schema["type"] != "object" {
+			continue
+		}
+		tool := connectorTool{name, truncateUTF8(desc, 512), schema}
+		raw, err := json.Marshal(tool)
+		if err != nil || len(raw) > 16<<10 || g.Token != nil && strings.Contains(string(raw), g.Token.AccessToken) {
+			continue
+		}
+		catalog = append(catalog, tool)
+		if len(catalog) >= 100 {
+			break
+		}
+	}
+	return client, catalog, nil
+}
+
+// Re-discover on use. A changed schema, description or read-only hint needs
+// fresh consent. Do not pass server instructions or resource links to the lead.
+func callConnector(ctx context.Context, httpClient *http.Client, v extensionView, g connectorGrant, tool connectorTool, args map[string]any, current func() bool) (any, error) {
+	if !slices.Contains(g.Tools, tool.Name) {
+		return nil, errConnector
+	}
+	client, catalog, err := openConnector(ctx, httpClient, v, g)
+	if err != nil {
+		return nil, errConnector
+	}
+	defer client.Close()
+	if !slices.ContainsFunc(catalog, func(t connectorTool) bool { return reflect.DeepEqual(t, tool) }) || !current() {
+		return nil, errConnector
+	}
+	out, err := client.CallToolWithContext(ctx, tool.Name, args)
+	if err != nil || out["isError"] == true || !current() {
+		return nil, errConnector
+	}
+	value := out["structuredContent"]
+	if value == nil {
+		var texts []string
+		items, _ := out["content"].([]any)
+		for _, item := range items {
+			obj, _ := item.(map[string]any)
+			if text, ok := obj["text"].(string); ok && obj["type"] == "text" {
+				texts = append(texts, text)
+			}
+		}
+		if len(texts) == 0 {
+			return nil, errConnector
+		}
+		value = strings.Join(texts, "\n")
+	}
+	raw, err := json.Marshal(value)
+	if err != nil || len(raw) > 32<<10 || g.Token != nil && strings.Contains(string(raw), g.Token.AccessToken) {
+		return nil, errConnector
+	}
+	return value, nil
+}

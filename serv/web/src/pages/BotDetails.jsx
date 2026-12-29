@@ -1,15 +1,20 @@
 import React from "react";
+import { botExtensionSummary } from "./extensionAccess";
 import { useMutation, useQuery } from "@/lib/query";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { botAction } from "../services/agent";
 
-export function BotDefinition({ bot, skills, publishing = false }) {
+export function BotDefinition({ bot, skills, extensions = [], publishing = false }) {
   const fields = [
     ["Goals", bot.goals],
     ["Standing instructions", !publishing && (bot.instructions || bot.content)],
     ["Knowledge", bot.knowledge],
     ["Pinned skills", bot.skill_ids?.map((id) => skills.find((skill) => skill.id === id)?.name || "Restricted skill").join(", ")],
+    ["Selected extensions", bot.extension_ids?.map((id) => {
+      const item = extensions.find((entry) => entry.id === id && entry.target === "selected" && !entry.restricted && !entry.inactive);
+      return item ? item.name + " · " + botExtensionSummary(item) : "Unavailable extension";
+    }).join("\n")],
     ["Conversation starters", bot.starters?.join("\n")],
   ];
   return (
@@ -48,7 +53,7 @@ export function BotTests({ account, bot, live }) {
   return (
     <section className="grid gap-3 text-sm">
       <h3 className="font-semibold">Test questions</h3>
-      <p className="text-muted-foreground">Compare the answers with the expected outcome. Tests use your data access in a fresh, read-only chat.</p>
+      <p className="text-muted-foreground">Compare the answers with the expected outcome. Tests use your data access in a fresh, read-only chat. Another member’s draft cannot use your MCP connections.</p>
       {tests.map(({ question, expected }, i) => (
         <div className="grid gap-2 rounded-xl border border-border p-3" key={i}>
           <p className="font-medium">{question}</p>

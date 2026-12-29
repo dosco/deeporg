@@ -48,8 +48,15 @@ type agentRequestDoc struct {
 
 // Each schema name a reflected Go type gets in components.schemas.
 var agentOpenAPITypeNames = map[reflect.Type]string{
-	reflect.TypeOf(operatingEdit{}):             "AgentOperatingEdit",
-	reflect.TypeOf(operatingView{}):             "AgentOperatingView",
+	reflect.TypeOf(operatingEdit{}):      "AgentOperatingEdit",
+	reflect.TypeOf(operatingView{}):      "AgentOperatingView",
+	reflect.TypeOf(effectiveAccess{}):    "AgentEffectiveAccess",
+	reflect.TypeOf(accessItem{}):         "AgentAccessItem",
+	reflect.TypeOf(extensionCommand{}):   "AgentExtensionCommand",
+	reflect.TypeOf(extensionDirectory{}): "AgentExtensionDirectory",
+	reflect.TypeOf(extensionView{}):      "AgentExtensionView",
+	reflect.TypeOf(connectorSignIn{}):    "AgentConnectorSignIn",
+
 	reflect.TypeOf(publicationManagementView{}): "AgentBotPublication",
 	reflect.TypeOf(managedPublication{}):        "AgentPublicationRevision",
 	reflect.TypeOf(skillAudience{}):             "AgentPublicationAudience",
@@ -235,9 +242,18 @@ func agentOpenAPIPaths() map[string]any {
 		}
 		return path
 	}
+	extensions := func(name string) map[string]any {
+		return map[string]any{
+			"x-graphjin-feature": "profiles",
+			"get":                map[string]any{"operationId": "get" + name, "tags": agentTag, "summary": "List skills and MCP connectors by scope and target", "responses": map[string]any{"200": jsonResponse("Effective definitions and recommendations", ref("AgentExtensionDirectory"))}},
+			"post":               map[string]any{"operationId": "change" + name, "tags": agentTag, "summary": "Manage lead extensions, recommendations and personal or shared connections", "requestBody": body(ref("AgentExtensionCommand")), "responses": map[string]any{"200": jsonResponse("OAuth redirect", ref("AgentConnectorSignIn")), "201": jsonResponse("Created", objectOf(map[string]any{"id": text("Extension ID")}, "id")), "204": map[string]any{"description": "Saved"}, "409": jsonResponse("Definition or access changed", errorBody())}},
+		}
+	}
 	return map[string]any{
-		routeOperating: operating("OperatingContext", "personal settings, account settings and organization profile"),
-		setupOperating: operating("InstallationContext", "installation defaults and source measures"),
+		setupExtensions:                    extensions("SetupExtensions"),
+		routeAgentProfiles + "/extensions": extensions("LeadExtensions"),
+		routeOperating:                     operating("OperatingContext", "personal settings, account settings and organization profile"),
+		setupOperating:                     operating("InstallationContext", "installation defaults and source measures"),
 		routeAgent: map[string]any{
 			"x-graphjin-feature": "agent",
 			"post": map[string]any{
@@ -362,6 +378,19 @@ func agentOpenAPIPaths() map[string]any {
 					"204": map[string]any{"description": "Publication changed."},
 					"409": jsonResponse("Revision or audience changed.", errorBody()),
 					"422": jsonResponse("Invalid audience or missing pinned skill.", errorBody()),
+				},
+			},
+		},
+		routeAgentProfiles + "/{profile_id}/access": map[string]any{
+			"x-graphjin-feature": "profiles",
+			"get": map[string]any{
+				"operationId": "getBotAccess", "tags": agentTag, "summary": "Preview your skills and connections in a web chat. Use default for the lead without a bot.", "parameters": botID,
+				"responses": map[string]any{
+					"200": jsonResponse("Effective access for the current member.", ref("AgentEffectiveAccess")),
+					"403": jsonResponse("Access unavailable.", errorBody()),
+					"404": jsonResponse("Bot unavailable.", errorBody()),
+					"409": jsonResponse("Pinned skill unavailable.", errorBody()),
+					"503": jsonResponse("Could not load access settings.", errorBody()),
 				},
 			},
 		},

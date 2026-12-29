@@ -149,7 +149,8 @@ func (st graphLeadStore) artifacts(ctx context.Context, kind string) ([]map[stri
 			id name kind description content tier updated_at
 		}
 	}`, maxLeadArtifactRows), map[string]any{"kind": kind}, &out)
-	empty.Store(err == nil && out.Rows != nil && len(out.Rows) == 0)
+	managed, _ := ctx.Value(managedSkillCatalogKey{}).(bool)
+	empty.Store(!managed && err == nil && out.Rows != nil && len(out.Rows) == 0)
 	return out.Rows, err
 }
 

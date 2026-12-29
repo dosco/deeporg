@@ -227,6 +227,9 @@ func (r leadRunner) Run(ctx context.Context, req gjagent.Request) (gjagent.Respo
 		return gjagent.Response{}, err
 	}
 	lead.Store = r.store
+	if err := r.attachExtensions(ctx, lead, &req); err != nil {
+		return gjagent.Response{}, err
+	}
 	if followUps := r.followUpsFor(ctx); followUps != nil {
 		lead.FollowUps = followUps
 	}

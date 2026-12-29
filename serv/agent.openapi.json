@@ -1,6 +1,39 @@
 {
   "components": {
     "schemas": {
+      "AgentAccessItem": {
+        "additionalProperties": false,
+        "properties": {
+          "audience": {
+            "type": "string"
+          },
+          "auth": {
+            "type": "string"
+          },
+          "credential_scope": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "scope": {
+            "type": "string"
+          },
+          "target": {
+            "type": "string"
+          },
+          "tool_count": {
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
       "AgentActionEvent": {
         "additionalProperties": false,
         "description": "ActionEvent describes one completed (or rejected) tool call inside a run.",
@@ -262,6 +295,21 @@
         },
         "type": "object"
       },
+      "AgentConnectorSignIn": {
+        "additionalProperties": false,
+        "properties": {
+          "authorize": {
+            "type": "string"
+          },
+          "continuation": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
       "AgentDeltaEvent": {
         "properties": {
           "reset": {
@@ -341,6 +389,18 @@
         },
         "type": "object"
       },
+      "AgentEffectiveAccess": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/AgentAccessItem"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
       "AgentErrorInfo": {
         "additionalProperties": false,
         "properties": {
@@ -406,6 +466,236 @@
           },
           "summary": {
             "$ref": "#/components/schemas/AgentMineSummary"
+          }
+        },
+        "type": "object"
+      },
+      "AgentExtensionCommand": {
+        "additionalProperties": false,
+        "properties": {
+          "access_revision": {
+            "type": "string"
+          },
+          "action": {
+            "enum": [
+              "create",
+              "retarget",
+              "recommend",
+              "withdraw",
+              "publish",
+              "decline",
+              "delete",
+              "connect",
+              "authorize",
+              "exchange",
+              "select",
+              "disconnect"
+            ],
+            "type": "string"
+          },
+          "audience": {
+            "enum": [
+              "all",
+              "labels"
+            ],
+            "type": "string"
+          },
+          "auth": {
+            "type": "string"
+          },
+          "client_id": {
+            "type": "string"
+          },
+          "code": {
+            "type": "string"
+          },
+          "content": {
+            "type": "string"
+          },
+          "continuation": {
+            "type": "string"
+          },
+          "credential_scope": {
+            "enum": [
+              "personal",
+              "account",
+              "installation"
+            ],
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "issuer": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "label_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "name": {
+            "type": "string"
+          },
+          "revision": {
+            "type": "string"
+          },
+          "scope": {
+            "type": "string"
+          },
+          "scopes": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string"
+          },
+          "target": {
+            "type": "string"
+          },
+          "token": {
+            "type": "string"
+          },
+          "tools": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "url": {
+            "type": "string"
+          },
+          "version": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "AgentExtensionDirectory": {
+        "additionalProperties": false,
+        "properties": {
+          "editable": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "extensions": {
+            "items": {
+              "$ref": "#/components/schemas/AgentExtensionView"
+            },
+            "type": "array"
+          },
+          "label_options": {
+            "$ref": "#/components/schemas/AgentPublicationAccount"
+          },
+          "reviews": {
+            "items": {
+              "$ref": "#/components/schemas/AgentExtensionView"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "AgentExtensionView": {
+        "additionalProperties": false,
+        "properties": {
+          "audience": {
+            "enum": [
+              "all",
+              "labels"
+            ],
+            "type": "string"
+          },
+          "auth": {
+            "type": "string"
+          },
+          "author": {
+            "type": "string"
+          },
+          "available": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "client_id": {
+            "type": "string"
+          },
+          "connected": {
+            "type": "boolean"
+          },
+          "connection_locked": {
+            "type": "boolean"
+          },
+          "content": {
+            "type": "string"
+          },
+          "credential_scope": {
+            "enum": [
+              "personal",
+              "account",
+              "installation"
+            ],
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "inactive": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "label_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "name": {
+            "type": "string"
+          },
+          "restricted": {
+            "type": "boolean"
+          },
+          "revision": {
+            "type": "string"
+          },
+          "scope": {
+            "type": "string"
+          },
+          "scopes": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "target": {
+            "type": "string"
+          },
+          "tools": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "url": {
+            "type": "string"
+          },
+          "version": {
+            "type": "string"
           }
         },
         "type": "object"
@@ -1297,6 +1587,12 @@
           "description": {
             "type": "string"
           },
+          "extension_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "goals": {
             "type": "string"
           },
@@ -1473,6 +1769,9 @@
           "approval": {
             "$ref": "#/components/schemas/AgentApproval",
             "description": "Approval is the held write a needs_approval reply asks the user to\napprove or reject."
+          },
+          "connector_context": {
+            "type": "boolean"
           },
           "data": true,
           "display": {
@@ -1944,6 +2243,9 @@
           "approval": {
             "$ref": "#/components/schemas/AgentApproval",
             "description": "Approval is the held write a needs_approval reply asks the user to\napprove or reject."
+          },
+          "connector_context": {
+            "type": "boolean"
           },
           "data": true,
           "display": {
@@ -3171,6 +3473,98 @@
       },
       "x-graphjin-feature": "profiles"
     },
+    "/api/v1/agent/profiles/extensions": {
+      "get": {
+        "operationId": "getLeadExtensions",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentExtensionDirectory"
+                }
+              }
+            },
+            "description": "Effective definitions and recommendations"
+          }
+        },
+        "summary": "List skills and MCP connectors by scope and target",
+        "tags": [
+          "agent"
+        ]
+      },
+      "post": {
+        "operationId": "changeLeadExtensions",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AgentExtensionCommand"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentConnectorSignIn"
+                }
+              }
+            },
+            "description": "OAuth redirect"
+          },
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "id": {
+                      "description": "Extension ID",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "id"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Created"
+          },
+          "204": {
+            "description": "Saved"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "error": {
+                      "description": "What went wrong.",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Definition or access changed"
+          }
+        },
+        "summary": "Manage lead extensions, recommendations and personal or shared connections",
+        "tags": [
+          "agent"
+        ]
+      },
+      "x-graphjin-feature": "profiles"
+    },
     "/api/v1/agent/profiles/publication": {
       "get": {
         "operationId": "getBotPublication",
@@ -3278,6 +3672,115 @@
           }
         },
         "summary": "Submit or review the specified bot revision",
+        "tags": [
+          "agent"
+        ]
+      },
+      "x-graphjin-feature": "profiles"
+    },
+    "/api/v1/agent/profiles/{profile_id}/access": {
+      "get": {
+        "operationId": "getBotAccess",
+        "parameters": [
+          {
+            "description": "The agent_profile artifact ID.",
+            "in": "path",
+            "name": "profile_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentEffectiveAccess"
+                }
+              }
+            },
+            "description": "Effective access for the current member."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "error": {
+                      "description": "What went wrong.",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Access unavailable."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "error": {
+                      "description": "What went wrong.",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Bot unavailable."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "error": {
+                      "description": "What went wrong.",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Pinned skill unavailable."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "error": {
+                      "description": "What went wrong.",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Could not load access settings."
+          }
+        },
+        "summary": "Preview your skills and connections in a web chat. Use default for the lead without a bot.",
         "tags": [
           "agent"
         ]
@@ -4676,6 +5179,98 @@
         ]
       },
       "x-graphjin-feature": "operating_context"
+    },
+    "/api/v1/setup/extensions": {
+      "get": {
+        "operationId": "getSetupExtensions",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentExtensionDirectory"
+                }
+              }
+            },
+            "description": "Effective definitions and recommendations"
+          }
+        },
+        "summary": "List skills and MCP connectors by scope and target",
+        "tags": [
+          "agent"
+        ]
+      },
+      "post": {
+        "operationId": "changeSetupExtensions",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AgentExtensionCommand"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentConnectorSignIn"
+                }
+              }
+            },
+            "description": "OAuth redirect"
+          },
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "id": {
+                      "description": "Extension ID",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "id"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Created"
+          },
+          "204": {
+            "description": "Saved"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "error": {
+                      "description": "What went wrong.",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Definition or access changed"
+          }
+        },
+        "summary": "Manage lead extensions, recommendations and personal or shared connections",
+        "tags": [
+          "agent"
+        ]
+      },
+      "x-graphjin-feature": "profiles"
     }
   }
 }

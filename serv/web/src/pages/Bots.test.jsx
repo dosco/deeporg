@@ -24,7 +24,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-function directory({ bots = [team], route = "/user/bots", review = false } = {}) {
+function directory({ bots = [team], route = "/user/bots", review = false, shared = false } = {}) {
   const user = userEvent.setup();
   const requests = [];
   const bootstrap = { account_directory: true, identity: { user_ref: "alice" }, account: { id: "17" } };
@@ -41,6 +41,23 @@ function directory({ bots = [team], route = "/user/bots", review = false } = {})
         ? [{ id: "skill:sales", name: "Sales totals", tier: "approved" }] : bots } });
     }
     if (options.body) requests.push(payload);
+    if (url.endsWith("/access")) {
+      const lead = url.endsWith("/default/access");
+      return Response.json({ items: [
+        { kind: "mcp", scope: "account", credential_scope: "account", audience: "labels", name: "Docs", target: "selected", ...(lead ? { reason: "custom_only" } : { tool_count: 2 }) },
+        { kind: "skill", scope: "installation", name: "Handbook", target: "all" },
+        ...(lead ? [] : [{ reason: "missing_pin" }]),
+      ] });
+    }
+    if (url.endsWith("/extensions")) return Response.json({
+      label_options: review ? { access_revision: "42", labels: [{ id: "ops", name: "Operations" }] } : undefined,
+      editable: review ? ["personal", "account"] : ["personal"],
+      extensions: [
+        { ...(shared && { credential_scope: "account", connected: true, connection_locked: true }), id: "ext_1", kind: "mcp", target: "selected", scope: "account", name: "Docs", auth: "oauth", url: "https://docs.example/mcp", version: "1" },
+        { id: "ext_2", kind: "skill", target: "default", scope: "personal", name: "Refunds", content: "Check receipts.", version: "2" },
+      ],
+      reviews: review ? [{ id: "ext_3", kind: "mcp", name: "Orders", target: "custom", url: "https://orders.example/mcp", auth: "oauth", version: "3" }] : [],
+    });
     if (url.endsWith("/default")) {
       if (options.method === "PUT") profile = payload.profile;
       return Response.json({ profile });
@@ -73,12 +90,14 @@ it("opens the same builder from the chat shortcut, pins skills and saves a priva
   await user.type(form.getByLabelText("Name"), "Revenue");
   await user.type(form.getByLabelText("Standing instructions"), "Use invoices");
   await user.click(await form.findByLabelText(/Sales totals/));
+  await user.click(await form.findByLabelText(/Docs · MCP/));
+  expect(form.queryByText(/Refunds/)).toBeNull();
   await user.click(form.getByText("Add a starter"));
   await user.type(form.getByLabelText("Starter 1"), "Show sales");
   await user.click(form.getByText("Save bot"));
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   expect(requests).toEqual([expect.objectContaining({
-    kind: "agent_profile", name: "Revenue", content: "Use invoices", skill_ids: ["skill:sales"], starters: ["Show sales"],
+    kind: "agent_profile", name: "Revenue", content: "Use invoices", skill_ids: ["skill:sales"], extension_ids: ["ext_1"], starters: ["Show sales"],
   })]);
   expect(requests[0]).not.toHaveProperty("tier");
 });
@@ -117,4 +136,113 @@ it("tests both revisions separately and publishes only the reviewed draft to the
     { revision: 2, question: team.checks[0].question },
     { action: "publish", id: update.id, revision: 2, audiences: [{ account_id: "17", label_id: "fin", access_revision: "11" }] },
   ]));
+});
+
+it("lets a member recommend a private skill without changing the account connector", async () => {
+  const { user, requests } = directory({ route: "/user/bots?extensions=1" });
+  const dialog = within(await screen.findByRole("dialog"));
+  expect(await dialog.findByText("Only you")).toBeInTheDocument();
+  await user.click(dialog.getByText("Manage"));
+  await user.click(await dialog.findByText("Recommend for account"));
+  await waitFor(() => expect(requests).toEqual([{ action: "recommend", id: "ext_2", version: "2" }]));
+  expect(dialog.getAllByText("Remove")).toHaveLength(1);
+  expect(dialog.queryByText("Approve for account")).toBeNull();
+});
+
+it("shows the exact connector and target before approving a recommendation", async () => {
+  const { user, requests } = directory({ review: true });
+  await user.click(await screen.findByRole("button", { name: /Skills and connectors.*1 to review/ }));
+  const dialog = within(await screen.findByRole("dialog"));
+  await user.click(await dialog.findByText("Review (1)"));
+  expect(await dialog.findByText(/orders.example/)).toBeInTheDocument();
+  await user.click(dialog.getByText("Approve for account"));
+  await waitFor(() => expect(requests).toEqual([{ action: "publish", id: "ext_3", version: "3" }]));
+});
+
+it("keeps connector setup separate from private sign-in and warns before changing its target", async () => {
+  const { user, requests } = directory({ route: "/user/bots?extensions=1", review: true });
+  const dialog = within(await screen.findByRole("dialog"));
+  await user.click(await dialog.findByText("Add"));
+  await user.selectOptions(await dialog.findByLabelText(/^Type/), "mcp");
+  await user.selectOptions(dialog.getByLabelText(/^Scope/), "account");
+  await user.type(dialog.getByLabelText("Extension name"), "Tracker");
+  await user.type(dialog.getByLabelText("MCP server URL"), "https://tracker.example/mcp");
+  await user.selectOptions(dialog.getByLabelText(/^Sign-in method/), "bearer");
+  expect(dialog.queryByLabelText("Bearer token")).toBeNull();
+  await user.click(dialog.getByText("Add connector"));
+  await waitFor(() => expect(requests).toEqual([{
+    action: "create", kind: "mcp", scope: "account", name: "Tracker", url: "https://tracker.example/mcp", auth: "bearer", target: "selected",
+  }]));
+  await dialog.findByText("Saved.");
+  await user.click(dialog.getByText("Set up connection"));
+  await user.selectOptions(dialog.getByLabelText("Target for Docs"), "default");
+  expect(dialog.getByText(/disconnects all members/)).toBeInTheDocument();
+  await user.click(dialog.getByText("Save target"));
+  await waitFor(() => expect(requests[1]).toEqual({ action: "retarget", id: "ext_1", version: "1", target: "default" }));
+});
+
+it("uses the saved account and definition for an OAuth return and consumes the continuation once", async () => {
+  const pending = { accountId: "17", id: "ext_1", version: "1", continuation: "sealed" };
+  sessionStorage.setItem("mcp-return", JSON.stringify(pending));
+  const { requests } = directory({ route: "/user/bots?state=return&code=example&iss=https%3A%2F%2Fauth.example" });
+  await screen.findByText(/Connected. Choose the tools/);
+  expect(requests).toEqual([{ action: "exchange", id: "ext_1", version: "1", continuation: "sealed", state: "return", issuer: "https://auth.example", code: "example" }]);
+  expect(sessionStorage.getItem("mcp-return")).toBeNull();
+});
+
+it("rejects OAuth returns after switching accounts", async () => {
+  sessionStorage.setItem("mcp-changed", JSON.stringify({ accountId: "99", id: "ext_1", version: "1", continuation: "sealed" }));
+  const { requests } = directory({ route: "/user/bots?state=changed&code=test" });
+  await screen.findByText(/account changed/);
+  expect(requests).toEqual([]);
+  expect(sessionStorage.getItem("mcp-changed")).toBeNull();
+});
+
+it("lets an admin choose an account connection and access labels while approving", async () => {
+  const { user, requests } = directory({ review: true, route: "/user/bots?extensions=1" });
+  await user.click(await within(await screen.findByRole("dialog")).findByText("Review (1)"));
+  const approve = await screen.findByRole("button", { name: "Approve for account" });
+  const review = within(approve.closest("article"));
+  const owner = review.getByLabelText(/^Who connects/);
+  expect(within(owner).queryByText("Setup admin")).toBeNull();
+  await user.selectOptions(owner, "account");
+  await user.selectOptions(review.getByLabelText(/^Who can use it/), "labels");
+  expect(approve).toBeDisabled();
+  await user.click(review.getByLabelText("Operations"));
+  await user.click(approve);
+  await waitFor(() => expect(requests).toEqual([{
+    action: "publish", id: "ext_3", version: "3", credential_scope: "account",
+    audience: "labels", label_ids: ["ops"], access_revision: "42",
+  }]));
+});
+
+it("shows shared connector readiness without credential controls", async () => {
+  const { user } = directory({ shared: true, route: "/user/bots?extensions=1" });
+  const card = within(await screen.findByRole("article", { name: "Docs" }));
+  expect(card.getByText("Connected")).toBeInTheDocument();
+  expect(card.getByText("Shared in this account")).toBeInTheDocument();
+  expect(card.getByText("Account settings locked")).toBeInTheDocument();
+  await user.click(card.getByText("View details"));
+  expect(screen.queryByText("Sign in with OAuth")).toBeNull();
+  expect(screen.queryByText("Disconnect")).toBeNull();
+});
+
+it("explains access for the selected bot and switches to the default lead without editing either", async () => {
+  const { user, requests } = directory();
+  await user.click(await screen.findByRole("button", { name: "Details" }));
+  const dialog = within(await screen.findByRole("dialog"));
+  await user.click(dialog.getByRole("button", { name: "Effective access" }));
+  expect(await dialog.findByText("Available (2)")).toBeInTheDocument();
+  expect(dialog.getByText(/Limited by access label/)).toBeInTheDocument();
+  expect(dialog.getByText("Account admin · Shared in this account · 2 tools")).toBeInTheDocument();
+  expect(dialog.getByText("Skill · Installation · Default lead and all custom bots")).toBeInTheDocument();
+  expect(dialog.getByText("Unavailable selection")).toBeInTheDocument();
+  const select = dialog.getByRole("combobox", { name: "Preview access for" });
+  expect(select).toHaveValue(team.id);
+  await user.selectOptions(select, "default");
+  expect(await dialog.findByText("Choose a custom bot to use this.")).toBeInTheDocument();
+  expect(dialog.queryByText(/2 tools|Unavailable selection/)).toBeNull();
+  await user.click(dialog.getByRole("button", { name: "Manage skills and connectors" }));
+  expect(await dialog.findByRole("button", { name: "Library (2)" })).toBeInTheDocument();
+  expect(requests).toEqual([]);
 });
