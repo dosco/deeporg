@@ -144,9 +144,10 @@ document.addEventListener('click', async (event) => {
 const tour = document.querySelector('.tour');
 if (tour) {
   const dialog = tour.querySelector('dialog');
+  const viewport = dialog.querySelector('.tour-viewport');
   const steps = [...tour.querySelectorAll('input[name="tour"]')];
   const panels = tour.querySelectorAll('.tour-stage');
-  panels.forEach((panel, index) => {
+  function enablePreview(panel, title) {
     const image = panel.querySelector('img');
     panel.setAttribute('aria-haspopup', 'dialog');
     panel.addEventListener('click', (event) => {
@@ -155,10 +156,18 @@ if (tour) {
       const full = dialog.querySelector('img');
       full.src = image.currentSrc || image.src;
       full.alt = image.alt;
-      dialog.querySelector('strong').textContent = steps[index].labels[0].querySelector('strong').textContent;
+      dialog.querySelector('strong').textContent = title;
+      dialog.toggleAttribute('data-detail', panel.hasAttribute('data-screen'));
       dialog.showModal();
+      viewport.scrollTo(panel.dataset.align === 'right' ? viewport.scrollWidth : 0, 0);
     });
+  }
 
+  document.querySelectorAll('.document-shot[data-screen]').forEach((link) => {
+    enablePreview(link, link.dataset.screen);
+  });
+  panels.forEach((panel, index) => {
+    enablePreview(panel, steps[index].labels[0].querySelector('strong').textContent);
     let start;
     panel.addEventListener('touchstart', (event) => {
       start = event.touches.length === 1 ? event.touches[0] : null;

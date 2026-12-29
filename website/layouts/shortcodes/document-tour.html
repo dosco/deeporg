@@ -1,0 +1,32 @@
+{{- $steps := slice
+  (dict "key" "handoff" "title" "Assign the next steps" "short" "Table"
+    "copy" "Before the 4 pm handoff, click a cell to assign a task, set its priority or attach a file."
+    "alt" "A support handoff lists three tasks with priorities and owners. A live chart below shows three open tickets, one pending and six resolved.")
+  (dict "key" "gallery" "title" "See the same tasks as cards" "short" "Gallery"
+    "copy" "A gallery shows screenshots alongside each task. Each view can have its own filters, columns and sort order."
+    "alt" "The gallery shows the same follow-up tasks as cards, including a screenshot attached to the delivery delay.")
+  (dict "key" "live-report" "title" "Check the live numbers" "short" "Report"
+    "copy" "Ask for open tickets by severity. Open the query below the chart and table to see how DeepORG counted them."
+    "alt" "The live report shows one urgent ticket, one high-priority ticket and one normal ticket in both the chart and table.")
+-}}
+<section class="dx-value tour document-tour" aria-label="Support handoff examples">
+  <div class="dx-value-copy"><p class="dx-kicker"><b>Support handoff</b><i></i>Sample data</p></div>
+  {{ range $index, $step := $steps }}
+    {{ $src := printf "/assets/documents/%s.webp" .key }}
+    {{ $phone := printf "/assets/documents/%s-phone.webp" .key }}
+    {{ $desktopSize := images.Config (printf "static%s" $src) }}
+    {{ $phoneSize := images.Config (printf "static%s" $phone) }}
+    {{ partial "tour-step.html" (dict "index" $index "step" $step) }}
+    <div id="tour-{{ .key }}" class="tour-panel">
+      <p>{{ .copy }}</p>
+      <a class="tour-stage" href="{{ $src | relURL }}">
+        <picture>
+          <source media="(max-width: 42rem)" srcset="{{ $phone | relURL }}" width="{{ $phoneSize.Width }}" height="{{ $phoneSize.Height }}">
+          <img src="{{ $src | relURL }}" width="{{ $desktopSize.Width }}" height="{{ $desktopSize.Height }}" {{ if $index }}loading="lazy"{{ else }}fetchpriority="high"{{ end }} alt="{{ .alt }}">
+        </picture>
+        <span class="tour-expand">View full screen</span>
+      </a>
+    </div>
+  {{ end }}
+  {{ partial "tour-dialog.html" . }}
+</section>

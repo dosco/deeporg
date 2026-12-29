@@ -1,0 +1,9 @@
+{{- $index := .index -}}
+{{- with .step -}}
+<label class="tour-step">
+  <input class="sr-only" type="radio" name="tour" aria-controls="tour-{{ .key }}" value="{{ .key }}" {{ if not $index }}checked{{ end }}>
+  <span aria-hidden="true">{{ printf "%02d" (add 1 $index) }}</span>
+  <strong>{{ .title }}</strong><b>{{ .short }}</b>
+  <span class="tour-description">{{ .copy }}</span>
+</label>
+{{- end -}}

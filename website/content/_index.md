@@ -10,12 +10,12 @@ description: "DeepORG is one AI agent for your whole organization. It answers qu
 <section id="documents" class="dx-value dx-value--flip" aria-labelledby="documents-title">
   <div class="dx-value-copy">
     <p class="dx-kicker"><b>Universal Documents</b></p>
-    <h2 id="documents-title">A report can keep working after you save it.</h2>
-    <p>Ask DeepORG to turn an answer into a document with notes, live charts and a spreadsheet. Share it with your team, schedule a refresh or open a saved report to see the figures you reviewed.</p>
+    <h2 id="documents-title">Edit a document with your AI agent.</h2>
+    <p>Ask DeepORG to turn your open support tickets into a plan for the next shift. Your team can add notes, assign tasks and attach files. The agent can refresh the numbers every morning.</p>
     <div class="dx-links"><a class="dx-more" href="/documents/">Explore Universal Documents</a></div>
   </div>
   <a class="dx-value-art dx-art-link document-shot" href="/documents/" aria-label="Explore Universal Documents">
-    <img src="/assets/documents/live-report.webp" width="1280" height="800" alt="The DeepORG document workspace with a live support report and its version history." loading="lazy" decoding="async">
+    <img src="/assets/documents/handoff.webp" width="2032" height="1280" alt="A support handoff with three assigned tasks, color-coded priorities, attachments and a live chart of ticket counts." loading="lazy" decoding="async">
   </a>
 </section>
 

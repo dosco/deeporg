@@ -24,12 +24,7 @@
   </div>
   {{ range $index, $step := $steps }}
     {{ $src := printf "/assets/tour/%s.jpg" .key | relURL }}
-    <label class="tour-step">
-      <input class="sr-only" type="radio" name="tour" aria-controls="tour-{{ .key }}" value="{{ .key }}" {{ if not $index }}checked{{ end }}>
-      <span aria-hidden="true">{{ printf "%02d" (add 1 $index) }}</span>
-      <strong>{{ .title }}</strong><b>{{ .short }}</b>
-      <span class="tour-description">{{ .copy }}</span>
-    </label>
+    {{ partial "tour-step.html" (dict "index" $index "step" $step) }}
     <div id="tour-{{ .key }}" class="tour-panel tour-{{ .key }}">
       <p>{{ .copy }}</p>
       <a class="tour-stage" href="{{ $src }}">
@@ -51,11 +46,5 @@
     </div>
   {{ end }}
   <div class="dx-links"><a class="dx-more" href="/why/complete-agent/">Everything the agent does</a><a href="/start/demos/">Try the demo</a></div>
-  <dialog aria-labelledby="tour-screen-title">
-    <header>
-      <strong id="tour-screen-title"></strong>
-      <form method="dialog"><button autofocus>Close</button></form>
-    </header>
-    <img alt="">
-  </dialog>
+  {{ partial "tour-dialog.html" . }}
 </section>

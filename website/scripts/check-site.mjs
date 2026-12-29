@@ -10,6 +10,11 @@ const publicRoot = path.join(siteRoot, 'public');
 const contentRoot = path.join(siteRoot, 'content');
 const repoRoot = path.resolve(siteRoot, '..');
 
+const documentScreens = [
+  'handoff', 'gallery', 'live-report', 'handoff-phone', 'gallery-phone', 'live-report-phone',
+  'spreadsheet', 'ask-about-cell', 'report-history', 'ticket-alert',
+].map(name => `assets/documents/${name}.webp`);
+
 const requiredRoutes = [
   'environment/index.html',
   'environment/overview/index.html',
@@ -70,9 +75,7 @@ const requiredRoutes = [
   'assets/tour/approval-phone.jpg',
   'assets/tour/approval.jpg',
   'assets/tour/inbox.jpg',
-  'assets/documents/live-report.webp',
-  'assets/documents/report-history.webp',
-  'assets/documents/spreadsheet.webp',
+  ...documentScreens,
   'documents/index.html',
   'assets/setup-account.webp',
   'assets/setup-database.webp',
@@ -461,9 +464,16 @@ const requiredRenderedContent = [
   ['index.html', 'You can make a bot for each job.'],
   ['why/complete-agent/index.html', '/bots/'],
   ['releases/index.html', '/documents/'],
-  ['documents/index.html', '/assets/documents/live-report.webp'],
-  ['documents/index.html', '/assets/documents/report-history.webp'],
-  ['documents/index.html', '/assets/documents/spreadsheet.webp'],
+  ['index.html', 'Edit a document with your AI agent.'],
+  ['index.html', '/assets/documents/handoff.webp'],
+  ...documentScreens.map(src => ['documents/index.html', `/${src}`]),
+  ['documents/index.html', 'Turn a chat answer into a live document.'],
+  ['documents/index.html', 'Ask about B6'],
+  ['documents/index.html', 'Schedule this report'],
+  ['documents/index.html', 'Agent maintenance'],
+  ['documents/index.html', '#saved-reports'],
+  ['documents/index.html', '#try-it'],
+  ['documents/index.html', 'Copy request'],
   ['bots/index.html', 'What should I do next?'],
   ['bots/index.html', 'Pin that skill to Dash'],
   ['bots/index.html', '@Penny Can we refund Sam’s shipping fee?'],

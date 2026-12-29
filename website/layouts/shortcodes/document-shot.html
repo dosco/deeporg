@@ -1,0 +1,5 @@
+{{- $src := printf "assets/documents/%s.webp" (.Get 0) -}}
+{{- $img := images.Config (printf "static/%s" $src) -}}
+<a class="document-shot dx-art-link" href="{{ $src | relURL }}" data-screen="{{ .Get 1 }}" {{ with .Get 3 }}data-align="{{ . }}"{{ end }} aria-label="Enlarge screenshot – {{ .Get 1 }}">
+  <img src="{{ $src | relURL }}" width="{{ $img.Width }}" height="{{ $img.Height }}" alt="{{ .Get 2 }}" loading="lazy" decoding="async">
+</a>

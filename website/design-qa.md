@@ -88,3 +88,32 @@ On the built homepage, open `/#agent`. The three steps passed at 320, 390,
 view loaded the expected image, fit the viewport and returned focus to the
 opener on Escape. Check the alert deadline, all three bar values, and both
 approval buttons again after any crop change. Hugo checks source dimensions.
+
+## Universal Documents walkthrough
+
+The homepage link and the examples on /documents/ use the console at
+`8d9ae1db3`. The captures use a local sample company, fictional assignments
+and the screenshot of the approval from the homepage tour as a file attachment.
+The document service returned the rows, calculated cells and saved reports.
+The browser fixture marked chat as ready to show the cell menu and an unsent
+question. No model response is pictured.
+
+To refresh the examples, set up a fresh sample database with the user role.
+Capture the document workspace at twice the CSS resolution in the light theme.
+
+- Save the count of open tickets and a breakdown by severity. Resolve the
+  high-priority ticket with ID 5 in the disposable sample and save again.
+  Compare the snapshots. The open count goes from four to three.
+- Add three next steps to an editable table with a gallery view. Put a chart
+  of all tickets grouped by status underneath. Check for three open, one
+  pending and six resolved. Capture the table, gallery and live report at
+  1016 × 640 and 414 × 768 CSS pixels.
+- In the capacity sheet, add five expected arrivals to the live count.
+  Subtract that total from 12 in B6. Select B6, open Cell options, then
+  choose Ask about B6 and capture the draft with the reference attached.
+- On a saved report, set a weekday check at 9 am UTC for more than ten open
+  tickets. Capture the settings and leave the schedule unsaved.
+
+Check both homepage links, the three example controls, phone image selection,
+Escape and keyboard focus, the alert settings on narrow screens and the copied
+request. The homepage product tour uses the same controls and dialog.
