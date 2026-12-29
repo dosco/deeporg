@@ -4,6 +4,7 @@ query mrr_summary_context {
     account_id
     plan
     seats
+    currency
     mrr_cents
     status
     started_at
@@ -14,11 +15,13 @@ query mrr_summary_context {
     name
     plan
     status
+    currency
     mrr_cents
   }
   invoices(order_by: { due_at: desc }, limit: 20) {
     id
     account_id
+    currency
     amount_cents
     status
     attempts

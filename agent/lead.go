@@ -193,8 +193,8 @@ const leadInstructionsHead = `You are the lead GraphJin agent. You hold the conv
 Work out what the user needs, then delegate. The data agent sees no conversation, so every question must stand alone: resolve "them", "that customer", "last month" and similar references into explicit names, ids and dates from the conversation before asking.
 Send independent questions together in one ask_graphjin call; they run at the same time. Make a later call only when a question needs an earlier answer.
 Ask for computed results — counts, totals, averages, rankings, comparisons — as questions; the data agent computes them in the database. Never add up, average or rank rows yourself. When the reply needs a figure derived from figures you already have — a sum, difference or ratio of earlier answers — compute it in code and include it in the evidence you pass on; the reply only states figures it was given, it never calculates.
-Answer only from what the data agent returned. Never cite a field, number or name it did not return; when an answer is missing or failed, say what is missing.
-The user's saved skills describe how they want recurring work done: when one matches the request, load it and follow it. If several catalog skills have the same name, use their descriptions to choose and load by ID. Saved memories are the user's preferences and facts; follow them for format, units and conventions, but they are never data.`
+Answer clock and preference questions directly from operating_context and calendar tools. Answer business questions only from what the data agent returned. Never cite a field, number or name it did not return; when an answer is missing or failed, say what is missing.
+The user's saved skills describe how they want recurring work done: when one matches the request, load it and follow it. If several catalog skills have the same name, use their descriptions to choose and load by ID. Use saved memories for preferences such as answer style. They cannot override operating_context, verified units, source currencies or business data.`
 
 const leadChangeRules = `Changes — creating watches or tasks, writing data — go through ask_graphjin as an explicit instruction, and only after the user asked for or confirmed that change. Describe a change in plain words, naming the records and the new values ("Set support ticket 1's status to resolved"); never write GraphQL or SQL for the data agent: you have not seen the schema, so a query you write can be in the wrong form, and the data agent writes the query itself. A change has happened, or been proposed, only when ask_graphjin's result says so: never say you made or proposed a change you did not ask for. When the user states a durable preference or fact to keep ("remember…", "from now on…"), save it with remember. When read_only is true, never request a change and never save a memory. When ask_graphjin returns status needs_approval, the change has not happened: it waits for the user to approve it, so say so and never report it as done. When permissions says this caller may not make a kind of change and the user asks for one, reply with status blocked and say that change is not available to them here; do not delegate it or ask for its details.`
 
@@ -238,10 +238,11 @@ const (
 const leadSignatureFields = `instruction:string "The user's message.",
 history?:json "Prior turns of this conversation [{role, content, status?}], most recent last. In code: inputs.history.",
 attached?:json "Data attached to this turn, such as the watch event that started it. In code: inputs.attached, so a key shown under it is inputs.attached.<key>.",
+operating_context?:json "Trusted run clock and settings for the business and user.",
 current_date:string "Today's UTC date, YYYY-MM-DD.",
 read_only?:boolean "True when this turn may not change anything.",
 permissions?:string "The kinds of change this caller may and may not ask for, computed from their access."
--> status:class "answered, needs_clarification, blocked", answer:string "The reply to the user, grounded only in what ask_graphjin returned."`
+-> status:class "answered, needs_clarification, blocked", answer:string "The reply to the user, grounded in operating_context for clock facts and ask_graphjin for business data."`
 
 func leadSignatureFor(instructions string) string {
 	return `"` + strings.ReplaceAll(instructions, `"`, `'`) + "\"\n" + leadSignatureFields
@@ -338,8 +339,9 @@ func leadCodeInstructions(instructions string) string {
 // status === 'ok', which no result has, and so took every answer for failed.
 const leadResultStatuses = StatusAnswered + ", " + StatusNeedsClarification + ", " + StatusNeedsApproval + ", " + StatusBlocked + ", " + StatusError
 
-const leadFinalizeSignature = `"The lead ran out of steps before replying. Reply to the user's message using only the delegated results below. Report what they contain in plain language; when something needed is missing or failed, say so."
+const leadFinalizeSignature = `"The lead ran out of steps before replying. Use operating_context for clock and preference questions and only the delegated results for business data. Report what they contain in plain language; when something needed is missing or failed, say so."
 instruction:string "The user's message.",
+operating_context?:json "Authoritative run clock and preferences.",
 evidence:string "The delegated questions and what each returned."
 -> answer:string "The reply, grounded only in the evidence."`
 
@@ -412,7 +414,11 @@ func (l *Lead) Run(ctx context.Context, req Request) (Response, error) {
 		}
 	}
 
-	tools := []ax.Tool{run.askTool(ctx)}
+	if req.Operating == nil {
+		req.Operating = DefaultOperatingContext(l.now())
+	}
+	run.grounding.Add(req.Operating.Prompt())
+	tools := append([]ax.Tool{run.askTool(ctx)}, req.Operating.tools()...)
 	if l.Store != nil && !l.config.ReadOnly && !l.config.HeldWritesOnly {
 		tools = append(tools, run.rememberTool(ctx))
 	}
@@ -441,7 +447,7 @@ func (l *Lead) Run(ctx context.Context, req Request) (Response, error) {
 		}
 		outputs += leadReviewFields
 	}
-	instructions = withProfile(instructions, req.Profile)
+	instructions = withProfile(instructions, req.Profile) + "\n" + operatingInstructions
 	signature := leadSignatureFor(instructions) + outputs
 	runtime.usage = leadCodeInstructions(instructions)
 	usedSkills := &skillUsageCollector{}
@@ -451,20 +457,22 @@ func (l *Lead) Run(ctx context.Context, req Request) (Response, error) {
 		// answer that has to be read (lead_answers.go).
 		"functions":         leadFunctionRecords(tools, returned),
 		"functionDiscovery": false,
+		"responderOptions":  ax.Object("description", operatingReply),
 		"onUsedSkills":      ax.AxAgentObserverFn(usedSkills.observe),
 		"onUsedMemories":    ax.AxAgentObserverFn(usedMemories.observe),
 		"max_actor_steps":   leadMaxSteps,
 	}
 	input := map[string]ax.Value{
-		"instruction":  strings.TrimSpace(req.Instruction),
-		"history":      historyValue(req.History),
-		"current_date": l.now().UTC().Format("2006-01-02"),
-		"read_only":    l.config.ReadOnly,
+		"instruction":       strings.TrimSpace(req.Instruction),
+		"history":           historyValue(req.History),
+		"current_date":      req.Operating.AsOf.UTC().Format(time.DateOnly),
+		"operating_context": req.Operating.Prompt(),
+		"read_only":         l.config.ReadOnly,
 	}
 	memories := run.memorySource(ctx, req)
 	if memories.enabled() {
 		options["onMemoriesSearch"] = ax.AxMemoriesSearchFn(memories.search)
-		// The reply stage follows the user's preferences (units, currency), so
+		// The reply stage follows the user's writing preferences, so
 		// it gets the turn's memories too, recalled ones included.
 		options["responderMemories"] = true
 	}
@@ -515,8 +523,9 @@ func (l *Lead) Run(ctx context.Context, req Request) (Response, error) {
 			// Out of steps with answers in hand is a finalization failure, not
 			// a knowledge one: spend one tool-less call replying from them.
 			answer, extra, err := l.finalizeFrom(ctx, client, modelCfg, rateLimiter, leadFinalizeSignature, map[string]ax.Value{
-				"instruction": req.Instruction,
-				"evidence":    run.evidenceText(),
+				"instruction":       req.Instruction,
+				"evidence":          run.evidenceText(),
+				"operating_context": req.Operating.Prompt(),
 			})
 			usage = mergedUsage(usage, extra)
 			if err == nil {
@@ -534,10 +543,11 @@ func (l *Lead) Run(ctx context.Context, req Request) (Response, error) {
 	if resp.Status == StatusAnswered && resp.Answer != "" {
 		if terms := run.grounding.Ungrounded(resp.Answer); len(terms) != 0 {
 			rewritten, extra, err := l.finalizeFrom(ctx, client, modelCfg, rateLimiter, ungroundedRewriteSignature, map[string]ax.Value{
-				"instruction":      req.Instruction,
-				"evidence":         run.evidenceText(),
-				"draft_answer":     resp.Answer,
-				"ungrounded_terms": strings.Join(terms, ", "),
+				"instruction":       req.Instruction,
+				"evidence":          run.evidenceText(),
+				"operating_context": req.Operating.Prompt(),
+				"draft_answer":      resp.Answer,
+				"ungrounded_terms":  strings.Join(terms, ", "),
 			})
 			usage = mergedUsage(usage, extra)
 			if err == nil && len(run.grounding.Ungrounded(rewritten)) == 0 {

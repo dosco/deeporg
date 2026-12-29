@@ -26,6 +26,8 @@ func PromptRegistryHash() string {
 	}
 	type registrySnapshot struct {
 		AgentSignature              string `json:"agent_signature"`
+		OperatingReply              string `json:"operating_reply"`
+		OperatingInstructions       string `json:"operating_instructions"`
 		RuntimeSeedInstructions     string `json:"runtime_seed_instructions"`
 		ExecutorHandoff             string `json:"executor_handoff"`
 		RuntimeInstructions         string `json:"runtime_instructions"`
@@ -66,6 +68,8 @@ func PromptRegistryHash() string {
 	}
 	payload, err := json.Marshal(registrySnapshot{
 		AgentSignature:                agentSignature,
+		OperatingInstructions:         operatingInstructions,
+		OperatingReply:                operatingReply,
 		RuntimeSeedInstructions:       runtimeSeedUsageInstructions,
 		ExecutorHandoff:               executorHandoffInstructions,
 		RuntimeInstructions:           runtimeUsageInstructions,

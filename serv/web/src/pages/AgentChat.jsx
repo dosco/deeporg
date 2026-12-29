@@ -951,6 +951,10 @@ function RunSources({ threadID, runID }) {
       {audit.coverage === "partial" && <p role="status" className="text-muted-foreground">Some source details are unavailable.</p>}
       {audit.coverage === "complete" && audit.queries.length === 0 && <p>No new queries ran during this turn.</p>}
       {history && <p className="text-muted-foreground">The agent received earlier messages from this thread.</p>}
+      {audit.inputs?.operating?.reporting && <p className="text-muted-foreground">
+        Reporting calendar · {audit.inputs.operating.reporting.local} · {audit.inputs.operating.reporting.zone} · Week starts {audit.inputs.operating.reporting.week_start}
+        {audit.inputs.operating.reporting.currency_target && " · Reporting target " + audit.inputs.operating.reporting.currency_target}
+      </p>}
       {audit.inputs?.supplied && <p className="text-muted-foreground">The agent received additional context for this turn.</p>}
       {audit.queries.map((query, index) => (
         <section key={index} className="grid min-w-0 gap-2">

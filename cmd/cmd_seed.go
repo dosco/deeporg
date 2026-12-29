@@ -278,6 +278,24 @@ func seedCoreConfig(name string) (core.Config, error) {
 	}
 	cfg.DBSchemaPollDuration = -1
 	cfg.Sources = []core.SourceConfig{src}
+	// A single-source seed compiler cannot resolve tables or relationships
+	// owned by a different provider. Leave the service's full schema untouched.
+	cfg.Tables = nil
+	for _, t := range conf.Core.Tables {
+		if (t.Source == "" || t.Source == name) && (t.Database == "" || t.Database == name) {
+			cfg.Tables = append(cfg.Tables, t)
+		}
+	}
+	local := func(ref string) bool {
+		source, _, qualified := strings.Cut(ref, ":")
+		return !qualified || source == name
+	}
+	cfg.Relationships = nil
+	for _, r := range conf.Core.Relationships {
+		if local(r.From) && local(r.To) {
+			cfg.Relationships = append(cfg.Relationships, r)
+		}
+	}
 	cfg.Resolved = core.ResolvedSources{DBType: db.Type, Databases: map[string]core.DatabaseConfig{name: db}}
 	return cfg, nil
 }

@@ -9,6 +9,7 @@ import { DataErrorState, LoadingState, PageHeader } from "@/components/ui";
 import { useConsole } from "@/components/Layout/console-context";
 import { errorText } from "@/services/graphql";
 import { changeRole, inviteTeammate, makePasswordLink, manageState, removePerson, removeRole, saveRole, saveTableAccess, setupDetails, waitForRestart, withdrawInvite } from "@/services/session";
+import OperatingContext from "./OperatingContext";
 import SetupDatabase from "./SetupDatabase";
 import SetupModel from "./SetupModel";
 
@@ -39,6 +40,12 @@ const AdminSetup = () => {
     window.location.reload();
   }
 
+  if (editing === "context") {
+    return <div className="ui-stack max-w-3xl">
+      <Button variant="ghost" className="self-start" onClick={() => setEditing("")}>Back to Setup</Button>
+      <OperatingContext setup />
+    </div>;
+  }
   if (editing === "database") {
     return <SetupDatabase embedded askName onDone={changed} onSkip={() => setEditing("")} />;
   }
@@ -58,6 +65,11 @@ const AdminSetup = () => {
     <div className="ui-stack max-w-3xl">
       <PageHeader title="Setup" description="What this server is connected to, and who can sign in to it." />
 
+      <section className="ui-panel">
+        <h2 className="font-display text-[1.375rem] leading-tight">Operating context</h2>
+        <p className="my-2 text-sm text-muted-foreground">Set the default calendar, language and units, and describe how sources store amounts.</p>
+        <Button variant="secondary" onClick={() => setEditing("context")}>Edit installation defaults</Button>
+      </section>
       {storeBacked && (
         <section className="ui-panel" aria-labelledby="setup-data">
           <h2 id="setup-data" className="font-display text-[1.375rem] leading-tight">Your data</h2>

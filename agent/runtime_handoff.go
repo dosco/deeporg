@@ -23,7 +23,7 @@ const refusedFinalNotice = "final() was not accepted: "
 // run because it ignored the runtime hand-off.
 const handoffRefusedNotice = "This step was not run: "
 
-const runtimeResultRecoveryInstructions = `Number.toLocaleString and Intl formatting are unsupported in this Goja runtime. For currency, use (Number(cents) / 100).toFixed(2) and let the answer stage render it. If a query succeeds but later JavaScript fails, its actual result remains at globalThis.graphjinLastExecution.result.data. Read that result and finalize without another catalog lookup or query. Never substitute a placeholder number for unavailable data.`
+const runtimeResultRecoveryInstructions = `Number.toLocaleString and Intl formatting are unsupported in this Goja runtime. Preserve exact money values, currency codes and storage units for the answer stage. If a query succeeds but later JavaScript fails, its actual result remains at globalThis.graphjinLastExecution.result.data. Read that result and finalize without another catalog lookup or query. Never substitute a placeholder number for unavailable data.`
 
 // graphJinCodeRuntime keeps GraphJin execution evidence available across Ax's
 // distiller -> executor session patch. The current Ax Goja session reserves

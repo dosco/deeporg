@@ -25,6 +25,7 @@ const (
 // same token. Never recover a stalled worker by issuing another simultaneous
 // call: abandon the parent attempt so takeover reconciles pending proofs first.
 type workerInput struct {
+	Operating                 *gjagent.OperatingContext `json:",omitempty"`
 	Run, Token, Name, Version string
 	Index                     int
 	ReadOnly                  bool
@@ -50,7 +51,7 @@ func (j *chatJournal) delegate(ctx context.Context, d *taskDispatch, question gj
 	var empty gjagent.Response
 	id := reviewKey(j.id, name, question.Question, strconv.FormatBool(question.ReadOnly))
 	ref := workRef{workerJob, id, reviewKey(j.token, id)}
-	job := workerInput{Run: j.id, Token: j.token, Name: name, Version: ref.Version, Index: question.Index, ReadOnly: question.ReadOnly, Request: req, Prefetch: req.PrefetchCatalogIDs, Observed: req.ObservedRows}
+	job := workerInput{Operating: req.Operating, Run: j.id, Token: j.token, Name: name, Version: ref.Version, Index: question.Index, ReadOnly: question.ReadOnly, Request: req, Prefetch: req.PrefetchCatalogIDs, Observed: req.ObservedRows}
 	raw, err := json.Marshal(job)
 	if err != nil {
 		return empty, j.fail(err)
@@ -303,6 +304,7 @@ func (s *graphjinService) runChatWorker(ctx context.Context, j *chatJournal, id,
 	defer func() { cancel(); <-done }()
 	var mu sync.Mutex
 	req := job.Request
+	req.Operating = job.Operating
 	req.PrefetchCatalogIDs, req.ObservedRows = job.Prefetch, job.Observed
 	req.Capabilities = s.agentCapabilityProfile(owner)
 	req.Observer = func(event gjagent.ActionEvent) { mu.Lock(); defer mu.Unlock(); out.Events = append(out.Events, event) }

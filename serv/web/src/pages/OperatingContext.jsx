@@ -1,0 +1,131 @@
+import React from "react";
+import { useQuery, useQueryClient } from "@/lib/query";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Select } from "@/components/ui/select";
+import { DataErrorState, LoadingState, PageHeader, Panel } from "@/components/ui";
+import { fetchJSON } from "@/services/graphql";
+import { operatorIdentityKey, useOperatorIdentity } from "@/services/identity";
+
+const tips = {
+  zone: "Use a time zone such as America/New_York.",
+  currency_target: "Use a currency code such as USD. This does not convert source amounts.",
+  locale: "For example, en-US or fr-CA.",
+  workdays: "Enter full weekday names separated by commas.",
+  holidays: "Enter dates as YYYY-MM-DD separated by commas.",
+};
+const labels = { personal: "My preferences", account: "Account settings", installation: "Installation defaults" };
+const emptyMeasure = { database: "", schema: "", table: "", column: "", unit: "", scale: 0, currency: "", currency_column: "" };
+
+function MeasureEditor({ rows, change }) {
+  return <section className="grid gap-3">
+    <h3 className="font-medium">Source measures</h3>
+    <p className="text-sm text-muted-foreground">Describe a numeric field using its catalog names. For money, specify a fixed currency or a column that holds the code. A scale of 2 means 100 stored units per major unit.</p>
+    {rows.map((row, index) => <fieldset key={index} className="grid gap-3 rounded-lg border p-4 sm:grid-cols-2">
+      <legend className="px-1 text-sm font-medium">Measure {index + 1}</legend>
+      {Object.keys(emptyMeasure).map(key => <label className="grid gap-1 text-sm" key={key}>
+        {key === "currency_column" ? "Currency column" : key === "currency" ? "Fixed currency" : key[0].toUpperCase() + key.slice(1)}
+        <Input type={key === "scale" ? "number" : "text"} value={row[key] ?? ""}
+          required={!["schema", "currency", "currency_column"].includes(key)}
+          min={key === "scale" ? 0 : undefined} max={key === "scale" ? 9 : undefined}
+          disabled={!!((key === "currency_column" && row.currency) || (key === "currency" && row.currency_column))}
+          onChange={event => change(rows.map((item, i) => i === index ? { ...item, [key]: key === "scale" ? Number(event.target.value) : event.target.value } : item))} />
+      </label>)}
+      <Button type="button" variant="ghost" onClick={() => change(rows.filter((_, i) => i !== index))}>Remove measure</Button>
+    </fieldset>)}
+    <Button type="button" variant="secondary" className="justify-self-start" onClick={() => change([...rows, { ...emptyMeasure }])}>Add measure</Button>
+  </section>;
+}
+
+function inherited(data, scope, field) {
+  const parents = scope === "personal" ? ["account", "installation"] : scope === "account" ? ["installation"] : [];
+  for (const parent of parents) {
+    const value = data.layers[parent]?.values?.[field.key];
+    if (value) return value + " · " + parent;
+  }
+  return field.default ? field.default + " · default" : "Unspecified";
+}
+
+export function ContextForm({ data, scope, save }) {
+  const layer = data.layers[scope];
+  const [values, setValues] = React.useState(layer.values || {});
+  const [measures, setMeasures] = React.useState(layer.measures || []);
+  const [busy, setBusy] = React.useState(false);
+  const [error, setError] = React.useState("");
+  const fields = data.fields.filter(field => scope !== "personal" || field.personal);
+  async function submit(event) {
+    event.preventDefault();
+    setBusy(true);
+    setError("");
+    const cleaned = {};
+    for (const [key, raw] of Object.entries(values)) {
+      const value = raw.trim().replace(/\s*,\s*/g, ",");
+      if (value) cleaned[key] = value;
+    }
+    try {
+      await save({ scope, revision: layer.revision, values: cleaned, ...(scope === "installation" ? { measures } : {}) });
+    } catch (err) { setError(err.message); }
+    finally { setBusy(false); }
+  }
+  return <Panel title={labels[scope]}>
+    <form className="grid gap-5" onSubmit={submit}>
+      <p className="text-sm text-muted-foreground">{scope === "personal" ? "These settings apply to you in this account. Business reports keep their reporting calendar." : "These settings apply to everyone in this " + scope + "."} Clear a field to inherit the value shown below it.</p>
+      <fieldset disabled={busy} className="grid items-start gap-4 sm:grid-cols-2">
+        {fields.map(field => {
+          const key = field.key;
+          const props = { value: values[key] || "", onChange: event => setValues({ ...values, [key]: event.target.value }), "aria-label": field.label };
+          return <label key={key} className="grid min-w-0 gap-1.5 text-sm">
+            <span className="font-medium">{field.label}</span>
+            {field.options ? <Select {...props}>
+              <option value="">Inherit</option>
+              {field.options.map(value => <option key={value}>{value}</option>)}
+            </Select> : <Input {...props} placeholder={field.key === "zone" ? "America/New_York" : "Inherit"} />}
+            <span className="break-words text-xs text-muted-foreground">{inherited(data, scope, field)}</span>
+            {tips[key] && <span className="text-xs text-muted-foreground">{tips[key]}</span>}
+          </label>;
+        })}
+      </fieldset>
+      {scope === "installation" && <MeasureEditor rows={measures} change={setMeasures} />}
+      {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
+      <Button type="submit" disabled={busy} className="justify-self-start">{busy ? "Saving…" : "Save " + labels[scope].toLowerCase()}</Button>
+    </form>
+  </Panel>;
+}
+
+export default function OperatingContext({ setup = false }) {
+  const [notice, setNotice] = React.useState("");
+  const identity = operatorIdentityKey(useOperatorIdentity());
+  const client = useQueryClient();
+  const url = setup ? "/api/v1/setup/context" : "/api/v1/agent/context";
+  const queryKey = ["operating-context", identity, url];
+  const { data, error, isLoading } = useQuery({ queryKey, queryFn: () => fetchJSON(url), staleTime: 0, retry: false });
+  async function save(edit) {
+    setNotice("");
+    const response = await fetchJSON(url, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(edit) });
+    client.setQueryData(queryKey, response);
+    setNotice(labels[edit.scope] + " saved. New runs will use these settings.");
+    if (edit.scope !== "personal") await client.invalidateQueries({ queryKey: ["routine-setup-options"] });
+    if (setup) await client.invalidateQueries({ queryKey: ["operating-context", identity, "/api/v1/agent/context"] });
+  }
+  if (isLoading) return <LoadingState />;
+  if (error || !data) return <DataErrorState error={error} unavailableMessage="Context settings are unavailable." />;
+  const { reporting, personal } = data.effective;
+  return <div className="ui-stack max-w-3xl">
+    {!setup && <>
+      <PageHeader title="Operating context" description="The clock, calendar and units DeepORG uses for your questions and reports." />
+      <Panel title="Current settings">
+        <div className="grid gap-4 text-sm sm:grid-cols-2">
+          {[[reporting, "Reporting"], [personal, "Personal"]].map(([clock, title]) => <div className="grid gap-1" key={title}>
+            <strong>{title}</strong>
+            <span>{clock.weekday}, {clock.date} · {clock.local.slice(11, 16)}</span>
+            <span className="text-muted-foreground">{clock.zone} · {clock.locale}</span>
+            <span className="text-muted-foreground">{clock.units} units</span>
+          </div>)}
+        </div>
+        <p className="mt-4 border-t pt-3 text-sm">Weeks start on {reporting.week_start}. The fiscal year starts in {reporting.fiscal_start}. {reporting.currency_target ? "Reporting currency is " + reporting.currency_target + "." : "No reporting currency is set."}</p>
+      </Panel>
+    </>}
+    {notice && <p role="status" className="text-sm">{notice}</p>}
+    {data.editable.map(scope => <ContextForm key={identity + scope + data.layers[scope].revision} data={data} scope={scope} save={save} />)}
+  </div>;
+}

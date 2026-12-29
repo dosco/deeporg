@@ -65,8 +65,8 @@ func (s *graphjinService) readReviewTotals(ctx context.Context, ns string, plan 
 	query := d.aggregateQuery("($states: [String!]!)", "(where: { status: { in: $states } })")
 	var text strings.Builder
 	fmt.Fprintf(&text, "Sum of `%s` on `%s` using your current access", d.Column, d.Table)
-	if d.Unit == "cents" {
-		text.WriteString(" (cents)")
+	if d.Unit != "" && d.Unit != "number" {
+		fmt.Fprintf(&text, " (%s)", d.Unit)
 	}
 	text.WriteString("\n\n| Included statuses | Total |\n| --- | ---: |\n")
 	for _, states := range plan.states {
@@ -75,7 +75,11 @@ func (s *graphjinService) readReviewTotals(ctx context.Context, ns string, plan 
 		if err != nil {
 			return "", errReviewComparison
 		}
-		fmt.Fprintf(&text, "| `%s` | %s |\n", strings.Join(states, "`, `"), result.Value)
+		amount := result.Value
+		if result.Currency != "" || d.Measure.Currency != "" {
+			amount += " (" + d.display(result.Value, result.Currency) + ")"
+		}
+		fmt.Fprintf(&text, "| `%s` | %s |\n", strings.Join(states, "`, `"), amount)
 	}
 	return text.String(), nil
 }

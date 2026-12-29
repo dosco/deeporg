@@ -46,7 +46,7 @@ const Memory = () => {
         <textarea
           value={draft}
           onChange={(event) => setDraft(event.target.value)}
-          placeholder="Something the agent should remember, such as: revenue is reported in EUR"
+          placeholder="Something the agent should remember, such as: keep my summaries short"
           aria-label="New memory"
           rows={2}
           maxLength={4096}

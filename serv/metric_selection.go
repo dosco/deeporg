@@ -119,5 +119,5 @@ func (c metricChoices) selectMetric(question, team string, readable func(metricD
 func (d metricDefinition) equivalent(other metricDefinition) bool {
 	q, vars := d.query()
 	q2, vars2 := other.query()
-	return q == q2 && string(vars) == string(vars2) && d.Unit == other.Unit
+	return q == q2 && string(vars) == string(vars2) && d.Measure == other.Measure && d.Unit == other.Unit
 }

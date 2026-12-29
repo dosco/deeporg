@@ -1,5 +1,7 @@
 # Agentic DeepORG
 
+See [Operating context](docs/OPERATING-CONTEXT.md) to configure reporting calendars, personal preferences, source units and currencies.
+
 DeepORG gives AI agents one graph to work through: a single surface
 over live data, source code, security posture, workflows, config, and
 source-backed external systems. This document is the deep reference for that

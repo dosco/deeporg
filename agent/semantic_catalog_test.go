@@ -271,7 +271,7 @@ func TestDataAggregationSkillTeachesEngineSideComputation(t *testing.T) {
 		"do not repeat it or restart discovery",
 		"max_<date_col>",
 		"order_by aggregate desc",
-		"inputs.current_date (UTC)",
+		"resolve_period",
 		"state the window",
 		"result.truncation",
 	} {

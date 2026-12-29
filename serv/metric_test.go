@@ -78,7 +78,7 @@ func TestPersonalMetricSelectionUndoAndReplay(t *testing.T) {
 	}
 	for _, question := range []string{"What's our MRR?", "MRR", "Show me my total MRR", "What is our current MRR?"} {
 		r, ok := s.answerPersonalMetric(ctx, gjagent.Request{Instruction: question})
-		if !ok || !strings.Contains(r.Answer, "$14,600.00") {
+		if !ok || !strings.Contains(r.Answer, "1460000 cents") {
 			t.Fatalf("%s: %+v", question, r)
 		}
 	}
@@ -106,7 +106,7 @@ func TestPersonalMetricSelectionUndoAndReplay(t *testing.T) {
 		t.Fatalf("replay %s %v", verdict, err)
 	}
 	r, _ := s.answerPersonalMetric(ctx, gjagent.Request{Instruction: "MRR"})
-	if !strings.Contains(r.Answer, "$14,700.00") {
+	if !strings.Contains(r.Answer, "1470000 cents") {
 		t.Fatal(r.Answer)
 	}
 	changed, _, err := s.learnMetric(ctx, "", "MRR", "sum mrr_cents on accounts where status = active")
@@ -203,10 +203,10 @@ func TestPersonalMetricChatAndManagement(t *testing.T) {
 	if r := chat(alice, first, "What's our MRR?"); r.Answer != "Generic answer" {
 		t.Fatal(r)
 	}
-	if r := chat(alice, first, "We only count active subscriptions."); !strings.Contains(r.Answer, "$14,600.00") {
+	if r := chat(alice, first, "We only count active subscriptions."); !strings.Contains(r.Answer, "1460000 cents") {
 		t.Fatalf("correction: %+v", r)
 	}
-	if r := chat(alice, create(), "What is my MRR?"); !strings.Contains(r.Answer, "$14,600.00") || r.Actions == nil {
+	if r := chat(alice, create(), "What is my MRR?"); !strings.Contains(r.Answer, "1460000 cents") || r.Actions == nil {
 		t.Fatalf("fresh: %+v", r)
 	}
 	for _, prompt := range []string{"For MRR, show the top account", "For MRR, count accounts", "For MRR, use only active accounts this time", "For this question, count only active subscriptions", "For MRR, use only active accounts?"} {
@@ -236,7 +236,7 @@ func TestPersonalMetricChatAndManagement(t *testing.T) {
 	teach := metricCommand{Action: "learn", MessageID: first + "-00000002", Correction: "sum mrr_cents on accounts"}
 	metric(bob, teach, 404)
 	var item metricView
-	if err := json.Unmarshal([]byte(metric(alice, teach, 200)), &item); err != nil || item.Value != "$19,800.00" {
+	if err := json.Unmarshal([]byte(metric(alice, teach, 200)), &item); err != nil || item.Value != "1980000 cents" {
 		t.Fatalf("%+v %v", item, err)
 	}
 	if got := metric(alice, metricCommand{Action: "check", ID: item.ID}, 200); !strings.Contains(got, "passed") {
@@ -244,7 +244,7 @@ func TestPersonalMetricChatAndManagement(t *testing.T) {
 	}
 	metric(bob, metricCommand{Action: "undo", ID: item.ID}, 409)
 	metric(alice, metricCommand{Action: "undo", ID: item.ID}, 200)
-	if got := chat(alice, create(), "MRR"); !strings.Contains(got.Answer, "$14,600.00") {
+	if got := chat(alice, create(), "MRR"); !strings.Contains(got.Answer, "1460000 cents") {
 		t.Fatal(got)
 	}
 	if reports := mustFeedback(t, s, alice); len(reports) != 0 {
@@ -288,7 +288,7 @@ func TestPersonalMetricCallerPermissions(t *testing.T) {
 	}
 	limited := contextWithUserRole(ctx, "limited")
 	resp, ok := s.answerPersonalMetric(limited, gjagent.Request{Instruction: "MRR"})
-	if !ok || !strings.Contains(resp.Answer, "$14,600.00") {
+	if !ok || !strings.Contains(resp.Answer, "1460000 cents") {
 		t.Fatalf("row policy: %+v", resp)
 	}
 	if verdict := s.checkPersonalMetric(limited, "", m); verdict != "passed" {
@@ -328,7 +328,7 @@ func TestPersonalMetricAliases(t *testing.T) {
 	if verdict := s.checkPersonalMetric(ctx, "", monthly); verdict != "selection_changed" {
 		t.Fatal(verdict)
 	}
-	if r, ok := s.answerPersonalMetric(ctx, gjagent.Request{Instruction: "Monthly recurring revenue"}); !ok || !strings.Contains(r.Answer, "$14,600.00") {
+	if r, ok := s.answerPersonalMetric(ctx, gjagent.Request{Instruction: "Monthly recurring revenue"}); !ok || !strings.Contains(r.Answer, "1460000 cents") {
 		t.Fatal(r)
 	}
 	pin, _, err := s.learnMetric(ctx, "", "MRR", "count of subscriptions")
@@ -422,7 +422,7 @@ func TestPersonalMetricRevisionEdit(t *testing.T) {
 		t.Fatal(err)
 	}
 	row := result.(metricView)
-	if row.ID == m.ID || row.Question != m.Check.Question || row.Value != "$14,600.00" || row.Unchanged {
+	if row.ID == m.ID || row.Question != m.Check.Question || row.Value != "1460000 cents" || row.Unchanged {
 		t.Fatalf("edited: %+v", row)
 	}
 	if _, err = s.metricCommand(ctx, "", edit); !errors.Is(err, errMetricConflict) {

@@ -3,6 +3,15 @@ package storeschema
 import "github.com/dosco/graphjin/core/v4/ddl"
 
 var artifacts = []ddl.TableBuilder{
+	// Append-only scopes. The composite key makes each edit a compare-and-swap.
+	ddl.Table("operating_context").
+		Column("scope", ddl.Varchar(80).NotNull()).
+		Column("revision", ddl.Bigint().NotNull()).
+		Column("document", ddl.Text().NotNull().MySQLLongText()).
+		Column("actor", ddl.Varchar(191).NotNull()).
+		Column("created_at", timestampNow).
+		PrimaryKey("scope", "revision"),
+
 	ddl.Table("artifacts").
 		Column("id", textID).
 		Column("name", ddl.Text().NotNull().MySQLVarchar(255)).

@@ -354,7 +354,7 @@ func (s *graphjinService) fireWatchSchedule(
 		// clock, it was visible to a replica that read the row in between
 		// with the tick still due, and that replica folded the same tick into
 		// the state a second time.
-		state, crossings, evalErr := s.evaluateWatchMetricTick(ownerCtx, row, def, metric, sched, now)
+		state, crossings, evalErr := s.evaluateWatchMetricTick(ownerCtx, row, def, metric, sched, due)
 		reading = &watchMetricReading{State: state, Err: evalErr}
 		reportAccess = state.reportAccess
 		if evalErr != nil || len(crossings) == 0 {

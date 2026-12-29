@@ -16,10 +16,11 @@ import (
 const maxRunAuditBytes = 32 << 10
 
 type auditInputs struct {
-	ReviewedInputs bool     `json:"checked,omitempty"`
-	PriorRuns      []string `json:"prior_runs,omitempty"`
-	OtherHistory   bool     `json:"other_history,omitempty"`
-	Supplied       bool     `json:"supplied,omitempty"`
+	Operating      map[string]any `json:"operating,omitempty"`
+	ReviewedInputs bool           `json:"checked,omitempty"`
+	PriorRuns      []string       `json:"prior_runs,omitempty"`
+	OtherHistory   bool           `json:"other_history,omitempty"`
+	Supplied       bool           `json:"supplied,omitempty"`
 }
 
 func (i *auditInputs) history(run string) {

@@ -77,6 +77,9 @@ func (s *graphjinService) prepareThreadRunFor(ctx context.Context, thread map[st
 	if opts.BotID != "" && (!opts.Interactive || threadHasSource(thread) || stringMapValue(thread, "channel") != "web") {
 		return nil, errProfileNotFound
 	}
+	if err := s.ensureOperating(ctx, req); err != nil {
+		return nil, err
+	}
 	shown := req.Instruction
 	if threadHasSource(thread) {
 		if !opts.Interactive || req.TaskID != "" || req.Namespace != "" {
@@ -162,6 +165,7 @@ func (s *graphjinService) prepareThreadRunFor(ctx context.Context, thread map[st
 		if run.journal == nil {
 			return nil, errThreadNotFound
 		}
+		in.Operating = req.Operating
 		in.Request, in.Profile, in.Inputs, in.BotID = *req, req.Profile, inputs, run.botID
 		in.Owner, _ = artifactUserID(ctx)
 		in.Account, in.Role, in.Scope, in.Config, in.Namespace = workAccountID(ctx), runtimeRoleClass(ctx), chatScope(ctx), s.conf().storeVersion, s.reviewNamespace(ctx)
@@ -297,10 +301,17 @@ func (r *threadRun) execute(ctx context.Context, runner graphjinAgentRunner, req
 	if r.runAs != nil {
 		agentCtx = r.runAs(runCtx)
 	}
+	if req.Operating != nil {
+		agentCtx = context.WithValue(agentCtx, operatingKey{}, req.Operating)
+	}
 	var recorder *runAuditRecorder
 	if !s.conf().Core.Threads.DisableExecutionAudit {
 		inputs := r.inputs
 		inputs.Supplied = req.Profile != nil || len(req.Memories) != 0 || len(req.PrefetchCatalogIDs) != 0 || req.Namespace != "" || req.ObservedRows != nil || req.Context != nil || req.TaskID != "" || req.ChangeAlreadyMade || agentCtx.Value(reviewAnswerKey{}) != nil || agentCtx.Value(workMetricInputKey{}) != nil
+		if op := req.Operating; op != nil {
+			inputs.Operating = op.Worker().Prompt()
+			inputs.Supplied = inputs.Supplied || op.Revisions["personal"] > 0
+		}
 		recorder = newRunAudit(agentCtx, s.conf().storeVersion, inputs)
 		agentCtx = core.WithExecutionAudit(agentCtx, recorder.record)
 	}

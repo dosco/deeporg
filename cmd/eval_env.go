@@ -58,6 +58,8 @@ func evalDataAgentServerCmd() *cobra.Command {
 }
 
 type evalEnvironment struct {
+	// Lead exercises the normal service entry instead of the data-only endpoint.
+	Lead          bool
 	Local         *evalSwappableHandler
 	ClientFactory gjagent.ClientFactory
 	HTTPClient    *http.Client
@@ -234,7 +236,11 @@ func (e evalEnvironment) startEmbedded(ctx context.Context, spec gjeval.EnvSpec)
 			return createErr
 		}
 		mux := http.NewServeMux()
-		if attachErr := created.AttachForDataAgentEvaluation(mux); attachErr != nil {
+		attach := created.AttachForDataAgentEvaluation
+		if e.Lead {
+			attach = created.Attach
+		}
+		if attachErr := attach(mux); attachErr != nil {
 			_ = created.Close()
 			return attachErr
 		}

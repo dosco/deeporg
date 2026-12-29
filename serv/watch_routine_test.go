@@ -24,7 +24,7 @@ func TestWatchRoutineAnswersInTheWatchThreadOnce(t *testing.T) {
 		Table: watchesRootTable, Operation: "insert",
 		Input: map[string]any{
 			"name":          "open_orders_routine",
-			"schedule":      map[string]any{"cron": "*/5 * * * *"},
+			"schedule":      map[string]any{"cron": "*/5 * * * *", "timezone": "Asia/Tokyo"},
 			"query":         `query { orders(where: { status: { eq: "open" } }) { count_id } }`,
 			"metric":        map[string]any{"path": "orders.0.count_id", "op": "gt", "threshold": 1},
 			"delivery_json": map[string]any{"kind": "agent", "prompt": "Which open orders are new?"},
@@ -50,6 +50,9 @@ func TestWatchRoutineAnswersInTheWatchThreadOnce(t *testing.T) {
 		t.Fatalf("deliver: %v", err)
 	}
 
+	if clock := runner.req.Operating; clock == nil || !clock.AsOf.Equal(due) || clock.Reporting.Zone != "Asia/Tokyo" {
+		t.Fatalf("routine clock %+v, expected scheduled occurrence %s", clock, due)
+	}
 	if !runner.conf.ReadOnly {
 		t.Fatalf("routine must run read-only")
 	}

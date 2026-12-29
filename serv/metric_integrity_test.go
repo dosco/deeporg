@@ -97,7 +97,7 @@ func TestPersonalMetricRestartAndSchemaChange(t *testing.T) {
 	}
 	s, db = openMetricStore(t, dsn, "UPDATE invoices SET amount_cents=900 WHERE id=1")
 	got, ok := s.answerPersonalMetric(ctx, gjagent.Request{Instruction: "revenue"})
-	if !ok || !strings.Contains(got.Answer, "$16.00") {
+	if !ok || !strings.Contains(got.Answer, "1600 cents") {
 		t.Fatalf("after restart: %+v", got)
 	}
 	if err = s.undoMetric(ctx, "", latest.ID); err != nil {
@@ -224,7 +224,7 @@ func TestPersonalMetricCorrectOriginalRevision(t *testing.T) {
 		t.Fatal(err)
 	}
 	edited := result.(metricView)
-	if edited.Name != original.Rule.Name || edited.Value != "$14,600.00" {
+	if edited.Name != original.Rule.Name || edited.Value != "1460000 cents" {
 		t.Errorf("correcting the acronym created a shadow definition: %+v", edited)
 	}
 	correction.Correction = "sum mrr_cents on subscriptions"
@@ -249,11 +249,11 @@ func TestPersonalMetricCorrectTeachingReply(t *testing.T) {
 	id := stringMapValue(thread, "id")
 	body, _ := json.Marshal(map[string]string{"thread_id": id, "instruction": "For MRR, use only active subscriptions."})
 	w := postThreadTurn(t, hs, ctx, string(body), false)
-	if w.Code != 200 || !strings.Contains(w.Body.String(), "$14,600.00") {
+	if w.Code != 200 || !strings.Contains(w.Body.String(), "1460000 cents") {
 		t.Fatalf("teaching reply: %d %s", w.Code, w.Body.String())
 	}
 	result, err := s.metricCommand(ctx, "", metricCommand{Action: "learn", MessageID: id + "-00000002", Correction: "sum mrr_cents on accounts"})
-	if err != nil || result.(metricView).Name != "MRR" || result.(metricView).Value != "$19,800.00" {
+	if err != nil || result.(metricView).Name != "MRR" || result.(metricView).Value != "1980000 cents" {
 		t.Fatalf("could not correct the saved calculation: %+v, %v", result, err)
 	}
 }
@@ -311,7 +311,7 @@ func TestPersonalMetricChatFollowUpRevision(t *testing.T) {
 				}
 				return resp
 			}
-			if r := turn("What's our MRR?"); !strings.Contains(r.Answer, "$19,800.00") {
+			if r := turn("What's our MRR?"); !strings.Contains(r.Answer, "1980000 cents") {
 				t.Fatal(r.Answer)
 			}
 			var updated metricView
@@ -331,7 +331,7 @@ func TestPersonalMetricChatFollowUpRevision(t *testing.T) {
 				if r.Status != gjagent.StatusNeedsClarification || b.Active[0].ID != updated.ID {
 					t.Fatalf("stale chat overwrote an edit: %s", r.Answer)
 				}
-			} else if !strings.Contains(r.Answer, "$14,600.00") || b.Active[0].Rule.Name != test.savedName || b.Previous[b.Active[0].ID].ID != first.ID {
+			} else if !strings.Contains(r.Answer, "1460000 cents") || b.Active[0].Rule.Name != test.savedName || b.Previous[b.Active[0].ID].ID != first.ID {
 				t.Fatalf("incorrect revision or value: %s", r.Answer)
 			}
 		})
@@ -349,7 +349,7 @@ func TestPersonalMetricLargeIntegerFilter(t *testing.T) {
 		t.Fatalf("first read %v, %v", v, err)
 	}
 	r, ok := s.answerPersonalMetric(ctx, gjagent.Request{Instruction: "Revenue"})
-	if !ok || !strings.Contains(r.Answer, "$750.00") || s.checkPersonalMetric(ctx, "", m) != "passed" {
+	if !ok || !strings.Contains(r.Answer, "75000 cents") || s.checkPersonalMetric(ctx, "", m) != "passed" {
 		t.Errorf("replay: %s", r.Answer)
 	}
 }
@@ -370,7 +370,7 @@ func TestPersonalMetricThreadAccountIsolation(t *testing.T) {
 	body, _ := json.Marshal(map[string]string{"thread_id": id, "instruction": "For MRR, use only active subscriptions."})
 	w := postThreadTurn(t, hs, finance, string(body), false)
 	var response threadAgentResponse
-	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &response) != nil || !strings.Contains(response.Answer, "$14,600.00") || response.RunID == "" {
+	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &response) != nil || !strings.Contains(response.Answer, "1460000 cents") || response.RunID == "" {
 		t.Fatalf("metric turn failed: %s", w.Body.String())
 	}
 	messageID := id + "-00000002"

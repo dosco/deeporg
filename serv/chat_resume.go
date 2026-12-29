@@ -229,6 +229,7 @@ func (s *graphjinService) validateChatOwner(owner context.Context, grant string,
 		return gjagent.Request{}, taskWarmStart{}, errChatAccess
 	}
 	req := in.Request
+	req.Operating = in.Operating
 	req.Capabilities = s.agentCapabilityProfile(owner)
 	if content, err := s.threadSource(owner, row); err != nil || threadHasSource(row) && jsonText(content) != jsonText(req.Context["inbox_item"]) {
 		return gjagent.Request{}, taskWarmStart{}, errChatAccess

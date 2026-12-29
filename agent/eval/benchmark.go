@@ -6,7 +6,7 @@ import (
 	"encoding/json"
 )
 
-const PublicBenchmarkGeneration = "2028.12"
+const PublicBenchmarkGeneration = "2028.13"
 
 type PublicBenchmarkSpec struct {
 	Generation       string  `json:"generation"`
@@ -127,7 +127,9 @@ func PublicBenchmark() PublicBenchmarkSpec {
 //
 // Generation 2028.12 keeps the same questions and records the catalog that
 // now identifies SQLite rowid aliases as generated primary keys.
-const publicBenchmarkSuiteFingerprint = "2a05596449c19c7fce405999de0bcab6"
+//
+// Generation 2028.13 records the SaaS demo's explicit currency columns.
+const publicBenchmarkSuiteFingerprint = "479cbabf9f5ac5f545a8c80aff6f5512"
 
 // PublicBenchmarkRollupVersion freezes the capability-rollup mapping below.
 // The board's single recall conflates two different deployment questions —

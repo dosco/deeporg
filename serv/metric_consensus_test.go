@@ -96,7 +96,7 @@ func TestOrganizationMetricLifecycle(t *testing.T) {
 	orgTeamDefault(t, s, "Sales", activeMetricFormula)
 	r := consensusFor(t, s, "Finance", "proposed")
 	out := reviewGraph(t, s, orgPublisher(t, s, "Finance"), consensusList, map[string]any{"kind": "consensus"})
-	if !strings.Contains(out, r.id) || !strings.Contains(out, "endorse_organization") || strings.Contains(out, "14,600") {
+	if !strings.Contains(out, r.id) || !strings.Contains(out, "endorse_organization") || strings.Contains(out, "1460000 cents") {
 		t.Fatal(out)
 	}
 	for _, ctx := range []context.Context{peer, contextWithUserRole(peer, "admin"), scopedMetricMember(t, s, "x", "org", "Accountants"), scopedMetricMember(t, s, "x", "org", "Finance"), orgPublisher(t, s, "Sales"), scopedMetricMember(t, s, "x", "elsewhere", "Finance", "Accountants"), withAgentCaller(orgPublisher(t, s, "Finance"))} {
@@ -108,7 +108,7 @@ func TestOrganizationMetricLifecycle(t *testing.T) {
 		t.Fatal("published without all votes", err)
 	}
 	got := reviewGraph(t, s, orgPublisher(t, s, "Finance"), reviewChangeQuery, map[string]any{"id": r.id, "input": map[string]any{"action": "validate_organization", "expected_version": r.item.version}})
-	if !strings.Contains(got, "14,600.00") {
+	if !strings.Contains(got, "1460000 cents") {
 		t.Fatal(got)
 	}
 	oldSales := consensusFor(t, s, "Sales", "proposed").command("endorse_organization")
@@ -135,7 +135,7 @@ func TestOrganizationMetricLifecycle(t *testing.T) {
 	}
 	consensusStep(t, s, "Finance", "proposed", "endorse_organization")
 	consensusStep(t, s, "Sales", "ready", "publish_organization")
-	if got := ask(peer, ""); !strings.Contains(got.Answer, "$14,600.00") || mapFromAny(got.Evidence)["organization_metric"] == nil {
+	if got := ask(peer, ""); !strings.Contains(got.Answer, "1460000 cents") || mapFromAny(got.Evidence)["organization_metric"] == nil {
 		t.Fatal(got)
 	}
 	if got := ask(orgPublisher(t, s, "Finance"), ""); mapFromAny(got.Evidence)["team_metric"] == nil {
@@ -149,7 +149,7 @@ func TestOrganizationMetricLifecycle(t *testing.T) {
 	if _, err := db.Exec("UPDATE subscriptions SET mrr_cents=1700000 WHERE id=1"); err != nil {
 		t.Fatal(err)
 	}
-	if got := ask(peer, ""); !strings.Contains(got.Answer, "17,000") {
+	if got := ask(peer, ""); !strings.Contains(got.Answer, "1700000 cents") {
 		t.Fatal(got)
 	}
 	hs := &HttpService{}
@@ -167,7 +167,7 @@ func TestOrganizationMetricLifecycle(t *testing.T) {
 	w := httptest.NewRecorder()
 	hs.AgentMetrics(ah, nil).ServeHTTP(w, req)
 	var data map[string]any
-	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &data) != nil || len(anySliceFrom(data["organization_defaults"])) != 1 || strings.Contains(w.Body.String(), "fin-editor") || strings.Contains(w.Body.String(), "17,000") {
+	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &data) != nil || len(anySliceFrom(data["organization_defaults"])) != 1 || strings.Contains(w.Body.String(), "fin-editor") || strings.Contains(w.Body.String(), "1700000 cents") {
 		t.Fatal(w.Code, w.Body.String())
 	}
 	rev := consensusFor(t, s, "Finance", "published").item.state.Published
@@ -206,7 +206,7 @@ func TestOrganizationMetricLifecycle(t *testing.T) {
 		t.Fatal(out)
 	}
 	publishOrganization(t, s)
-	if got := ask(scopedMetricMember(t, s, "new", "org"), ""); !strings.Contains(got.Answer, "17,000") {
+	if got := ask(scopedMetricMember(t, s, "new", "org"), ""); !strings.Contains(got.Answer, "1700000 cents") {
 		t.Fatal(got)
 	}
 }
@@ -259,7 +259,7 @@ func TestOrganizationMetricDisagreement(t *testing.T) {
 	if x := consensusFor(t, s, "Finance", "conflict"); len(x.actions) != 0 {
 		t.Fatal(x)
 	}
-	if got := reviewGraph(t, s, orgPublisher(t, s, "Finance"), consensusList, map[string]any{"kind": "consensus"}); strings.Contains(got, "accounts") || strings.Contains(got, "14,600") {
+	if got := reviewGraph(t, s, orgPublisher(t, s, "Finance"), consensusList, map[string]any{"kind": "consensus"}); strings.Contains(got, "accounts") || strings.Contains(got, "1460000 cents") {
 		t.Fatal(got)
 	}
 }
@@ -282,7 +282,7 @@ func TestOrganizationMetricWithdrawalAndReapproval(t *testing.T) {
 	if got := ask(both, "MRR"); got.Status != gjagent.StatusNeedsClarification || len(mapFromAny(got.Evidence)["metric_choices"].([]map[string]string)) != 2 {
 		t.Fatal(got)
 	}
-	if got := ask(both, "MRR for Operations"); !strings.Contains(got.Answer, "5,200") {
+	if got := ask(both, "MRR for Operations"); !strings.Contains(got.Answer, "520000 cents") {
 		t.Fatal(got)
 	}
 	if got := ask(metricMember("reader", "org", "Other"), "MRR for Other"); got.Status != gjagent.StatusNeedsClarification || strings.Contains(got.Answer, "$") {
@@ -297,7 +297,7 @@ func TestOrganizationMetricWithdrawalAndReapproval(t *testing.T) {
 	if got := ask(metricMember("visitor", "org"), "MRR"); got.Answer != "" {
 		t.Fatal(got)
 	}
-	if got := ask(orgPublisher(t, s, "Finance"), "MRR"); !strings.Contains(got.Answer, "14,600") {
+	if got := ask(orgPublisher(t, s, "Finance"), "MRR"); !strings.Contains(got.Answer, "1460000 cents") {
 		t.Fatal("team default lost", got)
 	}
 	if len(consensusFor(t, s, "Finance", "proposed").item.state.Votes) > 0 {
@@ -384,7 +384,7 @@ func TestOrganizationMetricFromDecisionsAndSuggestions(t *testing.T) {
 	publishOrganization(t, s)
 	reader := metricMember("new", "org")
 	resp, ok := s.answerPersonalMetric(reader, gjagent.Request{Instruction: "MRR"})
-	if !ok || !strings.Contains(resp.Answer, "14,600.00 using the organization default") {
+	if !ok || !strings.Contains(resp.Answer, "1460000 cents using the organization default") {
 		t.Fatal(resp)
 	}
 }
@@ -398,7 +398,7 @@ func TestLiveReviewOrganizationConsensus(t *testing.T) {
 	res := consensusStep(t, s, "Finance", "proposed", "assist_organization")
 	note := stringMapValue(mapFromAny(res["detail"]), "draft")
 	t.Logf("model=%s selector=%s expert brief=%q", os.Getenv("GJ_REVIEW_MODEL"), os.Getenv("GJ_REVIEW_SELECTOR"), note)
-	if !strings.Contains(strings.ToLower(note), "active") || !strings.Contains(note, "?") || strings.Contains(note, "fin-editor") || strings.Contains(note, "14,600") {
+	if !strings.Contains(strings.ToLower(note), "active") || !strings.Contains(note, "?") || strings.Contains(note, "fin-editor") || strings.Contains(note, "1460000 cents") {
 		t.Fatal(note)
 	}
 	if x := consensusFor(t, s, "Finance", "proposed"); len(x.item.state.Votes) != 0 {
@@ -410,7 +410,7 @@ func TestLiveReviewOrganizationConsensus(t *testing.T) {
 	}
 	peer := metricMember("new", "org")
 	got, ok := s.answerPersonalMetric(peer, gjagent.Request{Instruction: "What's our MRR?"})
-	if !ok || !strings.Contains(got.Answer, "18,750.00") || mapFromAny(got.Evidence)["organization_metric"] == nil {
+	if !ok || !strings.Contains(got.Answer, "1875000 cents") || mapFromAny(got.Evidence)["organization_metric"] == nil {
 		t.Fatal(got)
 	}
 }
@@ -450,7 +450,7 @@ func TestOrganizationMetricThreadAfterRestart(t *testing.T) {
 		}
 		return r
 	}
-	if r := ask("What's our MRR?"); !strings.Contains(r.Answer, "$2.50 using the organization default") || mapFromAny(r.Evidence)["organization_metric"] == nil {
+	if r := ask("What's our MRR?"); !strings.Contains(r.Answer, "250 cents using the organization default") || mapFromAny(r.Evidence)["organization_metric"] == nil {
 		t.Fatal("missing organization answer after restart", r)
 	}
 	if r := ask("MRR for Support"); r.Status != gjagent.StatusNeedsClarification || strings.Contains(r.Answer, "$") {

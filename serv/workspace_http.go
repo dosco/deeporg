@@ -58,7 +58,7 @@ func workspaceRoute(mux Mux) http.Handler {
 
 func workspaceAPI(path string) bool {
 	switch path {
-	case "graphql", "graphql/complete", "mcp", "console/bootstrap", "agent", "agent/status", "agent/feedback", "agent/metrics", "agent/skills",
+	case "graphql", "graphql/complete", "mcp", "console/bootstrap", "agent", "agent/status", "agent/context", "agent/feedback", "agent/metrics", "agent/skills",
 		"agent/experience", "agent/shares", "agent/approvals", "agent/reliability", "watches", "watch-events", "notifications", "account-members", "account-access", "account-invites":
 		return true
 	}

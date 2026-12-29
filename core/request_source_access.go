@@ -172,7 +172,25 @@ func scopedMetadataOnly(table string) bool {
 }
 
 func (gj *graphjinEngine) checkRequestSources(ctx context.Context, database string, qc *qcode.QCode) error {
-	if ctx == nil || ctx.Value(sourceAccessKey{}) == nil || qc == nil {
+	if ctx == nil || qc == nil {
+		return nil
+	}
+	if err := gj.authorizeRequestSources(ctx, database, qc); err != nil {
+		return err
+	}
+	// Apply the same per-request policy to single, parallel, prepared and
+	// nested reads. Never bake the caller's measures into a cached plan.
+	if p, ok := ctx.Value(measureDimensionsKey{}).(measurePolicy); ok {
+		if database == "" {
+			database = gj.defaultDB
+		}
+		return checkMeasureDimensions(p, database, qc)
+	}
+	return nil
+}
+
+func (gj *graphjinEngine) authorizeRequestSources(ctx context.Context, database string, qc *qcode.QCode) error {
+	if ctx.Value(sourceAccessKey{}) == nil {
 		return nil
 	}
 	// Reserved access belongs to an embedding's verified internal store

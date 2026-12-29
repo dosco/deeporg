@@ -32,8 +32,9 @@ var (
 )
 
 type chatInput struct {
-	BotID                     string          `json:",omitempty"`
-	Background                *backgroundTurn `json:",omitempty"`
+	Operating                 *gjagent.OperatingContext `json:",omitempty"`
+	BotID                     string                    `json:",omitempty"`
+	Background                *backgroundTurn           `json:",omitempty"`
 	TaskPin                   string
 	TaskHistory               []gjagent.Turn
 	Request                   gjagent.Request

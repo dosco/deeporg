@@ -119,7 +119,7 @@ func TestDecisionMemoryConsentScopeAndReplay(t *testing.T) {
 		t.Fatal(err)
 	}
 	result := ruleStep(t, s, "draft", "validate_rule")
-	if got := result["detail"].(map[string]any); got["matched"] != 3 || got["preview"] != "$14,600.00" {
+	if got := result["detail"].(map[string]any); got["matched"] != 3 || got["preview"] != "1460000 cents" {
 		t.Fatal(result)
 	}
 	ruleStep(t, s, "validated", "endorse_rule")
@@ -218,18 +218,18 @@ func exerciseRulePublication(t *testing.T, live bool) {
 		r, _ := s.answerPersonalMetric(peer, gjagent.Request{Instruction: "What is our MRR?"})
 		return r.Answer
 	}
-	if strings.Contains(ask(), "14,600") {
+	if strings.Contains(ask(), "1460000 cents") {
 		t.Fatal("endorsement published early")
 	}
 	ruleStep(t, s, "endorsed", "publish_rule")
 	currentRule(t, s, "published")
-	if got := ask(); !strings.Contains(got, "14,600") {
+	if got := ask(); !strings.Contains(got, "1460000 cents") {
 		t.Fatal(got)
 	}
 	if _, err := db.Exec("UPDATE subscriptions SET mrr_cents=1742000 WHERE id=1"); err != nil {
 		t.Fatal(err)
 	}
-	if got := ask(); !strings.Contains(got, "17,420") {
+	if got := ask(); !strings.Contains(got, "1742000 cents") {
 		t.Fatal(got)
 	}
 }
@@ -250,10 +250,10 @@ func TestReviewRuleReplacesDefaultAndRollsBack(t *testing.T) {
 	ruleStep(t, s, "suggested", "draft_rule")
 	result := ruleStep(t, s, "draft", "validate_rule")
 	d := result["detail"].(map[string]any)
-	if d["prior"] != "$5,200.00" || d["preview"] != "$14,600.00" || result["version"] != currentRule(t, s, "validated").version {
+	if d["prior"] != "520000 cents" || d["preview"] != "1460000 cents" || result["version"] != currentRule(t, s, "validated").version {
 		t.Fatal(result)
 	}
-	if got := reviewGraph(t, s, ruleExpert(), ruleQueue, nil); strings.Contains(got, "14,600") {
+	if got := reviewGraph(t, s, ruleExpert(), ruleQueue, nil); strings.Contains(got, "1460000 cents") {
 		t.Fatal("private preview stored", got)
 	}
 	ruleStep(t, s, "validated", "endorse_rule")

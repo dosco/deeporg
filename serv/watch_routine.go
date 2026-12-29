@@ -259,6 +259,10 @@ func (s *graphjinService) deliverWatchAgent(ctx context.Context, def watchRuntim
 		},
 		Capabilities: s.agentCapabilityProfile(agentCtx),
 	}
+	if err := s.ensureOperating(ownerCtx, &req); err != nil {
+		return receipt, err
+	}
+	applyRoutineClock(&req, event, cfg.Once)
 	opts := threadRunOptions{RunID: runID, Recurring: !cfg.Once, Display: watchRoutineDisplay(def, mapFromAny(data)) + "\n" + cfg.Prompt, RunAs: runAs}
 	if cfg.Once {
 		// A follow-up the agent scheduled: the note is the whole story.

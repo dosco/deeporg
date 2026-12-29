@@ -48,6 +48,8 @@ type agentRequestDoc struct {
 
 // Each schema name a reflected Go type gets in components.schemas.
 var agentOpenAPITypeNames = map[reflect.Type]string{
+	reflect.TypeOf(operatingEdit{}):             "AgentOperatingEdit",
+	reflect.TypeOf(operatingView{}):             "AgentOperatingView",
 	reflect.TypeOf(publicationManagementView{}): "AgentBotPublication",
 	reflect.TypeOf(managedPublication{}):        "AgentPublicationRevision",
 	reflect.TypeOf(skillAudience{}):             "AgentPublicationAudience",
@@ -213,7 +215,25 @@ func agentOpenAPIPaths() map[string]any {
 		"at": prop("string", "Decision time."), "action": prop("string", "Share, replace or revoke."), "actor": prop("string", "Creator membership."), "member": prop("string", "Recipient membership."), "label": prop("string", "Recipient label."), "mode": shareMode, "through": prop("integer", "Approved cutoff."), "readable_through": prop("integer", "Normal access cutoff."), "digest": prop("string", "Content fingerprint."), "policy": prop("string", "Access revision."),
 	})
 	shareMessages := arrayOf(objectOf(map[string]any{"seq": prop("integer", "Message sequence."), "role": prop("string", "The author role."), "content": prop("string", "Plain text.")}, "seq", "role", "content"))
+	operating := func(name, scope string) map[string]any {
+		view := jsonResponse("Settings, inherited values and editable scopes", ref("AgentOperatingView"))
+		return map[string]any{
+			"x-graphjin-feature": "operating_context",
+			"get": map[string]any{
+				"operationId": "get" + name, "tags": agentTag, "summary": "Read " + scope,
+				"responses": map[string]any{"200": view, "403": jsonResponse("Unavailable", errorBody())},
+			},
+			"patch": map[string]any{
+				"operationId": "edit" + name, "tags": agentTag, "summary": "Update " + scope,
+				"description": "Send one editable scope, its revision and its complete values map. Omitted fields inherit their defaults. Installation edits also replace all source measures.",
+				"requestBody": body(ref("AgentOperatingEdit")),
+				"responses":   map[string]any{"200": view, "400": jsonResponse("Invalid settings", errorBody()), "403": jsonResponse("Access denied", errorBody()), "409": jsonResponse("Reload settings before editing", errorBody())},
+			},
+		}
+	}
 	return map[string]any{
+		routeOperating: operating("OperatingContext", "personal and account settings"),
+		setupOperating: operating("InstallationContext", "installation defaults and source measures"),
 		routeAgent: map[string]any{
 			"x-graphjin-feature": "agent",
 			"post": map[string]any{
@@ -732,7 +752,7 @@ func TestAgentOpenAPICoversEveryAgentRoute(t *testing.T) {
 	if err := json.Unmarshal(agentOpenAPISpec, &doc); err != nil {
 		t.Fatal(err)
 	}
-	for _, route := range []string{routeAgent, routeAgentStatus, routeAgentRuns, routeAgentProfiles, routeAgentApprovals, routeAgentFeedback, routeAgentMetrics, routeAgentExperience, routeNotifications, routeAgentReliability} {
+	for _, route := range []string{routeAgent, routeAgentStatus, routeOperating, setupOperating, routeAgentRuns, routeAgentProfiles, routeAgentApprovals, routeAgentFeedback, routeAgentMetrics, routeAgentExperience, routeNotifications, routeAgentReliability} {
 		found := false
 		for path := range doc.Paths {
 			if path == route || strings.HasPrefix(path, strings.TrimSuffix(route, "/")+"/") {

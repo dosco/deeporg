@@ -93,6 +93,8 @@ func serviceRoutes(s1 *HttpService, mux Mux, ns *string, dataAgentEvaluation boo
 		mux.Handle(routeCompletion, apiV1Handler(s1, ns, s1.apiV1Completion(), ah))
 		if ns == nil {
 			mux.Handle(routeGraphQL, s1.GraphQL(ah))
+			mux.Handle(routeOperating, s1.operatingHTTP(ah, false))
+			mux.Handle(setupOperating, s1.operatingHTTP(ah, true))
 			mux.Handle(routeConsoleBootstrap, s1.ConsoleBootstrap(ah))
 			mux.Handle(routeConsoleEvents, s1.consoleEvents(ah))
 			if workspaceDirectoryEnabled(s.conf()) {

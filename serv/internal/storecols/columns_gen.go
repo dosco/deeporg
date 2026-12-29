@@ -722,6 +722,22 @@ var Notifications = struct {
 	CreatedAt:   "created_at",
 }
 
+var OperatingContext = struct {
+	gql.Table
+	Scope     gql.Column[string]
+	Revision  gql.Column[int64]
+	Document  gql.Column[string]
+	Actor     gql.Column[string]
+	CreatedAt gql.Column[string]
+}{
+	Table:     gql.Table{Name: "operating_context"},
+	Scope:     "scope",
+	Revision:  "revision",
+	Document:  "document",
+	Actor:     "actor",
+	CreatedAt: "created_at",
+}
+
 var Params = struct {
 	gql.Table
 	Key   gql.Column[string]

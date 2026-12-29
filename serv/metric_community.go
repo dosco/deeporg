@@ -316,7 +316,7 @@ func (s *graphjinService) decideMetricSuggestion(ctx context.Context, ns string,
 				return nil, err
 			}
 			row := viewMetric(m)
-			row.Value = metricDisplay(read.Value, m.Rule.Unit)
+			row.Value = m.Rule.display(read.Value, read.Currency)
 			return row, nil
 		}
 	}
@@ -329,5 +329,5 @@ func (s *graphjinService) previewMetric(ctx context.Context, ns string, d metric
 	if err != nil {
 		return nil, err
 	}
-	return map[string]string{"preview": metricDisplay(read.Value, d.Unit)}, nil
+	return map[string]string{"preview": d.display(read.Value, read.Currency)}, nil
 }
