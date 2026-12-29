@@ -7,18 +7,19 @@ import (
 	"testing"
 	"time"
 
+	ax "github.com/ax-llm/ax/packages/go"
 	gjagent "github.com/dosco/graphjin/agent/v4"
 	"github.com/dosco/graphjin/serv/v4/internal/taskqueue"
 )
 
 func TestScheduledDocumentReport(t *testing.T) {
-	for _, test := range []string{"fresh", "journal", "edited", "revoked", "paused", "rescheduled", "resumed", "reenrolled"} {
+	for _, test := range []string{"fresh", "journal", "matched", "quiet", "investigate", "unavailable", "edited", "revoked", "paused", "rescheduled", "resumed", "reenrolled"} {
 		t.Run(test, func(t *testing.T) {
 			f := newShareFixture(t)
 			s := f.svc
 			ctx := f.scoped(t, f.reader)
 			db := s.dbs()["app"]
-			if test == "journal" {
+			if test == "journal" || test == "investigate" {
 				// The installation and the report may share a single SQLite connection.
 				db.SetMaxOpenConns(1)
 			}
@@ -32,7 +33,19 @@ func TestScheduledDocumentReport(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			report := scheduledDocumentReport{ref, pin.Capture}
+			report := scheduledDocumentReport{DocumentRef: ref, Capture: pin.Capture}
+			const finding = "Demand changed. Investigate order timing."
+			model := &leadModelClient{responses: []ax.Value{leadCode(`respond("Explain the change", inputs.attached.document_selection)`), leadAnswers(finding)}}
+			s.agentClientFactory = func(gjagent.Config) (ax.AIClient, error) { return model, nil }
+			if test == "matched" || test == "quiet" || test == "investigate" || test == "unavailable" {
+				report.Rule = &reportRule{Metric: "metric", Decision: "intro", Operator: "above", Threshold: "0", Investigate: test != "matched"}
+				if test == "unavailable" {
+					model.responses = nil
+				}
+				if test == "quiet" {
+					report.Rule.Threshold = "1"
+				}
+			}
 			cron := "0 9 * * *"
 			create := func(ctx context.Context) (map[string]any, error) {
 				vars, err := json.Marshal(map[string]any{"input": map[string]any{
@@ -115,13 +128,13 @@ func TestScheduledDocumentReport(t *testing.T) {
 				if err != nil || stringMapValue(updated, "id") != id {
 					t.Fatal(updated, err)
 				}
-			case "fresh", "journal", "resumed":
+			case "fresh", "journal", "resumed", "matched", "quiet", "investigate", "unavailable":
 				_, err = db.Exec(`INSERT INTO orders (id,status,updated_at) VALUES (1,'private-row','2026-05-10')`)
 			}
 			if err != nil {
 				t.Fatal(err)
 			}
-			if test == "journal" {
+			if test == "journal" || test == "investigate" {
 				// Drive the already-claimed job locally, with the durable thread
 				// path enabled but no Redis worker or model.
 				s.dispatch = &taskDispatch{background: &taskqueue.Queue{}}
@@ -148,7 +161,7 @@ func TestScheduledDocumentReport(t *testing.T) {
 			if test == "edited" && toggle(true) == nil {
 				t.Fatal("resumed a stale report")
 			}
-			if test != "fresh" && test != "journal" && test != "resumed" {
+			if test != "fresh" && test != "journal" && test != "resumed" && report.Rule == nil {
 				if n := count(); n != 1 {
 					t.Fatalf("invalidated schedule saved %d reports", n)
 				}
@@ -170,14 +183,64 @@ func TestScheduledDocumentReport(t *testing.T) {
 			if err != nil || string(result.(documentView).Snapshot.Results["total"].Rows[0]["count_id"]) != "1" {
 				t.Fatal(result, err)
 			}
+			if report.Rule != nil {
+				review := result.(documentView).Snapshot.Review
+				if review == nil || review.Baseline != pin.Capture || review.Change.Delta != "1" || review.Rule.Decision != "intro" {
+					t.Fatalf("review %+v", review)
+				}
+				notes, err := s.listNotifications(ctx, true, 0, "")
+				if err != nil || (len(notes) == 0) != (test == "quiet") || strings.Contains(jsonText(notes), finding) || strings.Contains(raw, finding) || strings.Contains(raw, "matched") || strings.Contains(raw, "quiet") {
+					t.Fatal(notes, raw, err)
+				}
+				want := "matched"
+				if test == "quiet" {
+					want = "clear"
+				}
+				if review.Outcome != want || test == "investigate" && review.Finding != finding || test != "investigate" && test != "unavailable" && len(model.requests) != 0 || test == "unavailable" && (review.Finding != "" || len(model.requests) == 0) {
+					t.Fatal(review, len(model.requests))
+				}
+			}
 			if _, err = s.documentCommand(f.scoped(t, f.manager), "", frozen); err == nil {
 				t.Fatal("report leaked")
 			}
 			// Simulate another replica recovering between capture and acknowledgement.
 			retry := documentReportRunner{s, watchRuntimeDefinition{ID: id}, watchDeliveryEventFromRow(event), report}
-			if _, err := retry.Run(ctx, gjagent.Request{}); err != nil || count() != 2 {
+			calls := len(model.requests)
+			if replay, err := retry.Run(ctx, gjagent.Request{}); err != nil || count() != 2 || calls != len(model.requests) || s.quietReport(ctx, &report, replay) != (test == "quiet") {
 				t.Fatal("duplicate capture", err)
 			}
 		})
+	}
+}
+
+func TestDocumentReviewPrivacy(t *testing.T) {
+	f := newShareFixture(t)
+	s, ctx := f.svc, f.scoped(t, f.manager)
+	first := captureOrders(t, s, ctx, gjagent.DocumentRef{})
+	ref := first.Document.DocumentRef
+	v, err := s.documentCommand(ctx, "", documentCommand{Action: "live", DocumentRef: ref})
+	if err != nil {
+		t.Fatal(err)
+	}
+	view := v.(documentView)
+	for _, bad := range []reportRule{{Metric: "detail", Operator: "changed"}, {Metric: "metric", Operator: "below", Threshold: "NaN"}, {Metric: "metric", Operator: "changed", Threshold: "0"}, {Metric: "metric", Operator: "above", Threshold: "100", Decision: "chart"}, {Metric: "metric", Operator: "missing"}} {
+		if bad.valid(view.Document) {
+			t.Fatal(bad)
+		}
+	}
+	rule := reportRule{Metric: "metric", Operator: "below", Threshold: "3.000000000000000001", Decision: "intro"}
+	view.Snapshot.Review = rule.check(first, view)
+	if view.Snapshot.Review.Outcome != "matched" {
+		t.Fatal(view.Snapshot.Review)
+	}
+	view.Snapshot.Review.Finding = "private reasoning"
+	next, err := s.captureDocument(ctx, view, view.Snapshot.Digest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	docShare(t, f, ref, docReport, next.Capture)
+	read, err := s.documentCommand(f.scoped(t, f.reader), "", documentCommand{Action: "frozen", DocumentRef: ref, Capture: next.Capture})
+	if err != nil || read.(documentView).Snapshot.Review != nil || strings.Contains(jsonText(read), first.Capture) {
+		t.Fatal(err, "shared private baseline or findings")
 	}
 }

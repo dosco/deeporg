@@ -15,13 +15,14 @@ import (
 )
 
 type documentCommand struct {
-	traceCell  string               // Internal selection read only.
-	Session    string               `json:"session,omitempty"`
-	Cursor     *documentPosition    `json:"cursor,omitempty"`
-	Sharing    *documentShareChange `json:"sharing,omitempty"`
-	Page       *documentPage        `json:"page,omitempty"`
-	Submission *documentSubmission  `json:"submission,omitempty"`
-	Inputs     map[string]any       `json:"inputs,omitempty"`
+	Compare    *gjagent.DocumentReportRef `json:"compare,omitempty"`
+	traceCell  string                     // Internal selection read only.
+	Session    string                     `json:"session,omitempty"`
+	Cursor     *documentPosition          `json:"cursor,omitempty"`
+	Sharing    *documentShareChange       `json:"sharing,omitempty"`
+	Page       *documentPage              `json:"page,omitempty"`
+	Submission *documentSubmission        `json:"submission,omitempty"`
+	Inputs     map[string]any             `json:"inputs,omitempty"`
 	gjagent.DocumentRef
 	Action      string                       `json:"action"`
 	Patch       *gjagent.DocumentPatch       `json:"patch,omitempty"`
@@ -32,6 +33,9 @@ type documentCommand struct {
 }
 
 func (s *graphjinService) documentCommand(ctx context.Context, ns string, c documentCommand) (any, error) {
+	if c.Compare != nil && c.Action != "compare" {
+		return nil, errDocumentAccess
+	}
 	if (c.Cursor != nil) != (c.Action == "cursor") || c.Session != "" && c.Action != "cursor" && c.Action != "edit" {
 		return nil, errDocumentAccess
 	}
@@ -118,6 +122,8 @@ func (s *graphjinService) documentCommand(ctx context.Context, ns string, c docu
 		return map[string]any{"head": v.Head, "captures": reports,
 			"can_schedule": v.Document.Revision == v.Head && s.watchesEnabled() &&
 				s.nativeSystemRootAccess(ctx, watchesRootTable, systemActionInsert) && s.documentAllowed(ctx, systemActionInsert)}, nil
+	case "compare":
+		return s.compareDocument(ctx, ns, v, c)
 	case "frozen":
 		if v.Access.Role != docOwner && v.Access.Role != docReport {
 			return nil, errDocumentAccess
@@ -197,7 +203,7 @@ func (s1 *HttpService) AgentDocuments(ah auth.HandlerFunc, ns *string) http.Hand
 			fail(404, errDocumentAccess.Error())
 		case errors.Is(err, errDocumentConflict):
 			fail(409, errDocumentConflict.Error())
-		case errors.Is(err, errShareRecipient), errors.Is(err, errShareSize):
+		case errors.Is(err, errReportInputs), errors.Is(err, errShareRecipient), errors.Is(err, errShareSize):
 			fail(422, err.Error())
 		case errors.Is(err, errDocumentRead):
 			fail(422, errDocumentRead.Error())

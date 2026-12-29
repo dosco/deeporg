@@ -30,6 +30,7 @@ type documentResult struct {
 	AtLimit bool                         `json:"at_limit,omitempty"`
 }
 type documentSnapshot struct {
+	Review      *reportReview                  `json:"review,omitempty"`
 	Sheets      map[string]gjagent.SheetResult `json:"sheets,omitempty"`
 	Inputs      map[string]any                 `json:"inputs,omitempty"`
 	CachedAt    map[string]time.Time           `json:"cached_at,omitempty"`
@@ -49,7 +50,8 @@ type documentOrigin struct {
 }
 
 type documentView struct {
-	Access       documentAccess `json:"access"`
+	Changes      []documentChange `json:"changes,omitempty"`
+	Access       documentAccess   `json:"access"`
 	dependencies []core.AuditFragment
 	Cursors      map[string]string    `json:"cursors,omitempty"`
 	Origin       *documentOrigin      `json:"origin,omitempty"`

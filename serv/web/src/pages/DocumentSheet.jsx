@@ -7,6 +7,7 @@ import { GraphQLBlock } from "@/components/graphql/GraphQLBlock";
 import { scheduleDocumentReport, weekDays } from "../services/mission";
 import { requestDocument, watchDocument } from "../services/agent";
 import { LiveStatus, LiveNote, useLiveDocument } from "./DocumentLive";
+import { DocumentComparison, OtherReport, ReportReview } from "./DocumentComparison";
 import { DocumentSharing, accessLabel } from "./DocumentSharing";
 import { SelectNoteText } from "./DocumentSelection";
 import { DocumentAction, DocumentTable } from "./DocumentActions";
@@ -179,12 +180,13 @@ export function DocumentSheet({ target, onClose, onSelect, writable }) {
     setPeriod(null);
     setError("Document unavailable");
   }, []);
-  const load = React.useCallback(async (command, { compare = false, overrides } = {}) => {
+  const load = React.useCallback(async (command, { compare = false, overrides, reopen } = {}) => {
     clearTimeout(debounce.current);
     active.current?.abort();
     const controller = new AbortController();
     active.current = controller;
     const { signal } = controller;
+    setComparison(null);
     setPending(command?.action || "list");
     setError("");
     try {
@@ -206,7 +208,7 @@ export function DocumentSheet({ target, onClose, onSelect, writable }) {
         setList(response);
         setView(null);
       } else if (compare) {
-        setComparison(response);
+        setComparison({...response, reference:command.compare});
       } else {
         // A peer can commit between a successful read or save and history.
         // Keep following the room unless this tab chose an older revision.
@@ -223,7 +225,10 @@ export function DocumentSheet({ target, onClose, onSelect, writable }) {
         }
         setPeriod(response.snapshot.period);
         setInputs(response.snapshot.inputs);
-        setComparison(null);
+        if (reopen) {
+          const result = await requestDocument({action:"compare",id:command.id,revision:command.revision,capture:command.capture,compare:reopen},signal);
+          if (!signal.aborted) setComparison({...result,reference:reopen});
+        }
       }
     } catch (e) {
       if (signal.aborted) return;
@@ -243,12 +248,12 @@ export function DocumentSheet({ target, onClose, onSelect, writable }) {
   React.useEffect(() => {
     setPatches({});
     setEditing(null);
-    void load(target.id ? { action: target.capture ? "frozen" : "live", id: target.id, revision: target.revision, capture: target.capture, inputs:target.inputs, period:target.period } : null);
+    void load(target.id ? { action: target.capture ? "frozen" : "live", id: target.id, revision: target.revision, capture: target.capture, inputs:target.inputs, period:target.period } : null, {reopen:target.compare});
     return () => {
       clearTimeout(debounce.current);
       active.current?.abort();
     };
-  }, [load, target.id, target.revision, target.capture, target.inputs, target.period]);
+  }, [load, target.id, target.revision, target.capture, target.inputs, target.period, target.compare]);
 
   // Refresh shared titles when returning to the list. A list holds no
   // grant of its own and a single row can be revoked independently.
@@ -262,6 +267,29 @@ export function DocumentSheet({ target, onClose, onSelect, writable }) {
   const doc = view?.document;
   const frozen = Boolean(view?.capture);
   const ref = { id: doc?.id, revision: doc?.revision };
+  const alternatives = reports.filter(r => r.revision === doc?.revision && r.id !== view?.capture);
+  const compareReport = (compare) => load({...ref, action:"compare", capture:view.capture, compare}, {compare:true});
+  async function askChange(change) {
+    const controller = new AbortController();
+    active.current?.abort();
+    active.current = controller;
+    setPending("ask");
+    try {
+      let compare = comparison.reference;
+      if (!compare) {
+        const saved = await requestDocument({...ref,action:"capture",period,inputs,digest:comparison.snapshot.digest},controller.signal);
+        if (controller.signal.aborted) return;
+        compare = {...ref,capture:saved.capture};
+      }
+      onSelect({...ref,capture:view.capture,block:change.block,compare},doc.title+" · "+change.title);
+    } catch (e) {
+      if (controller.signal.aborted) return;
+      clearAccess(e);
+      setError(e.status===409 ? "The data changed. Compare again before saving." : e.message);
+    } finally {
+      if (!controller.signal.aborted) setPending("");
+    }
+  }
   const role = view?.access?.role || "owner";
   const owner = role === "owner";
   const canWrite = writable && (owner || role === "editor");
@@ -430,13 +458,24 @@ export function DocumentSheet({ target, onClose, onSelect, writable }) {
                   <input className={fieldStyle} type="date" value={period[key]} onChange={(e) => change({ ...period, [key]: e.target.value }, inputs)} />
                 </label>)}
               </div>}
-              {frozen ? owner && <Button size="sm" onClick={() => load({ ...ref, action: "live", period, inputs }, { compare: true })}>Compare with current data</Button> : <>
+              {frozen ? owner && <Button size="sm" onClick={() => compareReport()}>Compare with current data</Button> : <>
                 <Button size="sm" variant="outline" disabled={Boolean(invalid)} onClick={() => load({ ...ref, action: "live", period, inputs })}>Refresh</Button>
                 {owner && writable && <Button size="sm" disabled={dirty || busy || Boolean(invalid || error)} onClick={() => load({ ...ref, action: "capture", period, inputs, digest: view.snapshot.digest })}>Save report</Button>}
               </>}
+              {frozen && owner && alternatives.length > 0 &&
+                <select className={fieldStyle} aria-label="Compare with another saved report" value={comparison?.capture || ""}
+                  onChange={e => e.target.value ? compareReport({...ref,capture:e.target.value}) : setComparison(null)}>
+                  <option value="">Compare with another saved report</option>
+                  {alternatives.map(r => <option key={r.id} value={r.id}>{stamp(r.created_at)}</option>)}
+                </select>}
             </fieldset>
+            {frozen && owner && view.snapshot.review && <ReportReview view={view} disabled={busy}
+              onOpen={() => load({...ref,action:"frozen",capture:view.snapshot.review.baseline},{reopen:{...ref,capture:view.capture}})} />}
+            {frozen && owner && <OtherReport key={view.capture} view={view} compare={compareReport} disabled={busy} onFailure={clearAccess} />}
+            {comparison && <DocumentComparison before={view} after={comparison} disabled={busy || Boolean(error)}
+              onAsk={onSelect && (comparison.capture || writable) && askChange} />}
             {owner && writable && frozen && view.canSchedule && doc.revision === view.head &&
-              <ReportSchedule key={view.capture} report={{...ref, capture: view.capture}} disabled={busy || Boolean(error)} onFailure={clearAccess} />}
+              <ReportSchedule blocks={doc.blocks} key={view.capture} report={{...ref, capture: view.capture}} disabled={busy || Boolean(error)} onFailure={clearAccess} />}
             {follow && <div className="flex items-center gap-3 text-xs text-muted-foreground">
               {streamError ? <>Live updates stopped. <button className="underline" onClick={() => setRetry(n => n+1)}>Reconnect</button></> : "Watching for changes"}
             </div>}
@@ -463,7 +502,7 @@ export function DocumentSheet({ target, onClose, onSelect, writable }) {
               canPage={current && !invalid && !error} onFailure={clearAccess}
               onApplied={!writing && current && canWrite && !dirty && !invalid && !error && refresh}
               onInput={!frozen && !locked && ((name, value) => change(period, { ...inputs, [name]: value }))} />
-            {comparison && <div className="grid gap-4 border-t pt-4"><h3 className="font-semibold">Current data</h3><Results view={comparison} /></div>}
+            {comparison && <div className="grid gap-4 border-t pt-4"><h3 className="font-semibold">{comparison.capture ? "Compared report · "+comparison.document.title : "Current data"}</h3><Results view={comparison} /></div>}
           </>}
         </div>
       </SheetContent>
@@ -471,7 +510,14 @@ export function DocumentSheet({ target, onClose, onSelect, writable }) {
   );
 }
 
-function ReportSchedule({ report, disabled, onFailure }) {
+function ReportSchedule({ report, blocks, disabled, onFailure }) {
+  const metrics = blocks.filter(b => b.kind === "metric");
+  const notes = blocks.filter(b => b.kind === "markdown");
+  const [metric,setMetric] = React.useState("");
+  const [operator,setOperator] = React.useState("changed");
+  const [threshold,setThreshold] = React.useState("");
+  const [decision,setDecision] = React.useState("");
+  const [investigate,setInvestigate] = React.useState(false);
   const [day, setDay] = React.useState("*");
   const [time, setTime] = React.useState("09:00");
   const [zone, setZone] = React.useState(() => Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC");
@@ -484,7 +530,9 @@ function ReportSchedule({ report, disabled, onFailure }) {
     setError("");
     setMessage("");
     try {
-      const watch = await scheduleDocumentReport(report, { cron: `${minute} ${hour} * * ${day}`, timezone: zone.trim() });
+      const rule = metric ? {metric, operator, threshold:operator==="changed" ? undefined : threshold,
+        decision:decision || undefined, investigate} : undefined;
+      const watch = await scheduleDocumentReport({...report,rule}, { cron: `${minute} ${hour} * * ${day}`, timezone: zone.trim() });
       if (!watch?.id) throw new Error("Could not save this schedule.");
       if (watch.enabled === false || watch.status === "paused") {
         setMessage("Schedule saved. It’s still paused. Resume it in Watches.");
@@ -511,7 +559,36 @@ function ReportSchedule({ report, disabled, onFailure }) {
       </label>
       <label className="grid gap-1">Time<input type="time" className={fieldStyle} value={time} onChange={e => setTime(e.target.value)} /></label>
       <label className="grid gap-1">Time zone<input className={fieldStyle} value={zone} onChange={e => setZone(e.target.value)} /></label>
-      <Button type="button" size="sm" disabled={!time || !zone.trim()} onClick={schedule}>{saving ? "Saving…" : "Save schedule"}</Button>
+      {metrics.length > 0 && <label className="grid gap-1">Notify me
+        <select className={fieldStyle} value={metric} onChange={e=>setMetric(e.target.value)}>
+          <option value="">Every report</option>
+          {metrics.map(b=><option key={b.id} value={b.id}>Check {b.title || b.field || b.id}</option>)}
+        </select>
+      </label>}
+      {metric && <>
+        <label className="grid gap-1">Condition
+          <select className={fieldStyle} value={operator} onChange={e=>setOperator(e.target.value)}>
+            <option value="changed">Differs from this report</option>
+            <option value="below">Below</option>
+            <option value="above">Above</option>
+          </select>
+        </label>
+        {operator!=="changed" && <label className="grid gap-1">Threshold
+          <input type="number" step="any" className={fieldStyle} value={threshold} onChange={e=>setThreshold(e.target.value)}/>
+        </label>}
+        {notes.length>0 && <label className="grid gap-1">Decision to review
+          <select className={fieldStyle} value={decision} onChange={e=>setDecision(e.target.value)}>
+            <option value="">No decision linked</option>
+            {notes.map(b=><option key={b.id} value={b.id}>{b.title || b.id}</option>)}
+          </select>
+        </label>}
+        <label className="flex w-full items-center gap-2">
+          <input type="checkbox" checked={investigate} onChange={e=>setInvestigate(e.target.checked)}/>
+          Ask the agent to investigate when the condition is met
+        </label>
+        <p className="w-full text-xs text-muted-foreground">The report is saved every time. You’ll be notified when the condition is met or the check fails. If enabled, the agent uses the figures, related views and linked decision to write a private finding.</p>
+      </>}
+      <Button type="button" size="sm" disabled={!time || !zone.trim() || Boolean(metric && operator!=="changed" && !threshold)} onClick={schedule}>{saving ? "Saving…" : "Save schedule"}</Button>
     </fieldset>
     {message && <p role="status" className="mt-2">{message}</p>}
     {error && <p role="alert" className="mt-2 text-destructive">{error}</p>}
