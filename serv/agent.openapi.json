@@ -3093,6 +3093,12 @@
           },
           "threshold": {
             "type": "string"
+          },
+          "updates": {
+            "items": {
+              "$ref": "#/components/schemas/AgentReportUpdate"
+            },
+            "type": "array"
           }
         },
         "type": "object"
@@ -3119,6 +3125,21 @@
             "type": "string"
           },
           "version": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "AgentReportUpdate": {
+        "additionalProperties": false,
+        "properties": {
+          "block": {
+            "type": "string"
+          },
+          "cell": {
+            "type": "string"
+          },
+          "value": {
             "type": "string"
           }
         },

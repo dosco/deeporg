@@ -35,3 +35,22 @@ it("can reject but never approve a mismatched preview", async () => {
   await userEvent.click(screen.getByText("Reject"));
   expect(decide).toHaveBeenCalledWith("reject");
 });
+
+it("reviews the changed addresses and notes in one proposal without hiding changed metadata", async () => {
+  const sheet = {id:"inputs",kind:"spreadsheet",title:"Orders",sheet:{cells:{A1:4,B1:"=A1*2"}}};
+  const second = {id:"other",kind:"spreadsheet",sheet:{cells:{A1:1}}};
+  vi.stubGlobal("fetch",vi.fn(async()=>Response.json({hash:"123",
+    before:{...before,blocks:[...before.blocks,sheet,second]},
+    after:{...after,blocks:[...after.blocks,{...sheet,sheet:{cells:{A1:8,B1:"=A1*2",C1:-3}}},
+      {...second,sheet:{...second.sheet,formats:{A1:"percent"}}}]},
+  })));
+  const decide = vi.fn(async()=>({status:"executed"}));
+  render(<ApprovalCard approval={approval} onDecision={decide}/>);
+  expect(await screen.findByText("Orders · inputs!A1")).toBeVisible();
+  expect(screen.getByText("Orders · inputs!C1")).toBeVisible();
+  expect(screen.getByText(/New note/)).toBeVisible();
+  expect(screen.getByText(/percent/)).toBeVisible();
+  expect(screen.queryByText(/=A1/)).toBeNull();
+  await userEvent.click(screen.getByText("Approve edit"));
+  expect(decide).toHaveBeenCalledTimes(1);
+});

@@ -625,11 +625,75 @@ it("scopes scheduled maintenance to one unprotected note and excludes live inves
   await user.click(screen.getByLabelText(/Ask the agent to investigate/));
   await user.click(screen.getByLabelText(/check current data/));
   expect(screen.queryByText("Update note · Signed decision")).not.toBeInTheDocument();
-  await user.selectOptions(screen.getByLabelText("When the condition is met"),"intro");
+  await user.click(screen.getByLabelText("Update note · intro"));
   expect(screen.queryByLabelText(/check current data/)).not.toBeInTheDocument();
   expect(screen.getByLabelText("Teammate emails or membership IDs")).toBeDisabled();
   await user.click(screen.getByText("Save schedule"));
   await screen.findByText(/Schedule saved/);
   expect(input.delivery_json.report).toEqual({...target,capture:"report",
     rule:{metric:"amount",operator:"changed",investigate:true,maintain:"intro"}});
+});
+
+it("saves multiple notes and distinct cells together and refuses duplicate or formula addresses",async()=>{
+  const user=userEvent.setup();
+  let report;
+  vi.stubGlobal("fetch",vi.fn(async (_,options)=>{
+    const cmd=JSON.parse(options.body);
+    if (cmd.action==="history") return Response.json({head:2,can_schedule:true,captures:[],
+      maintenance:{purpose:"Weekly",refresh:"scheduled",edits:"review",protected:["archive"]}});
+    if (cmd.action==="frozen") {
+      const saved=view(499,true);
+      saved.document={...doc,blocks:[...doc.blocks,
+        {id:"follow",kind:"markdown",title:"Next check",text:"Pending"},
+        {id:"inputs",kind:"spreadsheet",title:"Inputs",sheet:{cells:{A1:8,B1:"=A1*2"}}},
+        {id:"archive",kind:"spreadsheet",title:"Archive",sheet:{cells:{A1:7}}}]};
+      saved.snapshot.sheets={inputs:{values:{A1:8,B1:16}},archive:{values:{A1:7}}};
+      return Response.json(saved);
+    }
+    report=cmd.variables.input.delivery_json.report;
+    return Response.json({data:{gj_watch:{id:"w1",enabled:true}}});
+  }));
+  render(<DocumentSheet target={{...target,capture:"report"}} onClose={vi.fn()} writable/>);
+  await user.click(await screen.findByText("Schedule this report"));
+  await user.selectOptions(screen.getByLabelText("Notify me"),"amount");
+  await user.click(screen.getByLabelText(/Ask the agent to investigate/));
+  await user.click(screen.getByLabelText("Update note · intro"));
+  await user.click(screen.getByLabelText("Update note · Next check"));
+  await user.selectOptions(screen.getByLabelText("Decision to review"),"follow");
+  expect(screen.queryByLabelText("Update note · Next check")).toBeNull();
+  await user.selectOptions(screen.getByLabelText("Decision to review"),"");
+  await user.click(screen.getByLabelText("Update note · Next check"));
+  const add=screen.getByText("Add cell"),save=screen.getByText("Save schedule");
+  await user.click(add);
+  expect(screen.queryByRole("option",{name:"Archive"})).toBeNull();
+  const first=screen.getByLabelText("Cell");
+  await user.type(first,"b1");
+  expect(screen.getByRole("alert")).toHaveTextContent("numeric input");
+  expect(save).toBeDisabled();
+  await user.clear(first);
+  await user.type(first,"a1");
+  await user.click(add);
+  const second=screen.getAllByLabelText("Cell")[1];
+  await user.type(second,"A1");
+  expect(screen.getByRole("alert")).toHaveTextContent("only once");
+  expect(save).toBeDisabled();
+  await user.clear(second);
+  await user.type(second,"Z100");
+  await user.selectOptions(screen.getAllByLabelText("Write")[1],"rate");
+  expect(screen.getByText(/zero baseline/)).toBeVisible();
+  expect(screen.getByText(/You approve all changes/)).toBeVisible();
+  const toggle=screen.getByLabelText(/Ask the agent to investigate/);
+  const recipients=screen.getByLabelText("Teammate emails or membership IDs");
+  await user.click(toggle);
+  await user.type(recipients,"42");
+  await user.click(toggle);
+  expect(save).toBeDisabled();
+  expect(recipients).toBeEnabled();
+  await user.clear(recipients);
+  expect(recipients).toBeDisabled();
+  await user.click(save);
+  await screen.findByText(/Schedule saved/);
+  expect(report.rule).toEqual({metric:"amount",operator:"changed",investigate:true,updates:[
+    {block:"intro"},{block:"follow"},{block:"inputs",cell:"A1",value:"after"},{block:"inputs",cell:"Z100",value:"rate"},
+  ]});
 });

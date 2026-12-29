@@ -287,7 +287,7 @@ func documentCases() []documentCase {
 			goal: DocumentGoal{Document: sales, Available: filtered, Defaults: defaults, Instruction: `Append a "Region" dropdown with East and West in that order, starting on East. Make both existing daily sales views respond to it in place. Preserve their titles, axes and fields. Change nothing else.`},
 			want: DocumentPatch{Put: []DocumentBlock{region, filteredLine, filteredTable}},
 		},
-	}, slices.Concat(spreadsheetCases(), formCases(), collaborationCases(), realtimeCases(), conversationCases(), investigationCases(), rollingCases(), maintenanceCases(), workspaceCases())...)
+	}, slices.Concat(spreadsheetCases(), formCases(), collaborationCases(), realtimeCases(), conversationCases(), investigationCases(), rollingCases(), maintenanceCases(), workspaceCases(), batchCases())...)
 }
 
 // Compare all bindings and content. Only new IDs are interchangeable.

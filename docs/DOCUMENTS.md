@@ -100,7 +100,7 @@ In a private chat, ask “When does my Orders report run?” or “Move my saved
 
 For a weekly decline alert, set **Reporting period** to **Last week**, repeat every Monday and select a time zone. Choose the revenue metric under **Notify me**, then **Down by more than (%)** and enter `10`. Each run compares the last full week with the preceding week, using the scheduled instant in that time zone even if delivery is delayed. A decline of exactly 10% stays quiet. The threshold uses the unrounded decimal comparison. **Up by more than (%)** checks the opposite direction. Both require a nonnegative threshold. A zero baseline yields an unavailable check and a notification. The agent investigates only if enabled and the condition matches.
 
-Only the owner can schedule a report. The next run pauses the schedule if someone changes the document or the owner loses access. A routine can continue through its own authorized note updates. Review the new revision and save a new report to schedule it. Removing the owner’s account membership stops delivery. A later membership cannot take over the schedule.
+Only the owner can schedule a report. The next run pauses the schedule if someone changes the document or the owner loses access. A routine can continue through its own authorized note and cell updates. Review the new revision and save a new report to schedule it. Removing the owner’s account membership stops delivery. A later membership cannot take over the schedule.
 
 ### Follow up on a decision
 
@@ -108,17 +108,37 @@ Record the decision as a Markdown note in the document before saving the baselin
 
 By default the engine saves every run. An owner can choose to reuse unchanged checkpoints. A metric rule sends an Inbox notification on a match or an unavailable check. **Above** and **Below** are strict comparisons against the threshold each time. **Differs from this report** compares against the original baseline every time. For rolling dates, **Differs from preceding period** uses the previous window of that run. These are repeating checks. A continuing match alerts again.
 
-**Ask the agent to investigate when the condition is met** is optional. It uses the existing lead and model budget only on a match. The lead gets the selected metric, any linked decision text, and up to three changed chart or table samples from those two executions. By default it uses only the reports. Enable **Let the agent check current data I can access for a breakdown** to allow a fresh read under your current permissions. The finding stays private to you and is hidden if your access or installation configuration changes. If the agent is unavailable, the owner can still open the report and see the computed outcome. The private findings section belongs to that saved run. It never changes the shared document, submits a form or changes who can see a report. **Compare with baseline** opens the exact pair. The owner can use private chat for deeper investigation.
+**Ask the agent to investigate or update the document when the condition is met** is optional. A private investigation uses the existing lead and model budget only on a match. The lead gets the selected metric, any linked decision text, and up to three changed chart or table samples from those two executions. By default it uses only the reports. Enable **Let the agent check current data I can access for a breakdown** to allow a fresh read under your current permissions. The finding stays private to you and is hidden if your access or installation configuration changes. If the agent is unavailable, the owner can still open the report and see the computed outcome. The private findings section belongs to that saved run. It never changes the shared document, submits a form or changes who can see a report. **Compare with baseline** opens the exact pair. The owner can use private chat for deeper investigation.
 
-### Keep a report note current
+### Update notes and spreadsheet inputs together
 
-1. On a private document, create a Markdown note for the weekly update. Keep any signed decision in another block. In **Agent maintenance**, allow scheduled refreshes and choose approval or direct edits. Leave the update note unprotected.
-2. Save a report. In **Schedule this report**, choose a metric and a condition, then enable investigation. Choose **Update note** for the target and leave the recipients empty. Confirm the schedule.
-3. When the condition matches, the lead gets the saved comparison and the selected note. It calls the document agent for a short explanation. The service adds the actual values, signed difference, percentage when defined and any date windows. For approval, review the proposal before the revision is saved. For direct edits, the report and revision commit together.
+1. Open a private document. Give each Markdown note a clear title such as **Dispatch summary** or **Next check**. Keep the signed decision in a separate block. In **Agent maintenance**, allow scheduled refreshes and choose owner approval or direct edits.
+2. Save a report. In **Schedule this report**, pick a metric and a condition, enable investigation or updates and leave recipients empty. Under **Update this document**, check each note to replace. Choose **Add cell** for each spreadsheet input. You can select up to 32 targets across sheets and notes, including up to eight notes.
+3. Choose what each input receives from the same frozen comparison. For example, map the baseline order count to A1 and the current count to B1. Keep `=B1-A1` in C1. An input can also receive the signed change or relative change. The latter divides the difference by the absolute baseline and writes 0.1 for a 10% increase. Use percent formatting to display it.
+4. Confirm the schedule. When the condition matches, all changes go into one revision or one proposal. The approval card shows changed cells by address. Check the before and proposed values, then approve or reject the whole edit.
 
-The existing routine runs under the owner’s grant and budget. It may change only the selected note’s text. Its report retains the approved template and frozen inputs, and each resulting revision links back to its evidence. The original baseline remains available for managing the schedule. The service rechecks the schedule, permissions, audience, policy, revision and latest evidence before applying an approval. Pausing the schedule or saving a newer report makes an earlier proposal stale.
+Only empty cells or local numeric inputs from A1 through Z100 can receive a value. The service fills these from the saved comparison and recalculates the affected sheets with the existing formula engine. Formulas, text, checkboxes, formats, source bindings, controls, protected blocks and the linked decision stay intact. Cell-only runs need no model. For notes, the lead asks the document agent for one draft covering all selected notes. The service appends verified figures and reporting dates. Keep live investigations in private findings.
 
-Note updates use frozen comparisons only. Keep live investigations in private findings. Sharing the document or making a separate edit stops automatic note updates on the next run. If the model cannot produce a valid note, the owner can still open the saved report. With `on_change` a repeated successful check skips both models, while a failed draft may be retried on the next run.
+An undefined relative change, invalid calculation or incomplete draft leaves the entire document unchanged. The saved report remains available. Under `on_change` an unchanged successful check skips the models and reuses the checkpoint. A failed draft can retry. Scheduled reports keep the original template and frozen inputs. Each resulting revision links to its evidence.
+
+The service rechecks the owner’s grant, audience, schedule, maintenance policy, revision and latest evidence before applying a proposal. A paused schedule or newer report invalidates pending approval. Sharing the document or making an unrelated edit stops scheduled changes on the next run. To change the target list after the routine has saved a revision, save a new report on the latest revision and schedule it. Pause the old schedule in **Watches**.
+
+The existing `gj_watch` document delivery accepts `report.rule.updates`. A block alone selects a Markdown note. A cell also requires a value of `before`, `after`, `delta` or `rate`. Existing single-note schedules using `maintain` still work. Supply only one of these forms. An example rule follows.
+
+```json
+{
+  "metric": "orders",
+  "operator": "changed",
+  "investigate": true,
+  "updates": [
+    {"block": "summary"},
+    {"block": "next_check"},
+    {"block": "order_log", "cell": "A1", "value": "before"},
+    {"block": "order_log", "cell": "B1", "value": "after"},
+    {"block": "variance", "cell": "A1", "value": "delta"}
+  ]
+}
+```
 
 ## Sharing and collaboration
 
@@ -345,7 +365,7 @@ agent:
 
 Selecting a view loads the other views using its definition and its input controls. Selecting a control loads the affected views. For edits without a selected block, the decision model scores compact summaries in batches of up to 16. Consumers of a shared source count as one candidate. The decision model receives the instruction and permitted summaries. When it returns a shortlist, the service adds any blocks named by their full titles in the instruction, then follows the bindings. It matches whole words locally, ignoring case and punctuation. Query text, result rows and full Markdown bodies stay out of that call. The document agent sees the outline, field names and chosen details. It can request full context with an empty patch. Missing scores, refusal, timeout or an empty shortlist use the ordinary authorized context. The selector has no execution or write tools.
 
-The lead has `find_documents`, `open_document`, `create_document` and `edit_document` for eligible private turns. The document author can bind successful reads from the current turn or reuse an existing definition. The service resolves the query text. A title change uses a dedicated `rename` operation, so the model can preserve block contents without copying them. A selected-block tool call can only change that block. Read-only agents, unattended runs, bots and stateless requests get no document tools.
+The lead has `find_documents`, `open_document`, `create_document` and `edit_document` for eligible private turns. The document author can bind successful reads from the current turn or reuse an existing definition. The service resolves the query text. A title change uses a dedicated `rename` operation, so the model can preserve block contents without copying them. A selected-block tool call can only change that block. Read-only agents, bots and stateless requests get no document tools. A confirmed report routine can invoke a single edit tool bound to its selected notes. The routine handles saving and approval.
 
 ## API and access
 
@@ -382,7 +402,7 @@ Use the active account's route for `/api/v1/agent/documents`. GET lists authoriz
 ## Verification
 
 ```sh
-go test ./agent ./serv -run '^TestDocument' -count=1
+go test ./agent ./serv -run '^Test(Document|ScheduledDocument)' -count=1
 go test ./serv -run '^TestDocumentSouthwestSales$' -v
 (cd serv/web && npm test -- src/pages/DocumentSheet.test.jsx src/pages/Spreadsheet.test.jsx src/pages/DocumentActions.test.jsx src/pages/DocumentSharing.test.jsx src/pages/DocumentLive.test.jsx)
 GJ_DOCUMENT_REPEATS=3 GJ_DOCUMENT_WORKERS=4 scripts/agent-document-eval.sh
@@ -394,6 +414,7 @@ GJ_DOCUMENT_GROUP=investigation GJ_DOCUMENT_REPEATS=2 GJ_DOCUMENT_WORKERS=4 scri
 GJ_DOCUMENT_GROUP=rolling GJ_DOCUMENT_REPEATS=2 GJ_DOCUMENT_WORKERS=4 scripts/agent-document-eval.sh
 GJ_DOCUMENT_GROUP=maintenance GJ_DOCUMENT_REPEATS=2 GJ_DOCUMENT_WORKERS=4 scripts/agent-document-eval.sh
 GJ_DOCUMENT_GROUP=workspace GJ_DOCUMENT_REPEATS=2 GJ_DOCUMENT_WORKERS=4 scripts/agent-document-eval.sh
+GJ_DOCUMENT_GROUP=batch GJ_DOCUMENT_REPEATS=2 GJ_DOCUMENT_WORKERS=4 scripts/agent-document-eval.sh
 ```
 
 The Southwest demonstration requires no provider keys. The fixture starts with $499 in May sales. After a $125 sale arrives, refresh returns $624, May 31 alone returns $125 and the frozen report still shows $499. All reads stay on revision 1.
@@ -421,6 +442,23 @@ The script saves per-trial results under `.graphjin-evals/documents/` or `GJ_DOC
 A [separate chat test](../serv/document_live_test.go) runs both authors with the real lead and data agent in disposable accounts. It checks that a direct question creates nothing, that the saved report shows one closed and two open orders, and that renaming a selected chart preserves everything else. It also asks for a separate document with an interactive dropdown and checks the stored metric changes from two open orders to one closed order. The chat test then appends a forecast to the saved chart and table, changes one assumption and checks the new projection and all preserved views. The four-way comparison measures drafting in isolation and excludes data discovery, database reads, persistence and UI rendering.
 
 See the [design proposal](proposals/universal-document.md) for the later phases.
+
+### Multiple notes and cells on December 29, 2026
+
+The [batch cases](../agent/document_batch_test.go) cover three report creations and nine edits, repeated twice with `gpt-6-luna`. They include two sheets, multiple notes, protected decisions, a negative baseline, a zero baseline and a one-cent correction. The grader checks the entire revision and recalculates sheets under changed inputs. Only the 18 edits in each arm were eligible for optional `jev-latest` selection.
+
+| Author | Jev enabled | Correct | First draft accepted | Median | 95th percentile | Author tokens | Selector tokens |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| AxGen | No | 24/24 | 24 | 2.56 s | 3.67 s | 70,036 | 0 |
+| AxGen | Yes | 24/24 | 23 | 2.61 s | 4.09 s | 55,640 | 89,516 |
+| AxAgent | No | 24/24 | 24 | 6.66 s | 8.10 s | 220,832 | 0 |
+| AxAgent | Yes | 24/24 | 24 | 6.91 s | 8.72 s | 168,171 | 89,516 |
+
+Across eligible edits, Jev reduced author tokens from 59,360 to 45,069 for AxGen and from 186,912 to 134,493 for AxAgent. Median selector time was 193 ms and 197 ms respectively. AxGen stays the default. Selection is optional. Token savings on the author alone do not establish total cost savings.
+
+The first two runs each passed 94/96. All misses involved creation. One draft substituted a sheet for a metric. More specific examples helped distinguish the two. A diagnostic rerun revealed a missing closing quote in an `IF` text argument. For both authors, a generated formula can now recover that final quote when the exact literal appears in the request. The ordinary formula checks still run. The table shows the subsequent full rerun. Results measure consistency on these synthetic tasks.
+
+The [scheduled tests](../serv/document_batch_test.go) separately check the actual routine, lead, document author, proposal and approved revision. Each mixed run selects two notes and three cells across two sheets. The final live check passed all 16 runs across the four configurations, with two repeats each for the mixed batch and the older single-note schedule. Deterministic tests also cover automatic saves, cell-only runs, retries after an incomplete draft, repeated unchanged results and stale approvals.
 
 ### Workspace comparison on December 29, 2026
 
