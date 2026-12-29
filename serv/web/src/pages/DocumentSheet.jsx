@@ -1,4 +1,5 @@
 import React from "react";
+import { DocumentWorkspace } from "./DocumentWorkspace";
 
 import { Button } from "@/components/ui/button";
 import { MarkdownContent } from "@/components/ui/markdown-content";
@@ -81,7 +82,7 @@ export function Results({ view, live, target, onSelect, onRevise, inputs = view.
     anchor.current?.scrollIntoView?.({block:"center"});
   }, [focus]);
   return (
-    <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-6">
+    <div className="doc-results grid min-w-0 grid-cols-[minmax(0,1fr)] gap-6">
       <p className="text-xs text-muted-foreground">
         {snapshot.mode === "frozen" ? "Frozen report" : "Live results"} · Revision {doc.revision} · {stamp(snapshot.finished_at)}
         {snapshot.period && <span> · {snapshot.period.from} to {snapshot.period.to} (exclusive)</span>}
@@ -94,7 +95,7 @@ export function Results({ view, live, target, onSelect, onRevise, inputs = view.
         }, doc.title+" · "+(block.title || block.id)));
         const peers = live?.cursors.filter(peer => peer.block === block.id) || [];
         return (
-          <section key={block.id} ref={focus?.block===block.id ? anchor : null}
+          <section key={block.id} data-kind={block.kind} data-agent-change={view.origin?.checkpoint?.source==="agent" && view.origin.checkpoint.blocks?.includes(block.id) || undefined} ref={focus?.block===block.id ? anchor : null}
             className={"grid min-w-0 grid-cols-[minmax(0,1fr)] gap-2" + (focus?.block===block.id ? " rounded-md ring-2 ring-brand/40 ring-inset p-2" : "")}>
             <div className="flex items-center justify-between gap-2">
               <h3 className="font-semibold">{block.title || (block.kind !== "markdown" && (block.field || block.id))}</h3>
@@ -150,10 +151,12 @@ export function Results({ view, live, target, onSelect, onRevise, inputs = view.
 // Keep result bodies local to this open sheet. A selection supersedes any
 // in-flight read. Neither an identity change nor a late completion can
 // repopulate another operator's view.
-export function DocumentSheet({ target, onClose, onSelect, writable }) {
+export function DocumentSheet({ target, onClose, onSelect, writable, workspace = false }) {
   const [list, setList] = React.useState([]);
   const [view, setView] = React.useState(null);
   const [comparison, setComparison] = React.useState(null);
+  const [historyPoint,setHistoryPoint]=React.useState();
+  const [startRevision,setStartRevision]=React.useState();
   const [replaying, setReplaying] = React.useState(false);
   const [reportPage, setReportPage] = React.useState({});
   const reports = reportPage.captures || [];
@@ -219,7 +222,7 @@ export function DocumentSheet({ target, onClose, onSelect, writable }) {
         // A peer can commit between a successful read or save and history.
         // Keep following the room unless this tab chose an older revision.
         const keepFollowing = prev => command.action === "maintenance" || command.action === "edit" || command.action === "restore" || !command.revision ||
-          (prev?.access?.collaborative && prev.document.id === command.id &&
+          ((workspace || prev?.access?.collaborative) && prev?.document.id === command.id &&
             prev.document.revision === command.revision && (prev.following || prev.head === command.revision));
         if (command.action !== "change") {
           const history = await requestDocument({ action: "history", id: response.document.id, revision: response.document.revision, capture: response.capture }, signal);
@@ -251,7 +254,7 @@ export function DocumentSheet({ target, onClose, onSelect, writable }) {
     } finally {
       if (!signal.aborted) setPending("");
     }
-  }, [clearAccess]);
+  }, [clearAccess,workspace]);
 
   React.useEffect(() => {
     setPatches({});
@@ -309,7 +312,31 @@ export function DocumentSheet({ target, onClose, onSelect, writable }) {
     setPeriod(next.snapshot.period);
     setComparison(null);
   }, []);
-  const live = useLiveDocument({ view:replaying ? null : view, setView: applyLive, paused: busy || staged || Boolean(invalid), inputs, period, onFailure: clearAccess });
+  const room = useLiveDocument({followAgent:workspace,view:replaying && !workspace ? null : view, setView: applyLive,
+    paused:busy || staged || Boolean(invalid) || replaying || frozen || Boolean(workspace && view && !view.following && view.head>doc.revision),
+    inputs, period, onFailure:clearAccess});
+  const live= !replaying && !frozen && (view?.following || doc?.revision===view?.head) ? room : null;
+  // Private workspaces also receive capture-only invalidations. Keep the
+  // controls and any in-progress edits intact while refreshing metadata.
+  const latest=room?.latest;
+  const lastCapture=React.useRef();
+  // For same-revision reports, refresh the live results once when the
+  // committed capture changes. Do not repoint an open historical view.
+  React.useEffect(()=>{
+    if (!workspace || !owner || !doc || !room?.session || !latest || busy || staged || room?.dirty || room?.active || room?.cellFocused || invalid || replaying || frozen || comparison) return;
+    const previous=lastCapture.current;
+    lastCapture.current={id:doc.id,revision:doc.revision,latest};
+    if (previous?.id===doc.id && previous.revision===doc.revision && previous.latest!==latest && room.head===doc.revision && view.following)
+      void load({action:"live",id:doc.id,inputs,period});
+  },[workspace,owner,doc,room,latest,busy,staged,invalid,replaying,frozen,comparison,view,load,inputs,period]);
+  React.useEffect(()=>{
+    if (!workspace || !owner || !doc || frozen || replaying || reportPage.head===doc.revision && latest===reportPage.captures?.[0]?.id) return;
+    const ac=new AbortController();
+    requestDocument({id:doc.id,revision:doc.revision,action:"history"},ac.signal).then(page=>{
+      if(!ac.signal.aborted) setReportPage(page);
+    }).catch(e=>{if(!ac.signal.aborted) clearAccess(e);});
+    return ()=>ac.abort();
+  },[workspace,owner,doc?.id,doc?.revision,latest,frozen,replaying,clearAccess]);
   const dirty = staged || Boolean(live?.dirty);
   const writing = Boolean(live?.active);
   // Check version and authorization without polling business data. Never
@@ -424,13 +451,7 @@ export function DocumentSheet({ target, onClose, onSelect, writable }) {
     const timer = setTimeout(saveSheets, 200);
     return () => clearTimeout(timer);
   }, [live?.session, live?.cellFocused, staged, editing, busy, invalid, error, patches, inputs, period, doc?.revision]);
-  return (
-    <Sheet open onOpenChange={(open) => { if (!open && (!dirty || window.confirm("Discard unsaved changes?"))) onClose(); }}>
-      <SheetContent className="grid w-[min(95vw,50rem)] grid-rows-[auto_minmax(0,1fr)] gap-4 sm:w-[min(95vw,50rem)]">
-        <SheetHeader>
-          <SheetTitle>{doc?.title || "Documents"}</SheetTitle>
-          <SheetDescription>{doc ? owner ? "Your document" : "Shared with you · " + accessLabel[role] : "Your documents and shared work"}</SheetDescription>
-        </SheetHeader>
+  const content = (
         <div className="grid min-w-0 content-start gap-5 overflow-auto pr-1" aria-busy={busy}>
           {busy && <p role="status">{changing ? "Updating filters. Previous results are still visible." : "Loading…"}</p>}
           {(invalid || error) && <p role="alert" className="text-sm text-destructive">{invalid || error}</p>}
@@ -443,10 +464,11 @@ export function DocumentSheet({ target, onClose, onSelect, writable }) {
           )) : <p>Ask the agent to create a document in a private chat.</p>)}
           {doc && <>
             {owner && replaying ? <React.Suspense fallback={<p role="status">Opening history…</p>}>
-              <DocumentHistory view={view} reportPage={reportPage}
+              <DocumentHistory onPoint={workspace ? setHistoryPoint : undefined} key={startRevision} startRevision={startRevision} view={view} reportPage={reportPage}
                 onRestore={writable && ((revision,source)=>load({id:doc.id,action:"restore",revision,restore_revision:source}))}
                 onExit={()=>setReplaying(false)} onFailure={clearAccess} />
             </React.Suspense> : <>
+            <div className={workspace ? "doc-settings" : "contents"}>
             {owner && writable && (frozen || doc.revision === view.head) &&
               <DocumentSharing key={doc.id+"-"+doc.revision+"-"+(view.capture||"")} doc={doc} capture={view.capture} disabled={busy || dirty || writing || Boolean(error)} onFailure={clearAccess}
                 onLive={() => setView(prev => prev && ({...prev, access:{...prev.access, collaborative:true}}))} />}
@@ -454,16 +476,17 @@ export function DocumentSheet({ target, onClose, onSelect, writable }) {
               <DocumentMaintenance key={"maintenance-"+doc.id+"-"+doc.revision} doc={doc} initial={view.origin?.maintenance || reportPage.maintenance} canReview={reportPage.can_review_edits}
                 disabled={busy || dirty || writing || Boolean(error || invalid)}
                 onSave={maintenance=>load({...ref,action:"maintenance",maintenance},{overrides:{period,inputs}})} />}
+            </div>
             {owner && frozen && view.snapshot.checkpoint && <p className="text-sm break-words">{view.snapshot.checkpoint.label} · {view.snapshot.checkpoint.source}</p>}
-            {live && <LiveStatus live={live} />}
+            {live && (!workspace || live.active || live.dirty || live.error || live.cursors.length>0 || live.refreshFailed) && <LiveStatus live={live} />}
             {updateError && <p role="status">Could not check for newer revisions. Reconnecting…</p>}
             {!frozen && view.head > doc.revision && <p role="status">Revision {view.head} is available. {dirty && "Saving will check for overlapping changes."}</p>}
-            <fieldset disabled={locked} className="flex min-w-0 flex-wrap items-center gap-2 border-b pb-4">
-              <Button size="sm" variant="ghost" disabled={dirty} onClick={() => load(null)}>All documents</Button>
-              <Button size="sm" variant="outline" disabled={dirty || doc.revision <= (view.access?.from_revision || 1)} onClick={() => load({ action: "live", ...ref, revision: doc.revision - 1 })}>Previous</Button>
-              {doc.revision < view.head && <Button size="sm" variant="outline" disabled={dirty} onClick={() => load({ action: "live", id: doc.id })}>Latest · {view.head}</Button>}
-              {owner && <Button size="sm" variant="outline" disabled={dirty || busy} onClick={()=>setReplaying(true)}>Time travel</Button>}
-              {reports.length > 0 && (
+            <fieldset disabled={locked} className="doc-controls flex min-w-0 flex-wrap items-end gap-2 border-b pb-4">
+              {!workspace && <Button size="sm" variant="ghost" disabled={dirty} onClick={() => load(null)}>All documents</Button>}
+              {(!workspace || !owner) && <Button size="sm" variant="outline" disabled={dirty || doc.revision <= (view.access?.from_revision || 1)} onClick={() => load({ action: "live", ...ref, revision: doc.revision - 1 })}>Previous</Button>}
+              {(!workspace || !owner) && doc.revision < view.head && <Button size="sm" variant="outline" disabled={dirty} onClick={() => load({ action: "live", id: doc.id })}>Latest · {view.head}</Button>}
+              {owner && !workspace && <Button size="sm" variant="outline" disabled={dirty || busy} onClick={()=>setReplaying(true)}>Time travel</Button>}
+              {reports.length > 0 && (!workspace || frozen) && (
                 <select disabled={dirty} aria-label="Saved reports" className={fieldStyle} value={view.capture || ""} onChange={(e) => {
                   const report = reports.find((item) => item.id === e.target.value);
                   void load(report ? { action: "frozen", id: doc.id, capture: report.id, revision: report.revision } : { ...ref, action: "live" });
@@ -473,7 +496,7 @@ export function DocumentSheet({ target, onClose, onSelect, writable }) {
                   {reports.map((item) => <option key={item.id} value={item.id}>Revision {item.revision} · {stamp(item.created_at)}</option>)}
                 </select>
               )}
-              {!frozen && period && <div className="flex w-full flex-wrap gap-3">
+              {!frozen && period && <div className="flex flex-wrap gap-3">
                 {["from", "to"].map((key) => <label key={key} className="grid gap-1 text-xs">{key === "from" ? "Start" : "End (exclusive)"}
                   <input className={fieldStyle} type="date" value={period[key]} onChange={(e) => change({ ...period, [key]: e.target.value }, inputs)} />
                 </label>)}
@@ -498,8 +521,8 @@ export function DocumentSheet({ target, onClose, onSelect, writable }) {
             {owner && writable && frozen && doc.period && doc.revision === view.head &&
               <RollingReport key={view.capture} disabled={busy || Boolean(error)}
                 onSave={rolling=>load({...ref,action:"rolling",capture:view.capture,rolling})} />}
-            {owner && writable && frozen && view.canSchedule && doc.revision === view.head &&
-              <ReportSchedule dated={!!doc.period} datedMetrics={view.datedMetrics} blocks={doc.blocks} key={view.capture + ":" + view.schedule?.version}
+            {owner && writable && frozen && view.canSchedule && (doc.revision === view.head || view.schedule?.rule?.maintain) &&
+              <ReportSchedule policy={reportPage.maintenance} dated={!!doc.period} datedMetrics={view.datedMetrics} blocks={doc.blocks} key={view.capture + ":" + view.schedule?.version}
                 initial={view.schedule} plan={target.schedulePlan?.capture === view.capture ? target.schedulePlan : null} report={{...ref, capture: view.capture}} disabled={busy || Boolean(error)} onFailure={clearAccess} />}
             {follow && <div className="flex items-center gap-3 text-xs text-muted-foreground">
               {streamError ? <>Live updates stopped. <button className="underline" onClick={() => setRetry(n => n+1)}>Reconnect</button></> : "Watching for changes"}
@@ -531,6 +554,21 @@ export function DocumentSheet({ target, onClose, onSelect, writable }) {
             </>}
           </>}
         </div>
+  );
+  if (workspace) return <DocumentWorkspace historyPoint={replaying ? historyPoint : null} view={view} room={room} replaying={replaying} busy={busy} dirty={dirty || writing}
+    onClose={onClose} onFailure={clearAccess} onLatest={()=>load({action:"live",id:doc.id})}
+    onTravel={revision=>{setStartRevision(revision);setReplaying(true);}}
+    onOpen={point=>load({action:"frozen",id:doc.id,revision:point.revision,capture:point.point})}>
+    {content}
+  </DocumentWorkspace>;
+  return (
+    <Sheet open onOpenChange={(open) => { if (!open && (!dirty || window.confirm("Discard unsaved changes?"))) onClose(); }}>
+      <SheetContent className="grid w-[min(95vw,50rem)] grid-rows-[auto_minmax(0,1fr)] gap-4 sm:w-[min(95vw,50rem)]">
+        <SheetHeader>
+          <SheetTitle>{doc?.title || "Documents"}</SheetTitle>
+          <SheetDescription>{doc ? owner ? "Your document" : "Shared with you · " + accessLabel[role] : "Your documents and shared work"}</SheetDescription>
+        </SheetHeader>
+        {content}
       </SheetContent>
     </Sheet>
   );
@@ -552,7 +590,7 @@ function RollingReport({disabled,onSave}) {
   </details>;
 }
 
-function ReportSchedule({ report, blocks, disabled, onFailure, initial, plan, dated, datedMetrics }) {
+function ReportSchedule({ policy, report, blocks, disabled, onFailure, initial, plan, dated, datedMetrics }) {
   const [rolling,setRolling]=React.useState(initial?.rolling || "");
   const metrics = blocks.filter(b => b.kind === "metric" && (!rolling || datedMetrics.includes(b.id)));
   const notes = blocks.filter(b => b.kind === "markdown");
@@ -568,6 +606,9 @@ function ReportSchedule({ report, blocks, disabled, onFailure, initial, plan, da
   const [threshold,setThreshold] = React.useState(rule?.threshold || "");
   const [decision,setDecision] = React.useState(rule?.decision || "");
   const [live,setLive] = React.useState(Boolean(rule?.live));
+  const [maintain,setMaintain]=React.useState(rule?.maintain || "");
+  const eligible=notes.filter(b=>b.id!==decision && !policy?.protected?.includes(b.id));
+  const allowNote=policy?.refresh==="scheduled" && ["review","direct"].includes(policy?.edits);
   const [investigate,setInvestigate] = React.useState(Boolean(rule?.investigate));
   const [recipients, setRecipients] = React.useState((initial?.recipients || []).join(", "));
   const cron = proposal?.cron || initial?.cron || "0 9 * * *";
@@ -588,7 +629,8 @@ function ReportSchedule({ report, blocks, disabled, onFailure, initial, plan, da
     setMessage("");
     try {
       const rule = metric ? {metric, operator, threshold:operator==="changed" ? undefined : threshold,
-        decision:decision || undefined, investigate, live:investigate && live || undefined} : undefined;
+        decision:decision || undefined, investigate, live:investigate && !maintain && live || undefined,
+        maintain:investigate && maintain || undefined} : undefined;
       const members = recipients.split(/[,;\n]/).map(value => value.trim()).filter(Boolean);
       const watch = await scheduleDocumentReport({
         ...report, rule, rolling: rolling || undefined, expected: current?.version, recipients: members.length ? members : undefined,
@@ -662,7 +704,7 @@ function ReportSchedule({ report, blocks, disabled, onFailure, initial, plan, da
           <input type="number" step="any" min={operator.endsWith("_pct") ? 0 : undefined} className={fieldStyle} value={threshold} onChange={e=>setThreshold(e.target.value)}/>
         </label>}
         {notes.length>0 && <label className="grid gap-1">Decision to review
-          <select className={fieldStyle} value={decision} onChange={e=>setDecision(e.target.value)}>
+          <select className={fieldStyle} value={decision} onChange={e=>{setDecision(e.target.value);if(e.target.value===maintain)setMaintain("");}}>
             <option value="">No decision linked</option>
             {notes.map(b=><option key={b.id} value={b.id}>{b.title || b.id}</option>)}
           </select>
@@ -671,14 +713,22 @@ function ReportSchedule({ report, blocks, disabled, onFailure, initial, plan, da
           <input type="checkbox" checked={investigate} onChange={e=>setInvestigate(e.target.checked)}/>
           Ask the agent to investigate when the condition is met
         </label>
-        {investigate && <label className="flex w-full items-center gap-2">
+        {investigate && !maintain && <label className="flex w-full items-center gap-2">
           <input type="checkbox" checked={live} onChange={e=>setLive(e.target.checked)}/>
           Let the agent check current data I can access for a breakdown
         </label>}
-        <p className="w-full text-xs text-muted-foreground">The report is saved every time. You’ll be notified when the condition is met or the check fails. If enabled, the agent uses the figures, related views and linked decision to write a private finding.</p>
+        {investigate && allowNote && <label className="grid w-full gap-1">When the condition is met
+          <select className={fieldStyle} value={maintain} onChange={e=>{setMaintain(e.target.value);setLive(false);}}>
+            <option value="">Keep a private finding with the report</option>
+            {eligible.map(b=><option key={b.id} value={b.id} disabled={!!recipients.trim()}>Update note · {b.title || b.id}</option>)}
+          </select>
+        </label>}
+        <p className="w-full text-xs text-muted-foreground">{investigate && maintain
+          ? "The lead compares saved figures and asks the document agent to replace this note. Keep the document private. "+(policy?.edits==="review" ? "Each change needs your approval." : "Changes are saved automatically.")
+          : "You’ll be notified when the condition is met or the check fails. Enable scheduled refreshes and agent edits under Agent maintenance to update a note in a private document."}</p>
       </>}
       <label className="grid w-full gap-1">Teammate emails or membership IDs
-        <input className={fieldStyle} value={recipients} placeholder="Separate with commas" onChange={e => setRecipients(e.target.value)} />
+        <input className={fieldStyle} disabled={!!(metric && investigate && maintain)} value={recipients} placeholder="Separate with commas" onChange={e => setRecipients(e.target.value)} />
       </label>
       <p className="text-xs text-muted-foreground">Each teammate gets every saved report in Inbox while they have access. Your alerts and investigations stay private. Removing a teammate also closes earlier Inbox links. Leave blank to keep reports private.</p>
       </fieldset>

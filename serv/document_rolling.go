@@ -101,6 +101,7 @@ func (s *graphjinService) rollingReport(ctx context.Context, ns string, template
 			}
 		}
 	}
+	before.Head = template.Head
 	after.Snapshot.Window = &reportWindow{Rolling: name, Zone: clock.Reporting.Zone, AsOf: clock.AsOf.UTC(), Previous: previous, Baseline: before.Capture}
 	after.Snapshot.Digest = after.Snapshot.digest(after.Document)
 	return before, after, nil
@@ -117,6 +118,7 @@ var touchReport = mustStoreDocument(gql.From(docCols).
 // captures together, including for manual comparisons outside the journal.
 func (s *graphjinService) commitReport(ctx context.Context, ns string, before, after documentView, id string) (documentView, error) {
 	ref := after.Document.DocumentRef
+	expectedHead := max(ref.Revision, before.expectedHead)
 	owner, ok := artifactUserID(ctx)
 	if !ok || before.Access.Role != docOwner || before.Document.DocumentRef != ref || !s.documentAllowed(ctx, systemActionInsert) {
 		return documentView{}, errDocumentAccess
@@ -130,7 +132,7 @@ func (s *graphjinService) commitReport(ctx context.Context, ns string, before, a
 	write := func(tx *sql.Tx) error {
 		ctx := withAccessTx(withStoreTx(ctx, tx), db, tx)
 		schema := s.conf().Core.EffectiveArtifactsConfig().Schema
-		res, err := storeStatement(kind, schema, touchReport).Exec(ctx, tx, time.Now().UTC(), ref.ID, workAccountID(ctx), owner, s.documentScope(ctx, ns), ref.Revision)
+		res, err := storeStatement(kind, schema, touchReport).Exec(ctx, tx, time.Now().UTC(), ref.ID, workAccountID(ctx), owner, s.documentScope(ctx, ns), expectedHead)
 		if err != nil {
 			return err
 		}
@@ -142,7 +144,7 @@ func (s *graphjinService) commitReport(ctx context.Context, ns string, before, a
 			// MySQL can report no change for two saves within the same
 			// timestamp precision. Distinguish this from a stale revision.
 			a, head, err := s.documentAccessFor(ctx, ns, ref.ID)
-			if err != nil || head != ref.Revision || a.Role != docOwner {
+			if err != nil || head != expectedHead || a.Role != docOwner {
 				return errDocumentAccess
 			}
 		}

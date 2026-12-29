@@ -18,6 +18,7 @@ type documentCommand struct {
 	Label       string                       `json:"label,omitempty"`
 	ApprovalID  string                       `json:"approval_id,omitempty"`
 
+	BeforeRevision  int64                      `json:"before_revision,omitempty"`
 	BeforeCapture   string                     `json:"before_capture,omitempty"`
 	AfterCapture    string                     `json:"after_capture,omitempty"`
 	RestoreRevision int64                      `json:"restore_revision,omitempty"`
@@ -46,7 +47,11 @@ func (s *graphjinService) documentCommand(ctx context.Context, ns string, c docu
 	if c.Label != "" && (c.Action != "capture" || len(c.Label) > 160 || strings.TrimSpace(c.Label) == "") {
 		return nil, errDocumentAccess
 	}
-	if (c.BeforeCapture != "" || c.AfterCapture != "") && (c.Action != "history" || c.BeforeCapture != "" && c.AfterCapture != "") {
+	if c.Action == "timeline" {
+		if c.AfterCapture != "" || c.BeforeRevision < 0 || c.BeforeRevision != 0 && c.BeforeCapture != "" {
+			return nil, errDocumentAccess
+		}
+	} else if c.BeforeRevision != 0 || (c.BeforeCapture != "" || c.AfterCapture != "") && (c.Action != "history" || c.BeforeCapture != "" && c.AfterCapture != "") {
 		return nil, errDocumentAccess
 	}
 	if (c.Rolling != "") != (c.Action == "rolling") || (c.RestoreRevision != 0) != (c.Action == "restore") || c.Compare != nil && c.Action != "compare" {
@@ -139,6 +144,8 @@ func (s *graphjinService) documentCommand(ctx context.Context, ns string, c docu
 			return nil, err
 		}
 		return v, s.commitDocument(ctx, ns, v)
+	case "timeline":
+		return s.documentTimeline(ctx, ns, v, c.BeforeRevision, c.BeforeCapture, false)
 	case "history":
 		if v.Access.Role != docOwner {
 			return map[string]any{"head": v.Head, "captures": []any{}}, nil
@@ -153,7 +160,16 @@ func (s *graphjinService) documentCommand(ctx context.Context, ns string, c docu
 				metrics = append(metrics, block.ID)
 			}
 		}
-		canSchedule := v.Document.Revision == v.Head && s.watchesEnabled() && s.threadsEnabled() &&
+		current := v.Document.Revision == v.Head
+		if !current && c.Capture != "" {
+			if head, e := s.loadDocument(ctx, ns, gjagent.DocumentRef{ID: c.ID}); e == nil && head.checkpoint != nil && head.checkpoint.Routine != "" {
+				if row, e := s.internalWatchStoreRow(ctx, reportWatchID(v.Access.owner, c.Capture)); e == nil && row != nil {
+					r := watchDocumentReport(row)
+					current = r != nil && r.DocumentRef == v.Document.DocumentRef && r.Capture == c.Capture && r.lineage(v) == head.checkpoint.Routine
+				}
+			}
+		}
+		canSchedule := current && s.watchesEnabled() && s.threadsEnabled() &&
 			s.nativeSystemRootAccess(ctx, watchesRootTable, systemActionInsert) && s.nativeSystemRootAccess(ctx, watchesRootTable, systemActionRead) && s.documentAllowed(ctx, systemActionInsert)
 		result := map[string]any{
 			"head": v.Head, "captures": reports, "has_older": older, "has_newer": newer,

@@ -21,18 +21,35 @@ var advanceDocument = mustStoreDocument(gql.From(docCols).
 
 type documentSummary struct {
 	gjagent.DocumentRef
-	Title   string `json:"title"`
-	Role    string `json:"role,omitempty"`
-	Capture string `json:"capture,omitempty"`
+	Title      string `json:"title"`
+	Updated    string `json:"updated_at,omitempty"`
+	Blocks     int    `json:"blocks,omitempty"`
+	Kind       string `json:"kind,omitempty"`
+	Maintained bool   `json:"maintained,omitempty"`
+	Role       string `json:"role,omitempty"`
+	Capture    string `json:"capture,omitempty"`
 }
 
+func summarizeDocument(v documentView, role string) documentSummary {
+	item := documentSummary{DocumentRef: v.Document.DocumentRef, Title: v.Document.Title, Role: role, Capture: v.Access.capture, Kind: "document", Blocks: len(v.Document.Blocks), Maintained: role == docOwner && v.maintenance != nil}
+	for _, b := range v.Document.Blocks {
+		switch b.Kind {
+		case "form", "spreadsheet":
+			item.Kind = b.Kind
+			return item
+		case "metric", "chart", "table":
+			item.Kind = "report"
+		}
+	}
+	return item
+}
 func (s *graphjinService) documentHeads(ctx context.Context, ns string) ([]map[string]any, error) {
 	if !s.documentAllowed(ctx, systemActionRead) {
 		return nil, errDocumentAccess
 	}
 	owner, _ := artifactUserID(ctx)
 	pred := []gql.Predicate{workOwnerScope(ctx, owner), gql.Eq("scope_key", s.documentScope(ctx, ns))}
-	return s.internalStoreRows(ctx, s.storeQuery("documents", "id revision").Where(pred...).OrderBy(gql.Desc("updated_at"), gql.Desc("id")).Limit(50))
+	return s.internalStoreRows(ctx, s.storeQuery("documents", "id revision updated_at").Where(pred...).OrderBy(gql.Desc("updated_at"), gql.Desc("id")).Limit(50))
 }
 
 func documentRevisionKey(id string, rev int64) string { return fmt.Sprintf("%s-%d", id, rev) }
@@ -59,11 +76,12 @@ func (s *graphjinService) listDocuments(ctx context.Context, ns string) ([]docum
 	for _, row := range rows {
 		v, err := s.decodeDocumentRevision(ctx, row)
 		if err == nil {
-			byID[stringMapValue(row, "id")] = documentSummary{DocumentRef: v.Document.DocumentRef, Title: v.Document.Title, Role: docOwner}
+			byID[stringMapValue(row, "id")] = summarizeDocument(v, docOwner)
 		}
 	}
-	for _, key := range keys {
+	for i, key := range keys {
 		if summary, ok := byID[key]; ok {
+			summary.Updated = stringMapValue(heads[i], "updated_at")
 			out = append(out, summary)
 		}
 	}
@@ -84,7 +102,7 @@ func (s *graphjinService) appendSharedDocuments(ctx context.Context, ns string, 
 		if err != nil || v.Access.Grant != stringMapValue(row, "grant_id") {
 			continue
 		}
-		out = append(out, documentSummary{DocumentRef: v.Document.DocumentRef, Title: v.Document.Title, Role: v.Access.Role, Capture: v.Access.capture})
+		out = append(out, summarizeDocument(v, v.Access.Role))
 	}
 	if !core.SourceAccessStillCurrent(ctx) {
 		return nil, errDocumentAccess
@@ -357,6 +375,9 @@ const documentHistorySize = 100
 // key within it. Seek on the existing document/time index, breaking timestamp
 // ties by ID. No snapshots, counts or growing offsets enter the timeline.
 func (s *graphjinService) documentHistoryPage(ctx context.Context, id, before, after string) ([]map[string]any, bool, bool, error) {
+	return s.documentHistoryLimit(ctx, id, before, after, documentHistorySize)
+}
+func (s *graphjinService) documentHistoryLimit(ctx context.Context, id, before, after string, limit int) ([]map[string]any, bool, bool, error) {
 	q := s.storeQuery("document_captures", "id revision created_at").Where(gql.Eq("document_id", id))
 	order := gql.Desc
 	if before != "" || after != "" {
@@ -372,13 +393,13 @@ func (s *graphjinService) documentHistoryPage(ctx context.Context, id, before, a
 		stamp := stringMapValue(row[0], "created_at")
 		q = q.Where(bound("created_at", stamp), gql.Or(cmp("created_at", stamp), cmp("id", anchor)))
 	}
-	rows, err := s.internalStoreRows(ctx, q.OrderBy(order("created_at"), order("id")).Limit(documentHistorySize+1))
+	rows, err := s.internalStoreRows(ctx, q.OrderBy(order("created_at"), order("id")).Limit(limit+1))
 	if err != nil {
 		return nil, false, false, err
 	}
-	more := len(rows) > documentHistorySize
+	more := len(rows) > limit
 	if more {
-		rows = rows[:documentHistorySize]
+		rows = rows[:limit]
 	}
 	if after != "" {
 		slices.Reverse(rows)

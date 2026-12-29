@@ -35,6 +35,7 @@ export const workspaceDefinitions = {
     defaultPath: "/user/agent",
     items: [
       { path: "/user/agent", label: "Agent", layout: "canvas", icon: Bot, tone: "warm" },
+      { path: "/user/documents", label: "Documents", layout: "canvas", icon: BookOpenText, tone: "teal" },
       { path: "/user/demo", label: "SaaS Ops walkthrough", layout: "collection", icon: GraduationCap, tone: "teal", requiresMRRGuide: true },
       // Shown only when the server offers notifications to this viewer.
       { path: "/user/inbox", label: "Inbox", layout: "collection", icon: Inbox, tone: "amber", requiresAny: ["gj_notification", "gj_review"], count: "notifications" },

@@ -20,12 +20,13 @@ const documentEditOperation = "Edit document definition"
 // receipt only identifies the proposal. Access to the preview is checked
 // again when the owner opens it.
 type heldDocumentEdit struct {
+	Routine                                *routineEditBinding `json:"routine,omitempty"`
 	Document                               gjagent.WorkDocument
 	Audience, Policy, Account, Thread, Run string
 }
 
 func (s *graphjinService) proposeDocumentEdit(ctx context.Context, ns string, base, next documentView) (*gjagent.Approval, error) {
-	owner, ok := artifactUserID(ctx)
+	_, ok := artifactUserID(ctx)
 	run := runThreadFrom(ctx)
 	p := base.maintenance
 	if !ok || base.Access.Role != docOwner || p == nil || p.Edits != "review" || !s.canReviewMaintenance(ctx) ||
@@ -39,21 +40,8 @@ func (s *graphjinService) proposeDocumentEdit(ctx context.Context, ns string, ba
 	if err != nil || !privateMetricThread(ctx, thread) {
 		return nil, errDocumentAccess
 	}
-	role, account := runtimeRoleClass(ctx), workAccountID(ctx)
-	payload := jsonText(heldDocumentEdit{Document: next.Document, Audience: base.Access.version, Policy: documentHash(p), Account: account, Thread: run.threadID, Run: run.runID})
-	hash := approvalHash(documentEditOperation, payload, ns, owner, role)
-	id := maintenanceApprovalPrefix + hash
-	const summary = "Review the proposed changes to this document."
-	preview := map[string]any{"kind": "document", "id": base.Document.ID, "revision": base.Document.Revision}
-	now := time.Now().UTC()
-	expires := now.Add(s.approvalTTL()).Format(time.RFC3339Nano)
-	row := map[string]any{
-		"id": id, "owner_id": owner, "owner_role": role, "account_id": account,
-		"thread_id": run.threadID, "run_id": run.runID, "namespace": ns, "origin": approvalOriginChat,
-		"query": documentEditOperation, "variables_json": payload, "actions": "[]",
-		"summary_json": jsonText(map[string]string{"text": summary}), "preview_json": jsonText(preview),
-		"hash": hash, "status": approvalStatusPending, "created_at": now.Format(time.RFC3339Nano), "expires_at": expires,
-	}
+	row := s.documentEditRow(ctx, ns, base, next.Document, nil)
+	id, hash := stringMapValue(row, "id"), stringMapValue(row, "hash")
 	receipt, err := gjagent.CheckpointContext(ctx, documentCheckpoint, hash, true, func(ctx context.Context) (string, error) {
 		return id, s.insertStoreRow(ctx, "approvals", row)
 	})
@@ -64,8 +52,34 @@ func (s *graphjinService) proposeDocumentEdit(ctx context.Context, ns string, ba
 	if err != nil || approvalStatus(current, time.Now().UTC()) != approvalStatusPending || !s.workspaceRowAllowed(ctx, current) {
 		return nil, errApprovalStale
 	}
-	s.notify(ctx, approvalPendingNotification(current, summary))
-	return &gjagent.Approval{ID: id, Hash: hash, Summary: summary, Query: documentEditOperation, Preview: preview, ExpiresAt: stringMapValue(current, "expires_at")}, nil
+	s.notify(ctx, approvalPendingNotification(current, documentEditSummary))
+	return documentEditReceipt(current), nil
+}
+
+const documentEditSummary = "Review the proposed changes to this document."
+
+func documentEditReceipt(row map[string]any) *gjagent.Approval {
+	return &gjagent.Approval{ID: stringMapValue(row, "id"), Hash: stringMapValue(row, "hash"), Summary: documentEditSummary, Query: documentEditOperation, Preview: mapFromAny(parseJSONValue(jsonMapString(row, "preview_json"))), ExpiresAt: stringMapValue(row, "expires_at")}
+}
+func (s *graphjinService) documentEditRow(ctx context.Context, ns string, base documentView, d gjagent.WorkDocument, binding *routineEditBinding) map[string]any {
+	owner, _ := artifactUserID(ctx)
+	run := runThreadFrom(ctx)
+	role, account := runtimeRoleClass(ctx), workAccountID(ctx)
+	payload := jsonText(heldDocumentEdit{Document: d, Routine: binding, Audience: base.Access.version, Policy: documentHash(base.maintenance), Account: account, Thread: run.threadID, Run: run.runID})
+	hash := approvalHash(documentEditOperation, payload, ns, owner, role)
+	id := maintenanceApprovalPrefix + hash
+
+	preview := map[string]any{"kind": "document", "id": base.Document.ID, "revision": base.Document.Revision}
+	now := time.Now().UTC()
+	expires := now.Add(s.approvalTTL()).Format(time.RFC3339Nano)
+	origin := runOriginFrom(ctx)
+	return map[string]any{
+		"id": id, "owner_id": owner, "owner_role": role, "account_id": account,
+		"thread_id": run.threadID, "run_id": run.runID, "namespace": ns, "origin": origin.Origin, "watch_id": origin.WatchID, "event_id": origin.EventID,
+		"query": documentEditOperation, "variables_json": payload, "actions": "[]",
+		"summary_json": jsonText(map[string]string{"text": documentEditSummary}), "preview_json": jsonText(preview),
+		"hash": hash, "status": approvalStatusPending, "created_at": now.Format(time.RFC3339Nano), "expires_at": expires,
+	}
 }
 
 func (s *graphjinService) reviewDocumentEdit(ctx context.Context, ns string, row map[string]any) (documentView, documentView, error) {
@@ -96,6 +110,15 @@ func (s *graphjinService) reviewDocumentEdit(ctx context.Context, ns string, row
 	}
 	next.Access, next.dependencies, next.maintenance = base.Access, base.dependencies, base.maintenance
 	next.checkpoint = definitionCheckpoint(base.Document, next.Document, "agent")
+	if b := held.Routine; b != nil {
+		if b.Watch != stringMapValue(row, "watch_id") || b.Event != stringMapValue(row, "event_id") || stringMapValue(row, "origin") != approvalOriginRoutine {
+			return empty, empty, errApprovalStale
+		}
+		next.checkpoint, err = s.recheckRoutineEdit(ctx, b, base, next.Document)
+		if err != nil {
+			return empty, empty, err
+		}
+	}
 	next.checkpoint.Kind, next.checkpoint.Label, next.checkpoint.Approval = "decision", "Approved agent edit", stringMapValue(row, "id")
 	return base, next, nil
 }
@@ -124,7 +147,7 @@ var claimDocumentEdit = func() core.Document {
 // transaction. A concurrent reject, audience change or edit aborts both.
 func (s *graphjinService) decideDocumentEdit(ctx context.Context, row map[string]any) (map[string]any, error) {
 	ns := s.reviewNamespace(ctx)
-	_, next, err := s.reviewDocumentEdit(ctx, ns, row)
+	base, next, err := s.reviewDocumentEdit(ctx, ns, row)
 	if err != nil {
 		return nil, err
 	}
@@ -139,6 +162,15 @@ func (s *graphjinService) decideDocumentEdit(ctx context.Context, row map[string
 	result := jsonText(next.Document.DocumentRef)
 	write := func(tx *sql.Tx) error {
 		ctx := withAccessTx(withStoreTx(ctx, tx), db, tx)
+		if next.checkpoint.Routine != "" {
+			var held heldDocumentEdit
+			if json.Unmarshal([]byte(stringMapValue(row, "variables_json")), &held) != nil || held.Routine == nil {
+				return errApprovalStale
+			}
+			if _, err := s.recheckRoutineEdit(ctx, held.Routine, base, next.Document); err != nil {
+				return err
+			}
+		}
 		res, e := storeStatement(kind, schema, claimDocumentEdit).Exec(ctx, tx, approvalStatusExecuted, storeNow(), owner, result, id, hash, approvalStatusPending, owner, account)
 		if e != nil {
 			return e

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 
 	gjagent "github.com/dosco/graphjin/agent/v4"
 	"github.com/dosco/graphjin/core/v4/gql"
@@ -61,6 +62,16 @@ func (t *documentTools) refreshDocument(ctx context.Context, req gjagent.Documen
 		return empty, errors.New("Choose a completed reporting period on a dated document, or saved for the document defaults.")
 	}
 	id := documentHash("refresh", run.threadID, run.runID, req.DocumentRef, req.Rolling)[:32]
+	label := strings.TrimSpace(req.Label)
+	if req.Tool == "checkpoint_document" {
+		if label == "" || len(req.Label) > 160 {
+			return empty, errors.New("Supply a checkpoint label of up to 160 bytes.")
+		}
+		id = documentHash("checkpoint", run.threadID, run.runID, req.DocumentRef, req.Rolling, label)[:32]
+	} else if req.Label != "" {
+		return empty, errDocumentAccess
+	}
+	defer s.documentRooms.activity(documentRoomKey{workAccountID(ctx), t.ns, req.ID}, "Refreshing report")()
 	var baseline string
 	if req.Rolling != "saved" {
 		baseline, id = rollingCaptureIDs(id)
@@ -83,6 +94,9 @@ func (t *documentTools) refreshDocument(ctx context.Context, req gjagent.Documen
 			return id, nil
 		}
 		live.Snapshot.Checkpoint = dataCheckpoint("chat", live)
+		if label != "" {
+			live.Snapshot.Checkpoint = &documentCheckpointInfo{Kind: "decision", Source: "lead", Label: label}
+		}
 		saved, err := s.commitReport(ctx, t.ns, v, live, id)
 		return saved.Capture, err
 	})
@@ -90,7 +104,7 @@ func (t *documentTools) refreshDocument(ctx context.Context, req gjagent.Documen
 		return empty, errDocumentConflict
 	}
 	return gjagent.DocumentReply{Ref: &req.DocumentRef, Capture: receipt, Value: map[string]any{"unchanged": receipt != id,
-		"saved": true, "id": req.ID, "revision": req.Revision, "title": v.Document.Title,
+		"capture": receipt, "label": label, "saved": true, "id": req.ID, "revision": req.Revision, "title": v.Document.Title,
 		"period": live.Snapshot.Period, "rolling": req.Rolling, "visibility": "private",
 	}}, nil
 }

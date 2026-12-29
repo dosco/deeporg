@@ -90,12 +90,13 @@ function useRoom(id, revision, grant, onFailure) {
     position.current = value;
     publish.current?.();
   }, []);
-  return { session, offline, point, head: frame?.head, cursors: frame && frame.head === revision ? frame.cursors : [] };
+  return { session, offline, point, agent:frame?.agent, latest:frame?.latest, head: frame?.head, cursors: frame && frame.head === revision ? frame.cursors : [] };
 }
 
-export function useLiveDocument({ view, setView, paused, inputs, period, onFailure }) {
+export function useLiveDocument({ followAgent, view, setView, paused, inputs, period, onFailure }) {
   const doc = view?.document;
-  const id = view?.access?.collaborative && !view.capture && (view.following || doc.revision === view.head) ? doc.id : "";
+  const id = (followAgent && view?.access?.role === "owner") ||
+    (view?.access?.collaborative && !view.capture && (view.following || doc.revision === view.head)) ? doc.id : "";
   const grant = view?.access?.grant;
   const room = useRoom(id, doc?.revision, grant, onFailure);
   const [active, setActive] = useState("");

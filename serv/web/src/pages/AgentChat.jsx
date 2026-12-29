@@ -3,7 +3,7 @@ import { ShareThread, SharedThread } from "./SharedThread";
 import { ChatReview, useReviews } from "./Reviews";
 import { workspaceServes } from "../app/workspaces";
 import { useMutation, useQuery, useQueryClient } from "@/lib/query";
-import { Link, useNavigate, useSearchParams } from "@/app/router";
+import { Link, useLocation, useNavigate, useSearchParams } from "@/app/router";
 import { ArrowUp, Bot, ChevronDown, CornerDownLeft, Info, MessageSquareText, MessagesSquare, Plus, Repeat, Sparkles, Square, ThumbsDown, ThumbsUp, Users } from "@/components/icons";
 import { BrandMark } from "@/components/brand-mark";
 import { Spinner } from "@/components/ui/spinner";
@@ -224,7 +224,12 @@ const OperatorChat = ({ identityKey }) => {
   const ownedThread = threadsEnabled && activeThread?.owner_ref &&
     activeThread.owner_ref === bootstrap?.identity?.user_ref;
   const privateMetricThread = !pinnedTaskID && ownedThread && !activeThread.profile && activeThread.channel === "web";
-  const [attachment, setAttachment] = React.useState(null);
+  const incomingDocument = useLocation()?.state?.documentAttachment;
+  const [attachment, setAttachment] = React.useState(() =>
+    incomingDocument?.identity === identityKey && !threadID ? incomingDocument : null);
+  React.useEffect(() => {
+    if (incomingDocument) navigate("/user/agent?bot=", {replace:true, state:null});
+  }, [incomingDocument, navigate]);
   const canAttach = threadsEnabled && !pinnedTaskID && !fromInbox && !activeProfile && (privateMetricThread || !threadID);
   const attached = canAttach && attachment?.thread===threadID && attachment.identity===identityKey ? attachment : null;
   React.useEffect(() => {

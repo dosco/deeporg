@@ -181,7 +181,9 @@ func (t *documentTools) runDocumentTool(ctx context.Context, req gjagent.Documen
 		}
 		reply.Value = rows
 		return reply, nil
-	case "refresh_document":
+	case "document_history", "compare_document":
+		return t.documentHistoryTool(ctx, req)
+	case "refresh_document", "checkpoint_document":
 		return t.refreshDocument(ctx, req)
 	case "open_document":
 		if req.ID == "recent" {
@@ -226,6 +228,7 @@ func (t *documentTools) runDocumentTool(ctx context.Context, req gjagent.Documen
 		if err := s.checkAgentEdit(ctx, base, req.Selected); err != nil {
 			return reply, err
 		}
+		defer s.documentRooms.activity(documentRoomKey{workAccountID(ctx), t.ns, req.ID}, "Editing document")()
 		if p := req.Selection; p != nil && (p.DocumentRef != req.DocumentRef || p.Block != req.Selected || !p.Edit || p.Binding != s.documentChatBinding(ctx, t.ns, *p, base.Access.Grant)) {
 			return reply, errDocumentAccess
 		}

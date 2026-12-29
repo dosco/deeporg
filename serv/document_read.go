@@ -54,6 +54,7 @@ type documentOrigin struct {
 }
 
 type documentView struct {
+	expectedHead int64 // Verified successor of a scheduled template.
 	maintenance  *gjagent.DocumentMaintenance
 	checkpoint   *documentCheckpointInfo
 	Changes      []documentChange `json:"changes,omitempty"`

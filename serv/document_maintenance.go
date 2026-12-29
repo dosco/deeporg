@@ -20,6 +20,8 @@ type storedDocumentRevision struct {
 }
 
 type documentCheckpointInfo struct {
+	Routine  string   `json:"routine,omitempty"`
+	Evidence string   `json:"evidence,omitempty"`
 	Kind     string   `json:"kind"`
 	Source   string   `json:"source"`
 	Label    string   `json:"label"`
@@ -147,6 +149,10 @@ func (s *graphjinService) matchingCheckpoint(ctx context.Context, before, after 
 	}
 	r, q := a.Review, b.Review
 	if (r == nil) != (q == nil) {
+		return none, nil
+	}
+	// A failed draft must be eligible for recovery on the next tick.
+	if r != nil && r.NoteStatus == "failed" {
 		return none, nil
 	}
 	if r != nil && (r.Rule != q.Rule || r.Outcome != q.Outcome || documentHash(r.Change) != documentHash(q.Change) ||
