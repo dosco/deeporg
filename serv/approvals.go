@@ -558,7 +558,7 @@ func (r *serviceAgentRuntime) dryRunWrite(ctx context.Context, database string, 
 	if db == nil {
 		return nil, nil, -1, fmt.Errorf("this write did NOT execute: its database %q is not connected", database)
 	}
-	tx, err := db.BeginTx(ctx, nil)
+	tx, err := db.BeginTx(ctx, target.txOptions())
 	if err != nil {
 		return nil, nil, -1, fmt.Errorf("this write did NOT execute: its preview could not start: %w", err)
 	}

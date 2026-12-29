@@ -75,13 +75,22 @@ func (s *graphjinService) approvalTargets(ctx context.Context, database, table, 
 	}, nil
 }
 
+// Use the same isolation for the count, rows and mutation at preview
+// and execution. Inserts have no targets and keep the default isolation.
+func (t *approvalTargets) txOptions() *sql.TxOptions {
+	if t == nil {
+		return nil
+	}
+	return &sql.TxOptions{Isolation: sql.LevelSerializable}
+}
+
 func (t *approvalTargets) read(ctx context.Context, s *graphjinService, tx *sql.Tx, query string) ([]map[string]any, error) {
 	rc := &core.RequestConfig{Tx: tx}
 	if t.namespace != "" {
 		rc.SetNamespace(t.namespace)
 	}
 	res, err := s.gj().GraphQL(core.WithReportRead(ctx, t.database), query, t.vars, rc)
-	if err != nil || res == nil || len(res.Errors) > 0 || len(res.TruncatedRoots()) > 0 {
+	if err != nil || res == nil || len(res.Errors) > 0 {
 		return nil, errTargetUnavailable
 	}
 	var data map[string][]map[string]any
@@ -103,6 +112,9 @@ func (t *approvalTargets) snapshot(ctx context.Context, s *graphjinService, tx *
 	if !ok || err != nil || size > 500 || size < 0 {
 		return "", 0, errTargetUnavailable
 	}
+	// A list exactly at its limit also triggers TruncatedRoots. Compare
+	// against the independent count from this same snapshot so a full page
+	// is accepted only when it contains the entire target set.
 	rows, err := t.read(ctx, s, tx, t.rowsQuery)
 	if err != nil || int64(len(rows)) != size {
 		return "", 0, errTargetUnavailable
@@ -151,7 +163,7 @@ func (s *graphjinService) executeApprovalData(ctx context.Context, row map[strin
 		return nil, errTargetChanged
 	}
 	db := s.dbs()[dbName]
-	tx, err := db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelSerializable})
+	tx, err := db.BeginTx(ctx, target.txOptions())
 	if err != nil {
 		return nil, err
 	}

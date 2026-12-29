@@ -149,10 +149,26 @@ func TestApprovalTargetBinding(t *testing.T) {
 	if _, err := s.executeApprovalData(ctx, map[string]any{"query": approvalTestWrite, "variables_json": "{}"}); !errors.Is(err, errTargetChanged) {
 		t.Fatal("unguarded legacy update", err)
 	}
-	if _, err := db.Exec("WITH RECURSIVE ids(id) AS (VALUES (3) UNION ALL SELECT id+1 FROM ids WHERE id<503) INSERT INTO orders(id,status) SELECT id,'open' FROM ids"); err != nil {
+}
+
+func TestApprovalTargetLimit(t *testing.T) {
+	db, s, rt := newApprovalService(t)
+	ctx := approvalUserCtx("user_1")
+	if _, err := db.Exec("WITH RECURSIVE ids(id) AS (VALUES (3) UNION ALL SELECT id+1 FROM ids WHERE id<500) INSERT INTO orders(id,status) SELECT id,'open' FROM ids"); err != nil {
+		t.Fatal(err)
+	}
+	_, full, err := rt.ProposeWrite(ctx, map[string]any{"query": closeOpenOrders})
+	if err != nil || full == nil || intFromAny(full.Preview["rows"]) != 500 {
+		t.Fatalf("expected a complete 500-row preview, got %v", err)
+	}
+	if _, err := db.Exec("INSERT INTO orders(id,status) VALUES(501,'open')"); err != nil {
 		t.Fatal(err)
 	}
 	if _, a, err := rt.ProposeWrite(ctx, map[string]any{"query": closeOpenOrders}); !errors.Is(err, errTargetUnavailable) || a != nil {
 		t.Fatalf("partial preview %v %v", a, err)
+	}
+	settled, err := s.decideApproval(ctx, full.ID, "approve", full.Hash)
+	if err != nil || settled["status"] != approvalStatusFailed || settled["error"] != errTargetChanged.Error() || orderStatus(t, db, 1) != "open" || orderStatus(t, db, 501) != "open" {
+		t.Fatalf("new match must invalidate full-page approval: %v %v", settled, err)
 	}
 }

@@ -19,8 +19,9 @@ type proposalRead struct {
 	Rows   []string
 }
 type proposalProof struct {
-	mu    sync.Mutex
-	reads []proposalRead
+	withinHours float64
+	mu          sync.Mutex
+	reads       []proposalRead
 }
 
 // Parallel questions can finish in a different order after takeover.

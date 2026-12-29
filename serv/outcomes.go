@@ -7,7 +7,9 @@ import (
 	"fmt"
 	"math"
 	"net/http"
+	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -167,6 +169,32 @@ func expectationFromRow(row map[string]any) *approvalExpectation {
 	return &exp
 }
 
+// Pin only a single explicit, relative verification request. Leave dates,
+// recurring intervals and ambiguous instructions to the lead. Never parse
+// watch evidence appended after the instruction as a timing directive.
+var verificationDelay = regexp.MustCompile(`(?i)(?:^|[.!?]\s+)(?:please\s+)?(?:check|verify|confirm|recheck)\s+(?:in|after|within)\s+(a|an|one|[0-9]+(?:\.[0-9]+)?)\s+(minutes?|hours?|days?)\s+(?:that|whether)\b`)
+
+func explicitVerificationHours(instruction string) float64 {
+	prompt, _, _ := strings.Cut(strings.TrimSpace(instruction), "\n\n")
+	matches := verificationDelay.FindAllStringSubmatch(prompt, 2)
+	if len(matches) != 1 {
+		return 0
+	}
+	n := 1.0
+	if amount := matches[0][1]; amount[0] >= '0' && amount[0] <= '9' {
+		// ParseFloat returns +Inf for an overflowing decimal, which the
+		// same upper bound as any other excessive delay will reject.
+		n, _ = strconv.ParseFloat(amount, 64)
+	}
+	switch strings.ToLower(matches[0][2]) {
+	case "minute", "minutes":
+		n /= 60
+	case "day", "days":
+		n *= 24
+	}
+	return n
+}
+
 // prepareExpectation validates a proposed change's expectation and measures
 // its baseline as the caller, before anything changes. An expectation that
 // cannot be measured now could never be checked later, so it is refused and
@@ -175,6 +203,13 @@ func (s *graphjinService) prepareExpectation(ctx context.Context, raw any) (*app
 	exp, err := parseApprovalExpectation(raw)
 	if err != nil || exp == nil {
 		return nil, "", err
+	}
+	if p := proofFrom(ctx); p != nil && p.withinHours > 0 {
+		if p.withinHours > outcomeMaxWithinHours {
+			return nil, "", fmt.Errorf("the requested verification delay exceeds %d hours", outcomeMaxWithinHours)
+		}
+		// The user-specified window takes precedence over worker defaults.
+		exp.WithinHours = p.withinHours
 	}
 	baseline, err := s.measureExpectation(ctx, exp)
 	if err != nil {

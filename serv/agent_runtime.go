@@ -245,7 +245,9 @@ func (r leadRunner) Run(ctx context.Context, req gjagent.Request) (gjagent.Respo
 		}
 		ctx = context.WithValue(ctx, auditDelegateKey{}, d.Index)
 		if d.Proposal || d.StatedChange {
-			ctx = context.WithValue(ctx, proofKey{}, investigation.proof())
+			proof := investigation.proof()
+			proof.withinHours = explicitVerificationHours(req.Instruction)
+			ctx = context.WithValue(ctx, proofKey{}, proof)
 		} else if !r.conf.ReadOnly && r.conf.WriteApproval == gjagent.WriteApprovalRequired {
 			ctx = context.WithValue(ctx, proposalReadsKey{}, new(proposalProof))
 		}

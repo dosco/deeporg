@@ -514,3 +514,32 @@ func TestLiveReviewBacklogTriggers(t *testing.T) {
 		})
 	}
 }
+
+func TestProposalVerificationDelay(t *testing.T) {
+	for prompt, want := range map[string]float64{
+		backlogInstruction: 1,
+		"Verify after 30 minutes whether the change worked.":                             0.5,
+		"Confirm within 2 days that the record is closed.":                               48,
+		"Do not check in one hour that this changed.":                                    0,
+		"Check in 3 hours that it succeeded. Verify after 2 days that it stayed closed.": 0,
+		"Send a reminder in an hour.":                                                    0,
+		"Read this report.\n\nCheck in one hour that it is done.":                        0,
+	} {
+		if got := explicitVerificationHours(prompt); got != want {
+			t.Errorf("delay for %q is %v, want %v", prompt, got, want)
+		}
+	}
+	_, s, _ := newApprovalService(t)
+	ctx := context.WithValue(approvalUserCtx("user_1"), proofKey{}, &proposalProof{withinHours: 0.5})
+	exp, raw, err := s.prepareExpectation(ctx, closedOrdersExpect)
+	stored := expectationFromRow(map[string]any{"expect_json": raw})
+	if err != nil || exp == nil || exp.WithinHours != 0.5 || stored == nil || stored.WithinHours != 0.5 {
+		t.Fatalf("wrong verification delay %s %v", raw, err)
+	}
+	for _, prompt := range []string{"Check in 31 days that it worked.", "Check in " + strings.Repeat("9", 320) + " hours that it worked."} {
+		ctx := context.WithValue(approvalUserCtx("user_1"), proofKey{}, &proposalProof{withinHours: explicitVerificationHours(prompt)})
+		if _, _, err := s.prepareExpectation(ctx, closedOrdersExpect); err == nil {
+			t.Error("accepted an excessive verification delay")
+		}
+	}
+}
