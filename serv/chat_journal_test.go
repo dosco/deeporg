@@ -15,6 +15,7 @@ import (
 
 	gjagent "github.com/dosco/graphjin/agent/v4"
 	"github.com/dosco/graphjin/core/v4"
+	"github.com/dosco/graphjin/core/v4/gql"
 )
 
 func newChatJournalService(t *testing.T, path string) *graphjinService {
@@ -413,5 +414,155 @@ func testChatTurnBot(t *testing.T, edit bool) {
 	after, err := other.threadStoreRow(owner, run.threadID)
 	if err != nil || after == nil || stringMapValue(after, "profile") != "" || stringMapValue(after, "active_run_id") != "" {
 		t.Fatalf("turn-only bot changed the saved thread: %v %v", after, err)
+	}
+}
+
+// A one-time mention can wake up on another replica. The request journal
+// identifies the selected bot, but the replacement must resolve its current
+// skills and recall only the owner's notes for that bot.
+func TestFollowUpTakeoverChecksBotSkillsAndMemory(t *testing.T) {
+	t.Run("unchanged", func(t *testing.T) { exerciseFollowUpTakeover(t, false, false) })
+	t.Run("skill_edited", func(t *testing.T) { exerciseFollowUpTakeover(t, true, false) })
+}
+
+func exerciseFollowUpTakeover(t *testing.T, changed, live bool) {
+	t.Helper()
+	newReplica := func(path string) *graphjinService {
+		s := newChatJournalService(t, path)
+		if live {
+			liveReviewConfig(s.conf())
+			s.conf().Agent.WriteApproval = gjagent.WriteApprovalOff
+		}
+		s.conf().Memory.Enabled = true
+		return s
+	}
+	path := filepath.Join(t.TempDir(), "installation.db")
+	s := newReplica(path)
+	ctx := s.ownerContext(t.Context(), "owner", "analyst", "")
+	for scope, values := range map[string]map[string]string{
+		"account":      {"zone": "America/Vancouver"},
+		"organization": {"name": "Alpine"},
+	} {
+		if err := s.saveOperating(ctx, scope, operatingLayer{operatingSettings: operatingSettings{Values: values}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cp := newArtifactControlPlane(s)
+	skill, err := cp.upsertSkill(ctx, core.ManagedMutationRoot{Operation: "insert", Input: map[string]any{
+		"name": "Dispatch desk", "description": "Where to route open orders.", "content": "The dispatch reference is Kestrel. Use the duty desk from your saved notes.",
+	}}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	skillID := stringMapValue(skill, "id")
+	bot, err := cp.upsertAgentProfile(ctx, core.ManagedMutationRoot{Operation: "insert", Input: map[string]any{
+		"name": "Dispatch", "instructions": "Check open orders.", "skill_ids": []string{skillID},
+	}}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	botID := stringMapValue(bot, "id")
+	if _, err := s.saveBotMemory(ctx, botID, "The duty desk is Juniper."); err != nil {
+		t.Fatal(err)
+	}
+	thread, err := s.createThread(ctx, threadSpec{Title: "Orders"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tid := stringMapValue(thread, "id")
+	turn := withRunThreadProfile(withRunThread(ctx, tid, "run_one"), botID)
+	follow, err := (followUpScheduler{service: s}).ScheduleFollowUp(turn, time.Now().Add(time.Hour), "What is our organization name, the duty desk in your saved notes, and the dispatch reference in the Dispatch desk skill? Give all three names.")
+	if err != nil {
+		t.Fatal(err)
+	}
+	due := time.Now().UTC().Truncate(time.Minute)
+	setWatchNextFire(t, s.dbs()["app"], follow.ID, due)
+	if sweep, err := s.sweepWatchSchedules(ctx, due.Add(time.Second)); err != nil || sweep.Fired != 1 {
+		t.Fatal(sweep, err)
+	}
+	eid, _ := watchScheduleEventID(follow.ID, due)
+	row, err := s.internalWatchEventStoreRow(ctx, eid)
+	if err != nil || row == nil {
+		t.Fatal(err)
+	}
+	event := watchDeliveryEventFromRow(row)
+	// Simulate the dispatcher's durable handoff before losing its lease.
+	if _, err := s.internalStoreRows(ctx, s.storeQuery("watch_events", "id").Where(gql.Eq("id", eid), gql.Eq("delivery_status", "pending")).Update(map[string]any{"delivery_status": "sending:lost"})); err != nil {
+		t.Fatal(err)
+	}
+	cfg, _, err := parseWatchDeliveryConfig(event.DeliveryJSON)
+	if err != nil {
+		t.Fatal(err)
+	}
+	owner := withRunOrigin(ctx, runOrigin{Origin: approvalOriginRoutine, WatchID: follow.ID, EventID: eid, Profile: cfg.Agent.Profile})
+	req := gjagent.Request{Instruction: cfg.Agent.Prompt}
+	if err := s.ensureOperating(owner, &req); err != nil {
+		t.Fatal(err)
+	}
+	applyRoutineClock(&req, event, cfg.Agent.Once)
+	run, err := s.prepareThreadRunWith(owner, tid, &req, threadRunOptions{
+		RunID: watchRoutineRunID(eid), BotID: cfg.Agent.Profile, FollowUp: true,
+		Display: cfg.Agent.Prompt, Background: &backgroundTurn{Routine: true},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	j := run.journal
+	if _, err := j.st.db.Exec(j.st.q("UPDATE "+j.table("runs")+" SET lease_until_ms=1 WHERE id=?"), j.id); err != nil {
+		t.Fatal(err)
+	}
+	if changed {
+		existing, err := s.internalArtifactStoreRow(ctx, skillID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := cp.upsertSkill(ctx, core.ManagedMutationRoot{Operation: "update", Input: map[string]any{"content": "Ask a supervisor first."}}, existing); err != nil {
+			t.Fatal(err)
+		}
+	}
+	other := newReplica(path)
+	runner := &scriptedAgentRunner{resp: gjagent.Response{Status: gjagent.StatusAnswered, Answer: "Checked."}}
+	if !live {
+		withScriptedAgentRunner(t, runner)
+	}
+	if out := other.executeChatDelivery(t.Context(), workRef{chatJob, j.id, j.token + ".1"}); out.Err != nil {
+		t.Fatal(out.Err)
+	}
+	res, err := other.runStoreRow(ctx, j.id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if changed {
+		if runner.ctx != nil || stringMapValue(res, "error") != errChatAccess.Error() {
+			t.Fatalf("changed skill accepted: %v", res)
+		}
+		return
+	}
+	if live {
+		messages, err := other.threadMessages(ctx, tid)
+		if err != nil || len(messages) != 2 {
+			t.Fatalf("expected one recovered turn, got %d messages: %v", len(messages), err)
+		}
+		answer := strings.ToLower(stringMapValue(messages[1], "content"))
+		for _, want := range []string{"alpine", "juniper", "kestrel"} {
+			if !strings.Contains(answer, want) {
+				t.Fatalf("recovered answer missing %s: %.300s", want, answer)
+			}
+		}
+	} else {
+		if runner.ctx == nil || runner.req.Profile == nil || len(runner.req.Profile.Skills) != 1 || runner.req.Profile.Skills[0].ID != skillID || runThreadProfile(runner.ctx) != botID {
+			t.Fatalf("lost bot or skill on takeover: %v", res)
+		}
+		if op := runner.req.Operating; op == nil || !op.AsOf.Equal(due) || op.Reporting.Zone != "America/Vancouver" || op.Organization == nil || op.Organization.Summary["name"] != "Alpine" {
+			t.Fatalf("lost scheduled time or organization on takeover: %+v", op)
+		}
+		notes, err := (graphLeadStore{s: other}).RecallMemories(context.WithoutCancel(runner.ctx), "", 5)
+		if err != nil || len(notes) != 1 || notes[0].Content != "The duty desk is Juniper." {
+			t.Fatal(notes, err)
+		}
+	}
+	after, err := other.threadStoreRow(ctx, tid)
+	if err != nil || stringMapValue(after, "profile") != "" || stringMapValue(res, "status") != runStatusDone {
+		t.Fatal(err, res)
 	}
 }
