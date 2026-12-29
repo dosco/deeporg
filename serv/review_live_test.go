@@ -466,3 +466,10 @@ func TestLiveReviewRoutineBotMemory(t *testing.T) {
 		t.Fatalf("wrong bot memory in scheduled answer: %.240s", answer)
 	}
 }
+
+func TestLiveReviewFollowUpTakeover(t *testing.T) {
+	if os.Getenv("GJ_REVIEW_LIVE") != "1" {
+		t.Skip("run scripts/agent-review-eval.sh")
+	}
+	exerciseFollowUpTakeover(t, false, true)
+}
