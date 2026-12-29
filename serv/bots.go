@@ -6,8 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
-	"net/http"
 	"slices"
 	"strconv"
 	"strings"
@@ -16,8 +14,6 @@ import (
 	"github.com/dosco/graphjin/core/v4"
 	"github.com/dosco/graphjin/core/v4/gql"
 )
-
-const profileDefaultsTable = "agent_profile_defaults"
 
 var errProfileSkillUnavailable = errors.New("a pinned skill is unavailable")
 var errProfileSkillAudience = errors.New("make every pinned skill and connector available to this audience before publishing the bot")
@@ -154,97 +150,9 @@ func (s *graphjinService) selectableProfile(ctx context.Context, id string) erro
 	return err
 }
 
-func profileDefaultKey(ctx context.Context) string {
+func capabilityMemberKey(ctx context.Context) string {
 	owner, _ := artifactUserID(ctx)
 	return hashString(workAccountID(ctx) + "\x00" + owner)
-}
-
-func (s *graphjinService) profileDefault(ctx context.Context) (string, error) {
-	db, kind, _, ok := s.artifactDB()
-	if !s.profilesEnabled() || !ok {
-		return "", nil
-	}
-	schema := s.conf().Core.EffectiveArtifactsConfig().Schema
-	var id string
-	err := storeStatement(kind, schema, getBotDefault).Row(ctx, db, labelStorageKey(ctx, profileDefaultKey(ctx))).Scan(&id)
-	if errors.Is(err, sql.ErrNoRows) {
-		return "", nil
-	}
-	if err != nil {
-		return "", err
-	}
-	err = s.selectableProfile(ctx, id)
-	if errors.Is(err, errProfileNotFound) || errors.Is(err, errProfileSkillUnavailable) {
-		return "", nil
-	}
-	return id, err
-}
-
-func (s *graphjinService) storeProfileDefault(ctx context.Context, id string) error {
-	if id != "" {
-		if err := s.selectableProfile(ctx, id); err != nil {
-			return err
-		}
-	}
-	db, kind, _, ok := s.artifactDB()
-	if !ok || !core.SourceAccessStillCurrent(ctx) {
-		return errProfileNotFound
-	}
-	key := labelStorageKey(ctx, profileDefaultKey(ctx))
-	if id == "" {
-		_, err := s.internalStoreExec(ctx, db, kind, clearBotDefault, key)
-		return err
-	}
-	schema := s.conf().Core.EffectiveArtifactsConfig().Schema
-	_, err := storeWithBusyRetry(ctx, kind, func() (struct{}, error) {
-		return struct{}{}, storeTransaction(ctx, db, kind, func(tx *sql.Tx) error {
-			if _, err := storeStatement(kind, schema, insertBotDefault).Exec(ctx, tx, key, id); err != nil {
-				return err
-			}
-			_, err := storeStatement(kind, schema, updateBotDefault).Exec(ctx, tx, key, id)
-			return err
-		})
-	})
-	return err
-}
-
-func (s *graphjinService) serveProfileDefault(ctx context.Context, w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Cache-Control", "private, no-store")
-	if !consoleSameOrigin(r) || !s.nativeSystemRootAccess(ctx, artifactsRootTable, systemActionRead) || isAgentCaller(ctx) {
-		workspaceError(w, http.StatusForbidden, "Bot preferences are unavailable.")
-		return
-	}
-	switch r.Method {
-	case http.MethodGet:
-		id, err := s.profileDefault(ctx)
-		if err != nil || !core.SourceAccessStillCurrent(ctx) {
-			workspaceError(w, http.StatusServiceUnavailable, "Could not load the default bot.")
-			return
-		}
-		writeJSONStatus(w, http.StatusOK, map[string]string{"profile": id})
-	case http.MethodPut:
-		var input struct {
-			Profile *string `json:"profile"`
-		}
-		dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 2048))
-		dec.DisallowUnknownFields()
-		if dec.Decode(&input) != nil || input.Profile == nil || dec.Decode(&struct{}{}) != io.EOF {
-			workspaceError(w, http.StatusBadRequest, "Invalid bot preference.")
-			return
-		}
-		if err := s.storeProfileDefault(ctx, *input.Profile); err != nil {
-			if errors.Is(err, errProfileNotFound) || errors.Is(err, errProfileSkillUnavailable) {
-				workspaceError(w, http.StatusNotFound, "Bot is unavailable.")
-			} else {
-				workspaceError(w, http.StatusServiceUnavailable, "Could not save the default bot.")
-			}
-			return
-		}
-		w.WriteHeader(http.StatusNoContent)
-	default:
-		w.Header().Set("Allow", "GET, PUT")
-		w.WriteHeader(http.StatusMethodNotAllowed)
-	}
 }
 
 var errBotChanged = errors.New("this bot changed, review the latest version before saving")
@@ -327,7 +235,7 @@ func (s *graphjinService) botMetadata(ctx context.Context, input map[string]any,
 }
 
 // A proposed update has its own private row. Promote only the reviewed
-// revision and keep existing threads and defaults bound to the live ID.
+// revision and keep existing threads and notes bound to the live ID.
 func (d *workspaceDirectory) promoteBotDraft(ctx context.Context, tx *sql.Tx, member workspaceMembership, installation bool, change skillPublicationChange, target, base string, updated any, approvedAt string) error {
 	version, err := strconv.ParseInt(base, 10, 64)
 	if err != nil || version < 1 {

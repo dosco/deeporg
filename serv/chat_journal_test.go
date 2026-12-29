@@ -361,13 +361,15 @@ func TestChatUsageCheckpointCommitsWithLedger(t *testing.T) {
 }
 
 func TestChatTakeoverRetainsTurnBot(t *testing.T) {
-	t.Run("unchanged", func(t *testing.T) { testChatTurnBot(t, false) })
-	t.Run("edited_before_takeover", func(t *testing.T) { testChatTurnBot(t, true) })
+	t.Run("unchanged", func(t *testing.T) { testChatTurnBot(t, false, false) })
+	t.Run("edited_before_takeover", func(t *testing.T) { testChatTurnBot(t, true, false) })
+	t.Run("memory_disabled", func(t *testing.T) { testChatTurnBot(t, false, true) })
 }
 
-func testChatTurnBot(t *testing.T, edit bool) {
+func testChatTurnBot(t *testing.T, edit, disableMemory bool) {
 	path := filepath.Join(t.TempDir(), "installation.db")
 	s := newChatJournalService(t, path)
+	s.conf().Memory.Enabled = true
 	owner := s.ownerContext(t.Context(), "owner", "analyst", "")
 	cp := newArtifactControlPlane(s)
 	bot := addProfile(t, cp, owner, "Sales", "Check order totals.")
@@ -397,13 +399,19 @@ func testChatTurnBot(t *testing.T, edit bool) {
 			t.Fatal(err)
 		}
 	}
+	if disableMemory {
+		if err := s.changeBotMemory(owner, botID, "off", nil); err != nil {
+			t.Fatal(err)
+		}
+	}
 	other := newChatJournalService(t, path)
+	other.conf().Memory.Enabled = true
 	runner := &scriptedAgentRunner{resp: gjagent.Response{Status: "answered", Answer: "Complete."}}
 	withScriptedAgentRunner(t, runner)
 	if out := other.executeChatDelivery(t.Context(), workRef{chatJob, j.id, j.token + ".1"}); out.Err != nil {
 		t.Fatal(out.Err)
 	}
-	if edit {
+	if edit || disableMemory {
 		result, err := other.runStoreRow(owner, run.runID)
 		if err != nil || runner.ctx != nil || stringMapValue(result, "status") != runStatusFailed || stringMapValue(result, "error") != errChatAccess.Error() {
 			t.Fatalf("takeover should stop before invoking an edited bot: %v %v", result, err)

@@ -49,7 +49,7 @@ const AdminSetup = () => {
   if (editing === "extensions") {
     return <div className="ui-stack max-w-3xl">
       <Button variant="ghost" className="self-start" onClick={() => setEditing("")}>Back to Setup</Button>
-      <PageHeader title="Installation capabilities" description="These definitions apply across accounts. Choose whether the setup admin, each account admin or each user connects." />
+      <PageHeader title="Installation capabilities" description="Share bots across accounts and choose which skills, tools and connectors they can use." />
       <LeadExtensions setup />
     </div>;
   }
@@ -80,7 +80,7 @@ const AdminSetup = () => {
 
       <section className="ui-panel">
         <h2 className="font-display text-[1.375rem] leading-tight">Capabilities</h2>
-        <p className="my-2 text-sm text-muted-foreground">Choose what the lead and custom bots can use across accounts.</p>
+        <p className="my-2 text-sm text-muted-foreground">Share specialists and set access for primary bots and specialists across accounts.</p>
         <Button variant="secondary" onClick={() => setEditing("extensions")}>Manage capabilities</Button>
       </section>
 

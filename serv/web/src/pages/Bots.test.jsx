@@ -28,7 +28,6 @@ function directory({ bots = [team], route = "/user/bots", review = false, shared
   const user = userEvent.setup();
   const requests = [];
   const bootstrap = { account_directory: true, identity: { user_ref: "alice" }, account: { id: "17" } };
-  let profile = "";
   vi.stubGlobal("fetch", vi.fn(async (url, options = {}) => {
     const payload = options.body ? JSON.parse(options.body) : {};
     if (url.endsWith("/console/bootstrap")) return Response.json(bootstrap);
@@ -56,7 +55,7 @@ function directory({ bots = [team], route = "/user/bots", review = false, shared
     if (url.includes("?view=connections")) return Response.json({ connections: [{ owner: "unique", member: "24", account: "17", stamp: "s1" }] });
     if (url.endsWith("/extensions")) return Response.json({
       writes_enabled: true,
-      kinds: ["skill", "mcp", "knowledge", "instruction", "builtin"].map((name) => ({ name, label: name })),
+      kinds: ["skill", "mcp", "knowledge", "instruction", "builtin", "bot"].map((name) => ({ name, label: name })),
       catalog: [
         { kind: "mcp", name: "Linear", auth: "oauth", url: "https://mcp.linear.app/mcp", target: "selected", description: "Work with issues." },
         { kind: "skill", name: "Briefing", description: "Before a meeting", content: "Check dates.", target: "custom" },
@@ -70,15 +69,12 @@ function directory({ bots = [team], route = "/user/bots", review = false, shared
       ],
       reviews: review ? [{ id: "ext_3", kind: "mcp", name: "Orders", target: "custom", url: "https://orders.example/mcp", auth: "oauth", version: "3" }] : [],
     });
-    if (url.endsWith("/default")) {
-      if (options.method === "PUT") profile = payload.profile;
-      return Response.json({ profile });
-    }
     if (url.endsWith("/publication")) return Response.json({
       can_publish: review, recommendations: review ? [update] : [],
       published: [{ ...team, audiences: [{ account_id: "17", label_id: "fin" }] }],
       targets: [{ id: "17", name: "Retail", access_revision: "11", labels: [{ id: "fin", name: "Finance team" }] }],
     });
+    if (url.endsWith("/memory?choices=1")) return Response.json({ choices: [{ selection: "time-v2", content: "Use Pacific time." }] });
     if (url.endsWith("/memory")) return Response.json({
       enabled: true, can_suggest: true, memories: [{ id: "n1", content: "Use euros." }, { id: "n2", content: "Other note." }],
     });
@@ -117,18 +113,15 @@ it("opens the same builder from the chat shortcut, pins skills and saves a priva
 it("keeps drafts out of the chat picker and copies only the chosen correction to a suggestion", async () => {
   const { user, requests } = directory({ bots: [team, update] });
   await screen.findByRole("heading", { name: team.name });
-  const picker = screen.getByLabelText("Default bot");
-  expect(within(picker).queryByText(update.name)).toBeNull();
-  await user.selectOptions(picker, team.id);
-  await waitFor(() => expect(picker).toHaveValue(team.id));
+  expect(screen.queryByLabelText("Default bot")).toBeNull();
   await user.click(screen.getByRole("button", { name: "Team" }));
   expect(screen.queryByText(update.name)).toBeNull();
   await user.click(screen.getByRole("button", { name: "Details" }));
   await user.click((await screen.findAllByText("Suggest as bot knowledge"))[0]);
   expect(screen.getByLabelText("Knowledge")).toHaveValue("Sales exclude tax.\nUse euros.");
   await user.click(screen.getByText("Save draft"));
-  await waitFor(() => expect(requests).toHaveLength(2));
-  expect(requests[1]).toMatchObject({ target_ref: team.id, catalog_revision: "3", knowledge: "Sales exclude tax.\nUse euros." });
+  await waitFor(() => expect(requests).toHaveLength(1));
+  expect(requests[0]).toMatchObject({ target_ref: team.id, catalog_revision: "3", knowledge: "Sales exclude tax.\nUse euros." });
   expect(JSON.stringify(requests)).not.toContain("Other note.");
 });
 
@@ -241,7 +234,7 @@ it("shows shared connector readiness without credential controls", async () => {
   expect(screen.queryByText("Disconnect")).toBeNull();
 });
 
-it("explains access for the selected bot and switches to the default lead without editing either", async () => {
+it("explains access for the selected bot and switches to the primary bot without editing either", async () => {
   const { user, requests } = directory();
   await user.click(await screen.findByRole("button", { name: "Details" }));
   const dialog = within(await screen.findByRole("dialog"));
@@ -249,7 +242,7 @@ it("explains access for the selected bot and switches to the default lead withou
   expect(await dialog.findByText("Available (2)")).toBeInTheDocument();
   expect(dialog.getByText(/Limited by access label/)).toBeInTheDocument();
   expect(dialog.getByText("Account admin · Shared in this account · 2 tools · 1 write requires approval")).toBeInTheDocument();
-  expect(dialog.getByText("Skill · Installation · Default lead and all custom bots")).toBeInTheDocument();
+  expect(dialog.getByText("Skill · Installation · Primary bot and all custom bots")).toBeInTheDocument();
   expect(dialog.getByText("Unavailable selection")).toBeInTheDocument();
   const select = dialog.getByRole("combobox", { name: "Preview access for" });
   expect(select).toHaveValue(team.id);
@@ -344,4 +337,44 @@ it("keeps personal catalog entries read-only and imports a reviewable knowledge 
   await waitFor(() => expect(modal.getByLabelText("Reference material")).toHaveValue("Fiscal May"));
   await user.click(modal.getByText("Add knowledge"));
   await waitFor(() => expect(requests[0]).toEqual({ action: "create", scope: "personal", name: "Terms", kind: "knowledge", content: "Fiscal May", target: "all" }));
+});
+
+it("selects primary memories for this bot without copying text into its definition", async () => {
+  const { user, requests } = directory();
+  await user.click(await screen.findByRole("button", { name: "Details" }));
+  const mode = await screen.findByLabelText(/Memory for my chats with Finance/);
+  expect(mode).toHaveValue("private");
+  await user.selectOptions(mode, "selected");
+  await user.click(await screen.findByLabelText("Use Pacific time."));
+  await user.click(screen.getByText("Save memory settings"));
+  await waitFor(() => expect(requests).toEqual([{ mode: "selected", selected: ["time-v2"] }]));
+});
+
+it("creates an account bot with a selected connector and an explicit distribution", async () => {
+  const { user, requests } = directory({ review: true, route: "/user/bots?extensions=1",
+    changes: { restricted: true, audience: "labels", label_ids: ["ops"] } });
+  const modal = within(await screen.findByRole("dialog"));
+  await user.click(await modal.findByText("Add"));
+  await user.selectOptions(modal.getByLabelText(/^Type/), "bot");
+  await user.selectOptions(modal.getByLabelText(/^Scope/), "account");
+  await user.selectOptions(modal.getByLabelText(/^Distribution/), "available");
+  await user.type(modal.getByLabelText("Capability name"), "Research");
+  await user.type(modal.getByLabelText("Bot instructions"), "Find the original document.");
+  expect(modal.getByLabelText(/^Include Docs/)).toBeDisabled();
+  await user.selectOptions(modal.getByLabelText(/^Who can use it/), "labels");
+  await user.click(modal.getByLabelText("Operations"));
+  await user.click(modal.getByLabelText(/^Include Docs/));
+  await user.click(modal.getByText("Add bot"));
+  await waitFor(() => expect(requests[0]).toMatchObject({
+    action: "create", kind: "bot", scope: "account", target: "available", name: "Research",
+    content: "Find the original document.", bot: { extension_ids: ["ext_1"] }, audience: "labels", label_ids: ["ops"],
+  }));
+});
+
+it("adds an optional bot without changing the primary bot", async () => {
+  const { user, requests } = directory({ route: "/user/bots?extensions=1", changes: {
+    kind: "bot", target: "available", name: "Research", content: "Check sources.",
+  } });
+  await user.click(await screen.findByText("Add to my bots"));
+  await waitFor(() => expect(requests[0]).toMatchObject({ action: "assign", id: "ext_1", version: "1" }));
 });

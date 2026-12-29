@@ -163,7 +163,7 @@ export function CapabilityActivity({ setup, items, admin, bots = [] }) {
   const { events, next } = query.data;
   const rows = events.map((event) => {
     const name = items.find((item) => item.id === event.id)?.name || (event.id === "personal_connectors" ? "Installation" : "Capability " + event.id.slice(-6));
-    const bot = event.bot ? bots.find((b) => b.id === event.bot)?.name || "Bot " + event.bot : ["call", "write"].includes(event.action) && !setup ? "Default lead" : "";
+    const bot = event.bot ? bots.find((b) => b.id === event.bot)?.name || "Bot " + event.bot : ["call", "write"].includes(event.action) && !setup ? "Primary bot" : "";
     const title = [name, actions[event.action], event.tool].filter(Boolean).join(" · ");
     const info = [event.account && setup && "Account " + event.account, event.actor && (admin || setup) && "Member " + event.actor, bot,
       event.outcome === "saved" ? "" : ["call", "write"].includes(event.action) && event.outcome === "healthy" ? "Succeeded" : healthLabels[event.outcome], event.elapsed_ms && event.elapsed_ms + " ms"].filter(Boolean).join(" · ");

@@ -210,6 +210,7 @@ func TestWorkspaceSkillPublication(t *testing.T) {
 			return dir
 		}
 		for _, def := range []extensionDefinition{
+			{Kind: "bot", Target: "default", Name: "Support specialist", Description: "Resolve open issues", Content: "Check for recent updates."},
 			{Kind: "skill", Target: "custom", Name: "Support guide", Description: "Ticket triage", Content: "Read the ticket."},
 			{Kind: "mcp", Target: "selected", Name: "Docs", URL: "https://docs.example.com/mcp", Auth: "oauth"},
 		} {
@@ -289,7 +290,11 @@ func TestWorkspaceSkillPublication(t *testing.T) {
 			t.Fatalf("bot pins: %s %s", raw, msg)
 		}
 		const publishPath = "agent/profiles/publication"
-		post("member", accountID, publishPath, "POST", skillPublicationChange{Action: "recommend", ID: bot.ID, Revision: 1}, 204)
+		post("member", accountID, path, "POST", extensionCommand{Action: "recommend", ID: bot.ID, Version: "1"}, 204)
+		var queue extensionDirectory
+		if json.Unmarshal(post("account-admin", accountID, path, "GET", nil, 200).Body.Bytes(), &queue) != nil || len(queue.Reviews) != 1 || queue.Reviews[0].ID != bot.ID || !queue.Reviews[0].ProfileBacked {
+			t.Fatal("missing profile recommendation", queue.Reviews)
+		}
 		review := skillPublicationChange{Action: "publish", ID: bot.ID, Revision: 2, Audiences: []skillAudience{{AccountID: account}}}
 		target := func(name string) {
 			t.Helper()
@@ -307,7 +312,25 @@ func TestWorkspaceSkillPublication(t *testing.T) {
 		}
 		post("account-admin", accountID, publishPath, "POST", review, 422)
 		post("installer", "", setupExtensions, "POST", extensionCommand{Action: "delete", ID: defs[0].ID, Version: defs[0].Version}, 204)
-		post("account-admin", accountID, publishPath, "POST", review, 204)
+		post("account-admin", accountID, path, "POST", extensionCommand{Action: "publish", ID: bot.ID, Version: "2", extensionDefinition: extensionDefinition{Audience: "all"}}, 204)
+		var published extensionView
+		for _, candidate := range list() {
+			if candidate.ID == bot.ID {
+				published = candidate
+			}
+		}
+		if !published.Assigned || !published.CanGovern {
+			t.Fatal("missing published bot", published)
+		}
+		post("account-admin", accountID, path, "POST", extensionCommand{Action: "suspend", ID: bot.ID, Version: published.Version}, 204)
+		post("member", accountID, "agent/profiles/"+bot.ID+"/thread", "GET", nil, 404)
+		for _, candidate := range list() {
+			if candidate.ID == bot.ID {
+				published = candidate
+			}
+		}
+		post("account-admin", accountID, path, "POST", extensionCommand{Action: "resume", ID: bot.ID, Version: published.Version, RuleVersion: published.Rule.Version}, 204)
+		post("member", accountID, "agent/profiles/"+bot.ID+"/thread", "GET", nil, 200)
 		if _, msg := skillGraphQL(t, s, memberScope, `mutation ($id: String!) { gj_artifacts(where: {id: {eq: $id}}, delete: true) { id } }`, map[string]any{"id": bot.ID}); msg != "" {
 			t.Fatal(msg)
 		}
@@ -505,20 +528,7 @@ func TestWorkspaceSkillPublication(t *testing.T) {
 	botLookup("labeled-member", grant(labeled).account(), true)
 	botLookup("account-admin", grant(admin).account(), false)
 	botLookup("labeled-member", financeGrant.account(), false)
-	post("labeled-member", financeGrant.account(), "agent/profiles/default", http.MethodPut, map[string]string{"profile": botID}, 404)
-	post("labeled-member", grant(labeled).account(), "agent/profiles/default", http.MethodPut, map[string]string{"profile": botID}, 204)
-	post("account-admin", grant(admin).account(), "agent/profiles/default", http.MethodPut, map[string]string{"profile": botID}, 404)
-	readDefault := func(subject, accountID, want string) {
-		t.Helper()
-		w := post(subject, accountID, "agent/profiles/default", http.MethodGet, nil, 200)
-		var p map[string]string
-		if json.Unmarshal(w.Body.Bytes(), &p) != nil || p["profile"] != want {
-			t.Fatalf("default for %s in %s: %s", subject, accountID, w.Body)
-		}
-	}
-	readDefault("labeled-member", grant(labeled).account(), botID)
-	readDefault("labeled-member", financeGrant.account(), "")
-	readDefault("member", grant(member).account(), "")
+	post("labeled-member", grant(labeled).account(), "agent/profiles/default", http.MethodPut, map[string]string{"profile": botID}, 404)
 	createBotThread := func(subject, accountID, want string, input map[string]string) string {
 		t.Helper()
 		w := post(subject, accountID, "graphql", http.MethodPost, map[string]any{
@@ -539,11 +549,10 @@ func TestWorkspaceSkillPublication(t *testing.T) {
 	homePath := "agent/profiles/" + botID + "/thread"
 	post("labeled-member", ops, homePath, http.MethodGet, nil, 200)
 	post("labeled-member", financeGrant.account(), homePath, http.MethodGet, nil, 404)
-	inheritedThread := createBotThread("labeled-member", ops, botID, map[string]string{"title": "Inherited bot"})
+	specialistThread := createBotThread("labeled-member", ops, botID, map[string]string{"profile": botID})
 	plainThread := createBotThread("labeled-member", ops, "", map[string]string{"profile": ""})
 	createBotThread("labeled-member", financeGrant.account(), "", map[string]string{"title": "Finance chat"})
-	post("labeled-member", ops, "agent/profiles/default", http.MethodPut, map[string]string{"profile": ""}, 204)
-	createBotThread("labeled-member", ops, "", map[string]string{"title": "After clearing the default"})
+	createBotThread("labeled-member", ops, "", map[string]string{"title": "Primary chat"})
 	explicitThread := createBotThread("labeled-member", ops, botID, map[string]string{"profile": botID})
 	w := post("labeled-member", ops, "graphql", http.MethodPost, map[string]any{
 		"query":     `mutation ($id: String!, $profile: String!) { gj_thread(where: { id: { eq: $id } }, update: { profile: $profile }) { id profile } }`,
@@ -574,24 +583,27 @@ func TestWorkspaceSkillPublication(t *testing.T) {
 			}
 		}
 	}
-	botTurn(inheritedThread, true)
+	botTurn(specialistThread, true)
 	botTurn(plainThread, false)
 	botTurn(explicitThread, false)
 
 	const privateNote = "Show ticket queues in orange."
 	memoryPath := "agent/profiles/" + botID + "/memory"
 	post("labeled-member", ops, memoryPath, http.MethodPost, map[string]string{"content": privateNote}, 204)
+	post("labeled-member", ops, memoryPath, http.MethodPost, map[string]string{"mode": "personal"}, 204)
 	post("labeled-member", financeGrant.account(), memoryPath, http.MethodGet, nil, 404)
-	if w := post("member", ops, memoryPath, http.MethodGet, nil, 200); strings.Contains(w.Body.String(), privateNote) {
+	if w := post("member", ops, memoryPath, http.MethodGet, nil, 200); strings.Contains(w.Body.String(), privateNote) || !strings.Contains(w.Body.String(), `"mode":"private"`) {
 		t.Fatal("the bot creator saw another member's memory")
 	}
 	var notes struct {
+		Mode     string
 		Memories []struct{ ID, Content string }
 	}
 	w = post("labeled-member", ops, memoryPath, http.MethodGet, nil, 200)
-	if json.Unmarshal(w.Body.Bytes(), &notes) != nil || len(notes.Memories) != 1 || notes.Memories[0].Content != privateNote {
+	if json.Unmarshal(w.Body.Bytes(), &notes) != nil || notes.Mode != "personal" || len(notes.Memories) != 1 || notes.Memories[0].Content != privateNote {
 		t.Fatalf("private bot memories: %s", w.Body)
 	}
+	post("labeled-member", ops, memoryPath, http.MethodPost, map[string]string{"mode": "private"}, 204)
 	script := func(steps ...ax.Value) *leadModelClient {
 		model := &leadModelClient{responses: steps}
 		s.agentClientFactory = func(gjagent.Config) (ax.AIClient, error) { return model, nil }
@@ -640,7 +652,7 @@ func TestWorkspaceSkillPublication(t *testing.T) {
 	if prompt := strings.Join(model.requests, " "); !strings.Contains(w.Body.String(), "Handled.") || !strings.Contains(prompt, botGoal) || strings.Contains(prompt, privateNote) || strings.Contains(prompt, "Secret expected result.") {
 		t.Fatalf("bot test used the wrong context: %s", w.Body)
 	}
-	draftPath := "agent/profiles/" + inheritedThread + "/draft"
+	draftPath := "agent/profiles/" + specialistThread + "/draft"
 	post("member", ops, draftPath, http.MethodPost, map[string]any{}, 404)
 	model = script(ax.Object("results", ax.Array(ax.Object("content", `Name: Dispatch
 Description: Find urgent tickets.
@@ -681,8 +693,7 @@ Starter: Which is next?`, "function_calls", ax.Array())), "model_usage", ax.Obje
 		t.Fatal("draft must be private")
 	}
 	botLookup("labeled-member", ops, true)
-	botTurn(inheritedThread, true)
-	post("labeled-member", ops, "agent/profiles/default", http.MethodPut, map[string]string{"profile": updateID}, 404)
+	botTurn(specialistThread, true)
 	post("member", ops, "agent/profiles/"+updateID+"/thread", http.MethodGet, nil, 404)
 	botCall("member", skillPublicationChange{Action: "recommend", ID: updateID, Revision: 1}, 204)
 	botChange.ID = updateID
@@ -697,7 +708,7 @@ Starter: Which is next?`, "function_calls", ax.Array())), "model_usage", ax.Obje
 	botCall("account-admin", skillPublicationChange{Action: "publish", ID: suggestionID, Revision: 2, Audiences: targets}, 409)
 	botGoal = "Prioritize first responses."
 	botLookup("labeled-member", ops, true)
-	botTurn(inheritedThread, true)
+	botTurn(specialistThread, true)
 	botCall("account-admin", botChange, 404)
 
 	if message := edit(memberScope, id, `{ content: "Start with the oldest unassigned ticket.", revision: 5 }`); message != "" {
@@ -707,11 +718,10 @@ Starter: Which is next?`, "function_calls", ax.Array())), "model_usage", ax.Obje
 	// bot must not load it until a reviewer approves that skill again.
 	post("member", ops, homePath, http.MethodGet, nil, 404)
 	post("member", ops, testPath, http.MethodPost, map[string]any{"revision": 4, "question": "Check the queue."}, 403)
-	post("labeled-member", ops, "agent", http.MethodPost, map[string]string{"thread_id": inheritedThread, "instruction": "Check my queue."}, 409)
+	post("labeled-member", ops, "agent", http.MethodPost, map[string]string{"thread_id": specialistThread, "instruction": "Check my queue."}, 409)
 	post("labeled-member", ops, homePath, http.MethodGet, nil, 404)
 	post("labeled-member", ops, memoryPath, http.MethodGet, nil, 404)
 	post("labeled-member", ops, testPath, http.MethodPost, map[string]any{"revision": 4, "question": "Check the queue."}, 403)
-	post("labeled-member", ops, "agent/profiles/default", http.MethodPut, map[string]string{"profile": botID}, 404)
 
 	sees(labeledScope, id, false)
 	subscribes(labeledScope, id, false)
@@ -725,7 +735,7 @@ Starter: Which is next?`, "function_calls", ax.Array())), "model_usage", ax.Obje
 	uses("labeled-member", grant(labeled).account(), id, "Start with the oldest unassigned ticket.", true)
 
 	model = answer()
-	post("labeled-member", ops, "agent", http.MethodPost, map[string]string{"thread_id": inheritedThread, "instruction": "Check my queue."}, 200)
+	post("labeled-member", ops, "agent", http.MethodPost, map[string]string{"thread_id": specialistThread, "instruction": "Check my queue."}, 200)
 	if prompt := strings.Join(model.requests, " "); !strings.Contains(prompt, "Start with the oldest unassigned ticket.") || !strings.Contains(prompt, botGoal) {
 		t.Fatal("the next turn did not pick up the freshly approved skill")
 	}
@@ -749,6 +759,8 @@ Starter: Which is next?`, "function_calls", ax.Array())), "model_usage", ax.Obje
 		if err := json.Unmarshal(rec.Body.Bytes(), &dir); err != nil {
 			t.Fatal(err)
 		}
+		dir.Extensions = slices.DeleteFunc(dir.Extensions, func(v extensionView) bool { return v.Kind != "mcp" })
+		dir.Reviews = slices.DeleteFunc(dir.Reviews, func(v extensionView) bool { return v.Kind != "mcp" })
 		return dir
 	}
 	def := extensionDefinition{Kind: "mcp", Auth: "oauth", Target: "selected", Name: "Ops docs", URL: "https://ops.example/mcp"}
@@ -790,11 +802,30 @@ Starter: Which is next?`, "function_calls", ax.Array())), "model_usage", ax.Obje
 	if err != nil || !reader.current(labeledScope, ext) {
 		t.Fatal("authorized member cannot use extension", err)
 	}
+	// An admin can distribute a specialist to a label even without being
+	// allowed to use its connector. Widening the bot beyond that label fails.
+	specialist := extensionCommand{Action: "create", Scope: "account", extensionDefinition: extensionDefinition{
+		Kind: "bot", Name: "Operations desk", Content: "Review open incidents.", Target: "required", Bot: &botConfig{ExtensionIDs: ids},
+	}}
+	post("account-admin", ops, extensionsPath, "POST", specialist, 400)
+	specialist.Audience, specialist.LabelIDs, specialist.AccessRevision = "labels", []string{label.ID}, policy.Version
+	var created struct{ ID string }
+	if json.Unmarshal(post("account-admin", ops, extensionsPath, "POST", specialist, 201).Body.Bytes(), &created) != nil || created.ID == "" {
+		t.Fatal("missing specialist ID")
+	}
+	raw, msg := skillGraphQL(t, s, labeledScope, `query ($id:String!) { gj_artifacts(where:{id:{eq:$id}}) { id bot_scope read_only extension_ids } }`, map[string]any{"id": created.ID})
+	if msg != "" || !strings.Contains(string(raw), `"bot_scope":"team"`) || !strings.Contains(string(raw), `"read_only":true`) || !strings.Contains(string(raw), ext.ID) {
+		t.Fatalf("label bot projection %s %s", raw, msg)
+	}
+	specialistHome := "agent/profiles/" + created.ID + "/thread"
+	post("labeled-member", ops, specialistHome, "GET", nil, 200)
+	post("member", ops, specialistHome, "GET", nil, 404)
 	delete(policy.Assignments, grant(labeled).owner())
 	policy, err = d.savePolicy(ctx, account, 0, policy)
 	if err != nil {
 		t.Fatal(err)
 	}
+	post("labeled-member", ops, specialistHome, "GET", nil, 404)
 	uses("labeled-member", grant(labeled).account(), id, "Start with the oldest unassigned ticket.", false)
 
 	if reader.current(labeledScope, ext) || len(directory("labeled-member").Extensions) != 0 {
@@ -815,6 +846,16 @@ Starter: Which is next?`, "function_calls", ax.Array())), "model_usage", ax.Obje
 	}
 	if len(directory("labeled-member").Extensions) != 0 || len(directory("account-admin").Extensions[0].LabelIDs) != 0 {
 		t.Fatal("recreated label restored access")
+	}
+	post("labeled-member", ops, specialistHome, "GET", nil, 404)
+	var adminLibrary extensionDirectory
+	if json.Unmarshal(post("account-admin", ops, extensionsPath, "GET", nil, 200).Body.Bytes(), &adminLibrary) != nil {
+		t.Fatal("cannot load account capabilities")
+	}
+	for _, item := range adminLibrary.Extensions {
+		if item.ID == created.ID {
+			post("account-admin", ops, extensionsPath, "POST", extensionCommand{Action: "delete", ID: item.ID, Version: item.Version}, 204)
+		}
 	}
 	post("account-admin", ops, extensionsPath, "POST", extensionCommand{Action: "delete", ID: ext.ID, Version: ext.Version}, 204)
 	sees(s.workspaceContext(labeledCtx, labeled, grant(labeled)), id, false)
@@ -874,10 +915,6 @@ Starter: Which is next?`, "function_calls", ax.Array())), "model_usage", ax.Obje
 	botCall("installer", skillPublicationChange{
 		Action: "publish", ID: sharedBot, Revision: 1, Audiences: change.Audiences,
 	}, 204)
-	post("member", grant(member).account(), "agent/profiles/default", http.MethodPut, map[string]string{"profile": sharedBot}, 204)
-	post("labeled-member", financeGrant.account(), "agent/profiles/default", http.MethodPut, map[string]string{"profile": sharedBot}, 204)
-	post("other-account-member", grant(other).account(), "agent/profiles/default", http.MethodPut, map[string]string{"profile": sharedBot}, 404)
-	readDefault("labeled-member", financeGrant.account(), sharedBot)
 	sharedNotes := "agent/profiles/" + sharedBot + "/memory"
 	post("labeled-member", ops, sharedNotes, http.MethodPost, map[string]string{"content": "Operations only."}, 204)
 	post("labeled-member", financeGrant.account(), sharedNotes, http.MethodPost, map[string]string{"content": "Finance only."}, 204)
@@ -890,18 +927,16 @@ Starter: Which is next?`, "function_calls", ax.Array())), "model_usage", ax.Obje
 		}
 	}
 	// After the test below edits this skill, the bot can no longer use it.
-	// Keep a separate account-wide default to test membership replacement.
+	// Keep a separate account-wide bot to test membership replacement.
 	raw, message = skillGraphQL(t, s, s.workspaceContext(installerCtx, installer, grant(installer)),
 		`mutation { gj_artifacts(insert: {kind: "agent_profile", name: "Team handoff"}) { id } }`, nil)
 	if message != "" || json.Unmarshal(raw, &bot) != nil {
-		t.Fatalf("create account default: %s %s", raw, message)
+		t.Fatalf("create account bot: %s %s", raw, message)
 	}
 	accountBot := stringMapValue(bot, "id")
 	botCall("installer", skillPublicationChange{
 		Action: "publish", ID: accountBot, Revision: 1, Audiences: []skillAudience{{AccountID: account}},
 	}, 204)
-	post("member", grant(member).account(), "agent/profiles/default", http.MethodPut, map[string]string{"profile": accountBot}, 204)
-	readDefault("member", grant(member).account(), accountBot)
 	notesPath := "agent/profiles/" + accountBot + "/memory"
 	post("member", ops, notesPath, http.MethodPost, map[string]string{"content": privateNote}, 204)
 
@@ -942,16 +977,13 @@ Starter: Which is next?`, "function_calls", ax.Array())), "model_usage", ax.Obje
 			t.Fatal("retired membership could still write")
 		}
 	}
-	if len(extensionList("account-admin").Reviews) != 0 || len(extensionList("member").Extensions) != 0 {
+	if slices.ContainsFunc(extensionList("account-admin").Reviews, func(v extensionView) bool { return v.ID == draftExtension.ID }) || slices.ContainsFunc(extensionList("member").Extensions, func(v extensionView) bool { return v.ID == draftExtension.ID }) {
 		t.Fatal("a former member's recommendation survived re-enrollment")
 	}
 	post("account-admin", ops, extPath, "POST", extensionCommand{Action: "publish", ID: pending.ID, Version: pending.Version}, 409)
 	call("account-admin", grant(admin).account(), http.MethodPost, skillPublicationChange{
 		Action: "publish", ID: retiredID, Revision: 2, Audiences: []skillAudience{{AccountID: account}},
 	}, 404)
-	readDefault("member", grant(member).account(), "")
-	// A new membership can choose the shared bot again.
-	post("member", grant(member).account(), "agent/profiles/default", http.MethodPut, map[string]string{"profile": accountBot}, 204)
 
 	if w := post("member", ops, notesPath, http.MethodGet, nil, 200); strings.Contains(w.Body.String(), privateNote) {
 		t.Fatal("new membership inherited the former member's private notes")
@@ -960,7 +992,7 @@ Starter: Which is next?`, "function_calls", ax.Array())), "model_usage", ax.Obje
 		`mutation ($id: String!) { gj_artifacts(where: {id: {eq: $id}}, delete: true) { id } }`, map[string]any{"id": accountBot}); message != "" {
 		t.Fatal(message)
 	}
-	for table, column := range map[string]string{profileDefaultsTable: "profile_id", botMemoryTable: "bot_id"} {
+	for table, column := range map[string]string{"capability_rules": "capability_id", botMemoryTable: "bot_id"} {
 		var count int
 		if err := d.db.QueryRowContext(ctx, d.bind("SELECT COUNT(*) FROM "+d.table(table)+" WHERE "+column+"=?"), accountBot).Scan(&count); err != nil || count != 0 {
 			t.Fatalf("bot deletion left %s rows: %d, %v", table, count, err)

@@ -16,7 +16,7 @@ const reasons = {
   shadowed_account: "An account admin already manages this name or server.",
   reserved_name: "An admin manages a skill with this name.",
   label: "You can manage this item, but your access label excludes it.",
-  default_only: "Only the default lead can use this.",
+  default_only: "Only the primary bot can use this.",
   custom_only: "Choose a custom bot to use this.",
   not_selected: "The bot owner hasn’t selected this item.",
   connect: "Connect in Capabilities to get started.",
@@ -67,7 +67,7 @@ export default function BotAccess({ account, identityKey, bots, initialBot, onMa
         Preview access for
         <select className="w-full truncate rounded-lg border border-border bg-background p-2 font-normal"
           value={id} onChange={(event) => setId(event.target.value)}>
-          <option value="default">Default lead (no custom bot)</option>
+          <option value="default">Primary bot</option>
           {missing && <option value={id} disabled>Bot unavailable</option>}
           {options.map((bot) => <option key={bot.id} value={bot.id}>{bot.name}</option>)}
         </select>

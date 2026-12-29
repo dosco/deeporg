@@ -4,16 +4,6 @@ package storecols
 
 import "github.com/dosco/graphjin/core/v4/gql"
 
-var AgentProfileDefaults = struct {
-	gql.Table
-	ID        gql.Column[string]
-	ProfileID gql.Column[string]
-}{
-	Table:     gql.Table{Name: "agent_profile_defaults"},
-	ID:        "id",
-	ProfileID: "profile_id",
-}
-
 var AgentUsage = struct {
 	gql.Table
 	ID          gql.Column[string]

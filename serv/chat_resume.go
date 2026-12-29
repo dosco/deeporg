@@ -242,6 +242,12 @@ func (s *graphjinService) validateChatOwner(owner context.Context, grant string,
 	} else {
 		req.Profile = profile
 	}
+	if req.Profile != nil {
+		version, err := s.botMemoryVersion(owner, stringMapValue(row, "profile"), in.Background == nil && !in.MCP)
+		if err != nil || version != in.BotMemoryVersion {
+			return gjagent.Request{}, taskWarmStart{}, errChatAccess
+		}
+	}
 	if in.Background != nil {
 		a, _ := owner.Value(backgroundAuthorityKey{}).(*backgroundAuthority)
 		if a == nil || a.review != nil && a.review.resumeRun() != runID || a.approval != nil && stringMapValue(a.approval, "thread_id") != stringMapValue(row, "id") || in.Background.Routine && watchRoutineRunID(a.event.ID) != runID {

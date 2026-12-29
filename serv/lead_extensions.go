@@ -115,13 +115,19 @@ func (r leadRunner) attachExtensions(ctx context.Context, lead *gjagent.Lead, re
 	custom := req.Profile != nil
 	caps := leadCapabilities{builtins: map[string]bool{}, skills: extensionSkills{LeadStore: lead.Store, reserved: reservedSkillNames(defs)}}
 	for _, v := range defs {
-		if kind := capabilityType(v.Kind); kind != nil {
+		if kind := capabilityType(v.Kind); kind != nil && kind.resolve != nil {
 			kind.resolve(&caps, v, v.exclusion(workspaceScope(ctx).label, req.Profile != nil, pins) == "")
 		}
 	}
 	lead.DisabledBuiltins = map[string]bool{}
 	for name, allowed := range caps.builtins {
 		lead.DisabledBuiltins[name] = !allowed
+	}
+	if bot, scoped := ctx.Value(botMemoryKey{}).(string); scoped {
+		choice, err := st.choice(ctx, st.db, bot)
+		if bot == "" || err != nil || choice.Mode == "off" {
+			lead.DisabledBuiltins["remember"] = true
+		}
 	}
 	lead.CheckBuiltin = func(callCtx context.Context, name string) bool { return st.builtinAllowed(callCtx, name, custom, pins) }
 	caps.applyGuidance(req)

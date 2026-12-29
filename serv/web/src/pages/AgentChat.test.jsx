@@ -446,7 +446,7 @@ it("requires an explicit send to file feedback and never undoes an unchanged rul
   expect(onRate).toHaveBeenCalledWith("m1", "down", "");
 });
 
-it("can opt out of the default when starting a chat and choose another bot later", async () => {
+it("starts with the fixed primary bot and can choose another bot later", async () => {
   const user = userEvent.setup();
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const thread = { id: "th_bot", profile: "", channel: "web", owner_ref: "alice" };
@@ -480,9 +480,9 @@ it("can opt out of the default when starting a chat and choose another bot later
         </ConsoleProvider>
       </QueryClientProvider>,
     );
-    expect(await screen.findByRole("heading", { name: "Finance" })).toBeInTheDocument();
-    const picker = screen.getByRole("combobox", { name: "Conversation bot" });
-    await user.selectOptions(picker, "");
+    const picker = await screen.findByRole("combobox", { name: "Conversation bot" });
+    expect(picker).toHaveValue("");
+    expect(global.fetch.mock.calls.some(([url]) => url.endsWith("/profiles/default"))).toBe(false);
     await user.type(screen.getByPlaceholderText("Ask a question"), "How are sales?{Enter}");
     expect(await screen.findByText("Here's the answer.")).toBeInTheDocument();
     await user.selectOptions(screen.getByRole("combobox", { name: "Conversation bot" }), profiles[1].id);

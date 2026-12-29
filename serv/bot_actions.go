@@ -34,9 +34,22 @@ func (s *graphjinService) serveBotAction(ctx context.Context, w http.ResponseWri
 			workspaceError(w, http.StatusNotFound, "Bot memory unavailable.")
 			return
 		}
-		canSuggest := s.workspaceDirectory != nil && s.workspaceRowAllowed(ctx, profile) &&
+		choice, err := s.botMemoryChoice(ctx, id)
+		if err != nil {
+			workspaceError(w, 503, "Cannot load memory settings.")
+			return
+		}
+		var options []map[string]any
+		if r.URL.Query().Get("choices") == "1" {
+			options, err = s.personalBotNotes(ctx)
+			if err != nil || !core.SourceAccessStillCurrent(ctx) {
+				workspaceError(w, 403, "Cannot load personal notes.")
+				return
+			}
+		}
+		canSuggest := !strings.HasPrefix(id, "ext_") && s.workspaceDirectory != nil && s.workspaceRowAllowed(ctx, profile) &&
 			stringMapValue(profile, "tier") == annotationTierApproved && profileRunsAs(profile) == ""
-		writeJSONStatus(w, http.StatusOK, map[string]any{"enabled": true, "memories": rows, "can_suggest": canSuggest})
+		writeJSONStatus(w, http.StatusOK, map[string]any{"enabled": true, "memories": rows, "can_suggest": canSuggest, "mode": choice.Mode, "selected": choice.Selected, "choices": options})
 		return
 	}
 	if r.Method != http.MethodPost {
@@ -49,10 +62,12 @@ func (s *graphjinService) serveBotAction(ctx context.Context, w http.ResponseWri
 	}
 	extendDeadlineForAgent(w, s.conf())
 	var input struct {
-		Content  string `json:"content"`
-		Forget   string `json:"forget"`
-		Revision int64  `json:"revision"`
-		Question string `json:"question"`
+		Mode     string   `json:"mode"`
+		Selected []string `json:"selected"`
+		Content  string   `json:"content"`
+		Forget   string   `json:"forget"`
+		Revision int64    `json:"revision"`
+		Question string   `json:"question"`
 	}
 	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10))
 	dec.DisallowUnknownFields()
@@ -67,7 +82,11 @@ func (s *graphjinService) serveBotAction(ctx context.Context, w http.ResponseWri
 		s.testBot(ctx, w, id, input.Revision, strings.TrimSpace(input.Question))
 	case "memory":
 		var err error
-		if input.Forget != "" {
+		if input.Mode != "" && input.Content == "" && input.Forget == "" {
+			err = s.changeBotMemory(ctx, id, input.Mode, input.Selected)
+		} else if input.Mode != "" || input.Selected != nil || input.Forget != "" && input.Content != "" {
+			err = errMemoryNotFound
+		} else if input.Forget != "" {
 			err = s.forgetBotMemory(ctx, id, input.Forget)
 		} else {
 			_, err = s.saveBotMemory(ctx, id, input.Content)

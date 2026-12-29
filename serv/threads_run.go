@@ -180,6 +180,12 @@ func (s *graphjinService) prepareThreadRunFor(ctx context.Context, thread map[st
 		in.Document = opts.Document
 		in.Operating = req.Operating
 		in.Request, in.Profile, in.Inputs = *req, req.Profile, inputs
+		if req.Profile != nil {
+			in.BotMemoryVersion, err = s.botMemoryVersion(ctx, stringMapValue(thread, "profile"), in.Background == nil && !in.MCP)
+			if err != nil {
+				return nil, err
+			}
+		}
 		// A background turn rechecks the stored profile on recovery unless
 		// a one-time follow-up pinned a turn-only selection.
 		in.BotID = opts.BotID

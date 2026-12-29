@@ -12,7 +12,7 @@
 {{- $content = replace $content "(docs/OPERATING-CONTEXT.md)" "(https://github.com/dosco/deeporg/blob/master/docs/OPERATING-CONTEXT.md)" -}}
 {{- $content = replace $content "(docs/IDENTITY.md)" "(/start/accounts/)" -}}
 {{- $content = replace $content "(docs/proposals/shared-thread-access.md)" "(/agentic/sharing/)" -}}
-{{- $content = replaceRE `\((docs/proposals/[a-zA-Z0-9_-]+\.md)\)` `(https://github.com/dosco/deeporg/blob/master/$1)` $content -}}
+{{- $content = replaceRE `\((docs/(?:proposals/)?[a-zA-Z0-9_-]+\.md(?:#[a-zA-Z0-9_-]+)?)\)` `(https://github.com/dosco/deeporg/blob/master/$1)` $content -}}
 {{ $content | safeHTML }}
 {{- else -}}
 {{- errorf "root-doc shortcode: missing resource %q" $path -}}
