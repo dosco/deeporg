@@ -155,25 +155,23 @@ func (s *graphjinService) compareDocument(ctx context.Context, ns string, v docu
 	if v.Access.Role != docOwner || c.Revision <= 0 || c.Capture == "" {
 		return empty, errDocumentAccess
 	}
-	before, err := s.openCapture(ctx, v, c.Capture)
-	if err != nil {
-		return empty, err
-	}
-	var after documentView
+	var before, after documentView
+	var err error
 	if c.Compare == nil {
+		before, err = s.openCapture(ctx, v, c.Capture)
+		if err != nil {
+			return empty, err
+		}
 		after, err = s.executeDocument(ctx, ns, v.Document, documentCommand{Action: "compare", Period: before.Snapshot.Period, Inputs: before.Snapshot.Inputs}, v.Access.Grant)
 		after.Access, after.Head, after.Origin = v.Access, v.Head, v.Origin
 	} else {
-		if c.Compare.DocumentRef != v.Document.DocumentRef || c.Compare.Capture == "" || c.Compare.Capture == c.Capture {
-			return empty, errDocumentAccess
-		}
-		after, err = s.openCapture(ctx, v, c.Compare.Capture)
+		before, after, err = s.reportPair(ctx, ns, v, c.Capture, *c.Compare)
 	}
 	if err != nil {
 		return empty, err
 	}
-	if !sameReportInputs(before.Snapshot, after.Snapshot) {
-		return empty, errReportInputs
+	if v.Document.ID != after.Document.ID {
+		return after, nil
 	}
 	for _, b := range v.Document.Blocks {
 		if comparableBlock(b) {
@@ -193,4 +191,130 @@ func sameReportInputs(a, b documentSnapshot) bool {
 		b.Inputs = nil
 	}
 	return documentHash(a.Period, a.Inputs) == documentHash(b.Period, b.Inputs)
+}
+
+// Only private owner captures may become comparison evidence. Never accept
+// the browser's rendered numbers or substitute a new live query on replay.
+func (s *graphjinService) reportPair(ctx context.Context, ns string, v documentView, capture string, ref gjagent.DocumentReportRef) (documentView, documentView, error) {
+	var empty documentView
+	if v.Access.Role != docOwner || capture == "" || ref.ID == "" || ref.Revision <= 0 || ref.Capture == "" || ref.Capture == capture {
+		return empty, empty, errDocumentAccess
+	}
+	before, err := s.openCapture(ctx, v, capture)
+	if err != nil {
+		return empty, empty, err
+	}
+	other := v
+	if ref.ID != v.Document.ID {
+		other, err = s.loadDocument(ctx, ns, ref.DocumentRef)
+		if err != nil || other.Access.Role != docOwner {
+			return empty, empty, errDocumentAccess
+		}
+	} else if ref.DocumentRef != v.Document.DocumentRef || ref.BaselineBlock != "" || ref.Block != "" {
+		return empty, empty, errDocumentAccess
+	}
+	after, err := s.openCapture(ctx, other, ref.Capture)
+	if err != nil {
+		return empty, empty, err
+	}
+	if ref.ID == v.Document.ID {
+		if !sameReportInputs(before.Snapshot, after.Snapshot) {
+			return empty, empty, errReportInputs
+		}
+	} else {
+		// Only explicit metric pairs may cross documents. Never infer units
+		// or equivalent definitions from two similar titles.
+		a, ok := reportBlock(before.Document, ref.BaselineBlock)
+		b, ok2 := reportBlock(after.Document, ref.Block)
+		if !ok || !ok2 || a.Kind != "metric" || b.Kind != "metric" {
+			return empty, empty, errDocumentAccess
+		}
+		c := documentChange{Block: a.ID, Kind: a.Kind, Title: before.Document.Title + " · " + a.Title + " → " + after.Document.Title + " · " + b.Title}
+		metricChange(&c, reportMetric(before.Snapshot.Results[a.Source], a.Field), reportMetric(after.Snapshot.Results[b.Source], b.Field))
+		after.Changes = []documentChange{c}
+	}
+	return before, after, nil
+}
+
+func reportBlock(d gjagent.WorkDocument, id string) (gjagent.DocumentBlock, bool) {
+	for _, b := range d.Blocks {
+		if b.ID == id && comparableBlock(b) {
+			return b, true
+		}
+	}
+	return gjagent.DocumentBlock{}, false
+}
+
+func reportEvidence(v documentView, b gjagent.DocumentBlock, change documentChange) map[string]any {
+	snap := v.Snapshot
+	info := map[string]any{"document": v.Document.Title, "revision": v.Document.Revision, "title": b.Title, "captured": snap.Finished, "period": snap.Period}
+	if b.Source != "" {
+		for _, def := range v.Document.Definitions {
+			if def.ID == b.Source {
+				root, bindings, _ := def.Inspect()
+				info["source"] = root.Name
+				filters := map[string]any{}
+				for k := range bindings {
+					if val, ok := snap.Inputs[k]; ok {
+						filters[k] = val
+					}
+				}
+				info["filters"] = filters
+			}
+		}
+	}
+	switch b.Kind {
+	case "metric":
+		info["field"] = b.Field
+		info["value"] = reportMetric(snap.Results[b.Source], b.Field)
+	case "spreadsheet":
+		cells := map[string]any{}
+		for _, key := range change.Cells {
+			cells[key] = snap.Sheets[b.ID].Values[key]
+		}
+		info["changed_cells"] = cells
+		info["partial"] = change.CellCount > len(cells)
+	default:
+		fields := b.Fields
+		if b.Kind == "chart" {
+			fields = []string{b.X, b.Y}
+		}
+		result := snap.Results[b.Source]
+		sample := []map[string]json.RawMessage{}
+		for _, row := range result.Rows[:min(10, len(result.Rows))] {
+			values := map[string]json.RawMessage{}
+			for _, key := range fields {
+				values[key] = row[key]
+			}
+			if len(jsonText(values)) > 4096 {
+				break
+			}
+			sample = append(sample, values)
+		}
+		info["rows"], info["partial"] = sample, result.AtLimit || len(sample) < len(result.Rows)
+	}
+	return info
+}
+
+func (s *graphjinService) attachReportPair(ctx context.Context, req *gjagent.Request, v documentView, p *documentChatRequest, b gjagent.DocumentBlock) error {
+	before, after, err := s.reportPair(ctx, req.Namespace, v, p.Capture, *p.Compare)
+	if err != nil {
+		return errDocumentAccess
+	}
+	other := b
+	cross := before.Document.ID != after.Document.ID
+	var change documentChange
+	if cross {
+		other, _ = reportBlock(after.Document, p.Compare.Block)
+		change = after.Changes[0]
+	} else {
+		change = compareBlock(b, before.Snapshot, after.Snapshot)
+	}
+	data := map[string]any{"change": change, "baseline": reportEvidence(before, b, change), "comparison": reportEvidence(after, other, change), "different_documents": cross}
+	if len(jsonText(data)) > 48<<10 {
+		return errDocumentRead
+	}
+	req.DocumentSelection = &p.DocumentSelection
+	req.Context = map[string]any{"document_selection": data}
+	return nil
 }

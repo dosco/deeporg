@@ -3,7 +3,7 @@ import { Button } from "@/components/ui/button";
 import { offsetAt, pointAt } from "../lib/document-text";
 
 export function selectionLabel(p, title) {
-  const part = p.cell ? " · " + p.cell : p.end ? " · Text " + (p.start || 0) + "–" + p.end : "";
+  const part = p.compare ? " · Report comparison" : p.cell ? " · " + p.cell : p.end ? " · Text " + (p.start || 0) + "–" + p.end : "";
   return (title || p.block) + part + " · Revision " + p.revision;
 }
 

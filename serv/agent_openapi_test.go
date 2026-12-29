@@ -72,6 +72,8 @@ var agentOpenAPITypeNames = map[reflect.Type]string{
 	reflect.TypeOf(gjagent.DocumentSelection{}): "AgentDocumentSelection",
 	reflect.TypeOf(documentPosition{}):          "AgentDocumentPosition",
 	reflect.TypeOf(gjagent.DocumentReportRef{}): "AgentDocumentReportRef",
+	reflect.TypeOf(reportReview{}):              "AgentReportReview",
+	reflect.TypeOf(reportRule{}):                "AgentReportRule",
 	reflect.TypeOf(documentChange{}):            "AgentDocumentChange",
 	reflect.TypeOf(documentCommand{}):           "AgentDocumentCommand",
 	reflect.TypeOf(documentActionReceipt{}):     "AgentDocumentActionReceipt",

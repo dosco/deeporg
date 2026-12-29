@@ -252,3 +252,98 @@ it("compares two captures and labels partial evidence", async () => {
   expect(screen.getByText(/Only visible rows/)).toBeInTheDocument();
   expect(commands.at(-1)).toEqual({action:"compare",...target,capture:"report",compare:{...target,capture:"later"}});
 });
+
+it("freezes the exact current results before asking about a change and reopens both captures", async () => {
+  const user = userEvent.setup();
+  const select = vi.fn();
+  const changes = [{block:"amount",kind:"metric",title:"Sales",changed:true,before:"499",after:"524",delta:"25"}];
+  const commands=[];
+  vi.stubGlobal("fetch",vi.fn(async (_,options)=>{
+    const cmd=JSON.parse(options.body);
+    commands.push(cmd);
+    if (cmd.action==="history") return Response.json({head:2,captures:[]});
+    if (cmd.action==="compare") return Response.json({...view(524),capture:cmd.compare?.capture,changes});
+    if (cmd.action==="capture") return Response.json({...view(524,true),capture:"next"});
+    return Response.json(view(499,true));
+  }));
+  const first=render(<DocumentSheet target={{...target,capture:"report"}} onClose={vi.fn()} onSelect={select} writable />);
+  await user.click(await screen.findByText("Compare with current data"));
+  await user.click(await screen.findByText("Save comparison and ask"));
+  expect(commands.at(-1)).toEqual({action:"capture",...target,period,digest:"reviewed"});
+  const selection={...target,capture:"report",compare:{...target,capture:"next"},block:"amount"};
+  expect(select).toHaveBeenCalledWith(selection,"Southwest sales · Sales");
+  first.unmount();
+  render(<DocumentSheet target={selection} onClose={vi.fn()} onSelect={select} />);
+  await screen.findByText("Ask about change");
+  expect(commands.at(-1)).toEqual({action:"compare",...target,capture:"report",compare:selection.compare});
+});
+
+it("attaches just the two chosen metric references across owned documents", async()=>{
+  const user=userEvent.setup();
+  const select=vi.fn();
+  vi.stubGlobal("fetch",vi.fn(async (_,options)=>{
+    if (!options?.body) return Response.json([{role:"owner",id:"budget",title:"Budget"},{role:"viewer",id:"shared",title:"Other team"}]);
+    const cmd=JSON.parse(options.body);
+    if (cmd.action==="history") return Response.json({head:2,captures:cmd.id==="budget"?[{id:"second",revision:2}]:[]});
+    if (cmd.id==="budget" || cmd.action==="compare") return Response.json({...view(650,true),capture:"second",document:{...doc,id:"budget",title:"Budget"},
+      changes:[{kind:"metric",block:"amount",title:"Sales vs forecast",before:"499",after:"650",changed:true,delta:"151"}]});
+    return Response.json(view(499,true));
+  }));
+  render(<DocumentSheet target={{...target,capture:"report"}} onClose={vi.fn()} onSelect={select}/>);
+  await user.click(await screen.findByText("Compare metrics across documents"));
+  await screen.findByText("Budget");
+  expect(screen.queryByText("Other team")).toBeNull();
+  await user.selectOptions(screen.getByLabelText("Other document"),"budget");
+  await user.selectOptions(await screen.findByLabelText("Other report"),"second");
+  await user.click(await screen.findByText("Compare metrics"));
+  await user.click(await screen.findByText("Ask about change"));
+  expect(select.mock.calls[0][0]).toEqual({...target,capture:"report",block:"amount",
+    compare:{id:"budget",revision:2,capture:"second",baseline_block:"amount",block:"amount"}});
+});
+
+it("sends a metric predicate and a decision reference without giving the watch report text", async()=>{
+  const user=userEvent.setup();
+  let input;
+  vi.stubGlobal("fetch",vi.fn(async (_,options)=>{
+    const cmd=JSON.parse(options.body);
+    if (cmd.action==="history") return Response.json({head:2,can_schedule:true,captures:[]});
+    if (cmd.action==="frozen") return Response.json(view(499,true));
+    input=cmd.variables.input;
+    return Response.json({data:{gj_watch:{id:"w1",enabled:true}}});
+  }));
+  render(<DocumentSheet target={{...target,capture:"report"}} onClose={vi.fn()} writable />);
+  await user.click(await screen.findByText("Schedule this report"));
+  await user.selectOptions(screen.getByLabelText("Notify me"),"amount");
+  await user.selectOptions(screen.getByLabelText("Condition"),"below");
+  expect(screen.getByText("Save schedule")).toBeDisabled();
+  fireEvent.change(screen.getByLabelText("Threshold"),{target:{value:"490.25"}});
+  await user.selectOptions(screen.getByLabelText("Decision to review"),"intro");
+  await user.click(screen.getByLabelText(/Ask the agent to investigate/));
+  await user.click(screen.getByText("Save schedule"));
+  await screen.findByText(/Schedule saved/);
+  expect(input.delivery_json).toEqual({kind:"document",report:{...target,capture:"report",rule:{
+    metric:"amount",operator:"below",threshold:"490.25",investigate:true,decision:"intro"
+  }}});
+});
+
+it("opens the baseline and its scheduled outcome together",async()=>{
+  const user=userEvent.setup();
+  const commands=[];
+  vi.stubGlobal("fetch",vi.fn(async (_,options)=>{
+    const cmd=JSON.parse(options.body);
+    commands.push(cmd);
+    if (cmd.action==="history") return Response.json({head:2,captures:[]});
+    if (cmd.capture==="baseline" && cmd.action==="frozen") return Response.json({...view(499,true),capture:"baseline"});
+    const result=view(450,true);
+    const change={block:"amount",kind:"metric",title:"Sales",changed:true,before:"499",after:"450",delta:"-49"};
+    result.snapshot.review={baseline:"baseline",rule:{metric:"amount",operator:"below",threshold:"490.25",decision:"intro",investigate:true},
+      outcome:"matched",change,finding:"Sales fell. The cause is unknown."};
+    return Response.json({...result,changes:[change]});
+  }));
+  render(<DocumentSheet target={{...target,capture:"report"}} onClose={vi.fn()} />);
+  await screen.findByText("Sales fell. The cause is unknown.");
+  expect(screen.getByText("Alert condition met")).toBeInTheDocument();
+  await user.click(screen.getByText("Compare with baseline"));
+  await screen.findByText("What changed");
+  expect(commands.at(-1)).toEqual({action:"compare",...target,capture:"baseline",compare:{...target,capture:"report"}});
+});

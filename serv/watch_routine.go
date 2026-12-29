@@ -347,6 +347,8 @@ func (s *graphjinService) executeRoutineRun(ownerCtx, agentCtx context.Context, 
 	receipt["delivered_at"] = time.Now().UTC().Format(time.RFC3339)
 	if id := stringMapValue(mapFromAny(resp.Evidence), "work_metric_review"); id != "" {
 		receipt["review_id"] = id
+	} else if s.quietReport(ownerCtx, cfg.Report, resp) {
+		s.markRoutineEventSeen(ownerCtx, def, event)
 	} else if resp.Review == nil || !resp.Review.Linked {
 		s.notifyRoutineAnswer(ownerCtx, def, event, threadID, resp)
 	}
@@ -406,6 +408,10 @@ func (s *graphjinService) notifyRoutineAnswer(ctx context.Context, def watchRunt
 		RefKind: "thread", RefID: threadID, Link: "/user/agent?thread=" + threadID,
 		DedupeKey: "routine:" + event.ID,
 	})
+	s.markRoutineEventSeen(ctx, def, event)
+}
+
+func (s *graphjinService) markRoutineEventSeen(ctx context.Context, def watchRuntimeDefinition, event watchDeliveryEvent) {
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 	if _, err := s.internalStoreRows(context.WithoutCancel(ctx), s.storeQuery("watch_events", "id").
 		Where(gql.Eq("id", event.ID), gql.Eq("seen", false)).

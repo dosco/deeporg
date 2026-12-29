@@ -26,6 +26,16 @@ func (s *graphjinService) documentChatBinding(ctx context.Context, ns string, p 
 // A new attachment carries the grant seen in the open document. Subsequent
 // turns can use the server's binding. Neither replaces live authorization.
 func (s *graphjinService) chatDocument(ctx context.Context, ns string, p *documentChatRequest) (documentView, error) {
+	v, err := s.chatDocumentLocation(ctx, ns, p)
+	if err == nil && p.Compare != nil {
+		if _, _, err := s.reportPair(ctx, ns, v, p.Capture, *p.Compare); err != nil {
+			return documentView{}, errDocumentAccess
+		}
+	}
+	return v, err
+}
+
+func (s *graphjinService) chatDocumentLocation(ctx context.Context, ns string, p *documentChatRequest) (documentView, error) {
 	var empty documentView
 	if p == nil || p.Revision <= 0 || p.Block == "" || len(p.ID) > 64 || len(p.Block) > 48 || len(p.Cell) > 4 {
 		return empty, errDocumentAccess
@@ -33,6 +43,12 @@ func (s *graphjinService) chatDocument(ctx context.Context, ns string, p *docume
 	v, err := s.loadDocument(ctx, ns, p.DocumentRef)
 	if err != nil || v.Access.Role == docReport || p.Edit && (!v.Access.editable() || !s.documentAllowed(ctx, systemActionUpdate)) {
 		return empty, errDocumentAccess
+	}
+	if p.Capture != "" || p.Compare != nil {
+		b, ok := reportBlock(v.Document, p.Block)
+		if !ok || p.Edit || p.Compare == nil || p.Cell != "" || p.Start != 0 || p.End != 0 || p.Period != nil || len(p.Inputs) > 0 || p.Compare.ID != p.ID && p.Compare.BaselineBlock != b.ID {
+			return empty, errDocumentAccess
+		}
 	}
 	if _, _, err = p.Resolve(v.Document); err != nil {
 		return empty, errDocumentAccess
@@ -61,13 +77,16 @@ func (s *graphjinService) bindDocumentChat(ctx context.Context, thread map[strin
 }
 
 func (s *graphjinService) attachDocumentChat(ctx context.Context, req *gjagent.Request, p *documentChatRequest) error {
-	v, err := s.chatDocument(ctx, req.Namespace, p)
+	v, err := s.chatDocumentLocation(ctx, req.Namespace, p)
 	if err != nil || p.Binding == "" {
 		return errDocumentAccess
 	}
 	b, text, err := p.Resolve(v.Document)
 	if err != nil {
 		return errDocumentAccess
+	}
+	if p.Compare != nil {
+		return s.attachReportPair(ctx, req, v, p, b)
 	}
 	data := map[string]any{"document": v.Document.Title, "revision": p.Revision, "title": b.Title, "kind": b.Kind}
 	var snap documentSnapshot

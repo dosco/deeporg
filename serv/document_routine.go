@@ -14,7 +14,8 @@ import (
 // the dates and control inputs, never the results for a subsequent run.
 type scheduledDocumentReport struct {
 	gjagent.DocumentRef
-	Capture string `json:"capture"`
+	Capture string      `json:"capture"`
+	Rule    *reportRule `json:"rule,omitempty"`
 }
 
 func parseScheduledDocumentReport(raw string) (*scheduledDocumentReport, error) {
@@ -47,6 +48,9 @@ func (s *graphjinService) scheduledDocument(ctx context.Context, report schedule
 	}
 	v, err := s.loadDocument(ctx, s.reviewNamespace(ctx), report.DocumentRef)
 	if err != nil || v.Access.Role != docOwner || v.Head != report.Revision {
+		return documentView{}, errDocumentAccess
+	}
+	if report.Rule != nil && !report.Rule.valid(v.Document) {
 		return documentView{}, errDocumentAccess
 	}
 	return s.openCapture(ctx, v, report.Capture)
@@ -93,12 +97,10 @@ func (r documentReportRunner) Run(ctx context.Context, _ gjagent.Request) (gjage
 	// A replica can take over after the report committed but before the
 	// thread checkpoint. The same event always points to the same capture.
 	id := documentHash("scheduled", r.event.ID, r.report)[:32]
-	done := gjagent.Response{Status: gjagent.StatusAnswered, Answer: "Your scheduled report is ready.", Document: &r.report.DocumentRef,
-		Evidence: map[string]any{"document_capture": id}}
 	target := v
 	target.Snapshot = documentSnapshot{}
 	if _, err := r.s.openCapture(ctx, target, id); err == nil {
-		return done, nil
+		return reportReceipt(r.report.DocumentRef, id), nil
 	} else if !errors.Is(err, errDocumentAccess) {
 		return empty, err
 	}
@@ -106,6 +108,20 @@ func (r documentReportRunner) Run(ctx context.Context, _ gjagent.Request) (gjage
 	live, err := r.s.executeDocument(ctx, ns, v.Document, documentCommand{Action: "capture", Period: v.Snapshot.Period, Inputs: v.Snapshot.Inputs}, v.Access.Grant)
 	if err != nil {
 		return empty, errDocumentRead
+	}
+	var usage any
+	if rule := r.report.Rule; rule != nil {
+		if _, ok := r.current(ctx); !ok {
+			return empty, errDocumentAccess
+		}
+		if rule.Investigate {
+			access, head, err := r.s.documentAccessFor(ctx, ns, v.Document.ID)
+			if err != nil || head != v.Head || access.Role != docOwner || !r.s.checkDocumentEvidence(ctx, live.Document, live.evidence) {
+				return empty, errDocumentAccess
+			}
+		}
+		live.Snapshot.Review = rule.check(v, live)
+		usage = r.investigate(ctx, v, live, live.Snapshot.Review, id)
 	}
 	// The document journal commits the capture and checkpoint in one
 	// transaction under the run lease. Only the reference enters the journal.
@@ -124,5 +140,7 @@ func (r documentReportRunner) Run(ctx context.Context, _ gjagent.Request) (gjage
 	if err != nil {
 		return empty, errDocumentRead
 	}
+	done := reportReceipt(r.report.DocumentRef, id)
+	done.Usage = usage
 	return done, nil
 }
