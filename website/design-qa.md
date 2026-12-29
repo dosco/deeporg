@@ -55,28 +55,36 @@ final result: blocked
 
 ## Homepage product tour
 
-Review the tour at `/#agent`. The website displays the production console with
-sample responses based on the SaaS Ops demo. No live model or customer data is
-needed. The chart description is checked against the seed at build time.
+The five JPEGs in `static/assets/tour/` come from the production console and
+live OpenAI gpt-6-luna runs against isolated SaaS Ops demo installations.
+The customer data comes from the example. Each close-up uses the full
+screenshot with a CSS crop. The site has no dependency on a running model.
 
-The original screenshots live in `static/assets/tour/`. The local review contains the following comparisons. All captures use one image pixel per CSS
-pixel. The site scales each crop to its container.
+### Reproducing the captures
 
-| Screen and theme | Original | Rendered evidence |
-| --- | --- | --- |
-| Inbox, dark | `inbox.jpg` at 412 × 780 | `site-inbox-final.jpg` at 1280 × 840, with the first alert enlarged beside the full phone |
-| Ask, light | `answer-phone.jpg` at 412 × 844 | `site-phone-final.jpg` at 390 × 844, with the conversation and all three chart rows visible |
-| Review, light | `approval.jpg` at 1200 × 810 | `site-review-final.jpg` shows the 787 × 532 preview area at 1280 × 840 |
+Build the console and the CLI, then run `deeporg serve --demo` from an empty
+directory with a configured model. Sign in as the demo operator. Use the dark
+theme and one image pixel per CSS pixel. Wording and times can vary.
 
-The first phone capture stopped before the chart. Recapturing the full screen
-restored all three values. Hugo now checks dimensions before rendering. The
-desktop approval preview showed fragments of adjacent messages. Moving the crop
-to y=219 and reducing its height to 324px kept the trial result, query and both
-decisions visible without the fragments.
+1. Ask “In one sentence, which three accounts have the highest monthly
+   recurring revenue?” Check the name and amount against
+   a separate query for the top three accounts ordered by
+   descending `mrr_cents`. The demo declares USD in `agent.display_currency`.
+   Check the table toggle. Capture the same conversation
+   at 1200 × 810 and 412 × 915.
+2. Create a watch called “Harborlight support” on open support tickets for
+   Harborlight Systems. Have the agent summarize the delay and reply deadline
+   in plain language with a UTC date and time. Wait for its notification and
+   capture the Inbox at 412 × 780.
+3. Ask “Mark ticket #2 about delayed webhooks at Harborlight Systems as urgent.”
+   Verify that the preview affects one row and the ticket still has severity
+   `high`. Leave the change pending. Capture the approval card at 1200 × 810
+   and 412 × 915.
 
-All three steps opened and closed with focus restored at 12 widths from 320 to
-1440px. The hero link, arrow keys and Escape worked. No browser console errors
-appeared. Nine simulated swipe cases covered direction, thresholds and boundaries.
-Physical touchscreen behavior remains unverified.
+### Verification
 
-final result: passed
+On the built homepage, open `/#agent`. The three steps passed at 320, 390,
+412, 600, 672, 673, 768, 1024, 1025, 1280 and 1440 CSS pixels. Each full-screen
+view loaded the expected image, fit the viewport and returned focus to the
+opener on Escape. Check the alert deadline, all three bar values, and both
+approval buttons again after any crop change. Hugo checks source dimensions.

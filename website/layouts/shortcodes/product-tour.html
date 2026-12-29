@@ -1,6 +1,6 @@
-{{- /* Actual console captures with sample data from examples/saas-ops.
+{{- /* Live agent runs against examples/saas-ops. See website/design-qa.md.
        Each close-up and its full view use the same image. */ -}}
-{{- range $name, $size := dict "answer" "1200x810" "approval" "1200x810" "answer-phone" "412x844" "approval-phone" "412x844" "inbox" "412x780" -}}
+{{- range $name, $size := dict "answer" "1200x810" "approval" "1200x810" "answer-phone" "412x915" "approval-phone" "412x915" "inbox" "412x780" -}}
   {{- $img := images.Config (printf "static/assets/tour/%s.jpg" $name) -}}
   {{- if ne (printf "%dx%d" $img.Width $img.Height) $size -}}
     {{- errorf "The %s tour crop needs a %s capture. Check the crop in site.css before resizing." $name $size -}}
@@ -9,13 +9,13 @@
 {{- $steps := slice
   (dict "key" "answer" "title" "Ask a question" "short" "Ask"
         "copy" "Which customers pay us the most? Harborlight is second at $5,200 a month."
-        "alt" "Solvex Dynamics pays $6,100, Harborlight Systems pays $5,200 and Meridian Robotics pays $4,800. Together they bring in 81% of monthly revenue.")
+        "alt" "Solvex Dynamics pays $6,100, Harborlight Systems pays $5,200 and Meridian Robotics pays $4,800. The chart shows monthly recurring revenue in US dollars.")
   (dict "key" "inbox" "title" "Get an alert" "short" "Inbox"
-        "copy" "DeepORG checks open tickets. Harborlight needs a reply by 5 pm."
-        "alt" "The mobile Inbox shows Harborlight’s delayed deliveries, a renewal in nine days and a monthly revenue update.")
+        "copy" "DeepORG flags a delivery delay at Harborlight. Support needs to reply by 5 pm UTC."
+        "alt" "The Inbox shows a delay of several minutes in Harborlight’s webhook deliveries. Support needs to respond by 5 pm UTC on December 29.")
   (dict "key" "approval" "title" "Review a change" "short" "Review"
         "copy" "Ask DeepORG to mark the ticket urgent. It waits for your approval."
-        "alt" "A trial run found one ticket to update. The proposed change sets its priority to urgent. You can approve or reject it.")
+        "alt" "A trial run found one ticket. DeepORG asks you to approve or reject changing the severity of ticket #2 to urgent.")
 -}}
 <section id="agent" class="dx-value tour" aria-labelledby="tour-title">
   <div id="ai-queries" class="dx-value-copy">
@@ -38,7 +38,7 @@
             <img src="{{ $src }}" width="412" height="780" loading="lazy" alt="{{ .alt }}">
           {{ else }}
             <picture>
-              <source media="(max-width: 42rem)" srcset="{{ printf "/assets/tour/%s-phone.jpg" .key | relURL }}" width="412" height="844">
+              <source media="(max-width: 42rem)" srcset="{{ printf "/assets/tour/%s-phone.jpg" .key | relURL }}" width="412" height="915">
               <img src="{{ $src }}" width="1200" height="810" loading="lazy" alt="{{ .alt }}">
             </picture>
           {{ end }}
