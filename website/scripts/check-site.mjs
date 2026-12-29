@@ -127,7 +127,7 @@ const requiredRoutes = [
 ];
 
 // One anchor per homepage section or card, then the closing ones. #engine (how
-// the compiler replaces hand-built tools) follows the tour and #loop
+// the compiler replaces hand-built tools) leads into #research. Then #loop
 // (connect, discover, do the work, verify, improve) follows; three more
 // reasons are cards. A short #problem section (why AI rollouts stall) comes
 // near the end, for a reader deciding whether to roll it out. The
@@ -152,6 +152,7 @@ const requiredAnchors = [
   'terms',
   'databases',
   'engine',
+  'research',
   'quickstart',
   'demos',
 ];
@@ -888,10 +889,10 @@ if (await exists(path.join(publicRoot, 'index.html'))) {
     }
   }
   const engineStart = homeHTML.search(/id=["']?engine\b/);
-  const engineEnd = homeHTML.search(/id=["']?loop\b/);
+  const engineEnd = homeHTML.search(/id=["']?research\b/);
   const engine = engineStart >= 0 && engineEnd > engineStart ? homeHTML.slice(engineStart, engineEnd) : '';
   if (!engine) {
-    failures.push('Homepage #engine section not found ahead of #loop');
+    failures.push('Homepage #engine section not found ahead of #research');
   } else {
     if (/GraphJin/.test(engine)) failures.push('Homepage #engine section names GraphJin; it should say how DeepORG works');
     for (const required of ['The agent writes a query. Your database runs it.', 'A tool written by hand for each question', 'compiles it into a single database query', 'open source under Apache 2.0']) {
@@ -1709,6 +1710,19 @@ if (await exists(benchmarkDataPath)) {
   const homePath = path.join(publicRoot, 'index.html');
   if (topBest && (await exists(homePath))) {
     const home = await readFile(homePath, 'utf8');
+    const research = home.match(/<section id=["']?research\b[\s\S]*?<\/section>/)?.[0] ?? '';
+    for (const source of ['https://axllm.dev/building-blocks/agents/', 'https://arxiv.org/abs/2512.24601', 'https://arxiv.org/abs/2310.03714']) {
+      if (!research.includes(source)) failures.push(`Homepage #research missing source ${source}`);
+    }
+    const luna = bestRuns.find((run) => run.model_key === 'openai/gpt-6-luna');
+    if (luna) {
+      const passed = Math.round(luna.recall * luna.task_count);
+      if (!research.includes(`/benchmarks/deeporg/runs/${luna.slug}/`) ||
+          !research.includes(`GPT-6 Luna passed <strong>${passed} of ${luna.task_count} tasks`) ||
+          (luna.latency_p50_ms && !research.includes(`${(luna.latency_p50_ms / 1000).toFixed(1)} seconds`))) {
+        failures.push('Homepage #research does not match the best published Luna run');
+      }
+    }
     if (!home.includes('data-benchmark-proof') ||
         renderedDataAttribute(home, 'data-benchmark-selection') !== 'best-trusted') {
       failures.push('Homepage is missing the best-trusted benchmark proof module');

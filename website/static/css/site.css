@@ -4134,6 +4134,38 @@ h3 {
   font-size: 0.9em;
 }
 
+.dx-papers a {
+  display: block;
+  color: var(--muted);
+  text-decoration: none;
+}
+
+.dx-papers a + a {
+  margin-top: var(--panel-padding);
+  padding-top: var(--panel-padding);
+  border-top: var(--rule);
+}
+
+.dx-papers h3 {
+  margin: 0;
+  font-size: 1.125rem;
+  line-height: 1.35;
+  color: var(--accent-readable);
+}
+
+.dx-papers h3::after {
+  content: " ↗";
+}
+
+.dx-papers a:hover h3 {
+  text-decoration: underline;
+  text-underline-offset: 0.18em;
+}
+
+.dx-papers p {
+  margin: 0.375rem 0 0;
+}
+
 .document-landing {
   max-width: 76rem;
   margin-inline: auto;

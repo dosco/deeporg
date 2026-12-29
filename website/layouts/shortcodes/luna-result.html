@@ -1,0 +1,4 @@
+{{- $runs := partial "benchmark-best-results.html" (dict "data" hugo.Data.benchmarks.deeporg) -}}
+{{- range where $runs "model_key" "openai/gpt-6-luna" -}}
+<p>In its <a href="{{ printf "/benchmarks/deeporg/runs/%s/" .slug | relURL }}">best run on our benchmark</a>, GPT-6 Luna passed <strong>{{ printf "%.0f" (mul (float .recall) .task_count) }} of {{ .task_count }} tasks</strong>{{ with .latency_p50_ms }} with a median time of {{ printf "%.1f" (div (float .) 1000) }} seconds per attempt{{ end }}.</p>
+{{- end -}}
