@@ -28,6 +28,7 @@ function Proposal({ card, cards, teams, draft, submit, cancel, busy, stale }) {
     }
     submit(card.id, { action: "propose", team, entry, ...draft.base });
   }}>
+    {draft.question && <p className="rounded-lg bg-muted p-3">Agent draft · Verify this before submitting. {draft.question}</p>}
     <label>Review team
       <Select name="team" defaultValue={draft.team} required>
         {Object.entries(teams).map(([id, name]) => <option key={id} value={id}>{name}</option>)}
@@ -37,7 +38,15 @@ function Proposal({ card, cards, teams, draft, submit, cancel, busy, stale }) {
       {title}{key !== "name" && key !== "meaning" && <span className="sr-only"> (optional)</span>}
       <Input name={key} defaultValue={draft.entry?.[key]} required={key === "name" || key === "meaning"} maxLength={max} />
     </label>)}
-    <p className="text-muted-foreground">Only the name and meaning are required. For a calculation, try <code>count {card.table_name}</code> or <code>sum {card.column_name || "amount"} on {card.table_name} where status = paid</code>. The database checks the result. Source settings control currency and scale.</p>
+    <p className="text-muted-foreground">Only the name and meaning are required. For a calculation, try <code>count {card.table_name}</code> or <code>sum {card.column_name || "amount"} on {card.table_name} where status = active</code>. The database checks the result. Source settings control currency and scale.</p>
+    <details className="text-muted-foreground"><summary className="cursor-pointer">More calculation examples</summary>
+      <ul className="grid gap-2 pt-2">
+        <li><code>count distinct site on observations</code></li>
+        <li><code>count observations / count volunteers</code></li>
+        <li><code>sum samples on observations last 7 days on observed compare previous</code></li>
+      </ul>
+      <p>Use your own field names. Select the second table below for a ratio across tables. Windows include today in the reporting time zone.</p>
+    </details>
     <label>Related table or column
       <Select name="related_card" defaultValue={draft.entry?.related_card}>
         <option value="">None</option>
@@ -52,7 +61,7 @@ function Proposal({ card, cards, teams, draft, submit, cancel, busy, stale }) {
   </form>;
 }
 
-export default function BusinessDefinitions({ card, cards, identity, account }) {
+export default function BusinessDefinitions({ card, cards, identity, account, onSelect }) {
   const client = useQueryClient();
   const [draft, setDraft] = useState(null);
   const [busy, setBusy] = useState(false);
@@ -61,11 +70,11 @@ export default function BusinessDefinitions({ card, cards, identity, account }) 
   const url = id => id ? endpoint + "?card_id=" + encodeURIComponent(id) : endpoint;
   const prefix = ["business-definitions", identity];
   const { data, error, isLoading } = useQuery({
-    queryKey: [...prefix, card?.id || ""], queryFn: () => fetchJSON(url(card?.id), { account }), staleTime: 0, retry: false,
+    queryKey: [...prefix, card?.id || ""], queryFn: () => fetchJSON(card ? url(card.id) : endpoint + "?quality=1", { account }), refetchInterval: card ? false : 60000, staleTime: 0, retry: false,
   });
-  if (error) return <p role="alert">Could not load business definitions.</p>;
+  if (error) return <p role="alert">Could not load catalog definitions.</p>;
   if (isLoading || !data) return <p>Loading definitions…</p>;
-  if (!data.label) return <p className="text-sm text-muted-foreground">Business definitions require an access label and catalog access.</p>;
+  if (!data.label) return <p className="text-sm text-muted-foreground">Catalog definitions require an access label and catalog access.</p>;
   const base = { revision: data.revision, access_revision: data.access_revision };
   const submit = async (id, command) => {
     if (["retire", "withdraw", "reject"].includes(command.action) &&
@@ -75,6 +84,10 @@ export default function BusinessDefinitions({ card, cards, identity, account }) 
     setNotice("");
     try {
       const result = await fetchJSON(url(id), { account, method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...base, ...command }) });
+      if (command.action === "suggest") {
+        setDraft({ ...result.suggestion, base });
+        return;
+      }
       setDraft(null);
       setNotice(result.preview ? "Current result · " + result.preview : "Definitions updated.");
     } catch (err) {
@@ -88,7 +101,17 @@ export default function BusinessDefinitions({ card, cards, identity, account }) 
   const items = card ? data.items : data.items.filter(item => item.state !== "published");
   const stale = draft && (draft.base.revision !== base.revision || draft.base.access_revision !== base.access_revision);
   return <section className="grid gap-3 text-sm">
-    <h3 className="font-medium">{card ? "Business definitions" : "Definitions awaiting review"} · {data.label}</h3>
+    {data.quality && <div className="grid gap-2 rounded-lg border p-4">
+      <h3 className="font-medium">Catalog quality · {data.quality.tables} tables · {data.quality.total} findings</h3>
+      <p className="text-muted-foreground">Checked {new Date(data.quality.checked_at).toLocaleString()}. Refreshes every minute while open.</p>
+      <div className="max-h-72 overflow-auto">{data.quality.issues.map((issue, i) =>
+        <div key={i} className="flex flex-wrap items-center justify-between gap-2 border-t py-2">
+          <div><strong>{issue.subject || name(issue.card_id)}</strong><p>{issue.message}</p></div>
+          {onSelect && issue.card_id && <Button variant="outline" onClick={() => onSelect(issue.card_id)}>Open card</Button>}
+        </div>)}</div>
+      {data.quality.total > data.quality.issues.length && <p>Showing the first {data.quality.issues.length} findings.</p>}
+    </div>}
+    <h3 className="font-medium">{card ? "Catalog definitions" : "Definitions awaiting review"} · {data.label}</h3>
     {!items.length && <p className="text-muted-foreground">{card ? "No definitions yet." : "You have no pending definitions."}</p>}
     {items.map(({ entry, version, team, state, actions }) =>
       <article key={version} className="grid min-w-0 gap-2 rounded-lg border p-4 wrap-anywhere">
@@ -106,6 +129,7 @@ export default function BusinessDefinitions({ card, cards, identity, account }) 
       </article>)}
     {failure && <p role="alert">{failure}</p>}
     {notice && <p role="status">{notice}</p>}
+    {card && data.can_suggest && !draft && <Button variant="outline" disabled={busy} className="justify-self-start" onClick={() => submit(card.id, { action: "suggest" })}>Draft with agent</Button>}
     {card && !draft && (Object.keys(data.teams).length ?
       <Button className="justify-self-start" variant="secondary" disabled={busy} onClick={() => setDraft({ base })}>Propose definition</Button> :
       <p className="text-muted-foreground">To propose a definition, join a team with review and publishing permissions.</p>)}

@@ -89,10 +89,14 @@ func TestOperatingLabelIsolation(t *testing.T) {
 		return s.workspaceContext(user, u, g)
 	}
 	ctx := assign("east")
-	request(admin, "", `{"scope":"organization","revision":0,"values":{"industry":"manufacturing"},"sections":{"teams":[{"name":"QA","description":"shared"},{"name":"HR","description":"common"}]}}`, 200)
+	request(admin, "", `{"scope":"organization","revision":0,"values":{"industry":"Community research network","business_model":"Volunteer field teams and online review"},"sections":{"teams":[{"name":"QA","description":"shared"},{"name":"HR","description":"common"}]}}`, 200)
 	request(user, "", `{"scope":"personal","revision":0,"values":{"zone":"Asia/Tokyo"}}`, 200)
 	edit := func(zone string) string {
-		return fmt.Sprintf(`{"scope":"label","access_revision":%q,"revision":0,"values":{"zone":%q}}`, p.Version, zone)
+		event := "Stonewell"
+		if zone == "America/Toronto" {
+			event = "Daybrook"
+		}
+		return fmt.Sprintf(`{"scope":"label","access_revision":%q,"revision":0,"values":{"zone":%q},"events":[{"name":%q,"date":"2020-01-01","repeat":"daily","kind":"Gathering"}]}`, p.Version, zone, event)
 	}
 	for k, v := range map[string][2]string{"east": {"Europe/Paris", "Flintcrest"}, "west": {"America/Toronto", "Violetbay"}} {
 		request(admin, k, edit(v[0]), 200)
@@ -221,7 +225,7 @@ func TestOperatingLabelIsolation(t *testing.T) {
 	if err := s.saveDefinitionBook(ctx, op.LabelKey, definitionBook{Published: map[string]definitionRecord{"shipping register": record}, Pending: map[string]definitionRecord{}}); err != nil {
 		t.Fatal(err)
 	}
-	runner := &scriptedAgentRunner{resp: gjagent.Response{Status: "answered", Answer: "Flintcrest Birchhaven"}}
+	runner := &scriptedAgentRunner{resp: gjagent.Response{Status: "answered", Answer: "Flintcrest Birchhaven Stonewell"}}
 	live := os.Getenv("GJ_OPERATING_LIVE") == "1"
 	if live {
 		s.conf().Agent.Provider = "openai"
@@ -235,7 +239,7 @@ func TestOperatingLabelIsolation(t *testing.T) {
 		"name": "label_routine", "schedule": map[string]any{"cron": "*/5 * * * *", "timezone": "Asia/Tokyo"},
 		"query":         `query { orders(where: { status: { eq: "open" } }) { count_id } }`,
 		"metric":        map[string]any{"path": "orders.0.count_id", "op": "gt", "threshold": 1},
-		"delivery_json": map[string]any{"kind": "agent", "prompt": "Report my access label name and the exact description of the QA team from our organization profile. Include the internal reference for Shipping register if it is defined."},
+		"delivery_json": map[string]any{"kind": "agent", "prompt": "Report my access label name and the exact description of the QA team from our organization profile. Include the internal reference for Shipping register if it is defined. Name today’s gathering on the calendar."},
 	}})
 	if err != nil {
 		t.Fatal(err)
@@ -279,6 +283,7 @@ func TestOperatingLabelIsolation(t *testing.T) {
 	}
 	checkAnswer(msgs, "Flintcrest", "Violetbay")
 	checkAnswer(msgs, "Birchhaven", "Violetbay")
+	checkAnswer(msgs, "Stonewell", "Daybrook")
 	if !live && runner.req.Operating.Revisions["definitions"] != 1 {
 		t.Fatal("scheduled definition revision missing")
 	}
@@ -287,6 +292,22 @@ func TestOperatingLabelIsolation(t *testing.T) {
 		t.Fatal("feedback exported private label content", err)
 	}
 	oldRun := stringFromAny(msgs[1]["run_id"])
+	inspect := func(c context.Context, run, want, deny string) {
+		t.Helper()
+		if !live {
+			return
+		} // The scripted runner bypasses the actual agent boundary.
+		out, msg := threadGraphQL(t, s, c, fmt.Sprintf(`query { gj_thread_run(where:{thread_id:{eq:%q},id:{eq:%q}}){id execution_audit} }`, thread, run))
+		if msg != "" {
+			t.Fatal(msg)
+		}
+		rows := threadRows(t, out["gj_thread_run"])
+		raw := jsonText(rows)
+		if strings.Contains(raw, deny) || want != "" && (!strings.Contains(raw, want) || !strings.Contains(raw, `"context"`)) {
+			t.Fatalf("unexpected run inspector for %s: %s", want, raw)
+		}
+	}
+	inspect(ctx, oldRun, "Stonewell", "Daybrook")
 	if _, err := s.runForCaller(ctx, oldRun); err != nil {
 		t.Fatal(err)
 	}
@@ -308,6 +329,7 @@ func TestOperatingLabelIsolation(t *testing.T) {
 	}
 
 	verifyIsolation(next)
+	inspect(next, oldRun, "", "Stonewell")
 	if err := s.ensureOperating(ctx, &first); err == nil {
 		t.Fatal("old grant still accepted")
 	}
@@ -324,7 +346,7 @@ func TestOperatingLabelIsolation(t *testing.T) {
 	if hist, err := s.threadHistoryBefore(next, &auditInputs{}, thread, 10, 0, true); err != nil || len(hist) != 0 {
 		t.Fatal("old history", hist, err)
 	}
-	runner.resp.Answer = "Violetbay"
+	runner.resp.Answer = "Violetbay Daybrook"
 	fire(due.Add(5*time.Minute), 1, 0) // Rearm the threshold.
 	fire(due.Add(10*time.Minute), 4, 1)
 	second := runner.req.Operating
@@ -334,6 +356,8 @@ func TestOperatingLabelIsolation(t *testing.T) {
 	}
 	checkAnswer(msgs, "Violetbay", "Flintcrest")
 	checkAnswer(msgs, "Violetbay", "Birchhaven")
+	checkAnswer(msgs, "Daybrook", "Stonewell")
+	inspect(next, stringFromAny(msgs[1]["run_id"]), "Daybrook", "Stonewell")
 	if !live && (second.Label.Name != "West" || second.Worker().Organization.Sections["teams"][0].Description != "Violetbay" || strings.Contains(fmt.Sprint(runner.req), "Flintcrest")) {
 		t.Fatalf("stale scheduled profile %+v", second)
 	}

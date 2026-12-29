@@ -16,7 +16,7 @@ import (
 const routeDefinitions = "/api/v1/agent/definitions"
 
 type definitionCommand struct {
-	Action         string                      `json:"action" jsonschema:"enum=propose,enum=review,enum=publish,enum=reject,enum=withdraw,enum=retire,enum=check"`
+	Action         string                      `json:"action" jsonschema:"enum=suggest,enum=propose,enum=review,enum=publish,enum=reject,enum=withdraw,enum=retire,enum=check"`
 	Revision       int64                       `json:"revision"`
 	AccessRevision string                      `json:"access_revision"`
 	Team           string                      `json:"team,omitempty"`
@@ -31,12 +31,15 @@ type definitionItem struct {
 	Actions []string                   `json:"actions"`
 }
 type definitionView struct {
-	Label          string            `json:"label,omitempty"`
-	AccessRevision string            `json:"access_revision,omitempty"`
-	Revision       int64             `json:"revision"`
-	Teams          map[string]string `json:"teams"`
-	Items          []definitionItem  `json:"items"`
-	Preview        string            `json:"preview,omitempty"`
+	Suggestion     *definitionSuggestion `json:"suggestion,omitempty"`
+	CanSuggest     bool                  `json:"can_suggest,omitempty"`
+	Quality        *qualityReport        `json:"quality,omitempty"`
+	Label          string                `json:"label,omitempty"`
+	AccessRevision string                `json:"access_revision,omitempty"`
+	Revision       int64                 `json:"revision"`
+	Teams          map[string]string     `json:"teams"`
+	Items          []definitionItem      `json:"items"`
+	Preview        string                `json:"preview,omitempty"`
 }
 
 func (r definitionRecord) actions(ctx context.Context) []string {
@@ -186,6 +189,7 @@ func (s *graphjinService) changeDefinition(ctx context.Context, cardID string, b
 					return "", errDefinitionAccess
 				}
 				r.Publisher = actor
+				r.PublishedAt = s.operatingNow()
 				b.Published[key] = r
 				delete(b.Pending, key)
 			default:
@@ -240,6 +244,7 @@ func (h *HttpService) definitionsHTTP(ah auth.HandlerFunc) http.Handler {
 			return
 		}
 		var preview string
+		var draft *definitionSuggestion
 		switch r.Method {
 		case http.MethodGet:
 		case http.MethodPost:
@@ -250,8 +255,13 @@ func (h *HttpService) definitionsHTTP(ah auth.HandlerFunc) http.Handler {
 				workspaceError(w, 400, "invalid definition request")
 				return
 			}
-			preview, err = s.changeDefinition(ctx, id, &b, snap, cmd)
-			if err == nil && cmd.Action != "check" {
+			if cmd.Action == "suggest" {
+				extendDeadlineForAgent(w, s.conf())
+				draft, err = s.suggestDefinition(ctx, snap, id, b, cmd)
+			} else {
+				preview, err = s.changeDefinition(ctx, id, &b, snap, cmd)
+			}
+			if err == nil && cmd.Action != "check" && cmd.Action != "suggest" {
 				err = s.saveDefinitionBook(ctx, t.key, b)
 				if err == nil {
 					b.Revision++
@@ -259,11 +269,13 @@ func (h *HttpService) definitionsHTTP(ah auth.HandlerFunc) http.Handler {
 			}
 			if err != nil {
 				switch {
+				case errors.Is(err, errDraftUnavailable):
+					workspaceError(w, 503, err.Error())
 				case errors.Is(err, errOperatingConflict):
 					workspaceError(w, 409, "Definitions or access changed. Reload before editing.")
 				case errors.Is(err, errDefinitionAccess):
 					workspaceError(w, 403, err.Error())
-				case errors.Is(err, errDefinitionInput), errors.Is(err, errMetricEmpty), errors.Is(err, errMetricUnavailable), errors.Is(err, errMetricSyntax):
+				case errors.Is(err, errDefinitionInput), errors.Is(err, errMetricEmpty), errors.Is(err, errMetricUnavailable), errors.Is(err, errMetricSyntax), errors.Is(err, errUndefinedRatio), errors.Is(err, errDistinctLimit):
 					workspaceError(w, 400, err.Error())
 				default:
 					workspaceError(w, 400, "Could not validate or save this definition.")
@@ -276,6 +288,16 @@ func (h *HttpService) definitionsHTTP(ah auth.HandlerFunc) http.Handler {
 		}
 		v := s.definitionView(ctx, id, b, snap)
 		v.Preview = preview
+		v.Suggestion = draft
+		v.CanSuggest = id != "" && s.canDraftDefinition(ctx)
+		if r.Method == http.MethodGet && r.URL.Query().Get("quality") == "1" && id == "" {
+			report, e := s.definitionQuality(ctx, snap, b, v)
+			if e != nil {
+				workspaceError(w, 503, "catalog check unavailable")
+				return
+			}
+			v.Quality = &report
+		}
 		if !core.SourceAccessStillCurrent(ctx) {
 			workspaceError(w, 403, "access changed")
 			return

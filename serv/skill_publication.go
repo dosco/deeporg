@@ -348,7 +348,7 @@ func (d *workspaceDirectory) setArtifactPublication(ctx context.Context, tx *sql
 		return err
 	}
 	mine := owner == member.owner()
-	if mine && originalLabel != "" && originalLabel != label {
+	if mine && originalLabel != label {
 		return errSkillNotFound
 	}
 	if !mine && (!publisher || status != skillRecommended && tier != annotationTierApproved) {

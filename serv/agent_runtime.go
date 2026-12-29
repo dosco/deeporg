@@ -82,7 +82,11 @@ func (r agentCallerRunner) Run(ctx context.Context, req gjagent.Request) (gjagen
 		if err := r.service.ensureOperating(ctx, &req); err != nil {
 			return gjagent.Response{}, err
 		}
-		if resp, ok, err := r.service.applyDefinitions(ctx, &req); err != nil || ok {
+		resp, ok, err := r.service.applyDefinitions(ctx, &req)
+		if err == nil {
+			inspectOperating(ctx, req.Operating, "worker", req.Instruction)
+		}
+		if err != nil || ok {
 			return resp, err
 		}
 		ctx = context.WithValue(ctx, operatingKey{}, req.Operating)
@@ -195,7 +199,11 @@ func (r leadRunner) Run(ctx context.Context, req gjagent.Request) (gjagent.Respo
 		if err := r.service.ensureOperating(ctx, &req); err != nil {
 			return gjagent.Response{}, err
 		}
-		if resp, ok, err := r.service.applyDefinitions(ctx, &req); err != nil || ok {
+		resp, ok, err := r.service.applyDefinitions(ctx, &req)
+		if err == nil {
+			inspectOperating(ctx, req.Operating, "lead", req.Instruction)
+		}
+		if err != nil || ok {
 			return resp, err
 		}
 	}

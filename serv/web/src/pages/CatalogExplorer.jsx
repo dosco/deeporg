@@ -11,8 +11,8 @@ import { Blocks, Braces, Columns3, Database, LifeBuoy, ShieldCheck, Table2, Wayp
 import { DataErrorState, EmptyState, FilterChips, LoadingState, PageHeader, Panel, SearchField, StatusPill } from "../components/ui";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 
-const catalogQuery = (workflowsOnly) => `query CatalogExplorer {
-  items: gj_catalog(where: { kind: ${workflowsOnly ? '{ eq: "workflow" }' : '{ in: ["database", "table", "column", "relationship", "function", "query", "fragment", "capability", "system_capability", "workflow", "help"] }'} }, order_by: { kind: asc }, limit: 240) {
+const catalogQuery = (workflowsOnly, byId = false) => `query CatalogExplorer${byId ? "($id: String!)" : ""} {
+  items: gj_catalog(where: { ${byId ? "id: { eq: $id }," : ""} kind: ${workflowsOnly ? '{ eq: "workflow" }' : '{ in: ["database", "table", "column", "relationship", "function", "query", "fragment", "capability", "system_capability", "workflow", "help"] }'} }, order_by: { kind: asc }, limit: 240) {
     id kind name title summary database_name schema_name table_name column_name source source_kind risk_level confidence sensitive sensitivity enabled capability_kind details_json evidence_json examples_json safety_json edges_json graphql_query graphql_mutation updated_at
   }
 }`;
@@ -60,9 +60,15 @@ const CatalogExplorer = ({ initialKind = "all", title = "Catalog", description }
     staleTime: 60000,
   });
   const items = error ? [] : data?.data?.items || [];
-  const selected = selection?.identity === identity
-    ? items.find((item) => item.id === selection.id)
-    : null;
+  const selectedId = selection?.identity === identity && !error ? selection.id : null;
+  const localCard = items.find(item => item.id === selectedId);
+  // A quality finding may refer to a table outside the first catalog page.
+  const remote = useQuery({
+    queryKey: ["catalog-explorer", identity, "card", selectedId],
+    queryFn: () => graphqlRequest(catalogQuery(false, true), { id: selectedId }, operator.accountId),
+    enabled: Boolean(selectedId && !localCard), retry: false, staleTime: 0,
+  });
+  const selected = localCard || (selectedId && !remote.error && remote.data?.data?.items?.find(item => item.id === selectedId));
   const filtered = useMemo(() => {
     const term = search.trim().toLowerCase();
     return items.filter((item) => {
@@ -100,9 +106,10 @@ const CatalogExplorer = ({ initialKind = "all", title = "Catalog", description }
       </div>
 
       {!fixed && !error && <details onToggle={e => setReview(e.currentTarget.open)}>
-        <summary className="cursor-pointer text-sm font-medium">Review business definitions</summary>
-        {review && <div className="pt-3"><BusinessDefinitions key={identity} identity={identity} account={operator.accountId} cards={items} /></div>}
+        <summary className="cursor-pointer text-sm font-medium">Definitions and quality checks</summary>
+        {review && <div className="pt-3"><BusinessDefinitions key={identity} identity={identity} account={operator.accountId} cards={items} onSelect={id => setSelection({ id, identity })} /></div>}
       </details>}
+      {selectedId && !selected && <p role="status">{remote.isLoading ? "Loading card…" : "This card is unavailable."}</p>}
       <Panel>
         {isLoading ? (
           <LoadingState />

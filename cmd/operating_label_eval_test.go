@@ -84,6 +84,13 @@ func labelEvalRequest(base, path, token string, body any) (map[string]any, error
 
 // Both labels have identical source permissions. No difference in role or
 // catalog visibility can account for the different organization answers.
+func (m labelEvalMember) gathering() string {
+	if m.id == "planning" {
+		return "Meadowday"
+	}
+	return "Oaknight"
+}
+
 func prepareLabelEval(base, secret, company string, members []labelEvalMember, reviewer *string) error {
 	sign := func(sub, role string) (string, error) {
 		return jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.MapClaims{"sub": sub, "role": role, "roles": []string{role}, "exp": time.Now().Add(time.Hour).Unix()}).SignedString([]byte(secret))
@@ -156,7 +163,11 @@ func prepareLabelEval(base, secret, company string, members []labelEvalMember, r
 	}
 	for _, m := range members {
 		path := account + "/agent/context?label_id=" + m.id
-		_, err = labelEvalRequest(base, path, admin, map[string]any{"scope": "label", "access_revision": saved["version"], "revision": 0, "values": map[string]string{"currency_target": m.currency}})
+		settings := map[string]any{"scope": "label", "access_revision": saved["version"], "revision": 0, "values": map[string]string{"currency_target": m.currency}}
+		if reviewer != nil {
+			settings["events"] = []gjagent.CalendarEvent{{Name: m.gathering(), Kind: "Community gathering", Date: "2026-03-08", Through: "2026-03-09"}}
+		}
+		_, err = labelEvalRequest(base, path, admin, settings)
 		if err != nil {
 			return err
 		}

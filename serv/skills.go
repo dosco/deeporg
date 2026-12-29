@@ -214,7 +214,7 @@ func validateSkillText(name, description, content string) error {
 // loads a skill by name, and caps how many one owner keeps.
 func (s *graphjinService) checkSkillOwnerRules(ctx context.Context, ownerID, id, name string, creating bool) error {
 	rows, err := s.internalStoreAllRows(ctx, s.storeQuery("artifacts", "id name").
-		Where(visibleLabelRows(ctx), gql.Eq("kind", "skill"), gql.Eq("owner_id", ownerID)))
+		Where(artifactLabelRows(ctx), gql.Eq("kind", "skill"), gql.Eq("owner_id", ownerID)))
 	if err != nil {
 		return err
 	}

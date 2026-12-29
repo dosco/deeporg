@@ -165,7 +165,7 @@ func (h artifactControlPlane) dbArtifactRows(ctx context.Context) ([]map[string]
 	}
 	admin := s.identityRoleIsAdmin(ctx)
 	ctx = s.restoreLabelResolver(ctx)
-	query := s.storeQuery("artifacts", artifactStoreFields).Where(visibleLabelRows(ctx))
+	query := s.storeQuery("artifacts", artifactStoreFields).Where(artifactLabelRows(ctx))
 	owner := gql.Eq("owner_id", userID)
 	shared := gql.Eq("visibility", "account")
 	if s.workspaceDirectory != nil {
@@ -257,6 +257,9 @@ func (h artifactControlPlane) upsertArtifact(ctx context.Context, root core.Mana
 		if err != nil {
 			return nil, err
 		}
+	}
+	if root.Operation == "update" && requestedID != "" && requestedExisting == nil {
+		return nil, fmt.Errorf("artifact unavailable")
 	}
 	if requestedKind == artifactKindAnnotation || normalizeArtifactKind(stringMapValue(requestedExisting, "kind")) == artifactKindAnnotation {
 		return h.upsertAnnotation(ctx, root, requestedExisting)
@@ -445,7 +448,7 @@ func (s *graphjinService) internalArtifactStoreRow(ctx context.Context, id strin
 	if err != nil || row == nil {
 		return nil, err
 	}
-	if !labelMatches(ctx, stringMapValue(row, "label_scope")) {
+	if !artifactLabelMatches(ctx, stringMapValue(row, "label_scope")) {
 		return nil, nil
 	}
 	return row, nil

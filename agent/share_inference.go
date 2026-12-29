@@ -28,7 +28,7 @@ preserve:string "Safe work to keep in the replacement, or none."`
 
 // CheckShareInference returns a private repair brief only for a supported veto.
 func CheckShareInference(ctx context.Context, cfg Config, visible, candidate string, opts ...Option) (Response, *ShareSummaryFeedback, error) {
-	resp, fields, err := shareModelCall(ctx, cfg, shareInferenceSignature, "inference", map[string]ax.Value{
+	resp, fields, err := structuredTextCall(ctx, cfg, shareInferenceSignature, "inference", map[string]ax.Value{
 		"visible": visible, "candidate": candidate,
 	}, opts...)
 	if err != nil {

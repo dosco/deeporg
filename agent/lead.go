@@ -417,7 +417,7 @@ func (l *Lead) Run(ctx context.Context, req Request) (Response, error) {
 	if req.Operating == nil {
 		req.Operating = DefaultOperatingContext(l.now())
 	}
-	operating := req.Operating.promptFor(req.Instruction)
+	operating := req.Operating.PromptFor(req.Instruction)
 	run.grounding.Add(operating)
 	tools := append([]ax.Tool{run.askTool(ctx)}, req.Operating.tools(func(values ...any) {
 		run.mu.Lock()

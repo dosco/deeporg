@@ -314,6 +314,7 @@ func (r *threadRun) execute(ctx context.Context, runner graphjinAgentRunner, req
 		inputs.Supplied = req.Profile != nil || len(req.Memories) != 0 || len(req.PrefetchCatalogIDs) != 0 || req.Namespace != "" || req.ObservedRows != nil || req.Context != nil || req.TaskID != "" || req.ChangeAlreadyMade || agentCtx.Value(reviewAnswerKey{}) != nil || agentCtx.Value(workMetricInputKey{}) != nil
 		if op := req.Operating; op != nil {
 			inputs.Operating = op.Worker().Prompt()
+			delete(inputs.Operating, "calendar_events")
 			// Existing owner-approved disclosure can include a display name.
 			// A description or a configured label layer also carries private facts,
 			// so even explicit summary releases require the same label.
@@ -330,6 +331,7 @@ func (r *threadRun) execute(ctx context.Context, runner graphjinAgentRunner, req
 		}
 		recorder = newRunAudit(agentCtx, s.conf().storeVersion, inputs)
 		agentCtx = core.WithExecutionAudit(agentCtx, recorder.record)
+		agentCtx = context.WithValue(agentCtx, contextInspectorKey{}, recorder)
 	}
 	if r.journal != nil {
 		r.journal.audit = recorder
