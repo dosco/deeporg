@@ -7,6 +7,7 @@ import { GraphQLBlock } from "@/components/graphql/GraphQLBlock";
 import { scheduleDocumentReport, weekDays } from "../services/mission";
 import { requestDocument, watchDocument } from "../services/agent";
 import { LiveStatus, LiveNote, useLiveDocument } from "./DocumentLive";
+import { DocumentComparison } from "./DocumentComparison";
 import { DocumentSharing, accessLabel } from "./DocumentSharing";
 import { SelectNoteText } from "./DocumentSelection";
 import { DocumentAction, DocumentTable } from "./DocumentActions";
@@ -185,6 +186,7 @@ export function DocumentSheet({ target, onClose, onSelect, writable }) {
     const controller = new AbortController();
     active.current = controller;
     const { signal } = controller;
+    setComparison(null);
     setPending(command?.action || "list");
     setError("");
     try {
@@ -262,6 +264,8 @@ export function DocumentSheet({ target, onClose, onSelect, writable }) {
   const doc = view?.document;
   const frozen = Boolean(view?.capture);
   const ref = { id: doc?.id, revision: doc?.revision };
+  const alternatives = reports.filter(r => r.revision === doc?.revision && r.id !== view?.capture);
+  const compareReport = (compare) => load({...ref, action:"compare", capture:view.capture, compare}, {compare:true});
   const role = view?.access?.role || "owner";
   const owner = role === "owner";
   const canWrite = writable && (owner || role === "editor");
@@ -430,11 +434,18 @@ export function DocumentSheet({ target, onClose, onSelect, writable }) {
                   <input className={fieldStyle} type="date" value={period[key]} onChange={(e) => change({ ...period, [key]: e.target.value }, inputs)} />
                 </label>)}
               </div>}
-              {frozen ? owner && <Button size="sm" onClick={() => load({ ...ref, action: "live", period, inputs }, { compare: true })}>Compare with current data</Button> : <>
+              {frozen ? owner && <Button size="sm" onClick={() => compareReport()}>Compare with current data</Button> : <>
                 <Button size="sm" variant="outline" disabled={Boolean(invalid)} onClick={() => load({ ...ref, action: "live", period, inputs })}>Refresh</Button>
                 {owner && writable && <Button size="sm" disabled={dirty || busy || Boolean(invalid || error)} onClick={() => load({ ...ref, action: "capture", period, inputs, digest: view.snapshot.digest })}>Save report</Button>}
               </>}
+              {frozen && owner && alternatives.length > 0 &&
+                <select className={fieldStyle} aria-label="Compare with another saved report" value={comparison?.capture || ""}
+                  onChange={e => e.target.value ? compareReport({...ref,capture:e.target.value}) : setComparison(null)}>
+                  <option value="">Compare with another saved report</option>
+                  {alternatives.map(r => <option key={r.id} value={r.id}>{stamp(r.created_at)}</option>)}
+                </select>}
             </fieldset>
+            {comparison && <DocumentComparison before={view} after={comparison} disabled={busy || Boolean(error)} />}
             {owner && writable && frozen && view.canSchedule && doc.revision === view.head &&
               <ReportSchedule key={view.capture} report={{...ref, capture: view.capture}} disabled={busy || Boolean(error)} onFailure={clearAccess} />}
             {follow && <div className="flex items-center gap-3 text-xs text-muted-foreground">
@@ -463,7 +474,7 @@ export function DocumentSheet({ target, onClose, onSelect, writable }) {
               canPage={current && !invalid && !error} onFailure={clearAccess}
               onApplied={!writing && current && canWrite && !dirty && !invalid && !error && refresh}
               onInput={!frozen && !locked && ((name, value) => change(period, { ...inputs, [name]: value }))} />
-            {comparison && <div className="grid gap-4 border-t pt-4"><h3 className="font-semibold">Current data</h3><Results view={comparison} /></div>}
+            {comparison && <div className="grid gap-4 border-t pt-4"><h3 className="font-semibold">{comparison.capture ? "Compared report" : "Current data"}</h3><Results view={comparison} /></div>}
           </>}
         </div>
       </SheetContent>

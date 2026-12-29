@@ -62,7 +62,7 @@ it("renders all four blocks, freezes only reviewed results, and compares without
   await user.click(await screen.findByText("Compare with current data"));
   expect(await screen.findByText("624")).toBeInTheDocument();
   expect(screen.getByText("499")).toBeInTheDocument();
-  expect(requests.at(-1)).toEqual({ ...target, action: "live", period });
+  expect(requests.at(-1)).toEqual({ ...target, action: "compare", capture:"report" });
   expect(screen.queryByText("Edit in chat")).toBeNull();
 });
 
@@ -132,7 +132,7 @@ it("coalesces changes, labels cached views, and freezes and compares the exact i
   expect(screen.queryByRole("checkbox")).toBeNull();
   await user.click(compare);
   await screen.findByText("Current data");
-  expect(requests.at(-1)).toEqual({ action: "live", ...params });
+  expect(requests.at(-1)).toEqual({ action: "compare", ...target, capture:"report" });
 });
 
 it("aborts superseded reads and keeps invalid or failed filters from saving stale results", async () => {
@@ -229,4 +229,26 @@ it("schedules the reviewed capture without copying its private results into the 
   await user.click(screen.getByText("Save schedule"));
   expect(await screen.findByText(/still paused/)).toBeInTheDocument();
   expect(screen.queryByText(/Next report on/)).toBeNull();
+});
+
+it("compares two captures and labels partial evidence", async () => {
+  const user = userEvent.setup();
+  const commands = [];
+  vi.stubGlobal("fetch", vi.fn(async (_, options) => {
+    const cmd = JSON.parse(options.body);
+    commands.push(cmd);
+    if (cmd.action === "history") return Response.json({head:2,captures:[{id:"report",revision:2},{id:"later",revision:2},{id:"old",revision:1}]});
+    if (cmd.action === "compare") return Response.json({...view(524,true),capture:"later",changes:[
+      {block:"amount",kind:"metric",title:"Sales",changed:true,before:"499",after:"524",delta:"25"},
+      {block:"detail",kind:"table",title:"Detail",partial:true,changed:false}
+    ]});
+    return Response.json(view(499,true));
+  }));
+  render(<DocumentSheet target={{...target,capture:"report"}} onClose={vi.fn()} />);
+  const picker = await screen.findByLabelText("Compare with another saved report");
+  expect(picker.options.length).toBe(2);
+  await user.selectOptions(picker,"later");
+  expect(await screen.findByText("499 → 524 (+25)")).toBeInTheDocument();
+  expect(screen.getByText(/Only visible rows/)).toBeInTheDocument();
+  expect(commands.at(-1)).toEqual({action:"compare",...target,capture:"report",compare:{...target,capture:"later"}});
 });
