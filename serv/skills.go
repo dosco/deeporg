@@ -133,8 +133,13 @@ func (h artifactControlPlane) upsertSkill(ctx context.Context, root core.Managed
 		approvedBy, approvedAt = "", ""
 	}
 	metadata, _ := json.Marshal(map[string]string{"description": description})
+	label, scopeErr := activeLabel(ctx)
+	if scopeErr != nil {
+		return nil, scopeErr
+	}
 	input := map[string]any{
-		"id": id, "name": name, "kind": artifactKindSkill, "path": "", "source": "database",
+		"label_scope": label.key,
+		"id":          id, "name": name, "kind": artifactKindSkill, "path": "", "source": "database",
 		"visibility": visibility, "read_only": false, "account_id": accountID, "owner_id": ownerID,
 		"content": content, "content_json": nil, "metadata_json": string(metadata),
 		"content_hash": hashString(name + "\x00" + description + "\x00" + content), "status": "approved", "target_ref": "", "tier": tier,
@@ -209,7 +214,7 @@ func validateSkillText(name, description, content string) error {
 // loads a skill by name, and caps how many one owner keeps.
 func (s *graphjinService) checkSkillOwnerRules(ctx context.Context, ownerID, id, name string, creating bool) error {
 	rows, err := s.internalStoreAllRows(ctx, s.storeQuery("artifacts", "id name").
-		Where(gql.Eq("kind", "skill"), gql.Eq("owner_id", ownerID)))
+		Where(visibleLabelRows(ctx), gql.Eq("kind", "skill"), gql.Eq("owner_id", ownerID)))
 	if err != nil {
 		return err
 	}

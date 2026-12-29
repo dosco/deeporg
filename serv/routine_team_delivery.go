@@ -269,7 +269,7 @@ func (s *graphjinService) reportReadPlan(ctx context.Context, rt *runtimeSnapsho
 		len(exp.Params) != 0 || len(exp.Tables) != 1 || exp.CompiledQuery == "" {
 		return nil, ""
 	}
-	return exp, reviewKey("routine_report", version, exp.Database, mustMarshalString(exp.Tables), exp.CompiledQuery)
+	return exp, labelStorageKey(ctx, reviewKey("routine_report", version, exp.Database, mustMarshalString(exp.Tables), exp.CompiledQuery))
 }
 
 func (s *graphjinService) currentReportScope(ctx context.Context, rt *runtimeSnapshot, query string) string {

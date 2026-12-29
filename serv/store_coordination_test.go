@@ -176,7 +176,7 @@ func testStoreCoordination(t *testing.T, db *sql.DB, kind string) {
 	write(1, skillUpdate, edit...)
 	write(0, skillUpdate, edit...)
 	var owner, tier, metadata, targetRef, baseRevision string
-	read(privateSkillOwner, []any{"skill-id", "skill", "account"}, &owner, &status, &tier, &revision, &metadata, &targetRef, &baseRevision)
+	read(privateSkillOwner, []any{"skill-id", "skill", "account"}, &owner, &status, &tier, &revision, &metadata, &targetRef, &baseRevision, new(string))
 	if owner != "owner" || revision != 2 {
 		t.Fatalf("skill after edit: %q %d", owner, revision)
 	}
@@ -232,20 +232,21 @@ func testStoreCoordination(t *testing.T, db *sql.DB, kind string) {
 		lock = checkBotForMemory
 	}
 	read(lock, []any{"bot"}, &targetRef)
-	write(1, insertBotMemory, "account", "alice", "bot", "note", "private", storeNow())
-	absent(listBotMemories, "other", "alice", "bot")
-	absent(listBotMemories, "account", "bob", "bot")
-	write(0, deleteBotMemory, "account", "bob", "bot", "note")
-	read(countBotMemories, []any{"account", "alice", "bot"}, &count)
+	write(1, insertBotMemory, "account", "alice", "bot", "label-A", "note", "private", storeNow())
+	absent(listBotMemories, "account", "alice", "bot", "label-B")
+	absent(listBotMemories, "other", "alice", "bot", "label-A")
+	absent(listBotMemories, "account", "bob", "bot", "label-A")
+	write(0, deleteBotMemory, "account", "bob", "bot", "label-A", "note")
+	read(countBotMemories, []any{"account", "alice", "bot", "label-A"}, &count)
 	var note, memoryTime string
-	read(listBotMemories, []any{"account", "alice", "bot"}, &note, &content, &memoryTime)
+	read(listBotMemories, []any{"account", "alice", "bot", "label-A"}, &note, &content, &memoryTime)
 	if key != "bot" || targetRef != "bot" || count != 1 || note != "note" || content != "private" {
 		t.Fatalf("bot default and private memory: %q %q %d %q %q", key, targetRef, count, note, content)
 	}
 	write(1, deleteBotMemories, "bot")
 	write(1, deleteBotDefaults, "bot")
 	absent(getBotDefault, "key")
-	absent(listBotMemories, "account", "alice", "bot")
+	absent(listBotMemories, "account", "alice", "bot", "label-A")
 	if _, err := st.statement(privateInsertRevision).Exec(ctx, tx, now); err != nil {
 		t.Fatal(err)
 	}

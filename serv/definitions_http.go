@@ -1,0 +1,298 @@
+package serv
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"strings"
+
+	gjagent "github.com/dosco/graphjin/agent/v4"
+	"github.com/dosco/graphjin/auth/v4"
+	"github.com/dosco/graphjin/core/v4"
+)
+
+const routeDefinitions = "/api/v1/agent/definitions"
+
+type definitionCommand struct {
+	Action         string                      `json:"action" jsonschema:"enum=propose,enum=review,enum=publish,enum=reject,enum=withdraw,enum=retire,enum=check"`
+	Revision       int64                       `json:"revision"`
+	AccessRevision string                      `json:"access_revision"`
+	Team           string                      `json:"team,omitempty"`
+	Entry          *gjagent.BusinessDefinition `json:"entry,omitempty"`
+	Version        string                      `json:"version,omitempty"`
+}
+type definitionItem struct {
+	Entry   gjagent.BusinessDefinition `json:"entry"`
+	Team    string                     `json:"team"`
+	Version string                     `json:"version"`
+	State   string                     `json:"state"`
+	Actions []string                   `json:"actions"`
+}
+type definitionView struct {
+	Label          string            `json:"label,omitempty"`
+	AccessRevision string            `json:"access_revision,omitempty"`
+	Revision       int64             `json:"revision"`
+	Teams          map[string]string `json:"teams"`
+	Items          []definitionItem  `json:"items"`
+	Preview        string            `json:"preview,omitempty"`
+}
+
+func (r definitionRecord) actions(ctx context.Context) []string {
+	actor, _ := artifactUserID(ctx)
+	rights, member := workspaceTeamMembership(ctx, r.Team)
+	actions := []string{}
+	if r.Publisher != "" {
+		if member && rights.Publish {
+			actions = append(actions, "retire")
+		}
+	} else if actor == r.Author {
+		actions = append(actions, "withdraw")
+	} else if member {
+		if rights.Review && r.Reviewer == "" {
+			actions = append(actions, "review")
+		}
+		if rights.Publish && r.Reviewer != "" {
+			actions = append(actions, "publish")
+		}
+		if rights.Review || rights.Publish {
+			actions = append(actions, "reject")
+		}
+	}
+	if r.Rule != nil && (r.Publisher != "" || len(actions) > 0) {
+		actions = append(actions, "check")
+	}
+	return actions
+}
+
+func (s *graphjinService) definitionView(ctx context.Context, cardID string, b definitionBook, snap *core.CatalogSnapshot) definitionView {
+	v := definitionView{AccessRevision: workspaceScope(ctx).version, Revision: b.Revision, Teams: s.definitionTeams(ctx), Items: []definitionItem{}}
+	if t, err := activeLabel(ctx); err == nil {
+		v.Label = t.label.Name
+	}
+
+	canEdit := !s.conf().artifactSourceReadOnly() && s.nativeSystemRootAccess(ctx, artifactsRootTable, systemActionUpdate)
+	for _, entries := range []map[string]definitionRecord{b.Published, b.Pending} {
+		for _, key := range sortedDefinitionNames(entries) {
+			r := entries[key]
+			if cardID != "" && r.Entry.CardID != cardID {
+				continue
+			}
+			actions := r.actions(ctx)
+			if !canEdit {
+				if r.Publisher == "" {
+					continue
+				}
+				actions = []string{}
+				if r.Rule != nil {
+					actions = append(actions, "check")
+				}
+			}
+			if r.Publisher == "" && len(actions) == 0 {
+				continue
+			}
+			if s.bindDefinition(ctx, snap, &r) != nil {
+				continue
+			}
+			state := "proposed"
+			if r.Publisher != "" {
+				state = "published"
+			} else if r.Reviewer != "" {
+				state = "reviewed"
+			}
+			v.Items = append(v.Items, definitionItem{r.Entry, r.Team, r.Version, state, actions})
+		}
+	}
+	return v
+}
+
+// A reviewer cannot edit what they sign off. A publisher can release only
+// that same version, and an author cannot approve or publish their own work.
+func (s *graphjinService) changeDefinition(ctx context.Context, cardID string, b *definitionBook, snap *core.CatalogSnapshot, cmd definitionCommand) (string, error) {
+	actor, _ := artifactUserID(ctx)
+	if cmd.Revision != b.Revision || cmd.AccessRevision == "" || cmd.AccessRevision != workspaceScope(ctx).version {
+		return "", errOperatingConflict
+	}
+	if cmd.Action == "propose" {
+		if cmd.Entry == nil || cmd.Version != "" {
+			return "", errDefinitionAccess
+		}
+		d := *cmd.Entry
+		if metricKey(d.Name) == "" || d.Meaning == "" || d.CardID != cardID || !validDefinitionField(d.Name, 80) || !validDefinitionField(d.Meaning, 480) || !validDefinitionField(d.Grain, 160) || !validDefinitionField(d.Interpretation, 320) || !validDefinitionField(d.Unit, 50) || !validDefinitionField(d.Formula, 300) {
+			return "", errDefinitionInput
+		}
+		if _, ok := s.definitionTeams(ctx)[cmd.Team]; !ok {
+			return "", errDefinitionAccess
+		}
+		key := metricKey(d.Name)
+		if _, ok := b.Pending[key]; ok {
+			return "", errOperatingConflict
+		}
+		if current, ok := b.Published[key]; ok && (current.Team != cmd.Team || current.Entry.CardID != cardID) {
+			return "", errDefinitionAccess
+		}
+		r := definitionRecord{Entry: d, Author: actor, Team: cmd.Team, Version: taskRandomHex()}
+		if err := s.bindDefinition(ctx, snap, &r); err != nil {
+			return "", err
+		}
+		preview, err := s.checkDefinition(ctx, r)
+		if err != nil {
+			return "", err
+		}
+		b.Pending[key] = r
+		return preview, nil
+	}
+	if cmd.Entry != nil || cmd.Team != "" || cmd.Version == "" {
+		return "", errDefinitionInput
+	}
+	for _, records := range []map[string]definitionRecord{b.Pending, b.Published} {
+		for key, r := range records {
+			if r.Version != cmd.Version || r.Entry.CardID != cardID {
+				continue
+			}
+			permitted := false
+			for _, action := range r.actions(ctx) {
+				if action == cmd.Action {
+					permitted = true
+				}
+			}
+			if !permitted || cmd.Action != "check" && !s.nativeSystemRootAccess(ctx, artifactsRootTable, systemActionUpdate) {
+				return "", errDefinitionAccess
+			}
+			if cmd.Action == "reject" || cmd.Action == "withdraw" || cmd.Action == "retire" {
+				delete(records, key)
+				return "", nil
+			}
+			if err := s.bindDefinition(ctx, snap, &r); err != nil {
+				return "", err
+			}
+			preview, err := s.checkDefinition(ctx, r)
+			if err != nil {
+				return "", err
+			}
+			if cmd.Action == "check" {
+				return preview, nil
+			}
+			if !s.definitionContributorCurrent(ctx, r, r.Author, false) {
+				return "", errDefinitionAccess
+			}
+			switch cmd.Action {
+			case "review":
+				r.Reviewer = actor
+				b.Pending[key] = r
+			case "publish":
+				if !s.definitionContributorCurrent(ctx, r, r.Reviewer, true) {
+					return "", errDefinitionAccess
+				}
+				r.Publisher = actor
+				b.Published[key] = r
+				delete(b.Pending, key)
+			default:
+				return "", errDefinitionInput
+			}
+			return preview, nil
+		}
+	}
+	return "", errDefinitionAccess
+}
+
+func (s *graphjinService) definitionContributorCurrent(ctx context.Context, r definitionRecord, owner string, review bool) bool {
+	if owner == "" {
+		return false
+	}
+	who := s.ownerContext(ctx, owner, "user", workAccountID(ctx))
+	rights, member := workspaceTeamMembership(who, r.Team)
+	if who.Err() != nil || !member || review && !rights.Review || workspaceScope(who).label != workspaceScope(ctx).label || !core.SourceAccessStillCurrent(who) || !s.canReadDefinitions(who) {
+		return false
+	}
+	return s.bindDefinition(who, s.metricCatalog(who), &r) == nil
+}
+
+func (h *HttpService) definitionsHTTP(ah auth.HandlerFunc) http.Handler {
+	return apiV1Handler(h, nil, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		s := h.Load().(*graphjinService)
+		ctx := s.applyIdentityContext(r.Context())
+		w.Header().Set("Cache-Control", "private, no-store")
+		t, err := activeLabel(ctx)
+		_, user := artifactUserID(ctx)
+		if err != nil || !user || isAgentCaller(ctx) || !consoleSameOrigin(r) || !core.SourceAccessStillCurrent(ctx) {
+			workspaceError(w, 403, "definitions unavailable")
+			return
+		}
+		if !s.canReadDefinitions(ctx) || t.key == "" {
+			if r.Method == http.MethodGet {
+				writeJSONStatus(w, 200, definitionView{Items: []definitionItem{}, Teams: map[string]string{}})
+				return
+			}
+			workspaceError(w, 403, "a current access label is required")
+			return
+		}
+		id := strings.TrimSpace(r.URL.Query().Get("card_id"))
+		snap := s.metricCatalog(ctx)
+		if _, ok := s.definitionCard(ctx, snap, id); !ok && (id != "" || r.Method != http.MethodGet) {
+			workspaceError(w, 404, "catalog item unavailable")
+			return
+		}
+		b, err := s.definitionBook(ctx, t.key, -1)
+		if err != nil {
+			workspaceError(w, 503, "definitions unavailable")
+			return
+		}
+		var preview string
+		switch r.Method {
+		case http.MethodGet:
+		case http.MethodPost:
+			var cmd definitionCommand
+			dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 8192))
+			dec.DisallowUnknownFields()
+			if dec.Decode(&cmd) != nil || dec.Decode(new(any)) != io.EOF {
+				workspaceError(w, 400, "invalid definition request")
+				return
+			}
+			preview, err = s.changeDefinition(ctx, id, &b, snap, cmd)
+			if err == nil && cmd.Action != "check" {
+				err = s.saveDefinitionBook(ctx, t.key, b)
+				if err == nil {
+					b.Revision++
+				}
+			}
+			if err != nil {
+				switch {
+				case errors.Is(err, errOperatingConflict):
+					workspaceError(w, 409, "Definitions or access changed. Reload before editing.")
+				case errors.Is(err, errDefinitionAccess):
+					workspaceError(w, 403, err.Error())
+				case errors.Is(err, errDefinitionInput), errors.Is(err, errMetricEmpty), errors.Is(err, errMetricUnavailable), errors.Is(err, errMetricSyntax):
+					workspaceError(w, 400, err.Error())
+				default:
+					workspaceError(w, 400, "Could not validate or save this definition.")
+				}
+				return
+			}
+		default:
+			workspaceError(w, 405, "use GET or POST")
+			return
+		}
+		v := s.definitionView(ctx, id, b, snap)
+		v.Preview = preview
+		if !core.SourceAccessStillCurrent(ctx) {
+			workspaceError(w, 403, "access changed")
+			return
+		}
+		writeJSONStatus(w, 200, v)
+	}), ah)
+}
+
+func (s *graphjinService) definitionTeams(ctx context.Context) map[string]string {
+	teams := map[string]string{}
+	if !s.conf().artifactSourceReadOnly() && s.nativeSystemRootAccess(ctx, artifactsRootTable, systemActionInsert) {
+		for _, team := range workspaceTeams(ctx) {
+			ref := workspaceTeamPrefix + team.ID
+			if _, ok := team.Members[workspaceScope(ctx).membership]; ok && !team.Archived && team.hasReviewer && team.hasPublisher {
+				teams[ref] = team.Name
+			}
+		}
+	}
+	return teams
+}

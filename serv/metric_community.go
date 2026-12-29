@@ -68,8 +68,10 @@ func (s *graphjinService) metricThreshold() int {
 }
 
 func metricTeamScope(ctx context.Context, ns, team string) string {
-	account := workAccountID(ctx)
-	key, _ := json.Marshal([3]string{account, ns, team})
+	return labelStorageKey(ctx, metricTeamKey(ctx, ns, team))
+}
+func metricTeamKey(ctx context.Context, ns, team string) string {
+	key, _ := json.Marshal([3]string{workAccountID(ctx), ns, team})
 	return hashString(string(key))
 }
 
@@ -97,7 +99,7 @@ func (s *graphjinService) metricPublishingTeams(ctx context.Context) []string {
 	return teams
 }
 
-func (s *graphjinService) replaceMetricContributions(ctx context.Context, ns string, b metricBook) error {
+func (s *graphjinService) replaceMetricContributions(ctx context.Context, ns string, b metricBook, label string) error {
 	if b.hadShares {
 		if _, err := s.internalStoreRows(ctx, s.storeQuery("metric_contributions", "id").Where(gql.Eq("book_id", b.key)).Delete()); err != nil {
 			return err
@@ -113,7 +115,7 @@ func (s *graphjinService) replaceMetricContributions(ctx context.Context, ns str
 		}
 		for _, team := range m.Shared {
 			err := s.insertStoreRow(ctx, "metric_contributions", map[string]any{
-				"id": taskRandomHex(), "team_scope": metricTeamScope(ctx, ns, team), "book_id": b.key,
+				"id": taskRandomHex(), "team_scope": storageKeyForLabel(label, metricTeamKey(ctx, ns, team)), "book_id": b.key,
 				"term": metricKey(m.Rule.Name), "initials": m.Rule.initials(), "calculation": string(rule),
 			})
 			if err != nil {

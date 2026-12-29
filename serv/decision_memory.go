@@ -170,7 +170,7 @@ func (s *graphjinService) ruleEvidence(ctx context.Context, ns string, r ReviewR
 	}
 	out := map[string]*ruleEvidence{}
 	for _, q := range rows {
-		if q.Account != account || q.Namespace != ns || q.Route != r.Name || q.Group != r.Group ||
+		if !labelMatches(ctx, q.LabelScope) || q.Account != account || q.Namespace != ns || q.Route != r.Name || q.Group != r.Group ||
 			!reusableDecision(q) || q.RuleShare == "" || q.RuleShare != s.decisionConsent(q, r) {
 			continue
 		}

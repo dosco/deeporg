@@ -20,13 +20,14 @@ var deleteBotDefaults = mustStoreRows(gql.Rows(botDefaults).Where(gql.Match(botD
 var scopedBotMemories = gql.Rows(botMemoryCols).Where(
 	gql.Match(botMemoryCols.AccountID, "eq", gql.Param("v1")),
 	gql.Match(botMemoryCols.OwnerID, "eq", gql.Param("v2")),
-	gql.Match(botMemoryCols.BotID, "eq", gql.Param("v3")))
+	gql.Match(botMemoryCols.BotID, "eq", gql.Param("v3")),
+	gql.Match(botMemoryCols.LabelScope, "eq", gql.Param("v4")))
 var listBotMemories = mustStoreRows(scopedBotMemories.OrderBy(botMemoryCols.UpdatedAt.Desc()).Limit(100).
 	Select(botMemoryCols.ID, botMemoryCols.Content, botMemoryCols.UpdatedAt))
 var countBotMemories = mustStoreRows(scopedBotMemories.Select(rowExpression("value0", gql.Object(gql.Arg("count", "*")))))
 var insertBotMemory = mustStoreRows(insertColumns(botMemoryCols.Table, botMemoryCols.AccountID, botMemoryCols.OwnerID,
-	botMemoryCols.BotID, botMemoryCols.ID, botMemoryCols.Content, botMemoryCols.UpdatedAt))
-var deleteBotMemory = mustStoreRows(scopedBotMemories.Where(gql.Match(botMemoryCols.ID, "eq", gql.Param("v4"))).Delete())
+	botMemoryCols.BotID, botMemoryCols.LabelScope, botMemoryCols.ID, botMemoryCols.Content, botMemoryCols.UpdatedAt))
+var deleteBotMemory = mustStoreRows(scopedBotMemories.Where(gql.Match(botMemoryCols.ID, "eq", gql.Param("v5"))).Delete())
 var deleteBotMemories = mustStoreRows(gql.Rows(botMemoryCols).Where(gql.Match(botMemoryCols.BotID, "eq", gql.Param("v1"))).Delete())
 var botForMemory = gql.Rows(colArtifacts).Where(gql.Match(colArtifacts.ID, "eq", gql.Param("v1")),
 	gql.Match(colArtifacts.Kind, "eq", artifactKindAgentProfile)).Select(colArtifacts.ID)

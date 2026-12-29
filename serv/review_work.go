@@ -93,6 +93,9 @@ func watchReviewPin(row map[string]any, taskPin string) string {
 }
 
 func (s *graphjinService) reviewWorkCurrent(ctx context.Context, q humanReview) bool {
+	if !labelMatches(ctx, q.LabelScope) {
+		return false
+	}
 	if q.RoutineSetup != nil {
 		return s.watchesEnabled()
 	}

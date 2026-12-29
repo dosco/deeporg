@@ -189,8 +189,13 @@ func (h artifactControlPlane) upsertAgentProfile(ctx context.Context, root core.
 		approvedBy, approvedAt = "", ""
 	}
 	metadata, _ := json.Marshal(meta)
+	label, scopeErr := activeLabel(ctx)
+	if scopeErr != nil {
+		return nil, scopeErr
+	}
 	input := map[string]any{
-		"id": id, "name": name, "kind": artifactKindAgentProfile, "path": "", "source": "database",
+		"label_scope": label.key,
+		"id":          id, "name": name, "kind": artifactKindAgentProfile, "path": "", "source": "database",
 		"visibility": visibility, "read_only": false, "account_id": accountID, "owner_id": ownerID,
 		"content": instructions, "content_json": nil, "metadata_json": string(metadata),
 		"content_hash": hashString(name + "\x00" + instructions + "\x00" + string(metadata)), "status": "approved", "target_ref": target, "catalog_revision": base, "tier": tier,
@@ -239,11 +244,11 @@ func (s *graphjinService) visibleProfileRow(ctx context.Context, id string) (map
 	if id == "" || !ok || !s.nativeSystemRootAccess(ctx, artifactsRootTable, systemActionRead) || !core.SourceAccessStillCurrent(ctx) {
 		return nil, nil
 	}
-	row, err := s.internalArtifactStoreRow(ctx, id)
+	row, err := s.rawArtifactRow(ctx, id)
 	if err != nil || row == nil || normalizeArtifactKind(stringMapValue(row, "kind")) != artifactKindAgentProfile {
 		return nil, err
 	}
-	if stringMapValue(row, "owner_id") == ownerID && s.workspaceRowAllowed(ctx, row) {
+	if stringMapValue(row, "owner_id") == ownerID && s.workspaceRowAllowed(ctx, row) && labelMatches(ctx, stringMapValue(row, "label_scope")) {
 		return row, nil
 	}
 	visible, err := s.canReadPublishedArtifact(ctx, row)

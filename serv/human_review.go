@@ -224,6 +224,7 @@ func (s *graphjinService) prepareReviewDraft(ctx context.Context, req gjagent.Re
 // durable continuation intent commit in the same conditional statement.
 // Only the explicit projection in reviewView can leave this store.
 type humanReview struct {
+	LabelScope                                           string              `json:"label_scope,omitempty"`
 	Reviewer                                             *reviewRecipient    `json:",omitempty"`
 	RoutineSetup                                         *firstRoutineReview `json:",omitempty"`
 	RuleShare                                            string              `json:",omitempty"`
@@ -256,6 +257,9 @@ func (q *humanReview) addEvent(action, user, key string, now time.Time) {
 }
 
 func (q humanReview) owned(ctx context.Context) bool {
+	if !labelMatches(ctx, q.LabelScope) {
+		return false
+	}
 	user, ok := artifactUserID(ctx)
 	account := workAccountID(ctx)
 	if q.RoutineSetup != nil && q.RoutineSetup.LocalOwnerCreated != 0 {
@@ -265,7 +269,7 @@ func (q humanReview) owned(ctx context.Context) bool {
 	return ok && user == q.Owner && q.Account == account
 }
 func (s *graphjinService) reviewer(ctx context.Context, q humanReview) bool {
-	if q.Account != workAccountID(ctx) {
+	if q.Account != workAccountID(ctx) || !labelMatches(ctx, q.LabelScope) {
 		return false
 	}
 	if named := q.namedReviewer(); named.ID != "" {
@@ -300,6 +304,13 @@ func (s *graphjinService) persistReview(ctx context.Context, q *humanReview) err
 		return errReviewAccess
 	}
 	prev := q.Version
+	if prev == "" {
+		target, err := activeLabel(ctx)
+		if err != nil {
+			return err
+		}
+		q.LabelScope = target.key
+	}
 	q.Version = taskRandomHex()
 	doc, err := json.Marshal(q)
 	if err != nil || len(doc) > 60*1024 {

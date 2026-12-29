@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from "react";
+import BusinessDefinitions from "./BusinessDefinitions";
 import { useQuery } from "@/lib/query";
 
 import { operatorIdentityKey, useOperatorIdentity } from "../services/identity";
@@ -47,6 +48,7 @@ function KindMark({ kind, className }) {
 const CatalogExplorer = ({ initialKind = "all", title = "Catalog", description }) => {
   // A view of one kind (Workflows) shows only that kind: no kind chips or column.
   const fixed = initialKind !== "all";
+  const [review, setReview] = useState(false);
   const [kind, setKind] = useState(initialKind);
   const [search, setSearch] = useState("");
   const [selection, setSelection] = useState(null);
@@ -97,6 +99,10 @@ const CatalogExplorer = ({ initialKind = "all", title = "Catalog", description }
         {!fixed && <FilterChips label="Catalog row kind" value={kind} options={kindOptions} onChange={setKind} />}
       </div>
 
+      {!fixed && !error && <details onToggle={e => setReview(e.currentTarget.open)}>
+        <summary className="cursor-pointer text-sm font-medium">Review business definitions</summary>
+        {review && <div className="pt-3"><BusinessDefinitions key={identity} identity={identity} account={operator.accountId} cards={items} /></div>}
+      </details>}
       <Panel>
         {isLoading ? (
           <LoadingState />
@@ -121,7 +127,7 @@ const CatalogExplorer = ({ initialKind = "all", title = "Catalog", description }
       </Panel>
       <Sheet open={Boolean(selected)} onOpenChange={(open) => !open && setSelection(null)}>
         <SheetContent side="right" className="grid w-[44rem] grid-cols-1 grid-rows-[auto_minmax(0,1fr)]">
-          {selected && <CatalogInspector item={selected} />}
+          {selected && <CatalogInspector key={identity + selected.id} item={selected} cards={items} identity={identity} account={operator.accountId} />}
         </SheetContent>
       </Sheet>
     </div>
@@ -151,7 +157,7 @@ const CatalogRow = ({ item, onOpen, fixed, columns }) => {
   );
 };
 
-const CatalogInspector = ({ item }) => {
+const CatalogInspector = ({ item, cards, identity, account }) => {
   const details = parseJSON(item.details_json, {});
   const evidence = parseJSON(item.evidence_json, null);
   const examples = parseJSON(item.examples_json, []);
@@ -183,6 +189,7 @@ const CatalogInspector = ({ item }) => {
         )}
         {item.kind === "workflow" && item.name && <WorkflowLauncher key={item.name} name={item.name} />}
         {query && <div className="mt-6"><GraphQLBlock value={query} editable /></div>}
+        {["table", "column"].includes(item.kind) && <BusinessDefinitions card={item} cards={cards} identity={identity} account={account} />}
         {Object.keys(details || {}).length > 0 && <InspectorSection title="Details"><JSONBlock value={details} /></InspectorSection>}
         {hasInspectorValue(evidence) && <InspectorSection title="Evidence"><JSONBlock value={evidence} /></InspectorSection>}
         {hasInspectorValue(safety) && <InspectorSection title="Safety"><JSONBlock value={safety} /></InspectorSection>}

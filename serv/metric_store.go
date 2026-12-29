@@ -97,7 +97,7 @@ func (s *graphjinService) readMetricBook(ctx context.Context, namespace string) 
 	owner, _ := artifactUserID(ctx)
 	account := workAccountID(ctx)
 	key, _ := json.Marshal([3]string{owner, account, namespace})
-	b.key = hashString(string(key))
+	b.key = labelStorageKey(ctx, hashString(string(key)))
 	rows, err := s.internalStoreRows(ctx, s.storeQuery("personal_metrics", "version document").
 		Where(gql.Eq("id", b.key)).
 		Limit(1))
@@ -151,6 +151,12 @@ func (s *graphjinService) writeMetricBook(ctx context.Context, ns string, b metr
 // A contribution must never outlive its private revision. Commit both in one
 // transaction and check the affected row count before changing the index.
 func (s *graphjinService) commitMetricBook(ctx context.Context, db *sql.DB, dbType, ns string, b metricBook, version, doc string) error {
+	// Resolve before taking a write lock. A directory lookup can require a
+	// second connection, which is unavailable in a single-connection store.
+	target, err := activeLabel(ctx)
+	if err != nil {
+		return err
+	}
 	return storeTransaction(ctx, db, dbType, func(tx *sql.Tx) error {
 		schema := s.conf().Core.EffectiveArtifactsConfig().Schema
 		if b.version == "" {
@@ -172,7 +178,7 @@ func (s *graphjinService) commitMetricBook(ctx context.Context, db *sql.DB, dbTy
 				return errMetricConflict
 			}
 		}
-		if err := s.replaceMetricContributions(withStoreTx(ctx, tx), ns, b); err != nil {
+		if err := s.replaceMetricContributions(withStoreTx(ctx, tx), ns, b, target.key); err != nil {
 			return fmt.Errorf("update metric contributions: %w", err)
 		}
 		return nil

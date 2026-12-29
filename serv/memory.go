@@ -121,8 +121,13 @@ func (h artifactControlPlane) upsertMemory(ctx context.Context, root core.Manage
 	} else {
 		approvedBy, approvedAt = "", ""
 	}
+	label, scopeErr := activeLabel(ctx)
+	if scopeErr != nil {
+		return nil, scopeErr
+	}
 	input := map[string]any{
-		"id": id, "name": id, "kind": artifactKindMemory, "path": "", "source": "database",
+		"label_scope": label.key,
+		"id":          id, "name": id, "kind": artifactKindMemory, "path": "", "source": "database",
 		"visibility": visibility, "read_only": false, "account_id": accountID, "owner_id": ownerID,
 		"content": content, "content_json": nil, "metadata_json": nil,
 		"content_hash": hashString(content), "status": "approved", "target_ref": "", "tier": tier,

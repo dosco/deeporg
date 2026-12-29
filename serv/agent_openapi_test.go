@@ -48,6 +48,8 @@ type agentRequestDoc struct {
 
 // Each schema name a reflected Go type gets in components.schemas.
 var agentOpenAPITypeNames = map[reflect.Type]string{
+	reflect.TypeOf(definitionCommand{}):         "AgentDefinitionCommand",
+	reflect.TypeOf(definitionView{}):            "AgentDefinitionView",
 	reflect.TypeOf(operatingEdit{}):             "AgentOperatingEdit",
 	reflect.TypeOf(operatingView{}):             "AgentOperatingView",
 	reflect.TypeOf(publicationManagementView{}): "AgentBotPublication",
@@ -251,6 +253,12 @@ func agentOpenAPIPaths() map[string]any {
 		return path
 	}
 	return map[string]any{
+		routeDefinitions: map[string]any{
+			"x-graphjin-feature": "operating_context",
+			"parameters":         []any{map[string]any{"name": "card_id", "in": "query", "schema": prop("string", "Visible table or column ID. Required for edits.")}},
+			"get":                map[string]any{"operationId": "getBusinessDefinitions", "tags": agentTag, "summary": "Read published definitions and eligible proposals for the active label", "responses": map[string]any{"200": jsonResponse("Definitions", ref("AgentDefinitionView")), "403": jsonResponse("Unavailable", errorBody())}},
+			"post":               map[string]any{"operationId": "changeBusinessDefinition", "tags": agentTag, "summary": "Propose, review, publish or verify a catalog definition", "requestBody": body(ref("AgentDefinitionCommand")), "responses": map[string]any{"200": jsonResponse("Updated definitions", ref("AgentDefinitionView")), "400": jsonResponse("Invalid definition", errorBody()), "403": jsonResponse("Unavailable", errorBody()), "409": jsonResponse("Reload before editing", errorBody())}},
+		},
 		routeOperating: operating("OperatingContext", "personal settings, account settings and organization profile"),
 		setupOperating: operating("InstallationContext", "installation defaults and source measures"),
 		routeAgent: map[string]any{
@@ -784,7 +792,7 @@ func TestAgentOpenAPICoversEveryAgentRoute(t *testing.T) {
 	if err := json.Unmarshal(agentOpenAPISpec, &doc); err != nil {
 		t.Fatal(err)
 	}
-	for _, route := range []string{routeAgent, routeAgentStatus, routeOperating, setupOperating, routeAgentRuns, routeAgentProfiles, routeAgentApprovals, routeAgentFeedback, routeAgentMetrics, routeAgentDocuments, routeAgentExperience, routeNotifications, routeAgentReliability} {
+	for _, route := range []string{routeAgent, routeAgentStatus, routeDefinitions, routeOperating, setupOperating, routeAgentRuns, routeAgentProfiles, routeAgentApprovals, routeAgentFeedback, routeAgentMetrics, routeAgentDocuments, routeAgentExperience, routeNotifications, routeAgentReliability} {
 		found := false
 		for path := range doc.Paths {
 			if path == route || strings.HasPrefix(path, strings.TrimSuffix(route, "/")+"/") {
