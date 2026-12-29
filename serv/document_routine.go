@@ -52,10 +52,10 @@ func (s *graphjinService) scheduledDocument(ctx context.Context, report schedule
 		return documentView{}, errDocumentAccess
 	}
 	v, err := s.loadDocument(ctx, s.reviewNamespace(ctx), report.DocumentRef)
-	if err != nil || v.Access.Role != docOwner || v.Head != report.Revision && report.note() == "" || !v.allowsRefresh(true) {
+	if err != nil || v.Access.Role != docOwner || v.Head != report.Revision && !report.edits() || !v.allowsRefresh(true) {
 		return documentView{}, errDocumentAccess
 	}
-	if report.note() != "" {
+	if report.edits() {
 		if _, err := s.maintenanceHead(ctx, report, v); err != nil {
 			return documentView{}, err
 		}
@@ -119,7 +119,7 @@ func (r documentReportRunner) Run(ctx context.Context, req gjagent.Request) (gja
 	// thread checkpoint. The same event always points to the same capture.
 	baseline, id := r.captureIDs()
 	if saved, err := r.s.openCapture(ctx, v, id); err == nil {
-		return r.noteReceipt(ctx, reportReceipt(r.report.DocumentRef, id), saved), r.deliverCopies(ctx, v)
+		return r.updateReceipt(ctx, reportReceipt(r.report.DocumentRef, id), saved), r.deliverCopies(ctx, v)
 	} else if !errors.Is(err, errDocumentAccess) {
 		return empty, err
 	}
@@ -128,7 +128,7 @@ func (r documentReportRunner) Run(ctx context.Context, req gjagent.Request) (gja
 	template := v
 	base := template
 	var draft gjagent.WorkDocument
-	if r.report.note() != "" && template.Head != r.report.Revision {
+	if r.report.edits() && template.Head != r.report.Revision {
 		base, err = r.s.loadDocument(ctx, ns, gjagent.DocumentRef{ID: r.report.ID, Revision: template.Head})
 		if err != nil || base.Head != template.Head || base.Access.Role != docOwner || base.Access.version != template.Access.version {
 			return empty, errDocumentConflict
@@ -165,10 +165,10 @@ func (r documentReportRunner) Run(ctx context.Context, req gjagent.Request) (gja
 			if e != nil {
 				return empty, errDocumentRead
 			}
-			if r.report.note() != "" {
+			if r.report.edits() {
 				if last.Capture == "" {
 					live.Snapshot.Review.NoteStatus = "failed"
-					draft, usage = r.draftNote(ctx, base, v, live)
+					draft, usage = r.draftUpdates(ctx, base, v, live)
 				}
 			} else if last.Capture != "" && last.Snapshot.Review.Finding != "" {
 				live.Snapshot.Review.Finding = last.Snapshot.Review.Finding
@@ -187,8 +187,8 @@ func (r documentReportRunner) Run(ctx context.Context, req gjagent.Request) (gja
 			return "", errDocumentAccess
 		}
 		live.Snapshot.Checkpoint = dataCheckpoint("schedule", live)
-		if r.report.note() != "" {
-			return r.saveNote(ctx, ns, v, live, base, draft, id)
+		if r.report.edits() {
+			return r.saveUpdates(ctx, ns, v, live, base, draft, id)
 		}
 		saved, err := r.s.commitReport(ctx, ns, v, live, id)
 		return saved.Capture, err
@@ -203,12 +203,12 @@ func (r documentReportRunner) Run(ctx context.Context, req gjagent.Request) (gja
 		return done, nil
 	}
 	done.Usage = usage
-	if r.report.note() != "" {
+	if r.report.edits() {
 		saved, e := r.s.openCapture(ctx, template, receipt)
 		if e != nil {
 			return empty, e
 		}
-		done = r.noteReceipt(ctx, done, saved)
+		done = r.updateReceipt(ctx, done, saved)
 	}
 	return done, r.deliverCopies(ctx, template)
 }

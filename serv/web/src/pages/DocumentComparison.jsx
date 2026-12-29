@@ -161,12 +161,12 @@ export function ReportReview({ view, onOpen, disabled }) {
       <p className="font-medium">{decision.title || "Decision"}</p>
       <p className="whitespace-pre-wrap break-words">{decision.text}</p>
     </div>}
-    {rule.maintain && outcome==="matched" && <p>{({
-      saved:"The agent updated the selected note in a new revision.",
-      review:"The agent submitted a note for approval.",
-      unchanged:"The note already reflected this change.",
-    })[review.note_status] || "This report was saved without a note update."}</p>}
-    {rule.investigate && !rule.maintain && outcome === "matched" && <div>
+    {(rule.maintain || rule.updates?.length>0) && outcome==="matched" && <p>{({
+      saved:"The scheduled changes saved together in a new revision.",
+      review:"The scheduled changes were submitted for approval.",
+      unchanged:"The selected content was already up to date.",
+    })[review.note_status] || "The report was saved. No scheduled edits were applied."}</p>}
+    {rule.investigate && !rule.maintain && !rule.updates?.length && outcome === "matched" && <div>
       <h4 className="font-medium">Private findings</h4>
       <p className="whitespace-pre-wrap break-words">{finding || "The agent could not complete this investigation. The report is saved."}</p>
     </div>}

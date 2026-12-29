@@ -155,7 +155,7 @@ func (s *graphjinService) matchingCheckpoint(ctx context.Context, before, after 
 	if r != nil && r.NoteStatus == "failed" {
 		return none, nil
 	}
-	if r != nil && (r.Rule != q.Rule || r.Outcome != q.Outcome || documentHash(r.Change) != documentHash(q.Change) ||
+	if r != nil && (documentHash(r.Rule) != documentHash(q.Rule) || r.Outcome != q.Outcome || documentHash(r.Change) != documentHash(q.Change) ||
 		x == nil && r.Baseline != q.Baseline || r.Finding == "" && q.Finding != "") {
 		return none, nil
 	}

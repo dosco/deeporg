@@ -33,7 +33,7 @@ func runDocumentTrial(ctx context.Context, c documentCase, cfg Config, repeat, p
 	d, s, err := DraftDocument(ctx, cfg, c.goal)
 	r.Stats = s
 	r.MS = time.Since(start).Milliseconds()
-	if err == nil && (c.group == "sheets" || (c.group == "rolling" || c.group == "maintenance" || c.group == "workspace") && slices.ContainsFunc(d.Blocks, func(b DocumentBlock) bool { return b.Sheet != nil })) {
+	if err == nil && (c.group == "sheets" || (c.group == "rolling" || c.group == "maintenance" || c.group == "workspace" || c.group == "batch") && slices.ContainsFunc(d.Blocks, func(b DocumentBlock) bool { return b.Sheet != nil })) {
 		err = c.checkCalculatedSheets(ctx, d)
 	} else if err == nil {
 		err = c.check(d)
@@ -161,6 +161,7 @@ func TestLiveDocumentPaired(t *testing.T) {
 	}
 	for _, a := range arms {
 		conversation := map[string][]documentTrial{}
+		var batch, batchCreates, batchEdits []documentTrial
 		var workspace, workspaceCreates, workspaceEdits, workspaceTargeted []documentTrial
 		var maintenance, maintenanceCreates, maintenanceEdits []documentTrial
 		var rolling, rollingCreates, rollingEdits []documentTrial
@@ -177,6 +178,13 @@ func TestLiveDocumentPaired(t *testing.T) {
 				eligible = append(eligible, r)
 			}
 			switch r.Group {
+			case "batch":
+				batch = append(batch, r)
+				if r.Eligible {
+					batchEdits = append(batchEdits, r)
+				} else {
+					batchCreates = append(batchCreates, r)
+				}
 			case "workspace":
 				workspace = append(workspace, r)
 				if strings.HasPrefix(r.Case, "workspace-create-") {
@@ -265,6 +273,9 @@ func TestLiveDocumentPaired(t *testing.T) {
 		reportDocumentTrials(t, "complex-edit", edit)
 		reportDocumentTrials(t, "controls", controls)
 		reportDocumentTrials(t, "controls-eligible", filteredEdits)
+		reportDocumentTrials(t, "batch", batch)
+		reportDocumentTrials(t, "batch-create", batchCreates)
+		reportDocumentTrials(t, "batch-edit", batchEdits)
 		reportDocumentTrials(t, "workspace", workspace)
 		reportDocumentTrials(t, "workspace-create", workspaceCreates)
 		reportDocumentTrials(t, "workspace-edit", workspaceEdits)

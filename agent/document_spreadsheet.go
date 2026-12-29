@@ -100,9 +100,42 @@ var spreadsheetRequest = regexp.MustCompile(`(?i)spreadsheet|workbook|worksheet|
 
 const spreadsheetContract = `A spreadsheet is a titled block with kind spreadsheet and a nested sheet. Create example:
 {"title":"Review","put":[{"id":"plan","kind":"spreadsheet","title":"Plan","source":"s1","sheet":{"ranges":{"Sales":"sum_amount"},"cells":{"A1":"Rate","B1":0.1,"B2":"=SUM(Sales)*(1+B1)"},"formats":{"B1":"percent","B2":"currency"}}},{"id":"note","kind":"markdown","text":"Review the forecast."}]}
+When a metric and a spreadsheet are both requested, keep the metric as a separate kind metric block with source and field. A local sheet needs no source. Example with quoted text inside a formula:
+{"title":"Status","put":[{"id":"sales","kind":"metric","title":"Sales","source":"s1","field":"sum_amount"},{"id":"plan","kind":"spreadsheet","title":"Plan","sheet":{"cells":{"A1":5,"B1":"=IF(A1>0,\"Yes\",\"No\")"}}}]}
 Close the formats, sheet and block objects before the next block. Only include a note if requested.
 source is on the block. sheet.ranges maps each alphabetic name to its exact source field. Read-only columns are external to A1:Z100, referenced by name. Omit source and ranges on local-only sheets. Put only requested local text, numbers, booleans or Excel-style formulas starting with = into cells. Use A1 references and ranges. Format individual addresses only with percent, currency, number, date or integer. Supported functions include SUM, COUNT, AVERAGE, MIN, MAX, SUMIF, COUNTIF, AVERAGEIF, SUMPRODUCT, IF, IFERROR, ROUND, ROUNDUP, ROUNDDOWN, DATE and ABS. Use SUMIF for named conditional totals. Never copy query data into cells.
 Check each reference against the input's position and units. A projected value includes the base plus its change. COUNTIF counts matching rows, whereas SUMIF totals their values, including pre-aggregated counts. Guard ratios when a denominator can be zero.
 Edit example for an existing sheet with id plan:
 {"sheets":[{"id":"plan","cells":{"B1":0.15,"C3":null},"formats":{"C3":"general"}}]}
 Use one list entry per changed spreadsheet, with the existing block id. Use just changed addresses, null clears a cell, general removes formatting. Preserve untouched formulas and labels exactly. To rebind or retitle and change content together use put with the complete updated block.`
+
+// A generated formula can lose the closing quote of a final text argument
+// when nested in JSON. Restore it only if the request supplies that exact
+// quoted literal. This runs only on model output, before ordinary validation.
+func (p DocumentPatch) closeFormulaLiterals(instruction string) {
+	check := func(cells map[string]any) {
+		for address, v := range cells {
+			s, ok := v.(string)
+			if !ok || !strings.HasPrefix(s, "=") || !strings.HasSuffix(s, ")") || strings.Count(s, `"`)%2 == 0 {
+				continue
+			}
+			start := strings.LastIndexByte(s, '"')
+			end := len(strings.TrimRight(s, ")"))
+			if start < 1 || end <= start+1 || !strings.HasSuffix(strings.TrimSpace(s[:start]), ",") {
+				continue
+			}
+			literal := s[start+1 : end]
+			if strings.Contains(instruction, `"`+literal+`"`) || strings.Contains(instruction, "“"+literal+"”") {
+				cells[address] = s[:end] + `"` + s[end:]
+			}
+		}
+	}
+	for _, b := range p.Put {
+		if b.Sheet != nil {
+			check(b.Sheet.Cells)
+		}
+	}
+	for _, e := range p.Sheets {
+		check(e.Cells)
+	}
+}

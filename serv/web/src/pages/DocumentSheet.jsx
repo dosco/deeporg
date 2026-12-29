@@ -1,4 +1,5 @@
 import React from "react";
+import { ScheduledUpdates, initialUpdates, updateProblem } from "./ScheduledUpdates";
 import { DocumentWorkspace } from "./DocumentWorkspace";
 
 import { Button } from "@/components/ui/button";
@@ -521,7 +522,7 @@ export function DocumentSheet({ target, onClose, onSelect, writable, workspace =
             {owner && writable && frozen && doc.period && doc.revision === view.head &&
               <RollingReport key={view.capture} disabled={busy || Boolean(error)}
                 onSave={rolling=>load({...ref,action:"rolling",capture:view.capture,rolling})} />}
-            {owner && writable && frozen && view.canSchedule && (doc.revision === view.head || view.schedule?.rule?.maintain) &&
+            {owner && writable && frozen && view.canSchedule && (doc.revision === view.head || initialUpdates(view.schedule?.rule).length>0) &&
               <ReportSchedule policy={reportPage.maintenance} dated={!!doc.period} datedMetrics={view.datedMetrics} blocks={doc.blocks} key={view.capture + ":" + view.schedule?.version}
                 initial={view.schedule} plan={target.schedulePlan?.capture === view.capture ? target.schedulePlan : null} report={{...ref, capture: view.capture}} disabled={busy || Boolean(error)} onFailure={clearAccess} />}
             {follow && <div className="flex items-center gap-3 text-xs text-muted-foreground">
@@ -606,11 +607,15 @@ function ReportSchedule({ policy, report, blocks, disabled, onFailure, initial, 
   const [threshold,setThreshold] = React.useState(rule?.threshold || "");
   const [decision,setDecision] = React.useState(rule?.decision || "");
   const [live,setLive] = React.useState(Boolean(rule?.live));
-  const [maintain,setMaintain]=React.useState(rule?.maintain || "");
-  const eligible=notes.filter(b=>b.id!==decision && !policy?.protected?.includes(b.id));
-  const allowNote=policy?.refresh==="scheduled" && ["review","direct"].includes(policy?.edits);
+  const [updates,setUpdates]=React.useState(()=>initialUpdates(rule));
+  const allowUpdates=policy?.refresh==="scheduled" && ["review","direct"].includes(policy?.edits);
   const [investigate,setInvestigate] = React.useState(Boolean(rule?.investigate));
+  const editing=Boolean(metric && investigate && updates.length);
   const [recipients, setRecipients] = React.useState((initial?.recipients || []).join(", "));
+  // Re-enabling updates can restore a selection while the form has new
+  // recipients. Keep the recipient field editable so this can be resolved.
+  const conflict=editing && Boolean(recipients.trim());
+  const problem=editing && updateProblem(updates,blocks);
   const cron = proposal?.cron || initial?.cron || "0 9 * * *";
   const simple = /^(\d{1,2}) (\d{1,2}) \* \* (\*|1-5|[0-6])$/.exec(cron);
   const [custom, setCustom] = React.useState(cron);
@@ -629,8 +634,9 @@ function ReportSchedule({ policy, report, blocks, disabled, onFailure, initial, 
     setMessage("");
     try {
       const rule = metric ? {metric, operator, threshold:operator==="changed" ? undefined : threshold,
-        decision:decision || undefined, investigate, live:investigate && !maintain && live || undefined,
-        maintain:investigate && maintain || undefined} : undefined;
+        decision:decision || undefined, investigate, live:investigate && !editing && live || undefined,
+        ...(editing && (updates.length===1 && updates[0].cell===undefined && !initial?.rule?.updates
+          ? {maintain:updates[0].block} : {updates}))} : undefined;
       const members = recipients.split(/[,;\n]/).map(value => value.trim()).filter(Boolean);
       const watch = await scheduleDocumentReport({
         ...report, rule, rolling: rolling || undefined, expected: current?.version, recipients: members.length ? members : undefined,
@@ -657,7 +663,7 @@ function ReportSchedule({ policy, report, blocks, disabled, onFailure, initial, 
   }
   return <details open={plan ? true : undefined} className="rounded-lg border border-border p-3 text-sm">
     <summary className="cursor-pointer font-medium">Schedule this report</summary>
-    <p className="my-2">Each run keeps these filters. {rolling ? "It saves the last two completed periods using the reporting calendar in the schedule’s time zone." : "It saves a report for the same dates."} If the document changes, the next run pauses the schedule. Saving again replaces this report’s schedule.</p>
+    <p className="my-2">Each run keeps these filters. {rolling ? "It saves the last two completed periods using the reporting calendar in the schedule’s time zone." : "It saves a report for the same dates."} Edits outside this schedule pause the next run. Saving again replaces this report’s schedule.</p>
     {stale && <p role="alert">This proposal is out of date. Reopen the report from Documents to review the current schedule.</p>}
     {current?.cron && <p className="mb-2">{current.enabled ? "Active" : "Paused"} · {current.cron} · {current.timezone}</p>}
     {proposal && <p className="mb-2 font-medium">Proposed action — {action} schedule</p>}
@@ -704,35 +710,29 @@ function ReportSchedule({ policy, report, blocks, disabled, onFailure, initial, 
           <input type="number" step="any" min={operator.endsWith("_pct") ? 0 : undefined} className={fieldStyle} value={threshold} onChange={e=>setThreshold(e.target.value)}/>
         </label>}
         {notes.length>0 && <label className="grid gap-1">Decision to review
-          <select className={fieldStyle} value={decision} onChange={e=>{setDecision(e.target.value);if(e.target.value===maintain)setMaintain("");}}>
+          <select className={fieldStyle} value={decision} onChange={e=>{setDecision(e.target.value);setUpdates(updates.filter(t=>t.block!==e.target.value));}}>
             <option value="">No decision linked</option>
             {notes.map(b=><option key={b.id} value={b.id}>{b.title || b.id}</option>)}
           </select>
         </label>}
         <label className="flex w-full items-center gap-2">
           <input type="checkbox" checked={investigate} onChange={e=>setInvestigate(e.target.checked)}/>
-          Ask the agent to investigate when the condition is met
+          Ask the agent to investigate or update the document when the condition is met
         </label>
-        {investigate && !maintain && <label className="flex w-full items-center gap-2">
+        {investigate && !editing && <label className="flex w-full items-center gap-2">
           <input type="checkbox" checked={live} onChange={e=>setLive(e.target.checked)}/>
           Let the agent check current data I can access for a breakdown
         </label>}
-        {investigate && allowNote && <label className="grid w-full gap-1">When the condition is met
-          <select className={fieldStyle} value={maintain} onChange={e=>{setMaintain(e.target.value);setLive(false);}}>
-            <option value="">Keep a private finding with the report</option>
-            {eligible.map(b=><option key={b.id} value={b.id} disabled={!!recipients.trim()}>Update note · {b.title || b.id}</option>)}
-          </select>
-        </label>}
-        <p className="w-full text-xs text-muted-foreground">{investigate && maintain
-          ? "The lead compares saved figures and asks the document agent to replace this note. Keep the document private. "+(policy?.edits==="review" ? "Each change needs your approval." : "Changes are saved automatically.")
-          : "You’ll be notified when the condition is met or the check fails. Enable scheduled refreshes and agent edits under Agent maintenance to update a note in a private document."}</p>
+        {investigate && allowUpdates && <ScheduledUpdates blocks={blocks} policy={policy} decision={decision} updates={updates}
+          problem={problem} disabled={!!recipients.trim()} onChange={next=>{setUpdates(next);setLive(false);}}/>}
+        {!editing && <p className="w-full text-xs text-muted-foreground">You’ll be notified when the condition is met or the check fails. Enable scheduled refreshes and agent edits under Agent maintenance to update a private document.</p>}
       </>}
       <label className="grid w-full gap-1">Teammate emails or membership IDs
-        <input className={fieldStyle} disabled={!!(metric && investigate && maintain)} value={recipients} placeholder="Separate with commas" onChange={e => setRecipients(e.target.value)} />
+        <input className={fieldStyle} disabled={editing && !conflict} value={recipients} placeholder="Separate with commas" onChange={e => setRecipients(e.target.value)} />
       </label>
       <p className="text-xs text-muted-foreground">Each teammate gets every saved report in Inbox while they have access. Your alerts and investigations stay private. Removing a teammate also closes earlier Inbox links. Leave blank to keep reports private.</p>
       </fieldset>
-      <Button type="button" className="justify-self-start" size="sm" disabled={!(day === "custom" ? custom.trim() : time) || !zone.trim() || Boolean(metric && operator!=="changed" && (!threshold || operator.endsWith("_pct") && Number(threshold)<0))} onClick={schedule}>{saving ? "Saving…" : action ? "Confirm " + action : "Save schedule"}</Button>
+      <Button type="button" className="justify-self-start" size="sm" disabled={conflict || Boolean(problem) || !(day === "custom" ? custom.trim() : time) || !zone.trim() || Boolean(metric && operator!=="changed" && (!threshold || operator.endsWith("_pct") && Number(threshold)<0))} onClick={schedule}>{saving ? "Saving…" : action ? "Confirm " + action : "Save schedule"}</Button>
     </fieldset>
     {message && <p role="status" className="mt-2">{message}</p>}
     {error && <p role="alert" className="mt-2 text-destructive">{error}</p>}

@@ -14,7 +14,20 @@ function differences(before, after) {
     const a = index(before), b = index(after);
     add(key === "blocks" ? "Block order" : "Query order", [...a.keys()], [...b.keys()]);
     for (const id of new Set([...a.keys(), ...b.keys()])) {
-      add((key === "blocks" ? "Block " : "Query ") + id, a.get(id), b.get(id));
+      const prev = a.get(id), next = b.get(id);
+      if (prev?.sheet && next?.sheet) {
+        // Show addresses instead of entire worksheets only when every other
+        // property (including formats and range bindings) is identical.
+        const metadata = block => JSON.stringify({...block,sheet:{...block.sheet,cells:undefined}});
+        if (metadata(prev) === metadata(next)) {
+          const left = prev.sheet.cells, right = next.sheet.cells;
+          for (const cell of new Set([...Object.keys(left), ...Object.keys(right)])) {
+            add((prev.title || id) + " · " + id + "!" + cell, left[cell], right[cell]);
+          }
+          continue;
+        }
+      }
+      add((key === "blocks" ? "Block " : "Query ") + id, prev, next);
     }
   }
   return changes;

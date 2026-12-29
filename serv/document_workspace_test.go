@@ -101,19 +101,29 @@ func workspaceRun(t *testing.T, ctx context.Context, s *graphjinService, report 
 	row := mapFromAny(mapFromAny(parseJSONValue(string(result.Data)))["gj_watch"])
 	id := stringMapValue(row, "id")
 
+	// For a mixed batch first return an incomplete patch twice, then retry
+	// on exactly the same evidence. No cell may escape the failed draft.
+	retryPartial := !live && len(report.Rule.Updates) > 0 && report.Rule.Updates[0].Cell == ""
 	due := time.Now().UTC().Truncate(time.Minute)
 	tick := func(i int) gjagent.Response {
 		t.Helper()
 		if !live {
-			text := []string{"", "Order volume rose.", "Demand increased again.", "More orders arrived.", "Orders rose once again."}[i]
-			patch := jsonText(gjagent.DocumentPatch{Put: []gjagent.DocumentBlock{{ID: "intro", Kind: "markdown", Text: text}}})
+			text := []string{"Partial note.", "Order volume rose.", "Demand increased again.", "More orders arrived.", "Orders rose once again.", "More demand today."}[i]
+			put := []gjagent.DocumentBlock{{ID: "intro", Kind: "markdown", Text: text}}
+			if i > 0 && len(report.Rule.Updates) > 0 {
+				put = append(put, gjagent.DocumentBlock{ID: "follow", Kind: "markdown", Title: "Next check", Text: "Verify capacity."})
+			}
+			patch := jsonText(gjagent.DocumentPatch{Put: put})
 			model := &leadModelClient{responses: []ax.Value{
 				leadCode(`const draft=await edit_document({instruction:inputs.instruction});console.log(draft)`),
 				ax.Object("results", ax.Array(ax.Object("content", patch, "function_calls", ax.Array()))),
 				leadCode(`respond("Prepared a draft")`), leadAnswers("Draft prepared.")}}
+			if i == 0 {
+				model.responses = []ax.Value{model.responses[0], model.responses[1], model.responses[1], leadCode(`respond("Could not prepare edits")`), leadAnswers("Draft unavailable.")}
+			}
 			s.agentClientFactory = func(gjagent.Config) (ax.AIClient, error) { return model, nil }
 		}
-		if i != 3 {
+		if i != 3 && !(retryPartial && i == 1) {
 			if _, e := db.Exec("INSERT INTO orders(id,status,updated_at) VALUES(?,'open','2026-05-10')", i+20); e != nil {
 				t.Fatal(e)
 			}
@@ -141,6 +151,17 @@ func workspaceRun(t *testing.T, ctx context.Context, s *graphjinService, report 
 		t.Log(i, resp.Status, resp.Answer, gjagent.SummarizeUsage(resp.Usage))
 		return resp
 	}
+	if retryPartial {
+		resp := tick(0)
+		v, err := s.loadDocument(ctx, "", gjagent.DocumentRef{ID: report.ID})
+		if err != nil || v.Head != report.Revision || resp.Approval != nil {
+			t.Fatal("partial batch committed", err, resp.Status)
+		}
+		saved, err := s.openCapture(ctx, v, stringMapValue(mapFromAny(resp.Evidence), "document_capture"))
+		if err != nil || saved.Snapshot.Review == nil || saved.Snapshot.Review.NoteStatus != "failed" {
+			t.Fatal("failed draft lost its report", err)
+		}
+	}
 	for i := 1; i <= 2; i++ {
 		resp := tick(i)
 		if mode == "review" {
@@ -156,8 +177,11 @@ func workspaceRun(t *testing.T, ctx context.Context, s *graphjinService, report 
 			}
 		}
 		v, e := s.loadDocument(ctx, "", gjagent.DocumentRef{ID: report.ID})
-		if e != nil || v.Head != report.Revision+int64(i) || v.checkpoint.Routine == "" || v.checkpoint.Evidence != stringMapValue(mapFromAny(resp.Evidence), "document_capture") || !strings.Contains(v.Document.Blocks[0].Text, fmt.Sprintf("→ %d", i)) {
+		if e != nil || v.Head != report.Revision+int64(i) || v.checkpoint.Routine == "" || v.checkpoint.Evidence != stringMapValue(mapFromAny(resp.Evidence), "document_capture") || len(report.Rule.Updates) == 0 && !strings.Contains(v.Document.Blocks[0].Text, fmt.Sprintf("→ %d", i)) {
 			t.Fatal("unexpected head", v.Head, e, v.checkpoint, v.Document.Blocks[0].Text)
+		}
+		if len(report.Rule.Updates) > 0 {
+			assertBatchRevision(t, v, report, i, resp)
 		}
 		if _, e = s.scheduledDocument(ctx, report); e != nil {
 			t.Fatal("schedule lost its own successor", e)
@@ -182,6 +206,19 @@ func workspaceRun(t *testing.T, ctx context.Context, s *graphjinService, report 
 			}
 			if _, e := s.documentCommand(ctx, "", documentCommand{Action: "proposal", DocumentRef: gjagent.DocumentRef{ID: report.ID, Revision: report.Revision + 2}, ApprovalID: pending.ID}); e != nil {
 				t.Fatal("preview latest proposal", e)
+			}
+			if len(report.Rule.Updates) > 0 {
+				older := pending
+				pending = tick(5).Approval
+				if pending == nil || pending.ID == older.ID {
+					t.Fatal("missing new proposal")
+				}
+				if _, e := s.decideApproval(ctx, older.ID, "approve", older.Hash); e == nil {
+					t.Fatal("new evidence did not invalidate the previous proposal")
+				}
+				if _, e := s.documentCommand(ctx, "", documentCommand{Action: "proposal", DocumentRef: gjagent.DocumentRef{ID: report.ID, Revision: report.Revision + 2}, ApprovalID: pending.ID}); e != nil {
+					t.Fatal("new proposal should remain available", e)
+				}
 			}
 			watch, e := s.internalWatchStoreRow(ctx, id)
 			if e != nil {

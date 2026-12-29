@@ -11,13 +11,14 @@ import (
 // The watch contains coordinates and an explicit predicate, never the
 // decision prose or the figures in a report. A rolling run pins its own baseline.
 type reportRule struct {
-	Maintain    string `json:"maintain,omitempty"`
-	Metric      string `json:"metric"`
-	Operator    string `json:"operator"`
-	Threshold   string `json:"threshold,omitempty"`
-	Decision    string `json:"decision,omitempty"`
-	Investigate bool   `json:"investigate,omitempty"`
-	Live        bool   `json:"live,omitempty"`
+	Updates     []reportUpdate `json:"updates,omitempty"`
+	Maintain    string         `json:"maintain,omitempty"`
+	Metric      string         `json:"metric"`
+	Operator    string         `json:"operator"`
+	Threshold   string         `json:"threshold,omitempty"`
+	Decision    string         `json:"decision,omitempty"`
+	Investigate bool           `json:"investigate,omitempty"`
+	Live        bool           `json:"live,omitempty"`
 }
 
 // Stored with the new capture only. Sharing a report does not share the
@@ -34,7 +35,7 @@ type reportReview struct {
 
 func (r reportRule) valid(d gjagent.WorkDocument) bool {
 	metric, ok := reportBlock(d, r.Metric)
-	if !ok || metric.Kind != "metric" || r.Live && (!r.Investigate || r.Maintain != "") {
+	if !ok || metric.Kind != "metric" || r.Live && (!r.Investigate || r.Maintain != "" || len(r.Updates) > 0) {
 		return false
 	}
 	switch r.Operator {
