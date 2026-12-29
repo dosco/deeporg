@@ -4,6 +4,8 @@ Use **Setup → Skills and connectors** to manage installation definitions. Use 
 
 **Library** shows who manages each item, who can use it, which bots receive it and which connection it uses. Open an item to inspect its instructions or its provider and tool settings. **Add** creates a skill or connector. **Review** shows pending recommendations to account admins.
 
+Open **Bots → Effective access** to see what you can use in a new web chat. Choose the default lead or a custom bot, or open **Effective access** from a bot’s details. Switching the preview leaves your default bot unchanged. Each row shows who manages the item and which bots receive it. For connectors you can see who connects and how many tools are selected. The preview checks saved settings without contacting the provider, so it cannot confirm that a sign-in still works. If the bot references a removed or restricted item, its name stays hidden.
+
 For example, an account admin can add a support handbook skill for all custom bots, then add a ticket search connector for selected bots. In the bot editor, select the connector for the support bot. Each support agent connects their own ticket account and chooses the read tools to allow. The handbook is available to other custom bots. Ticket search stays with the selected bots.
 
 ## Who controls an extension

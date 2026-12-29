@@ -52,6 +52,10 @@ var agentOpenAPITypeNames = map[reflect.Type]string{
 	reflect.TypeOf(definitionView{}):     "AgentDefinitionView",
 	reflect.TypeOf(operatingEdit{}):      "AgentOperatingEdit",
 	reflect.TypeOf(operatingView{}):      "AgentOperatingView",
+	reflect.TypeOf(effectiveAccess{}):    "AgentEffectiveAccess",
+	reflect.TypeOf(accessItem{}):         "AgentAccessItem",
+	reflect.TypeOf(legacyView{}):         "AgentLegacyView",
+	reflect.TypeOf(legacyEdit{}):         "AgentLegacyEdit",
 	reflect.TypeOf(extensionCommand{}):   "AgentExtensionCommand",
 	reflect.TypeOf(extensionDirectory{}): "AgentExtensionDirectory",
 	reflect.TypeOf(extensionView{}):      "AgentExtensionView",
@@ -265,11 +269,16 @@ func agentOpenAPIPaths() map[string]any {
 		return path
 	}
 	return map[string]any{
+		routeLegacyContext: map[string]any{
+			"x-graphjin-feature": "operating_context",
+			"get":                map[string]any{"operationId": "getLegacyContext", "tags": agentTag, "summary": "List private unclassified items owned by the active membership", "responses": map[string]any{"200": jsonResponse("Inventory", ref("AgentLegacyView")), "403": jsonResponse("Unavailable", errorBody())}},
+			"post":               map[string]any{"operationId": "classifyLegacyContext", "tags": agentTag, "summary": "Assign one private item to the current label", "requestBody": body(ref("AgentLegacyEdit")), "responses": map[string]any{"200": jsonResponse("Remaining inventory", ref("AgentLegacyView")), "403": jsonResponse("Unavailable", errorBody()), "409": jsonResponse("Conflict", errorBody())}},
+		},
 		routeDefinitions: map[string]any{
 			"x-graphjin-feature": "operating_context",
-			"parameters":         []any{map[string]any{"name": "card_id", "in": "query", "schema": prop("string", "Visible table or column ID. Required for edits.")}},
+			"parameters":         []any{map[string]any{"name": "card_id", "in": "query", "schema": prop("string", "Visible table or column ID. Required for edits.")}, map[string]any{"name": "quality", "in": "query", "schema": prop("string", "Use 1 without a card ID to check visible catalog definitions.")}},
 			"get":                map[string]any{"operationId": "getBusinessDefinitions", "tags": agentTag, "summary": "Read published definitions and eligible proposals for the active label", "responses": map[string]any{"200": jsonResponse("Definitions", ref("AgentDefinitionView")), "403": jsonResponse("Unavailable", errorBody())}},
-			"post":               map[string]any{"operationId": "changeBusinessDefinition", "tags": agentTag, "summary": "Propose, review, publish or verify a catalog definition", "requestBody": body(ref("AgentDefinitionCommand")), "responses": map[string]any{"200": jsonResponse("Updated definitions", ref("AgentDefinitionView")), "400": jsonResponse("Invalid definition", errorBody()), "403": jsonResponse("Unavailable", errorBody()), "409": jsonResponse("Reload before editing", errorBody())}},
+			"post":               map[string]any{"operationId": "changeBusinessDefinition", "tags": agentTag, "summary": "Draft, propose, review, publish or verify a catalog definition", "requestBody": body(ref("AgentDefinitionCommand")), "responses": map[string]any{"200": jsonResponse("Updated definitions", ref("AgentDefinitionView")), "400": jsonResponse("Invalid definition", errorBody()), "403": jsonResponse("Unavailable", errorBody()), "409": jsonResponse("Reload before editing", errorBody())}},
 		},
 		routeOperating:                     operating("OperatingContext", "personal settings, account settings and organization profile"),
 		setupOperating:                     operating("InstallationContext", "installation defaults and source measures"),
@@ -399,6 +408,19 @@ func agentOpenAPIPaths() map[string]any {
 					"204": map[string]any{"description": "Publication changed."},
 					"409": jsonResponse("Revision or audience changed.", errorBody()),
 					"422": jsonResponse("Invalid audience or missing pinned skill.", errorBody()),
+				},
+			},
+		},
+		routeAgentProfiles + "/{profile_id}/access": map[string]any{
+			"x-graphjin-feature": "profiles",
+			"get": map[string]any{
+				"operationId": "getBotAccess", "tags": agentTag, "summary": "Preview your skills and connections in a web chat. Use default for the lead without a bot.", "parameters": botID,
+				"responses": map[string]any{
+					"200": jsonResponse("Effective access for the current member.", ref("AgentEffectiveAccess")),
+					"403": jsonResponse("Access unavailable.", errorBody()),
+					"404": jsonResponse("Bot unavailable.", errorBody()),
+					"409": jsonResponse("Pinned skill unavailable.", errorBody()),
+					"503": jsonResponse("Could not load access settings.", errorBody()),
 				},
 			},
 		},
@@ -806,7 +828,7 @@ func TestAgentOpenAPICoversEveryAgentRoute(t *testing.T) {
 	if err := json.Unmarshal(agentOpenAPISpec, &doc); err != nil {
 		t.Fatal(err)
 	}
-	for _, route := range []string{routeAgent, routeAgentStatus, routeDefinitions, routeOperating, setupOperating, routeAgentRuns, routeAgentProfiles, routeAgentApprovals, routeAgentFeedback, routeAgentMetrics, routeAgentDocuments, routeAgentExperience, routeNotifications, routeAgentReliability} {
+	for _, route := range []string{routeAgent, routeAgentStatus, routeLegacyContext, routeDefinitions, routeOperating, setupOperating, routeAgentRuns, routeAgentProfiles, routeAgentApprovals, routeAgentFeedback, routeAgentMetrics, routeAgentDocuments, routeAgentExperience, routeNotifications, routeAgentReliability} {
 		found := false
 		for path := range doc.Paths {
 			if path == route || strings.HasPrefix(path, strings.TrimSuffix(route, "/")+"/") {

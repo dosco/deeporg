@@ -350,7 +350,7 @@ func (s *graphjinService) appendAnnotationNotices(ctx context.Context, resp *gja
 		return
 	}
 	rows, err := s.internalStoreAllRows(ctx, s.storeQuery("artifacts", artifactStoreFields).
-		Where(visibleLabelRows(ctx), gql.Eq("kind", "annotation"), gql.Eq("tier", "observed"), gql.Eq("owner_id", ownerID)))
+		Where(artifactLabelRows(ctx), gql.Eq("kind", "annotation"), gql.Eq("tier", "observed"), gql.Eq("owner_id", ownerID)))
 	if err != nil || len(rows) == 0 {
 		return
 	}
@@ -419,6 +419,10 @@ func (i *semanticCatalogIndex) semanticCatalogRevision(ctx context.Context, snap
 }
 
 func semanticAnnotationVisible(ctx context.Context, documentAccountRef string) bool {
+	// The shared semantic index contains only unclassified annotations.
+	if !artifactLabelMatches(ctx, "") {
+		return false
+	}
 	documentAccountRef = strings.TrimSpace(documentAccountRef)
 	if documentAccountRef == "" {
 		return true

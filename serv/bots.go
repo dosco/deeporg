@@ -28,7 +28,7 @@ func (s *graphjinService) canReadPublishedArtifact(ctx context.Context, row map[
 	}
 	if stringMapValue(row, "visibility") == "account" {
 		account := workAccountID(ctx)
-		return account != "" && account == stringMapValue(row, "account_id") && labelMatches(ctx, stringMapValue(row, "label_scope")), nil
+		return account != "" && account == stringMapValue(row, "account_id") && artifactLabelMatches(ctx, stringMapValue(row, "label_scope")), nil
 	}
 	visible, err := s.visibleArtifactPublications(ctx)
 	grant, ok := visible[stringMapValue(row, "id")]
@@ -58,7 +58,7 @@ func (s *graphjinService) profileSkills(ctx context.Context, ids []string, publi
 		if publishedBot && stringMapValue(row, "tier") != annotationTierApproved {
 			return nil, errProfileSkillUnavailable
 		}
-		if stringMapValue(row, "owner_id") != owner || !s.workspaceRowAllowed(ctx, row) || !labelMatches(ctx, stringMapValue(row, "label_scope")) {
+		if stringMapValue(row, "owner_id") != owner || !s.workspaceRowAllowed(ctx, row) || !artifactLabelMatches(ctx, stringMapValue(row, "label_scope")) {
 			visible, err := s.canReadPublishedArtifact(ctx, row)
 			if err != nil {
 				return nil, err

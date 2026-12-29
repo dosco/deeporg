@@ -699,6 +699,9 @@ func TestCatalogSnapshotForContextReusesSnapshotUntilInputsChange(t *testing.T) 
 	svc := newArtifactOverlayTestService(t, map[string]string{
 		"/queries/global_query.gql": `query global_query { users { id } }`,
 	})
+	// The initial artifact revision deliberately clears the catalog cache.
+	// Let the startup refresh run before measuring reuse across two reads.
+	waitForArtifactProjectionRefreshes(t, svc, 1)
 	ctx := artifactUserCtx("user_1")
 	first, err := svc.catalogSnapshotForContext(ctx)
 	if err != nil {

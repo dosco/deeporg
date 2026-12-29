@@ -54,6 +54,7 @@ import { ChatTeamChoices } from "./TeamMetrics";
 import { selectionLabel } from "./DocumentSelection";
 import { DocumentSheet } from "./DocumentSheet";
 import { AnswerDisplays } from "./AnswerDisplay";
+import { ContextInspector } from "./ContextTools";
 import { ApprovalCard } from "@/components/ApprovalCard";
 
 const initialMessages = [];
@@ -968,6 +969,7 @@ function messagesFromThread(thread) {
   }));
 }
 
+
 function RunSources({ threadID, runID }) {
   const identityKey = operatorIdentityKey(useOperatorIdentity());
   const { data, isPending, isError, refetch } = useQuery({
@@ -994,6 +996,7 @@ function RunSources({ threadID, runID }) {
       {audit.coverage === "partial" && <p role="status" className="text-muted-foreground">Some source details are unavailable.</p>}
       {audit.coverage === "complete" && audit.queries.length === 0 && <p>No new queries ran during this turn.</p>}
       {history && <p className="text-muted-foreground">The agent received earlier messages from this thread.</p>}
+      <ContextInspector audit={audit} />
       {audit.inputs?.operating?.reporting && <p className="text-muted-foreground">
         Reporting calendar · {audit.inputs.operating.reporting.local} · {audit.inputs.operating.reporting.zone} · Week starts {audit.inputs.operating.reporting.week_start}
         {audit.inputs.operating.reporting.currency_target && " · Reporting target " + audit.inputs.operating.reporting.currency_target}

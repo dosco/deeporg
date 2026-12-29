@@ -937,6 +937,11 @@ async function runAccountAccessEval() {
     members: { [otherReviewer]: { review: true, publish: true } } }] });
   assert.deepEqual((await readReview(scoped(reviewer, initialAccount.id), sent.id)).gj_review, [],
     "The same team ID and a reviewer grant in another account cannot expose this review.");
+  assert.deepEqual((await readReview(reviewer, sent.id)).gj_review, [],
+    "Team review rights cannot expose another label's review.");
+  const matched = await save(admin, { ...assigned, assignments: {
+    ...assigned.assignments, [emid]: paidLabel.id, [omid]: paidLabel.id,
+  } }, 200, "Match the reviewer and observer to the requester's paid invoices label");
   const [incoming] = (await readReview(reviewer, sent.id)).gj_review;
   assert(incoming?.actions.includes("answer"));
   assert.equal(incoming.detail.route_label, "Billing");
@@ -951,7 +956,7 @@ async function runAccountAccessEval() {
   console.log("Luna calculated the expected result. Jev suggested approval in the existing Inbox, and the designated team reviewer made the decision.");
 
   console.log("The access batch committed membership, label, and team changes with one attributed audit entry. An invalid batch left no changes.");
-  const noReviewer = await save(admin, { ...assigned, teams: [{ ...assigned.teams[0], members: { [omid]: { review: true }, [emid]: {} } }] });
+  const noReviewer = await save(admin, { ...matched, teams: [{ ...matched.teams[0], members: { [omid]: { review: true }, [emid]: {} } }] });
   assert(!(await latest(sent.id)).actions.includes("schedule_routine"), "A revoked reviewer's pending authority must not enable scheduling.");
   await mutate(owner, ready, "schedule_routine", {}, true);
   const beforeNarrowing = (await call(casey, "console/bootstrap")).scope.access_revision;

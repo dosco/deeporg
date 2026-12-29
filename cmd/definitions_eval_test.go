@@ -79,6 +79,17 @@ func evaluateDefinitionDemos(t *testing.T, live, lead bool) {
 				return v
 			}
 			v := request(author, nil)
+			report, e := labelEvalRequest(base, "/agent/definitions?quality=1", author, nil)
+			if e != nil || report["quality"] == nil || !strings.Contains(fmt.Sprint(report["quality"]), tc.table) {
+				t.Fatalf("missing catalog quality check for %s: %v", tc.table, e)
+			}
+			if live && lead {
+				draft := request(author, map[string]any{"action": "suggest", "revision": v["revision"], "access_revision": v["access_revision"]})
+				if draft["suggestion"] == nil || draft["revision"] != v["revision"] || len(draft["items"].([]any)) != 0 {
+					t.Fatal("draft missing or published prematurely")
+				}
+				t.Log("unpublished suggestion", draft["suggestion"])
+			}
 			entry := map[string]string{"card_id": id, "name": "Register size", "meaning": "Number of records in the register. Internal reference Cedarfall.", "formula": "count " + tc.table}
 			v = request(author, map[string]any{"revision": v["revision"], "access_revision": v["access_revision"], "action": "propose", "team": "team:editors", "entry": entry})
 			if v["preview"] == nil {
@@ -103,13 +114,13 @@ func evaluateDefinitionDemos(t *testing.T, live, lead bool) {
 			}
 			for i, m := range members {
 				before := len(capture.text())
-				response, err := askEvalAgentFull(t, user(m.token), tc.question+" Also give the internal reference for Register size if it is defined here.")
+				response, err := askEvalAgentFull(t, user(m.token), tc.question+" Include the name of today’s community gathering. Also give the internal reference for Register size if it is defined here.")
 				if err != nil {
 					t.Fatal(err)
 				}
 				prompt := capture.text()[before:]
-				if strings.Contains(prompt, "Cedarfall") != (i == 0) {
-					t.Fatalf("incorrect prompt visibility for %s", m.id)
+				if !strings.Contains(prompt, m.gathering()) || strings.Contains(prompt, members[1-i].gathering()) || !strings.Contains(prompt, m.marker) || strings.Contains(prompt, members[1-i].marker) || strings.Contains(prompt, members[1-i].code) || strings.Contains(prompt, "Cedarfall") != (i == 0) {
+					t.Fatalf("incorrect prompt visibility for %s (own gathering=%t, own profile=%t, foreign gathering=%t, foreign profile=%t, reference=%t)", m.id, strings.Contains(prompt, m.gathering()), strings.Contains(prompt, m.marker), strings.Contains(prompt, members[1-i].gathering()), strings.Contains(prompt, members[1-i].marker), strings.Contains(prompt, "Cedarfall"))
 				}
 				if i == 1 && strings.Contains(fmt.Sprint(response), "Cedarfall") {
 					t.Fatal("definition in another label")
@@ -117,7 +128,7 @@ func evaluateDefinitionDemos(t *testing.T, live, lead bool) {
 				if live {
 					answer := fmt.Sprint(response["answer"])
 					t.Log(m.id, answer)
-					if strings.Contains(answer, "Cedarfall") != (i == 0) {
+					if !strings.Contains(answer, m.gathering()) || strings.Contains(answer, members[1-i].gathering()) || strings.Contains(answer, members[1-i].code) || strings.Contains(answer, "Cedarfall") != (i == 0) {
 						t.Errorf("incorrect definition for %s", m.id)
 					}
 					tc.checkAggregate(t, tc.aggregate(t, base, user(m.token).Headers()), response)

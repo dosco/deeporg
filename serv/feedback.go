@@ -222,7 +222,7 @@ func (s *graphjinService) listFeedback(ctx context.Context) ([]map[string]any, e
 	}
 	admin := s.identityRoleIsAdmin(ctx)
 	accountID := workAccountID(ctx)
-	query := s.storeQuery("artifacts", artifactStoreFields).Where(visibleLabelRows(ctx), gql.Eq("kind", "feedback"))
+	query := s.storeQuery("artifacts", artifactStoreFields).Where(artifactLabelRows(ctx), gql.Eq("kind", "feedback"))
 	if !admin {
 		query = query.Where(workOwnerScope(ctx, ownerID))
 	}

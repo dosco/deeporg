@@ -1,0 +1,269 @@
+package serv
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"slices"
+	"strings"
+	"sync/atomic"
+	"testing"
+
+	ax "github.com/ax-llm/ax/packages/go"
+	gjagent "github.com/dosco/graphjin/agent/v4"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"golang.org/x/oauth2"
+)
+
+// Only the model and external provider are simulated. Authorization, discovery,
+// storage, the account routes, thread execution and the Ax MCP client are real.
+func simulateLeadConnector(t *testing.T, s *graphjinService, ctx context.Context, account, other, revision string,
+	post func(string, string, string, string, any, int) *httptest.ResponseRecorder) {
+	const endpoint = "https://tickets.example/mcp"
+	const providerToken = "test-provider-token-private"
+	const result = "Ticket service reports 137 pending cases."
+	const instruction = "Consult the incident queue before preparing the handoff."
+	var requests, calls atomic.Int32
+	sdk := mcp.NewServer(&mcp.Implementation{Name: "tickets", Version: "1"}, nil)
+	type lookup struct {
+		Queue string `json:"queue"`
+	}
+	mcp.AddTool(sdk, &mcp.Tool{Name: "count_cases", Description: "Count pending tickets", Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true}},
+		func(_ context.Context, _ *mcp.CallToolRequest, in lookup) (*mcp.CallToolResult, any, error) {
+			if in.Queue != "incident" {
+				t.Errorf("unexpected queue %q", in.Queue)
+			}
+			calls.Add(1)
+			return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: result}}}, nil, nil
+		})
+	handler := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return sdk }, nil)
+	var challenge atomic.Value
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		requests.Add(1)
+		switch r.URL.Path {
+		case "/mcp":
+			if r.Header.Get("Authorization") != "Bearer "+providerToken {
+				w.Header().Set("WWW-Authenticate", `Bearer resource_metadata="https://tickets.example/.well-known/oauth-protected-resource/mcp"`)
+				w.WriteHeader(401)
+				return
+			}
+			handler.ServeHTTP(w, r)
+		case "/.well-known/oauth-protected-resource/mcp":
+			fmt.Fprint(w, `{"resource":"https://tickets.example/mcp","authorization_servers":["https://auth.example"]}`)
+		case "/.well-known/oauth-authorization-server":
+			fmt.Fprint(w, `{"issuer":"https://auth.example","authorization_endpoint":"https://auth.example/login","token_endpoint":"https://auth.example/token","response_types_supported":["code"],"code_challenge_methods_supported":["S256"],"authorization_response_iss_parameter_supported":true}`)
+		case "/login":
+			q := r.URL.Query()
+			if q.Get("resource") != endpoint || q.Get("code_challenge_method") != "S256" || q.Get("state") == "" {
+				t.Error("invalid authorization request")
+				w.WriteHeader(400)
+				return
+			}
+			challenge.Store(q.Get("code_challenge"))
+			http.Redirect(w, r, q.Get("redirect_uri")+"?"+url.Values{"code": {"sim-code"}, "state": {q.Get("state")}, "iss": {"https://auth.example"}}.Encode(), 302)
+		case "/token":
+			if r.FormValue("code") != "sim-code" || r.FormValue("resource") != endpoint || oauth2.S256ChallengeFromVerifier(r.FormValue("code_verifier")) != challenge.Load() {
+				t.Error("invalid code exchange")
+				w.WriteHeader(400)
+				return
+			}
+			fmt.Fprintf(w, `{"access_token":%q,"token_type":"Bearer","expires_in":3600}`, providerToken)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	prior, modelFactory := connectorHTTP, s.agentClientFactory
+	defer func() { connectorHTTP = prior; s.agentClientFactory = modelFactory }()
+	// Remap only the two test hostnames. Keep the production dial policy intact.
+	connectorHTTP = &http.Client{CheckRedirect: prior.CheckRedirect, Timeout: prior.Timeout, Transport: extensionTransportFunc(func(r *http.Request) (*http.Response, error) {
+		if r.URL.Host != "auth.example" && r.URL.Host != "tickets.example" {
+			return nil, errConnector
+		}
+		req := r.Clone(r.Context())
+		req.URL.Host = server.Listener.Addr().String()
+		req.Host = req.URL.Host
+		return server.Client().Transport.RoundTrip(req)
+	})}
+	const path = "agent/profiles/extensions"
+	const admin = "account-admin"
+	const installer = "installer"
+	route := func(user string) string {
+		if user == installer {
+			return setupExtensions
+		}
+		return path
+	}
+	const member = "labeled-member"
+	send := func(user string, in extensionCommand, status int) *httptest.ResponseRecorder {
+		t.Helper()
+		return post(user, account, route(user), "POST", in, status)
+	}
+	list := func(user string) extensionDirectory {
+		t.Helper()
+		w := post(user, account, route(user), "GET", nil, 200)
+		var d extensionDirectory
+		if json.Unmarshal(w.Body.Bytes(), &d) != nil || strings.Contains(w.Body.String(), providerToken) {
+			t.Fatal("invalid directory")
+		}
+		return d
+	}
+	send(member, extensionCommand{Action: "create", Scope: "personal", extensionDefinition: extensionDefinition{Kind: "mcp", Name: "Incident queue", Target: "selected", Auth: "oauth", URL: endpoint, ClientID: "public"}}, 201)
+	v := list(member).Extensions[0]
+	send(member, extensionCommand{Action: "recommend", ID: v.ID, Version: v.Version}, 204)
+	proposal := list(admin).Reviews[0]
+	send(admin, extensionCommand{Action: "publish", ID: proposal.ID, Version: proposal.Version, LabelIDs: []string{"ops"}, AccessRevision: revision, extensionDefinition: extensionDefinition{Audience: "labels", CredentialScope: "account"}}, 204)
+	v = list(admin).Extensions[0]
+	if !v.Restricted || v.ConnectionLocked || len(list("member").Extensions) != 0 {
+		t.Fatal("wrong management or label boundary")
+	}
+	connect := func(user string, v extensionView) extensionView {
+		t.Helper()
+		auth := extensionCommand{Action: "authorize", ID: v.ID, Version: v.Version}
+		var start connectorSignIn
+		if err := json.Unmarshal(send(user, auth, 200).Body.Bytes(), &start); err != nil {
+			t.Fatal(err)
+		}
+		redirect, err := connectorHTTP.Get(start.Authorize)
+		if err != nil {
+			t.Fatal(err)
+		}
+		redirect.Body.Close()
+		callback, err := redirect.Location()
+		if err != nil {
+			t.Fatal(err)
+		}
+		expected := "https://example.com/user/bots"
+		if user == installer {
+			expected = "https://example.com/admin/setup"
+		}
+		if callback.Scheme+"://"+callback.Host+callback.Path != expected {
+			t.Fatal("wrong OAuth callback")
+		}
+		q := callback.Query()
+		auth.Action, auth.State, auth.Continuation, auth.Issuer, auth.Code = "exchange", q.Get("state"), start.Continuation, q.Get("iss"), q.Get("code")
+		send(user, auth, 204)
+		get := func() extensionView {
+			for _, x := range list(user).Extensions {
+				if x.ID == v.ID {
+					return x
+				}
+			}
+			t.Fatal("connector disappeared")
+			return extensionView{}
+		}
+		v = get()
+		send(user, extensionCommand{Action: "select", ID: v.ID, Version: v.Version, Revision: v.Revision, Tools: []string{"count_cases"}}, 204)
+		return get()
+	}
+	send(member, extensionCommand{Action: "authorize", ID: v.ID, Version: v.Version}, 403)
+	v = connect(admin, v)
+	send(admin, extensionCommand{Action: "create", Scope: "account", LabelIDs: []string{"ops"}, AccessRevision: revision, extensionDefinition: extensionDefinition{Kind: "skill", Name: "Incident handoff", Description: "For the support shift", Content: instruction, Target: "selected", Audience: "labels"}}, 201)
+	defs := list(member).Extensions
+	i := slices.IndexFunc(defs, func(x extensionView) bool { return x.Kind == "skill" })
+	if i < 0 {
+		t.Fatal("missing skill")
+	}
+	skill := defs[i]
+	raw, msg := skillGraphQL(t, s, ctx, `mutation ($input: json!) { gj_artifacts(insert: $input) { id } }`, map[string]any{"input": map[string]any{"kind": artifactKindAgentProfile, "name": "Shift handoff", "extension_ids": []string{skill.ID, v.ID}}})
+	var bot struct{ ID string }
+	if msg != "" || json.Unmarshal(raw, &bot) != nil || bot.ID == "" {
+		t.Fatalf("bot creation: %s %s", msg, raw)
+	}
+	access := func(accountID, id string, connector extensionView, reason string) {
+		t.Helper()
+		w := post(member, accountID, "agent/profiles/"+id+"/access", "GET", nil, 200)
+		var preview effectiveAccess
+		if json.Unmarshal(w.Body.Bytes(), &preview) != nil || strings.Contains(w.Body.String(), providerToken) || strings.Contains(w.Body.String(), instruction) || strings.Contains(w.Body.String(), "count_cases") {
+			t.Fatal("preview leaked private details")
+		}
+		if !slices.ContainsFunc(preview.Items, func(a accessItem) bool {
+			return a.Name == connector.Name && a.CredentialScope == connector.CredentialScope &&
+				a.Audience == connector.Audience && a.Reason == reason && (a.ToolCount == 1) == (reason == "")
+		}) {
+			t.Fatalf("unexpected preview: %+v", preview)
+		}
+	}
+	beforePreview := requests.Load()
+	access(account, "default", v, "custom_only")
+	access(account, bot.ID, v, "")
+	post(member, other, "agent/profiles/"+bot.ID+"/access", "GET", nil, 404)
+	if w := post("member", account, "agent/profiles/default/access", "GET", nil, 200); strings.Contains(w.Body.String(), "Incident") {
+		t.Fatal("restricted name exposed")
+	}
+	if requests.Load() != beforePreview || calls.Load() != 0 {
+		t.Fatal("preview contacted the provider")
+	}
+	thread, err := s.createThread(ctx, threadSpec{Profile: bot.ID, Channel: "web"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	turn := func(connector extensionView, connected bool) {
+		t.Helper()
+		tool := "mcp_" + hashString(connector.ID)[:12] + "_0"
+		expectedCalls := calls.Load()
+		if connected {
+			expectedCalls++
+		}
+		answer := "No live lookup."
+		model := &leadModelClient{}
+		if connected {
+			answer = result
+			model.responses = append(model.responses, leadCode("console.log(await "+tool+`({queue:"incident"}))`))
+		}
+		model.responses = append(model.responses, leadCode(`final("Prepared handoff")`), leadAnswers(answer))
+		s.agentClientFactory = func(gjagent.Config) (ax.AIClient, error) { return model, nil }
+		w := post(member, account, "agent", "POST", map[string]string{"thread_id": stringMapValue(thread, "id"), "instruction": "How many incident cases are pending for my shift?"}, 200)
+		var resp gjagent.Response
+		prompts := strings.Join(model.requests, "\n")
+		if json.Unmarshal(w.Body.Bytes(), &resp) != nil || resp.Answer != answer || !strings.Contains(prompts, instruction) || strings.Contains(prompts, tool) != connected || strings.Contains(prompts, providerToken) || (connected && !strings.Contains(prompts, result)) || calls.Load() != expectedCalls {
+			t.Fatalf("connected=%v status=%s answer=%q skill=%v tool=%v evidence=%v calls=%d", connected, resp.Status, resp.Answer, strings.Contains(prompts, instruction), strings.Contains(prompts, tool), strings.Contains(prompts, result), calls.Load())
+		}
+	}
+	turn(v, true)
+	disconnect := extensionCommand{Action: "disconnect", ID: v.ID, Version: v.Version, Revision: v.Revision}
+	send(member, disconnect, 403)
+	send(admin, disconnect, 204)
+	access(account, bot.ID, v, "waiting_admin")
+	turn(v, false)
+
+	// A setup definition for the same endpoint wins even with a new name.
+	// Both memberships can use its shared grant. Switching to individual
+	// sign-in must discard that grant, including for the same user in Finance.
+	global := extensionDefinition{Name: "Company queue", Kind: "mcp", Auth: "oauth", URL: endpoint, ClientID: "public", Target: "all", CredentialScope: "installation"}
+	send(installer, extensionCommand{Action: "create", Scope: "installation", extensionDefinition: global}, 201)
+	org := connect(installer, list(installer).Extensions[0])
+	access(account, bot.ID, v, "shadowed_installation")
+	access(account, bot.ID, org, "")
+	access(other, "default", org, "")
+	turn(org, true)
+	send(installer, extensionCommand{Action: "retarget", ID: org.ID, Version: org.Version, extensionDefinition: extensionDefinition{Target: "all", CredentialScope: "personal"}}, 204)
+	org = list(member).Extensions[0]
+	access(account, bot.ID, org, "connect")
+	turn(org, false)
+	org = connect(member, org)
+	access(account, bot.ID, org, "")
+	access(other, "default", org, "connect")
+	turn(org, true)
+	send(installer, extensionCommand{Action: "delete", ID: org.ID, Version: org.Version}, 204)
+	access(account, bot.ID, v, "waiting_admin")
+	for _, item := range []extensionView{v, skill} {
+		send(admin, extensionCommand{Action: "delete", ID: item.ID, Version: item.Version}, 204)
+	}
+	accessPath := "agent/profiles/" + bot.ID + "/access"
+	w := post(member, account, accessPath, "GET", nil, 200)
+	var missing effectiveAccess
+	if json.Unmarshal(w.Body.Bytes(), &missing) != nil || !slices.Equal(missing.Items, []accessItem{{Reason: "missing_pin"}, {Reason: "missing_pin"}}) {
+		t.Fatal("missing selections should only report the reason")
+	}
+	if err := s.deleteThread(ctx, stringMapValue(thread, "id")); err != nil {
+		t.Fatal(err)
+	}
+	if _, msg := skillGraphQL(t, s, ctx, `mutation ($id: String!) { gj_artifacts(where: {id: {eq: $id}}, delete: true) { id } }`, map[string]any{"id": bot.ID}); msg != "" {
+		t.Fatal(msg)
+	}
+}

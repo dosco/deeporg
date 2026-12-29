@@ -431,3 +431,38 @@ func TestLiveReviewRulePublication(t *testing.T) {
 	}
 	exerciseRulePublication(t, true)
 }
+
+// A scheduled turn must resolve the bot in the same way as a web turn. Only
+// its private memory contains the correct destination. The data source and
+// the prompt cannot supply it.
+func TestLiveReviewRoutineBotMemory(t *testing.T) {
+	if os.Getenv("GJ_REVIEW_LIVE") != "1" {
+		t.Skip("run scripts/agent-review-eval.sh")
+	}
+	s := newSQLiteThreadService(t)
+	liveReviewConfig(s.conf())
+	s.conf().Memory.Enabled = true
+	s.conf().Agent.WriteApproval = gjagent.WriteApprovalOff
+	ctx := profileUserCtx("alice", "acct_1")
+	cp := newArtifactControlPlane(s)
+	dispatch := stringMapValue(addProfile(t, cp, ctx, "Dispatch", "Report open orders to the duty desk."), "id")
+	other := stringMapValue(addProfile(t, cp, ctx, "Inventory", "Summarize stock levels."), "id")
+	for id, desk := range map[string]string{dispatch: "Juniper", other: "Marigold"} {
+		if _, err := s.saveBotMemory(ctx, id, "The duty desk for open orders is "+desk+"."); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := (graphLeadStore{s: s}).Remember(ctx, "The duty desk for open orders is Cypress."); err != nil {
+		t.Fatal(err)
+	}
+	fireRoutine(t, s, ctx, map[string]any{"kind": "agent", "profile": dispatch,
+		"prompt": "Which duty desk handles these open orders? Use the name in your saved notes. Reply with the desk name only."})
+	messages, err := s.threadMessages(ctx, profileHomeThreadID("alice", dispatch))
+	if err != nil || len(messages) != 2 {
+		t.Fatalf("expected one routine turn, got %d messages, err=%v", len(messages), err)
+	}
+	answer := strings.ToLower(stringMapValue(messages[1], "content"))
+	if !strings.Contains(answer, "juniper") || strings.Contains(answer, "cypress") || strings.Contains(answer, "marigold") {
+		t.Fatalf("wrong bot memory in scheduled answer: %.240s", answer)
+	}
+}

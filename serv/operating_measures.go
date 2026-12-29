@@ -120,7 +120,7 @@ func (d metricDefinition) display(value, observed string) string {
 	if _, fraction, ok := strings.Cut(value, "."); ok {
 		digits += len(fraction)
 	}
-	if strings.ContainsAny(value, "eE") {
+	if strings.ContainsAny(value, "eE/") {
 		return fmt.Sprintf("%s %s (%s)", value, d.Unit, code)
 	}
 	amount := n.FloatString(digits)

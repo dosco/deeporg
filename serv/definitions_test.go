@@ -133,6 +133,29 @@ func TestBusinessDefinitionLifecycle(t *testing.T) {
 	if r, e := s.resolveDefinitions(author, &next); e != nil || r != nil {
 		t.Fatal("retired definition still selected", e)
 	}
+	// A recurring run resolves live totals, and a delegated worker
+	// independently repeats the calculation with its own permissions.
+	id = related
+	entry = gjagent.BusinessDefinition{CardID: id, Name: "Participation", Meaning: "Distinct states", Formula: "count distinct status on accounts"}
+	change(author, propose, nil)
+	change(reviewer, definitionCommand{Action: "review"}, nil)
+	change(reviewer, definitionCommand{Action: "publish"}, nil)
+	job = gjagent.Request{Instruction: "Report Participation and today's gathering", TaskID: "scheduled"}
+	if e := s.ensureOperating(author, &job); e != nil {
+		t.Fatal(e)
+	}
+	for _, role := range []string{"lead", "worker"} {
+		if role == "worker" {
+			job.Operating = job.Operating.Worker()
+			if len(job.Operating.Calculated) > 0 {
+				t.Fatal("worker inherited a lead calculation")
+			}
+		}
+		if _, done, e := s.applyDefinitions(author, &job); e != nil || done || job.Operating.Calculated[entry.Name] != "2" {
+			t.Fatalf("%s calculation %v %v", role, job.Operating.Calculated, e)
+		}
+	}
+	change(reviewer, definitionCommand{Action: "retire"}, nil)
 	change(author, propose, nil)
 	change(reviewer, definitionCommand{Action: "review"}, nil)
 	policy.Labels = append(policy.Labels, workspaceAccessLabel{ID: "other", Name: "Other", Role: "user", Sources: policy.SourceCeiling})

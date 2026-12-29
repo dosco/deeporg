@@ -23,18 +23,18 @@ type organizationField struct {
 var organizationFields = []organizationField{
 	{"name", "Organization name", "The name people use for this organization.", false, 120},
 	{"description", "Description", "What does the organization do?", false, 480},
-	{"industry", "Industry", "The sector or field you work in.", false, 100},
-	{"business_model", "Business model", "How do you deliver and fund your work?", false, 240},
-	{"customers", "Customers and communities", "Who do you serve?", false, 240},
-	{"offerings", "Products and services", "Include brands and what each offering does.", true, 12},
-	{"teams", "Teams", "Describe each team's responsibilities.", true, 12},
-	{"locations", "Locations", "List sites and what happens there.", true, 12},
+	{"industry", "Field or community", "Your discipline, tradition, cause or area of activity.", false, 100},
+	{"business_model", "How we operate", "How do people participate, make decisions and support the work?", false, 240},
+	{"customers", "People and groups", "Who takes part or benefits?", false, 240},
+	{"offerings", "Activities and offerings", "Describe programs, services, products or projects.", true, 12},
+	{"teams", "Groups and teams", "Describe roles and responsibilities.", true, 12},
+	{"locations", "Locations", "List physical sites or virtual spaces and what happens there.", true, 12},
 	{"terminology", "Terminology", "Explain internal terms and abbreviations.", true, 12},
 	{"priorities", "Priorities", "Describe current objectives.", true, 12},
 }
 
 func validateOrganization(d operatingSettings, directory bool) error {
-	if d.Values == nil || len(d.Measures) > 0 {
+	if d.Values == nil || len(d.Measures) > 0 || len(d.Events) > 0 {
 		return errors.New("provide organization values without source measures")
 	}
 	if _, ok := d.Values["name"]; ok && directory {

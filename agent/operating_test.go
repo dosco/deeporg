@@ -151,18 +151,18 @@ func TestOrganizationMentionLimit(t *testing.T) {
 
 func TestBusinessDefinitionProjection(t *testing.T) {
 	c := DefaultOperatingContext(time.Now())
-	if _, ok := c.promptFor("Backlog")["business_definitions"]; ok {
+	if _, ok := c.PromptFor("Backlog")["business_definitions"]; ok {
 		t.Fatal("unresolved lookup claimed as evidence")
 	}
 	c.Definitions = []BusinessDefinition{}
-	if raw, _ := json.Marshal(c.promptFor("Backlog")["business_definitions"]); string(raw) != "[]" {
+	if raw, _ := json.Marshal(c.PromptFor("Backlog")["business_definitions"]); string(raw) != "[]" {
 		t.Fatal("worker cannot distinguish an empty result")
 	}
 	c.Definitions = append(c.Definitions, BusinessDefinition{Name: "Backlog", Meaning: "Open orders"})
 	if !c.Definitions[0].Mentioned("Show the BACKLOG.") || c.Definitions[0].Mentioned("Backlogs by region") {
 		t.Fatal("whole term matching failed")
 	}
-	if _, ok := c.Worker().promptFor("Another question")["business_definitions"]; ok {
+	if _, ok := c.Worker().PromptFor("Another question")["business_definitions"]; ok {
 		t.Fatal("delegated question inherited the lead's matches")
 	}
 }

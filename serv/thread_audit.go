@@ -43,13 +43,15 @@ type threadQueryAudit struct {
 }
 
 type threadAudit struct {
-	Version   int                `json:"v"`
-	Coverage  string             `json:"coverage"`
-	Inputs    auditInputs        `json:"inputs"`
-	Queries   []threadQueryAudit `json:"queries"`
-	Truncated bool               `json:"truncated,omitempty"`
-	Config    string             `json:"config,omitempty"`
-	Policy    string             `json:"policy,omitempty"`
+	Context        []inspectedContext `json:"context,omitempty"`
+	ContextPartial bool               `json:"context_partial,omitempty"`
+	Version        int                `json:"v"`
+	Coverage       string             `json:"coverage"`
+	Inputs         auditInputs        `json:"inputs"`
+	Queries        []threadQueryAudit `json:"queries"`
+	Truncated      bool               `json:"truncated,omitempty"`
+	Config         string             `json:"config,omitempty"`
+	Policy         string             `json:"policy,omitempty"`
 }
 
 type auditDelegateKey struct{}
@@ -138,6 +140,11 @@ func (r *runAuditRecorder) snapshot() string {
 		if len(raw) <= maxRunAuditBytes {
 			return string(raw)
 		}
+		if len(a.Context) > 0 {
+			a.Context = nil
+			a.ContextPartial = true
+			continue
+		}
 		if len(a.Queries) == 0 {
 			return ""
 		}
@@ -163,6 +170,7 @@ func (s *graphjinService) threadAuditView(ctx context.Context, row map[string]an
 	if !labelMatches(ctx, a.Inputs.LabelKey) {
 		return nil
 	}
+	s.inspectRun(ctx, row, &a)
 	a.Inputs.LabelKey = ""
 	a.Config, a.Policy = "", ""
 	a.Inputs.ReviewedInputs = false

@@ -111,22 +111,6 @@ func canAddExtension(defs []extensionView, scope string, def extensionDefinition
 	}
 	return n < 64
 }
-func (v extensionView) applies(custom bool, pins []string) bool {
-	if v.Inactive != "" {
-		return false
-	}
-	switch v.Target {
-	case "all":
-		return true
-	case "default":
-		return !custom
-	case "custom":
-		return custom
-	case "selected":
-		return custom && slices.Contains(pins, v.ID)
-	}
-	return false
-}
 
 var (
 	cc                    = storecols.LeadExtensions

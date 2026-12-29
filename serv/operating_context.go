@@ -89,6 +89,7 @@ type measureBinding struct {
 	CurrencyColumn string `json:"currency_column,omitempty"`
 }
 type operatingSettings struct {
+	Events   []gjagent.CalendarEvent                `json:"events,omitempty"`
 	Sections map[string][]gjagent.OrganizationEntry `json:"sections,omitempty"`
 	Values   map[string]string                      `json:"values"`
 	Measures []measureBinding                       `json:"measures,omitempty"`
@@ -199,7 +200,18 @@ func (layers operatingLayers) resolve(now time.Time) *gjagent.OperatingContext {
 	for k, l := range layers {
 		c.Revisions[k] = l.Revision
 	}
+	for _, scope := range []string{"installation", "account", "label", "personal"} {
+		for _, event := range layers[scope].Events {
+			event.Scope = scope
+			c.Events = append(c.Events, event)
+		}
+	}
 	c.Organization = organizationForLabel(layers["organization"], layers["label_profile"])
+	for _, scope := range []string{"organization", "label_profile"} {
+		for field := range layers[scope].Values {
+			c.Origins["organization."+field] = scope
+		}
+	}
 	c.Label, c.LabelKey = layers["label"].label, layers["label"].labelKey
 	settings := map[string]string{}
 	for _, f := range operatingFields {
@@ -265,6 +277,14 @@ func (s *graphjinService) ensureOperating(ctx context.Context, req *gjagent.Requ
 var measureUnit = regexp.MustCompile(`^[a-zA-Z][a-zA-Z0-9_/%.-]{0,31}$`)
 
 func (s *graphjinService) validateOperating(ctx context.Context, scope string, d operatingSettings) error {
+	if len(d.Events) > 48 {
+		return errors.New("use up to 48 calendar entries per scope")
+	}
+	for _, e := range d.Events {
+		if err := e.Validate(); err != nil {
+			return err
+		}
+	}
 	if scope == "label_profile" {
 		return validateOrganization(d, true)
 	}
@@ -339,6 +359,10 @@ func (s *graphjinService) saveOperating(ctx context.Context, scope string, l ope
 	}
 	if l.Revision != current.Revision {
 		return errOperatingConflict
+	}
+	// Earlier clients omit events. An explicit empty list clears the layer.
+	if l.Events == nil {
+		l.Events = current.Events
 	}
 	raw, err := json.Marshal(l.operatingSettings)
 	if err != nil {

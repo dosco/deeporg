@@ -248,7 +248,7 @@ func (s *graphjinService) visibleProfileRow(ctx context.Context, id string) (map
 	if err != nil || row == nil || normalizeArtifactKind(stringMapValue(row, "kind")) != artifactKindAgentProfile {
 		return nil, err
 	}
-	if stringMapValue(row, "owner_id") == ownerID && s.workspaceRowAllowed(ctx, row) && labelMatches(ctx, stringMapValue(row, "label_scope")) {
+	if stringMapValue(row, "owner_id") == ownerID && s.workspaceRowAllowed(ctx, row) && artifactLabelMatches(ctx, stringMapValue(row, "label_scope")) {
 		return row, nil
 	}
 	visible, err := s.canReadPublishedArtifact(ctx, row)
@@ -404,6 +404,10 @@ func (s1 *HttpService) apiV1AgentProfiles() http.Handler {
 			return
 		}
 		id, action, _ := strings.Cut(strings.Trim(strings.TrimPrefix(r.URL.Path, routeAgentProfiles), "/"), "/")
+		if id != "" && action == "access" && r.Method == http.MethodGet {
+			s.serveEffectiveAccess(ctx, w, r, id)
+			return
+		}
 		if id != "" && (action == "memory" || action == "test" || action == "draft") {
 			s.serveBotAction(ctx, w, r, id, action)
 			return
