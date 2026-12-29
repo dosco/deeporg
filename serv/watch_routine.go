@@ -124,7 +124,9 @@ func tableCardIDs(cards []core.CatalogCard, tables [][3]string) []string {
 // role is never borrowed by someone who could not have granted it.
 func (s *graphjinService) routineServiceIdentity(ownerCtx context.Context, def watchRuntimeDefinition, cfg watchAgentConfig) func(context.Context) context.Context {
 	identity := s.conf().Agent.ServiceIdentity
-	if !identity.Configured() || cfg.Profile == "" {
+	// A check-back carries the bot that was mentioned for instructions and
+	// memory. A mention never delegates the service identity.
+	if !identity.Configured() || cfg.Profile == "" || cfg.Once && cfg.ThreadID != "" {
 		return nil
 	}
 	profile, err := s.visibleProfileRow(ownerCtx, cfg.Profile)
@@ -268,6 +270,9 @@ func (s *graphjinService) deliverWatchAgent(ctx context.Context, def watchRuntim
 		// A follow-up the agent scheduled: the note is the whole story.
 		req.Instruction = cfg.Prompt
 		opts.Display = "Follow-up: " + cfg.Prompt
+		if cfg.ThreadID != "" && cfg.Profile != "" {
+			opts.FollowUp, opts.BotID = true, cfg.Profile
+		}
 	}
 	if s.queuedBackground() {
 		opts.Background = &backgroundTurn{Routine: true}
@@ -352,6 +357,15 @@ func (r watchReportRunner) Run(context.Context, gjagent.Request) (gjagent.Respon
 	return gjagent.Response{Status: gjagent.StatusAnswered, Answer: answer}, nil
 }
 
+// Previews outlive changes to a member's data label. The thread is the
+// place to authorize a later read, including after an approval decision.
+func routineAnswerPreview(ctx context.Context, answer string) string {
+	if workspaceScope(ctx).label != "" {
+		return "Open the routine thread to read the answer."
+	}
+	return truncateUTF8(strings.TrimSpace(answer), 600)
+}
+
 // notifyRoutineAnswer tells the owner a routine answered, and marks the watch
 // event seen: the notification and the thread now carry it, so it no longer
 // waits in the watch inbox. A held write already posted its own notification,
@@ -377,15 +391,10 @@ func (s *graphjinService) notifyRoutineAnswer(ctx context.Context, def watchRunt
 	case strings.HasPrefix(resp.Answer, "Made "):
 		title = name + " fired: the agent made a change on its own"
 	}
-	body := truncateUTF8(strings.TrimSpace(resp.Answer), 600)
-	if workspaceScope(ctx).label != "" {
-		// Notification previews outlive access edits. Check the label in the thread.
-		body = "Open the routine thread to read the answer."
-	}
 	s.notify(ctx, notification{
 		OwnerID: def.OwnerID, AccountID: def.AccountID,
 		Kind: notificationRoutineAnswer, Severity: severity,
-		Title: title, Body: body,
+		Title: title, Body: routineAnswerPreview(ctx, resp.Answer),
 		RefKind: "thread", RefID: threadID, Link: "/user/agent?thread=" + threadID,
 		DedupeKey: "routine:" + event.ID,
 	})

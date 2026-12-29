@@ -266,10 +266,7 @@ func (s *graphjinService) runChatWorker(ctx context.Context, j *chatJournal, id,
 	if err != nil {
 		return out, "retry"
 	}
-	owner = withWatchCreatedRecorder(withAgentCaller(withRunThread(withRunThreadProfile(owner, stringMapValue(row, "profile")), thread, j.id)))
-	if in.BotID != "" {
-		owner = context.WithValue(owner, botMemoryKey{}, in.BotID)
-	}
+	owner = withWatchCreatedRecorder(withAgentCaller(withRunThread(withThreadBot(owner, row, in.Profile), thread, j.id)))
 	owner = context.WithValue(owner, auditDelegateKey{}, job.Index)
 	worker, cancel := context.WithCancel(owner)
 	stop := context.AfterFunc(ctx, cancel)

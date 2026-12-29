@@ -141,7 +141,7 @@ func (s *graphjinService) executeChatDelivery(ctx context.Context, ref workRef) 
 		return taskqueue.Outcome{Err: errors.New("chat thread unavailable")}
 	}
 	row = in.effectiveThread(row)
-	run := &threadRun{s: s, thread: row, botID: in.BotID, threadID: thread, runID: j.id, inputs: in.Inputs, journal: j}
+	run := &threadRun{s: s, thread: row, threadID: thread, runID: j.id, inputs: in.Inputs, journal: j}
 	// Reads from completed workers precede this process's audit recorder.
 	run.inputs.ReviewedInputs = false
 	stop := func(reason error) taskqueue.Outcome {

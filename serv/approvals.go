@@ -959,7 +959,7 @@ func (s *graphjinService) executeApprovalRun(ownerCtx, agentCtx context.Context,
 		s.notify(ownerCtx, notification{
 			OwnerID: stringMapValue(row, "owner_id"), AccountID: accountID, DelegatedBy: origin.DelegatedBy,
 			Kind: notificationRoutineAnswer, Severity: notificationSeverityInfo,
-			Title: turn.notifyTitle, Body: truncateUTF8(strings.TrimSpace(resp.Answer), 600),
+			Title: turn.notifyTitle, Body: routineAnswerPreview(ownerCtx, resp.Answer),
 			RefKind: "thread", RefID: threadID, Link: "/user/agent?thread=" + threadID,
 			DedupeKey: turn.notifyKey,
 		})

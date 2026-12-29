@@ -1269,6 +1269,9 @@ A watch whose delivery is an agent turn (`delivery_json: { kind: "agent",
 prompt }`) is a routine. It runs on the lead, like chat, so the owner's skills,
 memories and saved agent apply to it. Its data agents start with the catalog
 detail of the tables its watch reads and the rows it fired on.
+A routine in a saved bot’s thread recalls that member’s private notes for the bot.
+A one-time check-back keeps a bot selected for just that turn. If the bot is
+unavailable, its routine cannot substitute the member’s general memories.
 With write approvals on, a routine runs with held writes only: it can propose a data or API change, which is held for the watch
 owner exactly like a chat write, and it can schedule a check-back in its own
 thread with `follow_up` (not when it runs as the service identity). A routine

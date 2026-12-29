@@ -26,7 +26,6 @@ type threadRun struct {
 	inputs    auditInputs
 	journal   *chatJournal
 	committed bool
-	botID     string
 
 	mu  sync.Mutex
 	seq int64
@@ -50,6 +49,7 @@ type threadRunOptions struct {
 	// A sourced thread uses its owner's live credentials in the console.
 	Interactive bool
 	BotID       string
+	FollowUp    bool
 	Chat        *chatInput
 	Background  *backgroundTurn
 	// RunAs, when set, gives the agent a different identity than the
@@ -74,7 +74,7 @@ func (s *graphjinService) prepareThreadRunFor(ctx context.Context, thread map[st
 	if strings.TrimSpace(req.Instruction) == "" {
 		return nil, errors.New("instruction is required")
 	}
-	if opts.BotID != "" && (!opts.Interactive || threadHasSource(thread) || stringMapValue(thread, "channel") != "web") {
+	if opts.BotID != "" && (!opts.Interactive && !opts.FollowUp || threadHasSource(thread) || stringMapValue(thread, "channel") != "web") {
 		return nil, errProfileNotFound
 	}
 	if err := s.ensureOperating(ctx, req); err != nil {
@@ -150,12 +150,9 @@ func (s *graphjinService) prepareThreadRunFor(ctx context.Context, thread map[st
 				release()
 				return nil, errProfileNotFound
 			}
-			shown = "@" + req.Profile.Name + " " + req.Instruction
-		}
-		// Losing a saved bot must not silently redirect remember/recall
-		// to the user's general memory.
-		if opts.Interactive {
-			run.botID = stringMapValue(thread, "profile")
+			if opts.Interactive {
+				shown = "@" + req.Profile.Name + " " + req.Instruction
+			}
 		}
 	}
 	if in := opts.Chat; in != nil {
@@ -167,7 +164,13 @@ func (s *graphjinService) prepareThreadRunFor(ctx context.Context, thread map[st
 			return nil, errThreadNotFound
 		}
 		in.Operating = req.Operating
-		in.Request, in.Profile, in.Inputs, in.BotID = *req, req.Profile, inputs, run.botID
+		in.Request, in.Profile, in.Inputs = *req, req.Profile, inputs
+		// A background turn rechecks the stored profile on recovery unless
+		// a one-time follow-up pinned a turn-only selection.
+		in.BotID = opts.BotID
+		if opts.Interactive {
+			in.BotID = stringMapValue(thread, "profile")
+		}
 		in.Owner, _ = artifactUserID(ctx)
 		in.Account, in.Role, in.Scope, in.Config, in.Namespace = workAccountID(ctx), runtimeRoleClass(ctx), chatScope(ctx), s.conf().storeVersion, s.reviewNamespace(ctx)
 		if owner, grant, err := s.chatOwner(*in); err == nil && localAccountInstance(ctx) == localAccountInstance(owner) && chatScope(owner) == in.Scope {
@@ -256,12 +259,7 @@ func (r *threadRun) execute(ctx context.Context, runner graphjinAgentRunner, req
 	if req.Operating != nil {
 		base = context.WithValue(base, operatingKey{}, req.Operating)
 	}
-	if req.Profile != nil {
-		base = withRunThreadProfile(base, stringMapValue(r.thread, "profile"))
-	}
-	if r.botID != "" {
-		base = context.WithValue(base, botMemoryKey{}, r.botID)
-	}
+	base = withThreadBot(base, r.thread, req.Profile)
 	base = withRunThread(base, r.threadID, r.runID)
 	runCtx, cancel := context.WithCancel(base)
 	defer cancel()

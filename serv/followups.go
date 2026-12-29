@@ -83,7 +83,7 @@ func (f followUpScheduler) ScheduleFollowUp(ctx context.Context, at time.Time, n
 			"description": "Follow-up the agent scheduled: " + truncateUTF8(note, 200),
 			"schedule":    map[string]any{"cron": followUpCron(at), "timezone": "UTC"},
 			"delivery_json": map[string]any{
-				"kind": "agent", "prompt": note, "thread_id": threadID, "once": true,
+				"kind": "agent", "prompt": note, "thread_id": threadID, "once": true, "profile": runThreadProfile(ctx),
 			},
 		},
 	})

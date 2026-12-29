@@ -16,6 +16,21 @@ const botMemoryTable = "bot_memories"
 
 type botMemoryKey struct{}
 
+// Bind memory to the same effective thread as instructions, including on a
+// replica. A removed bot may still have a fallback watch thread. Neither it
+// nor a continuation that dropped the profile gets personal notes.
+func withThreadBot(ctx context.Context, thread map[string]any, profile *gjagent.ProfileInstructions) context.Context {
+	id := stringMapValue(thread, "profile")
+	origin := runOriginFrom(ctx)
+	if id == "" && origin.Profile == "" {
+		return ctx
+	}
+	if profile == nil || id == "" || origin.Profile != "" && origin.Profile != id {
+		return context.WithValue(ctx, botMemoryKey{}, "")
+	}
+	return context.WithValue(withRunThreadProfile(ctx, id), botMemoryKey{}, id)
+}
+
 type botMemoryScope struct {
 	db                                *sql.DB
 	kind, schema, account, owner, bot string
