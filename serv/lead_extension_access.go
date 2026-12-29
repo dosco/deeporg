@@ -24,6 +24,7 @@ type accessItem struct {
 	Auth            string `json:"auth,omitempty"`
 	CredentialScope string `json:"credential_scope,omitempty"`
 	Reason          string `json:"reason,omitempty"`
+	Health          string `json:"health,omitempty"`
 	ToolCount       int    `json:"tool_count,omitempty"`
 }
 
@@ -45,6 +46,8 @@ func (v extensionView) exclusion(label string, custom bool, pins []string) strin
 		return "shadowed_" + v.Inactive
 	case !v.allows(label):
 		return "label"
+	case v.Blocked != "":
+		return v.Blocked
 	case v.Target == "all":
 		return ""
 	case v.Target == "default":
@@ -109,7 +112,7 @@ func (s *graphjinService) serveEffectiveAccess(ctx context.Context, w http.Respo
 			Reason: v.exclusion(label, custom, profile.ExtensionIDs),
 		}
 		if item.Reason == "" && v.Kind == "mcp" {
-			item.ToolCount, item.Reason = st.connectionAccess(ctx, v, editable, s.conf().Agent.HeldWritesOnly)
+			item.ToolCount, item.Reason, item.Health = st.connectionAccess(ctx, v, editable, s.conf().Agent.HeldWritesOnly)
 		}
 		preview.Items = append(preview.Items, item)
 	}
@@ -147,21 +150,28 @@ func (s *graphjinService) serveEffectiveAccess(ctx context.Context, w http.Respo
 	writeJSONStatus(w, 200, preview)
 }
 
-func (st extensionStore) connectionAccess(ctx context.Context, v extensionView, editable []string, heldWritesOnly bool) (int, string) {
+func (st extensionStore) connectionAccess(ctx context.Context, v extensionView, editable []string, heldWritesOnly bool) (int, string, string) {
 	if st.key == "" || heldWritesOnly {
-		return 0, "unavailable"
+		return 0, "unavailable", ""
 	}
 	g, err := st.grant(ctx, &v)
 	switch {
 	case err != nil:
-		return 0, "unavailable"
+		return 0, "unavailable", ""
+	case len(v.Tools) > 0:
+		if v.CredentialScope != "installation" {
+			if h, err := st.health(ctx, v, g); err == nil && h != nil {
+				return len(v.Tools), "", h.Status
+			}
+		}
+		return len(v.Tools), "", ""
 	case len(g.Tools) > 0:
-		return len(g.Tools), ""
+		return 0, "tools_blocked", ""
 	case !v.canConnect(ctx, st, editable):
-		return 0, "waiting_admin"
+		return 0, "waiting_admin", ""
 	case v.Revision == "":
-		return 0, "connect"
+		return 0, "connect", ""
 	default:
-		return 0, "choose_tools"
+		return 0, "choose_tools", ""
 	}
 }

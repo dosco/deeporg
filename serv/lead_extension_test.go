@@ -82,6 +82,30 @@ func TestLeadExtensionScopes(t *testing.T) {
 	cmd(admin, "installation", "default", "setup", 201)
 	check(a, pinned, "")
 	check(other, nil, "setup")
+	changeSkill := func(action string) {
+		t.Helper()
+		st, err := s.extensionStore(b)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defs, err := st.definitions(b)
+		if err != nil {
+			t.Fatal(err)
+		}
+		v := defs[0]
+		body, _ := json.Marshal(extensionCommand{Action: action, ID: v.ID, Version: v.Version, RuleVersion: v.Rule.Version})
+		w := httptest.NewRecorder()
+		s.serveExtensions(b, w, httptest.NewRequest("POST", routeAgentProfiles+"/extensions", strings.NewReader(string(body))), connectorHTTP)
+		if w.Code != 204 {
+			t.Fatal(w.Code, w.Body)
+		}
+	}
+	changeSkill("suspend")
+	check(a, nil, "")
+	check(a, pinned, "")
+	check(other, nil, "setup")
+	changeSkill("resume")
+	check(a, nil, "setup")
 	cmd(b, "personal", "custom", "mine", 409)
 	cmd(withAgentCaller(a), "personal", "custom", "agent", 403)
 	s.conf().Core.Artifacts.Locked = []string{artifactKindSkill}
@@ -422,6 +446,11 @@ func TestConnectorOAuth(t *testing.T) {
 	changed.Version = "retargeted"
 	if _, err := st.exchange(ctx, c, changed, in); err == nil {
 		t.Fatal("accepted callback after definition changed")
+	}
+	changed = v
+	changed.policyVersion = "revoked"
+	if _, err := st.exchange(ctx, c, changed, in); err == nil {
+		t.Fatal("accepted callback after policy change or bulk revocation")
 	}
 	bad := in
 	bad.Issuer = ""

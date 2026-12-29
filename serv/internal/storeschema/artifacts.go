@@ -98,11 +98,34 @@ var artifacts = []ddl.TableBuilder{
 		Index("idx_lead_extension_review", "review_account", "status").
 		Index("idx_lead_extension_scope", "scope"),
 
+	ddl.Table("capability_rules").
+		Column("scope", ddl.Varchar(80).NotNull()).
+		Column("capability_id", ddl.Varchar(64).NotNull()).
+		Column("version", ddl.Varchar(64).NotNull()).
+		Column("settings", ddl.Text().NotNull()).
+		PrimaryKey("scope", "capability_id").
+		Index("idx_capability_rule", "capability_id"),
+
+	ddl.Table("capability_activity").
+		Column("id", ddl.Varchar(64).PrimaryKey()).
+		Column("account_id", emptyText191).
+		Column("actor", emptyText191).
+		Column("capability_id", ddl.Varchar(64).NotNull()).
+		Column("scope", ddl.Varchar(24).NotNull()).
+		Column("connection", ddl.Varchar(64).NotNull()).
+		Column("event", ddl.Text().NotNull()).
+		Index("idx_capability_account", "account_id", "id").
+		Index("idx_capability_actor", "actor", "id").
+		Index("idx_capability_setup", "scope", "id").
+		Index("idx_capability_health", "connection", "id"),
+
 	ddl.Table("mcp_connector_grants").
 		Column("connector_id", ddl.Varchar(64).NotNull()).
 		Column("owner", ddl.Varchar(64).NotNull()).
 		Column("revision", ddl.Varchar(64).NotNull()).
 		Column("sealed", ddl.Text().NotNull().MySQLLongText()).
+		Column("account_id", emptyText191).
+		Column("member_id", emptyText191).
 		PrimaryKey("connector_id", "owner"),
 
 	ddl.Table("agent_profile_defaults").

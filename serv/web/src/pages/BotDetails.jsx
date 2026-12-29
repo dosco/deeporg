@@ -11,9 +11,9 @@ export function BotDefinition({ bot, skills, extensions = [], publishing = false
     ["Standing instructions", !publishing && (bot.instructions || bot.content)],
     ["Knowledge", bot.knowledge],
     ["Pinned skills", bot.skill_ids?.map((id) => skills.find((skill) => skill.id === id)?.name || "Restricted skill").join(", ")],
-    ["Selected extensions", bot.extension_ids?.map((id) => {
+    ["Selected capabilities", bot.extension_ids?.map((id) => {
       const item = extensions.find((entry) => entry.id === id && entry.target === "selected" && !entry.restricted && !entry.inactive);
-      return item ? item.name + " · " + botExtensionSummary(item) : "Unavailable extension";
+      return item ? item.name + " · " + botExtensionSummary(item) : "Unavailable capability";
     }).join("\n")],
     ["Conversation starters", bot.starters?.join("\n")],
   ];

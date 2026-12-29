@@ -49,8 +49,8 @@ function ListFields({ title, items, limit, blank, label, onChange, children }) {
 export default function BotBuilder({ bot, extensions = [], mode, correction, skillsQuery, onCancel, onSaved }) {
   const [draft, setDraft] = React.useState(() => initialDraft(mode, bot, correction));
   const skills = skillsQuery.data || [];
-  const choices = extensions.filter((item) => item.target === "selected" && !item.restricted && !item.inactive);
-  const automatic = extensions.filter((item) => ["all", "custom"].includes(item.target) && !item.restricted && !item.inactive);
+  const choices = extensions.filter((item) => item.target === "selected" && !item.restricted && !item.inactive && !item.blocked);
+  const automatic = extensions.filter((item) => ["all", "custom"].includes(item.target) && !item.restricted && !item.inactive && !item.blocked);
   const unavailable = draft.extension_ids.filter((id) => !choices.some((item) => item.id === id));
   const missing = skillsQuery.isSuccess ? draft.skill_ids.filter((id) => !skills.some((skill) => skill.id === id)) : [];
   const save = useMutation({
@@ -104,7 +104,7 @@ export default function BotBuilder({ bot, extensions = [], mode, correction, ski
           {missing.map((id) => <Button key={id} type="button" variant="outline" size="sm" onClick={() => toggleSkill(id)}>Remove unavailable skill</Button>)}
         </fieldset>
         {(choices.length + automatic.length + unavailable.length > 0) && <fieldset className="grid gap-2">
-          <legend className="mb-2 font-medium">Skills and connectors for this bot</legend>
+          <legend className="mb-2 font-medium">Capabilities for this bot</legend>
           {!!automatic.length && <div className="grid gap-1 text-muted-foreground">
             <p>Included automatically for eligible users</p>
             {automatic.map((item) => <p key={item.id}>{item.name} · {botExtensionSummary(item)}</p>)}
@@ -115,8 +115,14 @@ export default function BotBuilder({ bot, extensions = [], mode, correction, ski
               onChange={(event) => update("extension_ids", event.target.checked ? [...draft.extension_ids, item.id] : draft.extension_ids.filter((id) => id !== item.id))} />
             <span>{item.name} · {botExtensionSummary(item)}</span>
           </label>)}
-          {unavailable.map((id) => <Button type="button" key={id} variant="outline" onClick={() => update("extension_ids", draft.extension_ids.filter((entry) => id !== entry))}>Remove unavailable extension</Button>)}
-          <p className="text-xs text-muted-foreground">Personal extensions must be approved for the account before you share this bot.</p>
+          {unavailable.map((id) => {
+            const item = extensions.find((entry) => entry.id === id && !entry.restricted && entry.blocked);
+            return <div key={id} className="grid gap-1">
+              {item && <p className="text-warning">{item.name} · {botExtensionSummary(item)}</p>}
+              <Button type="button" variant="outline" onClick={() => update("extension_ids", draft.extension_ids.filter((entry) => id !== entry))}>Remove unavailable capability</Button>
+            </div>;
+          })}
+          <p className="text-xs text-muted-foreground">Personal capabilities must be approved for the account before you share this bot.</p>
         </fieldset>}
         <ListFields title="Conversation starters" label="starter" items={draft.starters} limit={4} blank="" onChange={(rows) => update("starters", rows)}>
           {(starter, set, number) => <Input aria-label={"Starter " + number} value={starter} required maxLength={300}

@@ -4,12 +4,13 @@ import { BookOpenText, Lock, Plug } from "@/components/icons";
 import { Button } from "@/components/ui/button";
 import { LoadingState } from "../components/ui";
 import { botAction } from "../services/agent";
-import { connectionName, owners, scopes, targets } from "./extensionAccess";
+import { healthLabels, restrictions, connectionName, owners, scopes, targets } from "./extensionAccess";
 
 const origins = { ...scopes, library: "Skills library" };
 const appliesTo = { ...targets, on_demand: "On demand", pinned: "Pinned to this bot" };
 
 const reasons = {
+  ...restrictions,
   missing_pin: "The bot owner selected an item that was removed or is outside your access.",
   shadowed_installation: "A setup admin already manages this name or server.",
   shadowed_account: "An account admin already manages this name or server.",
@@ -18,8 +19,8 @@ const reasons = {
   default_only: "Only the default lead can use this.",
   custom_only: "Choose a custom bot to use this.",
   not_selected: "The bot owner hasn’t selected this item.",
-  connect: "Connect in Skills and connectors to get started.",
-  choose_tools: "Choose tools in Skills and connectors.",
+  connect: "Connect in Capabilities to get started.",
+  choose_tools: "Choose tools in Capabilities.",
   waiting_admin: "An admin needs to finish connecting and choosing tools.",
   unavailable: "Unavailable with the current settings.",
 };
@@ -38,7 +39,7 @@ function AccessRow({ item }) {
           {[connector ? "MCP" : "Skill", origins[item.scope], item.audience === "labels" && "Limited by access label", appliesTo[item.target]].filter(Boolean).join(" · ")}
         </p>}
         {connector && <p className="text-xs text-muted-foreground">
-          {[shared, connectionName(item), tools].filter(Boolean).join(" · ")}
+          {[shared, connectionName(item), tools, healthLabels[item.health]].filter(Boolean).join(" · ")}
         </p>}
         {item.reason && <p>{reasons[item.reason] || reasons.unavailable}</p>}
       </div>
@@ -83,7 +84,7 @@ export default function BotAccess({ account, identityKey, bots, initialBot, onMa
             </section>
           ))}
       </div>
-      <Button className="justify-self-start" variant="outline" onClick={onManage}>Manage skills and connectors</Button>
+      <Button className="justify-self-start" variant="outline" onClick={onManage}>Manage capabilities</Button>
     </div>
   );
 }
