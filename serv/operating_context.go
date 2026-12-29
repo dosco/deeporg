@@ -94,6 +94,8 @@ type operatingSettings struct {
 	Measures []measureBinding                       `json:"measures,omitempty"`
 }
 type operatingLayer struct {
+	label    *gjagent.OperatingLabel
+	labelKey string
 	Revision int64 `json:"revision"`
 	operatingSettings
 }
@@ -101,19 +103,23 @@ type operatingLayers map[string]operatingLayer
 
 // Replace all overrides for one editable scope at the current revision.
 type operatingEdit struct {
-	Scope string `json:"scope" jsonschema:"enum=personal,enum=account,enum=organization,enum=installation"`
+	AccessRevision string `json:"access_revision,omitempty"`
+	Scope          string `json:"scope" jsonschema:"enum=personal,enum=account,enum=label,enum=label_profile,enum=organization,enum=installation"`
 	operatingLayer
 }
 
 type operatingView struct {
-	OrganizationFields []organizationField `json:"organization_fields,omitempty"`
-	AccountName        string              `json:"account_name,omitempty"`
-	AccountDescription string              `json:"account_description,omitempty"`
-	Fields             []operatingField    `json:"fields"`
-	Editable           []string            `json:"editable"`
-	Layers             operatingLayers     `json:"layers"`
-	Effective          map[string]any      `json:"effective"`
-	Origins            map[string]string   `json:"origins"`
+	AccessLabel        *gjagent.OperatingLabel  `json:"access_label,omitempty"`
+	Labels             []gjagent.OperatingLabel `json:"labels,omitempty"`
+	AccessRevision     string                   `json:"access_revision,omitempty"`
+	OrganizationFields []organizationField      `json:"organization_fields,omitempty"`
+	AccountName        string                   `json:"account_name,omitempty"`
+	AccountDescription string                   `json:"account_description,omitempty"`
+	Fields             []operatingField         `json:"fields"`
+	Editable           []string                 `json:"editable"`
+	Layers             operatingLayers          `json:"layers"`
+	Effective          map[string]any           `json:"effective"`
+	Origins            map[string]string        `json:"origins"`
 }
 
 var operatingCols = storecols.OperatingContext
@@ -128,6 +134,10 @@ func operatingScope(ctx context.Context, scope string) string {
 		return scope
 	case "account", "organization":
 		return scope + ":" + hashString(workAccountID(ctx))
+	case "label", "label_profile":
+		if t, ok := ctx.Value(labelTargetKey{}).(labelTarget); ok && t.key != "" {
+			return scope + ":" + t.key
+		}
 	case "personal":
 		if _, ok := artifactUserID(ctx); ok {
 			return "member:" + profileDefaultKey(ctx)
@@ -178,7 +188,7 @@ func (s *graphjinService) operatingLayers(ctx context.Context) (operatingLayers,
 	if organization.Values != nil {
 		layers["organization"] = organization
 	}
-	return layers, nil
+	return layers, s.memberLabelLayers(ctx, layers)
 }
 
 func (layers operatingLayers) resolve(now time.Time) *gjagent.OperatingContext {
@@ -189,13 +199,12 @@ func (layers operatingLayers) resolve(now time.Time) *gjagent.OperatingContext {
 	for k, l := range layers {
 		c.Revisions[k] = l.Revision
 	}
-	if l := layers["organization"]; len(l.Values) > 0 || len(l.Sections) > 0 {
-		c.Organization = &gjagent.OrganizationProfile{Summary: l.Values, Sections: l.Sections}
-	}
+	c.Organization = organizationForLabel(layers["organization"], layers["label_profile"])
+	c.Label, c.LabelKey = layers["label"].label, layers["label"].labelKey
 	settings := map[string]string{}
 	for _, f := range operatingFields {
 		v, source := f.Default, "default"
-		for _, scope := range []string{"installation", "account"} {
+		for _, scope := range []string{"installation", "account", "label"} {
 			if val := layers[scope].Values[f.Key]; val != "" {
 				v, source = val, scope
 			}
@@ -230,6 +239,12 @@ func (s *graphjinService) operatingNow() time.Time {
 
 func (s *graphjinService) ensureOperating(ctx context.Context, req *gjagent.Request) error {
 	if req.Operating != nil {
+		if req.Operating.LabelKey != "" || workspaceScope(ctx).label != "" {
+			target, err := activeLabel(ctx)
+			if err != nil || target.key != req.Operating.LabelKey {
+				return errChatAccess
+			}
+		}
 		return nil
 	}
 	layers, err := s.operatingLayers(ctx)
@@ -243,6 +258,9 @@ func (s *graphjinService) ensureOperating(ctx context.Context, req *gjagent.Requ
 var measureUnit = regexp.MustCompile(`^[a-zA-Z][a-zA-Z0-9_/%.-]{0,31}$`)
 
 func (s *graphjinService) validateOperating(ctx context.Context, scope string, d operatingSettings) error {
+	if scope == "label_profile" {
+		return validateOrganization(d, true)
+	}
 	if scope == "organization" {
 		return validateOrganization(d, s.workspaceDirectory != nil)
 	}
@@ -350,6 +368,21 @@ func (s1 *HttpService) operatingHTTP(ah auth.HandlerFunc, setup bool) http.Handl
 		if setup {
 			editable = []string{"installation"}
 		}
+		var target labelTarget
+		if r.URL.Query().Has("label_id") {
+			if setup || !member || s.workspaceDirectory == nil || !slices.Contains(editable, "account") {
+				workspaceError(w, 403, "cannot select an access label")
+				return
+			}
+			var err error
+			target, err = s.workspaceDirectory.operatingLabel(ctx, m, r.URL.Query().Get("label_id"))
+			if err != nil {
+				workspaceError(w, 404, "label unavailable")
+				return
+			}
+			ctx = context.WithValue(ctx, labelTargetKey{}, target)
+			editable = []string{"label", "label_profile"}
+		}
 		if r.Method == http.MethodPatch {
 			var edit operatingEdit
 			dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10))
@@ -360,6 +393,10 @@ func (s1 *HttpService) operatingHTTP(ah auth.HandlerFunc, setup bool) http.Handl
 			}
 			if !slices.Contains(editable, edit.Scope) {
 				workspaceError(w, 403, "cannot edit this scope")
+				return
+			}
+			if labelScope(edit.Scope) && (edit.AccessRevision == "" || edit.AccessRevision != workspaceScope(ctx).version) {
+				workspaceError(w, 409, "access changed, reload before editing")
 				return
 			}
 			if err := s.validateOperating(ctx, edit.Scope, edit.operatingSettings); err != nil {
@@ -385,14 +422,29 @@ func (s1 *HttpService) operatingHTTP(ah auth.HandlerFunc, setup bool) http.Handl
 		}
 		view := operatingView{Fields: operatingFields, Editable: editable, Layers: layers}
 		if setup {
+			delete(layers, "label")
+			delete(layers, "label_profile")
 			delete(layers, "organization")
 			delete(layers, "account")
 			delete(layers, "personal")
 		} else {
 			view.OrganizationFields = organizationFields
+			if target.key != "" {
+				if err := s.labelLayers(ctx, layers, target); err != nil {
+					workspaceError(w, 403, "label unavailable")
+					return
+				}
+				delete(layers, "personal")
+				view.AccessRevision = workspaceScope(ctx).version
+			}
 			if d := s.workspaceDirectory; d != nil && member {
 				view.AccountName = layers["organization"].Values["name"]
 				if slices.Contains(editable, "organization") {
+					view.Labels, err = d.operatingLabels(ctx, m.ID)
+					if err != nil {
+						workspaceError(w, 503, "labels unavailable")
+						return
+					}
 					if err := d.statement(wsAccountDescription).Row(ctx, d.db, m.ID).Scan(&view.AccountDescription); err != nil {
 						workspaceError(w, 503, "account description could not be loaded")
 						return
@@ -404,6 +456,11 @@ func (s1 *HttpService) operatingHTTP(ah auth.HandlerFunc, setup bool) http.Handl
 			layers["installation"] = l
 		}
 		c := layers.resolve(s.operatingNow())
+		if !core.SourceAccessStillCurrent(ctx) {
+			workspaceError(w, 403, "access changed")
+			return
+		}
+		view.AccessLabel = c.Label
 		view.Effective, view.Origins = c.Prompt(), c.Origins
 		writeJSONStatus(w, 200, view)
 	}), ah)

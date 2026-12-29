@@ -80,6 +80,7 @@ func (s *graphjinService) prepareThreadRunFor(ctx context.Context, thread map[st
 	if err := s.ensureOperating(ctx, req); err != nil {
 		return nil, err
 	}
+	ctx = context.WithValue(ctx, operatingKey{}, req.Operating)
 	shown := req.Instruction
 	if threadHasSource(thread) {
 		if !opts.Interactive || req.TaskID != "" || req.Namespace != "" {
@@ -252,6 +253,9 @@ func (r *threadRun) execute(ctx context.Context, runner graphjinAgentRunner, req
 	// connections it may be using open across a config apply.
 	defer s.useRuntime()()
 	base := context.WithoutCancel(ctx)
+	if req.Operating != nil {
+		base = context.WithValue(base, operatingKey{}, req.Operating)
+	}
 	if req.Profile != nil {
 		base = withRunThreadProfile(base, stringMapValue(r.thread, "profile"))
 	}
@@ -310,6 +314,15 @@ func (r *threadRun) execute(ctx context.Context, runner graphjinAgentRunner, req
 		inputs.Supplied = req.Profile != nil || len(req.Memories) != 0 || len(req.PrefetchCatalogIDs) != 0 || req.Namespace != "" || req.ObservedRows != nil || req.Context != nil || req.TaskID != "" || req.ChangeAlreadyMade || agentCtx.Value(reviewAnswerKey{}) != nil || agentCtx.Value(workMetricInputKey{}) != nil
 		if op := req.Operating; op != nil {
 			inputs.Operating = op.Worker().Prompt()
+			// Existing owner-approved disclosure can include a display name.
+			// A description or a configured label layer also carries private facts,
+			// so even explicit summary releases require the same label.
+			if op.Label != nil && (op.Label.Description != "" || op.Revisions["label"] > 0 || op.Revisions["label_profile"] > 0) {
+				inputs.LabelKey = op.LabelKey
+			}
+			if op.Label != nil && inputs.Operating != nil {
+				inputs.Operating["access_label"] = map[string]any{"name": op.Label.Name, "revision": op.Revisions["label"], "profile_revision": op.Revisions["label_profile"]}
+			}
 			if op.Organization != nil && inputs.Operating != nil {
 				inputs.Operating["organization"] = map[string]any{"name": op.Organization.Summary["name"], "revision": op.Revisions["organization"]}
 			}

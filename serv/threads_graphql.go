@@ -148,6 +148,9 @@ func (h threadControlPlane) queryRows(ctx context.Context, root core.ManagedQuer
 	default:
 		return nil, fmt.Errorf("unsupported GraphJin thread root: %s", root.Table)
 	}
+	if root.Table != threadsRootTable {
+		filters = append(filters, visibleLabelRows(ctx))
+	}
 	if threadID != "" && root.Table != threadsRootTable {
 		filters = append(filters, gql.Eq("thread_id", threadID))
 	}

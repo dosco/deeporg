@@ -26,7 +26,7 @@ import (
 const (
 	threadStoreFields   = `id title profile status channel channel_ref active_run_id account_id owner_id owner_role last_message_at last_seen_at created_at updated_at`
 	messageStoreFields  = `id thread_id seq role content status run_id response_json account_id owner_id created_at`
-	runStoreFields      = `id thread_id status lease_until_ms replica tokens_in tokens_out llm_calls used_skills used_memories unverified_figures error account_id owner_id delegated_by run_as_id created_at updated_at finished_at`
+	runStoreFields      = `id thread_id label_scope status lease_until_ms replica tokens_in tokens_out llm_calls used_skills used_memories unverified_figures error account_id owner_id delegated_by run_as_id created_at updated_at finished_at`
 	runEventStoreFields = `id run_id seq kind payload created_at`
 
 	maxThreadTitleBytes   = 200
@@ -374,7 +374,7 @@ func (s *graphjinService) threadHistoryBefore(ctx context.Context, inputs *audit
 	if turns <= 0 {
 		return nil, nil
 	}
-	query := s.storeQuery("messages", "role content status run_id").Where(gql.Eq("thread_id", threadID))
+	query := s.storeQuery("messages", "role content status run_id").Where(gql.Eq("thread_id", threadID), visibleLabelRows(ctx))
 	if before > 0 {
 		query = query.Where(gql.Lt("seq", before))
 	}
@@ -436,13 +436,14 @@ func (s *graphjinService) appendMessage(ctx context.Context, spec messageSpec) (
 	}
 	now := storeNow()
 	input := map[string]any{
-		"id":        fmt.Sprintf("%s-%08d", spec.ThreadID, seq),
-		"thread_id": spec.ThreadID,
-		"seq":       seq,
-		"role":      spec.Role,
-		"content":   truncateUTF8(spec.Content, maxMessageBytes),
-		"status":    spec.Status,
-		"run_id":    spec.RunID,
+		"id":          fmt.Sprintf("%s-%08d", spec.ThreadID, seq),
+		"thread_id":   spec.ThreadID,
+		"seq":         seq,
+		"role":        spec.Role,
+		"content":     truncateUTF8(spec.Content, maxMessageBytes),
+		"status":      spec.Status,
+		"run_id":      spec.RunID,
+		"label_scope": runLabelKey(ctx),
 		// Unused since the lead took over threads; still written because
 		// existing MySQL stores have it NOT NULL with no default.
 		"catalog_ids":   "",
@@ -507,6 +508,7 @@ func (s *graphjinService) insertRunForReplica(ctx context.Context, thread map[st
 	lease := time.Duration(s.conf().Core.EffectiveThreadsConfig().RunLeaseSeconds) * time.Second
 	input := map[string]any{
 		"id":             runID,
+		"label_scope":    runLabelKey(ctx),
 		"thread_id":      stringMapValue(thread, "id"),
 		"status":         runStatusRunning,
 		"lease_until_ms": time.Now().Add(lease).UnixMilli(),
@@ -545,7 +547,7 @@ func (s *graphjinService) runForCaller(ctx context.Context, runID string) (map[s
 	if err != nil {
 		return nil, err
 	}
-	if !s.workOwnerAllowed(ctx, row, ownerID) {
+	if !s.workOwnerAllowed(ctx, row, ownerID) || !labelMatches(ctx, stringMapValue(row, "label_scope")) {
 		return nil, errRunNotFound
 	}
 	thread, err := s.ownedThreadStoreRow(ctx, stringMapValue(row, "thread_id"))

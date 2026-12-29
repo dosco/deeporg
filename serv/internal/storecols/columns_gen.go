@@ -624,6 +624,7 @@ var Messages = struct {
 	gql.Table
 	ID           gql.Column[string]
 	ThreadID     gql.Column[string]
+	LabelScope   gql.Column[string]
 	Seq          gql.Column[int64]
 	Role         gql.Column[string]
 	Content      gql.Column[string]
@@ -638,6 +639,7 @@ var Messages = struct {
 	Table:        gql.Table{Name: "messages"},
 	ID:           "id",
 	ThreadID:     "thread_id",
+	LabelScope:   "label_scope",
 	Seq:          "seq",
 	Role:         "role",
 	Content:      "content",
@@ -808,6 +810,7 @@ var Runs = struct {
 	gql.Table
 	ID                gql.Column[string]
 	ThreadID          gql.Column[string]
+	LabelScope        gql.Column[string]
 	Status            gql.Column[string]
 	LeaseUntilMs      gql.Column[int64]
 	Replica           gql.Column[string]
@@ -830,6 +833,7 @@ var Runs = struct {
 	Table:             gql.Table{Name: "runs"},
 	ID:                "id",
 	ThreadID:          "thread_id",
+	LabelScope:        "label_scope",
 	Status:            "status",
 	LeaseUntilMs:      "lease_until_ms",
 	Replica:           "replica",

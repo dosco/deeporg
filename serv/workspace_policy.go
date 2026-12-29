@@ -50,11 +50,12 @@ type workspacePolicy struct {
 type workspacePolicyKey struct{}
 
 type workspacePolicyScope struct {
-	version    string
-	membership string
-	label      string
-	sources    map[string]bool
-	teams      func(context.Context) []workspaceTeam
+	operatingLabel func() (labelTarget, error)
+	version        string
+	membership     string
+	label          string
+	sources        map[string]bool
+	teams          func(context.Context) []workspaceTeam
 }
 
 func emptyWorkspacePolicy() workspacePolicy {
@@ -331,6 +332,9 @@ func (s *graphjinService) scopeWorkspacePolicy(ctx context.Context, member works
 		once.Do(func() { teams, _ = d.callerTeams(c, member) })
 		return teams
 	}}
+	if label != "" {
+		scope.operatingLabel = sync.OnceValues(func() (labelTarget, error) { return d.operatingLabel(ctx, member, label) })
+	}
 	ctx = context.WithValue(ctx, workspacePolicyKey{}, scope)
 	if s.skillsEnabled() || s.profilesEnabled() {
 		ctx = withPublicationScope(ctx, member, scope)

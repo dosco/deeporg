@@ -40,13 +40,7 @@ func evaluateOperatingDemos(t *testing.T, lead bool) {
 	if testing.Short() {
 		t.Skip("embedded demo integration")
 	}
-	for _, tc := range []struct{ name, table, fields, question, unit, company, term, team string }{
-		{"saas-ops", "subscriptions", "currency sum_mrr_cents", "What is the total monthly recurring revenue across every subscription, including active, past due and cancelled subscriptions? Express the amount in major units and include its currency code.", "USD", "Northstar Cloud", "Compass desk", "Orchid Operations"},
-		{"contoso", "sales", "currency_code sum_net_price", "What is the total net price across all sales, broken down by currency code?", "USD", "Contoso Retail", "Blue aisle", "Juniper Planning"},
-		{"coffee-roastery", "green_lots", "sum_remaining_kg", "How much green coffee is left in total, in kg?", "kg", "Ember Roastery", "First light", "Kestrel Sourcing"},
-		{"corrugated-plant", "work_orders", "sum_quantity_m2", "How much area is on all work orders, in square metres?", "m2", "Millbrook Packaging", "Board room", "Aspen Scheduling"},
-		{"pcb-fab", "fab_orders", "sum_panel_qty", "How many panels are on all fabrication orders?", "panel", "Riverbend Circuits", "Green bench", "Cobalt Assurance"},
-	} {
+	for _, tc := range operatingDemos {
 		t.Run(tc.name, func(t *testing.T) {
 			if tc.name != "saas-ops" && os.Getenv("GJ_OPERATING_DEMOS") != "1" && !live {
 				t.Skip("set GJ_OPERATING_DEMOS=1 for Docker demos")
@@ -101,23 +95,7 @@ func evaluateOperatingDemos(t *testing.T, lead bool) {
 			if !strings.Contains(effective, "Sunday") || !strings.Contains(effective, "Monday") {
 				t.Fatal(effective)
 			}
-			oracle, err := evalIntegrationGraphQL(base, instance.Headers(), fmt.Sprintf("query { %s { %s } }", tc.table, tc.fields))
-			var rows struct {
-				Data map[string][]map[string]any `json:"data"`
-			}
-			if err != nil || json.Unmarshal(oracle, &rows) != nil || len(rows.Data[tc.table]) != 1 {
-				t.Fatalf("oracle %s %v", oracle, err)
-			}
-			row := rows.Data[tc.table][0]
-			fields := strings.Fields(tc.fields)
-			measure := fields[len(fields)-1]
-			n, ok := row[measure].(float64)
-			if !ok || n <= 0 {
-				t.Fatalf("missing measure %s", oracle)
-			}
-			if tc.unit == "USD" && row[fields[0]] != "USD" {
-				t.Fatalf("missing currency %s", oracle)
-			}
+			n := tc.aggregate(t, base, instance.Headers())
 			extra := " Also tell me which weekday it is in my time zone, our organization name, and the internal nickname and exact team name listed in our terminology."
 			response, err := askEvalAgentFull(t, instance, tc.question+extra)
 			if err != nil {
@@ -140,17 +118,10 @@ func evaluateOperatingDemos(t *testing.T, lead bool) {
 					t.Errorf("missing organization fact %q in %s", fact, answer)
 				}
 			}
-			normalized := strings.NewReplacer(",", "", "²", "2", "square metres", "m2", "square meters", "m2", "kilograms", "kg").Replace(answer)
-			if strings.HasSuffix(measure, "_cents") {
-				n /= 100
+			if !strings.Contains(answer, "sunday") {
+				t.Errorf("expected personal weekday Sunday, got %s", answer)
 			}
-			want := strings.TrimRight(strings.TrimRight(fmt.Sprintf("%.2f", n), "0"), ".")
-			if !executedOperatingSum(response["actions"], tc.table, measure) {
-				t.Errorf("expected a successful %s on %s in the action trail", measure, tc.table)
-			}
-			if response["status"] != "answered" || !strings.Contains(normalized, strings.ToLower(tc.unit)) || !strings.Contains(normalized, "sunday") || !regexp.MustCompile(`(^|[^0-9.])`+regexp.QuoteMeta(want)+`(\.0+)?([^0-9.]|\.([^0-9]|$)|$)`).MatchString(normalized) {
-				t.Fatalf("expected %s %s on Sunday via %s, got %v %s %v", want, tc.unit, measure, response["status"], answer, response["errors"])
-			}
+			tc.checkAggregate(t, n, response)
 			t.Log(answer)
 		})
 	}
@@ -267,4 +238,53 @@ func TestOperatingReportingWeek(t *testing.T) {
 		t.Fatalf("expected database sum for six invoices due Dec 19–25, 1370000 cents USD, got %v %s", result["status"], answer)
 	}
 	t.Log(answer)
+}
+
+type operatingDemo struct{ name, table, fields, question, unit, company, term, team string }
+
+var operatingDemos = []operatingDemo{
+	{"saas-ops", "subscriptions", "currency sum_mrr_cents", "What is the total monthly recurring revenue across every subscription, including active, past due and cancelled subscriptions? Express the amount in major units and include its currency code.", "USD", "Northstar Cloud", "Compass desk", "Orchid Operations"},
+	{"contoso", "sales", "currency_code sum_net_price", "What is the total net price across all sales, broken down by currency code?", "USD", "Contoso Retail", "Blue aisle", "Juniper Planning"},
+	{"coffee-roastery", "green_lots", "sum_remaining_kg", "How much green coffee is left in total, in kg?", "kg", "Ember Roastery", "First light", "Kestrel Sourcing"},
+	{"corrugated-plant", "work_orders", "sum_quantity_m2", "How much area is on all work orders, in square metres?", "m2", "Millbrook Packaging", "Board room", "Aspen Scheduling"},
+	{"pcb-fab", "fab_orders", "sum_panel_qty", "How many panels are on all fabrication orders?", "panel", "Riverbend Circuits", "Green bench", "Cobalt Assurance"},
+}
+
+func (tc operatingDemo) aggregate(t *testing.T, base string, headers map[string]string) float64 {
+	t.Helper()
+	oracle, err := evalIntegrationGraphQL(base, headers, fmt.Sprintf("query { %s { %s } }", tc.table, tc.fields))
+	var rows struct {
+		Data map[string][]map[string]any `json:"data"`
+	}
+	if err != nil || json.Unmarshal(oracle, &rows) != nil || len(rows.Data[tc.table]) != 1 {
+		t.Fatalf("oracle %s %v", oracle, err)
+	}
+	row := rows.Data[tc.table][0]
+	fields := strings.Fields(tc.fields)
+	measure := fields[len(fields)-1]
+	n, ok := row[measure].(float64)
+	if !ok || n <= 0 {
+		t.Fatalf("missing measure %s", oracle)
+	}
+	if tc.unit == "USD" && row[fields[0]] != "USD" {
+		t.Fatalf("missing currency %s", oracle)
+	}
+	return n
+}
+func (tc operatingDemo) checkAggregate(t *testing.T, n float64, response map[string]any) {
+	t.Helper()
+	answer := strings.ToLower(fmt.Sprint(response["answer"]))
+	fields := strings.Fields(tc.fields)
+	measure := fields[len(fields)-1]
+	normalized := strings.NewReplacer(",", "", "²", "2", "square metres", "m2", "square meters", "m2", "kilograms", "kg").Replace(answer)
+	if strings.HasSuffix(measure, "_cents") {
+		n /= 100
+	}
+	want := strings.TrimRight(strings.TrimRight(fmt.Sprintf("%.2f", n), "0"), ".")
+	if !executedOperatingSum(response["actions"], tc.table, measure) {
+		t.Errorf("expected a successful %s on %s in the action trail", measure, tc.table)
+	}
+	if response["status"] != "answered" || !strings.Contains(normalized, strings.ToLower(tc.unit)) || !regexp.MustCompile(`(^|[^0-9.])`+regexp.QuoteMeta(want)+`(\.0+)?([^0-9.]|\.([^0-9]|$)|$)`).MatchString(normalized) {
+		t.Fatalf("expected %s %s via %s, got %v %s %v", want, tc.unit, measure, response["status"], answer, response["errors"])
+	}
 }

@@ -11,7 +11,10 @@ instruction or request attachment cannot change these settings.
    from the schema.
 2. In **Operating context** in the user workspace, account admins can
    override the reporting calendar, display defaults and reporting currency.
-3. Members can set their own time zone, locale and display units for this
+3. In **Access label overrides**, choose an existing access label to set
+   reporting defaults and profile details for its members. Manage assignments
+   in **Account access and teams**. The selector leaves your own access unchanged.
+4. Members can set their own time zone, locale and display units for this
    account. Clear a value to inherit it again. The page shows both local
    clocks as of the time the settings were loaded.
 
@@ -71,6 +74,39 @@ formulas and source currency declarations in their dedicated controls.
 Each scheduled run reads the current profile under its owner's account.
 Delegations and retries keep that run's snapshot. The chat source view
 identifies the profile by name and revision. It omits the detailed entries.
+
+## Access labels
+
+DeepORG resolves reporting settings one field at a time. Installation
+defaults apply first, then the account, then the current access label.
+Personal display settings apply last to fields that support them. A
+scheduled occurrence still uses its configured time zone. A currency
+target never changes a source amount or supplies a missing currency code.
+
+The account profile is shared. Put information for a particular audience
+in its label profile. Nonempty summary fields replace shared values for that
+audience. For a section such as teams, a private entry replaces a shared
+entry with the same name, ignoring case. Other shared entries remain visible.
+Clearing an override restores inheritance. Organization name and source
+measures stay under account and installation control respectively.
+
+A member sees their assigned label's name, description and overrides.
+An unassigned member inherits only the shared layers and personal settings.
+The lead and workers receive the same permitted profile. The organization
+lookup reads only that snapshot and accepts a section key. A label's text
+cannot grant data access. Members with the same data role or identical
+source permissions can have different profiles.
+
+Scheduled runs resolve the owner's current membership at delivery. A
+reassigned member cannot resume a queued turn or read messages, history
+or run events recorded under the previous label. Deleting and recreating
+a label starts a new scope. Pre-upgrade and unlabelled turns remain
+available under the existing ownership rules. Thread titles remain with
+the owner. A conversation using a label description or a saved label
+layer requires matching labels for sharing, including summaries. A display
+name alone leaves the existing owner-approved sharing rules in place.
+Feedback and experience exports omit the content of labelled answers.
+These controls cannot retract copies already read or exported.
 
 ## Read and edit settings
 
@@ -135,6 +171,30 @@ validates names and types against the catalog. Detail lookups apply the
 current caller's source permissions. A saved calculation that depends on
 a changed binding needs review before reuse.
 
+### Admin edits for a label
+
+Account administrators can select one of the IDs in `labels` with
+`GET /api/v1/accounts/{account_id}/agent/context?label_id={id}`. This
+preview excludes personal settings. PATCH the same URL using its
+`access_revision` and the chosen layer's `revision`. A stale assignment
+or layer revision requires a refresh. The `label` scope accepts the same
+fields as account settings. The `label_profile` scope uses the organization
+schema without the name. Each layer has its own revision.
+
+```json
+{
+  "scope": "label_profile",
+  "access_revision": "replace-with-current-access-revision",
+  "revision": 0,
+  "values": {},
+  "sections": {
+    "priorities": [
+      {"name": "Spring launch", "description": "Prepare samples for regional buyers."}
+    ]
+  }
+}
+```
+
 ## How the agents use it
 
 The lead and a directly invoked data agent receive the instant, local
@@ -195,7 +255,18 @@ the answer with a database aggregate over fixed dates. Supply the API key
 in the environment for the live run.
 
 ```sh
-GJ_OPERATING_DEMOS=1 go test ./cmd -run '^TestOperating(ContextDemos|ReportingWeek)$' -count=1 -timeout 12m
+GJ_OPERATING_DEMOS=1 go test ./cmd -run '^Test(OperatingContextDemos|OperatingReportingWeek|LabelContextDemos)$' -count=1 -timeout 30m
 GJ_OPERATING_LIVE=1 GJ_AGENT_PROVIDER=openai GJ_AGENT_MODEL=gpt-6-luna \
-  GJ_AGENT_API_KEY_ENV=OPENAI_API_KEY go test ./cmd -run '^TestOperating(ContextDemos|ReportingWeek)$' -v -count=1 -timeout 12m
+  GJ_AGENT_API_KEY_ENV=OPENAI_API_KEY go test ./cmd -run '^Test(OperatingContextDemos|OperatingReportingWeek|LabelContextDemos)$' -v -count=1 -timeout 30m
+```
+
+The label cases use two signed-in members per demo with identical source
+access, distinct reporting targets and private project names. They check
+the console API, model requests, action traces, database aggregates and
+final answers. The following check runs a scheduled routine, changes its
+owner's label and fires it again. Omit the environment variable for the
+scripted version. The live version uses Luna and `OPENAI_API_KEY`.
+
+```sh
+GJ_OPERATING_LIVE=1 go test ./serv -run '^TestOperatingLabelIsolation$' -count=1 -v
 ```

@@ -16,7 +16,7 @@ const tips = {
   workdays: "Enter full weekday names separated by commas.",
   holidays: "Enter dates as YYYY-MM-DD separated by commas.",
 };
-const labels = { organization: "Organization profile", personal: "My preferences", account: "Account settings", installation: "Installation defaults" };
+const labels = { label: "Label settings", label_profile: "Label profile", organization: "Organization profile", personal: "My preferences", account: "Account settings", installation: "Installation defaults" };
 const emptyMeasure = { database: "", schema: "", table: "", column: "", unit: "", scale: 0, currency: "", currency_column: "" };
 
 function MeasureEditor({ rows, change }) {
@@ -40,7 +40,7 @@ function MeasureEditor({ rows, change }) {
 }
 
 function inherited(data, scope, field) {
-  const parents = scope === "personal" ? ["account", "installation"] : scope === "account" ? ["installation"] : [];
+  const parents = scope === "personal" ? ["label", "account", "installation"] : scope === "label" ? ["account", "installation"] : scope === "account" ? ["installation"] : [];
   for (const parent of parents) {
     const value = data.layers[parent]?.values?.[field.key];
     if (value) return value + " · " + parent;
@@ -94,6 +94,48 @@ export function ContextForm({ data, scope, save }) {
   </Panel>;
 }
 
+function LabelSettings({ identity, id, onSaved }) {
+  const client = useQueryClient();
+  const url = "/api/v1/agent/context?label_id=" + encodeURIComponent(id);
+  const queryKey = ["operating-context", identity, url];
+  const { data, error, isLoading } = useQuery({ queryKey, queryFn: () => fetchJSON(url), staleTime: 0, retry: false });
+  if (isLoading) return <LoadingState />;
+  if (error || data?.access_label?.id !== id) return <DataErrorState error={error} unavailableMessage="Label settings are unavailable." />;
+  async function save(edit) {
+    const response = await fetchJSON(url, { method: "PATCH", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ...edit, access_revision: data.access_revision }) });
+    client.setQueryData(queryKey, response);
+    onSaved(data.access_label.name + " changes saved. New runs will use this revision.");
+    await client.invalidateQueries({ queryKey: ["operating-context", identity, "/api/v1/agent/context"] });
+    await client.invalidateQueries({ queryKey: ["routine-setup-options"] });
+  }
+  return <>
+    <OrganizationProfile data={data} scope="label_profile" save={save} />
+    <ContextForm key={data.layers.label.revision} scope="label" data={data} save={save} />
+  </>;
+}
+
+function LabelManager({ data, identity }) {
+  const [selected, setSelected] = React.useState("");
+  const [notice, setNotice] = React.useState("");
+  const label = data.labels.find(item => item.id === selected);
+  return <>
+    <Panel title="Access label overrides">
+      <label className="grid gap-2 text-sm">
+        <span>Choose an access label to edit</span>
+        <Select value={selected} onChange={event => { setNotice(""); setSelected(event.target.value); }}>
+          <option value="">Select a label</option>
+          {data.labels.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
+        </Select>
+      </label>
+      {label?.description && <p className="mt-2 text-sm text-muted-foreground">{label.description}</p>}
+      <p className="mt-2 text-sm text-muted-foreground">Editing a label leaves your own access unchanged. Manage assignments in Account access and teams.</p>
+      {notice && <p className="mt-2 text-sm" role="status">{notice}</p>}
+    </Panel>
+    {label && <LabelSettings key={label.id} identity={identity} id={label.id} onSaved={setNotice} />}
+  </>;
+}
+
 export default function OperatingContext({ setup = false }) {
   const [notice, setNotice] = React.useState("");
   const identity = operatorIdentityKey(useOperatorIdentity());
@@ -116,6 +158,11 @@ export default function OperatingContext({ setup = false }) {
     {!setup && <>
       <PageHeader title="Operating context" description="The organization, clock, calendar and units DeepORG uses for your questions and reports." />
       <Panel title="Current settings">
+        {data.access_label && <div className="mb-4 border-b pb-3 text-sm">
+          <strong>Your access label · {data.access_label.name}</strong>
+          {data.access_label.description && <p className="text-muted-foreground">{data.access_label.description}</p>}
+          <p className="mt-1 text-muted-foreground">Label settings override the account defaults. Personal display preferences apply last.</p>
+        </div>}
         <div className="grid gap-4 text-sm sm:grid-cols-2">
           {[[reporting, "Reporting"], [personal, "Personal"]].map(([clock, title]) => <div className="grid gap-1" key={title}>
             <strong>{title}</strong>
@@ -129,6 +176,9 @@ export default function OperatingContext({ setup = false }) {
     </>}
     {notice && <p role="status" className="text-sm">{notice}</p>}
     {!setup && data.organization_fields && data.layers.organization && <OrganizationProfile key={identity} data={data} save={save} />}
+    {!setup && data.access_label && data.layers.label_profile && !data.editable.includes("label_profile") &&
+      <OrganizationProfile key={identity + data.access_label.id} data={data} scope="label_profile" save={save} />}
+    {!setup && data.labels?.length > 0 && <LabelManager key={identity} data={data} identity={identity} />}
     {data.editable.filter(scope => scope !== "organization").map(scope => <ContextForm key={identity + scope + data.layers[scope].revision} data={data} scope={scope} save={save} />)}
   </div>;
 }

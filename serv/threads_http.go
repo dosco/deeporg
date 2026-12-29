@@ -144,6 +144,9 @@ func (s *graphjinService) streamRunEvents(ctx context.Context, w http.ResponseWr
 			return
 		}
 		if len(events) > 0 {
+			if !core.SourceAccessStillCurrent(ctx) {
+				return
+			}
 			if _, err := s.threadSource(ctx, thread); err != nil {
 				writeSSE(w, flusher, 0, "error", map[string]any{"error": err.Error()})
 				return
@@ -168,7 +171,7 @@ func (s *graphjinService) streamRunEvents(ctx context.Context, w http.ResponseWr
 				if e != nil {
 					return
 				}
-				if _, e = s.threadSource(ctx, thread); e != nil {
+				if _, e = s.threadSource(ctx, thread); e != nil || !core.SourceAccessStillCurrent(ctx) {
 					return
 				}
 				for _, event := range events {

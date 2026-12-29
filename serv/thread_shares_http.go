@@ -248,6 +248,9 @@ func (s *graphjinService) manageThreadShares(ctx context.Context, id string, c t
 			return nil, errShareRecipient
 		}
 	}
+	if !labelMatches(ctx, ed.LabelKey) || !labelMatches(viewer, ed.LabelKey) {
+		return nil, errSharePrivate
+	}
 	if !shareScopesCurrent(ctx, viewer) {
 		return nil, errShareChanged
 	}

@@ -955,6 +955,9 @@ function RunSources({ threadID, runID }) {
         Reporting calendar · {audit.inputs.operating.reporting.local} · {audit.inputs.operating.reporting.zone} · Week starts {audit.inputs.operating.reporting.week_start}
         {audit.inputs.operating.reporting.currency_target && " · Reporting target " + audit.inputs.operating.reporting.currency_target}
       </p>}
+      {audit.inputs?.operating?.access_label && <p className="text-muted-foreground">
+        Access label · {audit.inputs.operating.access_label.name} · Settings revision {audit.inputs.operating.access_label.revision} · Profile revision {audit.inputs.operating.access_label.profile_revision}
+      </p>}
       {audit.inputs?.operating?.organization && <p className="text-muted-foreground">
         Organization profile · {audit.inputs.operating.organization.name || "This account"} · Revision {audit.inputs.operating.organization.revision}
       </p>}

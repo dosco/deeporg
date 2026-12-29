@@ -128,7 +128,7 @@ func (h artifactControlPlane) upsertFeedback(ctx context.Context, root core.Mana
 // Both operator feedback and private corrections start with an answer
 // written by the service in the caller's own thread.
 func (s *graphjinService) feedbackAnswer(ctx context.Context, ownerID, messageID string) (map[string]any, error) {
-	rows, err := s.internalStoreRows(ctx, s.storeQuery("messages", messageStoreFields).Where(gql.Eq("id", messageID)).Limit(1))
+	rows, err := s.internalStoreRows(ctx, s.storeQuery("messages", messageStoreFields+" label_scope").Where(gql.Eq("id", messageID), visibleLabelRows(ctx)).Limit(1))
 	if err != nil {
 		return nil, err
 	}
@@ -155,11 +155,15 @@ func (s *graphjinService) feedbackReport(ctx context.Context, ownerID, messageID
 	if err != nil {
 		return nil, err
 	}
+	// A feedback artifact can outlive an access assignment and be exported.
+	if stringMapValue(answer, "label_scope") != "" {
+		return map[string]any{"message_id": messageID, "thread_id": stringMapValue(answer, "thread_id"), "run_id": stringMapValue(answer, "run_id")}, nil
+	}
 	threadID := stringMapValue(answer, "thread_id")
 	accountID := stringMapValue(answer, "account_id")
 	seq := int64MapValue(answer, "seq")
 	earlier, err := s.internalStoreAllRowsOrdered(ctx, s.storeQuery("messages", messageStoreFields).
-		Where(gql.Eq("thread_id", threadID)), "seq")
+		Where(gql.Eq("label_scope", ""), gql.Eq("thread_id", threadID)), "seq")
 	if err != nil {
 		return nil, err
 	}

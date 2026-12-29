@@ -217,7 +217,7 @@ func agentOpenAPIPaths() map[string]any {
 	shareMessages := arrayOf(objectOf(map[string]any{"seq": prop("integer", "Message sequence."), "role": prop("string", "The author role."), "content": prop("string", "Plain text.")}, "seq", "role", "content"))
 	operating := func(name, scope string) map[string]any {
 		view := jsonResponse("Settings, inherited values and editable scopes", ref("AgentOperatingView"))
-		return map[string]any{
+		path := map[string]any{
 			"x-graphjin-feature": "operating_context",
 			"get": map[string]any{
 				"operationId": "get" + name, "tags": agentTag, "summary": "Read " + scope,
@@ -230,6 +230,10 @@ func agentOpenAPIPaths() map[string]any {
 				"responses":   map[string]any{"200": view, "400": jsonResponse("Invalid settings", errorBody()), "403": jsonResponse("Access denied", errorBody()), "409": jsonResponse("Reload settings before editing", errorBody())},
 			},
 		}
+		if name == "OperatingContext" {
+			path["parameters"] = []any{map[string]any{"name": "label_id", "in": "query", "schema": prop("string", "Account access label ID."), "description": "Account admins can select a label to preview or edit label and label_profile. Send the current access_revision with each edit."}}
+		}
+		return path
 	}
 	return map[string]any{
 		routeOperating: operating("OperatingContext", "personal settings, account settings and organization profile"),

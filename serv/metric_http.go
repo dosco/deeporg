@@ -56,7 +56,7 @@ func (s *graphjinService) metricSource(ctx context.Context, messageID string) (q
 		return "", "", errFeedbackMessageNotFound
 	}
 	turns, err := s.internalStoreRows(ctx, s.storeQuery("messages", "content").
-		Where(gql.Eq("thread_id", threadID), gql.Eq("run_id", runID), gql.Eq("role", "user")).
+		Where(visibleLabelRows(ctx), gql.Eq("thread_id", threadID), gql.Eq("run_id", runID), gql.Eq("role", "user")).
 		Limit(1))
 	if err != nil || len(turns) == 0 {
 		return "", "", errFeedbackMessageNotFound

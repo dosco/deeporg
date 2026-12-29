@@ -979,6 +979,9 @@
       "AgentOperatingEdit": {
         "additionalProperties": false,
         "properties": {
+          "access_revision": {
+            "type": "string"
+          },
           "measures": {
             "items": {
               "$ref": "#/components/schemas/AgentmeasureBinding"
@@ -992,6 +995,8 @@
             "enum": [
               "personal",
               "account",
+              "label",
+              "label_profile",
               "organization",
               "installation"
             ],
@@ -1015,9 +1020,30 @@
         },
         "type": "object"
       },
+      "AgentOperatingLabel": {
+        "additionalProperties": false,
+        "properties": {
+          "description": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
       "AgentOperatingView": {
         "additionalProperties": false,
         "properties": {
+          "access_label": {
+            "$ref": "#/components/schemas/AgentOperatingLabel"
+          },
+          "access_revision": {
+            "type": "string"
+          },
           "account_description": {
             "type": "string"
           },
@@ -1036,6 +1062,12 @@
           "fields": {
             "items": {
               "$ref": "#/components/schemas/AgentoperatingField"
+            },
+            "type": "array"
+          },
+          "labels": {
+            "items": {
+              "$ref": "#/components/schemas/AgentOperatingLabel"
             },
             "type": "array"
           },
@@ -2453,6 +2485,17 @@
           "agent"
         ]
       },
+      "parameters": [
+        {
+          "description": "Account admins can select a label to preview or edit label and label_profile. Send the current access_revision with each edit.",
+          "in": "query",
+          "name": "label_id",
+          "schema": {
+            "description": "Account access label ID.",
+            "type": "string"
+          }
+        }
+      ],
       "patch": {
         "description": "Send one editable scope, its revision and its complete values map. Omitted fields inherit their defaults. Installation edits also replace all source measures. Organization edits replace the summary and sections together. Omit the name when the account supplies it.",
         "operationId": "editOperatingContext",

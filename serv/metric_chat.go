@@ -79,7 +79,7 @@ func storedMetricEvidence(answer map[string]any) map[string]any {
 // clarification need the preceding answer's server-side evidence.
 func (c metricChat) previousEvidence(ctx context.Context) (map[string]any, error) {
 	rows, err := c.s.internalStoreRows(ctx, c.s.storeQuery("messages", "response_json").
-		Where(gql.Eq("thread_id", stringMapValue(c.thread, "id")), gql.Eq("role", "assistant")).
+		Where(visibleLabelRows(ctx), gql.Eq("thread_id", stringMapValue(c.thread, "id")), gql.Eq("role", "assistant")).
 		OrderBy(gql.Desc("seq")).
 		Limit(1))
 	if err != nil || len(rows) == 0 {

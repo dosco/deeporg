@@ -115,3 +115,59 @@ it("keeps directory fields and unsaved drafts separate and detects stale edits",
   expect((await screen.findByRole("alert")).textContent).toMatch(/Reload/);
   expect(screen.getByDisplayValue("Public summary")).toBeTruthy();
 });
+
+function renderLabels(admin) {
+  const labels = [{ id: "east", name: "East" }, { id: "west", name: "West" }];
+  const clock = { zone: "UTC", weekday: "Monday", date: "2026-03-09", local: "2026-03-09T04:30:00Z" };
+  const calls = [];
+  vi.stubGlobal("fetch", vi.fn(async (url, options) => {
+    const target = new URL(url, "http://localhost").searchParams.get("label_id");
+    const label = labels.find(l => l.id === (target || "east"));
+    if (options.method === "PATCH") calls.push([target, JSON.parse(options.body)]);
+    return Response.json({
+      ...data, ...organization, access_label: label, access_revision: "policy1",
+      editable: target ? ["label", "label_profile"] : ["personal"],
+      labels: admin && !target ? labels : undefined,
+      layers: { ...data.layers, ...organization.layers,
+        label: { revision: 2, values: { zone: label.id === "east" ? "Asia/Seoul" : "America/Toronto" } },
+        label_profile: { revision: 5, values: { description: label.name + " operations" } },
+      },
+      effective: { reporting: clock, personal: clock },
+    });
+  }));
+  render(<QueryClientProvider client={new QueryClient()}>
+    <ConsoleProvider value={{ bootstrap: { identity: { user_ref: "member" } } }}><OperatingContext /></ConsoleProvider>
+  </QueryClientProvider>);
+  return calls;
+}
+
+it("shows members their own label profile and the inherited time zone", async () => {
+  renderLabels(false);
+  expect(await screen.findByText("East operations")).toBeTruthy();
+  expect(screen.getByText("Asia/Seoul · label")).toBeTruthy();
+  expect(screen.queryByText("West operations")).toBeNull();
+  expect(screen.queryByText("Choose an access label to edit")).toBeNull();
+  expect(screen.queryByText("Edit label profile")).toBeNull();
+});
+
+it("discards drafts on label switch and binds both edits to the selected label and access revision", async () => {
+  const calls = renderLabels(true);
+  const choose = await screen.findByLabelText(/Choose an access label/);
+  fireEvent.change(choose, { target: { value: "east" } });
+  fireEvent.click(await screen.findByText("Edit label profile"));
+  fireEvent.change(screen.getByLabelText("Description"), { target: { value: "East draft" } });
+  fireEvent.change(choose, { target: { value: "west" } });
+  expect(await screen.findByText("West operations")).toBeTruthy();
+  expect(screen.queryByDisplayValue("East draft")).toBeNull();
+  fireEvent.click(screen.getByText("Edit label profile"));
+  expect(screen.queryByLabelText("Organization name")).toBeNull();
+  fireEvent.change(screen.getByLabelText("Description"), { target: { value: "New details" } });
+  fireEvent.click(screen.getByText("Save label profile"));
+  await screen.findByText("Edit label profile");
+  fireEvent.change(screen.getByDisplayValue("America/Toronto"), { target: { value: "UTC" } });
+  fireEvent.click(screen.getByText("Save label settings"));
+  expect(calls).toEqual([
+    ["west", { scope: "label_profile", revision: 5, access_revision: "policy1", values: { description: "New details" }, sections: {} }],
+    ["west", { scope: "label", revision: 2, access_revision: "policy1", values: { zone: "UTC" } }],
+  ]);
+});

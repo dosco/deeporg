@@ -84,7 +84,7 @@ func (r agentCallerRunner) Run(ctx context.Context, req gjagent.Request) (gjagen
 		}
 		ctx = context.WithValue(ctx, operatingKey{}, req.Operating)
 	}
-	return r.inner.Run(withAgentCaller(ctx), req)
+	return runWithLabelAccess(withAgentCaller(ctx), r.inner, req)
 }
 
 // agentModelOptions are the model-client options the worker and the lead
@@ -230,7 +230,7 @@ func (r leadRunner) Run(ctx context.Context, req gjagent.Request) (gjagent.Respo
 	if followUps := r.followUpsFor(ctx); followUps != nil {
 		lead.FollowUps = followUps
 	}
-	return lead.Run(ctx, req)
+	return runWithLabelAccess(ctx, lead, req)
 }
 
 // followUpsFor is the check-back scheduler a turn gets. A run acting as the

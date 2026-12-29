@@ -196,7 +196,7 @@ func (s *graphjinService) draftBotFromChat(ctx context.Context, w http.ResponseW
 
 func (s *graphjinService) chatSkillIDs(ctx context.Context, threadID string) []string {
 	rows, err := s.internalStoreRows(ctx, s.storeQuery("runs", "used_skills").
-		Where(gql.Eq("thread_id", threadID), gql.Eq("status", "done")).OrderBy(gql.Desc("created_at")).Limit(12))
+		Where(visibleLabelRows(ctx), gql.Eq("thread_id", threadID), gql.Eq("status", "done")).OrderBy(gql.Desc("created_at")).Limit(12))
 	ids := []string{}
 	if err != nil {
 		return ids

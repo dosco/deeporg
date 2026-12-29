@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -111,9 +112,11 @@ func TestOrganizationLeadLookup(t *testing.T) {
 		},
 	}
 	c.Personal = map[string]string{"zone": "Asia/Tokyo"}
-	c.Revisions = map[string]int64{"organization": 3, "personal": 5}
+	c.Label = &OperatingLabel{ID: "internal_label_id", Name: "Planning", Description: "Annual forecasts"}
+	c.LabelKey = "private_label_key"
+	c.Revisions = map[string]int64{"organization": 3, "personal": 5, "label": 2, "label_profile": 4}
 	worker := c.Worker()
-	if worker.Revisions["organization"] != 3 || worker.Personal != nil || worker.Organization == nil || worker.Revisions["personal"] != 0 {
+	if worker.Revisions["label_profile"] != 4 || worker.Revisions["label"] != 2 || worker.Revisions["organization"] != 3 || worker.Personal != nil || worker.Organization == nil || worker.Revisions["personal"] != 0 {
 		t.Fatalf("worker snapshot %+v", worker)
 	}
 	matches, _ := worker.Organization.prompt(3, "Which team is “NORTH desk”?")["matches"].(map[string][]OrganizationEntry)
@@ -125,6 +128,11 @@ func TestOrganizationLeadLookup(t *testing.T) {
 		leadCode(`const info=await get_organization({section:"terminology"}); await final("premature",{})`),
 		leadCode(`await final("Name the team",info)`), leadReply(StatusAnswered, "Orchid Operations"))
 	requests := lead.client.requests
+	for _, prompt := range []string{fmt.Sprint(worker.Prompt()), strings.Join(requests, " ")} {
+		if strings.Contains(prompt, c.LabelKey) || strings.Contains(prompt, c.Label.ID) || !strings.Contains(prompt, c.Label.Description) {
+			t.Error("invalid access label projection")
+		}
+	}
 	if resp.Answer != "Orchid Operations" || len(requests) < 3 || !strings.Contains(requests[0], "Alpine") || strings.Contains(requests[0], "Orchid Operations") || !strings.Contains(requests[1], "Orchid Operations") || strings.Contains(strings.Join(requests, " "), "Unrelated entry") {
 		t.Fatalf("unexpected lookup %q, %d calls", resp.Answer, len(requests))
 	}
