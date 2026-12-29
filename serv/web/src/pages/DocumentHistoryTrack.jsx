@@ -1,5 +1,8 @@
 import React, { useEffect, useRef, useState } from "react";
 
+export const historyDate = value => new Date(value?.includes(" ") && !value.includes("T") ? value.replace(" ","T") + "Z" : value);
+export const historyTime = value => value ? historyDate(value).toLocaleString(undefined,{month:"short",day:"numeric",hour:"numeric",minute:"2-digit"}) : "";
+
 export function HistoryTrack({ points, current, pinned, disabled, onJump }) {
   const [preview, setPreview] = useState(null);
   const viewport = useRef(null);
@@ -41,7 +44,7 @@ export function HistoryTrack({ points, current, pinned, disabled, onJump }) {
         {points.map(point => <button key={point.key} ref={point.key === current ? selected : undefined}
           type="button" tabIndex={point.key === active.key ? 0 : -1} data-pinned={point.key === pinned || undefined}
           aria-current={point.key === current || undefined}
-          aria-label={[point.label, point.meta, point.key === pinned ? "Pinned" : null].filter(Boolean).join(" · ")}
+          aria-label={[point.label, point.meta, point.key === pinned ? "Comparing with this version" : null].filter(Boolean).join(" · ")}
           disabled={disabled} onFocus={() => setPreview(point.key)} onMouseEnter={() => setPreview(point.key)}
           onClick={() => { setPreview(null); onJump(point.key); }} />)}
       </div>

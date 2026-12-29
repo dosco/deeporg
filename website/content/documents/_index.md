@@ -19,11 +19,11 @@ landing: true
 <section id="saved-reports" class="document-story" aria-labelledby="saved-reports-title">
   <div class="dx-value-copy">
     <h2 id="saved-reports-title">Keep the same report and see what changed.</h2>
-    <p>Schedule a report to refresh each week. The new numbers appear in the same document, and earlier reports keep the figures your team saw at the time. Open History to step through edits and saved results or pin one point to compare it with another.</p>
+    <p>Schedule a report to refresh each week. The new numbers appear in the same document, and earlier reports keep the figures your team saw at the time. Open History and choose Compare to see two saved reports side by side. You can step through earlier reports while you read the same section.</p>
     <p>You can choose which parts the agent may edit, protect a signed decision and require approval before an edit goes live.</p>
   </div>
   <figure class="console-shot document-shot">
-    <a class="dx-art-link" href="/assets/documents/report-history.webp" aria-label="Open the full-size report history screenshot"><img src="/assets/documents/report-history.webp" width="1280" height="800" alt="Time travel shows two saved reports side by side, with their recorded metric values." loading="lazy" decoding="async"></a>
+    <a class="dx-art-link" href="/assets/documents/report-history.webp" aria-label="Open the full-size report history screenshot"><img src="/assets/documents/report-history.webp" width="1280" height="800" alt="Two saved reports show the number of high priority tickets dropping from two to one." loading="lazy" decoding="async"></a>
     <figcaption>Two saved reports show the open queue going from four tickets to three.</figcaption>
   </figure>
 </section>
@@ -45,7 +45,7 @@ landing: true
     <h2 id="try-documents-title">Make a report from a question.</h2>
     <p>Choose Use sample data when setting up DeepORG. Assign a fixed data role that can read the sample source, then open a private chat without a bot and ask the agent to make this report.</p>
     <blockquote>Create a document called Support queue review. Include the number of open tickets and a bar chart and table showing how many are open at each severity.</blockquote>
-    <p>Open the document from the reply. In Tools, choose Save report to keep the figures you reviewed, then open History to find it again.</p>
+    <p>Open the document from the reply. Choose Save report from the three-dot menu to keep the figures you reviewed. You can find them again under History.</p>
     <div class="home-actions"><a class="button-primary" href="/start/quick-start/">Set up DeepORG</a><a class="button-secondary" href="https://github.com/dosco/deeporg/blob/master/docs/DOCUMENTS.md">Read the document guide</a></div>
   </div>
 </section>

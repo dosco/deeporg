@@ -29,7 +29,7 @@ function displayable(hint) {
   return hint && Array.isArray(hint.rows) && hint.rows.length > 0 && Array.isArray(hint.columns) && hint.kind !== "value";
 }
 
-export function AnswerDisplay({ hint, labelled = false, embedded = false }) {
+export function AnswerDisplay({ hint, labelled = false, embedded = false, barMax = 0 }) {
   const plan = React.useMemo(() => chartPlan(hint), [hint]);
   const [showTable, setShowTable] = React.useState(false);
   const caption = (labelled && hint.question) || plan.caption;
@@ -56,7 +56,7 @@ export function AnswerDisplay({ hint, labelled = false, embedded = false }) {
           {showTable ? "Chart" : "Table"}
         </Button>}
       </figcaption>
-      {showTable ? <DisplayTable hint={hint} /> : plan.chart === "bar" ? <BarDisplay plan={plan} /> : <LineDisplay plan={plan} />}
+      {showTable ? <DisplayTable hint={hint} /> : plan.chart === "bar" ? <BarDisplay plan={plan} barMax={barMax} /> : <LineDisplay plan={plan} />}
       {hint.truncated && <p className="text-xs text-muted-foreground">Showing the {rowNote}.</p>}
     </figure>
   );
@@ -104,8 +104,8 @@ export function chartPlan(hint) {
   return table;
 }
 
-function BarDisplay({ plan }) {
-  const max = plan.max || 1;
+function BarDisplay({ plan, barMax }) {
+  const max = Math.max(plan.max, barMax) || 1;
   return (
     <ol className="grid grid-cols-[minmax(0,9rem)_minmax(0,1fr)_auto] gap-x-3 gap-y-1.5 sm:grid-cols-[minmax(0,14rem)_minmax(0,1fr)_auto]" aria-label={plan.caption}>
       {plan.bars.map((bar, index) => (

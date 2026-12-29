@@ -2,13 +2,13 @@
 
 In a saved web chat without a bot, ask “Create a document called Order status. Include a bar chart and a table of the number of orders by status, sorted by status.” The lead asks the data agent for an ordered result. The document agent binds both views to the same read. Open the revision from the reply or choose **Documents** to see your recent work.
 
-**Save as document** on the latest answer requests a fresh check in the same conversation. The figures may have changed since the previous answer. To preserve reviewed figures, open the document, open **Tools** and choose **Save report**. Markdown stays as written when live data changes. Keep changing figures in metrics, charts and tables.
+**Save as document** on the latest answer requests a fresh check in the same conversation. The figures may have changed since the previous answer. To preserve reviewed figures, open the three-dot **Document tools** menu, choose **Save report**, give the report an optional name and choose **Save**. Markdown stays as written when live data changes. Keep changing figures in metrics, charts and tables.
 
 ## Find a document and follow changes
 
 Open **Documents** in the user workspace. Search recent titles or document types, sort by title and filter by ownership or the presence of a maintenance policy. The directory includes up to 50 recent documents you own and up to 50 shared entries. A shared report opens only the granted capture. **New document** starts a private Markdown note. **Ask the agent** opens a private chat where you can request a report, spreadsheet or form.
 
-Open a live document to follow the latest revision. Owners can see when the agent is editing or running a report. Hover over or focus a mark in the header to see its label, source and date. Choose a revision to inspect its definition, or a report to open its frozen results. Open **History** to step through older points and pin one for comparison. **Back to live** returns to the current document. Incoming saves leave a pinned view or unsaved draft in place.
+Open a live document to follow the latest revision. Owners can see when the agent is editing or running a report. Hover over or focus a mark in the header to see its label, source and date. Choose a revision to inspect its definition, or a report to open its frozen results. Open **History** to browse the full document at different points in time. The controls stay at the top as you scroll. **Back to live** returns to the current document. Incoming saves leave a historical view or unsaved draft in place.
 
 In private chat, try “Save a checkpoint called Dispatch review on Orders using its saved dates,” then “Compare the original Orders report with Dispatch review.” An explicit named save always records a point, even for unchanged results. The lead can compare revisions or compare two frozen reports. The service checks the document, sources, filters and data blocks before comparing saved figures. Different date windows are shown explicitly. A change in wording alone does not prevent a comparison.
 
@@ -20,7 +20,7 @@ Fresh results appear under **Saved reports** in the same document. Reopening the
 
 ## Choose how agents maintain a document
 
-Open the latest live revision as its owner. Choose **Tools**, then expand **Agent maintenance**. Describe the purpose, for example “Keep the weekly sales forecast current and preserve the signed decision.” The purpose gives the author context. Set enforceable limits with the controls below.
+Open the latest live revision as its owner. Choose the **Document tools** menu, then expand **Agent maintenance**. Describe the purpose, for example “Keep the weekly sales forecast current and preserve the signed decision.” The purpose gives the author context. Set enforceable limits with the controls below.
 
 | Setting | Choices |
 | --- | --- |
@@ -37,7 +37,7 @@ Existing documents keep their previous behavior until an owner saves a policy. A
 
 For a recurring weekly report, choose **When results, periods or checks change**. Two identical refreshes of the same week reuse one saved report. A new week creates a point even if the totals are identical. A late correction to either week in a rolling comparison creates a new point as well. The service checks the latest capture and its linked baseline with bounded reads. It does not scan the history. An intervening capture with different settings can cause another point to be saved.
 
-The check includes the revision, dates, filter inputs, saved results, calculated sheets and metric check. It ignores execution timestamps and generated wording. Reused scheduled results skip duplicate recipient copies and alerts. The routine still records a receipt. To record a specific decision even when nothing changed, enter a **Checkpoint label** and choose **Save report**. In **Time travel**, select a revision or saved report to see its label, origin and any affected block IDs. Revisions and captures from before this feature remain readable.
+The check includes the revision, dates, filter inputs, saved results, calculated sheets and metric check. It ignores execution timestamps and generated wording. Reused scheduled results skip duplicate recipient copies and alerts. The routine still records a receipt. To record a specific decision even when nothing changed, choose **Save report** and enter a name before saving. In **History**, open **Sources and definitions** to see the origin and any affected block IDs. Revisions and captures from before this feature remain readable.
 
 ## What gets saved
 
@@ -64,15 +64,15 @@ Choosing **Previous** in the live document runs the earlier revision’s queries
 
 ## Step through document history
 
-Owners can open **History** and choose **Revisions** or **Saved reports**. Choose a mark or use **Earlier** and **Later** to move. **Older reports** and **Newer reports** jump between pages of up to 100 captures. Pin one point to keep it alongside every subsequent step. Without a pin the other side shows the last point you visited. History reads only saved evidence and checks current access. Live updates pause until you return to the document.
+Open **History** as the owner. **Versions** shows the text and settings saved at each edit. **Saved reports** shows the figures, filters and calculated values recorded at the time. Choose a mark on the timeline or use the left and right arrows to move. At either end of a page of up to 100 reports, the arrows load the next available page. On long version histories, choose the version counter to jump to a number. Live updates pause while you browse.
 
-Choose **Watch block** to follow one block across edits, including a rename or removal. Choose **Watch cell** to compare expressions, formatting, recorded values and errors. Click an input cell to follow the calculation, or open the source query and recorded rows. The spreadsheet parser identifies dependencies without recalculating the saved result. A revision records the definition and defaults. Only a saved report has historical rows, controls and calculated values. Transient keystrokes, uncaptured refreshes and individual database writes are outside this history.
+Choose **Compare** to see the selected point alongside its neighbor. The earlier one appears on the left. Choose another mark to compare it with the original selection. Sections line up across renames and removals. **End comparison** returns to a single view. In a spreadsheet section, use **Cell** to compare formulas, formatting, recorded values and errors. Click an input cell to follow the calculation. Open **Sources and definitions** for queries and recorded rows. History checks current access and reads saved evidence without running business queries or recalculating formulas. Transient keystrokes, uncaptured refreshes and individual database writes are outside this history.
 
-To return to an earlier definition, select **Revisions**, open the revision and choose **Restore as new revision**. Review the warning and confirm the new revision number. This preserves later edits in history and keeps all frozen reports intact. The service runs the restored queries with current permissions. It never submits a form or replays a past approval. Current live collaborators see the new revision. If the head changes, reopen history and review the change first.
+To return to an earlier definition, select **Versions**, open the version and choose **Restore**. Review the warning and confirm the new revision number. This preserves later edits in history and keeps all frozen reports intact. The service runs the restored queries with current permissions. It never submits a form or replays a past approval. Current live collaborators see the new revision. If the head changes, reopen history and review the change first.
 
 ## Compare reports and investigate changes
 
-Open an owner copy under **Saved reports**. Choose **Compare with current data** for a fresh read using the original revision, period and filters. **Compare with another saved report** uses two frozen captures without reading the business database. The revision and filters must match. Different dates are accepted only for a pair linked by a rolling run, with the earlier period first. The first report is the baseline. You can choose an earlier or later capture for the second report. Check the two timestamps.
+Under **Saved reports**, choose **Open report** and open the **Document tools** menu. Choose **Compare with current data** for a fresh read using the original revision, period and filters. **Compare with another saved report** uses two frozen captures without reading the business database. The revision and filters must match. Different dates are accepted only for a pair linked by a rolling run, with the earlier period first. The first report is the baseline. You can choose an earlier or later capture for the second report. Check the two timestamps.
 
 **What changed** shows each metric’s second value minus the baseline. The server subtracts the exact decimal values. The formula engine divides this difference by the absolute baseline and multiplies by 100. For example, a move from −200 to −175 is a 12.5% increase. A zero baseline leaves the percentage unavailable. Missing numbers and partial results cannot trigger a percentage match. Tables and charts count additions and removals across the displayed columns. Reordering rows has no effect. Changing a row counts as one removal and one addition. Duplicate rows count separately. Query limits restrict comparisons to the visible page. A sheet shows the number of changed cells and up to ten addresses. The view flags formula errors.
 
@@ -90,7 +90,7 @@ Both periods use the same revision, filters and database transaction. A weekly r
 
 ## Schedule a saved report
 
-Open a saved report from the current revision. In **Tools**, choose **Schedule this report**, select a day, time and time zone, then choose **Save schedule**. Use **Watches** to pause, resume or delete the schedule. Saving again updates the schedule for that saved report.
+Open a saved report from the current revision. In the **Document tools** menu, choose **Schedule this report**, select a day, time and time zone, then choose **Save schedule**. Use **Watches** to pause, resume or delete the schedule. Saving again updates the schedule for that saved report.
 
 **Saved dates** is the default. Each run uses the saved dates and filters. For example, a May report still covers May in June, including corrections entered since the last run. The engine runs the reads together under your current membership and appends a snapshot to the same document. Open it from the routine thread or **Saved reports**. The refresh requires no model calls. Sharing the original report once leaves future runs private.
 
@@ -142,7 +142,7 @@ The existing `gj_watch` document delivery accepts `report.rule.updates`. A block
 
 ### Replay a maintenance rule before saving it
 
-Open a private saved report. In **Tools**, choose **Schedule this report**. Set a metric condition, enable updates and select notes or cells. Open **Replay history** before saving the schedule.
+Open a private saved report. In the **Document tools** menu, choose **Schedule this report**. Set a metric condition, enable updates and select notes or cells. Open **Replay history** before saving the schedule.
 
 1. For fixed dates, choose a replay baseline and up to eight later checkpoints. You can use an earlier baseline to test a new rule on past results. Saving the schedule still uses the report you opened. For rolling dates, each checkpoint must have its own saved preceding period for the chosen calendar window and time zone. Use **Compare completed periods** to save a pair when needed.
 2. Select **Run replay**. The service checks the proposed rule against the saved results in chronological order. It reads no current business rows and makes no model calls. Expand a checkpoint to see why the condition matched, cleared or could not be evaluated, which local inputs would change and which formulas would yield different results. The preview shows up to 32 changed formula results and counts any others.
@@ -155,7 +155,7 @@ The `replay` action on the document endpoint takes the saved report's `id`, `rev
 
 ## Sharing and collaboration
 
-Documents start private. Open **Tools** and choose **Share** on the current revision and enter a teammate’s local email or membership ID in the active account. They can open it from **Documents**. Only the owner can grant or revoke access. The lead and document agents cannot change who has access.
+Documents start private. Open the **Document tools** menu and choose **Share** on the current revision and enter a teammate’s local email or membership ID in the active account. They can open it from **Documents**. Only the owner can grant or revoke access. The lead and document agents cannot change who has access.
 
 | Access | What your teammate can do |
 | --- | --- |
@@ -169,7 +169,7 @@ Review the whole document, including notes, cells, form defaults and query text,
 
 ### Real-time editing and live cursors
 
-Have two members of the same account open the shared document. On its latest revision, **Live** indicates a connected editing session. The owner or an editor can choose **Edit live** beside a Markdown note. Teammates see a colored caret and selection in the note. A spreadsheet selection highlights the cell and shows its address by the member label. Viewers can follow along. An owner viewing history can still see incoming activity. The historical view stays pinned. Report-only recipients do not join a session.
+Have two members of the same account open the shared document. On its latest revision, **Live** indicates a connected editing session. The owner or an editor can choose **Edit live** beside a Markdown note. Teammates see a colored caret and selection in the note. A spreadsheet selection highlights the cell and shows its address by the member label. Viewers can follow along. An owner viewing history can still see incoming activity. The selected version stays in view. Report-only recipients do not join a session.
 
 The console saves a note 280 ms after typing pauses, waits for text composition to finish and queues typing that continues during a save. A note must contain some text. Use **Done editing** to return to the formatted view. Live spreadsheets send the changed cells and formats after entry, paste, formatting or fill. Review the live indicator before editing. Once the owner shares a document, the latest revision keeps live mode even if recipients are later removed. Form inputs stay local when a peer edits another block. A new revision requires a fresh review before submission. Changing the form definition clears its draft.
 

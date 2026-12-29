@@ -412,7 +412,7 @@ it("uses only date-bound metrics for rolling schedules and validates strict perc
   expect(input.delivery_json.report).toEqual({...target,capture:"report",rolling:"last_fiscal_quarter",rule:{metric:"amount",operator:"decrease_pct",threshold:"10.25",investigate:false}});
 });
 
-it("steps through edits, pins a report and traces stored formula values without refreshing the business data",async()=>{
+it("steps through edits, compares reports and traces stored formula values without refreshing the business data",async()=>{
   const user=userEvent.setup(), commands=[];
   vi.stubGlobal("fetch",vi.fn(async (_,options)=>{
     const cmd=JSON.parse(options.body);
@@ -433,24 +433,23 @@ it("steps through edits, pins a report and traces stored formula values without 
   }));
   render(<DocumentSheet target={{...target,capture:"late"}} writable onClose={vi.fn()}/>);
   await user.click(await screen.findByText("Time travel"));
-  await user.selectOptions(await screen.findByLabelText("Watch cell"),"B1");
+  await user.selectOptions(await screen.findByLabelText("Cell"),"B1");
   expect(screen.getByText("Recorded value · 50")).toBeInTheDocument();
-  await user.click(screen.getByText("Pin this report"));
-  await user.click(screen.getByText("Earlier"));
+  await user.click(screen.getByRole("button",{name:"Compare"}));
   await screen.findByText("Recorded value · 21");
   expect(screen.getByText("Recorded value · 50")).toBeInTheDocument();
   await user.click(screen.getByText("A1 · 20"));
   expect(screen.getAllByText("Source column · amount")).toHaveLength(2);
   expect(screen.getByText("Recorded value · 20")).toBeInTheDocument();
-  await user.click(screen.getByText("Revisions"));
-  await screen.findByText("Pin this revision");
+  await user.click(screen.getByText("Versions"));
+  await screen.findByRole("button",{name:"Compare",pressed:false});
   expect(screen.queryByText(/Recorded value/)).toBeNull();
-  await user.click(screen.getByText("Later"));
-  await user.selectOptions(await screen.findByLabelText("Watch cell"),"B1");
+  await user.click(screen.getByRole("button",{name:"Compare"}));
+  await user.selectOptions(await screen.findByLabelText("Cell"),"B1");
   expect(await screen.findByText("B1 · =A1+1")).toBeInTheDocument();
   expect(screen.getByText("B1 · =A1*2")).toBeInTheDocument();
   expect(screen.queryByText("Refresh")).toBeNull();
-  await user.click(screen.getByText("Return to document"));
+  await user.click(screen.getByRole("button",{name:"Return to document"}));
   await screen.findByText("Compare with current data");
   expect(commands.map(c=>c.action)).toEqual(["frozen","history","frozen","revision","revision"]);
 });
@@ -465,7 +464,7 @@ it("clears the whole history inspector on loss of access",async()=>{
   }));
   render(<DocumentSheet target={target} onClose={vi.fn()}/>);
   await user.click(await screen.findByText("Time travel"));
-  await user.click(await screen.findByText("Earlier"));
+  await user.click(await screen.findByRole("button",{name:"Earlier"}));
   expect(await screen.findByRole("alert")).toHaveTextContent("Document unavailable");
   expect(screen.queryByText(doc.title)).toBeNull();
   expect(screen.queryByText("Time travel")).toBeNull();
@@ -483,11 +482,11 @@ it("requires explicit restore and supplies the expected head without sending old
   }));
   render(<DocumentSheet target={target} writable onClose={vi.fn()}/>);
   await user.click(await screen.findByText("Time travel"));
-  await user.click(await screen.findByText("Earlier"));
-  await user.click(await screen.findByText("Restore as new revision"));
+  await user.click(await screen.findByRole("button",{name:"Earlier"}));
+  await user.click(await screen.findByRole("button",{name:"Restore as new revision"}));
   await user.click(screen.getByText("Cancel"));
   expect(commands.map(c=>c.action)).toEqual(["live","history","revision"]);
-  await user.click(screen.getByText("Restore as new revision"));
+  await user.click(screen.getByRole("button",{name:"Restore as new revision"}));
   await user.click(screen.getByText("Create revision 3"));
   await screen.findByText("900");
   expect(commands.at(-2)).toEqual({...target,action:"restore",restore_revision:1});
@@ -530,7 +529,7 @@ it("blocks a stale pause proposal", async () => {
   expect(screen.getByText("Save schedule")).toBeDisabled();
 });
 
-it("seeks across history pages while keeping a pinned report and a bounded menu",async()=>{
+it("compares whole reports across pages and keeps the timeline bounded",async()=>{
   const user=userEvent.setup(), commands=[];
   vi.stubGlobal("fetch",vi.fn(async (_,options)=>{
     const cmd=JSON.parse(options.body);
@@ -544,13 +543,13 @@ it("seeks across history pages while keeping a pinned report and a bounded menu"
   }));
   render(<DocumentSheet target={{...target,capture:"d"}} onClose={vi.fn()}/>);
   await user.click(await screen.findByText("Time travel"));
-  await user.selectOptions(await screen.findByLabelText("Watch block"),"amount");
-  await user.click(screen.getByText("Pin this report"));
-  await user.click(screen.getByText("Older reports"));
+  await user.click(await screen.findByRole("button",{name:"Compare"}));
+  expect(await screen.findByText("30")).toBeVisible();
+  await user.click(screen.getByRole("button",{name:"Earlier"}));
   await screen.findByText("20");
   expect(screen.getByText("40")).toBeInTheDocument();
   expect(within(screen.getByRole("group",{name:"History points"})).getAllByRole("button")).toHaveLength(2);
-  await user.click(screen.getByText("Later"));
+  await user.click(screen.getByRole("button",{name:"Later"}));
   await screen.findByText("30");
   expect(screen.getByText("40")).toBeInTheDocument();
   expect(commands.filter(c=>c.action==="history")).toEqual([

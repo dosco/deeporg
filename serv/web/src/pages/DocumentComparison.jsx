@@ -1,4 +1,5 @@
 import React from "react";
+import { Columns3 } from "@/components/icons";
 import { requestDocument } from "../services/agent";
 import { Button } from "@/components/ui/button";
 
@@ -81,7 +82,7 @@ export function OtherReport({ view, compare, disabled, onFailure }) {
       setChoices([]); setReports([]); setOther(null); setDoc("");
     }
   }}>
-    <summary className="cursor-pointer font-medium">Compare metrics across documents</summary>
+    <summary className="cursor-pointer font-medium"><Columns3 className="doc-menu-icon" size={16}/>Compare metrics across documents</summary>
     <p className="my-2">Choose saved figures in the same units. Check the dates and filters in both reports.</p>
     <form onSubmit={e => {
       e.preventDefault();

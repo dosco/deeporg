@@ -58,11 +58,13 @@ async function workspace(){
   return {calls,advance:async(n,key)=>act(async()=>{head=n;send("",key);})};
 }
 
-it("follows the agent, pins an earlier revision through another commit, and returns to live",async()=>{
+it("follows the agent, holds an earlier version through another commit, and returns to live",async()=>{
   const user=userEvent.setup(),{calls,advance}=await workspace();
   const tools=screen.getByText("Tools",{exact:true});
   expect(screen.getByLabelText("Checkpoint label")).not.toBeVisible();
   await user.click(tools);
+  expect(screen.getByLabelText("Checkpoint label")).not.toBeVisible();
+  await user.click(screen.getByText("Save report"));
   expect(screen.getByLabelText("Checkpoint label")).toBeVisible();
   await user.keyboard("{Escape}");
   expect(screen.getByLabelText("Checkpoint label")).not.toBeVisible();
@@ -80,6 +82,10 @@ it("follows the agent, pins an earlier revision through another commit, and retu
   await user.click(earlier);
   const history=within(await screen.findByRole("region",{name:"Time travel"}));
   await history.findByText("Dispatch update 1");
+  const controls=screen.getByRole("navigation",{name:"Time travel controls"});
+  expect(controls.closest(".doc-top")).toBeInTheDocument();
+  expect(controls.closest(".doc-scroll")).toBeNull();
+  expect(screen.queryByRole("combobox")).toBeNull();
   expect(screen.getByRole("heading",{level:1})).toHaveTextContent("Weekly 1");
   const liveReads=()=>calls.filter(c=>c.action==="live").length;
   const before=liveReads();
@@ -108,4 +114,37 @@ it("leaves a staged edit in place while the lead updates the head",async()=>{
   expect(title).toHaveValue("My unsaved heading");
   expect(screen.queryByText("Dispatch update 3")).not.toBeInTheDocument();
   expect(screen.getByRole("button",{name:"History"})).toBeDisabled();
+});
+
+it("keeps the entire saved report visible and uses one bar scale when comparing",async()=>{
+  const user=userEvent.setup();
+  const calls=[];
+  vi.stubGlobal("fetch",vi.fn(async(_,opts)=>{
+    const cmd=JSON.parse(opts.body);
+    calls.push(cmd.action);
+    if(cmd.action==="timeline") return Response.json({points:[]});
+    if(cmd.action==="history") return Response.json({head:1,captures:["late","early"].map(id=>({id,revision:1}))});
+    if(cmd.action==="collaborate") return new Response(new ReadableStream(),{headers:{"Content-Type":"text/event-stream"}});
+    if(cmd.action!=="frozen") throw Error(cmd.action);
+    return Response.json({head:1,access:{role:"owner"},capture:cmd.capture,
+      document:{id:"queue",revision:1,title:"Support queue",blocks:[
+        {id:"note",kind:"markdown",text:"Check urgent tickets first."},
+        {id:"chart",title:"Ticket count",kind:"chart",source:"tickets",mark:"bar",x:"severity",y:"count"},
+      ]},
+      snapshot:{mode:"frozen",checkpoint:{label:cmd.capture},results:{tickets:{
+        columns:[{name:"severity",role:"text"},{name:"count",role:"measure"}],
+        rows:[{severity:"high",count:cmd.capture==="late" ? 1 : 2},{severity:"normal",count:1}],
+      }}},
+    });
+  }));
+  render(<DocumentSheet workspace target={{id:"queue",revision:1,capture:"late"}} onClose={vi.fn()}/>);
+  await user.click(await screen.findByRole("button",{name:"History"}));
+  await user.click(await screen.findByRole("button",{name:"Compare"}));
+  const history=await screen.findByRole("region",{name:"Time travel"});
+  await within(history).findByText("early");
+  expect(within(history).getAllByText("Check urgent tickets first.")).toHaveLength(1);
+  expect([...history.querySelectorAll(".chart-bar")].map(bar=>bar.style.width)).toEqual(["100%","50%","50%","50%"]);
+  await user.click(screen.getByRole("button",{name:"End comparison"}));
+  expect(within(history).getAllByRole("list")).toHaveLength(1);
+  expect(calls).not.toContain("live");
 });

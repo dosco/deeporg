@@ -1,4 +1,5 @@
 import React from "react";
+import { Share2 } from "@/components/icons";
 import { Button } from "@/components/ui/button";
 import { requestDocument } from "../services/agent";
 
@@ -7,7 +8,7 @@ const field = "min-w-0 rounded-md border border-border bg-background px-2 py-1.5
 
 // A frozen report and a live document are separate owner choices.
 // Submitting always compares the version of the list the owner reviewed.
-export function DocumentSharing({ doc, capture, onFailure, disabled, onLive }) {
+export function DocumentSharing({ doc, capture, onFailure, disabled, onLive, workspace }) {
   const [open, setOpen] = React.useState(false);
   const [list, setList] = React.useState(null);
   const [recipient, setRecipient] = React.useState("");
@@ -50,7 +51,7 @@ export function DocumentSharing({ doc, capture, onFailure, disabled, onLive }) {
     }
   }
   if (!open) return <Button disabled={disabled} className="w-fit" size="sm" variant="outline"
-    onClick={() => { setOpen(true); void change("access"); }}>{capture ? "Share report" : "Share"}</Button>;
+    onClick={() => { setOpen(true); void change("access"); }}>{workspace && <Share2 size={16}/>}{capture ? "Share report" : "Share"}</Button>;
   return <section className="grid gap-3 rounded-lg border border-border p-4 text-sm" aria-label="Manage access">
     <div className="flex items-center justify-between gap-3">
       <h3 className="font-semibold">{capture ? "Share this saved report" : "Share this document"}</h3>

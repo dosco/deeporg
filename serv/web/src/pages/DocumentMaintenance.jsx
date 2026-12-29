@@ -1,10 +1,11 @@
 import React from "react";
+import { Bot, Save } from "@/components/icons";
 import { Button } from "@/components/ui/button";
 
 const field = "min-w-0 rounded-md border border-border bg-background px-2 py-1.5 text-sm";
 const bytes = text => new TextEncoder().encode(text).length;
 
-export function DocumentMaintenance({doc, initial, canReview, disabled, onSave}) {
+export function DocumentMaintenance({workspace, doc, initial, canReview, disabled, onSave}) {
   const [policy, setPolicy] = React.useState(() => initial || {
     purpose: "", refresh: "chat", edits: canReview ? "review" : "disabled", checkpoints: "on_change",
   });
@@ -13,7 +14,7 @@ export function DocumentMaintenance({doc, initial, canReview, disabled, onSave})
   const missing = protectedIDs.filter(id => !doc.blocks.some(b => b.id===id));
   const invalid = missing.length>0 || !policy.purpose.trim() || bytes(policy.purpose.trim()) > 512 || (!canReview && policy.edits === "review");
   return <details className="min-w-0 rounded-lg border p-3 text-sm">
-    <summary className="cursor-pointer font-medium">Agent maintenance</summary>
+    <summary className="cursor-pointer font-medium">{workspace && <Bot size={16}/>}Agent maintenance</summary>
     <fieldset disabled={disabled} className="mt-3 grid min-w-0 gap-3">
       {!initial && <p>Agents can currently edit with the requester’s permissions. Chat and scheduled refreshes each save a report.</p>}
       <label className="grid gap-1">What should the agent maintain?
@@ -64,13 +65,17 @@ export function DocumentMaintenance({doc, initial, canReview, disabled, onSave})
   </details>;
 }
 
-export function SaveCheckpoint({disabled,onSave}) {
+export function SaveCheckpoint({disabled,onSave,workspace}) {
   const [label,setLabel]=React.useState("");
   const tooLong=bytes(label.trim())>160;
-  return <>
-    <input className={field} aria-label="Checkpoint label" placeholder="Checkpoint label"
+  const controls = <>
+    <input className={field} aria-label="Checkpoint label" placeholder={workspace ? "Report name (optional)" : "Checkpoint label"}
       value={label} maxLength={160} onChange={e=>setLabel(e.target.value)} />
-    <Button size="sm" disabled={disabled || tooLong} onClick={()=>onSave(label.trim())}>Save report</Button>
+    <Button size="sm" disabled={disabled || tooLong} onClick={()=>onSave(label.trim())}>{workspace ? "Save" : "Save report"}</Button>
     {tooLong && <span role="alert">Shorten the label to 160 bytes.</span>}
   </>;
+  return workspace ? <details>
+    <summary><Save size={16}/>Save report</summary>
+    <div className="doc-save">{controls}</div>
+  </details> : controls;
 }

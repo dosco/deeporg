@@ -19,7 +19,7 @@ function QueryRanges({ ranges, rows }) {
       ? a[key] - b[key] : String(a[key]).localeCompare(String(b[key]), "en", { numeric: true })));
   }
   return <details className="min-w-0 text-xs">
-    <summary className="cursor-pointer font-medium">Query ranges · Read only · {rows.length} rows</summary>
+    <summary className="cursor-pointer font-medium">Query ranges · Read only · {rows.length} {rows.length===1 ? "row" : "rows"}</summary>
     <div className="my-2 flex flex-wrap items-center gap-2">
       <input className={input} placeholder="Find rows" aria-label="Find query rows" value={search} onChange={(e) => setSearch(e.target.value)} />
       <span className="text-muted-foreground">Formulas use all returned rows in their original order.</span>
