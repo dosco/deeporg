@@ -338,7 +338,7 @@ func (g mrrGuide) teamTotal(team string) (string, error) {
 		return "", errReviewComparison
 	}
 	value := mapFromAny(resp.Data)
-	return metricDisplay(fmt.Sprint(value["value"]), p.Rule.Unit), nil
+	return stringMapValue(value, "display"), nil
 }
 
 func (g mrrGuide) act(action, question string) error {
@@ -535,7 +535,7 @@ func (g mrrGuide) schedule() error {
 	if row == nil {
 		_, err = newWatchControlPlane(g.s).mutateRow(g.ctx, core.ManagedMutationRoot{Table: watchesRootTable, Operation: "insert", Input: map[string]any{
 			"name": demoMRRWatch, "schedule": map[string]any{"cron": "0 9 * * 1", "timezone": "UTC"},
-			"delivery_json": map[string]any{"kind": "agent", "prompt": "Write one sentence for the weekly report with the published MRR in dollars and which subscriptions count."},
+			"delivery_json": map[string]any{"kind": "agent", "prompt": "Write one sentence for the weekly report with the published MRR in its verified currency or original unit and which subscriptions count."},
 		}})
 		if err != nil {
 			return err

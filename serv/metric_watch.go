@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	gjagent "github.com/dosco/graphjin/agent/v4"
 	"github.com/dosco/graphjin/core/v4"
 	"github.com/dosco/graphjin/core/v4/gql"
 )
@@ -440,6 +441,10 @@ func (m watchMetric) evaluate(prev watchMetricState, obs watchMetricObservation,
 var watchMetricTimeVar = regexp.MustCompile(`^(now|today|week|month|year)(?:([+-])(\d+)([mhdw]))?$`)
 
 func resolveWatchMetricVariables(variablesJSON string, now time.Time, loc *time.Location) (json.RawMessage, error) {
+	return resolveCalendarVariables(variablesJSON, now, loc, time.Monday)
+}
+
+func resolveCalendarVariables(variablesJSON string, now time.Time, loc *time.Location, weekStart time.Weekday) (json.RawMessage, error) {
 	text := strings.TrimSpace(variablesJSON)
 	if text == "" || text == "null" {
 		return nil, nil
@@ -460,7 +465,7 @@ func resolveWatchMetricVariables(variablesJSON string, now time.Time, loc *time.
 		if !ok {
 			continue
 		}
-		t, err := watchMetricTime(spec, now, loc)
+		t, err := calendarMetricTime(spec, now, loc, weekStart)
 		if err != nil {
 			return nil, fmt.Errorf("variables_json.%s: %w", name, err)
 		}
@@ -471,6 +476,9 @@ func resolveWatchMetricVariables(variablesJSON string, now time.Time, loc *time.
 }
 
 func watchMetricTime(spec string, now time.Time, loc *time.Location) (time.Time, error) {
+	return calendarMetricTime(spec, now, loc, time.Monday)
+}
+func calendarMetricTime(spec string, now time.Time, loc *time.Location, weekStart time.Weekday) (time.Time, error) {
 	match := watchMetricTimeVar.FindStringSubmatch(strings.ToLower(strings.TrimSpace(spec)))
 	if match == nil {
 		return time.Time{}, fmt.Errorf(`$time %q is not supported; use now, today, week, month or year with an optional offset like "now-24h" or "today-7d"`, spec)
@@ -484,8 +492,7 @@ func watchMetricTime(spec string, now time.Time, loc *time.Location) (time.Time,
 	case "today":
 		t = time.Date(y, mo, d, 0, 0, 0, 0, loc)
 	case "week":
-		// Weeks start on Monday.
-		offset := (int(local.Weekday()) + 6) % 7
+		offset := (int(local.Weekday()-weekStart) + 7) % 7
 		t = time.Date(y, mo, d-offset, 0, 0, 0, 0, loc)
 	case "month":
 		t = time.Date(y, mo, 1, 0, 0, 0, 0, loc)
@@ -514,6 +521,10 @@ func watchMetricTime(spec string, now time.Time, loc *time.Location) (time.Time,
 // runWatchMetricQuery runs the metric query once as the watch owner, with its
 // rolling variables resolved for now, and returns the decoded data.
 func (s *graphjinService) runWatchMetricQuery(ctx context.Context, query, variablesJSON string, now time.Time, loc *time.Location, exactNumbers bool) (any, error) {
+	ctx, err := s.watchOperatingContext(ctx, true)
+	if err != nil {
+		return nil, err
+	}
 	data, _, err := readWatchMetricQuery(ctx, s.gj(), query, variablesJSON, now, loc, exactNumbers)
 	return data, err
 }
@@ -522,7 +533,11 @@ func readWatchMetricQuery(ctx context.Context, gj *core.GraphJin, query, variabl
 	if gj == nil {
 		return nil, nil, fmt.Errorf("GraphJin core is not initialized")
 	}
-	vars, err := resolveWatchMetricVariables(variablesJSON, now, loc)
+	start := time.Monday
+	if c, _ := ctx.Value(operatingKey{}).(*gjagent.OperatingContext); c != nil {
+		start = c.Reporting.WeekStart
+	}
+	vars, err := resolveCalendarVariables(variablesJSON, now, loc, start)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -596,7 +611,11 @@ func (h watchControlPlane) probeWatchMetric(ctx context.Context, query, variable
 	probeCtx, cancel := context.WithTimeout(ctx, watchValidationProbeTimeout)
 	defer cancel()
 	now := time.Now()
-	data, err := h.service.runWatchMetricQuery(probeCtx, query, variablesJSON, now, sched.location(), m.Op == watchMetricReport)
+	probeCtx, err = h.service.watchOperatingContext(probeCtx, !m.grouped())
+	if err != nil {
+		return watchMetricState{}, err
+	}
+	data, _, err := readWatchMetricQuery(probeCtx, h.service.gj(), query, variablesJSON, now, sched.location(), m.Op == watchMetricReport)
 	if err != nil {
 		return watchMetricState{}, fmt.Errorf("gj_watch metric probe failed: %w", err)
 	}
@@ -646,6 +665,10 @@ func (s *graphjinService) evaluateWatchMetricTick(
 		}
 	}
 	rt := s.runtime()
+	ctx, err := s.watchOperatingContext(ctx, !m.grouped())
+	if err != nil {
+		return fail(err)
+	}
 	data, res, err := readWatchMetricQuery(ctx, rt.gj, def.Query, def.VariablesJSON, now, sched.location(), m.Op == watchMetricReport)
 	if err != nil {
 		return fail(err)

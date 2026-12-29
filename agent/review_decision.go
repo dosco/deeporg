@@ -39,6 +39,10 @@ func ReviewScores(ctx context.Context, cfg Config, question, note string, candid
 		input["note"] = note
 		fields += ", note:string"
 	}
+	return scoreCandidates(ctx, cfg, model, instruction, levels, fields, input, candidates, opts...)
+}
+
+func scoreCandidates(ctx context.Context, cfg, model Config, instruction, levels, fields string, input map[string]ax.Value, candidates []string, opts ...Option) ([]float64, any, error) {
 	outputs := make([]string, len(candidates))
 	for i := range candidates {
 		outputs[i] = fmt.Sprintf(`slot%d:score "%s"(evidence, refusal return)`, i, levels)

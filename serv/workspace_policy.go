@@ -49,12 +49,29 @@ type workspacePolicy struct {
 
 type workspacePolicyKey struct{}
 
+// A single-connection installation can also host the business tables.
+// Recheck through the transaction only when it owns this exact pool. The
+// delivery check runs on the original context after the transaction ends.
+type accessTxKey struct{ db *sql.DB }
+
+func withAccessTx(ctx context.Context, db *sql.DB, tx *sql.Tx) context.Context {
+	return context.WithValue(ctx, accessTxKey{db}, tx)
+}
+
+func accessConnection(ctx context.Context, db *sql.DB) accessQueryer {
+	if tx, ok := ctx.Value(accessTxKey{db}).(*sql.Tx); ok {
+		return tx
+	}
+	return db
+}
+
 type workspacePolicyScope struct {
-	version    string
-	membership string
-	label      string
-	sources    map[string]bool
-	teams      func(context.Context) []workspaceTeam
+	operatingLabel func() (labelTarget, error)
+	version        string
+	membership     string
+	label          string
+	sources        map[string]bool
+	teams          func(context.Context) []workspaceTeam
 }
 
 func emptyWorkspacePolicy() workspacePolicy {
@@ -295,19 +312,35 @@ func (s *graphjinService) attachWorkspacePolicy(ctx context.Context, member work
 // selector. The account's delegated roles bound the result.
 const workspaceIdentityRole = "@identity"
 
+// Owner revalidation may run during another member's commit. Retry only
+// transient SQLite contention, using the same membership on every attempt.
+func (d *workspaceDirectory) memberRoleLabel(ctx context.Context, member workspaceMembership) (accessHeader, string, string, error) {
+	type result struct {
+		header      accessHeader
+		label, role string
+	}
+	got, err := storeWithBusyRetry(ctx, d.dbType, func() (result, error) {
+		h, l, role, err := d.currentRoleLabel(ctx, d.db, member)
+		return result{h, l, role}, err
+	})
+	return got.header, got.label, got.role, err
+}
+
 func (s *graphjinService) scopeWorkspacePolicy(ctx context.Context, member workspaceMembership, serviceIdentity bool) context.Context {
 	d := s.workspaceDirectory
 	if d == nil || member.ID == 0 {
 		return ctx
 	}
-	h, label, role, err := d.currentRoleLabel(ctx, d.db, member)
+	h, label, role, err := d.memberRoleLabel(ctx, member)
 	if err != nil {
 		h = accessHeader{}
 	}
 	if label == "" || !s.validAccessRole(role) {
 		label, role = "", accountRoleUser
 	}
-	sources, err := d.memberSources(ctx, member, label)
+	sources, err := storeWithBusyRetry(ctx, d.dbType, func() (map[string]bool, error) {
+		return d.memberSources(ctx, member, label)
+	})
 	if err != nil {
 		h.version = ""
 		sources = map[string]bool{}
@@ -318,7 +351,9 @@ func (s *graphjinService) scopeWorkspacePolicy(ctx context.Context, member works
 		fixedRole, _ = ctx.Value(core.UserRoleKey).(string)
 	} else if role == workspaceIdentityRole {
 		fixedRole = ""
-		allowedRoles, err = accessRows(ctx, d.db, d.statement(wsAllowedRoles), scanAccessText, member.ID)
+		allowedRoles, err = storeWithBusyRetry(ctx, d.dbType, func() ([]string, error) {
+			return accessRows(ctx, d.db, d.statement(wsAllowedRoles), scanAccessText, member.ID)
+		})
 		if err != nil {
 			h.version = ""
 			sources = map[string]bool{}
@@ -331,6 +366,9 @@ func (s *graphjinService) scopeWorkspacePolicy(ctx context.Context, member works
 		once.Do(func() { teams, _ = d.callerTeams(c, member) })
 		return teams
 	}}
+	if label != "" {
+		scope.operatingLabel = sync.OnceValues(func() (labelTarget, error) { return d.operatingLabel(ctx, member, label) })
+	}
 	ctx = context.WithValue(ctx, workspacePolicyKey{}, scope)
 	if s.skillsEnabled() || s.profilesEnabled() {
 		ctx = withPublicationScope(ctx, member, scope)
@@ -343,14 +381,18 @@ func (s *graphjinService) scopeWorkspacePolicy(ctx context.Context, member works
 	return core.WithRequestAccess(ctx, core.RequestAccess{Role: fixedRole, AllowedRoles: allowedRoles, ManagementRole: managementRole, Sources: sources, Version: h.version, Current: func(check context.Context, revision string) bool {
 		_, err := storeWithBusyRetry(check, d.dbType, func() (int, error) {
 			var active int
-			err := d.statement(wsActiveRole).Row(check, d.db, member.MembershipID, member.ID, member.Role, revision).Scan(&active)
+			err := d.statement(wsActiveRole).Row(check, accessConnection(check, d.db), member.MembershipID, member.ID, member.Role, revision).Scan(&active)
 			return active, err
 		})
 		if err != nil {
 			return false
 		}
 		if configVersion != "" && s.accounts != nil && s.accounts.store != nil {
-			currentVersion, err := storedConfigVersion(check, s.accounts.store)
+			// A concurrent SQLite commit can also lock this second read.
+			// Retry transient contention, still failing closed on stale grants.
+			currentVersion, err := storeWithBusyRetry(check, d.dbType, func() (string, error) {
+				return storedConfigVersion(check, s.accounts.store)
+			})
 			return err == nil && currentVersion == configVersion
 		}
 		return true
@@ -362,22 +404,15 @@ func (s *graphjinService) configuredWorkspaceRole(ctx context.Context, member wo
 	if d == nil || member.ID == 0 {
 		return "", false
 	}
-	type result struct {
-		header      accessHeader
-		label, role string
-	}
-	got, err := storeWithBusyRetry(ctx, d.dbType, func() (result, error) {
-		h, l, role, err := d.currentRoleLabel(ctx, d.db, member)
-		return result{h, l, role}, err
-	})
+	_, label, role, err := d.memberRoleLabel(ctx, member)
 	if err != nil {
 		return "", true
 	}
-	if got.label != "" && s.validAccessRole(got.role) {
-		if got.role == workspaceIdentityRole {
+	if label != "" && s.validAccessRole(role) {
+		if role == workspaceIdentityRole {
 			return "", false
 		}
-		return got.role, true
+		return role, true
 	}
 	return accountRoleUser, true
 }

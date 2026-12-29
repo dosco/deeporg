@@ -8,6 +8,7 @@ query churn_risk_context {
     name
     plan
     status
+    currency
     mrr_cents
     renewal_date
     last_active_at
@@ -19,6 +20,7 @@ query churn_risk_context {
   ) {
     id
     account_id
+    currency
     amount_cents
     status
     attempts

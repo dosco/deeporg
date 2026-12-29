@@ -1,0 +1,20 @@
+{
+  "action": "create",
+  "patch": {
+    "title": "Regional sales",
+    "period": { "from": "2026-05-01", "to": "2026-06-01" },
+    "put": [
+      { "id": "region", "kind": "control", "title": "Region",
+        "control": { "variable": "filter_region", "type": "select", "default": "Southwest", "options": ["Southwest", "East"] } },
+      { "id": "amount", "kind": "metric", "title": "Regional sales (USD)", "source": "total", "field": "sum_net_price" },
+      { "id": "trend", "kind": "chart", "title": "Daily sales", "source": "daily", "mark": "line", "x": "order_date", "y": "sum_net_price" },
+      { "id": "detail", "kind": "table", "title": "Daily figures", "source": "daily", "fields": ["order_date", "sum_net_price"] },
+      { "id": "overall", "kind": "metric", "title": "All regions (USD)", "source": "all", "field": "sum_net_price" }
+    ]
+  },
+  "definitions": [
+    { "id": "daily", "query": "query Daily($from:String!,$to:String!,$filter_region:String!){sales(where:{region:{eq:$filter_region},currency_code:{eq:\"USD\"},order_date:{gte:$from,lt:$to}},order_by:{order_date:asc},limit:32){order_date sum_net_price}}" },
+    { "id": "total", "query": "query Total($from:String!,$to:String!,$filter_region:String!){sales(where:{region:{eq:$filter_region},currency_code:{eq:\"USD\"},order_date:{gte:$from,lt:$to}}){sum_net_price}}" },
+    { "id": "all", "query": "query All($from:String!,$to:String!){sales(where:{currency_code:{eq:\"USD\"},order_date:{gte:$from,lt:$to}}){sum_net_price}}" }
+  ]
+}

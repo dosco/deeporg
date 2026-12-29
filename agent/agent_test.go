@@ -252,7 +252,7 @@ func TestRunSafeModeCapsStepsAndExposesSafeTools(t *testing.T) {
 	}
 
 	tools := toolsByName(t, programOptions)
-	want := []string{"execute_graphql", "graphql_help", "query_catalog", "validate_where_clause"}
+	want := []string{"convert_units", "execute_graphql", "get_calendar", "graphql_help", "query_catalog", "resolve_period", "validate_where_clause"}
 	if got := sortedKeys(tools); !reflect.DeepEqual(got, want) {
 		t.Fatalf("tools = %v, want %v", got, want)
 	}
@@ -273,7 +273,7 @@ func TestRunAlwaysRegistersFullToolSurface(t *testing.T) {
 	// by core (role + RLS), not by hiding tools. read_only rejects mutations at
 	// execution time (see coreRuntime), not by removing tools.
 	fullTools := []string{
-		"execute_graphql", "graphql_help", "query_catalog", "validate_where_clause",
+		"convert_units", "execute_graphql", "get_calendar", "graphql_help", "query_catalog", "resolve_period", "validate_where_clause",
 	}
 	for _, tc := range []struct {
 		name      string

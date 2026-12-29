@@ -5,8 +5,9 @@ go 1.25.0
 require (
 	github.com/ax-llm/ax/packages/go v0.0.0-20261216195456-9425165766ef
 	github.com/dop251/goja v0.0.0-20260219130522-0ba9a5494a59
-	github.com/dosco/graphjin/core/v4 v4.0.4
+	github.com/dosco/graphjin/core/v4 v4.0.9
 	github.com/gofrs/flock v0.13.0
+	golang.org/x/text v0.36.0
 )
 
 require (
@@ -87,7 +88,6 @@ require (
 	golang.org/x/sys v0.43.0 // indirect
 	golang.org/x/telemetry v0.0.0-20260311193753-579e4da9a98c // indirect
 	golang.org/x/term v0.42.0 // indirect
-	golang.org/x/text v0.36.0 // indirect
 	golang.org/x/time v0.15.0 // indirect
 	golang.org/x/tools v0.43.0 // indirect
 	golang.org/x/xerrors v0.0.0-20240903120638-7835f813f4da // indirect

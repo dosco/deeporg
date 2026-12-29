@@ -66,7 +66,8 @@ func experienceRunOrigin(runID, channel string) string {
 // one candidate per question each asked the data agent, plus how many runs it
 // read.
 func (s *graphjinService) experienceCandidates(ctx context.Context, f experienceFilter) ([]experienceCandidate, int, int, error) {
-	query := s.storeQuery("runs", runStoreFields).Where(gql.Eq("status", runStatusDone))
+	// Exported cases have no label boundary. Keep restricted runs out of the shared corpus.
+	query := s.storeQuery("runs", runStoreFields).Where(gql.Eq("status", runStatusDone), gql.Eq("label_scope", ""))
 	if f.Since != "" {
 		query = query.Where(gql.Gte("created_at", f.Since))
 	}

@@ -11,6 +11,7 @@ import { errorText } from "@/services/graphql";
 import { changeRole, inviteTeammate, makePasswordLink, manageState, removePerson, removeRole, saveRole, saveTableAccess, setupDetails, waitForRestart, withdrawInvite } from "@/services/session";
 import { useLocation } from "@/app/router";
 import LeadExtensions from "./LeadExtensions";
+import OperatingContext from "./OperatingContext";
 import SetupDatabase from "./SetupDatabase";
 import SetupModel from "./SetupModel";
 
@@ -52,6 +53,12 @@ const AdminSetup = () => {
       <LeadExtensions setup />
     </div>;
   }
+  if (editing === "context") {
+    return <div className="ui-stack max-w-3xl">
+      <Button variant="ghost" className="self-start" onClick={() => setEditing("")}>Back to Setup</Button>
+      <OperatingContext setup />
+    </div>;
+  }
   if (editing === "database") {
     return <SetupDatabase embedded askName onDone={changed} onSkip={() => setEditing("")} />;
   }
@@ -75,6 +82,12 @@ const AdminSetup = () => {
         <h2 className="font-display text-[1.375rem] leading-tight">Skills and connectors</h2>
         <p className="my-2 text-sm text-muted-foreground">Choose what the lead and custom bots can use across accounts.</p>
         <Button variant="secondary" onClick={() => setEditing("extensions")}>Manage extensions</Button>
+      </section>
+
+      <section className="ui-panel">
+        <h2 className="font-display text-[1.375rem] leading-tight">Operating context</h2>
+        <p className="my-2 text-sm text-muted-foreground">Set the default calendar, language and units, and describe how sources store amounts.</p>
+        <Button variant="secondary" onClick={() => setEditing("context")}>Edit installation defaults</Button>
       </section>
       {storeBacked && (
         <section className="ui-panel" aria-labelledby="setup-data">

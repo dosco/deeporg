@@ -123,14 +123,21 @@ type Config struct {
 	ReturnTrace    bool `mapstructure:"return_trace" jsonschema:"title=Return Agent Trace,default=false"`
 	// SeedLimit caps the initial query_catalog(search: instruction) seed rows.
 	SeedLimit int `mapstructure:"seed_limit" jsonschema:"title=Agent Seed Catalog Limit,default=40"`
+	// DisplayCurrency supplies the missing currency for explicitly scaled amounts only.
+	DisplayCurrency string `mapstructure:"display_currency" jsonschema:"title=Default Display Currency,description=Optional ISO 4217 code for amounts without a currency in the query result"`
 	// CatalogDefaultLimit is the default row limit for model-issued catalog queries.
 	CatalogDefaultLimit int             `mapstructure:"catalog_default_limit" jsonschema:"title=Agent Catalog Default Limit,default=20"`
 	Selection           SelectionConfig `mapstructure:"selection" json:"selection" jsonschema:"title=Agent Discovery Preparation"`
+	DocumentAuthor      string          `mapstructure:"document_author" json:"document_author,omitempty" jsonschema:"default=axgen,enum=axgen,enum=axagent,description=Program that drafts a document patch"`
 	// Lead is the conversational agent that delegates questions to this one.
 	Lead LeadConfig `mapstructure:"lead" json:"lead" jsonschema:"title=Lead Agent"`
 }
 
 type Request struct {
+	// DocumentSelection is resolved by the private thread service only.
+	DocumentSelection *DocumentSelection `json:"-"`
+	// Operating is set by the trusted host, never by caller attachments.
+	Operating *OperatingContext `json:"-"`
 	// ReviewRoutes comes only from an eligible owner thread or routine. The lead can
 	// draft a question, but sharing it requires a separate human action.
 	ReviewRoutes   []string       `json:"-"`
@@ -284,11 +291,14 @@ const (
 )
 
 type Response struct {
-	ConnectorContext bool            `json:"connector_context,omitempty"`
-	Review           *ReviewProposal `json:"review,omitempty"`
-	Status           string          `json:"status"`
-	Answer           string          `json:"answer,omitempty"`
-	Skills           []SkillUsage    `json:"skills,omitempty"`
+	ConnectorContext  bool               `json:"connector_context,omitempty"`
+	DocumentSelection *DocumentSelection `json:"document_selection,omitempty"`
+	Document          *DocumentRef       `json:"document,omitempty"`
+	DocumentContext   bool               `json:"document_context,omitempty"`
+	Review            *ReviewProposal    `json:"review,omitempty"`
+	Status            string             `json:"status"`
+	Answer            string             `json:"answer,omitempty"`
+	Skills            []SkillUsage       `json:"skills,omitempty"`
 	// Memories names the saved memories that shaped a lead's answer.
 	Memories []MemoryUsage `json:"memories,omitempty"`
 	// Figures names where each figure in a lead's answer came from; a figure
@@ -566,6 +576,14 @@ func (a *Agent) Run(ctx context.Context, req Request) (resp Response, err error)
 	// resolves it into the question; whatever a caller set is dropped here so
 	// it can never reach this prompt.
 	req.History, req.Memories, req.Profile = nil, nil, nil
+	if req.Operating == nil {
+		req.Operating = DefaultOperatingContext(a.now())
+	}
+	// The service supplies installation bindings at execution. Standalone
+	// workers still enforce conventional row-level currency dimensions.
+	if _, standalone := a.runtime.(*coreRuntime); standalone {
+		ctx = core.WithMeasureDimensions(ctx, nil, false)
+	}
 	cfg := a.config.withDefaults()
 	if err := ValidateStructuredOutputMode(cfg.StructuredOutputMode); err != nil {
 		return Response{}, err
@@ -650,6 +668,7 @@ func (a *Agent) Run(ctx context.Context, req Request) (resp Response, err error)
 			// Every return path, early exits and a recovered panic included,
 			// leaves under the reply contract.
 			resp = settleReply(resp, replyFacts{})
+			applyDisplayCurrency(resp.Display, cfg.DisplayCurrency)
 		}
 		resp = attachSkillUsage(resp, usedSkills.snapshot())
 		if prepared != nil {
@@ -731,8 +750,9 @@ func (a *Agent) Run(ctx context.Context, req Request) (resp Response, err error)
 		runReq.Context[preparedContextKey] = prepared.context()
 	}
 	// Caller context is observed evidence for answer grounding.
-	protocol.state.addGrounding(runReq.Context)
-	tools := a.tools(ctx, runReq, protocol)
+	operating := req.Operating.promptFor(req.Instruction)
+	protocol.state.addGrounding(runReq.Context, operating)
+	tools := append(a.tools(ctx, runReq, protocol), req.Operating.tools(protocol.state.addGrounding)...)
 	skills := permittedSkills
 	if prepared != nil && !prepared.unselected {
 		skills = prepared.skills
@@ -783,7 +803,7 @@ func (a *Agent) Run(ctx context.Context, req Request) (resp Response, err error)
 	}
 
 	functions := toolArray(tools)
-	usage := runtimeInstructionText(a.catalogSearch) + "\n\n" + runtimeResultRecoveryInstructions
+	usage := runtimeInstructionText(a.catalogSearch) + "\n\n" + runtimeResultRecoveryInstructions + "\n" + operatingInstructions
 	options := map[string]ax.Value{
 		"functions":         functions,
 		"functionDiscovery": false,
@@ -802,7 +822,8 @@ func (a *Agent) Run(ctx context.Context, req Request) (resp Response, err error)
 		// metadata while the full value remains available to runtime code as
 		// inputs.context. In particular, the catalog seed at
 		// inputs.context._graphjin_discovery must never bloat staged prompts.
-		"contextFields": []ax.Value{"context"},
+		"contextFields":    []ax.Value{"context"},
+		"responderOptions": ax.Object("description", operatingReply),
 		"runtime": map[string]ax.Value{
 			"language": "JavaScript",
 			// Universal GraphJin discovery guidance remains here. Capability-
@@ -903,11 +924,12 @@ func (a *Agent) Run(ctx context.Context, req Request) (resp Response, err error)
 		}
 	}
 	output, err := program.Forward(ctx, client, map[string]ax.Value{
-		"instruction":    shownInstruction(req.Instruction, cfg.HeldWritesOnly && !readOnly),
-		"context":        runReq.Context,
-		"catalog_facets": facets,
-		"namespace":      req.Namespace,
-		"current_date":   a.now().UTC().Format("2006-01-02"),
+		"instruction":       shownInstruction(req.Instruction, cfg.HeldWritesOnly && !readOnly),
+		"context":           runReq.Context,
+		"catalog_facets":    facets,
+		"namespace":         req.Namespace,
+		"current_date":      req.Operating.AsOf.UTC().Format(time.DateOnly),
+		"operating_context": operating,
 	}, forwardOptions)
 	if err != nil {
 		if finalResp, ok := responseFromFinalActionLog(program.GetActionLog(), traceID); ok {
@@ -1629,6 +1651,7 @@ func isActorStepsExhaustedError(err error) bool {
 // so it is part of the prompt registry hash.
 const finalizeSignature = `"No more tool calls are available. Produce the final user-facing answer strictly from the evidence already gathered in this run. Never invent field names, values, or results that do not appear in the evidence; if the evidence does not contain the answer, say exactly what is missing."
 instruction:string "The user's original request.",
+operating_context?:json "Server evidence for current dates, weekdays and settings.",
 evidence:string "The tool evidence this run gathered before its step budget ran out: the most recent successful execution result, execution summaries, and inspected catalog ids."
 -> answer:string "Final answer grounded only in the evidence."`
 
@@ -1653,6 +1676,7 @@ func (p finalizeProgram) ExportTrace() ax.Value  { return nil }
 // One restatement costs a call and saves the finding.
 const ungroundedRewriteSignature = `"The draft answer named identifiers that do not appear in this run's tool evidence, so it was rejected. Restate the answer using only what the evidence contains. Report values and states in plain language; never reuse a rejected identifier or invent a field name. If the evidence does not actually contain the answer, say plainly what is missing instead of restating around it."
 instruction:string "The user's original request.",
+operating_context?:json "Server evidence for current dates, weekdays and settings.",
 evidence:string "The tool evidence this run gathered: the most recent successful execution result, execution summaries, and inspected catalog ids.",
 draft_answer:string "The rejected draft answer.",
 ungrounded_terms:string "The identifiers the draft named that the evidence does not contain."
@@ -1692,10 +1716,11 @@ func (a *Agent) finalizeGrounded(ctx context.Context, client ax.AIClient, protoc
 	}
 	forwardOptions := withStage(ctx, modelForwardOptions(cfg, rateLimiter), StageFinalize)
 	out, err := finalizer.Forward(ctx, client, map[string]ax.Value{
-		"instruction":      strings.TrimSpace(req.Instruction),
-		"evidence":         protocol.state.finalizeEvidenceDigest(forcedFinalizeEvidenceByteLimit),
-		"draft_answer":     draft.Answer,
-		"ungrounded_terms": strings.Join(tokens, ", "),
+		"instruction":       strings.TrimSpace(req.Instruction),
+		"operating_context": req.Operating.promptFor(req.Instruction),
+		"evidence":          protocol.state.finalizeEvidenceDigest(forcedFinalizeEvidenceByteLimit),
+		"draft_answer":      draft.Answer,
+		"ungrounded_terms":  strings.Join(tokens, ", "),
 	}, forwardOptions)
 	if err != nil {
 		return finalized
@@ -1733,8 +1758,9 @@ func (a *Agent) forcedFinalize(ctx context.Context, client ax.AIClient, protocol
 	}
 	forwardOptions := withStage(ctx, modelForwardOptions(cfg, rateLimiter), StageFinalize)
 	out, ferr := finalizer.Forward(ctx, client, map[string]ax.Value{
-		"instruction": strings.TrimSpace(req.Instruction),
-		"evidence":    protocol.state.finalizeEvidenceDigest(forcedFinalizeEvidenceByteLimit),
+		"instruction":       strings.TrimSpace(req.Instruction),
+		"operating_context": req.Operating.promptFor(req.Instruction),
+		"evidence":          protocol.state.finalizeEvidenceDigest(forcedFinalizeEvidenceByteLimit),
 	}, forwardOptions)
 	if ferr != nil {
 		return Response{}, false
@@ -3129,15 +3155,16 @@ func skipGraphQLString(query string, i int) int {
 	return len(query)
 }
 
-const agentSignature = `"GraphJin-owned catalog-first discovery agent. Answer only from observed GraphJin catalog evidence, validations, or safe execution results."
+const agentSignature = `"GraphJin-owned catalog-first discovery agent. Answer business questions only from observed GraphJin catalog evidence, validations, or safe execution results. The operating_context input is authoritative evidence for calendar, preference and organization profile questions. Use personal.weekday for the user and reporting.weekday for the business. Include each requested clock fact even when the database has no time zone. A reporting currency is never evidence of source currency. Preserve cents when currency is unknown."
 instruction:string "The user's goal. GraphJin has already seeded context._graphjin_discovery with query_catalog(search: instruction).",
 context?:json "Code-addressable caller context plus catalog metadata at inputs.context._graphjin_discovery. This is not live row data or authoritative schema evidence.",
 catalog_facets?:json "Small catalog kind counts and optional prepared_details references ranked by relevance, or seed_digest: the seed's top tables with their real column names and types plus seed workflows, by catalog id. The preferred priority-1 reference includes real column names when available. Start from that schema while preserving the user's entity, measure, filters, and scope; supporting alternatives must not replace the requested entity. Author the query and call query_catalog({id:...}) in the same code block as execution; these lookups reuse verified prefetched facts locally. Avoid a separate turn printing the hidden seed to find IDs or known columns. Otherwise inspect seed cards through inputs.context._graphjin_discovery.",
 namespace?:string "Optional GraphJin namespace.",
-current_date?:string "Server current UTC date YYYY-MM-DD. Anchor relative time windows on this plus live max_<date_col> query evidence, never on memory or sample rows."
+operating_context?:json "Organization summary, trusted run clock, reporting calendar and display defaults.",
+current_date?:string "UTC date YYYY-MM-DD for compatibility. Use operating_context for calendar dates."
 -> status:class "answered, needs_clarification, blocked, error", answer:string "Concise, evidence-backed answer in GitHub-flavored markdown: use a markdown table for tabular or multi-row results, bullet lists for enumerations, and fenced code blocks for queries or code; plain prose otherwise. Keep it tight.", data?:json "Rows/results from safe execution, usually execute_graphql result.data.", evidence?:json "Catalog ids, detail rows, validations, execution names, and policy/capability evidence.", actions?:json "Ordered actions actually performed.", next?:json "Safe follow-up options or missing capability."`
 
-const runtimeSeedUsageInstructions = `The catalog seed is metadata, not live business rows. Do not scan the top level of inputs.context for data arrays. Read the exact seed path inputs.context._graphjin_discovery and its cards array in JavaScript: const seed = inputs.context._graphjin_discovery. Seed cards are ranked discovery candidates, not schema proof or an inventory of what exists. The primary path is dynamic authoring: inspect the exact table or relationship detail with query_catalog({id:"..."}) (batch with {ids:[...]}), author the query with DB-side aggregate fields for any total, count, extreme, or ranking, run execute_graphql, and final from its result. Always await tool calls and final directly; never put them in Promise.then callbacks. After an execution returns data, immediately final with that data; never make another catalog call. An identical repeated query_catalog request is rejected before execution. After execution it returns recovery.execution instead: immediately final from recovery.execution.result.data and do not query again. In the Go executor handoff inputs.distilledContext does not exist; when globalThis.graphjinLastExecution is present, read its {tool,args,result} object and final from graphjinLastExecution.result.data without re-executing. Use only the declared inputs instruction, context, catalog_facets, namespace, and current_date. query_catalog returns {cards, details, edges, ...}, never rows: after a detail call read result.cards[0] (and result.details when needed). execute_graphql returns {data, errors}; its rows are in result.data. Never infer that business data is absent from catalog-card prose, and never finalize a data request merely with a recommendation for a later actor step.`
+const runtimeSeedUsageInstructions = `The catalog seed is metadata, not live business rows. Do not scan the top level of inputs.context for data arrays. Read the exact seed path inputs.context._graphjin_discovery and its cards array in JavaScript: const seed = inputs.context._graphjin_discovery. Seed cards are ranked discovery candidates, not schema proof or an inventory of what exists. The primary path is dynamic authoring: inspect the exact table or relationship detail with query_catalog({id:"..."}) (batch with {ids:[...]}), author the query with DB-side aggregate fields for any total, count, extreme, or ranking, run execute_graphql, and final from its result. Always await tool calls and final directly; never put them in Promise.then callbacks. After an execution returns data, immediately final with that data; never make another catalog call. An identical repeated query_catalog request is rejected before execution. After execution it returns recovery.execution instead: immediately final from recovery.execution.result.data and do not query again. In the Go executor handoff inputs.distilledContext does not exist; when globalThis.graphjinLastExecution is present, read its {tool,args,result} object and final from graphjinLastExecution.result.data without re-executing. Use only the declared inputs instruction, context, catalog_facets, namespace, operating_context and current_date. query_catalog returns {cards, details, edges, ...}, never rows: after a detail call read result.cards[0] (and result.details when needed). execute_graphql returns {data, errors}; its rows are in result.data. Never infer that business data is absent from catalog-card prose, and never finalize a data request merely with a recommendation for a later actor step.`
 
 const executorHandoffInstructions = `GraphJin executor protocol: the initial catalog seed is orientation only and never satisfies the required model-driven discovery action. During the Go runtime handoff, read the normalized user request from globalThis.graphjinExecutorRequest and the distiller's narrowed evidence (or runtime-only seed fallback) from globalThis.graphjinDistilledContext; inputs.distilledContext and inputs.executorRequest are unavailable. Never treat a draft answer from the distiller as final evidence. Unless globalThis.graphjinLastExecution is present, perform GraphJin discovery before final(...): consume prefetched exact details with use_prepared_catalog({}) when inputs.context._graphjin_prepared is available, or invoke a GraphJin discovery callable. Seed summaries alone never satisfy this requirement. If globalThis.graphjinLastExecution is present, read graphjinLastExecution.result.data: it is a successful governed result from this run, including one retained after a later JavaScript error. If it already answers the complete request, call final(...) from those rows now without repeating discovery or execution. If it is an intermediate result (such as a date anchor), use it to author the remaining query; never mistake an intermediate result for a completed task. When globalThis.graphjinSystemRootRepair is present, it is the canonical read automatically recovered from a system-root typo: consume graphjinSystemRootRepair.data and continue the requested follow-up instead of re-querying.`
 

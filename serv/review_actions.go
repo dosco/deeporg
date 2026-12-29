@@ -100,7 +100,7 @@ func (s *graphjinService) sendReview(ctx context.Context, ns string, cmd reviewC
 		return s.reviewRecommendation(ctx, ns, cmd, work)
 	}
 	turns, err := s.internalStoreRows(ctx, s.storeQuery("messages", "seq content").
-		Where(gql.Eq("thread_id", thread), gql.Eq("run_id", run), gql.Eq("role", "user")).
+		Where(visibleLabelRows(ctx), gql.Eq("thread_id", thread), gql.Eq("run_id", run), gql.Eq("role", "user")).
 		Limit(1))
 	if err != nil || len(turns) != 1 {
 		return nil, errReviewAccess
@@ -322,7 +322,7 @@ func (s *graphjinService) reviewView(ctx context.Context, q humanReview, now tim
 		} else if state == reviewDraft && current && s.canAskReview(ctx) {
 			// The original assistant message is required for both chat and Inbox.
 			messages, err := s.internalStoreRows(ctx, s.storeQuery("messages", "id response_json").
-				Where(gql.Eq("thread_id", q.Thread), gql.Eq("run_id", q.Run), gql.Eq("role", "assistant")).
+				Where(visibleLabelRows(ctx), gql.Eq("thread_id", q.Thread), gql.Eq("run_id", q.Run), gql.Eq("role", "assistant")).
 				Limit(1))
 			if err == nil && len(messages) == 1 {
 				answer := mapFromAny(parseJSONValue(jsonMapString(messages[0], "response_json")))

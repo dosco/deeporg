@@ -53,6 +53,8 @@ var agentOpenAPITypeNames = map[reflect.Type]string{
 	reflect.TypeOf(extensionView{}):      "AgentExtensionView",
 	reflect.TypeOf(connectorSignIn{}):    "AgentConnectorSignIn",
 
+	reflect.TypeOf(operatingEdit{}):             "AgentOperatingEdit",
+	reflect.TypeOf(operatingView{}):             "AgentOperatingView",
 	reflect.TypeOf(publicationManagementView{}): "AgentBotPublication",
 	reflect.TypeOf(managedPublication{}):        "AgentPublicationRevision",
 	reflect.TypeOf(skillAudience{}):             "AgentPublicationAudience",
@@ -64,6 +66,19 @@ var agentOpenAPITypeNames = map[reflect.Type]string{
 	reflect.TypeOf(threadAgentResponse{}):       "AgentThreadResponse",
 	reflect.TypeOf(agentStatusResponse{}):       "AgentStatus",
 	reflect.TypeOf(gjagent.ReviewProposal{}):    "AgentReviewProposal",
+	reflect.TypeOf(documentChatRequest{}):       "AgentDocumentChatRequest",
+	reflect.TypeOf(gjagent.DocumentSelection{}): "AgentDocumentSelection",
+	reflect.TypeOf(documentPosition{}):          "AgentDocumentPosition",
+	reflect.TypeOf(documentCommand{}):           "AgentDocumentCommand",
+	reflect.TypeOf(documentActionReceipt{}):     "AgentDocumentActionReceipt",
+	reflect.TypeOf(documentPageResult{}):        "AgentDocumentPage",
+	reflect.TypeOf(documentView{}):              "AgentDocumentView",
+	reflect.TypeOf(documentStatus{}):            "AgentDocumentStatus",
+	reflect.TypeOf(documentAudience{}):          "AgentDocumentAudience",
+	reflect.TypeOf(documentRecipient{}):         "AgentDocumentRecipient",
+	reflect.TypeOf(documentShareChange{}):       "AgentDocumentShareChange",
+	reflect.TypeOf(documentAccess{}):            "AgentDocumentAccess",
+	reflect.TypeOf(documentSummary{}):           "AgentDocumentSummary",
 	reflect.TypeOf(metricView{}):                "AgentMetric",
 	reflect.TypeOf(metricSuggestion{}):          "AgentMetricSuggestion",
 	reflect.TypeOf(metricReview{}):              "AgentMetricReview",
@@ -201,6 +216,8 @@ const agentSSEDescription = "With `Accept: text/event-stream` the turn streams a
 // switch a path needs; the served spec keeps only the paths that are on.
 func agentOpenAPIPaths() map[string]any {
 	agentTag := []string{"agent"}
+	documentContent := jsonContent(map[string]any{"oneOf": []any{ref("AgentDocumentView"), ref("AgentDocumentActionReceipt"), ref("AgentDocumentPage"), ref("AgentDocumentAudience"), ref("AgentDocumentStatus"), objectOf(map[string]any{"head": prop("integer", "Latest revision"), "captures": arrayOf(prop("object", "Frozen report reference"))}, "head", "captures")}})
+	documentContent["text/event-stream"] = map[string]any{"schema": prop("string", "Subscribe for query invalidations or collaborate for presence frames containing session, head and active cursors. Read content through live.")}
 	body := func(schema any) map[string]any {
 		return map[string]any{"required": true, "content": jsonContent(schema)}
 	}
@@ -225,9 +242,31 @@ func agentOpenAPIPaths() map[string]any {
 			"post":               map[string]any{"operationId": "change" + name, "tags": agentTag, "summary": "Manage lead extensions, recommendations and personal or shared connections", "requestBody": body(ref("AgentExtensionCommand")), "responses": map[string]any{"200": jsonResponse("OAuth redirect", ref("AgentConnectorSignIn")), "201": jsonResponse("Created", objectOf(map[string]any{"id": text("Extension ID")}, "id")), "204": map[string]any{"description": "Saved"}, "409": jsonResponse("Definition or access changed", errorBody())}},
 		}
 	}
+	operating := func(name, scope string) map[string]any {
+		view := jsonResponse("Settings, inherited values and editable scopes", ref("AgentOperatingView"))
+		path := map[string]any{
+			"x-graphjin-feature": "operating_context",
+			"get": map[string]any{
+				"operationId": "get" + name, "tags": agentTag, "summary": "Read " + scope,
+				"responses": map[string]any{"200": view, "403": jsonResponse("Unavailable", errorBody())},
+			},
+			"patch": map[string]any{
+				"operationId": "edit" + name, "tags": agentTag, "summary": "Update " + scope,
+				"description": "Send one editable scope, its revision and its complete values map. Omitted fields inherit their defaults. Installation edits also replace all source measures. Organization edits replace the summary and sections together. Omit the name when the account supplies it.",
+				"requestBody": body(ref("AgentOperatingEdit")),
+				"responses":   map[string]any{"200": view, "400": jsonResponse("Invalid settings", errorBody()), "403": jsonResponse("Access denied", errorBody()), "409": jsonResponse("Reload settings before editing", errorBody())},
+			},
+		}
+		if name == "OperatingContext" {
+			path["parameters"] = []any{map[string]any{"name": "label_id", "in": "query", "schema": prop("string", "Account access label ID."), "description": "Account admins can select a label to preview or edit label and label_profile. Send the current access_revision with each edit."}}
+		}
+		return path
+	}
 	return map[string]any{
 		setupExtensions:                    extensions("SetupExtensions"),
 		routeAgentProfiles + "/extensions": extensions("LeadExtensions"),
+		routeOperating:                     operating("OperatingContext", "personal settings, account settings and organization profile"),
+		setupOperating:                     operating("InstallationContext", "installation defaults and source measures"),
 		routeAgent: map[string]any{
 			"x-graphjin-feature": "agent",
 			"post": map[string]any{
@@ -545,6 +584,19 @@ func agentOpenAPIPaths() map[string]any {
 				},
 			},
 		},
+		routeAgentDocuments: map[string]any{
+			"x-graphjin-feature": "documents",
+			"get": map[string]any{
+				"operationId": "listDocuments", "tags": agentTag, "summary": "List your documents and documents shared with you",
+				"responses": map[string]any{"200": jsonResponse("Recent documents", arrayOf(ref("AgentDocumentSummary"))), "403": jsonResponse("Documents unavailable", errorBody())}},
+			"post": map[string]any{
+				"operationId": "manageDocument", "tags": agentTag, "summary": "Create, share, edit, refresh or capture a document",
+				"description": "Use create with a patch and optional query definitions. Use edit with the current id and revision. Use live for a fresh read or change with an exact revision for a reactive read. Supply the period and typed inputs by filter variable name. Use capture with the reviewed revision, period, inputs and digest. Read a report with frozen and its capture id. Use history for the head and recent capture ids. Use submit with an exact revision, block, request_id and values in submission. Use page with source and cursor in page. Use subscribe with Accept text/event-stream for automatic updates. Use status to check the head and current grant. Owners use access for the recipient list, then share with sharing.version, recipient and mode (viewer, editor, or report with a capture). Use revoke with sharing.version and grant. Use collaborate with an id, revision and Accept text/event-stream to follow live edits. Its presence event contains the current head, a private session token and active cursors. Editors post cursor with session, revision and cursor.block plus start and end in Unicode code points or a spreadsheet cell. An empty block clears the position. Include session in live edits. Independent edits to blocks, note spans and sheet cells can rebase. Reload the revision after a conflict.",
+				"requestBody": map[string]any{"required": true, "content": jsonContent(ref("AgentDocumentCommand"))},
+				"responses": map[string]any{
+					"200": map[string]any{"description": "Document view, receipt, access list, status, next page, history or change stream", "content": documentContent},
+					"400": jsonResponse("Malformed command", errorBody()), "403": jsonResponse("Documents unavailable", errorBody()), "404": jsonResponse("Document unavailable", errorBody()), "409": jsonResponse("Revision or reviewed results changed", errorBody()), "422": jsonResponse("Invalid document or read", errorBody())}},
+		},
 		routeAgentMetrics: map[string]any{
 			"x-graphjin-feature": "metrics",
 			"get": map[string]any{
@@ -746,7 +798,7 @@ func TestAgentOpenAPICoversEveryAgentRoute(t *testing.T) {
 	if err := json.Unmarshal(agentOpenAPISpec, &doc); err != nil {
 		t.Fatal(err)
 	}
-	for _, route := range []string{routeAgent, routeAgentStatus, routeAgentRuns, routeAgentProfiles, routeAgentApprovals, routeAgentFeedback, routeAgentMetrics, routeAgentExperience, routeNotifications, routeAgentReliability} {
+	for _, route := range []string{routeAgent, routeAgentStatus, routeOperating, setupOperating, routeAgentRuns, routeAgentProfiles, routeAgentApprovals, routeAgentFeedback, routeAgentMetrics, routeAgentDocuments, routeAgentExperience, routeNotifications, routeAgentReliability} {
 		found := false
 		for path := range doc.Paths {
 			if path == route || strings.HasPrefix(path, strings.TrimSuffix(route, "/")+"/") {

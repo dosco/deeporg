@@ -427,6 +427,10 @@ func (s *graphjinService) openTeamRoutineReport(ctx context.Context, notice map[
 	}
 	probe, cancel := context.WithTimeout(reader, watchValidationProbeTimeout)
 	defer cancel()
+	probe, err = s.watchOperatingContext(probe, true)
+	if err != nil {
+		return nil, errReviewAccess
+	}
 	_, res, err := readWatchMetricQuery(probe, rt.gj, plan.Query, "", time.Now(), time.UTC, true)
 	explain, scope := s.reportReadPlan(reader, rt, plan.Query)
 	if err != nil || scope != access.Scope || explain == nil || res.SQL() != explain.CompiledQuery || res.Role() != explain.Role {

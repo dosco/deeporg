@@ -14,7 +14,12 @@ import (
 // is identical and the saved check still passes.
 func workFormula(d metricDefinition) string {
 	q, vars := d.query()
-	return reviewKey(metricKey(d.Name), q, string(vars), d.Unit, mustMarshalString(d.Types))
+	parts := []string{metricKey(d.Name), q, string(vars), d.Unit, mustMarshalString(d.Types)}
+	// Preserve existing pins for ordinary numbers and unbound cents.
+	if d.Measure.Database != "" || d.Measure.CurrencyColumn != "" {
+		parts = append(parts, mustMarshalString(d.Measure))
+	}
+	return reviewKey(parts...)
 }
 
 type workPublication struct {

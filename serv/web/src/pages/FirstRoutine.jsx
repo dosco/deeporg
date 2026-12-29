@@ -13,9 +13,9 @@ import { RoutinePlan, useDecision } from "./Reviews";
 import { weekDays } from "@/services/mission";
 
 const endpoint = "/api/v1/routines/setup";
-const freshPlan = () => ({
-  name: "", goal: "", query: "", cadence: "weekly", time: "09:00", day: "1",
-  timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC",
+const freshPlan = (options) => ({
+  name: "", goal: "", query: "", cadence: "weekly", time: "09:00", day: String(options.week_start ?? 1),
+  timezone: options.timezone || "UTC",
 });
 const newRequestID = () => Array.from(window.crypto.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, "0")).join("");
 
@@ -38,7 +38,7 @@ export default function FirstRoutine() {
   const client = useQueryClient();
   const [carry, setCarry] = React.useState(null);
   const options = useQuery({
-    queryKey: ["routine-setup-options", account], queryFn: () => fetchJSON(endpoint, { account: workspace }),
+    queryKey: ["routine-setup-options", workspace, account], queryFn: () => fetchJSON(endpoint, { account: workspace }),
     retry: false, enabled: enabled && !id,
   });
   const review = useQuery({
@@ -67,13 +67,13 @@ export default function FirstRoutine() {
     </div>}
     {enabled && id && review.data && <ReviewProgress key={account + ":" + id + ":" + review.data.version}
       row={{ ...review.data, workspace_id: workspace }} refresh={() => review.refetch()} startAgain={(plan) => { setCarry(plan); setParams({}); }} />}
-    {enabled && !id && options.data && <RoutineDraft key={account} workspace={workspace} initial={carry} options={options.data} teamNames={bootstrap?.team_names}
+    {enabled && !id && options.data && <RoutineDraft key={workspace + ":" + account} workspace={workspace} initial={carry} options={options.data} teamNames={bootstrap?.team_names}
       invitedByAdmin={Boolean(bootstrap?.manage)} onSent={opened} />}
   </div>;
 }
 
 function RoutineDraft({ workspace, initial, options, teamNames, invitedByAdmin, onSent }) {
-  const [plan, setPlan] = React.useState(() => initial || freshPlan());
+  const [plan, setPlan] = React.useState(() => initial || freshPlan(options));
   const [reviewer, setReviewer] = React.useState("");
   const [destination, setDestination] = React.useState(options.local_reviewers ? "person" : "team");
   const [route, setRoute] = React.useState("");

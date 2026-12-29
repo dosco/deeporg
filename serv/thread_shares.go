@@ -48,6 +48,7 @@ type threadRecipient struct {
 }
 
 type sharedEdition struct {
+	LabelKey     string `json:",omitempty"`
 	Config       string
 	Requirements []core.AuditFragment
 	Digest       string
@@ -143,6 +144,7 @@ func (s *graphjinService) saveThreadShares(ctx context.Context, id string, a thr
 // aliases, result counts and operation text never enter a share.
 type shareTableKey struct{ source, schema, table, scope string }
 type shareRequirements struct {
+	labelKey  string
 	fragments []core.AuditFragment
 	sources   map[string]int
 	tables    map[shareTableKey]int
@@ -204,6 +206,12 @@ func (p *shareRequirements) fold(raw, config string, prior map[string]bool) erro
 	if raw == "" || json.Unmarshal([]byte(raw), &a) != nil || a.Version != 1 || a.Truncated || a.Coverage != "complete" || a.Queries == nil || a.Config != config || !a.Inputs.ReviewedInputs || a.Inputs.OtherHistory {
 		return errShareCoverage
 	}
+	if key := a.Inputs.LabelKey; key != "" {
+		if p.labelKey != "" && p.labelKey != key {
+			return errSharePrivate
+		}
+		p.labelKey = key
+	}
 	if a.Inputs.Supplied {
 		return errSharePrivate
 	}
@@ -259,6 +267,7 @@ func (s *graphjinService) scanShare(ctx context.Context, id string, a threadShar
 		}
 	}
 	var p shareRequirements
+	p.labelKey = a.Editions[base].LabelKey
 	for _, f := range a.Editions[base].Requirements {
 		if err := p.add(f); err != nil {
 			return nil, ed, err
@@ -309,10 +318,12 @@ func (s *graphjinService) scanShare(ctx context.Context, id string, a threadShar
 					if auditBytes > 4*maxSharePreviewBytes {
 						return nil, ed, errShareSize
 					}
-					var runReq shareRequirements
+					runReq := shareRequirements{labelKey: p.labelKey}
 					if err = runReq.fold(audit.String, ed.Config, prior); err != nil {
 						return nil, ed, err
 					}
+					p.labelKey = runReq.labelKey
+					ed.LabelKey = p.labelKey
 					for _, fragment := range runReq.fragments {
 						if err = p.add(fragment); err != nil {
 							return nil, ed, err
@@ -334,6 +345,7 @@ func (s *graphjinService) scanShare(ctx context.Context, id string, a threadShar
 	if base > 0 && hashString(jsonText(messages[:base])) != a.Editions[base].Digest {
 		return nil, ed, errShareChanged
 	}
+	ed.LabelKey = p.labelKey
 	ed.Requirements = p.fragments
 	ed.Digest = hashString(jsonText(messages))
 	if old, ok := a.Editions[through]; ok && old.Digest != ed.Digest {
@@ -383,7 +395,7 @@ func sharePageDigests(messages []sharedMessage) []string {
 // The sender's Copy button and the recipient's read use the same permission
 // checks. Neither needs to load earlier runs or the rest of the transcript.
 func (s *graphjinService) sharedView(owner, viewer context.Context, rec threadRecipient, ed sharedEdition) (through int64, pages []string, ok bool) {
-	if owner.Err() != nil || viewer.Err() != nil || rec.Through <= 0 || ed.Digest == "" || ed.Config != s.conf().storeVersion ||
+	if !labelMatches(owner, ed.LabelKey) || !labelMatches(viewer, ed.LabelKey) || owner.Err() != nil || viewer.Err() != nil || rec.Through <= 0 || ed.Digest == "" || ed.Config != s.conf().storeVersion ||
 		!s.shareManagerAllowed(owner) || !s.canReadThreadSource(viewer) {
 		return 0, nil, false
 	}

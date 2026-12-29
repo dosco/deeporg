@@ -276,6 +276,98 @@ var Configs = struct {
 	Bundle:     "bundle",
 }
 
+var DocumentCaptures = struct {
+	gql.Table
+	ID         gql.Column[string]
+	DocumentID gql.Column[string]
+	Revision   gql.Column[int64]
+	Snapshot   gql.Column[string]
+	CreatedAt  gql.Column[string]
+}{
+	Table:      gql.Table{Name: "document_captures"},
+	ID:         "id",
+	DocumentID: "document_id",
+	Revision:   "revision",
+	Snapshot:   "snapshot",
+	CreatedAt:  "created_at",
+}
+
+var DocumentRevisions = struct {
+	gql.Table
+	ID           gql.Column[string]
+	DocumentID   gql.Column[string]
+	Revision     gql.Column[int64]
+	AuthorID     gql.Column[string]
+	Dependencies gql.Column[string]
+	ThreadID     gql.Column[string]
+	RunID        gql.Column[string]
+	Body         gql.Column[string]
+	Evidence     gql.Column[string]
+	CreatedAt    gql.Column[string]
+}{
+	Table:        gql.Table{Name: "document_revisions"},
+	ID:           "id",
+	DocumentID:   "document_id",
+	Revision:     "revision",
+	AuthorID:     "author_id",
+	Dependencies: "dependencies",
+	ThreadID:     "thread_id",
+	RunID:        "run_id",
+	Body:         "body",
+	Evidence:     "evidence",
+	CreatedAt:    "created_at",
+}
+
+var DocumentShares = struct {
+	gql.Table
+	ID            gql.Column[string]
+	DocumentID    gql.Column[string]
+	AccountID     gql.Column[string]
+	OwnerID       gql.Column[string]
+	MemberID      gql.Column[string]
+	GrantID       gql.Column[string]
+	AccessMode    gql.Column[string]
+	ConfigVersion gql.Column[string]
+	Revision      gql.Column[int64]
+	CaptureID     gql.Column[string]
+	CreatedAt     gql.Column[string]
+}{
+	Table:         gql.Table{Name: "document_shares"},
+	ID:            "id",
+	DocumentID:    "document_id",
+	AccountID:     "account_id",
+	OwnerID:       "owner_id",
+	MemberID:      "member_id",
+	GrantID:       "grant_id",
+	AccessMode:    "access_mode",
+	ConfigVersion: "config_version",
+	Revision:      "revision",
+	CaptureID:     "capture_id",
+	CreatedAt:     "created_at",
+}
+
+var Documents = struct {
+	gql.Table
+	ID            gql.Column[string]
+	AccountID     gql.Column[string]
+	OwnerID       gql.Column[string]
+	ScopeKey      gql.Column[string]
+	AccessVersion gql.Column[string]
+	Revision      gql.Column[int64]
+	CreatedAt     gql.Column[string]
+	UpdatedAt     gql.Column[string]
+}{
+	Table:         gql.Table{Name: "documents"},
+	ID:            "id",
+	AccountID:     "account_id",
+	OwnerID:       "owner_id",
+	ScopeKey:      "scope_key",
+	AccessVersion: "access_version",
+	Revision:      "revision",
+	CreatedAt:     "created_at",
+	UpdatedAt:     "updated_at",
+}
+
 var GjCapabilities = struct {
 	gql.Table
 	ID               gql.Column[string]
@@ -662,6 +754,7 @@ var Messages = struct {
 	gql.Table
 	ID           gql.Column[string]
 	ThreadID     gql.Column[string]
+	LabelScope   gql.Column[string]
 	Seq          gql.Column[int64]
 	Role         gql.Column[string]
 	Content      gql.Column[string]
@@ -676,6 +769,7 @@ var Messages = struct {
 	Table:        gql.Table{Name: "messages"},
 	ID:           "id",
 	ThreadID:     "thread_id",
+	LabelScope:   "label_scope",
 	Seq:          "seq",
 	Role:         "role",
 	Content:      "content",
@@ -760,6 +854,22 @@ var Notifications = struct {
 	CreatedAt:   "created_at",
 }
 
+var OperatingContext = struct {
+	gql.Table
+	Scope     gql.Column[string]
+	Revision  gql.Column[int64]
+	Document  gql.Column[string]
+	Actor     gql.Column[string]
+	CreatedAt gql.Column[string]
+}{
+	Table:     gql.Table{Name: "operating_context"},
+	Scope:     "scope",
+	Revision:  "revision",
+	Document:  "document",
+	Actor:     "actor",
+	CreatedAt: "created_at",
+}
+
 var Params = struct {
 	gql.Table
 	Key   gql.Column[string]
@@ -830,6 +940,7 @@ var Runs = struct {
 	gql.Table
 	ID                gql.Column[string]
 	ThreadID          gql.Column[string]
+	LabelScope        gql.Column[string]
 	Status            gql.Column[string]
 	LeaseUntilMs      gql.Column[int64]
 	Replica           gql.Column[string]
@@ -852,6 +963,7 @@ var Runs = struct {
 	Table:             gql.Table{Name: "runs"},
 	ID:                "id",
 	ThreadID:          "thread_id",
+	LabelScope:        "label_scope",
 	Status:            "status",
 	LeaseUntilMs:      "lease_until_ms",
 	Replica:           "replica",

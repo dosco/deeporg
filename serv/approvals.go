@@ -165,6 +165,12 @@ func (r *serviceAgentRuntime) ProposeWrite(ctx context.Context, args map[string]
 }
 
 func (r *serviceAgentRuntime) proposeWrite(ctx context.Context, args map[string]any) (any, *gjagent.Approval, error) {
+	return r.proposeBoundWrite(ctx, args, "", nil)
+}
+
+// Only the explicit document endpoint supplies a durable request identity.
+// No model-controlled argument can choose the origin or override a policy.
+func (r *serviceAgentRuntime) proposeBoundWrite(ctx context.Context, args map[string]any, id string, doc *documentActionRef) (any, *gjagent.Approval, error) {
 	s := r.service
 	// A configuration change is validated and held for an admin to approve,
 	// never dry-run as a data write (agent_config_guard.go).
@@ -179,7 +185,7 @@ func (r *serviceAgentRuntime) proposeWrite(ctx context.Context, args map[string]
 			return s.proposeConfigChange(ctx, query, args["variables"], stringArg(args, "namespace"))
 		}
 	}
-	if !s.approvalsEnabled() {
+	if doc == nil && !s.approvalsEnabled() {
 		return nil, nil, fmt.Errorf("this write did NOT execute: write approvals need the artifact store")
 	}
 	ownerID, ok := artifactUserID(ctx)
@@ -213,6 +219,9 @@ func (r *serviceAgentRuntime) proposeWrite(ctx context.Context, args map[string]
 		table = "gj_watch"
 	} else {
 		database, table, reason, compileErrors = s.approvalDryRunTarget(ctx, query, varsJSON)
+	}
+	if doc != nil && (len(compileErrors) != 0 || reason != "" || database != s.gj().DefaultDatabase() || len(actions) != 1 || actions[0] != gjagent.CapabilityActionDataInsert && actions[0] != gjagent.CapabilityActionDataUpdate) {
+		return nil, nil, errDocumentAccess
 	}
 	if len(compileErrors) != 0 {
 		// The write cannot compile, so it would fail: report it as the failed
@@ -264,6 +273,9 @@ func (r *serviceAgentRuntime) proposeWrite(ctx context.Context, args map[string]
 		}
 	}
 
+	if doc != nil && (len(resultRows(out)) != 1 || intFromAny(preview["rows"]) != 1 || !core.SourceAccessStillCurrent(ctx)) {
+		return nil, nil, errDocumentAccess
+	}
 	summary := approvalSummary(actions, table, preview)
 	role := runtimeRoleClass(ctx)
 	accountID := workAccountID(ctx)
@@ -272,10 +284,16 @@ func (r *serviceAgentRuntime) proposeWrite(ctx context.Context, args map[string]
 	now := time.Now().UTC()
 	expires := now.Add(s.approvalTTL())
 	actionsJSON, _ := json.Marshal(actions)
-	summaryJSON, _ := json.Marshal(map[string]any{"text": summary, "table": table, "database": database, "actions": actions})
+	details := map[string]any{"text": summary, "table": table, "database": database, "actions": actions}
+	if doc != nil {
+		details["document"] = doc
+	} else {
+		id = "apr_" + taskRandomHex()
+	}
+	summaryJSON, _ := json.Marshal(details)
 	previewJSON, _ := json.Marshal(preview)
 	input := map[string]any{
-		"id": "apr_" + taskRandomHex(), "thread_id": ref.threadID, "run_id": ref.runID,
+		"id": id, "thread_id": ref.threadID, "run_id": ref.runID,
 		"query": query, "variables_json": varsJSON, "namespace": namespace, "actions": string(actionsJSON),
 		"summary_json": string(summaryJSON), "preview_json": string(previewJSON), "hash": hash,
 		"status": approvalStatusPending, "result_json": "", "error": "",
@@ -305,6 +323,31 @@ func (r *serviceAgentRuntime) proposeWrite(ctx context.Context, args map[string]
 	// rest on a count that can be low.
 	if preview["available"] == true && preview["counted"] == true && len(gjagent.MutationRootFields(query)) == 1 {
 		decision = gjagent.ResolveAutonomy(s.conf().Agent.Autonomy, actions, table, intFromAny(preview["rows"]))
+	}
+	if doc != nil {
+		if err := s.approvalStillPermitted(ctx, input); err != nil {
+			return nil, nil, err
+		}
+		if err := s.checkDocumentApproval(ctx, input); err != nil {
+			return nil, nil, err
+		}
+		if !s.approvalsEnabled() {
+			if resolvedWriteApproval(s.conf()) != gjagent.WriteApprovalOff {
+				return nil, nil, errDocumentAccess
+			}
+			decision = gjagent.AutonomyDecision{Level: gjagent.AutonomyAuto, Rule: "explicit submission"}
+		}
+		if decision.Level != gjagent.AutonomyAsk {
+			// Reserve the identity before any direct execution. An interrupted claim
+			// remains visible and can never be replayed as a second write.
+			input["status"] = "approved"
+			input["decided_by"] = decision.Rule
+			input["decided_at"] = storeNow()
+			if _, err := s.internalStoreRows(ctx, s.storeQuery("approvals", approvalStoreFields).Insert(input)); err != nil {
+				return nil, nil, err
+			}
+			return r.runAutonomousWrite(withAgentCaller(ctx), input, approval, decision)
+		}
 	}
 	if decision.Level != gjagent.AutonomyAsk {
 		if err := s.approvalStillPermitted(ctx, input); err == nil {
@@ -364,6 +407,8 @@ func (r *serviceAgentRuntime) runAutonomousWrite(ctx context.Context, input map[
 		status, errText = approvalStatusFailed, runErr.Error()
 	} else if res != nil && len(res.Errors) != 0 {
 		status, errText = approvalStatusFailed, res.Errors[0].Message
+	} else if strings.HasPrefix(approval.ID, documentApprovalPrefix) && len(resultRows(res)) != 1 {
+		status, errText = approvalStatusFailed, "The form change could not be confirmed. Check the record before submitting again."
 	}
 	if errText != "" {
 		out["errors"] = []any{map[string]any{"message": errText}}
@@ -378,7 +423,11 @@ func (r *serviceAgentRuntime) runAutonomousWrite(ctx context.Context, input map[
 			input[k] = v
 		}
 	}
-	if _, err := s.internalStoreRows(ctx, s.storeQuery("approvals", approvalStoreFields).Insert(input)); err != nil && s.log != nil {
+	if strings.HasPrefix(approval.ID, documentApprovalPrefix) {
+		if _, err := s.settleApproval(ctx, approval.ID, status, resultJSON, errText); err != nil {
+			return nil, nil, err
+		}
+	} else if _, err := s.internalStoreRows(ctx, s.storeQuery("approvals", approvalStoreFields).Insert(input)); err != nil && s.log != nil {
 		// The write ran; losing its record must not report it as not run.
 		s.log.Warnf("autonomous write %s ran but its record failed: %v", input["id"], err)
 	}
@@ -680,7 +729,7 @@ func (s *graphjinService) decideApproval(ctx context.Context, id, decision, expe
 	if err != nil {
 		return nil, err
 	}
-	if row == nil || stringMapValue(row, "owner_id") != ownerID || !s.workspaceRowAllowed(ctx, row) {
+	if row == nil || stringMapValue(row, "id") != id || stringMapValue(row, "owner_id") != ownerID || !s.workspaceRowAllowed(ctx, row) {
 		return nil, errApprovalNotFound
 	}
 	if status := approvalStatus(row, time.Now().UTC()); status != approvalStatusPending {
@@ -694,12 +743,20 @@ func (s *graphjinService) decideApproval(ctx context.Context, id, decision, expe
 			stringMapValue(row, "owner_id"), stringMapValue(row, "owner_role")) != expectedHash {
 		return nil, errApprovalStale
 	}
+	if strings.HasPrefix(id, documentApprovalPrefix) && (!s.approvalsEnabled() || isAgentCaller(ctx) || !s.nativeSystemRootAccess(ctx, approvalsRootTable, systemActionUpdate)) {
+		return nil, errApprovalNotFound
+	}
 	if decision == "reject" {
 		settled, err := s.settleApproval(ctx, id, approvalStatusRejected, "", "")
 		if err == nil {
 			s.continueAfterDecision(ctx, id)
 		}
 		return settled, err
+	}
+	if strings.HasPrefix(id, documentApprovalPrefix) {
+		if err := s.checkDocumentApproval(ctx, row); err != nil {
+			return nil, err
+		}
 	}
 	configChange := isConfigApproval(row)
 	if configChange {
@@ -754,6 +811,8 @@ func (s *graphjinService) decideApproval(ctx context.Context, id, decision, expe
 			status, errText = approvalStatusFailed, runErr.Error()
 		} else if res != nil && len(res.Errors) != 0 {
 			status, errText = approvalStatusFailed, res.Errors[0].Message
+		} else if strings.HasPrefix(id, documentApprovalPrefix) && len(resultRows(res)) != 1 {
+			status, errText = approvalStatusFailed, "The form change could not be confirmed. Check the record before submitting again."
 		}
 	}
 	settled, err := s.settleApproval(ctx, id, status, resultJSON, errText)
@@ -803,7 +862,7 @@ func (s *graphjinService) approvalRow(ctx context.Context, id string) (map[strin
 
 func (s *graphjinService) settleApproval(ctx context.Context, id, status, resultJSON, errText string) (map[string]any, error) {
 	input := map[string]any{"status": status, "decided_at": storeNow()}
-	if s.queuedBackground() && s.threadsEnabled() && !approvalContinuationsInline && status != approvalStatusExpired {
+	if !strings.HasPrefix(id, documentApprovalPrefix) && s.queuedBackground() && s.threadsEnabled() && !approvalContinuationsInline && status != approvalStatusExpired {
 		input["continuation_pending"] = 1
 	}
 	if resultJSON != "" {
@@ -812,9 +871,28 @@ func (s *graphjinService) settleApproval(ctx context.Context, id, status, result
 	if errText != "" {
 		input["error"] = truncateUTF8(errText, 4096)
 	}
-	rows, err := s.internalStoreRows(ctx, s.storeQuery("approvals", approvalStoreFields).Where(gql.Eq("id", id)).Update(input))
+	terms := []gql.Predicate{gql.Eq("id", id)}
+	if strings.HasPrefix(id, documentApprovalPrefix) {
+		prev := "approved"
+		if status == approvalStatusRejected || status == approvalStatusExpired {
+			prev = approvalStatusPending
+		}
+		terms = append(terms, gql.Eq("status", prev))
+	}
+	rows, err := s.internalStoreRows(ctx, s.storeQuery("approvals", approvalStoreFields).Where(terms...).Update(input))
 	if err != nil {
 		return nil, err
+	}
+	// A backend can reselect with the original status predicate after
+	// updating it. Check the settlement token rather than assuming a miss.
+	if len(rows) == 0 && strings.HasPrefix(id, documentApprovalPrefix) {
+		row, err := s.approvalRow(ctx, id)
+		if err != nil {
+			return nil, err
+		}
+		if row != nil && stringMapValue(row, "status") == status && stringMapValue(row, "decided_at") == input["decided_at"] {
+			rows = append(rows, row)
+		}
 	}
 	if len(rows) == 0 {
 		return nil, errApprovalNotFound

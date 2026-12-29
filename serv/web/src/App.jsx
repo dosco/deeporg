@@ -21,6 +21,7 @@ const AgentChat = lazy(() => import("./pages/AgentChat"));
 const MRRGuide = lazy(() => import("./pages/MRRGuide"));
 const FirstRoutine = lazy(() => import("./pages/FirstRoutine"));
 const MissionControl = lazy(() => import("./pages/MissionControl"));
+const OperatingContext = lazy(() => import("./pages/OperatingContext"));
 const Memory = lazy(() => import("./pages/Memory"));
 const Bots = lazy(() => import("./pages/Bots"));
 const Skills = lazy(() => import("./pages/Skills"));
@@ -68,6 +69,7 @@ const pages = {
   "/user/tasks": <MissionControl section="tasks" />,
   "/user/watches": <MissionControl section="watches" />,
   "/user/artifacts": <MissionControl section="annotations" />,
+  "/user/context": <OperatingContext />,
   "/user/memory": <Memory />,
   "/user/skills": <Skills />,
   "/user/bots": <Bots />,

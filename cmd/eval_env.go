@@ -58,6 +58,10 @@ func evalDataAgentServerCmd() *cobra.Command {
 }
 
 type evalEnvironment struct {
+	// A directory-backed evaluation must enroll its identities before catalog discovery.
+	prepareAccount func(base, secret string) error
+	// Lead exercises the normal service entry instead of the data-only endpoint.
+	Lead          bool
 	Local         *evalSwappableHandler
 	ClientFactory gjagent.ClientFactory
 	HTTPClient    *http.Client
@@ -224,7 +228,9 @@ func (e evalEnvironment) startEmbedded(ctx context.Context, spec gjeval.EnvSpec)
 			options = append(options, serv.OptionSetAgentNow(func() time.Time { return frozenNow }))
 		}
 		if runtime != nil {
-			options = append(options, demoSignInOption(runtime, configPath))
+			if e.prepareAccount == nil {
+				options = append(options, demoSignInOption(runtime, configPath))
+			}
 			if len(runtime.Databases) != 0 {
 				options = append(options, serv.OptionSetDatabases(runtime.Databases), serv.OptionSetRuntimeSchemaDDLDir(demoRuntimeSchemaDDLDir()))
 			}
@@ -234,7 +240,11 @@ func (e evalEnvironment) startEmbedded(ctx context.Context, spec gjeval.EnvSpec)
 			return createErr
 		}
 		mux := http.NewServeMux()
-		if attachErr := created.AttachForDataAgentEvaluation(mux); attachErr != nil {
+		attach := created.AttachForDataAgentEvaluation
+		if e.Lead {
+			attach = created.Attach
+		}
+		if attachErr := attach(mux); attachErr != nil {
 			_ = created.Close()
 			return attachErr
 		}
@@ -307,7 +317,13 @@ func (e evalEnvironment) startEmbedded(ctx context.Context, spec gjeval.EnvSpec)
 		client = server.Client()
 	}
 	source := gjeval.HTTPCatalogSource{Client: client, BaseURL: server.URL, Headers: headers}
-	snapshot, err := source.Snapshot(ctx)
+	var snapshot gjeval.CatalogSnapshot
+	if e.prepareAccount != nil {
+		err = e.prepareAccount(server.URL, loaded.Auth.JWT.Secret)
+	}
+	if err == nil {
+		snapshot, err = source.Snapshot(ctx)
+	}
 	if err != nil {
 		server.Close()
 		_ = service.Close()

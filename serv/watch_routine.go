@@ -259,6 +259,10 @@ func (s *graphjinService) deliverWatchAgent(ctx context.Context, def watchRuntim
 		},
 		Capabilities: s.agentCapabilityProfile(agentCtx),
 	}
+	if err := s.ensureOperating(ownerCtx, &req); err != nil {
+		return receipt, err
+	}
+	applyRoutineClock(&req, event, cfg.Once)
 	opts := threadRunOptions{RunID: runID, Recurring: !cfg.Once, Display: watchRoutineDisplay(def, mapFromAny(data)) + "\n" + cfg.Prompt, RunAs: runAs}
 	if cfg.Once {
 		// A follow-up the agent scheduled: the note is the whole story.
@@ -373,10 +377,15 @@ func (s *graphjinService) notifyRoutineAnswer(ctx context.Context, def watchRunt
 	case strings.HasPrefix(resp.Answer, "Made "):
 		title = name + " fired: the agent made a change on its own"
 	}
+	body := truncateUTF8(strings.TrimSpace(resp.Answer), 600)
+	if workspaceScope(ctx).label != "" {
+		// Notification previews outlive access edits. Check the label in the thread.
+		body = "Open the routine thread to read the answer."
+	}
 	s.notify(ctx, notification{
 		OwnerID: def.OwnerID, AccountID: def.AccountID,
 		Kind: notificationRoutineAnswer, Severity: severity,
-		Title: title, Body: truncateUTF8(strings.TrimSpace(resp.Answer), 600),
+		Title: title, Body: body,
 		RefKind: "thread", RefID: threadID, Link: "/user/agent?thread=" + threadID,
 		DedupeKey: "routine:" + event.ID,
 	})

@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"regexp"
 	"slices"
-	"strconv"
+
 	"strings"
 
 	gjagent "github.com/dosco/graphjin/agent/v4"
@@ -79,7 +79,7 @@ func storedMetricEvidence(answer map[string]any) map[string]any {
 // clarification need the preceding answer's server-side evidence.
 func (c metricChat) previousEvidence(ctx context.Context) (map[string]any, error) {
 	rows, err := c.s.internalStoreRows(ctx, c.s.storeQuery("messages", "response_json").
-		Where(gql.Eq("thread_id", stringMapValue(c.thread, "id")), gql.Eq("role", "assistant")).
+		Where(visibleLabelRows(ctx), gql.Eq("thread_id", stringMapValue(c.thread, "id")), gql.Eq("role", "assistant")).
 		OrderBy(gql.Desc("seq")).
 		Limit(1))
 	if err != nil || len(rows) == 0 {
@@ -374,33 +374,13 @@ func (s *graphjinService) executeSelectedMetric(ctx context.Context, req gjagent
 	return metricAnswer(req, m, value, false, origin)
 }
 
-func metricDisplay(value, unit string) string {
-	if unit != "cents" {
-		return value
-	}
-	// Keep integral cents exact, even outside the float64 precision range.
-	negative := strings.HasPrefix(value, "-")
-	digits := strings.TrimPrefix(value, "-")
-	if _, err := strconv.ParseUint(digits, 10, 64); err != nil {
-		return value + " cents"
-	}
-	for len(digits) < 3 {
-		digits = "0" + digits
-	}
-	fraction := digits[len(digits)-2:]
-	whole := digits[:len(digits)-2]
-	for i := len(whole) - 3; i > 0; i -= 3 {
-		whole = whole[:i] + "," + whole[i:]
-	}
-	if negative {
-		whole = "-" + whole
-	}
-	return "$" + whole + "." + fraction
-}
-
 func metricAnswer(req gjagent.Request, m metricRevision, read metricExecution, saved bool, origin metricOrigin) gjagent.Response {
 	team := origin.team
-	amount := metricDisplay(read.Value, m.Rule.Unit)
+	amount := m.Rule.display(read.Value, read.Currency)
+	code := read.Currency
+	if code == "" {
+		code = m.Rule.Measure.Currency
+	}
 	source, label := "personal_metric", "your personal definition"
 	if origin.organization {
 		source, label = "organization_metric", "the organization default"
@@ -429,7 +409,7 @@ func metricAnswer(req gjagent.Request, m metricRevision, read metricExecution, s
 		details["saved"] = saved
 	}
 	return gjagent.Response{Status: gjagent.StatusAnswered, Answer: answer,
-		Data:     map[string]any{"value": json.Number(read.Value), "unit": m.Rule.Unit},
+		Data:     map[string]any{"value": json.Number(read.Value), "unit": m.Rule.Unit, "currency": code, "display": amount},
 		Actions:  []gjagent.ActionEvent{action},
 		Evidence: map[string]any{source: details},
 	}
@@ -469,10 +449,17 @@ func (s *graphjinService) checkMetricReplay(ctx context.Context, ns string, m me
 	if err != nil {
 		return "blocked"
 	}
+	currency := want.Currency
+	if currency == "" {
+		currency = m.Rule.Measure.Currency
+	}
+	if mapFromAny(resp.Data)["currency"] != currency {
+		return "calculation_changed"
+	}
 	if mapFromAny(resp.Data)["value"] != json.Number(want.Value) {
 		return "inconclusive"
 	}
-	if !strings.Contains(resp.Answer, " is "+metricDisplay(want.Value, m.Check.Unit)+" using ") {
+	if !strings.Contains(resp.Answer, " is "+m.Rule.display(want.Value, want.Currency)+" using ") {
 		return "answer_changed"
 	}
 	return "passed"

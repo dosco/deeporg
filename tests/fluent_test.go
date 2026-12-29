@@ -11,6 +11,8 @@ import (
 )
 
 func TestFluentPolymorphicFragments(t *testing.T) {
+	skipCassandra(t, "polymorphic fragments need joins to different tables")
+	skipClickHouse(t, "polymorphic fragment selections are not supported by the ClickHouse compiler")
 	if dbType == "snowflake" {
 		t.Skip("Snowflake polymorphic relationships need lateral joins")
 	}
@@ -48,6 +50,8 @@ func TestFluentPolymorphicFragments(t *testing.T) {
 }
 
 func TestFluentSubscriptionWithCursor(t *testing.T) {
+	skipBigQuerySubscriptionsUnsupported(t)
+	skipCassandra(t, "cursor subscriptions require an OR predicate CQL cannot serve")
 	conf := newConfig(&core.Config{SecretKey: "subscription test"})
 	engine, err := core.NewGraphJin(conf, db)
 	if err != nil {

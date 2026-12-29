@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"fmt"
 	"math"
 	"regexp"
 	"strconv"
@@ -8,6 +9,7 @@ import (
 	"sync"
 
 	ax "github.com/ax-llm/ax/packages/go"
+	"golang.org/x/text/currency"
 )
 
 // Figure provenance for lead answers.
@@ -17,10 +19,9 @@ import (
 // front of the lead this turn and, once the answer is written, names a source
 // for every figure in it:
 //
-//   - data_agent: a delegated answer this turn. Only the data agent's answer
-//     text counts, not its raw rows: the answer is the unit-aware statement
-//     ("$16,100"), while a raw row holds 1610000 cents, and a reply quoting that
-//     as "$1,610,000" must not look sourced.
+//   - data_agent: the delegated answer and currency-bound conversions from
+//     typed query results. Quoting 1610000 cents as "$1,610,000" must
+//     never look sourced.
 //   - conversation: an earlier assistant turn of the thread (restating it).
 //   - user: the user's own words, saved memories and skills, the agent's
 //     profile, or data attached to the turn.
@@ -76,6 +77,11 @@ func (l *figureLedger) add(source string, texts ...string) {
 	for _, text := range texts {
 		divisors := statedUnitDivisors(text)
 		for _, n := range scanNumbers(text, false) {
+			if n.currency != "" {
+				key := source + ":" + n.currency
+				l.values[key] = append(l.values[key], n.value)
+				continue
+			}
 			l.values[source] = append(l.values[source], n.value)
 			if n.percent {
 				// "12.5%" also vouches for the fraction 0.125 and back.
@@ -88,17 +94,56 @@ func (l *figureLedger) add(source string, texts ...string) {
 	}
 }
 
-// statedUnits are minor units a source can name for its numbers, with the
-// exact factor to the unit people read. When a source says its numbers are in
-// one ("Amount (Cents) | 30000", "amount_cents: 30000"), they also vouch for
-// the converted value: $300.00 is 30000 cents divided by 100, not a figure
-// the model made up. Nothing is scaled for a source that names no unit, so a
-// cents value quoted as dollars ($30,000) still matches only the raw number.
+// A worker can quote cents while the lead formats the same amount in major
+// units. Credit only the conversion established by the compiled columns and
+// the currency on that row. A chart default or a reporting target is not proof.
+func (l *figureLedger) addMoney(hints []DisplayHint) {
+	for _, h := range hints {
+		var field string
+		for _, c := range h.Columns {
+			if c.Unit != "currency_code" || strings.Contains(c.Name, ".") {
+				continue
+			}
+			if field != "" {
+				field = ""
+				break
+			}
+			field = c.Name
+		}
+		if field == "" {
+			continue
+		}
+		for _, row := range h.Rows {
+			code, _ := rowValue(row, field).(string)
+			iso, err := currency.ParseISO(code)
+			if err != nil || iso.String() != code || code == "XXX" || code == "XTS" {
+				continue
+			}
+			for _, c := range h.Columns {
+				if c.Unit != "cents" || strings.Contains(c.Name, ".") {
+					continue
+				}
+				cents, err := strconv.ParseFloat(fmt.Sprint(rowValue(row, c.Name)), 64)
+				if err != nil || math.IsNaN(cents) || math.IsInf(cents, 0) {
+					continue
+				}
+				key := FigureSourceDataAgent + ":" + code
+				l.mu.Lock()
+				if l.values == nil {
+					l.values = map[string][]float64{}
+				}
+				l.values[key] = append(l.values[key], cents/100)
+				l.mu.Unlock()
+			}
+		}
+	}
+}
+
+// Only scale unambiguous units. Cents alone give no evidence of a currency.
 var statedUnits = []struct {
 	pattern *regexp.Regexp
 	divisor float64
 }{
-	{regexp.MustCompile(`(?i)(?:\b|_)(?:cents|pence)\b`), 100},
 	// "ms" is case-sensitive so a title ("Ms. Lee") names no unit.
 	{regexp.MustCompile(`(?:\b|_)ms\b|(?i:\bmilliseconds\b)`), 1000},
 }
@@ -139,7 +184,11 @@ func (l *figureLedger) attribute(answer string) []Figure {
 
 func (l *figureLedger) sourceOf(n scannedNumber) string {
 	for _, source := range figureSourceOrder {
-		for _, v := range l.values[source] {
+		key := source
+		if n.currency != "" {
+			key += ":" + n.currency
+		}
+		for _, v := range l.values[key] {
 			if n.matches(v) {
 				return source
 			}
@@ -149,10 +198,11 @@ func (l *figureLedger) sourceOf(n scannedNumber) string {
 }
 
 type scannedNumber struct {
-	text    string
-	value   float64
-	unit    float64 // the smallest step the text displays: 0.01 for "4.25", 100 for "16.1k"
-	percent bool
+	currency string
+	text     string
+	value    float64
+	unit     float64 // the smallest step the text displays: 0.01 for "4.25", 100 for "16.1k"
+	percent  bool
 }
 
 // matches reports whether a source value, rounded to the precision the figure
@@ -174,8 +224,8 @@ var (
 	figureDatePatterns = []*regexp.Regexp{
 		regexp.MustCompile(`\b\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?\b`),
 		regexp.MustCompile(`\b\d{1,2}:\d{2}(?::\d{2})?\b`),
-		regexp.MustCompile(`(?i)\b(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\.?\s+\d{1,2}(?:st|nd|rd|th)?(?:,?\s+\d{4})?\b`),
-		regexp.MustCompile(`(?i)\b\d{1,2}(?:st|nd|rd|th)?\s+(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\.?(?:,?\s+\d{4})?\b`),
+		regexp.MustCompile(`(?i)\b(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\.?\s+\d{1,2}(?:st|nd|rd|th)?(?:\s*[-–—]\s*\d{1,2})?(?:,?\s+\d{4})?\b`),
+		regexp.MustCompile(`(?i)\b(?:\d{1,2}\s*[-–—]\s*)?\d{1,2}(?:st|nd|rd|th)?\s+(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\.?(?:,?\s+\d{4})?\b`),
 		regexp.MustCompile(`(?m)^\s*\d+[.)]\s`),
 	}
 )
@@ -204,12 +254,41 @@ func scanNumbers(text string, checkable bool) []scannedNumber {
 		if !ok {
 			continue
 		}
-		if checkable && n.bareInteger() && (math.Abs(n.value) <= 10 || isYear(n)) {
+		if !n.percent {
+			n.currency = adjacentCurrency(text[:start], text[end:])
+			if n.currency != "" {
+				n.text = n.currency + " " + n.text
+			}
+		}
+		if checkable && n.currency == "" && n.bareInteger() && (math.Abs(n.value) <= 10 || isYear(n)) {
 			continue
 		}
 		out = append(out, n)
 	}
 	return out
+}
+
+// Bind an ISO code only to the adjacent amount. A mention elsewhere in
+// the answer cannot authorize relabeling another figure.
+var currencyPrefix = regexp.MustCompile(`\b([A-Z]{3})[ *]*$`)
+var currencySuffix = regexp.MustCompile(`^[ *]*([A-Z]{3})\b`)
+var minorSuffix = regexp.MustCompile(`(?i)^[ *]+(cents|pence)\b`)
+
+func adjacentCurrency(before, after string) string {
+	match := currencyPrefix.FindStringSubmatch(before[max(0, len(before)-12):])
+	if match == nil {
+		match = currencySuffix.FindStringSubmatch(after)
+	}
+	if match == nil {
+		return ""
+	}
+	if _, err := currency.ParseISO(match[1]); err != nil {
+		return ""
+	}
+	if minor := minorSuffix.FindStringSubmatch(after); minor != nil {
+		return match[1] + " " + strings.ToLower(minor[1])
+	}
+	return match[1]
 }
 
 func (n scannedNumber) bareInteger() bool {

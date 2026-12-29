@@ -206,6 +206,7 @@ export default function AccountAccess({ account }) {
         <label className="grid gap-1 text-sm">Label description
           <textarea className="ui-textarea" rows={2} maxLength={2000}
             value={selectedLabel.description || ""} onChange={(event) => changeLabel({ description: event.target.value })} />
+          <span className="text-xs text-muted-foreground">Members with this label and their agents can read the name and description.</span>
         </label>
         <label className="grid gap-1 text-sm">Data role
           <Select value={selectedLabel.role} onChange={(event) => changeLabel({ role: event.target.value })}>

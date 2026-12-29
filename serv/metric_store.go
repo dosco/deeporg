@@ -298,7 +298,7 @@ func (s *graphjinService) saveMetricRule(ctx context.Context, ns string, b metri
 			return zero, metricExecution{}, errMetricDisabled
 		}
 		old := b.Active[index]
-		if old.Check.Query == q && string(old.Check.Variables) == string(vars) && old.Rule.Unit == d.Unit && slices.Equal(old.Rule.Types, d.Types) {
+		if old.Check.Query == q && string(old.Check.Variables) == string(vars) && old.Rule.Measure == d.Measure && old.Rule.Unit == d.Unit && slices.Equal(old.Rule.Types, d.Types) {
 			value.Unchanged = true
 			return old, value, nil
 		}
@@ -330,8 +330,8 @@ func (s *graphjinService) saveMetricRule(ctx context.Context, ns string, b metri
 // Carry the successful read through to the action trail. The response
 // formatter must not reconstruct evidence from what we intended to run.
 type metricExecution struct {
-	ID, Query, ParametersHash, Value string
-	Unchanged                        bool // A retry of a save must not offer to undo the original edit.
+	ID, Query, ParametersHash, Value, Currency string
+	Unchanged                                  bool // A retry of a save must not offer to undo the original edit.
 }
 
 // Re-execute as the current caller. An empty result, blocked field or changed
@@ -341,7 +341,11 @@ func (s *graphjinService) readMetric(ctx context.Context, ns, query string, vars
 	if ns != "" {
 		rc.SetNamespace(ns)
 	}
-	result, err := s.gj().GraphQL(withAgentCaller(ctx), query, vars, rc)
+	guarded, err := s.measureContext(ctx, false)
+	if err != nil {
+		return metricExecution{}, err
+	}
+	result, err := s.gj().GraphQL(withAgentCaller(guarded), query, vars, rc)
 	if err != nil || result == nil || len(result.Errors) > 0 {
 		return metricExecution{}, errMetricUnavailable
 	}
@@ -349,13 +353,23 @@ func (s *graphjinService) readMetric(ctx context.Context, ns, query string, vars
 	// the measure. Require the compiled field to be the requested function.
 	columns := result.Columns()
 	op, _, ok := strings.Cut(field, "_")
-	if !ok || (op != "sum" && op != "count") || len(columns) != 1 ||
+	if !ok || (op != "sum" && op != "count") || (len(columns) != 1 && len(columns) != 2) ||
 		columns[0].Root != table || columns[0].Name != field || columns[0].Aggregate != op {
 		return metricExecution{}, errMetricUnavailable
 	}
 	var data map[string][]map[string]json.RawMessage
 	if json.Unmarshal(result.Data, &data) != nil || len(data[table]) != 1 {
 		return metricExecution{}, errMetricUnavailable
+	}
+	var currency string
+	if len(columns) == 2 {
+		if len(result.TruncatedRoots()) != 0 || columns[1].Aggregate != "" || columns[1].Root != table {
+			return metricExecution{}, errMetricUnavailable
+		}
+		currency, err = metricCurrency(data[table][0], columns[1].Name)
+		if err != nil {
+			return metricExecution{}, err
+		}
 	}
 	n := string(data[table][0][field])
 	if strings.TrimSpace(n) == "" || n == "null" {
@@ -365,5 +379,5 @@ func (s *graphjinService) readMetric(ctx context.Context, ns, query string, vars
 	if json.Unmarshal([]byte(n), &v) != nil || v.String() == "" {
 		return metricExecution{}, errMetricUnavailable
 	}
-	return metricExecution{ID: taskRandomHex(), Query: query, ParametersHash: hashString(string(vars)), Value: v.String()}, nil
+	return metricExecution{ID: taskRandomHex(), Query: query, ParametersHash: hashString(string(vars)), Value: v.String(), Currency: currency}, nil
 }

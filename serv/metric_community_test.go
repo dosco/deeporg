@@ -190,7 +190,7 @@ func TestCommunityMetricLifecycle(t *testing.T) {
 		t.Fatal("intercepted a breakdown")
 	}
 	result, err := s.metricCommand(viewer, "", metricCommand{Action: "preview", ID: item.ID})
-	if err != nil || result.(map[string]string)["preview"] != "$14,600.00" {
+	if err != nil || result.(map[string]string)["preview"] != "1460000 cents" {
 		t.Fatalf("preview: %+v %v", result, err)
 	}
 	result, err = s.metricCommand(viewer, "", metricCommand{Action: "adopt", ID: item.ID})
@@ -198,7 +198,7 @@ func TestCommunityMetricLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	saved := result.(metricView)
-	if !saved.Adopted || saved.Value != "$14,600.00" || saved.ID == item.ID || saved.ID == m.ID {
+	if !saved.Adopted || saved.Value != "1460000 cents" || saved.ID == item.ID || saved.ID == m.ID {
 		t.Fatal(saved)
 	}
 	if _, err = s.metricCommand(viewer, "", metricCommand{Action: "share", Team: "Finance", ID: saved.ID}); !errors.Is(err, errMetricDisabled) {
@@ -219,7 +219,7 @@ func TestCommunityMetricLifecycle(t *testing.T) {
 	if _, err = s.metricCommand(newMember, "", metricCommand{Action: "adopt", ID: item.ID}); !errors.Is(err, errSuggestionChanged) {
 		t.Fatalf("stale adoption: %v", err)
 	}
-	if r, _ := s.answerPersonalMetric(viewer, gjagent.Request{Instruction: "MRR"}); !strings.Contains(r.Answer, "$14,600.00") {
+	if r, _ := s.answerPersonalMetric(viewer, gjagent.Request{Instruction: "MRR"}); !strings.Contains(r.Answer, "1460000 cents") {
 		t.Fatal(r.Answer)
 	}
 	if err = s.undoMetric(viewer, "", saved.ID); err != nil {
@@ -355,7 +355,7 @@ func TestCommunityMetricMembershipAndCompetingDefinitions(t *testing.T) {
 		t.Fatal(err)
 	}
 	result, err := s.metricCommand(reader, "", metricCommand{Action: "adopt", ID: items[1].ID})
-	if err != nil || result.(metricView).Value != "$19,800.00" {
+	if err != nil || result.(metricView).Value != "1980000 cents" {
 		t.Fatalf("%+v %v", result, err)
 	}
 }
@@ -488,11 +488,11 @@ func TestCommunityMetricPreviewUsesReaderRows(t *testing.T) {
 	reader := contextWithUserRole(metricMember("reader", "org", "Finance"), "limited")
 	item := suggestionsFor(t, s, reader, "", 1)[0]
 	value, err := s.metricCommand(reader, "", metricCommand{Action: "preview", ID: item.ID})
-	if err != nil || value.(map[string]string)["preview"] != "$14,600.00" {
+	if err != nil || value.(map[string]string)["preview"] != "1460000 cents" {
 		t.Fatalf("preview: %v %v", value, err)
 	}
 	saved, err := s.metricCommand(reader, "", metricCommand{Action: "adopt", ID: item.ID})
-	if err != nil || saved.(metricView).Value != "$14,600.00" {
+	if err != nil || saved.(metricView).Value != "1460000 cents" {
 		t.Fatalf("adopt: %v %v", saved, err)
 	}
 }
@@ -512,7 +512,7 @@ func TestCommunityMetricLargeIntegerFilters(t *testing.T) {
 		t.Fatal(item)
 	}
 	result, err := s.metricCommand(reader, "", metricCommand{Action: "preview", ID: item.ID})
-	if err != nil || result.(map[string]string)["preview"] != "$750.00" {
+	if err != nil || result.(map[string]string)["preview"] != "75000 cents" {
 		t.Fatalf("%v %v", result, err)
 	}
 }

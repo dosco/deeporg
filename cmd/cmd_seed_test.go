@@ -42,8 +42,10 @@ func TestSeedCoreConfigScopesAllBindings(t *testing.T) {
 	oldConf := conf
 	defer func() { conf = oldConf }()
 	conf = &serv.Config{Core: core.Config{
-		DefaultBlock: true,
-		Sources:      []core.SourceConfig{{Name: "ops"}, {Name: "other"}, {Name: "docs"}, {Name: "business_code"}},
+		DefaultBlock:  true,
+		Tables:        []core.Table{{Name: "beans", Source: "ops"}, {Name: "samples", Source: "other"}},
+		Relationships: []core.RelationshipConfig{{From: "other:samples.bean_id", To: "ops:beans.id"}},
+		Sources:       []core.SourceConfig{{Name: "ops"}, {Name: "other"}, {Name: "docs"}, {Name: "business_code"}},
 		Resolved: core.ResolvedSources{
 			Databases:   map[string]core.DatabaseConfig{"ops": {Type: "postgres"}, "other": {Type: "postgres"}, "business_code": {Type: core.DBTypeCodeSQL}},
 			Filesystems: []core.FilesystemConfig{{}},
@@ -55,6 +57,9 @@ func TestSeedCoreConfigScopesAllBindings(t *testing.T) {
 	}
 	if len(cfg.Sources) != 1 || cfg.Sources[0].Name != "ops" || len(cfg.Resolved.Databases) != 1 || cfg.Resolved.Databases["ops"].Type != "postgres" || len(cfg.Resolved.Filesystems) != 0 || !cfg.DefaultBlock {
 		t.Fatal("expected only the named database and unchanged default permissions")
+	}
+	if len(cfg.Tables) != 1 || cfg.Tables[0].Name != "beans" || len(cfg.Relationships) != 0 || len(conf.Tables) != 2 || len(conf.Relationships) != 1 {
+		t.Fatal("seed leaked or changed a cross-source binding")
 	}
 	if len(conf.Sources) != 4 || len(conf.Resolved.Databases) != 3 {
 		t.Fatal("seed changed the service config")

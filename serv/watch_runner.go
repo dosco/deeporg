@@ -921,6 +921,9 @@ func (s *graphjinService) runOwnerContext(ctx context.Context, ownerID, ownerRol
 	if ctx == nil {
 		ctx = context.Background()
 	}
+	// A caller can be validating a different recipient or watch owner.
+	// The caller's pinned reporting calendar must not follow that switch.
+	ctx = context.WithValue(ctx, operatingKey{}, nil)
 	ctx = context.WithValue(ctx, workspaceContextKey{}, nil)
 	ctx = context.WithValue(ctx, localAccountKey{}, nil)
 	ctx = context.WithValue(ctx, localAccountInstanceKey{}, nil)

@@ -95,12 +95,12 @@ func TestWorkMetricTask(t *testing.T) {
 	if _, err := s.reviewDecision(owner, "another", cmd); err == nil {
 		t.Fatal("cross namespace")
 	}
-	if got := askMetricTask(t, s, owner, task, "MRR"); !strings.Contains(got.Answer, "14,600.00 using the Finance team default") {
+	if got := askMetricTask(t, s, owner, task, "MRR"); !strings.Contains(got.Answer, "1460000 cents using the Finance team default") {
 		t.Fatal(got)
 	}
 	ms := &mcpServer{service: s, ctx: owner}
 	result, err := ms.handleAskGraphJinAgent(owner, newToolRequest(map[string]any{"task_id": task, "instruction": "What is our MRR?"}))
-	if err != nil || result == nil || result.IsError || !strings.Contains(assertToolSuccess(t, result), "14,600.00 using the Finance team default") {
+	if err != nil || result == nil || result.IsError || !strings.Contains(assertToolSuccess(t, result), "1460000 cents using the Finance team default") {
 		t.Fatal("MCP lost the explicit definition", result, err)
 	}
 	if _, err := db.Exec("UPDATE subscriptions SET mrr_cents=2111100 WHERE id=1"); err != nil {
@@ -118,11 +118,11 @@ func TestWorkMetricTask(t *testing.T) {
 	if out := reviewGraph(t, s, owner, workMetricInbox, nil); strings.Count(out, id) != 1 || !strings.Contains(out, "changed") || strings.Contains(out, "2111100") {
 		t.Fatal(out)
 	}
-	if got := askMetricTask(t, s, owner, task, "MRR"); got.Status != gjagent.StatusBlocked || strings.Contains(got.Answer, "19,800") {
+	if got := askMetricTask(t, s, owner, task, "MRR"); got.Status != gjagent.StatusBlocked || strings.Contains(got.Answer, "1980000 cents") {
 		t.Fatal(got)
 	}
 	selectWorkMetric(t, s, owner, id, next["id"], "changed")
-	if got := askMetricTask(t, s, owner, task, "MRR"); !strings.Contains(got.Answer, "19,800") {
+	if got := askMetricTask(t, s, owner, task, "MRR"); !strings.Contains(got.Answer, "1980000 cents") {
 		t.Fatal(got)
 	}
 	if got := askMetricTask(t, s, metricMember("user", "org"), task, "MRR"); got.Status != gjagent.StatusBlocked {
@@ -154,7 +154,7 @@ func TestWorkMetricRoutine(t *testing.T) {
 	}
 	r := workTick(t, s, owner, watch)
 	messages, err := s.threadMessages(owner, stringMapValue(r, "thread_id"))
-	if err != nil || len(messages) != 2 || !strings.Contains(stringMapValue(messages[1], "content"), "16,882.00") || runner.ctx != nil {
+	if err != nil || len(messages) != 2 || !strings.Contains(stringMapValue(messages[1], "content"), "1688200 cents") || runner.ctx != nil {
 		t.Fatal(r, messages, err)
 	}
 	orgTeamDefault(t, s, "Sales", activeMetricFormula)
@@ -264,7 +264,7 @@ func TestWorkMetricCheckFailureAndGoalChange(t *testing.T) {
 	}
 	req.Context = map[string]any{"published_metric": map[string]any{"value": 123}}
 	got, err = s.taskMetricRunner(ctx, req, runner).Run(ctx, req)
-	if err != nil || !strings.Contains(got.Answer, "$3,100.00") || actions != 1 || runner.ctx != nil {
+	if err != nil || !strings.Contains(got.Answer, "310000 cents") || actions != 1 || runner.ctx != nil {
 		t.Fatal(got, err, actions)
 	}
 	selection := bindingRow(t, s, ctx, id, "active")
@@ -298,7 +298,7 @@ func TestWorkMetricRoutineAuthority(t *testing.T) {
 	selectWorkMetric(t, s, owner, id, allowed["id"], "unbound")
 	r := workTick(t, s, owner, watch)
 	msg, err := s.threadMessages(owner, stringMapValue(r, "thread_id"))
-	if err != nil || len(msg) != 2 || !strings.Contains(stringMapValue(msg[1], "content"), "14,600.00") || runner.ctx != nil {
+	if err != nil || len(msg) != 2 || !strings.Contains(stringMapValue(msg[1], "content"), "1460000 cents") || runner.ctx != nil {
 		t.Fatal(r, msg, err)
 	}
 	s.conf().Agent.ServiceIdentity.UserID = "rotated"

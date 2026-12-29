@@ -271,7 +271,7 @@ func (s *graphjinService) checkOrganizationMetric(ctx context.Context, ns string
 	}
 	// Show the exact value that passed the check. A third query could
 	// return a different amount on a busy database.
-	return verdict, metricDisplay(fmt.Sprint(mapFromAny(resp.Data)["value"]), m.Rule.Unit)
+	return verdict, stringMapValue(mapFromAny(resp.Data), "display")
 }
 
 type consensusReview struct {

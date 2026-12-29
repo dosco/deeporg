@@ -10,7 +10,7 @@ export function agentStatus() {
 // parses the SSE frames the agent endpoint emits: one `action` event per
 // executed tool call, then a final `result` event with the agent response.
 // Falls back to the blocking JSON contract when the server answers with JSON.
-export async function askAgentStream({ instruction, history, task_id, thread_id, bot_id, metric_choice_revision }, { onAction, onRun, onDelta } = {}) {
+export async function askAgentStream({ instruction, history, task_id, thread_id, bot_id, metric_choice_revision, document_selection }, { onAction, onRun, onDelta } = {}) {
   let response;
   try {
     response = await fetch(accountURL("/api/v1/agent"), {
@@ -20,7 +20,7 @@ export async function askAgentStream({ instruction, history, task_id, thread_id,
         "Content-Type": "application/json",
         Accept: "text/event-stream",
       },
-      body: JSON.stringify({ instruction, history, task_id, thread_id, bot_id, metric_choice_revision }),
+      body: JSON.stringify({ instruction, history, task_id, thread_id, bot_id, metric_choice_revision, document_selection }),
     });
   } catch (error) {
     throw new RequestError(`Service unavailable: ${error.message}`, { kind: "unavailable" });
@@ -433,4 +433,44 @@ export async function getWorkMetric(id) {
 export async function listDecisionMemory(kind, account) {
   const data = await gql(`query ($kind: String!) { gj_review(where: { kind: { eq: $kind } }) { ${reviewFields} } }`, { kind }, account);
   return (data.gj_review || []).filter((row) => row.kind === kind);
+}
+
+export function requestDocument(command, signal) {
+  return fetchJSON("/api/v1/agent/documents", command ? {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(command),
+    signal,
+  } : { signal });
+}
+
+export async function watchDocument(command, signal, onChange) {
+  const response = await fetch(accountURL("/api/v1/agent/documents"), {
+    method: "POST", credentials: "same-origin", signal,
+    headers: { "Content-Type": "application/json", Accept: "text/event-stream" },
+    body: JSON.stringify({ ...command, action:"subscribe" }),
+  });
+  if (!response.ok || !response.body || !response.headers.get("content-type")?.includes("text/event-stream")) {
+    throw new RequestError("Live updates unavailable", {status:response.status});
+  }
+  for await (const frame of readEvents(response)) {
+    if (frame.event === "change") onChange();
+  }
+}
+
+// Presence carries positions and the committed revision only. Content comes
+// back through a separate read under the caller's current source permissions.
+export async function watchDocumentRoom(ref, signal, receive) {
+  const response = await fetch(accountURL("/api/v1/agent/documents"), {
+    method: "POST", credentials: "same-origin", signal,
+    headers: { "Content-Type": "application/json", Accept: "text/event-stream" },
+    body: JSON.stringify({ ...ref, action: "collaborate" }),
+  });
+  if (!response.ok || !response.body || !response.headers.get("content-type")?.includes("text/event-stream")) {
+    throw new RequestError("Collaboration unavailable", { status: response.status });
+  }
+  for await (const frame of readEvents(response)) {
+    if (frame.event === "access") throw new RequestError("Access changed", { status: 403 });
+    if (frame.event === "presence") receive(frame.data);
+  }
 }

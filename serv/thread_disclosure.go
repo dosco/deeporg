@@ -125,6 +125,9 @@ func (s *graphjinService) analyzeThread(ctx, viewer context.Context, id string, 
 	out := shareAnalysis{Member: member, Through: through}
 	var runs [][]core.AuditFragment
 	messages, ed, err := s.scanShare(ctx, id, a, through, &runs)
+	if !labelMatches(ctx, ed.LabelKey) || !labelMatches(viewer, ed.LabelKey) {
+		return out, errSharePrivate
+	}
 	if err != nil && err != errSharePrivate && err != errShareCoverage {
 		return out, err
 	}

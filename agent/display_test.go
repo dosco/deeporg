@@ -35,10 +35,14 @@ func TestDisplayKindFollowsTheColumnRoles(t *testing.T) {
 		{"one total", []DisplayColumn{col("count_id", "measure"), col("sum_mrr_cents", "measure")}, 1, "value"},
 		{"label against a measure", []DisplayColumn{col("id", "key"), col("name", "text"), col("mrr_cents", "measure")}, 3, "bar"},
 		{"measure over time", []DisplayColumn{col("day", "time"), col("count_id", "measure")}, 7, "line"},
-		{"two labels", []DisplayColumn{col("name", "text"), col("status", "text"), col("mrr_cents", "measure")}, 3, "table"},
+		{"name and status", []DisplayColumn{col("name", "text"), col("status", "text"), col("mrr_cents", "measure")}, 3, "bar"},
 		{"too many bars", []DisplayColumn{col("name", "text"), col("mrr_cents", "measure")}, 40, "table"},
 	} {
-		if got := displayKind(test.columns, test.rows); got != test.want {
+		hint := DisplayHint{Columns: test.columns, RowCount: test.rows}
+		for i := 0; i < test.rows; i++ {
+			hint.Rows = append(hint.Rows, map[string]any{"name": i, "status": "active"})
+		}
+		if got, _ := hint.displayKind(); got != test.want {
 			t.Errorf("%s: kind = %s, want %s", test.name, got, test.want)
 		}
 	}
@@ -107,5 +111,115 @@ func TestDisplayHintsReadDatesStoredAsText(t *testing.T) {
 	data["invoices"] = append(data["invoices"].([]any), map[string]any{"due_at": "soon", "amount_cents": 2})
 	if hints := buildDisplayHints(columns[:2], data); hints[0].Columns[0].Role != "text" {
 		t.Fatalf("one non-date value keeps the column text: %+v", hints[0].Columns)
+	}
+}
+
+func TestBarLabelRequiresAnUnambiguousCategory(t *testing.T) {
+	name := DisplayColumn{Name: "account.name", Role: "text"}
+	city := DisplayColumn{Name: "city", Role: "text"}
+	state := DisplayColumn{Name: "state", Role: "text"}
+	ref := DisplayColumn{Name: "owner_id", Role: "reference"}
+	rows := []any{
+		map[string]any{"account": map[string]any{"name": "A"}, "city": "Portland", "state": "OR", "owner_id": 1},
+		map[string]any{"account": map[string]any{"name": "B"}, "city": "Seattle", "state": "WA", "owner_id": 2},
+	}
+	for _, tc := range []struct {
+		columns []DisplayColumn
+		want    string
+	}{
+		{[]DisplayColumn{city, state, name, ref}, "account.name"},
+		{[]DisplayColumn{ref, city}, "city"},
+		{[]DisplayColumn{city, state}, ""},
+		{[]DisplayColumn{ref}, "owner_id"},
+	} {
+		if got := barLabel(tc.columns, rows); got != tc.want {
+			t.Errorf("%v: label = %q, want %q", tc.columns, got, tc.want)
+		}
+	}
+	for _, invalid := range []any{nil, "  ", " Portland ", []any{"Seattle"}, map[string]any{"id": 1}} {
+		rows[1].(map[string]any)["city"] = invalid
+		if got := barLabel([]DisplayColumn{city}, rows); got != "" {
+			t.Errorf("used %v as a category", invalid)
+		}
+	}
+}
+
+func TestDisplayPreservesExtraColumnsAndRankedTables(t *testing.T) {
+	cols := []core.ResultColumn{
+		{Root: "accounts", Path: "accounts.plan", Role: "text"},
+		{Root: "accounts", Path: "accounts.mrr_cents", Role: "measure"},
+		{Root: "accounts", Path: "accounts.name", Role: "text"},
+	}
+	a := map[string]any{"plan": "premium", "mrr_cents": 12400, "name": "A"}
+	b := map[string]any{"plan": "premium", "mrr_cents": 10000, "name": "B"}
+	hint := buildDisplayHints(cols, map[string]any{"accounts": []any{a, b}})[0]
+	if hint.Kind != "bar" || hint.Label != "name" || len(hint.Columns) != 3 || rowValue(hint.Rows[0], "mrr_cents") != 12400 {
+		t.Fatalf("unexpected display: %+v", hint)
+	}
+	ranked := RankedDisplay(cols, "accounts", []map[string]any{a, b})[0]
+	if ranked.Kind != "table" || ranked.Label != "" {
+		t.Fatalf("ranked display: %+v", ranked)
+	}
+}
+
+func TestDisplaySchemaUnitsSurviveAliases(t *testing.T) {
+	for _, tc := range []struct{ source, alias, aggregate, want string }{
+		{"mrr_cents", "monthly_amount", "", "cents"},
+		{"total_eur_cents", "total", "sum", "eur_cents"},
+		{"amount_pence", "average", "avg", "pence"},
+		{"amount_cents", "count_amount_cents", "count", "number"},
+		{"units", "amount_cents", "", "number"},
+		{"seats", "sold", "", ""},
+		{"cases_all", "cases", "", ""},
+		{"price_chf_cents", "offer", "min", "chf_cents"},
+		{"weight_grams", "weight", "sum", ""},
+		{"fee_minor_units", "service_charge", "avg", "minor_units"},
+	} {
+		col := core.ResultColumn{Root: "rows", Path: "rows." + tc.alias, SourceName: tc.source, Name: tc.alias, Role: "measure", Aggregate: tc.aggregate}
+		hint := buildDisplayHints([]core.ResultColumn{col}, map[string]any{"rows": []any{map[string]any{tc.alias: 321}}})[0]
+		if got := hint.Columns[0]; got.Unit != tc.want || got.Name != tc.alias {
+			t.Errorf("%+v: got %+v", tc, got)
+		}
+	}
+}
+
+func TestCurrencyIsContextOnlyWhenConsistent(t *testing.T) {
+	code := displayUnit(core.ResultColumn{SourceName: "currency_code", Name: "denomination", Role: "text"})
+	if code != "currency_code" {
+		t.Fatalf("aliased currency: %q", code)
+	}
+	h := DisplayHint{RowCount: 2, Columns: []DisplayColumn{{Name: "name", Role: "text"}, {Name: "currency_code", Role: "text"}, {Name: "amount_cents", Role: "measure"}}}
+	h.Rows = []any{map[string]any{"name": "A", "currency_code": "EUR"}, map[string]any{"name": "B", "currency_code": "EUR"}}
+	if kind, label := h.displayKind(); kind != "bar" || label != "name" {
+		t.Fatalf("kind %s, label %s", kind, label)
+	}
+	h.Columns[0].Role = "time"
+	if kind, _ := h.displayKind(); kind != "line" {
+		t.Fatalf("kind %s", kind)
+	}
+	h.Rows[1].(map[string]any)["currency_code"] = "GBP"
+	if kind, _ := h.displayKind(); kind != "table" {
+		t.Fatalf("mixed currency chart: %s", kind)
+	}
+}
+
+func TestDisplayCurrencyOnlyFillsUnspecifiedUnits(t *testing.T) {
+	hints := []DisplayHint{
+		{Columns: []DisplayColumn{{Unit: "cents"}, {Unit: "minor_units"}, {Unit: "major_units"}, {Unit: "eur_cents"}, {Unit: "pence"}, {Unit: "number"}, {Name: "weight"}}},
+		{Columns: []DisplayColumn{{Name: "price", Unit: "minor_units"}, {Name: "denomination", Unit: "currency_code"}}},
+	}
+	applyDisplayCurrency(hints, "")
+	applyDisplayCurrency(hints, "not-a-code")
+	if hints[0].Columns[0].Unit != "cents" {
+		t.Fatal("unexpected default currency")
+	}
+	applyDisplayCurrency(hints, "cad")
+	for i, want := range []string{"cad_cents", "cad_minor_units", "cad_major_units", "eur_cents", "pence", "number", ""} {
+		if got := hints[0].Columns[i].Unit; got != want {
+			t.Errorf("column %d: got %s, want %s", i, got, want)
+		}
+	}
+	if hints[1].Columns[0].Unit != "minor_units" {
+		t.Fatal("overrode the returned currency")
 	}
 }

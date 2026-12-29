@@ -44,4 +44,5 @@ var DefaultDemoFS embed.FS
 //go:embed saas-ops/queries
 //go:embed saas-ops/workflows
 //go:embed saas-ops/specs
+//go:embed */organization.json
 var DemoAssets embed.FS

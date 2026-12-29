@@ -19,14 +19,16 @@ func (s *graphjinService) agentOpenAPIFeatures() map[string]bool {
 	agent := s.conf().agenticSurfaceEnabled()
 	threads := agent && s.threadsEnabled()
 	return map[string]bool{
-		"status":        true,
-		"agent":         agent,
-		"threads":       threads,
-		"thread_shares": threads && s.sharingEnabled(),
-		"metrics":       threads && s.memoryEnabled(),
-		"profiles":      threads && s.profilesEnabled(),
-		"approvals":     agent && s.approvalsEnabled(),
-		"notifications": s.notificationsEnabled(),
+		"status":            true,
+		"operating_context": s.artifactStoreConfigured(),
+		"agent":             agent,
+		"threads":           threads,
+		"thread_shares":     threads && s.sharingEnabled(),
+		"documents":         threads && s.sharingEnabled(),
+		"metrics":           threads && s.memoryEnabled(),
+		"profiles":          threads && s.profilesEnabled(),
+		"approvals":         agent && s.approvalsEnabled(),
+		"notifications":     s.notificationsEnabled(),
 	}
 }
 

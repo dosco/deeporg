@@ -66,18 +66,25 @@ var newGraphJinAgentRunner = func(s *graphjinService, conf gjagent.Config, opts 
 	if err != nil {
 		return nil, err
 	}
-	return agentCallerRunner{inner: agent}, nil
+	return agentCallerRunner{service: s, inner: agent}, nil
 }
 
 // agentCallerRunner marks every request a data agent makes as an agent's, so
 // the server refuses it a configuration change whoever it runs as
 // (agent_config_guard.go).
 type agentCallerRunner struct {
-	inner graphjinAgentRunner
+	service *graphjinService
+	inner   graphjinAgentRunner
 }
 
 func (r agentCallerRunner) Run(ctx context.Context, req gjagent.Request) (gjagent.Response, error) {
-	return r.inner.Run(withAgentCaller(ctx), req)
+	if r.service != nil {
+		if err := r.service.ensureOperating(ctx, &req); err != nil {
+			return gjagent.Response{}, err
+		}
+		ctx = context.WithValue(ctx, operatingKey{}, req.Operating)
+	}
+	return runWithLabelAccess(withAgentCaller(ctx), r.inner, req)
 }
 
 // agentModelOptions are the model-client options the worker and the lead
@@ -181,6 +188,14 @@ func (r leadRunner) Run(ctx context.Context, req gjagent.Request) (gjagent.Respo
 	// The lead is an agent too: what it reads and writes through the store,
 	// and every question it delegates, runs as an agent's request.
 	ctx = withAgentCaller(ctx)
+	if r.service != nil {
+		if err := r.service.ensureOperating(ctx, &req); err != nil {
+			return gjagent.Response{}, err
+		}
+	}
+	if req.Operating == nil {
+		req.Operating = gjagent.DefaultOperatingContext(time.Now())
+	}
 	// Each question runs as the caller, with the caller's capabilities and
 	// namespace and nothing from the conversation. What the server itself
 	// handed the turn is not conversation: the catalog detail of the tables a
@@ -203,7 +218,7 @@ func (r leadRunner) Run(ctx context.Context, req gjagent.Request) (gjagent.Respo
 		}
 		ctx = context.WithValue(ctx, auditDelegateKey{}, d.Index)
 		return checkpointWorker(ctx, d, worker, gjagent.Request{
-			Context: attached, Instruction: d.Question, Namespace: req.Namespace, Capabilities: req.Capabilities,
+			Operating: req.Operating.Worker(), Context: attached, Instruction: d.Question, Namespace: req.Namespace, Capabilities: req.Capabilities,
 			Observer: d.Observer, PrefetchCatalogIDs: req.PrefetchCatalogIDs, ObservedRows: req.ObservedRows,
 		})
 	}
@@ -211,14 +226,20 @@ func (r leadRunner) Run(ctx context.Context, req gjagent.Request) (gjagent.Respo
 	if err != nil {
 		return gjagent.Response{}, err
 	}
-	lead.Store = r.store
-	if err := r.attachExtensions(ctx, lead, &req); err != nil {
-		return gjagent.Response{}, err
+	if req.DocumentSelection == nil {
+		lead.Store = r.store
+		if err := r.attachExtensions(ctx, lead, &req); err != nil {
+			return gjagent.Response{}, err
+		}
+	}
+	if docs := r.documentTools(ctx, req); docs != nil {
+		lead.Documents = docs
+		ctx = context.WithValue(ctx, documentReadsKey{}, &docs.reads)
 	}
 	if followUps := r.followUpsFor(ctx); followUps != nil {
 		lead.FollowUps = followUps
 	}
-	return lead.Run(ctx, req)
+	return runWithLabelAccess(ctx, lead, req)
 }
 
 // followUpsFor is the check-back scheduler a turn gets. A run acting as the
@@ -389,7 +410,7 @@ func (r *serviceAgentRuntime) CatalogDiscovery(ctx context.Context, args map[str
 // batch path here makes it testable without exposing `searches` through MCP.
 func (r *serviceAgentRuntime) queryCatalogSnapshot(ctx context.Context, snap *core.CatalogSnapshot, args map[string]any) (any, error) {
 	if ids := agentDetailIDs(args); len(ids) != 0 {
-		return agentCatalogDetailResult(snap, ids), nil
+		return r.service.measureDetails(ctx, agentCatalogDetailResult(snap, ids))
 	}
 	if _, exists := args["ids"]; exists {
 		return nil, fmt.Errorf("query_catalog ids requires at least one non-empty catalog id; use the prior result's next.args.ids exactly")
@@ -608,10 +629,17 @@ func (r *serviceAgentRuntime) ExecuteGraphQL(ctx context.Context, args map[strin
 		}
 	}
 	out, err := gjagent.CheckpointContext(ctx, "graphql", args, true, func(ctx context.Context) (any, error) {
-		return r.base.ExecuteGraphQL(ctx, args)
+		guarded, err := r.service.measureContext(ctx, false)
+		if err != nil {
+			return nil, err
+		}
+		return r.base.ExecuteGraphQL(guarded, args)
 	})
 	if err != nil {
 		return out, err
+	}
+	if reads := turnDocumentReads(ctx); reads != nil {
+		reads.record(args, out)
 	}
 	return annotateAgentPolicyErrors(out), nil
 }

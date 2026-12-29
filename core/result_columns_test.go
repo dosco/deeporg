@@ -56,6 +56,19 @@ INSERT INTO accounts VALUES (1, 'Meridian', 1, 480000, '2026-12-01T00:00:00Z');`
 			t.Errorf("aggregate column = %+v", c)
 		}
 	}
+	for _, query := range []string{
+		`{ accounts { monthly_amount: mrr_cents } }`,
+		`{ accounts { total: sum_mrr_cents } }`,
+	} {
+		result, err := gj.GraphQL(context.Background(), query, nil, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cols := result.Columns()
+		if len(cols) != 1 || cols[0].SourceName != "mrr_cents" || cols[0].Name == "mrr_cents" || cols[0].Path != "accounts."+cols[0].Name {
+			t.Errorf("alias lost underlying column: %+v", cols)
+		}
+	}
 	if mut, err := gj.GraphQL(context.Background(), `mutation { plans(insert: { id: 2, name: "pro" }) { id } }`, nil, nil); err == nil && len(mut.Columns()) != 0 {
 		t.Errorf("a mutation result is not described: %+v", mut.Columns())
 	}

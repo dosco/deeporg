@@ -133,6 +133,9 @@ cors_allowed_origins: ["*"]
 default_block: false
 default_limit: 50
 
+agent:
+  display_currency: USD
+
 artifacts:
   locked: ["runbook"]
 

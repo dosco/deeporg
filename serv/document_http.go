@@ -1,0 +1,214 @@
+package serv
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"strings"
+
+	gjagent "github.com/dosco/graphjin/agent/v4"
+	"github.com/dosco/graphjin/auth/v4"
+	"github.com/dosco/graphjin/core/v4"
+	"github.com/dosco/graphjin/core/v4/gql"
+)
+
+type documentCommand struct {
+	traceCell  string               // Internal selection read only.
+	Session    string               `json:"session,omitempty"`
+	Cursor     *documentPosition    `json:"cursor,omitempty"`
+	Sharing    *documentShareChange `json:"sharing,omitempty"`
+	Page       *documentPage        `json:"page,omitempty"`
+	Submission *documentSubmission  `json:"submission,omitempty"`
+	Inputs     map[string]any       `json:"inputs,omitempty"`
+	gjagent.DocumentRef
+	Action      string                       `json:"action"`
+	Patch       *gjagent.DocumentPatch       `json:"patch,omitempty"`
+	Definitions []gjagent.DocumentDefinition `json:"definitions,omitempty"`
+	Period      *gjagent.DocumentPeriod      `json:"period,omitempty"`
+	Digest      string                       `json:"digest,omitempty"`
+	Capture     string                       `json:"capture,omitempty"`
+}
+
+func (s *graphjinService) documentCommand(ctx context.Context, ns string, c documentCommand) (any, error) {
+	if (c.Cursor != nil) != (c.Action == "cursor") || c.Session != "" && c.Action != "cursor" && c.Action != "edit" {
+		return nil, errDocumentAccess
+	}
+	var v documentView
+	var err error
+	switch c.Action {
+	case "access", "share", "revoke":
+		return s.manageDocumentShares(ctx, ns, c)
+	}
+	if c.Sharing != nil {
+		return nil, errDocumentAccess
+	}
+	if (c.Inputs != nil || c.Period != nil) && c.Action != "live" && c.Action != "change" && c.Action != "capture" && c.Action != "page" {
+		return nil, errors.New("unexpected document inputs")
+	}
+	if (c.Action == "page") != (c.Page != nil) || (c.Action == "submit") != (c.Submission != nil) {
+		return nil, errors.New("invalid submission")
+	}
+	if c.Action == "submit" {
+		return s.submitDocument(ctx, ns, c)
+	}
+	if c.ID != "" {
+		v, err = s.loadDocument(ctx, ns, c.DocumentRef)
+		if err != nil {
+			return nil, err
+		}
+	} else if c.Action != "create" || c.Revision != 0 {
+		return nil, errDocumentAccess
+	}
+	if v.Access.Role == docReport && c.Action != "history" && c.Action != "status" && (c.Action != "frozen" || c.Capture != v.Access.capture) {
+		return nil, errDocumentAccess
+	}
+	if c.Session != "" || c.Cursor != nil {
+		if isAgentCaller(ctx) || c.Session == "" || !v.Access.editable() || !s.documentAllowed(ctx, systemActionUpdate) {
+			return nil, errDocumentAccess
+		}
+		if c.Cursor != nil && !c.Cursor.valid(v.Document) {
+			return nil, errors.New("invalid cursor")
+		}
+		if err = s.documentRooms.update(ctx, documentRoomKey{workAccountID(ctx), ns, c.ID}, c, v); err != nil {
+			return nil, err
+		}
+	}
+	switch c.Action {
+	case "cursor", "status":
+		return documentStatus{Head: v.Head, Access: v.Access}, nil
+	case "page":
+		return s.nextDocumentPage(ctx, ns, v, c)
+	case "create", "edit":
+		action := systemActionUpdate
+		if c.Action == "create" {
+			if c.ID != "" {
+				return nil, errDocumentConflict
+			}
+			v.Document.ID = taskRandomHex()
+			action = systemActionInsert
+		} else if !v.Access.editable() || c.Revision < 1 {
+			return nil, errDocumentAccess
+		}
+		if !s.documentAllowed(ctx, action) || c.Patch == nil {
+			return nil, errDocumentAccess
+		}
+		d, err := v.Document.Apply(*c.Patch, c.Definitions)
+		if err != nil {
+			return nil, err
+		}
+		if c.Action == "edit" {
+			return s.saveDocumentEdit(ctx, ns, v, d)
+		}
+		v, err = s.previewDocument(ctx, ns, d, nil)
+		v.Access = documentAccess{Role: docOwner, From: 1}
+		if err != nil {
+			return nil, err
+		}
+		return v, s.commitDocument(ctx, ns, v)
+	case "history":
+		if v.Access.Role != docOwner {
+			return map[string]any{"head": v.Head, "captures": []any{}}, nil
+		}
+		reports, err := s.internalStoreRows(ctx, s.storeQuery("document_captures", "id revision created_at").Where(gql.Eq("document_id", c.ID)).OrderBy(gql.Desc("created_at"), gql.Desc("id")).Limit(100))
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"head": v.Head, "captures": reports}, nil
+	case "frozen":
+		if v.Access.Role != docOwner && v.Access.Role != docReport {
+			return nil, errDocumentAccess
+		}
+		return s.openCapture(ctx, v, c.Capture)
+	case "live", "change", "capture":
+		if c.Action != "live" && c.Revision <= 0 {
+			return nil, errDocumentConflict
+		}
+		live, err := s.executeDocument(ctx, ns, v.Document, c, v.Access.Grant)
+		if err != nil {
+			return nil, err
+		}
+		live.Access = v.Access
+		live.Head = v.Head
+		live.Origin = v.Origin
+		if c.Action == "capture" {
+			return s.captureDocument(ctx, live, c.Digest)
+		}
+		return live, nil
+	default:
+		return nil, errors.New("invalid document action")
+	}
+}
+
+func (s1 *HttpService) AgentDocuments(ah auth.HandlerFunc, ns *string) http.Handler {
+	return apiV1Handler(s1, ns, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		s := s1.Load().(*graphjinService)
+		ctx := s.applyIdentityContext(r.Context())
+		w.Header().Set("Cache-Control", "private, no-store")
+		fail := func(status int, msg string) { writeJSONStatus(w, status, map[string]any{"error": msg}) }
+		if !s.documentAllowed(ctx, systemActionRead) {
+			fail(403, errDocumentAccess.Error())
+			return
+		}
+		namespace := ""
+		if ns != nil {
+			namespace = *ns
+		}
+		guard := new(documentReadGuard)
+		ctx = context.WithValue(ctx, documentReadGuardKey{}, guard)
+		var value any
+		var err error
+		switch r.Method {
+		case http.MethodGet:
+			value, err = s.listDocuments(ctx, namespace)
+		case http.MethodPost:
+			var cmd documentCommand
+			dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 128<<10))
+			dec.DisallowUnknownFields()
+			if strings.TrimSpace(strings.SplitN(r.Header.Get("Content-Type"), ";", 2)[0]) != "application/json" || dec.Decode(&cmd) != nil || dec.Decode(new(any)) != io.EOF {
+				fail(400, "Invalid document request")
+				return
+			}
+			if (cmd.Action == "cursor" || cmd.Action == "collaborate" || cmd.Action == "submit" || cmd.Action == "edit" || cmd.Sharing != nil) && !consoleSameOrigin(r) {
+				fail(403, errDocumentAccess.Error())
+				return
+			}
+			if (cmd.Action == "subscribe" || cmd.Action == "collaborate") && isSSERequest(r) {
+				if cmd.Action == "collaborate" {
+					err = s.collaborateDocument(ctx, namespace, w, cmd)
+				} else {
+					err = s.streamDocument(ctx, namespace, w, cmd)
+				}
+				if err == nil {
+					return
+				}
+			} else {
+				value, err = s.documentCommand(ctx, namespace, cmd)
+			}
+		default:
+			fail(405, "Use GET or POST")
+			return
+		}
+		switch {
+		case errors.Is(err, errDocumentAccess):
+			fail(404, errDocumentAccess.Error())
+		case errors.Is(err, errDocumentConflict):
+			fail(409, errDocumentConflict.Error())
+		case errors.Is(err, errShareRecipient), errors.Is(err, errShareSize):
+			fail(422, err.Error())
+		case errors.Is(err, errDocumentRead):
+			fail(422, errDocumentRead.Error())
+		case err != nil:
+			fail(422, "Could not apply this document request")
+		default:
+			body, err := json.Marshal(value)
+			if err != nil || !guard.current(ctx, s, namespace) || !core.SourceAccessStillCurrent(ctx) {
+				fail(403, errDocumentAccess.Error())
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write(body)
+		}
+	}), ah)
+}

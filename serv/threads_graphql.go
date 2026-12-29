@@ -123,7 +123,7 @@ func (h threadControlPlane) queryRows(ctx context.Context, root core.ManagedQuer
 			filters = append(filters, gql.Eq("id", id))
 		}
 	case threadMessagesRootTable:
-		table, fields, order, shape = "messages", messageStoreFields, "seq", messageAPIRow
+		table, fields, order, shape = "messages", messageStoreFields, "seq", func(row map[string]any) map[string]any { return s.documentMessageRow(ctx, row) }
 		if id, cursor := privateMessagePage(root); id != "" {
 			threadID, before, messagePage = id, cursor, true
 		}
@@ -147,6 +147,9 @@ func (h threadControlPlane) queryRows(ctx context.Context, root core.ManagedQuer
 		}
 	default:
 		return nil, fmt.Errorf("unsupported GraphJin thread root: %s", root.Table)
+	}
+	if root.Table != threadsRootTable {
+		filters = append(filters, visibleLabelRows(ctx))
 	}
 	if threadID != "" && root.Table != threadsRootTable {
 		filters = append(filters, gql.Eq("thread_id", threadID))

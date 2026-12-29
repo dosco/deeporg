@@ -1,0 +1,23 @@
+{
+  "values": {
+    "name": "Riverbend Circuits",
+    "description": "We fabricate printed circuit boards from customer designs.",
+    "industry": "Electronics manufacturing",
+    "business_model": "Build to order",
+    "customers": "Electronics manufacturers"
+  },
+  "sections": {
+    "terminology": [
+      {
+        "name": "Green bench",
+        "description": "Internal nickname for the Cobalt Assurance team."
+      }
+    ],
+    "teams": [
+      {
+        "name": "Cobalt Assurance",
+        "description": "Reviews panel defects and nonconformance reports."
+      }
+    ]
+  }
+}

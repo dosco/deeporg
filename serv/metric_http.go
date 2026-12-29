@@ -56,7 +56,7 @@ func (s *graphjinService) metricSource(ctx context.Context, messageID string) (q
 		return "", "", errFeedbackMessageNotFound
 	}
 	turns, err := s.internalStoreRows(ctx, s.storeQuery("messages", "content").
-		Where(gql.Eq("thread_id", threadID), gql.Eq("run_id", runID), gql.Eq("role", "user")).
+		Where(visibleLabelRows(ctx), gql.Eq("thread_id", threadID), gql.Eq("run_id", runID), gql.Eq("role", "user")).
 		Limit(1))
 	if err != nil || len(turns) == 0 {
 		return "", "", errFeedbackMessageNotFound
@@ -116,7 +116,7 @@ func (s *graphjinService) metricCommand(ctx context.Context, ns string, cmd metr
 		}
 		row := viewMetric(m)
 		row.Unchanged = value.Unchanged
-		row.Value = metricDisplay(value.Value, m.Rule.Unit)
+		row.Value = m.Rule.display(value.Value, value.Currency)
 		return row, nil
 	case "undo":
 		return map[string]bool{"undone": true}, s.undoMetric(ctx, ns, cmd.ID)

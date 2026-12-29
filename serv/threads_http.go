@@ -22,9 +22,10 @@ const runEventRecoveryInterval = 3 * time.Second
 // These fields are handled only by the service. A UI choice is tied to
 // the revision the user saw and is never an instruction for a model.
 type agentThreadRef struct {
-	BotID                string `json:"bot_id,omitempty" jsonschema:"description=Use a visible bot on this turn only. Requires an ordinary web thread."`
-	ThreadID             string `json:"thread_id,omitempty" jsonschema:"description=Run the turn in this thread (create it with the gj_thread GraphQL root). Its stored history replaces any history in the body\\, and the turn is stored with its run."`
-	MetricChoiceRevision string `json:"metric_choice_revision,omitempty" jsonschema:"description=For a team choice button send the displayed metric_choices revision with thread_id and the corresponding team reply. A stale choice cannot run a different calculation."`
+	DocumentSelection    *documentChatRequest `json:"document_selection,omitempty" jsonschema:"description=Attach a saved block or cell or Markdown range to a private web thread. Defaults to a read-only question. Set edit to true for an explicit scoped edit."`
+	BotID                string               `json:"bot_id,omitempty" jsonschema:"description=Use a visible bot on this turn only. Requires an ordinary web thread."`
+	ThreadID             string               `json:"thread_id,omitempty" jsonschema:"description=Run the turn in this thread (create it with the gj_thread GraphQL root). Its stored history replaces any history in the body\\, and the turn is stored with its run."`
+	MetricChoiceRevision string               `json:"metric_choice_revision,omitempty" jsonschema:"description=For a team choice button send the displayed metric_choices revision with thread_id and the corresponding team reply. A stale choice cannot run a different calculation."`
 }
 
 // threadAgentResponse is the agent response of a threaded run, tagged with the
@@ -95,7 +96,7 @@ func writeThreadResult(w http.ResponseWriter, status int, data any, err error) {
 
 func threadErrorStatus(err error) int {
 	switch {
-	case errors.Is(err, errThreadNotFound), errors.Is(err, errRunNotFound), errors.Is(err, errThreadSourceUnavailable), errors.Is(err, errProfileNotFound):
+	case errors.Is(err, errDocumentAccess), errors.Is(err, errThreadNotFound), errors.Is(err, errRunNotFound), errors.Is(err, errThreadSourceUnavailable), errors.Is(err, errProfileNotFound):
 		return http.StatusNotFound
 	case errors.Is(err, errThreadBusy), errors.Is(err, errProfileSkillUnavailable):
 		return http.StatusConflict
@@ -144,6 +145,9 @@ func (s *graphjinService) streamRunEvents(ctx context.Context, w http.ResponseWr
 			return
 		}
 		if len(events) > 0 {
+			if !core.SourceAccessStillCurrent(ctx) {
+				return
+			}
 			if _, err := s.threadSource(ctx, thread); err != nil {
 				writeSSE(w, flusher, 0, "error", map[string]any{"error": err.Error()})
 				return
@@ -168,7 +172,7 @@ func (s *graphjinService) streamRunEvents(ctx context.Context, w http.ResponseWr
 				if e != nil {
 					return
 				}
-				if _, e = s.threadSource(ctx, thread); e != nil {
+				if _, e = s.threadSource(ctx, thread); e != nil || !core.SourceAccessStillCurrent(ctx) {
 					return
 				}
 				for _, event := range events {
@@ -227,9 +231,11 @@ func (s *graphjinService) agentThreadTurn(ctx context.Context, w http.ResponseWr
 		return
 	}
 	conf := agentConfigFromService(s.conf())
-	protected := threadHasSource(thread)
+	protected := threadHasSource(thread) || ref.DocumentSelection != nil
 	if protected {
 		w.Header().Set("Cache-Control", "private, no-store")
+	}
+	if threadHasSource(thread) || ref.DocumentSelection != nil && !ref.DocumentSelection.Edit {
 		conf = readOnlyAgentConfig(conf)
 	}
 	runner, err := s.agentRunnerBeforeBudget(conf)
@@ -238,7 +244,7 @@ func (s *graphjinService) agentThreadTurn(ctx context.Context, w http.ResponseWr
 		writeJSONStatus(w, agentHTTPStatus(err), gjagent.Response{Status: gjagent.StatusError, Answer: publicErr.Error(), Errors: []gjagent.ErrorInfo{info}})
 		return
 	}
-	opts := threadRunOptions{Interactive: true, BotID: ref.BotID}
+	opts := threadRunOptions{Interactive: true, BotID: ref.BotID, Document: ref.DocumentSelection}
 	if s.dispatch != nil {
 		opts.Chat = &chatInput{TaskPin: taskWarm.reviewPin, TaskHistory: taskWarm.history, Choice: ref.MetricChoiceRevision, Stream: isSSERequest(r)}
 	}
@@ -285,7 +291,7 @@ func (s *graphjinService) agentThreadTurn(ctx context.Context, w http.ResponseWr
 }
 
 func (s *graphjinService) chatExecutor(ctx context.Context, run *threadRun, req gjagent.Request, taskWarm taskWarmStart, runner graphjinAgentRunner, choice string, start time.Time) func(threadRunEmit) (gjagent.Response, error) {
-	protected := threadHasSource(run.thread)
+	protected := threadHasSource(run.thread) || run.document != nil
 	if !protected {
 		ctx = context.WithValue(ctx, connectorAccessKey{}, connectorWebChat)
 	}
@@ -294,7 +300,7 @@ func (s *graphjinService) chatExecutor(ctx context.Context, run *threadRun, req 
 	if req.TaskID != "" {
 		req.History = append(taskWarm.history, req.History...)
 	}
-	if (req.TaskID == "" || taskWarm.reviewPin != "") && len(req.Context) == 0 && privateMetricThread(ctx, run.thread) {
+	if !protected && (req.TaskID == "" || taskWarm.reviewPin != "") && len(req.Context) == 0 && privateMetricThread(ctx, run.thread) {
 		s.setReviewDestinations(ctx, &req)
 	}
 	if !protected {

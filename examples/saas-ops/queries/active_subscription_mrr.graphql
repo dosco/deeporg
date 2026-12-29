@@ -1,5 +1,6 @@
 query active_subscription_mrr {
   subscriptions(where: { status: { eq: "active" } }) {
+    currency
     sum_mrr_cents
   }
 }

@@ -131,6 +131,11 @@
 					"description": "SeedLimit caps the initial query_catalog(search: instruction) seed rows.",
 					"default": 40
 				},
+				"display_currency": {
+					"type": "string",
+					"title": "Default Display Currency",
+					"description": "Optional ISO 4217 code for amounts without a currency in the query result"
+				},
 				"catalog_default_limit": {
 					"type": "integer",
 					"title": "Agent Catalog Default Limit",
@@ -140,6 +145,15 @@
 				"selection": {
 					"$ref": "#/$defs/SelectionConfig",
 					"title": "Agent Discovery Preparation"
+				},
+				"document_author": {
+					"type": "string",
+					"enum": [
+						"axgen",
+						"axagent"
+					],
+					"description": "Program that drafts a document patch",
+					"default": "axgen"
 				},
 				"lead": {
 					"$ref": "#/$defs/LeadConfig",
@@ -1280,6 +1294,11 @@
 		},
 		"SelectionConfig": {
 			"properties": {
+				"documents": {
+					"type": "boolean",
+					"description": "Rank document context before ambiguous edits",
+					"default": false
+				},
 				"reviews": {
 					"type": "boolean",
 					"description": "Use this decision model for review routing and matching private notes to options",

@@ -1,0 +1,26 @@
+{
+  "action": "create",
+  "patch": {
+    "title": "Order forecast",
+    "put": [
+      {
+        "id": "forecast", "kind": "spreadsheet", "title": "Demand plan", "source": "counts",
+        "sheet": {
+          "ranges": { "Statuses": "status", "Volumes": "count_id" },
+          "cells": {
+            "A1": "Status", "B1": "open",
+            "A2": "Growth", "B2": 0.25,
+            "A3": "Matching orders", "B3": "=SUMIF(Statuses,B1,Volumes)",
+            "A4": "Projected orders", "B4": "=ROUNDUP(B3*(1+B2),0)",
+            "A5": "All orders", "B5": "=SUM(Volumes)"
+          },
+          "formats": { "B2": "percent", "B4": "integer" }
+        }
+      },
+      { "id": "breakdown", "kind": "table", "source": "counts", "title": "Orders by status", "fields": ["status", "count_id"] }
+    ]
+  },
+  "definitions": [
+    { "id": "counts", "query": "query Orders { orders(order_by:{status:asc},limit:32){ status count_id } }" }
+  ]
+}

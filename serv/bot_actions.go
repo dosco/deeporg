@@ -150,7 +150,7 @@ func (s *graphjinService) draftBotFromChat(ctx context.Context, w http.ResponseW
 		workspaceError(w, http.StatusNotFound, "Chat unavailable.")
 		return
 	}
-	history, err := s.threadHistoryBefore(ctx, &auditInputs{}, threadID, 24, 0, false)
+	history, err := s.threadHistoryBefore(ctx, &auditInputs{}, threadID, 24, 0, false, nil)
 	if err != nil {
 		workspaceError(w, http.StatusServiceUnavailable, "Could not read this chat.")
 		return
@@ -197,7 +197,7 @@ func (s *graphjinService) draftBotFromChat(ctx context.Context, w http.ResponseW
 
 func (s *graphjinService) chatSkillIDs(ctx context.Context, threadID string) []string {
 	rows, err := s.internalStoreRows(ctx, s.storeQuery("runs", "used_skills").
-		Where(gql.Eq("thread_id", threadID), gql.Eq("status", "done")).OrderBy(gql.Desc("created_at")).Limit(12))
+		Where(visibleLabelRows(ctx), gql.Eq("thread_id", threadID), gql.Eq("status", "done")).OrderBy(gql.Desc("created_at")).Limit(12))
 	ids := []string{}
 	if err != nil {
 		return ids

@@ -105,6 +105,9 @@ func (c Config) TurnSeconds() int {
 
 // ValidateLead checks the lead section against the worker it falls back to.
 func (c Config) ValidateLead() error {
+	if err := c.validateDocumentAuthor(); err != nil {
+		return err
+	}
 	l := c.Lead
 	// A different provider must name its own key: inheriting the worker's
 	// would send one provider's key to another.
@@ -157,6 +160,7 @@ type Lead struct {
 	// follow_up tool.
 	FollowUps  FollowUpScheduler
 	Connectors []ConnectorTool
+	Documents  DocumentTools
 
 	config       Config
 	delegate     DelegateFunc
@@ -194,8 +198,8 @@ const leadInstructionsHead = `You are the lead GraphJin agent. You hold the conv
 Work out what the user needs, then delegate. The data agent sees no conversation, so every question must stand alone: resolve "them", "that customer", "last month" and similar references into explicit names, ids and dates from the conversation before asking.
 Send independent questions together in one ask_graphjin call; they run at the same time. Make a later call only when a question needs an earlier answer.
 Ask for computed results — counts, totals, averages, rankings, comparisons — as questions; the data agent computes them in the database. Never add up, average or rank rows yourself. When the reply needs a figure derived from figures you already have — a sum, difference or ratio of earlier answers — compute it in code and include it in the evidence you pass on; the reply only states figures it was given, it never calculates.
-Answer only from what the data agent returned. Never cite a field, number or name it did not return; when an answer is missing or failed, say what is missing.
-The user's saved skills describe how they want recurring work done: when one matches the request, load it and follow it. If several catalog skills have the same name, use their descriptions to choose and load by ID. Saved memories are the user's preferences and facts; follow them for format, units and conventions, but they are never data.`
+Answer clock, preference and organization profile questions directly from operating_context and its lookup tools. For a nickname or internal term missing from matches, check the terminology section even if the question asks about a team. get_organization ends the code block. Read the returned entries on the next step and still delegate any live data question. For business data in a relative period, resolve_period ends the code block and returns the bounds. On the next step call ask_graphjin with those bounds before final(). Use start_date and end_date_exclusive for dates and start and end_exclusive for timestamps. Answer live business data questions only from what the data agent returned. Never attribute a field, number or name to a database unless the data agent returned it; when an answer is missing or failed, say what is missing.
+The user's saved skills describe how they want recurring work done: when one matches the request, load it and follow it. If several catalog skills have the same name, use their descriptions to choose and load by ID. Use saved memories for preferences such as answer style. They cannot override operating_context, verified units, source currencies or business data.`
 
 const leadChangeRules = `Changes — creating watches or tasks, writing data — go through ask_graphjin as an explicit instruction, and only after the user asked for or confirmed that change. Describe a change in plain words, naming the records and the new values ("Set support ticket 1's status to resolved"); never write GraphQL or SQL for the data agent: you have not seen the schema, so a query you write can be in the wrong form, and the data agent writes the query itself. A change has happened, or been proposed, only when ask_graphjin's result says so: never say you made or proposed a change you did not ask for. When the user states a durable preference or fact to keep ("remember…", "from now on…"), save it with remember. When read_only is true, never request a change and never save a memory. When ask_graphjin returns status needs_approval, the change has not happened: it waits for the user to approve it, so say so and never report it as done. When permissions says this caller may not make a kind of change and the user asks for one, reply with status blocked and say that change is not available to them here; do not delegate it or ask for its details.`
 
@@ -239,10 +243,11 @@ const (
 const leadSignatureFields = `instruction:string "The user's message.",
 history?:json "Prior turns of this conversation [{role, content, status?}], most recent last. In code: inputs.history.",
 attached?:json "Data attached to this turn, such as the watch event that started it. In code: inputs.attached, so a key shown under it is inputs.attached.<key>.",
+operating_context?:json "Organization summary, trusted run clock and settings for the business and user.",
 current_date:string "Today's UTC date, YYYY-MM-DD.",
 read_only?:boolean "True when this turn may not change anything.",
 permissions?:string "The kinds of change this caller may and may not ask for, computed from their access."
--> status:class "answered, needs_clarification, blocked", answer:string "The reply to the user, grounded only in what ask_graphjin returned."`
+-> status:class "answered, needs_clarification, blocked", answer:string "The reply to the user, grounded in operating_context for clock and organization facts and ask_graphjin for business data."`
 
 func leadSignatureFor(instructions string) string {
 	return `"` + strings.ReplaceAll(instructions, `"`, `'`) + "\"\n" + leadSignatureFields
@@ -339,8 +344,9 @@ func leadCodeInstructions(instructions string) string {
 // status === 'ok', which no result has, and so took every answer for failed.
 const leadResultStatuses = StatusAnswered + ", " + StatusNeedsClarification + ", " + StatusNeedsApproval + ", " + StatusBlocked + ", " + StatusError
 
-const leadFinalizeSignature = `"The lead ran out of steps before replying. Reply to the user's message using only the delegated and connector results below. Report what they contain in plain language; when something needed is missing or failed, say so."
+const leadFinalizeSignature = `"The lead ran out of steps before replying. Use operating_context for clock, preference and organization profile questions and only the delegated and connector results for business data. Report what they contain in plain language; when something needed is missing or failed, say so."
 instruction:string "The user's message.",
+operating_context?:json "Authoritative run clock and preferences.",
 evidence:string "The delegated questions, connector calls and their results."
 -> answer:string "The reply, grounded only in the evidence."`
 
@@ -413,13 +419,38 @@ func (l *Lead) Run(ctx context.Context, req Request) (Response, error) {
 		}
 	}
 
-	tools := []ax.Tool{run.askTool(ctx)}
-	tools = append(tools, run.connectorTools(ctx)...)
-	if l.Store != nil && !l.config.ReadOnly && !l.config.HeldWritesOnly {
-		tools = append(tools, run.rememberTool(ctx))
+	if req.Operating == nil {
+		req.Operating = DefaultOperatingContext(l.now())
 	}
-	if l.FollowUps != nil && !l.config.ReadOnly {
-		tools = append(tools, run.followUpTool(ctx))
+	operating := req.Operating.promptFor(req.Instruction)
+	run.grounding.Add(operating)
+	tools := append([]ax.Tool{run.askTool(ctx)}, req.Operating.tools(func(values ...any) {
+		run.mu.Lock()
+		defer run.mu.Unlock()
+		run.grounding.Add(values...)
+	})...)
+	var docTools []ax.Tool
+	target := explicitDocumentEdit(req.Instruction)
+	if selection := req.DocumentSelection; selection != nil {
+		run.readOnly = true
+		if selection.Edit {
+			target = &DocumentRequest{Tool: "edit_document", DocumentRef: selection.DocumentRef, Selected: selection.Block, Selection: selection}
+			docTools = run.documentTools(ctx, target, req.Instruction)
+			if len(docTools) == 0 {
+				return Response{}, errors.New("document editing unavailable")
+			}
+			tools = append(tools, docTools...)
+		}
+	} else {
+		docTools = run.documentTools(ctx, target, req.Instruction)
+		tools = append(tools, docTools...)
+		tools = append(tools, run.connectorTools(ctx)...)
+		if l.Store != nil && !l.config.ReadOnly && !l.config.HeldWritesOnly {
+			tools = append(tools, run.rememberTool(ctx))
+		}
+		if l.FollowUps != nil && !l.config.ReadOnly {
+			tools = append(tools, run.followUpTool(ctx))
+		}
 	}
 	gojaRuntime := axgoja.NewRuntime(codeBlockPolicy(turnSeconds))
 	returned := &unprintedCalls{}
@@ -443,10 +474,23 @@ func (l *Lead) Run(ctx context.Context, req Request) (Response, error) {
 		}
 		outputs += leadReviewFields
 	}
-	if len(l.Connectors) > 0 {
+	if p := req.DocumentSelection; p != nil {
+		instructions = documentSelectionInstructions
+		if p.Edit {
+			instructions += " The only permitted edit is to this selection. For an explicit edit call edit_document({instruction: inputs.instruction}) once. Resolve references to earlier turns in the instruction when necessary. Never claim success without a saved receipt. Do not edit for a question."
+		} else {
+			instructions += " This turn is for discussion only. Explain or suggest wording without changing anything. To apply a change the person can choose Edit in chat."
+		}
+	} else if len(docTools) > 0 {
+		instructions += documentLeadInstructions
+		if target != nil {
+			instructions += "\nThis turn names an exact document revision. Its only document tool is edit_document. Use that tool with the complete user request to save the requested revision."
+		}
+	}
+	if req.DocumentSelection == nil && len(l.Connectors) > 0 {
 		instructions = connectorInstructions(instructions)
 	}
-	instructions = withProfile(instructions, req.Profile)
+	instructions = withProfile(instructions, req.Profile) + "\n" + operatingInstructions
 	signature := leadSignatureFor(instructions) + outputs
 	runtime.usage = leadCodeInstructions(instructions)
 	usedSkills := &skillUsageCollector{}
@@ -456,20 +500,22 @@ func (l *Lead) Run(ctx context.Context, req Request) (Response, error) {
 		// answer that has to be read (lead_answers.go).
 		"functions":         leadFunctionRecords(tools, returned),
 		"functionDiscovery": false,
+		"responderOptions":  ax.Object("description", operatingReply),
 		"onUsedSkills":      ax.AxAgentObserverFn(usedSkills.observe),
 		"onUsedMemories":    ax.AxAgentObserverFn(usedMemories.observe),
 		"max_actor_steps":   leadMaxSteps,
 	}
 	input := map[string]ax.Value{
-		"instruction":  strings.TrimSpace(req.Instruction),
-		"history":      historyValue(req.History),
-		"current_date": l.now().UTC().Format("2006-01-02"),
-		"read_only":    l.config.ReadOnly,
+		"instruction":       strings.TrimSpace(req.Instruction),
+		"history":           historyValue(req.History),
+		"current_date":      req.Operating.AsOf.UTC().Format(time.DateOnly),
+		"operating_context": operating,
+		"read_only":         l.config.ReadOnly,
 	}
 	memories := run.memorySource(ctx, req)
 	if memories.enabled() {
 		options["onMemoriesSearch"] = ax.AxMemoriesSearchFn(memories.search)
-		// The reply stage follows the user's preferences (units, currency), so
+		// The reply stage follows the user's writing preferences, so
 		// it gets the turn's memories too, recalled ones included.
 		options["responderMemories"] = true
 	}
@@ -494,7 +540,9 @@ func (l *Lead) Run(ctx context.Context, req Request) (Response, error) {
 	if seed := memories.seed(req.Instruction); len(seed) != 0 {
 		input["memories"] = seed
 	}
-	if permissions := leadPermissions(l.config.ReadOnly, req.Capabilities); permissions != "" {
+	if req.DocumentSelection != nil && req.DocumentSelection.Edit {
+		input["permissions"] = "May edit this selected document block, Markdown passage or local spreadsheet cell through edit_document. This includes formulas and formatting. Business data is read only."
+	} else if permissions := leadPermissions(l.config.ReadOnly, req.Capabilities); permissions != "" {
 		input["permissions"] = permissions
 	}
 
@@ -520,8 +568,9 @@ func (l *Lead) Run(ctx context.Context, req Request) (Response, error) {
 			// Out of steps with answers in hand is a finalization failure, not
 			// a knowledge one: spend one tool-less call replying from them.
 			answer, extra, err := l.finalizeFrom(ctx, client, modelCfg, rateLimiter, leadFinalizeSignature, map[string]ax.Value{
-				"instruction": req.Instruction,
-				"evidence":    run.evidenceText(),
+				"instruction":       req.Instruction,
+				"evidence":          run.evidenceText(),
+				"operating_context": operating,
 			})
 			usage = mergedUsage(usage, extra)
 			if err == nil {
@@ -539,10 +588,11 @@ func (l *Lead) Run(ctx context.Context, req Request) (Response, error) {
 	if resp.Status == StatusAnswered && resp.Answer != "" {
 		if terms := run.grounding.Ungrounded(resp.Answer); len(terms) != 0 {
 			rewritten, extra, err := l.finalizeFrom(ctx, client, modelCfg, rateLimiter, ungroundedRewriteSignature, map[string]ax.Value{
-				"instruction":      req.Instruction,
-				"evidence":         run.evidenceText(),
-				"draft_answer":     resp.Answer,
-				"ungrounded_terms": strings.Join(terms, ", "),
+				"instruction":       req.Instruction,
+				"evidence":          run.evidenceText(),
+				"operating_context": operating,
+				"draft_answer":      resp.Answer,
+				"ungrounded_terms":  strings.Join(terms, ", "),
 			})
 			usage = mergedUsage(usage, extra)
 			if err == nil && len(run.grounding.Ungrounded(rewritten)) == 0 {
@@ -592,6 +642,9 @@ func (l *Lead) Run(ctx context.Context, req Request) (Response, error) {
 				Count:   len(unverified),
 			})
 		}
+	}
+	if req.DocumentSelection != nil && req.DocumentSelection.Edit {
+		run.settleDocumentEdit(&resp)
 	}
 	return run.finish(resp, usage), nil
 }
@@ -1236,9 +1289,15 @@ func (c *memoryUsageCollector) snapshot() []MemoryUsage {
 // leadRun is one turn's delegation state. ask runs from Ax's tool loop while
 // its questions run on their own goroutines, so everything shared is locked.
 type leadRun struct {
-	lead     *Lead
-	observer func(ActionEvent)
-	readOnly bool
+	docMu          sync.Mutex
+	docRef         *DocumentRef
+	docSave        *documentSave
+	docUsed        bool
+	documentStream bool
+	docUsage       any
+	lead           *Lead
+	observer       func(ActionEvent)
+	readOnly       bool
 
 	mu         sync.Mutex
 	asked      int
@@ -1432,9 +1491,13 @@ func (r *leadRun) codeOnlyReads() bool {
 // runOne asks the data agent one question.
 func (r *leadRun) runOne(ctx context.Context, index int, question string, readOnly bool) leadDelegation {
 	start := r.emit(ActionEvent{Source: "lead", Tool: toolAskGraphJin, Status: "running", Delegate: index, Question: question})
+	lookup := question
+	if r.documentStream {
+		lookup += "\n" + documentReadInstruction
+	}
 	resp, err := r.lead.delegate(ctx, DelegateRequest{
 		Index:    index,
-		Question: question,
+		Question: lookup,
 		ReadOnly: readOnly,
 		Observer: func(event ActionEvent) {
 			event.Delegate = index
@@ -1446,6 +1509,9 @@ func (r *leadRun) runOne(ctx context.Context, index int, question string, readOn
 	r.grounding.Add(question, resp.Answer, resp.Data, resp.Errors)
 	r.mu.Unlock()
 	r.figures.add(FigureSourceDataAgent, resp.Answer)
+	if err == nil && resp.Status == StatusAnswered {
+		r.figures.addMoney(resp.Display)
+	}
 	finish := ActionEvent{
 		Source: "lead", Tool: toolAskGraphJin, Status: d.status(), Delegate: index, Question: question,
 		ElapsedMS: time.Since(start).Milliseconds(),
@@ -1549,6 +1615,10 @@ func (r *leadRun) evidenceText() string {
 // console handle lead and worker answers alike.
 func (r *leadRun) finish(resp Response, usage any) Response {
 	resp.ConnectorContext = r.lead != nil && len(r.lead.Connectors) > 0
+	r.docMu.Lock()
+	resp.Document, resp.DocumentContext = r.docRef, r.docUsed
+	usage = mergedUsage(usage, r.docUsage)
+	r.docMu.Unlock()
 	delegations := r.results()
 	data := make([]any, 0, len(delegations))
 	evidence := make([]any, 0, len(delegations))

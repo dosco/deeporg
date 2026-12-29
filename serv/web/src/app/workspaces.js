@@ -41,6 +41,7 @@ export const workspaceDefinitions = {
       { path: "/user/tasks", label: "Tasks", layout: "collection", icon: ListTodo, tone: "teal" },
       { path: "/user/watches", label: "Watches", layout: "collection", icon: Radar, tone: "blue" },
       { path: "/user/artifacts", label: "Artifacts", layout: "collection", icon: FileCheck2, tone: "violet" },
+      { path: "/user/context", label: "Operating context", layout: "collection", icon: Settings2, tone: "teal" },
       { path: "/user/memory", label: "Memory", layout: "collection", icon: Brain, tone: "amber" },
       { path: "/user/bots", label: "Bots", layout: "collection", icon: Users, tone: "blue" },
       { path: "/user/skills", label: "Skills", layout: "collection", icon: BookOpenText, tone: "blue" },

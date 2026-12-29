@@ -51,6 +51,8 @@ import { InRail, useRailSlot } from "@/components/Layout/rail-slot";
 import { returnToModelStep, setupState } from "@/services/session";
 import { ChatMetricSuggestions } from "./MetricSuggestions";
 import { ChatTeamChoices } from "./TeamMetrics";
+import { selectionLabel } from "./DocumentSelection";
+import { DocumentSheet } from "./DocumentSheet";
 import { AnswerDisplays } from "./AnswerDisplay";
 import { ApprovalCard } from "@/components/ApprovalCard";
 
@@ -93,6 +95,7 @@ const OperatorChat = ({ identityKey }) => {
     queryKey: ["agent-status", identityKey],
     queryFn: agentStatus,
   });
+  const [documentRef, setDocumentRef] = React.useState(null);
   const status = statusQuery.data;
   const threadsEnabled = status?.threads_enabled === true;
   const feedbackQuery = useQuery({
@@ -226,6 +229,13 @@ const OperatorChat = ({ identityKey }) => {
   const ownedThread = threadsEnabled && activeThread?.owner_ref &&
     activeThread.owner_ref === bootstrap?.identity?.user_ref;
   const privateMetricThread = !pinnedTaskID && ownedThread && !activeThread.profile && activeThread.channel === "web";
+  const [attachment, setAttachment] = React.useState(null);
+  const canAttach = threadsEnabled && !pinnedTaskID && !fromInbox && !activeProfile && (privateMetricThread || !threadID);
+  const attached = canAttach && attachment?.thread===threadID && attachment.identity===identityKey ? attachment : null;
+  React.useEffect(() => {
+    setDocumentRef(null);
+    setAttachment(prev=>prev?.thread===threadID && prev.identity===identityKey ? prev : null);
+  }, [identityKey, threadID]);
   const canRememberMetric = status?.personal_metrics_writable && privateMetricThread;
   const canReview = ownedThread && ["web", "watch"].includes(activeThread.channel) && workspaceServes(bootstrap, "user", "gj_review");
   const reviewQuery = useReviews(identityKey, threadID, Boolean(canReview && threadID && messages.some((msg) => msg.response?.review?.id)));
@@ -348,7 +358,7 @@ const OperatorChat = ({ identityKey }) => {
     },
   });
 
-  const canMention = threadsEnabled && !pinnedTaskID && !fromInbox && (!threadID || (ownedThread && activeThread.channel === "web"));
+  const canMention = !attached && threadsEnabled && !pinnedTaskID && !fromInbox && (!threadID || (ownedThread && activeThread.channel === "web"));
   const suggestions = canMention && !mention && (showMentions || instruction.startsWith("@"))
     ? profiles.filter((bot) => showMentions || bot.name.toLowerCase().startsWith(instruction.slice(1).toLowerCase())).slice(0, 6) : [];
 
@@ -404,12 +414,21 @@ const OperatorChat = ({ identityKey }) => {
     }
   }
 
+  function attachSelection(selection, title) {
+    setDocumentRef(null);
+    setMention(null);
+    setShowMentions(false);
+    setAttachment({selection, title, thread:threadID, identity:identityKey});
+    requestAnimationFrame(() => composer.current?.focus());
+  }
+
   async function submitInstruction(override, choiceRevision) {
     const text = (typeof override === "string" ? override : instruction).trim();
     if (!text || inputDisabled || startingThreadRef.current) {
       return;
     }
 
+    const selection = typeof override !== "string" ? attached?.selection : undefined;
     let addressed;
     let question = text;
     if (canMention && text.startsWith("@") && !choiceRevision) {
@@ -433,7 +452,7 @@ const OperatorChat = ({ identityKey }) => {
       startingThreadRef.current = true;
       setStartingThread(true);
       try {
-        const thread = await createThread({ profile: pinnedTaskID ? "" : draftProfile });
+        const thread = await createThread({ profile: pinnedTaskID || selection ? "" : draftProfile });
         if (!thread?.id) throw new Error("Couldn't start the chat.");
         currentThreadID = thread.id;
         // The new thread's messages are already on screen.
@@ -451,6 +470,8 @@ const OperatorChat = ({ identityKey }) => {
     }
     setMention(null);
     setShowMentions(false);
+    if (selection?.edit) setAttachment(null);
+    else if (selection && currentThreadID!==threadID) setAttachment({...attached,thread:currentThreadID});
     const userMessage = {
       id: messageID(),
       role: "user",
@@ -463,6 +484,7 @@ const OperatorChat = ({ identityKey }) => {
     try {
       const response = await mutation.mutateAsync({
         instruction: question,
+        document_selection: selection,
         bot_id: addressed?.id,
         history: history.length ? history : undefined,
         task_id: fromInbox ? undefined : pinnedTaskID || undefined,
@@ -480,6 +502,11 @@ const OperatorChat = ({ identityKey }) => {
         },
       ]);
     } catch (error) {
+      if (selection && selectedThread.current===currentThreadID) {
+        setAttachment(null);
+        setThreadError("Could not use this selection. Reopen the document to check the revision and your access.");
+        setInstruction(text);
+      }
       if (!fromInbox || selectedThread.current === currentThreadID) {
         if (fromInbox && [401, 403, 404].includes(error.status)) hideInboxThread(currentThreadID);
         else setMessages((current) => [
@@ -597,6 +624,10 @@ const OperatorChat = ({ identityKey }) => {
           messages.map((message, index) => (
             <MessageScrollerItem key={message.id} id={message.id}>
               <ChatMessage message={message} reviewQuery={canReview ? reviewQuery : null} reviewRoutes={status?.review_routes || []} rankings={status?.review_rankings || []} pending={pending} onPinTask={pinTask} onInspect={setInspection} onApprovalDecided={reloadThread}
+                onDocument={status?.documents_enabled ? setDocumentRef : undefined}
+                onSelection={canAttach && ready && !pending && status?.documents_enabled ? attachSelection : undefined}
+                onSaveDocument={status?.documents_writable && ready && privateMetricThread && !pending && index === messages.length - 1
+                  ? () => void submitInstruction("Create a private document from your last answer. Check the data again and include a chart and table if appropriate.") : undefined}
                 onMetric={canRememberMetric ? changeMetric : undefined}
                 onChooseTeam={index === messages.length - 1 && !pending && ready && privateMetricThread
                   ? (team, revision) => void submitInstruction("Use " + team, revision) : undefined}
@@ -619,6 +650,12 @@ const OperatorChat = ({ identityKey }) => {
         )}
         {(ready || pending) && !inboxUnavailable && (
           <div className="compose-box min-w-0 overflow-hidden">
+            {attached && <div className="flex items-center gap-2 border-b border-border px-3 py-1.5 text-xs" aria-label="Document selection">
+              <span className="font-medium text-brand">{attached.selection.edit ? "Edit once" : "Ask"}</span>
+              <button type="button" className="min-w-0 flex-1 truncate text-left hover:underline"
+                onClick={()=>setDocumentRef(attached.selection)}>{selectionLabel(attached.selection, attached.title)}</button>
+              <Button type="button" size="sm" variant="ghost" onClick={()=>setAttachment(null)}>Remove</Button>
+            </div>}
             {suggestions.length > 0 && (
               <div className="grid gap-1 border-b border-border px-4 py-2" aria-label="Mention a bot">
                 {suggestions.map((bot) => (
@@ -697,6 +734,7 @@ const OperatorChat = ({ identityKey }) => {
               </div>
             </div>
             <div className="flex shrink-0 items-center gap-2">
+              {status?.documents_enabled && <Button type="button" variant="ghost" size="sm" onClick={() => setDocumentRef({})}>Documents</Button>}
               {canChooseBot && (
                 <select aria-label="Conversation bot" className="max-w-28 truncate rounded-md border border-border bg-background px-2 py-1.5 text-xs sm:max-w-44"
                   value={botChoice} disabled={pending || changeProfile.isPending || Boolean(activeThread?.active_run_id) || profilesQuery.isPending}
@@ -746,6 +784,11 @@ const OperatorChat = ({ identityKey }) => {
             </div>
           </div>
           <div className="min-h-0 min-w-0 overflow-hidden">
+            {documentRef && status?.documents_enabled && (
+              <DocumentSheet key={threadID} target={documentRef} writable={status.documents_writable}
+                onClose={() => setDocumentRef(null)}
+                onSelect={ready && !pending && canAttach && !mention ? attachSelection : undefined} />
+            )}
             {threadsEnabled && railSlot && <InRail>{threadList}</InRail>}
             <InspectorSplit inspector={inspection && desktop &&
               <AgentInspector inspection={inspection} onClose={() => setInspection(null)} />}>
@@ -951,6 +994,16 @@ function RunSources({ threadID, runID }) {
       {audit.coverage === "partial" && <p role="status" className="text-muted-foreground">Some source details are unavailable.</p>}
       {audit.coverage === "complete" && audit.queries.length === 0 && <p>No new queries ran during this turn.</p>}
       {history && <p className="text-muted-foreground">The agent received earlier messages from this thread.</p>}
+      {audit.inputs?.operating?.reporting && <p className="text-muted-foreground">
+        Reporting calendar · {audit.inputs.operating.reporting.local} · {audit.inputs.operating.reporting.zone} · Week starts {audit.inputs.operating.reporting.week_start}
+        {audit.inputs.operating.reporting.currency_target && " · Reporting target " + audit.inputs.operating.reporting.currency_target}
+      </p>}
+      {audit.inputs?.operating?.access_label && <p className="text-muted-foreground">
+        Access label · {audit.inputs.operating.access_label.name} · Settings revision {audit.inputs.operating.access_label.revision} · Profile revision {audit.inputs.operating.access_label.profile_revision}
+      </p>}
+      {audit.inputs?.operating?.organization && <p className="text-muted-foreground">
+        Organization profile · {audit.inputs.operating.organization.name || "This account"} · Revision {audit.inputs.operating.organization.revision}
+      </p>}
       {audit.inputs?.supplied && <p className="text-muted-foreground">The agent received additional context for this turn.</p>}
       {audit.queries.map((query, index) => (
         <section key={index} className="grid min-w-0 gap-2">
@@ -1371,7 +1424,7 @@ export function AgentUnavailableAlert({ status }) {
   );
 }
 
-function ChatMessage({ message, reviewQuery, reviewRoutes, rankings, pending, onPinTask, onInspect, onApprovalDecided, rating, onRate, onMetric, onChooseTeam }) {
+function ChatMessage({ message, onDocument, onSelection, onSaveDocument, reviewQuery, reviewRoutes, rankings, pending, onPinTask, onInspect, onApprovalDecided, rating, onRate, onMetric, onChooseTeam }) {
   const isUser = message.role === "user";
   const response = message.response;
   const hasRun = !isUser && message.runID && message.threadID;
@@ -1395,6 +1448,20 @@ function ChatMessage({ message, reviewQuery, reviewRoutes, rankings, pending, on
           </BubbleContent>
         </Bubble>
         {!isUser && response?.display?.length > 0 && <AnswerDisplays hints={response.display} />}
+        {!isUser && onDocument && response?.document && (
+          <Button type="button" variant="outline" size="sm" onClick={() => onDocument(response.document)}>Open document · Revision {response.document.revision}</Button>
+        )}
+        {!isUser && onSelection && response?.document_selection && (
+          <div className="flex flex-wrap items-center gap-2 text-xs">
+            <Button type="button" variant="outline" size="sm" onClick={()=>onDocument(response.document_selection)}>
+              Open selection · {selectionLabel(response.document_selection)}
+            </Button>
+            <Button type="button" variant="ghost" size="sm" onClick={()=>onSelection({...response.document_selection,edit:false})}>Ask again</Button>
+          </div>
+        )}
+        {!isUser && onSaveDocument && !response?.document_selection && !response?.document && response?.status === "answered" && (
+          <Button type="button" variant="ghost" size="sm" onClick={onSaveDocument}>Save as document</Button>
+        )}
         {response?.status === "needs_approval" && response.approval && (
           <ApprovalCard approval={response.approval} onDecided={onApprovalDecided} />
         )}

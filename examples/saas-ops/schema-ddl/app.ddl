@@ -7,6 +7,7 @@ type accounts {
   plan: Text!
   status: Text! @default(value: "'active'")
   mrr_cents: Bigint!
+  currency: Text! @default(value: "'USD'")
   renewal_date: Date!
   last_active_at: TimestampWithTimeZone!
 }
@@ -26,6 +27,7 @@ type subscriptions {
   plan: Text!
   seats: Integer!
   mrr_cents: Bigint!
+  currency: Text! @default(value: "'USD'")
   status: Text! @default(value: "'active'")
   started_at: TimestampWithTimeZone!
   renews_at: Date!
@@ -36,6 +38,7 @@ type invoices {
   account_id: Bigint! @relation(type: accounts, field: id)
   subscription_id: Bigint! @relation(type: subscriptions, field: id)
   amount_cents: Bigint!
+  currency: Text! @default(value: "'USD'")
   status: Text!
   attempts: Integer!
   due_at: Date!
@@ -46,6 +49,7 @@ type payments {
   id: Bigint! @id
   invoice_id: Bigint! @relation(type: invoices, field: id)
   amount_cents: Bigint!
+  currency: Text! @default(value: "'USD'")
   reference: Text! @unique
   recorded_at: TimestampWithTimeZone!
 }

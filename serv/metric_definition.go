@@ -18,6 +18,7 @@ import (
 // A metric is data, never a saved GraphQL string or a prompt. Only this
 // deliberately small aggregation language can be learned from a correction.
 type metricDefinition struct {
+	Measure   measureBinding `json:"measure,omitzero"`
 	Name      string         `json:"name"`
 	Database  string         `json:"database"`
 	Schema    string         `json:"schema"`
@@ -241,7 +242,21 @@ func (s *graphjinService) bindMetricIn(ctx context.Context, d metricDefinition, 
 	if d.Operation == "sum" && !isNumericColumn(cols[d.Column]) {
 		return d, errMetricUnavailable
 	}
+	measure, err := s.metricMeasure(ctx, d, cols)
+	if err != nil {
+		return d, err
+	}
+	if d.Types != nil && d.Measure != measure && !(d.Measure == (measureBinding{}) && measure == (measureBinding{Unit: "cents", Scale: 2})) {
+		return d, errMetricUnavailable
+	}
+	d.Measure = measure
+	if measure.Unit != "" {
+		d.Unit = measure.Unit
+	}
 	types := []string{cols[d.Column].Type}
+	if measure.CurrencyColumn != "" {
+		types = append(types, cols[measure.CurrencyColumn].Type)
+	}
 	for _, filter := range d.Filters {
 		c := cols[filter.Column]
 		if c.Name == "" || len(filter.Value) == 0 {
@@ -304,6 +319,14 @@ func (d metricDefinition) aggregateQuery(args, where string) string {
 	// The prefix spelling alone could select a real field named sum_amount.
 	// Make the function explicit while keeping the result path stable.
 	field := fmt.Sprintf("%s_%s: %s(column: %s)", d.Operation, d.Column, d.Operation, d.Column)
+	if code := d.Measure.CurrencyColumn; code != "" {
+		if where == "" {
+			where = "(limit: 2)"
+		} else {
+			where = strings.TrimSuffix(where, ")") + ", limit: 2)"
+		}
+		field += " " + code
+	}
 	return fmt.Sprintf("query%s { %s%s%s { %s } }", args, d.Table, where, target, field)
 }
 

@@ -73,7 +73,7 @@ func TestTeamMetricPublicationLifecycle(t *testing.T) {
 	if !slices.Equal(s.metricTeams(finance), []string{"Finance"}) {
 		t.Fatal("publisher group became a team")
 	}
-	if got := publicationStep(t, s, finance, "Finance", "preview_review", item.ID, ""); got["preview"] != "$14,600.00" {
+	if got := publicationStep(t, s, finance, "Finance", "preview_review", item.ID, ""); got["preview"] != "1460000 cents" {
 		t.Fatal(got)
 	}
 	pending := publicationStep(t, s, finance, "Finance", "endorse", item.ID, "")
@@ -106,13 +106,13 @@ func TestTeamMetricPublicationLifecycle(t *testing.T) {
 	if _, err := s.metricCommand(finance, "", publish); !errors.Is(err, errPublicationChanged) {
 		t.Fatal("replayed approval", err)
 	}
-	if r := ask(reader, "What's our MRR?"); r.Status != gjagent.StatusAnswered || !strings.Contains(r.Answer, "$14,600.00 using the Finance team default") || mapFromAny(mapFromAny(r.Evidence)["team_metric"])["revision"] != v1["id"] {
+	if r := ask(reader, "What's our MRR?"); r.Status != gjagent.StatusAnswered || !strings.Contains(r.Answer, "1460000 cents using the Finance team default") || mapFromAny(mapFromAny(r.Evidence)["team_metric"])["revision"] != v1["id"] {
 		t.Fatal(r)
 	}
-	if r := ask(finance, "MRR"); !strings.Contains(r.Answer, "$19,800.00 using your personal") {
+	if r := ask(finance, "MRR"); !strings.Contains(r.Answer, "1980000 cents using your personal") {
 		t.Fatal(r)
 	}
-	if r := ask(finance, "What is MRR for Finance?"); !strings.Contains(r.Answer, "$14,600.00 using the Finance") {
+	if r := ask(finance, "What is MRR for Finance?"); !strings.Contains(r.Answer, "1460000 cents using the Finance") {
 		t.Fatal(r)
 	}
 	if b, err := s.metricBook(reader, ""); err != nil || len(b.Active) != 0 {
@@ -126,7 +126,7 @@ func TestTeamMetricPublicationLifecycle(t *testing.T) {
 	}
 	alt := suggestForReview(t, s, "Finance", "accounts", "sum mrr_cents on accounts")
 	v2 := publishTestMetric(t, s, finance, alt, v1["version"])
-	if r := ask(reader, "MRR"); !strings.Contains(r.Answer, "$19,800.00") {
+	if r := ask(reader, "MRR"); !strings.Contains(r.Answer, "1980000 cents") {
 		t.Fatal(r)
 	}
 	if r := ask(contextWithUserRole(reader, "limited"), "MRR"); r.Status != gjagent.StatusBlocked || strings.Contains(r.Answer, "accounts") {
@@ -136,7 +136,7 @@ func TestTeamMetricPublicationLifecycle(t *testing.T) {
 		t.Fatal("stale", err)
 	}
 	restored := publicationStep(t, s, finance, "Finance", "rollback", v1["id"], v2["version"])
-	if restored["id"] == v1["id"] || !strings.Contains(ask(reader, "MRR").Answer, "$14,600.00") {
+	if restored["id"] == v1["id"] || !strings.Contains(ask(reader, "MRR").Answer, "1460000 cents") {
 		t.Fatal("rollback", restored)
 	}
 	stopped := publicationStep(t, s, finance, "Finance", "unpublish", restored["id"], restored["version"])
@@ -148,7 +148,7 @@ func TestTeamMetricPublicationLifecycle(t *testing.T) {
 	reinstated := publicationStep(t, s, finance, "Finance", "rollback", restored["id"], republished["version"])
 	stopped = publicationStep(t, s, finance, "Finance", "unpublish", reinstated["id"], reinstated["version"])
 	publicationStep(t, s, finance, "Finance", "rollback", reinstated["id"], stopped["version"])
-	if r := ask(reader, "MRR"); !strings.Contains(r.Answer, "$14,600.00") {
+	if r := ask(reader, "MRR"); !strings.Contains(r.Answer, "1460000 cents") {
 		t.Fatal(r)
 	}
 }
@@ -179,7 +179,7 @@ func TestTeamMetricWithdrawalAndReview(t *testing.T) {
 	withdraw()
 	reader := metricMember("new", "org", "Finance")
 	suggestionsFor(t, s, reader, "", 0)
-	if r, ok := s.answerPersonalMetric(reader, gjagent.Request{Instruction: "MRR"}); !ok || !strings.Contains(r.Answer, "$14,600.00") {
+	if r, ok := s.answerPersonalMetric(reader, gjagent.Request{Instruction: "MRR"}); !ok || !strings.Contains(r.Answer, "1460000 cents") {
 		t.Fatal("lost publication", r)
 	}
 }
@@ -215,7 +215,7 @@ func TestTeamMetricRestartAndSchemaChange(t *testing.T) {
 	s, db = openMetricStore(t, dsn, "UPDATE subscriptions SET mrr_cents=250 WHERE id=1")
 	teamMetricConfig(s.conf())
 	req := gjagent.Request{Instruction: "MRR"}
-	if r, ok := s.answerPersonalMetric(reader, req); !ok || !strings.Contains(r.Answer, "$2.50 using the Finance") {
+	if r, ok := s.answerPersonalMetric(reader, req); !ok || !strings.Contains(r.Answer, "250 cents using the Finance") {
 		t.Fatal("expected live value after restart", r)
 	}
 	if got := publicationStep(t, s, reader, "Finance", "check_default", pub["id"], ""); got["verdict"] != "passed" {
@@ -268,13 +268,13 @@ func TestTeamMetricThreadSelection(t *testing.T) {
 	if r := ask(reader, "What's our MRR?"); r.Status != gjagent.StatusNeedsClarification || len(anySliceFrom(mapFromAny(r.Evidence)["metric_choices"])) != 2 || strings.Contains(r.Answer, "$") {
 		t.Fatal(r)
 	}
-	if r := ask(reader, "Use Finance", a["id"]); !strings.Contains(r.Answer, "$14,600.00") {
+	if r := ask(reader, "Use Finance", a["id"]); !strings.Contains(r.Answer, "1460000 cents") {
 		t.Fatal(r)
 	}
 	if r := ask(reader, "MRR"); r.Status != gjagent.StatusNeedsClarification {
 		t.Fatal("pinned one-time choice", r)
 	}
-	if r := ask(reader, "Sales"); !strings.Contains(r.Answer, "$19,800.00") {
+	if r := ask(reader, "Sales"); !strings.Contains(r.Answer, "1980000 cents") {
 		t.Fatal(r)
 	}
 	question, revision, err := s.metricSource(reader, stringMapValue(thread, "id")+"-00000008")
@@ -303,7 +303,7 @@ func TestTeamMetricThreadSelection(t *testing.T) {
 	})
 	stream := postThreadTurn(t, hs, reader, string(body), true)
 	if stream.Code != 200 || !strings.Contains(stream.Body.String(), "event: result") ||
-		!strings.Contains(stream.Body.String(), "$14,600.00 using the Finance team default") {
+		!strings.Contains(stream.Body.String(), "1460000 cents using the Finance team default") {
 		t.Fatal("streamed choice", stream.Code, stream.Body.String())
 	}
 	s.conf().Agent.ReadOnly = false
@@ -327,10 +327,10 @@ func TestTeamMetricThreadSelection(t *testing.T) {
 		t.Fatal("fell back to another team", r)
 	}
 	ask(reader, "MRR for Sales")
-	if r := ask(reader, "We only count active subscriptions."); !strings.Contains(r.Answer, "MRR is $14,600.00 using your personal") {
+	if r := ask(reader, "We only count active subscriptions."); !strings.Contains(r.Answer, "MRR is 1460000 cents using your personal") {
 		t.Fatal("personal correction of a team answer", r)
 	}
-	if r := ask(reader, "MRR for Sales"); !strings.Contains(r.Answer, "$19,800.00 using the Sales") {
+	if r := ask(reader, "MRR for Sales"); !strings.Contains(r.Answer, "1980000 cents using the Sales") {
 		t.Fatal("changed team definition", r)
 	}
 }

@@ -308,7 +308,13 @@ func TestLeadWorkersStartWithWhatTheServerHandedTheTurn(t *testing.T) {
 		t.Fatal(err)
 	}
 	rows := map[string]any{"support_tickets": []any{map[string]any{"id": 1, "subject": "DUPLICATE: x"}}}
+	op := gjagent.DefaultOperatingContext(time.Date(2026, 3, 9, 4, 30, 0, 0, time.UTC))
+	op.Reporting.Zone = "Asia/Tokyo"
+	op.Personal = map[string]string{"zone": "America/Los_Angeles"}
+	op.Revisions = map[string]int64{"installation": 7, "personal": 2, "organization": 4}
+	op.Organization = &gjagent.OrganizationProfile{Summary: map[string]string{"name": "Hilltop"}, Sections: map[string][]gjagent.OrganizationEntry{"teams": {{Name: "Studio", Description: "Design"}}}}
 	resp, err := lead.Run(threadUserCtx("user_1"), gjagent.Request{
+		Operating:          op,
 		Instruction:        "A support ticket this watch follows just changed.",
 		History:            []gjagent.Turn{{Role: "user", Content: "Watch \"tickets\" fired."}},
 		PrefetchCatalogIDs: []string{"table:app:main.support_tickets"},
@@ -321,6 +327,11 @@ func TestLeadWorkersStartWithWhatTheServerHandedTheTurn(t *testing.T) {
 		t.Fatalf("worker requests = %d", len(worker.requests))
 	}
 	got := worker.requests[0]
+	if got.Operating == nil || !got.Operating.AsOf.Equal(op.AsOf) || got.Operating.Reporting.Zone != "Asia/Tokyo" ||
+		got.Operating.Personal != nil || got.Operating.Revisions["personal"] != 0 || got.Operating.Revisions["installation"] != 7 ||
+		got.Operating.Revisions["organization"] != 4 || got.Operating.Organization == nil || got.Operating.Organization.Summary["name"] != "Hilltop" || len(got.Operating.Organization.Sections["teams"]) != 1 {
+		t.Fatalf("worker snapshot: %+v", got.Operating)
+	}
 	if len(got.PrefetchCatalogIDs) != 1 || got.PrefetchCatalogIDs[0] != "table:app:main.support_tickets" || got.ObservedRows == nil {
 		t.Fatalf("worker evidence: prefetch %v rows %v", got.PrefetchCatalogIDs, got.ObservedRows)
 	}

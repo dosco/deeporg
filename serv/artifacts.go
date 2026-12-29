@@ -501,14 +501,14 @@ func (s *graphjinService) ensureStoreTables() error {
 	}
 	schema := s.conf().Core.EffectiveArtifactsConfig().Schema
 	ctx := context.Background()
-	groups := []string{"artifacts"}
+	groups := []string{"artifacts", "documents"}
 	if s.watchesEnabled() {
 		groups = append(groups, "watches")
 	}
 	if s.tasksEnabled() {
 		groups = append(groups, "tasks")
 	}
-	if s.approvalsEnabled() {
+	if s.approvalsEnabled() || s.threadsEnabled() {
 		groups = append(groups, "approvals")
 	}
 	if s.notificationsEnabled() {

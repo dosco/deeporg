@@ -16,6 +16,7 @@ const (
 	routeAgentProfiles     = "/api/v1/agent/profiles"
 	routeAgentApprovals    = "/api/v1/agent/approvals"
 	routeAgentFeedback     = "/api/v1/agent/feedback"
+	routeAgentDocuments    = "/api/v1/agent/documents"
 	routeAgentMetrics      = "/api/v1/agent/metrics"
 	routeAgentExperience   = "/api/v1/agent/experience"
 	routeNotifications     = "/api/v1/notifications"
@@ -94,6 +95,8 @@ func serviceRoutes(s1 *HttpService, mux Mux, ns *string, dataAgentEvaluation boo
 		if ns == nil {
 			mux.Handle(routeGraphQL, s1.GraphQL(ah))
 			mux.Handle(setupExtensions, s1.setupExtensionsHTTP(ah))
+			mux.Handle(routeOperating, s1.operatingHTTP(ah, false))
+			mux.Handle(setupOperating, s1.operatingHTTP(ah, true))
 			mux.Handle(routeConsoleBootstrap, s1.ConsoleBootstrap(ah))
 			mux.Handle(routeConsoleEvents, s1.consoleEvents(ah))
 			if workspaceDirectoryEnabled(s.conf()) {
@@ -124,6 +127,7 @@ func serviceRoutes(s1 *HttpService, mux Mux, ns *string, dataAgentEvaluation boo
 				if s.threadsEnabled() {
 					mux.Handle(routeAgentFeedback, s1.AgentFeedback(ah, nil))
 					mux.Handle(routeAgentMetrics, s1.AgentMetrics(ah, nil))
+					mux.Handle(routeAgentDocuments, s1.AgentDocuments(ah, nil))
 					mux.Handle(routeAgentExperience, s1.AgentExperience(ah, nil))
 					mux.Handle(routeAgentRuns, s1.AgentRuns(ah))
 					mux.Handle(routeThreadShares, s1.threadSharesHTTP(ah))
@@ -162,6 +166,7 @@ func serviceRoutes(s1 *HttpService, mux Mux, ns *string, dataAgentEvaluation boo
 				if s.threadsEnabled() {
 					mux.Handle(routeAgentFeedback, s1.AgentFeedback(ah, ns))
 					mux.Handle(routeAgentMetrics, s1.AgentMetrics(ah, ns))
+					mux.Handle(routeAgentDocuments, s1.AgentDocuments(ah, ns))
 					mux.Handle(routeAgentExperience, s1.AgentExperience(ah, ns))
 					mux.Handle(routeAgentRuns, s1.AgentRunsWithNS(ah, *ns))
 					mux.Handle(routeAgentProfiles+"/", s1.AgentProfilesWithNS(ah, *ns))

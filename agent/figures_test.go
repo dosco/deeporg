@@ -226,15 +226,22 @@ func TestLeadReportsWhereEachFigureCameFrom(t *testing.T) {
 	}
 }
 
-// A real lead reply (saas-ops demo, 2026-11-09): the data agent answered in
-// cents and said so; the lead's dollars are those values divided by 100.
+func TestFigureLedgerKeepsCurrenciesSeparate(t *testing.T) {
+	var l figureLedger
+	l.add(FigureSourceDataAgent, "USD 120.00 and CAD 500 cents")
+	got := figureTexts(l.attribute("120 USD, EUR 120, CAD 500"))
+	if len(got) != 3 || got["USD 120"] != FigureSourceDataAgent || got["EUR 120"] != "" || got["CAD 500"] != "" {
+		t.Fatal(got)
+	}
+}
+
 func TestFigureLedgerCreditsConversionFromAStatedUnit(t *testing.T) {
 	worker := "Here are the most recent paid invoices:\n\n| Due Date | Amount (Cents) |\n|---|---|\n| 2026-11-04 | 30000 |\n| 2026-11-03 | 140000 |"
 	var l figureLedger
 	l.add(FigureSourceDataAgent, worker)
 	got := figureTexts(l.attribute("| 2026-11-04 | $300.00 |\n| 2026-11-03 | $1,400.00 |\nThat is $1,700.00 in total."))
-	// The head-computed total stays unsourced: only the conversion is exact.
-	want := map[string]string{"$300.00": FigureSourceDataAgent, "$1,400.00": FigureSourceDataAgent, "$1,700.00": ""}
+	// Nothing in the answer identified a currency.
+	want := map[string]string{"$300.00": "", "$1,400.00": "", "$1,700.00": ""}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("figures = %v, want %v", got, want)
 	}
@@ -242,7 +249,7 @@ func TestFigureLedgerCreditsConversionFromAStatedUnit(t *testing.T) {
 	// A column name states the unit as well as prose does.
 	var named figureLedger
 	named.add(FigureSourceDataAgent, `{"amount_cents": 480000, "duration_ms": 2500}`)
-	if got := figureTexts(named.attribute("It was $4,800 and took 2.5 seconds.")); got["$4,800"] != FigureSourceDataAgent || got["2.5"] != FigureSourceDataAgent {
+	if got := figureTexts(named.attribute("It was $4,800 and took 2.5 seconds.")); got["$4,800"] != "" || got["2.5"] != FigureSourceDataAgent {
 		t.Fatalf("named units: %v", got)
 	}
 
@@ -256,5 +263,32 @@ func TestFigureLedgerCreditsConversionFromAStatedUnit(t *testing.T) {
 	plain.add(FigureSourceDataAgent, "The invoice total is 30000.")
 	if got := figureTexts(plain.attribute("The invoice total is $300.")); got["$300"] != "" {
 		t.Fatalf("an unnamed unit was scaled: %v", got)
+	}
+}
+
+func TestFigureLedgerCentsRequireRowCurrency(t *testing.T) {
+	var l figureLedger
+	l.add(FigureSourceDataAgent, "1,980,000 cents, in the stored currency USD")
+	h := DisplayHint{
+		Columns: []DisplayColumn{{Name: "code", Unit: "currency_code"}, {Name: "total", Unit: "cents"}, {Name: "other_cents", Unit: "number"}},
+		Rows: []any{
+			map[string]any{"total": 1980000, "code": "USD", "other_cents": 99999},
+			map[string]any{"total": "5500", "code": "CAD"},
+			map[string]any{"total": 8200, "code": nil},
+		},
+	}
+	l.addMoney([]DisplayHint{h})
+	got := figureTexts(l.attribute("19,800.00 USD. CAD 55. CAD 19800. USD 55. USD 82. USD 999.99. USD 1980000."))
+	want := map[string]string{"USD 19,800.00": FigureSourceDataAgent, "CAD 55": FigureSourceDataAgent, "CAD 19800": "", "USD 55": "", "USD 82": "", "USD 999.99": "", "USD 1980000": ""}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("money sources: %v", got)
+	}
+}
+
+func TestFigureLedgerSkipsCalendarRanges(t *testing.T) {
+	var l figureLedger
+	got := l.attribute("19–25 December 2026 (December 19–25, 2026): USD 13,700 for 19 invoices.")
+	if len(got) != 2 || got[0].Text != "USD 13,700" || got[1].Text != "19" {
+		t.Fatal(got)
 	}
 }

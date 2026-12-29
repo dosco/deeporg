@@ -982,10 +982,8 @@ if (await exists(path.join(publicRoot, 'index.html'))) {
     failures.push('Could not read the accounts in examples/saas-ops/seed/app.js');
   } else {
     const top = accounts.slice(0, 3);
-    const total = accounts.reduce((sum, row) => sum + row.dollars, 0);
-    const share = Math.round(top.reduce((sum, row) => sum + row.dollars, 0) / total * 100);
     const ranked = top.map(row => `${row.name} pays $${row.dollars.toLocaleString('en-US')}`);
-    if (!tour.includes(`${ranked[0]}, ${ranked[1]} and ${ranked[2]}. Together they bring in ${share}% of monthly revenue.`)) {
+    if (!tour.includes(`${ranked[0]}, ${ranked[1]} and ${ranked[2]}. The chart shows monthly recurring revenue in US dollars.`)) {
       failures.push('Refresh the tour chart and its description to match the top three SaaS demo accounts');
     }
   }

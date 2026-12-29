@@ -68,9 +68,11 @@ func (r leadNamesRuntime) UsageInstructions() string {
 }
 
 // leadResultPolicy is Ax's result policy for one of the lead's functions. A
-// data agent's answer is prose that has to be read.
+// delegated answer needs inspection. A context lookup must also return
+// control before the lead finishes, so a report can use the resolved bounds
+// in its delegated question even when the first block called final().
 func leadResultPolicy(function string) string {
-	if function == toolAskGraphJin || strings.HasPrefix(function, "mcp_") {
+	if function == toolAskGraphJin || function == toolResolvePeriod || function == toolOrganization || strings.HasPrefix(function, "mcp_") {
 		return "inspect"
 	}
 	return "data"

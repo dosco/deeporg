@@ -24,6 +24,7 @@ var threads = []ddl.TableBuilder{
 	ddl.Table("messages").
 		Column("id", textID).
 		Column("thread_id", ddl.Text().NotNull().MySQLVarchar(191)).
+		Column("label_scope", ddl.Varchar(64).NotNull().Default("")).
 		Column("seq", ddl.Bigint().NotNull()).
 		Column("role", ddl.Text().NotNull().MySQLVarchar(32)).
 		Column("content", emptyLongText).
@@ -39,6 +40,7 @@ var threads = []ddl.TableBuilder{
 	ddl.Table("runs").
 		Column("id", textID).
 		Column("thread_id", ddl.Text().NotNull().MySQLVarchar(191)).
+		Column("label_scope", ddl.Varchar(64).NotNull().Default("")).
 		Column("status", ddl.Text().NotNull().MySQLVarchar(32).Default("running")).
 		Column("lease_until_ms", ddl.Bigint().NotNull().Default(0)).
 		Column("replica", emptyText191).

@@ -169,7 +169,12 @@ export function NotificationItem({ queued, item, onOpen, onToggleSeen, onDecided
           </time>
         </div>
         {item.workspace_name && <p className="text-xs text-muted-foreground">{item.workspace_name}</p>}
-        {item.body && <p className="line-clamp-3 whitespace-pre-wrap break-words text-sm leading-6 text-muted-foreground">{item.body}</p>}
+        {item.body && (
+          <p className={cn(
+            "break-words text-sm leading-6 text-muted-foreground",
+            item.kind === "routine_answer" ? "line-clamp-6 sm:line-clamp-3" : "line-clamp-3 whitespace-pre-wrap",
+          )}>{item.body}</p>
+        )}
         {waiting && <PendingApproval account={item.workspace_id} approvalID={item.ref_id} onDecided={onDecided} />}
         <div className="-ml-2 flex flex-wrap items-center gap-1 text-xs">
           {item.link && (
