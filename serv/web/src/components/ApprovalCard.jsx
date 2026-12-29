@@ -1,3 +1,4 @@
+import { DocumentApproval } from "./DocumentApproval";
 import React from "react";
 import { Check, X } from "@/components/icons";
 import { cn } from "@/lib/utils";
@@ -41,6 +42,8 @@ export function ApprovalCard({ approval, account, onDecided, onDecision }) {
 
   const pending = state.status === "pending";
   const preview = approval.preview || {};
+  if (preview.kind==="document") return <DocumentApproval key={JSON.stringify([account,approval.id,approval.hash])}
+    approval={approval} account={account} decide={decide} deciding={deciding} state={state} />;
   const external = preview.kind === "mcp";
   const identity = { installation: "Shared across all accounts", account: "Shared in this account", personal: "Your own connection" }[preview.connection];
   const sample = Array.isArray(preview.sample) ? preview.sample.slice(0, 3) : [];

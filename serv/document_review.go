@@ -168,6 +168,9 @@ func reportReceipt(ref gjagent.DocumentRef, id string) gjagent.Response {
 }
 
 func (s *graphjinService) quietReport(ctx context.Context, report *scheduledDocumentReport, resp gjagent.Response) bool {
+	if report != nil && resp.Document != nil && boolMapValue(mapFromAny(resp.Evidence), "unchanged") {
+		return true
+	}
 	if report == nil || report.Rule == nil || resp.Document == nil {
 		return false
 	}

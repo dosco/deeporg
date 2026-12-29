@@ -95,9 +95,12 @@ func (s *graphjinService) appendSharedDocuments(ctx context.Context, ns string, 
 // Only called after resolving an authorized head. A revision's title and prose
 // require the same current grants as its frozen rows.
 func (s *graphjinService) decodeDocumentBody(ctx context.Context, row map[string]any) (documentView, error) {
-	var v documentView
-	if json.Unmarshal([]byte(stringMapValue(row, "body")), &v.Document) != nil ||
-		documentRevisionKey(v.Document.ID, v.Document.Revision) != stringMapValue(row, "id") ||
+	var stored storedDocumentRevision
+	if json.Unmarshal([]byte(stringMapValue(row, "body")), &stored) != nil {
+		return documentView{}, errDocumentAccess
+	}
+	v := documentView{Document: stored.WorkDocument, maintenance: stored.Maintenance, checkpoint: stored.Checkpoint}
+	if documentRevisionKey(v.Document.ID, v.Document.Revision) != stringMapValue(row, "id") ||
 		json.Unmarshal([]byte(stringMapValue(row, "evidence")), &v.evidence) != nil ||
 		!s.checkDocumentEvidence(ctx, v.Document, v.evidence) {
 		return documentView{}, errDocumentAccess
@@ -193,6 +196,9 @@ func (s *graphjinService) loadDocument(ctx context.Context, ns string, ref gjage
 	if v.Origin.Author == "" {
 		v.Origin.Author = a.owner
 	}
+	if a.Role == docOwner {
+		v.Origin.Checkpoint, v.Origin.Maintenance = v.checkpoint, v.maintenance
+	}
 	if a.Role != docOwner {
 		owner := s.ownerContext(ctx, a.owner, accountRoleUser, workAccountID(ctx))
 		if !s.documentShareAllowed(owner, ctx, ns, v, false) {
@@ -238,7 +244,10 @@ func (s *graphjinService) commitDocument(ctx context.Context, ns string, v docum
 		return errDocumentAccess
 	}
 	encodedDeps := jsonText(deps)
-	body, err := json.Marshal(d)
+	if v.checkpoint == nil {
+		v.checkpoint = definitionCheckpoint(gjagent.WorkDocument{}, d, "manual")
+	}
+	body, err := json.Marshal(storedDocumentRevision{WorkDocument: d, Maintenance: v.maintenance, Checkpoint: v.checkpoint})
 	if err != nil {
 		return err
 	}
@@ -299,6 +308,9 @@ func (s *graphjinService) storeDocumentCapture(ctx context.Context, v documentVi
 	}
 	v.Capture = id
 	v.Snapshot.Mode = "frozen"
+	if v.Snapshot.Checkpoint == nil {
+		v.Snapshot.Checkpoint = dataCheckpoint("manual", v)
+	}
 	body, err := json.Marshal(v.Snapshot)
 	if err != nil {
 		return documentView{}, err
@@ -328,6 +340,7 @@ func (s *graphjinService) openCapture(ctx context.Context, v documentView, id st
 		v.Snapshot.Digest = ""
 		v.Snapshot.Review = nil
 		v.Snapshot.Window = nil
+		v.Snapshot.Checkpoint = nil
 	}
 	return v, nil
 }

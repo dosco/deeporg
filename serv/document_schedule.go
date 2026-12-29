@@ -95,6 +95,9 @@ func (t *documentTools) reportScheduleTool(ctx context.Context, req gjagent.Docu
 		reply.Value = map[string]any{"title": v.Document.Title, "revision": ref.Revision, "recent_saved_reports": captures, "schedules": schedules}
 		return reply, nil
 	}
+	if req.Action != "pause" && !v.allowsRefresh(true) {
+		return reply, errDocumentAccess
+	}
 	if !s.threadsEnabled() || !s.nativeSystemRootAccess(ctx, watchesRootTable, systemActionInsert) || !s.documentAllowed(ctx, systemActionInsert) {
 		return reply, errDocumentAccess
 	}

@@ -52,7 +52,7 @@ func (s *graphjinService) scheduledDocument(ctx context.Context, report schedule
 		return documentView{}, errDocumentAccess
 	}
 	v, err := s.loadDocument(ctx, s.reviewNamespace(ctx), report.DocumentRef)
-	if err != nil || v.Access.Role != docOwner || v.Head != report.Revision {
+	if err != nil || v.Access.Role != docOwner || v.Head != report.Revision || !v.allowsRefresh(true) {
 		return documentView{}, errDocumentAccess
 	}
 	if report.Rule != nil && !report.Rule.valid(v.Document) {
@@ -146,21 +146,37 @@ func (r documentReportRunner) Run(ctx context.Context, req gjagent.Request) (gja
 			}
 		}
 		live.Snapshot.Review = rule.check(v, live)
-		usage = r.investigate(ctx, v, live, live.Snapshot.Review, id)
+		if rule.Investigate && live.Snapshot.Review.Outcome == "matched" {
+			last, e := r.s.matchingCheckpoint(ctx, v, live)
+			if e != nil {
+				return empty, errDocumentRead
+			}
+			if last.Capture != "" && last.Snapshot.Review.Finding != "" {
+				live.Snapshot.Review.Finding = last.Snapshot.Review.Finding
+			} else {
+				usage = r.investigate(ctx, v, live, live.Snapshot.Review, id)
+			}
+		}
 	}
 	// The document journal commits the capture and checkpoint in one
 	// transaction under the run lease. Only the reference enters the journal.
-	_, err = gjagent.CheckpointContext(ctx, documentCheckpoint, id, true, func(ctx context.Context) (string, error) {
+	receipt, err := gjagent.CheckpointContext(ctx, documentCheckpoint, id, true, func(ctx context.Context) (string, error) {
 		if _, ok := r.current(ctx); !ok {
 			return "", errDocumentAccess
 		}
-		_, err := r.s.commitReport(ctx, ns, v, live, id)
-		return id, err
+		live.Snapshot.Checkpoint = dataCheckpoint("schedule", live)
+		saved, err := r.s.commitReport(ctx, ns, v, live, id)
+		return saved.Capture, err
 	})
 	if err != nil {
 		return empty, errDocumentRead
 	}
-	done := reportReceipt(r.report.DocumentRef, id)
+	done := reportReceipt(r.report.DocumentRef, receipt)
+	if receipt != id {
+		done.Evidence = map[string]any{"document_capture": receipt, "unchanged": true}
+		done.Answer = "The scheduled report is unchanged. The previous checkpoint still applies."
+		return done, nil
+	}
 	done.Usage = usage
 	return done, r.deliverCopies(ctx, template)
 }

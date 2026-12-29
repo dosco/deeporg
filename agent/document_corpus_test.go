@@ -287,12 +287,15 @@ func documentCases() []documentCase {
 			goal: DocumentGoal{Document: sales, Available: filtered, Defaults: defaults, Instruction: `Append a "Region" dropdown with East and West in that order, starting on East. Make both existing daily sales views respond to it in place. Preserve their titles, axes and fields. Change nothing else.`},
 			want: DocumentPatch{Put: []DocumentBlock{region, filteredLine, filteredTable}},
 		},
-	}, slices.Concat(spreadsheetCases(), formCases(), collaborationCases(), realtimeCases(), conversationCases(), investigationCases(), rollingCases())...)
+	}, slices.Concat(spreadsheetCases(), formCases(), collaborationCases(), realtimeCases(), conversationCases(), investigationCases(), rollingCases(), maintenanceCases())...)
 }
 
 // Compare all bindings and content. Only new IDs are interchangeable.
 // The compiler prunes unreferenced definitions on each revision.
 func (c documentCase) check(got WorkDocument) error {
+	if err := c.goal.Maintenance.CheckEdit(c.goal.Document, got); err != nil {
+		return err
+	}
 	want, err := c.goal.Document.Apply(c.want, c.goal.Available)
 	if err != nil {
 		return fmt.Errorf("invalid oracle: %w", err)

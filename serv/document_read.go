@@ -30,6 +30,7 @@ type documentResult struct {
 	AtLimit bool                         `json:"at_limit,omitempty"`
 }
 type documentSnapshot struct {
+	Checkpoint  *documentCheckpointInfo        `json:"checkpoint,omitempty"`
 	Window      *reportWindow                  `json:"window,omitempty"`
 	Review      *reportReview                  `json:"review,omitempty"`
 	Sheets      map[string]gjagent.SheetResult `json:"sheets,omitempty"`
@@ -44,13 +45,17 @@ type documentSnapshot struct {
 	Digest      string                         `json:"digest"`
 }
 type documentOrigin struct {
-	Author    string `json:"author"`
-	CreatedAt string `json:"created_at"`
-	Thread    string `json:"thread,omitempty"`
-	Run       string `json:"run,omitempty"`
+	Checkpoint  *documentCheckpointInfo      `json:"checkpoint,omitempty"`
+	Maintenance *gjagent.DocumentMaintenance `json:"maintenance,omitempty"`
+	Author      string                       `json:"author"`
+	CreatedAt   string                       `json:"created_at"`
+	Thread      string                       `json:"thread,omitempty"`
+	Run         string                       `json:"run,omitempty"`
 }
 
 type documentView struct {
+	maintenance  *gjagent.DocumentMaintenance
+	checkpoint   *documentCheckpointInfo
 	Changes      []documentChange `json:"changes,omitempty"`
 	Access       documentAccess   `json:"access"`
 	dependencies []core.AuditFragment

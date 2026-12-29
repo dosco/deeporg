@@ -82,20 +82,17 @@ func (s *graphjinService) rollingReport(ctx context.Context, ns string, template
 	before, after := views[0], views[1]
 	before.Capture = baseline
 	before.Access, after.Access = template.Access, template.Access
+	before.maintenance, after.maintenance = template.maintenance, template.maintenance
+	before.Snapshot.Checkpoint = dataCheckpoint("baseline", before)
 	after.Origin = template.Origin
 	// An adjacent run usually captured the baseline already. Recheck both
 	// windows in the same transaction so late corrections remain visible.
 	// Only inspect the newest point, never search or load the full history.
-	rows, err := s.internalStoreRows(ctx, s.storeQuery("document_captures", "id revision").
-		Where(gql.Eq("document_id", before.Document.ID)).OrderBy(gql.Desc("created_at"), gql.Desc("id")).Limit(1))
+	last, err := s.latestDocumentCapture(ctx, before)
 	if err != nil {
 		return empty, empty, err
 	}
-	if len(rows) == 1 && int64MapValue(rows[0], "revision") == before.Document.Revision {
-		last, err := s.openCapture(ctx, before, stringMapValue(rows[0], "id"))
-		if err != nil {
-			return empty, empty, err
-		}
+	if last.Capture != "" {
 		if w := last.Snapshot.Window; w != nil && w.Rolling == name && w.Zone == clock.Reporting.Zone {
 			data := last.Snapshot
 			data.Window = nil
@@ -147,6 +144,16 @@ func (s *graphjinService) commitReport(ctx context.Context, ns string, before, a
 			a, head, err := s.documentAccessFor(ctx, ns, ref.ID)
 			if err != nil || head != ref.Revision || a.Role != docOwner {
 				return errDocumentAccess
+			}
+		}
+		if point := after.Snapshot.Checkpoint; point != nil && (point.Source == "chat" || point.Source == "schedule") {
+			last, e := s.matchingCheckpoint(ctx, before, after)
+			if e != nil {
+				return e
+			}
+			if last.Capture != "" {
+				saved = last
+				return nil
 			}
 		}
 		if after.Snapshot.Window != nil && before.Snapshot.Mode != "frozen" {

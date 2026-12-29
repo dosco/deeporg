@@ -13,7 +13,7 @@ import (
 )
 
 func TestScheduledDocumentReport(t *testing.T) {
-	for _, test := range []string{"rolling", "fresh", "journal", "matched", "quiet", "investigate", "unavailable", "edited", "revoked", "paused", "rescheduled", "resumed", "reenrolled"} {
+	for _, test := range []string{"unchanged", "policy", "rolling", "fresh", "journal", "matched", "quiet", "investigate", "unavailable", "edited", "revoked", "paused", "rescheduled", "resumed", "reenrolled"} {
 		t.Run(test, func(t *testing.T) {
 			f := newShareFixture(t)
 			s := f.svc
@@ -28,6 +28,18 @@ func TestScheduledDocumentReport(t *testing.T) {
 				t.Fatal(err)
 			}
 			v := out.(documentView)
+			if test == "unchanged" || test == "policy" {
+				db.SetMaxOpenConns(1)
+				p := &gjagent.DocumentMaintenance{Purpose: "Weekly report", Edits: "disabled", Refresh: "scheduled", Checkpoints: "on_change"}
+				if _, e := s.documentCommand(ctx, "", documentCommand{Action: "maintenance", DocumentRef: v.Document.DocumentRef, Maintenance: p}); e != nil {
+					t.Fatal(e)
+				}
+				current, e := s.documentCommand(ctx, "", documentCommand{Action: "live", DocumentRef: gjagent.DocumentRef{ID: v.Document.ID}})
+				if e != nil {
+					t.Fatal(e)
+				}
+				v = current.(documentView)
+			}
 			ref := v.Document.DocumentRef
 			pin, err := s.captureDocument(ctx, v, v.Snapshot.Digest)
 			if err != nil {
@@ -123,6 +135,9 @@ func TestScheduledDocumentReport(t *testing.T) {
 			switch test {
 			case "rolling":
 				_, err = db.Exec(`INSERT INTO orders (id,status,updated_at) VALUES (1,'held','2026-05-25'),(2,'open','2026-05-31'),(3,'open','2026-06-01'),(4,'open','2026-06-08')`)
+			case "policy":
+				p := &gjagent.DocumentMaintenance{Purpose: "Weekly report", Edits: "disabled", Refresh: "manual", Checkpoints: "on_change"}
+				_, err = s.documentCommand(ctx, "", documentCommand{Action: "maintenance", DocumentRef: ref, Maintenance: p})
 			case "edited":
 				_, err = s.documentCommand(ctx, "", documentCommand{Action: "edit", DocumentRef: ref, Patch: &gjagent.DocumentPatch{Title: "New orders"}})
 			case "revoked":
@@ -152,7 +167,7 @@ func TestScheduledDocumentReport(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if test == "journal" || test == "investigate" || test == "rolling" {
+			if test == "journal" || test == "investigate" || test == "rolling" || test == "unchanged" {
 				// Drive the already-claimed job locally, with the durable thread
 				// path enabled but no Redis worker or model.
 				s.dispatch = &taskDispatch{background: &taskqueue.Queue{}}
@@ -170,13 +185,22 @@ func TestScheduledDocumentReport(t *testing.T) {
 				}
 				return n
 			}
-			if test == "edited" || test == "revoked" {
+			if test == "unchanged" {
+				messages, e := s.threadMessages(ctx, stringMapValue(row, "routine_thread_id"))
+				var resp gjagent.Response
+				if e != nil || count() != 1 || len(messages) != 2 || json.Unmarshal([]byte(jsonMapString(messages[1], "response")), &resp) != nil ||
+					!s.quietReport(ctx, &report, resp) || stringMapValue(mapFromAny(resp.Evidence), "document_capture") != pin.Capture {
+					t.Fatal("unchanged report", e, count(), resp)
+				}
+				return
+			}
+			if test == "edited" || test == "revoked" || test == "policy" {
 				w, e := s.internalWatchStoreRow(t.Context(), id)
 				if e != nil || watchRowRunnable(w) {
 					t.Fatalf("stale watch still active: %v, %v", w, e)
 				}
 			}
-			if test == "edited" && toggle(true) == nil {
+			if (test == "edited" || test == "policy") && toggle(true) == nil {
 				t.Fatal("resumed a stale report")
 			}
 			if test != "fresh" && test != "journal" && test != "resumed" && report.Rule == nil {

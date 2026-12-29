@@ -749,6 +749,12 @@ func (s *graphjinService) decideApproval(ctx context.Context, id, decision, expe
 	if strings.HasPrefix(id, documentApprovalPrefix) && (!s.approvalsEnabled() || isAgentCaller(ctx) || !s.nativeSystemRootAccess(ctx, approvalsRootTable, systemActionUpdate)) {
 		return nil, errApprovalNotFound
 	}
+	if strings.HasPrefix(id, maintenanceApprovalPrefix) {
+		if decision == "reject" {
+			return s.settleApproval(ctx, id, approvalStatusRejected, "", "")
+		}
+		return s.decideDocumentEdit(ctx, row)
+	}
 	if decision == "reject" {
 		settled, err := s.settleApproval(ctx, id, approvalStatusRejected, "", "")
 		if err == nil {
@@ -1151,9 +1157,13 @@ func approvalStatus(row map[string]any, now time.Time) string {
 }
 
 func approvalAPIRow(row map[string]any, now time.Time) map[string]any {
+	var variables any
+	if !strings.HasPrefix(stringMapValue(row, "id"), maintenanceApprovalPrefix) {
+		variables = parseJSONValue(stringMapValue(row, "variables_json"))
+	}
 	return configApprovalAPIView(row, map[string]any{
 		"id": row["id"], "thread_id": row["thread_id"], "run_id": row["run_id"],
-		"query": row["query"], "variables": parseJSONValue(stringMapValue(row, "variables_json")), "namespace": row["namespace"],
+		"query": row["query"], "variables": variables, "namespace": row["namespace"],
 		"summary": parseJSONValue(stringMapValue(row, "summary_json")), "preview": parseJSONValue(stringMapValue(row, "preview_json")),
 		"hash": row["hash"], "status": approvalStatus(row, now),
 		"result": parseJSONValue(stringMapValue(row, "result_json")), "error": row["error"],

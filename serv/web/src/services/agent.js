@@ -435,8 +435,9 @@ export async function listDecisionMemory(kind, account) {
   return (data.gj_review || []).filter((row) => row.kind === kind);
 }
 
-export function requestDocument(command, signal) {
+export function requestDocument(command, signal, account) {
   return fetchJSON("/api/v1/agent/documents", command ? {
+    account,
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(command),

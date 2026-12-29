@@ -14,6 +14,10 @@ import (
 )
 
 type documentCommand struct {
+	Maintenance *gjagent.DocumentMaintenance `json:"maintenance,omitempty"`
+	Label       string                       `json:"label,omitempty"`
+	ApprovalID  string                       `json:"approval_id,omitempty"`
+
 	BeforeCapture   string                     `json:"before_capture,omitempty"`
 	AfterCapture    string                     `json:"after_capture,omitempty"`
 	RestoreRevision int64                      `json:"restore_revision,omitempty"`
@@ -36,6 +40,12 @@ type documentCommand struct {
 }
 
 func (s *graphjinService) documentCommand(ctx context.Context, ns string, c documentCommand) (any, error) {
+	if (c.Maintenance != nil) != (c.Action == "maintenance") || (c.ApprovalID != "") != (c.Action == "proposal") {
+		return nil, errDocumentAccess
+	}
+	if c.Label != "" && (c.Action != "capture" || len(c.Label) > 160 || strings.TrimSpace(c.Label) == "") {
+		return nil, errDocumentAccess
+	}
 	if (c.BeforeCapture != "" || c.AfterCapture != "") && (c.Action != "history" || c.BeforeCapture != "" && c.AfterCapture != "") {
 		return nil, errDocumentAccess
 	}
@@ -91,11 +101,18 @@ func (s *graphjinService) documentCommand(ctx context.Context, ns string, c docu
 		}
 	}
 	switch c.Action {
+	case "maintenance":
+		return s.setDocumentMaintenance(ctx, ns, v, c)
+	case "proposal":
+		return s.documentProposalPreview(ctx, ns, v, c)
 	case "cursor", "status":
 		return documentStatus{Head: v.Head, Access: v.Access}, nil
 	case "page":
 		return s.nextDocumentPage(ctx, ns, v, c)
 	case "create", "edit":
+		if isAgentCaller(ctx) {
+			return nil, errDocumentAccess
+		}
 		action := systemActionUpdate
 		if c.Action == "create" {
 			if c.ID != "" {
@@ -138,7 +155,16 @@ func (s *graphjinService) documentCommand(ctx context.Context, ns string, c docu
 		}
 		canSchedule := v.Document.Revision == v.Head && s.watchesEnabled() && s.threadsEnabled() &&
 			s.nativeSystemRootAccess(ctx, watchesRootTable, systemActionInsert) && s.nativeSystemRootAccess(ctx, watchesRootTable, systemActionRead) && s.documentAllowed(ctx, systemActionInsert)
-		result := map[string]any{"head": v.Head, "captures": reports, "dated_metrics": metrics, "has_older": older, "has_newer": newer, "can_schedule": canSchedule}
+		result := map[string]any{
+			"head": v.Head, "captures": reports, "has_older": older, "has_newer": newer,
+			"can_schedule": canSchedule && v.allowsRefresh(true), "can_review_edits": s.canReviewMaintenance(ctx),
+		}
+		if len(metrics) > 0 {
+			result["dated_metrics"] = metrics
+		}
+		if v.maintenance != nil {
+			result["maintenance"] = v.maintenance
+		}
 		if canSchedule && c.Capture != "" {
 			state, err := s.reportSchedule(ctx, v.Document.DocumentRef, c.Capture)
 			if err != nil {
@@ -166,6 +192,9 @@ func (s *graphjinService) documentCommand(ctx context.Context, ns string, c docu
 		}
 		return s.openCapture(ctx, v, c.Capture)
 	case "live", "change", "capture":
+		if c.Action == "capture" && isAgentCaller(ctx) {
+			return nil, errDocumentAccess
+		}
 		if c.Action != "live" && c.Revision <= 0 {
 			return nil, errDocumentConflict
 		}
@@ -187,6 +216,9 @@ func (s *graphjinService) documentCommand(ctx context.Context, ns string, c docu
 		live.Head = v.Head
 		live.Origin = v.Origin
 		if c.Action == "capture" {
+			if c.Label != "" {
+				live.Snapshot.Checkpoint = &documentCheckpointInfo{Kind: "decision", Source: "owner", Label: strings.TrimSpace(c.Label)}
+			}
 			return s.captureDocument(ctx, live, c.Digest)
 		}
 		return live, nil
@@ -224,7 +256,7 @@ func (s1 *HttpService) AgentDocuments(ah auth.HandlerFunc, ns *string) http.Hand
 				fail(400, "Invalid document request")
 				return
 			}
-			if (cmd.Action == "cursor" || cmd.Action == "collaborate" || cmd.Action == "submit" || cmd.Action == "rolling" || cmd.Action == "restore" || cmd.Action == "edit" || cmd.Sharing != nil) && !consoleSameOrigin(r) {
+			if (cmd.Action == "cursor" || cmd.Action == "collaborate" || cmd.Action == "submit" || cmd.Action == "rolling" || cmd.Action == "maintenance" || cmd.Action == "restore" || cmd.Action == "edit" || cmd.Sharing != nil) && !consoleSameOrigin(r) {
 				fail(403, errDocumentAccess.Error())
 				return
 			}

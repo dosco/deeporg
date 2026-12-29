@@ -556,3 +556,48 @@ it("seeks across history pages while keeping a pinned report and a bounded menu"
   ]);
   expect(commands.every(c=>["history","frozen"].includes(c.action))).toBe(true);
 });
+
+it("saves an owner policy on the current head and names an explicit checkpoint", async () => {
+  const user = userEvent.setup();
+  let head = 2, maintenance;
+  const requests = [];
+  vi.stubGlobal("fetch",vi.fn(async (_,options) => {
+    const command = JSON.parse(options.body);
+    requests.push(command);
+    if (command.action==="history") return Response.json({head,captures:[],maintenance,can_review_edits:true});
+    if (command.action==="maintenance") {
+      head++;
+      maintenance=command.maintenance;
+    }
+    const current = view(499,command.action==="capture");
+    current.document = {...doc,revision:head};
+    current.head=head;
+    if (command.label) current.snapshot.checkpoint={kind:"decision",source:"owner",label:command.label};
+    return Response.json(current);
+  }));
+  render(<DocumentSheet target={target} writable onClose={vi.fn()} />);
+  await user.click(await screen.findByText("Agent maintenance"));
+  expect(screen.getByText("Save maintenance policy")).toBeDisabled();
+  await user.type(screen.getByLabelText("What should the agent maintain?"),"Weekly sales");
+  await user.selectOptions(screen.getByLabelText("Refresh reports"),"scheduled");
+  await user.click(screen.getByLabelText("markdown · intro"));
+  await user.click(screen.getByText("Save maintenance policy"));
+  await waitFor(()=>expect(requests).toContainEqual({...target,action:"maintenance",maintenance:{
+    purpose:"Weekly sales", refresh:"scheduled", edits:"review",checkpoints:"on_change",protected:["intro"],
+  }}));
+  await waitFor(()=>expect(screen.getByText("Save report")).toBeEnabled());
+  await user.type(screen.getByLabelText("Checkpoint label"),"Board decision");
+  await user.click(screen.getByText("Save report"));
+  expect(await screen.findByText("Board decision · owner")).toBeVisible();
+  expect(requests.find(r=>r.action==="capture")).toMatchObject({revision:3,digest:"reviewed",label:"Board decision"});
+  expect(screen.queryByText("Agent maintenance")).toBeNull();
+});
+
+it("hides the maintenance policy from a shared editor", async () => {
+  vi.stubGlobal("fetch",vi.fn(async (_,options) => Response.json(JSON.parse(options.body).action==="history"
+    ? {head:2,captures:[]} : {...view(499),access:{role:"editor"}})));
+  render(<DocumentSheet target={target} writable onClose={vi.fn()} />);
+  expect(await screen.findByText("499")).toBeVisible();
+  expect(screen.queryByText("Agent maintenance")).toBeNull();
+  expect(screen.queryByLabelText("Checkpoint label")).toBeNull();
+});

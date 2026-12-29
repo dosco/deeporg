@@ -201,6 +201,9 @@ func (t *documentTools) runDocumentTool(ctx context.Context, req gjagent.Documen
 		}
 		reply.Ref = &v.Document.DocumentRef
 		reply.Value = map[string]any{"id": v.Document.ID, "revision": v.Document.Revision, "title": v.Document.Title, "access": v.Access.Role, "blocks": blocks, "period": v.Document.Period}
+		if p := v.maintenance; p != nil && v.Access.Role == docOwner {
+			reply.Value.(map[string]any)["maintenance"] = map[string]any{"edits": p.Edits, "refresh": p.Refresh, "protected": p.Protected, "checkpoints": p.Checkpoints}
+		}
 		return reply, nil
 	case "create_document", "edit_document":
 	default:
@@ -220,6 +223,9 @@ func (t *documentTools) runDocumentTool(ctx context.Context, req gjagent.Documen
 		if err != nil || !base.Access.editable() || req.Revision <= 0 {
 			return reply, errDocumentAccess
 		}
+		if err := s.checkAgentEdit(ctx, base, req.Selected); err != nil {
+			return reply, err
+		}
 		if p := req.Selection; p != nil && (p.DocumentRef != req.DocumentRef || p.Block != req.Selected || !p.Edit || p.Binding != s.documentChatBinding(ctx, t.ns, *p, base.Access.Grant)) {
 			return reply, errDocumentAccess
 		}
@@ -228,6 +234,13 @@ func (t *documentTools) runDocumentTool(ctx context.Context, req gjagent.Documen
 		g := gjagent.DocumentGoal{Selection: req.Selection, Instruction: req.Instruction, Selected: req.Selected, Defaults: map[string]map[string]any{}}
 		if action == systemActionUpdate {
 			g.Document = base.Document
+			if base.maintenance != nil {
+				policy := *base.maintenance
+				if base.Access.Role != docOwner {
+					policy.Purpose = ""
+				}
+				g.Maintenance = &policy
+			}
 		} else {
 			g.Document.ID = taskRandomHex()
 		}
@@ -285,7 +298,18 @@ func (t *documentTools) runDocumentTool(ctx context.Context, req gjagent.Documen
 		v := documentView{Document: draft.Document, evidence: draft.Evidence}
 		var prepareErr error
 		if action == systemActionUpdate {
-			v, prepareErr = s.prepareDocumentEdit(ctx, t.ns, base, draft.Document)
+			v, prepareErr = s.prepareDocumentChange(ctx, t.ns, base, draft.Document, true)
+			if prepareErr == nil && v.maintenance != nil && v.maintenance.Edits == "review" {
+				a, err := s.proposeDocumentEdit(ctx, t.ns, base, v)
+				if err != nil {
+					return reply, err
+				}
+				reply.Approval, reply.Ref = a, &base.Document.DocumentRef
+				reply.Value = map[string]any{"status": "pending", "saved": false, "revision": base.Document.Revision}
+				return reply, nil
+			}
+		} else {
+			v.checkpoint = definitionCheckpoint(base.Document, draft.Document, "agent")
 		}
 		ref, err = gjagent.CheckpointContext(ctx, documentCheckpoint, draft.Document, true, func(ctx context.Context) (gjagent.DocumentRef, error) {
 			if prepareErr != nil {

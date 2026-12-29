@@ -482,7 +482,7 @@ func (l *Lead) Run(ctx context.Context, req Request) (Response, error) {
 			instructions += " The attachment compares two verified frozen reports. State the baseline, comparison and signed difference from change. Distinguish differences in dates, units and filters. For different documents the arithmetic does not imply matching business definitions. Do not claim causation without independent evidence. Label any additional lookup as current data. Never extrapolate from partial rows or treat an error as a zero."
 		}
 		if p.Edit {
-			instructions += " The only permitted edit is to this selection. For an explicit edit call edit_document({instruction: inputs.instruction}) once. Resolve references to earlier turns in the instruction when necessary. Never claim success without a saved receipt. Do not edit for a question."
+			instructions += " The only permitted edit is to this selection. For an explicit edit call edit_document({instruction: inputs.instruction}) once. Resolve references to earlier turns in the instruction when necessary. If pending, the owner must approve before saving. Never claim success without a saved receipt. Do not edit for a question."
 		} else {
 			instructions += " This turn is for discussion only. Explain or suggest wording without changing anything. To apply a change the person can choose Edit in chat."
 		}
@@ -989,6 +989,11 @@ func (r *leadRun) delegatedApproval() *Approval {
 	r.mu.Lock()
 	pending := r.connectorApproval
 	r.mu.Unlock()
+	r.docMu.Lock()
+	if r.docSave != nil && r.docSave.approval != nil {
+		pending = r.docSave.approval
+	}
+	r.docMu.Unlock()
 	if pending != nil {
 		return pending
 	}
@@ -1645,6 +1650,14 @@ func (r *leadRun) finish(resp Response, usage any) Response {
 	if r.docSchedule != nil && resp.Status == StatusAnswered {
 		resp.ReportSchedule = r.docSchedule
 		resp.Answer = "Review the proposed schedule and recipients before confirming. Nothing has changed yet."
+	}
+	if r.docSave != nil && r.docSave.approval != nil {
+		resp.Approval, resp.Status, resp.ReportSchedule = r.docSave.approval, StatusNeedsApproval, nil
+		resp.Answer = "Review the proposed document edit. No revision has been saved."
+	} else if r.docSave != nil && capture != "" {
+		if receipt, ok := r.docSave.value.(map[string]any); ok && receipt["unchanged"] == true {
+			resp.Answer = "The report is unchanged. The previous checkpoint still applies."
+		}
 	}
 	usage = mergedUsage(usage, r.docUsage)
 	r.docMu.Unlock()

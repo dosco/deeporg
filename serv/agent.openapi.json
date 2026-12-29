@@ -988,6 +988,30 @@
         },
         "type": "object"
       },
+      "AgentDocumentCheckpoint": {
+        "additionalProperties": false,
+        "properties": {
+          "approval": {
+            "type": "string"
+          },
+          "blocks": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          },
+          "source": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
       "AgentDocumentCommand": {
         "additionalProperties": false,
         "properties": {
@@ -995,6 +1019,9 @@
             "type": "string"
           },
           "after_capture": {
+            "type": "string"
+          },
+          "approval_id": {
             "type": "string"
           },
           "before_capture": {
@@ -1023,6 +1050,12 @@
           },
           "inputs": {
             "type": "object"
+          },
+          "label": {
+            "type": "string"
+          },
+          "maintenance": {
+            "$ref": "#/components/schemas/AgentDocumentMaintenance"
           },
           "page": {
             "$ref": "#/components/schemas/AgentdocumentPage"
@@ -1137,6 +1170,31 @@
             "type": "array"
           },
           "type": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "AgentDocumentMaintenance": {
+        "additionalProperties": false,
+        "description": "DocumentMaintenance is supplied by the owner through the service.",
+        "properties": {
+          "checkpoints": {
+            "type": "string"
+          },
+          "edits": {
+            "type": "string"
+          },
+          "protected": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "purpose": {
+            "type": "string"
+          },
+          "refresh": {
             "type": "string"
           }
         },
@@ -3922,8 +3980,14 @@
           "author": {
             "type": "string"
           },
+          "checkpoint": {
+            "$ref": "#/components/schemas/AgentDocumentCheckpoint"
+          },
           "created_at": {
             "type": "string"
+          },
+          "maintenance": {
+            "$ref": "#/components/schemas/AgentDocumentMaintenance"
           },
           "run": {
             "type": "string"
@@ -3986,6 +4050,9 @@
               "type": "string"
             },
             "type": "object"
+          },
+          "checkpoint": {
+            "$ref": "#/components/schemas/AgentDocumentCheckpoint"
           },
           "digest": {
             "type": "string"
@@ -5147,7 +5214,7 @@
         ]
       },
       "post": {
-        "description": "Use compare with a saved capture for current data or supply compare with a second report reference for a frozen comparison. Use create with a patch and optional query definitions. Use edit with the current id and revision. Use live for a fresh read or change with an exact revision for a reactive read. Supply the period and typed inputs by filter variable name. Use capture with the reviewed revision, period, inputs and digest. To save a current comparison, supply its digest and the baseline capture instead of period and inputs. Read a report with frozen and its capture id. Use history for the head, up to 100 capture ids in descending order and dated_metrics. Check has_older and has_newer. For another page pass before_capture with the oldest returned id or after_capture with the newest. Owners use revision with an exact revision to inspect the saved definition without executing it. Owners use restore with revision set to the expected head and restore_revision set to the older definition to create a new revision with live results. Owners use rolling with a current saved capture and rolling set to yesterday, last_business_day, last_week, last_month, last_quarter, last_year, last_fiscal_quarter or last_fiscal_year to save the last two completed periods. Use snapshot.window.baseline as the first capture and the returned capture as the second in compare. Use submit with an exact revision, block, request_id and values in submission. Use page with source and cursor in page. Use subscribe with Accept text/event-stream for automatic updates. Use status to check the head and current grant. Owners use access for the recipient list, then share with sharing.version, recipient and mode (viewer, editor, or report with a capture). Use revoke with sharing.version and grant. Use collaborate with an id, revision and Accept text/event-stream to follow live edits. Its presence event contains the current head, a private session token and active cursors. Editors post cursor with session, revision and cursor.block plus start and end in Unicode code points or a spreadsheet cell. An empty block clears the position. Include session in live edits. Independent edits to blocks, note spans and sheet cells can rebase. Reload the revision after a conflict.",
+        "description": "Use compare with a saved capture for current data or supply compare with a second report reference for a frozen comparison. Use create with a patch and optional query definitions. Use edit with the current id and revision. Use live for a fresh read or change with an exact revision for a reactive read. Supply the period and typed inputs by filter variable name. Use capture with the reviewed revision, period, inputs and digest. To save a current comparison, supply its digest and the baseline capture instead of period and inputs. Read a report with frozen and its capture id. Owners use maintenance with the current revision, purpose, refresh (manual, chat or scheduled), edits (disabled, review or direct), checkpoints (always or on_change) and protected block IDs in maintenance. Use proposal with approval_id, id and revision to inspect a pending edit. Add an optional label to capture for a decision checkpoint. Use history for the head, up to 100 capture ids in descending order and dated_metrics. Check has_older and has_newer. For another page pass before_capture with the oldest returned id or after_capture with the newest. Owners use revision with an exact revision to inspect the saved definition without executing it. Owners use restore with revision set to the expected head and restore_revision set to the older definition to create a new revision with live results. Owners use rolling with a current saved capture and rolling set to yesterday, last_business_day, last_week, last_month, last_quarter, last_year, last_fiscal_quarter or last_fiscal_year to save the last two completed periods. Use snapshot.window.baseline as the first capture and the returned capture as the second in compare. Use submit with an exact revision, block, request_id and values in submission. Use page with source and cursor in page. Use subscribe with Accept text/event-stream for automatic updates. Use status to check the head and current grant. Owners use access for the recipient list, then share with sharing.version, recipient and mode (viewer, editor, or report with a capture). Use revoke with sharing.version and grant. Use collaborate with an id, revision and Accept text/event-stream to follow live edits. Its presence event contains the current head, a private session token and active cursors. Editors post cursor with session, revision and cursor.block plus start and end in Unicode code points or a spreadsheet cell. An empty block clears the position. Include session in live edits. Independent edits to blocks, note spans and sheet cells can rebase. Reload the revision after a conflict.",
         "operationId": "manageDocument",
         "requestBody": {
           "content": {
@@ -5182,6 +5249,10 @@
                     },
                     {
                       "properties": {
+                        "can_review_edits": {
+                          "description": "The owner can hold agent edits for approval",
+                          "type": "boolean"
+                        },
                         "can_schedule": {
                           "description": "The owner can schedule a report from the current revision",
                           "type": "boolean"
@@ -5193,14 +5264,60 @@
                           },
                           "type": "array"
                         },
+                        "dated_metrics": {
+                          "items": {
+                            "description": "Metric block ID",
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "has_newer": {
+                          "description": "More captures after this page",
+                          "type": "boolean"
+                        },
+                        "has_older": {
+                          "description": "More captures before this page",
+                          "type": "boolean"
+                        },
                         "head": {
                           "description": "Latest revision",
                           "type": "integer"
+                        },
+                        "maintenance": {
+                          "$ref": "#/components/schemas/AgentDocumentMaintenance"
+                        },
+                        "schedule": {
+                          "description": "Current schedule and recipients",
+                          "type": "object"
                         }
                       },
                       "required": [
                         "head",
                         "captures"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "properties": {
+                        "after": {
+                          "$ref": "#/components/schemas/AgentWorkDocument"
+                        },
+                        "before": {
+                          "$ref": "#/components/schemas/AgentWorkDocument"
+                        },
+                        "checkpoint": {
+                          "$ref": "#/components/schemas/AgentDocumentCheckpoint"
+                        },
+                        "hash": {
+                          "description": "Approval hash for these definitions",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "before",
+                        "after",
+                        "checkpoint",
+                        "hash"
                       ],
                       "type": "object"
                     }

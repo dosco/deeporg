@@ -3,6 +3,7 @@ package serv
 import (
 	"context"
 	"errors"
+	"fmt"
 
 	gjagent "github.com/dosco/graphjin/agent/v4"
 )
@@ -12,8 +13,12 @@ import (
 // Preview runs outside the store transaction. The commit compares both the
 // content revision and the audience version, including for journaled turns.
 func (s *graphjinService) prepareDocumentEdit(ctx context.Context, ns string, base documentView, draft gjagent.WorkDocument) (documentView, error) {
+	return s.prepareDocumentChange(ctx, ns, base, draft, false)
+}
+
+func (s *graphjinService) prepareDocumentChange(ctx context.Context, ns string, base documentView, draft gjagent.WorkDocument, agentEdit bool) (documentView, error) {
 	var empty documentView
-	if !base.Access.editable() || !s.documentAllowed(ctx, systemActionUpdate) {
+	if !base.Access.editable() || draft.ID != base.Document.ID || draft.Revision != base.Document.Revision+1 || !s.documentAllowed(ctx, systemActionUpdate) {
 		return empty, errDocumentAccess
 	}
 	head, err := s.loadDocument(ctx, ns, gjagent.DocumentRef{ID: base.Document.ID})
@@ -21,6 +26,10 @@ func (s *graphjinService) prepareDocumentEdit(ctx context.Context, ns string, ba
 		return empty, errDocumentAccess
 	}
 	if head.Head-base.Document.Revision > 32 || head.Head < base.Document.Revision {
+		return empty, errDocumentConflict
+	}
+	if agentEdit && (documentHash(base.maintenance) != documentHash(head.maintenance) ||
+		base.maintenance != nil && base.maintenance.Edits == "review" && (base.Document.Revision != head.Head || base.Access.version != head.Access.version)) {
 		return empty, errDocumentConflict
 	}
 	prev := base.Document
@@ -38,11 +47,21 @@ func (s *graphjinService) prepareDocumentEdit(ctx context.Context, ns string, ba
 		}
 		prev = next.Document
 	}
+	if agentEdit {
+		if err := head.maintenance.CheckEdit(head.Document, draft); err != nil {
+			return empty, errDocumentAccess
+		}
+	}
 	v, err := s.previewDocument(ctx, ns, draft, nil)
 	if err != nil {
 		return empty, err
 	}
 	v.Access, v.dependencies = head.Access, head.dependencies
+	v.maintenance = head.maintenance
+	v.checkpoint = definitionCheckpoint(head.Document, draft, "manual")
+	if agentEdit {
+		v.checkpoint.Source = "agent"
+	}
 	if v.Access.Role == docEditor {
 		// An editor cannot bind an owner to data the owner cannot access.
 		owner := s.ownerContext(ctx, v.Access.owner, accountRoleUser, workAccountID(ctx))
@@ -97,6 +116,9 @@ func (s *graphjinService) restoreDocument(ctx context.Context, ns string, head d
 		return empty, err
 	}
 	restored.Access, restored.dependencies = head.Access, head.dependencies
+	restored.maintenance = head.maintenance
+	restored.checkpoint = definitionCheckpoint(head.Document, restored.Document, "restore")
+	restored.checkpoint.Label = fmt.Sprintf("Restored revision %d", c.RestoreRevision)
 	if err := s.commitDocument(ctx, ns, restored); err != nil {
 		return empty, err
 	}

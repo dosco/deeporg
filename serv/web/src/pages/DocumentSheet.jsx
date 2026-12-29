@@ -8,6 +8,7 @@ import { scheduleDocumentReport, weekDays } from "../services/mission";
 import { requestDocument, watchDocument } from "../services/agent";
 import { LiveStatus, LiveNote, useLiveDocument } from "./DocumentLive";
 import { completedPeriods, DocumentComparison, OtherReport, ReportReview } from "./DocumentComparison";
+import { DocumentMaintenance, SaveCheckpoint } from "./DocumentMaintenance";
 import { DocumentSharing, accessLabel } from "./DocumentSharing";
 import { SelectNoteText } from "./DocumentSelection";
 import { DocumentAction, DocumentTable } from "./DocumentActions";
@@ -197,7 +198,7 @@ export function DocumentSheet({ target, onClose, onSelect, writable }) {
     try {
       let response = await requestDocument(command, signal);
       if (signal.aborted) return;
-      if (command?.action === "edit" || command?.action === "restore") {
+      if (command?.action === "maintenance" || command?.action === "edit" || command?.action === "restore") {
         // The revision has committed. Do not resubmit if reloading fails.
         setPatches({});
         setEditing(null);
@@ -217,7 +218,7 @@ export function DocumentSheet({ target, onClose, onSelect, writable }) {
       } else {
         // A peer can commit between a successful read or save and history.
         // Keep following the room unless this tab chose an older revision.
-        const keepFollowing = prev => command.action === "edit" || command.action === "restore" || !command.revision ||
+        const keepFollowing = prev => command.action === "maintenance" || command.action === "edit" || command.action === "restore" || !command.revision ||
           (prev?.access?.collaborative && prev.document.id === command.id &&
             prev.document.revision === command.revision && (prev.following || prev.head === command.revision));
         if (command.action !== "change") {
@@ -449,6 +450,11 @@ export function DocumentSheet({ target, onClose, onSelect, writable }) {
             {owner && writable && (frozen || doc.revision === view.head) &&
               <DocumentSharing key={doc.id+"-"+doc.revision+"-"+(view.capture||"")} doc={doc} capture={view.capture} disabled={busy || dirty || writing || Boolean(error)} onFailure={clearAccess}
                 onLive={() => setView(prev => prev && ({...prev, access:{...prev.access, collaborative:true}}))} />}
+            {owner && writable && !frozen && doc.revision===view.head &&
+              <DocumentMaintenance key={"maintenance-"+doc.id+"-"+doc.revision} doc={doc} initial={view.origin?.maintenance || reportPage.maintenance} canReview={reportPage.can_review_edits}
+                disabled={busy || dirty || writing || Boolean(error || invalid)}
+                onSave={maintenance=>load({...ref,action:"maintenance",maintenance},{overrides:{period,inputs}})} />}
+            {owner && frozen && view.snapshot.checkpoint && <p className="text-sm break-words">{view.snapshot.checkpoint.label} · {view.snapshot.checkpoint.source}</p>}
             {live && <LiveStatus live={live} />}
             {updateError && <p role="status">Could not check for newer revisions. Reconnecting…</p>}
             {!frozen && view.head > doc.revision && <p role="status">Revision {view.head} is available. {dirty && "Saving will check for overlapping changes."}</p>}
@@ -474,7 +480,8 @@ export function DocumentSheet({ target, onClose, onSelect, writable }) {
               </div>}
               {frozen ? owner && <Button size="sm" onClick={() => compareReport()}>Compare with current data</Button> : <>
                 <Button size="sm" variant="outline" disabled={Boolean(invalid)} onClick={() => load({ ...ref, action: "live", period, inputs })}>Refresh</Button>
-                {owner && writable && <Button size="sm" disabled={dirty || busy || Boolean(invalid || error)} onClick={() => load({ ...ref, action: "capture", period, inputs, digest: view.snapshot.digest })}>Save report</Button>}
+                {owner && writable && <SaveCheckpoint key={"save-"+doc.id+"-"+doc.revision} disabled={dirty || busy || Boolean(invalid || error)}
+                  onSave={label=>load({ ...ref, action: "capture", period, inputs, digest: view.snapshot.digest, ...(label ? {label} : {}) })} />}
               </>}
               {frozen && owner && alternatives.length > 0 &&
                 <select className={fieldStyle} aria-label="Compare with another saved report" value={comparison?.capture || ""}

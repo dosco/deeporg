@@ -54,6 +54,9 @@ func (t *documentTools) refreshDocument(ctx context.Context, req gjagent.Documen
 	if err != nil || v.Access.Role != docOwner || v.Head != req.Revision {
 		return empty, errDocumentAccess
 	}
+	if !v.allowsRefresh(false) {
+		return empty, errors.New("The owner has restricted this document to manual refresh.")
+	}
 	if req.Rolling != "saved" && (!completedPeriod(req.Rolling) || v.Document.Period == nil) {
 		return empty, errors.New("Choose a completed reporting period on a dated document, or saved for the document defaults.")
 	}
@@ -79,13 +82,14 @@ func (t *documentTools) refreshDocument(ctx context.Context, req gjagent.Documen
 		if live.Capture == id {
 			return id, nil
 		}
-		_, err := s.commitReport(ctx, t.ns, v, live, id)
-		return id, err
+		live.Snapshot.Checkpoint = dataCheckpoint("chat", live)
+		saved, err := s.commitReport(ctx, t.ns, v, live, id)
+		return saved.Capture, err
 	})
-	if err != nil || receipt != id {
+	if err != nil || receipt == "" {
 		return empty, errDocumentConflict
 	}
-	return gjagent.DocumentReply{Ref: &req.DocumentRef, Capture: id, Value: map[string]any{
+	return gjagent.DocumentReply{Ref: &req.DocumentRef, Capture: receipt, Value: map[string]any{"unchanged": receipt != id,
 		"saved": true, "id": req.ID, "revision": req.Revision, "title": v.Document.Title,
 		"period": live.Snapshot.Period, "rolling": req.Rolling, "visibility": "private",
 	}}, nil

@@ -402,3 +402,50 @@ func liveDocumentRefresh(t *testing.T, create bool) {
 		t.Fatal(docs, err)
 	}
 }
+
+// Exercise the whole private thread, including the held approval and the
+// service commit. The paired corpus separately scores the resulting patches.
+func TestLiveDocumentMaintenance(t *testing.T) {
+	if os.Getenv("GJ_DOCUMENT_LIVE") != "1" {
+		t.Skip("run scripts/agent-document-eval.sh")
+	}
+	for _, author := range []string{gjagent.DocumentAuthorGen, gjagent.DocumentAuthorAgent} {
+		for _, jev := range []bool{false, true} {
+			if jev && (os.Getenv("GJ_DOCUMENT_JEV") == "off" || os.Getenv("TYPESAFE_API_KEY") == "") {
+				continue
+			}
+			t.Run(fmt.Sprintf("%s/jev=%t", author, jev), func(t *testing.T) {
+				t.Parallel()
+				f, ctx := formFixture(t, gjagent.WriteApprovalRequired)
+				s := f.svc
+				v := maintenanceFixture(t, f, ctx, "review", "chat")
+				cfg := gjagent.Config{DocumentAuthor: author, Provider: "openai", Model: os.Getenv("GJ_DOCUMENT_MODEL"), APIKeyEnv: "OPENAI_API_KEY", TimeoutSeconds: 120, WriteApproval: gjagent.WriteApprovalRequired, Selection: gjagent.SelectionConfig{Documents: jev, Provider: "typesafe", Model: os.Getenv("GJ_DOCUMENT_SELECTOR"), APIKeyEnv: "TYPESAFE_API_KEY"}}
+				runner, err := s.agentRunnerBeforeBudget(cfg)
+				if err != nil {
+					t.Fatal(err)
+				}
+				req := gjagent.Request{Instruction: fmt.Sprintf("Edit document %s revision %d, selected block intro. Replace its text with exactly 'Check delayed orders before dispatch.' Keep every other block and the reporting dates unchanged.", v.Document.ID, v.Head), Capabilities: s.agentCapabilityProfile(ctx), Observer: func(e gjagent.ActionEvent) { t.Log(e.Tool, e.Status, e.Error) }}
+				run, err := s.prepareThreadRun(ctx, f.tid, &req)
+				if err != nil {
+					t.Fatal(err)
+				}
+				resp, err := run.execute(ctx, runner, req, func(_ context.Context, r gjagent.Response, err error) (gjagent.Response, error) { return r, err }, nil)
+				t.Log(resp.Answer, gjagent.SummarizeUsage(resp.Usage))
+				if err != nil || resp.Status != gjagent.StatusNeedsApproval || resp.Approval == nil || resp.Document == nil || *resp.Document != v.Document.DocumentRef {
+					t.Fatal(err, resp.Status, resp.Errors)
+				}
+				a := resp.Approval
+				if _, err := s.documentCommand(ctx, "", documentCommand{Action: "proposal", DocumentRef: *resp.Document, ApprovalID: a.ID}); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := s.decideApproval(ctx, a.ID, "approve", a.Hash); err != nil {
+					t.Fatal(err)
+				}
+				saved, err := s.loadDocument(ctx, "", gjagent.DocumentRef{ID: v.Document.ID})
+				if err != nil || saved.Head != v.Head+1 || saved.Origin.Checkpoint.Approval != a.ID || saved.Document.Blocks[0].Text != "Check delayed orders before dispatch." || !reflect.DeepEqual(saved.Document.Blocks[1:], v.Document.Blocks[1:]) || !reflect.DeepEqual(saved.Document.Period, v.Document.Period) {
+					t.Fatal(err, saved.Document)
+				}
+			})
+		}
+	}
+}

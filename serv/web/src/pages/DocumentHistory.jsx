@@ -63,10 +63,19 @@ function Frame({point,id,cell,onCell,label}) {
   const data=block && result(point,block);
   const window=point.snapshot?.window;
   const review=point.snapshot?.review;
+  const checkpoint=point.capture ? point.snapshot.checkpoint : point.origin?.checkpoint;
+  const policy=point.origin?.maintenance;
   return <article className="grid min-w-0 content-start gap-2 rounded-lg border p-3">
     <h4 className="font-semibold">{label} · Revision {point.document.revision}</h4>
     <p className="break-words">{point.document.title}</p>
     <div className="grid gap-1 text-xs text-muted-foreground">
+      {checkpoint && <p className="break-words font-medium text-foreground">{checkpoint.label} · {checkpoint.source}</p>}
+      {checkpoint?.blocks?.length>0 && <p className="break-words">Affected blocks · {checkpoint.blocks.join(", ")}</p>}
+      {checkpoint?.kind==="policy" && policy && <div className="break-words">
+        <p>{policy.purpose}</p>
+        <p>Refresh · {policy.refresh} · Edits · {policy.edits} · Checkpoints · {policy.checkpoints==="on_change" ? "on change" : "always"}</p>
+        {policy.protected?.length>0 && <p>Protected · {policy.protected.join(", ")}</p>}
+      </div>}
       {point.origin && <p>Edited {stamp(point.origin.created_at)} by member {point.origin.author}</p>}
       {point.capture && <p>Captured {stamp(point.snapshot.finished_at)}</p>}
       {window && <p>{completedPeriods[window.rolling]} · {window.zone} · As of {new Date(window.as_of).toLocaleString(undefined,{timeZone:window.zone})}</p>}

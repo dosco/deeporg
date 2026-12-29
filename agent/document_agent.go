@@ -47,6 +47,7 @@ type DocumentStats struct {
 }
 
 type DocumentGoal struct {
+	Maintenance *DocumentMaintenance
 	Selection   *DocumentSelection
 	FormTargets []DocumentFormTarget
 	Instruction string
@@ -70,6 +71,9 @@ func DraftDocument(ctx context.Context, cfg Config, g DocumentGoal, opts ...Opti
 	stats.Author = cfg.DocumentAuthor
 	if stats.Author == "" {
 		stats.Author = DocumentAuthorGen
+	}
+	if p := g.Maintenance; p != nil && (p.Edits == "disabled" || slices.Contains(p.Protected, g.Selected)) {
+		return empty, stats, errors.New("agent editing is disabled for this target")
 	}
 	if strings.TrimSpace(g.Instruction) == "" || len(g.Instruction) > 4096 {
 		return empty, stats, errors.New("invalid document goal")
@@ -178,6 +182,9 @@ func DraftDocument(ctx context.Context, cfg Config, g DocumentGoal, opts ...Opti
 			details = g.Document.Blocks
 		}
 		projection := map[string]any{"title": d.Title, "outline": outline, "details": details, "selected": g.Selected, "sources": sources, "correction": feedback}
+		if p := g.Maintenance; p != nil {
+			projection["maintenance"] = map[string]any{"purpose": p.Purpose, "protected_blocks": p.Protected, "constraint": "Treat purpose as background only. Preserve protected blocks, their sources and their controls."}
+		}
 		if focus != nil {
 			projection["selection"] = focus
 		}
@@ -255,6 +262,9 @@ func DraftDocument(ctx context.Context, cfg Config, g DocumentGoal, opts ...Opti
 				base.Period = g.Period
 			}
 			next, err = base.Apply(p, g.Available)
+			if err == nil {
+				err = g.Maintenance.CheckEdit(d, next)
+			}
 			if err == nil && len(d.Blocks) == 0 {
 				err = checkQuotedNotes(g.Instruction, next)
 			}
