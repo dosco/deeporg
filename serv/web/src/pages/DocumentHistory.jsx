@@ -2,9 +2,10 @@ import React from "react";
 import { createPortal } from "react-dom";
 import { Button } from "@/components/ui/button";
 import { requestDocument } from "../services/agent";
-import { ArrowRightLeft, BookOpenText, ChevronRight, FileCheck2, History, Undo2, X } from "@/components/icons";
+import { ArrowRightLeft, BookOpenText, ChevronRight, Undo2, X } from "@/components/icons";
 import { Block, chartView } from "./DocumentBlock";
-import { HistoryTrack, historyTime } from "./DocumentHistoryTrack";
+import { HistoryTrack, historyTime, Jump } from "./DocumentHistoryTrack";
+import { pointOf, version } from "./documentTimeline";
 import { formulaInputs } from "../../../../agent/document_formula.mjs";
 import { completedPeriods, periodLabel } from "./DocumentComparison";
 
@@ -62,7 +63,7 @@ function CellTrace({point,block,cell,onCell}) {
 
 function pointLabel(point) {
   return (point.capture ? point.snapshot.checkpoint?.label : point.origin?.checkpoint?.label)
-    || (point.capture ? "Saved report" : "Version " + point.document.revision);
+    || (point.capture ? "Data snapshot" : "Version " + point.document.revision);
 }
 
 function PointSummary({point,side,showTitle}) {
@@ -72,7 +73,7 @@ function PointSummary({point,side,showTitle}) {
     {side && <span className="doc-side">{side}</span>}
     {showTitle && <h2>{point.document.title}</h2>}
     <strong>{pointLabel(point)}</strong>
-    <span>{[time,point.capture && "Version "+point.document.revision].filter(Boolean).join(" · ")}</span>
+    <span>{[time,pointLabel(point)!=="Version "+point.document.revision && "Version "+point.document.revision].filter(Boolean).join(" · ")}</span>
       {window && <p>{completedPeriods[window.rolling]} · {window.zone} · As of {new Date(window.as_of).toLocaleString(undefined,{timeZone:window.zone})}</p>}
       {dates && <p>{periodLabel(dates)}</p>}
       {Object.entries(point.snapshot?.inputs || {}).map(([key,x])=><p key={key} className="break-words">{key} · {value(x)}</p>)}
@@ -186,37 +187,26 @@ function HistorySection({first,second,id}) {
   </section>;
 }
 
-export default function DocumentHistory({view,onPoint,startRevision,reportPage,onExit,onFailure,onRestore,onOpenReport,toolbar,timeline=[]}) {
+export default function DocumentHistory({view,onPoint,startPoint,onExit,onFailure,onRestore,onOpenReport,toolbar,timeline}) {
   const [head]=React.useState(view.head);
   const [confirm,setConfirm]=React.useState(false);
   const [showSources,setShowSources]=React.useState(false);
   const [point,setPoint]=React.useState(()=>view.capture ? view : definition(view));
   const [compare,setCompare]=React.useState(null);
-  const [pageOffset,setPageOffset]=React.useState(0);
   const [busy,setBusy]=React.useState(false);
   const [error,setError]=React.useState("");
   const active=React.useRef(null);
   React.useEffect(()=>()=>active.current?.abort(),[]);
   const id=view.document.id;
-  const [page,setPage]=React.useState(()=>{
-    // A deep link can be much older than the first page. Seek relative
-    // to it instead of jumping directly from it to the latest reports.
-    if (view.capture && !reportPage.captures?.some(r=>r.id===view.capture)) {
-      return {captures:[{revision:view.document.revision,id:view.capture,created_at:view.snapshot.finished_at}],has_older:true,has_newer:true};
-    }
-    return reportPage;
-  });
-  const history=React.useMemo(()=>(page.captures || []).slice().reverse(),[page]);
-  const frozen=Boolean(point.capture);
-  const index=frozen ? history.findIndex(r=>r.id===point.capture)+1 : point.document.revision;
-  const max=frozen ? history.length : head;
-  const earlier=index>1 || (frozen && page.has_older);
-  const later=index<max || (frozen && page.has_newer);
-  const ordinal=index+(frozen ? pageOffset : 0);
+  const {index,reports,older,newer,more}=timeline;
+  const current=pointOf(point), frozen=Boolean(point.capture);
+  const revision=current.revision;
+  const slot=index.indexOf(current);
+  const order=capture=>reports.findIndex(r=>r.id===capture);
+  const reportIndex=frozen ? order(point.capture) : -1;
+  const canCompare=frozen ? reports.length>1 || older || newer : head>1;
 
-  async function seek(position, report=frozen, startCompare=false) {
-    let capture=report ? history[position-1] : null;
-    let nextPage;
+  async function seek(target,startCompare=false) {
     active.current?.abort();
     const controller=new AbortController();
     active.current=controller;
@@ -224,30 +214,20 @@ export default function DocumentHistory({view,onPoint,startRevision,reportPage,o
     setBusy(true);
     setError("");
     try {
-      if (report && !capture) {
-        const older=position<1;
-        const cursor=older ? {before_capture:history[0].id} : {after_capture:history.at(-1).id};
-        nextPage=await requestDocument({id,action:"history",revision:head,...cursor},controller.signal);
-        if (controller.signal.aborted) return;
-        capture=older ? nextPage.captures?.[0] : nextPage.captures?.at(-1);
-        if (!capture) {
-          setPage({...page,[older?"has_older":"has_newer"]:false});
-          return;
-        }
+      if (target.page) {
+        const back=target.page==="older";
+        let next=await more(back);
+        if (!controller.signal.aborted && !next && startCompare && (back ? newer : older)) next=await more(!back);
+        if (controller.signal.aborted || !next) return;
+        target={capture:next.id,revision:next.revision};
       }
-      const cmd=report ? {id,action:"frozen",revision:capture.revision,capture:capture.id} : {id,action:"revision",revision:position};
+      const {revision,capture}=target;
+      const cmd=capture ? {id,action:"frozen",revision,capture} : {id,action:"revision",revision};
       const next=await requestDocument(cmd,controller.signal);
       if (controller.signal.aborted) return;
-      if (report!==frozen) setCompare(null);
-      else if (startCompare || (compare && (report ? next.capture===compare.point.capture : position===compare.ordinal))) {
-        setCompare({point,ordinal});
-      }
-      if (nextPage) {
-        // Keep chronological ordering across page boundaries and timestamp ties.
-        setPageOffset(offset=>offset + (position<1 ? -nextPage.captures.length : history.length));
-        setPage(nextPage);
-      }
-      setPoint(report ? next : definition(next));
+      if (Boolean(capture)!==frozen) setCompare(null);
+      else if (startCompare || (compare && pointOf(compare).key===pointOf(next).key)) setCompare(point);
+      setPoint(capture ? next : definition(next));
     } catch(e) {
       if (controller.signal.aborted) return;
       onFailure(e);
@@ -255,71 +235,58 @@ export default function DocumentHistory({view,onPoint,startRevision,reportPage,o
     } finally { if (!controller.signal.aborted) setBusy(false); }
   }
 
+  // A comparison always uses like evidence. Skip text-only revisions when
+  // comparing recorded values, and never run a query to fill in missing data.
+  function neighbor(step,matching) {
+    const atBoundary=frozen && (step<0 ? reportIndex===0 && older : reportIndex===reports.length-1 && newer);
+    if (!matching && !atBoundary) return index.at(slot+step);
+    if (!frozen) return revision+step>=1 && revision+step<=head ? version(revision+step) : null;
+    const report=reports[reportIndex+step];
+    if (report) return {revision:report.revision,capture:report.id};
+    if (step<0 ? older : newer) return {page:step<0 ? "older" : "newer"};
+  }
+  const earlier=neighbor(-1,compare), later=neighbor(1,compare);
+  function jump(item) {
+    if (item.key!==current.key) void seek(item);
+  }
   React.useEffect(()=>{
-    if (startRevision && (view.capture || startRevision!==view.document.revision)) void seek(startRevision,false);
-  },[startRevision]);
+    if (startPoint && startPoint.key!==pointOf(view).key) void seek(startPoint);
+  },[startPoint]);
   React.useLayoutEffect(()=>{
-    onPoint?.({revision:point.document.revision,title:point.document.title,capture:point.capture,compare:Boolean(compare)});
+    onPoint?.({revision,title:point.document.title,capture:point.capture,compare:Boolean(compare)});
   },[point,onPoint,compare]);
-  const [first,second]=compare && compare.ordinal<ordinal ? [compare.point,point] : [point,compare?.point];
-  const ids=[...new Set([...point.document.blocks,...(compare?.point.document.blocks || [])].map(block=>block.id))];
+  const before=compare && (frozen ? order(compare.capture)<reportIndex : compare.document.revision<revision);
+  const [first,second]=before ? [compare,point] : [point,compare];
+  const ids=[...new Set([...point.document.blocks,...(compare?.document.blocks || [])].map(block=>block.id))];
   const differentInputs=second && (different(period(first),period(second)) || different(first.snapshot?.inputs,second.snapshot?.inputs));
   const showTitles=second && first.document.title!==second.document.title;
-  const firstRevision=Math.max(1,Math.min(index-11,head-23));
-  const points=frozen ? history.map((report,i)=>{
-    const saved=report.id===point.capture ? point : report.id===compare?.point.capture ? compare.point : null;
-    return {key:i+1,label:timeline.find(t=>t.key===report.id)?.label || saved?.snapshot.checkpoint?.label || "Saved report "+(i+1),
-      meta:"Version "+report.revision+" · "+historyTime(report.created_at)};
-  }) : Array.from({length:Math.min(24,head)},(_,i)=>{
-    const version=firstRevision+i;
-    const item=timeline.find(t=>t.key==="r"+version);
-    return {key:version,label:"Version "+version,meta:[item?.label,historyTime(item?.created_at)].filter(Boolean).join(" · ")};
-  });
   const controls=<nav aria-label="Time travel controls" className="doc-travel-bar">
-    <div role="group" aria-label="History type" className="doc-modes">
-      <button type="button" aria-pressed={!frozen} disabled={busy} title="See saved text and settings" onClick={()=>frozen && seek(point.document.revision,false)}>
-        <History size={16}/>Versions
-      </button>
-      {!!history.length && <button type="button" aria-pressed={frozen} disabled={busy} title="See the data recorded at the time" onClick={()=>!frozen && seek(history.length,true)}>
-        <FileCheck2 size={16}/>Saved reports
-      </button>}
+    <div className="doc-selected" aria-live="polite">
+      {frozen ? compare ? "Data snapshots" : "Data snapshot" : head>12
+        ? <Jump key={revision} head={head} current={current} onJump={jump} disabled={busy}>Version {revision}</Jump>
+        : "Version "+revision}
     </div>
     <div className="doc-steps">
-      <button type="button" aria-label="Earlier" title="Earlier" disabled={busy || !earlier} onClick={()=>seek(index-1)}>
+      <button type="button" aria-label="Earlier" title="Earlier" disabled={busy || !earlier} onClick={()=>seek(earlier)}>
         <ChevronRight size={16} className="rotate-180"/>
       </button>
-      <HistoryTrack points={points} current={index} pinned={compare && compare.ordinal-(frozen ? pageOffset : 0)} disabled={busy}
-        onJump={position=>{if (position!==index) void seek(position);}}/>
-      <button type="button" aria-label="Later" title="Later" disabled={busy || !later} onClick={()=>seek(index+1)}><ChevronRight size={16}/></button>
-      {!frozen && head>points.length ? <details key={index} className="doc-travel-jump" onKeyDown={event=>{
-        if (event.key==="Escape") event.currentTarget.open=false;
-      }}>
-        <summary title="Jump to version">{index} of {head}</summary>
-        <form onSubmit={event=>{
-          event.preventDefault();
-          event.currentTarget.closest("details").open=false;
-          const position=Number(new FormData(event.currentTarget).get("revision"));
-          if (position>=1 && position<=head && position!==index) void seek(position,false);
-        }}>
-          <label>Jump to version <input name="revision" type="number" min="1" max={head} required defaultValue={index}/></label>
-          <button type="submit" disabled={busy}>Go</button>
-        </form>
-      </details> : <span aria-live="polite">{index} of {max}{frozen && (page.has_newer || page.has_older) && <span className="sr-only"> on this page</span>}</span>}
+      <HistoryTrack timeline={timeline} current={current} pinned={compare && pointOf(compare).key} disabled={busy} onJump={jump}/>
+      <button type="button" aria-label="Later" title="Later" disabled={busy || !later} onClick={()=>seek(later)}><ChevronRight size={16}/></button>
     </div>
-    {(earlier || later || compare) && <button className="doc-compare" type="button" disabled={busy} aria-pressed={Boolean(compare)}
-      title={compare ? "Show only the selected version" : "Compare this with a neighboring version, then choose any other point"}
-      onClick={()=>compare ? setCompare(null) : seek(earlier ? index-1 : index+1,frozen,true)}>
-      <ArrowRightLeft size={16}/>{compare ? "End comparison" : "Compare"}
+    {canCompare && <button className="doc-compare" type="button" disabled={busy} aria-pressed={Boolean(compare)}
+      title={compare ? "Show only the selected version" : frozen ? "Compare saved data" : "Compare document edits"}
+      onClick={()=>compare ? setCompare(null) : seek(neighbor(-1,true) || neighbor(1,true),true)}>
+      <ArrowRightLeft size={16}/>Compare
     </button>}
     {frozen && onOpenReport && !compare && <button type="button" aria-label="Open report" title="Open report" disabled={busy} onClick={()=>onOpenReport(point)}><BookOpenText size={16}/><span>Open report</span></button>}
-    {!frozen && onRestore && !compare && index<head && <button type="button" disabled={busy} aria-label="Restore as new revision" title="Restore as new version" onClick={()=>setConfirm(!confirm)}>
+    {!frozen && onRestore && !compare && revision<head && <button type="button" disabled={busy} aria-label="Restore as new revision" title="Restore as new version" onClick={()=>setConfirm(!confirm)}>
       <Undo2 size={15}/><span>Restore</span>
     </button>}
     {!toolbar && <button type="button" aria-label="Return to document" title="Return to document" onClick={onExit}><X size={17}/></button>}
     {confirm && <div className="doc-confirm" role="group" aria-label="Restore version">
       {view.head!==head ? <p>The document changed. Reopen history to review the latest revision.</p> : <>
-        <p>Restore version {index} as version {head+1}? Anyone with live access will see the restored contents. Queries will refresh, saved reports will stay unchanged and schedules for older versions will pause on their next run.</p>
-        <Button size="sm" disabled={busy} onClick={()=>onRestore(head,index)}>Create revision {head+1}</Button>
+        <p>Restore version {revision} as version {head+1}? Anyone with live access will see the restored contents. Queries will refresh, saved reports will stay unchanged and schedules for older versions will pause on their next run.</p>
+        <Button size="sm" disabled={busy} onClick={()=>onRestore(head,revision)}>Create revision {head+1}</Button>
       </>}
       <Button size="sm" variant="ghost" onClick={()=>setConfirm(false)}>Cancel</Button>
     </div>}
@@ -333,7 +300,7 @@ export default function DocumentHistory({view,onPoint,startRevision,reportPage,o
     <div className="doc-sides" aria-live="polite">
       {sides.map((frame,i)=><PointSummary key={i} point={frame} showTitle={showTitles} side={second && (i ? "After" : "Before")}/>)}
     </div>
-    {!frozen && point.document.blocks.some(b=>b.source) && <p className="doc-muted">Versions keep the text and settings.{!!history.length && " Choose Saved reports for recorded figures."}</p>}
+    {!frozen && point.document.blocks.some(b=>b.source) && <p className="doc-muted">Versions keep the text and settings.{!!reports.length && " Select a chart on the timeline to see the figures saved at the time."}</p>}
     {differentInputs && <p>Dates or filters differ. Check both sets of inputs before interpreting a change.</p>}
     {second && !ids.some(id=>changed(first,second,id)) && <p className="doc-muted">No section changes.</p>}
     {ids.map(id=><HistorySection key={id} first={first} second={second} id={id}/>)}
@@ -342,7 +309,7 @@ export default function DocumentHistory({view,onPoint,startRevision,reportPage,o
       {showSources && <>
       <div><div className="doc-sides">{sides.map((frame,i)=><PointDetails key={i} point={frame}/>)}</div></div>
       {ids.map(id=><div key={id}>
-        <h4>{name(findBlock(point,id)||findBlock(compare?.point,id))}</h4>
+        <h4>{name(findBlock(point,id)||findBlock(compare,id))}</h4>
         <div className="doc-sides">
           {sides.map((frame,i)=><SectionDetails key={i} point={frame} id={id} side={second && (i ? "After" : "Before")}/>)}
         </div>

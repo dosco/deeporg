@@ -72,11 +72,13 @@ it("follows the agent, holds an earlier version through another commit, and retu
   await screen.findByText("Dispatch update 3");
   const timeline=within(screen.getByRole("group",{name:"Version history"}));
   const earlier=timeline.getByRole("button",{name:/First revision/});
-  const latest=timeline.getByRole("button",{name:/Latest revision/});
+  const latest=timeline.getByRole("button",{name:/Version 3 · Latest revision/});
   expect(timeline.queryByText("First revision")).not.toBeInTheDocument();
   await user.hover(earlier);
-  expect(timeline.getByText("First revision")).toBeVisible();
+  expect(timeline.getByText(/First revision/)).toBeVisible();
   earlier.focus();
+  await user.keyboard("{ArrowRight}");
+  expect(timeline.getByRole("button",{name:/Version 2/})).toHaveFocus();
   await user.keyboard("{ArrowRight}");
   expect(latest).toHaveFocus();
   await user.click(earlier);
@@ -92,7 +94,7 @@ it("follows the agent, holds an earlier version through another commit, and retu
   await advance(4,"third");
   expect(liveReads()).toBe(before);
   expect(history.getByText("Dispatch update 1")).toBeInTheDocument();
-  await user.click(screen.getByText("Open revision 4"));
+  await user.click(screen.getByRole("button",{name:"Back to live"}));
   await screen.findByText("Dispatch update 4");
   await advance(4,"fourth");
   await waitFor(()=>expect(liveReads()).toBe(before+2));
@@ -113,7 +115,7 @@ it("leaves a staged edit in place while the lead updates the head",async()=>{
   await advance(3,"second");
   expect(title).toHaveValue("My unsaved heading");
   expect(screen.queryByText("Dispatch update 3")).not.toBeInTheDocument();
-  expect(screen.getByRole("button",{name:"History"})).toBeDisabled();
+  for (const button of within(screen.getByRole("group",{name:"History points"})).getAllByRole("button")) expect(button).toBeDisabled();
 });
 
 it("keeps the entire saved report visible and uses one bar scale when comparing",async()=>{
@@ -138,13 +140,15 @@ it("keeps the entire saved report visible and uses one bar scale when comparing"
     });
   }));
   render(<DocumentSheet workspace target={{id:"queue",revision:1,capture:"late"}} onClose={vi.fn()}/>);
-  await user.click(await screen.findByRole("button",{name:"History"}));
+  const strip=await screen.findByRole("group",{name:"History points"});
+  await user.click(within(strip).getByRole("button",{current:true}));
   await user.click(await screen.findByRole("button",{name:"Compare"}));
   const history=await screen.findByRole("region",{name:"Time travel"});
   await within(history).findByText("early");
   expect(within(history).getAllByText("Check urgent tickets first.")).toHaveLength(1);
   expect([...history.querySelectorAll(".chart-bar")].map(bar=>bar.style.width)).toEqual(["100%","50%","50%","50%"]);
-  await user.click(screen.getByRole("button",{name:"End comparison"}));
+  expect(screen.queryByText(/End comparison|1 of 2|Saved reports/)).toBeNull();
+  await user.click(screen.getByRole("button",{name:"Compare",pressed:true}));
   expect(within(history).getAllByRole("list")).toHaveLength(1);
   expect(calls).not.toContain("live");
 });

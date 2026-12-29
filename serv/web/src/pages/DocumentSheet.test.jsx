@@ -441,7 +441,7 @@ it("steps through edits, compares reports and traces stored formula values witho
   await user.click(screen.getByText("A1 · 20"));
   expect(screen.getAllByText("Source column · amount")).toHaveLength(2);
   expect(screen.getByText("Recorded value · 20")).toBeInTheDocument();
-  await user.click(screen.getByText("Versions"));
+  await user.click(screen.getByRole("button",{name:"Version 2"}));
   await screen.findByRole("button",{name:"Compare",pressed:false});
   expect(screen.queryByText(/Recorded value/)).toBeNull();
   await user.click(screen.getByRole("button",{name:"Compare"}));
@@ -548,12 +548,14 @@ it("compares whole reports across pages and keeps the timeline bounded",async()=
   await user.click(screen.getByRole("button",{name:"Earlier"}));
   await screen.findByText("20");
   expect(screen.getByText("40")).toBeInTheDocument();
-  expect(within(screen.getByRole("group",{name:"History points"})).getAllByRole("button")).toHaveLength(2);
+  const strip=within(screen.getByRole("group",{name:"History points"}));
+  expect(strip.getAllByRole("button",{name:/Data snapshot/})).toHaveLength(4);
+  expect(strip.getAllByRole("button",{name:/^Version/})).toHaveLength(2);
   await user.click(screen.getByRole("button",{name:"Later"}));
   await screen.findByText("30");
   expect(screen.getByText("40")).toBeInTheDocument();
   expect(commands.filter(c=>c.action==="history")).toEqual([
-    {...target,action:"history",capture:"d"},{...target,action:"history",before_capture:"c"},{...target,action:"history",after_capture:"b"},
+    {...target,action:"history",capture:"d"},{...target,action:"history",before_capture:"c"},
   ]);
   expect(commands.every(c=>["history","frozen"].includes(c.action))).toBe(true);
 });
@@ -734,4 +736,26 @@ it.each([false,true])("replays the unsaved rule and drops late results when the 
   expect(screen.queryByText("Needs approval")).toBeNull();
   expect(screen.queryByText("Run replay")).toBeNull();
   expect(calls).toHaveLength(1);
+});
+
+it("compares from a deep link to the oldest snapshot even when neither neighbor is loaded",async()=>{
+  const user=userEvent.setup(), pages=[];
+  vi.stubGlobal("fetch",vi.fn(async (_,options)=>{
+    const cmd=JSON.parse(options.body);
+    if (cmd.action==="history") {
+      pages.push(cmd);
+      if (cmd.before_capture) return Response.json({head:2,captures:[],has_newer:true});
+      const id=cmd.after_capture ? "second" : "latest";
+      return Response.json({head:2,has_older:true,has_newer:!!cmd.after_capture,captures:[{id,revision:2}]});
+    }
+    if (cmd.action!=="frozen") throw Error(cmd.action);
+    return Response.json({...view(cmd.capture==="first"?101:202,true),capture:cmd.capture});
+  }));
+  render(<DocumentSheet target={{...target,capture:"first"}} onClose={vi.fn()}/>);
+  await user.click(await screen.findByText("Time travel"));
+  await user.click(await screen.findByRole("button",{name:"Compare"}));
+  const history=within(screen.getByRole("region",{name:"Time travel"}));
+  await history.findByText("202");
+  expect(history.getByText("101")).toBeVisible();
+  expect(pages.slice(1)).toEqual([{...target,action:"history",before_capture:"first"},{...target,action:"history",after_capture:"first"}]);
 });

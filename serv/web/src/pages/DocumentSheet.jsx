@@ -2,7 +2,8 @@ import React from "react";
 import { ScheduledUpdates, initialUpdates, updateProblem } from "./ScheduledUpdates";
 import { MaintenanceReplay } from "./MaintenanceReplay";
 import { historyTime } from "./DocumentHistoryTrack";
-import { DocumentWorkspace, useTimeline } from "./DocumentWorkspace";
+import { DocumentWorkspace } from "./DocumentWorkspace";
+import { useTimeline } from "./documentTimeline";
 
 import { ArrowRightLeft, CalendarClock, Ellipsis, RefreshCw, Repeat } from "@/components/icons";
 import { Button } from "@/components/ui/button";
@@ -182,7 +183,7 @@ export function DocumentSheet({ target, onClose, onSelect, writable, workspace =
   const [comparison, setComparison] = React.useState(null);
   const [historyPoint,setHistoryPoint]=React.useState();
   const [historyBar,setHistoryBar]=React.useState(null);
-  const [startRevision,setStartRevision]=React.useState();
+  const [startPoint,setStartPoint]=React.useState();
   const [replaying, setReplaying] = React.useState(false);
   const [reportPage, setReportPage] = React.useState({});
   const reports = reportPage.captures || [];
@@ -345,7 +346,7 @@ export function DocumentSheet({ target, onClose, onSelect, writable, workspace =
   // Private workspaces also receive capture-only invalidations. Keep the
   // controls and any in-progress edits intact while refreshing metadata.
   const latest=room?.latest;
-  const timeline=useTimeline(workspace && view?.access?.role==="owner" ? doc?.id : null,latest,room?.head,clearAccess);
+  const timeline=useTimeline(owner ? view : null, reportPage, latest, room?.head, workspace, clearAccess);
   const lastCapture=React.useRef();
   // For same-revision reports, refresh the live results once when the
   // committed capture changes. Do not repoint an open historical view.
@@ -549,7 +550,7 @@ export function DocumentSheet({ target, onClose, onSelect, writable, workspace =
             {owner && replaying ? <React.Suspense fallback={<p role="status" data-opening-history>Opening history…</p>}>
               <DocumentHistory timeline={timeline} toolbar={historyBar}
                 onOpenReport={workspace && (point=>load({action:"frozen",id:doc.id,revision:point.document.revision,capture:point.capture}))}
-                onPoint={workspace ? setHistoryPoint : undefined} key={startRevision} startRevision={startRevision} view={view} reportPage={reportPage}
+                onPoint={workspace ? setHistoryPoint : undefined} startPoint={startPoint} view={view}
                 onRestore={writable && ((revision,source)=>load({id:doc.id,action:"restore",revision,restore_revision:source}))}
                 onExit={()=>setReplaying(false)} onFailure={clearAccess} />
             </React.Suspense> : <>
@@ -601,8 +602,7 @@ export function DocumentSheet({ target, onClose, onSelect, writable, workspace =
       if (replaying && !frozen && doc.revision===view.head && !(room?.head>doc.revision)) setReplaying(false);
       else void load({action:"live",id:doc.id});
     }}
-    onTravel={revision=>{setHistoryPoint(null);setStartRevision(revision);setReplaying(true);}}
-    onOpen={point=>load({action:"frozen",id:doc.id,revision:point.revision,capture:point.point})}>
+    onTravel={point=>{setHistoryPoint(null);setStartPoint(point);setReplaying(true);}}>
     {content}
   </DocumentWorkspace>;
   return (

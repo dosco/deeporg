@@ -176,7 +176,8 @@ const Header = () => {
       data-collapsed={collapsed ? "true" : undefined}
       className={cn(
         "sticky top-0 z-40 flex h-16 min-w-0 shrink-0 items-center gap-2 bg-card px-(--gutter) transition-[width] duration-200 max-md:border-b",
-        "md:top-4 md:my-4 md:ml-4 md:h-[calc(100dvh-2rem)] md:flex-col md:items-stretch md:gap-0 md:self-start md:overflow-y-auto md:overscroll-contain md:py-4 md:soft-card",
+        "md:flex-col md:items-stretch md:gap-0 md:self-start md:overflow-y-auto md:overscroll-contain md:py-4",
+        location.pathname === "/user/documents" ? "md:h-dvh" : "md:top-4 md:my-4 md:ml-4 md:h-[calc(100dvh-2rem)] md:soft-card",
         collapsed ? "md:w-16 md:px-3" : "md:w-56 md:px-3 xl:w-60"
       )}
     >

@@ -1,33 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { BookOpenText, History, Ellipsis } from "@/components/icons";
-import { requestDocument } from "../services/agent";
-import { HistoryTrack, historyDate, historyTime } from "./DocumentHistoryTrack";
-
-const isRevision = item => item.type ? item.type === "revision" : item.point.startsWith("r");
-const sources = {agent:"Agent",lead:"Agent",schedule:"Routine",manual:"Manual",owner:"Owner",chat:"Chat",baseline:"Baseline"};
-
-export function useTimeline(id, latest, head, onFailure) {
-  const [items,setItems] = useState([]);
-  useEffect(() => {
-    if (!id) return;
-    const controller = new AbortController();
-    requestDocument({action:"timeline",id},controller.signal).then(result => {
-      if (controller.signal.aborted) return;
-      const points = (result.points || []).slice().reverse();
-      points.sort((a,b) => historyDate(a.created_at) - historyDate(b.created_at) || a.revision - b.revision ||
-        Number(isRevision(b)) - Number(isRevision(a)));
-      setItems(points.map(item => ({
-        ...item, key:item.point,
-        meta:[isRevision(item) ? "Version " + item.revision : "Saved report · Version " + item.revision,
-          sources[item.source],historyTime(item.created_at)].filter(Boolean).join(" · "),
-      })));
-    }).catch(error => {
-      if (!controller.signal.aborted) onFailure(error);
-    });
-    return () => controller.abort();
-  }, [id,latest,head,onFailure]);
-  return items;
-}
+import { HistoryTrack, Jump } from "./DocumentHistoryTrack";
+import { pointOf } from "./documentTimeline";
 
 // Keep the same paragraph in view across versions, even if earlier sections
 // changed height. A short loading fallback mustn't reset the reading position.
@@ -71,12 +45,12 @@ function Tools({openTools,children}) {
   </details>;
 }
 
-export function DocumentWorkspace({view,historyPoint,historyBar,timeline,room,replaying,busy,dirty,onClose,onTravel,onOpen,onLatest,tools,openTools,children}) {
+export function DocumentWorkspace({view,historyPoint,historyBar,timeline,room,replaying,busy,dirty,onClose,onTravel,onLatest,tools,openTools,children}) {
   const doc=view?.document;
   const display=historyPoint || doc;
   const owner=view?.access?.role==="owner";
   const waiting=room?.head>doc?.revision;
-  const state=room?.offline ? "Reconnecting" : view?.capture ? "Saved report" : view?.head>doc?.revision ? "Earlier version" :
+  const state=room?.offline ? "Reconnecting" : view?.capture ? "Data snapshot" : view?.head>doc?.revision ? "Earlier version" :
     room?.session ? "Live" : room ? "Connecting" : "Saved";
   const location = replaying ? (historyPoint?.capture || "r"+historyPoint?.revision) + ":" + historyPoint?.compare
     : "document:"+(view?.capture || doc?.revision);
@@ -92,20 +66,16 @@ export function DocumentWorkspace({view,historyPoint,historyBar,timeline,room,re
           {state === "Live" && <i/>}{state}
         </span>}
         {owner && <div className="doc-header-history" role="group" aria-label="Version history">
-          <HistoryTrack points={timeline} current={view.capture || "r" + doc.revision} disabled={busy || dirty} onJump={key => {
-            const item = timeline.find(point => point.key === key);
-            if (isRevision(item)) onTravel(item.revision);
-            else onOpen(item);
-          }}/>
-          <button type="button" className="doc-history-link" title="Browse versions and saved reports" disabled={busy || dirty} onClick={() => onTravel()}>
-            <History size={16}/>History
-          </button>
+          <History size={15} aria-hidden="true"/>
+          {timeline.head>12 && <Jump current={pointOf(view)} head={timeline.head} onJump={onTravel} disabled={busy || dirty}>v{doc.revision}</Jump>}
+          <HistoryTrack live={!view.capture && doc.revision===view.head} timeline={timeline} current={pointOf(view)} disabled={busy || dirty} onJump={onTravel}/>
         </div>}
         {tools && <Tools openTools={openTools}>{tools}</Tools>}
       </>}
       {owner && (waiting || view.capture || view.head>doc.revision || replaying) &&
-        <button type="button" className="doc-return" disabled={dirty || busy} onClick={onLatest}>
-          {waiting ? "Open revision " + room.head : "Back to live"}
+        <button type="button" className="doc-return" disabled={dirty || busy} onClick={onLatest}
+          title={waiting ? "Open version " + room.head : undefined}>
+          {waiting && !replaying ? "Open version " + room.head : "Back to live"}
         </button>}
     </header>
     <ReadingPane location={location}>
