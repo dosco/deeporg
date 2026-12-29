@@ -115,7 +115,9 @@ func (s *graphjinService) documentCommand(ctx context.Context, ns string, c docu
 		if err != nil {
 			return nil, err
 		}
-		return map[string]any{"head": v.Head, "captures": reports}, nil
+		return map[string]any{"head": v.Head, "captures": reports,
+			"can_schedule": v.Document.Revision == v.Head && s.watchesEnabled() &&
+				s.nativeSystemRootAccess(ctx, watchesRootTable, systemActionInsert) && s.documentAllowed(ctx, systemActionInsert)}, nil
 	case "frozen":
 		if v.Access.Role != docOwner && v.Access.Role != docReport {
 			return nil, errDocumentAccess

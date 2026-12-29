@@ -23,6 +23,14 @@ In a saved web chat without a bot, ask “Create a document called Order status.
 
 Opening an old revision runs its queries against current data. Select a saved report to see historical figures. **Execution details and queries** shows the queries, result sizes, execution ID and timing, and your own originating chat run for agent edits. The console lists up to 50 recent documents you own, 50 recent shares and 100 saved reports per document you own.
 
+## Schedule a saved report
+
+Open a saved report from the current revision. Choose **Schedule this report**, select a day, time and time zone, then choose **Save schedule**. Use **Watches** to pause, resume or delete the schedule. Saving again updates the schedule for that saved report.
+
+Each run uses the saved dates and filters. For example, a May report still covers May in June, including corrections entered since the last run. The engine runs the reads together under your current membership and saves a separate private report. Open it from the routine thread or **Saved reports**. This takes no model calls. The original report and its recipients stay unchanged. To share a new copy, open it and choose **Share report**.
+
+Only the owner can schedule a report. The next run pauses the schedule if the document revision changes or the owner loses document access. Review the new revision and save a new report to schedule it. Removing the owner’s account membership stops delivery. A later membership cannot take over the schedule.
+
 ## Sharing and collaboration
 
 Documents start private. Open **Share** on the current revision and enter a teammate’s local email or membership ID in the active account. They can open it from **Documents**. Only the owner can grant or revoke access. The lead and document agents cannot change who has access.

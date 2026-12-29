@@ -1263,6 +1263,10 @@ correction or an undo. `GET /api/v1/agent/reliability` tallies the caller's
 checked changes overall, per routine, per saved agent and per kind of change:
 the record that says how far a routine or an agent can be trusted.
 
+### Scheduled document reports
+
+A document owner can schedule a saved report through [Documents](docs/DOCUMENTS.md#schedule-a-saved-report). The watch stores a reference to the revision and capture. The existing document reader checks access and repeats the calculation. The routine thread links to the new private capture. Opening the link runs the same access checks as opening the report in Documents. Agent runs cannot create these schedules or grant access to a report.
+
 ### Routines That Act
 
 A watch whose delivery is an agent turn (`delivery_json: { kind: "agent",

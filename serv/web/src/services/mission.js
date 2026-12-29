@@ -141,7 +141,20 @@ export async function saveMetricWatch({ id, name, query, schedule, metric, promp
     if (prompt?.trim()) delivery.prompt = prompt.trim();
     if (profile) delivery.profile = profile;
   }
-  const input = { name, query, schedule, metric, delivery_json: delivery };
+  return saveWatch(id, { name, query, schedule, metric, delivery_json: delivery });
+}
+
+export function scheduleDocumentReport(report, schedule) {
+  // A watch is upserted by name. Keep one schedule per saved report and
+  // leave private titles, filter values and queries in the document store.
+  return saveWatch(null, {
+    name: "Report " + report.capture,
+    schedule,
+    delivery_json: { kind: "document", report },
+  });
+}
+
+async function saveWatch(id, input) {
   const payload = id
     ? await graphqlRequest(
         `mutation MissionUpdateMetricWatch($id: String!, $input: gj_watchInput!) {

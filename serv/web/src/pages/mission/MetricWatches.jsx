@@ -43,7 +43,7 @@ const CADENCES = [
 ];
 
 export function isMetricWatch(watch) {
-  return Boolean(metricOf(watch));
+  return Boolean(metricOf(watch)) || deliveryOf(watch).kind === "document";
 }
 
 function metricOf(watch) {
@@ -164,7 +164,8 @@ function MetricWatchCard({ reviews, watch, profiles, onEdit, onChanged }) {
   const toggle = useMutation({ mutationFn: () => setWatchEnabled(watch.id, !watch.enabled), onSuccess: onChanged });
   const remove = useMutation({ mutationFn: () => deleteWatch(watch.id), onSuccess: onChanged });
   const breached = Boolean(state.breached);
-  const report = metric.op === "report";
+  const documentReport = delivery.kind === "document";
+  const report = documentReport || metric?.op === "report";
   const evidence = typeof watch.evidence_json === "string" ? parseJSON(watch.evidence_json) : watch.evidence_json;
   const viewer = bootstrap?.identity?.user_ref;
   // The normal watch list is owner-scoped. Admins can also see other
@@ -196,7 +197,7 @@ function MetricWatchCard({ reviews, watch, profiles, onEdit, onChanged }) {
           {watch.name}
         </button>}
         <p className="mt-1.5 hud-label text-[var(--tone)]">
-          {conditionLabel(metric)} · {report ? schedule.timezone : cadenceLabel(schedule.cron)}
+          {documentReport ? "Saved document · " + cadenceLabel(schedule.cron) : conditionLabel(metric)} · {report ? schedule.timezone : cadenceLabel(schedule.cron)}
         </p>
         {report && watch.enabled && watch.next_fire_at && <p className="mt-1 text-xs text-muted-foreground">
           Next report <time dateTime={watch.next_fire_at}>{new Date(watch.next_fire_at).toLocaleString()}</time>
@@ -205,7 +206,9 @@ function MetricWatchCard({ reviews, watch, profiles, onEdit, onChanged }) {
 
       <LinkedReviews reviews={reviews} watchID={watch.id} />
       {!report && <WorkMetric watch={watch} reviews={reviews} />}
-      {groups.length ? (
+      {documentReport ? (
+        <p className="text-sm">Revision {delivery.report.revision} · Each run saves a private copy with the original dates and filters.</p>
+      ) : groups.length ? (
         <div className="grid gap-1 text-sm">
           {groups.slice(0, 6).map(([key, value]) => (
             <div key={key} className="flex items-center justify-between gap-3">
@@ -230,17 +233,18 @@ function MetricWatchCard({ reviews, watch, profiles, onEdit, onChanged }) {
         </div>
       )}
 
-      <HistoryBars points={state.history} threshold={groups.length ? undefined : typeof metric?.threshold === "number" ? metric.threshold : undefined} />
+      {!documentReport && <HistoryBars points={state.history} threshold={groups.length ? undefined : typeof metric?.threshold === "number" ? metric.threshold : undefined} />}
 
       {(state.last_error || watch.last_error) && (
         <p className="truncate text-xs text-destructive" title={state.last_error || watch.last_error}>{state.last_error || watch.last_error}</p>
       )}
 
       <footer className="mt-auto flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
-        <span>{state.last_checked_at ? `Checked ${relativeTime(state.last_checked_at)}` : "Not checked yet"}</span>
+        <span>{documentReport ? (watch.last_fired_at ? `Last run ${relativeTime(watch.last_fired_at)}` : "Waiting for first run") :
+          state.last_checked_at ? `Checked ${relativeTime(state.last_checked_at)}` : "Not checked yet"}</span>
         <div className="flex items-center gap-1">
           {teamDelivery && <RoutineTeamDelivery watch={watch} viewer={viewer} account={bootstrap?.account?.id} />}
-          {delivery.kind === "agent" && watch.last_fired_at && (
+          {(delivery.kind === "agent" || documentReport) && watch.last_fired_at && (
             <Button as={Link} size="sm" variant="ghost" title="Open the thread the agent answers in" to={`/user/agent?thread=${encodeURIComponent(watch.routine_thread_id || delivery.thread_id || "")}`}>
               {report ? "Open reports" : profiles.find((p) => p.id === delivery.profile)?.name || "Agent"}
             </Button>

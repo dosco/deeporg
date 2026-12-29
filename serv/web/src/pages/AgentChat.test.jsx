@@ -811,3 +811,38 @@ it("attaches coordinates to the open thread, retains questions and consumes edit
     expect(sent[3]).not.toHaveProperty("document_selection");
   }finally{cleanup();client.clear();vi.unstubAllGlobals();}
 });
+
+it("opens the exact frozen report from a scheduled turn without a live read", async () => {
+  const user = userEvent.setup();
+  const client = new QueryClient({defaultOptions: {queries: {retry: false}}});
+  const thread = {id: "th_report", channel: "watch", owner_ref: "alice", title: "Order reports"};
+  const ref = {id: "orders", revision: 2};
+  const reads = [];
+  vi.stubGlobal("ResizeObserver", class {observe(){} unobserve(){} disconnect(){}});
+  vi.stubGlobal("IntersectionObserver", class {observe(){} unobserve(){} disconnect(){}});
+  vi.stubGlobal("fetch", vi.fn(async (url, opts) => {
+    if (url === "/api/v1/agent/status") return Response.json({ready: true, threads_enabled: true, documents_enabled: true});
+    if (url === "/api/v1/agent/documents") {
+      const cmd = JSON.parse(opts.body);
+      reads.push(cmd);
+      if (cmd.action === "history") return Response.json({head: 3, captures: [{id: "scheduled", revision: 2}]});
+      return Response.json({document: {...ref, title: "Order summary", blocks: []}, capture: "scheduled", head: 3,
+        access: {role: "owner"}, snapshot: {mode: "frozen", results: {}}});
+    }
+    return Response.json({data: {gj_thread: [thread], gj_thread_message: [{id: "m", role: "assistant", content: "Report ready.",
+      response: {status: "answered", document: ref, evidence: {document_capture: "scheduled"}}}]}});
+  }));
+  try {
+    render(<QueryClientProvider client={client}><ConsoleProvider value={{bootstrap: {identity: {user_ref: "alice"}}}}>
+      <MemoryRouter initialEntries={["/user/agent?thread=th_report"]}><AgentChat /></MemoryRouter>
+    </ConsoleProvider></QueryClientProvider>);
+    await user.click(await screen.findByText(/Open saved report · Revision 2/));
+    expect(await screen.findByText("Order summary")).toBeInTheDocument();
+    expect(reads).toEqual([{...ref, action: "frozen", capture: "scheduled"}, {...ref, action: "history"}]);
+    expect(screen.queryByText("Schedule this report")).toBeNull();
+  } finally {
+    cleanup();
+    client.clear();
+    vi.unstubAllGlobals();
+  }
+});

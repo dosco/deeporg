@@ -708,7 +708,7 @@ func (s *graphjinService) deliverWatchEvent(ctx context.Context, def watchRuntim
 			receipt, err = s.deliverWatchWebhook(ctx, def, event, cfg.Webhook)
 		case "workflow":
 			receipt, err = s.deliverWatchWorkflow(ctx, def, event, cfg.Workflow)
-		case "agent":
+		case "agent", "document":
 			// An agent run is never retried: it costs a model run and the
 			// thread already shows what happened.
 			receipt, err = s.deliverWatchAgent(ctx, def, event, cfg.Agent)
@@ -1016,6 +1016,12 @@ func parseWatchDeliveryConfig(raw string) (watchDeliveryConfig, bool, error) {
 		if strings.TrimSpace(cfg.Workflow.Name) == "" {
 			return cfg, true, errors.New("workflow delivery requires name")
 		}
+	case "document":
+		report, err := parseScheduledDocumentReport(raw)
+		if err != nil {
+			return cfg, true, err
+		}
+		cfg.Agent = watchAgentConfig{Report: report, Prompt: "Save a fresh private report from the scheduled document revision."}
 	case "agent":
 	default:
 		return cfg, true, fmt.Errorf("unsupported watch delivery kind %q", cfg.Kind)
@@ -1328,7 +1334,7 @@ func (s *graphjinService) recoverWatchClaims(ctx context.Context, now time.Time)
 			event := watchDeliveryEventFromRow(row)
 			event.claim = stringMapValue(row, "delivery_status")
 			if phase == "sending:" {
-				if delivery, ok, e := parseWatchDeliveryConfig(event.DeliveryJSON); e == nil && ok && delivery.Kind == "agent" && s.threadsEnabled() {
+				if delivery, ok, e := parseWatchDeliveryConfig(event.DeliveryJSON); e == nil && ok && delivery.threadDelivery() && s.threadsEnabled() {
 					runID := watchRoutineRunID(event.ID)
 					run, e := s.runStoreRow(ctx, runID)
 					if e != nil {
@@ -1338,7 +1344,7 @@ func (s *graphjinService) recoverWatchClaims(ctx context.Context, now time.Time)
 						continue
 					}
 					if run != nil && stringMapValue(run, "status") == runStatusDone {
-						receipt := map[string]any{"kind": "agent", "status": "delivered", "thread_id": stringMapValue(run, "thread_id"), "run_id": runID}
+						receipt := map[string]any{"kind": delivery.Kind, "status": "delivered", "thread_id": stringMapValue(run, "thread_id"), "run_id": runID}
 						if e := s.completeWatchDelivery(ctx, event, "delivered", 1, receipt); e != nil {
 							return e
 						}

@@ -26,6 +26,7 @@ const (
 )
 
 type watchAgentConfig struct {
+	Report   *scheduledDocumentReport
 	Prompt   string
 	ThreadID string
 	// Profile names an agent_profile: the routine answers in the owner's home
@@ -226,7 +227,7 @@ func (s *graphjinService) watchRoutineThread(ownerCtx context.Context, def watch
 }
 
 func (s *graphjinService) deliverWatchAgent(ctx context.Context, def watchRuntimeDefinition, event watchDeliveryEvent, cfg watchAgentConfig) (map[string]any, error) {
-	receipt := map[string]any{"kind": "agent", "status": "failed"}
+	receipt := map[string]any{"kind": cfg.deliveryKind(), "status": "failed"}
 	if !s.backgroundWorkspaceMember(ctx, def.OwnerID, def.AccountID, def.OwnerRole) {
 		return receipt, errors.New("the routine owner is no longer an account member")
 	}
@@ -288,7 +289,7 @@ func (s *graphjinService) executeRoutineRun(ownerCtx, agentCtx context.Context, 
 	var err error
 	data := parseJSONValue(event.DataJSON)
 	threadID := run.threadID
-	receipt := map[string]any{"kind": "agent", "status": "failed", "thread_id": threadID, "run_id": run.runID}
+	receipt := map[string]any{"kind": cfg.deliveryKind(), "status": "failed", "thread_id": threadID, "run_id": run.runID}
 	if !cfg.Once {
 		// The watch already knows what it is about: its query's tables. The
 		// lead's data agents start with that detail (leadRunner.Run).
@@ -302,7 +303,9 @@ func (s *graphjinService) executeRoutineRun(ownerCtx, agentCtx context.Context, 
 
 	var review *humanReview
 	var runner graphjinAgentRunner
-	if metric := mapFromAny(mapFromAny(data)["metric"]); stringMapValue(metric, "op") == watchMetricReport {
+	if cfg.Report != nil {
+		runner = documentReportRunner{s, def, event, *cfg.Report}
+	} else if metric := mapFromAny(mapFromAny(data)["metric"]); stringMapValue(metric, "op") == watchMetricReport {
 		runner = watchReportRunner{value: mapFromAny(data)["value"]}
 	} else if review, err = s.routineReview(ownerCtx, run, def, cfg, &req); err == nil {
 		if review != nil && review.ID != "" {
@@ -325,6 +328,9 @@ func (s *graphjinService) executeRoutineRun(ownerCtx, agentCtx context.Context, 
 		return receipt, err
 	}
 	resp, err := run.execute(ownerCtx, runner, req, func(ctx context.Context, resp gjagent.Response, err error) (gjagent.Response, error) {
+		if cfg.Report != nil {
+			return resp, err
+		}
 		return s.settleRoutineReview(ctx, req, review, resp, err)
 	}, nil)
 	if run.journal != nil && !run.committed {
@@ -382,6 +388,8 @@ func (s *graphjinService) notifyRoutineAnswer(ctx context.Context, def watchRunt
 	severity := notificationSeverityInfo
 	title := name + " fired: no change proposed"
 	switch {
+	case resp.Document != nil && resp.Status == gjagent.StatusAnswered:
+		title = "Your scheduled report is ready"
 	case resp.Review != nil:
 		severity, title = notificationSeverityAction, name+" prepared a private question for you to review"
 	case resp.Status == gjagent.StatusNeedsApproval:
@@ -640,7 +648,7 @@ func watchRoutineDisplay(def watchRuntimeDefinition, data map[string]any) string
 // answers in, so clients can link to it before the first firing.
 func watchRoutineThreadProjection(row map[string]any) string {
 	cfg, _, err := parseWatchDeliveryConfig(jsonMapString(row, "delivery_json"))
-	if err != nil || cfg.Kind != "agent" {
+	if err != nil || !cfg.threadDelivery() {
 		return ""
 	}
 	if cfg.Agent.ThreadID != "" {
