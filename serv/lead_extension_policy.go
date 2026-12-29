@@ -117,6 +117,9 @@ func (v *extensionView) setPolicy(in extensionCommand) error {
 }
 
 func (st extensionStore) writeAudience(ctx context.Context, tx *sql.Tx, v extensionView, accessRevision string) error {
+	if err := st.checkBotPins(ctx, tx, v); err != nil {
+		return err
+	}
 	if v.Scope != "account" {
 		return nil
 	}

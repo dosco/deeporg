@@ -11,7 +11,7 @@ DeepORG's [server-side agent](/agentic/server-agent/) is two agents. The
 runs a query, and returns a database-computed, grounded answer. It
 uses fixed built-in skills, keeps no state, and is meant to run on a small, fast
 model. The **lead** holds the conversation. It reads the thread's history, the
-selected bot's instructions, and the caller's memories and skills, then sends
+selected bot's instructions, and the memories and skills available to that bot, then sends
 the worker self-contained questions through its `ask_graphjin` function.
 
 None of the conversation reaches a worker. The lead resolves "that customer" or
@@ -22,7 +22,7 @@ itself; it asks a worker, and the worker computes them in the database.
 The console uses GraphQL to manage bots, skills and memories in `gj_artifacts`
 and conversations in `gj_thread`, `gj_thread_message` and `gj_thread_run`.
 It uses REST to start a turn, follow or cancel a run, find a bot's home
-thread and manage [personal metrics](#personal-metrics).
+thread, manage capabilities, set memory access for each bot and manage [personal metrics](#personal-metrics).
 
 {{< verified by="TestLeadKeepsConversationStateOutOfWorkers" file="agent/lead_test.go" >}}
 {{< verified by="TestLeadFansOutQuestionsInParallel" file="agent/lead_test.go" >}}
@@ -640,15 +640,17 @@ conversation starters. The lead reads up to eight pinned skills on every
 turn with the bot and can find other skills as needed. A bot runs with the
 access of the person asking the question.
 
-Choose a bot for a chat or pick **No bot**. You can set a personal default
-for new chats in each account. Changing the default leaves existing chats
-alone. With no default or selection, you get the regular lead agent. To ask
-a different bot one question, start the message with its name, such as
-`@Ops Which shipments are late?`.
+Every new chat starts with your primary bot unless you choose a specialist.
+You can change the bot for one conversation. To ask another bot one question,
+start the message with its name, such as `@Ops Which shipments are late?`.
+
+Open **Bots → Capabilities** to see which specialists your organization offers.
+An admin can require a bot, add it by default or let you add it yourself.
+Required bots stay in your list. You decide when to use them.
 
 ### Sharing and updating a bot
 
-A new bot is private. In a managed account, you can recommend it for sharing.
+A bot you create with **New bot** starts private. In a managed account, you can recommend it for sharing.
 An admin reviews the submitted version and chooses the accounts or access
 labels that can use it. Each pinned skill must already be available to that
 audience. The **Team** filter shows bots shared with your label and
@@ -663,13 +665,19 @@ against the draft and the published bot and compare their answers yourself.
 Tests use your data access and start without conversation history or personal
 memory. The model never sees the expected outcome.
 
-When memory is enabled, open **Details** to add or forget private notes for
-a bot. Only your chats with that bot in this account use them. For a shared bot created
-in your account, you can propose a correction for other users. Choose **Suggest as bot knowledge** and review the
+When memory is enabled, open **Bots → Details** to choose what a bot can
+remember about you. It starts with its own private notes. You can turn memory
+off, let it read selected personal memories or let it read all your personal
+memories, including future ones. If you edit a selected memory, select it
+again to share the new text. A specialist saves new notes only for itself.
+Other people using the same bot have their own settings and notes. Only ordinary web chats can use the personal memories you share. Routines can still use the specialist’s own notes when memory is on.
+Changing these settings leaves earlier messages in the conversation.
+
+For a shared bot built with **New bot** in your account, you can propose a correction for other users. Choose **Suggest as bot knowledge** and review the
 text before you submit the draft. This copies the selected note into the
 proposed definition. Your other notes and your chats stay private.
 
-Bots are stored as `gj_artifacts` rows with `kind: "agent_profile"`.
+Your assigned specialists appear as `gj_artifacts` rows with `kind: "agent_profile"`.
 The `content` field holds the standing instructions.
 
 ```graphql
@@ -688,6 +696,8 @@ mutation {
 A bot has a home thread for each person who can see it. Watches
 that post to a bot use that thread.
 
+{{< verified by="TestBotCapabilityAssignment" file="serv/bot_capability_test.go" >}}
+{{< verified by="TestBotMemorySharing" file="serv/bot_capability_test.go" >}}
 {{< verified by="TestAgentProfilesThroughGraphQL" file="serv/agent_profiles_test.go" >}}
 {{< verified by="TestWorkspaceSkillPublication" file="serv/skill_publication_test.go" >}}
 
@@ -703,10 +713,10 @@ Use these endpoints alongside the GraphQL resources.
 | `GET /api/v1/agent/profiles/{id}/thread` | Find or create the caller's home thread for a bot. |
 | `POST /api/v1/agent/profiles/{thread_id}/draft` | Send `{}` to draft a bot from your chat. |
 | `POST /api/v1/agent/profiles/{id}/test` | Run a read-only test with `revision` and `question`. |
-| `GET /api/v1/agent/profiles/{id}/memory` | List your private notes for this bot. |
-| `POST /api/v1/agent/profiles/{id}/memory` | Send `content` to save a note or `forget` with a note ID to remove it. |
-| `GET /api/v1/agent/profiles/default` | Read the caller's default bot for this account. |
-| `PUT /api/v1/agent/profiles/default` | Set the caller's default. Send `{"profile":""}` to clear it. |
+| `GET /api/v1/agent/profiles/{id}/memory` | List your notes and sharing settings. Add `?choices=1` to list personal memories and their selection keys. |
+| `POST /api/v1/agent/profiles/{id}/memory` | Send `content` to save, `forget` to remove a note or `mode` to choose `off`, `private`, `selected` or `personal`. For selected memories, include the keys in `selected`. |
+| `GET /api/v1/agent/profiles/extensions` | Find bot capabilities and check which ones are assigned to you. |
+| `POST /api/v1/agent/profiles/extensions` | Send the bot’s `id`, `version` and an `action` of `assign` or `unassign` to change your list. |
 | `GET /api/v1/agent/profiles/publication` | Get bot recommendations and publishing audiences. |
 | `POST /api/v1/agent/profiles/publication` | Recommend, approve, or change publication for a bot revision. |
 

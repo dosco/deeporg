@@ -224,9 +224,6 @@ func testStoreCoordination(t *testing.T, db *sql.DB, kind string) {
 	write(1, deleteBotDraft, "draft", 1, "bot")
 
 	// A shared bot must not mix the personal notes of its users.
-	write(1, insertBotDefault, "key", "previous")
-	write(1, updateBotDefault, "key", "bot")
-	read(getBotDefault, []any{"key"}, &key)
 	lock := lockBotForMemory
 	if kind == "sqlite" {
 		lock = checkBotForMemory
@@ -240,12 +237,10 @@ func testStoreCoordination(t *testing.T, db *sql.DB, kind string) {
 	read(countBotMemories, []any{"account", "alice", "bot", "label-A"}, &count)
 	var note, memoryTime string
 	read(listBotMemories, []any{"account", "alice", "bot", "label-A"}, &note, &content, &memoryTime)
-	if key != "bot" || targetRef != "bot" || count != 1 || note != "note" || content != "private" {
-		t.Fatalf("bot default and private memory: %q %q %d %q %q", key, targetRef, count, note, content)
+	if targetRef != "bot" || count != 1 || note != "note" || content != "private" {
+		t.Fatalf("private memory: %q %d %q %q", targetRef, count, note, content)
 	}
 	write(1, deleteBotMemories, "bot")
-	write(1, deleteBotDefaults, "bot")
-	absent(getBotDefault, "key")
 	absent(listBotMemories, "account", "alice", "bot", "label-A")
 	if _, err := st.statement(privateInsertRevision).Exec(ctx, tx, now); err != nil {
 		t.Fatal(err)

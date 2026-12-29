@@ -68,6 +68,59 @@ export function BotTests({ account, bot, live }) {
   );
 }
 
+const memoryModes = {
+  private: "Only this bot’s notes",
+  selected: "This bot’s notes and selected personal memories",
+  personal: "This bot’s notes and all my personal memories",
+  off: "Off",
+};
+
+function MemorySettings({ account, identityKey, bot, settings, save }) {
+  const current = settings.mode || "private";
+  const [mode, setMode] = React.useState(current);
+  const [selected, setSelected] = React.useState(settings.selected || []);
+  const choices = useQuery({
+    queryKey: ["bot-memory", identityKey, bot.id, "choices"],
+    queryFn: () => botAction(account, bot.id, "memory?choices=1"),
+    enabled: mode === "selected", staleTime: 0,
+  });
+  const notes = choices.data?.choices || [];
+  const visible = notes.filter((note) => selected.includes(note.selection)).map((note) => note.selection);
+  const changed = current !== mode || (mode === "selected" && (visible.length !== (settings.selected || []).length ||
+    visible.some((key) => !settings.selected?.includes(key))));
+  return (
+    <fieldset className="grid gap-2" disabled={save.isPending}>
+      <label className="grid gap-2 font-medium">Memory for my chats with {bot.name}
+        <select className="w-full min-w-0 rounded-lg border border-border bg-background p-2 font-normal"
+          value={mode} onChange={(event) => setMode(event.target.value)}>
+          {Object.entries(memoryModes).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+        </select>
+      </label>
+      <p className="text-muted-foreground">{mode === "off" ? "Stops recall and saving. Existing notes and chat history remain." :
+        "Only you control this setting. New notes stay private to this bot. Personal memories are read-only in chat and stay out of routines."}</p>
+      {mode === "personal" && <p className="text-warning">This includes personal memories you save in the future. The bot can use them in answers and tool requests.</p>}
+      {mode === "selected" && <>
+        <p>Choose up to 100 memories. If you edit a memory, select it again to share the new text.</p>
+        {choices.error ? <p role="alert">{choices.error.message}</p> : !choices.data ? <p>Loading personal memories…</p> :
+          !notes.length ? <p>You have no personal memories to select.</p> :
+            <div className="grid max-h-48 gap-2 overflow-auto rounded-lg border border-border p-3">
+              {notes.map(({ selection, content }) => (
+                <label key={selection} className="flex items-start gap-2 break-words">
+                  <input className="mt-1" type="checkbox" checked={selected.includes(selection)}
+                    disabled={visible.length >= 100 && !selected.includes(selection)}
+                    onChange={(event) => setSelected(event.target.checked ? [...selected, selection] : selected.filter((key) => key !== selection))} />
+                  <span className="min-w-0">{content}</span>
+                </label>
+              ))}
+            </div>}
+      </>}
+      {changed && <Button className="justify-self-start" size="sm" type="button"
+        disabled={mode === "selected" && (!choices.data || !!choices.error)}
+        onClick={() => save.mutate({ mode, ...(mode === "selected" && { selected: visible }) })}>Save memory settings</Button>}
+    </fieldset>
+  );
+}
+
 export function BotMemory({ bot, account, identityKey, onSuggest }) {
   const [note, setNote] = React.useState("");
   const memories = useQuery({
@@ -87,12 +140,12 @@ export function BotMemory({ bot, account, identityKey, onSuggest }) {
   return (
     <section className="grid gap-3 border-t border-border pt-5 text-sm">
       <h3 className="font-semibold">My private memory</h3>
-      <p className="text-muted-foreground">Only your chats with this bot use these notes. You can also ask the bot to remember a correction in chat.</p>
-      <form className="grid gap-2" onSubmit={(event) => { event.preventDefault(); save.mutate({ content: note.trim() }); }}>
+      <MemorySettings key={[bot.id, memories.data.mode, memories.data.selected].join("/")} account={account} identityKey={identityKey} bot={bot} settings={memories.data} save={save} />
+      {memories.data.mode !== "off" && <form className="grid gap-2" onSubmit={(event) => { event.preventDefault(); save.mutate({ content: note.trim() }); }}>
         <Textarea aria-label="Private memory" maxLength={2048} rows={2} value={note} onChange={(event) => setNote(event.target.value)}
           placeholder="For my reports, show revenue in euros." />
         <Button className="justify-self-end" size="sm" type="submit" disabled={!note.trim() || save.isPending}>Remember for me</Button>
-      </form>
+      </form>}
       {save.error && <p role="alert" className="text-destructive">{save.error.message}</p>}
       {memories.data.memories.map((memory) => (
         <div key={memory.id} className="grid gap-1">

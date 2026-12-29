@@ -6,6 +6,7 @@ import (
 	"errors"
 	"maps"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -339,6 +340,14 @@ func (s *graphjinService) changeArtifactPublication(ctx context.Context, member 
 		return err
 	}
 	s.markArtifactChanged(kind + " publication")
+	if kind == artifactKindAgentProfile {
+		s.extensionsChanged(ctx, "account")
+		for _, a := range change.Audiences {
+			if a.AccountID != member.ID {
+				s.consoleChanged(ctx, "extensions", strconv.FormatInt(a.AccountID, 10), "")
+			}
+		}
+	}
 	return nil
 }
 
@@ -548,7 +557,9 @@ func (s *graphjinService) deletePublishedArtifact(ctx context.Context, row map[s
 				if _, err := storeStatement(dbType, schema, deleteBotMemories).Exec(ctx, tx, id); err != nil {
 					return err
 				}
-				_, err = storeStatement(dbType, schema, deleteBotDefaults).Exec(ctx, tx, id)
+				if _, err = storeStatement(dbType, schema, removeCapabilityRules).Exec(ctx, tx, id); err != nil {
+					return err
+				}
 			}
 			return err
 		})

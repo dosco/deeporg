@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
+	"strconv"
+	"strings"
 
 	"github.com/dosco/graphjin/core/v4/gql"
 )
@@ -67,6 +69,28 @@ func (s *graphjinService) reviewExtension(ctx context.Context, st extensionStore
 	d := s.workspaceDirectory
 	if !ok || d == nil || st.setup {
 		return errSkillPublisher
+	}
+	if strings.HasPrefix(in.ID, artifactKindAgentProfile+":") {
+		rev, err := strconv.ParseInt(in.Version, 10, 64)
+		if err != nil {
+			return errSkillChanged
+		}
+		change := skillPublicationChange{ID: in.ID, Revision: rev, Action: in.Action}
+		if in.Action == "publish" {
+			if in.Audience == "labels" {
+				for _, label := range in.LabelIDs {
+					if label == "" {
+						return errSkillAudience
+					}
+					change.Audiences = append(change.Audiences, skillAudience{AccountID: m.ID, LabelID: label, Revision: in.AccessRevision})
+				}
+			} else if in.Audience == "all" && len(in.LabelIDs) == 0 {
+				change.Audiences = []skillAudience{{AccountID: m.ID}}
+			} else {
+				return errSkillAudience
+			}
+		}
+		return s.changeArtifactPublication(ctx, m, s.installationAdmin(ctx), artifactKindAgentProfile, change)
 	}
 	review := in.Action == "publish" || in.Action == "decline"
 	rows := dir.Extensions
@@ -143,11 +167,12 @@ func (s *graphjinService) reviewExtension(ctx context.Context, st extensionStore
 			return errSkillChanged
 		}
 		if in.Action == "publish" {
-			v.Version = version
-			if err := st.initialLimit(ctx, tx, v, in); err != nil {
+			published := v
+			published.Version = version
+			if err := st.initialLimit(ctx, tx, published, in); err != nil {
 				return err
 			}
-			if err := st.writeAudience(ctx, tx, v, in.AccessRevision); err != nil {
+			if err := st.writeAudience(ctx, tx, published, in.AccessRevision); err != nil {
 				return err
 			}
 		}

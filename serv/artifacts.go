@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 
 	"time"
@@ -114,6 +115,17 @@ func (h artifactControlPlane) queryRows(ctx context.Context, root core.ManagedQu
 	if err != nil {
 		return nil, err
 	}
+	if kind := stringWhere(root.Where, "kind"); (kind == "" || kind == artifactKindAgentProfile) && h.service.profilesEnabled() {
+		rows, err = h.service.projectBotCapabilities(ctx, rows)
+		if err != nil {
+			return nil, err
+		}
+	}
+	// Agent tools must not bypass the bot-specific recall path by listing
+	// primary memories directly (including during a read-only bot test).
+	if _, scoped := ctx.Value(botMemoryKey{}).(string); scoped {
+		rows = slices.DeleteFunc(rows, func(row map[string]any) bool { return stringMapValue(row, "kind") == artifactKindMemory })
+	}
 	return applyManagedQuery(rows, root), nil
 }
 
@@ -155,6 +167,9 @@ func ownsArtifactRow(row map[string]any, userID, accountID string) bool {
 }
 
 func (h artifactControlPlane) dbArtifactRows(ctx context.Context) ([]map[string]any, error) {
+	return h.scopedArtifactRows(ctx, "")
+}
+func (h artifactControlPlane) scopedArtifactRows(ctx context.Context, kind string) ([]map[string]any, error) {
 	s := h.service
 	if _, _, _, ok := s.artifactDB(); !ok {
 		return nil, nil
@@ -167,6 +182,9 @@ func (h artifactControlPlane) dbArtifactRows(ctx context.Context) ([]map[string]
 	admin := s.identityRoleIsAdmin(ctx)
 	ctx = s.restoreLabelResolver(ctx)
 	query := s.storeQuery("artifacts", artifactStoreFields).Where(artifactLabelRows(ctx))
+	if kind != "" {
+		query = query.Where(gql.Eq("kind", kind))
+	}
 	owner := gql.Eq("owner_id", userID)
 	shared := gql.Eq("visibility", "account")
 	if s.workspaceDirectory != nil {
@@ -193,7 +211,7 @@ func (h artifactControlPlane) dbArtifactRows(ctx context.Context) ([]map[string]
 		}
 		accountID := stringMapValue(row, "account_id")
 		callerAccount := workAccountID(ctx)
-		visible := admin || ownsArtifactRow(row, userID, callerAccount) || (visibility == "account" && (accountID == "" || accountID == callerAccount))
+		visible := (admin && stringMapValue(row, "kind") != artifactKindAgentProfile) || ownsArtifactRow(row, userID, callerAccount) || (visibility == "account" && (accountID == "" || accountID == callerAccount))
 		if s.workspaceDirectory != nil {
 			visible = accountID == callerAccount && (admin || visibility == "account" || matchesThreadOwner(row, userID, callerAccount))
 			if isPublishableArtifact(stringMapValue(row, "kind")) {
@@ -266,6 +284,9 @@ func (h artifactControlPlane) upsertArtifact(ctx context.Context, root core.Mana
 		return h.upsertAnnotation(ctx, root, requestedExisting)
 	}
 	if requestedKind == artifactKindMemory || normalizeArtifactKind(stringMapValue(requestedExisting, "kind")) == artifactKindMemory {
+		if _, scoped := ctx.Value(botMemoryKey{}).(string); scoped {
+			return nil, errMemoryNotFound
+		}
 		return h.upsertMemory(ctx, root, requestedExisting)
 	}
 	if requestedKind == artifactKindAgentProfile || normalizeArtifactKind(stringMapValue(requestedExisting, "kind")) == artifactKindAgentProfile {
@@ -402,6 +423,9 @@ func (h artifactControlPlane) deleteArtifact(ctx context.Context, root core.Mana
 		return map[string]any{"id": id, "deleted": true}, nil
 	}
 	existingKind := stringMapValue(existing, "kind")
+	if _, scoped := ctx.Value(botMemoryKey{}).(string); scoped && existingKind == artifactKindMemory {
+		return nil, errMemoryNotFound
+	}
 	if existingKind == artifactKindAgentProfile || s.workspaceDirectory != nil && existingKind == artifactKindSkill {
 		if s.workspaceDirectory != nil && !matchesThreadOwner(existing, ownerID, accountID) {
 			return map[string]any{"id": id, "deleted": true}, nil

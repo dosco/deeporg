@@ -11,6 +11,7 @@ import (
 // Templates are reviewed locally. Browsing the catalog never contacts a
 // provider and installing uses the same validation as a handwritten definition.
 var capabilityCatalog = []extensionDefinition{
+	{Kind: "bot", Name: "Incident coordinator", Target: "default", Description: "Summarize an incident for the next shift.", Content: "Build a timeline of verified events. Identify affected services, unresolved questions and the person responsible for each next step."},
 	{Kind: "skill", Name: "Shift handoff", Target: "custom", Description: "Prepare the next shift for unresolved work.", Content: "Group open items by urgency. For each item include the owner, last verified update and next step. Separate confirmed deadlines from estimates. Flag missing owners and cite the supporting records."},
 	{Kind: "skill", Name: "Metric investigation", Target: "all", Description: "Explain a change in a business metric.", Content: "Confirm the metric definition and comparison periods. Compare complete periods using the same filters. Break the change down by contributing segment and reconcile the totals. Distinguish evidence from possible causes."},
 	{Kind: "skill", Name: "Customer briefing", Target: "selected", Description: "Summarize a customer before a meeting.", Content: "Verify which customer the user means. Summarize recent activity, open issues and upcoming commitments with dates and sources. End with unanswered questions. Do not infer sentiment."},
@@ -93,7 +94,7 @@ func (s *graphjinService) builtinEnabled(name string) bool {
 // These optional tools already exist on eligible leads. Rules restrict
 // availability. They never grant access to a store or a scheduler.
 func (st extensionStore) builtinAllowed(ctx context.Context, name string, custom bool, pins []string) bool {
-	if !core.SourceAccessStillCurrent(ctx) || profileDefaultKey(ctx) != st.owner {
+	if !core.SourceAccessStillCurrent(ctx) || capabilityMemberKey(ctx) != st.owner {
 		return false
 	}
 	defs, err := st.definitions(ctx)

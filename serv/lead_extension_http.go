@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -23,7 +24,7 @@ type extensionCommand struct {
 	LabelIDs       []string `json:"label_ids,omitempty"`
 	AccessRevision string   `json:"access_revision,omitempty"`
 	extensionDefinition
-	Action       string   `json:"action" jsonschema:"enum=create,enum=retarget,enum=recommend,enum=withdraw,enum=publish,enum=decline,enum=delete,enum=connect,enum=authorize,enum=exchange,enum=select,enum=disconnect,enum=check,enum=suspend,enum=resume,enum=personal_policy,enum=tool_policy,enum=revoke,enum=revoke_all"`
+	Action       string   `json:"action" jsonschema:"enum=create,enum=assign,enum=unassign,enum=retarget,enum=recommend,enum=withdraw,enum=publish,enum=decline,enum=delete,enum=connect,enum=authorize,enum=exchange,enum=select,enum=disconnect,enum=check,enum=suspend,enum=resume,enum=personal_policy,enum=tool_policy,enum=revoke,enum=revoke_all"`
 	Scope        string   `json:"scope,omitempty"`
 	ID           string   `json:"id,omitempty"`
 	Revision     string   `json:"revision,omitempty"`
@@ -59,6 +60,9 @@ func (s *graphjinService) extensionScopes(ctx context.Context) []string {
 // Managed skills must obey the same installation lock as library skills.
 // Resolve the kind from storage for changes to an existing definition.
 func (s *graphjinService) extensionWritable(kind string) bool {
+	if kind == "bot" {
+		return s.checkArtifactKindWritable(artifactKindAgentProfile) == nil
+	}
 	return kind != "skill" || s.checkArtifactKindWritable(artifactKindSkill) == nil
 }
 
@@ -104,6 +108,13 @@ func (s *graphjinService) serveExtensions(ctx context.Context, w http.ResponseWr
 		workspaceError(w, 503, "Could not load capabilities.")
 		return
 	}
+	if !st.setup && r.Method == "GET" && (r.URL.Query().Get("view") == "" || r.URL.Query().Get("view") == "activity") {
+		defs, err = st.directoryWithBots(ctx, defs)
+		if err != nil {
+			workspaceError(w, 503, "Could not load bots.")
+			return
+		}
+	}
 	editable := s.extensionScopes(ctx)
 	if st.setup {
 		editable = []string{"installation"}
@@ -147,6 +158,16 @@ func (s *graphjinService) serveExtensions(ctx context.Context, w http.ResponseWr
 		}
 		dir.LabelOptions = &targets[0]
 		dir.Reviews, err = st.reviews(ctx, s.workspaceDirectory)
+		if err == nil {
+			// Show bot submissions in the same queue, retaining the full
+			// revision and audience review in the bot editor.
+			var view publicationManagementView
+			view, err = s.publicationManagement(ctx, m, s.installationAdmin(ctx), artifactKindAgentProfile)
+			for _, bot := range view.Recommendations {
+				dir.Reviews = append(dir.Reviews, extensionView{ID: bot.ID, Version: strconv.FormatInt(bot.Revision, 10), Scope: "personal", ProfileBacked: true, Status: skillRecommended,
+					extensionDefinition: extensionDefinition{Kind: "bot", Name: bot.Name, Description: bot.Description, Content: bot.Content, Target: "default"}})
+			}
+		}
 		if err != nil {
 			workspaceError(w, 503, "Could not read recommendations.")
 			return
@@ -268,12 +289,12 @@ func (s *graphjinService) serveExtensions(ctx context.Context, w http.ResponseWr
 			return
 		}
 		in.Name = strings.Join(strings.Fields(in.Name), " ")
-		if !slices.Contains(extensionTargets, in.Target) {
+		if !validCapabilityTarget(in.Kind, in.Target) {
 			workspaceError(w, 409, "Choose where this capability is available.")
 			return
 		}
 		kind := capabilityType(in.Kind)
-		if kind == nil || !kind.validate(&in, st) {
+		if kind == nil || in.Kind != "bot" && in.Bot != nil || !kind.validate(&in, st) {
 			workspaceError(w, 400, "Check the capability name, content and connection settings.")
 			return
 		}
@@ -283,7 +304,7 @@ func (s *graphjinService) serveExtensions(ctx context.Context, w http.ResponseWr
 		}
 		id, err := st.create(ctx, in)
 		if err == errSkillAudience {
-			workspaceError(w, 400, "Check the credential owner and access labels.")
+			workspaceError(w, 400, "Check the credential owner, access labels and pinned capabilities.")
 			return
 		}
 		if err == errSkillChanged {
@@ -298,17 +319,48 @@ func (s *graphjinService) serveExtensions(ctx context.Context, w http.ResponseWr
 		writeJSONStatus(w, 201, map[string]string{"id": id})
 		return
 	}
+	if !st.setup && (strings.HasPrefix(in.ID, artifactKindAgentProfile+":") || in.Action == "assign" || in.Action == "unassign") {
+		defs, err = st.directoryWithBots(ctx, defs)
+		if err != nil {
+			workspaceError(w, 503, "Could not load bots.")
+			return
+		}
+	}
 	i := slices.IndexFunc(defs, func(v extensionView) bool { return v.ID == in.ID })
 	if i < 0 || !defs[i].allows(workspaceScope(ctx).label) && !slices.Contains(editable, defs[i].Scope) {
 		workspaceError(w, 404, "Capability unavailable.")
 		return
 	}
 	v := defs[i]
+	if in.Action == "assign" || in.Action == "unassign" {
+		assigned := in.Action == "assign"
+		if st.setup || v.Kind != "bot" || !v.allows(workspaceScope(ctx).label) || v.Inactive != "" || v.Blocked != "" || v.Target == "required" || v.Version != in.Version {
+			workspaceError(w, 403, "This bot assignment is unavailable.")
+			return
+		}
+		st.audit.Scope = "personal"
+		if err := st.updateChoice(ctx, v.ID, func(c *botChoice) { c.Assigned = &assigned }); err != nil {
+			workspaceError(w, 409, "Refresh your bots and try again.")
+			return
+		}
+		s.extensionsChanged(ctx, "personal")
+		w.WriteHeader(204)
+		return
+	}
 	if !s.extensionWritable(v.Kind) {
 		workspaceError(w, 403, "This capability type is locked.")
 		return
 	}
 	st.audit.Scope = v.Scope
+	if v.ProfileBacked {
+		if !st.governable(v, editable) || v.Version != in.Version || st.governProfile(ctx, v, in) != nil {
+			workspaceError(w, 409, "Check the current bot and its distribution. Use Bots to edit or publish a revision.")
+			return
+		}
+		s.extensionsChanged(ctx, "account")
+		w.WriteHeader(204)
+		return
+	}
 	switch in.Action {
 	case "suspend", "resume", "tool_policy", "revoke", "revoke_all":
 		if !st.governable(v, editable) {
@@ -350,7 +402,7 @@ func (s *graphjinService) serveExtensions(ctx context.Context, w http.ResponseWr
 			workspaceError(w, 403, "Setup requires a shared connection.")
 			return
 		}
-		if v.Version != in.Version || v.Status == skillRecommended || v.Inactive != "" || !slices.Contains(extensionTargets, in.Target) || st.retarget(ctx, v, in) != nil {
+		if v.Version != in.Version || v.Status == skillRecommended || v.Inactive != "" || !validCapabilityTarget(v.Kind, in.Target) || st.retarget(ctx, v, in) != nil {
 			workspaceError(w, 409, "Refresh and check the latest capability settings.")
 			return
 		}

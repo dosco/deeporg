@@ -129,10 +129,6 @@ var artifacts = []ddl.TableBuilder{
 		Column("member_id", emptyText191).
 		PrimaryKey("connector_id", "owner"),
 
-	ddl.Table("agent_profile_defaults").
-		Column("id", ddl.Varchar(64).PrimaryKey()).
-		Column("profile_id", ddl.Varchar(191).NotNull()),
-
 	ddl.Table("bot_memories").
 		Column("label_scope", ddl.Varchar(64).NotNull().Default("")).
 		Column("account_id", ddl.Varchar(191).NotNull()).

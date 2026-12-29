@@ -274,6 +274,18 @@
         },
         "type": "object"
       },
+      "AgentBotConfig": {
+        "additionalProperties": false,
+        "properties": {
+          "extension_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
       "AgentBotPublication": {
         "additionalProperties": false,
         "properties": {
@@ -486,6 +498,9 @@
             },
             "type": "array"
           },
+          "distribution": {
+            "type": "string"
+          },
           "limited": {
             "type": "boolean"
           },
@@ -513,6 +528,9 @@
           },
           "auth": {
             "type": "string"
+          },
+          "bot": {
+            "$ref": "#/components/schemas/AgentBotConfig"
           },
           "client_id": {
             "type": "string"
@@ -1603,6 +1621,8 @@
           "action": {
             "enum": [
               "create",
+              "assign",
+              "unassign",
               "retarget",
               "recommend",
               "withdraw",
@@ -1633,6 +1653,9 @@
           },
           "auth": {
             "type": "string"
+          },
+          "bot": {
+            "$ref": "#/components/schemas/AgentBotConfig"
           },
           "client_id": {
             "type": "string"
@@ -1774,6 +1797,9 @@
       "AgentExtensionView": {
         "additionalProperties": false,
         "properties": {
+          "assigned": {
+            "type": "boolean"
+          },
           "audience": {
             "enum": [
               "all",
@@ -1801,6 +1827,9 @@
               "type": "string"
             },
             "type": "array"
+          },
+          "bot": {
+            "$ref": "#/components/schemas/AgentBotConfig"
           },
           "can_govern": {
             "type": "boolean"
@@ -1851,6 +1880,9 @@
           },
           "name": {
             "type": "string"
+          },
+          "profile_backed": {
+            "type": "boolean"
           },
           "restricted": {
             "type": "boolean"
@@ -5944,87 +5976,6 @@
       },
       "x-graphjin-feature": "metrics"
     },
-    "/api/v1/agent/profiles/default": {
-      "get": {
-        "operationId": "getDefaultBot",
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "properties": {
-                    "profile": {
-                      "description": "The bot ID or an empty string for no bot.",
-                      "type": "string"
-                    }
-                  },
-                  "required": [
-                    "profile"
-                  ],
-                  "type": "object"
-                }
-              }
-            },
-            "description": "Default for new chats."
-          }
-        },
-        "summary": "Read your default bot for this account",
-        "tags": [
-          "agent"
-        ]
-      },
-      "put": {
-        "operationId": "setDefaultBot",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "properties": {
-                  "profile": {
-                    "description": "The bot ID or an empty string for no bot.",
-                    "type": "string"
-                  }
-                },
-                "required": [
-                  "profile"
-                ],
-                "type": "object"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "204": {
-            "description": "Preference saved."
-          },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "properties": {
-                    "error": {
-                      "description": "What went wrong.",
-                      "type": "string"
-                    }
-                  },
-                  "required": [
-                    "error"
-                  ],
-                  "type": "object"
-                }
-              }
-            },
-            "description": "The bot is unavailable."
-          }
-        },
-        "summary": "Set or clear the bot for new chats",
-        "tags": [
-          "agent"
-        ]
-      },
-      "x-graphjin-feature": "profiles"
-    },
     "/api/v1/agent/profiles/extensions": {
       "get": {
         "operationId": "getLeadExtensions",
@@ -6397,7 +6348,7 @@
             "description": "Could not load access settings."
           }
         },
-        "summary": "Preview your skills and connections in a web chat. Use default for the lead without a bot.",
+        "summary": "Preview your skills and connections in a web chat. Use default for the primary bot.",
         "tags": [
           "agent"
         ]
@@ -6416,6 +6367,14 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "in": "query",
+            "name": "choices",
+            "schema": {
+              "description": "Set to 1 to include personal notes available for selection.",
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -6427,6 +6386,16 @@
                     "can_suggest": {
                       "description": "Whether a note can be proposed as bot knowledge.",
                       "type": "boolean"
+                    },
+                    "choices": {
+                      "items": {
+                        "description": "Personal note with selection key.",
+                        "type": "object"
+                      },
+                      "type": [
+                        "array",
+                        "null"
+                      ]
                     },
                     "enabled": {
                       "description": "Whether memory is enabled.",
@@ -6451,6 +6420,20 @@
                         "type": "object"
                       },
                       "type": "array"
+                    },
+                    "mode": {
+                      "description": "off, private, selected or personal.",
+                      "type": "string"
+                    },
+                    "selected": {
+                      "items": {
+                        "description": "Revision-bound selection key.",
+                        "type": "string"
+                      },
+                      "type": [
+                        "array",
+                        "null"
+                      ]
                     }
                   },
                   "required": [
@@ -6493,6 +6476,22 @@
                   "forget": {
                     "description": "ID of a note to remove.",
                     "type": "string"
+                  },
+                  "mode": {
+                    "enum": [
+                      "private",
+                      "off",
+                      "selected",
+                      "personal"
+                    ],
+                    "type": "string"
+                  },
+                  "selected": {
+                    "items": {
+                      "description": "Personal note selection key.",
+                      "type": "string"
+                    },
+                    "type": "array"
                   }
                 },
                 "type": "object"
@@ -6506,7 +6505,7 @@
             "description": "Memory updated."
           }
         },
-        "summary": "Remember or forget a private note",
+        "summary": "Save or forget a note, or set personal memory access for this bot",
         "tags": [
           "agent"
         ]

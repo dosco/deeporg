@@ -4,21 +4,43 @@ Use **Setup → Capabilities** to manage installation definitions. Use **Bots �
 
 **Library** shows who manages each item, who can use it, which bots receive it and which connection it uses. Open an item to inspect its instructions or its provider and tool settings. **Catalog** lets you search templates by name, purpose or type. **Review template** opens an editable copy in **Add**. Saving a connector leaves it disconnected until its designated owner connects and chooses tools. Browsing never contacts a provider. Use **Add** to start from scratch. **Review** shows pending recommendations to account admins.
 
-Open **Bots → Effective access** to see what you can use in a new web chat. Choose the default lead or a custom bot, or open **Effective access** from a bot’s details. Switching the preview leaves your default bot unchanged. Each row shows who manages the item and which bots receive it. For connectors you can see who connects, how many tools are selected and how many require approval. The preview checks saved settings without contacting the provider, so it cannot confirm that a sign-in still works. If the bot references a removed or restricted item, its name stays hidden.
+Open **Bots → Effective access** to see what you can use in a new web chat. Choose the primary bot or a custom bot, or open **Effective access** from a bot’s details. Switching the preview does not start or change a chat. Each row shows who manages the item and which bots receive it. For connectors you can see who connects, how many tools are selected and how many require approval. The preview checks saved settings without contacting the provider, so it cannot confirm that a sign-in still works. If the bot references a removed or restricted item, its name stays hidden.
 
 For example, an account admin can add a support handbook skill for all custom bots, then add a ticket search connector for selected bots. In the bot editor, select the connector for the support bot. Each support agent connects their own ticket account and chooses the read tools to allow. The handbook is available to other custom bots. Ticket search stays with the selected bots.
 
 ## What you can add
 
-| Type | What a matching bot receives |
+| Type | What it provides |
 | --- | --- |
+| Bot | A specialist you can select for a conversation. Bots cannot call other bots. |
 | Skill | Instructions it can load for a particular task. Templates include shift handoff, metric investigation and customer briefing. |
 | Instructions | Guidance on every matching turn, alongside the bot’s own instructions. |
 | Knowledge | A saved copy of reference text. Paste text or import a text or Markdown file up to 8 KB. Changes to the original file do not sync. |
 | Built-in tool | A rule limiting where **Save memories** or **Schedule follow-ups** is available. Existing server settings and permissions still apply. Removing a rule restores inherited access. |
 | MCP connector | Selected tools from a remote server. The catalog includes OAuth templates for [Linear](https://linear.app/docs/mcp) and [Notion](https://developers.notion.com/docs/get-started-with-mcp). |
 
-Only include text that everyone in the chosen audience may see. Instructions and knowledge go to the model and may appear in answers. Treat a built-in tool rule as a restriction. For example, limiting **Save memories** to custom bots removes it from the default lead for that scope.
+Only include text that everyone in the chosen audience may see. Instructions and knowledge go to the model and may appear in answers. Treat a built-in tool rule as a restriction. For example, limiting **Save memories** to custom bots removes it from the primary bot for that scope.
+
+## The primary bot and specialists
+
+The primary bot is fixed for each membership. New chats start there unless you explicitly choose a specialist. The primary bot has no capability record, and the old `/profiles/default` preference endpoint has been removed. A chat with no profile still receives the capabilities targeted to the primary bot or all bots.
+
+Use **Add → Bot** for a specialist with instructions and up to eight selected capabilities. Use **New bot** for the full editor, including test questions, drafts, library skills and multi-account publishing. Both appear in **Capabilities → Library**. Open a submitted bot revision from **Review** to test it before publishing. Credentials and personal notes stay with their owners.
+
+A bot’s target controls whether it appears in each eligible member’s picker. **Required** keeps it in the list. **Added by default** allows the member to remove it. **Available to add** requires the member to choose **Add to my bots**. Removing a bot from your list keeps your private notes. Account admins can suspend a shared bot for their account. The audience, suspension and assignment are checked again when a bot is used.
+
+## Memory for one person and one bot
+
+Open **Bots → Details** to change memory access. The choice belongs to your membership and current access label. Other users of a shared bot cannot change it.
+
+| Mode | What the bot can recall |
+| --- | --- |
+| Private (initial setting) | Only your notes for this bot. |
+| Selected | Its notes plus the personal memories you choose, up to 100. Editing a selected memory requires selecting it again. |
+| Personal | Its notes plus your current and future private primary memories in this account and label. |
+| Off | No saved notes. Saving stops and existing notes can still be deleted. |
+
+Specialists can read personal memories only in ordinary web chats. They cannot edit them. The bot always saves to its own notes. Bot tests receive no notes. Routines can use their bot’s notes and never inherit personal memories. Settings affect future recall. They do not clear messages or remove text already included in a conversation.
 
 ## Who controls a capability
 
@@ -28,20 +50,20 @@ Only include text that everyone in the chosen audience may see. Instructions and
 | Account | Account admin or setup admin with account access | Everyone in that account or selected access labels |
 | Personal | The current member | That membership in that account |
 
-Each scope can hold up to 64 definitions. A capability has a type, name, target and unique ID. DeepORG compares names within a type after Unicode normalization, case folding and whitespace normalization. It also matches MCP connectors by endpoint, so renaming one or changing its sign-in method cannot bypass an inherited target. The comparison ignores host capitalization, the default HTTPS port and trailing path slashes. Separate paths on one host can expose different services. The installation definition takes priority over the account definition, then the personal one. A lower level can add other definitions. If an admin adds an existing name or endpoint, the lower definition stays stored and is marked inactive. Removing the higher definition makes it available again.
+Each scope can hold up to 64 definitions created through Capabilities. The bot editor has a separate limit of 50 profiles and drafts per owner. A capability has a type, name, target and unique ID. DeepORG compares names within a type after Unicode normalization, case folding and whitespace normalization. It also matches MCP connectors by endpoint, so renaming one or changing its sign-in method cannot bypass an inherited target. The comparison ignores host capitalization, the default HTTPS port and trailing path slashes. Separate paths on one host can expose different services. The installation definition takes priority over the account definition, then the personal one. A lower level can add other definitions. If an admin adds an existing name or endpoint, the lower definition stays stored and is marked inactive. Removing the higher definition makes it available again.
 
 The target belongs to the winning definition. DeepORG chooses the definition before it checks the target. An installation skill limited to custom bots therefore also reserves its name in ordinary chat. A bot cannot restore a shadowed skill by pinning its ID. This rule applies to definitions. It cannot identify equivalent skill text under another name or a provider exposed through different domains.
 
-| Target | Chat without a bot | Custom bots |
+| Target | Primary bot | Custom bots |
 | --- | --- | --- |
-| Default lead only | Yes | None |
+| Primary bot only | Yes | None |
 | All custom bots | No | All |
 | Selected custom bots | No | Only bots that pin the ID |
-| Default lead and all custom bots | Yes | All |
+| Primary bot and all custom bots | Yes | All |
 
-Selecting a custom bot as your default still counts as using a custom bot. Up to eight selected extensions can be pinned to a bot. At publication DeepORG checks that each pin is still active, still targets selected bots and is available to the entire audience. If the target has changed, remove the stale pin in the bot editor before publishing. Changing a connector’s bot target, credential owner, write setting or audience clears all connections for that definition. The designated owner must reconnect and select tools again. To change a server or replace a skill body, create a new definition and review any bot pins.
+Up to eight selected extensions can be pinned to a bot. At publication DeepORG checks that each pin is still active, still targets selected bots and is available to the entire audience. If the target has changed, remove the stale pin in the bot editor before publishing. Changing a connector’s bot target, credential owner, write setting or audience clears all connections for that definition. The designated owner must reconnect and select tools again. To change a server or replace a skill body, create a new definition and review any bot pins.
 
-Account admins can limit an account capability to specific access labels. A person needs a matching label even when they manage the definition or connection. A restricted item appears as **Manage only** for admins without that label. Other members without access cannot see it. A label restriction applies to every bot target, including the default lead. A bot pinned to a restricted item can only be published to a matching audience. Removing a label assignment stops access on the next check. Deleting a label removes its grants. Reusing the label name or ID does not restore those grants. If the last label is deleted, nobody can use the item until an admin updates its audience.
+Account admins can limit an account capability to specific access labels. A person needs a matching label even when they manage the definition or connection. A restricted item appears as **Manage only** for admins without that label. Other members without access cannot see it. A label restriction applies to every bot target, including the primary bot. A bot pinned to a restricted item can only be published to a matching audience. Removing a label assignment stops access on the next check. Deleting a label removes its grants. Reusing the label name or ID does not restore those grants. If the last label is deleted, nobody can use the item until an admin updates its audience.
 
 The existing **Skills** library still supports Markdown import, personal instructions and publication to individual access labels. Its visible skills remain available on demand unless an installation or account extension reserves the same skill name. Use **Capabilities** for the four targets above. The installation’s lock on the `skill` artifact kind also blocks changes to managed skills.
 
@@ -119,4 +141,11 @@ Use `GET ?view=activity` with `before` for older events, or `GET ?view=connectio
 - `serv/lead_extension_store.go` owns scope ordering, targets, private definitions and encrypted grants. `serv/lead_extension_policy.go` checks the credential owner and access labels. `serv/lead_extension_review.go` uses the existing publication transitions, active membership checks and account lock.
 - `serv/lead_extension_http.go` checks access and dispatches commands. `serv/lead_extensions.go` attaches the resolved skills and tools to the lead. Register new types in the kind registry and add their editor fields. Keep ownership, targeting and recommendations common.
 - `serv/connector_mcp.go` uses Ax for discovery and calls with a bounded HTTP transport. A server that advertises only earlier versions at discovery uses the initialization handshake. The client requests session cleanup after each stateful operation. `serv/connector_oauth.go` uses MCP metadata discovery and Go OAuth with Ax's S256 challenge helper. The continuation is sealed separately from the public state.
+- `serv/bot_capability.go` resolves the picker, assignments, audience checks and published profiles. `serv/bot_memory.go` keeps consent and private notes scoped to the person, account, label and bot.
 - Bot metadata stores `extension_ids`. Existing `skill_ids` retain the library's publication checks. Credentials stay in private installation storage and never travel with bot definitions.
+
+### Bot API
+
+Use `kind: "bot"` with `name`, `content`, an optional `description` and a `target` of `required`, `default` or `available`. Pass selected capabilities in `bot.extension_ids`. The account endpoint accepts `assign` and `unassign` with `id` and `version`. Directory entries with `profile_backed` use the bot editor for content and revision management. Their audience follows the reviewed profile revision. Use `rule_version` for account distribution changes.
+
+GET `/api/v1/agent/profiles/{id}/memory?choices=1` lists eligible personal notes and their opaque `selection` keys. POST `{"mode":"selected","selected":["…"]}` to that memory endpoint. Other modes are `private`, `personal` and `off`. Keep note changes and mode changes in separate requests.

@@ -141,7 +141,7 @@ func operatingScope(ctx context.Context, scope string) string {
 		}
 	case "personal":
 		if _, ok := artifactUserID(ctx); ok {
-			return "member:" + profileDefaultKey(ctx)
+			return "member:" + capabilityMemberKey(ctx)
 		}
 	}
 	return ""

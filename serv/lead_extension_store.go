@@ -22,18 +22,19 @@ import (
 // A definition chooses who supplies credentials. Secrets and tool selections
 // stay in a separate grant bound to the designated owner.
 type extensionDefinition struct {
-	WriteMode       string `json:"write_mode,omitempty"`
-	CredentialScope string `json:"credential_scope,omitempty" jsonschema:"enum=personal,enum=account,enum=installation"`
-	Audience        string `json:"audience,omitempty" jsonschema:"enum=all,enum=labels"`
-	Kind            string `json:"kind,omitempty"`
-	Target          string `json:"target,omitempty"`
-	Description     string `json:"description,omitempty"`
-	Content         string `json:"content,omitempty"`
-	Name            string `json:"name,omitempty"`
-	URL             string `json:"url,omitempty"`
-	Auth            string `json:"auth,omitempty"`
-	ClientID        string `json:"client_id,omitempty"`
-	Scopes          string `json:"scopes,omitempty"`
+	Bot             *botConfig `json:"bot,omitempty"`
+	WriteMode       string     `json:"write_mode,omitempty"`
+	CredentialScope string     `json:"credential_scope,omitempty" jsonschema:"enum=personal,enum=account,enum=installation"`
+	Audience        string     `json:"audience,omitempty" jsonschema:"enum=all,enum=labels"`
+	Kind            string     `json:"kind,omitempty"`
+	Target          string     `json:"target,omitempty"`
+	Description     string     `json:"description,omitempty"`
+	Content         string     `json:"content,omitempty"`
+	Name            string     `json:"name,omitempty"`
+	URL             string     `json:"url,omitempty"`
+	Auth            string     `json:"auth,omitempty"`
+	ClientID        string     `json:"client_id,omitempty"`
+	Scopes          string     `json:"scopes,omitempty"`
 }
 
 type connectorTool struct {
@@ -54,6 +55,8 @@ type connectorGrant struct {
 }
 
 type extensionView struct {
+	ProfileBacked  bool     `json:"profile_backed,omitempty"`
+	Assigned       bool     `json:"assigned,omitempty"`
 	WriteCount     int      `json:"write_count,omitempty"`
 	WriteTools     []string `json:"write_tools,omitempty"`
 	writesDisabled bool
@@ -168,7 +171,7 @@ func (s *graphjinService) extensionStore(ctx context.Context) (extensionStore, e
 		return extensionStore{}, errConnector
 	}
 	return extensionStore{service: s, db: db, directory: s.workspaceDirectory, kind: kind, schema: s.conf().Core.EffectiveArtifactsConfig().Schema,
-		key: s.conf().storeSealKey, owner: profileDefaultKey(ctx)}, nil
+		key: s.conf().storeSealKey, owner: capabilityMemberKey(ctx)}, nil
 }
 func (st extensionStore) stmt(doc core.Document) core.StoreStatement {
 	return storeStatement(st.kind, st.schema, doc)
@@ -180,7 +183,7 @@ func (st extensionStore) grantKey(owner, id, purpose string) string {
 	return DeriveStoreSecret(st.key, "mcp/"+owner+"/"+id+"/"+purpose)
 }
 func (st extensionStore) definitions(ctx context.Context) ([]extensionView, error) {
-	return st.definitionsAt(ctx, st.db)
+	return storeWithBusyRetry(ctx, st.kind, func() ([]extensionView, error) { return st.definitionsAt(ctx, st.db) })
 }
 func (st extensionStore) definitionsAt(ctx context.Context, db accessQueryer) ([]extensionView, error) {
 	account, owner := workAccountID(ctx), st.owner
@@ -191,7 +194,7 @@ func (st extensionStore) definitionsAt(ctx context.Context, db accessQueryer) ([
 }
 
 func extensionStorageScope(ctx context.Context, scope string) string {
-	return extensionScopeKey(scope, workAccountID(ctx), profileDefaultKey(ctx))
+	return extensionScopeKey(scope, workAccountID(ctx), capabilityMemberKey(ctx))
 }
 
 func extensionScopeKey(scope, account, owner string) string {
@@ -316,7 +319,7 @@ func (st extensionStore) current(ctx context.Context, v extensionView) bool {
 // An authorized shared grant owner can check or refresh the connection even
 // when their label prevents using tools. Tool calls always require the label.
 func (st extensionStore) connectionCurrent(ctx context.Context, v extensionView, requireLabel bool) bool {
-	if ctx.Err() != nil || !core.SourceAccessStillCurrent(ctx) || st.owner != profileDefaultKey(ctx) {
+	if ctx.Err() != nil || !core.SourceAccessStillCurrent(ctx) || st.owner != capabilityMemberKey(ctx) {
 		return false
 	}
 	owner := v.grantOwner(ctx, st)
@@ -402,6 +405,15 @@ func (st extensionStore) lockDefinition(ctx context.Context, tx *sql.Tx, v exten
 // A cached admin flag is not sufficient to commit a change. Serialize
 // account writes with membership changes and check the original grant again.
 func (st extensionStore) change(ctx context.Context, fn func(*sql.Tx) error) error {
+	// A busy SQLite transaction rolls back the mutation and audit together.
+	// Callbacks must be repeatable and keep external effects after commit.
+	_, err := storeWithBusyRetry(ctx, st.kind, func() (struct{}, error) {
+		return struct{}{}, st.changeOnce(ctx, fn)
+	})
+	return err
+}
+
+func (st extensionStore) changeOnce(ctx context.Context, fn func(*sql.Tx) error) error {
 	return storeTransaction(ctx, st.db, st.kind, func(tx *sql.Tx) error {
 		if d := st.directory; d != nil && !st.setup {
 			m, ok := ctx.Value(workspaceContextKey{}).(workspaceMembership)
@@ -522,6 +534,11 @@ func (st extensionStore) remove(ctx context.Context, v extensionView) error {
 		if _, err = st.stmt(removeCapabilityRules).Exec(ctx, tx, v.ID); err != nil {
 			return err
 		}
+		if v.Kind == "bot" {
+			if _, err = st.stmt(deleteBotMemories).Exec(ctx, tx, v.ID); err != nil {
+				return err
+			}
+		}
 		if v.Scope == "account" && st.directory != nil {
 			if _, err = st.stmt(privateRemoveAudience).Exec(ctx, tx, v.ID); err != nil {
 				return err
@@ -553,7 +570,7 @@ func (s *graphjinService) validateExtensionPins(ctx context.Context, ids []strin
 func checkExtensionPins(defs []extensionView, ids []string, label string) error {
 	for i, id := range ids {
 		if slices.Contains(ids[:i], id) || !slices.ContainsFunc(defs, func(v extensionView) bool {
-			return v.ID == id && v.Blocked == "" && v.allows(label) && v.Inactive == "" && v.Target == "selected"
+			return v.Kind != "bot" && v.ID == id && v.Blocked == "" && v.allows(label) && v.Inactive == "" && v.Target == "selected"
 		}) {
 			return errConnector
 		}

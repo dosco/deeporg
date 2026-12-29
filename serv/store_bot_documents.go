@@ -5,17 +5,7 @@ import (
 	"github.com/dosco/graphjin/serv/v4/internal/storecols"
 )
 
-var (
-	botDefaults   = storecols.AgentProfileDefaults
-	botMemoryCols = storecols.BotMemories
-)
-
-var botDefault = gql.Rows(botDefaults).Where(gql.Match(botDefaults.ID, "eq", gql.Param("v1")))
-var getBotDefault = mustStoreRows(botDefault.Select(botDefaults.ProfileID))
-var clearBotDefault = mustStoreRows(botDefault.Delete())
-var insertBotDefault = mustStoreRows(insertColumns(botDefaults.Table, botDefaults.ID, botDefaults.ProfileID).IgnoreConflict(botDefaults.ID))
-var updateBotDefault = mustStoreRows(botDefault.Update(gql.Set(botDefaults.ProfileID, gql.Param("v2"))))
-var deleteBotDefaults = mustStoreRows(gql.Rows(botDefaults).Where(gql.Match(botDefaults.ProfileID, "eq", gql.Param("v1"))).Delete())
+var botMemoryCols = storecols.BotMemories
 
 var scopedBotMemories = gql.Rows(botMemoryCols).Where(
 	gql.Match(botMemoryCols.AccountID, "eq", gql.Param("v1")),

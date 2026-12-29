@@ -24,7 +24,6 @@ import {
   listProfiles,
   listThreads,
   markThreadSeen,
-  profileDefault,
   profileHomeThread,
   updateThread,
 } from "../services/agent";
@@ -136,12 +135,6 @@ const OperatorChat = ({ identityKey }) => {
   });
   const profiles = React.useMemo(() => profilesQuery.data || [], [profilesQuery.data]);
   const threads = React.useMemo(() => threadsQuery.data || [], [threadsQuery.data]);
-  const defaults = useQuery({
-    queryKey: ["profile-default", identityKey],
-    queryFn: () => profileDefault(bootstrap?.account?.id || bootstrap?.scope?.account_id),
-    enabled: threadsEnabled && !threadID && !linkedTaskID,
-    retry: false,
-  });
   const [openedThread, setOpenedThread] = React.useState(null);
   const activeThread = openedThread?.id === threadID ? openedThread : threads.find((thread) => thread.id === threadID);
   const draftProfile = searchParams.get("bot") ?? undefined;
@@ -151,7 +144,7 @@ const OperatorChat = ({ identityKey }) => {
   const [startingThread, setStartingThread] = React.useState(false);
   const startingThreadRef = React.useRef(false);
   const [threadError, setThreadError] = React.useState("");
-  const activeProfile = profileForThread(threadID ? activeThread : { profile: draftProfile ?? defaults.data?.profile }, profiles);
+  const activeProfile = profileForThread(threadID ? activeThread : { profile: draftProfile }, profiles);
   const changeProfile = useMutation({
     mutationFn: ({ id, profile }) => updateThread(id, { profile }),
     onSuccess: (thread) => {
@@ -330,7 +323,7 @@ const OperatorChat = ({ identityKey }) => {
   const canChooseBot = threadsEnabled && !pinnedTaskID && !fromInbox && (!threadID || (
     ownedThread && activeThread.channel === "web" && !threadID.startsWith("th_home_")
   ));
-  const botChoice = threadID ? activeThread?.profile || "" : draftProfile ?? "__default";
+  const botChoice = threadID ? activeThread?.profile || "" : draftProfile ?? "";
 
   // A different tab can win the continuation, or its HTTP response can
   // be lost. Refresh from the saved thread when a result is missing here.
@@ -454,7 +447,7 @@ const OperatorChat = ({ identityKey }) => {
       startingThreadRef.current = true;
       setStartingThread(true);
       try {
-        const thread = await createThread({ profile: pinnedTaskID || selection ? "" : draftProfile });
+        const thread = await createThread({ profile: pinnedTaskID || selection ? "" : draftProfile || "" });
         if (!thread?.id) throw new Error("Couldn't start the chat.");
         currentThreadID = thread.id;
         // The new thread's messages are already on screen.
@@ -746,14 +739,13 @@ const OperatorChat = ({ identityKey }) => {
                     if (threadID) changeProfile.mutate({ id: threadID, profile });
                     else {
                       const next = new URLSearchParams(searchParams);
-                      if (profile === "__default") next.delete("bot");
+                      if (!profile) next.delete("bot");
                       else next.set("bot", profile);
                       setSearchParams(next, { replace: true });
                     }
                   }}>
-                  {!threadID && <option value="__default">{defaults.isSuccess && !defaults.data?.profile ? "Use my default (none set)" : "Use my default"}</option>}
-                  <option value="">No bot</option>
-                  {botChoice && botChoice !== "__default" && !activeProfile && <option value={botChoice}>Bot unavailable</option>}
+                  <option value="">Primary bot</option>
+                  {botChoice && !activeProfile && <option value={botChoice}>Bot unavailable</option>}
                   {profiles.map((profile) => <option key={profile.id} value={profile.id}>{profile.name}</option>)}
                 </select>
               )}
