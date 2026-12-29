@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"regexp"
 	"sort"
@@ -1053,6 +1054,9 @@ func (r *protocolRuntime) ExecuteGraphQL(ctx context.Context, args map[string]an
 		// The dry run is rolled back; a write that would fail fails here exactly
 		// as it would have, so every recovery below still applies.
 		out, approval, err = proposer.ProposeWrite(ctx, args)
+		if errors.Is(err, ErrProposalEvidence) {
+			out, err = policyFinalFailure("proposal_evidence_required", err.Error(), nil), nil
+		}
 	} else {
 		execCtx := ctx
 		if r.writeApproval {
@@ -1270,6 +1274,8 @@ func (s *discoveryState) addExecutionPolicyViolation(code, message string, detai
 		s.addViolation("authenticated_required", message, toolExecuteGraphQL, true, details)
 	case "identity_variable_missing":
 		s.addViolation("identity_variable_missing", message, toolExecuteGraphQL, true, details)
+	case "proposal_evidence_required":
+		s.addViolation("proposal_evidence_required", message, toolExecuteGraphQL, true, details)
 	default:
 		s.addViolation("capability_disabled", message, toolExecuteGraphQL, true, details)
 	}
@@ -3377,17 +3383,29 @@ func annotationMutationInputFields(query string, args map[string]any) map[string
 	if !ContainsMutationOperation(query) {
 		return fields
 	}
-	clean := graphQLStructure(query)
+	fields = MutationInputFields(query, "gj_artifacts", args)
 	if containsAnnotationID(args["variables"]) {
 		fields["_annotation_id"] = true
 	}
+	return fields
+}
+
+// MutationInputFields returns the names supplied to an insert or update,
+// including an input object passed as a variable.
+func MutationInputFields(query, root string, args map[string]any) map[string]bool {
+	fields := make(map[string]bool)
+	if root == "" {
+		return fields
+	}
+	clean := graphQLStructure(query)
+	root = strings.ToLower(root)
 	for start := 0; start < len(clean); {
-		index := strings.Index(strings.ToLower(clean[start:]), "gj_artifacts")
+		index := strings.Index(strings.ToLower(clean[start:]), root)
 		if index < 0 {
 			break
 		}
 		index += start
-		endName := index + len("gj_artifacts")
+		endName := index + len(root)
 		if (index > 0 && isGraphQLNameContinue(clean[index-1])) || (endName < len(clean) && isGraphQLNameContinue(clean[endName])) {
 			start = endName
 			continue
@@ -3401,7 +3419,7 @@ func annotationMutationInputFields(query string, args map[string]any) map[string
 		if close < 0 {
 			break
 		}
-		collectAnnotationArgumentFields(clean[open+1:close], args, fields)
+		collectMutationArgumentFields(clean[open+1:close], args, fields)
 		start = close + 1
 	}
 	return fields
@@ -3427,7 +3445,7 @@ func containsAnnotationID(value any) bool {
 	return false
 }
 
-func collectAnnotationArgumentFields(arguments string, args map[string]any, fields map[string]bool) {
+func collectMutationArgumentFields(arguments string, args map[string]any, fields map[string]bool) {
 	for index := 0; index < len(arguments); {
 		index = skipGraphQLSpace(arguments, index)
 		if index >= len(arguments) {

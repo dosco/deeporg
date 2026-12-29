@@ -80,30 +80,36 @@ func checkpointWorker(ctx context.Context, d gjagent.DelegateRequest, runner gra
 	// recovered delegation can feed the same document draft without rerunning it.
 	type checkpoint struct {
 		gjagent.Response
-		Reads []documentRead `json:"document_reads,omitempty"`
+		Reads    []documentRead `json:"document_reads,omitempty"`
+		Evidence []proposalRead `json:"proposal_reads,omitempty"`
 	}
 	parent := turnDocumentReads(ctx)
+	evidence := workerReads(ctx)
 	key := []any{d.Question, d.ReadOnly}
-	if d.Proposal {
-		key = append(key, "proposal")
+	if d.Proposal || d.StatedChange {
+		key = append(key, "proposal", d.Proposal, documentHash(proofFrom(ctx).snapshot()))
 	}
 	result, err := gjagent.Checkpoint(ctx, name, key, false, func() (checkpoint, error) {
 		if parent != nil {
 			ctx = context.WithValue(ctx, documentReadsKey{}, new(documentReads))
 		}
+		if evidence != nil {
+			ctx = context.WithValue(ctx, proposalReadsKey{}, new(proposalProof))
+		}
 		var resp gjagent.Response
 		var err error
 		// Keep the proposal with the lead. Older worker replicas cannot
 		// enforce the explicit approval and measurement requirement.
-		if dispatch := l.j.s.liveService().dispatch; !d.Proposal && l.j.distribute && dispatch != nil && dispatch.delegates != nil {
+		if dispatch := l.j.s.liveService().dispatch; !d.Proposal && !d.StatedChange && l.j.distribute && dispatch != nil && dispatch.delegates != nil {
 			resp, err = l.j.delegate(ctx, dispatch, d, req, name)
 		} else {
 			resp, err = runner.Run(l.j.lane(ctx, name), req)
 		}
-		return checkpoint{resp, turnDocumentReads(ctx).snapshot()}, err
+		return checkpoint{resp, turnDocumentReads(ctx).snapshot(), workerReads(ctx).snapshot()}, err
 	})
 	if err == nil {
 		parent.add(result.Reads...)
+		evidence.add(result.Evidence...)
 	}
 	return result.Response, err
 }

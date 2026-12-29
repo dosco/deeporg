@@ -146,8 +146,12 @@ func runOriginFrom(ctx context.Context) runOrigin {
 
 // approvalHash pins a proposal to its exact query and to the person who asked
 // for it, so a hash cannot be reused for another write or another caller.
-func approvalHash(query, variablesJSON, namespace, ownerID, ownerRole string) string {
-	raw, _ := json.Marshal([]string{query, variablesJSON, namespace, ownerID, ownerRole})
+func approvalHash(query, variablesJSON, namespace, ownerID, ownerRole string, digest ...string) string {
+	parts := []string{query, variablesJSON, namespace, ownerID, ownerRole}
+	if len(digest) > 0 && digest[0] != "" {
+		parts = append(parts, digest[0])
+	}
+	raw, _ := json.Marshal(parts)
 	sum := sha256.Sum256(raw)
 	return hex.EncodeToString(sum[:])
 }
@@ -263,6 +267,16 @@ func (r *serviceAgentRuntime) proposeBoundWrite(ctx context.Context, args map[st
 	}
 	out := any(map[string]any{"data": map[string]any{}})
 	preview := map[string]any{"available": false, "reason": reason}
+	var target *approvalTargets
+	if !watchChange && changesExistingRows(actions) {
+		if reason != "" {
+			return nil, nil, errTargetUnavailable
+		}
+		target, err = s.approvalTargets(ctx, database, table, query, varsJSON, namespace)
+		if err != nil {
+			return nil, nil, err
+		}
+	}
 	if watchChange {
 		listed, failed := r.previewWatchChange(ctx, args)
 		if failed != nil {
@@ -270,7 +284,7 @@ func (r *serviceAgentRuntime) proposeBoundWrite(ctx context.Context, args map[st
 		}
 		preview = listed
 	} else if reason == "" {
-		dryRun, rows, changed, err := r.dryRunWrite(ctx, database, args)
+		dryRun, rows, changed, err := r.dryRunWrite(ctx, database, args, target)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -292,12 +306,19 @@ func (r *serviceAgentRuntime) proposeBoundWrite(ctx context.Context, args map[st
 	summary := approvalSummary(actions, table, preview)
 	role := runtimeRoleClass(ctx)
 	accountID := workAccountID(ctx)
-	hash := approvalHash(query, varsJSON, namespace, ownerID, role)
+	var digest string
+	if target != nil {
+		digest = target.digest
+	}
+	hash := approvalHash(query, varsJSON, namespace, ownerID, role, digest)
 	ref := runThreadFrom(ctx)
 	now := time.Now().UTC()
 	expires := now.Add(s.approvalTTL())
 	actionsJSON, _ := json.Marshal(actions)
 	details := map[string]any{"text": summary, "table": table, "database": database, "actions": actions}
+	if digest != "" {
+		details["target_digest"] = digest
+	}
 	if doc != nil {
 		details["document"] = doc
 	} else {
@@ -402,11 +423,7 @@ func (r *serviceAgentRuntime) previewWatchChange(ctx context.Context, args map[s
 // is told.
 func (r *serviceAgentRuntime) runAutonomousWrite(ctx context.Context, input map[string]any, approval *gjagent.Approval, decision gjagent.AutonomyDecision) (any, *gjagent.Approval, error) {
 	s := r.service
-	var rc core.RequestConfig
-	if ns := stringFromAny(input["namespace"]); ns != "" {
-		rc.SetNamespace(ns)
-	}
-	res, runErr := s.gj().GraphQL(ctx, stringFromAny(input["query"]), json.RawMessage(stringFromAny(input["variables_json"])), &rc)
+	res, runErr := s.executeApprovalData(ctx, input)
 	status, resultJSON, errText := approvalStatusExecuted, "", ""
 	out := map[string]any{"data": map[string]any{}}
 	if res != nil {
@@ -536,7 +553,7 @@ func (s *graphjinService) dryRunDatabaseKind(database string) (string, bool) {
 
 // dryRunWrite runs the write inside a transaction it always rolls back, and
 // returns the result with the rows the write returned.
-func (r *serviceAgentRuntime) dryRunWrite(ctx context.Context, database string, args map[string]any) (any, []any, int64, error) {
+func (r *serviceAgentRuntime) dryRunWrite(ctx context.Context, database string, args map[string]any, target *approvalTargets) (any, []any, int64, error) {
 	db := r.service.dbs()[database]
 	if db == nil {
 		return nil, nil, -1, fmt.Errorf("this write did NOT execute: its database %q is not connected", database)
@@ -553,12 +570,10 @@ func (r *serviceAgentRuntime) dryRunWrite(ctx context.Context, database string, 
 	// insert's returned rows are the rows it inserted. Anything else is
 	// unknown (-1).
 	changed := int64(-1)
-	if countQuery, ok := gjagent.MutationTargetCountQuery(query); ok {
-		countArgs := map[string]any{"query": countQuery, "variables": args["variables"], "namespace": args["namespace"]}
-		if counted, err := r.ExecuteGraphQL(dryCtx, countArgs); err == nil {
-			if n, ok := countFromResult(counted); ok {
-				changed = n
-			}
+	if target != nil {
+		target.digest, changed, err = target.snapshot(withAccessTx(dryCtx, db, tx), r.service, tx, proofFrom(ctx))
+		if err != nil {
+			return nil, nil, -1, err
 		}
 	}
 	out, err := r.ExecuteGraphQL(dryCtx, args)
@@ -570,32 +585,6 @@ func (r *serviceAgentRuntime) dryRunWrite(ctx context.Context, database string, 
 		changed = int64(len(rows))
 	}
 	return out, rows, changed, nil
-}
-
-// countFromResult reads count_id from a single-root count query's result.
-func countFromResult(out any) (int64, bool) {
-	value := resultMap(out)
-	if errs, _ := value["errors"].([]any); len(errs) != 0 {
-		return 0, false
-	}
-	data, _ := value["data"].(map[string]any)
-	for _, root := range data {
-		switch v := root.(type) {
-		case map[string]any:
-			if _, ok := v["count_id"]; ok {
-				return int64(intFromAny(v["count_id"])), true
-			}
-		case []any:
-			if len(v) == 1 {
-				if m, ok := v[0].(map[string]any); ok {
-					if _, ok := m["count_id"]; ok {
-						return int64(intFromAny(m["count_id"])), true
-					}
-				}
-			}
-		}
-	}
-	return 0, false
 }
 
 func insertOnly(query string) bool {
@@ -753,7 +742,7 @@ func (s *graphjinService) decideApproval(ctx context.Context, id, decision, expe
 	}
 	if strings.TrimSpace(expectedHash) == "" || expectedHash != stringMapValue(row, "hash") ||
 		approvalHash(stringMapValue(row, "query"), stringMapValue(row, "variables_json"), stringMapValue(row, "namespace"),
-			stringMapValue(row, "owner_id"), stringMapValue(row, "owner_role")) != expectedHash {
+			stringMapValue(row, "owner_id"), stringMapValue(row, "owner_role"), approvalDigest(row)) != expectedHash {
 		return nil, errApprovalStale
 	}
 	if strings.HasPrefix(id, connectorApprovalPrefix) {
@@ -820,11 +809,7 @@ func (s *graphjinService) decideApproval(ctx context.Context, id, decision, expe
 		// Applied as the approving admin, not as the agent.
 		status, resultJSON, errText = s.applyConfigApproval(ctx, row)
 	} else {
-		var rc core.RequestConfig
-		if ns := stringMapValue(row, "namespace"); ns != "" {
-			rc.SetNamespace(ns)
-		}
-		res, runErr := s.gj().GraphQL(execCtx, stringMapValue(row, "query"), json.RawMessage(stringMapValue(row, "variables_json")), &rc)
+		res, runErr := s.executeApprovalData(execCtx, row)
 		if res != nil {
 			raw, _ := json.Marshal(res)
 			resultJSON = string(raw)
@@ -1061,8 +1046,14 @@ func (s *graphjinService) executeApprovalRun(ownerCtx, agentCtx context.Context,
 		req.PrefetchCatalogIDs = s.catalogTableIDs(agentCtx, [][3]string{{stringFromAny(summary["database"]), "", stringFromAny(summary["table"])}})
 	}
 	var runner graphjinAgentRunner = staticAgentRunner{answer: turn.fallback}
-	if built, err := s.agentEntryRunner(conf); err == nil {
-		runner = continuationRunner{inner: built, fallback: turn.fallback}
+	// A stale preview has a definitive answer. Record the existing failure
+	// receipt in the same thread, including on recovery. A model must not
+	// retry the write or turn the old decision into permission for a new one.
+	stale := stringMapValue(row, "status") == approvalStatusFailed && stringMapValue(row, "error") == errTargetChanged.Error()
+	if !stale {
+		if built, err := s.agentEntryRunner(conf); err == nil {
+			runner = continuationRunner{inner: built, fallback: turn.fallback}
+		}
 	}
 	resp, _ := run.execute(ownerCtx, runner, req, s.watchRoutineSettle(req), nil)
 	if turn.notifyAlways || origin.WatchID != "" || origin.DelegatedBy != "" {
@@ -1187,10 +1178,14 @@ func approvalAPIRow(row map[string]any, now time.Time) map[string]any {
 	if !strings.HasPrefix(stringMapValue(row, "id"), maintenanceApprovalPrefix) {
 		variables = parseJSONValue(stringMapValue(row, "variables_json"))
 	}
+	summary := parseJSONValue(stringMapValue(row, "summary_json"))
+	if details, ok := summary.(map[string]any); ok {
+		delete(details, "target_digest")
+	}
 	return configApprovalAPIView(row, map[string]any{
 		"id": row["id"], "thread_id": row["thread_id"], "run_id": row["run_id"],
 		"query": row["query"], "variables": variables, "namespace": row["namespace"],
-		"summary": parseJSONValue(stringMapValue(row, "summary_json")), "preview": parseJSONValue(stringMapValue(row, "preview_json")),
+		"summary": summary, "preview": parseJSONValue(stringMapValue(row, "preview_json")),
 		"hash": row["hash"], "status": approvalStatus(row, now),
 		"result": parseJSONValue(stringMapValue(row, "result_json")), "error": row["error"],
 		"created_at": row["created_at"], "expires_at": row["expires_at"], "decided_at": row["decided_at"],

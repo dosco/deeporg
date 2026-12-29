@@ -1200,7 +1200,7 @@ at once, and a watch's own flow or action review is not held:
 | Field | Meaning |
 | :--- | :--- |
 | `approval.id` | The proposal to decide. |
-| `approval.hash` | Pins the exact query, variables, namespace and the person who asked. A decision must send it back. |
+| `approval.hash` | Pins the exact query, variables, namespace, person who asked and, for updates and deletions, the target snapshot. A decision must send it back. |
 | `approval.summary` | One line to read before deciding, such as `update 3 rows in support_tickets`. |
 | `approval.query`, `approval.variables` | Exactly what runs once approved. |
 | `approval.preview` | What the dry run would change: `rows` and a `sample`. `available: false` with a `reason` for sources a dry run would really affect (APIs, NanoDB, warehouses, managed databases). |
@@ -1235,6 +1235,20 @@ fire before the rollback. The preview's `rows` counts the rows an update or
 delete targets with a read of its own `where` clause before it runs: a
 mutation's returned rows can undercount, because an update filtered on a column
 it sets returns only rows that still match afterwards.
+
+Before an update or deletion, DeepORG fingerprints the matching keys and
+readable values inside the preview transaction. It repeats the read under
+current access in the same serializable transaction as the write. If the
+records changed, the original thread gets a failure receipt. A fresh proposal
+is required. This includes edits to fields outside the preview sample and
+changes that leave the row count unchanged. Document forms and autonomy rules
+use the same check.
+
+This requires one connected transactional table with readable primary keys,
+an explicit `where` filter and a complete, bounded read (up to 500 rows and
+32 columns, subject to role limits). DeepORG refuses an update or deletion
+when it cannot verify the complete set. Pending updates and deletions from
+before this check was installed need a fresh preview.
 
 ### Autonomy
 
@@ -1272,6 +1286,13 @@ rule covers the table. Its verification window begins when the change runs.
 If the check misses, the lead must obtain fresh query results before proposing
 a correction in the original thread. Each correction needs its own approval
 and measurable outcome.
+
+For a measured update or deletion, the lead needs a successful read in the
+current turn that identifies every target by primary key and shows its
+current state. An update must cover the fields being changed. The worker
+checkpoint keeps fingerprints of those observations for recovery. A count,
+a previous answer or the proposal worker’s own lookup cannot supply that
+evidence. The lead still judges whether the observed facts justify the change.
 
 A change the agent proposes can say what it should achieve, as `expect` on the
 mutation: a read query that measures the effect, a `path` to one number in its

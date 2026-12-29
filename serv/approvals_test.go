@@ -22,7 +22,15 @@ const approvalTestWrite = `mutation { orders(where: { id: { eq: 1 } }, update: {
 // one open order to change.
 func newApprovalService(t *testing.T) (*sql.DB, *graphjinService, *serviceAgentRuntime) {
 	t.Helper()
+	return approvalFixture(t, false)
+}
+
+func approvalFixture(t *testing.T, allowDelete bool) (*sql.DB, *graphjinService, *serviceAgentRuntime) {
+	t.Helper()
 	db, svc := newSQLiteWatchServiceWithOptions(t, 20, func(c *Config) {
+		if allowDelete {
+			c.Core.Sources[0].Access.Delete = core.AccessModeAuthenticated
+		}
 
 		c.Agent.WriteApproval = gjagent.WriteApprovalRequired
 		c.MCP.AllowMutations = true

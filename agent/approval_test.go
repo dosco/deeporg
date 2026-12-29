@@ -12,9 +12,10 @@ import (
 // execution separately, so a test can prove a held write never ran.
 type proposingRuntime struct {
 	fakeRuntime
-	executed   []string
-	proposed   []string
-	failDryRun bool
+	executed     []string
+	proposed     []string
+	failDryRun   bool
+	missingProof bool
 }
 
 func (r *proposingRuntime) ExecuteGraphQL(_ context.Context, args map[string]any) (any, error) {
@@ -24,6 +25,9 @@ func (r *proposingRuntime) ExecuteGraphQL(_ context.Context, args map[string]any
 
 func (r *proposingRuntime) ProposeWrite(_ context.Context, args map[string]any) (any, *Approval, error) {
 	r.proposed = append(r.proposed, stringArg(args, "query"))
+	if r.missingProof {
+		return nil, nil, ErrProposalEvidence
+	}
 	if r.failDryRun {
 		return map[string]any{"errors": []any{map[string]any{"message": "NOT NULL constraint failed: support_tickets.account_id"}}}, nil, nil
 	}
@@ -438,5 +442,23 @@ func TestHeldWritesOnlyRefusesAWatchChange(t *testing.T) {
 	}
 	if !executionFailed(out) || len(base.proposed) != 0 || len(base.executed) != 0 || !rt.state.hasPolicyFinalBlockingViolation() {
 		t.Fatalf("out=%v proposed=%v executed=%v", out, base.proposed, base.executed)
+	}
+}
+
+func TestProposalEvidenceRefusalStopsWorkerRetries(t *testing.T) {
+	base := &proposingRuntime{missingProof: true}
+	rt := writeReadyRuntime(base, true)
+	for range 2 {
+		out, err := rt.ExecuteGraphQL(t.Context(), map[string]any{"query": closeTicket})
+		if err != nil || !strings.Contains(dumpAXValue(out), "proposal_evidence_required") {
+			t.Fatalf("%v %v", out, err)
+		}
+	}
+	if len(base.proposed) != 1 || len(base.executed) != 0 || rt.state.pendingApproval != nil {
+		t.Fatal("worker retried without new investigation")
+	}
+	resp := rt.state.finalize(Response{Status: StatusAnswered, Answer: "Done."})
+	if resp.Status != StatusBlocked || resp.Refusal == nil || resp.Refusal.Code != "proposal_evidence_required" || resp.Refusal.Retryable {
+		t.Fatalf("expected a final refusal, got %+v", resp)
 	}
 }

@@ -14,6 +14,7 @@ var blockingGuardViolationCodes = map[string]struct{}{
 	"access_blocked":                        {},
 	"access_unauthorized":                   {},
 	"annotation_tier_confirmation_required": {},
+	"proposal_evidence_required":            {},
 	"approval_decision_reserved":            {},
 	"artifact_kind_locked":                  {},
 	"authenticated_required":                {},
