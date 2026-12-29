@@ -4,12 +4,14 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
 
 	gjagent "github.com/dosco/graphjin/agent/v4"
+	"github.com/dosco/graphjin/auth/v4"
 	"github.com/dosco/graphjin/core/v4"
 )
 
@@ -207,5 +209,61 @@ func TestOperatingMixedMoney(t *testing.T) {
 	}
 	if r := call(); !strings.Contains(r.Answer, "USD 124.45") {
 		t.Fatal(r.Answer, d)
+	}
+}
+
+// Directory-free consoles receive verified claims from the session cookie.
+// Resolve the account and role even when the middleware has no membership to bind.
+func TestOperatingConsoleSessionClaims(t *testing.T) {
+	s, _, _ := newMetricServiceWithConfig(t, func(c *Config) {
+		c.Auth.Type = "jwt"
+		c.Auth.JWT.Secret = consoleTestSecret
+		c.Core.Identity.RoleClaims = []string{"roles"}
+		c.Core.Identity.NamespaceClaim = "tenant"
+	})
+	s.workspaceDirectory = nil
+	hs := &HttpService{}
+	hs.Store(s)
+	ah, err := auth.NewAuthHandlerFunc(s.conf().Auth)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := func(account, role, path, body string, want int) operatingView {
+		t.Helper()
+		token, _, err := s.mintDemoSession(DemoSignIn{UserID: "operator", AccountID: account, Role: role})
+		if err != nil {
+			t.Fatal(err)
+		}
+		method := "GET"
+		if body != "" {
+			method = "PATCH"
+		}
+		r := httptest.NewRequest(method, "http://console.test"+path, strings.NewReader(body))
+		r.AddCookie(&http.Cookie{Name: consoleSessionCookie, Value: token})
+		r.Header.Set("Origin", "http://console.test")
+		r.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		hs.operatingHTTP(withConsoleSession(ah), path == setupOperating).ServeHTTP(w, r)
+		if w.Code != want {
+			t.Fatalf("%s %s %s %d: %s", account, role, path, w.Code, w.Body.String())
+		}
+		var result operatingView
+		if want == 200 {
+			if err := json.Unmarshal(w.Body.Bytes(), &result); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return result
+	}
+	request("a", "admin", setupOperating, "", 200)
+	request("a", "user", setupOperating, "", 403)
+	const edit = `{"scope":"account","revision":0,"values":{"zone":"Asia/Tokyo"}}`
+	request("a", "user", routeOperating, edit, 403)
+	request("a", "admin", routeOperating, edit, 200)
+	request("a", "user", routeOperating, `{"scope":"personal","revision":0,"values":{"zone":"America/Los_Angeles"}}`, 200)
+	a := request("a", "user", routeOperating, "", 200)
+	b := request("b", "user", routeOperating, "", 200)
+	if a.Layers["account"].Values["zone"] != "Asia/Tokyo" || a.Layers["personal"].Values["zone"] != "America/Los_Angeles" || b.Layers["account"].Revision != 0 || b.Layers["personal"].Revision != 0 {
+		t.Fatalf("unexpected layers %v %v", a.Layers, b.Layers)
 	}
 }

@@ -132,10 +132,13 @@ The demo test provisions isolated projects, freezes the clock across a
 date boundary, saves a personal override and checks both agent paths.
 The model-free run covers five demos with Docker. The live run also checks
 answers, units and executed aggregates against a separate database query.
-Supply the API key in the environment for the live run.
+A separate SaaS check saves a Saturday week start as the demo administrator,
+then asks as a member for last week's invoice count and total. It compares
+the answer with a database aggregate over fixed dates. Supply the API key
+in the environment for the live run.
 
 ```sh
-GJ_OPERATING_DEMOS=1 go test ./cmd -run '^TestOperatingContextDemos$' -count=1 -timeout 12m
+GJ_OPERATING_DEMOS=1 go test ./cmd -run '^TestOperating(ContextDemos|ReportingWeek)$' -count=1 -timeout 12m
 GJ_OPERATING_LIVE=1 GJ_AGENT_PROVIDER=openai GJ_AGENT_MODEL=gpt-6-luna \
-  GJ_AGENT_API_KEY_ENV=OPENAI_API_KEY go test ./cmd -run '^TestOperatingContextDemos$' -v -count=1 -timeout 12m
+  GJ_AGENT_API_KEY_ENV=OPENAI_API_KEY go test ./cmd -run '^TestOperating(ContextDemos|ReportingWeek)$' -v -count=1 -timeout 12m
 ```

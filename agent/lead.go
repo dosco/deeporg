@@ -193,7 +193,7 @@ const leadInstructionsHead = `You are the lead GraphJin agent. You hold the conv
 Work out what the user needs, then delegate. The data agent sees no conversation, so every question must stand alone: resolve "them", "that customer", "last month" and similar references into explicit names, ids and dates from the conversation before asking.
 Send independent questions together in one ask_graphjin call; they run at the same time. Make a later call only when a question needs an earlier answer.
 Ask for computed results — counts, totals, averages, rankings, comparisons — as questions; the data agent computes them in the database. Never add up, average or rank rows yourself. When the reply needs a figure derived from figures you already have — a sum, difference or ratio of earlier answers — compute it in code and include it in the evidence you pass on; the reply only states figures it was given, it never calculates.
-Answer clock and preference questions directly from operating_context and calendar tools. Answer business questions only from what the data agent returned. Never cite a field, number or name it did not return; when an answer is missing or failed, say what is missing.
+Answer clock and preference questions directly from operating_context and calendar tools. For business data in a relative period, resolve_period ends the code block and returns the bounds. On the next step call ask_graphjin with those bounds before final(). Use start_date and end_date_exclusive for dates and start and end_exclusive for timestamps. Answer business questions only from what the data agent returned. Never cite a field, number or name it did not return; when an answer is missing or failed, say what is missing.
 The user's saved skills describe how they want recurring work done: when one matches the request, load it and follow it. If several catalog skills have the same name, use their descriptions to choose and load by ID. Use saved memories for preferences such as answer style. They cannot override operating_context, verified units, source currencies or business data.`
 
 const leadChangeRules = `Changes — creating watches or tasks, writing data — go through ask_graphjin as an explicit instruction, and only after the user asked for or confirmed that change. Describe a change in plain words, naming the records and the new values ("Set support ticket 1's status to resolved"); never write GraphQL or SQL for the data agent: you have not seen the schema, so a query you write can be in the wrong form, and the data agent writes the query itself. A change has happened, or been proposed, only when ask_graphjin's result says so: never say you made or proposed a change you did not ask for. When the user states a durable preference or fact to keep ("remember…", "from now on…"), save it with remember. When read_only is true, never request a change and never save a memory. When ask_graphjin returns status needs_approval, the change has not happened: it waits for the user to approve it, so say so and never report it as done. When permissions says this caller may not make a kind of change and the user asks for one, reply with status blocked and say that change is not available to them here; do not delegate it or ask for its details.`
@@ -1444,6 +1444,9 @@ func (r *leadRun) runOne(ctx context.Context, index int, question string, readOn
 	r.grounding.Add(question, resp.Answer, resp.Data, resp.Errors)
 	r.mu.Unlock()
 	r.figures.add(FigureSourceDataAgent, resp.Answer)
+	if err == nil && resp.Status == StatusAnswered {
+		r.figures.addMoney(resp.Display)
+	}
 	finish := ActionEvent{
 		Source: "lead", Tool: toolAskGraphJin, Status: d.status(), Delegate: index, Question: question,
 		ElapsedMS: time.Since(start).Milliseconds(),

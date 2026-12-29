@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"fmt"
 	"math"
 	"regexp"
 	"strconv"
@@ -18,10 +19,9 @@ import (
 // front of the lead this turn and, once the answer is written, names a source
 // for every figure in it:
 //
-//   - data_agent: a delegated answer this turn. Only the data agent's answer
-//     text counts, not its raw rows: the answer is the unit-aware statement
-//     ("$16,100"), while a raw row holds 1610000 cents, and a reply quoting that
-//     as "$1,610,000" must not look sourced.
+//   - data_agent: the delegated answer and currency-bound conversions from
+//     typed query results. Quoting 1610000 cents as "$1,610,000" must
+//     never look sourced.
 //   - conversation: an earlier assistant turn of the thread (restating it).
 //   - user: the user's own words, saved memories and skills, the agent's
 //     profile, or data attached to the turn.
@@ -88,6 +88,51 @@ func (l *figureLedger) add(source string, texts ...string) {
 			}
 			for _, d := range divisors {
 				l.values[source] = append(l.values[source], n.value/d)
+			}
+		}
+	}
+}
+
+// A worker can quote cents while the lead formats the same amount in major
+// units. Credit only the conversion established by the compiled columns and
+// the currency on that row. A chart default or a reporting target is not proof.
+func (l *figureLedger) addMoney(hints []DisplayHint) {
+	for _, h := range hints {
+		var field string
+		for _, c := range h.Columns {
+			if c.Unit != "currency_code" || strings.Contains(c.Name, ".") {
+				continue
+			}
+			if field != "" {
+				field = ""
+				break
+			}
+			field = c.Name
+		}
+		if field == "" {
+			continue
+		}
+		for _, row := range h.Rows {
+			code, _ := rowValue(row, field).(string)
+			iso, err := currency.ParseISO(code)
+			if err != nil || iso.String() != code || code == "XXX" || code == "XTS" {
+				continue
+			}
+			for _, c := range h.Columns {
+				if c.Unit != "cents" || strings.Contains(c.Name, ".") {
+					continue
+				}
+				cents, err := strconv.ParseFloat(fmt.Sprint(rowValue(row, c.Name)), 64)
+				if err != nil || math.IsNaN(cents) || math.IsInf(cents, 0) {
+					continue
+				}
+				key := FigureSourceDataAgent + ":" + code
+				l.mu.Lock()
+				if l.values == nil {
+					l.values = map[string][]float64{}
+				}
+				l.values[key] = append(l.values[key], cents/100)
+				l.mu.Unlock()
 			}
 		}
 	}
@@ -178,8 +223,8 @@ var (
 	figureDatePatterns = []*regexp.Regexp{
 		regexp.MustCompile(`\b\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?\b`),
 		regexp.MustCompile(`\b\d{1,2}:\d{2}(?::\d{2})?\b`),
-		regexp.MustCompile(`(?i)\b(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\.?\s+\d{1,2}(?:st|nd|rd|th)?(?:,?\s+\d{4})?\b`),
-		regexp.MustCompile(`(?i)\b\d{1,2}(?:st|nd|rd|th)?\s+(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\.?(?:,?\s+\d{4})?\b`),
+		regexp.MustCompile(`(?i)\b(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\.?\s+\d{1,2}(?:st|nd|rd|th)?(?:\s*[-–—]\s*\d{1,2})?(?:,?\s+\d{4})?\b`),
+		regexp.MustCompile(`(?i)\b(?:\d{1,2}\s*[-–—]\s*)?\d{1,2}(?:st|nd|rd|th)?\s+(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\.?(?:,?\s+\d{4})?\b`),
 		regexp.MustCompile(`(?m)^\s*\d+[.)]\s`),
 	}
 )

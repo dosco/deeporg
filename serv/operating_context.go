@@ -312,7 +312,9 @@ func (s *graphjinService) saveOperating(ctx context.Context, scope string, l ope
 func (s1 *HttpService) operatingHTTP(ah auth.HandlerFunc, setup bool) http.Handler {
 	return apiV1Handler(s1, nil, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		s := s1.Load().(*graphjinService)
-		ctx := r.Context()
+		// Directory-free sessions carry verified role and account claims.
+		// Already scoped memberships retain their bound identity.
+		ctx := s.applyIdentityContext(r.Context())
 		w.Header().Set("Cache-Control", "private, no-store")
 		_, user := artifactUserID(ctx)
 		m, member := ctx.Value(workspaceContextKey{}).(workspaceMembership)

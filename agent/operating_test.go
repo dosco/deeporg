@@ -85,3 +85,18 @@ func TestOperatingLeadAndTools(t *testing.T) {
 		t.Fatal("caller can spoof settings")
 	}
 }
+
+func TestLeadDelegatesAfterResolvingPeriod(t *testing.T) {
+	c := DefaultOperatingContext(time.Date(2026, 12, 29, 1, 53, 11, 0, time.UTC))
+	c.Reporting.Zone = "Asia/Kolkata"
+	c.Reporting.WeekStart = time.Saturday
+	const q = "Total due from 2026-12-19 until 2026-12-26 exclusive?"
+	lead := &feedbackLead{answers: map[string]Response{q: {Status: StatusAnswered, Answer: "USD 13,700"}}}
+	resp := lead.run(t, Config{}, Request{Instruction: "How much was due last reporting week?", Operating: c},
+		leadCode(`const period = await resolve_period({period:"last_week",calendar:"reporting"}); await final("dates only", {period})`),
+		leadCode(`const results = await ask_graphjin({questions:["Total due from "+period.start_date+" until "+period.end_date_exclusive+" exclusive?"]})`),
+		leadCode(finish), leadReply(StatusAnswered, "USD 13,700"))
+	if lead.askedAt[q] != 2 || resp.Answer != "USD 13,700" || !strings.Contains(lead.client.requests[1], "2026-12-19") {
+		t.Fatalf("delegated %v, reply %q", lead.askedAt, resp.Answer)
+	}
+}

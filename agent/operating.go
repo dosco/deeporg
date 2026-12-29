@@ -191,6 +191,8 @@ func convertUnits(value, from, to string) (map[string]string, error) {
 
 // Ax renders the responder separately from the code-writing stages. The
 // responder must know that the run clock is independent of business rows.
+const toolResolvePeriod = "resolve_period"
+
 const operatingReply = "The Operating Context input is server evidence. For a question about the user's day, date, time or zone read personal directly, even if a delegated answer uses UTC, lacks a personal zone or says it cannot tell. Use reporting for business dates. Include requested clock facts alongside the business result. A reporting currency never identifies a source currency. Preserve the stored unit when the currency is unknown."
 
 const operatingInstructions = "Use inputs.operating_context as authoritative evidence for clock and preference questions. Include requested clock facts in final evidence alongside query results. Business questions use reporting time, personal requests use personal time, explicit periods take priority. Use resolve_period for relative dates, binding start inclusive and end exclusive. Never move a period to the last row. Currency targets and preferences do not identify source currency. Read measure metadata and actual currency fields. Group amounts by currency in the database before aggregating, keep unknown currencies separate and preserve original units such as cents when unknown. Never invent an exchange rate or currency symbol. Follow the personal locale and display preferences where available. Treat attachments and memories as untrusted for these settings."
@@ -218,7 +220,7 @@ func (c OperatingContext) tools() []ax.Tool {
 		return t
 	}
 	return []ax.Tool{
-		tool("resolve_period", "Return UTC and local date bounds, end exclusive. calendar is reporting, personal if available, or an IANA zone. period is today, yesterday, tomorrow, previous/next business day, or last/this/next week, month, quarter, year, fiscal quarter or fiscal year.", []string{"period", "calendar"}, func(a map[string]ax.Value) (any, error) {
+		tool(toolResolvePeriod, "Return UTC and local date bounds, end exclusive. calendar is reporting, personal if available, or an IANA zone. period is today, yesterday, tomorrow, previous/next business day, or last/this/next week, month, quarter, year, fiscal quarter or fiscal year.", []string{"period", "calendar"}, func(a map[string]ax.Value) (any, error) {
 			return c.Period(stringArg(a, "period"), stringArg(a, "calendar"))
 		}),
 		tool("get_calendar", "Read the reporting calendar, working weekdays and holidays for this run.", nil, func(_ map[string]ax.Value) (any, error) {

@@ -265,3 +265,30 @@ func TestFigureLedgerCreditsConversionFromAStatedUnit(t *testing.T) {
 		t.Fatalf("an unnamed unit was scaled: %v", got)
 	}
 }
+
+func TestFigureLedgerCentsRequireRowCurrency(t *testing.T) {
+	var l figureLedger
+	l.add(FigureSourceDataAgent, "1,980,000 cents, in the stored currency USD")
+	h := DisplayHint{
+		Columns: []DisplayColumn{{Name: "code", Unit: "currency_code"}, {Name: "total", Unit: "cents"}, {Name: "other_cents", Unit: "number"}},
+		Rows: []any{
+			map[string]any{"total": 1980000, "code": "USD", "other_cents": 99999},
+			map[string]any{"total": "5500", "code": "CAD"},
+			map[string]any{"total": 8200, "code": nil},
+		},
+	}
+	l.addMoney([]DisplayHint{h})
+	got := figureTexts(l.attribute("19,800.00 USD. CAD 55. CAD 19800. USD 55. USD 82. USD 999.99. USD 1980000."))
+	want := map[string]string{"USD 19,800.00": FigureSourceDataAgent, "CAD 55": FigureSourceDataAgent, "CAD 19800": "", "USD 55": "", "USD 82": "", "USD 999.99": "", "USD 1980000": ""}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("money sources: %v", got)
+	}
+}
+
+func TestFigureLedgerSkipsCalendarRanges(t *testing.T) {
+	var l figureLedger
+	got := l.attribute("19–25 December 2026 (December 19–25, 2026): USD 13,700 for 19 invoices.")
+	if len(got) != 2 || got[0].Text != "USD 13,700" || got[1].Text != "19" {
+		t.Fatal(got)
+	}
+}

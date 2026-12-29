@@ -17,14 +17,19 @@ import (
 	"github.com/dosco/graphjin/core/v4/queryshape"
 )
 
-// These cases share only the clock and the assertion format. Each uses the
-// demo's own provisioner, catalog and database rather than synthetic answers.
-func TestOperatingContextDemos(t *testing.T) {
+func operatingLiveModel(t *testing.T) {
+	t.Helper()
 	if os.Getenv("GJ_OPERATING_LIVE") == "1" && os.Getenv("GJ_AGENT_MODEL") == "" && os.Getenv("GJ_AGENT_PROVIDER") == "" {
 		t.Setenv("GJ_AGENT_PROVIDER", "openai")
 		t.Setenv("GJ_AGENT_MODEL", "gpt-6-luna")
 		t.Setenv("GJ_AGENT_API_KEY_ENV", "OPENAI_API_KEY")
 	}
+}
+
+// These cases share only the clock and the assertion format. Each uses the
+// demo's own provisioner, catalog and database rather than synthetic answers.
+func TestOperatingContextDemos(t *testing.T) {
+	operatingLiveModel(t)
 	for _, mode := range []string{"worker", "lead"} {
 		t.Run(mode, func(t *testing.T) { evaluateOperatingDemos(t, mode == "lead") })
 	}
@@ -151,4 +156,95 @@ func executedOperatingSum(actions any, table, measure string) bool {
 		}
 	}
 	return false
+}
+
+// A calendar lookup alone used to end the turn before the lead asked the
+// worker for invoices. Freeze a week where Saturday and Monday give different
+// totals. The account admin and the person asking use separate sessions.
+func TestOperatingReportingWeek(t *testing.T) {
+	if testing.Short() {
+		t.Skip("embedded demo integration")
+	}
+	project := t.TempDir()
+	if err := copyEvalProjectSkeleton(filepath.Join("..", "examples", "saas-ops"), project); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("GO_ENV", "dev")
+	t.Setenv("GRAPHJIN_EVAL_TOKEN", "")
+	live := os.Getenv("GJ_OPERATING_LIVE") == "1"
+	env := evalEnvironment{Lead: true}
+	capture := &promptCapturingClient{}
+	if !live {
+		env.ClientFactory = func(gjagent.Config) (ax.AIClient, error) { return capture, nil }
+	} else {
+		operatingLiveModel(t)
+	}
+	instance, err := env.Start(context.Background(), gjeval.EnvSpec{Target: gjeval.TargetDemo, ConfigPath: project, Seed: 23, FreezeTime: "2026-12-29T01:53:11Z"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer instance.Close()
+	base := strings.TrimSuffix(strings.TrimSuffix(instance.BaseURL(), "/"), "/api/v1/agent")
+	session, err := http.Post(base+"/api/v1/auth/session", "application/json", strings.NewReader(`{"method":"demo"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	session.Body.Close()
+	if session.StatusCode != 200 || len(session.Cookies()) == 0 {
+		t.Fatalf("demo login: %d", session.StatusCode)
+	}
+	req, err := http.NewRequest("PATCH", base+"/api/v1/agent/context", strings.NewReader(`{"scope":"account","revision":0,"values":{"week_start":"Saturday","zone":"Asia/Kolkata","currency_target":"CAD"}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	for _, cookie := range session.Cookies() {
+		req.AddCookie(cookie)
+	}
+	saved, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	saved.Body.Close()
+	if saved.StatusCode != 200 {
+		t.Fatalf("save account settings: %d", saved.StatusCode)
+	}
+	// The oracle uses explicit dates, independent of the agent's period tool.
+	raw, err := evalIntegrationGraphQL(base, instance.Headers(), `query { invoices(where: {due_at: {gte: "2026-12-19", lt: "2026-12-26"}}) { currency count_id sum_amount_cents } }`)
+	var oracle struct {
+		Data struct {
+			Invoices []struct {
+				Currency string
+				Count    int `json:"count_id"`
+				Cents    int `json:"sum_amount_cents"`
+			}
+		}
+	}
+	if err != nil || json.Unmarshal(raw, &oracle) != nil || len(oracle.Data.Invoices) != 1 {
+		t.Fatalf("invoice oracle: %s %v", raw, err)
+	}
+	expected := oracle.Data.Invoices[0]
+	if expected.Currency != "USD" || expected.Cents != 1370000 || expected.Count != 6 {
+		t.Fatalf("unexpected frozen invoice seed: %+v", expected)
+	}
+	result, err := askEvalAgentFull(t, instance, "How many invoices fell due last reporting week, across all statuses, and what was their total face value? Include the exact dates covered and the currency in the source. Also show the total in cents.")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !live {
+		for _, fact := range []string{"Saturday", "Asia/Kolkata", "CAD"} {
+			if !strings.Contains(capture.text(), fact) {
+				t.Errorf("member missing %s", fact)
+			}
+		}
+		return
+	}
+	answer := strings.ReplaceAll(fmt.Sprint(result["answer"]), ",", "")
+	if result["status"] != "answered" || !executedOperatingSum(result["actions"], "invoices", "sum_amount_cents") ||
+		!strings.Contains(answer, expected.Currency) || !regexp.MustCompile(`\b1370000\b`).MatchString(answer) ||
+		!regexp.MustCompile(`(?i)\b(6|six)\b`).MatchString(answer) || !regexp.MustCompile(`\b19\b`).MatchString(answer) ||
+		!regexp.MustCompile(`\b(25|26)\b`).MatchString(answer) {
+		t.Fatalf("expected database sum for six invoices due Dec 19–25, 1370000 cents USD, got %v %s", result["status"], answer)
+	}
+	t.Log(answer)
 }
