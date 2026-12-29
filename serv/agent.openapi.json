@@ -295,6 +295,77 @@
         },
         "type": "object"
       },
+      "AgentBusinessDefinition": {
+        "additionalProperties": false,
+        "description": "BusinessDefinition is a read-only projection of a published catalog entry.",
+        "properties": {
+          "card_id": {
+            "type": "string"
+          },
+          "formula": {
+            "type": "string"
+          },
+          "grain": {
+            "type": "string"
+          },
+          "interpretation": {
+            "type": "string"
+          },
+          "meaning": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "related_card": {
+            "type": "string"
+          },
+          "unit": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "AgentCalendarEvent": {
+        "additionalProperties": false,
+        "description": "CalendarEvent describes wall time at the event's location.",
+        "properties": {
+          "date": {
+            "type": "string"
+          },
+          "finish": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "note": {
+            "type": "string"
+          },
+          "repeat": {
+            "type": "string"
+          },
+          "scope": {
+            "type": "string"
+          },
+          "start": {
+            "type": "string"
+          },
+          "through": {
+            "type": "string"
+          },
+          "until": {
+            "type": "string"
+          },
+          "zone": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
       "AgentConnectorSignIn": {
         "additionalProperties": false,
         "properties": {
@@ -306,6 +377,79 @@
           },
           "state": {
             "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "AgentDefinitionCommand": {
+        "additionalProperties": false,
+        "properties": {
+          "access_revision": {
+            "type": "string"
+          },
+          "action": {
+            "enum": [
+              "suggest",
+              "propose",
+              "review",
+              "publish",
+              "reject",
+              "withdraw",
+              "retire",
+              "check"
+            ],
+            "type": "string"
+          },
+          "entry": {
+            "$ref": "#/components/schemas/AgentBusinessDefinition"
+          },
+          "revision": {
+            "type": "integer"
+          },
+          "team": {
+            "type": "string"
+          },
+          "version": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "AgentDefinitionView": {
+        "additionalProperties": false,
+        "properties": {
+          "access_revision": {
+            "type": "string"
+          },
+          "can_suggest": {
+            "type": "boolean"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/AgentdefinitionItem"
+            },
+            "type": "array"
+          },
+          "label": {
+            "type": "string"
+          },
+          "preview": {
+            "type": "string"
+          },
+          "quality": {
+            "$ref": "#/components/schemas/AgentqualityReport"
+          },
+          "revision": {
+            "type": "integer"
+          },
+          "suggestion": {
+            "$ref": "#/components/schemas/AgentdefinitionSuggestion"
+          },
+          "teams": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object"
           }
         },
         "type": "object"
@@ -1432,6 +1576,39 @@
         },
         "type": "object"
       },
+      "AgentLegacyEdit": {
+        "additionalProperties": false,
+        "properties": {
+          "access_revision": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "revision": {
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "AgentLegacyView": {
+        "additionalProperties": false,
+        "properties": {
+          "access_revision": {
+            "type": "string"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/AgentlegacyItem"
+            },
+            "type": "array"
+          },
+          "label": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
       "AgentMemoryUsage": {
         "additionalProperties": false,
         "description": "MemoryUsage names a memory that shaped a turn.",
@@ -1845,6 +2022,12 @@
         "properties": {
           "access_revision": {
             "type": "string"
+          },
+          "events": {
+            "items": {
+              "$ref": "#/components/schemas/AgentCalendarEvent"
+            },
+            "type": "array"
           },
           "measures": {
             "items": {
@@ -3062,6 +3245,60 @@
         },
         "type": "object"
       },
+      "AgentcontextIssue": {
+        "additionalProperties": false,
+        "properties": {
+          "card_id": {
+            "type": "string"
+          },
+          "code": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "subject": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "AgentdefinitionItem": {
+        "additionalProperties": false,
+        "properties": {
+          "actions": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "entry": {
+            "$ref": "#/components/schemas/AgentBusinessDefinition"
+          },
+          "state": {
+            "type": "string"
+          },
+          "team": {
+            "type": "string"
+          },
+          "version": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "AgentdefinitionSuggestion": {
+        "additionalProperties": false,
+        "properties": {
+          "entry": {
+            "$ref": "#/components/schemas/AgentBusinessDefinition"
+          },
+          "question": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
       "AgentdocumentOrigin": {
         "additionalProperties": false,
         "properties": {
@@ -3186,6 +3423,27 @@
         },
         "type": "object"
       },
+      "AgentlegacyItem": {
+        "additionalProperties": false,
+        "properties": {
+          "created_at": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "revision": {
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
       "AgentmeasureBinding": {
         "additionalProperties": false,
         "properties": {
@@ -3243,6 +3501,12 @@
       "AgentoperatingLayer": {
         "additionalProperties": false,
         "properties": {
+          "events": {
+            "items": {
+              "$ref": "#/components/schemas/AgentCalendarEvent"
+            },
+            "type": "array"
+          },
           "measures": {
             "items": {
               "$ref": "#/components/schemas/AgentmeasureBinding"
@@ -3293,6 +3557,28 @@
           },
           "section": {
             "type": "boolean"
+          }
+        },
+        "type": "object"
+      },
+      "AgentqualityReport": {
+        "additionalProperties": false,
+        "properties": {
+          "checked_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "issues": {
+            "items": {
+              "$ref": "#/components/schemas/AgentcontextIssue"
+            },
+            "type": "array"
+          },
+          "tables": {
+            "type": "integer"
+          },
+          "total": {
+            "type": "integer"
           }
         },
         "type": "object"
@@ -3688,6 +3974,259 @@
           }
         },
         "summary": "Update personal settings, account settings and organization profile",
+        "tags": [
+          "agent"
+        ]
+      },
+      "x-graphjin-feature": "operating_context"
+    },
+    "/api/v1/agent/context/legacy": {
+      "get": {
+        "operationId": "getLegacyContext",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentLegacyView"
+                }
+              }
+            },
+            "description": "Inventory"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "error": {
+                      "description": "What went wrong.",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Unavailable"
+          }
+        },
+        "summary": "List private unclassified items owned by the active membership",
+        "tags": [
+          "agent"
+        ]
+      },
+      "post": {
+        "operationId": "classifyLegacyContext",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AgentLegacyEdit"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentLegacyView"
+                }
+              }
+            },
+            "description": "Remaining inventory"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "error": {
+                      "description": "What went wrong.",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Unavailable"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "error": {
+                      "description": "What went wrong.",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Conflict"
+          }
+        },
+        "summary": "Assign one private item to the current label",
+        "tags": [
+          "agent"
+        ]
+      },
+      "x-graphjin-feature": "operating_context"
+    },
+    "/api/v1/agent/definitions": {
+      "get": {
+        "operationId": "getBusinessDefinitions",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentDefinitionView"
+                }
+              }
+            },
+            "description": "Definitions"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "error": {
+                      "description": "What went wrong.",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Unavailable"
+          }
+        },
+        "summary": "Read published definitions and eligible proposals for the active label",
+        "tags": [
+          "agent"
+        ]
+      },
+      "parameters": [
+        {
+          "in": "query",
+          "name": "card_id",
+          "schema": {
+            "description": "Visible table or column ID. Required for edits.",
+            "type": "string"
+          }
+        },
+        {
+          "in": "query",
+          "name": "quality",
+          "schema": {
+            "description": "Use 1 without a card ID to check visible catalog definitions.",
+            "type": "string"
+          }
+        }
+      ],
+      "post": {
+        "operationId": "changeBusinessDefinition",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AgentDefinitionCommand"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentDefinitionView"
+                }
+              }
+            },
+            "description": "Updated definitions"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "error": {
+                      "description": "What went wrong.",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Invalid definition"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "error": {
+                      "description": "What went wrong.",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Unavailable"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "error": {
+                      "description": "What went wrong.",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Reload before editing"
+          }
+        },
+        "summary": "Draft, propose, review, publish or verify a catalog definition",
         "tags": [
           "agent"
         ]

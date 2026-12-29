@@ -21,6 +21,11 @@ func newMetricService(t *testing.T) (*graphjinService, *sql.DB, context.Context)
 
 func newMetricServiceWithConfig(t *testing.T, configure func(*Config)) (*graphjinService, *sql.DB, context.Context) {
 	t.Helper()
+	return newMetricFixture(t, configure, "")
+}
+
+func newMetricFixture(t *testing.T, configure func(*Config), extra string) (*graphjinService, *sql.DB, context.Context) {
+	t.Helper()
 	db, svc := newSQLiteWatchServiceWithOptions(t, 20, func(c *Config) {
 
 		c.Core.Threads.Enabled = true
@@ -37,7 +42,7 @@ func newMetricServiceWithConfig(t *testing.T, configure func(*Config)) (*graphji
 	_, err := db.Exec(`CREATE TABLE subscriptions(id INTEGER PRIMARY KEY, status TEXT, plan TEXT, mrr_cents INTEGER);
 	INSERT INTO subscriptions VALUES (1,'active','pro',1460000),(2,'past_due','pro',520000),(3,'cancelled','free',0);
 	CREATE TABLE accounts(id INTEGER PRIMARY KEY, status TEXT, mrr_cents INTEGER);
-	INSERT INTO accounts VALUES(1,'active',1460000),(2,'at_risk',520000);`)
+	INSERT INTO accounts VALUES(1,'active',1460000),(2,'at_risk',520000);` + extra)
 	if err != nil {
 		t.Fatal(err)
 	}

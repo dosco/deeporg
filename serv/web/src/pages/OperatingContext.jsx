@@ -7,6 +7,7 @@ import { DataErrorState, LoadingState, PageHeader, Panel } from "@/components/ui
 import { fetchJSON } from "@/services/graphql";
 import { operatorIdentityKey, useOperatorIdentity } from "@/services/identity";
 
+import { EventEditor, LegacyInventory } from "./ContextTools";
 import OrganizationProfile from "./OrganizationProfile";
 
 const tips = {
@@ -51,6 +52,7 @@ function inherited(data, scope, field) {
 export function ContextForm({ data, scope, save }) {
   const layer = data.layers[scope];
   const [values, setValues] = React.useState(layer.values || {});
+  const [events, setEvents] = React.useState(layer.events || []);
   const [measures, setMeasures] = React.useState(layer.measures || []);
   const [busy, setBusy] = React.useState(false);
   const [error, setError] = React.useState("");
@@ -65,13 +67,13 @@ export function ContextForm({ data, scope, save }) {
       if (value) cleaned[key] = value;
     }
     try {
-      await save({ scope, revision: layer.revision, values: cleaned, ...(scope === "installation" ? { measures } : {}) });
+      await save({ scope, revision: layer.revision, values: cleaned, ...(layer.events || events.length ? { events } : {}), ...(scope === "installation" ? { measures } : {}) });
     } catch (err) { setError(err.message); }
     finally { setBusy(false); }
   }
   return <Panel title={labels[scope]}>
     <form className="grid gap-5" onSubmit={submit}>
-      <p className="text-sm text-muted-foreground">{scope === "personal" ? "These settings apply to you in this account. Business reports keep their reporting calendar." : "These settings apply to everyone in this " + scope + "."} Clear a field to inherit the value shown below it.</p>
+      <p className="text-sm text-muted-foreground">{scope === "personal" ? "These settings apply to you in this account. Shared reports keep the reporting calendar." : "These settings apply to everyone in this " + scope + "."} Clear a field to inherit the value shown below it.</p>
       <fieldset disabled={busy} className="grid items-start gap-4 sm:grid-cols-2">
         {fields.map(field => {
           const key = field.key;
@@ -87,6 +89,7 @@ export function ContextForm({ data, scope, save }) {
           </label>;
         })}
       </fieldset>
+      <EventEditor events={events} change={setEvents} scope={scope} />
       {scope === "installation" && <MeasureEditor rows={measures} change={setMeasures} />}
       {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
       <Button type="submit" disabled={busy} className="justify-self-start">{busy ? "Saving…" : "Save " + labels[scope].toLowerCase()}</Button>
@@ -138,7 +141,8 @@ function LabelManager({ data, identity }) {
 
 export default function OperatingContext({ setup = false }) {
   const [notice, setNotice] = React.useState("");
-  const identity = operatorIdentityKey(useOperatorIdentity());
+  const operator = useOperatorIdentity();
+  const identity = operatorIdentityKey(operator);
   const client = useQueryClient();
   const url = setup ? "/api/v1/setup/context" : "/api/v1/agent/context";
   const queryKey = ["operating-context", identity, url];
@@ -174,6 +178,11 @@ export default function OperatingContext({ setup = false }) {
         <p className="mt-4 border-t pt-3 text-sm">Weeks start on {reporting.week_start}. The fiscal year starts in {reporting.fiscal_start}. {reporting.currency_target ? "Reporting currency is " + reporting.currency_target + "." : "No reporting currency is set."}</p>
       </Panel>
     </>}
+    {!setup && data.effective.calendar_events && <Panel title="Today’s events">
+      {data.effective.calendar_events.today.map((event, i) => <div key={i} className="py-2 text-sm"><strong>{event.name}</strong> · {event.kind || event.scope} · {event.zone}<p>{event.note}</p></div>)}
+      {!data.effective.calendar_events.today_count && <p>No events today.</p>}
+    </Panel>}
+    {!setup && data.access_label && <LegacyInventory key={identity} identity={identity} account={operator.accountId} />}
     {notice && <p role="status" className="text-sm">{notice}</p>}
     {!setup && data.organization_fields && data.layers.organization && <OrganizationProfile key={identity} data={data} save={save} />}
     {!setup && data.access_label && data.layers.label_profile && !data.editable.includes("label_profile") &&

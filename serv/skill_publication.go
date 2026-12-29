@@ -133,19 +133,6 @@ func (s *graphjinService) visibleArtifactPublications(ctx context.Context) (map[
 	})
 }
 
-func (s *graphjinService) legacyPublicationRevisions(ctx context.Context) map[string]int64 {
-	rows, err := s.internalStoreAllRows(ctx, s.storeQuery("artifacts", "id revision").
-		Where(gql.In("kind", []string{artifactKindSkill, artifactKindAgentProfile}), gql.Eq("visibility", "account"), gql.Eq("account_id", workAccountID(ctx))))
-	if err != nil {
-		return nil
-	}
-	out := make(map[string]int64, len(rows))
-	for _, row := range rows {
-		out[stringMapValue(row, "id")] = int64MapValue(row, "revision")
-	}
-	return out
-}
-
 func (s *graphjinService) appendArtifactPublications(ctx context.Context, base []map[string]any) ([]map[string]any, error) {
 	visible, err := s.visibleArtifactPublications(ctx)
 	if err != nil || len(visible) == 0 {
@@ -299,6 +286,10 @@ func (s *graphjinService) changeArtifactPublication(ctx context.Context, member 
 	if err := s.checkArtifactKindWritable(kind); err != nil {
 		return err
 	}
+	label, err := activeLabel(ctx)
+	if err != nil {
+		return errSkillPublisher
+	}
 	publisher := installation || member.Role == "admin"
 	switch change.Action {
 	case "recommend", "withdraw", "unpublish":
@@ -324,7 +315,7 @@ func (s *graphjinService) changeArtifactPublication(ctx context.Context, member 
 		return errSkillAudience
 	}
 
-	_, err := storeWithBusyRetry(ctx, d.dbType, func() (struct{}, error) {
+	_, err = storeWithBusyRetry(ctx, d.dbType, func() (struct{}, error) {
 		return struct{}{}, storeTransaction(ctx, d.db, d.dbType, func(tx *sql.Tx) error {
 			for _, id := range slices.Sorted(maps.Keys(accounts)) {
 				if err := d.lockMembershipChange(ctx, tx, id, 0); err != nil {
@@ -341,7 +332,7 @@ func (s *graphjinService) changeArtifactPublication(ctx context.Context, member 
 			if header.version != workspaceScope(ctx).version {
 				return errSkillChanged
 			}
-			return d.setArtifactPublication(ctx, tx, member, installation, publisher, kind, change)
+			return d.setArtifactPublication(ctx, tx, label.key, member, installation, publisher, kind, change)
 		})
 	})
 	if err != nil {
@@ -351,11 +342,11 @@ func (s *graphjinService) changeArtifactPublication(ctx context.Context, member 
 	return nil
 }
 
-func (d *workspaceDirectory) setArtifactPublication(ctx context.Context, tx *sql.Tx, member workspaceMembership, installation, publisher bool, kind string, change skillPublicationChange) error {
-	var owner, status, tier, target, base string
+func (d *workspaceDirectory) setArtifactPublication(ctx context.Context, tx *sql.Tx, label string, member workspaceMembership, installation, publisher bool, kind string, change skillPublicationChange) error {
+	var owner, status, tier, target, base, originalLabel string
 	var metadata sql.NullString
 	var revision int64
-	err := d.statement(privateSkillOwner).Row(ctx, tx, change.ID, kind, member.account()).Scan(&owner, &status, &tier, &revision, &metadata, &target, &base)
+	err := d.statement(privateSkillOwner).Row(ctx, tx, change.ID, kind, member.account()).Scan(&owner, &status, &tier, &revision, &metadata, &target, &base, &originalLabel)
 	if errors.Is(err, sql.ErrNoRows) {
 		return errSkillNotFound
 	}
@@ -363,6 +354,9 @@ func (d *workspaceDirectory) setArtifactPublication(ctx context.Context, tx *sql
 		return err
 	}
 	mine := owner == member.owner()
+	if mine && originalLabel != label {
+		return errSkillNotFound
+	}
 	if !mine && (!publisher || status != skillRecommended && tier != annotationTierApproved) {
 		return errSkillNotFound
 	}

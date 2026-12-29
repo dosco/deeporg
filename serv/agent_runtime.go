@@ -82,6 +82,13 @@ func (r agentCallerRunner) Run(ctx context.Context, req gjagent.Request) (gjagen
 		if err := r.service.ensureOperating(ctx, &req); err != nil {
 			return gjagent.Response{}, err
 		}
+		resp, ok, err := r.service.applyDefinitions(ctx, &req)
+		if err == nil {
+			inspectOperating(ctx, req.Operating, "worker", req.Instruction)
+		}
+		if err != nil || ok {
+			return resp, err
+		}
 		ctx = context.WithValue(ctx, operatingKey{}, req.Operating)
 	}
 	return runWithLabelAccess(withAgentCaller(ctx), r.inner, req)
@@ -191,6 +198,13 @@ func (r leadRunner) Run(ctx context.Context, req gjagent.Request) (gjagent.Respo
 	if r.service != nil {
 		if err := r.service.ensureOperating(ctx, &req); err != nil {
 			return gjagent.Response{}, err
+		}
+		resp, ok, err := r.service.applyDefinitions(ctx, &req)
+		if err == nil {
+			inspectOperating(ctx, req.Operating, "lead", req.Instruction)
+		}
+		if err != nil || ok {
+			return resp, err
 		}
 	}
 	if req.Operating == nil {
@@ -410,7 +424,11 @@ func (r *serviceAgentRuntime) CatalogDiscovery(ctx context.Context, args map[str
 // batch path here makes it testable without exposing `searches` through MCP.
 func (r *serviceAgentRuntime) queryCatalogSnapshot(ctx context.Context, snap *core.CatalogSnapshot, args map[string]any) (any, error) {
 	if ids := agentDetailIDs(args); len(ids) != 0 {
-		return r.service.measureDetails(ctx, agentCatalogDetailResult(snap, ids))
+		detail, err := r.service.measureDetails(ctx, agentCatalogDetailResult(snap, ids))
+		if err != nil {
+			return nil, err
+		}
+		return r.service.catalogDefinitions(ctx, snap, detail)
 	}
 	if _, exists := args["ids"]; exists {
 		return nil, fmt.Errorf("query_catalog ids requires at least one non-empty catalog id; use the prior result's next.args.ids exactly")

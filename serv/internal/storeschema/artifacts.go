@@ -13,6 +13,7 @@ var artifacts = []ddl.TableBuilder{
 		PrimaryKey("scope", "revision"),
 
 	ddl.Table("artifacts").
+		Column("label_scope", ddl.Varchar(64).NotNull().Default("")).
 		Column("id", textID).
 		Column("name", ddl.Text().NotNull().MySQLVarchar(255)).
 		Column("kind", ddl.Text().NotNull().MySQLVarchar(64)).
@@ -110,6 +111,7 @@ var artifacts = []ddl.TableBuilder{
 		Column("profile_id", ddl.Varchar(191).NotNull()),
 
 	ddl.Table("bot_memories").
+		Column("label_scope", ddl.Varchar(64).NotNull().Default("")).
 		Column("account_id", ddl.Varchar(191).NotNull()).
 		Column("owner_id", ddl.Varchar(191).NotNull()).
 		Column("bot_id", ddl.Varchar(128).NotNull()).

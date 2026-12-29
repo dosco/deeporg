@@ -360,6 +360,7 @@ func missingTeamMetric(subject string) gjagent.Response {
 
 // A verified team can itself be named "organization".
 type metricOrigin struct {
+	catalog      bool
 	team         string
 	organization bool
 }
@@ -382,7 +383,9 @@ func metricAnswer(req gjagent.Request, m metricRevision, read metricExecution, s
 		code = m.Rule.Measure.Currency
 	}
 	source, label := "personal_metric", "your personal definition"
-	if origin.organization {
+	if origin.catalog {
+		source, label = "catalog_metric", "the published catalog definition"
+	} else if origin.organization {
 		source, label = "organization_metric", "the organization default"
 	} else if team != "" {
 		source, label = "team_metric", "the "+team+" team default"
@@ -405,7 +408,7 @@ func metricAnswer(req gjagent.Request, m metricRevision, read metricExecution, s
 	details := map[string]any{"revision": m.ID, "name": m.Rule.Name, "action": action.Index, "execution_id": read.ID}
 	if team != "" {
 		details["team"] = team
-	} else if !origin.organization {
+	} else if !origin.organization && !origin.catalog {
 		details["saved"] = saved
 	}
 	return gjagent.Response{Status: gjagent.StatusAnswered, Answer: answer,

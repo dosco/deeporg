@@ -32,7 +32,7 @@ func (s *graphjinService) taskMetricRunner(ctx context.Context, req gjagent.Requ
 
 func (r workMetricRunner) Run(ctx context.Context, req gjagent.Request) (gjagent.Response, error) {
 	s := r.s
-	scope := workMetricScope(r.owner, r.account, r.ns)
+	scope := labelStorageKey(ctx, workMetricScope(r.owner, r.account, r.ns))
 	m, err := s.workMetric(ctx, scope, r.id)
 	block := func() (gjagent.Response, error) {
 		return gjagent.Response{Status: gjagent.StatusBlocked, Answer: "This run is paused. Review the published definition in Inbox before using it again.", Evidence: map[string]any{"work_metric_review": r.id}}, nil
@@ -150,7 +150,7 @@ func (s *graphjinService) withWorkMetricPin(ctx context.Context, q humanReview, 
 	if id == "" || pin == "" {
 		return pin, true
 	}
-	m, err := s.workMetric(ctx, workMetricScope(q.Owner, q.Account, q.Namespace), id)
+	m, err := s.workMetric(ctx, labelStorageKey(ctx, workMetricScope(q.Owner, q.Account, q.Namespace)), id)
 	if err != nil {
 		return "", false
 	}

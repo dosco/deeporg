@@ -750,7 +750,7 @@ func (a *Agent) Run(ctx context.Context, req Request) (resp Response, err error)
 		runReq.Context[preparedContextKey] = prepared.context()
 	}
 	// Caller context is observed evidence for answer grounding.
-	operating := req.Operating.promptFor(req.Instruction)
+	operating := req.Operating.PromptFor(req.Instruction)
 	protocol.state.addGrounding(runReq.Context, operating)
 	tools := append(a.tools(ctx, runReq, protocol), req.Operating.tools(protocol.state.addGrounding)...)
 	skills := permittedSkills
@@ -1717,7 +1717,7 @@ func (a *Agent) finalizeGrounded(ctx context.Context, client ax.AIClient, protoc
 	forwardOptions := withStage(ctx, modelForwardOptions(cfg, rateLimiter), StageFinalize)
 	out, err := finalizer.Forward(ctx, client, map[string]ax.Value{
 		"instruction":       strings.TrimSpace(req.Instruction),
-		"operating_context": req.Operating.promptFor(req.Instruction),
+		"operating_context": req.Operating.PromptFor(req.Instruction),
 		"evidence":          protocol.state.finalizeEvidenceDigest(forcedFinalizeEvidenceByteLimit),
 		"draft_answer":      draft.Answer,
 		"ungrounded_terms":  strings.Join(tokens, ", "),
@@ -1759,7 +1759,7 @@ func (a *Agent) forcedFinalize(ctx context.Context, client ax.AIClient, protocol
 	forwardOptions := withStage(ctx, modelForwardOptions(cfg, rateLimiter), StageFinalize)
 	out, ferr := finalizer.Forward(ctx, client, map[string]ax.Value{
 		"instruction":       strings.TrimSpace(req.Instruction),
-		"operating_context": req.Operating.promptFor(req.Instruction),
+		"operating_context": req.Operating.PromptFor(req.Instruction),
 		"evidence":          protocol.state.finalizeEvidenceDigest(forcedFinalizeEvidenceByteLimit),
 	}, forwardOptions)
 	if ferr != nil {

@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from "react";
+import BusinessDefinitions from "./BusinessDefinitions";
 import { useQuery } from "@/lib/query";
 
 import { operatorIdentityKey, useOperatorIdentity } from "../services/identity";
@@ -10,8 +11,8 @@ import { Blocks, Braces, Columns3, Database, LifeBuoy, ShieldCheck, Table2, Wayp
 import { DataErrorState, EmptyState, FilterChips, LoadingState, PageHeader, Panel, SearchField, StatusPill } from "../components/ui";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 
-const catalogQuery = (workflowsOnly) => `query CatalogExplorer {
-  items: gj_catalog(where: { kind: ${workflowsOnly ? '{ eq: "workflow" }' : '{ in: ["database", "table", "column", "relationship", "function", "query", "fragment", "capability", "system_capability", "workflow", "help"] }'} }, order_by: { kind: asc }, limit: 240) {
+const catalogQuery = (workflowsOnly, byId = false) => `query CatalogExplorer${byId ? "($id: String!)" : ""} {
+  items: gj_catalog(where: { ${byId ? "id: { eq: $id }," : ""} kind: ${workflowsOnly ? '{ eq: "workflow" }' : '{ in: ["database", "table", "column", "relationship", "function", "query", "fragment", "capability", "system_capability", "workflow", "help"] }'} }, order_by: { kind: asc }, limit: 240) {
     id kind name title summary database_name schema_name table_name column_name source source_kind risk_level confidence sensitive sensitivity enabled capability_kind details_json evidence_json examples_json safety_json edges_json graphql_query graphql_mutation updated_at
   }
 }`;
@@ -47,6 +48,7 @@ function KindMark({ kind, className }) {
 const CatalogExplorer = ({ initialKind = "all", title = "Catalog", description }) => {
   // A view of one kind (Workflows) shows only that kind: no kind chips or column.
   const fixed = initialKind !== "all";
+  const [review, setReview] = useState(false);
   const [kind, setKind] = useState(initialKind);
   const [search, setSearch] = useState("");
   const [selection, setSelection] = useState(null);
@@ -58,9 +60,15 @@ const CatalogExplorer = ({ initialKind = "all", title = "Catalog", description }
     staleTime: 60000,
   });
   const items = error ? [] : data?.data?.items || [];
-  const selected = selection?.identity === identity
-    ? items.find((item) => item.id === selection.id)
-    : null;
+  const selectedId = selection?.identity === identity && !error ? selection.id : null;
+  const localCard = items.find(item => item.id === selectedId);
+  // A quality finding may refer to a table outside the first catalog page.
+  const remote = useQuery({
+    queryKey: ["catalog-explorer", identity, "card", selectedId],
+    queryFn: () => graphqlRequest(catalogQuery(false, true), { id: selectedId }, operator.accountId),
+    enabled: Boolean(selectedId && !localCard), retry: false, staleTime: 0,
+  });
+  const selected = localCard || (selectedId && !remote.error && remote.data?.data?.items?.find(item => item.id === selectedId));
   const filtered = useMemo(() => {
     const term = search.trim().toLowerCase();
     return items.filter((item) => {
@@ -97,6 +105,11 @@ const CatalogExplorer = ({ initialKind = "all", title = "Catalog", description }
         {!fixed && <FilterChips label="Catalog row kind" value={kind} options={kindOptions} onChange={setKind} />}
       </div>
 
+      {!fixed && !error && <details onToggle={e => setReview(e.currentTarget.open)}>
+        <summary className="cursor-pointer text-sm font-medium">Definitions and quality checks</summary>
+        {review && <div className="pt-3"><BusinessDefinitions key={identity} identity={identity} account={operator.accountId} cards={items} onSelect={id => setSelection({ id, identity })} /></div>}
+      </details>}
+      {selectedId && !selected && <p role="status">{remote.isLoading ? "Loading card…" : "This card is unavailable."}</p>}
       <Panel>
         {isLoading ? (
           <LoadingState />
@@ -121,7 +134,7 @@ const CatalogExplorer = ({ initialKind = "all", title = "Catalog", description }
       </Panel>
       <Sheet open={Boolean(selected)} onOpenChange={(open) => !open && setSelection(null)}>
         <SheetContent side="right" className="grid w-[44rem] grid-cols-1 grid-rows-[auto_minmax(0,1fr)]">
-          {selected && <CatalogInspector item={selected} />}
+          {selected && <CatalogInspector key={identity + selected.id} item={selected} cards={items} identity={identity} account={operator.accountId} />}
         </SheetContent>
       </Sheet>
     </div>
@@ -151,7 +164,7 @@ const CatalogRow = ({ item, onOpen, fixed, columns }) => {
   );
 };
 
-const CatalogInspector = ({ item }) => {
+const CatalogInspector = ({ item, cards, identity, account }) => {
   const details = parseJSON(item.details_json, {});
   const evidence = parseJSON(item.evidence_json, null);
   const examples = parseJSON(item.examples_json, []);
@@ -183,6 +196,7 @@ const CatalogInspector = ({ item }) => {
         )}
         {item.kind === "workflow" && item.name && <WorkflowLauncher key={item.name} name={item.name} />}
         {query && <div className="mt-6"><GraphQLBlock value={query} editable /></div>}
+        {["table", "column"].includes(item.kind) && <BusinessDefinitions card={item} cards={cards} identity={identity} account={account} />}
         {Object.keys(details || {}).length > 0 && <InspectorSection title="Details"><JSONBlock value={details} /></InspectorSection>}
         {hasInspectorValue(evidence) && <InspectorSection title="Evidence"><JSONBlock value={evidence} /></InspectorSection>}
         {hasInspectorValue(safety) && <InspectorSection title="Safety"><JSONBlock value={safety} /></InspectorSection>}

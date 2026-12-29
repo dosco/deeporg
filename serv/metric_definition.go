@@ -284,6 +284,9 @@ func (s *graphjinService) bindMetricIn(ctx context.Context, d metricDefinition, 
 // Emit a single read with server-resolved identifiers and bound scalar
 // parameters. No portion of the user's correction is executable query text.
 func (d metricDefinition) query() (string, json.RawMessage) {
+	return d.calculationQuery(calculationOptions{}, "", "")
+}
+func (d metricDefinition) calculationQuery(opt calculationOptions, from, to string) (string, json.RawMessage) {
 	var declarations, conditions []string
 	values := map[string]json.RawMessage{}
 	for i, f := range d.Filters {
@@ -299,17 +302,36 @@ func (d metricDefinition) query() (string, json.RawMessage) {
 		conditions = append(conditions, f.Column+": { eq: $"+k+" }")
 		values[k] = f.Value
 	}
+	if opt.Days > 0 {
+		declarations = append(declarations, "$periodStart: String!", "$periodEnd: String!")
+		conditions = append(conditions, opt.DateColumn+": { gte: $periodStart, lt: $periodEnd }")
+		values["periodStart"], _ = json.Marshal(from)
+		values["periodEnd"], _ = json.Marshal(to)
+	}
 	var args, where string
 	if len(conditions) > 0 {
 		args = "(" + strings.Join(declarations, ", ") + ")"
 		where = "(where: { " + strings.Join(conditions, ", ") + " })"
 	}
 	raw, _ := json.Marshal(values)
+	if opt.Distinct {
+		limit := "limit: " + strconv.Itoa(distinctLimit+1)
+		if where == "" {
+			where = "(" + limit + ")"
+		} else {
+			where = strings.TrimSuffix(where, ")") + ", " + limit + ")"
+		}
+		return d.groupedAggregate(args, where, d.Column), raw
+	}
 	return d.aggregateQuery(args, where), raw
 }
 
 // The caller supplies only compiler-owned clauses with bound parameters.
 func (d metricDefinition) aggregateQuery(args, where string) string {
+	return d.groupedAggregate(args, where, "")
+}
+
+func (d metricDefinition) groupedAggregate(args, where, group string) string {
 	db, _ := json.Marshal(d.Database)
 	target := " @database(name: " + string(db) + ")"
 	if d.Schema != "" {
@@ -326,6 +348,9 @@ func (d metricDefinition) aggregateQuery(args, where string) string {
 			where = strings.TrimSuffix(where, ")") + ", limit: 2)"
 		}
 		field += " " + code
+	}
+	if group != "" {
+		field += " " + group
 	}
 	return fmt.Sprintf("query%s { %s%s%s { %s } }", args, d.Table, where, target, field)
 }

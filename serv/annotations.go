@@ -193,8 +193,13 @@ func (h artifactControlPlane) upsertAnnotation(ctx context.Context, root core.Ma
 	if createdAt == "" {
 		createdAt = now
 	}
+	label, scopeErr := activeLabel(ctx)
+	if scopeErr != nil {
+		return nil, scopeErr
+	}
 	input := map[string]any{
-		"id": id, "name": name, "kind": artifactKindAnnotation, "path": "", "source": "database",
+		"label_scope": label.key,
+		"id":          id, "name": name, "kind": artifactKindAnnotation, "path": "", "source": "database",
 		"visibility": visibility, "read_only": false, "account_id": accountID, "owner_id": authorID,
 		"content": content, "content_json": nil, "metadata_json": nullableJSONString(metadataJSON),
 		"content_hash": hashString(content), "status": "approved", "target_ref": targetRef, "tier": tier,
@@ -345,7 +350,7 @@ func (s *graphjinService) appendAnnotationNotices(ctx context.Context, resp *gja
 		return
 	}
 	rows, err := s.internalStoreAllRows(ctx, s.storeQuery("artifacts", artifactStoreFields).
-		Where(gql.Eq("kind", "annotation"), gql.Eq("tier", "observed"), gql.Eq("owner_id", ownerID)))
+		Where(artifactLabelRows(ctx), gql.Eq("kind", "annotation"), gql.Eq("tier", "observed"), gql.Eq("owner_id", ownerID)))
 	if err != nil || len(rows) == 0 {
 		return
 	}
@@ -375,7 +380,7 @@ func (s *graphjinService) approvedAnnotationSemanticDocuments(ctx context.Contex
 		return nil, nil
 	}
 	rows, err := s.internalStoreAllRows(ctx, s.storeQuery("artifacts", artifactStoreFields).
-		Where(gql.Eq("kind", "annotation"), gql.Eq("tier", "approved")))
+		Where(gql.Eq("label_scope", ""), gql.Eq("kind", "annotation"), gql.Eq("tier", "approved")))
 	if err != nil {
 		return nil, err
 	}
@@ -414,6 +419,10 @@ func (i *semanticCatalogIndex) semanticCatalogRevision(ctx context.Context, snap
 }
 
 func semanticAnnotationVisible(ctx context.Context, documentAccountRef string) bool {
+	// The shared semantic index contains only unclassified annotations.
+	if !artifactLabelMatches(ctx, "") {
+		return false
+	}
 	documentAccountRef = strings.TrimSpace(documentAccountRef)
 	if documentAccountRef == "" {
 		return true

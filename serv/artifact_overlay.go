@@ -139,7 +139,7 @@ func (s *graphjinService) deleteUserArtifact(ctx context.Context, kind, name str
 	}
 	id, _ := row["id"].(string)
 	if !ok || id == "" {
-		id = artifactID(ownerID, kind, name)
+		id = scopedArtifactID(ctx, ownerID, kind, name)
 	}
 	_, err = newArtifactControlPlane(s).deleteArtifact(ctx, core.ManagedMutationRoot{
 		Operation: "delete",

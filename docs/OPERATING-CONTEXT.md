@@ -4,6 +4,33 @@ A run has one clock and a set of typed settings. DeepORG resolves them on
 the server after selecting the account. A memory, conversation, bot
 instruction or request attachment cannot change these settings.
 
+For a table or column, use [Catalog definitions](BUSINESS-DEFINITIONS.md)
+to publish a meaning, interpretation or verified calculation through
+team review. The lead, workers and scheduled runs use the same label
+boundary as the organization profile.
+
+New private artifacts, memories, bot notes, review requests and metric
+choices are scoped to the label in effect when they are written. Team
+reports also require a matching label and database plan. Explicitly
+published bots and skills remain available to their approved audiences.
+
+### Classify private items from an earlier installation
+
+Labelled agents cannot read unclassified private artifacts. In **Operating
+context → Unclassified private items**, an owner can assign a writable
+memory, saved query, workflow, fragment, annotation, agent profile or skill
+to their current label. The inventory shows metadata and withholds memory
+and annotation text. Leave uncertain items unassigned. Only assign an item
+when you recognize it and have verified its intended audience.
+
+The console uses `GET /api/v1/accounts/{account_id}/agent/context/legacy`
+and posts the selected `id`, `revision` and `access_revision` to the same
+endpoint. The service determines the label from the signed-in membership.
+There is no bulk assignment or agent action. Assignment may change a
+name-derived ID. Old conversations, shared items, published content,
+bot notes and personal metric choices have separate access rules and
+are outside this inventory.
+
 ## Configure a deployment
 
 1. In **Setup → Operating context**, an installation admin sets defaults
@@ -32,14 +59,17 @@ Everyone in the selected account can read the profile. Account admins and
 installation admins with access to the account can edit it. Include only
 information that can be shared with all members and the model provider.
 
-The summary covers name, description, industry, business model and who
-you serve. A directory supplies the account name automatically. An admin
+Describe the organization, its field or community, how it operates and
+the people or groups who take part. The API retains the original keys
+`industry`, `business_model` and `customers` for compatibility. A directory supplies the account name automatically. An admin
 can copy the existing account description into a draft, review it and save
 a version for members. Future edits to either description stay separate.
 
-Use sections for products and services, teams, locations, terminology and
-priorities. Each entry has a name and a description. For example, a
-roaster might explain what its staff mean by “First light”.
+Use named sections for activities and offerings, groups and teams, physical
+or virtual locations, terminology and priorities. A faith community can
+describe a service, a mutual aid network can explain who coordinates food
+deliveries, and a research group can define the observation protocol. An
+online collective can list its meeting rooms. No organization type is required.
 
 ```json
 {
@@ -195,6 +225,36 @@ schema without the name. Each layer has its own revision.
 }
 ```
 
+## Calendar events
+
+Add an event under installation, account, access label or personal settings.
+Each layer can contain up to 48 events. Lists combine across visible layers.
+Use any category, such as an observance, grant deadline, sampling season
+or volunteer shift. Events supply context. They leave schedule triggers,
+workdays and holidays unchanged.
+
+```json
+{
+  "name": "Evening gathering",
+  "kind": "Community meeting",
+  "date": "2026-03-01",
+  "start": "19:00",
+  "finish": "20:30",
+  "zone": "Africa/Accra",
+  "repeat": "weekly",
+  "until": "2026-06-30"
+}
+```
+
+Include the list in the layer's `events` field. Omitting it preserves the
+previous list. Send `[]` to clear it. Dates are inclusive. Leave both times
+empty for an all-day event. An earlier finish means the next day. Use
+`through` for a single range of up to a year. Repeating events support
+daily, weekly, monthly and yearly intervals and an optional final date
+`until`. Missing calendar dates and nonexistent local clock times are
+skipped. Shared events default to the reporting zone and personal events
+to the member's zone. An explicit IANA zone takes precedence.
+
 ## How the agents use it
 
 The lead and a directly invoked data agent receive the instant, local
@@ -203,7 +263,19 @@ A delegated worker receives the reporting context. The lead should resolve
 personal periods before delegating. Queued turns resume with the original
 snapshot. Scheduled runs use the scheduled occurrence and schedule zone,
 even when delivery is late. Schedule cadence stays as configured.
-The chat source view shows the reporting calendar for audited runs.
+
+In a run's source view, **Inspect run context** shows the saved settings,
+profile matches, origins, revisions, role, source grants and matched
+definition names for the lead and workers. Grants describe source access.
+Row and column policies still apply. This view records the initial context,
+excluding tool results and calculated values. The owner needs matching
+access, and the service rechecks definition visibility. A change in access,
+an older run or a disabled audit can leave the details unavailable. The
+audit keeps up to 12 entries within a 14 KiB context budget and marks
+incomplete coverage.
+
+The summary includes up to six events overlapping today's reporting date.
+Personal events stay out of delegated workers' context.
 
 The following read-only functions are available to both agents.
 
@@ -212,6 +284,9 @@ The following read-only functions are available to both agents.
   available or an explicit IANA zone. The tool also supports calendar weeks,
   months, quarters, years, fiscal quarters and years, and adjacent business
   days. A local day can span 23 or 25 hours.
+- `calendar_events({from:"2026-03-01", through:"2026-03-07"})` returns up
+  to 40 occurrences overlapping 1–93 reporting dates. Check `truncated`
+  and narrow the date range when needed.
 - `get_calendar({})` returns working weekdays, holidays and calendar rules.
 - `convert_units({value:"2.5", from:"kg", to:"g"})` returns a decimal and
   an exact fraction. Only compatible physical units can be converted.

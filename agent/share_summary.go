@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"strings"
-	"time"
 
 	ax "github.com/ax-llm/ax/packages/go"
 )
@@ -88,7 +87,7 @@ func DraftShareSummary(ctx context.Context, cfg Config, conversation, restrictio
 	if guidance == "" {
 		guidance = "Keep it concise and actionable."
 	}
-	resp, _, err := shareModelCall(ctx, cfg, shareSummarySignature, "summary", map[string]ax.Value{
+	resp, _, err := structuredTextCall(ctx, cfg, shareSummarySignature, "summary", map[string]ax.Value{
 		"conversation": conversation, "restrictions": restrictions, "previous": previous, "guidance": guidance,
 	}, opts...)
 	return resp, err
@@ -111,7 +110,7 @@ func (f *ShareSummaryFeedback) Repair(ctx context.Context, cfg Config, conversat
 	if visible == "" {
 		visible = "[]"
 	}
-	resp, _, err := shareModelCall(ctx, cfg, shareRepairSignature, "summary", map[string]ax.Value{
+	resp, _, err := structuredTextCall(ctx, cfg, shareRepairSignature, "summary", map[string]ax.Value{
 		"conversation": conversation, "visible": visible, "restrictions": restrictions,
 		"problem": f.problem, "issue": f.issue, "why": f.why, "preserve": f.preserve,
 	}, opts...)
@@ -153,7 +152,7 @@ func runShareReview(ctx context.Context, cfg Config, signature, withExclusions, 
 		signature = withExclusions
 		input["excluded_wording"], input["exclusion_reason"] = prior.issue, prior.why
 	}
-	return shareModelCall(ctx, cfg, signature, "verdict", input, opts...)
+	return structuredTextCall(ctx, cfg, signature, "verdict", input, opts...)
 }
 
 func parseShareFeedback(verdict string, fields map[string]any) (*ShareSummaryFeedback, error) {
@@ -177,36 +176,4 @@ func parseShareFeedback(verdict string, fields map[string]any) (*ShareSummaryFee
 		return nil, nil
 	}
 	return &ShareSummaryFeedback{problem: verdict, issue: issue, why: why, preserve: preserve}, nil
-}
-
-func shareModelCall(ctx context.Context, cfg Config, signature, field string, input map[string]ax.Value, opts ...Option) (Response, map[string]any, error) {
-	a := newAgent(cfg, nil, opts...)
-	cfg = a.config
-	ctx, cancel := context.WithTimeout(ctx, time.Duration(cfg.TimeoutSeconds)*time.Second)
-	defer cancel()
-	client, err := a.newClient(cfg)
-	if err != nil {
-		return Response{}, nil, err
-	}
-	if client == nil {
-		return Response{}, nil, errors.New("no summary model")
-	}
-	client = wrapServiceTierAIClient(client, cfg.ServiceTier)
-	client = a.rateLimiter.WrapAIClient(client, cfg.Provider, cfg.Model)
-	options := modelForwardOptions(cfg, nil)
-	options["maxRetries"], options["max_retries"] = 0, 0
-	program := a.newFinalizer(signature, options)
-	out, err := program.Forward(ctx, client, input, options)
-	resp := Response{Usage: usageSummary(program)}
-	if err != nil {
-		return resp, nil, err
-	}
-	fields := mapValue(normalizeValue(out))
-	value, ok := fields[field].(string)
-	if !ok || strings.TrimSpace(value) == "" {
-		return resp, nil, errors.New("missing summary field")
-	}
-	resp.Answer = strings.TrimSpace(value)
-	resp.Status = StatusAnswered
-	return resp, fields, nil
 }

@@ -116,6 +116,7 @@ var Approvals = struct {
 
 var Artifacts = struct {
 	gql.Table
+	LabelScope      gql.Column[string]
 	ID              gql.Column[string]
 	Name            gql.Column[string]
 	Kind            gql.Column[string]
@@ -141,6 +142,7 @@ var Artifacts = struct {
 	UpdatedAt       gql.Column[string]
 }{
 	Table:           gql.Table{Name: "artifacts"},
+	LabelScope:      "label_scope",
 	ID:              "id",
 	Name:            "name",
 	Kind:            "kind",
@@ -192,20 +194,22 @@ var AuthSessions = struct {
 
 var BotMemories = struct {
 	gql.Table
-	AccountID gql.Column[string]
-	OwnerID   gql.Column[string]
-	BotID     gql.Column[string]
-	ID        gql.Column[string]
-	Content   gql.Column[string]
-	UpdatedAt gql.Column[string]
+	LabelScope gql.Column[string]
+	AccountID  gql.Column[string]
+	OwnerID    gql.Column[string]
+	BotID      gql.Column[string]
+	ID         gql.Column[string]
+	Content    gql.Column[string]
+	UpdatedAt  gql.Column[string]
 }{
-	Table:     gql.Table{Name: "bot_memories"},
-	AccountID: "account_id",
-	OwnerID:   "owner_id",
-	BotID:     "bot_id",
-	ID:        "id",
-	Content:   "content",
-	UpdatedAt: "updated_at",
+	Table:      gql.Table{Name: "bot_memories"},
+	LabelScope: "label_scope",
+	AccountID:  "account_id",
+	OwnerID:    "owner_id",
+	BotID:      "bot_id",
+	ID:         "id",
+	Content:    "content",
+	UpdatedAt:  "updated_at",
 }
 
 var ChatReceiptCleanup = struct {
