@@ -306,7 +306,12 @@ func TestOrganizationMetricWithdrawalAndReapproval(t *testing.T) {
 }
 
 func TestOrganizationMetricConcurrentEndorsements(t *testing.T) {
-	s, _, _ := newMetricServiceWithConfig(t, consensusConfig)
+	s, db, _ := newMetricServiceWithConfig(t, consensusConfig)
+	// Both reviewers read while one commits. Use the installation store's
+	// WAL mode so SQLite can serve the competing read during the commit.
+	if _, err := db.Exec("PRAGMA journal_mode=WAL"); err != nil {
+		t.Fatal(err)
+	}
 	for _, team := range []string{"Finance", "Sales"} {
 		orgTeamDefault(t, s, team, activeMetricFormula)
 	}

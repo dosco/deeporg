@@ -196,6 +196,10 @@ type Request struct {
 	// only.
 	ChangeAlreadyMade bool `json:"-"`
 
+	// OutcomeMiss is set only by the service for a failed measurement.
+	// Investigation must precede a separate, held correction.
+	OutcomeMiss bool `json:"-"`
+
 	// ObservedRows are rows GraphJin itself read and handed the run as its
 	// subject, such as the rows a watch fired on. They are evidence the run
 	// already holds: an answer drawn from them needs no further discovery,
@@ -2494,10 +2498,10 @@ func (r *coreRuntime) ValidateWhereClause(ctx context.Context, args map[string]a
 //
 // The shape of expect is spelled out because a model told only to pass one
 // guessed it ({table, operation, where}) and spent its steps being corrected.
-const heldWritesNote = "GraphJin: nobody is watching this run, so a change it makes is held for the owner's approval and nothing changes until they approve. " +
+const heldWritesNote = "GraphJin: this worker can only propose changes for the owner's approval. Nothing changes until approval. " +
 	"If this asks you to make, propose or suggest a change to the data, run its mutation with execute_graphql: that is how the change is proposed. " +
 	"Describing a change in your answer proposes nothing. Pass expect with the mutation, a read query and the number it should reach once the change has worked: " +
-	`execute_graphql({query: "mutation { ... }", expect: {query: "query { <table>(where: { <the condition the change brings about> }) { count_id } }", path: "<table>.0.count_id", op: "increase", value: 1, within_hours: 24}}).`
+	`execute_graphql({query: "mutation { ... }", expect: {query: "query { <table>(where: { <the condition the change brings about> }) { count_id } }", path: "<table>.0.count_id", op: "increase", value: 1, within_hours: 24}}). For a specific record reaching a status, count rows matching both its ID and the intended status with op "eq" and value 1. Use the requested time window. Catalog samples can be stale. If a requested value is missing from a sample, attempt the proposal so the service can check current data. Never claim a sampled list is a schema constraint.`
 
 // shownInstruction is the instruction as the model reads it. The catalog
 // seed, policy checks and answer rewrites keep the caller's own words.

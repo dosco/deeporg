@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"errors"
 	"regexp"
 	"sort"
 	"strings"
@@ -78,12 +79,38 @@ func (r *leadRun) turnRecord() map[string]any {
 	return record
 }
 
+// An interactive proposal has already been decided by the worker. Supply
+// the same evidence as an unattended turn, including the actual receipt,
+// even when the code omitted it from its final answer.
+func (r *leadRun) proposalRecord() map[string]any {
+	r.mu.Lock()
+	started := r.proposalStarted
+	r.mu.Unlock()
+	if !started {
+		return nil
+	}
+	record := r.turnRecord()
+	if a := r.delegatedApproval(); a != nil && !a.Decided() {
+		record["proposal"] = map[string]any{"status": StatusNeedsApproval, "summary": a.Summary, "check_after_execution": a.Expect}
+	} else {
+		record["proposal"] = map[string]any{"status": "not_held"}
+	}
+	return record
+}
+
 // handDecision makes the hand-off of a step that ends the stage with final()
 // or respond(): the reply stage is given the task of deciding and the turn's
 // record, in place of the task and evidence the code ended on.
 func handDecision(result ax.Value, record map[string]any) {
+	if record == nil {
+		return
+	}
 	if step := stageEnd(result); step != nil {
-		step["args"] = []any{leadDecisionTask, record}
+		task := leadDecisionTask
+		if record["proposal"] != nil {
+			task = "Answer the user from the data agent answers. The proposal record is authoritative. A pending proposal is awaiting approval and its verification starts only after execution. If it was not held, say so."
+		}
+		step["args"] = []any{task, record}
 	}
 }
 
@@ -127,6 +154,21 @@ func discoveredSkills(code string) []ax.Value {
 	return names
 }
 
+// A model answer or catalog result alone cannot justify a corrective write.
+// The action trail also survives a journal replay.
+func (d leadDelegation) verifiedRead() bool {
+	if d.err != nil || d.resp.Status != StatusAnswered || len(d.resp.Errors) > 0 {
+		return false
+	}
+	for _, action := range anySlice(d.resp.Actions) {
+		m := mapValue(action)
+		if executionSucceeded(stringFromMap(m, "tool"), stringFromMap(m, "status"), mapValue(m["summary"])) {
+			return true
+		}
+	}
+	return false
+}
+
 // proposeStated sends the change an unattended reply states to the data
 // agent and returns that delegation. It returns nil when the reply states no
 // change, or when a change this turn asked for is already held: a reply
@@ -140,6 +182,19 @@ func (r *leadRun) proposeStated(ctx context.Context, out ax.Value) *leadDelegati
 	if request == "" || r.readOnly || r.delegatedApproval() != nil {
 		return nil
 	}
+	if r.outcomeMiss {
+		// Only a successful fresh investigation can justify a new proposal.
+		// Do not mistake a previous successful write for current evidence.
+		results := r.results()
+		if len(results) == 0 || len(results) >= leadMaxQuestions {
+			return &leadDelegation{question: request, err: errors.New("a correction requires fresh evidence and remaining question budget")}
+		}
+		for _, d := range results {
+			if !d.verifiedRead() {
+				return &leadDelegation{question: request, err: errors.New("the current facts could not be verified")}
+			}
+		}
+	}
 	key := leadQuestionKey(request)
 	r.mu.Lock()
 	if prior, ok := r.answered[key]; ok {
@@ -152,7 +207,7 @@ func (r *leadRun) proposeStated(ctx context.Context, out ax.Value) *leadDelegati
 	index := r.asked
 	r.mu.Unlock()
 
-	d := r.runOne(ctx, index, request, false)
+	d := r.runDelegate(ctx, DelegateRequest{Index: index, Question: request, Proposal: r.outcomeMiss})
 	r.mu.Lock()
 	r.delegations = append(r.delegations, d)
 	if d.err == nil {

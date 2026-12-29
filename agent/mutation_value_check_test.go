@@ -358,3 +358,40 @@ func TestObservedValueNoticeNamesTheValues(t *testing.T) {
 		t.Fatal("the refusal should record its violation")
 	}
 }
+
+type valueProbeRuntime struct {
+	*columnCardRuntime
+	visible string
+	calls   int
+}
+
+func (r *valueProbeRuntime) ExecuteGraphQL(ctx context.Context, args map[string]any) (any, error) {
+	r.calls++
+	if !WritesHeld(ctx) || args["namespace"] != "support" || ContainsMutationOperation(stringArg(args, "query")) || mapValue(args["variables"])["value"] != "closed" {
+		return nil, context.Canceled
+	}
+	if r.visible == "denied" {
+		return nil, context.Canceled
+	}
+	return map[string]any{"data": map[string]any{"support_tickets": []any{map[string]any{"status": r.visible}}}}, nil
+}
+
+func TestHeldProposalRechecksSampleAgainstCurrentData(t *testing.T) {
+	const q = `mutation { support_tickets(where: {id: {eq: 2}}, update: {status: "closed"}) { id } }`
+	for _, value := range []string{"closed", "resolved", "denied"} {
+		r, base := ticketValueRuntime(t)
+		probe := &valueProbeRuntime{columnCardRuntime: base, visible: value}
+		r.base = probe
+		r.namespace = "support"
+		r.heldWritesOnly = true
+		r.writeApproval = true
+		got := r.unobservedWrittenValues(t.Context(), q)
+		if (len(got) == 0) != (value == "closed") || probe.calls != 1 {
+			t.Fatalf("current value %q: %v, %d probes", value, got, probe.calls)
+		}
+		r.unobservedWrittenValues(t.Context(), strings.Replace(q, "closed", "resolved", 1))
+		if probe.calls != 1 {
+			t.Fatal("unnecessary lookup for a sampled value")
+		}
+	}
+}

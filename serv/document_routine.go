@@ -153,6 +153,9 @@ func (r documentReportRunner) Run(ctx context.Context, req gjagent.Request) (gja
 			}
 			if last.Capture != "" && last.Snapshot.Review.Finding != "" {
 				live.Snapshot.Review.Finding = last.Snapshot.Review.Finding
+				if rule.Live {
+					live.Snapshot.Review.Binding = r.s.reportFindingBinding(ctx, v)
+				}
 			} else {
 				usage = r.investigate(ctx, v, live, live.Snapshot.Review, id)
 			}

@@ -399,7 +399,7 @@ func TestApprovedRoutineWriteContinuesWithTheModel(t *testing.T) {
 	if _, err := svc.decideApproval(ctx, approval.ID, "approve", approval.Hash); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(runner.req.Instruction, "was approved and has been applied") {
+	if !strings.Contains(runner.req.Instruction, "was approved and has been applied") || !strings.Contains(runner.req.Instruction, approval.Expect) || !runner.req.ChangeAlreadyMade || runner.req.OutcomeMiss {
 		t.Fatalf("continuation instruction = %q", runner.req.Instruction)
 	}
 	if got := mapFromAny(runner.req.Context["_approval"]); got["status"] != approvalStatusExecuted || got["summary"] != "update 1 row in orders" {

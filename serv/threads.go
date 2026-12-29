@@ -841,3 +841,19 @@ func (s *graphjinService) sweepExpiredRuns(ctx context.Context, now time.Time) (
 	}
 	return failed, nil
 }
+
+// threadGoal reads the original request for a decision, under the same
+// visibility rules as history. Later turns may have unrelated instructions.
+func (s *graphjinService) threadGoal(ctx context.Context, thread, run string) (map[string]any, error) {
+	if thread == "" || run == "" {
+		return nil, errThreadNotFound
+	}
+	turns, err := s.internalStoreRows(ctx, s.storeQuery("messages", "seq content").
+		Where(visibleLabelRows(ctx), gql.Eq("thread_id", thread), gql.Eq("run_id", run), gql.Eq("role", "user")).
+		Limit(1))
+	if err != nil || len(turns) != 1 {
+		return nil, errThreadNotFound
+	}
+
+	return turns[0], nil
+}

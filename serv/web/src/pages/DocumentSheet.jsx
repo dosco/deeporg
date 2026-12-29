@@ -567,6 +567,7 @@ function ReportSchedule({ report, blocks, disabled, onFailure, initial, plan, da
   const [operator,setOperator] = React.useState(rule?.operator || "changed");
   const [threshold,setThreshold] = React.useState(rule?.threshold || "");
   const [decision,setDecision] = React.useState(rule?.decision || "");
+  const [live,setLive] = React.useState(Boolean(rule?.live));
   const [investigate,setInvestigate] = React.useState(Boolean(rule?.investigate));
   const [recipients, setRecipients] = React.useState((initial?.recipients || []).join(", "));
   const cron = proposal?.cron || initial?.cron || "0 9 * * *";
@@ -587,7 +588,7 @@ function ReportSchedule({ report, blocks, disabled, onFailure, initial, plan, da
     setMessage("");
     try {
       const rule = metric ? {metric, operator, threshold:operator==="changed" ? undefined : threshold,
-        decision:decision || undefined, investigate} : undefined;
+        decision:decision || undefined, investigate, live:investigate && live || undefined} : undefined;
       const members = recipients.split(/[,;\n]/).map(value => value.trim()).filter(Boolean);
       const watch = await scheduleDocumentReport({
         ...report, rule, rolling: rolling || undefined, expected: current?.version, recipients: members.length ? members : undefined,
@@ -670,6 +671,10 @@ function ReportSchedule({ report, blocks, disabled, onFailure, initial, plan, da
           <input type="checkbox" checked={investigate} onChange={e=>setInvestigate(e.target.checked)}/>
           Ask the agent to investigate when the condition is met
         </label>
+        {investigate && <label className="flex w-full items-center gap-2">
+          <input type="checkbox" checked={live} onChange={e=>setLive(e.target.checked)}/>
+          Let the agent check current data I can access for a breakdown
+        </label>}
         <p className="w-full text-xs text-muted-foreground">The report is saved every time. You’ll be notified when the condition is met or the check fails. If enabled, the agent uses the figures, related views and linked decision to write a private finding.</p>
       </>}
       <label className="grid w-full gap-1">Teammate emails or membership IDs

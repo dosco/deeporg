@@ -2287,9 +2287,12 @@ func (s *discoveryState) terminalExecutionSucceeded() bool {
 		return false
 	}
 	action := s.actions[len(s.actions)-1]
-	return action.Status == "ok" &&
-		action.Tool == toolExecuteGraphQL &&
-		action.Summary["has_data"] == true && executionErrorCount(action.Summary["error_count"]) == 0
+	return executionSucceeded(action.Tool, action.Status, action.Summary)
+}
+
+func executionSucceeded(tool, status string, summary map[string]any) bool {
+	return status == "ok" && tool == toolExecuteGraphQL &&
+		summary["has_data"] == true && executionErrorCount(summary["error_count"]) == 0
 }
 
 func (s *discoveryState) hasResolvedViolation(code string) bool {

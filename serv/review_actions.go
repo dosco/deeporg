@@ -106,18 +106,16 @@ func (s *graphjinService) sendReview(ctx context.Context, ns string, cmd reviewC
 	if cmd.Action == "recommend" {
 		return s.reviewRecommendation(ctx, ns, cmd, work)
 	}
-	turns, err := s.internalStoreRows(ctx, s.storeQuery("messages", "seq content").
-		Where(visibleLabelRows(ctx), gql.Eq("thread_id", thread), gql.Eq("run_id", run), gql.Eq("role", "user")).
-		Limit(1))
-	if err != nil || len(turns) != 1 {
+	turn, err := s.threadGoal(ctx, thread, run)
+	if err != nil {
 		return nil, errReviewAccess
 	}
 	route, _ := s.reviewRouteFor(ctx, cmd.Route)
 	now := time.Now().UTC()
 	q := work
-	q.GoalSeq = intFromAny(turns[0]["seq"])
+	q.GoalSeq = intFromAny(turn["seq"])
 	if q.WatchID == "" {
-		q.Goal = stringMapValue(turns[0], "content")
+		q.Goal = stringMapValue(turn, "content")
 	}
 	q.Route, q.Group, q.Question, q.Options = cmd.Route, route.Group, cmd.Question, cmd.Options
 	q.Reviewer = named

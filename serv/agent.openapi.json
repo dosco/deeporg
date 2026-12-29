@@ -3023,6 +3023,9 @@
           "investigate": {
             "type": "boolean"
           },
+          "live": {
+            "type": "boolean"
+          },
           "metric": {
             "type": "string"
           },

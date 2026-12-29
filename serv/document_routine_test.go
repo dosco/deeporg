@@ -13,13 +13,13 @@ import (
 )
 
 func TestScheduledDocumentReport(t *testing.T) {
-	for _, test := range []string{"unchanged", "policy", "rolling", "fresh", "journal", "matched", "quiet", "investigate", "unavailable", "edited", "revoked", "paused", "rescheduled", "resumed", "reenrolled"} {
+	for _, test := range []string{"unchanged", "policy", "rolling", "fresh", "journal", "matched", "quiet", "investigate", "live", "unavailable", "edited", "revoked", "paused", "rescheduled", "resumed", "reenrolled"} {
 		t.Run(test, func(t *testing.T) {
 			f := newShareFixture(t)
 			s := f.svc
 			ctx := f.scoped(t, f.reader)
 			db := s.dbs()["app"]
-			if test == "journal" || test == "investigate" {
+			if test == "journal" || test == "investigate" || test == "live" {
 				// The installation and the report may share a single SQLite connection.
 				db.SetMaxOpenConns(1)
 			}
@@ -49,8 +49,11 @@ func TestScheduledDocumentReport(t *testing.T) {
 			const finding = "Demand changed. Investigate order timing."
 			model := &leadModelClient{responses: []ax.Value{leadCode(`respond("Explain the change", inputs.attached.document_selection)`), leadAnswers(finding)}}
 			s.agentClientFactory = func(gjagent.Config) (ax.AIClient, error) { return model, nil }
-			if test == "matched" || test == "quiet" || test == "investigate" || test == "unavailable" {
-				report.Rule = &reportRule{Metric: "metric", Decision: "intro", Operator: "above", Threshold: "0", Investigate: test != "matched"}
+			if test == "matched" || test == "quiet" || test == "investigate" || test == "live" || test == "unavailable" {
+				report.Rule = &reportRule{Metric: "metric", Decision: "intro", Operator: "above", Threshold: "0", Investigate: test != "matched", Live: test == "live"}
+				if test == "live" {
+					model.responses[0] = leadCode(`respond("Explain the change", inputs.attached.report_comparison)`)
+				}
 				if test == "unavailable" {
 					model.responses = nil
 				}
@@ -161,13 +164,13 @@ func TestScheduledDocumentReport(t *testing.T) {
 				if err != nil || stringMapValue(updated, "id") != id {
 					t.Fatal(updated, err)
 				}
-			case "fresh", "journal", "resumed", "matched", "quiet", "investigate", "unavailable":
+			case "fresh", "journal", "resumed", "matched", "quiet", "investigate", "live", "unavailable":
 				_, err = db.Exec(`INSERT INTO orders (id,status,updated_at) VALUES (1,'private-row','2026-05-10')`)
 			}
 			if err != nil {
 				t.Fatal(err)
 			}
-			if test == "journal" || test == "investigate" || test == "rolling" || test == "unchanged" {
+			if test == "journal" || test == "investigate" || test == "live" || test == "rolling" || test == "unchanged" {
 				// Drive the already-claimed job locally, with the durable thread
 				// path enabled but no Redis worker or model.
 				s.dispatch = &taskDispatch{background: &taskqueue.Queue{}}
@@ -263,7 +266,8 @@ func TestScheduledDocumentReport(t *testing.T) {
 				if test == "quiet" {
 					want = "clear"
 				}
-				if review.Outcome != want || test == "investigate" && review.Finding != finding || test != "investigate" && test != "unavailable" && len(model.requests) != 0 || test == "unavailable" && (review.Finding != "" || len(model.requests) == 0) {
+				expectsFinding := test == "investigate" || test == "live"
+				if review.Outcome != want || expectsFinding && review.Finding != finding || (expectsFinding || test == "unavailable") != (len(model.requests) > 0) || !expectsFinding && review.Finding != "" {
 					t.Fatal(review, len(model.requests))
 				}
 			}

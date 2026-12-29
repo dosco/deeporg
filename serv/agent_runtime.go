@@ -157,8 +157,7 @@ var newGraphJinLeadRunner = func(s *graphjinService, conf gjagent.Config, worker
 	}
 	runner := leadRunner{service: s, conf: conf, worker: worker, opts: opts, store: s.leadStore()}
 	if !conf.ReadOnly {
-		readOnly := conf
-		readOnly.ReadOnly = true
+		readOnly := readOnlyAgentConfig(conf)
 		runner.readOnlyWorker = func() (graphjinAgentRunner, error) { return newGraphJinAgentRunner(s, readOnly) }
 	}
 	if s.followUpsEnabled() {
@@ -185,6 +184,16 @@ type leadRunner struct {
 // workerFor is the worker a delegated question runs on: a read-only one when
 // the lead marks the question read-only.
 func (r leadRunner) workerFor(d gjagent.DelegateRequest) (graphjinAgentRunner, error) {
+	if d.Proposal {
+		if d.ReadOnly || r.conf.ReadOnly || r.conf.WriteApproval != gjagent.WriteApprovalRequired || !r.service.approvalsEnabled() || !r.service.conf().MCP.AllowMutations {
+			return nil, errors.New("this turn cannot propose a change for approval")
+		}
+		if !r.conf.HeldWritesOnly {
+			conf := r.conf
+			conf.HeldWritesOnly = true
+			return newGraphJinAgentRunner(r.service, conf)
+		}
+	}
 	if d.ReadOnly && r.readOnlyWorker != nil {
 		return r.readOnlyWorker()
 	}
@@ -229,6 +238,9 @@ func (r leadRunner) Run(ctx context.Context, req gjagent.Request) (gjagent.Respo
 				attached = map[string]any{}
 			}
 			attached["published_metric"] = metric
+		}
+		if d.Proposal {
+			ctx = context.WithValue(ctx, verifiedProposalKey{}, true)
 		}
 		ctx = context.WithValue(ctx, auditDelegateKey{}, d.Index)
 		return checkpointWorker(ctx, d, worker, gjagent.Request{

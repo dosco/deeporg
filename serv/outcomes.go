@@ -43,6 +43,8 @@ const (
 	notificationOutcomeMiss = "outcome_miss"
 )
 
+func outcomeTurnID(id string) string { return "run_o_" + id }
+
 var outcomeOps = map[string]string{
 	"gte": "at least", "lte": "at most", "eq": "exactly",
 	"increase": "up by at least", "decrease": "down by at least",
@@ -363,10 +365,10 @@ func (s *graphjinService) reportOutcome(ctx context.Context, row map[string]any,
 	}
 	// A miss is the agent's to look into, in the conversation it came from.
 	s.runApprovalTurn(ctx, row, approvalTurn{
-		runID:   "run_o_" + id,
+		runID:   outcomeTurnID(id),
 		display: "Outcome check: " + summary + " missed (" + expected + "; " + measured + ")",
 		instruction: fmt.Sprintf("A change made earlier (%s) was expected to leave %s; when checked it %s, so it missed. "+
-			"Find out why from the data, say what you found, and propose a correction or an undo if one is needed. "+
+			"Check current data, explain what the evidence supports, and only propose a new, measurable correction or undo for approval if justified. Do not repeat the original change. "+
 			"If nothing should be done, say so.", summary, expected, measured),
 		fallback:    "Outcome check: " + summary + " missed: expected " + expected + "; " + measured + ".",
 		context:     map[string]any{"_outcome": map[string]any{"expected": exp, "observed": observed, "status": status}},

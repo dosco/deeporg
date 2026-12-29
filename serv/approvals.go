@@ -113,6 +113,9 @@ const (
 
 type runOriginKey struct{}
 
+// Set only by the lead on an explicit, measured proposal.
+type verifiedProposalKey struct{}
+
 // runOrigin says what started a run, so a write it holds can be traced back
 // to it and, after the decision, continued in its context.
 type runOrigin struct {
@@ -172,10 +175,20 @@ func (r *serviceAgentRuntime) proposeWrite(ctx context.Context, args map[string]
 // No model-controlled argument can choose the origin or override a policy.
 func (r *serviceAgentRuntime) proposeBoundWrite(ctx context.Context, args map[string]any, id string, doc *documentActionRef) (any, *gjagent.Approval, error) {
 	s := r.service
+	query := strings.TrimSpace(stringArg(args, "query"))
+	actions := gjagent.MutationActionsWith(query, s.apiRootActions())
+	verified, _ := ctx.Value(verifiedProposalKey{}).(bool)
+	if verified {
+		dataChange := len(actions) == 1 && (actions[0] == gjagent.CapabilityActionDataUpdate ||
+			actions[0] == gjagent.CapabilityActionDataInsert || actions[0] == gjagent.CapabilityActionDataDelete)
+		if doc != nil || !dataChange || len(gjagent.MutationRootFields(query)) != 1 {
+			return nil, nil, errors.New("this proposal requires one data change")
+		}
+	}
 	// A configuration change is validated and held for an admin to approve,
 	// never dry-run as a data write (agent_config_guard.go).
-	if query := strings.TrimSpace(stringArg(args, "query")); gjagent.ContainsMutationOperation(query) {
-		if touches, _ := configChangeActions(gjagent.MutationActionsWith(query, s.apiRootActions())); touches {
+	if gjagent.ContainsMutationOperation(query) {
+		if touches, _ := configChangeActions(actions); touches {
 			if !s.mayProposeConfigChange(ctx) {
 				// Run as the caller: to anyone but an admin, gj_config
 				// answers like a root that does not exist.
@@ -197,7 +210,6 @@ func (r *serviceAgentRuntime) proposeBoundWrite(ctx context.Context, args map[st
 		// delegated it: they approve it, and it runs as the service.
 		ownerID = delegator
 	}
-	query := strings.TrimSpace(stringArg(args, "query"))
 	varsJSON := "{}"
 	if v, ok := args["variables"]; ok && v != nil {
 		raw, err := json.Marshal(v)
@@ -207,7 +219,6 @@ func (r *serviceAgentRuntime) proposeBoundWrite(ctx context.Context, args map[st
 		varsJSON = string(raw)
 	}
 	namespace := stringArg(args, "namespace")
-	actions := gjagent.MutationActionsWith(query, s.apiRootActions())
 
 	// A change to existing watches is never dry-run: gj_watch lives in
 	// GraphJin's own store, whose writes do not join the preview transaction.
@@ -234,12 +245,14 @@ func (r *serviceAgentRuntime) proposeBoundWrite(ctx context.Context, args map[st
 	}
 	// A change proposed with nobody watching must say what it should achieve:
 	// that is how its owner, and the ledger, learn whether it worked.
-	if origin := runOriginFrom(ctx); args["expect"] == nil && (origin.Origin == approvalOriginRoutine || origin.Origin == approvalOriginContinuation) {
+	expectation, expectJSON, err := s.prepareExpectation(ctx, args["expect"])
+	if verified && err == nil && expectation == nil {
+		return nil, nil, fmt.Errorf("this proposal needs a measurable outcome. Pass expect, for example expect: %s", expectationExample(table))
+	}
+	if origin := runOriginFrom(ctx); err == nil && expectation == nil && (origin.Origin == approvalOriginRoutine || origin.Origin == approvalOriginContinuation) {
 		return nil, nil, fmt.Errorf("this write did NOT execute: a change proposed with nobody watching must say what it should achieve. "+
 			"Execute the same mutation again with expect, for example expect: %s", expectationExample(table))
 	}
-	// What the change should achieve, measured now, before anything changes.
-	expectation, expectJSON, err := s.prepareExpectation(ctx, args["expect"])
 	if err != nil {
 		// Name the whole shape, not only the field that failed first. Told
 		// one field at a time, a model that guessed the shape (expect:
@@ -321,7 +334,7 @@ func (r *serviceAgentRuntime) proposeBoundWrite(ctx context.Context, args map[st
 	decision := gjagent.AutonomyDecision{Level: gjagent.AutonomyAsk}
 	// Autonomy needs the engine's own count of changed rows: max_rows must not
 	// rest on a count that can be low.
-	if preview["available"] == true && preview["counted"] == true && len(gjagent.MutationRootFields(query)) == 1 {
+	if !verified && preview["available"] == true && preview["counted"] == true && len(gjagent.MutationRootFields(query)) == 1 {
 		decision = gjagent.ResolveAutonomy(s.conf().Agent.Autonomy, actions, table, intFromAny(preview["rows"]))
 	}
 	if doc != nil {
@@ -998,6 +1011,11 @@ func (s *graphjinService) runApprovalTurn(ctx context.Context, row map[string]an
 	if runAs != nil {
 		agentCtx = runAs(ownerCtx)
 	}
+	if turn.runID == outcomeTurnID(approvalID) {
+		if goal, e := s.threadGoal(ownerCtx, threadID, stringMapValue(row, "run_id")); e == nil {
+			turn.instruction += " The original request for this approval was " + fmt.Sprintf("%q", stringMapValue(goal, "content")) + ". Use it to determine which records and changes are in scope. Respect subsequent corrections."
+		}
+	}
 	reqContext := s.approvalContinuationContext(ownerCtx, row)
 	for k, v := range turn.context {
 		reqContext[k] = v
@@ -1008,7 +1026,7 @@ func (s *graphjinService) runApprovalTurn(ctx context.Context, row map[string]an
 		Capabilities: s.agentCapabilityProfile(agentCtx),
 		// A reply here that says the change was made is reporting this
 		// approval, not proposing a new one.
-		ChangeAlreadyMade: stringMapValue(row, "status") == approvalStatusExecuted,
+		ChangeAlreadyMade: turn.runID != outcomeTurnID(approvalID) && stringMapValue(row, "status") == approvalStatusExecuted,
 	}
 	opts := threadRunOptions{RunID: turn.runID, Display: turn.display, RunAs: runAs}
 	if s.queuedBackground() {
@@ -1029,8 +1047,13 @@ func (s *graphjinService) executeApprovalRun(ownerCtx, agentCtx context.Context,
 	threadID := run.threadID
 	accountID := stringMapValue(row, "account_id")
 	conf := agentConfigFromService(s.conf())
-	if origin.WatchID != "" {
-		// A routine's follow-up is as unattended as the routine was.
+	// Derive this on both initial execution and recovery from the trusted
+	// outcome event. A missed target is a new decision, not a confirmation.
+	req.OutcomeMiss = turn.runID == outcomeTurnID(stringMapValue(row, "id"))
+	if req.OutcomeMiss {
+		req.ChangeAlreadyMade = false
+	}
+	if origin.WatchID != "" || req.OutcomeMiss {
 		conf = watchRoutineAgentConfig(s.conf())
 		// Its data agents start with the evidence of the table its change
 		// touched.
@@ -1091,6 +1114,9 @@ func approvalContinuationInstruction(row map[string]any) string {
 	summary := approvalSummaryText(row)
 	switch stringMapValue(row, "status") {
 	case approvalStatusExecuted:
+		if exp := expectationFromRow(row); exp != nil {
+			return "The change proposed earlier (" + summary + ") was approved and has been applied. The service will check " + exp.describe() + " separately. Confirm the change briefly, distinguish it from the pending outcome, and do not repeat it or schedule another check."
+		}
 		return "The change proposed earlier (" + summary + ") was approved and has been applied. " +
 			"Confirm the effect from the data if that is quick, then tell the user in a sentence or two what changed. " +
 			"If the earlier plan had a next step, carry it out or propose it."

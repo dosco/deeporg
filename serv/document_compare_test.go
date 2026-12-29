@@ -211,3 +211,58 @@ func TestLiveDocumentInvestigation(t *testing.T) {
 		t.Fatal("expected the scheduled finding to state verified baseline and current counts")
 	}
 }
+
+func TestReportLiveFindingRechecksOwnerAndScope(t *testing.T) {
+	f := newShareFixture(t)
+	s, ctx := f.svc, f.scoped(t, f.manager)
+	v := captureOrders(t, s, ctx, gjagent.DocumentRef{})
+	rule := reportRule{Metric: "metric", Operator: "changed", Live: true}
+	if rule.valid(v.Document) {
+		t.Fatal("live reads require an investigation")
+	}
+	rule.Investigate = true
+	v.Snapshot.Review = &reportReview{Rule: rule, Finding: "private breakdown", Binding: s.reportFindingBinding(ctx, v)}
+	saved, err := s.captureDocument(ctx, v, v.Snapshot.Digest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	check := func(view documentView, want string) {
+		t.Helper()
+		opened, err := s.openCapture(ctx, view, saved.Capture)
+		if err != nil || opened.Snapshot.Review == nil || opened.Snapshot.Review.Binding != "" || opened.Snapshot.Review.Finding != want {
+			t.Fatalf("review %+v err %v", opened.Snapshot.Review, err)
+		}
+	}
+	check(v, "private breakdown")
+	changed := v
+	changed.Access.Grant += "replacement"
+	check(changed, "")
+	s.conf().storeVersion += "changed"
+	check(v, "")
+}
+
+func TestLiveReviewReportBreakdown(t *testing.T) {
+	if os.Getenv("GJ_REVIEW_LIVE") != "1" {
+		t.Skip("scripts/agent-review-eval.sh")
+	}
+	f := newShareFixture(t)
+	s, ctx := f.svc, f.scoped(t, f.manager)
+	s.setMetadataDB("")
+	liveReviewConfig(s.conf())
+	before := captureOrders(t, s, ctx, gjagent.DocumentRef{})
+	db := s.dbs()["app"]
+	if _, err := db.Exec("INSERT INTO orders (id,status,updated_at) VALUES (1,'held','2026-05-10'),(2,'open','2026-05-11'),(3,'open','2026-05-12')"); err != nil {
+		t.Fatal(err)
+	}
+	after := captureOrders(t, s, ctx, before.Document.DocumentRef)
+	if _, err := db.Exec("UPDATE orders SET status='dispatched' WHERE id IN (2,3)"); err != nil {
+		t.Fatal(err)
+	}
+	review := reportRule{Metric: "metric", Operator: "above", Threshold: "2", Investigate: true, Live: true}.check(before, after)
+	r := documentReportRunner{s: s}
+	r.investigate(ctx, before, after, review, after.Capture)
+	t.Log(review.Finding)
+	if review.Binding == "" || !strings.Contains(strings.ToLower(review.Finding), "dispatched") || !regexp.MustCompile(`\b3\b`).MatchString(review.Finding) || !regexp.MustCompile(`\b2\b`).MatchString(review.Finding) {
+		t.Fatal("expected the captured count and the new status breakdown available only from a live lookup")
+	}
+}

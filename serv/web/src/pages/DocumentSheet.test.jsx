@@ -319,10 +319,12 @@ it("sends a metric predicate and a decision reference without giving the watch r
   fireEvent.change(screen.getByLabelText("Threshold"),{target:{value:"490.25"}});
   await user.selectOptions(screen.getByLabelText("Decision to review"),"intro");
   await user.click(screen.getByLabelText(/Ask the agent to investigate/));
+  expect(screen.getByLabelText(/check current data/)).not.toBeChecked();
+  await user.click(screen.getByLabelText(/check current data/));
   await user.click(screen.getByText("Save schedule"));
   await screen.findByText(/Schedule saved/);
   expect(input.delivery_json).toEqual({kind:"document",report:{...target,capture:"report",rule:{
-    metric:"amount",operator:"below",threshold:"490.25",investigate:true,decision:"intro"
+    metric:"amount",operator:"below",threshold:"490.25",investigate:true,live:true,decision:"intro"
   }}});
 });
 

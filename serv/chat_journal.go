@@ -82,13 +82,19 @@ func checkpointWorker(ctx context.Context, d gjagent.DelegateRequest, runner gra
 		Reads []documentRead `json:"document_reads,omitempty"`
 	}
 	parent := turnDocumentReads(ctx)
-	result, err := gjagent.Checkpoint(ctx, name, []any{d.Question, d.ReadOnly}, false, func() (checkpoint, error) {
+	key := []any{d.Question, d.ReadOnly}
+	if d.Proposal {
+		key = append(key, "proposal")
+	}
+	result, err := gjagent.Checkpoint(ctx, name, key, false, func() (checkpoint, error) {
 		if parent != nil {
 			ctx = context.WithValue(ctx, documentReadsKey{}, new(documentReads))
 		}
 		var resp gjagent.Response
 		var err error
-		if dispatch := l.j.s.liveService().dispatch; l.j.distribute && dispatch != nil && dispatch.delegates != nil {
+		// Keep the proposal with the lead. Older worker replicas cannot
+		// enforce the explicit approval and measurement requirement.
+		if dispatch := l.j.s.liveService().dispatch; !d.Proposal && l.j.distribute && dispatch != nil && dispatch.delegates != nil {
 			resp, err = l.j.delegate(ctx, dispatch, d, req, name)
 		} else {
 			resp, err = runner.Run(l.j.lane(ctx, name), req)

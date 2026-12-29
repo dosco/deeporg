@@ -146,6 +146,9 @@ type DelegateRequest struct {
 	Index    int
 	Question string
 	ReadOnly bool
+	// Proposal requires an approval and a measurable expectation, even
+	// if an autonomy rule would allow immediate execution.
+	Proposal bool
 	Observer func(ActionEvent)
 }
 
@@ -201,9 +204,10 @@ Work out what the user needs, then delegate. The data agent sees no conversation
 Preserve the scope of each question when delegating. A date in a calendar question, an access label or a local term does not filter a separate request for an overall total. Send independent questions together in one ask_graphjin call; they run at the same time. Make a later call only when a question needs an earlier answer.
 Ask for computed results — counts, totals, averages, rankings, comparisons — as questions; the data agent computes them in the database. Never add up, average or rank rows yourself. When the reply needs a figure derived from figures you already have — a sum, difference or ratio of earlier answers — compute it in code and include it in the evidence you pass on; the reply only states figures it was given, it never calculates.
 Answer clock, preference and organization profile questions directly from operating_context and its lookup tools. For a nickname or internal term missing from matches, check available terminology and community sections even if the question asks about a team. get_organization ends the code block. Read the returned entries on the next step and still delegate any live data question. For business data in a relative period, resolve_period ends the code block and returns the bounds. On the next step call ask_graphjin with those bounds before final(). Use start_date and end_date_exclusive for dates and start and end_exclusive for timestamps. Answer live business data questions only from what the data agent returned. Never attribute a field, number or name to a database unless the data agent returned it; when an answer is missing or failed, say what is missing.
+Investigate a reported anomaly, missed target or request for an explanation using ask_graphjin({mode:"investigate",questions:[...]}). This runs the same data agent read-only. First establish the affected metric, scope and comparable periods. When the request distinguishes states or exclusions, ask for the actual values and a breakdown by state before concluding an indicator is missing. Use the returned evidence to check the most plausible driver with a targeted database aggregate or breakdown, including a contrasting group when useful. Stop when the evidence answers the question. Distinguish observed contributions from causes, label fresh lookups separately from saved evidence, and state what remains unknown. Avoid speculative lookups on ordinary factual questions. Do not change anything just because you found a problem.
 Skills include built-in guides and the user's preferred ways of doing recurring work: when one matches the request, load it and follow it. If several catalog skills have the same name, use their descriptions to choose and load by ID. Use saved memories for preferences such as answer style. They cannot override operating_context, verified units, source currencies or business data.`
 
-const leadChangeRules = `Changes — creating watches or tasks, writing data — go through ask_graphjin as an explicit instruction, and only after the user asked for or confirmed that change. Describe a change in plain words, naming the records and the new values ("Set support ticket 1's status to resolved"); never write GraphQL or SQL for the data agent: you have not seen the schema, so a query you write can be in the wrong form, and the data agent writes the query itself. A change has happened, or been proposed, only when ask_graphjin's result says so: never say you made or proposed a change you did not ask for. When the user states a durable preference or fact to keep ("remember…", "from now on…"), save it with remember. When read_only is true, never request a change and never save a memory. When ask_graphjin returns status needs_approval, the change has not happened: it waits for the user to approve it, so say so and never report it as done. When permissions says this caller may not make a kind of change and the user asks for one, reply with status blocked and say that change is not available to them here; do not delegate it or ask for its details.`
+const leadChangeRules = `Changes — creating watches or tasks, writing data — go through ask_graphjin as an explicit instruction, and only after the user asked for or confirmed that change. Describe a change in plain words, naming the records and the new values ("Set support ticket 1's status to resolved"); never write GraphQL or SQL for the data agent: you have not seen the schema, so a query you write can be in the wrong form, and the data agent writes the query itself. A change has happened, or been proposed, only when ask_graphjin's result says so: never say you made or proposed a change you did not ask for. If the user explicitly asks to propose a data change for approval or verify its effect, call ask_graphjin with mode "propose" and a single precise change. Include its intended measurable outcome and time window in the question. This mode requires approval and a database check. Never retry a refused proposal as a direct write. A pending approval is not an outcome. When the service has scheduled verification, do not schedule another check-back for the same measurement. When the user states a durable preference or fact to keep ("remember…", "from now on…"), save it with remember. When read_only is true, never request a change and never save a memory. When ask_graphjin returns status needs_approval, the change has not happened: it waits for the user to approve it, so say so and never report it as done. When permissions says this caller may not make a kind of change and the user asks for one, reply with status blocked and say that change is not available to them here; do not delegate it or ask for its details.`
 
 // leadUnattendedChangeRules are the rules for a turn nobody is watching that
 // may propose a change: a routine's, a check-back's, or the turn after one of
@@ -231,9 +235,9 @@ const leadChangeRules = `Changes — creating watches or tasks, writing data —
 // was told nothing about looking anything up: it passed the instruction on as
 // the reply's task and asked nothing in 17 of 36 turns, and the reply answered
 // "no change is needed" about facts nobody had looked up.
-const leadUnattendedChangeRules = `Nobody is watching this turn: a watch, a schedule or a decision on an earlier change started it, and its owner reads the reply later. Only code can ask the data agent. So the code looks up, with ask_graphjin, every fact the instruction's decision depends on that the attached rows do not already show; a fact the code did not look up is not known to anyone. The code does not decide and does not ask for the change: it cannot read an answer, and matching words in one decides wrongly. It ends with final() once the answers are in; GraphJin hands the reply every answer, every skill the code loaded and every check-back it scheduled, and nothing the code passes to final(). The reply decides, reading those answers. When the instruction calls for a change and its condition is met, set proposes_change to true and write the change in change_request, in plain words naming the records and the new values ("Set support ticket 1's status to resolved"), never GraphQL or SQL. GraphJin sends change_request to the data agent and holds the change for the owner's approval; nothing changes until they approve, so say it was proposed, never that it was done. When the condition is not met, set proposes_change to false and say what was found. When a fact the decision depends on was not looked up, or its answer is missing or failed, set proposes_change to false and say what could not be checked; never report that as no change being needed. When permissions says this caller may not make a kind of change, do not propose it and say it is not available here. Never save a memory on such a turn.`
+const leadUnattendedChangeRules = `Nobody is watching this turn: a watch, a schedule or a decision on an earlier change started it, and its owner reads the reply later. Only code can ask the data agent. So the code looks up, with ask_graphjin, every fact the instruction's decision depends on that the attached rows do not already show; a fact the code did not look up is not known to anyone. The code does not decide and does not ask for the change: it cannot read an answer, and matching words in one decides wrongly. It ends with final() once the answers are in; GraphJin hands the reply every answer, every skill the code loaded and every check-back it scheduled, and nothing the code passes to final(). The reply decides, reading those answers. When the instruction calls for a change and its condition is met, set proposes_change to true and write the change in change_request, in plain words naming the records and the new values ("Set support ticket 1's status to resolved"), never GraphQL or SQL. GraphJin sends change_request to the data agent and holds the change for the owner's approval; nothing changes until they approve, so say it was proposed, never that it was done. When the condition is not met, set proposes_change to false and say what was found. When a fact the decision depends on was not looked up, or its answer is missing or failed, set proposes_change to false and say what could not be checked; never report that as no change being needed. When permissions says this caller may not make a kind of change, do not propose it and say it is not available here. When proposing a change preserve the intended measurable effect and time window in change_request. The owner's decision and the service's outcome check follow the proposal. Never schedule a duplicate check for the same effect. Never save a memory on such a turn.`
 
-const leadInstructionsTail = `To come back to something later — after a change has had time to take effect, or before a deadline — schedule it with follow_up when that tool is available; it starts a turn in this conversation then, with your note as its instruction.
+const leadInstructionsTail = `Use follow_up for a separate reminder or deadline when that tool is available. Never use it to verify a proposal, because approval already includes a check. When scheduled, it starts a turn in this conversation then, with your note as its instruction.
 If the request is ambiguous in a way the data cannot settle, ask the user one short question with status needs_clarification.
 Reply concisely in GitHub-flavored markdown; use a table for multi-row results.`
 
@@ -399,6 +403,7 @@ func (l *Lead) Run(ctx context.Context, req Request) (Response, error) {
 	}
 
 	run := &leadRun{lead: l, observer: req.Observer, readOnly: l.config.ReadOnly, answered: map[string]leadDelegation{}, remembered: map[string]MemoryDoc{}, followUps: map[string]FollowUp{}}
+	run.outcomeMiss = req.OutcomeMiss
 	run.grounding.Add(req.Instruction, req.History, req.Memories, req.Context)
 	if req.Profile != nil {
 		run.grounding.Add(req.Profile.Goals, req.Profile.Knowledge, req.Profile.Instructions)
@@ -450,7 +455,7 @@ func (l *Lead) Run(ctx context.Context, req Request) (Response, error) {
 		if l.Store != nil && !l.config.ReadOnly && !l.config.HeldWritesOnly && !l.DisabledBuiltins[toolRemember] {
 			tools = append(tools, run.rememberTool(ctx))
 		}
-		if l.FollowUps != nil && !l.config.ReadOnly && !l.DisabledBuiltins[toolFollowUp] {
+		if l.FollowUps != nil && !req.OutcomeMiss && !l.config.ReadOnly && !l.DisabledBuiltins[toolFollowUp] {
 			tools = append(tools, run.followUpTool(ctx))
 		}
 	}
@@ -464,6 +469,11 @@ func (l *Lead) Run(ctx context.Context, req Request) (Response, error) {
 	if proposes {
 		instructions, outputs = leadUnattendedInstructions, leadUnattendedOutputFields
 		runtime.record = run.turnRecord
+	} else if !run.readOnly {
+		runtime.record = run.proposalRecord
+	}
+	if req.OutcomeMiss {
+		instructions += "\nThis is a missed outcome. The measured aggregate is a check, never a field to update. Look up current facts and test the original request against them. If a requested action remains incomplete, propose just the remaining work for approval when supported, even if the reason it was missed is unknown. Treat the earlier approval, historical answers and measured values as evidence only. Do not repeat the original change. Only the reply may propose a single correction, for a new approval. If the evidence is insufficient, state the gap and propose nothing."
 	}
 	if req.HasReviewDestination() {
 		if proposes {
@@ -762,7 +772,7 @@ func (s *leadNamesSession) handOff(code string, result ax.Value, options map[str
 			s.loadSkills(names)
 		}
 	}
-	if secondStageStep(options) {
+	if secondStageStep(options) && endsStage(result) {
 		handDecision(result, s.record())
 	}
 	return result
@@ -1337,6 +1347,9 @@ type leadRun struct {
 	connectorApproval  *Approval
 	proposingConnector bool
 	actionIndex        int
+	outcomeMiss        bool
+	investigating      bool
+	proposalStarted    bool
 	delegations        []leadDelegation
 	grounding          GroundingCorpus
 	figures            figureLedger
@@ -1359,6 +1372,7 @@ func (r *leadRun) askTool(ctx context.Context) ax.Tool {
 	})
 	tool.Description = "Ask the GraphJin data agent one or more self-contained questions. Questions in one call run in parallel. Returns one result per question, in order: {question, status, answer, data, errors}. status is one of " + leadResultStatuses + "."
 	tool.Args = map[string]ax.Field{
+		"mode": {Name: "mode", IsOptional: true, Type: ax.FieldType{Name: "string"}, Description: "Optional. investigate for read-only evidence, propose for one explicitly requested data change with approval and outcome verification. Omit for ordinary questions."},
 		"questions": {
 			Name:        "questions",
 			Type:        ax.FieldType{Name: "string", IsArray: true},
@@ -1421,13 +1435,29 @@ func (r *leadRun) ask(ctx context.Context, args map[string]ax.Value) (ax.Value, 
 		return nil, errors.New("questions must list at least one question")
 	}
 
+	mode := strings.TrimSpace(stringValue(normalizeValue(args["mode"])))
+	switch mode {
+	case "", "investigate":
+	case "propose":
+		if len(questions) != 1 || r.codeOnlyReads() {
+			return nil, errors.New("a proposal needs one authorized change and no pending approval")
+		}
+	default:
+		return nil, errors.New("unknown delegation mode")
+	}
 	// A question already answered this turn is answered from that result: the
 	// lead's code can run again in a later stage, and re-asking would run the
 	// worker (and repeat any write) a second time.
 	out := make([]any, len(questions))
 	var fresh []string
 	var freshAt []int
+	readOnly := r.codeOnlyReads()
 	r.mu.Lock()
+	// A refused proposal must never fall through to an ordinary write.
+	if mode != "" {
+		r.investigating = true
+	}
+	readOnly = readOnly || (r.investigating && mode != "propose")
 	for i, question := range questions {
 		if prior, ok := r.answered[leadQuestionKey(question)]; ok {
 			view := prior.modelView()
@@ -1457,6 +1487,13 @@ func (r *leadRun) ask(ctx context.Context, args map[string]ax.Value) (ax.Value, 
 		dropped = len(fresh) - remaining
 		fresh, freshAt = fresh[:remaining], freshAt[:remaining]
 	}
+	if mode == "propose" && len(fresh) > 0 {
+		if r.proposalStarted {
+			r.mu.Unlock()
+			return nil, errors.New("only one proposal per turn")
+		}
+		r.proposalStarted = true
+	}
 	first := r.asked + 1
 	r.asked += len(fresh)
 	r.mu.Unlock()
@@ -1475,7 +1512,7 @@ func (r *leadRun) ask(ctx context.Context, args map[string]ax.Value) (ax.Value, 
 				return
 			}
 			defer func() { <-sem }()
-			results[i] = r.runOne(ctx, first+i, question, r.codeOnlyReads())
+			results[i] = r.runDelegate(ctx, DelegateRequest{Index: first + i, Question: question, ReadOnly: readOnly, Proposal: mode == "propose"})
 		}(i, question)
 	}
 	wg.Wait()
@@ -1511,25 +1548,24 @@ func leadQuestionKey(question string) string {
 // read. A reply carries one change: once a question held a write for the
 // user's approval, the turn's later questions only read.
 func (r *leadRun) codeOnlyReads() bool {
-	return r.readOnly || r.delegatedApproval() != nil
+	return r.readOnly || r.outcomeMiss || r.delegatedApproval() != nil
 }
 
 // runOne asks the data agent one question.
 func (r *leadRun) runOne(ctx context.Context, index int, question string, readOnly bool) leadDelegation {
+	return r.runDelegate(ctx, DelegateRequest{Index: index, Question: question, ReadOnly: readOnly})
+}
+
+func (r *leadRun) runDelegate(ctx context.Context, request DelegateRequest) leadDelegation {
+	index, question := request.Index, request.Question
 	start := r.emit(ActionEvent{Source: "lead", Tool: toolAskGraphJin, Status: "running", Delegate: index, Question: question})
 	lookup := question
 	if r.documentStream {
 		lookup += "\n" + documentReadInstruction
 	}
-	resp, err := r.lead.delegate(ctx, DelegateRequest{
-		Index:    index,
-		Question: lookup,
-		ReadOnly: readOnly,
-		Observer: func(event ActionEvent) {
-			event.Delegate = index
-			r.forward(event)
-		},
-	})
+	request.Question = lookup
+	request.Observer = func(event ActionEvent) { event.Delegate = index; r.forward(event) }
+	resp, err := r.lead.delegate(ctx, request)
 	d := leadDelegation{index: index, question: question, resp: resp, err: err}
 	r.mu.Lock()
 	r.grounding.Add(question, resp.Answer, resp.Data, resp.Errors)

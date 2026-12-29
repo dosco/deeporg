@@ -335,6 +335,12 @@ func (s *graphjinService) openCapture(ctx context.Context, v documentView, id st
 		return documentView{}, errDocumentAccess
 	}
 	v.Capture = id
+	if review := v.Snapshot.Review; review != nil && review.Rule.Live {
+		if v.Access.Role != docOwner || review.Binding != s.reportFindingBinding(ctx, v) || !core.SourceAccessStillCurrent(ctx) {
+			review.Finding = ""
+		}
+		review.Binding = ""
+	}
 	if v.Access.Role == docReport {
 		v.Document.Definitions = nil
 		v.Snapshot.Digest = ""

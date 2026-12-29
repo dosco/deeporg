@@ -1,6 +1,9 @@
 package serv
 
 import (
+	"context"
+	"database/sql"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -121,11 +124,13 @@ func TestApprovedChangeIsCheckedAgainstItsExpectation(t *testing.T) {
 	}
 }
 
-// A miss is the agent's to look into: it starts a turn in the change's
-// thread, and the ledger counts it.
-func TestMissedExpectationStartsAFollowUpTurn(t *testing.T) {
+func newOutcomeService(t *testing.T, configure func(*Config)) (*sql.DB, *graphjinService) {
+	t.Helper()
 	db, svc := newSQLiteWatchServiceWithOptions(t, 20, func(c *Config) {
 
+		if configure != nil {
+			configure(c)
+		}
 		c.Agent.WriteApproval = gjagent.WriteApprovalRequired
 		c.MCP.AllowMutations = true
 		c.MCP.IncludeToolsWithAgent = true
@@ -141,6 +146,13 @@ func TestMissedExpectationStartsAFollowUpTurn(t *testing.T) {
 		t.Fatal(err)
 	}
 	startSQLiteWatchCore(t, svc, db)
+	return db, svc
+}
+
+// A miss is the agent's to look into: it starts a turn in the change's
+// thread, and the ledger counts it.
+func TestMissedExpectationStartsAFollowUpTurn(t *testing.T) {
+	_, svc := newOutcomeService(t, nil)
 	base, err := newServiceAgentRuntime(svc, agentConfigFromService(svc.conf()))
 	if err != nil {
 		t.Fatal(err)
@@ -152,6 +164,14 @@ func TestMissedExpectationStartsAFollowUpTurn(t *testing.T) {
 		t.Fatal(err)
 	}
 	threadID := stringFromAny(thread["id"])
+	for _, message := range []messageSpec{
+		{ThreadID: threadID, RunID: "run_1", Role: "user", OwnerID: "user_1", Content: "Close order one."},
+		{ThreadID: threadID, RunID: "run_2", Role: "user", OwnerID: "user_1", Content: "List customer names."},
+	} {
+		if _, err := svc.appendMessage(ctx, message); err != nil {
+			t.Fatal(err)
+		}
+	}
 	runner := &scriptedAgentRunner{resp: gjagent.Response{Status: gjagent.StatusAnswered, Answer: "Only one order was open, so the count could not rise by five."}}
 	withScriptedAgentRunner(t, runner)
 	expect := map[string]any{}
@@ -171,6 +191,12 @@ func TestMissedExpectationStartsAFollowUpTurn(t *testing.T) {
 	runner.req = gjagent.Request{}
 	if n, err := svc.sweepOutcomeChecks(ctx, time.Now().Add(3*time.Hour)); err != nil || n != 1 {
 		t.Fatalf("sweep checked %d (%v)", n, err)
+	}
+	if !strings.Contains(runner.req.Instruction, "Close order one.") || strings.Contains(runner.req.Instruction, "List customer names.") {
+		t.Fatal("miss lost the original goal", runner.req.Instruction)
+	}
+	if !runner.req.OutcomeMiss || runner.req.ChangeAlreadyMade {
+		t.Fatal("outcome treated as an execution confirmation")
 	}
 	if !strings.Contains(runner.req.Instruction, "so it missed") || !strings.Contains(runner.req.Instruction, "went from 0 to 1") {
 		t.Fatalf("miss turn instruction = %q", runner.req.Instruction)
@@ -241,5 +267,152 @@ func TestUnattendedChangeMustCarryAnExpectation(t *testing.T) {
 	// A person in the conversation may leave it out.
 	if _, approval, err := rt.ProposeWrite(approvalUserCtx("user_1"), map[string]any{"query": approvalTestWrite}); err != nil || approval == nil {
 		t.Fatalf("a chat proposal without expect = %v", err)
+	}
+}
+
+func TestVerifiedProposalRequiresApprovalAndMeasurement(t *testing.T) {
+	db, s, rt := newApprovalService(t)
+	s.conf().Agent.Autonomy = []gjagent.AutonomyRule{{Action: "data.update", Table: "orders", Level: gjagent.AutonomyAuto, MaxRows: 1}}
+	ctx := context.WithValue(approvalUserCtx("user_1"), verifiedProposalKey{}, true)
+	for _, raw := range []any{nil, "", "  ", "null"} {
+		if _, a, err := rt.ProposeWrite(ctx, map[string]any{"query": approvalTestWrite, "expect": raw}); err == nil || a != nil {
+			t.Fatalf("accepted invalid check %v", raw)
+		}
+	}
+	_, a, err := rt.ProposeWrite(ctx, map[string]any{"query": approvalTestWrite, "expect": closedOrdersExpect})
+	if err != nil || a == nil || a.Expect == "" || orderStatus(t, db, 1) != "open" {
+		t.Fatalf("proposal = %+v, %v", a, err)
+	}
+	lr := leadRunner{service: s, conf: readOnlyAgentConfig(agentConfigFromService(s.conf()))}
+	if _, err := lr.workerFor(gjagent.DelegateRequest{Proposal: true}); err == nil {
+		t.Fatal("read-only turn admitted a proposal")
+	}
+	lr.conf = agentConfigFromService(s.conf())
+	s.conf().Agent.WriteApproval = gjagent.WriteApprovalOff
+	if _, err := lr.workerFor(gjagent.DelegateRequest{Proposal: true}); err == nil {
+		t.Fatal("disabled approvals admitted a proposal")
+	}
+}
+
+func TestLiveReviewLeadOutcome(t *testing.T) {
+	if os.Getenv("GJ_REVIEW_LIVE") != "1" {
+		t.Skip("scripts/agent-review-eval.sh")
+	}
+	db, s := newOutcomeService(t, liveReviewConfig)
+	s.setMetadataDB("")
+	if _, err := db.Exec("INSERT INTO orders (id,status) VALUES (2,'held'),(3,'held'),(4,'closed')"); err != nil {
+		t.Fatal(err)
+	}
+	ctx := approvalUserCtx("user_1")
+	thread, err := s.createThread(ctx, threadSpec{Title: "Order checks"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := gjagent.Request{Instruction: "Investigate our order backlog. How many orders are held, and which are still open? If exactly one is open, propose closing just that order for my approval. Check in one hour that its status is closed. Leave held orders alone.", Capabilities: s.agentCapabilityProfile(ctx)}
+	run, err := s.prepareThreadRunWith(ctx, stringMapValue(thread, "id"), &req, threadRunOptions{Interactive: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	runner, err := s.agentRunnerBeforeBudget(agentConfigFromService(s.conf()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := s.chatExecutor(ctx, run, req, taskWarmStart{}, runner, "", time.Now())(nil)
+	t.Log(resp.Answer)
+	if resp.Approval == nil {
+		t.Log(jsonText(resp.Actions))
+	}
+	a := resp.Approval
+	if err != nil || resp.Status != gjagent.StatusNeedsApproval || a == nil || a.Expect == "" || orderStatus(t, db, 1) != "open" {
+		t.Fatalf("expected a held proposal with verification, got %s %+v %v", resp.Status, a, err)
+	}
+	row, err := s.approvalRow(ctx, a.ID)
+	exp := expectationFromRow(row)
+	if err != nil || exp == nil || exp.Baseline == nil || exp.WithinHours != 1 {
+		t.Fatalf("expectation %+v, %v", exp, err)
+	}
+	approvalContinuationsInline = true
+	t.Cleanup(func() { approvalContinuationsInline = false })
+	if _, err := s.decideApproval(ctx, a.ID, "approve", a.Hash); err != nil {
+		t.Fatal(err)
+	}
+	if orderStatus(t, db, 1) != "closed" || orderStatus(t, db, 2) != "held" || orderStatus(t, db, 3) != "held" {
+		t.Fatal("wrong order change")
+	}
+	if n, err := s.sweepOutcomeChecks(ctx, time.Now().Add(2*time.Hour)); err != nil || n != 1 {
+		t.Fatalf("checked %d: %v", n, err)
+	}
+	row, err = s.approvalRow(ctx, a.ID)
+	if err != nil || stringMapValue(row, "outcome_status") != outcomeHit {
+		t.Fatalf("outcome %v: %v", row["outcome_status"], err)
+	}
+	t.Logf("verified %s", a.Expect)
+}
+
+func TestLiveReviewMissedOutcome(t *testing.T) {
+	if os.Getenv("GJ_REVIEW_LIVE") != "1" {
+		t.Skip("scripts/agent-review-eval.sh")
+	}
+	db, s := newOutcomeService(t, liveReviewConfig)
+	s.setMetadataDB("")
+	if _, err := db.Exec("INSERT INTO orders (id,status) VALUES (2,'open'),(3,'held')"); err != nil {
+		t.Fatal(err)
+	}
+	ctx := approvalUserCtx("user_1")
+	thread, err := s.createThread(ctx, threadSpec{Title: "Close the two open orders"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := stringMapValue(thread, "id")
+	_, err = s.appendMessage(ctx, messageSpec{ThreadID: id, RunID: "run_1", Role: "user", OwnerID: "user_1", Content: "We need orders 1 and 2 both closed. If either still has status open when checked, propose closing just that order for my approval and verify it an hour after execution. Here a hold means the order has status held. Leave those orders alone."})
+	if err != nil {
+		t.Fatal(err)
+	}
+	base, err := newServiceAgentRuntime(s, agentConfigFromService(s.conf()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	expect := map[string]any{"query": closedOrdersExpect["query"], "path": closedOrdersExpect["path"], "op": "eq", "value": 2, "within_hours": 1}
+	_, a, err := base.(*serviceAgentRuntime).ProposeWrite(withRunThread(ctx, id, "run_1"), map[string]any{"query": approvalTestWrite, "expect": expect})
+	if err != nil || a == nil {
+		t.Fatal(err)
+	}
+	approvalContinuationsInline = true
+	t.Cleanup(func() { approvalContinuationsInline = false })
+	if _, err := s.decideApproval(ctx, a.ID, "approve", a.Hash); err != nil {
+		t.Fatal(err)
+	}
+	s.conf().Agent.Autonomy = []gjagent.AutonomyRule{{Action: "data.update", Table: "orders", Level: gjagent.AutonomyAuto}}
+	if n, err := s.sweepOutcomeChecks(ctx, time.Now().Add(2*time.Hour)); err != nil || n != 1 {
+		t.Fatal(n, err)
+	}
+	messages, err := s.threadMessages(ctx, id)
+	if err != nil || len(messages) == 0 {
+		t.Fatal(err)
+	}
+	last := messages[len(messages)-1]
+	t.Log(stringMapValue(last, "content"))
+	if stringMapValue(last, "run_id") != outcomeTurnID(a.ID) || orderStatus(t, db, 1) != "closed" || orderStatus(t, db, 2) != "open" || orderStatus(t, db, 3) != "held" {
+		t.Fatal("missed check did not return safely to the original thread")
+	}
+	rows, err := s.listApprovals(ctx)
+	if err != nil || len(rows) != 2 {
+		t.Fatalf("expected the original approval and a correction, got %d: %v", len(rows), err)
+	}
+	for _, row := range rows {
+		next := stringMapValue(row, "id")
+		if next == a.ID {
+			continue
+		}
+		stored, err := s.approvalRow(ctx, next)
+		if err != nil || stringMapValue(stored, "status") != approvalStatusPending || expectationFromRow(stored) == nil || stringMapValue(stored, "run_id") != outcomeTurnID(a.ID) {
+			t.Fatal("expected a separate pending correction with a check", err)
+		}
+		if _, err := s.decideApproval(ctx, next, "approve", stringMapValue(stored, "hash")); err != nil {
+			t.Fatal(err)
+		}
+		if orderStatus(t, db, 2) != "closed" || orderStatus(t, db, 3) != "held" {
+			t.Fatal("wrong correction")
+		}
 	}
 }

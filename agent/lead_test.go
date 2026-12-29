@@ -1635,3 +1635,95 @@ func TestLeadKnowledgeQuestionDiscardsGuesses(t *testing.T) {
 		t.Fatal(p)
 	}
 }
+
+func TestLeadInvestigationAndProposalModes(t *testing.T) {
+	var calls []DelegateRequest
+	r := &leadRun{lead: &Lead{delegate: func(_ context.Context, d DelegateRequest) (Response, error) {
+		calls = append(calls, d)
+		if d.Proposal {
+			return Response{}, errors.New("approval unavailable")
+		}
+		return Response{Status: StatusAnswered, Answer: "2 open orders"}, nil
+	}}, answered: map[string]leadDelegation{}}
+	ask := func(mode, q string) error {
+		_, err := r.ask(context.Background(), map[string]ax.Value{"mode": mode, "questions": ax.Array(q)})
+		return err
+	}
+	for _, q := range [][2]string{{"investigate", "How many orders are open?"}, {"", "Which order is oldest?"}, {"propose", "Close order 1 after approval."}, {"", "Close it now."}} {
+		if err := ask(q[0], q[1]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(calls) != 4 || !calls[0].ReadOnly || !calls[1].ReadOnly || !calls[2].Proposal || calls[2].ReadOnly || !calls[3].ReadOnly {
+		t.Fatalf("delegations %+v", calls)
+	}
+	scheduler := &recordingFollowUps{}
+	r.lead.FollowUps = scheduler
+	if _, err := r.followUpTool(t.Context()).Handler(map[string]ax.Value{"note": "verify order 1", "in_hours": 1}); err == nil || len(scheduler.at) > 0 {
+		t.Fatal("scheduled a check for a refused proposal")
+	}
+	if ask("propose", "Try a different change.") == nil {
+		t.Fatal("accepted another proposal")
+	}
+	r.readOnly = true
+	if ask("propose", "Close order 2.") == nil {
+		t.Fatal("accepted a read-only proposal")
+	}
+}
+
+func TestLeadMissNeedsFreshEvidenceForCorrection(t *testing.T) {
+	if (leadDelegation{resp: Response{Status: StatusAnswered, Answer: "The status is low."}}).verifiedRead() {
+		t.Fatal("accepted prose as fresh data")
+	}
+	for _, status := range []string{StatusAnswered, StatusBlocked, StatusError} {
+		t.Run(status, func(t *testing.T) {
+			const lookup = "Check the current priority of ticket 25"
+			const change = "Set ticket 25's priority to high and verify in an hour"
+			var calls []DelegateRequest
+			delegate := func(_ context.Context, d DelegateRequest) (Response, error) {
+				calls = append(calls, d)
+				if d.Question == lookup {
+					return Response{Status: status, Answer: "Ticket 25 still has low priority.", Actions: []any{protocolAction{Tool: toolExecuteGraphQL, Status: "ok", Summary: map[string]any{"has_data": true}}}}, nil
+				}
+				return Response{Status: StatusNeedsApproval, Approval: &Approval{ID: "correction", Expect: "one high priority ticket"}}, nil
+			}
+			req := routineRequest
+			req.OutcomeMiss = true
+			client := &scriptedLeadClient{responses: []ax.Value{routineLookup("Check the ticket.", lookup), unattendedReply("A correction was proposed.", true, change)}}
+			resp, err := newTestLead(t, unattendedConfig, client, delegate).Run(context.Background(), req)
+			if err != nil || len(calls) == 0 || !calls[0].ReadOnly {
+				t.Fatalf("calls %+v %v", calls, err)
+			}
+			if status == StatusAnswered {
+				if len(calls) != 2 || !calls[1].Proposal || calls[1].ReadOnly || resp.Approval == nil || resp.Approval.ID != "correction" {
+					t.Fatalf("missing correction %+v, %+v", calls, resp.Approval)
+				}
+			} else if len(calls) != 1 || resp.Approval != nil {
+				t.Fatal("proposed a change without fresh evidence")
+			}
+		})
+	}
+}
+
+func TestLeadProposalReplyUsesReceipt(t *testing.T) {
+	r := &leadRun{}
+	if r.proposalRecord() != nil {
+		t.Fatal("ordinary replies should retain their hand-off")
+	}
+	r.proposalStarted = true
+	if mapValue(r.proposalRecord()["proposal"])["status"] != "not_held" {
+		t.Fatal("invented approval")
+	}
+	a := &Approval{ID: "pending", Summary: "update order 1", Expect: "1 closed within 1h", Hash: "private"}
+	r.delegations = []leadDelegation{{question: "close order 1", resp: Response{Status: StatusNeedsApproval, Approval: a}}}
+	result := map[string]any{"type": "final", "args": []any{"status unknown"}}
+	handDecision(result, r.proposalRecord())
+	args := anySlice(result["args"])
+	if len(args) != 2 {
+		t.Fatal(args)
+	}
+	p := mapValue(mapValue(args[1])["proposal"])
+	if p["status"] != StatusNeedsApproval || p["check_after_execution"] != a.Expect || p["summary"] != a.Summary || p["hash"] != nil {
+		t.Fatal(p)
+	}
+}

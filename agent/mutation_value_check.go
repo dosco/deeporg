@@ -395,7 +395,38 @@ func (r *protocolRuntime) unobservedWrittenValues(ctx context.Context, query str
 			break
 		}
 	}
+	// A proposal can follow a recent write, while the catalog still
+	// describes the old values. Recheck only bounded mismatches, under
+	// the caller's normal read policies. Keep the guard on any uncertainty.
+	if r.heldWritesOnly && r.writeApproval && len(out) > 0 {
+		missing := out[:0]
+		for _, m := range out {
+			if !r.currentColumnValue(ctx, m) {
+				missing = append(missing, m)
+			}
+		}
+		return missing
+	}
 	return out
+}
+
+func (r *protocolRuntime) currentColumnValue(ctx context.Context, m columnAssignment) bool {
+	table, _ := r.state.mutationTargetTable(m.Table)
+	if !validGraphQLName(table) || !validGraphQLName(m.Column) || strings.HasPrefix(table, "gj_") {
+		return false
+	}
+	args := map[string]any{
+		"query":     fmt.Sprintf("query CurrentValue($value: String!) { %s(where: { %s: { eq: $value } }, limit: 1) { %s } }", table, m.Column, m.Column),
+		"variables": map[string]any{"value": m.Value},
+	}
+	r.addNamespace(args)
+	out, err := r.base.ExecuteGraphQL(WithWritesHeld(ctx), args)
+	result := mapValue(out)
+	if err != nil || len(anySlice(result["errors"])) != 0 {
+		return false
+	}
+	rows := anySlice(mapValue(result["data"])[table])
+	return len(rows) == 1 && mapValue(rows[0])[m.Column] == m.Value
 }
 
 // describeUnobservedValues renders the mismatch and the values that were seen.
@@ -403,7 +434,7 @@ func (r *protocolRuntime) describeUnobservedValues(ctx context.Context, mismatch
 	parts := make([]string, 0, len(mismatches))
 	for _, m := range mismatches {
 		values := r.observedColumnValues(ctx, m.Table)[strings.ToLower(m.Column)]
-		line := fmt.Sprintf("%s.%s is being set to %q, but the values present in that column are %s",
+		line := fmt.Sprintf("%s.%s is being set to %q, but the sampled values for that column are %s",
 			m.Table, m.Column, m.Value, strings.Join(values, ", "))
 		if suggested, ok := closestObservedValue(m.Value, values); ok {
 			line += fmt.Sprintf("; the closest of these to %q is %q", m.Value, suggested)

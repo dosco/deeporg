@@ -1256,6 +1256,18 @@ classified `api.write` or `api.delete` by HTTP method.
 
 ### Outcomes
 
+The same lead handles investigations in chat, routines, check-backs and
+approval follow-ups. It can ask the data agent for a read-only breakdown to
+explain a change. To request a proposal, name the records, intended result and
+time window. For example, “If there is only one open order, propose closing it
+for my approval and check in an hour that its status is closed.”
+
+An explicit measured proposal waits for human approval even when an autonomy
+rule covers the table. Its verification window begins when the change runs.
+If the check misses, the lead must obtain fresh query results before proposing
+a correction in the original thread. Each correction needs its own approval
+and measurable outcome.
+
 A change the agent proposes can say what it should achieve, as `expect` on the
 mutation: a read query that measures the effect, a `path` to one number in its
 result, an `op` (`gte`, `lte`, `eq`, `increase`, `decrease`), a `value` and
