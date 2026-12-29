@@ -3,7 +3,7 @@ module github.com/dosco/graphjin/plugin/otel/v4
 go 1.25.0
 
 require (
-	github.com/dosco/graphjin/core/v4 v4.0.7
+	github.com/dosco/graphjin/core/v4 v4.0.8
 	go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp v0.67.0
 	go.opentelemetry.io/otel v1.43.0
 	go.opentelemetry.io/otel/trace v1.43.0
