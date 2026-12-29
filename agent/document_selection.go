@@ -5,6 +5,13 @@ import (
 	"strings"
 )
 
+// DocumentReportRef names a frozen result. The caller must still be
+// authorized to read the document revision and capture.
+type DocumentReportRef struct {
+	DocumentRef
+	Capture string `json:"capture"`
+}
+
 // DocumentSelection identifies a saved location. Text offsets are half-open
 // Unicode code point indices in the newline-normalized Markdown source. The
 // service binds a selection to the active membership and document grant.
