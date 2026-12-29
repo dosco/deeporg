@@ -94,8 +94,12 @@ func (s *graphjinService) bindReportRecipients(ctx context.Context, report *sche
 	return nil
 }
 
-func (r documentReportRunner) captureID() string {
-	return documentHash("scheduled", r.event.ID, r.report)[:32]
+func (r documentReportRunner) captureIDs() (baseline, current string) {
+	seed := documentHash("scheduled", r.event.ID, r.report)[:32]
+	if r.report.Rolling != "" {
+		return rollingCaptureIDs(seed)
+	}
+	return "", seed
 }
 
 func documentNoticeKey(event, grant string) string {
@@ -172,7 +176,8 @@ func (s *graphjinService) openScheduledDocument(ctx context.Context, notice map[
 	v.Access = documentAccess{Role: docReport, From: sent.Revision}
 	v.Head = sent.Revision
 	v.Origin = nil
-	frozen, err := s.openCapture(ctx, v, r.captureID())
+	_, currentID := r.captureIDs()
+	frozen, err := s.openCapture(ctx, v, currentID)
 	if err != nil || !shareScopesCurrent(owner, ctx) || !core.SourceAccessStillCurrent(ctx) {
 		return empty, errDocumentAccess
 	}

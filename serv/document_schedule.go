@@ -51,7 +51,7 @@ func reportScheduleSummary(row map[string]any, r *scheduledDocumentReport) map[s
 	summary := map[string]any{
 		"capture": r.Capture, "cron": stringMapValue(row, "schedule_cron"), "timezone": zone,
 		"enabled": watchRowRunnable(row), "status": stringMapValue(row, "status"),
-		"rule": r.Rule, "recipient_count": len(r.Recipients),
+		"rolling": r.Rolling, "rule": r.Rule, "recipient_count": len(r.Recipients),
 	}
 	// Use the same zone database as the scheduler. The lead should never
 	// infer a UTC offset from the name of a city.

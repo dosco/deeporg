@@ -152,3 +152,37 @@ func TestDocumentAxAgentLargeSheetProjection(t *testing.T) {
 		t.Fatal("responder lost the sheet or its edit contract")
 	}
 }
+
+// A mixed request previously reached the responder as two spreadsheets,
+// with the shared-source metrics collapsed into an empty sheet.
+func TestDocumentAxAgentMixedCreation(t *testing.T) {
+	var c documentCase
+	for _, candidate := range rollingCases() {
+		if candidate.name == "rolling-create-scenario" {
+			c = candidate
+			break
+		}
+	}
+	if len(c.want.Put) != 3 {
+		t.Fatal("missing mixed creation case")
+	}
+	patch := c.want
+	patch.Period = nil // The service supplies the reviewed dates.
+	patch.Put = slices.Clone(patch.Put)
+	patch.Put[0].Source, patch.Put[1].Source = "s1", "s1"
+	client := &scriptedLeadClient{responses: []ax.Value{
+		documentStageResponse(`{"completion":"Make two sales metrics and a local spreadsheet"}`),
+		documentStageResponse(`{"completion":"Revenue metric, Orders metric, Sensitivity spreadsheet"}`),
+		documentStageResponse(stringify(map[string]any{"patch": stringify(patch)})),
+	}}
+	got, _, err := DraftDocument(t.Context(), Config{DocumentAuthor: DocumentAuthorAgent}, c.goal, WithClientFactory(func(Config) (ax.AIClient, error) { return client, nil }))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := c.checkCalculatedSheets(t.Context(), got); err != nil {
+		t.Fatal(err)
+	}
+	if len(client.requests) != 3 || !strings.Contains(client.requests[1], "its own metric block") || !strings.Contains(client.requests[2], "Revenue metric, Orders metric, Sensitivity spreadsheet") {
+		t.Fatal("mixed block constraints missing from the executor or handoff")
+	}
+}

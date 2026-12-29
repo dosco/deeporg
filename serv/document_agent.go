@@ -130,6 +130,7 @@ type documentTools struct {
 	conf  gjagent.Config
 	opts  []gjagent.Option
 	reads documentReads
+	clock *gjagent.OperatingContext
 }
 
 func (r leadRunner) documentTools(ctx context.Context, req gjagent.Request) *documentTools {
@@ -143,7 +144,7 @@ func (r leadRunner) documentTools(ctx context.Context, req gjagent.Request) *doc
 	if err != nil || !privateMetricThread(ctx, thread) {
 		return nil
 	}
-	return &documentTools{s: s, ns: req.Namespace, conf: r.conf, opts: r.opts}
+	return &documentTools{s: s, ns: req.Namespace, conf: r.conf, opts: r.opts, clock: req.Operating}
 }
 
 type documentDraft struct {
@@ -180,7 +181,16 @@ func (t *documentTools) runDocumentTool(ctx context.Context, req gjagent.Documen
 		}
 		reply.Value = rows
 		return reply, nil
+	case "refresh_document":
+		return t.refreshDocument(ctx, req)
 	case "open_document":
+		if req.ID == "recent" {
+			recent, err := t.previousDocument(ctx)
+			if err != nil {
+				return reply, err
+			}
+			req.ID = recent.ID
+		}
 		v, err := s.loadDocument(ctx, t.ns, gjagent.DocumentRef{ID: req.ID})
 		if err != nil || v.Access.Role == docReport {
 			return reply, errDocumentAccess
@@ -190,7 +200,7 @@ func (t *documentTools) runDocumentTool(ctx context.Context, req gjagent.Documen
 			blocks = append(blocks, gjagent.DocumentBlock{ID: b.ID, Kind: b.Kind, Title: b.Title})
 		}
 		reply.Ref = &v.Document.DocumentRef
-		reply.Value = map[string]any{"id": v.Document.ID, "revision": v.Document.Revision, "title": v.Document.Title, "access": v.Access.Role, "blocks": blocks}
+		reply.Value = map[string]any{"id": v.Document.ID, "revision": v.Document.Revision, "title": v.Document.Title, "access": v.Access.Role, "blocks": blocks, "period": v.Document.Period}
 		return reply, nil
 	case "create_document", "edit_document":
 	default:

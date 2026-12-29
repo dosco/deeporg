@@ -7,6 +7,7 @@ import (
 	"reflect"
 	"regexp"
 	"testing"
+	"time"
 
 	gjagent "github.com/dosco/graphjin/agent/v4"
 )
@@ -330,5 +331,74 @@ func liveDocumentCollaboration(t *testing.T, sameNote bool) {
 				t.Fatal("retained access")
 			}
 		})
+	}
+}
+
+// Exercise actual tool selection without providing document IDs. No author,
+// prefetch head or data agent is needed for either week.
+func TestLiveDocumentRefresh(t *testing.T) {
+	if os.Getenv("GJ_DOCUMENT_LIVE") != "1" {
+		t.Skip("run scripts/agent-document-eval.sh")
+	}
+	t.Run("existing", func(t *testing.T) { liveDocumentRefresh(t, false) })
+	t.Run("create", func(t *testing.T) { liveDocumentRefresh(t, true) })
+}
+
+func liveDocumentRefresh(t *testing.T, create bool) {
+	f := newShareFixture(t)
+	s, ctx := f.svc, f.scoped(t, f.manager)
+	s.setMetadataDB("")
+	day := 8
+	s.agentNow = func() time.Time { return time.Date(2026, 6, day, 15, 0, 0, 0, time.UTC) }
+	if _, err := s.dbs()["app"].Exec(`INSERT INTO orders (id,status,updated_at) VALUES (1,'open','2026-06-02'),(2,'open','2026-06-09'),(3,'open','2026-06-10')`); err != nil {
+		t.Fatal(err)
+	}
+	runner, err := s.agentRunnerBeforeBudget(gjagent.Config{Provider: "openai", Model: os.Getenv("GJ_DOCUMENT_MODEL"), APIKeyEnv: "OPENAI_API_KEY", TimeoutSeconds: 120})
+	if err != nil {
+		t.Fatal(err)
+	}
+	turn := func(goal string) gjagent.Response {
+		t.Helper()
+		req := gjagent.Request{Instruction: goal, Capabilities: s.agentCapabilityProfile(ctx), Observer: func(e gjagent.ActionEvent) { t.Log(e.Tool, e.Status, e.Error) }}
+		r, err := s.prepareThreadRun(ctx, f.tid, &req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp, err := r.execute(ctx, runner, req, func(_ context.Context, r gjagent.Response, err error) (gjagent.Response, error) { return r, err }, nil)
+		t.Log(resp.Answer, gjagent.SummarizeUsage(resp.Usage))
+		if err != nil || resp.Status != gjagent.StatusAnswered || resp.Document == nil {
+			t.Fatal(err, resp.Status, resp.Errors)
+		}
+		return resp
+	}
+	var template documentView
+	source := "total"
+	if create {
+		resp := turn("Create a private document called Orders for my weekly report. Show one metric counting orders updated during the last completed week. I want to use this report each week.")
+		template, err = s.loadDocument(ctx, "", *resp.Document)
+		if err != nil || template.Document.Period == nil || template.Document.Period.From != "2026-06-01" || template.Document.Period.To != "2026-06-08" || len(template.Document.Definitions) != 1 || !datedSource(template.Document, template.Document.Definitions[0].ID) {
+			t.Fatal("weekly report did not get reusable dates", err, template.Document)
+		}
+		source = template.Document.Definitions[0].ID
+	} else {
+		template = captureOrders(t, s, ctx, gjagent.DocumentRef{})
+	}
+	var prior string
+	for i, goal := range []string{"Update my weekly Orders report for the last completed week.", "Refresh that same report for the latest completed week."} {
+		resp := turn(goal)
+		evidence := mapFromAny(resp.Evidence)
+		id := stringMapValue(evidence, "document_capture")
+		if *resp.Document != template.Document.DocumentRef || id == "" || evidence["delegations"] != nil {
+			t.Fatalf("expected a direct refresh on revision 1, got %v %v %v", resp.Status, resp.Document, id)
+		}
+		v, err := s.openCapture(ctx, template, id)
+		if err != nil || v.Snapshot.Window == nil || v.Snapshot.Window.Rolling != "last_week" || i > 0 && v.Snapshot.Window.Baseline != prior || len(v.Snapshot.Results[source].Rows) != 1 || string(v.Snapshot.Results[source].Rows[0]["count_id"]) != fmt.Sprint(i+1) {
+			t.Fatal(v.Snapshot.Window, err)
+		}
+		prior = id
+		day += 7
+	}
+	if docs, err := s.listDocuments(ctx, ""); err != nil || len(docs) != 1 || docs[0].DocumentRef != template.Document.DocumentRef {
+		t.Fatal(docs, err)
 	}
 }

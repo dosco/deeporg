@@ -23,6 +23,7 @@ type documentChange struct {
 	Before    string   `json:"before,omitempty"`
 	After     string   `json:"after,omitempty"`
 	Delta     string   `json:"delta,omitempty"`
+	Percent   string   `json:"percent,omitempty"`
 	Added     int      `json:"added,omitempty"`
 	Removed   int      `json:"removed,omitempty"`
 	CellCount int      `json:"cell_count,omitempty"`
@@ -82,7 +83,21 @@ func metricChange(c *documentChange, before, after string) {
 		return
 	}
 	c.Changed = x.Cmp(y) != 0
-	c.Delta = y.Sub(y, x).FloatString(max(a, b))
+	delta := y.Sub(y, x)
+	c.Delta = delta.FloatString(max(a, b))
+	if x.Sign() == 0 || c.Partial {
+		return
+	}
+	// Subtract exactly before converting to sheet numbers. Otherwise two
+	// large and nearly identical totals could produce a spurious zero.
+	base, _ := x.Float64()
+	diff, _ := delta.Float64()
+	result, err := (gjagent.DocumentSheet{Cells: map[string]any{
+		"A1": base, "B1": diff, "C1": "=B1/ABS(A1)*100",
+	}}).Calculate(nil)
+	if value, ok := result.Values["C1"].(float64); err == nil && ok && (value != 0 || !c.Changed) {
+		c.Percent = strconv.FormatFloat(value, 'g', 12, 64)
+	}
 }
 
 func compareBlock(block gjagent.DocumentBlock, before, after documentSnapshot) documentChange {
@@ -174,6 +189,9 @@ func (s *graphjinService) compareDocument(ctx context.Context, ns string, v docu
 		return after, nil
 	}
 	for _, b := range v.Document.Blocks {
+		if after.Snapshot.Window != nil && after.Snapshot.Window.Baseline == before.Capture && !datedSource(v.Document, b.Source) {
+			continue
+		}
 		if comparableBlock(b) {
 			after.Changes = append(after.Changes, compareBlock(b, before.Snapshot, after.Snapshot))
 		}
@@ -183,7 +201,15 @@ func (s *graphjinService) compareDocument(ctx context.Context, ns string, v docu
 
 var errReportInputs = errors.New("Choose reports with the same dates and filters.")
 
-func sameReportInputs(a, b documentSnapshot) bool {
+func comparableReports(before, after documentView) bool {
+	a, b := before.Snapshot, after.Snapshot
+	if before.Document.DocumentRef != after.Document.DocumentRef {
+		return false
+	}
+	if w := b.Window; w != nil && before.Capture != "" && w.Baseline == before.Capture && a.Period != nil && *a.Period == w.Previous {
+		// The server pinned both windows during this exact execution.
+		a.Period = b.Period
+	}
 	if len(a.Inputs) == 0 {
 		a.Inputs = nil
 	}
@@ -218,7 +244,7 @@ func (s *graphjinService) reportPair(ctx context.Context, ns string, v documentV
 		return empty, empty, err
 	}
 	if ref.ID == v.Document.ID {
-		if !sameReportInputs(before.Snapshot, after.Snapshot) {
+		if !comparableReports(before, after) {
 			return empty, empty, errReportInputs
 		}
 	} else {
@@ -248,6 +274,9 @@ func reportBlock(d gjagent.WorkDocument, id string) (gjagent.DocumentBlock, bool
 func reportEvidence(v documentView, b gjagent.DocumentBlock, change documentChange) map[string]any {
 	snap := v.Snapshot
 	info := map[string]any{"document": v.Document.Title, "revision": v.Document.Revision, "title": b.Title, "captured": snap.Finished, "period": snap.Period}
+	if w := snap.Window; w != nil {
+		info["rolling"], info["zone"], info["as_of"] = w.Rolling, w.Zone, w.AsOf
+	}
 	if b.Source != "" {
 		for _, def := range v.Document.Definitions {
 			if def.ID == b.Source {
@@ -308,6 +337,9 @@ func (s *graphjinService) attachReportPair(ctx context.Context, req *gjagent.Req
 		other, _ = reportBlock(after.Document, p.Compare.Block)
 		change = after.Changes[0]
 	} else {
+		if after.Snapshot.Window != nil && after.Snapshot.Window.Baseline == before.Capture && !datedSource(before.Document, b.Source) {
+			return errDocumentAccess
+		}
 		change = compareBlock(b, before.Snapshot, after.Snapshot)
 	}
 	data := map[string]any{"change": change, "baseline": reportEvidence(before, b, change), "comparison": reportEvidence(after, other, change), "different_documents": cross}

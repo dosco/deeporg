@@ -256,3 +256,25 @@ func TestDocumentSelectionRetryKeepsSave(t *testing.T) {
 		t.Fatalf("misreported saved revision: %+v", resp)
 	}
 }
+
+func TestDocumentRefreshHandoff(t *testing.T) {
+	ref := DocumentRef{ID: "orders", Revision: 4}
+	docs := &documentRecorder{reply: DocumentReply{Ref: &ref, Capture: "week2", Value: map[string]any{"saved": true}}}
+	run := &leadRun{lead: &Lead{Documents: docs}}
+	for _, tool := range run.documentTools(t.Context(), nil, "Could you update my weekly Orders report?") {
+		switch tool.Name {
+		case "create_document":
+			t.Fatal("a refresh could create another document")
+		case "refresh_document":
+			for range 2 {
+				if _, err := tool.Handler(map[string]ax.Value{"id": ref.ID, "revision": 4, "rolling": "last_week"}); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+	}
+	resp := run.finish(Response{}, nil)
+	if !run.readOnly || docs.calls != 1 || docs.last.DocumentRef != ref || docs.last.Rolling != "last_week" || resp.Document == nil || *resp.Document != ref || mapValue(resp.Evidence)["document_capture"] != "week2" {
+		t.Fatal(docs, resp)
+	}
+}

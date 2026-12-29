@@ -65,3 +65,40 @@ func (s *graphjinService) saveDocumentEdit(ctx context.Context, ns string, base 
 	}
 	return documentView{}, errDocumentConflict
 }
+
+// Restore is a whole-document change. Never rebase it over another editor's
+// work. Revalidate the historical blocks and run a fresh preview under the
+// owner's current grants. Only the definition is copied, never a result or
+// a previously approved action.
+func (s *graphjinService) restoreDocument(ctx context.Context, ns string, head documentView, c documentCommand) (documentView, error) {
+	var empty documentView
+	if head.Access.Role != docOwner || isAgentCaller(ctx) || !s.documentAllowed(ctx, systemActionUpdate) ||
+		c.RestoreRevision < 1 || c.RestoreRevision >= c.Revision || c.Capture != "" || c.Patch != nil || len(c.Definitions) > 0 {
+		return empty, errDocumentAccess
+	}
+	if head.Head != c.Revision {
+		return empty, errDocumentConflict
+	}
+	source, err := s.loadDocument(ctx, ns, gjagent.DocumentRef{ID: c.ID, Revision: c.RestoreRevision})
+	if err != nil || source.Access.Role != docOwner {
+		return empty, errDocumentAccess
+	}
+	if source.Head != head.Head || source.Access.version != head.Access.version {
+		return empty, errDocumentConflict
+	}
+	base := gjagent.WorkDocument{DocumentRef: head.Document.DocumentRef}
+	old := source.Document
+	draft, err := base.Apply(gjagent.DocumentPatch{Title: old.Title, Period: old.Period, Put: old.Blocks}, old.Definitions)
+	if err != nil {
+		return empty, err
+	}
+	restored, err := s.previewDocument(ctx, ns, draft, nil)
+	if err != nil {
+		return empty, err
+	}
+	restored.Access, restored.dependencies = head.Access, head.dependencies
+	if err := s.commitDocument(ctx, ns, restored); err != nil {
+		return empty, err
+	}
+	return restored, nil
+}

@@ -39,6 +39,19 @@ func (p DocumentPeriod) Valid() bool {
 	return e == nil && f == nil && b.After(a) && b.Sub(a) <= 31*24*time.Hour
 }
 
+// ValidReport also accepts whole reporting quarters and years. User-entered
+// periods still go through Valid before binding a query.
+func (p DocumentPeriod) ValidReport() bool {
+	if p.Valid() {
+		return true
+	}
+	a, err := time.Parse(time.DateOnly, p.From)
+	if err != nil || a.Day() != 1 {
+		return false
+	}
+	return p.To == a.AddDate(0, 3, 0).Format(time.DateOnly) || p.To == a.AddDate(1, 0, 0).Format(time.DateOnly)
+}
+
 type DocumentDefinition struct {
 	ID    string `json:"id"`
 	Query string `json:"query"`

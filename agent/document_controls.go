@@ -147,13 +147,23 @@ func (d WorkDocument) Inputs(overrides map[string]any) (map[string]any, error) {
 // Resolve returns just the variables this definition consumes. Unrelated
 // controls never enter either the query or its cache key.
 func (b DocumentBindings) Resolve(period *DocumentPeriod, inputs map[string]any) (map[string]any, error) {
+	return b.resolve(period, inputs, DocumentPeriod.Valid)
+}
+
+// ResolveReport also accepts full quarters and years from a calendar run
+// or an authorized frozen report. Use Resolve for user-supplied dates.
+func (b DocumentBindings) ResolveReport(period *DocumentPeriod, inputs map[string]any) (map[string]any, error) {
+	return b.resolve(period, inputs, DocumentPeriod.ValidReport)
+}
+
+func (b DocumentBindings) resolve(period *DocumentPeriod, inputs map[string]any, valid func(DocumentPeriod) bool) (map[string]any, error) {
+	if _, end := b["to"]; (b.Dated() || end) && (period == nil || !valid(*period)) {
+		return nil, errors.New("invalid date range")
+	}
 	vars := map[string]any{}
 	for name, binding := range b {
 		typ := binding.Type
 		if name == "from" || name == "to" {
-			if period == nil || !period.Valid() {
-				return nil, errors.New("invalid date range")
-			}
 			vars["from"], vars["to"] = period.From, period.To
 			continue
 		}

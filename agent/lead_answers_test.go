@@ -183,7 +183,7 @@ func TestLeadCodeGoesOnAfterAFunctionThatOnlyConfirms(t *testing.T) {
 }
 
 func TestLeadResultPolicies(t *testing.T) {
-	for function, want := range map[string]string{toolAskGraphJin: "inspect", toolResolvePeriod: "inspect", toolRemember: "data", toolFollowUp: "data"} {
+	for function, want := range map[string]string{toolAskGraphJin: "inspect", toolResolvePeriod: "inspect", "find_documents": "inspect", "report_schedules": "inspect", "open_document": "inspect", "refresh_document": "data", toolRemember: "data", toolFollowUp: "data"} {
 		if got := leadResultPolicy(function); got != want {
 			t.Errorf("%s: policy %q, want %q", function, got, want)
 		}

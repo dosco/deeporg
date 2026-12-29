@@ -166,7 +166,7 @@ function call(name, args) {
   }
 }
 
-function parseFormula(formula, names, read, spend, dependencies) {
+function parseFormula(formula, names, read, spend, dependencies, ranges) {
   const tokens = tokenize(formula.slice(1).trim());
   let pos = 0;
   function take(t) { if (tokens[pos] !== t) return false; pos++; return true; }
@@ -196,7 +196,10 @@ function parseFormula(formula, names, read, spend, dependencies) {
       return () => checked(call(t, args));
     }
     if (t === "TRUE" || t === "FALSE") return () => t === "TRUE";
-    if (own(names, t)) return () => { spend(names[t].length); return names[t]; };
+    if (own(names, t)) {
+      if (ranges) ranges.add(t);
+      return () => { spend(names[t].length); return names[t]; };
+    }
     const start = reference.exec(t);
     if (!start) throw new Error("Unknown address or named range " + t);
     if (!take(":")) {
@@ -288,4 +291,20 @@ function calculateSheet(sheet, rows = [], traceCell = "") {
   return { values, errors };
 }
 
-export { calculateSheet, fillFormula };
+// History uses the same parser to trace a saved expression without running
+// it. Keep the captured values and errors even if evaluation rules change.
+function formulaInputs(sheet, address) {
+  const cells = new Set(), ranges = new Set(), names = {};
+  const formula = sheet.cells[address];
+  if (typeof formula === "string" && formula.startsWith("=")) {
+    for (const [key, field] of Object.entries(sheet.ranges || {})) names[key.toUpperCase()] = field;
+    let remaining = 100000;
+    parseFormula(formula, names, undefined, n => {
+      remaining -= n;
+      if (remaining < 0) throw new Error("Spreadsheet trace limit reached");
+    }, cells, ranges);
+  }
+  return { cells: [...cells], fields: [...ranges].map(name => names[name]) };
+}
+
+export { calculateSheet, fillFormula, formulaInputs };

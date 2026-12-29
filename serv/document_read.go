@@ -30,6 +30,7 @@ type documentResult struct {
 	AtLimit bool                         `json:"at_limit,omitempty"`
 }
 type documentSnapshot struct {
+	Window      *reportWindow                  `json:"window,omitempty"`
 	Review      *reportReview                  `json:"review,omitempty"`
 	Sheets      map[string]gjagent.SheetResult `json:"sheets,omitempty"`
 	Inputs      map[string]any                 `json:"inputs,omitempty"`
@@ -93,6 +94,12 @@ func (s *graphjinService) checkDocumentEvidence(ctx context.Context, d gjagent.W
 }
 
 func (snap documentSnapshot) digest(d gjagent.WorkDocument) string {
+	if snap.Window != nil {
+		if len(snap.Inputs) == 0 {
+			snap.Inputs = nil
+		}
+		return documentHash(d, snap.Period, snap.Inputs, snap.Results, snap.Sheets, snap.Window)
+	}
 	if len(snap.Sheets) > 0 {
 		// Empty input maps are omitted when the capture is serialized.
 		if len(snap.Inputs) == 0 {
@@ -121,28 +128,48 @@ func (s *graphjinService) previewDocument(ctx context.Context, ns string, d gjag
 // Open, preview and capture always run every definition together. On change
 // only misses run in the transaction. All consumers share a result by ID.
 func (s *graphjinService) executeDocument(ctx context.Context, ns string, d gjagent.WorkDocument, cmd documentCommand, grant string) (documentView, error) {
+	views, err := s.executeReports(ctx, ns, d, cmd, grant, nil)
+	if err != nil {
+		return documentView{}, err
+	}
+	return views[0], nil
+}
+
+// A rolling run reads both windows in one serializable transaction. Keep
+// authorization, formula evaluation and the installation store outside it,
+// including when SQLite has just one connection.
+func (s *graphjinService) executeReports(ctx context.Context, ns string, d gjagent.WorkDocument, cmd documentCommand, grant string, previous *gjagent.DocumentPeriod) ([]documentView, error) {
 	rt := s.runtime()
 	period := cmd.Period
-	var empty documentView
 	if !s.documentAllowed(ctx, systemActionRead) {
-		return empty, errDocumentAccess
+		return nil, errDocumentAccess
 	}
 	if period == nil {
 		period = d.Period
 	}
-	if period != nil && (d.Period == nil || !period.Valid()) {
-		return empty, errors.New("invalid date range")
+	if period != nil && (d.Period == nil || !period.ValidReport()) {
+		return nil, errors.New("invalid date range")
 	}
 	inputs, err := d.Inputs(cmd.Inputs)
 	if err != nil {
-		return empty, err
+		return nil, err
 	}
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
-	v := documentView{Document: d, Head: d.Revision, Snapshot: documentSnapshot{
-		ExecutionID: taskRandomHex(), Started: time.Now().UTC(), Mode: "live",
-		Period: period, Inputs: inputs, CachedAt: map[string]time.Time{}, Results: map[string]documentResult{},
-	}}
+
+	newView := func(period *gjagent.DocumentPeriod) documentView {
+		return documentView{Document: d, Head: d.Revision, Snapshot: documentSnapshot{
+			ExecutionID: taskRandomHex(), Started: time.Now().UTC(), Mode: "live",
+			Period: period, Inputs: inputs, CachedAt: map[string]time.Time{}, Results: map[string]documentResult{},
+		}}
+	}
+	reads := []documentView{newView(period)}
+	if previous != nil {
+		if cmd.Action != "capture" || period == nil || !previous.ValidReport() {
+			return nil, errDocumentRead
+		}
+		reads = []documentView{newView(previous), reads[0]}
+	}
 	cacheable := (cmd.Action == "live" || cmd.Action == "change") && (period != nil || len(inputs) > 0)
 	var scope string
 	var pending map[string]documentCachedRead
@@ -156,112 +183,155 @@ func (s *graphjinService) executeDocument(ctx context.Context, ns string, d gjag
 		source := gj.DefaultDatabase()
 		db, _, err := gj.DBForDatabase(source)
 		if err != nil || db == nil {
-			return empty, errDocumentRead
+			return nil, errDocumentRead
 		}
 		var tx *sql.Tx
 		rc := &core.RequestConfig{}
 		if ns != "" {
 			rc.SetNamespace(ns)
 		}
-		budget := 1 << 20
-		for _, def := range d.Definitions {
-			if err := ctx.Err(); err != nil {
-				return empty, err
-			}
-			root, bindings, err := def.Inspect()
-			if err != nil {
-				return empty, err
-			}
-			values, err := bindings.Resolve(period, inputs)
-			if err != nil {
-				return empty, err
-			}
-			size := documentPageSize(d, def.ID)
-			if size > 0 {
-				values["cursor"] = nil
-				if cmd.Page != nil {
-					values["cursor"] = cmd.Page.Cursor
+
+		// Only the date bounds differ between windows. Reuse each undated
+		// definition within this transaction, including its proof and byte
+		// charge. Never consult the cross-request cache for a capture.
+		var shared map[string]documentCachedRead
+		if previous != nil {
+			shared = make(map[string]documentCachedRead)
+		}
+		for i := range reads {
+			v := &reads[i]
+			period := v.Snapshot.Period
+			budget := 1 << 20
+			for _, def := range d.Definitions {
+				if err := ctx.Err(); err != nil {
+					return nil, err
 				}
-			}
-			var vars json.RawMessage
-			if len(values) > 0 {
-				vars, err = json.Marshal(values)
+				if hit, ok := shared[def.ID]; ok {
+					budget -= hit.RawBytes
+					if budget < 0 {
+						return nil, errors.New("result exceeds 1 MiB")
+					}
+					v.evidence = append(v.evidence, hit.Evidence...)
+					v.Snapshot.Results[def.ID] = hit.Result
+					continue
+				}
+				root, bindings, err := def.Inspect()
 				if err != nil {
-					return empty, err
+					return nil, err
 				}
-			}
-			var key string
-			if cacheable && size == 0 {
-				key = documentHash(def.ID, vars)
-				if cmd.Action == "change" {
-					if hit, at, ok := s.documentCache.get(rt, scope, key, v.Snapshot.Started); ok {
-						budget -= hit.RawBytes
-						if budget < 0 {
-							return empty, errors.New("result exceeds 1 MiB")
-						}
-						v.evidence = append(v.evidence, hit.Evidence...)
-						v.Snapshot.Results[def.ID] = hit.Result
-						v.Snapshot.CachedAt[def.ID] = at
-						continue
+				values, err := bindings.ResolveReport(period, inputs)
+				if err != nil {
+					return nil, err
+				}
+				size := documentPageSize(d, def.ID)
+				if size > 0 {
+					values["cursor"] = nil
+					if cmd.Page != nil {
+						values["cursor"] = cmd.Page.Cursor
 					}
 				}
-			}
-			if tx == nil {
-				tx, err = db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelSerializable})
+				var vars json.RawMessage
+				if len(values) > 0 {
+					vars, err = json.Marshal(values)
+					if err != nil {
+						return nil, err
+					}
+				}
+				var key string
+				if cacheable && size == 0 {
+					key = documentHash(def.ID, vars)
+					if cmd.Action == "change" {
+						if hit, at, ok := s.documentCache.get(rt, scope, key, v.Snapshot.Started); ok {
+							budget -= hit.RawBytes
+							if budget < 0 {
+								return nil, errors.New("result exceeds 1 MiB")
+							}
+							v.evidence = append(v.evidence, hit.Evidence...)
+							v.Snapshot.Results[def.ID] = hit.Result
+							v.Snapshot.CachedAt[def.ID] = at
+							continue
+						}
+					}
+				}
+				if tx == nil {
+					tx, err = db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelSerializable})
+					if err != nil {
+						return nil, fmt.Errorf("start report: %w", err)
+					}
+					defer tx.Rollback()
+					rc.Tx = tx
+				}
+				var proof core.ExecutionAudit
+				read := core.WithExecutionAudit(withAccessTx(ctx, db, tx), func(_ context.Context, a core.ExecutionAudit) { proof = a })
+				var r *core.Result
+				if size > 0 {
+					r, err = gj.ExecuteReportPage(read, source, def.Query, size, vars, rc)
+				} else {
+					r, err = gj.ExecuteReport(read, source, def.Query, vars, rc)
+				}
 				if err != nil {
-					return empty, fmt.Errorf("start report: %w", err)
+					return nil, fmt.Errorf("%w: %w", errDocumentRead, err)
 				}
-				defer tx.Rollback()
-				rc.Tx = tx
-			}
-			var proof core.ExecutionAudit
-			read := core.WithExecutionAudit(withAccessTx(ctx, db, tx), func(_ context.Context, a core.ExecutionAudit) { proof = a })
-			var r *core.Result
-			if size > 0 {
-				r, err = gj.ExecuteReportPage(read, source, def.Query, size, vars, rc)
-			} else {
-				r, err = gj.ExecuteReport(read, source, def.Query, vars, rc)
-			}
-			if err != nil {
-				return empty, fmt.Errorf("%w: %w", errDocumentRead, err)
-			}
-			if r == nil || proof.Failed || proof.Partial || proof.Operation != "query" || len(proof.Fragments) == 0 || len(r.RootLimits()) != 1 {
-				return empty, errDocumentRead
-			}
-			budget -= len(r.Data)
-			if budget < 0 {
-				return empty, errors.New("result exceeds 1 MiB")
-			}
-			res, err := documentRows(d, def.ID, source, root, r)
-			if err != nil {
-				return empty, err
-			}
-			if size > 0 && len(res.Rows) > 0 && res.AtLimit && cmd.Action != "capture" {
-				var body map[string]json.RawMessage
-				var cursor string
-				if json.Unmarshal(r.Data, &body) != nil || json.Unmarshal(body[root.Key+"_cursor"], &cursor) != nil || cursor == "" || cmd.Page != nil && cursor == cmd.Page.Cursor {
-					return empty, errDocumentRead
+				if r == nil || proof.Failed || proof.Partial || proof.Operation != "query" || len(proof.Fragments) == 0 || len(r.RootLimits()) != 1 {
+					return nil, errDocumentRead
 				}
-				if v.Cursors == nil {
-					v.Cursors = map[string]string{}
+				budget -= len(r.Data)
+				if budget < 0 {
+					return nil, errors.New("result exceeds 1 MiB")
 				}
-				v.Cursors[def.ID] = cursor
+				res, err := documentRows(d, def.ID, source, root, r)
+				if err != nil {
+					return nil, err
+				}
+				if size > 0 && len(res.Rows) > 0 && res.AtLimit && cmd.Action != "capture" {
+					var body map[string]json.RawMessage
+					var cursor string
+					if json.Unmarshal(r.Data, &body) != nil || json.Unmarshal(body[root.Key+"_cursor"], &cursor) != nil || cursor == "" || cmd.Page != nil && cursor == cmd.Page.Cursor {
+						return nil, errDocumentRead
+					}
+					if v.Cursors == nil {
+						v.Cursors = map[string]string{}
+					}
+					v.Cursors[def.ID] = cursor
+				}
+				entry := documentCachedRead{Result: res, Evidence: proof.Fragments, RawBytes: len(r.Data)}
+				if shared != nil && !bindings.Dated() {
+					shared[def.ID] = entry
+				}
+				if cacheable && size == 0 {
+					pending[key] = entry
+				}
+				v.evidence = append(v.evidence, proof.Fragments...)
+				v.Snapshot.Results[def.ID] = res
 			}
-			if cacheable && size == 0 {
-				pending[key] = documentCachedRead{Result: res, Evidence: proof.Fragments, RawBytes: len(r.Data)}
-			}
-			v.evidence = append(v.evidence, proof.Fragments...)
-			v.Snapshot.Results[def.ID] = res
 		}
 		if tx != nil {
 			if err := tx.Commit(); err != nil {
-				return empty, err
+				return nil, err
 			}
 		}
-		if !s.checkDocumentEvidence(ctx, d, v.evidence) {
-			return empty, errDocumentRead
+	}
+	for i := range reads {
+		view := &reads[i]
+		if !s.checkDocumentEvidence(ctx, d, view.evidence) {
+			return nil, errDocumentRead
+		}
+		if err := view.finishSnapshot(ctx, cmd); err != nil {
+			return nil, err
 		}
 	}
+	if s.runtime() != rt || !core.SourceAccessStillCurrent(ctx) {
+		return nil, errDocumentAccess
+	}
+	if cacheable {
+		s.documentCache.put(rt, scope, reads[0].Snapshot.Started, cmd.Action == "live", pending)
+	}
+
+	return reads, nil
+}
+
+func (v *documentView) finishSnapshot(ctx context.Context, cmd documentCommand) error {
+	d := v.Document
 	// Recalculate after permission checks, including when every source
 	// came from the cache. Frozen views use the stored values directly.
 	sheetBudget := 1 << 20
@@ -270,16 +340,16 @@ func (s *graphjinService) executeDocument(ctx context.Context, ns string, d gjag
 			continue
 		}
 		if err := ctx.Err(); err != nil {
-			return empty, err
+			return err
 		}
 		result, err := b.Sheet.CalculateWithReferences(v.Snapshot.Results[b.Source].Rows, cmd.traceCell)
 		if err != nil {
-			return empty, err
+			return err
 		}
 		body, err := json.Marshal(result)
 		sheetBudget -= len(body)
 		if err != nil || sheetBudget < 0 {
-			return empty, errors.New("spreadsheet result exceeds 1 MiB")
+			return errors.New("spreadsheet result exceeds 1 MiB")
 		}
 		if v.Snapshot.Sheets == nil {
 			v.Snapshot.Sheets = map[string]gjagent.SheetResult{}
@@ -289,15 +359,10 @@ func (s *graphjinService) executeDocument(ctx context.Context, ns string, d gjag
 	v.Snapshot.Finished = time.Now().UTC()
 	v.Snapshot.Digest = v.Snapshot.digest(d)
 	if err := ctx.Err(); err != nil {
-		return empty, err
+		return err
 	}
-	if s.runtime() != rt || !core.SourceAccessStillCurrent(ctx) {
-		return empty, errDocumentAccess
-	}
-	if cacheable {
-		s.documentCache.put(rt, scope, v.Snapshot.Started, cmd.Action == "live", pending)
-	}
-	return v, nil
+
+	return nil
 }
 
 // Validate the returned schema against every block consuming this definition

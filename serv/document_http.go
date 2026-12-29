@@ -11,18 +11,21 @@ import (
 	gjagent "github.com/dosco/graphjin/agent/v4"
 	"github.com/dosco/graphjin/auth/v4"
 	"github.com/dosco/graphjin/core/v4"
-	"github.com/dosco/graphjin/core/v4/gql"
 )
 
 type documentCommand struct {
-	Compare    *gjagent.DocumentReportRef `json:"compare,omitempty"`
-	traceCell  string                     // Internal selection read only.
-	Session    string                     `json:"session,omitempty"`
-	Cursor     *documentPosition          `json:"cursor,omitempty"`
-	Sharing    *documentShareChange       `json:"sharing,omitempty"`
-	Page       *documentPage              `json:"page,omitempty"`
-	Submission *documentSubmission        `json:"submission,omitempty"`
-	Inputs     map[string]any             `json:"inputs,omitempty"`
+	BeforeCapture   string                     `json:"before_capture,omitempty"`
+	AfterCapture    string                     `json:"after_capture,omitempty"`
+	RestoreRevision int64                      `json:"restore_revision,omitempty"`
+	Rolling         string                     `json:"rolling,omitempty"`
+	Compare         *gjagent.DocumentReportRef `json:"compare,omitempty"`
+	traceCell       string                     // Internal selection read only.
+	Session         string                     `json:"session,omitempty"`
+	Cursor          *documentPosition          `json:"cursor,omitempty"`
+	Sharing         *documentShareChange       `json:"sharing,omitempty"`
+	Page            *documentPage              `json:"page,omitempty"`
+	Submission      *documentSubmission        `json:"submission,omitempty"`
+	Inputs          map[string]any             `json:"inputs,omitempty"`
 	gjagent.DocumentRef
 	Action      string                       `json:"action"`
 	Patch       *gjagent.DocumentPatch       `json:"patch,omitempty"`
@@ -33,7 +36,10 @@ type documentCommand struct {
 }
 
 func (s *graphjinService) documentCommand(ctx context.Context, ns string, c documentCommand) (any, error) {
-	if c.Compare != nil && c.Action != "compare" {
+	if (c.BeforeCapture != "" || c.AfterCapture != "") && (c.Action != "history" || c.BeforeCapture != "" && c.AfterCapture != "") {
+		return nil, errDocumentAccess
+	}
+	if (c.Rolling != "") != (c.Action == "rolling") || (c.RestoreRevision != 0) != (c.Action == "restore") || c.Compare != nil && c.Action != "compare" {
 		return nil, errDocumentAccess
 	}
 	if (c.Cursor != nil) != (c.Action == "cursor") || c.Session != "" && c.Action != "cursor" && c.Action != "edit" {
@@ -47,6 +53,11 @@ func (s *graphjinService) documentCommand(ctx context.Context, ns string, c docu
 	}
 	if c.Sharing != nil {
 		return nil, errDocumentAccess
+	}
+	// Only the calendar or a previously authorized capture may supply a
+	// longer reporting window. Keep the interactive 31-day ceiling.
+	if c.Period != nil && !c.Period.Valid() {
+		return nil, errors.New("invalid date range")
 	}
 	if (c.Inputs != nil || c.Period != nil) && c.Action != "live" && c.Action != "change" && c.Action != "capture" && c.Action != "page" {
 		return nil, errors.New("unexpected document inputs")
@@ -115,13 +126,19 @@ func (s *graphjinService) documentCommand(ctx context.Context, ns string, c docu
 		if v.Access.Role != docOwner {
 			return map[string]any{"head": v.Head, "captures": []any{}}, nil
 		}
-		reports, err := s.internalStoreRows(ctx, s.storeQuery("document_captures", "id revision created_at").Where(gql.Eq("document_id", c.ID)).OrderBy(gql.Desc("created_at"), gql.Desc("id")).Limit(100))
+		reports, older, newer, err := s.documentHistoryPage(ctx, c.ID, c.BeforeCapture, c.AfterCapture)
 		if err != nil {
 			return nil, err
 		}
+		var metrics []string
+		for _, block := range v.Document.Blocks {
+			if block.Kind == "metric" && datedSource(v.Document, block.Source) {
+				metrics = append(metrics, block.ID)
+			}
+		}
 		canSchedule := v.Document.Revision == v.Head && s.watchesEnabled() && s.threadsEnabled() &&
 			s.nativeSystemRootAccess(ctx, watchesRootTable, systemActionInsert) && s.nativeSystemRootAccess(ctx, watchesRootTable, systemActionRead) && s.documentAllowed(ctx, systemActionInsert)
-		result := map[string]any{"head": v.Head, "captures": reports, "can_schedule": canSchedule}
+		result := map[string]any{"head": v.Head, "captures": reports, "dated_metrics": metrics, "has_older": older, "has_newer": newer, "can_schedule": canSchedule}
 		if canSchedule && c.Capture != "" {
 			state, err := s.reportSchedule(ctx, v.Document.DocumentRef, c.Capture)
 			if err != nil {
@@ -130,6 +147,17 @@ func (s *graphjinService) documentCommand(ctx context.Context, ns string, c docu
 			result["schedule"] = state
 		}
 		return result, nil
+	case "restore":
+		return s.restoreDocument(ctx, ns, v, c)
+	case "revision":
+		// Read historical structure without executing any definitions.
+		if v.Access.Role != docOwner || c.Revision <= 0 {
+			return nil, errDocumentAccess
+		}
+		v.Snapshot.Mode = "revision"
+		return v, nil
+	case "rolling":
+		return s.captureRolling(ctx, ns, v, c)
 	case "compare":
 		return s.compareDocument(ctx, ns, v, c)
 	case "frozen":
@@ -140,6 +168,16 @@ func (s *graphjinService) documentCommand(ctx context.Context, ns string, c docu
 	case "live", "change", "capture":
 		if c.Action != "live" && c.Revision <= 0 {
 			return nil, errDocumentConflict
+		}
+		if c.Action == "capture" && c.Capture != "" {
+			if v.Access.Role != docOwner || c.Inputs != nil || c.Period != nil {
+				return nil, errDocumentAccess
+			}
+			saved, err := s.openCapture(ctx, v, c.Capture)
+			if err != nil {
+				return nil, err
+			}
+			c.Period, c.Inputs = saved.Snapshot.Period, saved.Snapshot.Inputs
 		}
 		live, err := s.executeDocument(ctx, ns, v.Document, c, v.Access.Grant)
 		if err != nil {
@@ -186,7 +224,7 @@ func (s1 *HttpService) AgentDocuments(ah auth.HandlerFunc, ns *string) http.Hand
 				fail(400, "Invalid document request")
 				return
 			}
-			if (cmd.Action == "cursor" || cmd.Action == "collaborate" || cmd.Action == "submit" || cmd.Action == "edit" || cmd.Sharing != nil) && !consoleSameOrigin(r) {
+			if (cmd.Action == "cursor" || cmd.Action == "collaborate" || cmd.Action == "submit" || cmd.Action == "rolling" || cmd.Action == "restore" || cmd.Action == "edit" || cmd.Sharing != nil) && !consoleSameOrigin(r) {
 				fail(403, errDocumentAccess.Error())
 				return
 			}

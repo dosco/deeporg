@@ -32,7 +32,7 @@ func runDocumentTrial(ctx context.Context, c documentCase, cfg Config, repeat, p
 	d, s, err := DraftDocument(ctx, cfg, c.goal)
 	r.Stats = s
 	r.MS = time.Since(start).Milliseconds()
-	if err == nil && c.group == "sheets" {
+	if err == nil && (c.group == "sheets" || c.group == "rolling" && slices.ContainsFunc(d.Blocks, func(b DocumentBlock) bool { return b.Sheet != nil })) {
 		err = c.checkCalculatedSheets(ctx, d)
 	} else if err == nil {
 		err = c.check(d)
@@ -160,6 +160,7 @@ func TestLiveDocumentPaired(t *testing.T) {
 	}
 	for _, a := range arms {
 		conversation := map[string][]documentTrial{}
+		var rolling, rollingCreates, rollingEdits []documentTrial
 		var realtime, realtimeCreates, realtimeEdits, realtimeEligible []documentTrial
 		var collab, collabCreates, collabEdits, collabEligible []documentTrial
 		var forms, formCreates, formEdits, formEligible []documentTrial
@@ -173,6 +174,13 @@ func TestLiveDocumentPaired(t *testing.T) {
 				eligible = append(eligible, r)
 			}
 			switch r.Group {
+			case "rolling":
+				rolling = append(rolling, r)
+				if r.Eligible {
+					rollingEdits = append(rollingEdits, r)
+				} else {
+					rollingCreates = append(rollingCreates, r)
+				}
 			case "conversation":
 				kind := conversationKinds[r.Case]
 				conversation[kind] = append(conversation[kind], r)
@@ -237,6 +245,9 @@ func TestLiveDocumentPaired(t *testing.T) {
 		reportDocumentTrials(t, "complex-edit", edit)
 		reportDocumentTrials(t, "controls", controls)
 		reportDocumentTrials(t, "controls-eligible", filteredEdits)
+		reportDocumentTrials(t, "rolling", rolling)
+		reportDocumentTrials(t, "rolling-create", rollingCreates)
+		reportDocumentTrials(t, "rolling-edit", rollingEdits)
 		reportDocumentTrials(t, "sheets", sheets)
 		reportDocumentTrials(t, "sheets-create", sheetCreates)
 		reportDocumentTrials(t, "sheets-edit", sheetEdits)

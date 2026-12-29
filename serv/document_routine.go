@@ -5,13 +5,14 @@ import (
 	"encoding/json"
 	"errors"
 	"strings"
+	"time"
 
 	gjagent "github.com/dosco/graphjin/agent/v4"
 	"github.com/dosco/graphjin/core/v4"
 )
 
 // Only references leave the document store. The reviewed capture supplies
-// the dates and control inputs, never the results for a subsequent run.
+// the control inputs and, for a fixed run, the dates.
 type scheduledDocumentReport struct {
 	gjagent.DocumentRef
 	Expected   string            `json:"expected,omitempty"`
@@ -19,6 +20,7 @@ type scheduledDocumentReport struct {
 	Grants     map[string]string `json:"recipient_grants,omitempty"`
 	Capture    string            `json:"capture"`
 	Rule       *reportRule       `json:"rule,omitempty"`
+	Rolling    string            `json:"rolling,omitempty"`
 }
 
 func parseScheduledDocumentReport(raw string) (*scheduledDocumentReport, error) {
@@ -56,6 +58,17 @@ func (s *graphjinService) scheduledDocument(ctx context.Context, report schedule
 	if report.Rule != nil && !report.Rule.valid(v.Document) {
 		return documentView{}, errDocumentAccess
 	}
+	if report.Rolling != "" {
+		if !completedPeriod(report.Rolling) || v.Document.Period == nil {
+			return documentView{}, errDocumentAccess
+		}
+		if report.Rule != nil {
+			b, _ := reportBlock(v.Document, report.Rule.Metric)
+			if !datedSource(v.Document, b.Source) {
+				return documentView{}, errDocumentAccess
+			}
+		}
+	}
 	return s.openCapture(ctx, v, report.Capture)
 }
 
@@ -84,7 +97,7 @@ func (r documentReportRunner) current(ctx context.Context) (map[string]any, bool
 		core.SourceAccessStillCurrent(ctx)
 }
 
-func (r documentReportRunner) Run(ctx context.Context, _ gjagent.Request) (gjagent.Response, error) {
+func (r documentReportRunner) Run(ctx context.Context, req gjagent.Request) (gjagent.Response, error) {
 	var empty gjagent.Response
 	row, ok := r.current(ctx)
 	if !ok {
@@ -99,16 +112,25 @@ func (r documentReportRunner) Run(ctx context.Context, _ gjagent.Request) (gjage
 	}
 	// A replica can take over after the report committed but before the
 	// thread checkpoint. The same event always points to the same capture.
-	id := r.captureID()
-	target := v
-	target.Snapshot = documentSnapshot{}
-	if _, err := r.s.openCapture(ctx, target, id); err == nil {
+	baseline, id := r.captureIDs()
+	if _, err := r.s.openCapture(ctx, v, id); err == nil {
 		return reportReceipt(r.report.DocumentRef, id), r.deliverCopies(ctx, v)
 	} else if !errors.Is(err, errDocumentAccess) {
 		return empty, err
 	}
 	ns := r.s.reviewNamespace(ctx)
-	live, err := r.s.executeDocument(ctx, ns, v.Document, documentCommand{Action: "capture", Period: v.Snapshot.Period, Inputs: v.Snapshot.Inputs}, v.Access.Grant)
+	template := v
+	var live documentView
+	if r.report.Rolling != "" {
+		schedule := mapFromAny(mapFromAny(parseJSONValue(r.event.EvidenceJSON))["schedule"])
+		due, e := time.Parse(time.RFC3339Nano, stringMapValue(schedule, "scheduled_for"))
+		if e != nil || req.Operating == nil || !due.Equal(req.Operating.AsOf) || req.Operating.Reporting.Zone != stringMapValue(schedule, "timezone") {
+			return empty, errDocumentRead
+		}
+		v, live, err = r.s.rollingReport(ctx, ns, v, req.Operating, r.report.Rolling, baseline)
+	} else {
+		live, err = r.s.executeDocument(ctx, ns, v.Document, documentCommand{Action: "capture", Period: v.Snapshot.Period, Inputs: v.Snapshot.Inputs}, v.Access.Grant)
+	}
 	if err != nil {
 		return empty, errDocumentRead
 	}
@@ -132,12 +154,7 @@ func (r documentReportRunner) Run(ctx context.Context, _ gjagent.Request) (gjage
 		if _, ok := r.current(ctx); !ok {
 			return "", errDocumentAccess
 		}
-		access, head, err := r.s.documentAccessFor(ctx, ns, v.Document.ID)
-		if err != nil || head != v.Head || access.Role != docOwner {
-			return "", errDocumentAccess
-		}
-		live.Access = access
-		_, err = r.s.storeDocumentCapture(ctx, live, id)
+		_, err := r.s.commitReport(ctx, ns, v, live, id)
 		return id, err
 	})
 	if err != nil {
@@ -145,5 +162,5 @@ func (r documentReportRunner) Run(ctx context.Context, _ gjagent.Request) (gjage
 	}
 	done := reportReceipt(r.report.DocumentRef, id)
 	done.Usage = usage
-	return done, r.deliverCopies(ctx, v)
+	return done, r.deliverCopies(ctx, template)
 }

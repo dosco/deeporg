@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"time"
 
 	gjagent "github.com/dosco/graphjin/agent/v4"
@@ -302,7 +303,12 @@ func (s *graphjinService) storeDocumentCapture(ctx context.Context, v documentVi
 	if err != nil {
 		return documentView{}, err
 	}
-	err = s.insertStoreRow(ctx, "document_captures", map[string]any{"id": v.Capture, "document_id": v.Document.ID, "revision": v.Document.Revision, "snapshot": string(body)})
+	// A transaction timestamp can be identical for both periods. Use the
+	// store's fixed-width UTC format so rapid saves sort chronologically.
+	err = s.insertStoreRow(ctx, "document_captures", map[string]any{
+		"id": v.Capture, "document_id": v.Document.ID, "revision": v.Document.Revision,
+		"snapshot": string(body), "created_at": formatWorkflowTime(time.Now()),
+	})
 	return v, err
 }
 
@@ -311,6 +317,8 @@ func (s *graphjinService) openCapture(ctx context.Context, v documentView, id st
 	if err != nil {
 		return documentView{}, err
 	}
+	// Never merge omitted metadata, controls or rows from a previous view.
+	v.Snapshot = documentSnapshot{}
 	if len(rows) != 1 || json.Unmarshal([]byte(stringMapValue(rows[0], "snapshot")), &v.Snapshot) != nil || v.Snapshot.Digest != v.Snapshot.digest(v.Document) {
 		return documentView{}, errDocumentAccess
 	}
@@ -319,6 +327,43 @@ func (s *graphjinService) openCapture(ctx context.Context, v documentView, id st
 		v.Document.Definitions = nil
 		v.Snapshot.Digest = ""
 		v.Snapshot.Review = nil
+		v.Snapshot.Window = nil
 	}
 	return v, nil
+}
+
+const documentHistorySize = 100
+
+// The owner has already opened this document. Resolve each anchor by primary
+// key within it. Seek on the existing document/time index, breaking timestamp
+// ties by ID. No snapshots, counts or growing offsets enter the timeline.
+func (s *graphjinService) documentHistoryPage(ctx context.Context, id, before, after string) ([]map[string]any, bool, bool, error) {
+	q := s.storeQuery("document_captures", "id revision created_at").Where(gql.Eq("document_id", id))
+	order := gql.Desc
+	if before != "" || after != "" {
+		anchor := before
+		cmp, bound := gql.Lt, gql.Lte
+		if after != "" {
+			anchor, order, cmp, bound = after, gql.Asc, gql.Gt, gql.Gte
+		}
+		row, err := s.internalStoreRows(ctx, q.Where(gql.Eq("id", anchor)).Limit(1))
+		if err != nil || len(row) != 1 {
+			return nil, false, false, errDocumentAccess
+		}
+		stamp := stringMapValue(row[0], "created_at")
+		q = q.Where(bound("created_at", stamp), gql.Or(cmp("created_at", stamp), cmp("id", anchor)))
+	}
+	rows, err := s.internalStoreRows(ctx, q.OrderBy(order("created_at"), order("id")).Limit(documentHistorySize+1))
+	if err != nil {
+		return nil, false, false, err
+	}
+	more := len(rows) > documentHistorySize
+	if more {
+		rows = rows[:documentHistorySize]
+	}
+	if after != "" {
+		slices.Reverse(rows)
+		return rows, true, more, nil
+	}
+	return rows, more, before != "", nil
 }

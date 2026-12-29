@@ -7,12 +7,13 @@ import { GraphQLBlock } from "@/components/graphql/GraphQLBlock";
 import { scheduleDocumentReport, weekDays } from "../services/mission";
 import { requestDocument, watchDocument } from "../services/agent";
 import { LiveStatus, LiveNote, useLiveDocument } from "./DocumentLive";
-import { DocumentComparison, OtherReport, ReportReview } from "./DocumentComparison";
+import { completedPeriods, DocumentComparison, OtherReport, ReportReview } from "./DocumentComparison";
 import { DocumentSharing, accessLabel } from "./DocumentSharing";
 import { SelectNoteText } from "./DocumentSelection";
 import { DocumentAction, DocumentTable } from "./DocumentActions";
 import { AnswerDisplay, DisplayTable, chartPlan } from "./AnswerDisplay";
 
+const DocumentHistory = React.lazy(() => import("./DocumentHistory"));
 const Spreadsheet = React.lazy(() => import("./Spreadsheet"));
 const fieldStyle = "rounded-md border border-border bg-background px-2 py-1.5 text-sm";
 const stamp = (value) => new Date(value).toLocaleString();
@@ -152,7 +153,9 @@ export function DocumentSheet({ target, onClose, onSelect, writable }) {
   const [list, setList] = React.useState([]);
   const [view, setView] = React.useState(null);
   const [comparison, setComparison] = React.useState(null);
-  const [reports, setReports] = React.useState([]);
+  const [replaying, setReplaying] = React.useState(false);
+  const [reportPage, setReportPage] = React.useState({});
+  const reports = reportPage.captures || [];
   const [period, setPeriod] = React.useState(null);
   const [inputs, setInputs] = React.useState();
   const [patches, setPatches] = React.useState({});
@@ -173,7 +176,8 @@ export function DocumentSheet({ target, onClose, onSelect, writable }) {
     setView(null);
     setComparison(null);
     setList([]);
-    setReports([]);
+    setReportPage({});
+    setReplaying(false);
     setPatches({});
     setEditing(null);
     setInputs(undefined);
@@ -187,12 +191,13 @@ export function DocumentSheet({ target, onClose, onSelect, writable }) {
     active.current = controller;
     const { signal } = controller;
     setComparison(null);
+    setReplaying(false);
     setPending(command?.action || "list");
     setError("");
     try {
       let response = await requestDocument(command, signal);
       if (signal.aborted) return;
-      if (command?.action === "edit") {
+      if (command?.action === "edit" || command?.action === "restore") {
         // The revision has committed. Do not resubmit if reloading fails.
         setPatches({});
         setEditing(null);
@@ -212,14 +217,14 @@ export function DocumentSheet({ target, onClose, onSelect, writable }) {
       } else {
         // A peer can commit between a successful read or save and history.
         // Keep following the room unless this tab chose an older revision.
-        const keepFollowing = prev => command.action === "edit" || !command.revision ||
+        const keepFollowing = prev => command.action === "edit" || command.action === "restore" || !command.revision ||
           (prev?.access?.collaborative && prev.document.id === command.id &&
             prev.document.revision === command.revision && (prev.following || prev.head === command.revision));
         if (command.action !== "change") {
           const history = await requestDocument({ action: "history", id: response.document.id, revision: response.document.revision, capture: response.capture }, signal);
           if (signal.aborted) return;
-          setReports(history.captures || []);
-          setView(prev => ({ ...response, head: history.head, canSchedule: history.can_schedule, schedule: history.schedule, following: keepFollowing(prev) }));
+          setReportPage(history);
+          setView(prev => ({ ...response, head: history.head, canSchedule: history.can_schedule, schedule: history.schedule, datedMetrics: history.dated_metrics || [], following: keepFollowing(prev) }));
         } else {
           setView(prev => ({ ...response, following: keepFollowing(prev) }));
         }
@@ -233,7 +238,9 @@ export function DocumentSheet({ target, onClose, onSelect, writable }) {
     } catch (e) {
       if (signal.aborted) return;
       clearAccess(e);
-      if (command?.action === "edit" && e.status === 409) {
+      if (command?.action === "restore" && e.status===409) {
+        setError("Someone changed the document. Open the latest revision before restoring.");
+      } else if (command?.action === "edit" && e.status === 409) {
         setError(e.message + " Your draft is still here. Copy any changes you want to keep before opening the latest revision.");
         try {
           const status = await requestDocument({action:"status", id:command.id, revision:command.revision}, signal);
@@ -277,7 +284,7 @@ export function DocumentSheet({ target, onClose, onSelect, writable }) {
     try {
       let compare = comparison.reference;
       if (!compare) {
-        const saved = await requestDocument({...ref,action:"capture",period,inputs,digest:comparison.snapshot.digest},controller.signal);
+        const saved = await requestDocument({...ref,action:"capture",capture:view.capture,digest:comparison.snapshot.digest},controller.signal);
         if (controller.signal.aborted) return;
         compare = {...ref,capture:saved.capture};
       }
@@ -294,14 +301,14 @@ export function DocumentSheet({ target, onClose, onSelect, writable }) {
   const owner = role === "owner";
   const canWrite = writable && (owner || role === "editor");
   const [updateError, setUpdateError] = React.useState(false);
-  const invalid = doc && invalidInputs(doc, period, inputs);
+  const invalid = doc && !frozen && invalidInputs(doc, period, inputs);
   const applyLive = React.useCallback((next) => {
     setView({ ...next, following: true });
     setInputs(next.snapshot.inputs);
     setPeriod(next.snapshot.period);
     setComparison(null);
   }, []);
-  const live = useLiveDocument({ view, setView: applyLive, paused: busy || staged || Boolean(invalid), inputs, period, onFailure: clearAccess });
+  const live = useLiveDocument({ view:replaying ? null : view, setView: applyLive, paused: busy || staged || Boolean(invalid), inputs, period, onFailure: clearAccess });
   const dirty = staged || Boolean(live?.dirty);
   const writing = Boolean(live?.active);
   // Check version and authorization without polling business data. Never
@@ -355,7 +362,7 @@ export function DocumentSheet({ target, onClose, onSelect, writable }) {
   };
   const locked = (busy && !changing) || writing;
   const current = !busy && !frozen && doc?.revision === view?.head;
-  const follow = !frozen && doc && view.head === doc.revision && doc.blocks.some(b => b.subscribe);
+  const follow = !replaying && !frozen && doc && view.head === doc.revision && doc.blocks.some(b => b.subscribe);
   const liveKey = follow ? JSON.stringify({ ...ref, period:view.snapshot.period, inputs:view.snapshot.inputs }) : "";
   const [streamError, setStreamError] = React.useState(false);
   const [retry, setRetry] = React.useState(0);
@@ -434,6 +441,11 @@ export function DocumentSheet({ target, onClose, onSelect, writable }) {
             </button>
           )) : <p>Ask the agent to create a document in a private chat.</p>)}
           {doc && <>
+            {owner && replaying ? <React.Suspense fallback={<p role="status">Opening history…</p>}>
+              <DocumentHistory view={view} reportPage={reportPage}
+                onRestore={writable && ((revision,source)=>load({id:doc.id,action:"restore",revision,restore_revision:source}))}
+                onExit={()=>setReplaying(false)} onFailure={clearAccess} />
+            </React.Suspense> : <>
             {owner && writable && (frozen || doc.revision === view.head) &&
               <DocumentSharing key={doc.id+"-"+doc.revision+"-"+(view.capture||"")} doc={doc} capture={view.capture} disabled={busy || dirty || writing || Boolean(error)} onFailure={clearAccess}
                 onLive={() => setView(prev => prev && ({...prev, access:{...prev.access, collaborative:true}}))} />}
@@ -444,12 +456,14 @@ export function DocumentSheet({ target, onClose, onSelect, writable }) {
               <Button size="sm" variant="ghost" disabled={dirty} onClick={() => load(null)}>All documents</Button>
               <Button size="sm" variant="outline" disabled={dirty || doc.revision <= (view.access?.from_revision || 1)} onClick={() => load({ action: "live", ...ref, revision: doc.revision - 1 })}>Previous</Button>
               {doc.revision < view.head && <Button size="sm" variant="outline" disabled={dirty} onClick={() => load({ action: "live", id: doc.id })}>Latest · {view.head}</Button>}
+              {owner && <Button size="sm" variant="outline" disabled={dirty || busy} onClick={()=>setReplaying(true)}>Time travel</Button>}
               {reports.length > 0 && (
                 <select disabled={dirty} aria-label="Saved reports" className={fieldStyle} value={view.capture || ""} onChange={(e) => {
                   const report = reports.find((item) => item.id === e.target.value);
                   void load(report ? { action: "frozen", id: doc.id, capture: report.id, revision: report.revision } : { ...ref, action: "live" });
                 }}>
                   <option value="">Live results</option>
+                  {frozen && !reports.some(r=>r.id===view.capture) && <option value={view.capture}>Revision {doc.revision} · {stamp(view.snapshot.finished_at)}</option>}
                   {reports.map((item) => <option key={item.id} value={item.id}>Revision {item.revision} · {stamp(item.created_at)}</option>)}
                 </select>
               )}
@@ -469,13 +483,16 @@ export function DocumentSheet({ target, onClose, onSelect, writable }) {
                   {alternatives.map(r => <option key={r.id} value={r.id}>{stamp(r.created_at)}</option>)}
                 </select>}
             </fieldset>
-            {frozen && owner && view.snapshot.review && <ReportReview view={view} disabled={busy}
-              onOpen={() => load({...ref,action:"frozen",capture:view.snapshot.review.baseline},{reopen:{...ref,capture:view.capture}})} />}
+            {frozen && owner && (view.snapshot.review || view.snapshot.window) && <ReportReview view={view} disabled={busy}
+              onOpen={() => load({...ref,action:"frozen",capture:view.snapshot.window?.baseline || view.snapshot.review.baseline},{reopen:{...ref,capture:view.capture}})} />}
             {frozen && owner && <OtherReport key={view.capture} view={view} compare={compareReport} disabled={busy} onFailure={clearAccess} />}
             {comparison && <DocumentComparison before={view} after={comparison} disabled={busy || Boolean(error)}
               onAsk={onSelect && (comparison.capture || writable) && askChange} />}
+            {owner && writable && frozen && doc.period && doc.revision === view.head &&
+              <RollingReport key={view.capture} disabled={busy || Boolean(error)}
+                onSave={rolling=>load({...ref,action:"rolling",capture:view.capture,rolling})} />}
             {owner && writable && frozen && view.canSchedule && doc.revision === view.head &&
-              <ReportSchedule blocks={doc.blocks} key={view.capture + ":" + view.schedule?.version}
+              <ReportSchedule dated={!!doc.period} datedMetrics={view.datedMetrics} blocks={doc.blocks} key={view.capture + ":" + view.schedule?.version}
                 initial={view.schedule} plan={target.schedulePlan?.capture === view.capture ? target.schedulePlan : null} report={{...ref, capture: view.capture}} disabled={busy || Boolean(error)} onFailure={clearAccess} />}
             {follow && <div className="flex items-center gap-3 text-xs text-muted-foreground">
               {streamError ? <>Live updates stopped. <button className="underline" onClick={() => setRetry(n => n+1)}>Reconnect</button></> : "Watching for changes"}
@@ -504,6 +521,7 @@ export function DocumentSheet({ target, onClose, onSelect, writable }) {
               onApplied={!writing && current && canWrite && !dirty && !invalid && !error && refresh}
               onInput={!frozen && !locked && ((name, value) => change(period, { ...inputs, [name]: value }))} />
             {comparison && <div className="grid gap-4 border-t pt-4"><h3 className="font-semibold">{comparison.capture ? "Compared report · "+comparison.document.title : "Current data"}</h3><Results view={comparison} /></div>}
+            </>}
           </>}
         </div>
       </SheetContent>
@@ -511,8 +529,25 @@ export function DocumentSheet({ target, onClose, onSelect, writable }) {
   );
 }
 
-function ReportSchedule({ report, blocks, disabled, onFailure, initial, plan }) {
-  const metrics = blocks.filter(b => b.kind === "metric");
+function PeriodOptions() {
+  return Object.entries(completedPeriods).map(([key,title])=><option key={key} value={key}>{title}</option>);
+}
+
+function RollingReport({disabled,onSave}) {
+  const [rolling,setRolling]=React.useState("last_week");
+  return <details className="rounded-lg border p-3 text-sm">
+    <summary className="cursor-pointer font-medium">Compare completed periods</summary>
+    <p className="my-2">Save two private reports using the reporting calendar and these filters. Each period is compared with the one before it.</p>
+    <fieldset className="flex flex-wrap items-center gap-2" disabled={disabled}>
+      <select className={fieldStyle} aria-label="Completed period" value={rolling} onChange={e=>setRolling(e.target.value)}><PeriodOptions /></select>
+      <Button size="sm" onClick={()=>onSave(rolling)}>Save both periods</Button>
+    </fieldset>
+  </details>;
+}
+
+function ReportSchedule({ report, blocks, disabled, onFailure, initial, plan, dated, datedMetrics }) {
+  const [rolling,setRolling]=React.useState(initial?.rolling || "");
+  const metrics = blocks.filter(b => b.kind === "metric" && (!rolling || datedMetrics.includes(b.id)));
   const notes = blocks.filter(b => b.kind === "markdown");
   const [current, setCurrent] = React.useState(initial);
   const [confirmed, setConfirmed] = React.useState(false);
@@ -530,8 +565,10 @@ function ReportSchedule({ report, blocks, disabled, onFailure, initial, plan }) 
   const cron = proposal?.cron || initial?.cron || "0 9 * * *";
   const simple = /^(\d{1,2}) (\d{1,2}) \* \* (\*|1-5|[0-6])$/.exec(cron);
   const [custom, setCustom] = React.useState(cron);
-  const [day, setDay] = React.useState(simple?.[3] || "custom");
-  const [time, setTime] = React.useState(simple ? simple[2].padStart(2,"0")+":"+simple[1].padStart(2,"0") : "09:00");
+  const monthly = /^(\d{1,2}) (\d{1,2}) 1 \* \*$/.exec(cron);
+  const [day, setDay] = React.useState(simple?.[3] || (monthly ? "monthly" : "custom"));
+  const parts = simple || monthly;
+  const [time, setTime] = React.useState(parts ? parts[2].padStart(2,"0")+":"+parts[1].padStart(2,"0") : "09:00");
   const [zone, setZone] = React.useState(() => proposal?.timezone || initial?.timezone || Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC");
   const [saving, setSaving] = React.useState(false);
   const [message, setMessage] = React.useState("");
@@ -546,8 +583,8 @@ function ReportSchedule({ report, blocks, disabled, onFailure, initial, plan }) 
         decision:decision || undefined, investigate} : undefined;
       const members = recipients.split(/[,;\n]/).map(value => value.trim()).filter(Boolean);
       const watch = await scheduleDocumentReport({
-        ...report, rule, expected: current?.version, recipients: members.length ? members : undefined,
-      }, { cron: day === "custom" ? custom.trim() : `${minute} ${hour} * * ${day}`, timezone: zone.trim() }, action);
+        ...report, rule, rolling: rolling || undefined, expected: current?.version, recipients: members.length ? members : undefined,
+      }, { cron: day === "custom" ? custom.trim() : `${minute} ${hour} ${day==="monthly" ? "1 * *" : "* * "+day}`, timezone: zone.trim() }, action);
       if (!watch?.id) throw new Error("Could not save this schedule.");
       setConfirmed(true);
       if (current?.version) {
@@ -570,16 +607,26 @@ function ReportSchedule({ report, blocks, disabled, onFailure, initial, plan }) 
   }
   return <details open={plan ? true : undefined} className="rounded-lg border border-border p-3 text-sm">
     <summary className="cursor-pointer font-medium">Schedule this report</summary>
-    <p className="my-2">Each run saves a report using these dates and filters. If the document changes, the next run pauses the schedule. Saving again replaces this report’s schedule.</p>
+    <p className="my-2">Each run keeps these filters. {rolling ? "It saves the last two completed periods using the reporting calendar in the schedule’s time zone." : "It saves a report for the same dates."} If the document changes, the next run pauses the schedule. Saving again replaces this report’s schedule.</p>
     {stale && <p role="alert">This proposal is out of date. Reopen the report from Documents to review the current schedule.</p>}
     {current?.cron && <p className="mb-2">{current.enabled ? "Active" : "Paused"} · {current.cron} · {current.timezone}</p>}
     {proposal && <p className="mb-2 font-medium">Proposed action — {action} schedule</p>}
     <fieldset disabled={disabled || saving || stale || (initial && !current)} className="grid gap-3">
       <fieldset disabled={toggle} className="flex flex-wrap items-end gap-2">
+      {dated && <label className="grid gap-1">Reporting period
+        <select className={fieldStyle} value={rolling} onChange={e=>{
+          setRolling(e.target.value);
+          if (e.target.value && !datedMetrics.includes(metric)) setMetric("");
+        }}>
+          <option value="">Saved dates</option>
+          <PeriodOptions />
+        </select>
+      </label>}
       <label className="grid gap-1">Repeat
         <select className={fieldStyle} value={day} onChange={e => setDay(e.target.value)}>
           <option value="*">Every day</option>
           <option value="1-5">Weekdays</option>
+          <option value="monthly">First of every month</option>
           <option value="custom">Custom</option>
           {weekDays.map((name, i) => <option key={name} value={i}>Every {name}</option>)}
         </select>
@@ -596,13 +643,15 @@ function ReportSchedule({ report, blocks, disabled, onFailure, initial, plan }) 
       {metric && <>
         <label className="grid gap-1">Condition
           <select className={fieldStyle} value={operator} onChange={e=>setOperator(e.target.value)}>
-            <option value="changed">Differs from this report</option>
+            <option value="changed">{rolling ? "Differs from preceding period" : "Differs from this report"}</option>
+            <option value="decrease_pct">Down by more than (%)</option>
+            <option value="increase_pct">Up by more than (%)</option>
             <option value="below">Below</option>
             <option value="above">Above</option>
           </select>
         </label>
         {operator!=="changed" && <label className="grid gap-1">Threshold
-          <input type="number" step="any" className={fieldStyle} value={threshold} onChange={e=>setThreshold(e.target.value)}/>
+          <input type="number" step="any" min={operator.endsWith("_pct") ? 0 : undefined} className={fieldStyle} value={threshold} onChange={e=>setThreshold(e.target.value)}/>
         </label>}
         {notes.length>0 && <label className="grid gap-1">Decision to review
           <select className={fieldStyle} value={decision} onChange={e=>setDecision(e.target.value)}>
@@ -621,7 +670,7 @@ function ReportSchedule({ report, blocks, disabled, onFailure, initial, plan }) 
       </label>
       <p className="text-xs text-muted-foreground">Each teammate gets every saved report in Inbox while they have access. Your alerts and investigations stay private. Removing a teammate also closes earlier Inbox links. Leave blank to keep reports private.</p>
       </fieldset>
-      <Button type="button" className="justify-self-start" size="sm" disabled={!(day === "custom" ? custom.trim() : time) || !zone.trim() || Boolean(metric && operator!=="changed" && !threshold)} onClick={schedule}>{saving ? "Saving…" : action ? "Confirm " + action : "Save schedule"}</Button>
+      <Button type="button" className="justify-self-start" size="sm" disabled={!(day === "custom" ? custom.trim() : time) || !zone.trim() || Boolean(metric && operator!=="changed" && (!threshold || operator.endsWith("_pct") && Number(threshold)<0))} onClick={schedule}>{saving ? "Saving…" : action ? "Confirm " + action : "Save schedule"}</Button>
     </fieldset>
     {message && <p role="status" className="mt-2">{message}</p>}
     {error && <p role="alert" className="mt-2 text-destructive">{error}</p>}

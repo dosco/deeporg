@@ -13,7 +13,7 @@ import (
 )
 
 func TestScheduledDocumentReport(t *testing.T) {
-	for _, test := range []string{"fresh", "journal", "matched", "quiet", "investigate", "unavailable", "edited", "revoked", "paused", "rescheduled", "resumed", "reenrolled"} {
+	for _, test := range []string{"rolling", "fresh", "journal", "matched", "quiet", "investigate", "unavailable", "edited", "revoked", "paused", "rescheduled", "resumed", "reenrolled"} {
 		t.Run(test, func(t *testing.T) {
 			f := newShareFixture(t)
 			s := f.svc
@@ -47,6 +47,13 @@ func TestScheduledDocumentReport(t *testing.T) {
 				}
 			}
 			cron := "0 9 * * *"
+			if test == "rolling" {
+				cron = "0 9 * * 1"
+				db.SetMaxOpenConns(1)
+				report.Rolling = "last_week"
+				report.Recipients = []string{f.owner.owner()}
+				report.Rule = &reportRule{Metric: "metric", Operator: "decrease_pct", Threshold: "10", Decision: "intro"}
+			}
 			create := func(ctx context.Context) (map[string]any, error) {
 				vars, err := json.Marshal(map[string]any{"input": map[string]any{
 					"name": "monthly_orders", "schedule": map[string]any{"cron": cron, "timezone": "America/Vancouver"},
@@ -94,8 +101,17 @@ func TestScheduledDocumentReport(t *testing.T) {
 				}
 			}
 			due := time.Now().UTC().Truncate(time.Minute)
+			if test == "rolling" {
+				due = time.Date(2026, 6, 8, 16, 0, 0, 0, time.UTC)
+			}
 			setWatchNextFire(t, db, id, due)
-			if sweep, err := s.sweepWatchSchedules(t.Context(), due.Add(time.Second)); err != nil || sweep.Fired != 1 {
+			// Exercise a delayed delivery. Event retention applies to the time
+			// of the sweep, while the windows must follow the intended tick.
+			fired := time.Now().UTC()
+			if fired.Before(due) {
+				fired = due
+			}
+			if sweep, err := s.sweepWatchSchedules(t.Context(), fired.Add(time.Second)); err != nil || sweep.Fired != 1 {
 				t.Fatal(sweep, err)
 			}
 			eventID, _ := watchScheduleEventID(id, due)
@@ -105,6 +121,8 @@ func TestScheduledDocumentReport(t *testing.T) {
 			}
 			d := s.workspaceDirectory
 			switch test {
+			case "rolling":
+				_, err = db.Exec(`INSERT INTO orders (id,status,updated_at) VALUES (1,'held','2026-05-25'),(2,'open','2026-05-31'),(3,'open','2026-06-01'),(4,'open','2026-06-08')`)
 			case "edited":
 				_, err = s.documentCommand(ctx, "", documentCommand{Action: "edit", DocumentRef: ref, Patch: &gjagent.DocumentPatch{Title: "New orders"}})
 			case "revoked":
@@ -134,7 +152,7 @@ func TestScheduledDocumentReport(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if test == "journal" || test == "investigate" {
+			if test == "journal" || test == "investigate" || test == "rolling" {
 				// Drive the already-claimed job locally, with the durable thread
 				// path enabled but no Redis worker or model.
 				s.dispatch = &taskDispatch{background: &taskqueue.Queue{}}
@@ -167,8 +185,12 @@ func TestScheduledDocumentReport(t *testing.T) {
 				}
 				return
 			}
+			expectedCaptures := 2
+			if test == "rolling" {
+				expectedCaptures++
+			}
 			messages, err := s.threadMessages(ctx, stringMapValue(row, "routine_thread_id"))
-			if err != nil || len(messages) != 2 || count() != 2 {
+			if err != nil || len(messages) != 2 || count() != expectedCaptures {
 				stored, _ := s.internalWatchEventStoreRow(ctx, eventID)
 				t.Fatalf("messages %v, event %v, err %v", messages, stored, err)
 			}
@@ -185,7 +207,28 @@ func TestScheduledDocumentReport(t *testing.T) {
 			}
 			if report.Rule != nil {
 				review := result.(documentView).Snapshot.Review
-				if review == nil || review.Baseline != pin.Capture || review.Change.Delta != "1" || review.Rule.Decision != "intro" {
+				baseline, delta := pin.Capture, "1"
+				if test == "rolling" {
+					w := result.(documentView).Snapshot.Window
+					if w == nil || w.Zone != "America/Vancouver" || !w.AsOf.Equal(due) || w.Previous.From != "2026-05-25" || w.Baseline == pin.Capture || review == nil || review.Change.Percent != "-50" {
+						t.Fatal(w, review)
+					}
+					baseline, delta = w.Baseline, "-1"
+					// The Inbox link opens only the current period. The comparison
+					// window and the owner's threshold stay private.
+					report = *watchDocumentReport(event)
+					viewer := f.scoped(t, f.manager)
+					key := documentNoticeKey(eventID, report.Grants[f.owner.owner()])
+					n, err := s.notificationForOwner(viewer, notificationID(f.owner.owner(), f.owner.account(), key), f.owner.owner(), f.owner.account())
+					if err != nil {
+						t.Fatal(err)
+					}
+					shared, err := s.openScheduledDocument(viewer, n)
+					if err != nil || shared.Capture != capture || shared.Snapshot.Window != nil || shared.Snapshot.Review != nil {
+						t.Fatal("wrong rolling delivery", shared.Capture, err)
+					}
+				}
+				if review == nil || review.Baseline != baseline || review.Change.Delta != delta || review.Rule.Decision != "intro" {
 					t.Fatalf("review %+v", review)
 				}
 				notes, err := s.listNotifications(ctx, true, 0, "")
@@ -206,8 +249,39 @@ func TestScheduledDocumentReport(t *testing.T) {
 			// Simulate another replica recovering between capture and acknowledgement.
 			retry := documentReportRunner{s, watchRuntimeDefinition{ID: id}, watchDeliveryEventFromRow(event), report}
 			calls := len(model.requests)
-			if replay, err := retry.Run(ctx, gjagent.Request{}); err != nil || count() != 2 || calls != len(model.requests) || s.quietReport(ctx, &report, replay) != (test == "quiet") {
+			if replay, err := retry.Run(ctx, gjagent.Request{}); err != nil || count() != expectedCaptures || calls != len(model.requests) || s.quietReport(ctx, &report, replay) != (test == "quiet") {
 				t.Fatal("duplicate capture", err)
+			}
+			if test == "rolling" {
+				// Fire the following Monday on the same watch and thread. The
+				// last report is still accurate, so only one new snapshot is due.
+				s.dispatch = nil
+				next := due.AddDate(0, 0, 7)
+				setWatchNextFire(t, db, id, next)
+				if sweep, err := s.sweepWatchSchedules(t.Context(), fired.AddDate(0, 0, 7).Add(time.Second)); err != nil || sweep.Fired != 1 {
+					t.Fatal(sweep, err)
+				}
+				nextID, _ := watchScheduleEventID(id, next)
+				row2, err := s.internalWatchEventStoreRow(ctx, nextID)
+				if err != nil || row2 == nil {
+					t.Fatal(err)
+				}
+				s.dispatch = &taskDispatch{background: &taskqueue.Queue{}}
+				if err = s.processWatchDeliveryRow(t.Context(), row2); err != nil {
+					t.Fatal(err)
+				}
+				thread, err := s.threadMessages(ctx, stringMapValue(row, "routine_thread_id"))
+				var reply gjagent.Response
+				if err != nil || len(thread) != 4 || json.Unmarshal([]byte(jsonMapString(thread[3], "response")), &reply) != nil || reply.Document == nil || *reply.Document != ref {
+					t.Fatal("lost scheduled document", err, len(thread))
+				}
+				saved, err := s.openCapture(ctx, pin, stringMapValue(mapFromAny(reply.Evidence), "document_capture"))
+				if err != nil || saved.Snapshot.Window == nil || saved.Snapshot.Window.Baseline != capture || saved.Snapshot.Period.From != "2026-06-08" || count() != 4 || len(model.requests) != 0 {
+					t.Fatal("did not append one report", err, saved.Snapshot.Window, count(), len(model.requests))
+				}
+				if docs, err := s.listDocuments(ctx, ""); err != nil || len(docs) != 1 || docs[0].DocumentRef != ref {
+					t.Fatal(docs, err)
+				}
 			}
 		})
 	}

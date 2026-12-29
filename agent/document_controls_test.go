@@ -35,6 +35,17 @@ func TestDocumentControlBindings(t *testing.T) {
 	if err != nil || vars["from"] != period.From || vars["to"] != period.To || len(vars) != 6 {
 		t.Fatal(vars, err)
 	}
+	quarter := &DocumentPeriod{From: "2026-02-01", To: "2026-05-01"}
+	if _, err := bound.Resolve(quarter, values); err == nil {
+		t.Fatal("quarter passed manual date limit")
+	}
+	if _, err := bound.ResolveReport(quarter, values); err != nil {
+		t.Fatal(err)
+	}
+	quarter.From = "2026-02-02"
+	if _, err := bound.ResolveReport(quarter, values); err == nil {
+		t.Fatal("partial quarter passed calendar validation")
+	}
 	if d.Blocks[0].Control.Default != "new" {
 		t.Fatal("mutated revision")
 	}

@@ -269,7 +269,7 @@ it("freezes the exact current results before asking about a change and reopens b
   const first=render(<DocumentSheet target={{...target,capture:"report"}} onClose={vi.fn()} onSelect={select} writable />);
   await user.click(await screen.findByText("Compare with current data"));
   await user.click(await screen.findByText("Save comparison and ask"));
-  expect(commands.at(-1)).toEqual({action:"capture",...target,period,digest:"reviewed"});
+  expect(commands.at(-1)).toEqual({action:"capture",...target,capture:"report",digest:"reviewed"});
   const selection={...target,capture:"report",compare:{...target,capture:"next"},block:"amount"};
   expect(select).toHaveBeenCalledWith(selection,"Southwest sales · Sales");
   first.unmount();
@@ -348,6 +348,150 @@ it("opens the baseline and its scheduled outcome together",async()=>{
   expect(commands.at(-1)).toEqual({action:"compare",...target,capture:"baseline",compare:{...target,capture:"report"}});
 });
 
+it("saves a rolling comparison and asks about its two frozen periods", async()=>{
+  const user=userEvent.setup(), commands=[], select=vi.fn();
+  const previous={from:"2026-04-01",to:"2026-05-01"};
+  vi.stubGlobal("fetch",vi.fn(async (_,options)=>{
+    const cmd=JSON.parse(options.body);
+    commands.push(cmd);
+    if (cmd.action==="history") return Response.json({head:2,captures:[]});
+    const data=view(cmd.capture==="base"?500:450,true);
+    data.document={...doc,period};
+    if (cmd.capture==="base" && cmd.action==="frozen") {
+      data.snapshot.period=previous;
+      data.capture="base";
+    }
+    if (cmd.action==="rolling" || cmd.action==="compare") {
+      data.snapshot.window={rolling:"last_month",zone:"America/Vancouver",previous,baseline:"base"};
+      data.capture="new";
+      data.changes=[{block:"amount",kind:"metric",title:"Sales",before:"500",after:"450",delta:"-50",percent:"-10",changed:true}];
+    }
+    return Response.json(data);
+  }));
+  render(<DocumentSheet target={{...target,capture:"report"}} writable onClose={vi.fn()} onSelect={select}/>);
+  await user.click(await screen.findByText("Compare completed periods"));
+  await user.selectOptions(screen.getByLabelText("Completed period"),"last_month");
+  await user.click(screen.getByText("Save both periods"));
+  expect(commands).toContainEqual({...target,action:"rolling",capture:"report",rolling:"last_month"});
+  await user.click(await screen.findByText("Compare with preceding period"));
+  expect(await screen.findByText("500 → 450 (-50) · -10%")).toBeInTheDocument();
+  await user.click(screen.getByText("Ask about change"));
+  expect(select.mock.calls[0][0]).toEqual({...target,capture:"base",block:"amount",compare:{...target,capture:"new"}});
+  expect(commands.every(c=>["frozen","rolling","history","compare"].includes(c.action))).toBe(true);
+});
+
+it("uses only date-bound metrics for rolling schedules and validates strict percentages",async()=>{
+  const user=userEvent.setup();
+  let input;
+  vi.stubGlobal("fetch",vi.fn(async (_,options)=>{
+    const cmd=JSON.parse(options.body);
+    if (cmd.action==="history") return Response.json({head:2,can_schedule:true,dated_metrics:["amount"],captures:[]});
+    if (cmd.action==="frozen") {
+      const data=view(499,true);
+      data.document={...doc,period,blocks:[...doc.blocks,{...doc.blocks[1],id:"static",title:"Lifetime sales"}]};
+      return Response.json(data);
+    }
+    input=cmd.variables.input;
+    return Response.json({data:{gj_watch:{id:"w"}}});
+  }));
+  render(<DocumentSheet target={{...target,capture:"report"}} writable onClose={vi.fn()}/>);
+  await user.click(await screen.findByText("Schedule this report"));
+  await user.selectOptions(screen.getByLabelText("Reporting period"),"last_fiscal_quarter");
+  await user.selectOptions(screen.getByLabelText("Repeat"),"monthly");
+  expect(screen.getByLabelText("Notify me").options.length).toBe(2);
+  await user.selectOptions(screen.getByLabelText("Notify me"),"amount");
+  await user.selectOptions(screen.getByLabelText("Condition"),"decrease_pct");
+  fireEvent.change(screen.getByLabelText("Threshold"),{target:{value:"-2"}});
+  expect(screen.getByText("Save schedule")).toBeDisabled();
+  fireEvent.change(screen.getByLabelText("Threshold"),{target:{value:"10.25"}});
+  await user.click(screen.getByText("Save schedule"));
+  await screen.findByText(/Schedule saved/);
+  expect(input.schedule.cron).toBe("0 9 1 * *");
+  expect(input.delivery_json.report).toEqual({...target,capture:"report",rolling:"last_fiscal_quarter",rule:{metric:"amount",operator:"decrease_pct",threshold:"10.25",investigate:false}});
+});
+
+it("steps through edits, pins a report and traces stored formula values without refreshing the business data",async()=>{
+  const user=userEvent.setup(), commands=[];
+  vi.stubGlobal("fetch",vi.fn(async (_,options)=>{
+    const cmd=JSON.parse(options.body);
+    commands.push(cmd);
+    if (cmd.action==="history") return Response.json({head:2,captures:[
+      {id:"late",revision:2,created_at:"2026-05-24T18:22:30Z"},{id:"early",revision:1,created_at:"2026-05-17T18:22:30Z"},
+    ]});
+    const late=cmd.revision===2;
+    const sheet={id:"trend",title:"Projection",kind:"spreadsheet",source:"total",
+      sheet:{ranges:{Sales:"amount"},cells:{A1:"=SUM(Sales)",B1:late?"=A1*2":"=A1+1"}}};
+    const document={...doc,revision:cmd.revision,blocks:[sheet]};
+    if (cmd.action==="revision") return Response.json({document,head:2,snapshot:{mode:"revision"}});
+    const data=view(123,true);
+    data.document=document;
+    data.capture=cmd.capture;
+    data.snapshot.sheets={trend:{values:{A1:late?25:20,B1:late?50:21}}};
+    return Response.json(data);
+  }));
+  render(<DocumentSheet target={{...target,capture:"late"}} writable onClose={vi.fn()}/>);
+  await user.click(await screen.findByText("Time travel"));
+  await user.selectOptions(await screen.findByLabelText("Watch cell"),"B1");
+  expect(screen.getByText("Recorded value · 50")).toBeInTheDocument();
+  await user.click(screen.getByText("Pin this report"));
+  await user.click(screen.getByText("Earlier"));
+  await screen.findByText("Recorded value · 21");
+  expect(screen.getByText("Recorded value · 50")).toBeInTheDocument();
+  await user.click(screen.getByText("A1 · 20"));
+  expect(screen.getAllByText("Source column · amount")).toHaveLength(2);
+  expect(screen.getByText("Recorded value · 20")).toBeInTheDocument();
+  await user.click(screen.getByText("Revisions"));
+  await screen.findByText("Pin this revision");
+  expect(screen.queryByText(/Recorded value/)).toBeNull();
+  await user.click(screen.getByText("Later"));
+  await user.selectOptions(await screen.findByLabelText("Watch cell"),"B1");
+  expect(await screen.findByText("B1 · =A1+1")).toBeInTheDocument();
+  expect(screen.getByText("B1 · =A1*2")).toBeInTheDocument();
+  expect(screen.queryByText("Refresh")).toBeNull();
+  await user.click(screen.getByText("Return to document"));
+  await screen.findByText("Compare with current data");
+  expect(commands.map(c=>c.action)).toEqual(["frozen","history","frozen","revision","revision"]);
+});
+
+it("clears the whole history inspector on loss of access",async()=>{
+  const user=userEvent.setup();
+  vi.stubGlobal("fetch",vi.fn(async (_,options)=>{
+    const cmd=JSON.parse(options.body);
+    if (cmd.action==="history") return Response.json({head:2,captures:[]});
+    if (cmd.action==="revision") return Response.json({error:"Unavailable"},{status:404});
+    return Response.json(view(499));
+  }));
+  render(<DocumentSheet target={target} onClose={vi.fn()}/>);
+  await user.click(await screen.findByText("Time travel"));
+  await user.click(await screen.findByText("Earlier"));
+  expect(await screen.findByRole("alert")).toHaveTextContent("Document unavailable");
+  expect(screen.queryByText(doc.title)).toBeNull();
+  expect(screen.queryByText("Time travel")).toBeNull();
+});
+
+it("requires explicit restore and supplies the expected head without sending old data",async()=>{
+  const user=userEvent.setup(), commands=[];
+  vi.stubGlobal("fetch",vi.fn(async (_,options)=>{
+    const cmd=JSON.parse(options.body);
+    commands.push(cmd);
+    if (cmd.action==="history") return Response.json({head:cmd.revision,captures:[]});
+    if (cmd.action==="revision") return Response.json({head:2,document:{...doc,title:"Original",revision:1},snapshot:{mode:"revision"}});
+    if (cmd.action==="restore") return Response.json({...view(900),head:3,document:{...doc,title:"Original",revision:3}});
+    return Response.json(view(499));
+  }));
+  render(<DocumentSheet target={target} writable onClose={vi.fn()}/>);
+  await user.click(await screen.findByText("Time travel"));
+  await user.click(await screen.findByText("Earlier"));
+  await user.click(await screen.findByText("Restore as new revision"));
+  await user.click(screen.getByText("Cancel"));
+  expect(commands.map(c=>c.action)).toEqual(["live","history","revision"]);
+  await user.click(screen.getByText("Restore as new revision"));
+  await user.click(screen.getByText("Create revision 3"));
+  await screen.findByText("900");
+  expect(commands.at(-2)).toEqual({...target,action:"restore",restore_revision:1});
+  expect(commands.at(-1)).toEqual({action:"history",id:target.id,revision:3});
+});
+
 it("reviews the proposed cadence with the existing alert and handles new recipients", async () => {
   const user = userEvent.setup();
   const plan = {...target,capture:"report",version:"v1",action:"change",cron:"15 10 * * 1-5",timezone:"America/Vancouver"};
@@ -355,8 +499,8 @@ it("reviews the proposed cadence with the existing alert and handles new recipie
   let input;
   vi.stubGlobal("fetch", vi.fn(async (_, opts) => {
     const cmd = JSON.parse(opts.body);
-    if (cmd.action === "history") return Response.json({head:2,can_schedule:true,schedule:{
-      version:input ? "v2" : "v1",cron:"0 9 * * 1",timezone:"UTC",enabled:true,recipients:["9007199254740993"],rule,
+    if (cmd.action === "history") return Response.json({head:2,can_schedule:true,dated_metrics:["amount"],schedule:{
+      rolling:"last_week",version:input ? "v2" : "v1",cron:"0 9 * * 1",timezone:"UTC",enabled:true,recipients:["9007199254740993"],rule,
     }});
     if (cmd.action === "frozen") return Response.json(view(499,true));
     input = cmd.variables.input;
@@ -372,7 +516,7 @@ it("reviews the proposed cadence with the existing alert and handles new recipie
   await user.click(button);
   expect(await screen.findByText(/Schedule saved/)).toBeInTheDocument();
   expect(input.schedule).toEqual({cron:plan.cron,timezone:plan.timezone});
-  expect(input.delivery_json.report).toEqual({...target,capture:"report",expected:"v1",recipients:["9007199254740993","person@example.com"],rule});
+  expect(input.delivery_json.report).toEqual({...target,capture:"report",expected:"v1",rolling:"last_week",recipients:["9007199254740993","person@example.com"],rule});
 });
 
 it("blocks a stale pause proposal", async () => {
@@ -382,4 +526,33 @@ it("blocks a stale pause proposal", async () => {
   render(<DocumentSheet target={{...plan,schedulePlan:plan}} onClose={vi.fn()} writable/>);
   expect(await screen.findByText(/proposal is out of date/)).toBeVisible();
   expect(screen.getByText("Save schedule")).toBeDisabled();
+});
+
+it("seeks across history pages while keeping a pinned report and a bounded menu",async()=>{
+  const user=userEvent.setup(), commands=[];
+  vi.stubGlobal("fetch",vi.fn(async (_,options)=>{
+    const cmd=JSON.parse(options.body);
+    commands.push(cmd);
+    if (cmd.action==="history") {
+      const older=!!cmd.before_capture;
+      const ids=older ? ["b","a"] : ["d","c"];
+      return Response.json({head:2,has_older:!older,has_newer:older,captures:ids.map(id=>({id,revision:2,created_at:"2026-06-01T06:00:00Z"}))});
+    }
+    return Response.json({...view({a:10,b:20,c:30,d:40}[cmd.capture],true),capture:cmd.capture});
+  }));
+  render(<DocumentSheet target={{...target,capture:"d"}} onClose={vi.fn()}/>);
+  await user.click(await screen.findByText("Time travel"));
+  await user.selectOptions(await screen.findByLabelText("Watch block"),"amount");
+  await user.click(screen.getByText("Pin this report"));
+  await user.click(screen.getByText("Older reports"));
+  await screen.findByText("20");
+  expect(screen.getByText("40")).toBeInTheDocument();
+  expect(screen.getByLabelText("Report in history").options.length).toBe(2);
+  await user.click(screen.getByText("Later"));
+  await screen.findByText("30");
+  expect(screen.getByText("40")).toBeInTheDocument();
+  expect(commands.filter(c=>c.action==="history")).toEqual([
+    {...target,action:"history",capture:"d"},{...target,action:"history",before_capture:"c"},{...target,action:"history",after_capture:"b"},
+  ]);
+  expect(commands.every(c=>["history","frozen"].includes(c.action))).toBe(true);
 });

@@ -72,7 +72,10 @@ func (r leadNamesRuntime) UsageInstructions() string {
 // control before the lead finishes, so a report can use the resolved bounds
 // in its delegated question even when the first block called final().
 func leadResultPolicy(function string) string {
-	if function == "find_documents" || function == "report_schedules" || function == toolAskGraphJin || function == toolResolvePeriod || function == toolOrganization || strings.HasPrefix(function, "mcp_") {
+	// Looking up a document is a prerequisite for a refresh or edit. Let
+	// the lead see the authorized references before it can end the turn.
+	if function == toolAskGraphJin || function == toolResolvePeriod || function == toolOrganization ||
+		function == "find_documents" || function == "open_document" || function == "report_schedules" || strings.HasPrefix(function, "mcp_") {
 		return "inspect"
 	}
 	return "data"

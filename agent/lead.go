@@ -1623,6 +1623,10 @@ func (r *leadRun) finish(resp Response, usage any) Response {
 	resp.ConnectorContext = r.lead != nil && len(r.lead.Connectors) > 0
 	r.docMu.Lock()
 	resp.Document, resp.DocumentContext = r.docRef, r.docUsed
+	var capture string
+	if r.docSave != nil {
+		capture = r.docSave.capture
+	}
 	if r.docSchedule != nil && resp.Status == StatusAnswered {
 		resp.ReportSchedule = r.docSchedule
 		resp.Answer = "Review the proposed schedule and recipients before confirming. Nothing has changed yet."
@@ -1679,6 +1683,14 @@ func (r *leadRun) finish(resp Response, usage any) Response {
 	if len(delegations) != 0 {
 		resp.Data = map[string]any{"delegations": data}
 		resp.Evidence = map[string]any{"delegations": evidence}
+	}
+	if capture != "" {
+		meta, _ := resp.Evidence.(map[string]any)
+		if meta == nil {
+			meta = map[string]any{}
+		}
+		meta["document_capture"] = capture
+		resp.Evidence = meta
 	}
 	if len(actions) != 0 {
 		resp.Actions = actions
