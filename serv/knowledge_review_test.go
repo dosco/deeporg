@@ -7,10 +7,12 @@ import (
 	"net/url"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
+	ax "github.com/ax-llm/ax/packages/go"
 	gjagent "github.com/dosco/graphjin/agent/v4"
 )
 
@@ -255,5 +257,119 @@ func TestKnowledgeEvidence(t *testing.T) {
 	b := definitionBook{Published: map[string]definitionRecord{"total": a, "other": other}}
 	if v := s.definitionVerification(owner, snap, b, a); !strings.Contains(v.Warning, "schema changed") || !strings.Contains(v.Warning, "units disagree") {
 		t.Fatal(v)
+	}
+}
+
+// The optional selector is never needed to make a decision about access.
+// A failure cannot spend a turn on the lead, or substitute a different team.
+func TestKnowledgeDecisionBoundaries(t *testing.T) {
+	f, owner, peer := knowledgeFixture(t)
+	s := f.svc
+	req := gjagent.Request{}
+	s.setReviewDestinations(owner, &req)
+	if len(req.ReviewRoutes) != 2 || slices.Contains(req.ReviewRoutes, "team:solo") {
+		t.Fatal("ineligible team reached lead", req.ReviewRoutes)
+	}
+	calls := 0
+	s.agentClientFactory = func(cfg gjagent.Config) (ax.AIClient, error) {
+		calls++
+		if cfg.Provider != "typesafe" || cfg.Model != "jev-latest" {
+			t.Fatal("wrong model", cfg.Provider, cfg.Model)
+		}
+		return nil, errors.New("unavailable")
+	}
+	p := &gjagent.ReviewProposal{Knowledge: true, Question: "How is an orientation run?"}
+	s.recommendReview(owner, "", p, true)
+	if calls != 0 || p.Route != "" {
+		t.Fatal("selector disabled", calls, p)
+	}
+	s.conf().Agent.Selection = gjagent.SelectionConfig{Reviews: true, Provider: "typesafe", Model: "jev-latest", APIKeyEnv: "TYPESAFE_API_KEY"}
+	s.recommendReview(owner, "", p, true)
+	if calls != 1 || p.Route != "" || !strings.Contains(p.Reason, "unavailable") {
+		t.Fatal("selector failure", calls, p)
+	}
+	p.Question = "Is there a policy on records retention and historical manuscripts?"
+	s.recommendReview(owner, "", p, true)
+	if calls != 1 || p.Route != "team:archive" {
+		t.Fatal("literal evidence failed", calls, p)
+	}
+	q := humanReview{ID: "question_" + taskRandomHex(), Knowledge: true, Owner: f.owner.owner(), Account: f.owner.account(), Thread: f.tid, Route: p.Route, Group: p.Route, Status: reviewWaiting, Question: p.Question, Expires: time.Now().Add(time.Hour)}
+	if err := s.saveReview(owner, &q); err != nil {
+		t.Fatal(err)
+	}
+	req.Namespace = ""
+	var resp = gjagent.Response{Status: gjagent.StatusNeedsClarification, Review: p}
+	s.prepareReviewDraft(withRunThread(owner, f.tid, "next"), req, &resp)
+	if resp.Review == nil || !resp.Review.Linked || resp.Review.ID != q.ID || calls != 1 {
+		t.Fatal("duplicate should link", resp.Review, calls)
+	}
+	if !s.reviewer(peer, q) {
+		t.Fatal("question unavailable")
+	}
+	policy, err := s.workspaceDirectory.currentPolicy(t.Context(), f.owner.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	policy.Labels = append(policy.Labels, workspaceAccessLabel{ID: "other", Name: "Other", Role: "user", Sources: policy.SourceCeiling})
+	policy.Assignments[f.owner.owner()] = "other"
+	if _, err = s.workspaceDirectory.savePolicy(t.Context(), f.owner.ID, 0, policy); err != nil {
+		t.Fatal(err)
+	}
+	peer = f.scoped(t, f.reader)
+	if s.reviewView(peer, q, time.Now()) != nil {
+		t.Fatal("requester moved but expert still sees question")
+	}
+	s.recommendReview(peer, "", p, true)
+	if calls != 1 || p.Route != "" || len(p.Alternatives) != 0 {
+		t.Fatal("foreign evidence reached selector", calls, p)
+	}
+}
+
+func TestKnowledgeHistoryPages(t *testing.T) {
+	f, owner, _ := knowledgeFixture(t)
+	s := f.svc
+	target, err := activeLabel(owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := "gathering"
+	original := definitionRecord{Entry: gjagent.BusinessDefinition{Name: "Gathering", Category: "Practices", Meaning: "Welcome"}, Version: "original", Team: "team:welcome", Publisher: f.member.owner(), PublishedAt: s.operatingNow(), PublishedRevision: 1}
+	b := definitionBook{Published: map[string]definitionRecord{key: original}, Pending: map[string]definitionRecord{}}
+	for i := 1; i <= historyPage+2; i++ {
+		if i == historyPage+2 {
+			delete(b.Published, key)
+		}
+		if err = s.saveDefinitionBook(owner, target.key, b); err != nil {
+			t.Fatal(err)
+		}
+		b.Revision++
+	}
+	args := url.Values{"history": {"Gathering"}}
+	page := func() definitionView {
+		v := s.definitionList(owner, "", b, nil, true)
+		if err := s.publicationHistory(owner, nil, target.key, "", b, args, &v); err != nil {
+			t.Fatal(err)
+		}
+		return v
+	}
+	v := page()
+	if len(v.History) != 0 || v.Before != 3 {
+		t.Fatal("duplicate snapshots", v.Before, v.History)
+	}
+	args.Set("before", strconv.FormatInt(v.Before, 10))
+	v = page()
+	if len(v.History) != 1 || v.History[0].Version != original.Version || v.Before != 0 {
+		t.Fatal("history", v)
+	}
+	c := definitionCommand{Action: "restore", AccessRevision: v.AccessRevision, Revision: b.Revision, Version: original.Version, RestoreRevision: 1, Entry: &original.Entry}
+	if _, err = s.changeDefinition(owner, "", &b, nil, c); err == nil {
+		t.Fatal("restore accepted client supplied content")
+	}
+	c.Entry = nil
+	if _, err = s.changeDefinition(owner, "", &b, nil, c); err != nil {
+		t.Fatal(err)
+	}
+	if r := b.Pending[key]; r.RestoredFrom != 1 || r.Entry != original.Entry || r.Reviewer != "" || r.Publisher != "" || r.Version == original.Version {
+		t.Fatal("restore", r)
 	}
 }
