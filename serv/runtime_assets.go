@@ -1,6 +1,7 @@
 package serv
 
 import (
+	"encoding/json"
 	"fmt"
 	"io/fs"
 	"strings"
@@ -11,9 +12,10 @@ import (
 // Keep them process-local. Nothing resolves against an OS directory. BasePath
 // is solely the base for explicit data connectors, e.g. the demo's documents.
 type runtimeAssets struct {
-	mu     sync.RWMutex
-	root   string
-	values artifactGraphQLFS
+	mu           sync.RWMutex
+	root         string
+	values       artifactGraphQLFS
+	organization *operatingSettings
 }
 
 func (s *graphjinService) initFS() error {
@@ -72,6 +74,17 @@ func OptionDemoAssets(assets map[string][]byte) Option {
 			return fmt.Errorf("demo assets require an isolated demo")
 		}
 		for name, b := range assets {
+			if name == "organization.json" {
+				var profile operatingSettings
+				if err := json.Unmarshal(b, &profile); err != nil {
+					return fmt.Errorf("read demo organization: %w", err)
+				}
+				if err := validateOrganization(profile, false); err != nil {
+					return fmt.Errorf("demo organization: %w", err)
+				}
+				a.organization = &profile
+				continue
+			}
 			key := artifactFSKey(name)
 			if !strings.HasPrefix(key, "/queries/") && !strings.HasPrefix(key, "/workflows/") && !strings.HasPrefix(key, "/specs/") {
 				return fmt.Errorf("unsupported demo asset")

@@ -310,6 +310,9 @@ func (r *threadRun) execute(ctx context.Context, runner graphjinAgentRunner, req
 		inputs.Supplied = req.Profile != nil || len(req.Memories) != 0 || len(req.PrefetchCatalogIDs) != 0 || req.Namespace != "" || req.ObservedRows != nil || req.Context != nil || req.TaskID != "" || req.ChangeAlreadyMade || agentCtx.Value(reviewAnswerKey{}) != nil || agentCtx.Value(workMetricInputKey{}) != nil
 		if op := req.Operating; op != nil {
 			inputs.Operating = op.Worker().Prompt()
+			if op.Organization != nil && inputs.Operating != nil {
+				inputs.Operating["organization"] = map[string]any{"name": op.Organization.Summary["name"], "revision": op.Revisions["organization"]}
+			}
 			inputs.Supplied = inputs.Supplied || op.Revisions["personal"] > 0
 		}
 		recorder = newRunAudit(agentCtx, s.conf().storeVersion, inputs)

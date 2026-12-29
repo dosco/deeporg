@@ -1,0 +1,23 @@
+{
+  "values": {
+    "name": "Ember Roastery",
+    "description": "We source green coffee and roast it in batches.",
+    "industry": "Specialty coffee",
+    "business_model": "Roasted coffee sales",
+    "customers": "Cafés and home brewers"
+  },
+  "sections": {
+    "terminology": [
+      {
+        "name": "First light",
+        "description": "Internal nickname for the Kestrel Sourcing team."
+      }
+    ],
+    "teams": [
+      {
+        "name": "Kestrel Sourcing",
+        "description": "Coordinates lot selection and arrivals."
+      }
+    ]
+  }
+}

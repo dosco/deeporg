@@ -1,0 +1,23 @@
+{
+  "values": {
+    "name": "Contoso Retail",
+    "description": "We sell consumer products through retail stores.",
+    "industry": "Retail",
+    "business_model": "Product sales",
+    "customers": "Individual shoppers"
+  },
+  "sections": {
+    "terminology": [
+      {
+        "name": "Blue aisle",
+        "description": "Internal nickname for the Juniper Planning team."
+      }
+    ],
+    "teams": [
+      {
+        "name": "Juniper Planning",
+        "description": "Plans product assortments for stores."
+      }
+    ]
+  }
+}

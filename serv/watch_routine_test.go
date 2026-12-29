@@ -19,6 +19,15 @@ func TestWatchRoutineAnswersInTheWatchThreadOnce(t *testing.T) {
 	withScriptedAgentRunner(t, runner)
 	ctx := threadUserCtx("user_1")
 	setOpenOrders(t, db, 1)
+	saveProfile := func(rev int64, team string) {
+		t.Helper()
+		if err := svc.saveOperating(ctx, "organization", operatingLayer{Revision: rev, operatingSettings: operatingSettings{
+			Values: map[string]string{"name": "Alpine"}, Sections: map[string][]gjagent.OrganizationEntry{"teams": {{Name: team, Description: "Quality"}}},
+		}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	saveProfile(0, "Old team")
 
 	row, err := newWatchControlPlane(svc).mutateRow(ctx, core.ManagedMutationRoot{
 		Table: watchesRootTable, Operation: "insert",
@@ -42,6 +51,7 @@ func TestWatchRoutineAnswersInTheWatchThreadOnce(t *testing.T) {
 	if _, err := db.Exec(`UPDATE "_graphjin_watches" SET next_fire_at = ? WHERE id = ?`, formatWatchFireTime(due), id); err != nil {
 		t.Fatal(err)
 	}
+	saveProfile(1, "New team")
 	setOpenOrders(t, db, 3)
 	if sweep, err := svc.sweepWatchSchedules(ctx, due.Add(time.Second)); err != nil || sweep.Fired != 1 {
 		t.Fatalf("sweep fired=%d err=%v", sweep.Fired, err)
@@ -52,6 +62,10 @@ func TestWatchRoutineAnswersInTheWatchThreadOnce(t *testing.T) {
 
 	if clock := runner.req.Operating; clock == nil || !clock.AsOf.Equal(due) || clock.Reporting.Zone != "Asia/Tokyo" {
 		t.Fatalf("routine clock %+v, expected scheduled occurrence %s", clock, due)
+	}
+	worker := runner.req.Operating.Worker()
+	if worker.Organization == nil || worker.Revisions["organization"] != 2 || worker.Organization.Summary["name"] != "Alpine" || len(worker.Organization.Sections["teams"]) != 1 || worker.Organization.Sections["teams"][0].Name != "New team" {
+		t.Fatalf("routine used stale profile: %+v", worker)
 	}
 	if !runner.conf.ReadOnly {
 		t.Fatalf("routine must run read-only")

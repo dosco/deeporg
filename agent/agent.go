@@ -742,8 +742,9 @@ func (a *Agent) Run(ctx context.Context, req Request) (resp Response, err error)
 		runReq.Context[preparedContextKey] = prepared.context()
 	}
 	// Caller context is observed evidence for answer grounding.
-	protocol.state.addGrounding(runReq.Context)
-	tools := append(a.tools(ctx, runReq, protocol), req.Operating.tools()...)
+	operating := req.Operating.promptFor(req.Instruction)
+	protocol.state.addGrounding(runReq.Context, operating)
+	tools := append(a.tools(ctx, runReq, protocol), req.Operating.tools(protocol.state.addGrounding)...)
 	skills := permittedSkills
 	if prepared != nil && !prepared.unselected {
 		skills = prepared.skills
@@ -920,7 +921,7 @@ func (a *Agent) Run(ctx context.Context, req Request) (resp Response, err error)
 		"catalog_facets":    facets,
 		"namespace":         req.Namespace,
 		"current_date":      req.Operating.AsOf.UTC().Format(time.DateOnly),
-		"operating_context": req.Operating.Prompt(),
+		"operating_context": operating,
 	}, forwardOptions)
 	if err != nil {
 		if finalResp, ok := responseFromFinalActionLog(program.GetActionLog(), traceID); ok {
@@ -1708,7 +1709,7 @@ func (a *Agent) finalizeGrounded(ctx context.Context, client ax.AIClient, protoc
 	forwardOptions := withStage(ctx, modelForwardOptions(cfg, rateLimiter), StageFinalize)
 	out, err := finalizer.Forward(ctx, client, map[string]ax.Value{
 		"instruction":       strings.TrimSpace(req.Instruction),
-		"operating_context": req.Operating.Prompt(),
+		"operating_context": req.Operating.promptFor(req.Instruction),
 		"evidence":          protocol.state.finalizeEvidenceDigest(forcedFinalizeEvidenceByteLimit),
 		"draft_answer":      draft.Answer,
 		"ungrounded_terms":  strings.Join(tokens, ", "),
@@ -1750,7 +1751,7 @@ func (a *Agent) forcedFinalize(ctx context.Context, client ax.AIClient, protocol
 	forwardOptions := withStage(ctx, modelForwardOptions(cfg, rateLimiter), StageFinalize)
 	out, ferr := finalizer.Forward(ctx, client, map[string]ax.Value{
 		"instruction":       strings.TrimSpace(req.Instruction),
-		"operating_context": req.Operating.Prompt(),
+		"operating_context": req.Operating.promptFor(req.Instruction),
 		"evidence":          protocol.state.finalizeEvidenceDigest(forcedFinalizeEvidenceByteLimit),
 	}, forwardOptions)
 	if ferr != nil {
@@ -3146,12 +3147,12 @@ func skipGraphQLString(query string, i int) int {
 	return len(query)
 }
 
-const agentSignature = `"GraphJin-owned catalog-first discovery agent. Answer business questions only from observed GraphJin catalog evidence, validations, or safe execution results. The operating_context input is authoritative evidence for calendar and preference questions. Use personal.weekday for the user and reporting.weekday for the business. Include each requested clock fact even when the database has no time zone. A reporting currency is never evidence of source currency. Preserve cents when currency is unknown."
+const agentSignature = `"GraphJin-owned catalog-first discovery agent. Answer business questions only from observed GraphJin catalog evidence, validations, or safe execution results. The operating_context input is authoritative evidence for calendar, preference and organization profile questions. Use personal.weekday for the user and reporting.weekday for the business. Include each requested clock fact even when the database has no time zone. A reporting currency is never evidence of source currency. Preserve cents when currency is unknown."
 instruction:string "The user's goal. GraphJin has already seeded context._graphjin_discovery with query_catalog(search: instruction).",
 context?:json "Code-addressable caller context plus catalog metadata at inputs.context._graphjin_discovery. This is not live row data or authoritative schema evidence.",
 catalog_facets?:json "Small catalog kind counts and optional prepared_details references ranked by relevance, or seed_digest: the seed's top tables with their real column names and types plus seed workflows, by catalog id. The preferred priority-1 reference includes real column names when available. Start from that schema while preserving the user's entity, measure, filters, and scope; supporting alternatives must not replace the requested entity. Author the query and call query_catalog({id:...}) in the same code block as execution; these lookups reuse verified prefetched facts locally. Avoid a separate turn printing the hidden seed to find IDs or known columns. Otherwise inspect seed cards through inputs.context._graphjin_discovery.",
 namespace?:string "Optional GraphJin namespace.",
-operating_context?:json "Trusted run clock, reporting calendar and display defaults.",
+operating_context?:json "Organization summary, trusted run clock, reporting calendar and display defaults.",
 current_date?:string "UTC date YYYY-MM-DD for compatibility. Use operating_context for calendar dates."
 -> status:class "answered, needs_clarification, blocked, error", answer:string "Concise, evidence-backed answer in GitHub-flavored markdown: use a markdown table for tabular or multi-row results, bullet lists for enumerations, and fenced code blocks for queries or code; plain prose otherwise. Keep it tight.", data?:json "Rows/results from safe execution, usually execute_graphql result.data.", evidence?:json "Catalog ids, detail rows, validations, execution names, and policy/capability evidence.", actions?:json "Ordered actions actually performed.", next?:json "Safe follow-up options or missing capability."`
 

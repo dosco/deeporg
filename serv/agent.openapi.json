@@ -992,9 +992,19 @@
             "enum": [
               "personal",
               "account",
+              "organization",
               "installation"
             ],
             "type": "string"
+          },
+          "sections": {
+            "additionalProperties": {
+              "items": {
+                "$ref": "#/components/schemas/AgentOrganizationEntry"
+              },
+              "type": "array"
+            },
+            "type": "object"
           },
           "values": {
             "additionalProperties": {
@@ -1008,6 +1018,12 @@
       "AgentOperatingView": {
         "additionalProperties": false,
         "properties": {
+          "account_description": {
+            "type": "string"
+          },
+          "account_name": {
+            "type": "string"
+          },
           "editable": {
             "items": {
               "type": "string"
@@ -1025,6 +1041,12 @@
           },
           "layers": {
             "$ref": "#/components/schemas/AgentoperatingLayers"
+          },
+          "organization_fields": {
+            "items": {
+              "$ref": "#/components/schemas/AgentorganizationField"
+            },
+            "type": "array"
           },
           "origins": {
             "additionalProperties": {
@@ -1071,6 +1093,18 @@
           },
           "variables": {
             "type": "object"
+          }
+        },
+        "type": "object"
+      },
+      "AgentOrganizationEntry": {
+        "additionalProperties": false,
+        "properties": {
+          "description": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
           }
         },
         "type": "object"
@@ -2077,6 +2111,15 @@
           "revision": {
             "type": "integer"
           },
+          "sections": {
+            "additionalProperties": {
+              "items": {
+                "$ref": "#/components/schemas/AgentOrganizationEntry"
+              },
+              "type": "array"
+            },
+            "type": "object"
+          },
           "values": {
             "additionalProperties": {
               "type": "string"
@@ -2089,6 +2132,27 @@
       "AgentoperatingLayers": {
         "additionalProperties": {
           "$ref": "#/components/schemas/AgentoperatingLayer"
+        },
+        "type": "object"
+      },
+      "AgentorganizationField": {
+        "additionalProperties": false,
+        "properties": {
+          "hint": {
+            "type": "string"
+          },
+          "key": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          },
+          "limit": {
+            "type": "integer"
+          },
+          "section": {
+            "type": "boolean"
+          }
         },
         "type": "object"
       }
@@ -2384,13 +2448,13 @@
             "description": "Unavailable"
           }
         },
-        "summary": "Read personal and account settings",
+        "summary": "Read personal settings, account settings and organization profile",
         "tags": [
           "agent"
         ]
       },
       "patch": {
-        "description": "Send one editable scope, its revision and its complete values map. Omitted fields inherit their defaults. Installation edits also replace all source measures.",
+        "description": "Send one editable scope, its revision and its complete values map. Omitted fields inherit their defaults. Installation edits also replace all source measures. Organization edits replace the summary and sections together. Omit the name when the account supplies it.",
         "operationId": "editOperatingContext",
         "requestBody": {
           "content": {
@@ -2471,7 +2535,7 @@
             "description": "Reload settings before editing"
           }
         },
-        "summary": "Update personal and account settings",
+        "summary": "Update personal settings, account settings and organization profile",
         "tags": [
           "agent"
         ]
@@ -4482,7 +4546,7 @@
         ]
       },
       "patch": {
-        "description": "Send one editable scope, its revision and its complete values map. Omitted fields inherit their defaults. Installation edits also replace all source measures.",
+        "description": "Send one editable scope, its revision and its complete values map. Omitted fields inherit their defaults. Installation edits also replace all source measures. Organization edits replace the summary and sections together. Omit the name when the account supplies it.",
         "operationId": "editInstallationContext",
         "requestBody": {
           "content": {

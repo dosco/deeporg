@@ -4,6 +4,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@/lib/query";
 import { ConsoleProvider } from "@/components/Layout/console-context";
 import OperatingContext, { ContextForm } from "./OperatingContext";
+import OrganizationProfile from "./OrganizationProfile";
 
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
@@ -73,4 +74,44 @@ it("renders both clocks and updates the effective preview from the saved revisio
   fireEvent.click(screen.getByText("Save my preferences"));
   expect(await screen.findByText("Sunday, 2026-03-08 · 21:30")).toBeTruthy();
   expect(calls).toEqual([{ scope: "personal", revision: 2, values: { zone: "America/Los_Angeles" } }]);
+});
+
+const organization = {
+  account_name: "Alpine",
+  organization_fields: [
+    { key: "name", label: "Organization name", limit: 120 },
+    { key: "description", label: "Description", limit: 480 },
+    { key: "teams", label: "Teams", limit: 12, section: true },
+  ],
+  layers: { organization: { revision: 7, values: { name: "Alpine" }, sections: { teams: [{ name: "Studio", description: "Research" }] } } },
+};
+
+it("shows members the shared summary and sections without edit controls", () => {
+  render(<OrganizationProfile data={{ ...organization, editable: ["personal"] }} />);
+  expect(screen.getByText("Alpine")).toBeTruthy();
+  fireEvent.click(screen.getByText("Teams (1)"));
+  expect(screen.getByText("Research")).toBeTruthy();
+  expect(screen.queryByRole("button")).toBeNull();
+});
+
+it("keeps directory fields and unsaved drafts separate and detects stale edits", async () => {
+  const save = vi.fn().mockRejectedValue(new Error("Reload first"));
+  const props = { ...organization, editable: ["organization"], account_description: "Account notes" };
+  const { rerender } = render(<OrganizationProfile data={props} save={save} />);
+  fireEvent.click(screen.getByText("Edit organization profile"));
+  expect(screen.getByLabelText("Organization name").disabled).toBe(true);
+  fireEvent.click(screen.getByText("Copy account description for review"));
+  expect(screen.getByDisplayValue("Account notes")).toBeTruthy();
+  fireEvent.change(screen.getByDisplayValue("Account notes"), { target: { value: "Public summary" } });
+  fireEvent.click(screen.getByText("Teams (1)"));
+  fireEvent.click(screen.getByText("Remove entry"));
+  fireEvent.click(screen.getByText("Add entry"));
+  fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Design" } });
+  fireEvent.change(screen.getAllByLabelText("Description")[1], { target: { value: "Packaging" } });
+  rerender(<OrganizationProfile data={{ ...props, layers: { organization: { revision: 8, values: {} } } }} save={save} />);
+  fireEvent.click(screen.getByText("Save organization profile"));
+  expect(save).toHaveBeenCalledWith({ scope: "organization", revision: 7, values: { description: "Public summary" },
+    sections: { teams: [{ name: "Design", description: "Packaging" }] } });
+  expect((await screen.findByRole("alert")).textContent).toMatch(/Reload/);
+  expect(screen.getByDisplayValue("Public summary")).toBeTruthy();
 });

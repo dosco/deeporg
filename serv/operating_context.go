@@ -89,8 +89,9 @@ type measureBinding struct {
 	CurrencyColumn string `json:"currency_column,omitempty"`
 }
 type operatingSettings struct {
-	Values   map[string]string `json:"values"`
-	Measures []measureBinding  `json:"measures,omitempty"`
+	Sections map[string][]gjagent.OrganizationEntry `json:"sections,omitempty"`
+	Values   map[string]string                      `json:"values"`
+	Measures []measureBinding                       `json:"measures,omitempty"`
 }
 type operatingLayer struct {
 	Revision int64 `json:"revision"`
@@ -100,16 +101,19 @@ type operatingLayers map[string]operatingLayer
 
 // Replace all overrides for one editable scope at the current revision.
 type operatingEdit struct {
-	Scope string `json:"scope" jsonschema:"enum=personal,enum=account,enum=installation"`
+	Scope string `json:"scope" jsonschema:"enum=personal,enum=account,enum=organization,enum=installation"`
 	operatingLayer
 }
 
 type operatingView struct {
-	Fields    []operatingField  `json:"fields"`
-	Editable  []string          `json:"editable"`
-	Layers    operatingLayers   `json:"layers"`
-	Effective map[string]any    `json:"effective"`
-	Origins   map[string]string `json:"origins"`
+	OrganizationFields []organizationField `json:"organization_fields,omitempty"`
+	AccountName        string              `json:"account_name,omitempty"`
+	AccountDescription string              `json:"account_description,omitempty"`
+	Fields             []operatingField    `json:"fields"`
+	Editable           []string            `json:"editable"`
+	Layers             operatingLayers     `json:"layers"`
+	Effective          map[string]any      `json:"effective"`
+	Origins            map[string]string   `json:"origins"`
 }
 
 var operatingCols = storecols.OperatingContext
@@ -122,8 +126,8 @@ func operatingScope(ctx context.Context, scope string) string {
 	switch scope {
 	case "installation":
 		return scope
-	case "account":
-		return "account:" + hashString(workAccountID(ctx))
+	case "account", "organization":
+		return scope + ":" + hashString(workAccountID(ctx))
 	case "personal":
 		if _, ok := artifactUserID(ctx); ok {
 			return "member:" + profileDefaultKey(ctx)
@@ -167,6 +171,13 @@ func (s *graphjinService) operatingLayers(ctx context.Context) (operatingLayers,
 		}
 		layers[scope] = layer
 	}
+	organization, err := s.organizationLayer(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if organization.Values != nil {
+		layers["organization"] = organization
+	}
 	return layers, nil
 }
 
@@ -177,6 +188,9 @@ func (layers operatingLayers) resolve(now time.Time) *gjagent.OperatingContext {
 	c.Revisions = map[string]int64{}
 	for k, l := range layers {
 		c.Revisions[k] = l.Revision
+	}
+	if l := layers["organization"]; len(l.Values) > 0 || len(l.Sections) > 0 {
+		c.Organization = &gjagent.OrganizationProfile{Summary: l.Values, Sections: l.Sections}
 	}
 	settings := map[string]string{}
 	for _, f := range operatingFields {
@@ -229,6 +243,12 @@ func (s *graphjinService) ensureOperating(ctx context.Context, req *gjagent.Requ
 var measureUnit = regexp.MustCompile(`^[a-zA-Z][a-zA-Z0-9_/%.-]{0,31}$`)
 
 func (s *graphjinService) validateOperating(ctx context.Context, scope string, d operatingSettings) error {
+	if scope == "organization" {
+		return validateOrganization(d, s.workspaceDirectory != nil)
+	}
+	if d.Sections != nil {
+		return errors.New("sections belong to the organization profile")
+	}
 	for k, v := range d.Values {
 		i := slices.IndexFunc(operatingFields, func(f operatingField) bool { return f.Key == k })
 		if i < 0 {
@@ -325,7 +345,7 @@ func (s1 *HttpService) operatingHTTP(ah auth.HandlerFunc, setup bool) http.Handl
 		}
 		editable := []string{"personal"}
 		if admin || member && m.Role == "admin" {
-			editable = append(editable, "account")
+			editable = append(editable, "account", "organization")
 		}
 		if setup {
 			editable = []string{"installation"}
@@ -363,16 +383,29 @@ func (s1 *HttpService) operatingHTTP(ah auth.HandlerFunc, setup bool) http.Handl
 			workspaceError(w, 503, "settings could not be loaded")
 			return
 		}
+		view := operatingView{Fields: operatingFields, Editable: editable, Layers: layers}
 		if setup {
+			delete(layers, "organization")
 			delete(layers, "account")
 			delete(layers, "personal")
 		} else {
+			view.OrganizationFields = organizationFields
+			if d := s.workspaceDirectory; d != nil && member {
+				view.AccountName = layers["organization"].Values["name"]
+				if slices.Contains(editable, "organization") {
+					if err := d.statement(wsAccountDescription).Row(ctx, d.db, m.ID).Scan(&view.AccountDescription); err != nil {
+						workspaceError(w, 503, "account description could not be loaded")
+						return
+					}
+				}
+			}
 			l := layers["installation"]
 			l.Measures = nil
 			layers["installation"] = l
 		}
 		c := layers.resolve(s.operatingNow())
-		writeJSONStatus(w, 200, operatingView{Fields: operatingFields, Editable: editable, Layers: layers, Effective: c.Prompt(), Origins: c.Origins})
+		view.Effective, view.Origins = c.Prompt(), c.Origins
+		writeJSONStatus(w, 200, view)
 	}), ah)
 }
 

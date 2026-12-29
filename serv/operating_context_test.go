@@ -261,8 +261,21 @@ func TestOperatingConsoleSessionClaims(t *testing.T) {
 	request("a", "user", routeOperating, edit, 403)
 	request("a", "admin", routeOperating, edit, 200)
 	request("a", "user", routeOperating, `{"scope":"personal","revision":0,"values":{"zone":"America/Los_Angeles"}}`, 200)
+	const org = `{"scope":"organization","revision":0,"values":{"industry":"Design"},"sections":{"teams":[{"name":"Studio","description":"Research"}]}}`
+	request("a", "user", routeOperating, org, 403)
+	request("a", "admin", setupOperating, org, 403)
+	request("a", "admin", routeOperating, org, 200)
+	request("a", "admin", routeOperating, org, 409)
+	setup := request("a", "admin", setupOperating, "", 200)
+	if setup.Layers["organization"].Revision != 0 || setup.Effective["organization"] != nil || setup.OrganizationFields != nil {
+		t.Fatalf("setup exposed organization: %+v", setup)
+	}
 	a := request("a", "user", routeOperating, "", 200)
 	b := request("b", "user", routeOperating, "", 200)
+	orgA := a.Layers["organization"]
+	if orgA.Revision != 1 || orgA.Values["industry"] != "Design" || len(orgA.Sections["teams"]) != 1 || b.Effective["organization"] != nil || b.Layers["organization"].Revision != 0 {
+		t.Fatalf("bad organization scopes %+v %+v", a, b)
+	}
 	if a.Layers["account"].Values["zone"] != "Asia/Tokyo" || a.Layers["personal"].Values["zone"] != "America/Los_Angeles" || b.Layers["account"].Revision != 0 || b.Layers["personal"].Revision != 0 {
 		t.Fatalf("unexpected layers %v %v", a.Layers, b.Layers)
 	}

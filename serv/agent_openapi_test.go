@@ -225,14 +225,14 @@ func agentOpenAPIPaths() map[string]any {
 			},
 			"patch": map[string]any{
 				"operationId": "edit" + name, "tags": agentTag, "summary": "Update " + scope,
-				"description": "Send one editable scope, its revision and its complete values map. Omitted fields inherit their defaults. Installation edits also replace all source measures.",
+				"description": "Send one editable scope, its revision and its complete values map. Omitted fields inherit their defaults. Installation edits also replace all source measures. Organization edits replace the summary and sections together. Omit the name when the account supplies it.",
 				"requestBody": body(ref("AgentOperatingEdit")),
 				"responses":   map[string]any{"200": view, "400": jsonResponse("Invalid settings", errorBody()), "403": jsonResponse("Access denied", errorBody()), "409": jsonResponse("Reload settings before editing", errorBody())},
 			},
 		}
 	}
 	return map[string]any{
-		routeOperating: operating("OperatingContext", "personal and account settings"),
+		routeOperating: operating("OperatingContext", "personal settings, account settings and organization profile"),
 		setupOperating: operating("InstallationContext", "installation defaults and source measures"),
 		routeAgent: map[string]any{
 			"x-graphjin-feature": "agent",

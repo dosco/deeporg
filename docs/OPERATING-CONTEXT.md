@@ -22,10 +22,60 @@ unspecified. Holidays are explicit dates. A personal time zone changes the
 meaning of “today for me” while “today's sales” uses the reporting calendar.
 A time zone stated in the question can specify a different period.
 
+## Organization profile
+
+Open **Operating context → Organization profile** in the user workspace.
+Everyone in the selected account can read the profile. Account admins and
+installation admins with access to the account can edit it. Include only
+information that can be shared with all members and the model provider.
+
+The summary covers name, description, industry, business model and who
+you serve. A directory supplies the account name automatically. An admin
+can copy the existing account description into a draft, review it and save
+a version for members. Future edits to either description stay separate.
+
+Use sections for products and services, teams, locations, terminology and
+priorities. Each entry has a name and a description. For example, a
+roaster might explain what its staff mean by “First light”.
+
+```json
+{
+  "scope": "organization",
+  "revision": 0,
+  "values": {
+    "industry": "Specialty coffee",
+    "description": "We source green coffee and roast it in batches."
+  },
+  "sections": {
+    "terminology": [
+      {"name": "First light", "description": "The Kestrel Sourcing team."}
+    ]
+  }
+}
+```
+
+The organization revision is independent of the reporting calendar.
+Send the complete profile, omitting the name if the response includes
+`account_name`. Empty values and sections clear the editable profile.
+The response's `organization_fields` gives each text or list limit.
+Names within a section must be unique. Entry names allow 80 characters
+and descriptions allow 320. The encoded profile must fit in 16 KiB.
+
+The lead and workers receive the summary, revision and available section
+keys. Up to three entries named in the question accompany the summary.
+Agents can read one section at a time with
+`get_organization({section:"terminology"})`. Profile text provides
+background information. Keep approvals, permissions, verified metric
+formulas and source currency declarations in their dedicated controls.
+
+Each scheduled run reads the current profile under its owner's account.
+Delegations and retries keep that run's snapshot. The chat source view
+identifies the profile by name and revision. It omits the detailed entries.
+
 ## Read and edit settings
 
 Use GET or PATCH with the same authenticated session as the console.
-For account and personal settings use
+For organization, account and personal settings use
 `/api/v1/accounts/{account_id}/agent/context`, or `/api/v1/agent/context`
 where the server can select the account. Installation admins use
 `/api/v1/setup/context`. GET returns field definitions, editable scopes,
@@ -128,10 +178,17 @@ from the registry. Keep large lists behind a read-only function in
 The SaaS demo's currency columns are part of fresh provisioning. Existing
 databases need their own verified currency data or setup declarations.
 
+To add a summary field or a named section, extend `organizationFields`
+in `serv/organization.go`. The editor, validation and agent projection use
+that registry. Each demo ships its own `examples/<demo>/organization.json`
+as a revision-zero sample. A saved edit takes precedence, including a
+deliberately cleared profile.
+
 The demo test provisions isolated projects, freezes the clock across a
 date boundary, saves a personal override and checks both agent paths.
 The model-free run covers five demos with Docker. The live run also checks
-answers, units and executed aggregates against a separate database query.
+the organization name and a team nickname from each demo. It checks
+amounts, units and executed aggregates against a separate database query.
 A separate SaaS check saves a Saturday week start as the demo administrator,
 then asks as a member for last week's invoice count and total. It compares
 the answer with a database aggregate over fixed dates. Supply the API key

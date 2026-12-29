@@ -1,0 +1,23 @@
+{
+  "values": {
+    "name": "Millbrook Packaging",
+    "description": "We manufacture corrugated packaging to order.",
+    "industry": "Packaging",
+    "business_model": "Contract manufacturing",
+    "customers": "Industrial customers"
+  },
+  "sections": {
+    "terminology": [
+      {
+        "name": "Board room",
+        "description": "Internal nickname for the Aspen Scheduling team."
+      }
+    ],
+    "teams": [
+      {
+        "name": "Aspen Scheduling",
+        "description": "Coordinates corrugator and converting jobs."
+      }
+    ]
+  }
+}

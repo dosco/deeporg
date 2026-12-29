@@ -7,6 +7,8 @@ import { DataErrorState, LoadingState, PageHeader, Panel } from "@/components/ui
 import { fetchJSON } from "@/services/graphql";
 import { operatorIdentityKey, useOperatorIdentity } from "@/services/identity";
 
+import OrganizationProfile from "./OrganizationProfile";
+
 const tips = {
   zone: "Use a time zone such as America/New_York.",
   currency_target: "Use a currency code such as USD. This does not convert source amounts.",
@@ -14,7 +16,7 @@ const tips = {
   workdays: "Enter full weekday names separated by commas.",
   holidays: "Enter dates as YYYY-MM-DD separated by commas.",
 };
-const labels = { personal: "My preferences", account: "Account settings", installation: "Installation defaults" };
+const labels = { organization: "Organization profile", personal: "My preferences", account: "Account settings", installation: "Installation defaults" };
 const emptyMeasure = { database: "", schema: "", table: "", column: "", unit: "", scale: 0, currency: "", currency_column: "" };
 
 function MeasureEditor({ rows, change }) {
@@ -112,7 +114,7 @@ export default function OperatingContext({ setup = false }) {
   const { reporting, personal } = data.effective;
   return <div className="ui-stack max-w-3xl">
     {!setup && <>
-      <PageHeader title="Operating context" description="The clock, calendar and units DeepORG uses for your questions and reports." />
+      <PageHeader title="Operating context" description="The organization, clock, calendar and units DeepORG uses for your questions and reports." />
       <Panel title="Current settings">
         <div className="grid gap-4 text-sm sm:grid-cols-2">
           {[[reporting, "Reporting"], [personal, "Personal"]].map(([clock, title]) => <div className="grid gap-1" key={title}>
@@ -126,6 +128,7 @@ export default function OperatingContext({ setup = false }) {
       </Panel>
     </>}
     {notice && <p role="status" className="text-sm">{notice}</p>}
-    {data.editable.map(scope => <ContextForm key={identity + scope + data.layers[scope].revision} data={data} scope={scope} save={save} />)}
+    {!setup && data.organization_fields && data.layers.organization && <OrganizationProfile key={identity} data={data} save={save} />}
+    {data.editable.filter(scope => scope !== "organization").map(scope => <ContextForm key={identity + scope + data.layers[scope].revision} data={data} scope={scope} save={save} />)}
   </div>;
 }

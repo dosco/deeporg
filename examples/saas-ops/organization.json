@@ -1,0 +1,23 @@
+{
+  "values": {
+    "name": "Northstar Cloud",
+    "description": "We provide hosted software to business teams.",
+    "industry": "Software",
+    "business_model": "Recurring subscriptions",
+    "customers": "Business accounts"
+  },
+  "sections": {
+    "terminology": [
+      {
+        "name": "Compass desk",
+        "description": "Internal nickname for the Orchid Operations team."
+      }
+    ],
+    "teams": [
+      {
+        "name": "Orchid Operations",
+        "description": "Handles renewals and billing questions."
+      }
+    ]
+  }
+}

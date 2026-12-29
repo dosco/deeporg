@@ -100,3 +100,43 @@ func TestLeadDelegatesAfterResolvingPeriod(t *testing.T) {
 		t.Fatalf("delegated %v, reply %q", lead.askedAt, resp.Answer)
 	}
 }
+
+func TestOrganizationLeadLookup(t *testing.T) {
+	c := DefaultOperatingContext(time.Now())
+	c.Organization = &OrganizationProfile{
+		Summary: map[string]string{"name": "Alpine"},
+		Sections: map[string][]OrganizationEntry{
+			"terminology": {{Name: "North desk", Description: "Orchid Operations"}},
+			"teams":       {{Name: "Another team", Description: "Unrelated entry"}},
+		},
+	}
+	c.Personal = map[string]string{"zone": "Asia/Tokyo"}
+	c.Revisions = map[string]int64{"organization": 3, "personal": 5}
+	worker := c.Worker()
+	if worker.Revisions["organization"] != 3 || worker.Personal != nil || worker.Organization == nil || worker.Revisions["personal"] != 0 {
+		t.Fatalf("worker snapshot %+v", worker)
+	}
+	matches, _ := worker.Organization.prompt(3, "Which team is “NORTH desk”?")["matches"].(map[string][]OrganizationEntry)
+	if len(matches) != 1 || len(matches["terminology"]) != 1 || matches["terminology"][0].Description != "Orchid Operations" || worker.Organization.prompt(3, "north desktop")["matches"] != nil {
+		t.Fatalf("bad section matches %v", matches)
+	}
+	lead := &feedbackLead{}
+	resp := lead.run(t, Config{}, Request{Instruction: "Which team is listed in our terminology?", Operating: c},
+		leadCode(`const info=await get_organization({section:"terminology"}); await final("premature",{})`),
+		leadCode(`await final("Name the team",info)`), leadReply(StatusAnswered, "Orchid Operations"))
+	requests := lead.client.requests
+	if resp.Answer != "Orchid Operations" || len(requests) < 3 || !strings.Contains(requests[0], "Alpine") || strings.Contains(requests[0], "Orchid Operations") || !strings.Contains(requests[1], "Orchid Operations") || strings.Contains(strings.Join(requests, " "), "Unrelated entry") {
+		t.Fatalf("unexpected lookup %q, %d calls", resp.Answer, len(requests))
+	}
+}
+
+func TestOrganizationMentionLimit(t *testing.T) {
+	p := OrganizationProfile{Sections: map[string][]OrganizationEntry{
+		"teams":       {{Name: "A+B"}, {Name: "East"}, {Name: "West"}},
+		"terminology": {{Name: "Alpha"}, {Name: "Omega"}},
+	}}
+	matches := p.prompt(1, "Northeast, A+B, west, Alpha and Omega")["matches"].(map[string][]OrganizationEntry)
+	if len(matches["teams"]) != 2 || matches["teams"][1].Name != "West" || len(matches["terminology"]) != 1 || matches["terminology"][0].Name != "Alpha" {
+		t.Fatalf("unexpected matches %+v", matches)
+	}
+}

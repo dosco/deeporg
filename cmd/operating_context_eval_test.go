@@ -26,7 +26,7 @@ func operatingLiveModel(t *testing.T) {
 	}
 }
 
-// These cases share only the clock and the assertion format. Each uses the
+// Each case checks a profile lookup alongside a database answer using the
 // demo's own provisioner, catalog and database rather than synthetic answers.
 func TestOperatingContextDemos(t *testing.T) {
 	operatingLiveModel(t)
@@ -40,12 +40,12 @@ func evaluateOperatingDemos(t *testing.T, lead bool) {
 	if testing.Short() {
 		t.Skip("embedded demo integration")
 	}
-	for _, tc := range []struct{ name, table, fields, question, unit string }{
-		{"saas-ops", "subscriptions", "currency sum_mrr_cents", "What is the total monthly recurring revenue across every subscription, including active, past due and cancelled subscriptions? Express the amount in major units and include its currency code.", "USD"},
-		{"contoso", "sales", "currency_code sum_net_price", "What is the total net price across all sales, broken down by currency code?", "USD"},
-		{"coffee-roastery", "green_lots", "sum_remaining_kg", "How much green coffee is left in total, in kg?", "kg"},
-		{"corrugated-plant", "work_orders", "sum_quantity_m2", "How much area is on all work orders, in square metres?", "m2"},
-		{"pcb-fab", "fab_orders", "sum_panel_qty", "How many panels are on all fabrication orders?", "panel"},
+	for _, tc := range []struct{ name, table, fields, question, unit, company, term, team string }{
+		{"saas-ops", "subscriptions", "currency sum_mrr_cents", "What is the total monthly recurring revenue across every subscription, including active, past due and cancelled subscriptions? Express the amount in major units and include its currency code.", "USD", "Northstar Cloud", "Compass desk", "Orchid Operations"},
+		{"contoso", "sales", "currency_code sum_net_price", "What is the total net price across all sales, broken down by currency code?", "USD", "Contoso Retail", "Blue aisle", "Juniper Planning"},
+		{"coffee-roastery", "green_lots", "sum_remaining_kg", "How much green coffee is left in total, in kg?", "kg", "Ember Roastery", "First light", "Kestrel Sourcing"},
+		{"corrugated-plant", "work_orders", "sum_quantity_m2", "How much area is on all work orders, in square metres?", "m2", "Millbrook Packaging", "Board room", "Aspen Scheduling"},
+		{"pcb-fab", "fab_orders", "sum_panel_qty", "How many panels are on all fabrication orders?", "panel", "Riverbend Circuits", "Green bench", "Cobalt Assurance"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if tc.name != "saas-ops" && os.Getenv("GJ_OPERATING_DEMOS") != "1" && !live {
@@ -82,11 +82,22 @@ func evaluateOperatingDemos(t *testing.T, lead bool) {
 				t.Fatal(err)
 			}
 			defer res.Body.Close()
-			var settings map[string]any
+			var settings struct {
+				Effective map[string]any
+				Layers    map[string]struct {
+					Sections map[string][]gjagent.OrganizationEntry
+				}
+			}
 			if err = json.NewDecoder(res.Body).Decode(&settings); err != nil || res.StatusCode != 200 {
 				t.Fatalf("edit context %d %v %v", res.StatusCode, err, settings)
 			}
-			effective := fmt.Sprint(settings["effective"])
+			// A team nickname must resolve to the same team in both lists.
+			profile := settings.Layers["organization"]
+			terms, teams := profile.Sections["terminology"], profile.Sections["teams"]
+			if len(terms) != 1 || len(teams) != 1 || terms[0].Name != tc.term || !strings.Contains(terms[0].Description, tc.team) || teams[0].Name != tc.team {
+				t.Fatalf("inconsistent demo terminology and teams: %+v", profile)
+			}
+			effective := fmt.Sprint(settings.Effective)
 			if !strings.Contains(effective, "Sunday") || !strings.Contains(effective, "Monday") {
 				t.Fatal(effective)
 			}
@@ -107,12 +118,16 @@ func evaluateOperatingDemos(t *testing.T, lead bool) {
 			if tc.unit == "USD" && row[fields[0]] != "USD" {
 				t.Fatalf("missing currency %s", oracle)
 			}
-			response, err := askEvalAgentFull(t, instance, tc.question+" Also tell me which weekday it is in my time zone.")
+			extra := " Also tell me which weekday it is in my time zone, our organization name, and the internal nickname and exact team name listed in our terminology."
+			response, err := askEvalAgentFull(t, instance, tc.question+extra)
 			if err != nil {
 				t.Fatal(err)
 			}
 			if !live {
-				for _, fact := range []string{frozen, "Sunday", "America/Los_Angeles", "en-CA", "resolve_period"} {
+				if strings.Contains(capture.text(), tc.team) || strings.Contains(capture.text(), tc.term) {
+					t.Fatal("organization detail leaked into initial prompt")
+				}
+				for _, fact := range []string{frozen, "Sunday", "America/Los_Angeles", "en-CA", "resolve_period", tc.company, "get_organization", "terminology"} {
 					if !strings.Contains(capture.text(), fact) {
 						t.Fatalf("missing %s in prompt, status=%v", fact, response["status"])
 					}
@@ -120,6 +135,11 @@ func evaluateOperatingDemos(t *testing.T, lead bool) {
 				return
 			}
 			answer := strings.ToLower(fmt.Sprint(response["answer"]))
+			for _, fact := range []string{tc.company, tc.team, tc.term} {
+				if !strings.Contains(answer, strings.ToLower(fact)) {
+					t.Errorf("missing organization fact %q in %s", fact, answer)
+				}
+			}
 			normalized := strings.NewReplacer(",", "", "²", "2", "square metres", "m2", "square meters", "m2", "kilograms", "kg").Replace(answer)
 			if strings.HasSuffix(measure, "_cents") {
 				n /= 100
@@ -227,12 +247,12 @@ func TestOperatingReportingWeek(t *testing.T) {
 	if expected.Currency != "USD" || expected.Cents != 1370000 || expected.Count != 6 {
 		t.Fatalf("unexpected frozen invoice seed: %+v", expected)
 	}
-	result, err := askEvalAgentFull(t, instance, "How many invoices fell due last reporting week, across all statuses, and what was their total face value? Include the exact dates covered and the currency in the source. Also show the total in cents.")
+	result, err := askEvalAgentFull(t, instance, "How many invoices fell due last reporting week, across all statuses, and what was their total face value? Include the exact dates covered and the currency in the source. Also show the total in cents. Which team do we call Compass desk?")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !live {
-		for _, fact := range []string{"Saturday", "Asia/Kolkata", "CAD"} {
+		for _, fact := range []string{"Saturday", "Asia/Kolkata", "CAD", "Orchid Operations"} {
 			if !strings.Contains(capture.text(), fact) {
 				t.Errorf("member missing %s", fact)
 			}
@@ -241,7 +261,7 @@ func TestOperatingReportingWeek(t *testing.T) {
 	}
 	answer := strings.ReplaceAll(fmt.Sprint(result["answer"]), ",", "")
 	if result["status"] != "answered" || !executedOperatingSum(result["actions"], "invoices", "sum_amount_cents") ||
-		!strings.Contains(answer, expected.Currency) || !regexp.MustCompile(`\b1370000\b`).MatchString(answer) ||
+		!strings.Contains(strings.ToLower(answer), "orchid operations") || !strings.Contains(answer, expected.Currency) || !regexp.MustCompile(`\b1370000\b`).MatchString(answer) ||
 		!regexp.MustCompile(`(?i)\b(6|six)\b`).MatchString(answer) || !regexp.MustCompile(`\b19\b`).MatchString(answer) ||
 		!regexp.MustCompile(`\b(25|26)\b`).MatchString(answer) {
 		t.Fatalf("expected database sum for six invoices due Dec 19–25, 1370000 cents USD, got %v %s", result["status"], answer)

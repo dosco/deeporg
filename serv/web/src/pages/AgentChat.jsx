@@ -955,6 +955,9 @@ function RunSources({ threadID, runID }) {
         Reporting calendar · {audit.inputs.operating.reporting.local} · {audit.inputs.operating.reporting.zone} · Week starts {audit.inputs.operating.reporting.week_start}
         {audit.inputs.operating.reporting.currency_target && " · Reporting target " + audit.inputs.operating.reporting.currency_target}
       </p>}
+      {audit.inputs?.operating?.organization && <p className="text-muted-foreground">
+        Organization profile · {audit.inputs.operating.organization.name || "This account"} · Revision {audit.inputs.operating.organization.revision}
+      </p>}
       {audit.inputs?.supplied && <p className="text-muted-foreground">The agent received additional context for this turn.</p>}
       {audit.queries.map((query, index) => (
         <section key={index} className="grid min-w-0 gap-2">
