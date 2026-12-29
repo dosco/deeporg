@@ -697,3 +697,42 @@ it("saves multiple notes and distinct cells together and refuses duplicate or fo
     {block:"intro"},{block:"follow"},{block:"inputs",cell:"A1",value:"after"},{block:"inputs",cell:"Z100",value:"rate"},
   ]});
 });
+
+it.each([false,true])("replays the unsaved rule and drops late results when the rule changes (workspace=%s)",async workspace=>{
+  const user=userEvent.setup();
+  const calls=[];
+  let resolve;
+  const response=new Promise(done=>{resolve=done;});
+  vi.stubGlobal("fetch",vi.fn(async (_,options)=>{
+    const cmd=JSON.parse(options.body);
+    if(cmd.action==="history")return Response.json({head:2,can_schedule:true,schedule:{version:"new"},
+      maintenance:{refresh:"scheduled",edits:"review"},
+      captures:[{id:"report",revision:2,created_at:"2026-06-02"},{id:"earlier",revision:2,created_at:"2026-06-01"}]});
+    if(cmd.action==="frozen")return Response.json({...view(499,true),access:{role:"owner"}});
+    if(cmd.action==="timeline")return Response.json({head:2,points:[]});
+    if(cmd.action==="collaborate")return new Response(new ReadableStream(),{headers:{"Content-Type":"text/event-stream"}});
+    calls.push([cmd,options.signal]);
+    return response;
+  }));
+  render(<DocumentSheet workspace={workspace} target={{...target,capture:"report"}} onClose={vi.fn()} writable/>);
+  if (workspace) {
+    expect(await screen.findByText("Schedule this report")).not.toBeVisible();
+    await user.click(screen.getByText("Tools"));
+    expect(screen.getByText("Schedule this report")).toBeVisible();
+  }
+  await user.click(await screen.findByText("Schedule this report"));
+  await user.selectOptions(screen.getByLabelText("Notify me"),"amount");
+  await user.click(screen.getByLabelText(/Ask the agent to investigate/));
+  await user.click(screen.getByLabelText("Update note · intro"));
+  await user.click(screen.getByText("Replay history"));
+  await user.click(screen.getByText("Run replay"));
+  expect(calls[0][0]).toMatchObject({action:"replay",capture:"report",replay:{
+    head:2,expected:"new",baseline:"earlier",captures:["report"],rule:{metric:"amount",operator:"changed",maintain:"intro",investigate:true},
+  }});
+  await user.selectOptions(screen.getByLabelText("Condition"),"below");
+  expect(calls[0][1].aborted).toBe(true);
+  await act(async()=>resolve(Response.json({head:2,points:[{capture:"report",action:"review",label:"Old values"}]})));
+  expect(screen.queryByText("Needs approval")).toBeNull();
+  expect(screen.queryByText("Run replay")).toBeNull();
+  expect(calls).toHaveLength(1);
+});

@@ -1,5 +1,6 @@
 import React from "react";
 import { ScheduledUpdates, initialUpdates, updateProblem } from "./ScheduledUpdates";
+import { MaintenanceReplay } from "./MaintenanceReplay";
 import { DocumentWorkspace } from "./DocumentWorkspace";
 
 import { Button } from "@/components/ui/button";
@@ -548,7 +549,7 @@ export function DocumentSheet({ target, onClose, onSelect, writable, workspace =
       <RollingReport key={view.capture} disabled={busy || Boolean(error)}
         onSave={rolling=>load({...ref,action:"rolling",capture:view.capture,rolling})} />}
     {owner && writable && frozen && view.canSchedule && (doc.revision === view.head || initialUpdates(view.schedule?.rule).length>0) &&
-      <ReportSchedule policy={reportPage.maintenance} dated={!!doc.period} datedMetrics={view.datedMetrics} blocks={doc.blocks} key={view.capture + ":" + view.schedule?.version}
+      <ReportSchedule page={reportPage} policy={reportPage.maintenance} dated={!!doc.period} datedMetrics={view.datedMetrics} blocks={doc.blocks} key={view.capture + ":" + view.schedule?.version}
         initial={view.schedule} plan={target.schedulePlan?.capture === view.capture ? target.schedulePlan : null} report={{...ref, capture: view.capture}} disabled={busy || Boolean(error)} onFailure={clearAccess} />}
     </>
   );
@@ -647,7 +648,7 @@ function RollingReport({disabled,onSave}) {
   </details>;
 }
 
-function ReportSchedule({ policy, report, blocks, disabled, onFailure, initial, plan, dated, datedMetrics }) {
+function ReportSchedule({ page, policy, report, blocks, disabled, onFailure, initial, plan, dated, datedMetrics }) {
   const [rolling,setRolling]=React.useState(initial?.rolling || "");
   const metrics = blocks.filter(b => b.kind === "metric" && (!rolling || datedMetrics.includes(b.id)));
   const notes = blocks.filter(b => b.kind === "markdown");
@@ -683,19 +684,20 @@ function ReportSchedule({ policy, report, blocks, disabled, onFailure, initial, 
   const [saving, setSaving] = React.useState(false);
   const [message, setMessage] = React.useState("");
   const [error, setError] = React.useState("");
+  const proposedRule = metric ? {metric, operator, threshold:operator==="changed" ? undefined : threshold,
+    decision:decision || undefined, investigate, live:investigate && !editing && live || undefined,
+    ...(editing && (updates.length===1 && updates[0].cell===undefined && !initial?.rule?.updates
+      ? {maintain:updates[0].block} : {updates}))} : undefined;
+  const invalid=conflict || Boolean(problem) || !zone.trim() || Boolean(metric && operator!=="changed" && (!threshold || operator.endsWith("_pct") && Number(threshold)<0));
   async function schedule() {
     const [hour, minute] = time.split(":").map(Number);
     setSaving(true);
     setError("");
     setMessage("");
     try {
-      const rule = metric ? {metric, operator, threshold:operator==="changed" ? undefined : threshold,
-        decision:decision || undefined, investigate, live:investigate && !editing && live || undefined,
-        ...(editing && (updates.length===1 && updates[0].cell===undefined && !initial?.rule?.updates
-          ? {maintain:updates[0].block} : {updates}))} : undefined;
       const members = recipients.split(/[,;\n]/).map(value => value.trim()).filter(Boolean);
       const watch = await scheduleDocumentReport({
-        ...report, rule, rolling: rolling || undefined, expected: current?.version, recipients: members.length ? members : undefined,
+        ...report, rule:proposedRule, rolling: rolling || undefined, expected: current?.version, recipients: members.length ? members : undefined,
       }, { cron: day === "custom" ? custom.trim() : `${minute} ${hour} ${day==="monthly" ? "1 * *" : "* * "+day}`, timezone: zone.trim() }, action);
       if (!watch?.id) throw new Error("Could not save this schedule.");
       setConfirmed(true);
@@ -788,7 +790,10 @@ function ReportSchedule({ policy, report, blocks, disabled, onFailure, initial, 
       </label>
       <p className="text-xs text-muted-foreground">Each teammate gets every saved report in Inbox while they have access. Your alerts and investigations stay private. Removing a teammate also closes earlier Inbox links. Leave blank to keep reports private.</p>
       </fieldset>
-      <Button type="button" className="justify-self-start" size="sm" disabled={conflict || Boolean(problem) || !(day === "custom" ? custom.trim() : time) || !zone.trim() || Boolean(metric && operator!=="changed" && (!threshold || operator.endsWith("_pct") && Number(threshold)<0))} onClick={schedule}>{saving ? "Saving…" : action ? "Confirm " + action : "Save schedule"}</Button>
+      {editing && allowUpdates && !invalid && current?.version && !toggle && !saving &&
+        <MaintenanceReplay key={JSON.stringify([report.id,report.capture,page.head,rolling,current.version])}
+          report={report} page={page} rule={proposedRule} expected={current.version} rolling={rolling} timezone={zone.trim()} onFailure={onFailure}/>}
+      <Button type="button" className="justify-self-start" size="sm" disabled={invalid || !(day === "custom" ? custom.trim() : time)} onClick={schedule}>{saving ? "Saving…" : action ? "Confirm " + action : "Save schedule"}</Button>
     </fieldset>
     {message && <p role="status" className="mt-2">{message}</p>}
     {error && <p role="alert" className="mt-2 text-destructive">{error}</p>}

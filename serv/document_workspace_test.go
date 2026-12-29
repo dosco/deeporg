@@ -39,7 +39,7 @@ func TestDocumentWorkspaceHistory(t *testing.T) {
 	req.Tool = "document_history"
 	page := call("recent").Value.(map[string]any)
 	pair := mapFromAny(page["latest_comparison"])
-	if pair["to"] != b.Capture || pair["metrics"].([]documentChange)[0].Delta != "1" {
+	if pair["to"] != b.Capture || pair["metrics"].([]documentChange)[0].Title != "orders.count_id" || pair["metrics"].([]documentChange)[0].Delta != "1" {
 		t.Fatal("missing frozen metric change", pair)
 	}
 	req.Tool = "checkpoint_document"
@@ -58,7 +58,7 @@ func TestDocumentWorkspaceHistory(t *testing.T) {
 	req.Tool = "compare_document"
 	req.FromPoint, req.ToPoint = a.Capture, b.Capture
 	changes := call("compare").Value.(map[string]any)["changes"].([]documentChange)
-	if changes[0].Delta != "1" || changes[0].Before != "0" || changes[0].After != "1" {
+	if changes[0].Title != "orders.count_id" || changes[0].Delta != "1" || changes[0].Before != "0" || changes[0].After != "1" {
 		t.Fatal(changes)
 	}
 	req.FromPoint, req.ToPoint = "r1", "r2"
@@ -171,6 +171,21 @@ func workspaceRun(t *testing.T, ctx context.Context, s *graphjinService, report 
 			v, e := s.loadDocument(ctx, "", gjagent.DocumentRef{ID: report.ID})
 			if e != nil || v.Head != report.Revision+int64(i)-1 {
 				t.Fatal("early write", e)
+			}
+			if !live && len(report.Rule.Updates) > 0 {
+				// A real proposal must remain pending and approvable after replay,
+				// including once the routine has advanced its original template.
+				watch, e := s.internalWatchStoreRow(ctx, id)
+				if e != nil {
+					t.Fatal(e)
+				}
+				check := documentCommand{Action: "replay", DocumentRef: report.DocumentRef, Capture: report.Capture, Replay: &documentReplayRequest{
+					Head: v.Head, Expected: reportScheduleVersion(watch), Rule: *report.Rule, Timezone: "America/Vancouver",
+					Captures: []string{stringMapValue(mapFromAny(resp.Evidence), "document_capture")},
+				}}
+				if p := replayRead(t, ctx, s, check).Points[0]; p.Action != "review" || p.Change.Delta != fmt.Sprint(i) {
+					t.Fatal(p)
+				}
 			}
 			if _, e = s.decideApproval(ctx, resp.Approval.ID, "approve", resp.Approval.Hash); e != nil {
 				t.Fatal("approve", e)

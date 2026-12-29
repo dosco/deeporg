@@ -140,6 +140,19 @@ The existing `gj_watch` document delivery accepts `report.rule.updates`. A block
 }
 ```
 
+### Replay a maintenance rule before saving it
+
+Open a private saved report. In **Tools**, choose **Schedule this report**. Set a metric condition, enable updates and select notes or cells. Open **Replay history** before saving the schedule.
+
+1. For fixed dates, choose a replay baseline and up to eight later checkpoints. You can use an earlier baseline to test a new rule on past results. Saving the schedule still uses the report you opened. For rolling dates, each checkpoint must have its own saved preceding period for the chosen calendar window and time zone. Use **Compare completed periods** to save a pair when needed.
+2. Select **Run replay**. The service checks the proposed rule against the saved results in chronological order. It reads no current business rows and makes no model calls. Expand a checkpoint to see why the condition matched, cleared or could not be evaluated, which local inputs would change and which formulas would yield different results. The preview shows up to 32 changed formula results and counts any others.
+3. A match shows whether the owner would need to approve the batch or it could save automatically. For notes, choose **Preview note draft** on one match to run the lead and document author under the normal model budget. The preview includes the verified figures and reporting dates. A real run generates its own wording.
+4. Adjust the rule to try another comparison. Changes to the rule or selection discard previous results. **Save schedule** is a separate action. Replay never creates a watch, report, revision, message or approval, and cannot approve a pending edit. The usual model usage accounting applies to requested drafts.
+
+Each example tests the current document and permissions independently. Replay does not assume an earlier proposed edit was approved. With `on_change` it flags repeated comparisons within the chosen sample that could reuse a successful checkpoint. The sample tests recorded observations, not the dates when a hypothetical cron schedule would have fired. Earlier revisions are usable when their query definitions, metric binding and filters match. For fixed dates the periods must also match. Rolling comparisons use the exact recorded pair, including corrections to the earlier period.
+
+The `replay` action on the document endpoint takes the saved report's `id`, `revision` and `capture`. In `replay` supply `head` and `expected` from the latest history response (`head` and `schedule.version`), `timezone`, the proposed `rule` and `captures`. Optional `baseline` selects an earlier fixed-date comparison. With `rolling` the service locates the preceding period itself. Use `draft: true` with exactly one capture for a note draft. Callers cannot supply query results, text to insert or an approval decision.
+
 ## Sharing and collaboration
 
 Documents start private. Open **Tools** and choose **Share** on the current revision and enter a teammate’s local email or membership ID in the active account. They can open it from **Documents**. Only the owner can grant or revoke access. The lead and document agents cannot change who has access.
@@ -415,6 +428,7 @@ GJ_DOCUMENT_GROUP=rolling GJ_DOCUMENT_REPEATS=2 GJ_DOCUMENT_WORKERS=4 scripts/ag
 GJ_DOCUMENT_GROUP=maintenance GJ_DOCUMENT_REPEATS=2 GJ_DOCUMENT_WORKERS=4 scripts/agent-document-eval.sh
 GJ_DOCUMENT_GROUP=workspace GJ_DOCUMENT_REPEATS=2 GJ_DOCUMENT_WORKERS=4 scripts/agent-document-eval.sh
 GJ_DOCUMENT_GROUP=batch GJ_DOCUMENT_REPEATS=2 GJ_DOCUMENT_WORKERS=4 scripts/agent-document-eval.sh
+GJ_DOCUMENT_GROUP=replay GJ_DOCUMENT_REPEATS=2 GJ_DOCUMENT_WORKERS=4 scripts/agent-document-eval.sh
 ```
 
 The Southwest demonstration requires no provider keys. The fixture starts with $499 in May sales. After a $125 sale arrives, refresh returns $624, May 31 alone returns $125 and the frozen report still shows $499. All reads stay on revision 1.
@@ -442,6 +456,21 @@ The script saves per-trial results under `.graphjin-evals/documents/` or `GJ_DOC
 A [separate chat test](../serv/document_live_test.go) runs both authors with the real lead and data agent in disposable accounts. It checks that a direct question creates nothing, that the saved report shows one closed and two open orders, and that renaming a selected chart preserves everything else. It also asks for a separate document with an interactive dropdown and checks the stored metric changes from two open orders to one closed order. The chat test then appends a forecast to the saved chart and table, changes one assumption and checks the new projection and all preserved views. The four-way comparison measures drafting in isolation and excludes data discovery, database reads, persistence and UI rendering.
 
 See the [design proposal](proposals/universal-document.md) for the later phases.
+
+### Historical maintenance replay on December 29, 2026
+
+The [authoring cases](../agent/document_replay_test.go) cover three creations and nine edits, including a strict threshold, a one-cent correction, a negative baseline, a zero baseline, revised formulas and protected decisions. The grader checks the entire document and evaluates formulas against changed inputs. Each configuration ran each case twice with `gpt-6-luna`. All 96 first drafts passed. Only the 18 edits in each configuration were eligible for `jev-latest`.
+
+| Author | Jev | Correct | Median | 95th percentile | Author tokens | Selector tokens |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| AxGen | Off | 24/24 | 2.71 s | 4.58 s | 72,094 | 0 |
+| AxGen | On | 24/24 | 2.93 s | 4.00 s | 53,321 | 92,742 |
+| AxAgent | Off | 24/24 | 6.94 s | 11.33 s | 228,883 | 0 |
+| AxAgent | On | 24/24 | 7.38 s | 11.57 s | 177,570 | 92,742 |
+
+On eligible edits, author tokens fell from 61,190 to 42,570 with AxGen and from 192,878 to 140,879 with AxAgent. Median selection took 180 ms and 204 ms respectively. Selector tokens are separate. Total cost depends on model pricing. These are synthetic authoring times. The initial replay itself uses neither model.
+
+The [service tests](../serv/document_replay_test.go) saved a baseline, a quiet report, a match and a repeated match, then cleared the live source. They checked a draft for two notes, three edited inputs and two dependent formulas across two sheets. All eight live draft trials passed after the assertion was corrected to include the reporting period appended by the service. Eight live scheduled batch runs also passed. In a separate workspace check the lead asked for clarification about an untitled metric and one scheduled draft failed. History now identifies untitled metrics by the saved result and field. All eight workspace trials passed on rerun. A failed scheduled draft still leaves the saved report intact and creates no partial edit.
 
 ### Multiple notes and cells on December 29, 2026
 

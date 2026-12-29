@@ -107,7 +107,7 @@ func (s *graphjinService) documentTimeline(ctx context.Context, ns string, head 
 					if b.Kind != "metric" {
 						continue
 					}
-					c := compareBlock(b, capture.Snapshot, newer.Snapshot)
+					c := historyChange(b, capture.Snapshot, newer.Snapshot)
 					if !c.Partial && !c.Errors {
 						metrics = append(metrics, c)
 					}
@@ -226,7 +226,7 @@ func (t *documentTools) documentHistoryTool(ctx context.Context, req gjagent.Doc
 		var changes []documentChange
 		for _, block := range b.Document.Blocks {
 			if comparableBlock(block) {
-				changes = append(changes, compareBlock(block, a.Snapshot, b.Snapshot))
+				changes = append(changes, historyChange(block, a.Snapshot, b.Snapshot))
 			}
 		}
 		diff["changes"], diff["before_period"], diff["after_period"] = changes, a.Snapshot.Period, b.Snapshot.Period
@@ -235,6 +235,17 @@ func (t *documentTools) documentHistoryTool(ctx context.Context, req gjagent.Doc
 	reply.Value = diff
 	return reply, nil
 }
+
+// The lead needs the recorded result key and field even when an author
+// omitted the metric title. A generic block id alone cannot identify a count.
+func historyChange(block gjagent.DocumentBlock, before, after documentSnapshot) documentChange {
+	c := compareBlock(block, before, after)
+	if block.Kind == "metric" && block.Title == "" {
+		c.Title = after.Results[block.Source].Root + "." + block.Field
+	}
+	return c
+}
+
 func compatibleHistory(a, b documentView) bool {
 	return a.Document.ID == b.Document.ID && documentHash(a.Document.Definitions, a.Snapshot.Inputs) == documentHash(b.Document.Definitions, b.Snapshot.Inputs) && comparableLayout(a.Document) == comparableLayout(b.Document)
 }
