@@ -16,6 +16,10 @@ Settings now live in the database. Every installation needs a persistent `DEEPOR
 
 Every connection now belongs in [`sources`](/configure/sources-mode/). A new installation starts with an empty list. Configure access on each source. DeepORG rejects the old `database` and `databases` sections and table permissions under `roles`.
 
+### Universal Documents
+
+DeepORG can turn a chat answer into a document with live data, notes, charts, spreadsheets and forms. Keep one recurring report, compare saved figures and choose what the agent can update. See the [Universal Documents walkthrough](/documents/).
+
 ## Version 3.27
 
 These notes cover releases 3.26.0 and 3.27.0.

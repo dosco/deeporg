@@ -4134,6 +4134,67 @@ h3 {
   font-size: 0.9em;
 }
 
+.document-landing {
+  max-width: 76rem;
+  margin-inline: auto;
+  padding-block: var(--section-space);
+  padding-inline: clamp(1rem, 3vw, 2rem);
+}
+
+.document-hero {
+  max-width: 57rem;
+  margin-bottom: clamp(1.75rem, 4vw, 3.5rem);
+}
+
+.document-hero h1 {
+  margin: 0.65rem 0 1rem;
+  font-size: clamp(2.6rem, 6.1vw, 5.2rem);
+  font-weight: 500;
+  line-height: 1;
+  letter-spacing: -0.055em;
+  text-wrap: balance;
+}
+
+.document-hero > p:not(.dx-kicker) {
+  max-width: 43rem;
+  color: var(--muted);
+  font-size: clamp(1rem, 1.8vw, 1.2rem);
+}
+
+.document-story {
+  margin-top: var(--section-space);
+  padding-top: clamp(1.5rem, 3vw, 2.75rem);
+  border-top: var(--rule);
+}
+
+.document-story .dx-value-copy h2 {
+  max-width: 22ch;
+  margin-top: 0;
+}
+
+.document-story .document-shot {
+  margin-top: clamp(1.25rem, 3vw, 2.5rem);
+}
+
+.document-story blockquote {
+  max-width: 38rem;
+  margin-inline: 0;
+}
+
+.document-shot img {
+  display: block;
+  width: 100%;
+  height: auto;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--corner-panel);
+}
+
+.document-shot figcaption {
+  display: block;
+  color: var(--muted);
+  font-size: 0.88rem;
+}
+
 .dx-band {
   border-block: var(--rule);
   background: color-mix(in srgb, var(--canvas) 70%, transparent);
