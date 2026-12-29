@@ -13,6 +13,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	ax "github.com/ax-llm/ax/packages/go"
@@ -68,8 +69,9 @@ func (t connectorTransport) RoundTrip(req *http.Request) (*http.Response, error)
 // the same bounded client as OAuth and keep sessions local to a single call.
 type connectorRPC struct {
 	*ax.AxMCPStreamableHTTPTransport
-	ctx  context.Context
-	http *http.Client
+	ctx          context.Context
+	http         *http.Client
+	unauthorized atomic.Bool
 }
 
 // A stateful MCP session lasts for one discovery or lookup. Ax closes
@@ -127,6 +129,9 @@ func (t *connectorRPC) SendWithContext(_ context.Context, m map[string]any, h ma
 		return nil, err
 	}
 	defer res.Body.Close()
+	if res.StatusCode == http.StatusUnauthorized {
+		t.unauthorized.Store(true)
+	}
 	if res.StatusCode < 200 || res.StatusCode >= 300 {
 		return nil, errConnector
 	}
@@ -185,7 +190,7 @@ func openConnector(ctx context.Context, httpClient *http.Client, v extensionView
 	opts := map[string]any{}
 	if v.Auth != "none" {
 		if !g.Token.Valid() {
-			return nil, nil, errConnector
+			return nil, nil, errSignInRequired
 		}
 		opts["authorization"] = "Bearer " + g.Token.AccessToken
 	}
@@ -196,9 +201,13 @@ func openConnector(ctx context.Context, httpClient *http.Client, v extensionView
 	if err != nil {
 		return nil, nil, errConnector
 	}
-	client := ax.NewAxMCPClient(&connectorRPC{transport, ctx, httpClient}, map[string]any{"maxPaginationPages": 8, "maxTaskPolls": 4})
+	rpc := &connectorRPC{AxMCPStreamableHTTPTransport: transport, ctx: ctx, http: httpClient}
+	client := ax.NewAxMCPClient(rpc, map[string]any{"maxPaginationPages": 8, "maxTaskPolls": 4})
 	if err := client.Init(); err != nil {
 		client.Close()
+		if rpc.unauthorized.Load() {
+			return nil, nil, errSignInRequired
+		}
 		return nil, nil, errConnector
 	}
 	var catalog []connectorTool
@@ -232,16 +241,19 @@ func openConnector(ctx context.Context, httpClient *http.Client, v extensionView
 // Re-discover on use. A changed schema, description or read-only hint needs
 // fresh consent. Do not pass server instructions or resource links to the lead.
 func callConnector(ctx context.Context, httpClient *http.Client, v extensionView, g connectorGrant, tool connectorTool, args map[string]any, current func() bool) (any, error) {
-	if !slices.Contains(g.Tools, tool.Name) {
+	if !v.permitsTool(tool.Name) || !slices.Contains(g.Tools, tool.Name) {
 		return nil, errConnector
 	}
 	client, catalog, err := openConnector(ctx, httpClient, v, g)
 	if err != nil {
-		return nil, errConnector
+		return nil, err
 	}
 	defer client.Close()
-	if !slices.ContainsFunc(catalog, func(t connectorTool) bool { return reflect.DeepEqual(t, tool) }) || !current() {
-		return nil, errConnector
+	if !slices.ContainsFunc(catalog, func(t connectorTool) bool { return reflect.DeepEqual(t, tool) }) {
+		return nil, errToolsChanged
+	}
+	if !current() {
+		return nil, errSkillChanged
 	}
 	out, err := client.CallToolWithContext(ctx, tool.Name, args)
 	if err != nil || out["isError"] == true || !current() {

@@ -24,7 +24,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-function directory({ bots = [team], route = "/user/bots", review = false, shared = false } = {}) {
+function directory({ bots = [team], route = "/user/bots", review = false, shared = false, changes = {} } = {}) {
   const user = userEvent.setup();
   const requests = [];
   const bootstrap = { account_directory: true, identity: { user_ref: "alice" }, account: { id: "17" } };
@@ -49,11 +49,16 @@ function directory({ bots = [team], route = "/user/bots", review = false, shared
         ...(lead ? [] : [{ reason: "missing_pin" }]),
       ] });
     }
+    if (url.includes("?view=activity")) return Response.json({ events: [
+      { action: "call", bot: team.id, actor: "24", account: "17", tool: "read_page", outcome: "healthy", id: "ext_1", at: "2026-12-29T12:00:00Z" },
+      { action: "suspend", actor: "11", account: "17", outcome: "saved", id: "ext_2", at: "2026-12-29T12:10:00Z" },
+    ] });
+    if (url.includes("?view=connections")) return Response.json({ connections: [{ owner: "unique", member: "24", account: "17", stamp: "s1" }] });
     if (url.endsWith("/extensions")) return Response.json({
       label_options: review ? { access_revision: "42", labels: [{ id: "ops", name: "Operations" }] } : undefined,
       editable: review ? ["personal", "account"] : ["personal"],
       extensions: [
-        { ...(shared && { credential_scope: "account", connected: true, connection_locked: true }), id: "ext_1", kind: "mcp", target: "selected", scope: "account", name: "Docs", auth: "oauth", url: "https://docs.example/mcp", version: "1" },
+        { ...(shared && { credential_scope: "account", connected: true, connection_locked: true }), id: "ext_1", kind: "mcp", target: "selected", scope: "account", name: "Docs", auth: "oauth", url: "https://docs.example/mcp", version: "1", ...changes },
         { id: "ext_2", kind: "skill", target: "default", scope: "personal", name: "Refunds", content: "Check receipts.", version: "2" },
       ],
       reviews: review ? [{ id: "ext_3", kind: "mcp", name: "Orders", target: "custom", url: "https://orders.example/mcp", auth: "oauth", version: "3" }] : [],
@@ -151,7 +156,7 @@ it("lets a member recommend a private skill without changing the account connect
 
 it("shows the exact connector and target before approving a recommendation", async () => {
   const { user, requests } = directory({ review: true });
-  await user.click(await screen.findByRole("button", { name: /Skills and connectors.*1 to review/ }));
+  await user.click(await screen.findByRole("button", { name: /Capabilities.*1 to review/ }));
   const dialog = within(await screen.findByRole("dialog"));
   await user.click(await dialog.findByText("Review (1)"));
   expect(await dialog.findByText(/orders.example/)).toBeInTheDocument();
@@ -165,7 +170,7 @@ it("keeps connector setup separate from private sign-in and warns before changin
   await user.click(await dialog.findByText("Add"));
   await user.selectOptions(await dialog.findByLabelText(/^Type/), "mcp");
   await user.selectOptions(dialog.getByLabelText(/^Scope/), "account");
-  await user.type(dialog.getByLabelText("Extension name"), "Tracker");
+  await user.type(dialog.getByLabelText("Capability name"), "Tracker");
   await user.type(dialog.getByLabelText("MCP server URL"), "https://tracker.example/mcp");
   await user.selectOptions(dialog.getByLabelText(/^Sign-in method/), "bearer");
   expect(dialog.queryByLabelText("Bearer token")).toBeNull();
@@ -209,9 +214,11 @@ it("lets an admin choose an account connection and access labels while approving
   await user.selectOptions(review.getByLabelText(/^Who can use it/), "labels");
   expect(approve).toBeDisabled();
   await user.click(review.getByLabelText("Operations"));
+  await user.click(review.getByLabelText("Restrict tools before anyone connects"));
+  await user.type(review.getByLabelText("Allowed tool names"), "read_orders, read_orders");
   await user.click(approve);
   await waitFor(() => expect(requests).toEqual([{
-    action: "publish", id: "ext_3", version: "3", credential_scope: "account",
+    action: "publish", id: "ext_3", version: "3", credential_scope: "account", limited: true, tools: ["read_orders"],
     audience: "labels", label_ids: ["ops"], access_revision: "42",
   }]));
 });
@@ -242,7 +249,61 @@ it("explains access for the selected bot and switches to the default lead withou
   await user.selectOptions(select, "default");
   expect(await dialog.findByText("Choose a custom bot to use this.")).toBeInTheDocument();
   expect(dialog.queryByText(/2 tools|Unavailable selection/)).toBeNull();
-  await user.click(dialog.getByRole("button", { name: "Manage skills and connectors" }));
+  await user.click(dialog.getByRole("button", { name: "Manage capabilities" }));
   expect(await dialog.findByRole("button", { name: "Library (2)" })).toBeInTheDocument();
   expect(requests).toEqual([]);
+});
+
+it("lets account admins narrow inherited tools and confirm membership revocation", async () => {
+  const { user, requests } = directory({ review: true, route: "/user/bots?extensions=1",
+    changes: { scope: "installation", can_govern: true, rule: { version: "rv" }, inherited: { limited: true, allowed: ["read_page"] } } });
+  const modal = within(await screen.findByRole("dialog"));
+  await user.click(await modal.findByText("Connections"));
+  await user.click(modal.getByText("Set up connection"));
+  expect(modal.queryByLabelText("Target for Docs")).toBeNull();
+  await user.click(modal.getByText(/Tool permissions ·/));
+  expect(modal.getByText("Setup permits read_page.")).toBeInTheDocument();
+  await user.click(modal.getByLabelText("Allow only listed tools"));
+  const field = modal.getByLabelText("Allowed tool names");
+  await user.type(field, "restricted");
+  expect(modal.getByText("Save tool permissions")).toBeDisabled();
+  await user.clear(field);
+  await user.click(modal.getByLabelText("read_page"));
+  await user.click(modal.getByText("Save tool permissions"));
+  await modal.findByText("Tool permissions saved.");
+  expect(requests[0]).toMatchObject({ action: "tool_policy", rule_version: "rv", limited: true, tools: ["read_page"] });
+  await user.click(modal.getByText("Manage saved connections"));
+  await user.click(await modal.findByText("Revoke"));
+  expect(requests).toHaveLength(1);
+  expect(modal.getByText(/Remove Docs access for Membership 24/)).toBeInTheDocument();
+  await user.click(modal.getByText("Confirm revoke"));
+  await waitFor(() => expect(requests[1]).toMatchObject({ action: "revoke", owner: "unique", stamp: "s1" }));
+});
+
+it("explains blocked tools to a member and checks or filters activity without exposing admin controls", async () => {
+  const { user, requests } = directory({ route: "/user/bots?extensions=1", changes: {
+    revision: "g", available: ["read_page", "search"], tools: ["read_page"], connected: true, blocked_tools: ["search"],
+    health: { status: "healthy", last_success: "2026-12-29T12:00:00Z" },
+  } });
+  const modal = within(await screen.findByRole("dialog"));
+  await user.click(await modal.findByText("Tools and settings"));
+  expect(modal.getByRole("checkbox", { name: /search.*Blocked by admin/ })).toBeDisabled();
+  expect(modal.queryByText("Suspend")).toBeNull();
+  expect(modal.queryByText("Manage saved connections")).toBeNull();
+  await user.click(modal.getByText("Check connection"));
+  await waitFor(() => expect(requests[0]).toMatchObject({ action: "check", revision: "g" }));
+  await user.click(modal.getByText("Activity"));
+  expect(await modal.findByText("Docs · Tool call · read_page")).toBeInTheDocument();
+  expect(modal.queryByText(/Member 24/)).toBeNull();
+  await user.type(modal.getByLabelText("Filter activity on this page"), "finance");
+  expect(modal.queryByText(/Refunds · Suspended/)).toBeNull();
+  expect(modal.getByText(/Docs · Tool call/)).toBeInTheDocument();
+});
+
+it("explains when the admin policy blocks the entire selection", async () => {
+  directory({ shared: true, route: "/user/bots?extensions=1", changes: { connected: false, tools_blocked: true } });
+  const card = within(await screen.findByRole("article", { name: "Docs" }));
+  expect(card.getByText("Tools blocked")).toBeInTheDocument();
+  expect(card.getByText(/selected tools are blocked by admin policy/)).toBeInTheDocument();
+  expect(card.queryByText(/Waiting for admin|Awaiting connection/)).toBeNull();
 });

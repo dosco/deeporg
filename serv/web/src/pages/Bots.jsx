@@ -130,7 +130,7 @@ function BotDirectory({ account, identityKey, userId, managed }) {
         actions={<div className="flex flex-wrap gap-2">
           <Button variant="outline" onClick={() => open("access", bots.find((bot) => bot.id === defaults.data?.profile))}>Effective access</Button>
           <Button variant="outline" onClick={() => open("extensions")}>
-            Skills and connectors
+            Capabilities
             {!!extensions.data?.reviews?.length && <span className="ml-1 rounded-full bg-muted px-2 py-0.5 text-xs">
               {extensions.data.reviews.length} to review
             </span>}
@@ -214,14 +214,14 @@ function BotDirectory({ account, identityKey, userId, managed }) {
       <Sheet open={Boolean(panel)} onOpenChange={(isOpen) => { if (!isOpen) close(); }}>
         {panel && <SheetContent className="w-[min(94vw,37rem)] overflow-y-auto px-5 pb-0 sm:px-7">
           <SheetHeader className="mb-6 pr-10">
-            <SheetTitle>{panel.mode === "access" ? "Effective access" : panel.mode === "extensions" ? "Skills and connectors" : titles[panel.mode] || active?.name || "Bot"}</SheetTitle>
+            <SheetTitle>{panel.mode === "access" ? "Effective access" : panel.mode === "extensions" ? "Capabilities" : titles[panel.mode] || active?.name || "Bot"}</SheetTitle>
             {panel.mode === "access" ? <SheetDescription className="sr-only">Check which skills and connectors you can use with a bot.</SheetDescription> : <SheetDescription className={active?.id ? "" : "sr-only"}>
               {active?.id ? (panel.mode === "details" && active.description ? active.description + " · " : "") + "Revision " + active.revision : panel.mode === "extensions" ? "Check access, manage connections and review recommendations." : "Configure this bot"}
             </SheetDescription>}
           </SheetHeader>
           {panel.mode === "access" && <BotAccess account={account} identityKey={identityKey} bots={bots}
             initialBot={active?.id} onManage={() => open("extensions")} />}
-          {panel.mode === "extensions" && <LeadExtensions />}
+          {panel.mode === "extensions" && <LeadExtensions bots={bots} />}
           {titles[panel.mode] && <BotBuilder extensions={items} key={panel.mode} bot={active} mode={panel.mode} correction={panel.correction}
             skillsQuery={skillsQuery} onCancel={close} onSaved={saved} />}
           {panel.mode === "publish" && (

@@ -1,3 +1,15 @@
+export const healthLabels = {
+  healthy: "Healthy", unchecked: "Not checked yet", tools_changed: "Tools changed · reconnect",
+  sign_in: "Sign in again", timeout: "Check timed out", unavailable: "Provider unavailable", access_changed: "Access changed",
+};
+export const restrictions = {
+  suspended_installation: "A setup admin suspended this capability across all accounts.",
+  suspended_account: "An account admin suspended this capability for this account.",
+  managed_only: "Setup requires an approved server. Recommend this connector to an account admin.",
+  shared_only: "Setup allows shared connections only. Ask an admin to connect.",
+  tools_blocked: "The selected tools are blocked by admin policy.",
+};
+
 export const targets = { default: "Default lead only", custom: "All custom bots", selected: "Selected custom bots", all: "Default lead and all custom bots" };
 export const scopes = { installation: "Installation", account: "Account", personal: "Personal" };
 export const owners = { personal: "Each user", account: "Account admin", installation: "Setup admin" };
@@ -10,6 +22,9 @@ export function connectionName(item) {
 }
 
 export function botExtensionSummary(item) {
+  if (item.blocked) return restrictions[item.blocked];
+  if (item.tools_blocked) return restrictions.tools_blocked;
+  if (item.health && !["unchecked", "healthy"].includes(item.health.status)) return healthLabels[item.health.status];
   if (item.kind === "skill") return item.scope === "personal" ? "Personal skill" : "Skill";
   const state = item.connected ? "Connected" : item.connection_locked ? "Waiting for admin" : item.revision ? "Choose tools" : "Connect in Bots";
   return "MCP · " + connectionName(item) + " · " + state;
@@ -25,10 +40,18 @@ export function audienceName(item, options) {
 
 export function availability(item, setup) {
   if (item.inactive) return ["Inactive", "muted"];
+  if (item.blocked) return [item.blocked.startsWith("suspended") ? "Suspended" : "Blocked by setup", "warning"];
   if (item.restricted) return ["Manage only", "warning"];
   if (item.kind === "skill") return [item.target === "selected" ? "Available to select" : "Available", "success"];
   if (setup && item.connection_locked) return [item.credential_scope === "account" ? "Per account" : "Per user", "info"];
+  if (item.health && !["healthy", "unchecked"].includes(item.health.status)) return [healthLabels[item.health.status], "warning"];
+  if (item.tools_blocked) return ["Tools blocked", "warning"];
   if (item.connected) return ["Connected", "success"];
   if (item.connection_locked) return ["Waiting for admin", "warning"];
   return [item.revision ? "Choose tools" : "Not connected", "warning"];
+}
+
+
+export function invalidToolNames(names = [], inherited) {
+  return names.length > 100 || names.some((name) => !/^[A-Za-z0-9_.-]{1,100}$/.test(name) || (inherited && !inherited.includes(name)));
 }

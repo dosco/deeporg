@@ -109,6 +109,12 @@ func (s *graphjinService) reviewExtension(ctx context.Context, st extensionStore
 		if err := v.setPolicy(in); err != nil {
 			return err
 		}
+		if v.Kind == "mcp" && dir.Defaults.PersonalMode == "shared" && v.CredentialScope == "" {
+			return errSkillAudience
+		}
+	}
+	if st.audit != nil {
+		st.audit.Scope = v.Scope
 	}
 	err = st.change(ctx, func(tx *sql.Tx) error {
 		if in.Action == "publish" {
@@ -138,6 +144,9 @@ func (s *graphjinService) reviewExtension(ctx context.Context, st extensionStore
 		}
 		if in.Action == "publish" {
 			v.Version = version
+			if err := st.initialLimit(ctx, tx, v, in); err != nil {
+				return err
+			}
 			if err := st.writeAudience(ctx, tx, v, in.AccessRevision); err != nil {
 				return err
 			}
