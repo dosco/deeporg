@@ -476,6 +476,9 @@ func (l *Lead) Run(ctx context.Context, req Request) (Response, error) {
 	}
 	if p := req.DocumentSelection; p != nil {
 		instructions = documentSelectionInstructions
+		if p.Compare != nil {
+			instructions += " The attachment compares two verified frozen reports. State the baseline, comparison and signed difference from change. Distinguish differences in dates, units and filters. For different documents the arithmetic does not imply matching business definitions. Do not claim causation without independent evidence. Label any additional lookup as current data. Never extrapolate from partial rows or treat an error as a zero."
+		}
 		if p.Edit {
 			instructions += " The only permitted edit is to this selection. For an explicit edit call edit_document({instruction: inputs.instruction}) once. Resolve references to earlier turns in the instruction when necessary. Never claim success without a saved receipt. Do not edit for a question."
 		} else {

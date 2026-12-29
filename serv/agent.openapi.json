@@ -707,8 +707,14 @@
           "block": {
             "type": "string"
           },
+          "capture": {
+            "type": "string"
+          },
           "cell": {
             "type": "string"
+          },
+          "compare": {
+            "$ref": "#/components/schemas/AgentDocumentReportRef"
           },
           "edit": {
             "type": "boolean"
@@ -1003,6 +1009,12 @@
         "additionalProperties": false,
         "description": "DocumentReportRef names a frozen result.",
         "properties": {
+          "baseline_block": {
+            "type": "string"
+          },
+          "block": {
+            "type": "string"
+          },
           "capture": {
             "type": "string"
           },
@@ -1025,8 +1037,14 @@
           "block": {
             "type": "string"
           },
+          "capture": {
+            "type": "string"
+          },
           "cell": {
             "type": "string"
+          },
+          "compare": {
+            "$ref": "#/components/schemas/AgentDocumentReportRef"
           },
           "edit": {
             "type": "boolean"
@@ -2545,6 +2563,48 @@
         ],
         "type": "object"
       },
+      "AgentReportReview": {
+        "additionalProperties": false,
+        "properties": {
+          "baseline": {
+            "type": "string"
+          },
+          "change": {
+            "$ref": "#/components/schemas/AgentDocumentChange"
+          },
+          "finding": {
+            "type": "string"
+          },
+          "outcome": {
+            "type": "string"
+          },
+          "rule": {
+            "$ref": "#/components/schemas/AgentReportRule"
+          }
+        },
+        "type": "object"
+      },
+      "AgentReportRule": {
+        "additionalProperties": false,
+        "properties": {
+          "decision": {
+            "type": "string"
+          },
+          "investigate": {
+            "type": "boolean"
+          },
+          "metric": {
+            "type": "string"
+          },
+          "operator": {
+            "type": "string"
+          },
+          "threshold": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
       "AgentRequest": {
         "additionalProperties": false,
         "properties": {
@@ -3467,6 +3527,9 @@
               "$ref": "#/components/schemas/AgentdocumentResult"
             },
             "type": "object"
+          },
+          "review": {
+            "$ref": "#/components/schemas/AgentReportReview"
           },
           "sheets": {
             "additionalProperties": {

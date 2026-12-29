@@ -318,6 +318,7 @@ func (s *graphjinService) openCapture(ctx context.Context, v documentView, id st
 	if v.Access.Role == docReport {
 		v.Document.Definitions = nil
 		v.Snapshot.Digest = ""
+		v.Snapshot.Review = nil
 	}
 	return v, nil
 }

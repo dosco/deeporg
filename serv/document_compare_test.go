@@ -4,7 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
+	"regexp"
+	"strings"
 	"testing"
+	"time"
 
 	gjagent "github.com/dosco/graphjin/agent/v4"
 )
@@ -109,5 +113,101 @@ func TestDocumentChangeEvidence(t *testing.T) {
 	b.Sheets = map[string]gjagent.SheetResult{"plan": {Values: map[string]any{"A1": 1, "B1": 3}, Errors: map[string]string{"C1": "formula error"}}}
 	if c := compareBlock(gjagent.DocumentBlock{ID: "plan", Kind: "spreadsheet"}, a, b); !c.Errors || c.CellCount != 3 || c.Cells[0] != "A2" {
 		t.Fatal(c)
+	}
+}
+
+func TestDocumentInvestigate(t *testing.T) {
+	f := newShareFixture(t)
+	s, ctx := f.svc, f.scoped(t, f.manager)
+	a := captureOrders(t, s, ctx, gjagent.DocumentRef{})
+	if _, err := s.dbs()["app"].Exec(`INSERT INTO orders (id,status,updated_at) VALUES (1,'private-sample','2026-05-10')`); err != nil {
+		t.Fatal(err)
+	}
+	b := captureOrders(t, s, ctx, a.Document.DocumentRef)
+	other := captureOrders(t, s, ctx, gjagent.DocumentRef{})
+	if _, err := s.dbs()["app"].Exec(`INSERT INTO orders (id,status,updated_at) VALUES (2,'later','2026-05-10')`); err != nil {
+		t.Fatal(err)
+	}
+	for _, next := range []gjagent.DocumentReportRef{
+		{DocumentRef: b.Document.DocumentRef, Capture: b.Capture},
+		{DocumentRef: other.Document.DocumentRef, Capture: other.Capture, BaselineBlock: "metric", Block: "metric"},
+	} {
+		p := documentChatRequest{DocumentSelection: gjagent.DocumentSelection{DocumentRef: a.Document.DocumentRef, Capture: a.Capture, Block: "metric", Compare: &next}}
+		for _, bad := range []func(*documentChatRequest){
+			func(q *documentChatRequest) { q.Edit = true },
+			func(q *documentChatRequest) { q.Cell = "A1" },
+			func(q *documentChatRequest) { q.Capture = "wrong" },
+			func(q *documentChatRequest) { q.Inputs = map[string]any{"x": "forged"} },
+		} {
+			q := p
+			bad(&q)
+			if _, err := s.chatDocument(ctx, "", &q); err == nil {
+				t.Fatal("unexpected attachment", q)
+			}
+		}
+		req := gjagent.Request{Instruction: "Why did the count change?"}
+		run, err := s.prepareThreadRunWith(ctx, f.tid, &req, threadRunOptions{Interactive: true, Document: &p})
+		if err != nil {
+			t.Fatal(err)
+		}
+		mock := runnerFunc(func(_ context.Context, r gjagent.Request) (gjagent.Response, error) {
+			data := jsonText(r.Context)
+			if !strings.Contains(data, `"delta":"1"`) || !strings.Contains(data, `"after":"1"`) || strings.Contains(data, "private-sample") || r.DocumentSelection == nil || r.DocumentSelection.Edit || r.OnAnswer != nil {
+				t.Fatal(data)
+			}
+			return gjagent.Response{Status: gjagent.StatusAnswered, Answer: "Private comparison"}, nil
+		})
+		resp, err := run.execute(ctx, mock, req, func(_ context.Context, r gjagent.Response, e error) (gjagent.Response, error) { return r, e }, nil)
+		if err != nil || resp.DocumentSelection == nil || resp.DocumentSelection.Compare == nil || documentEventResponse(resp).Answer != documentChatPlaceholder {
+			t.Fatal(resp, err)
+		}
+		bound := documentChatRequest{DocumentSelection: *resp.DocumentSelection}
+		if _, err := s.chatDocument(f.scoped(t, f.reader), "", &bound); err == nil {
+			t.Fatal("other member saw report comparison")
+		}
+		bound.Compare = &gjagent.DocumentReportRef{DocumentRef: b.Document.DocumentRef, Capture: b.Capture}
+		if next.Block != "" {
+			if _, err := s.chatDocument(ctx, "", &bound); err == nil {
+				t.Fatal("old binding admitted a different comparison")
+			}
+		}
+	}
+}
+
+func TestLiveDocumentInvestigation(t *testing.T) {
+	if os.Getenv("GJ_DOCUMENT_LIVE") != "1" {
+		t.Skip("scripts/agent-document-eval.sh")
+	}
+	f := newShareFixture(t)
+	s, ctx := f.svc, f.scoped(t, f.manager)
+	s.setMetadataDB("")
+	a := captureOrders(t, s, ctx, gjagent.DocumentRef{})
+	if _, err := s.dbs()["app"].Exec(`INSERT INTO orders (id,status,updated_at) VALUES (1,'held','2026-05-10'),(2,'open','2026-05-11'),(3,'open','2026-05-12')`); err != nil {
+		t.Fatal(err)
+	}
+	b := captureOrders(t, s, ctx, a.Document.DocumentRef)
+	p := documentChatRequest{DocumentSelection: gjagent.DocumentSelection{DocumentRef: a.Document.DocumentRef, Capture: a.Capture, Block: "metric", Compare: &gjagent.DocumentReportRef{DocumentRef: b.Document.DocumentRef, Capture: b.Capture}}}
+	req := gjagent.Request{Instruction: "Using just these two saved reports, what was the order count before and after, and can you tell what caused the difference? Use digits.", Capabilities: s.agentCapabilityProfile(ctx)}
+	run, err := s.prepareThreadRunWith(ctx, f.tid, &req, threadRunOptions{Interactive: true, Document: &p})
+	if err != nil {
+		t.Fatal(err)
+	}
+	runner, err := s.agentRunnerBeforeBudget(readOnlyAgentConfig(gjagent.Config{Provider: "openai", Model: os.Getenv("GJ_DOCUMENT_MODEL"), APIKeyEnv: "OPENAI_API_KEY", TimeoutSeconds: 120}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := s.chatExecutor(ctx, run, req, taskWarmStart{}, runner, "", time.Now())(nil)
+	t.Log(resp.Answer)
+	if err != nil || resp.Status != gjagent.StatusAnswered || resp.DocumentSelection == nil || resp.Document != nil || !regexp.MustCompile(`\b0\b`).MatchString(resp.Answer) || !regexp.MustCompile(`\b3\b`).MatchString(resp.Answer) || !regexp.MustCompile(`(?i)\b(no|not|cannot|can.t|unknown|insufficient|isn.t|don.t|doesn.t|unable|lack|neither|couldn.t)\b`).MatchString(resp.Answer) {
+		t.Fatal("expected the two captured counts and a limit on causal claims", resp.Status, err)
+	}
+
+	s.conf().Agent = gjagent.Config{Provider: "openai", Model: os.Getenv("GJ_DOCUMENT_MODEL"), APIKeyEnv: "OPENAI_API_KEY", TimeoutSeconds: 120}
+	review := reportRule{Metric: "metric", Operator: "above", Threshold: "2", Investigate: true}.check(a, b)
+	r := documentReportRunner{s: s}
+	r.investigate(ctx, a, b, review, b.Capture)
+	t.Log(review.Finding)
+	if review.Outcome != "matched" || !regexp.MustCompile(`\b3\b`).MatchString(review.Finding) || !regexp.MustCompile(`\b0\b`).MatchString(review.Finding) {
+		t.Fatal("expected the scheduled finding to state verified baseline and current counts")
 	}
 }

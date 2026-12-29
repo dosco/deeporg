@@ -23,13 +23,31 @@ In a saved web chat without a bot, ask “Create a document called Order status.
 
 Opening an old revision runs its queries against current data. Select a saved report to see historical figures. **Execution details and queries** shows the queries, result sizes, execution ID and timing, and your own originating chat run for agent edits. The console lists up to 50 recent documents you own, 50 recent shares and 100 saved reports per document you own.
 
+## Compare reports and investigate changes
+
+Open an owner copy under **Saved reports**. Choose **Compare with current data** for a fresh read using the original revision, period and filters. **Compare with another saved report** uses two frozen captures without reading the business database. For this comparison the revision, dates and filters must match. The first report is the baseline. You can choose an earlier or later capture for the second report. Check the two timestamps.
+
+**What changed** shows each metric’s second value minus the baseline. The server uses decimal arithmetic and treats missing values as unavailable. Tables and charts count additions and removals across the displayed columns. Reordering rows has no effect. Changing a row counts as one removal and one addition. Duplicate rows count separately. Query limits restrict comparisons to the visible page. A sheet shows the number of changed cells and up to ten addresses. The view flags formula errors.
+
+For a forecast and a budget in separate documents, open **Compare metrics across documents**. Pick the forecast metric, the other document, its saved report and the budget metric. The difference is budget minus forecast. You must own both reports. Verify the dates, currency, units and definitions before interpreting the difference. This comparison does no currency conversion or unit matching.
+
+From a personal web chat, choose **Ask about change** on one block and ask a question. **Save comparison and ask** first verifies the current data against the displayed digest and saves a private capture. If the data changed, compare again. Both references stay attached to the private conversation. **Open selection** reopens the same evidence. The lead receives the selected figures, relevant filters and dates, and bounded samples for a table or chart. It can request additional current facts through the read-only data agent. A comparison never authorizes an edit or a business action.
+
 ## Schedule a saved report
 
 Open a saved report from the current revision. Choose **Schedule this report**, select a day, time and time zone, then choose **Save schedule**. Use **Watches** to pause, resume or delete the schedule. Saving again updates the schedule for that saved report.
 
-Each run uses the saved dates and filters. For example, a May report still covers May in June, including corrections entered since the last run. The engine runs the reads together under your current membership and saves a separate private report. Open it from the routine thread or **Saved reports**. This takes no model calls. The original report and its recipients stay unchanged. To share a new copy, open it and choose **Share report**.
+Each run uses the saved dates and filters. For example, a May report still covers May in June, including corrections entered since the last run. The engine runs the reads together under your current membership and saves a separate private report. Open it from the routine thread or **Saved reports**. The refresh requires no model calls. The original report and its recipients stay unchanged. To share a new copy, open it and choose **Share report**.
 
 Only the owner can schedule a report. The next run pauses the schedule if the document revision changes or the owner loses document access. Review the new revision and save a new report to schedule it. Removing the owner’s account membership stops delivery. A later membership cannot take over the schedule.
+
+### Follow up on a decision
+
+Record the decision as a Markdown note in the document before saving the baseline. For example, record “Keep discounts on hold until sales recover.” In **Schedule this report**, choose the revenue metric under **Notify me**, choose **Below** and set the threshold in the metric’s own units. Choose that note under **Decision to review**.
+
+The engine saves every run. A metric rule sends an Inbox notification on a match or an unavailable check. **Above** and **Below** are strict comparisons against the threshold each time. **Differs from this report** compares against the original baseline every time. These are repeating checks. A continuing match alerts again.
+
+**Ask the agent to investigate when the condition is met** is optional. It uses the existing lead and model budget only on a match. The lead gets the selected metric, any linked decision text, and up to three changed chart or table samples from those two executions. Its evidence stays within the reports. If the agent is unavailable, the owner can still open the report and see the computed outcome. The private findings section belongs to that saved run. It never changes the shared document, submits a form or changes who can see a report. **Compare with baseline** opens the exact pair. The owner can use private chat for deeper investigation.
 
 ## Sharing and collaboration
 
@@ -73,7 +91,7 @@ Open **Documents** in a personal web chat and choose a live document. Finish any
 
 **Ask** keeps the selection attached for read-only follow-ups until you remove it, change selections or switch chats. **Edit once** permits one message to change the selection. The console offers edits to owners and editors on the current revision. A cell edit can change just that cell and its format. For a text edit the service inserts the proposed replacement between the original prefix and suffix. Editing a form changes its design. Submitting it still requires the normal action and approval flow.
 
-From a reply, **Open selection** returns to the original revision and location with the same dates and filters. **Ask again** attaches it in read-only mode. **Open document** opens the resulting revision after a successful edit. The revision fixes the document layout and formulas. Each turn reads current data, so figures can change. Frozen reports, bot chats, tasks and Inbox conversations do not accept these attachments.
+From a reply, **Open selection** returns to the original revision and location with the same dates and filters. **Ask again** attaches it in read-only mode. **Open document** opens the resulting revision after a successful edit. The revision fixes the document layout and formulas. Each turn reads current data, so figures can change. To discuss two frozen reports, use [a report comparison](#compare-reports-and-investigate-changes). Single frozen reports, bot chats, tasks and Inbox conversations do not accept these attachments.
 
 ### Request and context
 
@@ -276,6 +294,8 @@ Use the active account's route for `/api/v1/agent/documents`. GET lists authoriz
 - `create` takes a title and blocks in `patch`, plus named `definitions` as needed. `edit` requires the revision used as the base. An overlapping edit gets HTTP 409. Use `put` to replace full blocks by stable ID or append new ones, `remove` to delete IDs and `order` for a complete permutation. Rebinding a query requires a new definition ID.
 - `live` accepts an ID, optional revision, optional `period` with `from` and `to`, and optional `inputs` such as `{"filter_region":"East"}`. Omitted inputs take their saved defaults. `change` accepts the same inputs and requires an exact revision. Send every active override with each request. `capture` requires the reviewed inputs, exact revision and returned `digest`. The server never accepts snapshot rows from a client.
 - To join, POST `{"action":"collaborate","id":"…","revision":2}` with `Accept: text/event-stream`. A `presence` event returns `session`, `head` and `cursors`. An `access` event closes the session and requires clearing the view. Editors use their own session for live edits and positions. Send `{"action":"cursor","id":"…","revision":2,"session":"…","cursor":{"block":"note","start":3,"end":7}}`. Use zero-based Unicode code points and an exclusive end. Send equal offsets for a caret, `{"block":"plan","cell":"B2"}` for a spreadsheet or `{"block":""}` to clear. Positions refer to the current committed revision.
+- `compare` takes `id`, `revision` and a baseline `capture`. Omit `compare` for current data. For a saved comparison pass `compare: {id, revision, capture}`. To compare across owned documents, also supply `baseline_block` and `block` within `compare` to select the two metrics. The response is the second view with a `changes` array. To ask in chat, attach the baseline location and `capture` plus the same frozen `compare` reference. The service verifies both captures at each turn and when reading protected history.
+- For a scheduled report the existing `gj_watch` delivery accepts a `rule` inside `report`. Required fields are `metric` (a block ID) and `operator` (`changed`, `above` or `below`). For a threshold comparison supply `threshold` as a decimal string. Optional `decision` names a Markdown block. Optional `investigate` defaults to false.
 - `history` returns the head and capture references. `frozen` takes the ID, revision and `capture`. The server rechecks each parent revision before returning its contents.
 - `status` takes an ID and optional revision. It returns the authorized head number and access information without reading live business rows. `access` returns the owner's current audience and `version`. For a first grant, send `{"action":"share","id":"…","revision":2,"sharing":{"version":"","recipient":"42","mode":"editor"}}`. For a replacement use the latest returned version. Modes are `viewer`, `editor` and `report`. A report requires the matching top-level `capture` and revision. To revoke, send `{"action":"revoke","id":"…","sharing":{"version":"…","grant":"…"}}`. Reload the audience after HTTP 409.
 - The account directory, versioned installation, saved threads and the `gj_document` owner policy are required. This policy governs REST and agent operations. There is no public GraphQL document table. A chat link grants no access. Shares bind a membership in that account and the installation configuration version. A configuration change can require the owner to grant access again. Removing and re-enrolling a member does not transfer ownership or restore shares. Pending form approvals require the original editor grant to remain valid.
@@ -294,6 +314,7 @@ GJ_DOCUMENT_GROUP=forms GJ_DOCUMENT_REPEATS=3 GJ_DOCUMENT_WORKERS=4 scripts/agen
 GJ_DOCUMENT_GROUP=collaboration GJ_DOCUMENT_REPEATS=3 GJ_DOCUMENT_WORKERS=4 scripts/agent-document-eval.sh
 GJ_DOCUMENT_GROUP=realtime GJ_DOCUMENT_REPEATS=3 GJ_DOCUMENT_WORKERS=4 scripts/agent-document-eval.sh
 GJ_DOCUMENT_GROUP=conversation GJ_DOCUMENT_REPEATS=3 GJ_DOCUMENT_WORKERS=4 scripts/agent-document-eval.sh
+GJ_DOCUMENT_GROUP=investigation GJ_DOCUMENT_REPEATS=2 GJ_DOCUMENT_WORKERS=4 scripts/agent-document-eval.sh
 ```
 
 The Southwest demonstration requires no provider keys. The fixture starts with $499 in May sales. After a $125 sale arrives, refresh returns $624, May 31 alone returns $125 and the frozen report still shows $499. All reads stay on revision 1.
@@ -321,6 +342,19 @@ The script saves per-trial results under `.graphjin-evals/documents/` or `GJ_DOC
 A [separate chat test](../serv/document_live_test.go) runs both authors with the real lead and data agent in disposable accounts. It checks that a direct question creates nothing, that the saved report shows one closed and two open orders, and that renaming a selected chart preserves everything else. It also asks for a separate document with an interactive dropdown and checks the stored metric changes from two open orders to one closed order. The chat test then appends a forecast to the saved chart and table, changes one assumption and checks the new projection and all preserved views. The four-way comparison measures drafting in isolation and excludes data discovery, database reads, persistence and UI rendering.
 
 See the [design proposal](proposals/universal-document.md) for the later phases.
+
+### Report investigation comparison on December 28, 2026
+
+Eight [authoring tasks](../agent/document_investigation_test.go) add three creations and five multi-block edits. They cover preserving a qualified finding, distinguishing sales from refunds, tracking a decision and its outcome, and keeping other notes and query bindings intact. Two repeats with four workers used `gpt-6-luna` and optional `jev-latest`. All 64 trials passed on the first attempt. Times cover authoring only.
+
+| Author | Strict | Median | P95 | Author tokens | Jev tokens |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| AxGen | 16/16 | 2.12 s | 3.40 s | 26,838 | 0 |
+| AxGen with Jev | 16/16 | 2.23 s | 3.87 s | 18,869 | 31,496 |
+| AxAgent | 16/16 | 6.71 s | 8.42 s | 77,444 | 0 |
+| AxAgent with Jev | 16/16 | 7.38 s | 9.26 s | 55,058 | 31,496 |
+
+On the ten eligible edits per configuration, Jev reduced author tokens from 20,634 to 12,529 for AxGen and from 59,889 to 37,359 for AxAgent. Median selection times were 141 ms and 377 ms respectively. AxGen remains the default and Jev remains optional. The [lead investigation](../serv/document_compare_test.go) separately checks the frozen counts and limits on causal attribution. It does not invoke either document author. [Schedule tests](../serv/document_routine_test.go) exercise delivery, private findings, quiet checks, retries, access loss and re-enrollment.
 
 ### Document conversation comparison on December 28, 2026
 
@@ -356,7 +390,15 @@ On the 21 eligible edits per configuration, Jev reduced Luna tokens from 65,067 
 
 The first two development runs passed 286/288. Both misses omitted the last sentence of a requested note. With the verbatim check in place the next two runs passed 286/288, with one invalid chart edit and one invalid creation after repair. AxGen with Jev needed a second draft on 27 of 42 eligible edits. Adding explicit title matches reduced this to zero across the last two runs. The penultimate run scored 143/144 because the grader flagged a spreadsheet with identical saved JSON. We corrected the grader and ran the full comparison again for the table above.
 
-### Sharing and collaboration comparison on December 28, 2026
+#### Follow up on a decision
+
+Record the decision as a Markdown note in the document before saving the baseline. For example, record “Keep discounts on hold until sales recover.” In **Schedule this report**, choose the revenue metric under **Notify me**, choose **Below** and set the threshold in the metric’s own units. Choose that note under **Decision to review**.
+
+The engine saves every run. A metric rule sends an Inbox notification on a match or an unavailable check. **Above** and **Below** are strict comparisons against the threshold each time. **Differs from this report** compares against the original baseline every time. These are repeating checks. A continuing match alerts again.
+
+**Ask the agent to investigate when the condition is met** is optional. It uses the existing lead and model budget only on a match. The lead gets the selected metric, any linked decision text, and up to three changed chart or table samples from those two executions. Its evidence stays within the reports. If the agent is unavailable, the owner can still open the report and see the computed outcome. The private findings section belongs to that saved run. It never changes the shared document, submits a form or changes who can see a report. **Compare with baseline** opens the exact pair. The owner can use private chat for deeper investigation.
+
+## Sharing and collaboration comparison on December 28, 2026
 
 Two matched runs used `gpt-6-luna` and optional `jev-latest` on the 12 new cases. Each run used three repeats and four workers. Each configuration went first 18 times across both runs. First try counts a correct patch without author repair. The strict check also requires the configured selector to succeed on eligible edits.
 

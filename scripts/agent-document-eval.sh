@@ -27,5 +27,5 @@ mkdir -p "$(dirname "$GJ_DOCUMENT_REPORT")"
 echo "Document trials will be saved to $GJ_DOCUMENT_REPORT"
 result=0
 go test -v -timeout 30m -count=1 -run '^TestLiveDocumentPaired$' ./agent || result=1
-go test -v -timeout 10m -count=1 -run '^TestLiveDocument(Thread|Forms|Collaboration|Realtime|Conversation)$' ./serv || result=1
+go test -v -timeout 10m -count=1 -run '^TestLiveDocument(Thread|Forms|Collaboration|Realtime|Conversation|Investigation)$' ./serv || result=1
 exit "$result"
