@@ -7,15 +7,15 @@ require (
 	github.com/ClickHouse/clickhouse-go/v2 v2.46.0
 	github.com/ax-llm/ax/packages/go v0.0.0-20261216195456-9425165766ef
 	github.com/dop251/goja v0.0.0-20260219130522-0ba9a5494a59
-	github.com/dosco/graphjin/agent/v4 v4.0.11
-	github.com/dosco/graphjin/auth/v4 v4.0.11
+	github.com/dosco/graphjin/agent/v4 v4.0.12
+	github.com/dosco/graphjin/auth/v4 v4.0.12
 	github.com/dosco/graphjin/bigquerydriver v0.0.0
 	github.com/dosco/graphjin/cassandradriver v0.0.0
 	github.com/dosco/graphjin/clickhousedriver v0.0.0
 	github.com/dosco/graphjin/codesql v0.0.0
-	github.com/dosco/graphjin/core/v4 v4.0.11
+	github.com/dosco/graphjin/core/v4 v4.0.12
 	github.com/dosco/graphjin/mongodriver v0.0.0
-	github.com/dosco/graphjin/plugin/otel/v4 v4.0.11
+	github.com/dosco/graphjin/plugin/otel/v4 v4.0.12
 	github.com/fsnotify/fsnotify v1.9.0
 	github.com/go-sql-driver/mysql v1.9.3
 	github.com/gocql/gocql v1.7.0
