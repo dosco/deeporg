@@ -23,6 +23,9 @@ type connectorIntent struct {
 	Account, Thread, Run, Bot                  string
 	Capability, Version, Policy, Access, Grant string
 	Server, Tool, Spec, Owner                  string
+	// An explicit @mention selects a different bot for this turn only.
+	// A pointer distinguishes a saved primary bot from older approvals.
+	ThreadProfile *string `json:"thread_profile,omitempty"`
 }
 
 func (s *graphjinService) connectorWritesEnabled(ctx context.Context) bool {
@@ -60,7 +63,7 @@ func (st extensionStore) proposeConnector(ctx context.Context, v extensionView, 
 	if who == "" {
 		who = "personal"
 	}
-	intent := connectorIntent{Account: workAccountID(ctx), Thread: ref.threadID, Run: ref.runID, Bot: st.botID, Capability: v.ID, Version: v.Version, Policy: v.policyVersion, Access: connectorAccessVersion(ctx), Grant: connectionKey(v.ID, v.grantOwner(ctx, st), v.Revision), Server: v.URL, Tool: t.Name, Spec: connectorSpec(t), Owner: who}
+	intent := connectorIntent{Account: workAccountID(ctx), Thread: ref.threadID, Run: ref.runID, Bot: st.botID, ThreadProfile: st.threadProfile, Capability: v.ID, Version: v.Version, Policy: v.policyVersion, Access: connectorAccessVersion(ctx), Grant: connectionKey(v.ID, v.grantOwner(ctx, st), v.Revision), Server: v.URL, Tool: t.Name, Spec: connectorSpec(t), Owner: who}
 	query, _ := json.Marshal(intent)
 	role, ns := runtimeRoleClass(ctx), s.reviewNamespace(ctx)
 	hash := approvalHash(string(query), string(raw), ns, owner, role)
@@ -99,12 +102,17 @@ func (s *graphjinService) connectorTargetCurrent(ctx context.Context, in connect
 	}
 	thread, err := s.ownedThreadStoreRow(ctx, in.Thread)
 	owner, _ := artifactUserID(ctx)
-	if err != nil || !matchesThreadOwner(thread, owner, in.Account) || threadHasSource(thread) || stringMapValue(thread, "channel") != "web" || stringMapValue(thread, "profile") != in.Bot {
+	saved := in.Bot
+	if in.ThreadProfile != nil {
+		saved = *in.ThreadProfile
+	}
+	if err != nil || !matchesThreadOwner(thread, owner, in.Account) || threadHasSource(thread) || stringMapValue(thread, "channel") != "web" || stringMapValue(thread, "profile") != saved {
 		return false
 	}
 	var pins []string
 	if in.Bot != "" {
-		p, err := s.resolveThreadBot(ctx, thread)
+		// Re-resolve the exact bot whose permissions the proposal used.
+		p, err := s.resolveThreadBot(ctx, map[string]any{"profile": in.Bot})
 		if err != nil || p == nil {
 			return false
 		}
@@ -193,7 +201,7 @@ func (s *graphjinService) decideConnector(ctx context.Context, row map[string]an
 		_, content := result["content"].([]any)
 		_, structured := result["structuredContent"].(map[string]any)
 		if err != nil || !content && !structured || result["isError"] != nil && result["isError"] != false {
-			return errConnector
+			return client.failure(callCtx)
 		}
 		return nil
 	}()

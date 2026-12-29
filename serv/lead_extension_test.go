@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/iotest"
 	"time"
 
 	gjagent "github.com/dosco/graphjin/agent/v4"
@@ -457,6 +458,11 @@ func TestConnectorOAuth(t *testing.T) {
 	if _, err := st.exchange(ctx, c, changed, in); err == nil {
 		t.Fatal("accepted callback after policy change or bulk revocation")
 	}
+	changed = v
+	changed.Revision = "different-grant"
+	if _, err := st.exchange(ctx, c, changed, in); err == nil {
+		t.Fatal("accepted callback after credentials changed")
+	}
 	bad := in
 	bad.Issuer = ""
 	if _, err := st.exchange(ctx, c, v, bad); err == nil {
@@ -474,6 +480,19 @@ func TestConnectorOAuth(t *testing.T) {
 	stored, err := st.grant(ctx, &v)
 	if err != nil {
 		t.Fatal(err)
+	}
+	for status, want := range map[int]string{0: "unavailable", 401: "sign_in", 429: "unavailable", 503: "unavailable", 504: "timeout"} {
+		offline := &http.Client{Transport: extensionTransportFunc(func(r *http.Request) (*http.Response, error) {
+			if status == 0 {
+				return nil, io.ErrUnexpectedEOF
+			}
+			res := extensionResponse(r, `{"error":"provider_error"}`)
+			res.StatusCode = status
+			return res, nil
+		})}
+		if got := healthOutcome(st.refresh(ctx, offline, &v, &stored)); got != want {
+			t.Fatalf("refresh status %d reported as %s, want %s", status, got, want)
+		}
 	}
 	if err := st.refresh(ctx, c, &v, &stored); err != nil {
 		t.Fatal(err)
@@ -494,6 +513,21 @@ func TestConnectorOAuth(t *testing.T) {
 
 // Exercise complete MCP sessions with the SDK and DeepORG handlers, using
 // a loopback TLS server only as the injected test transport's destination.
+func TestConnectorResponseTimeout(t *testing.T) {
+	for _, contentType := range []string{"application/json", "text/event-stream"} {
+		c := &http.Client{Transport: extensionTransportFunc(func(r *http.Request) (*http.Response, error) {
+			res := extensionResponse(r, "")
+			res.Header.Set("Content-Type", contentType)
+			res.Body = io.NopCloser(iotest.ErrReader(context.DeadlineExceeded))
+			return res, nil
+		})}
+		v := extensionView{extensionDefinition: extensionDefinition{Auth: "none", URL: "https://docs.example/mcp"}}
+		if _, _, err := openConnector(t.Context(), c, v, connectorGrant{}); healthOutcome(err) != "timeout" {
+			t.Fatalf("%s timeout after headers: %v", contentType, err)
+		}
+	}
+}
+
 func TestLeadConnectorProtocol(t *testing.T) {
 	for _, modern := range []bool{false, true} {
 		t.Run(map[bool]string{false: "SDK", true: "DeepORG"}[modern], func(t *testing.T) {

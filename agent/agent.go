@@ -294,7 +294,26 @@ const (
 	CapabilityActionAPIDelete  = "api.delete"
 )
 
+// CapabilityUse records only display metadata. Never retain arguments,
+// provider results, credentials or instruction text here.
+type CapabilityUse struct {
+	Kind            string `json:"kind"`
+	Name            string `json:"name"`
+	Scope           string `json:"scope,omitempty"`
+	Tool            string `json:"tool,omitempty"`
+	CredentialScope string `json:"credential_scope,omitempty"`
+	Status          string `json:"status,omitempty"`
+}
+
+type ConnectionRequest struct {
+	ID      string `json:"id"`
+	Bot     string `json:"bot,omitempty"`
+	Version string `json:"version"`
+}
+
 type Response struct {
+	ConnectionRequest *ConnectionRequest  `json:"connection_request,omitempty"`
+	CapabilityUsage   []CapabilityUse     `json:"capability_usage,omitempty"`
 	ConnectorContext  bool                `json:"connector_context,omitempty"`
 	DocumentSelection *DocumentSelection  `json:"document_selection,omitempty"`
 	ReportSchedule    *ReportSchedulePlan `json:"report_schedule,omitempty"`

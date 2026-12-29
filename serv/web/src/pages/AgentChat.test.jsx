@@ -856,3 +856,10 @@ it.each(["report","proposal"])("opens the exact frozen %s from chat without a li
     vi.unstubAllGlobals();
   }
 });
+
+it("shows one readable outcome for a live connector step", () => {
+  const action = { source: "lead", tool: "mcp_opaque_0", summary: { connector: "Tickets", operation: "add_note", credential_scope: "account" } };
+  render(<ThinkingMessage actions={[{ ...action, index: 1, status: "running" }, { ...action, index: 2, status: "needs_approval" }]} />);
+  expect(screen.getByText("Awaiting approval · Tickets · add note · Shared in this account")).toBeVisible();
+  expect(screen.queryByText(/mcp_opaque|Checking · Tickets/)).toBeNull();
+});

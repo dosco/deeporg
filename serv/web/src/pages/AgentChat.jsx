@@ -1,4 +1,5 @@
 import React from "react";
+import { ChatCapabilities, ConnectionCard, CapabilitySummary, connectorLabel, useChatConnection } from "./ChatCapabilities";
 import { ShareThread, SharedThread } from "./SharedThread";
 import { ChatReview, useReviews } from "./Reviews";
 import { workspaceServes } from "../app/workspaces";
@@ -178,7 +179,6 @@ const OperatorChat = ({ identityKey }) => {
   // After an approval decision the server posts its outcome into the thread;
   // reload so it shows below the card.
   const selectedThread = React.useRef(threadID);
-  React.useEffect(() => { selectedThread.current = threadID; }, [threadID]);
   const hideInboxThread = React.useCallback((id) => {
     setInboxThread({ id, available: false });
     setMessages(initialMessages);
@@ -266,6 +266,16 @@ const OperatorChat = ({ identityKey }) => {
   // A thread in the URL is loaded from the store; a run still active on it
   // (a reload mid-answer, or a run started elsewhere) is followed to its end.
   const skipNextThreadLoad = React.useRef(false);
+  // Browser navigation can switch chats even while the thread picker is disabled.
+  React.useLayoutEffect(() => {
+    if (selectedThread.current === threadID) return;
+    selectedThread.current = threadID;
+    setMessages(initialMessages);
+    setPendingActions([]);
+    setStreamingText("");
+    setActiveRunID("");
+    setResuming(false);
+  }, [threadID]);
   React.useEffect(() => {
     if (!threadsEnabled || !threadID) {
       return undefined;
@@ -317,9 +327,9 @@ const OperatorChat = ({ identityKey }) => {
   const mutation = useMutation({
     mutationFn: (vars) =>
       askAgentStream(vars, {
-        onAction: (action) => setPendingActions((current) => [...current, action]),
-        onRun: (run) => setActiveRunID(run?.run_id || ""),
-        onDelta: (delta) => setStreamingText((current) => (delta?.reset ? "" : current) + (delta?.text || "")),
+        onAction: (action) => (vars.thread_id || "") === selectedThread.current && setPendingActions((current) => [...current, action]),
+        onRun: (run) => (vars.thread_id || "") === selectedThread.current && setActiveRunID(run?.run_id || ""),
+        onDelta: (delta) => (vars.thread_id || "") === selectedThread.current && setStreamingText((current) => (delta?.reset ? "" : current) + (delta?.text || "")),
       }),
   });
 
@@ -359,6 +369,23 @@ const OperatorChat = ({ identityKey }) => {
   });
 
   const canMention = !attached && threadsEnabled && !pinnedTaskID && !fromInbox && (!threadID || (ownedThread && activeThread.channel === "web"));
+  const connection = useChatConnection(identityKey, threadID, canMention && ready, !!instruction);
+  function addressedBot(text) {
+    if (!canMention || !text.startsWith("@")) return null;
+    if (mention && text.startsWith("@" + mention.name + " ")) return mention;
+    const matches = profiles.filter(bot => text.toLowerCase().startsWith("@" + bot.name.toLowerCase() + " "));
+    return matches.length === 1 ? matches[0] : null;
+  }
+  const composerBot = addressedBot(instruction.trimStart()) || activeProfile;
+  const request = messages.at(-1)?.response?.connection_request;
+  const requestedBot = profiles.find(bot => bot.id === request?.bot);
+  const previous = messages.at(-2);
+  function continueQuestion() {
+    const prefix = requestedBot ? "@" + requestedBot.name + " " : "";
+    setMention(requestedBot || null);
+    setInstruction(prefix && !previous.content.startsWith(prefix) ? prefix + previous.content : previous.content);
+    composer.current?.focus();
+  }
   const suggestions = canMention && !mention && (showMentions || instruction.startsWith("@"))
     ? profiles.filter((bot) => showMentions || bot.name.toLowerCase().startsWith(instruction.slice(1).toLowerCase())).slice(0, 6) : [];
 
@@ -432,9 +459,7 @@ const OperatorChat = ({ identityKey }) => {
     let addressed;
     let question = text;
     if (canMention && text.startsWith("@") && !choiceRevision) {
-      const matches = profiles.filter((bot) => text.toLowerCase().startsWith("@" + bot.name.toLowerCase() + " "));
-      if (mention && text.startsWith("@" + mention.name + " ")) addressed = mention;
-      else if (matches.length === 1) addressed = matches[0];
+      addressed = addressedBot(text);
       if (!addressed) {
         setThreadError("Choose one available bot and enter a question after its name.");
         return;
@@ -454,7 +479,9 @@ const OperatorChat = ({ identityKey }) => {
       try {
         const thread = await createThread({ profile: pinnedTaskID || selection ? "" : draftProfile || "" });
         if (!thread?.id) throw new Error("Couldn't start the chat.");
+        if (selectedThread.current !== threadID) return;
         currentThreadID = thread.id;
+        selectedThread.current = currentThreadID;
         // The new thread's messages are already on screen.
         skipNextThreadLoad.current = true;
         setOpenedThread(thread);
@@ -475,6 +502,7 @@ const OperatorChat = ({ identityKey }) => {
     const userMessage = {
       id: messageID(),
       role: "user",
+      threadID: currentThreadID,
       content: text,
     };
     setMessages((current) => [...current, userMessage]);
@@ -491,10 +519,13 @@ const OperatorChat = ({ identityKey }) => {
         thread_id: currentThreadID || undefined,
         metric_choice_revision: choiceRevision,
       });
+      if (response.connector_context) void queryClient.invalidateQueries({ queryKey: ["lead-extensions", identityKey] });
+      if (selectedThread.current !== currentThreadID) return;
       setMessages((current) => [
         ...current,
         {
           id: messageID(),
+          threadID: currentThreadID,
           role: "assistant",
           content: displayAnswer(response),
           response,
@@ -507,7 +538,7 @@ const OperatorChat = ({ identityKey }) => {
         setThreadError("Could not use this selection. Reopen the document to check the revision and your access.");
         setInstruction(text);
       }
-      if (!fromInbox || selectedThread.current === currentThreadID) {
+      if (selectedThread.current === currentThreadID) {
         if (fromInbox && [401, 403, 404].includes(error.status)) hideInboxThread(currentThreadID);
         else setMessages((current) => [
           ...current,
@@ -524,10 +555,12 @@ const OperatorChat = ({ identityKey }) => {
         ]);
       }
     } finally {
-      setPendingActions([]);
-      setStreamingText("");
-      setActiveRunID("");
-      if (threadsEnabled && currentThreadID) {
+      if (selectedThread.current === currentThreadID) {
+        setPendingActions([]);
+        setStreamingText("");
+        setActiveRunID("");
+      }
+      if (threadsEnabled && currentThreadID && selectedThread.current === currentThreadID) {
         // Reload the stored messages so the answer carries its server id,
         // which rating it needs.
         const stored = await fetchThread(currentThreadID).catch(() => null);
@@ -535,7 +568,7 @@ const OperatorChat = ({ identityKey }) => {
           showThread(stored);
         }
       }
-      if (threadsEnabled) {
+      if (threadsEnabled && selectedThread.current === currentThreadID) {
         // The answer arrived on screen, so the thread is already read.
         await markSeen(currentThreadID);
       }
@@ -623,7 +656,11 @@ const OperatorChat = ({ identityKey }) => {
         ) : (
           messages.map((message, index) => (
             <MessageScrollerItem key={message.id} id={message.id}>
-              <ChatMessage message={message} reviewQuery={canReview ? reviewQuery : null} reviewRoutes={status?.review_routes || []} rankings={status?.review_rankings || []} pending={pending} onPinTask={pinTask} onInspect={setInspection} onApprovalDecided={reloadThread}
+              <ChatMessage message={message}
+                connectionCard={index === messages.length - 1 && request && canMention && ready && !pending &&
+                  (!request.bot ? !botChoice : requestedBot) && threadID && message.threadID === threadID &&
+                  <ConnectionCard request={request} name={requestedBot?.name} onOpen={connection.open}
+                    onContinue={!instruction && previous?.role === "user" && previous.threadID === threadID && previous.content ? continueQuestion : undefined} />} reviewQuery={canReview ? reviewQuery : null} reviewRoutes={status?.review_routes || []} rankings={status?.review_rankings || []} pending={pending} onPinTask={pinTask} onInspect={setInspection} onApprovalDecided={reloadThread}
                 onDocument={status?.documents_enabled ? setDocumentRef : undefined}
                 onSelection={canAttach && ready && !pending && status?.documents_enabled ? attachSelection : undefined}
                 onSaveDocument={status?.documents_writable && ready && privateMetricThread && !pending && index === messages.length - 1
@@ -649,7 +686,7 @@ const OperatorChat = ({ identityKey }) => {
           <PinnedTask taskID={pinnedTaskID} task={pinnedTaskQuery.data} isLoading={pinnedTaskQuery.isLoading} onClear={clearPinnedTask} />
         )}
         {(ready || pending) && !inboxUnavailable && (
-          <div className="compose-box min-w-0 overflow-hidden">
+          <div className="compose-box min-w-0">
             {attached && <div className="flex items-center gap-2 border-b border-border px-3 py-1.5 text-xs" aria-label="Document selection">
               <span className="font-medium text-brand">{attached.selection.edit ? "Edit once" : "Ask"}</span>
               <button type="button" className="min-w-0 flex-1 truncate text-left hover:underline"
@@ -686,6 +723,8 @@ const OperatorChat = ({ identityKey }) => {
             <div className="flex flex-wrap items-center justify-end gap-3 px-3 pb-3">
               {canMention && (
                 <div className="mr-auto flex items-center gap-1">
+                  <ChatCapabilities key={threadID + "/" + (composerBot?.id || botChoice)}
+                    bot={composerBot?.id || botChoice} name={composerBot?.name} onOpen={connection.open} />
                   {profiles.length > 0 && <Button type="button" variant="ghost" size="sm" disabled={inputDisabled}
                     aria-label="Mention a bot for this message" title="Ask a bot for this message only"
                     onClick={() => {
@@ -714,6 +753,7 @@ const OperatorChat = ({ identityKey }) => {
           </div>
         )}
       </form>
+      {connection.panel}
     </div>
   );
 
@@ -1284,6 +1324,15 @@ export function groupActionsByDelegate(actions = [], delegations = []) {
   for (const action of actions || []) {
     const delegate = action?.delegate;
     if (delegate == null) {
+      // Replace the matching live step with its outcome. Repeated calls to
+      // the same operation still get separate entries.
+      if (action.summary?.connector && action.status !== "running") {
+        const step = entries.find(entry => entry?.action?.tool === action.tool && entry.action.status === "running");
+        if (step) {
+          step.action = action;
+          continue;
+        }
+      }
       entries.push({ kind: "action", action });
       continue;
     }
@@ -1331,6 +1380,12 @@ function responseDelegations(response) {
 // actionLabel renders one streamed ActionEvent as a compact progress line,
 // e.g. `query_catalog(id=table:db.products)`.
 function actionLabel(action) {
+  if (action.summary?.connector) {
+    const status = { running: "Checking", answered: "Completed", error: "Failed", needs_approval: "Awaiting approval" }[action.status];
+    return [status, connectorLabel(action.summary)].filter(Boolean).join(" · ");
+  }
+  if (action.tool === "remember") return "Save memory";
+  if (action.tool === "follow_up") return "Schedule follow-up";
   let arg = "";
   for (const key of ["id", "ids", "search", "name", "table", "kind", "for"]) {
     const value = action?.args?.[key];
@@ -1425,7 +1480,7 @@ export function AgentUnavailableAlert({ status }) {
   );
 }
 
-function ChatMessage({ message, onDocument, onSelection, onSaveDocument, reviewQuery, reviewRoutes, rankings, pending, onPinTask, onInspect, onApprovalDecided, rating, onRate, onMetric, onChooseTeam }) {
+function ChatMessage({ message, connectionCard, onDocument, onSelection, onSaveDocument, reviewQuery, reviewRoutes, rankings, pending, onPinTask, onInspect, onApprovalDecided, rating, onRate, onMetric, onChooseTeam }) {
   const isUser = message.role === "user";
   const response = message.response;
   const hasRun = !isUser && message.runID && message.threadID;
@@ -1448,6 +1503,8 @@ function ChatMessage({ message, onDocument, onSelection, onSaveDocument, reviewQ
             {isUser ? <div className="whitespace-pre-wrap break-words">{message.content}</div> : <MarkdownContent value={message.content} />}
           </BubbleContent>
         </Bubble>
+        {!isUser && response && <CapabilitySummary response={response} />}
+        {!isUser && connectionCard}
         {!isUser && response?.display?.length > 0 && <AnswerDisplays hints={response.display} />}
         {!isUser && onDocument && response?.report_schedule && (
           <Button type="button" variant="outline" onClick={() => onDocument({

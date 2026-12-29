@@ -48,6 +48,7 @@ type connectorTool struct {
 type connectorGrant struct {
 	// Stable through token refresh and tool selection, new on every sign-in.
 	Instance string
+	Contact  string // Membership grant or setup principal key, sealed with the connection.
 	Token    *oauth2.Token
 	OAuth    *oauth2.Config
 	Catalog  []connectorTool
@@ -61,6 +62,7 @@ type extensionView struct {
 	WriteTools     []string `json:"write_tools,omitempty"`
 	writesDisabled bool
 	instance       string
+	contact        string
 	capabilityRestrictions
 	Health           *connectorHealth `json:"health,omitempty"`
 	ToolsBlocked     bool             `json:"tools_blocked,omitempty"`
@@ -157,6 +159,7 @@ type extensionStore struct {
 	defaults                 *capabilityRule
 	audit                    *capabilityEvent
 	botID                    string
+	threadProfile            *string // Saved profile when a message addresses a different bot.
 	db                       *sql.DB
 	directory                *workspaceDirectory
 	setup                    bool
@@ -284,7 +287,7 @@ func (st extensionStore) grant(ctx context.Context, v *extensionView) (connector
 	if err != nil || json.Unmarshal([]byte(raw), &g) != nil {
 		return g, errConnector
 	}
-	v.instance = g.Instance
+	v.instance, v.contact = g.Instance, g.Contact
 	v.Available = nil
 	v.WriteTools = nil
 	v.writesDisabled = st.service == nil || !st.service.connectorWritesEnabled(ctx)

@@ -141,7 +141,7 @@ export function Health({ item, act }) {
   if (!health) return null;
   return <div className="grid gap-1 rounded-lg bg-muted p-3">
     <p className="font-medium">{healthLabels[health.status] || "Unknown"}</p>
-    {["sign_in", "tools_changed"].includes(health.status) && <p>Disconnect and connect again to review the tools.</p>}
+    {["sign_in", "tools_changed"].includes(health.status) && <p>Reconnect to review the tools.</p>}
     {health.checked && <p>Last checked {when(health.checked)}</p>}
     {health.last_success && <p>Last successful use {when(health.last_success)}</p>}
     <p className="text-muted-foreground">A check contacts the server to list tools without running them.</p>

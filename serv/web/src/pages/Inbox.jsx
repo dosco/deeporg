@@ -127,6 +127,7 @@ const notificationLooks = {
   scheduled_document_report: { icon: Users, tone: "teal" },
   team_routine_report: { icon: Users, tone: "teal" },
   team_routine_report_issue: { icon: TriangleAlert, tone: "amber" },
+  connector_issue: { icon: TriangleAlert, tone: "amber" },
   run_failed: { icon: CircleX, tone: "warm" },
   task_verify_failed: { icon: TriangleAlert, tone: "warm" },
   autonomous_write: { icon: PenLine, tone: "violet" },

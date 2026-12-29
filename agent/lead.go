@@ -163,11 +163,13 @@ type Lead struct {
 	Store LeadStore
 	// FollowUps schedules check-backs in the conversation; nil offers no
 	// follow_up tool.
-	FollowUps        FollowUpScheduler
-	Connectors       []ConnectorTool
-	DisabledBuiltins map[string]bool
-	CheckBuiltin     func(context.Context, string) bool
-	Documents        DocumentTools
+	FollowUps          FollowUpScheduler
+	Connectors         []ConnectorTool
+	MissingConnections []ConnectionOption
+	Guidance           []CapabilityUse
+	DisabledBuiltins   map[string]bool
+	CheckBuiltin       func(context.Context, string) bool
+	Documents          DocumentTools
 
 	config       Config
 	delegate     DelegateFunc
@@ -505,7 +507,7 @@ func (l *Lead) Run(ctx context.Context, req Request) (Response, error) {
 			instructions += "\nThis turn names an exact document revision. Its only document tool is edit_document. Use that tool with the complete user request to save the requested revision."
 		}
 	}
-	if req.DocumentSelection == nil && len(l.Connectors) > 0 {
+	if req.DocumentSelection == nil && (len(l.Connectors) > 0 || len(l.MissingConnections) > 0) {
 		instructions = connectorInstructions(instructions)
 	}
 	instructions = withProfile(instructions, req.Profile) + "\n" + operatingInstructions
@@ -1347,6 +1349,8 @@ type leadRun struct {
 	// decides a change hands it these (turnRecord).
 	loadedSkillText    []any
 	connectorEvidence  []string
+	connectionRequest  *ConnectionRequest
+	capabilityUsage    []CapabilityUse
 	connectorApproval  *Approval
 	proposingConnector bool
 	actionIndex        int
@@ -1594,6 +1598,9 @@ func (r *leadRun) emit(event ActionEvent) time.Time {
 	r.mu.Lock()
 	r.actionIndex++
 	event.Index = r.actionIndex
+	if event.Status != "running" && (event.Tool == toolRemember || event.Tool == toolFollowUp) {
+		r.capabilityUsage = append(r.capabilityUsage, CapabilityUse{Kind: "builtin", Name: event.Tool, Status: event.Status})
+	}
 	r.mu.Unlock()
 	r.forward(event)
 	return time.Now()
@@ -1679,7 +1686,16 @@ func (r *leadRun) evidenceText() string {
 // finish shapes the turn as an ordinary Response, so thread storage and the
 // console handle lead and worker answers alike.
 func (r *leadRun) finish(resp Response, usage any) Response {
-	resp.ConnectorContext = r.lead != nil && len(r.lead.Connectors) > 0
+	if r.lead != nil {
+		resp.ConnectorContext = len(r.lead.Connectors)+len(r.lead.MissingConnections) > 0
+		resp.CapabilityUsage = append(resp.CapabilityUsage, r.lead.Guidance...)
+	}
+	r.mu.Lock()
+	resp.CapabilityUsage = append(resp.CapabilityUsage, r.capabilityUsage...)
+	if resp.Approval == nil && resp.Review == nil {
+		resp.ConnectionRequest = r.connectionRequest
+	}
+	r.mu.Unlock()
 	r.docMu.Lock()
 	resp.Document, resp.DocumentContext = r.docRef, r.docUsed
 	var capture string

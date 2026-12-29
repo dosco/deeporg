@@ -27,6 +27,7 @@ func simulateLeadConnector(t *testing.T, s *graphjinService, ctx context.Context
 	const result = "Ticket service reports 137 pending cases."
 	const instruction = "Consult the incident queue before preparing the handoff."
 	var requests, calls atomic.Int32
+	var unauthorized atomic.Bool
 	sdk := mcp.NewServer(&mcp.Implementation{Name: "tickets", Version: "1"}, nil)
 	type lookup struct {
 		Queue string `json:"queue"`
@@ -55,7 +56,7 @@ func simulateLeadConnector(t *testing.T, s *graphjinService, ctx context.Context
 		requests.Add(1)
 		switch r.URL.Path {
 		case "/mcp":
-			if r.Header.Get("Authorization") != "Bearer "+providerToken {
+			if unauthorized.Load() || r.Header.Get("Authorization") != "Bearer "+providerToken {
 				w.Header().Set("WWW-Authenticate", `Bearer resource_metadata="https://tickets.example/.well-known/oauth-protected-resource/mcp"`)
 				w.WriteHeader(401)
 				return
@@ -205,6 +206,12 @@ func simulateLeadConnector(t *testing.T, s *graphjinService, ctx context.Context
 		}
 	}
 	beforePreview := requests.Load()
+	if w := post(admin, account, "agent/profiles/default/access?chat=1", "GET", nil, 200); strings.Contains(w.Body.String(), v.Name) || strings.Contains(w.Body.String(), v.ID) {
+		t.Fatal("chat exposed restricted connector to its administrator")
+	}
+	if w := post(member, account, "agent/profiles/"+bot.ID+"/access?chat=1", "GET", nil, 200); !strings.Contains(w.Body.String(), v.ID) || strings.Contains(w.Body.String(), providerToken) || strings.Contains(w.Body.String(), "count_cases") {
+		t.Fatal("invalid chat preview")
+	}
 	access(account, "default", v, "custom_only")
 	access(account, bot.ID, v, "")
 	post(member, other, "agent/profiles/"+bot.ID+"/access", "GET", nil, 404)
@@ -239,8 +246,28 @@ func simulateLeadConnector(t *testing.T, s *graphjinService, ctx context.Context
 		if json.Unmarshal(w.Body.Bytes(), &resp) != nil || resp.Answer != answer || !strings.Contains(prompts, instruction) || strings.Contains(prompts, tool) != connected || strings.Contains(prompts, providerToken) || (connected && !strings.Contains(prompts, result)) || calls.Load() != expectedCalls {
 			t.Fatalf("connected=%v status=%s answer=%q skill=%v tool=%v evidence=%v calls=%d", connected, resp.Status, resp.Answer, strings.Contains(prompts, instruction), strings.Contains(prompts, tool), strings.Contains(prompts, result), calls.Load())
 		}
+		if connected && !slices.ContainsFunc(resp.CapabilityUsage, func(u gjagent.CapabilityUse) bool {
+			return u.Kind == "mcp" && u.Name == connector.Name && u.Tool == "count_cases" && u.CredentialScope == connector.CredentialScope && u.Status == gjagent.StatusAnswered
+		}) {
+			t.Fatalf("missing connector usage %+v", resp.CapabilityUsage)
+		}
 	}
 	turn(v, true)
+	unauthorized.Store(true)
+	model := &leadModelClient{responses: []ax.Value{leadCode("console.log(await mcp_" + hashString(v.ID)[:12] + "_0({queue:'incident'}))"), leadCode(`final("Unavailable")`), leadAnswers("Connection unavailable.")}}
+	s.agentClientFactory = func(gjagent.Config) (ax.AIClient, error) { return model, nil }
+	fail := post(member, account, "agent", "POST", map[string]string{"thread_id": stringMapValue(thread, "id"), "instruction": "Check my incident queue."}, 200)
+	var failed gjagent.Response
+	if json.Unmarshal(fail.Body.Bytes(), &failed) != nil || failed.ConnectionRequest == nil || failed.ConnectionRequest.ID != v.ID || failed.ConnectionRequest.Bot != bot.ID {
+		t.Errorf("missing recovery request %v", failed.ConnectionRequest)
+	}
+	unauthorized.Store(false)
+	for _, who := range []string{admin, member} {
+		body := post(who, account, "notifications", "GET", nil, 200).Body.String()
+		if strings.Contains(body, "connector_issue") != (who == admin) || strings.Contains(body, providerToken) || strings.Contains(body, "Check my incident queue") || strings.Contains(body, "count_cases") {
+			t.Errorf("invalid issue routing to %s: %s", who, body)
+		}
+	}
 	// The account admin approved the definition. Only the eligible chat owner
 	// can approve an actual call under that shared provider identity.
 	index := slices.Index(v.Available, "update_case")
@@ -257,7 +284,7 @@ func simulateLeadConnector(t *testing.T, s *graphjinService, ctx context.Context
 		t.Fatal("write unavailable to connection owner")
 	}
 	tool := fmt.Sprintf("mcp_%s_%d", hashString(v.ID)[:12], index)
-	model := &leadModelClient{responses: []ax.Value{
+	model = &leadModelClient{responses: []ax.Value{
 		leadCode("console.log(await " + tool + `({queue:"incident"}))`), leadCode(`final("Prepared update")`), leadAnswers("The update is awaiting approval."),
 	}}
 	s.agentClientFactory = func(gjagent.Config) (ax.AIClient, error) { return model, nil }
@@ -277,6 +304,40 @@ func simulateLeadConnector(t *testing.T, s *graphjinService, ctx context.Context
 	var receipt map[string]any
 	if json.Unmarshal(decided.Body.Bytes(), &receipt) != nil || receipt["status"] != "executed" || writes.Load() != 1 {
 		t.Fatal("shared write failed", decided.Body, writes.Load())
+	}
+	// A one-turn @mention can use this connector even though the thread's
+	// primary bot cannot. Both identities must stay bound through approval.
+	mentionThread, err := s.createThread(ctx, threadSpec{Channel: "web"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tid := stringMapValue(mentionThread, "id")
+	proposeMention := func() *gjagent.Approval {
+		t.Helper()
+		model = &leadModelClient{responses: []ax.Value{
+			leadCode("console.log(await " + tool + `({queue:"incident"}))`), leadCode(`final("Prepared update")`), leadAnswers("The update is awaiting approval."),
+		}}
+		w := post(member, account, "agent", "POST", map[string]string{"thread_id": tid, "bot_id": bot.ID, "instruction": "Update the ticket queue to incident."}, 200)
+		var reply gjagent.Response
+		if json.Unmarshal(w.Body.Bytes(), &reply) != nil || reply.Approval == nil || reply.Status != gjagent.StatusNeedsApproval {
+			t.Fatalf("mention proposal missing: %s", reply.Status)
+		}
+		return reply.Approval
+	}
+	mentioned := proposeMention()
+	decision, err := s.decideApproval(ctx, mentioned.ID, "approve", mentioned.Hash)
+	if err != nil || decision["status"] != "executed" || writes.Load() != 2 {
+		t.Fatalf("mention approval failed: %v %v", decision, err)
+	}
+	stale := proposeMention()
+	if _, err := s.updateThread(ctx, tid, map[string]any{"profile": bot.ID}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.decideApproval(ctx, stale.ID, "approve", stale.Hash); err != errApprovalStale || writes.Load() != 2 {
+		t.Fatalf("expected stale mention after switching thread bot, got %v", err)
+	}
+	if err := s.deleteThread(ctx, tid); err != nil {
+		t.Fatal(err)
 	}
 	disconnect := extensionCommand{Action: "disconnect", ID: v.ID, Version: v.Version, Revision: v.Revision}
 	send(member, disconnect, 403)

@@ -116,7 +116,11 @@ func (r leadRunner) attachExtensions(ctx context.Context, lead *gjagent.Lead, re
 	caps := leadCapabilities{builtins: map[string]bool{}, skills: extensionSkills{LeadStore: lead.Store, reserved: reservedSkillNames(defs)}}
 	for _, v := range defs {
 		if kind := capabilityType(v.Kind); kind != nil && kind.resolve != nil {
-			kind.resolve(&caps, v, v.exclusion(workspaceScope(ctx).label, req.Profile != nil, pins) == "")
+			allowed := v.exclusion(workspaceScope(ctx).label, custom, pins) == ""
+			kind.resolve(&caps, v, allowed)
+			if allowed && (v.Kind == "instruction" || v.Kind == "knowledge") {
+				lead.Guidance = append(lead.Guidance, gjagent.CapabilityUse{Kind: v.Kind, Name: v.Name, Scope: v.Scope})
+			}
 		}
 	}
 	lead.DisabledBuiltins = map[string]bool{}
@@ -162,12 +166,19 @@ func (r leadRunner) attachExtensions(ctx context.Context, lead *gjagent.Lead, re
 		thread, err := s.ownedThreadStoreRow(ctx, ref.threadID)
 		owner, _ := artifactUserID(ctx)
 		st.botID = stringMapValue(thread, "profile")
+		if effective := runThreadProfile(ctx); custom && effective != "" && effective != st.botID {
+			saved := st.botID
+			st.threadProfile, st.botID = &saved, effective
+		}
 		if err != nil || !matchesThreadOwner(thread, owner, workAccountID(ctx)) || threadHasSource(thread) || stringMapValue(thread, "channel") != "web" || !custom && stringMapValue(thread, "profile") != "" {
 			return nil
 		}
 	}
 	for _, v := range caps.connectors {
 		g, err := st.grant(ctx, &v)
+		if err == nil && access == connectorWebChat && len(g.Tools) == 0 && !v.ToolsBlocked {
+			lead.MissingConnections = append(lead.MissingConnections, gjagent.ConnectionOption{ConnectionRequest: st.connectionRequest(v), Name: v.Name})
+		}
 		if err != nil || len(v.Tools) == 0 {
 			continue
 		}
@@ -182,6 +193,10 @@ func (r leadRunner) attachExtensions(ctx context.Context, lead *gjagent.Lead, re
 	return nil
 }
 
+func (st extensionStore) connectionRequest(v extensionView) gjagent.ConnectionRequest {
+	return gjagent.ConnectionRequest{ID: v.ID, Version: v.Version, Bot: st.botID}
+}
+
 func (st extensionStore) tools(c *http.Client, v extensionView, g connectorGrant) []gjagent.ConnectorTool {
 	var mu sync.Mutex
 	var tools []gjagent.ConnectorTool
@@ -192,11 +207,12 @@ func (st extensionStore) tools(c *http.Client, v extensionView, g connectorGrant
 		// Opaque IDs prevent remote names from colliding with built-ins or
 		// becoming executable JS. Keep readable names in the tool description.
 		name := fmt.Sprintf("mcp_%s_%d", hashString(v.ID)[:12], i)
+		usage := gjagent.CapabilityUse{Kind: "mcp", Name: v.Name, Tool: t.Name, Scope: v.Scope, CredentialScope: v.CredentialScope}
 		if t.Write {
 			if v.WriteMode != "approval" || v.writesDisabled {
 				continue
 			}
-			tools = append(tools, gjagent.ConnectorTool{Name: name, Description: fmt.Sprintf("PROPOSE WRITE for human approval only. %s / %s — %s", v.Name, t.Name, t.Description), Parameters: t.Input,
+			tools = append(tools, gjagent.ConnectorTool{Name: name, Usage: usage, Description: fmt.Sprintf("PROPOSE WRITE for human approval only. %s / %s — %s", v.Name, t.Name, t.Description), Parameters: t.Input,
 				Propose: func(ctx context.Context, args map[string]any) (*gjagent.Approval, error) {
 					mu.Lock()
 					defer mu.Unlock()
@@ -204,7 +220,7 @@ func (st extensionStore) tools(c *http.Client, v extensionView, g connectorGrant
 				}})
 			continue
 		}
-		tools = append(tools, gjagent.ConnectorTool{Name: name, Description: fmt.Sprintf("%s / %s — %s", v.Name, t.Name, t.Description), Parameters: t.Input,
+		tools = append(tools, gjagent.ConnectorTool{Name: name, Usage: usage, Connection: st.connectionRequest(v), Description: fmt.Sprintf("%s / %s — %s", v.Name, t.Name, t.Description), Parameters: t.Input,
 			Call: func(ctx context.Context, args map[string]any) (any, error) {
 				mu.Lock()
 				defer mu.Unlock()

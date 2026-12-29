@@ -5,9 +5,17 @@ export function capabilityTitle(item) {
 }
 
 export const healthLabels = {
-  healthy: "Healthy", unchecked: "Not checked yet", tools_changed: "Tools changed · reconnect",
+  cancelled: "Cancelled", healthy: "Healthy", unchecked: "Not checked yet", tools_changed: "Tools changed · reconnect",
   sign_in: "Sign in again", timeout: "Check timed out", unavailable: "Provider unavailable", access_changed: "Access changed",
 };
+export function accessHealth(item) {
+  if (!item.manage && ["installation", "account"].includes(item.credential_scope)) {
+    if (item.health === "sign_in") return "Shared sign-in needs attention";
+    if (item.health === "tools_changed") return "Shared tools changed";
+  }
+  return healthLabels[item.health];
+}
+
 export const restrictions = {
   builtin_unavailable: "This tool is disabled in the server settings.",
   suspended_installation: "A setup admin suspended this capability across all accounts.",
