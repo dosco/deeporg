@@ -9,7 +9,7 @@ const topics = {
   reviews: ["reviews", "routine-setup-review", "personal-metrics", "mrr-walkthrough"],
   tasks: [["mission", "tasks"], ["mission", "task"], ["mission", "task-entries"]],
   watches: [["mission", "watches"], "mrr-walkthrough", "routine-team-delivery", "inbox-routine-report"],
-  artifacts: [["mission", "annotations"], "agent-memories", "agent-skills", "skill-management", "personal-metrics", "agent-feedback", "agent-profiles", "catalog-explorer"],
+  artifacts: [["mission", "annotations"], "agent-memories", "agent-skills", "skill-management", "personal-metrics", "agent-feedback", "agent-profiles", "bot-directory", "lead-extensions", "catalog-explorer"],
   runs: ["thread-run-audit", "agent-threads", "agent-status"],
   extensions: ["lead-extensions"],
   invites: ["account-invites", "account-access-history"],

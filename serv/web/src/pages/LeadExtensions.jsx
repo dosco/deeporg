@@ -3,15 +3,13 @@ import { useMutation, useQuery, useQueryClient } from "@/lib/query";
 import { useLocation, useNavigate } from "@/app/router";
 import { BookOpenText, Plug, Lock, Plus, ChevronUp, ChevronDown } from "@/components/icons";
 import { Badge } from "@/components/ui/badge";
-import { owners, managers, availability, audienceName, connectionName } from "./extensionAccess";
+import { scopes, targets, owners, managers, availability, audienceName, connectionName } from "./extensionAccess";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { fetchJSON } from "../services/graphql";
 import { operatorIdentityKey, useOperatorIdentity } from "../services/identity";
 
-const targets = { default: "Default lead only", custom: "All custom bots", selected: "Selected custom bots", all: "Default lead and all custom bots" };
-const scopes = { installation: "Installation", account: "Account", personal: "Personal" };
 const select = "mt-1 w-full rounded-lg border border-border bg-background p-2";
 const endpoint = "/api/v1/agent/profiles/extensions";
 const setupEndpoint = "/api/v1/setup/extensions";

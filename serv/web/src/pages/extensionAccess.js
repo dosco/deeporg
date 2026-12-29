@@ -1,3 +1,5 @@
+export const targets = { default: "Default lead only", custom: "All custom bots", selected: "Selected custom bots", all: "Default lead and all custom bots" };
+export const scopes = { installation: "Installation", account: "Account", personal: "Personal" };
 export const owners = { personal: "Each user", account: "Account admin", installation: "Setup admin" };
 export const managers = { personal: "You", account: "Account admin", installation: "Setup admin" };
 
