@@ -128,11 +128,14 @@ type Config struct {
 	// CatalogDefaultLimit is the default row limit for model-issued catalog queries.
 	CatalogDefaultLimit int             `mapstructure:"catalog_default_limit" jsonschema:"title=Agent Catalog Default Limit,default=20"`
 	Selection           SelectionConfig `mapstructure:"selection" json:"selection" jsonschema:"title=Agent Discovery Preparation"`
+	DocumentAuthor      string          `mapstructure:"document_author" json:"document_author,omitempty" jsonschema:"default=axgen,enum=axgen,enum=axagent,description=Program that drafts a document patch"`
 	// Lead is the conversational agent that delegates questions to this one.
 	Lead LeadConfig `mapstructure:"lead" json:"lead" jsonschema:"title=Lead Agent"`
 }
 
 type Request struct {
+	// DocumentSelection is resolved by the private thread service only.
+	DocumentSelection *DocumentSelection `json:"-"`
 	// Operating is set by the trusted host, never by caller attachments.
 	Operating *OperatingContext `json:"-"`
 	// ReviewRoutes comes only from an eligible owner thread or routine. The lead can
@@ -287,10 +290,13 @@ const (
 )
 
 type Response struct {
-	Review *ReviewProposal `json:"review,omitempty"`
-	Status string          `json:"status"`
-	Answer string          `json:"answer,omitempty"`
-	Skills []SkillUsage    `json:"skills,omitempty"`
+	DocumentSelection *DocumentSelection `json:"document_selection,omitempty"`
+	Document          *DocumentRef       `json:"document,omitempty"`
+	DocumentContext   bool               `json:"document_context,omitempty"`
+	Review            *ReviewProposal    `json:"review,omitempty"`
+	Status            string             `json:"status"`
+	Answer            string             `json:"answer,omitempty"`
+	Skills            []SkillUsage       `json:"skills,omitempty"`
 	// Memories names the saved memories that shaped a lead's answer.
 	Memories []MemoryUsage `json:"memories,omitempty"`
 	// Figures names where each figure in a lead's answer came from; a figure

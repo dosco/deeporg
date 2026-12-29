@@ -370,11 +370,15 @@ func messageAPIRow(row map[string]any) map[string]any {
 
 // threadHistoryBefore loads the most recent messages preceding a turn.
 // A zero boundary includes the entire conversation up to the current turn.
-func (s *graphjinService) threadHistoryBefore(ctx context.Context, inputs *auditInputs, threadID string, turns, before int, recurring bool) ([]gjagent.Turn, error) {
+func (s *graphjinService) threadHistoryBefore(ctx context.Context, inputs *auditInputs, threadID string, turns, before int, recurring bool, document *documentChatRequest) ([]gjagent.Turn, error) {
 	if turns <= 0 {
 		return nil, nil
 	}
-	query := s.storeQuery("messages", "role content status run_id").Where(gql.Eq("thread_id", threadID), visibleLabelRows(ctx))
+	fields := "role content status run_id"
+	if document != nil {
+		fields += " response_json"
+	}
+	query := s.storeQuery("messages", fields).Where(gql.Eq("thread_id", threadID), visibleLabelRows(ctx))
 	if before > 0 {
 		query = query.Where(gql.Lt("seq", before))
 	}
@@ -399,6 +403,12 @@ func (s *graphjinService) threadHistoryBefore(ctx context.Context, inputs *audit
 		turn := gjagent.Turn{Role: role, Content: content}
 		if role == "assistant" {
 			turn.Status = stringMapValue(row, "status")
+			if content == documentChatPlaceholder && document != nil {
+				var prev gjagent.Response
+				if json.Unmarshal([]byte(jsonMapString(row, "response_json")), &prev) == nil && prev.DocumentSelection != nil && prev.DocumentSelection.Binding != "" && prev.DocumentSelection.Binding == document.Binding {
+					turn.Content = prev.Answer
+				}
+			}
 		}
 		if auditHistory {
 			inputs.history(stringMapValue(row, "run_id"))

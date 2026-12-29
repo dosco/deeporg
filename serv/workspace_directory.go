@@ -496,10 +496,12 @@ func (d *workspaceDirectory) grant(ctx context.Context, owner, account string) (
 	if !ok || !valid {
 		return g, sql.ErrNoRows
 	}
-	g.member.ID, g.member.MembershipID = aid, mid
-	err := d.statement(wsGrantLogin).Row(ctx, d.db, mid, aid).Scan(
-		&g.principal.id, &g.principal.key, &g.principal.localID, &g.member.Role)
-	return g, err
+	return storeWithBusyRetry(ctx, d.dbType, func() (workspaceGrant, error) {
+		g.member.ID, g.member.MembershipID = aid, mid
+		err := d.statement(wsGrantLogin).Row(ctx, d.db, mid, aid).Scan(
+			&g.principal.id, &g.principal.key, &g.principal.localID, &g.member.Role)
+		return g, err
+	})
 }
 
 func (s *graphjinService) grantLogin(ctx context.Context, g workspaceGrant) (*localAccount, error) {

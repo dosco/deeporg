@@ -1,0 +1,25 @@
+{
+  "action": "create",
+  "patch": {
+    "title": "Dispatch",
+    "put": [
+      {
+        "id": "queue", "kind": "table", "title": "Order queue", "source": "orders",
+        "fields": ["id", "status"], "subscribe": true, "page_size": 25
+      },
+      {
+        "id": "route", "kind": "form", "title": "Route order",
+        "form": {
+          "table": "orders", "operation": "update", "key": "id", "submit": "Route",
+          "fields": [
+            { "column": "id", "label": "Order", "type": "integer" },
+            { "column": "status", "label": "State", "type": "select", "options": ["open", "held", "closed"], "default": "held" }
+          ]
+        }
+      }
+    ]
+  },
+  "definitions": [
+    { "id": "orders", "query": "query Queue { orders(order_by:{id:asc}) { id status } }" }
+  ]
+}

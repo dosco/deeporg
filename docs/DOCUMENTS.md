@@ -1,0 +1,464 @@
+# Documents in DeepORG
+
+In a saved web chat without a bot, ask “Create a document called Order status. Include a bar chart and a table of the number of orders by status, sorted by status.” The lead asks the data agent for an ordered result. The document agent binds both views to the same read. Open the revision from the reply or choose **Documents** to see your recent work.
+
+**Save as document** on the latest answer requests a fresh check in the same conversation. The figures may have changed since the previous answer. To preserve reviewed figures, open the document and choose **Save report**. Markdown stays as written when live data changes. Keep changing figures in metrics, charts and tables.
+
+## What gets saved
+
+| Action | Effect | Model calls |
+| --- | --- | --- |
+| Create or edit in chat | The document agent proposes one patch. The service checks the result and appends one revision. | Lead and author, plus the data agent for new reads and optional prefetch for untargeted edits |
+| Ask or edit from a selection | Attaches a block, cell or text range to the current chat. An edit applies to one message. | None until you send |
+| Open or refresh | Runs each bound definition once in the same read transaction. The displayed end date is exclusive. | None |
+| Change dates or filters | Reuses eligible results and reads the rest. The revision stays unchanged. | None |
+| Edit live | Saves a burst of Markdown changes as one revision and shows other editors’ selections. | None |
+| Edit spreadsheet cells | Recalculates on this device. In live mode, completing a cell edit saves the change automatically. Otherwise use **Save revision**. | None |
+| Scroll a table | Reads the next page under the current filters. A saved report keeps the first page only. | None |
+| Watch a view | A GraphQL subscription signals a change. The console refreshes the authorized results. | None |
+| Submit a form | Previews a single insert or update and follows the current approval policy. | None |
+| Save report | Checks the reviewed digest against a new read. Changed data requires review again. A match stores the verified rows and execution metadata under the revision. | None |
+| Open a saved report | Rechecks current permissions and reads the frozen result from the private store. | None |
+| Compare with current data | Runs the same revision, dates and filter inputs alongside the saved report. | None |
+
+Opening an old revision runs its queries against current data. Select a saved report to see historical figures. **Execution details and queries** shows the queries, result sizes, execution ID and timing, and your own originating chat run for agent edits. The console lists up to 50 recent documents you own, 50 recent shares and 100 saved reports per document you own.
+
+## Sharing and collaboration
+
+Documents start private. Open **Share** on the current revision and enter a teammate’s local email or membership ID in the active account. They can open it from **Documents**. Only the owner can grant or revoke access. The lead and document agents cannot change who has access.
+
+| Access | What your teammate can do |
+| --- | --- |
+| Viewer | Read every block and query from this revision onward. Change filters, page through tables and watch live results under their own identity. |
+| Editor | Do everything a viewer can do, save changes directly or from their own chat and submit forms under their own permissions and approval rules. |
+| Saved report | Open the reviewed report and choose **Share report** to share only those frozen results and blocks. The recipient gets no query definitions, live reads, actions, other reports or chat origin. |
+
+A document can have up to 12 recipients. A new grant replaces that person's earlier access, including any report grant. **Revoke** removes it. Live access excludes earlier revisions, saved reports and the author's conversation. A revision records the membership that saved it. Chat and run IDs are visible only to that author. Sharing never gives another person access to a business source.
+
+Review the whole document, including notes, cells, form defaults and query text, before sharing. There are no public links or per-block grants. The service checks the owner and recipient against the data used in the revision and its ancestors, even after the author removes a data block. It also checks form targets. If the service cannot establish access, it withholds the document, including its title. It cannot infer where an author obtained text they typed or pasted, or recall copies that someone already received.
+
+### Real-time editing and live cursors
+
+Have two members of the same account open the shared document. On its latest revision, **Live** indicates a connected editing session. The owner or an editor can choose **Edit live** beside a Markdown note. Teammates see a colored caret and selection in the note. A spreadsheet selection highlights the cell and shows its address by the member label. Viewers can follow along. Earlier revisions, the owner's saved reports and report-only recipients do not join a session.
+
+The console saves a note 280 ms after typing pauses, waits for text composition to finish and queues typing that continues during a save. A note must contain some text. Use **Done editing** to return to the formatted view. Live spreadsheets send the changed cells and formats after entry, paste, formatting or fill. Review the live indicator before editing. Once the owner shares a document, the latest revision keeps live mode even if recipients are later removed. Form inputs stay local when a peer edits another block. A new revision requires a fresh review before submission. Changing the form definition clears its draft.
+
+Human and agent changes use the same [merge rules](../agent/document_merge.go). The server checks every intervening revision, validates the merged document and saves it atomically.
+
+- A note title and its body can change independently. Each burst claims the span between its first and last changed Unicode code points. Edits in separate spans merge. Distinct insertions at the same boundary follow server commit order. Replacing overlapping text requires review.
+- Changes to different cells on the same sheet merge. A cell and its number format belong together. Rebinding a source, making conflicting changes to the same form or changing dependent views can block a merge. The server recalculates formulas on the merged sheet.
+- Concurrent structural changes, or a gap of more than 32 revisions, require a fresh edit. After a conflict, copy the local draft before discarding it and reapplying the changes against the latest version. An unconfirmed write is never replayed automatically. Loss of access clears the open view.
+
+The [presence stream](../serv/document_presence.go) sends a revision number, the receiving tab's session token and current positions with membership IDs. It never sends note contents, selected text, cell values or queries. The client fetches each changed document through an authorized live read with that tab's filters. Autosaves use normal document previews and can rerun bound business queries. Each saved burst creates a retained revision. This version has no history compaction.
+
+Positions live in the serving process and expire after nine seconds without a refresh. Sessions close with the stream. A room permits four tabs per membership and 48 connections per document, with 1,024 connections per service instance. Route participants in the same document and their cursor requests to one instance for shared cursors. The server also rechecks the durable head every two seconds for changes from other instances. A disconnected tab reconnects and fetches any newer head. There is no durable offline editing queue.
+
+The [managed SQLite store](../serv/managed_artifacts.go) uses WAL, one connection and a five-second busy timeout. If you supply your own SQLite pool, configure a busy timeout on each connection at creation. During stress testing, a new connection with no timeout occasionally failed to read the membership table during a concurrent commit. DeepORG denied the edit. Reopen the document and retry if this happens. The service retries explicit SQLite lock errors and still requires a successful permission check.
+
+## Document conversations
+
+Open **Documents** in a personal web chat and choose a live document. Finish any pending edits before attaching a selection.
+
+- On a block, choose **Ask in chat** or **Edit in chat**.
+- Click a spreadsheet cell such as A3, then choose **Ask about A3** or **Edit A3 in chat**. Try “How did we get this number?” followed by “What if the second input doubled?”
+- On a note, choose **Select text**, highlight part of the Markdown source, then choose **Ask about text** or **Edit selection**. The source lets you distinguish repeated phrases and select across lines.
+
+**Ask** keeps the selection attached for read-only follow-ups until you remove it, change selections or switch chats. **Edit once** permits one message to change the selection. The console offers edits to owners and editors on the current revision. A cell edit can change just that cell and its format. For a text edit the service inserts the proposed replacement between the original prefix and suffix. Editing a form changes its design. Submitting it still requires the normal action and approval flow.
+
+From a reply, **Open selection** returns to the original revision and location with the same dates and filters. **Ask again** attaches it in read-only mode. **Open document** opens the resulting revision after a successful edit. The revision fixes the document layout and formulas. Each turn reads current data, so figures can change. Frozen reports, bot chats, tasks and Inbox conversations do not accept these attachments.
+
+### Request and context
+
+Send a location with the instruction to `POST /api/v1/agent` in an existing private thread.
+
+```json
+{
+  "thread_id": "123",
+  "instruction": "How is this calculated?",
+  "document_selection": {
+    "id": "document-id",
+    "revision": 3,
+    "block": "plan",
+    "cell": "A3"
+  }
+}
+```
+
+Omit `cell` to select a whole block. For text, supply `start` (inclusive) and `end` (exclusive) instead of `cell`. Count Unicode code points in the Markdown source after normalizing CRLF and CR to LF. Set `edit` to true to permit an edit. Pass the view's `inputs` and `period` to reproduce its filters. A recipient includes `grant` from `access.grant` when attaching a share. Follow-ups can reuse the returned `document_selection` with its opaque `binding`. Clear `edit` for questions.
+
+The service resolves the selection against the saved revision and checks the caller's current permissions. It runs only the selected block's data definition. Cell context includes the raw input or formula, computed value, format, any error and up to 32 directly referenced cell values from the formula engine. Chart and table context includes up to ten rows of displayed fields. A partial sample cannot establish totals. Selection context is limited to 48 KiB. Only replies for the same authorized location and filters can supply earlier selection answers to the lead. See [identity checks](IDENTITY.md) and the [service tests](../serv/document_chat_test.go).
+
+## Interactive controls
+
+In a saved chat, try “Create a private document called Order lookup. Start with a Status dropdown offering open and closed, initially open. Add a metric called Matching orders that counts orders with the selected status.”
+
+Changing Status adjusts your current view. Ask in chat to make a different status the saved default. To preserve a particular view, save a report. Its inputs are read-only. **Compare with current data** reruns the report with those same values.
+
+The [regional sales example](../serv/testdata/documents/region-sales.json) combines a date range and a Region dropdown. It uses three definitions for four views. Changing Region updates the regional total and the shared daily result behind both the chart and table. The total across all regions depends only on dates. Changing the dates updates all three definitions.
+
+### Binding a control
+
+Each control is a block. The title labels the input. Its variable identifies a declared scalar used in one or more root `where` filters. The [binding checks](../agent/document_controls.go) require one control per variable and reject unused controls, duplicate choices, unknown overrides and type mismatches. Only controls can provide inputs, only definitions can read those inputs, and views consume results. This structure prevents cycles.
+
+```json
+{
+  "id": "region",
+  "kind": "control",
+  "title": "Region",
+  "control": {
+    "type": "select",
+    "variable": "filter_region",
+    "options": ["Southwest", "East"],
+    "default": "Southwest"
+  }
+}
+```
+
+| Control type | GraphQL declaration | Allowed values |
+| --- | --- | --- |
+| `select` | `String` | One of up to 50 distinct nonempty strings |
+| `text` | `String` | Free text up to 256 UTF-8 bytes |
+| `integer` | `Int` | A signed 32-bit whole number |
+| `number` | `Float` | A finite JSON number |
+| `checkbox` | `Boolean` | JSON `true` or `false` |
+
+Use at most 16 controls. Variable names start with `filter_` followed by a lowercase letter and up to 39 lowercase letters, digits or underscores. The built-in date range uses `from` and `to` together and spans 1–31 days. Controls provide typed query arguments. They cannot select tables, supply query text or override identity variables.
+
+The data agent runs a read with the initial values. The service records only the variables the read consumed, including scalar GraphQL defaults when a separate value was omitted. The author sees the filter names, types and initial values alongside the available fields. It refers to sources by short names local to the draft. The service resolves these to the original immutable definitions before validating the revision. The decision model receives the user's instruction and block summaries. The service excludes control defaults, options and rows from those summaries.
+
+### Refresh and cache behavior
+
+The console waits 250 ms after the last change and cancels superseded requests. Until the read succeeds it labels the previous results and disables saving. A failure leaves the previous results for reference. Loss of access clears the view.
+
+The [server cache](../serv/document_cache.go) holds at most 64 results and 8 MiB of encoded data per service. Entries are reusable for 30 seconds from the original read. A hit does not extend that window. Keys include the runtime, account, membership, policy revision, namespace, role, label, source, document revision, definition and only the inputs used by that definition. Every request checks ownership, access and query evidence again.
+
+A control change can combine cached results with new reads. Each reused view shows the original read time. Results can reflect different moments. The cache does not track external database writes. Use **Refresh** for a consistent new read across definitions. It replaces the revision's cached results, including older input combinations. A cold cache, a different replica or expiry can cause additional reads.
+
+**Save report** bypasses the cache and verifies the digest of the revision, dates, inputs and data. A different input requires review even when it produced identical rows. A changed result returns HTTP 409. Refresh and review it before saving again.
+
+## Spreadsheets
+
+Try “Keep my order chart and table. Add a Demand plan spreadsheet using the same live order counts. Name the count column Volumes. Set B1 to 25% growth. In B2 total Volumes and in B3 apply that growth, rounding up to whole orders.”
+
+Select a cell and type, double-click it or edit the formula bar. Press Enter to apply the value or Escape to cancel. Arrow keys move between cells. Copy the current cell, paste a tab-separated rectangle, or use **Fill down** to copy the selected cell into the next row. Relative references move with a fill. Dollar signs pin rows and columns. Pasted formulas keep their written references. Available formats are number, integer, percent, US dollars and date.
+
+Calculations use the current authorized rows in memory. They work offline after opening the sheet. Live mode automatically saves committed cell changes. In manual mode, use **Save revision**. Saving requires a connection, checks the current revision and previews the saved reads. The edit affects only the document. **Discard changes** restores the saved cells. A conflict leaves the unsaved draft visible. Older revisions and frozen reports are read-only.
+
+### Example and API
+
+The [order forecast fixture](../serv/testdata/documents/order-forecast.json) binds a spreadsheet and a table to one ordered read. Its two named columns are `Statuses` and `Volumes`. The formula `=SUMIF(Statuses,B1,Volumes)` selects by status. The position of a row can change without affecting this calculation. A search or sort in **Query ranges** affects the preview only. Formulas see all returned rows, including any query limit. Use a database aggregate for full totals over large datasets.
+
+A `spreadsheet` block has a title and a `sheet` object containing `cells`, optional `formats` and optional `ranges`. Local cells are JSON numbers, booleans, strings or formulas beginning with `=`. For a query-backed sheet, set `source` on the block and map each range name to a field key on that source. Query strings are always data. They cannot supply formulas. The source and fields are resolved and authorized through the same path as a chart or table.
+
+To change the growth rate to 50% and preserve everything else, send this sparse patch.
+
+```json
+{
+  "action": "edit",
+  "id": "document-id-from-the-reply",
+  "revision": 1,
+  "patch": {
+    "sheets": [{ "id": "forecast", "cells": { "B2": 0.5 }, "formats": { "B2": "percent" } }]
+  }
+}
+```
+
+Set an address to `null` in `cells` to clear its contents. Set a format to `general` to remove it. To change a binding, replace the full block with `put`. Save receipts summarize changed cells and show small edits, omitting query results, unrelated cells and free text. The document prefetch model sees block summaries only.
+
+### Formula support and limits
+
+The [formula evaluator](../agent/document_formula.mjs) runs in the browser and in the [existing Goja runtime](../agent/document_formula.go) on the server. It adds no packages. A fixed parser reads the formula as data. There are no network, script, clock, random or write functions. A frozen report stores the server-calculated values and cell errors with the input cells, formulas and source rows. Its digest covers the calculated output.
+
+- Use A1 through Z100, up to 512 populated cells, 512 bytes per string and 16 named columns from one source per spreadsheet. Names are case-insensitive and contain 2–32 letters or underscores, starting with a letter. Dates use numeric serials with the 1899-12-30 UTC epoch. Numbers use floating-point arithmetic.
+- Use `+ - * / ^ %`, comparisons, `&`, quoted text, booleans, cell references such as `$B$2` and rectangular ranges such as `A2:A9`.
+- Aggregate functions include `SUM`, `AVERAGE`, `MIN`, `MAX`, `MEDIAN`, `COUNT`, `COUNTA`, `PRODUCT`, `SUMPRODUCT`, `SUMIF`, `AVERAGEIF` and `COUNTIF`. Criteria support equality and comparison operators.
+- Other functions include `IF`, `IFERROR`, `AND`, `OR`, `NOT`, `TRUE`, `FALSE`, `ISNUMBER`, `ISBLANK`, `ROUND`, `ROUNDUP`, `ROUNDDOWN`, `ABS`, `INT`, `SQRT`, `MOD`, `POWER`, `LOG10`, `LEN`, `LOWER`, `UPPER`, `TRIM`, `DATE`, `YEAR`, `MONTH` and `DAY`.
+- Syntax errors, unknown names, cycles and excessive work reject an edit. Runtime errors such as `#DIV/0!` appear in cells. The evaluator supports a bounded subset of spreadsheet semantics. It has no cross-sheet links, workbook file import/export, or Excel compatibility guarantee.
+- A formula can have up to 128 tokens. Dependency chains stop at 64 formulas. One calculation can visit up to 100,000 range entries. Query text values and intermediate strings have a limit of 4,096 UTF-16 code units each.
+
+## Forms and actions
+
+In a saved chat, try “Create a Dispatch document. Give me an order queue with ID and status, sorted by ID, 25 rows at a time. Watch for changes. Under it put a Route order form to update one order by ID. Offer open, held and closed, initially held.”
+
+The [Dispatch example](../serv/testdata/documents/order-dispatch.json) is a complete create request. Enter an order ID, choose a status and select **Review changes**. Check the table, primary key, column names and values. **Route** submits exactly that change. A policy that requires approval shows the existing approval card with a trial result and the mutation. An applicable autonomy rule or a server configured for direct writes can apply the change at submission. The console refreshes live results after the decision.
+
+### What can run
+
+- Forms target a permitted business table with a single primary key on the default SQL source. A form can insert one row or update a row by that key. Updates require the key and at least one other column. Deletes, bulk changes and arbitrary mutation text are outside this stage.
+- Each field names a column, label and type. Use 1–16 fields. Types are `text`, `select`, `integer`, `number`, `checkbox` or `date`. The first five follow the control limits above. Dates use `YYYY-MM-DD`. Numeric `min` and `max` are inclusive. Omitting an `optional` field leaves it out of the mutation. Defaults initialize the form. The server rejects unknown fields and missing required values.
+- The service builds a parameterized GraphQL mutation from the saved block on the current revision. The model, formulas, control changes, live refreshes and report captures cannot submit it. Older revisions and frozen reports have no submit button.
+- The service checks membership, document policy, writable source, visible fields and the existing mutation permissions. A transaction previews the change and must show exactly one row. Approval checks the current grants, document revision and exact stored mutation and variables again. A superseded proposal cannot run. The preview does not reserve a business row. Another writer can still change that row before the decision.
+- The existing private approval store keeps the actor, query, submitted values, preview and outcome. Treat form submissions as retained business data. The document revision contains the form definition and its defaults. Entered values stay out of document content and the author prompt.
+
+### Submitting from a client
+
+POST to the active account's `/api/v1/agent/documents` route. Use the ID and current revision returned when opening the document. The following example requests one change to order 123.
+
+```json
+{
+  "action": "submit",
+  "id": "document-id-from-the-reply",
+  "revision": 1,
+  "submission": {
+    "block": "route",
+    "request_id": "dispatch-request-01",
+    "values": { "id": 123, "status": "held" }
+  }
+}
+```
+
+Generate a fresh random `request_id` for each deliberate submission. Use 16–80 letters, digits, hyphens or underscores. After a lost response, repeat the identical request with that ID to retrieve its receipt. Changing the payload under a used ID causes a conflict. The stored request claim prevents another execution. A `pending` receipt awaits the owner's decision. An `approved` receipt means execution was claimed and the outcome is still unconfirmed. Check the receipt again or verify the business record before starting another submission. An interruption between the write and receipt update can leave that state unresolved.
+
+## Scrolling and live updates
+
+The Dispatch table uses one ordered GraphQL definition. Set `page_size` to 1–100 on an ordered, ungrouped table. Use a dedicated definition without a limit, offset or cursor. Include a unique key in the ordering for predictable page boundaries. The server adds `first` and `after` and returns the engine's opaque cursor in `cursors[source]`. Scroll near the bottom or choose **Load more rows**. Once the window reaches 1,000 rows, choose **Continue in next window** to replace it with the next page.
+
+A client sends `action: "page"` with the current `id`, `revision`, `period`, `inputs` and `page: { "source": "orders", "cursor": "…" }`. Use the returned `cursor` for the next request. Stop when it is absent. Each page reads current data under the caller's access. A refresh or input change starts again at the first page. **Save report** verifies and freezes the first page only. Later rows and cursors are for browsing.
+
+Set `subscribe: true` on a query-backed view to watch it while the latest revision is open. POST `action: "subscribe"` with the same document reference, dates and inputs and send `Accept: text/event-stream`. The service multiplexes one native GraphQL subscription per watched definition. For a scrolling table it watches the first page. Changes confined to later pages require a refresh. A `change` event carries no rows. The console fetches a fresh authorized snapshot, recalculates sheets and resets paging. Closing the document or changing inputs cancels the previous stream. Use **Reconnect** if updates stop.
+
+## Choosing a document author
+
+Set `agent.document_author` to `axgen` (the default) or `axagent`. The lead exposes the same document tools in both modes. Its own responder produces the chat reply. The document service attaches a reference to the saved revision and React renders the blocks.
+
+| Program | How it produces a patch |
+| --- | --- |
+| [AxGen](../agent/document_agent.go) | One generator receives the instruction, outline, available fields and block details. It returns a JSON patch. |
+| [AxAgent](../agent/document_axagent.go) | The distiller identifies targets and constraints. The executor plans edits and bindings, with a read-only `inspect_block` tool when prefetch left out blocks. The responder writes the JSON patch. Direct response is disabled so all three stages run. |
+
+Both use the configured lead model and the same patch contract. AxAgent runs in completion mode with a four-step actor limit and no code runtime. An inspection can only return an omitted block from the authorized revision, once per block. A selected-block edit never has this tool. Neither author can issue queries or write revisions.
+
+The service applies the proposed patch to an in-memory copy, checks the selected block and rejects replacements of unseen blocks. For new documents it checks explicit requests for verbatim text in a named Markdown note, including the last sentence. An invalid patch gets at most one more draft with feedback and, for untargeted edits, the full permitted context. Each draft has a 96 KiB limit on the document projection including inspections. Both programs go through the same query preview, permission checks and revision commit. The selector is independent of this choice.
+
+## Optional context selection
+
+The author uses the configured lead model. Set `agent.selection.documents` independently of catalog selection and review routing. It defaults to false. The following excerpt uses Jev. Set the named environment variable on the server.
+
+```yaml
+agent:
+  document_author: axgen
+  selection:
+    documents: true
+    provider: typesafe
+    model: jev-latest
+    api_key_env: TYPESAFE_API_KEY
+    startup_budget_ms: 2000
+    context_bytes: 98304
+```
+
+Selecting a view loads the other views using its definition and its input controls. Selecting a control loads the affected views. For edits without a selected block, the decision model scores compact summaries in batches of up to 16. Consumers of a shared source count as one candidate. The decision model receives the instruction and permitted summaries. When it returns a shortlist, the service adds any blocks named by their full titles in the instruction, then follows the bindings. It matches whole words locally, ignoring case and punctuation. Query text, result rows and full Markdown bodies stay out of that call. The document agent sees the outline, field names and chosen details. It can request full context with an empty patch. Missing scores, refusal, timeout or an empty shortlist use the ordinary authorized context. The selector has no execution or write tools.
+
+The lead has `find_documents`, `open_document`, `create_document` and `edit_document` for eligible private turns. The document author can bind successful reads from the current turn or reuse an existing definition. The service resolves the query text. A title change uses a dedicated `rename` operation, so the model can preserve block contents without copying them. A selected-block tool call can only change that block. Read-only agents, unattended runs, bots and stateless requests get no document tools.
+
+## API and access
+
+Use the active account's route for `/api/v1/agent/documents`. GET lists authorized document references and titles. POST accepts one JSON command. The [Southwest sales fixture](../serv/testdata/documents/southwest-sales.json) is a complete create request for a table with `region`, `order_date`, `currency_code` and `net_price`. Its test uses a synthetic region. For Contoso, use an explicit list of stores agreed with the customer.
+
+```json
+{
+  "action": "edit",
+  "id": "document-id-from-the-reply",
+  "revision": 1,
+  "patch": {
+    "rename": { "trend": "Daily net sales" }
+  }
+}
+```
+
+- `create` takes a title and blocks in `patch`, plus named `definitions` as needed. `edit` requires the revision used as the base. An overlapping edit gets HTTP 409. Use `put` to replace full blocks by stable ID or append new ones, `remove` to delete IDs and `order` for a complete permutation. Rebinding a query requires a new definition ID.
+- `live` accepts an ID, optional revision, optional `period` with `from` and `to`, and optional `inputs` such as `{"filter_region":"East"}`. Omitted inputs take their saved defaults. `change` accepts the same inputs and requires an exact revision. Send every active override with each request. `capture` requires the reviewed inputs, exact revision and returned `digest`. The server never accepts snapshot rows from a client.
+- To join, POST `{"action":"collaborate","id":"…","revision":2}` with `Accept: text/event-stream`. A `presence` event returns `session`, `head` and `cursors`. An `access` event closes the session and requires clearing the view. Editors use their own session for live edits and positions. Send `{"action":"cursor","id":"…","revision":2,"session":"…","cursor":{"block":"note","start":3,"end":7}}`. Use zero-based Unicode code points and an exclusive end. Send equal offsets for a caret, `{"block":"plan","cell":"B2"}` for a spreadsheet or `{"block":""}` to clear. Positions refer to the current committed revision.
+- `history` returns the head and capture references. `frozen` takes the ID, revision and `capture`. The server rechecks each parent revision before returning its contents.
+- `status` takes an ID and optional revision. It returns the authorized head number and access information without reading live business rows. `access` returns the owner's current audience and `version`. For a first grant, send `{"action":"share","id":"…","revision":2,"sharing":{"version":"","recipient":"42","mode":"editor"}}`. For a replacement use the latest returned version. Modes are `viewer`, `editor` and `report`. A report requires the matching top-level `capture` and revision. To revoke, send `{"action":"revoke","id":"…","sharing":{"version":"…","grant":"…"}}`. Reload the audience after HTTP 409.
+- The account directory, versioned installation, saved threads and the `gj_document` owner policy are required. This policy governs REST and agent operations. There is no public GraphQL document table. A chat link grants no access. Shares bind a membership in that account and the installation configuration version. A configuration change can require the owner to grant access again. Removing and re-enrolling a member does not transfer ownership or restore shares. Pending form approvals require the original editor grant to remain valid.
+- Data blocks require a fixed workspace role and verifiable historical access to a base table on the primary SQL source. Supported backends for the access proof are SQLite, PostgreSQL, MySQL and MariaDB. Per-user row predicates, views, remote or managed reads, cross-source joins, writes and unverified dependencies are rejected. The access check also pins the source, role, label, namespace and schema. Changes to those boundaries can make existing revisions unavailable.
+- The first version supports up to 32 blocks, eight named reads and 64 KiB per revision. A definition has a single flat root, up to 32 fields and at most 8 KiB of GraphQL. Use explicit ordering for lists and grouped results. The effective limit is at most 500 rows per definition. The console labels results that reach the limit. Use a separate database aggregate for a metric. The raw result budget is 1 MiB per refresh. Business reads share a 15-second timeout.
+- Revisions store block text, definitions, provenance and authorization evidence. Captures also retain the reviewed data. The installation stores these until removed through installation maintenance. This version has no retention scheduler or export. Only use sources permitted for this retention.
+
+## Verification
+
+```sh
+go test ./agent ./serv -run '^TestDocument' -count=1
+go test ./serv -run '^TestDocumentSouthwestSales$' -v
+(cd serv/web && npm test -- src/pages/DocumentSheet.test.jsx src/pages/Spreadsheet.test.jsx src/pages/DocumentActions.test.jsx src/pages/DocumentSharing.test.jsx src/pages/DocumentLive.test.jsx)
+GJ_DOCUMENT_REPEATS=3 GJ_DOCUMENT_WORKERS=4 scripts/agent-document-eval.sh
+GJ_DOCUMENT_GROUP=forms GJ_DOCUMENT_REPEATS=3 GJ_DOCUMENT_WORKERS=4 scripts/agent-document-eval.sh
+GJ_DOCUMENT_GROUP=collaboration GJ_DOCUMENT_REPEATS=3 GJ_DOCUMENT_WORKERS=4 scripts/agent-document-eval.sh
+GJ_DOCUMENT_GROUP=realtime GJ_DOCUMENT_REPEATS=3 GJ_DOCUMENT_WORKERS=4 scripts/agent-document-eval.sh
+GJ_DOCUMENT_GROUP=conversation GJ_DOCUMENT_REPEATS=3 GJ_DOCUMENT_WORKERS=4 scripts/agent-document-eval.sh
+```
+
+The Southwest demonstration requires no provider keys. The fixture starts with $499 in May sales. After a $125 sale arrives, refresh returns $624, May 31 alone returns $125 and the frozen report still shows $499. All reads stay on revision 1.
+
+The same test then opens the interactive regional document. Switching from Southwest to East changes sales from $624 to $1,000. The chart and table share one daily result, and the all-region total of $1,624 comes from the cache. Narrowing the date range to May 31 runs all three queries again. East has no matching sales that day, and the all-region total is $125.
+
+The [comparison script](../scripts/agent-document-eval.sh) reads `OPENAI_API_KEY` from the environment or root `.env`. When `TYPESAFE_API_KEY` is available it also runs the two Jev configurations. Set `GJ_DOCUMENT_JEV=off` for just the two authors or `GJ_DOCUMENT_JEV=required` to require the full comparison. Set `GJ_DOCUMENT_GROUP=controls` to measure the new interactive cases alone. Use `GJ_DOCUMENT_GROUP=sheets` for spreadsheets or `GJ_DOCUMENT_GROUP=forms` for forms and actions. Use `collaboration` for independent blocks or `realtime` for simultaneous changes inside notes and sheets. Use `conversation` for selected locations and related edits. Other groups are `basic`, `create` and `edit`. The independent chat tests run in all modes. Override `GJ_DOCUMENT_MODEL` or `GJ_DOCUMENT_SELECTOR` to change models. By default the script runs one repeat with three workers. Each worker runs the selected configurations serially for one case. The order rotates across cases and repeats. Set `GJ_DOCUMENT_WORKERS=1` to avoid concurrent provider calls.
+
+The [first 24 synthetic tasks](../agent/document_corpus_test.go) cover six basic requests, four more complex creations, six more complex edits and eight interactive requests. The interactive cases include one input shared across several views, multiple input types, a filtered metric beside an unfiltered total, and adding, editing or removing bindings while preserving the rest of a document. They include an eight-block board report with opaque source IDs, two different data sources with identical fields, inserting metrics while reordering existing blocks, and changing three sections of a 22-block document. The [runner](../agent/document_live_test.go) checks the entire resulting revision, including untouched text, block IDs, order, fields and query bindings. It accepts arbitrary IDs and unspecified titles on new blocks. A correct output with a failed selector or missing stage still fails the test.
+
+The [12 spreadsheet tasks](../agent/document_sheet_corpus_test.go) add four creations and eight edits. The grader keeps existing formulas, untouched content, range bindings and formats exact. It permits different formulas for newly requested calculations when all outputs match the reference across changes to source rows, numeric inputs, booleans and region choices. Empty reads and zero inputs check whether requested fallback formulas actually work. Calculation checks run after the author timer stops.
+
+The [12 forms tasks](../agent/document_form_corpus_test.go) bring the comparison to 48 tasks. Four creations and eight edits cover inserts, keyed updates, dates and numeric bounds, optional fields, default changes, multiple forms, rebinding, retiring an action and changing page size and subscription settings. The grader checks the resulting structure and preservation of other blocks. Separate service tests exercise real mutations, rejection, changed grants, stale decisions, duplicate delivery, cursor paging and native subscriptions.
+
+The [12 collaboration tasks](../agent/document_collaboration_test.go) bring the corpus to 60. Four creations combine shift notes, forms, charts, query bindings and live scrolling queues. Eight edits change multiple blocks, retire actions, reorder sections or adjust subscriptions and validation rules. Each edit must preserve an independent peer edit and reject an overlapping one. The [sharing tests](../serv/document_share_test.go) cover authorization, frozen reports, concurrent commits, re-enrollment, stale grants, revocation during streaming and approval checks.
+
+The [12 real-time tasks](../agent/document_realtime_test.go) bring the corpus to 72. Four creations combine multi-sentence notes, a capacity formula, live order queues, charts and action forms. Eight edits race a peer who appends a sentence and changes a different input on the same sheet. The grader compares the full saved representation after merging and requires conflicts on overlapping changes. An empty optional format or range map is equivalent to an omitted one. Any added format or binding still counts as a change. [Service tests](../serv/document_presence_test.go) check the authenticated cursor stream, the recomputed formula, session isolation and revocation. [Console tests](../serv/web/src/pages/DocumentLive.test.jsx) cover local selections, queued typing, reconnects, filters, conflicts and cell autosaves.
+
+The [16 conversation tasks](../agent/document_selection_test.go) bring the corpus to 88. Three creations combine multi-line notes, calculated sheets, charts, scrolling queues and forms. Eight targeted edits cover three text ranges, three cells and two blocks. Identical phrases and matching cell addresses on different sheets make the selection essential. Five broader edits change multiple blocks, including nearly identical sheets and notes. The grader checks the whole revision for unintended changes.
+
+The [concurrent save test](../serv/document_share_test.go) ran 325 times with the managed SQLite settings and 325 times with two connections that had loaded the schema, rollback journaling and no busy timeout. All 650 passed. Both configurations check that simultaneous independent saves survive, overlapping edits conflict and revocation prevents a prepared edit from committing.
+
+The script saves per-trial results under `.graphjin-evals/documents/` or `GJ_DOCUMENT_REPORT`. Each trial includes the configuration, order, elapsed time, selector usage, stage calls, inspection count, loaded IDs and error if any. `author_calls` counts drafts, including a retry. Subtract `selection` from `usage` to isolate author model calls and tokens. `context_bytes` counts the document projection and any extra lookups for each draft. The provider token counts include repeated inputs and the stage prompts.
+
+A [separate chat test](../serv/document_live_test.go) runs both authors with the real lead and data agent in disposable accounts. It checks that a direct question creates nothing, that the saved report shows one closed and two open orders, and that renaming a selected chart preserves everything else. It also asks for a separate document with an interactive dropdown and checks the stored metric changes from two open orders to one closed order. The chat test then appends a forecast to the saved chart and table, changes one assumption and checks the new projection and all preserved views. The four-way comparison measures drafting in isolation and excludes data discovery, database reads, persistence and UI rendering.
+
+See the [design proposal](proposals/universal-document.md) for the later phases.
+
+### Document conversation comparison on December 28, 2026
+
+The run used `gpt-6-luna` and optional `jev-latest` with four workers and three repeats of the 16 conversation tasks. Each configuration went first 12 times. Times cover authoring, including selection and retries. They exclude the lead, database and rendering.
+
+| Author | Created | Edited | First try | Strict | Median | P95 | Luna tokens | Jev tokens |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| AxGen | 9/9 | 39/39 | 48/48 | 48/48 | 2.32 s | 8.15 s | 111,925 | 0 |
+| AxGen with Jev | 9/9 | 39/39 | 47/48 | 48/48 | 2.48 s | 7.69 s | 98,499 | 61,284 |
+| AxAgent | 9/9 | 39/39 | 48/48 | 48/48 | 5.77 s | 12.58 s | 346,913 | 0 |
+| AxAgent with Jev | 9/9 | 39/39 | 47/48 | 48/48 | 6.73 s | 13.86 s | 305,278 | 61,284 |
+
+All 192 trials passed, including 96 targeted edits. Creations and explicit selections skip Jev. On the 15 broader edits per configuration, Jev reduced Luna tokens from 48,313 to 34,456 for AxGen (29%) and from 149,395 to 101,152 for AxAgent (32%). Median selection time was 268 ms and 382 ms respectively. AxGen with Jev retried `chat-forms-and-chart`. AxAgent with Jev enabled retried `chat-cell-input`, which bypassed selection. AxGen remains the default.
+
+The first comparison also passed 192/192 author trials, but all four [five-turn chats](../serv/document_chat_test.go) failed. Three confused editing a local formula with a business data write and one retained the original phrase in a replacement. We clarified the lead's permissions and made the service splice replacement text at the selected offsets. The revised chat passed with each author and Jev both enabled and disabled. Each run explains 8 × 6 = 48, considers doubling the second input without saving, discusses the full note, replaces only the last occurrence of a phrase, then edits and formats one formula. The test checks both changes in revision 3. These targeted chats bypass Jev even when enabled.
+
+A subsequent live check caught a duplicate tool call. The formula was saved, but the lead interpreted the rejected retry as a failed edit. [The lead](../agent/lead_document.go) now returns the original receipt for an identical repeat in that turn. A different second edit cannot write another revision. A [regression test](../agent/document_eval_test.go) checks the number of writes and the final reply.
+
+### Real-time editing comparison on December 28, 2026
+
+The final run used `gpt-6-luna` and optional `jev-latest` with four workers and three repeats of the 12 real-time cases. Each configuration went first nine times. The times below measure authoring, including selection and retries. They exclude cursor delivery, database work and rendering.
+
+| Author | Created | Edited | First try | Strict | Median | P95 | Luna tokens | Jev tokens |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| AxGen | 12/12 | 24/24 | 36/36 | 36/36 | 2.28 s | 4.09 s | 89,778 | 0 |
+| AxGen with Jev | 12/12 | 24/24 | 36/36 | 36/36 | 2.62 s | 3.77 s | 70,278 | 70,644 |
+| AxAgent | 12/12 | 24/24 | 36/36 | 36/36 | 6.98 s | 11.27 s | 277,395 | 0 |
+| AxAgent with Jev | 11/12 | 24/24 | 34/36 | 35/36 | 8.07 s | 19.97 s | 229,765 | 70,644 |
+
+All 96 concurrent edits passed on the first draft. Of the 48 creations, one AxAgent attempt on `live-checks` still failed validation after repair. That trial had Jev enabled, but creation skips prefetch. The live comparison therefore failed its all-correct gate at 143/144. All eight separate lead-agent chat scenarios passed across both authors and both settings, including a peer editing the same paragraph.
+
+On the 21 eligible edits per configuration, Jev reduced Luna tokens from 65,067 to 45,443 for AxGen (30%) and from 200,268 to 143,358 for AxAgent (28%). Median selection time was 111 ms for each. Three AxGen and two AxAgent selections returned no matches and used the full authorized context. Median drafting time increased in both configurations. Token counts for the two models have different prices. AxGen remains the default and selection is optional.
+
+The first two development runs passed 286/288. Both misses omitted the last sentence of a requested note. With the verbatim check in place the next two runs passed 286/288, with one invalid chart edit and one invalid creation after repair. AxGen with Jev needed a second draft on 27 of 42 eligible edits. Adding explicit title matches reduced this to zero across the last two runs. The penultimate run scored 143/144 because the grader flagged a spreadsheet with identical saved JSON. We corrected the grader and ran the full comparison again for the table above.
+
+### Sharing and collaboration comparison on December 28, 2026
+
+Two matched runs used `gpt-6-luna` and optional `jev-latest` on the 12 new cases. Each run used three repeats and four workers. Each configuration went first 18 times across both runs. First try counts a correct patch without author repair. The strict check also requires the configured selector to succeed on eligible edits.
+
+| Author | Created | Edited | First try | Strict | Median | P95 | Luna tokens | Jev tokens |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| AxGen | 24/24 | 48/48 | 72/72 | 72/72 | 2.46 s | 3.74 s | 149,256 | 0 |
+| AxGen with Jev | 24/24 | 48/48 | 72/72 | 72/72 | 2.93 s | 3.96 s | 116,027 | 133,980 |
+| AxAgent | 24/24 | 48/48 | 71/72 | 72/72 | 7.07 s | 11.23 s | 458,851 | 0 |
+| AxAgent with Jev | 24/24 | 48/48 | 72/72 | 71/72 | 8.15 s | 11.58 s | 361,041 | 130,798 |
+
+All 288 final drafts were correct. One of 84 selector calls timed out in the first run. AxAgent used the ordinary authorized context and returned the correct patch. That run passed 143 of 144 strict checks. The second passed all 144. AxAgent without Jev needed one author repair.
+
+The four creations and one explicitly selected edit skip the selector. On the remaining 42 edits per configuration, Jev reduced Luna tokens from 108,753 to 75,623 for AxGen (30%) and from 328,882 to 234,913 for AxAgent (29%). Median selection took 216 ms and 222 ms respectively. AxGen remains the default. Jev is optional. These token totals measure usage, and costs depend on the two models' prices and caching.
+
+All four configurations also passed the two-member chat test. The owner created a shift briefing, explicitly shared it with an editor and changed the safety note. The editor started from the first revision in a separate private chat. The resulting third revision preserved both people's changes. Revoking access blocked the next read.
+
+### Phase 2, stage 3 forms and actions comparison on December 28, 2026
+
+The run used `gpt-6-luna` and optional `jev-latest` with four workers and three repeats of the 12 forms tasks. Each configuration ran first nine times. Four creations and one selected edit per repeat skip selection. The other seven edits can use it. First try counts drafts accepted without repair.
+
+| Author | Created | Edited | First try | Median | P95 | Luna tokens | Jev tokens |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| AxGen | 12/12 | 24/24 | 36/36 | 2.41 s | 3.87 s | 74,046 | 0 |
+| AxGen with Jev | 12/12 | 24/24 | 34/36 | 2.55 s | 5.09 s | 62,724 | 59,430 |
+| AxAgent | 12/12 | 24/24 | 36/36 | 7.28 s | 11.36 s | 226,802 | 0 |
+| AxAgent with Jev | 12/12 | 24/24 | 33/36 | 7.58 s | 17.27 s | 198,217 | 59,430 |
+
+**All 144 forms trials passed.** AxGen remains the default. It used 36 Luna calls without Jev and 38 with Jev. AxAgent used 108 and 119 calls respectively. Two of the three AxAgent repairs with Jev configured happened on creations that skipped selection.
+
+Across the 21 eligible edits in each configuration, Jev reduced Luna tokens from 53,286 to 42,238 for AxGen (21%) and from 160,956 to 124,790 for AxAgent (22%). Median selection took 102 ms and 113 ms respectively. Including field labels with the table and operation in the selector summaries reduced empty shortlists from 20 out of 42 in the previous run to six in this run. An empty shortlist uses the full permitted context. The selector gets no submitted values. Prices and cache discounts determine the net cost.
+
+The initial pilot passed 42 of 48 trials. The six misses involved ambiguous form titles and field labels. The final prompts name those strings explicitly and the grader still requires exact matches. A separate lead test initially opened a document without applying the requested edit. The console's explicit edit instruction now pins the tool, document and revision. Both authors passed the separate creation, edit, preview and approval flow with prefetch on and off. The test checks that authoring leaves the first order intact and that approval changes only the chosen order.
+
+An additional live case combines a watched order table and a form. Early runs lost a requested note or tried to start a subscription in the data worker. The lead now preserves the original request for explicit document creation. For those requests and console edits it uses a read-only worker. For a scrolling table, the worker fetches ordered rows and the document service applies the page size. Both authors passed this extended flow with selection on and off. Each test opened the first row, followed the returned cursor to the second and checked both statuses before submitting the separate form. A service test verifies that a database change delivers an invalidation without any row data.
+
+### Phase 2, stage 2 spreadsheet comparison on December 28, 2026
+
+The spreadsheet cases include a sales plan sharing a chart's source, regional unit economics, a sensitivity table and a local launch budget. Edits change assumptions and conditional formulas, clear a formatted row, rebind a source, add a shared filter and update two sheets in a single revision.
+
+The run used `gpt-6-luna`, optional `jev-latest`, four workers and three repeats of the 12 tasks. The four creations and the explicitly selected edit skip prefetch. Seven untargeted edits per repeat can use it. Author and selector tokens are reported separately. Each configuration went first nine times.
+
+| Author | Created | Edited | First try | Median | P95 | Luna tokens | Jev tokens |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| AxGen | 12/12 | 24/24 | 36/36 | 3.04 s | 5.62 s | 82,276 | 0 |
+| AxGen with Jev | 12/12 | 24/24 | 36/36 | 2.94 s | 4.60 s | 65,357 | 55,536 |
+| AxAgent | 12/12 | 24/24 | 35/36 | 7.58 s | 11.86 s | 250,850 | 0 |
+| AxAgent with Jev | 12/12 | 24/24 | 33/36 | 8.11 s | 20.28 s | 216,139 | 55,536 |
+
+**All 144 spreadsheet trials passed.** AxGen remains the default. Each AxGen configuration used 36 Luna calls. AxAgent used 111 calls without Jev and 118 with it. Every AxAgent trial ran the distiller, executor and responder. Two of the three repairs with Jev enabled were on requests that skipped prefetch.
+
+On the 21 eligible edits per configuration, Jev reduced Luna tokens from 59,975 to 43,340 for AxGen (28%) and from 184,899 to 140,677 for AxAgent (24%). Median selector time was 155 ms and 158 ms respectively. Six AxGen and five AxAgent shortlists were empty, so the author received the full authorized context. All 42 prefetch calls completed. Total cost depends on each provider's pricing and cache discounts.
+
+In separate live chat tests, both authors passed with prefetch on and off. An earlier attempt stopped after opening the outline. The lead now gets explicit instructions to edit when the user gives the document ID, revision and requested change. The tests verify that three orders project to four at 25% growth and to five at 50%, with the original chart and table intact.
+
+**Earlier runs.** A pilot exposed a problem with longer documents. AxAgent automatically shortened the projection, leaving the responder without the full cells. The author now keeps the service-bounded projection intact. In the subsequent 36-task comparison, 429 of 432 trials passed. All three failures involved spreadsheets. AxAgent returned incomplete JSON twice and AxGen counted matching rows instead of summing the order counts once.
+
+The next run used an array of edits with one entry per spreadsheet. It passed 142 of 144 spreadsheet trials. AxGen with Jev enabled changed the wrong assumption once and calculated the increase alone instead of the final amount once. That second failure was on a creation, where the selector never ran. Both authors now receive guidance on relative changes and grouped counts. The latest run uses the stricter calculation checks described above. These runs measure consistency on a small synthetic corpus.
+
+### Phase 2, stage 1 comparison on December 28, 2026
+
+AxGen remains the default. Both programs passed **all 96 interactive trials**. AxGen used fewer Luna tokens and had the lowest median latency on this sample.
+
+The comparison used `gpt-6-luna`, optional `jev-latest`, four workers and three repeats of each of 24 tasks. Each configuration ran first 18 times. The table isolates the eight new interactive tasks, with 24 trials per configuration. Token counts sum all drafts including repairs.
+
+| Author | Correct | First try | Median | P95 | Luna tokens | Jev tokens |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| AxGen | 24/24 | 24/24 | 2.16 s | 3.32 s | 35,564 | 0 |
+| AxGen with Jev | 24/24 | 22/24 | 2.35 s | 4.62 s | 31,502 | 28,332 |
+| AxAgent | 24/24 | 24/24 | 7.13 s | 10.13 s | 102,923 | 0 |
+| AxAgent with Jev | 24/24 | 21/24 | 7.78 s | 15.25 s | 98,379 | 28,332 |
+
+Four interactive tasks per repeat were eligible for selection. The three creations and the explicitly selected dropdown edit bypassed it. Across the 12 eligible trials per configuration, Jev reduced Luna tokens from 23,335 to 19,284 for AxGen (17%) and from 68,563 to 64,281 for AxAgent (6%). Median selector times were 125 ms and 121 ms respectively. All five interactive retries occurred when removing a filter and reconnecting three views. Measure the effect of those extra drafts alongside the price of the decision model.
+
+| Full corpus | Correct | First try | Median | Luna tokens | Jev tokens |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| AxGen | 72/72 | 72/72 | 2.07 s | 108,023 | 0 |
+| AxGen with Jev | 72/72 | 67/72 | 2.16 s | 92,016 | 98,163 |
+| AxAgent | 71/72 | 71/72 | 6.59 s | 310,693 | 0 |
+| AxAgent with Jev | 72/72 | 67/72 | 6.93 s | 269,220 | 98,163 |
+
+The full run had one failure. AxAgent without Jev bound a total to daily sales in the insert-and-reorder case. The service rejects grouped metrics during preview. Both authors now receive feedback about mixed aggregate and dimension fields while they can still repair a draft. A separate rerun of the six complex editing tasks passed 72/72 across three repeats and four configurations. The table retains the original result.
+
+Both authors also passed the live chat checks. When the lead saves a new document or edits a selected control, the receipt includes the control settings and the IDs of affected views so the lead can confirm what was saved. It omits query text, data rows and Markdown bodies.
+
+In an earlier run before introducing short source references and explicit control descriptors, the interactive trials scored 83/96. The authors sometimes copied an opaque ID incorrectly or omitted the `filter_` prefix. The same grader checks the complete saved bindings in both runs. Repeats use the same synthetic tasks. They measure consistency on these examples and cannot establish general production accuracy.
+
+### Phase 1 comparison on December 28, 2026
+
+We ran `gpt-6-luna` with and without `jev-latest`. Each configuration saw all 16 tasks three times. Four workers ran matched sets. Each configuration went first 12 times. Token counts are totals over 48 drafts including any retries. First try means a correct first patch and permits extra executor tool calls.
+
+| Author | Correct | First try | Median | P95 | Author calls to Luna | Luna tokens | Jev tokens |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| AxGen | 48/48 | 48/48 | 1.72 s | 4.09 s | 48 | 66,735 | 0 |
+| AxGen with Jev | 48/48 | 45/48 | 1.84 s | 4.57 s | 51 | 53,478 | 69,831 |
+| AxAgent | 48/48 | 48/48 | 5.38 s | 9.00 s | 144 | 202,418 | 0 |
+| AxAgent with Jev | 48/48 | 48/48 | 5.86 s | 9.46 s | 147 | 150,601 | 69,831 |
+
+**Where Jev ran.** Ten of the 16 tasks per repeat were untargeted edits. The five creation requests and one selected-block request bypassed Jev. Across the 60 eligible trials with Jev enabled, selection took a median of 91 ms per edit, including both batches on the longest document. Each author had 33 selector calls across 30 edits. No selection failed or returned an empty shortlist.
+
+| Eligible edits only | Median | Author tokens | Document context bytes |
+| --- | ---: | ---: | ---: |
+| AxGen | 1.59 s | 50,448 | 169,800 |
+| AxGen with Jev | 1.59 s | 37,493 | 70,469 |
+| AxAgent | 5.09 s | 153,135 | 169,800 |
+| AxAgent with Jev | 5.13 s | 100,906 | 48,038 |
+
+Jev reduced author tokens on eligible edits by 26% for AxGen and 34% for AxAgent. With a flat rate per token, the break-even Jev token price for these edits is 18.6% of the Luna price for AxGen and 74.8% for AxAgent. Actual costs depend on separate input, cached input and output prices. These thresholds are estimates.
+
+**Complex requests.** All four configurations passed the 12 complex creations and 18 complex edits per configuration. The 22-block edit required a new title, changing one weekday inside a note and changing a chart type. AxGen with Jev needed the full-context retry on all three repeats. AxAgent with Jev made two successful inspections across three repeats and produced the correct first patch every time. AxGen without prefetch also completed all three on the first try.
+
+**Handoff reliability.** In a separate earlier run with the same 16 tasks, six of 96 AxAgent drafts failed before the responder because an actor returned malformed nested JSON. The revised actors return plain text. An Ax field transform constructs the fixed handoff and the responder still generates the final patch. The table reports a fresh complete run after that change. The two independent live chat checks also passed.
+
+**Recommendation.** Keep AxGen as the default and consider Jev when reducing Luna usage is the priority. AxAgent can recover missing details inside a draft, but its extra calls did not improve final correctness on this sample. The workload is synthetic, includes only 16 distinct tasks, and does not establish parity on arbitrary documents or a production latency guarantee.

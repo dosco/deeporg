@@ -895,6 +895,7 @@ func (c *Config) applyDefaults() {
 var configEnvKeys = []string{
 	"agent.api_key_env",
 	"agent.base_url",
+	"agent.document_author",
 	"agent.lead.api_key_env",
 	"agent.lead.base_url",
 	"agent.lead.model",
@@ -914,6 +915,7 @@ var configEnvKeys = []string{
 	"agent.selection.mode",
 	"agent.selection.model",
 	"agent.selection.provider",
+	"agent.selection.documents",
 	"agent.selection.reviews",
 	"agent.selection.startup_budget_ms",
 	"agent.service_tier",

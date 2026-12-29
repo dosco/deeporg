@@ -84,6 +84,9 @@ var stagedViewFields = map[string]string{
 	"accountOAuth":         "copy",
 	"configApplier":        "copy",
 	"storeApplyMu":         "fresh",
+	"documentRooms":        "fresh", // Cursor sessions belong to the serving instance.
+	"documentSubmissions":  "fresh", // Only the serving instance coordinates live submissions.
+	"documentCache":        "fresh", // Cached rows belong to one live runtime.
 	"storeReads":           "fresh", // Prepared queries belong to one engine.
 	"storeSeenVersion":     "fresh",
 	"storeWatchStop":       "fresh",
@@ -130,6 +133,8 @@ func TestStagedViewCopiesSettingsAndStartsCachesEmpty(t *testing.T) {
 		columnValues:        map[string][]string{"main.deals.region": {"EMEA"}},
 		storeSeenVersion:    "v9",
 		storeReads:          storeReadCache{engine: &core.GraphJin{}},
+		documentRooms:       documentHub{rooms: make(map[documentRoomKey]map[string]*documentPeer)},
+		documentCache:       documentCache{entries: []documentCacheEntry{{key: "private"}}},
 		catalogCache:        &catalogCacheEntry{revision: "r1"},
 	}, runtimeSnapshot{conf: conf, metadataDB: "main"})
 	view := live.stagedView()
@@ -140,7 +145,7 @@ func TestStagedViewCopiesSettingsAndStartsCachesEmpty(t *testing.T) {
 	if live.metadataDB() != "main" {
 		t.Fatal("changing the view's runtime changed the live service's")
 	}
-	if view.catalogCache != nil || view.storeSeenVersion != "" || view.storeReads.engine != nil || view.storeReads.cache != nil {
+	if view.documentRooms.rooms != nil || len(view.documentCache.entries) != 0 || view.catalogCache != nil || view.storeSeenVersion != "" || view.storeReads.engine != nil || view.storeReads.cache != nil {
 		t.Fatal("view must start its caches and the store apply state empty")
 	}
 	if view.liveService() != live || view.configLocker() != &live.configMu {

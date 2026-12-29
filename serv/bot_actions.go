@@ -149,7 +149,7 @@ func (s *graphjinService) draftBotFromChat(ctx context.Context, w http.ResponseW
 		workspaceError(w, http.StatusNotFound, "Chat unavailable.")
 		return
 	}
-	history, err := s.threadHistoryBefore(ctx, &auditInputs{}, threadID, 24, 0, false)
+	history, err := s.threadHistoryBefore(ctx, &auditInputs{}, threadID, 24, 0, false, nil)
 	if err != nil {
 		workspaceError(w, http.StatusServiceUnavailable, "Could not read this chat.")
 		return

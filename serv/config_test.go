@@ -583,6 +583,19 @@ func clearLegacyDatabaseEnv(t *testing.T) {
 	}
 }
 
+func TestDocumentAuthorConfig(t *testing.T) {
+	conf, err := NewConfig("agent:\n  document_author: axagent\n", "yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if conf.Agent.DocumentAuthor != "axagent" || conf.Agent.Selection.Documents {
+		t.Fatal("document author and selection should be independent")
+	}
+	if _, err := NewConfig("agent:\n  document_author: unknown\n", "yaml"); err == nil || !strings.Contains(err.Error(), "agent.document_author") {
+		t.Fatal("invalid document author accepted", err)
+	}
+}
+
 func TestRemovedAgentSettingsDoNotAffectTheLead(t *testing.T) {
 	t.Setenv("GJ_AGENT_ENABLED", "false")
 	t.Setenv("GJ_AGENT_LEAD_ENABLED", "false")

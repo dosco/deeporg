@@ -116,7 +116,7 @@ func testInstallationStoreMigrations(t *testing.T, db *sql.DB, kind string) {
 	mysql := kind == "mysql" || kind == "mariadb"
 	contributions := artifactTableName(kind, schema, "metric_contributions")
 	for i := 0; i < 2; i++ {
-		if err := migrateStore(ctx, db, kind, schema, "auth", "config", "workspace", "artifacts", "watches", "tasks", "approvals", "notifications", "usage", "receipt"); err != nil {
+		if err := migrateStore(ctx, db, kind, schema, "auth", "config", "workspace", "artifacts", "documents", "watches", "tasks", "approvals", "notifications", "usage", "receipt"); err != nil {
 			t.Fatal(err)
 		}
 		if err := InitAdmin(db, kind); err != nil {

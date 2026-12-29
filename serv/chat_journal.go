@@ -32,6 +32,7 @@ var (
 )
 
 type chatInput struct {
+	Document                  *documentChatRequest      `json:",omitempty"`
 	Operating                 *gjagent.OperatingContext `json:",omitempty"`
 	BotID                     string                    `json:",omitempty"`
 	Background                *backgroundTurn           `json:",omitempty"`
@@ -74,12 +75,30 @@ func checkpointWorker(ctx context.Context, d gjagent.DelegateRequest, runner gra
 		return runner.Run(ctx, req)
 	}
 	name := "worker." + strconv.Itoa(d.Index)
-	return gjagent.Checkpoint(ctx, name, []any{d.Question, d.ReadOnly}, false, func() (gjagent.Response, error) {
-		if dispatch := l.j.s.liveService().dispatch; l.j.distribute && dispatch != nil && dispatch.delegates != nil {
-			return l.j.delegate(ctx, dispatch, d, req, name)
+	// Keep any eligible definitions with the private worker checkpoint. A
+	// recovered delegation can feed the same document draft without rerunning it.
+	type checkpoint struct {
+		gjagent.Response
+		Reads []documentRead `json:"document_reads,omitempty"`
+	}
+	parent := turnDocumentReads(ctx)
+	result, err := gjagent.Checkpoint(ctx, name, []any{d.Question, d.ReadOnly}, false, func() (checkpoint, error) {
+		if parent != nil {
+			ctx = context.WithValue(ctx, documentReadsKey{}, new(documentReads))
 		}
-		return runner.Run(l.j.lane(ctx, name), req)
+		var resp gjagent.Response
+		var err error
+		if dispatch := l.j.s.liveService().dispatch; l.j.distribute && dispatch != nil && dispatch.delegates != nil {
+			resp, err = l.j.delegate(ctx, dispatch, d, req, name)
+		} else {
+			resp, err = runner.Run(l.j.lane(ctx, name), req)
+		}
+		return checkpoint{resp, turnDocumentReads(ctx).snapshot()}, err
 	})
+	if err == nil {
+		parent.add(result.Reads...)
+	}
+	return result.Response, err
 }
 func (j *chatJournal) txn(ctx context.Context, call func(*sql.Tx) error) error {
 	_, err := storeWithBusyRetry(ctx, j.st.dbType, func() (bool, error) { return true, storeTransaction(ctx, j.st.db, j.st.dbType, call) })
@@ -191,10 +210,14 @@ func (l *chatLane) step(ctx context.Context, name string, input any, effect bool
 		if effect {
 			state = mutation.expected
 		}
-		// Usage is entirely in this store. Keep it in the same transaction
+		// Usage and document edits live entirely in this store. Keep them in the same transaction
 		// as its checkpoint so no crash leaves a paid run ambiguous.
-		if effect && name == usageCheckpoint {
-			saved, err = call(withStoreTx(ctx, tx))
+		if effect && (name == usageCheckpoint || name == documentCheckpoint) {
+			local := withStoreTx(ctx, tx)
+			if name == documentCheckpoint {
+				local = withAccessTx(local, j.st.db, tx)
+			}
+			saved, err = call(local)
 			if err != nil {
 				return err
 			}
@@ -435,22 +458,23 @@ func (j *chatJournal) finish(ctx context.Context, r *threadRun, state, reason st
 		if state != runStatusDone {
 			messageStatus = state
 		}
-		content := resp.Answer
-		if content == "" && len(resp.Errors) > 0 {
-			content = resp.Errors[0].Message
-		}
+		content := documentMessageContent(resp)
 		if err := j.appendMessage(ctx, tx, messageSpec{ThreadID: r.threadID, Role: "assistant", Status: messageStatus, Content: content, ResponseJSON: j.s.storedResponseJSON(resp), OwnerID: stringMapValue(r.thread, "owner_id"), AccountID: stringMapValue(r.thread, "account_id")}); err != nil {
 			return err
 		}
 		safe := gjagent.SanitizeValue(resp, configuredAgentSecret(agentConfigFromService(j.s.conf())))
-		if settled.resultSeq, err = j.event(ctx, tx, "result", safe); err != nil {
+		stored := safe
+		if resp.DocumentSelection != nil {
+			stored = documentEventResponse(resp)
+		}
+		if settled.resultSeq, err = j.event(ctx, tx, "result", stored); err != nil {
 			return err
 		}
 		if settled.completeSeq, err = j.event(ctx, tx, "complete", map[string]string{"status": state}); err != nil {
 			return err
 		}
 		storeCtx := withStoreTx(ctx, tx)
-		if err := j.s.finishRunWithAudit(storeCtx, j.id, state, reason, resp, audit); err != nil {
+		if err := j.s.finishRunWithAudit(storeCtx, j.id, state, reason, documentEventResponse(resp), audit); err != nil {
 			return err
 		}
 		if err := j.s.releaseThreadRun(storeCtx, r.threadID, j.id); err != nil {

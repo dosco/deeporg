@@ -728,6 +728,7 @@ func (c *Config) EffectiveSystemRootAccess() map[string]string {
 		"gj_watch_event":        AccessModeOwner,
 		"gj_task":               AccessModeOwner,
 		"gj_task_entry":         AccessModeOwner,
+		"gj_document":           AccessModeOwner,
 		"gj_thread":             AccessModeOwner,
 		"gj_thread_message":     AccessModeOwner,
 		"gj_thread_run":         AccessModeOwner,

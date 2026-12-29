@@ -141,7 +141,7 @@ func (s *graphjinService) executeChatDelivery(ctx context.Context, ref workRef) 
 		return taskqueue.Outcome{Err: errors.New("chat thread unavailable")}
 	}
 	row = in.effectiveThread(row)
-	run := &threadRun{s: s, thread: row, threadID: thread, runID: j.id, inputs: in.Inputs, journal: j}
+	run := &threadRun{document: in.Document, s: s, thread: row, threadID: thread, runID: j.id, inputs: in.Inputs, journal: j}
 	// Reads from completed workers precede this process's audit recorder.
 	run.inputs.ReviewedInputs = false
 	stop := func(reason error) taskqueue.Outcome {
@@ -190,11 +190,11 @@ func (s *graphjinService) executeChatDelivery(ctx context.Context, ref workRef) 
 		return s.resumeBackgroundRun(ctx, owner, in, run, req)
 	}
 	// A streaming lead uses Ax's streaming execution path on every attempt.
-	if in.Stream && !threadHasSource(row) {
+	if in.Stream && in.Document == nil && !threadHasSource(row) {
 		req.OnAnswer = func(string, bool) {}
 	}
 	conf := agentConfigFromService(s.conf())
-	if threadHasSource(row) {
+	if threadHasSource(row) || in.Document != nil && !in.Document.Edit {
 		conf = readOnlyAgentConfig(conf)
 	}
 	runner, err := s.agentRunnerBeforeBudget(conf)
@@ -229,6 +229,9 @@ func (s *graphjinService) validateChatOwner(owner context.Context, grant string,
 		return gjagent.Request{}, taskWarmStart{}, errChatAccess
 	}
 	req := in.Request
+	if in.Document != nil && (in.Document.Binding == "" || in.Background != nil || in.MCP || s.bindDocumentChat(owner, row, &req, in.Document) != nil) {
+		return gjagent.Request{}, taskWarmStart{}, errChatAccess
+	}
 	req.Operating = in.Operating
 	req.Capabilities = s.agentCapabilityProfile(owner)
 	if content, err := s.threadSource(owner, row); err != nil || threadHasSource(row) && jsonText(content) != jsonText(req.Context["inbox_item"]) {

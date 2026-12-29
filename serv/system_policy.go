@@ -68,7 +68,7 @@ func systemRootActionEnabled(conf *Config, root, action string) bool {
 			return false
 		}
 		return action == systemActionRead || !conf.artifactSourceReadOnly()
-	case threadsRootTable:
+	case "gj_document", threadsRootTable:
 		if !configThreadsEnabled(conf) {
 			return false
 		}
@@ -117,7 +117,9 @@ func registeredSystemRoots(conf *Config) []string {
 	all := featurecap.SystemRoots()
 	out := make([]string, 0, len(all))
 	for _, root := range all {
-		if systemRootRegistered(conf, root) {
+		// Documents use the central role policy, but their typed commands
+		// are REST-only. Never register a virtual GraphQL table for them.
+		if root != "gj_document" && systemRootRegistered(conf, root) {
 			out = append(out, root)
 		}
 	}

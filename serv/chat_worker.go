@@ -26,6 +26,7 @@ const (
 // call: abandon the parent attempt so takeover reconciles pending proofs first.
 type workerInput struct {
 	Operating                 *gjagent.OperatingContext `json:",omitempty"`
+	DocumentReads             bool
 	Run, Token, Name, Version string
 	Index                     int
 	ReadOnly                  bool
@@ -34,6 +35,7 @@ type workerInput struct {
 	Observed                  any
 }
 type workerResult struct {
+	Reads    []documentRead
 	Response gjagent.Response
 	Events   []gjagent.ActionEvent
 	Audits   []core.ExecutionAudit
@@ -51,7 +53,7 @@ func (j *chatJournal) delegate(ctx context.Context, d *taskDispatch, question gj
 	var empty gjagent.Response
 	id := reviewKey(j.id, name, question.Question, strconv.FormatBool(question.ReadOnly))
 	ref := workRef{workerJob, id, reviewKey(j.token, id)}
-	job := workerInput{Operating: req.Operating, Run: j.id, Token: j.token, Name: name, Version: ref.Version, Index: question.Index, ReadOnly: question.ReadOnly, Request: req, Prefetch: req.PrefetchCatalogIDs, Observed: req.ObservedRows}
+	job := workerInput{Operating: req.Operating, DocumentReads: turnDocumentReads(ctx) != nil, Run: j.id, Token: j.token, Name: name, Version: ref.Version, Index: question.Index, ReadOnly: question.ReadOnly, Request: req, Prefetch: req.PrefetchCatalogIDs, Observed: req.ObservedRows}
 	raw, err := json.Marshal(job)
 	if err != nil {
 		return empty, j.fail(err)
@@ -123,6 +125,7 @@ func (j *chatJournal) delegate(ctx context.Context, d *taskDispatch, question gj
 			if result.Failure != "" {
 				return result.Response, errors.New(result.Failure)
 			}
+			turnDocumentReads(ctx).add(result.Reads...)
 			return result.Response, nil
 		case queued:
 			// Re-offer the same ID after lost Redis state. No second execution can
@@ -312,7 +315,11 @@ func (s *graphjinService) runChatWorker(ctx context.Context, j *chatJournal, id,
 			out.Audits = append(out.Audits, a)
 		})
 	}
+	if job.DocumentReads {
+		worker = context.WithValue(worker, documentReadsKey{}, new(documentReads))
+	}
 	out.Response, err = runner.Run(j.lane(worker, job.Name), req)
+	out.Reads = turnDocumentReads(worker).snapshot()
 	if worker.Err() != nil {
 		return workerResult{}, "retry"
 	}

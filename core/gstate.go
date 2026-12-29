@@ -501,6 +501,12 @@ func (s *gstate) compileAndExecuteWrapper(c context.Context) (err error) {
 	s.queryStarted = time.Now()
 
 	s.routeOperation()
+	if c.Value(reportSourceKey{}) != nil {
+		if s.multiDB {
+			return errReportRead
+		}
+		s.skipCache = true
+	}
 	if observing && (s.multiDB || observer.query != string(s.r.query)) {
 		if err := observer.reserve(); err != nil {
 			return err
@@ -665,6 +671,9 @@ func (s *gstate) compileAndAuthorize(c context.Context) (err error) {
 func (s *gstate) compileAndExecute(c context.Context) (err error) {
 	if err = s.compileAndAuthorize(c); err != nil {
 		return err
+	}
+	if source, ok := c.Value(reportSourceKey{}).(string); ok && !s.reportRead(c, source) {
+		return errReportRead
 	}
 	markJournaledExecution(c)
 

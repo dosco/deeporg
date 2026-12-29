@@ -241,11 +241,11 @@ function LineDisplay({ plan }) {
   );
 }
 
-function DisplayTable({ hint }) {
+export function DisplayTable({ hint, includeKeys = false, showAll = false }) {
   const [expanded, setExpanded] = React.useState(false);
   const all = displayColumns(hint);
-  const columns = all.every((column) => column.role === "key") ? all : all.filter((column) => column.role !== "key");
-  const rows = expanded ? hint.rows : hint.rows.slice(0, TABLE_PREVIEW_ROWS);
+  const columns = includeKeys || all.every((column) => column.role === "key") ? all : all.filter((column) => column.role !== "key");
+  const rows = showAll || expanded ? hint.rows : hint.rows.slice(0, TABLE_PREVIEW_ROWS);
   return (
     <div className="grid gap-1">
       <Table>
@@ -262,7 +262,7 @@ function DisplayTable({ hint }) {
           ))}
         </TableBody>
       </Table>
-      {hint.rows.length > TABLE_PREVIEW_ROWS && (
+      {!showAll && hint.rows.length > TABLE_PREVIEW_ROWS && (
         <div>
           <Button type="button" variant="ghost" size="sm" onClick={() => setExpanded((value) => !value)}>
             {expanded ? "Show fewer" : `Show all ${hint.rows.length} rows`}

@@ -226,7 +226,13 @@ func (r leadRunner) Run(ctx context.Context, req gjagent.Request) (gjagent.Respo
 	if err != nil {
 		return gjagent.Response{}, err
 	}
-	lead.Store = r.store
+	if req.DocumentSelection == nil {
+		lead.Store = r.store
+	}
+	if docs := r.documentTools(ctx, req); docs != nil {
+		lead.Documents = docs
+		ctx = context.WithValue(ctx, documentReadsKey{}, &docs.reads)
+	}
 	if followUps := r.followUpsFor(ctx); followUps != nil {
 		lead.FollowUps = followUps
 	}
@@ -628,6 +634,9 @@ func (r *serviceAgentRuntime) ExecuteGraphQL(ctx context.Context, args map[strin
 	})
 	if err != nil {
 		return out, err
+	}
+	if reads := turnDocumentReads(ctx); reads != nil {
+		reads.record(args, out)
 	}
 	return annotateAgentPolicyErrors(out), nil
 }

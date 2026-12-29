@@ -105,6 +105,9 @@ func (c Config) TurnSeconds() int {
 
 // ValidateLead checks the lead section against the worker it falls back to.
 func (c Config) ValidateLead() error {
+	if err := c.validateDocumentAuthor(); err != nil {
+		return err
+	}
 	l := c.Lead
 	// A different provider must name its own key: inheriting the worker's
 	// would send one provider's key to another.
@@ -156,6 +159,7 @@ type Lead struct {
 	// FollowUps schedules check-backs in the conversation; nil offers no
 	// follow_up tool.
 	FollowUps FollowUpScheduler
+	Documents DocumentTools
 
 	config       Config
 	delegate     DelegateFunc
@@ -424,11 +428,27 @@ func (l *Lead) Run(ctx context.Context, req Request) (Response, error) {
 		defer run.mu.Unlock()
 		run.grounding.Add(values...)
 	})...)
-	if l.Store != nil && !l.config.ReadOnly && !l.config.HeldWritesOnly {
-		tools = append(tools, run.rememberTool(ctx))
-	}
-	if l.FollowUps != nil && !l.config.ReadOnly {
-		tools = append(tools, run.followUpTool(ctx))
+	var docTools []ax.Tool
+	target := explicitDocumentEdit(req.Instruction)
+	if selection := req.DocumentSelection; selection != nil {
+		run.readOnly = true
+		if selection.Edit {
+			target = &DocumentRequest{Tool: "edit_document", DocumentRef: selection.DocumentRef, Selected: selection.Block, Selection: selection}
+			docTools = run.documentTools(ctx, target, req.Instruction)
+			if len(docTools) == 0 {
+				return Response{}, errors.New("document editing unavailable")
+			}
+			tools = append(tools, docTools...)
+		}
+	} else {
+		docTools = run.documentTools(ctx, target, req.Instruction)
+		tools = append(tools, docTools...)
+		if l.Store != nil && !l.config.ReadOnly && !l.config.HeldWritesOnly {
+			tools = append(tools, run.rememberTool(ctx))
+		}
+		if l.FollowUps != nil && !l.config.ReadOnly {
+			tools = append(tools, run.followUpTool(ctx))
+		}
 	}
 	gojaRuntime := axgoja.NewRuntime(codeBlockPolicy(turnSeconds))
 	returned := &unprintedCalls{}
@@ -451,6 +471,19 @@ func (l *Lead) Run(ctx context.Context, req Request) (Response, error) {
 			instructions += "\nA person in this account can review a private question. The requester will choose the person before sending. Do not guess an address."
 		}
 		outputs += leadReviewFields
+	}
+	if p := req.DocumentSelection; p != nil {
+		instructions = documentSelectionInstructions
+		if p.Edit {
+			instructions += " The only permitted edit is to this selection. For an explicit edit call edit_document({instruction: inputs.instruction}) once. Resolve references to earlier turns in the instruction when necessary. Never claim success without a saved receipt. Do not edit for a question."
+		} else {
+			instructions += " This turn is for discussion only. Explain or suggest wording without changing anything. To apply a change the person can choose Edit in chat."
+		}
+	} else if len(docTools) > 0 {
+		instructions += documentLeadInstructions
+		if target != nil {
+			instructions += "\nThis turn names an exact document revision. Its only document tool is edit_document. Use that tool with the complete user request to save the requested revision."
+		}
 	}
 	instructions = withProfile(instructions, req.Profile) + "\n" + operatingInstructions
 	signature := leadSignatureFor(instructions) + outputs
@@ -502,7 +535,9 @@ func (l *Lead) Run(ctx context.Context, req Request) (Response, error) {
 	if seed := memories.seed(req.Instruction); len(seed) != 0 {
 		input["memories"] = seed
 	}
-	if permissions := leadPermissions(l.config.ReadOnly, req.Capabilities); permissions != "" {
+	if req.DocumentSelection != nil && req.DocumentSelection.Edit {
+		input["permissions"] = "May edit this selected document block, Markdown passage or local spreadsheet cell through edit_document. This includes formulas and formatting. Business data is read only."
+	} else if permissions := leadPermissions(l.config.ReadOnly, req.Capabilities); permissions != "" {
 		input["permissions"] = permissions
 	}
 
@@ -602,6 +637,9 @@ func (l *Lead) Run(ctx context.Context, req Request) (Response, error) {
 				Count:   len(unverified),
 			})
 		}
+	}
+	if req.DocumentSelection != nil && req.DocumentSelection.Edit {
+		run.settleDocumentEdit(&resp)
 	}
 	return run.finish(resp, usage), nil
 }
@@ -1240,9 +1278,15 @@ func (c *memoryUsageCollector) snapshot() []MemoryUsage {
 // leadRun is one turn's delegation state. ask runs from Ax's tool loop while
 // its questions run on their own goroutines, so everything shared is locked.
 type leadRun struct {
-	lead     *Lead
-	observer func(ActionEvent)
-	readOnly bool
+	docMu          sync.Mutex
+	docRef         *DocumentRef
+	docSave        *documentSave
+	docUsed        bool
+	documentStream bool
+	docUsage       any
+	lead           *Lead
+	observer       func(ActionEvent)
+	readOnly       bool
 
 	mu         sync.Mutex
 	asked      int
@@ -1435,9 +1479,13 @@ func (r *leadRun) codeOnlyReads() bool {
 // runOne asks the data agent one question.
 func (r *leadRun) runOne(ctx context.Context, index int, question string, readOnly bool) leadDelegation {
 	start := r.emit(ActionEvent{Source: "lead", Tool: toolAskGraphJin, Status: "running", Delegate: index, Question: question})
+	lookup := question
+	if r.documentStream {
+		lookup += "\n" + documentReadInstruction
+	}
 	resp, err := r.lead.delegate(ctx, DelegateRequest{
 		Index:    index,
-		Question: question,
+		Question: lookup,
 		ReadOnly: readOnly,
 		Observer: func(event ActionEvent) {
 			event.Delegate = index
@@ -1548,6 +1596,10 @@ func (r *leadRun) evidenceText() string {
 // finish shapes the turn as an ordinary Response, so thread storage and the
 // console handle lead and worker answers alike.
 func (r *leadRun) finish(resp Response, usage any) Response {
+	r.docMu.Lock()
+	resp.Document, resp.DocumentContext = r.docRef, r.docUsed
+	usage = mergedUsage(usage, r.docUsage)
+	r.docMu.Unlock()
 	delegations := r.results()
 	data := make([]any, 0, len(delegations))
 	evidence := make([]any, 0, len(delegations))
