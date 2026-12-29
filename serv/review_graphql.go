@@ -132,6 +132,40 @@ func (s *graphjinService) nativeReviews(ctx context.Context, ns, id string) ([]m
 		items = append(items, map[string]any{"id": key, "kind": kind, "version": version, "title": title, "detail": detail,
 			"status": "pending", "direction": "incoming", "actions": actions})
 	}
+	// Inbox entries are links into the same immutable publication review.
+	// Keep the proposal body and evidence behind the console's scoped read.
+	if (id == "" || strings.HasPrefix(id, "knowledge_")) && s.canReadCommunity(ctx) && !isAgentCaller(ctx) && s.nativeReviewAccess(ctx, artifactsRootTable, systemActionUpdate) && !s.conf().artifactSourceReadOnly() {
+		t, err := activeLabel(ctx)
+		if err != nil {
+			return nil, err
+		}
+		b, err := s.definitionBook(ctx, t.key, -1)
+		if err != nil {
+			return nil, err
+		}
+		var snap *core.CatalogSnapshot
+		for _, key := range sortedDefinitionNames(b.Pending) {
+			r := b.Pending[key]
+			if r.Author == user || len(r.actions(ctx)) == 0 {
+				continue
+			}
+			if r.Entry.CardID != "" {
+				if !s.canReadDefinitions(ctx) {
+					continue
+				}
+				if snap == nil {
+					snap = s.metricCatalog(ctx)
+				}
+			}
+			if s.bindDefinition(ctx, snap, &r) != nil {
+				continue
+			}
+			add("knowledge", "knowledge_"+r.Version, r.Version, r.Entry.Name, map[string]any{"card_id": r.Entry.CardID, "access_revision": workspaceScope(ctx).version})
+		}
+		if !core.SourceAccessStillCurrent(ctx) {
+			return nil, errReviewAccess
+		}
+	}
 	if id == "" || strings.HasPrefix(id, "binding_") {
 		rows, err := s.workMetricRows(ctx, ns, id)
 		if err != nil {

@@ -19,5 +19,5 @@ if [[ "$GJ_REVIEW_SELECTOR" != lead ]]; then
   : "${TYPESAFE_API_KEY:?Set TYPESAFE_API_KEY or GJ_REVIEW_SELECTOR=lead}"
 fi
 for package in agent serv; do
-  (cd "$package" && go test -v -timeout 12m -count="${GJ_REVIEW_REPEATS:-1}" -run '^TestLiveReview')
+  (cd "$package" && go test -v -timeout 12m -count="${GJ_REVIEW_REPEATS:-1}" -run '^Test(LiveReview|KnowledgeQuestion$|KnowledgeRoutine$)')
 done

@@ -276,3 +276,22 @@ it("explains an uncertain workflow receipt without offering a replay", async () 
   expect(screen.getByRole("alert")).toHaveTextContent("already started");
   expect(screen.queryByText("Continue in chat")).toBeNull();
 });
+
+it("limits a knowledge draft to the eligible routes and sends only after confirmation", async () => {
+  const user = userEvent.setup();
+  const draft = { id: "question_gap", question: "When do we meet?", route: "team:welcome", knowledge: true, knowledge_routes: ["team:welcome"] };
+  const commands = show(<ChatReview query={{ data: [] }} routes={["team:welcome", "team:other"]} proposal={draft} messageID="a1" />);
+  expect(screen.queryByText("team:other")).toBeNull();
+  expect(screen.queryByLabelText(/Answer choices/)).toBeNull();
+  expect(commands).toHaveLength(0);
+  await user.click(screen.getByRole("button", { name: "Send question" }));
+  await waitFor(() => expect(commands[0].input).toMatchObject({ target: "knowledge", route: "team:welcome", question: draft.question, options: [] }));
+});
+
+it("leaves an expert answer available for editing before continuing", async () => {
+  const answered = { ...row, direction: "outgoing", status: "ready", detail: { knowledge: true, suggest_knowledge: true, answer: "Monday", question: "When?" }, actions: ["continue"] };
+  const commands = show(<ChatReview query={{ data: [answered] }} routes={["Support"]} proposal={proposal} messageID="a1" />);
+  expect(screen.getByText("Suggest as shared knowledge")).toBeTruthy();
+  expect(screen.getByText("Continue in chat")).toBeTruthy();
+  expect(commands).toHaveLength(0);
+});

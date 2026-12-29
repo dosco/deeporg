@@ -32,6 +32,59 @@ share vocabulary without connecting a database table. Use a catalog
 definition for calculations and column meanings. A community entry
 cannot change permissions, source units, currency or reporting dates.
 
+## Ask someone who knows
+
+If a missing local fact blocks a task, the lead can prepare a private
+question. A worker can flag a gap while checking a source. For example,
+a count in cents still needs evidence of its currency. A personal display
+preference cannot supply that evidence.
+
+1. In a private chat choose **Ask about shared knowledge**. Scheduled
+   drafts appear in the owner's Inbox. Check the question, remove private
+   details and choose a team. Only **Send question** shares it.
+2. A reviewer on the same access label can answer, ask for context or
+   redirect the question to another eligible team. A redirect clears
+   any follow-up context. The original conversation stays private.
+3. Choose **Continue in chat** to use the answer for the current task.
+   To share a local practice, choose **Suggest as shared knowledge**.
+   Edit the wording before sending it for independent review. The
+   reviewer and publisher can open the proposal from their Inbox.
+   A future run sees the published entry after checking access again.
+
+Routing checks visible publication ownership, team subjects and previously
+resolved questions first. The optional decision model scores eligible
+teams against the question. To use Jev, set `agent.selection.reviews` to
+`true`, the selection provider to `typesafe`, model to `jev-latest` and
+`api_key_env` to `TYPESAFE_API_KEY`. Ambiguity, disabled selection and
+model errors leave the choice with the requester. The model cannot send
+a question or approve a publication.
+
+An outstanding factual question can be reused by its requester on the
+same label and account. Matching ignores case, extra spaces and a final
+question mark. A routine keeps its own outstanding request so its
+continuation stays tied to that exact watch.
+
+## Check evidence and restore a publication
+
+**Contributors and sources** shows contributor references and available
+dates for each stage. The supporting reference is shared with readers of
+the publication. A linked document keeps its own permissions. Reviewers
+and publishers must be able to read the selected revision. The service
+keeps private question text, document contents and identities out of
+the published agent context.
+
+Check guidance after six months, after the linked document or visible
+schema changes, or when units disagree. Different wording in the
+organization's terminology for the same name also prompts a check.
+Flagged formulas lose automatic calculation until verified. Use
+**Suggest correction** to submit the current wording again or revise it.
+Fresh database evidence and source measures take precedence.
+
+Use **View history** or find a retired entry by name. **Propose this
+version for review** creates a fresh proposal from the selected text.
+Review and publication are required again. If a linked document has
+changed, submit a correction with the updated source instead.
+
 ## Publish a definition
 
 1. Set up an account team with review and publishing rights. The author
@@ -150,6 +203,16 @@ Use the same action, team and revision fields as a catalog proposal.
 Supply only `category`, `name` and `meaning` in `entry`. Their limits are
 50, 80 and 480 characters respectively. Omit `card_id` and `quality`.
 
+Proposals may include `citation` (up to 280 characters), `document_id`
+with `document_revision`, and a `question` containing the ID and version
+of the requester's answered knowledge question. The server verifies the
+references and records the actors. A GET with `history=<name>` and
+`community=1` or `card_id` returns visible publications. Pass the
+returned `before` value to read the next page of snapshots. A restore
+uses `action` set to `restore`, the historical `version` and its
+`provenance.revision` as `restore_revision`, plus both current revision
+tokens.
+
 Use `GET /api/v1/accounts/{account_id}/agent/definitions` to read the
 caller's eligible items, team choices and revision tokens. Use the
 `card_id` query parameter to select a visible table or column. For a
@@ -200,6 +263,9 @@ responses, and live database sums across SaaS, retail, coffee, corrugated
 packaging and PCB fabrication. Run with Docker available.
 
 ```sh
+go test ./serv -run '^TestKnowledge' -count=1
+GJ_REVIEW_LIVE=1 GJ_REVIEW_MODEL=gpt-6-luna GJ_REVIEW_SELECTOR=jev-latest \
+  go test ./serv -run '^TestKnowledge' -count=1 -v
 go test ./serv -run 'Test(CommunityReview|GuidedSetupMetadata|BusinessDefinitionLifecycle|LabelReviewAndReportScopes|OperatingLabelIsolation|VerifiedCalculations|DefinitionQualityFindings|PrivateLegacyInventory|RunContextInspector|OrganizationTypes)$' -count=1
 GJ_OPERATING_DEMOS=1 go test ./cmd -run '^TestBusinessDefinitionDemos$' -count=1 -timeout 30m
 GJ_OPERATING_LIVE=1 GJ_AGENT_PROVIDER=openai GJ_AGENT_MODEL=gpt-6-luna \

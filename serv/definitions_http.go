@@ -16,21 +16,29 @@ import (
 const routeDefinitions = "/api/v1/agent/definitions"
 
 type definitionCommand struct {
-	Action         string                      `json:"action" jsonschema:"enum=suggest,enum=propose,enum=review,enum=publish,enum=reject,enum=withdraw,enum=retire,enum=check"`
-	Revision       int64                       `json:"revision"`
-	AccessRevision string                      `json:"access_revision"`
-	Team           string                      `json:"team,omitempty"`
-	Entry          *gjagent.BusinessDefinition `json:"entry,omitempty"`
-	Version        string                      `json:"version,omitempty"`
+	Citation         string                      `json:"citation,omitempty"`
+	DocumentRevision int64                       `json:"document_revision,omitempty"`
+	DocumentID       string                      `json:"document_id,omitempty"`
+	Question         *knowledgeReference         `json:"question,omitempty"`
+	RestoreRevision  int64                       `json:"restore_revision,omitempty"`
+	Action           string                      `json:"action" jsonschema:"enum=restore,enum=suggest,enum=propose,enum=review,enum=publish,enum=reject,enum=withdraw,enum=retire,enum=check"`
+	Revision         int64                       `json:"revision"`
+	AccessRevision   string                      `json:"access_revision"`
+	Team             string                      `json:"team,omitempty"`
+	Entry            *gjagent.BusinessDefinition `json:"entry,omitempty"`
+	Version          string                      `json:"version,omitempty"`
 }
 type definitionItem struct {
-	Entry   gjagent.BusinessDefinition `json:"entry"`
-	Team    string                     `json:"team"`
-	Version string                     `json:"version"`
-	State   string                     `json:"state"`
-	Actions []string                   `json:"actions"`
+	Provenance definitionProvenance       `json:"provenance"`
+	Entry      gjagent.BusinessDefinition `json:"entry"`
+	Team       string                     `json:"team"`
+	Version    string                     `json:"version"`
+	State      string                     `json:"state"`
+	Actions    []string                   `json:"actions"`
 }
 type definitionView struct {
+	History        []definitionItem      `json:"history,omitempty"`
+	Before         int64                 `json:"before,omitempty"`
 	Suggestion     *definitionSuggestion `json:"suggestion,omitempty"`
 	CanSuggest     bool                  `json:"can_suggest,omitempty"`
 	Quality        *qualityReport        `json:"quality,omitempty"`
@@ -107,7 +115,7 @@ func (s *graphjinService) definitionList(ctx context.Context, cardID string, b d
 			} else if r.Reviewer != "" {
 				state = "reviewed"
 			}
-			v.Items = append(v.Items, definitionItem{r.Entry, r.Team, r.Version, state, actions})
+			v.Items = append(v.Items, s.definitionItem(ctx, snap, b, r, state, actions))
 		}
 	}
 	return v
@@ -120,12 +128,21 @@ func (s *graphjinService) changeDefinition(ctx context.Context, cardID string, b
 	if cmd.Revision != b.Revision || cmd.AccessRevision == "" || cmd.AccessRevision != workspaceScope(ctx).version {
 		return "", errOperatingConflict
 	}
+	var restored int64
+	if cmd.Action == "restore" {
+		if err := s.restorePublication(ctx, cardID, b, snap, &cmd); err != nil {
+			return "", err
+		}
+		restored = cmd.RestoreRevision
+	} else if cmd.RestoreRevision != 0 {
+		return "", errDefinitionInput
+	}
 	if cmd.Action == "propose" {
 		if cmd.Entry == nil || cmd.Version != "" {
 			return "", errDefinitionAccess
 		}
 		d := *cmd.Entry
-		if metricKey(d.Name) == "" || d.Meaning == "" || d.CardID != cardID || !validDefinitionField(d.Name, 80) || !validDefinitionField(d.Meaning, 480) || !validDefinitionField(d.Grain, 160) || !validDefinitionField(d.Interpretation, 320) || !validDefinitionField(d.Unit, 50) || !validDefinitionField(d.Formula, 300) {
+		if d.Verification != nil || !validDefinitionField(cmd.Citation, 280) || metricKey(d.Name) == "" || d.Meaning == "" || d.CardID != cardID || !validDefinitionField(d.Name, 80) || !validDefinitionField(d.Meaning, 480) || !validDefinitionField(d.Grain, 160) || !validDefinitionField(d.Interpretation, 320) || !validDefinitionField(d.Unit, 50) || !validDefinitionField(d.Formula, 300) {
 			return "", errDefinitionInput
 		}
 		if _, ok := s.definitionTeams(ctx)[cmd.Team]; !ok {
@@ -138,7 +155,11 @@ func (s *graphjinService) changeDefinition(ctx context.Context, cardID string, b
 		if current, ok := b.Published[key]; ok && (current.Team != cmd.Team || current.Entry.CardID != cardID) {
 			return "", errDefinitionAccess
 		}
-		r := definitionRecord{Entry: d, Author: actor, Team: cmd.Team, Version: taskRandomHex()}
+		r := definitionRecord{Entry: d, Author: actor, Team: cmd.Team, Version: taskRandomHex(), SubmittedAt: s.operatingNow(), Citation: cmd.Citation, RestoredFrom: restored}
+		if err := s.attachDefinitionEvidence(ctx, &r, cmd); err != nil {
+			return "", err
+		}
+		r.SchemaPin = s.definitionSchema(ctx, snap, r.Entry)
 		if err := s.bindDefinition(ctx, snap, &r); err != nil {
 			return "", err
 		}
@@ -149,7 +170,7 @@ func (s *graphjinService) changeDefinition(ctx context.Context, cardID string, b
 		b.Pending[key] = r
 		return preview, nil
 	}
-	if cmd.Entry != nil || cmd.Team != "" || cmd.Version == "" {
+	if cmd.Question != nil || cmd.Citation != "" || cmd.DocumentID != "" || cmd.DocumentRevision != 0 || cmd.Entry != nil || cmd.Team != "" || cmd.Version == "" {
 		return "", errDefinitionInput
 	}
 	for _, records := range []map[string]definitionRecord{b.Pending, b.Published} {
@@ -180,12 +201,13 @@ func (s *graphjinService) changeDefinition(ctx context.Context, cardID string, b
 			if cmd.Action == "check" {
 				return preview, nil
 			}
-			if !s.definitionContributorCurrent(ctx, r, r.Author, false) {
+			if !s.definitionEvidenceCurrent(ctx, snap, r) || !s.definitionContributorCurrent(ctx, r, r.Author, false) {
 				return "", errDefinitionAccess
 			}
 			switch cmd.Action {
 			case "review":
 				r.Reviewer = actor
+				r.ReviewedAt = s.operatingNow()
 				b.Pending[key] = r
 			case "publish":
 				if !s.definitionContributorCurrent(ctx, r, r.Reviewer, true) {
@@ -193,6 +215,7 @@ func (s *graphjinService) changeDefinition(ctx context.Context, cardID string, b
 				}
 				r.Publisher = actor
 				r.PublishedAt = s.operatingNow()
+				r.PublishedRevision = b.Revision + 1
 				b.Published[key] = r
 				delete(b.Pending, key)
 			default:
@@ -213,6 +236,12 @@ func (s *graphjinService) definitionContributorCurrent(ctx context.Context, r de
 	if who.Err() != nil || !member || review && !rights.Review || workspaceScope(who).label != workspaceScope(ctx).label || !core.SourceAccessStillCurrent(who) || !s.canReadCommunity(who) {
 		return false
 	}
+	if r.Document.ID != "" {
+		doc, err := s.loadDocument(who, s.reviewNamespace(ctx), r.Document)
+		if err != nil || doc.Head != r.Document.Revision {
+			return false
+		}
+	}
 	if r.Entry.CardID == "" {
 		return s.bindDefinition(who, nil, &r) == nil
 	}
@@ -223,6 +252,8 @@ func (h *HttpService) definitionsHTTP(ah auth.HandlerFunc) http.Handler {
 	return apiV1Handler(h, nil, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		s := h.Load().(*graphjinService)
 		ctx := s.applyIdentityContext(r.Context())
+		guard := new(documentReadGuard)
+		ctx = context.WithValue(ctx, documentReadGuardKey{}, guard)
 		w.Header().Set("Cache-Control", "private, no-store")
 		t, err := activeLabel(ctx)
 		_, user := artifactUserID(ctx)
@@ -281,7 +312,11 @@ func (h *HttpService) definitionsHTTP(ah auth.HandlerFunc) http.Handler {
 				preview, err = s.changeDefinition(ctx, id, &b, snap, cmd)
 			}
 			if err == nil && cmd.Action != "check" && cmd.Action != "suggest" {
-				err = s.saveDefinitionBook(ctx, t.key, b)
+				if !guard.current(ctx, s, s.reviewNamespace(ctx)) || !core.SourceAccessStillCurrent(ctx) {
+					err = errDefinitionAccess
+				} else {
+					err = s.saveDefinitionBook(ctx, t.key, b)
+				}
 				if err == nil {
 					b.Revision++
 				}
@@ -305,7 +340,22 @@ func (h *HttpService) definitionsHTTP(ah auth.HandlerFunc) http.Handler {
 			workspaceError(w, 405, "use GET or POST")
 			return
 		}
+		// Resolve the same terminology overrides the member's runs see.
+		if len(b.Published)+len(b.Pending) > 0 {
+			layers, e := s.operatingLayers(ctx)
+			if e != nil {
+				workspaceError(w, 503, "Current terminology unavailable.")
+				return
+			}
+			ctx = context.WithValue(ctx, operatingKey{}, layers.resolve(s.operatingNow()))
+		}
 		v := s.definitionList(ctx, id, b, snap, community)
+		if r.Method == http.MethodGet && r.URL.Query().Has("history") {
+			if (!community && id == "") || s.publicationHistory(ctx, snap, t.key, id, b, r.URL.Query(), &v) != nil {
+				workspaceError(w, 400, "Publication history unavailable.")
+				return
+			}
+		}
 		v.Preview = preview
 		v.Suggestion = draft
 		v.CanSuggest = id != "" && s.canDraftDefinition(ctx)
@@ -317,7 +367,7 @@ func (h *HttpService) definitionsHTTP(ah auth.HandlerFunc) http.Handler {
 			}
 			v.Quality = &report
 		}
-		if !core.SourceAccessStillCurrent(ctx) {
+		if !guard.current(ctx, s, s.reviewNamespace(ctx)) || !core.SourceAccessStillCurrent(ctx) {
 			workspaceError(w, 403, "access changed")
 			return
 		}
