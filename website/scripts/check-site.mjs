@@ -1721,6 +1721,9 @@ if (await exists(benchmarkDataPath)) {
   if (topBest && (await exists(homePath))) {
     const home = await readFile(homePath, 'utf8');
     const research = home.match(/<section id=["']?research\b[\s\S]*?<\/section>/)?.[0] ?? '';
+    if (!research.includes('Built on solid research.') || (research.match(/\/logos\/arxiv-white\.svg/g) ?? []).length !== 2) {
+      failures.push('Homepage #research needs its heading and an arXiv logo for each paper');
+    }
     for (const source of ['https://axllm.dev/building-blocks/agents/', 'https://arxiv.org/abs/2512.24601', 'https://arxiv.org/abs/2310.03714']) {
       if (!research.includes(source)) failures.push(`Homepage #research missing source ${source}`);
     }
@@ -1728,8 +1731,9 @@ if (await exists(benchmarkDataPath)) {
     if (luna) {
       const passed = Math.round(luna.recall * luna.task_count);
       if (!research.includes(`/benchmarks/deeporg/runs/${luna.slug}/`) ||
-          !research.includes(`GPT-6 Luna passed <strong>${passed} of ${luna.task_count} tasks`) ||
-          (luna.latency_p50_ms && !research.includes(`${(luna.latency_p50_ms / 1000).toFixed(1)} seconds`))) {
+          !research.includes('GPT-6 Luna') ||
+          !research.includes(`<strong>${passed} / ${luna.task_count}</strong> tasks passed`) ||
+          (luna.latency_p50_ms && !research.includes(`${(luna.latency_p50_ms / 1000).toFixed(1)} s</strong> median per attempt`))) {
         failures.push('Homepage #research does not match the best published Luna run');
       }
     }

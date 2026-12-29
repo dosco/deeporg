@@ -21,22 +21,29 @@ description: "DeepORG is one AI agent for your whole organization. It answers qu
 
 <section id="engine" class="dx-value"><div class="dx-value-copy"><p class="dx-kicker"><b>How it works</b></p><h2>The agent writes a query. Your database runs it.</h2><p>Most company agents need someone to write a tool for every kind of question. DeepORG reads your systems and builds a map of them instead. The agent uses the map to write a query. DeepORG checks that query against your access rules and compiles it into a single database query, so the joins, sums and rankings happen in your database, not in the model.</p><div class="dx-contrast" role="table" aria-label="A typical company agent compared with DeepORG"><div role="row"><span role="columnheader"><span class="sr-only">What changes</span></span><span role="columnheader">A typical agent</span><span role="columnheader">DeepORG</span></div><div role="row"><b role="rowheader">Setting it up</b><span role="cell">A tool written by hand for each question</span><span role="cell">A map read from your schemas and APIs</span></div><div role="row"><b role="rowheader">A new system</b><span role="cell">Another set of tools to write</span><span role="cell">A few lines of config</span></div><div role="row"><b role="rowheader">Totals and rankings</b><span role="cell">The model adds up the rows it was handed</span><span role="cell">Your database computes them</span></div><div role="row"><b role="rowheader">Access rules</b><span role="cell">Coded into each tool</span><span role="cell">Checked on every query</span></div></div><p>The engine is open source under Apache 2.0, and you can use it without the agent, as an API server or a Go library.</p><div class="dx-links"><a class="dx-more" href="/why/no-hand-built-tools/">Why no hand-built tools</a><a href="/why/open-engine/">The engine on its own</a><a href="/core/compiler/">Compiler docs</a></div></div><div class="dx-value-art">{{< ascii scene="how" label="Animated diagram of one question in seven steps: ask, find the tables in the map, write a query, check it against your access rules, compile it to one SQL statement, run it in your database, and answer with what was run." caption="from a question to one database query" href="/why/no-hand-built-tools/" link_label="See how DeepORG turns a question into a database query" >}}</div></section>
 
-<section id="research" class="dx-value" aria-labelledby="research-title">
-  <div class="dx-value-copy">
-    <p class="dx-kicker"><b>Built on research</b></p>
-    <h2 id="research-title">Why smaller models work well.</h2>
-    <p>DeepORG uses <a href="https://axllm.dev/building-blocks/agents/">AxAgent</a> to write queries. Ask which five customers spent the most last year and your database adds up the orders. The model reads just five names and totals, which can lower your AI bill.</p>
-    {{< luna-result >}}
-  </div>
-  <div class="dx-papers">
-    <a href="https://arxiv.org/abs/2512.24601">
-      <h3>Recursive Language Models (RLMs)</h3>
-      <p>The agent runs code to find the customer and order tables, even when the full catalog is too large for the model to read.</p>
-    </a>
-    <a href="https://arxiv.org/abs/2310.03714">
-      <h3>DSPy</h3>
-      <p>Following DSPy’s approach, AxAgent defines what each step should return. DeepORG asks for the answer and its evidence in separate fields.</p>
-    </a>
+<section id="research" class="dx-pillars" aria-labelledby="research-title">
+  <div class="dx-research">
+    <div class="dx-value-copy">
+      <h2 id="research-title">Built on solid research.</h2>
+      <p>DeepORG uses <a href="https://axllm.dev/building-blocks/agents/">AxAgent</a> so a smaller model can read five sales totals instead of thousands of orders. That can lower your AI bill.</p>
+      {{< luna-result >}}
+    </div>
+    <div class="dx-papers">
+      <a href="https://arxiv.org/abs/2512.24601">
+        <img src="/logos/arxiv-white.svg" width="80" height="48" alt="arXiv">
+        <div>
+          <h3>Recursive Language Models (RLMs)</h3>
+          <p>The agent runs code to find just the tables it needs.</p>
+        </div>
+      </a>
+      <a href="https://arxiv.org/abs/2310.03714">
+        <img src="/logos/arxiv-white.svg" width="80" height="48" alt="arXiv">
+        <div>
+          <h3>DSPy</h3>
+          <p>DeepORG asks for the answer and its evidence in separate fields.</p>
+        </div>
+      </a>
+    </div>
   </div>
 </section>
 

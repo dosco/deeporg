@@ -4134,10 +4134,64 @@ h3 {
   font-size: 0.9em;
 }
 
-.dx-papers a {
+.dx-research {
+  display: grid;
+  grid-template-columns: minmax(0, 5fr) minmax(0, 6fr);
+  align-items: center;
+  gap: var(--section-space);
+  padding: clamp(1rem, 3vw, 2.5rem);
+  background: linear-gradient(115deg, var(--accent-soft), var(--panel) 66%);
+  border: var(--rule);
+  border-radius: var(--corner-panel);
+}
+
+.dx-research h2 {
+  margin: 0;
+  font-size: clamp(2rem, 3.6vw, 3rem);
+}
+
+.dx-research .dx-value-copy > p {
+  margin-top: 0.875rem;
+}
+
+.dx-luna {
+  display: grid;
+  grid-template-columns: auto auto;
+  justify-content: start;
+  gap: 0.625rem clamp(1rem, 3vw, 2.5rem);
+  margin-top: 1.5rem;
+  text-decoration: none;
+  font-size: 0.875rem;
+  color: var(--muted);
+}
+
+.dx-luna-label {
+  grid-column: 1 / -1;
+  color: var(--accent-readable);
+  font-weight: 600;
+}
+
+.dx-luna strong {
   display: block;
+  color: var(--heading);
+  font-size: clamp(1.5rem, 2.6vw, 2.125rem);
+  line-height: 1.15;
+  letter-spacing: -0.04em;
+}
+
+.dx-papers a {
+  display: flex;
+  gap: var(--panel-padding);
+  align-items: center;
   color: var(--muted);
   text-decoration: none;
+}
+
+.dx-papers img {
+  flex: none;
+  padding: 0.625rem;
+  background: #b31b1b;
+  border-radius: var(--corner-small);
 }
 
 .dx-papers a + a {
@@ -4150,14 +4204,17 @@ h3 {
   margin: 0;
   font-size: 1.125rem;
   line-height: 1.35;
+  color: var(--heading);
+}
+
+.dx-papers h3::after,
+.dx-luna-label::after {
+  content: " ↗";
   color: var(--accent-readable);
 }
 
-.dx-papers h3::after {
-  content: " ↗";
-}
-
-.dx-papers a:hover h3 {
+.dx-papers a:hover h3,
+.dx-luna:hover .dx-luna-label {
   text-decoration: underline;
   text-underline-offset: 0.18em;
 }
@@ -4166,7 +4223,19 @@ h3 {
   margin: 0.375rem 0 0;
 }
 
-/* Universal Documents */
+@media (max-width: 36rem) {
+  .dx-papers a {
+    align-items: flex-start;
+    gap: 0.75rem;
+  }
+
+  .dx-papers img {
+    width: 3.5rem;
+    height: 2.125rem;
+    padding: 0.4375rem;
+  }
+}
+
 .document-landing {
   width: var(--page-width);
   margin-inline: auto;
@@ -5000,6 +5069,7 @@ h3 {
 
 @media (max-width: 900px) {
   .dx-pillars-head,
+  .dx-research,
   .dx-value,
   .dx-start-grid,
   .why-hero-inner,
