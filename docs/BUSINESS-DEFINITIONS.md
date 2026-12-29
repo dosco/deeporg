@@ -1,9 +1,36 @@
-# Catalog definitions and verified calculations
+# Catalog definitions, community knowledge and verified calculations
 
 Use a catalog definition to explain a table or column to people who
 share an access label. A definition can also give a recurring question
 an exact calculation. The catalog keeps the definition and its revision.
 The database supplies the answer each time someone asks.
+
+## Community knowledge
+
+Use **Operating context → Community knowledge** to explain local terms
+and practices for your access label. For example, a congregation might
+explain when a welcome circle meets, a nonprofit might define a volunteer
+shift, and a virtual collective might explain who facilitates a discussion.
+
+1. Choose **Suggest knowledge** here or beside a chat answer. When you
+   start from **Wrong**, only the correction you type fills the form.
+   Review the category, name and meaning. Leave out private or restricted
+   information. Everyone on this label with read access to shared
+   knowledge can see a published entry.
+2. Choose your review team and **Send for review**. Another member on
+   this label opens the same panel and chooses **Approve for publication**.
+   A publisher releases that exact version. One person can both review and
+   publish someone else's suggestion. Authors can withdraw their proposals.
+3. Use **Suggest correction** to revise an entry. The published version
+   remains active until a replacement is published or a publisher retires
+   the entry. Rejected and pending suggestions stay out of agent context.
+
+Community entries use the existing definition review process and share
+its name and storage limits. They require an active label and artifact
+permissions. A catalog card is optional for the platform, so a group can
+share vocabulary without connecting a database table. Use a catalog
+definition for calculations and column meanings. A community entry
+cannot change permissions, source units, currency or reporting dates.
 
 ## Publish a definition
 
@@ -96,6 +123,11 @@ ratios cannot be combined in the same formula.
 Each run pins the label's revision. The lead and each worker independently
 match up to five published names in their own question. A catalog detail
 lookup can also supply up to five definitions for each requested card.
+Agents can read additional published community entries through the existing
+`get_organization` tool. The section names are `community`, `community_2`
+and so on, with up to 12 entries per section. Workers rebuild the list
+under their own permissions. Scheduled runs resolve the owner's label
+when they run. A resumed run keeps its revision and rechecks access.
 For scheduled and multipart questions, the service can supply live results
 for up to three matching advanced calculations. Each worker resolves its
 own results. A different period or breakdown needs its own query.
@@ -111,6 +143,12 @@ and reviewer before publication. Teams may span labels. Team rights
 alone cannot expose another label's proposal.
 
 ## HTTP and storage
+
+For community knowledge, use GET and POST on
+`/api/v1/accounts/{account_id}/agent/definitions?community=1`.
+Use the same action, team and revision fields as a catalog proposal.
+Supply only `category`, `name` and `meaning` in `entry`. Their limits are
+50, 80 and 480 characters respectively. Omit `card_id` and `quality`.
 
 Use `GET /api/v1/accounts/{account_id}/agent/definitions` to read the
 caller's eligible items, team choices and revision tokens. Use the
@@ -154,12 +192,15 @@ automatic conversion of currencies or units.
 
 The demo suite provisions separate accounts with matching source permissions
 for two labels. An author and reviewer publish a definition. A reviewer on
-the other label tries the same actions. The test checks model requests,
+the other label tries the same actions. The live lead also drafts a
+private worksheet. The suite checks that a different label cannot reuse
+the preview and that a pending correction stays out of agent input.
+It checks model requests,
 responses, and live database sums across SaaS, retail, coffee, corrugated
 packaging and PCB fabrication. Run with Docker available.
 
 ```sh
-go test ./serv -run 'Test(BusinessDefinitionLifecycle|LabelReviewAndReportScopes|OperatingLabelIsolation|VerifiedCalculations|DefinitionQualityFindings|PrivateLegacyInventory|RunContextInspector|OrganizationTypes)$' -count=1
+go test ./serv -run 'Test(CommunityReview|GuidedSetupMetadata|BusinessDefinitionLifecycle|LabelReviewAndReportScopes|OperatingLabelIsolation|VerifiedCalculations|DefinitionQualityFindings|PrivateLegacyInventory|RunContextInspector|OrganizationTypes)$' -count=1
 GJ_OPERATING_DEMOS=1 go test ./cmd -run '^TestBusinessDefinitionDemos$' -count=1 -timeout 30m
 GJ_OPERATING_LIVE=1 GJ_AGENT_PROVIDER=openai GJ_AGENT_MODEL=gpt-6-luna \
   GJ_AGENT_API_KEY_ENV=OPENAI_API_KEY go test ./cmd -run '^TestBusinessDefinitionDemos$' -v -count=1 -timeout 30m

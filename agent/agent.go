@@ -693,7 +693,7 @@ func (a *Agent) Run(ctx context.Context, req Request) (resp Response, err error)
 	protocol.writeApproval = strings.TrimSpace(cfg.WriteApproval) == WriteApprovalRequired
 	protocol.heldWritesOnly = cfg.HeldWritesOnly
 	protocol.state.observeHandedRows(req.ObservedRows)
-	permittedSkills := allowedSkills(readOnly, req.Capabilities)
+	permittedSkills := append(allowedSkills(readOnly, req.Capabilities), req.Operating.guides()...)
 	prep := a.startPreparation(ctx, req, permittedSkills)
 	seed, err := protocol.Seed(ctx)
 	if err != nil {

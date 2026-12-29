@@ -29,6 +29,7 @@ import {
   updateThread,
 } from "../services/agent";
 import { fetchMissionTask } from "../services/mission";
+import BusinessDefinitions from "./BusinessDefinitions";
 import { operatorIdentityKey, useOperatorIdentity } from "../services/identity";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
@@ -1621,9 +1622,20 @@ function AgentNotice({ notice, onPinTask }) {
   return <NoticeFrame title={kind.replaceAll("_", " ")} message={notice.message} />;
 }
 
-// AnswerFeedback rates an answer. "Wrong" asks what the right answer is; the
-// server keeps it with the real conversation so it can become an eval case.
+// Only a member's typed correction can seed a suggestion. Leave the
+// transcript and message identifiers out of the community review.
+function ChatContribution({ correction, close }) {
+  const operator = useOperatorIdentity();
+  const identity = operatorIdentityKey(operator);
+  return <div className="grid w-full gap-2">
+    <BusinessDefinitions key={identity} community identity={identity} account={operator.accountId}
+      seed={{ category: "Terminology", meaning: correction.trim().replace(/\s+/g, " ") }} onClose={close} />
+    <Button type="button" variant="ghost" size="sm" onClick={close}>Back to answer</Button>
+  </div>;
+}
+
 export function AnswerFeedback({ messageID, rating, onRate, onMetric, learned }) {
+  const [contributing, setContributing] = React.useState(false);
   const [correcting, setCorrecting] = React.useState(false);
   const [correction, setCorrection] = React.useState("");
   const [saving, setSaving] = React.useState(false);
@@ -1663,6 +1675,8 @@ export function AnswerFeedback({ messageID, rating, onRate, onMetric, learned })
     }
   }
 
+  if (contributing) return <ChatContribution correction={correcting ? correction : ""} close={() => setContributing(false)} />;
+  const suggest = <Button type="button" variant="ghost" size="sm" disabled={saving} onClick={() => setContributing(true)}>Suggest knowledge</Button>;
   if (correcting) {
     return (
       <form
@@ -1682,6 +1696,7 @@ export function AnswerFeedback({ messageID, rating, onRate, onMetric, learned })
         />
         {onMetric && <p className="text-xs text-muted-foreground">Remember a calculation just for your chats, such as “For MRR, use only active subscriptions.” Sending feedback shares the correction with admins.</p>}
         <div className="flex flex-wrap items-center gap-2">
+          {suggest}
           {onMetric && <Button type="button" variant="secondary" size="sm" disabled={saving || !correction.trim()} onClick={() => updateDefinition(false)}>Remember for me</Button>}
           {onMetric
             ? <Button type="button" size="sm" variant="outline" disabled={saving} onClick={() => rate("down", correction.trim())}>Send feedback</Button>
@@ -1701,6 +1716,7 @@ export function AnswerFeedback({ messageID, rating, onRate, onMetric, learned })
         )}
         <a href="/user/memory" className="underline">View checks</a>
       </div>}
+      {suggest}
       {undone && <span role="status" className="px-1.5">Definition undone.</span>}
       {error && <span role="alert" className="text-destructive">{error}</span>}
       {rating === "up" && <span className="px-1.5">Marked helpful.</span>}

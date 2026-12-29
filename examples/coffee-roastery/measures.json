@@ -1,0 +1,10 @@
+[
+  {
+    "database": "ops",
+    "schema": "public",
+    "table": "green_lots",
+    "column": "remaining_kg",
+    "unit": "kg",
+    "scale": 0
+  }
+]

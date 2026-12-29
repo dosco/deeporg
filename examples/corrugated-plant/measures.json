@@ -1,0 +1,10 @@
+[
+  {
+    "database": "erp",
+    "schema": "graphjin_demo",
+    "table": "work_orders",
+    "column": "quantity_m2",
+    "unit": "m2",
+    "scale": 0
+  }
+]

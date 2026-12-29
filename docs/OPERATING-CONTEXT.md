@@ -14,6 +14,45 @@ choices are scoped to the label in effect when they are written. Team
 reports also require a matching label and database plan. Explicitly
 published bots and skills remain available to their approved audiences.
 
+## Guided setup
+
+Open **Operating context → Guided setup → Start setup** with an active
+access label. Administrators without a label can prepare a shared account
+profile. Selecting a different label for administration has no effect on
+the guide.
+
+1. Choose **Preview sources**. Check what the agent will receive. The
+   preview uses the current profile, reporting zone, shared events,
+   visible table and field names, measures and known terms. You can opt in
+   to include visible saved query titles and the titles of documents you
+   own. Personal settings, row values, query text and document bodies stay
+   out of the worksheet.
+2. Add any facts you want to provide to the configured model. For example,
+   “We run an online research collective. A circle is a group that reviews
+   a study.” Choose **Generate private draft**. The guide suggests a
+   description, how people participate, one term and questions to resolve.
+   You can revise your notes and generate another draft.
+3. Review each suggestion separately. Administrators can fill empty fields
+   in the existing profile editor. With an active label this edits only
+   that label's profile. Members can edit a term and send it for
+   [team review](BUSINESS-DEFINITIONS.md#community-knowledge). Check dates
+   in calendar settings and verify source units with the setup administrator.
+   Generating a draft never changes settings, memories or shared knowledge.
+
+The console uses `GET /api/v1/accounts/{account_id}/agent/context/guide`.
+Add `?titles=1` to opt in. POST to the same URL with the returned `basis`
+and optional single-line `notes` of up to 1,200 characters. Each sample
+includes at most 12 tables with 10 fields each, 12 measures, 12 events,
+8 query titles and 8 document titles. The service checks the active
+membership, label generation, access revision, settings and preview before
+and after the tool-free model call. On a conflict, preview again. The
+configured lead model and normal usage budget apply.
+
+The lead and workers can load the built-in `organization_onboarding` and
+`community_knowledge` skills for guidance. Their instructions are shared.
+The service supplies each run's authorized facts separately. Scheduled
+runs can use published entries and flag open questions for a person.
+
 ### Classify private items from an earlier installation
 
 Labelled agents cannot read unclassified private artifacts. In **Operating
@@ -193,6 +232,11 @@ an installation with a multi-currency payments table can use this body.
   ]
 }
 ```
+
+Isolated demos can provide an initial list of source measures in
+`measures.json` beside `organization.json`. The coffee, packaging and
+fabrication demos use this for kilograms, square metres and panels. A
+saved installation layer replaces the initial list, even when cleared.
 
 A scale of 2 means 100 stored units per major unit. Use a fixed
 `"currency": "CAD"` only when the source guarantees that code for the

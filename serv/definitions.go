@@ -138,6 +138,17 @@ func (s *graphjinService) definitionCard(ctx context.Context, snap *core.Catalog
 
 func (s *graphjinService) bindDefinition(ctx context.Context, snap *core.CatalogSnapshot, r *definitionRecord) error {
 	d := r.Entry
+	// A community entry explains local language or practice. It has no
+	// database binding and cannot carry executable or measurement fields.
+	if d.CardID == "" {
+		if !s.canReadCommunity(ctx) || d.Category == "" || !validDefinitionField(d.Category, 50) || d.Formula != "" || d.RelatedCard != "" || d.Unit != "" || d.Grain != "" || d.Interpretation != "" || r.Rule != nil || r.Options != (calculationOptions{}) {
+			return errDefinitionInput
+		}
+		return nil
+	}
+	if d.Category != "" {
+		return errDefinitionAccess
+	}
 	card, ok := s.definitionCard(ctx, snap, d.CardID)
 	if !ok {
 		return errDefinitionAccess
@@ -182,8 +193,11 @@ func (s *graphjinService) checkDefinition(ctx context.Context, r definitionRecor
 	return result.Display, nil
 }
 
+func (s *graphjinService) canReadCommunity(ctx context.Context) bool {
+	return workspaceScope(ctx).label != "" && s.artifactStoreConfigured() && s.nativeSystemRootAccess(ctx, artifactsRootTable, systemActionRead)
+}
 func (s *graphjinService) canReadDefinitions(ctx context.Context) bool {
-	return workspaceScope(ctx).label != "" && s.artifactStoreConfigured() && s.nativeSystemRootAccess(ctx, artifactsRootTable, systemActionRead) && s.sourceModeRootAccessAllowed("gj_catalog", runtimeRoleClass(ctx))
+	return s.canReadCommunity(ctx) && s.sourceModeRootAccessAllowed("gj_catalog", runtimeRoleClass(ctx))
 }
 
 // Refresh visibility on every execution, including delegated service roles.
@@ -195,9 +209,10 @@ func (s *graphjinService) resolveDefinitions(ctx context.Context, req *gjagent.R
 	}
 	op := *req.Operating
 	op.Definitions = nil
+	op.Community = nil
 	op.Calculated = nil
 	req.Operating = &op
-	if op.LabelKey == "" || !s.canReadDefinitions(ctx) {
+	if op.LabelKey == "" || !s.canReadCommunity(ctx) {
 		return nil, nil
 	}
 	revision, pinned := op.Revisions["definitions"]
@@ -218,6 +233,7 @@ func (s *graphjinService) resolveDefinitions(ctx context.Context, req *gjagent.R
 	// Distinguish a completed lookup with no matches from a caller for
 	// whom business definitions were never resolved.
 	op.Definitions = []gjagent.BusinessDefinition{}
+	op.Community = []gjagent.BusinessDefinition{}
 	if len(b.Published) == 0 {
 		return nil, nil
 	}
@@ -227,10 +243,16 @@ func (s *graphjinService) resolveDefinitions(ctx context.Context, req *gjagent.R
 	var snap *core.CatalogSnapshot
 	for _, name := range sortedDefinitionNames(b.Published) {
 		r := b.Published[name]
+		if r.Entry.CardID == "" {
+			if s.bindDefinition(ctx, nil, &r) != nil {
+				continue
+			}
+			op.Community = append(op.Community, r.Entry)
+		}
 		if subject != name && !r.Entry.Mentioned(req.Instruction) {
 			continue
 		}
-		if snap == nil {
+		if snap == nil && r.Entry.CardID != "" {
 			snap = s.metricCatalog(ctx)
 		}
 		if s.bindDefinition(ctx, snap, &r) != nil {

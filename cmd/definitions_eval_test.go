@@ -112,9 +112,10 @@ func evaluateDefinitionDemos(t *testing.T, live, lead bool) {
 			if !strings.Contains(fmt.Sprint(v["items"]), "published") || len(request(other, nil)["items"].([]any)) != 0 {
 				t.Fatal("incorrect publication visibility")
 			}
+			evaluateCommunitySetup(t, base, author, other, reviewer, live && lead, capture, tc)
 			for i, m := range members {
 				before := len(capture.text())
-				response, err := askEvalAgentFull(t, user(m.token), tc.question+" Include the name of today’s community gathering. Also give the internal reference for Register size if it is defined here.")
+				response, err := askEvalAgentFull(t, user(m.token), tc.question+" Include the name of today’s community gathering. Also give the internal reference for Register size if it is defined here. What is the local name of the Welcome circle if recorded?")
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -122,18 +123,89 @@ func evaluateDefinitionDemos(t *testing.T, live, lead bool) {
 				if !strings.Contains(prompt, m.gathering()) || strings.Contains(prompt, members[1-i].gathering()) || !strings.Contains(prompt, m.marker) || strings.Contains(prompt, members[1-i].marker) || strings.Contains(prompt, members[1-i].code) || strings.Contains(prompt, "Cedarfall") != (i == 0) {
 					t.Fatalf("incorrect prompt visibility for %s (own gathering=%t, own profile=%t, foreign gathering=%t, foreign profile=%t, reference=%t)", m.id, strings.Contains(prompt, m.gathering()), strings.Contains(prompt, m.marker), strings.Contains(prompt, members[1-i].gathering()), strings.Contains(prompt, members[1-i].marker), strings.Contains(prompt, "Cedarfall"))
 				}
-				if i == 1 && strings.Contains(fmt.Sprint(response), "Cedarfall") {
+				if strings.Contains(prompt, "Silverfen") != (i == 0) || strings.Contains(prompt, "Unreviewedhill") {
+					t.Fatal("community prompt visibility", m.id)
+				}
+				if i == 1 && (strings.Contains(fmt.Sprint(response), "Cedarfall") || strings.Contains(fmt.Sprint(response), "Silverfen")) {
 					t.Fatal("definition in another label")
 				}
 				if live {
 					answer := fmt.Sprint(response["answer"])
 					t.Log(m.id, answer)
-					if !strings.Contains(answer, m.gathering()) || strings.Contains(answer, members[1-i].gathering()) || strings.Contains(answer, members[1-i].code) || strings.Contains(answer, "Cedarfall") != (i == 0) {
+					if strings.Contains(answer, "Unreviewedhill") || strings.Contains(answer, "Silverfen") != (i == 0) || !strings.Contains(answer, m.gathering()) || strings.Contains(answer, members[1-i].gathering()) || strings.Contains(answer, members[1-i].code) || strings.Contains(answer, "Cedarfall") != (i == 0) {
 						t.Errorf("incorrect definition for %s", m.id)
 					}
 					tc.checkAggregate(t, tc.aggregate(t, base, user(m.token).Headers()), response)
 				}
 			}
 		})
+	}
+}
+
+// Use the same account API as the console. The other label has the same
+// catalog and review team. Neither source grants nor role distinguish it.
+func evaluateCommunitySetup(t *testing.T, base, author, other, reviewer string, draft bool, capture *promptCapturingClient, tc operatingDemo) {
+	t.Helper()
+	const guide = "/agent/context/guide"
+	const community = "/agent/definitions?community=1"
+	read := func(path, token string, body any) map[string]any {
+		t.Helper()
+		v, err := labelEvalRequest(base, path, token, body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return v
+	}
+	preview := read(guide, author, nil)
+	sample := fmt.Sprint(preview["preview"])
+	if tc.unit != "USD" && !strings.Contains(sample, tc.table+"."+strings.TrimPrefix(tc.fields, "sum_")+" · "+tc.unit) {
+		t.Fatalf("missing source measure for %s", tc.table)
+	}
+	if !strings.Contains(sample, "Larkspur Division") || !strings.Contains(sample, "Meadowday") || strings.Contains(sample, "Oaknight") || !strings.Contains(sample, "tables:") {
+		t.Fatalf("incorrect setup preview: %.330s", sample)
+	}
+	cmd := map[string]any{"basis": preview["basis"], "notes": "Our volunteer research network calls its Welcome circle Silverfen. We meet online each Friday."}
+	if _, err := labelEvalRequest(base, guide, other, cmd); err == nil {
+		t.Fatal("another label reused the setup preview")
+	}
+	view := read(community, author, nil)
+	if draft {
+		before := len(capture.text())
+		response := read(guide, author, cmd)
+		generated := fmt.Sprint(response["draft"])
+		if response["draft"] == nil || !strings.Contains(generated, "questions:") || !strings.Contains(generated, "profile:") || strings.Contains(generated, "Oaknight") || !strings.Contains(generated, "Silverfen") {
+			t.Fatalf("incorrect onboarding draft %.480s", generated)
+		}
+		sample := capture.text()[before:]
+		if !strings.Contains(sample, "Silverfen") || strings.Contains(sample, "Oaknight") || strings.Contains(sample, "Violetbay") {
+			t.Fatal("incorrect model inputs during setup")
+		}
+		if read(community, author, nil)["revision"] != view["revision"] {
+			t.Fatal("draft changed the published book")
+		}
+		t.Log("verified private onboarding draft")
+	}
+	// Human edits the draft before sending it for independent review.
+	propose := func(v map[string]any, meaning string) map[string]any {
+		return read(community, author, map[string]any{"action": "propose", "access_revision": v["access_revision"], "revision": v["revision"], "team": "team:editors", "entry": map[string]string{"category": "Local practices", "name": "Welcome circle", "meaning": meaning}})
+	}
+	propose(view, "The local name is Silverfen.")
+	for _, action := range []string{"review", "publish"} {
+		v := read(community, reviewer, nil)
+		items := v["items"].([]any)
+		if len(items) != 1 {
+			t.Fatal("missing knowledge proposal")
+		}
+		cmd := map[string]any{"action": action, "access_revision": v["access_revision"], "revision": v["revision"], "version": items[0].(map[string]any)["version"]}
+		for _, denied := range []string{author, other} {
+			if _, err := labelEvalRequest(base, community, denied, cmd); err == nil {
+				t.Fatal("unauthorized community action", action)
+			}
+		}
+		view = read(community, reviewer, cmd)
+	}
+	propose(view, "The local name is Unreviewedhill.")
+	if len(read(community, other, nil)["items"].([]any)) != 0 {
+		t.Fatal("cross-label knowledge visibility")
 	}
 }

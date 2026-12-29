@@ -16,6 +16,7 @@ type runtimeAssets struct {
 	root         string
 	values       artifactGraphQLFS
 	organization *operatingSettings
+	measures     []measureBinding
 }
 
 func (s *graphjinService) initFS() error {
@@ -74,6 +75,15 @@ func OptionDemoAssets(assets map[string][]byte) Option {
 			return fmt.Errorf("demo assets require an isolated demo")
 		}
 		for name, b := range assets {
+			if name == "measures.json" {
+				if err := json.Unmarshal(b, &a.measures); err != nil {
+					return fmt.Errorf("read demo source measures: %w", err)
+				}
+				if err := checkMeasureBindings(a.measures); err != nil {
+					return fmt.Errorf("demo source measures: %w", err)
+				}
+				continue
+			}
 			if name == "organization.json" {
 				var profile operatingSettings
 				if err := json.Unmarshal(b, &profile); err != nil {

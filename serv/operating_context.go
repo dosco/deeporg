@@ -151,6 +151,11 @@ func (s *graphjinService) operatingLayer(ctx context.Context, scope string, revi
 	layer := operatingLayer{operatingSettings: operatingSettings{Values: map[string]string{}}}
 	db, kind, _, ok := s.artifactDB()
 	key := operatingScope(ctx, scope)
+	// A demo can supply the initial installation layer. An explicit
+	// settings revision replaces the entire list, including a cleared list.
+	if a, demo := s.fs.(*runtimeAssets); demo && scope == "installation" && revision <= 0 {
+		layer.Measures = slices.Clone(a.measures)
+	}
 	if !ok || key == "" || revision == 0 {
 		return layer, nil
 	}
@@ -169,6 +174,7 @@ func (s *graphjinService) operatingLayer(ctx context.Context, scope string, revi
 	if err != nil {
 		return layer, fmt.Errorf("read operating context: %w", err)
 	}
+	layer.Measures = nil
 	err = json.Unmarshal([]byte(raw), &layer.operatingSettings)
 	return layer, err
 }
@@ -264,7 +270,7 @@ func (s *graphjinService) ensureOperating(ctx context.Context, req *gjagent.Requ
 		return err
 	}
 	req.Operating = layers.resolve(s.operatingNow())
-	if s.canReadDefinitions(ctx) {
+	if s.canReadCommunity(ctx) {
 		rev, e := s.definitionRevision(ctx, req.Operating.LabelKey)
 		if e != nil {
 			return e
@@ -304,19 +310,31 @@ func (s *graphjinService) validateOperating(ctx context.Context, scope string, d
 			return fmt.Errorf("invalid %s", f.Label)
 		}
 	}
-	if len(d.Measures) > 128 || scope != "installation" && len(d.Measures) > 0 {
+	if scope != "installation" && len(d.Measures) > 0 {
+		return errors.New("only setup can declare measures")
+	}
+	if err := checkMeasureBindings(d.Measures); err != nil {
+		return err
+	}
+	for _, m := range d.Measures {
+		if !s.visibleMeasure(ctx, m) {
+			return errors.New("check the source, schema, numeric measure and text currency column")
+		}
+	}
+	return nil
+}
+
+func checkMeasureBindings(measures []measureBinding) error {
+	if len(measures) > 128 {
 		return errors.New("only setup can declare up to 128 measures")
 	}
 	seen := map[[4]string]bool{}
-	for _, m := range d.Measures {
+	for _, m := range measures {
 		key := [4]string{m.Database, m.Schema, m.Table, m.Column}
 		if seen[key] || !measureUnit.MatchString(m.Unit) || m.Scale < 0 || m.Scale > 9 || m.Currency != "" && (!validCurrency(m.Currency) || m.CurrencyColumn != "") || m.Database == "" || m.Table == "" || m.Column == "" {
 			return errors.New("invalid or duplicate measure, currency or decimal scale")
 		}
 		seen[key] = true
-		if !s.visibleMeasure(ctx, m) {
-			return errors.New("check the source, schema, numeric measure and text currency column")
-		}
 	}
 	return nil
 }
@@ -492,6 +510,9 @@ func (s1 *HttpService) operatingHTTP(ah auth.HandlerFunc, setup bool) http.Handl
 			return
 		}
 		view.AccessLabel = c.Label
+		if c.Label != nil {
+			view.AccessRevision = workspaceScope(ctx).version
+		}
 		view.Effective, view.Origins = c.Prompt(), c.Origins
 		writeJSONStatus(w, 200, view)
 	}), ah)
