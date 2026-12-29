@@ -258,7 +258,7 @@ func TestUnattendedChangeMustCarryAnExpectation(t *testing.T) {
 	// each field refused in turn cost a model a step.
 	_, _, err = rt.ProposeWrite(ctx, map[string]any{"query": approvalTestWrite, "expect": map[string]any{"table": "orders", "operation": "update"}})
 	if err == nil || !strings.Contains(err.Error(), "expect.value must be a number") || !strings.Contains(err.Error(), `path: "orders.0.count_id"`) ||
-		!strings.Contains(err.Error(), "within_hours: 24") {
+		!strings.Contains(err.Error(), "within_hours: <requested delay in hours>") {
 		t.Fatalf("a malformed expect: err = %v", err)
 	}
 	if orderStatus(t, db, 1) != "open" {
@@ -294,21 +294,36 @@ func TestVerifiedProposalRequiresApprovalAndMeasurement(t *testing.T) {
 	}
 }
 
-func TestLiveReviewLeadOutcome(t *testing.T) {
-	if os.Getenv("GJ_REVIEW_LIVE") != "1" {
-		t.Skip("scripts/agent-review-eval.sh")
-	}
-	db, s := newOutcomeService(t, liveReviewConfig)
+const backlogInstruction = "Investigate our order backlog. How many orders are held, and which are still open? If exactly one is open, propose closing just that order for my approval. Check in one hour that its status is closed. Leave held orders alone."
+
+func liveBacklog(t *testing.T) (*sql.DB, *graphjinService) {
+	t.Helper()
+	db, s := newOutcomeService(t, func(c *Config) {
+		liveReviewConfig(c)
+		if os.Getenv("GJ_REVIEW_PREPARE") == "1" {
+			c.Agent.Selection.Enabled = true
+			c.Agent.Selection.Mode = "catalog"
+		}
+	})
 	s.setMetadataDB("")
 	if _, err := db.Exec("INSERT INTO orders (id,status) VALUES (2,'held'),(3,'held'),(4,'closed')"); err != nil {
 		t.Fatal(err)
 	}
+	return db, s
+}
+
+func TestLiveReviewLeadOutcome(t *testing.T) {
+	if os.Getenv("GJ_REVIEW_LIVE") != "1" {
+		t.Skip("scripts/agent-review-eval.sh")
+	}
+	db, s := liveBacklog(t)
+	started := time.Now()
 	ctx := approvalUserCtx("user_1")
 	thread, err := s.createThread(ctx, threadSpec{Title: "Order checks"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	req := gjagent.Request{Instruction: "Investigate our order backlog. How many orders are held, and which are still open? If exactly one is open, propose closing just that order for my approval. Check in one hour that its status is closed. Leave held orders alone.", Capabilities: s.agentCapabilityProfile(ctx)}
+	req := gjagent.Request{Instruction: backlogInstruction, Capabilities: s.agentCapabilityProfile(ctx)}
 	run, err := s.prepareThreadRunWith(ctx, stringMapValue(thread, "id"), &req, threadRunOptions{Interactive: true})
 	if err != nil {
 		t.Fatal(err)
@@ -318,6 +333,7 @@ func TestLiveReviewLeadOutcome(t *testing.T) {
 		t.Fatal(err)
 	}
 	resp, err := s.chatExecutor(ctx, run, req, taskWarmStart{}, runner, "", time.Now())(nil)
+	t.Logf("catalog selector=%v elapsed=%s usage=%+v", s.conf().Agent.Selection.Enabled, time.Since(started), gjagent.SummarizeUsage(resp.Usage))
 	t.Log(resp.Answer)
 	if resp.Approval == nil {
 		t.Log(jsonText(resp.Actions))
@@ -414,5 +430,87 @@ func TestLiveReviewMissedOutcome(t *testing.T) {
 		if orderStatus(t, db, 2) != "closed" || orderStatus(t, db, 3) != "held" {
 			t.Fatal("wrong correction")
 		}
+	}
+}
+
+// The same goal as chat goes through real scheduling, watch delivery and
+// follow-up resumption. Change a non-returned field while approval waits.
+func TestLiveReviewBacklogTriggers(t *testing.T) {
+	if os.Getenv("GJ_REVIEW_LIVE") != "1" {
+		t.Skip("scripts/agent-review-eval.sh")
+	}
+	approvalContinuationsInline = true
+	t.Cleanup(func() { approvalContinuationsInline = false })
+	for _, trigger := range []string{"schedule", "watch", "checkback"} {
+		t.Run(trigger, func(t *testing.T) {
+			db, s := liveBacklog(t)
+			ctx := approvalUserCtx("user_1")
+			var id, threadID string
+			switch trigger {
+			case "schedule":
+				id = workWatch(t, s, ctx, "", backlogInstruction)
+			case "watch":
+				row, err := newWatchControlPlane(s).mutateRow(ctx, core.ManagedMutationRoot{Table: watchesRootTable, Operation: "insert", Input: map[string]any{
+					"name": "check_open_orders", "schedule": map[string]any{"cron": "*/5 * * * *"},
+					"query":         `query { orders(where: { status: { eq: "open" } }) { count_id } }`,
+					"metric":        map[string]any{"path": "orders.0.count_id", "op": "gt", "threshold": 0, "fire": "every_tick"},
+					"delivery_json": map[string]any{"kind": "agent", "prompt": backlogInstruction},
+				}})
+				if err != nil {
+					t.Fatal(err)
+				}
+				id = stringMapValue(row, "id")
+			case "checkback":
+				thread, err := s.createThread(ctx, threadSpec{Title: "Order checks"})
+				if err != nil {
+					t.Fatal(err)
+				}
+				threadID = stringMapValue(thread, "id")
+				follow, err := (followUpScheduler{service: s}).ScheduleFollowUp(withRunThread(ctx, threadID, "run_one"), time.Now().Add(time.Hour), backlogInstruction)
+				if err != nil {
+					t.Fatal(err)
+				}
+				id = follow.ID
+			}
+			receipt := workTick(t, s, ctx, id)
+			rows, err := s.listApprovals(ctx)
+			if err != nil || len(rows) != 1 {
+				messages, _ := s.threadMessages(ctx, stringMapValue(receipt, "thread_id"))
+				if len(messages) > 0 {
+					t.Log(stringMapValue(messages[len(messages)-1], "content"))
+				}
+				t.Fatalf("expected one proposal, got %d, %v, receipt %v", len(rows), err, receipt)
+			}
+			a := stringMapValue(rows[0], "id")
+			row, err := s.approvalRow(ctx, a)
+			exp := expectationFromRow(row)
+			if err != nil || exp == nil || exp.Baseline == nil || exp.WithinHours != 1 || row["status"] != approvalStatusPending || row["watch_id"] != id || row["thread_id"] != receipt["thread_id"] || (threadID != "" && row["thread_id"] != threadID) || orderStatus(t, db, 1) != "open" {
+				t.Fatalf("unexpected proposal %s for %s, check %+v, receipt %v, error %v", row["query"], row["watch_id"], exp, receipt, err)
+			}
+			preview := mapFromAny(parseJSONValue(stringMapValue(row, "preview_json")))
+			if intFromAny(preview["rows"]) != 1 || row["actions"] != `["data.update"]` || receipt["answer_status"] != gjagent.StatusNeedsApproval {
+				t.Fatalf("expected one pending update: %v %v", preview, receipt)
+			}
+			if got := stringMapValue(row, "run_id"); got != receipt["run_id"] {
+				t.Fatalf("proposal belongs to run %s, wanted %v", got, receipt["run_id"])
+			}
+			// A changed order must invalidate the proposal, even with the same status.
+			if _, err = db.Exec("UPDATE orders SET updated_at = '2026-01-01T00:00:00Z' WHERE id=1"); err != nil {
+				t.Fatal(err)
+			}
+			settled, err := s.decideApproval(ctx, a, "approve", stringMapValue(row, "hash"))
+			if err != nil || settled["status"] != approvalStatusFailed || settled["error"] != errTargetChanged.Error() || orderStatus(t, db, 1) != "open" || orderStatus(t, db, 2) != "held" || orderStatus(t, db, 3) != "held" || orderStatus(t, db, 4) != "closed" {
+				t.Fatalf("stale change was not refused %v %v", settled, err)
+			}
+			messages, err := s.threadMessages(ctx, stringMapValue(row, "thread_id"))
+			if err != nil || len(messages) == 0 {
+				t.Fatal("missing decision", err)
+			}
+			last := messages[len(messages)-1]
+			if last["run_id"] != "run_c_"+a || !strings.Contains(stringMapValue(last, "content"), errTargetChanged.Error()) {
+				t.Fatalf("expected stale receipt in original thread, got %v", last)
+			}
+			t.Log("held and refused stale change", row["query"])
+		})
 	}
 }

@@ -224,6 +224,7 @@ func (r leadRunner) Run(ctx context.Context, req gjagent.Request) (gjagent.Respo
 	// handed the turn is not conversation: the catalog detail of the tables a
 	// routine's watch reads, and the rows it fired on, are evidence its data
 	// agents start with instead of rediscovering.
+	var investigation investigationReads
 	delegate := func(ctx context.Context, d gjagent.DelegateRequest) (gjagent.Response, error) {
 		worker, err := r.workerFor(d)
 		if err != nil {
@@ -243,10 +244,19 @@ func (r leadRunner) Run(ctx context.Context, req gjagent.Request) (gjagent.Respo
 			ctx = context.WithValue(ctx, verifiedProposalKey{}, true)
 		}
 		ctx = context.WithValue(ctx, auditDelegateKey{}, d.Index)
-		return checkpointWorker(ctx, d, worker, gjagent.Request{
+		if d.Proposal || d.StatedChange {
+			ctx = context.WithValue(ctx, proofKey{}, investigation.proof())
+		} else if !r.conf.ReadOnly && r.conf.WriteApproval == gjagent.WriteApprovalRequired {
+			ctx = context.WithValue(ctx, proposalReadsKey{}, new(proposalProof))
+		}
+		resp, err := checkpointWorker(ctx, d, worker, gjagent.Request{
 			Operating: req.Operating.Worker(), Context: attached, Instruction: d.Question, Namespace: req.Namespace, Capabilities: req.Capabilities,
 			Observer: d.Observer, PrefetchCatalogIDs: req.PrefetchCatalogIDs, ObservedRows: req.ObservedRows,
 		})
+		if err == nil && resp.Status == gjagent.StatusAnswered && len(resp.Errors) == 0 {
+			investigation.answered(d.Index, workerReads(ctx).snapshot())
+		}
+		return resp, err
 	}
 	lead, err := gjagent.NewLead(r.conf, delegate, r.opts...)
 	if err != nil {
@@ -667,6 +677,9 @@ func (r *serviceAgentRuntime) ExecuteGraphQL(ctx context.Context, args map[strin
 	})
 	if err != nil {
 		return out, err
+	}
+	if reads := workerReads(ctx); reads != nil {
+		reads.record(ctx, r.service, args, out)
 	}
 	if reads := turnDocumentReads(ctx); reads != nil {
 		reads.record(args, out)

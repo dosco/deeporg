@@ -574,3 +574,35 @@ func exerciseFollowUpTakeover(t *testing.T, changed, live bool) {
 		t.Fatal(err, res)
 	}
 }
+
+func TestChatRecoversProposalEvidence(t *testing.T) {
+	s := newChatJournalService(t, filepath.Join(t.TempDir(), "installation.db"))
+	owner := s.ownerContext(t.Context(), "owner", "analyst", "")
+	row, err := s.createThread(owner, threadSpec{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := gjagent.Request{Instruction: "Which orders are open?"}
+	run, err := s.prepareThreadRunFor(owner, row, &req, threadRunOptions{Chat: &chatInput{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	calls := 0
+	runner := runnerFunc(func(ctx context.Context, req gjagent.Request) (gjagent.Response, error) {
+		calls++
+		workerReads(ctx).add(proposalRead{Scope: "orders", Fields: []string{"id", "status"}, Rows: []string{documentHash(1, "open")}})
+		return gjagent.Response{Status: gjagent.StatusAnswered, Answer: "One order."}, nil
+	})
+	for attempt := 0; attempt < 2; attempt++ {
+		j := s.chatJournal(run.journal.id)
+		j.token = run.journal.token
+		reads := new(proposalProof)
+		ctx := j.lane(context.WithValue(owner, proposalReadsKey{}, reads), "lead")
+		d := gjagent.DelegateRequest{Index: 1, Question: req.Instruction, ReadOnly: true}
+		resp, err := checkpointWorker(ctx, d, runner, req)
+		got := reads.snapshot()
+		if err != nil || resp.Status != gjagent.StatusAnswered || len(got) != 1 || len(got[0].Rows) != 1 || got[0].Rows[0] != documentHash(1, "open") || calls != 1 {
+			t.Fatalf("attempt %d, calls %d, reads %v: %v", attempt, calls, got, err)
+		}
+	}
+}

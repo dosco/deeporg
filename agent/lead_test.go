@@ -1118,8 +1118,8 @@ func TestUnattendedReplyThatStatesAChangeHasItSent(t *testing.T) {
 	if resp.Status != StatusNeedsApproval || resp.Approval == nil || resp.Approval.ID != "apr_1" {
 		t.Fatalf("reply = %s %+v, want the stated change held", resp.Status, resp.Approval)
 	}
-	if readOnly[lookup] || readOnly[change] {
-		t.Fatalf("read-only: look-up %v, stated change %v; want neither", readOnly[lookup], readOnly[change])
+	if !readOnly[lookup] || readOnly[change] {
+		t.Fatalf("read-only: look-up %v, stated change %v; only the lookup must be read-only", readOnly[lookup], readOnly[change])
 	}
 	for _, notice := range resp.Notices {
 		if notice.Kind == noticeStatedChangeNotHeld {
@@ -1183,7 +1183,7 @@ func TestEveryLeadStageIsToldTheLeadsInstructions(t *testing.T) {
 	}
 	const forEveryTurn = "The data agent sees no conversation, so every question must stand alone"
 	const forAConversation = "only after the user asked for or confirmed that change"
-	const forAnUnattendedTurn = "Only code can ask the data agent"
+	const forAnUnattendedTurn = "The code can only ask read-only questions"
 	for name, tc := range map[string]struct {
 		cfg      Config
 		req      Request

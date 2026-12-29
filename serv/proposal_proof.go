@@ -1,0 +1,203 @@
+package serv
+
+import (
+	"context"
+	"encoding/json"
+	"maps"
+	"slices"
+	"sync"
+
+	"github.com/dosco/graphjin/core/v4/queryshape"
+)
+
+// Only server-observed rows from answered questions in this lead turn
+// can justify a conditional change. Neither the model's summary nor the
+// proposal worker's own lookups and dry run can supply missing evidence.
+type proposalRead struct {
+	Scope  string
+	Fields []string
+	Rows   []string
+}
+type proposalProof struct {
+	mu    sync.Mutex
+	reads []proposalRead
+}
+
+// Parallel questions can finish in a different order after takeover.
+// Key the evidence by the lead's stable delegation index, not completion time.
+type investigationReads struct {
+	mu        sync.Mutex
+	questions map[int][]proposalRead
+}
+
+func (i *investigationReads) answered(index int, reads []proposalRead) {
+	if len(reads) == 0 {
+		return
+	}
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	if i.questions == nil {
+		i.questions = make(map[int][]proposalRead)
+	}
+	i.questions[index] = reads
+}
+func (i *investigationReads) proof() *proposalProof {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	p := new(proposalProof)
+	for _, index := range slices.Sorted(maps.Keys(i.questions)) {
+		p.add(i.questions[index]...)
+	}
+	return p
+}
+
+type proofKey struct{}
+type proposalReadsKey struct{}
+
+func proofFrom(ctx context.Context) *proposalProof {
+	p, _ := ctx.Value(proofKey{}).(*proposalProof)
+	return p
+}
+func workerReads(ctx context.Context) *proposalProof {
+	p, _ := ctx.Value(proposalReadsKey{}).(*proposalProof)
+	return p
+}
+func (p *proposalProof) snapshot() []proposalRead {
+	if p == nil {
+		return nil
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return slices.Clone(p.reads)
+}
+func (p *proposalProof) add(reads ...proposalRead) {
+	if p == nil {
+		return
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for _, r := range reads {
+		if len(p.reads) >= 16 {
+			return
+		}
+		p.reads = append(p.reads, r)
+	}
+}
+
+func proposalScope(ctx context.Context, database, table, ns string) string {
+	owner, _ := artifactUserID(ctx)
+	scope := workspaceScope(ctx)
+	return documentHash(workAccountID(ctx), owner, runtimeRoleClass(ctx), scope.label, scope.version, database, table, ns)
+}
+
+func (p *proposalProof) record(ctx context.Context, s *graphjinService, args map[string]any, out any) {
+	query := stringArg(args, "query")
+	if query == "" || len(query) > 8192 {
+		return
+	}
+	shape, err := queryshape.Inspect(query)
+	if err != nil || shape.Operation != "query" {
+		return
+	}
+	var result struct {
+		Data       map[string]json.RawMessage
+		Errors     []any
+		Truncation any
+	}
+	raw, err := json.Marshal(out)
+	if err != nil || len(raw) > 1<<20 || json.Unmarshal(raw, &result) != nil || len(result.Errors) != 0 || result.Truncation != nil {
+		return
+	}
+	database := s.gj().DefaultDatabase()
+	if len(s.dbs()) > 1 {
+		vars, _ := json.Marshal(args["variables"])
+		plan, err := s.gj().ExplainQuery(query, vars, s.gj().RequestRole(ctx))
+		if err != nil || plan == nil || plan.MultiDatabase || len(plan.Errors) > 0 {
+			return
+		}
+		if plan.Database != "" {
+			database = plan.Database
+		}
+	}
+	for _, root := range shape.Roots {
+		if len(root.Fields) < 2 || len(root.Fields) > 32 {
+			continue
+		}
+		var rows []map[string]any
+		if json.Unmarshal(result.Data[root.Key], &rows) != nil {
+			var row map[string]any
+			if json.Unmarshal(result.Data[root.Key], &row) != nil {
+				continue
+			}
+			rows = []map[string]any{row}
+		}
+		if len(rows) == 0 || len(rows) > 500 {
+			continue
+		}
+		// A grouped query can return the actual key and state alongside
+		// count_id. Compare only the visible source columns, never a computed
+		// aggregate or its alias. Aggregate-only reads still prove no target.
+		meta, err := s.gj().GetTableSchemaFor(ctx, database, root.Name)
+		if err != nil || meta == nil || meta.Blocked {
+			continue
+		}
+		columns := make(map[string]bool, len(meta.Columns))
+		for _, col := range meta.Columns {
+			columns[col.Name] = true
+		}
+		fields := slices.DeleteFunc(root.Fields, func(f queryshape.Field) bool { return !columns[f.Name] })
+		if len(fields) < 2 {
+			continue
+		}
+		read := proposalRead{Scope: proposalScope(ctx, database, meta.Name, stringArg(args, "namespace"))}
+		for _, field := range fields {
+			read.Fields = append(read.Fields, field.Name)
+		}
+		for _, row := range rows {
+			projected := make(map[string]any, len(fields))
+			for _, field := range fields {
+				if v, ok := row[field.Key]; ok {
+					projected[field.Name] = v
+				}
+			}
+			if len(projected) == len(fields) {
+				read.Rows = append(read.Rows, documentHash(projected))
+			}
+		}
+		slices.Sort(read.Rows)
+		if len(read.Rows) > 0 {
+			p.add(read)
+		}
+	}
+}
+
+func (p *proposalProof) supports(t *approvalTargets, row map[string]any) bool {
+outer:
+	for _, read := range p.reads {
+		if read.Scope != t.scope || len(read.Fields) <= len(t.keys) {
+			continue
+		}
+		for _, key := range t.keys {
+			if !slices.Contains(read.Fields, key) {
+				continue outer
+			}
+		}
+		for col := range t.changed {
+			if !slices.Contains(read.Fields, col) {
+				continue outer
+			}
+		}
+		projected := make(map[string]any, len(read.Fields))
+		for _, field := range read.Fields {
+			v, ok := row[field]
+			if !ok {
+				continue outer
+			}
+			projected[field] = v
+		}
+		if _, ok := slices.BinarySearch(read.Rows, documentHash(projected)); ok {
+			return true
+		}
+	}
+	return false
+}

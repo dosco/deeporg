@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 )
@@ -13,6 +14,10 @@ import (
 // The user approves or rejects it later, outside any agent run, and only the
 // exact query the proposal pinned can then run. Watches, tasks and other
 // GraphJin control-plane writes keep their own review flows and are not held.
+
+// ErrProposalEvidence cannot be fixed by retrying the mutation. Only a
+// new lead investigation can supply the missing observations.
+var ErrProposalEvidence = errors.New("the investigation did not verify every target record. Start a fresh investigation that reads the primary keys and current values before proposing this change")
 
 const (
 	// StatusNeedsApproval is a reply whose write is held for the user's approval.
@@ -270,6 +275,25 @@ func MutationTargetCountQuery(query string) (string, bool) {
 	return mutationTargetQuery(query, "count_id")
 }
 
+// MutationTargetReads uses the same predicate for the exact target count
+// and bounded before-images. Callers must compare the two before writing.
+func MutationTargetReads(query, key string, columns []string) (string, string, bool) {
+	if !validGraphQLName(key) || len(columns) == 0 {
+		return "", "", false
+	}
+	for _, col := range columns {
+		if !validGraphQLName(col) {
+			return "", "", false
+		}
+	}
+	count, ok := mutationTargetQuery(query, "count_"+key)
+	if !ok {
+		return "", "", false
+	}
+	rows, ok := mutationTargetQueryLimit(query, strings.Join(columns, " "), ", limit: 500")
+	return count, rows, ok
+}
+
 // WatchChangeTargetQuery is a query listing the watches a held watch change
 // targets, by the change's own where clause, so the person approving it sees
 // which watches it pauses, edits or deletes. ok is false for anything that is
@@ -282,6 +306,10 @@ func WatchChangeTargetQuery(query string) (string, bool) {
 }
 
 func mutationTargetQuery(query, selection string) (string, bool) {
+	return mutationTargetQueryLimit(query, selection, "")
+}
+
+func mutationTargetQueryLimit(query, selection, limit string) (string, bool) {
 	if !ContainsMutationOperation(query) {
 		return "", false
 	}
@@ -310,7 +338,7 @@ func mutationTargetQuery(query, selection string) (string, bool) {
 	if !ok {
 		return "", false
 	}
-	return "query" + mutationVariableDefinitions(query) + " { " + root + "(where: { " + where + " }) { " + selection + " } }", true
+	return "query" + mutationVariableDefinitions(query) + " { " + root + "(where: { " + where + " }" + limit + ") { " + selection + " } }", true
 }
 
 // mutationVariableDefinitions is the "($id: Int!)" part of a mutation's

@@ -482,5 +482,5 @@ func expectationExample(table string) string {
 	if table == "" {
 		table = "the_table"
 	}
-	return fmt.Sprintf(`{query: "query { %s(where: { ...the condition the change should bring about... }) { count_id } }", path: "%s.0.count_id", op: "increase", value: 1, within_hours: 24}`, table, table)
+	return fmt.Sprintf(`{query: "query { %s(where: { ...the condition the change should bring about... }) { count_id } }", path: "%s.0.count_id", op: "increase", value: 1, within_hours: <requested delay in hours>}`, table, table)
 }

@@ -207,7 +207,7 @@ func (r *leadRun) proposeStated(ctx context.Context, out ax.Value) *leadDelegati
 	index := r.asked
 	r.mu.Unlock()
 
-	d := r.runDelegate(ctx, DelegateRequest{Index: index, Question: request, Proposal: r.outcomeMiss})
+	d := r.runDelegate(ctx, DelegateRequest{Index: index, Question: request, Proposal: r.outcomeMiss, StatedChange: true})
 	r.mu.Lock()
 	r.delegations = append(r.delegations, d)
 	if d.err == nil {

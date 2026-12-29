@@ -217,7 +217,6 @@ func (s *graphjinService) submitDocument(ctx context.Context, ns string, c docum
 		return empty, err
 	}
 	raw, _ := json.Marshal(vars)
-	hash := approvalHash(query, string(raw), ns, owner, runtimeRoleClass(ctx))
 	lookup := func() (documentActionReceipt, bool, error) {
 		row, err := s.approvalRow(ctx, id)
 		if err != nil || row == nil {
@@ -226,6 +225,7 @@ func (s *graphjinService) submitDocument(ctx context.Context, ns string, c docum
 		if !s.workspaceRowAllowed(ctx, row) || stringMapValue(row, "owner_id") != owner || !core.SourceAccessStillCurrent(ctx) {
 			return empty, false, errDocumentAccess
 		}
+		hash := approvalHash(query, string(raw), ns, owner, runtimeRoleClass(ctx), approvalDigest(row))
 		if stringMapValue(row, "hash") != hash {
 			return empty, false, errDocumentConflict
 		}
