@@ -14,6 +14,7 @@ import (
 )
 
 type documentCommand struct {
+	Replay      *documentReplayRequest       `json:"replay,omitempty"`
 	Maintenance *gjagent.DocumentMaintenance `json:"maintenance,omitempty"`
 	Label       string                       `json:"label,omitempty"`
 	ApprovalID  string                       `json:"approval_id,omitempty"`
@@ -41,7 +42,7 @@ type documentCommand struct {
 }
 
 func (s *graphjinService) documentCommand(ctx context.Context, ns string, c documentCommand) (any, error) {
-	if (c.Maintenance != nil) != (c.Action == "maintenance") || (c.ApprovalID != "") != (c.Action == "proposal") {
+	if (c.Replay != nil) != (c.Action == "replay") || (c.Maintenance != nil) != (c.Action == "maintenance") || (c.ApprovalID != "") != (c.Action == "proposal") {
 		return nil, errDocumentAccess
 	}
 	if c.Label != "" && (c.Action != "capture" || len(c.Label) > 160 || strings.TrimSpace(c.Label) == "") {
@@ -106,6 +107,8 @@ func (s *graphjinService) documentCommand(ctx context.Context, ns string, c docu
 		}
 	}
 	switch c.Action {
+	case "replay":
+		return s.replayDocument(ctx, ns, v, c)
 	case "maintenance":
 		return s.setDocumentMaintenance(ctx, ns, v, c)
 	case "proposal":
@@ -272,7 +275,7 @@ func (s1 *HttpService) AgentDocuments(ah auth.HandlerFunc, ns *string) http.Hand
 				fail(400, "Invalid document request")
 				return
 			}
-			if (cmd.Action == "cursor" || cmd.Action == "collaborate" || cmd.Action == "submit" || cmd.Action == "rolling" || cmd.Action == "maintenance" || cmd.Action == "restore" || cmd.Action == "edit" || cmd.Sharing != nil) && !consoleSameOrigin(r) {
+			if (cmd.Action == "replay" || cmd.Action == "cursor" || cmd.Action == "collaborate" || cmd.Action == "submit" || cmd.Action == "rolling" || cmd.Action == "maintenance" || cmd.Action == "restore" || cmd.Action == "edit" || cmd.Sharing != nil) && !consoleSameOrigin(r) {
 				fail(403, errDocumentAccess.Error())
 				return
 			}

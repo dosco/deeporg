@@ -47,18 +47,27 @@ func (cfg watchAgentConfig) deliveryKind() string {
 	return "agent"
 }
 
+func (s *graphjinService) canScheduleReport(ctx context.Context) bool {
+	return s.documentAllowed(ctx, systemActionInsert) && s.nativeSystemRootAccess(ctx, watchesRootTable, systemActionInsert) && !isAgentCaller(ctx) && runOriginFrom(ctx).RunAsID == ""
+}
+
 func (s *graphjinService) scheduledDocument(ctx context.Context, report scheduledDocumentReport) (documentView, error) {
-	if !s.documentAllowed(ctx, systemActionInsert) || !s.nativeSystemRootAccess(ctx, watchesRootTable, systemActionInsert) || isAgentCaller(ctx) || runOriginFrom(ctx).RunAsID != "" {
+	if !s.canScheduleReport(ctx) {
 		return documentView{}, errDocumentAccess
 	}
 	v, err := s.loadDocument(ctx, s.reviewNamespace(ctx), report.DocumentRef)
-	if err != nil || v.Access.Role != docOwner || v.Head != report.Revision && !report.edits() || !v.allowsRefresh(true) {
+	if err != nil {
 		return documentView{}, errDocumentAccess
 	}
-	if report.edits() {
-		if _, err := s.maintenanceHead(ctx, report, v); err != nil {
-			return documentView{}, err
-		}
+	if _, err = s.scheduleHead(ctx, report, v); err != nil {
+		return documentView{}, err
+	}
+	return s.openCapture(ctx, v, report.Capture)
+}
+
+func (s *graphjinService) scheduleHead(ctx context.Context, report scheduledDocumentReport, v documentView) (documentView, error) {
+	if v.Access.Role != docOwner || v.Head != report.Revision && !report.edits() || !v.allowsRefresh(true) {
+		return documentView{}, errDocumentAccess
 	}
 	if report.Rule != nil && !report.Rule.valid(v.Document) {
 		return documentView{}, errDocumentAccess
@@ -74,7 +83,10 @@ func (s *graphjinService) scheduledDocument(ctx context.Context, report schedule
 			}
 		}
 	}
-	return s.openCapture(ctx, v, report.Capture)
+	if report.edits() {
+		return s.maintenanceHead(ctx, report, v)
+	}
+	return v, nil
 }
 
 type documentReportRunner struct {

@@ -2,7 +2,7 @@ import React from "react";
 import { requestDocument } from "../services/agent";
 import { Button } from "@/components/ui/button";
 
-function describe(change) {
+export function describe(change) {
   if (change.kind === "metric") {
     if (change.errors) return "No numeric comparison available";
     const sign = change.changed && !change.delta.startsWith("-") ? "+" : "";

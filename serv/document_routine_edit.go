@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"maps"
 	"strings"
 	"time"
 
@@ -133,74 +134,107 @@ func comparisonLine(c documentChange, before, after documentView) string {
 	return line
 }
 
+// Scheduled work and historical previews share the same numeric edits,
+// formula checks, policy and optional note author. A plan cannot persist itself.
+type reportUpdatePlan struct {
+	draft          gjagent.WorkDocument
+	notes          []gjagent.DocumentBlock
+	sheets         map[string]gjagent.SheetResult
+	usage          any
+	status, reason string
+}
+
 func (r documentReportRunner) draftUpdates(ctx context.Context, head, before, after documentView) (gjagent.WorkDocument, any) {
-	var empty gjagent.WorkDocument
-	review := after.Snapshot.Review
-	c := review.Change
+	p := r.planUpdates(ctx, head, before, after, true)
+	after.Snapshot.Review.NoteStatus = p.status
+	return p.draft, p.usage
+}
+
+func (r documentReportRunner) planUpdates(ctx context.Context, head, before, after documentView, author bool) reportUpdatePlan {
+	p := reportUpdatePlan{status: "failed", reason: "invalid_value"}
+	c := after.Snapshot.Review.Change
 	if c.Errors || c.Partial || c.Delta == "" {
-		return empty, nil
+		return p
 	}
 	edits, ok := r.report.cellEdits(c)
 	if !ok {
-		return empty, nil
+		return p
 	}
 	patch := gjagent.DocumentPatch{Sheets: edits}
-	var notes []gjagent.DocumentBlock
 	for _, target := range r.report.targets() {
 		if target.Cell != "" {
 			continue
 		}
 		for _, b := range head.Document.Blocks {
 			if b.ID == target.Block {
-				notes = append(notes, b)
+				p.notes = append(p.notes, b)
 				break
 			}
 		}
 	}
-	var usage any
 	changed := false
+	p.reason = "calculation"
+	if len(edits) > 0 {
+		p.sheets = make(map[string]gjagent.SheetResult, len(edits))
+	}
 	for _, e := range edits {
+		if ctx.Err() != nil {
+			return p
+		}
 		b, _ := reportBlock(head.Document, e.ID)
 		for addr, val := range e.Cells {
 			if b.Sheet.Cells[addr] != val {
 				changed = true
 			}
 		}
+		// Verify every destination before spending the owner's model budget.
+		sheet := *b.Sheet
+		sheet.Cells = maps.Clone(sheet.Cells)
+		maps.Copy(sheet.Cells, e.Cells)
+		result, err := sheet.Calculate(after.Snapshot.Results[b.Source].Rows)
+		if err != nil || len(result.Errors) != 0 {
+			return p
+		}
+		p.sheets[e.ID] = result
 	}
-	if len(notes) > 0 {
-		patch.Put, usage = r.draftNotes(ctx, head, before, after, notes)
-		if len(patch.Put) != len(notes) {
-			return empty, usage
+	if len(p.notes) > 0 && author {
+		p.reason = "draft_failed"
+		patch.Put, p.usage = r.draftNotes(ctx, head, before, after, p.notes)
+		if len(patch.Put) != len(p.notes) {
+			return p
 		}
 		line := comparisonLine(c, before, after)
 		for i, b := range patch.Put {
 			patch.Put[i].Text = strings.TrimSpace(b.Text) + "\n\n" + line
-			if patch.Put[i].Text != notes[i].Text {
+			if patch.Put[i].Text != p.notes[i].Text {
 				changed = true
 			}
 		}
 	}
+	p.reason = ""
+	preview := !author && len(p.notes) > 0
 	if !changed {
-		review.NoteStatus = "unchanged"
-		return empty, usage
+		p.status = "unchanged"
+		if preview {
+			p.status = "preview"
+		}
+		return p
 	}
 	d, err := head.Document.Apply(patch, nil)
 	if err != nil || !r.report.withinTargets(head.Document, d, &c) || head.maintenance.CheckEdit(head.Document, d) != nil {
-		return empty, usage
+		p.reason = "invalid_edit"
+		return p
 	}
-	// Evaluate only the touched sheets against this run's frozen rows.
-	for _, e := range edits {
-		b, _ := reportBlock(d, e.ID)
-		result, err := b.Sheet.Calculate(after.Snapshot.Results[b.Source].Rows)
-		if err != nil || len(result.Errors) != 0 {
-			return empty, usage
-		}
+	if preview {
+		p.status = "preview"
+		return p
 	}
-	review.NoteStatus = "saved"
+	p.draft = d
+	p.status = "saved"
 	if head.maintenance.Edits == "review" {
-		review.NoteStatus = "review"
+		p.status = "review"
 	}
-	return d, usage
+	return p
 }
 
 type routineEditBinding struct {

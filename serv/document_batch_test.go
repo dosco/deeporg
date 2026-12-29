@@ -157,6 +157,13 @@ func TestScheduledDocumentBatchScope(t *testing.T) {
 }
 
 func TestLiveDocumentBatch(t *testing.T) {
+	liveMaintenanceMatrix(t, func(t *testing.T, f *shareFixture, ctx context.Context) {
+		_, r := scheduledBatchFixture(t, f, ctx, "review")
+		workspaceRun(t, ctx, f.svc, r, "review", true)
+	})
+}
+
+func liveMaintenanceMatrix(t *testing.T, run func(*testing.T, *shareFixture, context.Context)) {
 	if os.Getenv("GJ_DOCUMENT_LIVE") != "1" {
 		t.Skip("run scripts/agent-document-eval.sh")
 	}
@@ -172,8 +179,7 @@ func TestLiveDocumentBatch(t *testing.T) {
 				cfg.DocumentAuthor, cfg.Provider, cfg.Model, cfg.APIKeyEnv, cfg.TimeoutSeconds = author, "openai", os.Getenv("GJ_DOCUMENT_MODEL"), "OPENAI_API_KEY", 120
 				cfg.Selection = gjagent.SelectionConfig{Documents: jev, Provider: "typesafe", Model: os.Getenv("GJ_DOCUMENT_SELECTOR"), APIKeyEnv: "TYPESAFE_API_KEY"}
 				f.svc.conf().Agent = cfg
-				_, r := scheduledBatchFixture(t, f, ctx, "review")
-				workspaceRun(t, ctx, f.svc, r, "review", true)
+				run(t, f, ctx)
 			})
 		}
 	}
