@@ -62,7 +62,7 @@ type metricConsensus struct {
 // even when the identity provider uses a team named "organization".
 func organizationScope(ctx context.Context, ns string) string {
 	account := workAccountID(ctx)
-	return reviewKey("organization", account, ns, "metrics")
+	return labelStorageKey(ctx, reviewKey("organization", account, ns, "metrics"))
 }
 
 type consensusItem struct {

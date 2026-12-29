@@ -93,8 +93,13 @@ func (h artifactControlPlane) upsertFeedback(ctx context.Context, root core.Mana
 	}
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 	accountID := workAccountID(ctx)
+	label, scopeErr := activeLabel(ctx)
+	if scopeErr != nil {
+		return nil, scopeErr
+	}
 	input := map[string]any{
-		"id": id, "name": messageID, "kind": artifactKindFeedback, "path": "", "source": "database",
+		"label_scope": label.key,
+		"id":          id, "name": messageID, "kind": artifactKindFeedback, "path": "", "source": "database",
 		"visibility": "user", "read_only": false, "account_id": accountID, "owner_id": actorID,
 		"content": correction, "content_json": string(contentJSON), "metadata_json": nil,
 		"content_hash": hashString(string(contentJSON)), "status": "approved", "target_ref": messageID,
@@ -217,7 +222,7 @@ func (s *graphjinService) listFeedback(ctx context.Context) ([]map[string]any, e
 	}
 	admin := s.identityRoleIsAdmin(ctx)
 	accountID := workAccountID(ctx)
-	query := s.storeQuery("artifacts", artifactStoreFields).Where(gql.Eq("kind", "feedback"))
+	query := s.storeQuery("artifacts", artifactStoreFields).Where(visibleLabelRows(ctx), gql.Eq("kind", "feedback"))
 	if !admin {
 		query = query.Where(workOwnerScope(ctx, ownerID))
 	}

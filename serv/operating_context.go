@@ -252,6 +252,13 @@ func (s *graphjinService) ensureOperating(ctx context.Context, req *gjagent.Requ
 		return err
 	}
 	req.Operating = layers.resolve(s.operatingNow())
+	if s.canReadDefinitions(ctx) {
+		rev, e := s.definitionRevision(ctx, req.Operating.LabelKey)
+		if e != nil {
+			return e
+		}
+		req.Operating.Revisions["definitions"] = rev
+	}
 	return nil
 }
 

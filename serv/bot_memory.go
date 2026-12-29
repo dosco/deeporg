@@ -17,8 +17,8 @@ const botMemoryTable = "bot_memories"
 type botMemoryKey struct{}
 
 type botMemoryScope struct {
-	db                                *sql.DB
-	kind, schema, account, owner, bot string
+	db                                       *sql.DB
+	kind, schema, account, owner, bot, label string
 }
 
 func (s *graphjinService) botMemoryScope(ctx context.Context, bot, action string) (botMemoryScope, error) {
@@ -37,7 +37,11 @@ func (s *graphjinService) botMemoryScope(ctx context.Context, bot, action string
 		return botMemoryScope{}, err
 	}
 	schema := s.conf().Core.EffectiveArtifactsConfig().Schema
-	return botMemoryScope{db, kind, schema, workAccountID(ctx), owner, bot}, nil
+	t, err := activeLabel(ctx)
+	if err != nil {
+		return botMemoryScope{}, err
+	}
+	return botMemoryScope{db, kind, schema, workAccountID(ctx), owner, bot, t.key}, nil
 }
 
 func (s *graphjinService) botMemories(ctx context.Context, bot string) ([]map[string]any, error) {
@@ -45,7 +49,7 @@ func (s *graphjinService) botMemories(ctx context.Context, bot string) ([]map[st
 	if err != nil {
 		return nil, err
 	}
-	rows, err := storeStatement(scope.kind, scope.schema, listBotMemories).Query(ctx, scope.db, scope.account, scope.owner, scope.bot)
+	rows, err := storeStatement(scope.kind, scope.schema, listBotMemories).Query(ctx, scope.db, scope.account, scope.owner, scope.bot, scope.label)
 	if err != nil {
 		return nil, err
 	}
@@ -84,13 +88,13 @@ func (s *graphjinService) saveBotMemory(ctx context.Context, bot, content string
 				return err
 			}
 			var count int
-			if err := storeStatement(scope.kind, scope.schema, countBotMemories).Row(ctx, tx, scope.account, scope.owner, scope.bot).Scan(&count); err != nil {
+			if err := storeStatement(scope.kind, scope.schema, countBotMemories).Row(ctx, tx, scope.account, scope.owner, scope.bot, scope.label).Scan(&count); err != nil {
 				return err
 			}
 			if count >= 100 {
 				return errors.New("remove an older bot memory before adding another")
 			}
-			_, err := storeStatement(scope.kind, scope.schema, insertBotMemory).Exec(ctx, tx, scope.account, scope.owner, scope.bot, doc.ID, content, storeNow())
+			_, err := storeStatement(scope.kind, scope.schema, insertBotMemory).Exec(ctx, tx, scope.account, scope.owner, scope.bot, scope.label, doc.ID, content, storeNow())
 			return err
 		})
 	})
@@ -106,6 +110,6 @@ func (s *graphjinService) forgetBotMemory(ctx context.Context, bot, id string) e
 		return err
 	}
 	_, err = s.internalStoreExec(ctx, scope.db, scope.kind, deleteBotMemory,
-		scope.account, scope.owner, scope.bot, id)
+		scope.account, scope.owner, scope.bot, scope.label, id)
 	return err
 }

@@ -336,7 +336,7 @@ func (s *graphjinService) scopeWorkspacePolicy(ctx context.Context, member works
 		scope.operatingLabel = sync.OnceValues(func() (labelTarget, error) { return d.operatingLabel(ctx, member, label) })
 	}
 	ctx = context.WithValue(ctx, workspacePolicyKey{}, scope)
-	if s.skillsEnabled() || s.profilesEnabled() {
+	if label != "" || s.skillsEnabled() || s.profilesEnabled() {
 		ctx = withPublicationScope(ctx, member, scope)
 	}
 	configVersion := s.conf().storeVersion

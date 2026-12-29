@@ -317,11 +317,11 @@ func (r *threadRun) execute(ctx context.Context, runner graphjinAgentRunner, req
 			// Existing owner-approved disclosure can include a display name.
 			// A description or a configured label layer also carries private facts,
 			// so even explicit summary releases require the same label.
-			if op.Label != nil && (op.Label.Description != "" || op.Revisions["label"] > 0 || op.Revisions["label_profile"] > 0) {
+			if op.Label != nil && (op.Revisions["definitions"] > 0 || op.Label.Description != "" || op.Revisions["label"] > 0 || op.Revisions["label_profile"] > 0) {
 				inputs.LabelKey = op.LabelKey
 			}
 			if op.Label != nil && inputs.Operating != nil {
-				inputs.Operating["access_label"] = map[string]any{"name": op.Label.Name, "revision": op.Revisions["label"], "profile_revision": op.Revisions["label_profile"]}
+				inputs.Operating["access_label"] = map[string]any{"name": op.Label.Name, "revision": op.Revisions["label"], "profile_revision": op.Revisions["label_profile"], "definitions_revision": op.Revisions["definitions"]}
 			}
 			if op.Organization != nil && inputs.Operating != nil {
 				inputs.Operating["organization"] = map[string]any{"name": op.Organization.Summary["name"], "revision": op.Revisions["organization"]}
@@ -338,7 +338,7 @@ func (r *threadRun) execute(ctx context.Context, runner graphjinAgentRunner, req
 	resp, err := gjagent.Checkpoint(agentCtx, "answer", nil, false, func() (gjagent.Response, error) { return runner.Run(agentCtx, req) })
 	if recorder != nil {
 		evidence, _ := resp.Evidence.(map[string]any)
-		if evidence["personal_metric"] != nil || evidence["team_metric"] != nil || evidence["metric_choices"] != nil || evidence["metric_suggestions"] != nil || resp.Review != nil || resp.Approval != nil || len(resp.Memories) > 0 || len(resp.Skills) > 0 || resp.Skill != "" {
+		if evidence["catalog_metric"] != nil || evidence["personal_metric"] != nil || evidence["team_metric"] != nil || evidence["metric_choices"] != nil || evidence["metric_suggestions"] != nil || resp.Review != nil || resp.Approval != nil || len(resp.Memories) > 0 || len(resp.Skills) > 0 || resp.Skill != "" {
 			recorder.mu.Lock()
 			recorder.audit.Inputs.Supplied = true
 			recorder.mu.Unlock()

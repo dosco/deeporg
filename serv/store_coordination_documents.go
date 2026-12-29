@@ -256,7 +256,7 @@ var privateSkillOwner = mustStoreRows(gql.Rows(colArtifacts).
 		gql.Match(colArtifacts.AccountID, "eq", gql.Param("v3")),
 	).
 	Select(colArtifacts.OwnerID, colArtifacts.Status, colArtifacts.Tier, colArtifacts.Revision,
-		colArtifacts.MetadataJSON, colArtifacts.TargetRef, colArtifacts.CatalogRevision))
+		colArtifacts.MetadataJSON, colArtifacts.TargetRef, colArtifacts.CatalogRevision, colArtifacts.LabelScope))
 
 var privateCurrentAdmin = mustStoreRows(gql.Rows(colWSMembers).
 	Where(

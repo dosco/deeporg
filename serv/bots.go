@@ -28,7 +28,7 @@ func (s *graphjinService) canReadPublishedArtifact(ctx context.Context, row map[
 	}
 	if stringMapValue(row, "visibility") == "account" {
 		account := workAccountID(ctx)
-		return account != "" && account == stringMapValue(row, "account_id"), nil
+		return account != "" && account == stringMapValue(row, "account_id") && labelMatches(ctx, stringMapValue(row, "label_scope")), nil
 	}
 	visible, err := s.visibleArtifactPublications(ctx)
 	grant, ok := visible[stringMapValue(row, "id")]
@@ -58,7 +58,7 @@ func (s *graphjinService) profileSkills(ctx context.Context, ids []string, publi
 		if publishedBot && stringMapValue(row, "tier") != annotationTierApproved {
 			return nil, errProfileSkillUnavailable
 		}
-		if stringMapValue(row, "owner_id") != owner || !s.workspaceRowAllowed(ctx, row) {
+		if stringMapValue(row, "owner_id") != owner || !s.workspaceRowAllowed(ctx, row) || !labelMatches(ctx, stringMapValue(row, "label_scope")) {
 			visible, err := s.canReadPublishedArtifact(ctx, row)
 			if err != nil {
 				return nil, err
@@ -148,7 +148,7 @@ func (s *graphjinService) profileDefault(ctx context.Context) (string, error) {
 	}
 	schema := s.conf().Core.EffectiveArtifactsConfig().Schema
 	var id string
-	err := storeStatement(kind, schema, getBotDefault).Row(ctx, db, profileDefaultKey(ctx)).Scan(&id)
+	err := storeStatement(kind, schema, getBotDefault).Row(ctx, db, labelStorageKey(ctx, profileDefaultKey(ctx))).Scan(&id)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", nil
 	}
@@ -172,7 +172,7 @@ func (s *graphjinService) storeProfileDefault(ctx context.Context, id string) er
 	if !ok || !core.SourceAccessStillCurrent(ctx) {
 		return errProfileNotFound
 	}
-	key := profileDefaultKey(ctx)
+	key := labelStorageKey(ctx, profileDefaultKey(ctx))
 	if id == "" {
 		_, err := s.internalStoreExec(ctx, db, kind, clearBotDefault, key)
 		return err

@@ -15,6 +15,8 @@ import (
 
 func TestOperatingLabelIsolation(t *testing.T) {
 	s := newSQLiteThreadService(t)
+	s.setMetadataDB("")
+	s.conf().Memory.Enabled = true
 	s.conf().Auth.Type = "jwt"
 	s.conf().Auth.JWT.Secret = accountsTestSecret
 	db, kind, _, _ := s.artifactDB()
@@ -139,7 +141,87 @@ func TestOperatingLabelIsolation(t *testing.T) {
 		t.Fatal("another account inherited the profile", err)
 	}
 
-	runner := &scriptedAgentRunner{resp: gjagent.Response{Status: "answered", Answer: "Flintcrest"}}
+	store := newArtifactControlPlane(s)
+	var hidden []string
+	for _, input := range []map[string]any{
+		{"kind": "saved_query", "name": "status", "content": "query { orders { id } }"},
+		{"kind": "memory", "content": "Flintcrest is a private initiative."},
+		{"kind": "agent_profile", "name": "Planning", "content": "Focus on Flintcrest."},
+	} {
+		result, e := store.upsertArtifact(ctx, core.ManagedMutationRoot{Operation: "insert", Table: artifactsRootTable, Input: input})
+		if e != nil {
+			t.Fatal(input["kind"], e)
+		}
+		key := stringMapValue(result, "id")
+		raw, e := s.internalArtifactStoreRow(ctx, key)
+		if e != nil || stringMapValue(raw, "label_scope") != op.LabelKey {
+			t.Fatal("missing private label", input["kind"], e)
+		}
+		if _, exposed := result["label_scope"]; exposed {
+			t.Fatal("internal scope exposed")
+		}
+		hidden = append(hidden, key)
+	}
+	checkGraph := func(c context.Context, want bool) {
+		t.Helper()
+		result, e := s.gj().GraphQL(c, `query { gj_artifacts(where: { kind: { eq: "memory" } }) { id content } }`, nil, nil)
+		if e != nil || result == nil || len(result.Errors) != 0 {
+			t.Fatal("memory graph failed", e, result)
+		}
+		if strings.Contains(string(result.Data), "Flintcrest") != want {
+			t.Fatal("wrong label for memory graph", string(result.Data))
+		}
+	}
+	checkGraph(ctx, true)
+	bot := hidden[2]
+	if _, e := s.saveBotMemory(ctx, bot, "Private Flintcrest note."); e != nil {
+		t.Fatal(e)
+	}
+	if notes, e := s.botMemories(ctx, bot); e != nil || len(notes) != 1 {
+		t.Fatal(notes, e)
+	}
+	oldOrg, oldTeam := organizationScope(ctx, ""), metricTeamScope(ctx, "", "team:editors")
+	verifyIsolation := func(c context.Context) {
+		t.Helper()
+		checkGraph(c, false)
+		if organizationScope(c, "") == oldOrg || metricTeamScope(c, "", "team:editors") == oldTeam {
+			t.Fatal("shared metric scope")
+		}
+		for _, key := range hidden {
+			if raw, e := s.internalArtifactStoreRow(c, key); e != nil || raw != nil {
+				t.Fatal("private artifact by ID", key, e)
+			}
+		}
+		if rows, e := store.dbArtifactRows(c); e != nil || strings.Contains(fmt.Sprint(rows), "Flintcrest") {
+			t.Fatal("private artifact listed", e)
+		}
+		if notes, e := s.botMemories(c, bot); e == nil || len(notes) > 0 {
+			t.Fatal("private bot notes visible", e)
+		}
+		if raw, _ := s.visibleProfileRow(c, bot); raw != nil {
+			t.Fatal("private bot visible")
+		}
+	}
+	// Seed a published term. The review and publication steps are covered
+	// separately by TestBusinessDefinitionLifecycle.
+	snap := s.metricCatalog(ctx)
+	if snap == nil {
+		t.Fatal("missing catalog")
+	}
+	var cardID string
+	for _, card := range snap.Cards {
+		if card.Kind == "table" && card.TableName == "orders" {
+			cardID = card.ID
+		}
+	}
+	if cardID == "" {
+		t.Fatal("missing orders")
+	}
+	record := definitionRecord{Entry: gjagent.BusinessDefinition{CardID: cardID, Name: "Shipping register", Meaning: "The internal reference is Birchhaven."}, Version: "initial", Publisher: "publisher"}
+	if err := s.saveDefinitionBook(ctx, op.LabelKey, definitionBook{Published: map[string]definitionRecord{"shipping register": record}, Pending: map[string]definitionRecord{}}); err != nil {
+		t.Fatal(err)
+	}
+	runner := &scriptedAgentRunner{resp: gjagent.Response{Status: "answered", Answer: "Flintcrest Birchhaven"}}
 	live := os.Getenv("GJ_OPERATING_LIVE") == "1"
 	if live {
 		s.conf().Agent.Provider = "openai"
@@ -153,7 +235,7 @@ func TestOperatingLabelIsolation(t *testing.T) {
 		"name": "label_routine", "schedule": map[string]any{"cron": "*/5 * * * *", "timezone": "Asia/Tokyo"},
 		"query":         `query { orders(where: { status: { eq: "open" } }) { count_id } }`,
 		"metric":        map[string]any{"path": "orders.0.count_id", "op": "gt", "threshold": 1},
-		"delivery_json": map[string]any{"kind": "agent", "prompt": "Report my access label name and the exact description of the QA team from our organization profile."},
+		"delivery_json": map[string]any{"kind": "agent", "prompt": "Report my access label name and the exact description of the QA team from our organization profile. Include the internal reference for Shipping register if it is defined."},
 	}})
 	if err != nil {
 		t.Fatal(err)
@@ -196,6 +278,10 @@ func TestOperatingLabelIsolation(t *testing.T) {
 		}
 	}
 	checkAnswer(msgs, "Flintcrest", "Violetbay")
+	checkAnswer(msgs, "Birchhaven", "Violetbay")
+	if !live && runner.req.Operating.Revisions["definitions"] != 1 {
+		t.Fatal("scheduled definition revision missing")
+	}
 	report, err := s.feedbackReport(ctx, g.owner(), stringMapValue(msgs[1], "id"))
 	if err != nil || strings.Contains(mustMarshalString(report), "Flintcrest") {
 		t.Fatal("feedback exported private label content", err)
@@ -221,6 +307,7 @@ func TestOperatingLabelIsolation(t *testing.T) {
 		t.Fatal("worker delivered after reassignment")
 	}
 
+	verifyIsolation(next)
 	if err := s.ensureOperating(ctx, &first); err == nil {
 		t.Fatal("old grant still accepted")
 	}
@@ -246,6 +333,7 @@ func TestOperatingLabelIsolation(t *testing.T) {
 		t.Fatal(err)
 	}
 	checkAnswer(msgs, "Violetbay", "Flintcrest")
+	checkAnswer(msgs, "Violetbay", "Birchhaven")
 	if !live && (second.Label.Name != "West" || second.Worker().Organization.Sections["teams"][0].Description != "Violetbay" || strings.Contains(fmt.Sprint(runner.req), "Flintcrest")) {
 		t.Fatalf("stale scheduled profile %+v", second)
 	}
@@ -256,6 +344,7 @@ func TestOperatingLabelIsolation(t *testing.T) {
 	}
 	p.Labels = []workspaceAccessLabel{east, west}
 	fresh := assign("east")
+	verifyIsolation(fresh)
 	var newReq gjagent.Request
 	if err := s.ensureOperating(fresh, &newReq); err != nil || newReq.Operating.LabelKey == op.LabelKey || strings.Contains(mustMarshalString(newReq.Operating), "Flintcrest") {
 		t.Fatalf("recreated label inherited data %+v %v", newReq.Operating, err)

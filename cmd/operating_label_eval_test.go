@@ -51,7 +51,7 @@ func labelEvalRequest(base, path, token string, body any) (map[string]any, error
 	method := "GET"
 	if body != nil {
 		method = "PATCH"
-		if path == "/accounts" {
+		if path == "/accounts" || strings.HasPrefix(path, "/agent/definitions") {
 			method = "POST"
 		}
 	}
@@ -84,7 +84,7 @@ func labelEvalRequest(base, path, token string, body any) (map[string]any, error
 
 // Both labels have identical source permissions. No difference in role or
 // catalog visibility can account for the different organization answers.
-func prepareLabelEval(base, secret, company string, members []labelEvalMember) error {
+func prepareLabelEval(base, secret, company string, members []labelEvalMember, reviewer *string) error {
 	sign := func(sub, role string) (string, error) {
 		return jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.MapClaims{"sub": sub, "role": role, "roles": []string{role}, "exp": time.Now().Add(time.Hour).Unix()}).SignedString([]byte(secret))
 	}
@@ -123,10 +123,36 @@ func prepareLabelEval(base, secret, company string, members []labelEvalMember) e
 		users = append(users, map[string]any{"user_id": person["user_id"], "role": "member", "label_id": m.id})
 		labels = append(labels, map[string]any{"id": m.id, "name": m.name, "description": m.marker, "role": "user", "sources": grants})
 	}
+	if reviewer != nil {
+		*reviewer, err = sign("definition-reviewer", "user")
+		if err != nil {
+			return err
+		}
+		person, err := labelEvalRequest(base, "/accounts", *reviewer, nil)
+		if err != nil {
+			return err
+		}
+		users = append(users, map[string]any{"user_id": person["user_id"], "role": "member", "label_id": members[0].id})
+	}
 	patch := map[string]any{"version": access["policy"].(map[string]any)["version"], "ceiling": map[string]any{"source_ceiling": grants, "label_roles": []string{"user"}}, "labels": labels, "memberships": users}
 	saved, err := labelEvalRequest(base, account+"/account-access", admin, patch)
 	if err != nil {
 		return err
+	}
+	if reviewer != nil {
+		var grants []map[string]any
+		for i, token := range []string{members[0].token, *reviewer, members[1].token} {
+			me, err := labelEvalRequest(base, "/accounts", token, nil)
+			if err != nil {
+				return err
+			}
+			id := me["accounts"].([]any)[0].(map[string]any)["membership_id"]
+			grants = append(grants, map[string]any{"team_id": "editors", "membership_id": id, "rights": map[string]bool{"review": i != 0, "publish": i != 0}})
+		}
+		saved, err = labelEvalRequest(base, account+"/account-access", admin, map[string]any{"version": saved["version"], "teams": []map[string]string{{"id": "editors", "name": "Editors"}}, "team_members": grants})
+		if err != nil {
+			return err
+		}
 	}
 	for _, m := range members {
 		path := account + "/agent/context?label_id=" + m.id
@@ -161,7 +187,7 @@ func TestLabelContextDemos(t *testing.T) {
 					t.Fatal(err)
 				}
 				members := []labelEvalMember{{"planning", "Planning", "Flintcrest", "CAD", "Larkspur Division", ""}, {"delivery", "Delivery", "Violetbay", "NZD", "Hawthorn Division", ""}}
-				env := evalEnvironment{Lead: mode == "lead", prepareAccount: func(base, secret string) error { return prepareLabelEval(base, secret, tc.company, members) }}
+				env := evalEnvironment{Lead: mode == "lead", prepareAccount: func(base, secret string) error { return prepareLabelEval(base, secret, tc.company, members, nil) }}
 				capture := &promptCapturingClient{}
 				env.ClientFactory = func(cfg gjagent.Config) (ax.AIClient, error) {
 					if !live {

@@ -6,6 +6,11 @@ import { afterEach, expect, it, vi } from "vitest";
 import { ConsoleProvider } from "../components/Layout/console-context";
 import CatalogExplorer from "./CatalogExplorer";
 
+const definitions = () => new Response(JSON.stringify({
+  label: "Finance", revision: 1, teams: {}, items: [
+    { version: "v1", state: "published", entry: { name: "Sensitive name", meaning: "Finance only", card_id: privateColumn.id }, actions: [] },
+  ],
+}));
 const privateColumn = { id: "column:ops:tickets.internal_margin", kind: "column", title: "Internal margin" };
 
 function page(client, id, accessRevision) {
@@ -30,6 +35,7 @@ it.each([
   const publicColumn = { id: "column:ops:tickets.status", kind: "column", title: "Ticket status" };
   const fetchMock = vi.fn()
     .mockResolvedValueOnce(new Response(JSON.stringify({ data: { items: [privateColumn, publicColumn] } })))
+    .mockResolvedValueOnce(definitions())
     .mockResolvedValueOnce(new Response(JSON.stringify({ data: { items: [publicColumn] } })));
   vi.stubGlobal("fetch", fetchMock);
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -37,13 +43,16 @@ it.each([
   fireEvent.click(await screen.findByRole("button", { name: /Internal margin/ }));
   expect(within(screen.getByRole("dialog")).getByText("Internal margin")).toBeInTheDocument();
 
+  expect(await screen.findByText("Finance only")).toBeInTheDocument();
   rerender(page(client, account, revision));
+  expect(screen.queryByText("Finance only")).not.toBeInTheDocument();
 
   expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   expect(screen.queryByText("Internal margin")).not.toBeInTheDocument();
   expect(await screen.findByRole("button", { name: /Ticket status/ })).toBeInTheDocument();
   expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
     "/api/v1/accounts/1/graphql",
+    "/api/v1/accounts/1/agent/definitions?card_id=" + encodeURIComponent(privateColumn.id),
     `/api/v1/accounts/${account}/graphql`,
   ]);
 });
@@ -51,6 +60,7 @@ it.each([
 it("hides cached details and counts when a catalog refresh is denied", async () => {
   vi.stubGlobal("fetch", vi.fn()
     .mockResolvedValueOnce(new Response(JSON.stringify({ data: { items: [privateColumn] } })))
+    .mockResolvedValueOnce(definitions())
     .mockResolvedValueOnce(new Response(JSON.stringify({ message: "Account not found" }), { status: 404 })));
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(page(client, "1", "access-one"));

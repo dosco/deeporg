@@ -8,7 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
-	"sync"
+
 	"time"
 
 	"github.com/dosco/graphjin/core/v4"
@@ -17,7 +17,7 @@ import (
 
 const artifactsRootTable = "gj_artifacts"
 
-const artifactStoreFields = `id name kind path source visibility read_only account_id owner_id content content_json metadata_json content_hash status target_ref tier catalog_revision task_id approved_by approved_at revision created_at updated_at`
+const artifactStoreFields = `id label_scope name kind path source visibility read_only account_id owner_id content content_json metadata_json content_hash status target_ref tier catalog_revision task_id approved_by approved_at revision created_at updated_at`
 
 const revisionStoreFields = `domain revision updated_at`
 
@@ -43,30 +43,10 @@ func (h artifactControlPlane) ManagedMutationTables() []string {
 	return []string{artifactsRootTable}
 }
 
-// Audience-specific publications are read from the store. Other artifact
-// queries can still use the existing NanoDB projection.
-func (h artifactControlPlane) NanoDBQueryFilter(ctx context.Context, _ string, _ []string) (func(core.NanoRow) bool, bool) {
-	s := h.service
-	ctx = restorePublicationScope(ctx)
-	visible, err := s.visibleArtifactPublications(ctx)
-	if err != nil || len(visible) != 0 {
-		return nil, false
-	}
-	if _, scoped := ctx.Value(workspaceContextKey{}).(workspaceMembership); s.workspaceDirectory == nil || !scoped {
-		return nil, true
-	}
-	// Shares that predate the approval workflow still appear in the
-	// projection. Verify their revisions before serving a possibly stale row.
-	loadLegacy := sync.OnceValue(func() map[string]int64 {
-		return s.legacyPublicationRevisions(ctx)
-	})
-	return func(row core.NanoRow) bool {
-		if !isPublishableArtifact(stringMapValue(row, "kind")) || stringMapValue(row, "visibility") != "account" {
-			return true
-		}
-		revision, ok := loadLegacy()[stringMapValue(row, "id")]
-		return ok && revision == int64MapValue(row, "revision")
-	}, true
+// Directory-backed accounts require a current label and publication check.
+// The shared NanoDB projection has no private label key.
+func (h artifactControlPlane) NanoDBQueryFilter(_ context.Context, _ string, _ []string) (func(core.NanoRow) bool, bool) {
+	return nil, h.service.workspaceDirectory == nil
 }
 
 func artifactColumns() []core.ManagedColumn {
@@ -184,7 +164,8 @@ func (h artifactControlPlane) dbArtifactRows(ctx context.Context) ([]map[string]
 		return nil, nil
 	}
 	admin := s.identityRoleIsAdmin(ctx)
-	query := s.storeQuery("artifacts", artifactStoreFields)
+	ctx = s.restoreLabelResolver(ctx)
+	query := s.storeQuery("artifacts", artifactStoreFields).Where(visibleLabelRows(ctx))
 	owner := gql.Eq("owner_id", userID)
 	shared := gql.Eq("visibility", "account")
 	if s.workspaceDirectory != nil {
@@ -235,7 +216,7 @@ func (h artifactControlPlane) dbArtifactRowsForProjection(ctx context.Context) (
 	if _, _, _, ok := s.artifactDB(); !ok {
 		return nil, nil
 	}
-	rows, err := s.internalStoreAllRows(ctx, s.storeQuery("artifacts", artifactStoreFields))
+	rows, err := s.internalStoreAllRows(ctx, s.storeQuery("artifacts", artifactStoreFields).Where(gql.Eq("label_scope", "")))
 	if err != nil {
 		return nil, err
 	}
@@ -327,7 +308,7 @@ func (h artifactControlPlane) upsertArtifact(ctx context.Context, root core.Mana
 		})
 		return nil, err
 	}
-	id := artifactID(ownerID, kind, name)
+	id := scopedArtifactID(ctx, ownerID, kind, name)
 	if admin {
 		id = stringInput(root.Input, "id", id)
 	}
@@ -358,8 +339,13 @@ func (h artifactControlPlane) upsertArtifact(ctx context.Context, root core.Mana
 			createdAt = now
 		}
 	}
+	label, scopeErr := activeLabel(ctx)
+	if scopeErr != nil {
+		return nil, scopeErr
+	}
 	input := map[string]any{
-		"id": id, "name": name, "kind": kind, "path": "", "source": "database", "visibility": "user", "read_only": false,
+		"label_scope": label.key,
+		"id":          id, "name": name, "kind": kind, "path": "", "source": "database", "visibility": "user", "read_only": false,
 		"account_id": accountID, "owner_id": ownerID, "content": content, "content_json": nullableJSONString(contentJSON),
 		"metadata_json": nullableJSONString(metadataJSON), "content_hash": contentHash, "status": status,
 		"revision": revision, "created_at": createdAt, "updated_at": now,
@@ -455,6 +441,18 @@ func (h artifactControlPlane) deleteArtifact(ctx context.Context, root core.Mana
 }
 
 func (s *graphjinService) internalArtifactStoreRow(ctx context.Context, id string) (map[string]any, error) {
+	row, err := s.rawArtifactRow(ctx, id)
+	if err != nil || row == nil {
+		return nil, err
+	}
+	if !labelMatches(ctx, stringMapValue(row, "label_scope")) {
+		return nil, nil
+	}
+	return row, nil
+}
+
+// Only authorized publication reads can bypass the original author's label.
+func (s *graphjinService) rawArtifactRow(ctx context.Context, id string) (map[string]any, error) {
 	rows, err := s.internalStoreRows(ctx, s.storeQuery("artifacts", artifactStoreFields).Where(gql.Eq("id", id)))
 	if err != nil || len(rows) == 0 {
 		return nil, err

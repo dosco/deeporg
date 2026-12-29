@@ -4,6 +4,20 @@ A run has one clock and a set of typed settings. DeepORG resolves them on
 the server after selecting the account. A memory, conversation, bot
 instruction or request attachment cannot change these settings.
 
+For a table or column, use [Business definitions](BUSINESS-DEFINITIONS.md)
+to publish a meaning, interpretation or verified calculation through
+team review. The lead, workers and scheduled runs use the same label
+boundary as the organization profile.
+
+New private artifacts, memories, bot notes, review requests and metric
+choices are scoped to the label in effect when they are written. Team
+reports also require a matching label and database plan. Explicitly
+published bots and skills remain available to their approved audiences.
+Older artifacts and conversations without a label key can remain visible
+under the previous account and ownership rules. Existing bot notes and
+metric choices in an unlabelled scope stay in that scope. Review legacy
+content before relying on a new label boundary.
+
 ## Configure a deployment
 
 1. In **Setup → Operating context**, an installation admin sets defaults

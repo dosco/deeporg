@@ -1,0 +1,124 @@
+# Business definitions in the catalog
+
+Use a business definition to explain a table or column to people who
+share an access label. A definition can also give a recurring question
+an exact calculation. The catalog keeps the definition and its revision.
+The database supplies the answer each time someone asks.
+
+## Publish a definition
+
+1. Set up an account team with review and publishing rights. The author
+   and a second person who can review and publish must have the same
+   access label and access to the relevant data. Separate people can
+   handle review and publication.
+2. In **Catalog**, open a table or column and select **Propose definition**.
+   Choose the review team and enter a name and meaning. You can describe
+   what one row represents, units and interpretation, link a related card,
+   and add a calculation.
+3. Choose **Send for review**. For a calculation the service runs a read
+   as the author. A proposal that fails this check cannot be saved.
+4. Another team member opens **Catalog → Review business definitions**.
+   **Calculate now** checks the current result under that person's access.
+   **Approve for publication** records the review. **Publish** makes that
+   exact version available to people on the label who can see the source.
+   The author cannot approve or publish their own proposal.
+5. Use **Suggest correction** to propose a replacement under the same
+   name and team. The previous version stays active until publication.
+   Authors can withdraw drafts, reviewers can reject them, and publishers
+   can retire live definitions.
+
+### Example
+
+For the subscriptions table, call a definition **Active recurring revenue**.
+Explain that each row represents one subscription and that past-due
+subscriptions are excluded. Enter the following calculation.
+
+```text
+sum mrr_cents on subscriptions where status = active
+```
+
+Ask “What is active recurring revenue?” to run the approved calculation.
+The answer identifies the definition and the query appears in the action
+trail. A breakdown by plan or a comparison over time still needs the
+agent to plan the relevant queries. A private chat can also have an
+explicitly selected personal or team calculation. Those choices retain
+their existing precedence.
+
+The calculation grammar accepts a single sum or count and optional
+equality filters. For example, `count orders where status = open` counts
+the primary key. The service binds the calculation to the catalog and
+checks the database aggregate. It rejects arbitrary query text, ambiguous
+tables, incompatible types and results that cannot establish one amount.
+Unit notes and reporting preferences cannot set the source currency or
+scale. Configure source measures in [Operating context](OPERATING-CONTEXT.md).
+A related card describes a connection. It grants no access or join rule.
+
+## What the agents receive
+
+Each run pins the label's revision. The lead and each worker independently
+match up to five published names in their own question. A catalog detail
+lookup can also supply up to five definitions for each requested card.
+The assistant treats the text as reference data. Proposals and reviewer
+identities stay out of the prompt. A scheduled run uses the owner's
+current context at the start of that run. A resumed run keeps its pinned
+revision and rechecks access. A new run sees subsequent edits.
+
+The service checks both ends of a related-card link and revalidates
+calculation columns. Losing access or changing an incompatible source
+can make a definition unavailable. The service also rechecks the author
+and reviewer before publication. Teams may span labels. Team rights
+alone cannot expose another label's proposal.
+
+## HTTP and storage
+
+Use `GET /api/v1/accounts/{account_id}/agent/definitions` to read the
+caller's eligible items, team choices and revision tokens. Use the
+`card_id` query parameter to select a visible table or column. For a
+change, POST to the same URL with that parameter and both revision tokens
+from the read. The following example uses illustrative IDs.
+
+```json
+{
+  "action": "propose",
+  "revision": 0,
+  "access_revision": "current-access-version",
+  "team": "team:operations",
+  "entry": {
+    "card_id": "catalog-card-id",
+    "name": "Open orders",
+    "meaning": "Orders still waiting to ship",
+    "grain": "One customer order",
+    "formula": "count orders where status = open"
+  }
+}
+```
+
+For subsequent actions send the item's `version` in place of `team` and
+`entry`. The response lists available actions. A conflict requires a
+fresh read. Checks return a preview without saving the value. The
+[agent API schema](../serv/agent.openapi.json) describes the request and
+response types.
+
+Definitions use the existing append-only operating context store. The
+scope includes the account and label creation event. Recreating a label
+starts a new scope. A label can hold up to 256 pending and published
+entries combined, with a 512 KiB limit per snapshot. Each change appends
+a snapshot, including the actor. Access is enforced by the service.
+Current limitations include one related card per definition and no
+automatic conversion of currencies or units.
+
+## Verification
+
+The demo suite provisions separate accounts with matching source permissions
+for two labels. An author and reviewer publish a definition. A reviewer on
+the other label tries the same actions. The test checks model requests,
+responses, and live database sums across SaaS, retail, coffee, corrugated
+packaging and PCB fabrication. Run with Docker available.
+
+```sh
+go test ./serv -run 'Test(BusinessDefinitionLifecycle|LabelReviewAndReportScopes|OperatingLabelIsolation)$' -count=1
+GJ_OPERATING_DEMOS=1 go test ./cmd -run '^TestBusinessDefinitionDemos$' -count=1 -timeout 30m
+GJ_OPERATING_LIVE=1 GJ_AGENT_PROVIDER=openai GJ_AGENT_MODEL=gpt-6-luna \
+  GJ_AGENT_API_KEY_ENV=OPENAI_API_KEY go test ./cmd -run '^TestBusinessDefinitionDemos$' -v -count=1 -timeout 30m
+GJ_OPERATING_LIVE=1 go test ./serv -run '^TestOperatingLabelIsolation$' -v -count=1
+```

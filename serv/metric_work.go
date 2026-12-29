@@ -171,7 +171,7 @@ func (s *graphjinService) workMetricRows(ctx context.Context, ns, id string) ([]
 		return nil, nil
 	}
 	account := workAccountID(ctx)
-	scope := workMetricScope(owner, account, ns)
+	scope := labelStorageKey(ctx, workMetricScope(owner, account, ns))
 	links, err := s.workMetrics(ctx, scope, id)
 	if errors.Is(err, errReviewAccess) {
 		return nil, nil
@@ -230,7 +230,7 @@ func (s *graphjinService) decideWorkMetric(ctx context.Context, ns string, cmd r
 	}
 	owner, _ := artifactUserID(ctx)
 	account := workAccountID(ctx)
-	scope := workMetricScope(owner, account, ns)
+	scope := labelStorageKey(ctx, workMetricScope(owner, account, ns))
 	m, err := s.workMetric(ctx, scope, cmd.ID)
 	if err != nil {
 		return nil, err

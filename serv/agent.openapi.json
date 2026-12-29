@@ -262,6 +262,100 @@
         },
         "type": "object"
       },
+      "AgentBusinessDefinition": {
+        "additionalProperties": false,
+        "description": "BusinessDefinition is a read-only projection of a published catalog entry.",
+        "properties": {
+          "card_id": {
+            "type": "string"
+          },
+          "formula": {
+            "type": "string"
+          },
+          "grain": {
+            "type": "string"
+          },
+          "interpretation": {
+            "type": "string"
+          },
+          "meaning": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "related_card": {
+            "type": "string"
+          },
+          "unit": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "AgentDefinitionCommand": {
+        "additionalProperties": false,
+        "properties": {
+          "access_revision": {
+            "type": "string"
+          },
+          "action": {
+            "enum": [
+              "propose",
+              "review",
+              "publish",
+              "reject",
+              "withdraw",
+              "retire",
+              "check"
+            ],
+            "type": "string"
+          },
+          "entry": {
+            "$ref": "#/components/schemas/AgentBusinessDefinition"
+          },
+          "revision": {
+            "type": "integer"
+          },
+          "team": {
+            "type": "string"
+          },
+          "version": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "AgentDefinitionView": {
+        "additionalProperties": false,
+        "properties": {
+          "access_revision": {
+            "type": "string"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/AgentdefinitionItem"
+            },
+            "type": "array"
+          },
+          "label": {
+            "type": "string"
+          },
+          "preview": {
+            "type": "string"
+          },
+          "revision": {
+            "type": "integer"
+          },
+          "teams": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object"
+          }
+        },
+        "type": "object"
+      },
       "AgentDeltaEvent": {
         "properties": {
           "reset": {
@@ -2077,6 +2171,30 @@
         },
         "type": "object"
       },
+      "AgentdefinitionItem": {
+        "additionalProperties": false,
+        "properties": {
+          "actions": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "entry": {
+            "$ref": "#/components/schemas/AgentBusinessDefinition"
+          },
+          "state": {
+            "type": "string"
+          },
+          "team": {
+            "type": "string"
+          },
+          "version": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
       "AgentmeasureBinding": {
         "additionalProperties": false,
         "properties": {
@@ -2579,6 +2697,143 @@
           }
         },
         "summary": "Update personal settings, account settings and organization profile",
+        "tags": [
+          "agent"
+        ]
+      },
+      "x-graphjin-feature": "operating_context"
+    },
+    "/api/v1/agent/definitions": {
+      "get": {
+        "operationId": "getBusinessDefinitions",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentDefinitionView"
+                }
+              }
+            },
+            "description": "Definitions"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "error": {
+                      "description": "What went wrong.",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Unavailable"
+          }
+        },
+        "summary": "Read published definitions and eligible proposals for the active label",
+        "tags": [
+          "agent"
+        ]
+      },
+      "parameters": [
+        {
+          "in": "query",
+          "name": "card_id",
+          "schema": {
+            "description": "Visible table or column ID. Required for edits.",
+            "type": "string"
+          }
+        }
+      ],
+      "post": {
+        "operationId": "changeBusinessDefinition",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AgentDefinitionCommand"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentDefinitionView"
+                }
+              }
+            },
+            "description": "Updated definitions"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "error": {
+                      "description": "What went wrong.",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Invalid definition"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "error": {
+                      "description": "What went wrong.",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Unavailable"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "error": {
+                      "description": "What went wrong.",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Reload before editing"
+          }
+        },
+        "summary": "Propose, review, publish or verify a catalog definition",
         "tags": [
           "agent"
         ]
