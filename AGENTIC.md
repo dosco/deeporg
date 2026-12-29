@@ -400,6 +400,7 @@ model's text, and the model never sees it:
 | Field | Meaning |
 | :--- | :--- |
 | `kind` | A suggested form: `value` (one row of measures), `bar` (one label against one measure, 2–30 rows), `line` (measures over one time column), or `table`. |
+| `label` | The path used to name bars. It must distinguish every row. A unique name takes precedence over other text and references. Ties fall back to a table. |
 | `columns` | Each field inside a row (`plan.name` for nested ones) with its database `type`, its `role` (`key`, `reference`, `measure`, `time`, `text`) and its `aggregate` (`count`, `sum`, …). |
 | `rows`, `row_count`, `truncated` | The rows themselves, at most 50, and how many the query returned. |
 
@@ -413,6 +414,21 @@ The console draws the hints under each answer: a ranked bar list for `bar`, a
 line with a hover and arrow-key readout for `line`, and a collapsed table for
 `table`. Every chart has a table view. A `value` hint draws nothing, since the
 answer already states the number.
+
+The optional column `unit` follows the schema field through aliases and
+simple sums, averages, minima and maxima. For example, `charge: fee_cents`
+keeps the original integer in `rows`. With a `currency_code` of EUR, the
+console shows 3250 as €32.50. A currency can also come from a field such
+as `fee_eur_cents`. The `_minor_units` and `_major_units` suffixes support
+currencies whose smallest unit differs from one hundredth. A chart needs
+one consistent currency. Counts keep their original scale and additional
+columns remain available in the table.
+
+For a single-currency installation, set `agent.display_currency` to an ISO
+4217 code. The SaaS Ops demo sets it to `USD`. This default only applies to
+explicitly scaled fields with no currency in the result. It never converts
+between currencies. For data in multiple currencies, leave the default unset
+and include the currency in the query. Unqualified cents stay in cents.
 
 ### Answer Feedback
 

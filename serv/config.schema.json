@@ -131,6 +131,11 @@
 					"description": "SeedLimit caps the initial query_catalog(search: instruction) seed rows.",
 					"default": 40
 				},
+				"display_currency": {
+					"type": "string",
+					"title": "Default Display Currency",
+					"description": "Optional ISO 4217 code for amounts without a currency in the query result"
+				},
 				"catalog_default_limit": {
 					"type": "integer",
 					"title": "Agent Catalog Default Limit",

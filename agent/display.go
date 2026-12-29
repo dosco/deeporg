@@ -1,10 +1,12 @@
 package agent
 
 import (
+	"fmt"
 	"regexp"
 	"strings"
 
 	"github.com/dosco/graphjin/core/v4"
+	"golang.org/x/text/currency"
 )
 
 // Display hints. A reply carries markdown and raw rows, and a GUI had to
@@ -23,7 +25,9 @@ type DisplayHint struct {
 	Root     string `json:"root"`
 	// Kind suggests a form: value (one number), bar (one label against one
 	// measure), line (measures over time) or table.
-	Kind    string          `json:"kind"`
+	Kind string `json:"kind"`
+	// Label is the path of the column that names each bar.
+	Label   string          `json:"label,omitempty"`
 	Columns []DisplayColumn `json:"columns"`
 	// Rows are the root's rows, at most maxDisplayRows; RowCount is how many
 	// the query returned.
@@ -38,6 +42,68 @@ type DisplayColumn struct {
 	Type      string `json:"type,omitempty"`
 	Role      string `json:"role"`
 	Aggregate string `json:"aggregate,omitempty"`
+	// Unit preserves the schema unit across aliases. "number" prevents a
+	// misleading alias from changing the scale of a plain measure.
+	Unit string `json:"unit,omitempty"`
+}
+
+// Treat a scale as a schema convention, not a guess from a value or a
+// business metric. A three-letter suffix on its own can also be an ordinary
+// word (e.g. "all"), so only read a code alongside an explicit unit.
+var moneySuffix = regexp.MustCompile(`(?:^|_)(?:([a-z]{3})_)?(cents|pence|minor_units|major_units)$`)
+
+func displayUnit(c core.ResultColumn) string {
+	source := strings.ToLower(c.SourceName)
+	if c.Role == "text" && (source == "currency" || source == "currency_code") {
+		return "currency_code"
+	}
+	if c.Role != "measure" {
+		return ""
+	}
+	switch c.Aggregate {
+	case "", "sum", "avg", "min", "max":
+		if parts := moneySuffix.FindStringSubmatch(source); parts != nil {
+			if _, err := currency.ParseISO(parts[1]); err == nil {
+				return parts[1] + "_" + parts[2]
+			}
+			return parts[2]
+		}
+	}
+	if moneySuffix.MatchString(strings.ToLower(c.Name)) {
+		return "number"
+	}
+	return ""
+}
+
+// An installation can declare the currency of unqualified amounts. A
+// returned currency (even one that is null or mixed) takes precedence.
+func applyDisplayCurrency(hints []DisplayHint, code string) {
+	if len(hints) == 0 || code == "" {
+		return
+	}
+	iso, err := currency.ParseISO(strings.TrimSpace(code))
+	if err != nil {
+		return
+	}
+	prefix := strings.ToLower(iso.String()) + "_"
+	for _, hint := range hints {
+		specified := false
+		for _, c := range hint.Columns {
+			if c.Unit == "currency_code" || c.Name == "currency" || c.Name == "currency_code" {
+				specified = true
+				break
+			}
+		}
+		if specified {
+			continue
+		}
+		for i, c := range hint.Columns {
+			switch c.Unit {
+			case "cents", "minor_units", "major_units":
+				hint.Columns[i].Unit = prefix + c.Unit
+			}
+		}
+	}
 }
 
 // executionColumns reads the columns a runtime attached to a result.
@@ -74,7 +140,7 @@ func RankedDisplay(columns []core.ResultColumn, root string, rows []map[string]a
 	}
 	hints := buildDisplayHints(columns, map[string]any{root: values})
 	for i := range hints {
-		hints[i].Kind = "table"
+		hints[i].Kind, hints[i].Label = "table", ""
 	}
 	return hints
 }
@@ -87,7 +153,7 @@ func buildDisplayHints(columns []core.ResultColumn, data map[string]any) []Displ
 			roots = append(roots, c.Root)
 		}
 		byRoot[c.Root] = append(byRoot[c.Root], DisplayColumn{
-			Name: strings.TrimPrefix(c.Path, c.Root+"."), Type: c.Type, Role: c.Role, Aggregate: c.Aggregate,
+			Name: strings.TrimPrefix(c.Path, c.Root+"."), Type: c.Type, Role: c.Role, Aggregate: c.Aggregate, Unit: displayUnit(c),
 		})
 	}
 	var out []DisplayHint
@@ -102,7 +168,7 @@ func buildDisplayHints(columns []core.ResultColumn, data map[string]any) []Displ
 		}
 		hint.Rows = rows
 		markTextTimes(hint.Columns, rows)
-		hint.Kind = displayKind(hint.Columns, hint.RowCount)
+		hint.Kind, hint.Label = hint.displayKind()
 		out = append(out, hint)
 	}
 	return out
@@ -162,27 +228,96 @@ func displayRows(value any) []any {
 	return nil
 }
 
-// displayKind picks a form from the columns' roles alone. Keys never decide
-// it: an id is not a label or a measure.
-func displayKind(columns []DisplayColumn, rows int) string {
-	var measures, times, labels int
-	for _, c := range columns {
+// Keys never decide the chart. Keep all columns and the query's order for
+// the table even when a chart can use a subset of the result.
+func (h DisplayHint) displayKind() (kind, label string) {
+	var measures, times int
+	var labels []DisplayColumn
+	for _, c := range h.Columns {
 		switch c.Role {
 		case "measure":
 			measures++
 		case "time":
 			times++
 		case "text", "reference":
-			labels++
+			if c.Unit == "currency_code" || c.Name == "currency" || c.Name == "currency_code" {
+				if !singleCurrency(c.Name, h.Rows) || h.Truncated {
+					return "table", ""
+				}
+				continue
+			}
+			labels = append(labels, c)
 		}
 	}
 	switch {
-	case rows == 1 && measures >= 1 && labels == 0 && times == 0:
-		return "value"
-	case rows > 1 && times == 1 && measures >= 1 && labels == 0:
-		return "line"
-	case rows >= 2 && rows <= 30 && labels == 1 && measures == 1 && times == 0:
-		return "bar"
+	case h.RowCount == 1 && measures >= 1 && len(labels) == 0 && times == 0:
+		return "value", ""
+	case h.RowCount > 1 && times == 1 && measures >= 1 && len(labels) == 0:
+		return "line", ""
+	case h.RowCount >= 2 && h.RowCount <= 30 && measures == 1 && times == 0:
+		if name := barLabel(labels, h.Rows); name != "" {
+			return "bar", name
+		}
 	}
-	return "table"
+	return "table", ""
+}
+
+// A single currency describes the measure. Different currencies cannot
+// share an axis, even if each row has a distinct name.
+func singleCurrency(path string, rows []any) bool {
+	var currency string
+	for _, row := range rows {
+		code, _ := rowValue(row, path).(string)
+		code = strings.ToUpper(strings.TrimSpace(code))
+		if len(code) != 3 || (currency != "" && code != currency) {
+			return false
+		}
+		currency = code
+	}
+	return currency != ""
+}
+
+// A plan, status or foreign key can accompany an account name. Prefer an
+// unambiguous name, then a unique text label, then a reference. Ties stay
+// tabular. Never group rows together or invent names for missing values.
+func barLabel(labels []DisplayColumn, rows []any) string {
+	var best string
+	var rank int
+	for _, c := range labels {
+		if !distinctLabels(c.Name, rows) {
+			continue
+		}
+		priority := 1
+		if c.Role == "text" {
+			priority = 2
+			field := strings.ToLower(c.Name[strings.LastIndexByte(c.Name, '.')+1:])
+			if field == "name" || strings.HasSuffix(field, "_name") {
+				priority = 3
+			}
+		}
+		switch {
+		case priority > rank:
+			best, rank = c.Name, priority
+		case priority == rank:
+			best = ""
+		}
+	}
+	return best
+}
+
+func distinctLabels(path string, rows []any) bool {
+	seen := make(map[string]bool, len(rows))
+	for _, row := range rows {
+		value := rowValue(row, path)
+		switch value.(type) {
+		case nil, map[string]any, []any:
+			return false
+		}
+		key := strings.TrimSpace(fmt.Sprint(value))
+		if key == "" || seen[key] {
+			return false
+		}
+		seen[key] = true
+	}
+	return len(seen) >= 2
 }

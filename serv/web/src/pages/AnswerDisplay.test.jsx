@@ -106,5 +106,105 @@ describe("answer displays", () => {
     expect(valueAt({ owner: { name: "Ana" } }, "owner.name")).toBe("Ana");
     expect(niceTicks(0, 12000)).toEqual([0, 5000, 10000, 15000]);
     expect(niceTicks(0, 300)).toEqual([0, 100, 200, 300]);
+    expect(niceTicks(0, 0.01, 4, 0.01)).toEqual([0, 0.01]);
   });
+});
+
+describe("money and chart selection", () => {
+  const hint = {
+    kind: "bar", root: "accounts", label: "account.name",
+    columns: [
+      { name: "plan", role: "text" },
+      { name: "account.name", role: "text" },
+      { name: "net_sales_cents", role: "measure" },
+    ],
+    rows: [
+      { plan: "Large", account: { name: "Alpha" }, net_sales_cents: 610000 },
+      { plan: "Large", account: { name: "Beta" }, net_sales_cents: "3250" },
+    ],
+  };
+
+  it("uses the selected label, preserves context in the table and never rewrites raw rows", async () => {
+    const user = userEvent.setup();
+    const columns = [...hint.columns, { name: "currency", role: "text" }];
+    const rows = hint.rows.map((row) => ({ ...row, currency: "USD" }));
+    render(<AnswerDisplays hints={[{ ...hint, columns, rows }]} />);
+    const bars = screen.getByRole("list", { name: /Net sales/ });
+    expect(within(bars).getByText("Alpha")).toBeTruthy();
+    expect(within(bars).getByText("$6,100")).toBeTruthy();
+    expect(within(bars).getByText("$32.50")).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Table" }));
+    expect(screen.getByRole("columnheader", { name: "Net sales" })).toBeTruthy();
+    expect(screen.getAllByText("Large")).toHaveLength(2);
+    expect(screen.getByText("$32.50")).toBeTruthy();
+    expect(rows[1].net_sales_cents).toBe("3250");
+  });
+
+  it("respects table hints, rejects stale labels, partial results and duplicate categories", () => {
+    for (const patch of [{ kind: "table" }, { label: "missing" }, { label: "plan" }, { label: undefined }, { truncated: true }]) {
+      expect(chartPlan({ ...hint, ...patch }).chart).toBe("");
+    }
+  });
+
+  it("only converts explicit units and never divides counts", async () => {
+    const columns = ["amount_pence", "total_eur_cents", "total_usd", "amount", "count_amount_cents"].map((name) => ({ name, role: "measure" }));
+    columns[1].unit = "eur_cents";
+    columns[2].unit = "usd_major_units";
+    columns.push({ name: "fees_cents", role: "measure", aggregate: "count" });
+    const row = { amount_pence: -2525, total_eur_cents: 3045, total_usd: 375, amount: 4545, count_amount_cents: 7, fees_cents: 12 };
+    render(<AnswerDisplays hints={[{ kind: "table", columns, rows: [row] }]} />);
+    await userEvent.setup().click(screen.getByRole("button", { name: /Show table/ }));
+    expect(screen.getAllByRole("cell").map((cell) => cell.textContent)).toEqual(["-£25.25", "€30.45", "$375", "4,545", "7", "12"]);
+  });
+
+  it("honors a shared currency and avoids comparing incompatible raw values", () => {
+    const columns = [...hint.columns, { name: "currency_code", role: "text" }];
+    const rows = hint.rows.map((row) => ({ ...row, currency_code: "EUR" }));
+    expect(chartPlan({ ...hint, columns, rows }).measure.currency).toBe("EUR");
+    const aliased = [...hint.columns, { name: "denomination", unit: "currency_code", role: "text" }];
+    expect(chartPlan({ ...hint, columns: aliased, rows: rows.map((r) => ({ ...r, denomination: "GBP" })) }).measure.currency).toBe("GBP");
+    for (const currency_code of ["USD", null, "?", "JPY"]) {
+      expect(chartPlan({ ...hint, columns, rows: [rows[0], { ...rows[1], currency_code }] }).chart).toBe("");
+    }
+  });
+
+  it("formats line axes and keyboard values in the same units, without mixing counts", () => {
+    const amount = { name: "sum_amount_cents", role: "measure", unit: "usd_cents", aggregate: "sum" };
+    const line = { ...lineHint, columns: [lineHint.columns[0], amount], rows: lineHint.rows.map((row) => ({ ...row, sum_amount_cents: 100 * row.sum_amount })) };
+    render(<AnswerDisplays hints={[line]} />);
+    const chart = screen.getByRole("img");
+    expect(within(chart).getByText("$200")).toBeTruthy();
+    fireEvent.keyDown(chart, { key: "ArrowRight" });
+    expect(screen.getByRole("status").textContent).toContain("$100");
+    expect(chartPlan({ ...line, columns: [...line.columns, lineHint.columns[1]] }).chart).toBe("");
+    expect(chartPlan({ ...line, rows: [line.rows[0], line.rows[0]] }).chart).toBe("");
+  });
+});
+
+it("retains schema units through query aliases and ignores deceptive suffixes", () => {
+  const columns = [{ name: "name", role: "text" }, { name: "monthly_amount", role: "measure", unit: "usd_cents" }];
+  const rows = [{ name: "First", monthly_amount: 610000 }, { name: "Second", monthly_amount: 520000 }];
+  render(<AnswerDisplays hints={[{ kind: "bar", root: "accounts", columns, rows }]} />);
+  expect(screen.getByText("$6,100")).toBeTruthy();
+  expect(screen.getByText("$5,200")).toBeTruthy();
+  const measure = { role: "measure", name: "amount_cents", unit: "number" };
+  const plan = chartPlan({ kind: "bar", columns: [columns[0], measure], rows: rows.map((r) => ({ name: r.name, amount_cents: 120 })) });
+  expect(plan.bars[0].value).toBe(120);
+  expect(plan.measure.currency).toBeUndefined();
+});
+
+it("keeps unknown cents unscaled and formats ISO currencies with their actual minor units", () => {
+  const columns = [{ name: "species", role: "text" }, { name: "fee", role: "measure", unit: "cents" }];
+  const rows = [{ species: "Oak", fee: 4850 }, { species: "Elm", fee: 6250 }];
+  const hint = { kind: "bar", label: "species", root: "nursery", columns, rows };
+  const raw = chartPlan(hint);
+  expect(raw.measure.currency).toBeUndefined();
+  expect(raw.caption).toMatch(/cents/);
+  expect(raw.bars[0].value).toBe(4850);
+  for (const [code, expected] of [["JPY", 4850], ["BHD", 4.85], ["CHF", 48.5]]) {
+    const result = chartPlan({ ...hint, columns: [columns[0], { ...columns[1], unit: "minor_units" }, { name: "currency", role: "text" }],
+      rows: rows.map((row) => ({ ...row, currency: code })) });
+    expect(result.measure.currency).toBe(code);
+    expect(result.bars[0].value).toBe(expected);
+  }
 });

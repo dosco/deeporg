@@ -123,6 +123,8 @@ type Config struct {
 	ReturnTrace    bool `mapstructure:"return_trace" jsonschema:"title=Return Agent Trace,default=false"`
 	// SeedLimit caps the initial query_catalog(search: instruction) seed rows.
 	SeedLimit int `mapstructure:"seed_limit" jsonschema:"title=Agent Seed Catalog Limit,default=40"`
+	// DisplayCurrency supplies the missing currency for explicitly scaled amounts only.
+	DisplayCurrency string `mapstructure:"display_currency" jsonschema:"title=Default Display Currency,description=Optional ISO 4217 code for amounts without a currency in the query result"`
 	// CatalogDefaultLimit is the default row limit for model-issued catalog queries.
 	CatalogDefaultLimit int             `mapstructure:"catalog_default_limit" jsonschema:"title=Agent Catalog Default Limit,default=20"`
 	Selection           SelectionConfig `mapstructure:"selection" json:"selection" jsonschema:"title=Agent Discovery Preparation"`
@@ -648,6 +650,7 @@ func (a *Agent) Run(ctx context.Context, req Request) (resp Response, err error)
 			// Every return path, early exits and a recovered panic included,
 			// leaves under the reply contract.
 			resp = settleReply(resp, replyFacts{})
+			applyDisplayCurrency(resp.Display, cfg.DisplayCurrency)
 		}
 		resp = attachSkillUsage(resp, usedSkills.snapshot())
 		if prepared != nil {

@@ -294,6 +294,10 @@
           },
           "type": {
             "type": "string"
+          },
+          "unit": {
+            "description": "Unit preserves the schema unit across aliases. \"number\" prevents a\nmisleading alias from changing the scale of a plain measure.",
+            "type": "string"
           }
         },
         "type": "object"
@@ -310,6 +314,10 @@
           },
           "kind": {
             "description": "Kind suggests a form: value (one number), bar (one label against one\nmeasure), line (measures over time) or table.",
+            "type": "string"
+          },
+          "label": {
+            "description": "Label is the path of the column that names each bar.",
             "type": "string"
           },
           "question": {

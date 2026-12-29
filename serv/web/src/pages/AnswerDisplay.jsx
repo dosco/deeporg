@@ -66,29 +66,36 @@ export function AnswerDisplay({ hint, labelled = false }) {
 // values don't fit the form it suggests (a negative bar, an unreadable time)
 // falls back to a table rather than drawing something misleading.
 export function chartPlan(hint) {
-  const columns = hint?.columns || [];
+  const columns = displayColumns(hint);
   const rows = hint?.rows || [];
   const measures = columns.filter((column) => column.role === "measure");
   const labels = columns.filter((column) => column.role === "text" || column.role === "reference");
   const time = columns.find((column) => column.role === "time");
   const table = { chart: "", caption: humanize(hint?.root || "result") };
 
-  if (hint?.kind === "bar" && labels.length === 1 && measures.length === 1) {
-    const label = labels[0];
+  const label = hint?.label ? labels.find((column) => column.name === hint.label) : labels.length === 1 ? labels[0] : null;
+  if (hint?.kind === "bar" && label && measures.length === 1 && rows.length >= 2 && rows.length <= 30 && !hint.truncated) {
     const measure = measures[0];
-    const bars = rows.map((row) => ({ label: textValue(valueAt(row, label.name)), value: numberValue(valueAt(row, measure.name)) }));
-    if (bars.some((bar) => bar.value == null || bar.value < 0)) {
+    if (rows.some((row) => valueAt(row, label.name) == null)) return table;
+    const bars = rows.map((row) => ({ label: textValue(valueAt(row, label.name)), value: measureValue(valueAt(row, measure.name), measure) }));
+    const names = bars.map((bar) => bar.label.trim());
+    if (names.includes("") || new Set(names).size !== rows.length || bars.some((bar) => bar.value == null || bar.value < 0)) {
       return table;
     }
-    return { chart: "bar", caption: `${columnTitle(measure)} by ${columnTitle(label).toLowerCase()}`, measure, bars, max: Math.max(...bars.map((bar) => bar.value)) };
+    const caption = measure.currency && label.name === "name"
+      ? columnTitle(measure)
+      : `${columnTitle(measure)} by ${columnTitle(label).toLowerCase()}`;
+    return { chart: "bar", caption, measure, bars, max: Math.max(...bars.map((bar) => bar.value)) };
   }
 
   if (hint?.kind === "line" && time && measures.length >= 1) {
-    const series = measures.slice(0, SERIES.length);
-    const points = rows
-      .map((row) => ({ x: timeValue(valueAt(row, time.name)), raw: valueAt(row, time.name), values: series.map((measure) => numberValue(valueAt(row, measure.name))) }))
-      .filter((point) => point.x != null);
-    if (points.length < 2 || points.some((point) => point.values.some((value) => value == null))) {
+    // A shared axis cannot represent different currencies or a mix of money and counts.
+    if (measures.length > SERIES.length || measures.some((measure) => measure.currency !== measures[0].currency || (!measure.currency && measure.unit !== measures[0].unit))) {
+      return table;
+    }
+    const series = measures;
+    const points = rows.map((row) => ({ x: timeValue(valueAt(row, time.name)), raw: valueAt(row, time.name), values: series.map((measure) => measureValue(valueAt(row, measure.name), measure)) }));
+    if (points.length < 2 || points.some((point) => point.x == null || point.values.some((value) => value == null)) || new Set(points.map((point) => point.x)).size !== points.length) {
       return table;
     }
     points.sort((a, b) => a.x - b.x);
@@ -100,14 +107,14 @@ export function chartPlan(hint) {
 function BarDisplay({ plan }) {
   const max = plan.max || 1;
   return (
-    <ol className="grid gap-1.5" aria-label={plan.caption}>
+    <ol className="grid grid-cols-[minmax(0,9rem)_minmax(0,1fr)_auto] gap-x-3 gap-y-1.5 sm:grid-cols-[minmax(0,14rem)_minmax(0,1fr)_auto]" aria-label={plan.caption}>
       {plan.bars.map((bar, index) => (
-        <li key={`${bar.label}-${index}`} className="grid grid-cols-[minmax(0,9rem)_minmax(0,1fr)_auto] items-center gap-3 text-sm sm:grid-cols-[minmax(0,14rem)_minmax(0,1fr)_auto]">
+        <li key={`${bar.label}-${index}`} className="col-span-full grid grid-cols-subgrid items-center text-sm">
           <span className="truncate" title={bar.label}>{bar.label}</span>
           <span className="flex min-w-0 items-center" aria-hidden="true">
             <span className="h-3.5 rounded-r-[4px]" style={{ width: `${Math.max((bar.value / max) * 100, bar.value > 0 ? 1 : 0)}%`, background: SERIES[0] }} />
           </span>
-          <span className="text-right text-xs tabular-nums text-muted-foreground">{formatNumber(bar.value)}</span>
+          <span className="text-right text-xs tabular-nums text-muted-foreground">{formatNumber(bar.value, plan.measure.currency)}</span>
         </li>
       ))}
     </ol>
@@ -124,7 +131,7 @@ function LineDisplay({ plan }) {
   const innerWidth = Math.max(width - MARGIN.left - MARGIN.right, 40);
   const innerHeight = LINE_HEIGHT - MARGIN.top - MARGIN.bottom;
   const values = points.flatMap((point) => point.values);
-  const ticks = niceTicks(Math.min(0, ...values), Math.max(...values));
+  const ticks = niceTicks(Math.min(0, ...values), Math.max(...values), 4, series[0].currency ? 10 ** -series[0].digits : 0);
   const yMin = ticks[0];
   const yMax = ticks[ticks.length - 1];
   const x0 = points[0].x;
@@ -185,7 +192,7 @@ function LineDisplay({ plan }) {
           {ticks.map((tick) => (
             <g key={tick}>
               <line x1={MARGIN.left} x2={MARGIN.left + innerWidth} y1={yAt(tick)} y2={yAt(tick)} stroke="var(--border)" strokeWidth="1" />
-              <text x={MARGIN.left - 8} y={yAt(tick)} dy="0.32em" textAnchor="end" className="fill-muted-foreground text-[0.6875rem] tabular-nums">{formatNumber(tick, compact)}</text>
+              <text x={MARGIN.left - 8} y={yAt(tick)} dy="0.32em" textAnchor="end" className="fill-muted-foreground text-[0.6875rem] tabular-nums">{formatNumber(tick, series[0].currency, compact)}</text>
             </g>
           ))}
           <text x={MARGIN.left} y={LINE_HEIGHT - 6} className="fill-muted-foreground text-[0.6875rem]">{formatDate(points[0].raw, dateOptions)}</text>
@@ -224,7 +231,7 @@ function LineDisplay({ plan }) {
               <span key={measure.name} className="flex items-center gap-1.5 tabular-nums">
                 {series.length > 1 && <span className="size-2 rounded-full" style={{ background: SERIES[index] }} aria-hidden="true" />}
                 {series.length > 1 && <span className="text-muted-foreground">{columnTitle(measure)}</span>}
-                <span className="font-medium">{formatNumber(point.values[index])}</span>
+                <span className="font-medium">{formatNumber(point.values[index], measure.currency)}</span>
               </span>
             ))}
           </div>
@@ -236,8 +243,8 @@ function LineDisplay({ plan }) {
 
 function DisplayTable({ hint }) {
   const [expanded, setExpanded] = React.useState(false);
-  const keys = hint.columns.filter((column) => column.role === "key");
-  const columns = keys.length === hint.columns.length ? hint.columns : hint.columns.filter((column) => column.role !== "key");
+  const all = displayColumns(hint);
+  const columns = all.every((column) => column.role === "key") ? all : all.filter((column) => column.role !== "key");
   const rows = expanded ? hint.rows : hint.rows.slice(0, TABLE_PREVIEW_ROWS);
   return (
     <div className="grid gap-1">
@@ -323,22 +330,66 @@ function textValue(value) {
   return typeof value === "object" ? JSON.stringify(value) : String(value);
 }
 
+// Only explicit units are safe to convert. Keep the source rows intact for
+// evidence and use the same units in bars, tooltips, axes and table cells.
+const MONEY_UNIT = /^(?:([a-z]{3})_)?(cents|pence|minor_units|major_units)$/;
+const currencies = new Set(Intl.supportedValuesOf?.("currency"));
+
+function parentPath(name) {
+  return name.slice(0, name.lastIndexOf(".") + 1);
+}
+
+function displayColumns(hint) {
+  const columns = hint?.columns || [];
+  const codes = columns.filter((c) => c.unit === "currency_code" || /(^|\.)currency(_code)?$/i.test(c.name));
+  return columns.map((column) => {
+    if (column.role !== "measure" || column.aggregate === "count" || (!column.unit && /(^|\.)count_/i.test(column.name))) return column;
+    const field = column.name.split(".").pop();
+    // Saved replies predating schema units can still use an explicit
+    // companion currency. Never infer money from a measure's magnitude.
+    const unit = column.unit ?? /(?:^|_)(cents|pence|minor_units|major_units)$/i.exec(field)?.[1].toLowerCase();
+    const match = MONEY_UNIT.exec(unit);
+    if (!match) return column;
+    const [, code, scale] = match;
+    const explicit = code?.toUpperCase() || (scale === "pence" ? "GBP" : undefined);
+    const siblings = codes.filter((c) => parentPath(c.name) === parentPath(column.name));
+    const values = new Set(siblings.flatMap((c) => hint.rows.map((row) => String(valueAt(row, c.name) ?? "").trim().toUpperCase())));
+    const currency = explicit ?? [...values][0];
+    const suffix = new RegExp(`(?:^|_)(?:${unit}|${scale})$`, "i");
+    const raw = { ...column, title: suffix.test(field) ? field : `${field} (${unit})` };
+    if (!currency && !siblings.length) return raw;
+    if (!currencies.has(currency) || (siblings.length && (values.size !== 1 || !values.has(currency) || hint.truncated))) {
+      return { ...raw, incompatible: true };
+    }
+    const digits = new Intl.NumberFormat(undefined, { style: "currency", currency }).resolvedOptions().maximumFractionDigits;
+    if ((scale === "cents" || scale === "pence") && digits !== 2) return { ...raw, incompatible: true };
+    const stem = field.replace(suffix, "") || "amount";
+    const title = /^[a-z]{2,3}$/.test(stem) ? stem.toUpperCase() : stem;
+    return { ...column, currency, divisor: scale === "major_units" ? 1 : 10 ** digits, digits, title };
+  });
+}
+
+function measureValue(value, column) {
+  const number = numberValue(value);
+  return number == null || column.incompatible ? null : number / (column.divisor || 1);
+}
+
 function cellText(value, column) {
   if (value == null) {
     return "";
   }
   if (column.role === "measure") {
-    const number = numberValue(value);
-    return number == null ? textValue(value) : formatNumber(number);
+    const number = measureValue(value, column);
+    return number == null ? textValue(value) : formatNumber(number, column.currency);
   }
   return textValue(value);
 }
 
-export function niceTicks(min, max, count = 4) {
+export function niceTicks(min, max, count = 4, minStep = 0) {
   if (min === max) {
     max = min + 1;
   }
-  const rough = (max - min) / count;
+  const rough = Math.max(minStep, (max - min) / count);
   const magnitude = 10 ** Math.floor(Math.log10(rough));
   const step = [1, 2, 2.5, 5, 10].map((factor) => factor * magnitude).find((candidate) => candidate >= rough) || rough;
   const ticks = [];
@@ -355,8 +406,10 @@ export function niceTicks(min, max, count = 4) {
   return ticks;
 }
 
-function formatNumber(value, compact = false) {
-  return new Intl.NumberFormat(undefined, compact ? { notation: "compact", maximumFractionDigits: 1 } : { maximumFractionDigits: 2 }).format(value);
+function formatNumber(value, currency, compact = false) {
+  const options = currency ? { style: "currency", currency, trailingZeroDisplay: "stripIfInteger" } : { maximumFractionDigits: 2 };
+  if (compact) Object.assign(options, { notation: "compact", minimumFractionDigits: 0, maximumFractionDigits: 1 });
+  return new Intl.NumberFormat(undefined, options).format(value);
 }
 
 function dateFormatOptions(points) {
@@ -381,9 +434,10 @@ function formatDate(raw, options) {
 }
 
 function columnTitle(column) {
-  const name = String(column?.name || "").split(".").pop();
-  if (column?.aggregate) {
-    const field = name.startsWith(`${column.aggregate}_`) ? name.slice(column.aggregate.length + 1) : name;
+  const name = column?.title || String(column?.name || "").split(".").pop();
+  const aggregate = column?.aggregate;
+  const field = aggregate && name.startsWith(`${aggregate}_`) ? name.slice(aggregate.length + 1) : name;
+  if (aggregate) {
     if (column.aggregate === "count") {
       return field && field !== "id" && field !== name ? `Count of ${humanize(field).toLowerCase()}` : "Count";
     }

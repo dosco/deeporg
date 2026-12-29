@@ -15,6 +15,9 @@ type ResultColumn struct {
 	// Root is the top-level field the column belongs to.
 	Root string `json:"root"`
 	Name string `json:"name"`
+	// SourceName is the schema column behind a direct field or simple
+	// aggregate, independent of aliases. Keep internal schema names off the wire.
+	SourceName string `json:"-"`
 	// Type is the database type, e.g. integer, text, timestamp with time zone.
 	Type string `json:"type,omitempty"`
 	// Role is key (the row's own id), reference (a foreign key), measure
@@ -53,10 +56,14 @@ func (r *Result) Columns() []ResultColumn {
 			info := ResultColumn{Path: joinPath(append(append([]string{}, path...), field.FieldName)), Root: root, Name: field.FieldName}
 			switch field.Type {
 			case qcode.FieldTypeCol:
+				info.SourceName = field.Col.Name
 				info.Type = field.Col.Type
 				info.Role = columnRole(field.Col.PrimaryKey, field.Col.FKeyTable != "", field.Col.Type)
 			case qcode.FieldTypeFunc:
 				info.Aggregate = strings.ToLower(field.Func.Name)
+				if len(field.Args) == 1 && field.Args[0].Type == qcode.ArgTypeCol && isAggregateName(info.Aggregate) {
+					info.SourceName = field.Args[0].Col.Name
+				}
 				info.Type = field.Func.Type
 				if info.Type == "" {
 					info.Type = field.Col.Type
