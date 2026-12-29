@@ -9,6 +9,8 @@ import { DataErrorState, LoadingState, PageHeader } from "@/components/ui";
 import { useConsole } from "@/components/Layout/console-context";
 import { errorText } from "@/services/graphql";
 import { changeRole, inviteTeammate, makePasswordLink, manageState, removePerson, removeRole, saveRole, saveTableAccess, setupDetails, waitForRestart, withdrawInvite } from "@/services/session";
+import { useLocation } from "@/app/router";
+import LeadExtensions from "./LeadExtensions";
 import SetupDatabase from "./SetupDatabase";
 import SetupModel from "./SetupModel";
 
@@ -20,7 +22,11 @@ const AdminSetup = () => {
   const { bootstrap } = useConsole();
   const queryClient = useQueryClient();
   const { canManage, storeBacked } = manageState(bootstrap);
-  const [editing, setEditing] = React.useState(""); // "" | database | model
+  const search = useLocation()?.search;
+  const [editing, setEditing] = React.useState(() => {
+    const params = new URLSearchParams(search);
+    return params.has("state") && (params.has("code") || params.has("error")) ? "extensions" : "";
+  });
   const details = useQuery({ queryKey: ["setup-details"], queryFn: setupDetails, enabled: canManage, staleTime: 0 });
 
   if (!canManage) {
@@ -39,6 +45,13 @@ const AdminSetup = () => {
     window.location.reload();
   }
 
+  if (editing === "extensions") {
+    return <div className="ui-stack max-w-3xl">
+      <Button variant="ghost" className="self-start" onClick={() => setEditing("")}>Back to Setup</Button>
+      <PageHeader title="Installation skills and connectors" description="These definitions apply across accounts. Choose whether the setup admin, each account admin or each user connects." />
+      <LeadExtensions setup />
+    </div>;
+  }
   if (editing === "database") {
     return <SetupDatabase embedded askName onDone={changed} onSkip={() => setEditing("")} />;
   }
@@ -58,6 +71,11 @@ const AdminSetup = () => {
     <div className="ui-stack max-w-3xl">
       <PageHeader title="Setup" description="What this server is connected to, and who can sign in to it." />
 
+      <section className="ui-panel">
+        <h2 className="font-display text-[1.375rem] leading-tight">Skills and connectors</h2>
+        <p className="my-2 text-sm text-muted-foreground">Choose what the lead and custom bots can use across accounts.</p>
+        <Button variant="secondary" onClick={() => setEditing("extensions")}>Manage extensions</Button>
+      </section>
       {storeBacked && (
         <section className="ui-panel" aria-labelledby="setup-data">
           <h2 id="setup-data" className="font-display text-[1.375rem] leading-tight">Your data</h2>

@@ -620,6 +620,44 @@ var InstallationSources = struct {
 	SealedSource: "sealed_source",
 }
 
+var LeadExtensions = struct {
+	gql.Table
+	ID            gql.Column[string]
+	Scope         gql.Column[string]
+	Definition    gql.Column[string]
+	NameKey       gql.Column[string]
+	Author        gql.Column[string]
+	ApprovedBy    gql.Column[string]
+	Version       gql.Column[string]
+	Status        gql.Column[string]
+	ReviewAccount gql.Column[string]
+}{
+	Table:         gql.Table{Name: "lead_extensions"},
+	ID:            "id",
+	Scope:         "scope",
+	Definition:    "definition",
+	NameKey:       "name_key",
+	Author:        "author",
+	ApprovedBy:    "approved_by",
+	Version:       "version",
+	Status:        "status",
+	ReviewAccount: "review_account",
+}
+
+var McpConnectorGrants = struct {
+	gql.Table
+	ConnectorID gql.Column[string]
+	Owner       gql.Column[string]
+	Revision    gql.Column[string]
+	Sealed      gql.Column[string]
+}{
+	Table:       gql.Table{Name: "mcp_connector_grants"},
+	ConnectorID: "connector_id",
+	Owner:       "owner",
+	Revision:    "revision",
+	Sealed:      "sealed",
+}
+
 var Messages = struct {
 	gql.Table
 	ID           gql.Column[string]

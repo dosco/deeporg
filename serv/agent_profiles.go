@@ -49,7 +49,7 @@ func (h artifactControlPlane) upsertAgentProfile(ctx context.Context, root core.
 	}
 	for field := range root.Input {
 		switch field {
-		case "kind", "name", "instructions", "content", "icon", "tier", "id", "runs_as", "goals", "skill_ids", "revision",
+		case "kind", "name", "instructions", "content", "icon", "tier", "id", "runs_as", "goals", "skill_ids", "extension_ids", "revision",
 			"description", "knowledge", "starters", "checks", "target_ref", "catalog_revision":
 		default:
 			return nil, fmt.Errorf("agent profile %s is not writable", field)
@@ -92,7 +92,7 @@ func (h artifactControlPlane) upsertAgentProfile(ctx context.Context, root core.
 		return nil, err
 	}
 	instructionsChanged := instructions != stringMapValue(existing, "content") ||
-		meta.Goals != previous.Goals || meta.Knowledge != previous.Knowledge || !slices.Equal(meta.SkillIDs, previous.SkillIDs)
+		meta.Goals != previous.Goals || meta.Knowledge != previous.Knowledge || !slices.Equal(meta.SkillIDs, previous.SkillIDs) || !slices.Equal(meta.ExtensionIDs, previous.ExtensionIDs)
 
 	// runs_as "service" makes the agent's routines run as the configured
 	// service identity. Only an admin sets it, and anyone else changing the
@@ -127,7 +127,7 @@ func (h artifactControlPlane) upsertAgentProfile(ctx context.Context, root core.
 		if tier, err = parseAnnotationTier(stringInput(root.Input, "tier", "")); err != nil {
 			return nil, err
 		}
-		if tier == annotationTierApproved && (s.workspaceDirectory != nil || !admin || len(meta.SkillIDs) != 0) {
+		if tier == annotationTierApproved && (s.workspaceDirectory != nil || !admin || len(meta.SkillIDs) != 0 || len(meta.ExtensionIDs) != 0) {
 			return nil, fmt.Errorf("publishing requires approval through Bots")
 		}
 	} else if changed {
@@ -290,7 +290,7 @@ func (s *graphjinService) botInstructions(ctx context.Context, row map[string]an
 	}
 	return &gjagent.ProfileInstructions{
 		Name: stringMapValue(row, "name"), Goals: meta.Goals, Knowledge: meta.Knowledge,
-		Instructions: stringMapValue(row, "content"), Skills: skills,
+		Instructions: stringMapValue(row, "content"), Skills: skills, ExtensionIDs: meta.ExtensionIDs,
 	}
 }
 
@@ -302,14 +302,15 @@ type botCheck struct {
 }
 
 type profileMetadata struct {
-	Description string     `json:"description,omitempty"`
-	Knowledge   string     `json:"knowledge,omitempty"`
-	Starters    []string   `json:"starters,omitempty"`
-	Checks      []botCheck `json:"checks,omitempty"`
-	Icon        string     `json:"icon,omitempty"`
-	RunsAs      string     `json:"runs_as,omitempty"`
-	Goals       string     `json:"goals,omitempty"`
-	SkillIDs    []string   `json:"skill_ids,omitempty"`
+	Description  string     `json:"description,omitempty"`
+	Knowledge    string     `json:"knowledge,omitempty"`
+	Starters     []string   `json:"starters,omitempty"`
+	Checks       []botCheck `json:"checks,omitempty"`
+	Icon         string     `json:"icon,omitempty"`
+	RunsAs       string     `json:"runs_as,omitempty"`
+	Goals        string     `json:"goals,omitempty"`
+	ExtensionIDs []string   `json:"extension_ids,omitempty"`
+	SkillIDs     []string   `json:"skill_ids,omitempty"`
 }
 
 func readProfileMetadata(row map[string]any) profileMetadata {
@@ -387,6 +388,10 @@ func (s1 *HttpService) apiV1AgentProfiles() http.Handler {
 		ctx := s.applyIdentityContext(r.Context())
 		if _, ok := artifactUserID(ctx); !ok {
 			writeJSONStatus(w, http.StatusUnauthorized, map[string]any{"error": "agent profiles require a signed-in user"})
+			return
+		}
+		if strings.TrimSuffix(r.URL.Path, "/") == routeAgentProfiles+"/extensions" {
+			s.serveExtensions(ctx, w, r, connectorHTTP)
 			return
 		}
 		if strings.TrimSuffix(r.URL.Path, "/") == routeAgentProfiles+"/default" {

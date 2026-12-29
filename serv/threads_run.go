@@ -311,7 +311,7 @@ func (r *threadRun) execute(ctx context.Context, runner graphjinAgentRunner, req
 	resp, err := gjagent.Checkpoint(agentCtx, "answer", nil, false, func() (gjagent.Response, error) { return runner.Run(agentCtx, req) })
 	if recorder != nil {
 		evidence, _ := resp.Evidence.(map[string]any)
-		if evidence["personal_metric"] != nil || evidence["team_metric"] != nil || evidence["metric_choices"] != nil || evidence["metric_suggestions"] != nil || resp.Review != nil || resp.Approval != nil || len(resp.Memories) > 0 || len(resp.Skills) > 0 || resp.Skill != "" {
+		if resp.ConnectorContext || evidence["personal_metric"] != nil || evidence["team_metric"] != nil || evidence["metric_choices"] != nil || evidence["metric_suggestions"] != nil || resp.Review != nil || resp.Approval != nil || len(resp.Memories) > 0 || len(resp.Skills) > 0 || resp.Skill != "" {
 			recorder.mu.Lock()
 			recorder.audit.Inputs.Supplied = true
 			recorder.mu.Unlock()

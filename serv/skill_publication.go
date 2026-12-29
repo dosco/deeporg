@@ -6,6 +6,7 @@ import (
 	"errors"
 	"maps"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/dosco/graphjin/core/v4"
@@ -43,20 +44,21 @@ type skillTargetLabel struct {
 }
 
 type managedPublication struct {
-	Icon        string          `json:"icon,omitempty"`
-	Knowledge   string          `json:"knowledge,omitempty"`
-	Starters    []string        `json:"starters,omitempty"`
-	Checks      []botCheck      `json:"checks,omitempty"`
-	Target      string          `json:"target_ref,omitempty"`
-	Base        string          `json:"catalog_revision,omitempty"`
-	ID          string          `json:"id"`
-	Name        string          `json:"name,omitempty"`
-	Description string          `json:"description,omitempty"`
-	Content     string          `json:"content,omitempty"`
-	Revision    int64           `json:"revision"`
-	Audiences   []skillAudience `json:"audiences"`
-	Goals       string          `json:"goals,omitempty"`
-	SkillIDs    []string        `json:"skill_ids,omitempty"`
+	Icon         string          `json:"icon,omitempty"`
+	Knowledge    string          `json:"knowledge,omitempty"`
+	Starters     []string        `json:"starters,omitempty"`
+	Checks       []botCheck      `json:"checks,omitempty"`
+	Target       string          `json:"target_ref,omitempty"`
+	Base         string          `json:"catalog_revision,omitempty"`
+	ID           string          `json:"id"`
+	Name         string          `json:"name,omitempty"`
+	Description  string          `json:"description,omitempty"`
+	Content      string          `json:"content,omitempty"`
+	Revision     int64           `json:"revision"`
+	Audiences    []skillAudience `json:"audiences"`
+	Goals        string          `json:"goals,omitempty"`
+	ExtensionIDs []string        `json:"extension_ids,omitempty"`
+	SkillIDs     []string        `json:"skill_ids,omitempty"`
 }
 
 type skillPublicationChange struct {
@@ -118,6 +120,9 @@ func (s *graphjinService) visibleArtifactPublications(ctx context.Context) (map[
 			var grant publicationGrant
 			if err := rows.Scan(&id, &grant.revision, &grant.label); err != nil {
 				return nil, err
+			}
+			if strings.HasPrefix(id, "ext_") {
+				continue
 			}
 			if visible == nil {
 				visible = make(map[string]publicationGrant)
@@ -246,6 +251,7 @@ func (s *graphjinService) publicationManagement(ctx context.Context, member work
 		}
 		if kind == artifactKindAgentProfile {
 			meta := readProfileMetadata(row)
+			skill.ExtensionIDs = meta.ExtensionIDs
 			skill.Goals, skill.SkillIDs = meta.Goals, meta.SkillIDs
 			skill.Knowledge, skill.Starters, skill.Checks, skill.Icon = meta.Knowledge, meta.Starters, meta.Checks, meta.Icon
 			skill.Target, skill.Base = stringMapValue(row, "target_ref"), stringMapValue(row, "catalog_revision")

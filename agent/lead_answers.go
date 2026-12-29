@@ -1,6 +1,8 @@
 package agent
 
 import (
+	"strings"
+
 	ax "github.com/ax-llm/ax/packages/go"
 )
 
@@ -68,7 +70,7 @@ func (r leadNamesRuntime) UsageInstructions() string {
 // leadResultPolicy is Ax's result policy for one of the lead's functions. A
 // data agent's answer is prose that has to be read.
 func leadResultPolicy(function string) string {
-	if function == toolAskGraphJin {
+	if function == toolAskGraphJin || strings.HasPrefix(function, "mcp_") {
 		return "inspect"
 	}
 	return "data"

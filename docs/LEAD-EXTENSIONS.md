@@ -1,0 +1,72 @@
+# Skills and MCP connectors for the lead
+
+Use **Setup → Skills and connectors** to manage installation definitions. Use **Bots → Skills and connectors** for personal and account definitions, recommendations and sign-in.
+
+**Library** shows who manages each item, who can use it, which bots receive it and which connection it uses. Open an item to inspect its instructions or its provider and tool settings. **Add** creates a skill or connector. **Review** shows pending recommendations to account admins.
+
+For example, an account admin can add a support handbook skill for all custom bots, then add a ticket search connector for selected bots. In the bot editor, select the connector for the support bot. Each support agent connects their own ticket account and chooses the read tools to allow. The handbook is available to other custom bots. Ticket search stays with the selected bots.
+
+## Who controls an extension
+
+| Scope | Who manages the definition | Who can use it |
+| --- | --- | --- |
+| Installation | Setup admin | Members in any account |
+| Account | Account admin or setup admin with account access | Everyone in that account or selected access labels |
+| Personal | The current member | That membership in that account |
+
+Each scope can hold up to 64 definitions. An extension has a type, name, target and unique ID. DeepORG compares names within a type after Unicode normalization, case folding and whitespace normalization. It also matches MCP connectors by endpoint, so renaming one or changing its sign-in method cannot bypass an inherited target. The comparison ignores host capitalization, the default HTTPS port and trailing path slashes. Separate paths on one host can expose different services. The installation definition takes priority over the account definition, then the personal one. A lower level can add other skills and servers. If an admin adds an existing name or endpoint, the lower definition stays stored and is marked inactive. Removing the higher definition makes it available again.
+
+The target belongs to the winning definition. DeepORG chooses the definition before it checks the target. An installation skill limited to custom bots therefore also reserves its name in ordinary chat. A bot cannot restore a shadowed skill by pinning its ID. This rule applies to definitions. It cannot identify equivalent skill text under another name or a provider exposed through different domains.
+
+| Target | Chat without a bot | Custom bots |
+| --- | --- | --- |
+| Default lead only | Yes | None |
+| All custom bots | No | All |
+| Selected custom bots | No | Only bots that pin the ID |
+| Default lead and all custom bots | Yes | All |
+
+Selecting a custom bot as your default still counts as using a custom bot. Up to eight selected extensions can be pinned to a bot. At publication DeepORG checks that each pin is still active, still targets selected bots and is available to the entire audience. If the target has changed, remove the stale pin in the bot editor before publishing. Changing a connector’s bot target, credential owner or audience clears all connections for that definition. The designated owner must reconnect and select tools again. To change a server or replace a skill body, create a new definition and review any bot pins.
+
+Account admins can limit an account skill or connector to specific access labels. A person needs a matching label even when they manage the definition or connection. A restricted item appears as **Manage only** for admins without that label. Other members without access cannot see it. A label restriction applies to every bot target, including the default lead. A bot pinned to a restricted item can only be published to a matching audience. Removing a label assignment stops access on the next check. Deleting a label removes its grants. Reusing the label name or ID does not restore those grants. If the last label is deleted, nobody can use the item until an admin updates its audience.
+
+The existing **Skills** library still supports Markdown import, personal instructions and publication to individual access labels. Its visible skills remain available on demand unless an installation or account extension reserves the same skill name. Use **Skills and connectors** for the four targets above. The installation’s lock on the `skill` artifact kind also blocks changes to managed skills.
+
+## Recommending a definition
+
+1. Create a personal skill or connector and choose its target. Keep secrets out of all definition fields, including the URL.
+2. In **Library**, open the personal item and select **Recommend for account**. Admins see a pending count on **Bots → Skills and connectors** and can inspect the submitted version and target. Other members cannot use the recommendation yet.
+3. In **Review**, an admin checks the text or server and the requested bot target, chooses the audience and who connects, then selects **Approve for account** or **Decline**. A member can withdraw before approval. A stale version cannot be approved.
+4. Approval moves the definition into account management. For a connector, it also disconnects the author’s personal grant. The designated owner starts a new connection and chooses the tools to allow. The original member cannot edit or remove the account definition. A declined definition stays personal and can be recommended again. Removing a member closes access to their pending recommendations, private definitions and connections. Rejoining creates a new membership.
+
+## Who connects
+
+Choose the credential owner independently of who manages the definition. Existing connectors default to **Each user**.
+
+| Who connects | Where the option is available | What is shared |
+| --- | --- | --- |
+| Each user | Any scope | Each member signs in and chooses tools in Bots. The connection is private to that membership. |
+| Account admin | Account or installation | An admin connects in Bots. Eligible users in that account share the connection and tools. Each account connects separately. |
+| Setup admin | Installation | An admin connects in Setup. Eligible users across all accounts share the same provider account and tools. |
+
+For example, a setup admin can add one ticket server for all accounts and choose **Account admin**. Operations and Finance can each connect their own external workspace. One account can disconnect without affecting the other. For a connector limited to the Support label, add it at the account level.
+
+Only the designated owner can connect, select tools or disconnect. There is no fallback to another identity. Shared connections belong to the account or installation and can outlive the admin who set them up. For shared access, use a provider account with only the permissions the entire audience should have. DeepORG access labels control who may invoke the connector. The provider sees the shared identity and enforces its permissions.
+
+## Connecting an MCP server
+
+Enter a public HTTPS Streamable HTTP endpoint without query parameters or embedded credentials. Choose OAuth, a bearer token, or public access. The installation needs a store encryption key. Use trusted servers with read-only permissions. Tool annotations are claims made by the server.
+
+For OAuth, use a public client with the redirect URI `https://your-console.example/admin/setup` for **Setup admin** and `https://your-console.example/user/bots` for the other two modes. Leave the client ID blank if the authorization server offers dynamic registration. The console accepts optional space-separated scopes. Sign-in uses authorization code with S256 PKCE, resource discovery, issuer checks and refresh tokens when supplied. The browser must return in the same tab and account within ten minutes. The callback origin must be HTTPS or a local development origin.
+
+Open **Set up connection** from the library. Choose up to eight tools per connection. Only explicitly selected tools marked read-only are offered. A change to the tool schema, description or read-only hint requires reconnecting. **Disconnect** removes the local grant. Revoke the app at the provider to withdraw the provider's consent too.
+
+The lead can call these tools in its owner’s ordinary web chats, custom bot chats and tests of their own or published bots. Testing someone else’s unpublished draft cannot use the reviewer’s connections. Arguments go to the provider and results go to the model. Connector tools stay out of worker agents, routines, service-identity runs, sourced report threads and incoming MCP calls that reuse a web thread. A turn with connector context is private for ordinary thread sharing. Results can remain in the original conversation after disconnecting. This version does not run local commands or offer MCP write tools.
+
+## Implementation
+
+The account route is `/api/v1/accounts/{id}/agent/profiles/extensions`. The setup route is `/api/v1/setup/extensions`. GET lists definitions, editable scopes and eligible reviews. POST accepts one action. Use the definition `version` for review or changes and the grant `revision` for connection changes. The `credential_scope` field accepts `personal` (the default), `account` or `installation`. To restrict an account item, submit `audience` set to `labels` with `label_ids` and the current `access_revision` from `label_options`. Set `audience` to `all` to explicitly remove a restriction. Omitted settings stay unchanged on update. The API returns neither tokens nor the PKCE verifier. The console receives scoped change notifications, then requests an updated directory under the current membership. Only reviewers receive hints about the account queue. An author also sees changes to their own submission.
+
+- `serv/lead_extension_store.go` owns scope ordering, targets, private definitions and encrypted grants. `serv/lead_extension_policy.go` checks the credential owner and access labels. `serv/lead_extension_review.go` uses the existing publication transitions, active membership checks and account lock.
+- `serv/lead_extension_http.go` validates type-specific fields. `serv/lead_extensions.go` attaches the resolved skills and tools to the lead. Add a new type at these two boundaries and in the editor. Keep ownership, targeting and recommendations common.
+- `serv/connector_mcp.go` uses Ax for discovery and calls with a bounded HTTP transport. A server that advertises only earlier versions at discovery uses the initialization handshake. The client requests session cleanup after each stateful operation. `serv/connector_oauth.go` uses MCP metadata discovery and Go OAuth with Ax's S256 challenge helper. The continuation is sealed separately from the public state.
+- Bot metadata stores `extension_ids`. Existing `skill_ids` retain the library's publication checks. Credentials stay in private installation storage and never travel with bot definitions.

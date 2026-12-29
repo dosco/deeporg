@@ -141,7 +141,7 @@ var newGraphJinLeadRunner = func(s *graphjinService, conf gjagent.Config, worker
 	if err != nil {
 		return nil, err
 	}
-	runner := leadRunner{conf: conf, worker: worker, opts: opts, store: s.leadStore()}
+	runner := leadRunner{service: s, conf: conf, worker: worker, opts: opts, store: s.leadStore()}
 	if !conf.ReadOnly {
 		readOnly := conf
 		readOnly.ReadOnly = true
@@ -154,9 +154,10 @@ var newGraphJinLeadRunner = func(s *graphjinService, conf gjagent.Config, worker
 }
 
 type leadRunner struct {
-	conf   gjagent.Config
-	worker graphjinAgentRunner
-	opts   []gjagent.Option
+	service *graphjinService
+	conf    gjagent.Config
+	worker  graphjinAgentRunner
+	opts    []gjagent.Option
 	// store serves the caller's skills and memories through the graph.
 	store gjagent.LeadStore
 	// followUps schedules check-backs in the caller's thread; nil without
@@ -211,6 +212,9 @@ func (r leadRunner) Run(ctx context.Context, req gjagent.Request) (gjagent.Respo
 		return gjagent.Response{}, err
 	}
 	lead.Store = r.store
+	if err := r.attachExtensions(ctx, lead, &req); err != nil {
+		return gjagent.Response{}, err
+	}
 	if followUps := r.followUpsFor(ctx); followUps != nil {
 		lead.FollowUps = followUps
 	}

@@ -128,7 +128,8 @@ func (s *graphjinService) testBot(ctx context.Context, w http.ResponseWriter, id
 		return
 	}
 	// Test runs have neither conversation history nor personal memory.
-	ctx = context.WithValue(ctx, botMemoryKey{}, "")
+	// A submitted draft cannot exercise a reviewer's private connections.
+	ctx = botTestContext(ctx, row)
 	resp, err := runner.Run(ctx, gjagent.Request{Instruction: question, Profile: profile, Capabilities: s.agentCapabilityProfile(ctx)})
 	if err != nil {
 		workspaceError(w, http.StatusBadGateway, "The bot test failed.")

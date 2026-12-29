@@ -48,6 +48,11 @@ type agentRequestDoc struct {
 
 // Each schema name a reflected Go type gets in components.schemas.
 var agentOpenAPITypeNames = map[reflect.Type]string{
+	reflect.TypeOf(extensionCommand{}):   "AgentExtensionCommand",
+	reflect.TypeOf(extensionDirectory{}): "AgentExtensionDirectory",
+	reflect.TypeOf(extensionView{}):      "AgentExtensionView",
+	reflect.TypeOf(connectorSignIn{}):    "AgentConnectorSignIn",
+
 	reflect.TypeOf(publicationManagementView{}): "AgentBotPublication",
 	reflect.TypeOf(managedPublication{}):        "AgentPublicationRevision",
 	reflect.TypeOf(skillAudience{}):             "AgentPublicationAudience",
@@ -213,7 +218,16 @@ func agentOpenAPIPaths() map[string]any {
 		"at": prop("string", "Decision time."), "action": prop("string", "Share, replace or revoke."), "actor": prop("string", "Creator membership."), "member": prop("string", "Recipient membership."), "label": prop("string", "Recipient label."), "mode": shareMode, "through": prop("integer", "Approved cutoff."), "readable_through": prop("integer", "Normal access cutoff."), "digest": prop("string", "Content fingerprint."), "policy": prop("string", "Access revision."),
 	})
 	shareMessages := arrayOf(objectOf(map[string]any{"seq": prop("integer", "Message sequence."), "role": prop("string", "The author role."), "content": prop("string", "Plain text.")}, "seq", "role", "content"))
+	extensions := func(name string) map[string]any {
+		return map[string]any{
+			"x-graphjin-feature": "profiles",
+			"get":                map[string]any{"operationId": "get" + name, "tags": agentTag, "summary": "List skills and MCP connectors by scope and target", "responses": map[string]any{"200": jsonResponse("Effective definitions and recommendations", ref("AgentExtensionDirectory"))}},
+			"post":               map[string]any{"operationId": "change" + name, "tags": agentTag, "summary": "Manage lead extensions, recommendations and personal or shared connections", "requestBody": body(ref("AgentExtensionCommand")), "responses": map[string]any{"200": jsonResponse("OAuth redirect", ref("AgentConnectorSignIn")), "201": jsonResponse("Created", objectOf(map[string]any{"id": text("Extension ID")}, "id")), "204": map[string]any{"description": "Saved"}, "409": jsonResponse("Definition or access changed", errorBody())}},
+		}
+	}
 	return map[string]any{
+		setupExtensions:                    extensions("SetupExtensions"),
+		routeAgentProfiles + "/extensions": extensions("LeadExtensions"),
 		routeAgent: map[string]any{
 			"x-graphjin-feature": "agent",
 			"post": map[string]any{

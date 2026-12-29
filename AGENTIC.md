@@ -338,14 +338,17 @@ from the graph as the caller:
 - The run records the memories and skills it used (`gj_thread_run.used_skills`,
   `used_memories`, and the response's `skills` and `memories`).
 
-Everything the lead keeps is in the graph, so a GUI lists, edits and shares
-memories, skills and agent profiles through `gj_artifacts`, and reads and
-manages conversations through `gj_thread`, `gj_thread_message` and
-`gj_thread_run` (see CONFIG.md). Only starting a turn, following or cancelling
-a run, and finding an agent's home thread are REST actions.
+The console manages library skills, memories and agent profiles through
+`gj_artifacts`. Conversations use `gj_thread`, `gj_thread_message` and
+`gj_thread_run`. [Lead extensions](docs/LEAD-EXTENSIONS.md) let setup admins,
+account admins and individual members choose where a skill or MCP connector
+is available. Members can recommend a definition for account approval.
+Account admins can limit access by label. Each user connects by default.
+A definition can instead require an account or setup admin to supply a
+shared connection and choose the permitted read tools.
 
-The lead's reply is grounded the same way a worker's is: an identifier no
-delegated question returned triggers one restatement, then a
+An identifier missing from the lead's evidence, including its connector
+results, triggers one restatement, then a
 `ungrounded_answer_fields` refusal. Changes such as creating a watch are
 delegated as explicit instructions after the user asked or confirmed. A
 routine can propose a data change for its owner's approval and schedule a

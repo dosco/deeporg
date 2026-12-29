@@ -118,6 +118,7 @@ function SkillLibrary({ identity, identityKey, managed }) {
   return (
     <div className="ui-stack max-w-3xl">
       <PageHeader title="Skills" description="Instructions the lead agent can use when a request matches." />
+      <a className="text-sm underline" href="/user/bots?extensions=1">Choose which bots use a skill or connect an MCP server</a>
       <form className="compose-box grid p-2" onSubmit={handleSubmit}>
         <fieldset disabled={save.isPending || upload.isPending} className="grid">
           <div className="grid border-b max-sm:divide-y sm:grid-cols-[minmax(0,15rem)_minmax(0,1fr)] sm:divide-x">
