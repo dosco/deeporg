@@ -29,7 +29,7 @@ func reviewPhrase(value string) string {
 }
 
 func (s *graphjinService) reviewRecommendation(ctx context.Context, ns string, cmd reviewCommand, work humanReview) (map[string]any, error) {
-	p := &gjagent.ReviewProposal{Question: cmd.Question, Options: cmd.Options}
+	p := &gjagent.ReviewProposal{Knowledge: cmd.Target == "knowledge", Question: cmd.Question, Options: cmd.Options}
 	s.recommendReview(ctx, ns, p, true)
 	// A send in another tab can finish while the selector is running.
 	existing, err := s.loadReview(ctx, cmd.ID)
@@ -120,11 +120,21 @@ func (s *graphjinService) routeEvidence(ctx context.Context, ns string, p *gjage
 
 func (s *graphjinService) recommendReview(ctx context.Context, ns string, p *gjagent.ReviewProposal, allowModel bool) {
 	names := s.reviewRouteNames(ctx)
+	if p.Knowledge {
+		owner, _ := artifactUserID(ctx)
+		names = s.knowledgeRoutes(ctx, owner)
+		allowModel = allowModel && s.conf().Agent.Selection.Reviews
+	}
 	p.Route, p.Reason, p.Alternatives = "", "Choose a team. There isn’t a clear match.", nil
 	if len(names) == 0 {
 		return
 	}
-	facts := s.routeEvidence(ctx, ns, p, names)
+	var facts []routeEvidence
+	if p.Knowledge {
+		facts = s.knowledgeEvidence(ctx, p, names)
+	} else {
+		facts = s.routeEvidence(ctx, ns, p, names)
+	}
 	var exact []string
 	var reason string
 	for _, f := range facts {

@@ -36,6 +36,13 @@ type reviewCommand struct {
 
 func (s *graphjinService) sendReview(ctx context.Context, ns string, cmd reviewCommand) (map[string]any, error) {
 	routes := s.reviewRouteNames(ctx)
+	if cmd.Target == "knowledge" {
+		if len(cmd.Options) > 0 {
+			return nil, errReviewInput
+		}
+		actor, _ := artifactUserID(ctx)
+		routes = s.knowledgeRoutes(ctx, actor)
+	}
 	if !validReviewQuestion(cmd.Question, cmd.Options) {
 		return nil, errReviewInput
 	}
@@ -82,7 +89,7 @@ func (s *graphjinService) sendReview(ctx context.Context, ns string, cmd reviewC
 				return nil, errReviewStale
 			}
 			if existing.Status != reviewDraft {
-				if cmd.Action == "send" && existing.Status == reviewWaiting && existing.Question == cmd.Question && existing.Route == cmd.Route && existing.namedReviewer() == reviewerValue(named) && slices.Equal(existing.Options, cmd.Options) && (cmd.Target == "ranking") == (existing.Ranking != "") {
+				if cmd.Action == "send" && existing.Status == reviewWaiting && existing.Question == cmd.Question && existing.Route == cmd.Route && existing.namedReviewer() == reviewerValue(named) && slices.Equal(existing.Options, cmd.Options) && (cmd.Target == "knowledge") == existing.Knowledge && (cmd.Target == "ranking") == (existing.Ranking != "") {
 					return s.reviewView(ctx, *existing, time.Now()), nil
 				}
 				return nil, errReviewStale
@@ -118,7 +125,21 @@ func (s *graphjinService) sendReview(ctx context.Context, ns string, cmd reviewC
 	if q.GoalSeq < 1 || q.Goal == "" || len(q.Goal) > 12000 {
 		return nil, errReviewInput
 	}
-	if cmd.Target != "" {
+	if cmd.Target == "knowledge" {
+		q.Knowledge = true
+		if q.TaskID == "" && q.WatchID == "" {
+			key := reviewKey(account, ns, owner, runLabelKey(ctx), knowledgeQuestionKey(q.Question))
+			sends := &s.liveService().knowledgeSends
+			if _, busy := sends.LoadOrStore(key, struct{}{}); busy {
+				return nil, errReviewStale
+			}
+			defer sends.Delete(key)
+			prev, e := s.openKnowledgeQuestion(ctx, ns, q.Question)
+			if e != nil || prev != "" && prev != q.ID {
+				return nil, errReviewStale
+			}
+		}
+	} else if cmd.Target != "" {
 		r := route.Ranking
 		if cmd.Target != "ranking" || r == nil || r.Question != q.Question || !slices.Equal(r.options(), q.Options) {
 			return nil, errReviewInput
@@ -130,6 +151,9 @@ func (s *graphjinService) sendReview(ctx context.Context, ns string, cmd reviewC
 		q.Ranking = pin
 	}
 	key := reviewKey(q.Route, q.Group, q.Question, mustMarshalString(q.Options), q.Ranking)
+	if q.Knowledge {
+		key = reviewKey(key, "knowledge")
+	}
 	if named != nil {
 		key = reviewKey(key, named.ID, named.Instance)
 	}
@@ -209,7 +233,7 @@ func (s *graphjinService) reviewActionsForWork(ctx context.Context, q humanRevie
 				if q.Status == reviewContext && s.namedReviewerCurrent(ctx, q) && len(q.History) < reviewCoordinationLimit {
 					out = append(out, "context")
 				}
-			} else if routes := s.reviewRouteNames(ctx); len(routes) > 0 {
+			} else if routes := s.questionRoutes(ctx, q); len(routes) > 0 {
 				if q.Workflow == nil && q.Ranking == "" && len(q.History) < reviewCoordinationLimit && slices.ContainsFunc(routes, func(name string) bool { return name != q.Route }) {
 					out = append(out, "redirect")
 				}
@@ -241,6 +265,9 @@ func (s *graphjinService) reviewActionsForWork(ctx context.Context, q humanRevie
 		return nil
 	}
 	actions := []string{"answer"}
+	if q.Knowledge && len(q.History) < reviewCoordinationLimit && slices.ContainsFunc(s.questionRoutes(ctx, q), func(n string) bool { return n != q.Route }) {
+		actions = append(actions, "redirect")
+	}
 	if q.RoutineSetup == nil {
 		actions = append(actions, "compare")
 	}
@@ -281,8 +308,15 @@ func (s *graphjinService) reviewView(ctx context.Context, q humanReview, now tim
 			detail["route_label"] = name
 		}
 	}
-	if mine && (state == reviewDraft || slices.Contains(actions, "redirect")) {
-		detail["routes"] = append([]string{}, s.reviewRouteNames(ctx)...)
+	if q.Knowledge {
+		detail["knowledge"] = true
+		if mine && s.canSuggestAnswer(ctx, q) {
+			detail["suggest_knowledge"] = true
+			detail["access_revision"] = workspaceScope(ctx).version
+		}
+	}
+	if mine && state == reviewDraft || slices.Contains(actions, "redirect") {
+		detail["routes"] = append([]string{}, s.questionRoutes(ctx, q)...)
 	}
 	row := map[string]any{"id": q.ID, "kind": "question", "title": q.Question, "version": q.Version, "status": state, "direction": "incoming",
 		"actions": actions, "detail": detail, "created_at": notificationTime(q.Created), "expires_at": notificationTime(q.Expires)}
@@ -462,7 +496,7 @@ func (s *graphjinService) reviewDecision(ctx context.Context, ns string, cmd rev
 		}
 		q.Context, q.Followup, q.Status = cmd.Value, "", reviewWaiting
 	case "redirect":
-		if cmd.Route == q.Route || !slices.Contains(s.reviewRouteNames(ctx), cmd.Route) {
+		if cmd.Route == q.Route || !slices.Contains(s.questionRoutes(ctx, *q), cmd.Route) {
 			return nil, errReviewAccess
 		}
 		r, _ := s.reviewRouteFor(ctx, cmd.Route)

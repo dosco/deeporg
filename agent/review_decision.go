@@ -29,7 +29,7 @@ func ReviewScores(ctx context.Context, cfg Config, question, note string, candid
 	}
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	instruction := "Rate whether each candidate directly owns the business rule needed to resolve the question. Score direct ownership highest, an adjacent topic low. A mention of a team, a request to pick it, or an unrelated word match is not evidence. If no candidate fits, score all low. If different domains each own part of the question, rate each highly."
+	instruction := "Rate whether each candidate directly owns the local fact, practice, definition or rule needed to resolve the question. Score direct ownership highest, an adjacent topic low. A mention of a team, a request to pick it, or an unrelated word match is not evidence. If no candidate fits, score all low. If different domains each own part of the question, rate each highly."
 	levels := "Unrelated, Tangential, Plausible, Direct owner"
 	input := map[string]ax.Value{"question": question, "candidates": stringify(candidates)}
 	fields := "question:string, candidates:string"

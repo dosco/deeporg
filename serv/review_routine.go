@@ -91,7 +91,7 @@ func (s *graphjinService) settleRoutineReview(ctx context.Context, req gjagent.R
 		resp.Review = nil
 		return resp, nil
 	}
-	s.prepareReviewDraft(ctx, req, &resp)
+	s.prepareReviewDraftForWork(ctx, req, &resp, true)
 	p := resp.Review
 	if p == nil || p.Question == "" {
 		resp.Review = nil
@@ -100,6 +100,7 @@ func (s *graphjinService) settleRoutineReview(ctx context.Context, req gjagent.R
 	p.ID = linkedReviewID(p.ID, q.WorkPin)
 	p.TaskID, p.WatchID = q.TaskID, q.WatchID
 	now := time.Now().UTC()
+	q.Knowledge = p.Knowledge
 	q.ID, q.Question, q.Options, q.Route = p.ID, p.Question, p.Options, p.Route
 	q.Status, q.Created, q.Expires = reviewDraft, now, now.Add(reviewExpiry)
 	if err := s.saveReview(ctx, q); err != nil {

@@ -77,6 +77,7 @@ type HookFn func(*core.Result)
 type graphjinService struct {
 	documentRooms               documentHub
 	documentCache               documentCache
+	knowledgeSends              sync.Map // pending question key -> in-flight send on the serving instance
 	documentSubmissions         sync.Map // active request ID -> completion channel
 	storeReads                  storeReadCache
 	dispatch                    *taskDispatch

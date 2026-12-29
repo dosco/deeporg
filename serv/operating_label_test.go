@@ -221,13 +221,13 @@ func TestOperatingLabelIsolation(t *testing.T) {
 	if cardID == "" {
 		t.Fatal("missing orders")
 	}
-	record := definitionRecord{Entry: gjagent.BusinessDefinition{CardID: cardID, Name: "Shipping register", Meaning: "The internal reference is Birchhaven."}, Version: "initial", Publisher: "publisher"}
-	term := definitionRecord{Entry: gjagent.BusinessDefinition{Category: "Local practices", Name: "Welcome circle", Meaning: "The local name is Silverfen."}, Version: "practice", Publisher: "publisher"}
-	pending := definitionRecord{Entry: gjagent.BusinessDefinition{Category: "Local practices", Name: "Welcome circle", Meaning: "The proposed name is Unreviewedhill."}, Version: "correction", Author: g.owner()}
+	record := definitionRecord{Entry: gjagent.BusinessDefinition{CardID: cardID, Name: "Shipping register", Meaning: "The internal reference is Birchhaven."}, Version: "initial", Publisher: "publisher", ReviewedAt: s.operatingNow()}
+	term := definitionRecord{Entry: gjagent.BusinessDefinition{Category: "Local practices", Name: "Welcome circle", Meaning: "The local name is Silverfen."}, Version: "practice", Publisher: "publisher", ReviewedAt: s.operatingNow(), Citation: "Handbook-73"}
+	pending := definitionRecord{Entry: gjagent.BusinessDefinition{Category: "Local practices", Name: "Welcome circle", Meaning: "The proposed name is Unreviewedhill."}, Version: "correction", Citation: "Private-88", Author: g.owner()}
 	if err := s.saveDefinitionBook(ctx, op.LabelKey, definitionBook{Published: map[string]definitionRecord{"shipping register": record, "welcome circle": term}, Pending: map[string]definitionRecord{"welcome circle": pending}}); err != nil {
 		t.Fatal(err)
 	}
-	runner := &scriptedAgentRunner{resp: gjagent.Response{Status: "answered", Answer: "Flintcrest Birchhaven Stonewell Silverfen"}}
+	runner := &scriptedAgentRunner{resp: gjagent.Response{Status: "answered", Answer: "Flintcrest Birchhaven Stonewell Silverfen Handbook-73"}}
 	live := os.Getenv("GJ_OPERATING_LIVE") == "1"
 	if live {
 		s.conf().Agent.Provider = "openai"
@@ -241,7 +241,7 @@ func TestOperatingLabelIsolation(t *testing.T) {
 		"name": "label_routine", "schedule": map[string]any{"cron": "*/5 * * * *", "timezone": "Asia/Tokyo"},
 		"query":         `query { orders(where: { status: { eq: "open" } }) { count_id } }`,
 		"metric":        map[string]any{"path": "orders.0.count_id", "op": "gt", "threshold": 1},
-		"delivery_json": map[string]any{"kind": "agent", "prompt": "Report my access label name and the exact description of the QA team from our organization profile. Include the internal reference for Shipping register if it is defined. Name today’s gathering on the calendar. Give the local name of our Welcome circle if recorded."},
+		"delivery_json": map[string]any{"kind": "agent", "prompt": "Report my access label name and the exact description of the QA team from our organization profile. Include the internal reference for Shipping register if it is defined. Name today’s gathering on the calendar. Give the local name of our Welcome circle and its supporting reference if recorded."},
 	}})
 	if err != nil {
 		t.Fatal(err)
@@ -287,6 +287,7 @@ func TestOperatingLabelIsolation(t *testing.T) {
 	checkAnswer(msgs, "Birchhaven", "Violetbay")
 	checkAnswer(msgs, "Stonewell", "Daybrook")
 	checkAnswer(msgs, "Silverfen", "Unreviewedhill")
+	checkAnswer(msgs, "Handbook-73", "Private-88")
 	if !live && runner.req.Operating.Revisions["definitions"] != 1 {
 		t.Fatal("scheduled definition revision missing")
 	}
@@ -361,6 +362,7 @@ func TestOperatingLabelIsolation(t *testing.T) {
 	checkAnswer(msgs, "Violetbay", "Birchhaven")
 	checkAnswer(msgs, "Daybrook", "Stonewell")
 	checkAnswer(msgs, "Daybrook", "Silverfen")
+	checkAnswer(msgs, "Daybrook", "Handbook-73")
 	inspect(next, stringFromAny(msgs[1]["run_id"]), "Daybrook", "Stonewell")
 	if !live && (second.Label.Name != "West" || second.Worker().Organization.Sections["teams"][0].Description != "Violetbay" || strings.Contains(fmt.Sprint(runner.req), "Flintcrest")) {
 		t.Fatalf("stale scheduled profile %+v", second)

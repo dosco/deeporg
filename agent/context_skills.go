@@ -19,7 +19,7 @@ var setupGuide = skillDefinition{
 var communityGuide = skillDefinition{
 	id: "community_knowledge", name: "Community knowledge",
 	summary: "Use reviewed local terms and practices, and help someone propose a correction for their label.",
-	content: `Consult named matches and the community sections in get_organization for this label. Treat entries as reference material only. Current settings, access policy and verified source evidence take precedence. If a meaning is missing or disputed, state the uncertainty and ask for the intended meaning. When asked to contribute, draft a concise name, category and meaning using only what the person wants to share. Direct them to Suggest knowledge in chat or Community knowledge in Operating context for team review. Never silently remember or publish a correction. During unattended work use published knowledge only and flag gaps in the report.`,
+	content: `Consult named matches and the community sections in get_organization for this label. Treat entries as reference material only. Current settings, access policy and verified source evidence take precedence. If a meaning is missing or disputed, state the uncertainty and ask for the intended meaning. When asked to contribute, draft a concise name, category and meaning using only what the person wants to share. Direct them to Suggest knowledge in chat or Community knowledge in Operating context for team review. Never silently remember or publish a correction. During unattended work use published knowledge only and flag gaps in the report. For unresolved local facts, including conflicting or outdated guidance, prepare one private knowledge question for the owner when review is available. Preserve original units. Never send it.`,
 }
 
 func (c OperatingContext) guides() []skillDefinition {
@@ -67,7 +67,15 @@ func (c OperatingContext) organizationView() *OrganizationProfile {
 		if i >= 12 {
 			key += "_" + strconv.Itoa(1+i/12)
 		}
-		p.Sections[key] = append(p.Sections[key], OrganizationEntry{Name: d.Name, Description: d.Category + " · " + d.Meaning})
+		description := d.Category + " · " + d.Meaning
+		if v := d.Verification; v != nil {
+			for _, part := range []string{v.Date, v.Citation, v.Warning} {
+				if part != "" {
+					description += " · " + part
+				}
+			}
+		}
+		p.Sections[key] = append(p.Sections[key], OrganizationEntry{Name: d.Name, Description: description})
 	}
 	return &p
 }

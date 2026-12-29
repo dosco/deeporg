@@ -85,6 +85,7 @@ var stagedViewFields = map[string]string{
 	"configApplier":        "copy",
 	"storeApplyMu":         "fresh",
 	"documentRooms":        "fresh", // Cursor sessions belong to the serving instance.
+	"knowledgeSends":       "fresh", // Send coordination always uses liveService.
 	"documentSubmissions":  "fresh", // Only the serving instance coordinates live submissions.
 	"documentCache":        "fresh", // Cached rows belong to one live runtime.
 	"storeReads":           "fresh", // Prepared queries belong to one engine.

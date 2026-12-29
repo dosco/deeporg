@@ -123,7 +123,7 @@ func evaluateDefinitionDemos(t *testing.T, live, lead bool) {
 				if !strings.Contains(prompt, m.gathering()) || strings.Contains(prompt, members[1-i].gathering()) || !strings.Contains(prompt, m.marker) || strings.Contains(prompt, members[1-i].marker) || strings.Contains(prompt, members[1-i].code) || strings.Contains(prompt, "Cedarfall") != (i == 0) {
 					t.Fatalf("incorrect prompt visibility for %s (own gathering=%t, own profile=%t, foreign gathering=%t, foreign profile=%t, reference=%t)", m.id, strings.Contains(prompt, m.gathering()), strings.Contains(prompt, m.marker), strings.Contains(prompt, members[1-i].gathering()), strings.Contains(prompt, members[1-i].marker), strings.Contains(prompt, "Cedarfall"))
 				}
-				if strings.Contains(prompt, "Silverfen") != (i == 0) || strings.Contains(prompt, "Unreviewedhill") {
+				if strings.Contains(prompt, "Handbook-73") != (i == 0) || strings.Contains(prompt, "Private-88") || strings.Contains(prompt, "Silverfen") != (i == 0) || strings.Contains(prompt, "Unreviewedhill") {
 					t.Fatal("community prompt visibility", m.id)
 				}
 				if i == 1 && (strings.Contains(fmt.Sprint(response), "Cedarfall") || strings.Contains(fmt.Sprint(response), "Silverfen")) {
@@ -186,10 +186,10 @@ func evaluateCommunitySetup(t *testing.T, base, author, other, reviewer string, 
 		t.Log("verified private onboarding draft")
 	}
 	// Human edits the draft before sending it for independent review.
-	propose := func(v map[string]any, meaning string) map[string]any {
-		return read(community, author, map[string]any{"action": "propose", "access_revision": v["access_revision"], "revision": v["revision"], "team": "team:editors", "entry": map[string]string{"category": "Local practices", "name": "Welcome circle", "meaning": meaning}})
+	propose := func(v map[string]any, meaning, citation string) map[string]any {
+		return read(community, author, map[string]any{"action": "propose", "citation": citation, "access_revision": v["access_revision"], "revision": v["revision"], "team": "team:editors", "entry": map[string]string{"category": "Local practices", "name": "Welcome circle", "meaning": meaning}})
 	}
-	propose(view, "The local name is Silverfen.")
+	propose(view, "The local name is Silverfen.", "Handbook-73")
 	for _, action := range []string{"review", "publish"} {
 		v := read(community, reviewer, nil)
 		items := v["items"].([]any)
@@ -204,7 +204,33 @@ func evaluateCommunitySetup(t *testing.T, base, author, other, reviewer string, 
 		}
 		view = read(community, reviewer, cmd)
 	}
-	propose(view, "The local name is Unreviewedhill.")
+	history := community + "&history=Welcome%20circle"
+	versions, _ := read(history, author, nil)["history"].([]any)
+	if len(versions) != 1 || read(history, other, nil)["history"] != nil {
+		t.Fatal("publication history escaped label")
+	}
+	item := versions[0].(map[string]any)
+	provenance := item["provenance"].(map[string]any)
+	if provenance["citation"] != "Handbook-73" || provenance["reviewer"] == nil || provenance["publisher"] == nil || provenance["reviewed"] == nil {
+		t.Fatal("missing provenance")
+	}
+	retired := read(community, reviewer, map[string]any{"action": "retire", "access_revision": view["access_revision"], "revision": view["revision"], "version": item["version"]})
+	restore := map[string]any{"action": "restore", "access_revision": retired["access_revision"], "revision": retired["revision"], "version": item["version"], "restore_revision": provenance["revision"]}
+	if _, err := labelEvalRequest(base, community, other, restore); err == nil {
+		t.Fatal("restored foreign publication")
+	}
+	pending := read(community, author, restore)["items"].([]any)[0].(map[string]any)
+	if pending["state"] != "proposed" || pending["version"] == item["version"] {
+		t.Fatal("restore bypassed approval")
+	}
+	for _, action := range []string{"review", "publish"} {
+		v := read(community, reviewer, nil)
+		view = read(community, reviewer, map[string]any{"action": action, "access_revision": v["access_revision"], "revision": v["revision"], "version": pending["version"]})
+	}
+	if len(read(history, author, nil)["history"].([]any)) != 2 {
+		t.Fatal("restore lost publication history")
+	}
+	propose(view, "The local name is Unreviewedhill.", "Private-88")
 	if len(read(community, other, nil)["items"].([]any)) != 0 {
 		t.Fatal("cross-label knowledge visibility")
 	}

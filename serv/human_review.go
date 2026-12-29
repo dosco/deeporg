@@ -100,6 +100,12 @@ func (s *graphjinService) canAskAccountMember(ctx context.Context) bool {
 
 func (s *graphjinService) setReviewDestinations(ctx context.Context, req *gjagent.Request) {
 	req.ReviewRoutes = s.reviewRouteNames(ctx)
+	// A workspace team with no eligible peer on this label cannot answer.
+	if workspaceScope(ctx).label != "" && slices.ContainsFunc(req.ReviewRoutes, func(n string) bool { return strings.HasPrefix(n, workspaceTeamPrefix) }) {
+		owner, _ := artifactUserID(ctx)
+		eligible := s.labelReviewTeams(ctx, owner)
+		req.ReviewRoutes = slices.DeleteFunc(req.ReviewRoutes, func(n string) bool { return strings.HasPrefix(n, workspaceTeamPrefix) && !slices.Contains(eligible, n) })
+	}
 	req.ReviewToMember = s.canAskAccountMember(ctx)
 	if !req.ReviewToMember && s.workspaceDirectory != nil && s.canAskReview(ctx) {
 		// Scheduled runs have no browser session. Only an active local owner
@@ -196,6 +202,9 @@ func validReviewQuestion(question string, choices []string) bool {
 // Keep the proposal inside the private response until the owner sends it.
 // The ID also binds manual requests to one answer and route namespace.
 func (s *graphjinService) prepareReviewDraft(ctx context.Context, req gjagent.Request, resp *gjagent.Response) {
+	s.prepareReviewDraftForWork(ctx, req, resp, false)
+}
+func (s *graphjinService) prepareReviewDraftForWork(ctx context.Context, req gjagent.Request, resp *gjagent.Response, scheduled bool) {
 	draft := resp.Review
 	resp.Review = nil
 	origin := runThreadFrom(ctx)
@@ -210,8 +219,22 @@ func (s *graphjinService) prepareReviewDraft(ctx context.Context, req gjagent.Re
 	p := &gjagent.ReviewProposal{
 		ID: reviewID(ctx, req.Namespace, origin.threadID, origin.runID), ChooseTeammate: req.ReviewToMember,
 	}
+	if s.canReadCommunity(ctx) {
+		for _, name := range req.ReviewRoutes {
+			if strings.HasPrefix(name, workspaceTeamPrefix) {
+				p.KnowledgeRoutes = append(p.KnowledgeRoutes, name)
+			}
+		}
+	}
 	if draft != nil && resp.Status == gjagent.StatusNeedsClarification && (draft.Route == "" || slices.Contains(req.ReviewRoutes, draft.Route)) && validReviewQuestion(draft.Question, draft.Options) {
 		p.Question, p.Options = draft.Question, draft.Options
+		p.Knowledge = draft.Knowledge && len(p.Options) == 0 && workspaceScope(ctx).label != ""
+		if p.Knowledge && !scheduled && req.TaskID == "" {
+			if id, _ := s.openKnowledgeQuestion(ctx, req.Namespace, p.Question); id != "" {
+				resp.Review = &gjagent.ReviewProposal{ID: id, Linked: true, Knowledge: true}
+				return
+			}
+		}
 		// Lead output is a draft. Only scoped evidence can preselect a team.
 		if len(req.ReviewRoutes) > 0 {
 			s.recommendReview(ctx, req.Namespace, p, s.conf().Agent.Selection.Reviews)
@@ -224,6 +247,7 @@ func (s *graphjinService) prepareReviewDraft(ctx context.Context, req gjagent.Re
 // durable continuation intent commit in the same conditional statement.
 // Only the explicit projection in reviewView can leave this store.
 type humanReview struct {
+	Knowledge                                            bool                `json:"knowledge,omitempty"`
 	LabelScope                                           string              `json:"label_scope,omitempty"`
 	Reviewer                                             *reviewRecipient    `json:",omitempty"`
 	RoutineSetup                                         *firstRoutineReview `json:",omitempty"`
@@ -271,6 +295,12 @@ func (q humanReview) owned(ctx context.Context) bool {
 func (s *graphjinService) reviewer(ctx context.Context, q humanReview) bool {
 	if q.Account != workAccountID(ctx) || !labelMatches(ctx, q.LabelScope) {
 		return false
+	}
+	if q.Knowledge {
+		owner := s.ownerContext(ctx, q.Owner, accountRoleUser, q.Account)
+		if owner.Err() != nil || q.LabelScope == "" || !q.owned(owner) || !core.SourceAccessStillCurrent(owner) || !s.canAskReview(owner) || !s.canReadCommunity(owner) || !s.canReadCommunity(ctx) {
+			return false
+		}
 	}
 	if named := q.namedReviewer(); named.ID != "" {
 		owner, local := localWorkOwner(ctx)

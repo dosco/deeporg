@@ -100,8 +100,11 @@ func (s *graphjinService) definitionQuality(ctx context.Context, snap *core.Cata
 		}
 		defined[d.CardID] = true
 		record := b.Published[metricKey(d.Name)]
-		if record.PublishedAt.IsZero() || record.PublishedAt.AddDate(0, 6, 0).Before(report.CheckedAt) {
-			add("review_due", d.CardID, d.Name, "No publication in the last six months. Check whether the meaning still applies.")
+		if date := record.verificationDate(); date.IsZero() || !report.CheckedAt.Before(date.AddDate(0, 6, 0)) {
+			add("review_due", d.CardID, d.Name, "No verification in the last six months. Check whether the meaning still applies.")
+		}
+		if record.SchemaPin != "" && record.SchemaPin != s.definitionSchema(ctx, snap, d) {
+			add("binding_changed", d.CardID, d.Name, "The catalog schema changed. Check the definition.")
 		}
 		if d.Unit != "" {
 			if other := units[d.CardID]; other != "" && !strings.EqualFold(d.Unit, other) {

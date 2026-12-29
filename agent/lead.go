@@ -467,7 +467,7 @@ func (l *Lead) Run(ctx context.Context, req Request) (Response, error) {
 	}
 	if req.HasReviewDestination() {
 		if proposes {
-			instructions += "\nWhen a business decision is missing, set proposes_change to false and leave change_request empty. A routine can prepare a private question for its owner."
+			instructions += "\nWhen local knowledge or a decision is missing, set proposes_change to false and leave change_request empty. A routine can prepare a private question for its owner."
 		}
 		routes, _ := json.Marshal(req.ReviewRoutes)
 		instructions += leadReviewInstructions + string(routes)

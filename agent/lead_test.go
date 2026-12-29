@@ -1625,3 +1625,13 @@ func TestUnattendedReviewBlocksConflictingChange(t *testing.T) {
 		t.Fatalf("draft %+v %v", resp, err)
 	}
 }
+
+func TestLeadKnowledgeQuestionDiscardsGuesses(t *testing.T) {
+	p := leadReviewProposal(Request{ReviewRoutes: []string{"team:records"}}, map[string]any{
+		"review_question": "What is our local term?", "review_knowledge": true,
+		"review_options": []string{"Invented term", "Another guess"}, "review_route": "team:foreign",
+	})
+	if p == nil || !p.Knowledge || p.Question != "What is our local term?" || len(p.Options) > 0 || p.Route != "" {
+		t.Fatal(p)
+	}
+}

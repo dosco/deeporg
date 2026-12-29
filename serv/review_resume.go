@@ -28,6 +28,9 @@ func (s *graphjinService) canResumeReview(ctx context.Context, q humanReview) bo
 	if !q.owned(ctx) || q.Attempt >= 4 || len(q.History) >= 64 || !s.canAskReview(ctx) {
 		return false
 	}
+	if q.Knowledge && q.Decider != "" && !s.knowledgeExpertCurrent(ctx, q.Decider, q.Group) {
+		return false
+	}
 	if q.Reviewer != nil {
 		return s.namedReviewerCurrent(ctx, q)
 	}

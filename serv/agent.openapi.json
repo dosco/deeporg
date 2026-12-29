@@ -331,6 +331,9 @@
           },
           "unit": {
             "type": "string"
+          },
+          "verification": {
+            "$ref": "#/components/schemas/AgentDefinitionVerification"
           }
         },
         "type": "object"
@@ -587,6 +590,7 @@
           },
           "action": {
             "enum": [
+              "restore",
               "suggest",
               "propose",
               "review",
@@ -598,8 +602,23 @@
             ],
             "type": "string"
           },
+          "citation": {
+            "type": "string"
+          },
+          "document_id": {
+            "type": "string"
+          },
+          "document_revision": {
+            "type": "integer"
+          },
           "entry": {
             "$ref": "#/components/schemas/AgentBusinessDefinition"
+          },
+          "question": {
+            "$ref": "#/components/schemas/AgentknowledgeReference"
+          },
+          "restore_revision": {
+            "type": "integer"
           },
           "revision": {
             "type": "integer"
@@ -613,14 +632,39 @@
         },
         "type": "object"
       },
+      "AgentDefinitionVerification": {
+        "additionalProperties": false,
+        "description": "DefinitionVerification contains only label-visible reference data.",
+        "properties": {
+          "citation": {
+            "type": "string"
+          },
+          "date": {
+            "type": "string"
+          },
+          "warning": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
       "AgentDefinitionView": {
         "additionalProperties": false,
         "properties": {
           "access_revision": {
             "type": "string"
           },
+          "before": {
+            "type": "integer"
+          },
           "can_suggest": {
             "type": "boolean"
+          },
+          "history": {
+            "items": {
+              "$ref": "#/components/schemas/AgentdefinitionItem"
+            },
+            "type": "array"
           },
           "items": {
             "items": {
@@ -3205,6 +3249,15 @@
           "id": {
             "type": "string"
           },
+          "knowledge": {
+            "type": "boolean"
+          },
+          "knowledge_routes": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "linked": {
             "type": "boolean"
           },
@@ -3791,6 +3844,9 @@
           "entry": {
             "$ref": "#/components/schemas/AgentBusinessDefinition"
           },
+          "provenance": {
+            "$ref": "#/components/schemas/AgentdefinitionProvenance"
+          },
           "state": {
             "type": "string"
           },
@@ -3798,6 +3854,51 @@
             "type": "string"
           },
           "version": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "AgentdefinitionProvenance": {
+        "additionalProperties": false,
+        "properties": {
+          "author": {
+            "type": "string"
+          },
+          "citation": {
+            "type": "string"
+          },
+          "document": {
+            "$ref": "#/components/schemas/AgentDocumentSummary"
+          },
+          "expert": {
+            "type": "string"
+          },
+          "published": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "publisher": {
+            "type": "string"
+          },
+          "restored_from": {
+            "type": "integer"
+          },
+          "reviewed": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "reviewer": {
+            "type": "string"
+          },
+          "revision": {
+            "type": "integer"
+          },
+          "submitted": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "warning": {
             "type": "string"
           }
         },
@@ -4016,6 +4117,18 @@
               "type": "string"
             },
             "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "AgentknowledgeReference": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "version": {
+            "type": "string"
           }
         },
         "type": "object"
@@ -4885,6 +4998,22 @@
             "description": "Use 1 without a card ID to check visible catalog definitions.",
             "type": "string"
           }
+        },
+        {
+          "in": "query",
+          "name": "history",
+          "schema": {
+            "description": "Name of a publication on the selected card or in community knowledge.",
+            "type": "string"
+          }
+        },
+        {
+          "in": "query",
+          "name": "before",
+          "schema": {
+            "description": "Exclusive revision cursor from the previous history page.",
+            "type": "integer"
+          }
         }
       ],
       "post": {
@@ -4968,7 +5097,7 @@
             "description": "Reload before editing"
           }
         },
-        "summary": "Draft, propose, review, publish or verify a catalog definition",
+        "summary": "Draft, propose, review, publish, restore or verify shared knowledge",
         "tags": [
           "agent"
         ]

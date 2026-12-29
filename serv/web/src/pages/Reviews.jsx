@@ -4,6 +4,7 @@ import React from "react";
 import { useMutation, useQuery, useQueryClient } from "@/lib/query";
 import AccountLink from "@/components/Layout/AccountLink";
 import { inboxMemberships, inboxRows } from "@/services/accounts";
+import BusinessDefinitions from "./BusinessDefinitions";
 import { Link } from "@/app/router";
 import { ArrowUpRight, ArrowRightLeft, Sparkles, Users } from "@/components/icons";
 import { ApprovalCard } from "../components/ApprovalCard";
@@ -92,6 +93,9 @@ export function LinkedReviews({ reviews, taskID, watchID }) {
 
 export function ChatReview({ proposal, messageID, routes, routeNames, rankings = [], query, pending, inbox = false, account }) {
   const [open, setOpen] = React.useState(Boolean(proposal.question));
+  const [knowledge, setKnowledge] = React.useState(!!proposal.knowledge);
+  const eligible = routes.filter(name => proposal.knowledge_routes?.includes(name));
+  if (knowledge) routes = eligible;
   const [selected, setRoute] = React.useState(null);
   const [teammate, setTeammate] = React.useState("");
   const suggest = useDecision({ ...proposal, workspace_id: account });
@@ -100,12 +104,12 @@ export function ChatReview({ proposal, messageID, routes, routeNames, rankings =
   const [preset, setPreset] = React.useState(false);
   const request = useDecision({ ...proposal, workspace_id: account });
   const options = choices.split("\n").map((s) => s.trim()).filter(Boolean);
-  const matches = (item) => item?.question === question.trim() && JSON.stringify(item.options || []) === JSON.stringify(options);
+  const matches = (item) => !!item?.knowledge === knowledge && item?.question === question.trim() && JSON.stringify(item.options || []) === JSON.stringify(options);
   const hint = matches(suggest.data?.detail) ? suggest.data.detail : matches(proposal) ? proposal : null;
   const suggested = routes.includes(hint?.route) ? hint.route : "";
   // A late suggestion must never replace a team the requester picked.
   const route = selected ?? suggested;
-  const chooseMember = proposal.choose_teammate === true;
+  const chooseMember = !knowledge && proposal.choose_teammate === true;
   const memberSelected = chooseMember && route === "";
   const canSend = memberSelected ? teammate.trim().includes("@") : routes.includes(route);
   const title = chooseMember ? "Ask for a review" : "Ask a team";
@@ -121,20 +125,25 @@ export function ChatReview({ proposal, messageID, routes, routeNames, rankings =
   if (row && (row.status !== "draft" || row.detail?.source_unavailable || (!routes.length && !chooseMember))) {
     return <Question key={row.version} row={row} routes={routes} pending={pending} inbox={inbox} />;
   }
-  if ((!routes.length && !chooseMember) || (proposal.watch_id && !row)) return null;
+  if (knowledge && !routes.length && !row) return <p className={note}>No other reviewer is available for this knowledge question on your label. The draft stays private.</p>;
+  if ((!routes.length && !chooseMember && !knowledge) || (proposal.watch_id && !row)) return null;
   if (!open) return <Button size="sm" variant="ghost" className="justify-self-start" onClick={() => setOpen(true)}><Users aria-hidden="true" />{title}</Button>;
   return <form className={card} onSubmit={(e) => {
     e.preventDefault();
     if (valid && canSend && !request.isPending) request.mutate({
       action: "send", question: question.trim(), options, message_id: messageID,
       ...(memberSelected ? { reviewer: teammate.trim() } : { route }),
-      ...(preset ? { target: "ranking" } : {}),
+      ...(preset ? { target: "ranking" } : knowledge ? { target: "knowledge" } : {}),
     });
   }}>
     <h3 className="font-semibold text-heading">{proposal.watch_id ? "Review a private routine question" : title}</h3>
     <WorkLinks work={{ ...proposal, workspace_id: account }} />
     {proposal.watch_id && <p className={note}>Your watch keeps monitoring. This routine waits for the decision or for you to dismiss the draft. Future runs won’t inherit the answer.</p>}
     <p className={note}>The reviewer can see the question and choices below. Your conversation stays private. Leave out sensitive details.</p>
+    {!preset && !!eligible.length && <label className="flex items-start gap-2">
+      <input type="checkbox" checked={knowledge} disabled={!!choices.trim()} onChange={e => { setKnowledge(e.target.checked); setRoute(null); }} />
+      <span>Ask about shared knowledge<span className={"block " + note}>Ask a reviewer on this label for a fact or practice. They can redirect the question to another eligible team. Sharing an answer requires a separate publication review.</span></span>
+    </label>}
     {routes.length > 0 && <RoutePicker names={routes} route={route} labels={routeNames} setRoute={(name) => {
       if (preset) { setQuestion(""); setChoices(""); setPreset(false); }
       setRoute(name);
@@ -154,12 +163,12 @@ export function ChatReview({ proposal, messageID, routes, routeNames, rankings =
         {suggested && suggested !== route && <Button type="button" variant="secondary" size="sm" className="justify-self-start" onClick={() => setRoute(suggested)}>Use {suggested}</Button>}
       </div>}
       {routes.length > 1 && <Button type="button" variant="ghost" size="sm" className="justify-self-start" disabled={!valid || suggest.isPending || request.isPending}
-        onClick={() => suggest.mutate({ action: "recommend", message_id: messageID, question: question.trim(), options })}>
+        onClick={() => suggest.mutate({ action: "recommend", ...(knowledge && { target: "knowledge" }), message_id: messageID, question: question.trim(), options })}>
         <Sparkles aria-hidden="true" />{suggest.isPending ? "Checking teams…" : "Suggest a team"}
       </Button>}
       <Failure error={suggest.error} />
     </div>}
-    {ranking && <label className="flex items-start gap-2 rounded-lg bg-muted p-3">
+    {!knowledge && ranking && <label className="flex items-start gap-2 rounded-lg bg-muted p-3">
       <input type="checkbox" className="mt-1" checked={preset} onChange={(e) => {
         setRoute(route);
         setPreset(e.target.checked);
@@ -169,9 +178,9 @@ export function ChatReview({ proposal, messageID, routes, routeNames, rankings =
       <span>Use the saved ranking question<span className={"block " + note}>{ranking.question} DeepORG will read the current list and apply the chosen order.</span></span>
     </label>}
     <label className="grid gap-1.5">Question<input className="ui-input" readOnly={preset} value={question} maxLength={600} onChange={(e) => setQuestion(e.target.value)} /></label>
-    <label className="grid gap-1.5">Answer choices<textarea className="ui-textarea" rows={2} readOnly={preset} value={choices} onChange={(e) => setChoices(e.target.value)} />
+    {!knowledge && <label className="grid gap-1.5">Answer choices<textarea className="ui-textarea" rows={2} readOnly={preset} value={choices} onChange={(e) => setChoices(e.target.value)} />
       {!preset && <span className={note}>Enter two to six choices, one per line. Leave blank for a short written answer.</span>}
-    </label>
+    </label>}
     <p className={note}>The answer applies only to this request. After sending, you can allow a single background read if your account is eligible.</p>
     <div className="flex flex-wrap gap-2">
       <Button size="sm" disabled={!valid || !canSend || request.isPending}>Send question</Button>
@@ -288,6 +297,8 @@ export function RoutinePlan({ plan }) {
 
 function Question({ row, routes, pending, inbox }) {
   const { detail, actions, status, direction } = row;
+  const [sharing, setSharing] = React.useState(false);
+  routes = detail.routes || routes;
   const [value, setValue] = React.useState("");
   const [route, setRoute] = React.useState("");
   const [mode, setMode] = React.useState("");
@@ -297,7 +308,7 @@ function Question({ row, routes, pending, inbox }) {
   const send = (action, extra = {}) => decision.mutate({ action, ...extra });
   const continued = React.useRef(false);
   React.useEffect(() => {
-    if (status === "ready" && direction === "outgoing" && !detail.manual_only && actions?.includes("continue") && !pending && !continued.current) {
+    if (!detail.knowledge && status === "ready" && direction === "outgoing" && !detail.manual_only && actions?.includes("continue") && !pending && !continued.current) {
       continued.current = true;
       decision.mutate({ action: "continue" });
     }
@@ -312,6 +323,7 @@ function Question({ row, routes, pending, inbox }) {
       <span>{routine && status === "ready" ? "Review answered" : routine && status === "running" ? "Scheduling" : states[status]}</span>
     </div>
     <h3 className="break-words font-semibold text-heading">{detail.question}</h3>
+    {detail.knowledge && <p className={note}>Knowledge question · The answer applies to this request. Only reviewed publications guide future runs.</p>}
     {routine && <RoutinePlan plan={routine} />}
     {outgoing && <WorkLinks work={{ ...detail, workspace_id: row.workspace_id }} />}
     {outgoing && detail.workflow && <WorkflowReceipts workflow={detail.workflow} status={status} />}
@@ -321,6 +333,11 @@ function Question({ row, routes, pending, inbox }) {
     {detail.context && <p>{detail.context}</p>}
     {detail.followup && <p>They asked “{detail.followup}”</p>}
     {detail.answer && <p>Answer from {detail.route_label || detail.route} · <strong>{detail.answer}</strong></p>}
+    {outgoing && detail.suggest_knowledge && (sharing ?
+      <BusinessDefinitions community account={row.workspace_id} identity={[row.workspace_id, row.id, row.version]}
+        accessRevision={detail.access_revision} seed={{ category: "Local practice", meaning: detail.answer }}
+        question={{ id: row.id, version: row.version }} onClose={() => setSharing(false)} /> :
+      <Button variant="outline" disabled={busy} onClick={() => setSharing(true)}>Suggest as shared knowledge</Button>)}
     {outgoing && !routine && status === "completed" && <DecisionConsent row={row} busy={busy} send={send} />}
     {!outgoing && detail.guidance && <aside className="rounded-lg bg-muted/40 p-3">
       <p>Team guidance · <strong>{detail.guidance}</strong></p>
@@ -441,6 +458,9 @@ export function ReviewInbox({ query }) {
           {row.status === "draft" && row.detail.draft && row.detail.message_id
             ? <ChatReview inbox query={query} account={row.workspace_id} proposal={row.detail.draft} messageID={row.detail.message_id}
                 rankings={status.data?.review_rankings || []} routes={row.detail?.routes || status.data?.review_routes || []} routeNames={row.detail?.route_names} />
+            : row.kind === "knowledge"
+            ? <BusinessDefinitions community={!row.detail.card_id} card={row.detail.card_id ? { id: row.detail.card_id } : undefined}
+                reviewVersion={row.version} identity={[identityKey, row.workspace_id, row.id]} account={row.workspace_id} accessRevision={row.detail.access_revision} />
             : row.kind === "question"
             ? <Question inbox row={row} routes={row.detail?.routes || status.data?.review_routes || []} />
             : <ExistingReview row={row} />}

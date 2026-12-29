@@ -67,3 +67,35 @@ it("loads active label quality findings on the review screen", async () => {
   expect(onSelect).toHaveBeenCalledWith("table:volunteers");
   expect(fetchJSON.mock.calls[0][0]).toContain("quality=1");
 });
+
+it("shows verification warnings and restores only a historic version for review", async () => {
+  const current = { entry, team: "team:ops", state: "published", version: "v2", actions: [], provenance: { warning: "Review due", citation: "Handbook" } };
+  const previous = { ...current, entry: { ...entry, meaning: "Earlier meaning" }, version: "v1", provenance: { revision: 1 }, actions: ["restore"] };
+  fetchJSON.mockImplementation(async url => ({ ...base, items: [current], history: url.includes("&history=Backlog") ? [previous] : [] }));
+  show(card);
+  expect(await screen.findByText("Review due")).toBeTruthy();
+  fireEvent.click(screen.getByText("View history"));
+  expect(await screen.findByText("Earlier meaning")).toBeTruthy();
+  fireEvent.click(screen.getByText("Propose this version for review"));
+  expect(await screen.findByText("Previous version submitted for independent review.")).toBeTruthy();
+  const [, opts] = fetchJSON.mock.calls.find(([, opts]) => opts?.method === "POST");
+  expect(JSON.parse(opts.body)).toEqual({ action: "restore", revision: 2, access_revision: "a", restore_revision: 1, version: "v1" });
+});
+
+it("submits an edited answer with the pinned question and evidence", async () => {
+  const question = { id: "question_a", version: "v7" };
+  fetchJSON.mockImplementation(async url => url.endsWith("/documents") ? [{ id: "doc", title: "Handbook", revision: 7 }] : base);
+  render(<QueryClientProvider client={new QueryClient()}>
+    <BusinessDefinitions community account="9" identity="east" seed={{ category: "Practice", meaning: "Draft only" }} question={question} />
+  </QueryClientProvider>);
+  fireEvent.change(await screen.findByLabelText("Name"), { target: { value: "Gathering" } });
+  fireEvent.change(screen.getByLabelText("Meaning or practice"), { target: { value: "Shared version" } });
+  fireEvent.click(screen.getByLabelText("Link a supporting document"));
+  fireEvent.change(await screen.findByLabelText("Supporting document"), { target: { value: "doc" } });
+  fireEvent.click(screen.getByText("Send for review"));
+  expect(await screen.findByText("Sent for independent review.")).toBeTruthy();
+  const [, opts] = fetchJSON.mock.calls.find(([, opts]) => opts?.method === "POST");
+  expect(opts.account).toBe("9");
+  expect(JSON.parse(opts.body)).toMatchObject({ action: "propose", question, entry: { name: "Gathering", meaning: "Shared version" }, document_id: "doc", document_revision: 7 });
+  expect(opts.body).not.toContain("Draft only");
+});
