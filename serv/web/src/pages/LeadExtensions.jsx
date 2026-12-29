@@ -1,0 +1,389 @@
+import React from "react";
+import { useMutation, useQuery, useQueryClient } from "@/lib/query";
+import { useLocation, useNavigate } from "@/app/router";
+import { BookOpenText, Plug, Lock, Plus, ChevronUp, ChevronDown } from "@/components/icons";
+import { Badge } from "@/components/ui/badge";
+import { owners, managers, availability, audienceName, connectionName } from "./extensionAccess";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
+import { fetchJSON } from "../services/graphql";
+import { operatorIdentityKey, useOperatorIdentity } from "../services/identity";
+
+const targets = { default: "Default lead only", custom: "All custom bots", selected: "Selected custom bots", all: "Default lead and all custom bots" };
+const scopes = { installation: "Installation", account: "Account", personal: "Personal" };
+const select = "mt-1 w-full rounded-lg border border-border bg-background p-2";
+const endpoint = "/api/v1/agent/profiles/extensions";
+const setupEndpoint = "/api/v1/setup/extensions";
+
+export function useExtensions(setup = false) {
+  const identity = useOperatorIdentity();
+  const url = setup ? setupEndpoint : endpoint;
+  return useQuery({ queryKey: ["lead-extensions", operatorIdentityKey(identity), url],
+    queryFn: () => fetchJSON(url, { account: identity.accountId }), staleTime: 0, retry: false });
+}
+
+function usePolicy(item = {}) {
+  const [fields, setFields] = React.useState({});
+  const credential = fields.credential_scope || item.credential_scope || "personal";
+  const audience = fields.audience || item.audience || "all";
+  const labels = fields.label_ids || item.label_ids || [];
+  const invalid = audience === "labels" && !labels.length;
+  return { fields, setFields, credential, audience, labels, invalid };
+}
+
+function ExtensionPolicy({ policy, scope, kind, options }) {
+  const { credential, audience, labels, fields, setFields } = policy;
+  if (scope === "personal") return null;
+  function setAudience(value, ids = []) {
+    const next = { credential_scope: fields.credential_scope, audience: value };
+    if (value === "labels") Object.assign(next, { label_ids: ids, access_revision: options.access_revision });
+    setFields(next);
+  }
+  return <>
+    {scope === "account" && options && <>
+      <label>Who can use it<select className={select} value={audience} onChange={(e) => setAudience(e.target.value)}>
+        <option value="all">Everyone in this account</option>
+        <option value="labels" disabled={!options.labels.length}>Selected access labels</option>
+      </select></label>
+      {audience === "labels" && <fieldset className="grid gap-1">
+        <legend>Choose at least one access label</legend>
+        {options.labels.map(({ id, name }) => <label key={id} className="flex items-center gap-2">
+          <input type="checkbox" checked={labels.includes(id)} onChange={(e) => setAudience("labels",
+            e.target.checked ? [...labels, id] : labels.filter((v) => v !== id))} />{name}
+        </label>)}
+        {!options.labels.length && <p>No labels remain. Nobody can use this extension.</p>}
+      </fieldset>}
+    </>}
+    {kind === "mcp" && <>
+      <label>Who connects<select className={select} value={credential} onChange={(e) => setFields({ ...fields, credential_scope: e.target.value })}>
+        {Object.entries(owners).filter(([key]) => key !== "installation" || scope === "installation")
+          .map(([key, name]) => <option key={key} value={key}>{name}</option>)}
+      </select></label>
+      <p className="text-muted-foreground">{credential === "personal" ? "Each user connects and chooses their own tools." :
+        credential === "installation" ? "Eligible users across all accounts will use one provider identity and the tools the setup admin selects." :
+        "An admin connects once per account. Everyone with access shares that provider account and its selected tools."}</p>
+    </>}
+  </>;
+}
+
+function AddExtension({ editable, send, pending, options }) {
+  const policy = usePolicy();
+  const [kind, setKind] = React.useState("skill");
+  const [auth, setAuth] = React.useState("oauth");
+  const [scope, setScope] = React.useState(editable[0]);
+  return <form className="grid gap-3 rounded-xl border border-border p-4" onSubmit={(event) => {
+    event.preventDefault();
+    const fields = Object.fromEntries(new FormData(event.currentTarget));
+    send({ action: "create", ...fields, ...policy.fields });
+  }}>
+    <div className="grid gap-3 sm:grid-cols-2">
+      <label>Type<select className={select} name="kind" value={kind} onChange={(e) => { setKind(e.target.value); policy.setFields({}); }}>
+        <option value="skill">Skill</option><option value="mcp">MCP connector</option>
+      </select></label>
+      <label>Scope<select className={select} name="scope" value={scope} onChange={(e) => { setScope(e.target.value); policy.setFields({}); }}>
+        {editable.map((key) => <option key={key} value={key}>{scopes[key]}</option>)}
+      </select></label>
+    </div>
+    <p className="text-muted-foreground">{scope === "personal" ? "Only you can use this. You can recommend it to an account admin later." :
+      scope === "installation" ? "Setup admins manage this for all accounts. Account admins and users cannot override these settings." :
+      "Account admins manage this for " + (options?.name || "this account") + ". Users cannot override these settings."}</p>
+    <label>Extension name<Input name="name" required maxLength={64} /></label>
+    <label>Where it runs<select className={select} name="target" defaultValue={kind === "mcp" ? "selected" : "all"} key={kind}>
+      {Object.entries(targets).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+    </select></label>
+    <ExtensionPolicy policy={policy} scope={scope} kind={kind} options={options} />
+    {kind === "skill" ? <>
+      <label>When to use it<Input name="description" required maxLength={200} /></label>
+      <label>Instructions<Textarea name="content" required rows={4} maxLength={8192} /></label>
+    </> : <>
+      <label>MCP server URL<Input name="url" required type="url" placeholder="https://example.com/mcp" /></label>
+      <label>Sign-in method<select className={select} name="auth" value={auth} onChange={(e) => setAuth(e.target.value)}>
+        <option value="oauth">OAuth</option><option value="bearer">Bearer token</option><option value="none">Public server</option>
+      </select></label>
+      {auth === "oauth" && <>
+        <label>Public client ID<Input name="client_id" placeholder="Leave blank for dynamic registration" /></label>
+        <label>OAuth scopes<Input name="scopes" placeholder="Optional, separated by spaces" /></label>
+        <p className="break-all text-muted-foreground">Use {window.location.origin}{policy.credential === "installation" ? "/admin/setup" : "/user/bots"} as the redirect URI.</p>
+      </>}
+      <p className="text-muted-foreground">Use a trusted public HTTPS server. Keep credentials out of the URL.</p>
+    </>}
+    {kind === "mcp" && <p>After adding the connector, {policy.credential === "personal" ? "each user" : policy.credential === "account" ? "an account admin" : "a setup admin"} must connect and select tools in {policy.credential === "installation" ? "Setup" : "Bots"}.</p>}
+    <Button type="submit" disabled={pending || policy.invalid}>Add {kind === "mcp" ? "connector" : "skill"}</Button>
+  </form>;
+}
+
+function Disconnect({ item, act }) {
+  const [confirming, setConfirming] = React.useState(false);
+  if (confirming) return <div className="flex flex-wrap items-center gap-2">
+    <p>Disconnect {item.name} for {item.credential_scope === "installation" ? "all accounts" : "everyone using it in this account"}?</p>
+    <Button size="sm" variant="destructive" onClick={() => act("disconnect")}>Confirm disconnect</Button>
+    <Button size="sm" variant="ghost" onClick={() => setConfirming(false)}>Cancel</Button>
+  </div>;
+  return <Button size="sm" variant="outline" onClick={() => item.credential_scope ? setConfirming(true) : act("disconnect")}>Disconnect</Button>;
+}
+
+function Connect({ item, act }) {
+  const [tools, setTools] = React.useState(item.tools || []);
+  if (!item.revision) return <form className="flex flex-wrap gap-2" onSubmit={(e) => {
+    e.preventDefault();
+    const form = e.currentTarget;
+    act(item.auth === "oauth" ? "authorize" : "connect", Object.fromEntries(new FormData(form)));
+    form.reset();
+  }}>
+    {item.auth === "bearer" && <Input required autoComplete="off" name="token" aria-label="Bearer token" type="password" placeholder="Your bearer token" />}
+    <Button size="sm" type="submit">{item.auth === "oauth" ? "Sign in with OAuth" : "Connect"}</Button>
+  </form>;
+  return <div className="grid gap-2">
+    <p>Choose up to eight tools the server marks as read-only. Calls send arguments to this server and results to your model.</p>
+    <div className="grid max-h-44 gap-2 overflow-auto">
+      {item.available?.map((name) => <label key={name} className="flex items-center gap-2 break-all">
+        <input type="checkbox" checked={tools.includes(name)} disabled={tools.length >= 8 && !tools.includes(name)}
+          onChange={() => setTools(tools.includes(name) ? tools.filter((t) => t !== name) : [...tools, name])} />{name}
+      </label>)}
+    </div>
+    <div className="flex flex-wrap gap-2">
+      <Button size="sm" disabled={JSON.stringify(tools) === JSON.stringify(item.tools || [])} onClick={() => act("select", { tools })}>Save tools</Button>
+      <Disconnect item={item} act={act} />
+    </div>
+  </div>;
+}
+
+function ExtensionRow({ item, send, editable, review, setup, account, options, expanded, toggle }) {
+  const policy = usePolicy(item);
+  const [removing, setRemoving] = React.useState(false);
+  const [target, setTarget] = React.useState(item.target);
+  const changed = policy.credential !== (item.credential_scope || "personal") || policy.audience !== (item.audience || "all") ||
+    (policy.audience === "labels" && (policy.labels.length !== (item.label_ids || []).length || policy.labels.some((id) => !item.label_ids?.includes(id))));
+  const dirty = changed || target !== item.target;
+  const act = (action, fields = {}) => send({ action, id: item.id, version: item.version, revision: item.revision, ...fields });
+  const mcp = item.kind === "mcp";
+  const Icon = mcp ? Plug : BookOpenText;
+  const manager = editable.includes(item.scope);
+  const personal = item.scope === "personal";
+  const waiting = item.status === "recommended";
+  const canConnect = mcp && !item.connection_locked && (!setup || item.credential_scope === "installation");
+  const [state, tone] = availability(item, setup);
+  const detailsId = React.useId();
+  const open = review || expanded;
+  const owner = owners[item.credential_scope || "personal"];
+  const facts = [
+    ["Managed by", managers[item.scope]],
+    ["Access", audienceName(item, options)],
+    ["Bots", targets[item.target]],
+    ...(mcp ? [["Connection", setup && !item.credential_scope ? "Each user connects in Bots" : connectionName(item)]] : []),
+  ];
+  return <article className="grid min-w-0 gap-3 rounded-xl border border-border p-4" aria-label={item.name}>
+    <header className="flex flex-wrap items-center gap-2.5">
+      <span className="rounded-lg bg-muted p-2 text-brand"><Icon size={18} aria-hidden /></span>
+      <div className="min-w-0 flex-1">
+        <h3 className="break-words text-base font-semibold leading-5">{item.name}</h3>
+        <p className="text-xs text-muted-foreground">{mcp ? "MCP connector" : "Skill"} · {review ? "Recommended by member " + item.author : scopes[item.scope]}</p>
+      </div>
+      {review ? <Badge variant="info">For review</Badge> : <Badge variant={tone}>{state}</Badge>}
+    </header>
+    {review ? <p>Requested for <strong>{targets[item.target]}</strong></p> :
+      <dl className="grid gap-1">
+        {facts.map(([key, value]) => <div key={key} className="grid grid-cols-[6.5rem_minmax(0,1fr)] gap-2">
+          <dt className="text-muted-foreground">{key}</dt>
+          <dd className="break-words">{value}</dd>
+        </div>)}
+      </dl>}
+    {!review && <>
+      {item.inactive && <p>{managers[item.inactive]} settings take priority for this name{mcp && " or server"}. This copy is inactive.</p>}
+      {item.restricted && <p>You can manage this extension. Your access label does not allow using it.</p>}
+      {personal && waiting && <p className="text-warning">Awaiting account approval. Only you can use this until it’s approved.</p>}
+      {personal && item.status === "declined" && <p>The account admin declined this recommendation. It stays personal.</p>}
+      {mcp && !(setup && !item.credential_scope) && !item.inactive && item.connection_locked && !item.restricted &&
+        <p className="text-muted-foreground">{owner} connects in {item.credential_scope === "installation" ? "Setup" : "Bots"}.
+          {!setup && (item.connected ? " The admin chooses the tools." : " Awaiting connection or tool selection.")}</p>}
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        {!manager && <span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground"><Lock size={13} aria-hidden />{scopes[item.scope]} settings locked</span>}
+        <Button variant={canConnect && !item.connected && !item.inactive ? "secondary" : "outline"} size="sm" className="ml-auto"
+          aria-expanded={open} aria-controls={detailsId} onClick={() => {
+            setRemoving(false);
+            policy.setFields({});
+            setTarget(item.target);
+            toggle();
+          }}>
+          {open ? "Close details" : canConnect && !item.inactive ? item.revision ? "Tools and settings" : "Set up connection" : manager ? "Manage" : "View details"}
+          {open ? <ChevronUp aria-hidden /> : <ChevronDown aria-hidden />}
+        </Button>
+      </div>
+    </>}
+    {open && <div id={detailsId} className="grid min-w-0 gap-3 border-t border-border pt-3">
+      {mcp ? <div className="grid gap-1 break-all">
+        <p className="font-medium">{item.url}</p>
+        <p className="text-muted-foreground">{item.auth === "oauth" ? "OAuth · Client ID " + (item.client_id || "(dynamic)") + " · Scopes " + (item.scopes || "(server defaults)") :
+          item.auth === "bearer" ? "Bearer token" : "Public server"}</p>
+      </div> : <>
+        <p className="break-words">{item.description}</p>
+        <p className="max-h-60 overflow-auto whitespace-pre-wrap break-words rounded-lg bg-muted p-3">{item.content}</p>
+      </>}
+      {!item.inactive && item.target === "selected" && <p className="text-muted-foreground">Select this in the editor for each custom bot that needs it.</p>}
+      {review ? <>
+        <h4 className="font-semibold">Access after approval</h4>
+        <ExtensionPolicy policy={policy} scope="account" kind={item.kind} options={options} />
+        <p className="rounded-lg bg-muted p-3">Account admins will manage this {mcp ? "connector" : "skill"}.
+          {mcp && " Approval disconnects the original user. Their credentials won’t be shared."}</p>
+        <div className="flex flex-wrap gap-2">
+          <Button size="sm" disabled={policy.invalid} onClick={() => act("publish", policy.fields)}>Approve for account</Button>
+          <Button size="sm" variant="outline" onClick={() => act("decline")}>Decline</Button>
+        </div>
+      </> : <>
+        {canConnect && !dirty && (!item.inactive || item.revision) && <section className="grid min-w-0 gap-2">
+          <h4 className="font-semibold">{item.credential_scope ? owner + " connection" : "Your connection"}</h4>
+          {item.credential_scope && <p className="text-warning">{item.credential_scope === "installation" ? "Everyone across all accounts" : audienceName(item, options)} can use the selected tools with this provider account. Disconnecting stops access for everyone who shares it.</p>}
+          {item.inactive ? <Disconnect item={item} act={act} /> : <Connect item={item} act={act} />}
+        </section>}
+        {manager && !item.inactive && !waiting && <section className="grid gap-3 border-t border-border pt-3">
+          <h4 className="font-semibold">{scopes[item.scope]} settings</h4>
+          <label>Where it runs<select aria-label={"Target for " + item.name} className={select} value={target} onChange={(event) => setTarget(event.target.value)}>
+            {Object.entries(targets).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+          </select></label>
+          <ExtensionPolicy policy={policy} scope={item.scope} kind={item.kind} options={options} />
+          {dirty && <>
+            {mcp && <p className="text-warning">{personal ? "Saving disconnects your tools." : "Saving disconnects all members."} Connect again and select tools to restore access.</p>}
+            <div className="flex flex-wrap gap-2">
+              <Button size="sm" disabled={policy.invalid} onClick={() => act("retarget", { target, ...policy.fields })}>{changed ? "Save settings" : "Save target"}</Button>
+              <Button size="sm" variant="ghost" onClick={() => { setTarget(item.target); policy.setFields({}); }}>Cancel changes</Button>
+            </div>
+          </>}
+        </section>}
+        {personal && account && !dirty && (!item.inactive || waiting) && <div className="grid justify-items-start gap-2 border-t border-border pt-3">
+          <p>Approval transfers this {mcp ? "connector" : "skill"} to account admins. {mcp && "Your credentials stay private and your connection will be cleared."}</p>
+          {waiting ? <Button variant="outline" size="sm" onClick={() => act("withdraw")}>Withdraw recommendation</Button> :
+            <Button variant="outline" size="sm" onClick={() => act("recommend")}>{item.status === "declined" ? "Recommend again" : "Recommend for account"}</Button>}
+        </div>}
+        {manager && !dirty && <div className="flex flex-wrap items-center gap-2 border-t border-border pt-2">
+          {removing ? <>
+            <p>Remove {item.name} {personal ? "from your bots and chats" : item.scope === "account" ? "for this account" : "for all accounts"}?</p>
+            <Button variant="destructive" size="sm" onClick={() => act("delete")}>Confirm removal</Button>
+            <Button variant="ghost" size="sm" onClick={() => setRemoving(false)}>Cancel</Button>
+          </> : <Button variant="ghost" className="text-destructive" size="sm" onClick={() => setRemoving(true)}>Remove</Button>}
+        </div>}
+      </>}
+    </div>}
+  </article>;
+}
+
+export default function LeadExtensions({ setup = false }) {
+  const query = useExtensions(setup);
+  const navigate = useNavigate();
+  const { search } = useLocation();
+  const handledState = React.useRef("");
+  const identity = useOperatorIdentity();
+  const accountId = setup ? "" : identity.accountId;
+  const client = useQueryClient();
+  const [page, setPage] = React.useState("library");
+  const [expanded, setExpanded] = React.useState("");
+  const [filter, setFilter] = React.useState("");
+  const [recent, setRecent] = React.useState("");
+  const top = React.useRef(null);
+  const [notice, setNotice] = React.useState("");
+  const change = useMutation({
+    mutationFn: (body) => fetchJSON(setup ? setupEndpoint : endpoint, {
+      account: accountId, method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+    }),
+    onError: (error) => {
+      top.current?.scrollIntoView?.({ block: "start" });
+      if (error.status === 409 || error.status === 404) client.invalidateQueries({ queryKey: ["lead-extensions"] });
+    },
+    onSettled: (_data, _error, input) => {
+      // The mutation cache retains variables after completion.
+      delete input.token;
+      delete input.code;
+      delete input.continuation;
+    },
+    onSuccess: async (reply, input) => {
+      if (input.action === "authorize") {
+        sessionStorage.setItem("mcp-" + reply.state, JSON.stringify({ setup, accountId, id: input.id, version: input.version, revision: input.revision, continuation: reply.continuation }));
+        window.location.assign(reply.authorize);
+        return;
+      }
+      const notices = {
+        create: "Saved.", recommend: "Sent for account review. You can withdraw it until an admin decides.",
+        withdraw: "Recommendation withdrawn. This stays personal.", publish: "Approved. Account admins now manage this extension.",
+        decline: "Declined. The original stays personal.", disconnect: "Disconnected.", select: "Tool selection saved.",
+        delete: "Removed.", retarget: "Settings saved.",
+      };
+      setNotice(["exchange", "connect"].includes(input.action) ? "Connected. Choose the tools to allow below." : notices[input.action]);
+      if (["create", "publish", "exchange", "connect"].includes(input.action)) {
+        setPage("library");
+        setFilter("");
+        setRecent(input.id || reply?.id || "");
+        setExpanded(input.id || reply?.id || "");
+      }
+      await client.invalidateQueries({ queryKey: ["lead-extensions"] });
+      top.current?.scrollIntoView?.({ block: "start" });
+    },
+  });
+  React.useEffect(() => {
+    const params = new URLSearchParams(search);
+    const state = params.get("state");
+    if (!state || handledState.current === state || (!params.has("code") && !params.has("error"))) return;
+    handledState.current = state;
+    navigate(setup ? "/admin/setup" : "/user/bots", { replace: true });
+    const key = "mcp-" + state;
+    let pending;
+    try {
+      const raw = sessionStorage.getItem(key);
+      sessionStorage.removeItem(key);
+      pending = JSON.parse(raw);
+    } catch {
+      // Storage can be unavailable after the redirect.
+    }
+    if (!pending?.continuation || !pending.id || !pending.version) {
+      setNotice("Sign-in expired. Start again in this tab.");
+      return;
+    }
+    if (params.has("error") || !params.get("code") || !!pending.setup !== setup || pending.accountId !== accountId) {
+      setNotice("Sign-in cancelled or account changed. Try again.");
+      return;
+    }
+    change.mutate({ action: "exchange", id: pending.id, version: pending.version, revision: pending.revision, continuation: pending.continuation,
+      code: params.get("code"), state, issuer: params.get("iss") || "" });
+  }, [setup, accountId, search, navigate]);
+  if (query.error) return <p role="alert">{query.error.message}</p>;
+  if (!query.data) return <p>Loading extensions…</p>;
+  const { editable, extensions, reviews = [], label_options: options } = query.data;
+  const send = (input) => { setNotice(""); change.mutate(input); };
+  const pages = { library: "Library (" + extensions.length + ")", ...(editable.includes("account") && { review: "Review (" + reviews.length + ")" }), add: "Add" };
+  const row = (item, review) => <ExtensionRow key={[item.id, item.version, item.revision, options?.access_revision].join("/")}
+    options={options} item={item} send={send} review={review} expanded={expanded === item.id}
+    toggle={() => { setExpanded(expanded === item.id ? "" : item.id); setNotice(""); change.reset(); }}
+    setup={setup} editable={editable} account={accountId} />;
+  const listed = extensions.filter((item) => [item.name, item.kind, item.scope, targets[item.target], item.url, availability(item, setup)[0]]
+    .some((value) => value?.toLowerCase().includes(filter.trim().toLowerCase())));
+  const recentIndex = recent ? listed.findIndex((item) => item.id === recent) : -1;
+  if (recentIndex > 0) listed.unshift(...listed.splice(recentIndex, 1));
+  return <fieldset ref={top} disabled={change.isPending} className="grid min-w-0 scroll-mt-24 gap-4 pb-6 text-sm">
+    <div role="group" aria-label="Skills and connectors" className="flex flex-wrap items-center gap-1">
+      {Object.entries(pages).map(([id, title]) => <Button key={id} size="sm" aria-pressed={page === id}
+        variant={id === "add" ? "default" : page === id ? "secondary" : "ghost"} className={id === "add" ? "ml-auto" : ""}
+        onClick={() => { setPage(id); setRecent(""); setExpanded(""); setNotice(""); change.reset(); }}>
+        {id === "add" && <Plus aria-hidden />}{title}
+      </Button>)}
+    </div>
+    {change.isPending && <p role="status">Saving…</p>}
+    {change.error && <p role="alert" className="rounded-lg bg-muted p-3 text-destructive">{change.error.message}</p>}
+    {notice && <p role="status" className="rounded-lg bg-muted p-3">{notice}</p>}
+    {page === "add" && <AddExtension key={options?.access_revision} options={options} editable={editable} pending={change.isPending} send={send} />}
+    {page === "review" && <>
+      <p className="text-muted-foreground">{reviews.length ? "Check the instructions or server, then choose who can use it in " + (options?.name || "this account") + "." : "No recommendations are waiting for review."}</p>
+      {reviews.map((item) => row(item, true))}
+    </>}
+    {page === "library" && <>
+      {!extensions.length ? <p>No skills or connectors yet. Choose Add to get started.</p> : <>
+        <details className="text-muted-foreground">
+          <summary className="cursor-pointer">How do inherited settings work?</summary>
+          <p className="mt-2">Setup admins set the rules across accounts. Account admins can add more for their account. You can add your own. A matching name within a type or a matching server address keeps the higher level’s settings, even on bots where it’s unavailable.</p>
+          <p className="mt-2">The default lead is a chat without a custom bot. Choosing a custom bot as your default keeps its custom bot settings.</p>
+        </details>
+        {(extensions.length > 5 || filter) && <Input type="search" aria-label="Find a skill or connector" placeholder="Search by name, type or scope" value={filter} onChange={(e) => setFilter(e.target.value)} />}
+        {!listed.length && <p>No matching skills or connectors.</p>}
+        {listed.map((item) => row(item, false))}
+      </>}
+    </>}
+  </fieldset>;
+}

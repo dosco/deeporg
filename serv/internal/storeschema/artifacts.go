@@ -86,6 +86,26 @@ var artifacts = []ddl.TableBuilder{
 		Index("idx_publication_term", "team_scope", "term").
 		Index("idx_publication_initials", "team_scope", "initials"),
 
+	ddl.Table("lead_extensions").
+		Column("id", ddl.Varchar(64).PrimaryKey()).
+		Column("scope", ddl.Varchar(80).NotNull()).
+		Column("definition", ddl.Text().NotNull()).
+		Column("name_key", ddl.Varchar(64).NotNull().Unique()).
+		Column("author", emptyText191).
+		Column("approved_by", emptyText191).
+		Column("version", ddl.Varchar(64).NotNull()).
+		Column("status", ddl.Varchar(32).NotNull()).
+		Column("review_account", emptyText191).
+		Index("idx_lead_extension_review", "review_account", "status").
+		Index("idx_lead_extension_scope", "scope"),
+
+	ddl.Table("mcp_connector_grants").
+		Column("connector_id", ddl.Varchar(64).NotNull()).
+		Column("owner", ddl.Varchar(64).NotNull()).
+		Column("revision", ddl.Varchar(64).NotNull()).
+		Column("sealed", ddl.Text().NotNull().MySQLLongText()).
+		PrimaryKey("connector_id", "owner"),
+
 	ddl.Table("agent_profile_defaults").
 		Column("id", ddl.Varchar(64).PrimaryKey()).
 		Column("profile_id", ddl.Varchar(191).NotNull()),

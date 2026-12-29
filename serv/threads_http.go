@@ -292,6 +292,9 @@ func (s *graphjinService) agentThreadTurn(ctx context.Context, w http.ResponseWr
 
 func (s *graphjinService) chatExecutor(ctx context.Context, run *threadRun, req gjagent.Request, taskWarm taskWarmStart, runner graphjinAgentRunner, choice string, start time.Time) func(threadRunEmit) (gjagent.Response, error) {
 	protected := threadHasSource(run.thread) || run.document != nil
+	if !protected {
+		ctx = context.WithValue(ctx, connectorAccessKey{}, connectorWebChat)
+	}
 	runner = s.taskMetricRunner(ctx, req, runner)
 	// The thread replaces client history. Keep only the server's task prefix.
 	if req.TaskID != "" {

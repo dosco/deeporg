@@ -234,6 +234,9 @@ func (r leadRunner) Run(ctx context.Context, req gjagent.Request) (gjagent.Respo
 	}
 	if req.DocumentSelection == nil {
 		lead.Store = r.store
+		if err := r.attachExtensions(ctx, lead, &req); err != nil {
+			return gjagent.Response{}, err
+		}
 	}
 	if docs := r.documentTools(ctx, req); docs != nil {
 		lead.Documents = docs

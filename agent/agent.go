@@ -211,6 +211,7 @@ type ProfileInstructions struct {
 	Knowledge    string
 	Instructions string
 	Skills       []SkillDoc
+	ExtensionIDs []string
 }
 
 // Turn is one prior conversation exchange, most recent last.
@@ -290,6 +291,7 @@ const (
 )
 
 type Response struct {
+	ConnectorContext  bool               `json:"connector_context,omitempty"`
 	DocumentSelection *DocumentSelection `json:"document_selection,omitempty"`
 	Document          *DocumentRef       `json:"document,omitempty"`
 	DocumentContext   bool               `json:"document_context,omitempty"`

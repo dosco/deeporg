@@ -1,0 +1,33 @@
+package agent
+
+import (
+	"context"
+	"strings"
+	"testing"
+
+	ax "github.com/ax-llm/ax/packages/go"
+)
+
+func TestLeadConnectorEvidence(t *testing.T) {
+	client := &scriptedLeadClient{responses: []ax.Value{
+		leadCode(`const result = await mcp_docs({term:"April"}); console.log(result)`),
+		leadCode(`final("docs result")`),
+		leadReply(StatusAnswered, "Docs found 137 entries in april_index."),
+	}}
+	lead := newTestLead(t, Config{}, client, func(context.Context, DelegateRequest) (Response, error) {
+		t.Error("unexpected worker")
+		return Response{}, nil
+	})
+	calls := 0
+	lead.Connectors = []ConnectorTool{{Name: "mcp_docs", Description: "Docs lookup", Parameters: map[string]any{"type": "object", "properties": map[string]any{"term": map[string]any{"type": "string"}}}, Call: func(ctx context.Context, in map[string]any) (any, error) {
+		calls++
+		if len(in) != 1 || in["term"] != "April" {
+			t.Errorf("arguments: %v", in)
+		}
+		return map[string]any{"april_index": 137}, nil
+	}}}
+	resp, err := lead.Run(context.Background(), Request{Instruction: "Check the April index."})
+	if err != nil || !resp.ConnectorContext || resp.Status != StatusAnswered || calls != 1 || len(resp.Figures) != 1 || resp.Figures[0].Source != FigureSourceConnector || len(client.requests) < 2 || !strings.Contains(client.requests[1], "april_index") {
+		t.Fatalf("got %+v err %v calls %d requests %d", resp, err, calls, len(client.requests))
+	}
+}

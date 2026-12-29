@@ -353,7 +353,7 @@ export function changeSkillPublication(account, change) {
 // The stored kind and profile IDs are shared with older clients.
 export async function listBots(operatorRef) {
   const rows = await listInstructionArtifacts("agent_profile", operatorRef,
-    "goals skill_ids knowledge starters checks target_ref catalog_revision bot_scope visibility");
+    "goals skill_ids extension_ids knowledge starters checks target_ref catalog_revision bot_scope visibility");
   return rows.map((row) => ({
     ...row, instructions: row.content || "", goals: row.goals || "", skill_ids: row.skill_ids || [],
     starters: row.starters || [], checks: row.checks || [], knowledge: row.knowledge || "",

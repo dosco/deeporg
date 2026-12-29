@@ -32,6 +32,7 @@ import (
 // A figure with no source was produced in the model's head, or invented. The
 // check is deterministic and reports only; it never edits the answer.
 const (
+	FigureSourceConnector    = "mcp_connector"
 	FigureSourceDataAgent    = "data_agent"
 	FigureSourceConversation = "conversation"
 	FigureSourceUser         = "user"
@@ -60,7 +61,7 @@ func (r Response) UnverifiedFigures() []string {
 
 // figureSourceOrder is the order sources are credited in when several hold the
 // same value: a fresh data-agent answer beats a restatement, which beats code.
-var figureSourceOrder = []string{FigureSourceDataAgent, FigureSourceConversation, FigureSourceUser, FigureSourceCode}
+var figureSourceOrder = []string{FigureSourceDataAgent, FigureSourceConnector, FigureSourceConversation, FigureSourceUser, FigureSourceCode}
 
 type figureLedger struct {
 	mu     sync.Mutex

@@ -158,8 +158,9 @@ type Lead struct {
 	Store LeadStore
 	// FollowUps schedules check-backs in the conversation; nil offers no
 	// follow_up tool.
-	FollowUps FollowUpScheduler
-	Documents DocumentTools
+	FollowUps  FollowUpScheduler
+	Documents  DocumentTools
+	Connectors []ConnectorTool
 
 	config       Config
 	delegate     DelegateFunc
@@ -343,10 +344,10 @@ func leadCodeInstructions(instructions string) string {
 // status === 'ok', which no result has, and so took every answer for failed.
 const leadResultStatuses = StatusAnswered + ", " + StatusNeedsClarification + ", " + StatusNeedsApproval + ", " + StatusBlocked + ", " + StatusError
 
-const leadFinalizeSignature = `"The lead ran out of steps before replying. Use operating_context for clock, preference and organization profile questions and only the delegated results for business data. Report what they contain in plain language; when something needed is missing or failed, say so."
+const leadFinalizeSignature = `"The lead ran out of steps before replying. Use operating_context for clock, preference and organization profile questions and only the delegated and connector results for business data. Report what they contain in plain language; when something needed is missing or failed, say so."
 instruction:string "The user's message.",
 operating_context?:json "Authoritative run clock and preferences.",
-evidence:string "The delegated questions and what each returned."
+evidence:string "The delegated questions, connector calls and their results."
 -> answer:string "The reply, grounded only in the evidence."`
 
 // newLeadProgram builds the lead's Ax agent for one turn.
@@ -443,6 +444,7 @@ func (l *Lead) Run(ctx context.Context, req Request) (Response, error) {
 	} else {
 		docTools = run.documentTools(ctx, target, req.Instruction)
 		tools = append(tools, docTools...)
+		tools = append(tools, run.connectorTools(ctx)...)
 		if l.Store != nil && !l.config.ReadOnly && !l.config.HeldWritesOnly {
 			tools = append(tools, run.rememberTool(ctx))
 		}
@@ -484,6 +486,9 @@ func (l *Lead) Run(ctx context.Context, req Request) (Response, error) {
 		if target != nil {
 			instructions += "\nThis turn names an exact document revision. Its only document tool is edit_document. Use that tool with the complete user request to save the requested revision."
 		}
+	}
+	if req.DocumentSelection == nil && len(l.Connectors) > 0 {
+		instructions = connectorInstructions(instructions)
 	}
 	instructions = withProfile(instructions, req.Profile) + "\n" + operatingInstructions
 	signature := leadSignatureFor(instructions) + outputs
@@ -559,7 +564,7 @@ func (l *Lead) Run(ctx context.Context, req Request) (Response, error) {
 	resp := Response{Status: StatusAnswered}
 	if ferr != nil {
 		resp = forwardErrorReply(ferr)
-		if resp.Status != StatusNeedsClarification && len(run.results()) != 0 {
+		if resp.Status != StatusNeedsClarification && (len(run.results()) != 0 || len(run.connectorEvidence) > 0) {
 			// Out of steps with answers in hand is a finalization failure, not
 			// a knowledge one: spend one tool-less call replying from them.
 			answer, extra, err := l.finalizeFrom(ctx, client, modelCfg, rateLimiter, leadFinalizeSignature, map[string]ax.Value{
@@ -1157,7 +1162,13 @@ func (r *leadRun) skillSource(ctx context.Context) leadSkillSource {
 	if r.lead.Store == nil {
 		return src
 	}
-	docs, err := Checkpoint(ctx, "skills", nil, false, func() ([]SkillDoc, error) { return r.lead.Store.Skills(ctx) })
+	// Inherited definitions can change independently of the saved bot.
+	// Recovery must not load a previous catalog under a different policy.
+	var revision any
+	if versioned, ok := r.lead.Store.(interface{ SkillCatalogVersion() string }); ok {
+		revision = versioned.SkillCatalogVersion()
+	}
+	docs, err := Checkpoint(ctx, "skills", revision, false, func() ([]SkillDoc, error) { return r.lead.Store.Skills(ctx) })
 	if err == nil {
 		src.docs = docs
 	}
@@ -1300,11 +1311,12 @@ type leadRun struct {
 	// loadedSkillText is each loaded skill as the code stages read it. The
 	// reply stage is not given loaded skills by Ax, so a turn whose reply
 	// decides a change hands it these (turnRecord).
-	loadedSkillText []any
-	actionIndex     int
-	delegations     []leadDelegation
-	grounding       GroundingCorpus
-	figures         figureLedger
+	loadedSkillText   []any
+	connectorEvidence []string
+	actionIndex       int
+	delegations       []leadDelegation
+	grounding         GroundingCorpus
+	figures           figureLedger
 	// referents holds back, once per turn, a follow-up question that takes
 	// nothing from the conversation the user points at (lead_referents.go).
 	referents      *leadReferentCheck
@@ -1585,6 +1597,12 @@ func boundedJSON(value any, limit int) any {
 
 func (r *leadRun) evidenceText() string {
 	var b strings.Builder
+	r.mu.Lock()
+	for _, e := range r.connectorEvidence {
+		b.WriteString(e)
+		b.WriteByte('\n')
+	}
+	r.mu.Unlock()
 	for _, d := range r.results() {
 		raw, _ := json.Marshal(d.modelView())
 		b.Write(raw)
@@ -1600,6 +1618,7 @@ func (r *leadRun) finish(resp Response, usage any) Response {
 	resp.Document, resp.DocumentContext = r.docRef, r.docUsed
 	usage = mergedUsage(usage, r.docUsage)
 	r.docMu.Unlock()
+	resp.ConnectorContext = r.lead != nil && len(r.lead.Connectors) > 0
 	delegations := r.results()
 	data := make([]any, 0, len(delegations))
 	evidence := make([]any, 0, len(delegations))

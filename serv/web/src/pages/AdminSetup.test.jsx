@@ -3,6 +3,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { QueryClient, QueryClientProvider } from "@/lib/query";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { MemoryRouter } from "@/test/MemoryRouter";
 import AdminSetup from "./AdminSetup";
 import { ConsoleProvider } from "@/components/Layout/console-context";
 
@@ -29,12 +30,12 @@ function stubFetch(answer) {
   return fetchMock;
 }
 
-function renderPage(bootstrap) {
+function renderPage(bootstrap, route = "/admin/setup") {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={client}>
       <ConsoleProvider value={{ bootstrap, isLoading: false, error: null }}>
-        <AdminSetup />
+        <MemoryRouter initialEntries={[route]}><AdminSetup /></MemoryRouter>
       </ConsoleProvider>
     </QueryClientProvider>
   );
@@ -478,4 +479,48 @@ describe("admin setup", () => {
     expect(screen.getByText(/Only an admin signed in with a DeepORG account/)).toBeInTheDocument();
     expect(fetchMock).not.toHaveBeenCalled();
   });
+});
+
+it("returns setup-admin OAuth to the installation manager without an account", async () => {
+  sessionStorage.setItem("mcp-global", JSON.stringify({ setup: true, accountId: "", id: "ext_global", version: "7", continuation: "sealed" }));
+  const changes = [];
+  stubFetch((method, url, options) => {
+    if (!url.endsWith("/extensions")) return { status: 200, body: details };
+    if (method === "POST") changes.push([url, JSON.parse(options.body)]);
+    return { status: 200, body: { editable: ["installation"], extensions: [] } };
+  });
+  renderPage(admin, "/admin/setup?state=global&code=returned");
+  await screen.findByText(/Connected. Choose the tools/);
+  expect(changes).toEqual([["/api/v1/setup/extensions", {
+    action: "exchange", id: "ext_global", version: "7", state: "global", code: "returned", issuer: "", continuation: "sealed",
+  }]]);
+  expect(sessionStorage.getItem("mcp-global")).toBeNull();
+  fireEvent.click(screen.getByText("Add"));
+  fireEvent.change(screen.getByLabelText(/^Type/), { target: { value: "mcp" } });
+  const owner = screen.getByLabelText(/^Who connects/);
+  expect(owner).toHaveValue("personal");
+  fireEvent.change(owner, { target: { value: "installation" } });
+  expect(screen.getByText(/across all accounts/)).toBeInTheDocument();
+  expect(screen.getByText(/admin\/setup as the redirect/)).toBeInTheDocument();
+});
+
+it("names the affected audience before disconnecting installation access", async () => {
+  const changes = [];
+  stubFetch((method, url, options) => {
+    if (!url.endsWith("/extensions")) return { status: 200, body: details };
+    if (method === "POST") changes.push(JSON.parse(options.body));
+    return { status: 200, body: { editable: ["installation"], extensions: [{
+      id: "company", name: "Handbook", scope: "installation", credential_scope: "installation",
+      kind: "mcp", auth: "oauth", version: "9", revision: "r5", target: "all",
+      connected: true, available: ["lookup"], tools: ["lookup"],
+    }] } };
+  });
+  renderPage(admin);
+  fireEvent.click(await screen.findByText("Manage extensions"));
+  fireEvent.click(await screen.findByText("Tools and settings"));
+  fireEvent.click(screen.getByText("Disconnect"));
+  expect(screen.getByText("Disconnect Handbook for all accounts?")).toBeInTheDocument();
+  expect(changes).toEqual([]);
+  fireEvent.click(screen.getByText("Confirm disconnect"));
+  await waitFor(() => expect(changes).toEqual([{ action: "disconnect", id: "company", version: "9", revision: "r5" }]));
 });

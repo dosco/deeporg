@@ -1,4 +1,5 @@
 import React from "react";
+import { botExtensionSummary } from "./extensionAccess";
 import { useMutation } from "@/lib/query";
 import { Plus, X } from "@/components/icons";
 import { Button } from "@/components/ui/button";
@@ -17,6 +18,7 @@ function initialDraft(mode, bot, correction) {
     instructions: bot?.instructions || "",
     knowledge: [bot?.knowledge, correction].filter(Boolean).join("\n"),
     skill_ids: bot?.skill_ids || [],
+    extension_ids: bot?.extension_ids || [],
     starters: bot?.starters || [],
     checks: bot?.checks || [],
   };
@@ -44,9 +46,12 @@ function ListFields({ title, items, limit, blank, label, onChange, children }) {
   );
 }
 
-export default function BotBuilder({ bot, mode, correction, skillsQuery, onCancel, onSaved }) {
+export default function BotBuilder({ bot, extensions = [], mode, correction, skillsQuery, onCancel, onSaved }) {
   const [draft, setDraft] = React.useState(() => initialDraft(mode, bot, correction));
   const skills = skillsQuery.data || [];
+  const choices = extensions.filter((item) => item.target === "selected" && !item.restricted && !item.inactive);
+  const automatic = extensions.filter((item) => ["all", "custom"].includes(item.target) && !item.restricted && !item.inactive);
+  const unavailable = draft.extension_ids.filter((id) => !choices.some((item) => item.id === id));
   const missing = skillsQuery.isSuccess ? draft.skill_ids.filter((id) => !skills.some((skill) => skill.id === id)) : [];
   const save = useMutation({
     mutationFn: () => {
@@ -98,6 +103,21 @@ export default function BotBuilder({ bot, mode, correction, skillsQuery, onCance
           ))}
           {missing.map((id) => <Button key={id} type="button" variant="outline" size="sm" onClick={() => toggleSkill(id)}>Remove unavailable skill</Button>)}
         </fieldset>
+        {(choices.length + automatic.length + unavailable.length > 0) && <fieldset className="grid gap-2">
+          <legend className="mb-2 font-medium">Skills and connectors for this bot</legend>
+          {!!automatic.length && <div className="grid gap-1 text-muted-foreground">
+            <p>Included automatically for eligible users</p>
+            {automatic.map((item) => <p key={item.id}>{item.name} · {botExtensionSummary(item)}</p>)}
+          </div>}
+          {choices.map((item) => <label key={item.id} className="flex items-center gap-2">
+            <input type="checkbox" checked={draft.extension_ids.includes(item.id)}
+              disabled={draft.extension_ids.length >= 8 && !draft.extension_ids.includes(item.id)}
+              onChange={(event) => update("extension_ids", event.target.checked ? [...draft.extension_ids, item.id] : draft.extension_ids.filter((id) => id !== item.id))} />
+            <span>{item.name} · {botExtensionSummary(item)}</span>
+          </label>)}
+          {unavailable.map((id) => <Button type="button" key={id} variant="outline" onClick={() => update("extension_ids", draft.extension_ids.filter((entry) => id !== entry))}>Remove unavailable extension</Button>)}
+          <p className="text-xs text-muted-foreground">Personal extensions must be approved for the account before you share this bot.</p>
+        </fieldset>}
         <ListFields title="Conversation starters" label="starter" items={draft.starters} limit={4} blank="" onChange={(rows) => update("starters", rows)}>
           {(starter, set, number) => <Input aria-label={"Starter " + number} value={starter} required maxLength={300}
             placeholder="Which customers are at risk?" onChange={(event) => set(event.target.value)} />}
@@ -114,7 +134,7 @@ export default function BotBuilder({ bot, mode, correction, skillsQuery, onCance
       {save.error && <p role="alert" className="text-destructive">{save.error.message}</p>}
       <div className="sticky bottom-0 flex justify-end gap-2 border-t border-border bg-card py-4">
         <Button type="button" variant="ghost" onClick={onCancel} disabled={save.isPending}>Cancel</Button>
-        <Button type="submit" disabled={!draft.name.trim() || missing.length > 0 || save.isPending}>
+        <Button type="submit" disabled={!draft.name.trim() || missing.length > 0 || unavailable.length > 0 || save.isPending}>
           {mode === "suggest" || (mode === "edit" && (bot.target_ref || bot.scope === "team")) ? "Save draft" : "Save bot"}
         </Button>
       </div>

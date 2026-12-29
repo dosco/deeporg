@@ -22,6 +22,7 @@ import (
 func TestWorkspaceSkillPublication(t *testing.T) {
 	_, s := newSQLiteWatchServiceWithOptions(t, 20, func(c *Config) {
 		c.Core.Mode = modeAgentic
+		c.storeSealKey = "extension-test-key"
 		c.Core.SubsPollDuration = 100 * time.Millisecond
 		c.Core.Identity.RoleClaims = []string{"role"}
 		c.Core.Identity.AdminRoles = []string{"admin"}
@@ -147,7 +148,11 @@ func TestWorkspaceSkillPublication(t *testing.T) {
 		body, _ := json.Marshal(payload)
 		requestCtx, cancel := context.WithCancel(ctx)
 		defer cancel()
-		req := httptest.NewRequest(method, routeAccounts+"/"+accountID+"/"+endpoint, strings.NewReader(string(body))).WithContext(requestCtx)
+		path := routeAccounts + "/" + accountID + "/" + endpoint
+		if endpoint == setupExtensions {
+			path = setupExtensions
+		}
+		req := httptest.NewRequest(method, path, strings.NewReader(string(body))).WithContext(requestCtx)
 		token, err := jwt.NewWithClaims(jwt.SigningMethodHS256, claims(subject)).SignedString([]byte(accountsTestSecret))
 		if err != nil {
 			t.Fatal(err)
@@ -161,6 +166,141 @@ func TestWorkspaceSkillPublication(t *testing.T) {
 		}
 		return w
 	}
+	t.Run("setup extensions require an installation admin", func(t *testing.T) {
+		cmd := extensionCommand{Action: "create", Scope: "installation", extensionDefinition: extensionDefinition{
+			Kind: "skill", Target: "default", Name: "Global guide", Description: "Ticket triage", Content: "Read the ticket.",
+		}}
+		post("account-admin", "", setupExtensions, "POST", cmd, 403)
+		post("installer", "", setupExtensions, "POST", cmd, 201)
+		rec := post("installer", "", setupExtensions, "GET", nil, 200)
+		var dir extensionDirectory
+		if json.Unmarshal(rec.Body.Bytes(), &dir) != nil || len(dir.Extensions) != 1 || dir.Extensions[0].Scope != "installation" {
+			t.Fatal(rec.Body)
+		}
+		v := dir.Extensions[0]
+		post("installer", "", setupExtensions, "POST", extensionCommand{Action: "delete", ID: v.ID, Version: v.Version}, 204)
+	})
+	t.Run("lead extension recommendations", func(t *testing.T) {
+		run := func(user string, cmd any, want int) extensionDirectory {
+			method := "POST"
+			if cmd == nil {
+				method = "GET"
+			}
+			a := grant(member).account()
+			if user == "other-account-member" {
+				a = grant(other).account()
+			}
+			rec := post(user, a, "agent/profiles/extensions", method, cmd, want)
+			var dir extensionDirectory
+			if method == "GET" && json.Unmarshal(rec.Body.Bytes(), &dir) != nil {
+				t.Fatal(rec.Body)
+			}
+			return dir
+		}
+		for _, def := range []extensionDefinition{
+			{Kind: "skill", Target: "custom", Name: "Support guide", Description: "Ticket triage", Content: "Read the ticket."},
+			{Kind: "mcp", Target: "selected", Name: "Docs", URL: "https://docs.example.com/mcp", Auth: "oauth"},
+		} {
+			cmd := extensionCommand{Action: "create", Scope: "account", extensionDefinition: def}
+			run("member", cmd, 403)
+			cmd.Scope = "personal"
+			run("member", cmd, 201)
+			personal := run("member", nil, 200).Extensions[0]
+			run("member", extensionCommand{Action: "recommend", ID: personal.ID, Version: personal.Version}, 204)
+			queue := run("account-admin", nil, 200).Reviews
+			if len(queue) != 1 || queue[0].extensionDefinition != def {
+				t.Fatal(queue)
+			}
+			review := extensionCommand{Action: "publish", ID: personal.ID, Version: queue[0].Version}
+			run("member", review, 409)
+			run("other-account-member", review, 409)
+			run("member", extensionCommand{Action: "withdraw", ID: personal.ID, Version: review.Version}, 204)
+			run("account-admin", review, 409)
+			personal = run("member", nil, 200).Extensions[0]
+			run("member", extensionCommand{Action: "recommend", ID: personal.ID, Version: personal.Version}, 204)
+			review.Version = run("account-admin", nil, 200).Reviews[0].Version
+			run("account-admin", extensionCommand{Action: "decline", ID: personal.ID, Version: review.Version}, 204)
+			personal = run("member", nil, 200).Extensions[0]
+			if personal.Status != skillDeclined || personal.Scope != "personal" || len(run("account-admin", nil, 200).Reviews) != 0 {
+				t.Fatal("decline must keep the definition private and close the review")
+			}
+			run("member", extensionCommand{Action: "recommend", ID: personal.ID, Version: personal.Version}, 204)
+			review.Version = run("account-admin", nil, 200).Reviews[0].Version
+			if def.Kind == "mcp" {
+				st, err := s.extensionStore(memberScope)
+				if err != nil {
+					t.Fatal(err)
+				}
+				personal = run("member", nil, 200).Extensions[0]
+				if err := st.save(memberScope, &personal, connectorGrant{Tools: []string{"private_lookup"}}); err != nil {
+					t.Fatal(err)
+				}
+				if run("member", nil, 200).Extensions[0].Revision == "" || run("account-admin", nil, 200).Reviews[0].Revision != "" {
+					t.Fatal("grant was missing or exposed to reviewer")
+				}
+			}
+			run("account-admin", review, 204)
+			if def.Kind == "mcp" && run("member", nil, 200).Extensions[0].Revision != "" {
+				t.Fatal("promotion preserved personal consent")
+			}
+			shared := run("labeled-member", nil, 200).Extensions
+			if len(shared) != 1 || shared[0].Scope != "account" || shared[0].ID != personal.ID || len(run("other-account-member", nil, 200).Extensions) != 0 {
+				t.Fatal(shared)
+			}
+			run("member", cmd, 409)
+			del := extensionCommand{Action: "delete", ID: personal.ID, Version: shared[0].Version}
+			run("member", del, 403)
+			run("account-admin", del, 204)
+		}
+	})
+	t.Run("recheck selected pins at publication", func(t *testing.T) {
+		path := "agent/profiles/extensions"
+		accountID := grant(admin).account()
+		list := func() []extensionView {
+			t.Helper()
+			rec := post("account-admin", accountID, path, "GET", nil, 200)
+			var dir extensionDirectory
+			if err := json.Unmarshal(rec.Body.Bytes(), &dir); err != nil {
+				t.Fatal(err)
+			}
+			return dir.Extensions
+		}
+		cmd := extensionCommand{Action: "create", Scope: "account", extensionDefinition: extensionDefinition{Kind: "mcp", Auth: "oauth", Target: "selected", Name: "Docs", URL: "https://docs.example/mcp"}}
+		post("account-admin", accountID, path, "POST", cmd, 201)
+		v := list()[0]
+		raw, msg := skillGraphQL(t, s, memberScope, `mutation ($input: json!) { gj_artifacts(insert: $input) { id extension_ids } }`, map[string]any{"input": map[string]any{"kind": artifactKindAgentProfile, "name": "Research", "extension_ids": []string{v.ID}}})
+		var bot struct {
+			ID         string   `json:"id"`
+			Extensions []string `json:"extension_ids"`
+		}
+		if msg != "" || json.Unmarshal(raw, &bot) != nil || bot.ID == "" || !slices.Equal(bot.Extensions, []string{v.ID}) {
+			t.Fatalf("bot pins: %s %s", raw, msg)
+		}
+		const publishPath = "agent/profiles/publication"
+		post("member", accountID, publishPath, "POST", skillPublicationChange{Action: "recommend", ID: bot.ID, Revision: 1}, 204)
+		review := skillPublicationChange{Action: "publish", ID: bot.ID, Revision: 2, Audiences: []skillAudience{{AccountID: account}}}
+		target := func(name string) {
+			t.Helper()
+			post("account-admin", accountID, path, "POST", extensionCommand{Action: "retarget", ID: v.ID, Version: v.Version, extensionDefinition: extensionDefinition{Target: name}}, 204)
+			v = list()[0]
+		}
+		target("default")
+		post("account-admin", accountID, publishPath, "POST", review, 422)
+		target("selected")
+		cmd.Name, cmd.Scope, cmd.Target = "Global docs", "installation", "default"
+		post("installer", "", setupExtensions, "POST", cmd, 201)
+		defs := list()
+		if len(defs) != 2 || defs[1].Inactive != "installation" {
+			t.Fatalf("expected shadowed account connector: %+v", defs)
+		}
+		post("account-admin", accountID, publishPath, "POST", review, 422)
+		post("installer", "", setupExtensions, "POST", extensionCommand{Action: "delete", ID: defs[0].ID, Version: defs[0].Version}, 204)
+		post("account-admin", accountID, publishPath, "POST", review, 204)
+		if _, msg := skillGraphQL(t, s, memberScope, `mutation ($id: String!) { gj_artifacts(where: {id: {eq: $id}}, delete: true) { id } }`, map[string]any{"id": bot.ID}); msg != "" {
+			t.Fatal(msg)
+		}
+		post("account-admin", accountID, path, "POST", extensionCommand{Action: "delete", ID: v.ID, Version: v.Version}, 204)
+	})
 	call := func(subject, accountID, method string, change skillPublicationChange, want int) *httptest.ResponseRecorder {
 		t.Helper()
 		return post(subject, accountID, "agent/skills", method, change, want)
@@ -588,6 +728,56 @@ Starter: Which is next?`, "function_calls", ax.Array())), "model_usage", ax.Obje
 		t.Fatal("contributor can now edit the original")
 	}
 	revokedDraft := propose("5")
+	// Use the same account access changes below to exercise extension revocation.
+	const extensionsPath = "agent/profiles/extensions"
+	directory := func(subject string) extensionDirectory {
+		t.Helper()
+		rec := post(subject, ops, extensionsPath, "GET", nil, 200)
+		var dir extensionDirectory
+		if err := json.Unmarshal(rec.Body.Bytes(), &dir); err != nil {
+			t.Fatal(err)
+		}
+		return dir
+	}
+	def := extensionDefinition{Kind: "mcp", Auth: "oauth", Target: "selected", Name: "Ops docs", URL: "https://ops.example/mcp"}
+	post("member", ops, extensionsPath, "POST", extensionCommand{Action: "create", Scope: "personal", extensionDefinition: def}, 201)
+	ext := directory("member").Extensions[0]
+	post("member", ops, extensionsPath, "POST", extensionCommand{Action: "recommend", ID: ext.ID, Version: ext.Version}, 204)
+	reviewDir := directory("account-admin")
+	if reviewDir.LabelOptions == nil || reviewDir.LabelOptions.Version != policy.Version || len(reviewDir.LabelOptions.Labels) != 1 {
+		t.Fatal(reviewDir)
+	}
+	approve := extensionCommand{Action: "publish", ID: ext.ID, Version: reviewDir.Reviews[0].Version, LabelIDs: []string{label.ID}, AccessRevision: "stale", extensionDefinition: extensionDefinition{Audience: "labels", CredentialScope: "account"}}
+	post("account-admin", ops, extensionsPath, "POST", approve, 409)
+	approve.AccessRevision = policy.Version
+	post("account-admin", ops, extensionsPath, "POST", approve, 204)
+	ext = directory("account-admin").Extensions[0]
+	if !ext.Restricted || ext.ConnectionLocked || !slices.Equal(ext.LabelIDs, []string{label.ID}) || len(directory("member").Extensions) != 0 {
+		t.Fatal(ext)
+	}
+	post("member", ops, extensionsPath, "POST", extensionCommand{Action: "connect", ID: ext.ID, Version: ext.Version}, 404)
+	st, err := s.extensionStore(adminScope)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.save(adminScope, &ext, connectorGrant{Tools: []string{"lookup"}}); err != nil {
+		t.Fatal(err)
+	}
+	if st.current(adminScope, ext) {
+		t.Fatal("admin may configure but not use the tool")
+	}
+	visibleExt := directory("labeled-member").Extensions[0]
+	if !visibleExt.ConnectionLocked || !visibleExt.Connected || len(visibleExt.LabelIDs) != 0 {
+		t.Fatal(visibleExt)
+	}
+	ids := []string{ext.ID}
+	if s.validateExtensionPins(labeledScope, ids) != nil || s.validateExtensionPins(memberScope, ids) == nil || checkExtensionPins([]extensionView{ext}, ids, "") == nil {
+		t.Fatal("pin audience mismatch")
+	}
+	reader, err := s.extensionStore(labeledScope)
+	if err != nil || !reader.current(labeledScope, ext) {
+		t.Fatal("authorized member cannot use extension", err)
+	}
 	delete(policy.Assignments, grant(labeled).owner())
 	policy, err = d.savePolicy(ctx, account, 0, policy)
 	if err != nil {
@@ -595,6 +785,9 @@ Starter: Which is next?`, "function_calls", ax.Array())), "model_usage", ax.Obje
 	}
 	uses("labeled-member", grant(labeled).account(), id, "Start with the oldest unassigned ticket.", false)
 
+	if reader.current(labeledScope, ext) || len(directory("labeled-member").Extensions) != 0 {
+		t.Fatal("lost label still grants access")
+	}
 	botLookup("labeled-member", ops, false)
 	botCall("account-admin", skillPublicationChange{Action: "publish", ID: revokedDraft, Revision: 2,
 		Audiences: []skillAudience{{AccountID: account, LabelID: label.ID, Revision: policy.Version}}}, 404)
@@ -608,6 +801,10 @@ Starter: Which is next?`, "function_calls", ax.Array())), "model_usage", ax.Obje
 	if _, err := d.savePolicy(ctx, account, 0, policy); err != nil {
 		t.Fatal(err)
 	}
+	if len(directory("labeled-member").Extensions) != 0 || len(directory("account-admin").Extensions[0].LabelIDs) != 0 {
+		t.Fatal("recreated label restored access")
+	}
+	post("account-admin", ops, extensionsPath, "POST", extensionCommand{Action: "delete", ID: ext.ID, Version: ext.Version}, 204)
 	sees(s.workspaceContext(labeledCtx, labeled, grant(labeled)), id, false)
 	change.Revision = 8
 	call("account-admin", grant(admin).account(), http.MethodPost, change, 409)
@@ -707,11 +904,36 @@ Starter: Which is next?`, "function_calls", ax.Array())), "model_usage", ax.Obje
 	memberScope = s.workspaceContext(memberCtx, member, grant(member))
 	retiredID := add(memberScope, "retired owner's recommendation")
 	call("member", grant(member).account(), http.MethodPost, skillPublicationChange{Action: "recommend", ID: retiredID, Revision: 1}, 204)
+	extPath := "agent/profiles/extensions"
+	post("member", ops, extPath, "POST", extensionCommand{Action: "create", Scope: "personal", extensionDefinition: extensionDefinition{
+		Kind: "skill", Target: "custom", Name: "Former member", Description: "Personal notes", Content: "Member only.",
+	}}, 201)
+	extensionList := func(subject string) extensionDirectory {
+		t.Helper()
+		var out extensionDirectory
+		rec := post(subject, ops, extPath, "GET", nil, 200)
+		if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	draftExtension := extensionList("member").Extensions[0]
+	post("member", ops, extPath, "POST", extensionCommand{Action: "recommend", ID: draftExtension.ID, Version: draftExtension.Version}, 204)
+	pending := extensionList("account-admin").Reviews[0]
 	for _, role := range []string{"", "member"} {
 		if ok, err := d.setMember(ctx, account, member.id, role, 0); err != nil || !ok {
 			t.Fatalf("replace membership: %v %v", ok, err)
 		}
 	}
+	if old, err := s.extensionStore(memberScope); err == nil {
+		if _, err := old.create(memberScope, extensionCommand{Scope: "personal", extensionDefinition: draftExtension.extensionDefinition}); err == nil {
+			t.Fatal("retired membership could still write")
+		}
+	}
+	if len(extensionList("account-admin").Reviews) != 0 || len(extensionList("member").Extensions) != 0 {
+		t.Fatal("a former member's recommendation survived re-enrollment")
+	}
+	post("account-admin", ops, extPath, "POST", extensionCommand{Action: "publish", ID: pending.ID, Version: pending.Version}, 409)
 	call("account-admin", grant(admin).account(), http.MethodPost, skillPublicationChange{
 		Action: "publish", ID: retiredID, Revision: 2, Audiences: []skillAudience{{AccountID: account}},
 	}, 404)

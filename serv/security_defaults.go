@@ -202,7 +202,7 @@ func artifactPublicProjectionColumns() []string {
 		"description",
 		"icon",
 		"goals",
-		"skill_ids",
+		"skill_ids", "extension_ids",
 		"knowledge", "starters", "checks", "bot_scope",
 		"content_hash",
 		"status",

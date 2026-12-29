@@ -50,6 +50,11 @@ func TestConsoleStreamScopedHints(t *testing.T) {
 	s.consoleChanged(ctx, "watches", "account-b", "user_1")
 	s.notify(ctx, notification{OwnerID: "user_1", AccountID: "account-a", Kind: notificationRunFailed, Title: "private", DedupeKey: "console:1"})
 	expect("event: invalidate\ndata: [\"notifications\"]")
+	s.consoleChanged(ctx, "extensions", "account-a", "user_2")
+	s.consoleChanged(ctx, "extensions", "account-b", "")
+	s.consoleChanged(ctx, "extension-reviews", "account-a", "")
+	s.extensionsChanged(ctx, "personal")
+	expect("event: invalidate\ndata: [\"extensions\"]")
 	if err := s.bumpArtifactRevision(ctx, "tasks"); err != nil {
 		t.Fatal(err)
 	}
@@ -93,6 +98,9 @@ func TestConsoleMembershipReplacement(t *testing.T) {
 	}
 	if a.keys[consoleRevision("tasks", one.account(), one.owner())] != "tasks" || a.keys[consoleRevision("tasks", two.account(), two.owner())] != "" {
 		t.Fatal("work hints crossed accounts")
+	}
+	if a.keys[consoleRevision("extension-reviews", one.account(), "")] != "extensions" || a.keys[consoleRevision("extension-reviews", two.account(), "")] != "" || a.keys[consoleRevision("extensions", one.account(), two.owner())] != "" {
+		t.Fatal("wrong audience for extension hints")
 	}
 	for _, role := range []string{"", "admin"} {
 		if ok, err := d.setMember(ctx, first, p.id, role, 0); err != nil || !ok {
