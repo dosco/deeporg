@@ -1,4 +1,6 @@
 import React from "react";
+import { Alert, AlertDescription } from "@/components/ui/alert";
+import { Button } from "@/components/ui/button";
 
 class ErrorBoundary extends React.Component {
   constructor(props) {
@@ -21,18 +23,13 @@ class ErrorBoundary extends React.Component {
   render() {
     if (this.state.hasError) {
       return (
-        <div className="error-boundary">
-          <div className="error-content">
-            <div className="error-icon">!</div>
-            <h1>Something went wrong</h1>
-            <p className="error-message">
-              {this.state.error?.message || "An unexpected error occurred"}
-            </p>
-            <button onClick={this.handleRetry} className="retry-button">
-              Retry
-            </button>
-          </div>
-        </div>
+        <main className="ui-standalone">
+          <Alert variant="destructive">
+            <h1 className="text-lg font-semibold">Something went wrong</h1>
+            <AlertDescription>{this.state.error?.message || "An unexpected error occurred"}</AlertDescription>
+            <Button type="button" variant="outline" className="justify-self-start" onClick={this.handleRetry}>Retry</Button>
+          </Alert>
+        </main>
       );
     }
 

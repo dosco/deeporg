@@ -26,7 +26,7 @@ import { DataErrorState, EmptyState, LoadingState, PageHeader, Panel, StatusPill
 import { useConsole } from "@/components/Layout/console-context";
 import { signInState } from "../services/session";
 import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
+import { Button, RowButton } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -292,10 +292,10 @@ function TasksPanel({ reviews, query, tasks, onOpenTask }) {
             {tasks.map((task) => (
               <TableRow key={task.id}>
                 <TableCell className="min-w-64 max-w-xl">
-                  <button type="button" className="w-full text-left outline-none focus-visible:underline" onClick={() => onOpenTask(task)}>
+                  <RowButton onClick={() => onOpenTask(task)}>
                     <span className="block truncate font-medium text-heading">{task.goal}</span>
                     <span className="mt-1 block truncate font-mono text-[0.6875rem] text-muted-foreground">{task.id}</span>
-                  </button>
+                  </RowButton>
                   <LinkedReviews reviews={reviews} taskID={task.id} />
                 </TableCell>
                 <TableCell><StatusPill status={task.status} /></TableCell>
@@ -460,10 +460,10 @@ function WatchInboxPanel({ reviews, query, watches, events, identityKey, onOpenE
                 <li key={event.id} className="flex items-center gap-3 py-3">
                   <span aria-hidden="true" className="tone-dot size-8"><Radar className="size-4" strokeWidth={1.75} /></span>
                   <div className="min-w-0 flex-1">
-                    <button type="button" className="block w-full text-left outline-none focus-visible:underline" onClick={() => onOpenEvent(event)}>
+                    <RowButton onClick={() => onOpenEvent(event)}>
                       <span className="block truncate text-sm font-medium text-heading">{watch?.name || event.watch_id}</span>
                       {summary && <span className="mt-0.5 block truncate text-xs text-muted-foreground">{summary}</span>}
-                    </button>
+                    </RowButton>
                     {threadID && (
                       <Link className="mt-0.5 inline-block text-xs text-brand hover:underline" to={`/user/agent?thread=${encodeURIComponent(threadID)}`}>
                         Read the agent&apos;s answer
@@ -734,9 +734,9 @@ function AnnotationSummary({ annotation, task, onOpenTask }) {
     <div className="min-w-0">
       <div className="flex flex-wrap items-center gap-2">
         <StatusPill status={annotation.tier} />
-        <span data-tone="violet" className="chip max-w-full truncate font-mono text-[0.6875rem] text-[var(--tone)]" title={annotation.target_ref}>
-          {annotation.target_ref || "unaddressed"}
-        </span>
+        <Badge variant="violet" className="max-w-full" title={annotation.target_ref}>
+          <span className="truncate">{annotation.target_ref || "unaddressed"}</span>
+        </Badge>
       </div>
       <p className="mt-3 whitespace-pre-wrap text-[0.9375rem] leading-6 text-heading">{annotation.content}</p>
       <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-muted-foreground">

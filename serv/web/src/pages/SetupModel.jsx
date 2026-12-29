@@ -82,9 +82,9 @@ const SetupModel = ({ onDone, onSkip, step = "", embedded = false }) => {
             <span className="text-xs text-muted-foreground">Leave it empty to use the provider's default.</span>
           </label>
         ) : (
-          <button type="button" className="justify-self-start text-sm text-muted-foreground underline underline-offset-4" disabled={busy} onClick={() => setNameModel(true)}>
+          <Button size="inline" variant="quiet" type="button" className="justify-self-start text-sm" disabled={busy} onClick={() => setNameModel(true)}>
             Name a specific model
-          </button>
+          </Button>
         )}
         {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
         {phase === "starting" && <p role="status" className="text-sm text-muted-foreground">The key works. Starting the agent…</p>}
@@ -96,9 +96,9 @@ const SetupModel = ({ onDone, onSkip, step = "", embedded = false }) => {
       </form>
       {onSkip && (
         <div className="mt-10 grid gap-1.5">
-          <button type="button" className="justify-self-start text-left text-sm text-muted-foreground underline underline-offset-4" disabled={busy} onClick={onSkip}>
+          <Button size="inline" variant="quiet" type="button" className="justify-self-start text-left text-sm" disabled={busy} onClick={onSkip}>
             {embedded ? "Cancel" : "Do this later"}
-          </button>
+          </Button>
           {!embedded && (
             <p className="text-xs text-muted-foreground">
               Without a key the built-in agent and routines stay off. Everything else in the console works.

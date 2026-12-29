@@ -1,4 +1,4 @@
-import React from "react";
+import { CopyLine } from "@/components/ui/copy-button";
 
 import { useConsole } from "@/components/Layout/console-context";
 import { Button } from "@/components/ui/button";
@@ -55,7 +55,7 @@ const Connect = () => {
       <ol className="mt-4 grid gap-6 text-sm">
         <li className="grid gap-2">
           <span><span className="font-mono text-muted-foreground">1</span> &nbsp;Run this in a terminal.</span>
-          <Copyable label="Command for Claude Code" text={claudeCodeCommand(mcpURL)} />
+          <CopyLine label="Command for Claude Code" text={claudeCodeCommand(mcpURL)} />
         </li>
         <li>
           <span className="font-mono text-muted-foreground">2</span> &nbsp;Start Claude Code and type <span className="font-mono">/mcp</span>. Choose <span className="font-mono">{SERVER_NAME}</span>, then Authenticate.
@@ -70,34 +70,10 @@ const Connect = () => {
         Other agents that support MCP sign-in can try this address. They send you here to allow them.
       </p>
       <div className="mt-3">
-        <Copyable label="Address for other agents" text={mcpURL} />
+        <CopyLine label="Address for other agents" text={mcpURL} />
       </div>
     </div>
   );
 };
-
-// Copyable shows a line to copy and a way to copy it.
-function Copyable({ label, text }) {
-  const [copied, setCopied] = React.useState(false);
-
-  async function copy() {
-    try {
-      await navigator.clipboard.writeText(text);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
-    } catch {
-      // Without clipboard access the text is still there to select.
-    }
-  }
-
-  return (
-    <div className="flex items-start gap-4">
-      <code aria-label={label} className="min-w-0 flex-1 select-all break-all font-mono text-[0.8125rem] leading-6 text-foreground">{text}</code>
-      <button type="button" className="shrink-0 text-sm text-muted-foreground underline underline-offset-4 hover:text-foreground" onClick={copy}>
-        {copied ? "Copied" : "Copy"}
-      </button>
-    </div>
-  );
-}
 
 export default Connect;

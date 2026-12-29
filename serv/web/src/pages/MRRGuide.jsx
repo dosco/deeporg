@@ -1,3 +1,4 @@
+import { Card } from "@/components/ui/card";
 import React from "react";
 import { useMutation, useQuery, useQueryClient } from "@/lib/query";
 import { ArrowRight, CircleCheck, CirclePause } from "@/components/icons";
@@ -105,12 +106,12 @@ export default function MRRGuide() {
     </header>
 
     {state.isLoading && <p role="status">Opening the walkthrough…</p>}
-    {state.error?.status === 401 && !guide && <section className="ui-panel grid justify-items-start gap-4">
+    {state.error?.status === 401 && !guide && <Card as="section" className="grid justify-items-start gap-4">
       <p className="text-sm text-muted-foreground">Start with a dedicated demo account. During the walkthrough you’ll make decisions as the sample Finance and Sales publishers.</p>
       <Button disabled={busy} onClick={() => run.mutate("join")}>{busy ? "Opening…" : "Start walkthrough"}<ArrowRight aria-hidden="true" /></Button>
       <Link to="/user/agent" className="text-sm underline underline-offset-4">Open the regular console</Link>
-    </section>}
-    {state.error && state.error?.status !== 401 && <p role="alert">{errorText(state.error, "Couldn’t open the walkthrough.")} <button className="underline" onClick={() => state.refetch()}>Retry</button></p>}
+    </Card>}
+    {state.error && state.error?.status !== 401 && <p role="alert">{errorText(state.error, "Couldn’t open the walkthrough.")} <Button size="inline" variant="quiet" type="button" onClick={() => state.refetch()}>Retry</Button></p>}
 
     {guide && <div className="grid gap-5 lg:grid-cols-[minmax(14rem,0.8fr)_2fr]">
       <nav aria-label="Walkthrough progress" className="self-start">
@@ -122,7 +123,7 @@ export default function MRRGuide() {
         </ol>
       </nav>
 
-      <section className="ui-panel grid gap-4 break-words" aria-label="Current walkthrough step">
+      <Card as="section" className="grid gap-4 break-words" aria-label="Current walkthrough step">
         <h2 className="text-xl font-semibold text-heading">{steps[index]?.title}</h2>
         {guide.finance && guide.sales && <dl className="grid gap-2 sm:grid-cols-2">
           <div className="border-t pt-3"><dt>Finance MRR</dt><dd className="text-2xl font-semibold tabular-nums">{guide.finance}</dd><dd className="text-xs text-muted-foreground">Active subscriptions</dd></div>
@@ -165,7 +166,7 @@ export default function MRRGuide() {
           {guide.watch && <Link className="text-sm underline underline-offset-4" to={"/user/watches?watch_id=" + encodeURIComponent(guide.watch)}>Open routine</Link>}
           {guide.report_thread && <Link className="text-sm underline underline-offset-4" to={"/user/agent?thread=" + encodeURIComponent(guide.report_thread)}>Open routine report</Link>}
         </div>
-      </section>
+      </Card>
     </div>}
     {run.error && <p role="alert" className="text-sm text-destructive">{errorText(run.error, "Couldn’t complete the walkthrough step.")}</p>}
   </div>;

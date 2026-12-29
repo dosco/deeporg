@@ -16,16 +16,11 @@
 .doc-compose,.doc-list,.doc-empty {background:var(--doc-plane);border:1px solid var(--border);border-radius:14px;box-shadow:0 2px 5px #112b3310}
 .doc-compose {display:grid;gap:14px;margin-top:24px;padding:20px}
 .doc-compose label {display:grid;gap:5px;font-weight:550;font-size:13px}
-.doc-compose :is(input,textarea),.doc-search {border:1px solid var(--border);border-radius:8px;background:var(--doc-plane);padding:8px 11px;font-size:14px;font-weight:400;min-width:0}
 .doc-filters {margin-top:34px;margin-bottom:16px;flex-wrap:wrap;gap:8px}
-.doc-tabs {display:flex;align-items:center;gap:3px;margin-right:auto;max-width:100%;overflow-x:auto}
-.doc-tabs button {font-size:13px;white-space:nowrap;padding:7px 12px;color:var(--subtle);border-radius:8px;cursor:pointer;font-weight:510}
-.doc-tabs button:hover {background:var(--muted)}
-.doc-tabs button[aria-pressed=true],.doc-running {background:var(--doc-wash,var(--muted));color:var(--brand)}
-.doc-search {display:flex;gap:8px;align-items:center;min-height:var(--control);color:var(--subtle)}
-.doc-sort select {border-color:var(--border);border-radius:8px;background:var(--doc-plane);font-weight:400}
-.doc-search input {min-width:0;outline:none;background:transparent;width:100%}
-.doc-search:focus-within {outline:2px solid var(--brand)}
+.doc-tabs {margin-right:auto;max-width:100%}
+.doc-tabs .ui-filter {border-radius:8px;white-space:nowrap}
+.doc-tabs .ui-filter[aria-pressed=true],.doc-running {background:var(--doc-wash,var(--muted));color:var(--brand)}
+.doc-filters .ui-input {border-color:var(--border);border-radius:8px;background:var(--doc-plane);font-weight:400}
 .doc-list {overflow:hidden}
 .doc-row {display:grid;grid-template-columns:minmax(0,1fr) 16% 12% 17% 16px;align-items:center;gap:12px;padding:18px 24px;font-size:13px;color:var(--subtle)}
 .doc-row+.doc-row {border-top:1px solid var(--border)}
@@ -76,15 +71,15 @@ a.doc-row:hover,a.doc-row:focus-visible {background:var(--surface);color:var(--b
 .doc-crumbs {flex:1;gap:8px}
 .doc-crumb {white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--doc-prose)}
 .doc-crumb-divider {opacity:.5}
-.doc-top :is(.doc-back,.doc-return),.doc-tools>summary,.doc-travel-bar button:not(.ui-button),.doc-block-menu>summary {
+.doc-tools>summary,.doc-block-menu>summary {
   display:inline-flex;align-items:center;justify-content:center;gap:6px;
   cursor:pointer;color:inherit;white-space:nowrap;font-size:13px;font-weight:470;
   border-radius:6px;min-height:32px;min-width:32px;padding:4px 7px;
 }
 .doc-top svg,.doc-block-menu svg,.doc-travel-bar svg {stroke-width:1.75;flex:none}
 .doc-top .doc-return {color:var(--brand);font-weight:550}
-.doc-top :is(.doc-back,.doc-return):hover,.doc-tools:is(:hover,[open])>summary,
-.doc-block-menu:is(:hover,[open])>summary,.doc-travel-bar button:not(:disabled,.ui-button,.doc-history-ticks button):hover {
+.doc-tools:is(:hover,[open])>summary,
+.doc-block-menu:is(:hover,[open])>summary {
   background:var(--doc-soft,var(--muted));color:var(--heading);text-decoration:none;
 }
 .doc-top .doc-back {margin-inline-start:-7px}
@@ -237,15 +232,13 @@ a.doc-row:hover,a.doc-row:focus-visible {background:var(--surface);color:var(--b
 .doc-travel-bar button:disabled {opacity:.4;cursor:default}
 .doc-travel-jump {position:relative;font-size:12px;white-space:nowrap;font-variant-numeric:tabular-nums}
 .doc-travel-jump summary {cursor:pointer;list-style:none;padding:6px 3px}
-.doc-travel-jump summary span {display:inline-block;margin-left:4px;transform:translateY(-2px)}
+.doc-travel-jump summary svg {display:inline-block;margin-left:4px;vertical-align:middle}
 .doc-travel-jump summary::-webkit-details-marker {display:none}
 .doc-travel-jump summary:is(:hover,:focus-visible),.doc-travel-jump[open] summary {color:var(--brand)}
 .doc-travel-jump form {
   display:flex;gap:5px;align-items:center;position:absolute;left:-40px;top:calc(100% + 6px);z-index:4;
   padding:8px 12px;border-radius:8px;box-shadow:0 4px 16px #181b2222;background:var(--doc-paper,var(--background));
 }
-.doc-travel-jump form button {color:var(--brand);cursor:pointer;padding:4px}
-.doc-travel-jump input {width:5rem;background:var(--doc-soft,var(--muted));border-radius:4px;padding:4px 6px}
 .doc-confirm {
   position:absolute;z-index:3;right:0;top:100%;max-width:min(380px,90vw);padding:16px;
   background:var(--doc-paper,var(--background));box-shadow:0 4px 20px #181b2222;border-radius:10px;color:var(--foreground);
@@ -259,7 +252,7 @@ a.doc-row:hover,a.doc-row:focus-visible {background:var(--surface);color:var(--b
 .doc-history-viewport[data-left=true] {--fade-start:#0003}
 .doc-history-viewport[data-right=true] {--fade-end:#0003}
 .doc-history-ticks {position:relative;height:34px}
-.doc-history-ticks button,.doc-travel-bar .doc-history-ticks button:not(.ui-button) {
+.doc-history-ticks button {
   position:absolute;top:0;display:grid;place-items:center;
   min-width:0;height:34px;cursor:pointer;padding:0;
 }
@@ -370,7 +363,7 @@ a.doc-row:hover,a.doc-row:focus-visible {background:var(--surface);color:var(--b
   .doc-workspace[data-history=false] :is(.doc-crumb-divider,.doc-crumb) {display:none}
   .doc-workspace[data-history=false] .doc-crumbs {min-width:max-content}
   .doc-header-history {gap:3px}
-  .doc-travel-bar button:not(.ui-button) {font-size:12px;gap:4px;padding-inline:5px}
+  .doc-travel-bar [data-size=toolbar] {font-size:12px;gap:4px;padding-inline:5px}
   .doc-tools {position:static}
   .doc-toolbar {inset-inline-end:12px}
   .doc-workspace .doc-scroll .doc-paper {width:auto;padding:26px 22px 96px}
@@ -382,7 +375,7 @@ a.doc-row:hover,a.doc-row:focus-visible {background:var(--surface);color:var(--b
 }
 @container document (width < 500px) {
   .doc-header-history>svg,.doc-back span,.doc-compare svg,.doc-top:has(.doc-return) .doc-state {display:none}
-  .doc-top .doc-return,.doc-history-slot .doc-travel-bar button:not(.ui-button) {padding-inline:4px}
+  .doc-top .doc-return,.doc-history-slot .doc-travel-bar [data-size=toolbar] {padding-inline:4px}
   .doc-steps {gap:0}
   .doc-selected {position:absolute;inset:8px 100px auto 42px;line-height:32px;text-align:center}
   .doc-selected summary {padding-block:0}
@@ -401,7 +394,7 @@ a.doc-row:hover,a.doc-row:focus-visible {background:var(--surface);color:var(--b
   .doc-row>:nth-child(3) {display:none}
   .doc-name {gap:8px}
   .doc-icon {width:30px;height:36px}
-  .doc-tabs button {padding:6px 8px}
+  .doc-tabs .ui-filter {padding-inline:8px}
   .doc-filters {margin-top:22px}
   .doc-actions {flex-wrap:wrap}
 }

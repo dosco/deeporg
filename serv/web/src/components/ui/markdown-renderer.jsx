@@ -1,5 +1,6 @@
 import React, { useId } from "react";
 import { GraphQLBlock } from "@/components/graphql/GraphQLBlock";
+import { Input } from "./input";
 import { CopyButton } from "./copy-button";
 import { parseMarkdown } from "./markdown-blocks";
 import { inline } from "./markdown-inline";
@@ -45,7 +46,7 @@ function renderBlock(block, key, doc) {
           {"\n"}
           {block.items.map(({ checked, children }, i) => (
             <li key={i} className="pl-1 leading-6">
-              {checked != null && <><input type="checkbox" checked={checked} disabled />{" "}</>}
+              {checked != null && <><Input type="checkbox" checked={checked} disabled />{" "}</>}
               {children.map((child, j) => j === 0 && child.kind === "p" ? inline(child.text, doc) : renderBlock(child, j, doc))}
               {"\n"}
             </li>

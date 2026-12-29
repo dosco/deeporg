@@ -68,7 +68,7 @@ function Worksheet({ data, account, identity, close }) {
     <p>Describe your group and how people participate. The agent can suggest a profile, a local term and questions to check with others.</p>
     {!draft && <>
       <label className="flex items-center gap-2">
-        <input type="checkbox" checked={titles} disabled={busy} onChange={e => { setTitles(e.target.checked); setView(null); }} />
+        <Input type="checkbox" checked={titles} disabled={busy} onChange={e => { setTitles(e.target.checked); setView(null); }} />
         Include visible saved query titles and titles of documents I own
       </label>
       {view && <>

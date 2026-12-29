@@ -1,6 +1,7 @@
 import React, { createContext, useContext, useId, useState } from "react";
 import { X } from "@/components/icons";
 import { cn } from "@/lib/utils";
+import { Button } from "./button";
 import { Modal } from "./modal";
 
 const SheetContext = createContext(null);
@@ -36,10 +37,10 @@ export function SheetContent({ side = "right", className, children, ...props }) 
     <Modal id={id} onDismiss={close} aria-labelledby={id + "-title"} aria-describedby={id + "-description"} {...props}>
       <div className={cn("ui-sheet", sides[side], className)}>
         {children}
-        <button type="button" onClick={close} className="absolute right-3 top-3 flex size-10 items-center justify-center rounded-full opacity-80 transition hover:bg-accent hover:opacity-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+        <Button type="button" variant="ghost" size="icon" onClick={close} className="absolute end-3 top-3 opacity-80 hover:opacity-100">
           <X className="size-4" />
           <span className="sr-only">Close</span>
-        </button>
+        </Button>
       </div>
     </Modal>
   );

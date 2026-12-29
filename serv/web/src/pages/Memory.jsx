@@ -1,4 +1,5 @@
 import React from "react";
+import { Textarea } from "@/components/ui/textarea";
 import { useMutation, useQuery, useQueryClient } from "@/lib/query";
 
 import { DataErrorState, EmptyState, LoadingState, PageHeader, Panel } from "../components/ui";
@@ -43,14 +44,14 @@ const Memory = () => {
       {workspaceServes(bootstrap, "user", "gj_review") && <DecisionMemory key={"decisions-" + identityKey} identityKey={identityKey} />}
       <PersonalMetrics key={identityKey} identityKey={identityKey} />
       <form className="compose-box grid gap-1 p-2" onSubmit={handleSubmit}>
-        <textarea
+        <Textarea compose
           value={draft}
           onChange={(event) => setDraft(event.target.value)}
           placeholder="Something the agent should remember, such as: keep my summaries short"
           aria-label="New memory"
           rows={2}
           maxLength={4096}
-          className="compose-field resize-none px-4 pt-2.5"
+          className="resize-none px-4 pt-2.5"
         />
         <div className="flex items-center justify-between gap-3 pl-4">
           {error ? <p className="text-sm text-destructive">{error.message}</p> : <p className="text-xs text-muted-foreground">The agent recalls these every time it works.</p>}

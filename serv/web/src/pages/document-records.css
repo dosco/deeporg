@@ -13,7 +13,7 @@
   color:var(--ink);
   min-width:0;
 }
-.records button,.record-insert button,.record-asset,.record-dialog button,.record-dialog a {
+.record-tabs button:not(.ui-button),button.record-cell,.record-asset,.record-dialog a {
   display:inline-flex;align-items:center;justify-content:center;gap:6px;
   border-radius:5px;padding:5px;cursor:pointer;min-height:28px;text-align:left;
   transition:background .12s ease,color .12s ease;
@@ -25,7 +25,6 @@
   display:flex;align-items:center;min-width:0;gap:4px;
 }
 .record-insert {color:var(--sub);gap:12px}
-.record-insert button {padding:6px 8px}
 .record-nav {justify-content:space-between;color:var(--sub);box-shadow:inset 0 -1px var(--line)}
 .record-tabs {overflow:auto;scrollbar-width:none;gap:13px}
 .record-tabs button {white-space:nowrap;padding:8px 5px 9px;border-radius:0}
@@ -53,13 +52,10 @@
 .records tr:has(td):is(:hover,:focus-within) {background:color-mix(in srgb,var(--wash) 55%,transparent)}
 .records .record-cell {display:flex;flex-wrap:wrap;justify-content:flex-start;align-items:center;gap:4px;min-height:30px;width:100%;padding:4px 5px;overflow-wrap:anywhere}
 .records .record-cell:not(:disabled):hover {background:color-mix(in srgb,var(--ink) 6%,transparent)}
-.records input:not([type=checkbox]),.record-dialog input:not([type=checkbox]) {
-  display:block;min-width:0;width:100%;height:auto;padding:6px 9px;background:var(--doc-paper,var(--background));
-  color:var(--ink);border:1px solid var(--border);border-radius:6px;font:inherit;
-}
-.records .record-input:not([type=checkbox]) {padding:4px;outline-color:var(--brand)}
+.records .record-input {height:auto;padding:4px;outline-color:var(--brand)}
 .records input[type=search],.record-new-row {margin:7px 0}
-.records input[type=checkbox],.record-dialog input[type=checkbox] {accent-color:var(--brand);height:14px;width:14px;margin:0 5px}
+.records .ui-choice,.record-dialog .ui-choice {margin:0 5px}
+.record-dialog input[type=file] {height:auto;padding:6px 9px;font:inherit}
 .records .record-new,.records p {margin:4px 0;color:var(--sub);font-size:13px}
 .records :is(.record-delete,.record-field-edit,.record-add-file) {color:var(--sub)}
 .records .record-delete:not(:disabled):hover,.record-dialog .record-remove {color:light-dark(#b33225,#fc9999)}
@@ -75,13 +71,13 @@
   color:light-dark(hsl(var(--hue) 34% 33%),hsl(var(--hue) 45% 84%));
 }
 .record-tag {--tint:light-dark(#ebebec,#393b41);--tone:var(--ink);font-weight:400;font-size:12px;padding:2px 8px;border-radius:5px;overflow-wrap:anywhere}
-.record-tag[data-color=blue] {--tint:light-dark(#deedfc,#203b54);--tone:light-dark(#285887,#add7ff)}
-.record-tag[data-color=purple] {--tint:light-dark(#ede5fb,#42335b);--tone:light-dark(#694795,#dcc4ff)}
-.record-tag[data-color=pink] {--tint:light-dark(#f9e4ef,#562f47);--tone:light-dark(#893e67,#ffc0e2)}
-.record-tag[data-color=red] {--tint:light-dark(#fce4e0,#562f2e);--tone:light-dark(#963f33,#ffb4ac)}
-.record-tag[data-color=orange] {--tint:light-dark(#ffe9d6,#4e3422);--tone:light-dark(#8a4c16,#f8c297)}
-.record-tag[data-color=yellow] {--tint:light-dark(#fcf0c7,#4b4026);--tone:light-dark(#755612,#f4da86)}
-.record-tag[data-color=green] {--tint:light-dark(#dcf2e5,#254337);--tone:light-dark(#246148,#a1e9c5)}
+:is(.record-tag,.record-tag select)[data-color=blue] {--tint:light-dark(#deedfc,#203b54);--tone:light-dark(#285887,#add7ff)}
+:is(.record-tag,.record-tag select)[data-color=purple] {--tint:light-dark(#ede5fb,#42335b);--tone:light-dark(#694795,#dcc4ff)}
+:is(.record-tag,.record-tag select)[data-color=pink] {--tint:light-dark(#f9e4ef,#562f47);--tone:light-dark(#893e67,#ffc0e2)}
+:is(.record-tag,.record-tag select)[data-color=red] {--tint:light-dark(#fce4e0,#562f2e);--tone:light-dark(#963f33,#ffb4ac)}
+:is(.record-tag,.record-tag select)[data-color=orange] {--tint:light-dark(#ffe9d6,#4e3422);--tone:light-dark(#8a4c16,#f8c297)}
+:is(.record-tag,.record-tag select)[data-color=yellow] {--tint:light-dark(#fcf0c7,#4b4026);--tone:light-dark(#755612,#f4da86)}
+:is(.record-tag,.record-tag select)[data-color=green] {--tint:light-dark(#dcf2e5,#254337);--tone:light-dark(#246148,#a1e9c5)}
 .record-tag,.record-dialog .record-tag select {background:var(--tint);color:var(--tone);border:0}
 .record-files {flex-wrap:wrap}
 .record-files .record-asset {padding:3px 5px;max-width:150px;overflow-wrap:anywhere;font-size:12px}
@@ -122,21 +118,22 @@
 .record-dialog label {gap:5px;font-weight:500}
 .record-dialog .record-check {display:flex;align-items:center;font-weight:400;gap:5px;margin:4px 0}
 .record-dialog :is(small,legend) {font-size:12px;color:var(--sub)}
-.record-dialog footer {margin-top:5px;justify-content:flex-end}
-.record-dialog footer :is(button,a) {padding:6px 11px;font-weight:500}
+.record-dialog footer {margin-top:5px;flex-wrap:wrap;justify-content:flex-end}
+.record-dialog footer a {padding:6px 11px;font-weight:500}
 .record-dialog footer :is(span,.record-remove) {margin-right:auto}
 .record-dialog footer a {background:var(--brand);color:light-dark(white,#102623)}
 .record-dialog :is(img,.record-preview) {display:block;max-height:68dvh;object-fit:contain;margin:auto}
 .record-dialog .record-preview {max-height:26dvh}
 .record-dialog input[type=file]::file-selector-button {cursor:pointer;background:var(--wash);padding:4px 7px;margin-right:8px;border-radius:4px}
 .record-dialog .record-tag.ui-select {flex:0 0 106px;width:106px;padding:0}
-.record-dialog form>button,.record-choices button {justify-content:flex-start}
+.record-dialog form>button {justify-content:flex-start}
 .record-choices {max-height:28dvh;overflow:auto}
-.record-choices button {width:100%;justify-content:space-between}
+.record-choices button {justify-content:space-between}
 .record-file-line button {margin-left:auto}
 .record-dialog [role=alert] {color:light-dark(#b33225,#fc9999)}
 
 @media (max-width:600px) {
+  .record-dialog footer .ui-button {padding-inline:8px}
   .record-tabs {gap:6px;mask-image:linear-gradient(to right,#000 calc(100% - 14px),transparent);padding-right:14px}
   .records th[data-field=text]:first-child {min-width:190px}
   .record-tools button,.records .record-cell {min-height:34px}

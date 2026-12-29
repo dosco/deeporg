@@ -5,6 +5,7 @@ import { cn } from "@/lib/utils";
 const variants = {
   default: "text-brand",
   info: "text-info",
+  violet: "text-[var(--violet)]",
   secondary: "text-secondary-foreground",
   destructive: "text-destructive",
   outline: "bg-transparent px-0 text-muted-foreground",

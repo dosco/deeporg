@@ -307,35 +307,13 @@ html {
   box-shadow: 0 0 0 1px var(--border), var(--soft-shadow);
 }
 
-.split-pill > button {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.5rem;
-  padding: 0.5rem 1rem;
-  font-size: 0.875rem;
-  transition: background-color 150ms;
+.split-pill > .ui-button {
+  border-radius: 0;
+  outline-offset: -3px;
 }
 
-.split-pill > button + button {
-  border-left: 1px solid var(--border);
-}
-
-.split-pill > button:hover:not(:disabled) {
-  background: var(--accent);
-}
-
-.split-pill > button:disabled {
-  opacity: 0.5;
-}
-
-/* A small tinted pill: a status, a kind, a count. */
-@utility chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.25rem;
-  border-radius: var(--pill);
-  padding: 0.0625rem 0.5rem;
-  background: color-mix(in srgb, currentColor 11%, transparent);
+.split-pill > .ui-button + .ui-button {
+  border-inline-start: 1px solid var(--border);
 }
 
 /*

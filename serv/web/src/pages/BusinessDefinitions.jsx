@@ -109,7 +109,7 @@ function Proposal({ account, identity, question, community, card, cards, teams, 
       <Input name="citation" maxLength={280} defaultValue={draft.provenance?.citation} placeholder="For example, Volunteer handbook, section 3" />
     </label>
     <p className="text-muted-foreground">Everyone with access to this entry can see the reference. Only cite information suitable for this label.</p>
-    <label><input type="checkbox" checked={attach} onChange={e => setAttach(e.target.checked)} /> Link a supporting document</label>
+    <label><Input type="checkbox" checked={attach} onChange={e => setAttach(e.target.checked)} /> Link a supporting document</label>
     {attach && <>{docs.error ? <p role="alert">Documents unavailable.</p> : !docs.data ? <p>Loading documents…</p> :
       <label>Supporting document<Select required name="document_id" defaultValue={draft.provenance?.document?.id || ""}>
         <option value="">Choose a document</option>

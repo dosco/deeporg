@@ -1,12 +1,11 @@
 import React from "react";
 import { useMutation, useQuery, useQueryClient } from "@/lib/query";
 import { Link, useLocation, useNavigate, useSearchParams } from "@/app/router";
-import { MessageSquareText, Plus, Search } from "@/components/icons";
+import { MessageSquareText, Plus } from "@/components/icons";
 import { useConsole } from "@/components/Layout/console-context";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
-import { DataErrorState, EmptyState, LoadingState, PageHeader, Panel } from "../components/ui";
+import { DataErrorState, EmptyState, LoadingState, PageHeader, Panel, SearchField } from "../components/ui";
 import { deleteProfile, listBots, listSkills, profilePublication } from "../services/agent";
 import { operatorIdentityKey, useOperatorIdentity } from "../services/identity";
 import SkillPublisher from "./SkillPublisher";
@@ -171,10 +170,7 @@ function BotDirectory({ account, identityKey, userId, managed }) {
           ))}
         </Panel>
       </> : <>
-        <div className="relative max-w-md">
-          <Search aria-hidden="true" className="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
-          <Input type="search" className="pl-9" value={search} placeholder="Search bots" aria-label="Search bots" onChange={(event) => setSearch(event.target.value)} />
-        </div>
+        <SearchField className="max-w-md" value={search} placeholder="Search bots" aria-label="Search bots" onChange={(event) => setSearch(event.target.value)} />
         {botsQuery.isLoading ? <LoadingState /> : botsQuery.error ? (
           <DataErrorState error={botsQuery.error} unavailableMessage="Couldn't load bots." />
         ) : selected.length === 0 ? <EmptyState title={bots.length ? "No matching bots" : "No bots yet"} /> : (

@@ -1,3 +1,4 @@
+import { Button } from "@/components/ui/button";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { BookOpenText, History, Ellipsis } from "@/components/icons";
 import { HistoryTrack, Jump } from "./DocumentHistoryTrack";
@@ -57,7 +58,7 @@ export function DocumentWorkspace({view,historyPoint,historyBar,timeline,room,re
   return <div className="doc-workspace" data-history={replaying} data-compare={Boolean(historyPoint?.compare)}>
     <header className="doc-top">
       <div className="doc-crumbs">
-        <button className="doc-back" disabled={busy || dirty} aria-label="Documents" onClick={onClose}><BookOpenText size={16}/><span>Documents</span></button>
+        <Button variant="ghost" size="toolbar" type="button" className="doc-back" disabled={busy || dirty} aria-label="Documents" onClick={onClose}><BookOpenText size={16}/><span>Documents</span></Button>
         <span className="doc-crumb-divider" aria-hidden="true">/</span>
         <span className="doc-crumb">{display?.title || "Opening document"}</span>
       </div>
@@ -73,10 +74,10 @@ export function DocumentWorkspace({view,historyPoint,historyBar,timeline,room,re
         {tools && <Tools openTools={openTools}>{tools}</Tools>}
       </>}
       {owner && (waiting || view.capture || view.head>doc.revision || replaying) &&
-        <button type="button" className="doc-return" disabled={dirty || busy} onClick={onLatest}
+        <Button variant="ghost" size="toolbar" type="button" className="doc-return" disabled={dirty || busy} onClick={onLatest}
           title={waiting ? "Open version " + room.head : undefined}>
           {waiting && !replaying ? "Open version " + room.head : "Back to live"}
-        </button>}
+        </Button>}
     </header>
     <ReadingPane location={location}>
       <article className="doc-paper">

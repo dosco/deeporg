@@ -1,4 +1,5 @@
 import React from "react";
+import { SearchField } from "@/components/ui";
 import { useQuery } from "@/lib/query";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -22,7 +23,7 @@ export function ServerPolicy({ defaults, setup, send }) {
     <fieldset className="mt-4 grid gap-3">
       <legend className="mb-2 font-medium">Which MCP servers can people use across all accounts?</legend>
       {Object.entries(modes).map(([value, [title, description]]) => <label key={value} className="flex items-start gap-2">
-        <input className="mt-1" type="radio" name="server-policy" checked={mode === value} onChange={() => setMode(value)} />
+        <Input className="mt-1" type="radio" name="server-policy" checked={mode === value} onChange={() => setMode(value)} />
         <span>{title}<span className="block text-muted-foreground">{description}</span></span>
       </label>)}
       {mode !== current && <p className="text-warning">This changes access across all accounts immediately. Saved connections can become available again if you relax the policy.</p>}
@@ -96,11 +97,11 @@ function ToolPolicy({ item, setup, act }) {
     <div className="mt-3 grid gap-3">
       <p className="text-muted-foreground">This sets the limit for {setup ? "all accounts" : "this account"}. Whoever connects still chooses tools within it.</p>
       {inherited && <p className="break-words">Setup permits {inherited.length ? inherited.join(", ") : "no tools"}.</p>}
-      <label className="flex items-center gap-2"><input type="checkbox" checked={limited} onChange={(e) => setLimited(e.target.checked)} />Allow only listed tools</label>
+      <label className="flex items-center gap-2"><Input type="checkbox" checked={limited} onChange={(e) => setLimited(e.target.checked)} />Allow only listed tools</label>
       {limited && <>
         {choices.length > 0 && <div className="grid max-h-40 gap-2 overflow-auto">
           {choices.map((tool) => <label className="flex items-center gap-2 break-all" key={tool}>
-            <input type="checkbox" checked={names.includes(tool)} onChange={() => setText((names.includes(tool) ? names.filter((n) => n !== tool) : [...names, tool]).join("\n"))} />{tool}{item.write_tools?.includes(tool) && <span className="text-xs text-warning">Write · approval required</span>}
+            <Input type="checkbox" checked={names.includes(tool)} onChange={() => setText((names.includes(tool) ? names.filter((n) => n !== tool) : [...names, tool]).join("\n"))} />{tool}{item.write_tools?.includes(tool) && <span className="text-xs text-warning">Write · approval required</span>}
           </label>)}
         </div>}
         <label>Allowed tool names<Textarea rows={3} value={text} onChange={(e) => setText(e.target.value)} placeholder="One exact MCP tool name per line" /></label>
@@ -171,7 +172,7 @@ export function CapabilityActivity({ setup, items, admin, bots = [] }) {
   }).filter(({ title, info }) => (title + " " + info).toLowerCase().includes(filter.trim().toLowerCase()));
   return <div className="grid min-w-0 gap-3">
     <p>{setup ? "Installation capabilities across accounts. Member and bot details stay in their accounts." : admin ? "Shared capabilities in this account and your own activity." : "Your activity in this account."} Arguments, results and credentials stay private.</p>
-    <Input type="search" aria-label="Filter activity on this page" placeholder="Filter this page by capability, tool or outcome" value={filter} onChange={(e) => setFilter(e.target.value)} />
+    <SearchField aria-label="Filter activity on this page" placeholder="Filter this page by capability, tool or outcome" value={filter} onChange={(e) => setFilter(e.target.value)} />
     {!rows.length && <p>No visible activity on this page.</p>}
     <ul>{rows.map(({ title, info, at }, i) => <li key={i} className="space-y-1 break-words border-b border-border py-3">
       <p className="font-medium">{title}</p>{info && <p>{info}</p>}<p className="text-xs text-muted-foreground">{at}</p>

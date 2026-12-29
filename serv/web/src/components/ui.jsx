@@ -7,6 +7,7 @@ import { routeDefinition } from "@/app/workspaces";
 import { cn } from "@/lib/utils";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
+import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Spinner } from "@/components/ui/spinner";
 
@@ -39,15 +40,16 @@ export function PageHeader({ eyebrow, title, description, actions, icon, tone })
 
 // The page supplies the gap around open lists. Titled sections own exactly
 // one inset, with the icon, title and action sharing the first row.
-export function Panel({ title, description, kicker, children, action, className, icon: Icon, tone }) {
+export function Panel({ title, titleId, description, kicker, children, action, className, icon: Icon, tone }) {
+  const Surface = title ? Card : "section";
   return (
-    <section data-tone={tone} className={cx("min-w-0", title && "ui-panel", className)}>
+    <Surface aria-labelledby={titleId} data-tone={tone} className={cx("min-w-0", className)}>
       {(title || action) && (
         <header className="mb-4 flex flex-wrap items-center justify-between gap-3">
           <div className="flex min-w-0 items-center gap-3">
             {Icon && <span aria-hidden="true" className="ring-icon size-11"><Icon className="size-[1.125rem]" strokeWidth={1.75} /></span>}
             <div className="min-w-0 [overflow-wrap:anywhere]">
-              {title && <h2 className="font-display text-[1.5rem] leading-tight">{title}</h2>}
+              {title && <h2 id={titleId} className="font-display text-[1.5rem] leading-tight">{title}</h2>}
               {kicker && <p className="mt-1 hud-label text-[var(--tone,var(--brand))]">{kicker}</p>}
               {description && <p className="mt-1 font-mono text-xs leading-5 tracking-[0.02em] text-[var(--tone,var(--brand))]">{description}</p>}
             </div>
@@ -56,7 +58,7 @@ export function Panel({ title, description, kicker, children, action, className,
         </header>
       )}
       {children}
-    </section>
+    </Surface>
   );
 }
 
@@ -142,11 +144,11 @@ export function EmptyState({ title = "Nothing here", message, children, icon, to
 }
 
 // SearchField leads a filterable list.
-export function SearchField({ className, ...props }) {
+export function SearchField({ className, compact, ...props }) {
   return (
     <div className={cx("relative min-w-0", className)}>
-      <Search aria-hidden="true" className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
-      <Input type="search" className="h-(--target) pl-10 text-[0.9375rem]" {...props} />
+      <Search aria-hidden="true" className="pointer-events-none absolute start-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+      <Input type="search" compact={compact} className="ps-9" {...props} />
     </div>
   );
 }

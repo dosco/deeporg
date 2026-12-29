@@ -1,5 +1,5 @@
 .thread-doc {width:min(100%,550px);min-width:0;color:var(--foreground);padding:10px 14px;border-left:2px solid color-mix(in srgb,var(--brand) 65%,transparent);background:color-mix(in srgb,var(--muted) 52%,transparent);border-radius:0 9px 9px 0;font-size:13px}
-.thread-doc>button {cursor:pointer;width:100%;display:flex;gap:9px;text-align:left;align-items:center;line-height:1.5;color:var(--muted-foreground)}
+.thread-doc>button {display:flex;gap:9px;line-height:1.5;color:var(--muted-foreground)}
 .thread-doc>button>svg {flex:none}
 .thread-doc>button>span {flex:1;min-width:0}
 .thread-doc :is(strong,small,td,th,.thread-bar span) {overflow:hidden;text-overflow:ellipsis;white-space:nowrap}

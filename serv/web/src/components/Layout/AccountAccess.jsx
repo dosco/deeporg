@@ -1,4 +1,5 @@
 import React from "react";
+import { Textarea } from "@/components/ui/textarea";
 import { useMutation, useQuery, useQueryClient } from "@/lib/query";
 
 import { accessPatch } from "@/app/accessPolicy";
@@ -172,7 +173,7 @@ export default function AccountAccess({ account }) {
     <legend className="text-sm font-semibold">Account access and teams</legend>
     <AccountInvites account={account} labels={data.policy.labels || []} teams={data.policy.teams || []} />
     <label className="grid gap-1 text-sm">Account description
-      <textarea className="ui-textarea" rows={2} maxLength={2000}
+      <Textarea rows={2} maxLength={2000}
         value={policy.description || ""} onChange={(event) => edit({ description: event.target.value })} />
     </label>
     {data.can_manage_ceiling && <div className="grid gap-2">
@@ -182,7 +183,7 @@ export default function AccountAccess({ account }) {
         <fieldset className="grid gap-1 text-sm">
           <legend>Data roles account admins can use in labels</legend>
           {[...new Set([...(data.roles || []), ...(policy.label_roles || [])])].map((role) => <label className="flex gap-2" key={role}>
-            <input type="checkbox" checked={Boolean(policy.label_roles?.includes(role))} onChange={(event) => {
+            <Input type="checkbox" checked={Boolean(policy.label_roles?.includes(role))} onChange={(event) => {
               const roles = (policy.label_roles || []).filter((item) => item !== role);
               edit({ label_roles: event.target.checked ? [...roles, role].sort() : roles });
             }} />
@@ -204,7 +205,7 @@ export default function AccountAccess({ account }) {
           <Input maxLength={120} value={selectedLabel.name} onChange={(event) => changeLabel({ name: event.target.value })} />
         </label>
         <label className="grid gap-1 text-sm">Label description
-          <textarea className="ui-textarea" rows={2} maxLength={2000}
+          <Textarea rows={2} maxLength={2000}
             value={selectedLabel.description || ""} onChange={(event) => changeLabel({ description: event.target.value })} />
           <span className="text-xs text-muted-foreground">Members with this label and their agents can read the name and description.</span>
         </label>
@@ -258,11 +259,11 @@ export default function AccountAccess({ account }) {
           <Input maxLength={120} value={selectedTeam.name} onChange={(event) => changeTeam({ name: event.target.value })} />
         </label>
         <label className="grid gap-1 text-sm">Team description
-          <textarea className="ui-textarea" rows={2} maxLength={2000}
+          <Textarea rows={2} maxLength={2000}
             value={selectedTeam.description || ""} onChange={(event) => changeTeam({ description: event.target.value })} />
         </label>
         <label className="grid gap-1 text-sm">Review topics (one per line)
-          <textarea className="ui-textarea" rows={3} value={(selectedTeam.subjects || []).join("\n")}
+          <Textarea rows={3} value={(selectedTeam.subjects || []).join("\n")}
             onChange={(event) => changeTeam({ subjects: event.target.value.split("\n") })} />
         </label>
         {roster.filter((member) => membershipEdits[member.user_id]?.role !== "").map((member) => {
@@ -276,13 +277,13 @@ export default function AccountAccess({ account }) {
           };
           return <div className="grid gap-2 rounded-md border p-2 text-sm" key={id}>
             <label className="flex items-center gap-2">
-              <input type="checkbox" checked={Boolean(rights)} onChange={(event) => setRights(event.target.checked ? {} : null)} />
+              <Input type="checkbox" checked={Boolean(rights)} onChange={(event) => setRights(event.target.checked ? {} : null)} />
               {member.email || "User " + member.user_id}
             </label>
             {rights && <div className="flex flex-wrap gap-3 pl-5">
-              <label className="flex items-center gap-1"><input type="checkbox" checked={Boolean(rights.review)}
+              <label className="flex items-center gap-1"><Input type="checkbox" checked={Boolean(rights.review)}
                 onChange={(event) => setRights({ ...rights, review: event.target.checked })} /> Review</label>
-              <label className="flex items-center gap-1"><input type="checkbox" checked={Boolean(rights.publish)}
+              <label className="flex items-center gap-1"><Input type="checkbox" checked={Boolean(rights.publish)}
                 onChange={(event) => setRights({ ...rights, publish: event.target.checked })} /> Publish</label>
             </div>}
           </div>;
@@ -350,7 +351,7 @@ export default function AccountAccess({ account }) {
         onClick={() => { stageMember(newUser, { role: "member" }); setNewUser(""); }}>Add to draft</Button>
     </div>
     <label className="grid gap-1 border-t pt-3 text-sm">Change comment
-      <textarea className="ui-textarea" rows={2} maxLength={1000} value={comment}
+      <Textarea rows={2} maxLength={1000} value={comment}
         onChange={(event) => setComment(event.target.value)} />
     </label>
     <div className="flex items-center gap-2">

@@ -1,3 +1,4 @@
+import { RowButton } from "@/components/ui/button";
 import React, { useMemo, useState } from "react";
 import BusinessDefinitions from "./BusinessDefinitions";
 import { useQuery } from "@/lib/query";
@@ -145,7 +146,7 @@ const CatalogRow = ({ item, onOpen, fixed, columns }) => {
   const details = parseJSON(item.details_json, {});
   const location = [item.database_name, item.schema_name, item.table_name, item.column_name].filter(Boolean).join(".");
   return (
-    <button type="button" onClick={() => onOpen(item)} className={`grid w-full grid-cols-[auto_minmax(0,1fr)] items-center gap-x-3 gap-y-1 py-3 text-left transition-colors hover:bg-accent focus-visible:bg-accent lg:gap-4 ${columns}`}>
+    <RowButton onClick={() => onOpen(item)} className={`grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 rounded-none py-3 focus-visible:bg-accent lg:gap-4 ${columns}`}>
       {fixed ? (
         <KindMark kind={item.kind} className="flex items-center text-xs text-muted-foreground lg:hidden [&>span:last-child]:hidden" />
       ) : (
@@ -160,7 +161,7 @@ const CatalogRow = ({ item, onOpen, fixed, columns }) => {
       </div>
       <span className="hidden truncate font-mono text-[0.6875rem] text-muted-foreground lg:block">{location || item.source || details?.root || ""}</span>
       <span className="col-start-2 empty:hidden lg:col-start-auto">{typeof item.enabled === "boolean" ? <StatusPill status={item.enabled ? "enabled" : "disabled"} /> : item.risk_level ? <StatusPill severity={item.risk_level} /> : null}</span>
-    </button>
+    </RowButton>
   );
 };
 

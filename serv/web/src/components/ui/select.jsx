@@ -11,7 +11,7 @@ const Select = React.forwardRef(({ className, compact = false, children, ...prop
       ref={ref}
       className={cn(
         "ui-input appearance-none truncate pe-9 [&>option]:bg-popover",
-        compact ? "h-(--control-compact) rounded-md border-border bg-background ps-2 font-normal" : "font-medium"
+        compact ? "ui-compact" : "font-medium"
       )}
       {...props}
     >

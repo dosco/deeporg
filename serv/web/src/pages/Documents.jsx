@@ -1,9 +1,11 @@
 import React, { useEffect, useState } from "react";
+import { Textarea } from "@/components/ui/textarea";
+import { Input } from "@/components/ui/input";
+import { FilterChips, SearchField } from "@/components/ui";
 import { Select } from "@/components/ui/select";
 import { Link, useNavigate, useSearchParams } from "@/app/router";
-import { BookOpenText, Bot, ChevronRight, FileCheck2, Gauge, Plus, RefreshCw, Search, Sparkles, Table2 } from "@/components/icons";
+import { BookOpenText, Bot, ChevronRight, FileCheck2, Gauge, Plus, RefreshCw, Sparkles, Table2 } from "@/components/icons";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
 import { useQuery } from "@/lib/query";
 import { agentStatus, requestDocument } from "../services/agent";
 import { operatorIdentityKey, useOperatorIdentity } from "../services/identity";
@@ -83,20 +85,18 @@ export function DocumentDirectory({writable,onOpen}) {
       </div>
     </header>
     {creating && <form onSubmit={create} className="doc-compose">
-      <label>Document title<input name="title" autoFocus required maxLength={120} placeholder="Weekly operations"/></label>
-      <div className="doc-tabs" role="group" aria-label="Start with">
-        <button type="button" aria-pressed={!table} onClick={()=>setTable(false)}>Note</button>
-        <button type="button" aria-pressed={table} onClick={()=>setTable(true)}>Table</button>
-      </div>
-      {table ? <label>Table name<Input name="note" maxLength={100} placeholder="Records"/></label> : <label>First note<textarea name="note" required rows={3} placeholder="Write a note in Markdown. You can edit it with the agent later."/></label>}
+      <label>Document title<Input name="title" autoFocus required maxLength={120} placeholder="Weekly operations"/></label>
+      <FilterChips label="Start with" className="doc-tabs" value={table} onChange={setTable}
+        options={[{ label: "Note", value: false }, { label: "Table", value: true }]} />
+      {table ? <label>Table name<Input name="note" maxLength={100} placeholder="Records"/></label> : <label>First note<Textarea name="note" required rows={3} placeholder="Write a note in Markdown. You can edit it with the agent later."/></label>}
       <div className="doc-actions"><Button type="submit" disabled={saving}>{saving ? "Creating…" : "Create private document"}</Button>
         <Button variant="ghost" type="button" disabled={saving} onClick={()=>setCreating(false)}>Cancel</Button></div>
     </form>}
     <div className="doc-filters">
-      <div className="doc-tabs" role="group" aria-label="Filter documents">{["All","Mine","Shared with me","With policy"].map(name=>
-        <button key={name} aria-pressed={filter===name} onClick={()=>setFilter(name)}>{name}</button>)}</div>
-      <label className="doc-search"><Search size={16}/><input type="search" placeholder="Search" aria-label="Search recent documents" value={query} onChange={e=>setQuery(e.target.value)}/></label>
-      <Select className="doc-sort" value={sort} onChange={e=>setSort(e.target.value)} aria-label="Sort documents">
+      <FilterChips label="Filter documents" className="doc-tabs" value={filter} onChange={setFilter}
+        options={["All","Mine","Shared with me","With policy"].map(label => ({ label, value: label }))} />
+      <SearchField className="doc-search" placeholder="Search" aria-label="Search recent documents" value={query} onChange={e=>setQuery(e.target.value)} />
+      <Select value={sort} onChange={e=>setSort(e.target.value)} aria-label="Sort documents">
         <option value="Recent">Recent</option>
         <option value="Title">Title A–Z</option>
       </Select>

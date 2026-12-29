@@ -1,11 +1,13 @@
 import React, { useMemo, useRef, useState } from "react";
+import { SearchField } from "@/components/ui";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { cursorColor } from "./DocumentLive";
 import { Button } from "@/components/ui/button";
 import { addressOf, cellInput, coords, displayCell, mergeEdits, pasteCells, withEdits } from "@/lib/document-sheet";
 import { calculateSheet, fillFormula } from "../../../../agent/document_formula.mjs";
 
-const input = "min-w-0 rounded border border-border bg-background px-2 py-1 text-sm";
 const line = "border-b border-r border-border";
 const indices = (n) => Array.from({ length: n }, (_, i) => i + 1);
 
@@ -22,20 +24,22 @@ function QueryRanges({ ranges, rows }) {
   return <details className="min-w-0 text-xs">
     <summary className="cursor-pointer font-medium">Query ranges · Read only · {rows.length} {rows.length===1 ? "row" : "rows"}</summary>
     <div className="my-2 flex flex-wrap items-center gap-2">
-      <input className={input} placeholder="Find rows" aria-label="Find query rows" value={search} onChange={(e) => setSearch(e.target.value)} />
+      <SearchField compact placeholder="Find rows" aria-label="Find query rows" value={search} onChange={(e) => setSearch(e.target.value)} />
       <span className="text-muted-foreground">Formulas use all returned rows in their original order.</span>
     </div>
-    <div className="max-h-52 overflow-auto rounded border">
-      <table aria-label="Read-only query rows" className="w-full border-separate border-spacing-0 text-left">
-        <thead><tr>{fields.map(([name, key]) =>
-          <th key={name} className={line + " sticky top-0 bg-muted p-2"} aria-sort={sort?.key === key ? (sort.dir > 0 ? "ascending" : "descending") : "none"}>
-            <button onClick={() => setSort({ key, dir: sort?.key === key ? -sort.dir : 1 })}>{name} {sort?.key === key ? (sort.dir > 0 ? "↑" : "↓") : "↕"}</button>
-            <div className="font-normal text-muted-foreground">{key}</div>
-          </th>)}</tr></thead>
-        <tbody>{shown.map((row, i) => <tr key={i}>{fields.map(([name, key]) =>
-          <td key={name} className={line + " whitespace-nowrap px-2 py-1 tabular-nums"}>{String(row[key] ?? "")}</td>)}</tr>)}</tbody>
-      </table>
-    </div>
+    <Table aria-label="Read-only query rows" containerClassName="max-h-52 rounded border"
+      className="border-separate border-spacing-0 text-left text-xs">
+      <TableHeader><TableRow>{fields.map(([name, key]) =>
+        <TableHead key={name} className={line + " sticky top-0 bg-muted p-2 font-sans text-xs normal-case tracking-normal"}
+          aria-sort={sort?.key === key ? (sort.dir > 0 ? "ascending" : "descending") : "none"}>
+          <Button type="button" variant="link" size="inline" onClick={() => setSort({ key, dir: sort?.key === key ? -sort.dir : 1 })}>
+            {name} {sort?.key === key ? (sort.dir > 0 ? "↑" : "↓") : "↕"}
+          </Button>
+          <div className="font-normal text-muted-foreground">{key}</div>
+        </TableHead>)}</TableRow></TableHeader>
+      <TableBody>{shown.map((row, i) => <TableRow key={i}>{fields.map(([name, key]) =>
+        <TableCell key={name} className={line + " whitespace-nowrap px-2 py-1"}>{String(row[key] ?? "")}</TableCell>)}</TableRow>)}</TableBody>
+    </Table>
   </details>;
 }
 
@@ -128,7 +132,7 @@ export default function Spreadsheet({ block, rows, saved, patch, onChange, initi
   return <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-2">
     <div className="flex flex-wrap items-center gap-2">
       <span className="w-10 text-center font-mono text-xs font-medium text-brand">{active}</span>
-      <input key={active + ":" + raw} ref={bar} aria-label={block.title + " cell " + active} className={input + " flex-1 font-mono"}
+      <Input key={active + ":" + raw} ref={bar} aria-label={block.title + " cell " + active} compact className="flex-1 font-mono"
         defaultValue={raw} readOnly={!onChange} placeholder={onChange ? "Enter a value or =formula" : "Empty"}
         onFocus={() => { if (onChange) { live?.setCellFocused(true); point(active); } }}
         onBlur={(e) => {

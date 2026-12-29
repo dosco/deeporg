@@ -1,4 +1,6 @@
 import React from "react";
+import { Textarea } from "@/components/ui/textarea";
+import { Input } from "@/components/ui/input";
 import { useMutation, useQuery, useQueryClient } from "@/lib/query";
 import { BookOpenText, Pencil, Plus, Save, Trash2, Upload } from "@/components/icons";
 
@@ -122,10 +124,10 @@ function SkillLibrary({ identity, identityKey, managed }) {
       <form className="compose-box grid p-2" onSubmit={handleSubmit}>
         <fieldset disabled={save.isPending || upload.isPending} className="grid">
           <div className="grid border-b max-sm:divide-y sm:grid-cols-[minmax(0,15rem)_minmax(0,1fr)] sm:divide-x">
-            <input value={draft.name} onChange={set("name")} placeholder="Name" maxLength={64} aria-label="Skill name" className="compose-field px-4 py-2.5 font-medium text-heading" />
-            <input value={draft.description} onChange={set("description")} placeholder="When to use it" maxLength={200} aria-label="Skill description" className="compose-field px-4 py-2.5" />
+            <Input compose value={draft.name} onChange={set("name")} placeholder="Name" maxLength={64} aria-label="Skill name" className="px-4 py-2.5 font-medium text-heading" />
+            <Input compose value={draft.description} onChange={set("description")} placeholder="When to use it" maxLength={200} aria-label="Skill description" className="px-4 py-2.5" />
           </div>
-          <textarea value={draft.content} onChange={set("content")} placeholder="Instructions the agent follows" rows={5} maxLength={8192} aria-label="Skill instructions" className="compose-field resize-y px-4 py-3" />
+          <Textarea compose value={draft.content} onChange={set("content")} placeholder="Instructions the agent follows" rows={5} maxLength={8192} aria-label="Skill instructions" className="resize-y px-4 py-3" />
         </fieldset>
         {(save.error || upload.error) && <p role="alert" className="px-4 pb-2 text-sm text-destructive">{(save.error || upload.error).message}</p>}
         {editing && (published(editing) || editing.status === "recommended") && (

@@ -80,8 +80,8 @@ export default function BotBuilder({ bot, extensions = [], mode, correction, ski
           <div className="flex flex-wrap items-center gap-1">
             <Input id="bot-avatar" className="w-16 text-center" placeholder="A" maxLength={12} {...bind("icon")} />
             {avatars.map((icon) => (
-              <button type="button" key={icon} className="size-9 rounded-lg text-lg hover:bg-accent aria-pressed:bg-accent"
-                aria-pressed={draft.icon === icon} onClick={() => update("icon", icon)}>{icon}</button>
+              <Button type="button" variant="ghost" size="icon" key={icon} className="rounded-lg text-lg aria-pressed:bg-accent"
+                aria-pressed={draft.icon === icon} onClick={() => update("icon", icon)}>{icon}</Button>
             ))}
           </div>
         </div>
@@ -96,7 +96,7 @@ export default function BotBuilder({ bot, extensions = [], mode, correction, ski
           {skillsQuery.isSuccess && !skills.length && <p className="text-muted-foreground">Create a skill in Skills to pin it here.</p>}
           {skills.map((skill) => (
             <label key={skill.id} className="flex items-start gap-2">
-              <input type="checkbox" className="mt-1" checked={draft.skill_ids.includes(skill.id)}
+              <Input type="checkbox" className="mt-1" checked={draft.skill_ids.includes(skill.id)}
                 disabled={draft.skill_ids.length >= 8 && !draft.skill_ids.includes(skill.id)} onChange={() => toggleSkill(skill.id)} />
               <span>{skill.name}<span className="ml-2 text-xs text-muted-foreground">{skill.scope === "team" ? "Shared" : "Personal"}</span></span>
             </label>
@@ -110,7 +110,7 @@ export default function BotBuilder({ bot, extensions = [], mode, correction, ski
             {automatic.map((item) => <p key={item.id}>{capabilityTitle(item)} · {botExtensionSummary(item)}</p>)}
           </div>}
           {choices.map((item) => <label key={item.id} className="flex items-center gap-2">
-            <input type="checkbox" checked={draft.extension_ids.includes(item.id)}
+            <Input type="checkbox" checked={draft.extension_ids.includes(item.id)}
               disabled={draft.extension_ids.length >= 8 && !draft.extension_ids.includes(item.id)}
               onChange={(event) => update("extension_ids", event.target.checked ? [...draft.extension_ids, item.id] : draft.extension_ids.filter((id) => id !== item.id))} />
             <span>{capabilityTitle(item)} · {botExtensionSummary(item)}</span>

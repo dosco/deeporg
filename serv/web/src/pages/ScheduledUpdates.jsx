@@ -1,8 +1,8 @@
 import React from "react";
+import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { Button } from "@/components/ui/button";
 
-const field = "min-w-0 rounded-md border border-border bg-background px-2 py-1.5 text-sm";
 const values = {after:"Current value",before:"Baseline value",delta:"Change",rate:"Relative change"};
 
 export function initialUpdates(rule) {
@@ -42,7 +42,7 @@ export function ScheduledUpdates({updates,blocks,policy,decision,disabled,onChan
       {notes.map(b=>{
         const checked = updates.some(t=>t.block===b.id);
         return <label key={b.id} className="flex min-w-0 items-center gap-2 rounded-md border border-border bg-background px-2 py-1.5">
-          <input type="checkbox" checked={checked} disabled={!checked && (full || noteCount>=8)}
+          <Input type="checkbox" checked={checked} disabled={!checked && (full || noteCount>=8)}
             onChange={()=>onChange(checked ? updates.filter(t=>t.block!==b.id) : [...updates,{block:b.id}])}/>
           <span className="break-words">Update note · {b.title || b.id}</span>
         </label>;
@@ -58,7 +58,7 @@ export function ScheduledUpdates({updates,blocks,policy,decision,disabled,onChan
           </Select>
         </label>
         <label className="grid gap-1">Cell
-          <input className={field+" w-20 uppercase"} placeholder="A1" autoComplete="off" maxLength={4} value={cell}
+          <Input compact className="w-20 uppercase" placeholder="A1" autoComplete="off" maxLength={4} value={cell}
             onChange={e=>change(i,{cell:e.target.value.trim().toUpperCase()})}/>
         </label>
         <label className="grid min-w-0 gap-1">Write

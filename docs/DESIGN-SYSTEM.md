@@ -45,7 +45,27 @@ offers direct access to all three themes.
 - On phones, keep the main destinations stable and put the rest in More. Verify
   that a saved desktop collapse preference leaves the mobile controls usable.
 
-## Dropdowns
+## Reuse console controls
+
+Start with [page components](../serv/web/src/components/ui.jsx) and the
+[control library](../serv/web/src/components/ui/). If the same adjustment is
+needed on two pages, make it in the component and check both pages.
+
+| Need | Use |
+| --- | --- |
+| A titled section or a single item | Use `Panel` for a heading and optional actions. Use `Card` with `as="article"`, `as="li"` or `as="form"` to keep the item's semantics. |
+| Form fields | Use `Input` for text, checkboxes and radios, `Textarea` for multiline text and `Select` for a choice. Use `compact` in dense forms and `compose` for text inside a shared compose box. |
+| List filters | Use `SearchField` and `FilterChips`. Keep icon positioning and text padding inside the control. |
+| Actions | Use `Button` with `size="toolbar"` for grouped tools, or `size="inline" variant="quiet"` for a secondary text action. Use `RowButton` when the whole row opens an item. |
+| Copying | Use `CopyButton` beside existing content, or `CopyLine` for a selectable command or link. Both report the clipboard result. |
+| Data and status | Use `Table` for read-only rows, `Badge` or `StatusPill` for status, and `Alert` for messages that need attention. |
+| Dialogs | Use `Sheet` for side panels and `Modal` for custom dialogs. Pass an `anchor` to position a small editor beside its trigger. |
+
+Keep native elements for hidden upload and autofill fields, editors whose text
+must line up with a cursor overlay, and interactive grids or timelines with
+their own keyboard navigation. Preserve their labels and focus behavior.
+
+### Dropdowns
 
 Use [Select](../serv/web/src/components/ui/select.jsx) for single-choice dropdowns.
 It keeps the native keyboard and touch picker. The shared component hides the

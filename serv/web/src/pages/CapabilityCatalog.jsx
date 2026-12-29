@@ -1,4 +1,5 @@
 import React from "react";
+import { SearchField } from "@/components/ui";
 import { Select } from "@/components/ui/select";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -13,7 +14,7 @@ export function CapabilityCatalog({ catalog, installed, defaults, editable, choo
   return <section className="grid min-w-0 gap-3" aria-label="Capability catalog">
     <p>Start with a template. Review its contents, audience and bots before saving. Connections are set up separately.</p>
     <div className="flex flex-wrap gap-2">
-      <Input className="min-w-0 flex-1" type="search" aria-label="Search catalog" placeholder="Search bots, tools, skills and services" value={filter} onChange={(e) => setFilter(e.target.value)} />
+      <SearchField className="flex-1" aria-label="Search catalog" placeholder="Search bots, tools, skills and services" value={filter} onChange={(e) => setFilter(e.target.value)} />
       <Select aria-label="Filter by type" value={type} onChange={(e) => setType(e.target.value)}>
         <option value="">All types</option>
         {[...new Set(catalog.map((c) => c.kind))].map((kind) => <option key={kind} value={kind}>{kindName({ kind })}</option>)}

@@ -94,15 +94,15 @@ const SignInPanel = ({ state, onChange, intro = "Sign in to see your agents, thr
             Ask an admin for a new password link. If you are the only admin, run <code className="font-mono text-foreground">deeporg reset-password</code> followed by your email on the machine DeepORG runs on.
           </p>
         ) : (
-          <button type="button" className="justify-self-start text-sm text-muted-foreground underline underline-offset-4" onClick={() => setForgot(true)}>
+          <Button size="inline" variant="quiet" type="button" className="justify-self-start text-sm" onClick={() => setForgot(true)}>
             Forgot your password?
-          </button>
+          </Button>
         )
       )}
       {has("token") && has("password") && !showToken && (
-        <button type="button" className="justify-self-start text-sm text-muted-foreground underline underline-offset-4" onClick={() => setShowToken(true)}>
+        <Button size="inline" variant="quiet" type="button" className="justify-self-start text-sm" onClick={() => setShowToken(true)}>
           Use an access token instead
-        </button>
+        </Button>
       )}
       {has("token") && (!has("password") || showToken) && (
         <form

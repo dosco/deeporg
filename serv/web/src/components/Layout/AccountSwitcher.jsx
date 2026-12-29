@@ -27,10 +27,10 @@ export default function AccountSwitcher() {
     : (account?.role === "admin" ? account.id : undefined);
   return <Sheet open={open} onOpenChange={setOpen}>
     <Tooltip label={account?.name ? `Switch account · ${account.name}` : "Choose account"}>
-      <SheetTrigger
+      <SheetTrigger as={Button} variant="rail" size="icon-sm"
         aria-label="Switch account"
         aria-description={account?.name}
-        className="flex size-10 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-foreground/5 hover:text-foreground md:size-8"
+        className="max-md:size-10"
       >
         <Building2 className="size-4" aria-hidden="true" />
       </SheetTrigger>

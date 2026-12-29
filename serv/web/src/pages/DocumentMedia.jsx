@@ -1,7 +1,7 @@
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import React, { useEffect, useRef, useState } from "react";
-import { createPortal } from "react-dom";
+import { Modal } from "@/components/ui/modal";
 import { X } from "@/components/icons";
 import { requestDocument } from "../services/agent";
 import "./document-records.css";
@@ -36,30 +36,15 @@ export async function prepareFiles(files,imagesOnly=false) {
 export const RecordSaveError=React.createContext("");
 
 export function RecordDialog({title,close,children,anchor,large=false}) {
-  const ref=useRef(null);
   const saveError=React.useContext(RecordSaveError);
-  useEffect(()=>{
-    const el=ref.current;
-    if (el.showModal) el.showModal();
-    else el.open=true;
-    if (anchor) {
-      const {left,top,bottom}=anchor.getBoundingClientRect();
-      el.style.margin="0";
-      el.style.left=Math.max(8,Math.min(left,window.innerWidth-el.offsetWidth-8))+"px";
-      el.style.top=Math.max(8,bottom+el.offsetHeight+12>window.innerHeight ? top-el.offsetHeight-4 : bottom+4)+"px";
-    }
-    return ()=>el.close?.();
-  },[anchor]);
-  return createPortal(<dialog ref={ref} className="record-dialog" data-popover={Boolean(anchor)} data-large={large}
-    aria-label={title} onCancel={e=>{e.preventDefault();close();}}
-    onSubmit={e=>e.stopPropagation()}
-    onClick={e=>{if(e.target===e.currentTarget) close();}}>
+  return <Modal className="record-dialog" anchor={anchor} data-popover={Boolean(anchor)} data-large={large}
+    aria-label={title} onDismiss={close} onSubmit={e=>e.stopPropagation()}>
     <div>
-      <header><strong>{title}</strong><button type="button" aria-label="Close" onClick={close}><X size={17}/></button></header>
+      <header><strong>{title}</strong><Button variant="ghost" size="icon-xs" type="button" aria-label="Close" onClick={close}><X size={17}/></Button></header>
       {children}
       {saveError && !large && <p className="mt-2" role="alert">{saveError}</p>}
     </div>
-  </dialog>,document.body);
+  </Modal>;
 }
 
 export function FileIcon({size=16}) {
@@ -166,8 +151,8 @@ export function ImageEditor({block,save,close}) {
         }}/>
       </label>
       <small>PNG, JPEG, GIF or WebP up to 4 MiB</small>
-      <label>Alt text<Input value={title} placeholder="Describe the image" required maxLength={160} onChange={e=>setTitle(e.target.value)}/></label>
-      <label>Caption<Input name="caption" defaultValue={block?.text} placeholder="Optional" maxLength={500}/></label>
+      <label>Alt text<Input compact value={title} placeholder="Describe the image" required maxLength={160} onChange={e=>setTitle(e.target.value)}/></label>
+      <label>Caption<Input compact name="caption" defaultValue={block?.text} placeholder="Optional" maxLength={500}/></label>
       {error && <p role="alert">{error}</p>}
       <footer><Button size="sm" variant="ghost" type="button" disabled={busy} onClick={close}>Cancel</Button>
         <Button size="sm" type="submit" disabled={busy || !title.trim()}>{block?"Save":"Add image"}</Button></footer>

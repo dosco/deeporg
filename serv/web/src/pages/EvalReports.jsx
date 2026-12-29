@@ -1,3 +1,4 @@
+import { RowButton } from "@/components/ui/button";
 import React from "react";
 import { useQuery } from "@/lib/query";
 import { useSearchParams } from "@/app/router";
@@ -57,12 +58,11 @@ const EvalReports = () => {
           >
             <div className="grid gap-0.5">
               {reports.map((report) => (
-                <button
+                <RowButton
                   key={report.run_id}
-                  type="button"
                   onClick={() => selectRun(report.run_id)}
                   aria-pressed={selectedRun === report.run_id}
-                  className={`grid w-full gap-1.5 rounded-md px-3 py-3 text-left transition-colors hover:bg-accent ${selectedRun === report.run_id ? "bg-accent" : ""}`}
+                  className={`grid gap-1.5 p-3 ${selectedRun === report.run_id ? "bg-accent" : ""}`}
                 >
                   <div className="flex min-w-0 items-center justify-between gap-3">
                     <strong className="truncate text-sm font-medium">{report.provenance?.model || "Unknown model"}</strong>
@@ -73,7 +73,7 @@ const EvalReports = () => {
                     <span>{reportListResult(report)}</span>
                     <span>{relativeTime(report.generated_at)}</span>
                   </span>
-                </button>
+                </RowButton>
               ))}
             </div>
           </Panel>

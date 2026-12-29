@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
+import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { Button } from "@/components/ui/button";
 import { ApprovalCard } from "@/components/ApprovalCard";
@@ -16,7 +17,7 @@ function FormField({ field, value, change }) {
   };
   if (type === "checkbox" && !optional) {
     return <label className="flex items-center gap-2 self-center text-sm">
-      <input type="checkbox" checked={value} onChange={e => change(e.target.checked)} />{label}
+      <Input type="checkbox" checked={value} onChange={e => change(e.target.checked)} />{label}
     </label>;
   }
   const numeric = type === "number" || type === "integer";
@@ -28,7 +29,7 @@ function FormField({ field, value, change }) {
         {type === "checkbox" ? <><option value="true">Yes</option><option value="false">No</option></>
           : options.map(opt => <option key={opt} value={opt}>{opt}</option>)}
       </Select>
-    ) : <input {...props} className="w-full min-w-0 rounded-md border border-border bg-background px-2 py-1.5" type={numeric ? "number" : type} step={numeric ? type === "number" ? "any" : 1 : undefined}
+    ) : <Input compact {...props} type={numeric ? "number" : type} step={numeric ? type === "number" ? "any" : 1 : undefined}
       min={min} max={max} maxLength={type === "text" ? 256 : undefined} />}
   </label>;
 }

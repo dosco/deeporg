@@ -1,11 +1,11 @@
 import React from "react";
+import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { Share2 } from "@/components/icons";
 import { Button } from "@/components/ui/button";
 import { requestDocument } from "../services/agent";
 
 export const accessLabel = { owner: "Owner", editor: "Editor", viewer: "Viewer", report: "Saved report" };
-const field = "min-w-0 rounded-md border border-border bg-background px-2 py-1.5 text-sm";
 
 // A frozen report and a live document are separate owner choices.
 // Submitting always compares the version of the list the owner reviewed.
@@ -63,7 +63,7 @@ export function DocumentSharing({ doc, capture, onFailure, disabled, onLive, wor
     {list && <form className="grid gap-2" onSubmit={event => { event.preventDefault(); void change("share"); }}>
       <fieldset disabled={busy || disabled} className="flex min-w-0 flex-wrap items-end gap-2">
         <label className="grid min-w-0 flex-1 gap-1">Teammate email or membership ID
-          <input className={field} value={recipient} maxLength={254} required onChange={event => setRecipient(event.target.value)} />
+          <Input compact value={recipient} maxLength={254} required onChange={event => setRecipient(event.target.value)} />
         </label>
         {!capture && <label className="grid gap-1">Access
           <Select compact value={role} onChange={event => setRole(event.target.value)}>

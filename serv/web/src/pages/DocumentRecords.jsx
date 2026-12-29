@@ -1,4 +1,5 @@
-import { Button } from "@/components/ui/button";
+import { SearchField } from "@/components/ui";
+import { Button, RowButton } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import React, {useRef, useState} from "react";
@@ -53,12 +54,12 @@ function PersonEditor({table,column,cell,save,close,anchor,view}) {
   }
   return <RecordDialog title={column.name} anchor={anchor} close={()=>!pending && close()}>
     <form onSubmit={submit}>
-      <label>Person<Input autoFocus placeholder="Name or teammate email" maxLength={100} value={name} onChange={e=>setName(e.target.value)}/></label>
+      <label>Person<Input compact autoFocus placeholder="Name or teammate email" maxLength={100} value={name} onChange={e=>setName(e.target.value)}/></label>
       <small>Adding a person doesn’t share the document.</small>
       {[...recent.values()].filter(c=>!name || name===cell?.text || matches(c.text,name)).slice(0,6).map(c=>
-        <button type="button" disabled={pending} key={c.text} onClick={()=>save(c)}><Person cell={c}/></button>)}
+        <RowButton className="flex p-1.5" disabled={pending} key={c.text} onClick={()=>save(c)}><Person cell={c}/></RowButton>)}
       {error && <p role="alert">{error}</p>}
-      <footer>{cell && <button disabled={pending} type="button" onClick={()=>save()}>Clear</button>}
+      <footer>{cell && <Button variant="ghost" size="sm" disabled={pending} type="button" onClick={()=>save()}>Clear</Button>}
         <Button size="sm" disabled={pending} type="submit">Save</Button></footer>
     </form>
   </RecordDialog>;
@@ -77,14 +78,14 @@ function TagsEditor({column,cell,save,close,anchor}) {
       save(values.length ? {tags:values} : undefined,undefined,{...column,options:add?[...options,{name:name.trim(),color}]:options});
     }}>
       <div className="record-choices">
-        {options.map(o=><button type="button" key={o.name} aria-pressed={tags.includes(o.name)}
+        {options.map(o=><RowButton className="flex p-1.5" key={o.name} aria-pressed={tags.includes(o.name)}
           onClick={()=>setTags(tags.includes(o.name)?tags.filter(t=>t!==o.name):[...tags,o.name])}>
           <span className="record-tag" data-color={o.color}>{o.name}</span>
           {tags.includes(o.name) && <Check size={15}/>}
-        </button>)}
+        </RowButton>)}
       </div>
       {options.length<48 && <div className="record-new-tag">
-        <Input aria-label="New tag" value={name} maxLength={60} placeholder="New tag" onChange={e=>setName(e.target.value)}/>
+        <Input compact aria-label="New tag" value={name} maxLength={60} placeholder="New tag" onChange={e=>setName(e.target.value)}/>
         <Select compact aria-label="Tag color" className="record-tag" data-color={color} value={color} onChange={e=>setColor(e.target.value)}>
           {["blue","green","yellow","purple","red","pink","orange","gray"].map(value=><option key={value}>{value}</option>)}
         </Select>
@@ -110,7 +111,7 @@ function FilesEditor({column,cell,save,close,anchor}) {
       finally {setBusy(false);}
     }}>
       {files.map(file=><div className="record-file-line" key={file.id}><FileIcon/>{file.name}
-        <button type="button" aria-label={"Remove "+file.name} onClick={()=>setFiles(files.filter(f=>f.id!==file.id))}><X size={15}/></button>
+        <Button variant="ghost" size="icon-xs" type="button" aria-label={"Remove "+file.name} onClick={()=>setFiles(files.filter(f=>f.id!==file.id))}><X size={15}/></Button>
       </div>)}
       <label>Add files<Input type="file" multiple accept={fileTypes} onChange={e=>{setAdded([...e.target.files]);setError("");}}/></label>
       <small>Images, PDF, TXT or CSV · 4 MiB per upload · {files.length+added.length} of 12 files</small>
@@ -130,7 +131,7 @@ function EditText({cell,column,label,save,close}) {
     if (text===(cell?.text || "")) close();
     else {await save(text ? {text}:undefined);ref.current=false;}
   };
-  return <Input autoFocus className="record-input" type={column.type} aria-label={label}
+  return <Input compact autoFocus className="record-input" type={column.type} aria-label={label}
     step={column.type==="number" ? "any":undefined} maxLength={500} defaultValue={cell?.text || ""}
     onBlur={e=>finish(e.target)} onKeyDown={e=>{
       if (e.nativeEvent.isComposing) return;
@@ -142,11 +143,11 @@ function EditText({cell,column,label,save,close}) {
 function Value({cell,column,view,onFailure,edit,label,editing,save,close}) {
   const type=column.type;
   const dialog={cell,column,view,save,close,anchor:editing?.anchor};
-  if (type==="checkbox") return <input type="checkbox" aria-label={label} disabled={!edit} checked={cell?.text==="true"}
+  if (type==="checkbox") return <Input type="checkbox" aria-label={label} disabled={!edit} checked={cell?.text==="true"}
     onChange={e=>save({text:String(e.target.checked)})}/>;
   if (type==="files") return <div className="record-files">
     {cell?.files?.map(file=><DocumentAsset key={file.id} file={file} view={view} thumbnail onFailure={onFailure}/>)}
-    {edit && <button className="record-add-file" type="button" aria-label={label} title="Manage attachments" onClick={edit}><Plus size={15}/></button>}
+    {edit && <Button variant="ghost" size="icon-xs" className="record-add-file" type="button" aria-label={label} title="Manage attachments" onClick={edit}><Plus size={15}/></Button>}
     {editing && <FilesEditor {...dialog}/>}
   </div>;
   if (editing && type!=="person" && type!=="tags") return <EditText {...dialog} label={label}/>;
@@ -213,22 +214,22 @@ export function DocumentRecords({block,view,save,onDraft,onFailure}) {
     commit(records).then(saved=>{if (saved && !visible) setNotice("Row added. This view filters it out.");});
   }
   function toggleSort(id) {setSort(ordered.sort!==id?{sort:id}:ordered.descending?{}:{sort:id,descending:true});}
-  const remove=(row,i)=>save && <button type="button" className="record-delete" title="Delete row" aria-label={"Delete row "+(i+1)}
-    onClick={()=>{if(window.confirm("Delete this row from every view?")) commit({...table,rows:table.rows.filter(r=>r.id!==row.id)});}}><Trash2 size={14}/></button>;
+  const remove=(row,i)=>save && <Button variant="ghost" size="icon-xs" type="button" className="record-delete" title="Delete row" aria-label={"Delete row "+(i+1)}
+    onClick={()=>{if(window.confirm("Delete this row from every view?")) commit({...table,rows:table.rows.filter(r=>r.id!==row.id)});}}><Trash2 size={14}/></Button>;
   return <div className="records" aria-label={block.title} role="group">
     <div className="record-nav">
       <div className="record-tabs" role="group" aria-label="Table views">
         {table.views.map(v=><button type="button" key={v.id} aria-pressed={v.id===selected.id} disabled={!!editing} onClick={()=>choose(v.id)}>
           {v.layout==="gallery"?<GalleryIcon/>:<Table2 size={15}/>}{v.name}
         </button>)}
-        {save && table.views.length<16 && <button type="button" aria-label="New view" title="New view" onClick={()=>start({type:"view"})}><Plus size={16}/></button>}
+        {save && table.views.length<16 && <Button variant="ghost" size="icon-xs" type="button" aria-label="New view" title="New view" onClick={()=>start({type:"view"})}><Plus size={16}/></Button>}
       </div>
       <div className="record-tools">
-        <button type="button" title="Search records" aria-label="Search records" aria-pressed={search!==null} onClick={()=>setSearch(search===null?"":null)}><Search size={16}/></button>
-        {save && <button type="button" title="Edit view, filter and sort" aria-label="Edit view" data-filter={!!selected.filter} onClick={()=>start({type:"view",view:selected})}><ListFilter size={17}/></button>}
+        <Button variant="ghost" size="icon-xs" type="button" title="Search records" aria-label="Search records" aria-pressed={search!==null} onClick={()=>setSearch(search===null?"":null)}><Search size={16}/></Button>
+        {save && <Button variant="ghost" size="icon-xs" type="button" title="Edit view, filter and sort" aria-label="Edit view" data-filter={!!selected.filter} onClick={()=>start({type:"view",view:selected})}><ListFilter size={17}/></Button>}
       </div>
     </div>
-    {search!==null && <Input autoFocus type="search" aria-label="Find records" placeholder="Search this view" value={search}
+    {search!==null && <SearchField compact autoFocus aria-label="Find records" placeholder="Search this view" value={search}
       onChange={e=>setSearch(e.target.value)} onKeyDown={e=>{if(e.key==="Escape")setSearch(null);}}/>}
     {gallery ? <div className="record-gallery">{rows.map((row,i)=><article key={row.id}>
       {columns.map(c=><div key={c.id} data-field={c.type}>{c.type!=="files" && <small>{c.name}</small>}{value(row,c,i)}</div>)}
@@ -236,14 +237,14 @@ export function DocumentRecords({block,view,save,onDraft,onFailure}) {
     </article>)}</div> : <div className="record-scroll">
       <table aria-label={block.title}>
         <thead><tr>{columns.map(c=><th key={c.id} data-field={c.type} aria-sort={ordered.sort===c.id ? ordered.descending?"descending":"ascending":"none"}>
-          <div><button type="button" title={"Sort by "+c.name} onClick={()=>toggleSort(c.id)}>
+          <div><Button variant="ghost" size="toolbar" type="button" title={"Sort by "+c.name} onClick={()=>toggleSort(c.id)}>
             <ColumnIcon type={c.type}/>{c.name}
             {ordered.sort===c.id && (ordered.descending?<ArrowDown size={13}/>:<ArrowUp size={13}/>)}
-          </button>
-          {save && <button className="record-field-edit" type="button" aria-label={"Edit "+c.name+" field"} title="Edit field"
-            onClick={()=>start({type:"column",field:c})}><Ellipsis size={15}/></button>}</div>
+          </Button>
+          {save && <Button variant="ghost" size="icon-xs" className="record-field-edit" type="button" aria-label={"Edit "+c.name+" field"} title="Edit field"
+            onClick={()=>start({type:"column",field:c})}><Ellipsis size={15}/></Button>}</div>
         </th>)}
-        {save && <th>{table.columns.length<24 && <button type="button" aria-label="Add field" title="Add field" onClick={()=>start({type:"column"})}><Plus size={15}/></button>}</th>}
+        {save && <th>{table.columns.length<24 && <Button variant="ghost" size="icon-xs" type="button" aria-label="Add field" title="Add field" onClick={()=>start({type:"column"})}><Plus size={15}/></Button>}</th>}
         </tr></thead>
         <tbody>{rows.map((row,i)=><tr key={row.id}>
           {columns.map(c=><td key={c.id} data-field={c.type}>{value(row,c,i)}</td>)}
@@ -254,10 +255,10 @@ export function DocumentRecords({block,view,save,onDraft,onFailure}) {
     {!rows.length && !!table.rows.length && <p>No records match this view.</p>}
     {notice && <p role="status">{notice}</p>}
     {save && table.rows.length<500 && (editing?.type==="row" ? <form className="record-new-row" onSubmit={addRow}>
-      <Input autoFocus name="title" aria-label="New record" placeholder={table.columns.find(c=>c.type==="text")?.name || "Add an empty row"} maxLength={500}
+      <Input compact autoFocus name="title" aria-label="New record" placeholder={table.columns.find(c=>c.type==="text")?.name || "Add an empty row"} maxLength={500}
         disabled={!table.columns.some(c=>c.type==="text")} onKeyDown={e=>{if(e.key==="Escape") close();}}/>
       <Button size="sm" type="submit">Add</Button><Button size="sm" variant="ghost" type="button" onClick={close}>Cancel</Button>
-    </form> : <button type="button" className="record-new" onClick={()=>start({type:"row"})}><Plus size={15}/>New row</button>)}
+    </form> : <Button variant="ghost" size="toolbar" type="button" className="record-new" onClick={()=>start({type:"row"})}><Plus size={15}/>New row</Button>)}
     {editing?.type==="column" && <ColumnEditor table={table} column={editing.field} save={records=>commit(records)} close={close}/>}
     {editing?.type==="view" && <ViewEditor table={table} view={editing.view} save={(records,id)=>commit(records,undefined,id)} close={close}/>}
   </div>;

@@ -1,3 +1,4 @@
+import { Card } from "@/components/ui/card";
 import React from "react";
 import { Check, Sparkles } from "@/components/icons";
 import { Button } from "../components/ui/button";
@@ -21,7 +22,7 @@ export function ConsensusCard({ row }) {
   const button = (action, title, variant = "default") => can(action) && (
     <Button size="sm" variant={variant} disabled={decision.isPending} onClick={() => send(action)}>{title}</Button>
   );
-  return <article className="ui-panel grid gap-3 text-sm leading-5 [overflow-wrap:anywhere]">
+  return <Card as="article" compact>
     <div className={"flex flex-wrap justify-between gap-2 " + note}>
       <span>You represent {team}</span>
       <span className="font-medium text-foreground">{labels[status]}</span>
@@ -68,5 +69,5 @@ export function ConsensusCard({ row }) {
     {decision.isPending && <p className={note} role="status">Working…</p>}
     {decision.error && <p role="alert" className="text-destructive">{decision.variables.action === "assist_organization"
       ? "DeepORG couldn’t verify an explanation. You can still check the calculation." : decision.error.message}</p>}
-  </article>;
+  </Card>;
 }

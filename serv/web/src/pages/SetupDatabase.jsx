@@ -187,9 +187,9 @@ const SetupDatabase = ({ onDone, onSkip, sampleData = false, step = "", askName 
           <Button type="submit" disabled={!ready || busy}>
             {phase === "testing" ? "Checking…" : phase === "starting" ? "Starting…" : "Connect"}
           </Button>
-          <button type="button" className="text-sm text-muted-foreground underline underline-offset-4" disabled={busy} onClick={() => { setByParts((current) => !current); setError(null); }}>
+          <Button size="inline" variant="quiet" type="button" className="text-sm" disabled={busy} onClick={() => { setByParts((current) => !current); setError(null); }}>
             {byParts ? "Paste a connection URL instead" : "Enter the details separately"}
-          </button>
+          </Button>
         </div>
       </form>
       {sampleData && (
@@ -206,9 +206,9 @@ const SetupDatabase = ({ onDone, onSkip, sampleData = false, step = "", askName 
         </div>
       )}
       {onSkip && (
-        <button type="button" className="mt-10 justify-self-start text-left text-sm text-muted-foreground underline underline-offset-4" disabled={busy} onClick={onSkip}>
+        <Button size="inline" variant="quiet" type="button" className="mt-10 justify-self-start text-left text-sm" disabled={busy} onClick={onSkip}>
           {embedded ? "Cancel" : "Do this later"}
-        </button>
+        </Button>
       )}
     </Frame>
   );

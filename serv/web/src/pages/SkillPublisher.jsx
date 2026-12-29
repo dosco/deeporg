@@ -1,4 +1,5 @@
 import React from "react";
+import { Input } from "@/components/ui/input";
 
 import { Button } from "@/components/ui/button";
 import { Panel } from "../components/ui";
@@ -40,12 +41,12 @@ export default function SkillPublisher({ skill, targets, account, onPublish, onC
               <fieldset key={target.id} className="grid gap-2 rounded-lg border border-border px-3 pb-3">
                 <legend className="px-1 text-sm font-medium">{target.name}</legend>
                 <label className="flex items-center gap-2 text-sm">
-                  <input type="checkbox" checked={everyone} onChange={(event) => select(target, "", event.target.checked)} />
+                  <Input type="checkbox" checked={everyone} onChange={(event) => select(target, "", event.target.checked)} />
                   Everyone in {target.name}
                 </label>
                 {target.labels.map((label) => (
                   <label key={label.id} className="flex items-center gap-2 pl-4 text-sm">
-                    <input
+                    <Input
                       type="checkbox"
                       checked={selected.some((audience) => audience.label_id === label.id)}
                       onChange={(event) => select(target, label.id, event.target.checked)}

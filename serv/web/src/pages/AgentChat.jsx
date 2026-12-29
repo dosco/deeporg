@@ -35,8 +35,7 @@ import { operatorIdentityKey, useOperatorIdentity } from "../services/identity";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Bubble, BubbleContent } from "@/components/ui/bubble";
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
+import { Button, RowButton } from "@/components/ui/button";
 import { CopyButton } from "@/components/ui/copy-button";
 import { MarkdownContent } from "@/components/ui/markdown-content";
 import { GraphQLBlock } from "@/components/graphql/GraphQLBlock";
@@ -696,15 +695,15 @@ const OperatorChat = ({ identityKey }) => {
             {suggestions.length > 0 && (
               <div className="grid gap-1 border-b border-border px-4 py-2" aria-label="Mention a bot">
                 {suggestions.map((bot) => (
-                  <button type="button" key={bot.id} className="flex items-center gap-2 rounded-lg px-2 py-1.5 text-left text-sm hover:bg-accent"
+                  <RowButton key={bot.id} className="flex rounded-lg px-2 py-1.5 text-sm"
                     onClick={() => chooseMention(bot)}>
                     <span>{bot.icon} @{bot.name}</span>
                     <span className="truncate text-xs text-muted-foreground">{bot.description || (bot.mine ? "Mine" : "Shared")}</span>
-                  </button>
+                  </RowButton>
                 ))}
               </div>
             )}
-            <Textarea
+            <Textarea compose
               ref={composer}
               value={instruction}
               onChange={(event) => {
@@ -718,7 +717,7 @@ const OperatorChat = ({ identityKey }) => {
               placeholder="Ask a question"
               disabled={inputDisabled}
               rows={2}
-              className="min-h-16 resize-none border-0 bg-transparent px-4 py-3 text-[0.9375rem] focus-visible:outline-none"
+              className="min-h-16 resize-none px-4 py-3"
             />
             <div className="flex flex-wrap items-center justify-end gap-3 px-3 pb-3">
               {canMention && (
@@ -909,10 +908,10 @@ export function ThreadList({ threads, profiles = [], activeID, onSelect, onSelec
           </h2>
           <ThreadItems threads={visibleRoutines} activeID={activeID} onSelect={onSelect} disabled={disabled} routine />
           {visibleRoutines.length < routines.length && (
-            <button type="button" onClick={() => setShowAllRoutines(true)} className="flex items-center gap-1.5 rounded-full px-2.5 py-1.5 text-left text-xs font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground">
+            <RowButton onClick={() => setShowAllRoutines(true)} className="flex gap-1.5 rounded-full px-2.5 py-1.5 text-xs font-medium text-muted-foreground hover:text-foreground">
               <ChevronDown aria-hidden="true" className="size-3.5" />
               Show {routines.length - visibleRoutines.length} more
-            </button>
+            </RowButton>
           )}
         </section>
       )}
@@ -927,14 +926,13 @@ export function ThreadList({ threads, profiles = [], activeID, onSelect, onSelec
         </div>
         {agents.map((group, index) => (
           <div key={group.profile.id} className="grid gap-0.5">
-            <button
-              type="button"
+            <RowButton
               disabled={disabled}
               onClick={() => onSelectProfile?.(group.profile)}
               aria-current={group.threads.some((thread) => thread.id === activeID) ? "true" : undefined}
               data-tone={["blue", "teal", "amber", "violet"][index % 4]}
               className={cn(
-                "flex w-full items-center gap-2.5 rounded-full px-2.5 py-1.5 text-left text-sm text-muted-foreground transition-colors hover:bg-accent hover:text-foreground disabled:opacity-60 aria-[current=true]:text-heading",
+                "flex gap-2.5 rounded-full px-2.5 py-1.5 text-sm text-muted-foreground hover:text-foreground disabled:opacity-60 aria-[current=true]:text-heading",
                 group.threads.length === 1 && group.threads[0].id === activeID ? "font-bold" : "font-medium",
               )}
             >
@@ -942,7 +940,7 @@ export function ThreadList({ threads, profiles = [], activeID, onSelect, onSelec
               <span className="min-w-0 flex-1 truncate">{group.profile.name}</span>
               {!group.profile.mine && <span className="shrink-0 text-xs font-normal text-muted-foreground">team</span>}
               {group.unread && <UnreadDot />}
-            </button>
+            </RowButton>
             {group.threads.some((thread) => !thread.id.startsWith("th_home_")) && (
               <ThreadItems threads={group.threads.filter((thread) => !thread.id.startsWith("th_home_"))} activeID={activeID} onSelect={onSelect} disabled={disabled} nested />
             )}
@@ -958,14 +956,13 @@ function ThreadItems({ threads, activeID, onSelect, disabled, nested = false, ro
     <ul className={cn("grid grid-cols-[minmax(0,1fr)] gap-0.5", nested && "ml-3")}>
       {threads.map((thread) => (
         <li key={thread.id}>
-          <button
-            type="button"
+          <RowButton
             disabled={disabled}
             onClick={() => onSelect(thread.id)}
             aria-current={thread.id === activeID ? "page" : undefined}
             title={thread.title || undefined}
             className={cn(
-              "flex w-full items-center gap-2 rounded-full px-2.5 py-1.5 text-left text-sm transition-colors hover:bg-accent hover:text-foreground disabled:opacity-60",
+              "flex rounded-full px-2.5 py-1.5 text-sm hover:text-foreground disabled:opacity-60",
               thread.id === activeID ? "bg-accent font-medium text-heading" : "text-muted-foreground",
               thread.unread && "text-foreground",
             )}
@@ -973,7 +970,7 @@ function ThreadItems({ threads, activeID, onSelect, disabled, nested = false, ro
             <span className="min-w-0 flex-1 truncate">{threadLabel(thread, routine)}</span>
             {thread.active_run_id && <Spinner aria-label="Running" role="img" className="size-3.5 text-amber" />}
             {thread.unread && <UnreadDot />}
-          </button>
+          </RowButton>
         </li>
       ))}
     </ul>
@@ -1216,18 +1213,17 @@ function EmptyAgentState({ status, bot, onSelectPrompt }) {
             {starterPrompts(bot?.starters?.length ? bot.starters : status.starters).map((prompt, index) => {
               const tones = ["warm", "blue", "amber", "teal"];
               return (
-                <button
-                  type="button"
+                <RowButton
                   key={prompt.label}
                   data-tone={tones[index % tones.length]}
                   onClick={() => onSelectPrompt(prompt.text)}
-                  className="group flex min-h-(--target) w-full max-w-full cursor-pointer items-center gap-3 rounded-xl border border-input bg-raised px-3 py-2 text-left text-[0.9375rem] text-foreground transition-colors hover:border-brand hover:bg-card sm:w-auto"
+                  className="group flex min-h-(--target) gap-3 rounded-xl border border-input bg-raised px-3 py-2 text-[0.9375rem] text-foreground hover:border-brand hover:bg-card sm:w-auto"
                 >
                   <span aria-hidden="true" className="tone-dot size-7">
                     {index === 0 ? <Sparkles className="size-4" /> : <MessageSquareText className="size-4" />}
                   </span>
                   <span className="min-w-0 [overflow-wrap:anywhere]">{prompt.text}</span>
-                </button>
+                </RowButton>
               );
             })}
           </div>
@@ -1563,9 +1559,9 @@ export function ResponseSummaryBadges({ response, onInspect }) {
       ) : actionCount > 0 && <Button type="button" variant="ghost" size="sm" onClick={() => onInspect({ response, tab: "actions", title: "Actions" })}>{actionText}</Button>}
       {noticeCount > 0 && <Badge variant="warning">{noticeCount} {noticeCount === 1 ? "notice" : "notices"}</Badge>}
       {response.trace_id && (
-        <button type="button" className="inline-flex max-w-48 items-center truncate rounded-md px-2 py-1 text-xs text-muted-foreground hover:bg-muted hover:text-foreground" title={response.trace_id} onClick={() => onInspect({ response, tab: hasValue(response.trace) ? "trace" : "usage", title: "Run details" })}>
+        <Button size="inline" variant="ghost" type="button" className="block max-w-48 truncate rounded-md px-2 py-1 text-xs text-muted-foreground" title={response.trace_id} onClick={() => onInspect({ response, tab: hasValue(response.trace) ? "trace" : "usage", title: "Run details" })}>
           trace {response.trace_id}
-        </button>
+        </Button>
       )}
     </>
   );
@@ -1771,14 +1767,14 @@ export function AnswerFeedback({ messageID, rating, onRate, onMetric, learned })
       {error && <span role="alert" className="text-destructive">{error}</span>}
       {rating === "up" && <span className="px-1.5">Marked helpful.</span>}
       {rating === "down" && <span className="px-1.5">Marked wrong.</span>}
-      <button type="button" disabled={saving} className={cn("flex items-center gap-1.5 rounded-md px-1.5 py-1 transition-colors hover:bg-accent hover:text-foreground", rating === "up" && "text-success")} onClick={() => void rate("up")}>
+      <Button size="toolbar" variant="ghost" type="button" disabled={saving} className={cn("px-1.5 text-xs font-normal hover:text-foreground", rating === "up" && "text-success")} onClick={() => void rate("up")}>
         <ThumbsUp aria-hidden="true" className="size-3.5" />
         Helpful
-      </button>
-      <button type="button" disabled={saving} className={cn("flex items-center gap-1.5 rounded-md px-1.5 py-1 transition-colors hover:bg-accent hover:text-foreground", rating === "down" && "text-destructive")} onClick={() => setCorrecting(true)}>
+      </Button>
+      <Button size="toolbar" variant="ghost" type="button" disabled={saving} className={cn("px-1.5 text-xs font-normal hover:text-foreground", rating === "down" && "text-destructive")} onClick={() => setCorrecting(true)}>
         <ThumbsDown aria-hidden="true" className="size-3.5" />
         Wrong
-      </button>
+      </Button>
     </div>
   );
 }

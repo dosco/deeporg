@@ -1,3 +1,4 @@
+import { Card } from "@/components/ui/card";
 import React from "react";
 import { Select } from "@/components/ui/select";
 import { useMutation, useQuery, useQueryClient } from "@/lib/query";
@@ -55,11 +56,11 @@ export default function FirstRoutine() {
 
   return <div className="ui-stack max-w-4xl">
     <PageHeader title="Set up a routine" description="Choose one number to report from your data. Preview the calculation, ask for review and schedule it." />
-    {!enabled && !isLoading && <section className="ui-panel grid gap-3">
+    {!enabled && !isLoading && <Card as="section" className="grid gap-3">
       <p>Open the guide on an agent server with a connected database, Reviews and Watches. Sign in with a local account or use a configured review team.</p>
       {bootstrap?.manage && <Link to="/admin/setup" className="text-primary underline">Open database and account setup</Link>}
       <Link to="/user/watches" className="text-primary underline">Back to Watches</Link>
-    </section>}
+    </Card>}
     {(isLoading || options.isLoading || review.isLoading) && <p role="status">Opening routine setup…</p>}
     {(options.error || review.error) && <div className="grid gap-2" role="alert">
       <p>{errorText(options.error || review.error, "Routine setup is unavailable.")}</p>
@@ -109,7 +110,7 @@ function RoutineDraft({ workspace, initial, options, teamNames, invitedByAdmin, 
   }
 
   return <>
-    <section aria-labelledby="plan-heading" className="ui-panel grid gap-5">
+    <Card as="section" aria-labelledby="plan-heading" className="grid gap-5">
       <h2 id="plan-heading" className="text-xl font-semibold text-heading">1. Draft and preview the calculation</h2>
       <fieldset className="grid min-w-0 gap-4" disabled={busy}>
         <label className="grid gap-1.5 text-sm font-medium">Routine name
@@ -156,8 +157,8 @@ function RoutineDraft({ workspace, initial, options, teamNames, invitedByAdmin, 
         <span className="text-xs text-muted-foreground">Next scheduled time in your browser’s time zone <time dateTime={preview.next}>{new Date(preview.next).toLocaleString()}</time></span>
       </output>}
       {error && run.variables?.action !== "send" && <p role="alert" className="text-sm text-destructive">{error}</p>}
-    </section>
-    <section aria-labelledby="review-heading" className="ui-panel grid gap-4">
+    </Card>
+    <Card as="section" aria-labelledby="review-heading" className="grid gap-4">
       <h2 id="review-heading" className="text-xl font-semibold text-heading">2. Ask for review</h2>
       <p className="text-sm text-muted-foreground">Ask someone who owns the calculation. They’ll see the query and schedule in Inbox. The database preview stays with you.</p>
       <fieldset className="grid min-w-0 gap-3" disabled={busy}>
@@ -181,7 +182,7 @@ function RoutineDraft({ workspace, initial, options, teamNames, invitedByAdmin, 
       </fieldset>
       {!preview && <p className="text-xs text-muted-foreground">Preview the current calculation before sending it.</p>}
       {error && run.variables?.action === "send" && <p role="alert" className="text-sm text-destructive">{error}</p>}
-    </section>
+    </Card>
   </>;
 }
 
@@ -206,7 +207,7 @@ function ReviewProgress({ row, refresh, startAgain }) {
     }
   }
 
-  return <section className="ui-panel grid gap-4">
+  return <Card as="section" className="grid gap-4">
     <div className="flex items-center gap-2">
       {done ? <Check className="size-5 text-primary" aria-hidden="true" /> : <CalendarClock className="size-5 text-primary" aria-hidden="true" />}
       <h2 className="text-xl font-semibold text-heading">{done ? "Routine scheduled" : "3. Schedule the reviewed routine"}</h2>
@@ -235,5 +236,5 @@ function ReviewProgress({ row, refresh, startAgain }) {
       {restart && <Button variant="outline" onClick={() => startAgain(plan)}>Revise the plan</Button>}
       {!done && <Button as={Link} variant="ghost" to="/user/inbox">Open Inbox</Button>}
     </div>
-  </section>;
+  </Card>;
 }

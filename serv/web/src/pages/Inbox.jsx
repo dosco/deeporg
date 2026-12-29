@@ -1,3 +1,4 @@
+import { Card } from "@/components/ui/card";
 import React from "react";
 import { RuleQueue, useInboxRules } from "./DecisionMemory";
 import { ReviewInbox, useReviews } from "./Reviews";
@@ -150,10 +151,10 @@ export function NotificationItem({ queued, item, onOpen, onToggleSeen, onDecided
   const look = notificationLooks[item.kind] || { icon: Bot, tone: "blue" };
   const Icon = look.icon;
   return (
-    <li
+    <Card as="li"
       data-tone={look.tone}
       className={cn(
-        "ui-panel relative grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-2",
+        "relative grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-2",
         item.seen && "bg-card/60 shadow-none",
       )}
     >
@@ -192,7 +193,7 @@ export function NotificationItem({ queued, item, onOpen, onToggleSeen, onDecided
           {item.delegated_by && <span className="text-muted-foreground">for {item.delegated_by}</span>}
         </div>
       </div>
-    </li>
+    </Card>
   );
 }
 

@@ -1,11 +1,12 @@
 import React from "react";
 import { useQuery, useQueryClient } from "@/lib/query";
 
+import { CopyLine } from "@/components/ui/copy-button";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { RoleFilter } from "@/components/graphql/RoleFilter";
-import { DataErrorState, LoadingState, PageHeader } from "@/components/ui";
+import { DataErrorState, LoadingState, PageHeader, Panel } from "@/components/ui";
 import { useConsole } from "@/components/Layout/console-context";
 import { errorText } from "@/services/graphql";
 import { changeRole, inviteTeammate, makePasswordLink, manageState, removePerson, removeRole, saveRole, saveTableAccess, setupDetails, waitForRestart, withdrawInvite } from "@/services/session";
@@ -88,21 +89,18 @@ const AdminSetup = () => {
     <div className="ui-stack max-w-3xl">
       <PageHeader title="Setup" description="What this server is connected to, and who can sign in to it." />
 
-      <section className="ui-panel">
-        <h2 className="font-display text-[1.375rem] leading-tight">Capabilities</h2>
+      <Panel title="Capabilities">
         <p className="my-2 text-sm text-muted-foreground">Share specialists and set access for primary bots and specialists across accounts.</p>
         <SetupConnectionAlert />
         <Button variant="secondary" onClick={() => setEditing("extensions")}>Manage capabilities</Button>
-      </section>
+      </Panel>
 
-      <section className="ui-panel">
-        <h2 className="font-display text-[1.375rem] leading-tight">Operating context</h2>
+      <Panel title="Operating context">
         <p className="my-2 text-sm text-muted-foreground">Set the default calendar, language and units, and describe how sources store amounts.</p>
         <Button variant="secondary" onClick={() => setEditing("context")}>Edit installation defaults</Button>
-      </section>
+      </Panel>
       {storeBacked && (
-        <section className="ui-panel" aria-labelledby="setup-data">
-          <h2 id="setup-data" className="font-display text-[1.375rem] leading-tight">Your data</h2>
+        <Panel title="Your data" titleId="setup-data">
           <p className="mt-2 text-sm text-muted-foreground">After connecting a source, allow it in Accounts and assign access labels to the people who need it.</p>
           <InstallationTableAccess databases={databases} revision={access_revision} history={access_history}
             onSaved={() => queryClient.invalidateQueries()} onRestarted={changed} />
@@ -111,12 +109,11 @@ const AdminSetup = () => {
               {databases.length === 0 ? "Connect a database" : "Connect another database"}
             </Button>
           </div>
-        </section>
+        </Panel>
       )}
 
       {storeBacked && (
-        <section className="ui-panel" aria-labelledby="setup-model">
-          <h2 id="setup-model" className="font-display text-[1.375rem] leading-tight">Model</h2>
+        <Panel title="Model" titleId="setup-model">
           <p className="mt-3 text-sm text-muted-foreground">
             {model.ready
               ? <>The built-in agent uses <span className="font-mono text-foreground">{model.provider}</span>{model.model ? <>, model <span className="font-mono text-foreground">{model.model}</span></> : ", with the provider's default model"}.</>
@@ -127,7 +124,7 @@ const AdminSetup = () => {
               {model.ready ? "Change the model" : "Choose a model"}
             </Button>
           </div>
-        </section>
+        </Panel>
       )}
 
       {storeBacked && databases.length > 0 && (
@@ -252,8 +249,8 @@ function TableAccess({ database, draft, pending, onChange }) {
   return <div className="mt-1.5 grid gap-2">
     <div className="flex flex-wrap gap-x-3 text-muted-foreground">
       <span>{accessSummary(tables)}{draft && " Changes staged."}</span>
-      <button type="button" aria-label={`Choose who can read each table of ${database.name}`}
-        className="underline underline-offset-4" onClick={() => setOpen(!open)}>{open ? "Close" : "Change"}</button>
+      <Button size="inline" variant="quiet" type="button" aria-label={`Choose who can read each table of ${database.name}`}
+        onClick={() => setOpen(!open)}>{open ? "Close" : "Change"}</Button>
     </div>
     {open && <ul className="grid max-w-md gap-2">
       {tables.map((table) => <li key={table.name} className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-4">
@@ -390,12 +387,10 @@ function Roles({ roles, databases, revision, onSaved, onRestarted }) {
     }
   }
 
-  const quiet = "text-muted-foreground underline underline-offset-4 hover:text-foreground";
   if (editing) {
     const role = roles.find((item) => item.name === editing);
     return (
-      <section className="ui-panel" aria-labelledby="setup-roles">
-        <h2 id="setup-roles" className="font-display text-[1.375rem] leading-tight">{role ? `Change the role ${role.name}` : "Make a role"}</h2>
+      <Panel title={role ? `Change the role ${role.name}` : "Make a role"} titleId="setup-roles">
         <RoleEditor
           role={role}
           databases={databases}
@@ -404,12 +399,11 @@ function Roles({ roles, databases, revision, onSaved, onRestarted }) {
           onSaved={() => { setEditing(""); onSaved?.(); }}
           onRestarted={onRestarted}
         />
-      </section>
+      </Panel>
     );
   }
   return (
-    <section className="ui-panel" aria-labelledby="setup-roles">
-      <h2 id="setup-roles" className="font-display text-[1.375rem] leading-tight">Roles</h2>
+    <Panel title="Roles" titleId="setup-roles">
       <p className="mt-3 text-sm text-muted-foreground">
         Use a role to filter rows, hide tables, or restrict writes. You can delegate these roles to account admins for use in access labels.
       </p>
@@ -420,23 +414,23 @@ function Roles({ roles, databases, revision, onSaved, onRestarted }) {
               <div className="flex flex-wrap items-baseline gap-x-3">
                 <span className="font-mono">{role.name}</span>
                 <span className="text-muted-foreground">{roleHolders(role)}</span>
-                <button type="button" className={quiet} aria-label={`Change the role ${role.name}`} onClick={() => setEditing(role.name)}>
+                <Button size="inline" variant="quiet" type="button" aria-label={`Change the role ${role.name}`} onClick={() => setEditing(role.name)}>
                   Change
-                </button>
+                </Button>
                 {removing === role.name ? (
                   <span className="flex flex-wrap items-baseline gap-x-3">
                     <span className="text-muted-foreground">Remove it?</span>
-                    <button type="button" className="font-medium text-destructive underline underline-offset-4" aria-label={`Remove the role ${role.name}`} onClick={() => remove(role.name)}>
+                    <Button size="inline" variant="quiet" type="button" className="font-medium text-destructive hover:text-destructive" aria-label={`Remove the role ${role.name}`} onClick={() => remove(role.name)}>
                       Remove
-                    </button>
-                    <button type="button" className={quiet} onClick={() => setRemoving("")}>
+                    </Button>
+                    <Button size="inline" variant="quiet" type="button" onClick={() => setRemoving("")}>
                       Keep
-                    </button>
+                    </Button>
                   </span>
                 ) : role.people === 0 && !role.invites ? (
-                  <button type="button" className={quiet} aria-label={`Remove the role ${role.name}`} onClick={() => setRemoving(role.name)}>
+                  <Button size="inline" variant="quiet" type="button" aria-label={`Remove the role ${role.name}`} onClick={() => setRemoving(role.name)}>
                     Remove
-                  </button>
+                  </Button>
                 ) : null}
               </div>
               <ul className="grid gap-0.5 text-muted-foreground">
@@ -469,7 +463,7 @@ function Roles({ roles, databases, revision, onSaved, onRestarted }) {
           Make a role
         </Button>
       </div>
-    </section>
+    </Panel>
   );
 }
 
@@ -540,7 +534,6 @@ function RoleEditor({ role, databases, revision, onCancel, onSaved, onRestarted 
     }
   }
 
-  const quiet = "text-muted-foreground underline underline-offset-4 hover:text-foreground";
   return (
     <form className="mt-3 grid gap-5 text-sm" onSubmit={save} aria-label={role ? `Rules of the role ${role.name}` : "A new role"}>
       {!role && (
@@ -624,7 +617,7 @@ function RoleEditor({ role, databases, revision, onCancel, onSaved, onRestarted 
                       <div className="mt-1 flex flex-wrap gap-3">
                         {["insert", "update", "upsert", "delete"].map((operation) => (
                           <label key={operation} className="flex items-center gap-1">
-                            <input type="checkbox" checked={blocked.includes(operation)} disabled={pending} onChange={(event) => {
+                            <Input type="checkbox" checked={blocked.includes(operation)} disabled={pending} onChange={(event) => {
                               const next = event.target.checked ? [...blocked, operation] : blocked.filter((item) => item !== operation);
                               setRule(database.name, table, { blocked_operations: next });
                             }} /> Block {operation}
@@ -648,9 +641,9 @@ function RoleEditor({ role, databases, revision, onCancel, onSaved, onRestarted 
         <Button type="submit" variant="secondary" disabled={pending || !name.trim()}>
           {pending ? "Saving…" : role ? "Apply changes" : "Make the role"}
         </Button>
-        <button type="button" className={quiet} disabled={pending} onClick={onCancel}>
+        <Button size="inline" variant="quiet" type="button" disabled={pending} onClick={onCancel}>
           Cancel
-        </button>
+        </Button>
         <span className="text-xs text-muted-foreground">The change takes effect as soon as you save it.</span>
       </div>
     </form>
@@ -678,7 +671,6 @@ function People({ people, invites, roles = [], onChange }) {
   const [error, setError] = React.useState("");
   // made is the link to send: { kind: "invite" | "password", email, link }.
   const [made, setMade] = React.useState(null);
-  const [copied, setCopied] = React.useState(false);
   // The person the admin is about to remove, until they confirm or back out.
   const [removing, setRemoving] = React.useState("");
 
@@ -689,7 +681,6 @@ function People({ people, invites, roles = [], onChange }) {
     }
     setPending(true);
     setError("");
-    setCopied(false);
     try {
       setMade({ kind: "invite", ...(await inviteTeammate(email.trim(), role)) });
       setEmail("");
@@ -726,7 +717,6 @@ function People({ people, invites, roles = [], onChange }) {
 
   async function passwordLink(address) {
     setError("");
-    setCopied(false);
     try {
       setMade({ kind: "password", ...(await makePasswordLink(address)) });
     } catch (err) {
@@ -748,19 +738,8 @@ function People({ people, invites, roles = [], onChange }) {
     }
   }
 
-  async function copy() {
-    try {
-      await navigator.clipboard.writeText(made.link);
-      setCopied(true);
-    } catch {
-      // Without clipboard access the link is still there to select.
-    }
-  }
-
-  const quiet = "text-muted-foreground underline underline-offset-4 hover:text-foreground";
   return (
-    <section className="ui-panel" aria-labelledby="setup-people">
-      <h2 id="setup-people" className="font-display text-[1.375rem] leading-tight">People</h2>
+    <Panel title="People" titleId="setup-people">
       <ul className="mt-3 grid gap-2.5 text-sm">
         {people.map((person) => (
           <li key={person.email} className="flex flex-wrap items-center gap-x-4 gap-y-1.5">
@@ -772,12 +751,12 @@ function People({ people, invites, roles = [], onChange }) {
             ) : removing === person.email ? (
               <span className="flex flex-wrap items-center gap-x-4 gap-y-1.5">
                 <span>Remove them? They are signed out at once.</span>
-                <button type="button" className="font-medium text-destructive underline underline-offset-4" onClick={() => remove(person.email)}>
+                <Button size="inline" variant="quiet" type="button" className="font-medium text-destructive hover:text-destructive" onClick={() => remove(person.email)}>
                   Remove {person.email}
-                </button>
-                <button type="button" className={quiet} onClick={() => setRemoving("")}>
+                </Button>
+                <Button size="inline" variant="quiet" type="button" onClick={() => setRemoving("")}>
                   Keep
-                </button>
+                </Button>
               </span>
             ) : (
               // The controls wrap as one group, so on a narrow page they
@@ -791,12 +770,12 @@ function People({ people, invites, roles = [], onChange }) {
                   ))}
                   <option value="admin">is an admin</option>
                 </Select>
-                <button type="button" className={quiet} aria-label={`New password link for ${person.email}`} onClick={() => passwordLink(person.email)}>
+                <Button size="inline" variant="quiet" type="button" aria-label={`New password link for ${person.email}`} onClick={() => passwordLink(person.email)}>
                   New password link
-                </button>
-                <button type="button" className={quiet} aria-label={`Remove ${person.email}`} onClick={() => setRemoving(person.email)}>
+                </Button>
+                <Button size="inline" variant="quiet" type="button" aria-label={`Remove ${person.email}`} onClick={() => setRemoving(person.email)}>
                   Remove
-                </button>
+                </Button>
               </span>
             )}
           </li>
@@ -805,9 +784,9 @@ function People({ people, invites, roles = [], onChange }) {
           <li key={`invite:${invite.email}`} className="flex flex-wrap items-baseline gap-x-4">
             <span>{invite.email}</span>
             <span className="text-muted-foreground">invited{invite.role && invite.role !== "user" ? ` as ${roleLabel(invite.role)}` : ""}, has not joined yet</span>
-            <button type="button" className={quiet} onClick={() => withdraw(invite.email)}>
+            <Button size="inline" variant="quiet" type="button" onClick={() => withdraw(invite.email)}>
               Withdraw
-            </button>
+            </Button>
           </li>
         ))}
       </ul>
@@ -839,15 +818,10 @@ function People({ people, invites, roles = [], onChange }) {
           ) : (
             <p>Send this link to {made.email}. It works once, for a week. They choose their own password.</p>
           )}
-          <div className="flex items-start gap-4">
-            <code aria-label={made.kind === "password" ? "Password link" : "Invite link"} className="min-w-0 flex-1 select-all break-all font-mono text-[0.8125rem] leading-6">{made.link}</code>
-            <button type="button" className={`shrink-0 ${quiet}`} onClick={copy}>
-              {copied ? "Copied" : "Copy"}
-            </button>
-          </div>
+          <CopyLine label={made.kind === "password" ? "Password link" : "Invite link"} text={made.link} />
         </div>
       )}
-    </section>
+    </Panel>
   );
 }
 

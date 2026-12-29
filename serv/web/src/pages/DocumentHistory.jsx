@@ -272,22 +272,22 @@ export default function DocumentHistory({view,onPoint,startPoint,onExit,onFailur
         : "Version "+revision}
     </div>
     <div className="doc-steps">
-      <button type="button" aria-label="Earlier" title="Earlier" disabled={busy || !earlier} onClick={()=>seek(earlier)}>
+      <Button variant="ghost" size="toolbar" type="button" aria-label="Earlier" title="Earlier" disabled={busy || !earlier} onClick={()=>seek(earlier)}>
         <ChevronRight size={16} className="rotate-180"/>
-      </button>
+      </Button>
       <HistoryTrack timeline={timeline} current={current} pinned={compare && pointOf(compare).key} disabled={busy} onJump={jump}/>
-      <button type="button" aria-label="Later" title="Later" disabled={busy || !later} onClick={()=>seek(later)}><ChevronRight size={16}/></button>
+      <Button variant="ghost" size="toolbar" type="button" aria-label="Later" title="Later" disabled={busy || !later} onClick={()=>seek(later)}><ChevronRight size={16}/></Button>
     </div>
-    {canCompare && <button className="doc-compare" type="button" disabled={busy} aria-pressed={Boolean(compare)}
+    {canCompare && <Button variant="ghost" size="toolbar" className="doc-compare" type="button" disabled={busy} aria-pressed={Boolean(compare)}
       title={compare ? "Show only the selected version" : frozen ? "Compare saved data" : "Compare document edits"}
       onClick={()=>compare ? setCompare(null) : seek(neighbor(-1,true) || neighbor(1,true),true)}>
       <ArrowRightLeft size={16}/>Compare
-    </button>}
-    {frozen && onOpenReport && !compare && <button type="button" aria-label="Open report" title="Open report" disabled={busy} onClick={()=>onOpenReport(point)}><BookOpenText size={16}/><span>Open report</span></button>}
-    {!frozen && onRestore && !compare && revision<head && <button type="button" disabled={busy} aria-label="Restore as new revision" title="Restore as new version" onClick={()=>setConfirm(!confirm)}>
+    </Button>}
+    {frozen && onOpenReport && !compare && <Button variant="ghost" size="toolbar" type="button" aria-label="Open report" title="Open report" disabled={busy} onClick={()=>onOpenReport(point)}><BookOpenText size={16}/><span>Open report</span></Button>}
+    {!frozen && onRestore && !compare && revision<head && <Button variant="ghost" size="toolbar" type="button" disabled={busy} aria-label="Restore as new revision" title="Restore as new version" onClick={()=>setConfirm(!confirm)}>
       <Undo2 size={15}/><span>Restore</span>
-    </button>}
-    {!toolbar && <button type="button" aria-label="Return to document" title="Return to document" onClick={onExit}><X size={17}/></button>}
+    </Button>}
+    {!toolbar && <Button variant="ghost" size="toolbar" type="button" aria-label="Return to document" title="Return to document" onClick={onExit}><X size={17}/></Button>}
     {confirm && <div className="doc-confirm" role="group" aria-label="Restore version">
       {view.head!==head ? <p>The document changed. Reopen history to review the latest revision.</p> : <>
         <p>Restore version {revision} as version {head+1}? Anyone with live access will see the restored contents. Queries will refresh, saved reports will stay unchanged and schedules for older versions will pause on their next run.</p>

@@ -10,6 +10,7 @@ import {
   operatorIdentityKey,
   useOperatorIdentity,
 } from "@/services/identity";
+import { Button } from "@/components/ui/button";
 import { CommandDialog } from "@/components/ui/command";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
 import { Tooltip } from "@/components/ui/tooltip";
@@ -41,11 +42,13 @@ function RailTip({ collapsed, label, children }) {
 
 function useMediaQuery(query) {
   const [wide, setWide] = React.useState(() => window.matchMedia?.(query).matches ?? false);
-  React.useEffect(() => {
+  React.useLayoutEffect(() => {
     const media = window.matchMedia?.(query);
     if (!media) return undefined;
     const onChange = (event) => setWide(event.matches);
     media.addEventListener("change", onChange);
+    // The viewport can change between the initial render and subscription.
+    onChange(media);
     return () => media.removeEventListener("change", onChange);
   }, [query]);
   return wide;
@@ -188,24 +191,24 @@ const Header = () => {
         </Link>
         <AccountSwitcher />
         <Tooltip side="right" label={collapsed ? "Expand menu · ⌘\\" : "Collapse menu · ⌘\\"}>
-          <button
+          <Button variant="rail" size="icon-sm"
             type="button"
             onClick={toggleRail}
             aria-label={collapsed ? "Expand menu" : "Collapse menu"}
             aria-expanded={!collapsed}
-            className="hidden size-8 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-foreground/5 hover:text-foreground md:flex"
+            className="hidden md:flex"
           >
             {collapsed ? <PanelLeftOpen className="size-4" /> : <PanelLeftClose className="size-4" />}
-          </button>
+          </Button>
         </Tooltip>
       </div>
 
       <RailTip collapsed={collapsed && wide} label="Search · ⌘K">
-        <button
+        <Button variant="rail" size="toolbar"
           type="button"
           onClick={() => setCommandOpen(true)}
           className={cn(
-            "ml-auto flex min-h-10 shrink-0 items-center gap-2.5 rounded-md p-2 text-sm text-muted-foreground transition-colors hover:bg-foreground/5 hover:text-foreground md:ml-0 md:min-h-8 md:px-2.5 md:py-1",
+            "ml-auto min-h-10 shrink-0 gap-2.5 p-2 text-sm font-normal md:ml-0 md:min-h-8 md:px-2.5 md:py-1",
             collapsed && "md:justify-center"
           )}
           aria-label="Search console" aria-haspopup="dialog" aria-expanded={commandOpen}
@@ -213,7 +216,7 @@ const Header = () => {
           <Search className="size-4" aria-hidden="true" />
           <span className={cn("hidden", !collapsed && "md:inline")}>Search</span>
           <kbd aria-hidden="true" className={cn("ml-auto hidden font-sans text-xs", !collapsed && "md:inline")}>⌘K</kbd>
-        </button>
+        </Button>
       </RailTip>
 
       {/* On phones the switch lives in the session sheet. */}
@@ -291,7 +294,7 @@ const Header = () => {
           })}
           {hasMore && (
             <Sheet open={moreOpen} onOpenChange={setMoreOpen}>
-              <SheetTrigger className={cn("min-w-0 flex-1 rounded-xl text-sm font-medium hover:bg-accent", currentInMore ? "bg-accent text-heading" : "text-muted-foreground")}>
+              <SheetTrigger as={Button} variant="ghost" className={cn("min-w-0 flex-1 rounded-xl px-1", currentInMore ? "bg-accent text-heading" : "text-muted-foreground")}>
                 More
               </SheetTrigger>
               <SheetContent side="bottom" className="max-h-[85dvh]">
@@ -351,43 +354,43 @@ const Header = () => {
                   const current = item.id === workspaceID;
                   const Icon = item.icon;
                   return (
-                    <button
+                    <Button variant="ghost"
                       key={item.id}
                       type="button"
                       data-tone={item.tone}
                       aria-current={current ? "page" : undefined}
                       onClick={() => { setIdentityOpen(false); switchWorkspace(item); }}
                       className={cn(
-                        "flex items-center justify-center gap-2 rounded-full px-3 py-2.5 text-sm font-medium transition-colors",
+                        "px-3 py-2.5",
                         current ? "bg-[color-mix(in_srgb,var(--tone)_14%,transparent)] text-heading" : "bg-accent text-muted-foreground hover:text-foreground",
                       )}
                     >
                       {Icon && <Icon aria-hidden="true" className="size-4 text-[var(--tone)]" />}
                       {item.label}
-                    </button>
+                    </Button>
                   );
                 })}
               </div>
             )}
             <div role="radiogroup" aria-label="Appearance" className="flex flex-wrap items-center gap-1 self-end border-t pt-4">
               {themeOptions.map(({ value, label, icon: Icon }) => (
-                <button key={value} type="button" role="radio" aria-checked={theme === value} onClick={() => setTheme(value)} className={cn("flex min-h-11 items-center gap-1.5 px-2 text-xs font-medium", theme === value ? "text-foreground underline decoration-brand underline-offset-4" : "text-muted-foreground")}>
+                <Button variant="ghost" size="sm" key={value} type="button" role="radio" aria-checked={theme === value} onClick={() => setTheme(value)} className={cn("min-h-11 gap-1.5 px-2 text-xs", theme === value ? "text-foreground underline decoration-brand underline-offset-4" : "text-muted-foreground")}>
                   <Icon aria-hidden="true" className="size-3.5" />
                   {label}
-                </button>
+                </Button>
               ))}
             </div>
           </SheetContent>
         </Sheet>
         <Tooltip label={themeHint}>
-          <button
+          <Button variant="rail" size="icon-sm"
             type="button"
             aria-label={themeHint}
             onClick={() => setTheme(nextTheme.value)}
-            className="hidden size-8 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-foreground/5 hover:text-foreground md:flex"
+            className="hidden md:flex"
           >
             <currentTheme.icon aria-hidden="true" className="size-4" />
-          </button>
+          </Button>
         </Tooltip>
       </div>
 

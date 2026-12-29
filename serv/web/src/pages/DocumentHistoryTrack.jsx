@@ -1,4 +1,7 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Input } from "@/components/ui/input";
+import { ChevronDown } from "@/components/icons";
+import { Button } from "@/components/ui/button";
 import { version } from "./documentTimeline";
 
 const format={month:"short",day:"numeric",hour:"numeric",minute:"2-digit"};
@@ -36,15 +39,15 @@ export function Jump({current,head,onJump,disabled,children}) {
   return <details ref={ref} className="doc-travel-jump" onKeyDown={e=>{
     if (e.key==="Escape") { ref.current.open=false;ref.current.querySelector("summary").focus(); }
   }} onToggle={e=>{if (e.currentTarget.open) e.currentTarget.querySelector("input").select();}}>
-    <summary aria-label="Jump to version" title="Jump to version">{children}<span aria-hidden="true">⌄</span></summary>
+    <summary aria-label="Jump to version" title="Jump to version">{children}<ChevronDown size={14} aria-hidden="true" /></summary>
     <form onSubmit={e=>{
       e.preventDefault();
       ref.current.open=false;
       const revision=Number(new FormData(e.currentTarget).get("revision"));
       if (!disabled && Number.isInteger(revision) && revision>=1 && revision<=head) onJump(version(revision));
     }}>
-      <label>Jump to version <input name="revision" type="number" min="1" max={head} required defaultValue={current.revision}/></label>
-      <button type="submit" disabled={disabled}>Go</button>
+      <label>Jump to version <Input compact className="inline-block w-20" name="revision" type="number" min="1" max={head} required defaultValue={current.revision}/></label>
+      <Button size="sm" variant="ghost" type="submit" disabled={disabled}>Go</Button>
     </form>
   </details>;
 }

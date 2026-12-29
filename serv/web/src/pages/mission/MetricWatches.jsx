@@ -1,3 +1,4 @@
+import { Card } from "@/components/ui/card";
 import React from "react";
 import { WorkMetric } from "../WorkMetric";
 import { LinkedReviews } from "../Reviews";
@@ -12,7 +13,7 @@ import { deleteWatch, previewQuery, saveMetricWatch, setWatchEnabled } from "../
 import { parseJSON, relativeTime } from "../../services/graphql";
 import { DataErrorState } from "../../components/ui";
 import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
+import { Button, RowButton } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
@@ -177,7 +178,7 @@ function MetricWatchCard({ reviews, watch, profiles, onEdit, onChanged }) {
   const TrendIcon = trend != null && trend < 0 ? TrendingDown : TrendingUp;
 
   return (
-    <article id={"watch-" + watch.id} data-tone={breached ? "amber" : "blue"} className="ui-panel flex flex-col gap-4">
+    <Card as="article" id={"watch-" + watch.id} data-tone={breached ? "amber" : "blue"} className="flex flex-col gap-4">
       <header className="flex items-start justify-between gap-3">
         <span aria-hidden="true" className="ring-icon size-11"><Radar className="size-[1.125rem]" strokeWidth={1.75} /></span>
         {!watch.enabled ? (
@@ -193,9 +194,9 @@ function MetricWatchCard({ reviews, watch, profiles, onEdit, onChanged }) {
 
       <div className="min-w-0">
         {report ? <h3 className="break-words font-display text-[1.375rem] leading-tight">{watch.name}</h3> :
-        <button type="button" className="block max-w-full truncate text-left font-display text-[1.375rem] leading-tight hover:underline" onClick={() => onEdit(watch)}>
+        <Button type="button" size="inline" variant="ghost" className="block truncate font-display text-[1.375rem] leading-tight hover:underline" onClick={() => onEdit(watch)}>
           {watch.name}
-        </button>}
+        </Button>}
         <p className="mt-1.5 hud-label text-[var(--tone)]">
           {documentReport ? "Saved document · " + cadenceLabel(schedule.cron) : conditionLabel(metric)} · {report ? schedule.timezone : cadenceLabel(schedule.cron)}
         </p>
@@ -264,7 +265,7 @@ function MetricWatchCard({ reviews, watch, profiles, onEdit, onChanged }) {
         </div>
       </footer>
       {(toggle.error || remove.error) && <DataErrorState error={toggle.error || remove.error} queryMessage="Couldn't change this watch." />}
-    </article>
+    </Card>
   );
 }
 
@@ -272,7 +273,7 @@ function MetricWatchCard({ reviews, watch, profiles, onEdit, onChanged }) {
 // icon would be, and what a watch does.
 function NewWatchCard({ onNew }) {
   return (
-    <article data-tone="blue" className="ui-panel flex flex-col gap-4">
+    <Card as="article" data-tone="blue" className="flex flex-col gap-4">
       <span aria-hidden="true" className="dashed-ring size-11 text-[var(--tone)]"><Plus className="size-[1.125rem]" strokeWidth={1.75} /></span>
       <div>
         <h3 className="font-display text-[1.375rem] leading-tight">Watch a number</h3>
@@ -287,7 +288,7 @@ function NewWatchCard({ onNew }) {
           New metric watch
         </Button>
       </div>
-    </article>
+    </Card>
   );
 }
 
@@ -447,18 +448,17 @@ function MetricWatchEditor({ watch, profiles, onClose, onSaved }) {
             <div className="grid gap-1">
               <span className="text-xs font-medium text-muted-foreground">Pick the number to watch</span>
               {candidates.map((c) => (
-                <button
+                <RowButton
                   key={`${c.path}:${c.value || ""}`}
-                  type="button"
                   className={cn(
-                    "flex items-center justify-between gap-3 rounded-md px-3 py-1.5 text-left text-sm text-muted-foreground hover:bg-accent hover:text-foreground",
+                    "flex justify-between gap-3 px-3 py-1.5 text-sm text-muted-foreground hover:text-foreground",
                     form.path === c.path && (form.value || "") === (c.value || "") && "bg-accent text-foreground"
                   )}
                   onClick={() => setForm((prev) => ({ ...prev, path: c.path, key: c.key || "", value: c.value || "" }))}
                 >
                   <span className="truncate font-mono text-xs">{c.value ? `${c.path} · ${c.value} per ${c.key}` : c.path}</span>
                   <span className="font-mono text-xs text-muted-foreground">{String(c.sample)}</span>
-                </button>
+                </RowButton>
               ))}
             </div>
           )}

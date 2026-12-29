@@ -1,4 +1,5 @@
 import React from "react";
+import { Textarea } from "@/components/ui/textarea";
 import { Button } from "@/components/ui/button";
 import { offsetAt, pointAt } from "../lib/document-text";
 
@@ -17,9 +18,9 @@ export function SelectNoteText({ block, attach, canEdit, close, initial }) {
     if (initial?.end) input.current.setSelectionRange(offsetAt(text, initial.start || 0), offsetAt(text, initial.end));
   }, [initial, text]);
   return <div className="grid gap-2">
-    <textarea ref={input} aria-label={(block.title || block.id) + " text selection"} value={text} readOnly autoFocus
+    <Textarea ref={input} aria-label={(block.title || block.id) + " text selection"} value={text} readOnly autoFocus
       rows={Math.min(12, Math.max(3,text.split("\n").length+1))}
-      className="w-full rounded-md border border-border bg-background p-3 font-mono text-sm leading-6"
+      compact className="p-3 font-mono leading-6"
       onSelect={e => {
         const {selectionStart:a, selectionEnd:b} = e.currentTarget;
         setRange(a===b ? null : {start:pointAt(text,a),end:pointAt(text,b)});

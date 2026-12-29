@@ -1,4 +1,7 @@
 import React from "react";
+import { Badge } from "@/components/ui/badge";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { History } from "@/components/icons";
 import { Button } from "@/components/ui/button";
@@ -35,7 +38,7 @@ function ReplayPoint({point, draft, busy}) {
   return <details className="min-w-0 border-t border-border py-2" open={match && point.action !== "reuse"}>
     <summary className="cursor-pointer text-xs">
       <span className="font-medium">{label(point)}</span>
-      <span className={"ml-2 inline-block rounded px-1.5 py-0.5 font-medium " + (changes.length ? "bg-brand/10 text-brand" : "bg-muted text-muted-foreground")}>{verdict(point)}</span>
+      <Badge className="ml-2" variant={changes.length ? "default" : "muted"}>{verdict(point)}</Badge>
       {change && <span className="mt-1 block break-words text-sm tabular-nums">{describe(change)}</span>}
     </summary>
     <div className="mt-2 grid min-w-0 gap-2 text-xs">
@@ -43,16 +46,20 @@ function ReplayPoint({point, draft, busy}) {
       {period && <p>{before && before.from!==period.from && periodLabel(before)+" → "}{periodLabel(period)}</p>}
       {point.reason && <p>{reasons[point.reason] || "This run cannot update the document."}</p>}
       {point.action==="reuse" && <p>The selected reports repeat the preceding comparison. An unchanged successful run reuses its checkpoint.</p>}
-      {cells.length>0 && <table className="w-full table-fixed text-left tabular-nums">
-        <thead className="text-muted-foreground"><tr><th className="w-1/2 font-medium">Cell</th><th className="text-right font-medium">Before</th><th className="text-right font-medium">After</th></tr></thead>
-        <tbody>{cells.map(row=><tr className="border-t border-border" key={row.block+"!"+row.cell}>
+      {cells.length>0 && <Table className="table-fixed text-left text-xs">
+        <TableHeader><TableRow>
+          <TableHead className="w-1/2">Cell</TableHead>
+          <TableHead className="px-1 text-right">Before</TableHead>
+          <TableHead className="px-1 text-right">After</TableHead>
+        </TableRow></TableHeader>
+        <TableBody>{cells.map(row=><TableRow key={row.block+"!"+row.cell}>
           <th scope="row" className="break-words py-1.5 font-medium">{row.title || row.block} · {row.cell}
             {row.kind==="formula" && <span className="block font-normal text-muted-foreground">Recalculated</span>}
           </th>
-          <td className="break-all text-right text-muted-foreground">{row.before ?? "—"}</td>
-          <td className="break-all text-right font-medium">{row.after ?? "—"}</td>
-        </tr>)}</tbody>
-      </table>}
+          <TableCell className="break-all px-1 py-1.5 text-right text-muted-foreground">{row.before ?? "—"}</TableCell>
+          <TableCell className="break-all px-1 py-1.5 text-right font-medium">{row.after ?? "—"}</TableCell>
+        </TableRow>)}</TableBody>
+      </Table>}
       {point.more>0 && <p>{point.more} more formula results would change.</p>}
       {notes.map(note=><div key={note.block} className="grid min-w-0 gap-1 rounded-md bg-muted/50 p-2">
         <strong className="break-words">{note.title || note.block}</strong>
@@ -168,13 +175,13 @@ export function MaintenanceReplay({report, page, rule, expected, rolling, timezo
       <div className="grid gap-1">
         <div className="flex items-center justify-between gap-2 text-xs font-medium">
           <span>Checkpoints · {chosen.length} of 8 selected</span>
-          {chosen.length>0 && <button className="text-brand" type="button" onClick={()=>setChosen([])}>Clear</button>}
+          {chosen.length>0 && <Button size="inline" variant="link" type="button" onClick={()=>setChosen([])}>Clear</Button>}
         </div>
         <div className="max-h-36 overflow-y-auto text-xs">
           {samples.map(r=>{
             const checked=chosen.some(p=>p.id===r.id);
             return <label key={r.id} className="flex items-center gap-2 rounded px-1 py-1.5 hover:bg-muted">
-              <input type="checkbox" checked={checked} disabled={!checked && chosen.length>=8}
+              <Input type="checkbox" checked={checked} disabled={!checked && chosen.length>=8}
                 onChange={()=>setChosen(checked ? chosen.filter(p=>p.id!==r.id) : [...chosen,r])}/>
               {label(r)} · {r.id.slice(0,6)}
             </label>;
@@ -182,8 +189,8 @@ export function MaintenanceReplay({report, page, rule, expected, rolling, timezo
           {!samples.length && <p className="py-2 text-muted-foreground">{rolling ? "Save a completed period comparison to replay it." : "Select an earlier baseline or save another report with the same dates and filters."}</p>}
         </div>
         <div className="flex gap-3 text-xs text-brand">
-          {history.has_older && <button type="button" disabled={loading} onClick={()=>turn(true)}>Older checkpoints</button>}
-          {history.has_newer && <button type="button" disabled={loading} onClick={()=>turn(false)}>Newer checkpoints</button>}
+          {history.has_older && <Button size="inline" variant="link" type="button" disabled={loading} onClick={()=>turn(true)}>Older checkpoints</Button>}
+          {history.has_newer && <Button size="inline" variant="link" type="button" disabled={loading} onClick={()=>turn(false)}>Newer checkpoints</Button>}
         </div>
         {error && <p role="alert" className="text-xs text-destructive">Could not read history. Reopen this report.</p>}
       </div>

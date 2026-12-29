@@ -1,4 +1,7 @@
+import { Card } from "@/components/ui/card";
 import { useConsole } from "@/components/Layout/console-context";
+import { Textarea } from "@/components/ui/textarea";
+import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import React from "react";
 import { useMutation, useQuery, useQueryClient } from "@/lib/query";
@@ -16,7 +19,6 @@ import { operatorIdentityKey, useOperatorIdentity } from "../services/identity";
 import { WorkMetricForm } from "./WorkMetric";
 import { Review as MetricReview } from "./TeamMetrics";
 
-const card = "ui-panel grid gap-3 text-sm leading-5";
 const note = "text-xs leading-5 text-muted-foreground";
 const byteLength = (text) => new TextEncoder().encode(text).length;
 const states = {
@@ -128,7 +130,7 @@ export function ChatReview({ proposal, messageID, routes, routeNames, rankings =
   if (knowledge && !routes.length && !row) return <p className={note}>No other reviewer is available for this knowledge question on your label. The draft stays private.</p>;
   if ((!routes.length && !chooseMember && !knowledge) || (proposal.watch_id && !row)) return null;
   if (!open) return <Button size="sm" variant="ghost" className="justify-self-start" onClick={() => setOpen(true)}><Users aria-hidden="true" />{title}</Button>;
-  return <form className={card} onSubmit={(e) => {
+  return <Card as="form" compact onSubmit={(e) => {
     e.preventDefault();
     if (valid && canSend && !request.isPending) request.mutate({
       action: "send", question: question.trim(), options, message_id: messageID,
@@ -141,7 +143,7 @@ export function ChatReview({ proposal, messageID, routes, routeNames, rankings =
     {proposal.watch_id && <p className={note}>Your watch keeps monitoring. This routine waits for the decision or for you to dismiss the draft. Future runs won’t inherit the answer.</p>}
     <p className={note}>The reviewer can see the question and choices below. Your conversation stays private. Leave out sensitive details.</p>
     {!preset && !!eligible.length && <label className="flex items-start gap-2">
-      <input type="checkbox" checked={knowledge} disabled={!!choices.trim()} onChange={e => { setKnowledge(e.target.checked); setRoute(null); }} />
+      <Input type="checkbox" checked={knowledge} disabled={!!choices.trim()} onChange={e => { setKnowledge(e.target.checked); setRoute(null); }} />
       <span>Ask about shared knowledge<span className={"block " + note}>Ask a reviewer on this label for a fact or practice. They can redirect the question to another eligible team. Sharing an answer requires a separate publication review.</span></span>
     </label>}
     {routes.length > 0 && <RoutePicker names={routes} route={route} labels={routeNames} setRoute={(name) => {
@@ -151,7 +153,7 @@ export function ChatReview({ proposal, messageID, routes, routeNames, rankings =
     {chooseMember && routes.length > 0 && !memberSelected &&
       <Button type="button" variant="ghost" size="sm" className="justify-self-start" onClick={() => { setRoute(""); setPreset(false); }}>Choose a teammate</Button>}
     {memberSelected && <label className="grid gap-1.5">Teammate’s email in this account
-      <input className="ui-input" type="email" value={teammate} onChange={(e) => setTeammate(e.target.value)} required />
+      <Input type="email" value={teammate} onChange={(e) => setTeammate(e.target.value)} required />
     </label>}
     {!preset && <div className="grid gap-2">
       {hint?.reason && (!hint.route || suggested) && <div role="status" className="grid gap-1 rounded-lg bg-muted p-3">
@@ -169,7 +171,7 @@ export function ChatReview({ proposal, messageID, routes, routeNames, rankings =
       <Failure error={suggest.error} />
     </div>}
     {!knowledge && ranking && <label className="flex items-start gap-2 rounded-lg bg-muted p-3">
-      <input type="checkbox" className="mt-1" checked={preset} onChange={(e) => {
+      <Input type="checkbox" className="mt-1" checked={preset} onChange={(e) => {
         setRoute(route);
         setPreset(e.target.checked);
         setQuestion(e.target.checked ? ranking.question : proposal.question || "");
@@ -177,8 +179,8 @@ export function ChatReview({ proposal, messageID, routes, routeNames, rankings =
       }} />
       <span>Use the saved ranking question<span className={"block " + note}>{ranking.question} DeepORG will read the current list and apply the chosen order.</span></span>
     </label>}
-    <label className="grid gap-1.5">Question<input className="ui-input" readOnly={preset} value={question} maxLength={600} onChange={(e) => setQuestion(e.target.value)} /></label>
-    {!knowledge && <label className="grid gap-1.5">Answer choices<textarea className="ui-textarea" rows={2} readOnly={preset} value={choices} onChange={(e) => setChoices(e.target.value)} />
+    <label className="grid gap-1.5">Question<Input readOnly={preset} value={question} maxLength={600} onChange={(e) => setQuestion(e.target.value)} /></label>
+    {!knowledge && <label className="grid gap-1.5">Answer choices<Textarea rows={2} readOnly={preset} value={choices} onChange={(e) => setChoices(e.target.value)} />
       {!preset && <span className={note}>Enter two to six choices, one per line. Leave blank for a short written answer.</span>}
     </label>}
     <p className={note}>The answer applies only to this request. After sending, you can allow a single background read if your account is eligible.</p>
@@ -190,7 +192,7 @@ export function ChatReview({ proposal, messageID, routes, routeNames, rankings =
       {inbox && row?.thread_id && <AccountLink account={row.workspace_id} className="self-center text-xs underline" to={"/user/agent?thread=" + encodeURIComponent(row.thread_id)}>Open chat</AccountLink>}
     </div>
     <Failure error={request.error} />
-  </form>;
+  </Card>;
 }
 
 function ReviewerHelp({ row, disabled, onChoose }) {
@@ -217,7 +219,7 @@ function ReviewerHelp({ row, disabled, onChoose }) {
       <summary className="cursor-pointer font-medium">Match my notes to a choice</summary>
       <div className="mt-2 grid gap-2">
         <label className="grid gap-1">Private notes
-          <input className="ui-input" maxLength={600} value={draft} onChange={(e) => setDraft(e.target.value)} />
+          <Input maxLength={600} value={draft} onChange={(e) => setDraft(e.target.value)} />
         </label>
         <Button size="sm" variant="secondary" className="justify-self-start"
           disabled={disabled || match.isPending || !draft.trim() || byteLength(draft.trim()) > 600}
@@ -317,7 +319,7 @@ function Question({ row, routes, pending, inbox }) {
   const writing = mode === "ask_context" || allowed("context");
   const options = detail.options || [];
   const routine = detail.routine_setup;
-  return <article className={card}>
+  return <Card as="article" compact>
     <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-medium text-muted-foreground">
       <span className="inline-flex items-center gap-1.5"><Users className="size-4" aria-hidden="true" />{detail.route_label || detail.route}</span>
       <span>{routine && status === "ready" ? "Review answered" : routine && status === "running" ? "Scheduling" : states[status]}</span>
@@ -355,7 +357,7 @@ function Question({ row, routes, pending, inbox }) {
       <Button size="sm" disabled={busy || !route} onClick={() => send("redirect", { route })}>Send to new team</Button>
     </> : writing || (allowed("answer") && !options.length) ? <>
       <label className="grid gap-1.5">{writing ? (mode ? "What do you need to know?" : "Context to share with this team") : "Your answer"}
-        <input className="ui-input" maxLength={allowed("context") ? 600 : 400} value={value} onChange={(e) => setValue(e.target.value)} />
+        <Input maxLength={allowed("context") ? 600 : 400} value={value} onChange={(e) => setValue(e.target.value)} />
       </label>
       <Button className="justify-self-start" size="sm" disabled={busy || !value.trim()} onClick={() => send(mode || (writing ? "context" : "answer"), { value: value.trim() })}>
         {mode ? "Send request" : writing ? "Share context" : "Send answer"}
@@ -383,7 +385,7 @@ function Question({ row, routes, pending, inbox }) {
       <ol className="mt-1">{detail.history.map((event, i) => <li key={i}>{date(event.at)} · {event.action.replaceAll("_", " ")} {event.by && "· " + event.by}</li>)}</ol>
     </details>}
     <Failure error={decision.error} />
-  </article>;
+  </Card>;
 }
 
 function ExistingReview({ row }) {
@@ -395,15 +397,15 @@ function ExistingReview({ row }) {
     return <ApprovalCard approval={{ ...d, summary: d.summary?.text || row.title, expect: d.expect?.text }}
       onDecision={async (action) => (await decision.mutateAsync({ action }))?.detail} />;
   }
-  if (row.kind === "work_metric") return <article className={card}><WorkMetricForm row={row} inbox /></article>;
+  if (row.kind === "work_metric") return <Card as="article" compact><WorkMetricForm row={row} inbox /></Card>;
   if (row.kind === "metric") {
     const preview = decision.data?.detail?.preview;
-    return <div className={card}>
+    return <Card as="div" compact>
       <ul><MetricReview queueOnly review={d} busy={decision.isPending}
         act={({ action, id }) => decision.mutate({ action, target: id })}
         preview={preview ? { id: decision.variables.target, value: preview } : null} /></ul>
       <Failure error={decision.error} />
-    </div>;
+    </Card>;
   }
   const preview = () => {
     setError("");
@@ -418,13 +420,13 @@ function ExistingReview({ row }) {
     }
     decision.mutate({ action: "preview", value: samples.trim() });
   };
-  return <article className={card}>
+  return <Card as="article" compact>
     <span className={note}>Watch {d.part}</span>
     <h3 className="font-semibold text-heading">{row.title}</h3>
     <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-all rounded-lg bg-muted p-3 text-xs">{d.query || d.saved_query_name}{"\n"}{JSON.stringify({ variables: d.variables, condition: d.condition || undefined, schedule: d.schedule, absence: d.absence, enrichment: d.enrichment, delivery: d.delivery }, null, 2)}</pre>
     {row.actions?.includes("preview") && <>
       <label className="grid gap-1">Sample events (optional)
-        <textarea className="ui-textarea" rows={2} value={samples} onChange={(e) => setSamples(e.target.value)} placeholder="Leave blank to use previous watch events" />
+        <Textarea rows={2} value={samples} onChange={(e) => setSamples(e.target.value)} placeholder="Leave blank to use previous watch events" />
       </label>
       {error && <p role="alert">{error}</p>}
       {d.preview && <pre className="max-h-56 overflow-auto whitespace-pre-wrap break-all text-xs">{JSON.stringify(d.preview, null, 2)}</pre>}
@@ -435,7 +437,7 @@ function ExistingReview({ row }) {
       <Button size="sm" variant="ghost" disabled={decision.isPending} onClick={() => decision.mutate({ action: "reject" })}>Reject</Button>
     </div>
     <Failure error={decision.error} />
-  </article>;
+  </Card>;
 }
 
 export function ReviewInbox({ query }) {
@@ -444,7 +446,7 @@ export function ReviewInbox({ query }) {
     queryKey: ["agent-status", identityKey], queryFn: agentStatus,
     enabled: Boolean(query.data?.some((row) => row.status === "draft" || row.actions?.includes("redirect"))),
   });
-  if (query.error) return <p role="alert">Couldn’t load reviews. <button className="underline" onClick={() => query.refetch()}>Try again</button></p>;
+  if (query.error) return <p role="alert">Couldn’t load reviews. <Button size="inline" variant="quiet" type="button" onClick={() => query.refetch()}>Try again</Button></p>;
   if (query.isLoading) return <p role="status" className={note}>Checking for reviews…</p>;
   return <>
     {[["draft", "Private drafts"], ["incoming", "Needs my input"], ["outgoing", "My requests"]].map(([direction, heading]) => {

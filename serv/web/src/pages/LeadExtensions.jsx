@@ -1,4 +1,5 @@
 import React from "react";
+import { SearchField } from "@/components/ui";
 import { Select } from "@/components/ui/select";
 import { useMutation, useQuery, useQueryClient } from "@/lib/query";
 import { useLocation, useNavigate } from "@/app/router";
@@ -51,7 +52,7 @@ function ExtensionPolicy({ policy, scope, kind, options, initial, writesEnabled 
       {audience === "labels" && <fieldset className="grid gap-1">
         <legend>Choose at least one access label</legend>
         {options.labels.map(({ id, name }) => <label key={id} className="flex items-center gap-2">
-          <input type="checkbox" checked={labels.includes(id)} onChange={(e) => setAudience("labels",
+          <Input type="checkbox" checked={labels.includes(id)} onChange={(e) => setAudience("labels",
             e.target.checked ? [...labels, id] : labels.filter((v) => v !== id))} />{name}
         </label>)}
         {!options.labels.length && <p>No labels remain. Nobody can use this capability.</p>}
@@ -60,7 +61,7 @@ function ExtensionPolicy({ policy, scope, kind, options, initial, writesEnabled 
     {kind === "mcp" && <>
       <div className="grid gap-2 rounded-lg bg-muted p-3">
         <label className="flex items-center gap-2 font-medium">
-          <input type="checkbox" checked={policy.writes} disabled={!writesEnabled && !policy.writes}
+          <Input type="checkbox" checked={policy.writes} disabled={!writesEnabled && !policy.writes}
             onChange={(e) => setFields({ ...fields, write_mode: e.target.checked ? "approval" : "read" })} />
           Allow write tools with approval
         </label>
@@ -72,7 +73,7 @@ function ExtensionPolicy({ policy, scope, kind, options, initial, writesEnabled 
       </div>
       {initial && <>
         <label className="flex items-center gap-2">
-          <input type="checkbox" checked={!!fields.limited} onChange={(e) => setFields({ ...fields, limited: e.target.checked, tools: [] })} />
+          <Input type="checkbox" checked={!!fields.limited} onChange={(e) => setFields({ ...fields, limited: e.target.checked, tools: [] })} />
           Restrict tools before anyone connects
         </label>
         {fields.limited && <>
@@ -144,7 +145,7 @@ function AddExtension({ extensions, editable, send, pending, options, kinds, def
       <label>Description<Input name="description" defaultValue={seed.description} maxLength={300} /></label>
       {candidates.map((item) => (
         <label key={item.id} className="flex items-center gap-2">
-          <input type="checkbox" checked={pins.includes(item.id)} disabled={!pins.includes(item.id) && (pins.length >= 8 || !covers(item))}
+          <Input type="checkbox" checked={pins.includes(item.id)} disabled={!pins.includes(item.id) && (pins.length >= 8 || !covers(item))}
             onChange={(e) => setPins(e.target.checked ? [...pins, item.id] : pins.filter((id) => id !== item.id))} />
           Include {capabilityTitle(item)} · {kindName(item)}{!covers(item) && " · Choose a matching audience first"}
         </label>
@@ -220,7 +221,7 @@ export function Connect({ item, act, chat = false }) {
       <p>Choose up to eight tools. Read tools send arguments to the server and return results to the model. {item.write_mode === "approval" && "Write tools require approval every time. Test chats cannot send writes."}</p>
       <div className="grid max-h-44 gap-2 overflow-auto">
         {item.available?.map((name) => <label key={name} className="flex items-center gap-2 break-all">
-          <input type="checkbox" checked={tools.includes(name)} disabled={item.blocked_tools?.includes(name) || (tools.length >= 8 && !tools.includes(name))}
+          <Input type="checkbox" checked={tools.includes(name)} disabled={item.blocked_tools?.includes(name) || (tools.length >= 8 && !tools.includes(name))}
             onChange={() => setTools(tools.includes(name) ? tools.filter((t) => t !== name) : [...tools, name])} />{name}{item.write_tools?.includes(name) && <span className="text-xs text-warning">Write · approval required</span>}{item.blocked_tools?.includes(name) && <span className="ml-auto text-xs text-muted-foreground">Blocked by admin</span>}
         </label>)}
       </div>
@@ -510,7 +511,7 @@ export default function LeadExtensions({ setup = false, bots = [], onReviewBot }
           <p className="mt-2">Setup admins set the rules across accounts. Account admins can add more for their account. You can add your own. A matching name within a type or a matching server address keeps the higher level’s settings, even on bots where it’s unavailable.</p>
           <p className="mt-2">New chats start with your primary bot. Adding a specialist makes it available to choose for a conversation.</p>
         </details>
-        {(extensions.length > 5 || filter) && <Input type="search" aria-label="Find a capability" placeholder="Search by name, type or scope" value={filter} onChange={(e) => setFilter(e.target.value)} />}
+        {(extensions.length > 5 || filter) && <SearchField aria-label="Find a capability" placeholder="Search by name, type or scope" value={filter} onChange={(e) => setFilter(e.target.value)} />}
         {!listed.length && <p>No matching capabilities.</p>}
         {listed.map((item) => row(item, false))}
       </>}

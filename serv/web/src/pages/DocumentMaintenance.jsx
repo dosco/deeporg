@@ -1,9 +1,10 @@
 import React from "react";
+import { Textarea } from "@/components/ui/textarea";
+import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { Bot, Save } from "@/components/icons";
 import { Button } from "@/components/ui/button";
 
-const field = "min-w-0 rounded-md border border-border bg-background px-2 py-1.5 text-sm";
 const bytes = text => new TextEncoder().encode(text).length;
 
 export function DocumentMaintenance({workspace, doc, initial, canReview, disabled, onSave}) {
@@ -19,7 +20,7 @@ export function DocumentMaintenance({workspace, doc, initial, canReview, disable
     <fieldset disabled={disabled} className="mt-3 grid min-w-0 gap-3">
       {!initial && <p>Agents can currently edit with the requester’s permissions. Chat and scheduled refreshes each save a report.</p>}
       <label className="grid gap-1">What should the agent maintain?
-        <textarea className={field} rows={2} maxLength={512} value={policy.purpose}
+        <Textarea compact rows={2} maxLength={512} value={policy.purpose}
           placeholder="Keep the weekly forecast current and preserve signed decisions."
           onChange={e => set({purpose:e.target.value})} />
       </label>
@@ -51,11 +52,11 @@ export function DocumentMaintenance({workspace, doc, initial, canReview, disable
         <legend className="mb-2 font-medium">Protect blocks from agent edits</legend>
         {missing.length>0 && <p className="text-xs">An earlier revision protected blocks that are now absent. Clear those protections before saving a new policy.</p>}
         {missing.map(id => <label className="flex items-center gap-2" key={id}>
-          <input type="checkbox" checked onChange={()=>set({protected:protectedIDs.filter(key=>key!==id)})} />
+          <Input type="checkbox" checked onChange={()=>set({protected:protectedIDs.filter(key=>key!==id)})} />
           Missing block · {id}
         </label>)}
         {doc.blocks.map(block => <label key={block.id} className="flex items-start gap-2 break-words">
-          <input className="mt-1" type="checkbox" checked={protectedIDs.includes(block.id)}
+          <Input className="mt-1" type="checkbox" checked={protectedIDs.includes(block.id)}
             onChange={e => set({protected:e.target.checked ? [...protectedIDs,block.id] : protectedIDs.filter(id => id!==block.id)})} />
           <span className="min-w-0">{block.title || block.field || block.kind} · {block.id}</span>
         </label>)}
@@ -70,7 +71,7 @@ export function SaveCheckpoint({disabled,onSave,workspace}) {
   const [label,setLabel]=React.useState("");
   const tooLong=bytes(label.trim())>160;
   const controls = <>
-    <input className={field} aria-label="Checkpoint label" placeholder={workspace ? "Report name (optional)" : "Checkpoint label"}
+    <Input compact aria-label="Checkpoint label" placeholder={workspace ? "Report name (optional)" : "Checkpoint label"}
       value={label} maxLength={160} onChange={e=>setLabel(e.target.value)} />
     <Button size="sm" disabled={disabled || tooLong} onClick={()=>onSave(label.trim())}>{workspace ? "Save" : "Save report"}</Button>
     {tooLong && <span role="alert">Shorten the label to 160 bytes.</span>}

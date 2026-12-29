@@ -1,3 +1,4 @@
+import { Button } from "@/components/ui/button";
 import { DocumentApproval } from "./DocumentApproval";
 import React from "react";
 import { Check, X } from "@/components/icons";
@@ -89,14 +90,14 @@ export function ApprovalCard({ approval, account, onDecided, onDecision }) {
       {pending ? (
         <div className="flex flex-wrap items-center gap-3">
           <div className="split-pill">
-            <button type="button" className="font-semibold text-brand" disabled={Boolean(deciding)} onClick={() => decide("approve")}>
+            <Button type="button" variant="ghost" className="font-semibold text-brand" disabled={Boolean(deciding)} onClick={() => decide("approve")}>
               <Check aria-hidden="true" className="size-4" />
               {deciding === "approve" ? "Applying…" : external ? "Approve and send" : "Approve"}
-            </button>
-            <button type="button" disabled={Boolean(deciding)} onClick={() => decide("reject")}>
+            </Button>
+            <Button type="button" variant="ghost" disabled={Boolean(deciding)} onClick={() => decide("reject")}>
               <X aria-hidden="true" className="size-4" />
               Reject
-            </button>
+            </Button>
           </div>
           {approval.expires_at && <span className="text-xs text-muted-foreground">Expires {formatApprovalTime(approval.expires_at)}</span>}
         </div>

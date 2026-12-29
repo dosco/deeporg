@@ -1,4 +1,6 @@
 import React, { useState } from "react";
+import { Textarea } from "@/components/ui/textarea";
+import { Input } from "@/components/ui/input";
 import { useMutation, useQuery, useQueryClient } from "@/lib/query";
 import { Link } from "@/app/router";
 import { Button } from "../components/ui/button";
@@ -80,11 +82,11 @@ function StartCheckpoint({ name, spec }) {
       if (valid && key.trim() && !start.isPending) start.mutate();
     }}>
       <label>Variables (JSON object)
-        <textarea className="ui-textarea mt-1 font-mono text-xs" rows={5} disabled={start.isPending} value={variables} onChange={(event) => setVariables(event.target.value)} />
+        <Textarea className="mt-1 font-mono text-xs" rows={5} disabled={start.isPending} value={variables} onChange={(event) => setVariables(event.target.value)} />
       </label>
       {!valid && <p role="alert">Enter a JSON object.</p>}
-      <label>Task ID (optional)<input className="ui-input mt-1 font-mono text-xs" disabled={start.isPending} value={task} onChange={(event) => setTask(event.target.value)} /></label>
-      <label>Run key<input className="ui-input mt-1 font-mono text-xs" disabled={start.isPending} maxLength={160} required value={key} onChange={(event) => setKey(event.target.value)} /></label>
+      <label>Task ID (optional)<Input className="mt-1 font-mono text-xs" disabled={start.isPending} value={task} onChange={(event) => setTask(event.target.value)} /></label>
+      <label>Run key<Input className="mt-1 font-mono text-xs" disabled={start.isPending} maxLength={160} required value={key} onChange={(event) => setKey(event.target.value)} /></label>
       <p className="text-xs text-muted-foreground">Keep this key for retries. A new key starts separate work.</p>
       {start.error && <p role="alert" className="text-destructive">{start.error.message}</p>}
       <Button disabled={!valid || !key.trim() || start.isPending} type="submit">{start.isPending ? "Starting…" : "Create private draft"}</Button>

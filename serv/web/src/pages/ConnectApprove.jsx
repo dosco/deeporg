@@ -105,9 +105,9 @@ const ConnectApprove = ({ request, session, onSignedIn, leave = (url) => window.
         <Button type="button" disabled={pending !== ""} onClick={() => answer(true)}>
           {pending === "allow" ? "Connecting…" : "Allow"}
         </Button>
-        <button type="button" className="text-sm text-muted-foreground underline underline-offset-4" disabled={pending !== ""} onClick={() => answer(false)}>
+        <Button size="inline" variant="quiet" type="button" className="text-sm" disabled={pending !== ""} onClick={() => answer(false)}>
           Don't allow
-        </button>
+        </Button>
       </div>
     </>
   );

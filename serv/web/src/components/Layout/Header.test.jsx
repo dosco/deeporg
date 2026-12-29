@@ -31,6 +31,19 @@ function renderHeader(bootstrap, route = "/user/agent") {
 }
 
 describe("console header", () => {
+  it("keeps the mobile menu if the window narrows while the header mounts", () => {
+    let wide = true;
+    vi.stubGlobal("matchMedia", query => ({
+      get matches() { return query.includes("min-width") && wide; },
+      addEventListener() { wide = false; },
+      removeEventListener() {},
+    }));
+    renderHeader({ workspaces: [{ id: "user" }] }, "/user/documents");
+    const nav = within(screen.getByRole("navigation", { name: "User workspace" }));
+    expect(nav.getAllByRole("link")).toHaveLength(3);
+    expect(nav.getByRole("button", { name: "More" })).toBeInTheDocument();
+  });
+
   it("keeps the current mobile view and only available destinations in More", () => {
     renderHeader({ workspaces: [{ id: "admin" }] }, "/admin/config");
     fireEvent.click(screen.getByRole("button", { name: "More" }));

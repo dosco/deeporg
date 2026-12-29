@@ -1,4 +1,6 @@
+import { Card } from "@/components/ui/card";
 import React from "react";
+import { Textarea } from "@/components/ui/textarea";
 import { useQuery } from "@/lib/query";
 import { Link } from "@/app/router";
 import { Check, History, Sparkles, Users } from "@/components/icons";
@@ -8,7 +10,6 @@ import { listDecisionMemory } from "../services/agent";
 import { DecisionConsent, useDecision } from "./Reviews";
 import { ConsensusCard } from "./OrganizationMetrics";
 
-const card = "ui-panel grid gap-3 text-sm leading-5 [overflow-wrap:anywhere]";
 const note = "text-xs leading-5 text-muted-foreground";
 const date = (at) => new Date(at).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
 
@@ -21,7 +22,7 @@ function useMemoryRows(identityKey, kind, enabled = true, accounts) {
 
 function Decision({ row }) {
   const decision = useDecision(row);
-  return <article className={card}>
+  return <Card as="article" compact>
     <p className={note}>{row.detail.route} · {date(row.created_at)}</p>
     <div>
       <h3 className="font-semibold text-heading">{row.title}</h3>
@@ -31,7 +32,7 @@ function Decision({ row }) {
     <DecisionConsent row={row} busy={decision.isPending} send={(action, extra) => decision.mutate({ action, ...extra })} />
     {decision.error && <p role="alert">{decision.error.message}</p>}
     <Link className="justify-self-start text-xs underline" to={"/user/agent?thread=" + encodeURIComponent(row.thread_id)}>Open chat</Link>
-  </article>;
+  </Card>;
 }
 
 export function DecisionMemory({ identityKey }) {
@@ -96,7 +97,7 @@ function Draft({ row, decision, value, setValue }) {
   const tooLong = new TextEncoder().encode(value.trim()).length > 400;
   return <div className="grid gap-2">
     <label className="grid gap-1 text-xs font-medium">Note for experts, including possible exceptions
-      <textarea className="ui-textarea" rows={2} maxLength={400}
+      <Textarea rows={2} maxLength={400}
         disabled={busy} value={value} placeholder="Optional. This note won’t change the rule." onChange={(e) => setValue(e.target.value)} />
     </label>
     {tooLong && <p role="alert">Shorten the note to 400 bytes.</p>}
@@ -126,7 +127,7 @@ export function Rule({ row }) {
   const act = (action, title, variant = "default") => can(action) && (
     <Button size="sm" variant={variant} disabled={decision.isPending || (dirty && ["endorse_rule", "validate_rule"].includes(action))} onClick={() => decision.mutate({ action })}>{title}</Button>
   );
-  return <article className={card}>
+  return <Card as="article" compact>
     <div className={"flex flex-wrap justify-between gap-2 " + note}>
       <span>{d.team} · {d.metric ? "Chat calculation" : "Reviewer guidance"}</span>
       <span className="font-medium text-foreground">{labels[status]}</span>
@@ -177,5 +178,5 @@ export function Rule({ row }) {
     {decision.isPending && <p role="status" className={note}>Working…</p>}
     {decision.error && <p role="alert" className="text-destructive">{decision.variables.action === "assist_rule"
       ? "DeepORG couldn’t verify a draft. You can write your own note." : decision.error.message}</p>}
-  </article>;
+  </Card>;
 }

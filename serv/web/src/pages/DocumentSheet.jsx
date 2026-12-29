@@ -1,4 +1,6 @@
 import React from "react";
+import { Textarea } from "@/components/ui/textarea";
+import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { ScheduledUpdates, initialUpdates, updateProblem } from "./ScheduledUpdates";
 import { MaintenanceReplay } from "./MaintenanceReplay";
@@ -10,7 +12,7 @@ import { ImageBlock, ImageEditor, PhotoIcon, RecordSaveError } from "./DocumentM
 import { DocumentRecords } from "./DocumentRecords";
 import { NewTable } from "./RecordSettings";
 import { BookOpenText, Table2, ArrowRightLeft, CalendarClock, Ellipsis, RefreshCw, Repeat } from "@/components/icons";
-import { Button } from "@/components/ui/button";
+import { Button, RowButton } from "@/components/ui/button";
 import { Block, chartView } from "./DocumentBlock";
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetDescription } from "@/components/ui/sheet";
 import { GraphQLBlock } from "@/components/graphql/GraphQLBlock";
@@ -26,25 +28,24 @@ import "./documents.css";
 
 const DocumentHistory = React.lazy(() => import("./DocumentHistory"));
 const Spreadsheet = React.lazy(() => import("./Spreadsheet"));
-const fieldStyle = "rounded-md border border-border bg-background px-2 py-1.5 text-sm";
 const stamp = (value) => new Date(value).toLocaleString();
 
 function Control({ block, value, onChange }) {
   const { type, options } = block.control;
   if (!onChange) return <p className="break-words text-sm">{typeof value === "boolean" ? (value ? "Yes" : "No") : String(value)}</p>;
-  const field = { "aria-label": block.title, className: fieldStyle + " min-w-0 w-full max-w-sm" };
+  const field = { "aria-label": block.title, compact: true, className: "max-w-sm" };
   if (type === "select") {
     return <Select compact aria-label={block.title} className="w-full max-w-sm" value={value} onChange={(e) => onChange(e.target.value)}>
       {options.map((option) => <option key={option} value={option}>{option}</option>)}
     </Select>;
   }
   if (type === "checkbox") {
-    return <input aria-label={block.title} className="size-5 accent-primary" type="checkbox" checked={value} onChange={(e) => onChange(e.target.checked)} />;
+    return <Input aria-label={block.title} type="checkbox" checked={value} onChange={(e) => onChange(e.target.checked)} />;
   }
   if (type === "text") {
-    return <input {...field} type="text" maxLength={256} value={value} onChange={(e) => onChange(e.target.value)} />;
+    return <Input {...field} type="text" maxLength={256} value={value} onChange={(e) => onChange(e.target.value)} />;
   }
-  return <input {...field} type="number" step={type === "integer" ? 1 : "any"} value={value}
+  return <Input {...field} type="number" step={type === "integer" ? 1 : "any"} value={value}
     onChange={(e) => onChange(e.target.value === "" ? "" : e.target.valueAsNumber)} />;
 }
 
@@ -553,7 +554,7 @@ export function DocumentSheet({ target, onClose, onSelect, writable, workspace =
       )}
       {!frozen && period && <div className="doc-dates flex flex-wrap gap-3">
         {["from", "to"].map((key) => <label key={key} className="grid gap-1 text-xs">{key === "from" ? "Start" : "End (exclusive)"}
-          <input className={fieldStyle} type="date" value={period[key]} onChange={(e) => change({ ...period, [key]: e.target.value }, inputs)} />
+          <Input compact type="date" value={period[key]} onChange={(e) => change({ ...period, [key]: e.target.value }, inputs)} />
         </label>)}
       </div>}
       {frozen ? owner && <Button size="sm" onClick={() => compareReport()}>{workspace && <ArrowRightLeft size={16}/>}Compare with current data</Button> : <>
@@ -585,11 +586,11 @@ export function DocumentSheet({ target, onClose, onSelect, writable, workspace =
           {busy && <p className={pending==="edit" ? "sr-only" : undefined} role="status">{changing ? "Updating filters. Previous results are still visible." : "Loading…"}</p>}
           {(invalid || error) && <p role="alert" className="text-sm text-destructive">{invalid || error}</p>}
           {!doc && !busy && !error && (list.length ? list.map((entry) => (
-            <button key={entry.id} type="button" className="flex items-center justify-between gap-4 rounded-lg border p-4 text-left hover:bg-accent"
+            <RowButton key={entry.id} className="flex justify-between gap-4 rounded-lg border p-4"
               onClick={() => load(entry.capture ? { action:"frozen", id:entry.id, revision:entry.revision, capture:entry.capture } : {action:"live", id:entry.id})}>
               <span className="font-medium">{entry.title}</span>
               <span className="shrink-0 text-xs text-muted-foreground">{entry.role && accessLabel[entry.role] + " · "}Revision {entry.revision}</span>
-            </button>
+            </RowButton>
           )) : <p>Ask the agent to create a document in a private chat.</p>)}
           {doc && <>
             {owner && replaying ? <React.Suspense fallback={<p role="status" data-opening-history>Opening history…</p>}>
@@ -611,13 +612,13 @@ export function DocumentSheet({ target, onClose, onSelect, writable, workspace =
             {comparison && <DocumentComparison before={view} after={comparison} disabled={busy || Boolean(error)}
               onAsk={onSelect && (comparison.capture || writable) && askChange} />}
             {follow && <div className="flex items-center gap-3 text-xs text-muted-foreground">
-              {streamError ? <>Live updates stopped. <button className="underline" onClick={() => setRetry(n => n+1)}>Reconnect</button></> : "Watching for changes"}
+              {streamError ? <>Live updates stopped. <Button size="inline" variant="quiet" type="button" onClick={() => setRetry(n => n+1)}>Reconnect</Button></> : "Watching for changes"}
             </div>}
             {editing && <section className="grid gap-3 rounded-lg border border-border p-4 text-sm" aria-label="Edit block">
-              <label className="grid gap-1">Block title<input disabled={busy} className={fieldStyle} value={editing.title}
+              <label className="grid gap-1">Block title<Input disabled={busy} compact value={editing.title}
                 onChange={e => setEditing({...editing, title:e.target.value})} /></label>
               {editing.block.kind === "markdown" && !live && <label className="grid gap-1">Markdown text
-                <textarea disabled={busy} className={fieldStyle} rows={5} value={editing.text} onChange={e => setEditing({...editing, text:e.target.value})} />
+                <Textarea disabled={busy} compact rows={5} value={editing.text} onChange={e => setEditing({...editing, text:e.target.value})} />
               </label>}
               <div className="flex gap-2">
                 <Button size="sm" disabled={busy || Boolean(invalid) || !(editing.block.kind === "markdown" && !live ? editing.text : editing.title).trim()} onClick={saveBlock}>Save revision</Button>
@@ -644,8 +645,8 @@ export function DocumentSheet({ target, onClose, onSelect, writable, workspace =
             {(insert==="image" || insert?.image) && <ImageEditor block={insert?.image && insert} save={saveRecord} close={cancelInsert}/>}
             </RecordSaveError.Provider>
             {workspace && !frozen && canWrite && <div className="record-insert">
-              <button type="button" disabled={!canRevise} onClick={e=>insertBlock(e,"table")}><Table2 size={15}/>Add table</button>
-              <button type="button" disabled={!canRevise} onClick={e=>insertBlock(e,"image")}><PhotoIcon size={15}/>Add image</button>
+              <Button variant="ghost" size="toolbar" type="button" disabled={!canRevise} onClick={e=>insertBlock(e,"table")}><Table2 size={15}/>Add table</Button>
+              <Button variant="ghost" size="toolbar" type="button" disabled={!canRevise} onClick={e=>insertBlock(e,"image")}><PhotoIcon size={15}/>Add image</Button>
             </div>}
             {comparison && <div className="grid gap-4 border-t pt-4"><h3 className="font-semibold">{comparison.capture ? "Compared report · "+comparison.document.title : "Current data"}</h3><Results view={comparison} /></div>}
             </>}
@@ -787,9 +788,9 @@ function ReportSchedule({ page, policy, report, blocks, disabled, onFailure, ini
           {weekDays.map((name, i) => <option key={name} value={i}>Every {name}</option>)}
         </Select>
       </label>
-      {day === "custom" ? <label className="grid gap-1">Cron expression<input className={fieldStyle} value={custom} onChange={e => setCustom(e.target.value)} /></label>
-        : <label className="grid gap-1">Time<input type="time" className={fieldStyle} value={time} onChange={e => setTime(e.target.value)} /></label>}
-      <label className="grid gap-1">Time zone<input className={fieldStyle} value={zone} onChange={e => setZone(e.target.value)} /></label>
+      {day === "custom" ? <label className="grid gap-1">Cron expression<Input compact value={custom} onChange={e => setCustom(e.target.value)} /></label>
+        : <label className="grid gap-1">Time<Input type="time" compact value={time} onChange={e => setTime(e.target.value)} /></label>}
+      <label className="grid gap-1">Time zone<Input compact value={zone} onChange={e => setZone(e.target.value)} /></label>
       {metrics.length > 0 && <label className="grid gap-1">Notify me
         <Select compact value={metric} onChange={e=>setMetric(e.target.value)}>
           <option value="">Every report</option>
@@ -807,7 +808,7 @@ function ReportSchedule({ page, policy, report, blocks, disabled, onFailure, ini
           </Select>
         </label>
         {operator!=="changed" && <label className="grid gap-1">Threshold
-          <input type="number" step="any" min={operator.endsWith("_pct") ? 0 : undefined} className={fieldStyle} value={threshold} onChange={e=>setThreshold(e.target.value)}/>
+          <Input type="number" step="any" min={operator.endsWith("_pct") ? 0 : undefined} compact value={threshold} onChange={e=>setThreshold(e.target.value)}/>
         </label>}
         {notes.length>0 && <label className="grid gap-1">Decision to review
           <Select compact value={decision} onChange={e=>{setDecision(e.target.value);setUpdates(updates.filter(t=>t.block!==e.target.value));}}>
@@ -816,11 +817,11 @@ function ReportSchedule({ page, policy, report, blocks, disabled, onFailure, ini
           </Select>
         </label>}
         <label className="flex w-full items-center gap-2">
-          <input type="checkbox" checked={investigate} onChange={e=>setInvestigate(e.target.checked)}/>
+          <Input type="checkbox" checked={investigate} onChange={e=>setInvestigate(e.target.checked)}/>
           Ask the agent to investigate or update the document when the condition is met
         </label>
         {investigate && !editing && <label className="flex w-full items-center gap-2">
-          <input type="checkbox" checked={live} onChange={e=>setLive(e.target.checked)}/>
+          <Input type="checkbox" checked={live} onChange={e=>setLive(e.target.checked)}/>
           Let the agent check current data I can access for a breakdown
         </label>}
         {investigate && allowUpdates && <ScheduledUpdates blocks={blocks} policy={policy} decision={decision} updates={updates}
@@ -828,7 +829,7 @@ function ReportSchedule({ page, policy, report, blocks, disabled, onFailure, ini
         {!editing && <p className="w-full text-xs text-muted-foreground">You’ll be notified when the condition is met or the check fails. Enable scheduled refreshes and agent edits under Agent maintenance to update a private document.</p>}
       </>}
       <label className="grid w-full gap-1">Teammate emails or membership IDs
-        <input className={fieldStyle} disabled={editing && !conflict} value={recipients} placeholder="Separate with commas" onChange={e => setRecipients(e.target.value)} />
+        <Input compact disabled={editing && !conflict} value={recipients} placeholder="Separate with commas" onChange={e => setRecipients(e.target.value)} />
       </label>
       <p className="text-xs text-muted-foreground">Each teammate gets every saved report in Inbox while they have access. Your alerts and investigations stay private. Removing a teammate also closes earlier Inbox links. Leave blank to keep reports private.</p>
       </fieldset>

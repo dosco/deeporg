@@ -1,4 +1,5 @@
 import React from "react";
+import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { botExtensionSummary, capabilityTitle } from "./extensionAccess";
 import { useMutation, useQuery } from "@/lib/query";
@@ -107,7 +108,7 @@ function MemorySettings({ account, identityKey, bot, settings, save }) {
             <div className="grid max-h-48 gap-2 overflow-auto rounded-lg border border-border p-3">
               {notes.map(({ selection, content }) => (
                 <label key={selection} className="flex items-start gap-2 break-words">
-                  <input className="mt-1" type="checkbox" checked={selected.includes(selection)}
+                  <Input className="mt-1" type="checkbox" checked={selected.includes(selection)}
                     disabled={visible.length >= 100 && !selected.includes(selection)}
                     onChange={(event) => setSelected(event.target.checked ? [...selected, selection] : selected.filter((key) => key !== selection))} />
                   <span className="min-w-0">{content}</span>

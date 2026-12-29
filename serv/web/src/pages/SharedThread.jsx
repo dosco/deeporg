@@ -290,7 +290,7 @@ function ShareForm({ thread, messages, pending }) {
 
   function option(value, title, detail) {
     return <label className="flex cursor-pointer items-start gap-3 rounded-xl border border-transparent px-3 py-2.5 has-[:checked]:border-border has-[:checked]:bg-muted/50">
-      <input type="radio" className="mt-1 size-4 shrink-0 accent-foreground" name="share-access" value={value} checked={mode === value} onChange={() => { setMode(value); setError(""); }} />
+      <Input type="radio" className="mt-1" name="share-access" value={value} checked={mode === value} onChange={() => { setMode(value); setError(""); }} />
       <span><span className="block font-medium">{title}</span><span className="block pt-0.5 text-xs leading-relaxed text-muted-foreground">{detail}</span></span>
     </label>;
   }
@@ -352,7 +352,7 @@ function ShareForm({ thread, messages, pending }) {
         {preview.mode === "summary" && <p className="text-sm">{reviewStatus}</p>}
         <div className="max-h-[48vh] overflow-y-auto rounded-lg border p-4"><Transcript messages={preview.messages} summary={preview.summary} /></div>
         {preview.mode && <label className="flex cursor-pointer items-start gap-3 rounded-xl bg-warning/10 p-3">
-          <input type="checkbox" className="mt-1 size-4 shrink-0" checked={approved} disabled={!!busy} onChange={(e) => setApproved(e.target.checked)} />
+          <Input type="checkbox" className="mt-1" checked={approved} disabled={!!busy} onChange={(e) => setApproved(e.target.checked)} />
           <span className="min-w-0 break-words">I approve sharing {preview.mode === "summary" ? "this summary" : "the full text, including restricted details,"} with {label} outside their normal data access.</span>
         </label>}
         <div className="flex flex-wrap gap-2">

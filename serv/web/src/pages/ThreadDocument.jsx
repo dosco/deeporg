@@ -1,3 +1,4 @@
+import { RowButton } from "@/components/ui/button";
 import React, {useEffect, useRef, useState} from "react";
 import {BookOpenText, ChevronRight} from "@/components/icons";
 import {requestDocument} from "../services/agent";
@@ -93,11 +94,11 @@ export function ThreadDocument({target,title,onOpen,compact=false}) {
     (capture ? "Open saved report" : "Open document")+" · Revision "+revision;
   return <div ref={ref} className="thread-doc" data-compact={compact}>
     {current?.error ? <p>Document unavailable</p> : <>
-      <button type="button" onClick={()=>onOpen(target)}>
+      <RowButton onClick={()=>onOpen(target)}>
         <BookOpenText size={17}/>
         <span>{heading && <strong>{heading}</strong>}<small>{compact ? selectionLabel(target,title || heading) : label}</small></span>
         <ChevronRight size={15}/>
-      </button>
+      </RowButton>
       {view && <div className="thread-preview">{blocks.map(b=><Excerpt key={b.id} block={b} target={target} view={view} compact={compact}/>)}</div>}
     </>}
   </div>;

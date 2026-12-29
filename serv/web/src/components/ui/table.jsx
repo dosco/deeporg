@@ -2,9 +2,9 @@ import * as React from "react";
 
 import { cn } from "@/lib/utils";
 
-const Table = React.forwardRef(({ className, ...props }, ref) => (
-  <div className="relative max-w-full overflow-x-auto">
-    <table ref={ref} className={cn("w-full caption-bottom text-sm tabular-nums", className)} {...props} />
+const Table = React.forwardRef(({ className, containerClassName, ...props }, ref) => (
+  <div className={cn("relative max-w-full overflow-x-auto", containerClassName)}>
+    <table ref={ref} className={cn("ui-table w-full caption-bottom tabular-nums", className)} {...props} />
   </div>
 ));
 Table.displayName = "Table";
@@ -25,12 +25,12 @@ const TableRow = React.forwardRef(({ className, ...props }, ref) => (
 TableRow.displayName = "TableRow";
 
 const TableHead = React.forwardRef(({ className, ...props }, ref) => (
-  <th ref={ref} className={cn("ui-table-heading first:pl-0 last:pr-0", className)} {...props} />
+  <th ref={ref} className={cn("ui-table-heading", className)} {...props} />
 ));
 TableHead.displayName = "TableHead";
 
 const TableCell = React.forwardRef(({ className, ...props }, ref) => (
-  <td ref={ref} className={cn("px-3 py-3 align-middle first:pl-0 last:pr-0", className)} {...props} />
+  <td ref={ref} className={cn("ui-table-cell", className)} {...props} />
 ));
 TableCell.displayName = "TableCell";
 
