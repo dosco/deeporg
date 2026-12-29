@@ -2,6 +2,7 @@ package core
 
 import (
 	"context"
+	"database/sql"
 	"slices"
 	"strconv"
 	"strings"
@@ -169,14 +170,22 @@ func (g *GraphJin) SharedReadCheck(ctx context.Context, publish bool) func([]Aud
 
 // DBTable.Type alone cannot distinguish discovered views from ordinary tables.
 func (db *dbContext) baseRelation(ctx context.Context, t sdata.DBTable) bool {
+	return db.baseRelationIn(ctx, t, nil)
+}
+
+func (db *dbContext) baseRelationIn(ctx context.Context, t sdata.DBTable, tx *sql.Tx) bool {
+	query := db.db.QueryRowContext
+	if tx != nil {
+		query = tx.QueryRowContext
+	}
 	var one int
 	switch db.dbtype {
 	case "sqlite", "sqlite3":
-		return t.SQLSchema() == "main" && db.db.QueryRowContext(ctx, `SELECT 1 FROM pragma_table_list WHERE schema='main' AND name=? AND type='table'`, t.SQLName()).Scan(&one) == nil
+		return t.SQLSchema() == "main" && query(ctx, `SELECT 1 FROM pragma_table_list WHERE schema='main' AND name=? AND type='table'`, t.SQLName()).Scan(&one) == nil
 	case "postgres", "postgresql":
-		return db.db.QueryRowContext(ctx, `SELECT 1 FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON c.relnamespace=n.oid WHERE n.nspname=$1 AND c.relname=$2 AND c.relkind IN ('r','p') AND NOT c.relrowsecurity`, t.SQLSchema(), t.SQLName()).Scan(&one) == nil
+		return query(ctx, `SELECT 1 FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON c.relnamespace=n.oid WHERE n.nspname=$1 AND c.relname=$2 AND c.relkind IN ('r','p') AND NOT c.relrowsecurity`, t.SQLSchema(), t.SQLName()).Scan(&one) == nil
 	case "mysql", "mariadb":
-		return db.db.QueryRowContext(ctx, `SELECT 1 FROM information_schema.tables WHERE table_schema=? AND table_name=? AND table_type='BASE TABLE'`, t.SQLSchema(), t.SQLName()).Scan(&one) == nil
+		return query(ctx, `SELECT 1 FROM information_schema.tables WHERE table_schema=? AND table_name=? AND table_type='BASE TABLE'`, t.SQLSchema(), t.SQLName()).Scan(&one) == nil
 	}
 	return false
 }

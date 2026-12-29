@@ -122,8 +122,11 @@ func markJournaledExecution(ctx context.Context) {
 }
 
 func (s *gstate) plainTableRead(ctx context.Context) bool {
+	return s.tx() == nil && s.baseTableRead(ctx)
+}
+func (s *gstate) baseTableRead(ctx context.Context) bool {
 	qc := s.qcode()
-	if qc == nil || qc.Type != qcode.QTQuery || s.r.operation != qcode.QTQuery || qc.Remotes != 0 || countDatabaseJoins(qc) != 0 || s.tx() != nil || s.gj.abacEnabled || s.gj.conf.SetUserID {
+	if qc == nil || qc.Type != qcode.QTQuery || s.r.operation != qcode.QTQuery || qc.Remotes != 0 || countDatabaseJoins(qc) != 0 || s.gj.abacEnabled || s.gj.conf.SetUserID {
 		return false
 	}
 	// Configured SQL variables can contain arbitrary expressions.
@@ -142,7 +145,7 @@ func (s *gstate) plainTableRead(ctx context.Context) bool {
 	}
 	for _, u := range f.Uses {
 		t, err := db.schema.Find(u.Schema, u.Table)
-		if err != nil || u.Mode != "read" || t.Type != "" || t.Func.Name != "" || strings.HasPrefix(t.Name, "gj_") || !db.baseRelation(ctx, t) {
+		if err != nil || u.Mode != "read" || t.Type != "" || t.Func.Name != "" || strings.HasPrefix(t.Name, "gj_") || !db.baseRelationIn(ctx, t, s.tx()) {
 			return false
 		}
 	}
