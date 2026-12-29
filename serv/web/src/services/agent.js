@@ -350,10 +350,10 @@ export function changeSkillPublication(account, change) {
   });
 }
 
-// The stored kind and profile IDs are shared with older clients.
+// Capability-managed definitions are read-only in the full bot editor.
 export async function listBots(operatorRef) {
   const rows = await listInstructionArtifacts("agent_profile", operatorRef,
-    "goals skill_ids extension_ids knowledge starters checks target_ref catalog_revision bot_scope visibility");
+    "goals skill_ids extension_ids knowledge starters checks target_ref catalog_revision bot_scope visibility read_only");
   return rows.map((row) => ({
     ...row, instructions: row.content || "", goals: row.goals || "", skill_ids: row.skill_ids || [],
     starters: row.starters || [], checks: row.checks || [], knowledge: row.knowledge || "",
@@ -394,15 +394,6 @@ export function profilePublication(account, command) {
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(command),
   } : { account });
-}
-
-export function profileDefault(account, profile) {
-  return fetchJSON("/api/v1/agent/profiles/default", profile === undefined ? { account } : {
-    account,
-    method: "PUT",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ profile }),
-  });
 }
 
 export function profileHomeThread(id) {

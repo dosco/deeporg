@@ -62,7 +62,7 @@ func (st graphLeadStore) RecallMemories(ctx context.Context, query string, limit
 		if botID == "" {
 			return nil, nil
 		}
-		rows, err = st.s.botMemories(ctx, botID)
+		rows, err = st.s.recallBotNotes(ctx, botID)
 	} else {
 		rows, err = st.artifacts(ctx, artifactKindMemory)
 	}

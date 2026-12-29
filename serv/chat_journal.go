@@ -32,6 +32,7 @@ var (
 )
 
 type chatInput struct {
+	BotMemoryVersion          string                    `json:",omitempty"`
 	Document                  *documentChatRequest      `json:",omitempty"`
 	Operating                 *gjagent.OperatingContext `json:",omitempty"`
 	BotID                     string                    `json:",omitempty"`

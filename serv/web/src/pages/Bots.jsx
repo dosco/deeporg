@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { DataErrorState, EmptyState, LoadingState, PageHeader, Panel } from "../components/ui";
-import { deleteProfile, listBots, listSkills, profileDefault, profilePublication } from "../services/agent";
+import { deleteProfile, listBots, listSkills, profilePublication } from "../services/agent";
 import { operatorIdentityKey, useOperatorIdentity } from "../services/identity";
 import SkillPublisher from "./SkillPublisher";
 import LeadExtensions, { useExtensions } from "./LeadExtensions";
@@ -42,7 +42,6 @@ function BotDirectory({ account, identityKey, userId, managed }) {
   const extensions = useExtensions();
   const items = extensions.data?.extensions || [];
   const skillsQuery = useQuery({ queryKey: ["agent-skills", identityKey], queryFn: () => listSkills(userId) });
-  const defaults = useQuery({ queryKey: ["profile-default", identityKey], queryFn: () => profileDefault(account) });
   const management = useQuery({
     queryKey: ["bot-publication", identityKey], queryFn: () => profilePublication(account), enabled: managed, staleTime: 0,
   });
@@ -56,13 +55,14 @@ function BotDirectory({ account, identityKey, userId, managed }) {
     return params.has("new") ? { mode: "new" } : null;
   });
   const active = panel?.bot;
+  const managedDefinition = active?.read_only;
   const live = active?.target_ref && bots.find((row) => row.id === active.target_ref);
   const view = management.data;
   const published = view?.published || [];
   const reviewQueue = view?.recommendations || [];
 
   function refresh() {
-    return Promise.all(["bot-directory", "agent-profiles", "profile-default", "bot-publication"].map((name) =>
+    return Promise.all(["bot-directory", "agent-profiles", "bot-publication", "lead-extensions"].map((name) =>
       client.invalidateQueries({ queryKey: [name, identityKey] }),
     ));
   }
@@ -80,7 +80,6 @@ function BotDirectory({ account, identityKey, userId, managed }) {
   }
 
   const remove = useMutation({ mutationFn: deleteProfile, onSuccess: saved });
-  const setDefault = useMutation({ mutationFn: (id) => profileDefault(account, id), onSuccess: refresh });
   const publication = useMutation({
     mutationFn: ({ action, bot, audiences }) => profilePublication(account, { action, id: bot.id, revision: bot.revision, audiences }),
     onSuccess: saved,
@@ -120,7 +119,7 @@ function BotDirectory({ account, identityKey, userId, managed }) {
   const stale = panel?.mode === "publish" && (staleBase || ![...bots, ...published, ...reviewQueue].some(
     (row) => row.id === active.id && row.revision === active.revision,
   ));
-  const error = setDefault.error || management.error || (!panel && publication.error);
+  const error = management.error || (!panel && publication.error);
   const filters = ["All", "Mine", "Team", "Organization"];
   if (view?.can_publish) filters.push("Review");
 
@@ -128,7 +127,7 @@ function BotDirectory({ account, identityKey, userId, managed }) {
     <div className="grid gap-6">
       <PageHeader title="Bots" description="Choose a specialist for a chat or create one for your work."
         actions={<div className="flex flex-wrap gap-2">
-          <Button variant="outline" onClick={() => open("access", bots.find((bot) => bot.id === defaults.data?.profile))}>Effective access</Button>
+          <Button variant="outline" onClick={() => open("access")}>Effective access</Button>
           <Button variant="outline" onClick={() => open("extensions")}>
             Capabilities
             {!!extensions.data?.reviews?.length && <span className="ml-1 rounded-full bg-muted px-2 py-0.5 text-xs">
@@ -144,17 +143,8 @@ function BotDirectory({ account, identityKey, userId, managed }) {
             {name}{name === "Review" && reviewQueue.length > 0 ? " (" + reviewQueue.length + ")" : ""}
           </Button>)}
         </div>
-        <label className="flex min-w-0 flex-wrap items-center gap-2 text-sm text-muted-foreground">
-          Default for new chats
-          <select aria-label="Default bot" className="max-w-56 truncate rounded-lg border border-border bg-background p-2 text-foreground"
-            disabled={!botsQuery.isSuccess || !defaults.isSuccess || setDefault.isPending}
-            value={defaults.data?.profile || ""} onChange={(event) => setDefault.mutate(event.target.value)}>
-            <option value="">No bot</option>
-            {bots.filter((bot) => !bot.target_ref).map((bot) => <option key={bot.id} value={bot.id}>{bot.name}</option>)}
-          </select>
-        </label>
+        <p className="text-sm text-muted-foreground">New chats start with your primary bot unless you choose a specialist.</p>
       </div>
-      {defaults.error && <DataErrorState error={defaults.error} unavailableMessage="Couldn't load your default bot." />}
       {error && <p role="alert" className="text-sm text-destructive">{error.message}</p>}
       {filter === "Review" && view?.can_publish ? <>
         <Panel title="Recommended bots">
@@ -196,7 +186,7 @@ function BotDirectory({ account, identityKey, userId, managed }) {
                   <div className="min-w-0">
                     <h2 className="truncate font-semibold">{bot.name}</h2>
                     <p className="text-xs text-muted-foreground">
-                      {audience(bot)}{bot.mine ? " · Yours" : ""}{bot.id === defaults.data?.profile ? " · Default" : ""}
+                      {audience(bot)}{bot.mine ? " · Yours" : ""}
                       {bot.status === "recommended" ? " · Awaiting review" : bot.status === "declined" ? " · Declined" : ""}
                     </p>
                   </div>
@@ -221,7 +211,11 @@ function BotDirectory({ account, identityKey, userId, managed }) {
           </SheetHeader>
           {panel.mode === "access" && <BotAccess account={account} identityKey={identityKey} bots={bots}
             initialBot={active?.id} onManage={() => open("extensions")} />}
-          {panel.mode === "extensions" && <LeadExtensions bots={bots} />}
+          {panel.mode === "extensions" && <LeadExtensions bots={bots} onReviewBot={view?.can_publish ? (item) => {
+            const bot = reviewQueue.find((row) => row.id === item.id && String(row.revision) === item.version);
+            if (bot) publish({ ...bot, status: "recommended" });
+            else { setPanel(null); setFilter("Review"); void refresh(); }
+          } : null} />}
           {titles[panel.mode] && <BotBuilder extensions={items} key={panel.mode} bot={active} mode={panel.mode} correction={panel.correction}
             skillsQuery={skillsQuery} onCancel={close} onSaved={saved} />}
           {panel.mode === "publish" && (
@@ -237,17 +231,17 @@ function BotDirectory({ account, identityKey, userId, managed }) {
             <div className="flex flex-wrap gap-2">
               {!active.target_ref && <ChatLink bot={active} />}
               {!active.target_ref && <Button size="sm" variant="outline" onClick={() => open("access", active)}>Effective access</Button>}
-              {active.mine && <Button size="sm" variant="outline" onClick={() => open("edit", active)}>Edit</Button>}
+              {active.mine && !managedDefinition && <Button size="sm" variant="outline" onClick={() => open("edit", active)}>Edit</Button>}
               <Button size="sm" variant="outline" onClick={() => open("copy", active)}>Duplicate</Button>
-              {sharingButton(active)}
+              {managedDefinition ? <Button size="sm" variant="outline" onClick={() => open("extensions")}>Manage in Capabilities</Button> : sharingButton(active)}
             </div>
             {publication.error && <p role="alert">{publication.error.message}</p>}
             {staleBase && <p role="alert">The published bot has changed. Start a fresh draft from the latest version before submitting another update.</p>}
             <BotDefinition extensions={items} bot={active} skills={skills} />
             <BotTests account={account} bot={active} live={live} />
             {!active.target_ref && <BotMemory bot={active} account={account} identityKey={identityKey}
-              onSuggest={managed && active.scope === "team" ? (note) => open("suggest", active, note) : null} />}
-            {active.mine && <div className="border-t border-border pt-3">
+              onSuggest={!managedDefinition && managed && active.scope === "team" ? (note) => open("suggest", active, note) : null} />}
+            {active.mine && !managedDefinition && <div className="border-t border-border pt-3">
               <Button variant="ghost" className="text-destructive" size="sm" disabled={remove.isPending} onClick={() => {
                 if (window.confirm("Delete " + active.name + (active.target_ref ? " draft?" : "?"))) remove.mutate(active.id);
               }}>{active.target_ref ? "Delete draft" : "Delete bot"}</Button>

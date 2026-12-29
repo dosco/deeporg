@@ -1,4 +1,4 @@
-const typeNames = { skill: "Skill", mcp: "MCP connector", instruction: "Instructions", knowledge: "Knowledge", builtin: "Built-in tool" };
+const typeNames = { bot: "Bot", skill: "Skill", mcp: "MCP connector", instruction: "Instructions", knowledge: "Knowledge", builtin: "Built-in tool" };
 export function kindName(item) { return typeNames[item.kind] || "Capability"; }
 export function capabilityTitle(item) {
   return item.kind === "builtin" ? ({ remember: "Save memories", follow_up: "Schedule follow-ups" }[item.name] || item.name) : item.name;
@@ -17,7 +17,8 @@ export const restrictions = {
   tools_blocked: "The selected tools are blocked by admin policy.",
 };
 
-export const targets = { default: "Default lead only", custom: "All custom bots", selected: "Selected custom bots", all: "Default lead and all custom bots" };
+export const targets = { default: "Primary bot only", custom: "All custom bots", selected: "Selected custom bots", all: "Primary bot and all custom bots" };
+export const botTargets = { required: "Required", default: "Added by default", available: "Available to add" };
 export const scopes = { installation: "Installation", account: "Account", personal: "Personal" };
 export const owners = { personal: "Each user", account: "Account admin", installation: "Setup admin" };
 export const managers = { personal: "You", account: "Account admin", installation: "Setup admin" };
@@ -51,6 +52,7 @@ export function availability(item, setup) {
   if (item.blocked === "builtin_unavailable") return ["Unavailable", "warning"];
   if (item.blocked) return [item.blocked.startsWith("suspended") ? "Suspended" : "Blocked by setup", "warning"];
   if (item.restricted) return ["Manage only", "warning"];
+  if (item.kind === "bot") return [setup ? botTargets[item.target] : item.assigned ? "In my bots" : "Available to add", "success"];
   if (item.kind !== "mcp") return [item.target === "selected" ? "Available to select" : "Available", "success"];
   if (setup && item.connection_locked) return [item.credential_scope === "account" ? "Per account" : "Per user", "info"];
   if (item.health && !["healthy", "unchecked"].includes(item.health.status)) return [healthLabels[item.health.status], "warning"];

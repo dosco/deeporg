@@ -23,6 +23,8 @@ type capabilityKind struct {
 }
 
 var capabilityKinds = []capabilityKind{
+	// Bots are selected by the caller. Never attach one as a tool or guidance.
+	{"bot", "Bot", false, nil, validateBotCapability},
 	{"instruction", "Instructions", false, (*leadCapabilities).guidance, validateGuidance},
 	{"knowledge", "Knowledge", false, (*leadCapabilities).guidance, validateGuidance},
 	{"builtin", "Built-in tool", false, (*leadCapabilities).builtin, validateBuiltin},
@@ -53,6 +55,7 @@ type capabilityRule struct {
 	Suspended    bool     `json:"suspended,omitempty"`
 	Limited      bool     `json:"limited,omitempty"`
 	Allowed      []string `json:"allowed,omitempty"`
+	Distribution string   `json:"distribution,omitempty"`
 	PersonalMode string   `json:"personal_mode,omitempty"`
 }
 type capabilityRestrictions struct {
@@ -198,7 +201,11 @@ func (st extensionStore) putRule(ctx context.Context, tx *sql.Tx, id string, rul
 	}
 	prior := rule.Version
 	rule.Version = ""
-	raw, err := json.Marshal(rule)
+	return st.putScopedRule(ctx, tx, scope, id, prior, rule)
+}
+
+func (st extensionStore) putScopedRule(ctx context.Context, tx *sql.Tx, scope, id, prior string, settings any) error {
+	raw, err := json.Marshal(settings)
 	if err != nil {
 		return err
 	}

@@ -29,17 +29,21 @@ Yes. Suppose you picked Dash for this chat and now you want to check a charge. S
 
 Penny answers that question. Your next message goes back to Dash.
 
-You can set a personal default for new chats in each account. Choose **No bot** to use the regular agent. That’s also what you get if you haven’t picked a bot or set a default.
+New chats start with your primary bot unless you choose a specialist. You can change the bot for one conversation. Your next new chat still starts with your primary bot.
+
+Open **Bots → Capabilities** to find specialists your organization offers. Your admin can add a bot to everyone’s list or let people add it themselves. A required bot stays on your list. You choose when to use it.
 
 {{< endband >}}
 
 {{< band label="Sharing" title="Who can use my bot?" >}}
 
-A new bot is private. To share it in a managed account, review the draft for private details and recommend it to an admin. The admin approves that version for specific accounts or for people with selected access labels. Everyone in that audience must already have access to the pinned skills.
+A bot you create with **New bot** starts private. To share it in a managed account, review the draft for private details and recommend it to an admin. The admin approves that version for specific accounts or for people with selected access labels. Everyone in that audience must already have access to the pinned skills.
 
 **Each person uses their own data access.** If you share Dash with a teammate, Dash can only look up orders that teammate can see.
 
-When memory is on, you can save a private note asking Dash to use your time zone. Only your chats with Dash in that account use the note.
+When memory is on, Dash starts with its own private notes for you. Other people who use Dash have their own notes.
+
+Open **Bots → Details** to let Dash read selected personal memories, such as your time zone, or all your personal memories. Dash saves new notes for itself. Its routines can use those notes. Only ordinary web chats can use the personal memories you share. You can also turn memory off for Dash without deleting your notes.
 
 {{< endband >}}
 

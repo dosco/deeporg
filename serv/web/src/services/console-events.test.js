@@ -77,5 +77,5 @@ it("refreshes extension settings and pending recommendations from one scoped hin
   const { client, send } = start();
   send("invalidate", ["extensions", "extensions"]);
   await vi.advanceTimersByTimeAsync(100);
-  expect(client.invalidateQueries.mock.calls).toEqual([[{ queryKey: ["lead-extensions"], coalesce: true }]]);
+  expect(client.invalidateQueries.mock.calls).toEqual(["lead-extensions", "agent-profiles", "bot-directory", "bot-memory", "bot-publication"].map((name) => [{ queryKey: [name], coalesce: true }]));
 });

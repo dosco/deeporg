@@ -11,7 +11,7 @@ const topics = {
   watches: [["mission", "watches"], "mrr-walkthrough", "routine-team-delivery", "inbox-routine-report"],
   artifacts: [["mission", "annotations"], "agent-memories", "agent-skills", "skill-management", "personal-metrics", "agent-feedback", "agent-profiles", "bot-directory", "lead-extensions", "catalog-explorer"],
   runs: ["thread-run-audit", "agent-threads", "agent-status"],
-  extensions: ["lead-extensions"],
+  extensions: ["lead-extensions", "agent-profiles", "bot-directory", "bot-memory", "bot-publication"],
   invites: ["account-invites", "account-access-history"],
 };
 

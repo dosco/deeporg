@@ -155,7 +155,7 @@ func (h artifactControlPlane) upsertAgentProfile(ctx context.Context, root core.
 			tier = annotationTierObserved
 		}
 	} else if source := stringInput(root.Input, "target_ref", ""); source != "" {
-		live, err := s.visibleProfileRow(ctx, source)
+		live, err := s.visibleProfileArtifact(ctx, source)
 		if err != nil || live == nil || s.workspaceDirectory == nil || !s.workspaceRowAllowed(ctx, live) ||
 			stringMapValue(live, "tier") != annotationTierApproved || profileRunsAs(live) != "" {
 			return nil, errProfileNotFound
@@ -237,8 +237,8 @@ func (s *graphjinService) enforceProfileLimit(ctx context.Context, ownerID strin
 	return nil
 }
 
-// visibleProfileRow returns one profile the caller may use, or nil.
-func (s *graphjinService) visibleProfileRow(ctx context.Context, id string) (map[string]any, error) {
+// visibleProfileArtifact checks ownership and publication before capability policy.
+func (s *graphjinService) visibleProfileArtifact(ctx context.Context, id string) (map[string]any, error) {
 	id = strings.TrimSpace(id)
 	ownerID, ok := artifactUserID(ctx)
 	if id == "" || !ok || !s.nativeSystemRootAccess(ctx, artifactsRootTable, systemActionRead) || !core.SourceAccessStillCurrent(ctx) {
@@ -397,10 +397,6 @@ func (s1 *HttpService) apiV1AgentProfiles() http.Handler {
 		}
 		if strings.TrimSuffix(r.URL.Path, "/") == routeAgentProfiles+"/extensions" {
 			s.serveExtensions(ctx, w, r, connectorHTTP)
-			return
-		}
-		if strings.TrimSuffix(r.URL.Path, "/") == routeAgentProfiles+"/default" {
-			s.serveProfileDefault(ctx, w, r)
 			return
 		}
 		id, action, _ := strings.Cut(strings.Trim(strings.TrimPrefix(r.URL.Path, routeAgentProfiles), "/"), "/")

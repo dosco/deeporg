@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -299,7 +300,11 @@ func TestLeadConnectorGrantAndAx(t *testing.T) {
 				return extensionView{}
 			}
 			var dir extensionDirectory
-			if json.Unmarshal(w.Body.Bytes(), &dir) != nil || len(dir.Extensions) != 1 {
+			if json.Unmarshal(w.Body.Bytes(), &dir) != nil {
+				t.Fatal(w.Body)
+			}
+			dir.Extensions = slices.DeleteFunc(dir.Extensions, func(v extensionView) bool { return v.Kind != "mcp" })
+			if len(dir.Extensions) != 1 {
 				t.Fatal(w.Body)
 			}
 			return dir.Extensions[0]

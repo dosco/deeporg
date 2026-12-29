@@ -48,6 +48,7 @@ type agentRequestDoc struct {
 
 // Each schema name a reflected Go type gets in components.schemas.
 var agentOpenAPITypeNames = map[reflect.Type]string{
+	reflect.TypeOf(botConfig{}):             "AgentBotConfig",
 	reflect.TypeOf(extensionDefinition{}):   "AgentCapabilityTemplate",
 	reflect.TypeOf(capabilityKind{}):        "AgentCapabilityKind",
 	reflect.TypeOf(capabilityRule{}):        "AgentCapabilityRule",
@@ -257,7 +258,6 @@ func agentOpenAPIPaths() map[string]any {
 	}
 	text := func(description string) map[string]any { return prop("string", description) }
 	botID := []any{pathParam("profile_id", "The agent_profile artifact ID.")}
-	preference := objectOf(map[string]any{"profile": text("The bot ID or an empty string for no bot.")}, "profile")
 	revision := prop("integer", "Exact revision being reviewed.")
 	shareThread := map[string]any{"name": "thread", "in": "query", "required": true, "schema": prop("string", "The thread ID.")}
 	shareMode := map[string]any{"enum": []string{"prefix", "summary", "full"}}
@@ -423,18 +423,6 @@ func agentOpenAPIPaths() map[string]any {
 				},
 			},
 		},
-		routeAgentProfiles + "/default": map[string]any{
-			"x-graphjin-feature": "profiles",
-			"get": map[string]any{
-				"operationId": "getDefaultBot", "tags": agentTag, "summary": "Read your default bot for this account",
-				"responses": map[string]any{"200": jsonResponse("Default for new chats.", preference)},
-			},
-			"put": map[string]any{
-				"operationId": "setDefaultBot", "tags": agentTag, "summary": "Set or clear the bot for new chats",
-				"requestBody": body(preference),
-				"responses":   map[string]any{"204": map[string]any{"description": "Preference saved."}, "404": jsonResponse("The bot is unavailable.", errorBody())},
-			},
-		},
 		routeAgentProfiles + "/publication": map[string]any{
 			"x-graphjin-feature": "profiles",
 			"get": map[string]any{
@@ -457,7 +445,7 @@ func agentOpenAPIPaths() map[string]any {
 		routeAgentProfiles + "/{profile_id}/access": map[string]any{
 			"x-graphjin-feature": "profiles",
 			"get": map[string]any{
-				"operationId": "getBotAccess", "tags": agentTag, "summary": "Preview your skills and connections in a web chat. Use default for the lead without a bot.", "parameters": botID,
+				"operationId": "getBotAccess", "tags": agentTag, "summary": "Preview your skills and connections in a web chat. Use default for the primary bot.", "parameters": botID,
 				"responses": map[string]any{
 					"200": jsonResponse("Effective access for the current member.", ref("AgentEffectiveAccess")),
 					"403": jsonResponse("Access unavailable.", errorBody()),
@@ -470,15 +458,16 @@ func agentOpenAPIPaths() map[string]any {
 		routeAgentProfiles + "/{profile_id}/memory": map[string]any{
 			"x-graphjin-feature": "profiles",
 			"get": map[string]any{
-				"operationId": "listBotMemories", "tags": agentTag, "summary": "List your private notes for a bot", "parameters": botID,
+				"operationId": "listBotMemories", "tags": agentTag, "summary": "List your private notes for a bot", "parameters": append(botID, map[string]any{"name": "choices", "in": "query", "schema": text("Set to 1 to include personal notes available for selection.")}),
 				"responses": map[string]any{"200": jsonResponse("Your notes.", objectOf(map[string]any{
 					"enabled": prop("boolean", "Whether memory is enabled."), "can_suggest": prop("boolean", "Whether a note can be proposed as bot knowledge."),
+					"mode": text("off, private, selected or personal."), "selected": map[string]any{"type": []string{"array", "null"}, "items": text("Revision-bound selection key.")}, "choices": map[string]any{"type": []string{"array", "null"}, "items": prop("object", "Personal note with selection key.")},
 					"memories": arrayOf(objectOf(map[string]any{"id": text("Note ID."), "content": text("Note."), "updated_at": text("RFC 3339.")})),
 				}, "enabled"))},
 			},
 			"post": map[string]any{
-				"operationId": "updateBotMemory", "tags": agentTag, "summary": "Remember or forget a private note", "parameters": botID,
-				"requestBody": body(objectOf(map[string]any{"content": text("New note."), "forget": text("ID of a note to remove.")})),
+				"operationId": "updateBotMemory", "tags": agentTag, "summary": "Save or forget a note, or set personal memory access for this bot", "parameters": botID,
+				"requestBody": body(objectOf(map[string]any{"mode": map[string]any{"type": "string", "enum": []string{"private", "off", "selected", "personal"}}, "selected": arrayOf(text("Personal note selection key.")), "content": text("New note."), "forget": text("ID of a note to remove.")})),
 				"responses":   map[string]any{"204": map[string]any{"description": "Memory updated."}},
 			},
 		},

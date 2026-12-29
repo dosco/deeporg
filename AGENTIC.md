@@ -340,10 +340,15 @@ from the graph as the caller:
 - The run records the memories and skills it used (`gj_thread_run.used_skills`,
   `used_memories`, and the response's `skills` and `memories`).
 
+Every membership has a fixed primary bot. Select a specialist for a thread or
+mention one for a turn. A specialist starts with private notes per membership,
+bot and label. Its user can turn memory off or share selected or all personal
+memories for reading in chat. New notes stay with that specialist.
+
 The console manages library skills, memories and agent profiles through
 `gj_artifacts`. Conversations use `gj_thread`, `gj_thread_message` and
 `gj_thread_run`. [Bot capabilities](docs/LEAD-EXTENSIONS.md) let setup admins,
-account admins and individual members choose which bots receive skills,
+account admins and individual members distribute specialists and choose which bots receive skills,
 instructions, reference material, built-in tools and MCP connectors. Members can recommend a definition for account approval.
 Account admins can limit access by label. Each user connects by default.
 A definition can instead require an account or setup admin to supply a

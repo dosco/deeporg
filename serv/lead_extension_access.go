@@ -103,6 +103,9 @@ func (s *graphjinService) serveEffectiveAccess(ctx context.Context, w http.Respo
 	label := workspaceScope(ctx).label
 	seen := map[string]bool{}
 	for _, v := range defs {
+		if v.Kind == "bot" {
+			continue
+		}
 		if !v.allows(label) && !slices.Contains(editable, v.Scope) {
 			continue
 		}

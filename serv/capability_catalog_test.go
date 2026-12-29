@@ -35,7 +35,7 @@ func TestCapabilityCatalogAndGuidance(t *testing.T) {
 	w := httptest.NewRecorder()
 	s.serveExtensions(user, w, httptest.NewRequest("GET", routeAgentProfiles+"/extensions", nil), connectorHTTP)
 	var d extensionDirectory
-	if json.Unmarshal(w.Body.Bytes(), &d) != nil || len(d.Kinds) != 5 || len(d.Catalog) < 8 || len(d.Extensions) != 0 {
+	if json.Unmarshal(w.Body.Bytes(), &d) != nil || len(d.Kinds) != 6 || len(d.Catalog) < 8 || len(d.Extensions) != 0 {
 		t.Fatal("missing catalog", w.Body)
 	}
 	for _, item := range d.Catalog {
