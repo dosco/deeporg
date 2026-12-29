@@ -399,6 +399,10 @@ func (s1 *HttpService) apiV1AgentProfiles() http.Handler {
 			return
 		}
 		id, action, _ := strings.Cut(strings.Trim(strings.TrimPrefix(r.URL.Path, routeAgentProfiles), "/"), "/")
+		if id != "" && action == "access" && r.Method == http.MethodGet {
+			s.serveEffectiveAccess(ctx, w, r, id)
+			return
+		}
 		if id != "" && (action == "memory" || action == "test" || action == "draft") {
 			s.serveBotAction(ctx, w, r, id, action)
 			return

@@ -15,9 +15,6 @@ export function BotDefinition({ bot, skills, extensions = [], publishing = false
       const item = extensions.find((entry) => entry.id === id && entry.target === "selected" && !entry.restricted && !entry.inactive);
       return item ? item.name + " · " + botExtensionSummary(item) : "Unavailable extension";
     }).join("\n")],
-    ["Included automatically for you", !publishing && extensions
-      .filter((item) => ["all", "custom"].includes(item.target) && !item.restricted && !item.inactive)
-      .map((item) => item.name + " · " + botExtensionSummary(item)).join("\n")],
     ["Conversation starters", bot.starters?.join("\n")],
   ];
   return (

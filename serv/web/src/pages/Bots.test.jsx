@@ -41,6 +41,14 @@ function directory({ bots = [team], route = "/user/bots", review = false, shared
         ? [{ id: "skill:sales", name: "Sales totals", tier: "approved" }] : bots } });
     }
     if (options.body) requests.push(payload);
+    if (url.endsWith("/access")) {
+      const lead = url.endsWith("/default/access");
+      return Response.json({ items: [
+        { kind: "mcp", scope: "account", credential_scope: "account", audience: "labels", name: "Docs", target: "selected", ...(lead ? { reason: "custom_only" } : { tool_count: 2 }) },
+        { kind: "skill", scope: "installation", name: "Handbook", target: "all" },
+        ...(lead ? [] : [{ reason: "missing_pin" }]),
+      ] });
+    }
     if (url.endsWith("/extensions")) return Response.json({
       label_options: review ? { access_revision: "42", labels: [{ id: "ops", name: "Operations" }] } : undefined,
       editable: review ? ["personal", "account"] : ["personal"],
@@ -217,4 +225,24 @@ it("shows shared connector readiness without credential controls", async () => {
   await user.click(card.getByText("View details"));
   expect(screen.queryByText("Sign in with OAuth")).toBeNull();
   expect(screen.queryByText("Disconnect")).toBeNull();
+});
+
+it("explains access for the selected bot and switches to the default lead without editing either", async () => {
+  const { user, requests } = directory();
+  await user.click(await screen.findByRole("button", { name: "Details" }));
+  const dialog = within(await screen.findByRole("dialog"));
+  await user.click(dialog.getByRole("button", { name: "Effective access" }));
+  expect(await dialog.findByText("Available (2)")).toBeInTheDocument();
+  expect(dialog.getByText(/Limited by access label/)).toBeInTheDocument();
+  expect(dialog.getByText("Account admin · Shared in this account · 2 tools")).toBeInTheDocument();
+  expect(dialog.getByText("Skill · Installation · Default lead and all custom bots")).toBeInTheDocument();
+  expect(dialog.getByText("Unavailable selection")).toBeInTheDocument();
+  const select = dialog.getByRole("combobox", { name: "Preview access for" });
+  expect(select).toHaveValue(team.id);
+  await user.selectOptions(select, "default");
+  expect(await dialog.findByText("Choose a custom bot to use this.")).toBeInTheDocument();
+  expect(dialog.queryByText(/2 tools|Unavailable selection/)).toBeNull();
+  await user.click(dialog.getByRole("button", { name: "Manage skills and connectors" }));
+  expect(await dialog.findByRole("button", { name: "Library (2)" })).toBeInTheDocument();
+  expect(requests).toEqual([]);
 });

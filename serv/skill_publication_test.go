@@ -143,29 +143,38 @@ func TestWorkspaceSkillPublication(t *testing.T) {
 	if err := h.Attach(mux); err != nil {
 		t.Fatal(err)
 	}
-	post := func(subject, accountID, endpoint, method string, payload any, want int) *httptest.ResponseRecorder {
-		t.Helper()
-		body, _ := json.Marshal(payload)
-		requestCtx, cancel := context.WithCancel(ctx)
-		defer cancel()
-		path := routeAccounts + "/" + accountID + "/" + endpoint
-		if endpoint == setupExtensions {
-			path = setupExtensions
+	postFor := func(t *testing.T) func(string, string, string, string, any, int) *httptest.ResponseRecorder {
+		return func(subject, accountID, endpoint, method string, payload any, want int) *httptest.ResponseRecorder {
+			t.Helper()
+			body, _ := json.Marshal(payload)
+			requestCtx, cancel := context.WithCancel(ctx)
+			defer cancel()
+			path := routeAccounts + "/" + accountID + "/" + endpoint
+			if endpoint == setupExtensions {
+				path = setupExtensions
+			}
+			req := httptest.NewRequest(method, path, strings.NewReader(string(body))).WithContext(requestCtx)
+			token, err := jwt.NewWithClaims(jwt.SigningMethodHS256, claims(subject)).SignedString([]byte(accountsTestSecret))
+			if err != nil {
+				t.Fatal(err)
+			}
+			req.Header.Set("Authorization", "Bearer "+token)
+			if endpoint == "agent/profiles/extensions" || endpoint == setupExtensions {
+				req.Header.Set("X-Forwarded-Proto", "https")
+			}
+			req.Header.Set("Content-Type", "application/json")
+			w := httptest.NewRecorder()
+			mux.ServeHTTP(w, req)
+			if w.Code != want {
+				t.Fatalf("%s %s %s: status %d, want %d: %s", method, subject, endpoint, w.Code, want, w.Body)
+			}
+			return w
 		}
-		req := httptest.NewRequest(method, path, strings.NewReader(string(body))).WithContext(requestCtx)
-		token, err := jwt.NewWithClaims(jwt.SigningMethodHS256, claims(subject)).SignedString([]byte(accountsTestSecret))
-		if err != nil {
-			t.Fatal(err)
-		}
-		req.Header.Set("Authorization", "Bearer "+token)
-		req.Header.Set("Content-Type", "application/json")
-		w := httptest.NewRecorder()
-		mux.ServeHTTP(w, req)
-		if w.Code != want {
-			t.Fatalf("%s %s %s: status %d, want %d: %s", method, subject, endpoint, w.Code, want, w.Body)
-		}
-		return w
 	}
+	post := postFor(t)
+	t.Run("OAuth connector in a labeled web chat", func(t *testing.T) {
+		simulateLeadConnector(t, s, labeledScope, grant(labeled).account(), financeGrant.account(), policy.Version, postFor(t))
+	})
 	t.Run("setup extensions require an installation admin", func(t *testing.T) {
 		cmd := extensionCommand{Action: "create", Scope: "installation", extensionDefinition: extensionDefinition{
 			Kind: "skill", Target: "default", Name: "Global guide", Description: "Ticket triage", Content: "Read the ticket.",

@@ -1,6 +1,39 @@
 {
   "components": {
     "schemas": {
+      "AgentAccessItem": {
+        "additionalProperties": false,
+        "properties": {
+          "audience": {
+            "type": "string"
+          },
+          "auth": {
+            "type": "string"
+          },
+          "credential_scope": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "scope": {
+            "type": "string"
+          },
+          "target": {
+            "type": "string"
+          },
+          "tool_count": {
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
       "AgentActionEvent": {
         "additionalProperties": false,
         "description": "ActionEvent describes one completed (or rejected) tool call inside a run.",
@@ -926,6 +959,18 @@
           },
           "snapshot": {
             "$ref": "#/components/schemas/AgentdocumentSnapshot"
+          }
+        },
+        "type": "object"
+      },
+      "AgentEffectiveAccess": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/AgentAccessItem"
+            },
+            "type": "array"
           }
         },
         "type": "object"
@@ -4645,6 +4690,115 @@
           }
         },
         "summary": "Submit or review the specified bot revision",
+        "tags": [
+          "agent"
+        ]
+      },
+      "x-graphjin-feature": "profiles"
+    },
+    "/api/v1/agent/profiles/{profile_id}/access": {
+      "get": {
+        "operationId": "getBotAccess",
+        "parameters": [
+          {
+            "description": "The agent_profile artifact ID.",
+            "in": "path",
+            "name": "profile_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentEffectiveAccess"
+                }
+              }
+            },
+            "description": "Effective access for the current member."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "error": {
+                      "description": "What went wrong.",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Access unavailable."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "error": {
+                      "description": "What went wrong.",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Bot unavailable."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "error": {
+                      "description": "What went wrong.",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Pinned skill unavailable."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "error": {
+                      "description": "What went wrong.",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Could not load access settings."
+          }
+        },
+        "summary": "Preview your skills and connections in a web chat. Use default for the lead without a bot.",
         "tags": [
           "agent"
         ]

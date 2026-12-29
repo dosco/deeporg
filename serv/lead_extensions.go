@@ -82,7 +82,7 @@ func (r leadRunner) attachExtensions(ctx context.Context, lead *gjagent.Lead, re
 		req.Profile = &cp
 		pins = cp.ExtensionIDs
 	}
-	skills := extensionSkills{LeadStore: lead.Store, reserved: map[string]bool{}}
+	skills := extensionSkills{LeadStore: lead.Store, reserved: reservedSkillNames(defs)}
 	var pinned []gjagent.SkillDoc
 	var connectors []extensionView
 	var versions []string
@@ -90,10 +90,7 @@ func (r leadRunner) attachExtensions(ctx context.Context, lead *gjagent.Lead, re
 		if v.Kind == "skill" {
 			versions = append(versions, v.ID, v.Version)
 		}
-		if v.Kind == "skill" && v.Scope != "personal" {
-			skills.reserved[v.key()] = true
-		}
-		if !v.allows(workspaceScope(ctx).label) || !v.applies(req.Profile != nil, pins) {
+		if v.exclusion(workspaceScope(ctx).label, req.Profile != nil, pins) != "" {
 			continue
 		}
 		switch v.Kind {
