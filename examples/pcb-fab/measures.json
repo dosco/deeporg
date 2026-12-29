@@ -1,0 +1,10 @@
+[
+  {
+    "database": "mes",
+    "schema": "public",
+    "table": "fab_orders",
+    "column": "panel_qty",
+    "unit": "panels",
+    "scale": 0
+  }
+]

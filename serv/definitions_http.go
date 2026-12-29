@@ -70,6 +70,9 @@ func (r definitionRecord) actions(ctx context.Context) []string {
 }
 
 func (s *graphjinService) definitionView(ctx context.Context, cardID string, b definitionBook, snap *core.CatalogSnapshot) definitionView {
+	return s.definitionList(ctx, cardID, b, snap, false)
+}
+func (s *graphjinService) definitionList(ctx context.Context, cardID string, b definitionBook, snap *core.CatalogSnapshot, community bool) definitionView {
 	v := definitionView{AccessRevision: workspaceScope(ctx).version, Revision: b.Revision, Teams: s.definitionTeams(ctx), Items: []definitionItem{}}
 	if t, err := activeLabel(ctx); err == nil {
 		v.Label = t.label.Name
@@ -79,7 +82,7 @@ func (s *graphjinService) definitionView(ctx context.Context, cardID string, b d
 	for _, entries := range []map[string]definitionRecord{b.Published, b.Pending} {
 		for _, key := range sortedDefinitionNames(entries) {
 			r := entries[key]
-			if cardID != "" && r.Entry.CardID != cardID {
+			if (r.Entry.CardID == "") != community || cardID != "" && r.Entry.CardID != cardID {
 				continue
 			}
 			actions := r.actions(ctx)
@@ -207,8 +210,11 @@ func (s *graphjinService) definitionContributorCurrent(ctx context.Context, r de
 	}
 	who := s.ownerContext(ctx, owner, "user", workAccountID(ctx))
 	rights, member := workspaceTeamMembership(who, r.Team)
-	if who.Err() != nil || !member || review && !rights.Review || workspaceScope(who).label != workspaceScope(ctx).label || !core.SourceAccessStillCurrent(who) || !s.canReadDefinitions(who) {
+	if who.Err() != nil || !member || review && !rights.Review || workspaceScope(who).label != workspaceScope(ctx).label || !core.SourceAccessStillCurrent(who) || !s.canReadCommunity(who) {
 		return false
+	}
+	if r.Entry.CardID == "" {
+		return s.bindDefinition(who, nil, &r) == nil
 	}
 	return s.bindDefinition(who, s.metricCatalog(who), &r) == nil
 }
@@ -224,7 +230,8 @@ func (h *HttpService) definitionsHTTP(ah auth.HandlerFunc) http.Handler {
 			workspaceError(w, 403, "definitions unavailable")
 			return
 		}
-		if !s.canReadDefinitions(ctx) || t.key == "" {
+		community := r.URL.Query().Get("community") == "1"
+		if !s.canReadCommunity(ctx) || !community && !s.canReadDefinitions(ctx) || t.key == "" {
 			if r.Method == http.MethodGet {
 				writeJSONStatus(w, 200, definitionView{Items: []definitionItem{}, Teams: map[string]string{}})
 				return
@@ -233,8 +240,16 @@ func (h *HttpService) definitionsHTTP(ah auth.HandlerFunc) http.Handler {
 			return
 		}
 		id := strings.TrimSpace(r.URL.Query().Get("card_id"))
-		snap := s.metricCatalog(ctx)
-		if _, ok := s.definitionCard(ctx, snap, id); !ok && (id != "" || r.Method != http.MethodGet) {
+		var snap *core.CatalogSnapshot
+		if community {
+			if id != "" || r.URL.Query().Has("quality") {
+				workspaceError(w, 400, "choose one knowledge scope")
+				return
+			}
+		} else {
+			snap = s.metricCatalog(ctx)
+		}
+		if _, ok := s.definitionCard(ctx, snap, id); !community && !ok && (id != "" || r.Method != http.MethodGet) {
 			workspaceError(w, 404, "catalog item unavailable")
 			return
 		}
@@ -256,6 +271,10 @@ func (h *HttpService) definitionsHTTP(ah auth.HandlerFunc) http.Handler {
 				return
 			}
 			if cmd.Action == "suggest" {
+				if community {
+					workspaceError(w, 400, "use guided setup to draft community knowledge")
+					return
+				}
 				extendDeadlineForAgent(w, s.conf())
 				draft, err = s.suggestDefinition(ctx, snap, id, b, cmd)
 			} else {
@@ -286,7 +305,7 @@ func (h *HttpService) definitionsHTTP(ah auth.HandlerFunc) http.Handler {
 			workspaceError(w, 405, "use GET or POST")
 			return
 		}
-		v := s.definitionView(ctx, id, b, snap)
+		v := s.definitionList(ctx, id, b, snap, community)
 		v.Preview = preview
 		v.Suggestion = draft
 		v.CanSuggest = id != "" && s.canDraftDefinition(ctx)

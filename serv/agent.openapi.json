@@ -302,6 +302,9 @@
           "card_id": {
             "type": "string"
           },
+          "category": {
+            "type": "string"
+          },
           "formula": {
             "type": "string"
           },
@@ -1663,6 +1666,39 @@
           },
           "text": {
             "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "AgentGuideInput": {
+        "additionalProperties": false,
+        "properties": {
+          "basis": {
+            "type": "string"
+          },
+          "notes": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "AgentGuideView": {
+        "additionalProperties": false,
+        "properties": {
+          "access_revision": {
+            "type": "string"
+          },
+          "available": {
+            "type": "boolean"
+          },
+          "basis": {
+            "type": "string"
+          },
+          "draft": {
+            "$ref": "#/components/schemas/AgentguideDraft"
+          },
+          "preview": {
+            "$ref": "#/components/schemas/AgentguidePreview"
           }
         },
         "type": "object"
@@ -3559,6 +3595,81 @@
         },
         "type": "object"
       },
+      "AgentguideDraft": {
+        "additionalProperties": false,
+        "properties": {
+          "entry": {
+            "$ref": "#/components/schemas/AgentBusinessDefinition"
+          },
+          "profile": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "questions": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "AgentguidePreview": {
+        "additionalProperties": false,
+        "properties": {
+          "calendar": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "documents": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "label": {
+            "type": "string"
+          },
+          "measures": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "profile": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "queries": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "reporting_zone": {
+            "type": "string"
+          },
+          "tables": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "terms": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
       "AgentlegacyItem": {
         "additionalProperties": false,
         "properties": {
@@ -4116,6 +4227,143 @@
       },
       "x-graphjin-feature": "operating_context"
     },
+    "/api/v1/agent/context/guide": {
+      "get": {
+        "operationId": "previewOperatingGuide",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentGuideView"
+                }
+              }
+            },
+            "description": "Setup preview"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "error": {
+                      "description": "What went wrong.",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Unavailable"
+          }
+        },
+        "summary": "Preview setup metadata for the current membership",
+        "tags": [
+          "agent"
+        ]
+      },
+      "parameters": [
+        {
+          "in": "query",
+          "name": "titles",
+          "schema": {
+            "description": "Use 1 to include authorized query and own document titles.",
+            "type": "string"
+          }
+        }
+      ],
+      "post": {
+        "operationId": "draftOperatingGuide",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AgentGuideInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentGuideView"
+                }
+              }
+            },
+            "description": "Private draft"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "error": {
+                      "description": "What went wrong.",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Unavailable"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "error": {
+                      "description": "What went wrong.",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Preview changed"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "error": {
+                      "description": "What went wrong.",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Draft unavailable"
+          }
+        },
+        "summary": "Draft setup suggestions without saving",
+        "tags": [
+          "agent"
+        ]
+      },
+      "x-graphjin-feature": "operating_context"
+    },
     "/api/v1/agent/context/legacy": {
       "get": {
         "operationId": "getLegacyContext",
@@ -4268,7 +4516,15 @@
           "in": "query",
           "name": "card_id",
           "schema": {
-            "description": "Visible table or column ID. Required for edits.",
+            "description": "Visible table or column ID for catalog edits.",
+            "type": "string"
+          }
+        },
+        {
+          "in": "query",
+          "name": "community",
+          "schema": {
+            "description": "Use 1 for reviewed community entries without a card. Supply a category, name and meaning.",
             "type": "string"
           }
         },

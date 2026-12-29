@@ -48,26 +48,11 @@ func (s *graphjinService) suggestDefinition(ctx context.Context, snap *core.Cata
 	if len(raw) > 8192 || len(fields) == 0 {
 		return nil, errDraftUnavailable
 	}
-	cfg := agentConfigFromService(s.conf()).LeadModelConfig()
-	opts, err := s.agentModelOptions(cfg)
+	field, err := s.draftFields(ctx, func(ctx context.Context, cfg gjagent.Config, opts ...gjagent.Option) (gjagent.Response, map[string]any, error) {
+		return gjagent.DraftDefinition(ctx, cfg, string(raw), opts...)
+	})
 	if err != nil {
-		return nil, errDraftUnavailable
-	}
-	scope := s.usageScope(ctx)
-	if s.budgetsEnabled() {
-		if _, over := s.checkBudget(ctx, scope); over {
-			return nil, errDraftUnavailable
-		}
-	}
-	resp, values, err := gjagent.DraftDefinition(ctx, cfg, string(raw), opts...)
-	if s.budgetsEnabled() {
-		s.recordUsage(ctx, scope, resp)
-	}
-	if err != nil || !core.SourceAccessStillCurrent(ctx) {
-		return nil, errDraftUnavailable
-	}
-	field := func(key string) string {
-		return gjagent.SanitizeText(gjagent.StringField(values, key), configuredAgentSecret(cfg))
+		return nil, err
 	}
 	entry := gjagent.BusinessDefinition{CardID: id, Name: field("term"), Meaning: field("meaning")}
 	q := field("question")
@@ -186,4 +171,29 @@ func (s *graphjinService) definitionQuality(ctx context.Context, snap *core.Cata
 		}
 	}
 	return report, nil
+}
+
+// Both draft operations use the configured lead, budget and secret filter.
+func (s *graphjinService) draftFields(ctx context.Context, call func(context.Context, gjagent.Config, ...gjagent.Option) (gjagent.Response, map[string]any, error)) (func(string) string, error) {
+	cfg := agentConfigFromService(s.conf()).LeadModelConfig()
+	opts, err := s.agentModelOptions(cfg)
+	if err != nil {
+		return nil, errDraftUnavailable
+	}
+	scope := s.usageScope(ctx)
+	if s.budgetsEnabled() {
+		if _, over := s.checkBudget(ctx, scope); over {
+			return nil, errDraftUnavailable
+		}
+	}
+	resp, values, err := call(ctx, cfg, opts...)
+	if s.budgetsEnabled() {
+		s.recordUsage(ctx, scope, resp)
+	}
+	if err != nil || !core.SourceAccessStillCurrent(ctx) {
+		return nil, errDraftUnavailable
+	}
+	return func(key string) string {
+		return gjagent.SanitizeText(gjagent.StringField(values, key), configuredAgentSecret(cfg))
+	}, nil
 }

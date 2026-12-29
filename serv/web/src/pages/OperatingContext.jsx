@@ -8,6 +8,7 @@ import { fetchJSON } from "@/services/graphql";
 import { operatorIdentityKey, useOperatorIdentity } from "@/services/identity";
 
 import { EventEditor, LegacyInventory } from "./ContextTools";
+import GuidedSetup from "./GuidedSetup";
 import OrganizationProfile from "./OrganizationProfile";
 
 const tips = {
@@ -161,6 +162,7 @@ export default function OperatingContext({ setup = false }) {
   return <div className="ui-stack max-w-3xl">
     {!setup && <>
       <PageHeader title="Operating context" description="The organization, clock, calendar and units DeepORG uses for your questions and reports." />
+      {(data.access_label || data.editable.includes("organization")) && <GuidedSetup key={JSON.stringify([identity, data.access_revision, data.access_label?.id])} data={data} identity={identity} account={operator.accountId} />}
       <Panel title="Current settings">
         {data.access_label && <div className="mb-4 border-b pb-3 text-sm">
           <strong>Your access label · {data.access_label.name}</strong>

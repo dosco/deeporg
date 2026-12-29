@@ -97,6 +97,7 @@ func serviceRoutes(s1 *HttpService, mux Mux, ns *string, dataAgentEvaluation boo
 			mux.Handle(setupExtensions, s1.setupExtensionsHTTP(ah))
 			mux.Handle(routeLegacyContext, s1.legacyHTTP(ah))
 			mux.Handle(routeDefinitions, s1.definitionsHTTP(ah))
+			mux.Handle(routeGuide, s1.guideHTTP(ah))
 			mux.Handle(routeOperating, s1.operatingHTTP(ah, false))
 			mux.Handle(setupOperating, s1.operatingHTTP(ah, true))
 			mux.Handle(routeConsoleBootstrap, s1.ConsoleBootstrap(ah))

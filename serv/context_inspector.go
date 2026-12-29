@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	gjagent "github.com/dosco/graphjin/agent/v4"
+	"github.com/dosco/graphjin/core/v4"
 )
 
 // A run's inspector is owner-only. Keep structured settings and matched
@@ -30,7 +31,11 @@ func inspectOperating(ctx context.Context, op *gjagent.OperatingContext, agent, 
 		return
 	}
 	scope := workspaceScope(ctx)
-	view := inspectedContext{Agent: agent, Role: runtimeRoleClass(ctx), Sources: maps.Clone(scope.sources), Origins: maps.Clone(op.Origins), Revisions: maps.Clone(op.Revisions), Facts: op.PromptFor(question)}
+	// Community entries are reauthorized by name below. Do not persist
+	// their text a second time in organization matches.
+	projected := *op
+	projected.Community = nil
+	view := inspectedContext{Agent: agent, Role: runtimeRoleClass(ctx), Sources: maps.Clone(scope.sources), Origins: maps.Clone(op.Origins), Revisions: maps.Clone(op.Revisions), Facts: projected.PromptFor(question)}
 	delete(view.Facts, "business_definitions")
 	delete(view.Facts, "verified_calculations")
 	// Keep the entries that were matched, never the full hidden register.
@@ -95,7 +100,7 @@ func (s *graphjinService) inspectRun(ctx context.Context, row map[string]any, a 
 			}
 		}
 		if len(v.Definitions) > 0 {
-			if !s.canReadDefinitions(ctx) {
+			if !s.canReadCommunity(ctx) {
 				v.Definitions = nil
 				continue
 			}
@@ -104,9 +109,12 @@ func (s *graphjinService) inspectRun(ctx context.Context, row map[string]any, a 
 				v.Definitions = nil
 				continue
 			}
-			snap := s.metricCatalog(ctx)
+			var snap *core.CatalogSnapshot
 			v.Definitions = slices.DeleteFunc(v.Definitions, func(name string) bool {
 				r, ok := book.Published[metricKey(name)]
+				if ok && r.Entry.CardID != "" && snap == nil {
+					snap = s.metricCatalog(ctx)
+				}
 				return !ok || s.bindDefinition(ctx, snap, &r) != nil
 			})
 		}

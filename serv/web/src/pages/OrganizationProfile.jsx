@@ -24,7 +24,7 @@ function EntryList({ field, entries, change }) {
   </details>;
 }
 
-function ProfileEditor({ data, save, close, scope, title }) {
+export function ProfileEditor({ data, save, close, scope, title }) {
   // Keep the base revision with the draft even if another editor saves.
   const [draft, setDraft] = React.useState(data.layers[scope]);
   const [busy, setBusy] = React.useState(false);

@@ -51,7 +51,7 @@ func labelEvalRequest(base, path, token string, body any) (map[string]any, error
 	method := "GET"
 	if body != nil {
 		method = "PATCH"
-		if path == "/accounts" || strings.HasPrefix(path, "/agent/definitions") {
+		if path == "/accounts" || strings.HasPrefix(path, "/agent/context/guide") || strings.HasPrefix(path, "/agent/definitions") {
 			method = "POST"
 		}
 	}

@@ -271,6 +271,26 @@ func (tc operatingDemo) aggregate(t *testing.T, base string, headers map[string]
 	}
 	return n
 }
+
+// A column identifier or a disclaimer about a missing unit is not an answer.
+func (tc operatingDemo) reportsUnit(normalized string) bool {
+	if regexp.MustCompile(`(?i)\b(?:unit|currency)(?: code)? (?:is |was )?(?:unknown|unverified|unclear|unconfirmed|(?:isn.t|wasn.t|not) (?:confirmed|verified))\b`).MatchString(normalized) {
+		return false
+	}
+	unit := strings.ToLower(tc.unit)
+	if unit == "panel" {
+		unit = "panels?"
+	}
+	return regexp.MustCompile(`(?:^|[^a-z_])` + unit + `(?:$|[^a-z0-9_])`).MatchString(normalized)
+}
+
+func TestOperatingDemoReportsUnit(t *testing.T) {
+	area := operatingDemo{unit: "m2"}
+	if area.reportsUnit("88,750 from quantity_m2") || area.reportsUnit("the unit is unverified so i cannot confirm m2") || !area.reportsUnit("88,750 m2") {
+		t.Fatal("check the answer's unit separately from its column name")
+	}
+}
+
 func (tc operatingDemo) checkAggregate(t *testing.T, n float64, response map[string]any) {
 	t.Helper()
 	answer := strings.ToLower(fmt.Sprint(response["answer"]))
@@ -284,7 +304,7 @@ func (tc operatingDemo) checkAggregate(t *testing.T, n float64, response map[str
 	if !executedOperatingSum(response["actions"], tc.table, measure) {
 		t.Errorf("expected a successful %s on %s in the action trail", measure, tc.table)
 	}
-	if response["status"] != "answered" || !strings.Contains(normalized, strings.ToLower(tc.unit)) || !regexp.MustCompile(`(^|[^0-9.])`+regexp.QuoteMeta(want)+`(\.0+)?([^0-9.]|\.([^0-9]|$)|$)`).MatchString(normalized) {
+	if response["status"] != "answered" || !tc.reportsUnit(normalized) || !regexp.MustCompile(`(^|[^0-9.])`+regexp.QuoteMeta(want)+`(\.0+)?([^0-9.]|\.([^0-9]|$)|$)`).MatchString(normalized) {
 		t.Fatalf("expected %s %s via %s, got %v %s %v", want, tc.unit, measure, response["status"], answer, response["errors"])
 	}
 }
