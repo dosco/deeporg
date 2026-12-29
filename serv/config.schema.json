@@ -146,6 +146,15 @@
 					"$ref": "#/$defs/SelectionConfig",
 					"title": "Agent Discovery Preparation"
 				},
+				"document_author": {
+					"type": "string",
+					"enum": [
+						"axgen",
+						"axagent"
+					],
+					"description": "Program that drafts a document patch",
+					"default": "axgen"
+				},
 				"lead": {
 					"$ref": "#/$defs/LeadConfig",
 					"title": "Lead Agent",
@@ -1285,6 +1294,11 @@
 		},
 		"SelectionConfig": {
 			"properties": {
+				"documents": {
+					"type": "boolean",
+					"description": "Rank document context before ambiguous edits",
+					"default": false
+				},
 				"reviews": {
 					"type": "boolean",
 					"description": "Use this decision model for review routing and matching private notes to options",

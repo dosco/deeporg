@@ -23,6 +23,7 @@ const rootScopeInstruction = `"GraphJin prepared-root scope check. Decide whethe
 // Explicit provider configuration avoids accidentally using the expensive
 // execution model for speculative discovery.
 type SelectionConfig struct {
+	Documents       bool   `mapstructure:"documents" json:"documents,omitempty" jsonschema:"default=false,description=Rank document context before ambiguous edits"`
 	Reviews         bool   `mapstructure:"reviews" json:"reviews,omitempty" jsonschema:"default=false,description=Use this decision model for review routing and matching private notes to options"`
 	Enabled         bool   `mapstructure:"enabled" json:"enabled" jsonschema:"default=false"`
 	Mode            string `mapstructure:"mode" json:"mode" jsonschema:"default=both,enum=both,enum=catalog,enum=skills"`
@@ -39,10 +40,13 @@ func (c SelectionConfig) Validate() error {
 	if c.Mode != "" && c.Mode != "both" && c.Mode != "catalog" && c.Mode != "skills" {
 		return fmt.Errorf("agent.selection.mode must be both, catalog, or skills")
 	}
+	if c.Documents && strings.TrimSpace(c.APIKeyEnv) == "" {
+		return fmt.Errorf("agent.selection.api_key_env is required for document decisions")
+	}
 	if c.Reviews && strings.TrimSpace(c.APIKeyEnv) == "" {
 		return fmt.Errorf("agent.selection.api_key_env is required for review decisions")
 	}
-	if (c.Enabled || c.Reviews) && strings.TrimSpace(c.Provider) == "" {
+	if (c.Enabled || c.Reviews || c.Documents) && strings.TrimSpace(c.Provider) == "" {
 		return fmt.Errorf("agent.selection.provider is required when selection is enabled")
 	}
 	if c.StartupBudgetMS < 0 || c.Concurrency < 0 || c.Concurrency > 16 || c.ContextBytes < 0 || (c.ContextBytes > 0 && c.ContextBytes < 1024) {
@@ -279,11 +283,15 @@ func (a *Agent) decideSlots(ctx context.Context, config Config, signature string
 }
 
 func (a *Agent) selectorCall(ctx context.Context, config Config, signature string, input map[string]ax.Value) (map[string]any, any, error) {
+	return a.toolFreeCall(ctx, config, StageSelection, signature, input)
+}
+
+func (a *Agent) toolFreeCall(ctx context.Context, config Config, stage, signature string, input map[string]ax.Value) (map[string]any, any, error) {
 	client, err := a.runClient(ctx, config)
 	if err != nil {
 		return nil, nil, err
 	}
-	options := withStage(withTurnRecorder(ctx, client), map[string]ax.Value{"maxRetries": 0, "max_retries": 0}, StageSelection)
+	options := withStage(withTurnRecorder(ctx, client), map[string]ax.Value{"maxRetries": 0, "max_retries": 0}, stage)
 	if a.rateLimiter != nil && a.rateLimiter.Enabled() {
 		// Boundary wrapping covers both native Ax and injected clients once.
 		client = a.rateLimiter.WrapAIClient(client, config.Provider, config.Model)

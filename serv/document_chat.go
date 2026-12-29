@@ -1,0 +1,216 @@
+package serv
+
+import (
+	"context"
+	"encoding/json"
+	"slices"
+	"strings"
+
+	gjagent "github.com/dosco/graphjin/agent/v4"
+	"github.com/dosco/graphjin/core/v4"
+)
+
+// Only coordinates and the tab's filter choices cross the request boundary.
+// Values, formulas, text and block definitions come from the saved revision.
+type documentChatRequest struct {
+	gjagent.DocumentSelection
+	Grant string `json:"grant,omitempty"`
+}
+
+func (s *graphjinService) documentChatBinding(ctx context.Context, ns string, p gjagent.DocumentSelection, grant string) string {
+	member, _ := artifactUserID(ctx)
+	p.Edit, p.Binding = false, ""
+	return documentHash(workAccountID(ctx), member, chatScope(ctx), s.documentScope(ctx, ns), grant, p)
+}
+
+// A new attachment carries the grant seen in the open document. Subsequent
+// turns can use the server's binding. Neither replaces live authorization.
+func (s *graphjinService) chatDocument(ctx context.Context, ns string, p *documentChatRequest) (documentView, error) {
+	var empty documentView
+	if p == nil || p.Revision <= 0 || p.Block == "" || len(p.ID) > 64 || len(p.Block) > 48 || len(p.Cell) > 4 {
+		return empty, errDocumentAccess
+	}
+	v, err := s.loadDocument(ctx, ns, p.DocumentRef)
+	if err != nil || v.Access.Role == docReport || p.Edit && (!v.Access.editable() || !s.documentAllowed(ctx, systemActionUpdate)) {
+		return empty, errDocumentAccess
+	}
+	if _, _, err = p.Resolve(v.Document); err != nil {
+		return empty, errDocumentAccess
+	}
+	binding := s.documentChatBinding(ctx, ns, p.DocumentSelection, v.Access.Grant)
+	if p.Binding != "" && p.Binding != binding || p.Binding == "" && p.Grant != v.Access.Grant {
+		return empty, errDocumentAccess
+	}
+	if _, err = v.Document.Inputs(p.Inputs); err != nil || p.Period != nil && (v.Document.Period == nil || !p.Period.Valid()) {
+		return empty, errDocumentAccess
+	}
+	return v, nil
+}
+
+func (s *graphjinService) bindDocumentChat(ctx context.Context, thread map[string]any, req *gjagent.Request, p *documentChatRequest) error {
+	if !privateMetricThread(ctx, thread) || threadHasSource(thread) || req.TaskID != "" || req.Profile != nil || len(req.Context) != 0 || isAgentCaller(ctx) {
+		return errDocumentAccess
+	}
+	v, err := s.chatDocument(ctx, req.Namespace, p)
+	if err != nil {
+		return err
+	}
+	p.Binding = s.documentChatBinding(ctx, req.Namespace, p.DocumentSelection, v.Access.Grant)
+	req.DocumentSelection = &p.DocumentSelection
+	return nil
+}
+
+func (s *graphjinService) attachDocumentChat(ctx context.Context, req *gjagent.Request, p *documentChatRequest) error {
+	v, err := s.chatDocument(ctx, req.Namespace, p)
+	if err != nil || p.Binding == "" {
+		return errDocumentAccess
+	}
+	b, text, err := p.Resolve(v.Document)
+	if err != nil {
+		return errDocumentAccess
+	}
+	data := map[string]any{"document": v.Document.Title, "revision": p.Revision, "title": b.Title, "kind": b.Kind}
+	var snap documentSnapshot
+	if b.Source != "" || b.Sheet != nil || b.Control != nil {
+		// Use the same scoped reads, filter validation and formula engine as
+		// the live view. Never trust client-supplied rows or a rendered value.
+		// All document evidence was checked when opening the revision. Only
+		// rerun the selected definition. Retain controls for input validation.
+		d := v.Document
+		d.Definitions = slices.DeleteFunc(slices.Clone(d.Definitions), func(q gjagent.DocumentDefinition) bool { return q.ID != b.Source })
+		d.Blocks = slices.DeleteFunc(slices.Clone(d.Blocks), func(other gjagent.DocumentBlock) bool {
+			return other.ID != b.ID && other.Control == nil && !(b.Source != "" && other.Source == b.Source && other.PageSize > 0)
+		})
+		live, err := s.executeDocument(ctx, req.Namespace, d, documentCommand{Action: "selection", Period: p.Period, Inputs: p.Inputs, traceCell: p.Cell}, v.Access.Grant)
+		if err != nil {
+			return errDocumentRead
+		}
+		snap = live.Snapshot
+		if snap.Period != nil {
+			data["period"] = snap.Period
+		}
+		if b.Control != nil {
+			data["current_value"] = snap.Inputs[b.Control.Variable]
+		}
+		if b.Source != "" {
+			for _, def := range d.Definitions {
+				if def.ID != b.Source {
+					continue
+				}
+				root, bindings, _ := def.Inspect()
+				data["source"] = root.Name
+				values := map[string]any{}
+				for key := range bindings {
+					if val, ok := snap.Inputs[key]; ok {
+						values[key] = val
+					}
+				}
+				if len(values) > 0 {
+					data["filters"] = values
+				}
+			}
+		}
+	}
+	switch {
+	case p.End > 0:
+		data["selected_text"] = text
+	case p.Cell != "":
+		result := snap.Sheets[b.ID]
+		data["cell"], data["value"], data["raw"], data["format"] = p.Cell, result.Values[p.Cell], b.Sheet.Cells[p.Cell], b.Sheet.Formats[p.Cell]
+		if msg := result.Errors[p.Cell]; msg != "" {
+			data["error"] = msg
+		}
+		if raw, ok := b.Sheet.Cells[p.Cell].(string); ok && strings.HasPrefix(raw, "=") {
+			refs := map[string]any{}
+			for _, key := range result.References[:min(32, len(result.References))] {
+				refs[key] = result.Values[key]
+			}
+			data["referenced_cells"] = refs
+			if len(result.References) > len(refs) {
+				data["partial"] = true
+			}
+			data["ranges"] = b.Sheet.Ranges
+		}
+	default:
+		source := b.Source
+		b.Source = ""
+		data["block"] = b
+		if b.Sheet != nil {
+			data["calculated"] = snap.Sheets[b.ID]
+		}
+		var fields []string
+		switch b.Kind {
+		case "metric":
+			fields = []string{b.Field}
+		case "chart":
+			fields = []string{b.X, b.Y}
+		case "table":
+			fields = b.Fields
+		}
+		if len(fields) > 0 {
+			result := snap.Results[source]
+			sample := []map[string]json.RawMessage{}
+			for _, row := range result.Rows[:min(10, len(result.Rows))] {
+				values := map[string]json.RawMessage{}
+				for _, key := range fields {
+					values[key] = row[key]
+				}
+				if len(jsonText(values)) > 4096 {
+					break
+				}
+				sample = append(sample, values)
+			}
+			data["rows"] = sample
+			data["partial"] = result.AtLimit || len(sample) < len(result.Rows)
+		}
+	}
+	if len(jsonText(data)) > 48<<10 {
+		return errDocumentRead
+	}
+	if _, err = s.chatDocument(ctx, req.Namespace, p); err != nil {
+		return err
+	}
+	req.DocumentSelection = &p.DocumentSelection
+	req.Context = map[string]any{"document_selection": data}
+	return nil
+}
+
+// Keep plaintext history, generic run replay, exports and background jobs
+// free of selected content. Only an authorized private thread read unwraps
+// the stored response. Follow-ups must be bound to the same location.
+const documentChatPlaceholder = "This reply is linked to a document selection."
+
+func documentMessageContent(resp gjagent.Response) string {
+	if resp.DocumentSelection != nil {
+		return documentChatPlaceholder
+	}
+	if resp.Answer == "" && len(resp.Errors) > 0 {
+		return resp.Errors[0].Message
+	}
+	return resp.Answer
+}
+
+func documentEventResponse(resp gjagent.Response) gjagent.Response {
+	if resp.DocumentSelection == nil {
+		return resp
+	}
+	return gjagent.Response{Status: resp.Status, Answer: documentChatPlaceholder, DocumentContext: true, Usage: resp.Usage}
+}
+
+func (s *graphjinService) documentMessageRow(ctx context.Context, row map[string]any) map[string]any {
+	out := messageAPIRow(row)
+	if out["content"] != documentChatPlaceholder || out["role"] != "assistant" {
+		return out
+	}
+	delete(out, "response")
+	var resp gjagent.Response
+	if json.Unmarshal([]byte(jsonMapString(row, "response_json")), &resp) != nil || resp.DocumentSelection == nil || resp.DocumentSelection.Binding == "" {
+		return out
+	}
+	p := *resp.DocumentSelection
+	if _, err := s.chatDocument(ctx, s.reviewNamespace(ctx), &documentChatRequest{DocumentSelection: p}); err != nil || !core.SourceAccessStillCurrent(ctx) {
+		return out
+	}
+	out["content"], out["response"] = resp.Answer, parseJSONValue(jsonMapString(row, "response_json"))
+	return out
+}

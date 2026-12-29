@@ -32,6 +32,7 @@ var groups = map[string][]ddl.TableBuilder{
 	"notifications": notifications,
 	"receipt":       receipt,
 	"tasks":         tasks,
+	"documents":     documents,
 	"threads":       threads,
 	"usage":         usage,
 	"watches":       watches,

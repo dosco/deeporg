@@ -24,6 +24,7 @@ func (s *graphjinService) agentOpenAPIFeatures() map[string]bool {
 		"agent":             agent,
 		"threads":           threads,
 		"thread_shares":     threads && s.sharingEnabled(),
+		"documents":         threads && s.sharingEnabled(),
 		"metrics":           threads && s.memoryEnabled(),
 		"profiles":          threads && s.profilesEnabled(),
 		"approvals":         agent && s.approvalsEnabled(),

@@ -341,6 +341,580 @@
         },
         "type": "object"
       },
+      "AgentDocumentAccess": {
+        "additionalProperties": false,
+        "properties": {
+          "collaborative": {
+            "type": "boolean"
+          },
+          "from_revision": {
+            "type": "integer"
+          },
+          "grant": {
+            "type": "string"
+          },
+          "role": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "AgentDocumentActionReceipt": {
+        "additionalProperties": false,
+        "properties": {
+          "actor": {
+            "type": "string"
+          },
+          "approval": {
+            "$ref": "#/components/schemas/AgentApproval"
+          },
+          "block": {
+            "type": "string"
+          },
+          "decided_by": {
+            "type": "string"
+          },
+          "grant": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "revision": {
+            "type": "integer"
+          },
+          "status": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "AgentDocumentAudience": {
+        "additionalProperties": false,
+        "properties": {
+          "recipients": {
+            "items": {
+              "$ref": "#/components/schemas/AgentDocumentRecipient"
+            },
+            "type": "array"
+          },
+          "version": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "AgentDocumentBlock": {
+        "additionalProperties": false,
+        "properties": {
+          "control": {
+            "$ref": "#/components/schemas/AgentDocumentControl"
+          },
+          "field": {
+            "type": "string"
+          },
+          "fields": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "form": {
+            "$ref": "#/components/schemas/AgentDocumentForm"
+          },
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "mark": {
+            "type": "string"
+          },
+          "page_size": {
+            "type": "integer"
+          },
+          "sheet": {
+            "$ref": "#/components/schemas/AgentDocumentSheet"
+          },
+          "source": {
+            "type": "string"
+          },
+          "subscribe": {
+            "type": "boolean"
+          },
+          "text": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "x": {
+            "type": "string"
+          },
+          "y": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "AgentDocumentChatRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "binding": {
+            "type": "string"
+          },
+          "block": {
+            "type": "string"
+          },
+          "cell": {
+            "type": "string"
+          },
+          "edit": {
+            "type": "boolean"
+          },
+          "end": {
+            "type": "integer"
+          },
+          "grant": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "inputs": {
+            "type": "object"
+          },
+          "period": {
+            "$ref": "#/components/schemas/AgentDocumentPeriod"
+          },
+          "revision": {
+            "type": "integer"
+          },
+          "start": {
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "AgentDocumentCommand": {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "type": "string"
+          },
+          "capture": {
+            "type": "string"
+          },
+          "cursor": {
+            "$ref": "#/components/schemas/AgentDocumentPosition"
+          },
+          "definitions": {
+            "items": {
+              "$ref": "#/components/schemas/AgentDocumentDefinition"
+            },
+            "type": "array"
+          },
+          "digest": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "inputs": {
+            "type": "object"
+          },
+          "page": {
+            "$ref": "#/components/schemas/AgentdocumentPage"
+          },
+          "patch": {
+            "$ref": "#/components/schemas/AgentDocumentPatch"
+          },
+          "period": {
+            "$ref": "#/components/schemas/AgentDocumentPeriod"
+          },
+          "revision": {
+            "type": "integer"
+          },
+          "session": {
+            "type": "string"
+          },
+          "sharing": {
+            "$ref": "#/components/schemas/AgentDocumentShareChange"
+          },
+          "submission": {
+            "$ref": "#/components/schemas/AgentdocumentSubmission"
+          }
+        },
+        "type": "object"
+      },
+      "AgentDocumentControl": {
+        "additionalProperties": false,
+        "description": "A control is a leaf input.",
+        "properties": {
+          "default": true,
+          "options": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "type": {
+            "type": "string"
+          },
+          "variable": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "AgentDocumentDefinition": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "query": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "AgentDocumentForm": {
+        "additionalProperties": false,
+        "description": "A form is a description of a single user-initiated action.",
+        "properties": {
+          "fields": {
+            "items": {
+              "$ref": "#/components/schemas/AgentDocumentFormField"
+            },
+            "type": "array"
+          },
+          "key": {
+            "type": "string"
+          },
+          "operation": {
+            "type": "string"
+          },
+          "submit": {
+            "type": "string"
+          },
+          "table": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "AgentDocumentFormField": {
+        "additionalProperties": false,
+        "properties": {
+          "column": {
+            "type": "string"
+          },
+          "default": true,
+          "label": {
+            "type": "string"
+          },
+          "max": {
+            "type": "number"
+          },
+          "min": {
+            "type": "number"
+          },
+          "optional": {
+            "type": "boolean"
+          },
+          "options": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "type": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "AgentDocumentPage": {
+        "additionalProperties": false,
+        "properties": {
+          "cursor": {
+            "type": "string"
+          },
+          "result": {
+            "$ref": "#/components/schemas/AgentdocumentResult"
+          }
+        },
+        "type": "object"
+      },
+      "AgentDocumentPatch": {
+        "additionalProperties": false,
+        "description": "A put replaces one whole block in place or appends a fresh ID.",
+        "properties": {
+          "order": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "period": {
+            "$ref": "#/components/schemas/AgentDocumentPeriod"
+          },
+          "put": {
+            "items": {
+              "$ref": "#/components/schemas/AgentDocumentBlock"
+            },
+            "type": "array"
+          },
+          "remove": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "rename": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "Rename touches only the title. A model need not reproduce prose or\nbinding details to retitle a block.",
+            "type": "object"
+          },
+          "sheets": {
+            "items": {
+              "$ref": "#/components/schemas/AgentDocumentSheetEdit"
+            },
+            "type": "array"
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "AgentDocumentPeriod": {
+        "additionalProperties": false,
+        "properties": {
+          "from": {
+            "type": "string"
+          },
+          "to": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "AgentDocumentPosition": {
+        "additionalProperties": false,
+        "properties": {
+          "block": {
+            "type": "string"
+          },
+          "cell": {
+            "type": "string"
+          },
+          "end": {
+            "type": "integer"
+          },
+          "start": {
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "AgentDocumentRecipient": {
+        "additionalProperties": false,
+        "properties": {
+          "capture": {
+            "type": "string"
+          },
+          "grant": {
+            "type": "string"
+          },
+          "member": {
+            "type": "string"
+          },
+          "mode": {
+            "type": "string"
+          },
+          "revision": {
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "AgentDocumentRef": {
+        "additionalProperties": false,
+        "description": "DocumentRef is safe to attach to a thread.",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "revision": {
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "AgentDocumentSelection": {
+        "additionalProperties": false,
+        "description": "DocumentSelection identifies a saved location.",
+        "properties": {
+          "binding": {
+            "type": "string"
+          },
+          "block": {
+            "type": "string"
+          },
+          "cell": {
+            "type": "string"
+          },
+          "edit": {
+            "type": "boolean"
+          },
+          "end": {
+            "type": "integer"
+          },
+          "id": {
+            "type": "string"
+          },
+          "inputs": {
+            "type": "object"
+          },
+          "period": {
+            "$ref": "#/components/schemas/AgentDocumentPeriod"
+          },
+          "revision": {
+            "type": "integer"
+          },
+          "start": {
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "AgentDocumentShareChange": {
+        "additionalProperties": false,
+        "properties": {
+          "grant": {
+            "type": "string"
+          },
+          "mode": {
+            "type": "string"
+          },
+          "recipient": {
+            "type": "string"
+          },
+          "version": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "AgentDocumentSheet": {
+        "additionalProperties": false,
+        "description": "DocumentSheet holds local inputs and formulas only.",
+        "properties": {
+          "cells": {
+            "type": "object"
+          },
+          "formats": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "ranges": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object"
+          }
+        },
+        "type": "object"
+      },
+      "AgentDocumentSheetEdit": {
+        "additionalProperties": false,
+        "description": "DocumentSheetEdit changes only the listed addresses.",
+        "properties": {
+          "cells": {
+            "type": "object"
+          },
+          "formats": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "id": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "AgentDocumentStatus": {
+        "additionalProperties": false,
+        "properties": {
+          "access": {
+            "$ref": "#/components/schemas/AgentDocumentAccess"
+          },
+          "head": {
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "AgentDocumentSummary": {
+        "additionalProperties": false,
+        "properties": {
+          "capture": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "revision": {
+            "type": "integer"
+          },
+          "role": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "AgentDocumentView": {
+        "additionalProperties": false,
+        "properties": {
+          "access": {
+            "$ref": "#/components/schemas/AgentDocumentAccess"
+          },
+          "capture": {
+            "type": "string"
+          },
+          "cursors": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "document": {
+            "$ref": "#/components/schemas/AgentWorkDocument"
+          },
+          "head": {
+            "type": "integer"
+          },
+          "origin": {
+            "$ref": "#/components/schemas/AgentdocumentOrigin"
+          },
+          "snapshot": {
+            "$ref": "#/components/schemas/AgentdocumentSnapshot"
+          }
+        },
+        "type": "object"
+      },
       "AgentErrorInfo": {
         "additionalProperties": false,
         "properties": {
@@ -1429,6 +2003,10 @@
           "context": {
             "type": "object"
           },
+          "document_selection": {
+            "$ref": "#/components/schemas/AgentDocumentChatRequest",
+            "description": "Attach a saved block or cell or Markdown range to a private web thread. Defaults to a read-only question. Set edit to true for an explicit scoped edit."
+          },
           "history": {
             "description": "History carries prior conversation turns for follow-up resolution. It is\nuntrusted model context: it reaches the model only as an ax context field\n(available to runtime code as inputs.history) and never satisfies a\nprotocol guard — every run must re-establish its own tool evidence.",
             "items": {
@@ -1481,6 +2059,15 @@
               "$ref": "#/components/schemas/AgentDisplayHint"
             },
             "type": "array"
+          },
+          "document": {
+            "$ref": "#/components/schemas/AgentDocumentRef"
+          },
+          "document_context": {
+            "type": "boolean"
+          },
+          "document_selection": {
+            "$ref": "#/components/schemas/AgentDocumentSelection"
           },
           "errors": {
             "items": {
@@ -1579,6 +2166,30 @@
               "type": "string"
             },
             "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "AgentResultColumn": {
+        "additionalProperties": false,
+        "properties": {
+          "aggregate": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "role": {
+            "type": "string"
+          },
+          "root": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string"
           }
         },
         "type": "object"
@@ -1699,6 +2310,11 @@
             "default": 98304,
             "type": "integer"
           },
+          "documents": {
+            "default": false,
+            "description": "Rank document context before ambiguous edits",
+            "type": "boolean"
+          },
           "enabled": {
             "default": false,
             "type": "boolean"
@@ -1721,6 +2337,28 @@
           "startup_budget_ms": {
             "default": 2000,
             "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "AgentSheetResult": {
+        "additionalProperties": false,
+        "description": "SheetResult is saved with a frozen report.",
+        "properties": {
+          "errors": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "references": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "values": {
+            "type": "object"
           }
         },
         "type": "object"
@@ -1772,6 +2410,12 @@
               "type": "string"
             },
             "type": "array"
+          },
+          "documents_enabled": {
+            "type": "boolean"
+          },
+          "documents_writable": {
+            "type": "boolean"
           },
           "endpoint": {
             "type": "string"
@@ -1953,6 +2597,15 @@
             },
             "type": "array"
           },
+          "document": {
+            "$ref": "#/components/schemas/AgentDocumentRef"
+          },
+          "document_context": {
+            "type": "boolean"
+          },
+          "document_selection": {
+            "$ref": "#/components/schemas/AgentDocumentSelection"
+          },
           "errors": {
             "items": {
               "$ref": "#/components/schemas/AgentErrorInfo"
@@ -2073,6 +2726,160 @@
           },
           "total_tokens": {
             "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "AgentWorkDocument": {
+        "additionalProperties": false,
+        "properties": {
+          "blocks": {
+            "items": {
+              "$ref": "#/components/schemas/AgentDocumentBlock"
+            },
+            "type": "array"
+          },
+          "definitions": {
+            "items": {
+              "$ref": "#/components/schemas/AgentDocumentDefinition"
+            },
+            "type": "array"
+          },
+          "id": {
+            "type": "string"
+          },
+          "period": {
+            "$ref": "#/components/schemas/AgentDocumentPeriod"
+          },
+          "revision": {
+            "type": "integer"
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "AgentdocumentOrigin": {
+        "additionalProperties": false,
+        "properties": {
+          "author": {
+            "type": "string"
+          },
+          "created_at": {
+            "type": "string"
+          },
+          "run": {
+            "type": "string"
+          },
+          "thread": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "AgentdocumentPage": {
+        "additionalProperties": false,
+        "properties": {
+          "cursor": {
+            "type": "string"
+          },
+          "source": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "AgentdocumentResult": {
+        "additionalProperties": false,
+        "properties": {
+          "at_limit": {
+            "type": "boolean"
+          },
+          "columns": {
+            "items": {
+              "$ref": "#/components/schemas/AgentResultColumn"
+            },
+            "type": "array"
+          },
+          "limit": {
+            "type": "integer"
+          },
+          "root": {
+            "type": "string"
+          },
+          "rows": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "source": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "AgentdocumentSnapshot": {
+        "additionalProperties": false,
+        "properties": {
+          "cached_at": {
+            "additionalProperties": {
+              "format": "date-time",
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "digest": {
+            "type": "string"
+          },
+          "execution_id": {
+            "type": "string"
+          },
+          "finished_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "inputs": {
+            "type": "object"
+          },
+          "mode": {
+            "type": "string"
+          },
+          "period": {
+            "$ref": "#/components/schemas/AgentDocumentPeriod"
+          },
+          "results": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/AgentdocumentResult"
+            },
+            "type": "object"
+          },
+          "sheets": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/AgentSheetResult"
+            },
+            "type": "object"
+          },
+          "started_at": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "AgentdocumentSubmission": {
+        "additionalProperties": false,
+        "properties": {
+          "block": {
+            "type": "string"
+          },
+          "request_id": {
+            "type": "string"
+          },
+          "values": {
+            "type": "object"
           }
         },
         "type": "object"
@@ -2584,6 +3391,217 @@
         ]
       },
       "x-graphjin-feature": "operating_context"
+    },
+    "/api/v1/agent/documents": {
+      "get": {
+        "operationId": "listDocuments",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/AgentDocumentSummary"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Recent documents"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "error": {
+                      "description": "What went wrong.",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Documents unavailable"
+          }
+        },
+        "summary": "List your documents and documents shared with you",
+        "tags": [
+          "agent"
+        ]
+      },
+      "post": {
+        "description": "Use create with a patch and optional query definitions. Use edit with the current id and revision. Use live for a fresh read or change with an exact revision for a reactive read. Supply the period and typed inputs by filter variable name. Use capture with the reviewed revision, period, inputs and digest. Read a report with frozen and its capture id. Use history for the head and recent capture ids. Use submit with an exact revision, block, request_id and values in submission. Use page with source and cursor in page. Use subscribe with Accept text/event-stream for automatic updates. Use status to check the head and current grant. Owners use access for the recipient list, then share with sharing.version, recipient and mode (viewer, editor, or report with a capture). Use revoke with sharing.version and grant. Use collaborate with an id, revision and Accept text/event-stream to follow live edits. Its presence event contains the current head, a private session token and active cursors. Editors post cursor with session, revision and cursor.block plus start and end in Unicode code points or a spreadsheet cell. An empty block clears the position. Include session in live edits. Independent edits to blocks, note spans and sheet cells can rebase. Reload the revision after a conflict.",
+        "operationId": "manageDocument",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AgentDocumentCommand"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/AgentDocumentView"
+                    },
+                    {
+                      "$ref": "#/components/schemas/AgentDocumentActionReceipt"
+                    },
+                    {
+                      "$ref": "#/components/schemas/AgentDocumentPage"
+                    },
+                    {
+                      "$ref": "#/components/schemas/AgentDocumentAudience"
+                    },
+                    {
+                      "$ref": "#/components/schemas/AgentDocumentStatus"
+                    },
+                    {
+                      "properties": {
+                        "captures": {
+                          "items": {
+                            "description": "Frozen report reference",
+                            "type": "object"
+                          },
+                          "type": "array"
+                        },
+                        "head": {
+                          "description": "Latest revision",
+                          "type": "integer"
+                        }
+                      },
+                      "required": [
+                        "head",
+                        "captures"
+                      ],
+                      "type": "object"
+                    }
+                  ]
+                }
+              },
+              "text/event-stream": {
+                "schema": {
+                  "description": "Subscribe for query invalidations or collaborate for presence frames containing session, head and active cursors. Read content through live.",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Document view, receipt, access list, status, next page, history or change stream"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "error": {
+                      "description": "What went wrong.",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Malformed command"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "error": {
+                      "description": "What went wrong.",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Documents unavailable"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "error": {
+                      "description": "What went wrong.",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Document unavailable"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "error": {
+                      "description": "What went wrong.",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Revision or reviewed results changed"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "error": {
+                      "description": "What went wrong.",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Invalid document or read"
+          }
+        },
+        "summary": "Create, share, edit, refresh or capture a document",
+        "tags": [
+          "agent"
+        ]
+      },
+      "x-graphjin-feature": "documents"
     },
     "/api/v1/agent/experience": {
       "get": {

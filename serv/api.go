@@ -75,6 +75,9 @@ const (
 type HookFn func(*core.Result)
 
 type graphjinService struct {
+	documentRooms               documentHub
+	documentCache               documentCache
+	documentSubmissions         sync.Map // active request ID -> completion channel
 	storeReads                  storeReadCache
 	dispatch                    *taskDispatch
 	artifactProjectionRefreshes atomic.Int64

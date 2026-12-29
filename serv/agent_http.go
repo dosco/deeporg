@@ -28,15 +28,17 @@ const (
 )
 
 type agentStatusResponse struct {
-	Status           string `json:"status"`
-	Ready            bool   `json:"ready"`
-	RESTReady        bool   `json:"rest_ready"`
-	ServerModelReady bool   `json:"server_model_ready"`
-	Endpoint         string `json:"endpoint"`
-	MCPTool          string `json:"mcp_tool"`
-	Provider         string `json:"provider"`
-	Model            string `json:"model,omitempty"`
-	APIKeyEnv        string `json:"api_key_env"`
+	DocumentsEnabled  bool   `json:"documents_enabled"`
+	DocumentsWritable bool   `json:"documents_writable"`
+	Status            string `json:"status"`
+	Ready             bool   `json:"ready"`
+	RESTReady         bool   `json:"rest_ready"`
+	ServerModelReady  bool   `json:"server_model_ready"`
+	Endpoint          string `json:"endpoint"`
+	MCPTool           string `json:"mcp_tool"`
+	Provider          string `json:"provider"`
+	Model             string `json:"model,omitempty"`
+	APIKeyEnv         string `json:"api_key_env"`
 
 	APIKeyConfigured     bool                    `json:"api_key_configured"`
 	StructuredOutputMode string                  `json:"structured_output_mode"`
@@ -113,6 +115,8 @@ func (s1 *HttpService) apiV1AgentStatus(ns *string, dataAgentEvaluation bool) ht
 		status.ThreadsEnabled = s.threadsEnabled()
 		status.MemoryEnabled = s.memoryEnabled()
 		ctx := s.applyIdentityContext(r.Context())
+		status.DocumentsEnabled = s.documentAllowed(ctx, systemActionRead)
+		status.DocumentsWritable = status.DocumentsEnabled && !s.conf().Agent.ReadOnly && s.documentAllowed(ctx, systemActionInsert) && s.documentAllowed(ctx, systemActionUpdate)
 		status.SharingEnabled = ns == nil && s.shareManagerAllowed(ctx)
 		status.ReviewRoutes = s.reviewRouteNames(ctx)
 		for _, name := range status.ReviewRoutes {
@@ -193,6 +197,10 @@ func (s1 *HttpService) apiV1Agent(ns *string, dataAgentEvaluation bool) http.Han
 		}
 		if err == nil && threadRef.ThreadID != "" && !s.threadsEnabled() {
 			err = errors.New("thread_id requires threads.enabled")
+		}
+		if err == nil && threadRef.DocumentSelection != nil &&
+			(threadRef.ThreadID == "" || threadRef.BotID != "" || threadRef.MetricChoiceRevision != "" || req.TaskID != "" || len(req.Context) != 0 || !consoleSameOrigin(r)) {
+			err = errors.New("a document selection requires a private chat")
 		}
 		if err == nil && threadRef.BotID != "" && (threadRef.ThreadID == "" || req.TaskID != "" || threadRef.MetricChoiceRevision != "") {
 			err = errors.New("a bot mention requires a regular chat")
@@ -352,7 +360,7 @@ func agentStatusFromConfig(conf gjagent.Config, ns *string, injectedServerClient
 	if ns != nil {
 		resp.Namespace = *ns
 	}
-	if conf.Selection.Enabled || conf.Selection.Reviews {
+	if conf.Selection.Enabled || conf.Selection.Reviews || conf.Selection.Documents {
 		selection := conf.Selection
 		resp.Selection = &selection
 	}

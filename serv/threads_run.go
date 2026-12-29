@@ -18,6 +18,7 @@ import (
 // from the caller's connection, so a client that disconnects can resume the
 // stream from any replica and the answer still lands in the thread.
 type threadRun struct {
+	document  *documentChatRequest
 	s         *graphjinService
 	thread    map[string]any
 	threadID  string
@@ -42,6 +43,7 @@ const runAccessChanged = "source_access_changed"
 // instead of running the agent again; Display replaces the instruction as the
 // user message the thread shows.
 type threadRunOptions struct {
+	Document *documentChatRequest
 	// A continuation sees only the conversation leading up to its original goal.
 	HistoryBefore int
 	Recurring     bool
@@ -77,6 +79,14 @@ func (s *graphjinService) prepareThreadRunFor(ctx context.Context, thread map[st
 	if opts.BotID != "" && (!opts.Interactive || threadHasSource(thread) || stringMapValue(thread, "channel") != "web") {
 		return nil, errProfileNotFound
 	}
+	if opts.Document != nil {
+		if !opts.Interactive || opts.BotID != "" || opts.Background != nil || opts.RunAs != nil || opts.Recurring || opts.RunID != "" {
+			return nil, errDocumentAccess
+		}
+		if err := s.bindDocumentChat(ctx, thread, req, opts.Document); err != nil {
+			return nil, err
+		}
+	}
 	if err := s.ensureOperating(ctx, req); err != nil {
 		return nil, err
 	}
@@ -98,7 +108,7 @@ func (s *graphjinService) prepareThreadRunFor(ctx context.Context, thread map[st
 	// would let two clients of one thread disagree about what was said.
 	var inputs auditInputs
 	inputs.ReviewedInputs = opts.RunID == "" && opts.RunAs == nil && !opts.Recurring && opts.HistoryBefore == 0 && opts.Display == "" && !threadHasSource(thread)
-	history, err := s.threadHistoryBefore(ctx, &inputs, threadID, s.conf().Core.EffectiveThreadsConfig().HistoryTurns, opts.HistoryBefore, opts.Recurring)
+	history, err := s.threadHistoryBefore(ctx, &inputs, threadID, s.conf().Core.EffectiveThreadsConfig().HistoryTurns, opts.HistoryBefore, opts.Recurring, opts.Document)
 	if err != nil {
 		return nil, err
 	}
@@ -108,7 +118,7 @@ func (s *graphjinService) prepareThreadRunFor(ctx context.Context, thread map[st
 	if runID == "" {
 		runID = "run_" + taskRandomHex()
 	}
-	run := &threadRun{s: s, thread: thread, threadID: threadID, runID: runID, runAs: opts.RunAs, inputs: inputs}
+	run := &threadRun{document: opts.Document, s: s, thread: thread, threadID: threadID, runID: runID, runAs: opts.RunAs, inputs: inputs}
 	if opts.Background != nil {
 		opts.Background.Origin = runOriginFrom(ctx)
 		opts.Background.Changed = req.ChangeAlreadyMade
@@ -134,6 +144,10 @@ func (s *graphjinService) prepareThreadRunFor(ctx context.Context, thread map[st
 				return nil, err
 			}
 			thread, run.thread = current, current
+		}
+		if opts.Document != nil && !privateMetricThread(ctx, thread) {
+			release()
+			return nil, errDocumentAccess
 		}
 		if opts.BotID != "" {
 			thread = cloneMap(thread)
@@ -166,6 +180,7 @@ func (s *graphjinService) prepareThreadRunFor(ctx context.Context, thread map[st
 		if run.journal == nil {
 			return nil, errThreadNotFound
 		}
+		in.Document = opts.Document
 		in.Operating = req.Operating
 		in.Request, in.Profile, in.Inputs, in.BotID = *req, req.Profile, inputs, run.botID
 		in.Owner, _ = artifactUserID(ctx)
@@ -283,7 +298,7 @@ func (r *threadRun) execute(ctx context.Context, runner graphjinAgentRunner, req
 	}()
 
 	callerObserver := req.Observer
-	protected := threadHasSource(r.thread)
+	protected := threadHasSource(r.thread) || r.document != nil
 	req.Observer = func(event gjagent.ActionEvent) {
 		if !protected {
 			r.record(base, emit, "action", event)
@@ -311,7 +326,7 @@ func (r *threadRun) execute(ctx context.Context, runner graphjinAgentRunner, req
 	var recorder *runAuditRecorder
 	if !s.conf().Core.Threads.DisableExecutionAudit {
 		inputs := r.inputs
-		inputs.Supplied = req.Profile != nil || len(req.Memories) != 0 || len(req.PrefetchCatalogIDs) != 0 || req.Namespace != "" || req.ObservedRows != nil || req.Context != nil || req.TaskID != "" || req.ChangeAlreadyMade || agentCtx.Value(reviewAnswerKey{}) != nil || agentCtx.Value(workMetricInputKey{}) != nil
+		inputs.Supplied = r.document != nil || req.Profile != nil || len(req.Memories) != 0 || len(req.PrefetchCatalogIDs) != 0 || req.Namespace != "" || req.ObservedRows != nil || req.Context != nil || req.TaskID != "" || req.ChangeAlreadyMade || agentCtx.Value(reviewAnswerKey{}) != nil || agentCtx.Value(workMetricInputKey{}) != nil
 		if op := req.Operating; op != nil {
 			inputs.Operating = op.Worker().Prompt()
 			// Existing owner-approved disclosure can include a display name.
@@ -335,10 +350,17 @@ func (r *threadRun) execute(ctx context.Context, runner graphjinAgentRunner, req
 		r.journal.audit = recorder
 		agentCtx = r.journal.lane(agentCtx, "lead")
 	}
-	resp, err := gjagent.Checkpoint(agentCtx, "answer", nil, false, func() (gjagent.Response, error) { return runner.Run(agentCtx, req) })
+	resp, err := gjagent.Checkpoint(agentCtx, "answer", nil, false, func() (gjagent.Response, error) {
+		if r.document != nil {
+			if err := s.attachDocumentChat(agentCtx, &req, r.document); err != nil {
+				return gjagent.Response{}, err
+			}
+		}
+		return runner.Run(agentCtx, req)
+	})
 	if recorder != nil {
 		evidence, _ := resp.Evidence.(map[string]any)
-		if evidence["personal_metric"] != nil || evidence["team_metric"] != nil || evidence["metric_choices"] != nil || evidence["metric_suggestions"] != nil || resp.Review != nil || resp.Approval != nil || len(resp.Memories) > 0 || len(resp.Skills) > 0 || resp.Skill != "" {
+		if resp.DocumentContext || resp.Document != nil || evidence["personal_metric"] != nil || evidence["team_metric"] != nil || evidence["metric_choices"] != nil || evidence["metric_suggestions"] != nil || resp.Review != nil || resp.Approval != nil || len(resp.Memories) > 0 || len(resp.Skills) > 0 || resp.Skill != "" {
 			recorder.mu.Lock()
 			recorder.audit.Inputs.Supplied = true
 			recorder.mu.Unlock()
@@ -409,6 +431,15 @@ func (r *threadRun) execute(ctx context.Context, runner graphjinAgentRunner, req
 		}
 	}
 
+	if r.document != nil {
+		if _, check := s.chatDocument(base, req.Namespace, r.document); check != nil || !core.SourceAccessStillCurrent(base) {
+			status, err, errMsg = runStatusFailed, errDocumentAccess, errDocumentAccess.Error()
+			resp = gjagent.Response{Status: gjagent.StatusError, Answer: errMsg}
+		} else if err == nil && status == runStatusDone {
+			resp.DocumentSelection = &r.document.DocumentSelection
+			resp.DocumentContext = true
+		}
+	}
 	if j := r.journal; j != nil {
 		settled, e := j.finish(base, r, status, errMsg, resp, audit)
 		if e != nil {
@@ -427,10 +458,7 @@ func (r *threadRun) execute(ctx context.Context, runner graphjinAgentRunner, req
 		}
 		return resp, err
 	}
-	content := resp.Answer
-	if content == "" && len(resp.Errors) > 0 {
-		content = resp.Errors[0].Message
-	}
+	content := documentMessageContent(resp)
 	messageStatus := resp.Status
 	if status != runStatusDone {
 		messageStatus = status
@@ -442,9 +470,16 @@ func (r *threadRun) execute(ctx context.Context, runner graphjinAgentRunner, req
 	}); merr != nil && s.log != nil {
 		s.log.Warnf("run %s: persist answer: %v", r.runID, merr)
 	}
-	r.record(base, emit, "result", resp)
+	if resp.DocumentSelection != nil {
+		r.record(base, nil, "result", documentEventResponse(resp))
+		if emit != nil {
+			emit(r.seq, "result", resp)
+		}
+	} else {
+		r.record(base, emit, "result", resp)
+	}
 	r.record(base, emit, "complete", map[string]any{"status": status})
-	if ferr := s.finishRunWithAudit(base, r.runID, status, errMsg, resp, audit); ferr != nil && s.log != nil {
+	if ferr := s.finishRunWithAudit(base, r.runID, status, errMsg, documentEventResponse(resp), audit); ferr != nil && s.log != nil {
 		s.log.Warnf("run %s: finish: %v", r.runID, ferr)
 	}
 	if rerr := s.releaseThreadRun(base, r.threadID, r.runID); rerr != nil && s.log != nil {
