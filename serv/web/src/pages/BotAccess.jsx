@@ -4,7 +4,7 @@ import { BookOpenText, Lock, Plug } from "@/components/icons";
 import { Button } from "@/components/ui/button";
 import { LoadingState } from "../components/ui";
 import { botAction } from "../services/agent";
-import { healthLabels, restrictions, connectionName, owners, scopes, targets } from "./extensionAccess";
+import { capabilityTitle, kindName, healthLabels, restrictions, connectionName, owners, scopes, targets } from "./extensionAccess";
 
 const origins = { ...scopes, library: "Skills library" };
 const appliesTo = { ...targets, on_demand: "On demand", pinned: "Pinned to this bot" };
@@ -34,12 +34,12 @@ function AccessRow({ item }) {
     <li className="flex min-w-0 gap-3 border-b border-border py-3 last:border-0">
       <Icon aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
       <div className="min-w-0 space-y-1 break-words">
-        <p className="font-medium">{item.name || "Unavailable selection"}</p>
+        <p className="font-medium">{capabilityTitle(item) || "Unavailable selection"}</p>
         {item.kind && <p className="text-xs text-muted-foreground">
-          {[connector ? "MCP" : "Skill", origins[item.scope], item.audience === "labels" && "Limited by access label", appliesTo[item.target]].filter(Boolean).join(" · ")}
+          {[connector ? "MCP" : kindName(item), origins[item.scope], item.audience === "labels" && "Limited by access label", appliesTo[item.target]].filter(Boolean).join(" · ")}
         </p>}
         {connector && <p className="text-xs text-muted-foreground">
-          {[shared, connectionName(item), tools, healthLabels[item.health]].filter(Boolean).join(" · ")}
+          {[shared, connectionName(item), tools, item.write_count && (item.write_count + (item.write_count === 1 ? " write requires approval" : " writes require approval")), healthLabels[item.health]].filter(Boolean).join(" · ")}
         </p>}
         {item.reason && <p>{reasons[item.reason] || reasons.unavailable}</p>}
       </div>
@@ -76,7 +76,7 @@ export default function BotAccess({ account, identityKey, bots, initialBot, onMa
       <div aria-live="polite">
         {missing || query.error ? <p role="alert" className="text-destructive">{missing ? "This bot is no longer available." : query.error.message}</p>
           : query.isLoading ? <LoadingState />
-          : !items.length ? <p>No skills or connectors are visible to you.</p>
+          : !items.length ? <p>No capabilities are visible to you.</p>
           : groups.map(([heading, rows]) => rows.length > 0 && (
             <section key={heading} className="mb-5 last:mb-0">
               <h3 className="font-semibold">{heading} ({rows.length})</h3>

@@ -1,8 +1,15 @@
+const typeNames = { skill: "Skill", mcp: "MCP connector", instruction: "Instructions", knowledge: "Knowledge", builtin: "Built-in tool" };
+export function kindName(item) { return typeNames[item.kind] || "Capability"; }
+export function capabilityTitle(item) {
+  return item.kind === "builtin" ? ({ remember: "Save memories", follow_up: "Schedule follow-ups" }[item.name] || item.name) : item.name;
+}
+
 export const healthLabels = {
   healthy: "Healthy", unchecked: "Not checked yet", tools_changed: "Tools changed · reconnect",
   sign_in: "Sign in again", timeout: "Check timed out", unavailable: "Provider unavailable", access_changed: "Access changed",
 };
 export const restrictions = {
+  builtin_unavailable: "This tool is disabled in the server settings.",
   suspended_installation: "A setup admin suspended this capability across all accounts.",
   suspended_account: "An account admin suspended this capability for this account.",
   managed_only: "Setup requires an approved server. Recommend this connector to an account admin.",
@@ -26,8 +33,9 @@ export function botExtensionSummary(item) {
   if (item.tools_blocked) return restrictions.tools_blocked;
   if (item.health && !["unchecked", "healthy"].includes(item.health.status)) return healthLabels[item.health.status];
   if (item.kind === "skill") return item.scope === "personal" ? "Personal skill" : "Skill";
+  if (item.kind !== "mcp") return kindName(item);
   const state = item.connected ? "Connected" : item.connection_locked ? "Waiting for admin" : item.revision ? "Choose tools" : "Connect in Bots";
-  return "MCP · " + connectionName(item) + " · " + state;
+  return "MCP · " + connectionName(item) + " · " + state + (item.write_count ? " · Writes require approval" : "");
 }
 
 export function audienceName(item, options) {
@@ -40,9 +48,10 @@ export function audienceName(item, options) {
 
 export function availability(item, setup) {
   if (item.inactive) return ["Inactive", "muted"];
+  if (item.blocked === "builtin_unavailable") return ["Unavailable", "warning"];
   if (item.blocked) return [item.blocked.startsWith("suspended") ? "Suspended" : "Blocked by setup", "warning"];
   if (item.restricted) return ["Manage only", "warning"];
-  if (item.kind === "skill") return [item.target === "selected" ? "Available to select" : "Available", "success"];
+  if (item.kind !== "mcp") return [item.target === "selected" ? "Available to select" : "Available", "success"];
   if (setup && item.connection_locked) return [item.credential_scope === "account" ? "Per account" : "Per user", "info"];
   if (item.health && !["healthy", "unchecked"].includes(item.health.status)) return [healthLabels[item.health.status], "warning"];
   if (item.tools_blocked) return ["Tools blocked", "warning"];

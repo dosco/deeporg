@@ -23,6 +23,9 @@ type capabilityKind struct {
 }
 
 var capabilityKinds = []capabilityKind{
+	{"instruction", "Instructions", false, (*leadCapabilities).guidance, validateGuidance},
+	{"knowledge", "Knowledge", false, (*leadCapabilities).guidance, validateGuidance},
+	{"builtin", "Built-in tool", false, (*leadCapabilities).builtin, validateBuiltin},
 	{"skill", "Skill", false, (*leadCapabilities).skill, func(in *extensionCommand, _ extensionStore) bool {
 		in.Description = strings.TrimSpace(in.Description)
 		in.Content = strings.TrimSpace(in.Content)
@@ -124,6 +127,8 @@ func (st extensionStore) applyRules(ctx context.Context, db accessQueryer, accou
 			v.Blocked = "suspended_installation"
 		case lower.Suspended:
 			v.Blocked = "suspended_account"
+		case v.Kind == "builtin" && !st.service.builtinEnabled(v.Name):
+			v.Blocked = "builtin_unavailable"
 		case v.Kind == "mcp" && v.Scope == "personal" && defaults.PersonalMode == "managed":
 			v.Blocked = "managed_only"
 		case v.Kind == "mcp" && v.CredentialScope == "" && defaults.PersonalMode == "shared":
@@ -137,7 +142,7 @@ func (r *capabilityRule) permits(name string) bool {
 	return r == nil || !r.Limited || slices.Contains(r.Allowed, name)
 }
 func (v extensionView) permitsTool(name string) bool {
-	return v.Blocked == "" && v.Inherited.permits(name) && v.Rule.permits(name)
+	return v.Blocked == "" && (!slices.Contains(v.WriteTools, name) || v.WriteMode == "approval" && !v.writesDisabled) && v.Inherited.permits(name) && v.Rule.permits(name)
 }
 func (v extensionView) selectedTools(g connectorGrant) []string {
 	var out []string

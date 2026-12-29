@@ -4,7 +4,8 @@ import { useLocation, useNavigate } from "@/app/router";
 import { BookOpenText, Plug, Lock, Plus, ChevronUp, ChevronDown } from "@/components/icons";
 import { Badge } from "@/components/ui/badge";
 import { CapabilityActivity, CapabilityControls, ServerPolicy, Health } from "./CapabilityControls";
-import { invalidToolNames, restrictions, healthLabels, scopes, targets, owners, managers, availability, audienceName, connectionName } from "./extensionAccess";
+import { CapabilityCatalog, KnowledgeInput } from "./CapabilityCatalog";
+import { kindName, capabilityTitle, invalidToolNames, restrictions, healthLabels, scopes, targets, owners, managers, availability, audienceName, connectionName } from "./extensionAccess";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -28,10 +29,10 @@ function usePolicy(item = {}) {
   const audience = fields.audience || item.audience || "all";
   const labels = fields.label_ids || item.label_ids || [];
   const invalid = (audience === "labels" && !labels.length) || (fields.limited && invalidToolNames(fields.tools));
-  return { fields, setFields, credential, audience, labels, invalid };
+  return { fields, setFields, credential, audience, labels, invalid, writes: (fields.write_mode || item.write_mode) === "approval" };
 }
 
-function ExtensionPolicy({ policy, scope, kind, options, initial }) {
+function ExtensionPolicy({ policy, scope, kind, options, initial, writesEnabled }) {
   const { credential, audience, labels, fields, setFields } = policy;
   if (scope === "personal") return null;
   function setAudience(value, ids = []) {
@@ -57,6 +58,18 @@ function ExtensionPolicy({ policy, scope, kind, options, initial }) {
       </fieldset>}
     </>}
     {kind === "mcp" && <>
+      <div className="grid gap-2 rounded-lg bg-muted p-3">
+        <label className="flex items-center gap-2 font-medium">
+          <input type="checkbox" checked={policy.writes} disabled={!writesEnabled && !policy.writes}
+            onChange={(e) => setFields({ ...fields, write_mode: e.target.checked ? "approval" : "read" })} />
+          Allow write tools with approval
+        </label>
+        <p className="text-muted-foreground">{writesEnabled
+          ? "Each write waits for the person in the chat to approve the exact arguments. With a shared sign-in, that person can act as the shared provider account."
+          : scope === "installation" ? "Enable connector.write in system.capabilities and require human approvals. The agent and approval store must allow writes."
+          : "Ask a setup admin to check connector write access and approval permissions."}</p>
+        {policy.writes && <p className="text-warning">Limit tools and access to the people who should be able to make these changes.</p>}
+      </div>
       {initial && <>
         <label className="flex items-center gap-2">
           <input type="checkbox" checked={!!fields.limited} onChange={(e) => setFields({ ...fields, limited: e.target.checked, tools: [] })} />
@@ -80,11 +93,13 @@ function ExtensionPolicy({ policy, scope, kind, options, initial }) {
   </>;
 }
 
-function AddExtension({ editable, send, pending, options, kinds, defaults }) {
+function AddExtension({ editable, send, pending, options, kinds, defaults, catalog, template, writesEnabled }) {
   const policy = usePolicy();
-  const [kind, setKind] = React.useState("skill");
+  const [kind, setKind] = React.useState(template?.kind || "skill");
+  const seed = template?.kind === kind ? template : {};
+  const builtins = catalog.filter((entry) => entry.kind === "builtin");
   const [auth, setAuth] = React.useState("oauth");
-  const [scope, setScope] = React.useState(editable[0]);
+  const [scope, setScope] = React.useState(template && editable.includes("account") ? "account" : editable[0]);
   const sharedOnly = kind === "mcp" && defaults?.personal_mode === "shared";
   const needsShared = sharedOnly && (scope === "personal" || policy.credential === "personal");
   return <form className="grid gap-3 rounded-xl border border-border p-4" onSubmit={(event) => {
@@ -102,19 +117,28 @@ function AddExtension({ editable, send, pending, options, kinds, defaults }) {
       </select></label>
     </div>
     <p className="text-muted-foreground">{scope === "personal" ? (kind === "mcp" && defaults?.personal_mode === "managed" ? "Only you can see this proposal until you recommend it." :
+      kind === "builtin" ? "This rule applies only to your chats. You can recommend it to an account admin later." :
       sharedOnly ? "Personal connectors are disabled by setup." : "Only you can use this. You can recommend it to an account admin later.") :
       scope === "installation" ? "Setup admins manage this for all accounts. Account admins and users cannot override these settings." :
       "Account admins manage this for " + (options?.name || "this account") + ". Users cannot override these settings."}</p>
-    <label>Capability name<Input name="name" required maxLength={64} /></label>
-    <label>Where it runs<select className={select} name="target" defaultValue={kind === "mcp" ? "selected" : "all"} key={kind}>
+    {kind === "builtin" ? <>
+      <label>Built-in tool<select className={select} name="name" defaultValue={seed.name}>
+        {builtins.map((item) => <option key={item.name} value={item.name}>{capabilityTitle(item)}</option>)}
+      </select></label>
+      <p>These tools are normally available on eligible bots. Adding a rule limits the tool to the audience and bots you select. Removing the rule restores inherited access.</p>
+    </> : <label>Capability name<Input key={kind} name="name" defaultValue={seed.name} required maxLength={64} /></label>}
+    <label>Where it runs<select className={select} name="target" defaultValue={seed.target || (kind === "mcp" ? "selected" : "all")} key={kind}>
       {Object.entries(targets).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
     </select></label>
-    <ExtensionPolicy initial policy={policy} scope={scope} kind={kind} options={options} />
-    {kind === "skill" ? <>
-      <label>When to use it<Input name="description" required maxLength={200} /></label>
-      <label>Instructions<Textarea name="content" required rows={4} maxLength={8192} /></label>
+    <ExtensionPolicy writesEnabled={writesEnabled} initial policy={policy} scope={scope} kind={kind} options={options} />
+    {kind === "knowledge" ? <KnowledgeInput /> : kind === "instruction" ? <>
+      <p>These instructions apply on every matching turn, within the bot’s existing permissions.</p>
+      <label>Standing instructions<Textarea name="content" defaultValue={seed.content} required rows={5} maxLength={8192} /></label>
+    </> : kind === "builtin" ? null : kind === "skill" ? <>
+      <label>When to use it<Input name="description" defaultValue={seed.description} required maxLength={200} /></label>
+      <label>Instructions<Textarea name="content" defaultValue={seed.content} required rows={4} maxLength={8192} /></label>
     </> : <>
-      <label>MCP server URL<Input name="url" required type="url" placeholder="https://example.com/mcp" /></label>
+      <label>MCP server URL<Input name="url" defaultValue={seed.url} required type="url" placeholder="https://example.com/mcp" /></label>
       <label>Sign-in method<select className={select} name="auth" value={auth} onChange={(e) => setAuth(e.target.value)}>
         <option value="oauth">OAuth</option><option value="bearer">Bearer token</option><option value="none">Public server</option>
       </select></label>
@@ -128,7 +152,7 @@ function AddExtension({ editable, send, pending, options, kinds, defaults }) {
     {needsShared ? <p className="text-warning">Setup requires an admin connection. {editable.length > 1 || scope === "installation" ? "Choose an admin scope and admin sign-in." : "Ask an account admin to add the server."}</p>
       : kind === "mcp" && scope === "personal" && defaults?.personal_mode === "managed" ? <p>Save this proposal and recommend it to your account admin. You can connect after approval.</p>
       : kind === "mcp" && <p>After adding the connector, {policy.credential === "personal" ? "each user" : policy.credential === "account" ? "an account admin" : "a setup admin"} must connect and select tools in {policy.credential === "installation" ? "Setup" : "Bots"}.</p>}
-    <Button type="submit" disabled={pending || policy.invalid || needsShared}>Add {kind === "mcp" ? "connector" : "skill"}</Button>
+    <Button type="submit" disabled={pending || policy.invalid || needsShared}>Add {kind === "mcp" ? "connector" : kindName({ kind }).toLowerCase()}</Button>
   </form>;
 }
 
@@ -155,11 +179,11 @@ function Connect({ item, act }) {
   </form>;
   return <div className="grid gap-2">
     <Health item={item} act={act} />
-    <p>Choose up to eight tools the server marks as read-only. Calls send arguments to this server and results to your model.</p>
+    <p>Choose up to eight tools. Read tools send arguments to the server and return results to the model. {item.write_mode === "approval" && "Write tools require approval every time. Test chats cannot send writes."}</p>
     <div className="grid max-h-44 gap-2 overflow-auto">
       {item.available?.map((name) => <label key={name} className="flex items-center gap-2 break-all">
         <input type="checkbox" checked={tools.includes(name)} disabled={item.blocked_tools?.includes(name) || (tools.length >= 8 && !tools.includes(name))}
-          onChange={() => setTools(tools.includes(name) ? tools.filter((t) => t !== name) : [...tools, name])} />{name}{item.blocked_tools?.includes(name) && <span className="ml-auto text-xs text-muted-foreground">Blocked by admin</span>}
+          onChange={() => setTools(tools.includes(name) ? tools.filter((t) => t !== name) : [...tools, name])} />{name}{item.write_tools?.includes(name) && <span className="text-xs text-warning">Write · approval required</span>}{item.blocked_tools?.includes(name) && <span className="ml-auto text-xs text-muted-foreground">Blocked by admin</span>}
       </label>)}
     </div>
     <div className="flex flex-wrap gap-2">
@@ -169,11 +193,11 @@ function Connect({ item, act }) {
   </div>;
 }
 
-function ExtensionRow({ item, send, editable, review, setup, account, options, expanded, toggle, defaults }) {
+function ExtensionRow({ item, send, editable, review, setup, account, options, expanded, toggle, defaults, writesEnabled }) {
   const policy = usePolicy(item);
   const [removing, setRemoving] = React.useState(false);
   const [target, setTarget] = React.useState(item.target);
-  const changed = policy.credential !== (item.credential_scope || "personal") || policy.audience !== (item.audience || "all") ||
+  const changed = policy.writes !== (item.write_mode === "approval") || policy.credential !== (item.credential_scope || "personal") || policy.audience !== (item.audience || "all") ||
     (policy.audience === "labels" && (policy.labels.length !== (item.label_ids || []).length || policy.labels.some((id) => !item.label_ids?.includes(id))));
   const dirty = changed || target !== item.target;
   const act = (action, fields = {}) => send({ action, id: item.id, version: item.version, revision: item.revision, ...fields });
@@ -192,14 +216,15 @@ function ExtensionRow({ item, send, editable, review, setup, account, options, e
     ["Managed by", managers[item.scope]],
     ["Access", audienceName(item, options)],
     ["Bots", targets[item.target]],
+    ...(mcp && item.write_mode === "approval" ? [["Writes", !writesEnabled ? "Unavailable with current permissions" : item.write_count ? "The chat owner must approve each write" : "Allowed with approval once selected"]] : []),
     ...(mcp ? [["Connection", setup && !item.credential_scope ? "Each user connects in Bots" : connectionName(item)]] : []),
   ];
-  return <article className="grid min-w-0 gap-3 rounded-xl border border-border p-4" aria-label={item.name}>
+  return <article className="grid min-w-0 gap-3 rounded-xl border border-border p-4" aria-label={capabilityTitle(item)}>
     <header className="flex flex-wrap items-center gap-2.5">
       <span className="rounded-lg bg-muted p-2 text-brand"><Icon size={18} aria-hidden /></span>
       <div className="min-w-0 flex-1">
-        <h3 className="break-words text-base font-semibold leading-5">{item.name}</h3>
-        <p className="text-xs text-muted-foreground">{mcp ? "MCP connector" : "Skill"} · {review ? "Recommended by member " + item.author : scopes[item.scope]}</p>
+        <h3 className="break-words text-base font-semibold leading-5">{capabilityTitle(item)}</h3>
+        <p className="text-xs text-muted-foreground">{kindName(item)} · {review ? "Recommended by member " + item.author : scopes[item.scope]}</p>
       </div>
       {review ? <Badge variant="info">For review</Badge> : <Badge variant={tone}>{state}</Badge>}
     </header>
@@ -241,13 +266,14 @@ function ExtensionRow({ item, send, editable, review, setup, account, options, e
           item.auth === "bearer" ? "Bearer token" : "Public server"}</p>
       </div> : <>
         <p className="break-words">{item.description}</p>
-        <p className="max-h-60 overflow-auto whitespace-pre-wrap break-words rounded-lg bg-muted p-3">{item.content}</p>
+        {item.content && <p className="max-h-60 overflow-auto whitespace-pre-wrap break-words rounded-lg bg-muted p-3">{item.content}</p>}
+        {item.kind === "builtin" && <p>This rule restricts a built-in tool. Removing the rule restores inherited access.</p>}
       </>}
       {!item.inactive && item.target === "selected" && <p className="text-muted-foreground">Select this in the editor for each custom bot that needs it.</p>}
       {review ? <>
         <h4 className="font-semibold">Access after approval</h4>
-        <ExtensionPolicy initial policy={policy} scope="account" kind={item.kind} options={options} />
-        <p className="rounded-lg bg-muted p-3">Account admins will manage this {mcp ? "connector" : "skill"}.
+        <ExtensionPolicy writesEnabled={writesEnabled} initial policy={policy} scope="account" kind={item.kind} options={options} />
+        <p className="rounded-lg bg-muted p-3">Account admins will manage this capability.
           {mcp && " Approval disconnects the original user. Their credentials won’t be shared."}</p>
         <div className="flex flex-wrap gap-2">
           {needsShared && <p>Setup requires an account admin to connect.</p>}
@@ -263,10 +289,10 @@ function ExtensionRow({ item, send, editable, review, setup, account, options, e
         </section>}
         {manager && !item.inactive && !waiting && <section className="grid gap-3 border-t border-border pt-3">
           <h4 className="font-semibold">{scopes[item.scope]} settings</h4>
-          <label>Where it runs<select aria-label={"Target for " + item.name} className={select} value={target} onChange={(event) => setTarget(event.target.value)}>
+          <label>Where it runs<select aria-label={"Target for " + capabilityTitle(item)} className={select} value={target} onChange={(event) => setTarget(event.target.value)}>
             {Object.entries(targets).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
           </select></label>
-          <ExtensionPolicy policy={policy} scope={item.scope} kind={item.kind} options={options} />
+          <ExtensionPolicy writesEnabled={writesEnabled} policy={policy} scope={item.scope} kind={item.kind} options={options} />
           {dirty && <>
             {needsShared && <p>Setup requires an admin connection.</p>}
             {mcp && <p className="text-warning">{personal ? "Saving disconnects your tools." : "Saving disconnects all members."} Connect again and select tools to restore access.</p>}
@@ -277,13 +303,13 @@ function ExtensionRow({ item, send, editable, review, setup, account, options, e
           </>}
         </section>}
         {personal && account && !dirty && (!item.inactive || waiting) && <div className="grid justify-items-start gap-2 border-t border-border pt-3">
-          <p>Approval transfers this {mcp ? "connector" : "skill"} to account admins. {mcp && "Your credentials stay private and your connection will be cleared."}</p>
+          <p>Approval transfers this capability to account admins. {mcp && "Your credentials stay private and your connection will be cleared."}</p>
           {waiting ? <Button variant="outline" size="sm" onClick={() => act("withdraw")}>Withdraw recommendation</Button> :
             <Button variant="outline" size="sm" onClick={() => act("recommend")}>{item.status === "declined" ? "Recommend again" : "Recommend for account"}</Button>}
         </div>}
         {manager && !dirty && <div className="flex flex-wrap items-center gap-2 border-t border-border pt-2">
           {removing ? <>
-            <p>Remove {item.name} {personal ? "from your bots and chats" : item.scope === "account" ? "for this account" : "for all accounts"}?</p>
+            <p>Remove {capabilityTitle(item)} {personal ? "from your bots and chats" : item.scope === "account" ? "for this account" : "for all accounts"}?</p>
             <Button variant="destructive" size="sm" onClick={() => act("delete")}>Confirm removal</Button>
             <Button variant="ghost" size="sm" onClick={() => setRemoving(false)}>Cancel</Button>
           </> : <Button variant="ghost" className="text-destructive" size="sm" onClick={() => setRemoving(true)}>Remove</Button>}
@@ -302,6 +328,7 @@ export default function LeadExtensions({ setup = false, bots = [] }) {
   const accountId = setup ? "" : identity.accountId;
   const client = useQueryClient();
   const [page, setPage] = React.useState("library");
+  const [template, setTemplate] = React.useState(null);
   const [expanded, setExpanded] = React.useState("");
   const [filter, setFilter] = React.useState("");
   const [recent, setRecent] = React.useState("");
@@ -374,14 +401,14 @@ export default function LeadExtensions({ setup = false, bots = [] }) {
   }, [setup, accountId, search, navigate]);
   if (query.error) return <p role="alert">{query.error.message}</p>;
   if (!query.data) return <p>Loading capabilities…</p>;
-  const { editable, extensions, reviews = [], label_options: options, defaults, kinds } = query.data;
+  const { editable, extensions, reviews = [], label_options: options, defaults, kinds, catalog = [], writes_enabled: writesEnabled } = query.data;
   const send = (input) => { setNotice(""); change.mutate(input); };
-  const pages = { library: "Library (" + extensions.length + ")", connections: "Connections", activity: "Activity", ...(editable.includes("account") && { review: "Review (" + reviews.length + ")" }), add: "Add" };
+  const pages = { library: "Library (" + extensions.length + ")", ...(catalog.length > 0 && { catalog: "Catalog" }), connections: "Connections", activity: "Activity", ...(editable.includes("account") && { review: "Review (" + reviews.length + ")" }), add: "Add" };
   const row = (item, review) => <ExtensionRow key={[item.id, item.version, item.revision, item.blocked, item.blocked_tools, item.tools, item.rule?.version, item.inherited?.version, defaults?.version, options?.access_revision].join("/")}
-    defaults={defaults} options={options} item={item} send={send} review={review} expanded={expanded === item.id}
+    writesEnabled={writesEnabled} defaults={defaults} options={options} item={item} send={send} review={review} expanded={expanded === item.id}
     toggle={() => { setExpanded(expanded === item.id ? "" : item.id); setNotice(""); change.reset(); }}
     setup={setup} editable={editable} account={accountId} />;
-  const listed = extensions.filter((item) => page !== "connections" || item.kind === "mcp").filter((item) => [item.name, item.kind, item.scope, targets[item.target], item.url, availability(item, setup)[0]]
+  const listed = extensions.filter((item) => page !== "connections" || item.kind === "mcp").filter((item) => [capabilityTitle(item), item.name, kindName(item), item.kind, item.scope, targets[item.target], item.url, availability(item, setup)[0]]
     .some((value) => value?.toLowerCase().includes(filter.trim().toLowerCase())));
   const recentIndex = recent ? listed.findIndex((item) => item.id === recent) : -1;
   if (recentIndex > 0) listed.unshift(...listed.splice(recentIndex, 1));
@@ -392,7 +419,7 @@ export default function LeadExtensions({ setup = false, bots = [] }) {
     <div role="group" aria-label="Capabilities" className="flex flex-wrap items-center gap-1">
       {Object.entries(pages).map(([id, title]) => <Button key={id} size="sm" aria-pressed={page === id}
         variant={id === "add" ? "default" : page === id ? "secondary" : "ghost"} className={id === "add" ? "ml-auto" : ""}
-        onClick={() => { setPage(id); setFilter(""); setRecent(""); setExpanded(""); setNotice(""); change.reset(); }}>
+        onClick={() => { setPage(id); setTemplate(null); setFilter(""); setRecent(""); setExpanded(""); setNotice(""); change.reset(); }}>
         {id === "add" && <Plus aria-hidden />}{title}
       </Button>)}
     </div>
@@ -401,7 +428,9 @@ export default function LeadExtensions({ setup = false, bots = [] }) {
     {notice && <p role="status" className="rounded-lg bg-muted p-3">{notice}</p>}
     {page === "activity" && <CapabilityActivity setup={setup} admin={editable.includes("account")} items={extensions} bots={bots} />}
     {(page === "connections" || page === "add" && !setup) && <ServerPolicy key={defaults?.version} defaults={defaults} setup={setup} send={send} />}
-    {page === "add" && <AddExtension kinds={kinds} defaults={defaults} key={options?.access_revision} options={options} editable={editable} pending={change.isPending} send={send} />}
+    {page === "catalog" && <CapabilityCatalog catalog={catalog} installed={extensions} defaults={defaults} editable={editable}
+      choose={(item) => { setTemplate(item); setPage("add"); top.current?.scrollIntoView?.({ block: "start" }); }} />}
+    {page === "add" && <AddExtension writesEnabled={writesEnabled} template={template} catalog={catalog} kinds={kinds} defaults={defaults} key={options?.access_revision} options={options} editable={editable} pending={change.isPending} send={send} />}
     {page === "review" && <>
       <p className="text-muted-foreground">{reviews.length ? "Check the instructions or server, then choose who can use it in " + (options?.name || "this account") + "." : "No recommendations are waiting for review."}</p>
       {reviews.map((item) => row(item, true))}
@@ -413,7 +442,7 @@ export default function LeadExtensions({ setup = false, bots = [] }) {
           <p className="mt-2">Setup admins set the rules across accounts. Account admins can add more for their account. You can add your own. A matching name within a type or a matching server address keeps the higher level’s settings, even on bots where it’s unavailable.</p>
           <p className="mt-2">The default lead is a chat without a custom bot. Choosing a custom bot as your default keeps its custom bot settings.</p>
         </details>
-        {(extensions.length > 5 || filter) && <Input type="search" aria-label="Find a skill or connector" placeholder="Search by name, type or scope" value={filter} onChange={(e) => setFilter(e.target.value)} />}
+        {(extensions.length > 5 || filter) && <Input type="search" aria-label="Find a capability" placeholder="Search by name, type or scope" value={filter} onChange={(e) => setFilter(e.target.value)} />}
         {!listed.length && <p>No matching capabilities.</p>}
         {listed.map((item) => row(item, false))}
       </>}

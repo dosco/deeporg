@@ -100,7 +100,7 @@ function ToolPolicy({ item, setup, act }) {
       {limited && <>
         {choices.length > 0 && <div className="grid max-h-40 gap-2 overflow-auto">
           {choices.map((tool) => <label className="flex items-center gap-2 break-all" key={tool}>
-            <input type="checkbox" checked={names.includes(tool)} onChange={() => setText((names.includes(tool) ? names.filter((n) => n !== tool) : [...names, tool]).join("\n"))} />{tool}
+            <input type="checkbox" checked={names.includes(tool)} onChange={() => setText((names.includes(tool) ? names.filter((n) => n !== tool) : [...names, tool]).join("\n"))} />{tool}{item.write_tools?.includes(tool) && <span className="text-xs text-warning">Write · approval required</span>}
           </label>)}
         </div>}
         <label>Allowed tool names<Textarea rows={3} value={text} onChange={(e) => setText(e.target.value)} placeholder="One exact MCP tool name per line" /></label>
@@ -149,7 +149,7 @@ export function Health({ item, act }) {
   </div>;
 }
 
-const actions = { create: "Added", suspend: "Suspended", resume: "Resumed", check: "Connection check", select: "Tool selection", call: "Tool call",
+const actions = { create: "Added", suspend: "Suspended", resume: "Resumed", check: "Connection check", select: "Tool selection", call: "Tool call", write: "Approved write",
   publish: "Approved", recommend: "Recommended", withdraw: "Withdrawn", decline: "Declined", exchange: "Signed in", connect: "Connected",
   disconnect: "Disconnected", retarget: "Settings changed", delete: "Removed", tool_policy: "Tool permissions", personal_policy: "Server policy",
   revoke: "Connection revoked", revoke_all: "All connections revoked" };
@@ -163,10 +163,10 @@ export function CapabilityActivity({ setup, items, admin, bots = [] }) {
   const { events, next } = query.data;
   const rows = events.map((event) => {
     const name = items.find((item) => item.id === event.id)?.name || (event.id === "personal_connectors" ? "Installation" : "Capability " + event.id.slice(-6));
-    const bot = event.bot ? bots.find((b) => b.id === event.bot)?.name || "Bot " + event.bot : event.action === "call" && !setup ? "Default lead" : "";
+    const bot = event.bot ? bots.find((b) => b.id === event.bot)?.name || "Bot " + event.bot : ["call", "write"].includes(event.action) && !setup ? "Default lead" : "";
     const title = [name, actions[event.action], event.tool].filter(Boolean).join(" · ");
     const info = [event.account && setup && "Account " + event.account, event.actor && (admin || setup) && "Member " + event.actor, bot,
-      event.outcome === "saved" ? "" : event.action === "call" && event.outcome === "healthy" ? "Succeeded" : healthLabels[event.outcome], event.elapsed_ms && event.elapsed_ms + " ms"].filter(Boolean).join(" · ");
+      event.outcome === "saved" ? "" : ["call", "write"].includes(event.action) && event.outcome === "healthy" ? "Succeeded" : healthLabels[event.outcome], event.elapsed_ms && event.elapsed_ms + " ms"].filter(Boolean).join(" · ");
     return { title, info, at: when(event.at) };
   }).filter(({ title, info }) => (title + " " + info).toLowerCase().includes(filter.trim().toLowerCase()));
   return <div className="grid min-w-0 gap-3">

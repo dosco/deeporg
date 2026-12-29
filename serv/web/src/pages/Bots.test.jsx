@@ -44,7 +44,7 @@ function directory({ bots = [team], route = "/user/bots", review = false, shared
     if (url.endsWith("/access")) {
       const lead = url.endsWith("/default/access");
       return Response.json({ items: [
-        { kind: "mcp", scope: "account", credential_scope: "account", audience: "labels", name: "Docs", target: "selected", ...(lead ? { reason: "custom_only" } : { tool_count: 2 }) },
+        { kind: "mcp", scope: "account", credential_scope: "account", audience: "labels", name: "Docs", target: "selected", ...(lead ? { reason: "custom_only" } : { tool_count: 2, write_count: 1 }) },
         { kind: "skill", scope: "installation", name: "Handbook", target: "all" },
         ...(lead ? [] : [{ reason: "missing_pin" }]),
       ] });
@@ -55,6 +55,13 @@ function directory({ bots = [team], route = "/user/bots", review = false, shared
     ] });
     if (url.includes("?view=connections")) return Response.json({ connections: [{ owner: "unique", member: "24", account: "17", stamp: "s1" }] });
     if (url.endsWith("/extensions")) return Response.json({
+      writes_enabled: true,
+      kinds: ["skill", "mcp", "knowledge", "instruction", "builtin"].map((name) => ({ name, label: name })),
+      catalog: [
+        { kind: "mcp", name: "Linear", auth: "oauth", url: "https://mcp.linear.app/mcp", target: "selected", description: "Work with issues." },
+        { kind: "skill", name: "Briefing", description: "Before a meeting", content: "Check dates.", target: "custom" },
+        { kind: "builtin", name: "remember", description: "Remember facts", target: "all" },
+      ],
       label_options: review ? { access_revision: "42", labels: [{ id: "ops", name: "Operations" }] } : undefined,
       editable: review ? ["personal", "account"] : ["personal"],
       extensions: [
@@ -241,7 +248,7 @@ it("explains access for the selected bot and switches to the default lead withou
   await user.click(dialog.getByRole("button", { name: "Effective access" }));
   expect(await dialog.findByText("Available (2)")).toBeInTheDocument();
   expect(dialog.getByText(/Limited by access label/)).toBeInTheDocument();
-  expect(dialog.getByText("Account admin · Shared in this account · 2 tools")).toBeInTheDocument();
+  expect(dialog.getByText("Account admin · Shared in this account · 2 tools · 1 write requires approval")).toBeInTheDocument();
   expect(dialog.getByText("Skill · Installation · Default lead and all custom bots")).toBeInTheDocument();
   expect(dialog.getByText("Unavailable selection")).toBeInTheDocument();
   const select = dialog.getByRole("combobox", { name: "Preview access for" });
@@ -306,4 +313,35 @@ it("explains when the admin policy blocks the entire selection", async () => {
   expect(card.getByText("Tools blocked")).toBeInTheDocument();
   expect(card.getByText(/selected tools are blocked by admin policy/)).toBeInTheDocument();
   expect(card.queryByText(/Waiting for admin|Awaiting connection/)).toBeNull();
+});
+
+it("prefills a reviewed OAuth template without connecting or enabling writes automatically", async () => {
+  const { user, requests } = directory({ review: true, route: "/user/bots?extensions=1" });
+  const modal = within(await screen.findByRole("dialog"));
+  await user.click(await modal.findByText("Catalog"));
+  await user.type(modal.getByLabelText("Search catalog"), "issues");
+  expect(modal.queryByText("Briefing")).toBeNull();
+  await user.click(modal.getByText("Review template"));
+  expect(modal.getByLabelText("MCP server URL")).toHaveValue("https://mcp.linear.app/mcp");
+  expect(modal.getByLabelText(/^Scope/)).toHaveValue("account");
+  const writes = modal.getByLabelText("Allow write tools with approval");
+  expect(writes).not.toBeChecked();
+  expect(requests).toEqual([]);
+  await user.click(writes);
+  await user.click(modal.getByText("Add connector"));
+  await waitFor(() => expect(requests[0]).toMatchObject({ name: "Linear", kind: "mcp", auth: "oauth", target: "selected", write_mode: "approval", scope: "account" }));
+});
+
+it("keeps personal catalog entries read-only and imports a reviewable knowledge snapshot", async () => {
+  const { user, requests } = directory({ route: "/user/bots?extensions=1" });
+  const modal = within(await screen.findByRole("dialog"));
+  await user.click(await modal.findByText("Catalog"));
+  await user.click(within(modal.getByRole("article", { name: "Linear" })).getByText("Review template"));
+  expect(modal.queryByLabelText("Allow write tools with approval")).toBeNull();
+  await user.selectOptions(modal.getByLabelText(/^Type/), "knowledge");
+  await user.type(modal.getByLabelText("Capability name"), "Terms");
+  await user.upload(modal.getByLabelText("Import reference text"), new File(["Fiscal May"], "terms.md", { type: "text/markdown" }));
+  await waitFor(() => expect(modal.getByLabelText("Reference material")).toHaveValue("Fiscal May"));
+  await user.click(modal.getByText("Add knowledge"));
+  await waitFor(() => expect(requests[0]).toEqual({ action: "create", scope: "personal", name: "Terms", kind: "knowledge", content: "Fiscal May", target: "all" }));
 });

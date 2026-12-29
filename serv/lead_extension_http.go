@@ -36,12 +36,14 @@ type extensionCommand struct {
 	Version      string   `json:"version,omitempty"`
 }
 type extensionDirectory struct {
-	Kinds        []capabilityKind    `json:"kinds,omitempty"`
-	Defaults     capabilityRule      `json:"defaults"`
-	LabelOptions *skillTargetAccount `json:"label_options,omitempty"`
-	Editable     []string            `json:"editable"`
-	Extensions   []extensionView     `json:"extensions"`
-	Reviews      []extensionView     `json:"reviews,omitempty"`
+	Catalog       []extensionDefinition `json:"catalog"`
+	WritesEnabled bool                  `json:"writes_enabled"`
+	Kinds         []capabilityKind      `json:"kinds,omitempty"`
+	Defaults      capabilityRule        `json:"defaults"`
+	LabelOptions  *skillTargetAccount   `json:"label_options,omitempty"`
+	Editable      []string              `json:"editable"`
+	Extensions    []extensionView       `json:"extensions"`
+	Reviews       []extensionView       `json:"reviews,omitempty"`
 }
 
 func (s *graphjinService) extensionScopes(ctx context.Context) []string {
@@ -106,7 +108,7 @@ func (s *graphjinService) serveExtensions(ctx context.Context, w http.ResponseWr
 	if st.setup {
 		editable = []string{"installation"}
 	}
-	dir := extensionDirectory{Editable: editable, Extensions: defs, Defaults: defaults, Kinds: capabilityKinds}
+	dir := extensionDirectory{Catalog: capabilityCatalog, WritesEnabled: s.connectorWritesEnabled(ctx), Editable: editable, Extensions: defs, Defaults: defaults, Kinds: capabilityKinds}
 	if r.Method == "GET" && r.URL.Query().Get("view") != "" {
 		query := r.URL.Query()
 		switch query.Get("view") {
@@ -178,6 +180,7 @@ func (s *graphjinService) serveExtensions(ctx context.Context, w http.ResponseWr
 					if v.ConnectionLocked {
 						v.Revision = ""
 						v.Available = nil
+						v.WriteTools = nil
 						v.BlockedTools = nil
 						if v.Health != nil {
 							v.Health.LastSuccess = ""
@@ -212,6 +215,10 @@ func (s *graphjinService) serveExtensions(ctx context.Context, w http.ResponseWr
 	dec.DisallowUnknownFields()
 	if dec.Decode(&in) != nil || dec.Decode(new(any)) != io.EOF {
 		workspaceError(w, 400, "Invalid extension request.")
+		return
+	}
+	if in.WriteMode != "" && (in.Action != "publish" && in.Action != "create" && in.Action != "retarget" || in.WriteMode == "approval" && !s.connectorWritesEnabled(ctx)) {
+		workspaceError(w, 403, "Write tools require enabled approvals and write access.")
 		return
 	}
 	action := systemActionUpdate
@@ -435,7 +442,7 @@ func (s *graphjinService) serveConnection(ctx context.Context, st extensionStore
 		}
 		client.Close()
 		if len(tools) == 0 {
-			workspaceError(w, 400, "The server offered no supported tools marked read-only.")
+			workspaceError(w, 400, "The server offered no supported tools for this access mode.")
 			return
 		}
 		g.Catalog = tools

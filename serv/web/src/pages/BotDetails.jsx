@@ -1,5 +1,5 @@
 import React from "react";
-import { botExtensionSummary } from "./extensionAccess";
+import { botExtensionSummary, capabilityTitle } from "./extensionAccess";
 import { useMutation, useQuery } from "@/lib/query";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
@@ -13,7 +13,7 @@ export function BotDefinition({ bot, skills, extensions = [], publishing = false
     ["Pinned skills", bot.skill_ids?.map((id) => skills.find((skill) => skill.id === id)?.name || "Restricted skill").join(", ")],
     ["Selected capabilities", bot.extension_ids?.map((id) => {
       const item = extensions.find((entry) => entry.id === id && entry.target === "selected" && !entry.restricted && !entry.inactive);
-      return item ? item.name + " · " + botExtensionSummary(item) : "Unavailable capability";
+      return item ? capabilityTitle(item) + " · " + botExtensionSummary(item) : "Unavailable capability";
     }).join("\n")],
     ["Conversation starters", bot.starters?.join("\n")],
   ];

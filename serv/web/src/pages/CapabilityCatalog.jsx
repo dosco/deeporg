@@ -1,0 +1,62 @@
+import React from "react";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
+import { capabilityTitle, kindName, scopes } from "./extensionAccess";
+
+export function CapabilityCatalog({ catalog, installed, defaults, editable, choose }) {
+  const [filter, setFilter] = React.useState("");
+  const [type, setType] = React.useState("");
+  const results = catalog.filter((item) => (!type || item.kind === type) &&
+    [capabilityTitle(item), item.description, item.url, kindName(item)].join(" ").toLowerCase().includes(filter.trim().toLowerCase()));
+  return <section className="grid min-w-0 gap-3" aria-label="Capability catalog">
+    <p>Start with a template. Review its contents, audience and bots before saving. Connections are set up separately.</p>
+    <div className="flex flex-wrap gap-2">
+      <Input className="min-w-0 flex-1" type="search" aria-label="Search catalog" placeholder="Search tools, skills and services" value={filter} onChange={(e) => setFilter(e.target.value)} />
+      <select aria-label="Filter by type" className="rounded-lg border border-border bg-background px-2" value={type} onChange={(e) => setType(e.target.value)}>
+        <option value="">All types</option>
+        {[...new Set(catalog.map((c) => c.kind))].map((kind) => <option key={kind} value={kind}>{kindName({ kind })}</option>)}
+      </select>
+    </div>
+    {!results.length && <p>No matching templates.</p>}
+    {results.map((item) => {
+      const existing = installed.find((v) => !v.inactive && v.kind === item.kind && (v.name === item.name || (item.url && v.url === item.url)));
+      const blocked = item.kind === "mcp" && defaults?.personal_mode === "shared" && editable.length === 1 && editable[0] === "personal";
+      const locked = existing && (existing.scope === "installation" || (existing.scope === "account" && !editable.includes("installation")));
+      return <article key={item.kind + item.name} aria-label={capabilityTitle(item)} className="grid min-w-0 gap-2 rounded-xl border border-border p-4">
+        <div className="flex flex-wrap items-baseline justify-between gap-2">
+          <h3 className="text-base font-semibold">{capabilityTitle(item)}</h3>
+          <span className="text-xs text-muted-foreground">{kindName(item)}</span>
+        </div>
+        <p>{item.description}</p>
+        {item.url && <p className="break-all text-xs text-muted-foreground">OAuth · {item.url}</p>}
+        {existing && <p className="text-muted-foreground">{scopes[existing.scope]} · Already in your library</p>}
+        {blocked ? <p>Only an admin can add this server.</p> : !locked && (!existing || editable.length > 1) &&
+          <Button size="sm" className="justify-self-start" variant="outline" onClick={() => choose(item)}>Review template</Button>}
+      </article>;
+    })}
+  </section>;
+}
+
+export function KnowledgeInput() {
+  const [value, setValue] = React.useState("");
+  const [error, setError] = React.useState("");
+  async function importFile(event) {
+    const file = event.target.files?.[0];
+    if (!file) return;
+    setError("");
+    if (file.size > 8192 || !/\.(txt|md|markdown)$/i.test(file.name)) {
+      setError("Choose a text or Markdown file up to 8 KB.");
+      return;
+    }
+    try { setValue(await file.text()); } catch { setError("This file could not be read."); }
+  }
+  const tooLong = new TextEncoder().encode(value).length > 8192;
+  return <>
+    <p>Paste reference material or import a text or Markdown file. Bots receive this saved copy on each matching turn. Changes to the original file do not sync.</p>
+    <label>Import reference text<Input type="file" accept=".txt,.md,.markdown" onChange={importFile} /></label>
+    <label>Reference material<Textarea name="content" rows={7} required value={value} onChange={(e) => setValue(e.target.value)}
+      ref={(node) => { node?.setCustomValidity(tooLong ? "Limit reference material to 8 KB." : ""); }} /></label>
+    {(tooLong || error) && <p role="alert">{tooLong ? "Limit reference material to 8 KB." : error}</p>}
+  </>;
+}

@@ -39,6 +39,9 @@ type FollowUpScheduler interface {
 
 func (r *leadRun) followUpTool(ctx context.Context) ax.Tool {
 	tool := ax.Fn(toolFollowUp).WithHandler(func(args map[string]ax.Value) (ax.Value, error) {
+		if r.lead.CheckBuiltin != nil && !r.lead.CheckBuiltin(ctx, toolFollowUp) {
+			return nil, errors.New("follow-up access changed")
+		}
 		note := strings.TrimSpace(stringValue(normalizeValue(args["note"])))
 		if note == "" {
 			return nil, errors.New("note must say what to check when the follow-up runs")

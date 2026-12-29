@@ -33,6 +33,9 @@
           },
           "tool_count": {
             "type": "integer"
+          },
+          "write_count": {
+            "type": "integer"
           }
         },
         "type": "object"
@@ -421,6 +424,57 @@
         },
         "type": "object"
       },
+      "AgentCapabilityTemplate": {
+        "additionalProperties": false,
+        "properties": {
+          "audience": {
+            "enum": [
+              "all",
+              "labels"
+            ],
+            "type": "string"
+          },
+          "auth": {
+            "type": "string"
+          },
+          "client_id": {
+            "type": "string"
+          },
+          "content": {
+            "type": "string"
+          },
+          "credential_scope": {
+            "enum": [
+              "personal",
+              "account",
+              "installation"
+            ],
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "scopes": {
+            "type": "string"
+          },
+          "target": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string"
+          },
+          "write_mode": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
       "AgentConnectorHealth": {
         "additionalProperties": false,
         "properties": {
@@ -736,6 +790,9 @@
           },
           "version": {
             "type": "string"
+          },
+          "write_mode": {
+            "type": "string"
           }
         },
         "type": "object"
@@ -743,6 +800,12 @@
       "AgentExtensionDirectory": {
         "additionalProperties": false,
         "properties": {
+          "catalog": {
+            "items": {
+              "$ref": "#/components/schemas/AgentCapabilityTemplate"
+            },
+            "type": "array"
+          },
           "defaults": {
             "$ref": "#/components/schemas/AgentCapabilityRule"
           },
@@ -772,6 +835,9 @@
               "$ref": "#/components/schemas/AgentExtensionView"
             },
             "type": "array"
+          },
+          "writes_enabled": {
+            "type": "boolean"
           }
         },
         "type": "object"
@@ -895,6 +961,18 @@
           },
           "version": {
             "type": "string"
+          },
+          "write_count": {
+            "type": "integer"
+          },
+          "write_mode": {
+            "type": "string"
+          },
+          "write_tools": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
           }
         },
         "type": "object"
@@ -3741,6 +3819,7 @@
         ]
       },
       "post": {
+        "description": "Only installation and account managers may enable MCP write tools on their definitions using write_mode approval. Use read to restore read-only access. Each write requires the chat owner's approval.",
         "operationId": "changeLeadExtensions",
         "requestBody": {
           "content": {
@@ -5512,6 +5591,7 @@
         ]
       },
       "post": {
+        "description": "Only installation and account managers may enable MCP write tools on their definitions using write_mode approval. Use read to restore read-only access. Each write requires the chat owner's approval.",
         "operationId": "changeSetupExtensions",
         "requestBody": {
           "content": {

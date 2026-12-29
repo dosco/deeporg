@@ -52,6 +52,7 @@ type threadAudit struct {
 	Policy    string             `json:"policy,omitempty"`
 }
 
+type contextInspectorKey struct{}
 type auditDelegateKey struct{}
 type auditDryRunKey struct{}
 type leadLookupKey struct{}

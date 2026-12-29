@@ -330,6 +330,7 @@ func (r *threadRun) execute(ctx context.Context, runner graphjinAgentRunner, req
 		}
 		recorder = newRunAudit(agentCtx, s.conf().storeVersion, inputs)
 		agentCtx = core.WithExecutionAudit(agentCtx, recorder.record)
+		agentCtx = context.WithValue(agentCtx, contextInspectorKey{}, recorder)
 	}
 	if r.journal != nil {
 		r.journal.audit = recorder

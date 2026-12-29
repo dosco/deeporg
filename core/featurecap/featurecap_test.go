@@ -16,6 +16,10 @@ func TestRegistry(t *testing.T) {
 }
 
 func TestModeDefaults(t *testing.T) {
+	write, ok := Lookup(KindSystem, KeyConnectorWrite)
+	if !ok || write.DefaultAgentic || !write.ReadOnlyBlocks || write.MCPFlag != "" {
+		t.Fatalf("external writes must be independently enabled: %+v", write)
+	}
 	runtimeRead, _ := Lookup(KindSystem, KeyRuntimeRead)
 	if !runtimeRead.DefaultAgentic {
 		t.Fatalf("unexpected runtime.read defaults: %+v", runtimeRead)

@@ -497,6 +497,8 @@ it("returns setup-admin OAuth to the installation manager without an account", a
   expect(sessionStorage.getItem("mcp-global")).toBeNull();
   fireEvent.click(screen.getByText("Add"));
   fireEvent.change(screen.getByLabelText(/^Type/), { target: { value: "mcp" } });
+  expect(screen.getByLabelText("Allow write tools with approval")).toBeDisabled();
+  expect(screen.getByText(/Enable connector.write in system.capabilities/)).toBeVisible();
   const owner = screen.getByLabelText(/^Who connects/);
   expect(owner).toHaveValue("personal");
   fireEvent.change(owner, { target: { value: "installation" } });
