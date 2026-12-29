@@ -2,13 +2,13 @@
 
 In a saved web chat without a bot, ask “Create a document called Order status. Include a bar chart and a table of the number of orders by status, sorted by status.” The lead asks the data agent for an ordered result. The document agent binds both views to the same read. Open the revision from the reply or choose **Documents** to see your recent work.
 
-**Save as document** on the latest answer requests a fresh check in the same conversation. The figures may have changed since the previous answer. To preserve reviewed figures, open the document and choose **Save report**. Markdown stays as written when live data changes. Keep changing figures in metrics, charts and tables.
+**Save as document** on the latest answer requests a fresh check in the same conversation. The figures may have changed since the previous answer. To preserve reviewed figures, open the document, open **Tools** and choose **Save report**. Markdown stays as written when live data changes. Keep changing figures in metrics, charts and tables.
 
 ## Find a document and follow changes
 
 Open **Documents** in the user workspace. Search recent titles or document types, sort by title and filter by ownership or the presence of a maintenance policy. The directory includes up to 50 recent documents you own and up to 50 shared entries. A shared report opens only the granted capture. **New document** starts a private Markdown note. **Ask the agent** opens a private chat where you can request a report, spreadsheet or form.
 
-Open a live document to follow the latest revision. Owners can see when the agent is editing or running a report. The version history shows the source of each save, its time, label and affected blocks. Choose an edit to inspect its definition, or a report to open its frozen results. **Time travel** lets you pin one point while stepping through others. **Back to live** returns to the current document. Incoming saves leave a pinned view or unsaved draft in place.
+Open a live document to follow the latest revision. Owners can see when the agent is editing or running a report. Hover over or focus a mark in the header to see its label, source and date. Choose a revision to inspect its definition, or a report to open its frozen results. Open **History** to step through older points and pin one for comparison. **Back to live** returns to the current document. Incoming saves leave a pinned view or unsaved draft in place.
 
 In private chat, try “Save a checkpoint called Dispatch review on Orders using its saved dates,” then “Compare the original Orders report with Dispatch review.” An explicit named save always records a point, even for unchanged results. The lead can compare revisions or compare two frozen reports. The service checks the document, sources, filters and data blocks before comparing saved figures. Different date windows are shown explicitly. A change in wording alone does not prevent a comparison.
 
@@ -20,7 +20,7 @@ Fresh results appear under **Saved reports** in the same document. Reopening the
 
 ## Choose how agents maintain a document
 
-Open the latest live revision as its owner and expand **Agent maintenance**. Describe the purpose, for example “Keep the weekly sales forecast current and preserve the signed decision.” The purpose gives the author context. Set enforceable limits with the controls below.
+Open the latest live revision as its owner. Choose **Tools**, then expand **Agent maintenance**. Describe the purpose, for example “Keep the weekly sales forecast current and preserve the signed decision.” The purpose gives the author context. Set enforceable limits with the controls below.
 
 | Setting | Choices |
 | --- | --- |
@@ -64,7 +64,7 @@ Choosing **Previous** in the live document runs the earlier revision’s queries
 
 ## Step through document history
 
-Owners can open **Time travel** and choose **Revisions** or **Saved reports**. Use **Earlier**, **Later** or the slider to move. **Older reports** and **Newer reports** jump between pages of up to 100 captures. Pin one point to keep it alongside every subsequent step. Without a pin the other side shows the last point you visited. History reads only saved evidence and checks current access. Live updates pause until you return to the document.
+Owners can open **History** and choose **Revisions** or **Saved reports**. Choose a mark or use **Earlier** and **Later** to move. **Older reports** and **Newer reports** jump between pages of up to 100 captures. Pin one point to keep it alongside every subsequent step. Without a pin the other side shows the last point you visited. History reads only saved evidence and checks current access. Live updates pause until you return to the document.
 
 Choose **Watch block** to follow one block across edits, including a rename or removal. Choose **Watch cell** to compare expressions, formatting, recorded values and errors. Click an input cell to follow the calculation, or open the source query and recorded rows. The spreadsheet parser identifies dependencies without recalculating the saved result. A revision records the definition and defaults. Only a saved report has historical rows, controls and calculated values. Transient keystrokes, uncaptured refreshes and individual database writes are outside this history.
 
@@ -90,7 +90,7 @@ Both periods use the same revision, filters and database transaction. A weekly r
 
 ## Schedule a saved report
 
-Open a saved report from the current revision. Choose **Schedule this report**, select a day, time and time zone, then choose **Save schedule**. Use **Watches** to pause, resume or delete the schedule. Saving again updates the schedule for that saved report.
+Open a saved report from the current revision. In **Tools**, choose **Schedule this report**, select a day, time and time zone, then choose **Save schedule**. Use **Watches** to pause, resume or delete the schedule. Saving again updates the schedule for that saved report.
 
 **Saved dates** is the default. Each run uses the saved dates and filters. For example, a May report still covers May in June, including corrections entered since the last run. The engine runs the reads together under your current membership and appends a snapshot to the same document. Open it from the routine thread or **Saved reports**. The refresh requires no model calls. Sharing the original report once leaves future runs private.
 
@@ -142,7 +142,7 @@ The existing `gj_watch` document delivery accepts `report.rule.updates`. A block
 
 ## Sharing and collaboration
 
-Documents start private. Open **Share** on the current revision and enter a teammate’s local email or membership ID in the active account. They can open it from **Documents**. Only the owner can grant or revoke access. The lead and document agents cannot change who has access.
+Documents start private. Open **Tools** and choose **Share** on the current revision and enter a teammate’s local email or membership ID in the active account. They can open it from **Documents**. Only the owner can grant or revoke access. The lead and document agents cannot change who has access.
 
 | Access | What your teammate can do |
 | --- | --- |

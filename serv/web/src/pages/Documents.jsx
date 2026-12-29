@@ -7,7 +7,6 @@ import { agentStatus, requestDocument } from "../services/agent";
 import { operatorIdentityKey, useOperatorIdentity } from "../services/identity";
 import { DocumentSheet } from "./DocumentSheet";
 import { accessLabel } from "./DocumentSharing";
-import "./documents.css";
 
 const kinds = {
   report: ["Report", Gauge], spreadsheet: ["Spreadsheet", Table2],

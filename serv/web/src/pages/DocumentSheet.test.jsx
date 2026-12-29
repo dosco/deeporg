@@ -1,5 +1,5 @@
 import React from "react";
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 import { DocumentSheet } from "./DocumentSheet";
@@ -549,7 +549,7 @@ it("seeks across history pages while keeping a pinned report and a bounded menu"
   await user.click(screen.getByText("Older reports"));
   await screen.findByText("20");
   expect(screen.getByText("40")).toBeInTheDocument();
-  expect(screen.getByLabelText("Report in history").options.length).toBe(2);
+  expect(within(screen.getByRole("group",{name:"History points"})).getAllByRole("button")).toHaveLength(2);
   await user.click(screen.getByText("Later"));
   await screen.findByText("30");
   expect(screen.getByText("40")).toBeInTheDocument();

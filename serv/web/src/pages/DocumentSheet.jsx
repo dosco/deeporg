@@ -15,27 +15,35 @@ import { DocumentSharing, accessLabel } from "./DocumentSharing";
 import { SelectNoteText } from "./DocumentSelection";
 import { DocumentAction, DocumentTable } from "./DocumentActions";
 import { AnswerDisplay, DisplayTable, chartPlan } from "./AnswerDisplay";
+import "./documents.css";
 
 const DocumentHistory = React.lazy(() => import("./DocumentHistory"));
 const Spreadsheet = React.lazy(() => import("./Spreadsheet"));
 const fieldStyle = "rounded-md border border-border bg-background px-2 py-1.5 text-sm";
 const stamp = (value) => new Date(value).toLocaleString();
 
-function Block({ block, result }) {
+function chartView(block, result) {
+  const field = (name) => result.columns.find(column => column.name === name);
+  const columns = [{ ...field(block.x), role: block.mark === "bar" ? "text" : "time" }, field(block.y)];
+  const hint = { ...result, columns, kind: block.mark };
+  return { hint, canChart: Boolean(chartPlan(hint).chart) };
+}
+
+function Block({ block, result, chart, showChartTable, workspace }) {
   if (block.kind === "markdown") return <MarkdownContent value={block.text} />;
   if (!result?.rows?.length) return <p>No matching records.</p>;
   if (block.kind === "metric") {
     const value = result.rows[0][block.field];
     return <p className="text-3xl font-semibold tracking-tight tabular-nums">{value == null ? "No data" : String(value)}</p>;
   }
-  const field = (name) => result.columns.find((column) => column.name === name);
   if (block.kind === "table") {
-    return <DisplayTable includeKeys hint={{ ...result, columns: block.fields.map(field) }} />;
+    const columns = block.fields.map(name => result.columns.find(column => column.name === name));
+    return <DisplayTable includeKeys hint={{ ...result, columns }} />;
   }
-  const columns = [{ ...field(block.x), role: block.mark === "bar" ? "text" : "time" }, field(block.y)];
-  const hint = { ...result, columns, kind: block.mark };
   // Keep a single point, missing value or unsupported chart visible as data.
-  return chartPlan(hint).chart ? <AnswerDisplay hint={hint} /> : <DisplayTable includeKeys hint={hint} />;
+  return !showChartTable && chart.canChart
+    ? <AnswerDisplay hint={chart.hint} embedded={workspace} />
+    : <DisplayTable includeKeys hint={chart.hint} />;
 }
 
 function Control({ block, value, onChange }) {
@@ -74,20 +82,23 @@ function invalidInputs(doc, period, inputs) {
   return "";
 }
 
-export function Results({ view, live, target, onSelect, onRevise, inputs = view.snapshot.inputs, onInput, patches, onSheet, onApplied, onFailure, canPage }) {
+export function Results({ view, live, target, workspace, onSelect, onRevise, inputs = view.snapshot.inputs, onInput, patches, onSheet, onApplied, onFailure, canPage }) {
   const { document: doc, snapshot } = view;
   const focus = target?.id===doc.id && target.revision===doc.revision ? target : null;
   const [selecting, setSelecting] = React.useState(() => focus?.end ? focus.block : "");
+  const [tables, setTables] = React.useState({});
+  const [activeBlock, setActiveBlock] = React.useState("");
   const anchor = React.useRef(null);
   React.useLayoutEffect(() => {
     anchor.current?.scrollIntoView?.({block:"center"});
   }, [focus]);
   return (
     <div className="doc-results grid min-w-0 grid-cols-[minmax(0,1fr)] gap-6">
-      <p className="text-xs text-muted-foreground">
-        {snapshot.mode === "frozen" ? "Frozen report" : "Live results"} · Revision {doc.revision} · {stamp(snapshot.finished_at)}
-        {snapshot.period && <span> · {snapshot.period.from} to {snapshot.period.to} (exclusive)</span>}
-      </p>
+      {(!workspace || snapshot.mode === "frozen" || snapshot.period) && <p className="doc-result-stamp text-xs text-muted-foreground">
+        {!workspace && <>{snapshot.mode === "frozen" ? "Frozen report" : "Live results"} · Revision {doc.revision} · {stamp(snapshot.finished_at)}</>}
+        {workspace && snapshot.mode === "frozen" && <>Frozen report · {stamp(snapshot.finished_at)}</>}
+        {snapshot.period && <span>{(!workspace || snapshot.mode === "frozen") && " · "}{snapshot.period.from} to {snapshot.period.to} (exclusive)</span>}
+      </p>}
       {doc.blocks.map((block) => {
         const result = snapshot.results[block.source];
         const attach = onSelect && ((location={}, edit=false) => onSelect({
@@ -95,22 +106,55 @@ export function Results({ view, live, target, onSelect, onRevise, inputs = view.
           grant:view.access?.grant, inputs:snapshot.inputs, period:snapshot.period,
         }, doc.title+" · "+(block.title || block.id)));
         const peers = live?.cursors.filter(peer => peer.block === block.id) || [];
+        const chart = block.kind === "chart" && result?.rows?.length ? chartView(block,result) : null;
+        const chartToggle = workspace && chart?.canChart;
+        const hasActions = onRevise || attach || chartToggle;
+        const activeNote = onRevise && live && block.kind === "markdown";
+        const editLive = activeNote && <Button size="sm" variant="ghost" disabled={!live.session}
+          onClick={() => live.begin(block.id)}>Edit live</Button>;
+        const actions = <>
+          {workspace && editLive}
+          {chartToggle && <Button size="sm" variant="ghost" onClick={() => setTables(previous => ({...previous,[block.id]:!previous[block.id]}))}>
+            {tables[block.id] ? "Show chart" : "Show table"}
+          </Button>}
+          {onRevise && <Button size="sm" variant="ghost" onClick={() => onRevise(block)}>{block.kind === "markdown" && !live ? "Edit text" : "Rename"}</Button>}
+          {attach && <>
+            <Button size="sm" variant="ghost" onClick={() => attach()}>Ask in chat</Button>
+            {onRevise && <Button size="sm" variant="ghost" onClick={() => attach({}, true)}>Edit in chat</Button>}
+            {block.kind === "markdown" && <Button size="sm" variant="ghost" onClick={() => setSelecting(block.id)}>Select text</Button>}
+          </>}
+        </>;
+        const title = block.title || (block.kind !== "markdown" && (block.field || block.id));
         return (
-          <section key={block.id} data-kind={block.kind} data-agent-change={view.origin?.checkpoint?.source==="agent" && view.origin.checkpoint.blocks?.includes(block.id) || undefined} ref={focus?.block===block.id ? anchor : null}
+          <section key={block.id} data-kind={block.kind} data-block-active={workspace && activeBlock === block.id || undefined}
+            onPointerDown={workspace && hasActions ? event => {
+              if (event.pointerType === "touch" || event.pointerType === "pen") setActiveBlock(block.id);
+            } : undefined}
+            data-agent-change={view.origin?.checkpoint?.source==="agent" && view.origin.checkpoint.blocks?.includes(block.id) || undefined} ref={focus?.block===block.id ? anchor : null}
             className={"grid min-w-0 grid-cols-[minmax(0,1fr)] gap-2" + (focus?.block===block.id ? " rounded-md ring-2 ring-brand/40 ring-inset p-2" : "")}>
-            <div className="flex items-center justify-between gap-2">
-              <h3 className="font-semibold">{block.title || (block.kind !== "markdown" && (block.field || block.id))}</h3>
-              <div className="flex flex-wrap justify-end gap-1">
-              {onRevise && live && block.kind === "markdown" && <Button size="sm" variant="outline" disabled={!live.session}
-                onClick={() => live.begin(block.id)}>Edit live</Button>}
-              {onRevise && <Button size="sm" variant="ghost" onClick={() => onRevise(block)}>{block.kind === "markdown" && !live ? "Edit text" : "Rename"}</Button>}
-              {attach && <>
-                <Button size="sm" variant="ghost" onClick={()=>attach()}>Ask in chat</Button>
-                {onRevise && <Button size="sm" variant="ghost" onClick={()=>attach({},true)}>Edit in chat</Button>}
-                {block.kind==="markdown" && <Button size="sm" variant="ghost" onClick={()=>setSelecting(block.id)}>Select text</Button>}
-              </>}
-              </div>
-            </div>
+            {(title || hasActions) && <div className="doc-block-heading flex items-center justify-between gap-2">
+              {title && <h3 className="font-semibold">{title}</h3>}
+              {hasActions && <div className="doc-block-actions flex flex-wrap justify-end gap-1">
+                {!workspace && editLive}
+                {workspace ? <details name="document-block-actions" className="doc-block-menu"
+                  onClick={event => {
+                    if (event.target.closest("button")) {
+                      event.currentTarget.open = false;
+                      event.currentTarget.querySelector("summary").focus();
+                    }
+                  }}
+                  onKeyDown={event => {
+                    if (event.key === "Escape" && event.currentTarget.open) {
+                      event.stopPropagation();
+                      event.currentTarget.open = false;
+                      event.currentTarget.querySelector("summary").focus();
+                    }
+                  }}>
+                  <summary aria-label={"Actions for " + (title || block.id)}>Options</summary>
+                  <div>{actions}</div>
+                </details> : actions}
+              </div>}
+            </div>}
             {selecting===block.id && block.kind==="markdown" && !live?.active ? (
               <SelectNoteText initial={focus?.block===block.id ? focus : null} key={doc.revision} block={block} attach={attach} canEdit={!!onRevise} close={()=>setSelecting("")}/>
             ) : live && block.kind === "markdown" && (live.active === block.id || peers.length) ? (
@@ -121,19 +165,19 @@ export function Results({ view, live, target, onSelect, onRevise, inputs = view.
               <DocumentTable key={snapshot.execution_id} block={block} view={view} result={result} onFailure={onFailure} disabled={!canPage} />
             ) : block.sheet ? (
               <React.Suspense fallback={<p role="status">Opening spreadsheet…</p>}>
-                <Spreadsheet block={block} initialCell={focus?.block===block.id ? focus.cell : undefined} onSelect={attach} peers={peers} live={live} rows={result?.rows} saved={snapshot.sheets?.[block.id]}
+                <Spreadsheet block={block} workspace={workspace} initialCell={focus?.block===block.id ? focus.cell : undefined} onSelect={attach} peers={peers} live={live} rows={result?.rows} saved={snapshot.sheets?.[block.id]}
                   patch={patches?.[block.id]} onChange={onSheet && ((patch) => onSheet(block.id, patch))} />
               </React.Suspense>
             ) : block.control ? (
               <Control block={block} value={inputs[block.control.variable]}
                 onChange={onInput && ((value) => onInput(block.control.variable, value))} />
-            ) : <Block block={block} result={result} />}
+            ) : <Block block={block} result={result} chart={chart} showChartTable={tables[block.id]} workspace={workspace} />}
             {snapshot.cached_at?.[block.source] && <p className="text-xs text-muted-foreground">Cached from {stamp(snapshot.cached_at[block.source])}</p>}
             {result?.at_limit && (!block.page_size || view.capture || !onFailure) && <p className="text-xs">Query limit reached. Showing {result.limit} rows.</p>}
           </section>
         );
       })}
-      <details className="min-w-0 text-xs text-muted-foreground">
+      <details className="doc-evidence min-w-0 text-xs text-muted-foreground">
         <summary className="cursor-pointer">Execution details and queries</summary>
         {view.origin && <p className="mt-3 break-words">Revision saved {stamp(view.origin.created_at)} by member {view.origin.author}{view.origin.run && ` · Chat run ${view.origin.run}`}</p>}
         <p className="mt-3 break-all font-mono">{snapshot.execution_id}</p>
@@ -452,6 +496,62 @@ export function DocumentSheet({ target, onClose, onSelect, writable, workspace =
     const timer = setTimeout(saveSheets, 200);
     return () => clearTimeout(timer);
   }, [live?.session, live?.cellFocused, staged, editing, busy, invalid, error, patches, inputs, period, doc?.revision]);
+  const documentSettings = doc && (
+    <div className={workspace ? "doc-settings" : "contents"}>
+      {owner && writable && (frozen || doc.revision === view.head) &&
+        <DocumentSharing key={doc.id+"-"+doc.revision+"-"+(view.capture||"")} doc={doc} capture={view.capture} disabled={busy || dirty || writing || Boolean(error)} onFailure={clearAccess}
+          onLive={() => setView(prev => prev && ({...prev, access:{...prev.access, collaborative:true}}))} />}
+      {owner && writable && !frozen && doc.revision===view.head &&
+        <DocumentMaintenance key={"maintenance-"+doc.id+"-"+doc.revision} doc={doc} initial={view.origin?.maintenance || reportPage.maintenance} canReview={reportPage.can_review_edits}
+          disabled={busy || dirty || writing || Boolean(error || invalid)}
+          onSave={maintenance=>load({...ref,action:"maintenance",maintenance},{overrides:{period,inputs}})} />}
+    </div>
+  );
+  const reportControls = doc && (
+    <fieldset disabled={locked} className="doc-controls flex min-w-0 flex-wrap items-end gap-2 border-b pb-4">
+      {!workspace && <Button size="sm" variant="ghost" disabled={dirty} onClick={() => load(null)}>All documents</Button>}
+      {(!workspace || !owner) && <Button size="sm" variant="outline" disabled={dirty || doc.revision <= (view.access?.from_revision || 1)} onClick={() => load({ action: "live", ...ref, revision: doc.revision - 1 })}>Previous</Button>}
+      {(!workspace || !owner) && doc.revision < view.head && <Button size="sm" variant="outline" disabled={dirty} onClick={() => load({ action: "live", id: doc.id })}>Latest · {view.head}</Button>}
+      {owner && !workspace && <Button size="sm" variant="outline" disabled={dirty || busy} onClick={()=>setReplaying(true)}>Time travel</Button>}
+      {reports.length > 0 && (!workspace || frozen) && (
+        <select disabled={dirty} aria-label="Saved reports" className={fieldStyle} value={view.capture || ""} onChange={(e) => {
+          const report = reports.find((item) => item.id === e.target.value);
+          void load(report ? { action: "frozen", id: doc.id, capture: report.id, revision: report.revision } : { ...ref, action: "live" });
+        }}>
+          <option value="">Live results</option>
+          {frozen && !reports.some(r=>r.id===view.capture) && <option value={view.capture}>Revision {doc.revision} · {stamp(view.snapshot.finished_at)}</option>}
+          {reports.map((item) => <option key={item.id} value={item.id}>Revision {item.revision} · {stamp(item.created_at)}</option>)}
+        </select>
+      )}
+      {!frozen && period && <div className="flex flex-wrap gap-3">
+        {["from", "to"].map((key) => <label key={key} className="grid gap-1 text-xs">{key === "from" ? "Start" : "End (exclusive)"}
+          <input className={fieldStyle} type="date" value={period[key]} onChange={(e) => change({ ...period, [key]: e.target.value }, inputs)} />
+        </label>)}
+      </div>}
+      {frozen ? owner && <Button size="sm" onClick={() => compareReport()}>Compare with current data</Button> : <>
+        <Button size="sm" variant="outline" disabled={Boolean(invalid)} onClick={() => load({ ...ref, action: "live", period, inputs })}>Refresh</Button>
+        {owner && writable && <SaveCheckpoint key={"save-"+doc.id+"-"+doc.revision} disabled={dirty || busy || Boolean(invalid || error)}
+          onSave={label=>load({ ...ref, action: "capture", period, inputs, digest: view.snapshot.digest, ...(label ? {label} : {}) })} />}
+      </>}
+      {frozen && owner && alternatives.length > 0 &&
+        <select className={fieldStyle} aria-label="Compare with another saved report" value={comparison?.capture || ""}
+          onChange={e => e.target.value ? compareReport({...ref,capture:e.target.value}) : setComparison(null)}>
+          <option value="">Compare with another saved report</option>
+          {alternatives.map(r => <option key={r.id} value={r.id}>{stamp(r.created_at)}</option>)}
+        </select>}
+    </fieldset>
+  );
+  const reportOptions = doc && (
+    <>
+    {frozen && owner && <OtherReport key={view.capture} view={view} compare={compareReport} disabled={busy} onFailure={clearAccess} />}
+    {owner && writable && frozen && doc.period && doc.revision === view.head &&
+      <RollingReport key={view.capture} disabled={busy || Boolean(error)}
+        onSave={rolling=>load({...ref,action:"rolling",capture:view.capture,rolling})} />}
+    {owner && writable && frozen && view.canSchedule && (doc.revision === view.head || initialUpdates(view.schedule?.rule).length>0) &&
+      <ReportSchedule policy={reportPage.maintenance} dated={!!doc.period} datedMetrics={view.datedMetrics} blocks={doc.blocks} key={view.capture + ":" + view.schedule?.version}
+        initial={view.schedule} plan={target.schedulePlan?.capture === view.capture ? target.schedulePlan : null} report={{...ref, capture: view.capture}} disabled={busy || Boolean(error)} onFailure={clearAccess} />}
+    </>
+  );
   const content = (
         <div className="grid min-w-0 content-start gap-5 overflow-auto pr-1" aria-busy={busy}>
           {busy && <p role="status">{changing ? "Updating filters. Previous results are still visible." : "Loading…"}</p>}
@@ -469,62 +569,17 @@ export function DocumentSheet({ target, onClose, onSelect, writable, workspace =
                 onRestore={writable && ((revision,source)=>load({id:doc.id,action:"restore",revision,restore_revision:source}))}
                 onExit={()=>setReplaying(false)} onFailure={clearAccess} />
             </React.Suspense> : <>
-            <div className={workspace ? "doc-settings" : "contents"}>
-            {owner && writable && (frozen || doc.revision === view.head) &&
-              <DocumentSharing key={doc.id+"-"+doc.revision+"-"+(view.capture||"")} doc={doc} capture={view.capture} disabled={busy || dirty || writing || Boolean(error)} onFailure={clearAccess}
-                onLive={() => setView(prev => prev && ({...prev, access:{...prev.access, collaborative:true}}))} />}
-            {owner && writable && !frozen && doc.revision===view.head &&
-              <DocumentMaintenance key={"maintenance-"+doc.id+"-"+doc.revision} doc={doc} initial={view.origin?.maintenance || reportPage.maintenance} canReview={reportPage.can_review_edits}
-                disabled={busy || dirty || writing || Boolean(error || invalid)}
-                onSave={maintenance=>load({...ref,action:"maintenance",maintenance},{overrides:{period,inputs}})} />}
-            </div>
+            {!workspace && documentSettings}
             {owner && frozen && view.snapshot.checkpoint && <p className="text-sm break-words">{view.snapshot.checkpoint.label} · {view.snapshot.checkpoint.source}</p>}
             {live && (!workspace || live.active || live.dirty || live.error || live.cursors.length>0 || live.refreshFailed) && <LiveStatus live={live} />}
             {updateError && <p role="status">Could not check for newer revisions. Reconnecting…</p>}
             {!frozen && view.head > doc.revision && <p role="status">Revision {view.head} is available. {dirty && "Saving will check for overlapping changes."}</p>}
-            <fieldset disabled={locked} className="doc-controls flex min-w-0 flex-wrap items-end gap-2 border-b pb-4">
-              {!workspace && <Button size="sm" variant="ghost" disabled={dirty} onClick={() => load(null)}>All documents</Button>}
-              {(!workspace || !owner) && <Button size="sm" variant="outline" disabled={dirty || doc.revision <= (view.access?.from_revision || 1)} onClick={() => load({ action: "live", ...ref, revision: doc.revision - 1 })}>Previous</Button>}
-              {(!workspace || !owner) && doc.revision < view.head && <Button size="sm" variant="outline" disabled={dirty} onClick={() => load({ action: "live", id: doc.id })}>Latest · {view.head}</Button>}
-              {owner && !workspace && <Button size="sm" variant="outline" disabled={dirty || busy} onClick={()=>setReplaying(true)}>Time travel</Button>}
-              {reports.length > 0 && (!workspace || frozen) && (
-                <select disabled={dirty} aria-label="Saved reports" className={fieldStyle} value={view.capture || ""} onChange={(e) => {
-                  const report = reports.find((item) => item.id === e.target.value);
-                  void load(report ? { action: "frozen", id: doc.id, capture: report.id, revision: report.revision } : { ...ref, action: "live" });
-                }}>
-                  <option value="">Live results</option>
-                  {frozen && !reports.some(r=>r.id===view.capture) && <option value={view.capture}>Revision {doc.revision} · {stamp(view.snapshot.finished_at)}</option>}
-                  {reports.map((item) => <option key={item.id} value={item.id}>Revision {item.revision} · {stamp(item.created_at)}</option>)}
-                </select>
-              )}
-              {!frozen && period && <div className="flex flex-wrap gap-3">
-                {["from", "to"].map((key) => <label key={key} className="grid gap-1 text-xs">{key === "from" ? "Start" : "End (exclusive)"}
-                  <input className={fieldStyle} type="date" value={period[key]} onChange={(e) => change({ ...period, [key]: e.target.value }, inputs)} />
-                </label>)}
-              </div>}
-              {frozen ? owner && <Button size="sm" onClick={() => compareReport()}>Compare with current data</Button> : <>
-                <Button size="sm" variant="outline" disabled={Boolean(invalid)} onClick={() => load({ ...ref, action: "live", period, inputs })}>Refresh</Button>
-                {owner && writable && <SaveCheckpoint key={"save-"+doc.id+"-"+doc.revision} disabled={dirty || busy || Boolean(invalid || error)}
-                  onSave={label=>load({ ...ref, action: "capture", period, inputs, digest: view.snapshot.digest, ...(label ? {label} : {}) })} />}
-              </>}
-              {frozen && owner && alternatives.length > 0 &&
-                <select className={fieldStyle} aria-label="Compare with another saved report" value={comparison?.capture || ""}
-                  onChange={e => e.target.value ? compareReport({...ref,capture:e.target.value}) : setComparison(null)}>
-                  <option value="">Compare with another saved report</option>
-                  {alternatives.map(r => <option key={r.id} value={r.id}>{stamp(r.created_at)}</option>)}
-                </select>}
-            </fieldset>
+            {!workspace && reportControls}
             {frozen && owner && (view.snapshot.review || view.snapshot.window) && <ReportReview view={view} disabled={busy}
               onOpen={() => load({...ref,action:"frozen",capture:view.snapshot.window?.baseline || view.snapshot.review.baseline},{reopen:{...ref,capture:view.capture}})} />}
-            {frozen && owner && <OtherReport key={view.capture} view={view} compare={compareReport} disabled={busy} onFailure={clearAccess} />}
+            {!workspace && reportOptions}
             {comparison && <DocumentComparison before={view} after={comparison} disabled={busy || Boolean(error)}
               onAsk={onSelect && (comparison.capture || writable) && askChange} />}
-            {owner && writable && frozen && doc.period && doc.revision === view.head &&
-              <RollingReport key={view.capture} disabled={busy || Boolean(error)}
-                onSave={rolling=>load({...ref,action:"rolling",capture:view.capture,rolling})} />}
-            {owner && writable && frozen && view.canSchedule && (doc.revision === view.head || initialUpdates(view.schedule?.rule).length>0) &&
-              <ReportSchedule policy={reportPage.maintenance} dated={!!doc.period} datedMetrics={view.datedMetrics} blocks={doc.blocks} key={view.capture + ":" + view.schedule?.version}
-                initial={view.schedule} plan={target.schedulePlan?.capture === view.capture ? target.schedulePlan : null} report={{...ref, capture: view.capture}} disabled={busy || Boolean(error)} onFailure={clearAccess} />}
             {follow && <div className="flex items-center gap-3 text-xs text-muted-foreground">
               {streamError ? <>Live updates stopped. <button className="underline" onClick={() => setRetry(n => n+1)}>Reconnect</button></> : "Watching for changes"}
             </div>}
@@ -545,7 +600,7 @@ export function DocumentSheet({ target, onClose, onSelect, writable, workspace =
               <Button size="sm" disabled={!canWrite || busy || frozen || Boolean(invalid)} onClick={saveSheets}>Save revision</Button>
             </div>}
             {(error || invalid) && <p className="text-sm">Showing the last successful results.</p>}
-            <Results target={target} key={live ? doc.id : `${doc.id}-${doc.revision}`} view={view} live={live} onSelect={chat} inputs={inputs}
+            <Results target={target} workspace={workspace} key={live ? doc.id : `${doc.id}-${doc.revision}`} view={view} live={live} onSelect={chat} inputs={inputs}
               onRevise={canRevise && (block => setEditing({block, title:block.title || "", text:block.text || ""}))}
               patches={patches} onSheet={!writing && !editing && (current || dirty && !busy) && canWrite && changeSheet}
               canPage={current && !invalid && !error} onFailure={clearAccess}
@@ -556,7 +611,8 @@ export function DocumentSheet({ target, onClose, onSelect, writable, workspace =
           </>}
         </div>
   );
-  if (workspace) return <DocumentWorkspace historyPoint={replaying ? historyPoint : null} view={view} room={room} replaying={replaying} busy={busy} dirty={dirty || writing}
+  if (workspace) return <DocumentWorkspace tools={doc && !replaying && (!frozen || owner) && <>{reportControls}{documentSettings}{reportOptions}</>}
+    openTools={Boolean(target.schedulePlan?.capture && target.schedulePlan.capture === view?.capture)} historyPoint={replaying ? historyPoint : null} view={view} room={room} replaying={replaying} busy={busy} dirty={dirty || writing}
     onClose={onClose} onFailure={clearAccess} onLatest={()=>load({action:"live",id:doc.id})}
     onTravel={revision=>{setStartRevision(revision);setReplaying(true);}}
     onOpen={point=>load({action:"frozen",id:doc.id,revision:point.revision,capture:point.point})}>

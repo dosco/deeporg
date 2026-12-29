@@ -38,7 +38,7 @@ function QueryRanges({ ranges, rows }) {
   </details>;
 }
 
-export default function Spreadsheet({ block, rows, saved, patch, onChange, initialCell, onSelect, live, peers = [] }) {
+export default function Spreadsheet({ block, rows, saved, patch, onChange, initialCell, onSelect, live, workspace, peers = [] }) {
   const [active, setActive] = useState(initialCell || "A1");
   const [size, setSize] = useState([7, 5]);
   const [message, setMessage] = useState("");
@@ -109,6 +109,21 @@ export default function Spreadsheet({ block, rows, saved, patch, onChange, initi
       };
     });
   }
+  const formatControls = onChange && <>
+    <select aria-label="Cell format" className={input} value={sheet.formats[active] || "general"}
+      onChange={e => change(() => ({ formats: { [active]: e.target.value } }))}>
+      {["General","Number","Percent","Currency","Integer","Date"].map(name => <option key={name} value={name.toLowerCase()}>{name}</option>)}
+    </select>
+    <Button size="sm" variant={workspace ? "ghost" : "outline"} disabled={row === 100 || !raw} onClick={fill}>Fill down</Button>
+  </>;
+  const selectionControls = onSelect && <>
+    <Button size="sm" variant={workspace ? "ghost" : "outline"} onClick={() => onSelect({cell:active})}>Ask about {active}</Button>
+    {onChange && <Button size="sm" variant="ghost" onClick={() => onSelect({cell:active},true)}>Edit {active} in chat</Button>}
+  </>;
+  const sizeControls = onChange && <>
+    {height < 100 && <Button size="sm" variant="ghost" onClick={() => setSize([Math.min(100, height + 10), width])}>Add rows</Button>}
+    {width < 26 && <Button size="sm" variant="ghost" onClick={() => setSize([height, Math.min(26, width + 3)])}>Add columns</Button>}
+  </>;
   return <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-2">
     <div className="flex flex-wrap items-center gap-2">
       <span className="w-10 text-center font-mono text-xs font-medium text-brand">{active}</span>
@@ -128,18 +143,13 @@ export default function Spreadsheet({ block, rows, saved, patch, onChange, initi
           if (e.key === "Escape") { e.stopPropagation(); e.target.value = raw; e.target.blur(); }
           if (e.key === "Enter") { e.preventDefault(); e.target.blur(); select(row, col); }
         }} />
-      {onChange && <>
-        <select aria-label="Cell format" className={input} value={sheet.formats[active] || "general"}
-          onChange={(e) => change(() => ({ formats: { [active]: e.target.value } }))}>
-          {["General","Number","Percent","Currency","Integer","Date"].map((name) => <option key={name} value={name.toLowerCase()}>{name}</option>)}
-        </select>
-        <Button size="sm" variant="outline" disabled={row === 100 || !raw} onClick={fill}>Fill down</Button>
-      </>}
+      {!workspace && formatControls}
+      {workspace && (onChange || onSelect) && <details className="doc-block-menu doc-cell-menu">
+        <summary>Cell options</summary>
+        <div>{formatControls}{selectionControls}{sizeControls}</div>
+      </details>}
     </div>
-    {onSelect && <div className="flex flex-wrap gap-1">
-      <Button size="sm" variant="outline" onClick={()=>onSelect({cell:active})}>Ask about {active}</Button>
-      {onChange && <Button size="sm" variant="ghost" onClick={()=>onSelect({cell:active},true)}>Edit {active} in chat</Button>}
-    </div>}
+    {!workspace && onSelect && <div className="flex flex-wrap gap-1">{selectionControls}</div>}
     {(message || result?.invalid) && <p role="alert" className="text-sm text-destructive">{message || result.invalid}</p>}
     <div className="max-h-80 overflow-auto rounded-md border border-border" ref={grid} onKeyDown={keyDown}
       onCopy={(e) => { e.preventDefault(); e.clipboardData.setData("text/plain", raw); }}
@@ -173,10 +183,8 @@ export default function Spreadsheet({ block, rows, saved, patch, onChange, initi
         </tr>)}</tbody>
       </table>
     </div>
-    {onChange && <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-      <span>Double-click a cell or type to edit. Press Enter to apply.</span>
-      {height < 100 && <button className="underline" onClick={() => setSize([Math.min(100, height + 10), width])}>Add rows</button>}
-      {width < 26 && <button className="underline" onClick={() => setSize([height, Math.min(26, width + 3)])}>Add columns</button>}
+    {!workspace && onChange && <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+      <span>Double-click a cell or type to edit. Press Enter to apply.</span>{sizeControls}
     </div>}
     {sheet.ranges && <QueryRanges ranges={sheet.ranges} rows={rows} />}
   </div>;

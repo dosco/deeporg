@@ -29,7 +29,7 @@ function displayable(hint) {
   return hint && Array.isArray(hint.rows) && hint.rows.length > 0 && Array.isArray(hint.columns) && hint.kind !== "value";
 }
 
-export function AnswerDisplay({ hint, labelled = false }) {
+export function AnswerDisplay({ hint, labelled = false, embedded = false }) {
   const plan = React.useMemo(() => chartPlan(hint), [hint]);
   const [showTable, setShowTable] = React.useState(false);
   const caption = (labelled && hint.question) || plan.caption;
@@ -49,12 +49,12 @@ export function AnswerDisplay({ hint, labelled = false }) {
     );
   }
   return (
-    <figure className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-2">
-      <figcaption className="flex items-center justify-between gap-3 text-xs text-muted-foreground">
+    <figure className={cn("grid min-w-0 grid-cols-[minmax(0,1fr)] gap-2",embedded && "doc-embedded-chart")}>
+      <figcaption className={embedded ? "sr-only" : "flex items-center justify-between gap-3 text-xs text-muted-foreground"}>
         <span className="min-w-0 truncate">{caption}</span>
-        <Button type="button" variant="ghost" size="sm" onClick={() => setShowTable((value) => !value)} aria-pressed={showTable}>
+        {!embedded && <Button type="button" variant="ghost" size="sm" onClick={() => setShowTable((value) => !value)} aria-pressed={showTable}>
           {showTable ? "Chart" : "Table"}
-        </Button>
+        </Button>}
       </figcaption>
       {showTable ? <DisplayTable hint={hint} /> : plan.chart === "bar" ? <BarDisplay plan={plan} /> : <LineDisplay plan={plan} />}
       {hint.truncated && <p className="text-xs text-muted-foreground">Showing the {rowNote}.</p>}
@@ -112,7 +112,7 @@ function BarDisplay({ plan }) {
         <li key={`${bar.label}-${index}`} className="col-span-full grid grid-cols-subgrid items-center text-sm">
           <span className="truncate" title={bar.label}>{bar.label}</span>
           <span className="flex min-w-0 items-center" aria-hidden="true">
-            <span className="h-3.5 rounded-r-[4px]" style={{ width: `${Math.max((bar.value / max) * 100, bar.value > 0 ? 1 : 0)}%`, background: SERIES[0] }} />
+            <span className="chart-bar h-3.5 rounded-r-[4px]" style={{ width: `${Math.max((bar.value / max) * 100, bar.value > 0 ? 1 : 0)}%`, background: SERIES[0] }} />
           </span>
           <span className="text-right text-xs tabular-nums text-muted-foreground">{formatNumber(bar.value, plan.measure.currency)}</span>
         </li>

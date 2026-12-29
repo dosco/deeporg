@@ -1,6 +1,7 @@
 import React from "react";
 import { Button } from "@/components/ui/button";
 import { requestDocument } from "../services/agent";
+import { HistoryTrack } from "./DocumentHistoryTrack";
 import { formulaInputs } from "../../../../agent/document_formula.mjs";
 import { completedPeriods, periodLabel } from "./DocumentComparison";
 
@@ -58,7 +59,7 @@ function CellTrace({point,block,cell,onCell}) {
   </div>;
 }
 
-function Frame({point,id,cell,onCell,label}) {
+function Frame({point,id,cell,onCell,label,showTitle}) {
   const block=findBlock(point,id), dates=period(point);
   const data=block && result(point,block);
   const window=point.snapshot?.window;
@@ -67,7 +68,7 @@ function Frame({point,id,cell,onCell,label}) {
   const policy=point.origin?.maintenance;
   return <article className="grid min-w-0 content-start gap-2 rounded-lg border p-3">
     <h4 className="font-semibold">{label} · Revision {point.document.revision}</h4>
-    <p className="break-words">{point.document.title}</p>
+    {showTitle && <p className="break-words">{point.document.title}</p>}
     <div className="grid gap-1 text-xs text-muted-foreground">
       {checkpoint && <p className="break-words font-medium text-foreground">{checkpoint.label} · {checkpoint.source}</p>}
       {checkpoint?.blocks?.length>0 && <p className="break-words">Affected blocks · {checkpoint.blocks.join(", ")}</p>}
@@ -76,7 +77,7 @@ function Frame({point,id,cell,onCell,label}) {
         <p>Refresh · {policy.refresh} · Edits · {policy.edits} · Checkpoints · {policy.checkpoints==="on_change" ? "on change" : "always"}</p>
         {policy.protected?.length>0 && <p>Protected · {policy.protected.join(", ")}</p>}
       </div>}
-      {point.origin && <p>Edited {stamp(point.origin.created_at)} by member {point.origin.author}</p>}
+      {!point.capture && point.origin && <p>Edited {stamp(point.origin.created_at)} by member {point.origin.author}</p>}
       {point.capture && <p>Captured {stamp(point.snapshot.finished_at)}</p>}
       {window && <p>{completedPeriods[window.rolling]} · {window.zone} · As of {new Date(window.as_of).toLocaleString(undefined,{timeZone:window.zone})}</p>}
       {dates && <p>{periodLabel(dates)}</p>}
@@ -195,31 +196,49 @@ export default function DocumentHistory({view,onPoint,startRevision,reportPage,o
   }) : [];
   const differentInputs=before && (different(period(point),period(before)) || different(point.snapshot?.inputs,before.snapshot?.inputs));
   const variable = frozen ? "report" : "revision";
-  return <section aria-label="Time travel" className="grid min-w-0 gap-3 text-sm">
-    <div className="flex flex-wrap items-center justify-between gap-2">
+  const firstRevision = Math.max(1, Math.min(index - 11, head - 23));
+  const points = frozen
+    ? history.map((report, position) => ({
+      key: position + 1,
+      label: (report.id === point.capture ? point : report.id === pin?.capture ? pin : null)?.snapshot?.checkpoint?.label ||
+        "Saved report " + (position + 1),
+      meta: "Revision " + report.revision + " · " + stamp(report.created_at),
+    }))
+    : Array.from({length: Math.min(24, head)}, (_, offset) => {
+      const revision = firstRevision + offset;
+      const saved = revision === index ? point : revision === pin?.document.revision ? pin : null;
+      return {key: revision, label: "Revision " + revision, meta: saved?.origin?.checkpoint?.label};
+    });
+  const showTitles = Boolean(before && before.document.title !== point.document.title);
+  const pinned = pin && (frozen ? history.findIndex(report => report.id === pin.capture) + 1 : pin.document.revision);
+
+  return <section aria-label="Time travel" className="doc-time-travel grid min-w-0 gap-3 text-sm">
+    <div className="doc-travel-bar">
       <h3 className="text-base font-semibold">Time travel</h3>
-      <Button size="sm" variant="outline" onClick={onExit}>Return to document</Button>
-    </div>
-    <div className="flex flex-wrap items-center gap-2">
-      <Button size="sm" aria-pressed={!frozen} variant={!frozen ? "default":"outline"} onClick={()=>frozen && seek(point.document.revision,false)}>Revisions</Button>
-      <Button size="sm" aria-pressed={frozen} variant={frozen ? "default":"outline"} disabled={!history.length} onClick={()=>!frozen && seek(history.length,true)}>Saved reports</Button>
-      <span className="ml-auto tabular-nums">{index} of {max}{frozen && (page.has_newer || page.has_older) ? " on this page" : ""}</span>
-    </div>
-    <p className="text-xs text-muted-foreground">{frozen ? "Step through saved reports. Values and errors are shown as recorded." : "Inspect saved edits. Only saved reports include historical results."} Queries and actions stay paused.</p>
-    <div className="flex items-center gap-2">
-      <Button size="sm" variant="outline" disabled={index<=1 && !(frozen && page.has_older)} onClick={()=>seek(index-1)}>Earlier</Button>
-      <input type="range" className="min-w-0 flex-1" aria-label={"Select "+variable} min="1" max={max} step="1" value={index}
-        onChange={e=>seek(Number(e.target.value))} />
-      <Button size="sm" variant="outline" disabled={index>=max && !(frozen && page.has_newer)} onClick={()=>seek(index+1)}>Later</Button>
+      <div role="group" aria-label="History type" className="doc-tabs">
+        <button type="button" aria-pressed={!frozen} disabled={busy} onClick={() => frozen && seek(point.document.revision,false)}>Revisions</button>
+        <button type="button" aria-pressed={frozen} disabled={busy || !history.length} onClick={() => !frozen && seek(history.length,true)}>Saved reports</button>
+      </div>
+      <HistoryTrack points={points} current={index} pinned={pinned} disabled={busy}
+        onJump={position => { if (position !== index) void seek(position); }} />
+      <Button size="sm" variant="ghost" disabled={busy || index <= 1 && !(frozen && page.has_older)} onClick={() => seek(index-1)}>Earlier</Button>
+      <Button size="sm" variant="ghost" disabled={busy || index >= max && !(frozen && page.has_newer)} onClick={() => seek(index+1)}>Later</Button>
+      <span className="tabular-nums text-xs text-muted-foreground">{index} of {max}{frozen && (page.has_newer || page.has_older) ? " on this page" : ""}</span>
+      <Button size="sm" variant="ghost" onClick={onExit}>Return to document</Button>
     </div>
     {frozen && (page.has_newer || page.has_older) && <div className="flex justify-between gap-2">
       <Button size="sm" variant="ghost" disabled={!page.has_older || busy} onClick={()=>seek(0)}>Older reports</Button>
       <Button size="sm" variant="ghost" disabled={!page.has_newer || busy} onClick={()=>seek(max+1)}>Newer reports</Button>
     </div>}
-    {frozen && <select className={field} aria-label="Report in history" value={index} onChange={e=>seek(Number(e.target.value))}>
-      {history.map((r,i)=><option key={r.id} value={i+1}>{i+1} · Revision {r.revision} · {stamp(r.created_at)}</option>)}
-    </select>}
-    <div className="flex flex-wrap items-center gap-2">
+    <div className="doc-travel-inspect">
+      {!frozen && head > points.length && <form className="doc-travel-jump" onSubmit={event => {
+        event.preventDefault();
+        const position = Number(new FormData(event.currentTarget).get("revision"));
+        if (position >= 1 && position <= head && position !== index) void seek(position,false);
+      }}>
+        <input className={field} aria-label="Jump to revision" name="revision" type="number" min="1" max={head} required key={index} defaultValue={index} />
+        <Button size="sm" variant="ghost" disabled={busy} type="submit">Jump</Button>
+      </form>}
       <label className="grid min-w-0 flex-1 gap-1">Watch block
         <select className={field} value={selected?.id} onChange={e=>{setWatch(e.target.value);setAddress("");}}>
           {blocks.map(b=><option key={b.id} value={b.id}>{b.title}{b.change && " · "+b.change}</option>)}
@@ -234,18 +253,17 @@ export default function DocumentHistory({view,onPoint,startRevision,reportPage,o
     </div>
     {busy && <p role="status">Opening history…</p>}
     {error && <p role="alert">{error}</p>}
-    {before && <div className="flex flex-wrap gap-1">
-      {blocks.filter(b=>b.change).map(b=><Button key={b.id} size="sm" variant="secondary" onClick={()=>{setWatch(b.id);setAddress("");}}>{b.title} · {b.change}</Button>)}
-      {!blocks.some(b=>b.change) && <p>No block changes.</p>}
-    </div>}
-    {changedCells.length>0 && <div className="flex max-h-32 flex-wrap items-center gap-1 overflow-auto">
-      <span>Changed cells</span>
-      {changedCells.map(key=><Button key={key} size="sm" variant="outline" onClick={()=>setAddress(key)}>{key}</Button>)}
-    </div>}
+    {before && !blocks.some(b => b.change) && <p>No block changes.</p>}
+    {changedCells.length > 0 && <details className="doc-changed-cells">
+      <summary>{changedCells.length} changed {changedCells.length === 1 ? "cell" : "cells"}</summary>
+      <div className="flex max-h-32 flex-wrap gap-1 overflow-auto">
+        {changedCells.map(key => <Button key={key} size="sm" variant="ghost" onClick={() => setAddress(key)}>{key}</Button>)}
+      </div>
+    </details>}
     {differentInputs && <p>Dates or filters differ. Check both sets of inputs before interpreting a change.</p>}
     <div className={"grid min-w-0 gap-2 "+(before ? "sm:grid-cols-2" : "")}>
-      {before && <Frame label={pin?"Pinned":"Previous step"} point={before} id={selected?.id} cell={cell} onCell={setAddress}/>}
-      <Frame label="Selected" point={point} id={selected?.id} cell={cell} onCell={setAddress}/>
+      {before && <Frame label={pin?"Pinned":"Previous step"} point={before} showTitle={showTitles} id={selected?.id} cell={cell} onCell={setAddress}/>}
+      <Frame label="Selected" point={point} showTitle={showTitles} id={selected?.id} cell={cell} onCell={setAddress}/>
     </div>
     {!frozen && onRestore && index<head && <div className="grid justify-items-start gap-2 border-t pt-3">
       {view.head!==head ? <p>The document changed. Reopen history to review the latest revision.</p>

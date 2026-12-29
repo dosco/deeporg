@@ -45,7 +45,10 @@ async function workspace(){
     const cmd=JSON.parse(opts.body);
     calls.push(cmd);
     if(cmd.action==="collaborate")return new Response(new ReadableStream({start(c){stream=c;send("Editing document","first");}}),{headers:{"Content-Type":"text/event-stream"}});
-    if(cmd.action==="timeline")return Response.json({head,points:[{point:"r1",revision:1,label:"First revision",source:"agent",created_at:"2026-05-01T12:00:00Z"}]});
+    if(cmd.action==="timeline")return Response.json({head,points:[
+      {point:"r"+head,revision:head,label:"Latest revision",source:"manual",created_at:"2026-05-01 12:00:00"},
+      {point:"r1",revision:1,label:"First revision",source:"agent",created_at:"2026-05-01 12:00:00"},
+    ]});
     if(cmd.action==="history")return Response.json({head,captures:[]});
     if(cmd.action==="cursor"||cmd.action==="status")return Response.json({head,access:{role:"owner"}});
     return Response.json(view(cmd.revision || head));
@@ -57,9 +60,24 @@ async function workspace(){
 
 it("follows the agent, pins an earlier revision through another commit, and returns to live",async()=>{
   const user=userEvent.setup(),{calls,advance}=await workspace();
+  const tools=screen.getByText("Tools",{exact:true});
+  expect(screen.getByLabelText("Checkpoint label")).not.toBeVisible();
+  await user.click(tools);
+  expect(screen.getByLabelText("Checkpoint label")).toBeVisible();
+  await user.keyboard("{Escape}");
+  expect(screen.getByLabelText("Checkpoint label")).not.toBeVisible();
   await advance(3,"second");
   await screen.findByText("Dispatch update 3");
-  await user.click(screen.getByRole("button",{name:/First revision/}));
+  const timeline=within(screen.getByRole("group",{name:"Version history"}));
+  const earlier=timeline.getByRole("button",{name:/First revision/});
+  const latest=timeline.getByRole("button",{name:/Latest revision/});
+  expect(timeline.queryByText("First revision")).not.toBeInTheDocument();
+  await user.hover(earlier);
+  expect(timeline.getByText("First revision")).toBeVisible();
+  earlier.focus();
+  await user.keyboard("{ArrowRight}");
+  expect(latest).toHaveFocus();
+  await user.click(earlier);
   const history=within(await screen.findByRole("region",{name:"Time travel"}));
   await history.findByText("Dispatch update 1");
   expect(screen.getByRole("heading",{level:1})).toHaveTextContent("Weekly 1");
@@ -79,11 +97,15 @@ it("follows the agent, pins an earlier revision through another commit, and retu
 
 it("leaves a staged edit in place while the lead updates the head",async()=>{
   const user=userEvent.setup(),{advance}=await workspace();
-  await user.click(screen.getByText("Rename"));
+  screen.getByLabelText("Actions for note").focus();
+  await user.keyboard("{Enter}");
+  screen.getByRole("button",{name:"Rename"}).focus();
+  await user.keyboard("{Enter}");
+  expect(screen.queryByLabelText("Actions for note")).not.toBeInTheDocument();
   const title=screen.getByLabelText("Block title");
   await user.type(title,"My unsaved heading");
   await advance(3,"second");
   expect(title).toHaveValue("My unsaved heading");
   expect(screen.queryByText("Dispatch update 3")).not.toBeInTheDocument();
-  expect(screen.getByRole("button",{name:"Time travel"})).toBeDisabled();
+  expect(screen.getByRole("button",{name:"History"})).toBeDisabled();
 });
